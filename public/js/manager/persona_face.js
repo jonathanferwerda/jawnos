@@ -849,8 +849,104 @@ function thejawnFaceMouthPath(cx, cy, aperture, curve, close) {
 		+ ' Z';
 }
 
+/* More than one full rig can share a page: the desktop companion, the Health
+   Guide's stage portrait and its editor portrait are separate <svg> elements.
+   Every rig declares the same id set (thejawn-body-path, the mouth mask, the
+   eye clips, the gradients), and <use href="#..."> plus clip-path/mask/fill
+   url(#...) resolve across the whole document, not inside their own <svg>. So
+   the first rig's body path and eye clip would dress every other rig: a Jawn
+   body wearing a neighbour's green silhouette, or - when the first rig sits
+   in a hidden panel - a clip that cannot paint, leaving the eyelid as a square
+   over the eyes. Give each mounted rig its own id suffix and point every
+   reference at the suffixed id, so each rig is self-contained.
+
+   The template markup keeps its readable ids; the suffix is added here at
+   mount time (and again after a live swap installs fresh markup). */
+var thejawnFaceScopeSeq = 0;
+
+function thejawnFaceScope(svg) {
+	if (!svg || !svg.querySelectorAll || !svg.setAttribute) { return; }
+	var token = svg.__thejawnScope;
+	if (!token) { token = 's' + (++thejawnFaceScopeSeq); svg.__thejawnScope = token; }
+	var suffix = '-' + token;
+	var strip = function (id) {
+		if (!id || typeof id !== 'string') { return ''; }
+		return (id.length > suffix.length && id.slice(-suffix.length) === suffix)
+			? id.slice(0, -suffix.length) : id;
+	};
+	var nodes = svg.querySelectorAll('[id]');
+	var map = {};
+	var i, el, id, logical;
+	for (i = 0; i < nodes.length; i++) {
+		el = nodes[i];
+		id = el.getAttribute ? (el.getAttribute('id') || '') : '';
+		if (!id) { continue; }
+		logical = strip(id);
+		map[logical] = logical + suffix;
+		thejawnFaceSet(el, 'id', map[logical]);
+	}
+	svg.__thejawnIds = map;
+	var resolve = function (name) {
+		var base = strip(name);
+		return map[base] || name;
+	};
+	var rewrite = function (value) {
+		if (!value || typeof value !== 'string' || value.indexOf('#') < 0) { return value; }
+		var out = value.replace(/url\(\s*#([^)\s]+)\s*\)/g, function (m, name) {
+			return 'url(#' + resolve(name) + ')';
+		});
+		return out.replace(/(^|[\s,])#([A-Za-z_][-A-Za-z0-9_.:]*)/g, function (m, lead, name) {
+			return lead + '#' + resolve(name);
+		});
+	};
+	var refAttrs = ['href', 'clip-path', 'mask', 'fill', 'stroke', 'filter',
+		'marker-start', 'marker-mid', 'marker-end', 'style'];
+	var all = svg.querySelectorAll('*');
+	for (i = 0; i < all.length; i++) {
+		el = all[i];
+		if (!el.getAttribute || !el.setAttribute) { continue; }
+		for (var a = 0; a < refAttrs.length; a++) {
+			var attr = refAttrs[a];
+			var val = el.getAttribute(attr);
+			if (val === null) { continue; }
+			var next = rewrite(val);
+			if (next !== val) { el.setAttribute(attr, next); }
+		}
+		if (el.getAttributeNS) {
+			var xlink = el.getAttributeNS('http://www.w3.org/1999/xlink', 'href');
+			if (xlink) {
+				var xnext = rewrite(xlink);
+				if (xnext !== xlink) {
+					el.setAttributeNS('http://www.w3.org/1999/xlink', 'xlink:href', xnext);
+				}
+			}
+		}
+	}
+}
+
+/* The id a rig element carries before scoping, so the staged feature swap can
+   compare an old (suffixed) node with the new (plain) markup. */
+function thejawnFaceLogicalId(svg, el) {
+	if (!el || !el.getAttribute) { return ''; }
+	var id = el.getAttribute('id') || '';
+	var token = svg && svg.__thejawnScope ? svg.__thejawnScope : '';
+	var suffix = token ? '-' + token : '';
+	if (suffix && id.length > suffix.length && id.slice(-suffix.length) === suffix) {
+		return id.slice(0, -suffix.length);
+	}
+	return id;
+}
+
+/* A scoped lookup: the suffixed id when this rig was scoped, else the plain
+   id (a detached copy parsed from new markup is not scoped yet). */
 function thejawnFaceById(svg, id) {
-	return svg && svg.querySelector ? svg.querySelector('#' + id) : null;
+	if (!svg || !svg.querySelector) { return null; }
+	var map = svg.__thejawnIds;
+	if (map && map[id]) {
+		var scoped = svg.querySelector('#' + map[id]);
+		if (scoped) { return scoped; }
+	}
+	return svg.querySelector('#' + id);
 }
 
 /* Apply a parameter set to the rig. opts.outfit and opts.accessories override
@@ -1152,6 +1248,9 @@ function thejawnFaceRestInterval(state) {
    once and no frame is requested. Returns the controller stored on the SVG. */
 function thejawnFaceMount(svg, opts) {
 	if (!svg) { return null; }
+	/* Scope this rig's ids before the first lookup, so a page holding several
+	   rigs never lends one rig's body path, mouth mask or eye clip to another. */
+	thejawnFaceScope(svg);
 	opts = opts || {};
 	/* Every caller wants a dressed face, and a character with data-outfits
 	   changes clothes by the day even when the caller forgets to ask. An
@@ -1434,17 +1533,47 @@ function thejawnFaceParseMarkup(markup) {
 	return host.querySelector ? host.querySelector('svg') : null;
 }
 
+/* The palette lives in the root <svg style> as CSS custom properties. A swap
+   replaces the inner markup but not the root, so without this a Jawn arriving
+   from a data character kept that character's green --thejawn-yellow and was
+   drawn green. Copy the known palette properties only: the whole style
+   attribute also carries the transition's live transform and opacity. */
+var THEJAWN_PALETTE_VARS = ['--thejawn-yellow', '--thejawn-body', '--thejawn-skin',
+	'--thejawn-ink', '--thejawn-white', '--accent'];
+
+function thejawnFaceCopyPalette(svg, from) {
+	if (!svg || !svg.style) { return; }
+	var style = from && from.getAttribute ? (from.getAttribute('style') || '') : '';
+	var found = {};
+	var re = /(--[A-Za-z0-9_-]+)\s*:\s*([^;]+)/g;
+	var m;
+	while ((m = re.exec(style))) { found[m[1]] = m[2].replace(/^\s+|\s+$/g, ''); }
+	for (var i = 0; i < THEJAWN_PALETTE_VARS.length; i++) {
+		var name = THEJAWN_PALETTE_VARS[i];
+		if (found[name] != null) {
+			if (svg.style.setProperty) { svg.style.setProperty(name, found[name]); }
+		}
+		else if (svg.style.removeProperty) {
+			svg.style.removeProperty(name);
+		}
+	}
+}
+
 function thejawnFaceCopySvgAttrs(svg, from) {
 	['data-character', 'data-outfit', 'data-default-outfit', 'data-outfits', 'data-accessories', 'data-mood'].forEach(function (key) {
 		var v = from.getAttribute ? from.getAttribute(key) : null;
 		if (v !== null) { svg.setAttribute(key, v); }
 	});
+	thejawnFaceCopyPalette(svg, from);
 }
 
 function thejawnFaceInstallMarkup(svg, newSvg) {
 	thejawnFaceCopySvgAttrs(svg, newSvg);
 	svg.innerHTML = newSvg.innerHTML;
 	delete svg.__thejawnFaceMotion;
+	/* The fresh markup carries the readable template ids again; re-suffix them
+	   so the installed rig stays self-contained. */
+	thejawnFaceScope(svg);
 }
 
 function thejawnFaceFxGroup(svg) {
@@ -1683,25 +1812,26 @@ function thejawnFaceSwapFeatures(svg, newSvg, done) {
 					var drop = [];
 					for (var i = 0; i < oldDefs.childNodes.length; i++) {
 						var oc = oldDefs.childNodes[i];
-						if (oc.nodeType === 1 && oc.id && !keepDefs[oc.id]) { drop.push(oc); }
+						/* old defs carry this rig's id suffix; compare the base name. */
+						if (oc.nodeType === 1 && oc.id && !keepDefs[thejawnFaceLogicalId(svg, oc)]) { drop.push(oc); }
 					}
 					drop.forEach(function (n) { if (n.parentNode) { n.parentNode.removeChild(n); } });
 					for (var j = 0; j < newDefs.childNodes.length; j++) {
 						var nc = newDefs.childNodes[j];
-						if (nc.nodeType === 1 && !keepDefs[nc.id]) { oldDefs.appendChild(nc.cloneNode(true)); }
+						if (nc.nodeType === 1 && !keepDefs[thejawnFaceLogicalId(newSvg, nc)]) { oldDefs.appendChild(nc.cloneNode(true)); }
 					}
 				}
 				var keepRig = { 'thejawn-body': 1, 'thejawn-warm': 1, 'thejawn-cool': 1, 'thejawn-shade': 1, 'thejawn-sheen': 1, 'thejawn-mouth-rim': 1, 'thejawn-mouth-fill': 1, 'thejawn-mouth-teeth': 1, 'thejawn-eyes': 1, 'thejawn-outfit': 1, 'thejawn-accessories': 1, 'thejawn-arms': 1, 'thejawn-face-detail': 1 };
 				var decor = [];
 				for (var i2 = 0; i2 < rig.childNodes.length; i2++) {
 					var ch = rig.childNodes[i2];
-					if (ch.nodeType === 1 && !keepRig[ch.id] && ch.tagName !== 'defs') { decor.push(ch); }
+					if (ch.nodeType === 1 && !keepRig[thejawnFaceLogicalId(svg, ch)] && ch.tagName !== 'defs') { decor.push(ch); }
 				}
 				decor.forEach(function (n) { if (n.parentNode) { n.parentNode.removeChild(n); } });
-				var rim = thejawnFaceById(rig, 'thejawn-mouth-rim');
+				var rim = thejawnFaceById(svg, 'thejawn-mouth-rim');
 				for (var j2 = 0; j2 < newRig.childNodes.length; j2++) {
 					var nc2 = newRig.childNodes[j2];
-					if (nc2.nodeType === 1 && !keepRig[nc2.id] && nc2.tagName !== 'defs') {
+					if (nc2.nodeType === 1 && !keepRig[thejawnFaceLogicalId(newSvg, nc2)] && nc2.tagName !== 'defs') {
 						var clone = nc2.cloneNode(true);
 						if (rim && rim.parentNode === rig) { rig.insertBefore(clone, rim); } else { rig.appendChild(clone); }
 					}

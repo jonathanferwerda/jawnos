@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-13
 
+- v0.1.5712 - Guide: keep each persona rig self-contained on a shared page
 - v0.1.5711 - coding: size the model window from the role's context, and count trims
 - v0.1.5710 - coding worker: say when it holds, and when it leaves
 - v0.1.5709 - pen: live messages keep their bubbles - chat dressing is Chat-only

@@ -131,6 +131,20 @@ fill that region and the clothes below it. A round character (Mr. Sun) is fine
 too. The arms are hidden until an act raises them; draw a body that can carry
 them, or accept that a stretch reaches out from the body's sides.
 
+### Several rigs on one page
+
+The desktop companion, the Health Guide's stage portrait and its editor portrait
+are separate `<svg>` elements and can show different characters. Every rig ships
+the same readable ids, and `<use href="#...">` plus clip-path/mask/fill
+`url(#...)` resolve across the whole document, not inside their own `<svg>`.
+`persona_face.js` therefore suffixes each mounted rig's ids
+(`thejawn-body-path` → `thejawn-body-path-sN`) and rewrites every reference at
+mount and after a live swap installs fresh markup. A swap also copies the
+incoming palette onto the root `<svg>`, so a Jawn arriving from a data character
+is not drawn in that character's colour. Keep the template ids readable; the
+scoping is a runtime concern, so the art checker and the static partial stay as
+they are.
+
 ## Source art and clipped edges
 
 The originals live in `public/images/make believe/` (Strawbeery is
