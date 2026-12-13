@@ -220,6 +220,7 @@ my $SENSES = [
 		return { app => $h->{'app'}, setting => $h->{'setting'}, value => $h->{'value'} };
 	};
 	local *subs::rightNow = sub { return $clock };
+	local *subs::pen_room_visible = sub { return 1 };
 	local *subs::random_string_creator = sub { return 'id' . ($clock++) . $_[0] };
 	local *subs::manager_file_maker = sub { return $_[0] eq 'pen' ? 'pen-reply' : 'jane' };
 	local *subs::html_text = sub { return defined $_[0] ? $_[0] : '' };

@@ -26,7 +26,7 @@ require JawnOS::Domain::Loader;
 
 subs::preload($_) for qw(
 	pen_message pen_room_participants pen_room_schedule pen_room_media_kinds pen_room_apply_ops pen_room_roster_diff pen_room_auto_name
-	pen_room_run pen_room_free_turns pen_room_media_cap pen_room_flow pen_room_live_caps pen_room_kick pen_room_tick pen_room_schedule_minutes pen_room_chair_key
+	pen_room_run pen_room_visible pen_room_free_turns pen_room_media_cap pen_room_flow pen_room_live_caps pen_room_kick pen_room_tick pen_room_schedule_minutes pen_room_chair_key
 	pen_setting_get pen_setting_set
 	pen_char_memory_note pen_char_memory_block random_string_creator
 	ai_generation_instruction ai_first_json_object
@@ -651,6 +651,7 @@ my $room = $conversations->{'room-a'};
 	local *subs::database_grabber = sub { return () };
 	local *subs::suds_grabber = sub { return 'test-suds' };
 	local *subs::rightNow = sub { return $CLOCK };
+	local *subs::pen_room_visible = sub { return 1 };
 	local *subs::unix_socket_sender = sub { return 1 };
 	local *subs::random_string_creator = sub { return 'run' . ($CLOCK++) . $_[0] };
 	local *subs::manager_file_maker = sub { return $_[0] eq 'pen' ? 'pen-reply' : 'jane' };
@@ -805,6 +806,19 @@ my $room = $conversations->{'room-a'};
 		is($quiet->{'turns'}, 0, 'and files no bubble for any of it');
 	}
 
+	# A closed, minimized or off-workspace Pen buys no next turn.
+	{
+		my $hidden_room = { %$room, pen_free => 1 };
+		$seed_kick->('u-hidden');
+		@run_replies = map { "Line $_." } 1 .. 10;
+		@chair_replies = ('Invite: @Froggoli');
+		$live_replies = 0; $live_cap_after = 0;
+		local *subs::pen_room_visible = sub { return $live_replies ? 0 : 1 };
+		my $hidden = $free_run->(room => $hidden_room, msg_uuid => 'u-hidden');
+		is($hidden->{'turns'}, 1, 'a Pen window leaving the screen stops the run before a second turn');
+		is($hidden->{'reason'}, 'hidden', 'and the round says why it stopped');
+	}
+
 	# The room's cap holds even when the chair never tires.
 	{
 		my $cap_room = { %$room, pen_free => 1 };
@@ -941,6 +955,31 @@ my $room = $conversations->{'room-a'};
 	}
 }
 
+# ---------------------------------------------------------------- a visible Pen window is required
+{
+	my @WINDOWS;
+	local *subs::machine_hostname = sub { return 'dev' };
+	local *subs::rightNow = sub { return $CLOCK };
+	local *subs::db_query = sub { return FakeRows->new(\@WINDOWS) };
+	is(subs::pen_room_visible(), 0, 'no live tab means no visible Pen');
+	@WINDOWS = ({ windows => encode_json({ 'pen||ws-main' => {
+		type => 'window', app => 'pen', visible => 'yes', ws_visible => 'yes',
+	} }) });
+	is(subs::pen_room_visible(), 1, 'a shown Pen window on the active workspace counts');
+	@WINDOWS = ({ windows => encode_json({ 'pen||ws-main' => {
+		type => 'window', app => 'pen', visible => 'no', ws_visible => 'yes',
+	} }) });
+	is(subs::pen_room_visible(), 0, 'a minimized Pen does not');
+	@WINDOWS = ({ windows => encode_json({ 'pen||ws-main' => {
+		type => 'window', app => 'pen', visible => 'yes', ws_visible => 'no',
+	} }) });
+	is(subs::pen_room_visible(), 0, 'nor one parked on another workspace');
+	@WINDOWS = ({ windows => encode_json({ 'mail||ws-main' => {
+		type => 'window', app => 'mail', visible => 'yes', ws_visible => 'yes',
+	} }) });
+	is(subs::pen_room_visible(), 0, 'and another app is not Pen');
+}
+
 # ---------------------------------------------------------------- the tick queues the kick
 {
 	my @QUEUED;
@@ -954,6 +993,7 @@ my $room = $conversations->{'room-a'};
 	local *subs::setting_grabber = sub { return undef };
 	local *subs::setting_setter = sub { return 1 };
 	local *subs::rightNow = sub { return $CLOCK };
+	local *subs::pen_room_visible = sub { return 1 };
 	local *subs::subprocessor = sub {
 		my ($code, $opts) = @_;
 		push @QUEUED, $opts->{'name'};
@@ -963,6 +1003,26 @@ my $room = $conversations->{'room-a'};
 	my $kicked = subs::pen_room_tick();
 	is($kicked, 1, 'a due scheduled room is handed off');
 	is_deeply(\@QUEUED, ['Pen Room'], 'on its own subprocessor, off the shared slow loop');
+}
+
+# A due room waits while Pen is not on a screen, and keeps its cadence unspent.
+{
+	my @QUEUED;
+	my $tick_convs = {
+		'room-tick' => {
+			uuid => 'room-tick', pen_schedule => 720,
+			participants => [ { character => 'froggoli' } ],
+		},
+	};
+	local *subs::pen_settings = sub { return { chatbot_conversations => encode_json($tick_convs) } };
+	local *subs::setting_grabber = sub { return undef };
+	local *subs::pen_setting_get = sub { return undef };
+	local *subs::pen_setting_set = sub { die 'a hidden room must not stamp its last run' };
+	local *subs::rightNow = sub { return $CLOCK };
+	local *subs::pen_room_visible = sub { return 0 };
+	local *subs::subprocessor = sub { push @QUEUED, 'queued'; return 1 };
+	is(subs::pen_room_tick(), 0, 'a hidden Pen hands no scheduled room off');
+	is_deeply(\@QUEUED, [], 'and does not queue a kick');
 }
 
 # ---------------------------------------------------------------- the wiring is present

@@ -787,6 +787,7 @@ seed_person('conv-now', [
 	local *subs::note_encrypter = sub { return defined $_[1] ? 'SEALED:' . $_[1] : undef };
 	local *subs::suds_grabber = sub { return 'test-suds' };
 	local *subs::rightNow = sub { return $CLOCK };
+	local *subs::pen_room_visible = sub { return 1 };
 	local *subs::c_maker = sub { return undef };
 	local *subs::db_select = \&people_db_select;
 
@@ -814,6 +815,14 @@ seed_person('conv-now', [
 	ok(!exists $INSERTED->{'app'}, 'and marks no row as the person');
 	is($RUN_OPTS->{'person'}, '', 'the round is handed no person');
 	is($RUN_OPTS->{'person_relation'}, '', 'and no relation');
+
+	$INSERTED = undef;
+	$RUN_OPTS = undef;
+	local *subs::pen_room_visible = sub { return 0 };
+	my $hidden_turns = subs::pen_room_kick('room-sched-open');
+	is($hidden_turns, 0, 'a scheduled kick refuses while Pen is not on a screen');
+	ok(!defined $INSERTED, 'and files no opening line for a room nobody can see');
+	ok(!defined $RUN_OPTS, 'and starts no round');
 }
 
 # ---------------------------------------------------------------- bounded by construction

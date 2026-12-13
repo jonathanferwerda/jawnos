@@ -116,6 +116,10 @@ phase — a roadmap that still says "planned" after the work landed is a defect.
       mirror, person memory and the opening row's attribution); an anonymous
       scheduled room inherits nobody and stays anonymous. The round loop
       itself (`pen_room_run`) is shared by the websocket path and the tick.
+      It only runs while a Pen window is on this machine's screen: the tick
+      and the loop both read the live window snapshot (`pen_room_visible`),
+      so hiding or minimizing Pen stops a run before its next turn, and a due
+      room waits for a later tick instead of spending its cadence in the dark.
 
 - [x] Free run (`pen_free`): with the room switch on, the loop keeps asking
       the chair after each rotation instead of stopping at the room's own

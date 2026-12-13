@@ -2649,6 +2649,39 @@ sub pen_message {
 
 }
 
+# Whether a Pen window is actually on one of this machine's screens. A desktop
+# tab writes its latest layout onto its live websockets row (the same source
+# sound_open_window_apps reads): the window must be shown (not minimized or
+# hidden) and on the workspace the tab is showing. The table is local and never
+# synced, and a hidden tab stops beating, so a tab behind another window ages
+# out. Each machine answers for its own screens; a Pen window on another device
+# does not keep this machine's rooms talking.
+sub pen_room_visible {
+	my $now = eval { &subs::rightNow() } || 0;
+	return 0 unless $now > 0;
+	my $hostname = eval { &subs::machine_hostname() } || '';
+	my $sql = "select windows from websockets where type = 'stayingAlive' "
+		. "and cast(server_time as integer) >= ? and windows is not null and windows != ''";
+	my @bind = ($now - 60000);
+	if (defined $hostname && length $hostname) {
+		$sql .= ' and hostname = ?';
+		push @bind, $hostname;
+	}
+	my $rows = eval { &subs::db_query($sql, @bind)->hashes } || [];
+	foreach my $row ( @{$rows} ) {
+		my $windows = eval { decode_json($row->{'windows'}) };
+		next unless ref $windows eq 'HASH';
+		foreach my $window ( values %{$windows} ) {
+			next unless ref $window eq 'HASH' && ($window->{'type'} || '') eq 'window';
+			next unless ($window->{'app'} || '') eq 'pen';
+			next unless ($window->{'visible'} || '') eq 'yes';
+			next unless !defined $window->{'ws_visible'} || ($window->{'ws_visible'} || '') eq 'yes';
+			return 1;
+		}
+	}
+	return 0;
+}
+
 # Run one room round (and its chaired follow-on rounds) to completion, one
 # speaker at a time: each turn is buffered whole, attributed in the row's
 # `person` column, and checked against the Stop stamp and any newer message
@@ -2801,6 +2834,14 @@ sub pen_room_run {
 		if (ref $chair eq 'HASH') { push @queue, $chair; $chair_pending = 1; }
 	}
 	while (scalar @queue) {
+		# The turn a person asked for may start before the next heartbeat has
+		# carried the just-opened window to the server; every turn after it is
+		# bought only while a Pen window is actually on screen. A closed,
+		# minimized or off-workspace Pen therefore ends the run here.
+		if ($spent && !&pen_room_visible()) {
+			$reason = 'hidden';
+			last;
+		}
 		# Both caps and the flow are per-conversation and are read again here,
 		# so a sidebar (or bar) edit lands on the turns still to come.
 		my $caps = &pen_room_live_caps($uuid, { free_turns => $free_turns, media_cap => $media_cap, flow => &pen_room_flow($conv) });
@@ -3308,6 +3349,10 @@ sub pen_room_kick {
 	my ($uuid) = @_;
 	$uuid = (defined $uuid && !ref $uuid) ? "$uuid" : '';
 	return 0 unless length $uuid;
+	# A scheduled kick is autonomous: it starts only while a Pen window is on
+	# screen. The tick asks too, but the guard here keeps any other caller
+	# from opening a room into a hidden app.
+	return 0 unless &pen_room_visible();
 	my $settings = eval { &subs::pen_settings() } || {};
 	my $conversations = eval { decode_json($settings->{'chatbot_conversations'} || '{}') } || {};
 	my $conv = (ref $conversations eq 'HASH') ? $conversations->{$uuid} : undef;
@@ -3370,8 +3415,10 @@ sub pen_room_kick {
 }
 
 # The scheduled-room tick (perl/jobs.pl): every room whose schedule is due
-# and not already running speaks once. The last-run stamp is set before the
-# kick, so a slow round cannot double-fire on the next tick.
+# and not already running speaks once, but only while a Pen window is on this
+# machine's screen. A due room waits for a later tick instead of stamping its
+# last run into the dark. The last-run stamp is set before the kick, so a slow
+# round cannot double-fire on the next tick.
 sub pen_room_tick {
 	my $settings = eval { &subs::pen_settings() } || {};
 	my $conversations = eval { decode_json($settings->{'chatbot_conversations'} || '{}') } || {};
@@ -3379,6 +3426,7 @@ sub pen_room_tick {
 	my $now = eval { &subs::rightNow() } || 0;
 	return 0 unless $now > 0;
 	my $kicked = 0;
+	my $pen_visible;
 	foreach my $uuid (sort keys %{$conversations}) {
 		my $conv = $conversations->{$uuid};
 		next unless ref $conv eq 'HASH';
@@ -3389,6 +3437,8 @@ sub pen_room_tick {
 		next if $last && ($now - $last) < $minutes * 60000;
 		my $active = eval { &subs::pen_setting_get('pen_active_' . $uuid) };
 		next if defined $active && !ref $active && "$active" =~ /\A\d+\z/ && ($now - $active) < 180000 && ($now - $active) >= 0;
+		$pen_visible = &pen_room_visible() unless defined $pen_visible;
+		next unless $pen_visible;
 		eval { &subs::pen_setting_set('pen_room_last_' . $uuid, $now) };
 		# A free run can hold the floor for its ten-minute ceiling, so the kick
 		# goes off this shared slow-loop process; the room starts on the house
