@@ -4033,6 +4033,14 @@ sub _voice_funnel_synth_params {
 
 	# Volume is the sound app's, never a synth control read here.
 	return undef if $low =~ /\bvolume\b/;
+	# The Sound panel's own device reading - its outputs, inputs, speakers,
+	# microphones, house channels, named sound targets, the house level and
+	# the panel's own status - is the sound lane's, not a preset read. A
+	# synth question about a named sound or its knobs never carries these
+	# device words, so the decline is narrow.
+	return undef if $low =~ /\b(?:outputs?|inputs?|speakers?|microphones?|mics?|channels?|house\s+level)\b/;
+	return undef if $low =~ /\bsound\s+targets?\b/;
+	return undef if $low =~ /\bsound\s+(?:status|setup|overview)\b/;
 	# Studio transport, pedals, routing and recording are Studio lanes.
 	return undef if $low =~ /\b(?:studio|transport|pedalboards?|pedals?|bounce|mixer|routing|recording|recorded)\b/;
 	# Music playback and its library shapes are the music lanes'.
@@ -4636,6 +4644,11 @@ sub _voice_funnel_folders_params {
 	# listing: "list my paired devices" must not be read as listing a
 	# home folder of that name (the security seam).
 	return undef if $low =~ /\bpaired\s+devices?\b|\bdevices?\s+(?:is|are)\s+paired\b|\bis\s+.+?\s+paired\b/;
+	# The Sound panel's device reading - its outputs, inputs, speakers,
+	# microphones, targets, channels and the house level - is the sound
+	# lane's, not a folder listing of that name (the sound seam).
+	return undef if $low =~ /\b(?:outputs?|inputs?|speakers?|microphones?|mics?|channels?|sound\s+targets?|house\s+level)\b/;
+	return undef if $low =~ /\bsound\s+(?:status|setup|overview)\b/;
 	# Commands never become reads here; a noun "copy/archive/cloud job"
 	# question is a read and does not start with the verb forms below.
 	return undef if $low =~ /^(?:please\s+)?(?:create|delete|remove|move|rename|copy|archive|cancel|stop|seal|unseal|encrypt|decrypt|shred|trash|sync|start|open|edit|play)\b/;
@@ -5116,6 +5129,169 @@ sub voice_funnel_security_answer {
 	my $out = { handled => 1, kind => 'security_query', mode => $params->{'mode'}, speech => $r->{'speech'} };
 	$out->{'ephemeral'} = 1 if $r->{'ephemeral'};
 	$out->{'needs_fingerprint'} = 1 if $r->{'needs_fingerprint'};
+	return $out;
+}
+
+# Turn a sound-shaped question into guide_sound_answer arguments, or
+# undef when the shape does not settle. This parser only reads the Sound
+# panel's own reading: the volume of this machine or of one named sound
+# target, the default output (the current sound target) and the other
+# outputs, the targets list, the house channels, the house level and app
+# profiles, the inputs, and counts. It declines, so their own lanes keep
+# them:
+# - every command: turn/set/make/put/raise/lower volume, louder/quieter
+#   steps and bare "volume up/down" - the clear-intent volume shapes keep
+#   routing to the staged set_volume/set_target plans (media_intent_plan
+#   and help::sound_intent_plan) and the sound_nudge spoken lane, never
+#   to a read here;
+# - Music playback shapes: what is playing, the queue, Music's stream
+#   outputs and effects, and volume when it means Music normalization
+#   (music_query and the music answers own those; an explicit "music
+#   channel" volume question is the Sound panel's house channel);
+# - Stage scenes and house devices, patchbay/engine meter shapes, and
+#   the Clock's alarm chimes and sounds (per-alarm Clock settings; an
+#   explicit "alarm channel" question is the house channel above);
+# - neighbouring panels: calls, weather, appointments, gallery/media
+#   library, network and embedded boards.
+sub _voice_funnel_sound_params {
+	my ($text, $meta) = @_;
+	$meta = {} unless ref $meta eq 'HASH';
+	my $low = lc(defined $text ? $text : '');
+	$low =~ s/[\x{2018}\x{2019}]/'/g;
+	$low =~ s/\s+/ /g;
+	$low =~ s/^\s+|\s+$//g;
+	$low =~ s/[?.!]+\s*$//;
+	return undef unless length $low;
+
+	# --- declines: the neighbours' shapes, first ---
+	return undef if $low =~ /\bstage\b|\bscenes?\b/;
+	return undef if $low =~ /\bpatchbay\b|\bengine\b[^.]*\b(?:meter|level|owns?)\b|\bmeters?\b/;
+	return undef if $low =~ /\bcall(?:s|ed|ing)?\b|\bvoicemail\b|\bwho\s+called\b/;
+	return undef if $low =~ /\bweather\b|\bforecast\b|\bappointments?\b|\bmeetings?\b/;
+	return undef if $low =~ /\bphotos?\b|\bpictures?\b|\bgallery\b|\bepisodes?\b|\blibrary\b/;
+	return undef if $low =~ /\bwifi\b|\bwi-fi\b|\binternet\b|\bembedded\b|\bboards?\b/;
+	# The Clock's alarm chime/sound choices are per-alarm settings there.
+	return undef if $low =~ /\bchimes?\b/
+		|| $low =~ /\balarm\s+(?:sound|tune|ringtone)\b/
+		|| $low =~ /\bwhat\s+sound\s+(?:will|does)\b[^.]*\balarm\b/;
+	# Music playback, queue, stream outputs and effects are Music's -
+	# except an explicit house-channel question, handled below.
+	if ($low =~ /\bmusic\b/ && $low !~ /\bmusic\s+channel\b/) {
+		return undef;
+	}
+	return undef if $low =~ /\bqueue\b|\bequali[sz]er\b|\bnormali[sz]\w*\b|\bsubtitles?\b|\bcaptions?\b|\bfull\s*-?\s*screen\b|\btheatre\b|\btheater\b|\beffects?\b|\bwhat(?:'s| is)\s+playing\b|\bplaying\b/;
+
+	# --- declines: commands, next. The staged plans own every change;
+	# the nudge-volume spoken lane keeps its imperatives.
+	return undef if $low =~ /^(?:please\s+)?(?:turn|set|make|put|raise|lower|increase|decrease|adjust|change|switch|move|bring|take|boost|cut|drop)\b/;
+	return undef if $low =~ /\b(?:turn|set|make|put|raise|lower|increase|decrease|adjust|change)\b[^.]*\bvolume\b/;
+	return undef if $low =~ /\b(?:louder|quieter)\b[^.]*\bby\s*\d/
+		|| $low =~ /\bvolume\s+(?:up|down)\b[^.]*\bby\s*\d/
+		|| $low =~ /\b(?:up|down)\s+by\s*\d+\b[^.]*\bvolume\b/;
+	return undef if $low =~ /^(?:please\s+)?(?:volume|loudness)\s+(?:up|down)$/
+		|| $low =~ /^(?:please\s+)?(?:louder|quieter)(?:\s+(?:please|now))?$/;
+	return undef if $low =~ /\b(?:mute|unmute|silence)\b[^.]*\b(?:it|the\s+volume|the\s+sound)\b/
+		&& $low =~ /^(?:please\s+)?(?:mute|unmute|silence)\b/;
+	return undef if $low =~ /\bmake\b[^.]*\b(?:default|louder|quieter)\b/;
+
+	# --- the sound-shaped questions this lane settles ---
+	my $has_sound_word = $low =~ /\b(?:sound|volume|loud\w*|speakers?|outputs?|inputs?|mic\w*|microphones?|channels?|targets?|muted?|levels?)\b/;
+	return undef unless $has_sound_word;
+	my $is_question = $low =~ /^(?:what|how|which|who|when|where|why|is|are|was|were|do|does|can|tell|show|list|read|give)\b/
+		|| $low =~ /\b(?:status|setup|overview|level|at|on)\b/;
+	return undef unless $is_question;
+
+	my $args = {};
+	# Counts of the panel's own lists.
+	if ($low =~ /\bhow\s+many\b[^.]*\b(?:outputs?|inputs?|targets?|speakers?|microphones?|channels?)\b/
+		|| $low =~ /\bcount\b[^.]*\b(?:outputs?|inputs?|targets?|channels?)\b/) {
+		return { mode => 'counts' };
+	}
+	# The house channels, before a bare "music volume" could settle.
+	if ($low =~ /\bchannels?\b/) {
+		if ($low =~ /\b(music|phone|alarm)\s+channel\b/) {
+			return { mode => 'channels', name => $1 };
+		}
+		return { mode => 'channels' };
+	}
+	# The default microphone and the other inputs.
+	if ($low =~ /\b(?:microphones?|mics?|inputs?)\b/) {
+		if ($low =~ /\bhow\s+loud\s+is\s+(?:the\s+)?(?:microphone|mic|input)\b/) {
+			return { mode => 'inputs' };
+		}
+		return { mode => 'inputs' };
+	}
+	# The current sound target: the default output, before the list.
+	if ($low =~ /\bdefault\s+(?:output|speaker|device)\b/
+		|| $low =~ /\bcurrent\s+(?:sound\s+)?(?:target|output)\b/
+		|| $low =~ /\bplaying\s+through\b/
+		|| $low =~ /\bwhich\s+(?:output|speaker|device)\b[^.]*\b(?:sound|playing|output|speaker)\b/
+		|| $low =~ /\bsound\s+target\b[^.]*\b(?:is|now|current)\b/) {
+		return { mode => 'output' };
+	}
+	# Output lists.
+	if ($low =~ /\b(?:list|show)\b[^.]*\b(?:outputs?|speakers?)\b/
+		|| $low =~ /\bwhat\s+(?:outputs?|speakers?)\b[^.]*\b(?:are|is|do|have)\b/
+		|| $low =~ /\boutputs?\s+(?:are|is)\s+there\b/) {
+		return { mode => 'outputs' };
+	}
+	# The named-targets list.
+	if ($low =~ /\btargets?\b[^.]*\b(?:list|show|can|are|there)\b/
+		|| $low =~ /\bwhat\s+(?:sound\s+)?targets?\b/
+		|| $low =~ /\blist\b[^.]*\btargets?\b/) {
+		return { mode => 'targets' };
+	}
+	# The house level and the app profiles - after "volume level" below
+	# would have claimed the plain level question, so profiles words only.
+	if ($low =~ /\bhouse\s+level\b|\bapp\s+(?:levels?|profiles?)\b|\bprofiles?\b[^.]*\b(?:sound|level|app)\b/
+		|| $low =~ /\bwhat\s+level\s+is\s+the\s+house\b/
+		|| $low =~ /\bwhich\s+app\b[^.]*\b(?:holding|level|profile)\b/) {
+		return { mode => 'profiles' };
+	}
+	# A named target's level, or this machine's volume.
+	if ($low =~ /\bhow\s+loud\s+is\s+(?:it|this(?:\s+machine)?|the\s+(?:volume|sound|house))\b/
+		|| $low =~ /\bwhat\s+(?:is\s+)?(?:the\s+)?(?:currently\s+|current\s+)?volume\b/
+		|| $low =~ /\bwhat\s+volume\s+(?:am\s+i|is\s+(?:it|this))\b/
+		|| $low =~ /\bvolume\s+(?:level|at|is)\b/
+		|| $low =~ /\bhow\s+loud\s+(?:is\s+it|am\s+i)\b/) {
+		return { mode => 'volume' };
+	}
+	if ($low =~ /\bhow\s+loud\s+is\s+(?:the\s+)?(.+)$/) {
+		my $name = $1;
+		$name =~ s/\s+please$//;
+		$name =~ s/\s+volume$//;
+		return { mode => 'volume', name => $name }
+			if length $name && length $name <= 60 && $name !~ /^(?:it|this|the\s+volume|the\s+sound)$/;
+	}
+	if ($low =~ /\bwhat\s+is\s+(?:the\s+)?(.+?)\s+volume\b/) {
+		my $name = $1;
+		$name =~ s/^\s+|\s+$//g;
+		return { mode => 'volume', name => $name }
+			if length $name && length $name <= 60 && $name !~ /^(?:the|current|currently|my)$/;
+	}
+	if ($low =~ /\b(?:is|are)\b[^.]*\bmuted?\b[^.]*\b(?:volume|sound|output|speaker)\b/
+		|| $low =~ /\bmuted?\b[^.]*\b(?:now|currently)\b[^.]*\b(?:volume|sound)\b/) {
+		return { mode => 'volume' };
+	}
+	if ($low =~ /\bvolume\b/) {
+		return { mode => 'volume' };
+	}
+	# The whole status, asked as a question about sound itself.
+	if ($low =~ /\bsound\b[^.]*\b(?:status|setup|overview)\b/
+		|| $low =~ /\bhow\s+is\s+(?:the\s+)?sound\b/
+		|| $low =~ /\btell\s+me\s+about\s+(?:the\s+)?sound\b/) {
+		return { mode => 'status' };
+	}
+	return undef;
+}
+
+sub voice_funnel_sound_answer {
+	my ($text, $meta) = @_;
+	my $params = _voice_funnel_sound_params($text, $meta);
+	return undef unless $params;
+	my $r = eval { &subs::guide_sound_answer($params) } || {};
+	return undef unless ref $r eq 'HASH' && $r->{'ok'} && defined $r->{'speech'};
+	my $out = { handled => 1, kind => 'sound_query', mode => $params->{'mode'}, speech => $r->{'speech'} };
 	return $out;
 }
 
@@ -5799,6 +5975,16 @@ sub voice_funnel_fast($text, $meta = {}) {
 	# private core.
 	my $security = &voice_funnel_security_answer($text, $meta);
 	return $security if $security;
+	# The Sound panel's own reading: this machine's or a named target's
+	# volume, the default output (current sound target), the other
+	# outputs, the targets list, house channels, house level/profiles,
+	# inputs and counts. Music playback/queue/outputs/effects, Stage
+	# scenes and house devices, patchbay/engine meters, alarm chimes
+	# and every volume command decline in the parser - commands keep
+	# routing to the staged set_volume/set_target plans and the
+	# nudge-volume spoken lane.
+	my $sound = &voice_funnel_sound_answer($text, $meta);
+	return $sound if $sound;
 	# Wave 2's family resolvers: travel distance/nearest/named moment, media
 	# counts/next episode, and the daily shapes. Each returns undef when it is not
 	# sure, so the natural-language Guide keeps the turn.

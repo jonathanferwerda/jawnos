@@ -701,6 +701,20 @@ our @guide_tools_generated = (
 		},
 	},
 	{
+		name => 'sound_query',
+		desc => 'answer a sound question from the Sound panel\'s own reading on this machine, read-only: this machine\'s volume (or one named sound target\'s, in "name"), the default output and microphone as the panel shows them, the other outputs and inputs listed (optionally matching "q"), the sound targets the panel lists (master, house channels, open apps, live streams, other sinks and sources), the house channels music/phone/alarm and their stored levels, the house level and the app sound profiles under it, and counts. Set "mode" to status, volume, output, outputs, targets, channels, profiles, inputs or counts; "device" is local by default and another machine answers only through its own Guide. Music owns playback - what is playing, the queue, Music\'s stream outputs, normalization and effects stay music_query\'s; the patchbay plan and engine meters stay the panel\'s, alarm chimes stay the Clock\'s, and Stage scenes and house devices stay Stage\'s. Changing a level stays with the staged set_volume/set_target actions; this tool only reads, and it never guesses a target',
+		example => '{"action":"sound_query","mode":"status"}',
+		args => {
+			'count' => '5',
+			'device' => 'local',
+			'mode' => 'status',
+			'name' => 'testing',
+			'q' => 'testing',
+			'search' => 'testing',
+			'timestamp' => 'a moment in epoch milliseconds',
+		},
+	},
+	{
 		name => 'agenda',
 		desc => 'answer what is on the person\'s calendar: set "period" to today, tomorrow or this week to list that period\'s appointments, or set "which" to next for their next appointment. It reads only the appointments they can see, grouped by day; never guess an appointment',
 		example => '{"action":"agenda","period":"today"}',

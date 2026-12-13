@@ -998,6 +998,7 @@ sub action_34818 {
 			|| &help::chat_intent_plan($question)
 			|| &help::embedded_intent_plan($question)
 			|| &help::network_intent_plan($question)
+			|| &help::sound_intent_plan($question)
 			|| &help::delayed_intent_plan($question)
 			|| &help::start_intent_plan($question)
 			|| &help::quick_reply_plan($question);
@@ -1900,7 +1901,7 @@ sub action_34818 {
 		my %GUIDE_READ_VERB = map { $_ => 1 } qw(
 			records brief recall agenda note task measure history person place travel
 			weather media translate translate_page translate_languages find lookup
-			play_music show_place where_when data inventory_query warehouse_query budget_query accounting_query market_query email_query gallery_query news_query store_query office_query music_query people_query travel_query appointments_query studio_query synth_query phone_query chat_query embedded_query folders_query network_query health_query security_query
+			play_music show_place where_when data inventory_query warehouse_query budget_query accounting_query market_query email_query gallery_query news_query store_query office_query music_query people_query travel_query appointments_query studio_query synth_query phone_query chat_query embedded_query folders_query network_query health_query security_query sound_query
 		);
 		my %GUIDE_WRITE_VERB = map { $_ => 1 } qw(
 			create update delete promote discard stop app page remote remind schedule
@@ -3740,6 +3741,32 @@ sub action_37749 {
 		($r->{'needs_fingerprint'} ? (needs_fingerprint => 1) : ()),
 		($r->{'ephemeral'} ? (ephemeral => 1) : ()),
 	});
+}
+
+# The sound answer: the Sound panel's own reading on this machine - the
+# default output and its volume and mute, the other outputs and inputs,
+# the named sound targets, the house channels, the house level and app
+# profiles, and counts. Read-only like the network answer (action_37747):
+# it only reads through guide_sound_answer, and changing a level stays
+# with the staged set_volume/set_target actions. The nudge-volume spoken
+# lane is untouched; this route never moves a volume.
+# GET /manager/help/sound_query
+sub action_37750 {
+	my $c = shift;
+	my $r = eval {
+		&subs::guide_sound_answer({
+			mode => $c->param('mode') || '',
+			name => $c->param('name') || '',
+			q => $c->param('q') || '',
+			search => $c->param('search') || '',
+			device => $c->param('device') || '',
+			count => $c->param('count') || '',
+			timestamp => $c->param('timestamp') || '',
+		});
+	} || {};
+	return $c->render(json => { ok => 0, error => ($r->{'error'} || 'I could not read your sound.') })
+		unless ref $r eq 'HASH' && $r->{'ok'};
+	$c->render(json => { ok => 1, speech => ($r->{'speech'} // '') });
 }
 
 # The agenda answer the watch's fast resolver gives, for the Guide window and its

@@ -5842,6 +5842,153 @@ sub network_intent_plan {
 	};
 }
 
+# Turn a clear sound command into its staged sound action: a named house
+# channel or named sound target set to a level or stepped up/down, staged
+# through the declared set_target action; a bare whole-machine volume
+# command keeps the _volume_intent_plan shapes above (the set_volume
+# action, 5..100 as that lane has always declined lower) by delegation.
+# The target name settles only through the Sound panel's own target list
+# (subs::sound_targets, cleaned by GuideSound): exactly one exact or loose
+# match stages, an ambiguous or missing name declines. This plan never
+# writes: it returns {action => 'app', app => 'sound', do => ...} for the
+# executor to stage behind confirmation, and nothing here invokes a sound
+# route or a mixer. Declines: every read question, Music playback, queue,
+# stream-output, normalization and effects shapes (music lanes own them),
+# Stage scenes and house devices, patchbay/engine faders, alarm chimes,
+# choosing a new default output (no staged action settles that; the
+# panel's Set default stays the panel's), and mute/unmute commands.
+sub sound_intent_plan {
+	my ($question) = @_;
+	return undef unless defined $question && length "$question";
+	my $flat = lc "$question";
+	$flat =~ s/[\x{2018}\x{2019}]/'/g;
+	$flat =~ s/\s+/ /g;
+	$flat =~ s/^\s+|\s+$//g;
+	$flat =~ s/^(?:please\s+)//;
+	$flat =~ s/\s*(?:please|now)\s*[.!]*\s*$//;
+	$flat =~ s/[.!]\s*$//;
+	return undef unless length $flat;
+	# Reads never become writes.
+	return undef if $flat =~ /^(?:what|how|when|where|who|why|is|are|was|were|read|list|show|check|tell)\b/;
+	# Neighbours: Stage devices/scenes, the patchbay, the Clock's chimes.
+	return undef if $flat =~ /\bstage\b|\bscenes?\b|\bpatchbay\b|\bengine\b/;
+	return undef if $flat =~ /\bchimes?\b|\balarm\s+(?:sound|tune|ringtone)\b/;
+	# Music playback, queue, outputs, normalization and effects: music's.
+	return undef if $flat =~ /\bqueue\b|\bequali[sz]er\b|\bnormali[sz]\w*\b|\bsubtitles?\b|\bcaptions?\b|\bfull\s*-?\s*screen\b|\btheatre\b|\btheater\b|\beffects?\b/;
+	return undef if $flat =~ /\b(?:play|pause|resume|stop|skip|next|previous)\b/;
+	return undef if $flat =~ /\bmusic\b/ && $flat !~ /\bmusic\s+channel\b/;
+	# Choosing a new default output has no staged action: the panel owns it.
+	return undef if $flat =~ /\bdefault\s+(?:output|speaker|device|microphone|mic|input)\b|\bmake\b[^.]*\bdefault\b/;
+	# Mute/unmute stays with the existing lanes and the Sound window.
+	return undef if $flat =~ /^(?:please\s+)?(?:mute|unmute|silence)\b/;
+
+	my $channel_plan = sub {
+		my ($channel, $params) = @_;
+		return {
+			action => 'app', app => 'sound', do => 'set_target',
+			params => { channel => $channel, kind => 'channel', id => $channel, %{$params} },
+			final => 1,
+		};
+	};
+	# A named house channel: "set the music channel volume to 40",
+	# "turn the alarm channel up by 10", "make the phone channel quieter by 5".
+	if ($flat =~ /\b(music|phone|alarm)\s+channel\b/) {
+		my $channel = $1;
+		if ($flat =~ /\bto\s+(\d{1,3})(?![a-z0-9])/) {
+			my $level = 0 + $1;
+			return undef unless $level >= 0 && $level <= 100;
+			return $channel_plan->($channel, { volume => "$level" });
+		}
+		if ($flat =~ /\b(?:up|louder|higher)\b(?:\s+by\s+(\d{1,3}))?(?![a-z0-9])/) {
+			my $step = defined $1 && length $1 ? 0 + $1 : 10;
+			return undef unless $step >= 1 && $step <= 100;
+			return $channel_plan->($channel, { delta => "$step" });
+		}
+		if ($flat =~ /\b(?:down|quieter|lower)\b(?:\s+by\s+(\d{1,3}))?(?![a-z0-9])/) {
+			my $step = defined $1 && length $1 ? 0 + $1 : 10;
+			return undef unless $step >= 1 && $step <= 100;
+			return $channel_plan->($channel, { delta => '-' . $step });
+		}
+		return undef;
+	}
+
+	# A named sound target from the panel's own list. The name settles
+	# only when the list matches it uniquely (exact first, then loose).
+	my $named_plan = sub {
+		my ($name, $params) = @_;
+		$name =~ s/^\s+|\s+$//g;
+		$name =~ s/^(?:the\s+)//;
+		$name =~ s/\s+(?:volume|level)\s*$//;
+		$name =~ s/\s+please$//;
+		return undef unless length $name && length $name <= 60;
+		return undef if $name =~ /^(?:it|volume|level|sound|house|whole\s+house|music|phone|alarm)$/;
+		my $listing = eval { &subs::_guide_sound_targets('local') };
+		return undef unless ref $listing eq 'HASH' && $listing->{'ok'};
+		my ($pick, $how) = eval { &subs::_guide_sound_find_target($listing->{'targets'}, $name) };
+		return undef unless ref $pick eq 'HASH' && length($how // '');
+		return {
+			action => 'app', app => 'sound', do => 'set_target',
+			params => {
+				channel => ($pick->{'channel'} // 'master'),
+				kind    => ($pick->{'kind'} // ''),
+				id      => ($pick->{'id'} // ''),
+				%{$params},
+			},
+			final => 1,
+		};
+	};
+	my ($name, $params);
+	if ($flat =~ /^(?:set|turn|put|make)\s+(?:the\s+)?volume\s+of\s+(.+?)\s+to\s+(\d{1,3})(?![a-z0-9])/) {
+		my $level = 0 + $2;
+		return undef unless $level >= 0 && $level <= 100;
+		($name, $params) = ($1, { volume => "$level" });
+	}
+	elsif ($flat =~ /^(?:set|turn|put|make)\s+(.+?)(?:'s)?\s+volume\s+to\s+(\d{1,3})(?![a-z0-9])/) {
+		my $level = 0 + $2;
+		return undef unless $level >= 0 && $level <= 100;
+		($name, $params) = ($1, { volume => "$level" });
+	}
+	elsif ($flat =~ /^make\s+(.+?)\s+(louder|quieter)(?:\s+by\s+(\d{1,3}))?(?![a-z0-9])/) {
+		my $step = defined $3 && length $3 ? 0 + $3 : 10;
+		return undef unless $step >= 1 && $step <= 100;
+		($name, $params) = ($1, { delta => ($2 eq 'quieter' ? '-' : '') . $step });
+	}
+	elsif ($flat =~ /^(?:turn|make)\s+(.+?)\s+(up|down)(?:\s+by\s+(\d{1,3}))?(?![a-z0-9])/) {
+		my $step = defined $3 && length $3 ? 0 + $3 : 10;
+		return undef unless $step >= 1 && $step <= 100;
+		($name, $params) = ($1, { delta => ($2 eq 'down' ? '-' : '') . $step });
+	}
+	elsif ($flat =~ /^(?:turn|put)\s+(up|down)\s+(?:the\s+)?(.+?)(?:\s+by\s+(\d{1,3}))?(?![a-z0-9])/) {
+		my $step = defined $3 && length $3 ? 0 + $3 : 10;
+		return undef unless $step >= 1 && $step <= 100;
+		($name, $params) = ($2, { delta => ($1 eq 'down' ? '-' : '') . $step });
+	}
+	if (defined $name) {
+		my $generic = lc $name;
+		$generic =~ s/^\s+|\s+$//g;
+		$generic =~ s/^the\s+//;
+		$generic =~ s/\s+(?:volume|level)\s*$//;
+		if ($generic =~ /^(?:it|volume|level|sound|house|whole\s+house|music|phone|alarm)$/) {
+			# A bare master-volume shape ("turn up the volume"): the
+			# existing clear-intent lane below owns it, unchanged.
+			$name = undef;
+		}
+		else {
+			my $plan = $named_plan->($name, $params);
+			return $plan if $plan;
+			# An unsettled named shape declines outright: it must not fall
+			# through to the bare master-volume shapes below.
+			return undef;
+		}
+	}
+
+	# Bare master volume: the existing clear-intent lane, unchanged.
+	my $volume = _volume_intent_plan($flat);
+	return undef unless $volume;
+	return undef if ($volume->{'do'} // '') eq 'volume';
+	return $volume;
+}
+
 # Turn a clear mark-mail-read command into its staged email action:
 #   "mark all my mail read"
 #   "mark the inbox read"

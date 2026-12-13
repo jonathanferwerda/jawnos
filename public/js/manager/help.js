@@ -460,6 +460,7 @@ function helpActionLabel(a) {
 	if (a.action === 'embedded_query') { return 'Reading your boards…'; }
 	if (a.action === 'network_query') { return 'Reading your network…'; }
 	if (a.action === 'security_query') { return 'Checking your security…'; }
+	if (a.action === 'sound_query') { return 'Reading your sound…'; }
 	if (a.action === 'agenda') { return (String(a.which || '').toLowerCase() === 'next') ? 'Checking your next appointment…' : 'Reading your calendar…'; }
 	if (a.action === 'froggoli_quick') { return 'Finding the next thing…'; }
 	if (a.action === 'shrobbes_stores') { return 'Checking the stores…'; }
@@ -1159,6 +1160,13 @@ function helpDoAction(a, cb, turn, panel) {
 			// and keep an ephemeral answer out of the long-term thread.
 			cb(r.speech || '', r.speech || '', { ok: true, ephemeral: !!r.ephemeral, needs_fingerprint: !!r.needs_fingerprint });
 		}).fail(function () { cb('I could not read your security.', '', { ok: false }); });
+		return;
+	}
+	if (a.action === 'sound_query') {
+		$.get('/manager/help/sound_query', { mode: a.mode || '', name: a.name || '', q: a.q || '', search: a.search || '', device: a.device || '', count: a.count || '', timestamp: a.timestamp || '' }, function (r) {
+			if (!r || r.ok === 0 || r.error) { cb((r && r.error) || 'I could not read your sound.', '', { ok: false }); return; }
+			cb(r.speech || '', r.speech || '', { ok: true });
+		}).fail(function () { cb('I could not read your sound.', '', { ok: false }); });
 		return;
 	}
 	if (a.action === 'agenda') {
