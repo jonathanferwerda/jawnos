@@ -276,7 +276,13 @@ $DOMAIN_MODULE{$_} = 'JawnOS::Domain::HealthLinks' for qw(health_feeling_actions
 	$DOMAIN_MODULE{$_} = 'JawnOS::Domain::TheJawn' for qw(the_jawn_defaults the_jawn_persona the_jawn_speaking_persona the_jawn_relation_for the_jawn_block the_jawn_mirror the_jawn_persona_versions the_jawn_persona_save_draft the_jawn_persona_promote the_jawn_persona_revert the_jawn_persona_preview the_jawn_grants_read the_jawn_grants_write the_jawn_grant_for the_jawn_grant_add the_jawn_grant_revoke the_jawn_may);
 # The Guide's cast: Jawn plus the make-believe characters selected in Health's
 # Guide pill. One JSON data file per character; a broken file falls back to Jawn.
-	$DOMAIN_MODULE{$_} = 'JawnOS::Domain::GuideCharacters' for qw(guide_characters_list guide_character_normalize guide_character_name guide_character_data guide_character_partial guide_character_voice guide_character_role guide_character_setting guide_character_shuffle_id guide_character_shuffle_minutes guide_character_shuffle_minutes_normalize guide_character_shuffle_minutes_list _guide_character_resolved _guide_character_file _guide_character_read);# The persona's bounded mood: pure transition functions plus the one settings
+	$DOMAIN_MODULE{$_} = 'JawnOS::Domain::GuideCharacters' for qw(guide_characters_list guide_character_normalize guide_character_name guide_character_data guide_character_partial guide_character_voice guide_character_role guide_character_setting guide_character_shuffle_id guide_character_shuffle_minutes guide_character_shuffle_minutes_normalize guide_character_shuffle_minutes_list _guide_character_resolved _guide_character_file _guide_character_read);
+
+# The app host: the character the Guide wears for the app in front. The map is
+# house-wide, ships a default per app, and falls through to Alien.
+	$DOMAIN_MODULE{$_} = 'JawnOS::Domain::GuideAppHost' for qw(guide_app_host_defaults guide_app_host_map guide_app_host_for guide_app_host_normalize_app guide_app_host_normalize_character guide_app_host_assign guide_app_hosts_enabled guide_app_host_set_enabled _guide_app_host_known _guide_app_host_overrides _guide_app_host_save_overrides);
+
+# The persona's bounded mood: pure transition functions plus the one settings
 # row the Guide events feed. The voice setting reads the mapped profile.
 	$DOMAIN_MODULE{$_} = 'JawnOS::Domain::TheJawnMood' for qw(the_jawn_mood_neutral the_jawn_mood_normalize the_jawn_mood_decay the_jawn_mood_step the_jawn_mood_name the_jawn_mood_voice_for the_jawn_mood_words_for the_jawn_mood_hour_bias the_jawn_mood_read the_jawn_mood_write the_jawn_mood_event the_jawn_mood_voice the_jawn_mood_words the_jawn_speech_tint the_jawn_speech_tint_live);
 # The persona's house ground: one bounded, principal-only line from the

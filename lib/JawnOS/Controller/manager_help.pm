@@ -640,6 +640,7 @@ sub action_34818 {
 	# one. A named conversation is a thread the person opened by name.
 	$conversation = &subs::guide_conversation_key({
 		base => $conversation, person => $person, device => $device,
+		app => $window_app,
 	});
 	# The page agent: a window the person attached the Guide to. Its visible form
 	# is described below, keyed the way page_agent.js wrote it onto the elements, so
@@ -4021,6 +4022,11 @@ sub _thejawn_bubble_current {
 	$kind = 'agenda' unless !ref $kind && ($kind eq 'rest' || $kind eq 'agenda' || $kind eq 'notice');
 	my %out = (id => $id, text => "$text", kind => $kind, ts => $ts + 0);
 	$out{'until'} = $until + 0 if defined $until;
+	# The character whose voice wrote an agenda line. Absent on a row written
+	# before the stamp or on a notice; the client treats those as current.
+	my $character = $bubble->{'character'} // '';
+	$out{'character'} = $character
+		if !ref $character && $character =~ /^[a-z0-9_]{1,40}$/;
 	# Whether the tick already spoke this line house-wide: a talking screen
 	# must not speak it again in a gap.
 	if (($bubble->{'voiced'} // '') eq '1') { $out{'voiced'} = 1; }

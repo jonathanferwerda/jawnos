@@ -472,8 +472,14 @@ sub health_initiative_speak_tick {
 		# The speech bubble: the same line on every screen showing the
 		# companion, with quick replies there. Written only after the claim
 		# is won, so two machines never bubble the same line twice. It is a
-		# delivery in its own right where a companion can see it.
-		my $bubble_row = { id => join(':', $day, $spoken_count), text => $line, kind => $kind, ts => $now + 0 };
+		# delivery in its own right where a companion can see it. The
+		# character that wrote it rides along: when Shuffle turns, a client
+		# can tell the line is in the last character's voice and stop showing
+		# it as the new one.
+		my $bubble_row = {
+			id => join(':', $day, $spoken_count), text => $line, kind => $kind, ts => $now + 0,
+			character => (eval { &subs::guide_active_character() } || 'jawn')
+		};
 		my $bubble_written = eval {
 			my $json = encode_json($bubble_row);
 			return 0 unless defined $json && length $json;

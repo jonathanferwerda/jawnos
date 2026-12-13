@@ -307,6 +307,7 @@
 #health .health_guide_monitor table { width: 100%; border-collapse: collapse; }
 #health .health_guide_monitor th, #health .health_guide_monitor td { text-align: left; padding: 2px 6px; border-bottom: 1px solid var(--line, rgba(0,0,0,0.2)); }
 #health .health_persona_field { display: flex; flex-direction: column; gap: 2px; font-size: 12px; margin: 4px 0; }
+#health .health_persona_field[hidden] { display: none; }
 #health .health_persona_field input, #health .health_persona_field textarea, #health .health_persona_field select { font: inherit; font-size: 14px; padding: 4px 6px; border-radius: 6px; border: 1px solid var(--line, rgba(0,0,0,0.3)); background: var(--panel-2); color: inherit; }
 #health .health_persona_field textarea { min-height: 54px; resize: vertical; }
 #health .health_persona_axis { display: grid; grid-template-columns: 90px 1fr; gap: 6px; align-items: center; font-size: 12px; }
@@ -454,7 +455,7 @@
 #health .health_symptom_more .health_chip { font-size: 12px; padding: 2px 8px; }
 #health .health_symptom_more .health_chip_on { background: rgba(43,102,102,0.22); }
 #health .health_symptom_label { font-size: 11px; opacity: 0.7; margin: 5px 0 2px 0; }
-#health .health_feel_thread { margin: 2px 0 4px 0; display: flex; flex-direction: column; gap: 4px; max-height: 32vh; overflow-y: auto; }
+#health .health_feel_thread { margin: 2px 0 4px 0; display: flex; flex-direction: column; gap: 6px; flex: 0 1 auto; min-height: 132px; max-height: 46vh; overflow-y: auto; padding: 7px 9px; border: 1px solid var(--line, rgba(0,0,0,0.3)); border-radius: 10px; background: var(--panel-2); }
 #health .health_feel_thread[hidden] { display: none; }
 #health .health_feel_tools { display: flex; flex-wrap: wrap; gap: 6px; }
 #health .health_feel_tools[hidden] { display: none; }
@@ -497,7 +498,7 @@
 			<option value="<%= $s->{'app'} %>"<%= ($s->{'app'} eq ($subject || '')) ? ' selected' : '' %>><%= $s->{'me'} ? &subs::ui('Me') . ' - ' . $s->{'name'} : $s->{'name'} %></option>
 <% } %>
 		</select>
-		<input id="health_feel_text" class="health_input health_feel_input" type="text" placeholder="<%= &subs::ui('excited, discouraged, sore back, headache went away...') %>">
+		<input id="health_feel_text" class="health_input health_feel_input" type="text" autocomplete="off" enterkeyhint="done" placeholder="<%= &subs::ui('excited, discouraged, sore back, headache went away...') %>">
 		<button type="button" id="health_feel_save" class="health_action"><%= &subs::ui('Record') %></button>
 	</div>
 	<div class="health_stage">
@@ -752,6 +753,11 @@
 <% } %>
 			</select>
 		</label>
+		<label class="health_source_toggle" for="health_guide_app_hosts">
+			<input type="checkbox" id="health_guide_app_hosts"<% if ($guide_app_hosts) { %> checked<% } %>>
+			<%= &subs::ui('Let each app choose the Guide') %>
+		</label>
+		<div class="health_note"><%= &subs::ui('Health is the Doctor, Music is Canary, Market and Accounting are Strawbeery, the controller roster is Scarapy, and the technical windows are Leo-nard. Any app with no host belongs to Alien.') %></div>
 		<label class="health_source_toggle" for="health_thejawn_companion">
 			<input type="checkbox" id="health_thejawn_companion"<% if ($thejawn_companion) { %> checked<% } %>>
 			<%= &subs::ui('Show Jawn on the desktop') %>

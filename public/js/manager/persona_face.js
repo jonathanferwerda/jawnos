@@ -1946,6 +1946,39 @@ function thejawnFaceFetchShuffle(slot) {
 	return thejawnFaceShuffleCache.promise;
 }
 
+/* Tell the host surfaces who the new slot put on the glass. The face swap is
+   only half a character change: the desktop bubble's "Ask ..." and the
+   associate's greeting ride on the shell's hidden persona spans, which were
+   written when the page loaded. The event carries the resolved speaking
+   persona so thejawn_companion.js and Health can rewrite that text at once,
+   without a reload. */
+function thejawnFaceAnnounceCharacter(data) {
+	if (!data || typeof document === 'undefined' || !document.dispatchEvent) { return false; }
+	var agenda = [];
+	if (Object.prototype.toString.call(data.agenda) === '[object Array]') {
+		for (var i = 0; i < data.agenda.length; i++) {
+			var line = String(data.agenda[i] == null ? '' : data.agenda[i]);
+			if (line.replace(/^\s+|\s+$/g, '')) { agenda.push(line); }
+		}
+	}
+	var detail = {
+		id: String(data.id || ''),
+		value: String(data.value || ''),
+		name: String(data.name || ''),
+		role: String(data.role || ''),
+		selfDescription: String(data.self_description || ''),
+		agenda: agenda
+	};
+	try {
+		document.dispatchEvent(new CustomEvent('jawnos:character-changed', { detail: detail }));
+	}
+	catch (e) {
+		/* A browser without CustomEvent still gets the face; the words wait
+		   for the next page render. */
+	}
+	return true;
+}
+
 function thejawnFaceWatchShuffle(svg) {
 	if (!svg || typeof fetch !== 'function') { return false; }
 	var state = svg.__thejawnFace;
@@ -1958,6 +1991,7 @@ function thejawnFaceWatchShuffle(svg) {
 	thejawnFaceFetchShuffle(slot).then(function (data) {
 		if (!data || !data.html) { state.shuffleBusy = false; return; }
 		thejawnFaceSwapAndMount(svg, data.html, thejawnFaceTransitionForSlot(slot), { mood: state.mood, daily: true, shuffle: true, shuffleMinutes: state.opts.shuffleMinutes });
+		thejawnFaceAnnounceCharacter(data);
 	});
 	return true;
 }

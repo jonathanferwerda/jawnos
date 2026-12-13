@@ -1147,9 +1147,14 @@ function thejawnCompanionMountFace(el, force) {
 		var outfit = (character === 'jawn' && typeof thejawnOutfitForDay == 'function')
 			? thejawnOutfitForDay(thejawnDayIndex())
 			: ((typeof thejawnFaceOutfitFor == 'function') ? thejawnFaceOutfitFor(svg) : (svg.getAttribute('data-default-outfit') || undefined));
+		/* What is mounted (an app host's face, or the house choice) lives in
+		   data-face-choice; data-character-choice stays the house setting.
+		   The house row is only the seed. */
+		var faceChoice = String(el.attr('data-face-choice') || '');
+		if (!faceChoice) { faceChoice = String(el.attr('data-character-choice') || ''); }
 		thejawnFaceMount(svg, { mood: thejawnCompanionHomeMood, outfit: outfit, daily: true,
 			motion: status,
-			shuffle: (el.attr('data-character-choice') || character) === 'shuffle',
+			shuffle: faceChoice === 'shuffle',
 			shuffleMinutes: parseFloat(el.attr('data-shuffle-minutes')) || 720 });
 	}
 }
@@ -1348,9 +1353,36 @@ function thejawnCompanionSize(size) {
    like this / Less often are the learned verdicts, × just settles it. */
 var thejawnBubbleTimer = null;
 var thejawnBubbleShownId = '';
+var thejawnCompanionCharacterSeen = '';
+var thejawnCompanionAppHostActive = false;
 
 function thejawnBubbleEl() {
 	return $('#thejawn_companion .thejawn_bubble');
+}
+
+/* The character on the glass right now. Shuffle's event sets it before the
+   swap's transition finishes; otherwise the mounted rig names itself. */
+function thejawnCompanionCharacterId() {
+	if (thejawnCompanionCharacterSeen) { return thejawnCompanionCharacterSeen; }
+	var el = thejawnCompanionEl();
+	var svg = el.find('svg')[0];
+	var id = svg ? String(svg.getAttribute('data-character') || '') : '';
+	if (!id) {
+		var choice = String(el.attr('data-character-choice') || '');
+		if (choice && choice !== 'shuffle') { id = choice; }
+	}
+	return id;
+}
+
+/* An initiative agenda line was written in the old character's voice; once
+   Shuffle has turned, showing it under the new name would put the last
+   character's words in this one's mouth. Notices and health hints are not
+   persona lines, so they stay. Pure, so a test drives it. */
+function thejawnBubbleCharacterStale(bubble, character) {
+	if (!bubble || String(bubble.kind || '') !== 'agenda') { return false; }
+	var wrote = String(bubble.character || '');
+	var now = String(character || '');
+	return !!(wrote && now && wrote !== now);
 }
 
 /* The composer starts on one line and grows as the words wrap, using the
@@ -1622,6 +1654,10 @@ var thejawnBubbleHiddenId = '';
 
 function thejawnBubbleShow(bubble, focusInput) {
 	if (!thejawnBubbleFresh(bubble, Date.now())) { return; }
+	if (thejawnBubbleCharacterStale(bubble, thejawnCompanionCharacterId())) {
+		thejawnBubbleHide(true);
+		return;
+	}
 	if (thejawnBubbleChatOpen) { return; }
 	var el = thejawnBubbleEl();
 	if (!el.length) { return; }
@@ -1635,6 +1671,7 @@ function thejawnBubbleShow(bubble, focusInput) {
 	el.find('.thejawn_bubble_text').text(String(bubble.text || ''));
 	el.attr('data-bubble-id', id);
 	el.attr('data-kind', kind);
+	el.attr('data-character', String(bubble.character || ''));
 	/* Notices and local words carry no budget verdict to give. */
 	var verdicts = (kind === 'rest' || kind === 'agenda');
 	el.find('.thejawn_bubble_more, .thejawn_bubble_less').css('display', verdicts ? '' : 'none');
@@ -1662,6 +1699,7 @@ function thejawnBubbleShowLocal(text, focusInput) {
 	el.find('.thejawn_bubble_text').text(String(text || ''));
 	el.attr('data-bubble-id', '');
 	el.attr('data-kind', 'local');
+	el.attr('data-character', '');
 	el.find('.thejawn_bubble_more, .thejawn_bubble_less').css('display', 'none');
 	el.removeAttr('hidden');
 	thejawnBubbleGrowInput(el.find('.thejawn_bubble_input').first());
@@ -1688,6 +1726,143 @@ function thejawnCompanionPersonaState() {
 	};
 }
 
+/* Shuffle can change who is on the glass while the shell's persona text still
+   names the character the page loaded with. Write the live name, self line and
+   agenda into the same hidden spans the bubble greeting and the associate read,
+   and retitle the composer, so the person asks the character they can see and
+   the next answer comes from that character. */
+function thejawnCompanionApplyPersona(data) {
+	if (!data) { return false; }
+	var name = $.trim(String(data.name || ''));
+	if (!name) { return false; }
+	if (data.id) { thejawnCompanionCharacterSeen = String(data.id); }
+	var panels = $('.assistant_view');
+	if (panels.length) {
+		panels.find('.thejawn_persona_name').text(name);
+		panels.find('.assistant_speaker_name').text(name);
+		if (typeof data.selfDescription === 'string') {
+			panels.find('.thejawn_persona_self').text(data.selfDescription);
+		}
+		if (data.agenda && typeof data.agenda.length === 'number') {
+			var agenda = [];
+			for (var i = 0; i < data.agenda.length; i++) {
+				var line = $.trim(String(data.agenda[i] == null ? '' : data.agenda[i]));
+				if (line) { agenda.push(line); }
+			}
+			panels.find('.thejawn_persona_agenda').text(JSON.stringify(agenda));
+		}
+		if (typeof jawnosGuidePanelsRefresh === 'function') { jawnosGuidePanelsRefresh(); }
+	}
+	var el = thejawnCompanionEl();
+	if (el.length) {
+		var ask = (typeof jawnosT === 'function') ? jawnosT('Ask') : 'Ask';
+		el.attr('aria-label', name);
+		el.find('.thejawn_bubble_input')
+			.attr('placeholder', ask + ' ' + name + '\u2026')
+			.attr('aria-label', ask + ' ' + name);
+	}
+	var bubble = thejawnBubbleEl();
+	if (bubble.length && !bubble.attr('hidden') && !thejawnBubbleChatOpen) {
+		var kind = String(bubble.attr('data-kind') || '');
+		var stale = thejawnBubbleCharacterStale(
+			{ kind: kind, character: bubble.attr('data-character') || '' },
+			thejawnCompanionCharacterSeen);
+		if (stale) {
+			/* The line on screen is the old character's voice. Put the new
+			   character's greeting there now, rather than leaving the last
+			   character's words under the new name. */
+			thejawnBubbleShownId = '';
+			thejawnBubbleHiddenId = '';
+			thejawnBubbleShowLocal(thejawnGreetingLine(thejawnCompanionPersonaState()), false);
+		}
+		else if (kind === 'local') {
+			/* His greeting is his own words, so it changes with him at once
+			   instead of waiting for the next click. */
+			bubble.find('.thejawn_bubble_text').text(thejawnGreetingLine(thejawnCompanionPersonaState()));
+			thejawnBubbleGrowInput(bubble.find('.thejawn_bubble_input').first());
+			thejawnBubblePlace(el);
+		}
+	}
+	return true;
+}
+
+/* persona_face.js draws the new slot's rig and announces the same speaking
+   persona that goes with it; the bubble and the associate read that now.
+   A Health pill or room face may still be shuffling while the companion is an
+   app host (Health in front), so a house-shuffle announcement must not rename
+   the app host on the glass. */
+if (typeof document !== 'undefined' && document.addEventListener) {
+	document.addEventListener('jawnos:character-changed', function (e) {
+		var detail = e && e.detail;
+		if (!detail) { return; }
+		if (thejawnCompanionAppHostActive && String(detail.value || '') === 'shuffle') { return; }
+		thejawnCompanionApplyPersona(detail);
+	});
+}
+
+/* Adopt the face an app host (or the house) names. The argument is the
+   /manager/wellness?app_host= reply: it carries the effective choice
+   (`value`: a character id, or `shuffle` from the house slot), the resolved
+   character and its rendered rig (`html`), and the speaking persona. The
+   mounted choice lives in data-face-choice; data-character-choice stays the
+   house setting, so a later house change is not lost while an app is in
+   front. */
+var thejawnCompanionFaceSwaps = 0;
+
+function thejawnCompanionAdoptCharacter(data) {
+	if (!data || typeof data !== 'object') { return false; }
+	var el = thejawnCompanionEl();
+	if (!el.length) { return false; }
+	/* A chat assignment can name an app that is not in front, while the
+	   person is looking at a different one: keep the face they can see; the
+	   follow tick will adopt the new host when that app is raised. */
+	var frontApp = (typeof thejawnCompanionFrontApp === 'function') ? thejawnCompanionFrontApp() : '';
+	var replyApp = (data.app === undefined || data.app === null) ? null : String(data.app);
+	if (String(data.source || '') === 'app' && replyApp !== null && replyApp !== frontApp) {
+		return false;
+	}
+	var character = String(data.character || data.id || '');
+	var choice = String(data.value == null ? character : data.value);
+	if (!choice) { choice = character; }
+	/* Shuffle belongs to the house. An app host always names a character,
+	   and its face must stay put rather than rotate on the half-day slot. */
+	var shuffle = choice === 'shuffle' && String(data.source || 'house') !== 'app';
+	thejawnCompanionAppHostActive = String(data.source || '') === 'app';
+	if (choice) { el.attr('data-face-choice', choice); }
+	var minutes = parseFloat(data.minutes);
+	if (isFinite(minutes) && minutes > 0) {
+		el.attr('data-shuffle-minutes', String(minutes));
+	}
+	var svg = el.find('svg')[0];
+	if (svg && data.html && typeof thejawnFaceSwapAndMount == 'function') {
+		var mood = el.attr('data-mood') || svg.getAttribute('data-mood') || 'calm';
+		var effect = 'poof';
+		if (typeof THEJAWN_FACE_TRANSITIONS !== 'undefined' && THEJAWN_FACE_TRANSITIONS.length) {
+			effect = THEJAWN_FACE_TRANSITIONS[thejawnCompanionFaceSwaps % THEJAWN_FACE_TRANSITIONS.length];
+		}
+		thejawnCompanionFaceSwaps++;
+		thejawnFaceSwapAndMount(svg, data.html, effect, {
+			mood: mood, daily: true,
+			shuffle: shuffle,
+			shuffleMinutes: parseFloat(el.attr('data-shuffle-minutes')) || 720
+		});
+	}
+	thejawnCompanionApplyPersona({
+		id: String(data.id || character),
+		name: String(data.name || ''),
+		role: String(data.role || ''),
+		selfDescription: String(data.self_description == null ? '' : data.self_description),
+		agenda: (data.agenda && typeof data.agenda.length === 'number') ? data.agenda : []
+	});
+	/* The reply names the app it answered for (POST /manager/wellness
+	   carries it too). Record it, so the next follow tick notices when the
+	   app in front is not the one just adopted. */
+	if (data.app !== undefined && data.app !== null) {
+		thejawnCompanionFollowAppSeen = String(data.app);
+	}
+	return true;
+}
+
 /* A click toggles the bubble: a fresh server bubble when there is one,
    his greeting bubble otherwise. Hiding by click is remembered for this
    screen, so the next poll does not resurrect it. */
@@ -1704,7 +1879,9 @@ function thejawnBubbleToggle() {
 		type: 'GET',
 		dataType: 'json',
 		success: function (r) {
-			if (r && r.bubble) { thejawnBubbleShow(r.bubble, true); }
+			if (r && r.bubble && !thejawnBubbleCharacterStale(r.bubble, thejawnCompanionCharacterId())) {
+				thejawnBubbleShow(r.bubble, true);
+			}
 			else { thejawnBubbleShowLocal(thejawnGreetingLine(thejawnCompanionPersonaState()), true); }
 		},
 		error: function () {
@@ -1840,7 +2017,7 @@ function thejawnBubblePoll() {
 		type: 'GET',
 		dataType: 'json',
 		success: function (r) {
-			if (r && r.bubble) {
+			if (r && r.bubble && !thejawnBubbleCharacterStale(r.bubble, thejawnCompanionCharacterId())) {
 				if (!thejawnBubbleChatOpen) {
 					thejawnBubbleMaybeSpeak(r.bubble);
 					thejawnBubbleShow(r.bubble);
@@ -2272,6 +2449,57 @@ function thejawnCompanionAvoid() {
 	return true;
 }
 
+/* --- following the app in front -------------------------------------------
+   A character is the Guide's face for the app currently in front. The
+   avoidance tick asks topWindow() which app is raised ('' when the desktop
+   is bare), and the server resolves that to an app host or the house choice.
+   The check is throttled to about every 700ms and only fetches when the app
+   changed; a sequence number drops a reply that answers an older app. */
+var thejawnCompanionFollowAt = 0;
+var thejawnCompanionFollowAppSeen = null;
+var thejawnCompanionFollowSeq = 0;
+var THEJAWN_COMPANION_FOLLOW_MS = 700;
+
+function thejawnCompanionFrontApp() {
+	if (typeof topWindow != 'function') { return ''; }
+	var app = topWindow();
+	return app ? String(app) : '';
+}
+
+function thejawnCompanionFollowApp(force) {
+	var el = thejawnCompanionEl();
+	if (!el.length || el.css('display') === 'none') { return false; }
+	var now = Date.now();
+	if (!force && now - thejawnCompanionFollowAt < THEJAWN_COMPANION_FOLLOW_MS) { return false; }
+	var app = thejawnCompanionFrontApp();
+	if (!force && thejawnCompanionFollowAppSeen !== null && app === thejawnCompanionFollowAppSeen) { return false; }
+	thejawnCompanionFollowAt = now;
+	thejawnCompanionFollowAppSeen = app;
+	var seq = ++thejawnCompanionFollowSeq;
+	$.ajax({
+		url: '/manager/wellness?app_host=' + encodeURIComponent(app),
+		type: 'GET',
+		dataType: 'json',
+		success: function (r) {
+			/* Only the newest app's answer may change a face. */
+			if (seq !== thejawnCompanionFollowSeq) { return; }
+			if (!r || r.ok === false || !r.character) { return; }
+			var wantCharacter = String(r.character);
+			var wantChoice = String(r.value == null ? wantCharacter : r.value);
+			var haveCharacter = thejawnCompanionCharacterId();
+			var haveChoice = String(el.attr('data-face-choice') || el.attr('data-character-choice') || '');
+			if (wantCharacter !== haveCharacter || wantChoice !== haveChoice) {
+				thejawnCompanionAdoptCharacter(r);
+			}
+		},
+		error: function () {
+			/* A failed check is not a known app: try again on the next tick. */
+			if (seq === thejawnCompanionFollowSeq) { thejawnCompanionFollowAppSeen = null; }
+		}
+	});
+	return true;
+}
+
 function thejawnCompanionAvoidTick() {
 	if (thejawnCompanionGazeIdle(Date.now(), thejawnCompanionLastMoveAt, thejawnCompanionGazeIdleMs)) {
 		var el = thejawnCompanionEl();
@@ -2295,6 +2523,7 @@ function thejawnCompanionAvoidTick() {
 		var watchSvg = drag_el.find('svg')[0];
 		if (watchSvg) { thejawnFaceWatchShuffle(watchSvg); }
 	}
+	thejawnCompanionFollowApp();
 	thejawnCompanionChaseIdleTick();
 	thejawnCompanionAvoid();
 }
@@ -2629,6 +2858,11 @@ function thejawnCompanionSet(on) {
 	} else {
 		thejawnCompanionAvoidStop();
 		thejawnBubbleStop();
+		/* A fresh turn-on checks the app in front again, even if it is the
+		   one he was last following. */
+		thejawnCompanionFollowAt = 0;
+		thejawnCompanionFollowAppSeen = null;
+		thejawnCompanionFollowSeq++;
 		thejawnCompanionMenuClose();
 		thejawnCompanionHideClearTimers();
 		thejawnCompanionHideState = '';

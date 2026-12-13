@@ -65,7 +65,13 @@
 </div>
 <%# The Guide's associate ships as a hidden shell here, then assistantInitializer
     moves it into #browser with the windows, so its z-index orders with theirs and
-    a window can cover it, or it a window, by the last press. %>
+    a window can cover it, or it a window, by the last press. The persona the
+    greeting speaks in is read once here, before the header, so the header can
+    name the speaker the way Pen's room bar does. %>
+	<% my $assistant_persona = eval { &subs::the_jawn_speaking_persona({}) } || {}; %>
+	<% my $assistant_persona_name = (ref $assistant_persona eq 'HASH' && defined $assistant_persona->{'name'} && length $assistant_persona->{'name'}) ? $assistant_persona->{'name'} : 'Jawn'; %>
+	<% my $assistant_persona_self = (ref $assistant_persona eq 'HASH' && defined $assistant_persona->{'self_description'} && !ref $assistant_persona->{'self_description'}) ? $assistant_persona->{'self_description'} : ''; %>
+	<% my $assistant_persona_agenda = (ref $assistant_persona eq 'HASH' && ref $assistant_persona->{'agenda'} eq 'ARRAY') ? encode_json($assistant_persona->{'agenda'}) : '[]'; $assistant_persona_agenda =~ s{<}{\\u003c}g; %>
 	<div id="assistant_view" class="assistant_view" data-tile-kind="assistant" conversation="assistant" style="position:fixed;display:none;background-color:var(--panel);border:solid;border-radius:8px;box-shadow:0 8px 26px rgba(0,0,0,.35);overflow:hidden;">
 		<div class="assistant_header top_navbar" data-appt-tint="yes" hint="Drag here to move this associate" style="position:absolute;top:0;left:0;right:0;display:flex;align-items:center;gap:6px;padding:0 6px;box-sizing:border-box;border-bottom:1px solid var(--line);border-radius:8px 8px 0 0;background-color:var(--window, var(--panel));color:var(--ink);--appt-dark:var(--window);--appt-dark-ink:var(--ink);">
 			<%# Minimize and close wear the window's own controls: the same icon set
@@ -75,6 +81,8 @@
 			<% my $assistant_close_icon = &subs::icon_path('close', ''); %>
 			<img src="<%= &subs::icon_for('/images/make believe/assistant.png') %>" jawnos_icon="/images/make believe/assistant.png" class="little_thumb assistant_anchor" hint="Drag me onto a picture and the guide will look at it, or onto an icon or control and it will explain it">
 			<span class="assistant_title" style="flex:1;font-weight:bold;line-height:normal;opacity:.85;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">Guide's associate</span>
+			<span class="assistant_speaker" hint="Who this Guide chat is with" style="flex:0 1 auto;max-width:42%;font-size:11px;line-height:normal;opacity:.8;border:1px solid var(--line);border-radius:10px;padding:1px 6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">with <b class="assistant_speaker_name"><%= $assistant_persona_name %></b></span>
+			<span class="assistant_panels hover" hint="All Guide chats" style="cursor:var(--jawnos-cursor-pointer, pointer);font-size:15px;line-height:1;opacity:.6;padding:0 3px;">☰</span>
 			<span class="assistant_page_badge" style="display:none;font-size:11px;opacity:.75;border:1px solid var(--line);border-radius:10px;padding:1px 6px;white-space:nowrap;" hint="<%= &subs::ui('This associate can read and fill the window in front of you') %>"><%= &subs::lang('page_agent') %></span>
 			<% my $guide_confirm = &subs::setting_grabber({ app => '__president', setting => 'guide_confirm', device => 'all' }); %>
 			<span class="assistant_new hover" hint="Open another associate, with its own thread" style="cursor:var(--jawnos-cursor-pointer, pointer);font-size:16px;font-weight:bold;line-height:1;opacity:.6;padding:0 3px;">+</span>
@@ -117,10 +125,6 @@
 		<%# The persona the greeting speaks in (thejawn_companion.js
 		    thejawnGreetingLine): name, self line and agenda, shipped with the
 		    panel so a first-open greeting is his words, never a stock hello. %>
-		<% my $assistant_persona = eval { &subs::the_jawn_speaking_persona({}) } || {}; %>
-		<% my $assistant_persona_name = (ref $assistant_persona eq 'HASH' && defined $assistant_persona->{'name'} && length $assistant_persona->{'name'}) ? $assistant_persona->{'name'} : 'Jawn'; %>
-		<% my $assistant_persona_self = (ref $assistant_persona eq 'HASH' && defined $assistant_persona->{'self_description'} && !ref $assistant_persona->{'self_description'}) ? $assistant_persona->{'self_description'} : ''; %>
-		<% my $assistant_persona_agenda = (ref $assistant_persona eq 'HASH' && ref $assistant_persona->{'agenda'} eq 'ARRAY') ? encode_json($assistant_persona->{'agenda'}) : '[]'; $assistant_persona_agenda =~ s{<}{\\u003c}g; %>
 		<span class="thejawn_persona_name" style="display:none;"><%= $assistant_persona_name %></span>
 		<span class="thejawn_persona_self" style="display:none;"><%= $assistant_persona_self %></span>
 		<span class="thejawn_persona_agenda" style="display:none;"><%== $assistant_persona_agenda %></span>
@@ -293,7 +297,8 @@
 	}
 	</style>
 	<div id="thejawn_companion" role="button" tabindex="0" aria-label="<%= $companion_name %>"
-		data-character-choice="<%= $companion_character %>" data-shuffle-minutes="<%= $companion_shuffle_minutes %>"
+		data-character-choice="<%= $companion_character %>" data-face-choice="<%= $companion_character %>"
+		data-shuffle-minutes="<%= $companion_shuffle_minutes %>"
 		data-on="<%= $companion_on ? 'on' : 'off' %>" data-mood="<%= $companion_mood %>" data-size="<%= $companion_size %>"
 		data-status="<%= $companion_status %>" data-compact="<%= $companion_compact %>"
 		style="position:fixed;right:16px;bottom:64px;width:<%= $companion_dim->[0] %>px;height:<%= $companion_dim->[1] %>px;z-index:990000;display:<%= $companion_on ? '' : 'none' %>;">

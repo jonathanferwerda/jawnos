@@ -674,7 +674,7 @@ function assistantInitializer() {
 			// a few pixels of travel before a drag begins (with the touch threshold in
 			// touch-threshold.js), so a tap never moves the panel
 			distance: 8,
-			cancel: '.assistant_anchor, .assistant_new, .assistant_close, .assistant_minimize, .assistant_config, .assistant_confirm, .assistant_confirm_delete, .assistant_staged_open, input, button, label, textarea',
+			cancel: '.assistant_anchor, .assistant_new, .assistant_panels, .assistant_close, .assistant_minimize, .assistant_config, .assistant_confirm, .assistant_confirm_delete, .assistant_staged_open, input, button, label, textarea',
 			start: function (e, ui) {
 				var p = $(this);
 				dragFrom = { x: e.pageX, y: e.pageY };

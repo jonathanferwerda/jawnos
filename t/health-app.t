@@ -440,6 +440,10 @@ like($template, qr/id="health_feel_thread"/, 'the prompt has a conversation area
 my $thread_at = index($template, 'id="health_feel_thread"');
 my $input_at = index($template, 'id="health_feel_text"');
 ok($thread_at >= 0 && $input_at > $thread_at, 'the input sits under the conversation');
+like($template, qr/id="health_feel_text"[^>]*enterkeyhint="done"/, 'the feeling input asks the keyboard for a done key');
+like($template, qr/\.health_feel_thread \{[^}]*min-height: 132px/s, 'the conversation keeps a visible floor');
+like($js_source, qr/\$\(document\)\.on\('keydown', '#health_feel_text'/, 'Enter is handled on the feeling input');
+like($js_source, qr/e\.key !== 'Enter' && e\.which !== 13/, 'only Enter records the line');
 like($template, qr/id="health_feel_hide"/, 'the conversation can fold');
 like($template, qr/id="health_feel_clear"/, 'and clear to a new topic');
 like($js_source, qr/function healthEnsureViewForZone/, 'a new symptom turns the body to its side');

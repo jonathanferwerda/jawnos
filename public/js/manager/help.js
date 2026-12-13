@@ -392,6 +392,7 @@ function helpActionLabel(a) {
 	if (a.action === 'find') { return 'Searching for “' + (a.query || '') + '”…'; }
 	if (a.action === 'lookup') { return 'Looking up “' + (a.query || '') + '” in your records…'; }
 	if (a.action === 'open_app') { return 'Opening ' + (a.app || 'the app') + '…'; }
+	if (a.action === 'app_host') { return 'Putting ' + (a.character || 'this character') + ' in charge of ' + (a.app || 'the app') + '…'; }
 	if (a.action === 'close_windows') { return 'Closing ' + (a.all ? 'the windows' : (a.app || 'the window')) + '…'; }
 	if (a.action === 'play_music') { return 'Looking for “' + (a.query || '') + '” to play…'; }
 	if (a.action === 'show_place') { return 'Finding ' + (a.place || 'the place') + ' on the map…'; }
@@ -551,6 +552,36 @@ function helpDoAction(a, cb, turn, panel) {
 			if (r && r.permitted === 0) { cb('That app is hidden here, so I left it shut.', 'That one is hidden here — I left it shut.', { ok: false }); return; }
 			open();
 		}).fail(open);
+		return;
+	}
+	if (a.action === 'app_host') {
+		// A character can be put in charge of an app: the Guide takes that face
+		// and voice whenever the app is in front. With no character named, "you"
+		// is the character on the glass right now. The wellness route owns the
+		// assignment; its reply is the same shape the app-follow reads.
+		if (!a.app) { cb('I did not catch which app.', '', { ok: false }); return; }
+		var speaker = '';
+		if (!a.character && typeof thejawnCompanionCharacterId === 'function') {
+			speaker = thejawnCompanionCharacterId() || '';
+		}
+		$.post('/manager/wellness', { op: 'app_host', app: a.app, value: a.character || speaker || '' }, function (r) {
+			if (!r || typeof r !== 'object' || r.ok === 0 || r.error) { cb((r && r.error) || 'I could not put anyone in charge of that app.', '', { ok: false }); return; }
+			var name = r.name || a.character || 'the character';
+			var app = r.app || a.app;
+			if (typeof thejawnCompanionAdoptCharacter === 'function') {
+				thejawnCompanionAdoptCharacter(r);
+			}
+			else if (typeof thejawnCompanionApplyPersona === 'function') {
+				thejawnCompanionApplyPersona({
+					id: String(r.id || r.character || a.character || ''),
+					name: String(r.name || a.character || ''),
+					role: String(r.role || ''),
+					selfDescription: String(r.self_description == null ? '' : r.self_description),
+					agenda: (r.agenda && typeof r.agenda.length === 'number') ? r.agenda : []
+				});
+			}
+			cb('Put ' + name + ' in charge of the ' + app + ' app.', 'Done — ' + name + ' is in charge of the ' + app + ' app.', { ok: true });
+		}).fail(function () { cb('I could not put anyone in charge of that app.', '', { ok: false }); });
 		return;
 	}
 	if (a.action === 'close_windows') {

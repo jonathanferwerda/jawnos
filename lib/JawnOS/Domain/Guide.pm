@@ -2067,8 +2067,19 @@ my $GUIDE_AMBIENT_CONVERSATIONS = { '' => 1, thejawn_bubble => 1, help => 1 };
 
 # The character the Guide is wearing right now. The stored choice is a
 # house-wide setting; Shuffle resolves to this slot's avatar so a thread follows
-# the character the person is actually talking to.
+# the character the person is actually talking to. When an app is in front and
+# app hosts are on, that app's character wins over the house choice.
 sub guide_active_character {
+	my ($opts) = @_;
+	$opts = {} unless ref $opts eq 'HASH';
+	my $app = (defined $opts->{'app'} && !ref $opts->{'app'}) ? "$opts->{'app'}" : '';
+	if (length $app) {
+		my $enabled = eval { &subs::guide_app_hosts_enabled() };
+		if ($enabled) {
+			my $host = eval { &subs::guide_app_host_for($app) };
+			return $host if defined $host && !ref $host && length $host;
+		}
+	}
 	my $raw = &subs::guide_character_setting('guide_character');
 	my $id = eval { &subs::guide_character_normalize($raw) } // 'jawn';
 	$id = eval { &subs::guide_character_shuffle_id() } || 'jawn' if $id eq 'shuffle';
@@ -2088,7 +2099,8 @@ sub guide_conversation_key {
 	return substr($base, 0, $GUIDE_MEMORY_MAX_KEY)
 		if length $base && !$GUIDE_AMBIENT_CONVERSATIONS->{$base};
 	my $character = (defined $opts->{'character'} && !ref $opts->{'character'}
-		&& length $opts->{'character'}) ? "$opts->{'character'}" : &guide_active_character();
+		&& length $opts->{'character'}) ? "$opts->{'character'}"
+		: &guide_active_character({ app => $opts->{'app'} });
 	$character = lc $character;
 	$character =~ s/[^a-z0-9_]//g;
 	$character = 'jawn' unless length $character;

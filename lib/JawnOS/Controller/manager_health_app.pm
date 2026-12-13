@@ -491,6 +491,66 @@ sub _health_persona_fields {
 	};
 }
 
+# The reply a character swap sends back: the rendered rig plus the speaking
+# persona (name, part and self line) the client writes into the hidden greeting
+# spans. Shuffle's slot turning uses the same reply, so the bubble's "Ask ..."
+# and the associate's greeting follow the character on the glass, not the one
+# the page was rendered with. `minutes` rides along only for a cadence change.
+sub _health_guide_character_reply {
+	my ($c, $value, $minutes) = @_;
+	my $partial = &subs::guide_character_partial($value);
+	my $data = &subs::guide_character_data($value);
+	my $html = $c->render_to_string(
+		template => $partial,
+		($data && $partial eq 'persona/character') ? (character => $data) : ()
+	);
+	my $speaking = eval { &subs::the_jawn_speaking_persona({ character => $value }) } || {};
+	my $name = (ref $speaking eq 'HASH' && defined $speaking->{'name'} && !ref $speaking->{'name'}) ? $speaking->{'name'} : &subs::guide_character_name($value);
+	my $role = (ref $speaking eq 'HASH' && defined $speaking->{'role'} && !ref $speaking->{'role'}) ? $speaking->{'role'} : '';
+	my $self = (ref $speaking eq 'HASH' && defined $speaking->{'self_description'} && !ref $speaking->{'self_description'}) ? $speaking->{'self_description'} : '';
+	my $agenda = (ref $speaking eq 'HASH' && ref $speaking->{'agenda'} eq 'ARRAY') ? $speaking->{'agenda'} : [];
+	my %reply = (
+		ok => 1, value => $value, id => &subs::_guide_character_resolved($value),
+		html => $html, name => $name, role => $role,
+		self_description => $self, agenda => $agenda
+	);
+	$reply{'minutes'} = $minutes if defined $minutes;
+	return \%reply;
+}
+
+# The app host reply: the house choice (which the desktop companion keeps), the
+# character in charge of the app in front, and the rendered rig and speaking
+# persona for it. `source` says which one won, so the client knows whether an
+# app swap or the house choice put the face on the glass.
+sub _health_guide_app_host_reply {
+	my ($c, $app) = @_;
+	my $enabled = &subs::guide_app_hosts_enabled() ? 1 : 0;
+	my $asked = (defined $app && !ref $app) ? "$app" : '';
+	$asked =~ s/^\s+|\s+$//g;
+	my $normalized = &subs::guide_app_host_normalize_app($asked);
+	my $app_id = length $normalized ? $normalized : $asked;
+	my $host = '';
+	if ($enabled && length $app_id) {
+		$host = &subs::guide_app_host_for($app_id);
+	}
+	$host = '' unless defined $host && !ref $host && length $host;
+	my $house = &subs::guide_character_normalize(&subs::guide_character_setting('guide_character'));
+	my $house_character = &subs::_guide_character_resolved($house);
+	my $value = length($host) ? $host : $house;
+	my $character = length($host) ? $host : $house_character;
+	my $reply = _health_guide_character_reply($c, $value);
+	$reply->{'enabled'} = $enabled;
+	$reply->{'app'} = $app_id;
+	$reply->{'host'} = $host;
+	$reply->{'character'} = $character;
+	$reply->{'value'} = $value;
+	$reply->{'house'} = $house;
+	$reply->{'house_character'} = $house_character;
+	$reply->{'source'} = length($host) ? 'app' : 'house';
+	$reply->{'minutes'} = &subs::guide_character_shuffle_minutes();
+	return $reply;
+}
+
 # GET /manager/wellness
 sub action_92311 {
 	my $c = shift;
@@ -500,16 +560,15 @@ sub action_92311 {
 	# this slot's character, exactly as the page render below resolves it.
 	if (defined $c->param('render_character')) {
 		my $value = &subs::guide_character_normalize($c->param('render_character'));
-		my $partial = &subs::guide_character_partial($value);
-		my $data = &subs::guide_character_data($value);
-		my $html = $c->render_to_string(
-			template => $partial,
-			($data && $partial eq 'persona/character') ? (character => $data) : ()
-		);
-		my $speaking = eval { &subs::the_jawn_speaking_persona({ character => $value }) } || {};
-		my $name = (ref $speaking eq 'HASH' && defined $speaking->{'name'} && !ref $speaking->{'name'}) ? $speaking->{'name'} : &subs::guide_character_name($value);
-		my $role = (ref $speaking eq 'HASH' && defined $speaking->{'role'} && !ref $speaking->{'role'}) ? $speaking->{'role'} : '';
-		$c->render(json => { ok => 1, value => $value, id => &subs::_guide_character_resolved($value), html => $html, name => $name, role => $role });
+		$c->render(json => _health_guide_character_reply($c, $value));
+		return;
+	}
+	# The character in front for an app: the desktop companion asks on every
+	# window change. An empty app means the desktop, so the house choice answers.
+	# It is cast data, not a private record, so it needs no unlock, like the rig
+	# render above.
+	if (defined $c->param('app_host')) {
+		$c->render(json => _health_guide_app_host_reply($c, $c->param('app_host')));
 		return;
 	}
 	my $permissive = media_unlock_open($c, 'health') ? 1 : 0;
@@ -583,6 +642,7 @@ sub action_92311 {
 		thejawn_companion => ($permissive ? _health_thejawn_companion_on() : 0),
 		thejawn_companion_size => ($permissive ? _health_thejawn_companion_size() : 'medium'),
 		guide_character => $guide_character,
+		guide_app_hosts => ($permissive ? (&subs::guide_app_hosts_enabled() ? 1 : 0) : 0),
 		guide_weather_clothes => ($permissive ? _health_guide_weather_clothes_on() : 0),
 		guide_env_pad => ($permissive ? _health_guide_env_pad_on() : 0),
 		guide_characters => &subs::guide_characters_list(),
@@ -1169,16 +1229,59 @@ sub action_92327 {
 	$c->render(json => { ok => 1, results => \@out, private_open => $private_open });
 }
 
+# POST /manager/wellness
+# The base path the Guide and the companion write to. Every op is handled by the
+# wellness dispatcher below; this row keeps the path the client already uses
+# without a second copy of the branches.
+sub action_92312 {
+	my $c = shift;
+	return action_92331($c);
+}
+
 # POST /manager/wellness/appointments
 # Create one when the search found nothing, place one on a body part (and start
 # the app's session), or take it off again (and stop that session).
 sub action_92331 {
 	my $c = shift;
+	my $op = $c->param('op') || '';
+	# The app host is house configuration the Guide changes by voice, not a
+	# private Health record: the voice path calls the same domain writer with no
+	# padlock, so the panel's write must not need one either. Both ops are
+	# handled before the media gate below.
+	if ($op eq 'app_host') {
+		my $app = $c->param('app') // '';
+		my $value = $c->param('value') // '';
+		$value = '' unless defined $value && !ref $value;
+		$value = &subs::guide_active_character({ app => $app }) unless length $value;
+		my $saved = &subs::guide_app_host_assign({
+			app => $app, character => $value, by => 'manager',
+		});
+		$saved = {} unless ref $saved eq 'HASH';
+		unless ($saved->{'ok'}) {
+			$c->render(json => {
+				ok => 0,
+				error => $saved->{'error'} || 'the app host could not be saved',
+			});
+			return;
+		}
+		my $reply = _health_guide_app_host_reply($c, $saved->{'app'});
+		$reply->{'assigned'} = 1;
+		$c->render(json => $reply);
+		return;
+	}
+	# The switch that lets the face follow the app in front. On by default.
+	if ($op eq 'app_hosts') {
+		my $enabled = &subs::guide_app_host_set_enabled($c->param('value'));
+		$c->render(json => {
+			ok => 1, enabled => $enabled,
+			value => $enabled ? 'on' : 'off',
+		});
+		return;
+	}
 	unless (media_unlock_open($c, 'health')) {
 		$c->render(json => { ok => 0, error => 'locked' });
 		return;
 	}
-	my $op = $c->param('op') || '';
 	# The Mood panel's two switches. Both are settings, not appointments, so
 	# they are handled before the appointment branches below.
 	if ($op eq 'prosody_sources') {
@@ -1266,16 +1369,7 @@ sub action_92331 {
 	if ($op eq 'guide_character') {
 		my $value = &subs::guide_character_normalize($c->param('value'));
 		&subs::setting_setter({ app => 'health', setting => 'guide_character', value => $value, device => 'all' });
-		my $partial = &subs::guide_character_partial($value);
-		my $data = &subs::guide_character_data($value);
-		my $html = $c->render_to_string(
-			template => $partial,
-			($data && $partial eq 'persona/character') ? (character => $data) : ()
-		);
-		my $speaking = eval { &subs::the_jawn_speaking_persona({ character => $value }) } || {};
-		my $name = (ref $speaking eq 'HASH' && defined $speaking->{'name'} && !ref $speaking->{'name'}) ? $speaking->{'name'} : &subs::guide_character_name($value);
-		my $role = (ref $speaking eq 'HASH' && defined $speaking->{'role'} && !ref $speaking->{'role'}) ? $speaking->{'role'} : '';
-		$c->render(json => { ok => 1, value => $value, id => &subs::_guide_character_resolved($value), html => $html, name => $name, role => $role });
+		$c->render(json => _health_guide_character_reply($c, $value));
 		return;
 	}
 	# How often Shuffle changes character. House-wide like the choice itself;
@@ -1285,16 +1379,7 @@ sub action_92331 {
 		my $minutes = &subs::guide_character_shuffle_minutes_normalize($c->param('value'));
 		&subs::setting_setter({ app => 'health', setting => 'guide_character_shuffle_minutes', value => $minutes, device => 'all' });
 		my $value = _health_guide_character();
-		my $partial = &subs::guide_character_partial($value);
-		my $data = &subs::guide_character_data($value);
-		my $html = $c->render_to_string(
-			template => $partial,
-			($data && $partial eq 'persona/character') ? (character => $data) : ()
-		);
-		my $speaking = eval { &subs::the_jawn_speaking_persona({ character => $value }) } || {};
-		my $name = (ref $speaking eq 'HASH' && defined $speaking->{'name'} && !ref $speaking->{'name'}) ? $speaking->{'name'} : &subs::guide_character_name($value);
-		my $role = (ref $speaking eq 'HASH' && defined $speaking->{'role'} && !ref $speaking->{'role'}) ? $speaking->{'role'} : '';
-		$c->render(json => { ok => 1, value => $value, minutes => $minutes, id => &subs::_guide_character_resolved($value), html => $html, name => $name, role => $role });
+		$c->render(json => _health_guide_character_reply($c, $value, $minutes));
 		return;
 	}
 	# The learned budget: "More like this" raises the daily cap, "Less often"

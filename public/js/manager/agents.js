@@ -303,6 +303,126 @@ function jawnosAgentsTakeAway(kind, name) {
 	});
 }
 
+// ---- guide chat panels -------------------------------------------------------
+// A list of every Guide associate panel on screen, opened from the header's
+// list button. Each row names the panel and the character it is speaking with,
+// and pressing it brings that panel forward.
+function jawnosGuidePanelsPanel() {
+	var panel = $('#jawnos_guide_panels');
+	if (panel.length) { return panel; }
+	panel = $('<div id="jawnos_guide_panels" style="position:fixed;width:320px;max-height:64%;display:none;flex-direction:column;background:var(--panel);border:2px solid var(--line);border-radius:10px;box-shadow:0 10px 30px rgba(0,0,0,.4);overflow:hidden;z-index:995000;">'
+		+ '<div class="jawnos_guide_panels_header" style="display:flex;align-items:center;gap:6px;padding:7px 10px;border-bottom:1px solid var(--line);cursor:var(--jawnos-cursor-move, move);">'
+		+ '<span style="flex:1;font-weight:bold;font-size:14px;opacity:.85;">Guide chats</span>'
+		+ '<span class="jawnos_guide_panels_close hover" hint="Close" style="cursor:var(--jawnos-cursor-pointer, pointer);font-size:15px;opacity:.7;padding:0 4px;">✕</span>'
+		+ '</div>'
+		+ '<div class="jawnos_guide_panels_rows" style="flex:1;overflow-y:auto;padding:8px 10px;font-size:14px;line-height:1.35;"></div>'
+		+ '</div>');
+	$(document.body).append(panel);
+	panel.draggable({
+		revert: 'false',
+		handle: '.jawnos_guide_panels_header',
+		distance: 8,
+		cancel: '.jawnos_guide_panels_close, input, button',
+		drag: function (e, ui) {
+			var w = $(this).outerWidth(), h = $(this).outerHeight();
+			var bar = (typeof jawnosTaskbarHeight === 'function') ? jawnosTaskbarHeight() : 0;
+			ui.position.left = Math.max(0, Math.min(ui.position.left, $(window).width() - w));
+			ui.position.top = Math.max(0, Math.min(ui.position.top, $(window).height() - h - bar));
+		}
+	});
+	return panel;
+}
+
+function jawnosGuidePanelsPosition(panel) {
+	var anchor = panel.data('anchor');
+	if (!anchor || !$(anchor).length) { return; }
+	var zoom = parseFloat(getComputedStyle(document.documentElement).zoom) || 1;
+	if (!(zoom > 0)) { zoom = 1; }
+	var rect = $(anchor)[0].getBoundingClientRect();
+	var r = { top: rect.top / zoom, bottom: rect.bottom / zoom, right: rect.right / zoom };
+	var w = panel.outerWidth(), h = panel.outerHeight();
+	var winW = $(window).width() / zoom, winH = $(window).height() / zoom;
+	var bar = (typeof jawnosTaskbarHeight == 'function') ? jawnosTaskbarHeight() : 0;
+	var top = r.bottom + 6;
+	if (top + h > winH - bar - 6) { top = r.top - h - 6; }
+	top = Math.max(6, Math.min(top, winH - bar - h - 6));
+	var left = Math.max(6, Math.min(r.right - w, winW - w - 6));
+	panel.css({ left: left + 'px', top: top + 'px' });
+}
+
+function jawnosGuidePanelsLoad(panel) {
+	var rows = panel.find('.jawnos_guide_panels_rows').empty();
+	var panels = $('.assistant_view');
+	if (!panels.length) {
+		rows.append($('<div style="opacity:.6;"></div>').text('No Guide chats are open.'));
+		jawnosGuidePanelsPosition(panel);
+		return;
+	}
+	var shown = 0;
+	panels.each(function () {
+		var p = $(this);
+		/* The layout's hidden shell exists before any chat is open; it is not
+		   a panel to list. A minimized panel keeps `greeted`, and a spawned
+		   panel is one the person opened, so both count even while hidden. */
+		var opened = p.is(':visible') || p.attr('spawned') || p.data('greeted')
+			|| (p.data('thread') && p.data('thread').length);
+		if (!opened) { return; }
+		var title = $.trim(p.find('.assistant_title').first().text() || '') || 'Guide chat';
+		var speaker = $.trim(p.find('.assistant_speaker_name').first().text() || '')
+			|| $.trim(p.find('.thejawn_persona_name').first().text() || '') || 'Jawn';
+		var visible = p.is(':visible');
+		var row = $('<button type="button" class="jawnos_guide_panels_row hover" style="display:block;width:100%;box-sizing:border-box;text-align:left;background:var(--panel);color:var(--ink);border:1px solid var(--line);border-radius:8px;padding:6px 8px;margin:0 0 8px;cursor:var(--jawnos-cursor-pointer, pointer);font:inherit;"></button>')
+			.attr('conversation', p.attr('conversation') || '');
+		row.append($('<div style="display:flex;gap:6px;align-items:baseline;"></div>')
+			.append($('<b style="flex:1;overflow-wrap:break-word;"></b>').text(title))
+			.append($('<span style="white-space:nowrap;opacity:.55;"></span>').text(visible ? 'open' : 'hidden')));
+		row.append($('<div style="opacity:.65;margin-top:2px;"></div>').text('with ' + speaker));
+		row.on('click', function (e) {
+			e.stopPropagation();
+			panel.hide();
+			if (typeof assistantOpenPanel === 'function') { assistantOpenPanel(p); }
+			else { p.show(); }
+		});
+		rows.append(row);
+		shown++;
+	});
+	if (!shown) {
+		rows.append($('<div style="opacity:.6;"></div>').text('No Guide chats are open.'));
+	}
+	jawnosGuidePanelsPosition(panel);
+}
+
+function jawnosGuidePanelsOpen(anchor) {
+	var panel = jawnosGuidePanelsPanel().css('display', 'flex');
+	panel.data('anchor', anchor || null);
+	jawnosGuidePanelsLoad(panel);
+}
+
+function jawnosGuidePanelsRefresh() {
+	var panel = $('#jawnos_guide_panels');
+	if (panel.length && panel.is(':visible')) { jawnosGuidePanelsLoad(panel); }
+}
+
+$(document).on('click', '.assistant_panels', function (e) {
+	e.preventDefault();
+	e.stopPropagation();
+	jawnosGuidePanelsOpen(this);
+});
+$(document).on('click', '.jawnos_guide_panels_close', function (e) {
+	e.stopPropagation();
+	$('#jawnos_guide_panels').hide();
+});
+// A press anywhere else puts the list away; a press on its own header or a row
+// keeps it (a row raises a panel and hides it itself).
+$(document).on('click', function (e) {
+	if (!$(e.target).closest('#jawnos_guide_panels, .assistant_panels').length) {
+		$('#jawnos_guide_panels').hide();
+	}
+});
+$(document).on('click', '.assistant_close, .assistant_minimize, .assistant_new', function () {
+	setTimeout(jawnosGuidePanelsRefresh, 80);
+});
+
 $(document).on('click', '.jawnos_agents_close', function () { jawnosAgentsPanel().hide(); });
 $(document).on('click', '.jawnos_agents_new_guide', function () { assistantSpawn($('.assistant_view').first()); });
 $(document).on('click', '.jawnos_agents_new_coding', function () {

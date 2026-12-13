@@ -32,10 +32,14 @@ my $topic      = read_file("$root/perl/help/topics_apps.pl");
 like($initiative, qr/the_jawn_conversation/, 'the tick reads the presence row');
 like($initiative, qr/presence_fresh/, 'the tick yield is gated on fresh presence');
 like($initiative, qr/\$bubble_row->\{'voiced'\} = 1/, 'a spoken tick stamps the bubble voiced');
+like($initiative, qr/character => \(eval \{ &subs::guide_active_character\(\) \}/,
+	'the bubble row names the character whose voice wrote it');
 like($help_ctl, qr/^sub action_37725\b/m, 'the presence action exists');
 like($help_ctl, qr/the_jawn_conversation/, 'the presence action writes the row');
 like($routes, qr/37725[^\n]*\/manager\/thejawn\/presence/, 'the presence route is registered');
 like($help_ctl, qr/\$out\{'voiced'\} = 1/, 'the bubble reader passes voiced through');
+like($help_ctl, qr/\$out\{'character'\} = \$character/,
+	'and passes the writer character through');
 like($companion, qr/function thejawnPresenceBeat/, 'the companion beats presence');
 like($companion, qr{/manager/thejawn/presence}, 'the beat posts to the presence route');
 like($topic, qr/screen you are on speaks it in a gap/, 'the topic explains the talking screen voice');
@@ -119,6 +123,8 @@ sub house_utc {
 	is($tick->($NOW), 1, 'with nobody talking, the tick delivers');
 	is(scalar @said, 1, 'and the house voice speaks');
 	is($bubble->()->{'voiced'}, 1, 'and the bubble is stamped voiced');
+	like($bubble->()->{'character'} // '', qr/^[a-z0-9_]+$/,
+		'and the row names the character whose voice wrote it');
 
 	# Fresh presence: the tick yields; the screen owns the voice.
 	$reset->();

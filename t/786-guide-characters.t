@@ -252,6 +252,9 @@ like($controller, qr/setting => 'guide_character'[^\n]*device => 'all'/, 'the ch
 like($controller, qr/guide_speaking_name/, 'the controller reads the speaking name');
 like($controller, qr/guide_character_role/, 'and the role');
 like($controller, qr/name => \$name/, 'the picker reply names the character');
+like($controller, qr/sub _health_guide_character_reply\b/, 'one reply builds the rig and its speaking persona');
+like($controller, qr/self_description => \$self/, 'the reply carries the character self line');
+like($controller, qr/agenda => \$agenda/, 'and the agenda the greeting speaks from');
 like($controller, qr/guide_character_setting\('guide_character'\)/, 'the controller reads the house row with this machine as fallback');
 
 # A machine that chose Shuffle, or a cadence, before the house-wide split kept
@@ -290,6 +293,8 @@ like($health_js, qr/r\.html/, 'the reply supplies the rendered rig');
 like($health_js, qr/thejawnCompanionMountFace/, 'the desktop companion is re-mounted after a swap');
 like($health_js, qr/#health_guide_speaking_name/, 'the picker updates the speaking name');
 like($health_js, qr/r\.role/, 'and the role line');
+like($health_js, qr/thejawnCompanionApplyPersona/, 'the picker rewrites the bubble persona, not just its colour');
+like($health_js, qr/jawnos:character-changed/, 'a Shuffle turn updates the pill at once');
 
 # --- the Guide's weather wardrobe and first-place pad -----------------------
 like($health, qr/id="health_guide_weather_clothes"/, 'the Guide pill offers the weather switch');
@@ -319,6 +324,9 @@ like($manager, qr/the_jawn_speaking_persona/, 'the companion resolves the speaki
 
 # --- the shared animation engine learns the cast -----------------------------
 my $face_js = read_file("$root/public/js/manager/persona_face.js");
+like($face_js, qr/^function thejawnFaceAnnounceCharacter/m, 'a shuffle swap announces the new speaking persona');
+like($face_js, qr/jawnos:character-changed/, 'the announcement is the character-changed event');
+like($face_js, qr/thejawnFaceAnnounceCharacter\(data\)/, 'the watcher announces after it swaps the rig');
 like($face_js, qr/^function thejawnFaceOutfitFor/m, 'the outfit helper is top-level');
 like($face_js, qr/data-outfits/, 'a character rotates its own outfit list');
 like($face_js, qr/data-default-outfit/, 'and has a fixed fallback');

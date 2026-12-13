@@ -958,7 +958,7 @@ function assistantPanelBarClick(e) {
 	var panel = $(this);
 	if (typeof windowTiledSlot != 'function' || windowTiledSlot(panel) < 0) { return; }
 	if (!$(e.target).closest('.assistant_header').length) { return; }
-	if ($(e.target).closest('.assistant_anchor, .assistant_new, .assistant_close, .assistant_minimize, .assistant_config').length) { return; }
+	if ($(e.target).closest('.assistant_anchor, .assistant_new, .assistant_panels, .assistant_close, .assistant_minimize, .assistant_config').length) { return; }
 	if (typeof windowTiledBump == 'function') { windowTiledBump(panel); }
 	if (typeof assistantRaise == 'function') { assistantRaise(panel); }
 }
@@ -988,7 +988,7 @@ function assistantWatchTaskbarOrder() {
 
 function assistantBindHandlers(ctx) {
 	// a press that began a drag on the header would swallow the control's click
-	ctx.on(document, 'mousedown pointerdown touchstart', '.assistant_header .assistant_close, .assistant_header .assistant_minimize, .assistant_header .assistant_config, .assistant_header .assistant_new, .assistant_header .assistant_anchor', assistantHeaderPressGuard);
+	ctx.on(document, 'mousedown pointerdown touchstart', '.assistant_header .assistant_close, .assistant_header .assistant_minimize, .assistant_header .assistant_config, .assistant_header .assistant_new, .assistant_header .assistant_panels, .assistant_header .assistant_anchor', assistantHeaderPressGuard);
 	ctx.on(document, 'click', '.assistant_close', assistantCloseClick);
 	ctx.on(document, 'click', '.assistant_minimize', assistantMinimizeClick);
 	ctx.on(document, 'click', '.assistant_config', assistantConfigClick);

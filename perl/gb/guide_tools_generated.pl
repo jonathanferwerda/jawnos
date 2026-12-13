@@ -807,6 +807,15 @@ our @guide_tools_generated = (
 		},
 	},
 	{
+		name => 'app_host',
+		desc => 'put a character in charge of an app, so that character is the Guide\'s face and voice whenever the app is in front. Set "app" to the app in the person\'s words. Set "character" to the character they name; leave "character" out when they mean you, the character speaking now. Use it for "you\'re in charge of the health app", "Scarapy is in charge of controllers" or "put the doctor on health"',
+		example => '{"action":"app_host","app":"health","character":"the doctor"}',
+		args => {
+			'app' => 'health',
+			'character' => 'the doctor',
+		},
+	},
+	{
 		name => 'froggoli_quick',
 		desc => 'read the next open task and the next appointment, so the person can do the quickest next thing',
 		example => '{"action":"froggoli_quick"}',

@@ -58,6 +58,7 @@ my $body = {
 	thejawn_companion => 0,
 	thejawn_companion_size => 'medium',
 	guide_character => 'jawn',
+	guide_app_hosts => 0,
 	guide_weather_clothes => 0,
 	guide_env_pad => 0,
 	guide_shuffle_minutes => [ { id => 720, name => '12 hours' } ],
@@ -133,6 +134,7 @@ like($html // '', qr/id="health_guide_feel"[^>]*checked/, 'the Guide mood switch
 like($html // '', qr/id="health_voice_feel"[^>]*checked/, 'the spoken-turn mood switch is drawn and starts checked');
 like($html // '', qr/id="health_guide_face"/, 'the Guide pill keeps its portrait');
 like($html // '', qr/id="health_guide_character"/, 'the Guide character picker is drawn');
+like($html // '', qr/id="health_guide_shuffle_row"[^>]*hidden/, 'the shuffle cadence is hidden when the character is not Shuffle');
 like($html // '', qr/<option value="froggoli"/, 'the cast is listed in the picker');
 like($html // '', qr/id="health_voice_record"/, 'the voice enrol button is drawn');
 like($html // '', qr/id="health_voice_person"/, 'with the person picker');
@@ -163,6 +165,7 @@ like($html // '', qr/id="health_wardrobe"/, 'the wardrobe reaches the page');
 like($html // '', qr/id="health_wardrobe_json"/, 'the wardrobe JSON is embedded');
 like($html // '', qr/id="health_subject"/, 'the person picker is drawn');
 like($html // '', qr/id="health_feel_text"/, 'the how-are-you-feeling prompt is drawn');
+like($html // '', qr/id="health_feel_text"[^>]*enterkeyhint="done"/, 'the prompt asks the phone keyboard for a done key');
 like($html // '', qr/<option value="jon_ferwerda" selected/, 'the remembered person is selected');
 like($html // '', qr/id="health_initiative_machine"/, 'the hint machine picker is drawn');
 like($html // '', qr/<option value="Kitchen" selected/, 'the chosen speaker machine is selected');

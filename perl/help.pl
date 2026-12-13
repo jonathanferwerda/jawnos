@@ -6238,7 +6238,9 @@ sub actions_prompt {
 	# $relation is who this turn is speaking with (principal, household, trusted,
 	# guest, unknown). It reaches only the persona block, never the action rules,
 	# so a more familiar voice cannot widen what the model may do.
-	my ($only, $with_page, $match_text, $with_bindings, $surface, $app, $relation) = @_;
+	# $persona_app names the app in front for the persona block, so an app host
+	# puts the right character's voice in the prompt; it never changes the rules.
+	my ($only, $with_page, $match_text, $with_bindings, $surface, $app, $relation, $persona_app) = @_;
 	$surface = 'guide' unless defined $surface && length $surface;
 	$app = '' unless defined $app;
 	$relation = 'unknown' unless defined $relation && length $relation;
@@ -6518,7 +6520,10 @@ TXT
 	# The House persona goes last, after the action rules and the EXACTLY ONE JSON
 	# contract: it shapes how a chosen action is phrased, never which action is
 	# chosen. The block is bounded and the core is the same on every surface.
-	$prompt .= "\n" . &subs::the_jawn_block($surface, { relation => $relation });
+	$prompt .= "\n" . &subs::the_jawn_block($surface, {
+		relation => $relation,
+		(defined $persona_app && !ref $persona_app && length $persona_app) ? (app => $persona_app) : (),
+	});
 	# Expressed affect rides after the persona block, so the block stays
 	# deterministic and cacheable: the current mood tints the wording only, and an
 	# unreadable mood simply adds nothing.

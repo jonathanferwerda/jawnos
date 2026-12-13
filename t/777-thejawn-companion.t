@@ -88,6 +88,10 @@ like($companion, qr/function thejawnBubbleResolveStaged\s*\(/, 'a confirmation i
 like($companion, qr/thejawnBubbleAffirmative\(said\)/, 'an affirmative promotes the staged proposal');
 like($companion, qr/A new line is not answered yet/, 'a new line clears the previous answer before asking');
 like($companion, qr/function thejawnBubbleChatReply\s*\(/, 'the answer is written into the bubble');
+like($companion, qr/function thejawnCompanionApplyPersona\s*\(/, 'a live character change rewrites the bubble persona');
+like($companion, qr/jawnos:character-changed/, 'the face watcher announces the new character');
+like($companion, qr/function thejawnBubbleCharacterStale\s*\(/, 'an old character\'s agenda line is judged stale');
+like($companion, qr/attr\('placeholder', ask \+ ' ' \+ name/, 'the composer asks the character now on the glass');
 unlike($companion, qr/assistantAsk\(panel\)/, 'the bubble no longer opens the associate to send');
 like($companion, qr/function thejawnBubbleGrowInput\s*\(/, 'the bubble composer grows as the words wrap');
 like($companion, qr/\$\(document\)\.on\('input', '\.thejawn_bubble_input'/, 'typing regrows the bubble composer');
@@ -120,7 +124,8 @@ unlike($companion, qr/\.on\('dblclick'/, 'native dblclick no longer decides the 
 like($companion, qr/thejawnCompanionClickTimer/, 'a single click waits out the double-click beat');
 like($companion, qr/appWindowOpener\('help'/, 'without an associate it falls back to the Help window');
 like($companion, qr/thejawnFaceMount\(/, 'the face rig is mounted when he shows');
-like($companion, qr/shuffle:\s*\(el\.attr\('data-character-choice'\)/, 'a shuffle companion keeps watching for the slot to turn');
+like($companion, qr/shuffle:\s*faceChoice === 'shuffle'/, 'a shuffle companion keeps watching for the slot to turn');
+like($companion, qr/data-face-choice/, 'the mounted face choice is separate from the house setting');
 like($companion, qr/thejawnFaceWatchShuffle\(watchSvg\)/, 'and the avoidance tick checks the slot so reduced-motion faces swap too');
 like($companion, qr/daily:\s*true/, 'and his coat re-picks at day rollover instead of freezing at mount');
 unlike($companion, qr/thejawnCompanionAnnoyBegin|thejawnCompanionRunUntil|thejawnCompanionRunAway/,
@@ -498,6 +503,15 @@ var rowBox = { left: 8, top: 500, right: 792, bottom: 560 };
 var placed = sandbox.thejawnBubblePlacement({ left: 300, top: 180, w: 72, h: 86 }, 800, 600, 230, 110, [rowBox], []);
 var bubbleBox = { left: 300 + placed.left, top: 180 + placed.top, right: 300 + placed.left + 230, bottom: 180 + placed.top + 110 };
 check(!(bubbleBox.left < rowBox.right && bubbleBox.right > rowBox.left && bubbleBox.top < rowBox.bottom && bubbleBox.bottom > rowBox.top), 'the bubble does not hang over the search row: ' + JSON.stringify(placed));
+/* Shuffle turning makes an agenda line written by the last character stale. */
+check(sandbox.thejawnBubbleCharacterStale({ kind: 'agenda', character: 'jawn' }, 'sun') === true,
+	'an agenda line from another character is stale');
+check(sandbox.thejawnBubbleCharacterStale({ kind: 'agenda', character: 'sun' }, 'sun') === false,
+	'the same character keeps the line');
+check(sandbox.thejawnBubbleCharacterStale({ kind: 'notice', character: 'jawn' }, 'sun') === false,
+	'a notice is not a persona line');
+check(sandbox.thejawnBubbleCharacterStale({ kind: 'agenda' }, 'sun') === false,
+	'a row without a stamp is still shown');
 var softAreas = [ { left: 100, top: 100, count: 9, last: 9 }, { left: 500, top: 500, count: 1, last: 1 } ];
 var pickSoft = sandbox.thejawnCompanionAreaHome(softAreas, { w:72,h:86,vw:800,vh:600,limit:0,bar:40, soft:[textBox] });
 check(pickSoft && pickSoft.left === 500 && pickSoft.soft === false, 'a clear area beats a more-used soft one');

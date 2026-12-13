@@ -2738,7 +2738,8 @@ function healthGuideStageEnvironment(win, advance) {
 		? window.JawnCharacterEnvironmentFor
 		: ((typeof JawnCharacterEnvironmentFor === 'function') ? JawnCharacterEnvironmentFor : null);
 	if (!envFor) { return; }
-	var id = healthSelect(w, '#health_guide_room_face svg').attr('data-character')
+	var id = healthSelect(w, '#health_guide_room_face').attr('data-character')
+		|| healthSelect(w, '#health_guide_room_face svg').attr('data-character')
 		|| healthSelect(w, '#health_guide_character').val() || 'jawn';
 	if (id === 'shuffle') { id = 'jawn'; }
 	var day = (typeof thejawnFaceDayIndex === 'function')
@@ -2981,14 +2982,16 @@ function healthGuideCharacterApply(win, r) {
 	var swapOpts = { mood: moodNow, daily: true, shuffle: (r.value || '') === 'shuffle', shuffleMinutes: minutesNow };
 	var faceSvgs = [];
 	healthSelect(win, '#health_guide_face svg, #health_guide_room_face svg').each(function() { faceSvgs.push(this); });
+	var followApp = (typeof thejawnCompanionFollowApp === 'function');
 	var compSvg = companion.length ? companion.find('svg').first()[0] : null;
 	if (companion.length) {
 		companion.attr('data-character-choice', r.value || '');
 		companion.attr('data-shuffle-minutes', minutesNow);
 	}
 	healthSelect(win, '#health_guide_face, #health_guide_room_face').attr('data-shuffle-minutes', minutesNow);
+	if (r.id) { healthSelect(win, '#health_guide_room_face').attr('data-character', r.id); }
 	if (typeof thejawnFaceSwapAndMount === 'function') {
-		faceSvgs.concat(compSvg ? [compSvg] : []).forEach(function(svg) {
+		faceSvgs.concat((compSvg && !followApp) ? [compSvg] : []).forEach(function(svg) {
 			var current = svg.getAttribute('data-character') || '';
 			if (r.id && current === r.id && svg.__thejawnFace && svg.__thejawnFace.opts) {
 				svg.__thejawnFace.opts.shuffleMinutes = minutesNow;
@@ -3010,7 +3013,14 @@ function healthGuideCharacterApply(win, r) {
 		}
 	}
 	if (typeof healthGuideStageEnvironment === 'function') { healthGuideStageEnvironment(win); }
-	if (companion.length && r.name) {
+	if (!followApp && r.name && typeof thejawnCompanionApplyPersona === 'function') {
+		thejawnCompanionApplyPersona({
+			id: r.id || '', name: r.name, role: r.role || '',
+			selfDescription: r.self_description || '',
+			agenda: $.isArray(r.agenda) ? r.agenda : []
+		});
+	}
+	else if (!followApp && companion.length && r.name) {
 		companion.attr('aria-label', r.name);
 		companion.find('.thejawn_persona_name').text(r.name);
 		companion.find('.thejawn_bubble_input').attr('placeholder', healthT('Ask') + ' ' + r.name + '\u2026');
@@ -3028,12 +3038,49 @@ function healthGuideCharacterApply(win, r) {
 	else { healthSelect(win, '#health_guide_persona_hint').removeAttr('hidden'); }
 	healthSelect(win, '#health_guide_shuffle_row').toggle(r.value === 'shuffle');
 	if (typeof personaEditorFace === 'function') { personaEditorFace(moodNow); }
+	if (followApp) { thejawnCompanionFollowApp(true); }
+}
+
+/* Shuffle's slot turns on its own: persona_face.js swaps the faces and
+   announces the new speaking persona. The pill's name and part follow at
+   once, and the stage moves to the new character's own place, exactly as the
+   picker's reply does when a person chooses one by hand. */
+if (typeof document !== 'undefined' && document.addEventListener) {
+	document.addEventListener('jawnos:character-changed', function (e) {
+		var data = e && e.detail;
+		if (!data || !data.name) { return; }
+		$('.wind[app="health"]').each(function () {
+			var win = $(this);
+			if (!healthSelect(win, '#health_guide_face').length) { return; }
+			healthSelect(win, '#health_guide_name').text(data.name);
+			healthSelect(win, '#health_guide_speaking_name').text(data.name);
+			var role = healthSelect(win, '#health_guide_role');
+			if (role.length) {
+				if (data.role) { role.text(healthT('Helps with') + ': ' + data.role).removeAttr('hidden'); }
+				else { role.text('').attr('hidden', 'hidden'); }
+			}
+			if (data.id) { healthSelect(win, '#health_guide_room_face').attr('data-character', data.id); }
+			if (typeof healthGuideStageEnvironment === 'function') { healthGuideStageEnvironment(win); }
+		});
+	});
 }
 
 $(document).on('change', '#health_guide_character', function() {
 	var win = healthWindowFor(this);
 	healthWellnessPost({ op: 'guide_character', value: $(this).val() || 'jawn' }, function(r) {
 		healthGuideCharacterApply(win, r);
+	}, win);
+});
+
+// The switch that lets the front app choose the Guide's face and voice. On by
+// default; turning it off hands the desktop back to the house choice at once.
+$(document).on('change', '#health_guide_app_hosts', function() {
+	var win = healthWindowFor(this);
+	var on = $(this).is(':checked');
+	healthWellnessPost({ op: 'app_hosts', value: on ? 'on' : 'off' }, function(r) {
+		if (r && r.ok && typeof thejawnCompanionFollowApp === 'function') {
+			thejawnCompanionFollowApp(true);
+		}
 	}, win);
 });
 
@@ -3135,6 +3182,15 @@ $(document).on('click', '#health_feel_save', function() {
 			healthFetch(win);
 		}
 	}, win);
+});
+
+// Enter records the line without reaching for the button. The same handler
+// also answers a typed privacy yes/no while that question is up.
+$(document).on('keydown', '#health_feel_text', function(e) {
+	if (e.key !== 'Enter' && e.which !== 13) { return; }
+	e.preventDefault();
+	e.stopPropagation();
+	healthSelect(healthWindowFor(this), '#health_feel_save').trigger('click');
 });
 
 // A new feeling may land on a zone the current side of the body does not draw

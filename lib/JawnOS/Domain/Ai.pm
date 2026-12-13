@@ -3147,6 +3147,39 @@ sub _voice_brain_turn {
 		$log->info('voice: brain cast ' . $a . ' "' . $speech . '"');
 		return { handled => 1, action => $a, said => $speech };
 	}
+	# An app host puts a character in charge of an app: the Guide's face and
+	# voice whenever that app is in front. The assignment normalises both names;
+	# an omitted character means the character speaking now, so resolve the live
+	# one before the call (an empty id would clear the override instead). The
+	# foundation may not carry the function yet - then the turn is the model's.
+	if ($a eq 'app_host') {
+		my $app = $action->{'app'} // '';
+		my $character = $action->{'character'} // '';
+		$character = eval { &subs::guide_active_character({ app => ($meta->{'app'} // '') }) } || ''
+			unless length $character;
+		my $assigned = eval {
+			&subs::guide_app_host_assign({
+				app => $app, character => $character, by => 'voice',
+			});
+		};
+		return undef unless ref $assigned eq 'HASH';
+		my $app_name = &subs::format_name($assigned->{'app'} || $app) || 'the app';
+		unless ($assigned->{'ok'}) {
+			my $speech = 'I could not put ' . ($character ne '' ? &subs::format_name($character) : 'that character')
+				. ' in charge of ' . $app_name . '.';
+			$reply->($speech);
+			$log->info('voice: brain app_host refused "' . $speech . '"');
+			return { handled => 1, action => 'app_host', ok => 0, said => $speech };
+		}
+		my $name = $assigned->{'name'} || &subs::format_name($assigned->{'character'} || $character) || 'That character';
+		my $speech = 'Done. ' . $name . ' is in charge of the ' . $app_name . ' app.';
+		$reply->($speech);
+		$log->info('voice: brain app_host ' . $app_name . ' -> ' . $name);
+		return {
+			handled => 1, action => 'app_host', app => ($assigned->{'app'} || $app),
+			character => ($assigned->{'character'} || $character), said => $speech,
+		};
+	}
 	# A make/create is the Guide's write path: stage a proposal, and the
 	# Confirmation Requirement decides whether the same breath saves it (the
 	# Confirm tick in the Guide's associate; off = save without asking).

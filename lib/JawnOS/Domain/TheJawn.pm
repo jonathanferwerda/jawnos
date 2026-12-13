@@ -274,15 +274,25 @@ sub the_jawn_persona {
 # make-believe character's voice laid over it. Jawn is the House persona itself.
 # The charter (the safety rules) is always the House's and never moves; only the
 # name, self line, temperament, axes and example pairs come from the character.
-# A preview (opts->persona) and an explicit character read bypass the setting.
+# A preview (opts->persona) and an explicit character read bypass the setting;
+# otherwise opts->app lets the app in front choose the face.
 sub the_jawn_speaking_persona {
 	my ($opts) = @_;
 	$opts = {} unless ref $opts eq 'HASH';
 	my $persona = &the_jawn_persona($opts);
 	return $persona if ref $opts->{'persona'} eq 'HASH';
-	my $id = exists $opts->{'character'} ? $opts->{'character'} : eval {
-		&subs::guide_character_setting('guide_character')
-	};
+	my $id;
+	if (exists $opts->{'character'}) {
+		$id = $opts->{'character'};
+	} else {
+		$id = eval { &subs::guide_active_character({ app => $opts->{'app'} }) };
+		# The app in front answers through the active-character reader, which
+		# owns the app-host map and the house choice. If that reader cannot
+		# answer (a bare test, a partial module set), read the house row
+		# directly, with this machine's row as the fallback it always had.
+		$id = eval { &subs::guide_character_setting('guide_character') }
+			unless defined $id && !ref $id && length $id;
+	}
 	$id = eval { &subs::guide_character_normalize($id) } // 'jawn';
 	return $persona if !defined $id || $id eq 'jawn';
 	my $voice = eval { &subs::guide_character_voice($id) };

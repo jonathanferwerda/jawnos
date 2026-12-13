@@ -11,6 +11,9 @@ use warnings;
 sub routes {
 	return (
 	[92311, 'get', '/manager/wellness', 'action_92311'],
+	# The Guide's and the companion's wellness writes use the base path; the
+	# appointment op route below keeps the full dispatcher.
+	[92312, 'post', '/manager/wellness', 'action_92312'],
 	[92315, 'post', '/manager/wellness/experiences', 'action_92315'],
 	[92319, 'post', '/manager/wellness/appearance', 'action_92319'],
 	[92323, 'post', '/manager/wellness/wardrobe', 'action_92323'],
