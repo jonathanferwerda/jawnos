@@ -929,6 +929,11 @@ my $room = $conversations->{'room-a'};
 		'and the model catalogue is grouped once, not once per conversation');
 	like($sections, qr/pen_cast_all_media/, 'with header select-alls per media column');
 	like($sections, qr/pen_cast_model_all/, 'and a room-model picker applied to every character');
+	like($sections, qr/pen_cast_model_all jawnos_model_select/, 'which is a model picker from the shared catalogue');
+	my $list_tpl = read_file("$root/templates/pen/sections.html.ep");
+	like($list_tpl, qr/pen_conv_stop/, 'a running room row carries a Stop');
+	like($list_tpl, qr/pen_conv_edit/, 'and a pencil beside the trash opens the editor');
+	like($list_tpl, qr/pen_setting_get\('pen_active_/, 'the row running state reads the Pen store');
 	like($sections, qr/class="pen_model_catalogue"/, 'one hidden catalogue feeds the room editor pickers');
 	like($sections, qr/data-model-catalogue="pen"/, 'and each model select names it instead of carrying the list');
 	like(read_file("$root/public/js/manager/model_picker.js"), qr/jawnosModelSelectSet/,
@@ -949,6 +954,7 @@ my $room = $conversations->{'room-a'};
 	like($shell, qr/data-pen-sidebar="1"/, 'the window carries a shell for the room editor');
 	like($shell, qr/pen_roster_data/, 'with the roster the @ autocomplete reads before the Menu opens');
 	like($shell, qr/pen_active_data/, 'and the active stamps the spinner reads');
+	like($shell, qr/pen_setting_get\('pen_active_/, 'which come from the Pen store');
 	like($shell, qr/pen_free_data/, 'and the free-run rooms the Stop timer reads');
 	unlike($shell, qr/pen_cast_table|pen_model_catalogue/, 'without building the editor or its catalogue');
 
@@ -958,6 +964,9 @@ my $room = $conversations->{'room-a'};
 	like($pen_js, qr/setting === 'pen_free'/, 'and an edit updates the free-run map at once');
 	like($pen_js, qr/pen_free_row/, 'and shows or hides the cap with the switch');
 	like($pen_js, qr/penRoomIdle/, 'and clears it when the runner says the round is over');
+	like($pen_js, qr/penRoomStop/, 'one Stop helper serves the composer, bar and list');
+	like($pen_js, qr/penScrollBottom/, 'the thread follows the foot as messages arrive');
+	like($pen_js, qr/pen_conv_edit/, 'and the list pencil opens the editor');
 	like(read_file("$root/public/js/mailbox.js"), qr/data\.type == 'pen_room_idle'/, 'the idle frame reaches the Pen window');
 	like($pen_js, qr/penSidebarLoad/, 'the Menu fetches the room editor body');
 	like($pen_js, qr{/manager/pen/sidebar}, 'from its own route');
@@ -1005,6 +1014,8 @@ my $room = $conversations->{'room-a'};
 
 	my $pen_tpl = read_file("$root/templates/apps/pen.html.ep");
 	like($pen_tpl, qr/penRoomInitialise/, 'a fresh Pen window picks up running state');
+	like($pen_tpl, qr/id="pen_room_stop"/, 'the room bar carries Stop beside Edit');
+	like($pen_tpl, qr/pen_setting_get\('pen_active_/, 'and reads the room running state from the Pen store');
 	unlike($pen_tpl, qr/font-size:20px/, 'no Pen label strip sits above the conversation (the window frame carries the title)');
 	like($pen_tpl, qr/\.wind\[app="pen"\] #mail_hamburger \{ position:absolute/, 'the hamburger sits inside the containing window, not in a header row');
 	like($pen_tpl, qr/\.wind\[app="pen"\] #mail \{ position:relative; height:100%/, 'the Pen mail fills the window contents');

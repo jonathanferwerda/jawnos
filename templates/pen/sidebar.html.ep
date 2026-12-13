@@ -21,7 +21,7 @@
 %     ];
 %     my $rfree = $conversations->{$ruid};
 %     $free_data{$ruid} = 1 if ref $rfree eq 'HASH' && defined $rfree->{'pen_free'} && !ref $rfree->{'pen_free'} && $rfree->{'pen_free'} =~ /\A(?:1|on|yes|true)\z/i;
-%     my $ats = eval { &subs::setting_grabber({ app => 'mail', setting => 'pen_active_' . $ruid }) } || '';
+%     my $ats = eval { &subs::pen_setting_get('pen_active_' . $ruid) } || '';
 %     $active_data{$ruid} = $ats + 0 if defined $ats && !ref $ats && "$ats" =~ /\A\d+\z/;
 % }
 <div class="pen_sidebar_body" data-pen-sidebar="1">

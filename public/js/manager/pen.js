@@ -752,6 +752,12 @@ function penRoomBarRefresh(el) {
 			.text(t('Edit'))
 			.attr('hint', t('Edit the room'))
 			.attr('aria-label', t('Edit')));
+		bar.append($('<button type="button" id="pen_room_stop"></button>')
+			.text('\u25a0')
+			.attr('hint', t('Stop the room'))
+			.attr('aria-label', t('Stop'))
+			.attr('title', t('Stop the room'))
+			.hide());
 		win.find('#conversation').first().before(bar);
 	}
 	bar.children('.pen_room_topic').text(topic || name || (people.length ? t('Room') : t('Pen')));
@@ -777,6 +783,15 @@ function penRoomBarRefresh(el) {
 		sense_span.attr('title', t('Read-only senses: they answer, they never change anything'));
 	}
 	else if (sense_span.length) { sense_span.remove(); }
+	// The bar's Stop belongs with the selected room's running state, which the
+	// list row's spinner carries when the list has been loaded; with no row,
+	// keep the state the bar already shows.
+	var stop_btn = bar.children('#pen_room_stop');
+	if (stop_btn.length) {
+		var running_row = win.find('.pen_conv_row[uuid="' + uuid + '"]');
+		var is_running_now = running_row.length ? running_row.find('.pen_spinner').is(':visible') : stop_btn.is(':visible');
+		stop_btn.toggle(!!is_running_now);
+	}
 }
 
 function penRoomBarRefreshById(key) {
@@ -881,7 +896,12 @@ function penRoomMarkWorking(root, uuid, quietMs) {
 	if (!root || !root.length || !uuid) { return; }
 	root.data('penWorkingUuid', uuid);
 	root.find('.pen_conv_row[uuid="' + uuid + '"] .pen_spinner, .chatbot_configure[uuid="' + uuid + '"] .pen_spinner').css('display', 'inline-block');
-	root.find('#pen_stop_button').show();
+	root.find('.pen_conv_row[uuid="' + uuid + '"] .pen_conv_stop').show();
+	// The composer and bar Stop belong to the conversation in front, not to
+	// whichever room just spoke; a running room behind the list keeps its row
+	// Stop instead.
+	var selected = (typeof penSelectedUuid === 'function') ? penSelectedUuid(root[0]) : '';
+	if (selected && selected === uuid) { root.find('#pen_stop_button, #pen_room_stop').show(); }
 	var timer = root.data('penRoomTimer');
 	if (timer) { clearTimeout(timer); }
 	root.data('penRoomTimer', setTimeout(function () { penRoomMarkIdle(root, uuid); }, quietMs || 60000));
@@ -890,8 +910,15 @@ function penRoomMarkWorking(root, uuid, quietMs) {
 function penRoomMarkIdle(root, uuid) {
 	if (!root || !root.length) { return; }
 	root.removeData('penWorkingUuid');
-	if (uuid) { root.find('.pen_conv_row[uuid="' + uuid + '"] .pen_spinner, .chatbot_configure[uuid="' + uuid + '"] .pen_spinner').hide(); }
-	root.find('#pen_stop_button').hide();
+	if (uuid) {
+		root.find('.pen_conv_row[uuid="' + uuid + '"] .pen_spinner, .chatbot_configure[uuid="' + uuid + '"] .pen_spinner').hide();
+		root.find('.pen_conv_row[uuid="' + uuid + '"] .pen_conv_stop').hide();
+	}
+	var selected = (typeof penSelectedUuid === 'function') ? penSelectedUuid(root[0]) : '';
+	if (!uuid || !selected || selected === uuid) {
+		root.find('#pen_stop_button').hide();
+		root.find('#pen_room_stop').hide();
+	}
 }
 
 // A free-run room can spend up to ten minutes in a round, with each model call
@@ -963,7 +990,30 @@ function penMailArrived(el, wasPinned) {
 		penNewPillShow(win, false);
 		var st = (typeof mailState === 'function') ? mailState(win) : null;
 		if (st) { st.penPinned = true; }
+		// Follow the new line to the foot. mailScrollBottom refuses a message
+		// that landed below the fold, so a growing Pen thread must be scrolled
+		// here; the second pass catches a face or picture that settled later,
+		// and only if the person is still at the foot.
+		penScrollBottom(win);
+		setTimeout(function () {
+			if (!win.length) { return; }
+			var box = win.find('#mailbox').first();
+			if (box.length && penNearBottom(box)) { penScrollBottom(win); }
+		}, 250);
+		// A face or a generated picture can settle after the text; follow it
+		// once when it loads, but never pull a person who has scrolled up.
+		var last_msg = win.find('#mailbox .mailbox_message').last();
+		last_msg.find('img').one('load.penpin', function () {
+			var box = win.find('#mailbox').first();
+			if (box.length && penNearBottom(box)) { penScrollBottom(win); }
+		});
 	}
+}
+
+function penScrollBottom(win) {
+	if (!win || !win.length) { return; }
+	var box = win.find('#mailbox').first();
+	if (box.length && box[0]) { box[0].scrollTop = box[0].scrollHeight; }
 }
 
 $(document).on('scroll', '.wind[app="pen"] #mailbox', function () {
@@ -1037,14 +1087,52 @@ $(document).on('penRoomIdle', function (event, detail) {
 	});
 });
 
-$(document).on('click', '#pen_stop_button', function () {
-	var root = mailRoot(this);
-	var uuid = root.data('penWorkingUuid') || ((typeof penSelectedUuid === 'function') ? penSelectedUuid(this) : (mailQuery(this, '.chatbot_configure.selected').attr('uuid') || ''));
+// ---- stop: composer, room bar, and list row --------------------------------
+// All three send the same stamp; the client clears the local running state at
+// once and the round runner reads the stamp between speakers.
+function penRoomStop(el, uuid) {
+	if (!uuid) { return; }
+	var root = mailRoot(el);
 	penRoomMarkIdle(root, uuid);
 	$.ajax({
 		url: '/manager/pen/stop',
 		type: 'POST',
 		data: { conversation_uuid: uuid },
+	});
+}
+
+$(document).on('click', '#pen_stop_button', function () {
+	var root = mailRoot(this);
+	var uuid = (typeof penSelectedUuid === 'function') ? penSelectedUuid(this) : root.data('penWorkingUuid');
+	penRoomStop(this, uuid || '');
+});
+
+$(document).on('click', '#pen_room_stop', function () {
+	penRoomStop(this, (typeof penSelectedUuid === 'function') ? penSelectedUuid(this) : '');
+});
+
+$(document).on('click', '.pen_conv_stop', function (e) {
+	e.stopPropagation();
+	var row = $(this).closest('.pen_conv_row').first();
+	penRoomStop(this, row.attr('uuid') || '');
+});
+
+$(document).on('click', '.pen_conv_edit', function (e) {
+	e.stopPropagation();
+	var row = $(this).closest('.pen_conv_row').first();
+	var uuid = row.attr('uuid') || '';
+	if (!uuid) { return; }
+	var win = mailWindowFor(this);
+	if (!win.length) { return; }
+	if ((typeof penSelectedUuid === 'function') && penSelectedUuid(this) === uuid) {
+		if (typeof penConfigShow === 'function') { penConfigShow(this, true); }
+		return;
+	}
+	// The list is re-fetched by the switch, so the row is gone by the time the
+	// editor opens; ask through the window, not the detached row.
+	var el = this;
+	penConversationSelect(el, uuid, function () {
+		if (typeof penConfigShow === 'function') { penConfigShow(win[0], true); }
 	});
 });
 
@@ -1274,7 +1362,7 @@ $(document).on('change', '.pen_settings', function() {
 // named conversation, selects it, and opens its configuration panel so it
 // can be named and set up at once.
 $(document).on('click', '.pen_conv_row', function(e) {
-	if ($(e.target).closest('.pen_conv_delete').length) { return; }
+	if ($(e.target).closest('.pen_conv_delete, .pen_conv_edit, .pen_conv_stop').length) { return; }
 	var uuid = $(this).attr('uuid') || '';
 	if (!uuid) { return; }
 	if ($(this).hasClass('selected')) {

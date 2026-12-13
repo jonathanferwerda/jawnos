@@ -40,15 +40,15 @@ like($sections, qr/\$is_current = \(\$uuid eq \$current_uuid\)/,
 like($pen_tpl, qr/\.pen_conv_row\.selected \{[^}]*box-shadow:inset 4px 0 0/,
 	'and the selected row carries an edge bar in the Pen panel');
 like($pen_tpl, qr/\.pen_conv_row \{ display:flex;/,
-	'with each row a full-width flex line (avatar, name and meta, badge, delete)');
+	'with each row a full-width flex line (avatar, name and meta, badge, stop, edit, delete)');
 like($pen_tpl, qr/#mail_sidebar \{[^}]*padding-top:8px;/,
 	'and the list sits right under the top bar, no dead gap above Conversations');
 like($sections, qr/&subs::ui\('Solo Pen'\)/,
 	'an unnamed room falls back to an automatic name in the list');
 like($pen_js, qr/\$\(document\)\.on\('click', '\.pen_conv_row'/,
 	'pressing a row opens its conversation');
-like($pen_js, qr/closest\('\.pen_conv_delete'\)/,
-	'except on its delete control, so deleting never switches by accident');
+like($pen_js, qr/closest\('\.pen_conv_delete, \.pen_conv_edit, \.pen_conv_stop'\)/,
+	'except on its delete, edit and stop controls, so they never switch by accident');
 like($pen_js, qr/\$\(document\)\.on\('click', '#pen_new_conversation'/,
 	'New conversation creates, selects, and opens the panel');
 like($pen_js, qr/function penConfigToggle\(el\)/,

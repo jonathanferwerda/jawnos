@@ -28,6 +28,7 @@
 	/* which principal a principal room runs as; absent in an anonymous room */
 	.wind[app="pen"] #pen_room_bar .pen_room_owner { flex:0 0 auto; max-width:14em; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:11px; opacity:.85; }
 	.wind[app="pen"] #pen_room_bar .pen_room_senses { flex:0 0 auto; font-size:11px; opacity:.8; }
+	.wind[app="pen"] #pen_room_bar #pen_room_stop { flex:0 0 auto; width:auto; padding:0 7px; line-height:1.4; }
 	.wind[app="pen"] .pen_send_coding { margin-top:6px; font-size:11px; }
 	.wind[app="pen"] .pen_watch_run { margin:6px 0 0 6px; font-size:11px; }
 	.wind[app="pen"] .pen_send_coding_note { display:block; margin-top:2px; font-size:11px; opacity:.8; }
@@ -87,6 +88,8 @@
 	.wind[app="pen"] .pen_conv_text { flex:1 1 auto; min-width:0; display:flex; flex-direction:column; }
 	.wind[app="pen"] .pen_conv_name { font-size:15px; font-weight:bold; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 	.wind[app="pen"] .pen_conv_meta { font-size:12px; opacity:.75; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+	.wind[app="pen"] .pen_conv_edit, .wind[app="pen"] .pen_conv_delete { flex:0 0 auto; }
+	.wind[app="pen"] .pen_conv_stop { flex:0 0 auto; width:auto; padding:0 6px; line-height:1.3; }
 	.wind[app="pen"] .pen_conv_empty { padding:16px 6px; font-size:13px; opacity:.8; }
 	.wind[app="pen"] #pen_config_panel { flex:1 1 auto; min-height:0; overflow:auto; box-sizing:border-box; padding:10px 12px 18px 12px; }
 </style>
@@ -107,6 +110,8 @@
 	<% $pen_conversations = {} unless ref $pen_conversations eq 'HASH'; %>
 	<% my $pen_conversation = $pen_conversations->{ $settings->{'chatbot_conversation'} || '' }; %>
 	<% my $pen_participants = (ref $pen_conversation eq 'HASH') ? (eval { &subs::pen_room_participants($pen_conversation) } || []) : []; %>
+	<% my $pen_active_ts = eval { &subs::pen_setting_get('pen_active_' . ($settings->{'chatbot_conversation'} || '')) } || ''; %>
+	<% my $pen_is_running = (defined $pen_active_ts && !ref $pen_active_ts && "$pen_active_ts" =~ /\A\d+\z/ && ((&subs::rightNow() + 0) - $pen_active_ts) < 180000 && ((&subs::rightNow() + 0) - $pen_active_ts) >= 0) ? 1 : 0; %>
 	<%# the live session principal the bar names when one is present; the
 	    controller derives it once and the same value feeds the page's JS so a
 	    room/identity edit rebuilds the same label %>
@@ -130,6 +135,7 @@
 			<% if (@$pen_participants && @pen_senses_on) { %><span class="pen_room_senses" title="<%= &subs::ui('Read-only senses: they answer, they never change anything') %>"><%= join(" \x{00b7} ", map { &subs::format_name($_->{'name'}) } @pen_senses_on) %></span><% } %>
 			<% if ($privilege eq 'citizen') { %>
 				<button type="button" id="pen_room_edit" hint="<%= &subs::ui('Edit the room') %>" aria-label="<%= &subs::ui('Edit') %>" aria-expanded="false"><%= &subs::ui('Edit') %></button>
+				<button type="button" id="pen_room_stop" hint="<%= &subs::ui('Stop the room') %>" aria-label="<%= &subs::ui('Stop') %>" title="<%= &subs::ui('Stop the room') %>"<% if (!$pen_is_running) { %> style="display:none;"<% } %>>&#9632;</button>
 			<% } %>
 		</div>
 	<% } %>

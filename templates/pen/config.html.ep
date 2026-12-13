@@ -53,7 +53,7 @@
 	<% } %>
 </select>
 	<div class="chatbot_configure selected" uuid="<%= $uuid %>">
-		<% my $active_ts = eval { &subs::setting_grabber({ app => 'mail', setting => 'pen_active_' . $uuid }) } || '';
+		<% my $active_ts = eval { &subs::pen_setting_get('pen_active_' . $uuid) } || '';
 		   my $is_running = (defined $active_ts && !ref $active_ts && "$active_ts" =~ /\A\d+\z/ && ((&subs::rightNow() + 0) - $active_ts) < 180000 && ((&subs::rightNow() + 0) - $active_ts) >= 0) ? 1 : 0; %>
 		<span class="pen_spinner" title="<%= &subs::ui('Running') %>"<% if (!$is_running) { %> style="display:none;"<% } %>></span>
 		<label><%= &subs::ui('Name') %> <input class="pen_settings" setting="chatbot_conversation_name" value="<%= &subs::format_name($con->{'chatbot_conversation_name'}) %>"></label>
@@ -178,7 +178,7 @@
 				<thead><tr>
 					<th><input type="checkbox" class="pen_cast_all_in" title="<%= &subs::ui('Everyone in') %>"></th>
 					<th class="pen_cast_h_name"><%= &subs::ui('Character') %></th>
-					<th><select class="pen_cast_model_all" title="<%= &subs::ui('Apply this model to every character (empty follows the room model)') %>" data-model-catalogue="pen">
+					<th><select class="pen_cast_model_all jawnos_model_select" title="<%= &subs::ui('Apply this model to every character (empty follows the room model)') %>" data-model-catalogue="pen">
 						<option value="">— <%= &subs::ui('All: room model') %> —</option>
 					</select></th>
 					<th><label><input type="checkbox" class="pen_cast_all_media" kind="image" title="<%= &subs::ui('All can make images') %>"> <%= &subs::ui('Image') %></label></th>
