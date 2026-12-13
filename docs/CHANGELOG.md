@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-13
 
+- v0.1.5809 - media plays: the appointment follows the engine, not the parked element
 - v0.1.5808 - Guide: IDE answers, the save shape's honest decline and their fast paths
 - v0.1.5807 - sync: keep a row's files when a later update carries none
 - v0.1.5806 - downloads: the app release names 0.118.410 (jawnos-app-1408-0.118.410.apk)

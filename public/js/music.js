@@ -7979,6 +7979,9 @@ function mediaMaker(data) {
 								tree._play_session.pos = Math.max(tree._play_session.pos || 0, file_cursor);
 							}
 						}
+						// The engine may own the sound and picture without the
+						// browser element ever firing its own events.
+						if (typeof musicSessionReconcile == 'function') { musicSessionReconcile(active); }
 						var now_ms = Date.now();
 						var last_cursor = clock.sync_cursor;
 						var last_wall = clock.sync_wall;
@@ -10378,6 +10381,45 @@ $(document).on('click', '.music_cancel_subtitles', function (e) {
 	}, 'json').fail(function () { musicSubtitleStatus('Could not cancel', 6000); });
 });
 
+
+// Whether anything is really playing, whichever path owns it: the browser
+// element, the engine's overlay (video primary), or the audio stream the
+// engine drives. The appointment follows this, not the element that happens
+// to be parked while the engine plays.
+function musicPlaybackAlive() {
+	if (typeof music_video_mse != 'undefined' && music_video_mse.active && music_video_mse.overlay) {
+		if (music_video_mse.primary) {
+			return !!music_video_want_play && !music_video_mse.overlay.paused && !music_video_mse.overlay.ended;
+		}
+		var original = music_video_mse.original;
+		if (original && !original.paused && !original.ended) { return true; }
+	}
+	if (typeof musicStream != 'undefined' && musicStream.active && !musicStream.paused) { return true; }
+	return !!(tree && tree.sound && !tree.sound.paused && !tree.sound.ended);
+}
+
+// Keep one play row in step with what is really happening: a play the engine
+// began without the browser element firing (video or audio engine) opens the
+// row, a hand-over to another file closes the old one first, and an engine
+// that reached its end closes it. A pause is deliberately not an end.
+function musicSessionReconcile(active) {
+	if (!tree || !active) { return; }
+	var entry = (typeof musicCurrentEntry == 'function' ? musicCurrentEntry() : null)
+		|| (tree.songs && tree.songs[0]) || {};
+	var file = entry.file || entry.filename || '';
+	var ended = false;
+	if (typeof music_video_mse != 'undefined' && music_video_mse.active && music_video_mse.primary && music_video_mse.overlay) {
+		ended = !!music_video_mse.overlay.ended;
+	}
+	else if (tree.sound) { ended = !!tree.sound.ended; }
+	if (ended && tree._play_session) { musicPlaySessionStop(); return; }
+	if (!file || !musicPlaybackAlive()) { return; }
+	if (!tree._play_session) { musicAppointmentWriter('start'); return; }
+	if (tree._play_session.file && tree._play_session.file != file) {
+		musicPlaySessionStop();
+		musicAppointmentWriter('start');
+	}
+}
 
 // Close the open play, unless the caller names the file that is still playing:
 // the element fires play again on a resume, and the engine's parked <video>
