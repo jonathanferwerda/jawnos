@@ -69,4 +69,12 @@ like($route, qr/!\$status->\{'running'\}\s*\n\s*&& !\(defined \$status->\{'last_
 like($js, qr/if \(d\.type == 'end'\) \{/, 'the browser handles the end frame');
 like($js, qr/musicVideoMseEndStream\(\);/, 'and ends the source to play the tail out');
 
+# --- the seek clock clears outlast seek application -------------------------
+like($route, qr/\$st->\{'clear_left'\} = 50;/,
+	'the seek clock-clear window is ten seconds');
+like($route, qr/\$schedule_clears->\(\$gen\);/,
+	'scheduled clears (not one clear) unpin the master after a seek');
+unlike($route, qr/A fresh fragment means the seek's clears reached the worker/,
+	'a fragment arriving does not stop the clears (it may precede the seek)');
+
 done_testing();

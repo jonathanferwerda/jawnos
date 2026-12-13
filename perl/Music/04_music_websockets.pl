@@ -1402,8 +1402,12 @@ Manager::app->routes->websocket('/manager/music/video/mse' => sub ($c) {
 
 	# The worker applies a seek at the top of its next loop, so a clock clear
 	# sent before that is overwritten by the seek's own master_sample. Clear now
-	# and keep clearing every 0.2 s until the relay reads the seek's new fragment
-	# (or two seconds pass), then stop. A clear that fails is ignored.
+	# and keep clearing every 0.2 s for ten seconds, then stop. The window must
+	# outlast seek application under load (a 2 s window, or stopping at the
+	# first fragment -- which may be a pre-seek in-flight frame -- left the
+	# master pinned: the worker delivered its readahead burst, then held
+	# every frame while the browser starved, laptop 2026-12-12). A clear that
+	# fails is ignored.
 	$stop_clears = sub {
 		if (my $id = delete $st->{'clear_timer'}) {
 			eval { Mojo::IOLoop->remove($id); };
@@ -1412,7 +1416,7 @@ Manager::app->routes->websocket('/manager/music/video/mse' => sub ($c) {
 	$schedule_clears = sub {
 		my ($gen) = @_;
 		$stop_clears->();
-		$st->{'clear_left'} = 10;
+		$st->{'clear_left'} = 50;
 		my $tick;
 		$tick = sub {
 			$st->{'clear_timer'} = undef;
@@ -1456,8 +1460,10 @@ Manager::app->routes->websocket('/manager/music/video/mse' => sub ($c) {
 				my ($stream, $bytes) = @_;
 				return unless $st->{'stream'} && $st->{'stream'} == $stream;
 				return if $st->{'closed'};
-				# A fresh fragment means the seek's clears reached the worker.
-				$stop_clears->();
+				# Do not stop the seek's clock clears at the first fragment:
+				# it may be a pre-seek frame still in flight, and the worker
+				# may not have applied the seek (and re-pinned the master)
+				# yet. The clears simply run out their window.
 				unless ($st->{'relay_read'}) {
 					$st->{'relay_read'} = 1;
 					eval { $c->app->log->info('music video: relay first ' . length($bytes) . ' bytes'); };
@@ -1514,10 +1520,12 @@ Manager::app->routes->websocket('/manager/music/video/mse' => sub ($c) {
 				$st->{'end_timer'} = Mojo::IOLoop->timer(0.05 => $tick);
 			});
 			# The plan or seek may have pinned the audio master. This stream has no
-			# transport publishing samples, so clear it now that the relay is up; a
-			# failed reply is ignored.
-			eval { &JawnOS::Video::Engine::video_engine_clock_clear(); }
-				if !$st->{'closed'} && $gen == $st->{'gen'};
+			# transport publishing samples, so clear it now that the relay is up --
+			# and keep clearing on the seek window: a single clear sent before the
+			# worker applies its seek is overwritten by the seek's own
+			# master_sample, and the worker then holds every frame after its
+			# readahead burst (the 2026-12-12 stall). A failed reply is ignored.
+			if (!$st->{'closed'} && $gen == $st->{'gen'}) { $schedule_clears->($gen); }
 			$announce_stream->() if $announce;
 		});
 	};

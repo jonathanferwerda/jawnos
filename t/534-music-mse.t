@@ -574,8 +574,11 @@ ok(ref $route eq 'CODE', 'the MSE websocket route is registered');
 	is($stream->{'start'}, 12.5, 'with the playhead the browser sent');
 	ok(($stream->{'stream'} // '') =~ /\S/, 'and a stream id');
 
+	ok(pump_until(sub {
+		return scalar(grep { ($_->{'action'} // '') eq 'clock' } engine_requests($log));
+	}, 2), 'the relay open schedules the clock clears');
 	my @requests = engine_requests($log);
-	is_deeply([ map { $_->{'action'} } @requests ],
+	is_deeply([ map { $_->{'action'} } @requests[0 .. 5] ],
 		[qw(status plan seek start status clock)],
 		'the engine is asked status, plan, seek, start, status for the port, then a clock clear at relay open');
 	ok(scalar(grep { ($_->{'action'} // '') eq 'clock' } @requests),
@@ -612,11 +615,13 @@ ok(ref $route eq 'CODE', 'the MSE websocket route is registered');
 	is($state->{'owner'}, 1, 'this route still owns it');
 	is($state->{'stream_sink'}, 1, 'and its stream sink is still there');
 
-	# A second start while this route's run is up is ignored.
-	my $actions_up = scalar engine_actions($log);
+	# A second start while this route's run is up is ignored. (Clock clears
+	# keep firing on their window meanwhile; they are not the start.)
+	my $nonclock = sub { scalar(grep { $_ ne 'clock' } engine_actions($log)) };
+	my $actions_up = $nonclock->();
 	$c->{'handlers'}{'text'}->($c, encode_json({ type => 'control', action => 'start' }));
 	Mojo::IOLoop->one_tick(0.02);
-	is(scalar(engine_actions($log)), $actions_up,
+	is($nonclock->(), $actions_up,
 		'a second start while the run is up is ignored');
 
 	my $conn = accept_stream($listener);
@@ -671,13 +676,12 @@ ok(ref $route eq 'CODE', 'the MSE websocket route is registered');
 			ok(pump_until(sub { scalar(sent_binaries($c)) >= 2 }), 'the same connection relays the new stream');
 			my @binaries = sent_binaries($c);
 			is($binaries[1]{'binary'}, 'fmp4-chunk-two', 'the same connection carries the new bytes');
-			# The first new bytes stop the burst; drive one timer so the loop
-			# returns, and prove the recurring clear did not fire again.
+			# The clears run their full window past the first fragment: that
+			# fragment may precede the worker's seek application, and stopping
+			# there left the master pinned (the 2026-12-12 stall).
 			my $clocks_at_read = $clocks->();
-			my $sentinel = 0;
-			Mojo::IOLoop->timer(0.3 => sub { $sentinel = 1 });
-			pump_until(sub { $sentinel }, 1);
-			is($clocks->(), $clocks_at_read, 'the first new fragment stops the recurring clock clears');
+			ok(pump_until(sub { $clocks->() > $clocks_at_read }, 1),
+				'the clock clears keep running past the first fragment');
 		}
 	}
 
@@ -712,8 +716,11 @@ ok(ref $route eq 'CODE', 'the MSE websocket route is registered');
 		return scalar(grep { ($_->{'type'} // '') eq 'stream' } sent_texts($c));
 	}), 'a zero start still announces its stream');
 
+	ok(pump_until(sub {
+		return scalar(grep { $_ eq 'clock' } engine_actions($log));
+	}, 2), 'the zero-start relay open schedules the clock clears');
 	my @actions = engine_actions($log);
-	is_deeply(\@actions, [qw(status plan start status clock)],
+	is_deeply([ @actions[0 .. 4] ], [qw(status plan start status clock)],
 		'a zero start plans, starts and clears the clock, with no seek');
 	ok(!scalar(grep { $_ eq 'seek' } @actions), 'a fresh start at zero sends no seek');
 	my ($plan_at, $start_at) = (-1, -1);
@@ -1508,7 +1515,10 @@ for my $case (
 		return scalar(grep { ($_->{'type'} // '') eq 'stream' } sent_texts($c));
 	}), 'the replacement stream replies');
 
-	is_deeply([ engine_actions($log) ],
+	ok(pump_until(sub {
+		return scalar(grep { $_ eq 'clock' } engine_actions($log));
+	}, 2), 'the replacement relay open schedules the clock clears');
+	is_deeply([ (engine_actions($log))[0 .. 6] ],
 		[qw(status stop plan seek start status clock)],
 		'a stale stream run is stopped before the replacement is planned, then the clock clears');
 

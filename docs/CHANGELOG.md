@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-13
 
+- v0.1.5638 - Relay clock clears outlast the seek they must unpin
 - v0.1.5637 - Guide: a bare "at dinner" names the meal moment, not only "after dinner"
 - v0.1.5636 - Start menu search: arrows pick a result before the index lands, and a known app opens as the app, not its appointment record
 - v0.1.5635 - Loader: map the emitter's coding-tool helper
