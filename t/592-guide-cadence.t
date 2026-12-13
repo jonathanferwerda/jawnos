@@ -4,8 +4,9 @@
 #           banked report, the read/write round-trip of the report setting, the
 #           run's failure when the script is missing and its success path, the
 #           completion/loop audit riding on the same run (including a missing
-#           completion script), the Configure route's JSON answer, and the
-#           template, jobs, help and JS wiring.
+#           completion script), the Configure route's JSON answer, the machine
+#           label map the audit uses for cache devices, and the template, jobs,
+#           help and JS wiring.
 
 use strict;
 use warnings;
@@ -396,6 +397,29 @@ sub render_answer_cache {
 	like($html, qr/class="button pen_cache_reset"/, 'with the Reset button still there');
 }
 
+# A banked report carries the house's own label for each device: the card
+# prints it rather than resolving the raw key again, so the CLI and the card
+# read the same name.
+{
+	my $html = render_answer_cache(
+		guide_audit => {
+			at => 1_000,
+			volume => { cache_hit => {
+				hits => 4, known => 7, rate => 57, local_device => 'computer',
+				by_device => [
+					{ device => 'computer', label => 'dev (computer)', hits => 3, known => 4, rate => 75 },
+					{ device => 'mobile', label => 'Phone (mobile)', hits => 1, known => 3, rate => 33 },
+				],
+			} },
+		},
+		pen_answer_cache => {},
+		machine_name => {},
+		local_device => 'computer',
+	);
+	like($html, qr/Guide by machine:\s*dev \(computer\) 3\/4 \(75%\), Phone \(mobile\) 1\/3 \(33%\)/,
+		'the card prints the report\'s machine labels, raw key beside the name');
+}
+
 # One Guide device's share is already the headline, so its cut is hidden; a
 # device with no lookups adds no row and is never named.
 {
@@ -432,6 +456,79 @@ sub render_answer_cache {
 	);
 	unlike($html, qr/guide_cache_by_machine/, 'a zero device does not add a Guide line');
 	unlike($html, qr/machine-c/, 'and is never named');
+}
+
+# ---- the machine label map --------------------------------------------------
+# guide_turn.device is usually a class, so the label comes from the house's own
+# machine table: a signatorial keeps its machine's name, the local class names
+# this machine ("dev (computer)"), a peer class names exactly one peer, and a
+# class two peers share stays raw because the house cannot tell them apart.
+{
+	no warnings 'redefine';
+	local *subs::device_labels = sub { { s1 => 'dev', s2 => 'Laptop', m1 => 'Phone' } };
+	local *subs::remote_machine_lister = sub { [
+		{ signatorial => 's1', hostname => 'me' },
+		{ signatorial => 's2', hostname => 'Laptop', device => 'computer' },
+		{ signatorial => 'm1', hostname => 'Phone', device => 'mobile' },
+	] };
+	local *subs::signatorial_designer = sub { 's1' };
+	local *subs::device_setter = sub { 'computer' };
+	local *subs::machine_name = sub { 'dev' };
+	local *subs::ui = sub { defined $_[0] ? $_[0] : '' };
+	my $map = &subs::guide_audit_device_labels();
+	is($map->{'computer'}, 'dev (computer)', 'the local class names this machine');
+	is($map->{'mobile'}, 'Phone (mobile)', 'a class only one peer carries names that peer');
+	is($map->{'s2'}, 'Laptop', 'a signatorial key keeps its machine name, undoubled');
+	is($map->{'m1'}, 'Phone', 'and is never written "Phone (m1)"');
+	ok(!exists $map->{'unknown'}, 'a key no machine claims is left for the caller to keep raw');
+}
+
+{
+	no warnings 'redefine';
+	# Two computers share the class and neither is local, so the house does not
+	# know which one checked the cache: the key stays raw.
+	local *subs::device_labels = sub { { s1 => 'Table', s2 => 'Laptop' } };
+	local *subs::remote_machine_lister = sub { [
+		{ signatorial => 's1', hostname => 'Table', device => 'computer' },
+		{ signatorial => 's2', hostname => 'Laptop', device => 'computer' },
+	] };
+	local *subs::signatorial_designer = sub { 's9' };
+	local *subs::device_setter = sub { 'mobile' };
+	local *subs::machine_name = sub { 'Phone' };
+	local *subs::ui = sub { defined $_[0] ? $_[0] : '' };
+	my $map = &subs::guide_audit_device_labels();
+	ok(!exists $map->{'computer'}, 'a class two peers carry is left raw');
+	is($map->{'mobile'}, 'Phone (mobile)', 'while the local class still names this machine');
+}
+
+{
+	no warnings 'redefine';
+	# A machine whose name already is the key is not doubled.
+	local *subs::device_labels = sub { { s1 => 'Phone' } };
+	local *subs::remote_machine_lister = sub { [ { signatorial => 's1', hostname => 'me' } ] };
+	local *subs::signatorial_designer = sub { 's1' };
+	local *subs::device_setter = sub { 'Phone' };
+	local *subs::machine_name = sub { 'Phone' };
+	local *subs::ui = sub { defined $_[0] ? $_[0] : '' };
+	my $map = &subs::guide_audit_device_labels();
+	is($map->{'s1'}, 'Phone', 'a signatorial equal to its name is not doubled');
+	ok(!exists $map->{'Phone'}, 'and the class it runs is not written "Phone (Phone)"');
+}
+
+{
+	no warnings 'redefine';
+	# device_labels() answers "this device" when the machine has no house label
+	# of its own; machine_name() is the app's own name for this box, so the
+	# local class still reads as a real name ("dev (computer)").
+	local *subs::device_labels = sub { { s1 => 'this device' } };
+	local *subs::remote_machine_lister = sub { [ { signatorial => 's1', hostname => 'me' } ] };
+	local *subs::signatorial_designer = sub { 's1' };
+	local *subs::device_setter = sub { 'computer' };
+	local *subs::machine_name = sub { 'dev' };
+	local *subs::ui = sub { defined $_[0] ? $_[0] : '' };
+	my $map = &subs::guide_audit_device_labels();
+	is($map->{'computer'}, 'dev (computer)',
+		'the generic "this device" falls back to the app\'s own machine name');
 }
 
 # ---- the wiring: route, template, jobs, help and JS ------------------------

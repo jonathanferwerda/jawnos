@@ -82,7 +82,12 @@ local entry. The Guide's own line gets the same cut: the report's
 the turn recorded (a signatorial, or the device class when the turn had none
 better), the audit lists that cut under the Guide line, local device first,
 only when more than one device checked the cache, and the card draws it as its
-own `Guide by machine:` line from the same banked report.
+own `Guide by machine:` line from the same banked report. Each entry carries a
+`label` beside the raw `device`: `guide_audit_device_labels` maps the key
+through the house's own machine table, so the local class reads as
+`dev (computer)`, a class only one peer carries as `Phone (mobile)`, and a key
+the house cannot place stays raw. The ordering stays on the raw key, and the
+CLI prints the same labels.
 
 ## Completion audit
 

@@ -545,11 +545,20 @@ sub guide_audit_report {
 	# The per-device cut of the Guide's cache. Only a device that actually
 	# checked the cache is listed (a zero would be noise), the local machine
 	# first when the caller names it, then by name so two runs agree on order.
+	# The order stays on the raw key: a label is a reading aid, not a sort key.
+	# The caller passes the house's own map (guide_audit_device_labels); a key it
+	# cannot place keeps the raw device as its label, so an older or bare caller
+	# renders exactly what it did before.
+	my $device_labels = ref $opts{'device_labels'} eq 'HASH' ? $opts{'device_labels'} : {};
 	my $local_device = (defined $opts{'local_device'} && !ref $opts{'local_device'})
 		? "$opts{'local_device'}" : '';
 	my @cache_devices = map {
+		my $key = $cache_by_device{$_}{'device'};
+		my $label = $device_labels->{$key};
+		$label = $key unless defined $label && !ref $label && length $label;
 		{
-			device => $cache_by_device{$_}{'device'},
+			device => $key,
+			label  => $label,
 			hits   => $cache_by_device{$_}{'hits'},
 			known  => $cache_by_device{$_}{'known'},
 			rate   => _guide_audit_pct($cache_by_device{$_}{'hits'}, $cache_by_device{$_}{'known'}),
@@ -698,12 +707,16 @@ sub guide_audit_print {
 	# The same figures cut by the device that checked the cache, under the Guide's
 	# own line. One device's share is already the line above, so the breakdown
 	# appears only when more than one has counted; the report lists the local
-	# machine first and leaves out a device with no lookups.
+	# machine first and leaves out a device with no lookups. Each entry carries
+	# the house's machine label where one was found (the caller passes the map),
+	# so "computer" reads as "Dev (computer)" and an unknown key stays raw.
 	my @guide_machines = ref $v->{'cache_hit'}{'by_device'} eq 'ARRAY'
 		? @{ $v->{'cache_hit'}{'by_device'} } : ();
 	if (scalar @guide_machines > 1) {
 		print '  by machine: ', join(', ', map {
-			sprintf('%s %d/%d (%d%%)', $_->{'device'} // '?', $_->{'hits'} || 0,
+			my $name = (defined $_->{'label'} && !ref $_->{'label'} && length $_->{'label'})
+				? $_->{'label'} : ($_->{'device'} // '?');
+			sprintf('%s %d/%d (%d%%)', $name, $_->{'hits'} || 0,
 				$_->{'known'} || 0, $_->{'rate'} || 0)
 		} @guide_machines), "\n";
 	}
@@ -880,7 +893,8 @@ guide_audit.pl - the Guide's turn ledger, measured over the last N days (read-on
 
 Reads guide_turn and prints volume (surface, path, the Guide's answer-cache hit
 rate with its misses - screen and voice turns alike - cut by device when more
-than one has counted - Pen's own answer-cache
+than one has counted, naming a device after its machine where the house knows
+one - Pen's own answer-cache
 counter for this machine, with each machine listed when more than one has
 counted), speed (avg/p50/p95,
 by path, fast share), quality (verdict, outcome, action_ok), what people ask
@@ -931,6 +945,7 @@ USAGE
 		pen_answer_cache => $pen_answer_cache,
 		database => $db_path,
 		local_device => (eval { &subs::device_setter() } || ''),
+		device_labels => (eval { &subs::guide_audit_device_labels() } || {}),
 		zone => (eval { &subs::clock_zone_house() } || 'UTC'),
 	);
 

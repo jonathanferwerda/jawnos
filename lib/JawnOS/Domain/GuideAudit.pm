@@ -53,6 +53,81 @@ sub guide_audit_days {
 	return 7;
 }
 
+# The display label for each cache device key, built from the house's own
+# machine table. guide_turn.device records the class a machine ran as
+# ('computer', 'mobile', 'server') far more often than a signatorial, so the raw
+# key reads as jargon beside a machine name on the Sys card. The rules are the
+# table's:
+#
+#   - a signatorial key takes its machine's name, and is never doubled;
+#   - the class this machine runs takes this machine's name, "Dev (computer)" -
+#     the report lists that key first as this machine's own share;
+#   - a class exactly one peer carries takes that peer's name, "Phone (mobile)";
+#   - a class two machines carry, or a key no machine claims, stays raw.
+#
+# device_labels() is the app's own signatorial -> name map (the movement picker
+# reads it too) and remote_machine_lister() is the machine table the Sys panel
+# already reads, so this adds no second identity. A failure to read either is an
+# empty map, never a broken audit: the label is a courtesy, not a figure.
+sub guide_audit_device_labels {
+	my %labels;
+	my $names = eval { &subs::device_labels() };
+	$names = {} unless ref $names eq 'HASH';
+	my $rows = eval { &subs::remote_machine_lister({ self => 'yes', mirrors => 'none' }) };
+	$rows = [] unless ref $rows eq 'ARRAY';
+
+	my $self_sig   = eval { &subs::signatorial_designer() } || '';
+	my $self_class = eval { &subs::device_setter() } || '';
+	my $self_name  = (length $self_sig && defined $names->{$self_sig}) ? "$names->{$self_sig}" : '';
+	if (!length $self_name || $self_name eq 'this device') {
+		my $machine = eval { &subs::machine_name() } || '';
+		$self_name = $machine if length $machine;
+	}
+	$self_name = eval { &subs::ui('this device') } || 'this device'
+		unless length $self_name && $self_name ne 'this device';
+
+	# The class this machine runs is this machine's own share, whatever other
+	# machines carry the same class: the report puts that key first for the same
+	# reason. A name that already is the class is left raw, never doubled.
+	if (length $self_class && length $self_name && $self_name ne $self_class) {
+		$labels{$self_class} = "$self_name ($self_class)";
+	}
+
+	my (%by_class, %seen);
+	foreach my $row ( @{$rows} ) {
+		next unless ref $row eq 'HASH';
+		my $sig = (defined $row->{'signatorial'} && !ref $row->{'signatorial'})
+			? "$row->{'signatorial'}" : '';
+		next unless length $sig;
+		next if $seen{$sig}++;
+		my $local = length($self_sig) && $sig eq $self_sig;
+		my $name = $local ? $self_name : $names->{$sig};
+		if (!defined $name || !length $name || $name eq 'me') {
+			my $host = (defined $row->{'hostname'} && !ref $row->{'hostname'})
+				? "$row->{'hostname'}" : '';
+			$name = $host if length $host && $host ne 'me';
+		}
+		$name = $sig unless defined $name && length $name;
+		# a signatorial key is its machine's name, never "name (signatorial)"
+		$labels{$sig} = $name;
+		next if $local;
+		my $class = (defined $row->{'device'} && !ref $row->{'device'}) ? "$row->{'device'}" : '';
+		next unless length $class;
+		next if length $self_class && $class eq $self_class;
+		next if $name eq $class;
+		$by_class{$class} ||= [];
+		push @{ $by_class{$class} }, $name
+			unless grep { $_ eq $name } @{ $by_class{$class} };
+	}
+	foreach my $class ( sort keys %by_class ) {
+		my @names = @{ $by_class{$class} };
+		next unless scalar @names == 1;
+		next if $names[0] eq $class;
+		$labels{$class} = $names[0] . " ($class)";
+	}
+	return \%labels;
+}
+
 # Read this machine's stored report. Settings carry the machine in `device`,
 # so a peer's report never replaces this machine's copy.
 sub guide_audit_report {

@@ -14,7 +14,8 @@
 #           Guide's cache-hit block is also cut by the device that checked the
 #           cache (volume.cache_hit.by_device), local machine first when the
 #           caller names it, printed as a by-machine line only when more than
-#           one device has counted.
+#           one device has counted. Each entry carries the house's machine label
+#           when the caller passes its map, and the raw device when it does not.
 
 use strict;
 use warnings;
@@ -130,6 +131,27 @@ my $device_known = 0;
 $device_known += $_->{'known'} for @{ $guide_by_device };
 is($device_known, $report->{'volume'}{'cache_hit'}{'known'},
 	'the device rows add up to the house total, so no turn is lost or double-counted');
+is($guide_by_device->[0]{'label'}, 'machine-a',
+	'a caller with no machine map labels an entry with its raw device');
+
+# The house's own machine labels: a key the map places gets its machine name,
+# a key it cannot place keeps the raw device, and the raw key still sorts and
+# leads. The report never invents a name of its own.
+my $labelled = guide_audit_report(\@rows, $now,
+	days => 7, limit => 10,
+	device_labels => { 'machine-b' => 'Phone (mobile)' },
+	local_device => 'machine-b');
+my $labelled_devices = $labelled->{'volume'}{'cache_hit'}{'by_device'};
+is($labelled_devices->[0]{'device'}, 'machine-b', 'the raw device still sorts and leads the cut');
+is($labelled_devices->[0]{'label'}, 'Phone (mobile)',
+	'a device key the house knows prints its machine label');
+is($labelled_devices->[1]{'device'}, 'machine-a', 'the second key is untouched');
+is($labelled_devices->[1]{'label'}, 'machine-a',
+	'a device key no machine claims keeps the raw device as its label');
+is($labelled->{'volume'}{'cache_hit'}{'hits'}, $report->{'volume'}{'cache_hit'}{'hits'},
+	'a label changes no hit');
+is($labelled->{'volume'}{'cache_hit'}{'known'}, $report->{'volume'}{'cache_hit'}{'known'},
+	'and no denominator');
 
 # The local machine leads the cut when the caller names it, whatever its name
 # sorts as; the report echoes the name it led with.
@@ -336,6 +358,17 @@ like($cache_text, qr/by machine: machine-a 1\/1 \(100%\), machine-b 1\/3 \(33%\)
 like($cache_text, qr/pen answer cache:\s+7 hit\(s\) of 10 solo turn\(s\) \(70%\)/,
 	'the Pen line carries its own counter and rate');
 
+# The print names a placed device by its machine label and leaves an unknown
+# one raw, with the local device still leading.
+my $label_text = '';
+{
+	local *STDOUT;
+	open(STDOUT, '>', \$label_text) or die "capture stdout: $!";
+	guide_audit_print($labelled);
+}
+like($label_text, qr/by machine: Phone \(mobile\) 1\/3 \(33%\), machine-a 1\/1 \(100%\)/,
+	'the human line prints the machine label and the raw device side by side');
+
 # One device's share is already the Guide's line, so the cut is omitted; a
 # device with no lookups never earns a row of its own.
 my $single_text = '';
@@ -410,6 +443,11 @@ is(ref $decoded->{'volume'}{'cache_hit'}{'by_device'}, 'ARRAY',
 	'the Guide\'s per-device cut survives the JSON round trip');
 is($decoded->{'volume'}{'cache_hit'}{'by_device'}[1]{'device'}, 'machine-b',
 	'with each device named');
+my $labelled_json = decode_json(encode_json($labelled));
+is($labelled_json->{'volume'}{'cache_hit'}{'by_device'}[0]{'device'}, 'machine-b',
+	'the raw device survives the JSON round trip beside the label');
+is($labelled_json->{'volume'}{'cache_hit'}{'by_device'}[0]{'label'}, 'Phone (mobile)',
+	'and the machine label survives it too');
 is($decoded->{'pen_answer_cache'}{'rate'}, 70, 'the Pen answer-cache rate survives too');
 unlike($json, qr/SECRETANSWER/, 'an answer never reaches the report');
 unlike($json, qr/SECRETARGS/, 'action_args never reach the report');
