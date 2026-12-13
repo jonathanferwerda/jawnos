@@ -731,6 +731,9 @@ sub coding_run_view {
 		title        => ($state->{'title'} // ''),
 		error        => ($state->{'error'} // ''),
 		queued       => ($state->{'queued'} // 0) + 0,
+		land         => (ref $state->{'land'} eq 'HASH' ? $state->{'land'} : {}),
+		land_pending => ($state->{'land_pending'} // 0) + 0,
+		worktree     => ($state->{'worktree'} // ''),
 		updated      => ($state->{'updated'} // 0) + 0,
 		finished     => ($state->{'finished'} // 0) + 0,
 		cancel       => ($state->{'cancel'} // 0) ? 1 : 0,
@@ -781,6 +784,62 @@ sub coding_run_cancel {
 	&coding_run_state_save($id, $state);
 	&coding_run_push($id, $state->{'conversation'}, $state);
 	return 1;
+}
+
+# Queue a settled run's branch from the panel. The run already committed; this
+# is the step a spent turn budget or a stray done can leave out, and it used to
+# leave a branch nobody queued. It enqueues without --wait, so the request
+# returns with the ticket and the coordinator lands it in its own time; the
+# verdict is `perl scripts/land_status.pl --branch <branch>`.
+sub coding_land_run {
+	my ($id) = @_;
+	return { ok => 0, error => 'no run' } unless defined $id && $id =~ /^[0-9]+$/;
+	my $state = &coding_run_state_load($id);
+	return { ok => 0, error => 'no run' } unless ref $state eq 'HASH' && scalar keys %{$state};
+	my $conversation = $state->{'conversation'} // '';
+	my $worktree = $state->{'worktree'} // '';
+	if (!length $worktree) {
+		$worktree = eval { $subs::coding_conversation_repo->($conversation) } // '';
+	}
+	return { ok => 0, error => 'this run has no worktree to queue' }
+		unless length $worktree && -d $worktree;
+	my ($ahead) = $subs::coding_git_run->('git', '-C', $worktree, 'rev-list', '--count', 'origin/working..HEAD');
+	$ahead = '' unless defined $ahead;
+	$ahead =~ s/\s+//g;
+	$ahead = 0 unless $ahead =~ /^\d+$/;
+	return { ok => 0, error => 'the branch has no commits to queue' } unless $ahead > 0;
+	my $cmd = 'cd ' . &subs::coding_shell_quote($worktree)
+		. ' && perl scripts/land_enqueue.pl --trunk working --json 2>&1';
+	my $out = `$cmd`;
+	$out = '' unless defined $out;
+	my $row;
+	foreach my $line ( split /\n/, $out ) {
+		next unless $line =~ /^\s*\{/;
+		$row = eval { decode_json($line) };
+		last if ref $row eq 'HASH' && scalar keys %{$row};
+	}
+	return { ok => 0, error => 'the queue did not answer', said => substr($out, 0, 400) }
+		unless ref $row eq 'HASH' && scalar keys %{$row};
+	if (!$row->{'ok'}) {
+		return { ok => 0, error => ($row->{'message'} // 'the queue refused it'), said => substr($out, 0, 400) };
+	}
+	$state->{'land'} = {
+		at     => &subs::rightNow(),
+		ok     => 1,
+		queued => 1,
+		ticket => $row->{'id'} // '',
+		branch => $row->{'branch'} // '',
+		said   => 'queued as ticket ' . ($row->{'id'} // '?'),
+	};
+	$state->{'updated'} = &subs::rightNow();
+	&coding_run_state_save($id, $state);
+	&coding_run_push($id, $conversation, $state);
+	return {
+		ok       => 1,
+		ticket   => ($row->{'id'} // ''),
+		branch   => ($row->{'branch'} // ''),
+		position => $row->{'position'},
+	};
 }
 
 # The model's reply as one action, or undef when the turn was prose. Kept pure
@@ -2831,6 +2890,19 @@ sub coding_run_job {
 			}
 			push @lines, 'ACTION: ' . encode_json($action);
 			push @lines, 'OBSERVATION: ' . (defined $obs ? $obs : '');
+			# A branch leaves the worktree through the queue, so the run records
+			# the attempt: the panel then tells "queued" from "committed and
+			# forgotten", which used to look identical.
+			if (($action->{'action'} // '') eq 'run'
+				&& ($action->{'command'} // '') =~ m{\bland_enqueue\.pl\b}) {
+				my $said = &coding_step_view($obs);
+				$state->{'land'} = {
+					at      => &subs::rightNow(),
+					command => substr($action->{'command'} // '', 0, 300),
+					ok      => ($said =~ /^(?:refused|usage)/i || $said =~ /refused:/i) ? 0 : 1,
+					said    => substr($said, 0, 400),
+				};
+			}
 			$state->{'steps'} = \@steps;
 			delete $state->{'current'};
 			# A Stop pressed during this turn is a fact about the run, not a stale
@@ -2870,7 +2942,19 @@ sub coding_run_job {
 	}
 	# The worktree was this run's alone. The next job gets its own fork, but clear
 	# the override so nothing here is mistaken for a repo root afterwards.
+	my $worktree = $subs::coding_repo_override;
 	$subs::coding_repo_override = undef;
+	# What the run leaves behind. A branch with commits the trunk does not have
+	# is work nobody queued: record it beside the run, so a settled panel can
+	# say so instead of looking finished.
+	if (defined $worktree && length $worktree && -d $worktree) {
+		my ($ahead) = $coding_git_run->('git', '-C', $worktree, 'rev-list', '--count', 'origin/working..HEAD');
+		$ahead = '' unless defined $ahead;
+		$ahead =~ s/\s+//g;
+		$ahead = 0 unless $ahead =~ /^\d+$/;
+		$state->{'worktree'} = $worktree;
+		$state->{'land_pending'} = $ahead + 0;
+	}
 	# A finished or failed run has nothing in flight; the panel must not keep
 	# showing the last step as still acting, nor a commit still waiting.
 	delete $state->{'current'};

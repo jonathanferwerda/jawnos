@@ -119,6 +119,11 @@ Worktrees and concurrency:
   writers apart and a small lock serialises `git worktree add`.
 - `[x]` `commit` commits in the worktree; `push` and `restart` refuse a worktree
   and point at `land_enqueue.pl --trunk working --wait`.
+- `[x]` A settled run records whether its branch reached the queue: it counts
+  the commits ahead of `origin/working`, the panel offers **Queue the branch**
+  (`POST /manager/coding/land`, forwarded to the host that owns the run), and
+  `scripts/coding_land_audit.pl` reports every worktree still ahead of the trunk
+  without touching it.
 - `[ ]` Follow-up: refresh a conversation's worktree branch when its last branch
   already landed, instead of reusing the old branch as-is.
 - Touch: `lib/JawnOS/Domain/Coding.pm`, `lib/JawnOS/Domain/Misc.pm`,
@@ -172,8 +177,18 @@ Tools:
   `help` (where.pl / agent_help.pl).
 - `[x]` Describe them in `@gb::coding_tools` and the coding prompt; keep the
   error-watch propose prompt read-only.
+- `[x]` One table, filtered by surface: a row with no `surfaces` belongs to a
+  conversation, `watch` marks the error watch's rows, and both prompts filter
+  that table instead of keeping their own lists. `push` and `restart` are gone
+  from the list: a conversation's worktree lands through the queue, so the rows
+  only spent a turn being refused.
+- `[ ]` Move the declaration itself into jawncode: a `coding_tools.jawncode`
+  with a `:coding` surface, an `example` property, and the emitter writing
+  `coding_tools_generated.pl`, so a verb is authored once beside the Guide's.
+  The table and the surface filter above are the interim; the prompt split is
+  already pinned by `t/1232`.
 - Touch: `perl/gb/03_engines_and_tools.pl`, `perl/help.pl`,
-  `lib/JawnOS/Manager/Part29.pm` (coding_execute), `t/1197`.
+  `lib/JawnOS/Manager/Part29.pm` (coding_execute), `t/1197`, `t/1232`.
 
 Follow-ups: refresh a landed conversation's worktree branch; make `agent_step`
 an append-only stream if the snapshot is not enough; an optional ACP adapter.

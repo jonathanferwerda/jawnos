@@ -758,6 +758,37 @@ sub action_37570 {
 	$c->render(json => { ok => 1, run => $id + 0 });
 }
 
+# Queue a settled run's branch on the trunk. A run that used its turn budget
+# after the commit leaves the branch in its worktree; this is the press that
+# puts it in the landing queue. The run may live on a peer, so the request
+# forwards over the signed rail exactly like cancel.
+# POST /manager/coding/land
+sub action_37579 {
+	my $c = shift;
+	my $id = $c->param('id') // '';
+	my $conversation = $c->param('conversation') || 'coding';
+	my ($host, $rm, $host_err) = &subs::agent_host_resolve($conversation, ($id =~ /^[0-9]+$/ ? $id : undef), $c->param('host'));
+	if (defined $host_err && length $host_err) {
+		$c->render(json => { ok => 0, error => $host_err });
+		return;
+	}
+	if ($host ne 'local' && $rm) {
+		my %params = (conversation => $conversation);
+		$params{'id'} = $id if $id =~ /^[0-9]+$/;
+		$c->render(json => &subs::agent_host_forward($host, 'post', '/manager/agent/host/land', \%params));
+		return;
+	}
+	unless ($id =~ /^[0-9]+$/) {
+		my $current = &subs::coding_run_current($conversation);
+		$id = $current->{'run'} // '';
+	}
+	unless ($id =~ /^[0-9]+$/) {
+		$c->render(json => { ok => 0, error => 'no such run' });
+		return;
+	}
+	$c->render(json => &subs::coding_land_run($id));
+}
+
 # Remember a conversation's host, model, thinking switch or thinking level. The
 # agent pane sends only what changed, so one picker cannot reset another. The run
 # reads these settings when it starts; a change mid-run waits for the next task.

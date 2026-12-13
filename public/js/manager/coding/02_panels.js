@@ -1041,6 +1041,7 @@ codingChatPollApply = function (mount, run, r) {
 		// the run has stopped mid-flow and is waiting for a word: the review
 		// stays up, and polling keeps going so an approve or a reject is seen
 		// land without the panel needing any state of its own
+		codingChatLandClear(mount);
 		codingChatReviewShow(mount, run || owner, r);
 		panel.data('coding_running', 1);
 		codingChatRunning(panel);
@@ -1048,6 +1049,10 @@ codingChatPollApply = function (mount, run, r) {
 	}
 	// the run moved on (or settled): the offer to commit is not this run's any more
 	codingChatReviewClear(mount);
+	// A settled run that left commits behind gets one more question: the branch
+	// is in the worktree, not the queue. Ask it beside the log, and take it away
+	// once the run is queued or a newer one owns the panel.
+	codingChatLandShow(mount, run || owner, r);
 	return again;
 };
 
@@ -1137,6 +1142,77 @@ codingChatPoll = function (mount, run) {
 function codingChatReviewClear(mount) {
 	codingChatPanel(mount).find('.coding_chat_review').remove();
 }
+
+// ---- a settled run whose commits are not in the queue ------------------------
+// The run committed and then stopped (a spent turn budget, a stop, or a done
+// that forgot the landing step). The branch is still in the worktree, so the
+// panel says how many commits and offers the one press that queues it. The
+// press enqueues without waiting; the coordinator lands it in its own time.
+function codingChatLandClear(mount) {
+	codingChatPanel(mount).find('.coding_chat_land').remove();
+}
+
+function codingChatLandShow(mount, run, r) {
+	var panel = codingChatPanel(mount);
+	if (!panel.length) { return; }
+	var log = panel.find('.coding_chat_log');
+	if (!log.length) { return; }
+	var mine = parseInt(panel.data('coding_run'), 10) || 0;
+	var runId = parseInt(run, 10) || mine;
+	if (mine && runId && mine !== runId) { return; }
+	var pending = parseInt(r && r.land_pending, 10) || 0;
+	var land = (r && r.land && typeof r.land === 'object') ? r.land : {};
+	var queued = !!(land.queued || land.ok);
+	var block = log.find('.coding_chat_land').first();
+	if (!pending || queued) { block.remove(); return; }
+	if (!block.length) {
+		block = $('<div class="coding_chat_land" style="margin:8px 0 0;border-top:1px solid var(--line);padding-top:6px;"></div>');
+		block.append($('<div class="coding_chat_land_status" style="font-size:12px;margin:0 0 4px;overflow-wrap:break-word;"></div>'));
+		block.append($('<button class="coding_chat_queue button" style="padding:4px 10px;border-radius:6px;border:2px solid var(--line);cursor:var(--jawnos-cursor-pointer, pointer);font-weight:bold;"></button>').text(codingT('Queue the branch')));
+		log.append(block);
+	}
+	block.data('coding_land_run', runId || 0);
+	var word = pending === 1
+		? '1 commit is in the worktree and not in the queue.'
+		: String(pending) + ' commits are in the worktree and not in the queue.';
+	var status = block.find('.coding_chat_land_status').first();
+	if (status.text() !== word) { status.text(word); }
+	if (block.next().length) { log.append(block); }
+	var node = log[0];
+	if (node && (node.scrollHeight - node.scrollTop - node.clientHeight) < 60) { node.scrollTop = node.scrollHeight; }
+	if (typeof codingChatTrim === 'function') { codingChatTrim(mount); }
+}
+
+$(document).on('click', '.coding_chat_queue', function () {
+	var button = $(this);
+	var panel = button.closest('.coding_chat');
+	var block = button.closest('.coding_chat_land');
+	if (!panel.length || !block.length) { return; }
+	var run = parseInt(block.data('coding_land_run'), 10) || parseInt(panel.data('coding_run'), 10) || 0;
+	if (!run) { return; }
+	var status = block.find('.coding_chat_land_status').first();
+	button.prop('disabled', true).css('opacity', '.6');
+	status.text(codingT('Queueing the branch...'));
+	$.ajax({
+		url: '/manager/coding/land',
+		type: 'POST',
+		dataType: 'json',
+		data: { id: run, host: panel.data('coding_host') || 'local' },
+		success: function (r) {
+			if (r && r.ok) {
+				status.text((codingT('Queued as landing ticket %s. The coordinator lands it; keep the worktree until then.').replace('%s', r.ticket || '?')));
+				button.remove();
+				return;
+			}
+			status.text((r && r.error) ? String(r.error) : codingT('The branch could not be queued.'));
+			button.prop('disabled', false).css('opacity', '');
+		},
+		error: function () {
+			status.text(codingT('The branch could not be queued.'));
+			button.prop('disabled', false).css('opacity', '');
+		}
+	});
+});
 
 function codingChatReviewShow(mount, run, r) {
 	var panel = codingChatPanel(mount);
@@ -1398,6 +1474,9 @@ function codingChatPushApply(mount, run, f) {
 		tools: f.coding_tools || null,
 		title: f.coding_title || '',
 		pending_commit: f.coding_pending_commit || {},
+		land: f.coding_land || {},
+		land_pending: parseInt(f.coding_land_pending, 10) || 0,
+		worktree: f.coding_worktree || '',
 		worker: 1
 	};
 	var again = codingChatPollApply(mount, run, pseudo);

@@ -304,11 +304,12 @@ sub action_41213 {
 		coding_relay        => 1,
 		coding_host         => $signatorial,
 	);
-	foreach my $key (qw(coding_seq coding_state coding_updated coding_step_start coding_steps_len coding_final coding_version coding_error coding_title)) {
+	foreach my $key (qw(coding_seq coding_state coding_updated coding_step_start coding_steps_len coding_final coding_version coding_error coding_title coding_land_pending coding_worktree)) {
 		$frame{$key} = $in->{$key} if defined $in->{$key};
 	}
 	$frame{'coding_current'} = $in->{'coding_current'} if ref $in->{'coding_current'} eq 'HASH';
 	$frame{'coding_pending_commit'} = $in->{'coding_pending_commit'} if ref $in->{'coding_pending_commit'} eq 'HASH';
+	$frame{'coding_land'} = $in->{'coding_land'} if ref $in->{'coding_land'} eq 'HASH';
 	if (ref $in->{'coding_steps'} eq 'ARRAY') {
 		my @steps = @{ $in->{'coding_steps'} };
 		splice(@steps, 20) if @steps > 20;
@@ -316,6 +317,27 @@ sub action_41213 {
 	}
 	&Websocket::send('server', \%frame);
 	$c->render(json => { ok => 1 });
+}
+
+# POST /manager/agent/host/land
+# The run lives here, so its worktree does too: the local panel forwards this
+# press, and the branch is queued from the machine that made it.
+sub action_41214 {
+	my $c = shift;
+	my $signatorial = $c->param('signatorial');
+	my $rm = ($signatorial && &subs::db_select('remote_machines', undef, { signatorial => $signatorial })->hashes->[0]);
+	unless ($rm && $rm->{'pubkey'} && &subs::peer_verify($c, $rm) && &subs::peer_allows($c, $rm, 'trusted')) { $c->rendered(403); return; }
+	my $id = $c->param('id') // '';
+	unless ($id =~ /^[0-9]+$/) {
+		my $conversation = $c->param('conversation') || 'coding';
+		my $current = &subs::coding_run_current($conversation);
+		$id = $current->{'run'} // '';
+	}
+	unless ($id =~ /^[0-9]+$/) {
+		$c->render(json => { ok => 0, error => 'no such run' });
+		return;
+	}
+	$c->render(json => &subs::coding_land_run($id));
 }
 
 1;

@@ -5,6 +5,8 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-13
 
+- v0.1.5626 - coding agent: surface an unqueued branch and offer the landing press
+- coding agent: one tool table with surfaces, no dead verbs, current protocols
 - v0.1.5625 - Queue drop counts only live appends; fragment cap 30 to 90
 - v0.1.5624 - guide: per-character, cross-machine conversation memory
 - v0.1.5623 - Re-pin the overlay level on every landed fragment
