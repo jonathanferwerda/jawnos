@@ -985,7 +985,13 @@ sub backup_now {
 
 		foreach my $t ( @{$gb::forbidden->{'tables'}} ) {
 			@tables = grep { $_ ne $t } @tables;
-			$tdb->query('DROP TABLE ' . $t);
+			# A source whose schema dump could not recreate a virtual table (an
+			# Android sqlite3 without FTS5 is the live case) still lists it in
+			# `.tables`, so the snapshot has no such table to drop. The unguarded
+			# drop killed the whole export there, which is why a photo on that
+			# phone never reached the peers. A missing table is already absent from
+			# the snapshot; leave it out and carry the tables that did load.
+			eval { $tdb->query('DROP TABLE ' . $t) };
 		}
 		# The snapshot is read once, in bounded rowid batches. Its indexes are
 		# pure weight: leaving them on made a few hundred changed rows download
@@ -1013,7 +1019,7 @@ sub backup_now {
 			# every CREATE to carry the column.
 			my $has_server_time = &subs::db_query('select name from pragma_table_info(?) where name = ?', $d, 'server_time')->hashes->[0];
 			unless ($has_server_time) {
-				$tdb->query('DROP TABLE ' . $d);
+				eval { $tdb->query('DROP TABLE ' . $d) };
 				next;
 			}
 			# An explicit cut is the caller's own newest row, so `>` is exact; the
@@ -1058,7 +1064,7 @@ sub backup_now {
 				}
 				$cursor->finish if $cursor && $cursor->can('finish');
 			} else {
-				$tdb->query('DROP TABLE ' . $d);
+				eval { $tdb->query('DROP TABLE ' . $d) };
 			}
 			&subs::sync_job_step($job, 'export:' . $d, {
 				state => 'done', current => $row_total, total => $row_total
