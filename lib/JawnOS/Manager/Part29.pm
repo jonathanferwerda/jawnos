@@ -3847,10 +3847,30 @@ sub coding_execute($c, $action, $touched, $opt = undef) {
 
 our %coding_protocols_cache;
 
+# The short form of the protocols, sent on every call after a run's first. The
+# full file runs to about 4.4k tokens; a run of thirty turns paid that thirty
+# times for text the model already had. The digest is a constant, plus the file
+# it points at, so the head of the prompt stays byte-identical from the second
+# call on and a provider's prefix cache holds it. The rules named are the ones
+# a coding turn actually breaks: scope, lookup, tests, landing.
+our $coding_protocols_digest = <<'DIGEST';
+Codebase protocols - sent in full on this run's first call; they still apply:
+- Work only in this run's own worktree, never the shared checkout.
+- Look a name, route, help topic or file up (locate / scripts/where.pl) before grepping; grep is for a literal or a comment.
+- Before a commit, run the scoped tests for the files you changed (tests_for on the changed paths).
+- Land through scripts/land_enqueue.pl; never push, restart or run agent_land by hand.
+- A behaviour change ships with its test; a new helper or domain sub goes in its name map in the same change.
+DIGEST
+
+# `protocols => 'digest'` swaps the full file for that constant. The run asks
+# for the full text once, on its first model call, and the digest after it: the
+# one swap at the top of a run re-reads a prefix that is still short, and every
+# later call then saves the protocols while keeping the cache warm.
 sub coding_system_prompt {
 	my ($conversation, $opt) = @_;
 	$opt = {} unless ref $opt eq 'HASH';
 	my $phase = (defined $opt->{'phase'} && $opt->{'phase'} eq 'read') ? 'read' : 'write';
+	my $protocols = (defined $opt->{'protocols'} && $opt->{'protocols'} eq 'digest') ? 'digest' : 'full';
 	# The access mode and phase change the tool list and the rule blocks: the
 	# prompt is built once per run, so reading them here is what makes them
 	# effective.
@@ -3870,15 +3890,20 @@ sub coding_system_prompt {
 			: (-f "$repo/AGENTS.md" ? "$repo/AGENTS.md" : '');
 	}
 	if (length $path) {
-		my $mtime = (stat($path))[9] // 0;
-		my $hit = $coding_protocols_cache{$path};
-		if (!$hit || ($hit->{'mtime'} // 0) != $mtime) {
-			my $text = eval { read_file($path) } // '';
-			if (length $text > 20000) { $text = substr($text, 0, 20000) . "\n... [trimmed]"; }
-			$hit = { mtime => $mtime, text => $text };
-			$coding_protocols_cache{$path} = $hit;
+		if ($protocols eq 'digest') {
+			$system .= "\n\n" . $coding_protocols_digest . "\nFull text: $path.\n";
 		}
-		$system .= "\n\nCodebase protocols (follow these):\n" . $hit->{'text'} . "\n";
+		else {
+			my $mtime = (stat($path))[9] // 0;
+			my $hit = $coding_protocols_cache{$path};
+			if (!$hit || ($hit->{'mtime'} // 0) != $mtime) {
+				my $text = eval { read_file($path) } // '';
+				if (length $text > 20000) { $text = substr($text, 0, 20000) . "\n... [trimmed]"; }
+				$hit = { mtime => $mtime, text => $text };
+				$coding_protocols_cache{$path} = $hit;
+			}
+			$system .= "\n\nCodebase protocols (follow these):\n" . $hit->{'text'} . "\n";
+		}
 	}
 	# The protocols are baked from AGENTS.md and repeat the generic picker rule
 	# ("tests_for --staged"). This surface's commit action stages the files at

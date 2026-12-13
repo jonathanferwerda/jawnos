@@ -171,8 +171,15 @@ like($part29, qr/coding_conversation_folder/, 'read from the conversation');
 like($system, qr/never tests_for --staged/,
 	'the system prompt overrides the baked --staged rule for this surface');
 my $job = sub_body($coding, 'coding_run_job');
-like($job, qr/my \$system = &Manager::coding_system_prompt\(\$conversation, \{ phase => \$phase \}\)/, 'one system prompt is built for the run');
-like($job, qr/\{ role => 'user', content => join\("\\n", \@lines\) \}/, 'the history is its own message so it can be cached');
+like($job, qr/my \$system_full = &Manager::coding_system_prompt\(\$conversation, \{ phase => \$phase \}\)/,
+	'the full system prompt is built once for the run');
+like($job, qr/my \$system_digest = &Manager::coding_system_prompt\(\$conversation, \{ phase => \$phase, protocols => 'digest' \}\)/,
+	'and the digest form beside it');
+like($job, qr/coding_protocols_call\(\$tries, \$turn_max\)/,
+	'the run picks which one a call carries');
+like($job, qr/\{ role => 'user', content => \$window_now->\(\)->\{'text'\} \}/,
+	'the history is its own message so it can be cached');
+like($job, qr/coding_model_window\(\\\@lines/, 'and it is the bounded window, not the whole stream');
 like($job, qr/Reply with one actions-batch of every independent read/, 'the instruction is the volatile tail');
 like($job, qr/coding_time_line\(\)/, 'the clock rides the tail, not the prefix');
 

@@ -72,6 +72,21 @@ sub coding_run_turn_max {
 	return $n;
 }
 
+# Which form of the codebase protocols a model call carries: 'full' on the
+# run's first call, 'digest' after it. The swap at the second call makes the
+# provider re-read a prefix that is still short (the one cost of changing the
+# head), and every call after it saves the ~4.4k-token file while the cache
+# holds. A run whose whole budget is two calls pays that re-read and saves the
+# file once, so it keeps the full text throughout; once the digest is in use it
+# stays, because swapping back would invalidate the whole prefix again.
+sub coding_protocols_call {
+	my ($turn, $turn_max) = @_;
+	$turn = (defined $turn && "$turn" =~ /^\d+$/) ? $turn + 0 : 1;
+	$turn_max = (defined $turn_max && "$turn_max" =~ /^\d+$/) ? $turn_max + 0 : 0;
+	return 'full' if $turn <= 1 || $turn_max < 3;
+	return 'digest';
+}
+
 # Whether the automatic code-index hint belongs in this run's prompt. The hint
 # costs prompt tokens on every turn, so only a vague first ask earns it: a task
 # that already names a path or a symbol tells the agent exactly where to look,
@@ -1364,6 +1379,168 @@ sub coding_batch_combine {
 	return substr($out, 0, $coding_batch_total_chars) . "\n... [batch trimmed]";
 }
 
+# ---- the model window --------------------------------------------------------
+# Every turn rebuilt the model's history from the run's line stream - the
+# thread, the task, and one ACTION/OBSERVATION pair per turn - and sent all of
+# it, so a run that read a few large files paid for them on every later call
+# (one real run reached 108k prompt tokens). The window keeps the newest turns
+# verbatim and replaces older ones with one line saying what was tried and what
+# came back. The newest observation and the task are never elided, and a step
+# that staged something for the person's yes is kept as well.
+#
+# Only the prompt shrinks. @lines is still the run's own stream, and the durable
+# record (the state's steps, the ledger, the transcript) keeps every byte, so
+# the panel and the next thread read the whole run.
+our $coding_window_recent = 8;      # newest turns kept in full
+our $coding_window_cap = 60000;     # characters (~15k tokens): the hard ceiling
+our $coding_window_summary_bytes = 220;
+
+# What one action asked for, in a line: the verb and its target. `command` and
+# `task` are here because a run and an agent step name their work there, not in
+# a path.
+sub coding_window_label {
+	my ($action) = @_;
+	$action = {} unless ref $action eq 'HASH';
+	my $verb = $action->{'action'} // '';
+	my $detail = $action->{'path'} // $action->{'name'} // $action->{'pattern'}
+		// $action->{'app'} // $action->{'query'} // $action->{'command'}
+		// $action->{'task'} // '';
+	$detail = join(', ', @{ $action->{'paths'} }) if ref $detail eq 'ARRAY';
+	$detail = "$detail";
+	$detail =~ s/\s+/ /g;
+	$detail = substr($detail, 0, 100) if length($detail) > 100;
+	return length($verb) ? (length($detail) ? "$verb $detail" : $verb) : ($detail || 'a step');
+}
+
+# One old turn as a single line: what was tried, and the first of its answer.
+# A batch is named by its items rather than as an opaque verb.
+sub coding_window_summary {
+	my ($action_line, $observation) = @_;
+	my $json = defined $action_line ? "$action_line" : '';
+	$json =~ s/^ACTION:\s*//;
+	my $action = eval { decode_json($json) };
+	$action = {} unless ref $action eq 'HASH';
+	my $what = '';
+	if (ref $action->{'actions'} eq 'ARRAY' && scalar @{ $action->{'actions'} }) {
+		$what = 'batch of ' . scalar(@{ $action->{'actions'} }) . ': '
+			. join('; ', map { &coding_window_label($_) } @{ $action->{'actions'} });
+	}
+	else { $what = &coding_window_label($action); }
+	$what = substr($what, 0, 160) . '...' if length($what) > 160;
+	my $said = defined $observation ? "$observation" : '';
+	$said =~ s/\x00//g;
+	$said =~ s/\s+/ /g;
+	$said =~ s/^\s+|\s+$//g;
+	$said = substr($said, 0, $coding_window_summary_bytes) . '...'
+		if length($said) > $coding_window_summary_bytes;
+	$said = '(no output)' unless length $said;
+	return "STEP (elided): $what -> $said";
+}
+
+# The model window from the run's line stream. Returns { text, chars, steps,
+# elided, omitted, capped, trimmed }. `recent` and `cap` may be overridden for a
+# test; `protect` is a list of turn indexes kept verbatim while the cap allows
+# them (the turns that staged a command for the person's yes). The newest turn
+# is always whole, whatever its size, because it is the observation the next
+# answer reads.
+sub coding_model_window {
+	my ($lines, $opt) = @_;
+	$opt = {} unless ref $opt eq 'HASH';
+	my @in = ref $lines eq 'ARRAY' ? @{$lines} : ();
+	my $recent = defined $opt->{'recent'} ? $opt->{'recent'} + 0 : $coding_window_recent;
+	$recent = 0 if $recent < 0;
+	my $cap = defined $opt->{'cap'} ? $opt->{'cap'} + 0 : $coding_window_cap;
+	$cap = 0 if $cap < 0;
+	my %protect;
+	foreach my $i ( ref $opt->{'protect'} eq 'ARRAY' ? @{ $opt->{'protect'} } : () ) {
+		$protect{ $i + 0 } = 1 if defined $i && "$i" =~ /^\d+$/;
+	}
+	# Everything before the first ACTION is the thread and the task; each
+	# ACTION and what follows it is one turn of this run.
+	my @starts = grep { $in[$_] =~ /^ACTION: / } 0 .. $#in;
+	my $first = @starts ? $starts[0] : scalar @in;
+	my @head = $first ? @in[ 0 .. $first - 1 ] : ();
+	my @groups;
+	foreach my $i (0 .. $#starts) {
+		my $end = $i < $#starts ? $starts[ $i + 1 ] - 1 : $#in;
+		push @groups, [ @in[ $starts[$i] .. $end ] ];
+	}
+	my $n = scalar @groups;
+	# The task is the one line the window must never lose; a history long
+	# enough to crowd the steps gives up its oldest turns instead.
+	my $task_line = '';
+	foreach my $l ( reverse @head ) { if ($l =~ /^TASK: /) { $task_line = $l; last } }
+	my $head_text = join("\n", @head);
+	my $head_room = int($cap / 2);
+	if (length($head_text) > $head_room) {
+		my (@kept, $len);
+		$len = 0;
+		foreach my $l ( reverse @head ) {
+			$len += length($l) + 1;
+			last if $len > $head_room;
+			unshift @kept, $l;
+		}
+		@kept = ($task_line) if !@kept && length $task_line;
+		$head_text = "(older thread turns omitted from this window; the transcript keeps them)"
+			. (@kept ? "\n" . join("\n", @kept) : '');
+	}
+	# Fill the room from the newest turn backwards: the newest stays whole
+	# whatever its size, the next `recent` while they fit, then one-line
+	# summaries, then nothing (counted in one line).
+	my @out = (undef) x $n;
+	my $room = $cap - length($head_text) - 1;
+	my ($elided, $omitted) = (0, 0);
+	my $closed = 0;
+	for (my $i = $n - 1; $i >= 0; $i--) {
+		my $full = join("\n", @{ $groups[$i] });
+		my $observe = '';
+		foreach my $l ( @{ $groups[$i] } ) {
+			if (defined $l && $l =~ /^OBSERVATION: (.*)$/s) { $observe = $1; last }
+		}
+		my $allowed = ($i == $n - 1) || $protect{$i} || (!$closed && $i >= $n - $recent);
+		if ($allowed && ($i == $n - 1 || length($full) + 1 <= $room)) {
+			$out[$i] = $full;
+			$room -= length($full) + 1;
+			next;
+		}
+		$closed = 1 if $allowed;
+		my $summary = &coding_window_summary($groups[$i][0], $observe);
+		if (length($summary) + 1 <= $room) {
+			$out[$i] = $summary;
+			$room -= length($summary) + 1;
+			$elided++;
+		}
+		else {
+			$out[$i] = undef;
+			$omitted++;
+		}
+	}
+	my @body = grep { defined } @out;
+	my $text = join("\n", $head_text, @body);
+	$text .= "\n($omitted older step" . ($omitted == 1 ? '' : 's') . ' omitted from this window; the run record keeps them)'
+		if $omitted;
+	my $capped = 0;
+	if (length($text) > $cap) {
+		# Last resort: a single step bigger than the cap, or a task line and a
+		# history that together overflow. Keep the task and the newest tail.
+		$capped = 1;
+		my $room_left = $cap - length($task_line) - 60;
+		$room_left = 0 if $room_left < 0;
+		my $tail = $room_left > 0 ? substr($text, -$room_left) : '';
+		$text = ($task_line ? "$task_line\n" : '') . '... [window trimmed to fit]' . "\n" . $tail;
+		$text = substr($text, 0, $cap) if $cap > 0 && length($text) > $cap;
+	}
+	return {
+		text    => $text,
+		chars   => length $text,
+		steps   => $n,
+		elided  => $elided,
+		omitted => $omitted,
+		capped  => $capped,
+		trimmed => ($elided || $omitted || $capped) ? 1 : 0,
+	};
+}
+
 sub coding_step_view {
 	my ($observation) = @_;
 	my $text = defined $observation ? "$observation" : '';
@@ -1570,8 +1747,7 @@ sub coding_run_subagent {
 			$model_ms += int((Time::HiRes::time() - $t0) * 1000);
 			return ($p, $e);
 		};
-		my $system = &Manager::coding_system_prompt($opt->{'conversation'})
-			. "\n\nYou are a subagent. Do only the task below. Do not bump, commit, push or restart, and do not ask for another agent. Read what you need. When done, reply with done and a short summary."
+		my $child_tail = "\n\nYou are a subagent. Do only the task below. Do not bump, commit, push or restart, and do not ask for another agent. Read what you need. When done, reply with done and a short summary."
 			# The prompt above is the parent's: its tool list and finishing
 			# routine promise verbs a child may not send, and a refusal burns
 			# one of its few turns. State the child's real vocabulary here,
@@ -1581,6 +1757,11 @@ sub coding_run_subagent {
 				? ', plus patch and write only inside ALLOWED PATHS (every hunk path too)'
 				: '')
 			. ". Batch only list and read, up to 6, as one actions object, when several independent reads are needed. Every other verb above (grep, locate, semantic, git, tests_for, help, test, agent, bump, commit, push, restart, learn, and patch/write in read scope) will be refused, and the bump/commit/land finishing routine is the parent's, not yours.";
+		# A child gets the same treatment as the run: the full protocols on its
+		# first call, the digest after it. Six turns at 4.4k tokens of protocols
+		# each was the worst repeat in the house.
+		my $system_full = &Manager::coding_system_prompt($opt->{'conversation'}) . $child_tail;
+		my $system_digest = &Manager::coding_system_prompt($opt->{'conversation'}, { protocols => 'digest' }) . $child_tail;
 		my $prompt = 'PARENT TASK: ' . ($opt->{'parent_task'} // '') . "\n"
 			. 'SUBAGENT TASK: ' . $task . "\n"
 			. 'SCOPE: ' . $scope . "\n"
@@ -1595,10 +1776,12 @@ sub coding_run_subagent {
 			die "the parent process is gone\n" if $parent && !kill(0, $parent);
 			my $empty_retry = 0;
 			my $parse_retry = 0;
+			my $system = &coding_protocols_call($turns, $coding_child_turns) eq 'digest' ? $system_digest : $system_full;
+			my $window_now = sub { &coding_model_window(\@lines) };
 			my ($parts, $err) = $timed_model->(
 				$opt->{'model'}, $opt->{'fallback'},
 				[ { role => 'system', content => $system },
-				  { role => 'user', content => join("\n", @lines) },
+				  { role => 'user', content => $window_now->()->{'text'} },
 				  { role => 'user', content => "Reply with one actions-batch of every independent read you need next (up to 6 read-only actions your tool list lets you batch). Send a single action only when exactly one read is needed, or when the action writes, patches, runs, tests, spawns an agent, or ends the turn (say/done) - those always go alone.\n\n" . &coding_time_line() } ],
 				$opt->{'thinking'}, 'coding_assistant', { run => $opt->{'run'} }
 			);
@@ -1611,7 +1794,7 @@ sub coding_run_subagent {
 				($parts, $err) = $timed_model->(
 					$opt->{'model'}, $opt->{'fallback'},
 					[ { role => 'system', content => $system },
-					  { role => 'user', content => join("\n", @lines) },
+					  { role => 'user', content => $window_now->()->{'text'} },
 					  { role => 'user', content => "Reply with one actions-batch of every independent read you need next (up to 6 read-only actions your tool list lets you batch). Send a single action only when exactly one read is needed, or when the action writes, patches, runs, tests, spawns an agent, or ends the turn (say/done) - those always go alone.\n\n" . &coding_time_line() } ],
 					'', 'coding_assistant', { run => $opt->{'run'} }
 				);
@@ -1637,7 +1820,7 @@ sub coding_run_subagent {
 				($parts, $err) = $timed_model->(
 					$opt->{'model'}, $opt->{'fallback'},
 					[ { role => 'system', content => $system },
-					  { role => 'user', content => join("\n", @lines) },
+					  { role => 'user', content => $window_now->()->{'text'} },
 					  { role => 'user', content => "Reply with one actions-batch of every independent read you need next (up to 6 read-only actions your tool list lets you batch). Send a single action only when exactly one read is needed, or when the action writes, patches, runs, tests, spawns an agent, or ends the turn (say/done) - those always go alone.\n\n" . &coding_time_line() } ],
 					'', 'coding_assistant', { run => $opt->{'run'} }
 				);
@@ -2921,7 +3104,16 @@ sub coding_run_job {
 		# The system prompt is built once for the run. Its only changing line used
 		# to be the clock; that moved to the instruction beside the history, so the
 		# prefix every turn sends is byte-identical and a provider can cache it.
-		my $system = &Manager::coding_system_prompt($conversation, { phase => $phase }) . $child_note;
+		#
+		# The protocols ride the first model call in full and a short digest after
+		# it: the file is ~4.4k tokens, and a long run paid that on every turn for
+		# text it already had. The one swap happens at the second call, where the
+		# history is shortest, so the prefix it makes the provider re-read is the
+		# cheapest it will ever be; every call after that is stable again and saves
+		# the file. A run whose budget ends at the current call keeps the full
+		# text, because there is no later call to gain from swapping.
+		my $system_full = &Manager::coding_system_prompt($conversation, { phase => $phase }) . $child_note;
+		my $system_digest = &Manager::coding_system_prompt($conversation, { phase => $phase, protocols => 'digest' }) . $child_note;
 		# The prior thread tells us whether this is a first ask or a follow-up. A
 		# follow-up already has the context, so the hint is for a vague first ask.
 		my $remembered = &Manager::coding_conversation_load($conversation);
@@ -2931,7 +3123,10 @@ sub coding_run_job {
 		# index, no match) leaves the prompt unchanged.
 		if (eval { &subs::coding_semantic_hint_wanted($task, $turns) }) {
 			my $hint = eval { &subs::code_index_context($task, { repo => $subs::coding_repo_override, limit => 4 }) };
-			$system .= "\n" . $hint if defined $hint && length $hint;
+			if (defined $hint && length $hint) {
+				$system_full .= "\n" . $hint;
+				$system_digest .= "\n" . $hint;
+			}
 		}
 		my @lines;
 		# The store keeps up to 200 turns; the prompt only needs the recent thread,
@@ -2968,6 +3163,14 @@ sub coding_run_job {
 		# Refused verbs per run, so a second refusal of the same tool ends the
 		# run instead of being retried.
 		my %refused_verb;
+		# The turns that staged something for the person's yes. Their steps stay
+		# verbatim in the model window while the cap allows: a pending yes is
+		# answered against the action that asked, and a one-line summary would
+		# not carry the command.
+		my %staged_turn;
+		# The trim is logged once per run: a run that keeps eliding would
+		# otherwise write the same line every turn.
+		my $window_logged = 0;
 		# The live answer is for the wait, not for the record: each turn starts
 		# it empty, the sink below rewrites `current` while the model writes, and
 		# the step that follows replaces it.
@@ -3028,10 +3231,27 @@ sub coding_run_job {
 					+ int((Time::HiRes::time() - $t0) * 1000);
 				return ($p, $e);
 			};
+			# The window is rebuilt at each call so a retry's INSTRUCTION is in
+			# it, the same way the old whole-stream send behaved. Nothing durable
+			# is dropped: @lines and the state's steps keep the run entire.
+			my $window_now = sub {
+				my $w = &coding_model_window(\@lines, { protect => [ keys %staged_turn ] });
+				if ($w->{'trimmed'} && !$window_logged) {
+					$window_logged = 1;
+					eval { &subs::log_writer('coding run ' . $id . ': model window trimmed to '
+						. $w->{'chars'} . ' of ' . $w->{'steps'} . ' steps ('
+						. $w->{'elided'} . ' elided'
+						. ($w->{'omitted'} ? ', ' . $w->{'omitted'} . ' omitted' : '')
+						. ($w->{'capped'} ? ', capped' : '')
+						. '); the run record keeps every step') };
+				}
+				return $w;
+			};
+			my $system = &coding_protocols_call($tries, $turn_max) eq 'digest' ? $system_digest : $system_full;
 			my ($parts, $err) = $timed_model->(
 				$model, $fallback,
 				[ { role => 'system', content => $system },
-				  { role => 'user', content => join("\n", @lines) },
+				  { role => 'user', content => $window_now->()->{'text'} },
 				  { role => 'user', content => "Reply with one actions-batch of every independent read you need next (up to 6 read-only actions your tool list lets you batch). Send a single action only when exactly one read is needed, or when the action writes, patches, runs, tests, spawns an agent, or ends the turn (say/done) - those always go alone.\n\n" . &coding_time_line() } ],
 				$thinking, 'coding_assistant', { on_delta => $sink, run => $id }
 			);
@@ -3047,7 +3267,7 @@ sub coding_run_job {
 				($parts, $err) = $timed_model->(
 					$model, $fallback,
 					[ { role => 'system', content => $system },
-					  { role => 'user', content => join("\n", @lines) },
+					  { role => 'user', content => $window_now->()->{'text'} },
 					  { role => 'user', content => "Reply with one actions-batch of every independent read you need next (up to 6 read-only actions your tool list lets you batch). Send a single action only when exactly one read is needed, or when the action writes, patches, runs, tests, spawns an agent, or ends the turn (say/done) - those always go alone.\n\n" . &coding_time_line() } ],
 					'', 'coding_assistant', { on_delta => $sink, run => $id }
 				);
@@ -3073,7 +3293,7 @@ sub coding_run_job {
 				($parts, $err) = $timed_model->(
 					$model, $fallback,
 					[ { role => 'system', content => $system },
-					  { role => 'user', content => join("\n", @lines) },
+					  { role => 'user', content => $window_now->()->{'text'} },
 					  { role => 'user', content => "Reply with one actions-batch of every independent read you need next (up to 6 read-only actions your tool list lets you batch). Send a single action only when exactly one read is needed, or when the action writes, patches, runs, tests, spawns an agent, or ends the turn (say/done) - those always go alone.\n\n" . &coding_time_line() } ],
 					'', 'coding_assistant', { on_delta => $sink, run => $id }
 				);
@@ -3278,6 +3498,7 @@ sub coding_run_job {
 				if ($verb eq 'terminal' && $access eq 'off') {
 					my $why = &subs::coding_terminal_destructive($action->{'command'} // '');
 					if (length $why) {
+						$staged_turn{ $tries - 1 } = 1;
 						my $verdict = &coding_await_terminal($id, $conversation, $action, $why);
 						if ($verdict eq 'approved') { $terminal_confirmed = 1; }
 						elsif ($verdict eq 'rejected') {
@@ -3309,6 +3530,7 @@ sub coding_run_job {
 				# diff a person approved is the one the commit stages.
 				elsif (($action->{'action'} // '') eq 'commit' && &coding_review_setting()) {
 					my @files = &coding_review_files(\%touched);
+					$staged_turn{ $tries - 1 } = 1;
 					my $verdict = &coding_await_commit($id, $conversation, \@files);
 					if ($verdict eq 'rejected') {
 						$final = 'Stopped: the commit was rejected. The changed files are still in the tree.';
