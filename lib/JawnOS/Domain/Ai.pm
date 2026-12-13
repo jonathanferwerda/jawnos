@@ -2077,6 +2077,67 @@ sub voice_conversation_for($meta, $opts = undef) {
 	return $conversation;
 }
 
+# A spoken follow-up is keyed to the speaker, not the five-minute conversation:
+# the question must survive the conversation key rotating under it, and only the
+# pending itself expires (ten minutes, in Guide memory). The key is stable for
+# the person when a voice match named one, else for the device.
+sub _voice_feel_key($meta) {
+	$meta ||= {};
+	my $person_uuid = (ref $meta->{'speaker'} eq 'HASH')
+		? ($meta->{'speaker'}{'person_uuid'} // '') : '';
+	my $speaker = (defined $person_uuid && !ref $person_uuid && length $person_uuid)
+		? ('person:' . $person_uuid)
+		: ($meta->{'chip_id'} // '') ne ''
+		? ('chip:' . $meta->{'chip_id'})
+		: (($meta->{'edt'} // '') ne '' ? ('edt:' . $meta->{'edt'}) : 'voice');
+	return 'voice_feel:' . substr(md5_sum('voice_feel|' . $speaker), 0, 24);
+}
+
+# A spoken feeling goes through the Health window's parser, not only the model's
+# guess at the words: the same split and the same one short follow-up. A pending
+# answer is handled before the model, so it can land even after the five-minute
+# conversation key rotated. A neutral turn never reaches the parser. When the
+# parser is missing or fails, undef lets the turn continue to the model and its
+# existing direct health/feel write; nothing here asks twice. The Health window's
+# `health/guide_feel` switch is not read (see health_voice_feel_turn), and the
+# house padlock already refused a locked clip in voice_ingest.
+sub _voice_feel_turn($text, $meta) {
+	$meta ||= {};
+	return undef unless defined $text && length $text;
+	# A money write is a different deterministic intent, planned later in the
+	# voice turn; let it run rather than reading "I paid ... for a headache" as
+	# a feeling.
+	return undef if eval { &help::ledger_write_intent($text) };
+	my $key = &subs::_voice_feel_key($meta);
+	my $pending = eval { &subs::guide_memory_pending_feel_take($key) };
+	return undef unless ref $pending eq 'HASH' || &subs::_guide_feel_words($text);
+	my $r = eval { &subs::health_voice_feel_turn({
+		question => $text,
+		conversation => ($meta->{'conversation'} // $key),
+		surface => 'voice',
+		pending => $pending,
+		write => {
+			prosody => $meta->{'prosody'},
+			prosody_source => ($meta->{'prosody_source'} // 'recording'),
+		},
+	}) };
+	return undef unless ref $r eq 'HASH';
+	return undef if ($r->{'skipped'} // '') eq 'parser';
+	if ($r->{'ask'}) {
+		my $ask = $r->{'ask'};
+		eval { &subs::guide_memory_pending_feel_set($key, $r->{'pending'}) }
+			if ref $r->{'pending'} eq 'HASH';
+		return { handled => 1, said => $ask, ask => $ask };
+	}
+	my $feelings = ref $r->{'feelings'} eq 'ARRAY' ? $r->{'feelings'} : [];
+	# A parser read that named nothing is not a feeling turn: let the model
+	# answer the words it can read ("I feel like playing music").
+	return undef unless @{$feelings};
+	return { handled => 1,
+		said => 'Recording ' . join(' and ', map { &subs::format_name($_) } @{$feelings}) . '.',
+		feelings => $feelings };
+}
+
 sub _voice_conversation_clip($text, $cap) {
 	return '' unless defined $text && length $text;
 	my $s = "$text";
@@ -2676,6 +2737,24 @@ sub _voice_brain_turn {
 					((ref $r eq 'HASH' && $r->{'ok'}) ? (saved => 1) : (dropped => 1)) };
 			}
 		}
+	}
+	# A spoken feeling is read with the Health window's own parser before the
+	# model, so a vague description gets the same one short follow-up the Guide
+	# window asks and the answer is written with source `voice`. The turn's words
+	# must pass the Guide's cheap word gate (or answer a stored follow-up); a
+	# neutral turn never reaches the parser. The pending question is keyed to the
+	# speaker, not the five-minute conversation, and expires on Guide memory's own
+	# clock. The Health window's `health/guide_feel` switch is not consulted: it
+	# governs the Guide window's read, and the voice path already recorded a
+	# spoken feeling before that switch existed. The house padlock is upstream in
+	# voice_ingest, so a locked house never gets this far; the direct health/feel
+	# intercept below stays as the fallback when the parser is missing or fails.
+	my $feel_turn = eval { &subs::_voice_feel_turn($text, $meta) };
+	if (ref $feel_turn eq 'HASH' && $feel_turn->{'handled'}) {
+		my $speech = $feel_turn->{'said'} // '';
+		$reply->($speech) if length $speech;
+		$log->info('voice: brain feel "' . $speech . '"');
+		return { handled => 1, action => 'feel', said => $speech, feeling => $feel_turn };
 	}
 	# The guide's own model (Configure -> Plat); without one the caller keeps the
 	# note fallback. A voice turn has to answer in seconds, and the guide's chat

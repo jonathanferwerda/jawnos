@@ -109,6 +109,13 @@ Health's media padlock. `t/1247-feel-actions.t` pins the read, the tool and the 
   app-action bridge and calls `health_feel_write` directly, so an unlocked watch records without a
   media-unlock token it can never carry. The screen keeps its own padlock. This is deliberate: the
   media padlock and the house padlock are different doors.
+- A spoken feeling that passes the Guide's cheap word gate is read by the same parser and merge
+  (`health_voice_feel_turn`, a thin wrapper over the Guide's `_feel_turn_read`), so a vague
+  description gets the same one short follow-up. The question is held in Guide memory under a
+  speaker key that survives the five-minute voice conversation, and the answer is merged and written
+  with `source=voice`; the pending expires on Guide memory's ten-minute clock. The direct
+  `health/feel` intercept stays as the fallback when the parser is missing or fails, and the Health
+  window's `health/guide_feel` switch is deliberately not applied to the voice path.
 
 **Prosody (the acoustic half).**
 - `subs::voice_prosody` (`lib/JawnOS/Domain/Ai.pm`) parses a PCM (8/16/24/32-bit) or IMA ADPCM WAV
@@ -313,7 +320,9 @@ mood from a task or a silence, and never asks twice; the pending follow-up is pe
 carried between machines. When the parser is unavailable or its model call fails, the original rule
 set (tired, stressed, anxious, sad, frustrated, happy and a physical complaint) reads the turn
 instead, so the rules are the fallback and the parser is the read. The Health Guide panel's portrait
-stays; the duplicate portrait at the top of Now is gone.
+stays; the duplicate portrait at the top of Now is gone. The same reader serves a spoken turn through
+`health_voice_feel_turn`, with a speaker-keyed follow-up and the voice path's own switch behaviour
+(the window's switch is not read for voice).
 
 **Conversation memory and the old bubble (built).** After the per-character key, an ambient thread
 reads the pre-upgrade `thejawn_bubble` archive and copies its working memory once, so an upgrade does

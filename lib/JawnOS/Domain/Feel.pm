@@ -1151,30 +1151,35 @@ sub _guide_feel_claim_take {
 	return (time() - (0 + $at) <= $GUIDE_FEEL_CLAIM_TTL) ? 1 : 0;
 }
 
-# One acting turn's feeling, read the way the Health window reads one: the same
+# The one reader behind a typed Guide turn and a spoken voice turn: the same
 # parser splits the words, the same merge puts a follow-up answer back beside the
 # description that raised it, and a vague description gets the same one short
 # question. `pending` carries that question's stored context, so the answer is
 # parsed against it and the reader never asks twice. Clear feelings are written
-# here through the one writer with source `guide`, one row per feeling per
-# conversation per day; the words the person said stay in the row's notes.
-# Returns { ok, feelings, skipped } and, when a question is needed,
-# { ask, pending => { context, ask, asked_at, conversation } }.
-sub health_guide_feel_turn {
+# here through the one writer, one row per feeling per conversation per day; the
+# words the person said stay in the row's notes.
+# $opts: question, conversation, surface, pending, source, notes_prefix, write
+# (extra fields for the writer, such as a spoken turn's prosody), claim (default
+# 1), fallback_rules (default 1). Returns { ok, feelings, skipped } and, when a
+# question is needed, { ask, pending => { context, ask, asked_at, conversation } }.
+sub _feel_turn_read {
 	my ($opts) = @_;
 	$opts = {} unless ref $opts eq 'HASH';
 	my $question = _feel_text($opts->{'question'} // '', 1000);
 	return { ok => 0, skipped => 'empty' } unless length $question;
-	return { ok => 0, skipped => 'off' } unless &health_guide_feel_on();
 	my $conversation = _feel_text($opts->{'conversation'} // '', 120);
 	$conversation = 'guide' unless length $conversation;
 	my $surface = _feel_text($opts->{'surface'} // 'act', 25);
+	my $source = lc _feel_text($opts->{'source'} // 'guide', 20);
+	$source = 'guide' unless length $source;
+	my $notes_prefix = defined $opts->{'notes_prefix'} && !ref $opts->{'notes_prefix'}
+		? "$opts->{'notes_prefix'}" : 'said to the Guide: ';
 	my $pending = ref $opts->{'pending'} eq 'HASH' ? $opts->{'pending'} : undef;
 	# A stored follow-up owns this turn's words: the answer only means something
 	# against the description that raised the question. Every other turn must
 	# pass the cheap word gate before any model is called.
 	return { ok => 0, skipped => 'neutral' } unless $pending || &_guide_feel_words($question);
-	&_guide_feel_claim_set($conversation, $question);
+	&_guide_feel_claim_set($conversation, $question) if ($opts->{'claim'} // 1);
 	my $context = $pending ? _feel_text($pending->{'context'} // '', 500) : '';
 	my $notes = $question;
 	if (length $context) {
@@ -1183,8 +1188,11 @@ sub health_guide_feel_turn {
 	}
 	my $parse = eval { &Manager::health_feel_parse_for_guide($question, $context) };
 	# The parser is the window's model read, so it may be missing (a narrow load)
-	# or fail (no model, a bad reply). The rules are the fallback and never ask.
+	# or fail (no model, a bad reply). The rules are the Guide's fallback and never
+	# ask; a surface that has no switch-gated rule read (voice) reports the miss so
+	# its own existing path can carry the turn instead.
 	if (ref $parse ne 'HASH') {
+		return { ok => 0, skipped => 'parser' } unless ($opts->{'fallback_rules'} // 1);
 		my $rules = &health_guide_feel({
 			question => $notes,
 			conversation => $conversation,
@@ -1196,6 +1204,7 @@ sub health_guide_feel_turn {
 	}
 	my $feelings = ref $parse->{'feelings'} eq 'ARRAY' ? $parse->{'feelings'} : [];
 	my $ask = _feel_text($parse->{'ask'} // '', 160);
+	my $extra = ref $opts->{'write'} eq 'HASH' ? $opts->{'write'} : {};
 	my $now = &subs::rightNow();
 	$now = time * 1000 unless defined $now && "$now" =~ /^\d+$/;
 	my $day = _guide_feel_day_key($now);
@@ -1205,7 +1214,7 @@ sub health_guide_feel_turn {
 		my $feeling = _feel_slug($f->{'feeling'} // $f->{'kind'} // '');
 		next unless length $feeling;
 		next if &_guide_feel_day_taken($conversation, $day, $feeling);
-		my %write = (feeling => $feeling);
+		my %write = (%{$extra}, feeling => $feeling);
 		foreach my $key (qw(subtype state kind zone symptom custom part surface extent quote
 			pattern onset trend evidence certainty care treatment treatment_response
 			severity_word zone_raw onset_text duration_text)) {
@@ -1216,8 +1225,8 @@ sub health_guide_feel_turn {
 			$write{$key} = 0 + $f->{$key}
 				if defined $f->{$key} && !ref $f->{$key} && "$f->{$key}" =~ /^\d+$/;
 		}
-		$write{'notes'} = 'said to the Guide: ' . $notes;
-		$write{'source'} = 'guide';
+		$write{'notes'} = $notes_prefix . $notes;
+		$write{'source'} = $source;
 		$write{'signals'} = { basis => 'words', surface => $surface };
 		my $r = eval { &health_feel_write(&subs::controller_builder(), \%write) };
 		next unless ref $r eq 'HASH' && $r->{'ok'};
@@ -1239,6 +1248,45 @@ sub health_guide_feel_turn {
 		};
 	}
 	return $out;
+}
+
+# One acting Guide turn's feeling, read the way the Health window reads one.
+# The window's switch governs this read; the voice wrapper below deliberately
+# keeps its own behaviour. Returns the shape documented on _feel_turn_read.
+sub health_guide_feel_turn {
+	my ($opts) = @_;
+	$opts = {} unless ref $opts eq 'HASH';
+	my $question = _feel_text($opts->{'question'} // '', 1000);
+	return { ok => 0, skipped => 'empty' } unless length $question;
+	return { ok => 0, skipped => 'off' } unless &health_guide_feel_on();
+	return _feel_turn_read({
+		%{$opts},
+		question => $question,
+		source => 'guide',
+		surface => ($opts->{'surface'} // 'act'),
+		notes_prefix => 'said to the Guide: ',
+	});
+}
+
+# One spoken turn's feeling, read by the same parser, merge and writer as the
+# Guide's text turn, so a vague description spoken to a watch or the deck gets
+# the same one short follow-up. The Health window's `health/guide_feel` switch is
+# deliberately not read here: that switch governs the Guide window's own read,
+# and a spoken feeling was recorded by this path before the switch existed. The
+# house padlock is upstream in voice_ingest, so a locked house never reaches this.
+# The caller supplies the stored follow-up (keyed to the speaker, not the
+# five-minute conversation) and the whole clip's prosody through `write`.
+sub health_voice_feel_turn {
+	my ($opts) = @_;
+	$opts = {} unless ref $opts eq 'HASH';
+	return _feel_turn_read({
+		%{$opts},
+		source => 'voice',
+		surface => ($opts->{'surface'} // 'voice'),
+		notes_prefix => ($opts->{'notes_prefix'} // 'said out loud: '),
+		claim => 0,
+		fallback_rules => 0,
+	});
 }
 
 my $PROSODY_LOG_MAX = 240;
