@@ -335,6 +335,11 @@ sub action_14764 {
 		&appointment_writer($c,$write);
 	}
 	&subs::file_encrypter({ app => &subs::unformat_name($app) });
+	# The media row is final now: the encrypter has renamed and re-pointed the
+	# files. Tell peers while this machine is still awake, rather than leaving a
+	# photo to the next two-minute sync beat. The uploader's own websocket push
+	# already refreshed its detail; this is the cross-machine half.
+	eval { &subs::remote_available_announce_action($c, { newest => &subs::rightNow() }); };
 	# The encrypter renames every file it seals, so the addresses handed back here
 	# are built from the row it wrote, not from the names given to it above: a
 	# caller (the magazine editor) drops the bytes and needs the URL that works
@@ -348,7 +353,12 @@ sub action_14764 {
 		push @{$returner->{'urls'}}, $target->path_query;
 	}
 
-	$returner->{'cv'} = &centre_view_grabber({ c => $c, app => &subs::unformat_name($app), timestamp => $timestamp, cached => 'no' });
+	# The appointment uploader asks for the redraw it is about to show. Camera,
+	# editor and office uploads do not, so they no longer pay for a whole window
+	# render on the way to their answer.
+	if (($c->param('cv') || '') eq 'yes') {
+		$returner->{'cv'} = &centre_view_grabber({ c => $c, app => &subs::unformat_name($app), timestamp => $timestamp, cached => 'no' });
+	}
 	# the files just written, so a caller (the chat's paperclip) can carry them
 	# on the message without asking again
 	$returner->{'file'} = $jfile;

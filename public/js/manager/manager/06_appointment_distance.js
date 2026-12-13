@@ -516,6 +516,51 @@ $(document).on('click', '.scan_document', function() {
 
 var m;
 var main_h;
+// A selected photo is shown before the upload leaves the browser: the server
+// still resizes, reads and seals it, and the tray is removed when the answer
+// lands. Tokens are the handles a caller clears; the object URL is revoked with
+// the tile so a long session does not keep every chosen file alive.
+var jawnUploadPreviewSerial = 0;
+function jawnUploadPreviewAdd(items) {
+	if (!window.URL || typeof URL.createObjectURL != 'function') { return []; }
+	var tray = $('#upload_preview_tray');
+	if (!tray.length) {
+		tray = $('<div id="upload_preview_tray"></div>').css({
+			position: 'fixed', right: '12px', bottom: '12px', zIndex: 60000,
+			display: 'flex', flexDirection: 'column', gap: '6px', pointerEvents: 'none'
+		}).appendTo('body');
+	}
+	var tokens = [];
+	$.each(items, function (i, file) {
+		if (!file || (file.type && file.type.indexOf('image/') !== 0)) { return; }
+		var token = 'upload_preview_' + (++jawnUploadPreviewSerial);
+		var url = URL.createObjectURL(file);
+		var card = $('<div class="upload_preview_item"></div>').attr('data-token', token).css({
+			background: 'rgba(0,0,0,0.78)', border: '2px solid #888', borderRadius: '6px',
+			padding: '4px', boxShadow: '0 2px 8px rgba(0,0,0,0.5)', textAlign: 'center'
+		});
+		$('<img alt="">').attr('src', url).css({ display: 'block', maxWidth: '132px', maxHeight: '96px', margin: '0 auto' }).appendTo(card);
+		$('<div></div>').text((typeof jawnosT === 'function') ? jawnosT('Uploading…') : 'Uploading…')
+			.css({ color: '#fff', fontSize: '11px', marginTop: '2px' }).appendTo(card);
+		card.data('object_url', url);
+		tray.append(card);
+		tokens.push(token);
+	});
+	return tokens;
+}
+function jawnUploadPreviewClear(tokens) {
+	if (!tokens || !tokens.length) { return; }
+	$.each(tokens, function (i, token) {
+		var card = $('#upload_preview_tray .upload_preview_item').filter(function () {
+			return $(this).attr('data-token') === token;
+		});
+		var url = card.data('object_url');
+		if (url && window.URL && typeof URL.revokeObjectURL == 'function') { URL.revokeObjectURL(url); }
+		card.remove();
+	});
+	if (!$('#upload_preview_tray .upload_preview_item').length) { $('#upload_preview_tray').remove(); }
+}
+
 $(document).on('click', '.upload_file, #upload', function(e) {
 	var b = $(this);
 	var m =	$('#main_upload_input');
@@ -541,6 +586,8 @@ $(document).on('change', '#main_upload_input', function() {
 	
 //	m.trigger('click');
 
+	jawnUploadPreviewClear(m.data('preview_tokens'));
+	m.data('preview_tokens', jawnUploadPreviewAdd((m[0] && m[0]['files']) || []));
 	$.each(m[0]['files'], function(i,v) {
 
 	});
@@ -552,6 +599,7 @@ $(document).on('change', '#main_upload_input', function() {
 $(document).on('submit', "#main_upload", function(e) {
   e.preventDefault();
 	var mui =	$('#main_upload_input');
+	var preview_tokens = mui.data('preview_tokens') || [];
   var formData = new FormData(this);
 	formData.delete('timestamp');
 	formData.append('timestamp', timestamp);
@@ -569,17 +617,30 @@ $(document).on('submit', "#main_upload", function(e) {
 
 	formData.append('app', app);
 	formData.append('source', source);
+	// An appointment upload redraws the app's window from the server's answer;
+	// a camera or editor caller does not ask for that render.
+	if (source != 'app_upload') { formData.append('cv', 'yes'); }
   $.ajax({
       url: '/manager/upload_file',
       type: 'POST',
       data: formData,
       success: function (response) {
+				jawnUploadPreviewClear(preview_tokens);
+				mui.removeData('preview_tokens');
 				m = undefined;
 				formData.delete('fileupload');
 				$('#main_upload').remove();
 				$('#main_upload_container').html(main_h);
 				appClearer(app);
+				if (source != 'app_upload' && response && response.cv && typeof centreViewWriter === 'function') {
+					centreViewWriter(response.cv);
+				}
 				continent_record({'uuid':response['uuid'],'purpose':'app','app':response['app'],'timestamp':response['timestamp'],'navigation':navigation});
+      },
+      error: function () {
+				jawnUploadPreviewClear(preview_tokens);
+				mui.removeData('preview_tokens');
+				jawnosAlertText(jawnosT('Upload failed.'));
       },
       cache: false,
       contentType: false,

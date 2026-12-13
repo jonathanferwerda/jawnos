@@ -398,16 +398,25 @@ function jawnCameraAppUpload(blob, name, kind, win) {
 			formData.append(key, value);
 		});
 	}
+	// The webcam frame is already drawn in the page, so the person keeps seeing
+	// it while the upload resizes and seals the file. A native capture opens the
+	// OS camera's own view and has no blob here to preview.
+	var preview = (kind == 'image' && typeof jawnUploadPreviewAdd === 'function')
+		? jawnUploadPreviewAdd([ blob ]) : [];
 	$.ajax({
 		url: '/manager/upload_file',
 		type: 'POST',
 		data: formData,
 		success: function (response) {
+			if (typeof jawnUploadPreviewClear === 'function') { jawnUploadPreviewClear(preview); }
 			jawnCameraAppStatus('Saved.', w);
 			continent_record({ uuid: response.uuid, app: response.app, timestamp: response.timestamp });
 			jawnCameraAppPool(w);
 		},
-		error: function () { jawnCameraAppStatus('Upload failed.', w); },
+		error: function () {
+			if (typeof jawnUploadPreviewClear === 'function') { jawnUploadPreviewClear(preview); }
+			jawnCameraAppStatus('Upload failed.', w);
+		},
 		cache: false,
 		contentType: false,
 		processData: false

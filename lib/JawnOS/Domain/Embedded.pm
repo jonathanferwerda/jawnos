@@ -609,13 +609,21 @@ sub levels_peer_announced {
 # A phone sleeps between beats, so a peer's own poll usually lands while it is
 # away; this is the announcement that lets the peer run its delta pull during
 # the seconds the phone is up. Returns how many peers said they need a pull.
+#
+# `newest` may name the stamp of the row that was just written. It skips the
+# digest scan, whose 30-second cache can predate that write and hide it from the
+# peer's `newest > watermark` test exactly when the person is watching.
 sub remote_available_announce {
+	my ($opts) = @_;
+	$opts = {} unless ref $opts eq 'HASH';
 	my $me = &signatorial_designer();
-	my $newest = 0;
-	my $digest = &sync_digest_map();
-	foreach my $table ( values %{$digest} ) {
-		my $max = ($table->{'max'} || 0) + 0;
-		$newest = $max if $max > $newest;
+	my $newest = ($opts->{'newest'} || 0) + 0;
+	unless ($newest) {
+		my $digest = &sync_digest_map();
+		foreach my $table ( values %{$digest} ) {
+			my $max = ($table->{'max'} || 0) + 0;
+			$newest = $max if $max > $newest;
+		}
 	}
 	# One id per announcement: the receiving machine claims it, drains the queue
 	# for this peer, and hands the same id on over the signed peer rail so every
@@ -667,7 +675,8 @@ sub remote_available_announce {
 # sync pass asks them to pull now, at most once per request. A relayed copy
 # arrived from a peer that already announced its own write, so it stays quiet.
 sub remote_available_announce_action {
-	my ($c) = @_;
+	my ($c, $opts) = @_;
+	$opts = {} unless ref $opts eq 'HASH';
 	return 0 unless ref $c;
 	return 0 if $c->stash('remote_available_announced');
 	$c->stash('remote_available_announced' => 1);
@@ -677,7 +686,7 @@ sub remote_available_announce_action {
 		|| $c->param('source_signatorial');
 	&subprocessor(sub {
 		Mojo::IOLoop->reset;
-		eval { &remote_available_announce(); };
+		eval { &remote_available_announce($opts); };
 	}, { name => 'rows availability' });
 	return 1;
 }

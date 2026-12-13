@@ -591,6 +591,16 @@ sub appointment_writer($c,$app) {
 	# event, and writes far more often than the menu changes - skip it.
 	&Websocket::send('tab', { console => &Websocket::console_command('startMenuRefresh')})
 		unless (($app->{'type'} || '') eq 'measure');
+	# A press is the moment this machine is awake. Announce the write now so a
+	# peer can pull it during that window; the timed beat was the only trigger
+	# before, which left a new row waiting for its next turn. The pushes above
+	# already stay for a quiet child, so its row is announced too. A measure is a
+	# reading and writes far too often; a media write is announced by its own
+	# route after the file is sealed and the row is final.
+	eval { &subs::remote_available_announce_action($c, { newest => $app->{'server_time'} }) }
+		unless $mirror
+			|| (($app->{'type'} || '') eq 'measure')
+			|| (($app->{'file'} // '') ne '');
 	# The header went out as soon as the row was written. The window render is the
 	# slow half; fork it so the writer - and the default model and option sessions
 	# it starts - does not wait for a full redraw.
