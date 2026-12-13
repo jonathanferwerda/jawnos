@@ -1200,10 +1200,23 @@ my %PEN_ROOM_CHARACTER_FIELDS = map { $_ => 1 } qw(model system_message vision m
 # Free run cap is reached. The cap is one control: a turn count from the
 # closed set, with a wall-clock bound proportional to it (~25 s a turn), so
 # the two safety bounds move together and a room left on can never spend
-# without a ceiling. Stop still halts it between speakers at any point.
-my @PEN_FREE_TURN_CHOICES = (12, 24, 48, 96);
+# without a ceiling. The runner re-reads the cap between turns, so an edit in
+# the sidebar extends or shortens the run in flight. Stop still halts it
+# between speakers at any point.
+my @PEN_FREE_TURN_CHOICES = (3, 6, 12, 24, 48, 96, 128);
 my $PEN_FREE_DEFAULT_TURNS = 24;    # model calls across one free run
 my $PEN_FREE_MS_PER_TURN = 25_000;  # ~5 min at 12, ~10 at 24, ~20 at 48, ~40 at 96
+
+# The room's Free run cap: a turn count from the closed set, else the default.
+# Kept in one place so the start of a run and its live re-read agree.
+sub pen_room_free_turns {
+	my ($conversation) = @_;
+	my $v = (ref $conversation eq 'HASH' && defined $conversation->{'pen_free_turns'}
+		&& !ref $conversation->{'pen_free_turns'} && "$conversation->{'pen_free_turns'}" =~ /\A\d+\z/)
+		? $conversation->{'pen_free_turns'} + 0 : $PEN_FREE_DEFAULT_TURNS;
+	return $v if grep { $_ == $v } @PEN_FREE_TURN_CHOICES;
+	return $PEN_FREE_DEFAULT_TURNS;
+}
 
 sub pen_room_apply_ops {
 	my ($conversations, $uuid, $ops) = @_;
@@ -2596,8 +2609,10 @@ sub pen_message {
 # speaker ("Invite: @Name") or close the topic ("Close."). A free-run room
 # (`pen_free`) keeps asking the chair after each rotation instead of stopping
 # at the room's own caps, up to its Free run cap (`pen_free_turns`, with a
-# proportional wall-clock bound); it ends when the chair closes, a whole
-# rotation says PASS, the cap or deadline is hit, or the person stops it.
+# proportional wall-clock bound); the cap is re-read between turns, so a
+# sidebar edit extends or shortens the run in flight. It ends when the chair
+# closes, a whole rotation says PASS, the cap or deadline is hit, or the
+# person stops it.
 # Folds one shared room-memory note per message and one cross-room note per
 # character turn.
 # $opts: conversation_uuid, conversation, participants, targets, msg,
@@ -2639,10 +2654,23 @@ sub pen_room_run {
 	# set), never less than the first burst; the wall clock scales with it.
 	# The room's own Speaker cap would end the run after that burst, which is
 	# the behaviour free run is meant to pass.
-	my $free_turns = $pos_int->($conv->{'pen_free_turns'}, $PEN_FREE_DEFAULT_TURNS);
-	$free_turns = $PEN_FREE_DEFAULT_TURNS unless grep { $_ == $free_turns } @PEN_FREE_TURN_CHOICES;
+	my $free_turns = &pen_room_free_turns($conv);
+	my $free_started = eval { &subs::rightNow() } || 0;
+	my $deadline = $free ? ($free_started + $free_turns * $PEN_FREE_MS_PER_TURN) : 0;
+	my $spent = 0;
+	# Re-read the live cap between turns. The settings memo is request-scoped
+	# and can be inherited by this subprocessor, so it is turned off here: the
+	# point is to see a sidebar save made after the run started.
+	my $live_free_turns = sub {
+		my $blob = do {
+			local $subs::setting_memo_on = 0;
+			eval { &subs::pen_setting_get('chatbot_conversations') } || '';
+		};
+		my $convs = eval { decode_json($blob) } || {};
+		my $c = (ref $convs eq 'HASH' && length $uuid) ? $convs->{$uuid} : undef;
+		return ref $c eq 'HASH' ? &pen_room_free_turns($c) : $free_turns;
+	};
 	$budget = $free_turns if $free && $budget < $free_turns;
-	my $deadline = $free ? ((eval { &subs::rightNow() } || 0) + $free_turns * $PEN_FREE_MS_PER_TURN) : 0;
 	my $rounds = $pos_int->($opts->{'rounds'}, 1);
 	$rounds = 3 if $rounds > 3;
 	my $media_cap = (defined $opts->{'media_cap'} && !ref $opts->{'media_cap'} && "$opts->{'media_cap'}" =~ /\A\d+\z/) ? $opts->{'media_cap'} + 0 : 2;
@@ -2690,7 +2718,19 @@ sub pen_room_run {
 	my $quiet = 0;
 	my $round = 0;
 	my $chair_pending = 0;
-	while (scalar @queue && $budget > 0) {
+	while (scalar @queue) {
+		if ($free) {
+			my $live = $live_free_turns->();
+			if ($live != $free_turns) {
+				$free_turns = $live;
+				$deadline = $free_started + $free_turns * $PEN_FREE_MS_PER_TURN;
+			}
+			$budget = $free_turns - $spent;
+			if ($budget <= 0) { $reason = 'cap'; last; }
+		}
+		elsif ($budget <= 0) {
+			last;
+		}
 		# Keep the running stamp fresh so a window opened mid-run still shows
 		# the spinner and Stop; a free run can outlive the 3-minute window.
 		eval { &subs::pen_setting_set('pen_active_' . $uuid, &subs::rightNow()) } if $free;
@@ -2759,6 +2799,7 @@ sub pen_room_run {
 			$smesg->{'decrypted'} = 'yes';
 			push @replies, { speaker => $speaker, text => $text };
 			$budget--;
+			$spent++;
 			if (ref $controller) {
 				my $envelope = eval {
 					$controller->render_to_string(
@@ -2818,6 +2859,7 @@ sub pen_room_run {
 		};
 		my ($response_text, $attachments) = eval { &subs::pen_message($turn) };
 		$budget--;
+		$spent++;
 		$media_used++ if ref $attachments eq 'ARRAY' && scalar @{$attachments};
 		my $plain = defined $response_text ? "$response_text" : '';
 		$plain =~ s/<br\s*\/?>/ /gi;

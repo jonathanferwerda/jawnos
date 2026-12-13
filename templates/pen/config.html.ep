@@ -117,11 +117,11 @@
 				</select>
 			</label>
 			<% my $free_turns_now = (defined $con->{'pen_free_turns'} && !ref $con->{'pen_free_turns'} && $con->{'pen_free_turns'} =~ /\A\d+\z/) ? $con->{'pen_free_turns'} + 0 : 24;
-			   $free_turns_now = 24 unless grep { $_ == $free_turns_now } (12, 24, 48, 96); %>
+			   $free_turns_now = 24 unless grep { $_ == $free_turns_now } (3, 6, 12, 24, 48, 96, 128); %>
 			<label class="pen_free_row"<% if (!$free_now) { %> style="display:none;"<% } %>><%= &subs::ui('Free run cap') %>
-				<select class="pen_settings" setting="pen_free_turns" title="<%= &subs::ui('How many model calls a free run may make, and the wall-clock bound that moves with it. Stop halts it at once.') %>">
-					<% foreach my $cap (12, 24, 48, 96) { my $mins = int($cap * 25 / 60); %>
-					<option value="<%= $cap %>"<% if ($free_turns_now == $cap) { %> selected<% } %>><%= &subs::ui("$cap turns · about $mins minutes") %></option>
+				<select class="pen_settings" setting="pen_free_turns" title="<%= &subs::ui('How many model calls a free run may make, and the wall-clock bound that moves with it. Editing it while the room runs extends or shortens the run. Stop halts it at once.') %>">
+					<% foreach my $cap (3, 6, 12, 24, 48, 96, 128) { my $mins = int($cap * 25 / 60 + 0.5); my $unit = $mins == 1 ? 'minute' : 'minutes'; %>
+					<option value="<%= $cap %>"<% if ($free_turns_now == $cap) { %> selected<% } %>><%= &subs::ui("$cap turns · about $mins $unit") %></option>
 					<% } %>
 				</select>
 			</label>

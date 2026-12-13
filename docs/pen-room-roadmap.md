@@ -119,8 +119,10 @@ phase — a roadmap that still says "planned" after the work landed is a defect.
       the chair after each rotation instead of stopping at the room's own
       Speaker/Rounds caps. It ends when the chair says Close., a whole
       rotation of speakers replies PASS (nothing new), the room's Free run
-      cap is reached (`pen_free_turns`: 12, 24, 48 or 96 model calls, with a
-      wall-clock bound of about five minutes per twelve), or the person stops
+      cap is reached (`pen_free_turns`: 3, 6, 12, 24, 48, 96 or 128 model
+      calls, with a wall-clock bound of about five minutes per twelve; the
+      runner re-reads it between turns, so an edit extends or shortens the
+      run in flight), or the person stops
       it; the Stop button and a newer message are read between every speaker,
       as in a normal round. A scheduled room starts a free run at its cadence
       rather than one bounded round, and every turn is still ledgered.
