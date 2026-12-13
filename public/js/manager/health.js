@@ -2809,20 +2809,24 @@ $(document).on('change', '#health_initiative_voice', function() {
 	healthWellnessPost({ op: 'initiative_voice', value: $(this).is(':checked') ? 'on' : 'off' }, null, healthWindowFor(this));
 });
 
-// The coding agent's reading is opt-in; the server stores it house-wide and the
-// worker checks it before it writes a feeling.
-$(document).on('change', '#health_coding_feel', function() {
-	healthWellnessPost({ op: 'coding_feel', value: $(this).is(':checked') ? 'on' : 'off' }, null, healthWindowFor(this));
-});
-
-$(document).on('change', '#health_guide_feel', function() {
-	healthWellnessPost({ op: 'guide_feel', value: $(this).is(':checked') ? 'on' : 'off' }, null, healthWindowFor(this));
-});
-
-// The spoken turn's automatic read is house-wide and on until it is turned off;
-// the explicit "record that I feel ..." command is a direct write either way.
-$(document).on('change', '#health_voice_feel', function() {
-	healthWellnessPost({ op: 'voice_feel', value: $(this).is(':checked') ? 'on' : 'off' }, null, healthWindowFor(this));
+// The three automatic reads are one Sources group. A tick writes the whole
+// saved list in one call, so turning one source off never touches another; the
+// reply is the normalised list, and the group is redrawn from it. The explicit
+// "record that I feel ..." command is still a direct write either way.
+$(document).on('change', '#health_guide_feel, #health_voice_feel, #health_coding_feel', function() {
+	var win = healthWindowFor(this);
+	var picked = [];
+	healthSelect(win, '.health_feel_source').each(function() {
+		if ($(this).is(':checked')) { picked.push($(this).val()); }
+	});
+	healthWellnessPost({ op: 'feel_sources', sources: JSON.stringify(picked) }, function(r) {
+		if (!r || !r.ok || !$.isArray(r.sources)) { return; }
+		var saved = {};
+		for (var i = 0; i < r.sources.length; i++) { saved[r.sources[i]] = 1; }
+		healthSelect(win, '.health_feel_source').each(function() {
+			$(this).prop('checked', !!saved[$(this).val()]);
+		});
+	}, win);
 });
 
 // The Guide pill's companion switch. The setting is house-wide, so every

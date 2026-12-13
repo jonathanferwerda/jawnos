@@ -93,7 +93,7 @@ subtest 'the switch, topic and portrait are wired' => sub {
 	like($controller, qr/sub _health_guide_feel_on/, 'the controller has the gate');
 	like($controller, qr/op eq 'guide_feel'/, 'and saves the switch');
 	my $topic = read_file(root() . '/perl/help/topics_apps.pl');
-	like($topic, qr/Read my mood from the Guide/, 'the help topic names the switch');
+	like($topic, qr/Read my mood from[\s\S]*The Guide reads a feeling/, 'the help topic names the switch');
 	my $template = read_file(root() . '/templates/apps/health.html.ep');
 	like($template, qr/id="health_guide_feel"/, 'the Mood panel carries the switch');
 	unlike($template, qr/id="health_thejawn"/, 'the duplicate portrait is gone from Now');

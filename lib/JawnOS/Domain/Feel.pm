@@ -572,37 +572,83 @@ sub health_feel_write {
 my $CODING_FEEL_MAX_FOLLOWUPS = 24;
 my $CODING_FEEL_DAY_MAX = 50;
 
-# The source switch. Absent reads off: a new input never starts reading a person
-# without them choosing it.
-# The coding agent is a fourth affect input, off until the person turns it on.
-sub health_coding_feel_on {
-	my $raw = eval { &subs::setting_grabber({ app => 'health', setting => 'coding_feel', device => 'all' }) };
-	return (defined $raw && !ref $raw && $raw eq 'on') ? 1 : 0;
+# The automatic feeling reads, and the one Sources control that enables them.
+# `health/feel_sources` is a JSON array of these keys (a comma list is read too,
+# for a hand-written row). Absent or unreadable falls back to each source's own
+# legacy switch, so an existing house keeps exactly what it had; once the row
+# exists it decides all three, whether or not an old per-source row disagrees.
+# Defaults preserve the old behaviour: the Guide and spoken turns on, the coding
+# agent off.
+my @feel_source_ids = qw(guide voice coding);
+
+# The saved list, or undef when the setting is absent or unreadable. An empty
+# list is a real choice (every automatic read off); a non-empty list holding no
+# known key is a damaged row, so it falls back instead of silently stopping all.
+sub health_feel_sources {
+	my $raw = eval { &subs::setting_grabber({ app => 'health', setting => 'feel_sources', device => 'all' }) };
+	$raw = eval { &subs::setting_grabber({ app => 'health', setting => 'feel_sources' }) }
+		unless defined $raw && !ref $raw && length $raw;
+	return undef unless defined $raw && !ref $raw && length $raw;
+	my @given;
+	if ($raw =~ /^\s*\[/) {
+		my $list = eval { decode_json $raw };
+		return undef unless ref $list eq 'ARRAY';
+		@given = @{$list};
+	} else {
+		@given = split /\s*,\s*/, $raw;
+	}
+	@given = grep { defined $_ && !ref $_ && length "$_" } @given;
+	my %wanted = map { $_ => 1 } @given;
+	my @known = grep { $wanted{$_} } @feel_source_ids;
+	return undef if @given && !@known;
+	return [ @known ];
 }
 
-# The Guide conversation is a fifth input, and it starts on: it only notes a
-# feeling the person states in their own words, the same self-report the Health
-# window and the voice path write. It never infers a mood from a task, an answer
-# or a silence, and turning it off stops it at once.
-sub health_guide_feel_on {
-	my $raw = eval { &subs::setting_grabber({ app => 'health', setting => 'guide_feel', device => 'all' }) };
-	return 1 unless defined $raw && !ref $raw && length $raw;
-	return ($raw eq 'on') ? 1 : 0;
+# Whether one automatic read may run. The new Sources list decides when it is
+# present; otherwise the source's own switch does, with the old defaults.
+sub health_feel_source_on {
+	my ($source) = @_;
+	$source = '' if !defined $source || ref $source;
+	my $list = health_feel_sources();
+	return (scalar(grep { $_ eq $source } @{$list}) ? 1 : 0) if defined $list;
+	# An older house: the per-source rows are the only switch, and a missing or
+	# malformed one keeps the read it had. The Guide reads on unless explicitly
+	# off; a spoken turn reads on unless explicitly off; the coding agent is off
+	# until explicitly on.
+	if ($source eq 'guide') {
+		my $raw = eval { &subs::setting_grabber({ app => 'health', setting => 'guide_feel', device => 'all' }) };
+		return 1 unless defined $raw && !ref $raw && length $raw;
+		return ($raw eq 'on') ? 1 : 0;
+	}
+	if ($source eq 'voice') {
+		my $raw = eval { &subs::setting_grabber({ app => 'health', setting => 'voice_feel', device => 'all' }) };
+		return 1 unless defined $raw && !ref $raw && length $raw;
+		return 0 if $raw eq 'off';
+		return 1;
+	}
+	if ($source eq 'coding') {
+		my $raw = eval { &subs::setting_grabber({ app => 'health', setting => 'coding_feel', device => 'all' }) };
+		return (defined $raw && !ref $raw && $raw eq 'on') ? 1 : 0;
+	}
+	return 0;
 }
 
-# A spoken turn is a sixth input, and it starts on: the automatic read is the
-# same parser and the same one short follow-up the Health window and the Guide
-# use, on words the person said out loud. A missing or malformed value reads on,
-# so an older house and a damaged row keep the read they had; only an explicit
-# `off` stops it. Turning it off stops this automatic read and nothing else: the
-# explicit "record that I feel X" command is a direct write and still lands (see
-# health_voice_feel_turn and _voice_feel_turn).
-sub health_voice_feel_on {
-	my $raw = eval { &subs::setting_grabber({ app => 'health', setting => 'voice_feel', device => 'all' }) };
-	return 1 unless defined $raw && !ref $raw && length $raw;
-	return 0 if $raw eq 'off';
-	return 1;
-}
+# The coding source switch. Absent reads off: a new input never starts reading a
+# person without them choosing it.
+sub health_coding_feel_on { return health_feel_source_on('coding'); }
+
+# The Guide conversation starts on: it only notes a feeling the person states in
+# their own words, the same self-report the Health window and the voice path
+# write. It never infers a mood from a task, an answer or a silence, and turning
+# it off stops it at once.
+sub health_guide_feel_on { return health_feel_source_on('guide'); }
+
+# A spoken turn also starts on: the automatic read is the same parser and the
+# same one short follow-up the Health window and the Guide use, on words the
+# person said out loud. Turning it off stops this automatic read and nothing
+# else: the explicit "record that I feel X" command is a direct write and still
+# lands (see health_voice_feel_turn and _voice_feel_turn).
+sub health_voice_feel_on { return health_feel_source_on('voice'); }
 
 # The pure read: the conversation's messages and the run's outcome in, a feeling
 # hash or {} out. Only follow-up turns count for tone; the first turn is the

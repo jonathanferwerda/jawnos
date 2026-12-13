@@ -167,7 +167,7 @@ my $topics = slurp('perl/help/topics_apps.pl');
 like($topics, qr/\$topic\{'health'\}\s*=/, 'the help topic exists');
 like($topics, qr/title => 'Health'/, 'the help topic is named Health');
 like($topics, qr/category => 'apps', app => 'health'/, 'the topic is filed as the Health app');
-like($topics, qr/Read my mood from the Guide/, 'the topic names the Guide mood switch');
+like($topics, qr/Read my mood from[\s\S]*The Guide reads a feeling/, 'the topic names the Guide mood switch');
 like($topics, qr/'Wardrobe'/, 'the help names the Wardrobe pill');
 ok(-e "$root/templates/apps/health.html.ep", 'the named template exists');
 

@@ -316,14 +316,14 @@ subtest 'the switch is wired through the Mood panel' => sub {
 
 	my $template = read_file(root() . '/templates/apps/health.html.ep');
 	like($template, qr/id="health_voice_feel"/, 'the Mood panel carries the switch');
-	like($template, qr/Read my mood from spoken turns/, 'in the on-screen words');
+	like($template, qr/Read my mood from[\s\S]*Spoken turns/, 'in the on-screen words');
 
 	my $js = read_file(root() . '/public/js/manager/health.js');
-	like($js, qr/#health_voice_feel/, 'the script posts the switch');
-	like($js, qr/op: 'voice_feel'/, 'as the voice_feel op');
+	like($js, qr/#health_voice_feel/, 'the script posts the Sources group');
+	like($js, qr/op: 'feel_sources'/, 'as the one feel_sources op');
 
 	my $topic = read_file(root() . '/perl/help/topics_apps.pl');
-	like($topic, qr/Read my mood from spoken turns/, 'the help topic names the switch');
+	like($topic, qr/Spoken turns ticks whether a spoken turn is read/, 'the help topic names the switch');
 	like($topic, qr/still writes it/, 'and says the explicit command still writes');
 };
 

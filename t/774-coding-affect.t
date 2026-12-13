@@ -358,6 +358,6 @@ like($js_src, qr/health_mood_coding_line/, 'the chart draws the coding line');
 like($js_src, qr/#health_coding_feel/, 'the switch posts its value');
 
 my $help_src = read_file("$root/perl/help/topics_apps.pl");
-like($help_src, qr/Read my mood from the coding agent/, 'the help topic explains the switch');
+like($help_src, qr/The coding agent starts unticked/, 'the help topic explains the switch');
 
 done_testing();

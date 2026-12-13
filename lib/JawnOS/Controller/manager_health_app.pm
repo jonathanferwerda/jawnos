@@ -91,26 +91,30 @@ sub _health_initiative_voice_on {
 	return (defined $value && $value eq 'on') ? 1 : 0;
 }
 
-# The coding agent is a fourth affect input, off until the person turns it on.
-sub _health_coding_feel_on {
-	my $value = eval { &subs::setting_grabber({ app => 'health', setting => 'coding_feel', device => 'all' }) };
-	return (defined $value && !ref $value && $value eq 'on') ? 1 : 0;
+# The automatic reads' keys, in the order the Sources group shows them. This is
+# the same closed list Domain::Feel gates on; t/1352 pins the two. The group is
+# saved as one `health/feel_sources` list, so the window and every reader agree.
+our @health_feel_source_ids = qw(guide voice coding);
+
+# Save normalisation: the selected keys in the canonical order, unknown keys and
+# duplicates dropped. An empty selection is kept (every automatic read off).
+sub _health_feel_sources_normalise {
+	my ($selected) = @_;
+	$selected = [] unless ref $selected eq 'ARRAY';
+	my %picked;
+	foreach my $key ( @{$selected} ) {
+		next if !defined $key || ref $key;
+		$picked{"$key"} = 1;
+	}
+	return [ grep { $picked{$_} } @health_feel_source_ids ];
 }
 
-# The Guide conversation is the fifth input, on unless the person turns it off:
-# it notes only a feeling stated in their own words, never an inferred mood.
-sub _health_guide_feel_on {
-	my $value = eval { &subs::setting_grabber({ app => 'health', setting => 'guide_feel', device => 'all' }) };
-	return 1 unless defined $value && !ref $value && length $value;
-	return ($value eq 'on') ? 1 : 0;
-}
-
-# The spoken turn's automatic read is the sixth input, on unless the person turns
-# it off; a missing or malformed value reads on, and the explicit health/feel
-# command is a direct write that this switch never gates.
-sub _health_voice_feel_on {
-	return &subs::health_voice_feel_on();
-}
+# The three switches the Sources group shows. Each reader asks the same domain
+# gate, so the panel and the readers cannot drift: the saved list decides when
+# it exists, and an older house keeps its per-source rows.
+sub _health_coding_feel_on { return &subs::health_coding_feel_on(); }
+sub _health_guide_feel_on { return &subs::health_guide_feel_on(); }
+sub _health_voice_feel_on { return &subs::health_voice_feel_on(); }
 
 # The coding lane on the Mood chart: the polarity of each source=coding feeling
 # in the window, oldest first, as [epoch_ms, polarity]. Read from the same feel
@@ -1155,6 +1159,17 @@ sub action_92331 {
 		my $given = eval { decode_json($c->param('sources') || '[]') } || [];
 		my $list = _health_prosody_sources_normalise($given);
 		&subs::setting_setter({ app => 'health', setting => 'prosody_sources', value => encode_json($list), device => 'all' });
+		$c->render(json => { ok => 1, sources => $list });
+		return;
+	}
+	# The automatic feeling reads are one Sources group: one list, one write. It
+	# replaces the three per-source rows for every reader; an older page that
+	# still posts one of those ops writes its legacy row, which the new list
+	# deliberately outranks once it exists.
+	if ($op eq 'feel_sources') {
+		my $given = eval { decode_json($c->param('sources') || '[]') } || [];
+		my $list = _health_feel_sources_normalise($given);
+		&subs::setting_setter({ app => 'health', setting => 'feel_sources', value => encode_json($list), device => 'all' });
 		$c->render(json => { ok => 1, sources => $list });
 		return;
 	}
