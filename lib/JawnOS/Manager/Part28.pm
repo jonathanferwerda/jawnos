@@ -171,7 +171,9 @@ sub help_measure($measure, $period, $target, $when = undef, $reading = undef) {
 	my $now = &subs::rightNow();
 	my $person = '';
 	if ($measure =~ /weight|weigh|step|sleep|mass|pounds?|lbs?|kilos?|kg|today|measured|measurements|reading|goal/ || length $reading) {
-		$person = &subs::unformat_name(&subs::setting_grabber({ app => 'me', setting => 'my_name' }) || &subs::voice_funnel_self_app() || '');
+		$person = &subs::self_app()
+			|| &subs::unformat_name(&subs::setting_grabber({ app => 'me', setting => 'my_name' }) || '')
+			|| &subs::voice_funnel_self_app() || '';
 	}
 	return { error => 'I do not know whose measurements to read.' }
 		if !length($person) && $measure =~ /^(?:today|measured|measurements|steps?|sleep|reading|step_goal)$/;

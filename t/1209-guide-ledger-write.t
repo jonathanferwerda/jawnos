@@ -25,6 +25,10 @@ require './perl/help.pl';
 require JawnOS::Domain::Loader;
 require(root() . '/lib/JawnOS/Controller/manager_help.pm');
 require 'JawnOS/Manager/Part29.pm';
+# A stub installed below must survive a later lazy load: saving the turn's
+# memory can reach random_string_creator, which loads Calendar and would
+# redefine render_in_subprocess after the local was set.
+subs::preload('render_in_subprocess');
 
 # ---------------------------------------------------------------- the intent
 {

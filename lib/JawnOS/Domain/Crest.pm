@@ -726,10 +726,13 @@ sub peer_rate_ok {
 # lands, the lookup here is where the session's privilege comes from.
 sub people_owner_ensure {
 	my $uuid = 'owner';
-	my $known = eval { &db_query('select uuid from people where uuid = ? limit 1', $uuid)->hashes->[0] };
+	my $known = eval { &db_query('select uuid, name from people where uuid = ? limit 1', $uuid)->hashes->[0] };
+	my $self_name = eval { &self_name() } || '';
+	my $self_uuid = eval { &self_uuid() } || '';
+	my $owner_uuid = length $self_uuid ? $self_uuid : $uuid;
 	unless ($known) {
 		my $now = &rightNow();
-		my $name = &setting_grabber({ app => 'me', setting => 'name' }) || 'Owner';
+		my $name = length $self_name ? $self_name : (&setting_grabber({ app => 'me', setting => 'name' }) || 'Owner');
 		my $made = eval {
 			&db_insert('people', {
 				uuid => $uuid,
@@ -745,10 +748,27 @@ sub people_owner_ensure {
 		# owner's. New devices paired later stay unassigned until someone says
 		# whose they are.
 		if ($made) {
-			eval { &db_query('update paired_devices set person_uuid = ? where person_uuid is null or person_uuid = ?', $uuid, '') };
+			eval { &db_query('update paired_devices set person_uuid = ? where person_uuid is null or person_uuid = ?', $owner_uuid, '') };
 		}
 	}
-	return $uuid;
+	# An old owner row was named from the machine ("goujawn", "Me", the hostname)
+	# before the canonical self existed. Give it the person's name once, so Pen's
+	# fallback and the device-assignment lists stop showing a machine.
+	if ($known && length $self_name
+		&& (($known->{'name'} // '') =~ /^(?:owner|me|goujawn|house|home)$/i)) {
+		eval { &db_query('update people set name = ?, server_time = ? where uuid = ?', $self_name, &rightNow(), $uuid) };
+	}
+	# Every device that still wears the legacy owner row belongs to the one
+	# canonical self now. The read keeps the common call from opening a write.
+	if (length $self_uuid && $self_uuid ne $uuid) {
+		my $stale = eval {
+			&db_query('select 1 from paired_devices where person_uuid is null or person_uuid = ? limit 1', $uuid)->hashes->[0];
+		};
+		if ($stale) {
+			eval { &db_query('update paired_devices set person_uuid = ? where person_uuid is null or person_uuid = ?', $self_uuid, $uuid) };
+		}
+	}
+	return $owner_uuid;
 }
 
 sub person_for_device {
@@ -846,6 +866,9 @@ sub person_revoke_check {
 	my $person = eval { &db_select('people', undef, { uuid => $person_uuid })->hash };
 	return (0, 'no person') unless $person && ($person->{'status'} || '') eq 'active';
 	return (0, 'the owner cannot be revoked') if $person_uuid eq 'owner';
+	my $self_uuid = eval { &self_uuid() } || '';
+	return (0, 'the owner cannot be revoked')
+		if length $self_uuid && $person_uuid eq $self_uuid;
 	if (defined $current_device_uuid && length $current_device_uuid) {
 		my $d = eval { &db_select('paired_devices', ['person_uuid'], { uuid => $current_device_uuid })->hash };
 		return (0, 'you cannot revoke the person you are using') if $d && ($d->{'person_uuid'} || '') eq $person_uuid;

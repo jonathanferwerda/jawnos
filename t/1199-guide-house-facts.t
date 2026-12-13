@@ -303,6 +303,9 @@ subtest 'the place adapter matches the person to the home plates' => sub {
 	local *subs::rightNow = sub { $NOW };
 	subs::db_query('delete from settings where app = ?', 'handbook');
 	subs::db_query('delete from settings where app = ?', 'me');
+	# This subtest owns the plate list: the sandbox is a copy of the live house,
+	# and other apps' plates would otherwise fill the adapter's twelve-row cap.
+	subs::db_query("delete from settings where setting = 'home_plate' and app <> 'me'");
 	subs::db_query('delete from continent');
 	subs::setting_setter({ app => 'me', setting => 'name', value => 'Home' });
 	subs::setting_setter({ app => 'me', setting => 'home_plate', value => encode_json({

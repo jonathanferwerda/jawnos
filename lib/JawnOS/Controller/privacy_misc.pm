@@ -69,7 +69,8 @@ sub action_2974 {
 	# has not been given a session yet. The controller and contact come from the
 	# house's own settings, so the notice names a real person and address.
 	my $cfg = eval { &subs::config_reader() } || {};
-	my $controller = &subs::setting_grabber({ app => 'me', setting => 'my_name' })
+	my $controller = &subs::self_name()
+		|| &subs::setting_grabber({ app => 'me', setting => 'my_name' })
 		|| &subs::setting_grabber({ app => 'me', setting => 'name' })
 		|| $cfg->{'name'} || 'the house';
 	my $contact = $cfg->{'email'} || &subs::setting_grabber({ app => 'me', setting => 'email' }) || '';

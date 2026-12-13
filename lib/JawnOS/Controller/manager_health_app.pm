@@ -759,6 +759,10 @@ sub action_92355 {
 		$c->render(json => { ok => 0, error => 'no such person' });
 		return;
 	}
+	# The alternate spelling and the legacy "me" are the same person: enrol the
+	# profile under the canonical row so a voice match names one identity.
+	$person_row = eval { &subs::self_person_for_session($person_row) }
+		if ref $person_row eq 'HASH';
 	my ($ready, $why) = _health_voice_ready();
 	unless ($ready) {
 		$c->render(json => { ok => 0, missing => 1, error => $why });
@@ -2476,6 +2480,8 @@ sub _health_subjects {
 		(($a->{'app'} // '') eq $me ? 0 : 1) <=> (($b->{'app'} // '') eq $me ? 0 : 1)
 			|| lc($a->{'name'} // '') cmp lc($b->{'name'} // '')
 	} @rows ) {
+		my $settled = eval { &subs::self_person_for_session($row) };
+		$row = $settled if ref $settled eq 'HASH';
 		my $app = $row->{'app'} // '';
 		next unless $app =~ /^[a-z0-9_]{1,60}$/ && !$seen{$app}++;
 		push @out, {

@@ -47,6 +47,16 @@ sub people_list {
 	# a person construct is a social person, not a house account: it has its own
 	# window and must not appear in Security's device-assignment lists
 	@{$rows} = grep { !(defined $_->{'app'} && length $_->{'app'}) } @{$rows};
+	# A ticket login mints an app-less row named after the login; those are
+	# session copies of the same self, not a choice for a device. Keep the one
+	# legacy owner row and hide the rest from the picker.
+	my $self = eval { self_identity() } || {};
+	my %alias = map { _self_norm($_) => 1 } @{ $self->{'aliases'} || [] };
+	@{$rows} = grep {
+		my $uuid = $_->{'uuid'} // '';
+		my $name = $_->{'name'} // '';
+		$uuid eq 'owner' || !(length $name && $alias{ _self_norm($name) });
+	} @{$rows};
 	return [ sort { lc($a->{'name'} || '') cmp lc($b->{'name'} || '') } @{$rows} ];
 }
 
@@ -954,6 +964,225 @@ sub mail_arrival {
 	$m->{'arrival'} = 'yes';
 	&Websocket::mail_send($m);
 	return $m;
+}
+
+# ---- the house's own "I" ---------------------------------------------------
+# One person is the house's "me". Every surface that says "I", "my" or "mine"
+# resolves through here: the voice funnel, the Guide, Pen's principal, the
+# People window and the self records. A device/session person is not that
+# person - those rows are per-login copies with no app - so they are mapped to
+# the one app-bearing construct instead of becoming a second self.
+#
+# The explicit `voice_self` setting wins; then the old me/my_name spelling; then
+# the established Jon Ferwerda person; then the owner row. The fallbacks are the
+# same ones the voice funnel has always used, so an install with no setting keeps
+# answering as before.
+
+my $SELF_DEVICE_WORD = qr/^(?:desktop|phone|tablet|laptop|computer|mobile|browser|watch|tv|television|console|headless|dev|home|house)$/i;
+
+sub _self_norm {
+	my ($text) = @_;
+	$text = '' unless defined $text && !ref $text;
+	$text = lc $text;
+	$text =~ s/[_\-]+/ /g;
+	$text =~ s/[^\p{L}\p{N}\s]+/ /g;
+	$text =~ s/\s+/ /g;
+	$text =~ s/^\s+|\s+$//g;
+	return $text;
+}
+
+sub _self_row_value {
+	my ($app, $setting) = @_;
+	return '' unless defined $app && length $app;
+	my $value = eval { &subs::setting_grabber({ app => $app, setting => $setting }) };
+	return $value if defined $value && !ref $value && length $value;
+	my $row = eval { &subs::db_query("select value from settings where app = ? and setting = ? order by server_time desc limit 1", $app, $setting)->hash };
+	return ($row && defined $row->{'value'}) ? "$row->{'value'}" : '';
+}
+
+sub self_identity {
+	my ($opts) = @_;
+	$opts = {} unless ref $opts eq 'HASH';
+	my $rows_rs = eval { &subs::db_select('people', undef, { status => 'active' }) };
+	my @rows = $rows_rs ? @{ $rows_rs->hashes } : ();
+	# One row per app: sync can leave two or three copies of the same construct,
+	# and the oldest is the established identity. A row with no app is a login or
+	# a paired device, not a construct, so it is never the canonical self.
+	my (%by_app, %by_uuid, @constructs);
+	foreach my $row ( sort {
+		(0 + ($a->{'created'} // 0)) <=> (0 + ($b->{'created'} // 0))
+			|| (($a->{'uuid'} // '') cmp ($b->{'uuid'} // ''))
+	} @rows ) {
+		next unless ref $row eq 'HASH';
+		my $uuid = $row->{'uuid'} // '';
+		$by_uuid{$uuid} = $row if length $uuid;
+		my $app = $row->{'app'} // '';
+		next unless length $app;
+		next if $app =~ /^__/;
+		next if $by_app{ lc $app };
+		$by_app{ lc $app } = $row;
+		push @constructs, $row;
+	}
+	my $pick = sub {
+		my ($want) = @_;
+		$want = '' unless defined $want && !ref $want;
+		$want =~ s/^\s+|\s+$//g;
+		return undef unless length $want;
+		return $by_uuid{$want} if $by_uuid{$want};
+		my $app = eval { &subs::unformat_name($want) } || '';
+		return $by_app{ lc $app } if length $app && $by_app{ lc $app };
+		my $norm = _self_norm($want);
+		foreach my $row (@constructs) {
+			return $row if _self_norm($row->{'name'}) eq $norm;
+		}
+		return undef;
+	};
+	my ($row, $how);
+	my $explicit = eval { &subs::setting_grabber({ app => '__president', setting => 'voice_self', device => 'all' }) } || '';
+	$row = $pick->($explicit); $how = 'voice_self' if $row;
+	unless ($row) {
+		my $my = eval { &subs::setting_grabber({ app => 'me', setting => 'my_name' }) } || '';
+		$row = $pick->($my); $how = 'my_name' if $row;
+	}
+	unless ($row) {
+		$row = $by_app{'jon_ferwerda'}; $how = 'known' if $row;
+	}
+	unless ($row) {
+		$row = $by_app{'jonathan_ferwerda'}; $how = 'known' if $row;
+	}
+	unless ($row) {
+		foreach my $cand (@constructs) {
+			next unless (($cand->{'name'} // '') =~ /^(?:jon|jonathan)\s+ferwerda$/i);
+			$row = $cand; $how = 'known'; last;
+		}
+	}
+	unless ($row) {
+		# The legacy owner row may carry no app; it is still the house's
+		# principal when no construct names one.
+		my $owner = $by_uuid{'owner'};
+		$row = $owner if $owner;
+		$how = 'owner' if $row;
+	}
+	return {} unless $row;
+	my $app = $row->{'app'} // '';
+	my $name = $row->{'name'} // '';
+	$name = &subs::format_name($app) unless length $name;
+	my @aliases = ('me', 'my', 'i');
+	my $first = lc(($name =~ /^(\S+)/)[0] // '');
+	$first =~ s/[^\p{L}\p{N}]+//g;
+	push @aliases, $first if length($first) >= 3;
+	push @aliases, 'jon' if $app =~ /^jon(?:[_]|$)/i;
+	push @aliases, lc(join ' ', split /_/, $app);
+	push @aliases, lc($name);
+	my $aka = _self_row_value($app, 'aka');
+	push @aliases, split /,/, $aka if length $aka;
+	my $changed = _self_row_value($app, 'name_change');
+	push @aliases, $changed if length $changed;
+	# The two spellings of this person's app are one person; so is the legacy
+	# "me" app. They stay aliases, not separate people.
+	if ($app =~ /^(?:jon|jonathan)_ferwerda$/) {
+		push @aliases, 'jon_ferwerda', 'jonathan_ferwerda', 'jon ferwerda', 'jonathan ferwerda';
+	}
+	push @aliases, 'me' if $app eq 'me';
+	my %seen;
+	@aliases = grep {
+		defined $_ && !ref $_ && length $_
+			&& !$seen{ _self_norm($_) }++
+	} @aliases;
+	# The two spellings are app keys, not display words: keep the underscore
+	# forms even though _self_norm folds them into the same display name.
+	if ($app =~ /^(?:jon|jonathan)_ferwerda$/) {
+		foreach my $slug (qw(jon_ferwerda jonathan_ferwerda)) {
+			push @aliases, $slug unless grep { $_ eq $slug } @aliases;
+		}
+	}
+	return {
+		uuid    => $row->{'uuid'} // '',
+		app     => $app,
+		name    => $name,
+		aliases => \@aliases,
+		person  => $row,
+		how     => $how,
+	};
+}
+
+sub self_person {
+	my $id = self_identity();
+	return $id->{'person'} || {};
+}
+
+sub self_app {
+	my $id = self_identity();
+	return $id->{'app'} || '';
+}
+
+sub self_name {
+	my $id = self_identity();
+	return $id->{'name'} || '';
+}
+
+sub self_uuid {
+	my $id = self_identity();
+	return $id->{'uuid'} || '';
+}
+
+sub self_aliases {
+	my $id = self_identity();
+	return $id->{'aliases'} || [];
+}
+
+# A device/session row that stands for the person, not for a second person:
+# the legacy me app, a per-login row with no app named "desktop"/"phone", or a
+# row whose name is one of the self's own names. A real construct with its own
+# app (a guest, a household member) is left alone.
+sub self_is_device_person {
+	my ($row) = @_;
+	return 0 unless ref $row eq 'HASH';
+	my $app = $row->{'app'} // '';
+	return 1 if $app eq 'me';
+	my $self = self_identity();
+	my $self_app = $self->{'app'} || '';
+	if (length $app) {
+		return 1 if length $self_app && lc($app) eq lc($self_app);
+		my %alias = map { _self_norm($_) => 1 } @{ $self->{'aliases'} || [] };
+		return 1 if $alias{ _self_norm($app) };
+		return 0;
+	}
+	my $name = $row->{'name'} // '';
+	return 1 if $name =~ $SELF_DEVICE_WORD;
+	my %alias = map { _self_norm($_) => 1 } @{ $self->{'aliases'} || [] };
+	return 1 if length($name) && $alias{ _self_norm($name) };
+	return 0;
+}
+
+sub self_person_for_session {
+	my ($row, $opts) = @_;
+	$opts = {} unless ref $opts eq 'HASH';
+	my $self = self_identity();
+	my $person = $self->{'person'};
+	return $person || undef unless ref $row eq 'HASH' || (defined $row && !ref $row && length $row);
+	if (!ref $row) {
+		$row = eval { &subs::db_select('people', undef, { uuid => "$row", status => 'active' })->hash };
+	}
+	return $person || undef unless ref $row eq 'HASH';
+	return $person if self_is_device_person($row);
+	# The alternate spelling of the same person's app is the same person.
+	my $app = $row->{'app'} // '';
+	if (length $app && length($self->{'app'} // '') && $app ne $self->{'app'}) {
+		my %alias = map { _self_norm($_) => 1 } @{ $self->{'aliases'} || [] };
+		return $person if $alias{ _self_norm($app) };
+	}
+	return $row;
+}
+
+sub self_identity_prompt {
+	my $id = self_identity();
+	return '' unless length($id->{'app'} // '');
+	my @aliases = @{ $id->{'aliases'} || [] };
+	@aliases = @aliases[0 .. 11] if @aliases > 12;
+	return 'THE PERSON: ' . $id->{'name'} . ' (' . $id->{'app'} . '). "'
+		. join('", "', @aliases) . '" mean them. Their own records are filed under '
+		. $id->{'app'} . ".\n";
 }
 
 1;

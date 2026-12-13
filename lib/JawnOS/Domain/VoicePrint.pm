@@ -272,6 +272,10 @@ sub voice_print_enroll {
 		}
 	}
 	return { ok => 0, error => 'no such active person' } unless ref $person eq 'HASH';
+	# The alternate app spelling and the legacy "me" are the same person; a
+	# profile belongs to the canonical row so a match names one identity.
+	my $settled = eval { &self_person_for_session($person) };
+	$person = $settled if ref $settled eq 'HASH';
 	my $embedding = $args->{'embedding'};
 	if (ref $embedding ne 'ARRAY' && defined $args->{'wav'} && length $args->{'wav'}) {
 		my $measured = &voice_speaker_embed($args->{'wav'}, $args);

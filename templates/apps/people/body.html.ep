@@ -36,6 +36,34 @@
 	<span class="nfc_read_status people_nfc_status"></span>
 
 	<div class="people_panel active" data-panel="me">
+		<% my $me = ref $self_identity eq 'HASH' ? $self_identity : {}; %>
+		<div class="people_section people_self_section">
+			<h3><%= &subs::ui('You') %></h3>
+			<div class="people_house">
+				<div class="people_portraits">
+					<div class="people_crest_frame people_portrait_frame">
+						<% if ($me_image) { %>
+							<img src="<%= $me_image %>" alt="<%= $me->{'name'} || &subs::ui('You') %>">
+						<% } else { %>
+							<div class="people_crest_empty"><%= &subs::ui('No picture') %></div>
+						<% } %>
+					</div>
+				</div>
+				<div class="people_meta">
+					<h2><%= (length($me->{'name'} // '') ? $me->{'name'} : &subs::ui('Not set')) %></h2>
+					<div class="people_row_sub"><%= $me->{'app'} || '' %></div>
+					<% my @shown_aliases = grep { $_ !~ /^(?:me|my|i)$/i } @{ ref $me->{'aliases'} eq 'ARRAY' ? $me->{'aliases'} : [] }; %>
+					<% if (@shown_aliases) { %>
+						<div class="people_chips">
+							<% foreach my $aka ( @shown_aliases ) { %>
+								<span class="people_aka_chip"><%= $aka %></span>
+							<% } %>
+						</div>
+					<% } %>
+				</div>
+			</div>
+		</div>
+		<h3><%= &subs::ui('House') %></h3>
 		<div class="people_head">
 			<div class="people_house">
 				<div class="people_crest_frame">

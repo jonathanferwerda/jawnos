@@ -556,45 +556,18 @@ sub voice_funnel_prompt_block($scope, $controls = undef, $text = '') {
 	return join("\n", @lines) . "\n" . $identity;
 }
 
+# The one canonical self is resolved in People.pm (self_identity); this wrapper
+# keeps the voice surfaces' names. A voice caller gets the same uuid, app, display
+# name and aliases the Guide, Pen and the People window use.
 sub voice_funnel_identity {
-	my $explicit = eval { &subs::setting_grabber({ app => '__president', setting => 'voice_self', device => 'all' }) } || '';
-	my $wanted = &subs::unformat_name($explicit);
-	my $people_rs = eval { &subs::db_select('people', undef, { status => 'active' }) };
-	my @rows = $people_rs ? @{ $people_rs->hashes } : ();
-	my @ordered = sort {
-		(($a->{'app'} // '') eq 'jon_ferwerda' ? 0 : 1)
-			<=> (($b->{'app'} // '') eq 'jon_ferwerda' ? 0 : 1)
-			|| (($a->{'app'} // '') cmp ($b->{'app'} // ''))
-	} @rows;
-	my $row;
-	if (length $wanted) {
-		($row) = grep { ($_->{'app'} // '') eq $wanted } @ordered;
-	}
-	unless ($row) {
-		($row) = grep { ($_->{'app'} // '') =~ /^(?:jon|jonathan)_ferwerda$/i } @ordered;
-	}
-	unless ($row) {
-		($row) = grep { lc($_->{'name'} // '') =~ /^(?:jon|jonathan)\s+ferwerda$/ } @ordered;
-	}
-	return {} unless $row;
-	my $app = $row->{'app'} // '';
-	my $name = $row->{'name'} // &subs::format_name($app);
-	my @aliases = ('me', 'my', 'i');
-	my $first = lc(($name =~ /^(\S+)/)[0] // '');
-	$first =~ s/[^\p{L}\p{N}]+//g;
-	push @aliases, $first if length($first) >= 3;
-	push @aliases, 'jon' if $app =~ /^jon(?:[_]|$)/i;
-	push @aliases, lc(join ' ', split /_/, $app);
-	push @aliases, lc($name);
-	return { app => $app, name => $name, aliases => [ @aliases ] };
+	my $id = eval { &subs::self_identity() };
+	return ref $id eq 'HASH' ? $id : {};
 }
 
 sub voice_funnel_identity_prompt {
 	my $id = &voice_funnel_identity();
 	return '' unless $id->{'app'};
-	return 'THE PERSON: ' . $id->{'name'} . ' (' . $id->{'app'} . '). "me", "my", "I", "'
-		. join('", "', grep { length } @{ $id->{'aliases'} || [] })
-		. '" mean them. Their own records are filed under ' . $id->{'app'} . ".\n";
+	return &subs::self_identity_prompt();
 }
 
 sub voice_funnel_self_app {
@@ -4307,16 +4280,36 @@ sub _voice_funnel_measure_number($value) {
 }
 
 # Every reading the person recorded in a window, one entry per measure key.
+# The apps a self reading may have been filed under. "me" is the legacy self
+# app and the alternate spelling is the same person, so a reading written before
+# the one canonical app still counts; another person's app is never widened.
+sub _voice_funnel_self_measure_apps($app) {
+	my @apps = ($app);
+	my $self = eval { &self_app() } || '';
+	if (length $app && length $self && $app eq $self) {
+		foreach my $legacy (qw(me jonathan_ferwerda)) {
+			push @apps, $legacy unless grep { $_ eq $legacy } @apps;
+		}
+	}
+	return @apps;
+}
+
 sub _voice_funnel_measure_entries($app, $from = undef, $to = undef) {
 	return [] unless defined $app && length $app;
-	my $sql = 'select uuid, timestamp, measures from appointments where app = ? and measures like ?';
-	my @params = ($app, '%{%');
-	if (defined $from) { $sql .= ' and cast(timestamp as integer) >= ?'; push @params, $from; }
-	if (defined $to) { $sql .= ' and cast(timestamp as integer) < ?'; push @params, $to; }
-	$sql .= ' order by cast(timestamp as integer) asc';
-	my $rows = eval { &subs::db_query($sql, @params)->hashes } || [];
+	my @apps = &_voice_funnel_self_measure_apps($app);
+	my @rows;
+	foreach my $one (@apps) {
+		my $sql = 'select uuid, timestamp, measures from appointments where app = ? and measures like ?';
+		my @params = ($one, '%{%');
+		if (defined $from) { $sql .= ' and cast(timestamp as integer) >= ?'; push @params, $from; }
+		if (defined $to) { $sql .= ' and cast(timestamp as integer) < ?'; push @params, $to; }
+		$sql .= ' order by cast(timestamp as integer) asc';
+		my $got = eval { &subs::db_query($sql, @params)->hashes } || [];
+		push @rows, @{$got};
+	}
+	@rows = sort { (0 + ($a->{'timestamp'} // 0)) <=> (0 + ($b->{'timestamp'} // 0)) } @rows;
 	my @out;
-	foreach my $row ( @{$rows} ) {
+	foreach my $row ( @rows ) {
 		my $arr = eval { decode_json($row->{'measures'}) } || [];
 		next unless ref $arr eq 'ARRAY';
 		foreach my $m ( @{$arr} ) {
@@ -4350,9 +4343,19 @@ sub _voice_funnel_measure_readings($app, $measure, $from = undef, $to = undef) {
 # resolved to the key the readings are filed under.
 sub _voice_funnel_measure_keys($app) {
 	return [] unless defined $app && length $app;
-	my $rows = eval { &subs::db_query('select measures from appointments where app = ? and measures like ? order by cast(timestamp as integer) desc limit 200', $app, '%{%')->hashes } || [];
+	my @apps = &_voice_funnel_self_measure_apps($app);
+	my @rows;
+	foreach my $one (@apps) {
+		my $got = eval {
+			&subs::db_query(
+				'select measures from appointments where app = ? and measures like ? order by cast(timestamp as integer) desc limit 200',
+				$one, '%{%'
+			)->hashes;
+		} || [];
+		push @rows, @{$got};
+	}
 	my (%seen, @keys);
-	foreach my $row ( @{$rows} ) {
+	foreach my $row ( @rows ) {
 		my $arr = eval { decode_json($row->{'measures'}) } || [];
 		next unless ref $arr eq 'ARRAY';
 		foreach my $m ( @{$arr} ) {

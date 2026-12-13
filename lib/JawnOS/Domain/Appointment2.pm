@@ -987,7 +987,11 @@ sub device_labels {
 		$names{$sig} = &format_name($host);
 	}
 	my $mine = &signatorial_designer();
-	$names{$mine} ||= &setting_grabber({ app => 'me', setting => 'my_name' }) || 'this device';
+	# This is a machine label, not the person: me/my_name is the canonical self,
+	# so the computer's own name answers here and the person's name does not
+	# turn a carrier line into a second identity.
+	my $machine = &setting_grabber({ app => 'me', setting => 'computer_name' }) || &machine_name() || '';
+	$names{$mine} ||= length $machine ? &format_name($machine) : 'this device';
 	return \%names;
 }
 

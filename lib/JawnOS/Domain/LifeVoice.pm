@@ -148,8 +148,12 @@ sub _life_number($value) {
 
 # The person's own app, the same lookup help_measure uses.
 sub _life_person_app() {
-	my $name = eval { &setting_grabber({ app => 'me', setting => 'my_name' }) } || '';
-	my $app = length $name ? eval { &unformat_name($name) } : eval { &voice_funnel_self_app() };
+	my $app = eval { &self_app() } || '';
+	unless (length $app) {
+		my $name = eval { &setting_grabber({ app => 'me', setting => 'my_name' }) } || '';
+		$app = eval { &unformat_name($name) } if length $name;
+	}
+	$app = eval { &voice_funnel_self_app() } unless length $app;
 	return defined $app ? $app : '';
 }
 

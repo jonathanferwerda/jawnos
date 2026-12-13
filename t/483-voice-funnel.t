@@ -780,21 +780,24 @@ require "$FindBin::Bin/../lib/JawnOS/Manager/Part28.pm";
 	$sleep_ts = $now - 60000 if $sleep_ts >= $now;
 	$sleep_ts = $today_begin + 1 if $sleep_ts < $today_begin;
 	my @mrows = (
-		{ uuid => 'mw1',  timestamp => $yday_begin + 3600000,  measures => encode_json([ { weight => 172.4, ts => $yday_begin + 3600000 } ]) },
-		{ uuid => 'mw2',  timestamp => $today_begin + 4000000, measures => encode_json([ { weight => 171.8, ts => $today_begin + 4000000 } ]) },
-		{ uuid => 'mst1', timestamp => $today_begin + 5000000, measures => encode_json([ { steps => 1200, timestamp => $today_begin + 5000000 } ]) },
-		{ uuid => 'mst2', timestamp => $today_begin + 6000000, measures => encode_json([ { steps => 3400, timestamp => $today_begin + 6000000 } ]) },
-		{ uuid => 'msl1', timestamp => $sleep_ts, measures => encode_json([ { sleep => 7.5, ts => $sleep_ts } ]) },
+		{ uuid => 'mw1',  app => 'jon_ferwerda', timestamp => $yday_begin + 3600000,  measures => encode_json([ { weight => 172.4, ts => $yday_begin + 3600000 } ]) },
+		{ uuid => 'mw2',  app => 'jon_ferwerda', timestamp => $today_begin + 4000000, measures => encode_json([ { weight => 171.8, ts => $today_begin + 4000000 } ]) },
+		{ uuid => 'mst1', app => 'jon_ferwerda', timestamp => $today_begin + 5000000, measures => encode_json([ { steps => 1200, timestamp => $today_begin + 5000000 } ]) },
+		{ uuid => 'mst2', app => 'jon_ferwerda', timestamp => $today_begin + 6000000, measures => encode_json([ { steps => 3400, timestamp => $today_begin + 6000000 } ]) },
+		{ uuid => 'msl1', app => 'jon_ferwerda', timestamp => $sleep_ts, measures => encode_json([ { sleep => 7.5, ts => $sleep_ts } ]) },
 	);
-	push @mrows, { uuid => 'mst0', timestamp => $week_begin + 1000, measures => encode_json([ { steps => 900, timestamp => $week_begin + 1000 } ]) }
+	push @mrows, { uuid => 'mst0', app => 'jon_ferwerda', timestamp => $week_begin + 1000, measures => encode_json([ { steps => 900, timestamp => $week_begin + 1000 } ]) }
 		if $week_begin < $today_begin;
 	local *subs::db_query = sub {
 		my ($sql, @args) = @_;
 		return bless { rows => [] }, 'FakeQuery' unless $sql =~ /from appointments/;
+		my $app  = $args[0];
 		my $from = $args[2];
 		my $to   = $args[3];
 		my @rows = grep {
-			(!defined $from || $_->{'timestamp'} >= $from) && (!defined $to || $_->{'timestamp'} < $to)
+			(!defined $app || ($_->{'app'} // '') eq $app)
+				&& (!defined $from || $_->{'timestamp'} >= $from)
+				&& (!defined $to || $_->{'timestamp'} < $to)
 		} @mrows;
 		return bless { rows => \@rows }, 'FakeQuery';
 	};
@@ -869,20 +872,23 @@ require "$FindBin::Bin/../lib/JawnOS/Manager/Part28.pm";
 	my $day = 86400000;
 	my ($today_begin) = &subs::period_bounds('day', $now);
 	my @rows = (
-		{ uuid => 'sp1', timestamp => $now - 180 * $day, measures => encode_json([ { weight => 180.0, ts => $now - 180 * $day } ]) },
-		{ uuid => 'sp2', timestamp => $now - 2 * $day,   measures => encode_json([ { weight => 170.0, ts => $now - 2 * $day } ]) },
-		{ uuid => 'sp3', timestamp => $now - 1 * $day,   measures => encode_json([ { weight => 172.0, ts => $now - 1 * $day } ]) },
-		{ uuid => 'sp4', timestamp => $now,              measures => encode_json([ { weight => 174.0, ts => $now } ]) },
-		{ uuid => 'ss1', timestamp => $now - 1 * $day,   measures => encode_json([ { steps => 4000, ts => $now - 1 * $day } ]) },
-		{ uuid => 'ss2', timestamp => $today_begin + 3600000,  measures => encode_json([ { steps => 1000, ts => $today_begin + 3600000 } ]) },
-		{ uuid => 'ss3', timestamp => $today_begin + 13 * 3600000, measures => encode_json([ { steps => 3000, ts => $today_begin + 13 * 3600000 } ]) },
+		{ uuid => 'sp1', app => 'jon_ferwerda', timestamp => $now - 180 * $day, measures => encode_json([ { weight => 180.0, ts => $now - 180 * $day } ]) },
+		{ uuid => 'sp2', app => 'jon_ferwerda', timestamp => $now - 2 * $day,   measures => encode_json([ { weight => 170.0, ts => $now - 2 * $day } ]) },
+		{ uuid => 'sp3', app => 'jon_ferwerda', timestamp => $now - 1 * $day,   measures => encode_json([ { weight => 172.0, ts => $now - 1 * $day } ]) },
+		{ uuid => 'sp4', app => 'jon_ferwerda', timestamp => $now,              measures => encode_json([ { weight => 174.0, ts => $now } ]) },
+		{ uuid => 'ss1', app => 'jon_ferwerda', timestamp => $now - 1 * $day,   measures => encode_json([ { steps => 4000, ts => $now - 1 * $day } ]) },
+		{ uuid => 'ss2', app => 'jon_ferwerda', timestamp => $today_begin + 3600000,  measures => encode_json([ { steps => 1000, ts => $today_begin + 3600000 } ]) },
+		{ uuid => 'ss3', app => 'jon_ferwerda', timestamp => $today_begin + 13 * 3600000, measures => encode_json([ { steps => 3000, ts => $today_begin + 13 * 3600000 } ]) },
 	);
 	local *subs::db_query = sub {
 		my ($sql, @args) = @_;
 		return bless { rows => [] }, 'FakeQuery' unless $sql =~ /from appointments/;
+		my $app = $args[0];
 		my ($from, $to) = @args[2, 3];
 		my @sel = grep {
-			(!defined $from || $_->{'timestamp'} >= $from) && (!defined $to || $_->{'timestamp'} < $to)
+			(!defined $app || ($_->{'app'} // '') eq $app)
+				&& (!defined $from || $_->{'timestamp'} >= $from)
+				&& (!defined $to || $_->{'timestamp'} < $to)
 		} @rows;
 		return bless { rows => \@sel }, 'FakeQuery';
 	};

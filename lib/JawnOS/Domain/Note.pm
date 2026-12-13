@@ -1181,7 +1181,9 @@ sub step_ingest {
 	return unless scalar @measures > 0;
 	my $jstep = encode_json \@measures;
 	&Manager::appointment_writer(&subs::controller_builder(), {
-		app => &subs::unformat_name(&subs::setting_grabber({ app => 'me', setting => 'my_name' })),
+		app => &subs::self_app()
+			|| &subs::unformat_name(&subs::setting_grabber({ app => 'me', setting => 'my_name' }))
+			|| 'me',
 		type => 'measure',
 		measures => $jstep,
 		timestamp => &subs::rightNow(),

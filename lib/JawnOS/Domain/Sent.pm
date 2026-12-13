@@ -141,7 +141,7 @@ sub email_send {
 	}
 	my $transport = Email::Sender::Transport::SMTP->new($smtp_data);
 	my $stuffer = Email::Stuffer
-		->from(&subs::format_name($es->{'name'} || &subs::setting_grabber({ app => 'me', setting => 'my_name' })) . ' <' . $es->{'email'} . '>')
+		->from(&subs::format_name($es->{'name'} || &subs::self_name() || &subs::setting_grabber({ app => 'me', setting => 'my_name' })) . ' <' . $es->{'email'} . '>')
 		->to($data->{'email'})
 		->subject(&subs::note_decrypter($suds, $data->{'subject'}))
 		->transport($transport);
@@ -1597,6 +1597,25 @@ sub pen_person_identity {
 			}
 		}
 	}
+	# A paired device and a ticket login mint an app-less people row named after
+	# the device or the login. Resolve it to the one canonical self, so solo Pen
+	# names the human and carries one person layer across every device.
+	if (ref $row eq 'HASH') {
+		my $settled = eval { &subs::self_person_for_session($row) };
+		if (ref $settled eq 'HASH') {
+			$row = $settled;
+			$person_uuid = "$settled->{'uuid'}"
+				if defined $settled->{'uuid'} && !ref $settled->{'uuid'} && length "$settled->{'uuid'}";
+		}
+	}
+	elsif ((eval { $c->session('privilege') } || '') eq 'citizen') {
+		my $self = eval { &subs::self_person() };
+		if (ref $self eq 'HASH') {
+			$row = $self;
+			$person_uuid = "$self->{'uuid'}"
+				if defined $self->{'uuid'} && !ref $self->{'uuid'} && length "$self->{'uuid'}";
+		}
+	}
 	my $name = (ref $row eq 'HASH' && defined $row->{'name'} && !ref $row->{'name'}) ? "$row->{'name'}" : '';
 	$name =~ s/^\s+|\s+$//g;
 	my $relation = '';
@@ -2886,6 +2905,8 @@ sub pen_room_owner_choices {
 	my (@out, %seen);
 	foreach my $row (@people) {
 		next unless ref $row eq 'HASH';
+		my $settled = eval { &subs::self_person_for_session($row) };
+		$row = $settled if ref $settled eq 'HASH';
 		my $uuid = (defined $row->{'uuid'} && !ref $row->{'uuid'}) ? "$row->{'uuid'}" : '';
 		next unless length $uuid;
 		next if $uuid eq $PEN_OWNER_UUID;
@@ -2928,9 +2949,10 @@ sub pen_room_person {
 			return ("$chosen->{'uuid'}", $chosen_name, 'principal');
 		}
 	}
-	my $row = eval {
-		&subs::db_select('people', undef, { uuid => $PEN_OWNER_UUID, status => 'active' })->hash;
-	};
+	# The house owner's person row is the canonical self now, not the legacy
+	# fixed "owner" row: a scheduled principal room speaks as the same person the
+	# live session and the People window name.
+	my $row = eval { &subs::self_person() };
 	return ('', '', '') unless ref $row eq 'HASH';
 	return ('', '', '') unless defined $row->{'uuid'} && !ref $row->{'uuid'} && length "$row->{'uuid'}";
 	my $name = (defined $row->{'name'} && !ref $row->{'name'}) ? "$row->{'name'}" : '';
@@ -2988,9 +3010,7 @@ sub pen_room_owner_label {
 			return &subs::format_name($key);
 		}
 	}
-	my $row = eval {
-		&subs::db_select('people', undef, { uuid => $PEN_OWNER_UUID, status => 'active' })->hash;
-	};
+	my $row = eval { &subs::self_person() };
 	if (ref $row eq 'HASH') {
 		my $name = (defined $row->{'name'} && !ref $row->{'name'}) ? "$row->{'name'}" : '';
 		$name =~ s/^\s+|\s+$//g;

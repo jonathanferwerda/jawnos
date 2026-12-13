@@ -181,7 +181,8 @@ sub action_34687 {
 	# The House persona, in its guide register: it applies to the prose answer and
 	# goes before the lessons so the learned material stays last.
 	my $relation = &subs::the_jawn_relation_for({ privilege => eval { $c->session('privilege') } || '' });
-	$system .= &subs::the_jawn_block('guide', { relation => $relation }) . "\n";
+	$system .= &subs::self_identity_prompt() if $relation eq 'principal';
+	$system .= &subs::the_jawn_block('guide', { relation => $relation, app => $window_app }) . "\n";
 	# The persona's mood tints the prose, after the block so the block stays
 	# deterministic; a plain-answer turn is where wording shows most.
 	my $affect = eval { &subs::the_jawn_mood_words() };
@@ -1481,6 +1482,15 @@ sub action_34818 {
 	my $person_row = (defined $person && length $person)
 		? eval { &subs::db_select('people', undef, { uuid => $person, status => 'active' })->hash }
 		: undef;
+	# A paired device and a ticket login mint an app-less people row named after
+	# the device or the login. That row is how the session is attributed, not a
+	# second person: map it to the one canonical self, so the Guide names the
+	# human rather than "desktop" or a borrowed name from another thread.
+	if (!ref $person_row && $session_privilege eq 'citizen') {
+		$person_row = eval { &subs::self_person() };
+	}
+	$person_row = eval { &subs::self_person_for_session($person_row) }
+		if ref $person_row eq 'HASH';
 	my $relation = &subs::the_jawn_relation_for({
 		privilege => $session_privilege,
 		person    => $person_row,
@@ -1508,7 +1518,18 @@ sub action_34818 {
 			}
 		}
 	}
-	my $system = &help::actions_prompt($only, $page_available, $rule_text, undef, $surface, $prompt_app, $relation) . "\n\n";
+	# The voice hint can also name a device/session row; settle it the same way.
+	if (ref $person_row eq 'HASH') {
+		my $settled = eval { &subs::self_person_for_session($person_row) };
+		if (ref $settled eq 'HASH' && ($settled->{'uuid'} // '') ne ($person_row->{'uuid'} // '')) {
+			$person_row = $settled;
+			$relation = &subs::the_jawn_relation_for({
+				privilege => $session_privilege,
+				person    => $person_row,
+			});
+		}
+	}
+	my $system = &help::actions_prompt($only, $page_available, $rule_text, undef, $surface, $prompt_app, $relation, ($context->{'app'} // '')) . "\n\n";
 	# A dropped element is one thing on the person's screen. If it is not a
 	# control the guide can name and operate, do not invent an edit: admit it
 	# and offer to learn it from a drag.
@@ -1522,8 +1543,19 @@ sub action_34818 {
 	my $house_zone = &subs::clock_zone_house();
 	$system .= 'Right now it is ' . &subs::clock_zone_text(&subs::rightNow(), $house_zone, '%A, %B %d %Y, %I:%M%P %Z')
 		. ' in ' . $house_zone . ". A day starts at midnight in that zone; read 'today', 'yesterday' and 'tomorrow' on it.\n";
-	$system .= 'You are speaking with ' . $person_row->{'name'} . ".\n"
-		if ref $person_row eq 'HASH' && (($person_row->{'name'} // '') ne '');
+	my $self_identity = eval { &subs::self_identity() } || {};
+	if ($relation eq 'principal'
+		&& ref $person_row eq 'HASH'
+		&& ($person_row->{'uuid'} // '') eq ($self_identity->{'uuid'} // '')) {
+		# The canonical identity carries the spellings ("I", "me", "Jon") and the
+		# app the self's records live under, so the model does not have to guess a
+		# name from an unrelated thread.
+		$system .= &subs::self_identity_prompt();
+	}
+	else {
+		$system .= 'You are speaking with ' . $person_row->{'name'} . ".\n"
+			if ref $person_row eq 'HASH' && (($person_row->{'name'} // '') ne '');
+	}
 	# The voice's own hint, only when the match named someone. A near miss is
 	# silence here, exactly as on the watch.
 	my $speaker_line = &subs::voice_speaker_prompt({ speaker => $speaker });

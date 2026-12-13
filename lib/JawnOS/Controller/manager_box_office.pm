@@ -141,7 +141,7 @@ sub action_14039 {
 		blacklist => &ticket_blacklist(),
 		policy => &ticket_policy(),
 		nic => &subs::setting_grabber({ app => $app, setting => 'last_nic' }),
-		name => &subs::setting_grabber({ app => $app, setting => 'last_name' }) || &subs::setting_grabber({ app => 'me', setting => 'my_name' }),
+		name => &subs::setting_grabber({ app => $app, setting => 'last_name' }) || &subs::self_name() || &subs::setting_grabber({ app => 'me', setting => 'my_name' }),
 		privilege => &subs::setting_grabber({ app => $app, setting => 'last_privilege' }) || 'visitor',
 		warranty => $warranty,
 		projects => $projects,

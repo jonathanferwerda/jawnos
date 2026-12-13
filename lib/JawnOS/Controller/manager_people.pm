@@ -123,6 +123,22 @@ sub action_23753 {
 	my $backers = &subs::crest_member_cosig_list($crest);
 	my %person_app = map { $_ => 1 } @{ $index->{'person_apps'} };
 	my $people_rows = eval { &subs::db_select('people', undef, { status => 'active' })->hashes } || [];
+	# One person, not one row per spelling: the alternate app and the legacy
+	# "me" are aliases of the canonical self, so the People tab does not show
+	# the same human twice.
+	my $self_id = eval { &subs::self_identity() } || {};
+	my %self_alias = map { $_ => 1 } @{ $self_id->{'aliases'} || [] };
+	my $self_app = $self_id->{'app'} || '';
+	my $alias_app = sub {
+		my $app = lc($_[0] // '');
+		return 0 unless length $app && $app ne lc($self_app);
+		my $norm = $app;
+		$norm =~ s/[_\-]+/ /g;
+		$norm =~ s/[^\p{L}\p{N}\s]+/ /g;
+		$norm =~ s/\s+/ /g;
+		$norm =~ s/^\s+|\s+$//g;
+		return $self_alias{$norm} ? 1 : 0;
+	};
 	my @people;
 	my %seen_person_app;
 	foreach my $person ( @{$people_rows} ) {
@@ -132,6 +148,7 @@ sub action_23753 {
 		# two machines can mint a row for the same construct before they sync;
 		# the window shows the person once
 		next if $seen_person_app{$app}++;
+		next if $alias_app->($app);
 		$person->{'chips'} = &people_chips($index, $app);
 		$person->{'image'} = &people_crest_image($app);
 		$person->{'formatted_name'} = &subs::format_name($app);
@@ -177,6 +194,8 @@ sub action_23753 {
 		crest => $crest,
 		has_image => $has_image,
 		introduced_by => $crest_introduced_by,
+		self_identity => $self_id,
+		me_image => &people_main_image($self_id->{'app'} || ''),
 		peers => \@peers,
 		people => \@people,
 		backers => $backers,
