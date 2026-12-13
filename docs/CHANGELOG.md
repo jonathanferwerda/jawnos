@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-13
 
+- v0.1.5651 - Guide: answer inventory questions from the details panel data
 - v0.1.5650 - text: an unsent-text store and version history for the editors
 - v0.1.5649 - t/97: re-pin the Configure route count at 146
 - v0.1.5648 - Guide: read "around dinner time" as the meal moment

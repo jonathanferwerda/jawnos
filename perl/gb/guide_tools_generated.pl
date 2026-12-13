@@ -308,6 +308,23 @@ our @guide_tools_generated = (
 		},
 	},
 	{
+		name => 'inventory_query',
+		desc => 'answer a question about one app\'s inventory panel (/manager/inventory/details): its records read as occurences, duration, quantity, total or a custom measure over calendar periods. Set "app" (required, in their words). Set "mode" to summary (the panel cards: records, total and average time, first and last), statistic (one window\'s reading), compare (this period against last), series or trend (the last "count" periods, count up to 30), share (how this period splits into smaller ones), profile_hour or profile_weekday (when it usually happens), running, first, last, next, span, gap, extreme (the highest or lowest reading, with "calc" high or low), movements (event types and counts), measures (the readings the app holds), budget, streak, active (distinct periods with records) or empty (periods with nothing recorded). "display" is occurences, duration, quantity, total, amount or a measure name such as steps or weight; "calc" is sum, average, high, low or count, and a measure defaults to its remembered calc. The window is "length" (minute, hour, day, week, month or year) with "scope" (this, last, next, 2last, average or total), or "period" (today, yesterday, this week, last month, all time); "movement" narrows to one event type; "timestamp" anchors the question at a moment in epoch milliseconds. It never guesses an app, a measure or a count',
+		example => '{"action":"inventory_query","app":"programming","mode":"statistic","display":"duration","period":"this week"}',
+		args => {
+			'app' => 'programming',
+			'calc' => 'sum',
+			'count' => '7',
+			'display' => 'duration',
+			'length' => 'week',
+			'mode' => 'statistic',
+			'movement' => 'stop',
+			'period' => 'this week',
+			'scope' => 'this',
+			'timestamp' => 'a moment in epoch milliseconds',
+		},
+	},
+	{
 		name => 'agenda',
 		desc => 'answer what is on the person\'s calendar: set "period" to today, tomorrow or this week to list that period\'s appointments, or set "which" to next for their next appointment. It reads only the appointments they can see, grouped by day; never guess an appointment',
 		example => '{"action":"agenda","period":"today"}',

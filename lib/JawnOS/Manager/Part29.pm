@@ -566,7 +566,7 @@ my %guide_program_read_verb = map { $_ => 1 } qw(
 	say ask done find lookup weather history person place note task measure
 	agenda recall travel media money records brief capabilities translate
 	translate_languages play_music open_app close_app open_gallery show_place
-	where_when help compute
+	where_when help compute inventory_query
 );
 
 sub _guide_program_step_writes($step) {
@@ -1408,6 +1408,7 @@ sub guide_verb_execute($c, $action, $opts = undef) {
 		brief   => { path => '/manager/help/brief',     keys => [] },
 		agenda  => { path => '/manager/help/agenda',    keys => [qw(period which)] },
 		recall  => { path => '/manager/help/recall',    keys => [qw(mode when period app person)] },
+		inventory_query => { path => '/manager/help/inventory_query', keys => [qw(app mode display calc length scope movement period count timestamp)] },
 	);
 	if ($read_route{$name}) {
 		my $spec = $read_route{$name};

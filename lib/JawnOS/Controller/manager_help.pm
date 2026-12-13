@@ -1808,7 +1808,7 @@ sub action_34818 {
 		my %GUIDE_READ_VERB = map { $_ => 1 } qw(
 			records brief recall agenda note task measure history person place travel
 			weather media translate translate_page translate_languages find lookup
-			play_music show_place where_when data
+			play_music show_place where_when data inventory_query
 		);
 		my %GUIDE_WRITE_VERB = map { $_ => 1 } qw(
 			create update delete promote discard stop app page remote remind schedule
@@ -2841,6 +2841,36 @@ sub action_37708 {
 	my $r = eval { &subs::voice_funnel_task_answer($text, { chip_id => $device }) } || {};
 	return $c->render(json => { ok => 0, error => 'I could not read your tasks.' })
 		unless $r->{'handled'};
+	$c->render(json => { ok => 1, speech => ($r->{'speech'} // '') });
+}
+
+# The inventory answer: one app's records read the way the inventory panel
+# (/manager/inventory/details) reads them - occurrences, duration, quantity,
+# total and custom measures over calendar periods. "mode" picks the shape
+# (summary, statistic, compare, series, trend, share, profile_hour,
+# profile_weekday, running, first, last, next, span, gap, extreme, movements,
+# measures, budget, streak, active, empty); "display" the reading, "calc" the
+# sum/average/high/low, "length" and "scope" (or "period") the window, and
+# "movement" one event type. No app is an error, never a guess.
+# GET /manager/help/inventory_query
+sub action_37727 {
+	my $c = shift;
+	my $r = eval {
+		&subs::guide_inventory_answer({
+			app => $c->param('app') || '',
+			mode => $c->param('mode') || '',
+			display => $c->param('display') || '',
+			calc => $c->param('calc') || '',
+			length => $c->param('length') || '',
+			scope => $c->param('scope') || '',
+			movement => $c->param('movement') || '',
+			period => $c->param('period') || '',
+			count => $c->param('count') || '',
+			timestamp => $c->param('timestamp') || '',
+		});
+	} || {};
+	return $c->render(json => { ok => 0, error => ($r->{'error'} || 'I could not read that inventory.') })
+		unless ref $r eq 'HASH' && $r->{'ok'};
 	$c->render(json => { ok => 1, speech => ($r->{'speech'} // '') });
 }
 
