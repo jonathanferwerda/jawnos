@@ -590,6 +590,20 @@ sub health_guide_feel_on {
 	return ($raw eq 'on') ? 1 : 0;
 }
 
+# A spoken turn is a sixth input, and it starts on: the automatic read is the
+# same parser and the same one short follow-up the Health window and the Guide
+# use, on words the person said out loud. A missing or malformed value reads on,
+# so an older house and a damaged row keep the read they had; only an explicit
+# `off` stops it. Turning it off stops this automatic read and nothing else: the
+# explicit "record that I feel X" command is a direct write and still lands (see
+# health_voice_feel_turn and _voice_feel_turn).
+sub health_voice_feel_on {
+	my $raw = eval { &subs::setting_grabber({ app => 'health', setting => 'voice_feel', device => 'all' }) };
+	return 1 unless defined $raw && !ref $raw && length $raw;
+	return 0 if $raw eq 'off';
+	return 1;
+}
+
 # The pure read: the conversation's messages and the run's outcome in, a feeling
 # hash or {} out. Only follow-up turns count for tone; the first turn is the
 # task, and a task that says "fix the broken build" is not the person feeling
@@ -1272,13 +1286,17 @@ sub health_guide_feel_turn {
 # Guide's text turn, so a vague description spoken to a watch or the deck gets
 # the same one short follow-up. The Health window's `health/guide_feel` switch is
 # deliberately not read here: that switch governs the Guide window's own read,
-# and a spoken feeling was recorded by this path before the switch existed. The
-# house padlock is upstream in voice_ingest, so a locked house never reaches this.
-# The caller supplies the stored follow-up (keyed to the speaker, not the
-# five-minute conversation) and the whole clip's prosody through `write`.
+# and a spoken feeling was recorded by this path before the switch existed. Its
+# own `health/voice_feel` switch gates the automatic read (the parser follow-up
+# and the rule fallback behind it) and starts on; the explicit health/feel
+# command is a direct write and is never gated by it. The house padlock is
+# upstream in voice_ingest, so a locked house never reaches this. The caller
+# supplies the stored follow-up (keyed to the speaker, not the five-minute
+# conversation) and the whole clip's prosody through `write`.
 sub health_voice_feel_turn {
 	my ($opts) = @_;
 	$opts = {} unless ref $opts eq 'HASH';
+	return { ok => 0, skipped => 'off' } unless &health_voice_feel_on();
 	return _feel_turn_read({
 		%{$opts},
 		source => 'voice',

@@ -108,6 +108,7 @@ my $body = {
 	persona_principal => 'jon_ferwerda',
 	coding_feel => 0,
 	guide_feel => 0,
+	voice_feel => 1,
 	feel_coding => [],
 	guide_monitor => { turns => 0, surfaces => [] },
 	voice_ready => 1,

@@ -2819,6 +2819,12 @@ $(document).on('change', '#health_guide_feel', function() {
 	healthWellnessPost({ op: 'guide_feel', value: $(this).is(':checked') ? 'on' : 'off' }, null, healthWindowFor(this));
 });
 
+// The spoken turn's automatic read is house-wide and on until it is turned off;
+// the explicit "record that I feel ..." command is a direct write either way.
+$(document).on('change', '#health_voice_feel', function() {
+	healthWellnessPost({ op: 'voice_feel', value: $(this).is(':checked') ? 'on' : 'off' }, null, healthWindowFor(this));
+});
+
 // The Guide pill's companion switch. The setting is house-wide, so every
 // screen shows him; this tab also moves him at once, without a reload.
 $(document).on('change', '#health_thejawn_companion', function() {

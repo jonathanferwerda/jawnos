@@ -105,6 +105,13 @@ sub _health_guide_feel_on {
 	return ($value eq 'on') ? 1 : 0;
 }
 
+# The spoken turn's automatic read is the sixth input, on unless the person turns
+# it off; a missing or malformed value reads on, and the explicit health/feel
+# command is a direct write that this switch never gates.
+sub _health_voice_feel_on {
+	return &subs::health_voice_feel_on();
+}
+
 # The coding lane on the Mood chart: the polarity of each source=coding feeling
 # in the window, oldest first, as [epoch_ms, polarity]. Read from the same feel
 # rows the valence track uses, so the two agree.
@@ -543,6 +550,7 @@ sub action_92311 {
 		initiative_voice => ($permissive ? _health_initiative_voice_on() : 1),
 		coding_feel => ($permissive ? _health_coding_feel_on() : 0),
 		guide_feel => ($permissive ? _health_guide_feel_on() : 0),
+		voice_feel => ($permissive ? _health_voice_feel_on() : 1),
 		feel_coding => ($permissive ? _health_feel_coding($mood_since) : []),
 		health_vocabulary => ($permissive ? &subs::health_emotions() : []),
 		health_zone_symptoms => ($permissive ? _health_zone_symptoms() : { zones => {}, parts => {} }),
@@ -1167,6 +1175,14 @@ sub action_92331 {
 	if ($op eq 'guide_feel') {
 		my $value = ($c->param('value') || '') eq 'on' ? 'on' : 'off';
 		&subs::setting_setter({ app => 'health', setting => 'guide_feel', value => $value, device => 'all' });
+		$c->render(json => { ok => 1, value => $value });
+		return;
+	}
+	# The spoken turn's automatic read is on until the person turns it off; the
+	# explicit health/feel command is a direct write and is not affected.
+	if ($op eq 'voice_feel') {
+		my $value = ($c->param('value') || '') eq 'on' ? 'on' : 'off';
+		&subs::setting_setter({ app => 'health', setting => 'voice_feel', value => $value, device => 'all' });
 		$c->render(json => { ok => 1, value => $value });
 		return;
 	}

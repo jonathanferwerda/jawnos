@@ -2099,11 +2099,18 @@ sub _voice_feel_key($meta) {
 # conversation key rotated. A neutral turn never reaches the parser. When the
 # parser is missing or fails, undef lets the turn continue to the model and its
 # existing direct health/feel write; nothing here asks twice. The Health window's
-# `health/guide_feel` switch is not read (see health_voice_feel_turn), and the
-# house padlock already refused a locked clip in voice_ingest.
+# `health/guide_feel` switch is not read (see health_voice_feel_turn); the spoken
+# read has its own `health/voice_feel` switch, and off the turn goes straight to
+# the model and its direct health/feel write, which still records what the person
+# asked for. The house padlock already refused a locked clip in voice_ingest.
 sub _voice_feel_turn($text, $meta) {
 	$meta ||= {};
 	return undef unless defined $text && length $text;
+	# The automatic read is the Health window's `health/voice_feel` switch. Off,
+	# this returns before a stored follow-up is taken and before any parser or
+	# rule read, and the turn falls through to the model: an explicit "record
+	# that I feel X" is a direct health/feel write and still lands.
+	return undef unless &subs::health_voice_feel_on();
 	# A money write is a different deterministic intent, planned later in the
 	# voice turn; let it run rather than reading "I paid ... for a headache" as
 	# a feeling.
@@ -2745,10 +2752,12 @@ sub _voice_brain_turn {
 	# neutral turn never reaches the parser. The pending question is keyed to the
 	# speaker, not the five-minute conversation, and expires on Guide memory's own
 	# clock. The Health window's `health/guide_feel` switch is not consulted: it
-	# governs the Guide window's read, and the voice path already recorded a
-	# spoken feeling before that switch existed. The house padlock is upstream in
-	# voice_ingest, so a locked house never gets this far; the direct health/feel
-	# intercept below stays as the fallback when the parser is missing or fails.
+	# governs the Guide window's read. The automatic read has its own
+	# `health/voice_feel` switch, read inside _voice_feel_turn; off, this returns
+	# undef at once and the turn reaches the model and the direct health/feel
+	# intercept below, so an explicit "record that I feel X" still writes. The
+	# house padlock is upstream in voice_ingest, so a locked house never gets this
+	# far.
 	my $feel_turn = eval { &subs::_voice_feel_turn($text, $meta) };
 	if (ref $feel_turn eq 'HASH' && $feel_turn->{'handled'}) {
 		my $speech = $feel_turn->{'said'} // '';

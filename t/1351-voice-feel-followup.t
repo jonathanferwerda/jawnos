@@ -1,12 +1,16 @@
-# tests-for: lib/JawnOS/Domain/Ai.pm lib/JawnOS/Domain/Feel.pm lib/JawnOS/Domain/Guide.pm lib/JawnOS/Domain/Loader.pm perl/help/topics_apps.pl
+# tests-for: lib/JawnOS/Domain/Ai.pm lib/JawnOS/Domain/Feel.pm lib/JawnOS/Domain/Guide.pm lib/JawnOS/Domain/Loader.pm lib/JawnOS/Controller/manager_health_app.pm templates/apps/health.html.ep public/js/manager/health.js perl/help/topics_apps.pl
 # covers:    A spoken feeling is read with the Health window's own parser before
 #            the voice model: a vague description asks its one short follow-up
 #            and stores the pending context under a speaker key that outlives the
 #            five-minute voice conversation; the next spoken answer merges and
 #            writes with source `voice`; a clear feeling writes at once; a neutral
 #            turn never calls the parser; the Health window's `health/guide_feel`
-#            switch is not applied to voice; the house padlock still refuses the
-#            clip before the parser; and a stale follow-up expires.
+#            switch is not applied to voice; the spoken read's own
+#            `health/voice_feel` switch starts on, a malformed value falls back
+#            on, and an explicit `off` stops the parser, the follow-up and the
+#            write while the explicit health/feel command still writes; the house
+#            padlock still refuses the clip before the parser; and a stale
+#            follow-up expires.
 
 use strict;
 use warnings;
@@ -182,6 +186,62 @@ subtest 'the Guide window switch is not applied to the spoken path' => sub {
 	subs::setting_setter({ app => 'health', setting => 'guide_feel', device => 'all', value => 'on' });
 };
 
+subtest 'the spoken read starts on and a malformed value falls back on' => sub {
+	subs::db_query('delete from settings where app = ? and setting = ?', 'health', 'voice_feel');
+	is(subs::health_voice_feel_on(), 1, 'a missing value reads on');
+	subs::setting_setter({ app => 'health', setting => 'voice_feel', device => 'all', value => 'sideways' });
+	is(subs::health_voice_feel_on(), 1, 'a malformed value reads on');
+	subs::setting_setter({ app => 'health', setting => 'voice_feel', device => 'all', value => '' });
+	is(subs::health_voice_feel_on(), 1, 'an empty value reads on');
+	subs::setting_setter({ app => 'health', setting => 'voice_feel', device => 'all', value => 'off' });
+	is(subs::health_voice_feel_on(), 0, 'only an explicit off reads off');
+	subs::setting_setter({ app => 'health', setting => 'voice_feel', device => 'all', value => 'on' });
+	is(subs::health_voice_feel_on(), 1, 'and on again');
+};
+
+subtest 'the switch off stops the automatic read without consuming a follow-up' => sub {
+	clear_reads();
+	$PARSER = sub { die 'the parser must not run when the spoken read is off' };
+	subs::setting_setter({ app => 'health', setting => 'voice_feel', device => 'all', value => 'off' });
+	my $meta = { chip_id => 'watch-off', conversation => 'v-off' };
+	my $r = subs::_voice_feel_turn('I have a headache', $meta);
+	is($r, undef, 'the automatic read does not claim the turn');
+	is($PARSER_CALLS, 0, 'the parser is not called');
+	is(scalar @writes, 0, 'and nothing is written');
+	my $key = subs::_voice_feel_key($meta);
+	subs::guide_memory_pending_feel_set($key, {
+		context => 'my head hurts', ask => 'Where does it hurt?',
+		asked_at => $NOW, conversation => 'v-off',
+	});
+	is(subs::_voice_feel_turn('the left side', $meta), undef, 'a stored follow-up is left to the model too');
+	is(ref subs::guide_memory_pending_feel_get($key), 'HASH', 'and is not consumed while the read is off');
+	is($PARSER_CALLS, 0, 'still no parser');
+	my $direct = subs::health_voice_feel_turn({ question => 'I have a headache' });
+	is($direct->{'skipped'}, 'off', 'the wrapper reports the switch as off');
+	is($PARSER_CALLS, 0, 'and calls no parser itself');
+	subs::setting_setter({ app => 'health', setting => 'voice_feel', device => 'all', value => 'on' });
+	is(subs::health_voice_feel_on(), 1, 'back on for the later tests');
+};
+
+subtest 'the explicit health/feel command writes even when the read is off' => sub {
+	my $ai = read_file(root() . '/lib/JawnOS/Domain/Ai.pm');
+	my ($turn) = $ai =~ /(sub _voice_feel_turn\b.*?)(?=^sub )/ms;
+	ok(defined $turn && length $turn, 'the spoken reader body is present');
+	my $gate_at = index($turn, 'health_voice_feel_on');
+	my $take_at = index($turn, 'guide_memory_pending_feel_take($key)');
+	ok($gate_at >= 0 && $take_at >= 0 && $gate_at < $take_at,
+		'the switch is read before a stored follow-up is taken');
+
+	my ($brain) = $ai =~ /(sub _voice_brain_turn \{.*?)(?=^sub |\z)/ms;
+	ok(defined $brain && length $brain, 'the voice brain body is present');
+	my $start = index($brain, '# A feeling is a private record');
+	my $end = index($brain, '# The app-action bridge');
+	ok($start >= 0 && $end > $start, 'the direct health/feel branch is present');
+	my $explicit = substr($brain, $start, $end - $start);
+	like($explicit, qr/health_feel_write\(/, 'it writes the feeling directly');
+	unlike($explicit, qr/health_voice_feel_on/, 'and the spoken-read switch never gates it');
+};
+
 subtest 'a failed parser leaves the turn to the existing direct write' => sub {
 	clear_reads();
 	$PARSER = sub { return undef };
@@ -240,10 +300,31 @@ subtest 'the wiring is the same parser, the speaker-keyed follow-up and the help
 	like($feel, qr/sub health_voice_feel_turn/, 'the voice wrapper is public');
 	like($feel, qr/source => 'voice'/, 'and writes with source voice');
 	like($feel, qr/fallback_rules => 0/, 'with no switch-gated rule fallback');
+	like($feel, qr/sub health_voice_feel_on\b/, 'the automatic spoken read has its own switch');
+	like($feel, qr/health_voice_feel_on\(\)/, 'and the wrapper reads it');
 
 	my $topic = read_file(root() . '/perl/help/topics_apps.pl');
 	like($topic, qr/A feeling you say out loud to the watch or the deck is read by the same parser/, 'the help topic names the spoken read');
 	like($topic, qr/spoken record does not depend on this tick/, 'and says it is independent of the Guide switch');
+};
+
+subtest 'the switch is wired through the Mood panel' => sub {
+	my $controller = read_file(root() . '/lib/JawnOS/Controller/manager_health_app.pm');
+	like($controller, qr/sub _health_voice_feel_on\b/, 'the controller has the gate');
+	like($controller, qr/op eq 'voice_feel'/, 'and saves the switch');
+	like($controller, qr/voice_feel => /, 'and passes it to the page');
+
+	my $template = read_file(root() . '/templates/apps/health.html.ep');
+	like($template, qr/id="health_voice_feel"/, 'the Mood panel carries the switch');
+	like($template, qr/Read my mood from spoken turns/, 'in the on-screen words');
+
+	my $js = read_file(root() . '/public/js/manager/health.js');
+	like($js, qr/#health_voice_feel/, 'the script posts the switch');
+	like($js, qr/op: 'voice_feel'/, 'as the voice_feel op');
+
+	my $topic = read_file(root() . '/perl/help/topics_apps.pl');
+	like($topic, qr/Read my mood from spoken turns/, 'the help topic names the switch');
+	like($topic, qr/still writes it/, 'and says the explicit command still writes');
 };
 
 done_testing();

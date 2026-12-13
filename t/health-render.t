@@ -94,6 +94,7 @@ my $body = {
 	persona_principal => 'jon_ferwerda',
 	coding_feel => 0,
 	guide_feel => 1,
+	voice_feel => 1,
 	feel_coding => [],
 	guide_monitor => { turns => 2, surfaces => [ { surface => 'guide', turns => 2, ok => 1, latency_ms => 120, model => 'test-model' } ] },
 	voice_ready => 1,
@@ -127,6 +128,7 @@ like($html // '', qr/id="health_mood"/, 'the Mood panel is drawn');
 like($html // '', qr/data-pill="guide"/, 'the Guide pill is drawn');
 like($html // '', qr/id="health_guide"/, 'the Guide panel is drawn');
 like($html // '', qr/id="health_guide_feel"[^>]*checked/, 'the Guide mood switch is drawn and starts checked');
+like($html // '', qr/id="health_voice_feel"[^>]*checked/, 'the spoken-turn mood switch is drawn and starts checked');
 like($html // '', qr/id="health_guide_face"/, 'the Guide pill keeps its portrait');
 like($html // '', qr/id="health_guide_character"/, 'the Guide character picker is drawn');
 like($html // '', qr/<option value="froggoli"/, 'the cast is listed in the picker');
