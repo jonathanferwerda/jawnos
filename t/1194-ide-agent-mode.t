@@ -240,6 +240,13 @@ like($config_apply_body // '', qr/ideAgentDefaultsPaint\(\)/, 'and repaints the 
 like($defaults_paint_body // '', qr/\$\('#ide_agent \.ide_agent_model'\)/,
 	'defaults model options are cloned from the thread model select');
 like($defaults_paint_body // '', qr/data-thinks/, 'and the clone keeps whether each model can think');
+like($defaults_paint_body // '', qr/optgroup/, 'and the clone keeps the provider groups, as the Plat -> AI picker groups them');
+like($agent, qr/\.ide_agent_defaults \{[^}]*position: fixed/s,
+	'the defaults row is a fixed overlay, not a rail row that pushes the thread down');
+like($js, qr/function ideAgentDefaultsPlace\b/, 'and it is placed under the navbar toggle on open');
+like($js, qr/getBoundingClientRect/, 'by the toggle own rect');
+like($js, qr/click\.ide_agent_defaults/, 'and a click elsewhere closes it');
+like($js, qr/keydown\.ide_agent_defaults/, 'as does Escape');
 like($defaults_paint_body // '', qr/\.ide_agent_defaults_think'\)\.val\(\s*defaults\.thinking === 'on'/s,
 	'the paint sets the defaults thinking switch from the stored defaults');
 like($defaults_paint_body // '', qr/defaults\.thinking === 'off' \? 'off' : ''\)/,
@@ -274,6 +281,12 @@ like($defaults_save_body // '', qr/model:.*ide_agent_defaults_model/s, 'carrying
 like($defaults_save_body // '', qr/thinking:.*ide_agent_defaults_think'/s, 'the defaults thinking switch');
 like($defaults_save_body // '', qr/thinking_level:.*ide_agent_defaults_think_level/s, 'the defaults level');
 like($defaults_save_body // '', qr/auto_approve: auto/, 'and the held auto-approve choice');
+like($defaults_block // '', qr/class="ide_agent_defaults_access[^"]*"/,
+	'and the defaults carry an access picker');
+like($defaults_paint_body // '', qr/\.ide_agent_defaults_access'\)\.val\(access\)/,
+	'and the paint sets the defaults access from the stored defaults');
+like($defaults_save_body // '', qr/access:.*ide_agent_defaults_access/s,
+	'and saving carries the defaults access');
 like($defaults_save_body // '', qr/ide_agent_defaults = r\.defaults/, 'and takes the answered defaults back');
 like($defaults_save_body // '', qr/Defaults saved .* new conversations start with these\./,
 	'and says the defaults were saved');

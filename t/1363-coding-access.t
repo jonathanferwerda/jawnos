@@ -131,6 +131,26 @@ subtest 'a conversation is sandbox until the person turns it off' => sub {
 	# A per-device fallback still resolves on a house that has not synced.
 	$settings{'coding_access_ide'} = undef;
 	is(&subs::coding_conversation_access('ide'), 'sandbox', 'a missing setting is sandbox');
+
+	# The IDE defaults layer: a conversation with no choice of its own starts
+	# at the default access (and auto-approve); its own choice still wins.
+	&subs::coding_defaults_set({ access => 'guard', auto_approve => 'on' });
+	is($settings{'coding_default_access'}, 'guard', 'the default access is stored');
+	is(&subs::coding_conversation_access('brandnew'), 'guard',
+		'a new conversation starts at the default access');
+	is(&subs::coding_conversation_auto_approve('brandnew'), 1,
+		'and at the default auto-approve');
+	is(&subs::coding_conversation_config('brandnew')->{'access'}, 'guard',
+		'and the whole config carries it');
+	&subs::coding_conversation_config_set('brandnew', { access => 'sandbox', auto_approve => 'off' });
+	is(&subs::coding_conversation_access('brandnew'), 'sandbox',
+		'a conversation own access wins over the default');
+	is(&subs::coding_conversation_auto_approve('brandnew'), 0,
+		'and its own auto-approve off wins over the default on');
+	&subs::coding_defaults_set({ access => 'shell' });
+	is($settings{'coding_default_access'}, '', 'an unknown access word clears the default');
+	is(&subs::coding_conversation_access('fresh'), 'sandbox',
+		'with no default, a new conversation is sandbox again');
 };
 
 # --- sandbox offers no terminal and refuses it -------------------------------

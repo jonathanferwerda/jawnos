@@ -897,6 +897,7 @@ sub coding_defaults_get {
 		model          => $read->('model'),
 		thinking       => $read->('thinking'),
 		thinking_level => $read->('thinking_level'),
+		access         => $read->('access'),
 		auto_approve   => $read->('auto_approve'),
 	};
 }
@@ -924,6 +925,11 @@ sub coding_defaults_set {
 		my $raw = (defined $set->{'thinking_level'} && !ref $set->{'thinking_level'}) ? $set->{'thinking_level'} : '';
 		my $level = &coding_thinking_level($raw);
 		&subs::setting_setter({ app => '__president', setting => 'coding_default_thinking_level', value => $level, device => 'all' });
+	}
+	if (exists $set->{'access'}) {
+		my $word = (defined $set->{'access'} && !ref $set->{'access'}) ? lc("$set->{'access'}") : '';
+		my $access = ($word =~ /^(?:off|guard|sandbox)$/) ? $word : '';
+		&subs::setting_setter({ app => '__president', setting => 'coding_default_access', value => $access, device => 'all' });
 	}
 	if (exists $set->{'auto_approve'}) {
 		my $word = (defined $set->{'auto_approve'} && !ref $set->{'auto_approve'}) ? lc("$set->{'auto_approve'}") : '';
@@ -1002,8 +1008,16 @@ sub coding_conversation_access {
 	my $chosen = &coding_conv_setting('coding_access_v2_', $name);
 	if (!defined $chosen || !length $chosen) {
 		my $legacy = &coding_conv_setting('coding_access_', $name);
-		$legacy = defined $legacy ? lc("$legacy") : '';
-		$chosen = $legacy eq 'off' ? 'guard' : 'sandbox';
+		$legacy = (defined $legacy && !ref $legacy) ? lc("$legacy") : '';
+		if (length $legacy) {
+			$chosen = $legacy eq 'off' ? 'guard' : 'sandbox';
+		}
+		else {
+			# No choice of its own: the IDE default access layer, then sandbox.
+			my $default = &coding_defaults_get()->{'access'};
+			$default = (defined $default && !ref $default) ? lc("$default") : '';
+			$chosen = $default;
+		}
 	}
 	$chosen = lc("$chosen");
 	return ($chosen eq 'off' || $chosen eq 'guard') ? $chosen : 'sandbox';

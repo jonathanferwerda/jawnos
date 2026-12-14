@@ -300,12 +300,23 @@ function ideAgentDefaultsPaint() {
 		// its own option, as the thread picker keeps it.
 		dmodel.empty();
 		dmodel.append($('<option></option>').val('').attr('data-thinks', '0').text(ideAgentT('Default')));
-		$('#ide_agent .ide_agent_model').find('option').each(function () {
-			var opt = $(this);
-			var value = opt.val() || '';
-			if (!value) { return; }
-			if (dmodel.find('option').filter(function () { return $(this).val() === value; }).length) { return; }
-			dmodel.append($('<option></option>').val(value).attr('data-thinks', opt.attr('data-thinks') || '0').text(opt.text()));
+		// Clone the thread picker's optgroups wholesale, so the defaults
+		// picker is grouped by provider exactly as the thread picker and
+		// the Plat -> AI catalogue are, instead of one flat list.
+		$('#ide_agent .ide_agent_model').children().each(function () {
+			var node = $(this);
+			var add_option = function (holder, opt) {
+				var value = opt.val() || '';
+				if (!value) { return; }
+				if (dmodel.find('option').filter(function () { return $(this).val() === value; }).length) { return; }
+				holder.append($('<option></option>').val(value).attr('data-thinks', opt.attr('data-thinks') || '0').text(opt.text()));
+			};
+			if (node.is('optgroup')) {
+				var grp = $('<optgroup></optgroup>').attr('label', node.attr('label') || '');
+				node.find('option').each(function () { add_option(grp, $(this)); });
+				if (grp.find('option').length) { dmodel.append(grp); }
+			}
+			else { add_option(dmodel, node); }
 		});
 		if (want && !dmodel.find('option').filter(function () { return $(this).val() === want; }).length) {
 			dmodel.append($('<option></option>').val(want).attr('data-thinks', '0').text(want));
@@ -317,6 +328,9 @@ function ideAgentDefaultsPaint() {
 	$('#ide_agent .ide_agent_defaults_think').val(
 		defaults.thinking === 'on' ? 'on' : (defaults.thinking === 'off' ? 'off' : ''));
 	$('#ide_agent .ide_agent_defaults_think_level').val(defaults.thinking_level || '');
+	var access = defaults.access || '';
+	if (access !== 'off' && access !== 'guard' && access !== 'sandbox') { access = ''; }
+	$('#ide_agent .ide_agent_defaults_access').val(access);
 	ideAgentDefaultsAutoPaint(defaults.auto_approve === 'on' ? 'on' : 'off');
 	ideAgentDefaultsControls();
 }
@@ -330,7 +344,30 @@ function ideAgentDefaultsToggle() {
 	$('.ide_agent_defaults_toggle').attr('aria-expanded', open ? 'true' : 'false');
 	// Painting on open, as the Configure row paints auto-approve on open, so
 	// the row shows the stored defaults rather than whatever a page load left.
-	if (open) { ideAgentDefaultsPaint(); }
+	if (open) {
+		ideAgentDefaultsPaint();
+		ideAgentDefaultsPlace();
+	}
+}
+
+// The defaults row is a fixed overlay: put it just under the navbar toggle
+// on open, kept inside the viewport. Re-placed on each open; a resize while
+// open leaves it where it was (the next open re-places it).
+function ideAgentDefaultsPlace() {
+	var row = $('#ide_agent .ide_agent_defaults');
+	var btn = $('.ide_agent_defaults_toggle')[0];
+	if (!row.length || !btn || !btn.getBoundingClientRect) { return; }
+	var rect = btn.getBoundingClientRect();
+	var width = row[0].offsetWidth || 340;
+	var left = Math.max(8, Math.min(rect.left, window.innerWidth - width - 8));
+	row.css({ left: left + 'px', top: (rect.bottom + 6) + 'px' });
+}
+
+function ideAgentDefaultsClose() {
+	var row = $('#ide_agent .ide_agent_defaults');
+	if (!row.length || row.hasClass('closed')) { return; }
+	row.addClass('closed');
+	$('.ide_agent_defaults_toggle').attr('aria-expanded', 'false');
 }
 
 function ideAgentDefaultsAutoToggle() {
@@ -363,6 +400,7 @@ function ideAgentDefaultsSave() {
 		model: $('#ide_agent .ide_agent_defaults_model').val() || '',
 		thinking: $('#ide_agent .ide_agent_defaults_think').val() || '',
 		thinking_level: $('#ide_agent .ide_agent_defaults_think_level').val() || '',
+		access: $('#ide_agent .ide_agent_defaults_access').val() || '',
 		auto_approve: auto
 	};
 	$.ajax({
@@ -396,6 +434,16 @@ function ideAgentDefaultsSave() {
 
 $(document).on('click', '.ide_agent_defaults_toggle', function () {
 	ideAgentDefaultsToggle();
+});
+
+// An overlay closes on the next click elsewhere (or Escape), like a menu:
+// clicks inside the panel or on its toggle are the toggle's business.
+$(document).on('click.ide_agent_defaults', function (e) {
+	if ($(e.target).closest('.ide_agent_defaults, .ide_agent_defaults_toggle').length) { return; }
+	ideAgentDefaultsClose();
+});
+$(document).on('keydown.ide_agent_defaults', function (e) {
+	if (e.key === 'Escape') { ideAgentDefaultsClose(); }
 });
 
 $(document).on('click', '#ide_agent .ide_agent_defaults_auto', function () {

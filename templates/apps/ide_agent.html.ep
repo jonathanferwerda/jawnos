@@ -99,10 +99,14 @@
 	}
 	.ide_agent_defaults_toggle:hover, .ide_agent_defaults_toggle[aria-expanded="true"] { border-color: var(--ide-accent); color: var(--ink); }
 	/* The defaults row folds like .ide_agent_config: shut until the rail head opens it. */
+	/* An overlay under the navbar Defaults button (positioned on open), not
+	   a rail row: the rail head is crowded and the panel is transient. */
 	.ide_agent_defaults {
+		position: fixed; z-index: 4000;
 		display: flex; flex-wrap: wrap; align-items: center; gap: 6px;
-		padding: 6px 8px; border-bottom: 1px solid var(--line);
-		background: var(--panel-2);
+		width: 340px; max-width: calc(100vw - 16px); box-sizing: border-box;
+		padding: 8px; border: 1px solid var(--line); border-radius: 8px;
+		background: var(--panel-2); box-shadow: 0 8px 24px rgba(0, 0, 0, .35);
 	}
 	.ide_agent_defaults.closed { display: none; }
 	.ide_agent_defaults_auto[aria-pressed="true"] {
@@ -313,6 +317,9 @@
 					<option value="high">High</option>
 					<option value="max">Max</option>
 				</select>
+			</label>
+			<label class="ide_agent_cfg" hint="Access">Access
+				<select class="ide_agent_defaults_access hover" hint="Access: Off is a shell with no guard; Guard is a shell that asks before a destructive command; Sandbox is the repo tools only. Default follows the house choice."><option value="">Default</option><option value="off">Off</option><option value="guard">Guard</option><option value="sandbox">Sandbox</option></select>
 			</label>
 			<button type="button" class="ide_agent_defaults_auto hover" aria-pressed="false" hint="Auto approve" style="font:inherit;font-size:12px;padding:2px 7px;border-radius:5px;border:1px solid var(--line);color:inherit;cursor:var(--jawnos-cursor-pointer, pointer);"><%= &subs::ui('Auto approve') %></button>
 			<button type="button" class="ide_agent_defaults_save hover" hint="Save defaults" style="font:inherit;font-size:12px;padding:2px 7px;border-radius:5px;border:1px solid var(--line);background:transparent;color:inherit;opacity:.7;cursor:var(--jawnos-cursor-pointer, pointer);"><%= &subs::ui('Save defaults') %></button>
