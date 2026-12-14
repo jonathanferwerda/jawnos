@@ -760,6 +760,11 @@ sub ai_usage_tokens {
 		if !defined $cached && ref $usage->{'prompt_tokens_details'} eq 'HASH';
 	$cached = $usage->{'prompt_cache_hit_tokens'} unless defined $cached;
 	$cached = $usage->{'cachedContentTokenCount'} unless defined $cached;
+	# Ollama (local and cloud) names it at the top level, beside
+	# prompt_eval_count: verified live 2026-12-14, a 12,045-token prompt
+	# repeated verbatim reports prompt_eval_cached_count 12,032 on the
+	# second call.
+	$cached = $body->{'prompt_eval_cached_count'} unless defined $cached;
 	my $cache_write = $usage->{'cache_creation_input_tokens'};
 	$cached = 0 unless defined $cached && $cached =~ /^\d+$/;
 	$cache_write = 0 unless defined $cache_write && $cache_write =~ /^\d+$/;
@@ -937,11 +942,12 @@ sub ai_stream_usage {
 		$in = $cached unless defined $in;
 		return ($in, $usage->{'candidatesTokenCount'}, $cached, 0);
 	}
-	if ($provider eq 'ollama') {
+	if ($provider eq 'ollama' || $provider eq 'ollama_cloud') {
 		my $in = $obj->{'prompt_eval_count'};
 		my $out = $obj->{'eval_count'};
 		return () unless defined $in || defined $out;
-		return ($in, $out, 0, 0);
+		my $cached = $obj->{'prompt_eval_cached_count'} // 0;
+		return ($in, $out, ($cached =~ /^\d+$/ ? $cached + 0 : 0), 0);
 	}
 	# the OpenAI-compatible crowd states it once, in the final chunk
 	my $usage = $obj->{'usage'};

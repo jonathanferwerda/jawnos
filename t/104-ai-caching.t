@@ -120,6 +120,17 @@ is $s_in, 150, 'a streamed Anthropic start adds its cache halves to the input';
 is $s_cached, 30, 'and reports the read share';
 is $s_write, 20, 'and the write share';
 
+my ($ol_in, $ol_out, $ol_cached) = &subs::ai_usage_tokens({
+	prompt_eval_count => 12045, prompt_eval_cached_count => 12032, eval_count => 14,
+});
+is $ol_in, 12045, 'Ollama input is prompt_eval_count, cached share included';
+is $ol_cached, 12032, 'Ollama names its cache hit prompt_eval_cached_count';
+
+my ($os_in, $os_out, $os_cached) = &subs::ai_stream_usage('ollama_cloud', {
+	prompt_eval_count => 12045, prompt_eval_cached_count => 12032, eval_count => 14,
+});
+is $os_cached, 12032, 'a streamed Ollama Cloud frame reports the same cache hit';
+
 my ($g_in, $g_out, $g_cached) = &subs::ai_stream_usage('google', {
 	usageMetadata => { promptTokenCount => 100, candidatesTokenCount => 5, cachedContentTokenCount => 35 },
 });
