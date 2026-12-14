@@ -6,8 +6,9 @@
  * window owns the glass, the drag and the screen position. The page is
  * transparent, so the window is nothing but the face and its listening ring.
  *
- * The hidden manager companion still reports the in-app windows and the usual
- * spots through /manager/sound/wake/layout. This script reads that report and
+ * The hidden manager companion reports the in-app windows and the usual spots
+ * over its native JawnOverlay bridge, and the app calls
+ * window.thejawnOverlayAvoid() with that report on the same frame. This script
  * steps out of a window's way with the same rules as the desktop widget
  * (desktop/jawnos_desktop/placement.py), so "automove when in the way" means
  * the same thing on both desks. A drag is the person's choice: it wins for a
@@ -15,12 +16,8 @@
  */
 
 var thejawnOverlayDrag = null;
-var thejawnOverlayBlockedSince = 0;
 var thejawnOverlayLastMove = 0;
-var thejawnOverlayLastLayout = 0;
 var thejawnOverlayStateTimer = null;
-var thejawnOverlayLayoutTimer = null;
-var thejawnOverlayVoiceTimer = null;
 var thejawnOverlayManualUntil = 0;
 var thejawnOverlayStateKey = '';
 
@@ -213,7 +210,7 @@ function thejawnOverlayAvoid(layout) {
 	if (!metrics || !metrics.width || !metrics.height) { return; }
 	/* A drag or the menu's number 1 pin is the person's choice; the auto-move
 	   leaves it alone while the native window says it is manual. */
-	if (metrics.manual) { thejawnOverlayBlockedSince = 0; return; }
+	if (metrics.manual) { return; }
 	var page = layout.screen || {};
 	var vw = thejawnOverlayNum(page.w, thejawnOverlayNum(metrics.screenWidth, 0));
 	var vh = thejawnOverlayNum(page.h, thejawnOverlayNum(metrics.screenHeight, 0));
@@ -227,16 +224,17 @@ function thejawnOverlayAvoid(layout) {
 		top: thejawnOverlayNum(metrics.y, 0) - oy
 	};
 	var obstacles = thejawnOverlayLayoutObstacles(layout);
-	if (!obstacles.length) { thejawnOverlayBlockedSince = 0; return; }
+	if (!obstacles.length) { return; }
 	var box = thejawnOverlayBox(current.left, current.top, width, height);
 	var blocked = false;
 	for (var i = 0; i < obstacles.length; i++) {
 		if (thejawnOverlayOverlaps(box, obstacles[i], 2)) { blocked = true; break; }
 	}
-	if (!blocked) { thejawnOverlayBlockedSince = 0; return; }
+	if (!blocked) { return; }
+	/* A real overlap moves on this report. The throttle only keeps the animation
+	   from restarting mid-flight, not a settle delay. */
 	var now = Date.now();
-	if (!thejawnOverlayBlockedSince) { thejawnOverlayBlockedSince = now; return; }
-	if (now - thejawnOverlayBlockedSince < 600 || now - thejawnOverlayLastMove < 1000) { return; }
+	if (now - thejawnOverlayLastMove < 300) { return; }
 	var spots = layout.spots || thejawnOverlayDefaultSpots(vw, vh, width, height);
 	var plan = thejawnOverlayChooseSpot(current, spots, obstacles, vw, vh, width, height);
 	if (!plan) { return; }
@@ -248,26 +246,10 @@ function thejawnOverlayAvoid(layout) {
 	if (bridge && typeof bridge.moveTo === 'function') {
 		bridge.moveTo(targetX, targetY);
 		thejawnOverlayLastMove = now;
-		thejawnOverlayBlockedSince = 0;
 	}
 }
-
-function thejawnOverlayLayoutTick() {
-	clearTimeout(thejawnOverlayLayoutTimer);
-	if (document.visibilityState === 'hidden') { thejawnOverlayLayoutTimer = setTimeout(thejawnOverlayLayoutTick, 5000); return; }
-	var status = thejawnOverlayBody('data-status');
-	var delay = status === 'idle' ? 5000 : (status === 'calm' ? 2000 : 1000);
-	fetch('/manager/sound/wake/layout', { credentials: 'same-origin', cache: 'no-store' })
-		.then(function (r) { return r.json(); })
-		.then(function (layout) {
-			thejawnOverlayLastLayout = Date.now();
-			thejawnOverlayAvoid(layout);
-		})
-		.catch(function () { /* the manager is restarting; the next beat tries again */ })
-		.then(function () {
-			thejawnOverlayLayoutTimer = setTimeout(thejawnOverlayLayoutTick, delay);
-		});
-}
+/* The native window calls this with the manager page's live layout report. */
+if (typeof window !== 'undefined') { window.thejawnOverlayAvoid = thejawnOverlayAvoid; }
 
 /* --- the listening ring ------------------------------------------------- */
 
@@ -285,16 +267,9 @@ function thejawnOverlayApplyVoice(reading) {
 	}
 }
 
-function thejawnOverlayVoiceTick() {
-	clearTimeout(thejawnOverlayVoiceTimer);
-	fetch('/manager/sound/wake', { credentials: 'same-origin', cache: 'no-store' })
-		.then(function (r) { return r.json(); })
-		.then(function (reading) { thejawnOverlayApplyVoice(reading); })
-		.catch(function () { /* keep the last ring */ })
-		.then(function () {
-			thejawnOverlayVoiceTimer = setTimeout(thejawnOverlayVoiceTick, 2000);
-		});
-}
+/* No /manager/sound/wake voice poll here: the phone has no house listener,
+   and the native overlay owns the recognizer and its ring. The page's own
+   applyVoice stays for any caller that still pushes a reading. */
 
 /* --- the manager's reading ---------------------------------------------- */
 
@@ -381,8 +356,8 @@ function thejawnOverlayMount() {
 		bridge.ready(thejawnOverlayNum(thejawnOverlayBody('data-width'), 56),
 			thejawnOverlayNum(thejawnOverlayBody('data-height'), 67));
 	}
-	thejawnOverlayVoiceTick();
-	thejawnOverlayLayoutTick();
+	/* The manager page pushes the current desk through JawnOverlay; the native
+	   window replays it here after ready. There is no layout poll to start. */
 }
 
 if (document.readyState === 'loading') {

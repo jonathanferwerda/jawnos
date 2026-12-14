@@ -1737,6 +1737,10 @@ function jawnosWorkspaceStatusPollStart() {
 function jawnosWorkspaceWidgetPanelRebuild() {
 	var panel = $('#taskbar_workspaces_panel');
 	if (!panel.length) { return; }
+	// A roster or window change can ask for a rebuild after the panel has been
+	// closed. Building then would append the fixed corner close to the body and
+	// leave a stray x on the desk, so only the open panel is rebuilt.
+	if (!panel.hasClass('open')) { return; }
 	// A rebuild is a roster push or a status tick: the person's place in the
 	// list has to survive it.
 	var scroll = panel.scrollTop();

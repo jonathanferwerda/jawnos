@@ -3893,6 +3893,13 @@ function thejawnVoiceLayoutReport() {
 	var payload = thejawnVoiceLayoutPayload();
 	var key = JSON.stringify(payload);
 	var now = Date.now();
+	/* The manager and the floating window share one process on Android. Hand
+	   the same report straight to the native bridge so the face moves on this
+	   frame, not on the overlay's next poll. The POST stays for the desktop
+	   widget and any other reader of the saved layout. */
+	if (window.JawnOverlay && typeof window.JawnOverlay.layout === 'function') {
+		try { window.JawnOverlay.layout(key); } catch (e) { }
+	}
 	/* The windows only move sometimes; a still desk needs a heartbeat, not a
 	   write every second. A change posts at once, an unchanged desk every 5s. */
 	if (key !== thejawnVoiceLayoutLast || now - thejawnVoiceLayoutPostedAt >= 5000) {

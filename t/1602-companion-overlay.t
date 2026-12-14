@@ -51,8 +51,12 @@ like($js, qr{thejawnFaceMount}, 'the overlay uses the shared face mount');
 like($js, qr{thejawnOutfitForDay}, 'the overlay follows the day\'s coat');
 like($js, qr{shuffleMinutes}, 'the overlay follows the character shuffle');
 like($js, qr{thejawnOverlayChooseSpot}, 'the overlay ports the desktop placement rules');
-like($js, qr{thejawnOverlayAvoid}, 'the overlay steps off an in-app window');
-like($js, qr{/manager/sound/wake/layout}, 'the overlay reads the page layout report');
+like($js, qr{function thejawnOverlayAvoid}, 'the overlay steps off an in-app window');
+like($js, qr{window\.thejawnOverlayAvoid}, 'the native window can hand it the live layout');
+unlike($js, qr{thejawnOverlayLayoutTick|thejawnOverlayVoiceTick},
+	'it no longer polls the manager for layout or voice');
+unlike($js, qr{thejawnOverlayBlockedSince}, 'a blocked face moves without the old settle delay');
+like($js, qr{thejawnOverlayLastMove < 300}, 'the move throttle is short enough to feel immediate');
 like($js, qr{/manager/sound/wake/companion\?state=1}, 'the overlay follows the Health change');
 like($js, qr{JawnCompanion}, 'the overlay talks to the native window');
 
@@ -61,5 +65,6 @@ like($companion, qr{function jawnosCompanionOverlay}, 'the page can hand the fac
 like($companion, qr{data-voice-overlay}, 'the page stops drawing its own face in overlay mode');
 like($companion, qr{window\.jawnosCompanionOverlay}, 'the app can find the page hook');
 like($companion, qr{thejawnVoiceLayoutReport}, 'the hidden page still reports where the windows are');
+like($companion, qr{window\.JawnOverlay\.layout}, 'the page pushes the layout straight to the native window');
 
 done_testing();

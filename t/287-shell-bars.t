@@ -1,4 +1,4 @@
-# tests-for: public/js/manager/shell_layout.js public/js/manager/shell_workspaces.js public/js/manager/taskbar.js public/js/manager/taskbar_edit.js public/js/manager/taskbar_edit/01_window_events.js public/js/manager/keyboard.js public/js/manager/windows.js public/js/manager/windows/00_store.js public/js/manager/windows/01_storage.js public/js/manager/windows/03_stack.js public/css/manager.css templates/manager.html.ep templates/pseudonyms.html.ep templates/layouts/manager.html.ep lib/JawnOS/Manager/Core1_tables_hooks.pm lib/JawnOS/Routes/manager_misc13.pm lib/JawnOS/Controller/manager_misc13.pm public/icons/workspaces.svg perl/help/topics_features.pl public/js/manager/websocket/01_message_handler.js
+# tests-for: public/js/manager/shell_layout.js public/js/manager/shell_workspaces.js public/js/manager/taskbar.js public/js/manager/taskbar_panel.js public/js/manager/taskbar_edit.js public/js/manager/taskbar_edit/01_window_events.js public/js/manager/keyboard.js public/js/manager/windows.js public/js/manager/windows/00_store.js public/js/manager/windows/01_storage.js public/js/manager/windows/03_stack.js public/css/manager.css templates/manager.html.ep templates/pseudonyms.html.ep templates/layouts/manager.html.ep lib/JawnOS/Manager/Core1_tables_hooks.pm lib/JawnOS/Routes/manager_misc13.pm lib/JawnOS/Controller/manager_misc13.pm public/icons/workspaces.svg perl/help/topics_features.pl public/js/manager/websocket/01_message_handler.js
 # suite: slots 2
 # covers:    More than one workspace, taskbar and dock. A bar added in edit mode
 #            takes the next free edge; every bar can be dragged by the grip on
@@ -22,6 +22,7 @@ my $edit = read_file("$root/public/js/manager/taskbar_edit.js");
 my $events = read_file("$root/public/js/manager/taskbar_edit/01_window_events.js");
 my $dock = read_file("$root/public/js/manager/keyboard.js");
 my $taskbar = read_file("$root/public/js/manager/taskbar.js");
+my $panel = read_file("$root/public/js/manager/taskbar_panel.js");
 my $css = read_file("$root/public/css/manager.css");
 my $page = read_file("$root/templates/manager.html.ep");
 my $pseudonyms = read_file("$root/templates/pseudonyms.html.ep");
@@ -137,7 +138,17 @@ my $storage = read_file("$root/public/js/manager/windows/01_storage.js");
 my $store = read_file("$root/public/js/manager/windows/00_store.js");
 my $stack = read_file("$root/public/js/manager/windows/03_stack.js");
 my $space = read_file("$root/public/js/manager/shell_workspaces.js");
-like($space, qr/taskbar_panel_close/, 'the switcher has a corner close');
+# --- the switcher's close is on its sticky head and leaves with it
+like($space, qr/\$\(['"]<button[^>]*class="taskbar_panel_close"/, 'the switcher has a corner close');
+like($space, qr/\.appendTo\(top\);/, 'the close lives on the sticky head, not the scrolling body');
+unlike($space, qr/\.appendTo\(document\.body\);/, 'so closing the panel cannot leave it floating on the desk');
+like($panel, qr/function jawnosTaskbarPanelClose\(\) \{\s*\$\(['"]\.taskbar_panel_close['"]\)\.remove\(\);/, 'every panel close takes the corner close with it');
+like($space, qr/function jawnosWorkspaceWidgetPanelRebuild\(\) \{[\s\S]*?panel\.hasClass\(['"]open['"]\)[\s\S]*?jawnosWorkspaceWidgetPanelBuild\(panel\)/,
+	'a rebuild after the panel closed leaves no stray close');
+like($css, qr/\.taskbar_panel_close\s*\{[^}]*position:\s*absolute/s, 'the close sits in the panel head');
+like($css, qr/\.taskbar_panel_top\s*\{[^}]*position:\s*sticky/s, 'the head stays on screen while the panel body scrolls');
+like($css, qr/\.taskbar_panel_close\s*\{[^}]*z-index:\s*5/s, 'above the panel head content');
+like($css, qr/\.taskbar_panel\s*\{[^}]*z-index:\s*40002/s, 'and the panel above the bars');
 like($space, qr/function jawnosWorkspaceApplyWindows/, 'switching lays out the windows of the desk it reaches');
 like($space, qr/function jawnosWorkspaceWindowApplyOne/, 'a window is laid back on its desk');
 like($space, qr/function jawnosWorkspaceWindowHere/, 'the window list asks which desk a window is on');
@@ -178,6 +189,8 @@ like($shell, qr/if \(jawnosShellBarIsPrimary\(desc\.id\)\) \{\s*var key = desc\.
 	'a drag of the first pair writes the misc setting too');
 like($shell, qr/jawnosShellWorkspaceCloneBars\(jawnosShellSeed\(\)\.workspaces\[0\]\)/,
 	'a new desk inherits the misc taskbar and dock when the desk in front has none');
+like($shell, qr/if \(!ws\.bars\.length\) \{\s*ws\.bars = jawnosShellWorkspaceCloneBars\(jawnosShellSeed\(\)\.workspaces\[0\]\);/, 'a bare desk takes the seed pair, not an empty glass');
+like($shell, qr/var taskbar_edge = jawnosShellLegacyEdge\('taskbar'\);[\s\S]*?var dock_edge = jawnosShellLegacyEdge\('dock'\);/, 'the seed follows the misc taskbar and dock edges');
 like($shell, qr/mode: bar\.mode == 'floating' \? 'floating' : 'edge'/, 'an edge stays an edge');
 like($shell, qr/copy\.align = bar\.align \|\| 'center'/, 'a dock keeps its anchor');
 like($shell, qr/typeof bar\[key\] == 'number'/, 'a floating box keeps its place and size');
@@ -490,6 +503,57 @@ JS
 	close $fh;
 	my $out = `$node $harness $root/public/js/manager/taskbar.js 2>&1`;
 	is($? >> 8, 0, 'the line is the deeper of the taskbar and the dock, never negative');
+}
+
+SKIP: {
+	skip 'node is needed to play the workspace bar seed and clone', 1 unless $node && -x $node;
+
+	my ($fh, $harness) = tempfile(SUFFIX => '.js', UNLINK => 1);
+	print $fh <<'JS';
+const fs = require('fs');
+const src = fs.readFileSync(process.argv[2], 'utf8');
+function grab(name) {
+	const re = new RegExp('function ' + name + '\\([^)]*\\) \\{[\\s\\S]*?\\n\\}');
+	const m = src.match(re);
+	if (!m) { throw new Error('missing ' + name); }
+	return m[0];
+}
+function load() {
+	var jawnosBars = { taskbar: 'top', dock: 'bottom' };
+	var $ = { each: function (list, fn) { for (var i = 0; i < (list || []).length; i++) { fn(i, list[i]); } } };
+	function jawnosShellPrimaryId(kind) { return kind == 'taskbar' ? 'bar-taskbar-main' : 'bar-dock-main'; }
+	var n = 0;
+	function jawnosShellNewId(kind) { return 'bar-' + kind + '-new-' + (++n); }
+	eval(grab('jawnosShellLegacyEdge'));
+	eval(grab('jawnosShellSeed'));
+	eval(grab('jawnosShellWorkspaceCloneBars'));
+	return { seed: jawnosShellSeed, clone: jawnosShellWorkspaceCloneBars };
+}
+let bad = 0;
+function check(ok, name) { if (!ok) { bad++; console.log('FAIL ' + name); } }
+try {
+	const app = load();
+	const seed = app.seed();
+	const pair = seed.workspaces[0].bars;
+	check(pair.length === 2, 'the seed has the pair');
+	check(pair[0].kind === 'taskbar' && pair[0].edge === 'top', 'the taskbar takes the misc top edge');
+	check(pair[1].kind === 'dock' && pair[1].edge === 'bottom', 'the dock takes the misc bottom edge');
+	const clone = app.clone(seed.workspaces[0]);
+	check(clone.length === 2, 'a clone has the pair');
+	check(clone[0].kind === 'taskbar' && clone[0].edge === 'top' && !clone[0].primary,
+		'its taskbar keeps the edge without the primary flag');
+	check(clone[1].kind === 'dock' && clone[1].edge === 'bottom' && clone[1].align === 'center' && !clone[1].primary,
+		'its dock keeps the edge and anchor');
+	check(clone[0].id !== pair[0].id && clone[1].id !== pair[1].id, 'the pair gets new ids');
+	check(app.clone({ bars: [] }).length === 0, 'a bare source hands the add fallback its cue');
+}
+catch (e) { bad++; console.log('FAIL ' + e.message); }
+console.log(bad ? 'bad' : 'ok');
+process.exit(bad ? 1 : 0);
+JS
+	close $fh;
+	my $out = `$node $harness $root/public/js/manager/shell_layout.js 2>&1`;
+	is($? >> 8, 0, 'the seed and clone hand a new desk the misc taskbar and dock edges');
 }
 
 # --- the help topic is in the on-screen words -------------------------------

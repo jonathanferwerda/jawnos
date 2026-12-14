@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-14
 
+- v0.1.5914 - phone companion: listen for real and step aside on the frame
 - v0.1.5913 - downloads: the app release names 0.118.425 (jawnos-app-1423-0.118.425.apk)
 - v0.1.5912 - desktop: the floating Jawn rides the notification layer
 - v0.1.5911 - desktop: restack the floating Jawn on a light timer
