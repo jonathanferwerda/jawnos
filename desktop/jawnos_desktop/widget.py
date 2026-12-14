@@ -1025,8 +1025,32 @@ class FloatingJawn:
     def _open_webui(self):
         os.system("xdg-open '%s' >/dev/null 2>&1 &" % self._manager_url())
 
+    def _raise_above(self):
+        """Keep the ornament above the desktop window it just brought forward.
+
+        A maximized desktop page can be activated over an always-on-top utility
+        window even though it asks for ABOVE. Re-assert the layer after the
+        window manager has finished the activation. `raise_` restacks without
+        taking keyboard focus, so the Guide's composer keeps the caret.
+        """
+        if not self.window:
+            return False
+        try:
+            self.window.set_keep_above(True)
+            gdk_window = self.window.get_window()
+            if gdk_window:
+                gdk_window.raise_()
+        except Exception:
+            pass
+        return False
+
+    def _raise_above_soon(self):
+        GLib.timeout_add(250, self._raise_above)
+        GLib.timeout_add(900, self._raise_above)
+
     def _open_desktop(self):
         """Bring the running desktop app forward (its control panel is there)."""
+        self._raise_above_soon()
         if self.desktop_pid:
             try:
                 found = subprocess.run(

@@ -133,6 +133,7 @@ like($widget, qr{def _glide_step}, 'and steps the glide over time');
 like($widget, qr{def _open_webui}, 'the native menu opens the WebUI');
 like($widget, qr{def _open_desktop}, 'the native menu brings the desktop forward');
 like($widget, qr{def _open_chat}, 'the native menu opens the chat');
+like($widget, qr{def _raise_above}, 'the overlay re-asserts its layer after the desktop comes forward');
 like($widget, qr{jawn_dot}, 'the native widget has a listening dot');
 like($widget, qr{flung}, 'the native widget can fling open the chat');
 like($widget, qr{def _set_surface}, 'the native menu can switch the Jawn surface');
