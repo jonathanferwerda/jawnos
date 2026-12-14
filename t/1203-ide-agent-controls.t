@@ -68,6 +68,8 @@ like($files_tpl, qr/ide_project_create_prompt/, 'a missing folder is asked about
 like($agent_tpl, qr/ide_agent_project_create_prompt/, 'on the agent side too');
 like($agent_tpl, qr/ide_agent_auto_approve/, 'the Configure row carries an Auto approve toggle');
 like($agent_js, qr/ideAgentAutoApprovePaint/, 'painted from the thread config');
+like($agent_tpl, qr/\.ide_agent_auto_approve\[aria-pressed="true"\][^{]*\{[^}]*background/, 'the pressed state gives the toggle a lit background');
+unlike($agent_tpl, qr/class="ide_agent_auto_approve[^"]*"[^>]*style="[^"]*opacity/, 'the inline style no longer pins opacity over the pressed rule');
 like($agent_tpl, qr/class="coding_chat_stats"/, 'the inline chat has the run stats line');
 like($agent_tpl, qr/coding_chat_stats_elapsed.*coding_chat_stats_rate/s,
 	'with elapsed, tokens up and down, and the rate');

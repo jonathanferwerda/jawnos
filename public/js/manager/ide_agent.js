@@ -137,18 +137,38 @@ function ideAgentAccessPaint(mode) {
 // Auto approve is the thread answering yes itself: its commits skip the
 // review pause and a guarded destructive command runs without waiting. The
 // button is a press toggle; the config reply paints it back from the host.
+// The config row shuts itself (display:none) while closed, so the paint runs
+// once on every page load with nothing to light. It is also run when the row
+// opens, which paints from the stored choice on the panel rather than guessing
+// the button is off.
 function ideAgentAutoApprovePaint(mode) {
 	var btn = $('#ide_agent .ide_agent_auto_approve');
 	if (!btn.length) { return; }
+	if (mode !== 'on' && mode !== 'off') {
+		mode = ideAgentPanel().data('coding_auto_approve') === 'on' ? 'on' : 'off';
+	}
 	btn.attr('aria-pressed', mode === 'on' ? 'true' : 'false');
 }
 
+// The button's look is its aria-pressed; the host's config paint is what
+// settles it. Turning it on is kept on the panel at once so a fast second
+// click toggles off again. The pane may also hold the choice on the button
+// itself (data-auto-approve) so the paint never has to guess.
 $(document).on('click', '#ide_agent .ide_agent_auto_approve', function () {
 	var panel = ideAgentPanel();
-	var next = panel.data('coding_auto_approve') === 'on' ? 'off' : 'on';
+	var btn = $(this);
+	var held = btn.attr('data-auto-approve') || panel.data('coding_auto_approve');
+	var next = held === 'on' ? 'off' : 'on';
 	panel.data('coding_auto_approve', next);
+	btn.attr('data-auto-approve', next);
 	ideAgentAutoApprovePaint(next);
 	ideAgentConfigSave({ auto_approve: next });
+});
+
+$(document).on('click', '#ide_agent .ide_agent_config_toggle', function () {
+	// Opening the row paints what the panel already holds, so the button is
+	// lit correctly the first time it is seen.
+	setTimeout(function () { ideAgentAutoApprovePaint(); }, 0);
 });
 
 $(document).on('change', '#ide_agent .ide_agent_access', function () {

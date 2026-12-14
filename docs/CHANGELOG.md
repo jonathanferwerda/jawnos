@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-14
 
+- v0.1.5940 - light up the IDE Auto approve toggle when pressed: drop the inline opacity/background that beat its pressed rule, add a lit pressed background, cover it in t/1203
 - v0.1.5937 - engine: a no-effects plan transcodes on the GPU in one process
 - v0.1.5936 - coding: bound the window's head and observations
 - context: trim AGENTS.md to the low-token map it claims to be
