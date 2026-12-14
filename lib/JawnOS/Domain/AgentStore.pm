@@ -7,9 +7,11 @@ package subs;
 # Before this, a conversation lived in one `settings` blob and a run lived in
 # `coding_run_<id>`. The blob truncated to 20 turns, an old run's steps vanished
 # with it, and a conversation could not be read as rows. These tables keep up to
-# 200 turns per conversation and every step of every run, while the live run
-# snapshot and the old settings stay in place: the panel keeps polling the
-# snapshot, and an unmigrated or malformed database falls back to the settings.
+# 200 turns per conversation, while the full steps of a run live in a per-run
+# JSONL transcript file (agent_store_transcript_*) and the agent_step rows
+# hold only a slim digest of each step. The live run snapshot and the old
+# settings stay in place: the panel keeps polling the snapshot, and an
+# unmigrated or malformed database falls back to the settings.
 #
 # Nothing here may take the IDE down. Every table read and write is inside an
 # eval; a missing table answers "unavailable" and logs one line, and the caller
@@ -19,6 +21,7 @@ use warnings;
 no warnings 'uninitialized';
 
 use Digest::SHA qw(sha256_hex);
+use File::Path qw(make_path);
 use Mojo::JSON qw(decode_json encode_json);
 
 # How many turns one conversation keeps. The model context is bounded separately
@@ -241,16 +244,140 @@ sub _agent_store_run_signature {
 		length($pending), $pending, length($land), $land);
 }
 
-# The durable copy of a run, without the step list. agent_step already holds
-# every step once; a state_json that repeats them costs a second copy of the
-# whole run on every save. The count is kept, so a load can rebuild the list
-# from the rows when the live setting is gone.
+# The durable copy of a run, without the step list. The transcript file holds
+# every step once and agent_step a slim digest; a state_json that repeats them
+# costs another copy of the whole run on every save. The count is kept, so a
+# load can rebuild the list when the live setting is gone.
 sub _agent_store_run_state_json {
 	my ($state, $steps_n) = @_;
 	my %copy = %{ $state || {} };
 	delete $copy{'steps'};
 	$copy{'steps_len'} = $steps_n + 0;
 	return (eval { encode_json(\%copy) } // '{}');
+}
+
+# Where the raw per-run transcript files live: $ENV{JAWNOS_CODING_TRANSCRIPT_DIR}
+# when set (tests point it at a scratch dir), else ~/jawnos/database/coding-runs
+# through subs::home(), with $ENV{HOME} as the fallback when home() is absent.
+sub agent_store_transcript_dir {
+	my $dir = $ENV{'JAWNOS_CODING_TRANSCRIPT_DIR'};
+	if (!(defined $dir && length $dir)) {
+		my $by_home = eval { &subs::home('~/jawnos/database/coding-runs') };
+		$dir = (defined $by_home && length $by_home)
+			? $by_home
+			: (($ENV{'HOME'} // '') . '/jawnos/database/coding-runs');
+	}
+	$dir =~ s{/+$}{} if length $dir > 1;
+	return $dir;
+}
+
+# The transcript file of one run ("<dir>/<id>.jsonl"), or undef for a
+# non-numeric id: the id becomes a file name, so nothing else reaches it.
+sub agent_store_transcript_path {
+	my ($id) = @_;
+	return undef unless defined $id && $id =~ /^[0-9]+$/;
+	my $dir = &agent_store_transcript_dir();
+	return undef unless defined $dir && length $dir;
+	return $dir . '/' . $id . '.jsonl';
+}
+
+# Append one FULL step (never the DB digest) to a run's transcript as a single
+# JSON line: seq, action, observation and reasoning always, plus subagent, at,
+# ms, refused_tool and terminal only when the step carries them. The transcript
+# must never take a save down, so every failure is a quiet 0.
+sub agent_store_transcript_append {
+	my ($id, $seq, $step) = @_;
+	my $ok = eval {
+		return 0 unless ref $step eq 'HASH';
+		my $path = &agent_store_transcript_path($id);
+		return 0 unless defined $path && length $path;
+		my $dir = &agent_store_transcript_dir();
+		return 0 unless defined $dir && length $dir;
+		unless (-d $dir) {
+			make_path($dir, { mode => 0700 });
+			return 0 unless -d $dir;
+		}
+		my %record = (
+			seq         => (defined $seq && $seq =~ /^-?[0-9]+$/ ? $seq + 0 : 0),
+			action      => (ref $step->{'action'} eq 'HASH' ? $step->{'action'} : {}),
+			observation => (defined $step->{'observation'} && !ref $step->{'observation'} ? $step->{'observation'} : ''),
+			reasoning   => (defined $step->{'reasoning'} && !ref $step->{'reasoning'} ? $step->{'reasoning'} : ''),
+		);
+		foreach my $key (qw(subagent at ms refused_tool terminal)) {
+			$record{$key} = $step->{$key}
+				if exists $step->{$key} && defined $step->{$key};
+		}
+		my $line = encode_json(\%record);
+		open my $fh, '>>', $path or return 0;
+		my $wrote = print $fh $line . "\n";
+		my $closed = close $fh;
+		return ($wrote && $closed) ? 1 : 0;
+	};
+	return $ok ? 1 : 0;
+}
+
+# A run's decoded transcript steps in file order, `seq` retained, starting at
+# index $from (default 0). Blank lines are skipped. undef when the file is
+# missing, unreadable, or its first non-blank line does not decode to a step
+# hash; a later undecodable line is skipped rather than losing the rest.
+sub agent_store_transcript_steps {
+	my ($id, $from) = @_;
+	$from = (defined $from && $from =~ /^[0-9]+$/) ? $from + 0 : 0;
+	my $path = &agent_store_transcript_path($id);
+	return undef unless defined $path && length $path;
+	my $steps = eval {
+		open my $fh, '<', $path or return undef;
+		my @steps;
+		my $seen = 0;
+		my $bad_first = 0;
+		while (my $line = <$fh>) {
+			next unless $line =~ /\S/;
+			$seen++;
+			my $step = eval { decode_json($line) };
+			if (!(ref $step eq 'HASH')) {
+				$bad_first = 1 if $seen == 1;
+				next;
+			}
+			push @steps, $step;
+		}
+		close $fh;
+		return undef if $bad_first;
+		return \@steps;
+	};
+	return undef unless ref $steps eq 'ARRAY';
+	return [] if $from > $#{$steps};
+	return [ @{$steps}[ $from .. $#{$steps} ] ];
+}
+
+# The number of (non-blank) lines in a run's transcript, or undef when there
+# is no transcript file for the run.
+sub agent_store_transcript_count {
+	my ($id) = @_;
+	my $path = &agent_store_transcript_path($id);
+	return undef unless defined $path && length $path && -f $path;
+	my $count = eval {
+		open my $fh, '<', $path or return undef;
+		my $n = 0;
+		while (my $line = <$fh>) {
+			$n++ if $line =~ /\S/;
+		}
+		close $fh;
+		return $n;
+	};
+	return (defined $count && $count =~ /^[0-9]+$/) ? $count + 0 : undef;
+}
+
+# Remove a run's transcript file so the next append starts again at seq 0 (a
+# step list that shrank restarts). An already-absent file is the goal state,
+# so it answers 1; a file that cannot be removed answers 0. Never dies.
+sub agent_store_transcript_truncate {
+	my ($id) = @_;
+	my $path = &agent_store_transcript_path($id);
+	return 0 unless defined $path && length $path;
+	return 1 unless -e $path;
+	my $ok = eval { unlink $path; 1 };
+	return 0 unless $ok;
+	return (-e $path) ? 0 : 1;
 }
 
 sub agent_store_run_save {
@@ -315,23 +442,26 @@ sub agent_store_run_save {
 	my $from = $memo->{'steps'} + 0;
 	if ($steps_n < $from) {
 		eval { &subs::db_delete('agent_step', { run_id => "$id" }) };
+		&agent_store_transcript_truncate($id);
 		$from = 0;
 	}
 	for (my $seq = $from; $seq < $steps_n; $seq++) {
 		my $step = $steps->[$seq];
 		next unless ref $step eq 'HASH';
+		# The transcript takes the step whole; the DB row below is a digest.
+		&agent_store_transcript_append($id, $seq, $step);
 		my $action = ref $step->{'action'} eq 'HASH' ? $step->{'action'} : {};
-		my $observation = &_agent_store_view($step->{'observation'}, 'observation');
-		my $reasoning = &_agent_store_view($step->{'reasoning'}, 'reasoning');
+		my $observation = &_agent_store_slim_text($step->{'observation'}, 240);
+		my $reasoning = &_agent_store_slim_text($step->{'reasoning'}, 240);
 		my $subagent = ref $step->{'subagent'} eq 'HASH'
-			? (eval { encode_json($step->{'subagent'}) } // '')
+			? (eval { encode_json(&_agent_store_slim_value($step->{'subagent'})) } // '')
 			: '';
 		eval {
 			&subs::db_insert('agent_step', {
 				uuid          => &_agent_store_uuid('step', "$id", $seq),
 				run_id        => "$id",
 				seq           => $seq,
-				action_json   => (eval { encode_json($action) } // '{}'),
+				action_json   => (eval { encode_json(&_agent_store_slim_value($action)) } // '{}'),
 				observation   => $observation,
 				reasoning     => $reasoning,
 				subagent_json => $subagent,
@@ -352,8 +482,10 @@ sub agent_store_run_save {
 }
 
 # The durable snapshot a load falls back to when the settings row is gone. The
-# steps live once, in agent_step; the snapshot carries their count, so rebuild
-# the list here rather than storing a second copy of every action.
+# full steps live once, in the run's transcript file; agent_step holds a slim
+# digest of each. The snapshot carries the step count, so a rebuild can tell a
+# complete transcript (that many steps) from a partial one and fall back to
+# the rows rather than storing a second copy of every action.
 sub agent_store_run_load {
 	my ($id) = @_;
 	return {} unless defined $id && $id =~ /^[0-9]+$/;
@@ -365,24 +497,44 @@ sub agent_store_run_load {
 	my $have = ref $state->{'steps'} eq 'ARRAY' ? scalar @{$state->{'steps'}} : 0;
 	my $want = (defined $state->{'steps_len'} && $state->{'steps_len'} =~ /^\d+$/)
 		? $state->{'steps_len'} + 0 : $have;
-	if (!$have && $want > 0) {
-		my $rows = eval { &subs::db_select('agent_step', undef, { run_id => "$id" })->hashes } || [];
-		my @rows = sort { ($a->{'seq'} // 0) <=> ($b->{'seq'} // 0) } @{$rows};
-		my @steps;
-		foreach my $step ( @rows ) {
-			my $action = eval { decode_json($step->{'action_json'} || '{}') } || {};
-			my $subagent = length($step->{'subagent_json'} // '')
-				? eval { decode_json($step->{'subagent_json'}) } : undef;
-			my %one = (
-				action      => (ref $action eq 'HASH' ? $action : {}),
-				observation => ($step->{'observation'} // ''),
-				reasoning   => ($step->{'reasoning'} // ''),
-				at          => ($step->{'created_at'} // ''),
-			);
-			$one{'subagent'} = $subagent if ref $subagent eq 'HASH';
-			push @steps, \%one;
+	if (!$have) {
+		my $transcript = &agent_store_transcript_steps($id);
+		my $usable = ref $transcript eq 'ARRAY'
+			&& ($want > 0 ? scalar @{$transcript} == $want : scalar @{$transcript} >= 1);
+		if ($usable) {
+			my @steps;
+			foreach my $step ( @{$transcript} ) {
+				next unless ref $step eq 'HASH';
+				my %one = (
+					action      => (ref $step->{'action'} eq 'HASH' ? $step->{'action'} : {}),
+					observation => (defined $step->{'observation'} && !ref $step->{'observation'} ? $step->{'observation'} : ''),
+					reasoning   => (defined $step->{'reasoning'} && !ref $step->{'reasoning'} ? $step->{'reasoning'} : ''),
+					at          => (defined $step->{'at'} && !ref $step->{'at'} ? $step->{'at'} : ''),
+				);
+				$one{'subagent'} = $step->{'subagent'} if ref $step->{'subagent'} eq 'HASH';
+				push @steps, \%one;
+			}
+			$state->{'steps'} = \@steps;
 		}
-		$state->{'steps'} = \@steps;
+		elsif ($want > 0) {
+			my $rows = eval { &subs::db_select('agent_step', undef, { run_id => "$id" })->hashes } || [];
+			my @rows = sort { ($a->{'seq'} // 0) <=> ($b->{'seq'} // 0) } @{$rows};
+			my @steps;
+			foreach my $step ( @rows ) {
+				my $action = eval { decode_json($step->{'action_json'} || '{}') } || {};
+				my $subagent = length($step->{'subagent_json'} // '')
+					? eval { decode_json($step->{'subagent_json'}) } : undef;
+				my %one = (
+					action      => (ref $action eq 'HASH' ? $action : {}),
+					observation => ($step->{'observation'} // ''),
+					reasoning   => ($step->{'reasoning'} // ''),
+					at          => ($step->{'created_at'} // ''),
+				);
+				$one{'subagent'} = $subagent if ref $subagent eq 'HASH';
+				push @steps, \%one;
+			}
+			$state->{'steps'} = \@steps;
+		}
 	}
 	return $state;
 }
@@ -508,6 +660,52 @@ sub _agent_store_view {
 			: &subs::coding_step_view($text);
 	};
 	return defined $view ? $view : substr($text, 0, $kind eq 'reasoning' ? 4000 : 1200);
+}
+
+# The DB digest of one step text (observation or reasoning): whitespace
+# collapsed to single spaces, trimmed, then cut to $cap characters at most
+# (default 240), the ellipsis counted in the cap when the text was cut. The
+# full text lives only in the transcript file.
+sub _agent_store_slim_text {
+	my ($text, $cap) = @_;
+	$cap = (defined $cap && $cap =~ /^[0-9]+$/) ? $cap + 0 : 240;
+	return '' unless defined $text;
+	if (ref $text) {
+		my $encoded = eval { encode_json($text) };
+		$text = defined $encoded ? $encoded : '';
+	}
+	$text = "$text";
+	$text =~ s/\s+/ /g;
+	$text =~ s/^\s+//;
+	$text =~ s/\s+$//;
+	return $text if length($text) <= $cap;
+	return ('.' x $cap) if $cap < 3;
+	return substr($text, 0, $cap - 3) . '...';
+}
+
+# A slim deep copy of a decoded action/subagent structure for the DB row:
+# strings longer than 240 characters are cut (ellipsis counted in the 240),
+# arrays keep their first 20 items, hashes recurse by key. Short fields such
+# as verb, path and name survive untouched; numbers, booleans and undef pass
+# through as they are so the re-encoded JSON keeps their type.
+sub _agent_store_slim_value {
+	my ($value) = @_;
+	if (ref $value eq 'HASH') {
+		my %slim;
+		foreach my $key (keys %{$value}) {
+			$slim{$key} = &_agent_store_slim_value($value->{$key});
+		}
+		return \%slim;
+	}
+	if (ref $value eq 'ARRAY') {
+		my @items = @{$value};
+		@items = @items[0 .. 19] if scalar @items > 20;
+		return [ map { &_agent_store_slim_value($_) } @items ];
+	}
+	return $value if !defined $value || ref $value;
+	return $value if "$value" =~ /^-?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?$/;
+	return $value if length("$value") <= 240;
+	return substr("$value", 0, 237) . '...';
 }
 
 # The first and last thing the person said, skipping the guide's parenthesised

@@ -166,6 +166,16 @@ Store:
   context keeps the last 40.
 - `[x]` Dual-write the live run snapshot into `agent_run`/`agent_step` so the
   history survives, while the panel keeps the settings snapshot for now.
+- `[x]` Move the raw steps out of the database: each run's steps append whole
+  to `database/coding-runs/<run_id>.jsonl` (`agent_store_transcript_*`), the
+  `agent_step` rows keep only a slim digest (≤240-char observation/reasoning,
+  deep-slimmed action/subagent JSON), the settings snapshot carries no step
+  list and is deleted when a run finishes, and loads rebuild steps from the
+  transcript first. `scripts/coding_transcript_migrate.pl` (dry-run default)
+  backfills transcripts from existing rows, strips legacy step lists from
+  `agent_run.state_json`, slims `agent_step`, deletes finished snapshots,
+  and optionally VACUUMs. Completed IO (task + final answer) stays in
+  `agent_turn`.
 - `[x]` Keep the Guide's per-turn warranty in `agent_turn`, so expiry still
   filters a stored thread.
 - Touch: `lib/JawnOS/Domain/AgentStore.pm`, `Coding.pm`, `Part29.pm`
@@ -223,8 +233,9 @@ Tools:
   `perl/help.pl`, `lib/JawnOS/Manager/Part29.pm` (coding_execute), `t/1197`,
   `t/1232`, `t/1259`, `scripts/coding_rebase.pl`.
 
-Follow-ups: refresh a landed conversation's worktree branch; make `agent_step`
-an append-only stream if the snapshot is not enough; an optional ACP adapter.
+Follow-ups: refresh a landed conversation's worktree branch; an optional ACP
+adapter. (`agent_step` as an append-only stream landed as the JSONL transcript
+above, with `agent_step` itself reduced to the digest index.)
 `rg` 14.1.1 is installed and declared as a dependency
 (`scripts/jawnos_deps.pl`, `docs/install.md`, `Dockerfile`, `docs/THIRD-PARTY.md`).
 

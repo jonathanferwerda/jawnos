@@ -1120,9 +1120,14 @@ sub coding_conversation_epoch_bump {
 	return $now + 0;
 }
 
-# Snapshot a run for the panel. `steps` is the whole list, so a poller can
-# render only the new tail; observations in it are already trimmed. The setting
-# stays the live snapshot the panel polls; the table is the durable history.
+# Snapshot a run for the panel. The settings row is only the slim live flags:
+# the durable copy minus `steps`, plus `steps_len`. `steps` itself lives in
+# the JSONL transcript (agent_store_transcript_*) and the agent_step index,
+# so a save no longer rewrites the whole ~1MB step list into the settings
+# row on every tick; a load re-attaches the steps from the transcript (then
+# the durable store). The settings snapshot is deleted once the run reaches
+# a terminal state (finished/failed): after that the durable agent_run row
+# plus the transcript/agent_step are the history a re-opened panel loads.
 sub coding_run_state_save {
 	my ($id, $state) = @_;
 	return 0 unless defined $id && $id =~ /^[0-9]+$/ && ref $state eq 'HASH';
@@ -1130,22 +1135,34 @@ sub coding_run_state_save {
 	# carry it, so a frame that arrives late (or a poll that started before a
 	# push) can be dropped instead of drawing the log backwards.
 	$state->{'seq'} = (defined $state->{'seq'} ? $state->{'seq'} : 0) + 1;
-	my $json = encode_json($state);
-	&subs::setting_setter({
-		app     => '__president',
-		setting => 'coding_run_' . $id,
-		value   => $json,
-	});
-	# Dual-write. A missing or malformed table must never fail the live run, so
-	# the durable copy is best-effort and its own module swallows the reason. The
-	# durable row does not carry the step list: agent_step already holds every
-	# step, and writing the same list into state_json on each save doubled a
-	# long run's database work for a copy nothing reads while the live setting
-	# is there. The step count is kept so a load knows what to rebuild.
+	# The slim copy both rows carry: no step list (the transcript and
+	# agent_step hold it), but the step count a load uses to know what to
+	# rebuild. Writing the same list into state_json on each save doubled a
+	# long run's database work for a copy nothing reads.
 	my $durable = { %{$state} };
 	my $steps = delete $durable->{'steps'};
 	$durable->{'steps_len'} = ref $steps eq 'ARRAY' ? scalar @{$steps} : 0;
+	# Dual-write, durable first. A missing or malformed table must never fail
+	# the live run, so the durable copy is best-effort and its own module
+	# swallows the reason. Doing it before the settings row means a crash
+	# between the two leaves the durable copy the newest one a load sees.
 	eval { &subs::agent_store_run_save($id, $state, encode_json($durable)) };
+	# A terminal run needs no live snapshot: delete its settings row instead
+	# of writing it, so finished runs do not strand a ~1MB row forever. The
+	# durable row above (with the transcript/agent_step) is its history.
+	# db_delete on settings is the house delete (cf. Part30/Misc settings
+	# deletes); it also clears the settings memo. Best-effort like the store.
+	my $terminal = ($state->{'state'} // '') eq 'finished' || ($state->{'state'} // '') eq 'failed';
+	if ($terminal) {
+		eval { &subs::db_delete('settings', { app => '__president', setting => 'coding_run_' . $id }) };
+	}
+	else {
+		&subs::setting_setter({
+			app     => '__president',
+			setting => 'coding_run_' . $id,
+			value   => encode_json($durable),
+		});
+	}
 	return 1;
 }
 
@@ -1154,11 +1171,39 @@ sub coding_run_state_load {
 	return {} unless defined $id && $id =~ /^[0-9]+$/;
 	my $raw = &subs::setting_grabber({ app => '__president', setting => 'coding_run_' . $id });
 	my $state = eval { decode_json $raw } if defined $raw && length $raw;
-	return $state if ref $state eq 'HASH';
-	# The setting is the live snapshot; when it is gone the durable table is the
-	# history a re-opened panel can still show.
-	my $stored = eval { &subs::agent_store_run_load($id) };
-	return ref $stored eq 'HASH' ? $stored : {};
+	# The setting is the slim live snapshot (live flags win, e.g. cancel/
+	# steer); when it is gone (a finished run's row was deleted, or an older
+	# run) the durable table is the history a re-opened panel can still show.
+	my $from_settings = ref $state eq 'HASH' ? 1 : 0;
+	unless ($from_settings) {
+		my $stored = eval { &subs::agent_store_run_load($id) };
+		$state = ref $stored eq 'HASH' ? $stored : {};
+	}
+	# The slim snapshot carries no steps. Re-attach them: the JSONL transcript
+	# first (eval-guarded: it may not exist yet for an older run/process, and
+	# returns undef when there is no file), then, when the state came from
+	# the settings and no transcript gave steps, the durable store's copy.
+	# Only a copy that actually has steps is attached, so a state with no
+	# steps anywhere comes back exactly as it was read.
+	my $has_steps = ref $state->{'steps'} eq 'ARRAY' && scalar @{$state->{'steps'}};
+	if (!$has_steps && scalar keys %{$state}) {
+		my $steps = eval { &subs::agent_store_transcript_steps($id) };
+		if (ref $steps ne 'ARRAY' || !scalar @{$steps}) {
+			$steps = undef;
+			if ($from_settings) {
+				my $stored = eval { &subs::agent_store_run_load($id) };
+				if (ref $stored eq 'HASH' && ref $stored->{'steps'} eq 'ARRAY'
+					&& scalar @{$stored->{'steps'}}) {
+					$steps = $stored->{'steps'};
+				}
+			}
+		}
+		if (ref $steps eq 'ARRAY') {
+			$state->{'steps'} = $steps;
+			$state->{'steps_len'} = scalar @{$steps};
+		}
+	}
+	return $state;
 }
 
 # Queue a run and remember it against the conversation, so a panel that opens

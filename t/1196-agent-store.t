@@ -13,6 +13,7 @@ use FindBin;
 use lib "$FindBin::Bin/lib", "t/lib";
 use Test::More;
 use File::Slurp qw(read_file);
+use File::Temp qw(tempdir);
 use Mojo::JSON qw(decode_json encode_json);
 
 require JawnOS::Domain::Loader;
@@ -36,6 +37,8 @@ subs::preload($_) for qw(
 	agent_store_ready agent_store_available agent_store_turns agent_store_save_turns
 	agent_store_registry agent_store_registry_note agent_store_registry_forget
 	agent_store_run_save agent_store_run_load agent_store_migrate
+	agent_store_transcript_dir agent_store_transcript_path agent_store_transcript_append
+	agent_store_transcript_steps agent_store_transcript_count agent_store_transcript_truncate
 	db_select db_insert db_update db_delete db_query
 	setting_grabber setting_setter rightNow agent_host_for log_writer
 	coding_step_view coding_reasoning_view
@@ -233,6 +236,9 @@ sub fake_rows {
 		'and so are its turns');
 
 	# ---- run and step dual-write -----------------------------------------
+	# Raw steps now live in a per-run JSONL transcript; the DB rows are digests.
+	my $transcript_dir = tempdir(CLEANUP => 1);
+	local $ENV{'JAWNOS_CODING_TRANSCRIPT_DIR'} = $transcript_dir;
 	my $state = {
 		run          => 77,
 		conversation => 'runny',
@@ -267,14 +273,16 @@ sub fake_rows {
 	my @steps = grep { $_->{'run_id'} eq '77' } @{ $TABLES{'agent_step'} };
 	is(scalar @steps, 2, 'one agent_step per step');
 	is($steps[0]{'seq'}, 0, 'steps are numbered from zero');
-	ok(length($steps[0]{'observation'}) <= 1210, 'the observation is capped to the panel view');
-	ok(length($steps[0]{'reasoning'}) <= 4010, 'the reasoning is capped to the panel view');
+	ok(length($steps[0]{'observation'}) <= 240, 'the DB observation is a slim digest');
+	ok(length($steps[0]{'reasoning'}) <= 240, 'the DB reasoning is a slim digest');
 	is(decode_json($steps[0]{'action_json'})->{'path'}, 'a', 'the action is stored as JSON');
 	is(decode_json($steps[0]{'subagent_json'})->{'name'}, 'kid', 'the subagent is stored as JSON');
+	is(subs::agent_store_transcript_count(77), 2, 'the raw steps are in the JSONL transcript');
 	my $rebuilt = subs::agent_store_run_load(77);
-	is(scalar @{ $rebuilt->{'steps'} || [] }, 2, 'a load rebuilds the steps from agent_step');
+	is(scalar @{ $rebuilt->{'steps'} || [] }, 2, 'a load rebuilds the steps from the transcript');
 	is($rebuilt->{'steps'}[0]{'action'}{'path'}, 'a', 'and keeps each action');
-	ok(length($rebuilt->{'steps'}[0]{'observation'}) <= 1210, 'with the panel-capped observation');
+	is(length($rebuilt->{'steps'}[0]{'observation'}), 5000, 'with the full uncapped observation');
+	is(length($rebuilt->{'steps'}[0]{'reasoning'}), 5000, 'and the full uncapped reasoning');
 
 	my $writes = $INSERTS;
 	subs::agent_store_run_save(77, $state);
@@ -298,6 +306,8 @@ sub fake_rows {
 		'an unchanged signature skips the write');
 	like($save, qr/for \(my \$seq = \$from; \$seq < \$steps_n/,
 		'only the steps the table does not hold are inserted');
+	like($save, qr/agent_store_transcript_append\(\$id, \$seq, \$step\)/,
+		'and each new step is appended whole to the transcript');
 	like($save, qr/if \(\$steps_n < \$from\)/,
 		'a shrunken list is the one case that starts over');
 	like($save, qr/select count\(\*\) as n from agent_step where run_id = \?/,
@@ -307,7 +317,8 @@ sub fake_rows {
 	like($store, qr/sub _agent_store_run_state_json\b/,
 		'the durable copy drops the step list and keeps the count');
 	my $load = sub_body($store, 'agent_store_run_load');
-	like($load, qr/db_select\('agent_step'/, 'a load rebuilds the steps from agent_step');
+	like($load, qr/agent_store_transcript_steps\(\$id\)/, 'a load rebuilds the steps from the transcript first');
+	like($load, qr/db_select\('agent_step'/, 'and falls back to the agent_step rows');
 	like($load, qr/steps_len/, 'using the count the snapshot kept');
 
 	# ---- a missing table falls back, it does not die ---------------------
@@ -392,8 +403,14 @@ sub fake_rows {
 
 	my $coding = source('lib/JawnOS/Domain/Coding.pm');
 	like(sub_body($coding, 'coding_run_state_save'),
+		qr/encode_json\(\$durable\)/,
+		'the live snapshot is the slim durable copy (no step list)');
+	unlike(sub_body($coding, 'coding_run_state_save'),
 		qr/my \$json = encode_json\(\$state\)/,
-		'the live snapshot is encoded for the settings row');
+		'and not the whole state with every step');
+	like(sub_body($coding, 'coding_run_state_save'),
+		qr/db_delete\('settings'/,
+		'a terminal run deletes its live snapshot instead of stranding it');
 	like(sub_body($coding, 'coding_run_state_save'),
 		qr/agent_store_run_save\(\$id, \$state, encode_json\(\$durable\)\)/,
 		'and the durable write gets the compact copy, not a second full encode');

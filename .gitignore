@@ -72,6 +72,8 @@ database/*.db
 database/*.db-shm
 database/*.db-wal
 database/backups/
+# per-run coding transcript JSONL beside the database: generated locally
+database/coding-runs/
 # the hidden thumbnail caches beside the database (phone avatars, and the
 # icon-set PNGs the native home requests): generated locally, never shared
 database/.thumbs/
