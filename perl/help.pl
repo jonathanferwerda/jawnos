@@ -4449,12 +4449,13 @@ sub _ledger_action {
 	my $movement = $parts->{'movement'} // '';
 	my $amount = 0 + ($parts->{'amount'} // 0);
 	my $signed = $movement eq 'expense' ? -abs($amount) : abs($amount);
+	# Only the slots record_spend declares may ride here: the executor refuses
+	# any other param, so the signed figure travels as `total` alone.
 	my %params = (
 		account  => $parts->{'account'} // '',
 		app      => $parts->{'app'} // '',
 		movement => $movement,
 		total    => sprintf('%.2f', $signed),
-		amount   => sprintf('%.2f', $signed),
 		has_tax  => 'off',
 		tax      => '0',
 	);

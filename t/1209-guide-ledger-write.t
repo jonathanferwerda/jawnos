@@ -67,7 +67,13 @@ subs::preload('render_in_subprocess');
 	is($sale->{'do'}, 'record_spend', 'the plan records a transaction');
 	is($sale->{'params'}{'movement'}, 'income', 'a sale is income');
 	is($sale->{'params'}{'total'}, '275.00', 'the total is the sale price, positive');
-	is($sale->{'params'}{'amount'}, '275.00', 'the amount matches the total');
+	ok(!exists $sale->{'params'}{'amount'},
+		'no amount param rides along: record_spend declares total, and the executor refuses undeclared params');
+	my $record_entry = help::app_action_find('budget', 'record_spend');
+	ok($record_entry, 'record_spend is a declared action');
+	my %declared = map { $_ => 1 } keys %{ $record_entry->{'params'} || {} };
+	is_deeply([ grep { !$declared{$_} } sort keys %{ $sale->{'params'} } ], [],
+		'every plan param is a declared record_spend slot, so app_action_execute accepts the plan');
 	is($sale->{'params'}{'account'}, 'cash', 'no account named, so cash');
 	is($sale->{'params'}{'item'}, 'tablet', 'the item is the tablet');
 	is($sale->{'params'}{'vendor'}, 'facebook marketplace', 'the vendor is named');

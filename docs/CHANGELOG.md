@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-14
 
+- v0.1.5973 - guide ledger: do not send undeclared amount param to record_spend
 - v0.1.5972 - clock menu: time machine updates on blur as well as Enter
 - v0.1.5971 - coding: bound incomplete-JSON failures (force thinking off, stop gracefully) and retry dead peers from the IDE send
 - v0.1.5970 - timeline: slide writes back its exact moment, not a floored relative
