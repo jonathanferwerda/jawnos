@@ -197,6 +197,9 @@ like($routes, qr{/manager/sound/wake/menu}, 'the shared menu has a route');
 like($controller, qr{sub action_53057}, 'the shared menu action');
 like($routes, qr{/manager/sound/wake/chat}, 'the Chat menu route');
 like($controller, qr{sub action_53060}, 'the Chat menu action');
+like($controller, qr{\{'target'\}}, 'the Chat frame is aimed at one device');
+like($widget, qr{def _device_uuid}, 'the native widget can read this machine\'s device id');
+like($widget, qr{device_uuid}, 'the native chat names its device');
 like($routes, qr{/manager/sound/wake/surface}, 'the surface switch has a route');
 like($controller, qr{sub action_53059}, 'the surface switch action');
 like($manager, qr{data-voice-surface}, 'the page carries the chosen surface');
@@ -235,6 +238,8 @@ like($companion, qr{thejawnCompanionMenuSubmenuShow}, 'the page can open a subme
 like($companion, qr{THEJAWN_FLING_SPEED}, 'a fling is detected');
 like($companion, qr{thejawnCompanionOpen\(\)}, 'a fling opens the chat');
 like($companion, qr{jawnos:chat}, 'the page receives the native Chat frame');
+like($companion, qr{mine !== target}, 'another device\'s Chat frame is ignored');
+like($companion, qr{left: homeLeft, top: homeTop}, 'a fling puts him back where the throw began');
 like($shell, qr{thejawn_companion_menu_arrow}, 'the submenu row has an arrow');
 my ($menu_spec) = $voice_domain =~ /(sub voice_companion_menu\b.*?\n\})/s;
 like($menu_spec // '', qr{submenu => 1}, 'the animation levels are a submenu');

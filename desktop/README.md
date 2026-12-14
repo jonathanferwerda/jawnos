@@ -225,7 +225,9 @@ outfit**, **Start/Stop listening**, **Open WebUI**, **Open Desktop** and **Quit
 the floating Jawn** are therefore present on both, instead of each surface
 carrying half the menu. The surface rows hand the character between the in-page
 companion and the native overlay; the Open rows launch the UI itself. **Chat**
-opens the Guide chat, and a quick fling of Jawn does the same.
+opens the Guide chat on this machine only, and a quick fling of Jawn does the
+same; the frame is aimed at the machine that flung him, not every page in the
+house. A fling is a gesture, not a move: he stays where the throw began.
 
 While this process is running its pid file makes the manager hide the in-page
 companion on that machine, so there is one Jawn on the glass; a phone or tablet

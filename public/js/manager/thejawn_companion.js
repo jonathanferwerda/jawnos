@@ -1327,6 +1327,8 @@ function thejawnCompanionArmDrag(el) {
 		var speed = press.speed;
 		var startedAt = press.startedAt;
 		var movedPx = thejawnCompanionMovedPx;
+		var homeLeft = press.left;
+		var homeTop = press.top;
 		press = null;
 		thejawnCompanionDragStartedAt = 0;
 		thejawnCompanionDragReactionState = '';
@@ -1335,6 +1337,24 @@ function thejawnCompanionArmDrag(el) {
 		thejawnCompanionSetFaceMood(el, thejawnCompanionHomeMood);
 		if (!thejawnCompanionHovering) { thejawnCompanionRefreshAttentive(); }
 		if (wasMoved) {
+			/* A fling is the old pseudonym gesture: a quick, fast throw. It
+			   opens the chat panel instead of only choosing a new spot. */
+			var flung = speed >= THEJAWN_FLING_SPEED
+				|| (Date.now() - startedAt < THEJAWN_FLING_QUICK_MS
+					&& movedPx > THEJAWN_FLING_QUICK_PX);
+			if (flung) {
+				/* The throw is a gesture, not a new home. Put him back where
+				   the drag began: otherwise the chat would leave him at the
+				   edge (or under the Guide panel that just opened), which is
+				   exactly where a person loses him. The Guide panel is a
+				   window to the avoidance pass, so if it opens over this spot
+				   he steps out from under it. */
+				thejawnCompanionPlace(el, { left: homeLeft, top: homeTop });
+				if (typeof thejawnBubblePlace == 'function') { thejawnBubblePlace(el); }
+				thejawnCompanionSuppressClickUntil = Date.now() + 350;
+				thejawnCompanionOpen();
+				return;
+			}
 			/* A drop is one of the three usual spots, and it is where he will
 			   return to when a window that covered it moves away. */
 			thejawnCompanionRecordArea(el);
@@ -1345,12 +1365,6 @@ function thejawnCompanionArmDrag(el) {
 			   the bubble. The distance is left standing (a new press clears it),
 			   and this window covers the click either way. */
 			thejawnCompanionSuppressClickUntil = Date.now() + 350;
-			/* A fling is the old pseudonym gesture: a quick, fast throw. It
-			   opens the chat panel instead of only choosing a new spot. */
-			var flung = speed >= THEJAWN_FLING_SPEED
-				|| (Date.now() - startedAt < THEJAWN_FLING_QUICK_MS
-					&& movedPx > THEJAWN_FLING_QUICK_PX);
-			if (flung) { thejawnCompanionOpen(); }
 		}
 	};
 	el.on('pointerup pointercancel', finish);
@@ -2290,7 +2304,11 @@ function thejawnCompanionViewport() {
 function thejawnCompanionWindows() {
 	var out = [];
 	var v = thejawnCompanionViewport();
-	var nodes = (typeof document !== 'undefined' && document.querySelectorAll) ? document.querySelectorAll('.wind') : [];
+	/* Shell windows and the Guide associate. The associate is fixed-position
+	   and is not a `.wind`, so it has to be named here: opening the chat over
+	   his spot otherwise left him hidden behind the panel with no obstacle to
+	   step around. */
+	var nodes = (typeof document !== 'undefined' && document.querySelectorAll) ? document.querySelectorAll('.wind, .assistant_view') : [];
 	var sheet = (typeof document !== 'undefined' && document.querySelector) ? document.querySelector('#start_menu') : null;
 	var total = nodes.length + (sheet ? 1 : 0);
 	for (var i = 0; i < total; i++) {
@@ -2370,7 +2388,7 @@ function thejawnCompanionObstacles(force) {
 			/* His own status menu is not an obstacle: its rows are buttons, and
 			   reading them as clickables stepped him off the spot he had just
 			   right-clicked, so "Set as number 1 position" pinned the dodge. */
-			if (n.closest && n.closest('#thejawn_companion, .thejawn_bubble, .thejawn_companion_menu, .wind')) { continue; }
+			if (n.closest && n.closest('#thejawn_companion, .thejawn_bubble, .thejawn_companion_menu, .wind, .assistant_view')) { continue; }
 			var matches = n.matches || n.msMatchesSelector || n.webkitMatchesSelector;
 			if (!matches) { continue; }
 			var clickable = matches.call(n, thejawnCompanionClickSelector);
@@ -3690,8 +3708,15 @@ if (typeof document !== 'undefined' && document.addEventListener) {
 		thejawnVoiceState(e && e.detail ? e.detail : {});
 	});
 	/* The native overlay asks for the Guide chat through the manager; the
-	   page owns the panel, so this is the one place it opens. */
-	document.addEventListener('jawnos:chat', function () {
+	   page owns the panel, so this is the one place it opens. A frame that
+	   names a device opens only on that device: a fling on one machine must
+	   not raise the Guide on another machine's page. */
+	document.addEventListener('jawnos:chat', function (e) {
+		var target = (e && e.detail) ? String(e.detail.target || '') : '';
+		if (target) {
+			var mine = (typeof jawnDeviceUuid === 'function') ? jawnDeviceUuid() : '';
+			if (!mine || mine !== target) { return; }
+		}
 		thejawnCompanionOpen();
 	});
 }

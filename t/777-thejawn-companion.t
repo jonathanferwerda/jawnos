@@ -163,7 +163,7 @@ like($companion, qr/^function thejawnCompanionSetFaceAct\s*\(/m, 'the companion 
 like($companion, qr/^function thejawnCompanionTrackPointer\s*\(/m, 'the pointer tracker is top-level');
 like($companion, qr/^function thejawnCompanionAvoid\s*\(/m, 'the avoidance step is top-level');
 like($companion, qr/thejawnCompanionAvoidStart\(\)/, 'the avoidance poll starts with him');
-like($companion, qr/querySelectorAll\('\.wind'\)/, 'the avoidance reads the shell windows');
+like($companion, qr/querySelectorAll\('\.wind, \.assistant_view'\)/, 'the avoidance reads the shell windows and the Guide');
 like($companion, qr/^function thejawnCompanionAreasStored\s*\(/m, 'the stored usual spots are parsed');
 like($companion, qr/^function thejawnCompanionRememberArea\s*\(/m, 'a drop joins the three usual spots');
 like($companion, qr/^function thejawnCompanionAreaHome\s*\(/m, 'a clear usual spot is the way back');
@@ -185,7 +185,7 @@ like($companion, qr/var plan = thejawnCompanionHomeTarget\(thejawnCompanionManua
 like($companion, qr/^function thejawnCompanionPinFirst\s*\(/m, 'the menu can pin a number 1 position');
 like($companion, qr/for \(var d = 0; d < thejawnCompanionDropsMax; d\+\+\)/, 'a pin outranks a few hand drops');
 like($companion, qr/Set as number 1 position/, 'the status menu carries the pin row');
-like($companion, qr/closest\('#thejawn_companion, \.thejawn_bubble, \.thejawn_companion_menu, \.wind'\)/, 'his own status menu is not an obstacle, so the pin is not dodged');
+like($companion, qr/closest\('#thejawn_companion, \.thejawn_bubble, \.thejawn_companion_menu, \.wind, \.assistant_view'\)/, 'his own status menu is not an obstacle, so the pin is not dodged');
 like($companion, qr/left = box\.right \+ 8;/, 'the status menu opens beside him, not over him');
 like($companion, qr/if \(left \+ w > vw - 8\) \{ left = box\.left - w - 8; \}/, 'and flips to his left near the edge');
 like($companion, qr/data-menu-id/, 'the shared menu marks each row with its id');
@@ -238,6 +238,7 @@ like($bubble_settle, qr/thejawnCompanionObstaclesCache = { at: 0, controls: \[\]
 my ($windows_fn) = $companion =~ /(function thejawnCompanionWindows\b.*?\n\})/s;
 ok(defined $windows_fn, 'the window reader is readable');
 like($windows_fn, qr/#start_menu/, 'the start menu sheet counts as a window he steps off');
+like($windows_fn, qr/\.assistant_view/, 'the Guide associate counts as a window he steps off');
 like($companion, qr/vh:\s*view\.h \+ view\.top/, 'the glass runs from the visual viewport top, so a scrolled pane leaves no gap below him');
 like($companion, qr/dockRect\.top - elH - 8/, 'the keyboard dodge parks just above the keys, not a fifth down');
 like($companion, qr/^function thejawnCompanionDodgeKeyboard\s*\(/m, 'a phone text field moves him clear of the keyboard');

@@ -16,6 +16,7 @@ authenticated manager client and rasterized with librsvg. The state is the same
 import cairo
 import datetime
 import gi
+import glob
 import json
 import logging
 import os
@@ -23,6 +24,7 @@ import random
 import re
 import shutil
 import signal
+import sqlite3
 import subprocess
 import sys
 import threading
@@ -705,6 +707,23 @@ class FloatingJawn:
 
     def _on_face_release(self, _widget, _event):
         if self.drag and self.drag_moved:
+            _sx, _sy, ox, oy = self.drag
+            flung = (self.drag_speed >= 0.70
+                     or (time.time() - self.drag_started_at < 0.30
+                         and self.drag_distance > 80))
+            if flung:
+                # A fling is a gesture, not a placement: put him back where
+                # the throw began. Otherwise the chat can leave him at the
+                # screen edge, which is how he goes missing.
+                screen = self.window.get_screen()
+                left = max(0, min(int(ox),
+                                  max(0, screen.get_width() - FACE_W - 8)))
+                top = max(0, min(int(oy),
+                                 max(0, screen.get_height() - FACE_H - 8)))
+                self.window.move(left, top)
+                self.drag = None
+                self._open_chat()
+                return True
             left, top = self.window.get_position()
             screen = self.window.get_screen()
             left = max(0, min(left, max(0, screen.get_width() - FACE_W - 8)))
@@ -714,11 +733,6 @@ class FloatingJawn:
                 self.spots, left, top, time.time())
             self.manual_spot = (left, top)
             save_layout(left, top, self.spots, manual=True)
-            flung = (self.drag_speed >= 0.70
-                     or (time.time() - self.drag_started_at < 0.30
-                         and self.drag_distance > 80))
-            if flung:
-                self._open_chat()
         elif self.drag:
             self._tap()
         self.drag = None
@@ -1037,11 +1051,65 @@ class FloatingJawn:
         else:
             os.system("xdg-open '%s' >/dev/null 2>&1 &" % self._manager_url())
 
+    def _device_uuid(self):
+        """This machine's paired device id, as the page's localStorage wears it.
+
+        The Qt page has it in its Chromium profile, but the desktop app also
+        leaves the old WebKit per-origin store behind, which is a plain SQLite
+        table the widget can read without touching the Qt profile. The id is
+        the same one the page's jawnDeviceUuid() returns, so a chat frame can
+        be aimed at this machine and not every Manager page on the house.
+        """
+        try:
+            port = int(core.jawn_working_port(self.client.jawn_dir))
+        except Exception:
+            return ""
+        if not port:
+            return ""
+        pattern = os.path.join(core_paths.data_dir(), "*", "localstorage",
+                               "https_*_%d.localstorage" % port)
+        preferred = os.path.join(core_paths.data_dir(), "jawnos-desktop",
+                                 "localstorage",
+                                 "https_*_%d.localstorage" % port)
+        paths = glob.glob(preferred)
+        if not paths:
+            paths = glob.glob(pattern)
+        # The desktop app's own store is the identity the page wears; prefer
+        # its loopback origin, then the rest of that store, then any leftover
+        # store. Test/probe stores in the same data root are ignored because
+        # only the app's own directory is read first.
+        paths.sort(key=lambda path: (0 if "_127.0.0.1_" in path else 1, path))
+        for path in paths:
+            try:
+                con = sqlite3.connect("file:%s?mode=ro" % path, uri=True)
+                row = con.execute(
+                    "select value from ItemTable where key = 'device_uuid'"
+                ).fetchone()
+                con.close()
+            except sqlite3.Error:
+                continue
+            value = row[0] if row else ""
+            if isinstance(value, bytes):
+                try:
+                    value = value.decode("utf-16-le")
+                except UnicodeDecodeError:
+                    continue
+            value = str(value or "").strip()
+            if re.match(r"^[A-Za-z0-9]{8,64}$", value):
+                return value
+        return ""
+
     def _open_chat(self):
         # The page owns the Guide panel; the manager forwards one generic chat
         # frame to it, and this brings the desktop window forward to show it.
+        # The frame names this machine when its identity is known, so a fling
+        # on this desktop does not open the chat on another device.
+        form = {"open": 1}
+        device = self._device_uuid()
+        if device:
+            form["device_uuid"] = device
         try:
-            self.client.post_form("/manager/sound/wake/chat", {"open": 1})
+            self.client.post_form("/manager/sound/wake/chat", form)
         except Exception:
             pass
         self._open_desktop()

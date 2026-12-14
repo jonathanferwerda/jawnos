@@ -639,14 +639,19 @@ sub action_53059 {
 }
 
 # POST /manager/sound/wake/chat - the native overlay asks the page to open the
-# Guide chat. One generic frame; the page owns the panel and its position.
+# Guide chat. One generic frame, aimed at this machine's page when the widget
+# knows its paired device; the page owns the panel and its position.
 sub action_53060 {
 	my $c = shift;
-	&Websocket::send('server', {
+	my $device = $c->param('device_uuid') || $c->session('device_uuid') || '';
+	$device = '' unless $device =~ /^[A-Za-z0-9]{8,64}$/;
+	my %frame = (
 		type => 'chat',
 		action => 'open',
 		timestamp => time(),
-	});
+	);
+	$frame{'target'} = $device if $device;
+	&Websocket::send('server', \%frame);
 	$c->render(json => { ok => 1 });
 }
 
