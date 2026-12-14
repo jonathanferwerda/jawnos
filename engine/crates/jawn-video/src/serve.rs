@@ -3408,10 +3408,16 @@ fn direct_candidate(
     // frame is downloaded to RGBA, touched in Rust and uploaded again (the
     // measured 482% of a core against a fraction of that for one transcode).
     // QSV and NVENC keep the frame graph until their upload path is proven.
+    // An audio-engine master is no longer a reason to refuse the direct run.
+    // When jawnos-audio owns the sound the plan sets `mux_audio: false`, and
+    // this path then writes pictures only (`-an`) while `-re` paces the file at
+    // its native rate: the same wall clock the audio transport starts from, so
+    // the picture is not chasing anything. What it does not do is drop frames
+    // to follow a master that is told to go faster or slower, so a playback
+    // rate change or a scrub still drops to the frame graph `time_identity`.
     if !matches!(encoder, HwEncoder::Vaapi | HwEncoder::Software)
         || record
         || !time_identity
-        || !mux_audio
     {
         return None;
     }
@@ -3460,7 +3466,9 @@ fn direct_candidate(
         fps: *fps,
         scale: *scale,
         drop_fps: max_fps.is_some(),
-        audio: true,
+        // The plan decides who owns the sound: muxed into the stream, or left
+        // to jawnos-audio with the transcode writing pictures only.
+        audio: mux_audio,
         audio_filter: audio_filter.clone(),
         port: *port,
         encoder,
@@ -8329,8 +8337,8 @@ mod tests {
                 false,
                 true,
             )
-            .is_none(),
-            "an audio-engine master needs the worker's clock pacing"
+            .is_some(),
+            "an audio-engine master still takes the direct transcode: one ffmpeg process paces itself at the source rate, so no frame goes through RGBA"
         );
         assert!(
             direct_candidate(

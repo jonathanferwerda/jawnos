@@ -290,9 +290,13 @@ instead of being published as an error, so a source this VA-API refuses still
 plays (it costs more CPU, but it plays). An overlay, recording or program switch
 that arrives after the run started is refused with a visible error instead of
 being silently dropped. Plans this path cannot serve
-stay on the frame graph: any pixel stage, a non-muxed sound (an audio-engine
-master needs the worker's clock pacing), a non-fMP4 stream, or a machine whose
-probe chose QSV or NVENC. A **bypassed** insert is not a pixel stage: the plan
+stay on the frame graph: any pixel stage, a non-fMP4 stream, or a machine
+whose probe chose QSV or NVENC. A master sound (the plan's `mux_audio: false`,
+Music's Local audio path) takes the direct run too: the transcode then writes
+pictures only (`-an`) and `-re` paces it at the source's native rate, the same
+wall clock the audio engine starts from. A playback rate change is still a
+frame-graph job, because only the worker's clock can drop frames to chase a
+master it is told to follow. A **bypassed** insert is not a pixel stage: the plan
 skips it, so Music's effects rack left switched off still takes the direct
 transcode, and only a live effect sends the run back to the frame graph.
 
@@ -1045,7 +1049,9 @@ original's clock (0.25 s drift correction). `#video` keeps the audio and stays
 the fallback; a refused or closed stream removes the overlay without a dialog.
 The plan's optional `mux_audio: false` keeps the source's audio out of the
 stream: Music's Local audio path then plays the sound in jawnos-audio and paces
-the pictures to that transport (`perl/Video.pl` `feed_clock`).
+the pictures to that transport (`perl/Video.pl` `feed_clock`). The direct
+transcode honours the same contract: with `mux_audio: false` it writes pictures
+only (`-an`) and `-re` holds it to the source's native rate.
 
 H.264 baseline fMP4 and VP9/WebM both play in the house's Qt WebEngine 6.8 MSE
 (`MediaSource.isTypeSupported` true; a chunked baseline fMP4 reached

@@ -8,6 +8,11 @@
 # A machine with no VA-API (this laptop has no /dev/dri) takes the direct path
 # too: one libx264 process decodes, scales and encodes inside ffmpeg, so a
 # plain local file play no longer runs the RGBA frame graph at full CPU.
+#
+# The sound does not change that. When jawnos-audio owns it the plan says
+# `mux_audio: false`, and the transcode then writes pictures only (`-an`) at
+# the source's native rate, instead of being sent back to the frame graph for
+# its clock pacing.
 use strict;
 use warnings;
 use FindBin;
@@ -40,6 +45,9 @@ my $candidate = extract_fn($text, 'direct_candidate');
 ok(length $candidate, 'the candidate check was found for inspection');
 like($candidate, qr/HwEncoder::Software/, 'a software machine may take the direct transcode');
 like($candidate, qr/insert\.bypass/, 'only a live insert is a pixel stage');
+like($candidate, qr/audio: mux_audio,/, 'the plan decides whether the sound rides the transcode');
+unlike($candidate, qr/!mux_audio/, 'a master sound no longer refuses the direct transcode');
+like($args, qr/"-an"/, 'a pictures-only run drops the source audio');
 
 sub extract_fn {
     my ($text, $name) = @_;
