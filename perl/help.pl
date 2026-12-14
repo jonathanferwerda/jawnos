@@ -4598,7 +4598,7 @@ sub _ledger_items {
 		$s =~ s/^and\s+//;
 		next unless length $s;
 		if ($s =~ /\$\s*\d/) {
-			if ($s =~ /^(?:(\d+(?:\.\d+)?)\s*(mg|g|kg|oz|lbs?|ml|l)\b\s*)?(?:of\s+)?(.+?)\s+(?:for\s+)?\$\s*(\d+(?:[.,]\d{1,2})?)\s*(?:dollars?|bucks?|usd|cad)?\s*$/) {
+			if ($s =~ /^(?:(\d+(?:\.\d+)?)\s*(mg|g|kg|oz|lbs?|ml|l)\b\s*)?(?:of\s+)?(.+?)\s+(?:for\s+)?\$\s*(\d+(?:[.,]\d{1,2})?)\s*(?:dollars?|bucks?|usd|cad)?(?:\s+(?:before\s+tax(?:es)?|plus\s+tax(?:es)?|pre[-\s]?tax|exclud(?:e|ing)\s+tax(?:es)?|plus\s+\d+(?:\.\d+)?\s*%\s*tax(?:es)?))?\s*$/) {
 				my ($qty, $unit, $name, $price) = ($1, $2, $3, $4);
 				$name =~ s/^\s+|\s+$//g;
 				$name =~ s/\s+(?:cash|paid|no\s+tax|tax\s+free)\b.*$//;
@@ -4644,18 +4644,27 @@ sub _ledger_item_tax {
 	return (1, ref $codes eq 'ARRAY' ? $codes : []);
 }
 
-# The tax inside a spoken gross figure, at the given catalogue
-# entries: the share of the figure that is tax, in magnitude. The
-# spoken price is what was paid, so it is tax-inclusive and the
-# pre-tax amount is worked out from it, the same subtraction the
-# transaction form makes. Undef when the entries cannot be priced
-# (a code the catalogue does not know), so the caller can decline.
+# The tax in a spoken figure, at the given catalogue entries, as
+# { tax, total } magnitudes. A figure spoken plainly is what was
+# paid, so it is tax-inclusive and the tax is worked out from it,
+# the same subtraction the transaction form makes; a figure spoken
+# "before tax" / "plus tax" is the pre-tax amount, and the total is
+# the amount with its tax added on top. Undef when the entries
+# cannot be priced (a code the catalogue does not know), so the
+# caller can decline.
+sub _ledger_tax_calc {
+	my ($figure, $entries, $inclusive) = @_;
+	return { tax => 0, total => abs(0 + ($figure // 0)) }
+		unless ref $entries eq 'ARRAY' && scalar @{$entries};
+	my $calc = eval { &subs::tax_compute(abs(0 + ($figure // 0)), $entries, $inclusive ? 1 : 0) };
+	return undef unless ref $calc eq 'HASH' && defined $calc->{'tax'} && defined $calc->{'total'};
+	return { tax => abs(0 + $calc->{'tax'}), total => abs(0 + $calc->{'total'}) };
+}
+
 sub _ledger_tax_inside {
 	my ($gross, $entries) = @_;
-	return 0 unless ref $entries eq 'ARRAY' && scalar @{$entries};
-	my $calc = eval { &subs::tax_compute(abs(0 + ($gross // 0)), $entries, 1) };
-	return undef unless ref $calc eq 'HASH' && defined $calc->{'tax'};
-	return abs(0 + $calc->{'tax'});
+	my $calc = _ledger_tax_calc($gross, $entries, 1);
+	return defined $calc ? $calc->{'tax'} : undef;
 }
 
 # The entries for one item's remembered codes, from the caller's
@@ -4678,7 +4687,11 @@ sub _ledger_action {
 	$parts = {} unless ref $parts eq 'HASH';
 	my $movement = $parts->{'movement'} // '';
 	my $amount = 0 + ($parts->{'amount'} // 0);
-	my $signed = $movement eq 'expense' ? -abs($amount) : abs($amount);
+	# the gross figure when the spoken prices were pre-tax and the
+	# computed tax was added on top; otherwise the amount itself
+	my $figure = (defined $parts->{'gross'} && $parts->{'gross'} =~ /^-?\d+(?:\.\d+)?$/)
+		? abs(0 + $parts->{'gross'}) : abs($amount);
+	my $signed = $movement eq 'expense' ? -$figure : $figure;
 	# Only the slots record_spend declares may ride here: the executor refuses
 	# any other param, so the signed figure travels as `total` alone. A
 	# computed tax (parts has_tax on) rides as its magnitude inside that
@@ -4843,7 +4856,13 @@ sub ledger_intent_plan {
 	if (!$no_tax && $flat =~ /(\d+(?:\.\d+)?)\s*%\s*tax(?:es)?\b/) {
 		$explicit_rate = 0 + $1;
 	}
-	return undef if !$no_tax && !defined $explicit_rate && $flat =~ /\btax(?:es)?\b/;
+	# "before tax" / "plus tax" says the spoken figure excludes tax:
+	# the tax is added on top instead of taken out of it
+	my $pre_tax = (!$no_tax
+		&& $flat =~ /\b(?:before\s+tax(?:es)?|pre[-\s]?tax|exclud(?:e|ing)\s+tax(?:es)?|plus\s+tax(?:es)?|plus\s+\d+(?:\.\d+)?\s*%\s*tax(?:es)?|tax\s+(?:extra|added))\b/) ? 1 : 0;
+	# a bare tax word prices nothing by itself; pre-tax phrasing with
+	# remembered codes (below) may still price, or it declines there
+	return undef if !$no_tax && !$pre_tax && !defined $explicit_rate && $flat =~ /\btax(?:es)?\b/;
 
 	my $movement;
 	if ($flat =~ /\brefund(?:ed)?\b/) {
@@ -4872,24 +4891,37 @@ sub ledger_intent_plan {
 	my $multi = _ledger_items($flat);
 	my ($item, $vendor, $app);
 	my $tax_total = 0;
+	my $gross_total;
+	my $tax_priced = 0;
 	if (ref $multi eq 'HASH') {
 		unless ($no_tax) {
 			if (defined $explicit_rate) {
-				my $inside = _ledger_tax_inside($multi->{'total'},
-					[{ code => 'spoken', rate => $explicit_rate }]);
-				return undef unless defined $inside;
-				$tax_total = $inside;
+				my $calc = _ledger_tax_calc($multi->{'total'},
+					[{ code => 'spoken', rate => $explicit_rate }], $pre_tax ? 0 : 1);
+				return undef unless defined $calc;
+				$tax_total = $calc->{'tax'};
+				$gross_total = $calc->{'total'};
+				$tax_priced = 1;
 			}
 			else {
+				my $gross = 0;
 				foreach my $one (@{ $multi->{'items'} }) {
 					my ($known, $codes) = _ledger_item_tax($one->{'name'}, $opts);
-					next unless $known && ref $codes eq 'ARRAY' && scalar @{$codes};
-					my $entries = _ledger_tax_entries($codes, $opts);
-					return undef unless defined $entries;
-					my $inside = _ledger_tax_inside($one->{'price'}, $entries);
-					return undef unless defined $inside;
-					$tax_total += $inside;
+					if ($known && ref $codes eq 'ARRAY' && scalar @{$codes}) {
+						my $entries = _ledger_tax_entries($codes, $opts);
+						return undef unless defined $entries;
+						my $calc = _ledger_tax_calc($one->{'price'}, $entries, $pre_tax ? 0 : 1);
+						return undef unless defined $calc;
+						$tax_total += $calc->{'tax'};
+						$gross += $calc->{'total'};
+						$tax_priced = 1;
+					}
+					else {
+						$tax_priced = 1 if $known;
+						$gross += $one->{'price'};
+					}
 				}
+				$gross_total = 0 + sprintf('%.2f', $gross) if $pre_tax;
 			}
 		}
 		$amount = $multi->{'total'};
@@ -4911,23 +4943,35 @@ sub ledger_intent_plan {
 		return undef unless defined $app && length $app;
 		unless ($no_tax) {
 			if (defined $explicit_rate) {
-				my $inside = _ledger_tax_inside($amount,
-					[{ code => 'spoken', rate => $explicit_rate }]);
-				return undef unless defined $inside;
-				$tax_total = $inside;
+				my $calc = _ledger_tax_calc($amount,
+					[{ code => 'spoken', rate => $explicit_rate }], $pre_tax ? 0 : 1);
+				return undef unless defined $calc;
+				$tax_total = $calc->{'tax'};
+				$gross_total = $calc->{'total'};
+				$tax_priced = 1;
 			}
 			else {
 				my ($known, $codes) = _ledger_item_tax($item, $opts);
 				if ($known && ref $codes eq 'ARRAY' && scalar @{$codes}) {
 					my $entries = _ledger_tax_entries($codes, $opts);
 					return undef unless defined $entries;
-					my $inside = _ledger_tax_inside($amount, $entries);
-					return undef unless defined $inside;
-					$tax_total = $inside;
+					my $calc = _ledger_tax_calc($amount, $entries, $pre_tax ? 0 : 1);
+					return undef unless defined $calc;
+					$tax_total = $calc->{'tax'};
+					$gross_total = $calc->{'total'};
+					$tax_priced = 1;
+				}
+				elsif ($known) {
+					$tax_priced = 1;
 				}
 			}
 		}
 	}
+
+	# "before tax" promises tax on top; with no rate and no remembered
+	# codes to price it, that stays with the model rather than booking
+	# the pre-tax figure as the whole total
+	return undef if $pre_tax && !$tax_priced;
 
 	my $accounts = ref $opts->{'accounts'} eq 'ARRAY' ? $opts->{'accounts'} : &ledger_accounts();
 	my $account;
@@ -4938,7 +4982,7 @@ sub ledger_intent_plan {
 				movement => $movement, amount => $amount, item => $item, vendor => $vendor,
 				app => $app, currency => $currency, when => _ledger_when($flat, $opts),
 				items => (ref $multi eq 'HASH' ? $multi->{'items'} : undef),
-				has_tax => ($tax_total > 0 ? 'on' : 'off'), tax => $tax_total,
+				has_tax => ($tax_total > 0 ? 'on' : 'off'), tax => $tax_total, gross => $gross_total,
 			);
 			my $text = _ledger_ask_text($accounts);
 			return {
@@ -4965,7 +5009,7 @@ sub ledger_intent_plan {
 		item     => $item, vendor => $vendor, app => $app,
 		currency => $currency, when => _ledger_when($flat, $opts),
 		items    => (ref $multi eq 'HASH' ? $multi->{'items'} : undef),
-		has_tax  => ($tax_total > 0 ? 'on' : 'off'), tax => $tax_total,
+		has_tax  => ($tax_total > 0 ? 'on' : 'off'), tax => $tax_total, gross => $gross_total,
 	);
 	return _ledger_action(\%parts);
 }

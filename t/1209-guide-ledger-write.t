@@ -226,6 +226,29 @@ subs::preload('render_in_subprocess');
 	is($taxed_sale->{'params'}{'has_tax'}, 'on', 'with the stated tax switched on');
 	is($taxed_sale->{'params'}{'tax'}, '31.64', 'the tax inside $275 at 13% is $31.64');
 	is($taxed_sale->{'params'}{'total'}, '275.00', 'and the gross total stands');
+
+	# "before tax" / "plus tax": the spoken figure is the pre-tax
+	# amount, so the tax is added on top and the total grows by it
+	my $pre_tax_sale = help::ledger_intent_plan(
+		q{make a transaction for tablet for $250, income, plus 13% tax}, \%opts);
+	ok(ref $pre_tax_sale eq 'HASH', 'plus-tax pricing is a plan');
+	is($pre_tax_sale->{'params'}{'tax'}, '32.50', '13% on $250 before tax is $32.50');
+	is($pre_tax_sale->{'params'}{'total'}, '282.50', 'and the total is amount plus tax');
+	my $before_tax_sale = help::ledger_intent_plan(
+		q{make a transaction for tablet for $250, income, before tax with 13% tax}, \%opts);
+	is($before_tax_sale->{'params'}{'total'}, '282.50', '"before tax" reads the same way');
+	my $pre_tax_shop = help::ledger_intent_plan(
+		q{i bought groceries, 600g of ground beef for $6.97 before tax, 1l of milk for $4.69 before tax},
+		{ %opts, known_apps => { groceries => 1 },
+			item_tax_codes => { ground_beef => [ 'HST' ], milk => [] },
+			tax_catalog => [ { code => 'HST', name => 'HST', rate => 13 } ] });
+	ok(ref $pre_tax_shop eq 'HASH', 'before-tax groceries with remembered codes book');
+	is($pre_tax_shop->{'params'}{'tax'}, '0.91', '13% on the $6.97 before tax is $0.91');
+	is($pre_tax_shop->{'params'}{'total'}, '-12.57',
+		'the taxed beef at gross plus the tax-off milk, negative');
+	ok(!help::ledger_intent_plan(q{i bought a book for $20 before tax},
+		{ %opts, known_apps => { book => 1 } }),
+		'before tax with no rate and nothing remembered stays with the model');
 	ok(!help::ledger_intent_plan(q{transfer $50 from cash to koho}, \%opts), 'a transfer is not this plan');
 }
 
