@@ -1,5 +1,5 @@
 #!/usr/bin/perl
-# tests-for: desktop/jawnos_desktop/widget.py, public/js/manager/thejawn_companion.js
+# tests-for: desktop/jawnos_desktop/widget.py public/js/manager/thejawn_companion.js
 # The floating Jawn's bubble opens beside his face, on the side of the glass
 # that has room, and the WebUI's Desktop overlay switch tells the truth when
 # the native overlay does not come up.

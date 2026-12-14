@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-14
 
+- v0.1.5991 - t1610: space-separate the tests-for header so t/93 glob resolves
 - v0.1.5990 - light the defaults Auto approve toggle by giving the portaled row its own accent and moving the base look out of inline style
 - v0.1.5988 - guide ledger: store amount, per-item lines, sale children for income
 - v0.1.5987 - keep the floating Jawn's bubble on a side that fits while he is dragged
