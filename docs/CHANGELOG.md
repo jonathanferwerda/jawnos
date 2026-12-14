@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-14
 
+- v0.1.5922 - phone companion: fall back to whisper.cpp and stop the sensor drain
 - v0.1.5921 - desktop: native captions draw over the picture with a pinned token
 - v0.1.5920 - music: the native picture paints captions when the shell advertises them
 - v0.1.5919 - menus: swallow the delayed touch click after a long press

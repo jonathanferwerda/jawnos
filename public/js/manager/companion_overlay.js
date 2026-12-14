@@ -271,6 +271,131 @@ function thejawnOverlayApplyVoice(reading) {
    and the native overlay owns the recognizer and its ring. The page's own
    applyVoice stays for any caller that still pushes a reading. */
 
+/* --- the local whisper fallback -----------------------------------------
+ *
+ * When the phone's own recogniser is missing, offline or out of language,
+ * the native window calls this page's JawnRecorder. It records one clip; the
+ * page posts it to /manager/dictate, where the Plat transcription role's
+ * whisper.cpp fallback reads it. The transcript goes back through the native
+ * bubble exactly like a final phrase from the recogniser, so the two paths
+ * meet at the same Guide turn.
+ */
+var thejawnOverlayFallback = null;
+
+function thejawnOverlayFallbackBytes(base64) {
+	var raw;
+	try { raw = atob(String(base64 || '')); }
+	catch (e) { return null; }
+	var bytes = new Uint8Array(raw.length);
+	for (var i = 0; i < raw.length; i++) { bytes[i] = raw.charCodeAt(i); }
+	return bytes;
+}
+
+function thejawnOverlayFallbackDone() {
+	var bridge = thejawnOverlayBridge();
+	thejawnOverlayFallback = null;
+	if (bridge && typeof bridge.fallback === 'function') {
+		try { bridge.fallback(false); } catch (e) { /* the ring is native */ }
+	}
+}
+
+function thejawnOverlayFallbackReason(json) {
+	var error = (json && json.error) ? String(json.error) : '';
+	if (error === 'no-audio') { return 'I did not catch any audio.'; }
+	if (error === 'unreadable') { return 'I could not make out any words.'; }
+	return 'The local whisper engine could not transcribe that.';
+}
+
+function thejawnOverlayFallbackFail(message) {
+	var bridge = thejawnOverlayBridge();
+	thejawnOverlayFallbackDone();
+	if (bridge && typeof bridge.notice === 'function') {
+		try { bridge.notice(message || 'The local whisper engine could not transcribe that.'); }
+		catch (e) { /* the native bubble is the only voice */ }
+	}
+}
+
+function thejawnOverlayFallbackStart(detail) {
+	if (thejawnOverlayFallback) { return; }
+	var bridge = thejawnOverlayBridge();
+	var ready = false;
+	try {
+		ready = !!(window.JawnRecorder
+			&& typeof window.JawnRecorder.available === 'function'
+			&& window.JawnRecorder.available());
+	}
+	catch (e) { ready = false; }
+	if (!ready) {
+		if (bridge && typeof bridge.notice === 'function') {
+			try {
+				bridge.notice('The phone recogniser is offline, and the local '
+					+ 'whisper recorder is not available.');
+			} catch (e) { /* no bridge, no voice */ }
+		}
+		return;
+	}
+	thejawnOverlayFallback = { detail: String(detail || ''), gotSegment: false };
+	try { window.JawnRecorder.start('en-US'); }
+	catch (e) {
+		thejawnOverlayFallbackFail('The local whisper recorder could not start.');
+		return;
+	}
+	if (bridge && typeof bridge.fallback === 'function') {
+		try { bridge.fallback(true); } catch (e) { /* the ring is native */ }
+	}
+}
+if (typeof window !== 'undefined') { window.jawnOverlayFallback = thejawnOverlayFallbackStart; }
+
+window.jawnRecorderState = function (state, detail) {
+	if (!thejawnOverlayFallback) { return; }
+	if (state === 'error') {
+		thejawnOverlayFallbackFail('The local recorder could not hear anything.');
+		return;
+	}
+	if (state === 'stopped' && !thejawnOverlayFallback.gotSegment) {
+		/* The segment normally lands before stopped; give a slow bridge one
+		   moment before calling the silence a failure. */
+		setTimeout(function () {
+			if (thejawnOverlayFallback && !thejawnOverlayFallback.gotSegment) {
+				thejawnOverlayFallbackFail('I did not catch any audio.');
+			}
+		}, 900);
+	}
+};
+
+window.jawnRecorderSegment = function (base64, mime) {
+	if (!thejawnOverlayFallback) { return; }
+	thejawnOverlayFallback.gotSegment = true;
+	var bytes = thejawnOverlayFallbackBytes(base64);
+	if (!bytes || !bytes.length) {
+		thejawnOverlayFallbackFail('I did not catch any audio.');
+		return;
+	}
+	fetch('/manager/dictate?lang=en&punctuate=1', {
+		method: 'POST',
+		credentials: 'same-origin',
+		cache: 'no-store',
+		headers: { 'Content-Type': mime || 'audio/wav' },
+		body: bytes
+	})
+		.then(function (r) { return r.json(); })
+		.then(function (json) {
+			var text = (json && (json.text || json.raw)) ? String(json.text || json.raw) : '';
+			if (!text) {
+				thejawnOverlayFallbackFail(thejawnOverlayFallbackReason(json));
+				return;
+			}
+			var bridge = thejawnOverlayBridge();
+			thejawnOverlayFallbackDone();
+			if (bridge && typeof bridge.heard === 'function') {
+				try { bridge.heard(text); } catch (e) { /* the bubble is native */ }
+			}
+		})
+		.catch(function () {
+			thejawnOverlayFallbackFail('The local whisper engine could not be reached.');
+		});
+};
+
 /* --- the manager's reading ---------------------------------------------- */
 
 function thejawnOverlayStateTick() {

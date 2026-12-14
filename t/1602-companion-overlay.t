@@ -59,6 +59,12 @@ unlike($js, qr{thejawnOverlayBlockedSince}, 'a blocked face moves without the ol
 like($js, qr{thejawnOverlayLastMove < 300}, 'the move throttle is short enough to feel immediate');
 like($js, qr{/manager/sound/wake/companion\?state=1}, 'the overlay follows the Health change');
 like($js, qr{JawnCompanion}, 'the overlay talks to the native window');
+like($js, qr{window\.jawnOverlayFallback}, 'the native window can ask for the local recorder');
+like($js, qr{JawnRecorder\.available}, 'it only records when the phone grants the microphone');
+like($js, qr{window\.jawnRecorderSegment}, 'the recorded clip comes back to the page');
+like($js, qr{/manager/dictate\?lang=en&punctuate=1}, 'the clip is transcribed by the Plat transcription role');
+like($js, qr{bridge\.heard}, 'the local transcript becomes the same Guide turn as a recognised phrase');
+like($js, qr{bridge\.fallback}, 'the ring and Stop label follow the recorder too');
 
 my $companion = read_file("$root/public/js/manager/thejawn_companion.js");
 like($companion, qr{function jawnosCompanionOverlay}, 'the page can hand the face to the overlay');

@@ -49,6 +49,10 @@ like($space, qr/jawnosT\('minimized'\)/, 'and the minimised ones');
 like($space, qr/function jawnosWorkspaceHealthText\(/, 'the host has a health line');
 like($space, qr/jawnosT\('CPU'\)[\s\S]{0,200}jawnosT\('RAM'\)[\s\S]{0,200}jawnosT\('battery'\)/,
 	'with CPU, RAM and battery in that order');
+like($space, qr/cpu_scope[\s\S]{0,220}\(JawnOS\)/,
+	'a JawnOS-only CPU reading names whose figure it is');
+like($space, qr/cpu_hot[\s\S]{0,200}cpu >= 85 && cpu_hot/,
+	'a JawnOS-only reading cannot mark the whole machine hot');
 like($space, qr/function jawnosWorkspaceMachineStatus\(/, 'the host is matched to its machine reading');
 like($space, qr/jawnosWorkspaceMachineStatus\(desk\.host/, 'a desk asks for its host\'s health');
 like($space, qr/jawnosWorkspaceHostOnline\(host\) \? '1' : '0'/, 'the row carries the host\'s online dot');

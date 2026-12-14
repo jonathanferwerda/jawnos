@@ -1155,7 +1155,13 @@ function jawnosWorkspaceHealthText(machine) {
 	var usage = machine.usage || {};
 	var cpu = jawnosWorkspacePct(usage.cpu);
 	var mem = jawnosWorkspacePct(usage.mem);
-	if (cpu !== null) { bits.push(jawnosT('CPU') + ' ' + cpu + '%'); }
+	if (cpu !== null) {
+		/* Android denies /proc/stat to an app, so that reading sums JawnOS's
+		   own processes over one core. It is not the machine's CPU: say whose
+		   figure it is, as the start menu's Levels card does. */
+		var scope = String(usage.cpu_scope || '');
+		bits.push(jawnosT('CPU') + ' ' + cpu + '%' + (scope === 'jawnos' ? ' (JawnOS)' : ''));
+	}
 	if (mem !== null) { bits.push(jawnosT('RAM') + ' ' + mem + '%'); }
 	var battery = machine.battery || {};
 	var charge = jawnosWorkspacePct(battery.percentage);
@@ -1169,7 +1175,10 @@ function jawnosWorkspaceHealthHot(machine) {
 	var cpu = jawnosWorkspacePct(usage.cpu);
 	var mem = jawnosWorkspacePct(usage.mem);
 	var charge = jawnosWorkspacePct((machine.battery || {}).percentage);
-	return (cpu !== null && cpu >= 85) || (mem !== null && mem >= 90)
+	/* A JawnOS-only reading cannot call the machine hot: 100% of one core on
+	   a ten-core phone is still idle overall. RAM and battery remain real. */
+	var cpu_hot = String(usage.cpu_scope || '') !== 'jawnos';
+	return (cpu !== null && cpu >= 85 && cpu_hot) || (mem !== null && mem >= 90)
 		|| (charge !== null && charge <= 20);
 }
 

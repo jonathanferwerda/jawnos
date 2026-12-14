@@ -1,7 +1,10 @@
 // The voice card, and the activity stamp that chooses the screen it lands on.
 //
 // Every page records that the person is at this machine when it sees a mouse
-// move, a key, a tap, the wheel or a real movement of a phone or tablet. The
+// move, a key, a tap, the wheel or the page becoming visible. (A continuous
+// deviceorientation listener used to cover "picked the phone up", but a
+// WebView keeps the sensor sampling for as long as the listener exists; on a
+// phone that was a permanent CPU cost for a stamp a touch already sends.) The
 // server keeps one stamp per device (synced, so any machine can read it) and
 // sends a voiceCard command when a voice turn gets an answer; only the page
 // whose device uuid matches draws it. It is a transient toast, not the
@@ -27,7 +30,6 @@ $(document).on('mousemove wheel', function () { jawnActivityPing(false); });
 $(document).on('visibilitychange', function () {
 	if (document.visibilityState === 'visible') { jawnActivityPing(true); }
 });
-window.addEventListener('deviceorientation', function () { jawnActivityPing(false); }, true);
 $(function () { jawnActivityPing(true); });
 
 var jawnVoiceCardTimer = null;

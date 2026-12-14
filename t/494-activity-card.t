@@ -118,8 +118,10 @@ like(read_file('public/js/manager/voice_card.js'), qr/function jawnVoiceCardShow
 	'the card script defines the drawing function');
 like(read_file('public/js/manager/voice_card.js'), qr{/manager/activity},
 	'and the page pings the activity route');
-like(read_file('public/js/manager/voice_card.js'), qr/deviceorientation/,
-	'a phone or tablet movement counts');
+unlike(read_file('public/js/manager/voice_card.js'), qr/addEventListener\(['"]deviceorientation/,
+	'no continuous sensor listener keeps the phone sampling for an activity ping');
+like(read_file('public/js/manager/voice_card.js'), qr/touchstart/,
+	'a touch still counts as the person being here');
 like(read_file('public/js/chunks/console_router.js'), qr/voiceCard:\s*function/,
 	'the console router knows the card');
 like(read_file('public/css/manager.css'), qr/\.jawn_voice_card\b/,
