@@ -9,6 +9,11 @@ use feature 'signatures';
 no warnings 'experimental::signatures';
 no warnings 'experimental::args_array_with_signatures';
 
+# The same request-scoped stash declared by perl/subroutines.pl. Repeating the
+# declaration keeps this file compilable on its own, like every other domain
+# module.
+our %task_render_last;
+
 use Clone qw(clone);
 use Data::Dumper;
 use Date::Parse;
@@ -144,9 +149,16 @@ sub task_checker {
 	my $one_app = shift;
 	my $server_time = &subs::rightNow();
 	my $tasks = $one_app ? [{ app => &subs::unformat_name($one_app) }] : &subs::db_query('select app from settings where setting = ? and value is not null','tasks')->hashes;
+	my $rendered;
 	foreach my $task ( @{$tasks} ) {
 		my $app = $task->{'app'};
 		my $taskskis = &subs::task_grabber($app);
+		if ($one_app && defined $app) {
+			# The tasks route is about to answer with this same render; keep it for
+			# the request instead of building the checklist a second time.
+			$task_render_last{$app} = $taskskis if ref $taskskis eq 'HASH';
+			$rendered = $taskskis;
+		}
 	#	my $websockets = &subs::db_query('select * from websockets where app = ? and windows like ? and server_time > ? and windows is not null order by timestamp DESC',
 	#	'tab', '%app":"' . $app . '%', $server_time - 5000)->hashes;
 	#	if (scalar @{$websockets} > 0) {
@@ -162,7 +174,10 @@ sub task_checker {
 	#	}
 	}
 
-	return 0;
+	# A named app is the write's own checklist: hand the render back so the
+	# caller (setting_setter, then the tasks route) can answer with it rather
+	# than render the same list again. The all-apps sweep is a broadcast only.
+	return $one_app ? ($rendered || 0) : 0;
 }
 
 # A task's renewal clock runs only while the person is here. Away time after
@@ -196,7 +211,37 @@ sub task_expiry_scan {
 		$app
 	)->hashes;
 	my $now = &subs::rightNow();
-	foreach my $t ( @named ) {
+
+	# Whether a run checked a task depends on that task and the run alone. The
+	# scan used to answer it inside the task x run x task loop, so a long
+	# checklist (shopping_list carries ~200 entries) made O(n^2 x runs) calls to
+	# task_renewal_anchor and its vacation lookup. Answer each (run, task) pair
+	# once; a run then only needs the count of tasks it left unchecked.
+	my (@run_at, @run_unchecked, @run_checked);
+	foreach my $run ( @{$runs} ) {
+		my $at = ($run->{'timestamp'} // 0) + 0;
+		my $checked = [];
+		my $unchecked = 0;
+		foreach my $o ( @named ) {
+			my $olc = ($o->{'last_completed'} // 0) + 0;
+			my $orf = ($o->{'renew_freq'} // 0) + 0;
+			my $ochk = $olc >= $at ? 1 : 0;
+			unless ($ochk) {
+				$ochk = $orf > 0
+					? ((&task_renewal_anchor($olc, $at) + $orf >= $at
+						&& ($o->{'completed'} || '') ne 'off') ? 1 : 0)
+					: ((($o->{'completed'} || '') eq 'on') ? 1 : 0);
+			}
+			push @{$checked}, $ochk;
+			$unchecked++ unless $ochk;
+		}
+		push @run_at, $at;
+		push @run_checked, $checked;
+		push @run_unchecked, $unchecked;
+	}
+
+	foreach my $t_idx ( 0 .. $#named ) {
+		my $t = $named[$t_idx];
 		my $last_completed = ($t->{'last_completed'} // 0) + 0;
 		my $renew_freq = ($t->{'renew_freq'} // 0) + 0;
 		my $completed = $t->{'completed'} || '';
@@ -208,23 +253,13 @@ sub task_expiry_scan {
 		my $due = $last_completed > 0 ? $anchor + $renew_freq : 0;
 		my $made = ($t->{'timestamp'} // 0) + 0;
 		my $missed = 0;
-		foreach my $run ( @{$runs} ) {
-			my $at = ($run->{'timestamp'} // 0) + 0;
+		foreach my $r ( 0 .. $#run_at ) {
+			my $at = $run_at[$r];
 			last if $at < $due || $at < $made;
-			my $others = 1;
-			foreach my $o ( @named ) {
-				next if $o == $t;
-				my $olc = ($o->{'last_completed'} // 0) + 0;
-				my $orf = ($o->{'renew_freq'} // 0) + 0;
-				my $ochk = $olc >= $at;
-				unless ($ochk) {
-					$ochk = $orf > 0
-						? (&task_renewal_anchor($olc, $at) + $orf >= $at && ($o->{'completed'} || '') ne 'off')
-						: (($o->{'completed'} || '') eq 'on');
-				}
-				unless ($ochk) { $others = 0; last; }
-			}
-			last unless $others;
+			# The run checked every task except, possibly, this one.
+			my $unchecked = $run_unchecked[$r];
+			$unchecked-- unless $run_checked[$r][$t_idx];
+			last if $unchecked > 0;
 			$missed++;
 			last if $missed > 3;
 		}
@@ -243,6 +278,7 @@ sub task_grabber {
 	@{$tasks} = sort { $a->{'timestamp'} <=> $b->{'timestamp'} } @{$tasks};
 	&subs::task_expiry_scan($app, $tasks);
 	my $totals = {};
+	my $task_now = &subs::rightNow();
 	foreach my $t ( @{$tasks} ) {
 		my $tsettings = &subs::settings_grabber({ app => &unformat_name($t->{'task'}) });
 		$t->{'colour'} = $tsettings->{'colour'} if $tsettings->{'colour'};
@@ -260,7 +296,6 @@ sub task_grabber {
 		# every task_grabber call (the phone's log grew ~51 KB/min).
 		my $renew_freq = $t->{'renew_freq'} // 0;
 		my $last_completed = $t->{'last_completed'} // 0;
-		my $task_now = &subs::rightNow();
 		if ($renew_freq > 0 && &task_renewal_anchor($last_completed, $task_now) + $renew_freq < $task_now) {
 			$t->{'completed'} = 'off';
 		#	$t->{'duration'} = abs $settings->{'duration'};
@@ -338,6 +373,9 @@ sub task_writer {
 	my $data = shift;
 	my $papp = &subs::unformat_name($data->{'papp'});
 	my $app = &subs::unformat_name($data->{'app'});
+	# A render stashed by an earlier write in this worker must never answer a
+	# later one; every write begins from an empty stash.
+	%task_render_last = ();
 	my $server_time = $data->{'server_time'} || $c->param('server_time') || &subs::rightNow();
 	my $timestamp = $data->{'timestamp'};
 	my $uuid = $data->{'uuid'};

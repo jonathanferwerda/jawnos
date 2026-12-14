@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-14
 
+- v0.1.6029 - One task render per write, linear expiry scan, in-process peer verify
 - v0.1.6028 - keep the music appointment across a page reload or version bump
 - v0.1.6027 - Coding: start the next pass in the previous call's thinking slot
 - v0.1.6026 - delete and tombstone a music play that never reached the floor

@@ -91,6 +91,11 @@ our $device = &device_setter();
 # utility processes never serve stale settings.
 our %setting_memo;
 our $setting_memo_on = 0;
+# The render task_checker just built for a task write. The tasks route answers
+# with that same render instead of asking task_grabber for it a second time.
+# task_writer empties it at the start of every write, so it never crosses a
+# request in a prefork worker.
+our %task_render_last;
 # Two radios (the desktop bridge daemon and the manager's own listener, or an
 # older board that still ran both of its input scanners) can deliver the same
 # physical switch/button event twice. One flick then toggles the app - and

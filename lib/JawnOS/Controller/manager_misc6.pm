@@ -1031,7 +1031,13 @@ sub action_25364 {
 	&subs::setting_setter({ app => $app, setting => 'tasks', value => $tasks_json, server_time => $server_time });
 	flock($task_lock_fh, LOCK_UN) if $task_lock_fh;
 	close($task_lock_fh) if $task_lock_fh;
-	$c->render(json => &subs::task_grabber($papp));
+	# task_checker already rendered this list when the write was recorded; reuse
+	# that render instead of building the same checklist twice. task_writer empties
+	# the stash at the start of every write, so only this request's render can be
+	# here, and only the written app is keyed - a nested panel still renders its
+	# own parent.
+	my $rendered = defined $papp ? delete $subs::task_render_last{$papp} : undef;
+	$c->render(json => (ref $rendered eq 'HASH' ? $rendered : &subs::task_grabber($papp)));
 
 }
 
@@ -1041,6 +1047,9 @@ sub action_25413 {
 	my $uuid = $c->param('uuid');
 	my $app = $c->param('app');
 	my $papp = $c->param('papp');
+	# Only a render this request records may answer it; the stash is not carried
+	# over from an earlier request in this worker.
+	%subs::task_render_last = ();
 	my $tasks_json = &subs::setting_grabber({ app => $app, setting => 'tasks' }) || '[]';
 	my $tasks =  decode_json $tasks_json;
 	@{$tasks} = grep { $_->{'uuid'} ne $uuid } @{$tasks};
@@ -1050,7 +1059,8 @@ sub action_25413 {
 		Mojo::IOLoop->reset;
 		eval { &subs::remote_relay_request($c, { dissemination => 'yes' }); };
 	}, { name => 'task delete relay' });
-	$c->render(json => &subs::task_grabber($papp));
+	my $rendered = defined $papp ? delete $subs::task_render_last{$papp} : undef;
+	$c->render(json => (ref $rendered eq 'HASH' ? $rendered : &subs::task_grabber($papp)));
 }
 
 # GET /manager/appointment_measures

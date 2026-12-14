@@ -977,6 +977,36 @@ sub peer_sign_blob {
 	return $sig ? encode_base64($sig, '') : '';
 }
 
+# Verify one v2 peer signature. Crypt::PK::RSA (CryptX) checks it in this
+# process, which is what the handshake needs: every probe used to write three
+# temp files and fork `openssl pkeyutl`, and each peer calls the route every few
+# minutes. A machine without CryptX falls back to that same openssl command, so
+# the wire format does not change. `pkeyutl -rawin` signs RSASSA-PKCS1-v1_5 over
+# SHA-256; verify_message's own default is PSS, hence the explicit 'v1.5'.
+sub peer_verify_signature {
+	my ($pubkey, $sig, $msg) = @_;
+	return 0 unless defined $pubkey && length $pubkey;
+	return 0 unless defined $sig && length $sig;
+	return 0 unless defined $msg;
+
+	my $in_process = eval {
+		require Crypt::PK::RSA;
+		my $pk = Crypt::PK::RSA->new(\$pubkey);
+		$pk ? ($pk->verify_message($sig, $msg, 'SHA256', 'v1.5') ? 1 : 0) : undef;
+	};
+	return $in_process ? 1 : 0 if defined $in_process;
+
+	my $msg_file = &peer_temp_file('verify_msg');
+	my $sig_file = &peer_temp_file('verify_sig');
+	my $key_file = &peer_temp_file('verify_pub');
+	write_file($msg_file, $msg);
+	write_file($sig_file, $sig);
+	write_file($key_file, $pubkey);
+	my $ok = system('openssl pkeyutl -verify -pubin -inkey ' . &subs::shell_quote($key_file) . ' -rawin -in ' . &subs::shell_quote($msg_file) . ' -sigfile ' . &subs::shell_quote($sig_file) . ' >/dev/null 2>&1') == 0;
+	unlink $msg_file, $sig_file, $key_file;
+	return $ok ? 1 : 0;
+}
+
 # The server half: is this request really from the peer it claims, is the body
 # the one that was signed, was it addressed here, and has the nonce not been
 # seen? A v2 signature binds method, path, stamp, nonce, body digest and
@@ -1034,14 +1064,10 @@ sub peer_verify {
 	# atomic step, so two workers handling a captured request cannot both pass.
 	my $claim = &db_query('insert or ignore into cache (uuid, context, app, server_time, timestamp) values (?,?,?,?,?)', $stamp, 'peer_nonce', '__president', &rightNow(), &rightNow());
 	return 0 unless $claim && $claim->rows;
-	my $msg_file = &peer_temp_file('verify_msg');
-	my $sig_file = &peer_temp_file('verify_sig');
-	my $key_file = &peer_temp_file('verify_pub');
-	write_file($msg_file, &peer_sign_message($c->req->method, $c->req->url->path_query, $ts, $nonce, $body_sha, $audience));
-	write_file($sig_file, $sig);
-	write_file($key_file, $pubkey);
-	my $ok = system('openssl pkeyutl -verify -pubin -inkey ' . &subs::shell_quote($key_file) . ' -rawin -in ' . &subs::shell_quote($msg_file) . ' -sigfile ' . &subs::shell_quote($sig_file) . ' >/dev/null 2>&1') == 0;
-	unlink $msg_file, $sig_file, $key_file;
+	my $ok = &peer_verify_signature(
+		$pubkey, $sig,
+		&peer_sign_message($c->req->method, $c->req->url->path_query, $ts, $nonce, $body_sha, $audience)
+	);
 	unless ($ok) {
 		# a failed verification releases the claim; a replay is still one insert
 		&db_query('delete from cache where context = ? and uuid = ?', 'peer_nonce', $stamp);
