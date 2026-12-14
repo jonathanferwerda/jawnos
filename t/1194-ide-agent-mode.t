@@ -257,19 +257,23 @@ like($defaults_paint_body // '', qr/\.ide_agent_defaults_think_level'\)\.val\(de
 	'and the defaults thinking level');
 like($defaults_paint_body // '', qr/defaults\.auto_approve === 'on'/,
 	'and paints auto-approve only when the stored default is on');
-like($defaults_controls_body // '', qr/var think = \$\('#ide_agent \.ide_agent_defaults_think'\);[\s\S]*?think\.prop\('disabled', !thinks\)/,
+like($defaults_controls_body // '', qr/var think = \$\('\.ide_agent_defaults_think'\);[\s\S]*?think\.prop\('disabled', !thinks\)/,
 	'a model that cannot think disables the defaults thinking switch');
-like($defaults_controls_body // '', qr/var level = \$\('#ide_agent \.ide_agent_defaults_think_level'\);[\s\S]*?level\.prop\('disabled', !thinks \|\| think\.val\(\) !== 'on'\)/,
+like($defaults_controls_body // '', qr/var level = \$\('\.ide_agent_defaults_think_level'\);[\s\S]*?level\.prop\('disabled', !thinks \|\| think\.val\(\) !== 'on'\)/,
 	'and the defaults thinking level');
 like($defaults_toggle_body // '', qr/toggleClass\('closed', !open\)/, 'the Defaults toggle shuts and opens the row');
 like($defaults_toggle_body // '', qr/aria-expanded/, 'and keeps aria-expanded in step');
 like($defaults_toggle_body // '', qr/ideAgentDefaultsPaint\(\)/, 'and paints on open');
 like($js, qr/\$\(document\)\.on\('click', '\.ide_agent_defaults_toggle'/, 'the Defaults toggle is bound (in the navbar, outside #ide_agent)');
-like($js, qr/\$\(document\)\.on\('click', '#ide_agent \.ide_agent_defaults_auto'/, 'the defaults auto-approve toggle is bound');
+like($js, qr/\$\(document\)\.on\('click', '\.ide_agent_defaults_auto'/, 'the defaults auto-approve toggle is bound');
 like($js, qr/data-auto-approve/, 'its held value rides on the button, as the thread toggle does');
-like($js, qr/\$\(document\)\.on\('click', '#ide_agent \.ide_agent_defaults_save'/, 'Save defaults is bound');
-like($js, qr/\$\(document\)\.on\('change', '#ide_agent \.ide_agent_defaults_model'/,
+like($js, qr/\$\(document\)\.on\('click', '\.ide_agent_defaults_save'/, 'Save defaults is bound');
+like($js, qr/\$\(document\)\.on\('change', '\.ide_agent_defaults_model'/,
 	'the defaults model picker is bound');
+like($defaults_paint_body // '', qr/\$\('body'\)\.append\(row\)/,
+	'the paint portals the row to body, out from under the rail overflow/stacking context');
+like($js, qr/function ideAgentDefaultsPlace\b/, 'and placing the overlay under the toggle is its own step');
+like($js, qr/function ideAgentDefaultsClose\b/, 'with a close the mode switch, sidebar and resize can share');
 like($js, qr/ide_agent_defaults_model'.*?\n\tideAgentDefaultsControls\(\);/s,
 	'changing the defaults model only repaints the thinking controls until Save');
 like($defaults_save_body // '', qr/conversation:\s*'__defaults__'/,

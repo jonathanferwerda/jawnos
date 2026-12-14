@@ -59,6 +59,7 @@ function ideAgentSidebarSet(open) {
 	open = !!open;
 	$('#ide').attr('data-ide-sidebar', open ? 'open' : 'closed');
 	try { localStorage.setItem('ide_sidebar_agent', open ? 'open' : 'closed'); } catch (e) { /* a nicety */ }
+	if (!open) { ideAgentDefaultsClose(); }
 	if (open) { ideAgentRefresh(); }
 }
 
@@ -258,23 +259,23 @@ function ideAgentConfigSave(fields) {
 // that cannot reason leaves both thinking controls disabled.
 function ideAgentDefaultsControls() {
 	var thinks = false;
-	var model = $('#ide_agent .ide_agent_defaults_model');
+	var model = $('.ide_agent_defaults_model');
 	if (model.length) {
 		var opt = model.find('option:selected');
 		thinks = (opt.attr('data-thinks') || '0') === '1';
 	}
-	var think = $('#ide_agent .ide_agent_defaults_think');
-	var level = $('#ide_agent .ide_agent_defaults_think_level');
+	var think = $('.ide_agent_defaults_think');
+	var level = $('.ide_agent_defaults_think_level');
 	think.prop('disabled', !thinks);
 	level.prop('disabled', !thinks || think.val() !== 'on');
-	$('#ide_agent .ide_agent_defaults_level_wrap').css('opacity', (!thinks || think.val() !== 'on') ? '.5' : '1');
+	$('.ide_agent_defaults_level_wrap').css('opacity', (!thinks || think.val() !== 'on') ? '.5' : '1');
 }
 
 // The defaults auto-approve button, painted like the thread's: its look is
 // aria-pressed, and the held value rides on the button itself
 // (data-auto-approve) so a click toggles from what is shown, not from a guess.
 function ideAgentDefaultsAutoPaint(mode) {
-	var btn = $('#ide_agent .ide_agent_defaults_auto');
+	var btn = $('.ide_agent_defaults_auto');
 	if (!btn.length) { return; }
 	if (mode !== 'on' && mode !== 'off') {
 		var held = btn.attr('data-auto-approve');
@@ -286,7 +287,15 @@ function ideAgentDefaultsAutoPaint(mode) {
 }
 
 function ideAgentDefaultsPaint() {
-	var dmodel = $('#ide_agent .ide_agent_defaults_model');
+	// Portal the row to <body> once: inside the rail it sits under
+	// overflow:hidden ancestors (and a stacking context the conversation
+	// panel wins), so a fixed overlay there is clipped to a sliver. At body
+	// level the fixed positioning and z-index mean what they say, exactly
+	// as the row menus already rely on. Selectors for the row's controls
+	// are therefore document-scoped, not '#ide_agent ...'.
+	var row = $('.ide_agent_defaults');
+	if (row.length && row.parent()[0] !== document.body) { $('body').append(row); }
+	var dmodel = $('.ide_agent_defaults_model');
 	if (!dmodel.length) { return; }
 	var defaults = (ide_agent_defaults && typeof ide_agent_defaults === 'object') ? ide_agent_defaults : {};
 	var want = defaults.model || '';
@@ -325,18 +334,18 @@ function ideAgentDefaultsPaint() {
 	dmodel.val(want);
 	// '' is the unset default (fall through to the house choice), distinct
 	// from an explicit Off: saving an untouched row must not pin thinking off.
-	$('#ide_agent .ide_agent_defaults_think').val(
+	$('.ide_agent_defaults_think').val(
 		defaults.thinking === 'on' ? 'on' : (defaults.thinking === 'off' ? 'off' : ''));
-	$('#ide_agent .ide_agent_defaults_think_level').val(defaults.thinking_level || '');
+	$('.ide_agent_defaults_think_level').val(defaults.thinking_level || '');
 	var access = defaults.access || '';
 	if (access !== 'off' && access !== 'guard' && access !== 'sandbox') { access = ''; }
-	$('#ide_agent .ide_agent_defaults_access').val(access);
+	$('.ide_agent_defaults_access').val(access);
 	ideAgentDefaultsAutoPaint(defaults.auto_approve === 'on' ? 'on' : 'off');
 	ideAgentDefaultsControls();
 }
 
 function ideAgentDefaultsToggle() {
-	var row = $('#ide_agent .ide_agent_defaults');
+	var row = $('.ide_agent_defaults');
 	if (!row.length) { return; }
 	var open = row.hasClass('closed');
 	row.toggleClass('closed', !open);
@@ -354,7 +363,7 @@ function ideAgentDefaultsToggle() {
 // on open, kept inside the viewport. Re-placed on each open; a resize while
 // open leaves it where it was (the next open re-places it).
 function ideAgentDefaultsPlace() {
-	var row = $('#ide_agent .ide_agent_defaults');
+	var row = $('.ide_agent_defaults');
 	var btn = $('.ide_agent_defaults_toggle')[0];
 	if (!row.length || !btn || !btn.getBoundingClientRect) { return; }
 	var rect = btn.getBoundingClientRect();
@@ -364,14 +373,14 @@ function ideAgentDefaultsPlace() {
 }
 
 function ideAgentDefaultsClose() {
-	var row = $('#ide_agent .ide_agent_defaults');
+	var row = $('.ide_agent_defaults');
 	if (!row.length || row.hasClass('closed')) { return; }
 	row.addClass('closed');
 	$('.ide_agent_defaults_toggle').attr('aria-expanded', 'false');
 }
 
 function ideAgentDefaultsAutoToggle() {
-	var btn = $('#ide_agent .ide_agent_defaults_auto');
+	var btn = $('.ide_agent_defaults_auto');
 	if (!btn.length) { return; }
 	var held = btn.attr('data-auto-approve');
 	if (held !== 'on' && held !== 'off') {
@@ -388,7 +397,7 @@ function ideAgentDefaultsAutoToggle() {
 // takes the returned defaults back without touching the thread's controls.
 function ideAgentDefaultsSave() {
 	var panel = ideAgentPanel();
-	var auto_btn = $('#ide_agent .ide_agent_defaults_auto');
+	var auto_btn = $('.ide_agent_defaults_auto');
 	var auto = auto_btn.attr('data-auto-approve');
 	if (auto !== 'on' && auto !== 'off') {
 		auto = (auto_btn.attr('aria-pressed') === 'true'
@@ -397,10 +406,10 @@ function ideAgentDefaultsSave() {
 	var data = {
 		conversation: '__defaults__',
 		host: panel.data('coding_host') || 'local',
-		model: $('#ide_agent .ide_agent_defaults_model').val() || '',
-		thinking: $('#ide_agent .ide_agent_defaults_think').val() || '',
-		thinking_level: $('#ide_agent .ide_agent_defaults_think_level').val() || '',
-		access: $('#ide_agent .ide_agent_defaults_access').val() || '',
+		model: $('.ide_agent_defaults_model').val() || '',
+		thinking: $('.ide_agent_defaults_think').val() || '',
+		thinking_level: $('.ide_agent_defaults_think_level').val() || '',
+		access: $('.ide_agent_defaults_access').val() || '',
 		auto_approve: auto
 	};
 	$.ajax({
@@ -446,22 +455,22 @@ $(document).on('keydown.ide_agent_defaults', function (e) {
 	if (e.key === 'Escape') { ideAgentDefaultsClose(); }
 });
 
-$(document).on('click', '#ide_agent .ide_agent_defaults_auto', function () {
+$(document).on('click', '.ide_agent_defaults_auto', function () {
 	ideAgentDefaultsAutoToggle();
 });
 
-$(document).on('click', '#ide_agent .ide_agent_defaults_save', function () {
+$(document).on('click', '.ide_agent_defaults_save', function () {
 	ideAgentDefaultsSave();
 });
 
 // The defaults model only repaints the thinking controls here: defaults are
 // explicit-save (see above), so changing the model writes nothing until Save
 // defaults is pressed, unlike the per-thread model picker.
-$(document).on('change', '#ide_agent .ide_agent_defaults_model', function () {
+$(document).on('change', '.ide_agent_defaults_model', function () {
 	ideAgentDefaultsControls();
 });
 
-$(document).on('change', '#ide_agent .ide_agent_defaults_think', function () {
+$(document).on('change', '.ide_agent_defaults_think', function () {
 	ideAgentDefaultsControls();
 });
 
@@ -549,7 +558,7 @@ function ideAgentModelsShow(models, defaults) {
 	// The catalogue was just rebuilt, so any earlier clone in the defaults
 	// picker is stale: clear it to its Default placeholder and let the paint
 	// clone the fresh options (and re-settle the stored defaults) again.
-	var dmodel = $('#ide_agent .ide_agent_defaults_model');
+	var dmodel = $('.ide_agent_defaults_model');
 	if (dmodel.length) {
 		dmodel.empty().append($('<option></option>').val('').attr('data-thinks', '0').text(ideAgentT('Default')));
 		ideAgentDefaultsPaint();
@@ -1467,6 +1476,7 @@ function ideAgentBootWhenReady(mode) {
 function ideAgentModeSet(mode) {
 	if (mode !== 'agent' && mode !== 'files') { return; }
 	if (mode === ideAgentMode()) { return; }
+	ideAgentDefaultsClose();
 	$.ajax({
 		url: '/manager/ide/mode',
 		type: 'POST',
@@ -1718,6 +1728,7 @@ $(document).on('keydown', function (e) {
 });
 $(window).on('resize', function () {
 	if (ide_agent_menu) { ideAgentMenuClose(); }
+	ideAgentDefaultsClose();
 });
 
 $(document).on('click', '.ide_mode_button', function (e) {

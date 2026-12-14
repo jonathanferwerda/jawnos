@@ -121,7 +121,7 @@ like($defaults_apply_body // '', qr/ide_agent_defaults = config\.defaults/, 'and
 like($defaults_apply_body // '', qr/ideAgentDefaultsPaint\(\)/, 'and painted into the defaults row on apply');
 like($defaults_paint_body // '', qr/\$\('#ide_agent \.ide_agent_model'\)/,
 	'the defaults model options are cloned from the thread model select');
-like($defaults_paint_body // '', qr/var dmodel = \$\('#ide_agent \.ide_agent_defaults_model'\);[\s\S]*?dmodel\.val\(want\)/,
+like($defaults_paint_body // '', qr/var dmodel = \$\('\.ide_agent_defaults_model'\);[\s\S]*?dmodel\.val\(want\)/,
 	'the paint sets the defaults model from the stored defaults');
 like($defaults_paint_body // '', qr/\.ide_agent_defaults_think'\)\.val\(\s*defaults\.thinking/s,
 	'and the defaults thinking switch');
@@ -137,9 +137,9 @@ unlike($defaults_paint_body // '', qr/\$\('#ide_agent \.ide_agent_think_level'\)
 	'nor the thread level picker');
 unlike($defaults_paint_body // '', qr/\.ide_agent_auto_approve/,
 	'nor the thread auto-approve button');
-like($defaults_controls_body // '', qr/var think = \$\('#ide_agent \.ide_agent_defaults_think'\);[\s\S]*?think\.prop\('disabled', !thinks\)/,
+like($defaults_controls_body // '', qr/var think = \$\('\.ide_agent_defaults_think'\);[\s\S]*?think\.prop\('disabled', !thinks\)/,
 	'the defaults thinking controls follow whether the defaults model can think');
-like($defaults_controls_body // '', qr/var level = \$\('#ide_agent \.ide_agent_defaults_think_level'\);[\s\S]*?level\.prop\('disabled'/,
+like($defaults_controls_body // '', qr/var level = \$\('\.ide_agent_defaults_think_level'\);[\s\S]*?level\.prop\('disabled'/,
 	'and the defaults level follows the defaults thinking switch');
 like($defaults_save_body // '', qr/conversation:\s*'__defaults__'/,
 	'saving defaults posts the __defaults__ conversation');
