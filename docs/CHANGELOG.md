@@ -5,6 +5,12 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-14
 
+- v0.1.5906 - workspaces: keep the peer list peers-only and the close on the head
+- workspaces: integrate health, panel, help and the Guide query
+- Guide: add read-only workspace_query for desks, windows and machines
+- help: add a Workspaces topic and refresh the workspace docs
+- workspaces: a tabbed switcher with thumbnails, counts and host health
+- workspaces: join desks to machine health, keep private windows out of rosters
 - v0.1.5905 - music: the native picture is authorized by a route-owned token
 - v0.1.5904 - video: the native bench matches a truncated QtWebEngine renderer
 - v0.1.5903 - desktop: fling toggles the chat, boomerangs home, and does not wake a terminal

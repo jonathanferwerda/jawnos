@@ -962,8 +962,12 @@ function jawnosWorkspaceMachinesMerge(fresh) {
 	fresh = $.isArray(fresh) ? fresh : [];
 	var old = $.isArray(jawnosWorkspaceSources.machines) ? jawnosWorkspaceSources.machines : [];
 	var by = {}, out = [];
+	var me = (typeof jawnosWorkspaceSignatorial == 'function') ? jawnosWorkspaceSignatorial() : '';
 	var add = function (m) {
 		if (!m || typeof m != 'object') { return; }
+		// The Machines tab paints this machine's own row from `local`; the peer
+		// list is peers only, as it was before the status read joined it.
+		if (me && m.signatorial && String(m.signatorial) == String(me)) { return; }
 		var key = String(m.signatorial || m.uuid || m.manager || m.hostname || '');
 		if (!key) { out.push($.extend({}, m)); return; }
 		if (!by[key]) { by[key] = $.extend({}, m); out.push(by[key]); return; }
