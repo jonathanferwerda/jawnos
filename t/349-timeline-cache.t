@@ -1,5 +1,7 @@
-# tests-for: public/js/manager/manager/07_timeshift.js public/js/manager/windows/00_store.js public/js/manager/clothesline/01_timeline.js
-# covers:    a reload paints the last view before the first appointment_viewer
+# tests-for: public/js/manager/manager/07_timeshift.js public/js/manager/windows/00_store.js public/js/manager/clothesline/01_timeline.js lib/JawnOS/Domain/Resolve.pm
+# covers:    a slide writes its exact moment back as a full ISO stamp, never the
+#            floored two-unit relative reading that jumped the view forward and
+#            then anchored every later slide; a reload paints the last view before the first appointment_viewer
 #            answer, but only when it is honestly the same view: the request's
 #            inputs must still match, and a "now" view must be younger than its
 #            own scope (5m scope -> five minutes, 10m -> ten, capped); an
@@ -23,6 +25,7 @@ my $root     = repo_root();
 my $timeshift = read_file("$root/public/js/manager/manager/07_timeshift.js");
 my $store     = js_source('public/js/manager/windows/00_store.js');
 my $timeline  = js_source('public/js/manager/clothesline/01_timeline.js');
+my $resolve   = read_file("$root/lib/JawnOS/Domain/Resolve.pm");
 
 # --- the record and the freshness policy ------------------------------------
 like($timeshift, qr/var JAWNOS_TIMELINE_CACHE_IDENTITY = 'timeline_view';/,
@@ -232,11 +235,54 @@ JS
 	is($rc, 0, 'the signature, anchoring, TTL and recentring hold in a bare context');
 }
 
+# --- a slide writes back the exact moment, not a floored relative -------------
+# quality_inventory floors to its two largest units ("3d 20h"): minutes
+# dropped for a centre days away, so the settle poll re-anchored that string
+# to now and the view jumped forward by the dropped amount, and every later
+# slide inside the quantum wrote the same string back - anchored for good.
+like($timeline, qr/function timelineMachineStamp\(ms\)/,
+	'a slide stamps its moment in full');
+like($timeline, qr/var ts = timelineMachineStamp\(response\.appts\['__specs'\]\['time_machine_timestamp'\]\);/,
+	'and the scroller writes that stamp into the time machine');
+unlike($timeline, qr/var ts = quality_inventory\(/,
+	'never the floored relative reading');
+like($resolve, qr/\(\\d\{4\}\)-\(\\d\{2\}\)-\(\\d\{2\}\)\[t \]/,
+	'the server reads a full ISO moment first');
+
+if ($node && -x $node) {
+	my ($stamp_fn) = $timeline =~ /(function timelineMachineStamp\(ms\) \{.*?\n\})\n/s;
+	ok($stamp_fn, 'the stamp helper can be lifted out whole');
+	if ($stamp_fn) {
+		my ($fh, $harness) = tempfile(SUFFIX => '.js', UNLINK => 1);
+		print $fh <<'JS';
+global.numeral = function (v) { return { value: function () { return Number(v); } }; };
+JS
+		print $fh "$stamp_fn\n";
+		print $fh <<'JS';
+var failures = 0;
+function check(name, ok) { if (!ok) { failures++; console.log('FAIL ' + name); } }
+var target = new Date(2026, 11, 10, 18, 40, 37).getTime();
+var stamp = timelineMachineStamp(target);
+check('the stamp names the exact second', /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}[+-]\d{2}:\d{2}$/.test(stamp));
+check('and parses back to the same millisecond', Date.parse(stamp) === target);
+var other = new Date(2026, 11, 10, 18, 50, 0).getTime();
+check('ten minutes on stamps ten minutes on', Date.parse(timelineMachineStamp(other)) - Date.parse(stamp) === 563000);
+process.exit(failures ? 1 : 0);
+JS
+		close $fh;
+		my $out = `$node "$harness" 2>&1`;
+		my $rc = $? >> 8;
+		diag($out) if $rc;
+		is($rc, 0, 'the stamp round-trips a slid-to moment exactly');
+	}
+}
+
 # --- and every touched script parses ----------------------------------------
 if ($node && -x $node) {
 	foreach my $file (qw(
 		public/js/manager/manager/07_timeshift.js
 		public/js/manager/windows/00_store.js
+		public/js/manager/clothesline/01_timeline.js
 	)) {
 		my $out = `$node --check "$root/$file" 2>&1`;
 		my $rc = $? >> 8;

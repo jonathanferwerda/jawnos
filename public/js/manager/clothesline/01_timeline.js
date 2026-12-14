@@ -143,6 +143,25 @@ function timelineSettleFetch() {
 	}, clothesLineRest + 40);
 }
 
+// The exact moment a slide lands on, written back into #time_machine as a
+// full ISO stamp with its offset - the form subs::resolve_when reads first,
+// so the server puts the view back on precisely this moment. The relative
+// reading this replaces (quality_inventory) floors to its two largest units:
+// a centre days away lost its minutes, so the settle poll re-anchored the
+// truncated string to now and the view jumped forward by the dropped amount
+// - and every later slide smaller than that quantum wrote the same string
+// back, leaving the view anchored where the jump had put it.
+function timelineMachineStamp(ms) {
+	var d = new Date(numeral(ms).value());
+	var pad = function(n) { return (n < 10 ? '0' : '') + n; };
+	var offset = -d.getTimezoneOffset();
+	var sign = offset < 0 ? '-' : '+';
+	offset = Math.abs(offset);
+	return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate())
+		+ 'T' + pad(d.getHours()) + ':' + pad(d.getMinutes()) + ':' + pad(d.getSeconds())
+		+ sign + pad(Math.floor(offset / 60)) + ':' + pad(offset % 60);
+}
+
 function timelineScroller(data) {
 	var wp = 0;
 	var span = response.appts['__specs']['end'] - response.appts['__specs']['start'];
@@ -180,7 +199,7 @@ function timelineScroller(data) {
 		response.appts['__specs']['fetch_start'] = numeral(response.appts['__specs']['fetch_start']).value() - sdiff;
 	}
 
-	var ts = quality_inventory(numeral(response.appts['__specs']['time_machine_timestamp']).value() );
+	var ts = timelineMachineStamp(response.appts['__specs']['time_machine_timestamp']);
 	if (!$('#time_machine').is(':focus') && (data.mousediff || data['source'] == 'smoothScroll')) {
 		$('#time_machine').val(ts)
 		localStorage.setItem('time_machine', ts);
