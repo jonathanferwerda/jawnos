@@ -1233,6 +1233,16 @@ function helpDoAction(a, cb, turn, panel) {
 					});
 					windows = $.grep(windows, function (w) { return !hidden[w.key]; });
 				}
+				// The read only needs the semantic fields; icons and share links would
+				// make the GET body needlessly long and are not part of this answer.
+				windows = $.map(windows || [], function (w) {
+					if (!w || !w.app) { return null; }
+					return {
+						app: w.app, title: w.title || '', workspace: w.workspace || '',
+						workspaces: w.workspaces || '', visible: w.visible || '',
+						size: w.size || '', activity: w.activity || ''
+					};
+				});
 				local = JSON.stringify({
 					active: active ? { id: active.id, name: active.name } : null,
 					desks: $.grep(desks, function (d) { return !!d; }),

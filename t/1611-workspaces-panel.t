@@ -104,6 +104,8 @@ like($space, qr/workspace_minimap_strip/, 'minimised windows fall to a bottom st
 like($space, qr/workspace_minimap_grid/, 'a remote desk is a grid of its roster');
 like($space, qr/workspace_minimap_count/, 'a remote grid carries its count');
 like($space, qr/jawnosWorkspacePrivateWindow\(win\)/, 'a private window is skipped');
+like($space, qr/function jawnosWorkspaceMachinesMerge/, 'the status health and machines identity merge by signatorial');
+like($space, qr/jawnosWorkspaceMachinesMerge\(machines\)/, 'the status read merges into the machines list');
 like($space, qr/attr\('data-private'\) == 'yes'/, 'the private window attribute is read');
 like($space, qr/getAttribute\('data-private-mode'\) == 'yes'/, 'private mode is skipped');
 like($space, qr/getAttribute\('data-private-place'\) == 'yes'/, 'and a private place too');

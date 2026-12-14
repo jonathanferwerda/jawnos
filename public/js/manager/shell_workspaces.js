@@ -955,6 +955,27 @@ function jawnosWorkspaceWidgetSync() {
 // on demand, and a second press on the same source returns to its desk.
 var jawnosWorkspaceSources = { rooms: null, machines: null, loading: false, at: 0 };
 
+// The status read carries health, the machines read carries the peer's uuid and
+// Manager address. Neither may erase the other: merge by signatorial and keep
+// the fields each source owns.
+function jawnosWorkspaceMachinesMerge(fresh) {
+	fresh = $.isArray(fresh) ? fresh : [];
+	var old = $.isArray(jawnosWorkspaceSources.machines) ? jawnosWorkspaceSources.machines : [];
+	var by = {}, out = [];
+	var add = function (m) {
+		if (!m || typeof m != 'object') { return; }
+		var key = String(m.signatorial || m.uuid || m.manager || m.hostname || '');
+		if (!key) { out.push($.extend({}, m)); return; }
+		if (!by[key]) { by[key] = $.extend({}, m); out.push(by[key]); return; }
+		$.each(m, function (k, v) {
+			if (v !== undefined && v !== null && v !== '') { by[key][k] = v; }
+		});
+	};
+	$.each(old, function (i, m) { add(m); });
+	$.each(fresh, function (i, m) { add(m); });
+	return out;
+}
+
 function jawnosWorkspaceSourcesLoad() {
 	if (jawnosWorkspaceSources.loading) { return; }
 	jawnosWorkspaceSources.loading = true;
@@ -974,7 +995,7 @@ function jawnosWorkspaceSourcesLoad() {
 		jawnosWorkspaceSources.rooms = (response && response.rooms) || [];
 	}).fail(function () { jawnosWorkspaceSources.rooms = []; }).always(done);
 	$.getJSON('/manager/shell/machines', function (response) {
-		jawnosWorkspaceSources.machines = (response && response.machines) || [];
+		jawnosWorkspaceSources.machines = jawnosWorkspaceMachinesMerge((response && response.machines) || []);
 	}).fail(function () {
 		// Unknown liveness must not read as "every host is gone": HostOnline
 		// treats a null list as "the host is still there", so a failed read
@@ -1179,7 +1200,13 @@ function jawnosWorkspacePrivateMode() {
 }
 
 function jawnosWorkspacePrivateWindow(win) {
-	return $(win).attr('data-private') == 'yes';
+	win = $(win);
+	if (win.attr('data-private') == 'yes' || win.attr('data-private-mode') == 'yes') { return true; }
+	var unlocked = false;
+	win.find('[unlock]').each(function () {
+		if (String($(this).attr('unlock') || '').length) { unlocked = true; return false; }
+	});
+	return unlocked;
 }
 
 // A desk's open windows as a count. Local windows are the truth while this
@@ -1578,23 +1605,23 @@ function jawnosWorkspaceWidgetPanelBuild(panel) {
 	panel.empty();
 	/* The switcher can be the whole glass on a phone; a corner close is the
 	   way back to the taskbar and dock without leaving the page. */
-	/* The switcher's rows and tabs can be wider than the glass; a fixed close
-	   on the body is the one place it can always be pressed. */
+	/* The close belongs to the sticky head, so it stays on the panel while the
+	   body scrolls and goes away with the panel instead of floating on the desk. */
 	$('.taskbar_panel_close').remove();
+	var active = jawnosShellActiveWorkspace();
+	var top = $('<div class="taskbar_panel_top"></div>');
 	$('<button type="button" class="taskbar_panel_close" aria-label="Close" title="Close">\u00d7</button>')
 		.on('click', function (e) {
 			e.preventDefault();
 			e.stopPropagation();
 			if (typeof jawnosTaskbarPanelClose === 'function') { jawnosTaskbarPanelClose(); }
 		})
-		.appendTo(document.body);
-	var active = jawnosShellActiveWorkspace();
+		.appendTo(top);
 	// A sticky head names the desk in front; the tab strip under it says which
 	// part of the house is on screen. One sticky wrapper keeps the two together
 	// while the body scrolls, with no gap for content to show through.
-	panel.append($('<div class="taskbar_panel_top"></div>')
-		.append(jawnosWorkspacePanelHead(active))
-		.append(jawnosWorkspacePanelTabs()));
+	top.append(jawnosWorkspacePanelHead(active)).append(jawnosWorkspacePanelTabs());
+	panel.append(top);
 	var body = $('<div class="taskbar_panel_body"></div>');
 	panel.append(body);
 	if (jawnosWorkspaceUiState.tab == 'desks') { jawnosWorkspacePanelDesks(body, active); }
@@ -1639,7 +1666,7 @@ function jawnosWorkspaceStatusMerge(status) {
 	state.status_fallback = false;
 	jawnosWorkspaceSources.at = state.status_at;
 	var machines = jawnosWorkspaceList(status.machines);
-	if (machines) { jawnosWorkspaceSources.machines = machines; }
+	if (machines) { jawnosWorkspaceSources.machines = jawnosWorkspaceMachinesMerge(machines); }
 	var rooms = jawnosWorkspaceList(status.rooms);
 	if (rooms) { jawnosWorkspaceSources.rooms = rooms; }
 	var desks = jawnosWorkspaceList(status.desks)

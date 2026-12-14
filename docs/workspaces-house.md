@@ -141,8 +141,8 @@ phone at high CPU is not shown as merely "online". `subs::workspace_status_read`
   the panel.
 - `machines` merges the levels snapshot by signatorial with the peer lister, carrying
   `usage` (cpu/cpu_scope/mem/cores), `battery` (percentage/status/pph/eta), `seen`, `stale` (seen
-  older than five minutes) and `load1`/`load_known` from a crew advert. A missing or zero load is
-  unknown, not idle.
+  older than five minutes), the peer's `uuid`/`manager` for Open Manager, and `load1`/`load_known`
+  from a crew advert. A missing or zero load is unknown, not idle.
 - `local` is this machine's own row, for its chip.
 - `rooms` is the same newest-first room list `GET /manager/shell/rooms` returns.
 
@@ -252,19 +252,21 @@ otherwise. The guest never stores the machine's rectangle.
 
 ## The switcher
 
-The Workspaces panel is the switcher. Its Workspaces section lists the desks and marks the one in front,
-Saved lists the saved rooms, Machines lists the other machines with an online dot, and Remote windows
-holds the windows other machines have open. The pool is grouped under the desk, then under the machine
-that wrote the roster; a row names that machine's online, offline, stale or cached state, and opens the
-live share while it is beaming or that machine's Manager otherwise. Stale means the cached roster is
-older than fifteen minutes; cached means it is still fresh but the house read no longer names it. A
-corner close button puts the panel away, and Reload page at its foot reads the manager again.
+The Workspaces panel is the switcher. It has four tabs: **Desks**, **Remote**, **Saved** and
+**Machines**. Desks lists each desk with a small semantic mini-map of what is open, its window and
+minimised counts, and the host's CPU, RAM and battery when known; it marks the one in front. Remote
+groups the windows other machines have open by desk and then by machine; each group is folded until
+opened, names the machine's online, offline, stale or cached state, and shows its health and six
+windows at a time. Saved lists the console's rooms with their window count and age. Machines lists
+this machine and the peers with health, last-seen and Open Manager. A corner close button puts the
+panel away, and Reload page at its foot reads the manager again.
 
-Each desk in the pool carries Make this machine the host when another machine hosts it (or nobody
-does), and Release this desk wherever it has a host. Each machine's rows carry Forget, which drops that
-machine's cache entry for every desk and tombstones its roster for the one on screen, leaving the desk
-and every other machine's rows alone. The local bar always shows the local windows: another machine's
-windows are never painted on it, and nothing in the pool touches the local desks until a row is pressed.
+Each desk in Remote carries Make this machine the host when another machine hosts it (or nobody
+does), and Release this desk wherever it has a host. Each machine's group carries Forget, which drops
+that machine's cache entry for every desk and tombstones its roster for the one on screen, leaving the
+desk and every other machine's rows alone. The local bar always shows the local windows: another
+machine's windows are never painted on it, and nothing in the pool touches the local desks until a row
+is pressed.
 
 ## One window per app
 
@@ -281,8 +283,9 @@ resets per canvas (`public/js/manager/marker/02_input_panel.js:91`).
 
 - Per-window CPU is not available: a browser window is not a process, so there is no CPU figure to read
   for one. On Android the machine's CPU reading covers JawnOS only.
-- A row's picture is semantic unless its host is beaming live: without Share live it is the roster's
-  themed icon and title, not a thumbnail, and a press opens the machine's Manager.
+- A desk's picture is a semantic mini-map, not a live pixel thumbnail: a local desk uses its
+  windows' own on-screen boxes, a remote desk uses its roster's themed icons and titles, and a live
+  picture exists only while the host is beaming with Share live.
 - The house row carries each desk's semantic roster and every machine's roster for it, not pixels. A
   row in the switcher's Remote windows pool opens the live picture only while that machine has
   pressed Share live; otherwise it opens the machine's Manager. The taskbar itself never paints

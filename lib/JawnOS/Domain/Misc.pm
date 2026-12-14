@@ -684,6 +684,8 @@ sub workspace_status_read {
 		return {
 			signatorial => $sig,
 			hostname    => (($m->{'hostname'} || '') ne '' ? $m->{'hostname'} : ($rm->{'hostname'} || $sig)),
+			uuid        => ($rm->{'uuid'} || ''),
+			manager     => ($rm->{'manager'} || ''),
 			device      => ($m->{'device'} || $rm->{'device'} || ''),
 			online      => ($is_local || $listed_online || $fresh) ? 1 : 0,
 			seen        => 0 + $seen,

@@ -5574,10 +5574,10 @@ body.dark_theme .inventory_details {
 /* The workspaces switcher covers the bars on a phone; its corner close is
    the way back to the taskbar and dock. */
 .taskbar_panel_close {
-	position: fixed;
-	top: 140px;
-	right: 12px;
-	z-index: 2147483647;
+	position: absolute;
+	top: 8px;
+	right: 8px;
+	z-index: 5;
 	width: 28px;
 	height: 28px;
 	padding: 0;
@@ -5632,6 +5632,7 @@ body.dark_theme .inventory_details {
 	align-items: baseline;
 	justify-content: space-between;
 	gap: 8px;
+	padding-right: 32px;
 }
 .taskbar_panel_head h4 {
 	margin: 0;
