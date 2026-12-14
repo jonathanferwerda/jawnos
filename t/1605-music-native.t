@@ -981,6 +981,9 @@ ok(ref $route eq 'CODE', 'the MSE websocket route is registered');
 	}), 'the native audio-engine run announces its stream');
 	my ($stream) = grep { ($_->{'type'} // '') eq 'stream' } sent_texts($c);
 	ok($stream->{'native'}, 'the stream stays native');
+	my ($audio_plan) = grep { ($_->{'action'} // '') eq 'plan' && ref $_->{'plan'} eq 'HASH' } reverse engine_requests($vlog);
+	ok($audio_plan, 'the audio-engine run asked the engine to plan');
+	is($audio_plan->{'plan'}{'mux_audio'}, 0, 'and its plan leaves the sound to jawn-audio');
 
 	$c->{'handlers'}{'text'}->($c, encode_json({
 		type => 'control', action => 'state', seq => 30,
@@ -1225,6 +1228,9 @@ ok(ref $route eq 'CODE', 'the MSE websocket route is registered');
 	ok(!exists $stream->{'native'}, 'the relay stream frame has no native marker');
 	ok(!exists $stream->{'sink_port'}, 'and no sink port');
 	ok(!exists $stream->{'native_token'}, 'and no native token');
+	my ($relay_plan) = grep { ($_->{'action'} // '') eq 'plan' && ref $_->{'plan'} eq 'HASH' } reverse engine_requests($log);
+	ok($relay_plan, 'the browser-audio run planned the engine');
+	is($relay_plan->{'plan'}{'mux_audio'}, 1, 'and its plan keeps the sound in the muxed stream');
 	is_deeply([ native_record_files() ], [], 'a non-native start writes no record');
 
 	# A non-native state reply keeps its old shape: no native fields.

@@ -193,7 +193,6 @@ Manager::app->routes->get('/manager/music' => sub ($c) {
 	# carries the token and stays open.
 	my $unlocked = &Manager::media_unlock_open($c, 'music') ? 1 : 0;
 	my $unlock = $unlocked ? $c->param('unlock') : '';
-	my $content_cache = &subs::jawn_version() . ($unlocked ? '-unlocked' : '-locked');
 	my $port = $c->req->url->base->port;
 	# The opener names the stamp its window will wear (a restore paints the
 	# stored shell at that stamp first); the render must wear the same one
@@ -213,6 +212,10 @@ Manager::app->routes->get('/manager/music' => sub ($c) {
 	my $settings = &subs::settings_grabber({ app => 'music' });
 	$settings->{'artist'} = eval { return decode_json $settings->{'artist'} } || [];
 	$settings->{'album'} = eval { return decode_json $settings->{'album'} } || [];
+	# The shell carries the video setting (local_audio and the rest), so its
+	# cache key names that value. A change misses the old shell instead of
+	# replaying its browser-audio attributes on the next open.
+	my $content_cache = &music_content_cache_key(&subs::jawn_version() . ($unlocked ? '-unlocked' : '-locked'), $settings);
 	if (($settings->{'library'} || '') ne 'local' && ($c->param('remoted') || '') ne 'yes' && !$handed_list) {
 		my $rm = &subs::db_query('select * from remote_machines where uuid=? and connection=?', $settings->{'library'}, 'active')->hashes->[0];
 		if ($rm->{'uuid'}) {

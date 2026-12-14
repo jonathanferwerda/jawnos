@@ -3916,6 +3916,13 @@ async function musicInit(method) {
 	// curve lives; fetch it once per opened window so a saved EQ is applied even
 	// if the drawer is never opened.
 	if (audio_sheet.length && !audio_sheet.children().length) { try { await musicAudioPanelLoad(false); } catch (e) {} }
+	// The video setting decides the next MSE hello's audio path, and the hidden
+	// #music_video_data can be older than a saved change (a cached shell, or a
+	// page that was already open when another surface saved it). Read the
+	// current value before the restored track opens its socket, so the hello
+	// carries audio_engine when local_audio is Engine instead of pinning the
+	// browser path from the markup.
+	try { await musicVideoLoad(); } catch (e) {}
 	if (init_window) { musicWindowBind(init_window); }
 	if (method != 'search') {
 		// a restored window comes back with the setting the server last saved;
@@ -4157,10 +4164,9 @@ async function musicInit(method) {
 	}
 	var mc = musicConfigSheet('music_configuration');
 	if (mc.is(':visible')) { musicConfigFloat(mc); }
-	// the video setting rides in the window markup, so the enhancement and the
-	// remote list are right before the Audio drawer is ever opened
+	// the video setting was read fresh above; this pass fills the remote list
+	// before the Audio drawer is ever opened
 	if (init_window) { musicWindowBind(init_window); }
-	musicVideoLoad();
 	musicVideoMachinesLoad();
 	musicRemotePaint();
 	music_transport_window_ready = true;
@@ -12941,20 +12947,36 @@ function musicEngineRowsApply() {
 	});
 }
 
-function musicVideoLoad() {
+async function musicVideoLoad() {
 	var el = (typeof musicScopedEl == 'function' ? musicScopedEl('music_video_data') : document.getElementById('music_video_data'));
-	if (!el) { return; }
-	musicVideoSet({
-		preset: el.getAttribute('preset'),
-		sharpen: el.getAttribute('sharpen'),
-		quality: el.getAttribute('quality'),
-		fps: el.getAttribute('fps'),
-		remote_engine: el.getAttribute('remote_engine'),
-		local_engine: el.getAttribute('local_engine'),
-		local_audio: el.getAttribute('local_audio'),
-		me: el.getAttribute('me'),
-		fx: el.getAttribute('fx')
-	});
+	// The hidden attributes are the shell's copy of the setting; a shell can be
+	// older than a saved change, so ask the route for the current value first.
+	// The attributes stay the fallback for a relayed render or an older server.
+	var v = null;
+	try {
+		var fresh = await $.ajax({ url: '/music/video/outputs', type: 'GET', dataType: 'json', cache: false });
+		if (fresh && fresh.settings && typeof fresh.settings === 'object') {
+			v = fresh.settings;
+			if (fresh.mvo) { music_video.mvo = fresh.mvo; }
+			if (fresh.me !== undefined) { music_video.me = (fresh.me === 0 || fresh.me === 'off' || fresh.me === false) ? 0 : 1; }
+		}
+	}
+	catch (e) { v = null; }
+	if (!v) {
+		if (!el) { return; }
+		v = {
+			preset: el.getAttribute('preset'),
+			sharpen: el.getAttribute('sharpen'),
+			quality: el.getAttribute('quality'),
+			fps: el.getAttribute('fps'),
+			remote_engine: el.getAttribute('remote_engine'),
+			local_engine: el.getAttribute('local_engine'),
+			local_audio: el.getAttribute('local_audio'),
+			me: el.getAttribute('me'),
+			fx: el.getAttribute('fx')
+		};
+	}
+	musicVideoSet(v);
 	musicVideoPaint();
 	musicVideoEnhanceApply();
 	musicAudioFxLoad();

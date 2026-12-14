@@ -35,7 +35,6 @@ Manager::app->routes->post('/music/search' => sub ($c) {
 	# the window's own unlock token, not the secret in settings: a fresh open
 	# has none and lists no sealed track; the refresh after a phone signs does
 	my $unlocked = &Manager::media_unlock_open($c, 'music') ? 1 : 0;
-	my $content_cache = &subs::jawn_version() . ($unlocked ? '-unlocked' : '-locked');
 	# the lit folder buttons from the window, by location name, so the machine
 	# that walks the folders looks in the ones the panel shows as on. No param
 	# at all means the stored toggles still decide; an empty list means nothing
@@ -172,6 +171,9 @@ Manager::app->routes->post('/music/search' => sub ($c) {
 
 	$settings->{'artist'} = eval { return decode_json $settings->{'artist'} } || [];
 	$settings->{'album'} = eval { return decode_json $settings->{'album'} } || [];
+	# A search writes the shell under the same video-keyed subcontext the
+	# /manager/music read looks for; new_settings may have just changed it.
+	my $content_cache = &music_content_cache_key(&subs::jawn_version() . ($unlocked ? '-unlocked' : '-locked'), $settings);
 	# the window this render draws. A fresh search always starts at the top (the
 	# shell it caches must carry the initial slice); the client asks for other
 	# slices on its own route.

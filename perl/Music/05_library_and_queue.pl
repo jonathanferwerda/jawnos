@@ -5,6 +5,7 @@ no warnings 'uninitialized';
 use feature 'signatures';
 
 use Mojo::JSON qw(decode_json encode_json);
+use Digest::SHA qw(sha1_hex);
 
 our ($music_device, $music_files, $music_permissive);
 
@@ -336,6 +337,19 @@ sub music_queue_file_visible($name, $permissive) {
 	return 1 if &playable_name($name);
 	return 0 unless ($permissive == 1 || &music_app_visible($name)) && &playable_enc_name($name);
 	return 1;
+}
+
+# The Music shell bakes the video setting into #music_video_data, so a cached
+# shell is only valid for the video value it was built with. Keying it by the
+# code revision and queue alone served the old `local_audio` after the setting
+# changed: the page asked for the browser's sound while the stored rows said
+# engine, and the probe/plan never took the audio-engine path. A short digest
+# keeps the settings subcontext small; an unchanged value keeps the same key,
+# and local_audio/local_engine/quality/fps each change it.
+sub music_content_cache_key($base, $settings) {
+	my $video = (ref $settings eq 'HASH') ? $settings->{'video'} : undef;
+	$video = '' unless defined $video && !ref $video;
+	return $base . '-v' . substr(sha1_hex($video), 0, 16);
 }
 
 sub music_search($data) {
