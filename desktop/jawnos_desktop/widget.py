@@ -299,6 +299,8 @@ class FloatingJawn:
         self.last_error = ""
         self.state_loaded = False
         self.bubble_timer = 0
+        self.tap_timer = 0
+        self.last_tap_at = 0.0
         self.drag = None
         self.drag_moved = False
         self.stop_event = threading.Event()
@@ -664,9 +666,38 @@ class FloatingJawn:
             self.manual_spot = (left, top)
             save_layout(left, top, self.spots, manual=True)
         elif self.drag:
-            self._status_bubble()
+            self._tap()
         self.drag = None
         return True
+
+    def _tap(self):
+        """A single tap shows the status; a second inside the beat listens.
+
+        The single-tap bubble waits out the double-tap beat so a double tap
+        never flashes a status line before it arms the listener."""
+        now = time.time()
+        if now - self.last_tap_at <= 0.32:
+            self.last_tap_at = 0.0
+            if self.tap_timer:
+                GLib.source_remove(self.tap_timer)
+                self.tap_timer = 0
+            self._listen_from_tap()
+            return
+        self.last_tap_at = now
+        if self.tap_timer:
+            GLib.source_remove(self.tap_timer)
+        self.tap_timer = GLib.timeout_add(320, self._single_tap)
+
+    def _single_tap(self):
+        self.tap_timer = 0
+        self._status_bubble()
+        return False
+
+    def _listen_from_tap(self):
+        if self.listening:
+            self.show_bubble('Listening for \u201c%s\u201d.' % self.mode_label)
+            return
+        self._toggle_listening()
 
     def _status_bubble(self):
         if not self.listening:
@@ -1405,6 +1436,9 @@ class FloatingJawn:
         if self.desktop_timer:
             GLib.source_remove(self.desktop_timer)
             self.desktop_timer = 0
+        if self.tap_timer:
+            GLib.source_remove(self.tap_timer)
+            self.tap_timer = 0
         if self.layout_monitor:
             try:
                 self.layout_monitor.cancel()

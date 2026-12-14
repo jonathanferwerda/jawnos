@@ -5,7 +5,7 @@
 #             Enter asks the Guide in place — the panel stays closed and only
 #             the latest question and answer are kept — an open icon still
 #             opens the full chat), the tired greeting opener is plain, a
-#             double-click starts a live conversation, and voice retrieval
+#             double-click arms the wake listener, and voice retrieval
 #             waits out a breath — a 1.7s recorder hangover plus a
 #             continuation merge several holds deep.
 
@@ -68,7 +68,7 @@ like($manager_ep, qr/--thejawn-arrow-x/, 'the tail follows the face when the bub
 like($companion, qr/--thejawn-arrow-y/, 'the side tail follows the face vertically');
 unlike($manager_ep, qr/hint="[^"]*double-click to talk/, 'no hover hint teaches the double-click');
 like($manager_ep, qr/aria-label="[^"]*"/, 'the companion is still named to assistive tech');
-like($topic, qr/double-click him to talk/, 'the topic teaches double-click conversation');
+like($topic, qr/double-click him to start listening/, 'the topic teaches double-click listening');
 like($topic, qr/Open the Guide chat/, 'the topic claims the open icon');
 
 # ------------------------------------------------------------- pure helpers

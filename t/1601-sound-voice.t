@@ -136,6 +136,8 @@ like($widget, qr{surface:webui}, 'the native menu offers the WebUI Jawn');
 like($widget, qr{Change outfit}, 'the native outfit command is renamed');
 unlike($widget, qr{self\.close}, 'the native widget has no X button');
 like($widget, qr{def _bubble_interacted}, 'a native bubble interaction resets its clock');
+like($widget, qr{def _tap}, 'a native tap waits out the double-tap beat');
+like($widget, qr{def _listen_from_tap}, 'and the second tap arms the listener');
 like($widget, qr{show_bubble\(self, text, seconds=10\)}, 'the native bubble hides after ten seconds');
 unlike($widget, qr{self\.badge}, 'the native widget has no text badge above the face');
 like($companion, qr{function thejawnVoiceStop}, 'the companion can stop the listener');

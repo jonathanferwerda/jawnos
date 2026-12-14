@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-14
 
+- v0.1.5855 - desktop: a double tap arms the listener instead of opening the Guide
 - v0.1.5853 - workspaces: the active desk keeps its taskbar and dock, and a new desk inherits the misc pair
 - v0.1.5852 - video: a native picture window for the composite experiment
 - v0.1.5851 - desktop: give the overlay start enough time to write its pid

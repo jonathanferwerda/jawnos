@@ -5,8 +5,8 @@
 #            manager shell by the same persona rig Health uses, a pointer
 #            drag that remembers its spot in the panels store and never
 #            counts as a click, a click/Enter that toggles his speech
-#            bubble, and a double-click that opens the existing Guide
-#            associate (slice 9), and the living-desktop manners: the eyes follow
+#            bubble, and a double-click that arms the wake listener instead
+#            of opening the Guide (slice 9), and the living-desktop manners: the eyes follow
 #            the pointer, a tickle builds from perturbed to annoyed to raging and then he hides, and a window
 #            that covers him sends him to the nearest free spot (or the nearest
 #            window spot when the desktop is full). Slice 15 adds the living desktop: a
@@ -115,10 +115,13 @@ like($companion, qr/thejawnCompanionSuppressClickUntil = 0;/, 'a fresh press cle
 unlike($companion, qr/setTimeout\(function \(\) \{ thejawnCompanionMovedPx = 0; \}, 0\)/,
 	'a drag no longer clears its distance before the click');
 like($companion, qr/areas: thejawnCompanionAreas/, 'the usual spots ride the panels store');
-like($companion, qr/function thejawnCompanionOpen/, 'the double-click has its own opener');
-like($companion, qr/assistantOpen\(\)/, 'a double-click opens the existing Guide associate');
+like($companion, qr/function thejawnCompanionListen/, 'a double-click starts the listener');
+my ($companion_click) = $companion =~ /(\$\(document\)\.on\('click', '#thejawn_companion'.*?\n\}\);)/s;
+ok(defined $companion_click, 'the companion click handler is readable');
+like($companion_click, qr/thejawnCompanionListen\(\)/, 'the second tap arms listening');
+unlike($companion_click, qr/thejawnCompanionConverse\(\)/, 'the second tap no longer opens the Guide');
 like($companion, qr/function thejawnBubbleToggle/, 'a single click toggles the bubble');
-like($companion, qr/thejawnCompanionClickAt/, 'a second tap inside the beat is the chat');
+like($companion, qr/thejawnCompanionClickAt/, 'a second tap inside the beat starts listening');
 like($companion, qr/thejawnCompanionDoubleMs/, 'the tap beat is ours, not the browser double-click');
 unlike($companion, qr/\.on\('dblclick'/, 'native dblclick no longer decides the chat');
 like($companion, qr/thejawnCompanionClickTimer/, 'a single click waits out the double-click beat');

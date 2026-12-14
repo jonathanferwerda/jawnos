@@ -1231,9 +1231,24 @@ function thejawnCompanionNoteActivity() {
 	state.opts.idlePaused = !thejawnCompanionWindowActive;
 }
 
-/* The double-click opens the associate in conversation mode — the same
-   panel the taskbar button and the window ? open, mic live and reopening
-   after each answer. No second chat backend, no second voice. */
+/* The double-click arms the wake listener. It deliberately does not open the
+   Guide: the listener is the desk's own microphone, and the bubble says what
+   it heard and answers in place. */
+function thejawnCompanionListen() {
+	if (thejawnVoiceListening()) {
+		var el = thejawnCompanionEl();
+		if (el.length) {
+			el.addClass('thejawn_companion_listening');
+			thejawnBubbleShowLocal('Listening for "' +
+				(el.attr('data-voice-label') || 'Hey Jawn') + '".', false);
+		}
+		return;
+	}
+	thejawnVoiceStart();
+}
+
+/* Kept for the bubble's own open control: it opens the existing Guide
+   associate in conversation mode — no second chat backend, no second voice. */
 function thejawnCompanionConverse() {
 	if (typeof assistantOpen != 'function') { thejawnCompanionOpen(); return; }
 	var panel = assistantOpen();
@@ -3280,11 +3295,10 @@ $(function () {
 	if (el.attr('data-on') === 'on') { thejawnCompanionSet(true); }
 });
 
-/* One tap is his bubble; a second tap inside the beat is the chat. We time the
-   taps ourselves rather than relying on the browser's dblclick: on a phone a
-   slow double tap can fire dblclick after the single-tap timer has already
-   opened the bubble, which used to open the associate on what felt like one
-   click. */
+/* One tap is his bubble; a second tap inside the beat arms the wake
+   listener. We time the taps ourselves rather than relying on the browser's
+   dblclick: on a phone a slow double tap can fire dblclick after the
+   single-tap timer has already opened the bubble. */
 var thejawnCompanionClickTimer = null;
 var thejawnCompanionClickAt = 0;
 var thejawnCompanionDoubleMs = 320;
@@ -3304,7 +3318,7 @@ $(document).on('click', '#thejawn_companion', function (e) {
 		thejawnCompanionClickTimer = null;
 		thejawnCompanionClickAt = 0;
 		thejawnBubbleHide(true);
-		thejawnCompanionConverse();
+		thejawnCompanionListen();
 		return;
 	}
 	clearTimeout(thejawnCompanionClickTimer);
