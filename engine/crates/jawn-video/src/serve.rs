@@ -3385,6 +3385,10 @@ struct DirectRun {
     audio_filter: Option<String>,
     /// The requested loopback port, or zero.
     port: u16,
+    /// The encoder this run uses: `h264_vaapi` on a machine with a render
+    /// node, or `libx264` on one without. Either way it is one ffmpeg process
+    /// and no frame crosses a pipe as RGBA.
+    encoder: HwEncoder,
 }
 
 /// The reason a direct run was or was not chosen, for the status line.
@@ -3398,7 +3402,17 @@ fn direct_candidate(
     record: bool,
     time_identity: bool,
 ) -> Option<DirectRun> {
-    if encoder != HwEncoder::Vaapi || record || !time_identity || !mux_audio {
+    // A hardware transcode is the cheap path when the machine has a render
+    // node. A machine without one is not stuck with the frame graph: one
+    // libx264 process still decodes, scales and encodes inside ffmpeg, so no
+    // frame is downloaded to RGBA, touched in Rust and uploaded again (the
+    // measured 482% of a core against a fraction of that for one transcode).
+    // QSV and NVENC keep the frame graph until their upload path is proven.
+    if !matches!(encoder, HwEncoder::Vaapi | HwEncoder::Software)
+        || record
+        || !time_identity
+        || !mux_audio
+    {
         return None;
     }
     let SourceSpec::Ffmpeg {
@@ -3449,6 +3463,7 @@ fn direct_candidate(
         audio: true,
         audio_filter: audio_filter.clone(),
         port: *port,
+        encoder,
     })
 }
 
@@ -3506,13 +3521,19 @@ fn direct_transcode_arguments(run: &DirectRun, start_seconds: f64) -> Vec<String
     // The browser or the native shell then sees the same wall clock the old
     // worker produced, without the decoder racing the whole file into memory.
     args.push("-re".to_string());
-    args.extend(strings(&[
-        "-hwaccel",
-        "vaapi",
-        "-hwaccel_output_format",
-        "vaapi",
-        "-i",
-    ]));
+    if run.encoder == HwEncoder::Vaapi {
+        args.extend(strings(&[
+            "-hwaccel",
+            "vaapi",
+            "-hwaccel_output_format",
+            "vaapi",
+            "-i",
+        ]));
+    } else {
+        // The software run decodes in ffmpeg itself: no hardware decoder, and
+        // still no RGBA frame through a pipe.
+        args.push("-i".to_string());
+    }
     args.push(run.path.to_string_lossy().into_owned());
     // The encoder only writes an nv12 surface, so the filter chain must always
     // name one: a source that is not already 8-bit 4:2:0 (a DV or DivX AVI, a
@@ -3520,15 +3541,23 @@ fn direct_transcode_arguments(run: &DirectRun, start_seconds: f64) -> Vec<String
     // ffmpeg a surface h264_vaapi refuses, and the transcode would exit at
     // once. `scale_vaapi` with no width or height is the identity scale, so one
     // filter covers both cases.
-    let filter = if run.scale {
-        format!(
-            "scale_vaapi=w={}:h={}:format=nv12",
-            run.width, run.height
-        )
-    } else {
-        "scale_vaapi=format=nv12".to_string()
-    };
-    args.extend(strings(&["-vf", filter.as_str()]));
+    if run.encoder == HwEncoder::Vaapi {
+        let filter = if run.scale {
+            format!(
+                "scale_vaapi=w={}:h={}:format=nv12",
+                run.width, run.height
+            )
+        } else {
+            "scale_vaapi=format=nv12".to_string()
+        };
+        args.extend(strings(&["-vf", filter.as_str()]));
+    } else if run.scale {
+        // The software encoder reads system-memory frames, so the scale runs
+        // here instead of on a VA-API surface. `-pix_fmt yuv420p` below is
+        // what makes a 4:2:2 or 4:4:4 source encodable at all.
+        let filter = format!("scale=w={}:h={}", run.width, run.height);
+        args.extend(strings(&["-vf", filter.as_str()]));
+    }
     if run.drop_fps {
         args.extend(strings(&["-r", rate.as_str()]));
     }
@@ -3546,23 +3575,52 @@ fn direct_transcode_arguments(run: &DirectRun, start_seconds: f64) -> Vec<String
     } else {
         args.push("-an".to_string());
     }
+    match run.encoder {
+        HwEncoder::Vaapi => args.extend(strings(&[
+            "-vaapi_device",
+            hwaccel::vaapi_device(),
+            "-c:v",
+            "h264_vaapi",
+            "-qp",
+            "23",
+            // Hardware reordering would put the picture one frame behind the
+            // muxed sound, exactly as the RGBA encoder path already avoids.
+            "-bf",
+            "0",
+            "-g",
+            gop.as_str(),
+            "-maxrate",
+            maxrate,
+            "-bufsize",
+            bufsize,
+        ])),
+        // Only Vaapi and Software reach this function (see direct_candidate):
+        // the rest encode with libx264, whose options mirror the frame graph's
+        // software encoder so the stream a viewer sees is the same shape.
+        _ => args.extend(strings(&[
+            "-c:v",
+            "libx264",
+            "-preset",
+            "veryfast",
+            "-tune",
+            "zerolatency",
+            "-profile:v",
+            "baseline",
+            "-pix_fmt",
+            "yuv420p",
+            "-crf",
+            "23",
+            "-bf",
+            "0",
+            "-g",
+            gop.as_str(),
+            "-maxrate",
+            maxrate,
+            "-bufsize",
+            bufsize,
+        ])),
+    }
     args.extend(strings(&[
-        "-vaapi_device",
-        hwaccel::vaapi_device(),
-        "-c:v",
-        "h264_vaapi",
-        "-qp",
-        "23",
-        // Hardware reordering would put the picture one frame behind the
-        // muxed sound, exactly as the RGBA encoder path already avoids.
-        "-bf",
-        "0",
-        "-g",
-        gop.as_str(),
-        "-maxrate",
-        maxrate,
-        "-bufsize",
-        bufsize,
         "-frag_duration",
         "50000",
         "-movflags",
@@ -8248,7 +8306,7 @@ mod tests {
         );
         assert!(
             direct_candidate(
-                HwEncoder::Software,
+                HwEncoder::Qsv,
                 &direct_source(),
                 &[direct_sink()],
                 &plan,
@@ -8346,6 +8404,7 @@ mod tests {
             audio: true,
             audio_filter: None,
             port: 0,
+            encoder: HwEncoder::Vaapi,
         };
         let text = direct_transcode_arguments(&plain, 0.0).join(" ");
         assert!(
@@ -8384,6 +8443,7 @@ mod tests {
             audio: true,
             audio_filter: Some("equalizer=f=1000:t=q:w=1:g=2.00".to_string()),
             port: 0,
+            encoder: HwEncoder::Vaapi,
         };
         let arguments = direct_transcode_arguments(&run, 12.5);
         let text = arguments.join(" ");
@@ -8413,6 +8473,7 @@ mod tests {
             audio: false,
             audio_filter: None,
             port: 0,
+            encoder: HwEncoder::Vaapi,
         };
         let text = direct_transcode_arguments(&run, 0.0).join(" ");
         assert!(
@@ -8422,5 +8483,40 @@ mod tests {
         assert!(!text.contains(" -r "), "{text}");
         assert!(text.contains("-an"), "{text}");
         assert!(!text.contains("-ss"), "{text}");
+    }
+
+    #[test]
+    fn a_software_direct_run_is_one_libx264_process_with_no_gpu_stage() {
+        let run = DirectRun {
+            path: PathBuf::from("/videos/film.avi"),
+            width: 1280,
+            height: 720,
+            fps: FrameRate::hz(24),
+            scale: true,
+            drop_fps: false,
+            audio: true,
+            audio_filter: None,
+            port: 0,
+            encoder: HwEncoder::Software,
+        };
+        let text = direct_transcode_arguments(&run, 0.0).join(" ");
+        assert!(
+            text.contains("-c:v libx264"),
+            "the software run encodes with libx264: {text}"
+        );
+        assert!(text.contains("-pix_fmt yuv420p"), "{text}");
+        assert!(
+            text.contains("-vf scale=w=1280:h=720"),
+            "the scale runs on the CPU, not on a VA-API surface: {text}"
+        );
+        assert!(
+            !text.contains("hwaccel") && !text.contains("vaapi"),
+            "a machine without a render node never names one: {text}"
+        );
+        assert!(
+            text.contains("-movflags frag_keyframe+empty_moov+default_base_moof"),
+            "the same fMP4 contract the browser and the native shell read: {text}"
+        );
+        assert!(text.ends_with("pipe:1"), "{text}");
     }
 }

@@ -291,12 +291,18 @@ plays (it costs more CPU, but it plays). An overlay, recording or program switch
 that arrives after the run started is refused with a visible error instead of
 being silently dropped. Plans this path cannot serve
 stay on the frame graph: any pixel stage, a non-muxed sound (an audio-engine
-master needs the worker's clock pacing), a source whose first video stream is
-not H.264, a non-fMP4 stream, or a machine whose probe did not choose VA-API.
+master needs the worker's clock pacing), a non-fMP4 stream, or a machine whose
+probe chose QSV or NVENC. A **bypassed** insert is not a pixel stage: the plan
+skips it, so Music's effects rack left switched off still takes the direct
+transcode, and only a live effect sends the run back to the frame graph.
 
-A **bypassed** insert is not a pixel stage: the plan skips it, so
-Music's effects rack left switched off still takes the direct transcode, and
-only a live effect sends the run back to the frame graph.
+**A machine with no render node takes the same direct path, in software.** The
+candidate also accepts `HwEncoder::Software`, and the one ffmpeg process then
+decodes, scales and encodes with `libx264` to `yuv420p` inside ffmpeg. No frame
+is downloaded to RGBA, touched in Rust and uploaded again, so an AVI on a laptop
+with no `/dev/dri` plays from a single process instead of the frame graph; only
+`libx264`'s own encode is left on the CPU. QSV and NVENC stay on the frame graph
+until their upload path is proven.
 
 Live Music on the laptop, the same 1080p60 H.264/AAC file with the browser
 keeping the sound: the engine's own ffmpeg fell from 321% decode + 81% encode
