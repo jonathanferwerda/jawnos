@@ -94,6 +94,86 @@ subs::preload('render_in_subprocess');
 	is($dated->{'params'}{'account'}, 'cash', 'a named account wins');
 	is($dated->{'params'}{'total'}, '270.00', 'its amount is recorded');
 	ok(defined $dated->{'params'}{'timestamp'}, 'its moment is read');
+}
+
+# ------------------------------------------------------- a date in the words
+# "at 6:45pm on dec 10" is read by the time machine's own readers into
+# the timestamp, in either order, and never pollutes item or vendor.
+{
+	my $now = 1797225600000;    # Mon Dec 14 2026 05:20 UTC
+	local *subs::rightNow = sub { $now };
+	my %opts = ( accounts => [ 'cash', 'koho' ], known_apps => { tablet => 1, groceries => 1 } );
+	my $want = eval { &subs::resolve_when('dec 10 6:45pm', $now) };
+	ok(defined $want, 'the time machine reader resolves the date itself');
+
+	my $sale = help::ledger_intent_plan(
+		q{i sold a tablet at 6:45pm on dec 10 to a facebook marketplace buyer for $270 cash, there was no tax on it},
+		{ %opts, ask_missing => 1 });
+	ok(ref $sale eq 'HASH', 'a dated sale is a plan');
+	is($sale->{'params'}{'timestamp'}, $want, 'dec 10 at 6:45pm becomes its timestamp');
+	is(POSIX::strftime('%Y-%m-%d %H:%M', localtime(int($sale->{'params'}{'timestamp'} / 1000))),
+		'2026-12-10 18:45', 'and it is that evening, in the local clock');
+	is($sale->{'params'}{'item'}, 'tablet', 'the date phrase is not part of the item');
+	is($sale->{'params'}{'vendor'}, 'facebook marketplace', 'nor a vendor');
+	is($sale->{'params'}{'movement'}, 'income', 'sold is income');
+
+	my $swapped = help::ledger_intent_plan(
+		q{i sold a tablet on dec 10 at 6:45pm for $270 cash to a facebook marketplace buyer, there was no tax on it},
+		\%opts);
+	is($swapped->{'params'}{'timestamp'}, $want, 'date then time reads the same moment');
+
+	my $yesterday = help::ledger_intent_plan(
+		q{i sold a tablet yesterday at 3pm for $270 cash, no tax}, \%opts);
+	is($yesterday->{'params'}{'item'}, 'tablet', 'yesterday at 3pm is not part of the item');
+	ok(!defined $yesterday->{'params'}{'vendor'}, 'nor is 3pm a vendor');
+	is(POSIX::strftime('%Y-%m-%d %H:%M', localtime(int($yesterday->{'params'}{'timestamp'} / 1000))),
+		'2026-12-13 15:00', 'yesterday at 3pm lands yesterday afternoon');
+
+	my $friday = help::ledger_intent_plan(
+		q{i sold a tablet last friday at noon for $270 cash, no tax}, \%opts);
+	ok(defined $friday->{'params'}{'timestamp'} && $friday->{'params'}{'timestamp'} < $now,
+		'last friday is in the past');
+	is(POSIX::strftime('%Y-%m-%d', localtime(int($friday->{'params'}{'timestamp'} / 1000))),
+		'2026-12-11', 'and it is the friday before');
+}
+
+# ------------------------------------------------------- several priced items
+# "600g of ground beef for $6.97, 500g of granola for $4.33, and 1l of
+# milk for $4.69" books once: expense (bought), total their sum, items
+# with measurements kept, category from the preamble. Tax is off when
+# the items are remembered tax-off or the words say so; an item with
+# remembered tax codes stays with the model.
+{
+	my %opts = ( accounts => [ 'cash', 'koho' ], known_apps => { groceries => 1 } );
+	my $shop = help::ledger_intent_plan(
+		q{i bought groceries, 600g of ground beef for $6.97, 500g of granola for $4.33, and 1l of milk for $4.69},
+		\%opts);
+	ok(ref $shop eq 'HASH', 'a groceries list is a plan');
+	is($shop->{'params'}{'movement'}, 'expense', 'bought is an expense');
+	is($shop->{'params'}{'total'}, '-15.99', 'the total is the sum of the items, negative');
+	is($shop->{'params'}{'item'}, '600g ground beef, 500g granola, 1l milk',
+		'each item kept with its measurement');
+	is($shop->{'params'}{'app'}, 'groceries', 'the preamble noun is the category');
+	is($shop->{'params'}{'has_tax'}, 'off', 'no tax is recorded');
+	is($shop->{'params'}{'tax'}, '0', 'and the tax figure is zero');
+	is($shop->{'params'}{'account'}, 'cash', 'cash is the named-or-default account');
+	my $record_entry = help::app_action_find('budget', 'record_spend');
+	my %declared = map { $_ => 1 } keys %{ $record_entry->{'params'} || {} };
+	is_deeply([ grep { !$declared{$_} } sort keys %{ $shop->{'params'} } ], [],
+		'every groceries param is a declared record_spend slot');
+
+	ok(!help::ledger_intent_plan(
+		q{i bought groceries, 600g of ground beef for $6.97, 1l of milk for $4.69},
+		{ %opts, item_tax_codes => { ground_beef => [ 'HST' ], milk => [] } }),
+		'an item remembered with tax codes stays with the model');
+	ok(help::ledger_intent_plan(
+		q{i bought groceries, 600g of ground beef for $6.97, 1l of milk for $4.69},
+		{ %opts, item_tax_codes => { ground_beef => [], milk => [] } }),
+		'items remembered tax-off (the receipt scanner choice for food) book with no tax');
+	ok(!help::ledger_intent_plan(
+		q{i bought groceries, 600g of ground beef for $6.97, and $5.00 worth of chips},
+		\%opts),
+		'a priced segment that does not parse declines rather than booking a partial sum');
 
 	ok(!help::ledger_intent_plan(q{how much did I spend this week}, \%opts), 'a read is not a plan');
 	ok(!help::ledger_intent_plan(q{make a transaction for tablet for $275, income, with 13% tax}, \%opts),

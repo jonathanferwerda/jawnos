@@ -4316,6 +4316,10 @@ sub _ledger_item {
 		my $item = $1;
 		$item =~ s/\s+(?:that\s+was|which\s+was).*$//;
 		$item =~ s/\s+(?:cash|no\s+tax|tax\s+free|paid|income|expense)\b.*$//;
+		# a date or clock the words carry belongs to the timestamp, not the item
+		$item =~ s/\s+(?:yesterday|today|tonight|tomorrow|tom)\s*$//;
+		$item =~ s/\s+(?:last|next|this)?\s*(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday)\s*$//;
+		$item =~ s/\s+(?:at|on|around|about)\s*$//;
 		$item =~ s/^\s+|\s+$//g;
 		return $item
 			if length $item && $item !~ /^(?:transaction|ledger|income|expense|sale|purchase|tax|amount|cash)$/;
@@ -4348,6 +4352,11 @@ sub _ledger_vendor {
 	$vendor =~ s/\s+(?:user|buyer|customer|person|seller|vendor)\s*$//;
 	$vendor =~ s/\s+(?:for|at|on|with|and)\b.*$//;
 	$vendor =~ s/^\s+|\s+$//g;
+	# "at 3pm" names a moment, not a who: a clock-only or date-only
+	# capture is the timestamp phrase, so there is no vendor here
+	return undef if $vendor =~ /^\d{1,2}(?::\d{2})?\s*(?:am|pm)?$/
+		|| $vendor =~ /^(?:noon|midnight)$/
+		|| $vendor =~ /^(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\.?\s+\d{1,2}(?:st|nd|rd|th)?(?:\s+\d{4})?$/;
 	return length $vendor ? $vendor : undef;
 }
 
@@ -4427,18 +4436,171 @@ sub _ledger_category {
 	return length($movement // '') ? $movement : undef;
 }
 
-# A moment the words name ("about 24h ago", "yesterday") as epoch ms. The
-# route takes an absolute timestamp; anything unreadable keeps the current
-# moment rather than a guess.
-sub _ledger_when {
+# The date/time phrase a money sentence names, as a spec for the time
+# machine ("dec 10 6:45pm", "6:45pm on dec 10", "yesterday at 3pm",
+# "last friday at noon"), or undef when it names no calendar moment.
+# Relative lengths ("24h ago") are not matched here; _ledger_when reads
+# those itself.
+sub _ledger_when_spec {
 	my ($flat) = @_;
+	return undef unless defined $flat && length $flat;
+	my $clock = qr/\d{1,2}(?::\d{2})?\s*(?:am|pm)|\d{1,2}:\d{2}|noon|midnight/;
+	my $month = qr/(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\.?/;
+	my $date  = qr/$month\s+\d{1,2}(?:st|nd|rd|th)?(?:,?\s*\d{4})?/;
+	if ($flat =~ /\b($date)\b(?:[\s,]+(?:at|around|about)?\s*)?($clock)\b/) {
+		return "$1 $2";
+	}
+	if ($flat =~ /\b($clock)\b(?:[\s,]+(?:on|at)?\s*)?($date)\b/) {
+		return "$2 $1";
+	}
+	if ($flat =~ /\b($date)\b/) {
+		return $1;
+	}
+	if ($flat =~ /\b(\d{4}-\d{2}-\d{2}(?:[t ]\d{1,2}:\d{2}(?::\d{2})?)?)\b/) {
+		return $1;
+	}
+	if ($flat =~ /\b(\d{1,2}\s*[\/-]\s*\d{1,2}(?:\s*[\/-]\s*\d{2,4})?)\b(?:[\s,]+(?:at|around|about)?\s*)?($clock)?/) {
+		my $spec = $1;
+		$spec .= " $2" if defined $2 && length $2;
+		return $spec;
+	}
+	if ($flat =~ /\b(yesterday|today|tonight|tomorrow|tom)\b(?:[\s,]+(?:at|around|about)?\s*)($clock)\b/) {
+		return "$1 $2";
+	}
+	if ($flat =~ /\b((?:last|next|this)\s+(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday|mon|tue|tues|wed|thu|thur|thurs|fri|sat|sun)(?:\b(?:[\s,]+(?:at|around|about)?\s*)?($clock))?)/) {
+		my $spec = $1;
+		$spec =~ s/\s+(?:at|around|about)\s*$//;
+		$spec =~ s/^\s+|\s+$//g;
+		return $spec;
+	}
+	if ($flat =~ /\b(monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b(?:[\s,]+(?:at|around|about)?\s*)($clock)\b/) {
+		return "$1 $2";
+	}
+	return undef;
+}
+
+# A date spec read the way the #time_machine reads one: the Manager's
+# time_machine_read when it is loaded (its fast reader is
+# subs::resolve_when, with the Guide behind it), else that same fast
+# reader directly. A weekday spec goes to guide_resolve_when, which is
+# the reader that understands named weekdays. An injected
+# when_resolver (tests) wins over all of them. Unreadable stays undef:
+# the route then keeps the current moment rather than a guess.
+sub _ledger_resolve_when_spec {
+	my ($spec, $now, $opts) = @_;
+	return undef unless defined $spec && length $spec;
+	$opts = {} unless ref $opts eq 'HASH';
+	if (ref $opts->{'when_resolver'} eq 'CODE') {
+		my $ms = eval { $opts->{'when_resolver'}->($spec, $now) };
+		return $ms if defined $ms && $ms =~ /^\d+$/ && $ms > 0;
+		return undef;
+	}
+	if ($spec =~ /\b(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday|mon|tue|tues|wed|thu|thur|thurs|fri|sat|sun)\b/) {
+		# guide_resolve_when reads a weekday as its next occurrence,
+		# with a digit hour; a ledger sentence reports the past, so
+		# "last friday at noon" is that weekday at noon one week back
+		# from the coming one
+		my $gspec = $spec;
+		$gspec =~ s/\bnoon\b/12pm/g;
+		$gspec =~ s/\bmidnight\b/12am/g;
+		my $last_weekday = ($gspec =~ s/^\s*last\s+//) ? 1 : 0;
+		my $ms = eval { &subs::guide_resolve_when($gspec) };
+		if (defined $ms && $ms =~ /^\d+$/ && $last_weekday && $ms > $now) {
+			$ms -= 7 * 24 * 3600 * 1000;
+		}
+		return $ms if defined $ms && $ms =~ /^\d+$/ && $ms > 0 && $ms != $now;
+	}
+	my $ms = eval { &Manager::time_machine_read($spec, $now, 1) };
+	return $ms if defined $ms && $ms =~ /^\d+$/ && $ms > 0;
+	$ms = eval { &subs::resolve_when($spec, $now) };
+	return $ms if defined $ms && $ms =~ /^\d+$/ && $ms > 0;
+	return undef;
+}
+
+# A moment the words name ("about 24h ago", "yesterday", "dec 10 at
+# 6:45pm") as epoch ms. Calendar specs go through the time machine's
+# readers (above); relative lengths keep their arithmetic here. The
+# route takes an absolute timestamp; anything unreadable keeps the
+# current moment rather than a guess.
+sub _ledger_when {
+	my ($flat, $opts) = @_;
 	my $now = eval { &subs::rightNow() };
 	$now = time * 1000 unless defined $now && $now =~ /^\d+$/;
+	my $spec = _ledger_when_spec($flat);
+	if (defined $spec && length $spec) {
+		my $ms = _ledger_resolve_when_spec($spec, $now, $opts);
+		return $ms if defined $ms && $ms =~ /^\d+$/ && $ms > 0;
+	}
 	return $now - $1 * 3600 * 1000 if $flat =~ /\b(\d{1,3})\s*(?:h|hr|hrs|hours?)\s+ago\b/;
 	return $now - $1 * 60 * 1000 if $flat =~ /\b(\d{1,3})\s*(?:m|min|mins|minutes?)\s+ago\b/;
 	return $now - $1 * 24 * 3600 * 1000 if $flat =~ /\b(\d{1,2})\s*(?:d|days?)\s+ago\b/;
 	return $now - 24 * 3600 * 1000 if $flat =~ /\byesterday\b/;
 	return undef;
+}
+
+# Several priced things in one breath ("600g of ground beef for $6.97,
+# 500g of granola for $4.33, and 1l of milk for $4.69"): each comma
+# segment carrying a price is one item, with its measurement kept in
+# the label because record_spend has one quantity slot, not one per
+# line. A priceless preamble ("i bought groceries") seeds the
+# category. Returns undef unless at least two segments price out and
+# every priced segment parsed - a partial sum would book a wrong total.
+sub _ledger_items {
+	my ($flat) = @_;
+	return undef unless defined $flat && length $flat;
+	my @items;
+	my $seed;
+	my $total = 0;
+	foreach my $raw (split /,/, $flat) {
+		my $s = $raw;
+		$s =~ s/^\s+|\s+$//g;
+		$s =~ s/^and\s+//;
+		next unless length $s;
+		if ($s =~ /\$\s*\d/) {
+			if ($s =~ /^(?:(\d+(?:\.\d+)?)\s*(mg|g|kg|oz|lbs?|ml|l)\b\s*)?(?:of\s+)?(.+?)\s+(?:for\s+)?\$\s*(\d+(?:[.,]\d{1,2})?)\s*(?:dollars?|bucks?|usd|cad)?\s*$/) {
+				my ($qty, $unit, $name, $price) = ($1, $2, $3, $4);
+				$name =~ s/^\s+|\s+$//g;
+				$name =~ s/\s+(?:cash|paid|no\s+tax|tax\s+free)\b.*$//;
+				$name =~ s/\s+(?:a|an|the)\s*$//;
+				next unless length $name && $price > 0;
+				$price =~ s/,/./;
+				my $label = defined $qty && length $qty
+					? "$qty$unit $name" : $name;
+				push @items, { label => $label, name => $name, price => 0 + $price };
+				$total += $price;
+				next;
+			}
+			return undef;
+		}
+		if (!defined $seed
+			&& $s =~ /\b(?:bought|buy|buys|sold|sell|sells|purchased?|purchasing|transaction|expense|income)\s+(?:a|an|the|my|our|your)?\s*([a-z][a-z0-9 &'._-]*)$/) {
+			$seed = $1;
+			$seed =~ s/\s+(?:on|at)\s+(?:\d|jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec|yesterday|today|tomorrow|tonight|last|next).*$//;
+			$seed =~ s/^\s+|\s+$//g;
+		}
+	}
+	return undef unless scalar @items >= 2;
+	return { items => \@items, seed => $seed, total => 0 + sprintf('%.2f', $total) };
+}
+
+# The tax codes an item has remembered from its own saved lines (the
+# receipt scanner's tax choice, kept per item), as (known, codes).
+# Known is false when nothing was ever remembered for the item, which
+# is not the same as remembered tax-off: an explicit empty choice is.
+sub _ledger_item_tax {
+	my ($name, $opts) = @_;
+	$opts = {} unless ref $opts eq 'HASH';
+	my $slug = eval { &subs::unformat_name($name) };
+	return (0, undef) unless defined $slug && length $slug;
+	if (ref $opts->{'item_tax_codes'} eq 'HASH') {
+		return (0, undef) unless exists $opts->{'item_tax_codes'}{$slug};
+		my $codes = $opts->{'item_tax_codes'}{$slug};
+		return (1, ref $codes eq 'ARRAY' ? $codes : []);
+	}
+	my $settings = eval { &subs::settings_grabber({ app => $slug, benign => 1 }) };
+	return (0, undef) unless ref $settings eq 'HASH' && exists $settings->{'tax_codes'};
+	my $codes = eval { &subs::tax_codes_value($settings->{'tax_codes'}) };
+	return (1, ref $codes eq 'ARRAY' ? $codes : []);
 }
 
 # The action a set of read parts becomes. Shared by the complete plan and the
@@ -4574,6 +4736,9 @@ sub ledger_draft_answer {
 #   "i sold a tablet to a marketplace user for $275, there was no tax on it"
 #   "make a transaction for tablet for $275, income, marketplace vendor, no tax"
 #   "record a $12 expense at the hardware store"
+#   "i bought groceries, 600g of ground beef for $6.97, 1l of milk for $4.69"
+# A date or clock time in the words ("at 6:45pm on dec 10") is read by
+# the time machine's own readers into the transaction's timestamp.
 # A read, a transfer (which needs a second account), a tax figure the plan
 # cannot compute, or an unclear amount returns undef so the model (now carrying
 # the account hint) keeps the turn. With `ask_missing`, a write that names no
@@ -4615,15 +4780,40 @@ sub ledger_intent_plan {
 	return undef unless defined $movement && length $movement;
 
 	my ($amount, $currency) = _ledger_amount($flat);
-	return undef unless defined $amount && $amount > 0;
 
-	my $item = _ledger_item($flat);
-	my $vendor = _ledger_vendor($flat);
-	# A shape with no item and no vendor has no category to file it under; the
-	# model (with the account hint) keeps that turn and can ask.
-	return undef if (!defined $item || !length $item) && (!defined $vendor || !length $vendor);
-	my $app = _ledger_category($flat, $item, $vendor, $movement, $opts);
-	return undef unless defined $app && length $app;
+	# Several priced items in one breath book as one transaction whose
+	# total is their sum ("600g of ground beef for $6.97, ... milk for
+	# $4.69"). An item with remembered tax codes carries tax this plan
+	# cannot compute unless the words already said there was none, so
+	# that shape stays with the model; items remembered tax-off (the
+	# receipt scanner's choice for food) book with no tax.
+	my $multi = _ledger_items($flat);
+	my ($item, $vendor, $app);
+	if (ref $multi eq 'HASH') {
+		unless ($no_tax) {
+			foreach my $one (@{ $multi->{'items'} }) {
+				my ($known, $codes) = _ledger_item_tax($one->{'name'}, $opts);
+				return undef if $known && ref $codes eq 'ARRAY' && scalar @{$codes};
+			}
+		}
+		$amount = $multi->{'total'};
+		$item = join(', ', map { $_->{'label'} } @{ $multi->{'items'} });
+		$vendor = _ledger_vendor($flat);
+		my $seed = $multi->{'seed'};
+		$seed = $multi->{'items'}[0]{'name'} unless defined $seed && length $seed;
+		$app = _ledger_category($flat, $seed, $vendor, $movement, $opts);
+		return undef unless defined $app && length $app;
+	}
+	else {
+		return undef unless defined $amount && $amount > 0;
+		$item = _ledger_item($flat);
+		$vendor = _ledger_vendor($flat);
+		# A shape with no item and no vendor has no category to file it under; the
+		# model (with the account hint) keeps that turn and can ask.
+		return undef if (!defined $item || !length $item) && (!defined $vendor || !length $vendor);
+		$app = _ledger_category($flat, $item, $vendor, $movement, $opts);
+		return undef unless defined $app && length $app;
+	}
 
 	my $accounts = ref $opts->{'accounts'} eq 'ARRAY' ? $opts->{'accounts'} : &ledger_accounts();
 	my $account;
@@ -4632,7 +4822,8 @@ sub ledger_intent_plan {
 		if (!defined $account && ref $accounts eq 'ARRAY' && @{$accounts} > 1) {
 			my %parts = (
 				movement => $movement, amount => $amount, item => $item, vendor => $vendor,
-				app => $app, currency => $currency, when => _ledger_when($flat),
+				app => $app, currency => $currency, when => _ledger_when($flat, $opts),
+				items => (ref $multi eq 'HASH' ? $multi->{'items'} : undef),
 			);
 			my $text = _ledger_ask_text($accounts);
 			return {
@@ -4657,7 +4848,8 @@ sub ledger_intent_plan {
 	my %parts = (
 		account  => $account, movement => $movement, amount => $amount,
 		item     => $item, vendor => $vendor, app => $app,
-		currency => $currency, when => _ledger_when($flat),
+		currency => $currency, when => _ledger_when($flat, $opts),
+		items    => (ref $multi eq 'HASH' ? $multi->{'items'} : undef),
 	);
 	return _ledger_action(\%parts);
 }
