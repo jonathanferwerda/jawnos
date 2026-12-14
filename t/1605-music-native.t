@@ -15,8 +15,11 @@
 #            bytes. On the engine-primary path a fake jawn-audio transport
 #            supplies the state clock: the native reply's time and paused follow
 #            the audio master (playing, an independently moved position, and a
-#            paused/seeked run) with an explicit realtime rate, while the
-#            ordinary native and non-native state shapes stay intact. The
+#            paused/seeked run) with an explicit realtime rate and an
+#            `audio_live` marker. A readable playing or route-paused transport
+#            is live; an external stop, an engine error or an unreadable socket
+#            says 0 while keeping the last position for display. The ordinary
+#            native and non-native state shapes stay intact. The
 #            engines are fake Unix sockets and the sink a fake TCP listener; no
 #            jawn-video binary is needed.
 
@@ -344,6 +347,7 @@ sub start_audio_engine {
 	my $path = "$engine_dir/audio.sock";
 	my $log  = "$engine_dir/audio.log";
 	my $position_file = $opt{'position_file'};
+	my $fail_file = $opt{'fail_file'};
 	my $rate = $opt{'rate'} // 48000;
 	my $position = $opt{'position'} // 0;
 	my $state = $opt{'state'} // 'stopped';
@@ -397,7 +401,10 @@ sub start_audio_engine {
 
 			my $cmd = $request->{'cmd'} // '';
 			my $reply;
-			if ($cmd eq 'status') { $reply = { ok => 1 } }
+			if (defined $fail_file && -e $fail_file) {
+				$reply = { ok => 0, error => 'the fake audio engine failed' };
+			}
+			elsif ($cmd eq 'status') { $reply = { ok => 1 } }
 			elsif ($cmd eq 'param') { $reply = { ok => 1 } }
 			elsif ($cmd eq 'transport') {
 				my $action = $request->{'action'} // '';
@@ -439,7 +446,7 @@ sub start_audio_engine {
 		sleep 0.01;
 	}
 	die "fake audio engine did not listen on $path\n" unless -S $path;
-	return ($path, $log);
+	return ($path, $log, $pid);
 }
 
 sub audio_requests {
@@ -529,6 +536,7 @@ ok(ref $route eq 'CODE', 'the MSE websocket route is registered');
 	is($state->{'stream_sink'}, 1, 'with the sink still present');
 	is($state->{'stream'}, $stream->{'stream'}, 'the state names the current stream');
 	ok(!exists $state->{'rate'}, 'a native run without the audio engine has no rate field');
+	ok(!exists $state->{'audio_live'}, 'and no audio_live field');
 	is(scalar(grep { ($_->{'type'} // '') eq 'stream' } sent_texts($c)),
 		$streams_before_state, 'an unchanged port does not re-announce');
 
@@ -829,6 +837,7 @@ ok(ref $route eq 'CODE', 'the MSE websocket route is registered');
 	is($state->{'time'}, 10.5, 'time is the jawn-audio master position');
 	is($state->{'paused'}, 0, 'the playing transport is not paused');
 	is($state->{'rate'}, 1, 'rate is the realtime 1.0');
+	is($state->{'audio_live'}, 1, 'audio_live marks the playing transport live');
 	ok($state->{'native'}, 'the native marker stays');
 	is($state->{'sink_port'}, $port, 'with the sink port');
 	is($state->{'stream'}, $stream->{'stream'}, 'and the stream id');
@@ -847,6 +856,7 @@ ok(ref $route eq 'CODE', 'the MSE websocket route is registered');
 	}));
 	($state) = grep { ($_->{'type'} // '') eq 'state' } reverse sent_texts($c);
 	is($state->{'time'}, 17.25, 'a changed master position is read from the engine');
+	is($state->{'audio_live'}, 1, 'a readable playing transport stays live');
 
 	# A seek restarts the stream at the new second; the engine reports it.
 	my $streams_before_seek = scalar(grep { ($_->{'type'} // '') eq 'stream' } sent_texts($c));
@@ -863,11 +873,26 @@ ok(ref $route eq 'CODE', 'the MSE websocket route is registered');
 	($state) = grep { ($_->{'type'} // '') eq 'state' } reverse sent_texts($c);
 	is($state->{'time'}, 30, 'a seek reports the master position at the new second');
 	is($state->{'paused'}, 0, 'and the restarted transport is playing');
+	is($state->{'audio_live'}, 1, 'and the seeked transport is live');
 
 	my @starts = grep { ($_->{'cmd'} // '') eq 'transport' && ($_->{'action'} // '') eq 'start' }
 		audio_requests($alog);
 	ok(scalar(grep { defined $_->{'position'} && $_->{'position'} == 30 } @starts),
 		'the seek restarted the audio transport at the same second');
+
+	# Another program stops the transport under this run: the route still holds
+	# audio_started, but a stopped session it did not pause is not live. Its
+	# position stays readable for display.
+	my $external_stop = JawnOS::Audio::Engine::audio_engine_transport('stop', undef, 5);
+	ok(ref $external_stop eq 'HASH' && $external_stop->{'ok'},
+		'the fake transport can be stopped externally');
+	$c->{'handlers'}{'text'}->($c, encode_json({
+		type => 'control', action => 'state', seq => 34,
+	}));
+	($state) = grep { ($_->{'type'} // '') eq 'state' } reverse sent_texts($c);
+	is($state->{'audio_live'}, 0, 'an externally stopped transport is not live');
+	is($state->{'time'}, 30, 'but its last position is still displayed');
+	is($state->{'paused'}, 1, 'and the stopped transport reads as paused');
 
 	# A pause stops the transport; the engine keeps the stopped position.
 	$c->{'handlers'}{'text'}->($c, encode_json({
@@ -880,11 +905,99 @@ ok(ref $route eq 'CODE', 'the MSE websocket route is registered');
 	is($state->{'time'}, 30, 'a paused run still reports the master position');
 	is($state->{'paused'}, 1, 'and marks the transport paused');
 	is($state->{'rate'}, 1, 'with the same realtime rate');
+	is($state->{'audio_live'}, 1, 'a route-intended pause stays live');
 
 	$c->{'handlers'}{'finish'}->($c);
 	is((engine_actions($vlog))[-1], 'stop', 'leaving stops the video engine');
 	my @audio_actions = map { $_->{'action'} // '' } audio_requests($alog);
 	is($audio_actions[-1], 'stop', 'and stops the audio transport');
+}
+
+# --- a lost audio engine marks the native clock not live -------------------
+{
+	my $listener = start_stream_server();
+	my $port = $listener->sockport;
+	my $pos_file = "$dir/audio-lost-position.txt";
+	open my $pfh, '>', $pos_file or die "write $pos_file: $!";
+	print {$pfh} "12.5\n";
+	close $pfh;
+	my $fail_file = "$dir/audio-fail.txt";
+	my ($vpath, $vlog) = start_engine(mode => 'fresh', port => $port);
+	my ($apath, $alog, $apid) = start_audio_engine(
+		position_file => $pos_file, fail_file => $fail_file);
+	local $ENV{JAWNOS_VIDEO_SOCKET} = $vpath;
+	local $ENV{JAWNOS_AUDIO_SOCKET} = $apath;
+	local *subs::media_path_allowed = sub { 1 };
+
+	my $c = NativeFakeController->new(auth => 'approved');
+	$route->($c);
+	$c->{'handlers'}{'text'}->($c, encode_json({
+		type => 'hello', file => $video, time => 12.5, playing => 1,
+		rate => 1, width => 1280, height => 720, fps => 24,
+		quality => '720p', native => 1, audio_engine => 1,
+	}));
+	$c->{'handlers'}{'text'}->($c, encode_json({
+		type => 'control', action => 'start', native => 1,
+	}));
+	ok(pump_until(sub {
+		return scalar(grep { ($_->{'type'} // '') eq 'stream' } sent_texts($c));
+	}), 'the native audio-engine run starts before the engine is lost');
+
+	$c->{'handlers'}{'text'}->($c, encode_json({
+		type => 'control', action => 'state', seq => 40,
+	}));
+	my ($state) = grep { ($_->{'type'} // '') eq 'state' } reverse sent_texts($c);
+	is($state->{'audio_live'}, 1, 'the started transport is live');
+	is($state->{'time'}, 12.5, 'with its position');
+
+	# The master advances while both the route and the engine still answer.
+	open $pfh, '>', $pos_file or die "rewrite $pos_file: $!";
+	print {$pfh} "21.75\n";
+	close $pfh;
+	$c->{'handlers'}{'text'}->($c, encode_json({
+		type => 'control', action => 'state', seq => 41,
+	}));
+	($state) = grep { ($_->{'type'} // '') eq 'state' } reverse sent_texts($c);
+	is($state->{'time'}, 21.75, 'the live position is remembered');
+	is($state->{'audio_live'}, 1, 'and the transport remains live');
+
+	# The engine now answers every command with an error.
+	open my $ffh, '>', $fail_file or die "write $fail_file: $!";
+	print {$ffh} "1\n";
+	close $ffh;
+	$c->{'handlers'}{'text'}->($c, encode_json({
+		type => 'control', action => 'state', seq => 42,
+	}));
+	($state) = grep { ($_->{'type'} // '') eq 'state' } reverse sent_texts($c);
+	is($state->{'audio_live'}, 0, 'an errored audio engine is not live');
+	is($state->{'time'}, 21.75, 'and the last remembered position is kept');
+	is($state->{'rate'}, 1, 'while the realtime rate stays named');
+
+	# The same socket recovers: the marker follows the status again.
+	unlink $fail_file;
+	$c->{'handlers'}{'text'}->($c, encode_json({
+		type => 'control', action => 'state', seq => 43,
+	}));
+	($state) = grep { ($_->{'type'} // '') eq 'state' } reverse sent_texts($c);
+	is($state->{'audio_live'}, 1, 'a recovered engine is live again');
+	is($state->{'time'}, 21.75, 'at the same remembered position');
+
+	# The socket disappears entirely: no clock, but the display keeps its last
+	# position and the marker says the master cannot be trusted.
+	kill 'KILL', $apid;
+	waitpid($apid, 0);
+	$c->{'handlers'}{'text'}->($c, encode_json({
+		type => 'control', action => 'state', seq => 44,
+	}));
+	($state) = grep { ($_->{'type'} // '') eq 'state' } reverse sent_texts($c);
+	is($state->{'audio_live'}, 0, 'an unreadable audio socket is not live');
+	is($state->{'time'}, 21.75, 'and still shows the last remembered position');
+	is($state->{'paused'}, 0, 'with the pause intent it had');
+	ok($state->{'native'}, 'while the native marker stays');
+	is($state->{'sink_port'}, $port, 'and the sink port stays');
+
+	$c->{'handlers'}{'finish'}->($c);
+	is((engine_actions($vlog))[-1], 'stop', 'leaving still stops the video engine');
 }
 
 # --- a start without native keeps the MSE relay, byte for byte --------------
@@ -920,6 +1033,7 @@ ok(ref $route eq 'CODE', 'the MSE websocket route is registered');
 	ok(!exists $state->{'native'}, 'the relay state reply has no native marker');
 	ok(!exists $state->{'sink_port'}, 'and no sink port');
 	ok(!exists $state->{'rate'}, 'and no rate field');
+	ok(!exists $state->{'audio_live'}, 'and no audio_live field');
 	is($state->{'stream'}, $stream->{'stream'}, 'but it still names the stream');
 	is($state->{'stream_sink'}, 1, 'and the relay sink');
 

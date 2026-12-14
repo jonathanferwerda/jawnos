@@ -77,8 +77,10 @@ perl -Ilib -MJawnOS::Video::Engine -MJSON::PP -e \
   The Manager publishes the jawn-audio master position in the native `state`
   reply for the engine-primary path, and `public/js/music.js` now consumes it
   (seek, readout, play glyph, reconnect hello) instead of reading the parked
-  `#video`. The shell host still only places the window and mirrors the
-  transport it is given; it does not derive its own clock.
+  `#video`. The reply also marks that clock `audio_live`, so a lost engine is
+  visible instead of silently freezing the readout. The shell host still only
+  places the window and mirrors the transport it is given; it does not derive
+  its own clock.
 - **One viewer.** The engine's `StreamSink` is one browser; a second client
   replaces the first. A production path must arbitrate the single client (or
   relay/fan out in the Manager).
@@ -175,12 +177,19 @@ On the engine-primary path (the hello asks for `audio_engine` and its
 jawn-audio transport has started) the same reply's `time` is the audio
 transport's position in seconds and `paused` follows that transport, not the
 parked browser element or the video worker; `rate` is `1`, because the audio
-transport has no playback-rate control. The plan then asks for
-`mux_audio: false`, so the engine stream is video-only and the shell's native
-host can draw it without dropping sound; a plan that does not echo `mux_audio:
-false` falls back to the muxed stream, and the page keeps MSE when that stream
-still carries an `audio_codec`. The status read is bounded, and a failed read
-keeps the route's remembered second. Non-native replies keep their old shape.
+transport has no playback-rate control. The reply also carries `audio_live`:
+`1` while the transport is playing or the route paused it, and `0` when the
+engine is unavailable, externally stopped, errored, or its status can no
+longer be read. A route-intended pause is a stopped transport with a valid
+position, so it stays live; any other stopped session does not. When the
+status read fails, `time` keeps the last position the route read from the
+master (or the last requested second before any read), so the display does not
+jump, but `audio_live` says the clock is no longer trustworthy. The plan then
+asks for `mux_audio: false`, so the engine stream is video-only and the shell's
+native host can draw it without dropping sound; a plan that does not echo
+`mux_audio: false` falls back to the muxed stream, and the page keeps MSE when
+that stream still carries an `audio_codec`. Non-native replies and native
+video-only replies keep their old shape.
 
 A native failure before any sink port exists (a plan, start or port-poll
 failure) sends `{"type":"error","native":true,"error":"..."}` and stops and

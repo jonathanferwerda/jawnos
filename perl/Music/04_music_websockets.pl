@@ -824,6 +824,11 @@ Manager::app->routes->websocket('/manager/music/video/mse' => sub ($c) {
 		audio_started => 0,
 		audio_clips   => undef,
 		audio_time    => 0,
+		# The last master position a state ask read from jawn-audio, and the
+		# route's own pause intent. `audio_live` uses both when the transport
+		# is stopped: only a route-intended pause keeps a stopped session live.
+		audio_clock_time => undef,
+		audio_paused     => 0,
 		audio_level   => 1,
 		# The client's whole-track normalization boost (baseline x leveller
 		# makeup). The muxed stream has to carry it too, or the engine path is
@@ -915,6 +920,8 @@ Manager::app->routes->websocket('/manager/music/video/mse' => sub ($c) {
 			# live process will rename or unlink.
 			eval { music_video_audio_extract_signal('TERM', $pid); };
 		}
+		$st->{'audio_paused'} = 0;
+		delete $st->{'audio_clock_time'};
 		return unless $st->{'audio_started'};
 		$st->{'audio_started'} = 0;
 		$st->{'audio_clips'} = undef;
@@ -999,6 +1006,12 @@ Manager::app->routes->websocket('/manager/music/video/mse' => sub ($c) {
 	# truthful state clock. A one-second bound keeps a state poll from holding
 	# the worker behind a wedged engine; a failed read returns nothing and the
 	# caller keeps the route's remembered second instead of inventing one.
+	#
+	# `live` is the explicit liveness marker: a playing (or starting) transport
+	# is live, and a stopped one is live only when this route paused it (a
+	# paused transport reports `stopped` because its render thread is joined).
+	# An engine error, an ended session or another program's stopped transport
+	# is not live even though its last position may still be readable.
 	my $audio_clock = sub {
 		my $status = eval { &JawnOS::Audio::Engine::audio_engine_transport('status', undef, 1) };
 		return undef unless ref $status eq 'HASH' && $status->{'ok'}
@@ -1006,11 +1019,16 @@ Manager::app->routes->websocket('/manager/music/video/mse' => sub ($c) {
 		my $transport = $status->{'transport'};
 		my $pos = $transport->{'position'};
 		return undef unless defined $pos && !ref $pos && $pos =~ /\A\d+(?:\.\d+)?\z/;
+		my $time = 0 + $pos;
+		if (defined $transport->{'error'} && !ref $transport->{'error'}
+			&& length $transport->{'error'}) {
+			return { time => $time, paused => 1, live => 0 };
+		}
 		my $state = $transport->{'state'} // '';
-		return {
-			time   => 0 + $pos,
-			paused => ($state eq 'playing' || $state eq 'starting') ? 0 : 1,
-		};
+		my $playing = ($state eq 'playing' || $state eq 'starting') ? 1 : 0;
+		my $paused = $playing ? 0 : 1;
+		my $live = ($playing || ($state eq 'stopped' && $st->{'audio_paused'})) ? 1 : 0;
+		return { time => $time, paused => $paused, live => $live };
 	};
 
 	# True while this route's transport is already playing (or its start is
@@ -1080,6 +1098,8 @@ Manager::app->routes->websocket('/manager/music/video/mse' => sub ($c) {
 		$st->{'audio_stream_used'} = 1;
 		$st->{'audio_clips'} = $clips;
 		$st->{'audio_time'} = 0 + $time;
+		$st->{'audio_clock_time'} = 0 + $time;
+		$st->{'audio_paused'} = 0;
 		$audio_apply_fx->();
 		$audio_apply_level->();
 		return 1;
@@ -1124,6 +1144,8 @@ Manager::app->routes->websocket('/manager/music/video/mse' => sub ($c) {
 		$music_video_audio_owner = $st->{'token'};
 		$st->{'audio_stream_used'} = 0;
 		$st->{'audio_time'} = 0 + $time;
+		$st->{'audio_clock_time'} = 0 + $time;
+		$st->{'audio_paused'} = 0;
 		$audio_apply_fx->();
 		$audio_apply_level->();
 		return 1;
@@ -1168,6 +1190,8 @@ Manager::app->routes->websocket('/manager/music/video/mse' => sub ($c) {
 		$music_video_audio_owner = $st->{'token'};
 		$st->{'audio_stream_used'} = 0;
 		$st->{'audio_time'} = 0 + $time;
+		$st->{'audio_clock_time'} = 0 + $time;
+		$st->{'audio_paused'} = 0;
 		$st->{'episode_audio'} = 1;
 		$audio_apply_fx->();
 		$audio_apply_level->();
@@ -1252,6 +1276,7 @@ Manager::app->routes->websocket('/manager/music/video/mse' => sub ($c) {
 		return unless $st->{'audio_started'};
 		return if defined $music_video_audio_owner
 			&& $music_video_audio_owner ne $st->{'token'};
+		$st->{'audio_paused'} = 1;
 		eval { &JawnOS::Audio::Engine::audio_engine_transport('stop', undef, 10); };
 	};
 
@@ -1262,6 +1287,7 @@ Manager::app->routes->websocket('/manager/music/video/mse' => sub ($c) {
 		my ($time) = @_;
 		return unless defined $time && !ref $time && $time =~ /\A\d+(?:\.\d+)?\z/;
 		$st->{'audio_time'} = 0 + $time;
+		$st->{'audio_clock_time'} = 0 + $time;
 		return unless $st->{'audio_started'};
 		if ($st->{'audio_stream_used'}) {
 			$audio_stop->();
@@ -1750,6 +1776,8 @@ Manager::app->routes->websocket('/manager/music/video/mse' => sub ($c) {
 		# to the run this one replaces (a native fallback or a port rebind).
 		$st->{'port'} = 0;
 		$st->{'time'} = $time;
+		$st->{'audio_paused'} = 0;
+		delete $st->{'audio_clock_time'};
 		delete $st->{'paused_at'};
 		# Start the audio engine first: its transport position is the master
 		# clock the supervisor feeds the worker, and a failed start falls back
@@ -1992,6 +2020,8 @@ Manager::app->routes->websocket('/manager/music/video/mse' => sub ($c) {
 				$audio_pause->();
 			}
 			else {
+				$st->{'audio_paused'} = 0;
+				$st->{'audio_clock_time'} = 0 + ($st->{'paused_at'} // $st->{'audio_time'} // 0);
 				eval { &JawnOS::Video::Engine::video_engine_resume(); };
 				# A resume that arrives while the sound is already playing (the
 				# overlay's own start/anchor resume) must not start it again.
@@ -2054,11 +2084,23 @@ Manager::app->routes->websocket('/manager/music/video/mse' => sub ($c) {
 			# and jawn-audio is the master, so its transport position and
 			# play state are the clock. Non-native replies and a native run
 			# without the audio engine keep their old video status fields.
+			my $audio_native = ($st->{'native'} && $st->{'audio_engine'}) ? 1 : 0;
 			my $clock;
-			if ($st->{'native'} && $st->{'audio_engine'}
-				&& $st->{'audio_started'} && $st->{'started'}) {
+			if ($audio_native && $st->{'audio_started'} && $st->{'started'}) {
 				$clock = $audio_clock->();
+				$st->{'audio_clock_time'} = 0 + $clock->{'time'} if $clock;
 			}
+			# A readable playing/paused transport is live. A read that failed,
+			# an ended or externally stopped transport, and an engine error are
+			# not: the page gets the last remembered position for display, but
+			# `audio_live` says the master can no longer be trusted.
+			my $audio_live = ($clock && $clock->{'live'}) ? 1 : 0;
+			my $fallback_time = $audio_native
+				? ($st->{'audio_clock_time'} // $st->{'time'} // 0)
+				: ($st->{'time'} // 0);
+			my $fallback_paused = $audio_native
+				? ($st->{'audio_paused'} ? 1 : 0)
+				: ((ref $status eq 'HASH' && $status->{'paused'}) ? 1 : 0);
 			my %state = (
 				type        => 'state',
 				seq         => $d->{'seq'},
@@ -2067,10 +2109,8 @@ Manager::app->routes->websocket('/manager/music/video/mse' => sub ($c) {
 				running     => $running,
 				owner       => $owner,
 				stream_sink => $stream_sink,
-				paused      => $clock ? $clock->{'paused'}
-					: ((ref $status eq 'HASH' && $status->{'paused'}) ? 1 : 0),
-				time        => $clock ? 0 + $clock->{'time'}
-					: 0 + ($st->{'time'} // 0),
+				paused      => $clock ? $clock->{'paused'} : $fallback_paused,
+				time        => $clock ? 0 + $clock->{'time'} : 0 + $fallback_time,
 			);
 			if ($st->{'native'}) {
 				$state{'native'} = \1;
@@ -2078,7 +2118,12 @@ Manager::app->routes->websocket('/manager/music/video/mse' => sub ($c) {
 				# The audio transport has no playback-rate control, so the
 				# master clock is always realtime; name it explicitly for the
 				# shell's clock rather than leaving a consumer to assume it.
-				$state{'rate'} = 1 if $st->{'audio_engine'};
+				# `audio_live` is only on this path; a native video-only run
+				# and every non-native reply keep their exact old shape.
+				if ($st->{'audio_engine'}) {
+					$state{'rate'} = 1;
+					$state{'audio_live'} = $audio_live ? 1 : 0;
+				}
 			}
 			$reply->(\%state);
 			return;
