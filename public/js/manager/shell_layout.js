@@ -278,6 +278,17 @@ function jawnosShellActiveWorkspace() {
 function jawnosShellBarFound(id) {
 	if (!id) { return null; }
 	var layout = jawnosShellLayout();
+	var active = jawnosShellActiveWorkspace();
+	// A desk may name the page's own primary ids (the phone's local desk does)
+	// while the first desk also names them. The desk in front owns the id: the
+	// bar it names is the one on the glass, not the copy another desk left.
+	if (active) {
+		var foundActive = null;
+		$.each(active.bars || [], function (j, bar) {
+			if (bar.id == id && !foundActive) { foundActive = { workspace: active, bar: bar }; }
+		});
+		if (foundActive) { return foundActive; }
+	}
 	var found = null;
 	$.each(layout.workspaces, function (i, ws) {
 		$.each(ws.bars, function (j, bar) {
@@ -657,15 +668,10 @@ function jawnosShellWorkspaceAdd(kind, extra) {
 		if (extra.peer) { ws.peer = extra.peer; }
 	}
 	// A source desk always carries the page's pair, but a hand-set layout can
-	// leave one bare; keep a way to open an app on the new desk in that case.
+	// leave one bare. A new desk still gets the taskbar and dock the person
+	// chose in misc settings, not an empty glass or a hard-coded float.
 	if (!ws.bars.length) {
-		ws.bars.push({ id: jawnosShellNewId('taskbar'), kind: 'taskbar', mode: 'edge', edge: 'bottom' });
-		ws.bars.push({
-			id: jawnosShellNewId('dock'), kind: 'dock', mode: 'floating',
-			x: Math.max(8, ($(window).width() - 360) / 2),
-			y: Math.max(8, $(window).height() - 180),
-			w: 360, h: 120
-		});
+		ws.bars = jawnosShellWorkspaceCloneBars(jawnosShellSeed().workspaces[0]);
 	}
 	layout.workspaces.push(ws);
 	layout.active = ws.id;

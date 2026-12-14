@@ -157,6 +157,10 @@ like($dock, qr/jawnosWorkspaceWindowHere/, 'the dock lists only this desk\'s win
 # --- a new desk keeps the bar places, and a window can stand on several desks
 like($shell, qr/function jawnosShellWorkspaceCloneBars\(source\)/, 'a new desk clones the bars of the desk in front');
 like($shell, qr/bars: jawnosShellWorkspaceCloneBars\(jawnosShellActiveWorkspace\(\)\)/, 'so its taskbars and docks open where they were');
+like($shell, qr/var active = jawnosShellActiveWorkspace\(\);[\s\S]*?var foundActive = null;/s,
+	'the desk in front owns a bar id another desk also names');
+like($shell, qr/jawnosShellWorkspaceCloneBars\(jawnosShellSeed\(\)\.workspaces\[0\]\)/,
+	'a new desk inherits the misc taskbar and dock when the desk in front has none');
 like($shell, qr/mode: bar\.mode == 'floating' \? 'floating' : 'edge'/, 'an edge stays an edge');
 like($shell, qr/copy\.align = bar\.align \|\| 'center'/, 'a dock keeps its anchor');
 like($shell, qr/typeof bar\[key\] == 'number'/, 'a floating box keeps its place and size');
