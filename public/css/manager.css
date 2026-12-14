@@ -1347,6 +1347,23 @@ input[type="checkbox"]:hover {
 .main_inputs_row .main_input_field { flex:1 1 0; min-width:0; display:flex; flex-direction:column; }
 .main_inputs_row .main_input_field .main_input { flex:none; width:100%; }
 .main_input_preview { display:block; min-height:14px; margin-top:2px; font-size:12px; line-height:1.25; opacity:.68; text-align:center; white-space:normal; overflow-wrap:anywhere; }
+/* A running appointment's clock and its "Running:" preview change every
+   second while the rest of the window is still. Without their own layers the
+   text update repaints the window's gradient and the whole appointment table;
+   on the phone that held about half a core for a window doing nothing else.
+   The clock is inline, so it needs inline-block to take a layer; the preview
+   is already a block. tabular-nums keeps the width from jittering. */
+.wind [id$="_time"] {
+	display: inline-block;
+	will-change: transform;
+	contain: layout paint;
+	font-variant-numeric: tabular-nums;
+}
+.wind .duration_preview {
+	will-change: transform;
+	contain: layout paint;
+	font-variant-numeric: tabular-nums;
+}
 canvas { overflow: scroll; z-index: 99; }
 /* A background canvas is a control, not a document. It answers a drag with the
    printer's own pan, so the browser must not start a selection there: a native
