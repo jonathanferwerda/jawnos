@@ -1687,7 +1687,7 @@ function thejawnBubbleIdleReset() {
 	thejawnBubbleIdleArm();
 }
 
-$(document).on('mouseenter pointerdown keydown focusin',
+$(document).on('mouseenter mousemove pointerdown keydown focusin',
 	'#thejawn_companion .thejawn_bubble', function () {
 		thejawnBubbleIdleReset();
 	});
