@@ -31,8 +31,14 @@ like($widget,
 	'the bubble and the face share a horizontal row');
 like($widget, qr{def _bubble_side\(self\)},
 	'the widget chooses a side for the bubble');
-like($widget, qr{side = "left" if},
-	'left is chosen when the right side has no room');
+like($widget, qr{def _bubble_fits\(self, side, face_x, width\)},
+	'the widget asks which side of the face has room');
+like($widget, qr{if right:\n            side = "right"\n        elif left:\n            side = "left"},
+	'right is preferred, then left, whichever has room');
+like($widget, qr{# He moved: an open bubble must still fit beside him\.\n\s*self\._bubble_side\(\)},
+	'a dropped face flips an open bubble to a side that fits');
+like($widget, qr{self\.window\.move\(left, top\)\n        if self\.bubble\.get_visible\(\):\n\s*# An open bubble must still fit beside him while he is dragged},
+	'a bubble stays on a fitting side while the face is dragged');
 like($widget, qr{self\.row\.reorder_child\(self\.bubble, 0\)},
 	'the bubble can open to the left of the face');
 like($widget, qr{self\.row\.reorder_child\(self\.overlay, 0\)},

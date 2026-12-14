@@ -896,6 +896,10 @@ class FloatingJawn:
         self.drag_left = left
         self.drag_top = top
         self.window.move(left, top)
+        if self.bubble.get_visible():
+            # An open bubble must still fit beside him while he is dragged,
+            # so it flips to the side of him that has room.
+            self._bubble_side()
         return True
 
     def _on_face_release(self, _widget, _event):
@@ -929,6 +933,9 @@ class FloatingJawn:
             self.manual_spot = (left, top)
             self.manual_obstacles = self._current_obstacle_signature()
             save_layout(left, top, self.spots, manual=True)
+            if self.bubble.get_visible():
+                # He moved: an open bubble must still fit beside him.
+                self._bubble_side()
         elif self.drag:
             self._tap()
         self.drag = None
@@ -1458,9 +1465,24 @@ class FloatingJawn:
         else:
             self.portrait.get_style_context().remove_class("hearing")
 
+    def _bubble_fits(self, side, face_x, width):
+        """Does the bubble have room on this side of the face right now?"""
+        need = FACE_W + 40 + 12
+        if not width:
+            return True
+        if side == "right":
+            return face_x + need <= width
+        return face_x - (need - FACE_W) >= 0
+
     def _bubble_side(self):
-        """Open the bubble where the glass has room: right of the face when
-        that side is clear, otherwise left. The face itself never moves."""
+        """Open the bubble on the side of the face that has room, preferring
+        the right, then the left.
+
+        When he has been dragged to a spot where the side the bubble was on no
+        longer fits, the other side wins; if neither side fits the wider edge
+        wins. The face itself never moves: a side change re-anchors the window
+        to the face.
+        """
         width = 0
         try:
             width = self.window.get_screen().get_width()
@@ -1468,8 +1490,18 @@ class FloatingJawn:
             width = 0
         pos = self._face_screen_pos()
         face_x = pos[0] if pos else 0
-        need = FACE_W + 40 + 12
-        side = "left" if (width and face_x + FACE_W + need > width) else "right"
+        right = self._bubble_fits("right", face_x, width)
+        left = self._bubble_fits("left", face_x, width)
+        was_visible = self.bubble.get_visible()
+        was = getattr(self, "bubble_side", None)
+        if right:
+            side = "right"
+        elif left:
+            side = "left"
+        elif width:
+            side = "right" if (width - (face_x + FACE_W)) >= face_x else "left"
+        else:
+            side = "right"
         try:
             if side == "right":
                 self.row.reorder_child(self.overlay, 0)
@@ -1479,6 +1511,9 @@ class FloatingJawn:
                 self.row.reorder_child(self.overlay, 1)
         except Exception:
             pass
+        self.bubble_side = side
+        if was_visible and was and was != side and pos:
+            GLib.timeout_add(30, self._anchor_face, pos[0], pos[1])
         return side
 
     def _face_screen_pos(self):
