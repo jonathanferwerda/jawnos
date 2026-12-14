@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-14
 
+- v0.1.5885 - workspaces: the switcher close is fixed to the screen and always pressable
 - v0.1.5884 - tests: run the native Music picture state machine without Qt
 - v0.1.5883 - phone: a title-bar control press does not raise the window menu
 - v0.1.5881 - workspaces: the switcher close clears the workspace tabs

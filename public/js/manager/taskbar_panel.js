@@ -109,6 +109,7 @@ function jawnosTaskbarPanelOpen(id, anchor_selector, build) {
 }
 
 function jawnosTaskbarPanelClose() {
+	$('.taskbar_panel_close').remove();
 	if (!jawnosTaskbarPanelOpenId) { return; }
 	var panel = $('#' + jawnosTaskbarPanelOpenId);
 	var el = panel[0];

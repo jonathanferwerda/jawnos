@@ -1045,13 +1045,16 @@ function jawnosWorkspaceWidgetPanelBuild(panel) {
 	panel.empty();
 	/* The switcher can be the whole glass on a phone; a corner close is the
 	   way back to the taskbar and dock without leaving the page. */
+	/* The switcher's rows and tabs can be wider than the glass; a fixed close
+	   on the body is the one place it can always be pressed. */
+	$('.taskbar_panel_close').remove();
 	$('<button type="button" class="taskbar_panel_close" aria-label="Close" title="Close">\u00d7</button>')
 		.on('click', function (e) {
 			e.preventDefault();
 			e.stopPropagation();
 			if (typeof jawnosTaskbarPanelClose === 'function') { jawnosTaskbarPanelClose(); }
 		})
-		.appendTo(panel);
+		.appendTo(document.body);
 	var layout = jawnosShellLayout();
 	var active = jawnosShellActiveWorkspace();
 	var section = $('<div class="taskbar_panel_section"></div>');
