@@ -14118,6 +14118,19 @@ function musicNativeVideoStateReply(d) {
 	if (!nv.showing && !nv.pending) { return false; }
 	if (d.seq != null && (!nv.state_seq || String(d.seq) !== String(nv.state_seq))) { return false; }
 	if (!d.native) { musicNativeVideoFallback(); return true; }
+	// A native audio-engine run is a video-only picture; jawn-audio carries the
+	// sound. If the state poll says that transport died mid-run, the picture
+	// must go and the muxed relay must take over. Absent `audio_live` is an
+	// older Manager and says nothing; the browser-sound native path is not
+	// primary and keeps #video as its sound.
+	if (d.audio_live !== undefined && d.audio_live !== null
+		&& nv.showing && m && m.native && m.primary
+		&& (m.audio_engine || nv.audio_engine)
+		&& Number(d.audio_live) === 0) {
+		nv.last_error = 'the native audio engine stopped';
+		musicNativeVideoFallbackMux();
+		return true;
+	}
 	// v0.1.5877: a native audio-engine run's state carries the jawn-audio
 	// master clock (time/paused, plus rate:1). Store it before any port check,
 	// so a same-port heartbeat still moves the clock, and paint the glyph from
@@ -14163,13 +14176,22 @@ function musicNativeVideoStateReply(d) {
 // relay shape (no native/sink_port). Use that in place, so a refused show,
 // zero-size rectangle or dropped post never spends the reconnect budget. A
 // socket that is already gone still takes the full reconnect.
-function musicNativeVideoRelayOnce() {
+function musicNativeVideoRelayOnce(mux) {
 	var m = (typeof music_video_mse != 'undefined') ? music_video_mse : null;
 	if (!m || !m.active) { return; }
 	m.native = false;
 	m.native_port = 0;
 	m.started = false;
 	m.awaiting = true;
+	// A native audio-engine run is video-only: its sound lives in jawn-audio.
+	// If that master is gone, the fallback must ask for a muxed, non-audio-
+	// engine run instead, or the relay would be a silent picture. The hello
+	// and start both carry the flag so a same-socket or fresh-socket fallback
+	// makes the same request.
+	if (mux) {
+		m.native_mux = true;
+		m.audio_engine = false;
+	}
 	// An engine-primary fallback keeps `primary`: the muxed relay is the media
 	// element again and the overlay takes the sound. The browser-sound path was
 	// never primary, so this only changes the engine-primary case.
@@ -14189,6 +14211,9 @@ function musicNativeVideoRelayOnce() {
 function musicNativeVideoFailed(reason) {
 	var nv = music_native_video;
 	var m = (typeof music_video_mse != 'undefined') ? music_video_mse : null;
+	// An engine-primary failure must not fall back to a silent video-only run:
+	// the native picture was drawing while jawn-audio owned the sound.
+	var mux = !!(m && m.primary && (m.audio_engine || nv.audio_engine));
 	// The shell passes {"ok":false,"error":"..."} since v0.1.5875; a bare
 	// string is still accepted for an older caller.
 	nv.last_error = musicNativeVideoFailureReason(reason);
@@ -14201,17 +14226,31 @@ function musicNativeVideoFailed(reason) {
 	nv.stream = '';
 	if (!m || !m.active || nv.failed_mse) { return true; }
 	nv.failed_mse = true;
-	musicNativeVideoRelayOnce();
+	musicNativeVideoRelayOnce(mux);
 	return true;
 }
 
 // The shell refused (or never answered) the show, the rectangle had no area,
-// or a bridge post failed. The native start carried no MSE relay, so ask once
-// for the ordinary one: clear `denied` only when a new run starts, or a broken
-// shell would loop.
+// a bridge post failed, or the native audio master stopped. The native start
+// carried no MSE relay, so ask once for the ordinary one: clear `denied` only
+// when a new run starts, or a broken shell would loop. An engine-primary run
+// asks for the muxed (non-audio-engine) relay, because the master that carried
+// its sound is what just went away.
 function musicNativeVideoFallback() {
+	return musicNativeVideoFallbackWithMux(false);
+}
+
+// The native audio master died (or an engine-primary shell failure landed):
+// the relay must carry the sound, so ask for a muxed, non-audio-engine run.
+function musicNativeVideoFallbackMux() {
+	return musicNativeVideoFallbackWithMux(true);
+}
+
+function musicNativeVideoFallbackWithMux(force_mux) {
 	var m = (typeof music_video_mse != 'undefined') ? music_video_mse : null;
 	var nv = music_native_video;
+	var mux = !!force_mux
+		|| !!(m && m.primary && (m.audio_engine || nv.audio_engine));
 	musicNativeVideoHide();
 	nv.port = 0;
 	nv.stream = '';
@@ -14222,7 +14261,8 @@ function musicNativeVideoFallback() {
 	if (!m || !m.active || nv.denied) { return; }
 	nv.denied = true;
 	nv.failed_mse = true;
-	musicNativeVideoRelayOnce();
+	m.started = false;
+	musicNativeVideoRelayOnce(mux);
 }
 
 // A native failure before any stream frame arrives as an error frame with
@@ -14740,6 +14780,10 @@ var music_video_mse = {
 	// the engine-primary native gate needs the sound in jawn-audio, because the
 	// shell's native host is video-only.
 	audio_engine: false,
+	// A fallback from a native audio-engine run asks the route for a muxed,
+	// non-audio-engine run, because the jawn-audio master is gone. It rides the
+	// next hello and start until the run ends.
+	native_mux: false,
 	// A native picture run: the engine named a sink port (no MSE relay) and the
 	// shell draws the picture over the page. `native_port` is that port.
 	native: false, native_port: 0,
@@ -15818,7 +15862,7 @@ function musicVideoMseStartRun(force) {
 	// Wait a short moment for a cold track's whole-track measurement, so its
 	// first play is not ~12 dB quiet; a cached or prefetched track answers at
 	// once. The Audio engine path owns its own normalization, so it never waits.
-	var audio_engine = (music_video.local_audio || 'browser') == 'engine';
+	var audio_engine = (music_video.local_audio || 'browser') == 'engine' && !m.native_mux;
 	var mux_sound = !audio_engine && m.primary && !!(m.probe && m.probe.audio_codec);
 	if (!force && mux_sound && !musicVideoNormReady()) {
 		if (!m.start_wait) {
@@ -15842,6 +15886,10 @@ function musicVideoMseStartRun(force) {
 		fx: musicVideoAudioFxState()
 	};
 	if (fx) { for (var fk in fx) { if (Object.prototype.hasOwnProperty.call(fx, fk)) { start[fk] = fx[fk]; } } }
+	// A fallback from a native audio-engine run asks the route for a muxed,
+	// non-audio-engine run explicitly. Without it the video-only plan would
+	// keep the sound with the master that just died.
+	if (m.native_mux) { start.audio_engine = 0; }
 	// The browser-sound picture can be drawn by the shell instead of a relayed
 	// MSE run. The engine still starts; the `stream` reply names a sink port
 	// and carries no bytes. Any other path asks for the ordinary relay.
@@ -16565,6 +16613,16 @@ function musicVideoMseMessage(raw) {
 		m.audio = d.audio_codec || '';
 		m.container = musicVideoMseContainer(d.format);
 		m.mime = d.mime || musicVideoMseMime(d.codec || MUSIC_MSE_CODEC, m.audio, m.container);
+		// A fallback from a native audio-engine run needs the muxed relay to
+		// carry the sound. If the probe proves the source has audio but this
+		// stream announced none, the muxed request did not take. Surface it on
+		// the ordinary error/reconnect path instead of playing a silent picture.
+		if (m.native_mux && m.primary && !m.audio
+			&& m.probe && m.probe.audio_codec) {
+			musicVideoMseLog('error the native audio fallback has no muxed audio');
+			musicVideoMseReconnect();
+			return;
+		}
 		// The first run has no person's seek behind it; seed the target so the
 		// anchor's own park cannot be mistaken for one.
 		if (m.seek_target === null) { m.seek_target = m.start; }
@@ -16870,6 +16928,7 @@ function musicVideoMseConnect() {
 				fps: music_video.fps,
 				quality: music_video.quality,
 				audio_engine: ((music_video.local_audio || 'browser') == 'engine'
+					&& !m.native_mux
 					&& !(typeof musicStreamOutputs == 'function' && musicStreamOutputs().length)) ? 1 : 0,
 				level: musicVideoAudioLevel(),
 				eq: musicAudioEqState(),
@@ -17011,6 +17070,9 @@ function musicVideoMseStart(resume_at) {
 	m.song = song_key;
 	m.mode = mode;
 	m.audio_master = audio_master;
+	// A fresh run may take the native audio-engine path again; only a fallback
+	// from that path sets the muxed-relay request.
+	m.native_mux = false;
 	m.original = v;
 	m.revealed = false;
 	m.reveal_requested = false;
@@ -17101,6 +17163,7 @@ function musicVideoMseStop() {
 	m.song = '';
 	m.mode = '';
 	m.audio_master = '';
+	m.native_mux = false;
 	if (typeof musicVolumeApply == 'function') { try { musicVolumeApply(); } catch (e) {} }
 	m.codec = MUSIC_MSE_CODEC;
 	m.start = 0;

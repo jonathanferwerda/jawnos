@@ -579,6 +579,83 @@ test('a native audio-engine state is consumed on a same-port heartbeat', functio
 	assert(w.glyphCalls.length === 1 && w.glyphCalls[0] === false, 'the play glyph followed the pause');
 });
 
+test('audio_live:0 on a native audio-engine picture hides it and asks for the muxed relay once', function() {
+	var w = makeWorld();
+	w.nv.showing = true;
+	w.nv.pending = false;
+	w.nv.port = 4225;
+	w.nv.stream = 's7';
+	w.nv.audio_engine = true;
+	w.nv.clock = { time: 12.5, paused: false, rate: 1 };
+	w.m.primary = true;
+	w.m.audio_engine = true;
+	w.m.audio_master = 'engine';
+	w.m.native = true;
+	w.m.native_port = 4225;
+	w.context.musicNativeVideoBehind(true);
+	w.context.musicNativeVideoLive(true);
+	assert(w.bodyClasses.contains('music_native_behind'), 'behind class was set for the case');
+	assert(w.bodyClasses.contains('music_native_live'), 'live class was set for the case');
+
+	var consumed = w.context.musicNativeVideoStateReply({
+		type: 'state', native: 1, sink_port: 4225, stream: 's7',
+		audio_engine: true, audio_live: 0, time: 12.5, paused: 0, rate: 1
+	});
+	assert(consumed === true, 'the state reply was consumed');
+	assert(w.nv.showing === false && w.nv.pending === false, 'the native window was hidden');
+	assert(w.nv.denied === true, 'native was denied');
+	assert(w.nv.port === 0 && w.nv.stream === '', 'the dead port/stream were dropped');
+	assert(w.nv.audio_engine === false && w.nv.clock === null, 'the dead master clock was cleared');
+	assert(!w.bodyClasses.contains('music_native_behind'), 'the behind class was removed');
+	assert(!w.bodyClasses.contains('music_native_live'), 'the live class was removed');
+	assert(!w.elements.music.classes.contains('music_native_behind'), 'the Music window class was removed');
+	assert(w.m.native === false, 'the run left the native host');
+	assert(w.m.native_mux === true, 'the fallback asked for a muxed run');
+	assert(w.m.audio_engine === false,
+		'the fallback no longer claims the jawn-audio master');
+	assert(w.m.audio_master === 'engine', 'the requested path identity is kept, so no unwanted restart');
+	assert(w.countRelay() === 1, 'the muxed relay was requested exactly once');
+
+	w.context.musicNativeVideoFallbackMux();
+	assert(w.countRelay() === 1, 'a repeated fallback did not spend a second relay');
+});
+
+test('an absent audio_live leaves the native audio-engine picture alone', function() {
+	var w = makeWorld();
+	w.nv.showing = true;
+	w.nv.port = 4225;
+	w.nv.stream = 's7';
+	w.nv.audio_engine = true;
+	w.m.primary = true;
+	w.m.audio_engine = true;
+	w.m.native = true;
+	var consumed = w.context.musicNativeVideoStateReply({
+		type: 'state', native: 1, sink_port: 4225, stream: 's7',
+		audio_engine: true, time: 4.5, paused: 0, rate: 1
+	});
+	assert(consumed === true, 'the state reply was consumed');
+	assert(w.nv.showing === true && w.nv.denied === false, 'the window stayed up');
+	assert(w.countRelay() === 0, 'no relay was requested');
+	assert(w.m.native_mux !== true, 'no muxed fallback was armed');
+});
+
+test('audio_live:0 does not touch the browser-sound native picture', function() {
+	var w = makeWorld();
+	w.nv.showing = true;
+	w.nv.port = 4225;
+	w.nv.stream = 's7';
+	w.m.primary = false;
+	w.m.audio_engine = false;
+	w.m.native = true;
+	var consumed = w.context.musicNativeVideoStateReply({
+		type: 'state', native: 1, sink_port: 4225, stream: 's7',
+		audio_live: 0, time: 4.5, paused: 0
+	});
+	assert(consumed === true, 'the state reply was consumed');
+	assert(w.nv.showing === true && w.nv.denied === false, 'the browser-sound window stayed up');
+	assert(w.countRelay() === 0, 'no relay was requested');
+});
+
 test('a state reply that says native is gone falls back to MSE once', function() {
 	var w = makeWorld();
 	w.nv.showing = true;

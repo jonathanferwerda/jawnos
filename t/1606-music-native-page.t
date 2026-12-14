@@ -68,7 +68,7 @@ like($js, qr/musicNativeVideoHide\(\);\s*\n\s*nv\.port = 0;\s*\n\s*nv\.stream = 
 	'fallback drops the port and stream and lets hide clear both classes');
 like($js, qr/function musicNativeVideoHide\(\)[\s\S]*?musicNativeVideoBehind\(false\);[\s\S]*?musicNativeVideoLive\(false\);/,
 	'hide removes both the behind and live classes');
-like($js, qr/function musicNativeVideoFallback\(\)[\s\S]*?musicNativeVideoHide\(\);[\s\S]*?nv\.port = 0;[\s\S]*?nv\.stream = '';[\s\S]*?musicNativeVideoRelayOnce\(\);/,
+like($js, qr/function musicNativeVideoFallbackWithMux\(force_mux\)[\s\S]*?musicNativeVideoHide\(\);[\s\S]*?nv\.port = 0;[\s\S]*?nv\.stream = '';[\s\S]*?musicNativeVideoRelayOnce\(mux\);/,
 	'fallback hides the native window before asking for the relay');
 like($js, qr/if \(ws && ws\.readyState == 1\) \{\s*\n\s*musicVideoMseStartRun\(true\);\s*\n\s*return;/,
 	'fallback asks for the relay on the same socket, as v0.1.5871 allows');
@@ -112,7 +112,7 @@ like($js, qr/function musicNativeVideoFailureReason\(reason\)[\s\S]*?return \(re
 	'a bare-string reason is still tolerated');
 like($js, qr/function musicNativeVideoFailed\(reason\)[\s\S]*?nv\.last_error = musicNativeVideoFailureReason\(reason\);[\s\S]*?nv\.denied = true;[\s\S]*?nv\.audio_engine = false;[\s\S]*?nv\.clock = null;[\s\S]*?musicNativeVideoHide\(\);[\s\S]*?nv\.port = 0;[\s\S]*?nv\.stream = '';/,
 	'it reads the object/string reason, clears the native clock and classes, and hides the window');
-like($js, qr/function musicNativeVideoFailed\(reason\)[\s\S]*?if \(!m \|\| !m\.active \|\| nv\.failed_mse\) \{ return true; \}[\s\S]*?musicNativeVideoRelayOnce\(\);/,
+like($js, qr/function musicNativeVideoFailed\(reason\)[\s\S]*?if \(!m \|\| !m\.active \|\| nv\.failed_mse\) \{ return true; \}[\s\S]*?musicNativeVideoRelayOnce\(mux\);/,
 	'and asks for the MSE relay once, including an engine-primary fallback');
 # v0.1.5875's show waits for PLAYING and can answer {ok:false,error:"missing port"}.
 like($js, qr/nv\.last_error = musicNativeVideoFailureReason\(reply\) \|\| 'native show failed';[\s\S]*?musicNativeVideoFallback\(\);/,
@@ -157,10 +157,29 @@ like($js, qr/if \(m\.primary && m\.audio_engine\) \{[\s\S]*?nv\.audio_engine = t
 	'the native stream seeds the master clock before the first state poll');
 like($js, qr/if \(m && m\.native && m\.primary\) \{\s*\n\s*return \(m\.playhead > 0\) \? m\.playhead : \(m\.start \|\| 0\);/,
 	'the native primary clock never reads the parked #video');
-like($js, qr/function musicNativeVideoFallback\(\)[\s\S]*?if \(!m \|\| !m\.active \|\| nv\.denied\) \{ return; \}/,
+like($js, qr/function musicNativeVideoFallbackWithMux\(force_mux\)[\s\S]*?if \(!m \|\| !m\.active \|\| nv\.denied\) \{ return; \}/,
 	'an engine-primary native failure may fall back to the MSE relay');
-like($js, qr/function musicNativeVideoRelayOnce\(\)[\s\S]*?if \(!m \|\| !m\.active\) \{ return; \}[\s\S]*?musicNativeVideoMseShow\(\)/,
+like($js, qr/function musicNativeVideoRelayOnce\(mux\)[\s\S]*?if \(!m \|\| !m\.active\) \{ return; \}[\s\S]*?musicNativeVideoMseShow\(\)/,
 	'the relay fallback keeps primary and puts the MSE picture back');
+
+# ------------------------------- 5d. the native audio master can die mid-run
+# A native audio-engine picture is video-only; if the state poll says jawn-audio
+# is gone, the picture hides and the fallback demands a muxed, non-audio-engine
+# run. An absent audio_live or the browser-sound path must be left alone.
+like($js, qr/if \(d\.audio_live !== undefined && d\.audio_live !== null[\s\S]*?nv\.showing && m && m\.native && m\.primary[\s\S]*?\(m\.audio_engine \|\| nv\.audio_engine\)[\s\S]*?Number\(d\.audio_live\) === 0\) \{/,
+	'audio_live:0 is read only for a showing native primary audio-engine run');
+like($js, qr/nv\.last_error = 'the native audio engine stopped';[\s\S]*?musicNativeVideoFallbackMux\(\);/,
+	'a lost native audio master hides the window and falls back once');
+like($js, qr/var mux = !!force_mux[\s\S]*?m\.primary && \(m\.audio_engine \|\| nv\.audio_engine\)/,
+	'the fallback decides it must ask for the muxed relay');
+like($js, qr/if \(mux\) \{\s*\n\s*m\.native_mux = true;\s*\n\s*m\.audio_engine = false;/,
+	'and clears the dead audio-engine claim');
+like($js, qr/if \(m\.native_mux\) \{ start\.audio_engine = 0; \}/,
+	'the fallback start explicitly asks for a non-audio-engine run');
+like($js, qr/audio_engine: \(\(music_video\.local_audio[\s\S]*?!m\.native_mux[\s\S]*?musicStreamOutputs\(\)\.length\)\) \? 1 : 0/,
+	'the fallback hello does the same');
+like($js, qr/if \(m\.native_mux && m\.primary && !m\.audio[\s\S]*?m\.probe && m\.probe\.audio_codec\) \{[\s\S]*?musicVideoMseLog\('error the native audio fallback has no muxed audio'\);[\s\S]*?musicVideoMseReconnect\(\);/,
+	'a silent fallback on a source with audio surfaces the error/reconnect path');
 like($js, qr/if \(m\.native\) \{ return false; \}/,
 	'a native picture is never stale just because its hidden MSE element is empty');
 

@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-14
 
+- v0.1.5893 - music: a lost native audio master hands the picture back to a muxed relay
 - v0.1.5892 - music: native audio-engine state says whether its master is live
 - v0.1.5890 - music: the app music fader is a live gain on the player
 - v0.1.5889 - music: the engine-primary picture takes the native host, and a portless show falls back
