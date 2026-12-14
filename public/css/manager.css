@@ -713,6 +713,16 @@ body.dark_theme #taskbar { background-image: linear-gradient(rgba(255,255,255,.0
 	background-color: var(--panel);
 	box-shadow: var(--shadow-1, 0 1px 2px rgba(0,0,0,.06));
 }
+/* The clock's face changes every second. Giving the plate its own layer and
+   containment keeps that one-line text update from repainting the taskbar and
+   the printer canvases under it; tabular digits keep the width steady as they
+   roll. The added taskbars carry the same face, so they take the same rule. */
+#taskbar_clock,
+.jawnos_taskbar .taskbar_clock {
+	will-change: transform;
+	contain: layout paint;
+	font-variant-numeric: tabular-nums;
+}
 /* The clock's face is not the present: the time machine or a timeshift has
    carried the view off now, or the poll that advances it has stopped. The plate
    then lights up like a lamp - a warm rim and a halo that breathes - until the
@@ -1378,6 +1388,11 @@ canvas.background {
 	   timeline's own hover handler writes an inline cursor, and a canvas must
 	   never fall back to the system arrow between rows */
 	cursor: var(--jawnos-cursor-default, auto);
+	/* A background printer is a full-screen picture, not page content. Its own
+	   layer and paint containment keep the clock's tick, a window's repaint or
+	   another element's update from invalidating the whole wallpaper. */
+	will-change: transform;
+	contain: layout paint;
 }
 #music_player { overflow: scroll; }
 #browser { z-index: 101; position:fixed;}
