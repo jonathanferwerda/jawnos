@@ -66,8 +66,8 @@ like($js, qr/nv\.rect_key = key;\s*\n\s*nv\.last_at = Date\.now\(\);/,
 	'the rect key is recorded only after its post succeeds');
 like($js, qr/musicNativeVideoHide\(\);\s*\n\s*nv\.port = 0;\s*\n\s*nv\.stream = '';/,
 	'fallback drops the port and stream and lets hide clear both classes');
-like($js, qr/function musicNativeVideoHide\(\)[\s\S]*?musicNativeVideoBehind\(false\);[\s\S]*?musicNativeVideoLive\(false\);/,
-	'hide removes both the behind and live classes');
+like($js, qr/function musicNativeVideoHide\(keep_captions\)[\s\S]*?musicNativeVideoBehind\(false\);[\s\S]*?musicNativeVideoLive\(false\);[\s\S]*?if \(!keep_captions\) \{ musicNativeVideoCaptionStop\(true\); \}/,
+	'hide removes both classes and, unless paused, the native caption');
 like($js, qr/function musicNativeVideoFallbackWithMux\(force_mux\)[\s\S]*?musicNativeVideoHide\(\);[\s\S]*?nv\.port = 0;[\s\S]*?nv\.stream = '';[\s\S]*?nv\.token = '';[\s\S]*?musicNativeVideoRelayOnce\(mux\);/,
 	'fallback hides the native window, drops its capability and asks for the relay');
 like($js, qr/if \(ws && ws\.readyState == 1\) \{\s*\n\s*musicVideoMseStartRun\(true\);\s*\n\s*return;/,
@@ -102,7 +102,7 @@ like($js, qr/function musicNativeVideoPoll\(\)[\s\S]*?musicVideoMseControl\('sta
 	'it polls the route while the native picture is live');
 like($js, qr/function musicNativeVideoPollStop\(\)[\s\S]*?clearInterval\(nv\.state_timer\)/,
 	'and stops the poll on hide/stop');
-like($js, qr/function musicNativeVideoHide\(\)[\s\S]*?musicNativeVideoPollStop\(\)/,
+like($js, qr/function musicNativeVideoHide\(keep_captions\)[\s\S]*?musicNativeVideoPollStop\(\)/,
 	'hide is one of the stop paths');
 
 # ------------------------------------------------- 4b. the route-owned token
@@ -235,6 +235,33 @@ like($js, qr/function musicNativeVideoCaptionsOn\(\)[\s\S]*?if \(m && m\.primary
 like($js, qr/if \(m\.native\) \{ return false; \}/,
 	'a native picture is never stale just because its hidden MSE element is empty');
 
+# ------------------------------------------------ 5g. native shell captions
+# The shell can paint a caption over its picture. Older shells keep the MSE
+# fallback; the page sends a token-pinned caption frame only when the flag is
+# present, with empty text as the hide frame.
+like($js, qr/function musicNativeVideoCaptionsSupported\(\)[\s\S]*?window\.JawnDesktop\.videoHost[\s\S]*?\.captions/s,
+	'the shell advertises native caption support');
+like($js, qr/if \(!musicNativeVideoCaptionsSupported\(\)\) \{[\s\S]*?musicNativeVideoFallback\(\);[\s\S]*?return true;/,
+	'a caption run falls back when the shell lacks the op');
+like($js, qr/function musicNativeVideoCaptionSync\(force\)[\s\S]*?op: 'caption', token: nv\.token,[\s\S]*?text: text, rect: \{ x: box\.x, y: box\.y, width: box\.width, height: box\.height \},[\s\S]*?font_px: box\.font_px/s,
+	'the caption frame carries its pinned token, text, box and font');
+like($js, qr/function musicNativeVideoCaptionText\(\)[\s\S]*?track\.mode !== 'showing'[\s\S]*?musicSubtitleCueAt\(musicSubtitle\.cues, at\)/,
+	'caption text comes from a showing track or the parsed sidecar');
+like($js, qr/function musicNativeVideoCaptionBox\(mode, text\)[\s\S]*?if \(mode === 'fullscreen'\)[\s\S]*?width = picture\.width;/,
+	'fullscreen caption spans the picture width');
+like($js, qr/if \(mode !== 'thumbnail' && typeof musicPick == 'function'\)[\s\S]*?br\.top < bottom\) \{ bottom = br\.top; \}/,
+	'theatre and fullscreen sit above the player bar');
+like($js, qr/nv\.caption_key = key;[\s\S]*?nv\.caption_rect = \{ x: box\.x, y: box\.y, width: box\.width, height: box\.height \};/,
+	'a sent caption is remembered by text and box');
+like($js, qr/function musicNativeVideoCaptionStop\(hide\)[\s\S]*?text: '', rect: box, font_px: \(box\.font_px \|\| 0\)/,
+	'stopping native sends the empty caption hide frame');
+like($js, qr/musicNativeVideoLive\(true\);[\s\S]*?musicNativeVideoPollStart\(\);[\s\S]*?musicNativeVideoCaptionStart\(\);/,
+	'the native show starts the caption sync');
+like($js, qr/if \(!keep_captions\) \{ musicNativeVideoCaptionStop\(true\); \}/,
+	'stop and fallback remove the caption, while pause may keep it');
+like($js, qr/if \(!musicNativeVideoPost\(\{[\s\S]*?op: 'caption'[\s\S]*?musicNativeVideoFallback\(\);/,
+	'a refused caption post falls back to MSE once');
+
 # ---------------------------------------------------------- 6. bridge robustness
 like($js, qr/typeof window\.__jawnQtPost == 'function'[\s\S]*?window\.__jawnQtPost\('jawnos', raw\)/,
 	'the queued shell bridge is preferred');
@@ -250,16 +277,16 @@ like($js, qr/if \(reply && reply\.ok\) \{[\s\S]*?musicNativeVideoPollStart\(\);[
 # -------------------------------------------------------- 7. rate and captions
 like($js, qr/function musicNativeVideoRateOk\(\)[\s\S]*?Math\.abs\(rate - 1\) >= 0\.001/s,
 	'native is limited to 1x playback');
-like($js, qr/if \(musicNativeVideoCaptionsOn\(\) \|\| !musicNativeVideoRateOk\(\)\) \{ return false; \}/,
-	'a rate or subtitle change keeps the run on MSE');
+like($js, qr/if \(\(!musicNativeVideoCaptionsSupported\(\) && musicNativeVideoCaptionsOn\(\)\)\s*\n\s*\|\| !musicNativeVideoRateOk\(\)\) \{ return false; \}/,
+	'a non-1x rate, or captions on an older shell, keeps the run on MSE');
 like($js, qr/if \(m\.native && typeof musicNativeVideoRateOk == 'function' && !musicNativeVideoRateOk\(\)\) \{\s*\n\s*musicNativeVideoFallback\(\); return;/,
 	'a live rate change falls back to the MSE relay');
-like($js, qr/if \(m\.native && typeof musicNativeVideoCaptionsOn == 'function' && musicNativeVideoCaptionsOn\(\)\) \{\s*\n\s*musicNativeVideoFallback\(\); return;/,
-	'a live subtitle change falls back too');
+like($js, qr/if \(m\.native && typeof musicNativeVideoCaptionCheck == 'function'\) \{\s*\n\s*musicNativeVideoCaptionCheck\(\);/,
+	'a live caption change goes through the caption check');
 like($js, qr/A native GStreamer picture has no playbackRate/,
 	'the 1x choice is documented in the source');
-like($js, qr/Browser text tracks are painted on #video,[\s\S]*?keep this run on MSE whenever[\s\S]*?subtitles are on/,
-	'and the subtitle choice is documented');
+like($js, qr/A caption is not, when the shell can[\s\S]*?paint the `caption` op; an older shell has no way/,
+	'and the shell-caption fallback is documented');
 like($js, qr/function musicNativeVideoCaptionsOn\(\)[\s\S]*?tracks\[i\]\.mode === 'showing'/,
 	'a showing browser text track counts as captions on');
 
@@ -331,10 +358,11 @@ var music_native_video = { denied: false };
 var music_video = { local_audio: 'engine' };
 var music_video_want_play = 1;
 var music_video_mse = null;
-var HOST = true, LOCAL = true, CAPTIONS = false, RATE_OK = true;
+var HOST = true, LOCAL = true, CAPTIONS = false, CAPTION_SUPPORT = false, RATE_OK = true;
 function musicNativeVideoAvailable() { return HOST; }
 function musicNativeVideoLocal() { return LOCAL; }
 function musicNativeVideoCaptionsOn() { return CAPTIONS; }
+function musicNativeVideoCaptionsSupported() { return CAPTION_SUPPORT; }
 function musicNativeVideoRateOk() { return RATE_OK; }
 function fail(message) { console.error(message); process.exit(1); }
 $gate_fn
@@ -359,7 +387,9 @@ if (gate(m)) { fail('a denied run must not retry native'); }
 music_native_video.denied = false;
 HOST = false; if (gate(m)) { fail('no host must keep MSE'); } HOST = true;
 LOCAL = false; if (gate(m)) { fail('remote must keep MSE'); } LOCAL = true;
-CAPTIONS = true; if (gate(m)) { fail('captions must keep MSE'); } CAPTIONS = false;
+CAPTIONS = true; if (gate(m)) { fail('captions on an older shell must keep MSE'); }
+CAPTION_SUPPORT = true; if (!gate(m)) { fail('a shell caption op must allow captions to stay native'); }
+CAPTION_SUPPORT = false; CAPTIONS = false;
 RATE_OK = false; if (gate(m)) { fail('rate != 1 must keep MSE'); } RATE_OK = true;
 m.active = false; if (gate(m)) { fail('an inactive run cannot be native'); } m.active = true;
 if (!gate(m)) { fail('the restored primary run must be native again'); }

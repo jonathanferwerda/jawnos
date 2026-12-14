@@ -13545,6 +13545,7 @@ function musicVideoMachinesLoad(cb) {
 var MUSIC_NATIVE_REPLY_MS = 2000;
 var MUSIC_NATIVE_TICK_MS = 250;
 var MUSIC_NATIVE_STATE_MS = 3000;
+var MUSIC_NATIVE_CAPTION_MS = 250;
 
 var music_native_video = {
 	showing: false, pending: false, suspended: false, denied: false,
@@ -13552,7 +13553,8 @@ var music_native_video = {
 	last_at: 0, armed: false, wind: null, wind_el: null,
 	replies: {}, result_prev: null, result_hooked: false, seq: 0, show_token: 0,
 	state_seq: 0, state_timer: null, last_error: '', failed_mse: false,
-	audio_engine: false, clock: null
+	audio_engine: false, clock: null,
+	caption_timer: null, caption_key: '', caption_rect: null
 };
 
 function musicNativeVideoAvailable() {
@@ -13566,11 +13568,19 @@ function musicNativeVideoLocal() {
 	return !(typeof musicRemoteTarget == 'function' && musicRemoteTarget());
 }
 
+// The shell can draw a caption line over its native picture (the video_native
+// `caption` op). When it says so, this page may keep the native picture while
+// subtitles are on; an older shell without the flag keeps the MSE fallback so
+// the browser's own text track stays visible.
+function musicNativeVideoCaptionsSupported() {
+	return !!(window.JawnDesktop && window.JawnDesktop.videoHost
+		&& window.JawnDesktop.videoHost.captions);
+}
+
 // The native child draws the picture, so the page's own caption layer is the
-// only one that can stay above it. Browser text tracks are painted on #video,
-// which the native path hides; keeping the two in step is not possible without
-// drawing the cues twice. The safe answer is to keep this run on MSE whenever
-// subtitles are on, so the browser's own captions remain visible.
+// only one that can stay above it unless the shell paints it. Browser text
+// tracks are painted on #video, which the native path hides; without the shell
+// caption op the safe answer is still to keep this run on MSE.
 function musicNativeVideoCaptionsOn() {
 	if (typeof musicSubtitleMode == 'function' && musicSubtitleMode() !== 'none') { return true; }
 	var m = (typeof music_video_mse != 'undefined') ? music_video_mse : null;
@@ -13596,9 +13606,164 @@ function musicNativeVideoCaptionCheck() {
 	var nv = music_native_video;
 	var m = (typeof music_video_mse != 'undefined') ? music_video_mse : null;
 	if (!m || !m.active || !m.native) { return false; }
-	if (!musicNativeVideoCaptionsOn()) { return false; }
-	musicNativeVideoFallback();
+	if (!musicNativeVideoCaptionsOn()) {
+		// Subtitles were turned off: clear the shell's line, but stay native.
+		if (nv.caption_timer || nv.caption_key) { musicNativeVideoCaptionSync(true); }
+		return false;
+	}
+	if (!musicNativeVideoCaptionsSupported()) {
+		// Older shell: no caption op, so the browser track must come back.
+		musicNativeVideoFallback();
+		return true;
+	}
+	if (nv.showing) { musicNativeVideoCaptionStart(); }
+	musicNativeVideoCaptionSync(true);
 	return true;
+}
+
+// The line the shell should paint: the active cue of a showing browser text
+// track, else the parsed sidecar the engine-only path already draws. The native
+// master clock is the presented second when it exists; the parked #video is
+// never the clock for a native picture.
+function musicNativeVideoCaptionText() {
+	var m = (typeof music_video_mse != 'undefined') ? music_video_mse : null;
+	var at = (typeof musicNativeVideoClockTime == 'function')
+		? musicNativeVideoClockTime() : 0;
+	if (typeof musicSubtitleNow == 'function') {
+		at = musicSubtitleNow({ currentTime: at });
+	}
+	var text = '';
+	var els = [];
+	var v = (typeof musicMediaEl == 'function') ? musicMediaEl() : document.getElementById('video');
+	if (v) { els.push(v); }
+	if (m && m.overlay && m.overlay !== v) { els.push(m.overlay); }
+	for (var e = 0; e < els.length && !text; e++) {
+		var tracks = els[e] && els[e].textTracks;
+		if (!tracks) { continue; }
+		for (var t = 0; t < tracks.length && !text; t++) {
+			var track = tracks[t];
+			if (!track || track.mode !== 'showing') { continue; }
+			var cues = track.cues || [];
+			for (var i = 0; i < cues.length; i++) {
+				if (cues[i].startTime <= at && cues[i].endTime >= at) {
+					text = cues[i].text || '';
+					break;
+				}
+			}
+		}
+	}
+	if (!text && typeof musicSubtitle != 'undefined' && musicSubtitle
+		&& musicSubtitle.cues && musicSubtitle.cues.length
+		&& typeof musicSubtitleCueAt == 'function') {
+		text = musicSubtitleCueAt(musicSubtitle.cues, at) || '';
+	}
+	return String(text || '')
+		.replace(/<[^>]*>/g, '')
+		.replace(/&nbsp;/g, ' ')
+		.replace(/\r\n?/g, '\n')
+		.replace(/[ \t]+$/gm, '')
+		.trim();
+}
+
+// The shell owns the glyphs, so this is its wrap box, not a DOM caption. The
+// thumbnail sits at the foot of #video; the theatre and fullscreen sit above
+// the player bar, and fullscreen spans the whole width. The font follows the
+// box width, as the page's own overlay does.
+function musicNativeVideoCaptionBox(mode, text) {
+	var picture = musicNativeVideoRect(mode);
+	if (!musicNativeVideoRectUsable(picture)) { return null; }
+	var lines = String(text || '').split('\n').length || 1;
+	var px = Math.max(11, Math.min(34, Math.round(picture.width * 0.032)));
+	var width, x, margin;
+	if (mode === 'fullscreen') {
+		width = picture.width;
+		x = picture.x;
+		margin = Math.round(px * 0.7);
+	}
+	else {
+		width = Math.max(1, Math.round(picture.width * 0.90));
+		x = picture.x + Math.round((picture.width - width) / 2);
+		margin = Math.round(Math.max(8, Math.min(24, picture.height * 0.03)));
+	}
+	var height = Math.max(Math.round(px * 1.6),
+		Math.min(Math.round(picture.height * 0.5),
+			Math.round(lines * px * 1.35 + px * 0.6)));
+	var bottom = picture.y + picture.height;
+	if (mode !== 'thumbnail' && typeof musicPick == 'function') {
+		var bar = musicPick('#music .media_controls.music_player_bar')[0];
+		if (bar && typeof bar.getBoundingClientRect == 'function') {
+			var br = bar.getBoundingClientRect();
+			if (br.top > picture.y && br.top < bottom) { bottom = br.top; }
+		}
+	}
+	var y = Math.round(bottom - height - margin);
+	if (y < picture.y) { y = picture.y; }
+	return { x: Math.round(x), y: y, width: Math.round(width), height: height, font_px: px };
+}
+
+// One caption frame per change. The pinned token keeps the line with the run
+// the shell is drawing; empty text is the hide frame.
+function musicNativeVideoCaptionSync(force) {
+	var nv = music_native_video;
+	var m = (typeof music_video_mse != 'undefined') ? music_video_mse : null;
+	if (!m || !m.native || (!nv.showing && !nv.suspended)) { return false; }
+	if (!nv.token) { return false; }
+	var captions_on = musicNativeVideoCaptionsOn();
+	var supported = musicNativeVideoCaptionsSupported();
+	if (captions_on && !supported) {
+		musicNativeVideoFallback();
+		return false;
+	}
+	if (!captions_on && !supported) {
+		// The older shell has no caption op; an off caption needs no frame.
+		nv.caption_key = '';
+		nv.caption_rect = null;
+		return false;
+	}
+	var text = captions_on ? musicNativeVideoCaptionText() : '';
+	var mode = musicNativeVideoMode();
+	var box = musicNativeVideoCaptionBox(mode, text);
+	if (!box) { return false; }
+	var key = [nv.token, mode, text, box.x, box.y, box.width, box.height, box.font_px].join('|');
+	if (!force && key === nv.caption_key) { return true; }
+	if (!musicNativeVideoPost({
+		action: 'video_native', op: 'caption', token: nv.token,
+		text: text, rect: { x: box.x, y: box.y, width: box.width, height: box.height },
+		font_px: box.font_px
+	})) {
+		// The shell advertises captions but will not take the op (or the
+		// bridge disappeared). The browser track is the only visible path.
+		musicNativeVideoFallback();
+		return false;
+	}
+	nv.caption_key = key;
+	nv.caption_rect = { x: box.x, y: box.y, width: box.width, height: box.height };
+	return true;
+}
+
+function musicNativeVideoCaptionStart() {
+	var nv = music_native_video;
+	if (nv.caption_timer) { return; }
+	if (!nv.showing) { return; }
+	nv.caption_key = '';
+	nv.caption_timer = setInterval(function() { musicNativeVideoCaptionSync(false); }, MUSIC_NATIVE_CAPTION_MS);
+	if (nv.caption_timer && nv.caption_timer.unref) { try { nv.caption_timer.unref(); } catch (e) {} }
+	musicNativeVideoCaptionSync(true);
+}
+
+function musicNativeVideoCaptionStop(hide) {
+	var nv = music_native_video;
+	if (nv.caption_timer) { try { clearInterval(nv.caption_timer); } catch (e) {} }
+	nv.caption_timer = null;
+	if (hide && nv.token && musicNativeVideoCaptionsSupported()) {
+		var box = nv.caption_rect || { x: 0, y: 0, width: 0, height: 0 };
+		musicNativeVideoPost({
+			action: 'video_native', op: 'caption', token: nv.token,
+			text: '', rect: box, font_px: (box.font_px || 0)
+		});
+	}
+	nv.caption_key = '';
+	nv.caption_rect = null;
 }
 
 // A native GStreamer picture has no playbackRate: it always plays at 1x. A
@@ -13721,9 +13886,11 @@ function musicNativeVideoPathWanted(m) {
 	if (!m || !m.active) { return false; }
 	if (!musicNativeVideoAvailable() || !musicNativeVideoLocal()) { return false; }
 	if (music_native_video.denied) { return false; }
-	// Captions and non-1x playback are browser/MSE features. Falling back is
-	// deliberate: a native picture that silently ignores them would lie.
-	if (musicNativeVideoCaptionsOn() || !musicNativeVideoRateOk()) { return false; }
+	// Non-1x playback is an MSE feature. A caption is not, when the shell can
+	// paint the `caption` op; an older shell has no way to show the browser
+	// text track over its native child, so captions keep that run on MSE.
+	if ((!musicNativeVideoCaptionsSupported() && musicNativeVideoCaptionsOn())
+		|| !musicNativeVideoRateOk()) { return false; }
 	if (m.primary) {
 		// Engine-primary: jawn-audio is the master and the engine stream is
 		// video-only. The probe's audio_engine is the Manager's confirmation
@@ -14065,6 +14232,7 @@ function musicNativeVideoShow() {
 			musicNativeVideoBehind(nv.behind);
 			musicNativeVideoLive(true);
 			musicNativeVideoPollStart();
+			musicNativeVideoCaptionStart();
 			musicNativeVideoSync(true);
 			return;
 		}
@@ -14085,7 +14253,7 @@ function musicNativeVideoShow() {
 	return sent;
 }
 
-function musicNativeVideoHide() {
+function musicNativeVideoHide(keep_captions) {
 	var nv = music_native_video;
 	var was = nv.showing || nv.pending;
 	nv.show_token = (nv.show_token || 0) + 1;
@@ -14104,6 +14272,9 @@ function musicNativeVideoHide() {
 	musicNativeVideoUnwatchWind();
 	musicNativeVideoBehind(false);
 	musicNativeVideoLive(false);
+	// A pause keeps the line if a cue is still active; stop/track change/
+	// fallback takes it away with the native window.
+	if (!keep_captions) { musicNativeVideoCaptionStop(true); }
 	if (was) { musicNativeVideoPost({ action: 'video_native', op: 'hide', token: nv.token }); }
 }
 
@@ -15312,8 +15483,8 @@ function musicVideoMseListen() {
 		if (m.native && typeof musicNativeVideoRateOk == 'function' && !musicNativeVideoRateOk()) {
 			musicNativeVideoFallback(); return;
 		}
-		if (m.native && typeof musicNativeVideoCaptionsOn == 'function' && musicNativeVideoCaptionsOn()) {
-			musicNativeVideoFallback(); return;
+		if (m.native && typeof musicNativeVideoCaptionCheck == 'function') {
+			musicNativeVideoCaptionCheck();
 		}
 		musicVideoMseRate();
 	};
@@ -15813,7 +15984,7 @@ function musicVideoMseTransport(action) {
 					native.clock.at = Date.now();
 				}
 			}
-			if (typeof musicNativeVideoHide == 'function') { musicNativeVideoHide(); }
+			if (typeof musicNativeVideoHide == 'function') { musicNativeVideoHide(true); }
 		}
 		else if (action == 'resume') {
 			m.resume = true;

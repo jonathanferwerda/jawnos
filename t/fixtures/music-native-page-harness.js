@@ -184,7 +184,7 @@ function makeWorld(options) {
 			this.observe = function(target) { this.observed = target; };
 			this.disconnect = function() { this.observed = null; };
 		},
-		JawnDesktop: { videoHost: { native: true } },
+		JawnDesktop: { videoHost: { native: true, captions: false } },
 		__jawnQtPost: transport,
 		__jawnQtBridge: { postMessage: transport }
 	};
@@ -808,6 +808,123 @@ test('a rect post the bridge refuses falls back instead of keeping a blank page'
 	assert(w.nv.denied === true, 'the failed post denied native');
 	assert(w.countRelay() === 1, 'the relay start was requested exactly once');
 	assert(!w.bodyClasses.contains('music_native_behind'), 'the behind class was removed');
+});
+
+// ---------------------------------------------------------------------------
+// 5f. Native captions: the shell paints them only when it advertises support.
+// ---------------------------------------------------------------------------
+test('captions stay native when the shell advertises the caption op', function() {
+	var w = makeWorld();
+	w.m.native = true;
+	w.state.captions = 'existing';
+	w.win.JawnDesktop.videoHost.captions = true;
+	assert(w.context.musicNativeVideoCaptionsSupported() === true, 'the shell caption flag was read');
+	assert(w.context.musicNativeVideoPathWanted(w.m) === true, 'a caption run may stay native');
+});
+
+test('captions keep the MSE fallback on a shell without the caption op', function() {
+	var w = makeWorld();
+	w.m.native = true;
+	w.state.captions = 'existing';
+	assert(w.context.musicNativeVideoCaptionsSupported() === false, 'the older shell has no caption flag');
+	assert(w.context.musicNativeVideoPathWanted(w.m) === false, 'without the flag captions keep MSE');
+});
+
+test('the active text track is stripped, token-pinned and sent with a caption box', function() {
+	var w = makeWorld();
+	w.win.JawnDesktop.videoHost.captions = true;
+	w.m.native = true;
+	w.m.primary = false;
+	w.nv.showing = true;
+	w.nv.token = 'T'.repeat(64);
+	w.elements.video.textTracks = [{
+		mode: 'showing',
+		cues: [{ startTime: 0, endTime: 100, text: 'Hello <i>world</i>\nsecond line' }]
+	}];
+	var sent = w.context.musicNativeVideoCaptionSync(true);
+	assert(sent === true, 'the caption frame was posted');
+	var cap = w.lastPost('caption');
+	assert(cap && cap.token === w.nv.token, 'the pinned token rode the caption');
+	assert(cap.text === 'Hello world\nsecond line', 'the active cue was stripped of tags');
+	assert(cap.rect && cap.rect.width > 0 && cap.rect.height > 0, 'a wrap box was named');
+	assert(cap.font_px >= 11 && cap.font_px <= 34, 'the font followed the box width');
+	assert(w.nv.caption_key && w.nv.caption_rect, 'the sent frame was remembered');
+});
+
+test('an empty cue sends a caption hide frame', function() {
+	var w = makeWorld();
+	w.win.JawnDesktop.videoHost.captions = true;
+	w.m.native = true;
+	w.nv.showing = true;
+	w.nv.token = 'U'.repeat(64);
+	w.elements.video.textTracks = [{ mode: 'showing', cues: [] }];
+	w.context.musicNativeVideoCaptionSync(true);
+	var cap = w.lastPost('caption');
+	assert(cap && cap.text === '', 'empty text hid the line');
+	assert(cap.token === w.nv.token, 'the hide frame kept the token');
+});
+
+test('caption boxes follow thumbnail, theatre and fullscreen', function() {
+	var w = makeWorld();
+	w.win.JawnDesktop.videoHost.captions = true;
+	w.m.native = true;
+	var thumb = w.context.musicNativeVideoCaptionBox('thumbnail', 'line');
+	assert(thumb && thumb.width > 0 && thumb.height > 0, 'thumbnail has a box');
+	assert(thumb.width < w.elements.video.rect.width, 'thumbnail wraps inside the picture');
+	w.state.theatre = true;
+	var theatre = w.context.musicNativeVideoCaptionBox('theatre', 'line');
+	assert(theatre && theatre.y + theatre.height <= w.elements.bar.rect.top + 1,
+		'theatre sits above the player bar');
+	w.state.theatre = false;
+	w.state.pseudoFullscreen = true;
+	var full = w.context.musicNativeVideoCaptionBox('fullscreen', 'line');
+	assert(full && full.x === 0 && full.width === 1280, 'fullscreen spans the viewport width');
+});
+
+test('stopping native clears the shell caption and its timer', function() {
+	var w = makeWorld();
+	w.win.JawnDesktop.videoHost.captions = true;
+	w.m.native = true;
+	w.nv.showing = true;
+	w.nv.token = 'V'.repeat(64);
+	w.elements.video.textTracks = [{ mode: 'showing', cues: [{ startTime: 0, endTime: 100, text: 'line' }] }];
+	w.context.musicNativeVideoCaptionStart();
+	w.context.musicNativeVideoHide();
+	var cap = w.lastPost('caption');
+	assert(cap && cap.text === '' && cap.token === w.nv.token, 'hide sent an empty caption');
+	assert(w.nv.caption_timer == null && w.nv.caption_key === '', 'the caption timer and key were cleared');
+});
+
+test('a refused caption post falls back to MSE once', function() {
+	var w = makeWorld();
+	w.win.JawnDesktop.videoHost.captions = true;
+	w.m.native = true;
+	w.nv.showing = true;
+	w.nv.token = 'W'.repeat(64);
+	w.state.captions = 'existing';
+	w.elements.video.textTracks = [{ mode: 'showing', cues: [{ startTime: 0, endTime: 100, text: 'line' }] }];
+	w.state.failOps.add('caption');
+	w.context.musicNativeVideoCaptionSync(true);
+	assert(w.nv.denied === true, 'native was denied');
+	assert(w.countRelay() === 1, 'the MSE relay was requested exactly once');
+});
+
+test('a paused subtitle toggle stays native with the caption op', function() {
+	var w = makeWorld();
+	w.win.JawnDesktop.videoHost.captions = true;
+	w.m.native = true;
+	w.m.primary = true;
+	w.nv.showing = false;
+	w.nv.suspended = true;
+	w.nv.token = 'X'.repeat(64);
+	w.state.captions = 'existing';
+	w.elements.video.textTracks = [{ mode: 'showing', cues: [{ startTime: 0, endTime: 100, text: 'paused line' }] }];
+	var allowed = w.context.musicNativeVideoCaptionCheck();
+	assert(allowed === true, 'the caption check kept native');
+	assert(w.nv.denied === false, 'native was not denied');
+	assert(w.countRelay() === 0, 'no relay was requested');
+	assert(w.lastPost('caption') && w.lastPost('caption').text === 'paused line',
+		'the paused line was sent');
 });
 
 // ---------------------------------------------------------------------------
