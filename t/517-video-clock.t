@@ -95,6 +95,38 @@ my $root = abs_path("$FindBin::Bin/..");
 	is_deeply($clear, { cmd => 'video', action => 'clock' },
 		'the clear command is the action alone');
 	ok(!exists $clear->{'master_sample'}, 'with no master_sample to follow');
+
+	# --- what the supervisor sends for a video program ----------------------
+	my $playing = { ok => 1, transport => { state => 'playing', position => 2.5, rate => 48000 } };
+	my $stopped = { ok => 1, transport => { state => 'stopped', position => 2.5, rate => 48000 } };
+	my $video_only = { ok => 1, sinks => [ { name => 'stream', port => 40443 } ], mux_audio => 0 };
+	my $browser = { ok => 1, sinks => [ { name => 'stream', port => 40443 } ], mux_audio => 1 };
+	my $preview = { ok => 1, sinks => [ { name => 'preview', port => 40444 } ] };
+
+	my $feed = JawnOS::Video::Clock::clock_feed($playing, $video_only, '');
+	is($feed->{'send'}, 'clock', 'a video-only stream follows a playing master');
+	is($feed->{'command'}{'master_sample'}, 120000, 'with the expected sample');
+	is($feed->{'command'}{'rate'}, 48000, 'and its rate');
+
+	$feed = JawnOS::Video::Clock::clock_feed($playing, $browser, 'clock');
+	is($feed->{'send'}, 'skip', 'a browser-audio stream keeps its own clock');
+	ok(!exists $feed->{'command'}, 'and sends neither a sample nor a clear');
+
+	$feed = JawnOS::Video::Clock::clock_feed($playing, $preview, '');
+	is($feed->{'send'}, 'clock', 'a non-stream program still follows the master');
+
+	$feed = JawnOS::Video::Clock::clock_feed($stopped, $video_only, 'clock');
+	is($feed->{'send'}, 'clear', 'a stopped master clears the clock');
+	ok(!exists $feed->{'command'}{'master_sample'}, 'rather than freezing on its resting position');
+
+	$feed = JawnOS::Video::Clock::clock_feed($stopped, $video_only, 'clear');
+	is($feed->{'send'}, 'skip', 'a second clear is not sent');
+
+	my $moved = { ok => 1, transport => { state => 'playing', position => 5, rate => 48000 } };
+	$feed = JawnOS::Video::Clock::clock_feed($moved, $video_only, 'clear');
+	is($feed->{'send'}, 'clock', 'after a clear the next valid master is fed');
+	is($feed->{'command'}{'master_sample'}, 240000,
+		'with the new position, not the one the clear replaced');
 }
 
 # --- a fake supervisor world --------------------------------------------------
@@ -172,9 +204,11 @@ sub stop_supervisor {
 }
 
 # A stand-in for the video engine: every command answers ok, and every request
-# is appended to the log so the test can read back the clock commands.
+# is appended to the log so the test can read back the clock commands. With a
+# `$status_file`, its contents are the status reply, so a test can move a run
+# between a muxed stream and a video-only one, or stop the audio master.
 sub start_fake_video {
-	my ($path, $ready, $log) = @_;
+	my ($path, $ready, $log, $status_file) = @_;
 	my $pid = fork();
 	die "fork: $!" unless defined $pid;
 	if (!$pid) {
@@ -194,7 +228,13 @@ sub start_fake_video {
 				print {$lf} $line;
 				close $lf;
 			}
-			print {$client} '{"ok":1,"running":true}' . "\n";
+			my $reply = '{"ok":1,"running":true}';
+			if (defined $status_file && -e $status_file) {
+				my $text = read_text($status_file);
+				$text =~ s/\s+\z//;
+				$reply = $text if length $text;
+			}
+			print {$client} $reply . "\n";
 			close $client;
 		}
 		POSIX::_exit(0);
@@ -208,7 +248,7 @@ sub start_fake_video {
 # request, keeps the connection open and never answers, so the supervisor's
 # bounded read is the only thing that can release it.
 sub start_fake_audio {
-	my ($path, $ready, $log, $position, $rate, $silent) = @_;
+	my ($path, $ready, $log, $position, $rate, $silent, $status_file) = @_;
 	my $pid = fork();
 	die "fork: $!" unless defined $pid;
 	if (!$pid) {
@@ -232,14 +272,21 @@ sub start_fake_audio {
 					close $client;
 					next;
 				}
-				print {$client} JSON::PP->new->encode({
+				my $reply;
+				if (defined $status_file && -e $status_file) {
+					my $text = read_text($status_file);
+					$text =~ s/\s+\z//;
+					$reply = $text if length $text;
+				}
+				$reply //= JSON::PP->new->encode({
 					ok        => 1,
 					transport => {
 						state    => 'playing',
 						position => $position,
 						rate     => $rate,
 					},
-				}) . "\n";
+				});
+				print {$client} $reply . "\n";
 			}
 			close $client;
 		}
@@ -319,6 +366,104 @@ sub sandbox {
 
 	kill 'KILL', $video;
 	waitpid($video, 0);
+}
+
+# --- a video-only stream follows the audio master, a muxed one does not ------
+{
+	my ($dir, $home, $status) = sandbox();
+	local $ENV{HOME}                = $home;
+	local $ENV{JAWNOS_VIDEO_SOCKET} = "$dir/video.sock";
+	local $ENV{JAWNOS_AUDIO_SOCKET} = "$dir/audio.sock";
+	local $ENV{JAWNOS_VIDEO_BINARY} = "$dir/should-not-run";
+	my $vready = "$dir/video.ready";
+	my $vlog   = "$dir/video.log";
+	my $aready = "$dir/audio.ready";
+	my $alog   = "$dir/audio.log";
+	my $vstatus = "$dir/video.status.json";
+	my $astatus = "$dir/audio.status.json";
+	my $json = JSON::PP->new;
+	my $write_status = sub {
+		my ($path, $value) = @_;
+		open my $fh, '>', $path or die "write $path: $!";
+		print {$fh} $json->encode($value), "\n";
+		close $fh;
+	};
+	my $video_run = sub {
+		my ($mux) = @_;
+		$write_status->($vstatus, {
+			ok        => 1,
+			running   => 1,
+			frames    => 5,
+			sinks     => [ { name => 'stream', port => 40443 } ],
+			mux_audio => $mux ? 1 : 0,
+		});
+	};
+	my $audio_run = sub {
+		my ($state, $position) = @_;
+		$write_status->($astatus, {
+			ok        => 1,
+			transport => {
+				state    => $state,
+				position => $position,
+				rate     => 48000,
+			},
+		});
+	};
+
+	$video_run->(0);
+	$audio_run->('playing', 2.5);
+	my $video = start_fake_video("$dir/video.sock", $vready, $vlog, $vstatus);
+	my $audio = start_fake_audio("$dir/audio.sock", $aready, $alog, 0, 48000, 0, $astatus);
+	ok(wait_for(sub { -s $vready && -s $aready }, 5), 'the status-file engines listen');
+
+	my $sup = start_supervisor(args => [], log => "$dir/supervisor.log", status => $status);
+	ok(wait_for(sub {
+		my $got = read_status($status);
+		return $got && $got->{'adopted'} ? $got : 0;
+	}, 10), 'the supervisor adopts the video-only run');
+
+	ok(wait_for(sub {
+		return scalar grep {
+			defined $_->{'master_sample'}
+				&& $_->{'master_sample'} == 120000
+				&& defined $_->{'rate'}
+				&& $_->{'rate'} == 48000
+		} @{ clock_requests($vlog) };
+	}, 10), 'a video-only stream follows the playing master');
+
+	# Browser audio: the stream muxes its own sound and Music owns the clock in
+	# wall mode. Let one poll see the new status before counting.
+	$video_run->(1);
+	sleep 0.5;
+	my $before = scalar @{ clock_requests($vlog) };
+	sleep 0.9;
+	is(scalar @{ clock_requests($vlog) }, $before,
+		'a browser-audio stream sends no clock command');
+
+	# Back to video-only; the master stops. The worker must be told to fall
+	# back to wall rather than follow the stopped position.
+	$video_run->(0);
+	$audio_run->('stopped', 2.5);
+	ok(wait_for(sub {
+		return scalar grep { !exists $_->{'master_sample'} } @{ clock_requests($vlog) };
+	}, 10), 'a stopped master clears the clock');
+
+	# A fresh transport at a new second is fed, not the sample the clear
+	# replaced. This is the seek/restart case the route used to fight.
+	$audio_run->('playing', 5);
+	ok(wait_for(sub {
+		return scalar grep {
+			defined $_->{'master_sample'} && $_->{'master_sample'} == 240000
+		} @{ clock_requests($vlog) };
+	}, 10), 'the next valid master is fed at its new position');
+
+	my $stopped = stop_supervisor($sup);
+	is($stopped, 0, 'the supervisor stops cleanly after the stream feed');
+
+	kill 'KILL', $video;
+	waitpid($video, 0);
+	kill 'KILL', $audio;
+	waitpid($audio, 0);
 }
 
 # --- a silent audio engine is bounded, not a hang -----------------------------

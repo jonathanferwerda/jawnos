@@ -187,6 +187,16 @@ sub pump_until {
 	return $cond->() ? 1 : 0;
 }
 
+# Run the loop for a fixed window. one_tick takes no timeout of its own, so a
+# bare repeat could wait on the reactor's own far timer; a stop timer bounds it.
+sub pump_for {
+	my ($seconds) = @_;
+	$seconds = 0.3 unless defined $seconds && $seconds > 0;
+	my $id = Mojo::IOLoop->timer($seconds => sub { Mojo::IOLoop->stop });
+	Mojo::IOLoop->start;
+	Mojo::IOLoop->remove($id);
+}
+
 # --- a fake engine on a Unix socket -----------------------------------------
 my @children;
 END {
@@ -523,6 +533,12 @@ ok(ref $route eq 'CODE', 'the MSE websocket route is registered');
 	ok(!scalar(pending_connections($listener)),
 		'a native start never dials the loopback StreamSink');
 	is(scalar(sent_binaries($c)), 0, 'and no engine bytes are relayed');
+
+	# The browser-audio path still owns its clock: the route clears the master
+	# it may have pinned with the seek, on the same short schedule as before.
+	pump_for(0.3);
+	ok(scalar(grep { $_ eq 'clock' } engine_actions($log)),
+		'a native run without the audio engine still clears the master');
 
 	# A state ask names the native sink, so the shell can recover the port.
 	my $streams_before_state = scalar(grep { ($_->{'type'} // '') eq 'stream' } sent_texts($c));
@@ -880,6 +896,12 @@ ok(ref $route eq 'CODE', 'the MSE websocket route is registered');
 	ok(scalar(grep { defined $_->{'position'} && $_->{'position'} == 30 } @starts),
 		'the seek restarted the audio transport at the same second');
 
+	# jawn-audio owns this run's clock, so the route must not clear the master
+	# the supervisor is about to feed; a stray clear would fight that feed.
+	pump_for(0.3);
+	ok(!scalar(grep { $_ eq 'clock' } engine_actions($vlog)),
+		'the audio-engine route never clears the supervisor\'s master');
+
 	# Another program stops the transport under this run: the route still holds
 	# audio_started, but a stopped session it did not pause is not live. Its
 	# position stays readable for display.
@@ -909,6 +931,48 @@ ok(ref $route eq 'CODE', 'the MSE websocket route is registered');
 
 	$c->{'handlers'}{'finish'}->($c);
 	is((engine_actions($vlog))[-1], 'stop', 'leaving stops the video engine');
+	my @audio_actions = map { $_->{'action'} // '' } audio_requests($alog);
+	is($audio_actions[-1], 'stop', 'and stops the audio transport');
+}
+
+# --- an MSE audio-engine run also leaves the clock to the supervisor -------
+{
+	my $listener = start_stream_server();
+	my $port = $listener->sockport;
+	my ($vpath, $vlog) = start_engine(mode => 'fresh', port => $port);
+	my ($apath, $alog) = start_audio_engine(position => 4);
+	local $ENV{JAWNOS_VIDEO_SOCKET} = $vpath;
+	local $ENV{JAWNOS_AUDIO_SOCKET} = $apath;
+	local *subs::media_path_allowed = sub { 1 };
+
+	my $c = NativeFakeController->new(auth => 'approved');
+	$route->($c);
+	$c->{'handlers'}{'text'}->($c, encode_json({
+		type => 'hello', file => $video, time => 4, playing => 1,
+		rate => 1, width => 1280, height => 720, fps => 24,
+		quality => '720p', audio_engine => 1,
+	}));
+	$c->{'handlers'}{'text'}->($c, encode_json({
+		type => 'control', action => 'start',
+	}));
+	ok(pump_until(sub {
+		return scalar(grep { ($_->{'type'} // '') eq 'stream' } sent_texts($c));
+	}), 'the MSE audio-engine run announces its relay stream');
+	my $conn = accept_stream($listener);
+	if ($conn) {
+		binmode $conn;
+		$conn->autoflush(1);
+		print {$conn} "fmp4-audio-master";
+		ok(pump_until(sub { scalar(sent_binaries($c)) }), 'its relay still carries the picture');
+	}
+
+	# Let one clear window pass; a wrongly scheduled clear would fire here.
+	pump_for(0.3);
+	ok(!scalar(grep { $_ eq 'clock' } engine_actions($vlog)),
+		'an MSE audio-engine run never clears the supervisor\'s master');
+
+	$c->{'handlers'}{'finish'}->($c);
+	is((engine_actions($vlog))[-1], 'stop', 'leaving stops the MSE run');
 	my @audio_actions = map { $_->{'action'} // '' } audio_requests($alog);
 	is($audio_actions[-1], 'stop', 'and stops the audio transport');
 }

@@ -689,22 +689,18 @@ if (video_answers()) {
 # One exception: a Music (muxed) program carries a `stream` sink and Music
 # owns its clock deliberately, in wall mode, clearing any pinned master
 # itself. Forwarding a playing transport's samples into such a program would
-# fight those clears every poll, so a status naming a stream sink means
-# "send neither the sample nor a clear this poll". The sink check mirrors
+# fight those clears every poll, so a stream that still muxes its own audio
+# means "send neither the sample nor a clear this poll". A video-only stream
+# (`mux_audio: false`, the Music Audio-engine path, MSE or native) has handed
+# the sound to jawn-audio and does follow the master. The sink check mirrors
 # studio_video_has_stream_sink in perl/Music/04_music_websockets.pl (that
 # helper lives in the web worker's Manager package, which a supervisor
 # cannot load). A status that cannot be read is no stream sink: the clock
 # behaves exactly as it did before this check.
-sub video_program_has_stream_sink {
+sub video_program_status {
 	my $reply = JawnOS::Video::Engine::video_engine_command(
 		{ cmd => 'video', action => 'status' }, $CLOCK_TIMEOUT);
-	return 0 unless ref $reply eq 'HASH' && $reply->{'ok'};
-	my $sinks = $reply->{'sinks'};
-	return 0 unless ref $sinks eq 'ARRAY';
-	for my $sink (@$sinks) {
-		return 1 if ref $sink eq 'HASH' && ($sink->{'name'} // '') eq 'stream';
-	}
-	return 0;
+	return ref $reply eq 'HASH' ? $reply : undef;
 }
 
 sub feed_clock {
@@ -718,41 +714,27 @@ sub feed_clock {
 		return;
 	}
 
-	my ($sample, $rate);
+	my $audio_reply;
 	if (load_audio_engine()) {
-		my $reply = JawnOS::Audio::Engine::audio_engine_command(
+		$audio_reply = JawnOS::Audio::Engine::audio_engine_command(
 			{ cmd => 'transport', action => 'status' }, $CLOCK_TIMEOUT);
-		# A stopped transport reports a resting position too, but it is not
-		# moving: a worker following it would freeze. Only `playing` is a
-		# master clock.
-		if (ref $reply eq 'HASH'
-			&& ref $reply->{'transport'} eq 'HASH'
-			&& ($reply->{'transport'}{'state'} // '') eq 'playing') {
-			($sample, $rate) = JawnOS::Video::Clock::clock_sample($reply);
-		}
 	}
 
 	# Do not dial an idle worker every poll; one clear after a clock is
 	# enough, and a fresh child starts in wall mode on its own. Only a poll
-	# that would send a clock command pays for the one status query that
-	# decides whether Music owns the clock instead (the query replaces the
-	# command it suppresses), and $clock_state is left untouched on a skip,
-	# so a later non-stream program still gets its clear.
-	unless (defined $sample) {
-		return if $clock_state eq 'clear';
-	}
-	return if video_program_has_stream_sink();
+	# that might send a clock or its clear pays for the one status query that
+	# decides whether the program owns its own clock.
+	my $playing = ref $audio_reply eq 'HASH'
+		&& ref $audio_reply->{'transport'} eq 'HASH'
+		&& ($audio_reply->{'transport'}{'state'} // '') eq 'playing';
+	return if !$playing && $clock_state eq 'clear';
 
-	unless (defined $sample) {
-		JawnOS::Video::Engine::video_engine_command(
-			JawnOS::Video::Clock::clock_command(), $CLOCK_TIMEOUT);
-		$clock_state = 'clear';
-		return;
-	}
+	my $decision = JawnOS::Video::Clock::clock_feed(
+		$audio_reply, video_program_status(), $clock_state);
+	return if $decision->{'send'} eq 'skip';
 
-	JawnOS::Video::Engine::video_engine_command(
-		JawnOS::Video::Clock::clock_command($sample, $rate), $CLOCK_TIMEOUT);
-	$clock_state = 'clock';
+	JawnOS::Video::Engine::video_engine_command($decision->{'command'}, $CLOCK_TIMEOUT);
+	$clock_state = $decision->{'send'};
 }
 
 # --- a stream run that never produces a frame ---------------------------------

@@ -1031,6 +1031,14 @@ Manager::app->routes->websocket('/manager/music/video/mse' => sub ($c) {
 		return { time => $time, paused => $paused, live => $live };
 	};
 
+	# True while jawn-audio is this run's clock. The video supervisor feeds the
+	# worker from the audio transport in that case, so the route must not clear
+	# the master it is about to follow. The browser-audio path still owns its
+	# clock and keeps the clears.
+	my $audio_master = sub {
+		return ($st->{'audio_engine'} && $st->{'audio_started'}) ? 1 : 0;
+	};
+
 	# True while this route's transport is already playing (or its start is
 	# still building on the engine worker: a resume then needs no second
 	# start either, and the build it waits for is already this route's). A
@@ -1609,7 +1617,9 @@ Manager::app->routes->websocket('/manager/music/video/mse' => sub ($c) {
 			# worker applies its seek is overwritten by the seek's own
 			# master_sample, and the worker then holds every frame after its
 			# readahead burst (the 2026-12-12 stall). A failed reply is ignored.
-			if (!$st->{'closed'} && $gen == $st->{'gen'}) { $schedule_clears->($gen); }
+			if (!$st->{'closed'} && $gen == $st->{'gen'} && !$audio_master->()) {
+				$schedule_clears->($gen);
+			}
 			$announce_stream->() if $announce;
 		});
 	};
@@ -1630,7 +1640,9 @@ Manager::app->routes->websocket('/manager/music/video/mse' => sub ($c) {
 				# clock a nonzero seek left pinned, and announce a fresh run;
 				# a changed port is just another announcement.
 				$st->{'port'} = $port;
-				$schedule_clears->($gen);
+				# A jawn-audio run follows the supervisor's feed, so its
+				# pinned seek must not be cleared underneath it.
+				$schedule_clears->($gen) unless $audio_master->();
 				$announce_stream->();
 			}
 			else { $open_stream->($gen, $port, 1); }
@@ -1672,9 +1684,14 @@ Manager::app->routes->websocket('/manager/music/video/mse' => sub ($c) {
 		return 0 unless ref $seek eq 'HASH' && $seek->{'ok'};
 		# Clear now and keep clearing until the worker has taken the seek and the
 		# relay has read its new fragment; the seek pins the master, and a single
-		# clear sent before the worker's loop would be overwritten.
-		eval { &JawnOS::Video::Engine::video_engine_clock_clear(); };
-		$schedule_clears->($gen);
+		# clear sent before the worker's loop would be overwritten. A jawn-audio
+		# run is the exception: the supervisor feeds its real master, so clearing
+		# here would fight that feed. A stopped transport still gets the
+		# supervisor's own clear on its next poll.
+		unless ($audio_master->()) {
+			eval { &JawnOS::Video::Engine::video_engine_clock_clear(); };
+			$schedule_clears->($gen);
+		}
 		$open_stream->($gen, $st->{'port'}, 1) unless $kept;
 		return 1;
 	};

@@ -88,6 +88,49 @@ sub _output_latency {
 	return 0;
 }
 
+# What the supervisor should send this poll. `$audio_reply` is the audio
+# transport status (or undef), `$video_reply` the video status (or undef), and
+# `$last` the previous sent state ('' | 'clock' | 'clear'). The reply is
+# `{ send => 'clock'|'clear'|'skip', command => {...} }`.
+#
+# A Music stream that still muxes its own audio (the browser path) owns the
+# clock in wall mode: neither a sample nor a clear is ours to send. A stream
+# whose plan says `mux_audio: false` has handed its sound to jawn-audio, and a
+# non-stream program follows the audio transport as before. With no playing
+# sample, one clear is enough; a later poll that still has none skips.
+sub clock_feed {
+	my ($audio_reply, $video_reply, $last) = @_;
+	my ($sample, $rate);
+	if (ref $audio_reply eq 'HASH'
+		&& ref $audio_reply->{'transport'} eq 'HASH'
+		&& ($audio_reply->{'transport'}{'state'} // '') eq 'playing') {
+		($sample, $rate) = clock_sample($audio_reply);
+	}
+
+	# A status that cannot be read is not a stream sink: the clock behaves as
+	# it did before the stream check. Only an explicit `mux_audio: false` on a
+	# stream marks a program the audio engine is driving; a missing field (an
+	# older engine) keeps the old browser-owned behaviour.
+	if (ref $video_reply eq 'HASH' && $video_reply->{'ok'}) {
+		my $stream = 0;
+		if (ref $video_reply->{'sinks'} eq 'ARRAY') {
+			for my $sink (@{ $video_reply->{'sinks'} }) {
+				next unless ref $sink eq 'HASH';
+				$stream = 1 if ($sink->{'name'} // '') eq 'stream';
+			}
+		}
+		my $video_only = exists $video_reply->{'mux_audio'}
+			&& !$video_reply->{'mux_audio'};
+		return { send => 'skip' } if $stream && !$video_only;
+	}
+
+	unless (defined $sample) {
+		return { send => 'skip' } if ($last // '') eq 'clear';
+		return { send => 'clear', command => clock_command() };
+	}
+	return { send => 'clock', command => clock_command($sample, $rate) };
+}
+
 # The video engine's clock command: the sample and the rate it is counted at,
 # or the clear form when no sample is defined. The clear form is the action
 # alone: the engine treats an absent `master_sample` as "fall back to wall".
