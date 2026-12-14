@@ -752,6 +752,13 @@ sub search_media_matches($search, $device = undef) {
 	# error that empties the whole answer.
 	my $key = q{coalesce(case when json_valid(data) then json_extract(data,'$.digest') end, case when json_valid(data) then json_extract(data,'$.media_key') end, nullif(file,''), app)};
 	my $frac = q{case when json_valid(data) and json_type(data,'$.pos_s') in ('integer','real') and json_type(data,'$.dur_s') in ('integer','real') and json_extract(data,'$.dur_s') > 0 then min(1.0, max(0.0, json_extract(data,'$.pos_s') * 1.0 / json_extract(data,'$.dur_s'))) end};
+	# A play counts once it passed the house's floor: the played flag the
+	# server wrote when the play announced itself while still running, or - for
+	# a row written before that flag existed - its own readings clearing the
+	# same floor (5% of the file, never less than ten seconds, never more than
+	# a minute). The row always survives; only the count, the listen-through
+	# and the month skip a play that never got that far.
+	my $counted = q{case when not json_valid(data) then 0 when json_extract(data,'$.played') = 1 then 1 when json_type(data,'$.pos_s') in ('integer','real') and json_type(data,'$.dur_s') in ('integer','real') and json_extract(data,'$.dur_s') > 0 and json_extract(data,'$.pos_s') * 1.0 >= min(60.0, max(10.0, 0.05 * json_extract(data,'$.dur_s'))) then 1 else 0 end};
 	my $pred = q{(account = ? or source = ?) and (app like ? or file like ? or notes like ?)};
 	my @pred_params = ('gallery', 'music', $like, $like, $like);
 	# SQLite's localtime buckets follow the process zone, so adopt the house
@@ -765,7 +772,7 @@ sub search_media_matches($search, $device = undef) {
 		# newest play - which is the group may be read under (checked in
 		# t/1407 against a moved file). The wider limit leaves room for
 		# hidden groups the rule below drops before the cap of 40.
-		my $sql = "select app, file, $key as gk, count(*) as plays, max(cast(timestamp as integer)) as last, avg($frac) as frac, avg(case when cast(timestamp as integer) > 0 then cast(strftime('%H', cast(timestamp as integer) / 1000, 'unixepoch', 'localtime') as integer) * 60 + cast(strftime('%M', cast(timestamp as integer) / 1000, 'unixepoch', 'localtime') as integer) end) as tod from appointments where $pred group by gk order by plays desc, last desc limit 120";
+		my $sql = "select app, file, $key as gk, sum($counted) as plays, max(cast(timestamp as integer)) as last, avg(case when $counted then $frac end) as frac, avg(case when $counted then (case when cast(timestamp as integer) > 0 then cast(strftime('%H', cast(timestamp as integer) / 1000, 'unixepoch', 'localtime') as integer) * 60 + cast(strftime('%M', cast(timestamp as integer) / 1000, 'unixepoch', 'localtime') as integer) end) end) as tod from appointments where $pred group by gk order by plays desc, last desc limit 120";
 		my $res = eval { &subs::db_query($sql, @pred_params) };
 		my @rows;
 		if ($res) {
@@ -785,7 +792,7 @@ sub search_media_matches($search, $device = undef) {
 			# the busiest month per group, read over the capped groups only
 			my %month_of;
 			my $ph = join ',', ('?') x scalar @groups;
-			my $msql = "select gk, cast(strftime('%m', cast(timestamp as integer) / 1000, 'unixepoch', 'localtime') as integer) as m, count(*) as n from (select $key as gk, timestamp from appointments where $pred) where gk in ($ph) and cast(timestamp as integer) > 0 group by gk, m";
+			my $msql = "select gk, cast(strftime('%m', cast(timestamp as integer) / 1000, 'unixepoch', 'localtime') as integer) as m, count(*) as n from (select $key as gk, timestamp, $counted as counted from appointments where $pred) where gk in ($ph) and cast(timestamp as integer) > 0 and counted = 1 group by gk, m";
 			my $mres = eval { &subs::db_query($msql, @pred_params, map { $_->{'gk'} } @groups) };
 			my @mrows;
 			if ($mres) {

@@ -166,4 +166,25 @@ like($stop_branch, qr/\$existing_data->\{'media_key'\} = \$stop_media_key if def
 like($stop_branch, qr/my \$stop_data = \$o->\{'data'\};/,
 	'a data text that does not decode is kept as it was');
 
+# ------------------------------------------------------- the play floor
+# A play counts toward the Media statistics once it has been heard for five
+# percent of the file, never less than ten seconds and never more than a
+# minute. The client announces the crossing while the play is still running;
+# the server recomputes it and writes played, so the appointment counts from
+# that moment instead of waiting for a stop a quick skip never sends.
+my $need_fn = js_function('musicPlayNeedSeconds');
+ok($need_fn, 'musicPlayNeedSeconds is found');
+like($need_fn, qr/if \(need < 10\) \{ need = 10; \}/, 'the floor is ten seconds at least');
+like($need_fn, qr/if \(need > 60\) \{ need = 60; \}/, 'and a minute at most');
+my $flag = js_function('musicPlaySessionFlagged');
+ok($flag, 'musicPlaySessionFlagged is found');
+like($flag, qr/if \(session\.played\) \{ return; \}/, 'it announces a play once per session');
+like($flag, qr/type: 'played'/, 'and posts the played mark while the play is still running');
+like($tick, qr/musicPlaySessionFlagged\(\);/, 'the tick calls it as the position rises');
+like($part14, qr/\(\$type \/\/ ''\) eq 'played'/, 'the server reads the played mark');
+like($part14, qr/my \$need = 0\.05 \* \$play_dur;/, 'the server recomputes the floor from the readings');
+like($part14, qr/\$need = 10 if \$need < 10;/, 'ten seconds at least');
+like($part14, qr/\$need = 60 if \$need > 60;/, 'a minute at most');
+like($part14, qr/\$play_data->\{'played'\} = 1;/, 'and writes played only when they clear it');
+
 done_testing();

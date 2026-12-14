@@ -75,6 +75,13 @@ $setting->('midnight_track', 'visible', 'on');
 $setting->('gallery_track', 'visible', 'on');
 # A built-in the house knows by name, with gallery rows of its own.
 $play->('knownapp', 'gallery', 'music', '/music/known.mp3', '', ts(2024, 8, 1, 11, 0, 0), '{}');
+# The floor a play must reach to count: five percent of the file, ten seconds
+# at least, a minute at most. Three seconds of a ten minute file is under it;
+# forty seconds is over; and a row the server already flagged played counts
+# even with no readings of its own.
+$play->('floor_track', 'gallery', 'music', '/music/long.mp3', '', ts(2024, 9, 1, 11, 0, 0), '{"digest":"d3","pos_s":3,"dur_s":600}');
+$play->('floor_track', 'gallery', 'music', '/music/long.mp3', '', ts(2024, 9, 2, 11, 0, 0), '{"digest":"d3","pos_s":40,"dur_s":600}');
+$play->('floor_track', 'gallery', 'music', '/music/long.mp3', '', ts(2024, 9, 3, 11, 0, 0), '{"digest":"d3","played":1}');
 
 $gb::known_appts = { knownapp => { icon => '' } };
 
@@ -122,23 +129,32 @@ my $moved = $media->[0] || {};
 is($moved->{'app'}, 'moved_song', 'the group wears the track name');
 is($moved->{'name'}, 'Moved Song', 'and its printed name');
 is($moved->{'file'}, '/music/new/moved.mp3', 'the path is the newest play\'s, not the first');
-is($moved->{'plays'}, 3, 'all three plays count, moved file and all');
+is($moved->{'plays'}, 2, 'only the plays that passed the floor count, moved file and all');
 is($moved->{'last'}, ts(2024, 3, 5, 11, 0, 0), 'last is the newest play in epoch ms');
 ok(defined $moved->{'frac'} && abs($moved->{'frac'} - 0.375) < 1e-9,
 	'frac averages the plays that kept a position (0.5 and 0.25 over two of three)');
 is($moved->{'month'}, 2, 'the busiest month is February in the house zone, though one play is March in UTC');
-is($moved->{'tod_min'}, 640, 'tod_min averages the house-zone start minutes (360, 1200, 360)');
+is($moved->{'tod_min'}, 780, 'tod_min averages the house-zone start minutes of the counted plays (360, 1200)');
 is($moved->{'icon'}, 'icon:music', 'the icon is the music app\'s');
 
 my $by_file = Manager::search_media_matches('new/moved');
 is(scalar @{$by_file}, 1, 'a file-path word finds the group');
-is($by_file->[0]{'plays'}, 2, 'and counts only the plays under that path');
+is($by_file->[0]{'plays'}, 1, 'and counts only the counted plays under that path');
 
 my $banana = Manager::search_media_matches('banana');
 is(scalar @{$banana}, 1, 'a notes word finds the play');
 is($banana->[0]{'app'}, 'other_track', 'the media_key group wears its newest app');
-ok(defined $banana->[0]{'frac'} && abs($banana->[0]{'frac'} - 0.25) < 1e-9,
-	'its frac is the one listen-through it kept');
+is($banana->[0]{'plays'}, 0, 'a five-second skip of a twenty-second clip is under the ten-second floor and is not a play');
+is($banana->[0]{'frac'}, undef, 'and it contributes no listen-through');
+
+# A row that passed the floor counts, an earlier short skip does not, and a row
+# the server flagged played counts even with no readings of its own.
+my $floor = Manager::search_media_matches('long');
+is(scalar @{$floor}, 1, 'the long track is one media group');
+my $long = $floor->[0] || {};
+is($long->{'plays'}, 2, 'the forty-second play and the flagged row count; the three-second skip does not');
+ok(defined $long->{'frac'} && abs($long->{'frac'} - (40 / 600)) < 1e-9,
+	'frac reads only the play that passed the floor');
 
 my $midnight = Manager::search_media_matches('midnight');
 is(scalar @{$midnight}, 1, 'a historical source-music row is media even with no account');
@@ -173,7 +189,7 @@ is_deeply(\@secret_apps, [ 'secret_daytime' ], 'a hidden track is excluded witho
 	local *Manager::media_unlock_device = sub { return 'revealed1234' };
 	my $c = FakeMediaController->new({ search => 'moved' });
 	Manager::action_26362($c);
-	is($c->{out}{'media'}[0]{'plays'}, 3, 'the route answers the media groups as JSON');
+	is($c->{out}{'media'}[0]{'plays'}, 2, 'the route answers the media groups as JSON');
 }
 
 # --- the other readers call the same discriminator ---------------------------
@@ -204,6 +220,10 @@ like($part21, qr/sub search_media_matches\(\$search, \$device = undef\)/,
 	'the matcher is registered beside the Apps matcher');
 like($part21, qr/json_extract\(data,'\$\.digest'\)/,
 	'and groups by the digest a play carries');
+like($part21, qr/my \$counted = q\{case when not json_valid\(data\) then 0 when json_extract\(data,'\$\.played'\) = 1 then 1/,
+	'a play counts once it cleared the floor or was flagged played by the server');
+like($part21, qr/min\(60\.0, max\(10\.0, 0\.05 \* json_extract\(data,'\$\.dur_s'\)\)\)/,
+	'and the floor is five percent of the file, ten seconds at least, a minute at most');
 
 my $index = read_file("$root/lib/JawnOS/Manager/Index.pm");
 like($index, qr/'search_media_matches'\s+=> 'JawnOS\/Manager\/Part21\.pm'/,

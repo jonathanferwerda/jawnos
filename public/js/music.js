@@ -8030,6 +8030,9 @@ function mediaMaker(data) {
 							var session_file = session_entry.file || session_entry.filename || '';
 							if (tree._play_session.file && tree._play_session.file == session_file) {
 								tree._play_session.pos = Math.max(tree._play_session.pos || 0, file_cursor);
+								// The play counts from the moment it passes the floor, not
+								// from a stop a short skip never sends.
+								musicPlaySessionFlagged();
 							}
 						}
 						// The engine may own the sound and picture without the
@@ -10511,6 +10514,44 @@ function musicPlaySessionBeacon() {
 		} catch (e) {}
 	}
 	$.post('/manager/reset', fields).fail(function () {});
+}
+
+// How much of a file must be heard before it counts as a play: five percent of
+// its length, never less than ten seconds and never more than a minute. The
+// server judges the same floor again from the readings this post carries, so
+// the client's word is a hint and the row is the record.
+function musicPlayNeedSeconds(dur) {
+	var need = (isFinite(dur) && dur > 0) ? dur * 0.05 : 0;
+	if (need < 10) { need = 10; }
+	if (need > 60) { need = 60; }
+	return need;
+}
+
+// A play that passed the floor says so while it is still running, so the
+// appointment counts from that moment instead of waiting for a stop. Once per
+// session: a seek back and forth must not post twice.
+function musicPlaySessionFlagged() {
+	if (!tree || !tree._play_session) { return; }
+	var session = tree._play_session;
+	if (session.played) { return; }
+	if (!(isFinite(session.pos) && isFinite(session.dur) && session.dur > 0)) { return; }
+	if (session.pos < musicPlayNeedSeconds(session.dur)) { return; }
+	session.played = 1;
+	$.ajax({
+		url: '/manager/reset',
+		type: 'POST',
+		data: {
+			app: session.name,
+			type: 'played',
+			account: 'gallery',
+			source: 'music',
+			file: session.file || '',
+			uuid: session.uuid || '',
+			pos_s: session.pos,
+			dur_s: session.dur,
+			timestamp: Date.now()
+		}
+	});
 }
 
 // Close the open play, unless the caller names the file that is still playing:

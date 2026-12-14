@@ -161,6 +161,47 @@ sub manager_reset($c) {
 			if defined $resume_source_uuid;
 	}
 	my $returner = { app => $app, timestamp => $timestamp, server_time => $server_time, init => $init, uuid => $uuid };
+	# A music play that passes the house's floor announces itself while it is
+	# still running, so the appointment counts from that moment instead of
+	# waiting for a stop a short skip never sends. The server is the judge: it
+	# recomputes the floor from the readings this post carries (5% of the file,
+	# never less than ten seconds, never more than a minute) and writes played
+	# only when they clear it, so the client's claim is a hint, not the truth.
+	# The row itself is never dropped for being short - only not counted.
+	if ((($type // '') eq 'played') && ($c->param('account') // '') eq 'gallery') {
+		my $play_uuid = $target_uuid;
+		my $play_row = ($play_uuid)
+			? &subs::db_query('select uuid, app, data from appointments where uuid = ? and app = ? limit 1', $play_uuid, $app)->hash
+			: &subs::stop_target_row($app, undef, $timestamp);
+		my $played = 0;
+		if ($play_row && $play_row->{'uuid'}) {
+			my $play_pos = $c->param('pos_s');
+			my $play_dur = $c->param('dur_s');
+			if ((defined $play_pos && $play_pos =~ /\A-?\d+(?:\.\d+)?\z/)
+				&& (defined $play_dur && $play_dur =~ /\A-?\d+(?:\.\d+)?\z/) && $play_dur > 0) {
+				my $need = 0.05 * $play_dur;
+				$need = 10 if $need < 10;
+				$need = 60 if $need > 60;
+				if ($play_pos >= $need) {
+					my $play_data = eval { (defined $play_row->{'data'} && length $play_row->{'data'}) ? decode_json($play_row->{'data'}) : {} };
+					if (!$@ && ref $play_data eq 'HASH') {
+						$play_data->{'pos_s'} = $play_pos + 0;
+						$play_data->{'dur_s'} = $play_dur + 0;
+						$play_data->{'played'} = 1;
+						$play_data->{'played_s'} = $play_pos + 0;
+						my $play_json = eval { encode_json($play_data) };
+						if (defined $play_json && length $play_json) {
+							&subs::db_update('appointments', { data => $play_json, server_time => $server_time }, { uuid => $play_row->{'uuid'}, app => $app });
+							$played = 1;
+						}
+					}
+				}
+			}
+			$returner->{'uuid'} = $play_row->{'uuid'};
+		}
+		$returner->{'played'} = $played;
+		return $returner;
+	}
 	# A media press names the machine that does the work (the camera, scan and
 	# record dropdowns carry its signatorial). The request is relayed to that
 	# machine, which reads its own signatorial back and captures; this one only
