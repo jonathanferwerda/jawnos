@@ -5,6 +5,8 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-14
 
+- v0.1.5936 - coding: bound the window's head and observations
+- context: trim AGENTS.md to the low-token map it claims to be
 - v0.1.5934 - locator: a named job row outranks the prose that spells it apart
 - v0.1.5933 - ci: count the C++ file, widen the locator cap, and skip the GStreamer sample without its bindings
 - v0.1.5932 - windows: layer the taskbar clock and the background printers

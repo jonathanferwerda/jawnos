@@ -153,18 +153,23 @@ sub coding_action_progress {
 # cost is paid on every turn; a compacted thread keeps the meaning in one
 # handoff note and its last two turns. A normal thread is left alone, and the
 # threshold is high enough that a quick follow-up never pays for a summary.
+#
+# The size gate applies at any turn count: a two-turn thread carrying a large
+# log is as expensive as a long one. The turn gate still compacts a long thread
+# of small turns.
+our $coding_compact_chars = 96000;
 sub coding_compact_wanted {
 	my ($turns) = @_;
 	return 0 unless ref $turns eq 'ARRAY';
-	return 0 if @{$turns} < 20;
 	my $chars = 0;
 	foreach my $m (@{$turns}) {
 		next unless ref $m eq 'HASH';
 		my $text = defined $m->{'content'} ? "$m->{'content'}" : '';
 		$chars += length $text;
 	}
+	return 1 if $chars >= $coding_compact_chars;
+	return 0 if @{$turns} < 20;
 	return 1 if @{$turns} >= 24;
-	return 1 if $chars >= 120_000;
 	return 0;
 }
 
@@ -1965,8 +1970,10 @@ sub coding_batch_combine {
 # Only the prompt shrinks. @lines is still the run's own stream, and the durable
 # record (the state's steps, the ledger, the transcript) keeps every byte, so
 # the panel and the next thread read the whole run.
-our $coding_window_recent = 8;      # newest turns kept in full
+our $coding_window_recent = 6;      # newest turns kept in full
 our $coding_window_cap = 60000;     # characters (~15k tokens): when no context is known
+our $coding_window_head = 60000;    # thread/task head ceiling (~15k tokens)
+our $coding_window_observation = 12000; # one turn's observation ceiling (~3k tokens)
 our $coding_window_summary_bytes = 220;
 # The budget's conservative ratio. English and source code run about four
 # characters to a token, so a window planned at three leaves a quarter of its
@@ -2091,13 +2098,39 @@ sub coding_window_summary {
 	return "STEP (elided): $what -> $said";
 }
 
+# One turn's observation, bounded before it joins the window. A read can carry
+# a whole file; the model only needs enough of it to decide the next move, and
+# the whole answer is on disk. Keep the head and the tail (the tail carries the
+# error, the last line, or the match the model is looking for) and say how to
+# get the rest. Pure.
+sub coding_window_turn {
+	my ($full) = @_;
+	$full = defined $full ? "$full" : '';
+	return $full unless length($full) > $coding_window_observation;
+	my $marker = "\nOBSERVATION: ";
+	my $at = rindex($full, $marker);
+	return $full if $at < 0;
+	my $head = substr($full, 0, $at);
+	my $obs = substr($full, $at + length($marker));
+	my $keep = $coding_window_observation;
+	my $half = int(($keep - 90) / 2);
+	$half = 0 if $half < 0;
+	my $note = "\n... [observation trimmed to $keep chars; the run record has it whole - re-read a narrower range for the rest]\n";
+	my $tail = $half > 0 ? substr($obs, -$half) : '';
+	my $body = substr($obs, 0, $half) . $note . $tail;
+	return $head . $marker . $body;
+}
+
 # The model window from the run's line stream. Returns { text, chars, full_chars,
 # steps, elided, omitted, capped, trimmed }. `recent` and `cap` may be overridden
 # for a test; `protect` is a list of turn indexes kept verbatim while the cap
 # allows them (the turns that staged a command for the person's yes). The newest
-# turn is always whole, whatever its size, because it is the observation the
-# next answer reads. `full_chars` is the stream that would have been sent
-# without a window, so a caller can count what a trim saved.
+# turn is always sent, but its observation is bounded by
+# $coding_window_observation, because it is the answer the next turn reads and a
+# single file dump must not dominate the call. The thread/task head is bounded
+# by $coding_window_head even when the model's own window is much larger.
+# `full_chars` is the stream that would have been sent without a window, so a
+# caller can count what a trim saved.
 sub coding_model_window {
 	my ($lines, $opt) = @_;
 	$opt = {} unless ref $opt eq 'HASH';
@@ -2127,6 +2160,7 @@ sub coding_model_window {
 	foreach my $l ( reverse @head ) { if ($l =~ /^TASK: /) { $task_line = $l; last } }
 	my $head_text = join("\n", @head);
 	my $head_room = int($cap / 2);
+	$head_room = $coding_window_head if $head_room > $coding_window_head;
 	if (length($head_text) > $head_room) {
 		my (@kept, $len);
 		$len = 0;
@@ -2144,7 +2178,7 @@ sub coding_model_window {
 	# summaries, then nothing (counted in one line).
 	my @out = (undef) x $n;
 	my $room = $cap - length($head_text) - 1;
-	my ($elided, $omitted) = (0, 0);
+	my ($elided, $omitted, $obs_trimmed) = (0, 0, 0);
 	my $closed = 0;
 	for (my $i = $n - 1; $i >= 0; $i--) {
 		my $full = join("\n", @{ $groups[$i] });
@@ -2154,8 +2188,10 @@ sub coding_model_window {
 		}
 		my $allowed = ($i == $n - 1) || $protect{$i} || (!$closed && $i >= $n - $recent);
 		if ($allowed && ($i == $n - 1 || length($full) + 1 <= $room)) {
-			$out[$i] = $full;
-			$room -= length($full) + 1;
+			my $turn = &coding_window_turn($full);
+			$out[$i] = $turn;
+			$room -= length($turn) + 1;
+			$obs_trimmed = 1 if length($turn) < length($full);
 			next;
 		}
 		$closed = 1 if $allowed;
@@ -2193,7 +2229,7 @@ sub coding_model_window {
 		elided  => $elided,
 		omitted => $omitted,
 		capped  => $capped,
-		trimmed => ($elided || $omitted || $capped) ? 1 : 0,
+		trimmed => ($elided || $omitted || $capped || $obs_trimmed) ? 1 : 0,
 	};
 }
 

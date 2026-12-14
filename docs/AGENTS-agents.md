@@ -58,8 +58,10 @@ working tree vs HEAD; the pre-push hook still runs the full suite.
   rebased with `scripts/coding_rebase.pl` (fetch, name the conflicted files, `--continue`/`--abort`);
   `run` still refuses a raw `git rebase`. **Compact** (the bar's button or `/compact` in the
   composer) replaces a long thread's earlier turns with a handoff note and keeps its last two, and
-  a thread past 24 turns (or 120k characters) is compacted on its own before the next run starts;
-  stop, compact and forget are buttons in its bar, and Access is a dropdown. The instruction beside
+  a thread past 24 turns (or 96k characters, at any turn count) is compacted on its own before the
+  next run starts; the prompt also caps the thread head and each observation so one long run cannot
+  send the whole transcript. Stop, compact and forget are buttons in its bar, and Access is a
+  dropdown. The instruction beside
   each turn names it (`Turn 37 of 250`), and past half the budget it tells the agent to write and
   finish rather than survey; **Guard** and **Off** let one `terminal` call chain a whole survey
   (`rg …; sed …; git log …`), which replaces several turns. The configured budget is capped at 300.

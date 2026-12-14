@@ -53,6 +53,12 @@ is(&subs::coding_compact_wanted([ ( { role => 'user', content => 'x' } ) x 24 ])
 	'twenty-four turns compact');
 is(&subs::coding_compact_wanted([ ( { role => 'user', content => ('x' x 30_000) } ) x 20 ]), 1,
 	'or twenty huge turns do');
+is(&subs::coding_compact_wanted([ ( { role => 'user', content => ('x' x 50_000) } ) x 2 ]), 1,
+	'a two-turn thread carrying a large log compacts too');
+is(&subs::coding_compact_wanted([ ( { role => 'user', content => ('x' x 30_000) } ) x 3 ]), 0,
+	'while a small three-turn thread is left alone');
+is(&subs::coding_compact_wanted([ ( { role => 'user', content => ('x' x 40_000) } ) x 3 ]), 1,
+	'and three turns past the size gate compact');
 
 my $coding = source('lib/JawnOS/Domain/Coding.pm');
 like($coding, qr/coding_conversation_compact\(\$conversation, \{ force => 1 \}\)/,

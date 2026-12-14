@@ -202,8 +202,8 @@ Tools:
   shows it on the input count, and `scripts/coding_tools_audit.pl` prices the
   cached share per mode. A long thread can be compacted from the panel or with
   `/compact`: the handoff note and its last two turns replace the transcript,
-  and a thread past 24 turns (or 120k characters) is compacted on its own before
-  the next run. Stop, compact and forget are buttons. Each turn's instruction
+  and a thread past 24 turns (or 96k characters, at any turn count) is compacted
+  on its own before the next run. Stop, compact and forget are buttons. Each turn's instruction
   names the turn and the budget (capped at 300), and past half it tells the
   agent to write and finish instead of surveying; with Guard or Off one
   `terminal` call may chain a whole survey, so several reads cost one turn. A
@@ -732,3 +732,10 @@ been exercised. Before this is called done, in the real JawnOS WebUI:
   table, the daemon read and its fallback with the cache bound, the model window
   over the role profile, an override, the coding budget for cloud/local/unknown,
   and a peer body carrying the caller's window.
+
+- 2026-12-14 — The window has a cost ceiling (worktree `agent/context-budget`). The thread/task
+  head is capped at 60,000 characters even when the model's window is larger, each verbatim turn's
+  observation is capped at 12,000 characters with its head and tail kept, and the recent verbatim
+  band is six turns. The compaction size gate (96,000 characters) now applies at any turn count,
+  so a two-turn thread carrying a large log compacts before its next run instead of being re-sent
+  whole. `t/1364` and `t/1369` pin the caps and the gate.

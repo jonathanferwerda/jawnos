@@ -129,6 +129,28 @@ my $big = subs::coding_model_window(\@huge, { cap => 4000 });
 cmp_ok($big->{chars}, '<=', 4000, 'a single oversized observation is bounded too');
 ok($big->{capped}, 'and the cap is what bounded it');
 
+# ---- the cost ceilings ------------------------------------------------------
+# The thread head is capped even when the model's published window is huge.
+my @big_head = (
+	'USER: ' . ('u' x 50000),
+	'AGENT: ' . ('a' x 50000),
+	'TASK: TASK-MARKER: a long thread',
+	'ACTION: ' . encode_json({ action => 'read', path => 'tail.txt' }),
+	'OBSERVATION: HEAD ' . ('h' x 100) . ' TAIL-MARKER',
+);
+my $head_window = subs::coding_model_window(\@big_head, { cap => 1_000_000 });
+cmp_ok($head_window->{chars}, '<', 70000, 'the thread head is capped on a huge model window');
+like($head_window->{text}, qr/TASK-MARKER/, 'the task survives the head cap');
+like($head_window->{text}, qr/TAIL-MARKER/, 'and the newest step does too');
+
+# One observation is bounded before the window cap, with its tail kept.
+my $one = subs::coding_window_turn(
+	'ACTION: ' . encode_json({ action => 'read', path => 'big.txt' })
+	. "\nOBSERVATION: " . ('a' x 9000) . 'MIDDLE' . ('z' x 9000) . 'TAIL-MARKER');
+cmp_ok(length($one), '<=', 12000 + 250, 'a huge observation is bounded');
+like($one, qr/observation trimmed to 12000 chars/, 'and says how to get the rest');
+like($one, qr/TAIL-MARKER/, 'the tail survives the observation cap');
+
 # An empty or task-only stream stays as it is.
 is(subs::coding_model_window([], {})->{'text'}, '', 'no lines make an empty window');
 is(subs::coding_model_window([ 'TASK: only'], {})->{'text'}, 'TASK: only',
