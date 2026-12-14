@@ -83,6 +83,9 @@ like($companion, qr{url:\s*'/manager/help/act'}, 'the bubble runs the Guide acti
 like($companion, qr/helpDoAction\(a,/, 'and executes it through the shared whitelist');
 unlike($companion, qr{url:\s*'/manager/help/ask'}, 'the bubble no longer stops at the prose answer');
 like($companion, qr/thejawn_bubble_chat/, 'the bubble carries an in-place chat');
+like($companion, qr/function thejawnBubbleRenderTurns\s*\(/, 'the bubble renders the last two turns from its thread');
+like($companion, qr/function thejawnBubbleLastSaid\s*\(/, 'his answer and the person\'s line are kept as a pair');
+like($companion, qr/\.thejawn_bubble_send/, 'the bubble has an Ask button of its own');
 like($companion, qr/conversation:\s*'thejawn_bubble'/, 'the bubble keeps its own conversation, not the associate thread');
 like($companion, qr/function thejawnBubbleResolveStaged\s*\(/, 'a confirmation is resolved by the bubble');
 like($companion, qr/thejawnBubbleAffirmative\(said\)/, 'an affirmative promotes the staged proposal');
@@ -668,6 +671,7 @@ like($manager_ep, qr/small => \[44, 53\], medium => \[56, 67\]/, 'the shell comp
 unlike($manager_ep, qr/hint="[^"]*Drag Jawn/, 'the companion carries no hover hint');
 	like($manager_ep, qr/role="button"/, 'the companion is a button to assistive tech');
 	like($manager_ep, qr/thejawn_bubble_chat/, 'the shell ships the in-place chat');
+	like($manager_ep, qr/thejawn_bubble_send/, 'the bubble markup carries the Ask button');
 	like($manager_ep, qr/thejawn_bubble_you/, 'the chat keeps the person line');
 	like($manager_ep, qr/thejawn_bubble_reply/, 'and the reply line');
 	like($manager_ep, qr/<textarea[^>]*class="thejawn_bubble_input"/, 'the bubble composer is a textarea that can grow');

@@ -1504,12 +1504,33 @@ function thejawnBubbleChatShow(bubble) {
 	bubble.find('.thejawn_bubble_more, .thejawn_bubble_less').css('display', 'none');
 	chat.removeAttr('hidden');
 	thejawnBubbleChatOpen = true;
+	thejawnBubbleRenderTurns();
+}
+
+/* The last line the person typed, for the "you" row under his answer. The
+   bubble shows the last two turns: his answer above, the person's below. */
+function thejawnBubbleLastSaid() {
+	for (var i = thejawnBubbleThread.length - 1; i >= 0; i--) {
+		var m = thejawnBubbleThread[i] || {};
+		if (m.role === 'user') { return String(m.content || ''); }
+	}
+	return '';
+}
+
+function thejawnBubbleRenderTurns() {
+	var bubble = thejawnBubbleEl();
+	if (!bubble.length) { return; }
+	var said = thejawnBubbleLastSaid();
+	if (said) { bubble.find('.thejawn_bubble_chat .thejawn_bubble_you').text(said); }
 }
 
 function thejawnBubbleChatReply(text) {
 	var bubble = thejawnBubbleEl();
 	if (!bubble.length) { return; }
-	bubble.find('.thejawn_bubble_chat .thejawn_bubble_reply').text(String(text || ''));
+	var chat = bubble.find('.thejawn_bubble_chat');
+	chat.find('.thejawn_bubble_reply').text(String(text || ''));
+	var said = thejawnBubbleLastSaid();
+	if (said) { chat.find('.thejawn_bubble_you').text(said); }
 	thejawnBubblePlace(thejawnCompanionEl());
 }
 
@@ -2299,6 +2320,15 @@ $(document).on('keydown', '.thejawn_bubble_input', function (e) {
 $(document).on('input', '.thejawn_bubble_input', function () {
 	thejawnBubbleGrowInput(this);
 });
+/* The Ask button is the webui's ask pair: it sends what is typed, and the
+   answer lands in his row under the person's line. */
+$(document).on('click', '.thejawn_bubble_send', function (e) {
+	e.stopPropagation();
+	var bubble = thejawnBubbleEl();
+	var input = bubble.find('.thejawn_bubble_input').first();
+	thejawnBubbleSend(input.length ? input.val() : '');
+});
+
 $(document).on('click', '.thejawn_bubble_more', function (e) {
 	e.stopPropagation();
 	thejawnBubbleAck('accept');

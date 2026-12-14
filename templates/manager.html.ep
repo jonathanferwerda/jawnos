@@ -403,6 +403,7 @@
 				<textarea class="thejawn_bubble_input" rows="1" placeholder="<%= &subs::ui('Ask') %> <%= $companion_name %>…" aria-label="<%= &subs::ui('Ask') %> <%= $companion_name %>"></textarea>
 			</div>
 			<div class="thejawn_bubble_actions">
+				<button type="button" class="thejawn_bubble_send"><%= &subs::ui('Ask') %></button>
 				<button type="button" class="thejawn_bubble_more"><%= &subs::ui('More like this') %></button>
 				<button type="button" class="thejawn_bubble_less"><%= &subs::ui('Less often') %></button>
 			</div>

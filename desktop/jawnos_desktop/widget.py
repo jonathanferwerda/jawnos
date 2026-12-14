@@ -421,12 +421,58 @@ class FloatingJawn:
         outer = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
         window.add(outer)
 
-        self.bubble = Gtk.Label()
+        # The bubble is the webui's bubble in brief: his last line above,
+        # the person's last line below, a one-line entry to type in, and the
+        # Ask / close pair. It stays hidden until a tap or a message.
+        self.bubble = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
         self.bubble.set_name("jawn_bubble")
-        self.bubble.set_line_wrap(True)
-        self.bubble.set_max_width_chars(20)
-        self.bubble.set_xalign(0)
+        self.bubble.set_size_request(FACE_W + 40, -1)
         self.bubble.set_no_show_all(True)
+
+        top = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=2)
+        top.set_halign(Gtk.Align.END)
+        self.bubble_ask = Gtk.Button(label="Ask")
+        self.bubble_ask.set_name("jawn_bubble_ask")
+        self.bubble_ask.set_relief(Gtk.ReliefStyle.NONE)
+        self.bubble_ask.connect("clicked", self._bubble_ask)
+        self.bubble_close = Gtk.Button(label="\u00d7")
+        self.bubble_close.set_name("jawn_bubble_close")
+        self.bubble_close.set_relief(Gtk.ReliefStyle.NONE)
+        self.bubble_close.connect("clicked", lambda _b: self._hide_bubble())
+        top.pack_start(self.bubble_ask, False, False, 0)
+        top.pack_start(self.bubble_close, False, False, 0)
+        self.bubble.pack_start(top, False, False, 0)
+
+        self.bubble_text = Gtk.Label()
+        self.bubble_text.set_name("jawn_bubble_text")
+        self.bubble_text.set_line_wrap(True)
+        self.bubble_text.set_max_width_chars(20)
+        self.bubble_text.set_xalign(0)
+        self.bubble.pack_start(self.bubble_text, False, False, 0)
+
+        self.bubble_chat = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=3)
+        self.bubble_chat.set_no_show_all(True)
+        self.bubble_reply = Gtk.Label()
+        self.bubble_reply.set_name("jawn_bubble_reply")
+        self.bubble_reply.set_line_wrap(True)
+        self.bubble_reply.set_max_width_chars(20)
+        self.bubble_reply.set_xalign(0)
+        self.bubble_you = Gtk.Label()
+        self.bubble_you.set_name("jawn_bubble_you")
+        self.bubble_you.set_line_wrap(True)
+        self.bubble_you.set_max_width_chars(20)
+        self.bubble_you.set_xalign(1)
+        self.bubble_chat.pack_start(self.bubble_reply, False, False, 0)
+        self.bubble_chat.pack_start(self.bubble_you, False, False, 0)
+        self.bubble.pack_start(self.bubble_chat, False, False, 0)
+
+        self.bubble_input = Gtk.Entry()
+        self.bubble_input.set_name("jawn_bubble_input")
+        self.bubble_input.set_placeholder_text("Ask")
+        self.bubble_input.connect("activate", lambda _e: self._bubble_ask(None))
+        self.bubble_input.connect("focus-in-event", lambda *a: self._bubble_interacted())
+        self.bubble.pack_start(self.bubble_input, False, False, 0)
+
         self.bubble.hide()
 
         overlay = Gtk.Overlay()
@@ -901,8 +947,9 @@ class FloatingJawn:
         self.tap_timer = GLib.timeout_add(320, self._single_tap)
 
     def _single_tap(self):
+        # A single tap opens the chat, like the webui's bubble: type, Ask, close.
         self.tap_timer = 0
-        self._status_bubble()
+        self.show_chat_bubble()
         return False
 
     def _listen_from_tap(self):
@@ -1444,7 +1491,11 @@ class FloatingJawn:
             self._hide_bubble()
             return
         face = self._face_screen_pos()
-        self.bubble.set_text(text)
+        self.bubble_text.set_text(text)
+        self.bubble_text.show()
+        self.bubble_chat.hide()
+        self.bubble_input.hide()
+        self.bubble_ask.hide()
         self.bubble.show()
         if face:
             GLib.timeout_add(30, self._anchor_face, face[0], face[1])
@@ -1452,6 +1503,79 @@ class FloatingJawn:
             GLib.source_remove(self.bubble_timer)
         self.bubble_timer = GLib.timeout_add_seconds(
             max(1, int(seconds or 10)), self._hide_bubble)
+
+    def show_chat_bubble(self):
+        """Open the bubble in chat mode: last pair, the entry, Ask and close.
+
+        This is the webui's .thejawn_bubble_chat in brief, and it is what a
+        single tap on the face now opens instead of a status line. The idle
+        clock is not armed while it is up, so the person can type without it
+        vanishing under them.
+        """
+        face = self._face_screen_pos()
+        self.bubble_text.set_text("")
+        self.bubble_text.hide()
+        self.bubble_chat.show_all()
+        self.bubble_input.show()
+        self.bubble_ask.show()
+        self.bubble_close.show()
+        self.bubble.show()
+        if face:
+            GLib.timeout_add(30, self._anchor_face, face[0], face[1])
+        try:
+            self.bubble_input.grab_focus()
+        except Exception:
+            pass
+
+    def set_chat_turns(self, you="", reply=""):
+        """The last two turns: his answer above, the person's line below."""
+        self.bubble_reply.set_text(str(reply or "").strip())
+        self.bubble_you.set_text(str(you or "").strip())
+
+    def _bubble_ask(self, _button):
+        """Ask takes the entry text and posts it to the guide, like the webui."""
+        said = ""
+        try:
+            said = str(self.bubble_input.get_text() or "").strip()
+        except Exception:
+            said = ""
+        if not said:
+            return
+        self.bubble_input.set_text("")
+        self.set_chat_turns(you=said, reply="Thinking\u2026")
+        self.bubble_chat.show_all()
+        self._ask_guide(said)
+
+    def _ask_guide(self, said):
+        def work():
+            try:
+                data = self.client.post_form(
+                    "/manager/help/act",
+                    {"question": said,
+                     "transcript": json.dumps([{"role": "user", "content": said}]),
+                     "conversation": "thejawn_desktop",
+                     "context": "{}"})
+            except Exception as exc:
+                self.last_error = str(exc)
+                data = None
+            text = ""
+            if isinstance(data, dict):
+                action = data.get("action") if isinstance(data.get("action"), dict) else {}
+                text = str(action.get("text") or data.get("text") or data.get("reply") or "")
+            if not text:
+                text = "I could not answer that just now."
+
+            def write():
+                self.last_reply = text
+                self.set_chat_turns(you=said, reply=text)
+                self.bubble_chat.show_all()
+                if self.bubble.get_visible():
+                    face = self._face_screen_pos()
+                    if face:
+                        GLib.timeout_add(30, self._anchor_face, face[0], face[1])
+                return False
+            GLib.idle_add(write)
+        threading.Thread(target=work, daemon=True).start()
 
     def _hide_bubble(self):
         self.bubble_timer = 0
