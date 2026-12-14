@@ -198,17 +198,19 @@ like($stop_body // '', qr/clearTimeout\(retry_waiting\)/, 'Stop cancels a pendin
 like($stop_body // '', qr/removeData\('ide_agent_retry_timer'\)/, 'and clears its timer handle');
 
 # --- defaults for new conversations -----------------------------------------
-# The rail head carries a Defaults toggle and a shut row (model, think, level,
-# auto-approve, an explicit Save) for the house defaults a new conversation
-# starts from. The defaults ride thread replies as config.defaults and are
-# saved only through the '__defaults__' conversation, never through the open
-# thread's own save.
+# The navbar carries a Defaults toggle beside Detach (the rail head is already
+# crowded with New/host/Trash); it opens the shut defaults row in the rail
+# (model, think, level, auto-approve, an explicit Save) for the house defaults
+# a new conversation starts from. The defaults ride thread replies as
+# config.defaults and are saved only through the '__defaults__' conversation,
+# never through the open thread's own save.
 my ($defaults_block) = $agent =~ /(<div class="ide_agent_defaults closed".*?)(?=<div class="ide_agent_select_bar">)/s;
-like($agent, qr/class="ide_agent_defaults_toggle[^"]*"[^>]*aria-expanded="false"[^>]*aria-controls="ide_agent_defaults_row"/,
-	'the rail head carries a Defaults toggle for the defaults row');
-like($agent, qr/ide_agent_defaults_toggle[^>]*hint="Defaults for new conversations"/,
+like($ide, qr/class="ide_hold".*?Detach.*?\n.*?class="ide_agent_defaults_toggle[^"]*"[^>]*aria-expanded="false"[^>]*aria-controls="ide_agent_defaults_row"/s,
+	'the navbar carries a Defaults toggle beside Detach for the defaults row');
+like($ide, qr/ide_agent_defaults_toggle[^>]*hint="Defaults for new conversations"/,
 	'and the toggle keeps its on-screen hint');
-like($agent, qr/&subs::ui\('Defaults'\)/, 'and its label is translatable');
+like($ide, qr/&subs::ui\('Defaults'\)/, 'and its label is translatable');
+unlike($agent, qr/<button[^>]*ide_agent_defaults_toggle/, 'and the crowded rail head no longer carries the button');
 ok($defaults_block, 'below the rail head is a defaults row');
 like($defaults_block // '', qr/id="ide_agent_defaults_row"/, 'the defaults row has its own id');
 like($defaults_block // '', qr/class="ide_agent_defaults_model"/, 'the defaults carry a model picker');
@@ -228,7 +230,7 @@ my $defaults_region = $js =~ /(function ideAgentDefaultsControls\b.*?)\n\/\/ The
 my ($defaults_paint_body) = $js =~ /(function ideAgentDefaultsPaint\b.*?)\nfunction ideAgentDefaultsToggle/s;
 my ($defaults_controls_body) = $js =~ /(function ideAgentDefaultsControls\b.*?)\nfunction ideAgentDefaultsAutoPaint/s;
 my ($defaults_toggle_body) = $js =~ /(function ideAgentDefaultsToggle\b.*?)\nfunction ideAgentDefaultsAutoToggle/s;
-my ($defaults_save_body) = $js =~ /(function ideAgentDefaultsSave\b.*?)(?=\n\$\(document\)\.on\('click', '#ide_agent \.ide_agent_defaults_toggle')/s;
+my ($defaults_save_body) = $js =~ /(function ideAgentDefaultsSave\b.*?)(?=\n\$\(document\)\.on\('click', '\.ide_agent_defaults_toggle')/s;
 my ($config_apply_body) = $js =~ /(function ideAgentConfigApply\b.*?)\nfunction ideAgentConfigControls/s;
 like($js, qr/var ide_agent_defaults = null;/, 'the stored defaults start unset');
 like($js, qr/function ideAgentDefaultsPaint\b/, 'the defaults paint exists');
@@ -255,7 +257,7 @@ like($defaults_controls_body // '', qr/var level = \$\('#ide_agent \.ide_agent_d
 like($defaults_toggle_body // '', qr/toggleClass\('closed', !open\)/, 'the Defaults toggle shuts and opens the row');
 like($defaults_toggle_body // '', qr/aria-expanded/, 'and keeps aria-expanded in step');
 like($defaults_toggle_body // '', qr/ideAgentDefaultsPaint\(\)/, 'and paints on open');
-like($js, qr/\$\(document\)\.on\('click', '#ide_agent \.ide_agent_defaults_toggle'/, 'the Defaults toggle is bound');
+like($js, qr/\$\(document\)\.on\('click', '\.ide_agent_defaults_toggle'/, 'the Defaults toggle is bound (in the navbar, outside #ide_agent)');
 like($js, qr/\$\(document\)\.on\('click', '#ide_agent \.ide_agent_defaults_auto'/, 'the defaults auto-approve toggle is bound');
 like($js, qr/data-auto-approve/, 'its held value rides on the button, as the thread toggle does');
 like($js, qr/\$\(document\)\.on\('click', '#ide_agent \.ide_agent_defaults_save'/, 'Save defaults is bound');

@@ -167,6 +167,9 @@
 			<% } %>
 		</span>
 		<button type="button" class="ide_hold" aria-pressed="false" hint="<%= &subs::ui('Stay on this build while you work: a landed script change waits as the update note instead of reloading, while styles and templates still land. Press again to follow new builds.') %>"><%= &subs::ui('Detach') %></button>
+		<% if ($ide_mode eq 'agent') { %>
+			<button type="button" class="ide_agent_defaults_toggle hover" aria-expanded="false" aria-controls="ide_agent_defaults_row" hint="Defaults for new conversations"><%= &subs::ui('Defaults') %></button>
+		<% } %>
 		<span class="ide_mode_switch" role="group" aria-label="Mode">
 			<button type="button" class="ide_mode_button<%= $ide_mode eq 'files' ? ' active' : '' %>" data-mode="files" hint="Files">Files</button>
 			<button type="button" class="ide_mode_button<%= $ide_mode eq 'agent' ? ' active' : '' %>" data-mode="agent" hint="Agent">Agent</button>

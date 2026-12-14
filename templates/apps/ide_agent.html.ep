@@ -291,7 +291,6 @@
 			<select class="ide_agent_host_indicator ide_agent_host_pick" hint="The machine this agent runs on">
 				<option value="local">This machine</option>
 			</select>
-			<button type="button" class="ide_agent_defaults_toggle hover" aria-expanded="false" aria-controls="ide_agent_defaults_row" hint="Defaults for new conversations"><%= &subs::ui('Defaults') %></button>
 			<button type="button" class="ide_agent_trash hover" hint="Trash">Trash</button>
 		</div>
 		<div class="ide_agent_defaults closed" id="ide_agent_defaults_row">

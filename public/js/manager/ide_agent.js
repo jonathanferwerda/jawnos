@@ -326,7 +326,8 @@ function ideAgentDefaultsToggle() {
 	if (!row.length) { return; }
 	var open = row.hasClass('closed');
 	row.toggleClass('closed', !open);
-	$('#ide_agent .ide_agent_defaults_toggle').attr('aria-expanded', open ? 'true' : 'false');
+	// The toggle lives in the navbar beside Detach, outside #ide_agent.
+	$('.ide_agent_defaults_toggle').attr('aria-expanded', open ? 'true' : 'false');
 	// Painting on open, as the Configure row paints auto-approve on open, so
 	// the row shows the stored defaults rather than whatever a page load left.
 	if (open) { ideAgentDefaultsPaint(); }
@@ -393,7 +394,7 @@ function ideAgentDefaultsSave() {
 	});
 }
 
-$(document).on('click', '#ide_agent .ide_agent_defaults_toggle', function () {
+$(document).on('click', '.ide_agent_defaults_toggle', function () {
 	ideAgentDefaultsToggle();
 });
 

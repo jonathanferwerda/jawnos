@@ -102,8 +102,8 @@ like($help, qr/'Configure'/, 'the help topic names the Configure control');
 # the paint never writes the thread's own pickers, and saving posts the
 # '__defaults__' conversation rather than the open thread.
 my ($defaults_block) = $agent_tpl =~ /(<div class="ide_agent_defaults closed".*?)(?=<div class="ide_agent_select_bar">)/s;
-like($agent_tpl, qr/class="ide_agent_defaults_toggle[^"]*"[^>]*aria-controls="ide_agent_defaults_row"/,
-	'the rail head carries the Defaults toggle');
+like($files_tpl, qr/class="ide_agent_defaults_toggle[^"]*"[^>]*aria-controls="ide_agent_defaults_row"/,
+	'the navbar beside Detach carries the Defaults toggle');
 like($defaults_block // '', qr/id="ide_agent_defaults_row"/, 'and the shut defaults row below it');
 like($defaults_block // '', qr/class="ide_agent_defaults_model"/, 'the defaults carry a model picker');
 like($defaults_block // '', qr/class="ide_agent_defaults_think"/, 'and a thinking switch');
@@ -114,7 +114,7 @@ like($defaults_block // '', qr/class="ide_agent_defaults_save/, 'and a Save defa
 my ($defaults_apply_body) = $agent_js =~ /(function ideAgentConfigApply\b.*?)\nfunction ideAgentConfigControls/s;
 my ($defaults_paint_body) = $agent_js =~ /(function ideAgentDefaultsPaint\b.*?)\nfunction ideAgentDefaultsToggle/s;
 my ($defaults_controls_body) = $agent_js =~ /(function ideAgentDefaultsControls\b.*?)\nfunction ideAgentDefaultsAutoPaint/s;
-my ($defaults_save_body) = $agent_js =~ /(function ideAgentDefaultsSave\b.*?)(?=\n\$\(document\)\.on\('click', '#ide_agent \.ide_agent_defaults_toggle')/s;
+my ($defaults_save_body) = $agent_js =~ /(function ideAgentDefaultsSave\b.*?)(?=\n\$\(document\)\.on\('click', '\.ide_agent_defaults_toggle')/s;
 like($agent_js, qr/function ideAgentDefaultsPaint\b/, 'the defaults have their own paint');
 like($defaults_apply_body // '', qr/config\.defaults/, 'a config carrying defaults is consumed on apply');
 like($defaults_apply_body // '', qr/ide_agent_defaults = config\.defaults/, 'and stored as the defaults');
