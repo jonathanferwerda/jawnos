@@ -94,6 +94,10 @@ like($controller, qr{sub action_53050}, 'the reading route');
 like($controller, qr{sub action_53051}, 'the write route');
 like($controller, qr{sub action_53052}, 'the notice route');
 like($controller, qr{JawnOS::Domain::Voice::voice_status}, 'the reading is carried in sound_status');
+my ($wake_action) = $controller =~ /sub action_53050 \{(.*?)\n\}/s;
+ok(defined $wake_action && length $wake_action, 'the wake reading action is found');
+like($wake_action, qr/voice_status\(\{ inputs => \[\] \}\)/, 'the poll asks voice_status without enumerating devices');
+unlike($wake_action, qr/sound_reading\(\)/, 'the two-second poll does not build the whole sound reading');
 
 my $template = do { open my $fh, '<', "$root/templates/apps/sound.html.ep" or die $!; local $/; <$fh> };
 like($template, qr{id="sound_section_voice"}, 'the Voice section');

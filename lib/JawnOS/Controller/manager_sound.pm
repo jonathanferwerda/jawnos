@@ -397,11 +397,15 @@ sub action_53038 {
 	$c->render(json => $result);
 }
 
-# GET /manager/sound/wake - the listener's own reading, without the devices
+# GET /manager/sound/wake - the listener's own reading, without the devices.
+# The overlay polls this every two seconds for the listening ring, so it must
+# not build the whole sound reading (every output, input, level and profile)
+# for one small wake state. voice_status with no device list is the same JSON
+# without that cost; the Sound window gets its device picker from /manager/sound.
 sub action_53050 {
 	my $c = shift;
-	my $reading = &sound_reading();
-	$c->render(json => $reading->{'wake'} || { ok => 0 });
+	my $reading = eval { JawnOS::Domain::Voice::voice_status({ inputs => [] }) } || { ok => 0 };
+	$c->render(json => $reading);
 }
 
 # POST /manager/sound/wake - save the dropdown, start/stop, test the mic
