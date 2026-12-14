@@ -538,6 +538,76 @@ ENGINE
 		'and the log says why the engine was replaced');
 }
 
+# --- a stream plan whose start never took is replaced -----------------------
+# The worker can die before it binds the sink, so `start` replies ok while
+# status says not running: no port, no frames, and neither `last_error` nor
+# `end_reason` explains it. That is the frame-count wedge in its other shape.
+{
+	my ($dir, $home, $status) = sandbox();
+	local $ENV{HOME}                      = $home;
+	local $ENV{JAWNOS_VIDEO_SOCKET}       = "$dir/video.sock";
+	local $ENV{JAWNOS_VIDEO_STREAM_STALL} = 1;
+	local $ENV{VIDEO_TEST_SOCKET}         = "$dir/video.sock";
+	local $ENV{VIDEO_TEST_STARTS}         = "$dir/starts";
+	my $engine_bin = write_script("$dir/jawn-video", <<'ENGINE');
+use IO::Socket::UNIX;
+use Socket qw(SOCK_STREAM);
+use POSIX ();
+open(my $starts, '>>', $ENV{'VIDEO_TEST_STARTS'}) or POSIX::_exit(1);
+print {$starts} "$$\n";
+close $starts;
+my $unstarted = 0;
+if (open(my $in, '<', $ENV{'VIDEO_TEST_STARTS'})) {
+	my @lines = <$in>;
+	close $in;
+	$unstarted = 1 if @lines <= 1;
+}
+my $listener = IO::Socket::UNIX->new(
+	Local => $ENV{'VIDEO_TEST_SOCKET'}, Type => SOCK_STREAM, Listen => 5,
+) or POSIX::_exit(1);
+$SIG{'TERM'} = sub { close $listener; unlink $ENV{'VIDEO_TEST_SOCKET'}; POSIX::_exit(0); };
+my $stalled = '{"ok":1,"running":false,"paused":false,"frames":0,"source":"ffmpeg",'
+	. '"sinks":[{"name":"stream"}],"inserts":[],"controls":[],"last_error":null,"end_reason":null}';
+my $idle = '{"ok":1,"running":false,"frames":0,"source":null,"sinks":[],'
+	. '"inserts":[],"controls":[],"last_error":null}';
+while (my $client = $listener->accept) {
+	$client->autoflush(1);
+	<$client>;
+	print {$client} ($unstarted ? $stalled : $idle) . "\n";
+	close $client;
+}
+close $listener;
+unlink $ENV{'VIDEO_TEST_SOCKET'};
+POSIX::_exit(0);
+ENGINE
+	local $ENV{JAWNOS_VIDEO_BINARY} = $engine_bin;
+	my $log = "$dir/supervisor.log";
+	my $sup = start_supervisor(args => [], log => $log, status => $status);
+
+	my $first = wait_for(sub {
+		my $got = read_status($status);
+		return 0 unless $got && $got->{'pid'};
+		return $got->{'pid'};
+	}, 10);
+	ok($first, 'the supervisor starts the unbound-stream stand-in');
+
+	my $second;
+	my $replaced = wait_for(sub {
+		my @pids = grep { /\A\d+\z/ } split /\n/, read_text("$dir/starts");
+		return 0 unless @pids >= 2;
+		$second = $pids[1];
+		return 1;
+	}, 20);
+	ok($replaced, 'a stream plan whose start never bound a port is replaced');
+	ok(!kill(0, $first), 'the unstarted engine is stopped');
+	isnt($second, $first, 'and the replacement is a new process');
+
+	my $stopped = stop_supervisor($sup);
+	is($stopped, 0, 'the supervisor stops cleanly after replacing the unstarted run');
+	like(read_text($log), qr/produced no frame for/,
+		'and the log says why the engine was replaced');
+}
+
 # --- an adopted stream run that never produces a frame is stopped ------------
 # The adopted engine is not our child: the supervisor must find it by its socket
 # and stop it, then start its own. The stand-in's parent exits so the serving
@@ -617,16 +687,23 @@ ENGINE
 		'and the log says the adopted engine was stopped');
 }
 
-# --- a paused run and a failing run are not a wedge --------------------------
-# Only a run that claims to be playing and produces no frame is restarted: a
-# paused run has no frames by design, and a run that names a source error is a
-# file fault the route reports, not an engine to kill under it.
+# --- a paused run, a stopped run and a failing run are not a wedge -----------
+# Only a run that claims to be playing and produces no frame, or a stream plan
+# whose start never took, is restarted: a paused run has no frames by design, a
+# stopped run keeps the port it bound (so it did start), a finished run names
+# `eof`, and a run that names a source error is a file fault the route reports,
+# not an engine to kill under it.
 for my $case (
 	[ 'paused', '{"ok":1,"running":true,"paused":true,"frames":0,"source":"ffmpeg",'
 		. '"sinks":[{"name":"stream","port":1}],"inserts":[],"controls":[],"last_error":null}' ],
 	[ 'failing', '{"ok":1,"running":true,"paused":false,"frames":0,"source":"ffmpeg",'
 		. '"sinks":[{"name":"stream","port":1}],"inserts":[],"controls":[],'
 		. '"last_error":"source error: cannot decode"}' ],
+	[ 'stopped', '{"ok":1,"running":false,"paused":false,"frames":0,"source":"ffmpeg",'
+		. '"sinks":[{"name":"stream","port":1}],"inserts":[],"controls":[],"last_error":null}' ],
+	[ 'finished', '{"ok":1,"running":false,"paused":false,"frames":90,"source":"ffmpeg",'
+		. '"sinks":[{"name":"stream","port":1}],"inserts":[],"controls":[],'
+		. '"last_error":null,"end_reason":"eof"}' ],
 ) {
 	my ($name, $reply) = @$case;
 	my ($dir, $home, $status) = sandbox();

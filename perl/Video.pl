@@ -740,13 +740,21 @@ sub feed_clock {
 # --- a stream run that never produces a frame ---------------------------------
 #
 # A Music (or Studio) stream run decodes frames continuously; a wedged engine can
-# keep answering `status` while its worker delivers none (the laptop, 2026-12-13:
-# adopted for thirteen hours, `running` true, `frames` 0, every sink closing at
-# once). Adoption and --check only prove the socket answers, so watch the frame
-# count of a live stream run instead. The first sample starts the clock; a
-# healthy run leaves the zero-frame state on its first frame (a start's first
-# frame is a fraction of a second), and anything that is not a live stream run
-# resets it.
+# keep answering `status` while no worker runs. Two shapes count:
+#
+#   * a live run that claims `running` and reports zero frames (the laptop,
+#     2026-12-13: adopted for thirteen hours, `running` true, `frames` 0); and
+#   * a stream plan whose start never took, so `running` is false, the stream
+#     sink never bound a port, and neither `last_error` nor `end_reason` explains
+#     it (the laptop, 2026-12-14: a panicking worker left `start` replying ok
+#     with no frame, no port and no error).
+#
+# Adoption and --check only prove the socket answers, so watch the frame count
+# and the sink's port instead. A plan loaded moments before its start looks like
+# the second shape, which is why the stall window, not the first sample, decides:
+# an ordinary plan/start pair starts inside it, and an abandoned plan is safe to
+# replace. A named error, a clean end, a paused run or a bound port is never this
+# wedge, and resets the clock.
 
 sub stream_run_wedged {
 	my $now = time;
@@ -754,19 +762,28 @@ sub stream_run_wedged {
 		? JawnOS::Video::Engine::video_engine_command(
 			{ cmd => 'video', action => 'status' }, $CLOCK_TIMEOUT)
 		: undef;
-	my $stream = 0;
+	my ($stream, $port) = (0, 0);
 	if (ref $reply eq 'HASH' && ref $reply->{'sinks'} eq 'ARRAY') {
 		for my $sink (@{ $reply->{'sinks'} }) {
-			$stream = 1 if ref $sink eq 'HASH' && ($sink->{'name'} // '') eq 'stream';
+			next unless ref $sink eq 'HASH' && ($sink->{'name'} // '') eq 'stream';
+			$stream = 1;
+			my $bound = $sink->{'port'};
+			$port = 1
+				if defined $bound && !ref $bound
+					&& $bound =~ /\A\d+\z/ && $bound > 0 && $bound < 65536;
 		}
 	}
-	my $live = ref $reply eq 'HASH' && $reply->{'ok'}
-		&& $reply->{'running'}
-		&& !$reply->{'paused'}
-		&& $stream
-		&& defined $reply->{'frames'} && $reply->{'frames'} == 0
-		&& !(defined $reply->{'last_error'} && length $reply->{'last_error'});
-	unless ($live) {
+	my ($live, $unstarted) = (0, 0);
+	if (ref $reply eq 'HASH' && $reply->{'ok'}) {
+		my $quiet = !(defined $reply->{'last_error'} && length $reply->{'last_error'})
+			&& !(defined $reply->{'end_reason'} && length $reply->{'end_reason'});
+		my $zero = defined $reply->{'frames'} && $reply->{'frames'} == 0;
+		my $paused = $reply->{'paused'} ? 1 : 0;
+		$live = $reply->{'running'} && !$paused && $stream && $zero && $quiet;
+		$unstarted = !$reply->{'running'} && !$paused
+			&& $stream && !$port && $zero && $quiet;
+	}
+	unless ($live || $unstarted) {
 		$health_since = undef;
 		return 0;
 	}

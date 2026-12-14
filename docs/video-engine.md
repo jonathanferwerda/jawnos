@@ -804,7 +804,7 @@ Reuse the existing signatorial/remote model; do not invent a second one.
 | --- | --- | --- |
 | No Rust toolchain / no `jawn-video` | The manager does not start a video engine | Browser `<video>`, `MediaRecorder` and the current ffmpeg MJPEG pump (§2) |
 | Engine crashes | The supervisor respawns it; receivers keep the last frame and show “stopped” | Browser path; the existing overlay already says “The picture stopped” (`public/js/music.js:7255-7265`) |
-| Engine wedged (answers `status`, no frames) | The supervisor polls the live stream run's `frames`; a run that has produced none for 10 s is stopped and a fresh engine started (`perl/Video.pl`) | The viewer's relay closes and reconnects to the new run; a pause or a named `last_error` is not a wedge and is left alone |
+| Engine wedged (answers `status`, no frames) | The supervisor polls the stream run's `frames` and its bound port; a live run with none for 10 s, or a stream plan whose start never bound a port and recorded no error, is stopped and a fresh engine started (`perl/Video.pl`) | The viewer's relay closes and reconnects to the new run; a pause, a bound port, a named `last_error` or a clean `eof` is not a wedge and is left alone |
 | Startup diagnostic cannot write stderr | The one-line hardware-probe announcement is a best-effort write; a failure is ignored, so a deleted pty cannot panic the probe's `OnceLock` | The probe answer is still cached and every later start runs normally (laptop, 2026-12-14) |
 | Codec unsupported | The engine refuses the file by name, not a crash | Transcode/remux on request, or hand the file back to the browser |
 | No GPU | CPU effects and CPU encode | Lower size/fps; MJPEG |
