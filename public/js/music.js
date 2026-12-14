@@ -13919,8 +13919,11 @@ var music_video_mse = {
 	probe: null, started: false, start_pending: false, start_timer: null,
 	// `revealed` gates the black dress and `reveal_requested` holds the one
 	// queued animation frame; `observer` follows every rewrite of #video's
-	// dress so the two rectangles never drift apart.
+	// dress so the two rectangles never drift apart. `wind_observer` follows
+	// the window frame itself: a drag moves #video under its absolutely
+	// positioned overlay, so the pinned rectangle has to be re-measured too.
 	revealed: false, reveal_requested: false, observer: null,
+	wind_observer: null, wind_observer_el: null,
 	// A source reset that is not a teardown (a reconnect, a seek, a rebind)
 	// captures the last presented frame here as a poster, so the picture stays
 	// on screen until the fresh stream decodes instead of the brief black of
@@ -14234,6 +14237,27 @@ function musicVideoMseCaptureFrame() {
 	} catch (e) { return ''; }
 }
 
+// The overlay is pinned to #video's box in pixels (musicVideoMseGeometry), so
+// moving the window frame leaves it behind even though both are children of the
+// same window. #video's own style observer covers a dress change; this one
+// covers the frame's own geometry: a drag writes the window's inline left/top,
+// a resize writes width/height, and a class change swaps the fullscreen dress.
+// One observer per overlay, torn down with it.
+function musicVideoMseWatchWind(v) {
+	var m = music_video_mse;
+	if (!v || typeof v.closest != 'function' || !window.MutationObserver) { return; }
+	var wind = v.closest('.wind');
+	if (!wind || m.wind_observer_el === wind) { return; }
+	if (m.wind_observer) { try { m.wind_observer.disconnect(); } catch (e) {} }
+	m.wind_observer = null;
+	m.wind_observer_el = null;
+	try {
+		m.wind_observer = new window.MutationObserver(function() { musicVideoMseLayout(); });
+		m.wind_observer.observe(wind, { attributes: true, attributeFilter: ['style', 'class'] });
+		m.wind_observer_el = wind;
+	} catch (e) { m.wind_observer = null; }
+}
+
 function musicVideoMseEnsureOverlay(v) {
 	var m = music_video_mse;
 	m.original = v;
@@ -14268,6 +14292,7 @@ function musicVideoMseEnsureOverlay(v) {
 		if (v.parentNode && o.previousSibling !== v) { v.parentNode.insertBefore(o, v.nextSibling); }
 		m.overlay = o;
 	}
+	musicVideoMseWatchWind(v);
 	musicVideoMseLayout();
 	return m.overlay;
 }
@@ -14451,6 +14476,7 @@ function musicVideoMseListen() {
 		} catch (e) { m.observer = null; }
 	}
 	try { window.addEventListener('resize', musicVideoMseLayout); } catch (e) {}
+	try { document.addEventListener('scroll', musicVideoMseLayout, true); } catch (e) {}
 	try { document.addEventListener('fullscreenchange', musicVideoMseLayout); } catch (e) {}
 	try { document.addEventListener('webkitfullscreenchange', musicVideoMseLayout); } catch (e) {}
 }
@@ -14474,7 +14500,13 @@ function musicVideoMseUnlisten() {
 		try { m.observer.disconnect(); } catch (e) {}
 		m.observer = null;
 	}
+	if (m.wind_observer) {
+		try { m.wind_observer.disconnect(); } catch (e) {}
+		m.wind_observer = null;
+	}
+	m.wind_observer_el = null;
 	try { window.removeEventListener('resize', musicVideoMseLayout); } catch (e) {}
+	try { document.removeEventListener('scroll', musicVideoMseLayout, true); } catch (e) {}
 	try { document.removeEventListener('fullscreenchange', musicVideoMseLayout); } catch (e) {}
 	try { document.removeEventListener('webkitfullscreenchange', musicVideoMseLayout); } catch (e) {}
 }

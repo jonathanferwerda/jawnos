@@ -72,6 +72,16 @@ like($mse, qr/MUSIC_MSE_LAYOUT_ATTRS = \['theatre_mode'\]/, 'the layout mirrors 
 like($mse, qr/attributeFilter: \['style', 'class', 'theatre_mode'\]/,
 	'a MutationObserver follows every dress change on #video');
 like($mse, qr/m\.observer\.disconnect\(\)/, 'teardown disconnects the observer');
+like($mse, qr/function musicVideoMseWatchWind\(v\)/,
+	'a second observer follows the window frame itself');
+like($mse, qr/m\.wind_observer\.observe\(wind, \{ attributes: true, attributeFilter: \['style', 'class'\] \}\)/,
+	'so a dragged or resized window re-lays the overlay');
+like($mse, qr/m\.wind_observer\.disconnect\(\)/,
+	'and the frame observer is torn down with the overlay');
+like($mse, qr/document\.addEventListener\('scroll', musicVideoMseLayout, true\)/,
+	'a scrolled page re-lays the overlay too');
+like($mse, qr/musicVideoMseWatchWind\(v\);\s*\n\s*musicVideoMseLayout\(\);/,
+	'every overlay layout starts the frame observer');
 like($mse, qr/getBoundingClientRect\(\)/, 'the layout can fall back to the measured box');
 
 # --- the end race -------------------------------------------------------------
