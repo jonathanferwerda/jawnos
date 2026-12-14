@@ -54,10 +54,10 @@ my @raw_argv   = @ARGV;
 my $real_root  = abs_path("$FindBin::Bin/..");
 my $root       = $real_root;
 my $context    = 0;
-# How many mention lines one answer prints. Fourteen, not twelve: a guessed
-# phrase that is also a job name is spelled in prose all over lib/, and a run of
-# those comments used to push the `%JOB` row in perl/jobs.pl off the list (t/96).
-my $limit      = 14;
+# How many mention lines one answer prints. Named rows (`name =>`) print before
+# prose, so a guessed phrase that is also a job name is not pushed off the list
+# by the comments that spell it apart (t/96); the cap bounds the prose.
+my $limit      = 12;
 my $terse      = 0;
 my $body_flag;
 my $body_lines;
@@ -688,6 +688,7 @@ sub phrase_mentions {
 	my $re = qr/(?<![A-Za-z0-9])$joined(?![A-Za-z0-9])/i;
 
 	my $hits = 0;
+	my @deferred;
 	for my $file (@mention_files) {
 		my $text = slurp($file) // next;
 		my $n    = 0;
@@ -698,10 +699,26 @@ sub phrase_mentions {
 			# accident and says nothing about the concept. Prose is short.
 			next if length($line) > 500;
 			next unless $line =~ $re;
-			print '  ', rel($file), ":$n:", mention_text($line), "\n";
-			last if ++$hits >= $limit;
+			# A named row declares the phrase (the `%JOB` row in perl/jobs.pl
+			# is `{ name => 'crew advert sync', ... }`); a comment only
+			# mentions it. Print the declarations first so a run of prose
+			# cannot fill the cap before the row that answers the guess.
+			if ($line =~ /\bname\s*=>/ && $line !~ /^\s*#/) {
+				print '  ', rel($file), ":$n:", mention_text($line), "\n";
+				last if ++$hits >= $limit;
+			}
+			else {
+				# Only the earliest prose can ever print: named rows that
+				# follow still rank above it, and the cap bounds the rest.
+				push @deferred, [ rel($file), $n, mention_text($line) ]
+					if @deferred < $limit;
+			}
 		}
 		last if $hits >= $limit;
+	}
+	for my $row (@deferred) {
+		print '  ', $row->[0], ':', $row->[1], ':', $row->[2], "\n";
+		last if ++$hits >= $limit;
 	}
 	return $hits;
 }

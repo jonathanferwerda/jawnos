@@ -75,6 +75,28 @@ JS
 	is($code, 1, 'a vendored library is skipped');
 }
 
+# --- a named job row outranks the prose that spells it apart ----------------
+{
+	my $tmp = tempdir(CLEANUP => 1);
+	make_path("$tmp/perl", "$tmp/lib/JawnOS/Domain");
+	write_file("$tmp/perl/jobs.pl", <<'PL');
+my @slow_loops = (
+	{ name => 'probe phrase sync', first => 5, every => 60 },
+);
+PL
+	write_file("$tmp/lib/JawnOS/Domain/Noise.pm",
+		join('', map { "# probe phrase comment $_\n" } 1 .. 20));
+
+	my ($code, $out) = where('--root', $tmp, 'probe_phrase');
+	is($code, 0, 'a guessed phrase resolves');
+	like($out, qr{^  perl/jobs\.pl:2:.*name => .probe phrase sync}m,
+		'a named job row survives a run of prose mentions');
+	my $job_at   = index($out, 'perl/jobs.pl:2:');
+	my $prose_at = index($out, 'Noise.pm:1:');
+	ok($job_at >= 0 && ($prose_at < 0 || $job_at < $prose_at),
+		'and prints before the comments that merely spell it');
+}
+
 # --- a name nobody has -----------------------------------------------------
 {
 	my ($code, $out, $err) = where('xyzzy_plugh');
