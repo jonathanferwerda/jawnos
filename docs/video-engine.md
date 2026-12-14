@@ -248,6 +248,45 @@ even, so a small preview is not upscaled for nothing; an odd or small frame
 keeps its own height rather than being forced to the ceiling. WebM stays VP9, the
 MJPEG broadcast is unchanged, and every failure degrades to software.
 
+**Implemented (2026-12-14). Direct VA-API transcode.** The ordinary worker
+decodes every frame to RGBA in system memory, runs the Rust graph and
+re-encodes, and that download/convert/re-upload is the dominant cost: measured
+on the laptop iGPU, `-hwaccel auto -pix_fmt rgba` at 1080p60 was 482% of one
+core (539% with the 720p24 filter chain), while the same file decoded, scaled
+and encoded on the GPU in one process was 92%. When a plan has **no CPU pixel
+stage** — no effects, geometry, timeline, overlay, recording or playback speed
+— with muxed sound, and the hardware encoder probe chose VA-API, the worker
+runs one ffmpeg process instead of the frame graph:
+
+```text
+ffmpeg -ss T -re -hwaccel vaapi -hwaccel_output_format vaapi -i FILE \
+  [-vf scale_vaapi=w=W:h=H] [-r RATE] -map 0:v:0 -map 0:a:0? \
+  -c:a aac -b:a 128k -vaapi_device /dev/dri/renderD128 \
+  -c:v h264_vaapi -qp 23 -bf 0 -g GOP -maxrate M -bufsize B \
+  -frag_duration 50000 -movflags frag_keyframe+empty_moov+default_base_moof \
+  -f mp4 pipe:1
+```
+
+The stream sink binds the same loopback port and forwards the fMP4 bytes, so
+the Manager, browser and native shell keep their contract. `-re` paces the
+file at its native rate; the direct path deliberately has no read-ahead burst.
+The process is spawned before the listener (a failure falls back to the frame
+graph), a client that goes away kills it, a seek restarts it with `-ss`, and
+pause simply stops draining its stdout (the pipe backpressure freezes
+production). A mid-run overlay, recording or program switch is refused with a
+visible error instead of being silently dropped. Plans this path cannot serve
+stay on the frame graph: any pixel stage, a non-muxed sound (an audio-engine
+master needs the worker's clock pacing), a non-fMP4 stream, or a machine whose
+probe did not choose VA-API.
+
+Live Music on the laptop, the same 1080p60 H.264/AAC file with the browser
+keeping the sound: the engine's own ffmpeg fell from 321% decode + 81% encode
+to 12% total (`source: ffmpeg-direct`), and the whole measured process set from
+~496% to ~100% of one core. The MSE overlay was verified playing the direct
+stream (`readyState 4`, 19.37 s, audio element 19.40 s). A single-process
+transcode is still one decode and one encode; it removes the RGBA round trip,
+not the codec work.
+
 The stream's video timeline is the rawvideo frame count at the program rate. When
 the audio engine is the master the worker drops frames to keep up with the
 sound; the stream sink repeats the held frame for each dropped slot, so the

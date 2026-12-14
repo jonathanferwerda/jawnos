@@ -20,15 +20,19 @@
 //! monotonic deadline at the plan's frame rate.
 
 use std::fs;
+use std::io::{Read, Write};
+use std::net::{Ipv4Addr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{sync_channel, Receiver, SyncSender};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Map, Value};
 
-use crate::hwaccel;
+use crate::hwaccel::{self, HwEncoder};
 use crate::mixer::{MixerFrame, ProgramMixer, Transition, TransitionKind};
 use crate::plan::{PlanProblem, PlanRepair};
 use crate::publish::{PublishCatalog, PublishConfig, PublishHub};
@@ -3348,6 +3352,471 @@ fn finish_worker(shared: &Shared, frames: u64, error: Option<String>) {
     }
 }
 
+// --- the single-process hardware transcode ---------------------------------
+//
+// The ordinary worker decodes every frame to RGBA in system memory, runs the
+// Rust graph and re-encodes. That download/convert/re-upload is the dominant
+// cost: measured on the laptop iGPU, `-hwaccel auto -pix_fmt rgba` at 1080p60
+// was 482% of one core, while the same file decoded, scaled and encoded on the
+// GPU in one process was 92%. This path is only chosen when the plan asks for
+// no CPU pixel stage at all: no effects, geometry, timeline, overlay, record or
+// playback speed, and the sound is muxed (an audio-engine master needs the
+// worker's clock pacing). Everything else keeps the frame graph.
+
+/// A run the engine can hand to one VA-API ffmpeg process.
+struct DirectRun {
+    /// The file to transcode.
+    path: PathBuf,
+    /// The program's output width (already capped by the plan).
+    width: u32,
+    /// The program's output height (already capped by the plan).
+    height: u32,
+    /// The effective program rate, already capped by the plan.
+    fps: FrameRate,
+    /// True when the file's own shape is taller than `width`/`height`.
+    scale: bool,
+    /// True when the plan capped the source's frame rate.
+    drop_fps: bool,
+    /// True when the source's sound is muxed into the stream.
+    audio: bool,
+    /// The requested loopback port, or zero.
+    port: u16,
+}
+
+/// The reason a direct run was or was not chosen, for the status line.
+fn direct_candidate(
+    encoder: HwEncoder,
+    source: &SourceSpec,
+    sinks: &[SinkSpec],
+    plan: &VideoPlan,
+    overlay: bool,
+    mux_audio: bool,
+    record: bool,
+    time_identity: bool,
+) -> Option<DirectRun> {
+    if encoder != HwEncoder::Vaapi || record || !time_identity || !mux_audio {
+        return None;
+    }
+    let SourceSpec::Ffmpeg {
+        path,
+        width,
+        height,
+        fps,
+        scale,
+        max_fps,
+        ..
+    } = source
+    else {
+        return None;
+    };
+    if *width == 0 || *height == 0 {
+        return None;
+    }
+    let [SinkSpec::Stream {
+        port,
+        format: StreamFormat::Fmp4,
+        audio_filter: None,
+    }] = sinks
+    else {
+        return None;
+    };
+    if !plan.names().is_empty()
+        || !plan.geometry_names().is_empty()
+        || !plan.timeline_names().is_empty()
+        || overlay
+    {
+        return None;
+    }
+    Some(DirectRun {
+        path: path.clone(),
+        width: *width,
+        height: *height,
+        fps: *fps,
+        scale: *scale,
+        drop_fps: max_fps.is_some(),
+        audio: true,
+        port: *port,
+    })
+}
+
+/// The ffmpeg argument list for one direct VA-API transcode.
+///
+/// `-ss` and `-re` are input options, so they sit before `-i`; the scale, rate
+/// and codec options follow it. The output is the same fragmented MP4 the
+/// ordinary stream sink publishes, so the Manager, the browser and the native
+/// shell need no new contract.
+fn direct_transcode_arguments(run: &DirectRun, start_seconds: f64) -> Vec<String> {
+    let strings = |parts: &[&str]| -> Vec<String> { parts.iter().map(|part| part.to_string()).collect() };
+    let (rate, gop) = crate::sink::stream_rate(run.fps);
+    let (_level, maxrate, bufsize) = crate::sink::h264_level_and_bitrate(run.width, run.height, run.fps);
+    let gop = gop.to_string();
+    let mut args = strings(&["-nostdin", "-hide_banner", "-loglevel", "error"]);
+    if start_seconds > 0.0 {
+        args.push("-ss".to_string());
+        args.push(format!("{start_seconds:.3}"));
+    }
+    // A local file has no transport of its own, so pace it at its native rate.
+    // The browser or the native shell then sees the same wall clock the old
+    // worker produced, without the decoder racing the whole file into memory.
+    args.push("-re".to_string());
+    args.extend(strings(&[
+        "-hwaccel",
+        "vaapi",
+        "-hwaccel_output_format",
+        "vaapi",
+        "-i",
+    ]));
+    args.push(run.path.to_string_lossy().into_owned());
+    if run.scale {
+        args.extend(strings(&[
+            "-vf",
+            &format!("scale_vaapi=w={}:h={}", run.width, run.height),
+        ]));
+    }
+    if run.drop_fps {
+        args.extend(strings(&["-r", rate.as_str()]));
+    }
+    args.extend(strings(&["-map", "0:v:0"]));
+    if run.audio {
+        args.extend(strings(&["-map", "0:a:0?", "-c:a", "aac", "-b:a", "128k"]));
+    } else {
+        args.push("-an".to_string());
+    }
+    args.extend(strings(&[
+        "-vaapi_device",
+        hwaccel::vaapi_device(),
+        "-c:v",
+        "h264_vaapi",
+        "-qp",
+        "23",
+        // Hardware reordering would put the picture one frame behind the
+        // muxed sound, exactly as the RGBA encoder path already avoids.
+        "-bf",
+        "0",
+        "-g",
+        gop.as_str(),
+        "-maxrate",
+        maxrate,
+        "-bufsize",
+        bufsize,
+        "-frag_duration",
+        "50000",
+        "-movflags",
+        "frag_keyframe+empty_moov+default_base_moof",
+        "-f",
+        "mp4",
+        "pipe:1",
+    ]));
+    args
+}
+
+/// One direct ffmpeg process and its bounded chunk channel.
+struct DirectFfmpeg {
+    child: Child,
+    chunks: Option<Receiver<Vec<u8>>>,
+    reader: Option<JoinHandle<()>>,
+}
+
+impl DirectFfmpeg {
+    fn spawn(run: &DirectRun, start_seconds: f64) -> Result<Self, String> {
+        let arguments = direct_transcode_arguments(run, start_seconds);
+        let mut child = Command::new("ffmpeg")
+            .args(&arguments)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|error| format!("could not start the direct transcode: {error}"))?;
+        let stdout = child
+            .stdout
+            .take()
+            .ok_or_else(|| "the direct transcode exposed no stdout".to_string())?;
+        let (sender, chunks) = sync_channel(16);
+        let reader = thread::spawn(move || read_direct_chunks(stdout, sender));
+        Ok(Self {
+            child,
+            chunks: Some(chunks),
+            reader: Some(reader),
+        })
+    }
+
+    /// Drain encoded chunks, write what the client will take, and report an end.
+    fn pump(
+        &mut self,
+        client: &mut Option<TcpStream>,
+        pending: &mut Vec<u8>,
+    ) -> Result<DirectPump, String> {
+        if let Some(chunks) = self.chunks.as_ref() {
+            for chunk in chunks.try_iter() {
+                pending.extend_from_slice(&chunk);
+            }
+        }
+        // The manager drops a relay past 8 MB; a direct sink must not grow
+        // without bound either.
+        if pending.len() > 8 * 1024 * 1024 {
+            return Err("the direct stream fell more than 8 MB behind".to_string());
+        }
+        if let Some(stream) = client.as_mut() {
+            let mut written = 0usize;
+            while written < pending.len() {
+                match stream.write(&pending[written..]) {
+                    Ok(0) => {
+                        *client = None;
+                        pending.clear();
+                        return Ok(DirectPump::Disconnected);
+                    }
+                    Ok(count) => written += count,
+                    Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => break,
+                    Err(_) => {
+                        *client = None;
+                        pending.clear();
+                        return Ok(DirectPump::Disconnected);
+                    }
+                }
+            }
+            pending.drain(..written);
+        }
+        if let Some(status) = self
+            .child
+            .try_wait()
+            .map_err(|error| format!("could not read the direct transcode: {error}"))?
+        {
+            if pending.is_empty() {
+                return Ok(DirectPump::Ended(status));
+            }
+        }
+        Ok(DirectPump::Running)
+    }
+
+    fn kill(&mut self) {
+        // Dropping the receiver unblocks a reader waiting on a full channel.
+        self.chunks.take();
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+        if let Some(reader) = self.reader.take() {
+            let _ = reader.join();
+        }
+    }
+}
+
+impl Drop for DirectFfmpeg {
+    fn drop(&mut self) {
+        self.kill();
+    }
+}
+
+/// What one pump pass found.
+enum DirectPump {
+    Running,
+    Disconnected,
+    Ended(std::process::ExitStatus),
+}
+
+/// Read the transcode's stdout in bounded chunks, like the stream encoder.
+fn read_direct_chunks(mut stdout: impl Read, sender: SyncSender<Vec<u8>>) {
+    let mut buffer = [0u8; 64 * 1024];
+    loop {
+        match stdout.read(&mut buffer) {
+            Ok(0) => break,
+            Ok(read) => {
+                if sender.send(buffer[..read].to_vec()).is_err() {
+                    break;
+                }
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(_) => break,
+        }
+    }
+}
+
+/// Run one direct transcode, publishing the same loopback sink the normal
+/// stream sink would.
+///
+/// Returns `Err` only before the run is announced, so `run_worker` can fall
+/// back to the frame graph when the process or the listener cannot start. A
+/// later failure is published through the run's own status.
+fn run_direct_worker(
+    run: DirectRun,
+    shared: Arc<Shared>,
+    stop: Arc<AtomicBool>,
+) -> Result<(), String> {
+    // Spawn before binding: a probe that passed but a process that cannot
+    // start is still a clean reason to take the ordinary path.
+    let mut active = Some(DirectFfmpeg::spawn(&run, 0.0)?);
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, run.port))
+        .map_err(|error| format!("bind the direct stream: {error}"))?;
+    listener
+        .set_nonblocking(true)
+        .map_err(|error| format!("the direct stream listener: {error}"))?;
+    let port = listener
+        .local_addr()
+        .map_err(|error| format!("the direct stream address: {error}"))?
+        .port();
+    {
+        let mut inner = lock(&shared);
+        inner.frames = 0;
+        inner.source_name = "ffmpeg-direct".to_string();
+        inner.sink_status = vec![SinkStatus {
+            name: "stream".to_string(),
+            port: Some(port),
+            format: Some(StreamFormat::Fmp4.as_str().to_string()),
+            profile: None,
+        }];
+    }
+
+    let mut client: Option<TcpStream> = None;
+    let mut pending: Vec<u8> = Vec::new();
+    let mut position = 0.0f64;
+    let mut frames = 0u64;
+    let mut last_tick = Instant::now();
+    let mut ended = false;
+    let overlay_generation = {
+        let inner = lock(&shared);
+        inner.overlay_generation
+    };
+
+    while !stop.load(Ordering::SeqCst) {
+        // A stage this path cannot render arriving mid-run is a visible error,
+        // never a silent no-op: the caller asked for pixels the GPU transcode
+        // does not touch.
+        let unsupported = {
+            let mut inner = lock(&shared);
+            let unsupported = if inner.overlay_generation != overlay_generation {
+                Some("the direct transcode cannot add an overlay mid-run")
+            } else if inner.record_command.is_some() {
+                Some("the direct transcode cannot record mid-run")
+            } else if inner.switch_request.is_some() {
+                Some("the direct transcode cannot switch programs mid-run")
+            } else {
+                None
+            };
+            if unsupported.is_some() {
+                inner.record_command = None;
+                inner.switch_request = None;
+            }
+            unsupported
+        };
+        if let Some(message) = unsupported {
+            finish_worker(&shared, frames, Some(message.to_string()));
+            if let Some(stream) = client.take() {
+                let _ = stream.shutdown(std::net::Shutdown::Both);
+            }
+            return Ok(());
+        }
+        let (seek, paused) = {
+            let mut inner = lock(&shared);
+            (inner.seek_request.take(), inner.paused)
+        };
+        if let Some(request) = seek {
+            position = request.master_sample as f64 / f64::from(request.rate.max(1));
+            pending.clear();
+            if let Some(mut previous) = active.take() {
+                previous.kill();
+            }
+            match DirectFfmpeg::spawn(&run, position) {
+                Ok(fresh) => active = Some(fresh),
+                Err(error) => {
+                    finish_worker(&shared, frames, Some(error));
+                    return Ok(());
+                }
+            }
+            last_tick = Instant::now();
+            ended = false;
+        }
+
+        if client.is_none() {
+            if let Ok((stream, _)) = listener.accept() {
+                let _ = stream.set_nodelay(true);
+                let _ = stream.set_nonblocking(true);
+                client = Some(stream);
+                if active.is_none() {
+                    match DirectFfmpeg::spawn(&run, position) {
+                        Ok(fresh) => active = Some(fresh),
+                        Err(error) => {
+                            finish_worker(&shared, frames, Some(error));
+                            return Ok(());
+                        }
+                    }
+                }
+            }
+        }
+
+        // A viewer that goes away takes its process with it: a new viewer
+        // starts at the last second this run presented, not mid-fragment.
+        if client.is_none() {
+            if let Some(mut previous) = active.take() {
+                previous.kill();
+            }
+            pending.clear();
+        }
+
+        if !paused && !ended {
+            if let (Some(process), Some(_)) = (active.as_mut(), client.as_ref()) {
+                match process.pump(&mut client, &mut pending) {
+                    Ok(DirectPump::Running) => {}
+                    Ok(DirectPump::Disconnected) => {
+                        if let Some(mut previous) = active.take() {
+                            previous.kill();
+                        }
+                        pending.clear();
+                    }
+                    Ok(DirectPump::Ended(status)) => {
+                        ended = true;
+                        if !status.success() {
+                            finish_worker(
+                                &shared,
+                                frames,
+                                Some(format!(
+                                    "the direct transcode exited ({})",
+                                    status.code().unwrap_or(-1)
+                                )),
+                            );
+                            if let Some(stream) = client.take() {
+                                let _ = stream.shutdown(std::net::Shutdown::Both);
+                            }
+                            return Ok(());
+                        }
+                    }
+                    Err(error) => {
+                        finish_worker(&shared, frames, Some(error));
+                        if let Some(stream) = client.take() {
+                            let _ = stream.shutdown(std::net::Shutdown::Both);
+                        }
+                        return Ok(());
+                    }
+                }
+            }
+        }
+
+        let now = Instant::now();
+        if !paused && !ended && client.is_some() {
+            let elapsed = now.saturating_duration_since(last_tick).as_secs_f64();
+            position += elapsed;
+            frames = (position.max(0.0) * run.fps.as_f64()) as u64;
+            let mut inner = lock(&shared);
+            inner.frames = frames;
+        }
+        last_tick = now;
+
+        if ended && pending.is_empty() {
+            break;
+        }
+        if !sleep_until(now + Duration::from_millis(5), &stop) {
+            break;
+        }
+    }
+
+    if let Some(mut process) = active.take() {
+        process.kill();
+    }
+    if let Some(mut stream) = client.take() {
+        let _ = stream.flush();
+        let _ = stream.shutdown(std::net::Shutdown::Both);
+    }
+    finish_worker(&shared, frames, None);
+    Ok(())
+}
+
 /// Publish the program name and running transition when they change.
 fn publish_program(
     shared: &Shared,
@@ -3447,6 +3916,33 @@ fn run_worker(
         let inner = lock(&shared);
         inner.video_plan.time.unwrap_or_default()
     };
+
+    // A plan with no CPU pixel stage is one GPU transcode, not a frame graph.
+    // The candidate check is cheap; the worker falls through to the ordinary
+    // source when the process or the listener cannot start.
+    let direct = {
+        let inner = lock(&shared);
+        direct_candidate(
+            hwaccel::selected_encoder(),
+            &source_spec,
+            &initial_sinks,
+            &inner.video_plan,
+            inner.overlay.is_some(),
+            inner.mux_audio,
+            pending_record.is_some(),
+            time.is_identity(),
+        )
+    };
+    if let Some(direct) = direct {
+        match run_direct_worker(direct, Arc::clone(&shared), Arc::clone(&stop)) {
+            Ok(()) => return,
+            Err(error) => {
+                eprintln!(
+                    "jawn-video: the direct transcode could not start ({error}); using the frame graph"
+                );
+            }
+        }
+    }
 
     let source = match build_source(&source_spec, &time, &publish) {
         Ok(source) => source,
@@ -7551,5 +8047,177 @@ mod tests {
             now - Duration::from_millis(4000)
         );
         assert_eq!(readahead_deadline(now, Duration::ZERO), now);
+    }
+
+    fn direct_source() -> SourceSpec {
+        SourceSpec::Ffmpeg {
+            path: PathBuf::from("/videos/film.mp4"),
+            width: 1280,
+            height: 720,
+            fps: FrameRate::hz(24),
+            max_height: Some(720),
+            max_fps: Some(24),
+            scale: true,
+        }
+    }
+
+    fn direct_sink() -> SinkSpec {
+        SinkSpec::Stream {
+            port: 0,
+            format: StreamFormat::Fmp4,
+            audio_filter: None,
+        }
+    }
+
+    #[test]
+    fn a_direct_run_needs_vaapi_an_empty_plan_and_muxed_sound() {
+        let plan = VideoPlan::new();
+        assert!(
+            direct_candidate(
+                HwEncoder::Vaapi,
+                &direct_source(),
+                &[direct_sink()],
+                &plan,
+                false,
+                true,
+                false,
+                true,
+            )
+            .is_some(),
+            "the plain stream plan takes the direct path"
+        );
+        assert!(
+            direct_candidate(
+                HwEncoder::Software,
+                &direct_source(),
+                &[direct_sink()],
+                &plan,
+                false,
+                true,
+                false,
+                true,
+            )
+            .is_none(),
+            "a machine without a hardware encoder keeps the frame graph"
+        );
+        assert!(
+            direct_candidate(
+                HwEncoder::Vaapi,
+                &direct_source(),
+                &[direct_sink()],
+                &plan,
+                false,
+                false,
+                false,
+                true,
+            )
+            .is_none(),
+            "an audio-engine master needs the worker's clock pacing"
+        );
+        assert!(
+            direct_candidate(
+                HwEncoder::Vaapi,
+                &direct_source(),
+                &[direct_sink()],
+                &plan,
+                true,
+                true,
+                false,
+                true,
+            )
+            .is_none(),
+            "an overlay is a CPU stage"
+        );
+        assert!(
+            direct_candidate(
+                HwEncoder::Vaapi,
+                &direct_source(),
+                &[direct_sink()],
+                &plan,
+                false,
+                true,
+                true,
+                true,
+            )
+            .is_none(),
+            "a recording is a CPU stage"
+        );
+        assert!(
+            direct_candidate(
+                HwEncoder::Vaapi,
+                &direct_source(),
+                &[direct_sink()],
+                &plan,
+                false,
+                true,
+                false,
+                false,
+            )
+            .is_none(),
+            "playback speed is a CPU stage"
+        );
+        let mut busy = VideoPlan::new();
+        busy.push_geometry(GeometryOp::Rotate { turns: 1 });
+        assert!(
+            direct_candidate(
+                HwEncoder::Vaapi,
+                &direct_source(),
+                &[direct_sink()],
+                &busy,
+                false,
+                true,
+                false,
+                true,
+            )
+            .is_none(),
+            "geometry keeps the frame graph"
+        );
+    }
+
+    #[test]
+    fn direct_arguments_decode_scale_and_encode_on_the_gpu() {
+        let run = DirectRun {
+            path: PathBuf::from("/videos/film.mp4"),
+            width: 1280,
+            height: 720,
+            fps: FrameRate::hz(24),
+            scale: true,
+            drop_fps: true,
+            audio: true,
+            port: 0,
+        };
+        let arguments = direct_transcode_arguments(&run, 12.5);
+        let text = arguments.join(" ");
+        assert!(
+            text.contains("-ss 12.500 -re -hwaccel vaapi -hwaccel_output_format vaapi -i /videos/film.mp4"),
+            "the seek and the pacing are input options: {text}"
+        );
+        assert!(text.contains("scale_vaapi=w=1280:h=720"), "{text}");
+        assert!(text.contains("-r 24/1"), "{text}");
+        assert!(text.contains("-map 0:a:0? -c:a aac -b:a 128k"), "{text}");
+        assert!(text.contains("-c:v h264_vaapi"), "{text}");
+        assert!(text.contains("-movflags frag_keyframe+empty_moov+default_base_moof"), "{text}");
+        assert!(text.ends_with("pipe:1"), "{text}");
+        assert!(!text.contains("hwupload"), "the frames never leave the GPU: {text}");
+        assert!(!text.contains("rawvideo"), "no RGBA frame crosses a pipe: {text}");
+    }
+
+    #[test]
+    fn direct_arguments_skip_a_needless_scale_and_rate() {
+        let run = DirectRun {
+            path: PathBuf::from("/videos/film.mp4"),
+            width: 1920,
+            height: 1080,
+            fps: FrameRate::hz(60),
+            scale: false,
+            drop_fps: false,
+            audio: false,
+            port: 0,
+        };
+        let text = direct_transcode_arguments(&run, 0.0).join(" ");
+        assert!(!text.contains("scale_vaapi"), "{text}");
+        assert!(!text.contains(" -r "), "{text}");
+        assert!(text.contains("-an"), "{text}");
+        assert!(!text.contains("-ss"), "{text}");
     }
 }

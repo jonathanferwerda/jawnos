@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-14
 
+- v0.1.5937 - engine: a no-effects plan transcodes on the GPU in one process
 - v0.1.5936 - coding: bound the window's head and observations
 - context: trim AGENTS.md to the low-token map it claims to be
 - v0.1.5934 - locator: a named job row outranks the prose that spells it apart
