@@ -209,8 +209,11 @@ like($controller, qr{\$action eq 'toggle'}, 'the Chat frame can ask the page to 
 like($widget, qr{def _device_uuid}, 'the native widget can read this machine\'s device id');
 like($widget, qr{device_uuid}, 'the native chat names its device');
 like($widget, qr{def _desktop_windows}, 'the app search ignores a terminal with jawnos in its title');
-like($widget, qr{def _open_chat\(self, toggle=False\)}, 'the native chat can toggle');
+like($widget, qr{def _open_chat\(self, toggle=False}, 'the native chat can toggle');
 like($widget, qr{_glide_to\(left, top\)}, 'a native fling boomerangs back');
+like($widget, qr{average = self.drag_distance / duration}, 'a native fling uses the average throw speed');
+like($widget, qr{self.fling_until = time.time\(\) \+ 3.0}, 'the fling pauses the avoid pass while he boomerangs');
+like($widget, qr{bubble_delay}, 'the chat bubble waits out the boomerang glide');
 like($routes, qr{/manager/sound/wake/surface}, 'the surface switch has a route');
 like($controller, qr{sub action_53059}, 'the surface switch action');
 like($manager, qr{data-voice-surface}, 'the page carries the chosen surface');
@@ -247,6 +250,8 @@ like($companion, qr{thejawnCompanionUseDesktop}, 'and hand back to the overlay')
 like($companion, qr{Change outfit}, 'the outfit command has a clearer title');
 like($companion, qr{thejawnCompanionMenuSubmenuShow}, 'the page can open a submenu');
 like($companion, qr{THEJAWN_FLING_SPEED}, 'a fling is detected');
+like($companion, qr{var average = movedPx / duration}, 'a fling uses the average throw speed');
+like($companion, qr{movedPx > THEJAWN_FLING_QUICK_PX}, 'a fling needs real travel');
 like($companion, qr{function thejawnCompanionToggle}, 'a fling toggles the chat');
 like($companion, qr{function thejawnCompanionClose}, 'the page can close the Guide');
 like($companion, qr{action === 'toggle'}, 'a toggle frame closes the open panel');

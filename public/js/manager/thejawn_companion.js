@@ -1347,7 +1347,6 @@ function thejawnCompanionArmDrag(el) {
 	var finish = function (e) {
 		if (!press) { return; }
 		var wasMoved = press.moved;
-		var speed = press.speed;
 		var startedAt = press.startedAt;
 		var movedPx = thejawnCompanionMovedPx;
 		var homeLeft = press.left;
@@ -1361,10 +1360,14 @@ function thejawnCompanionArmDrag(el) {
 		if (!thejawnCompanionHovering) { thejawnCompanionRefreshAttentive(); }
 		if (wasMoved) {
 			/* A fling is the old pseudonym gesture: a quick, fast throw. It
-			   opens the chat panel instead of only choosing a new spot. */
-			var flung = speed >= THEJAWN_FLING_SPEED
-				|| (Date.now() - startedAt < THEJAWN_FLING_QUICK_MS
-					&& movedPx > THEJAWN_FLING_QUICK_PX);
+			   opens the chat panel instead of only choosing a new spot. The
+			   average over the whole drag (not one fast sample) keeps a slow
+			   drag after a fling from being mistaken for another throw. */
+			var duration = Math.max(1, Date.now() - startedAt);
+			var average = movedPx / duration;
+			var flung = movedPx > THEJAWN_FLING_QUICK_PX
+				&& (average >= THEJAWN_FLING_SPEED
+					|| duration < THEJAWN_FLING_QUICK_MS);
 			if (flung) {
 				/* The throw is a gesture, not a new home. Boomerang him back
 				   to where the drag began: otherwise the chat would leave him

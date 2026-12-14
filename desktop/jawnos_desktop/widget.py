@@ -326,6 +326,7 @@ class FloatingJawn:
         self.raise_timer = 0
         self.blocked_since = 0.0
         self.avoid_last_move = 0.0
+        self.fling_until = 0.0
         self.glide_timer = 0
         self.glide_from = None
         self.glide_to = None
@@ -714,9 +715,13 @@ class FloatingJawn:
     def _on_face_release(self, _widget, _event):
         if self.drag and self.drag_moved:
             _sx, _sy, ox, oy = self.drag
-            flung = (self.drag_speed >= 0.70
-                     or (time.time() - self.drag_started_at < 0.30
-                         and self.drag_distance > 80))
+            duration = max(0.001, time.time() - self.drag_started_at)
+            average = self.drag_distance / duration
+            # A throw needs real travel and either a fast average or a quick
+            # flick. A single large sample used to make any later drag look
+            # like a fling; the average over the whole drag does not.
+            flung = (self.drag_distance > 80
+                     and (average >= 0.70 or duration < 0.30))
             if flung:
                 # A fling is a gesture, not a placement: put him back where
                 # the throw began. Otherwise the chat can leave him at the
@@ -727,8 +732,9 @@ class FloatingJawn:
                 top = max(0, min(int(oy),
                                  max(0, screen.get_height() - FACE_H - 8)))
                 self.drag = None
+                self.fling_until = time.time() + 3.0
                 self._glide_to(left, top)
-                self._open_chat(toggle=True)
+                self._open_chat(toggle=True, bubble_delay=300)
                 return True
             left, top = self.window.get_position()
             screen = self.window.get_screen()
@@ -1188,7 +1194,10 @@ class FloatingJawn:
                 return value
         return ""
 
-    def _open_chat(self, toggle=False):
+    def _chat_bubble(self, toggle):
+        self.show_bubble("Chat." if toggle else "Opening the chat.")
+
+    def _open_chat(self, toggle=False, bubble_delay=0):
         # The page owns the Guide panel; the manager forwards one generic chat
         # frame to it, and this brings the desktop window forward to show it.
         # The frame names this machine when its identity is known, so a fling
@@ -1206,7 +1215,12 @@ class FloatingJawn:
         except Exception:
             pass
         self._open_desktop()
-        self.show_bubble("Chat." if toggle else "Opening the chat.")
+        if bubble_delay:
+            # Wait out the boomerang glide: showing the bubble immediately
+            # anchors the face at the throw endpoint and undoes the return.
+            GLib.timeout_add(int(bubble_delay), self._chat_bubble, toggle)
+        else:
+            self._chat_bubble(toggle)
 
     def _on_window_press(self, _widget, event):
         self._bubble_interacted()
@@ -1593,7 +1607,8 @@ class FloatingJawn:
         return bool(layout.get("fullscreen"))
 
     def _avoid_tick(self, force=False):
-        if self.stop_event.is_set() or self.drag or not self.portrait:
+        if (self.stop_event.is_set() or self.drag or not self.portrait
+                or time.time() < self.fling_until):
             return True
         if self._layout_fullscreen():
             if not self.fullscreen_hidden:
