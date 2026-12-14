@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-14
 
+- v0.1.5902 - sync: pin the unknown-column drop against a peer's newer continent row
 - v0.1.5901 - desktop: the native picture is bound to the primary Manager's exact origin
 - v0.1.5900 - music: feed the video clock from jawn-audio on the engine path
 - v0.1.5899 - video: a read-only native-overlay CPU/RSS bench

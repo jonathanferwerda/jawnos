@@ -113,6 +113,18 @@ merge_row('notes', {
 is(scalar @{ count_rows('notes', { uuid => 'note-1' }) }, 1,
 	'a table with a timestamp still merges');
 
+# A peer on newer code can carry a column this database has not been migrated
+# for. The merge must drop the unknown column and land the row, not refuse the
+# insert and pull the same batch again on every tick.
+my $skewed = merge_row('people', {
+	uuid => 'person-skewed', name => 'Skewed', privilege => '', status => 'active',
+	created => '100', server_time => '400', ost => '400', app => 'glen',
+	recorded => 'a column this database does not have',
+});
+is($skewed, 0, 'a row with an unknown column is not reported short');
+is(scalar @{ count_rows('people', { uuid => 'person-skewed' }) }, 1,
+	'and its known columns still merge');
+
 # ---- a set autostop survives a newer peer row that lacks it ----------------
 # The details bar's per-session switch is one column on a whole-row sync. A
 # machine that never saw the switch can write the same session later (a stop,
