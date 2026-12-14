@@ -345,12 +345,27 @@ function jawnosWorkspaceDeskHostName(ws) {
 }
 
 // What is open on a desk, as the host can name it without its screen.
+// The roster is house-wide, so a private app is never written into it: the same
+// rule the preview store uses, checked here before a title, icon or id is read.
 function jawnosWorkspaceRoster(deskId) {
 	var list = [];
+	var body = (typeof document != 'undefined') ? document.body : null;
+	var body_private = !!(body && body.getAttribute
+		&& (body.getAttribute('data-private-mode') === 'yes' || body.getAttribute('data-private-place') === 'yes'));
 	$('.wind').each(function () {
 		var win = $(this);
 		// The primary desk is the window's own, even when it is shown on others.
 		if ((win.attr('workspace') || '') != deskId) { return; }
+		// A private place or mode, the window's own private flag, or a media
+		// app's fingerprint unlock (a generic attribute, never an app name): the
+		// roster must not leak any of it to another machine.
+		if (body_private || win.attr('data-private') === 'yes'
+			|| win.attr('data-private-mode') === 'yes') { return; }
+		var unlocked = false;
+		win.find('[unlock]').each(function () {
+			if (String($(this).attr('unlock') || '').length) { unlocked = true; return false; }
+		});
+		if (unlocked) { return; }
 		var app = win.attr('app') || '';
 		if (!app) { return; }
 		var terminal_id = win.attr('data-terminal-id') || '';
@@ -367,7 +382,8 @@ function jawnosWorkspaceRoster(deskId) {
 			title: title.slice(0, 80),
 			icon: icon,
 			visible: win.hasClass('jawnos_ws_away') ? (win.attr('ws_visible') || 'no') : (win.is(':visible') ? 'yes' : 'no'),
-			size: (win.attr('view') == 'max' || win.find('.restore_button').is(':visible')) ? 'max' : 'normal'
+			size: (win.attr('view') == 'max' || win.find('.restore_button').is(':visible')) ? 'max' : 'normal',
+			activity: win.attr('data-activity') || ''
 		};
 		// A window this machine is beaming carries its live-view invite, so a
 		// guest's remote tile can open the picture instead of this machine's Manager.

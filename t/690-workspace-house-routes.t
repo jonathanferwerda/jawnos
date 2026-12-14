@@ -189,8 +189,8 @@ ok(has($ctrl13, q!unless (ref $windows eq 'ARRAY')!),
 	'windows must be a JSON array; an empty array is accepted');
 
 # --- each roster window is clipped and whitelisted --------------------------
-ok(has($ctrl13, q!qw/key terminal_id window_id title icon visible size share share_url/!),
-	'only the roster window fields are kept');
+ok(has($ctrl13, q!qw/key terminal_id window_id title icon visible size share share_url activity/!),
+	'only the roster window fields are kept, including the generic activity');
 ok(has($ctrl13, q!my $limit = ($field eq 'share' || $field eq 'share_url') ? 500 : 80;!),
 	'share and share_url keep 500 characters, the rest 80');
 ok(has($ctrl13, q!last if @clean >= 100;!), 'at most 100 roster windows are kept');

@@ -129,6 +129,33 @@ Reads use `GET /manager/shell/workspace_house` (`action_45303`). `GET /manager/s
 (`action_45302`) reports each peer's `signatorial` and `online` (including a LAN-reachable peer), so
 a desk's `host` and each roster's machine can be matched to the peer that runs it.
 
+### The health read and private windows
+
+`GET /manager/shell/workspace_status` (`action_45306`) is the switcher's one combined read, so a
+phone at high CPU is not shown as merely "online". `subs::workspace_status_read`
+(`lib/JawnOS/Domain/Misc.pm`) returns `{ at, desks, machines, local, rooms }`:
+
+- `desks` is the house read, each desk augmented with `host_online`, `host_machine` (the matching
+  machine row) and `window_count` (the desk's legacy `windows` plus every machine roster, with a
+  roster the house already copied into `windows` counted once). `windows` and `rosters` remain for
+  the panel.
+- `machines` merges the levels snapshot by signatorial with the peer lister, carrying
+  `usage` (cpu/cpu_scope/mem/cores), `battery` (percentage/status/pph/eta), `seen`, `stale` (seen
+  older than five minutes) and `load1`/`load_known` from a crew advert. A missing or zero load is
+  unknown, not idle.
+- `local` is this machine's own row, for its chip.
+- `rooms` is the same newest-first room list `GET /manager/shell/rooms` returns.
+
+The route sets the fast levels stamp (`subs::levels_fast_request`) so an open panel asks for a fresh
+pass; the helper does not. The existing machines, rooms and house routes stay for older pages.
+
+The roster is house-wide, so a private window is never written into it: `jawnosWorkspaceRoster`
+skips a `.wind` with `data-private="yes"` or `data-private-mode="yes"`, any window while the body is
+in `data-private-mode`/`data-private-place`, and a media app showing a non-empty generic `[unlock]`
+fingerprint grant. That is the same rule the preview store applies. The roster entry carries the
+generic `data-activity` value when the window has one, and the write route keeps it.
+
+
 ### A cached roster and a live push
 
 A page keeps the last roster it saw from every machine in `localStorage` under

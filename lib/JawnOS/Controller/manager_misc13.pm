@@ -1648,7 +1648,7 @@ sub action_45305 {
 			my $app = $clip->($w->{'app'}, 80);
 			next unless defined $app && length $app;
 			my %keep = ( app => $app );
-			foreach my $field ( qw/key terminal_id window_id title icon visible size share share_url/ ) {
+			foreach my $field ( qw/key terminal_id window_id title icon visible size share share_url activity/ ) {
 				my $limit = ($field eq 'share' || $field eq 'share_url') ? 500 : 80;
 				my $v = $clip->($w->{$field}, $limit);
 				$keep{$field} = $v if defined $v;
@@ -1694,6 +1694,18 @@ sub action_45305 {
 			removed     => $removed,
 		});
 	};
+}
+
+# GET /manager/shell/workspace_status
+# The switcher's one health read: desks with their hosts and window counts,
+# every machine's usage/battery/seen state, this machine's own row, and the
+# saved rooms. The fast stamp is set here, not in the helper, so only an open
+# panel asks the levels loop for a fresh pass; the existing machines, rooms and
+# workspace_house routes stay as they were for older pages.
+sub action_45306 {
+	my $c = shift;
+	&subs::levels_fast_request();
+	$c->render(json => { ok => 1, %{ &subs::workspace_status_read() } });
 }
 
 # GET /manager/marker/appointments

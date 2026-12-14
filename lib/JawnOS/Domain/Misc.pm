@@ -618,6 +618,165 @@ sub workspace_house_read {
 	return { version => 1, workspaces => \@desks, removed => [ sort @removed ] };
 }
 
+# The switcher's one health read: the house's desks and the machines that run
+# them in one answer, so a desk whose host is a phone at high CPU is not shown
+# as merely "online". The house read stays the source of desks and their
+# rosters; machine rows are the levels snapshot merged with the peer lister;
+# rooms are the same newest-first rows `/manager/shell/rooms` returns. This
+# helper adds no window field of its own - the desk's legacy `windows` and each
+# roster stay exactly what the house read carries, and the client's privacy
+# filter keeps a private window out of the roster in the first place.
+sub workspace_status_read {
+	my $now = &rightNow();
+	my $me = &signatorial_designer() || '';
+	my $house = &workspace_house_read();
+	my $snap = &levels_snapshot();
+
+	my $lister = {};
+	foreach my $rm ( @{ &subs::remote_machine_lister({ self => 'no', mirrors => 'none' }) || [] } ) {
+		next unless ref $rm eq 'HASH';
+		my $sig = $rm->{'signatorial'} || '';
+		next unless length $sig;
+		$lister->{$sig} = $rm;
+	}
+
+	# A load average is a crew advert, not a levels field. It is optional: an
+	# older crew has no advert_list, and a missing or zero figure is unknown,
+	# never an idle machine.
+	my $adverts = {};
+	eval {
+		require './perl/crew.pl' unless defined &crew::advert_list;
+		foreach my $a ( @{ &crew::advert_list() || [] } ) {
+			next unless ref $a eq 'HASH';
+			my $sig = $a->{'signatorial'} || '';
+			next unless length $sig;
+			$adverts->{$sig} = $a;
+		}
+	};
+
+	my $machine_row = sub {
+		my ($sig, $m, $rm, $advert) = @_;
+		$m ||= {};
+		$rm ||= {};
+		my $seen = $m->{'seen'} || $rm->{'seen'} || 0;
+		my $is_local = ($m->{'local'} || $sig eq $me) ? 1 : 0;
+		my $listed_online = ((($rm->{'connection'} || '') eq 'active'
+			|| ($rm->{'status'} || '') eq 'connected'
+			|| ($rm->{'lan'} || '') eq 'yes') ? 1 : 0);
+		my $fresh = ($seen && $now - $seen <= 300000) ? 1 : 0;
+
+		my %usage;
+		if (ref $m->{'usage'} eq 'HASH') {
+			foreach my $key ( qw/cpu cpu_scope mem cores/ ) {
+				$usage{$key} = $m->{'usage'}{$key} if defined $m->{'usage'}{$key};
+			}
+		}
+		my %battery;
+		if (ref $m->{'battery'} eq 'HASH') {
+			foreach my $key ( qw/percentage status pph eta_hours eta_kind/ ) {
+				$battery{$key} = $m->{'battery'}{$key} if defined $m->{'battery'}{$key};
+			}
+		}
+		my $load = (ref $advert eq 'HASH' && ref $advert->{'abilities'} eq 'HASH')
+			? $advert->{'abilities'}{'load1'} : undef;
+		my $load_known = (defined $load && !ref $load && $load > 0) ? 1 : 0;
+
+		return {
+			signatorial => $sig,
+			hostname    => (($m->{'hostname'} || '') ne '' ? $m->{'hostname'} : ($rm->{'hostname'} || $sig)),
+			device      => ($m->{'device'} || $rm->{'device'} || ''),
+			online      => ($is_local || $listed_online || $fresh) ? 1 : 0,
+			seen        => 0 + $seen,
+			usage       => \%usage,
+			battery     => \%battery,
+			load1       => $load_known ? 0 + $load : 0,
+			load_known  => $load_known,
+			stale       => $fresh ? 0 : 1,
+		};
+	};
+
+	my @machines;
+	my %seen_sig;
+	foreach my $m ( @{ $snap->{'machines'} || [] } ) {
+		next unless ref $m eq 'HASH';
+		my $sig = $m->{'signatorial'} || '';
+		next unless length $sig;
+		next if $seen_sig{$sig}++;
+		push @machines, $machine_row->($sig, $m, $lister->{$sig}, $adverts->{$sig});
+	}
+	foreach my $sig ( sort keys %{$lister} ) {
+		next if $seen_sig{$sig}++;
+		push @machines, $machine_row->($sig, undef, $lister->{$sig}, $adverts->{$sig});
+	}
+	my %machine_by_sig = map { ($_->{'signatorial'} || '') => $_ } @machines;
+
+	my $local;
+	foreach my $row ( @machines ) {
+		if (($row->{'signatorial'} || '') eq $me) { $local = $row; last; }
+	}
+	$local = $machines[0] unless $local;
+
+	# The legacy window list plus every machine roster for the desk. The house
+	# read copies the host roster into `windows`, so a roster whose array is
+	# already that same list is not counted twice.
+	my $window_count = sub {
+		my $desk = shift;
+		my ($total, @seen_list) = (0);
+		my $add = sub {
+			my $list = shift;
+			return unless ref $list eq 'ARRAY';
+			return if grep { $_ == $list } @seen_list;
+			push @seen_list, $list;
+			$total += scalar @{$list};
+		};
+		$add->($desk->{'windows'});
+		foreach my $roster ( @{ $desk->{'rosters'} || [] } ) {
+			next unless ref $roster eq 'HASH';
+			$add->($roster->{'windows'});
+		}
+		return $total;
+	};
+
+	my $desks = ref $house->{'workspaces'} eq 'ARRAY' ? $house->{'workspaces'} : [];
+	foreach my $desk ( @{$desks} ) {
+		next unless ref $desk eq 'HASH';
+		my $host = $desk->{'host'};
+		$host = '' if !defined $host || ref $host;
+		my $host_machine = length($host) ? $machine_by_sig{$host} : undef;
+		$desk->{'host_online'} = (!length($host) || $host eq $me) ? 1
+			: (($host_machine && $host_machine->{'online'}) ? 1 : 0);
+		$desk->{'host_machine'} = $host_machine;
+		$desk->{'window_count'} = $window_count->($desk);
+	}
+
+	my @rooms;
+	my %seen_room;
+	my $q = eval {
+		&subs::db_query(
+			"select room, timestamp, windows from websockets where app = ? and room is not null order by timestamp desc limit 80",
+			'tab'
+		);
+	};
+	foreach my $row ( @{ ($q ? $q->hashes : []) } ) {
+		my $name = $row->{'room'} || '';
+		next if $name eq '' || $seen_room{$name}++;
+		my $windows = eval { return decode_json($row->{'windows'} || '') } || {};
+		my $count = 0;
+		foreach my $w ( values %{$windows} ) {
+			$count++ if ref $w eq 'HASH' && ($w->{'type'} || '') eq 'window';
+		}
+		push @rooms, { name => $name, timestamp => 0 + ($row->{'timestamp'} || 0), windows => $count };
+	}
+
+	return {
+		at       => $now,
+		desks    => $desks,
+		machines => \@machines,
+		local    => $local,
+		rooms    => \@rooms,
+	};
+}
+
 sub ocr_reader($c,$filename) {
 	my $text_file = $filename;
 	# OCR is a convenience, never a condition of the capture. A device without
