@@ -261,7 +261,10 @@ the block does nothing and Music behaves exactly as before.
 The engine-stream variant of this experiment — a native GStreamer window over
 the engine's own loopback StreamSink, with no WebEngine/MSE in the path — is
 `scripts/video_overlay_spike.py`; its findings and limitations are
-`docs/video-overlay-spike.md`.
+`docs/video-overlay-spike.md`. The Manager handshake it needs is in place: a
+`start` with `native: true` on `/manager/music/video/mse` plans and starts the
+same engine run and answers with `stream` plus `native: true` and `sink_port`,
+without dialling or relaying the sink; the shell host dials that port.
 
 ---
 

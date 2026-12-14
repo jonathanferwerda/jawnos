@@ -1,0 +1,478 @@
+# tests-for: perl/Music/04_music_websockets.pl
+# covers:    The Manager's native-stream handshake on /manager/music/video/mse.
+#            A `start` with `native: true` (and a hello that carries it) plans,
+#            seeks and starts the engine exactly like the MSE path, then sends
+#            the existing `stream` frame plus `native: true` and the engine's
+#            `sink_port` instead of dialling the loopback StreamSink or relaying
+#            its bytes. An in-place seek and a changed sink port each re-announce
+#            the stream with a fresh id and the current port, still without a
+#            dial. A native run with no port answers with a clear error and
+#            closes, never hangs. A start without `native` still dials and
+#            relays the engine's exact bytes. The engine is a fake Unix socket
+#            and the sink a fake TCP listener; no jawn-video binary is needed.
+
+use strict;
+use warnings;
+use utf8;
+no warnings 'once';
+
+use FindBin;
+use lib "$FindBin::Bin/lib", "t/lib", "$FindBin::Bin/../lib";
+use Test::More;
+
+use Cwd qw(abs_path);
+use File::Slurp qw(read_file);
+use File::Temp qw(tempdir);
+use IO::Select;
+use IO::Socket::INET;
+use IO::Socket::UNIX;
+use JSON::PP ();
+use Mojo::IOLoop;
+use Mojo::JSON qw(decode_json encode_json);
+use Socket qw(SOCK_STREAM);
+use Time::HiRes qw(time sleep);
+use POSIX qw(_exit);
+
+my $root = abs_path("$FindBin::Bin/..");
+my $src  = read_file("$root/perl/Music/04_music_websockets.pl");
+
+# --- source-level wire contract ----------------------------------------------
+{
+	my @reads = $src =~ /\$st->\{'native'\}\s*=\s*\$d->\{'native'\}\s*\?\s*1\s*:\s*0\s*;/g;
+	is(scalar @reads, 2, 'native is read on both the hello and the start control');
+	like($src, qr/\$frame\{'native'\}\s*=\s*\\1/,
+		'the stream frame carries native true');
+	like($src, qr/\$frame\{'sink_port'\}\s*=\s*0 \+ \(\$st->\{'port'\} \|\| 0\)/,
+		'the stream frame carries the sink port');
+	like($src, qr/'the native video stream has no sink port'/,
+		'a native run without a port has its own refusal sentence');
+}
+
+# --- a media file and the two containment answers ---------------------------
+my $dir = tempdir(CLEANUP => 1);
+my $video = "$dir/track.mp4";
+open my $vfh, '>', $video or die "create $video: $!";
+print {$vfh} "\0" x 128;
+close $vfh;
+my $video_abs = abs_path($video);
+
+package subs;
+our $media_allowed = 1;
+sub media_path_allowed { return $media_allowed }
+sub random_string_creator { return 'native' . int(rand(10_000_000)) }
+
+package main;
+
+# --- load the websocket file without a Mojolicious app -----------------------
+our $APP;
+{
+	package NativeFakeRoutes;
+	sub new { my ($class, $app) = @_; return bless { app => $app }, $class }
+	sub websocket {
+		my ($self, $path, $cb) = @_;
+		$self->{app}{routes}{$path} = $cb;
+		return $self;
+	}
+}
+{
+	package NativeFakeApp;
+	sub new { return bless { routes => {} }, shift }
+	sub routes { return NativeFakeRoutes->new(shift) }
+}
+
+$APP = NativeFakeApp->new;
+*Manager::app = sub { $APP };
+
+my $loaded = do "$root/perl/Music/04_music_websockets.pl";
+is($@, '', 'the websocket file compiles');
+ok($loaded, 'the websocket file loads');
+
+# The probe reads a real file through ffprobe; this route test uses a 128-byte
+# placeholder, so the facts are stubbed.
+{
+	no warnings 'redefine';
+	*Manager::music_video_probe = sub {
+		my ($path) = @_;
+		return undef unless defined $path && -f $path;
+		return {
+			container      => 'mp4',
+			format         => 'mov,mp4,m4a,3gp,3g2,mj2',
+			video_codec    => 'h264',
+			audio_codec    => 'aac',
+			width          => 1280,
+			height         => 720,
+			fps            => 24,
+			duration       => 5,
+			container_mime => 'video/mp4',
+			video_mime     => 'video/mp4; codecs="avc1.42E01E"',
+			audio_mime     => 'video/mp4; codecs="mp4a.40.2"',
+		};
+	};
+}
+
+# --- fake browser ------------------------------------------------------------
+{
+	package NativeFakeTx;
+	sub new { return bless { sent => [], write => '' }, shift }
+	sub send {
+		my ($self, $message) = @_;
+		push @{ $self->{'sent'} }, $message;
+		return 1;
+	}
+}
+{
+	package NativeFakeController;
+	sub new {
+		my ($class, %args) = @_;
+		return bless {
+			auth     => $args{'auth'},
+			rendered => 0,
+			handlers => {},
+			finished => 0,
+			tx       => NativeFakeTx->new,
+		}, $class;
+	}
+	sub session  { return $_[0]->{'auth'} }
+	sub rendered { my ($self, $code) = @_; $self->{'rendered'} = $code; return $self }
+	sub on       { my ($self, $event, $cb) = @_; $self->{'handlers'}{$event} = $cb; return $self }
+	sub tx       { return $_[0]->{'tx'} }
+	sub finish {
+		my ($self) = @_;
+		return $self if $self->{'finished'};
+		$self->{'finished'} = 1;
+		my $cb = $self->{'handlers'}{'finish'};
+		$cb->($self) if $cb;
+		return $self;
+	}
+}
+
+package main;
+
+sub sent_texts {
+	my ($c) = @_;
+	my @texts;
+	for my $message (@{ $c->tx->{'sent'} }) {
+		next unless defined $message->{'text'};
+		my $decoded = eval { decode_json($message->{'text'}) };
+		push @texts, ref $decoded eq 'HASH' ? $decoded : { malformed => $message->{'text'} };
+	}
+	return @texts;
+}
+
+sub sent_binaries {
+	my ($c) = @_;
+	return grep { defined $_->{'binary'} } @{ $c->tx->{'sent'} };
+}
+
+sub pump_until {
+	my ($cond, $timeout) = @_;
+	$timeout = 3 unless defined $timeout;
+	my $deadline = time + $timeout;
+	while (time < $deadline) {
+		return 1 if $cond->();
+		Mojo::IOLoop->one_tick(0.02);
+	}
+	return $cond->() ? 1 : 0;
+}
+
+# --- a fake engine on a Unix socket -----------------------------------------
+my @children;
+END {
+	local $?;
+	for my $pid (grep { defined && $_ > 0 } @children) {
+		next unless kill(0, $pid);
+		kill 'KILL', $pid;
+		waitpid($pid, 0);
+	}
+}
+
+sub start_engine {
+	my (%opt) = @_;
+	my $engine_dir = tempdir(CLEANUP => 1);
+	my $path = "$engine_dir/video.sock";
+	my $log  = "$engine_dir/commands.log";
+	open my $touch, '>', $log or die "touch $log: $!";
+	close $touch;
+
+	my $pid = fork();
+	die "fork: $!" unless defined $pid;
+	if (!$pid) {
+		my $listener = IO::Socket::UNIX->new(
+			Type   => SOCK_STREAM,
+			Local  => $path,
+			Listen => 20,
+		) or _exit(1);
+
+		my $mode = $opt{'mode'} // 'fresh';
+		my $port = $opt{'port'} // 1;
+		my $port_file = $opt{'port_file'};
+		my $running = ($mode eq 'busy' || $mode eq 'stale') ? 1 : 0;
+
+		while (1) {
+			my $client = $listener->accept or next;
+			my $line = <$client>;
+			unless (defined $line) { close $client; next }
+			chomp $line;
+			my $request = eval { decode_json($line) } || {};
+
+			open my $logfh, '>>', $log or _exit(1);
+			print {$logfh} $line, "\n";
+			close $logfh;
+
+			my $action = $request->{'action'} // '';
+			my $reply;
+			if ($action eq 'status') {
+				if ($running) {
+					my $now_port = $port;
+					if (defined $port_file && -e $port_file) {
+						if (open my $pfh, '<', $port_file) {
+							my $line = <$pfh>;
+							close $pfh;
+							$now_port = 0 + ($line // $port) if defined $line && $line =~ /\A\d+/;
+						}
+					}
+					my $sinks = ($mode eq 'busy')
+						? [ { name => 'preview', port => 1111 } ]
+						: [ { name => 'stream', port => $now_port, format => 'fmp4' } ];
+					$reply = { ok => 1, running => 1, sinks => $sinks };
+				}
+				else {
+					$reply = { ok => 1, running => 0, sinks => [] };
+				}
+			}
+			elsif ($action eq 'plan') { $reply = { ok => 1 } }
+			elsif ($action eq 'seek')  { $reply = { ok => 1 } }
+			elsif ($action eq 'clock') { $reply = { ok => 1 } }
+			elsif ($action eq 'start') {
+				$running = 1;
+				$reply = { ok => 1, running => 1 };
+			}
+			elsif ($action eq 'stop')  { $running = 0; $reply = { ok => 1, running => 0 } }
+			elsif ($action eq 'replan') { $reply = { ok => 1, rebind => 0, running => 1 } }
+			elsif ($action eq 'pause' || $action eq 'resume') {
+				$reply = { ok => 1, running => $running, paused => ($action eq 'pause' ? 1 : 0) };
+			}
+			else { $reply = { ok => 0, error => 'unknown action' } }
+
+			print {$client} encode_json($reply), "\n";
+			close $client;
+		}
+		close $listener;
+		_exit(0);
+	}
+
+	push @children, $pid;
+	my $deadline = time + 3;
+	until (-S $path) {
+		last if time > $deadline;
+		sleep 0.01;
+	}
+	die "fake engine did not listen on $path\n" unless -S $path;
+	return ($path, $log, $pid);
+}
+
+sub engine_requests {
+	my ($log) = @_;
+	open my $fh, '<', $log or return ();
+	local $/;
+	my $text = <$fh>;
+	close $fh;
+	return map { eval { decode_json($_) } || {} } grep { length } split /\n/, $text // '';
+}
+
+sub engine_actions {
+	my ($log) = @_;
+	return map { $_->{'action'} // '' } engine_requests($log);
+}
+
+sub start_stream_server {
+	my $listener = IO::Socket::INET->new(
+		LocalAddr => '127.0.0.1',
+		LocalPort => 0,
+		Listen    => 10,
+		Proto     => 'tcp',
+		ReuseAddr => 1,
+	) or die "fake stream server: $!";
+	return $listener;
+}
+
+sub accept_stream {
+	my ($listener) = @_;
+	my $select = IO::Select->new($listener);
+	my $ready = pump_until(sub { scalar $select->can_read(0) }, 3);
+	ok($ready, 'the loopback sink connection was dialled');
+	return unless $ready;
+	my $conn = $listener->accept;
+	ok($conn, 'the fake sink accepted the manager');
+	return $conn;
+}
+
+sub pending_connections {
+	my ($listener) = @_;
+	my $select = IO::Select->new($listener);
+	return scalar $select->can_read(0);
+}
+
+my $route = $APP->{routes}{'/manager/music/video/mse'};
+ok(ref $route eq 'CODE', 'the MSE websocket route is registered');
+
+# --- native start: plan/start, announce the port, never dial -----------------
+{
+	my $listener = start_stream_server();
+	my $port = $listener->sockport;
+	my $port_file = "$dir/port.txt";
+	open my $pfh, '>', $port_file or die "write $port_file: $!";
+	print {$pfh} $port, "\n";
+	close $pfh;
+	my ($path, $log) = start_engine(mode => 'fresh', port => $port, port_file => $port_file);
+	local $ENV{JAWNOS_VIDEO_SOCKET} = $path;
+	local *subs::media_path_allowed = sub { 1 };
+
+	my $c = NativeFakeController->new(auth => 'approved');
+	$route->($c);
+	$c->{'handlers'}{'text'}->($c, encode_json({
+		type => 'hello', file => $video, time => 12.5, playing => 1,
+		rate => 1, width => 1280, height => 720, fps => 24,
+		quality => '720p', native => 1,
+	}));
+	ok(scalar(grep { ($_->{'type'} // '') eq 'probe' } sent_texts($c)),
+		'a native hello still answers with its probe');
+	is(scalar engine_actions($log), 0, 'the hello starts nothing');
+
+	$c->{'handlers'}{'text'}->($c, encode_json({
+		type => 'control', action => 'start', native => 1,
+	}));
+
+	ok(pump_until(sub {
+		return scalar(grep { ($_->{'type'} // '') eq 'stream' } sent_texts($c));
+	}), 'a native start announces its stream once the sink port is known');
+
+	my @texts = sent_texts($c);
+	my ($stream) = grep { ($_->{'type'} // '') eq 'stream' } @texts;
+	is($stream->{'format'}, 'fmp4', 'the frame keeps the fMP4 format');
+	is($stream->{'start'}, 12.5, 'and the playhead the client sent');
+	ok($stream->{'native'}, 'the frame is marked native');
+	is($stream->{'sink_port'}, $port, 'and carries the engine sink port');
+	ok(($stream->{'stream'} // '') =~ /\S/, 'with a stream id');
+
+	my @actions = engine_actions($log);
+	is_deeply([ @actions[0 .. 4] ], [qw(status plan seek start status)],
+		'the engine is still asked status, plan, seek, start, then status for the port');
+	ok(!scalar(pending_connections($listener)),
+		'a native start never dials the loopback StreamSink');
+	is(scalar(sent_binaries($c)), 0, 'and no engine bytes are relayed');
+
+	# A state ask names the native sink, so the shell can recover the port.
+	$c->{'handlers'}{'text'}->($c, encode_json({
+		type => 'control', action => 'state', seq => 9,
+	}));
+	my ($state) = grep { ($_->{'type'} // '') eq 'state' } reverse sent_texts($c);
+	ok($state, 'a native state ask is answered');
+	ok($state->{'native'}, 'the state says the run is native');
+	is($state->{'sink_port'}, $port, 'and names the current sink port');
+	is($state->{'stream_sink'}, 1, 'with the sink still present');
+
+	# An in-place seek re-announces with a fresh id and the same port, still
+	# without dialling.
+	my $before = scalar(grep { ($_->{'type'} // '') eq 'stream' } sent_texts($c));
+	$c->{'handlers'}{'text'}->($c, encode_json({
+		type => 'control', action => 'seek', time => 30,
+	}));
+	ok(pump_until(sub {
+		my $now = scalar(grep { ($_->{'type'} // '') eq 'stream' } sent_texts($c));
+		return $now > $before;
+	}), 'a native in-place seek re-announces the stream');
+	my @now = grep { ($_->{'type'} // '') eq 'stream' } sent_texts($c);
+	isnt($now[-1]{'stream'}, $stream->{'stream'}, 'with a fresh stream id');
+	is($now[-1]{'sink_port'}, $port, 'and the current sink port');
+	ok(!scalar(pending_connections($listener)), 'the seek never dials the sink');
+
+	# A changed sink port is announced with a fresh id, and still not dialled.
+	my $next_listener = start_stream_server();
+	my $next_port = $next_listener->sockport;
+	open $pfh, '>', $port_file or die "rewrite $port_file: $!";
+	print {$pfh} $next_port, "\n";
+	close $pfh;
+	# The engine reads this file on the next status ask.
+	$c->{'handlers'}{'text'}->($c, encode_json({
+		type => 'control', action => 'state', seq => 10,
+	}));
+	my @after = grep { ($_->{'type'} // '') eq 'stream' } sent_texts($c);
+	isnt($after[-1]{'stream'}, $now[-1]{'stream'},
+		'a changed port re-announces with a fresh stream id');
+	is($after[-1]{'sink_port'}, $next_port, 'and the new sink port');
+	ok(!scalar(pending_connections($next_listener)),
+		'a port change never dials the sink either');
+
+	$c->{'handlers'}{'finish'}->($c);
+	is((engine_actions($log))[-1], 'stop', 'leaving stops the engine this route started');
+}
+
+# --- a native run without a port refuses instead of hanging ------------------
+{
+	local $Manager::studio_video_poll_tries = 3;
+	local $Manager::studio_video_poll_delay = 0.02;
+	my $listener = start_stream_server();
+	my ($path, $log) = start_engine(mode => 'fresh', port => 0);
+	local $ENV{JAWNOS_VIDEO_SOCKET} = $path;
+	local *subs::media_path_allowed = sub { 1 };
+
+	my $c = NativeFakeController->new(auth => 'approved');
+	$route->($c);
+	$c->{'handlers'}{'text'}->($c, encode_json({
+		type => 'hello', file => $video, time => 0, playing => 1,
+		rate => 1, width => 1280, height => 720, fps => 24,
+		quality => '720p',
+	}));
+	$c->{'handlers'}{'text'}->($c, encode_json({
+		type => 'control', action => 'start', native => 1,
+	}));
+
+	ok(pump_until(sub { $c->{'finished'} }, 2),
+		'a native start with no sink port closes rather than hangs');
+	my @errors = grep { ($_->{'type'} // '') eq 'error' } sent_texts($c);
+	ok(@errors, 'it sends an error frame');
+	is($errors[-1]{'error'}, 'the native video stream has no sink port',
+		'with the native no-port sentence');
+}
+
+# --- a start without native keeps the MSE relay, byte for byte --------------
+{
+	my $listener = start_stream_server();
+	my $port = $listener->sockport;
+	my ($path, $log) = start_engine(mode => 'fresh', port => $port);
+	local $ENV{JAWNOS_VIDEO_SOCKET} = $path;
+	local *subs::media_path_allowed = sub { 1 };
+
+	my $c = NativeFakeController->new(auth => 'approved');
+	$route->($c);
+	$c->{'handlers'}{'text'}->($c, encode_json({
+		type => 'hello', file => $video, time => 0, playing => 1,
+		rate => 1, width => 1280, height => 720, fps => 24,
+		quality => '720p',
+	}));
+	$c->{'handlers'}{'text'}->($c, encode_json({ type => 'control', action => 'start' }));
+
+	ok(pump_until(sub {
+		return scalar(grep { ($_->{'type'} // '') eq 'stream' } sent_texts($c));
+	}), 'a non-native start announces its stream');
+	my ($stream) = grep { ($_->{'type'} // '') eq 'stream' } sent_texts($c);
+	ok(!exists $stream->{'native'}, 'the relay stream frame has no native marker');
+	ok(!exists $stream->{'sink_port'}, 'and no sink port');
+
+	my $conn = accept_stream($listener);
+	if ($conn) {
+		binmode $conn;
+		$conn->autoflush(1);
+		print {$conn} "fmp4-native-regression";
+		ok(pump_until(sub { scalar(sent_binaries($c)) }), 'the loopback bytes are relayed');
+		my @binaries = sent_binaries($c);
+		is($binaries[0]{'binary'}, 'fmp4-native-regression',
+			'exact engine bytes, unreformatted, on the ordinary path');
+	}
+
+	$c->{'handlers'}{'finish'}->($c);
+	is((engine_actions($log))[-1], 'stop', 'leaving still stops the engine');
+}
+
+done_testing();

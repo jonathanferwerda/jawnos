@@ -811,6 +811,9 @@ Manager::app->routes->websocket('/manager/music/video/mse' => sub ($c) {
 		spec    => undef,
 		time    => 0,
 		port    => 0,
+		# A native start plans and starts the engine but hands the shell the
+		# sink port instead of dialling it and relaying its bytes here.
+		native  => 0,
 		started => 0,
 		closed  => 0,
 		gen     => 0,
@@ -1368,6 +1371,13 @@ Manager::app->routes->websocket('/manager/music/video/mse' => sub ($c) {
 			audio_codec => $audio_codec,
 			mime   => $mime,
 		);
+		# A native run keeps the same frame shape and adds the sink the shell
+		# must dial itself. `sink_port` is the engine's loopback StreamSink
+		# port; no bytes cross this WebSocket in native mode.
+		if ($st->{'native'}) {
+			$frame{'native'} = \1;
+			$frame{'sink_port'} = 0 + ($st->{'port'} || 0);
+		}
 		# A flush replan must not hold the browser's sound while the picture
 		# re-anchors; the browser treats this like a seek's announcement.
 		$frame{'flush'} = 1 if $opts->{'flush'};
@@ -1435,7 +1445,9 @@ Manager::app->routes->websocket('/manager/music/video/mse' => sub ($c) {
 	# all. A stalled browser loses bytes rather than growing this worker.
 	$open_stream = sub {
 		my ($gen, $port, $announce) = @_;
-		return if $st->{'closed'} || $gen != $st->{'gen'} || $st->{'stream'} || !$port;
+		# A native run never dials here; the shell owns the only connection.
+		return if $st->{'closed'} || $gen != $st->{'gen'} || $st->{'stream'}
+			|| $st->{'native'} || !$port;
 		# The sink keeps its listener bound across a client drop, so the port is
 		# remembered; an in-place seek normally keeps the relay, and only an
 		# absent relay re-dials this port (no status poll).
@@ -1550,9 +1562,22 @@ Manager::app->routes->websocket('/manager/music/video/mse' => sub ($c) {
 		$st->{'hwaccel_encoder'} = $status->{'hwaccel'}{'encoder'}
 			if ref $status eq 'HASH' && ref $status->{'hwaccel'} eq 'HASH';
 		my $port = studio_video_stream_port($status);
-		if ($port) { $open_stream->($gen, $port, 1); return; }
+		if ($port) {
+			if ($st->{'native'}) {
+				# The shell dials the sink itself. Store the port, unpin the
+				# clock a nonzero seek left pinned, and announce a fresh run;
+				# a changed port is just another announcement.
+				$st->{'port'} = $port;
+				$schedule_clears->($gen);
+				$announce_stream->();
+			}
+			else { $open_stream->($gen, $port, 1); }
+			return;
+		}
 		if ($tries >= $Manager::studio_video_poll_tries) {
-			$fail->('the video stream is not running');
+			$fail->($st->{'native'}
+				? 'the native video stream has no sink port'
+				: 'the video stream is not running');
 			return;
 		}
 		Mojo::IOLoop->timer($Manager::studio_video_poll_delay => sub { $poll_stream->($gen, $tries + 1) });
@@ -1573,8 +1598,13 @@ Manager::app->routes->websocket('/manager/music/video/mse' => sub ($c) {
 		return 0 unless $st->{'started'} && !$st->{'closed'} && $st->{'port'};
 		my $gen = ++$st->{'gen'};
 		$st->{'time'} = $time;
+		my $native = $st->{'native'} ? 1 : 0;
 		my $kept = $st->{'stream'} ? 1 : 0;
+		# A native run has no relay to keep, but the shell still needs the
+		# fresh stream id and the current sink port announced before the new
+		# fragment. It dials the same port itself.
 		$announce_stream->($opts) if $kept;
+		$announce_stream->($opts) if $native && !$kept;
 		my $seek = &JawnOS::Video::Engine::video_engine_seek(int($time * 48000), 48000);
 		return 0 unless ref $seek eq 'HASH' && $seek->{'ok'};
 		# Clear now and keep clearing until the worker has taken the seek and the
@@ -1765,6 +1795,9 @@ Manager::app->routes->websocket('/manager/music/video/mse' => sub ($c) {
 	my $hello = sub {
 		my ($d) = @_;
 		$st->{'closed'} = 0;
+		# A shell may name its mode with the hello; a `start` still chooses the
+		# mode for the run it begins, so an omitted `native` there means relay.
+		$st->{'native'} = $d->{'native'} ? 1 : 0;
 		$take_fx->($d);
 		# A new hello is a new track: this route's previous audio run, if any,
 		# is stopped before the path is chosen again.
@@ -1865,6 +1898,10 @@ Manager::app->routes->websocket('/manager/music/video/mse' => sub ($c) {
 			return unless $st->{'spec'} && !$st->{'closed'};
 			# A second start while this route's run is up is ignored.
 			return if $st->{'started'};
+			# The start names the mode for this run. `native` plans and starts
+			# the same engine run but hands the shell the sink port; its absence
+			# keeps the MSE relay, byte-for-byte as before.
+			$st->{'native'} = $d->{'native'} ? 1 : 0;
 			# A changed rack or plan arrives with the start and applies here.
 			$take_fx->($d);
 			$audio_level->($d->{'level'}) if defined $d->{'level'};
@@ -1923,6 +1960,14 @@ Manager::app->routes->websocket('/manager/music/video/mse' => sub ($c) {
 		if ($action eq 'state') {
 			my $status = eval { &JawnOS::Video::Engine::video_engine_status() };
 			my $running = (ref $status eq 'HASH' && $status->{'running'}) ? 1 : 0;
+			# A native run follows the engine's sink if it rebinds. The shell
+			# asks `state` as it plays, so a changed port is announced here
+			# with a fresh stream id, still without dialling it in the Manager.
+			my $discovered = studio_video_stream_port($status);
+			if ($st->{'native'} && $discovered && $discovered != ($st->{'port'} || 0)) {
+				$st->{'port'} = $discovered;
+				$announce_stream->();
+			}
 			my $port = $st->{'port'} || 0;
 			my $stream_sink = 0;
 			if (ref $status eq 'HASH' && ref $status->{'sinks'} eq 'ARRAY') {
@@ -1935,7 +1980,7 @@ Manager::app->routes->websocket('/manager/music/video/mse' => sub ($c) {
 			}
 			my $owner = (defined $music_video_engine_owner
 				&& $music_video_engine_owner eq $st->{'token'}) ? 1 : 0;
-			$reply->({
+			my %state = (
 				type        => 'state',
 				seq         => $d->{'seq'},
 				stream      => $st->{'id'} // '',
@@ -1945,7 +1990,12 @@ Manager::app->routes->websocket('/manager/music/video/mse' => sub ($c) {
 				stream_sink => $stream_sink,
 				paused      => (ref $status eq 'HASH' && $status->{'paused'}) ? 1 : 0,
 				time        => 0 + ($st->{'time'} // 0),
-			});
+			);
+			if ($st->{'native'}) {
+				$state{'native'} = \1;
+				$state{'sink_port'} = $port;
+			}
+			$reply->(\%state);
 			return;
 		}
 		if ($action eq 'seek') {

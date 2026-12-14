@@ -117,9 +117,18 @@ the Manager handshake exists. The page-side `body.music_native_behind` class
 turns the picture hole transparent and hides the page's own `#video` and MSE
 overlay.
 
-Still missing for real playback: the Manager must start the engine run and hand
-the shell the single StreamSink client (today the MSE WebSocket owns it), and
-the host must follow the live `#video` rect on every window move. The composite
-window itself was proven on the table: a native test pattern showed through a
-transparent middle with the mock top and player bars painted above it.
+The Manager half of real playback now exists. A `start` control on
+`/manager/music/video/mse` may carry `native: true` (a `hello` may carry it
+too): the route still plans, seeks and starts the engine run, then answers with
+the ordinary `stream` frame plus `native: true` and `sink_port`, and does not
+dial the loopback StreamSink or relay its bytes. An in-place seek or a changed
+sink port re-announces the stream with a fresh id and the current port. A
+native run that cannot discover a port answers with an `error` instead of
+hanging, and a later `start` without `native` still uses the MSE relay.
+
+Still missing for real playback: the shell host must consume that `sink_port`
+(dial it, decode, place the window) and follow the live `#video` rect on every
+window move. The composite window itself was proven on the table: a native test
+pattern showed through a transparent middle with the mock top and player bars
+painted above it.
 
