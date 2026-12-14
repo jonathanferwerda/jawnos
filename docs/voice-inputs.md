@@ -35,7 +35,10 @@ He is event-driven, not a poll. The eyes are fed by an X RECORD listener
 (`desktop/jawnos_desktop/pointer.py`): the X server reports motion only when the
 pointer actually moves, so a still desk costs nothing, and the eyes land on the
 sample the web companion sees. Where RECORD is not available (a Wayland
-session, no `DISPLAY`) he falls back to a slow two-second poll. The page's
+session, no `DISPLAY`) he falls back to a slow two-second poll. Every XRecord symbol
+is bound by name, so a `libXtst` that ships `XRecordFreeContext` and
+`XRecordFreeData` but not the older bare `XRecordFree` still starts the listener
+instead of dying on an undefined symbol. The page's
 layout report already carries the obstacles, the spots and the front window; it
 now carries the `character` too, so a character swap and a step off an app
 window happen on the frame the page writes that layout instead of on the next

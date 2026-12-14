@@ -77,6 +77,28 @@ def gaze_for(px, py, wx, wy, face_w, face_h, step=6, slack_x=40,
     return gx, gy
 
 
+def _bind(lib, name, argtypes, restype):
+    """Bind one library symbol, or None when this build does not export it.
+
+    libXtst on the XFCE laptop exports XRecordFreeContext and XRecordFreeData
+    but no bare XRecordFree, and binding a missing symbol raised "undefined
+    symbol: XRecordFree" before the record context was ever created - the
+    listener died naming a function it never needed.
+    """
+    try:
+        fn = getattr(lib, name)
+    except AttributeError:
+        log.debug("%s is not exported by this build", name)
+        return None
+    try:
+        fn.argtypes = argtypes
+        fn.restype = restype
+    except Exception as exc:  # noqa: BLE001 - a wrong signature is worse
+        log.debug("could not describe %s: %s", name, exc)
+        return None
+    return fn
+
+
 class PointerListener:
     """Deliver root-window pointer moves from a worker thread.
 
@@ -92,6 +114,9 @@ class PointerListener:
         self._running = False
         self._mode = None
         self._lock = threading.Lock()
+        self._free_context = None
+        self._free_intercept = None
+        self._free_range = None
 
     @property
     def running(self):
@@ -203,10 +228,20 @@ class PointerListener:
                 ctypes.c_void_p, ctypes.c_void_p, cb_type,
                 ctypes.c_void_p]
             xtst.XRecordEnableContext.restype = ctypes.c_int
-            xtst.XRecordFree.restype = ctypes.c_int
-            xtst.XRecordFree.argtypes = [ctypes.c_void_p]
             xtst.XRecordDisableContext.argtypes = [ctypes.c_void_p,
                                                    ctypes.c_void_p]
+            # Bind by name, and only the names this libXtst actually carries.
+            # The context is freed with XRecordFreeContext and the range with
+            # XFree (what the C examples do); each intercept's data goes back
+            # with XRecordFreeData so a moving pointer cannot leak.
+            self._free_context = _bind(
+                xtst, "XRecordFreeContext",
+                [ctypes.c_void_p, ctypes.c_void_p], ctypes.c_int)
+            self._free_intercept = _bind(
+                xtst, "XRecordFreeData",
+                [ctypes.POINTER(_XRecordInterceptData)], ctypes.c_int)
+            self._free_range = _bind(
+                x11, "XFree", [ctypes.c_void_p], ctypes.c_int)
 
             # Only device events, and within them only MotionNotify, plus
             # client-died so a dying client still wakes the record loop.
@@ -236,21 +271,22 @@ class PointerListener:
             log.info("record loop error: %s", exc)
         finally:
             self._running = False
-            try:
-                if ctx:
+            if ctx:
+                try:
                     xtst.XRecordDisableContext(display, ctx)
-            except Exception:
-                pass
-            try:
-                if ctx:
-                    xtst.XRecordFree(ctx)
-            except Exception:
-                pass
-            try:
-                if range_ptr:
-                    xtst.XRecordFree(range_ptr)
-            except Exception:
-                pass
+                except Exception:
+                    pass
+                if self._free_context is not None:
+                    try:
+                        self._free_context(ctx)
+                    except Exception:
+                        pass
+            if range_ptr and self._free_range is not None:
+                try:
+                    self._free_range(ctypes.cast(range_ptr,
+                                                 ctypes.c_void_p))
+                except Exception:
+                    pass
             try:
                 x11.XCloseDisplay(display)
             except Exception:
@@ -258,7 +294,7 @@ class PointerListener:
 
     def _on_intercept(self, data_ptr, closure):
         try:
-            if self._stop.is_set():
+            if not data_ptr or self._stop.is_set():
                 return
             data = data_ptr.contents
             if data.category != RECORD_FROM_SERVER or not data.data:
@@ -275,6 +311,15 @@ class PointerListener:
                     log.debug("on_move raised: %s", exc)
         except Exception as exc:  # noqa: BLE001
             log.debug("intercept parse failed: %s", exc)
+        finally:
+            # Every intercept must be handed back, moved or not, or a busy
+            # pointer grows the record queue without bound.
+            free = self._free_intercept
+            if free is not None and data_ptr:
+                try:
+                    free(data_ptr)
+                except Exception:
+                    pass
 
     # ---- python-xlib path --------------------------------------------------
 

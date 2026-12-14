@@ -89,5 +89,59 @@ class PointerListenerTest(unittest.TestCase):
         self.assertFalse(listener.running)
 
 
+class RecordBindingTest(unittest.TestCase):
+    """A libXtst without a bare XRecordFree must not kill the listener."""
+
+    class _Lib:
+        def __init__(self, names):
+            for name in names:
+                setattr(self, name, lambda *args: 0)
+
+    def test_missing_symbol_is_none_not_an_error(self):
+        lib = self._Lib(["XRecordFreeContext"])
+        self.assertIsNone(pointer._bind(lib, "XRecordFree", [], None))
+
+    def test_present_symbol_gets_its_signature(self):
+        lib = self._Lib(["XRecordFreeContext"])
+        fn = pointer._bind(lib, "XRecordFreeContext", [int], int)
+        self.assertIsNotNone(fn)
+        self.assertEqual(fn.argtypes, [int])
+        self.assertEqual(fn.restype, int)
+
+    def test_the_record_loop_binds_no_bare_xrecordfree(self):
+        import inspect
+        src = inspect.getsource(pointer.PointerListener._record_loop)
+        self.assertNotIn("XRecordFree.", src)
+        self.assertNotIn("XRecordFree(", src)
+        self.assertIn("XRecordFreeContext", src)
+
+
+    def test_bind_tolerates_a_symbol_this_libxtst_does_not_export(self):
+        """A missing XRecordFree must not abort the whole record binding.
+
+        Some libXtst builds export XRecordFreeContext and XRecordFreeData but
+        no bare XRecordFree. Touching that name raised "undefined symbol"
+        before the record context existed, so the listener died naming a
+        function it never called. _bind answers None instead of raising.
+        """
+
+        class _Lib:
+            pass
+
+        lib = _Lib()
+        self.assertIsNone(pointer._bind(lib, "XRecordFree", [], None))
+        self.assertIsNone(pointer._bind(lib, "XRecordFreeData", [], None))
+
+    def test_bind_describes_a_symbol_this_build_does_export(self):
+        class _Lib:
+            def here(self, *a):
+                return "called"
+
+        lib = _Lib()
+        fn = pointer._bind(lib, "here", [], None)
+        self.assertIsNotNone(fn)
+        self.assertEqual(fn(), "called")
+
+
 if __name__ == "__main__":
     unittest.main()
