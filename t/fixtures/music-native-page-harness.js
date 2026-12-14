@@ -142,6 +142,8 @@ function makeWorld(options) {
 	var overlay = {
 		style: { display: '' },
 		paused: 0,
+		playbackRate: 1,
+		textTracks: [],
 		pause: function() { this.paused += 1; }
 	};
 
@@ -460,12 +462,15 @@ test('musicNativeVideoStartError denies native and puts the host window away', f
 	w.m.native_port = 4219;
 	w.m.started = true;
 	w.m.awaiting = false;
+	w.nv.audio_engine = true;
+	w.nv.clock = { time: 8, paused: false, rate: 1, at: 1000 };
 	w.context.musicNativeVideoBehind(true);
 	var handled = w.context.musicNativeVideoStartError({ type: 'error', native: 1, error: 'start refused' });
 	assert(handled === true, 'the native error frame was consumed');
 	assert(w.nv.denied === true, 'native was denied for the reconnect');
 	assert(w.nv.last_error === 'start refused', 'the error sentence was kept');
 	assert(w.nv.showing === false && w.nv.port === 0 && w.nv.stream === '', 'the window state was cleared');
+	assert(w.nv.audio_engine === false && w.nv.clock === null, 'the native clock was cleared');
 	assert(w.m.native === false && w.m.native_port === 0, 'the run left the native port');
 	assert(w.m.started === false && w.m.awaiting === true, 'the run is ready for the relay start');
 	assert(!w.bodyClasses.contains('music_native_behind'), 'the behind class was removed');
@@ -656,6 +661,58 @@ test('audio_live:0 does not touch the browser-sound native picture', function() 
 	assert(w.countRelay() === 0, 'no relay was requested');
 });
 
+test('sink_port:0 on a started running native run keeps the host and polls again', function() {
+	var w = makeWorld();
+	w.nv.showing = true;
+	w.nv.port = 4225;
+	w.nv.stream = 's7';
+	w.m.native = true;
+	var consumed = w.context.musicNativeVideoStateReply({
+		type: 'state', native: 1, sink_port: 0, stream: 's7',
+		started: 1, running: 1, owner: 1, stream_sink: 0
+	});
+	assert(consumed === true, 'the state reply was consumed');
+	assert(w.nv.showing === true && w.nv.denied === false, 'the native host stayed up');
+	assert(w.nv.port === 4225 && w.nv.stream === 's7', 'the current host identity was kept');
+	assert(w.countRelay() === 0, 'no relay was requested for a live rebind');
+	assert(w.countPosts('hide') === 0 && w.countPosts('show') === 0, 'the host was not rebuilt without a port');
+});
+
+test('sink_port:0 after the run stopped falls back to MSE once', function() {
+	var w = makeWorld();
+	w.nv.showing = true;
+	w.nv.port = 4225;
+	w.nv.stream = 's7';
+	w.m.native = true;
+	var consumed = w.context.musicNativeVideoStateReply({
+		type: 'state', native: 1, sink_port: 0, stream: 's7',
+		started: 0, running: 0, owner: 0, stream_sink: 0
+	});
+	assert(consumed === true, 'the stopped state reply was consumed');
+	assert(w.nv.showing === false && w.nv.denied === true, 'the native host was taken down');
+	assert(w.nv.port === 0 && w.nv.stream === '', 'the dead port/stream were dropped');
+	assert(w.countRelay() === 1, 'the relay was requested exactly once');
+});
+
+test('a refused show on an engine-primary run still asks for the MSE relay once', function() {
+	var w = makeWorld();
+	w.m.primary = true;
+	w.m.audio_engine = true;
+	w.context.music_video.local_audio = 'engine';
+	w.nv.port = 4301;
+	w.nv.stream = 'p1';
+	w.overlay.style.display = 'none';
+	var sent = w.context.musicNativeVideoShow();
+	assert(sent === true, 'the primary native show was posted');
+	var show = w.lastPost('show');
+	w.reply(show.id, { ok: false, error: 'missing port' });
+	assert(w.m.primary === true, 'the MSE relay stays the media element');
+	assert(w.m.native === false, 'the run left the native host');
+	assert(w.m.native_mux === true && w.m.audio_engine === false, 'the relay asked for muxed sound');
+	assert(w.countRelay() === 1, 'the relay start was requested exactly once');
+	assert(w.overlay.style.display === '', 'the parked MSE picture was shown again');
+});
+
 test('a state reply that says native is gone falls back to MSE once', function() {
 	var w = makeWorld();
 	w.nv.showing = true;
@@ -667,6 +724,47 @@ test('a state reply that says native is gone falls back to MSE once', function()
 	assert(w.nv.denied === true, 'native was denied');
 	assert(w.nv.port === 0 && w.nv.stream === '', 'the dead port/stream were dropped');
 	assert(w.countRelay() === 1, 'the relay start was requested exactly once');
+});
+
+test('the native audio clock is extrapolated while playing and frozen while paused', function() {
+	var w = makeWorld();
+	w.nv.audio_engine = true;
+	w.nv.clock = { time: 10, paused: false, rate: 2, at: 1000 };
+	assert(Math.abs(w.context.musicNativeVideoClockTime(3000) - 14) < 0.001,
+		'a playing snapshot moved by elapsed time times rate');
+	w.nv.clock.paused = true;
+	assert(Math.abs(w.context.musicNativeVideoClockTime(3000) - 10) < 0.001,
+		'a paused snapshot did not move');
+	var snap = w.context.musicNativeVideoClock();
+	assert(snap && snap.time === 10 && snap.paused === true && snap.rate === 2,
+		'the exposed clock carries the frozen pause state');
+});
+
+test('the overlay is the rate and caption element when it is primary', function() {
+	var w = makeWorld();
+	w.m.primary = true;
+	w.m.overlay.playbackRate = 2;
+	assert(w.context.musicNativeVideoRateOk() === false, 'the overlay rate refused native');
+	w.m.overlay.playbackRate = 1;
+	w.m.overlay.textTracks = [{ mode: 'showing' }];
+	assert(w.context.musicNativeVideoCaptionsOn() === true, 'the overlay text track counted as captions');
+	w.m.overlay.textTracks = [];
+	assert(w.context.musicNativeVideoCaptionsOn() === false, 'a hidden overlay track did not');
+});
+
+test('a subtitle toggle while paused falls a native run back to MSE', function() {
+	var w = makeWorld();
+	w.m.native = true;
+	w.m.primary = true;
+	w.m.audio_engine = true;
+	w.nv.showing = false;
+	w.state.captions = 'existing';
+	var handled = w.context.musicNativeVideoCaptionCheck();
+	assert(handled === true, 'the paused subtitle toggle was noticed');
+	assert(w.nv.denied === true, 'native was denied');
+	assert(w.m.native === false, 'the run left the native host');
+	assert(w.m.native_mux === true, 'the fallback asked for a muxed relay');
+	assert(w.countRelay() === 1, 'the relay was requested exactly once');
 });
 
 // ---------------------------------------------------------------------------

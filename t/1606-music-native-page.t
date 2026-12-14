@@ -92,8 +92,10 @@ like($js, qr/function musicNativeVideoStateReply\(d\)[\s\S]*?parseInt\(d\.sink_p
 	'the state reply reads the live sink port and stream id');
 like($js, qr/if \(port === nv\.port && \(!stream \|\| stream === nv\.stream\)\) \{ return true; \}[\s\S]*?musicNativeVideoHide\(\);[\s\S]*?musicNativeVideoShow\(\);/,
 	'a changed port or stream rebuilds the host window');
-like($js, qr/if \(!port\) \{ musicNativeVideoFallback\(\); return true; \}/,
-	'a state reply with no live sink port (an engine stop) falls back');
+like($js, qr/if \(d\.started && d\.running && m && m\.native\) \{ return true; \}/,
+	'sink_port:0 while the run is started and running keeps the current host');
+like($js, qr/if \(!port\) \{[\s\S]*?musicNativeVideoFallback\(\);[\s\S]*?return true;/,
+	'a stopped run with no live sink port falls back');
 like($js, qr/if \(d\.native && typeof musicNativeVideoStateReply == 'function'[\s\S]*?musicNativeVideoStateReply\(d\)/,
 	'the MSE message handler routes native state replies');
 like($js, qr/function musicNativeVideoPoll\(\)[\s\S]*?musicVideoMseControl\('state', \{ seq: nv\.state_seq, native: nv\.port \}\)/,
@@ -124,16 +126,18 @@ like($js, qr/nv\.last_error = 'native show could not be posted';[\s\S]*?musicNat
 # Native audio-engine state names the jawn-audio master second (time), its
 # play/pause state, and rate 1; the page stores and exposes it instead of
 # reading the parked #video.
-like($js, qr/function musicNativeVideoClockFromState\(d\)[\s\S]*?d\.audio_engine \|\| d\.rate != null/s,
+like($js, qr/function musicNativeVideoClockFromState\(d, now\)[\s\S]*?d\.audio_engine \|\| d\.rate != null/s,
 	'a state reply is recognised as the native audio clock');
 like($js, qr/var rate = \(d\.rate == null\) \? 1 : Number\(d\.rate\);/,
 	'a missing rate is treated as 1');
-like($js, qr/return \{ time: at, paused: !!d\.paused, rate: rate \};/,
-	'time and paused are stored from the landed shape');
+like($js, qr/return \{\s*\n\s*time: at, paused: !!d\.paused, rate: rate,\s*\n\s*at: \(now == null\) \? Date\.now\(\) : Number\(now\)/,
+	'time, pause, rate and arrival time are stored from the landed shape');
+like($js, qr/if \(d\.time === undefined \|\| d\.time === null\) \{ return null; \}/,
+	'a missing master time is not used as a clock');
 like($js, qr/window\.musicNativeVideoClock = musicNativeVideoClock;/,
 	'the native clock is exposed to the shell/page');
-like($js, qr/function musicNativeVideoClockTime\(\)[\s\S]*?if \(nv\.audio_engine && nv\.clock\) \{ return nv\.clock\.time; \}/,
-	'time is the master second for the native audio-engine branch');
+like($js, qr/function musicNativeVideoClockTime\(now\)[\s\S]*?if \(nv\.audio_engine && nv\.clock\) \{\s*\n\s*var c = nv\.clock;[\s\S]*?t \+= \(\(at - then\) \/ 1000\) \* c\.rate;/,
+	'time is the master second, extrapolated from the snapshot while playing');
 like($js, qr/if \(was_paused !== clock\.paused && typeof musicVideoPlayGlyph == 'function'\) \{\s*\n\s*musicVideoPlayGlyph\(!clock\.paused\);/,
 	'paused from the master drives the play glyph');
 like($js, qr/var at = \(typeof musicNativeVideoClockTime == 'function'\)\s*\n\s*\? musicNativeVideoClockTime\(\)/,
@@ -180,6 +184,28 @@ like($js, qr/audio_engine: \(\(music_video\.local_audio[\s\S]*?!m\.native_mux[\s
 	'the fallback hello does the same');
 like($js, qr/if \(m\.native_mux && m\.primary && !m\.audio[\s\S]*?m\.probe && m\.probe\.audio_codec\) \{[\s\S]*?musicVideoMseLog\('error the native audio fallback has no muxed audio'\);[\s\S]*?musicVideoMseReconnect\(\);/,
 	'a silent fallback on a source with audio surfaces the error/reconnect path');
+
+# ------------------------------------------- 5e. the re-audit corrections
+# A live rebind can report sink_port:0; a native state can answer a play check;
+# primary shows may fall back; the clock snapshot must clear and extrapolate;
+# rate/caption checks must look at the overlay; a paused subtitle toggle must
+# leave native without waiting for a timeupdate.
+like($js, qr/if \(d\.started && d\.running && m && m\.native\) \{ return true; \}/,
+	'a started/running run keeps its host through sink_port:0');
+like($js, qr/if \(d\.native && m\.native && d\.started && d\.running && d\.owner\) \{ alive = true; \}/,
+	'a native reply finishes the play-check liveness as alive');
+like($js, qr/function musicNativeVideoRelayOnce\(mux\)[\s\S]*?if \(mux\) \{[\s\S]*?musicVideoMseStartRun\(true\)/s,
+	'the primary relay-once path starts the MSE relay');
+like($js, qr/function musicNativeVideoStartError\(d\)[\s\S]*?nv\.audio_engine = false;[\s\S]*?nv\.clock = null;/,
+	'a native start error clears the master clock too');
+like($js, qr/function musicNativeVideoCaptionCheck\(\)[\s\S]*?if \(!m \|\| !m\.active \|\| !m\.native\) \{ return false; \}[\s\S]*?musicNativeVideoFallback\(\);/,
+	'a paused subtitle toggle can leave native for MSE');
+like($js, qr/musicSubtitleApplyMode\(mode, musicCurrentEntry\(\) \|\| \{\}\);[\s\S]*?musicNativeVideoCaptionCheck\(\);/,
+	'the subtitle change handler calls that check');
+like($js, qr/function musicNativeVideoRateOk\(\)[\s\S]*?if \(m && m\.primary && m\.overlay\) \{ els\.push\(m\.overlay\); \}/,
+	'the rate check reads the primary overlay');
+like($js, qr/function musicNativeVideoCaptionsOn\(\)[\s\S]*?if \(m && m\.primary && m\.overlay && m\.overlay !== v\) \{ els\.push\(m\.overlay\); \}/,
+	'the caption check reads the primary overlay');
 like($js, qr/if \(m\.native\) \{ return false; \}/,
 	'a native picture is never stale just because its hidden MSE element is empty');
 
@@ -236,7 +262,7 @@ JS
 
 # The reason reader and the clock parser are pure too.
 my ($reason_fn) = $js =~ /(function musicNativeVideoFailureReason\(reason\)\s*\{.*?\n\})/s;
-my ($clock_fn) = $js =~ /(function musicNativeVideoClockFromState\(d\)\s*\{.*?\n\})/s;
+my ($clock_fn) = $js =~ /(function musicNativeVideoClockFromState\(d, now\)\s*\{.*?\n\})/s;
 ok(defined $reason_fn && defined $clock_fn, 'the reason and clock helpers are found for the runtime check');
 SKIP: {
 	skip 'node is not installed', 1 unless $node && defined $reason_fn && defined $clock_fn;
@@ -247,10 +273,12 @@ function fail(message) { console.error(message); process.exit(1); }
 if (musicNativeVideoFailureReason({ ok: false, error: 'missing port' }) !== 'missing port') { fail('object reason'); }
 if (musicNativeVideoFailureReason('a bare string') !== 'a bare string') { fail('string reason'); }
 if (musicNativeVideoFailureReason(null) !== '') { fail('empty reason'); }
-var c = musicNativeVideoClockFromState({ type: 'state', native: true, time: 10.5, paused: 0, rate: 1 });
-if (!c || c.time !== 10.5 || c.paused !== false || c.rate !== 1) { fail('landed clock shape'); }
-var d = musicNativeVideoClockFromState({ type: 'state', native: true, audio_engine: true, time: '3.25', paused: 1 });
-if (!d || d.time !== 3.25 || d.paused !== true || d.rate !== 1) { fail('missing rate is 1'); }
+var c = musicNativeVideoClockFromState({ type: 'state', native: true, time: 10.5, paused: 0, rate: 1 }, 1000);
+if (!c || c.time !== 10.5 || c.paused !== false || c.rate !== 1 || c.at !== 1000) { fail('landed clock shape'); }
+var d = musicNativeVideoClockFromState({ type: 'state', native: true, audio_engine: true, time: '3.25', paused: 1 }, 2000);
+if (!d || d.time !== 3.25 || d.paused !== true || d.rate !== 1 || d.at !== 2000) { fail('missing rate is 1'); }
+if (musicNativeVideoClockFromState({ type: 'state', native: true, audio_engine: true, rate: 1 })) { fail('a missing time was used as a clock'); }
+if (musicNativeVideoClockFromState({ type: 'state', native: true, audio_engine: true, time: null, rate: 1 })) { fail('a failed clock read was used'); }
 if (musicNativeVideoClockFromState({ type: 'state', native: true, time: 3 })) { fail('non-audio native state was a clock'); }
 if (musicNativeVideoClockFromState({ type: 'state', time: 3 })) { fail('non-native state was a clock'); }
 process.exit(0);
@@ -266,7 +294,7 @@ JS
 # primary + a probe-confirmed audio engine, refuse primary without it, and keep
 # the browser-sound path unchanged.
 my ($gate_fn) = $js =~ /(function musicNativeVideoPathWanted\(m\)\s*\{.*?\n\})/s;
-my ($time_fn) = $js =~ /(function musicNativeVideoClockTime\(\)\s*\{.*?\n\})/s;
+my ($time_fn) = $js =~ /(function musicNativeVideoClockTime\(now\)\s*\{.*?\n\})/s;
 my ($paused_fn) = $js =~ /(function musicNativeVideoClockPaused\(\)\s*\{.*?\n\})/s;
 ok(defined $gate_fn && defined $time_fn && defined $paused_fn,
 	'the native gate and clock helpers are found for the runtime check');
@@ -312,9 +340,14 @@ if (!gate(m)) { fail('the restored primary run must be native again'); }
 
 // The master clock is the answer in a native primary run, never the parked
 // #video. Before the first poll, the run's own start/playhead stands in.
-music_native_video = { audio_engine: true, clock: { time: 10.5, paused: false, rate: 1 } };
+music_native_video = { audio_engine: true, clock: { time: 10.5, paused: false, rate: 1, at: 1000 } };
 music_video_mse = { native: true, primary: true, playhead: 42, start: 7, original: { currentTime: 3, paused: true, playbackRate: 2 } };
-if (musicNativeVideoClockTime() !== 10.5) { fail('the polled master second wins'); }
+if (musicNativeVideoClockTime(1000) !== 10.5) { fail('the polled master second wins'); }
+music_native_video.clock = { time: 10.5, paused: false, rate: 2, at: 1000 };
+if (musicNativeVideoClockTime(3000) !== 14.5) { fail('a playing snapshot is extrapolated at its rate'); }
+music_native_video.clock.paused = true;
+if (musicNativeVideoClockTime(3000) !== 10.5) { fail('a paused snapshot does not move'); }
+music_native_video.clock = { time: 10.5, paused: false, rate: 1, at: 1000 };
 if (musicNativeVideoClockPaused() !== false) { fail('the polled master pause state wins'); }
 music_native_video = { audio_engine: false, clock: null };
 if (musicNativeVideoClockTime() !== 42) { fail('the playhead seeds a native primary clock'); }

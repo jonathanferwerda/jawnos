@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-14
 
+- v0.1.5895 - music: the native picture survives a rebind and hands a lost clock back cleanly
 - v0.1.5894 - workspaces: the phone's dock keeps its tuck when the desk in front owns the primary id
 - v0.1.5893 - music: a lost native audio master hands the picture back to a muxed relay
 - v0.1.5892 - music: native audio-engine state says whether its master is live
