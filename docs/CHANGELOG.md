@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-14
 
+- v0.1.5863 - music: native page path and live rect tracking
 - v0.1.5862 - desktop: the native picture maps before it plays and prefers hardware H.264
 - v0.1.5861 - downloads: the app release names 0.118.420 (jawnos-app-1418-0.118.420.apk)
 - v0.1.5860 - music: Manager native-stream handshake on the MSE route

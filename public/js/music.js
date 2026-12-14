@@ -10060,6 +10060,8 @@ function theatreModeOn() {
 	// the restored theatre arms the include's idle timer, so the bars can leave
 	// the picture without waiting for the pointer to move
 	musicChromeArm();
+	// the native picture's rectangle changed dress; follow it at once
+	if (typeof musicNativeVideoSoon == 'function') { try { musicNativeVideoSoon(); } catch (e) {} }
 }
 
 function theatreModeOff() {
@@ -10096,6 +10098,8 @@ function theatreModeOff() {
 	musicPick('#music_padlock_toggle').show();
 	musicPick('#music_configuration_toggle').show();
 	musicPick('#music_album_cover').hide();
+	// the native picture's rectangle changed dress; follow it at once
+	if (typeof musicNativeVideoSoon == 'function') { try { musicNativeVideoSoon(); } catch (e) {} }
 	// a stay in fullscreen keeps the chapters; a real leave from the big
 	// picture takes them with the rest of the theatre chrome
 	musicVisualSelectSize();
@@ -13465,24 +13469,119 @@ function musicVideoMachinesLoad(cb) {
 	});
 }
 
-// ---- the native picture experiment (desktop shell) -------------------------
-// This is the second half of the overlay experiment: a native GStreamer window
-// the shell can stack behind this page (a transparent picture hole in a
-// fullscreen) or above it (thumbnail and theatre). The ordinary player stays
-// on the MSE path; `musicNativeVideoTest` is the manual entry point that lets
-// the shell and a person measure the modes before the manager handshake lands.
+// ---- the native picture (desktop shell) -----------------------------------
+// The shell can stack a native GStreamer window behind this page (a picture
+// hole in a fullscreen) or above it (thumbnail and theatre). Local playback
+// asks the engine for it on the browser-sound path: when the browser keeps the
+// sound and the engine would only supply the muted picture, a native start
+// names a sink port instead of relaying MSE bytes. This page then places the
+// shell's window and follows the Music window as it moves, resizes or changes
+// dress. A browser, a remote view, an engine-primary run, or a shell that
+// refuses `show` keeps the MSE overlay below. `musicNativeVideoTest` remains
+// the manual entry point that measures the modes without the handshake.
+var MUSIC_NATIVE_REPLY_MS = 2000;
+var MUSIC_NATIVE_TICK_MS = 250;
+
+var music_native_video = {
+	showing: false, pending: false, suspended: false, denied: false,
+	port: 0, mode: '', behind: false, rect_key: '', raf: 0, timer: null,
+	last_at: 0, armed: false, wind: null, wind_el: null,
+	replies: {}, result_prev: null, seq: 0, show_token: 0
+};
+
 function musicNativeVideoAvailable() {
 	return !!(window.JawnDesktop && window.JawnDesktop.videoHost
 		&& window.JawnDesktop.videoHost.native);
 }
 
-function musicNativeVideoPost(message) {
+// A remote Music window is another machine's room: its picture stays where
+// that room renders it, never in this shell's native child.
+function musicNativeVideoLocal() {
+	return !(typeof musicRemoteTarget == 'function' && musicRemoteTarget());
+}
+
+// Only the local browser-sound picture hands its rectangle to the shell: the
+// browser keeps the sound and #video's own clock, while the engine sends no
+// MSE relay for a native start. Everything else stays on the overlay.
+function musicNativeVideoPathWanted(m) {
+	m = m || (typeof music_video_mse != 'undefined' ? music_video_mse : null);
+	if (!m || !m.active || m.primary) { return false; }
+	// The native sink replaces the picture relay only while the browser owns
+	// the sound; an audio-engine run hands that job to jawnos-audio instead.
+	if (typeof music_video != 'undefined' && (music_video.local_audio || 'browser') == 'engine') {
+		return false;
+	}
+	if (!musicNativeVideoAvailable() || !musicNativeVideoLocal()) { return false; }
+	if (music_native_video.denied) { return false; }
+	return true;
+}
+
+// Bridge replies come back through window.__jawnAppResult(id, reply). Keep our
+// own table and chain any handler already installed (the app-login gate owns
+// that slot until it settles); a reply we do not know is passed through.
+function musicNativeVideoReply(rid, reply) {
+	var pending = music_native_video.replies[rid];
+	if (pending) {
+		delete music_native_video.replies[rid];
+		if (pending.timer) { try { clearTimeout(pending.timer); } catch (e) {} }
+		try { pending.cb(reply || null); } catch (e) {}
+		return;
+	}
+	if (music_native_video.result_prev) {
+		try { music_native_video.result_prev(rid, reply); } catch (e) {}
+	}
+}
+
+function musicNativeVideoResultArm() {
+	if (window.__jawnAppResult === musicNativeVideoReply) { return; }
+	music_native_video.result_prev = window.__jawnAppResult || null;
+	window.__jawnAppResult = musicNativeVideoReply;
+}
+
+function musicNativeVideoPost(message, cb) {
+	var id = '';
 	try {
 		var bridge = window.__jawnQtBridge;
 		if (!bridge || typeof bridge.postMessage != 'function') { return false; }
+		if (cb) {
+			musicNativeVideoResultArm();
+			var nv = music_native_video;
+			id = 'musicnative' + (++nv.seq) + Date.now();
+			message.id = id;
+			var entry = { cb: cb, timer: null };
+			entry.timer = setTimeout(function() {
+				if (!nv.replies[id]) { return; }
+				delete nv.replies[id];
+				try { cb({ ok: false, error: 'timeout' }); } catch (e) {}
+			}, MUSIC_NATIVE_REPLY_MS);
+			if (entry.timer && entry.timer.unref) { try { entry.timer.unref(); } catch (e) {} }
+			nv.replies[id] = entry;
+		}
 		bridge.postMessage('jawnos', JSON.stringify(message));
 		return true;
-	} catch (e) { return false; }
+	} catch (e) {
+		if (id) { delete music_native_video.replies[id]; }
+		return false;
+	}
+}
+
+function musicNativeVideoViewport() {
+	var w = window.innerWidth
+		|| (document.documentElement && document.documentElement.clientWidth) || 0;
+	var h = window.innerHeight
+		|| (document.documentElement && document.documentElement.clientHeight) || 0;
+	return { width: Math.round(w), height: Math.round(h) };
+}
+
+function musicNativeVideoMode() {
+	var fs = null;
+	try { fs = document.fullscreenElement || document.webkitFullscreenElement; } catch (e) {}
+	if (fs || (typeof musicPseudoFullscreen == 'function' && musicPseudoFullscreen())) {
+		return 'fullscreen';
+	}
+	var v = musicPick('#video');
+	if (v.length && v.attr('theatre_mode') == 'on') { return 'theatre'; }
+	return 'thumbnail';
 }
 
 function musicNativeVideoRect(mode) {
@@ -13490,7 +13589,8 @@ function musicNativeVideoRect(mode) {
 	if (!m.length) { return null; }
 	var win = m[0].getBoundingClientRect();
 	if (mode === 'fullscreen') {
-		return { x: 0, y: 0, width: Math.round(win.width), height: Math.round(win.height) };
+		var vp = musicNativeVideoViewport();
+		return { x: 0, y: 0, width: vp.width, height: vp.height };
 	}
 	if (mode === 'theatre') {
 		var top = musicPick('#interface')[0];
@@ -13510,32 +13610,236 @@ function musicNativeVideoRect(mode) {
 	return { x: Math.round(r.left), y: Math.round(r.top), width: Math.round(r.width), height: Math.round(r.height) };
 }
 
+function musicNativeVideoBehind(on) {
+	music_native_video.behind = !!on;
+	if (document.body) {
+		if (on) { document.body.classList.add('music_native_behind'); }
+		else { document.body.classList.remove('music_native_behind'); }
+	}
+	var music = musicPick('#music');
+	if (on) { music.addClass('music_native_behind'); }
+	else { music.removeClass('music_native_behind'); }
+}
+
+function musicNativeVideoLive(on) {
+	if (!document.body) { return; }
+	if (on) { document.body.classList.add('music_native_live'); }
+	else { document.body.classList.remove('music_native_live'); }
+}
+
+// The MSE overlay is not used on the native path; hide the parked element so
+// no stale frame (or its black cover) peeks around the native window.
+function musicNativeVideoMseHide() {
+	var m = (typeof music_video_mse != 'undefined') ? music_video_mse : null;
+	var o = m && m.overlay;
+	if (!o) {
+		o = (typeof musicScopedEl == 'function')
+			? musicScopedEl('music_video_mse') : document.getElementById('music_video_mse');
+	}
+	if (!o) { return; }
+	try { o.style.display = 'none'; } catch (e) {}
+	try { o.pause(); } catch (e) {}
+}
+
+function musicNativeVideoMseShow() {
+	var m = (typeof music_video_mse != 'undefined') ? music_video_mse : null;
+	var o = m && m.overlay;
+	if (!o) { return; }
+	try { o.style.display = ''; } catch (e) {}
+}
+
+function musicNativeVideoUnwatchWind() {
+	var nv = music_native_video;
+	if (nv.wind) { try { nv.wind.disconnect(); } catch (e) {} }
+	nv.wind = null;
+	nv.wind_el = null;
+}
+
+// The same anchor the MSE overlay watches: the window frame writes its inline
+// left/top on a drag, width/height on a resize, and swaps a class for the
+// fullscreen dress. One observer per window, torn down with the native show.
+function musicNativeVideoWatchWind(v) {
+	var nv = music_native_video;
+	if (!v || typeof v.closest != 'function' || !window.MutationObserver) { return; }
+	var wind = v.closest('.wind');
+	if (!wind || nv.wind_el === wind) { return; }
+	musicNativeVideoUnwatchWind();
+	try {
+		nv.wind = new window.MutationObserver(function() { musicNativeVideoSoon(); });
+		nv.wind.observe(wind, { attributes: true, attributeFilter: ['style', 'class'] });
+		nv.wind_el = wind;
+	} catch (e) { nv.wind = null; nv.wind_el = null; }
+}
+
+function musicNativeVideoArm() {
+	var nv = music_native_video;
+	if (nv.armed) { return; }
+	nv.armed = true;
+	var kick = function() { musicNativeVideoSoon(); };
+	window.addEventListener('resize', kick);
+	document.addEventListener('scroll', kick, true);
+	document.addEventListener('fullscreenchange', kick);
+	document.addEventListener('webkitfullscreenchange', kick);
+	window.addEventListener('pagehide', function() { musicNativeVideoHide(); });
+	window.addEventListener('beforeunload', function() { musicNativeVideoHide(); });
+}
+
+// One rect, sent only when it changes. The reader runs on the next frame and
+// is throttled to MUSIC_NATIVE_TICK_MS, so a drag follows the window at four
+// updates a second instead of waiting for a slow poll.
+function musicNativeVideoSync(force) {
+	var nv = music_native_video;
+	if (!nv.showing) { return; }
+	var mode = musicNativeVideoMode();
+	nv.mode = mode;
+	var behind = (mode === 'fullscreen');
+	if (behind !== nv.behind) {
+		musicNativeVideoBehind(behind);
+		musicNativeVideoPost({ action: 'video_native', op: 'behind', behind: behind });
+	}
+	var rect = musicNativeVideoRect(mode);
+	if (!rect) { return; }
+	var key = mode + ':' + rect.x + ',' + rect.y + ',' + rect.width + ',' + rect.height;
+	if (!force && key === nv.rect_key) { return; }
+	nv.rect_key = key;
+	nv.last_at = Date.now();
+	musicNativeVideoPost({
+		action: 'video_native', op: 'rect', rect: rect,
+		dpr: window.devicePixelRatio || 1
+	});
+}
+
+function musicNativeVideoSoon() {
+	var nv = music_native_video;
+	if (!nv.showing || nv.raf) { return; }
+	var run = function() {
+		nv.raf = 0;
+		if (!nv.showing) { return; }
+		var wait = MUSIC_NATIVE_TICK_MS - (Date.now() - (nv.last_at || 0));
+		if (wait > 0) {
+			if (!nv.timer) {
+				nv.timer = setTimeout(function() {
+					nv.timer = null;
+					musicNativeVideoSoon();
+				}, wait);
+				if (nv.timer && nv.timer.unref) { try { nv.timer.unref(); } catch (e) {} }
+			}
+			return;
+		}
+		musicNativeVideoSync(false);
+	};
+	if (window.requestAnimationFrame) { nv.raf = window.requestAnimationFrame(run); }
+	else { nv.raf = setTimeout(run, 16); }
+}
+
+function musicNativeVideoShow() {
+	var nv = music_native_video;
+	var m = (typeof music_video_mse != 'undefined') ? music_video_mse : null;
+	if (!nv.port || !musicNativeVideoPathWanted(m)) { return false; }
+	if (nv.showing || nv.pending) { return true; }
+	var mode = musicNativeVideoMode();
+	var rect = musicNativeVideoRect(mode);
+	if (!rect) { return false; }
+	nv.pending = true;
+	nv.mode = mode;
+	nv.suspended = false;
+	var token = ++nv.show_token;
+	musicNativeVideoBehind(mode === 'fullscreen');
+	musicNativeVideoLive(true);
+	musicNativeVideoArm();
+	musicNativeVideoWatchWind(m && m.original);
+	var sent = musicNativeVideoPost({
+		action: 'video_native', op: 'show', port: nv.port, rect: rect,
+		dpr: window.devicePixelRatio || 1, behind: nv.behind
+	}, function(reply) {
+		if (token !== nv.show_token) { return; }
+		nv.pending = false;
+		if (reply && reply.ok) {
+			nv.showing = true;
+			nv.rect_key = '';
+			nv.last_at = 0;
+			musicNativeVideoSync(true);
+			return;
+		}
+		musicNativeVideoFallback();
+	});
+	if (!sent) { nv.pending = false; }
+	return sent;
+}
+
+function musicNativeVideoHide() {
+	var nv = music_native_video;
+	var was = nv.showing || nv.pending;
+	nv.show_token = (nv.show_token || 0) + 1;
+	nv.showing = false;
+	nv.pending = false;
+	if (nv.raf && window.cancelAnimationFrame) {
+		try { window.cancelAnimationFrame(nv.raf); } catch (e) {}
+	}
+	nv.raf = 0;
+	if (nv.timer) { try { clearTimeout(nv.timer); } catch (e) {} }
+	nv.timer = null;
+	nv.rect_key = '';
+	nv.mode = '';
+	musicNativeVideoUnwatchWind();
+	musicNativeVideoBehind(false);
+	musicNativeVideoLive(false);
+	if (was) { musicNativeVideoPost({ action: 'video_native', op: 'hide' }); }
+}
+
+// A stop, a track change or an engine teardown: drop the port as well, so a
+// later run never shows the previous sink and a fallback can ask again.
+function musicNativeVideoReset() {
+	var nv = music_native_video;
+	musicNativeVideoHide();
+	nv.port = 0;
+	nv.suspended = false;
+	nv.denied = false;
+}
+
+// The shell refused (or never answered) the show. The native start carried no
+// MSE relay, so ask once for the ordinary one: clear `denied` only when a new
+// run starts, or a broken shell would loop.
+function musicNativeVideoFallback() {
+	var m = (typeof music_video_mse != 'undefined') ? music_video_mse : null;
+	var nv = music_native_video;
+	musicNativeVideoHide();
+	nv.port = 0;
+	if (!m || !m.active || m.primary || nv.denied) { return; }
+	nv.denied = true;
+	m.native = false;
+	m.native_port = 0;
+	m.started = false;
+	m.awaiting = true;
+	musicVideoMseShow();
+	musicVideoMseStartRun(true);
+}
+
 function musicNativeVideoTest(mode) {
 	mode = String(mode || 'thumbnail');
 	if (!musicNativeVideoAvailable()) { return false; }
 	var rect = musicNativeVideoRect(mode);
 	if (!rect) { return false; }
-	if (mode === 'fullscreen') {
-		document.body.classList.add('music_native_behind');
-		musicPick('#music').addClass('music_native_behind');
-	}
-	else {
-		document.body.classList.remove('music_native_behind');
-		musicPick('#music').removeClass('music_native_behind');
-	}
+	music_native_video.mode = mode;
+	musicNativeVideoBehind(mode === 'fullscreen');
+	musicNativeVideoLive(true);
+	musicNativeVideoArm();
 	return musicNativeVideoPost({
 		action: 'video_native',
 		op: 'show',
 		rect: rect,
+		dpr: window.devicePixelRatio || 1,
 		behind: mode === 'fullscreen',
 		test: true
 	});
 }
 
 function musicNativeVideoExit() {
-	document.body.classList.remove('music_native_behind');
-	musicPick('#music').removeClass('music_native_behind');
-	return musicNativeVideoPost({ action: 'video_native', op: 'hide' });
+	// The manual test never sets a port (the shell starts its own pattern), so
+	// hide unconditionally instead of relying on the showing flag.
+	musicNativeVideoReset();
+	musicNativeVideoPost({ action: 'video_native', op: 'hide' });
+	return true;
 }
 
 window.musicNativeVideoTest = musicNativeVideoTest;
@@ -13987,6 +14291,9 @@ var music_video_mse = {
 	// (empty when silent), `container` and `mime` are what addSourceBuffer needs.
 	// `primary` is true when the overlay (not #video) is the media element.
 	audio: '', container: 'video/mp4', mime: '', primary: false,
+	// A native picture run: the engine named a sink port (no MSE relay) and the
+	// shell draws the picture over the page. `native_port` is that port.
+	native: false, native_port: 0,
 	// Listeners attached to the overlay itself when it is the media element.
 	overlay_handlers: null,
 	// The capability probe decides the run: `probe` holds the server's frame,
@@ -14135,6 +14442,9 @@ function musicVideoMseLayout() {
 	var m = music_video_mse;
 	var v = m.original;
 	if (!m.overlay || !v) { return; }
+	// The native picture owns the rectangle; the parked MSE element stays
+	// hidden and un-dressed until a fallback stream asks for it again.
+	if (typeof music_native_video != 'undefined' && music_native_video.showing) { return; }
 	m.overlay.setAttribute('class', musicVideoMseClass(v));
 	for (var i = 0; i < MUSIC_MSE_LAYOUT_ATTRS.length; i++) {
 		var name = MUSIC_MSE_LAYOUT_ATTRS[i];
@@ -14595,6 +14905,9 @@ function musicVideoMseUnlisten() {
 // because the stream start already removed that.
 function musicVideoMseSync(force) {
 	var m = music_video_mse;
+	// A native picture has no MSE element to correct; the browser element is
+	// the run's clock and the shell's window is placed by the rect reader.
+	if (m.native) { return; }
 	// Primary: one muxed element is both clocks, so there is no second element
 	// to correct. Keep it playing while the person has it playing.
 	if (m.primary) {
@@ -14918,6 +15231,23 @@ function musicVideoMseTransport(action) {
 	var m = music_video_mse;
 	if (!m.active || !m.started || m.awaiting) { return; }
 	if (action == 'pause' && !m.anchored) { return; }
+	// The node harness extracts this function without the native block.
+	var native = (typeof music_native_video != 'undefined') ? music_native_video : null;
+	if (m.native) {
+		// The browser element is the native run's clock: the hidden MSE
+		// element has no source and would report zero.
+		var at = (m.original && m.original.currentTime) || 0;
+		musicVideoMseControl(action, { time: at });
+		if (action == 'pause') {
+			if (typeof musicNativeVideoHide == 'function') { musicNativeVideoHide(); }
+			if (native) { native.suspended = true; }
+		}
+		else if (action == 'resume') {
+			if (native) { native.suspended = false; }
+			if (typeof musicNativeVideoShow == 'function') { musicNativeVideoShow(); }
+		}
+		return;
+	}
 	musicVideoMseControl(action, { time: (m.overlay && m.overlay.currentTime) || 0 });
 }
 
@@ -15038,6 +15368,10 @@ function musicVideoMseStartRun(force) {
 		fx: musicVideoAudioFxState()
 	};
 	if (fx) { for (var fk in fx) { if (Object.prototype.hasOwnProperty.call(fx, fk)) { start[fk] = fx[fk]; } } }
+	// The browser-sound picture can be drawn by the shell instead of a relayed
+	// MSE run. The engine still starts; the `stream` reply names a sink port
+	// and carries no bytes. Any other path asks for the ordinary relay.
+	if (typeof musicNativeVideoPathWanted == 'function' && musicNativeVideoPathWanted(m)) { start.native = true; }
 	musicVideoMseControl('start', start);
 	m.started = true;
 }
@@ -15390,6 +15724,9 @@ function musicVideoMseBoundCheck() {
 function musicVideoMseStallCheck(now) {
 	var m = music_video_mse;
 	if (!m.active || m.awaiting || !m.overlay) { return; }
+	// The native picture has no MSE clock to stall; the browser element is the
+	// run's clock and the shell owns the picture.
+	if (m.native) { m.stall_at = 0; m.last_ov = null; return; }
 	var playing;
 	if (m.primary) {
 		// The overlay is picture and sound: its own clock and play intent decide.
@@ -15746,6 +16083,47 @@ function musicVideoMseMessage(raw) {
 		// The first run has no person's seek behind it; seed the target so the
 		// anchor's own park cannot be mistaken for one.
 		if (m.seek_target === null) { m.seek_target = m.start; }
+		// A native start answers with a sink port and no relay. The shell draws
+		// the picture; the browser keeps the sound and the clock, so none of the
+		// anchor/hold machinery below runs and the parked MSE element hides.
+		if (d.native || d.sink_port) {
+			var native_port = parseInt(d.sink_port, 10) || 0;
+			// The node harness extracts this block without the native helpers.
+			var can_native = (typeof musicNativeVideoPathWanted == 'function'
+				&& typeof music_native_video != 'undefined'
+				&& typeof musicNativeVideoShow == 'function'
+				&& musicNativeVideoPathWanted(m));
+			if (native_port > 0 && can_native) {
+				// A fresh sink port on the same run (a rebind or a seek)
+				// needs a fresh show; the old window points at another sink.
+				if (music_native_video.showing && music_native_video.port !== native_port) {
+					musicNativeVideoHide();
+				}
+				m.native = true;
+				m.native_port = native_port;
+				m.awaiting = false;
+				m.anchored = true;
+				m.held = false;
+				m.resume = !!(m.original && !m.original.paused && !m.original.ended);
+				m.seek_pending = false;
+				music_native_video.denied = false;
+				music_native_video.port = native_port;
+				music_native_video.suspended = false;
+				musicNativeVideoMseHide();
+				musicNativeVideoShow();
+				return;
+			}
+			// Asked for native but could not place it: ask once for the relay.
+			if (typeof musicNativeVideoFallback == 'function') { musicNativeVideoFallback(); }
+			return;
+		}
+		if (m.native || (typeof music_native_video != 'undefined' && music_native_video.port)) {
+			// The route fell back to (or never had) the native sink.
+			m.native = false;
+			m.native_port = 0;
+			if (typeof musicNativeVideoReset == 'function') { musicNativeVideoReset(); }
+			if (typeof musicVideoMseShow == 'function') { musicVideoMseShow(); }
+		}
 		// A seek's reply must not pause #video until the picture anchors: the
 		// engine is restarting at the new second, and holding the sound there
 		// hangs the seek (and a slow anchor lets the hold watchdog tear the
@@ -16100,6 +16478,10 @@ function musicVideoMseStop() {
 	var m = music_video_mse;
 	if (!m) { return; }
 	m.active = false;
+	// The native child is placed by this page; a teardown or a track change
+	// must take it (and its rectangle) down with the overlay. The node harness
+	// extracts this block without the native helpers.
+	if (typeof musicNativeVideoReset == 'function') { musicNativeVideoReset(); }
 	musicVideoMseHoldCancel();
 	if (m.start_wait) { try { clearTimeout(m.start_wait); } catch (e) {} m.start_wait = null; }
 	if (m.anchor_grace) { try { clearTimeout(m.anchor_grace); } catch (e) {} m.anchor_grace = null; }
@@ -16145,6 +16527,8 @@ function musicVideoMseStop() {
 	if (typeof musicVideoGraphDetach == 'function') { try { musicVideoGraphDetach(); } catch (e) {} }
 	m.program_start = 0;
 	m.primary = false;
+	m.native = false;
+	m.native_port = 0;
 	m.audio = '';
 	m.container = 'video/mp4';
 	m.mime = '';
@@ -17095,6 +17479,8 @@ function musicFullscreenOn(force) {
 	musicChromeShow(musicPick('#interface'));
 	musicChromeShow(musicPick('#music .media_controls.music_player_bar'));
 	musicChromeArm();
+	// the native picture fills the viewport (behind the page) from here
+	if (typeof musicNativeVideoSoon == 'function') { try { musicNativeVideoSoon(); } catch (e) {} }
 }
 function musicFullscreenOff() {
 	var m = musicPick('#music');
@@ -17111,6 +17497,8 @@ function musicFullscreenOff() {
 	musicPicturePlace();
 	musicVisualSelectSize();
 	musicChaptersRefresh();
+	// back above the page: the native picture returns to the window's box
+	if (typeof musicNativeVideoSoon == 'function') { try { musicNativeVideoSoon(); } catch (e) {} }
 }
 // The window around the player: raised over the taskbar and dock, title bar
 // away. The window's own full-view mode keeps its own class, so a person who

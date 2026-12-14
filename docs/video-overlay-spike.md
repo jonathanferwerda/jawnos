@@ -111,11 +111,19 @@ stacked:
   transparent and the top bar and player bar stay opaque in front of it.
 
 `public/js/music.js` exposes `window.musicNativeVideoTest(mode)` (and
-`musicNativeVideoExit()`) for the manual experiment. The shell starts a test
-pattern when the request has no port, so the three modes can be measured before
-the Manager handshake exists. The page-side `body.music_native_behind` class
-turns the picture hole transparent and hides the page's own `#video` and MSE
-overlay.
+`musicNativeVideoExit()`) for the manual experiment, and ordinary local
+playback now uses the same path: after the probe, a browser-sound video asks
+the engine to start native (`native: true`), and a `stream` reply carrying
+`native` and `sink_port` hides the MSE overlay and shows the shell window with
+`video_native`. A 250 ms / animation-frame rect reader follows `#video`
+(thumbnail), the span between `#interface` and `.music_player_bar` (theatre), or
+the whole viewport (fullscreen, where `body.music_native_behind` opens the
+picture hole), hooked to window resize, capture-phase scroll, the `.wind`
+observer and the fullscreen/theatre switches, so a drag moves the native window
+without waiting for a poll. A refused `show`, an engine-primary run, a remote
+view or a browser without the host keeps the MSE overlay. The shell starts a
+test pattern when the request has no port, so the three modes can still be
+measured on their own.
 
 The Manager half of real playback now exists. A `start` control on
 `/manager/music/video/mse` may carry `native: true` (a `hello` may carry it
@@ -126,11 +134,13 @@ sink port re-announces the stream with a fresh id and the current port. A
 native run that cannot discover a port answers with an `error` instead of
 hanging, and a later `start` without `native` still uses the MSE relay.
 
-Still missing for real playback: the shell host must consume that `sink_port`
-(dial it, decode, place the window) and follow the live `#video` rect on every
-window move. The composite window itself was proven on the table: a native test
-pattern showed through a transparent middle with the mock top and player bars
-painted above it.
+With the page-side start and rect reader above, the full local path is wired:
+the page names the rectangle on every move, and the host dials the sink,
+decodes and places its window. What remains is measurement, not wiring: play
+the same film on MSE, native software decode and native hardware decode, and
+only then decide whether native should become the default. The composite window
+was proven on the table: a native test pattern showed through a transparent
+middle with the mock top and player bars painted above it.
 
 The host picks its decoder before building the pipeline: `vah264dec`,
 `vaapih264dec`, `qsvh264dec`, `nvh264dec`, then `avdec_h264`, each tested with

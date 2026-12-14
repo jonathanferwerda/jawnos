@@ -1310,6 +1310,9 @@ body.music_native_behind #music #music_video_mse {
 	opacity: 0 !important;
 	visibility: hidden !important;
 }
+/* The native picture is live in every mode; the parked MSE element must not
+   peek around it (the shell's own window owns the rectangle instead). */
+body.music_native_live #music #music_video_mse { display: none !important; }
 body.music_native_behind #browser > .wind:not([app="music"]) { display: none !important; }
 
 /* ---- the desk's material on the music surfaces ------------------------------

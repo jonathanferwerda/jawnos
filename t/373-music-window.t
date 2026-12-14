@@ -364,6 +364,75 @@ like($css, qr/body\.music_native_behind #music #music_theatre,\s*\n\s*body\.musi
 	'the native behind mode leaves the picture area transparent');
 like($css, qr/body\.music_native_behind #music #video,\s*\n\s*body\.music_native_behind #music #music_video_mse \{[^}]*opacity: 0 !important;/s,
 	'and hides the page picture while the native one shows');
+
+# ------------------------------------------------------- the native playback
+# A local browser-sound video asks the engine for the shell's native sink
+# instead of a relayed MSE picture. Only that path qualifies: an engine-primary
+# run, a remote view, the audio-engine path, a browser without the host, or a
+# refused show keeps the overlay.
+like($js, qr/function musicNativeVideoPathWanted\(m\) \{.*?if \(!m \|\| !m\.active \|\| m\.primary\) \{ return false; \}.*?musicRemoteTarget.*?local_audio.*?'browser'\) == 'engine'.*?music_native_video\.denied/s,
+	'native is limited to the local browser-sound picture');
+like($js, qr/if \(typeof musicNativeVideoPathWanted == 'function' && musicNativeVideoPathWanted\(m\)\) \{ start\.native = true; \}/,
+	'a qualifying start asks the engine for native');
+like($js, qr/if \(d\.native \|\| d\.sink_port\) \{[\s\S]*?var native_port = parseInt\(d\.sink_port, 10\) \|\| 0;/,
+	'the stream reply reads the native sink port');
+like($js, qr/m\.native = true;[\s\S]*?music_native_video\.port = native_port;[\s\S]*?musicNativeVideoShow\(\);/,
+	'and the native window is shown against that port');
+like($js, qr/op: 'show', port: nv\.port, rect: rect/,
+	'show carries the port and the current rectangle');
+like($js, qr/function musicVideoMseStop\(\) \{[\s\S]*?musicNativeVideoReset\(\);/,
+	'a stop takes the native window down with the overlay');
+like($js, qr/function musicNativeVideoFallback\(\)[\s\S]*?m\.started = false;[\s\S]*?musicVideoMseStartRun\(true\);/,
+	'a refused show asks once for the ordinary MSE relay');
+like($js, qr/if \(m\.native\) \{ m\.stall_at = 0; m\.last_ov = null; return; \}/,
+	'the MSE stall watchdog leaves a native run alone');
+
+# the rect reader: thumbnail is #video, theatre spans the interface and the
+# player bar, fullscreen is the whole viewport.
+like($js, qr/if \(mode === 'fullscreen'\) \{\s*\n\s*var vp = musicNativeVideoViewport\(\);\s*\n\s*return \{ x: 0, y: 0, width: vp\.width, height: vp\.height \};/s,
+	'fullscreen uses the whole viewport');
+like($js, qr/if \(mode === 'theatre'\) \{[\s\S]*?musicPick\('#interface'\)\[0\][\s\S]*?music_player_bar'\)\[0\]/,
+	'theatre runs from the interface to the player bar');
+like($js, qr/var v = musicPick\('#video'\)\[0\];[\s\S]*?var r = v\.getBoundingClientRect\(\);/,
+	'the thumbnail follows the #video box');
+like($js, qr/var MUSIC_NATIVE_TICK_MS = 250;/,
+	'the reader is throttled to 250ms');
+like($js, qr/window\.requestAnimationFrame\(run\)/,
+	'and reads on the next animation frame');
+like($js, qr/if \(!force && key === nv\.rect_key\) \{ return; \}/,
+	'only a changed rectangle is sent');
+
+# the live hooks: a window drag, a resize, a scroll, and the two dress changes.
+like($js, qr/nv\.wind = new window\.MutationObserver\(function\(\) \{ musicNativeVideoSoon\(\); \}\);/,
+	'a .wind observer follows the window frame');
+like($js, qr/nv\.wind\.observe\(wind, \{ attributes: true, attributeFilter: \['style', 'class'\] \}\);/,
+	'watching its inline geometry and class');
+like($js, qr/window\.addEventListener\('resize', kick\);/,
+	'a resize re-reads the rectangle');
+like($js, qr/document\.addEventListener\('scroll', kick, true\);/,
+	'a capture-phase scroll re-reads it too');
+my ($fs_on) = $js =~ /(function musicFullscreenOn\(force\)\s*\{.*?\n\})/s;
+my ($fs_off) = $js =~ /(function musicFullscreenOff\(\)\s*\{.*?\n\})/s;
+my ($th_on) = $js =~ /(function theatreModeOn\(\)\s*\{.*?\n\})/s;
+my ($th_off) = $js =~ /(function theatreModeOff\(\)\s*\{.*?\n\})/s;
+like($fs_on // '', qr/musicNativeVideoSoon\(\)/, 'fullscreen entry re-reads the native rect');
+like($fs_off // '', qr/musicNativeVideoSoon\(\)/, 'fullscreen exit re-reads it');
+like($th_on // '', qr/musicNativeVideoSoon\(\)/, 'theatre entry re-reads it');
+like($th_off // '', qr/musicNativeVideoSoon\(\)/, 'theatre exit re-reads it');
+
+# behind only in fullscreen; the page class goes on both the body and #music.
+like($js, qr/musicNativeVideoBehind\(mode === 'fullscreen'\);[\s\S]*?behind: nv\.behind/,
+	'only fullscreen asks the shell to stack behind');
+like($js, qr/if \(on\) \{ document\.body\.classList\.add\('music_native_behind'\); \}[\s\S]*?else \{ document\.body\.classList\.remove\('music_native_behind'\); \}/s,
+	'the behind class is added and removed on the body');
+like($js, qr/if \(on\) \{ music\.addClass\('music_native_behind'\); \}[\s\S]*?else \{ music\.removeClass\('music_native_behind'\); \}/s,
+	'and on the Music window');
+like($js, qr/if \(behind !== nv\.behind\) \{[\s\S]*?musicNativeVideoPost\(\{ action: 'video_native', op: 'behind', behind: behind \}\);/,
+	'a dress change sends the behind op before the rect');
+like($css, qr/body\.music_native_live #music #music_video_mse \{ display: none !important; \}/,
+	'the parked MSE element stays hidden while native is live');
+like($js, qr/musicNativeVideoMseHide\(\);[\s\S]*?musicNativeVideoShow\(\);/,
+	'a native stream hides the MSE picture before showing the window');
 unlike($rows_tpl, qr/include \x27apps\/music\/track_description\x27/,
 	'the row partial does not inline the details panel');
 like($desc_tpl, qr/class="track_description"/, 'the details partial is still the one card source');
