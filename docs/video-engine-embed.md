@@ -258,6 +258,11 @@ the block does nothing and Music behaves exactly as before.
    ones the video-engine docs name — hardware decode (VA-API / zero-copy) and
    the engine's H.264 fMP4 path.
 
+The engine-stream variant of this experiment — a native GStreamer window over
+the engine's own loopback StreamSink, with no WebEngine/MSE in the path — is
+`scripts/video_overlay_spike.py`; its findings and limitations are
+`docs/video-overlay-spike.md`.
+
 ---
 
 ## 8. Files in this change
