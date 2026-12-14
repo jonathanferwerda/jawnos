@@ -306,7 +306,9 @@ decodes, scales and encodes with `libx264` to `yuv420p` inside ffmpeg. No frame
 is downloaded to RGBA, touched in Rust and uploaded again, so an AVI on a laptop
 with no `/dev/dri` plays from a single process instead of the frame graph; only
 `libx264`'s own encode is left on the CPU. QSV and NVENC stay on the frame graph
-until their upload path is proven.
+until their upload path is proven. A software run also takes any source codec
+ffmpeg can read, since the `h264` probe guards the hardware decoder, not
+`libx264`: Music's MPEG-4 Part 2 AVI is one direct process on this laptop.
 
 Live Music on the laptop, the same 1080p60 H.264/AAC file with the browser
 keeping the sound: the engine's own ffmpeg fell from 321% decode + 81% encode

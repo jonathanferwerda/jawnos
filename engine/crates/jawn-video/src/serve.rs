@@ -4099,19 +4099,23 @@ fn run_worker(
         inner.video_plan.time.unwrap_or_default()
     };
 
-    // A plan with no CPU pixel stage is one GPU transcode, not a frame graph.
-    // Only an H.264 source takes it: VA-API can decode and re-encode that, and
-    // a codec it cannot (an MPEG-4 AVI) keeps the frame graph. The worker also
-    // falls through to the ordinary source when the process or listener cannot
-    // start.
+    // A plan with no CPU pixel stage is one transcode process, not a frame
+    // graph. A hardware run can only take H.264: VA-API decodes and re-encodes
+    // that, and a codec it cannot (an MPEG-4 AVI) keeps the frame graph. A
+    // software run decodes the file inside ffmpeg, so any codec ffmpeg can read
+    // takes the direct path - the laptop's AVI included. The worker also falls
+    // through to the ordinary source when the process or listener cannot start.
     let direct = {
         let encoder = hwaccel::selected_encoder();
-        let h264 = encoder == HwEncoder::Vaapi
-            && match &source_spec {
-                SourceSpec::Ffmpeg { path, .. } => source_is_h264(path),
+        let decodable = match &source_spec {
+            SourceSpec::Ffmpeg { path, .. } => match encoder {
+                HwEncoder::Vaapi => source_is_h264(path),
+                HwEncoder::Software => true,
                 _ => false,
-            };
-        if !h264 {
+            },
+            _ => false,
+        };
+        if !decodable {
             None
         } else {
             let inner = lock(&shared);

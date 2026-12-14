@@ -49,6 +49,24 @@ like($candidate, qr/audio: mux_audio,/, 'the plan decides whether the sound ride
 unlike($candidate, qr/!mux_audio/, 'a master sound no longer refuses the direct transcode');
 like($args, qr/"-an"/, 'a pictures-only run drops the source audio');
 
+my $worker = extract_fn($text, 'run_worker');
+ok(length $worker, 'the worker was found for inspection');
+like(
+    $worker,
+    qr/HwEncoder::Software => true/,
+    'a machine with no render node takes the direct transcode for any codec ffmpeg reads'
+);
+like(
+    $worker,
+    qr/HwEncoder::Vaapi => source_is_h264\(path\)/,
+    'only a hardware run still needs an H.264 source'
+);
+unlike(
+    $worker,
+    qr/encoder == HwEncoder::Vaapi\s*\n\s*&&/,
+    'the H.264 probe no longer gates the software run'
+);
+
 sub extract_fn {
     my ($text, $name) = @_;
     my ($body) = $text =~ /(fn \Q$name\E\b.*?)(?=\n(?:pub )?fn |\n#\[cfg\(test\)\]|\z)/s;

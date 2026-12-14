@@ -5,6 +5,11 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-14
 
+- v0.1.5960 - engine: a software direct transcode takes any codec ffmpeg reads, so Music's MPEG-4 AVI on a machine with no render node plays as one process instead of the RGBA frame graph
+- v0.1.5953 - engine: a plain file play takes the direct transcode even with no render node and with an audio master, so Music's AVI stops paying the RGBA frame graph
+- v0.1.5953 - engine: an audio-engine master still takes the direct transcode (pictures only, paced by -re), so Music's AVI stops paying the RGBA frame graph
+- v0.1.5953 - engine: a machine with no render node takes the direct transcode in software, so a plain file play is one ffmpeg process instead of the RGBA frame graph
+- v0.1.5953 - engine: a bypassed insert is not a pixel stage, so a switched-off effects rack keeps the direct GPU transcode
 - v0.1.5954 - pointer: bind XRecord by name so libXtst without bare XRecordFree still starts the listener; docs and test
 - v0.1.5953 - engine: the direct transcode always pins an nv12 surface, and a transcode that dies hands the run back to the frame graph
 - v0.1.5952 - keep the coding thread alive when the model sends invalid JSON and correct it instead of stopping
