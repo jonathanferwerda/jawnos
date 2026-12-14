@@ -432,6 +432,7 @@ push @gb::app_actions_fallback, (
 		method => 'post', route => '/manager/transaction/record',
 		params => {
 			account => 'the account the money moved through (required)',
+			amount => 'the pre-tax amount of the transaction, optional',
 			app => 'the app the transaction belongs to (required)',
 			currency => 'the currency, optional',
 			has_tax => 'on when the total includes tax, off when it does not, optional',
@@ -445,6 +446,7 @@ push @gb::app_actions_fallback, (
 			to_account => 'the account the money lands in, for a transfer, optional',
 			total => 'the amount of the transaction (required)',
 			transaction_information => 'the invoice uuid this pays, optional',
+			transactions => 'the transaction form\'s per-item lines as JSON, optional',
 			transfer_amount => 'the amount to transfer, for a transfer, optional',
 			unit => 'the unit for the quantity, optional',
 			vendor => 'who was paid, or who paid you, optional',

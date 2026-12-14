@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-14
 
+- v0.1.5988 - guide ledger: store amount, per-item lines, sale children for income
 - v0.1.5987 - keep the floating Jawn's bubble on a side that fits while he is dragged
 - v0.1.5986 - ide defaults: portal the overlay to body so it escapes the rail overflow/stacking context
 - v0.1.5985 - companion bubble opens beside the face on the roomy side; the desktop-overlay switch only claims the native Jawn when it comes up

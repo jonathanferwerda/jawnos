@@ -1,4 +1,4 @@
-# tests-for: lib/JawnOS/Controller/manager_help.pm lib/JawnOS/Manager/Part29.pm lib/JawnOS/Domain/Guide.pm perl/help.pl perl/help/topics_functions.pl perl/help/topics_people.pl perl/gb/app_actions.jawncode
+# tests-for: lib/JawnOS/Controller/manager_help.pm lib/JawnOS/Controller/manager_transaction2.pm lib/JawnOS/Manager/Part29.pm lib/JawnOS/Domain/Guide.pm perl/help.pl perl/help/topics_functions.pl perl/help/topics_people.pl perl/gb/app_actions.jawncode
 # covers:    A ledger write asked in words ("I sold a tablet for $275",
 #           "make a transaction ... income") is read as an intent and keeps the
 #           Accounting actions in the prompt even when another app (Music) is
@@ -67,8 +67,14 @@ subs::preload('render_in_subprocess');
 	is($sale->{'do'}, 'record_spend', 'the plan records a transaction');
 	is($sale->{'params'}{'movement'}, 'income', 'a sale is income');
 	is($sale->{'params'}{'total'}, '275.00', 'the total is the sale price, positive');
-	ok(!exists $sale->{'params'}{'amount'},
-		'no amount param rides along: record_spend declares total, and the executor refuses undeclared params');
+	is($sale->{'params'}{'amount'}, '275.00',
+		'the pre-tax amount rides beside the total (record_spend declares amount)');
+	my $sale_tx = eval { Mojo::JSON::decode_json($sale->{'params'}{'transactions'} // '') };
+	is($sale_tx->{'income'}{'line0'}{'item'}, 'tablet', 'one per-item line rides along');
+	is($sale_tx->{'income'}{'line0'}{'record_item'}, 'on',
+		'with record_item on, so the route logs its own sale appointment');
+	is($sale_tx->{'income'}{'totals'}{'amount'}, '275.00', 'and the line totals carry the amount');
+	is($sale->{'params'}{'record_vendor'}, 'on', 'a named vendor is recorded the same way');
 	my $record_entry = help::app_action_find('budget', 'record_spend');
 	ok($record_entry, 'record_spend is a declared action');
 	my %declared = map { $_ => 1 } keys %{ $record_entry->{'params'} || {} };
@@ -190,6 +196,16 @@ subs::preload('render_in_subprocess');
 	is($shop->{'params'}{'app'}, 'groceries', 'the preamble noun is the category');
 	is($shop->{'params'}{'has_tax'}, 'off', 'no tax is recorded');
 	is($shop->{'params'}{'tax'}, '0', 'and the tax figure is zero');
+	is($shop->{'params'}{'amount'}, '-15.99', 'and the pre-tax amount is the full sum');
+	my $shop_tx = eval { Mojo::JSON::decode_json($shop->{'params'}{'transactions'} // '') };
+	is_deeply(
+		[ map { $shop_tx->{'expense'}{$_}{'item'} } sort grep { /^line/ } keys %{ $shop_tx->{'expense'} } ],
+		[ 'ground beef', 'granola', 'milk' ],
+		'each grocery is its own line, so each gets its own purchase appointment');
+	is($shop_tx->{'expense'}{'line0'}{'quantity'}, '600', 'the beef line carries its measurement');
+	is($shop_tx->{'expense'}{'line0'}{'unit'}, 'g', 'with its unit');
+	is($shop_tx->{'expense'}{'line2'}{'amount'}, '-4.69', 'and its own signed amount');
+	is($shop_tx->{'expense'}{'totals'}{'total'}, '-15.99', 'the line totals add to the main total');
 	is($shop->{'params'}{'account'}, 'cash', 'cash is the named-or-default account');
 	my $record_entry = help::app_action_find('budget', 'record_spend');
 	my %declared = map { $_ => 1 } keys %{ $record_entry->{'params'} || {} };
@@ -226,6 +242,7 @@ subs::preload('render_in_subprocess');
 	is($taxed_sale->{'params'}{'has_tax'}, 'on', 'with the stated tax switched on');
 	is($taxed_sale->{'params'}{'tax'}, '31.64', 'the tax inside $275 at 13% is $31.64');
 	is($taxed_sale->{'params'}{'total'}, '275.00', 'and the gross total stands');
+	is($taxed_sale->{'params'}{'amount'}, '243.36', 'with the pre-tax amount beside it');
 
 	# "before tax" / "plus tax": the spoken figure is the pre-tax
 	# amount, so the tax is added on top and the total grows by it
@@ -340,6 +357,24 @@ subs::preload('render_in_subprocess');
 	is($both->{'params'}{'vendor'}, 'libro', 'at libro is the store, kept as vendor');
 	my $acct_only = help::ledger_intent_plan(q{i bought a book for $20 from libro, no tax}, \%opts);
 	ok(!defined $acct_only->{'params'}{'vendor'}, 'from libro alone stays account-only');
+}
+
+# ------------------------------------------- the record route: amount and types
+# The route derives a missing amount from total less tax, and logs the
+# per-item/vendor child appointments as sales for income, purchases
+# for expense - the form's own shapes, read from the route source.
+{
+	my $src = do {
+		local $/;
+		open my $fh, '<', 'lib/JawnOS/Controller/manager_transaction2.pm' or die $!;
+		<$fh>;
+	};
+	like($src, qr/my \$child_type = \$movement eq 'income' \? 'sale' : 'purchase'/,
+		'child appointments are sales for income, purchases for expense');
+	is(scalar(() = $src =~ /type => \$child_type,/g), 3,
+		'vendor, manufacturer and item children all use it');
+	like($src, qr/abs\(\$main_total\) - abs\(\$main_tax/,
+		'a missing amount is worked out from total less tax');
 }
 
 # ---------------------------------------------------------------- the draft ask

@@ -4687,7 +4687,8 @@ sub _ledger_items {
 				my $label = $name;
 				$label = "$qty$unit $label" if defined $qty && length $qty;
 				$label = "$count x $label" if defined $count && length $count;
-				push @items, { label => $label, name => $name, price => 0 + $price };
+				push @items, { label => $label, name => $name, price => 0 + $price,
+					qty => $qty, unit => $unit, count => $count };
 				$total += $price;
 				next;
 			}
@@ -4782,6 +4783,47 @@ sub _ledger_quantity {
 	return (undef, $item);
 }
 
+# The transaction form's own per-item lines as JSON, the shape its
+# saver writes: one line per item with record_item on, so the record
+# route gives each item its own purchase (or, for income, sale)
+# appointment beside the main transaction, and totals that add up.
+sub _ledger_transactions_json {
+	my ($movement, $lines, $vendor) = @_;
+	return undef unless ref $lines eq 'ARRAY' && scalar @{$lines};
+	my $sign = ($movement // '') eq 'expense' ? -1 : 1;
+	my %totals = ( vendor => $vendor // '' );
+	my (%movement_lines, $n_amount, $n_tax, $n_total);
+	$n_amount = $n_tax = $n_total = 0;
+	foreach my $i (0 .. $#{$lines}) {
+		my $l = $lines->[$i];
+		my $tax = abs(0 + ($l->{'tax'} // 0));
+		my $gross = abs(0 + ($l->{'gross'} // 0));
+		my $net = $gross - $tax;
+		my %line = (
+			item        => $l->{'item'} // '',
+			amount      => sprintf('%.2f', $sign * $net),
+			tax         => sprintf('%.2f', $tax),
+			total       => sprintf('%.2f', $sign * $gross),
+			has_tax     => $tax > 0 ? 'on' : 'off',
+			record_item => 'on',
+		);
+		$line{'quantity'} = $l->{'quantity'} if defined $l->{'quantity'} && length $l->{'quantity'};
+		$line{'unit'} = $l->{'unit'} if defined $l->{'unit'} && length $l->{'unit'};
+		if (ref $l->{'codes'} eq 'ARRAY' && scalar @{$l->{'codes'}}) {
+			$line{'taxes'} = Mojo::JSON::encode_json([ map { "$_" } @{$l->{'codes'}} ]);
+		}
+		$movement_lines{"line$i"} = \%line;
+		$n_amount += $sign * $net;
+		$n_tax += $tax;
+		$n_total += $sign * $gross;
+	}
+	$totals{'amount'} = sprintf('%.2f', $n_amount);
+	$totals{'tax'} = sprintf('%.2f', $n_tax);
+	$totals{'total'} = sprintf('%.2f', $n_total);
+	my $json = eval { Mojo::JSON::encode_json({ ($movement // '') => { totals => \%totals, %movement_lines } }) };
+	return defined $json && length $json ? $json : undef;
+}
+
 # The action a set of read parts becomes. Shared by the complete plan and the
 # draft answer so the sign and the tax switch are decided in one place.
 sub _ledger_action {
@@ -4800,14 +4842,23 @@ sub _ledger_action {
 	# total; the route takes the tax absolute and the pre-tax amount is
 	# worked out from total and tax there.
 	my $has_tax = ($parts->{'has_tax'} // '') eq 'on' ? 'on' : 'off';
+	my $tax_mag = $has_tax eq 'on' ? abs(0 + ($parts->{'tax'} // 0)) : 0;
+	# the pre-tax amount beside the gross total: the form's own figure,
+	# so the stored row carries amount and total, not total alone
+	my $net = $figure - $tax_mag;
+	my $signed_net = $movement eq 'expense' ? -$net : $net;
 	my %params = (
 		account  => $parts->{'account'} // '',
+		amount   => sprintf('%.2f', $signed_net),
 		app      => $parts->{'app'} // '',
 		movement => $movement,
 		total    => sprintf('%.2f', $signed),
 		has_tax  => $has_tax,
-		tax      => $has_tax eq 'on' ? sprintf('%.2f', abs(0 + ($parts->{'tax'} // 0))) : '0',
+		tax      => $has_tax eq 'on' ? sprintf('%.2f', $tax_mag) : '0',
 	);
+	$params{'transactions'} = $parts->{'transactions'}
+		if defined $parts->{'transactions'} && length $parts->{'transactions'};
+	$params{'record_vendor'} = 'on' if ($parts->{'record_vendor'} // '') eq 'on';
 	$params{'quantity'} = $parts->{'quantity'}
 		if defined $parts->{'quantity'} && $parts->{'quantity'} =~ /^-?\d+(?:\.\d+)?$/;
 	$params{'item'} = $parts->{'item'} if defined $parts->{'item'} && length $parts->{'item'};
@@ -5013,14 +5064,21 @@ sub ledger_intent_plan {
 	my $tax_total = 0;
 	my $gross_total;
 	my $tax_priced = 0;
+	my $single_codes;
 	if (ref $multi eq 'HASH') {
 		unless ($no_tax) {
 			if (defined $explicit_rate) {
-				my $calc = _ledger_tax_calc($multi->{'total'},
-					[{ code => 'spoken', rate => $explicit_rate }], $pre_tax ? 0 : 1);
-				return undef unless defined $calc;
-				$tax_total = $calc->{'tax'};
-				$gross_total = $calc->{'total'};
+				my $gross = 0;
+				foreach my $one (@{ $multi->{'items'} }) {
+					my $calc = _ledger_tax_calc($one->{'price'},
+						[{ code => 'spoken', rate => $explicit_rate }], $pre_tax ? 0 : 1);
+					return undef unless defined $calc;
+					$one->{'tax'} = $calc->{'tax'};
+					$one->{'gross_item'} = $calc->{'total'};
+					$tax_total += $calc->{'tax'};
+					$gross += $calc->{'total'};
+				}
+				$gross_total = 0 + sprintf('%.2f', $gross);
 				$tax_priced = 1;
 			}
 			else {
@@ -5032,12 +5090,17 @@ sub ledger_intent_plan {
 						return undef unless defined $entries;
 						my $calc = _ledger_tax_calc($one->{'price'}, $entries, $pre_tax ? 0 : 1);
 						return undef unless defined $calc;
+						$one->{'tax'} = $calc->{'tax'};
+						$one->{'gross_item'} = $calc->{'total'};
+						$one->{'codes'} = $codes;
 						$tax_total += $calc->{'tax'};
 						$gross += $calc->{'total'};
 						$tax_priced = 1;
 					}
 					else {
 						$tax_priced = 1 if $known;
+						$one->{'tax'} = 0;
+						$one->{'gross_item'} = $one->{'price'};
 						$gross += $one->{'price'};
 					}
 				}
@@ -5084,6 +5147,7 @@ sub ledger_intent_plan {
 					return undef unless defined $calc;
 					$tax_total = $calc->{'tax'};
 					$gross_total = $calc->{'total'};
+					$single_codes = $codes;
 					$tax_priced = 1;
 				}
 				elsif ($known) {
@@ -5097,6 +5161,35 @@ sub ledger_intent_plan {
 	# with no rate and no remembered codes to price it, that stays
 	# with the model rather than booking a wrong tax of zero
 	return undef if ($pre_tax || $after_tax) && !$tax_priced;
+
+	# per-item lines for the record route: each item then gets its own
+	# purchase (expense) or sale (income) appointment, the vendor his
+	# own the same way, beside the one main transaction
+	my $tx_json;
+	if (ref $multi eq 'HASH') {
+		my @lines;
+		foreach my $one (@{ $multi->{'items'} }) {
+			push @lines, {
+				item     => $one->{'name'},
+				gross    => $one->{'gross_item'} // $one->{'price'},
+				tax      => $one->{'tax'} // 0,
+				codes    => $one->{'codes'},
+				quantity => (defined $one->{'qty'} && length $one->{'qty'}) ? $one->{'qty'} : $one->{'count'},
+				unit     => $one->{'unit'},
+			};
+		}
+		$tx_json = _ledger_transactions_json($movement, \@lines, $vendor);
+	}
+	else {
+		$tx_json = _ledger_transactions_json($movement, [{
+			item     => $item,
+			gross    => defined $gross_total ? $gross_total : $amount,
+			tax      => $tax_total,
+			codes    => $single_codes,
+			quantity => $quantity,
+		}], $vendor);
+	}
+	my $record_vendor = (defined $vendor && length $vendor) ? 'on' : undef;
 
 	my $accounts = ref $opts->{'accounts'} eq 'ARRAY' ? $opts->{'accounts'} : &ledger_accounts();
 	# "from libro" named the account, not a vendor: when the vendor
@@ -5124,6 +5217,7 @@ sub ledger_intent_plan {
 				items => (ref $multi eq 'HASH' ? $multi->{'items'} : undef),
 				quantity => $quantity,
 				has_tax => ($tax_total > 0 ? 'on' : 'off'), tax => $tax_total, gross => $gross_total,
+				transactions => $tx_json, record_vendor => $record_vendor,
 			);
 			my $text = _ledger_ask_text($accounts);
 			return {
@@ -5152,6 +5246,7 @@ sub ledger_intent_plan {
 		items    => (ref $multi eq 'HASH' ? $multi->{'items'} : undef),
 		quantity => $quantity,
 		has_tax  => ($tax_total > 0 ? 'on' : 'off'), tax => $tax_total, gross => $gross_total,
+		transactions => $tx_json, record_vendor => $record_vendor,
 	);
 	return _ledger_action(\%parts);
 }

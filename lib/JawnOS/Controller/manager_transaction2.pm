@@ -233,13 +233,28 @@ sub action_16986 {
 		: '';
 	$tax_exemption = $c->param('tax_exemption') // '' unless length $tax_exemption;
 
+	# The figures the main row carries, from the form's totals when it
+	# sent lines, else the caller's own; a caller that sent only a
+	# gross total and its tax gets its pre-tax amount worked out here
+	# (total less tax, signed), so amount is never left blank beside a
+	# total. The per-item and vendor child appointments below are
+	# purchases for an expense and sales for income, the same thing
+	# the form logs for each line.
+	my $main_total = $transactions->{$movement}->{'totals'}->{'total'} || $total;
+	my $main_tax = $transactions->{$movement}->{'totals'}->{'tax'} || $tax;
+	my $main_amount = $transactions->{$movement}->{'totals'}->{'amount'} || $amount
+		|| (defined $main_total && $main_total ne ''
+			? (($movement eq 'expense' ? -1 : 1) * (abs($main_total) - abs($main_tax || 0)))
+			: undef);
+	my $child_type = $movement eq 'income' ? 'sale' : 'purchase';
+
 		my $write = {
 			timestamp => $timestamp,
 			app => &subs::unformat_name($app),
 			notes => $notes,
-			total => $transactions->{$movement}->{'totals'}->{'total'} || $total,
-			amount => $transactions->{$movement}->{'totals'}->{'amount'} || $amount,
-			tax => $transactions->{$movement}->{'totals'}->{'tax'} || $tax,
+			total => $main_total,
+			amount => $main_amount,
+			tax => $main_tax,
 			aux => $transactions->{$movement}->{'totals'}->{'aux'} || $aux,
 			type => 'transaction',
 			aux_description => $aux_description,
@@ -351,7 +366,7 @@ sub action_16986 {
 			$vendor = $init->{'app'};
 			&appointment_writer($c, {
 				timestamp => $timestamp,
-				type => 'purchase',
+				type => $child_type,
 				account => $account,
 				project => $project,
 				warranty => $warranty,
@@ -363,9 +378,9 @@ sub action_16986 {
 				movement => $movement,
 				item => $item,
 				uuid => $vendor_uuid,
-				total => $transactions->{$movement}->{'totals'}->{'total'} || $total,
-				amount => $transactions->{$movement}->{'totals'}->{'amount'} || $amount,
-				tax => $transactions->{$movement}->{'totals'}->{'tax'} || $tax,
+				total => $main_total,
+				amount => $main_amount,
+				tax => $main_tax,
 				aux => $transactions->{$movement}->{'totals'}->{'aux'} || $aux,
 				taxes => encode_json($tax_snapshot),
 				tax_exemption => $tax_exemption,
@@ -383,7 +398,7 @@ sub action_16986 {
 					$manufacturer = $init->{'app'};
 					&appointment_writer($c, {
 						timestamp => $timestamp,
-						type => 'purchase',
+						type => $child_type,
 						account => $account,
 						project => $project,
 						warranty => $warranty,
@@ -413,7 +428,7 @@ sub action_16986 {
 					foreach my $i ( @items ) {
 						my $purchase = {
 							timestamp => $timestamp,
-							type => 'purchase',
+							type => $child_type,
 							account => $account,
 							project => $project,
 							warranty => $warranty,
