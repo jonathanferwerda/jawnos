@@ -1,5 +1,5 @@
-# tests-for: public/js/manager/clock.js public/js/manager/clock/01_alarms_timers.js public/js/manager/clock/02_stopwatch_world_ring.js lib/JawnOS/Domain/Clock.pm lib/JawnOS/Domain/Clock2.pm lib/JawnOS/Domain/Clock3.pm lib/JawnOS/Domain/Pay2.pm lib/JawnOS/Controller/manager_clock.pm templates/apps/clock/body.html.ep templates/apps/clock/style.html.ep
-# covers:    The ring card belongs to every open Manager window, and a ring on one machine reaches the others; a ring stays until it is answered; a snoozed alarm shows its next chime and a Dismiss in the Clock app...
+# tests-for: public/js/manager/clock.js public/js/manager/clock/01_alarms_timers.js public/js/manager/clock/02_stopwatch_world_ring.js public/js/manager/taskbar.js lib/JawnOS/Domain/Clock.pm lib/JawnOS/Domain/Clock2.pm lib/JawnOS/Domain/Clock3.pm lib/JawnOS/Domain/Pay2.pm lib/JawnOS/Controller/manager_clock.pm templates/apps/clock/body.html.ep templates/apps/clock/style.html.ep templates/apps/clock/nav.html.ep public/css/manager.css
+# covers:    The ring card belongs to every open Manager window, and a ring on one machine reaches the others; a ring stays until it is answered; a snoozed alarm shows its next chime and a Dismiss in the Clock app; pressing the taskbar clock opens its menu with the time-machine field focused, so a time can be typed straight away...
 
 use strict;
 use warnings;
@@ -29,6 +29,9 @@ my $route = read_file("$root/lib/JawnOS/Controller/manager_clock.pm");
 my $pay2 = read_file("$root/lib/JawnOS/Domain/Pay2.pm");
 my $body = read_file("$root/templates/apps/clock/body.html.ep");
 my $style = read_file("$root/templates/apps/clock/style.html.ep");
+my $nav = read_file("$root/templates/apps/clock/nav.html.ep");
+my $taskbar = read_file("$root/public/js/manager/taskbar.js");
+my $css = read_file("$root/public/css/manager.css");
 
 # --- the claim is per window ---------------------------------------------------
 unlike($ring, qr/localStorage\.(?:get|set)Item\(\s*'jawnos_clock_ring_/,
@@ -43,6 +46,28 @@ like($ring, qr/function jawnosClockNavOpen\(\)[\s\S]{0,400}jawnosWidgetPanelUnfo
 	'the clock menu unfolds from its widget');
 like($ring, qr/nav\.attr\('data-below', below \? 1 : 0\)/,
 	'and from the bar edge it hangs on');
+
+# --- pressing the clock opens the menu ready to type a time into -------------
+# The menu used to be display-only: the press-to-type editor on the plate had
+# no caller left, so reaching the time machine took the Clock window. The
+# menu now carries the field at its head, focused on open, and Enter commits
+# through the plate editor's own commit.
+like($nav, qr/<input type="text" class="clock_nav_input".*?aria-label="<%=\s*&subs::lang\('time_machine'\)\s*%>"/,
+	'the clock menu carries a time-machine field at its head');
+like($ring, qr/function jawnosClockNavOpen\(\)[\s\S]{0,900}input\.val\(current\)\.focus\(\);/,
+	'opening the menu focuses the field');
+like($ring, qr/input\[0\]\.select\(\)/,
+	'and selects what it carries, so typing replaces it');
+like($ring, qr/\$\(document\)\.on\('keydown keypress keyup', '\.clock_nav_input',[\s\S]{0,700}jawnosClockTimeMachineCommit\(value\)/,
+	'Enter in the field commits through the shared time-machine commit');
+like($ring, qr/e\.keyCode == 27\) \{[\s\S]{0,200}jawnosClockNavClose\(\);/,
+	'Escape in the field closes the menu without committing');
+like($taskbar, qr/function jawnosClockTimeMachineCommit\(value\) \{[\s\S]{0,600}localStorage\.setItem\('time_machine', value\)/,
+	'the shared commit stores the time machine');
+like($taskbar, qr/function jawnosClockTimeMachineCommit\(value\) \{[\s\S]{0,900}calculator\(\)/,
+	'and redraws the view at the new centre');
+like($css, qr/\.clock_nav_input \{\s*grid-column: 1 \/ -1;/,
+	'the field spans the menu head');
 
 # --- every machine draws the card, and stale rows do not close it --------------
 unlike($clock, qr/jawnosClockTargetsMe/,
@@ -114,7 +139,8 @@ chomp $node if defined $node;
 if ($node && -x $node) {
 	for my $file ("$root/public/js/manager/clock.js",
 	              "$root/public/js/manager/clock/01_alarms_timers.js",
-	              "$root/public/js/manager/clock/02_stopwatch_world_ring.js") {
+	              "$root/public/js/manager/clock/02_stopwatch_world_ring.js",
+	              "$root/public/js/manager/taskbar.js") {
 		my $out = `$node --check "$file" 2>&1`;
 		my $status = $?;
 		diag($out) if $status != 0;

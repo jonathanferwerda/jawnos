@@ -769,6 +769,24 @@ body.dark_theme #taskbar { background-image: linear-gradient(rgba(255,255,255,.0
 	overflow-y: auto;
 }
 #clock_nav.open { display: grid; }
+/* The time-machine entry at the menu's head: pressing the clock opens the
+   menu with this field focused, so a "-3h" or "dec 25 2025 at 7:04pm" can be
+   typed straight away while the faces stay below it. */
+.clock_nav_input {
+	grid-column: 1 / -1;
+	box-sizing: border-box;
+	width: 100%;
+	min-width: 180px;
+	font: inherit;
+	color: inherit;
+	background-color: transparent;
+	border: 1px solid var(--line);
+	border-radius: calc(var(--jawnos-corner, 12px) * .5);
+	outline: none;
+	padding: 6px 8px;
+	text-align: center;
+}
+.clock_nav_input:focus { border-color: var(--line); background-color: var(--line); }
 .clock_nav_item {
 	display: flex;
 	flex-direction: column;

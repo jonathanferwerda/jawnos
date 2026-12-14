@@ -1,6 +1,7 @@
 <%# The clock's own little menu, hung under or over the taskbar clock by
     clock.js. It is outside #taskbar so opening it never disturbs the bar. %>
 <div id="clock_nav" class="clock_nav" role="menu" aria-label="<%= &subs::lang('clock') %>" style="display:none;">
+	<input type="text" class="clock_nav_input" placeholder="<%= &subs::lang('time_machine') %>" aria-label="<%= &subs::lang('time_machine') %>" autocomplete="off" autocapitalize="off" spellcheck="false">
 	<button type="button" class="clock_nav_item" role="menuitem" data-clock-open="alarm">
 		<img src="<%= &subs::icon_path('alarm', '/icons/alarm.svg') %>" alt=""><span><%= &subs::lang('alarm') %></span>
 	</button>

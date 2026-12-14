@@ -255,6 +255,18 @@ function jawnosClockNavOpen() {
 	if (typeof jawnosWidgetPanelUnfold == 'function') {
 		jawnosWidgetPanelUnfold(nav, nav.attr('data-below') == '1');
 	}
+	// The menu opens ready to type in: the head field carries the current
+	// time machine (empty is "now"), focused and selected, so pressing the
+	// clock is typing straight away - "-3h", "dec 25 2025 at 7:04pm" - while
+	// the faces stay below it.
+	var input = nav.find('.clock_nav_input');
+	if (input.length) {
+		var current = '';
+		if (typeof jawnosClockTimeMachineCurrent == 'function') { current = jawnosClockTimeMachineCurrent(); }
+		else { try { current = localStorage.getItem('time_machine') || ''; } catch (e) { current = ''; } }
+		input.val(current).focus();
+		try { input[0].select(); } catch (e) {}
+	}
 }
 
 function jawnosClockNavClose() {
@@ -319,6 +331,26 @@ $(document).on('click', '#taskbar_clock', function (e) {
 $(document).on('click', '#clock_nav [data-clock-action="time_machine"]', function () {
 	jawnosClockNavClose();
 	jawnosClockOpenTimeMachine();
+});
+
+// Typing in the menu's head field: Enter carries the view to the named time
+// through the same commit the clock plate's own editor uses, and closes the
+// menu; Escape (or clicking away, which closes the menu) leaves the view
+// where it was. Blurring to a face button never commits - only Enter does.
+$(document).on('keydown keypress keyup', '.clock_nav_input', function (e) {
+	// keep the typed keys away from the app's own shortcut handlers
+	e.stopPropagation();
+	if (e.type != 'keydown') { return; }
+	if (e.keyCode == 13) {
+		e.preventDefault();
+		var value = $(this).val() || '';
+		jawnosClockNavClose();
+		if (typeof jawnosClockTimeMachineCommit == 'function') { jawnosClockTimeMachineCommit(value); }
+	}
+	else if (e.keyCode == 27) {
+		e.preventDefault();
+		jawnosClockNavClose();
+	}
 });
 
 // The taskbar clock's Time Machine row opens the Clock app on its time-machine

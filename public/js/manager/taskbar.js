@@ -471,7 +471,25 @@ if (typeof jawnos_tick_register == 'function') { jawnos_tick_register('taskbar_c
 // The clock doubles as a time machine: click it and type a time - "-3h", "jul
 // 16", "last dec 25", "dec 25 2025 at 7:04pm" - and Enter carries the view
 // there, exactly as the keyboard's #time_machine does. Escape or a click away
-// leaves the view where it was, and an empty entry is "now".
+// leaves the view where it was, and an empty entry is "now". The press now
+// opens the clock menu with its own time-machine field focused (clock.js),
+// so both edits share the one commit below.
+function jawnosClockTimeMachineCurrent() {
+	var current = '';
+	try { current = localStorage.getItem('time_machine') || ''; } catch (e) { current = ''; }
+	if (!current) { current = $('#time_machine').val() || ''; }
+	return current;
+}
+function jawnosClockTimeMachineCommit(value) {
+	value = String(value === undefined || value === null ? '' : value).replace(/^\s+|\s+$/g, '');
+	try { localStorage.setItem('time_machine', value); } catch (e) {}
+	$('#time_machine').val(value);
+	jawnosClockAstrayApply();
+	// one fetch, the same the poll makes: the view slides to the new centre
+	if (typeof calculator == 'function') { calculator(); }
+	// the readings under an open window's fields follow the same centre
+	if (typeof jawnosTimePreviewRefreshAll == 'function') { jawnosTimePreviewRefreshAll(); }
+}
 function jawnosClockEditing() {
 	return $('#taskbar_clock').hasClass('editing');
 }
@@ -479,8 +497,7 @@ function jawnosClockEditStart() {
 	var clock = $('#taskbar_clock');
 	if (!clock.length || jawnosClockEditing()) { return; }
 	if (typeof jawnosTaskbarEditing == 'function' && jawnosTaskbarEditing()) { return; }
-	var current = '';
-	try { current = localStorage.getItem('time_machine') || ''; } catch (e) { current = ''; }
+	var current = jawnosClockTimeMachineCurrent();
 	clock.data('clock_html', clock.html());
 	clock.addClass('editing');
 	clock.html('<input type="text" class="taskbar_clock_input" placeholder="Time machine">');
@@ -496,23 +513,18 @@ function jawnosClockEditEnd(commit) {
 	var saved = clock.data('clock_html');
 	clock.removeClass('editing').removeData('clock_html');
 	clock.html(saved === undefined ? '' : saved);
-	value = value.replace(/^\s+|\s+$/g, '');
 	if (commit) {
-		try { localStorage.setItem('time_machine', value); } catch (e) {}
-		$('#time_machine').val(value);
-		jawnosClockAstrayApply();
-		// one fetch, the same the poll makes: the view slides to the new centre
-		if (typeof calculator == 'function') { calculator(); }
-		// the readings under an open window's fields follow the same centre
-		if (typeof jawnosTimePreviewRefreshAll == 'function') { jawnosTimePreviewRefreshAll(); }
+		jawnosClockTimeMachineCommit(value);
 	}
 	else {
 		jawnosClockAstrayApply();
 	}
 }
-// The clock's plate opens the clock menu (alarm, stopwatch, timer, world clock
-// and the time machine); clock.js owns that menu, so the old press-to-type
-// handler lives there now.
+// The clock's plate opens the clock menu (the time-machine field, alarm,
+// stopwatch, timer and world clock) with the field focused; clock.js owns
+// that menu and commits through jawnosClockTimeMachineCommit above. The
+// inline press-to-type handler below is kept for any surface still editing
+// the plate itself.
 $(document).on('keydown keypress keyup', '.taskbar_clock_input', function (e) {
 	// keep the typed keys away from the app's own shortcut handlers
 	e.stopPropagation();
