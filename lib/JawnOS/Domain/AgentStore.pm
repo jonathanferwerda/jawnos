@@ -439,8 +439,17 @@ sub agent_store_run_save {
 	# Steps are appended, never rewritten: a snapshot save at each step used to
 	# delete and re-insert the whole list, which is quadratic over a long run.
 	# A list that shrank (a compaction) is the one case that starts over.
-	my $from = $memo->{'steps'} + 0;
-	if ($steps_n < $from) {
+	#
+	# A state loaded back from the transcript or the table carries its steps as
+	# history (`steps_loaded`): the saver is another process - the manager
+	# answering a stop or a steer - and did not make those steps. Appending them
+	# again wrote the same history twice into the transcript and then into
+	# agent_step (run 226, 2026-12-14: 17 steps became 34), and a loaded list
+	# that was shorter than the table would have deleted the run's real steps
+	# through the shrink branch. Trust the list only when this process made it.
+	my $loaded = $state->{'steps_loaded'} ? 1 : 0;
+	my $from = $loaded ? $steps_n : $memo->{'steps'} + 0;
+	if (!$loaded && $steps_n < $from) {
 		eval { &subs::db_delete('agent_step', { run_id => "$id" }) };
 		&agent_store_transcript_truncate($id);
 		$from = 0;
@@ -469,7 +478,10 @@ sub agent_store_run_save {
 			});
 		};
 	}
-	$memo->{'steps'} = $steps_n;
+	# A loaded list never moves this process's own count: the worker's next real
+	# step must still append from where its own appends stopped, not from the
+	# tail of a list it merely read.
+	$memo->{'steps'} = $steps_n unless $loaded;
 	$memo->{'sig'} = $sig;
 	$memo->{'at'} = $now;
 	# A worker handles many runs over its life; keep the memo bounded.

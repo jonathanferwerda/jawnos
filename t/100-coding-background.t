@@ -587,6 +587,25 @@ like($coding_panels, qr/removeData\('coding_restart_waiting'\)/, 'a fresh run cl
 	is_deeply(&subs::coding_run_state_load(5), { run => 5, state => 'active' },
 		'the live snapshot still wins over the durable copy');
 }
+{
+	# A stop or a steer reads the live run and saves it back. The steps that
+	# come with it are the run's history, not appends from this process; without
+	# the marker the store wrote them again and a 17-step run became 34.
+	local *subs::setting_grabber = sub { '{"run":5,"state":"active"}' };
+	local *subs::agent_store_transcript_steps = sub {
+		[ { action => { action => 'read' }, observation => 'x' },
+		  { action => { action => 'done' }, observation => 'y' } ];
+	};
+	my $loaded = &subs::coding_run_state_load(5);
+	is(scalar @{ $loaded->{'steps'} }, 2, 'a live state load re-attaches the run\'s steps');
+	is($loaded->{'steps_loaded'}, 1, 'and marks them as read back rather than made here');
+	my @stored;
+	local *subs::setting_setter = sub { 1 };
+	local *subs::agent_store_run_save = sub { push @stored, [ @_ ]; 1 };
+	&subs::coding_run_state_save(5, $loaded);
+	is($stored[0][1]{'steps_loaded'}, 1, 'the store is told the list was loaded');
+	unlike($stored[0][2] // '', qr/steps_loaded/, 'but the durable snapshot does not carry the marker');
+}
 
 # --- one worktree per conversation, one writer per conversation ----------------
 {

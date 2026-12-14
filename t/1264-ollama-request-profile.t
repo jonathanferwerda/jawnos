@@ -106,6 +106,18 @@ is( subs::ai_ollama_predict_budget('llama3.2', 'help_assistant', {}, 'high'),
 is( subs::ai_ollama_predict_budget('deepseek-v4.1-flash:1017', 'help_assistant', {}, ''),
 	2048, 'a reasoning model with no level is told not to think, so it keeps the short budget' );
 
+# A Coding turn must land a JSON action after its reasoning, and the two share
+# the one Ollama ceiling. 8K of thought under an 8K ceiling left no room for the
+# action, so five of a run's twenty-one calls came back empty.
+is( subs::ai_ollama_predict_budget('deepseek-v4.1-flash:1017', 'coding_assistant', {}, 'high'),
+	16384, 'a coding thinking turn keeps room for its action beside the reasoning' );
+is( subs::ai_ollama_predict_budget('deepseek-v4.1-flash:1017', 'coding_assistant', {}, 'max'),
+	16384, 'the max rung takes the same coding floor' );
+is( subs::ai_ollama_predict_budget('deepseek-v4.1-flash:1017', 'coding_assistant', {}, 'low'),
+	8192, 'a low coding turn keeps the short runway' );
+is( subs::ai_ollama_predict_budget('deepseek-v4.1-flash:1017', 'coding_assistant', {}, ''),
+	8192, 'and a coding turn with no level keeps the role budget' );
+
 # ---- every provider gets the same budget (ai_chat_output_budget) ----------
 # The hosted paths used to ignore the role profile: Anthropic and Cloudflare
 # were fixed at 2048 and Google/OpenAI-compatible sent no ceiling at all, so
@@ -121,6 +133,8 @@ is( subs::ai_chat_output_budget('llama3.2', 'coding_assistant', { num_predict =>
 	32768, 'an escalation is still capped at the house ceiling' );
 is( subs::ai_chat_output_budget('deepseek-v4.1-flash:1017', 'help_assistant', {}, 'high'),
 	8192, 'a thinking hosted turn keeps room for its answer after the reasoning' );
+is( subs::ai_chat_output_budget('deepseek-v4.1-flash:1017', 'coding_assistant', {}, 'high'),
+	16384, 'a hosted coding thinking turn gets the same room for its action' );
 
 # The peer and hosted Ollama bodies carry the shared budget now, role and
 # all, instead of the flat global 8192/8192 regardless of who asked.

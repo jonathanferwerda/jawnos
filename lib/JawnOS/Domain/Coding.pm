@@ -1443,6 +1443,9 @@ sub coding_run_state_save {
 	# long run's database work for a copy nothing reads.
 	my $durable = { %{$state} };
 	my $steps = delete $durable->{'steps'};
+	# The read-only marker is local knowledge about where this list came from,
+	# not part of the run; a future load must not inherit it.
+	delete $durable->{'steps_loaded'};
 	$durable->{'steps_len'} = ref $steps eq 'ARRAY' ? scalar @{$steps} : 0;
 	# Dual-write, durable first. A missing or malformed table must never fail
 	# the live run, so the durable copy is best-effort and its own module
@@ -1505,6 +1508,14 @@ sub coding_run_state_load {
 			$state->{'steps_len'} = scalar @{$steps};
 		}
 	}
+	# These steps are the run's history read back, not this process's appends.
+	# A caller that saves this state (the manager answering a stop or a steer,
+	# the worker's own steer boundary) must update the run row without writing
+	# the list again: agent_store_run_save appends only steps a process made, and
+	# re-appending a loaded list doubled a live run's transcript and step rows
+	# (run 226, 2026-12-14: 17 steps became 34).
+	$state->{'steps_loaded'} = 1
+		if ref $state eq 'HASH' && ref $state->{'steps'} eq 'ARRAY' && scalar @{$state->{'steps'}};
 	return $state;
 }
 

@@ -1324,6 +1324,15 @@ my %ai_ollama_role_defaults = (
 );
 my %ai_ollama_role_default = ( num_ctx => 32768, num_predict => 8192 );
 
+# The output runway a role needs *beside* its reasoning on a thinking turn.
+# Ollama has one num_predict for thinking and the answer together, so the flat
+# 8192 floor left a high rung nothing to answer with once it had thought: five
+# of run 227's twenty-one calls ended at exactly 8192 tokens with no JSON, and
+# each paid a thinking-off retry (2026-12-14). Only the rungs above `low` take
+# it, and only the role that must land a JSON action; a non-thinking call, a
+# `low` turn and every other role keep the budget they had.
+our %ai_ollama_role_think_floor = ( coding_assistant => 16384 );
+
 sub ai_ollama_role_defaults {
 	my ($role) = @_;
 	$role = '' unless defined $role;
@@ -1380,7 +1389,12 @@ sub ai_ollama_predict_budget {
 	$n = $ai_ollama_num_predict unless defined $n && $n =~ /^\d+$/ && $n > 0;
 	# A reasoning turn's thinking rides the same budget; the short role budget
 	# would otherwise be spent before the answer begins.
-	$n = 8192 if $n < 8192 && &ai_model_thinks($model) && length(&ai_thinking_level($thinking));
+	my $level = &ai_thinking_level($thinking);
+	if (&ai_model_thinks($model) && length $level) {
+		$n = 8192 if $n < 8192;
+		my $floor = ($level eq 'low' || !defined $role) ? 0 : ($ai_ollama_role_think_floor{$role} // 0);
+		$n = $floor if $floor > $n;
+	}
 	$n = 32768 if $n > 32768;
 	return int($n);
 }

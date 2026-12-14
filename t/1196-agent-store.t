@@ -295,6 +295,23 @@ sub fake_rows {
 	my $loaded = subs::agent_store_run_load(77);
 	is(scalar @{ $loaded->{'steps'} || [] }, 1, 'the compact load has the shrunken list');
 	is($loaded->{'steps_len'}, 1, 'and its new count');
+
+	# A state another surface only read (a stop or a steer while the worker runs)
+	# carries steps_loaded. Saving it back updates the run row and writes no step
+	# again: re-appending the list doubled a live run's transcript and rows.
+	my $read_back = subs::agent_store_run_load(77);
+	$read_back->{'steps_loaded'} = 1;
+	$read_back->{'state'} = 'active';
+	$read_back->{'updated'} = 30;
+	my $rows_before = scalar grep { $_->{'run_id'} eq '77' } @{ $TABLES{'agent_step'} };
+	my $lines_before = subs::agent_store_transcript_count(77);
+	ok(subs::agent_store_run_save(77, $read_back), 'a loaded state saves');
+	is(scalar(grep { $_->{'run_id'} eq '77' } @{ $TABLES{'agent_step'} }), $rows_before,
+		'and writes no step row again');
+	is(subs::agent_store_transcript_count(77), $lines_before,
+		'and appends nothing to the transcript again');
+	is((grep { $_->{'id'} eq '77' } @{ $TABLES{'agent_run'} })[0]{'state'}, 'active',
+		'while the run row still updates');
 	is_deeply(subs::agent_store_run_load(999), {}, 'an unknown run is empty');
 	is(subs::agent_store_run_save('x', {}), 0, 'a non-numeric run id is refused');
 
@@ -308,8 +325,10 @@ sub fake_rows {
 		'only the steps the table does not hold are inserted');
 	like($save, qr/agent_store_transcript_append\(\$id, \$seq, \$step\)/,
 		'and each new step is appended whole to the transcript');
-	like($save, qr/if \(\$steps_n < \$from\)/,
-		'a shrunken list is the one case that starts over');
+	like($save, qr/if \(!\$loaded && \$steps_n < \$from\)/,
+		'a shrunken list is the one case that starts over, and a loaded list never deletes');
+	like($save, qr/my \$loaded = \$state->\{'steps_loaded'\}/,
+		'a state loaded back is history, not this process\'s appends');
 	like($save, qr/select count\(\*\) as n from agent_step where run_id = \?/,
 		'a fresh process starts from the rows already there');
 	like($save, qr/_agent_store_run_state_json\(\$state, \$steps_n\)/,

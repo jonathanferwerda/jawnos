@@ -791,3 +791,22 @@ been exercised. Before this is called done, in the real JawnOS WebUI:
   call. `protocols => 'digest'` is still accepted and ignored so an old caller
   cannot reintroduce the swap; `coding_protocols_call` and the digest constant
   are gone. `t/1364` and `t/1203` pin the stable head.
+
+- 2026-12-14 — Two Coding record fixes measured against a live run (worktree
+  `coding-cache-output-floor`). First, a thinking turn's reasoning and its JSON
+  action share one Ollama `num_predict`, and the flat 8,192 floor let a `high`
+  rung spend the whole ask on thought: five of run 227's twenty-one calls ended
+  at exactly 8,192 tokens with no action and each paid a thinking-off retry
+  (the 26–85-token rows, and the two low-cache rows in the dashboard).
+  `%ai_ollama_role_think_floor` now gives `coding_assistant` 16,384 on the rungs
+  above `low`; Guide, non-thinking calls and `low` turns keep what they had
+  (`t/1264`). Second, `coding_run_state_load` hands a caller the run's steps as
+  history, but `agent_store_run_save` appended whatever list it was given, so
+  the manager answering a stop or a steer wrote the same 17 steps again as
+  step 18–34 and appended 17 extra transcript lines (run 226), and a loaded list
+  shorter than the table would have deleted the run's real steps through the
+  shrink branch. A loaded state now carries `steps_loaded`: the save updates the
+  run row and appends nothing, and the marker never reaches `state_json`
+  (`t/1196`, `t/100`). The duplicate was two processes on one machine — the
+  manager and the worker — not the laptop's IDE client; `agent_run.host` was
+  `local` and every call carried one machine hash.
