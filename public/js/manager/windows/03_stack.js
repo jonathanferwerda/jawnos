@@ -861,8 +861,10 @@ function jawnosWindowsOnScreen() {
  * workspace sits over it. The app inside keeps its timer, video or canvas
  * running, and on a phone that paint is the largest steady cost. The frame
  * stays where it is (and stays hit-testable); only .window_contents pauses.
- * The next sweep samples the part of the content box that is on the glass:
- * while the window or one of its children is the top thing under a sample
+ * The next sweep samples the part of the window's own box that is on the
+ * glass, title bar and frame included: a window in a cascade is still seen
+ * through the strip that shows. While the window or one of its children is
+ * the top thing under a sample
  * point, the content is visible and runs. A window a panel or another window
  * only partly covers is still on the glass, so it keeps drawing; only a window
  * with no point of its visible box on top (a full cover, or nothing left on
@@ -881,12 +883,17 @@ function jawnosWindowContentBox(win) {
 	return rect;
 }
 
-// The part of a window's content box that is on the screen: the content box
-// clipped to the viewport. A window dragged half off an edge keeps the half
-// that still shows, so the sweep judges it by what is on the glass rather than
-// by the box it would have had in the middle of the desk.
+// The part of a window that is on the screen: the window's own box, frame and
+// navbar included, clipped to the viewport. A window dragged half off an edge
+// keeps the half that still shows. The whole window is what the check samples,
+// not just its content box: in a cascade the strip a back window still shows is
+// its title bar, and a window whose content is fully covered but whose bar is
+// on the glass is partly seen and keeps drawing. The frame also stays
+// hit-testable while the content is paused, so a paused window can never hide so
+// well that the sweep stops seeing it and leaves it blank for good.
 function jawnosWindowVisibleBox(win) {
-	var rect = jawnosWindowContentBox(win);
+	var rect = (win && win.getBoundingClientRect) ? win.getBoundingClientRect() : null;
+	if (!rect || rect.width < 2 || rect.height < 2) { rect = jawnosWindowContentBox(win); }
 	if (!rect) { return null; }
 	var vw = window.innerWidth || document.documentElement.clientWidth || 0;
 	var vh = window.innerHeight || document.documentElement.clientHeight || 0;
@@ -906,21 +913,41 @@ function jawnosWindowActuallyVisible(win) {
 	if (($win.attr('ws_visible') || '') === 'no') { return false; }
 	var rect = jawnosWindowVisibleBox(win);
 	if (!rect) { return false; }
-	// Sample the visible box, edges included. One point of the window on top is
-	// enough: a window a panel or another window only partly covers is still
-	// seen, and keeps drawing. Only when no point of its visible box is the
-	// window does the content stop.
+	// Walk the whole visible box, edges included. One sampled point of the
+	// window itself on top is enough: a window a panel or another window only
+	// partly covers is still seen, and keeps drawing; only a window with no
+	// sampled point of its box on the glass pauses. The walk hugs the edges -
+	// the title bar and the frame - because in a cascade a back window shows
+	// only a thin strip of its bar under the window in front, and a grid of
+	// interior rows (or a row read on the boundary, which falls to the element
+	// behind) steps straight over it and blanks a window that is plainly on the
+	// glass. Each edge is walked (inset a pixel, so a boundary point cannot
+	// land outside the window), and a coarse grid covers a window exposed only
+	// in the middle.
+	var stepX = Math.max(1, Math.ceil(rect.width / 16));
+	var stepY = Math.max(1, Math.ceil(rect.height / 16));
 	var xs = [];
 	var ys = [];
-	for (var i = 0; i <= 4; i++) {
-		xs.push(rect.left + (rect.width - 1) * (i / 4));
-		ys.push(rect.top + (rect.height - 1) * (i / 4));
-	}
+	var x, y;
+	for (x = rect.left; x <= rect.right; x += stepX) { xs.push(x); }
+	for (y = rect.top; y <= rect.bottom; y += stepY) { ys.push(y); }
+	var pts = [];
 	for (var a = 0; a < xs.length; a++) {
-		for (var b = 0; b < ys.length; b++) {
-			var hit = document.elementFromPoint(xs[a], ys[b]);
-			if (hit && (hit === win || win.contains(hit))) { return true; }
+		pts.push([xs[a], rect.top + 1]);
+		pts.push([xs[a], rect.bottom - 1]);
+	}
+	for (var bb = 0; bb < ys.length; bb++) {
+		pts.push([rect.left + 1, ys[bb]]);
+		pts.push([rect.right - 1, ys[bb]]);
+	}
+	for (var i = 1; i < 4; i++) {
+		for (var j = 1; j < 4; j++) {
+			pts.push([xs[Math.floor((xs.length - 1) * i / 4)], ys[Math.floor((ys.length - 1) * j / 4)]]);
 		}
+	}
+	for (var p = 0; p < pts.length; p++) {
+		var hit = document.elementFromPoint(pts[p][0], pts[p][1]);
+		if (hit && (hit === win || win.contains(hit) || (hit.closest && hit.closest('.wind') === win))) { return true; }
 	}
 	return false;
 }

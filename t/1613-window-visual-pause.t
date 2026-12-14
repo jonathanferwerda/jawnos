@@ -3,7 +3,11 @@
 #            another window or the desk background pauses its app content and
 #            its media, dispatches jawnos:window-visibility, and restores it
 #            when the window is exposed or brought forward. A window that is
-#            only partly covered, or only half on the screen, keeps drawing.
+#            only partly covered, or only half on the screen, keeps drawing;
+#            the check samples the whole window frame, so a window in a
+#            cascade (content covered, title bar showing) keeps drawing and a
+#            paused window is woken instead of staying blank behind a partly
+#            covering window.
 
 use strict;
 use warnings;
@@ -22,7 +26,9 @@ my $css = read_file("$root/public/css/manager.css");
 
 like($js, qr/function jawnosWindowActuallyVisible\(/, 'a window is checked against the glass, not just the z stack');
 like($js, qr/document\.elementFromPoint\(/, 'the check samples what is actually on top');
+like($js, qr/rect\.top \+ 1/, 'the edge walk hugs the window frame, so a thin strip in a cascade is found');
 like($js, qr/function jawnosWindowVisibleBox\(/, 'the check judges the part of the window that is on the screen');
+like($js, qr/function jawnosWindowVisibleBox\(win\) \{\s*var rect = \(win && win\.getBoundingClientRect\)/, 'the check samples the window frame, which stays hit-testable while its content is paused');
 like($js, qr/function jawnosWindowVisualSet\(/, 'the content has an explicit pause and resume');
 like($js, qr/jawnos_visual_paused/, 'the paused state is a class the CSS can see');
 like($js, qr/jawnos:window-visibility/, 'the app is told when its window is hidden and shown');
@@ -90,6 +96,14 @@ try {
 	fakeWin.getBoundingClientRect = function () { return { left: 0, top: 90, right: 100, bottom: 240, width: 100, height: 150 }; };
 	document.elementFromPoint = function (x, y) { return (y <= 99) ? fakeWin : {}; };
 	check(jawnosWindowActuallyVisible(fakeWin) === true, 'a window half off the bottom of the screen still draws its visible half');
+	fakeWin.getBoundingClientRect = function () { return { left: 0, top: 0, right: 100, bottom: 100, width: 100, height: 100 }; };
+	document.elementFromPoint = function (x, y) { return (y < 20) ? fakeWin : {}; };
+	check(jawnosWindowActuallyVisible(fakeWin) === true, 'a paused window whose frame shows through an exposed edge is woken, not left blank');
+	fakeWin.querySelector = function () { return { getBoundingClientRect: function () { return { left: 0, top: 20, right: 100, bottom: 100, width: 100, height: 80 }; } }; };
+	document.elementFromPoint = function (x, y) { return (y < 2) ? fakeWin : {}; };
+	check(jawnosWindowActuallyVisible(fakeWin) === true, 'stacking is a cascade: content fully covered but a two-pixel strip of title bar showing keeps it drawing');
+	document.elementFromPoint = function () { return {}; };
+	check(jawnosWindowActuallyVisible(fakeWin) === false, 'a cover over every point, frame included, still pauses it');
 }
 catch (e) { bad++; console.log('FAIL ' + e.message); }
 console.log(bad ? 'bad' : 'ok');

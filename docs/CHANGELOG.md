@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-14
 
+- v0.1.6011 - keep a stacked window drawing while a strip of its frame shows
 - v0.1.6009 - music MSE: log the renderer's dropped and total frame counts, so a picture fault can be told from the stream
 - v0.1.6007 - video supervisor: watch Studio preview and broadcast runs for the zero-frame wedge, like a Music stream
 - v0.1.6005 - Coding: keep the full protocols in every call, so the system prompt never swaps to a digest mid-run
