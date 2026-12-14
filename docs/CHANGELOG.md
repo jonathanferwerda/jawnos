@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-14
 
+- v0.1.6004 - Coding: send the model window append-only, so a provider prefix cache reaches the whole run
 - v0.1.6002 - video supervisor: replace an engine whose stream start never bound a sink, not only one that claims to run with no frames
 - v0.1.6001 - engine: a dead stderr cannot poison the hwaccel probe and stop every later Music stream
 - v0.1.6000 - engine: a dead stderr no longer panics the hardware probe, so a poisoned selection cannot stop every later Music stream

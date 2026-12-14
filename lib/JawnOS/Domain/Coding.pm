@@ -2324,17 +2324,27 @@ sub coding_batch_combine {
 # Every turn rebuilt the model's history from the run's line stream - the
 # thread, the task, and one ACTION/OBSERVATION pair per turn - and sent all of
 # it, so a run that read a few large files paid for them on every later call
-# (one real run reached 108k prompt tokens). The window keeps the newest turns
-# verbatim and replaces older ones with one line saying what was tried and what
-# came back. The newest observation and the task are never elided, and a step
-# that staged something for the person's yes is kept as well.
+# (one real run reached 108k prompt tokens). The window keeps turns verbatim
+# until a character budget and replaces the oldest with one line saying what was
+# tried and what came back. The newest observation and the task are never elided,
+# and a step that staged something for the person's yes is kept as well.
+#
+# The elision boundary is sticky, not a sliding `newest six'. A sliding boundary
+# rewrites the middle of the prompt every turn: the provider's prefix cache ends
+# where the first summarised turn begins, so the whole recent tail was re-read at
+# full price on every call (measured 17-54% cache on a run that should have been
+# 95%+). The caller carries `keep_from` across the run; turns stay verbatim until
+# the budget is exceeded, then a batch of the oldest is compacted at once. Between
+# compactions the prompt is append-only, so a provider cache can hold all of it.
 #
 # Only the prompt shrinks. @lines is still the run's own stream, and the durable
 # record (the state's steps, the ledger, the transcript) keeps every byte, so
 # the panel and the next thread read the whole run.
-our $coding_window_recent = 6;      # newest turns kept in full
 our $coding_window_cap = 60000;     # characters (~15k tokens): when no context is known
-our $coding_window_head = 60000;    # thread/task head ceiling (~15k tokens)
+# After a compaction, leave this share of the budget free. Filling to the brim
+# would force another one-turn compaction on the next call; the low-water mark
+# buys a run of append-only turns between batches.
+our $coding_window_compact_ratio = 0.7;
 our $coding_window_observation = 12000; # one turn's observation ceiling (~3k tokens)
 our $coding_window_summary_bytes = 220;
 # The budget's conservative ratio. English and source code run about four
@@ -2484,23 +2494,27 @@ sub coding_window_turn {
 }
 
 # The model window from the run's line stream. Returns { text, chars, full_chars,
-# steps, elided, omitted, capped, trimmed }. `recent` and `cap` may be overridden
-# for a test; `protect` is a list of turn indexes kept verbatim while the cap
-# allows them (the turns that staged a command for the person's yes). The newest
-# turn is always sent, but its observation is bounded by
-# $coding_window_observation, because it is the answer the next turn reads and a
-# single file dump must not dominate the call. The thread/task head is bounded
-# by $coding_window_head even when the model's own window is much larger.
-# `full_chars` is the stream that would have been sent without a window, so a
-# caller can count what a trim saved.
+# steps, keep_from, elided, omitted, capped, trimmed }. `cap` may be overridden
+# for a test; `keep_from` carries the first turn still sent whole across calls;
+# `protect` is a list of turn indexes kept verbatim while the cap allows them
+# (the turns that staged a command for the person's yes). The newest turn is
+# always sent, but its observation is bounded by $coding_window_observation,
+# because it is the answer the next turn reads and a single file dump must not
+# dominate the call. The thread/task head is bounded by half the window, so a
+# known model window keeps the whole thread and the 60,000-character fallback
+# still bounds an unknown one. `full_chars` is the stream that would have been
+# sent without a window, so a caller can count what a trim saved.
 sub coding_model_window {
 	my ($lines, $opt) = @_;
 	$opt = {} unless ref $opt eq 'HASH';
 	my @in = ref $lines eq 'ARRAY' ? @{$lines} : ();
-	my $recent = defined $opt->{'recent'} ? $opt->{'recent'} + 0 : $coding_window_recent;
-	$recent = 0 if $recent < 0;
 	my $cap = defined $opt->{'cap'} ? $opt->{'cap'} + 0 : $coding_window_cap;
 	$cap = 0 if $cap < 0;
+	# The first turn the window still sends whole. The caller keeps the value
+	# from one call to the next: while it does not move, the prompt is a strict
+	# prefix of the next turn's prompt and a provider cache reaches all of it.
+	my $keep_from = (defined $opt->{'keep_from'} && !ref $opt->{'keep_from'}
+		&& "$opt->{'keep_from'}" =~ /^\d+$/) ? $opt->{'keep_from'} + 0 : 0;
 	my %protect;
 	foreach my $i ( ref $opt->{'protect'} eq 'ARRAY' ? @{ $opt->{'protect'} } : () ) {
 		$protect{ $i + 0 } = 1 if defined $i && "$i" =~ /^\d+$/;
@@ -2516,13 +2530,14 @@ sub coding_model_window {
 		push @groups, [ @in[ $starts[$i] .. $end ] ];
 	}
 	my $n = scalar @groups;
+	$keep_from = 0 if $keep_from < 0;
+	$keep_from = $n if $keep_from > $n;
 	# The task is the one line the window must never lose; a history long
 	# enough to crowd the steps gives up its oldest turns instead.
 	my $task_line = '';
 	foreach my $l ( reverse @head ) { if ($l =~ /^TASK: /) { $task_line = $l; last } }
 	my $head_text = join("\n", @head);
 	my $head_room = int($cap / 2);
-	$head_room = $coding_window_head if $head_room > $coding_window_head;
 	if (length($head_text) > $head_room) {
 		my (@kept, $len);
 		$len = 0;
@@ -2535,43 +2550,76 @@ sub coding_model_window {
 		$head_text = "(older thread turns omitted from this window; the transcript keeps them)"
 			. (@kept ? "\n" . join("\n", @kept) : '');
 	}
-	# Fill the room from the newest turn backwards: the newest stays whole
-	# whatever its size, the next `recent` while they fit, then one-line
-	# summaries, then nothing (counted in one line).
-	my @out = (undef) x $n;
-	my $room = $cap - length($head_text) - 1;
-	my ($elided, $omitted, $obs_trimmed) = (0, 0, 0);
-	my $closed = 0;
-	for (my $i = $n - 1; $i >= 0; $i--) {
-		my $full = join("\n", @{ $groups[$i] });
-		my $observe = '';
-		foreach my $l ( @{ $groups[$i] } ) {
-			if (defined $l && $l =~ /^OBSERVATION: (.*)$/s) { $observe = $1; last }
+	# The one-line record of the turns before $keep_from. A protected turn (one
+	# that staged a command for the person's yes) is sent whole here; the rest
+	# are summaries. The block is stable while $keep_from is, which is what keeps
+	# the prompt append-only between compactions.
+	my $prefix_for = sub {
+		my ($upto) = @_;
+		my $budget = int($cap / 2);
+		$budget = 12000 if $budget > 12000;
+		$budget = 0 if $budget < 0;
+		my (@out, $len, $summarised, $omitted);
+		$len = 0;
+		$summarised = 0;
+		$omitted = 0;
+		for (my $i = $upto - 1; $i >= 0; $i--) {
+			my $line;
+			if ($protect{$i}) {
+				$line = &coding_window_turn(join("\n", @{ $groups[$i] }));
+			}
+			else {
+				my $observe = '';
+				foreach my $l ( @{ $groups[$i] } ) {
+					if (defined $l && $l =~ /^OBSERVATION: (.*)$/s) { $observe = $1; last }
+				}
+				$line = &coding_window_summary($groups[$i][0], $observe);
+				if ($len + length($line) + 1 > $budget) {
+					$omitted++;
+					next;
+				}
+			}
+			unshift @out, $line;
+			$len += length($line) + 1;
+			$summarised++ unless $protect{$i};
 		}
-		my $allowed = ($i == $n - 1) || $protect{$i} || (!$closed && $i >= $n - $recent);
-		if ($allowed && ($i == $n - 1 || length($full) + 1 <= $room)) {
+		my $text = join("\n", @out);
+		$text .= ($text ? "\n" : '') . "($omitted earlier step" . ($omitted == 1 ? '' : 's')
+			. ' omitted from this window; the run record keeps them)' if $omitted;
+		return ($text, $summarised, $omitted);
+	};
+	my $render = sub {
+		my ($from) = @_;
+		my ($prefix, $summarised, $omitted) = $prefix_for->($from);
+		my (@body, $obs_trimmed);
+		$obs_trimmed = 0;
+		for (my $i = $from; $i < $n; $i++) {
+			my $full = join("\n", @{ $groups[$i] });
 			my $turn = &coding_window_turn($full);
-			$out[$i] = $turn;
-			$room -= length($turn) + 1;
 			$obs_trimmed = 1 if length($turn) < length($full);
-			next;
+			push @body, $turn;
 		}
-		$closed = 1 if $allowed;
-		my $summary = &coding_window_summary($groups[$i][0], $observe);
-		if (length($summary) + 1 <= $room) {
-			$out[$i] = $summary;
-			$room -= length($summary) + 1;
-			$elided++;
+		my $text = join("\n", grep { length } ($head_text, $prefix, @body));
+		return ($text, $summarised, $omitted, $obs_trimmed);
+	};
+	my ($text, $elided, $omitted, $obs_trimmed) = $render->($keep_from);
+	# Over budget: drop whole turns from the front until the window is back under
+	# the low-water mark. Doing it in one batch (rather than one turn per call)
+	# is what leaves a stretch of append-only calls before the next cache bust.
+	# The newest turn is never dropped; if it alone overflows, the cap fallback
+	# below keeps the task and its tail.
+	if (length($text) > $cap && $keep_from < $n - 1) {
+		my $low = int($cap * $coding_window_compact_ratio);
+		$low = $cap if $low <= 0;
+		my $next = $keep_from;
+		for (my $i = $keep_from; $i < $n - 1; $i++) {
+			my ($candidate) = $render->($i);
+			$next = $i;
+			last if length($candidate) <= $low;
 		}
-		else {
-			$out[$i] = undef;
-			$omitted++;
-		}
+		$keep_from = $next;
+		($text, $elided, $omitted, $obs_trimmed) = $render->($keep_from);
 	}
-	my @body = grep { defined } @out;
-	my $text = join("\n", $head_text, @body);
-	$text .= "\n($omitted older step" . ($omitted == 1 ? '' : 's') . ' omitted from this window; the run record keeps them)'
-		if $omitted;
 	my $capped = 0;
 	if (length($text) > $cap) {
 		# Last resort: a single step bigger than the cap, or a task line and a
@@ -2588,10 +2636,11 @@ sub coding_model_window {
 		chars   => length $text,
 		full_chars => length join("\n", @in),
 		steps   => $n,
+		keep_from => $keep_from,
 		elided  => $elided,
 		omitted => $omitted,
 		capped  => $capped,
-		trimmed => ($elided || $omitted || $capped || $obs_trimmed) ? 1 : 0,
+		trimmed => ($keep_from || $elided || $omitted || $capped || $obs_trimmed) ? 1 : 0,
 	};
 }
 
@@ -2830,6 +2879,7 @@ sub coding_run_subagent {
 		# own system prompt and the output budget. Its stream is short (six
 		# turns), so this mostly matters on a small local window.
 		my $window_cap = &coding_window_cap_for($opt->{'model'}, length $system_full, $opt->{'thinking'});
+		my $window_keep_from = 0;
 		my ($batch_bounced, $batch_seen) = (0, 0);
 		my $parent = $opt->{'parent_pid'} || 0;
 		while ($turns++ < $coding_child_turns) {
@@ -2839,7 +2889,11 @@ sub coding_run_subagent {
 			my $empty_retry = 0;
 			my $parse_retry = 0;
 			my $system = &coding_protocols_call($turns, $coding_child_turns) eq 'digest' ? $system_digest : $system_full;
-			my $window_now = sub { &coding_model_window(\@lines, { cap => $window_cap }) };
+			my $window_now = sub {
+				my $w = &coding_model_window(\@lines, { cap => $window_cap, keep_from => $window_keep_from });
+				$window_keep_from = $w->{'keep_from'} if defined $w->{'keep_from'};
+				return $w;
+			};
 			my $child_thinking = &coding_thinking_for_turn($opt->{'thinking'}, $last_act, 0, 1, \%child_think_state);
 			$child_thinking = '' if $child_force_no_thinking;
 			my ($parts, $err) = $timed_model->(
@@ -4344,8 +4398,12 @@ sub coding_run_job {
 		# output budget are spent from num_ctx too, so only what is left may
 		# carry the history; the full prompt is what it is sized against
 		# because the first call sends that. A model whose window this house
-		# cannot know keeps the fixed fallback.
+		# cannot know keeps the fixed fallback. A known window carries the whole
+		# run append-only, the way OpenCode and Zed send a conversation: the
+		# provider's prefix cache makes the full history cheaper than a truncated
+		# one that misses the cache, and compaction waits for a real overflow.
 		my $window_cap = &coding_window_cap_for($model, length $system_full, $thinking);
+		my $window_keep_from = 0;
 		my @lines;
 		# The store keeps up to 200 turns; the prompt only needs the recent thread,
 		# so an old conversation cannot grow the model call without bound.
@@ -4521,7 +4579,8 @@ sub coding_run_job {
 			# call is the one the turn's history actually cost.
 			my $window_counted = 0;
 			my $window_now = sub {
-				my $w = &coding_model_window(\@lines, { protect => [ keys %staged_turn ], cap => $window_cap });
+				my $w = &coding_model_window(\@lines, { protect => [ keys %staged_turn ], cap => $window_cap, keep_from => $window_keep_from });
+				$window_keep_from = $w->{'keep_from'} if defined $w->{'keep_from'};
 				if ($w->{'trimmed'} && !$window_counted++) {
 					$state->{'window_trim'} = &coding_window_trim_note(
 						$state->{'window_trim'}, $w->{'full_chars'}, $w->{'chars'});

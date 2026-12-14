@@ -2,9 +2,10 @@
 # covers:    the two Coding-context savings - the protocols sent in full on a
 #           run's first model call and as a digest after it, and the model
 #           window that elides old observations in the prompt while the run
-#           record keeps them whole, with a cap sized from the role's context
-#           and a staged action kept verbatim; and the trim counters the run
-#           view carries and the panel's window line draws.
+#           record keeps them whole, with a sticky elision boundary that makes
+#           the prompt append-only between compactions, a cap sized from the
+#           role's context and a staged action kept verbatim; and the trim
+#           counters the run view carries and the panel's window line draws.
 
 use strict;
 use warnings;
@@ -70,8 +71,8 @@ like($coding_src, qr/my \$system = &coding_protocols_call\(\$turns, \$coding_chi
 	'a subagent does the same across its own turns');
 like($coding_src, qr/protocols => 'digest'/, 'and builds the digest prompt');
 like($coding_src, qr/my \$window_now = sub \{/, 'the model window is built instead of the whole stream');
-like($coding_src, qr/coding_model_window\(\\\@lines, \{ protect => \[ keys %staged_turn \], cap => \$window_cap \}\)/,
-	'the staged turns are protected from elision');
+like($coding_src, qr/coding_model_window\(\\\@lines, \{ protect => \[ keys %staged_turn \], cap => \$window_cap, keep_from => \$window_keep_from \}\)/,
+	'the staged turns are protected and the elision boundary is carried forward');
 like($coding_src, qr/log_writer\('coding run ' \. \$id \. ': model window trimmed to '/,
 	'a trim is logged');
 my $loader_src = read_file("$root/lib/JawnOS/Domain/Loader.pm");
@@ -92,7 +93,7 @@ for my $i (1 .. 24) {
 	push @steps, { action => $action, observation => subs::coding_step_view($obs) };
 }
 my $stream = join("\n", @lines);
-my $w = subs::coding_model_window(\@lines, {});
+my $w = subs::coding_model_window(\@lines, { cap => 11000 });
 like($w->{text}, qr/TASK-MARKER/, 'the current task stays in the window');
 like($w->{text}, qr/OBS-24-TAIL/, 'the newest observation stays verbatim');
 like($w->{text}, qr/OBS-20-TAIL/, 'the recent turns stay verbatim');
@@ -102,6 +103,41 @@ like($w->{text}, qr/STEP \(elided\): read lib\/file1\.pm -> OBS-1-HEAD/,
 ok($w->{chars} < length($stream), 'the window is smaller than the run stream');
 cmp_ok($w->{elided}, '>', 0, 'and it says how many steps it elided');
 is($w->{steps}, 24, 'every step is still counted');
+cmp_ok($w->{keep_from}, '>', 0, 'the elision boundary is reported for the next call');
+
+# The boundary is sticky: a run that carries keep_from forward gets an
+# append-only prompt, which is what lets a provider cache reach the whole
+# conversation instead of only the system prompt.
+my $stable = subs::coding_model_window(\@lines, { cap => 11000, keep_from => $w->{keep_from} });
+is($stable->{text}, $w->{text}, 'the same stream and boundary make the same window');
+my @more = (@lines,
+	'ACTION: ' . encode_json({ action => 'read', path => 'lib/file25.pm' }),
+	'OBSERVATION: OBS-25-HEAD ' . ('y' x 100) . ' OBS-25-TAIL');
+my $grown = subs::coding_model_window(\@more, { cap => 11000, keep_from => $w->{keep_from} });
+is(index($grown->{text}, $w->{text}), 0,
+	'the next turn extends the previous window byte for byte while under budget');
+
+# Under a generous budget nothing is elided at all, so a cloud model's prompt
+# is append-only for the whole run.
+my $roomy = subs::coding_model_window(\@lines, { cap => 1_000_000 });
+is($roomy->{keep_from}, 0, 'a window with room keeps every turn from the first');
+like($roomy->{text}, qr/OBS-1-TAIL/, 'including the oldest observation');
+ok(!$roomy->{trimmed}, 'and reports no trim');
+
+# A long run on a cloud-sized window is a strict prefix chain: every turn adds
+# its own ACTION/OBSERVATION and changes nothing behind it, which is what the
+# provider cache needs.
+my (@long, $keep) = ('TASK: LONG-RUN');
+my $prev = subs::coding_model_window(\@long, { cap => 2_900_000 });
+for my $i (1 .. 12) {
+	push @long, 'ACTION: ' . encode_json({ action => 'read', path => "lib/long$i.pm" }),
+		'OBSERVATION: ' . ('z' x 200) . " LONG-TAIL-$i";
+	my $cur = subs::coding_model_window(\@long, { cap => 2_900_000, keep_from => $keep });
+	$keep = $cur->{keep_from};
+	is($keep, 0, "long turn $i keeps the whole run");
+	is(index($cur->{text}, $prev->{text}), 0, "long turn $i extends the previous prompt byte for byte");
+	$prev = $cur;
+}
 
 # The durable record is untouched: only the prompt shrank.
 is(scalar @steps, 24, 'the run record still holds every step');
@@ -109,7 +145,7 @@ like($steps[0]{observation}, qr/OBS-1-HEAD/, 'including the oldest observation, 
 like($stream, qr/OBS-1-TAIL/, 'the run stream itself keeps every byte');
 
 # A step that staged something for the person's yes is never elided.
-my $staged = subs::coding_model_window(\@lines, { protect => [1], cap => 30000 });
+my $staged = subs::coding_model_window(\@lines, { protect => [1], cap => 11000 });
 like($staged->{text}, qr/OBS-2-TAIL/, 'a staged step stays verbatim while the rest elide');
 unlike($staged->{text}, qr/OBS-1-TAIL/, 'its neighbours still elide');
 
@@ -130,7 +166,8 @@ cmp_ok($big->{chars}, '<=', 4000, 'a single oversized observation is bounded too
 ok($big->{capped}, 'and the cap is what bounded it');
 
 # ---- the cost ceilings ------------------------------------------------------
-# The thread head is capped even when the model's published window is huge.
+# The thread head follows the model window: a big window keeps it whole, while
+# the unknown-context fallback still bounds it.
 my @big_head = (
 	'USER: ' . ('u' x 50000),
 	'AGENT: ' . ('a' x 50000),
@@ -139,9 +176,13 @@ my @big_head = (
 	'OBSERVATION: HEAD ' . ('h' x 100) . ' TAIL-MARKER',
 );
 my $head_window = subs::coding_model_window(\@big_head, { cap => 1_000_000 });
-cmp_ok($head_window->{chars}, '<', 70000, 'the thread head is capped on a huge model window');
-like($head_window->{text}, qr/TASK-MARKER/, 'the task survives the head cap');
+cmp_ok($head_window->{chars}, '>', 90000, 'a large model window keeps the whole thread head');
+like($head_window->{text}, qr/TASK-MARKER/, 'the task survives in the whole head');
 like($head_window->{text}, qr/TAIL-MARKER/, 'and the newest step does too');
+my $head_capped = subs::coding_model_window(\@big_head, { cap => 60000 });
+cmp_ok($head_capped->{chars}, '<', 40000, 'the unknown-context fallback still bounds the head');
+like($head_capped->{text}, qr/TASK-MARKER/, 'its task survives');
+like($head_capped->{text}, qr/TAIL-MARKER/, 'and its newest step');
 
 # One observation is bounded before the window cap, with its tail kept.
 my $one = subs::coding_window_turn(
@@ -242,7 +283,8 @@ like($js, qr/codingChatWindowLine\(p, r\.run, r\.window_trim\)/,
 	'a restored run draws it too');
 like($coding_src, qr/my \$window_cap = &coding_window_cap_for\(\$model, length \$system_full, \$thinking\)/,
 	'the run sizes its window from the role context');
-like($coding_src, qr/cap => \$window_cap \}/, 'and the window is built with that cap');
+like($coding_src, qr/cap => \$window_cap, keep_from => \$window_keep_from \}/,
+	'and the window is built with that cap and the carried boundary');
 like($coding_src, qr/coding_window_trim_note\(\n?\s*\$state->\{'window_trim'\}/,
 	'a trim updates the run counters');
 my $loader_now = read_file("$root/lib/JawnOS/Domain/Loader.pm");

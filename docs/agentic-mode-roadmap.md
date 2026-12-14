@@ -759,6 +759,22 @@ been exercised. Before this is called done, in the real JawnOS WebUI:
   so a two-turn thread carrying a large log compacts before its next run instead of being re-sent
   whole. `t/1364` and `t/1369` pin the caps and the gate.
 
+- 2026-12-14 — The model window's elision boundary is sticky, and a known
+  window carries the whole run (worktree `coding-cache-stable-window`). The
+  six-turn verbatim band slid every turn, so the prompt stopped being
+  append-only at turn seven and the provider's prefix cache ended at the first
+  summarised turn; a real run measured 17–54% cached after the early turns.
+  `coding_model_window` now takes and returns `keep_from` (the first turn still
+  sent whole): the run carries it across calls and sends every turn verbatim
+  until the model's own budget, the way OpenCode and Zed send a conversation.
+  Only a real overflow compacts, and then a batch of the oldest turns is
+  summarised at once down to a low-water mark (`coding_window_compact_ratio`,
+  70%), so every call between compactions is a strict prefix of the next. The
+  thread/task head follows the same budget (half the window) instead of a fixed
+  60,000-character ceiling; the fallback still bounds an unknown model. `t/1364`
+  covers the carried boundary, the byte-for-byte prefix across a turn, the roomy
+  case that elides nothing, and the head sizing.
+
 - 2026-12-14 — IDE Agent send retries an unreachable host (worktree
   `agent/coding-json-retry`): a peer/transport failure on
   `POST /manager/coding/heal` is retried three times after 2s/3s/5s with a
