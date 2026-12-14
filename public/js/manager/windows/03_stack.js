@@ -861,11 +861,14 @@ function jawnosWindowsOnScreen() {
  * workspace sits over it. The app inside keeps its timer, video or canvas
  * running, and on a phone that paint is the largest steady cost. The frame
  * stays where it is (and stays hit-testable); only .window_contents pauses.
- * The next sweep samples the content box: while the window or one of its
- * children is the top thing under a sample point, the content is visible and
- * runs; when a cover is over every point, the content is hidden and the app is
- * told, so a canvas or an animation loop can stop too. Bringing the window
- * forward calls the wake, which restores the content before the next paint.
+ * The next sweep samples the part of the content box that is on the glass:
+ * while the window or one of its children is the top thing under a sample
+ * point, the content is visible and runs. A window a panel or another window
+ * only partly covers is still on the glass, so it keeps drawing; only a window
+ * with no point of its visible box on top (a full cover, or nothing left on
+ * the screen) has its content hidden and the app told, so a canvas or an
+ * animation loop can stop too. Bringing the window forward calls the wake,
+ * which restores the content before the next paint.
  */
 var jawnosVisualSweepTimer = null;
 
@@ -878,25 +881,44 @@ function jawnosWindowContentBox(win) {
 	return rect;
 }
 
+// The part of a window's content box that is on the screen: the content box
+// clipped to the viewport. A window dragged half off an edge keeps the half
+// that still shows, so the sweep judges it by what is on the glass rather than
+// by the box it would have had in the middle of the desk.
+function jawnosWindowVisibleBox(win) {
+	var rect = jawnosWindowContentBox(win);
+	if (!rect) { return null; }
+	var vw = window.innerWidth || document.documentElement.clientWidth || 0;
+	var vh = window.innerHeight || document.documentElement.clientHeight || 0;
+	if (!vw || !vh) { return null; }
+	var left = Math.max(rect.left, 0);
+	var top = Math.max(rect.top, 0);
+	var right = Math.min(rect.right, vw);
+	var bottom = Math.min(rect.bottom, vh);
+	if (right - left < 2 || bottom - top < 2) { return null; }
+	return { left: left, top: top, right: right, bottom: bottom, width: right - left, height: bottom - top };
+}
+
 function jawnosWindowActuallyVisible(win) {
 	if (!win || !document || document.hidden) { return false; }
 	var $win = $(win);
 	if (!$win.length || !$win.is(':visible') || $win.hasClass('jawnos_ws_away')) { return false; }
 	if (($win.attr('ws_visible') || '') === 'no') { return false; }
-	var rect = jawnosWindowContentBox(win);
+	var rect = jawnosWindowVisibleBox(win);
 	if (!rect) { return false; }
-	var vw = window.innerWidth || document.documentElement.clientWidth || 0;
-	var vh = window.innerHeight || document.documentElement.clientHeight || 0;
-	if (!vw || !vh || rect.bottom <= 0 || rect.right <= 0 || rect.top >= vh || rect.left >= vw) {
-		return false;
+	// Sample the visible box, edges included. One point of the window on top is
+	// enough: a window a panel or another window only partly covers is still
+	// seen, and keeps drawing. Only when no point of its visible box is the
+	// window does the content stop.
+	var xs = [];
+	var ys = [];
+	for (var i = 0; i <= 4; i++) {
+		xs.push(rect.left + (rect.width - 1) * (i / 4));
+		ys.push(rect.top + (rect.height - 1) * (i / 4));
 	}
-	var xs = [rect.left + rect.width * 0.2, rect.left + rect.width * 0.5, rect.left + rect.width * 0.8];
-	var ys = [rect.top + rect.height * 0.2, rect.top + rect.height * 0.5, rect.top + rect.height * 0.8];
-	for (var i = 0; i < xs.length; i++) {
-		for (var j = 0; j < ys.length; j++) {
-			var x = Math.max(0, Math.min(vw - 1, xs[i]));
-			var y = Math.max(0, Math.min(vh - 1, ys[j]));
-			var hit = document.elementFromPoint(x, y);
+	for (var a = 0; a < xs.length; a++) {
+		for (var b = 0; b < ys.length; b++) {
+			var hit = document.elementFromPoint(xs[a], ys[b]);
 			if (hit && (hit === win || win.contains(hit))) { return true; }
 		}
 	}

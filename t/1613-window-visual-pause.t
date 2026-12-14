@@ -2,7 +2,8 @@
 # covers:    A window that is front of the stack but fully covered by a panel,
 #            another window or the desk background pauses its app content and
 #            its media, dispatches jawnos:window-visibility, and restores it
-#            when the window is exposed or brought forward.
+#            when the window is exposed or brought forward. A window that is
+#            only partly covered, or only half on the screen, keeps drawing.
 
 use strict;
 use warnings;
@@ -21,6 +22,7 @@ my $css = read_file("$root/public/css/manager.css");
 
 like($js, qr/function jawnosWindowActuallyVisible\(/, 'a window is checked against the glass, not just the z stack');
 like($js, qr/document\.elementFromPoint\(/, 'the check samples what is actually on top');
+like($js, qr/function jawnosWindowVisibleBox\(/, 'the check judges the part of the window that is on the screen');
 like($js, qr/function jawnosWindowVisualSet\(/, 'the content has an explicit pause and resume');
 like($js, qr/jawnos_visual_paused/, 'the paused state is a class the CSS can see');
 like($js, qr/jawnos:window-visibility/, 'the app is told when its window is hidden and shown');
@@ -72,8 +74,11 @@ try {
 		};
 	};
 	eval(grab('jawnosWindowContentBox'));
+	eval(grab('jawnosWindowVisibleBox'));
 	eval(grab('jawnosWindowActuallyVisible'));
 	check(jawnosWindowActuallyVisible(fakeWin) === true, 'the window itself on top is visible');
+	document.elementFromPoint = function (x, y) { return (y >= 50) ? fakeWin : {}; };
+	check(jawnosWindowActuallyVisible(fakeWin) === true, 'a partly covered window keeps drawing through its exposed half');
 	document.elementFromPoint = function () { return {}; };
 	check(jawnosWindowActuallyVisible(fakeWin) === false, 'a cover over every sample point pauses it');
 	document.elementFromPoint = function () { return fakeWin; };
@@ -82,6 +87,9 @@ try {
 	document.hidden = false;
 	fakeWin.getBoundingClientRect = function () { return { left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0 }; };
 	check(jawnosWindowActuallyVisible(fakeWin) === false, 'an off-screen window is not visible');
+	fakeWin.getBoundingClientRect = function () { return { left: 0, top: 90, right: 100, bottom: 240, width: 100, height: 150 }; };
+	document.elementFromPoint = function (x, y) { return (y <= 99) ? fakeWin : {}; };
+	check(jawnosWindowActuallyVisible(fakeWin) === true, 'a window half off the bottom of the screen still draws its visible half');
 }
 catch (e) { bad++; console.log('FAIL ' + e.message); }
 console.log(bad ? 'bad' : 'ok');
