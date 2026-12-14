@@ -249,6 +249,26 @@ subs::preload('render_in_subprocess');
 	ok(!help::ledger_intent_plan(q{i bought a book for $20 before tax},
 		{ %opts, known_apps => { book => 1 } }),
 		'before tax with no rate and nothing remembered stays with the model');
+
+	# "after tax" / "tax included" is the inclusive spelling, and
+	# "tax on top" the pre-tax one; either still needs a price for its tax
+	my $after_tax_sale = help::ledger_intent_plan(
+		q{make a transaction for tablet for $275, income, after tax with 13% tax}, \%opts);
+	is($after_tax_sale->{'params'}{'tax'}, '31.64', 'after tax reads inclusive: tax inside $275');
+	is($after_tax_sale->{'params'}{'total'}, '275.00', 'and the gross total stands');
+	my $on_top_sale = help::ledger_intent_plan(
+		q{make a transaction for tablet for $250, income, tax on top with 13% tax}, \%opts);
+	is($on_top_sale->{'params'}{'total'}, '282.50', 'tax on top reads pre-tax: total grows');
+	ok(!help::ledger_intent_plan(q{i bought a book for $20 after tax},
+		{ %opts, known_apps => { book => 1 } }),
+		'after tax with no rate and nothing remembered stays with the model');
+	my $after_tax_shop = help::ledger_intent_plan(
+		q{i bought groceries, 600g of ground beef for $6.97 after tax, 1l of milk for $4.69 after tax},
+		{ %opts, known_apps => { groceries => 1 },
+			item_tax_codes => { ground_beef => [ 'HST' ], milk => [] },
+			tax_catalog => [ { code => 'HST', name => 'HST', rate => 13 } ] });
+	is($after_tax_shop->{'params'}{'tax'}, '0.80', 'per-item after tax is inclusive too');
+	is($after_tax_shop->{'params'}{'total'}, '-11.66', 'with the gross total unchanged');
 	ok(!help::ledger_intent_plan(q{transfer $50 from cash to koho}, \%opts), 'a transfer is not this plan');
 }
 

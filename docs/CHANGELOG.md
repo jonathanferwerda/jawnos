@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-14
 
+- v0.1.5980 - guide ledger: recognise after-tax inclusive and tax-on-top phrasings
 - v0.1.5979 - thejawn desktop bubble: tap opens chat with Ask and close, last two turns
 - v0.1.5978 - ide defaults: thinking Default (unset) option so saving defaults cannot pin thinking off
 - v0.1.5977 - guide ledger: before-tax and plus-tax pricing adds computed tax on top

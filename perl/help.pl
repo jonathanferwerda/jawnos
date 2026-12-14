@@ -4598,7 +4598,7 @@ sub _ledger_items {
 		$s =~ s/^and\s+//;
 		next unless length $s;
 		if ($s =~ /\$\s*\d/) {
-			if ($s =~ /^(?:(\d+(?:\.\d+)?)\s*(mg|g|kg|oz|lbs?|ml|l)\b\s*)?(?:of\s+)?(.+?)\s+(?:for\s+)?\$\s*(\d+(?:[.,]\d{1,2})?)\s*(?:dollars?|bucks?|usd|cad)?(?:\s+(?:before\s+tax(?:es)?|plus\s+tax(?:es)?|pre[-\s]?tax|exclud(?:e|ing)\s+tax(?:es)?|plus\s+\d+(?:\.\d+)?\s*%\s*tax(?:es)?))?\s*$/) {
+			if ($s =~ /^(?:(\d+(?:\.\d+)?)\s*(mg|g|kg|oz|lbs?|ml|l)\b\s*)?(?:of\s+)?(.+?)\s+(?:for\s+)?\$\s*(\d+(?:[.,]\d{1,2})?)\s*(?:dollars?|bucks?|usd|cad)?(?:\s+(?:before\s+tax(?:es)?|plus\s+tax(?:es)?|pre[-\s]?tax|exclud(?:e|ing)\s+tax(?:es)?|plus\s+\d+(?:\.\d+)?\s*%\s*tax(?:es)?|tax\s+on\s+top|after\s+tax(?:es)?|tax\s+(?:included|inclusive)|includ(?:e|ing)\s+tax(?:es)?))?\s*$/) {
 				my ($qty, $unit, $name, $price) = ($1, $2, $3, $4);
 				$name =~ s/^\s+|\s+$//g;
 				$name =~ s/\s+(?:cash|paid|no\s+tax|tax\s+free)\b.*$//;
@@ -4856,13 +4856,17 @@ sub ledger_intent_plan {
 	if (!$no_tax && $flat =~ /(\d+(?:\.\d+)?)\s*%\s*tax(?:es)?\b/) {
 		$explicit_rate = 0 + $1;
 	}
-	# "before tax" / "plus tax" says the spoken figure excludes tax:
-	# the tax is added on top instead of taken out of it
+	# "before tax" / "plus tax" / "tax on top" says the spoken figure
+	# excludes tax: the tax is added on top instead of taken out of it.
+	# "after tax" / "tax included" says the opposite, the inclusive
+	# default, spelled out.
 	my $pre_tax = (!$no_tax
-		&& $flat =~ /\b(?:before\s+tax(?:es)?|pre[-\s]?tax|exclud(?:e|ing)\s+tax(?:es)?|plus\s+tax(?:es)?|plus\s+\d+(?:\.\d+)?\s*%\s*tax(?:es)?|tax\s+(?:extra|added))\b/) ? 1 : 0;
-	# a bare tax word prices nothing by itself; pre-tax phrasing with
+		&& $flat =~ /\b(?:before\s+tax(?:es)?|pre[-\s]?tax|exclud(?:e|ing)\s+tax(?:es)?|plus\s+tax(?:es)?|plus\s+\d+(?:\.\d+)?\s*%\s*tax(?:es)?|tax\s+(?:extra|added|on\s+top)|on\s+top\s+of\s+tax(?:es)?)\b/) ? 1 : 0;
+	my $after_tax = (!$no_tax && !$pre_tax
+		&& $flat =~ /\b(?:after\s+tax(?:es)?|tax\s+(?:included|inclusive)|includ(?:e|ing)\s+tax(?:es)?)\b/) ? 1 : 0;
+	# a bare tax word prices nothing by itself; tax phrasing with
 	# remembered codes (below) may still price, or it declines there
-	return undef if !$no_tax && !$pre_tax && !defined $explicit_rate && $flat =~ /\btax(?:es)?\b/;
+	return undef if !$no_tax && !$pre_tax && !$after_tax && !defined $explicit_rate && $flat =~ /\btax(?:es)?\b/;
 
 	my $movement;
 	if ($flat =~ /\brefund(?:ed)?\b/) {
@@ -4968,10 +4972,10 @@ sub ledger_intent_plan {
 		}
 	}
 
-	# "before tax" promises tax on top; with no rate and no remembered
-	# codes to price it, that stays with the model rather than booking
-	# the pre-tax figure as the whole total
-	return undef if $pre_tax && !$tax_priced;
+	# tax phrasing ("before tax", "after tax") promises a tax figure;
+	# with no rate and no remembered codes to price it, that stays
+	# with the model rather than booking a wrong tax of zero
+	return undef if ($pre_tax || $after_tax) && !$tax_priced;
 
 	my $accounts = ref $opts->{'accounts'} eq 'ARRAY' ? $opts->{'accounts'} : &ledger_accounts();
 	my $account;
