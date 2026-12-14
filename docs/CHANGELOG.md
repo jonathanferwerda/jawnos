@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-14
 
+- v0.1.5866 - phone: the overlay listening ring and badge are drawn natively around the face
 - v0.1.5864 - music: native state follows the live sink port
 - v0.1.5863 - music: native page path and live rect tracking
 - v0.1.5862 - desktop: the native picture maps before it plays and prefers hardware H.264

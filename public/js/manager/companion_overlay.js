@@ -277,6 +277,12 @@ function thejawnOverlayApplyVoice(reading) {
 	var listening = !!(reading && reading.listening);
 	host.classList.toggle('jawn_overlay_listening', listening);
 	host.classList.toggle('jawn_overlay_hearing', !!(reading && reading.hearing));
+	/* The page's own ring is clipped by the small transparent window; the
+	   native window draws the same ring and badge around the face. */
+	var bridge = thejawnOverlayBridge();
+	if (bridge && typeof bridge.listening === 'function') {
+		try { bridge.listening(listening); } catch (e) { /* the ring is native */ }
+	}
 }
 
 function thejawnOverlayVoiceTick() {
