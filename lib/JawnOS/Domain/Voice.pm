@@ -183,13 +183,13 @@ sub voice_widget_start {
 				open STDERR, '>&STDOUT';
 				exec($widget, '--desktop-pid', $desktop) or POSIX::_exit(1);
 			}
-			return _wait_widget_running(2.0) ? 1 : 0;
+			return _wait_widget_running(5.0) ? 1 : 0;
 		}
 	}
 	if (-f _widget_unit()) {
 		my ($failed) = _run(8, 'systemctl', '--user', 'start', 'jawnos-voice-widget.service');
 		return 0 if $failed;
-		return _wait_widget_running(2.0) ? 1 : 0;
+		return _wait_widget_running(5.0) ? 1 : 0;
 	}
 	return 0;
 }
