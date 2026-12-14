@@ -4368,14 +4368,52 @@ sub _ledger_named_account {
 	my ($flat, $accounts) = @_;
 	$accounts = &ledger_accounts() unless ref $accounts eq 'ARRAY';
 	return undef unless ref $accounts eq 'ARRAY' && @{$accounts};
+	# chequing/checking/cheque are one account word however it is said
+	my $word_re = sub {
+		my ($w) = @_;
+		return '(?:chequing|checking|cheque)' if $w eq 'chequing';
+		return quotemeta($w);
+	};
 	foreach my $acct ( sort { length($b) <=> length($a) || $a cmp $b } @{$accounts} ) {
 		next unless defined $acct && length $acct;
 		my $words = $acct;
 		$words =~ s/_/ /g;
-		my $re = join('\\s+', map { quotemeta($_) } split /\s+/, $words);
+		my $re = join('\\s+', map { $word_re->($_) } split /\s+/, $words);
 		return $acct if $flat =~ /(?<![a-z0-9])$re(?![a-z0-9])/;
 	}
-	return undef;
+	# a search match, only inside an account phrase ("from libro",
+	# "my chequing account"): the phrase's words name part of exactly
+	# one account's name, so "libro" alone finds libro_chequing. A
+	# phrase matching several accounts, or none, names nothing here
+	# and the caller asks or defaults as before.
+	my @phrases;
+	while ($flat =~ /\b(?:from|into|to|in|with|using|via)\s+(?:my\s+|the\s+)?([a-z0-9][a-z0-9 &_'-]*?)(?=,|$|\s+(?:for|no\s+tax|before\s+tax|after\s+tax|plus\s+tax|at)\b)/g) {
+		push @phrases, $1;
+	}
+	while ($flat =~ /([a-z0-9][a-z0-9 &_'-]*?)\s+(?:account|acct)\b/g) {
+		push @phrases, $1;
+	}
+	return undef unless scalar @phrases;
+	my %candidate;
+	foreach my $acct (@{$accounts}) {
+		next unless defined $acct && length $acct;
+		my %awords = map { $_ => 1 } split /[\s_]+/, lc $acct;
+		foreach my $phrase (@phrases) {
+			my @tokens = grep { length $_ >= 3 && $_ ne 'account' && $_ ne 'acct' }
+				map { $_ eq 'checking' || $_ eq 'cheque' ? 'chequing' : $_ }
+				split /[^a-z0-9]+/, lc $phrase;
+			next unless scalar @tokens;
+			my $fits = 1;
+			foreach my $tok (@tokens) {
+				my ($hit) = grep { $_ eq $tok || index($_, $tok) == 0 } keys %awords;
+				$fits = 0 unless defined $hit;
+				last unless $fits;
+			}
+			$candidate{$acct} = 1 if $fits;
+		}
+	}
+	my @found = keys %candidate;
+	return scalar @found == 1 ? $found[0] : undef;
 }
 
 # The account the money moved through: the longest named account wins, else the
@@ -4598,15 +4636,16 @@ sub _ledger_items {
 		$s =~ s/^and\s+//;
 		next unless length $s;
 		if ($s =~ /\$\s*\d/) {
-			if ($s =~ /^(?:(\d+(?:\.\d+)?)\s*(mg|g|kg|oz|lbs?|ml|l)\b\s*)?(?:of\s+)?(.+?)\s+(?:for\s+)?\$\s*(\d+(?:[.,]\d{1,2})?)\s*(?:dollars?|bucks?|usd|cad)?(?:\s+(?:before\s+tax(?:es)?|plus\s+tax(?:es)?|pre[-\s]?tax|exclud(?:e|ing)\s+tax(?:es)?|plus\s+\d+(?:\.\d+)?\s*%\s*tax(?:es)?|tax\s+on\s+top|after\s+tax(?:es)?|tax\s+(?:included|inclusive)|includ(?:e|ing)\s+tax(?:es)?))?\s*$/) {
-				my ($qty, $unit, $name, $price) = ($1, $2, $3, $4);
+			if ($s =~ /^(?:(\d+(?:\.\d+)?|two|three|four|five|six|seven|eight|nine|ten)\s+(?:x\s+)?)?(?:(\d+(?:\.\d+)?)\s*(mg|g|kg|oz|lbs?|ml|l)\b\s*)?(?:of\s+)?(.+?)\s+(?:for\s+)?\$\s*(\d+(?:[.,]\d{1,2})?)\s*(?:dollars?|bucks?|usd|cad)?(?:\s+(?:before\s+tax(?:es)?|plus\s+tax(?:es)?|pre[-\s]?tax|exclud(?:e|ing)\s+tax(?:es)?|plus\s+\d+(?:\.\d+)?\s*%\s*tax(?:es)?|tax\s+on\s+top|after\s+tax(?:es)?|tax\s+(?:included|inclusive)|includ(?:e|ing)\s+tax(?:es)?))?\s*$/) {
+				my ($count, $qty, $unit, $name, $price) = ($1, $2, $3, $4, $5);
 				$name =~ s/^\s+|\s+$//g;
 				$name =~ s/\s+(?:cash|paid|no\s+tax|tax\s+free)\b.*$//;
 				$name =~ s/\s+(?:a|an|the)\s*$//;
 				next unless length $name && $price > 0;
 				$price =~ s/,/./;
-				my $label = defined $qty && length $qty
-					? "$qty$unit $name" : $name;
+				my $label = $name;
+				$label = "$qty$unit $label" if defined $qty && length $qty;
+				$label = "$count x $label" if defined $count && length $count;
 				push @items, { label => $label, name => $name, price => 0 + $price };
 				$total += $price;
 				next;
@@ -4617,6 +4656,7 @@ sub _ledger_items {
 			&& $s =~ /\b(?:bought|buy|buys|sold|sell|sells|purchased?|purchasing|transaction|expense|income)\s+(?:a|an|the|my|our|your)?\s*([a-z][a-z0-9 &'._-]*)$/) {
 			$seed = $1;
 			$seed =~ s/\s+(?:on|at)\s+(?:\d|jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec|yesterday|today|tomorrow|tonight|last|next).*$//;
+			$seed =~ s/\s+(?:at|from)\s+(?:the\s+)?.*$//;
 			$seed =~ s/^\s+|\s+$//g;
 		}
 	}
@@ -4680,6 +4720,27 @@ sub _ledger_tax_entries {
 	return $entries;
 }
 
+# A count at the front of an item ("two books", "2 x milk") as
+# (quantity, noun); the noun alone is the item. Counts in a
+# multi-item list stay in each item's label instead, because
+# record_spend has one quantity slot for the whole transaction.
+sub _ledger_quantity {
+	my ($item) = @_;
+	return (undef, $item) unless defined $item && length $item;
+	my %word = (one => 1, two => 2, three => 3, four => 4, five => 5, six => 6,
+		seven => 7, eight => 8, nine => 9, ten => 10, eleven => 11, twelve => 12,
+		thirteen => 13, fourteen => 14, fifteen => 15, sixteen => 16,
+		seventeen => 17, eighteen => 18, nineteen => 19, twenty => 20, a => 1, an => 1);
+	if ($item =~ /^(\d+(?:\.\d+)?|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty)\s+(?:x\s+)?([a-z][a-z0-9 &'._-]*)$/
+		&& $2 !~ /^(?:g|kg|mg|ml|l|oz)\b/) {
+		my $qty = $word{$1} // $1;
+		my $noun = $2;
+		$noun =~ s/^\s+|\s+$//g;
+		return ($qty, $noun) if length $noun;
+	}
+	return (undef, $item);
+}
+
 # The action a set of read parts becomes. Shared by the complete plan and the
 # draft answer so the sign and the tax switch are decided in one place.
 sub _ledger_action {
@@ -4706,6 +4767,8 @@ sub _ledger_action {
 		has_tax  => $has_tax,
 		tax      => $has_tax eq 'on' ? sprintf('%.2f', abs(0 + ($parts->{'tax'} // 0))) : '0',
 	);
+	$params{'quantity'} = $parts->{'quantity'}
+		if defined $parts->{'quantity'} && $parts->{'quantity'} =~ /^-?\d+(?:\.\d+)?$/;
 	$params{'item'} = $parts->{'item'} if defined $parts->{'item'} && length $parts->{'item'};
 	$params{'vendor'} = $parts->{'vendor'} if defined $parts->{'vendor'} && length $parts->{'vendor'};
 	$params{'currency'} = $parts->{'currency'} if defined $parts->{'currency'} && length $parts->{'currency'};
@@ -4799,6 +4862,17 @@ sub ledger_draft_answer {
 	}
 
 	return undef unless $answered;
+
+	# a held vendor that is really the answered account ("from the
+	# card", answered "gift card") was the account phrase, not a who
+	if (defined $parts{'account'} && defined $parts{'vendor'} && length $parts{'vendor'}) {
+		my %awords = map { $_ => 1 } split /[\s_]+/, lc $parts{'account'};
+		my @vwords = grep { length }
+			map { $_ eq 'checking' || $_ eq 'cheque' ? 'chequing' : $_ }
+			split /[^a-z0-9]+/, lc $parts{'vendor'};
+		delete $parts{'vendor'} if scalar @vwords
+			&& !grep { !$awords{$_} && $_ ne 'account' } @vwords;
+	}
 
 	if (keys %missing) {
 		my %draft = %{ $draft };
@@ -4894,6 +4968,7 @@ sub ledger_intent_plan {
 	# the turn with the model.
 	my $multi = _ledger_items($flat);
 	my ($item, $vendor, $app);
+	my $quantity;
 	my $tax_total = 0;
 	my $gross_total;
 	my $tax_priced = 0;
@@ -4939,6 +5014,11 @@ sub ledger_intent_plan {
 	else {
 		return undef unless defined $amount && $amount > 0;
 		$item = _ledger_item($flat);
+		my ($qty, $noun) = _ledger_quantity($item);
+		if (defined $qty) {
+			$quantity = $qty;
+			$item = $noun;
+		}
 		$vendor = _ledger_vendor($flat);
 		# A shape with no item and no vendor has no category to file it under; the
 		# model (with the account hint) keeps that turn and can ask.
@@ -4978,14 +5058,26 @@ sub ledger_intent_plan {
 	return undef if ($pre_tax || $after_tax) && !$tax_priced;
 
 	my $accounts = ref $opts->{'accounts'} eq 'ARRAY' ? $opts->{'accounts'} : &ledger_accounts();
+	# "from libro" named the account, not a vendor: when the vendor
+	# words are the named account's own words, there is no vendor here
+	my $named_account = _ledger_named_account($flat, $accounts);
+	if (defined $named_account && defined $vendor && length $vendor) {
+		my %awords = map { $_ => 1 } split /[\s_]+/, lc $named_account;
+		my @vwords = grep { length }
+			map { $_ eq 'checking' || $_ eq 'cheque' ? 'chequing' : $_ }
+			split /[^a-z0-9]+/, lc $vendor;
+		$vendor = undef if scalar @vwords
+			&& !grep { !$awords{$_} && $_ ne 'account' } @vwords;
+	}
 	my $account;
 	if ($opts->{'ask_missing'}) {
-		$account = _ledger_named_account($flat, $accounts);
+		$account = $named_account;
 		if (!defined $account && ref $accounts eq 'ARRAY' && @{$accounts} > 1) {
 			my %parts = (
 				movement => $movement, amount => $amount, item => $item, vendor => $vendor,
 				app => $app, currency => $currency, when => _ledger_when($flat, $opts),
 				items => (ref $multi eq 'HASH' ? $multi->{'items'} : undef),
+				quantity => $quantity,
 				has_tax => ($tax_total > 0 ? 'on' : 'off'), tax => $tax_total, gross => $gross_total,
 			);
 			my $text = _ledger_ask_text($accounts);
@@ -5013,6 +5105,7 @@ sub ledger_intent_plan {
 		item     => $item, vendor => $vendor, app => $app,
 		currency => $currency, when => _ledger_when($flat, $opts),
 		items    => (ref $multi eq 'HASH' ? $multi->{'items'} : undef),
+		quantity => $quantity,
 		has_tax  => ($tax_total > 0 ? 'on' : 'off'), tax => $tax_total, gross => $gross_total,
 	);
 	return _ledger_action(\%parts);

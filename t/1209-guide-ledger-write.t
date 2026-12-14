@@ -272,6 +272,50 @@ subs::preload('render_in_subprocess');
 	ok(!help::ledger_intent_plan(q{transfer $50 from cash to koho}, \%opts), 'a transfer is not this plan');
 }
 
+# ------------------------------------------- account search, quantity, store
+# "from libro" finds libro_chequing by search match inside an account
+# phrase (checking spelled either way); an ambiguous partial asks. A
+# count in front of the item fills quantity. A store in the same
+# breath is the vendor, single or multi-item.
+{
+	my %opts = ( accounts => [ 'cash', 'koho', 'libro_chequing', 'gift_card' ],
+		known_apps => { book => 1, milk => 1, groceries => 1 } );
+	for my $say (
+		q{i bought a book for $20 from libro, no tax},
+		q{i bought a book for $20 from my chequing account, no tax},
+		q{i bought a book for $20 from libro checking, no tax},
+	) {
+		my $plan = help::ledger_intent_plan($say, { %opts, ask_missing => 1 });
+		is($plan->{'params'}{'account'}, 'libro_chequing', "search match finds the account: $say");
+		ok(!defined $plan->{'params'}{'vendor'}, 'and the account phrase is not booked as vendor');
+	}
+	my $amb = help::ledger_intent_plan(q{i bought a book for $20 from the card, no tax},
+		{ accounts => [ 'cash', 'gift_card', 'bank_card' ], known_apps => { book => 1 }, ask_missing => 1 });
+	is($amb->{'action'}, 'ask', 'a partial matching two accounts asks which');
+	my $amb_done = help::ledger_draft_answer($amb->{'draft'}, 'gift card',
+		{ accounts => [ 'cash', 'gift_card', 'bank_card' ] });
+	is($amb_done->{'params'}{'account'}, 'gift_card', 'the answer completes it');
+	ok(!defined $amb_done->{'params'}{'vendor'}, 'and the held account phrase drops as vendor');
+
+	my $two = help::ledger_intent_plan(q{i bought two books for $20 cash, no tax}, \%opts);
+	is($two->{'params'}{'quantity'}, 2, 'two books fills the quantity slot');
+	is($two->{'params'}{'item'}, 'books', 'the count is not part of the item');
+	my $two_x = help::ledger_intent_plan(q{i bought 2 x milk for $9.38 cash, no tax}, \%opts);
+	is($two_x->{'params'}{'quantity'}, '2', '2 x fills it too');
+	is($two_x->{'params'}{'item'}, 'milk', 'and milk is the item');
+
+	my $stored = help::ledger_intent_plan(q{i bought milk at the corner shop for $5 cash, no tax}, \%opts);
+	is($stored->{'params'}{'vendor'}, 'corner shop', 'a store in the same breath is the vendor');
+	my $stored_shop = help::ledger_intent_plan(
+		q{i bought groceries at the corner shop, 600g of ground beef for $6.97, 1l of milk for $4.69}, \%opts);
+	is($stored_shop->{'params'}{'vendor'}, 'corner shop', 'also for a multi-item list');
+	is($stored_shop->{'params'}{'app'}, 'groceries', 'with groceries still the category');
+	my $counted = help::ledger_intent_plan(
+		q{i bought groceries, 2 x milk for $9.38, three eggs for $3.00}, \%opts);
+	is($counted->{'params'}{'item'}, '2 x milk, three x eggs',
+		'counts in a list stay in each item label');
+}
+
 # ---------------------------------------------------------------- the draft ask
 # A clear write that names no account in a house with more than one asks which
 # it is instead of guessing cash. The partial draft is kept so the next line
