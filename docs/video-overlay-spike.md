@@ -68,6 +68,28 @@ perl -Ilib -MJawnOS::Video::Engine -MJSON::PP -e \
   'print encode_json(JawnOS::Video::Engine::video_engine_command({cmd=>"video",action=>"stop"})),"\n"'
 ```
 
+## Measuring an A/B
+
+`scripts/native_overlay_bench.py` samples the native process set for a fixed
+window and prints a stable table, so the same measurement can be taken for the
+MSE path and the native overlay path:
+
+```sh
+# MSE: play a Music video in the normal window for the whole sample window
+python3 scripts/native_overlay_bench.py --label mse --seconds 20
+
+# native: start the spike, play the same video, then sample
+python3 scripts/native_overlay_bench.py --label native --seconds 20
+```
+
+The tool is read-only (it reads `/proc` only) and never starts, stops or
+signals a process. CPU is a percentage of one core, so a multi-threaded
+decoder can print above 100%; RSS is resident MiB from `statm`. The header
+states `nproc` and the load average, rows are sorted by CPU, and `--json`
+prints the same data for a scripted comparison. `--pattern` replaces the
+default set: `jawnos-desktop`, `QtWebEngineProcess`, `jawn-video`,
+`jawn-audio`, `ffmpeg`, `video_overlay_spike`, `Xorg`.
+
 ## What is deliberately missing
 
 - **No window tracking.** The spike takes one rect, not the live `#video` box.
