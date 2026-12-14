@@ -1523,6 +1523,9 @@ function thejawnBubbleStep(n, seq, run) {
 	}
 	var model = $.trim($('.assistant_model').first().text() || '');
 	if (!model && $('#help_model').length) { model = $('#help_model').val() || ''; }
+	/* A host that keeps the bubble outside the page (the phone overlay) knows
+	   the house's selected model even when no Help window is mounted. */
+	if (!model) { model = window.jawnosCompanionGuideModel || ''; }
 	var context = (typeof helpContextNow === 'function') ? helpContextNow() : {};
 	$.ajax({
 		url: '/manager/help/act',
