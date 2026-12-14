@@ -211,6 +211,9 @@ function thejawnOverlayAvoid(layout) {
 	if (Date.now() < thejawnOverlayManualUntil) { return; }
 	var metrics = thejawnOverlayMetrics();
 	if (!metrics || !metrics.width || !metrics.height) { return; }
+	/* A drag or the menu's number 1 pin is the person's choice; the auto-move
+	   leaves it alone while the native window says it is manual. */
+	if (metrics.manual) { thejawnOverlayBlockedSince = 0; return; }
 	var page = layout.screen || {};
 	var vw = thejawnOverlayNum(page.w, thejawnOverlayNum(metrics.screenWidth, 0));
 	var vh = thejawnOverlayNum(page.h, thejawnOverlayNum(metrics.screenHeight, 0));
@@ -309,6 +312,28 @@ function thejawnOverlayStateTick() {
 }
 
 /* --- mount -------------------------------------------------------------- */
+
+/* The context menu's "Change outfit" acts on the face already on the glass:
+   step through the wardrobe once and hold that coat, as the page companion
+   does, without waiting for the day's rotation. */
+function thejawnOverlayNextOutfit() {
+	var svg = document.querySelector('#jawn_companion_overlay svg');
+	if (!svg || typeof thejawnFaceMount !== 'function') { return; }
+	var list = (typeof THEJAWN_OUTFITS !== 'undefined' && THEJAWN_OUTFITS.length)
+		? THEJAWN_OUTFITS : [];
+	if (!list.length) { return; }
+	var current = String(svg.getAttribute('data-outfit') || '');
+	var index = list.indexOf(current);
+	index = (index < 0) ? 0 : ((index + 1) % list.length);
+	thejawnFaceMount(svg, {
+		mood: thejawnOverlayBody('data-mood') || 'calm',
+		outfit: list[index],
+		daily: false,
+		motion: thejawnOverlayBody('data-status') || 'active'
+	});
+	thejawnOverlayLog('outfit ' + list[index]);
+}
+if (typeof window !== 'undefined') { window.jawnosOverlayNextOutfit = thejawnOverlayNextOutfit; }
 
 function thejawnOverlayMount() {
 	var body = document.body;
