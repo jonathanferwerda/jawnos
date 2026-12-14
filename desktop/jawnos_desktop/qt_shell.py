@@ -79,6 +79,52 @@ EXTERNAL_SCHEMES = frozenset({
 LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
 
 
+def url_origin(url):
+    """The exact http(s) origin of ``url``: scheme://host[:port], or ''.
+
+    Scheme, host and port all take part, and a missing port is the scheme's
+    default, so ``https://host`` and ``https://host:443`` are one origin while
+    another port (or http instead of https) is not. Path, query, fragment and
+    user info are dropped. Pure and Qt-free, so the bridge's exact-origin gate
+    is testable without a display.
+    """
+    try:
+        parsed = urlparse(str(url or "").strip())
+    except ValueError:
+        return ""
+    scheme = (parsed.scheme or "").lower()
+    if scheme not in ("http", "https"):
+        return ""
+    host = (parsed.hostname or "").lower()
+    if not host:
+        return ""
+    try:
+        port = parsed.port
+    except ValueError:
+        return ""
+    if port is None:
+        port = 443 if scheme == "https" else 80
+    if ":" in host and not host.startswith("["):
+        host = "[%s]" % host
+    return "%s://%s:%d" % (scheme, host, port)
+
+
+def native_origin_allowed(page_url, expected_origin, native_local):
+    """True when a page may use the local-only native video capability.
+
+    The page must be the local primary Manager's exact origin -- not merely
+    another loopback address or the same host on a different port -- and the
+    window itself must be the local primary Manager. A peer/remote window
+    (``native_local`` false) is always refused, whatever origin it carries.
+    """
+    if not native_local:
+        return False
+    expected = url_origin(expected_origin)
+    if not expected:
+        return False
+    return url_origin(page_url) == expected
+
+
 def local_manager_url(url, local_host=""):
     """True when ``url`` belongs to this machine's primary Manager.
 
@@ -1986,6 +2032,10 @@ def main(argv=None):
             page_obj, win,
             peer_host,
             manager_override,
+            # Only this box's primary Manager origin is allowed to reach the
+            # local native picture; a window opened on another loopback port
+            # carries that other origin and the gate refuses it.
+            native_origin=url_origin(manager_base),
             native_local=bool(manager) and local_manager_url(manager_override, host))
 
     def open_manager_window(url, manager_override, title):
@@ -2245,7 +2295,16 @@ def main(argv=None):
         return {"ok": False, "error": "bad op"}
 
     def install_bridge(page_obj, view_obj, allowed_host, manager_base,
-                       extra_js="", native_local=False):
+                       extra_js="", native_origin="", native_local=False):
+        # The one local-only action (video_native) must compare the page with
+        # the primary Manager's exact origin, not with the shell-wide loopback
+        # allowlist. Keep that origin and the locality on the view so the
+        # handler never has to guess them from a global set.
+        try:
+            view_obj._jawn_native_origin = str(native_origin or "")
+            view_obj._jawn_native_local = bool(native_local)
+        except Exception:
+            pass
         if QWebChannel is not None:
             channel = QWebChannel(page_obj)
 
@@ -2416,6 +2475,11 @@ def main(argv=None):
             return
         # Only the manager's own origin may use the bridge. A public page
         # loaded in this view must not be able to borrow the app's key.
+        page_url = ""
+        try:
+            page_url = page_obj.url().toString()
+        except Exception:
+            page_url = ""
         try:
             host = _qurl_host(page_obj.url())
         except Exception:
@@ -2424,6 +2488,7 @@ def main(argv=None):
             # During a redirect/reload QWebEnginePage.url() can be empty while
             # the view already knows the committed origin.
             try:
+                page_url = view_obj.url().toString()
                 host = _qurl_host(view_obj.url())
             except Exception:
                 pass
@@ -2468,11 +2533,25 @@ def main(argv=None):
             return
         if action == "video_native":
             # The composite experiment's native picture (JAWN_VIDEO_NATIVE=1).
+            # It is a local-only capability: the page must be this local
+            # primary Manager's exact origin (scheme + host + port), not just
+            # any page on a loopback host, and a peer/remote window is always
+            # refused. Answer before video_native_command is ever reached.
             msg_id = message.get("id") or ""
-            try:
-                reply = video_native_command(message, view_obj)
-            except Exception:
-                reply = {"ok": False, "error": "unavailable"}
+            native_origin = getattr(view_obj, "_jawn_native_origin", "")
+            native_local = bool(getattr(view_obj, "_jawn_native_local", False))
+            if not native_origin_allowed(page_url, native_origin, native_local):
+                reply = {"ok": False, "error": "not authorized"}
+                if os.environ.get("JAWNOS_QT_DEBUG"):
+                    sys.stderr.write(
+                        "qt-native reject origin=%r expected=%r local=%r\n" % (
+                            url_origin(page_url) or page_url,
+                            native_origin, native_local))
+            else:
+                try:
+                    reply = video_native_command(message, view_obj)
+                except Exception:
+                    reply = {"ok": False, "error": "unavailable"}
             if msg_id:
                 try:
                     page_obj.runJavaScript(
@@ -2657,6 +2736,7 @@ def main(argv=None):
 
     install_bridge(page, view, host or "", manager_base,
                    device_seed_js(host, port) if manager else "",
+                   native_origin=url_origin(manager) if manager else "",
                    native_local=bool(manager))
 
     if args.probe:

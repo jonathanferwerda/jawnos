@@ -1015,6 +1015,76 @@ like($qt, qr/video_native_hosts\["teardowns"\]\.remove\(_forget_video_native\)/,
 like($qt, qr/def _drop_video_native\(\*_args\):/,
 	'and the drop closes the host first');
 
+# The native picture's bridge is a local-only capability: the page must be the
+# local primary Manager's exact origin (scheme + host + port), not merely any
+# loopback page, and a peer/remote window (native_local false) is always out.
+my $nativegate = `cd "$root" && PYTHONPATH=desktop python3 -c '
+from jawnos_desktop.qt_shell import url_origin as o, native_origin_allowed as a
+print("origin", o("https://127.0.0.1:3000/manager?x=1#f"))
+print("origin-default", o("https://127.0.0.1/manager"))
+print("origin-v6", o("https://[::1]:3000/manager"))
+print("origin-userinfo", o("https://u:p\@127.0.0.1:3000/x"))
+print("origin-bad", repr(o("javascript:alert(1)")), repr(o("")), repr(o("https://127.0.0.1:notaport/x")))
+print("same", a("https://127.0.0.1:3000/manager", "https://127.0.0.1:3000", True))
+print("scheme", a("http://127.0.0.1:3000/manager", "https://127.0.0.1:3000", True))
+print("port", a("https://127.0.0.1:3001/manager", "https://127.0.0.1:3000", True))
+print("loop-other", a("https://localhost:3000/manager", "https://127.0.0.1:3000", True))
+print("peer", a("https://peer.example/manager", "https://peer.example", False))
+print("public", a("https://example.com/", "https://127.0.0.1:3000", True))
+print("noexpect", a("https://127.0.0.1:3000/manager", "", True))
+print("default-port", a("https://127.0.0.1/manager", "https://127.0.0.1:443", True))
+' 2>&1`;
+like($nativegate, qr/^origin https:\/\/127\.0\.0\.1:3000$/m,
+	'an origin is scheme, host and port, without path or query');
+like($nativegate, qr/^origin-default https:\/\/127\.0\.0\.1:443$/m,
+	'an omitted port is the scheme default');
+like($nativegate, qr/^origin-v6 https:\/\/\[::1\]:3000$/m,
+	'an IPv6 host keeps its brackets');
+like($nativegate, qr/^origin-userinfo https:\/\/127\.0\.0\.1:3000$/m,
+	'user info never joins the origin');
+like($nativegate, qr/^origin-bad '' '' ''$/m,
+	'a non-http scheme, an empty URL and a bad port are no origin');
+like($nativegate, qr/^same True$/m,
+	'the exact Manager origin is accepted');
+like($nativegate, qr/^scheme False$/m, 'a different scheme is refused');
+like($nativegate, qr/^port False$/m, 'a different port is refused');
+like($nativegate, qr/^loop-other False$/m,
+	'another loopback spelling of the Manager is refused');
+like($nativegate, qr/^peer False$/m,
+	'a peer/remote window is refused even on its own origin');
+like($nativegate, qr/^public False$/m, 'a public page is refused');
+like($nativegate, qr/^noexpect False$/m, 'a window with no Manager origin is refused');
+like($nativegate, qr/^default-port True$/m,
+	'https without :443 and https with :443 are one origin');
+
+like($qt, qr/def url_origin\(url\):/, 'one pure rule names an origin');
+like($qt, qr/def native_origin_allowed\(page_url, expected_origin, native_local\):/,
+	'and one rule decides the native request');
+like($qt, qr/def install_bridge\([^)]*native_origin=""/s,
+	'install_bridge takes the window\'s expected origin');
+like($qt, qr/view_obj\._jawn_native_origin = str\(native_origin or ""\)/,
+	'the expected origin is kept on the view');
+like($qt, qr/view_obj\._jawn_native_local = bool\(native_local\)/,
+	'and so is the locality flag');
+like($qt, qr/native_origin=url_origin\(manager_base\)/,
+	'a Manager window carries the primary Manager origin');
+like($qt, qr/native_origin=url_origin\(manager\) if manager else ""/,
+	'the main view carries the primary Manager origin');
+like($qt, qr/if not native_origin_allowed\(page_url, native_origin, native_local\):/,
+	'the handler gates video_native on the exact origin and locality');
+like($qt, qr/\{"ok": False, "error": "not authorized"\}/,
+	'and answers a refused caller clearly');
+my $gate_at = index($qt, 'if not native_origin_allowed(page_url, native_origin, native_local):');
+my $command_at = index($qt, 'reply = video_native_command(message, view_obj)');
+my $native_at = index($qt, 'if action == "video_native":');
+my $media_at = index($qt, 'if action == "media_state":');
+ok($native_at >= 0 && $gate_at > $native_at && $command_at > $gate_at,
+	'the gate is reached before video_native_command');
+ok($gate_at < $media_at,
+	'and only inside the video_native branch');
+like($qt, qr/if host not in allowed:/,
+	'every other action keeps the existing host allowlist');
+
 my $videohost = `cd "$root" && PYTHONPATH=desktop python3 -c '
 from jawnos_desktop import bridge
 import json, os
