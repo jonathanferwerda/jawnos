@@ -323,6 +323,7 @@ class FloatingJawn:
         self.spots = []
         self.manual_spot = None
         self.avoid_timer = 0
+        self.raise_timer = 0
         self.blocked_since = 0.0
         self.avoid_last_move = 0.0
         self.glide_timer = 0
@@ -445,6 +446,7 @@ class FloatingJawn:
         self.bubble.hide()
         self._load_face_async()
         self.avoid_timer = GLib.timeout_add(500, self._avoid_tick)
+        self.raise_timer = GLib.timeout_add(1500, self._keep_above)
         if self.desktop_pid:
             self.desktop_timer = GLib.timeout_add(2000, self._watch_desktop)
         threading.Thread(target=self._poll_loop, daemon=True).start()
@@ -1057,6 +1059,23 @@ class FloatingJawn:
             pass
         return False
 
+    def _keep_above(self):
+        """Re-assert the layer while he is on the glass.
+
+        Some window managers raise the focused, maximized app over an ABOVE
+        dock once more after the chat opens. A light restack (no focus) keeps
+        the ornament visible through those raises without pulling the caret
+        out of the Guide.
+        """
+        if not self.window or self.fullscreen_hidden:
+            return True
+        try:
+            if self.window.get_visible():
+                self._raise_above()
+        except Exception:
+            pass
+        return True
+
     def _raise_above_soon(self):
         # The activation is asynchronous and XFCE may re-raise the focused app
         # once more after the page has taken the caret; cover that settling
@@ -1660,6 +1679,9 @@ class FloatingJawn:
         if self.avoid_timer:
             GLib.source_remove(self.avoid_timer)
             self.avoid_timer = 0
+        if self.raise_timer:
+            GLib.source_remove(self.raise_timer)
+            self.raise_timer = 0
         if self.desktop_timer:
             GLib.source_remove(self.desktop_timer)
             self.desktop_timer = 0
