@@ -22,6 +22,8 @@ like($js, qr/window\.JawnRemote\.open\(url\)/,
 	'the phone opens the peer Manager in the app full-screen view');
 like($js, qr/window\.location\.assign\(url\)/,
 	'an older app falls back to loading it in place');
+like($js, qr/mobile: \(typeof jawnosAppSurface == 'function' && jawnosAppSurface\(\) == 'mobile'\) \? 1 : 0/,
+	'the app tells the peer route it is the installed app');
 like($js, qr/if \(window\.JawnDesktop\) \{ return 'desktop'; \}/,
 	'the desktop keeps its own window bridge');
 like($js, qr/Open this in the JawnOS app/, 'a plain browser still gets the app explanation');

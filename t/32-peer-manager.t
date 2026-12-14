@@ -124,6 +124,10 @@ is(subs::go_from_app({ desktop => '1', bridge => '1', app_device => '' }), 1,
 	'an empty app_device does not cancel the app window');
 is(subs::go_from_app({ desktop => '0', bridge => '0' }), 0,
 	'a browser is not the app');
+is(subs::go_from_app({ mobile => '1' }), 1,
+	'the Android app bridge is the app even without app_device');
+is(subs::go_from_app({ mobile => '0' }), 0,
+	'a browser sends no mobile proof');
 is(subs::go_from_app({}), 0, 'no proof, no ticket');
 
 # The client every peer call is built from must apply it.

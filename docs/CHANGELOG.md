@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-14
 
+- v0.1.5869 - workspaces: the Android app vouches for its own peer ticket
 - v0.1.5868 - desktop: listening dot, Chat and fling, and a Status submenu
 - v0.1.5867 - desktop: the native picture falls back when its hardware decoder fails
 - v0.1.5866 - phone: the overlay listening ring and badge are drawn natively around the face

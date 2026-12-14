@@ -151,10 +151,11 @@ function jawnosRemoteManagerOpen(uuid, manager) {
 	var data = {
 		timestamp: Date.now(),
 		// The desktop bridge asks for a real JawnOS window; the Android app
-		// opens the ticket in its one WebView; a plain browser has neither
-		// and is told to use the app.
+		// opens the ticket in its own full-screen view; a plain browser has
+		// neither and is told to use the app.
 		desktop: window.JawnDesktop ? 1 : 0,
-		bridge: (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.jawnos) ? 1 : 0
+		bridge: (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.jawnos) ? 1 : 0,
+		mobile: (typeof jawnosAppSurface == 'function' && jawnosAppSurface() == 'mobile') ? 1 : 0
 	};
 	if (uuid) { data.uuid = uuid; }
 	else { data.manager = manager; }

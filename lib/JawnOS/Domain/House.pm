@@ -500,6 +500,11 @@ sub go_from_app {
 	$p ||= {};
 	return 1 if defined $p->{'app_device'} && $p->{'app_device'} ne '';
 	return 1 if ($p->{'desktop'} || '') eq '1' && ($p->{'bridge'} || '') eq '1';
+	# The Android app's own JawnRemote/JawnAdmin interfaces are the proof that
+	# the page is in the installed app, not a browser tab. The flags are sent by
+	# the page the app injected them into; a plain browser has neither interface
+	# and sends 0.
+	return 1 if ($p->{'mobile'} || '') eq '1';
 	return 0;
 }
 

@@ -1094,6 +1094,7 @@ sub action_11740 {
 		app_device => $c->session('app_device'),
 		desktop => $c->param('desktop'),
 		bridge => $c->param('bridge'),
+		mobile => $c->param('mobile'),
 	});
 	my $ticket_url = '';
 	my $need_approval = 0;
