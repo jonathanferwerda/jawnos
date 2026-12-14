@@ -751,6 +751,72 @@ ENGINE
 	is($stopped, 0, "$name: the supervisor stops cleanly");
 }
 
+# --- a Studio preview or broadcast run is watched like a Music stream -------
+# The same zero-frame wedge must replace the engine for the live sinks Studio
+# uses; a file sink has no viewer and is left alone.
+{
+	my @cases = (
+		[ 'preview',   'preview',   1 ],
+		[ 'broadcast', 'broadcast', 1 ],
+		[ 'png',       'png',       0 ],
+	);
+	for my $case (@cases) {
+		my ($name, $sink, $replaced) = @$case;
+		my ($dir, $home, $status) = sandbox();
+		local $ENV{HOME}                      = $home;
+		local $ENV{JAWNOS_VIDEO_SOCKET}       = "$dir/video.sock";
+		local $ENV{JAWNOS_VIDEO_STREAM_STALL} = 1;
+		local $ENV{VIDEO_TEST_SOCKET}         = "$dir/video.sock";
+		local $ENV{VIDEO_TEST_STARTS}         = "$dir/starts";
+		local $ENV{VIDEO_TEST_STATUS} = '{"ok":1,"running":true,"paused":false,"frames":0,"source":"ffmpeg",'
+			. '"sinks":[{"name":"' . $sink . '","port":1}],"inserts":[],"controls":[],"last_error":null}';
+		my $engine_bin = write_script("$dir/jawn-video", <<'ENGINE');
+use IO::Socket::UNIX;
+use Socket qw(SOCK_STREAM);
+use POSIX ();
+open(my $starts, '>>', $ENV{'VIDEO_TEST_STARTS'}) or POSIX::_exit(1);
+print {$starts} "$$\n";
+close $starts;
+my $listener = IO::Socket::UNIX->new(
+	Local => $ENV{'VIDEO_TEST_SOCKET'}, Type => SOCK_STREAM, Listen => 5,
+) or POSIX::_exit(1);
+$SIG{'TERM'} = sub { close $listener; unlink $ENV{'VIDEO_TEST_SOCKET'}; POSIX::_exit(0); };
+while (my $client = $listener->accept) {
+	$client->autoflush(1);
+	<$client>;
+	print {$client} $ENV{'VIDEO_TEST_STATUS'} . "\n";
+	close $client;
+}
+close $listener;
+unlink $ENV{'VIDEO_TEST_SOCKET'};
+POSIX::_exit(0);
+ENGINE
+		local $ENV{JAWNOS_VIDEO_BINARY} = $engine_bin;
+		my $log = "$dir/supervisor.log";
+		my $sup = start_supervisor(args => [], log => $log, status => $status);
+		ok(wait_for(sub {
+			my $got = read_status($status);
+			return $got && $got->{'pid'};
+		}, 10), "$sink: the zero-frame stand-in starts");
+
+		if ($replaced) {
+			my $got = wait_for(sub {
+				my @pids = grep { /\A\d+\z/ } split /\n/, read_text("$dir/starts");
+				return scalar(@pids) >= 2;
+			}, 20);
+			ok($got, "$sink: a live zero-frame run is replaced");
+		}
+		else {
+			sleep 4;
+			my @pids = grep { /\A\d+\z/ } split /\n/, read_text("$dir/starts");
+			is(scalar(@pids), 1, "$sink: a file sink has no viewer and is left alone");
+		}
+
+		my $stopped = stop_supervisor($sup);
+		is($stopped, 0, "$sink: the supervisor stops cleanly");
+	}
+}
+
 # --- an engine running a replaced binary is replaced, not adopted -----------
 {
 	my ($dir, $home, $status) = sandbox();

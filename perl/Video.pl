@@ -737,24 +737,27 @@ sub feed_clock {
 	$clock_state = $decision->{'send'};
 }
 
-# --- a stream run that never produces a frame ---------------------------------
+# --- a live video run that never produces a frame -----------------------------
 #
-# A Music (or Studio) stream run decodes frames continuously; a wedged engine can
-# keep answering `status` while no worker runs. Two shapes count:
+# A Music stream, a Studio preview or a Studio broadcast decodes frames
+# continuously; a wedged engine can keep answering `status` while no worker runs.
+# Two shapes count:
 #
 #   * a live run that claims `running` and reports zero frames (the laptop,
 #     2026-12-13: adopted for thirteen hours, `running` true, `frames` 0); and
-#   * a stream plan whose start never took, so `running` is false, the stream
-#     sink never bound a port, and neither `last_error` nor `end_reason` explains
-#     it (the laptop, 2026-12-14: a panicking worker left `start` replying ok
-#     with no frame, no port and no error).
+#   * a live-sink plan whose start never took, so `running` is false, the sink
+#     never bound a port, and neither `last_error` nor `end_reason` explains it
+#     (the laptop, 2026-12-14: a panicking worker left `start` replying ok with
+#     no frame, no port and no error).
 #
-# Adoption and --check only prove the socket answers, so watch the frame count
-# and the sink's port instead. A plan loaded moments before its start looks like
-# the second shape, which is why the stall window, not the first sample, decides:
-# an ordinary plan/start pair starts inside it, and an abandoned plan is safe to
-# replace. A named error, a clean end, a paused run or a bound port is never this
-# wedge, and resets the clock.
+# Only the sinks that feed a live viewer count: a `stream` (Music MSE), a
+# `preview` (Studio) or a `broadcast` (MJPEG). A file sink (`png`) has no viewer
+# and is left to its route. Adoption and --check only prove the socket answers,
+# so watch the frame count and the sink's port instead. A plan loaded moments
+# before its start looks like the second shape, which is why the stall window,
+# not the first sample, decides: an ordinary plan/start pair starts inside it,
+# and an abandoned plan is safe to replace. A named error, a clean end, a paused
+# run or a bound port is never this wedge, and resets the clock.
 
 sub stream_run_wedged {
 	my $now = time;
@@ -762,11 +765,13 @@ sub stream_run_wedged {
 		? JawnOS::Video::Engine::video_engine_command(
 			{ cmd => 'video', action => 'status' }, $CLOCK_TIMEOUT)
 		: undef;
-	my ($stream, $port) = (0, 0);
+	my ($live_sink, $port) = (0, 0);
 	if (ref $reply eq 'HASH' && ref $reply->{'sinks'} eq 'ARRAY') {
 		for my $sink (@{ $reply->{'sinks'} }) {
-			next unless ref $sink eq 'HASH' && ($sink->{'name'} // '') eq 'stream';
-			$stream = 1;
+			next unless ref $sink eq 'HASH';
+			my $name = $sink->{'name'} // '';
+			next unless $name eq 'stream' || $name eq 'preview' || $name eq 'broadcast';
+			$live_sink = 1;
 			my $bound = $sink->{'port'};
 			$port = 1
 				if defined $bound && !ref $bound
@@ -779,9 +784,9 @@ sub stream_run_wedged {
 			&& !(defined $reply->{'end_reason'} && length $reply->{'end_reason'});
 		my $zero = defined $reply->{'frames'} && $reply->{'frames'} == 0;
 		my $paused = $reply->{'paused'} ? 1 : 0;
-		$live = $reply->{'running'} && !$paused && $stream && $zero && $quiet;
+		$live = $reply->{'running'} && !$paused && $live_sink && $zero && $quiet;
 		$unstarted = !$reply->{'running'} && !$paused
-			&& $stream && !$port && $zero && $quiet;
+			&& $live_sink && !$port && $zero && $quiet;
 	}
 	unless ($live || $unstarted) {
 		$health_since = undef;
@@ -801,7 +806,7 @@ sub stream_run_wedged {
 # spawns the staged binary. Either way the route's relay closes and its viewer
 # reconnects to the fresh engine.
 sub restart_wedged_engine {
-	print "video supervisor: the stream run produced no frame for "
+	print "video supervisor: the video run produced no frame for "
 		. int($STREAM_STALL) . "s; replacing the engine\n";
 	$last_error = 'the video engine stopped producing frames';
 	if (defined $child_pid && pid_alive($child_pid)) {
