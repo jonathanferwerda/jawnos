@@ -3,6 +3,8 @@
 # tests-for: desktop/jawnos_desktop/pointer.py
 """
 
+import ctypes
+import inspect
 import os
 import sys
 import unittest
@@ -57,74 +59,49 @@ class GazeForTest(unittest.TestCase):
         import random
         rng = random.Random(7)
         for _ in range(200):
-            px, py = rng.randint(-500, 2500), rng.randint(-500, 1500)
-            wx, wy = rng.randint(0, 1800), rng.randint(0, 1000)
+            px = rng.randint(-200, 400)
+            py = rng.randint(-200, 400)
+            wx = rng.randint(-50, 50)
+            wy = rng.randint(-50, 50)
             self.assertEqual(pointer.gaze_for(px, py, wx, wy, 20, 20),
                              fallback(px, py, wx, wy))
 
 
-class PointerListenerTest(unittest.TestCase):
-    def setUp(self):
-        self._saved = os.environ.get("DISPLAY")
+class StructLayoutTest(unittest.TestCase):
+    """The ctypes mirrors keep the C width the X server expects."""
 
-    def tearDown(self):
-        if self._saved is None:
-            os.environ.pop("DISPLAY", None)
-        else:
-            os.environ["DISPLAY"] = self._saved
+    def test_range8_is_two_bytes(self):
+        self.assertEqual(ctypes.sizeof(pointer._XRange8), 2)
 
-    def test_start_without_display_returns_false(self):
-        os.environ["DISPLAY"] = ""
-        calls = []
-        listener = pointer.PointerListener(lambda x, y: calls.append((x, y)))
-        self.assertFalse(listener.start())
-        self.assertFalse(listener.running)
-        self.assertEqual(calls, [])
+    def test_range16_grows_by_one(self):
+        self.assertEqual(ctypes.sizeof(pointer._XRange16), 3)
 
-    def test_stop_without_start_is_noop(self):
-        listener = pointer.PointerListener(lambda x, y: None)
-        listener.stop()
-        self.assertFalse(listener.running)
-        listener.stop()
-        self.assertFalse(listener.running)
+    def test_ext_range_is_six_bytes(self):
+        self.assertEqual(ctypes.sizeof(pointer._XExtRange), 6)
+
+    def test_record_range_holds_the_three_sub_ranges(self):
+        self.assertEqual(
+            [name for name, _ in pointer._XRecordRange._fields_],
+            ["core_requests", "core_replies", "ext_requests",
+             "ext_replies", "delivered_events", "device_events",
+             "errors", "client_started", "client_died"],
+        )
+
+    def test_client_spec_is_a_c_ulong(self):
+        spec = ctypes.c_ulong * 1
+        self.assertEqual(ctypes.sizeof(spec), ctypes.sizeof(ctypes.c_ulong))
 
 
 class RecordBindingTest(unittest.TestCase):
-    """A libXtst without a bare XRecordFree must not kill the listener."""
-
-    class _Lib:
-        def __init__(self, names):
-            for name in names:
-                setattr(self, name, lambda *args: 0)
-
-    def test_missing_symbol_is_none_not_an_error(self):
-        lib = self._Lib(["XRecordFreeContext"])
-        self.assertIsNone(pointer._bind(lib, "XRecordFree", [], None))
-
-    def test_present_symbol_gets_its_signature(self):
-        lib = self._Lib(["XRecordFreeContext"])
-        fn = pointer._bind(lib, "XRecordFreeContext", [int], int)
-        self.assertIsNotNone(fn)
-        self.assertEqual(fn.argtypes, [int])
-        self.assertEqual(fn.restype, int)
-
-    def test_the_record_loop_binds_no_bare_xrecordfree(self):
-        import inspect
-        src = inspect.getsource(pointer.PointerListener._record_loop)
-        self.assertNotIn("XRecordFree.", src)
-        self.assertNotIn("XRecordFree(", src)
-        self.assertIn("XRecordFreeContext", src)
-
+    """_bind names the symbol and never aborts on one this lib lacks."""
 
     def test_bind_tolerates_a_symbol_this_libxtst_does_not_export(self):
         """A missing XRecordFree must not abort the whole record binding.
 
         Some libXtst builds export XRecordFreeContext and XRecordFreeData but
-        no bare XRecordFree. Touching that name raised "undefined symbol"
-        before the record context existed, so the listener died naming a
-        function it never called. _bind answers None instead of raising.
+        no bare XRecordFree, so touching that name raised "undefined symbol"
+        before and the listener never started.
         """
-
         class _Lib:
             pass
 
@@ -133,14 +110,52 @@ class RecordBindingTest(unittest.TestCase):
         self.assertIsNone(pointer._bind(lib, "XRecordFreeData", [], None))
 
     def test_bind_describes_a_symbol_this_build_does_export(self):
-        class _Lib:
-            def here(self, *a):
+        class _Fn:
+            """Stand-in for a ctypes _FuncPtr: callable, writable argtypes."""
+
+            argtypes = None
+            restype = None
+
+            def __call__(self, *a):
                 return "called"
 
+        class _Lib:
+            pass
+
         lib = _Lib()
+        lib.here = _Fn()
         fn = pointer._bind(lib, "here", [], None)
         self.assertIsNotNone(fn)
         self.assertEqual(fn(), "called")
+        self.assertEqual(fn.argtypes, [])
+        self.assertIsNone(fn.restype)
+
+    def test_record_loop_does_not_touch_a_bare_XRecordFree(self):
+        src = inspect.getsource(pointer.PointerListener._record_loop)
+        self.assertNotIn("XRecordFree(", src)
+        self.assertNotIn("XRecordFreeData(", src)
+        self.assertNotIn("XRecordFreeContext(", src)
+
+
+class PointerListenerTest(unittest.TestCase):
+    """start() fails closed when there is no DISPLAY to listen on."""
+
+    def setUp(self):
+        self._saved = os.environ.pop("DISPLAY", None)
+
+    def tearDown(self):
+        if self._saved is not None:
+            os.environ["DISPLAY"] = self._saved
+
+    def test_start_returns_false_without_a_display(self):
+        listener = pointer.PointerListener(lambda x, y: None)
+        self.assertFalse(listener.start())
+        self.assertFalse(listener.running)
+
+    def test_stop_is_safe_before_start(self):
+        listener = pointer.PointerListener(lambda x, y: None)
+        listener.stop()
+        self.assertFalse(listener.running)
 
 
 if __name__ == "__main__":

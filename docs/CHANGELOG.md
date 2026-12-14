@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-14
 
+- v0.1.5962 - pointer: declare the RECORD range at the C widths the server writes and create the context for all clients, so a stock libXtst starts the listener instead of BadMatch
 - v0.1.5960 - engine: a software direct transcode takes any codec ffmpeg reads, so Music's MPEG-4 AVI on a machine with no render node plays as one process instead of the RGBA frame graph
 - v0.1.5953 - engine: a plain file play takes the direct transcode even with no render node and with an audio master, so Music's AVI stops paying the RGBA frame graph
 - v0.1.5953 - engine: an audio-engine master still takes the direct transcode (pictures only, paced by -re), so Music's AVI stops paying the RGBA frame graph
