@@ -1,4 +1,4 @@
-# tests-for: lib/JawnOS/Domain/Voice.pm lib/JawnOS/Controller/manager_sound.pm lib/JawnOS/Routes/manager_sound.pm templates/apps/sound.html.ep templates/manager.html.ep templates/persona/face.html.ep public/js/manager/sound.js public/js/manager/taskbar_sound.js public/js/manager/thejawn_companion.js public/js/manager/persona_face.js public/js/manager/windows/02_fit.js public/css/manager.css desktop/jawnos_desktop/voice.py desktop/jawnos_desktop/widget.py desktop/jawnos_desktop/placement.py desktop/jawnos_desktop/companion.py desktop/jawnos_desktop/voice_service.py desktop/jawnos_desktop/session.py desktop/jawnos_desktop/qt_shell.py desktop/jawnos_desktop/gtk_panel.py desktop/install.sh
+# tests-for: lib/JawnOS/Domain/Voice.pm lib/JawnOS/Controller/manager_sound.pm lib/JawnOS/Routes/manager_sound.pm templates/apps/sound.html.ep templates/manager.html.ep templates/persona/face.html.ep public/js/manager/sound.js public/js/manager/taskbar_sound.js public/js/manager/thejawn_companion.js public/js/manager/persona_face.js public/js/manager/windows/02_fit.js public/css/manager.css desktop/jawnos_desktop/voice.py desktop/jawnos_desktop/widget.py desktop/jawnos_desktop/pointer.py desktop/jawnos_desktop/placement.py desktop/jawnos_desktop/companion.py desktop/jawnos_desktop/voice_service.py desktop/jawnos_desktop/session.py desktop/jawnos_desktop/qt_shell.py desktop/jawnos_desktop/gtk_panel.py desktop/install.sh
 # covers:    the wake word in Sound - its one settings/state pair, the route,
 #            the window's dropdown and the taskbar's row
 
@@ -164,6 +164,15 @@ like($widget, qr{def hearing_svg}, 'it has an I-heard-you pose');
 like($widget, qr{def set_state\(self, listening, capturing, busy\)}, 'the widget shows heard and thinking states');
 like($widget, qr{was_capturing}, 'the heard pose is edge-triggered');
 like($widget, qr{def _avoid_tick}, 'the widget steps off an in-app window');
+like($widget, qr{_avoid_tick\(force=True\)}, 'a settled layout from the page moves him on that call, not a tick later');
+like($widget, qr{def _start_pointer_listener}, 'the widget listens for pointer motion instead of polling');
+like($widget, qr{PointerListener}, 'and starts the global pointer listener when one is available');
+like($widget, qr{def _apply_layout_character}, 'the page pushes the character it already chose');
+like($widget, qr{def face_slug}, 'each character keeps its own cached face');
+my $pointer = do { open my $fh, '<', "$root/desktop/jawnos_desktop/pointer.py" or die $!; local $/; <$fh> };
+like($pointer, qr{class PointerListener}, 'an X11 record listener delivers pointer motion as an event');
+like($pointer, qr{def gaze_for}, 'the listener and the slow fallback share one gaze map');
+like($pointer, qr{XRecordEnableContext}, 'the listener costs nothing while the desk is still');
 like($widget, qr{set_accept_focus\(False\)}, 'the widget never takes keyboard focus');
 like($widget, qr{def _apply_status}, 'the widget honours calm and idle status');
 like($widget, qr{def _load_face_async}, 'the widget follows the front app character');

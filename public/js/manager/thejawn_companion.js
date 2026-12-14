@@ -1899,7 +1899,16 @@ function thejawnCompanionApplyPersona(data) {
 			thejawnBubblePlace(el);
 		}
 	}
+	thejawnCompanionFaceSettled();
 	return true;
+}
+
+/* A face that just changed reports its layout on this frame, not on the next
+   poll: the desktop widget's file monitor and the Android bridge both read
+   the new character at once. Hoisted, so the persona writer above can name it
+   even though the report itself lives further down the file. */
+function thejawnCompanionFaceSettled() {
+	if (typeof thejawnVoiceLayoutReport == 'function') { thejawnVoiceLayoutReport(); }
 }
 
 /* persona_face.js draws the new slot's rig and announces the same speaking
@@ -1976,6 +1985,9 @@ function thejawnCompanionAdoptCharacter(data) {
 	if (data.app !== undefined && data.app !== null) {
 		thejawnCompanionFollowAppSeen = String(data.app);
 	}
+	/* The swap is mounted and the persona written; hand the new character to
+	   the layout report now, not on the next heartbeat. */
+	thejawnCompanionFaceSettled();
 	return true;
 }
 
@@ -3872,9 +3884,19 @@ function thejawnVoiceLayoutPayload() {
 		character: (function () {
 			var svg = el.length ? el.find('svg')[0] : null;
 			var mounted = svg ? String(svg.getAttribute('data-character') || '') : '';
-			return mounted || (el.length
+			var chosen = el.length
 				? String(el.attr('data-face-choice') || el.attr('data-character-choice') || '')
-				: '');
+				: '';
+			/* The page knows which character an app host put in front: it is
+			   recorded when that host's face is adopted. While an app host is up
+			   that name is the effective one - the rig may still be mid-swap and
+			   the house row may say shuffle. Otherwise the mounted rig names
+			   itself, and the mounted or house choice is the fallback. */
+			var seen = (typeof thejawnCompanionCharacterSeen !== 'undefined')
+				? String(thejawnCompanionCharacterSeen || '') : '';
+			if (typeof thejawnCompanionAppHostActive !== 'undefined'
+					&& thejawnCompanionAppHostActive && seen) { return seen; }
+			return mounted || seen || chosen;
 		})(),
 		status: el.length ? String(el.attr('data-status') || 'active') : 'active',
 		fullscreen: !!(document.fullscreenElement || document.webkitFullscreenElement),
@@ -3894,6 +3916,7 @@ function thejawnVoiceLayoutReport() {
 		return;
 	}
 	var payload = thejawnVoiceLayoutPayload();
+	thejawnVoiceLayoutFrontSeen = String(payload.front || '');
 	var key = JSON.stringify(payload);
 	var now = Date.now();
 	/* The manager and the floating window share one process on Android. Hand
@@ -3928,6 +3951,25 @@ function thejawnVoiceLayoutPoke() {
 		thejawnVoiceLayoutReport();
 	}, 150);
 }
+
+/* The app in front can change without a drag: a dock click, a hash route, the
+   Guide opening over the page. The report already names the front window, so
+   watch the moments the page knows it moved and report the new front at once -
+   the character follows the app, not the 5s heartbeat. */
+var thejawnVoiceLayoutFrontSeen = '';
+function thejawnVoiceLayoutFrontWatch() {
+	var el = thejawnCompanionEl();
+	if (!el.length || (el.attr('data-voice-native') !== '1'
+			&& el.attr('data-voice-overlay') !== '1')) { return; }
+	var front = (typeof topWindow == 'function') ? String(topWindow() || '') : '';
+	if (front === thejawnVoiceLayoutFrontSeen) { return; }
+	thejawnVoiceLayoutFrontSeen = front;
+	thejawnVoiceLayoutReport();
+}
+
+$(document).on('jawnos:windows-changed', thejawnVoiceLayoutFrontWatch);
+$(document).on('pointerup', thejawnVoiceLayoutFrontWatch);
+$(window).on('hashchange', thejawnVoiceLayoutFrontWatch);
 
 $(document).on('jawnos:windows-changed', thejawnVoiceLayoutPoke);
 $(document).on('pointerup', thejawnVoiceLayoutPoke);

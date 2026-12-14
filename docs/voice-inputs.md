@@ -31,6 +31,16 @@ on the desktop wears a listening ring; his speech bubble carries the transcript
 and the answer and every status line, and hides after ten seconds without
 interaction. The menu's Stop listening row stops the listener. The
 whole Jawn steps off the glass while a video is fullscreen.
+He is event-driven, not a poll. The eyes are fed by an X RECORD listener
+(`desktop/jawnos_desktop/pointer.py`): the X server reports motion only when the
+pointer actually moves, so a still desk costs nothing, and the eyes land on the
+sample the web companion sees. Where RECORD is not available (a Wayland
+session, no `DISPLAY`) he falls back to a slow two-second poll. The page's
+layout report already carries the obstacles, the spots and the front window; it
+now carries the `character` too, so a character swap and a step off an app
+window happen on the frame the page writes that layout instead of on the next
+heartbeat, and the page writes it when the front window changes, not on a
+timer.
 The default output is ducked to 10% while the question is recorded, then restored before the
 reply — a film or song on the speakers is not sent to whisper — with a durable volume
 marker and startup recovery. The turn runs through the spoken `voice_brain` the watch

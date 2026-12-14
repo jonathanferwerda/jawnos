@@ -159,6 +159,16 @@ def face_pixbuf(svg, width=FACE_W, height=FACE_H):
     return Gdk.pixbuf_get_from_surface(surface, 0, 0, width, height)
 
 
+try:  # a real global pointer listener turns gazing into an event
+    try:
+        from .pointer import PointerListener, gaze_for
+    except ImportError:
+        from jawnos_desktop.pointer import PointerListener, gaze_for
+except ImportError:  # a copy of this file without the listener still runs
+    PointerListener = None
+    gaze_for = None
+
+
 def position_path():
     return os.path.join(core_paths.config_dir(), "voice-widget.json")
 
@@ -171,8 +181,19 @@ def log_path():
     return os.path.join(core_paths.state_dir(), "voice-widget.log")
 
 
-def face_cache_path():
-    return os.path.join(core_paths.state_dir(), "voice-widget-face.svg")
+def face_slug(character):
+    """A filesystem-safe name for one character's cached face."""
+    slug = re.sub(r"[^a-z0-9]+", "-", str(character or "").lower())
+    return slug.strip("-") or "face"
+
+
+def face_cache_path(character=""):
+    """Per-character face cache; the house face keeps the old file name."""
+    character = str(character or "")
+    if not character:
+        return os.path.join(core_paths.state_dir(), "voice-widget-face.svg")
+    return os.path.join(core_paths.state_dir(),
+                        "voice-widget-face-%s.svg" % face_slug(character))
 
 
 def read_text(path):
@@ -347,6 +368,8 @@ class FloatingJawn:
         self.gaze_y = 0
         self.blinking = False
         self.pointer_timer = 0
+        self.pointer_listener = 0
+        self.pointer_last_at = 0.0
         self.capturing = False
         self.was_capturing = False
         self.was_busy = False
@@ -468,6 +491,13 @@ class FloatingJawn:
 
     def _load_face_async(self, character=""):
         character = str(character or "")
+        cached = read_text(face_cache_path(character))
+        if cached and "<svg" in cached[:300].lower():
+            # A per-character cache makes a switch a pixbuf swap, not a fetch.
+            self.svg_text = cached
+            self.face_character = character or svg_character(cached)
+            self.outfit = ""
+            GLib.idle_add(self._render_variants)
         if not self.svg_text:
             cached = read_text(face_cache_path())
             if not cached:
@@ -495,7 +525,7 @@ class FloatingJawn:
                     self.log.info("wearing the %s face", character or "house")
                     self.svg_text = svg
                     self.face_character = character or svg_character(svg)
-                    write_text(face_cache_path(), svg)
+                    write_text(face_cache_path(character), svg)
                     self.outfit = ""
                     GLib.idle_add(self._render_variants)
                     return
@@ -538,6 +568,69 @@ class FloatingJawn:
         if pix is not None:
             self.face.set_from_pixbuf(pix)
 
+    def _pointer_gaze(self, px, py, wx, wy):
+        """The gaze cell for a global pointer at (px, py), window at (wx, wy)."""
+        if gaze_for is not None:
+            try:
+                return gaze_for(px, py, wx, wy, FACE_W, FACE_H)
+            except Exception as exc:
+                self.log.warning("pointer gaze failed: %s", exc)
+        dx = px - (wx + FACE_W / 2.0)
+        dy = py - (wy + FACE_H / 2.0)
+        gx = 0 if abs(dx) < 40 else (GAZE if dx > 0 else -GAZE)
+        gy = 0 if abs(dy) < 30 else (GAZE if dy > 0 else -GAZE)
+        return gx, gy
+
+    def _on_pointer_at(self, px, py):
+        """Look toward a pointer event; called on the GTK thread only."""
+        if self.stop_event.is_set() or not self.window or self.status == "idle":
+            return False
+        if self.capturing or self.blinking:
+            return False
+        try:
+            wx, wy = self.window.get_position()
+        except Exception:
+            return False
+        gx, gy = self._pointer_gaze(px, py, wx, wy)
+        if (gx, gy) != (self.gaze_x, self.gaze_y):
+            self.gaze_x, self.gaze_y = gx, gy
+            self._apply_face()
+        return False
+
+    def _apply_layout_character(self, layout):
+        """Take the character the webui chose, without waiting for a poll."""
+        front = str(layout.get("front") or "")
+        character = str(layout.get("character") or "")
+        if not front:
+            self.front_app = ""
+            self.app_character = ""
+        if (character and character != self.face_character
+                and character != self.face_requested):
+            self.face_requested = character
+            self._load_face_async(character)
+            return
+        if not front or front == self.front_app:
+            return
+        self.front_app = front
+
+        def work():
+            try:
+                raw = self.client.get_text(
+                    "/manager/wellness?app_host="
+                    + urllib.parse.quote(front, safe=""),
+                    timeout=5, limit=200000)
+                info = json.loads(raw) if raw else {}
+                found = str((info or {}).get("character") or "")
+            except Exception:
+                self.client.reset_session()
+                found = ""
+            self.app_character = found
+            if found and found != self.face_character:
+                self.face_requested = found
+                GLib.idle_add(self._load_face_async, found)
+
+        threading.Thread(target=work, daemon=True).start()
+
     def _track_pointer(self):
         if self.stop_event.is_set() or not self.window or self.status == "idle":
             self.pointer_timer = 0
@@ -558,11 +651,12 @@ class FloatingJawn:
         return True
 
     def _pointer_ms(self):
+        """The poll interval, only used when no pointer listener is running."""
         if self.status == "calm":
-            return 1500
+            return 3000
         if self.status == "idle":
             return 0
-        return 500
+        return 2000
 
     def _blink_range(self):
         if self.status == "calm":
@@ -575,13 +669,37 @@ class FloatingJawn:
         if self.status == "idle":
             return
         self._schedule_blink()
-        ms = self._pointer_ms()
-        if ms:
-            self.pointer_timer = GLib.timeout_add(ms, self._track_pointer)
+        self._start_pointer_listener()
         if self.status == "active" and self.listening:
             self._start_pulse()
 
+    def _start_pointer_listener(self):
+        """Prefer a real pointer listener; fall back to a slow poll."""
+        if not self.pointer_listener and PointerListener is not None:
+            try:
+                listener = PointerListener(
+                    lambda x, y: GLib.idle_add(self._on_pointer_at, x, y))
+                if listener.start():
+                    self.pointer_listener = listener
+                    self.log.info("looking at the pointer events, not a timer")
+                    return True
+                listener.stop()
+            except Exception as exc:
+                self.log.warning("could not start the pointer listener: %s", exc)
+        ms = self._pointer_ms()
+        if ms and not self.pointer_timer:
+            self.pointer_timer = GLib.timeout_add(ms, self._track_pointer)
+            self.log.info("no pointer listener; polling the pointer every %dms",
+                          ms)
+        return False
+
     def _stop_animation_timers(self):
+        if self.pointer_listener:
+            try:
+                self.pointer_listener.stop()
+            except Exception:
+                pass
+            self.pointer_listener = 0
         if self.blink_timer:
             GLib.source_remove(self.blink_timer)
             self.blink_timer = 0
@@ -1477,6 +1595,7 @@ class FloatingJawn:
             self.layout_at = time.time()
         GLib.idle_add(self._apply_status,
                       str(layout.get("status") or "active"))
+        self._apply_layout_character(layout)
         GLib.idle_add(self._apply_layout_change)
 
     def _apply_layout_change(self):
@@ -1625,6 +1744,7 @@ class FloatingJawn:
             return True
         sx, sy, obstacles = geometry
         if not obstacles:
+            self.blocked_since = 0.0
             return True
         alloc = self.portrait.get_allocation()
         wx, wy = self.window.get_position()
@@ -1638,14 +1758,18 @@ class FloatingJawn:
             self.blocked_since = 0.0
             return True
         now = time.time()
-        if not self.blocked_since:
-            # The page can flicker while it switches apps; wait for the next
+        if force:
+            # The file monitor already tells us a settled layout was written:
+            # no page flicker to ride out, so move on this very call.
+            self.blocked_since = 0.0
+        elif not self.blocked_since:
+            # The 500ms tick can catch the page mid-switch; wait one more
             # tick before hauling him across the desk.
             self.blocked_since = now
             return True
-        if now - self.avoid_last_move < 0.5:
+        elif now - self.avoid_last_move < 0.5:
             return True
-        if not force and now - self.blocked_since < 0.25:
+        elif now - self.blocked_since < 0.25:
             return True
         plan = placement.choose_spot(
             current, self._layout_spots(sx, sy, vw, vh, width, height),
