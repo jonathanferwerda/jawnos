@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-14
 
+- v0.1.5985 - companion bubble opens beside the face on the roomy side; the desktop-overlay switch only claims the native Jawn when it comes up
 - v0.1.5984 - ide defaults: provider-grouped model picker, overlay panel under the button, access default layer
 - v0.1.5983 - guide ledger: search-match known apps for category and vendor
 - v0.1.5982 - guide ledger: account search-match, counts as quantity, store vendors

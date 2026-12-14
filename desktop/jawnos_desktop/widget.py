@@ -420,6 +420,11 @@ class FloatingJawn:
 
         outer = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
         window.add(outer)
+        # The bubble and the face stand side by side. A bubble packed underneath
+        # grows the window downward, off the bottom of the glass; one that opens
+        # to the left or the right only uses room the screen already has.
+        self.row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        outer.pack_start(self.row, False, False, 0)
 
         # The bubble is the webui's bubble in brief: his last line above,
         # the person's last line below, a one-line entry to type in, and the
@@ -476,7 +481,8 @@ class FloatingJawn:
         self.bubble.hide()
 
         overlay = Gtk.Overlay()
-        outer.pack_start(overlay, False, False, 0)
+        self.overlay = overlay
+        self.row.pack_start(overlay, False, False, 0)
 
         self.portrait = Gtk.EventBox()
         self.portrait.set_visible_window(False)
@@ -505,9 +511,9 @@ class FloatingJawn:
         self.dot.hide()
         overlay.add_overlay(self.dot)
 
-        # The bubble sits under the face: showing it grows the window downward
-        # and `show_bubble` anchors the face, so the person never sees him jump.
-        outer.pack_start(self.bubble, False, False, 0)
+        # The bubble sits beside the face, on whichever side has room; showing
+        # it grows the window sideways and `_anchor_face` keeps him still.
+        self.row.pack_start(self.bubble, False, False, 0)
 
         self.window = window
         left, top, self.spots, manual = read_layout()
@@ -1452,6 +1458,29 @@ class FloatingJawn:
         else:
             self.portrait.get_style_context().remove_class("hearing")
 
+    def _bubble_side(self):
+        """Open the bubble where the glass has room: right of the face when
+        that side is clear, otherwise left. The face itself never moves."""
+        width = 0
+        try:
+            width = self.window.get_screen().get_width()
+        except Exception:
+            width = 0
+        pos = self._face_screen_pos()
+        face_x = pos[0] if pos else 0
+        need = FACE_W + 40 + 12
+        side = "left" if (width and face_x + FACE_W + need > width) else "right"
+        try:
+            if side == "right":
+                self.row.reorder_child(self.overlay, 0)
+                self.row.reorder_child(self.bubble, 1)
+            else:
+                self.row.reorder_child(self.bubble, 0)
+                self.row.reorder_child(self.overlay, 1)
+        except Exception:
+            pass
+        return side
+
     def _face_screen_pos(self):
         """Where the face's top-left sits on the screen right now."""
         try:
@@ -1464,10 +1493,10 @@ class FloatingJawn:
     def _anchor_face(self, face_x, face_y):
         """Move the window so the face stays where it was before a resize.
 
-        The bubble lives under the face in a vertical box. Showing or hiding it
-        changes the window height; the window's top-left is moved by the bubble
-        height instead, so the person sees only the bubble, never the face
-        jumping up or down.
+        The bubble lives beside the face in a horizontal row. Showing or hiding
+        it changes the window width; the window's top-left is moved by the
+        bubble width instead, so the person sees only the bubble, never the face
+        jumping sideways.
         """
         if not self.window or self.stop_event.is_set():
             return False
@@ -1490,6 +1519,7 @@ class FloatingJawn:
         if not text:
             self._hide_bubble()
             return
+        self._bubble_side()
         face = self._face_screen_pos()
         self.bubble_text.set_text(text)
         self.bubble_text.show()
@@ -1512,6 +1542,7 @@ class FloatingJawn:
         clock is not armed while it is up, so the person can type without it
         vanishing under them.
         """
+        self._bubble_side()
         face = self._face_screen_pos()
         self.bubble_text.set_text("")
         self.bubble_text.hide()

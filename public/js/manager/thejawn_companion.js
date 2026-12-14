@@ -3288,11 +3288,17 @@ function thejawnCompanionUseWebUI() {
 function thejawnCompanionUseDesktop() {
 	thejawnCompanionSurfacePost('desktop', function (r) {
 		var el = thejawnCompanionEl();
-		el.attr('data-voice-surface', 'desktop');
 		if (!r || !r.widget_running) {
+			/* The manager could not put the overlay on the glass: it needs the
+			   desktop app running, or the widget binary under the tree. Leave
+			   the page companion where he is and keep the menu honest, so a
+			   switch that did not happen never reads as if it did. */
+			el.attr('data-voice-surface', 'webui');
+			el.removeAttr('data-voice-native');
 			thejawnBubbleShowLocal('The desktop overlay is not available on this machine.', false);
 			return;
 		}
+		el.attr('data-voice-surface', 'desktop');
 		el.attr('data-voice-native', '1');
 		el.attr('data-on', 'off');
 		thejawnCompanionSet(false);
