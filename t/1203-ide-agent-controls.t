@@ -123,7 +123,7 @@ like($defaults_paint_body // '', qr/\$\('#ide_agent \.ide_agent_model'\)/,
 	'the defaults model options are cloned from the thread model select');
 like($defaults_paint_body // '', qr/var dmodel = \$\('#ide_agent \.ide_agent_defaults_model'\);[\s\S]*?dmodel\.val\(want\)/,
 	'the paint sets the defaults model from the stored defaults');
-like($defaults_paint_body // '', qr/\.ide_agent_defaults_think'\)\.val\(defaults\.thinking/,
+like($defaults_paint_body // '', qr/\.ide_agent_defaults_think'\)\.val\(\s*defaults\.thinking/s,
 	'and the defaults thinking switch');
 like($defaults_paint_body // '', qr/\.ide_agent_defaults_think_level'\)\.val\(defaults\.thinking_level/,
 	'and the defaults level');

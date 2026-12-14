@@ -238,8 +238,12 @@ like($config_apply_body // '', qr/ideAgentDefaultsPaint\(\)/, 'and repaints the 
 like($defaults_paint_body // '', qr/\$\('#ide_agent \.ide_agent_model'\)/,
 	'defaults model options are cloned from the thread model select');
 like($defaults_paint_body // '', qr/data-thinks/, 'and the clone keeps whether each model can think');
-like($defaults_paint_body // '', qr/\.ide_agent_defaults_think'\)\.val\(defaults\.thinking === 'on'/,
+like($defaults_paint_body // '', qr/\.ide_agent_defaults_think'\)\.val\(\s*defaults\.thinking === 'on'/s,
 	'the paint sets the defaults thinking switch from the stored defaults');
+like($defaults_paint_body // '', qr/defaults\.thinking === 'off' \? 'off' : ''\)/,
+	'an unset defaults thinking paints as Default, not an explicit Off');
+like($defaults_block // '', qr/<option value="">Default<\/option>\s*<option value="off">Off<\/option>/,
+	'and the defaults thinking picker offers Default (unset) beside Off');
 like($defaults_paint_body // '', qr/\.ide_agent_defaults_think_level'\)\.val\(defaults\.thinking_level/,
 	'and the defaults thinking level');
 like($defaults_paint_body // '', qr/defaults\.auto_approve === 'on'/,

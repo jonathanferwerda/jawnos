@@ -312,7 +312,10 @@ function ideAgentDefaultsPaint() {
 		}
 	}
 	dmodel.val(want);
-	$('#ide_agent .ide_agent_defaults_think').val(defaults.thinking === 'on' ? 'on' : 'off');
+	// '' is the unset default (fall through to the house choice), distinct
+	// from an explicit Off: saving an untouched row must not pin thinking off.
+	$('#ide_agent .ide_agent_defaults_think').val(
+		defaults.thinking === 'on' ? 'on' : (defaults.thinking === 'off' ? 'off' : ''));
 	$('#ide_agent .ide_agent_defaults_think_level').val(defaults.thinking_level || '');
 	ideAgentDefaultsAutoPaint(defaults.auto_approve === 'on' ? 'on' : 'off');
 	ideAgentDefaultsControls();
@@ -357,7 +360,7 @@ function ideAgentDefaultsSave() {
 		conversation: '__defaults__',
 		host: panel.data('coding_host') || 'local',
 		model: $('#ide_agent .ide_agent_defaults_model').val() || '',
-		thinking: $('#ide_agent .ide_agent_defaults_think').val() || 'off',
+		thinking: $('#ide_agent .ide_agent_defaults_think').val() || '',
 		thinking_level: $('#ide_agent .ide_agent_defaults_think_level').val() || '',
 		auto_approve: auto
 	};

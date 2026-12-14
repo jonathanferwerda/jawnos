@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-14
 
+- v0.1.5978 - ide defaults: thinking Default (unset) option so saving defaults cannot pin thinking off
 - v0.1.5977 - guide ledger: before-tax and plus-tax pricing adds computed tax on top
 - v0.1.5976 - guide ledger: tense-aware dates and computed tax inside spoken prices
 - v0.1.5975 - ide defaults: configuration panel for model/thinking/auto-approve defaults on new conversations

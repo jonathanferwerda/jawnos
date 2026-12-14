@@ -302,6 +302,7 @@
 			</label>
 			<label class="ide_agent_cfg" hint="Think">Think
 				<select class="ide_agent_defaults_think" hint="Think">
+					<option value="">Default</option>
 					<option value="off">Off</option>
 					<option value="on">On</option>
 				</select>
