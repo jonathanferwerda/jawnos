@@ -326,13 +326,18 @@ my ($show_src) = $native =~ /(\n    def show\(self,.*?\n(?=    def ))/s;
 ok(defined $show_src, 'the show body is found');
 unlike($show_src, qr/_set_handle|set_state\(/,
 	'show never touches the sink handle or starts PLAYING itself');
-like($show_src, qr/self\.window\.show\(\)/, 'it shows the window');
-my $window_shown_at = index($show_src, 'self.window.show()');
-my $defer_at = index($show_src, 'QTimer.singleShot(0');
-ok($window_shown_at >= 0 && $defer_at > $window_shown_at,
-	'then queues the deferred attach after the window is shown');
+like($show_src, qr/failure = self\._build\(port\)/, 'show hands the build to one helper');
 like($show_src, qr/if self\._shown and self\.pipeline is not None and self\.port == port:/,
 	'a repeated show with the same port only restacks');
+my ($build_src) = $native =~ /(\n    def _build\(self,.*?\n(?=    def ))/s;
+ok(defined $build_src, 'the build body is found');
+unlike($build_src, qr/_set_handle|set_state\(/,
+	'the build never touches the sink handle or starts PLAYING itself');
+like($build_src, qr/self\.window\.show\(\)/, 'it shows the window');
+my $window_shown_at = index($build_src, 'self.window.show()');
+my $defer_at = index($build_src, 'QTimer.singleShot(0');
+ok($window_shown_at >= 0 && $defer_at > $window_shown_at,
+	'then queues the deferred attach after the window is shown');
 like($native, qr/def _start_when_mapped\(self, generation, attempt=0\):/,
 	'one deferred starter owns the handle and PLAYING');
 like($native, qr/generation != self\._generation/,
@@ -363,6 +368,135 @@ like($native, qr/page\.setBackgroundColor\(self\._page_background_before\)/,
 unlike($native, qr/QColor\(255, 255, 255\)/, 'and never forces white back');
 like($native, qr/WA_TranslucentBackground,\s+bool\(self\._translucent_before\)/,
 	'the widget attribute is restored too');
+
+# Runtime decoder fallback: the factory-availability chain is finite, each
+# candidate is tried at most once, and avdec_h264 is the last answer.
+like($native, qr/def fallback_chain\(start, find=None\):/,
+	'the runtime chain is a pure function');
+like($native, qr/self\.fallback_chain = fallback_chain\(decoder\)/,
+	'each build records the decoders it can still try');
+my ($runtime_src) = $native =~ /(\n    def _runtime_failure\(self, reason\):.*?\n(?=    def ))/s;
+ok(defined $runtime_src, 'the fallback body is found');
+like($runtime_src, qr/if self\._fallback_busy:/, 'one fallback pass runs at a time');
+like($runtime_src, qr/while self\.fallback_chain and current != SOFTWARE_DECODER:/,
+	'the loop is bounded by the finite chain and stops at software');
+like($runtime_src, qr/next_decoder = self\.fallback_chain\.pop\(0\)/,
+	'each candidate is tried at most once');
+like($runtime_src, qr/self\._build\(port, next_decoder\)/,
+	'the rebuild keeps the captured port, rect and window');
+like($runtime_src, qr/now decoding H\.264 with %s/, 'the fallback is logged');
+like($runtime_src, qr/no H\.264 decoder could start/, 'exhaustion stops the picture, never loops');
+like($native, qr/state == _gst_state_failure\(\)/,
+	'a refused PLAYING is a runtime failure');
+like($native, qr/def _gst_state_failure\(\):/, 'named once for the state check');
+my ($poll_src) = $native =~ /(\n    def _poll_bus\(self\):.*?\n(?=    def ))/s;
+like($poll_src, qr/self\._runtime_failure\(str\(error\)\)/,
+	'the first bus ERROR starts the fallback');
+like($native, qr/self\._runtime_failure\(str\(error\)\)/,
+	'a failed start or state change does too');
+like($native, qr/"decoder": self\.decoder/, 'the reply always carries the decoder in use');
+
+my $fallback = `cd "$root" && PYTHONPATH=desktop python3 -c '
+from jawnos_desktop import video_native as v
+
+def find_in(names):
+    return lambda name: name if name in names else None
+
+def chain(start, names=v.H264_DECODERS):
+    return ",".join(v.fallback_chain(start, find=find_in(names))) or "none"
+
+print("all", chain("vah264dec"))
+print("mid", chain("nvh264dec"))
+print("software", chain("avdec_h264"))
+print("gapped", chain("vah264dec", ("vah264dec", "avdec_h264")))
+print("empty", chain("vah264dec", ()))
+def raising(name):
+    if name == "vaapih264dec":
+        raise RuntimeError(name)
+    return name if name in ("vah264dec", "qsvh264dec", "avdec_h264") else None
+print("raises", ",".join(v.fallback_chain("vah264dec", find=raising)) or "none")
+' 2>&1`;
+like($fallback, qr/^all vaapih264dec,qsvh264dec,nvh264dec,avdec_h264$/m,
+	'every installed hardware decoder comes before the software one');
+like($fallback, qr/^mid avdec_h264$/m, 'the last hardware decoder falls straight to software');
+like($fallback, qr/^software none$/m, 'software has nothing left to try');
+like($fallback, qr/^gapped avdec_h264$/m, 'an uninstalled candidate is skipped');
+like($fallback, qr/^empty none$/m, 'no installed candidate ends the chain');
+like($fallback, qr/^raises qsvh264dec,avdec_h264$/m,
+	'a factory that raises does not break the chain');
+
+# The rebuild loop, without Qt or GStreamer: a fake pipeline and a fake build
+# show that a working candidate ends the pass, a dead one is skipped, and an
+# exhausted chain (or software already in use) stops instead of looping.
+{
+	my $tmp = tempdir(CLEANUP => 1);
+	my $script = "$tmp/fallback.py";
+	write_file($script, <<'PYINNER');
+import json
+from jawnos_desktop import video_native as v
+
+class Pipe:
+    def __init__(self, name):
+        self.name = name
+    def set_state(self, state):
+        self.state = state
+        return "OK"
+
+v._gst_state = lambda name: name
+
+def harness(start, chain, working):
+    host = v.NativeVideoHost(None)
+    host.pipeline = Pipe("start")
+    host.decoder = start
+    host.port = 7100
+    host.fallback_chain = list(chain)
+    calls = []
+    def build(port, decoder_name=None):
+        calls.append((port, decoder_name))
+        host.pipeline = None
+        host.decoder = ""
+        if decoder_name in working:
+            host.pipeline = Pipe(decoder_name)
+            host.decoder = decoder_name
+            return None
+        return {"ok": False, "error": "refused"}
+    host._build = build
+    host._runtime_failure("boom")
+    return [calls, host.decoder, host.pipeline is not None]
+
+def busy():
+    host = v.NativeVideoHost(None)
+    host.pipeline = Pipe("start")
+    host.decoder = "vah264dec"
+    host.port = 7100
+    host.fallback_chain = ["avdec_h264"]
+    calls = []
+    host._build = lambda port, decoder_name=None: calls.append(decoder_name)
+    host._fallback_busy = True
+    host._runtime_failure("boom")
+    return [calls, host.decoder, host.pipeline is not None]
+
+print("skip", json.dumps(harness("vah264dec", ["vaapih264dec", "qsvh264dec", "avdec_h264"], {"qsvh264dec"})))
+print("software", json.dumps(harness("vah264dec", ["vaapih264dec", "avdec_h264"], {"avdec_h264"})))
+print("exhausted", json.dumps(harness("vah264dec", ["vaapih264dec", "avdec_h264"], set())))
+print("none", json.dumps(harness("vah264dec", [], set())))
+print("software-current", json.dumps(harness("avdec_h264", ["avdec_h264"], set())))
+print("busy", json.dumps(busy()))
+PYINNER
+	my $fb = `cd "$root" && PYTHONPATH=desktop python3 "$script" 2>&1`;
+	like($fb, qr/^skip \[\[\[7100, "vaapih264dec"\], \[7100, "qsvh264dec"\]\], "qsvh264dec", true\]$/m,
+		'a working candidate ends the pass at the first success');
+	like($fb, qr/^software \[\[\[7100, "vaapih264dec"\], \[7100, "avdec_h264"\]\], "avdec_h264", true\]$/m,
+		'the final candidate is the software fallback');
+	like($fb, qr/^exhausted \[\[\[7100, "vaapih264dec"\], \[7100, "avdec_h264"\]\], "", false\]$/m,
+		'an exhausted chain stops after one try per candidate');
+	like($fb, qr/^none \[\[\], "", false\]$/m,
+		'no candidate stops the picture without a rebuild');
+	like($fb, qr/^software-current \[\[\], "", false\]$/m,
+		'software already in use is never retried');
+	like($fb, qr/^busy \[\[\], "vah264dec", true\]$/m,
+		'a fallback already in progress is not re-entered');
+}
 
 my $videohost = `cd "$root" && PYTHONPATH=desktop python3 -c '
 from jawnos_desktop import bridge

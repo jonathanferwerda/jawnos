@@ -57,6 +57,33 @@ def choose_decoder(find=None):
             continue
     return None
 
+
+def fallback_chain(start, find=None):
+    """Installed decoders to try after ``start``, in order, ending in software.
+
+    The list is finite and each candidate appears once, so a runtime caller can
+    pop one per rebuild and stop at ``avdec_h264``. Candidates whose factory is
+    not installed are skipped; an unknown ``start`` yields every installed
+    candidate, and a machine with no software element can end the chain early.
+    """
+    if find is None:
+        def find(name):
+            from gi.repository import Gst
+            return Gst.ElementFactory.find(name)
+    try:
+        after = H264_DECODERS.index(start) + 1
+    except ValueError:
+        after = 0
+    chain = []
+    for name in H264_DECODERS[after:]:
+        try:
+            if find(name) is not None:
+                chain.append(name)
+        except Exception:
+            continue
+    return chain
+
+
 def engine_socket_path(env: Optional[Dict[str, str]] = None) -> str:
     env = os.environ if env is None else env
     explicit = env.get("JAWNOS_VIDEO_SOCKET")
@@ -148,14 +175,18 @@ def start_test_pattern(path: Optional[str] = None) -> Dict[str, Any]:
     return {"ok": False, "error": "the test pattern never bound a stream sink"}
 
 
-def pipeline(port: int):
-    """Return (pipeline, sink, decoder) for the engine's H.264 fMP4 stream."""
+def pipeline(port: int, decoder_name: Optional[str] = None):
+    """Return (pipeline, sink, decoder) for the engine's H.264 fMP4 stream.
+
+    ``decoder_name`` forces a candidate for a runtime fallback; without it the
+    first installed decoder in ``H264_DECODERS`` is chosen.
+    """
     import gi
     gi.require_version("Gst", "1.0")
     gi.require_version("GstVideo", "1.0")
     from gi.repository import Gst, GstVideo  # noqa: F401 - registers the overlay
     Gst.init(None)
-    decoder_name = choose_decoder()
+    decoder_name = decoder_name or choose_decoder()
     if decoder_name is None:
         raise RuntimeError(
             "no H.264 decoder is installed (tried %s)" % ", ".join(decoder_candidates()))
@@ -246,6 +277,10 @@ class NativeVideoHost:
         self._shown = False
         self._translucent_before = False
         self._page_background_before = None
+        # Decoders still available after the one in use, and a guard so one
+        # runtime failure cannot start a second fallback pass.
+        self.fallback_chain = []
+        self._fallback_busy = False
 
     def _ensure_window(self):
         if self.window is not None:
@@ -352,15 +387,29 @@ class NativeVideoHost:
             self._stack()
             return self._reply()
         self.stop_pipeline()
-        try:
-            pipe, sink, decoder = pipeline(port)
-        except Exception as error:  # noqa: BLE001 - the bridge answers one line
+        failure = self._build(port)
+        if failure is not None:
             self._set_page_translucent(False)
+            self._shown = False
+            return failure
+        return self._reply()
+
+    def _build(self, port: int, decoder_name: Optional[str] = None):
+        """Build, show and start a pipeline, replacing any current one.
+
+        Returns None on success or the bridge-shaped error. It does not move
+        the window or change the page translucency, so a runtime fallback keeps
+        the rect, stacking and hole exactly as they were.
+        """
+        try:
+            pipe, sink, decoder = pipeline(port, decoder_name)
+        except Exception as error:  # noqa: BLE001 - the bridge answers one line
             return {"ok": False, "error": "the native pipeline did not build (%s)" % error}
         self.pipeline = pipe
         self.sink = sink
         self.decoder = decoder
-        self.port = port
+        self.fallback_chain = fallback_chain(decoder)
+        self.port = int(port)
         self._generation += 1
         generation = self._generation
         self._shown = True
@@ -373,7 +422,48 @@ class NativeVideoHost:
             # No event loop (a headless probe): attach immediately rather than
             # never, so the failure names the sink instead of hanging.
             self._start_when_mapped(generation)
-        return self._reply()
+        return None
+
+    def _runtime_failure(self, reason):
+        """Retry the next installed decoder after a live pipeline failure.
+
+        The chain is the finite ``fallback_chain`` built beside the decoder, so
+        each candidate is tried at most once and the last one is
+        ``avdec_h264``. If software itself fails, or no candidate builds, the
+        picture stops rather than looping.
+        """
+        if self._fallback_busy:
+            return
+        self._fallback_busy = True
+        try:
+            if self.pipeline is None or not self.port:
+                return
+            port = self.port
+            current = self.decoder
+            if current == SOFTWARE_DECODER or not self.fallback_chain:
+                print("video_native: %s failed (%s); no fallback decoder left"
+                      % (current or "the pipeline", reason), file=sys.stderr)
+                self.stop_pipeline()
+                return
+            while self.fallback_chain and current != SOFTWARE_DECODER:
+                next_decoder = self.fallback_chain.pop(0)
+                print("video_native: %s failed (%s); trying %s"
+                      % (current, reason, next_decoder), file=sys.stderr)
+                self.stop_pipeline()
+                failure = self._build(port, next_decoder)
+                if failure is None:
+                    print("video_native: now decoding H.264 with %s"
+                          % next_decoder, file=sys.stderr)
+                    return
+                print("video_native: %s did not build (%s)"
+                      % (next_decoder, failure.get("error", "unknown")), file=sys.stderr)
+                current = next_decoder
+                reason = failure.get("error", reason)
+            print("video_native: no H.264 decoder could start; the picture is stopped",
+                  file=sys.stderr)
+            self.stop_pipeline()
+        finally:
+            self._fallback_busy = False
 
     def _reply(self) -> Dict[str, Any]:
         return {"ok": True, "port": self.port, "behind": self.behind,
@@ -412,12 +502,15 @@ class NativeVideoHost:
                 pass
         try:
             self._set_handle()
-            self.pipeline.set_state(_gst_state("PLAYING"))
+            state = self.pipeline.set_state(_gst_state("PLAYING"))
+            if state == _gst_state_failure():
+                raise RuntimeError("the pipeline refused PLAYING")
             self.playing = True
             self._start_timer()
         except Exception as error:  # noqa: BLE001 - never raise into the Qt loop
             print("video_native: the picture did not start (%s)" % error, file=sys.stderr)
-            self.stop_pipeline()
+            self._runtime_failure(str(error))
+            return
         self._stack()
 
     def _set_handle(self):
@@ -451,7 +544,7 @@ class NativeVideoHost:
             while message is not None:
                 if message.type == _gst_message_error():
                     error, _debug = message.parse_error()
-                    self.stop_pipeline()
+                    self._runtime_failure(str(error))
                     break
                 message = bus.pop_filtered(_gst_message_errors())
         except Exception:
@@ -511,6 +604,11 @@ def _gst_state(name):
 def _gst_message_errors():
     from gi.repository import Gst
     return Gst.MessageType.ERROR | Gst.MessageType.EOS
+
+
+def _gst_state_failure():
+    from gi.repository import Gst
+    return Gst.StateChangeReturn.FAILURE
 
 
 def _gst_message_error():
