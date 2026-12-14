@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-14
 
+- v0.1.5933 - ci: count the C++ file, widen the locator cap, and skip the GStreamer sample without its bindings
 - v0.1.5932 - windows: layer the taskbar clock and the background printers
 - v0.1.5930 - desktop: the overlay spike plays a local file directly, with no engine process
 - v0.1.5929 - windows: give the running clock its own layer

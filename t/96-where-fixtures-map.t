@@ -50,8 +50,8 @@ JS
 	write_file("$tmp/jw/.pio/build/dup.cpp", "void probe_fn() {\n}\n");
 	write_file("$tmp/jw/big_model.h", "#define probe_big 1\n" . ('x' x 140000) . "\n");
 	write_file("$tmp/public/js/jquery.js", "function probe_vendored() {\n}\n");
-	# The deck is scanned before the watch, and the mention scan stops at twelve
-	# lines: a flag the deck mentions often used to hide the watch's declaration.
+	# The deck is scanned before the watch, and the mention scan is capped:
+	# a flag the deck mentions often used to hide the watch's declaration.
 	write_file("$tmp/jt/deck.ino", "static bool probe_flag = false;\n"
 		. join('', map { "probe_flag = $_;\n" } 1 .. 10));
 	write_file("$tmp/jw/watch.ino", "static bool probe_flag = false;\n");

@@ -1418,13 +1418,7 @@ like($qt, qr/window\.JawnDesktop\.videoHost\.captions = true/,
 	my $script = "$tmp/sinks.py";
 	write_file($script, <<'PYINNER');
 import json
-import gi
-gi.require_version("Gst", "1.0")
-gi.require_version("GstVideo", "1.0")
-from gi.repository import Gst
 from jawnos_desktop import video_native as v
-
-Gst.init(None)
 
 def find_in(names):
     return lambda name: name if name in names else None
@@ -1544,20 +1538,30 @@ reply.playing = True
 reply._show_seq = 7
 print("reply", json.dumps(reply._reply(), sort_keys=True))
 
-caps = Gst.Caps.from_string("video/x-raw,format=RGBA,width=2,height=2")
-buffer = Gst.Buffer.new_wrapped(b"\xff\x00\x00\xff" * 4)
-sample = Gst.Sample.new(buffer, caps, None, None)
-class Sink:
-    def emit(self, name):
-        return sample
-app_host = v.NativeVideoHost(None)
-app_host.window = Window()
-app_host._frame_signal = None
-flow = app_host._on_appsink_sample(Sink())
-image = app_host.window.frame_image
-print("appsink", flow == Gst.FlowReturn.OK,
-      image.width() if image is not None else None,
-      image.height() if image is not None else None)
+try:
+    import gi
+    gi.require_version("Gst", "1.0")
+    gi.require_version("GstVideo", "1.0")
+    from gi.repository import Gst
+    from PySide6.QtGui import QImage
+    Gst.init(None)
+except Exception as error:
+    print("appsink-skip", type(error).__name__)
+else:
+    caps = Gst.Caps.from_string("video/x-raw,format=RGBA,width=2,height=2")
+    buffer = Gst.Buffer.new_wrapped(b"\xff\x00\x00\xff" * 4)
+    sample = Gst.Sample.new(buffer, caps, None, None)
+    class Sink:
+        def emit(self, name):
+            return sample
+    app_host = v.NativeVideoHost(None)
+    app_host.window = Window()
+    app_host._frame_signal = None
+    flow = app_host._on_appsink_sample(Sink())
+    image = app_host.window.frame_image
+    print("appsink", flow == Gst.FlowReturn.OK,
+          image.width() if image is not None else None,
+          image.height() if image is not None else None)
 PYINNER
 	my $sinks = `cd "$root" && PYTHONPATH=desktop python3 "$script" 2>&1`;
 	like($sinks, qr/^sinks xvimagesink,glimagesink,appsink$/m,
@@ -1583,8 +1587,12 @@ PYINNER
 		'only an exhausted fallback becomes the host failure');
 	like($sinks, qr/^reply \{.*"decoder": "avdec_h264".*"ok": true.*"sink": "glimagesink".*\}$/m,
 		'the show reply names the sink actually in use');
-	like($sinks, qr/^appsink True 2 2$/m,
-		'an appsink sample becomes a QImage frame for the window');
+	SKIP: {
+		skip 'the GStreamer or Qt Python bindings are not installed here', 1
+			if $sinks =~ /^appsink-skip /m;
+		like($sinks, qr/^appsink True 2 2$/m,
+			'an appsink sample becomes a QImage frame for the window');
+	}
 	like($native, qr/^SINK_CANDIDATES = \("xvimagesink", "glimagesink", "appsink"\)$/m,
 		'the sink policy is one ordered list');
 	like($native, qr/if accepted is not None and not accepted:/,
