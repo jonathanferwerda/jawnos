@@ -19,6 +19,7 @@
 //! `supported` predicate, so the table is testable without a GPU or ffmpeg; the
 //! impure [`detect`] only supplies the real predicate and the cached answer.
 
+use std::io::Write;
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -209,15 +210,27 @@ static SELECTED: OnceLock<HwEncoder> = OnceLock::new();
 ///
 /// The probe result is cached in the `OnceLock`; the runtime failure latch is
 /// re-read on every call, so a hardware failure after the probe still returns
-/// [`HwEncoder::Software`]. The first call prints exactly one stderr line naming
+/// [`HwEncoder::Software`]. The first call writes exactly one stderr line naming
 /// the probe result, so the supervisor log says whether hardware engaged.
 pub fn selected_encoder() -> HwEncoder {
     let probe = *SELECTED.get_or_init(|| {
         let encoder = detect();
-        eprintln!("jawn-video: hwaccel={}", encoder.name());
+        // Best effort, never a panic. The engine's stderr is often a pty which a
+        // dead supervisor leaves as a deleted device; `eprintln!` panics on that
+        // write fault, and a panic inside this initializer poisons the
+        // process-wide `OnceLock`, so every later `start` dies before its worker
+        // runs with no frame and no error (the laptop, 2026-12-14).
+        let _ = announce_selection(encoder, &mut std::io::stderr());
         encoder
     });
     selected_from(probe, hardware_failed())
+}
+
+/// Write the one startup line that names the probed encoder. It returns the
+/// write's error rather than panicking, so a dead stderr cannot poison the
+/// selection's `OnceLock`.
+fn announce_selection(encoder: HwEncoder, out: &mut impl Write) -> std::io::Result<()> {
+    writeln!(out, "jawn-video: hwaccel={}", encoder.name())
 }
 
 /// The cached probe answer, without running a probe.
@@ -514,6 +527,33 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn the_startup_diagnostic_names_the_selected_encoder() {
+        let mut out = Vec::new();
+        announce_selection(HwEncoder::Vaapi, &mut out).expect("an in-memory write");
+        assert_eq!(
+            String::from_utf8(out).expect("utf8"),
+            "jawn-video: hwaccel=vaapi\n"
+        );
+    }
+
+    #[test]
+    fn a_dead_stderr_is_an_error_and_never_a_panic() {
+        struct DeadStderr;
+        impl Write for DeadStderr {
+            fn write(&mut self, _buf: &[u8]) -> std::io::Result<usize> {
+                Err(std::io::Error::from(std::io::ErrorKind::BrokenPipe))
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        assert!(
+            announce_selection(HwEncoder::Software, &mut DeadStderr).is_err(),
+            "a failed write is returned, not a panic that poisons the selection"
+        );
     }
 
     #[test]

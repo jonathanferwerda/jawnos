@@ -5,6 +5,8 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-14
 
+- v0.1.6001 - engine: a dead stderr cannot poison the hwaccel probe and stop every later Music stream
+- v0.1.6000 - engine: a dead stderr no longer panics the hardware probe, so a poisoned selection cannot stop every later Music stream
 - v0.1.5999 - windows: a partly covered or half off-screen window keeps drawing; only a full cover pauses its content
 - v0.1.5997 - Coding: latch an escalated thinking level so turns stop flipping cache slots
 - v0.1.5996 - budget config panel: labelled sections, themed inputs, help topic and test
