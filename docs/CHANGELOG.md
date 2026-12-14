@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-14
 
+- v0.1.5968 - coding thinking: per-turn adaptive level (low for survey continuations), terminal cap 16384
 - v0.1.5967 - coding survey: reasoning NOTE carried forward, handoff on incomplete runs, budget counts only looks
 - v0.1.5966 - coding transcripts: move raw run steps to JSONL files, slim agent_step and the live snapshot
 - v0.1.5965 - pointer: send RECORD the range at its C widths and the all-clients spec, so a stock libXtst starts the listener instead of BadMatch

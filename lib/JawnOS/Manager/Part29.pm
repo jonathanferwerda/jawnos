@@ -3150,6 +3150,11 @@ our $coding_which = sub {
 	return '';
 };
 
+# Agents write files with `cat > file <<'EOF'` heredocs, which a 2000-char cap
+# refused mid-edit; 16K chars (~4k tokens) is still a bounded single command,
+# and the full text now lives in the run's JSONL transcript, not the DB.
+our $coding_terminal_max_chars = 16384;
+
 # Run one coding action and hand back its observation as plain text. The verbs
 # are the same ones help::coding_prompt offers (gb::coding_tools).
 sub coding_execute($c, $action, $touched, $opt = undef) {
@@ -3810,7 +3815,7 @@ sub coding_execute($c, $action, $touched, $opt = undef) {
 		$cmd = "$cmd";
 		$cmd =~ s/^\s+|\s+$//g;
 		return 'refused: terminal needs a "command"' unless length $cmd;
-		return 'refused: that command is longer than 2000 characters' if length $cmd > 2000;
+		return "refused: that command is longer than $coding_terminal_max_chars characters" if length $cmd > $coding_terminal_max_chars;
 		return 'refused: a leading & is not a command' if $cmd =~ /^&/;
 		# A destructive command is staged by the run loop. A caller that reaches
 		# the executor directly (a subagent, a test) is refused rather than

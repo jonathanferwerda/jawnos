@@ -202,8 +202,13 @@ subtest 'off runs a benign command through the terminal path' => sub {
 		'a command is required');
 	like(act({ action => 'terminal', command => '&id' }, { access => 'off' }),
 		qr/^refused:.*leading &/, 'a leading & is refused');
-	like(act({ action => 'terminal', command => 'x' x 2100 }, { access => 'off' }),
-		qr/^refused:.*longer than 2000/, 'an oversized command is refused');
+	my $heredoc = "cat > scratch.txt <<'EOF'\n" . ('x' x 5000) . "\nEOF";
+	is(act({ action => 'terminal', command => $heredoc }, { access => 'off' }),
+		"hello-from-the-shell\n", 'a >2000-char heredoc command is not refused for length');
+	is($called[-1][1], $heredoc, 'and it reaches the shell unchanged');
+	like(act({ action => 'terminal', command => 'x' x 16385 }, { access => 'off' }),
+		qr/^refused: that command is longer than 16384 characters$/,
+		'a >16384-char command is refused with the new cap named');
 };
 
 # --- destructive commands are staged, benign ones run ------------------------

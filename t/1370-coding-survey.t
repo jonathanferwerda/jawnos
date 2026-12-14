@@ -87,6 +87,12 @@ like($coding, qr/\$survey_refusals >= 2/,
 	'and two survey refusals in a row end the run');
 like($coding, qr/NOTE:/,
 	'and each turn carries one line of its reasoning forward');
+like($coding, qr/coding_thinking_for_turn\(\$thinking, \$last_action/,
+	'and each turn chooses its thinking level from the configured level and the last action');
+like($coding, qr/\$last_action = \$action/,
+	'and the last action is remembered for the next turn');
+like($coding, qr/coding_thinking_for_turn\(\$opt->\{'thinking'\}/,
+	'and a child turn chooses its thinking level from its own configured level');
 
 # --- the prompt states the rule --------------------------------------------
 {
@@ -163,6 +169,26 @@ is(survey_call('coding_survey_streak', 3, { action => 'terminal', command => 'ca
 	'a terminal read increments the streak');
 is(survey_call('coding_survey_streak', 3, { action => 'terminal', command => 'cargo test --features serve' }, 0), 3,
 	'a terminal check leaves the streak unchanged');
+
+# --- the thinking level adapts per turn ---------------------------------------
+is(survey_call('coding_thinking_for_turn', 'high', undef, 0, 6), 'high',
+	'a first turn thinks at the configured level');
+is(survey_call('coding_thinking_for_turn', 'high', { action => 'read' }, 1, 6), 'low',
+	'a survey continuation after a read thinks low');
+is(survey_call('coding_thinking_for_turn', 'high', { action => 'terminal', command => 'cat x' }, 2, 6), 'low',
+	'a survey continuation after a terminal read thinks low');
+is(survey_call('coding_thinking_for_turn', 'high', { action => 'read' }, 6, 6), 'high',
+	'a decision turn at the soft survey limit thinks at the configured level');
+is(survey_call('coding_thinking_for_turn', 'high', { action => 'patch', path => 'x' }, 0, 6), 'high',
+	'a turn after a patch thinks at the configured level');
+is(survey_call('coding_thinking_for_turn', 'high', { action => 'run', command => 'make' }, 3, 6), 'high',
+	'a turn after a run check thinks at the configured level');
+is(survey_call('coding_thinking_for_turn', '', { action => 'read' }, 0, 6), '',
+	'no configured thinking stays off');
+is(survey_call('coding_thinking_for_turn', 'low', { action => 'read' }, 0, 6), 'low',
+	'a configured low stays low');
+is(survey_call('coding_thinking_for_turn', 'max', { actions => [ { action => 'read' } ] }, 0, 6), 'low',
+	'a survey continuation after a read-only batch thinks low');
 
 # --- the task phase keeps the previous one when no keyword speaks ------------
 is(&subs::coding_task_phase('can you build it?'), 'write', 'build is a write word now');

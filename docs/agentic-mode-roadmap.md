@@ -218,7 +218,9 @@ Tools:
   agent to write and finish instead of surveying; with Guard or Off one
   `terminal` call may chain a whole survey, so several reads cost one turn. A
   write task also has a survey budget: six read-only turns earn a warning and
-  twelve refuse a read-only reply (a shell survey included); a write, patch, bump or commit resets it.
+  twelve refuse a read-only reply (a shell survey included); a write, patch, bump or commit resets it;
+  the thinking level is per-turn adaptive (survey continuations at `low`, decision turns at the configured
+  level, the `NOTE:` digest carrying the plan), and terminal commands cap at 16384 characters so heredoc edits fit.
   Only read-only turns advance it (checks and refused turns do not; a
   build-shaped `terminal` is a check, a survey-shaped one a look), two
   refusals in a row end the run, and the limits are configurable per

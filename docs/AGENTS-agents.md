@@ -72,7 +72,11 @@ working tree vs HEAD; the pre-push hook still runs the full suite.
   bump or commit resets it. The soft/hard limits are per conversation (`coding_survey_soft_`/`coding_survey_hard_`,
   else the mail app's, else 6/12). Each turn also carries one line of its reasoning forward (`NOTE:`), and an
   incomplete run's answer ends with a handoff (reads, writes, why it stopped) so the next run resumes instead of
-  re-surveying. A redirect to `/dev/null` is a quiet diagnostic, not a destructive
+  re-surveying. The thinking level is per-turn adaptive: survey continuations run at `low`, while decision
+  turns (the first turn, a turn at the soft survey limit, or a turn after a write or check) run at the
+  configured level, and the `NOTE:` digest carries the plan forward so the cheaper continuation does not
+  lose it. Terminal commands cap at 16384 characters, so a `cat > file <<'EOF'` heredoc edit fits in one
+  command. A redirect to `/dev/null` is a quiet diagnostic, not a destructive
   system-path write, and does not stage in Guard. A resumed conversation's linked worktree seeds the
   run's touched set with its uncommitted files, so the verifier and the commit include work a
   previous run left behind; the primary checkout and a person's own repo are not swept in.

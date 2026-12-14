@@ -1137,6 +1137,27 @@ sub coding_conversation_thinking {
 	return length $level ? $level : 'high';
 }
 
+# The thinking level for one turn, not the whole run. A survey-continuation
+# turn only has to emit the next read batch, and the plan it is following
+# already rides in the window as the previous turn's NOTE digest, so paying
+# the configured high/max effort there mostly buys reasoning that is then
+# discarded except for that one line. Keep the full level for the first turn
+# (planning the survey is a decision), at the survey soft limit (write now
+# or stop is a decision), and after any turn that was not a pure look (a
+# patch, a check, a refusal: a decision is likely). Pure.
+sub coding_thinking_for_turn {
+	my ($level, $last_action, $read_streak, $soft) = @_;
+	$level = &coding_thinking_level($level);
+	return '' unless length $level;
+	$soft = (defined $soft && !ref $soft && "$soft" =~ /^\d+$/) ? $soft + 0 : 6;
+	$read_streak = (defined $read_streak && !ref $read_streak && "$read_streak" =~ /^\d+$/)
+		? $read_streak + 0 : 0;
+	return $level unless ref $last_action eq 'HASH';
+	return $level if $read_streak >= $soft;
+	return 'low' if &coding_action_read_only($last_action);
+	return $level;
+}
+
 # Remember the choices a conversation made. Only the keys the caller names are
 # touched, so the model picker cannot reset the thinking switch and vice versa.
 # `model` '' deliberately means the house role again, and host goes through the
@@ -2689,6 +2710,7 @@ sub coding_run_subagent {
 			. 'ALLOWED PATHS: ' . (@paths ? join(', ', map { "$_" } @paths) : '(any in the repo; read only)');
 		my @lines = ($prompt);
 		my $turns = 0;
+		my $last_act;
 		# A child's window is sized the same way: the role's context, less its
 		# own system prompt and the output budget. Its stream is short (six
 		# turns), so this mostly matters on a small local window.
@@ -2703,12 +2725,13 @@ sub coding_run_subagent {
 			my $parse_retry = 0;
 			my $system = &coding_protocols_call($turns, $coding_child_turns) eq 'digest' ? $system_digest : $system_full;
 			my $window_now = sub { &coding_model_window(\@lines, { cap => $window_cap }) };
+			my $child_thinking = &coding_thinking_for_turn($opt->{'thinking'}, $last_act, 0, 1);
 			my ($parts, $err) = $timed_model->(
 				$opt->{'model'}, $opt->{'fallback'},
 				[ { role => 'system', content => $system },
 				  { role => 'user', content => $window_now->()->{'text'} },
 				  { role => 'user', content => "Reply with one actions-batch of every independent read you need next (up to 6 read-only actions your tool list lets you batch). Send a single action only when exactly one read is needed, or when the action spawns an agent or ends the turn (say/done) - those always go alone. write, patch, test, run and terminal commands may batch: they run in order, each still checked (a destructive terminal still waits for its yes unless the thread auto-approves), and if any item is refused the batch's writes roll back.\n\n" . &coding_turn_note($turns, $coding_child_turns) . "\n" . &coding_time_line() } ],
-				$opt->{'thinking'}, 'coding_assistant', { run => $opt->{'run'}, json => 1 }
+				$child_thinking, 'coding_assistant', { run => $opt->{'run'}, json => 1 }
 			);
 			my $text = &subs::ai_parts_text($parts, 'text');
 			my $reasoning = &subs::ai_parts_text($parts, 'reasoning');
@@ -2855,6 +2878,7 @@ sub coding_run_subagent {
 			push @lines, 'OBSERVATION: ' . (defined $obs ? $obs : '');
 			my $child_digest = &coding_reasoning_digest($reasoning);
 			push @lines, 'NOTE: ' . $child_digest if length $child_digest;
+			$last_act = $act;
 		}
 		1;
 	};
@@ -4241,7 +4265,8 @@ sub coding_run_job {
 		# Past the survey budget the instruction says to write, and a read-only
 		# reply is refused rather than executed.
 		my $read_streak = 0;
-	my $survey_refusals = 0;
+		my $last_action;
+		my $survey_refusals = 0;
 		my ($batch_bounced, $batch_seen) = (0, 0);
 		# The lookup state is per run: %lookup_state is the bounce's own memory
 		# ({once, "name:X"}), %located_name the names that have been through
@@ -4386,12 +4411,13 @@ sub coding_run_job {
 			};
 			my $system = &coding_protocols_call($tries, $turn_max) eq 'digest' ? $system_digest : $system_full;
 			my $survey_note = &coding_survey_note($read_streak, $survey_soft, $survey_hard);
+			my $turn_thinking = &coding_thinking_for_turn($thinking, $last_action, $read_streak, $survey_soft);
 			my ($parts, $err) = $timed_model->(
 				$model, $fallback,
 				[ { role => 'system', content => $system },
 				  { role => 'user', content => $window_now->()->{'text'} },
 				  { role => 'user', content => (length $survey_note ? $survey_note . "\n\n" : '') . "Reply with one actions-batch of every independent read you need next (up to 6 read-only actions your tool list lets you batch). Send a single action only when exactly one read is needed, or when the action spawns an agent or ends the turn (say/done) - those always go alone. write, patch, test, run and terminal commands may batch: they run in order, each still checked (a destructive terminal still waits for its yes unless the thread auto-approves), and if any item is refused the batch's writes roll back.\n\n" . &coding_turn_note($tries, $turn_max) . "\n" . &coding_time_line() } ],
-				$thinking, 'coding_assistant', { on_delta => $sink, run => $id, json => 1 }
+				$turn_thinking, 'coding_assistant', { on_delta => $sink, run => $id, json => 1 }
 			);
 			my $text = &subs::ai_parts_text($parts, 'text');
 			my $reasoning = &subs::ai_parts_text($parts, 'reasoning');
@@ -4854,6 +4880,7 @@ sub coding_run_job {
 			# task from ACTION/OBSERVATION lines alone.
 			my $digest = &coding_reasoning_digest($reasoning);
 			push @lines, 'NOTE: ' . $digest if length $digest;
+			$last_action = $action;
 			# A branch leaves the worktree through the queue, so the run records
 			# the attempt: the panel then tells "queued" from "committed and
 			# forgotten", which used to look identical.
