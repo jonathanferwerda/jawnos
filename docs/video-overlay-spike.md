@@ -230,12 +230,22 @@ flashing white (or opaque black when that background could not be read).
 
 `show` waits for that deferred starter through a bounded nested event loop and
 answers with the real result, so a page never believes a black window is live.
-An unrecoverable bus error or a handle the sink refuses stops and hides the
-pipeline, puts the page ground back, and calls
-`window.musicNativeVideoFailed({ok: false, error: <reason>})` only after the
-decoder chain is exhausted. The sink's `set_window_handle` return value is
-checked. A renderer death closes the native host before the reload is
-scheduled, not only when the next navigation reports `loadStarted`. Page rects
-are scaled by the view's zoom factor before placement, so a zoomed WebEngine
-does not offset or oversize the window.
+GStreamer's ASYNC return from `set_state(PLAYING)` is not success: the host
+polls `get_state` until PLAYING is actually reported, and the same 2 s deadline
+turns a start that never gets there into a failure. An unrecoverable bus error
+or a handle the sink refuses stops and hides the pipeline, puts the page ground
+back, and calls
+`window.musicNativeVideoFailed({ok: false, error: <reason>, id: <show id>})`
+only after the decoder chain is exhausted. The reply and the failure carry the
+same show id, so the page can ignore a stale callback that arrives after a
+reload. A hide or newer show during the wait supersedes the old start quietly:
+it never hides the new window, restores translucency under it, or notifies the
+page. The sink's `set_window_handle` return value is checked. A renderer death
+closes the native host before the reload is scheduled, not only when the next
+navigation reports `loadStarted`, and a destroyed page removes its own teardown
+closure instead of holding every window until shell exit. Page rects are scaled
+by the view's zoom factor before placement, so a zoomed WebEngine does not
+offset or oversize the window. `behind` only changes page translucency for a
+live port-bearing show, and the `window.JawnDesktop.videoHost.native` flag is
+injected only into the local primary Manager, never a peer/remote window.
 

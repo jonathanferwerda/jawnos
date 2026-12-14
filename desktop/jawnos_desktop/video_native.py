@@ -19,6 +19,7 @@ import json
 import os
 import socket
 import sys
+import time
 from typing import Any, Dict, Optional, Tuple
 
 
@@ -266,6 +267,9 @@ class NativeVideoHost:
     # A start that has not reached PLAYING by then is a failure, not a black
     # window the page believes is live.
     START_WAIT_MS = 2000
+    # set_state(PLAYING) may return ASYNC. Poll get_state until the pipeline
+    # actually reports PLAYING (or the same 2 s show deadline expires).
+    PLAY_POLL_MS = 10
 
     def __init__(self, view: Any):
         self.view = view
@@ -291,8 +295,17 @@ class NativeVideoHost:
         self.fallback_chain = []
         self._fallback_busy = False
         # The deferred starter writes the real outcome here; show() waits for
-        # it (bounded) instead of replying ok before a picture exists.
+        # it (bounded) instead of replying ok before a picture exists. The
+        # result is tagged with the show identity so a failure from a
+        # superseded start (or a dead page) is never delivered.
         self._start_result: Optional[Dict[str, Any]] = None
+        self._start_result_show = None
+        self._start_show_id = 0
+        # One id per user-visible show. hide() advances it, so a start that was
+        # waiting when the page hid (or asked for a new show) returns quietly
+        # instead of firing musicNativeVideoFailed at the new state.
+        self._show_seq = 0
+        self._show_deadline = 0.0
 
     def _ensure_window(self):
         if self.window is not None:
@@ -383,8 +396,9 @@ class NativeVideoHost:
         The sink can only take the X window after the top-level window is
         mapped/exposed, so the handle and PLAYING are deferred one event-loop
         turn (and polled briefly if the compositor is slow). show() then waits
-        for that starter's real outcome: a deferred start is never reported as
-        ok before the pipeline is PLAYING. A repeated show with the same port
+        for that starter's real outcome, including a pipeline that only reports
+        ASYNC from set_state: a deferred start is never reported as ok before
+        the pipeline is actually PLAYING. A repeated show with the same port
         only restacks; a new port rebuilds the pipeline and invalidates any
         start that was still waiting.
         """
@@ -405,16 +419,24 @@ class NativeVideoHost:
         self.move(rect)
         self.behind = bool(behind)
         self._set_page_translucent(self.behind)
+        show_id = self._show_seq
         if self._shown and self.pipeline is not None and self.port == port:
             self._stack()
             if self.playing:
                 return self._reply()
-            started = self._await_start()
+            started = self._await_start(show_id)
+            if started.get("superseded"):
+                return started
             if not started.get("ok"):
                 self.hide()
                 return started
             return self._reply()
         self.stop_pipeline()
+        # This is a new user-visible show. Its identity makes any older
+        # waiter a superseded one and gives the page a stale-id to ignore.
+        self._show_seq += 1
+        show_id = self._show_seq
+        self._show_deadline = time.monotonic() + self.START_WAIT_MS / 1000.0
         failure = self._build(port)
         if failure is not None:
             self._set_page_translucent(False)
@@ -425,8 +447,13 @@ class NativeVideoHost:
                 except Exception:
                     pass
             self._start_result = failure
+            self._start_result_show = show_id
             return failure
-        started = self._await_start()
+        started = self._await_start(show_id)
+        if started.get("superseded"):
+            # A hide or a newer show owns the window/page state now. Do not
+            # hide it, restore translucency, or notify the page.
+            return started
         if not started.get("ok"):
             # The starter already stopped/hid/restored when it failed; hide is
             # idempotent and makes the invariant hold even for a timed-out or
@@ -453,7 +480,9 @@ class NativeVideoHost:
         self.port = int(port)
         self._generation += 1
         generation = self._generation
+        self._start_show_id = self._show_seq
         self._start_result = None
+        self._start_result_show = None
         self._shown = True
         self.window.show()
         self._stack()
@@ -466,17 +495,32 @@ class NativeVideoHost:
             self._start_when_mapped(generation)
         return None
 
-    def _await_start(self):
-        """Wait, bounded, for the deferred starter's real outcome.
-
-        The starter runs on the next event-loop turn (and may retry exposure),
-        so a plain return from show() would claim a picture before GStreamer
-        has taken the window. A nested event loop keeps the UI responsive while
-        it waits; without a QApplication there is nowhere for the singleShot to
-        run, so that is reported as a failure rather than a false ok.
-        """
-        if self._start_result is not None:
+    def _result_for(self, show_id):
+        if self._start_result is not None and self._start_result_show == show_id:
             return self._start_result
+        return None
+
+    def _superseded(self, show_id):
+        return {"ok": False, "error": "superseded", "superseded": True,
+                "id": show_id}
+
+    def _await_start(self, show_id=None):
+        """Wait, bounded, for this show's deferred starter to report itself.
+
+        The starter runs on the next event-loop turn (and may retry exposure or
+        wait for ASYNC to resolve), so a plain return from show() would claim a
+        picture before GStreamer has taken the window. A nested event loop keeps
+        the UI responsive while it waits. A hide or a newer show advances
+        ``_show_seq``; this waiter then returns a quiet superseded result
+        instead of hiding the new window or notifying the page.
+        """
+        if show_id is None:
+            show_id = self._show_seq
+        result = self._result_for(show_id)
+        if result is not None:
+            return result
+        if show_id != self._show_seq:
+            return self._superseded(show_id)
         try:
             from PySide6.QtWidgets import QApplication
             app = QApplication.instance()
@@ -496,29 +540,35 @@ class NativeVideoHost:
         poll.setInterval(10)
 
         def _done():
-            if self._start_result is not None:
+            if self._result_for(show_id) is not None or show_id != self._show_seq:
                 loop.quit()
 
         poll.timeout.connect(_done)
-        deadline.start(self.START_WAIT_MS)
+        remaining_ms = max(1, int((self._show_deadline - time.monotonic()) * 1000))
+        deadline.start(remaining_ms)
         poll.start()
-        if self._start_result is None:
+        result = self._result_for(show_id)
+        if result is None and show_id == self._show_seq:
             loop.exec()
         poll.stop()
         deadline.stop()
-        if self._start_result is None:
-            return self._fail_page("the native picture did not start in time")
-        return self._start_result
+        result = self._result_for(show_id)
+        if result is not None:
+            return result
+        if show_id != self._show_seq:
+            return self._superseded(show_id)
+        return self._fail_page("the native picture did not start in time")
 
-    def _notify_page_failed(self, reason):
-        """Tell the page the native picture is gone, with a JSON reason."""
+    def _notify_page_failed(self, reason, show_id=None):
+        """Tell the page the native picture is gone, with its show id."""
         try:
             page = self.view.page() if self.view is not None else None
         except Exception:
             page = None
         if page is None:
             return
-        payload = {"ok": False, "error": str(reason)}
+        payload = {"ok": False, "error": str(reason),
+                   "id": self._show_seq if show_id is None else show_id}
         script = ("window.musicNativeVideoFailed && "
                   "window.musicNativeVideoFailed(%s)" % json.dumps(payload))
         try:
@@ -528,13 +578,20 @@ class NativeVideoHost:
 
     def _fail_page(self, reason):
         """Unrecoverable: stop, hide, restore the page ground, notify it."""
+        show_id = self._start_show_id
+        if show_id != self._show_seq:
+            # A hide/reload/new show superseded this start. Its failure belongs
+            # to a page state that no longer exists.
+            return self._superseded(show_id)
         message = str(reason or "the native picture stopped")
         port = self.port
         decoder = self.decoder
         self.hide()
-        result = {"ok": False, "error": message, "port": port, "decoder": decoder}
+        result = {"ok": False, "error": message, "port": port,
+                  "decoder": decoder, "id": show_id}
         self._start_result = result
-        self._notify_page_failed(message)
+        self._start_result_show = show_id
+        self._notify_page_failed(message, show_id)
         return result
 
     def _runtime_failure(self, reason):
@@ -548,6 +605,9 @@ class NativeVideoHost:
         """
         if self._fallback_busy:
             return
+        show_id = self._start_show_id
+        if show_id != self._show_seq:
+            return
         self._fallback_busy = True
         try:
             if self.pipeline is None or not self.port:
@@ -560,6 +620,10 @@ class NativeVideoHost:
                 self._fail_page(reason)
                 return
             while self.fallback_chain and current != SOFTWARE_DECODER:
+                if show_id != self._show_seq:
+                    # A hide/new show owns the state now; abandon this pass
+                    # without touching the new window or notifying the page.
+                    return
                 next_decoder = self.fallback_chain.pop(0)
                 print("video_native: %s failed (%s); trying %s"
                       % (current, reason, next_decoder), file=sys.stderr)
@@ -581,7 +645,8 @@ class NativeVideoHost:
 
     def _reply(self) -> Dict[str, Any]:
         return {"ok": True, "port": self.port, "behind": self.behind,
-                "decoder": self.decoder, "playing": self.playing}
+                "decoder": self.decoder, "playing": self.playing,
+                "id": self._show_seq}
 
     def _exposed(self) -> bool:
         window = self.window
@@ -602,8 +667,10 @@ class NativeVideoHost:
             return False
 
     def _start_when_mapped(self, generation, attempt=0):
-        """Attach the X window and go to PLAYING after Qt has exposed it."""
-        if generation != self._generation or self.pipeline is None or self.window is None:
+        """Attach the X window and go to actual PLAYING after Qt exposes it."""
+        show_id = self._start_show_id
+        if (generation != self._generation or show_id != self._show_seq
+                or self.pipeline is None or self.window is None):
             return
         if not self._exposed() and attempt < self.EXPOSE_ATTEMPTS:
             try:
@@ -619,14 +686,57 @@ class NativeVideoHost:
             state = self.pipeline.set_state(_gst_state("PLAYING"))
             if state == _gst_state_failure():
                 raise RuntimeError("the pipeline refused PLAYING")
-            self.playing = True
-            self._start_timer()
-            self._start_result = self._reply()
+            # ASYNC is not success: PLAYING is proven by get_state below.
+            self._watch_playing(generation, show_id)
         except Exception as error:  # noqa: BLE001 - never raise into the Qt loop
             print("video_native: the picture did not start (%s)" % error, file=sys.stderr)
             self._runtime_failure(str(error))
             return
-        self._stack()
+
+    def _playing_state(self):
+        """'playing', 'pending' or 'failed' from the pipeline's own state."""
+        if self.pipeline is None:
+            return "failed"
+        try:
+            state, current, _pending = self.pipeline.get_state(0)
+        except Exception:
+            return "failed"
+        if state == _gst_state_failure():
+            return "failed"
+        if current == _gst_state("PLAYING"):
+            return "playing"
+        return "pending"
+
+    def _watch_playing(self, generation, show_id):
+        """Poll until PLAYING is real; fail once the show deadline passes."""
+        if (generation != self._generation or show_id != self._show_seq
+                or self.pipeline is None):
+            return
+        status = self._playing_state()
+        if status == "playing":
+            self.playing = True
+            self._start_timer()
+            self._start_result = self._reply()
+            self._start_result_show = show_id
+            self._stack()
+            return
+        if status == "failed" or time.monotonic() >= self._show_deadline:
+            print("video_native: the pipeline did not reach PLAYING", file=sys.stderr)
+            self._runtime_failure("the pipeline did not reach PLAYING")
+            return
+        try:
+            from PySide6.QtCore import QTimer
+            from PySide6.QtWidgets import QApplication
+            has_loop = QApplication.instance() is not None
+        except Exception:
+            has_loop = False
+        if not has_loop:
+            # No event loop can resolve ASYNC; fail now instead of lying.
+            self._runtime_failure("the pipeline did not reach PLAYING")
+            return
+        QTimer.singleShot(
+            self.PLAY_POLL_MS,
+            lambda: self._watch_playing(generation, show_id))
 
     def _set_handle(self, overlay=None):
         """Give the sink the X window, and fail if it did not take it.
@@ -677,13 +787,27 @@ class NativeVideoHost:
         except Exception:
             pass
 
-    def set_behind(self, behind: bool):
+    def set_behind(self, behind: bool) -> bool:
+        """Stack above/below a live picture; never punch a hole on its own.
+
+        ``behind`` changes the page's translucency only while a port-bearing
+        pipeline is actually shown. A bare behind (before any show, or after a
+        hide) is refused so the page cannot be left transparent with no native
+        window behind it.
+        """
+        live = bool(self._shown and self.pipeline is not None and self.port)
+        if behind and not live:
+            self._set_page_translucent(False)
+            return False
         self.behind = bool(behind)
-        self._set_page_translucent(self.behind)
+        if live:
+            self._set_page_translucent(self.behind)
         self._stack()
+        return True
 
     def hide(self):
         self.stop_pipeline()
+        self._show_seq += 1
         self._shown = False
         if self.window is not None:
             try:

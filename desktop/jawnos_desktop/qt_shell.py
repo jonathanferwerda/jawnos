@@ -78,6 +78,27 @@ EXTERNAL_SCHEMES = frozenset({
 # The shell's own origin: the Manager may always open a window on loopback.
 LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
 
+
+def local_manager_url(url, local_host=""):
+    """True when ``url`` belongs to this machine's primary Manager.
+
+    The native picture is a local-only capability: its engine socket, window
+    handle and page failure callback all live on this box. A loopback URL, or
+    the main view's own Manager host, qualifies; a peer machine's Manager does
+    not. Pure so the peer rule is testable without Qt.
+    """
+    try:
+        host = (urlparse(str(url or "")).hostname or "").lower()
+    except ValueError:
+        return False
+    if not host:
+        return False
+    if host in LOOPBACK_HOSTS:
+        return True
+    local = str(local_host or "").strip().lower()
+    return bool(local) and host == local
+
+
 # A renderer is a separate Chromium process. earlyoom can SIGTERM it under
 # memory pressure and a Blink CHECK can trap it (int3/SIGTRAP); the browser
 # process and the window survive, but the view keeps its black ground until
@@ -1964,7 +1985,8 @@ def main(argv=None):
         install_bridge(
             page_obj, win,
             peer_host,
-            manager_override)
+            manager_override,
+            native_local=bool(manager) and local_manager_url(manager_override, host))
 
     def open_manager_window(url, manager_override, title):
         win = JawnView(settings, save_state=False)
@@ -2190,7 +2212,8 @@ def main(argv=None):
             host.hide()
             return {"ok": True}
         if op == "behind":
-            host.set_behind(bool(message.get("behind")))
+            if not host.set_behind(bool(message.get("behind"))):
+                return {"ok": False, "error": "not showing"}
             return {"ok": True}
         bounds = (view_obj.width(), view_obj.height())
         if op in ("show", "rect"):
@@ -2221,7 +2244,8 @@ def main(argv=None):
                 return {"ok": False, "error": str(error)}
         return {"ok": False, "error": "bad op"}
 
-    def install_bridge(page_obj, view_obj, allowed_host, manager_base, extra_js=""):
+    def install_bridge(page_obj, view_obj, allowed_host, manager_base,
+                       extra_js="", native_local=False):
         if QWebChannel is not None:
             channel = QWebChannel(page_obj)
 
@@ -2246,7 +2270,7 @@ def main(argv=None):
                    engine.caps_js("qt") + "\n" +
                    bridge.BROWSE_BRIDGE_JS + "\n" + bridge.MEDIA_MONITOR_JS + "\n" +
                    bridge.video_host_js(True, video_embed_enabled()))
-        if video_native.available():
+        if video_native.available() and native_local:
             source += "\nif (window.JawnDesktop && window.JawnDesktop.videoHost) { window.JawnDesktop.videoHost.native = true; }\n"
         if momentum_enabled():
             source += "\n" + _MOMENTUM_JS
@@ -2292,6 +2316,15 @@ def main(argv=None):
                 state["host"] = None
 
             video_native_hosts["teardowns"].append(_forget_video_native)
+
+            def _drop_video_native(*_args):
+                """Close the host and drop this window's own teardown."""
+                _forget_video_native()
+                try:
+                    video_native_hosts["teardowns"].remove(_forget_video_native)
+                except ValueError:
+                    pass
+
             # The renderer-death path (not just loadStarted) must close this
             # host before it schedules the reload.
             try:
@@ -2300,6 +2333,12 @@ def main(argv=None):
                 pass
             try:
                 page_obj.loadStarted.connect(_forget_video_native)
+            except Exception:
+                pass
+            # A closed peer/window page dies for good: remove its closure from
+            # the shared exit drain instead of only clearing it at shell exit.
+            try:
+                page_obj.destroyed.connect(_drop_video_native)
             except Exception:
                 pass
 
@@ -2617,7 +2656,8 @@ def main(argv=None):
     new_window_handler["open"] = open_new_window
 
     install_bridge(page, view, host or "", manager_base,
-                   device_seed_js(host, port) if manager else "")
+                   device_seed_js(host, port) if manager else "",
+                   native_local=bool(manager))
 
     if args.probe:
         def _timeout():

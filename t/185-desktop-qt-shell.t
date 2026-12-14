@@ -564,7 +564,7 @@ def show_harness(ok):
         host.decoder = "avdec_h264"
         return None
     host._build = build
-    def await_start():
+    def await_start(*_args):
         host.events.append(["await", None])
         if ok:
             host.playing = True
@@ -590,7 +590,7 @@ print("bad-port", json.dumps(host.show("nope", (0, 0, 10, 10), False), sort_keys
       json.dumps(calls))
 host = make_host()
 host._build = lambda port: calls.append(["build", port]) or None
-host._await_start = lambda: {"ok": True}
+host._await_start = lambda *_args: {"ok": True}
 host.show(0, (0, 0, 10, 10), False, start_test=True)
 print("test-start", json.dumps(calls))
 
@@ -700,8 +700,8 @@ PYINNER
 		'_set_handle fails when the sink rejects the handle');
 	like($lifecycle, qr/^handle-instance 4242$/m,
 		'the instance-method fallback is still checked');
-	like($lifecycle, qr/^bus-failure .*"hidden": true.*"pipeline": false.*"scripts": \["window\.musicNativeVideoFailed && window\.musicNativeVideoFailed\(\{\\"ok\\": false, \\"error\\": \\"bus exploded\\"\}\)"\]/m,
-		'an exhausted bus failure stops, hides and notifies the page');
+	like($lifecycle, qr/^bus-failure .*"hidden": true.*"pipeline": false.*"scripts": \["window\.musicNativeVideoFailed && window\.musicNativeVideoFailed\(\{\\"ok\\": false, \\"error\\": \\"bus exploded\\", \\"id\\": \d+\}\)"\]/m,
+		'an exhausted bus failure stops, hides and notifies the page with its show id');
 	like($lifecycle, qr/^bus-fallback .*"hidden": false.*"pipeline": true.*"scripts": \[\]/m,
 		'a live fallback decoder does not emit the page failure');
 }
@@ -770,6 +770,250 @@ like($qt, qr/def view_zoom_factor\(view_obj\):/, 'the shell reads the view zoom 
 like($qt, qr/view_zoom_factor\(view_obj\)\)/, 'and both video paths pass it to the validator');
 like($bridge, qr/def video_embed_rect\(rect, dpr=1\.0, bounds=None, zoom=1\.0\):/,
 	'the bridge validator gains the zoom factor as a named default');
+
+# set_state(PLAYING) can return ASYNC; that is not a picture. Only get_state
+# reporting PLAYING makes the start a success.
+{
+	my $tmp = tempdir(CLEANUP => 1);
+	my $script = "$tmp/playing.py";
+	write_file($script, <<'PYINNER');
+import json
+import time
+from jawnos_desktop import video_native as v
+
+v._gst_state = lambda name: name
+v._gst_state_failure = lambda: "FAILURE"
+
+class Pipe:
+    def __init__(self, set_ret, get_ret):
+        self.set_ret = set_ret
+        self.get_ret = get_ret
+        self.set_calls = []
+    def set_state(self, state):
+        self.set_calls.append(state)
+        return self.set_ret
+    def get_state(self, timeout):
+        return self.get_ret
+
+class Window:
+    def winId(self):
+        return 77
+    def isVisible(self):
+        return True
+    def windowHandle(self):
+        return None
+
+def make_host(set_ret, get_ret):
+    host = v.NativeVideoHost(None)
+    host.window = Window()
+    host.pipeline = Pipe(set_ret, get_ret)
+    host.port = 7100
+    host.decoder = "avdec_h264"
+    host.fallback_chain = []
+    host._generation = 5
+    host._show_seq = 3
+    host._start_show_id = 3
+    host._show_deadline = time.monotonic() + 2
+    host._set_handle = lambda: None
+    host._start_timer = lambda: None
+    host._stack = lambda: None
+    host.failed = []
+    host._runtime_failure = lambda reason: host.failed.append(reason)
+    return host
+
+host = make_host("ASYNC", ("ASYNC", "PAUSED", "PLAYING"))
+host._start_when_mapped(5)
+print("async", json.dumps({"failed": host.failed, "playing": host.playing,
+                           "ok": (host._start_result or {}).get("ok")},
+                          sort_keys=True))
+
+host = make_host("ASYNC", ("SUCCESS", "PLAYING", "VOID_PENDING"))
+host._start_when_mapped(5)
+print("playing", json.dumps({"failed": host.failed, "playing": host.playing,
+                             "ok": (host._start_result or {}).get("ok")},
+                            sort_keys=True))
+
+host = make_host("FAILURE", ("FAILURE", "PAUSED", "PLAYING"))
+host._start_when_mapped(5)
+print("refused", json.dumps({"failed": host.failed, "playing": host.playing},
+                            sort_keys=True))
+
+host = make_host("ASYNC", ("SUCCESS", "PLAYING", "VOID_PENDING"))
+print("states", host._playing_state(), end=" ")
+host.pipeline.get_ret = ("ASYNC", "PAUSED", "PLAYING")
+print(host._playing_state(), end=" ")
+host.pipeline.get_ret = ("FAILURE", "PAUSED", "PLAYING")
+print(host._playing_state())
+PYINNER
+	my $playing = `cd "$root" && PYTHONPATH=desktop python3 "$script" 2>&1`;
+	like($playing, qr/^async \{"failed": \["the pipeline did not reach PLAYING"\], "ok": null, "playing": false\}$/m,
+		'an ASYNC PLAYING that never resolves is not a successful start');
+	like($playing, qr/^playing \{"failed": \[\], "ok": true, "playing": true\}$/m,
+		'only get_state PLAYING proves the picture is live');
+	like($playing, qr/^refused \{"failed": \["the pipeline refused PLAYING"\], "playing": false\}$/m,
+		'a FAILURE state is a start failure');
+	like($playing, qr/^states playing pending failed$/m,
+		'the state probe separates playing, pending and failed');
+}
+
+# A hide/news show during the nested wait supersedes the old starter: it must
+# not hide the new window, restore translucency, or call the page failure hook.
+{
+	my $tmp = tempdir(CLEANUP => 1);
+	my $script = "$tmp/superseded.py";
+	write_file($script, <<'PYINNER');
+import json
+from PySide6.QtCore import QTimer
+from PySide6.QtWidgets import QApplication
+from jawnos_desktop import video_native as v
+
+app = QApplication.instance() or QApplication([])
+
+class Window:
+    def __init__(self):
+        self.hidden = False
+    def show(self):
+        self.hidden = False
+    def hide(self):
+        self.hidden = True
+    def raise_(self):
+        pass
+    def stackUnder(self, other):
+        pass
+    def setGeometry(self, *args):
+        pass
+
+class Page:
+    def __init__(self):
+        self.scripts = []
+    def runJavaScript(self, script):
+        self.scripts.append(script)
+
+class View:
+    def __init__(self):
+        self.pg = Page()
+    def page(self):
+        return self.pg
+
+host = v.NativeVideoHost(View())
+host.window = Window()
+host._ensure_window = lambda: None
+calls = []
+host._set_page_translucent = lambda on: calls.append(bool(on))
+
+def build(port):
+    host.pipeline = object()
+    host.port = port
+    host.decoder = "avdec_h264"
+    host._start_show_id = host._show_seq
+    QTimer.singleShot(0, host.hide)
+    return None
+
+host._build = build
+result = host.show(7100, (0, 0, 100, 50), True)
+print("superseded", json.dumps(result, sort_keys=True),
+      json.dumps(host.view.pg.scripts), json.dumps(calls))
+
+stale = v.NativeVideoHost(View())
+stale.window = Window()
+stale._show_seq = 5
+stale._start_show_id = 4
+stale_result = stale._fail_page("late failure")
+print("stale", json.dumps(stale_result, sort_keys=True),
+      json.dumps(stale.view.pg.scripts), stale.window.hidden)
+
+newer = v.NativeVideoHost(View())
+newer.window = Window()
+newer._show_seq = 2
+newer._start_show_id = 1
+newer_result = newer._await_start(1)
+print("new-show", json.dumps(newer_result, sort_keys=True),
+      json.dumps(newer.view.pg.scripts), newer.window.hidden)
+PYINNER
+	my $superseded = `cd "$root" && QT_QPA_PLATFORM=offscreen PYTHONPATH=desktop python3 "$script" 2>&1`;
+	SKIP: {
+		skip 'PySide6 is not installed here', 3
+			if $superseded =~ /No module named .PySide6|ModuleNotFoundError/;
+		like($superseded, qr/^superseded \{[^}]*"superseded": true[^}]*\} \[\] \[true, false\]$/m,
+			'a hide during the nested wait returns quietly and restores the ground');
+		like($superseded, qr/^stale \{[^}]*"superseded": true[^}]*\} \[\] False$/m,
+			'a failure from a superseded show never reaches the page');
+		like($superseded, qr/^new-show \{[^}]*"superseded": true[^}]*\} \[\] False$/m,
+			'a newer show makes the older waiter quiet without a callback');
+	}
+}
+
+# Behind is stacking, not a licence to make the page transparent with no
+# picture behind it.
+{
+	my $behind = `cd "$root" && PYTHONPATH=desktop python3 -c '
+from jawnos_desktop import video_native as v
+class Window:
+    def raise_(self):
+        pass
+    def stackUnder(self, other):
+        pass
+host = v.NativeVideoHost(None)
+host.window = Window()
+calls = []
+def translucent(on):
+    calls.append(bool(on))
+    host.page_translucent = bool(on)
+host._set_page_translucent = translucent
+print("behind-no-show", host.set_behind(True), calls)
+host.pipeline = object()
+host.port = 0
+host._shown = True
+print("behind-no-port", host.set_behind(True), calls)
+host.port = 7100
+print("behind-live", host.set_behind(True), calls)
+print("behind-off", host.set_behind(False), calls)
+' 2>&1`;
+	like($behind, qr/^behind-no-show False \[False\]$/m,
+		'behind without a show is refused, leaving the page opaque');
+	like($behind, qr/^behind-no-port False \[False, False\]$/m,
+		'and a shown host with no port is not a live picture either');
+	like($behind, qr/^behind-live True \[False, False, True\]$/m,
+		'a live port-bearing show may reveal the page ground');
+	like($behind, qr/^behind-off True \[False, False, True, False\]$/m,
+		'and leaving behind restores it');
+	like($qt, qr/if not host\.set_behind\(bool\(message\.get\("behind"\)\)\):/,
+		'the bridge rejects the refused behind');
+	like($qt, qr/return \{"ok": False, "error": "not showing"\}/,
+		'with the ordinary not-showing error');
+}
+
+# The native flag is local-only: a peer/remote Manager window gets the normal
+# page host but not the native capability flag.
+my $localmgr = `cd "$root" && PYTHONPATH=desktop python3 -c '
+from jawnos_desktop.qt_shell import local_manager_url as l
+print("loop", l("https://127.0.0.1:3000/manager", "dev.local"))
+print("localhost", l("https://localhost/manager", "dev.local"))
+print("local-host", l("https://dev.local/manager", "dev.local"))
+print("peer", l("https://peer.example/manager", "dev.local"))
+print("schemeless", l("/manager", "dev.local"))
+print("empty", l("", "dev.local"))
+' 2>&1`;
+like($localmgr, qr/^loop True$/m, 'a loopback Manager is local');
+like($localmgr, qr/^localhost True$/m, 'localhost is local');
+like($localmgr, qr/^local-host True$/m, 'the main view\'s own Manager host is local');
+like($localmgr, qr/^peer False$/m, 'a peer machine is not local');
+like($localmgr, qr/^schemeless False$/m, 'a bare path is not a Manager origin');
+like($localmgr, qr/^empty False$/m, 'an empty override is not local');
+like($qt, qr/def local_manager_url\(url, local_host=""\):/,
+	'one pure rule decides the local Manager');
+like($qt, qr/if video_native\.available\(\) and native_local:/,
+	'the native flag is injected only for a local Manager');
+like($qt, qr/native_local=bool\(manager\) and local_manager_url\(manager_override, host\)/,
+	'a Manager window derives locality from its override and the main host');
+like($qt, qr/native_local=bool\(manager\)\)/,
+	'the main view is the primary Manager only');
+like($qt, qr/page_obj\.destroyed\.connect\(_drop_video_native\)/,
+	'a dead page drops its own native teardown closure');
+like($qt, qr/video_native_hosts\["teardowns"\]\.remove\(_forget_video_native\)/,
+	'instead of holding every window until shell exit');
+like($qt, qr/def _drop_video_native\(\*_args\):/,
+	'and the drop closes the host first');
 
 my $videohost = `cd "$root" && PYTHONPATH=desktop python3 -c '
 from jawnos_desktop import bridge

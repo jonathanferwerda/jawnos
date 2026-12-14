@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-14
 
+- v0.1.5898 - desktop: the native picture proves PLAYING, ignores superseded starts, and stays local
 - v0.1.5897 - desktop: keep the floating Jawn above the brought-forward app
 - v0.1.5896 - downloads: the app release names 0.118.423 (jawnos-app-1421-0.118.423.apk)
 - v0.1.5895 - music: the native picture survives a rebind and hands a lost clock back cleanly
