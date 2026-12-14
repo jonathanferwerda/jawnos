@@ -523,6 +523,85 @@ sub action_53057 {
 	$c->render(json => $menu);
 }
 
+# The phone overlay's own companion reading. The in-page companion and the
+# Android window draw the same character, mood, status and size; the native
+# window asks this route before it resizes or changes coat, and its page asks
+# again on a slow beat so a Health change reaches the glass without a reload.
+sub companion_overlay_reading {
+	my $on = &subs::setting_grabber({ app => 'health', setting => 'thejawn_companion' });
+	$on = &subs::setting_grabber({ app => 'health', setting => 'thejawn_companion', device => 'all' })
+		unless defined $on && !ref $on && length $on;
+	$on = (defined $on && !ref $on && $on eq 'on') ? 1 : 0;
+
+	my $size = &subs::setting_grabber({ app => 'health', setting => 'thejawn_companion_size' });
+	$size = &subs::setting_grabber({ app => 'health', setting => 'thejawn_companion_size', device => 'all' })
+		unless defined $size && !ref $size && length $size;
+	$size = 'medium' unless defined $size && !ref $size
+		&& ($size eq 'small' || $size eq 'medium' || $size eq 'large' || $size eq 'xl'
+			|| $size eq 'gigantic' || $size eq 'humungous');
+
+	my $status = &subs::setting_grabber({ app => 'health', setting => 'thejawn_companion_status' });
+	$status = &subs::setting_grabber({ app => 'health', setting => 'thejawn_companion_status', device => 'all' })
+		unless defined $status && !ref $status && length $status;
+	$status = 'active' unless defined $status && !ref $status
+		&& ($status eq 'active' || $status eq 'calm' || $status eq 'idle');
+
+	my $mood = eval { &subs::the_jawn_mood_name(&subs::the_jawn_mood_read()) } || 'calm';
+	my $character = eval {
+		&subs::guide_character_normalize(&subs::guide_character_setting('guide_character'))
+	} || 'jawn';
+	my $part = eval { &subs::guide_character_partial($character) } || 'persona/face';
+	my $data = eval { &subs::guide_character_data($character) };
+	my $shuffle_minutes = eval { &subs::guide_character_shuffle_minutes() } || 720;
+
+	# The phone draws him one step down from the desktop: Medium is the old
+	# Small. These are CSS pixels (dp), the same units the manager page uses.
+	my %dims = (&subs::device_setter() eq 'mobile')
+		? (small => [44, 53], medium => [56, 67], large => [72, 86], xl => [96, 115],
+			gigantic => [128, 154], humungous => [160, 192])
+		: (small => [56, 67], medium => [72, 86], large => [96, 115], xl => [128, 154],
+			gigantic => [192, 230], humungous => [256, 307]);
+	my $dim = $dims{$size} || $dims{'medium'};
+
+	return {
+		ok => 1,
+		on => $on,
+		size => $size,
+		width => $dim->[0],
+		height => $dim->[1],
+		status => $status,
+		mood => $mood,
+		character => $character,
+		part => $part,
+		data => $data,
+		shuffle_minutes => $shuffle_minutes,
+	};
+}
+
+# GET /manager/sound/wake/companion - the Android overlay's face. A small,
+# transparent page with the same rig as the manager companion; `?state=1`
+# is the reading the native window polls, so it never has to parse HTML.
+sub action_53058 {
+	my $c = shift;
+	my $reading = companion_overlay_reading();
+	if ($c->param('state')) {
+		$c->render(json => {
+			ok => $reading->{'ok'},
+			on => $reading->{'on'},
+			size => $reading->{'size'},
+			width => $reading->{'width'},
+			height => $reading->{'height'},
+			status => $reading->{'status'},
+			mood => $reading->{'mood'},
+			character => $reading->{'character'},
+		});
+		return;
+	}
+	my %args = ($reading->{'part'} eq 'persona/character' && $reading->{'data'})
+		? (character => $reading->{'data'}) : ();
+	$c->render(template => 'persona/overlay', reading => $reading, face_args => \%args);
+}
+
 # POST /manager/sound/target - one target change from the Guide. A successful
 # answer carries a fresh targets list, the same way /manager/sound/app carries
 # the Apps reading, so the caller updates from one response. Always JSON.

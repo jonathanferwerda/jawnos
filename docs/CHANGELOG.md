@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-14
 
+- v0.1.5844 - phone: the companion floats in his own Android overlay, and the page hands him the face
 - v0.1.5843 - downloads: the app release names 0.118.417 (jawnos-app-1415-0.118.417.apk)
 - v0.1.5842 - video: a native overlay spike over the engine stream
 - v0.1.5841 - desktop: Super+Left/Right wakes the Jawn at once, he glides to the spot, and the menu carries WebUI/Desktop

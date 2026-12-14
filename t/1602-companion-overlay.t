@@ -1,0 +1,65 @@
+# tests-for: lib/JawnOS/Controller/manager_sound.pm lib/JawnOS/Routes/manager_sound.pm templates/persona/overlay.html.ep public/js/manager/companion_overlay.js public/js/manager/thejawn_companion.js
+# covers:    the phone overlay's transparent page, its route and reading, the
+#            same rig and wardrobe, the placement port, and the page hook that
+#            stops the in-page companion while the native window is up
+
+use strict;
+use warnings;
+
+use FindBin;
+use Test::More;
+use File::Slurp qw(read_file);
+use Mojo::Template;
+
+my $root = "$FindBin::Bin/..";
+
+my $routes = read_file("$root/lib/JawnOS/Routes/manager_sound.pm");
+like($routes, qr{/manager/sound/wake/companion}, 'the overlay page has a route');
+like($routes, qr{action_53058}, 'the route reaches its own action');
+
+my $controller = read_file("$root/lib/JawnOS/Controller/manager_sound.pm");
+like($controller, qr{sub action_53058}, 'the overlay action exists');
+like($controller, qr{sub companion_overlay_reading}, 'the overlay state is one reading');
+like($controller, qr{thejawn_companion_status}, 'the reading follows the status setting');
+like($controller, qr{guide_character_partial}, 'the reading uses the house character partial');
+like($controller, qr{\?state=1|param\('state'\)}, 'the native window can ask for JSON');
+
+my $overlay = read_file("$root/templates/persona/overlay.html.ep");
+my $mt = Mojo::Template->new;
+my $error = '';
+my $ok = eval {
+	my $t = $mt->parse($overlay);
+	my $code = $t->_wrap($t->_compile->code, {});
+	$code =~ s/use Mojo::Base -strict;/use Mojo::Base; no strict;/;
+	eval $code;
+	die $@ if $@;
+	1;
+};
+$error = $@ unless $ok;
+ok($ok, 'the overlay template compiles') or diag($error);
+like($overlay, qr{include \$reading->\{'part'\}}, 'the overlay includes the chosen character partial');
+like($overlay, qr{data-companion-on}, 'the overlay carries the companion switch');
+like($overlay, qr{data-status}, 'the overlay carries the life level');
+like($overlay, qr{persona_face\.js}, 'the overlay loads the same rig');
+like($overlay, qr{companion_overlay\.js}, 'the overlay loads its own mount and placement');
+like($overlay, qr{background: transparent}, 'the page is transparent');
+like($overlay, qr{filter: none}, 'the filtered SVG shadow is not paid for in the overlay');
+
+my $js = read_file("$root/public/js/manager/companion_overlay.js");
+like($js, qr{function thejawnOverlayMount}, 'the overlay mounts the rig');
+like($js, qr{thejawnFaceMount}, 'the overlay uses the shared face mount');
+like($js, qr{thejawnOutfitForDay}, 'the overlay follows the day\'s coat');
+like($js, qr{shuffleMinutes}, 'the overlay follows the character shuffle');
+like($js, qr{thejawnOverlayChooseSpot}, 'the overlay ports the desktop placement rules');
+like($js, qr{thejawnOverlayAvoid}, 'the overlay steps off an in-app window');
+like($js, qr{/manager/sound/wake/layout}, 'the overlay reads the page layout report');
+like($js, qr{/manager/sound/wake/companion\?state=1}, 'the overlay follows the Health change');
+like($js, qr{JawnCompanion}, 'the overlay talks to the native window');
+
+my $companion = read_file("$root/public/js/manager/thejawn_companion.js");
+like($companion, qr{function jawnosCompanionOverlay}, 'the page can hand the face to the overlay');
+like($companion, qr{data-voice-overlay}, 'the page stops drawing its own face in overlay mode');
+like($companion, qr{window\.jawnosCompanionOverlay}, 'the app can find the page hook');
+like($companion, qr{thejawnVoiceLayoutReport}, 'the hidden page still reports where the windows are');
+
+done_testing();

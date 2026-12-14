@@ -3619,6 +3619,7 @@ function thejawnVoiceLayoutPayload() {
 		} catch (e) { spots = null; }
 	}
 	return {
+		at: Date.now(),
 		screen: {
 			x: window.screenX || 0,
 			y: window.screenY || 0,
@@ -3649,7 +3650,8 @@ function thejawnVoiceLayoutReport() {
 	clearTimeout(thejawnVoiceLayoutTimer);
 	thejawnVoiceLayoutTimer = null;
 	var el = thejawnCompanionEl();
-	if (!el.length || el.attr('data-voice-native') !== '1') {
+	if (!el.length || (el.attr('data-voice-native') !== '1'
+			&& el.attr('data-voice-overlay') !== '1')) {
 		return;
 	}
 	var payload = thejawnVoiceLayoutPayload();
@@ -3672,7 +3674,8 @@ function thejawnVoiceLayoutReport() {
 var thejawnVoiceLayoutPokeTimer = null;
 function thejawnVoiceLayoutPoke() {
 	var el = thejawnCompanionEl();
-	if (!el.length || el.attr('data-voice-native') !== '1') { return; }
+	if (!el.length || (el.attr('data-voice-native') !== '1'
+			&& el.attr('data-voice-overlay') !== '1')) { return; }
 	if (thejawnVoiceLayoutPokeTimer) { return; }
 	thejawnVoiceLayoutPokeTimer = setTimeout(function () {
 		thejawnVoiceLayoutPokeTimer = null;
@@ -3712,9 +3715,33 @@ function thejawnVoiceAdoptNative() {
 	thejawnVoiceNativeWatch();
 }
 
+/* The Android app's floating Jawn is the same face in its own window. While
+   it is up, the page keeps reporting its windows and usual spots but stops
+   drawing the face here: one Jawn on the glass, and the page's whole renderer
+   gets to stay still. The app injects this after the manager has loaded. */
+function jawnosCompanionOverlay(on) {
+	var el = thejawnCompanionEl();
+	if (!el.length) { return; }
+	clearTimeout(thejawnVoiceWidgetStartTimer);
+	thejawnVoiceWidgetStartTimer = null;
+	if (on) {
+		el.attr('data-voice-overlay', '1');
+		thejawnCompanionSet(false);
+		thejawnVoiceLayoutReport();
+		return;
+	}
+	el.removeAttr('data-voice-overlay');
+	clearTimeout(thejawnVoiceLayoutTimer);
+	thejawnVoiceLayoutTimer = null;
+	var wasOn = el.attr('data-companion-on') === 'on';
+	el.attr('data-on', wasOn ? 'on' : 'off');
+	if (wasOn) { thejawnCompanionSet(true); }
+}
+if (typeof window !== 'undefined') { window.jawnosCompanionOverlay = jawnosCompanionOverlay; }
+
 function thejawnVoiceWidgetStartWatch() {
 	var el = thejawnCompanionEl();
-	if (!el.length || el.attr('data-voice-native') === '1') {
+	if (!el.length || el.attr('data-voice-native') === '1' || el.attr('data-voice-overlay') === '1') {
 		thejawnVoiceWidgetStartTimer = null;
 		return;
 	}

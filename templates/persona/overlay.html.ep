@@ -1,0 +1,91 @@
+<%# The phone overlay's face. A transparent page, not the manager shell: the
+    Android app owns a small always-on-top WebView, and this page is just the
+    same rig the manager companion draws. The character, coat, mood, life and
+    size come from the manager's own settings, so the native Jawn and the page
+    can never wear different faces. companion_overlay.js mounts the rig and
+    asks the native window for its screen geometry; the page reports itself to
+    the manager layout endpoint through the hidden page companion. %>
+<!doctype html>
+<html lang="en">
+<head>
+	<meta charset="utf-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+	<title>Jawn</title>
+	<style>
+		:root {
+			--ink: #e9e6dc;
+			--panel: #1b1d21;
+			--panel-2: #272a30;
+			--line: #3a3f47;
+			--accent: #2a7fa0;
+			--thejawn-yellow: #fbea00;
+			--thejawn-ink: #141414;
+			--thejawn-white: #ffffff;
+		}
+		html, body {
+			width: 100%; height: 100%;
+			margin: 0; padding: 0;
+			background: transparent;
+			overflow: hidden;
+			-webkit-user-select: none; user-select: none;
+			-webkit-touch-callout: none;
+		}
+		body { touch-action: none; }
+		#jawn_companion_overlay {
+			position: fixed; inset: 0;
+		}
+		#jawn_companion_overlay svg {
+			display: block; width: 100%; height: 100%;
+			/* The native window is the lifted card, not the page: a filtered
+			   SVG repaint is what made a phone's whole manager renderer work
+			   for one small face. The ground shadow is already in the rig. */
+			filter: none;
+			pointer-events: none;
+		}
+		/* The listener's ring and badge, the same language as the page
+		   companion. The overlay has no bubble; the ring is the state. */
+		#jawn_companion_overlay.jawn_overlay_listening::before {
+			content: "● Listening";
+			position: absolute; left: 50%; top: -18px;
+			transform: translateX(-50%);
+			padding: 1px 7px; border-radius: 999px;
+			background: #ffd400; color: #111;
+			font: 600 10px/1.4 system-ui, sans-serif;
+			letter-spacing: .02em; white-space: nowrap;
+			pointer-events: none;
+		}
+		#jawn_companion_overlay.jawn_overlay_listening::after {
+			content: "";
+			position: absolute; top: -7px; right: -7px; bottom: -7px; left: -7px;
+			border: 2px solid #ffd400; border-radius: 50%;
+			box-shadow: 0 0 14px rgba(255,212,0,.85);
+			animation: jawn_overlay_pulse 1.8s ease-in-out infinite;
+			pointer-events: none;
+		}
+		#jawn_companion_overlay.jawn_overlay_hearing::after {
+			border-color: #ff8c00;
+			box-shadow: 0 0 20px rgba(255,140,0,.9);
+			animation-duration: .55s;
+		}
+		@keyframes jawn_overlay_pulse {
+			0%, 100% { opacity: .4; transform: scale(.98); }
+			50% { opacity: 1; transform: scale(1.04); }
+		}
+	</style>
+</head>
+<body data-companion-on="<%= $reading->{'on'} ? 'on' : 'off' %>"
+	data-mood="<%= $reading->{'mood'} %>"
+	data-status="<%= $reading->{'status'} %>"
+	data-size="<%= $reading->{'size'} %>"
+	data-width="<%= $reading->{'width'} %>"
+	data-height="<%= $reading->{'height'} %>"
+	data-character="<%= $reading->{'character'} %>"
+	data-shuffle-minutes="<%= $reading->{'shuffle_minutes'} %>"
+	data-face-choice="<%= $reading->{'character'} %>">
+	<div id="jawn_companion_overlay" role="img" aria-label="Jawn">
+		<%= include $reading->{'part'}, %{ $face_args } %>
+	</div>
+	<script src="/js/manager/persona_face.js"></script>
+	<script src="/js/manager/companion_overlay.js"></script>
+</body>
+</html>
