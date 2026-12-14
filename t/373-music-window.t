@@ -348,6 +348,12 @@ like($js, qr/musicTrackEnrich\(musicSongKey\(chapter_song\)\)/,
 # ---------------------------------------------------------------- the details
 like($files_tpl, qr/include \x27apps\/music\/track_rows\x27/,
 	'the list renders the shared row partial');
+like($files_tpl, qr/background-color:var\(--panel\)/,
+	'the track list sits on the theme panel');
+unlike($rows_tpl, qr/style="background-color:/,
+	'a track row does not paint a per-file background');
+unlike($rows_tpl, qr/colour="<%=/,
+	'nor carry the old manager colour on its hidden row');
 unlike($rows_tpl, qr/include \x27apps\/music\/track_description\x27/,
 	'the row partial does not inline the details panel');
 like($desc_tpl, qr/class="track_description"/, 'the details partial is still the one card source');

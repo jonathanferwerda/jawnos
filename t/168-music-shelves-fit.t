@@ -97,6 +97,22 @@ like($js, qr/music_albums: \{ bottom: musicPick\('#music_albums'\)\.css\('top'\)
 like($js, qr/music_albums: \{ bottom: musicPick\('#music_albums'\)\.css\('top'\), height: band, auto: musicShelfAuto \? 1 : 0, scrollTop:/,
     'the search save records the band and whether it follows the window');
 
+# --- the chrome and the list follow the theme ------------------------------
+# The window surface is the active theme's background, not the Misc manager
+# colour that can lag behind it. The chrome is the one fixed face: black, like
+# the player bar at the foot, with light chrome ink so the clock and the library
+# line still read on it.
+like($tpl, qr/my \(\$background_colour\) = &subs::active_manager_background\(\);/,
+	'the window surface takes the theme in charge');
+my ($interface_line) = $tpl =~ /^(.*id="interface".*)$/m;
+ok($interface_line, 'the interface bar is found');
+unlike($interface_line, qr/background-color:/,
+	'the interface bar no longer writes a manager colour inline');
+like($css, qr/#music #interface \{[^}]*background-color: #000;[^}]*color: var\(--music-chrome-ink\);/s,
+	'the music chrome is black with its own light ink');
+like($css, qr/--music-chrome-ink-muted: #b9bec6;/,
+	'and the clock and library line keep a readable muted tone');
+
 # --- the default band is a share of the artist/tracks height ---------------
 # The track list keeps 71.28% of the window between the 100px interface and the
 # 110px player; the shelves take the other 28.72%, never less than the old shipped

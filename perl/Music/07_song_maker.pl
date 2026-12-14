@@ -108,8 +108,6 @@ sub music_manifest_entry($f, $remote_uuid) {
 		app => $f->{'app'} || '',
 		remote_uuid => (defined $f->{'remote_uuid'} && length $f->{'remote_uuid'}) ? $f->{'remote_uuid'} : ($remote_uuid // ''),
 		computer_name => $f->{'computer_name'} || '',
-		colour => $f->{'colour'} || '',
-		dark_colour => $f->{'dark_colour'} || '',
 		artist_name => $f->{'artist_name'} || '',
 		album_name => $f->{'album_name'} || '',
 		artist_folder => $f->{'artist_folder'} || '',
@@ -265,8 +263,6 @@ sub music_row_new($path, $ctx, $archive_row, $noise) {
 		file_uuid => &music_track_uuid($remote_uuid, $path),
 		description => $tree->{lc $stem},
 		computer_name => $ctx->{'computer_name'} || '',
-		colour => $ctx->{'background_colour'} || '',
-		dark_colour => $ctx->{'dark_background_colour'} || '',
 		noise => $noise || {},
 		archive => $archive_row ? 1 : 0,
 		probed => 0,
@@ -436,8 +432,6 @@ sub music_row_from_entry($entry) {
 		app => $entry->{'app'} || '',
 		remote_uuid => $entry->{'remote_uuid'} || '',
 		computer_name => $entry->{'computer_name'} || '',
-		colour => $entry->{'colour'} || '',
-		dark_colour => $entry->{'dark_colour'} || '',
 		artist_name => $entry->{'artist_name'} || '',
 		album_name => $entry->{'album_name'} || '',
 		artist_folder => $entry->{'artist_folder'} || '',
@@ -529,10 +523,6 @@ sub song_maker($data) {
 	my $config = $data->{'config'};
 	my $archive = $data->{'archive'} || {};
 	my @local_files;
-	my $background_colour = &subs::config_reader()->{'manager'}->{'background_colour'} || &subs::setting_grabber({ app => 'misc', setting => 'manager_background_colour'});
-	# the track cards wear the manager's colour; on a dark desk they wear its
-	# dark counterpart, so a light manager colour does not glare through the music
-	my $dark_background_colour = &subs::dark_colour_for($background_colour);
 	my $computer_name = &subs::config_reader()->{'name'} || &subs::setting_grabber({ app => 'me', setting => 'computer_name' });
 	my ($cache_artists,$cache_albums);
 	if ($data->{'settings'}->{'all_albums'} eq 'yes') {
@@ -557,8 +547,6 @@ sub song_maker($data) {
 	my $ctx = &music_probe_context();
 	$ctx->{'tree'} = &subs::inventory_grabber();
 	$ctx->{'computer_name'} = $computer_name;
-	$ctx->{'background_colour'} = $background_colour;
-	$ctx->{'dark_background_colour'} = $dark_background_colour;
 	# The playing track's kind is worth one lookup: a sealed recording is never
 	# probed, so the appointment that filed it is the only cheap authority.
 	if (($now_playing->{'file'} // '') =~ /\S/) {

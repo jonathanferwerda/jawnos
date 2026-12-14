@@ -3,7 +3,10 @@
 <% my $padlock_sighting = eval { return decode_json &subs::setting_grabber({app => '__president', setting => 'padlock_contexts' }) } || [];
 	@{$padlock_sighting} = grep { $_ eq 'music' } @{$padlock_sighting};
 %>
-<% my $background_colour = &subs::setting_grabber({ app => 'misc', setting => 'manager_background_colour'}); %>
+<%# the window surface follows the theme in charge - a running appointment's
+    theme included - rather than the Misc manager colour, which can lag behind
+    the theme a person is looking at %>
+<% my ($background_colour) = &subs::active_manager_background(); %>
 <%# the shelf heights the last resize left behind; the template wears them so a
     search render comes back the size it went out (see musicWindowResizes) %>
 <% my $shelf_height = eval { $resizes->{'music_albums'}->{'height'} } || 125; %>
@@ -44,7 +47,7 @@
 		local_audio="<%= (defined $video->{'local_audio'} && $video->{'local_audio'} eq 'engine') ? 'engine' : 'browser' %>"
 		audio_fx="<%= $crate->{'settings'}->{'audio_fx'} || '[]' %>"
 		fx="<%= encode_json($video->{'fx'} || {}) %>"></div>
-	<div id="interface" class="theme_surface" style="position:absolute;top:0px;background-color:<%= $background_colour %>; width:100%;	<% unless ($window_maker ne 'yes') { %>position:sticky;<% } %>">
+	<div id="interface" class="theme_surface" style="position:absolute;top:0px;width:100%;	<% unless ($window_maker ne 'yes') { %>position:sticky;<% } %>">
 
 		<div id="audio_controls">
 			<span id="music_search_wrap">

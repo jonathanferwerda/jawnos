@@ -225,6 +225,13 @@ body.dark_theme .music_cfg_drawer {
 
 /* the top bar */
 #music #interface {
+	/* the music chrome is black, like the player bar at the foot, so the two
+	   bars read as one house regardless of the theme's surfaces; the picture
+	   and the library sit on the theme around them */
+	--music-chrome-ink: #f2f2f2;
+	--music-chrome-ink-muted: #b9bec6;
+	background-color: #000;
+	color: var(--music-chrome-ink);
 	display: flex;
 	align-items: center;
 	height: 60px;
@@ -306,7 +313,7 @@ body.dark_theme .music_cfg_drawer {
 }
 #music #progress_readout {
 	flex: 0 0 auto;
-	color: var(--ink-muted);
+	color: var(--music-chrome-ink-muted);
 	font-variant-numeric: tabular-nums;
 	letter-spacing: 1px;
 	font-size: 18px;
@@ -356,7 +363,7 @@ body.dark_theme .music_cfg_drawer {
 	padding: 0 16px;
 	font-size: 11px;
 	line-height: 1;
-	color: var(--ink-muted);
+	color: var(--music-chrome-ink-muted);
 	white-space: nowrap;
 	overflow: hidden;
 	text-overflow: ellipsis;
