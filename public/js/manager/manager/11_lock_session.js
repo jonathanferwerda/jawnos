@@ -117,11 +117,14 @@ function jawnosRemoteManagerWindow(url, uuid, name, device, manager) {
 		jawnosRemoteHint((typeof jawnosT === 'function') ? jawnosT('Open this in the JawnOS app') : 'Open this in the JawnOS app');
 		return;
 	}
-	// The Android app is one WebView with no window manager of its own. Open the
-	// peer's Manager in that view: the page keeps the app's bridges, and the
-	// system Back button walks the WebView history back to this house. The
-	// desktop app still owns a real window through its own bridge.
+	// The Android app owns a full-screen manager surface. Open the peer there
+	// when the app exposes the bridge; an older build or a page in the app's
+	// one view falls back to loading it in place. The desktop app still owns a
+	// real window through its own bridge.
 	if (surface == 'mobile') {
+		if (window.JawnRemote && typeof window.JawnRemote.open === 'function') {
+			try { window.JawnRemote.open(url); return; } catch (e) {}
+		}
 		window.location.assign(url);
 		return;
 	}

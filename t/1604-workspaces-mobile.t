@@ -18,8 +18,10 @@ my $js = read_file(repo_root() . '/public/js/manager/manager/11_lock_session.js'
 like($js, qr/function jawnosAppSurface\(/, 'the app surface is named');
 like($js, qr/window\.JawnAdmin \|\| window\.JawnAppStorage \|\| window\.JawnBiometricKey/,
 	'the Android app is detected by the interfaces its activity injects');
-like($js, qr/if \(surface == 'mobile'\) \{\s*window\.location\.assign\(url\);/,
-	'the phone opens the peer Manager in its own view');
+like($js, qr/window\.JawnRemote\.open\(url\)/,
+	'the phone opens the peer Manager in the app full-screen view');
+like($js, qr/window\.location\.assign\(url\)/,
+	'an older app falls back to loading it in place');
 like($js, qr/if \(window\.JawnDesktop\) \{ return 'desktop'; \}/,
 	'the desktop keeps its own window bridge');
 like($js, qr/Open this in the JawnOS app/, 'a plain browser still gets the app explanation');
