@@ -301,10 +301,8 @@ like($system, qr/never tests_for --staged/,
 my $job = sub_body($coding, 'coding_run_job');
 like($job, qr/my \$system_full = &Manager::coding_system_prompt\(\$conversation, \{ phase => \$phase \}\)/,
 	'the full system prompt is built once for the run');
-like($job, qr/my \$system_digest = &Manager::coding_system_prompt\(\$conversation, \{ phase => \$phase, protocols => 'digest' \}\)/,
-	'and the digest form beside it');
-like($job, qr/coding_protocols_call\(\$tries, \$turn_max\)/,
-	'the run picks which one a call carries');
+like($job, qr/my \$system = \$system_full;/, 'and every call sends that same prompt');
+unlike($job, qr/system_digest|coding_protocols_call/, 'the head no longer swaps to a digest mid-run');
 like($job, qr/\{ role => 'user', content => \$window_now->\(\)->\{'text'\} \}/,
 	'the history is its own message so it can be cached');
 like($job, qr/coding_model_window\(\\\@lines/, 'and it is the bounded window, not the whole stream');

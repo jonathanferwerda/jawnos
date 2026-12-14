@@ -1,11 +1,11 @@
 # tests-for: lib/JawnOS/Domain/Coding.pm lib/JawnOS/Manager/Part29.pm lib/JawnOS/Domain/Loader.pm public/js/manager/coding.js
-# covers:    the two Coding-context savings - the protocols sent in full on a
-#           run's first model call and as a digest after it, and the model
-#           window that elides old observations in the prompt while the run
-#           record keeps them whole, with a sticky elision boundary that makes
-#           the prompt append-only between compactions, a cap sized from the
-#           role's context and a staged action kept verbatim; and the trim
-#           counters the run view carries and the panel's window line draws.
+# covers:    the Coding context shape - the full protocols ride every call so
+#           the head never changes mid-run, and the model window elides old
+#           observations only on a real overflow while the run record keeps
+#           them whole, with a sticky elision boundary that makes the prompt
+#           append-only between compactions, a cap sized from the role's context
+#           and a staged action kept verbatim; and the trim counters the run
+#           view carries and the panel's window line draws.
 
 use strict;
 use warnings;
@@ -39,46 +39,30 @@ local *subs::home = sub { '/nonexistent-for-this-test' };
 local *help::coding_prompt = sub { 'BASE-RULES' };
 
 my $full = Manager::coding_system_prompt('coding', { phase => 'write' });
-my $digest = Manager::coding_system_prompt('coding', { phase => 'write', protocols => 'digest' });
+# The old digest option is accepted and ignored: the head cannot change mid-run.
+my $again = Manager::coding_system_prompt('coding', { phase => 'write', protocols => 'digest' });
 
-like($full, qr/^BASE-RULES/s, 'the full form starts with the common rules');
+like($full, qr/^BASE-RULES/s, 'the prompt starts with the common rules');
 like($full, qr/Codebase protocols \(follow these\):/, 'the first call carries the protocols heading');
 like($full, qr/PROTOCOL-MARKER/, 'and the protocols file itself');
-like($digest, qr/^BASE-RULES/s, 'the digest form starts with the same rules');
-like($digest, qr/sent in full on this run's first call; they still apply/,
-	'the later calls say the full text was already sent and still applies');
-unlike($digest, qr/PROTOCOL-MARKER/, 'the digest does not re-send the file');
-like($digest, qr/Full text: \Q$tmp\E\/AGENTS\.md\./, 'it points at the file to re-read');
-ok(length($digest) < length($full) - 3000, 'the digest saves thousands of characters per call');
-like($full, qr/never tests_for --staged/, 'the per-surface tests override survives in the full form');
-like($digest, qr/never tests_for --staged/, 'and in the digest');
-like($full, qr/Working folder: \Q$tmp\E/, 'the working folder is named in both forms');
-like($digest, qr/Working folder: \Q$tmp\E/, 'including the digest');
-
-# The choice is by call, and a two-call run never pays for a swap.
-is(subs::coding_protocols_call(1, 60), 'full', 'the first call carries the full protocols');
-is(subs::coding_protocols_call(2, 60), 'digest', 'the second call carries the digest');
-is(subs::coding_protocols_call(30, 60), 'digest', 'and every call after it');
-is(subs::coding_protocols_call(1, 2), 'full', 'a two-call run opens full');
-is(subs::coding_protocols_call(2, 2), 'full', 'and never swaps, because no call follows to gain');
-is(subs::coding_protocols_call(2, 3), 'digest', 'a three-call run swaps at its second call');
-is(subs::coding_protocols_call(undef, undef), 'full', 'a missing turn is the first call');
+is($again, $full, 'a digest request no longer changes the prompt');
+like($again, qr/PROTOCOL-MARKER/, 'the full protocols stay in the stable head');
+like($full, qr/never tests_for --staged/, 'the per-surface tests override survives');
+like($full, qr/Working folder: \Q$tmp\E/, 'the working folder is named');
 
 my $coding_src = read_file("$root/lib/JawnOS/Domain/Coding.pm");
-like($coding_src, qr/my \$system = &coding_protocols_call\(\$tries, \$turn_max\)/,
-	'the run picks the form by its turn');
-like($coding_src, qr/my \$system = &coding_protocols_call\(\$turns, \$coding_child_turns\)/,
-	'a subagent does the same across its own turns');
-like($coding_src, qr/protocols => 'digest'/, 'and builds the digest prompt');
+unlike($coding_src, qr/coding_protocols_call/, 'there is no per-call protocols swap');
+unlike($coding_src, qr/system_digest/, 'and no digest prompt is built');
+like($coding_src, qr/my \$system = \$system_full;/, 'the run always sends the full system prompt');
 like($coding_src, qr/my \$window_now = sub \{/, 'the model window is built instead of the whole stream');
 like($coding_src, qr/coding_model_window\(\\\@lines, \{ protect => \[ keys %staged_turn \], cap => \$window_cap, keep_from => \$window_keep_from \}\)/,
 	'the staged turns are protected and the elision boundary is carried forward');
 like($coding_src, qr/log_writer\('coding run ' \. \$id \. ': model window trimmed to '/,
 	'a trim is logged');
 my $loader_src = read_file("$root/lib/JawnOS/Domain/Loader.pm");
-like($loader_src, qr/coding_protocols_call coding_semantic_hint_wanted/, 'the protocol choice is in the domain map');
+unlike($loader_src, qr/coding_protocols_call/, 'the removed swap is out of the domain map');
 like($loader_src, qr/coding_window_label coding_window_summary coding_window_budget coding_window_cap_for coding_window_trim_note coding_model_window/,
-	'and the window helpers are too');
+	'and the window helpers are in it');
 
 # ---- the window: old observations elided, the record whole ------------------
 my $filler = 'x' x 400;

@@ -352,21 +352,6 @@ sub coding_compact_wanted {
 	return 0;
 }
 
-# Which form of the codebase protocols a model call carries: 'full' on the
-# run's first call, 'digest' after it. The swap at the second call makes the
-# provider re-read a prefix that is still short (the one cost of changing the
-# head), and every call after it saves the ~4.4k-token file while the cache
-# holds. A run whose whole budget is two calls pays that re-read and saves the
-# file once, so it keeps the full text throughout; once the digest is in use it
-# stays, because swapping back would invalidate the whole prefix again.
-sub coding_protocols_call {
-	my ($turn, $turn_max) = @_;
-	$turn = (defined $turn && "$turn" =~ /^\d+$/) ? $turn + 0 : 1;
-	$turn_max = (defined $turn_max && "$turn_max" =~ /^\d+$/) ? $turn_max + 0 : 0;
-	return 'full' if $turn <= 1 || $turn_max < 3;
-	return 'digest';
-}
-
 # Whether the automatic code-index hint belongs in this run's prompt. The hint
 # costs prompt tokens on every turn, so only a vague first ask earns it: a task
 # that already names a path or a symbol tells the agent exactly where to look,
@@ -2860,11 +2845,9 @@ sub coding_run_subagent {
 				? ', plus patch and write only inside ALLOWED PATHS (every hunk path too)'
 				: '')
 			. ". Batch only list and read, up to 6, as one actions object, when several independent reads are needed. Every other verb above (grep, locate, semantic, git, tests_for, help, test, agent, bump, commit, push, restart, learn, and patch/write in read scope) will be refused, and the bump/commit/land finishing routine is the parent's, not yours.";
-		# A child gets the same treatment as the run: the full protocols on its
-		# first call, the digest after it. Six turns at 4.4k tokens of protocols
-		# each was the worst repeat in the house.
+		# A child gets the same stable head as the run: the full protocols on every
+		# call, so its prompt is append-only and the provider cache holds it.
 		my $system_full = &Manager::coding_system_prompt($opt->{'conversation'}) . $child_tail;
-		my $system_digest = &Manager::coding_system_prompt($opt->{'conversation'}, { protocols => 'digest' }) . $child_tail;
 		my $prompt = 'PARENT TASK: ' . ($opt->{'parent_task'} // '') . "\n"
 			. 'SUBAGENT TASK: ' . $task . "\n"
 			. 'SCOPE: ' . $scope . "\n"
@@ -2888,7 +2871,7 @@ sub coding_run_subagent {
 			die "the parent process is gone\n" if $parent && !kill(0, $parent);
 			my $empty_retry = 0;
 			my $parse_retry = 0;
-			my $system = &coding_protocols_call($turns, $coding_child_turns) eq 'digest' ? $system_digest : $system_full;
+			my $system = $system_full;
 			my $window_now = sub {
 				my $w = &coding_model_window(\@lines, { cap => $window_cap, keep_from => $window_keep_from });
 				$window_keep_from = $w->{'keep_from'} if defined $w->{'keep_from'};
@@ -4371,15 +4354,11 @@ sub coding_run_job {
 		# to be the clock; that moved to the instruction beside the history, so the
 		# prefix every turn sends is byte-identical and a provider can cache it.
 		#
-		# The protocols ride the first model call in full and a short digest after
-		# it: the file is ~4.4k tokens, and a long run paid that on every turn for
-		# text it already had. The one swap happens at the second call, where the
-		# history is shortest, so the prefix it makes the provider re-read is the
-		# cheapest it will ever be; every call after that is stable again and saves
-		# the file. A run whose budget ends at the current call keeps the full
-		# text, because there is no later call to gain from swapping.
+		# The full protocols ride every call. A digest after the first call saved
+		# tokens on paper, but changing the head mid-run made the provider re-read
+		# the whole prefix; a stable head is append-only from call one, which is the
+		# cheaper trade now that the file is cached.
 		my $system_full = &Manager::coding_system_prompt($conversation, { phase => $phase }) . $child_note;
-		my $system_digest = &Manager::coding_system_prompt($conversation, { phase => $phase, protocols => 'digest' }) . $child_note;
 		# The prior thread tells us whether this is a first ask or a follow-up. A
 		# follow-up already has the context, so the hint is for a vague first ask.
 		my $remembered = &Manager::coding_conversation_load($conversation);
@@ -4391,7 +4370,6 @@ sub coding_run_job {
 			my $hint = eval { &subs::code_index_context($task, { repo => $subs::coding_repo_override, limit => 4 }) };
 			if (defined $hint && length $hint) {
 				$system_full .= "\n" . $hint;
-				$system_digest .= "\n" . $hint;
 			}
 		}
 		# The window is sized to the role's context. The system prompt and the
@@ -4598,7 +4576,7 @@ sub coding_run_job {
 				}
 				return $w;
 			};
-			my $system = &coding_protocols_call($tries, $turn_max) eq 'digest' ? $system_digest : $system_full;
+			my $system = $system_full;
 			my $survey_note = &coding_survey_note($read_streak, $survey_soft, $survey_hard);
 			my $turn_thinking = &coding_thinking_for_turn($thinking, $last_action, $read_streak, $survey_soft, \%think_state);
 			# After two unusable replies, reasoning may be what cut the JSON:

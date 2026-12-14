@@ -780,3 +780,14 @@ been exercised. Before this is called done, in the real JawnOS WebUI:
   `POST /manager/coding/heal` is retried three times after 2s/3s/5s with a
   step line, Stop or a thread switch cancels the pending retry, and the
   final give-up restores the prompt to the input and draft (`t/1194`).
+
+- 2026-12-14 — The system prompt no longer swaps to a protocols digest
+  (worktree `coding-stable-protocols`). The full protocols now ride every model
+  call of a run, including subagents. The old full→digest swap at the second
+  call changed the head of the prompt and made the provider re-read the cached
+  prefix; the digest saved ~4.4k tokens per later call on paper but cost the
+  whole prefix once. A stable head is byte-identical from call one, so the
+  prompt is append-only and the cache reaches it immediately after the first
+  call. `protocols => 'digest'` is still accepted and ignored so an old caller
+  cannot reintroduce the swap; `coding_protocols_call` and the digest constant
+  are gone. `t/1364` and `t/1203` pin the stable head.
