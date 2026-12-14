@@ -1186,6 +1186,13 @@ function jawnosWorkspaceWidgetPanelBuild(panel) {
 		panel.append(desk);
 	}
 
+	// The panel is the background's own menu now that the desktop engine's menu
+	// is taken away, so it carries the page command that menu had: reload.
+	var page = $('<div class="taskbar_panel_section"></div>');
+	page.append($('<button type="button" class="taskbar_panel_open" data-page-reload="1"></button>')
+		.text(jawnosT('Reload page')));
+	panel.append(page);
+
 	if (jawnosWorkspaceSources.rooms === null || jawnosWorkspaceSources.machines === null
 		|| Date.now() - jawnosWorkspaceSources.at > 30000) {
 		jawnosWorkspaceSourcesLoad();
@@ -1217,9 +1224,8 @@ $(document).on('click', '.taskbar_widget[widget="workspaces"]', function () {
 });
 
 // A press on the empty background belongs to the workspace switcher, not to a
-// window or an app.
+// window or an app. The caller has already stopped the engine's own menu.
 function jawnosWorkspaceBackgroundPress(e) {
-	if (e.isDefaultPrevented()) { return; }
 	var target = $(e.target);
 	if (!target.is('canvas.background, #background')) { return; }
 	if (target.closest('.wind, .jawnos_taskbar, #start_menu, .taskbar_context').length) { return; }
@@ -1259,8 +1265,12 @@ function jawnosWorkspaceDeskPanelPress(e) {
 	setTimeout(function () { anchor.remove(); }, 0);
 }
 $(document).on('contextmenu', 'canvas.background, #background', function (e) {
-	// The clothesline's menu on the rail draws its gems on the same canvas; let
-	// that handler claim a gem first and answer the empty paint afterwards.
+	// The clothesline's menu on the rail runs first (its index loads before this
+	// file) and claims a gem; leave that press to it. Every other background
+	// press is the switcher's, so take it now - a desktop engine draws its own
+	// context menu unless the default is stopped while the event is still here.
+	if (e.isDefaultPrevented()) { return; }
+	e.preventDefault();
 	setTimeout(function () { jawnosWorkspaceBackgroundPress(e); }, 0);
 });
 if (typeof jawnosContextMenuOn == 'function') { jawnosContextMenuOn('canvas.background, #background'); }
@@ -1302,6 +1312,14 @@ $(document).on('click', '#taskbar_workspaces_panel [data-room-index]', function 
 	var rooms = jawnosWorkspaceSources.rooms || [];
 	if (rooms[i]) { jawnosWorkspaceRoomDesk(rooms[i]); }
 	jawnosWorkspaceWidgetPanelRebuild();
+});
+
+// The panel stands in for the desktop engine's own menu, so its Reload page row
+// is the way back to a fresh manager after a landing or a saved setting.
+$(document).on('click', '#taskbar_workspaces_panel [data-page-reload]', function (e) {
+	e.preventDefault();
+	if (typeof jawnosTaskbarPanelClose == 'function') { jawnosTaskbarPanelClose(); }
+	window.location.reload();
 });
 
 $(document).on('click', '#taskbar_workspaces_panel [data-machine-index]', function () {

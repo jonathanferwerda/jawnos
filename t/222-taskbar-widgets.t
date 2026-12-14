@@ -63,6 +63,9 @@ like($workspaces, qr/jawnosContextMenuOn\('canvas\.background, #background'\)/, 
 like($workspaces, qr/jawnosTaskbarPanelToggle\('taskbar_workspaces_panel', anchor, jawnosWorkspaceWidgetPanelBuild\)/, 'the press opens the workspaces panel');
 like($workspaces, qr/function jawnosWorkspaceDeskPanelPress\(/, 'the empty desk opens the same panel');
 like($workspaces, qr/data-desk-menu="1"/, 'the panel keeps a row back to the desk menu');
+like($workspaces, qr/data-page-reload="1"/, 'the panel carries Reload page');
+like($workspaces, qr/\[data-page-reload\][\s\S]*?window\.location\.reload\(\)/, 'Reload page reloads the manager');
+like($workspaces, qr/on\('contextmenu', 'canvas\.background, #background', function \(e\) \{\s*[\s\S]*?e\.preventDefault\(\);/, 'the background press takes the engine menu synchronously');
 my $folders_view = read_file("$root/public/js/manager/folders/01_view_and_commands.js");
 like($folders_view, qr/jawnosWorkspaceDeskPanelPress\(e\)/, 'the desk background hands the press to the switcher');
 like($folders_view, qr/e\.jawnos_desk_menu/, 'the panel\'s Desk menu row can still open the folders menu');
