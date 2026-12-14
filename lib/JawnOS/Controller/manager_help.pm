@@ -2003,7 +2003,7 @@ sub action_34818 {
 		my %GUIDE_READ_VERB = map { $_ => 1 } qw(
 			records brief recall agenda note task measure history person place travel
 			weather media translate translate_page translate_languages find lookup
-			play_music show_place where_when data inventory_query warehouse_query budget_query accounting_query market_query email_query gallery_query news_query store_query office_query music_query people_query travel_query appointments_query studio_query synth_query phone_query chat_query embedded_query folders_query network_query health_query security_query sound_query notifications_query stage_query ide_query power_query clock_query
+			play_music show_place where_when data inventory_query warehouse_query budget_query accounting_query market_query email_query gallery_query news_query store_query office_query music_query people_query travel_query appointments_query studio_query synth_query phone_query chat_query embedded_query folders_query network_query health_query security_query sound_query notifications_query stage_query ide_query power_query clock_query workspace_query
 		);
 		my %GUIDE_WRITE_VERB = map { $_ => 1 } qw(
 			create update delete promote discard stop app page remote remind schedule
@@ -4011,6 +4011,38 @@ sub action_37755 {
 		});
 	} || {};
 	return $c->render(json => { ok => 0, error => ($r->{'error'} || 'I could not read your clock.') })
+		unless ref $r eq 'HASH' && $r->{'ok'};
+	$c->render(json => { ok => 1, speech => ($r->{'speech'} // '') });
+}
+
+# The workspace answer: the house's desks, the windows each machine's roster
+# reports, the machines and their health, the saved rooms the console keeps,
+# and the window flow the house recorded. guide_workspace_answer reads the
+# house's own desk and roster rows, the cached levels snapshot, the peer rows
+# and the window events directly, and never writes, rehosts a desk or opens a
+# window. The desk in front is local to the browser: "local" carries its own
+# active desk, desks and windows, and every local answer declines clearly when
+# it is absent. Per-window CPU, another machine's active desk, exact remote
+# rectangles and a remote live picture without a share link decline with
+# their reasons. This route only reads and passes the answer through.
+# GET /manager/help/workspace_query
+sub action_37756 {
+	my $c = shift;
+	my $r = eval {
+		&subs::guide_workspace_answer({
+			mode => $c->param('mode') || '',
+			desk => $c->param('desk') || '',
+			machine => $c->param('machine') || '',
+			app => $c->param('app') || '',
+			q => $c->param('q') || '',
+			search => $c->param('search') || '',
+			count => $c->param('count') || '',
+			timestamp => $c->param('timestamp') || '',
+			since => $c->param('since') || '',
+			local => $c->param('local') || '',
+		});
+	} || {};
+	return $c->render(json => { ok => 0, error => ($r->{'error'} || 'I could not read your workspaces.') })
 		unless ref $r eq 'HASH' && $r->{'ok'};
 	$c->render(json => { ok => 1, speech => ($r->{'speech'} // '') });
 }

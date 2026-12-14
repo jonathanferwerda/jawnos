@@ -3521,6 +3521,7 @@ my %GUIDE_FAST_PARAMS = (
 	ide_query => { mode => 'status' },
 	power_query => { mode => 'status' },
 	clock_query => { mode => 'status' },
+	workspace_query => { mode => 'status' },
 );
 my $GUIDE_FAST_SCORE = 0.75;
 my $GUIDE_FAST_MARGIN = 0.25;
@@ -3630,6 +3631,11 @@ sub _guide_money_params {
 	return undef;
 }
 
+# The workspace fast path is defined below with the other extractors; the rule
+# needs its name early so a common desk/window question is selected before the
+# learned score. It stays undef until that assignment runs.
+my $guide_fast_workspace;
+
 # The clear-intent money rule: no ledger, no labels. A question that plainly
 # asks for available cash or a balance is a safe read, so the Guide answers it
 # in one turn even when the ledger has no labelled successes. A named account
@@ -3737,6 +3743,9 @@ sub guide_turn_action_rule {
 	my $clock_fast = eval { &subs::_voice_funnel_clock_params($question, {}) };
 	return { action => 'clock_query', params => $clock_fast }
 		if $clock_fast && ref $clock_fast eq 'HASH';
+	my $workspace_fast = $guide_fast_workspace ? $guide_fast_workspace->($question) : undef;
+	return { action => 'workspace_query', params => $workspace_fast }
+		if $workspace_fast && ref $workspace_fast eq 'HASH';
 	# No accounting branch here: bills, biggest expense and payment-due
 	# questions are money figures the money rule below deliberately leaves
 	# to the model (t/600 pins that decline), and the accounting reads
@@ -3774,6 +3783,10 @@ my %GUIDE_FAST_INTENT = (
 		none => [ qw(tomorrow yesterday week weekend month year last next later) ],
 	},
 	brief => {},
+	workspace_query => {
+		any  => [ qw(workspace workspaces desk desks window windows machine machines laptop phone host room rooms roster rosters active closed stale) ],
+		none => [ qw(calendar appointment appointments email mail compose send spreadsheet document documents file files folder folders coding code terminal program music track album photo photos video videos budget money ledger inventory stock warehouse recipe meal workout weight temperature thermostat light lights lock alarm timer reminder) ],
+	},
 );
 
 # Helpers for the extra safe reads. They are lexical coderefs, not named subs,
@@ -4149,6 +4162,70 @@ my $guide_fast_clock = sub {
 	return (defined $params && ref $params eq 'HASH') ? $params : undef;
 };
 
+# Workspace phrases the desk itself can answer. It declines a command and any
+# question another app owns (the calendar, mail, files, music, money, the
+# shelf), so a generic "workspace" sentence is left to the model rather than
+# turned into a made-up desk read. The desk in front is local: active/host
+# answers still decline in the domain when the browser sends no local payload.
+$guide_fast_workspace = sub {
+	my ($text) = @_;
+	my $s = lc(defined $text ? "$text" : '');
+	$s =~ s/[\x{2018}\x{2019}]/'/g;
+	$s =~ s/[^a-z0-9'\s]+/ /g;
+	$s =~ s/\s+/ /g;
+	$s =~ s/^\s+|\s+$//g;
+	$s =~ s/(?:'s|s')/s/g;
+	return undef unless length $s;
+	# A command is the desk's action, not this read.
+	return undef if $s =~ /^(?:please\s+)?(?:open|close|switch|move|create|delete|remove|rename|rehost|share|stop|start|minimi[sz]e|maximi[sz]e|restore|pin|unpin)\b/;
+	# The neighbouring apps keep their own reads.
+	return undef if $s =~ /\b(?:calendar|appointments?|email|mail|compose|send|spreadsheet|documents?|files?|folders?|coding|code|terminal|program|music|track|album|photos?|videos?|budget|money|ledger|inventory|stock|warehouse|recipes?|meals?|workouts?|weight|temperature|thermostat|lights?|lock|alarm|timer|reminder)\b/;
+
+	return { mode => 'active' }
+		if $s =~ /\b(?:which|what)\s+(?:workspace|desk)\s+(?:am\s+i|are\s+we|is\s+(?:this|the\s+front))\b/
+			|| $s =~ /\b(?:my|this|the)\s+(?:active|current|front)\s+(?:workspace|desk)\b/;
+	return { mode => 'host' }
+		if $s =~ /\b(?:which|what)\s+machine\s+hosts\s+(?:this|my|the)\s+desk\b/
+			|| $s =~ /\bwho\s+hosts\s+(?:this|my|the)\s+desk\b/;
+	if ($s =~ /\b(?:which|what)\s+machine\s+hosts\s+(?:the\s+|my\s+)?(.+)$/) {
+		my $desk = $guide_fast_query_value->($1);
+		return defined $desk ? { mode => 'host', desk => $desk } : { mode => 'host' };
+	}
+	# "what's open on the laptop" and "what is open on my phone" read that
+	# machine's roster; "what's open" with no machine is the screen's own desk.
+	if ($s =~ /\bwhat(?:s| is)?\s+open\s+on\s+(?:the\s+|my\s+|our\s+)?(.+)$/
+		|| $s =~ /\b(?:which|what)\s+windows?\s+(?:are\s+)?on\s+(?:the\s+|my\s+|our\s+)?(.+)$/) {
+		my $machine = $guide_fast_query_value->($1);
+		$machine =~ s/\s+(?:right\s+now|now)$// if defined $machine;
+		return defined $machine ? { mode => 'windows', machine => $machine } : { mode => 'windows' };
+	}
+	return { mode => 'windows' } if $s =~ /^(?:whats|what\s+is)\s+open\b/;
+	if ($s =~ /\bis\s+(?:the\s+|my\s+|our\s+)?(.+?)\s+(?:online|up|awake|connected|offline)\b/) {
+		my $machine = $guide_fast_query_value->($1);
+		return defined $machine ? { mode => 'machine', machine => $machine } : undef;
+	}
+	return { mode => 'activity' }
+		if $s =~ /\b(?:whats|what\s+is|what\s+are|which)\b.*\b(?:using|use|usage)\b.*\b(?:cpu|ram|memory|processor)\b/
+			|| $s =~ /\b(?:cpu|ram|memory|load|battery)\b.*\b(?:usage|using|busy|hot|overloaded|activity)\b/
+			|| $s =~ /^(?:machine|computer)\s+(?:health|activity)\b/;
+	return { mode => 'rooms' }
+		if $s =~ /\b(?:saved\s+rooms|rooms\s+(?:are\s+)?saved|what\s+rooms|which\s+rooms|list\s+(?:the\s+)?rooms)\b/;
+	return { mode => 'closed' }
+		if $s =~ /\b(?:what|which)\b.*\b(?:closed|close)\b.*\b(?:today|window|windows)\b/
+			|| $s =~ /\bclosed\s+(?:today|windows?)\b/;
+	return { mode => 'stale' }
+		if $s =~ /\bstale\b/ && $s =~ /\b(?:roster|rosters|window|windows|desk|desks)\b/;
+	return { mode => 'counts' }
+		if $s =~ /\bhow\s+many\b.*\b(?:desks|workspaces|windows|machines|rooms)\b/;
+	return { mode => 'desks' }
+		if $s =~ /\b(?:what|which|list|show)\b.*\b(?:desks|workspaces)\b/;
+	return { mode => 'machines' }
+		if $s =~ /\b(?:what|which|list|show)\b.*\b(?:machines|computers)\b/;
+	return { mode => 'status' }
+		if $s =~ /\b(?:workspace|workspaces|desk|desks)\s+(?:status|overview|summary)\b/;
+	return undef;
+};
+
 my $guide_fast_market = sub {
 	my ($text, $flat) = @_;
 	my $params = eval { &subs::_voice_funnel_market_params($text, {}) };
@@ -4244,6 +4321,7 @@ sub _guide_fast_params {
 	elsif ($action eq 'ide_query') { return $guide_fast_ide->($text, $flat) }
 	elsif ($action eq 'power_query') { return $guide_fast_power->($text, $flat) }
 	elsif ($action eq 'clock_query') { return $guide_fast_clock->($text, $flat) }
+	elsif ($action eq 'workspace_query') { return $guide_fast_workspace->($text, $flat) }
 	# The legacy reads keep their own flattening so the money-account extractor
 	# still sees "what's" as one word.
 	my $legacy = lc(defined $text ? "$text" : '');

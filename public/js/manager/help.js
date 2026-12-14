@@ -466,6 +466,7 @@ function helpActionLabel(a) {
 	if (a.action === 'stage_query') { return 'Reading your Stage scenes…'; }
 	if (a.action === 'ide_query') { return 'Reading your IDE…'; }
 	if (a.action === 'clock_query') { return 'Reading your clock…'; }
+	if (a.action === 'workspace_query') { return 'Reading your workspaces…'; }
 	if (a.action === 'agenda') { return (String(a.which || '').toLowerCase() === 'next') ? 'Checking your next appointment…' : 'Reading your calendar…'; }
 	if (a.action === 'froggoli_quick') { return 'Finding the next thing…'; }
 	if (a.action === 'shrobbes_stores') { return 'Checking the stores…'; }
@@ -1207,6 +1208,42 @@ function helpDoAction(a, cb, turn, panel) {
 			if (!r || r.ok === 0 || r.error) { cb((r && r.error) || 'I could not read your power.', '', { ok: false }); return; }
 			cb(r.speech || '', r.speech || '', { ok: true });
 		}).fail(function () { cb('I could not read your power.', '', { ok: false }); });
+		return;
+	}
+	if (a.action === 'workspace_query') {
+		// The desk in front is local to this screen: send the active desk, the
+		// desks and this desk's roster with the read. A private window is never
+		// sent, so the answer cannot name one even if the server guard missed it.
+		var local = '';
+		try {
+			if (typeof jawnosShellLayout == 'function' && typeof jawnosShellActiveWorkspace == 'function') {
+				var layout = jawnosShellLayout();
+				var active = jawnosShellActiveWorkspace();
+				var desks = $.map(layout.workspaces || [], function (ws) {
+					return ws ? { id: ws.id, name: ws.name, kind: ws.kind, host: ws.host, host_name: ws.host_name } : null;
+				});
+				var windows = (active && typeof jawnosWorkspaceRoster == 'function') ? jawnosWorkspaceRoster(active.id) : [];
+				var hidden = {};
+				if ($('body').attr('data-private-mode') === 'yes') { windows = []; }
+				else {
+					$('.wind').each(function () {
+						var win = $(this);
+						if (win.attr('data-private') !== 'yes' && !win.find('[data-private="yes"]').length) { return; }
+						hidden[(win.attr('app') || '') + '|' + (win.attr('data-terminal-id') || win.attr('data-window-id') || '')] = 1;
+					});
+					windows = $.grep(windows, function (w) { return !hidden[w.key]; });
+				}
+				local = JSON.stringify({
+					active: active ? { id: active.id, name: active.name } : null,
+					desks: $.grep(desks, function (d) { return !!d; }),
+					windows: windows
+				});
+			}
+		} catch (e) { local = ''; }
+		$.get('/manager/help/workspace_query', { mode: a.mode || '', desk: a.desk || '', machine: a.machine || '', app: a.app || '', q: a.q || '', search: a.search || '', count: a.count || '', timestamp: a.timestamp || '', since: a.since || '', local: local }, function (r) {
+			if (!r || r.ok === 0 || r.error) { cb((r && r.error) || 'I could not read your workspaces.', '', { ok: false }); return; }
+			cb(r.speech || '', r.speech || '', { ok: true });
+		}).fail(function () { cb('I could not read your workspaces.', '', { ok: false }); });
 		return;
 	}
 	if (a.action === 'agenda') {

@@ -267,7 +267,7 @@ like($tool->{'desc'} // '', qr/shelf and money ledger/, 'its words name the shel
 ok($tool && ($tool->{'args'} // {})->{'vendor'}, 'it takes a vendor');
 my ($fallback) = grep { ($_->{'name'} // '') eq 'warehouse_query' } @gb::guide_tools_fallback;
 ok($fallback, 'the hand-written fallback row is in step');
-is(scalar @gb::guide_tools, 96, 'the registry now holds 96 tools');
+is(scalar @gb::guide_tools, 97, 'the registry now holds 97 tools');
 is(eval { &subs::voice_verb_group('warehouse_query') }, 'records', 'its voice group resolves to records');
 
 my %route = map { lc($_->[1]) . ' ' . $_->[2] => $_->[3] } @{ JawnOS::Routes->table };
