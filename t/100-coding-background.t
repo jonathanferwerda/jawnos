@@ -384,6 +384,8 @@ like(source('lib/JawnOS/Domain/Coding.pm'), qr/The previous reply contained no J
 }
 like(source('lib/JawnOS/Domain/Coding.pm'), qr/incomplete JSON action/,
 	'the truncated-action guard is in the job');
+like(source('lib/JawnOS/Domain/Coding.pm'), qr/num_predict => 16384/,
+	'a truncated action is retried with the raised output budget, not the ceiling that cut it off');
 
 # --- the turn budget ---------------------------------------------------------
 {

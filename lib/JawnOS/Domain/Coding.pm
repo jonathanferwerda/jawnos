@@ -2835,7 +2835,7 @@ sub coding_run_subagent {
 					[ { role => 'system', content => $system },
 					  { role => 'user', content => $window_now->()->{'text'} },
 					  { role => 'user', content => "Reply with one actions-batch of every independent read you need next (up to 6 read-only actions your tool list lets you batch). Send a single action only when exactly one read is needed, or when the action spawns an agent or ends the turn (say/done) - those always go alone. write, patch, test, run and terminal commands may batch: they run in order, each still checked (a destructive terminal still waits for its yes unless the thread auto-approves), and if any item is refused the batch's writes roll back.\n\n" . &coding_turn_note($turns, $coding_child_turns) . "\n" . &coding_time_line() } ],
-					'', 'coding_assistant', { run => $opt->{'run'}, json => 1 }
+					'', 'coding_assistant', { run => $opt->{'run'}, json => 1, num_predict => 16384 }
 				);
 				$text = &subs::ai_parts_text($parts, 'text');
 				$reasoning = &subs::ai_parts_text($parts, 'reasoning');
@@ -2852,7 +2852,8 @@ sub coding_run_subagent {
 			}
 			my $act = &coding_parse_action($text);
 			# A cut-off action is not the child's answer. Retry once without thinking
-			# so the fragment is never recorded as the final word.
+			# and with the raised 16384-token budget, so the fragment is never
+			# recorded as the final word nor cut off at the same ceiling again.
 			if (!$act && !$parse_retry && &coding_looks_like_action($text)) {
 				$parse_retry = 1;
 				push @lines, 'INSTRUCTION: Your previous reply was not one complete JSON action object. Do not use XML or tool-call tags. Reply with exactly one complete action object (a batch of read-only actions counts as one), on one line, and nothing else.';
@@ -2861,7 +2862,7 @@ sub coding_run_subagent {
 					[ { role => 'system', content => $system },
 					  { role => 'user', content => $window_now->()->{'text'} },
 					  { role => 'user', content => "Reply with one actions-batch of every independent read you need next (up to 6 read-only actions your tool list lets you batch). Send a single action only when exactly one read is needed, or when the action spawns an agent or ends the turn (say/done) - those always go alone. write, patch, test, run and terminal commands may batch: they run in order, each still checked (a destructive terminal still waits for its yes unless the thread auto-approves), and if any item is refused the batch's writes roll back.\n\n" . &coding_turn_note($turns, $coding_child_turns) . "\n" . &coding_time_line() } ],
-					'', 'coding_assistant', { run => $opt->{'run'}, json => 1 }
+					'', 'coding_assistant', { run => $opt->{'run'}, json => 1, num_predict => 16384 }
 				);
 				$text = &subs::ai_parts_text($parts, 'text');
 				$reasoning = &subs::ai_parts_text($parts, 'reasoning');
@@ -4539,7 +4540,7 @@ sub coding_run_job {
 					[ { role => 'system', content => $system },
 					  { role => 'user', content => $window_now->()->{'text'} },
 					  { role => 'user', content => (length $survey_note ? $survey_note . "\n\n" : '') . "Reply with one actions-batch of every independent read you need next (up to 6 read-only actions your tool list lets you batch). Send a single action only when exactly one read is needed, or when the action spawns an agent or ends the turn (say/done) - those always go alone. write, patch, test, run and terminal commands may batch: they run in order, each still checked (a destructive terminal still waits for its yes unless the thread auto-approves), and if any item is refused the batch's writes roll back.\n\n" . &coding_turn_note($tries, $turn_max) . "\n" . &coding_time_line() } ],
-					'', 'coding_assistant', { on_delta => $sink, run => $id, json => 1 }
+					'', 'coding_assistant', { on_delta => $sink, run => $id, json => 1, num_predict => 16384 }
 				);
 				$text = &subs::ai_parts_text($parts, 'text');
 				$reasoning = &subs::ai_parts_text($parts, 'reasoning');
@@ -4580,8 +4581,10 @@ sub coding_run_job {
 			my $action = &coding_parse_action($text);
 			# A reply that is an attempted action but is cut off (a provider output
 			# limit, a dropped stream) is not a final answer. Retry once with thinking
-			# off and a terse instruction; if it still does not parse, record an error
-			# rather than saving the fragment as the run's answer.
+			# off, a terse instruction and the raised 16384-token output budget
+			# (num_predict above, honoured by every provider in ai_chat_raw), so
+			# the retry is not cut off at the same ceiling; if it still does not
+			# parse, record an error rather than saving the fragment as the answer.
 			if (!$action && !$parse_retry && &coding_looks_like_action($text)) {
 				$parse_retry = 1;
 				push @lines, 'INSTRUCTION: Your previous reply was not one complete JSON action object. Do not use XML or tool-call tags. Reply with exactly one complete action object (a batch of read-only actions counts as one), on one line, and nothing else.';
@@ -4590,7 +4593,7 @@ sub coding_run_job {
 					[ { role => 'system', content => $system },
 					  { role => 'user', content => $window_now->()->{'text'} },
 					  { role => 'user', content => (length $survey_note ? $survey_note . "\n\n" : '') . "Reply with one actions-batch of every independent read you need next (up to 6 read-only actions your tool list lets you batch). Send a single action only when exactly one read is needed, or when the action spawns an agent or ends the turn (say/done) - those always go alone. write, patch, test, run and terminal commands may batch: they run in order, each still checked (a destructive terminal still waits for its yes unless the thread auto-approves), and if any item is refused the batch's writes roll back.\n\n" . &coding_turn_note($tries, $turn_max) . "\n" . &coding_time_line() } ],
-					'', 'coding_assistant', { on_delta => $sink, run => $id, json => 1 }
+					'', 'coding_assistant', { on_delta => $sink, run => $id, json => 1, num_predict => 16384 }
 				);
 				$text = &subs::ai_parts_text($parts, 'text');
 				$reasoning = &subs::ai_parts_text($parts, 'reasoning');

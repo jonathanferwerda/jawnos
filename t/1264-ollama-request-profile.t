@@ -106,6 +106,34 @@ is( subs::ai_ollama_predict_budget('llama3.2', 'help_assistant', {}, 'high'),
 is( subs::ai_ollama_predict_budget('deepseek-v4.1-flash:1017', 'help_assistant', {}, ''),
 	2048, 'a reasoning model with no level is told not to think, so it keeps the short budget' );
 
+# ---- every provider gets the same budget (ai_chat_output_budget) ----------
+# The hosted paths used to ignore the role profile: Anthropic and Cloudflare
+# were fixed at 2048 and Google/OpenAI-compatible sent no ceiling at all, so
+# a Coding action was cut off mid-JSON wherever it was answered.
+
+is( subs::ai_chat_output_budget('llama3.2', 'coding_assistant', {}, ''),
+	8192, 'a hosted coding turn gets the coding runway, not a provider default' );
+is( subs::ai_chat_output_budget('llama3.2', 'help_assistant', {}, ''),
+	2048, 'a hosted Guide turn keeps its short budget' );
+is( subs::ai_chat_output_budget('llama3.2', 'coding_assistant', { num_predict => 16384 }, ''),
+	16384, 'a caller escalation (the Coding parse retry) reaches every provider' );
+is( subs::ai_chat_output_budget('llama3.2', 'coding_assistant', { num_predict => 999999 }, ''),
+	32768, 'an escalation is still capped at the house ceiling' );
+is( subs::ai_chat_output_budget('deepseek-v4.1-flash:1017', 'help_assistant', {}, 'high'),
+	8192, 'a thinking hosted turn keeps room for its answer after the reasoning' );
+
+# The peer and hosted Ollama bodies carry the shared budget now, role and
+# all, instead of the flat global 8192/8192 regardless of who asked.
+my @budget_wire = ( { role => 'user', content => 'hello' } );
+is( subs::ai_ollama_cloud_payload('llama3.2', 's', \@budget_wire, { num_predict => 16384 }, 'coding_assistant')->{'options'}{'num_predict'},
+	16384, 'the hosted Ollama body carries a caller escalation' );
+is( subs::ai_ollama_cloud_payload('llama3.2', 's', \@budget_wire, undef, 'help_assistant')->{'options'}{'num_predict'},
+	2048, 'the hosted Ollama body carries the role budget' );
+is( subs::ai_ollama_remote_payload('llama3.2', 's', \@budget_wire, undef, 'help_assistant')->{'options'}{'num_predict'},
+	2048, 'the peer Ollama body carries the role budget' );
+is( subs::ai_ollama_remote_payload('llama3.2', 's', \@budget_wire, { num_predict => 16384 }, 'coding_assistant')->{'options'}{'num_predict'},
+	16384, 'the peer Ollama body carries a caller escalation' );
+
 # ---- keep_alive ------------------------------------------------------------
 
 is( subs::ai_ollama_keep_alive('help_assistant', {}), '15m',

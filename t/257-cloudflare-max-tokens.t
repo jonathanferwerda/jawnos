@@ -20,7 +20,7 @@ my $p = subs::ai_cloudflare_payload(
 	$wire,
 );
 
-is $p->{'max_tokens'}, 2048, 'Cloudflare asks for 2048 output tokens, not the API default 256';
+is $p->{'max_tokens'}, 8192, 'Cloudflare asks for the shared output budget, not the API default 256 (nor the old fixed 2048)';
 is $p->{'model'}, '@cf/meta/llama-3.3-70b-instruct-fp8-fast', 'the model is carried';
 is $p->{'messages'}[0]{'role'}, 'system', 'the system prompt leads';
 is $p->{'messages'}[0]{'content'}, 'You are the evaluator.', 'the system prompt is unchanged';

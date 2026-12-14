@@ -825,16 +825,19 @@ sub ai_wire_cache_mark {
 # Cloudflare's Workers AI chat API defaults max_tokens to 256. That is enough for
 # a one-line answer, but a full evaluation report needs more, and a reasoning
 # model can spend the whole 256 on its reasoning and return no final text at all
-# (the evaluation then falls back to DeepSeek). Ask for a report-sized budget;
-# the model still stops when it is done. 2048 is under every chat model's ceiling
-# we call here, and eight times the API default.
+# (the evaluation then falls back to DeepSeek). Ask for the shared output
+# budget (ai_chat_output_budget); the model still stops when it is done. The
+# ceiling stays at 8192: some Workers AI models refuse a larger ask outright,
+# and a 400 there costs the whole call rather than trimming the answer.
 sub ai_cloudflare_payload {
-	my ($model, $system, $wire) = @_;
+	my ($model, $system, $wire, $role, $opt, $thinking) = @_;
+	my $budget = &ai_chat_output_budget($model, $role, $opt, $thinking);
+	$budget = 8192 if $budget > 8192;
 	return {
 		model => $model,
 		messages => [ { role => 'system', content => $system }, @{ $wire || [] } ],
 		stream => \0,
-		max_tokens => 2048,
+		max_tokens => $budget,
 	};
 }
 
@@ -1376,6 +1379,25 @@ sub ai_ollama_predict_budget {
 	return int($n);
 }
 
+# The output budget every provider is actually handed. Local Ollama already
+# honoured the role profile (ai_ollama_options), but the hosted paths each
+# used a fixed number or the provider's own default - Anthropic 2048,
+# Cloudflare 2048, Google and the OpenAI-compatible crowd whatever the
+# provider chose - so a Coding write/patch JSON was cut off mid-object and
+# the run read it as an incomplete action. One budget, from the same chain
+# the local daemon gets (caller opt, then the role's stored override, then
+# the role profile), so no provider truncates sooner than another.
+sub ai_chat_output_budget {
+	my ($model, $role, $opt, $thinking) = @_;
+	my %merged;
+	if (defined $role && length $role) {
+		my $role_opt = eval { &ai_ollama_role_override($role) };
+		%merged = %{$role_opt} if ref $role_opt eq 'HASH';
+	}
+	%merged = (%merged, %{$opt}) if ref $opt eq 'HASH';
+	return &ai_ollama_predict_budget($model, $role, \%merged, $thinking);
+}
+
 # Ollama takes temperature in 0..2. Anything else is not a sane pin and is
 # dropped rather than refused, so a bad setting cannot take a call down.
 sub ai_ollama_temperature {
@@ -1441,14 +1463,14 @@ sub ai_ollama_payload {
 # applied here; the model's own window stands, and an unknown model keeps the
 # role-less fallback. `format` is the caller's request and travels with the rest.
 sub ai_ollama_remote_payload {
-	my ($model, $system, $wire, $opt) = @_;
+	my ($model, $system, $wire, $opt, $role, $thinking) = @_;
 	my $window = &ai_model_context_window($model);
 	$window = &ai_ollama_num_ctx($model) unless defined $window && $window =~ /^\d+$/ && $window > 0;
 	my $payload = {
 		model => $model,
 		messages => [ { role => 'system', content => $system }, @{ $wire || [] } ],
 		stream => \0,
-		options => { num_ctx => $window, num_predict => $ai_ollama_num_predict },
+		options => { num_ctx => $window, num_predict => &ai_chat_output_budget($model, $role, $opt, $thinking) },
 	};
 	$payload->{'format'} = 'json' if ref $opt eq 'HASH' && $opt->{'json'};
 	return $payload;
@@ -1648,12 +1670,12 @@ sub ai_embedding_texts {
 # The body the hosted Ollama API is handed. It runs with no daemon here, so it
 # takes no local options: a cloud model already advertises its window.
 sub ai_ollama_cloud_payload {
-	my ($model, $system, $wire, $opt) = @_;
+	my ($model, $system, $wire, $opt, $role, $thinking) = @_;
 	my $payload = {
 		model => $model,
 		messages => [ { role => 'system', content => $system }, @{ $wire || [] } ],
 		stream => \0,
-		options => { num_predict => $ai_ollama_num_predict },
+		options => { num_predict => &ai_chat_output_budget($model, $role, $opt, $thinking) },
 	};
 	$payload->{'format'} = 'json' if ref $opt eq 'HASH' && $opt->{'json'};
 	return $payload;
@@ -1825,7 +1847,7 @@ sub ai_chat_raw {
 		# The caller sizes the window from the selected model (a fact about the
 		# model, read here); num_thread is the peer's machine's fact, so it is
 		# not sent. Sending this box's core count ran the peer's daemon on it.
-		my $rp = &ai_ollama_remote_payload($real, $system, \@wire, $opt);
+		my $rp = &ai_ollama_remote_payload($real, $system, \@wire, $opt, $role, $thinking);
 		# The same thinking rule as a local daemon, so a peer's reasoning model is
 		# not left to its own default either. The plain body is kept for the retry:
 		# an Ollama too old to know the field refuses it.
@@ -1879,22 +1901,30 @@ sub ai_chat_raw {
 
 	my $ua = Mojo::UserAgent->new(connect_timeout => 10, inactivity_timeout => 300, request_timeout => 600);
 	my ($url, $headers, $payload);
+	# The one output budget, handed to whichever provider answers below. The
+	# thinking allowance is added per provider later, where the provider
+	# spends reasoning and answer from the same ceiling.
+	my $out_budget = &ai_chat_output_budget($real, $role, $opt, $thinking);
 
 	if ($provider eq 'cloudflare') {
 		$url = 'https://api.cloudflare.com/client/v4/accounts/' . $settings->{'cloudflare_account'} . '/ai/run/' . $model;
 		$headers = { 'Authorization' => 'Bearer ' . $secret->($settings->{'cloudflare_token'}), 'Content-Type' => 'application/json' };
-		$payload = &ai_cloudflare_payload($model, $system, \@wire);
+		$payload = &ai_cloudflare_payload($model, $system, \@wire, $role, $opt, $thinking);
 	}
 	elsif ($provider eq 'anthropic') {
 		$url = 'https://api.anthropic.com/v1/messages';
 		$headers = { 'x-api-key' => $secret->($settings->{'anthropic_key'}), 'anthropic-version' => '2023-06-01', 'Content-Type' => 'application/json' };
-		$payload = { model => $real, max_tokens => 2048, system => $system, messages => [ @wire ] };
+		# max_tokens is required here, and it is the ceiling thinking spends
+		# from too: the thinking block below raises it by its own budget so
+		# the answer keeps the full $out_budget after the reasoning.
+		$payload = { model => $real, max_tokens => $out_budget, system => $system, messages => [ @wire ] };
 	}
 	elsif ($provider eq 'google') {
 		my $mode = $wants_stream ? ':streamGenerateContent?alt=sse&key=' : ':generateContent?key=';
 		$url = 'https://generativelanguage.googleapis.com/v1beta/models/' . $real . $mode . url_escape($secret->($settings->{'google_key'}));
 		$headers = { 'Content-Type' => 'application/json' };
-		$payload = { contents => [ @wire ], systemInstruction => { parts => [ { text => $system } ] } };
+		$payload = { contents => [ @wire ], systemInstruction => { parts => [ { text => $system } ] },
+			generationConfig => { maxOutputTokens => $out_budget } };
 	}
 	elsif ($provider eq 'ollama') {
 		$url = 'http://localhost:11434/api/chat';
@@ -1930,7 +1960,7 @@ sub ai_chat_raw {
 		return (undef, 'no Ollama API key is set') unless length $key;
 		$url = 'https://ollama.com/api/chat';
 		$headers = { 'Authorization' => 'Bearer ' . $key, 'Content-Type' => 'application/json' };
-		$payload = &ai_ollama_cloud_payload($real, $system, \@wire, $opt);
+		$payload = &ai_ollama_cloud_payload($real, $system, \@wire, $opt, $role, $thinking);
 	}
 	else {
 		# the OpenAI-compatible crowd: openai, xai, mistral, groq, openrouter, deepseek, opencode, alibaba
@@ -1949,7 +1979,11 @@ sub ai_chat_raw {
 		$url = $ep{$provider};
 		$headers = { 'Authorization' => 'Bearer ' . $secret->($settings->{ $key{$provider} }), 'Content-Type' => 'application/json' };
 		my $system_role = ($provider eq 'cohere') ? 'developer' : 'system';
-		$payload = { model => $real, messages => [ { role => $system_role, content => $system }, @wire ], stream => \0 };
+		# Without an explicit ceiling these providers answer to their own
+		# default, which on several is small enough to cut a Coding action
+		# in half. A provider that refuses the field (OpenAI's reasoning
+		# models want max_completion_tokens) is retried without it below.
+		$payload = { model => $real, max_tokens => $out_budget, messages => [ { role => $system_role, content => $system }, @wire ], stream => \0 };
 	}
 
 	# Say the cache marker where the provider needs it. The marker must go on
@@ -1981,13 +2015,20 @@ sub ai_chat_raw {
 	}
 	if (length $level) {
 		if ($provider eq 'anthropic') {
-			# the budget must sit under max_tokens, and 1024 is the floor
+			# the budget must sit under max_tokens, and 1024 is the floor.
+			# The ceiling is the answer budget plus the thinking budget, so
+			# reasoning no longer eats the answer's 2048 (the old fixed ask).
 			my $budget = ($level eq 'low' ? 1024 : $level eq 'high' ? 4096 : 8192);
-			$payload->{'max_tokens'} = $budget + 2048;
+			$payload->{'max_tokens'} = $out_budget + $budget;
 			$payload->{'thinking'} = { type => 'enabled', budget_tokens => $budget };
 		}
 		elsif ($provider eq 'google') {
-			$payload->{'generationConfig'} = { thinkingConfig => { thinkingBudget => ($level eq 'low' ? 1024 : $level eq 'high' ? 8192 : 24576) } };
+			# merge, not replace: generationConfig already carries the
+			# maxOutputTokens ceiling, and thinking spends from it too, so
+			# raise that ceiling by the thinking budget.
+			my $think_budget = ($level eq 'low' ? 1024 : $level eq 'high' ? 8192 : 24576);
+			$payload->{'generationConfig'}{'maxOutputTokens'} = $out_budget + $think_budget;
+			$payload->{'generationConfig'}{'thinkingConfig'} = { thinkingBudget => $think_budget };
 		}
 		elsif ($provider eq 'openrouter') {
 			$payload->{'reasoning'} = { effort => ($level eq 'max' ? 'high' : $level) };
@@ -2102,6 +2143,38 @@ sub ai_chat_raw {
 		($stream_in, $stream_out, $stream_cached, $stream_write) = (undef, undef, undef, undef);
 		$res = $tx2->res unless $tx2->error;
 		$log->info('AI: ' . $model . ' answered 400 to the thinking knob (' . (length $level ? $level : 'off') . '); the call was retried without it') if defined $log;
+	}
+	# The mirror case: a provider that refuses the output ceiling itself - a
+	# model whose own maximum is under the ask, or OpenAI's reasoning models
+	# that want max_completion_tokens instead of max_tokens. Put the call on
+	# the wire once more with the ceiling renamed, halved (Anthropic, where
+	# the field is required) or dropped, rather than losing the whole call
+	# to a budget the caller never chose by hand.
+	if (!$res->is_success && ($res->code || 0) == 400
+		&& ($res->body || '') =~ /max_tokens|max_completion_tokens|maxOutputTokens|output.{0,20}too (?:large|many)|exceeds.{0,30}max/i) {
+		my $retry_body = { %{$payload} };
+		delete $retry_body->{'stream'};
+		delete $retry_body->{'stream_options'};
+		if ($provider eq 'anthropic') {
+			my $ask = int(($retry_body->{'max_tokens'} || 2048) / 2);
+			$retry_body->{'max_tokens'} = $ask < 1024 ? 1024 : $ask;
+		}
+		elsif ($provider eq 'openai' && exists $retry_body->{'max_tokens'}) {
+			$retry_body->{'max_completion_tokens'} = delete $retry_body->{'max_tokens'};
+		}
+		elsif ($provider eq 'google' && ref $retry_body->{'generationConfig'} eq 'HASH') {
+			$retry_body->{'generationConfig'} = { %{ $retry_body->{'generationConfig'} } };
+			delete $retry_body->{'generationConfig'}{'maxOutputTokens'};
+		}
+		else {
+			delete $retry_body->{'max_tokens'};
+		}
+		my $tx3 = $ua->build_tx(POST => $url => $headers => json => $retry_body);
+		$ua->start($tx3);
+		($streamed, $stream_sse, $stream_raw, $stream_text, $stream_reasoning, $stream_buffer) = (0, 0, '', '', '', '');
+		($stream_in, $stream_out, $stream_cached, $stream_write) = (undef, undef, undef, undef);
+		$res = $tx3->res unless $tx3->error;
+		$log->info('AI: ' . $model . ' answered 400 to the output ceiling; the call was retried with it adjusted') if defined $log;
 	}
 	unless ($res->is_success) {
 		my $body = substr($res->body || $stream_raw, 0, 500);
