@@ -542,6 +542,13 @@ class FloatingJawn:
             left, top = saved, saved_top
         left = max(0, min(left, max(0, width - FACE_W - 8)))
         top = max(0, min(top, max(0, height - FACE_H - 8)))
+        try:
+            # Layouts are remembered as the face on the glass, so a bubble on
+            # the left does not shift where he is restored to.
+            alloc = self.portrait.get_allocation()
+            left, top = int(left - alloc.x), int(top - alloc.y)
+        except Exception:
+            pass
         self.window.move(left, top)
 
     def _load_face_async(self, character=""):
@@ -860,7 +867,15 @@ class FloatingJawn:
             return False
         self._stop_glide()
         x, y = self.window.get_position()
-        self.drag = (event.x_root, event.y_root, x, y)
+        try:
+            alloc = self.portrait.get_allocation()
+        except Exception:
+            alloc = None
+        # The drag lives in face coordinates: the bubble may sit on either
+        # side of the face, so the window's origin is not where his face is.
+        face_x = x + (alloc.x if alloc is not None else 0)
+        face_y = y + (alloc.y if alloc is not None else 0)
+        self.drag = (event.x_root, event.y_root, face_x, face_y)
         self.drag_moved = False
         self.drag_speed = 0.0
         self.drag_distance = 0.0
@@ -895,11 +910,17 @@ class FloatingJawn:
         left, top = self._drag_target(event.x_root, event.y_root)
         self.drag_left = left
         self.drag_top = top
-        self.window.move(left, top)
         if self.bubble.get_visible():
             # An open bubble must still fit beside him while he is dragged,
-            # so it flips to the side of him that has room.
+            # so it flips to the side of him that has room. Flip first, then
+            # move: the allocation the target is converted with is this one.
             self._bubble_side()
+        try:
+            alloc = self.portrait.get_allocation()
+            ax, ay = alloc.x, alloc.y
+        except Exception:
+            ax, ay = 0, 0
+        self.window.move(int(left - ax), int(top - ay))
         return True
 
     def _on_face_release(self, _widget, _event):
@@ -921,21 +942,31 @@ class FloatingJawn:
                                  max(0, screen.get_height() - FACE_H - 8)))
                 self.drag = None
                 self.fling_until = time.time() + 3.0
-                self._glide_to(left, top)
+                try:
+                    alloc = self.portrait.get_allocation()
+                    wx, wy = int(left - alloc.x), int(top - alloc.y)
+                except Exception:
+                    wx, wy = int(left), int(top)
+                self._glide_to(wx, wy)
                 self._open_chat(toggle=True, bubble_delay=300)
                 return True
             x_root = getattr(_event, "x_root", self.drag_last_x)
             y_root = getattr(_event, "y_root", self.drag_last_y)
             left, top = self._drag_target(x_root, y_root)
-            self.window.move(left, top)
+            if self.bubble.get_visible():
+                # He moved: an open bubble must still fit beside him.
+                self._bubble_side()
+            try:
+                alloc = self.portrait.get_allocation()
+                ax, ay = alloc.x, alloc.y
+            except Exception:
+                ax, ay = 0, 0
+            self.window.move(int(left - ax), int(top - ay))
             self.spots = placement.remember_spot(
                 self.spots, left, top, time.time())
             self.manual_spot = (left, top)
             self.manual_obstacles = self._current_obstacle_signature()
             save_layout(left, top, self.spots, manual=True)
-            if self.bubble.get_visible():
-                # He moved: an open bubble must still fit beside him.
-                self._bubble_side()
         elif self.drag:
             self._tap()
         self.drag = None
@@ -1167,20 +1198,21 @@ class FloatingJawn:
     def _pin_active(self):
         if not self.manual_spot or not self.window:
             return False
-        try:
-            left, top = self.window.get_position()
-        except Exception:
+        pos = self._face_screen_pos()
+        if pos is None:
             return False
-        return (abs(self.manual_spot[0] - left) <= 2
-                and abs(self.manual_spot[1] - top) <= 2)
+        return (abs(self.manual_spot[0] - pos[0]) <= 2
+                and abs(self.manual_spot[1] - pos[1]) <= 2)
 
     def _pin_position(self):
         if not self.window:
             return
-        try:
-            left, top = self.window.get_position()
-        except Exception:
+        pos = self._face_screen_pos()
+        if pos is None:
             return
+        # The spot is the face on the glass, not the window's origin: which
+        # side the bubble is on must not change where he is remembered.
+        left, top = pos
         self.manual_spot = (left, top)
         self.manual_obstacles = self._current_obstacle_signature()
         spots = []
@@ -1512,7 +1544,9 @@ class FloatingJawn:
         except Exception:
             pass
         self.bubble_side = side
-        if was_visible and was and was != side and pos:
+        if was_visible and was and was != side and pos and not self.drag:
+            # Mid-drag the motion handler anchors the face itself; a second
+            # correction here would move it twice, a bubble width off.
             GLib.timeout_add(30, self._anchor_face, pos[0], pos[1])
         return side
 
@@ -1983,7 +2017,10 @@ class FloatingJawn:
         self.blocked_since = 0.0
         self.manual_spot = None
         self.manual_obstacles = None
-        save_layout(target_left, target_top, self.spots, manual=False)
+        # Save the face spot, not the window origin: the bubble may be on
+        # either side of him, and that must not move where he comes back.
+        save_layout(int(round(plan["left"])), int(round(plan["top"])),
+                    self.spots, manual=False)
         return True
 
     def _watch_desktop(self):

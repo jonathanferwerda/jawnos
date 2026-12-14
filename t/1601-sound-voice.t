@@ -226,7 +226,7 @@ like($widget, qr{def _device_uuid}, 'the native widget can read this machine\'s 
 like($widget, qr{device_uuid}, 'the native chat names its device');
 like($widget, qr{def _desktop_windows}, 'the app search ignores a terminal with jawnos in its title');
 like($widget, qr{def _open_chat\(self, toggle=False}, 'the native chat can toggle');
-like($widget, qr{_glide_to\(left, top\)}, 'a native fling boomerangs back');
+like($widget, qr{_glide_to\(wx, wy\)}, 'a native fling boomerangs back to the face spot');
 like($widget, qr{self.drag_distance > 80 and duration < 0\.5}, 'a native fling is a throw under 500 ms');
 like($widget, qr{def _drag_target}, 'a native drop follows the pointer, not the cached window position');
 like($widget, qr{self\.manual_obstacles == signature}, 'a deliberate drop holds through the layout it was made in');

@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-14
 
+- v0.1.5995 - keep the floating Jawn's face under the pointer while the bubble is open
 - v0.1.5994 - AI: read Ollama prompt_eval_cached_count so cache hits reach the ledger
 - v0.1.5992 - AI: hand every provider the output budget, Coding retries raise it
 - v0.1.5991 - t1610: space-separate the tests-for header so t/93 glob resolves

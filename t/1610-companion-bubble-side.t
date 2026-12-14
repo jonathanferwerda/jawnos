@@ -37,8 +37,26 @@ like($widget, qr{if right:\n            side = "right"\n        elif left:\n    
 	'right is preferred, then left, whichever has room');
 like($widget, qr{# He moved: an open bubble must still fit beside him\.\n\s*self\._bubble_side\(\)},
 	'a dropped face flips an open bubble to a side that fits');
-like($widget, qr{self\.window\.move\(left, top\)\n        if self\.bubble\.get_visible\(\):\n\s*# An open bubble must still fit beside him while he is dragged},
+like($widget, qr{self\._bubble_side\(\)\n        try:\n            alloc = self\.portrait\.get_allocation\(\)\n            ax, ay = alloc\.x, alloc\.y},
 	'a bubble stays on a fitting side while the face is dragged');
+like($widget, qr{self\.window\.move\(int\(left - ax\), int\(top - ay\)\)},
+	'a drag moves the window so the face lands under the pointer');
+
+# The drag lives in face coordinates: the bubble can sit on either side of
+# the face, so the window origin is not where his face is, and a window moved
+# from the press-time origin drags the bubble out from under the pointer.
+like($widget, qr{face_x = x \+ \(alloc\.x if alloc is not None else 0\)},
+	'a press adds the allocation to reach the face');
+like($widget, qr{self\.drag = \(event\.x_root, event\.y_root, face_x, face_y\)},
+	'the drag remembers the face spot, not the window origin');
+like($widget, qr{if was_visible and was and was != side and pos and not self\.drag:},
+	'a flip in the middle of a drag does not anchor a second time');
+like($widget, qr{wx, wy = int\(left - alloc\.x\), int\(top - alloc\.y\)},
+	'a flung face glides to the face spot, not the window origin');
+like($widget, qr{return \(abs\(self\.manual_spot\[0\] - pos\[0\]\) <= 2},
+	'a pinned spot is active when the face, not the window, is there');
+like($widget, qr{# The spot is the face on the glass, not the window's origin: which},
+	'a remembered spot is the face on the glass');
 like($widget, qr{self\.row\.reorder_child\(self\.bubble, 0\)},
 	'the bubble can open to the left of the face');
 like($widget, qr{self\.row\.reorder_child\(self\.overlay, 0\)},
