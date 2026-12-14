@@ -2247,26 +2247,39 @@ def main(argv=None):
         return {"ok": False, "error": "bad op"}
 
     def video_native_command(message, view_obj):
-        """One allowlisted video_native op: the composite experiment's window."""
+        """One allowlisted video_native op: the composite experiment's window.
+
+        The page's port is only a request. Before a window is created or a
+        sink is dialled, the shell reads the Music route's record for the run
+        token and uses *that* port and stream. A missing, malformed, expired or
+        unpinned token is refused without touching a host. Only the separate
+        ``JAWNOS_VIDEO_NATIVE_TEST`` debug switch may start a tokenless test
+        pattern, and even that still sits behind the exact-origin gate above.
+        """
         if not video_native.available():
             return {"ok": False, "error": "disabled"}
         state = getattr(view_obj, "_jawn_video_native", None)
         if state is None:
             return {"ok": False, "error": "unavailable"}
+        request, refusal = video_native.authorize_native_request(message, state)
+        if refusal is not None:
+            return refusal
+        op = request["op"]
+        test_mode = request["test"]
         host = state.get("host")
-        if host is None:
-            host = video_native.NativeVideoHost(view_obj)
-            state["host"] = host
-        op = message.get("op")
         if op == "hide":
-            host.hide()
+            if host is not None:
+                host.hide()
+            video_native.unpin_native_state(state)
             return {"ok": True}
-        if op == "behind":
-            if not host.set_behind(bool(message.get("behind"))):
+        if op in ("behind", "rect"):
+            if host is None:
                 return {"ok": False, "error": "not showing"}
-            return {"ok": True}
-        bounds = (view_obj.width(), view_obj.height())
-        if op in ("show", "rect"):
+            if op == "behind":
+                if not host.set_behind(bool(message.get("behind"))):
+                    return {"ok": False, "error": "not showing"}
+                return {"ok": True}
+            bounds = (view_obj.width(), view_obj.height())
             rect = bridge.video_embed_rect(
                 message.get("rect"), message.get("dpr"), bounds,
                 view_zoom_factor(view_obj))
@@ -2280,18 +2293,41 @@ def main(argv=None):
                 rect = (origin.x() + rect[0], origin.y() + rect[1], rect[2], rect[3])
             except Exception:
                 return {"ok": False, "error": "unavailable"}
-            if op == "rect":
-                host.move(rect)
-                return {"ok": True}
+            host.move(rect)
+            return {"ok": True}
+        if op == "show":
+            bounds = (view_obj.width(), view_obj.height())
+            rect = bridge.video_embed_rect(
+                message.get("rect"), message.get("dpr"), bounds,
+                view_zoom_factor(view_obj))
+            if rect is None:
+                return {"ok": False, "error": "bad rect"}
             try:
-                port = int(message.get("port") or 0)
-            except (TypeError, ValueError):
-                port = 0
+                from PySide6.QtCore import QPoint
+                origin = view_obj.mapToGlobal(QPoint(0, 0))
+                rect = (origin.x() + rect[0], origin.y() + rect[1], rect[2], rect[3])
+            except Exception:
+                return {"ok": False, "error": "unavailable"}
+            if host is None:
+                host = video_native.NativeVideoHost(view_obj)
+                state["host"] = host
+            # A new token, port or stream is a new run even when the engine
+            # reused its sink port. Rebuild instead of restacking the old
+            # pipeline (and never keep the old capability pinned).
+            if request["rebuild"]:
+                host.hide()
+            video_native.unpin_native_state(state)
             try:
-                return host.show(port, rect, bool(message.get("behind")),
-                                 start_test=bool(message.get("test")))
+                result = host.show(request["port"], rect, bool(message.get("behind")),
+                                   start_test=test_mode)
             except Exception as error:  # noqa: BLE001 - the bridge answers one line
                 return {"ok": False, "error": str(error)}
+            if result.get("ok"):
+                if test_mode:
+                    state["native_test"] = True
+                else:
+                    video_native.pin_native_state(state, request["record"])
+            return result
         return {"ok": False, "error": "bad op"}
 
     def install_bridge(page_obj, view_obj, allowed_host, manager_base,

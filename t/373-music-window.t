@@ -428,8 +428,10 @@ like($js, qr/if \(on\) \{ document\.body\.classList\.add\('music_native_behind'\
 	'the behind class is added and removed on the body');
 like($js, qr/if \(on\) \{ music\.addClass\('music_native_behind'\); \}[\s\S]*?else \{ music\.removeClass\('music_native_behind'\); \}/s,
 	'and on the Music window');
-like($js, qr/if \(force \|\| behind !== nv\.behind\) \{[\s\S]*?musicNativeVideoPost\(\{ action: 'video_native', op: 'behind', behind: behind \}\)/,
-	'a dress change sends the behind op before the rect');
+like($js, qr/if \(force \|\| behind !== nv\.behind\) \{[\s\S]*?musicNativeVideoPost\(\{[\s\S]*?op: 'behind', behind: behind, token: nv\.token/,
+	'a dress change sends the behind op (with the run token) before the rect');
+like($js, qr/nv\.token = native_token;/,
+	'the stream reply stores the route-owned run token');
 like($css, qr/body\.music_native_live #music #music_video_mse \{ display: none !important; \}/,
 	'the parked MSE element stays hidden while native is live');
 like($js, qr/musicNativeVideoMseHide\(\);[\s\S]*?musicNativeVideoShow\(\);/,

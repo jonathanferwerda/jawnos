@@ -56,8 +56,8 @@ like($js, qr/function musicNativeVideoRectUsable\(rect\) \{[\s\S]*?rect\.width >
 	'a rectangle must have area to be a picture');
 like($js, qr/if \(!musicNativeVideoRectUsable\(rect\)\) \{\s*\n\s*musicNativeVideoFallback\(\);\s*\n\s*return;/,
 	'a zero-size rectangle falls back to MSE');
-like($js, qr/if \(!musicNativeVideoPost\(\{ action: 'video_native', op: 'behind', behind: behind \}\)\) \{\s*\n\s*musicNativeVideoFallback\(\);/,
-	'a dropped behind post falls back to MSE');
+like($js, qr/if \(!musicNativeVideoPost\(\{\s*\n\s*action: 'video_native', op: 'behind', behind: behind, token: nv\.token\s*\n\s*\}\)\) \{\s*\n\s*musicNativeVideoFallback\(\);/,
+	'a dropped behind post (carrying the run token) falls back to MSE');
 like($js, qr/if \(!musicNativeVideoPost\(\{\s*\n\s*action: 'video_native', op: 'rect', rect: rect,[\s\S]*?\}\)\) \{\s*\n\s*musicNativeVideoFallback\(\);/,
 	'a dropped rect post falls back to MSE');
 like($js, qr/nv\.behind = behind;\s*\n\s*musicNativeVideoBehind\(behind\);/,
@@ -68,8 +68,8 @@ like($js, qr/musicNativeVideoHide\(\);\s*\n\s*nv\.port = 0;\s*\n\s*nv\.stream = 
 	'fallback drops the port and stream and lets hide clear both classes');
 like($js, qr/function musicNativeVideoHide\(\)[\s\S]*?musicNativeVideoBehind\(false\);[\s\S]*?musicNativeVideoLive\(false\);/,
 	'hide removes both the behind and live classes');
-like($js, qr/function musicNativeVideoFallbackWithMux\(force_mux\)[\s\S]*?musicNativeVideoHide\(\);[\s\S]*?nv\.port = 0;[\s\S]*?nv\.stream = '';[\s\S]*?musicNativeVideoRelayOnce\(mux\);/,
-	'fallback hides the native window before asking for the relay');
+like($js, qr/function musicNativeVideoFallbackWithMux\(force_mux\)[\s\S]*?musicNativeVideoHide\(\);[\s\S]*?nv\.port = 0;[\s\S]*?nv\.stream = '';[\s\S]*?nv\.token = '';[\s\S]*?musicNativeVideoRelayOnce\(mux\);/,
+	'fallback hides the native window, drops its capability and asks for the relay');
 like($js, qr/if \(ws && ws\.readyState == 1\) \{\s*\n\s*musicVideoMseStartRun\(true\);\s*\n\s*return;/,
 	'fallback asks for the relay on the same socket, as v0.1.5871 allows');
 like($js, qr/if \(!m\.reconnect_timer\) \{ musicVideoMseReconnect\(\); \}/,
@@ -84,14 +84,14 @@ like($js, qr/musicNativeVideoSync\(true\);\s*\n\s*nv\.state_seq = \(nv\.state_se
 # ----------------------------------------------------------- 4. stream identity
 # The sink port alone is not the run: a seek/rebind keeps the port and changes
 # the stream id. Both the stream frame and the state poll must rebuild the host.
-like($js, qr/nv\.port = native_port;\s*\n\s*nv\.stream = native_stream;/,
-	'the stream frame records the stream id beside the sink port');
-like($js, qr/native_stream !== nv\.stream\)+ \{\s*\n\s*musicNativeVideoHide\(\);/,
-	'a new stream id on the same port hides the old host window');
-like($js, qr/function musicNativeVideoStateReply\(d\)[\s\S]*?parseInt\(d\.sink_port, 10\)[\s\S]*?d\.stream \? String\(d\.stream\)[\s\S]*?port === nv\.port && \(!stream \|\| stream === nv\.stream\)/,
-	'the state reply reads the live sink port and stream id');
-like($js, qr/if \(port === nv\.port && \(!stream \|\| stream === nv\.stream\)\) \{ return true; \}[\s\S]*?musicNativeVideoHide\(\);[\s\S]*?musicNativeVideoShow\(\);/,
-	'a changed port or stream rebuilds the host window');
+like($js, qr/nv\.port = native_port;\s*\n\s*nv\.stream = native_stream;\s*\n\s*nv\.token = native_token;/,
+	'the stream frame records the token beside the sink port and stream id');
+like($js, qr/native_stream !== nv\.stream[\s\S]*?native_token !== nv\.token\)+ \{\s*\n\s*musicNativeVideoHide\(\);/,
+	'a new stream id or token on the same port hides the old host window');
+like($js, qr/function musicNativeVideoStateReply\(d\)[\s\S]*?parseInt\(d\.sink_port, 10\)[\s\S]*?d\.stream \? String\(d\.stream\)[\s\S]*?d\.native_token \? String\(d\.native_token\)[\s\S]*?port === nv\.port && \(!stream \|\| stream === nv\.stream\)[\s\S]*?\(!token \|\| token === nv\.token\)/,
+	'the state reply reads the live sink port, stream id and token');
+like($js, qr/if \(port === nv\.port && \(!stream \|\| stream === nv\.stream\)[\s\S]*?\(!token \|\| token === nv\.token\)\) \{ return true; \}[\s\S]*?musicNativeVideoHide\(\);[\s\S]*?musicNativeVideoShow\(\);/,
+	'a changed port, stream or token rebuilds the host window');
 like($js, qr/if \(d\.started && d\.running && m && m\.native\) \{ return true; \}/,
 	'sink_port:0 while the run is started and running keeps the current host');
 like($js, qr/if \(!port\) \{[\s\S]*?musicNativeVideoFallback\(\);[\s\S]*?return true;/,
@@ -104,6 +104,32 @@ like($js, qr/function musicNativeVideoPollStop\(\)[\s\S]*?clearInterval\(nv\.sta
 	'and stops the poll on hide/stop');
 like($js, qr/function musicNativeVideoHide\(\)[\s\S]*?musicNativeVideoPollStop\(\)/,
 	'hide is one of the stop paths');
+
+# ------------------------------------------------- 4b. the route-owned token
+# The Manager mints a per-run token and the shell only accepts the record it
+# names. The page keeps it beside the port and stream, echoes it on every
+# native op, and clears it whenever the run leaves native. A tokenless legacy
+# stream still posts (the shell then refuses and this page falls back).
+like($js, qr/port: 0, stream: '', token: '', mode:/,
+	'the native state starts with an empty run token');
+like($js, qr/action: 'video_native', op: 'show', port: nv\.port, stream: nv\.stream,\s*\n\s*token: nv\.token/,
+	'show echoes the run token');
+like($js, qr/action: 'video_native', op: 'rect', rect: rect,\s*\n\s*token: nv\.token, dpr:/,
+	'rect echoes the run token');
+like($js, qr/action: 'video_native', op: 'behind', behind: behind, token: nv\.token/,
+	'behind echoes the run token');
+like($js, qr/musicNativeVideoPost\(\{ action: 'video_native', op: 'hide', token: nv\.token \}\)/,
+	'hide echoes the run token');
+like($js, qr/function musicNativeVideoReset\(\)[\s\S]*?nv\.token = '';/,
+	'reset clears the token with the port and stream');
+like($js, qr/function musicNativeVideoStartError\(d\)[\s\S]*?nv\.token = '';/,
+	'a native start error clears the token');
+like($js, qr/function musicNativeVideoFailed\(reason\)[\s\S]*?nv\.token = '';/,
+	'a shell failure clears the token');
+like($js, qr/function musicNativeVideoFallbackWithMux\(force_mux\)[\s\S]*?nv\.token = '';/,
+	'fallback clears the token before asking for the relay');
+like($js, qr/var native_token = d\.native_token \? String\(d\.native_token\) : '';/,
+	'a tokenless legacy stream is represented as an empty token, not a crash');
 
 # ------------------------------------------------------- 5. the failure callback
 like($js, qr/window\.musicNativeVideoFailed = musicNativeVideoFailed;/,

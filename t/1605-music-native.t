@@ -54,10 +54,17 @@ my $src  = read_file("$root/perl/Music/04_music_websockets.pl");
 	is(scalar @reads, 2, 'native is read on both the hello and the start control');
 	like($src, qr/\$frame\{'native'\}\s*=\s*\\1/,
 		'the stream frame carries native true');
-	like($src, qr/\$frame\{'sink_port'\}\s*=\s*0 \+ \(\$st->\{'port'\} \|\| 0\)/,
+	like($src, qr/\$frame\{'sink_port'\}\s*=\s*\$port/,
 		'the stream frame carries the sink port');
+	like($src, qr/\$frame\{'native_token'\}\s*=\s*\$st->\{'native_token'\}/,
+		'the stream frame carries the run token');
+	like($src, qr/\$state\{'native_token'\}\s*=\s*\$st->\{'native_token'\}/,
+		'the native state frame carries the run token');
 	like($src, qr/'the native video stream has no sink port'/,
 		'a native run without a port has its own refusal sentence');
+	like($src, qr/music_native_record_write\(/, 'the route writes a record');
+	like($src, qr/music_native_record_remove\(/, 'and drops it on a run boundary');
+	like($src, qr/\$drop_native_token->\(\);/, 'every close/replace path drops the token');
 }
 
 # --- a media file and the two containment answers ---------------------------
@@ -67,13 +74,49 @@ open my $vfh, '>', $video or die "create $video: $!";
 print {$vfh} "\0" x 128;
 close $vfh;
 my $video_abs = abs_path($video);
+my $native_home = tempdir(CLEANUP => 1);
 
 package subs;
 our $media_allowed = 1;
+our $NATIVE_HOME;
 sub media_path_allowed { return $media_allowed }
 sub random_string_creator { return 'native' . int(rand(10_000_000)) }
+sub home {
+	my ($path) = @_;
+	$path = '' unless defined $path;
+	if (defined $NATIVE_HOME && length $NATIVE_HOME) {
+		$path =~ s/\A~/$NATIVE_HOME/;
+	}
+	return $path;
+}
 
 package main;
+$subs::NATIVE_HOME = $native_home;
+
+sub native_record_dir { return "$native_home/.president/music_native" }
+
+sub native_record_path {
+	my ($token) = @_;
+	return native_record_dir() . '/' . $token . '.json';
+}
+
+sub native_record_files {
+	my $dir = native_record_dir();
+	opendir my $dh, $dir or return ();
+	my @names = grep { /\A[A-Za-z0-9_-]{32,64}\.json\z/ } readdir $dh;
+	closedir $dh;
+	return sort @names;
+}
+
+sub native_record_read {
+	my ($path) = @_;
+	my $text = eval { read_file($path) };
+	return undef unless defined $text;
+	my $record = eval { decode_json($text) };
+	return ref $record eq 'HASH' ? $record : undef;
+}
+
+sub file_mode { return (stat($_[0]))[2] & 07777 }
 
 # --- load the websocket file without a Mojolicious app -----------------------
 our $APP;
@@ -526,6 +569,23 @@ ok(ref $route eq 'CODE', 'the MSE websocket route is registered');
 	ok($stream->{'native'}, 'the frame is marked native');
 	is($stream->{'sink_port'}, $port, 'and carries the engine sink port');
 	ok(($stream->{'stream'} // '') =~ /\S/, 'with a stream id');
+	my $token = $stream->{'native_token'} // '';
+	like($token, qr/\A[A-Za-z0-9_-]{32,64}\z/,
+		'the stream names an unguessable run token');
+	my $record_file = native_record_path($token);
+	ok(-f $record_file, 'the route wrote the token record');
+	is(file_mode($record_file), 0600, 'the record is 0600');
+	is(file_mode(native_record_dir()), 0700, 'and its directory is 0700');
+	my $record = native_record_read($record_file);
+	ok($record, 'the record is valid JSON');
+	is($record->{'v'}, 1, 'with version 1');
+	is($record->{'port'}, $port, 'the record names the live sink port');
+	is($record->{'stream'}, $stream->{'stream'}, 'and the announced stream id');
+	is($record->{'route'}, '/manager/music/video/mse', 'and the Music route');
+	cmp_ok($record->{'exp'}, '>', time(), 'the record has a future expiry');
+	cmp_ok($record->{'exp'}, '<=', time() + 130, 'about two minutes out');
+	is_deeply([ native_record_files() ], [ "$token.json" ],
+		'one record exists for the run');
 
 	my @actions = engine_actions($log);
 	is_deeply([ @actions[0 .. 4] ], [qw(status plan seek start status)],
@@ -551,6 +611,7 @@ ok(ref $route eq 'CODE', 'the MSE websocket route is registered');
 	is($state->{'sink_port'}, $port, 'and names the current sink port');
 	is($state->{'stream_sink'}, 1, 'with the sink still present');
 	is($state->{'stream'}, $stream->{'stream'}, 'the state names the current stream');
+	is($state->{'native_token'}, $token, 'and the same run token');
 	ok(!exists $state->{'rate'}, 'a native run without the audio engine has no rate field');
 	ok(!exists $state->{'audio_live'}, 'and no audio_live field');
 	is(scalar(grep { ($_->{'type'} // '') eq 'stream' } sent_texts($c)),
@@ -569,6 +630,17 @@ ok(ref $route eq 'CODE', 'the MSE websocket route is registered');
 	my @now = grep { ($_->{'type'} // '') eq 'stream' } sent_texts($c);
 	isnt($now[-1]{'stream'}, $stream->{'stream'}, 'with a fresh stream id');
 	is($now[-1]{'sink_port'}, $port, 'and the current sink port');
+	my $seek_token = $now[-1]{'native_token'} // '';
+	like($seek_token, qr/\A[A-Za-z0-9_-]{32,64}\z/,
+		'a fresh stream mints a fresh run token');
+	isnt($seek_token, $token, 'different from the first run token');
+	ok(!-e native_record_path($token), 'the old record is removed');
+	my $seek_record = native_record_read(native_record_path($seek_token));
+	ok($seek_record, 'the new record exists');
+	is($seek_record->{'stream'}, $now[-1]{'stream'}, 'and names the new stream');
+	is($seek_record->{'port'}, $port, 'on the same sink port');
+	is_deeply([ native_record_files() ], [ "$seek_token.json" ],
+		'only the new run record remains');
 
 	# A same-port new stream is distinguishable by its id: the state reply
 	# names the fresh id while the port stays put, so the page can force its
@@ -582,6 +654,8 @@ ok(ref $route eq 'CODE', 'the MSE websocket route is registered');
 		'the state names the same-port re-announced stream id');
 	is($same_port_state->{'sink_port'}, $port,
 		'and keeps the unchanged port');
+	is($same_port_state->{'native_token'}, $seek_token,
+		'and the same run token');
 	is(scalar(grep { ($_->{'type'} // '') eq 'stream' } sent_texts($c)),
 		$streams_before_same_port_state, 'a same-port state does not re-announce');
 	ok(!scalar(pending_connections($listener)), 'the seek never dials the sink');
@@ -601,6 +675,15 @@ ok(ref $route eq 'CODE', 'the MSE websocket route is registered');
 	isnt($after[-1]{'stream'}, $now[-1]{'stream'},
 		'a changed port re-announces with a fresh stream id');
 	is($after[-1]{'sink_port'}, $next_port, 'and the new sink port');
+	my $changed_token = $after[-1]{'native_token'} // '';
+	like($changed_token, qr/\A[A-Za-z0-9_-]{32,64}\z/,
+		'a new sink port mints a fresh run token');
+	isnt($changed_token, $seek_token, 'different from the old stream token');
+	ok(!-e native_record_path($seek_token), 'the previous bind record is removed');
+	my $changed_record = native_record_read(native_record_path($changed_token));
+	ok($changed_record, 'the rebound run record exists');
+	is($changed_record->{'port'}, $next_port, 'and names the new sink port');
+	is($changed_record->{'stream'}, $after[-1]{'stream'}, 'with the new stream id');
 	is(scalar(@after), $streams_before_change + 1,
 		'the changed port adds exactly one stream frame');
 	my ($changed_state) = grep { ($_->{'type'} // '') eq 'state' } reverse sent_texts($c);
@@ -609,11 +692,15 @@ ok(ref $route eq 'CODE', 'the MSE websocket route is registered');
 	is($changed_state->{'sink_port'}, $next_port,
 		'and the state reply carries the new live port');
 	is($changed_state->{'stream_sink'}, 1, 'with the rebound sink present');
+	is($changed_state->{'native_token'}, $changed_token,
+		'and the rebound run token');
 	ok(!scalar(pending_connections($next_listener)),
 		'a port change never dials the sink either');
 
 	$c->{'handlers'}{'finish'}->($c);
 	is((engine_actions($log))[-1], 'stop', 'leaving stops the engine this route started');
+	ok(!-e native_record_path($changed_token), 'leaving drops the run record');
+	is_deeply([ native_record_files() ], [], 'no native record is left behind');
 }
 
 # --- a native run without a port refuses instead of hanging ------------------
@@ -672,6 +759,10 @@ ok(ref $route eq 'CODE', 'the MSE websocket route is registered');
 	}), 'the native run announces first');
 	my ($native_stream) = grep { ($_->{'type'} // '') eq 'stream' } sent_texts($c);
 	ok($native_stream->{'native'}, 'the first frame is native');
+	my $native_token = $native_stream->{'native_token'} // '';
+	like($native_token, qr/\A[A-Za-z0-9_-]{32,64}\z/,
+		'the native run has a token record');
+	ok(-f native_record_path($native_token), 'which exists before the fallback');
 
 	# The page's shell refused the show; it asks for the ordinary relay on the
 	# same socket, without `native`.
@@ -687,6 +778,11 @@ ok(ref $route eq 'CODE', 'the MSE websocket route is registered');
 	my $relay_stream = $streams[-1];
 	ok(!exists $relay_stream->{'native'}, 'the fallback stream is not native');
 	ok(!exists $relay_stream->{'sink_port'}, 'and carries no sink port');
+	ok(!exists $relay_stream->{'native_token'}, 'and no native token');
+	ok(!-e native_record_path($native_token),
+		'the native-off rebuild removes the old record');
+	is_deeply([ native_record_files() ], [],
+		'a non-native run has no native record');
 	isnt($relay_stream->{'stream'}, $native_stream->{'stream'},
 		'with a fresh stream id for the rebuilt run');
 	my @actions = engine_actions($log);
@@ -706,6 +802,40 @@ ok(ref $route eq 'CODE', 'the MSE websocket route is registered');
 
 	$c->{'handlers'}{'finish'}->($c);
 	is((engine_actions($log))[-1], 'stop', 'leaving stops the replacement run');
+}
+
+# --- a stop drops the native run's record -----------------------------------
+{
+	my $listener = start_stream_server();
+	my $port = $listener->sockport;
+	my ($path, $log) = start_engine(mode => 'fresh', port => $port);
+	local $ENV{JAWNOS_VIDEO_SOCKET} = $path;
+	local *subs::media_path_allowed = sub { 1 };
+
+	my $c = NativeFakeController->new(auth => 'approved');
+	$route->($c);
+	$c->{'handlers'}{'text'}->($c, encode_json({
+		type => 'hello', file => $video, time => 0, playing => 1,
+		rate => 1, width => 1280, height => 720, fps => 24,
+		quality => '720p', native => 1,
+	}));
+	$c->{'handlers'}{'text'}->($c, encode_json({
+		type => 'control', action => 'start', native => 1,
+	}));
+	ok(pump_until(sub {
+		return scalar(grep { ($_->{'type'} // '') eq 'stream' } sent_texts($c));
+	}), 'the native run announces before the person stops it');
+	my ($stream) = grep { ($_->{'type'} // '') eq 'stream' } sent_texts($c);
+	my $token = $stream->{'native_token'} // '';
+	ok(-f native_record_path($token), 'the run record exists');
+
+	$c->{'handlers'}{'text'}->($c, encode_json({
+		type => 'control', action => 'stop',
+	}));
+	ok($c->{'finished'}, 'stop finishes the socket');
+	ok(!-e native_record_path($token), 'and drops the run record');
+	is_deeply([ native_record_files() ], [], 'no capability is left on disk');
+	is((engine_actions($log))[-1], 'stop', 'and the engine run is stopped');
 }
 
 # --- a stop during a pending native poll cancels the wait -------------------
@@ -771,6 +901,10 @@ ok(ref $route eq 'CODE', 'the MSE websocket route is registered');
 		return scalar(grep { ($_->{'type'} // '') eq 'stream' } sent_texts($c));
 	}), 'the native run announces before the engine stops');
 	my ($stream) = grep { ($_->{'type'} // '') eq 'stream' } sent_texts($c);
+	my $stop_token = $stream->{'native_token'} // '';
+	like($stop_token, qr/\A[A-Za-z0-9_-]{32,64}\z/,
+		'the native run is record-bearing before it stops');
+	ok(-f native_record_path($stop_token), 'and the record exists');
 
 	# Another program (or a crash) stops the engine; the native route has no
 	# relay close to tell it, so the state ask is the place it learns.
@@ -788,6 +922,9 @@ ok(ref $route eq 'CODE', 'the MSE websocket route is registered');
 	is($state->{'running'}, 0, 'because the engine is stopped');
 	is($state->{'stream_sink'}, 0, 'with no stream sink');
 	is($state->{'stream'}, $stream->{'stream'}, 'while keeping the last stream id');
+	ok(!exists $state->{'native_token'}, 'and no revoked run token');
+	ok(!-e native_record_path($stop_token),
+		'a stopped engine drops the native record');
 
 	# The run was released, so a later start is not dropped as a second start.
 	unlink $running_file;
@@ -1087,6 +1224,8 @@ ok(ref $route eq 'CODE', 'the MSE websocket route is registered');
 	my ($stream) = grep { ($_->{'type'} // '') eq 'stream' } sent_texts($c);
 	ok(!exists $stream->{'native'}, 'the relay stream frame has no native marker');
 	ok(!exists $stream->{'sink_port'}, 'and no sink port');
+	ok(!exists $stream->{'native_token'}, 'and no native token');
+	is_deeply([ native_record_files() ], [], 'a non-native start writes no record');
 
 	# A non-native state reply keeps its old shape: no native fields.
 	$c->{'handlers'}{'text'}->($c, encode_json({
@@ -1096,6 +1235,7 @@ ok(ref $route eq 'CODE', 'the MSE websocket route is registered');
 	ok($state, 'a non-native state ask is answered');
 	ok(!exists $state->{'native'}, 'the relay state reply has no native marker');
 	ok(!exists $state->{'sink_port'}, 'and no sink port');
+	ok(!exists $state->{'native_token'}, 'and no native token');
 	ok(!exists $state->{'rate'}, 'and no rate field');
 	ok(!exists $state->{'audio_live'}, 'and no audio_live field');
 	is($state->{'stream'}, $stream->{'stream'}, 'but it still names the stream');

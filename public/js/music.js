@@ -13548,7 +13548,7 @@ var MUSIC_NATIVE_STATE_MS = 3000;
 
 var music_native_video = {
 	showing: false, pending: false, suspended: false, denied: false,
-	port: 0, stream: '', mode: '', behind: false, rect_key: '', raf: 0, timer: null,
+	port: 0, stream: '', token: '', mode: '', behind: false, rect_key: '', raf: 0, timer: null,
 	last_at: 0, armed: false, wind: null, wind_el: null,
 	replies: {}, result_prev: null, result_hooked: false, seq: 0, show_token: 0,
 	state_seq: 0, state_timer: null, last_error: '', failed_mse: false,
@@ -13962,7 +13962,9 @@ function musicNativeVideoSync(force) {
 	nv.mode = mode;
 	var behind = (mode === 'fullscreen');
 	if (force || behind !== nv.behind) {
-		if (!musicNativeVideoPost({ action: 'video_native', op: 'behind', behind: behind })) {
+		if (!musicNativeVideoPost({
+			action: 'video_native', op: 'behind', behind: behind, token: nv.token
+		})) {
 			musicNativeVideoFallback();
 			return;
 		}
@@ -13978,7 +13980,7 @@ function musicNativeVideoSync(force) {
 	if (!force && key === nv.rect_key) { return; }
 	if (!musicNativeVideoPost({
 		action: 'video_native', op: 'rect', rect: rect,
-		dpr: window.devicePixelRatio || 1
+		token: nv.token, dpr: window.devicePixelRatio || 1
 	})) {
 		musicNativeVideoFallback();
 		return;
@@ -14050,6 +14052,7 @@ function musicNativeVideoShow() {
 	musicNativeVideoWatchWind(m && m.original);
 	var sent = musicNativeVideoPost({
 		action: 'video_native', op: 'show', port: nv.port, stream: nv.stream,
+		token: nv.token,
 		rect: rect, dpr: window.devicePixelRatio || 1, behind: (mode === 'fullscreen')
 	}, function(reply) {
 		if (token !== nv.show_token) { return; }
@@ -14101,7 +14104,7 @@ function musicNativeVideoHide() {
 	musicNativeVideoUnwatchWind();
 	musicNativeVideoBehind(false);
 	musicNativeVideoLive(false);
-	if (was) { musicNativeVideoPost({ action: 'video_native', op: 'hide' }); }
+	if (was) { musicNativeVideoPost({ action: 'video_native', op: 'hide', token: nv.token }); }
 }
 
 // A stop, a track change or an engine teardown: drop the port as well, so a
@@ -14111,6 +14114,7 @@ function musicNativeVideoReset() {
 	musicNativeVideoHide();
 	nv.port = 0;
 	nv.stream = '';
+	nv.token = '';
 	nv.suspended = false;
 	nv.denied = false;
 	nv.failed_mse = false;
@@ -14193,6 +14197,7 @@ function musicNativeVideoStateReply(d) {
 	}
 	var port = parseInt(d.sink_port, 10) || 0;
 	var stream = d.stream ? String(d.stream) : '';
+	var token = d.native_token ? String(d.native_token) : '';
 	if (!port) {
 		// A rebind can name no port while its sink is still binding, and a
 		// status read can fail for a moment. If the run is still started and
@@ -14202,9 +14207,11 @@ function musicNativeVideoStateReply(d) {
 		musicNativeVideoFallback();
 		return true;
 	}
-	if (port === nv.port && (!stream || stream === nv.stream)) { return true; }
+	if (port === nv.port && (!stream || stream === nv.stream)
+		&& (!token || token === nv.token)) { return true; }
 	nv.port = port;
 	nv.stream = stream;
+	if (token) { nv.token = token; }
 	if (m) {
 		m.native = true;
 		m.native_port = port;
@@ -14272,6 +14279,7 @@ function musicNativeVideoFailed(reason) {
 	musicNativeVideoHide();
 	nv.port = 0;
 	nv.stream = '';
+	nv.token = '';
 	if (!m || !m.active || nv.failed_mse) { return true; }
 	nv.failed_mse = true;
 	musicNativeVideoRelayOnce(mux);
@@ -14302,6 +14310,7 @@ function musicNativeVideoFallbackWithMux(force_mux) {
 	musicNativeVideoHide();
 	nv.port = 0;
 	nv.stream = '';
+	nv.token = '';
 	// The native master clock belonged to the picture that is going away; the
 	// MSE relay's own overlay clock is what the page must read again.
 	nv.audio_engine = false;
@@ -14326,6 +14335,7 @@ function musicNativeVideoStartError(d) {
 	musicNativeVideoHide();
 	nv.port = 0;
 	nv.stream = '';
+	nv.token = '';
 	nv.audio_engine = false;
 	nv.clock = null;
 	if (m) {
@@ -16704,12 +16714,15 @@ function musicVideoMseMessage(raw) {
 			if (m.primary && d.audio_codec) { can_native = false; }
 			if (native_port > 0 && can_native) {
 				var native_stream = d.stream ? String(d.stream) : '';
+				var native_token = d.native_token ? String(d.native_token) : '';
 				var nv = music_native_video;
-				// A fresh sink port, or a fresh stream id on the same port, is a
-				// different run. Rebuild the host window; reusing it would leave
-				// the old pipeline's last frame on screen.
+				// A fresh sink port, stream id or run token is a different run.
+				// Rebuild the host window; reusing it would leave the old
+				// pipeline's last frame on screen and keep the old capability.
 				if (nv.showing
-					&& (nv.port !== native_port || (native_stream && nv.stream && native_stream !== nv.stream))) {
+					&& (nv.port !== native_port
+						|| (native_stream && nv.stream && native_stream !== nv.stream)
+						|| (native_token && native_token !== nv.token))) {
 					musicNativeVideoHide();
 				}
 				m.native = true;
@@ -16727,6 +16740,7 @@ function musicVideoMseMessage(raw) {
 				nv.failed_mse = false;
 				nv.port = native_port;
 				nv.stream = native_stream;
+				nv.token = native_token;
 				nv.suspended = !m.resume;
 				// Seed the master clock from the stream's own second so a seek
 				// or readout before the first state poll never falls back to

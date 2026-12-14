@@ -1085,6 +1085,169 @@ ok($gate_at < $media_at,
 like($qt, qr/if host not in allowed:/,
 	'every other action keeps the existing host allowlist');
 
+# The native run's capability: the shell reads the route's record, uses its
+# port, and refuses a missing/malformed/expired/symlinked/wrong request before
+# a host exists. The pure helpers run without Qt; the command's ordering is
+# pinned at the source level below.
+{
+	my $tmp = tempdir(CLEANUP => 1);
+	my $script = "$tmp/native-record.py";
+	write_file($script, <<'PYINNER');
+import json
+import os
+import time
+import tempfile
+from jawnos_desktop import video_native as v
+
+PORT = 47001
+STREAM = "stream-one"
+TOK = "a" * 64
+TOK2 = "b" * 64
+TOK_EXP = "c" * 64
+TOK_BAD = "d" * 64
+TOK_SHAPE = "e" * 64
+TOK_SYM = "f" * 64
+TOK_MISSING = "z" * 64
+home = tempfile.mkdtemp()
+directory = v.native_record_dir(home)
+os.makedirs(directory, mode=0o700)
+os.chmod(directory, 0o700)
+
+def write(tok, **over):
+    record = {"v": 1, "port": PORT, "stream": STREAM,
+              "exp": time.time() + 120, "route": v.NATIVE_RECORD_ROUTE}
+    record.update(over)
+    path = v.native_record_path(tok, home)
+    with open(path, "w", encoding="utf-8") as handle:
+        json.dump(record, handle)
+    os.chmod(path, 0o600)
+    return path
+
+valid_path = write(TOK)
+write(TOK2)
+write(TOK_EXP, exp=time.time() - 10)
+with open(v.native_record_path(TOK_BAD, home), "w", encoding="utf-8") as handle:
+    handle.write("{")
+write(TOK_SHAPE, port=0)
+os.symlink(valid_path, v.native_record_path(TOK_SYM, home))
+
+def auth(message, state=None, env=None):
+    if env is None:
+        env = {}
+    return v.authorize_native_request(message, state if state is not None else {},
+                                      home=home, env=env)
+
+def show(token=TOK, port=PORT, stream=STREAM):
+    return {"op": "show", "token": token, "port": port, "stream": stream,
+            "rect": {"x": 0, "y": 0, "width": 10, "height": 10}}
+
+record = v.read_native_record(TOK, home=home)
+print("record", bool(record), record["port"], record["stream"], record["token"] == TOK)
+
+request, error = auth(show())
+print("valid", error is None, request["port"], request["stream"], request["rebuild"])
+for label, message in (
+    ("wrong-token", show(token=TOK_MISSING)),
+    ("wrong-port", show(port=47002)),
+    ("wrong-stream", show(stream="other")),
+    ("missing-token", {"op": "show", "port": PORT, "stream": STREAM}),
+    ("traversal", show(token="../../etc/passwd")),
+    ("expired", show(token=TOK_EXP)),
+    ("malformed", show(token=TOK_BAD)),
+    ("bad-shape", show(token=TOK_SHAPE)),
+    ("symlink", show(token=TOK_SYM)),
+):
+    request, error = auth(message)
+    print(label, request is None, (error or {}).get("error"))
+
+link_home = os.path.join(home + "-link")
+os.makedirs(os.path.join(link_home, ".president"))
+os.symlink(directory, os.path.join(link_home, ".president", "music_native"))
+print("symlink-dir", v.read_native_record(TOK, home=link_home) is None)
+
+state = {"native_token": TOK, "native_port": PORT, "native_stream": STREAM}
+for op in ("rect", "behind", "hide"):
+    request, error = auth({"op": op, "token": TOK}, state)
+    print("pin-" + op, error is None)
+request, error = auth({"op": "rect", "token": TOK2}, state)
+print("pin-wrong-token", request is None, (error or {}).get("error"))
+request, error = auth({"op": "rect", "token": TOK, "port": 47002}, state)
+print("pin-wrong-port", request is None, (error or {}).get("error"))
+
+request, error = auth({"op": "show", "test": True}, env={})
+print("test-off", request is None, (error or {}).get("error"))
+request, error = auth({"op": "show", "test": True},
+                      env={"JAWNOS_VIDEO_NATIVE_TEST": "1"})
+print("test-on", error is None, request["test"], request["port"])
+request, error = auth({"op": "hide", "test": True},
+                      env={"JAWNOS_VIDEO_NATIVE_TEST": "1"}, state={"native_test": True})
+print("test-hide", error is None)
+PYINNER
+	my $records = `cd "$root" && PYTHONPATH=desktop python3 "$script" 2>&1`;
+	like($records, qr/^record True 47001 stream-one True$/m,
+		'a valid record is read and names its port, stream and token');
+	like($records, qr/^valid True 47001 stream-one False$/m,
+		'a matching show is accepted against the record\'s port and stream');
+	like($records, qr/^wrong-token True not authorized$/m,
+		'a wrong token is refused');
+	like($records, qr/^wrong-port True not authorized$/m,
+		'a wrong request port is refused');
+	like($records, qr/^wrong-stream True not authorized$/m,
+		'a wrong request stream is refused');
+	like($records, qr/^missing-token True not authorized$/m,
+		'a missing token is refused');
+	like($records, qr/^traversal True not authorized$/m,
+		'a path traversal token is refused');
+	like($records, qr/^expired True not authorized$/m,
+		'an expired record is refused');
+	like($records, qr/^malformed True not authorized$/m,
+		'malformed JSON is refused');
+	like($records, qr/^bad-shape True not authorized$/m,
+		'a malformed port/shape is refused');
+	like($records, qr/^symlink True not authorized$/m,
+		'a symlinked record file is refused');
+	like($records, qr/^symlink-dir True$/m,
+		'a symlinked record directory is refused');
+	like($records, qr/^pin-rect True$/m, 'rect accepts the pinned token');
+	like($records, qr/^pin-behind True$/m, 'behind accepts the pinned token');
+	like($records, qr/^pin-hide True$/m, 'hide accepts the pinned token');
+	like($records, qr/^pin-wrong-token True not authorized$/m,
+		'rect refuses a different valid run token');
+	like($records, qr/^pin-wrong-port True not authorized$/m,
+		'rect refuses a mismatched port');
+	like($records, qr/^test-off True not authorized$/m,
+		'test:true is refused without the debug switch');
+	like($records, qr/^test-on True True 0$/m,
+		'the debug switch allows a tokenless test pattern');
+	like($records, qr/^test-hide True$/m,
+		'a test host may still be hidden');
+}
+
+like($native, qr/def read_native_record\(/, 'the shell has one record reader');
+like($native, qr/NATIVE_TOKEN_RE = re\.compile\(r"\\A\[A-Za-z0-9_-\]\{32,64\}\\Z"\)/,
+	'the token syntax is the route\'s alphabet and length');
+like($native, qr/os\.path\.basename\(token\)/, 'path traversal is checked explicitly');
+like($native, qr/os\.O_NOFOLLOW|getattr\(os, "O_NOFOLLOW"/,
+	'the record is opened without following a symlink');
+like($native, qr/if record\.get\("route"\) != NATIVE_RECORD_ROUTE:/,
+	'the record must name the Music route');
+like($native, qr/float\(exp\) < when/, 'expiry is enforced');
+like($native, qr/def authorize_native_request\(/, 'one pure decision gates every op');
+like($native, qr/JAWNOS_VIDEO_NATIVE_TEST/, 'test:true has a separate debug switch');
+like($qt, qr/request, refusal = video_native\.authorize_native_request\(message, state\)/,
+	'the bridge asks the pure gate before touching a host');
+like($qt, qr/host\.show\(request\["port"\], rect/,
+	'the shell dials the record\'s port, not the page\'s');
+like($qt, qr/if request\["rebuild"\]:\s*\n\s*host\.hide\(\)/,
+	'a new token/stream rebuilds the host even on the same port');
+like($qt, qr/video_native\.pin_native_state\(state, request\["record"\]\)/,
+	'a successful show pins the run capability');
+my $auth_at = index($qt, 'video_native.authorize_native_request(message, state)');
+my $host_at = index($qt, 'host = state.get("host")');
+my $show_at = index($qt, 'host.show(request["port"], rect');
+ok($auth_at >= 0 && $host_at > $auth_at && $show_at > $auth_at,
+	'authorization happens before any host is obtained or shown');
+
 my $videohost = `cd "$root" && PYTHONPATH=desktop python3 -c '
 from jawnos_desktop import bridge
 import json, os

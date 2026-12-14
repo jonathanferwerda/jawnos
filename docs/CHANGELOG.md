@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-14
 
+- v0.1.5905 - music: the native picture is authorized by a route-owned token
 - v0.1.5904 - video: the native bench matches a truncated QtWebEngine renderer
 - v0.1.5903 - desktop: fling toggles the chat, boomerangs home, and does not wake a terminal
 - v0.1.5902 - sync: pin the unknown-column drop against a peer's newer continent row

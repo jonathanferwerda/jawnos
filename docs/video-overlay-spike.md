@@ -175,10 +175,12 @@ fullscreen/theatre switches, so a drag moves the native window without waiting
 for a poll. A fresh `stream` id or sink port rebuilds the host window. A
 refused `show`, an engine-primary run whose probe did not confirm the audio
 engine, a remote view, a stream that still muxes audio, or a browser without
-the host keeps the MSE overlay. Only a request with `test: true` starts a test
-pattern; a request with no port and no test flag is refused, so the three modes
-can still be measured on their own without a live playback quietly putting a
-pattern on screen.
+the host keeps the MSE overlay. A request with no port and no test flag is
+refused, so the three modes can still be measured on their own without a live
+playback quietly putting a pattern on screen. A `test: true` request is a
+debug-only path: the shell starts the pattern only when it was launched with
+`JAWNOS_VIDEO_NATIVE_TEST=1` (or `true`/`yes`/`on`), and the exact-origin gate
+still runs first. It is not an authentication bypass for real playback.
 
 The Manager half of real playback now exists. A `start` control on
 `/manager/music/video/mse` may carry `native: true` (a `hello` may carry it
@@ -237,6 +239,54 @@ the same film on MSE, native software decode and native hardware decode, and
 only then decide whether native should become the default. The composite window
 was proven on the table: a native test pattern showed through a transparent
 middle with the mock top and player bars painted above it.
+
+## Route-owned native capability
+
+The page is not allowed to choose the port a native window dials. The Music
+route owns that decision and records it as a short-lived capability:
+
+- On every native `stream` announcement (first start, seek, rebind) the route
+  mints a fresh `native_token` (`^[A-Za-z0-9_-]{32,64}$`) and writes
+  `~/.president/music_native/<token>.json` with
+  `{"v":1,"port":<sink port>,"stream":"<stream id>","exp":<epoch seconds>,"route":"/manager/music/video/mse"}`.
+  The directory is `0700` and the record `0600`; a symlinked directory or file
+  is never used. `exp` is about two minutes out. A live `state` heartbeat
+  extends the same record's expiry; it never recreates a removed record.
+- The native `stream` and `state` replies carry `native_token` beside
+  `native`/`sink_port`. A non-native reply carries none of those fields.
+- A new stream id or sink port writes a new token and removes the old record.
+  Stop, socket finish, a native-off rebuild, an engine stop seen by `state`, a
+  native failure and any replacement run remove the record immediately.
+- The page stores the token with the port and stream, sends it on every
+  `video_native` `show`/`rect`/`behind`/`hide`, and clears it on reset,
+  fallback, a denied/failed show or a native start error. A legacy stream with
+  no token is still posted with an empty token; the shell refuses it and the
+  page falls back to MSE.
+
+The shell is the enforcement point. After the exact-origin and `native_local`
+gate, `video_native_command` asks `video_native.authorize_native_request` before
+it obtains a host. That reader uses the **shell user's** home, validates the
+token syntax (including explicit path-traversal checks), opens the record with
+`O_NOFOLLOW`, requires a regular file and regular directory, checks version 1,
+the exact Music route, a valid port/stream and a future `exp`. For `show`, the
+page's requested port and stream must match the record, and the shell then
+dials the **record's** port, never the page's. A successful show pins
+token/port/stream for that view; `rect`, `behind` and `hide` require the same
+token and re-read the record, so removal or expiry revokes further updates. A
+missing, malformed, expired, symlinked, unpinned or mismatched token is answered
+with `{"ok":false,"error":"not authorized"}` before any host, window or dial.
+A new token or stream on the same engine port forces a host rebuild rather than
+restacking the old pipeline.
+
+This fails closed when the Manager and shell run as different users (or with
+different homes): the `0600` record is in the Manager user's home and is
+unreadable from the shell user's home, so the shell refuses and the page keeps
+the MSE relay. It also fails closed if the Manager's record directory is
+unavailable or unwritable: the stream reply has no token, so no window opens.
+The exact-origin rule is unchanged and independent of the token: only the local
+primary Manager's exact origin (scheme + host + port) with `native_local` true
+may reach `video_native`; a peer/remote window, another loopback spelling or a
+public page is refused even with an otherwise valid token.
 
 The host picks its decoder before building the pipeline: `vah264dec`,
 `vaapih264dec`, `qsvh264dec`, `nvh264dec`, then `avdec_h264`, each tested with

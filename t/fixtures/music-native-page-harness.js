@@ -811,6 +811,84 @@ test('a rect post the bridge refuses falls back instead of keeping a blank page'
 });
 
 // ---------------------------------------------------------------------------
+// 6. The route-owned run token is stored, echoed and cleared.
+// ---------------------------------------------------------------------------
+test('show/rect/behind/hide echo the run token beside the port and stream', function() {
+	var w = makeWorld();
+	w.nv.port = 4301;
+	w.nv.stream = 's-token';
+	w.nv.token = 'A'.repeat(64);
+	w.nv.showing = true;
+	w.m.native = true;
+	w.m.resume = true;
+	w.context.musicNativeVideoSync(true);
+	assert(w.lastPost('behind').token === w.nv.token, 'behind carried the token');
+	assert(w.lastPost('rect').token === w.nv.token, 'rect carried the token');
+	w.context.musicNativeVideoHide();
+	assert(w.lastPost('hide').token === w.nv.token, 'hide carried the token');
+	w.nv.showing = false;
+	w.nv.pending = false;
+	w.nv.token = 'B'.repeat(32);
+	var sent = w.context.musicNativeVideoShow();
+	assert(sent === true, 'show was posted');
+	var show = w.lastPost('show');
+	assert(show.token === w.nv.token, 'show carried the token');
+	assert(show.port === 4301 && show.stream === 's-token', 'with the port and stream');
+});
+
+test('a tokenless legacy show still posts; the shell refusal clears it and falls back once', function() {
+	var w = makeWorld();
+	w.nv.port = 4302;
+	w.nv.stream = 'legacy';
+	w.nv.token = '';
+	var sent = w.context.musicNativeVideoShow();
+	assert(sent === true, 'the legacy show was still posted');
+	var show = w.lastPost('show');
+	assert(show && show.token === '', 'it carried an empty token');
+	w.reply(show.id, { ok: false, error: 'not authorized' });
+	assert(w.nv.denied === true, 'the shell refusal denied native');
+	assert(w.nv.last_error === 'not authorized', 'the refusal sentence was kept');
+	assert(w.nv.token === '' && w.nv.port === 0 && w.nv.stream === '',
+		'the dead capability was dropped');
+	assert(w.countRelay() === 1, 'the MSE relay was requested exactly once');
+});
+
+test('a state reply stores the run token and rebuilds when it changes', function() {
+	var w = makeWorld();
+	w.nv.showing = true;
+	w.nv.port = 4303;
+	w.nv.stream = 'same-stream';
+	w.nv.token = 'C'.repeat(64);
+	w.m.native = true;
+	w.m.resume = true;
+	var consumed = w.context.musicNativeVideoStateReply({
+		type: 'state', native: 1, sink_port: 4303, stream: 'same-stream',
+		native_token: 'D'.repeat(64)
+	});
+	assert(consumed === true, 'the state reply was consumed');
+	assert(w.nv.token === 'D'.repeat(64), 'the fresh token was stored');
+	assert(w.countPosts('hide') === 1 && w.countPosts('show') === 1,
+		'a token change rebuilt the host');
+	assert(w.lastPost('show').token === 'D'.repeat(64), 'the rebuilt show names the new token');
+});
+
+test('reset, fallback and a shell failure clear the run token', function() {
+	var w = makeWorld();
+	w.nv.token = 'E'.repeat(64);
+	w.context.musicNativeVideoReset();
+	assert(w.nv.token === '', 'reset cleared the token');
+
+	w.nv.token = 'F'.repeat(64);
+	w.m.active = true;
+	w.context.musicNativeVideoFallback();
+	assert(w.nv.token === '', 'fallback cleared the token');
+
+	w.nv.token = 'G'.repeat(64);
+	w.context.musicNativeVideoFailed({ ok: false, error: 'gstreamer stopped' });
+	assert(w.nv.token === '', 'the failure callback cleared the token');
+});
+
+// ---------------------------------------------------------------------------
 var failed = cases.filter(function(c) { return !c.ok; }).length;
 process.stdout.write(JSON.stringify({ cases: cases }));
 process.exit(failed ? 1 : 0);

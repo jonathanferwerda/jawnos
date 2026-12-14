@@ -17,7 +17,9 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import socket
+import stat
 import sys
 import time
 from typing import Any, Dict, Optional, Tuple
@@ -102,6 +104,208 @@ def engine_socket_path(env: Optional[Dict[str, str]] = None) -> str:
     if home:
         return os.path.join(home, ".local", "state", "jawnos", "video", "video.sock")
     return os.path.join(".president", "video.sock")
+
+
+# The native run's capability is a file the Music route owns. The page can name
+# any port it likes, but the shell only dials the port in a record whose token
+# it was given and whose syntax, path, owner, expiry and route check out.
+NATIVE_RECORD_ROUTE = "/manager/music/video/mse"
+NATIVE_TOKEN_RE = re.compile(r"\A[A-Za-z0-9_-]{32,64}\Z")
+
+
+def native_record_dir(home: Optional[str] = None) -> str:
+    """The route-owned record directory under the *shell user's* home."""
+    base = home if home is not None else os.path.expanduser("~")
+    return os.path.join(base, ".president", "music_native")
+
+
+def native_record_path(token: str, home: Optional[str] = None) -> str:
+    return os.path.join(native_record_dir(home), "%s.json" % token)
+
+
+def test_pattern_allowed(env: Optional[Dict[str, str]] = None) -> bool:
+    """Whether ``test:true`` may start an unauthenticated debug pattern."""
+    env = os.environ if env is None else env
+    value = str(env.get("JAWNOS_VIDEO_NATIVE_TEST", "")).strip().lower()
+    return value in ("1", "true", "yes", "on")
+
+
+def _read_regular_file(path: str) -> Optional[bytes]:
+    """Read a regular, non-symlink file; anything else is ``None``."""
+    try:
+        before = os.lstat(path)
+    except OSError:
+        return None
+    if stat.S_ISLNK(before.st_mode) or not stat.S_ISREG(before.st_mode):
+        return None
+    flags = os.O_RDONLY
+    flags |= getattr(os, "O_NOFOLLOW", 0)
+    try:
+        fd = os.open(path, flags)
+    except OSError:
+        return None
+    try:
+        after = os.fstat(fd)
+        if not stat.S_ISREG(after.st_mode) or after.st_ino != before.st_ino:
+            return None
+        chunks = []
+        while True:
+            chunk = os.read(fd, 65536)
+            if not chunk:
+                break
+            chunks.append(chunk)
+        return b"".join(chunks)
+    except OSError:
+        return None
+    finally:
+        try:
+            os.close(fd)
+        except OSError:
+            pass
+
+
+def read_native_record(token: Any, now: Optional[float] = None,
+                       home: Optional[str] = None) -> Optional[Dict[str, Any]]:
+    """Return the validated record for ``token``, or ``None``.
+
+    Fail closed on every malformed shape: a token that is not exactly the
+    route's alphabet/length, a traversal attempt, a symlinked directory or
+    file, an unreadable or malformed record, a mismatched version or route, an
+    invalid port/stream, or an expired ``exp``. The record's ``port`` and
+    ``stream`` are the ones the shell must use; the page's are only a request.
+    """
+    if not isinstance(token, str) or not NATIVE_TOKEN_RE.match(token):
+        return None
+    if os.path.basename(token) != token or "/" in token or "\\" in token:
+        return None
+    directory = native_record_dir(home)
+    try:
+        dst = os.lstat(directory)
+    except OSError:
+        return None
+    if stat.S_ISLNK(dst.st_mode) or not stat.S_ISDIR(dst.st_mode):
+        return None
+    raw = _read_regular_file(native_record_path(token, home))
+    if raw is None:
+        return None
+    try:
+        record = json.loads(raw.decode("utf-8"))
+    except (ValueError, UnicodeDecodeError):
+        return None
+    if (not isinstance(record, dict) or isinstance(record.get("v"), bool)
+            or record.get("v") != 1):
+        return None
+    if record.get("route") != NATIVE_RECORD_ROUTE:
+        return None
+    port = record.get("port")
+    if isinstance(port, bool) or not isinstance(port, int) or not 0 < port < 65536:
+        return None
+    stream = record.get("stream")
+    if not isinstance(stream, str) or not stream or len(stream) > 256:
+        return None
+    exp = record.get("exp")
+    if isinstance(exp, bool) or not isinstance(exp, (int, float)):
+        return None
+    when = time.time() if now is None else float(now)
+    if float(exp) < when:
+        return None
+    return {
+        "v": 1,
+        "port": port,
+        "stream": stream,
+        "exp": float(exp),
+        "route": record["route"],
+        "token": token,
+    }
+
+
+def pin_native_state(state: Dict[str, Any], record: Dict[str, Any]) -> None:
+    state["native_token"] = record["token"]
+    state["native_port"] = record["port"]
+    state["native_stream"] = record["stream"]
+    state.pop("native_test", None)
+
+
+def unpin_native_state(state: Dict[str, Any]) -> None:
+    for key in ("native_token", "native_port", "native_stream", "native_test"):
+        state.pop(key, None)
+
+
+def authorize_native_request(message: Dict[str, Any], state: Dict[str, Any],
+                             now: Optional[float] = None,
+                             home: Optional[str] = None,
+                             env: Optional[Dict[str, str]] = None
+                             ) -> Tuple[Optional[Dict[str, Any]], Optional[Dict[str, Any]]]:
+    """Validate one ``video_native`` message without touching a host.
+
+    Returns ``(request, None)`` when the op may proceed, or ``(None, reply)``
+    with the bridge-shaped refusal. ``show`` uses the record's port and stream
+    and requires the page's request to match them; ``rect``/``behind``/``hide``
+    additionally require the token already pinned for this view. A tokenless
+    ``test:true`` is allowed only with the separate debug switch.
+    """
+    unauthorized = {"ok": False, "error": "not authorized"}
+    if not isinstance(message, dict):
+        return None, {"ok": False, "error": "bad op"}
+    op = message.get("op")
+    if op not in ("show", "rect", "behind", "hide"):
+        return None, {"ok": False, "error": "bad op"}
+    test_mode = bool(message.get("test"))
+    if test_mode and not test_pattern_allowed(env):
+        return None, unauthorized
+    record = None
+    if not test_mode:
+        record = read_native_record(message.get("token"), now=now, home=home)
+        if record is None:
+            return None, unauthorized
+    token = record["token"] if record else ""
+    record_port = record["port"] if record else 0
+    record_stream = record["stream"] if record else ""
+    if op == "show":
+        if not test_mode:
+            try:
+                requested_port = int(message.get("port") or 0)
+            except (TypeError, ValueError):
+                requested_port = -1
+            requested_stream = str(message.get("stream") or "")
+            if requested_port != record_port or requested_stream != record_stream:
+                return None, unauthorized
+        rebuild = state.get("native_stream") is not None and (
+            state.get("native_token") != token
+            or state.get("native_port") != record_port
+            or state.get("native_stream") != record_stream)
+        return {
+            "op": op,
+            "test": test_mode,
+            "record": record,
+            "rebuild": bool(rebuild),
+            "port": record_port,
+            "stream": record_stream,
+        }, None
+    if test_mode:
+        if not state.get("native_test"):
+            return None, unauthorized
+    else:
+        if state.get("native_token") != token:
+            return None, unauthorized
+        if message.get("port") is not None:
+            try:
+                stated_port = int(message.get("port") or 0)
+            except (TypeError, ValueError):
+                stated_port = -1
+            if stated_port != record_port:
+                return None, unauthorized
+        if message.get("stream") is not None:
+            if str(message.get("stream") or "") != record_stream:
+                return None, unauthorized
+    return {
+        "op": op,
+        "test": test_mode,
+        "record": record,
+        "rebuild": False,
+        "port": record_port,
+        "stream": record_stream,
+    }, None
 
 
 def engine_command(request: Dict[str, Any], path: Optional[str] = None,

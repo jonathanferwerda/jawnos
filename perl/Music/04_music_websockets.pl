@@ -29,6 +29,120 @@ use MIME::Base64 ();
 my %music_video_receivers;
 my %music_video_streams;
 
+# ---- the native run's record ------------------------------------------------
+#
+# The native picture is a loopback StreamSink the shell dials itself. The page
+# and the shell are separate processes (and may even be separate users), so the
+# port cannot be trusted from a bridge message: the Music route mints a
+# per-run token, writes a 0600 record under ~/.president/music_native, and the
+# shell reads that record before it creates a window or dials anything. The
+# token is a bearer capability for this one run, so only the native stream and
+# state replies carry it; a non-native reply never does.
+our $music_native_record_route = '/manager/music/video/mse';
+our $music_native_record_ttl = 120;
+my $music_native_token_re = qr/\A[A-Za-z0-9_-]{32,64}\z/;
+
+sub music_native_token {
+	require Crypt::PRNG;
+	return unpack('H*', Crypt::PRNG::random_bytes(32));
+}
+
+sub music_native_record_dir {
+	my $dir = &subs::home('~/.president/music_native');
+	return '' unless defined $dir && length $dir;
+	return $dir;
+}
+
+sub music_native_record_body {
+	my ($port, $stream) = @_;
+	return {
+		v      => 1,
+		port   => 0 + $port,
+		stream => "$stream",
+		exp    => time() + $music_native_record_ttl,
+		route  => $music_native_record_route,
+	};
+}
+
+sub music_native_record_remove {
+	my ($token) = @_;
+	return unless defined $token && $token =~ $music_native_token_re;
+	my $dir = music_native_record_dir();
+	return unless length $dir;
+	my $path = File::Spec->catfile($dir, "$token.json");
+	my @st = lstat($path);
+	return unless @st;
+	# Never unlink through a directory or a device; a stray symlink may itself
+	# be removed (unlink does not follow it), which is the safe revocation.
+	return unless -f _ || -l _;
+	unlink $path;
+	return;
+}
+
+# Create the directory and a new record. The native run must fail closed if the
+# record cannot be written: a stream without `native_token` is refused by the
+# shell, so the page falls back to MSE rather than showing an unauthenticated
+# window. A final directory or file symlink is refused.
+sub music_native_record_write {
+	my ($token, $port, $stream) = @_;
+	return 0 unless defined $token && $token =~ $music_native_token_re;
+	return 0 unless defined $port && $port =~ /\A\d+\z/ && $port > 0 && $port < 65536;
+	return 0 unless defined $stream && !ref $stream && length $stream;
+	my $dir = music_native_record_dir();
+	return 0 unless length $dir;
+	my @dst = lstat($dir);
+	if (@dst) {
+		return 0 if -l _ || !-d _;
+	}
+	else {
+		eval { File::Path::make_path($dir, { mode => 0700 }); };
+		return 0 if $@;
+	}
+	@dst = lstat($dir);
+	return 0 unless @dst && -d _ && !-l _;
+	chmod 0700, $dir;
+	my $path = File::Spec->catfile($dir, "$token.json");
+	my $flags = O_WRONLY | O_CREAT | O_EXCL;
+	$flags |= Fcntl::O_NOFOLLOW() if defined &Fcntl::O_NOFOLLOW;
+	my $fh;
+	return 0 unless sysopen($fh, $path, $flags, 0600);
+	chmod 0600, $path;
+	my $body = encode_json(music_native_record_body($port, $stream));
+	my $ok = print {$fh} $body;
+	$ok = 0 unless close $fh;
+	unless ($ok) { unlink $path; return 0; }
+	return 1;
+}
+
+# A live state heartbeat extends the same record's expiry. It never creates a
+# missing record: removal is the revocation, and a lost/expired file must not be
+# resurrected by a poll.
+sub music_native_record_touch {
+	my ($token, $port, $stream) = @_;
+	return 0 unless defined $token && $token =~ $music_native_token_re;
+	return 0 unless defined $port && $port =~ /\A\d+\z/ && $port > 0 && $port < 65536;
+	return 0 unless defined $stream && !ref $stream && length $stream;
+	my $dir = music_native_record_dir();
+	return 0 unless length $dir;
+	my @dst = lstat($dir);
+	return 0 unless @dst && -d _ && !-l _;
+	my $path = File::Spec->catfile($dir, "$token.json");
+	my @st = lstat($path);
+	return 0 unless @st && -f _ && !-l _;
+	my $tmp = $path . '.tmp.' . $$ . '.' . int(rand(1_000_000));
+	my $flags = O_WRONLY | O_CREAT | O_EXCL;
+	$flags |= Fcntl::O_NOFOLLOW() if defined &Fcntl::O_NOFOLLOW;
+	my $fh;
+	return 0 unless sysopen($fh, $tmp, $flags, 0600);
+	chmod 0600, $tmp;
+	my $body = encode_json(music_native_record_body($port, $stream));
+	my $ok = print {$fh} $body;
+	$ok = 0 unless close $fh;
+	unless ($ok) { unlink $tmp; return 0; }
+	unless (rename $tmp, $path) { unlink $tmp; return 0; }
+	return 1;
+}
+
 Manager::app->routes->websocket('/manager/music/video' => sub ($c) {
 	if ($c->param('peer')) {
 		my $signatorial = $c->param('signatorial');
@@ -901,8 +1015,17 @@ Manager::app->routes->websocket('/manager/music/video/mse' => sub ($c) {
 		eval { $c->finish; };
 	};
 
+	# The record is the run's capability. Every path that ends or replaces a
+	# native run drops it: a stop, a socket finish, a native-off rebuild and a
+	# new stream/port (which mints its own token in announce_stream).
+	my $drop_native_token = sub {
+		my $token = delete $st->{'native_token'};
+		music_native_record_remove($token) if defined $token;
+	};
+
 	my $close_stream = sub {
 		$stop_clears->() if $stop_clears;
+		$drop_native_token->();
 		if (my $stream = $st->{'stream'}) {
 			$st->{'stream'} = undef;
 			eval { $stream->close; };
@@ -1434,8 +1557,26 @@ Manager::app->routes->websocket('/manager/music/video/mse' => sub ($c) {
 		# must dial itself. `sink_port` is the engine's loopback StreamSink
 		# port; no bytes cross this WebSocket in native mode.
 		if ($st->{'native'}) {
+			my $port = 0 + ($st->{'port'} || 0);
+			my $token = music_native_token();
+			if (music_native_record_write($token, $port, $st->{'id'})) {
+				$drop_native_token->();
+				$st->{'native_token'} = $token;
+			}
+			else {
+				# Fail closed: without a record the shell refuses the show, so
+				# the page falls back to the MSE relay instead of a window the
+				# shell cannot authenticate.
+				$drop_native_token->();
+				eval { $c->app->log->warn('music video: native record could not be written'); };
+			}
 			$frame{'native'} = \1;
-			$frame{'sink_port'} = 0 + ($st->{'port'} || 0);
+			$frame{'sink_port'} = $port;
+			$frame{'native_token'} = $st->{'native_token'}
+				if defined $st->{'native_token'} && length $st->{'native_token'};
+		}
+		else {
+			$drop_native_token->();
 		}
 		# A flush replan must not hold the browser's sound while the picture
 		# re-anchors; the browser treats this like a seek's announcement.
@@ -1883,6 +2024,7 @@ Manager::app->routes->websocket('/manager/music/video/mse' => sub ($c) {
 		# A shell may name its mode with the hello; a `start` still chooses the
 		# mode for the run it begins, so an omitted `native` there means relay.
 		$st->{'native'} = $d->{'native'} ? 1 : 0;
+		$drop_native_token->() unless $st->{'native'};
 		$take_fx->($d);
 		# A new hello is a new track: this route's previous audio run, if any,
 		# is stopped before the path is chosen again.
@@ -1997,6 +2139,7 @@ Manager::app->routes->websocket('/manager/music/video/mse' => sub ($c) {
 			# the same engine run but hands the shell the sink port; its absence
 			# keeps the MSE relay, byte-for-byte as before.
 			$st->{'native'} = $d->{'native'} ? 1 : 0;
+			$drop_native_token->() unless $st->{'native'};
 			# A changed rack or plan arrives with the start and applies here.
 			$take_fx->($d);
 			$audio_level->($d->{'level'}) if defined $d->{'level'};
@@ -2067,6 +2210,7 @@ Manager::app->routes->websocket('/manager/music/video/mse' => sub ($c) {
 				$st->{'started'} = 0;
 				$st->{'owns'} = 0;
 				$st->{'port'} = 0;
+				$drop_native_token->();
 				$music_video_engine_owner = undef
 					if defined $music_video_engine_owner
 						&& $music_video_engine_owner eq $st->{'token'};
@@ -2132,6 +2276,18 @@ Manager::app->routes->websocket('/manager/music/video/mse' => sub ($c) {
 			if ($st->{'native'}) {
 				$state{'native'} = \1;
 				$state{'sink_port'} = $port;
+				# The page polls state while the picture is live. Extend the
+				# same record's expiry (never recreate a removed one), so a
+				# normal film does not outlive its capability; removal by stop,
+				# finish or replacement stays the revocation. A write that can
+				# no longer be made drops the token, and the shell then refuses.
+				if (defined $st->{'native_token'} && length $st->{'native_token'} && $port) {
+					if (!music_native_record_touch($st->{'native_token'}, $port, $st->{'id'} // '')) {
+						$drop_native_token->();
+					}
+				}
+				$state{'native_token'} = $st->{'native_token'}
+					if defined $st->{'native_token'} && length $st->{'native_token'};
 				# The audio transport has no playback-rate control, so the
 				# master clock is always realtime; name it explicitly for the
 				# shell's clock rather than leaving a consumer to assume it.
