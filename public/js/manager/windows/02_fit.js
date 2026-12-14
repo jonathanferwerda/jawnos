@@ -273,7 +273,13 @@ function jawnosHalfRound(value) {
 	return Math.round(value * 1000) / 1000;
 }
 
-$(document).on('click', '.maximize_button', function() {
+// A phone's touch can end a drag without the browser synthesizing the click
+// the other title-bar controls already listen for, so Maximize answers the
+// touchend itself. preventDefault keeps a successful touchend from also firing
+// a click, exactly as Restore, Minimize and Close do.
+$(document).on('click touchend', '.maximize_button', function(e) {
+	e.stopPropagation();
+	e.preventDefault();
 	var timestamp = $(this).closest('.wind').attr('timestamp');
 	var app = $(this).closest('.wind').attr('app');
 	windowMaximizer(timestamp,app);
@@ -281,6 +287,19 @@ $(document).on('click', '.maximize_button', function() {
 
 function windowMaximizer(timestamp, app) {
 	var win = $('#window_' + timestamp );
+	// A phone's maximize is a box of its own too: keep the box it leaves, so
+	// Restore gives back the size the person had (and where they had dragged
+	// it) instead of a fixed 500px. A re-fit through jawnosWindowFootApply
+	// finds Restore already showing, so it does not overwrite the saved box
+	// with the maximized one.
+	if (windowPhoneChecker() && win.length && !win.find('.restore_button').is(':visible')) {
+		win.attr('free_dimensions', JSON.stringify({
+			width: win.css('width'),
+			height: win.css('height'),
+			top: win.css('top'),
+			left: win.css('left')
+		}));
+	}
 	$('#window_' + timestamp + '_restore').show();
 	$('#window_' + timestamp + '_maximize').hide();
 	var box = windowMaxRect();
@@ -301,18 +320,14 @@ function windowMaximizer(timestamp, app) {
 // desktop shows beneath it and its own foot controls clear the dock. A
 // see-through dock that keeps the search elsewhere leaves no strip, so the
 // window runs to the foot of the screen under it. The old fixed percentages left
-// that band (and overran the foot on a short screen). The phone keeps its own
-// shorter face: a share of the desk unless its icon row is hidden, when the foot
-// is measured. windowMaximizer applies this box and a bar change re-fits with it,
-// so the two can never disagree.
+// that band (and overran the foot on a short screen). A phone takes the same
+// measured box as the desk, full width: the phone's normal window is already the
+// glass, so a narrower or shorter "maximize" would not be a maximize at all.
+// windowMaximizer applies this box and a bar change re-fits with it, so the two
+// can never disagree.
 function windowMaxRect() {
 	var top = windowTopLimit();
 	var desk = windowHalfDesk();
-	if (windowPhoneChecker()) {
-		var hidden = (typeof jawnosDockIconsHidden == 'function') && jawnosDockIconsHidden();
-		var tall = hidden ? Math.max(200, desk.height - top - windowBottomClearance() - 6) : null;
-		return { left: '0px', top: top, width: '98%', height: tall ? tall + 'px' : '80%' };
-	}
 	return {
 		left: '0px',
 		top: top,
@@ -349,7 +364,17 @@ function windowRestore(timestamp,app) {
 	$('#window_' + timestamp + '_maximize').show(); 
 	$('#window_' + timestamp + '_restore').hide(); 
 	if (windowPhoneChecker()) {
-		win.css({ 'position':'fixed', 'height': '500px', 'width': '98%' });
+		// A phone's maximize saves the box it left in free_dimensions; give
+		// that box back, including where the window had been dragged. With no
+		// saved box (a window maximized before a reload, say) come back at the
+		// phone's ordinary height rather than a fixed pixel size.
+		if (win.attr('free_dimensions')) {
+			var pd = JSON.parse(win.attr('free_dimensions'));
+			win.css({ 'position':'fixed', 'height': pd.height, 'width': pd.width, 'top': pd.top, 'left': pd.left });
+			win.removeAttr('free_dimensions');
+		} else {
+			win.css({ 'position':'fixed', 'height': '71.28%', 'width': '100%' });
+		}
 	} else {
 		if (win.attr('free_dimensions')) {
 			var d = JSON.parse(win.attr('free_dimensions'));
@@ -565,6 +590,9 @@ function windowDraggable(win) {
 		var dragFrom = null;
 		var dragFromTile = null;
 		var dragFromStack = null;
+		// when the press went down: a title-bar tap starts and stops a drag too,
+		// and only a press that did not move is read as a click.
+		var dragStartedAt = 0;
 		// the windows below it in the same pile: they travel with it, so a pile
 		// cannot be cut in half by moving its head
 		var dragGroup = [];
@@ -592,7 +620,7 @@ function windowDraggable(win) {
 					});
 					dragGroup.sort(function(a, b) { return a.top - b.top; });
 				}
-				windows[p.target.id] = Date.now();
+				dragStartedAt = Date.now();
 				// A window wearing a snapped view is a whole-screen shape; dragging it
 				// gives back the size it had before it was snapped, under the pointer,
 				// so it can leave the edge at the size the person knew. Dropped on an
@@ -656,8 +684,10 @@ function windowDraggable(win) {
 			},
 			stop: function(p,ui) {
 				var d = mouse_position();
-				var data = JSON.stringify(d);
 				var now = Date.now();
+				// A click on the title bar starts and stops a drag without moving
+				// the pointer; only a press that really moved is a drag.
+				var moved = dragFrom && (Math.abs(p.pageX - dragFrom.x) > jawnosWindowFitTune('--window_drag_move_min', 4) || Math.abs(p.pageY - dragFrom.y) > jawnosWindowFitTune('--window_drag_move_min', 4));
 				if (typeof jawnosWindowWobbleStop == 'function') { jawnosWindowWobbleStop(win); }
 				var halfski = windowHalfski(win);
 				$('#marker_targeting').hide();
@@ -666,11 +696,9 @@ function windowDraggable(win) {
 				}
 				else if (d.y < windowTopLimit() + jawnosWindowFitTune('--window_snap_top_gap', 10)) {
 					var ok = windowTopLimit();
-					var point = document.elementFromPoint(d.x, d.y) || 'null';
-					var pd = $('#' + p.target.id).closest('.wind');
-					var was = parseFloat(pd.css('top'));
+					var was = parseFloat(win.css('top'));
 
-					pd.css({ 'top': ok });
+					win.css({ 'top': ok });
 					// only a drop that really moved up to the line snaps: a click on the
 					// title bar, or a release already at the limit, has nothing to land
 					if (Math.abs(was - ok) > jawnosWindowFitTune('--window_snap_min_delta', 0.5) && typeof jawnosWindowEffect == 'function') {
@@ -679,24 +707,26 @@ function windowDraggable(win) {
 						// card in the hand. `--window_pile_snap: single` keeps the old
 						// one-card landing for a desk that wants it.
 						var block = (jawnosWindowFitTuneText('--window_pile_snap', 'block') === 'single')
-							? [pd[0]]
-							: ((typeof windowTiledBlockEls == 'function') ? windowTiledBlockEls(pd, dragGroup) : [pd[0]]);
+							? [win[0]]
+							: ((typeof windowTiledBlockEls == 'function') ? windowTiledBlockEls(win, dragGroup) : [win[0]]);
 						$.each(block, function(i, el) { jawnosWindowEffect($(el), 'snap'); });
 					}
 				}
-				else if (now - windows[p.target.id] < jawnosWindowFitTune('--window_drag_click_ms', 250)) {
-					var point = document.elementFromPoint(d.x, d.y) || 'null';
-
-					var wc = $('#window_contents_' + timestamp);
+				else if (!moved && now - dragStartedAt < jawnosWindowFitTune('--window_drag_click_ms', 250)) {
+					// A click, not a drag: give the held window back the size its
+					// last minimize saved. It is the window in the hand, not the
+					// manager's page-load timestamp the bundle carries.
+					var stamp = win.attr('timestamp');
+					var wc = $('#window_contents_' + stamp);
 					wc.show();
 
-					var tnh = jawnosWindowSizeGet(timestamp, 'h');
-					var tnw = jawnosWindowSizeGet(timestamp, 'w');
+					var tnh = jawnosWindowSizeGet(stamp, 'h');
+					var tnw = jawnosWindowSizeGet(stamp, 'w');
 
-					$('#window_' + timestamp).css({'height': tnh, 'width': (windowPhoneChecker() ? '100%' : tnw) });
+					win.css({'height': tnh, 'width': (windowPhoneChecker() ? '100%' : tnw)});
 				}
 				if (typeof markerDragger === 'function') { markerDragger(p.target.id,'stop'); }
-				windowDimensionSetter($('#' + p.target.id));
+				windowDimensionSetter(win);
 				// A window dragged by hand lands in the pile under the pointer (or
 				// starts one on a window that is not in a pile), at the slot the held
 				// title bar is over; off every pile it floats free. A click on the
@@ -706,7 +736,6 @@ function windowDraggable(win) {
 				// of the tile; a drag carrying the windows below it is a pile move, so
 				// the edge keeps its hands off it.
 				var edge = windowHalfEdgeAt(d.x) !== '';
-				var moved = dragFrom && (Math.abs(p.pageX - dragFrom.x) > jawnosWindowFitTune('--window_drag_move_min', 4) || Math.abs(p.pageY - dragFrom.y) > jawnosWindowFitTune('--window_drag_move_min', 4));
 				if (!windowPhoneChecker() && moved) {
 					if (edge && !dragGroup.length) {
 						if (typeof windowTiledLeave === 'function') { windowTiledLeave(win, true); }

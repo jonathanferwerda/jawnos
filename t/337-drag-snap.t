@@ -50,7 +50,7 @@ unlike($windows, qr/if \(at\.x < \(ww \/ 10\) \|\| at\.x > \(ww - \(ww \/ 10\)\)
 # --- a pile let go above the line snaps every card, not just the held one ---
 # The windows below the held one are lifted with it and land with it; one snap
 # for the hand's card left the rest of the pile jumping into place.
-like($fit, qr/windowTiledBlockEls\(pd, dragGroup\)/,
+like($fit, qr/windowTiledBlockEls\(win, dragGroup\)/,
 	'the snap takes the whole block the drag carried');
 like($fit, qr/\$\.each\(block, function\(i, el\) \{ jawnosWindowEffect\(\$\(el\), 'snap'\); \}\);/,
 	'every card in that block receives the snap');
@@ -452,6 +452,28 @@ JS
 # leaves a window whose foot is already right alone.
 like($fit, qr/function windowMaxRect\(\)/, 'the maximized box is one helper');
 like($fit, qr/var box = windowMaxRect\(\);/, 'the maximizer applies that box');
+# A phone's normal window is already the full glass, so its maximize must be
+# full width and the measured foot - the old 98%/80% box was narrower and only a
+# little taller than the window it "maximized".
+unlike($fit, qr/width: '98%'/, 'a phone maximize is not narrower than a normal window');
+unlike($fit, qr/height: tall \? tall/, 'a phone maximize is not a fixed share of the desk');
+like($fit, qr/return \{\s*left: '0px',\s*top: top,\s*width: '100%',\s*height: Math\.max\(200, desk\.height - top - windowBottomClearance\(\)\)/s,
+	'the phone takes the same measured box as the desk');
+# The maximize control is the one title-bar control that used to answer a click
+# alone; on a phone a tap after a drag can arrive as a touchend with no click.
+like($fit, qr/\$\(document\)\.on\('click touchend', '\.maximize_button'/, 'a phone tap reaches Maximize on touchend too');
+like($fit, qr/e\.stopPropagation\(\);\s*e\.preventDefault\(\);\s*var timestamp = \$\(this\)\.closest\('\.wind'\)\.attr\('timestamp'\)/s,
+	'and that tap is held back from firing a second time as a click');
+# Restore gives back the box the maximize left, including where the window had
+# been dragged, instead of a fixed 500px.
+like($fit, qr/win\.attr\('free_dimensions', JSON\.stringify\(\{/, 'a phone maximize keeps the box it leaves');
+like($fit, qr/win\.css\(\{ 'position':'fixed', 'height': pd\.height, 'width': pd\.width, 'top': pd\.top, 'left': pd\.left \}\);/,
+	'and Restore puts that box back');
+# A quick drag is a drag, not a title-bar click: the old duration-only test
+# reset the dragged window's size (and read the page-load timestamp).
+like($fit, qr/!moved && now - dragStartedAt < jawnosWindowFitTune\('--window_drag_click_ms', 250\)/,
+	'only a press that did not move is the title-bar click');
+like($fit, qr/var stamp = win\.attr\('timestamp'\);/, 'the click path reads the dragged window, not the page-load stamp');
 like($fit, qr/function jawnosWindowFootApply\(\)/, 'a bar change has one re-fit');
 like($fit, qr/if \(view != 'max' && view != 'left' && view != 'right'\) \{ return; \}/,
 	'only a half or a maximize owns the foot');
@@ -681,6 +703,139 @@ JS
 	my $zoom_rc = $? >> 8;
 	diag($zoom_out) if $zoom_rc;
 	is($zoom_rc, 0, 'a half is read and written against the zoomed desk');
+}
+
+# --- a phone maximize is a real maximize, and Restore gives the old box -----
+# The phone's ordinary window is already full width, so the old 98%/80% box was
+# narrower and only a little taller. The phone now takes the measured desk box,
+# and the box it leaves is saved so Restore (and a drag out) can return to it.
+SKIP: {
+	skip 'node is needed to play the phone maximize', 1 unless $node && -x $node;
+
+	my ($pfh, $phone_max_harness) = tempfile(SUFFIX => '.js', UNLINK => 1);
+	print $pfh <<'JS';
+'use strict';
+const fs = require('fs');
+const vm = require('vm');
+
+const state = { restoreVisible: false };
+
+function El(attrs, style) {
+	this.length = 1;
+	this.attrs = attrs || {};
+	this.style = style || {};
+	this.shown = true;
+}
+El.prototype.attr = function (k, v) {
+	if (v === undefined) { return this.attrs[k]; }
+	this.attrs[k] = v;
+	return this;
+};
+El.prototype.removeAttr = function (k) { delete this.attrs[k]; return this; };
+El.prototype.css = function (k, v) {
+	if (k && typeof k === 'object') {
+		for (const n in k) { this.style[n] = k[n]; }
+		return this;
+	}
+	if (v === undefined) { return (this.style[k] === undefined) ? '' : String(this.style[k]); }
+	this.style[k] = v;
+	return this;
+};
+El.prototype.show = function () { this.shown = true; if (this.isRestore) { state.restoreVisible = true; } return this; };
+El.prototype.hide = function () { this.shown = false; if (this.isRestore) { state.restoreVisible = false; } return this; };
+El.prototype.is = function () { return this.shown; };
+El.prototype.find = function () {
+	return { is: function () { return state.restoreVisible; } };
+};
+
+const win = new El(
+	{ timestamp: '111', app: 'clock', view: '' },
+	{ position: 'fixed', width: '100%', height: '71.28%', top: '184px', left: '0px' }
+);
+const restore = new El({}, {});
+restore.isRestore = true;
+const maximize = new El({}, {});
+const contents = new El({}, {});
+
+const bySel = {
+	'#window_111': win,
+	'#window_111_restore': restore,
+	'#window_111_maximize': maximize,
+	'#window_contents_111': contents
+};
+
+function chain() {
+	return { length: 0, on: function () { return this; }, closest: function () { return { length: 0 }; } };
+}
+const windowStub = { width: 390, height: 844, visualViewport: null };
+function $(sel) {
+	if (sel === windowStub) {
+		return { on: function () { return this; }, width: function () { return 390; }, height: function () { return 844; } };
+	}
+	if (sel === documentStub) { return chain(); }
+	if (typeof sel === 'string' && bySel[sel]) { return bySel[sel]; }
+	if (sel instanceof El) { return sel; }
+	return chain();
+}
+const documentStub = {};
+
+const sandbox = {
+	window: windowStub,
+	document: documentStub,
+	navigator: { userAgent: 'Android' },
+	screen: { width: 390, height: 844 },
+	Math: Math,
+	JSON: JSON,
+	parseFloat: parseFloat,
+	setTimeout: setTimeout,
+	clearTimeout: clearTimeout,
+	console: console,
+	$: $,
+	jawnosZoomFactor: function () { return 1; },
+	windowTopLimit: function () { return 40; },
+	windowBottomClearance: function () { return 0; },
+	windowDimensionSetter: function () {},
+	jawnosWindowEffect: function () {}
+};
+vm.createContext(sandbox);
+vm.runInContext(fs.readFileSync(process.argv[2], 'utf8'), sandbox);
+
+let failures = 0;
+function eq(name, got, want) {
+	if (got === want) { console.log('ok - ' + name); }
+	else { failures++; console.log('not ok - ' + name + ': ' + got + ' != ' + want); }
+}
+
+eq('the phone maximize is full width', sandbox.windowMaxRect().width, '100%');
+eq('and reaches the measured foot', sandbox.windowMaxRect().height, '804px');
+
+sandbox.windowMaximizer('111');
+eq('maximize keeps the box it left', JSON.parse(win.attrs.free_dimensions).height, '71.28%');
+eq('and puts the full width on', win.style.width, '100%');
+eq('and the measured height', win.style.height, '804px');
+eq('and the top', win.style.top, 40);
+eq('the restore control is showing', state.restoreVisible, true);
+
+sandbox.windowRestore('111');
+eq('restore gives the old width back', win.style.width, '100%');
+eq('and the old height', win.style.height, '71.28%');
+eq('and the old top', win.style.top, '184px');
+eq('the saved box is spent', win.attrs.free_dimensions, undefined);
+eq('the maximize control is showing again', state.restoreVisible, false);
+
+win.style.height = '620px';
+delete win.attrs.free_dimensions;
+sandbox.windowRestore('111');
+eq('a phone window with no saved box comes back at the ordinary height', win.style.height, '71.28%');
+
+process.exit(failures ? 1 : 0);
+JS
+	close $pfh;
+
+	my $phone_max_out = `$node "$phone_max_harness" "$root/public/js/manager/windows/02_fit.js" 2>&1`;
+	my $phone_max_rc = $? >> 8;
+	diag($phone_max_out) if $phone_max_rc;
+	is($phone_max_rc, 0, 'a phone maximize fills the desk and Restore gives the old box back');
 }
 
 done_testing();

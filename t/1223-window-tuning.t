@@ -69,7 +69,7 @@ like($fit, qr/jawnosWindowFitTune\('--window_drag_click_ms', 250\)/,
 # --- the pile snap is a data decision ---------------------------------------
 like($fit, qr/jawnosWindowFitTuneText\('--window_pile_snap', 'block'\) === 'single'/,
 	'the pile-snap mode is read from CSS, default block');
-like($fit, qr/windowTiledBlockEls\(pd, dragGroup\)/,
+like($fit, qr/windowTiledBlockEls\(win, dragGroup\)/,
 	'the block landing is still the default');
 like($fit, qr/\$\.each\(block, function\(i, el\) \{ jawnosWindowEffect\(\$\(el\), 'snap'\); \}\);/,
 	'every card in the chosen set receives the snap');
