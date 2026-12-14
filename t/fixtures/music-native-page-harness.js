@@ -1,0 +1,627 @@
+#!/usr/bin/env node
+// Run the marked native-picture block of public/js/music.js in a vm with fake
+// DOM, media, timers and the shell bridge. The harness prints one JSON object:
+//
+//   { "cases": [ { "name": "...", "ok": true, "detail": "" }, ... ] }
+//
+// It is deliberately a fixture: the Perl test owns the TAP plan and the
+// source-level checks, while this file proves the state machine without Qt.
+'use strict';
+
+var fs = require('fs');
+var vm = require('vm');
+
+var musicPath = process.argv[2];
+if (!musicPath) {
+	process.stdout.write(JSON.stringify({ cases: [{ name: 'music.js path was given', ok: false, detail: 'missing argv[2]' }] }));
+	process.exit(1);
+}
+
+var source = fs.readFileSync(musicPath, 'utf8');
+var started = source.indexOf('// ---- the native picture (desktop shell)');
+var ended = source.indexOf('// ---- the native video embed (desktop shell)');
+if (started < 0 || ended < 0 || ended <= started) {
+	process.stdout.write(JSON.stringify({ cases: [{ name: 'the native picture block is marked', ok: false, detail: 'markers were not found' }] }));
+	process.exit(1);
+}
+var block = source.slice(started, ended);
+
+function makeClassList() {
+	var set = new Set();
+	return {
+		add: function(c) { set.add(c); },
+		remove: function(c) { set.delete(c); },
+		contains: function(c) { return set.has(c); },
+		has: function(c) { return set.has(c); },
+		all: function() { return Array.from(set); }
+	};
+}
+
+function makeTimers() {
+	var next = 1;
+	var timeouts = new Map();
+	var intervals = new Map();
+	var raf = new Map();
+	return {
+		setTimeout: function(fn, ms) {
+			var id = next++;
+			timeouts.set(id, { fn: fn, ms: ms });
+			return { id: id, unref: function() {} };
+		},
+		clearTimeout: function(handle) {
+			if (handle && timeouts.has(handle.id)) { timeouts.delete(handle.id); }
+		},
+		setInterval: function(fn, ms) {
+			var id = next++;
+			intervals.set(id, { fn: fn, ms: ms });
+			return { id: id, unref: function() {} };
+		},
+		clearInterval: function(handle) {
+			if (handle && intervals.has(handle.id)) { intervals.delete(handle.id); }
+		},
+		requestAnimationFrame: function(fn) {
+			var id = next++;
+			raf.set(id, fn);
+			return id;
+		},
+		cancelAnimationFrame: function(id) {
+			raf.delete(id);
+		},
+		runTimeouts: function() {
+			var entries = Array.from(timeouts.entries());
+			entries.forEach(function(entry) {
+				var id = entry[0];
+				if (!timeouts.has(id)) { return; }
+				var item = timeouts.get(id);
+				timeouts.delete(id);
+				item.fn();
+			});
+		},
+		runIntervals: function() {
+			intervals.forEach(function(item) { item.fn(); });
+		},
+		timeoutCount: function() { return timeouts.size; },
+		intervalCount: function() { return intervals.size; }
+	};
+}
+
+function makeElements() {
+	var wind = { kind: 'wind' };
+
+	function element(rect, extra) {
+		var classes = makeClassList();
+		var el = {
+			classes: classes,
+			rect: rect,
+			attrs: {},
+			getBoundingClientRect: function() {
+				return {
+					left: rect.left, top: rect.top, right: rect.right,
+					bottom: rect.bottom, width: rect.width, height: rect.height
+				};
+			},
+			closest: function(sel) { return sel === '.wind' ? wind : null; }
+		};
+		Object.keys(extra || {}).forEach(function(k) { el[k] = extra[k]; });
+		return el;
+	}
+
+	return {
+		wind: wind,
+		music: element({ left: 100, top: 50, right: 900, bottom: 650, width: 800, height: 600 }),
+		top: element({ left: 0, top: 0, right: 1280, bottom: 100, width: 1280, height: 100 }),
+		bar: element({ left: 100, top: 600, right: 900, bottom: 650, width: 800, height: 50 }),
+		video: element(
+			{ left: 120, top: 120, right: 760, bottom: 480, width: 640, height: 360 },
+			{ playbackRate: 1, paused: false, currentTime: 0, textTracks: [] }
+		)
+	};
+}
+
+function makeWorld(options) {
+	options = options || {};
+	var timers = makeTimers();
+	var elements = makeElements();
+	var posts = [];
+	var controls = [];
+	var relayCalls = 0;
+	var reconnectCalls = 0;
+	var mseShowCalls = 0;
+	var glyphCalls = [];
+	var bodyClasses = makeClassList();
+	var state = {
+		remote: false,
+		captions: 'none',
+		pseudoFullscreen: false,
+		theatre: false,
+		fullscreen: false,
+		dropOps: new Set(),
+		failOps: new Set()
+	};
+
+	var overlay = {
+		style: { display: '' },
+		paused: 0,
+		pause: function() { this.paused += 1; }
+	};
+
+	var m = {
+		active: true,
+		primary: false,
+		native: true,
+		native_port: 0,
+		resume: true,
+		started: true,
+		awaiting: false,
+		anchored: false,
+		reconnect_timer: null,
+		ws: { readyState: 1 },
+		original: elements.video,
+		overlay: overlay
+	};
+
+	function transport(channel, raw) {
+		var message;
+		try { message = JSON.parse(raw); } catch (e) { return; }
+		if (state.dropOps.has(message.op)) { return; }
+		if (state.failOps.has(message.op)) { throw new Error('dropped ' + message.op); }
+		posts.push(message);
+	}
+
+	var win = {
+		innerWidth: 1280,
+		innerHeight: 720,
+		devicePixelRatio: 2,
+		addEventListener: function() {},
+		removeEventListener: function() {},
+		requestAnimationFrame: timers.requestAnimationFrame,
+		cancelAnimationFrame: timers.cancelAnimationFrame,
+		MutationObserver: function(cb) {
+			this.cb = cb;
+			this.observed = null;
+			this.observe = function(target) { this.observed = target; };
+			this.disconnect = function() { this.observed = null; };
+		},
+		JawnDesktop: { videoHost: { native: true } },
+		__jawnQtPost: transport,
+		__jawnQtBridge: { postMessage: transport }
+	};
+
+	var doc = {
+		body: { classList: bodyClasses },
+		documentElement: { clientWidth: 1280, clientHeight: 720 },
+		fullscreenElement: null,
+		addEventListener: function() {},
+		getElementById: function(id) {
+			if (id === 'video') { return elements.video; }
+			if (id === 'music_video_mse') { return overlay; }
+			return null;
+		}
+	};
+
+	function pick(sel) {
+		var el = null;
+		if (sel === '#music') { el = elements.music; }
+		else if (sel === '#interface') { el = elements.top; }
+		else if (sel === '#music .media_controls.music_player_bar') { el = elements.bar; }
+		else if (sel === '#video') { el = elements.video; }
+		if (!el) { return { length: 0 }; }
+		return {
+			length: 1,
+			0: el,
+			attr: function(name) {
+				if (name === 'theatre_mode') { return state.theatre ? 'on' : 'off'; }
+				return el.attrs[name];
+			},
+			addClass: function(c) { el.classes.add(c); },
+			removeClass: function(c) { el.classes.remove(c); }
+		};
+	}
+
+	function musicVideoMseControl(action, data) {
+		controls.push({ action: action, data: data || null });
+	}
+
+	function musicVideoMseStartRun() { relayCalls += 1; }
+	function musicVideoMseReconnect() { reconnectCalls += 1; }
+	function musicVideoMseShow() { mseShowCalls += 1; }
+	function musicVideoPlayGlyph(on) { glyphCalls.push(on); }
+	function musicRemoteTarget() { return state.remote; }
+	function musicSubtitleMode() { return state.captions; }
+	function musicPseudoFullscreen() { return state.pseudoFullscreen; }
+	function musicMediaEl() { return elements.video; }
+	function musicScopedEl() { return overlay; }
+
+	var sandbox = {
+		window: win,
+		document: doc,
+		setTimeout: timers.setTimeout,
+		clearTimeout: timers.clearTimeout,
+		setInterval: timers.setInterval,
+		clearInterval: timers.clearInterval,
+		music_video_mse: m,
+		music_video: { local_audio: 'browser' },
+		musicPick: pick,
+		musicScopedEl: musicScopedEl,
+		musicRemoteTarget: musicRemoteTarget,
+		musicSubtitleMode: musicSubtitleMode,
+		musicPseudoFullscreen: musicPseudoFullscreen,
+		musicMediaEl: musicMediaEl,
+		musicVideoMseControl: musicVideoMseControl,
+		musicVideoMseStartRun: musicVideoMseStartRun,
+		musicVideoMseReconnect: musicVideoMseReconnect,
+		musicVideoMseShow: musicVideoMseShow,
+		musicVideoPlayGlyph: musicVideoPlayGlyph
+	};
+
+	var context = vm.createContext(sandbox);
+	vm.runInContext(block, context, { filename: 'music.js:native-picture' });
+
+	var world = {
+		context: context,
+		win: win,
+		doc: doc,
+		m: m,
+		nv: context.music_native_video,
+		elements: elements,
+		overlay: overlay,
+		posts: posts,
+		controls: controls,
+		timers: timers,
+		state: state,
+		bodyClasses: bodyClasses,
+		reply: function(id, value) { return win.__jawnAppResult(id, value); },
+		lastPost: function(op) {
+			for (var i = posts.length - 1; i >= 0; i--) {
+				if (posts[i].op === op) { return posts[i]; }
+			}
+			return null;
+		},
+		countPosts: function(op) {
+			return posts.filter(function(p) { return p.op === op; }).length;
+		},
+		countRelay: function() { return relayCalls; },
+		countReconnect: function() { return reconnectCalls; },
+		countMseShow: function() { return mseShowCalls; },
+		glyphCalls: glyphCalls
+	};
+	world.nv = context.music_native_video;
+	return world;
+}
+
+function assert(condition, message) {
+	if (!condition) { throw new Error(message); }
+}
+
+var cases = [];
+function test(name, fn) {
+	try {
+		fn();
+		cases.push({ name: name, ok: true, detail: '' });
+	} catch (e) {
+		cases.push({ name: name, ok: false, detail: String(e && e.message ? e.message : e) });
+	}
+}
+
+function showSucceeds(world) {
+	var show = world.lastPost('show');
+	assert(show && show.id, 'the show frame was posted');
+	world.reply(show.id, { ok: true });
+	assert(world.nv.showing === true, 'the show reply set showing');
+}
+
+// ---------------------------------------------------------------------------
+// 1. Failed, timed-out, missing-port and zero-rect shows deny native once.
+// ---------------------------------------------------------------------------
+test('a show answered {ok:false,error:"missing port"} denies native and asks for MSE once', function() {
+	var w = makeWorld();
+	w.nv.port = 4211;
+	w.nv.stream = 's1';
+	var sent = w.context.musicNativeVideoShow();
+	assert(sent === true, 'show was posted');
+	var show = w.lastPost('show');
+	assert(show && show.port === 4211, 'show carried the sink port');
+	w.reply(show.id, { ok: false, error: 'missing port' });
+	assert(w.nv.denied === true, 'native was denied');
+	assert(w.nv.last_error === 'missing port', 'the reply sentence was kept');
+	assert(w.nv.port === 0 && w.nv.stream === '', 'the dead port/stream were dropped');
+	assert(w.m.native === false, 'the run returned to the MSE relay');
+	assert(w.countRelay() === 1, 'the relay start was requested exactly once');
+	w.context.musicNativeVideoFallback();
+	assert(w.countRelay() === 1, 'a second fallback did not spend another relay');
+});
+
+test('a show answered {ok:false} without a sentence still denies native once', function() {
+	var w = makeWorld();
+	w.nv.port = 4212;
+	w.context.musicNativeVideoShow();
+	var show = w.lastPost('show');
+	w.reply(show.id, { ok: false });
+	assert(w.nv.denied === true, 'native was denied');
+	assert(w.nv.last_error === 'native show failed', 'a default sentence was recorded');
+	assert(w.countRelay() === 1, 'the relay start was requested exactly once');
+});
+
+test('a show that times out denies native and asks for MSE once', function() {
+	var w = makeWorld();
+	w.nv.port = 4213;
+	w.context.musicNativeVideoShow();
+	assert(w.timers.timeoutCount() >= 1, 'the show armed a reply timeout');
+	w.timers.runTimeouts();
+	assert(w.nv.denied === true, 'the timeout denied native');
+	assert(w.nv.last_error === 'timeout', 'the timeout sentence was kept');
+	assert(w.nv.showing === false && w.nv.pending === false, 'no native picture was left pending');
+	assert(w.countRelay() === 1, 'the relay start was requested exactly once');
+});
+
+test('a show the bridge cannot post denies native and asks for MSE once', function() {
+	var w = makeWorld();
+	w.nv.port = 4214;
+	w.win.__jawnQtPost = undefined;
+	w.win.__jawnQtBridge = undefined;
+	var sent = w.context.musicNativeVideoShow();
+	assert(sent === false, 'show reported that it could not post');
+	assert(w.nv.last_error === 'native show could not be posted', 'the missing-bridge sentence was kept');
+	assert(w.nv.denied === true, 'native was denied');
+	assert(w.countRelay() === 1, 'the relay start was requested exactly once');
+});
+
+test('a zero-area rectangle denies native and asks for MSE once', function() {
+	var w = makeWorld();
+	w.nv.port = 4215;
+	w.elements.video.rect.width = 0;
+	w.elements.video.rect.right = w.elements.video.rect.left;
+	var sent = w.context.musicNativeVideoShow();
+	assert(sent === false, 'show refused the empty rectangle');
+	assert(w.countPosts('show') === 0, 'no show frame was posted');
+	assert(w.nv.denied === true, 'native was denied');
+	assert(w.countRelay() === 1, 'the relay start was requested exactly once');
+});
+
+test('a state reply with no live sink port denies native and asks for MSE once', function() {
+	var w = makeWorld();
+	w.nv.showing = true;
+	w.nv.port = 4216;
+	var consumed = w.context.musicNativeVideoStateReply({ type: 'state', native: 1, stream: 's1' });
+	assert(consumed === true, 'the state reply was consumed');
+	assert(w.nv.denied === true, 'native was denied');
+	assert(w.nv.port === 0 && w.nv.stream === '', 'the dead port/stream were dropped');
+	assert(w.countRelay() === 1, 'the relay start was requested exactly once');
+});
+
+// ---------------------------------------------------------------------------
+// 2. The shell failure callback clears both classes and the window state.
+// ---------------------------------------------------------------------------
+test('musicNativeVideoFailed({ok:false,error}) clears the native window state and relays once', function() {
+	var w = makeWorld();
+	w.nv.showing = true;
+	w.nv.pending = false;
+	w.nv.port = 4217;
+	w.nv.stream = 's2';
+	w.nv.audio_engine = true;
+	w.nv.clock = { time: 9.5, paused: false, rate: 1 };
+	w.context.musicNativeVideoBehind(true);
+	w.context.musicNativeVideoLive(true);
+	assert(w.bodyClasses.contains('music_native_behind'), 'behind class was set for the case');
+	assert(w.bodyClasses.contains('music_native_live'), 'live class was set for the case');
+
+	w.context.musicNativeVideoFailed({ ok: false, error: 'gstreamer stopped' });
+	assert(w.nv.last_error === 'gstreamer stopped', 'the object error field was read');
+	assert(w.nv.denied === true, 'native was denied');
+	assert(w.nv.audio_engine === false && w.nv.clock === null, 'the native master clock was cleared');
+	assert(w.nv.showing === false && w.nv.pending === false, 'the window state was cleared');
+	assert(w.nv.port === 0 && w.nv.stream === '', 'the port and stream were cleared');
+	assert(!w.bodyClasses.contains('music_native_behind'), 'the behind class was removed');
+	assert(!w.bodyClasses.contains('music_native_live'), 'the live class was removed');
+	assert(!w.elements.music.classes.contains('music_native_behind'), 'the music window class was removed');
+	assert(w.countRelay() === 1, 'the relay start was requested exactly once');
+	w.context.musicNativeVideoFailed({ ok: false, error: 'again' });
+	assert(w.countRelay() === 1, 'a repeated failure did not request a second relay');
+});
+
+test('musicNativeVideoFailed("bare string") reads the reason and clears the same state', function() {
+	var w = makeWorld();
+	w.nv.showing = true;
+	w.nv.port = 4218;
+	w.nv.stream = 's3';
+	w.nv.audio_engine = true;
+	w.nv.clock = { time: 1, paused: false, rate: 1 };
+	w.context.musicNativeVideoBehind(true);
+	w.context.musicNativeVideoLive(true);
+	w.context.musicNativeVideoFailed('a bare GStreamer sentence');
+	assert(w.nv.last_error === 'a bare GStreamer sentence', 'the bare string was kept');
+	assert(w.nv.denied === true, 'native was denied');
+	assert(w.nv.showing === false && w.nv.port === 0 && w.nv.stream === '', 'the window state was cleared');
+	assert(!w.bodyClasses.contains('music_native_behind'), 'the behind class was removed');
+	assert(!w.bodyClasses.contains('music_native_live'), 'the live class was removed');
+	assert(w.countRelay() === 1, 'the relay start was requested exactly once');
+});
+
+test('musicNativeVideoStartError denies native and puts the host window away', function() {
+	var w = makeWorld();
+	w.nv.showing = true;
+	w.nv.port = 4219;
+	w.nv.stream = 's4';
+	w.m.native = true;
+	w.m.native_port = 4219;
+	w.m.started = true;
+	w.m.awaiting = false;
+	w.context.musicNativeVideoBehind(true);
+	var handled = w.context.musicNativeVideoStartError({ type: 'error', native: 1, error: 'start refused' });
+	assert(handled === true, 'the native error frame was consumed');
+	assert(w.nv.denied === true, 'native was denied for the reconnect');
+	assert(w.nv.last_error === 'start refused', 'the error sentence was kept');
+	assert(w.nv.showing === false && w.nv.port === 0 && w.nv.stream === '', 'the window state was cleared');
+	assert(w.m.native === false && w.m.native_port === 0, 'the run left the native port');
+	assert(w.m.started === false && w.m.awaiting === true, 'the run is ready for the relay start');
+	assert(!w.bodyClasses.contains('music_native_behind'), 'the behind class was removed');
+});
+
+// ---------------------------------------------------------------------------
+// 3. A paused restore/seek does not show; resume does.
+// ---------------------------------------------------------------------------
+test('a paused restore hides instead of showing the native window; resume shows it', function() {
+	var w = makeWorld();
+	w.nv.port = 4220;
+	w.nv.stream = 's5';
+	w.m.native = true;
+	w.m.resume = false;
+	var paused = w.context.musicNativeVideoShow();
+	assert(paused === false, 'a paused run refused the native show');
+	assert(w.countPosts('show') === 0, 'no native show frame was posted while paused');
+	assert(w.nv.showing === false, 'the native window stayed hidden');
+	assert(!w.bodyClasses.contains('music_native_live'), 'the live class stayed off');
+
+	w.m.resume = true;
+	var resumed = w.context.musicNativeVideoShow();
+	assert(resumed === true, 'resume posted the native show');
+	assert(w.countPosts('show') === 1, 'exactly one show frame was posted after resume');
+	showSucceeds(w);
+	assert(w.nv.showing === true, 'the resumed native picture is showing');
+	assert(w.bodyClasses.contains('music_native_live'), 'the live class was set after resume');
+});
+
+test('a new stream while paused updates the run but does not show until resume', function() {
+	var w = makeWorld();
+	w.nv.showing = true;
+	w.nv.port = 4221;
+	w.nv.stream = 'old';
+	w.m.native = true;
+	w.m.resume = false;
+	var consumed = w.context.musicNativeVideoStateReply({ native: 1, sink_port: 4221, stream: 'new' });
+	assert(consumed === true, 'the state reply was consumed');
+	assert(w.nv.port === 4221 && w.nv.stream === 'new', 'the new stream identity was stored');
+	assert(w.countPosts('show') === 0, 'the paused rebuild did not show the native window');
+	assert(w.nv.showing === false, 'the native window stayed hidden');
+
+	w.m.resume = true;
+	w.context.musicNativeVideoShow();
+	assert(w.countPosts('show') === 1, 'resume showed the new stream');
+	showSucceeds(w);
+	assert(w.nv.showing === true, 'the resumed native picture is showing');
+});
+
+// ---------------------------------------------------------------------------
+// 4. State replies are consumed and a changed stream rebuilds the host.
+// ---------------------------------------------------------------------------
+test('a new stream id on the same sink_port rebuilds the host window', function() {
+	var w = makeWorld();
+	w.nv.showing = true;
+	w.nv.port = 4222;
+	w.nv.stream = 'old';
+	w.nv.rect_key = 'thumbnail:120,120,640,360';
+	w.m.native = true;
+	w.m.native_port = 4222;
+	w.m.resume = true;
+	w.context.musicNativeVideoBehind(true);
+	w.context.musicNativeVideoLive(true);
+
+	var consumed = w.context.musicNativeVideoStateReply({ type: 'state', native: 1, sink_port: 4222, stream: 'new', time: 4, paused: 0 });
+	assert(consumed === true, 'the state reply was consumed');
+	assert(w.nv.port === 4222, 'the sink port stayed the same');
+	assert(w.nv.stream === 'new', 'the new stream id was stored');
+	assert(w.m.native_port === 4222 && w.m.anchored === true && w.m.awaiting === false,
+		'the run state was updated for the new stream');
+	assert(w.countPosts('hide') === 1, 'the old host window was hidden');
+	assert(w.countPosts('show') === 1, 'the host window was rebuilt');
+	var show = w.lastPost('show');
+	assert(show && show.stream === 'new', 'the rebuilt show names the new stream');
+	showSucceeds(w);
+	assert(w.nv.showing === true, 'the rebuilt native picture is showing');
+
+	var before = w.posts.length;
+	var same = w.context.musicNativeVideoStateReply({ type: 'state', native: 1, sink_port: 4222, stream: 'new' });
+	assert(same === true, 'a same-port same-stream state was consumed');
+	assert(w.posts.length === before, 'a same-port same-stream state did not rebuild the host');
+});
+
+test('a changed sink_port also rebuilds the host window', function() {
+	var w = makeWorld();
+	w.nv.showing = true;
+	w.nv.port = 4223;
+	w.nv.stream = 's6';
+	w.m.native = true;
+	w.m.resume = true;
+	var consumed = w.context.musicNativeVideoStateReply({ native: 1, sink_port: 4224, stream: 's6' });
+	assert(consumed === true, 'the state reply was consumed');
+	assert(w.nv.port === 4224, 'the new sink port was stored');
+	assert(w.countPosts('hide') === 1 && w.countPosts('show') === 1, 'the host was rebuilt on the port change');
+});
+
+test('a native audio-engine state is consumed on a same-port heartbeat', function() {
+	var w = makeWorld();
+	w.nv.showing = true;
+	w.nv.port = 4225;
+	w.nv.stream = 's7';
+	w.m.native = true;
+	var consumed = w.context.musicNativeVideoStateReply({
+		type: 'state', native: 1, sink_port: 4225, stream: 's7',
+		audio_engine: true, time: 12.5, paused: 1, rate: 1
+	});
+	assert(consumed === true, 'the state reply was consumed');
+	assert(w.nv.audio_engine === true, 'the native audio clock was marked');
+	assert(w.nv.clock && w.nv.clock.time === 12.5, 'the master second was stored');
+	assert(w.nv.clock.paused === true && w.nv.clock.rate === 1, 'the pause/rate were stored');
+	assert(w.glyphCalls.length === 1 && w.glyphCalls[0] === false, 'the play glyph followed the pause');
+});
+
+test('a state reply that says native is gone falls back to MSE once', function() {
+	var w = makeWorld();
+	w.nv.showing = true;
+	w.nv.port = 4226;
+	w.nv.stream = 's8';
+	w.m.native = true;
+	var consumed = w.context.musicNativeVideoStateReply({ type: 'state', native: 0 });
+	assert(consumed === true, 'the state reply was consumed');
+	assert(w.nv.denied === true, 'native was denied');
+	assert(w.nv.port === 0 && w.nv.stream === '', 'the dead port/stream were dropped');
+	assert(w.countRelay() === 1, 'the relay start was requested exactly once');
+});
+
+// ---------------------------------------------------------------------------
+// 5. Dropped rect/behind frames are re-sent by the heartbeat.
+// ---------------------------------------------------------------------------
+test('a dropped rect/behind frame is re-sent by the poll heartbeat', function() {
+	var w = makeWorld();
+	w.nv.showing = true;
+	w.nv.port = 4227;
+	w.nv.stream = 's9';
+	w.m.native = true;
+	w.m.resume = true;
+	w.m.active = true;
+
+	w.state.dropOps.add('behind');
+	w.state.dropOps.add('rect');
+	w.context.musicNativeVideoSync(true);
+	assert(w.posts.length === 0, 'the bridge accepted but dropped both frames');
+	assert(w.nv.behind === false, 'the behind state was recorded after the accepted post');
+	assert(w.nv.rect_key, 'the rect key was recorded after the accepted post');
+
+	w.state.dropOps.clear();
+	w.context.musicNativeVideoPoll();
+	assert(w.countPosts('behind') === 1, 'the heartbeat re-sent the behind frame');
+	assert(w.countPosts('rect') === 1, 'the heartbeat re-sent the rect frame');
+	assert(w.nv.state_seq === 1, 'the heartbeat advanced the state sequence');
+	var state = w.controls.filter(function(c) { return c.action === 'state'; });
+	assert(state.length === 1, 'the heartbeat asked the route for state once');
+	assert(state[0].data.native === 4227, 'the state poll named the live sink port');
+});
+
+test('a rect post the bridge refuses falls back instead of keeping a blank page', function() {
+	var w = makeWorld();
+	w.nv.showing = true;
+	w.nv.port = 4228;
+	w.nv.stream = 's10';
+	w.m.native = true;
+	w.m.resume = true;
+	w.state.failOps.add('rect');
+	w.context.musicNativeVideoSync(true);
+	assert(w.nv.denied === true, 'the failed post denied native');
+	assert(w.countRelay() === 1, 'the relay start was requested exactly once');
+	assert(!w.bodyClasses.contains('music_native_behind'), 'the behind class was removed');
+});
+
+// ---------------------------------------------------------------------------
+var failed = cases.filter(function(c) { return !c.ok; }).length;
+process.stdout.write(JSON.stringify({ cases: cases }));
+process.exit(failed ? 1 : 0);
