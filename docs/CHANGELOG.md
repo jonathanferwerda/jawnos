@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-14
 
+- v0.1.5943 - engine: only an H.264 source takes the direct transcode
 - v0.1.5942 - companion: event-driven eyes, immediate dodge and character swap
 - v0.1.5941 - engine: the direct transcode carries the music EQ and normalization
 - v0.1.5940 - light up the IDE Auto approve toggle when pressed: drop the inline opacity/background that beat its pressed rule, add a lit pressed background, cover it in t/1203

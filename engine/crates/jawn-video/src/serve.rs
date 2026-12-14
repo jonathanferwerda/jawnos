@@ -3442,6 +3442,40 @@ fn direct_candidate(
     })
 }
 
+/// True when ffprobe names the file's first video stream `h264`.
+///
+/// The direct transcode is wired for H.264: `-hwaccel vaapi` can decode it and
+/// `h264_vaapi` re-encodes it. A file VA-API cannot decode (an MPEG-4 Part 2
+/// AVI, for example) must stay on the frame graph, which decodes in software
+/// and feeds the existing encoder. A missing ffprobe or a probe failure keeps
+/// the frame graph too.
+fn source_is_h264(path: &Path) -> bool {
+    let output = Command::new("ffprobe")
+        .args([
+            "-v",
+            "error",
+            "-select_streams",
+            "v:0",
+            "-show_entries",
+            "stream=codec_name",
+            "-of",
+            "default=nw=1:nk=1",
+        ])
+        .arg(path)
+        .output();
+    match output {
+        Ok(output) if output.status.success() => {
+            codec_name_is_h264(&String::from_utf8_lossy(&output.stdout))
+        }
+        _ => false,
+    }
+}
+
+/// Whether one ffprobe codec name is H.264 (kept pure for the unit test).
+fn codec_name_is_h264(name: &str) -> bool {
+    name.trim().eq_ignore_ascii_case("h264")
+}
+
 /// The ffmpeg argument list for one direct VA-API transcode.
 ///
 /// `-ss` and `-re` are input options, so they sit before `-i`; the scale, rate
@@ -3975,20 +4009,32 @@ fn run_worker(
     };
 
     // A plan with no CPU pixel stage is one GPU transcode, not a frame graph.
-    // The candidate check is cheap; the worker falls through to the ordinary
-    // source when the process or the listener cannot start.
+    // Only an H.264 source takes it: VA-API can decode and re-encode that, and
+    // a codec it cannot (an MPEG-4 AVI) keeps the frame graph. The worker also
+    // falls through to the ordinary source when the process or listener cannot
+    // start.
     let direct = {
-        let inner = lock(&shared);
-        direct_candidate(
-            hwaccel::selected_encoder(),
-            &source_spec,
-            &initial_sinks,
-            &inner.video_plan,
-            inner.overlay.is_some(),
-            inner.mux_audio,
-            pending_record.is_some(),
-            time.is_identity(),
-        )
+        let encoder = hwaccel::selected_encoder();
+        let h264 = encoder == HwEncoder::Vaapi
+            && match &source_spec {
+                SourceSpec::Ffmpeg { path, .. } => source_is_h264(path),
+                _ => false,
+            };
+        if !h264 {
+            None
+        } else {
+            let inner = lock(&shared);
+            direct_candidate(
+                encoder,
+                &source_spec,
+                &initial_sinks,
+                &inner.video_plan,
+                inner.overlay.is_some(),
+                inner.mux_audio,
+                pending_record.is_some(),
+                time.is_identity(),
+            )
+        }
     };
     if let Some(direct) = direct {
         match run_direct_worker(direct, Arc::clone(&shared), Arc::clone(&stop)) {
@@ -8124,6 +8170,19 @@ mod tests {
             format: StreamFormat::Fmp4,
             audio_filter: None,
         }
+    }
+
+    #[test]
+    fn only_an_h264_source_takes_the_direct_transcode() {
+        assert!(codec_name_is_h264("h264\n"));
+        assert!(codec_name_is_h264(" H264 "));
+        assert!(!codec_name_is_h264("mpeg4"));
+        assert!(!codec_name_is_h264("hevc"));
+        // A probe that cannot run (or a missing file) is not a hardware
+        // transcode candidate: the frame graph is the safe answer.
+        assert!(!source_is_h264(Path::new(
+            "/no/such/file-for-engine-h264-test.mp4"
+        )));
     }
 
     #[test]

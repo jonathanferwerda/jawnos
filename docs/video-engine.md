@@ -255,8 +255,9 @@ on the laptop iGPU, `-hwaccel auto -pix_fmt rgba` at 1080p60 was 482% of one
 core (539% with the 720p24 filter chain), while the same file decoded, scaled
 and encoded on the GPU in one process was 92%. When a plan has **no CPU pixel
 stage** — no effects, geometry, timeline, overlay, recording or playback speed
-— with muxed sound, and the hardware encoder probe chose VA-API, the worker
-runs one ffmpeg process instead of the frame graph:
+— with muxed sound, its first video stream is H.264, and the hardware encoder
+probe chose VA-API, the worker runs one ffmpeg process instead of the frame
+graph:
 
 ```text
 ffmpeg -ss T -re -hwaccel vaapi -hwaccel_output_format vaapi -i FILE \
@@ -280,8 +281,8 @@ pause simply stops draining its stdout (the pipe backpressure freezes
 production). A mid-run overlay, recording or program switch is refused with a
 visible error instead of being silently dropped. Plans this path cannot serve
 stay on the frame graph: any pixel stage, a non-muxed sound (an audio-engine
-master needs the worker's clock pacing), a non-fMP4 stream, or a machine whose
-probe did not choose VA-API.
+master needs the worker's clock pacing), a source whose first video stream is
+not H.264, a non-fMP4 stream, or a machine whose probe did not choose VA-API.
 
 Live Music on the laptop, the same 1080p60 H.264/AAC file with the browser
 keeping the sound: the engine's own ffmpeg fell from 321% decode + 81% encode
