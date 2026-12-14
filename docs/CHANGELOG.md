@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-14
 
+- v0.1.5910 - downloads: the app release names 0.118.424 (jawnos-app-1422-0.118.424.apk)
 - v0.1.5909 - help: a fling opens or closes the chat
 - v0.1.5908 - desktop: put the floating Jawn in the dock layer so a maximized app cannot bury him
 - v0.1.5907 - sound: the wake poll reads only the wake state, not the whole sound stack
