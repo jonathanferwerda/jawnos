@@ -104,10 +104,40 @@ like($js, qr/function musicNativeVideoHide\(\)[\s\S]*?musicNativeVideoPollStop\(
 # ------------------------------------------------------- 5. the failure callback
 like($js, qr/window\.musicNativeVideoFailed = musicNativeVideoFailed;/,
 	'the shell has an entry point for an unrecoverable GStreamer failure');
-like($js, qr/function musicNativeVideoFailed\(reason\)[\s\S]*?nv\.last_error = String\(reason \|\| ''\);[\s\S]*?nv\.denied = true;[\s\S]*?musicNativeVideoHide\(\);[\s\S]*?nv\.port = 0;[\s\S]*?nv\.stream = '';/,
-	'it records the reason, denies native, and hides the window');
+like($js, qr/function musicNativeVideoFailureReason\(reason\)[\s\S]*?if \(reason && typeof reason == 'object'\)[\s\S]*?reason\.error != null/,
+	'a shell callback object is read through its error field');
+like($js, qr/function musicNativeVideoFailureReason\(reason\)[\s\S]*?return \(reason == null\) \? '' : String\(reason\);/,
+	'a bare-string reason is still tolerated');
+like($js, qr/function musicNativeVideoFailed\(reason\)[\s\S]*?nv\.last_error = musicNativeVideoFailureReason\(reason\);[\s\S]*?nv\.denied = true;[\s\S]*?nv\.audio_engine = false;[\s\S]*?nv\.clock = null;[\s\S]*?musicNativeVideoHide\(\);[\s\S]*?nv\.port = 0;[\s\S]*?nv\.stream = '';/,
+	'it reads the object/string reason, clears the native clock and classes, and hides the window');
 like($js, qr/function musicNativeVideoFailed\(reason\)[\s\S]*?if \(!m \|\| !m\.active \|\| m\.primary \|\| nv\.failed_mse\) \{ return true; \}[\s\S]*?musicNativeVideoRelayOnce\(\);/,
 	'and asks for the MSE relay once');
+# v0.1.5875's show waits for PLAYING and can answer {ok:false,error:"missing port"}.
+like($js, qr/nv\.last_error = musicNativeVideoFailureReason\(reply\) \|\| 'native show failed';[\s\S]*?musicNativeVideoFallback\(\);/,
+	'a failed native show records its reason and denies native once');
+like($js, qr/nv\.last_error = 'native show could not be posted';[\s\S]*?musicNativeVideoFallback\(\);/,
+	'a show the bridge cannot post also denies native once');
+
+# ------------------------------------- 5b. the v0.1.5877 native audio clock
+# Native audio-engine state names the jawn-audio master second (time), its
+# play/pause state, and rate 1; the page stores and exposes it instead of
+# reading the parked #video.
+like($js, qr/function musicNativeVideoClockFromState\(d\)[\s\S]*?d\.audio_engine \|\| d\.rate != null/s,
+	'a state reply is recognised as the native audio clock');
+like($js, qr/var rate = \(d\.rate == null\) \? 1 : Number\(d\.rate\);/,
+	'a missing rate is treated as 1');
+like($js, qr/return \{ time: at, paused: !!d\.paused, rate: rate \};/,
+	'time and paused are stored from the landed shape');
+like($js, qr/window\.musicNativeVideoClock = musicNativeVideoClock;/,
+	'the native clock is exposed to the shell/page');
+like($js, qr/function musicNativeVideoClockTime\(\)[\s\S]*?if \(nv\.audio_engine && nv\.clock\) \{ return nv\.clock\.time; \}/,
+	'time is the master second for the native audio-engine branch');
+like($js, qr/if \(was_paused !== clock\.paused && typeof musicVideoPlayGlyph == 'function'\) \{\s*\n\s*musicVideoPlayGlyph\(!clock\.paused\);/,
+	'paused from the master drives the play glyph');
+like($js, qr/var at = \(typeof musicNativeVideoClockTime == 'function'\)\s*\n\s*\? musicNativeVideoClockTime\(\)/,
+	'the native transport sends the master second, not #video\'s clock');
+like($js, qr/var native_clock = \(typeof musicNativeVideoClock == 'function'\) \? musicNativeVideoClock\(\) : null;[\s\S]*?if \(native_clock\) \{\s*\n\s*var cursor = native_clock\.time;/,
+	'and the readout follows the same clock');
 
 # ---------------------------------------------------------- 6. bridge robustness
 like($js, qr/typeof window\.__jawnQtPost == 'function'[\s\S]*?window\.__jawnQtPost\('jawnos', raw\)/,
@@ -118,8 +148,8 @@ like($js, qr/Object\.defineProperty\(window, '__jawnAppResult', \{[\s\S]*?get: f
 	'the reply slot keeps the native dispatcher even when the login gate nulls it');
 like($js, qr/entry\.timer = setTimeout\(function\(\) \{[\s\S]*?cb\(\{ ok: false, error: 'timeout' \}\);/,
 	'an unanswered show times out');
-like($js, qr/if \(reply && reply\.ok\) \{[\s\S]*?musicNativeVideoPollStart\(\);[\s\S]*?\}\s*\n\s*musicNativeVideoFallback\(\);/,
-	'and a timeout falls back to the relay once');
+like($js, qr/if \(reply && reply\.ok\) \{[\s\S]*?musicNativeVideoPollStart\(\);[\s\S]*?nv\.last_error = musicNativeVideoFailureReason\(reply\)[\s\S]*?musicNativeVideoFallback\(\);/,
+	'and a timeout or failed show falls back to the relay once');
 
 # -------------------------------------------------------- 7. rate and captions
 like($js, qr/function musicNativeVideoRateOk\(\)[\s\S]*?Math\.abs\(rate - 1\) < 0\.001/s,
@@ -158,6 +188,34 @@ JS
 	close $fh;
 	my $rc = system($node, $file);
 	is($rc, 0, 'only a rectangle with both dimensions is a picture');
+}
+
+# The reason reader and the clock parser are pure too.
+my ($reason_fn) = $js =~ /(function musicNativeVideoFailureReason\(reason\)\s*\{.*?\n\})/s;
+my ($clock_fn) = $js =~ /(function musicNativeVideoClockFromState\(d\)\s*\{.*?\n\})/s;
+ok(defined $reason_fn && defined $clock_fn, 'the reason and clock helpers are found for the runtime check');
+SKIP: {
+	skip 'node is not installed', 1 unless $node && defined $reason_fn && defined $clock_fn;
+	my $script = <<"JS";
+$reason_fn
+$clock_fn
+function fail(message) { console.error(message); process.exit(1); }
+if (musicNativeVideoFailureReason({ ok: false, error: 'missing port' }) !== 'missing port') { fail('object reason'); }
+if (musicNativeVideoFailureReason('a bare string') !== 'a bare string') { fail('string reason'); }
+if (musicNativeVideoFailureReason(null) !== '') { fail('empty reason'); }
+var c = musicNativeVideoClockFromState({ type: 'state', native: true, time: 10.5, paused: 0, rate: 1 });
+if (!c || c.time !== 10.5 || c.paused !== false || c.rate !== 1) { fail('landed clock shape'); }
+var d = musicNativeVideoClockFromState({ type: 'state', native: true, audio_engine: true, time: '3.25', paused: 1 });
+if (!d || d.time !== 3.25 || d.paused !== true || d.rate !== 1) { fail('missing rate is 1'); }
+if (musicNativeVideoClockFromState({ type: 'state', native: true, time: 3 })) { fail('non-audio native state was a clock'); }
+if (musicNativeVideoClockFromState({ type: 'state', time: 3 })) { fail('non-native state was a clock'); }
+process.exit(0);
+JS
+	my ($fh, $file) = tempfile(SUFFIX => '.js', UNLINK => 1);
+	print {$fh} $script;
+	close $fh;
+	my $rc = system($node, $file);
+	is($rc, 0, 'the shell object reason and the v0.1.5877 audio clock shape parse');
 }
 
 done_testing();
