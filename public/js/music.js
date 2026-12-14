@@ -7966,6 +7966,11 @@ function mediaMaker(data) {
 						thisTrack(current_track);
 						tree.current_track = current_track || musicSongKey(tree.songs[0]);
 						if (active) { playing_now('update'); }
+						// A restore is the page coming back to what it was watching. The
+						// play is running but no row is open, so the start is written
+						// here rather than left to onplaying, which a blocked autoplay or
+						// an engine-driven picture may never fire.
+						if (active) { musicAppointmentWriter('start'); }
 					}
 					vidControls['video'] = [];
 					// chapters and persistent marks live in the queue entry; the playing
@@ -7977,7 +7982,9 @@ function mediaMaker(data) {
 					});
 					if (!chapter_list.length) { musicTrackEnrich(musicSongKey(chapter_song)); }
 
-					tree['music_data'] = active ? musicAppointmentWriter('start') : null;
+					// A restore writes its own start (above), so a play that already has
+					// a session open must not be written twice from here.
+					tree['music_data'] = active ? (tree._play_session ? tree['music_data'] : musicAppointmentWriter('start')) : null;
 					if (musicPick('#video').attr('theatre_mode') == 'on') {
 						theatreModeOn();
 					}
@@ -8030,6 +8037,19 @@ function mediaMaker(data) {
 							var session_file = session_entry.file || session_entry.filename || '';
 							if (tree._play_session.file && tree._play_session.file == session_file) {
 								tree._play_session.pos = Math.max(tree._play_session.pos || 0, file_cursor);
+								// A play whose start never reached the server - a reload, or a
+								// version bump restarting the web UI under it - has no row
+								// behind it. Write it again after a wait long enough for the
+								// first reply to land, a few times only, so the appointment
+								// follows the file without hammering the server.
+								var sess = tree._play_session;
+								if (!sess.uuid) {
+									if (!sess.retry_at) { sess.retry_at = Date.now() + 5000; }
+									else if ((sess.retried || 0) < 5 && Date.now() >= sess.retry_at) {
+										sess.retried = (sess.retried || 0) + 1;
+										musicAppointmentWriter('start');
+									}
+								}
 								// The play counts from the moment it passes the floor, not
 								// from a stop a short skip never sends.
 								musicPlaySessionFlagged();
@@ -10621,20 +10641,28 @@ function musicAppointmentWriter(type,mute) {
 	};
 	// A start for the file that is already open (a pause resumed, or the
 	// engine re-anchoring its element) continues the same play: posting a
-	// second start is what wrote an appointment per glitch.
-	var same_open = type == 'start' && tree._play_session
+	// second start is what wrote an appointment per glitch. A placeholder the
+	// server never named has no row behind it - a version bump restarted the
+	// web UI mid-write - so only a named session counts as open.
+	var same_open = type == 'start' && tree._play_session && tree._play_session.uuid
 		&& tree._play_session.file && tree._play_session.file == filename;
 	if (!same_open && song != undefined && type != 'data_entry') {
 		// The session exists from the press, not from the reply: a skip
 		// before the start lands must still stop this play, and the tick
 		// may already have moved pos. The reply only fills in the uuid.
 		if (type == 'start') {
+			// A post written again for the same file keeps the position the tick
+			// already raised and the retry it has already spent, so a lost reply
+			// neither resets the play nor starts the retries over.
+			var carried = (tree._play_session && tree._play_session.file == filename) ? tree._play_session : {};
 			tree._play_session = {
 				uuid: null,
 				file: filename,
 				name: musicData.app,
 				dur: duration,
-				pos: 0,
+				pos: carried.pos || 0,
+				retry_at: carried.retry_at || 0,
+				retried: carried.retried || 0,
 				media_key: entry.file_uuid || ''
 			};
 		}
@@ -10647,6 +10675,13 @@ function musicAppointmentWriter(type,mute) {
 					tree._play_session.uuid = response.uuid;
 				}
 				continent_record(musicTitleMaker(),timestamp);
+			},
+			error:function() {
+				// The request never landed. Let the tick write the play again
+				// instead of believing a row exists behind the placeholder.
+				if (type == 'start' && tree._play_session && tree._play_session.file == filename && !tree._play_session.uuid) {
+					tree._play_session.retry_at = 0;
+				}
 			}
 		});
 	}

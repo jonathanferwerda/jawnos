@@ -42,4 +42,21 @@ like($reconcile, qr/if \(tree\._play_session\.file && tree\._play_session\.file 
 like($music, qr/if \(typeof musicSessionReconcile == 'function'\) \{ musicSessionReconcile\(active\); \}/,
 	'the once-a-second tick reconciles the row with the player');
 
+# --- a reload or a version bump keeps the appointment ----------------------
+# The web UI restarts under whatever is playing. A restore must write the start
+# itself, and a placeholder whose reply never came must be written again by the
+# tick, so the play is followed by one row instead of none.
+my ($writer) = $music =~ /(function musicAppointmentWriter\(type,mute\) \{.*?\n\})/s;
+ok($writer, 'the appointment writer is found');
+like($writer, qr/var same_open = type == 'start' && tree\._play_session && tree\._play_session\.uuid/,
+	'only a session the server named counts as open, so a lost start may post again');
+like($writer, qr/pos: carried\.pos \|\| 0,/,
+	'and a re-post keeps the position the tick already raised');
+like($writer, qr/error:function\(\) \{[\s\S]*?tree\._play_session\.retry_at = 0;/,
+	'a start that never landed clears its retry mark');
+like($music, qr/if \(active\) \{ musicAppointmentWriter\('start'\); \}\s*\n\s*\}\s*\n\s*vidControls\['video'\] = \[\];/,
+	'a restored page writes the start itself instead of waiting for onplaying');
+like($music, qr/if \(!sess\.uuid\) \{[\s\S]*?\(sess\.retried \|\| 0\) < 5 && Date\.now\(\) >= sess\.retry_at[\s\S]*?musicAppointmentWriter\('start'\);/,
+	'the tick writes a play again when its start never landed, a few times only');
+
 done_testing();

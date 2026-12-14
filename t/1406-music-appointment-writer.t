@@ -67,8 +67,8 @@ like($writer, qr/name: musicData\.app/,
 	'the session carries the appointment name the start wrote');
 like($writer, qr/dur: duration/,
 	'the session carries the duration');
-like($writer, qr/pos: 0/,
-	'the session starts at position zero');
+like($writer, qr/pos: carried\.pos \|\| 0,/,
+	'a re-posted session keeps the position the tick already raised, and starts at zero otherwise');
 
 # ------------------------------------------------------- stopping a play
 my $stop = js_function('musicPlaySessionStop');
