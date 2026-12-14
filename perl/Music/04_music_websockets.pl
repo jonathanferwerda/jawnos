@@ -1963,12 +1963,18 @@ Manager::app->routes->websocket('/manager/music/video/mse' => sub ($c) {
 			# A native run follows the engine's sink if it rebinds. The shell
 			# asks `state` as it plays, so a changed port is announced here
 			# with a fresh stream id, still without dialling it in the Manager.
+			# The reply names the live port itself: 0 while a rebound sink has
+			# not bound yet, rather than a remembered port that no longer
+			# listens. Non-native replies keep their old shape.
 			my $discovered = studio_video_stream_port($status);
-			if ($st->{'native'} && $discovered && $discovered != ($st->{'port'} || 0)) {
+			if ($st->{'native'} && $st->{'started'}
+				&& $discovered && $discovered != ($st->{'port'} || 0)) {
 				$st->{'port'} = $discovered;
 				$announce_stream->();
 			}
-			my $port = $st->{'port'} || 0;
+			my $port = $st->{'native'}
+				? $discovered
+				: ($st->{'port'} || 0);
 			my $stream_sink = 0;
 			if (ref $status eq 'HASH' && ref $status->{'sinks'} eq 'ARRAY') {
 				for my $sink (@{ $status->{'sinks'} }) {

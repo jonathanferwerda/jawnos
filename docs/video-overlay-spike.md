@@ -131,7 +131,12 @@ too): the route still plans, seeks and starts the engine run, then answers with
 the ordinary `stream` frame plus `native: true` and `sink_port`, and does not
 dial the loopback StreamSink or relay its bytes. An in-place seek or a changed
 sink port re-announces the stream with a fresh id and the current port. A
-native run that cannot discover a port answers with an `error` instead of
+native `state` reply keeps the ordinary fields and adds `native: true` and
+`sink_port`, the engine's live port (`0` while a rebound sink has not bound);
+a non-native reply has neither field. When a native `state` poll sees a port
+that differs from the route's remembered one, it re-announces a fresh `stream`
+frame and names the new id and port in that state reply, still without a dial.
+A native run that cannot discover a port answers with an `error` instead of
 hanging, and a later `start` without `native` still uses the MSE relay.
 
 With the page-side start and rect reader above, the full local path is wired:

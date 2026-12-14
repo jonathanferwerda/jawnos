@@ -363,6 +363,7 @@ ok(ref $route eq 'CODE', 'the MSE websocket route is registered');
 	is(scalar(sent_binaries($c)), 0, 'and no engine bytes are relayed');
 
 	# A state ask names the native sink, so the shell can recover the port.
+	my $streams_before_state = scalar(grep { ($_->{'type'} // '') eq 'stream' } sent_texts($c));
 	$c->{'handlers'}{'text'}->($c, encode_json({
 		type => 'control', action => 'state', seq => 9,
 	}));
@@ -371,6 +372,9 @@ ok(ref $route eq 'CODE', 'the MSE websocket route is registered');
 	ok($state->{'native'}, 'the state says the run is native');
 	is($state->{'sink_port'}, $port, 'and names the current sink port');
 	is($state->{'stream_sink'}, 1, 'with the sink still present');
+	is($state->{'stream'}, $stream->{'stream'}, 'the state names the current stream');
+	is(scalar(grep { ($_->{'type'} // '') eq 'stream' } sent_texts($c)),
+		$streams_before_state, 'an unchanged port does not re-announce');
 
 	# An in-place seek re-announces with a fresh id and the same port, still
 	# without dialling.
@@ -394,6 +398,7 @@ ok(ref $route eq 'CODE', 'the MSE websocket route is registered');
 	print {$pfh} $next_port, "\n";
 	close $pfh;
 	# The engine reads this file on the next status ask.
+	my $streams_before_change = scalar(grep { ($_->{'type'} // '') eq 'stream' } sent_texts($c));
 	$c->{'handlers'}{'text'}->($c, encode_json({
 		type => 'control', action => 'state', seq => 10,
 	}));
@@ -401,6 +406,14 @@ ok(ref $route eq 'CODE', 'the MSE websocket route is registered');
 	isnt($after[-1]{'stream'}, $now[-1]{'stream'},
 		'a changed port re-announces with a fresh stream id');
 	is($after[-1]{'sink_port'}, $next_port, 'and the new sink port');
+	is(scalar(@after), $streams_before_change + 1,
+		'the changed port adds exactly one stream frame');
+	my ($changed_state) = grep { ($_->{'type'} // '') eq 'state' } reverse sent_texts($c);
+	is($changed_state->{'stream'}, $after[-1]{'stream'},
+		'the state reply names the re-announced stream');
+	is($changed_state->{'sink_port'}, $next_port,
+		'and the state reply carries the new live port');
+	is($changed_state->{'stream_sink'}, 1, 'with the rebound sink present');
 	ok(!scalar(pending_connections($next_listener)),
 		'a port change never dials the sink either');
 
@@ -459,6 +472,17 @@ ok(ref $route eq 'CODE', 'the MSE websocket route is registered');
 	my ($stream) = grep { ($_->{'type'} // '') eq 'stream' } sent_texts($c);
 	ok(!exists $stream->{'native'}, 'the relay stream frame has no native marker');
 	ok(!exists $stream->{'sink_port'}, 'and no sink port');
+
+	# A non-native state reply keeps its old shape: no native fields.
+	$c->{'handlers'}{'text'}->($c, encode_json({
+		type => 'control', action => 'state', seq => 11,
+	}));
+	my ($state) = grep { ($_->{'type'} // '') eq 'state' } reverse sent_texts($c);
+	ok($state, 'a non-native state ask is answered');
+	ok(!exists $state->{'native'}, 'the relay state reply has no native marker');
+	ok(!exists $state->{'sink_port'}, 'and no sink port');
+	is($state->{'stream'}, $stream->{'stream'}, 'but it still names the stream');
+	is($state->{'stream_sink'}, 1, 'and the relay sink');
 
 	my $conn = accept_stream($listener);
 	if ($conn) {
