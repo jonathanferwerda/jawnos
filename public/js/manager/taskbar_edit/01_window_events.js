@@ -20,6 +20,40 @@ function jawnosWindowContextBuild(app, timestamp, win) {
 		if (stamp) { el.attr('timestamp', stamp); }
 		return el.append($('<span></span>').text(label));
 	};
+	// A window's menu opens with what it is and where it stands, so the rows
+	// under it do not have to be read to know which window they act on.
+	var title = win.length ? ($.trim(win.find('.name_text').first().text()) || app) : app;
+	var desks = [];
+	if (app != 'dialog' && typeof jawnosShellLayout == 'function') {
+		desks = $.grep(jawnosShellLayout().workspaces || [], function (ws) {
+			return ws && ws.kind != 'peer';
+		});
+	}
+	var active = (typeof jawnosShellActiveWorkspace == 'function') ? jawnosShellActiveWorkspace() : null;
+	var on_desks = [];
+	if (win.length) {
+		$.each(desks, function (i, ws) {
+			if (typeof jawnosWorkspaceWindowOn == 'function' && jawnosWorkspaceWindowOn(win, ws.id)) {
+				on_desks.push(ws.name || jawnosT('Workspace'));
+			}
+		});
+	}
+	else if (active) {
+		on_desks.push(active.name || jawnosT('Workspace'));
+	}
+	var summary = $('<div class="taskbar_context_summary"></div>');
+	summary.append($('<span class="taskbar_context_summary_title"></span>').text(title));
+	if (on_desks.length) {
+		summary.append($('<span class="taskbar_context_summary_note"></span>').text(on_desks.join(' · ')));
+	}
+	var share_now = null;
+	if (win.length && typeof jawnosWindowShareFor == 'function') {
+		try { share_now = jawnosWindowShareFor(win.attr('id')); } catch (e) { share_now = null; }
+	}
+	if (share_now) {
+		summary.append($('<span class="taskbar_context_live"></span>').text(jawnosT('sharing live')));
+	}
+	context.append(summary);
 	context.append(row('win_close', 'Close'));
 	context.append(row('win_max', (win.find('.restore_button').is(':visible') || win.attr('view') == 'max') ? 'Restore' : 'Maximize'));
 	context.append(row('win_min', 'Minimize'));
@@ -28,68 +62,55 @@ function jawnosWindowContextBuild(app, timestamp, win) {
 	}
 	var moving = (typeof jawnos_move_app != 'undefined' && jawnos_move_app == app);
 	context.append(row('win_move', 'Move').append('<span class="taskbar_context_check">' + selected(moving) + '</span>'));
-	// A local window may move to another desk; a peer desk holds no local window,
-	// and a dialog is not a window of any one desk.
-	if (app != 'dialog' && typeof jawnosShellLayout == 'function') {
-		var layout = jawnosShellLayout();
-		var active = (typeof jawnosShellActiveWorkspace == 'function') ? jawnosShellActiveWorkspace() : null;
+	// One section for the desks. A tick shows the window on that desk; the small
+	// move-here row sends it there, so the two full lists the menu used to carry
+	// become one. A peer desk runs another Manager and never holds this desk's
+	// window, and a dialog belongs to no desk.
+	if (app != 'dialog' && win.length && desks.length > 1) {
 		var multi = (app == 'terminal' || app == 'folders' || app == 'now');
-		var others = $.grep(layout.workspaces || [], function (ws) {
-			if (!ws || ws.id == (active && active.id) || ws.kind == 'peer') { return false; }
+		context.append($('<div class="taskbar_context_label"></div>').text(jawnosT('Desks')));
+		$.each(desks, function (i, ws) {
+			var on = (typeof jawnosWorkspaceWindowOn == 'function') ? jawnosWorkspaceWindowOn(win, ws.id) : false;
+			var name = ws.name || jawnosT('Workspace');
+			if (ws.kind == 'room') { name += ' — ' + jawnosT('Saved'); }
+			var can_move = ws.id != (active && active.id);
 			// A single-window app cannot live on two desks at once: a desk that
-			// already holds it is left out rather than duplicating it.
-			if (multi) { return true; }
-			var clash = false;
-			$('.wind').each(function () {
-				var other = $(this);
-				var on_desk = (typeof jawnosWorkspaceWindowOn == 'function')
-					? jawnosWorkspaceWindowOn(other, ws.id) : (other.attr('workspace') == ws.id);
-				if (other.attr('app') == app && on_desk) { clash = true; }
-			});
-			return !clash;
-		});
-		context.append($('<div class="taskbar_context_label"></div>').text(jawnosT('Move to desktop')));
-		if (!others.length) {
-			context.append($('<div class="taskbar_context_label"></div>').text(jawnosT('No other desktop')));
-		}
-		else {
-			$.each(others, function (i, ws) {
-				var name = ws.name || jawnosT('Workspace');
-				if (ws.kind == 'room') { name += ' — ' + jawnosT('Saved'); }
-				context.append($('<div class="taskbar_context_selection" act="win_ws"></div>')
+			// already holds it is left out rather than duplicated.
+			if (can_move && !multi) {
+				$('.wind').each(function () {
+					var other = $(this);
+					var on_desk = (typeof jawnosWorkspaceWindowOn == 'function')
+						? jawnosWorkspaceWindowOn(other, ws.id) : (other.attr('workspace') == ws.id);
+					if (other.attr('app') == app && on_desk) { can_move = false; }
+				});
+			}
+			var line = $('<div class="taskbar_context_desk_row"></div>');
+			line.append($('<div class="taskbar_context_selection" act="win_ws_show"></div>')
+				.attr('app', app).attr('ws', ws.id).attr('timestamp', stamp)
+				.append($('<span></span>').text(name))
+				.append('<span class="taskbar_context_check">' + selected(on) + '</span>'));
+			if (can_move) {
+				line.append($('<div class="taskbar_context_selection taskbar_context_move" act="win_ws"></div>')
 					.attr('app', app).attr('ws', ws.id).attr('timestamp', stamp)
-					.append($('<span></span>').text(name)));
-			});
-		}
-	}
-	// One window can be shown on several desks, not only moved to one: a row per
-	// local or saved desk, checked where the window already shows. A peer desk
-	// runs another Manager and never holds this desk's window.
-	if (app != 'dialog' && win.length && typeof jawnosShellLayout == 'function') {
-		var desks = $.grep(jawnosShellLayout().workspaces || [], function (ws) {
-			return ws && ws.kind != 'peer';
+					.text(jawnosT('move here')));
+			}
+			context.append(line);
 		});
-		if (desks.length > 1) {
-			context.append($('<div class="taskbar_context_label"></div>').text(jawnosT('Show on desktops')));
-			$.each(desks, function (i, ws) {
-				var on = (typeof jawnosWorkspaceWindowOn == 'function') ? jawnosWorkspaceWindowOn(win, ws.id) : false;
-				var name = ws.name || jawnosT('Workspace');
-				if (ws.kind == 'room') { name += ' — ' + jawnosT('Saved'); }
-				context.append($('<div class="taskbar_context_selection" act="win_ws_show"></div>')
-					.attr('app', app).attr('ws', ws.id).attr('timestamp', stamp)
-					.append($('<span></span>').text(name))
-					.append('<span class="taskbar_context_check">' + selected(on) + '</span>'));
-			});
-		}
 	}
-	context.append('<div class="taskbar_context_label">Taskbar</div>');
+	// Rare rows live behind More: the pin and the live share are not part of the
+	// everyday close-and-move work, but they stay one press away.
+	context.append($('<div class="taskbar_context_selection" act="win_more"></div>')
+		.text(jawnosT('More')).append('<span class="taskbar_context_check">▸</span>'));
+	var more = $('<div class="taskbar_context_more" hidden></div>');
+	more.append('<div class="taskbar_context_label">Taskbar</div>');
 	var pinned = jawnosTaskbarAppPinned(app);
-	context.append(row('pin_app', pinned ? 'Unpin from taskbar' : 'Pin to taskbar'));
+	more.append(row('pin_app', pinned ? 'Unpin from taskbar' : 'Pin to taskbar'));
 	// The host can beam this exact window to another machine; the press is the
 	// gesture getDisplayMedia needs, so it starts the capture directly.
 	if (win.length && !win.hasClass('remote_window_toggle') && typeof jawnosWindowShareHost == 'function') {
-		context.append(row('win_share', 'Share live'));
+		more.append(row('win_share', 'Share live'));
 	}
+	context.append(more);
 	// The row acts on the bar's own pin list; the dock keeps a separate one.
 	return context;
 }
@@ -135,6 +156,71 @@ function jawnosWindowMenuAt(win, x, y) {
 	if (typeof jawnosTaskbarContextClose !== 'function' || typeof jawnosTaskbarContextPlace !== 'function') { return; }
 	jawnosTaskbarContextClose();
 	jawnosTaskbarContextPlace(jawnosWindowMenuBuild(win), x, y);
+}
+
+// A remote tile names another machine's window. Its menu offers the live
+// picture while that machine is beaming it, the machine's Manager, and Forget
+// when the tile can be matched to a pooled roster. The tile carries the host
+// uuid and manager, not the desk id a roster tombstone needs, so with no match
+// the menu says Open Manager alone rather than guessing which roster to drop.
+function jawnosRemoteTileRoster(tile) {
+	if (typeof jawnosWorkspaceRemotePool != 'function') { return null; }
+	var host = tile.attr('data-remote-host') || '';
+	var manager = tile.attr('data-remote-manager') || '';
+	var pool = jawnosWorkspaceRemotePool();
+	for (var i = 0; i < pool.length; i++) {
+		var group = pool[i] || {};
+		var rosters = group.rosters || [];
+		for (var j = 0; j < rosters.length; j++) {
+			var roster = rosters[j];
+			if (!roster) { continue; }
+			var machine = roster.machine || {};
+			var match = (host && (machine.uuid == host || roster.signatorial == host))
+				|| (manager && machine.manager == manager);
+			if (!match) { continue; }
+			return {
+				signatorial: roster.signatorial || host,
+				desk: group.desk ? group.desk.id : '',
+				name: roster.name || ''
+			};
+		}
+	}
+	return null;
+}
+
+function jawnosRemoteTileMenu(tile) {
+	var context = $('<div class="taskbar_context"></div>');
+	var name = tile.attr('data-remote-hostname') || tile.attr('formatted_name') || '';
+	var host = tile.attr('data-remote-host') || '';
+	var manager = tile.attr('data-remote-manager') || '';
+	var share = tile.attr('data-remote-share-url') || '';
+	var row = function (act, label) {
+		return $('<div class="taskbar_context_selection"></div>').attr('act', act)
+			.append($('<span></span>').text(label));
+	};
+	if (name) { context.append($('<div class="taskbar_context_label"></div>').text(name)); }
+	if (share) {
+		context.append(row('remote_live', jawnosT('Open live view'))
+			.attr('data-share', share).attr('data-host', host)
+			.attr('data-manager', manager).attr('data-name', name));
+	}
+	if (host || manager) {
+		context.append(row('remote_manager', jawnosT('Open Manager'))
+			.attr('data-host', host).attr('data-manager', manager));
+	}
+	var roster = jawnosRemoteTileRoster(tile);
+	if (roster) {
+		context.append(row('remote_forget', jawnosT('Forget roster'))
+			.attr('data-sig', roster.signatorial)
+			.attr('data-desk', roster.desk)
+			.attr('data-name', roster.name));
+	}
+	// A tile from an older build may carry no host, manager or share at all.
+	// There is nothing honest to press then; the label says so.
+	if (!share && !host && !manager && !roster) {
+		context.append($('<div class="taskbar_context_label"></div>').text(jawnosT('No machine for this tile')));
+	}
+	return context;
 }
 
 function jawnosTaskbarContextOpen(x, y, app, widget, bar, timestamp) {
@@ -186,8 +272,12 @@ $(document).on('contextmenu', '.jawnos_taskbar', function (e) {
 	// taskbar menu or the pin's lone add/remove row.
 	var win = $(e.target).closest('.window_toggle');
 	// A remote tile is a window on another machine; its own menu would offer
-	// local Close/Minimize against a window this desk does not hold.
-	if (win.length && win.hasClass('remote_window_toggle')) { jawnosTaskbarContextClose(); return; }
+	// local Close/Minimize against a window this desk does not hold, so it gets
+	// the remote menu instead.
+	if (win.length && win.hasClass('remote_window_toggle')) {
+		jawnosTaskbarContextPlace(jawnosRemoteTileMenu(win), e.clientX, e.clientY);
+		return;
+	}
 	if (win.length) {
 		var stamp = win.attr('timestamp') || '';
 		var win_el = stamp ? $('#window_' + stamp) : $('.wind[app="' + win.attr('app') + '"]').first();
@@ -358,6 +448,13 @@ $(document).on('click', '.taskbar_context_selection', function () {
 		if (typeof jawnosWindowMoveMode == 'function') { jawnosWindowMoveMode(mapp); }
 		jawnosTaskbarContextClose();
 	}
+	else if (act == 'win_more') {
+		// The rare rows stay in the menu, folded away, rather than lengthening
+		// every right-click. The press leaves the menu open.
+		var more = ctx.find('.taskbar_context_more');
+		more.prop('hidden', !more.prop('hidden'));
+		$(this).find('.taskbar_context_check').text(more.prop('hidden') ? '▸' : '▾');
+	}
 	else if (act == 'win_ws') {
 		// The tile carries the window's own stamp, so a second Terminal or
 		// Folders window moves instead of the first one of its app.
@@ -406,6 +503,27 @@ $(document).on('click', '.taskbar_context_selection', function () {
 			catch (e) {
 				if (typeof jawnosRemoteHint == 'function') { jawnosRemoteHint(String(e && e.message ? e.message : e)); }
 			}
+		}
+		jawnosTaskbarContextClose();
+	}
+	else if (act == 'remote_live') {
+		var live = $(this).attr('data-share') || '';
+		if (live && typeof jawnosRemoteManagerWindow == 'function') {
+			jawnosRemoteManagerWindow(live, $(this).attr('data-host') || '',
+				$(this).attr('data-name') || '', '', $(this).attr('data-manager') || '');
+		}
+		jawnosTaskbarContextClose();
+	}
+	else if (act == 'remote_manager') {
+		if (typeof jawnosRemoteManagerOpen == 'function') {
+			jawnosRemoteManagerOpen($(this).attr('data-host') || '', $(this).attr('data-manager') || '');
+		}
+		jawnosTaskbarContextClose();
+	}
+	else if (act == 'remote_forget') {
+		if (typeof jawnosWorkspaceRosterForget == 'function') {
+			jawnosWorkspaceRosterForget($(this).attr('data-sig'), $(this).attr('data-desk'),
+				$(this).attr('data-name'));
 		}
 		jawnosTaskbarContextClose();
 	}

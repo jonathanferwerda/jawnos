@@ -851,7 +851,8 @@ function jawnosWorkspaceRemotePool() {
 					online: rsig ? jawnosWorkspaceHostOnline(rsig) : false,
 					machine: machine,
 					cached: false,
-					stale: false
+					stale: false,
+					at: 0
 				});
 			});
 		}
@@ -865,7 +866,8 @@ function jawnosWorkspaceRemotePool() {
 				online: host ? jawnosWorkspaceHostOnline(host) : false,
 				machine: hm,
 				cached: false,
-				stale: false
+				stale: false,
+				at: 0
 			});
 		}
 		// A machine whose fresh roster has not arrived yet is shown from the
@@ -884,7 +886,8 @@ function jawnosWorkspaceRemotePool() {
 				online: rsig ? jawnosWorkspaceHostOnline(rsig) : false,
 				machine: machine,
 				cached: true,
-				stale: row_stale
+				stale: row_stale,
+				at: entry.at || 0
 			});
 		});
 		var elsewhere = false;
@@ -932,9 +935,17 @@ function jawnosWorkspaceWidgetSync() {
 		glyph.append(dot);
 	});
 	var name = (active && active.name) ? active.name : jawnosT('Workspace');
+	var open = 0;
+	$('.wind').each(function () { if (($(this).attr('workspace') || '') == active.id) { open++; } });
 	widget.attr('state', layout.workspaces.length > 1 ? 'multi' : 'single');
-	widget.attr('title', jawnosT('Workspaces') + ' — ' + name + ' (' + (at + 1) + '/' + layout.workspaces.length + ')');
+	widget.attr('title', jawnosT('Workspaces') + ' — ' + name + ' (' + (at + 1) + '/' + layout.workspaces.length + ')'
+		+ (open ? ' · ' + open + ' ' + jawnosT('windows') : ''));
 	widget.find('.taskbar_workspaces_text').text(name);
+	var count = widget.find('.taskbar_workspaces_count');
+	if (!count.length) {
+		count = $('<span class="taskbar_workspaces_count"></span>').appendTo(widget);
+	}
+	count.text(open ? String(open) : '').toggle(open > 0);
 	widget.removeAttr('hidden').show();
 }
 
@@ -1056,6 +1067,512 @@ function jawnosWorkspaceMachineDesk(machine) {
 	}
 }
 
+// ---- the panel's information architecture ----------------------------------
+// A live roster push or a house refresh rebuilds the panel under the person's
+// hand. The tab they chose and the machine groups they opened belong to the
+// panel, not to one build, so they live here; the build reads them and a
+// rebuild restores them instead of snapping back to the top of the first tab.
+var jawnosWorkspaceUiState = {
+	tab: 'desks',
+	expanded: {},
+	status: null,
+	status_at: 0,
+	status_fallback: false,
+	status_loading: false,
+	poll: null
+};
+
+// The status read carries this machine's own usage and battery beside the peers.
+function jawnosWorkspaceLocalStatus() {
+	var status = jawnosWorkspaceUiState.status;
+	return (status && status.local) ? status.local : null;
+}
+
+function jawnosWorkspaceIsLocalHost(host) {
+	if (!host || host == jawnosWorkspaceSignatorial()) { return true; }
+	var local = jawnosWorkspaceLocalStatus();
+	return !!(local && ((local.signatorial && local.signatorial == host) || (local.sig && local.sig == host)));
+}
+
+// The machine record behind a desk's host: this machine's own reading while it
+// runs the desk, the peer row otherwise. Null when the desk names nobody.
+function jawnosWorkspaceMachineStatus(host) {
+	if (jawnosWorkspaceIsLocalHost(host)) {
+		var local = jawnosWorkspaceLocalStatus();
+		if (local) { return local; }
+	}
+	return jawnosWorkspaceMachine(host || '');
+}
+
+function jawnosWorkspacePct(value) {
+	if (value === null || value === undefined || value === '') { return null; }
+	var n = parseFloat(value);
+	return isFinite(n) ? Math.round(n) : null;
+}
+
+// The status read may hand back a list or a map keyed by id; both read the
+// same to the panel.
+function jawnosWorkspaceList(value) {
+	if ($.isArray(value)) { return value; }
+	if (value && typeof value == 'object') {
+		var list = [];
+		$.each(value, function (key, item) { if (item && typeof item == 'object') { list.push(item); } });
+		return list;
+	}
+	return null;
+}
+
+// A host's health in the order a person reads it: CPU, RAM, battery. Missing
+// parts are left out rather than shown as a zero the machine never reported.
+function jawnosWorkspaceHealthText(machine) {
+	if (!machine) { return ''; }
+	var bits = [];
+	var usage = machine.usage || {};
+	var cpu = jawnosWorkspacePct(usage.cpu);
+	var mem = jawnosWorkspacePct(usage.mem);
+	if (cpu !== null) { bits.push(jawnosT('CPU') + ' ' + cpu + '%'); }
+	if (mem !== null) { bits.push(jawnosT('RAM') + ' ' + mem + '%'); }
+	var battery = machine.battery || {};
+	var charge = jawnosWorkspacePct(battery.percentage);
+	if (charge !== null) { bits.push(jawnosT('battery') + ' ' + charge + '%'); }
+	return bits.join(' · ');
+}
+
+function jawnosWorkspaceHealthHot(machine) {
+	if (!machine) { return false; }
+	var usage = machine.usage || {};
+	var cpu = jawnosWorkspacePct(usage.cpu);
+	var mem = jawnosWorkspacePct(usage.mem);
+	var charge = jawnosWorkspacePct((machine.battery || {}).percentage);
+	return (cpu !== null && cpu >= 85) || (mem !== null && mem >= 90)
+		|| (charge !== null && charge <= 20);
+}
+
+function jawnosWorkspaceHealthChip(machine) {
+	var text = jawnosWorkspaceHealthText(machine);
+	if (!text) { return null; }
+	var chip = $('<span class="taskbar_panel_chip"></span>').text(text);
+	if (jawnosWorkspaceHealthHot(machine)) { chip.addClass('hot'); }
+	return chip;
+}
+
+// How long ago a machine was seen, or a saved room was made. Epoch seconds and
+// milliseconds both arrive from the server; anything older than a day is days.
+function jawnosWorkspaceAgo(stamp) {
+	var n = Number(stamp);
+	if (!isFinite(n) || n <= 0) { return ''; }
+	if (n < 1e12) { n = n * 1000; }
+	var age = Date.now() - n;
+	if (age < 0) { age = 0; }
+	var mins = Math.floor(age / 60000);
+	if (mins < 1) { return jawnosT('just now'); }
+	if (mins < 60) { return mins + 'm ' + jawnosT('ago'); }
+	var hours = Math.floor(mins / 60);
+	if (hours < 24) { return hours + 'h ' + jawnosT('ago'); }
+	return Math.floor(hours / 24) + 'd ' + jawnosT('ago');
+}
+
+function jawnosWorkspacePrivateMode() {
+	var body = document.body;
+	if (!body || !body.getAttribute) { return false; }
+	return body.getAttribute('data-private-mode') == 'yes' || body.getAttribute('data-private-place') == 'yes';
+}
+
+function jawnosWorkspacePrivateWindow(win) {
+	return $(win).attr('data-private') == 'yes';
+}
+
+// A desk's open windows as a count. Local windows are the truth while this
+// machine runs the desk; another machine's desk is counted from its rosters.
+function jawnosWorkspaceDeskSummary(desk) {
+	var summary = { windows: 0, minimized: 0, local: 0, remote: 0 };
+	$('.wind').each(function () {
+		var win = $(this);
+		if ((win.attr('workspace') || '') != (desk && desk.id)) { return; }
+		summary.local++;
+		summary.windows++;
+		if (win.attr('ws_visible') == 'no' || !win.is(':visible') || win.hasClass('jawnos_ws_away')) {
+			summary.minimized++;
+		}
+	});
+	if (summary.local) { return summary; }
+	var list = [];
+	$.each((desk && desk.rosters) || [], function (i, roster) {
+		$.each((roster && roster.windows) || [], function (j, w) { if (w) { list.push(w); } });
+	});
+	if (!list.length) { list = (desk && desk.windows) || []; }
+	summary.windows = list.length;
+	summary.remote = desk && desk.host && !jawnosWorkspaceIsLocalHost(desk.host) ? 1 : 0;
+	$.each(list, function (i, w) { if (w && w.visible == 'no') { summary.minimized++; } });
+	return summary;
+}
+
+// A small semantic picture of what is open on a desk. The local desk uses the
+// window rectangles - the person's own screen is the only place they exist -
+// while another machine's desk is a grid of its roster entries: no geometry
+// crosses the wire, so nothing here pretends a rectangle travelled.
+function jawnosWorkspaceMiniMap(desk, opts) {
+	opts = opts || {};
+	var frame = $('<span class="workspace_minimap"></span>');
+	if (!desk || !desk.id) { return frame; }
+	// Private mode hides the whole picture rather than leaking a window the
+	// server and the screenshot guard both refuse to name.
+	if (jawnosWorkspacePrivateMode()) {
+		return frame.addClass('is-private').append($('<span class="workspace_minimap_private"></span>').text(jawnosT('Private')));
+	}
+	var local_count = 0;
+	$('.wind').each(function () {
+		if (($(this).attr('workspace') || '') == desk.id) { local_count++; }
+	});
+	var remote = !!opts.remote || desk.kind == 'peer'
+		|| (desk.kind != 'room' && !local_count && (((desk.rosters || []).length) || (desk.windows || []).length))
+		|| (desk.kind != 'room' && typeof jawnosWorkspaceDeskRemote == 'function' && jawnosWorkspaceDeskRemote(desk));
+	if (remote) {
+		var entries = [];
+		$.each(desk.rosters || [], function (i, roster) {
+			$.each((roster && roster.windows) || [], function (j, w) { if (w && w.app) { entries.push(w); } });
+		});
+		if (!entries.length) {
+			$.each(desk.windows || [], function (i, w) { if (w && w.app) { entries.push(w); } });
+		}
+		if (!entries.length && desk.kind == 'peer') {
+			entries.push({ app: 'peer', title: desk.name || jawnosT('Remote') });
+		}
+		var grid = $('<span class="workspace_minimap_grid"></span>');
+		$.each(entries.slice(0, 8), function (i, w) {
+			var tile = $('<span class="workspace_minimap_tile is-remote"></span>').attr('title', w.title || w.app || '');
+			if (w.icon) { tile.append($('<img alt="">').attr('src', w.icon)); }
+			else { tile.append('<i></i>'); }
+			grid.append(tile);
+		});
+		if (!entries.length) { grid.append($('<span class="workspace_minimap_empty"></span>').text(jawnosT('Empty'))); }
+		frame.append(grid);
+		frame.append($('<span class="workspace_minimap_count"></span>').text(entries.length));
+		return frame;
+	}
+
+	var width = 120;
+	var height = 68;
+	var vw = window.innerWidth || 1;
+	var vh = window.innerHeight || 1;
+	var hidden = [];
+	var front = -1;
+	$('.wind').each(function () {
+		var win = $(this);
+		if ((win.attr('workspace') || '') != desk.id) { return; }
+		if (jawnosWorkspacePrivateWindow(win)) { return; }
+		var visible = win.is(':visible') && !win.hasClass('jawnos_ws_away');
+		if (!visible) { hidden.push(win); return; }
+		var rect = this.getBoundingClientRect();
+		if (!rect || !rect.width || !rect.height) { hidden.push(win); return; }
+		var z = parseInt(win.css('z-index'), 10);
+		if (isFinite(z) && z > front) { front = z; }
+	});
+	var drew = 0;
+	$('.wind').each(function () {
+		var win = $(this);
+		if ((win.attr('workspace') || '') != desk.id) { return; }
+		if (jawnosWorkspacePrivateWindow(win)) { return; }
+		if (!win.is(':visible') || win.hasClass('jawnos_ws_away')) { return; }
+		var rect = this.getBoundingClientRect();
+		if (!rect || !rect.width || !rect.height) { return; }
+		var tile = $('<span class="workspace_minimap_tile"></span>').css({
+			left: Math.round(Math.max(0, Math.min(vw, rect.left)) / vw * width) + 'px',
+			top: Math.round(Math.max(0, Math.min(vh, rect.top)) / vh * height) + 'px',
+			width: Math.max(6, Math.round(rect.width / vw * width)) + 'px',
+			height: Math.max(5, Math.round(rect.height / vh * height)) + 'px'
+		});
+		var title = $.trim(win.find('.name_text').first().text() || '') || win.attr('app') || '';
+		tile.attr('title', title);
+		var icon = win.find('.window_icon').first().attr('src') || '';
+		if (icon) { tile.append($('<img alt="">').attr('src', icon)); }
+		else { tile.append('<i></i>'); }
+		var z = parseInt(win.css('z-index'), 10);
+		if (isFinite(z) && z === front) { tile.addClass('is-front'); }
+		frame.append(tile);
+		drew++;
+	});
+	if (!drew && !hidden.length) {
+		frame.append($('<span class="workspace_minimap_empty"></span>').text(jawnosT('Empty')));
+		return frame;
+	}
+	if (hidden.length) {
+		var strip = $('<span class="workspace_minimap_strip"></span>');
+		$.each(hidden.slice(0, 8), function (i, win) {
+			var dot = $('<span class="workspace_minimap_tile is-hidden"></span>')
+				.attr('title', $.trim(win.find('.name_text').first().text() || '') || win.attr('app') || '');
+			var icon = win.find('.window_icon').first().attr('src') || '';
+			if (icon) { dot.append($('<img alt="">').attr('src', icon)); }
+			else { dot.append('<i></i>'); }
+			strip.append(dot);
+		});
+		if (hidden.length > 8) { strip.append($('<span class="workspace_minimap_more"></span>').text('+' + (hidden.length - 8))); }
+		frame.append(strip);
+	}
+	return frame;
+}
+
+// ---- the switcher panel ----------------------------------------------------
+
+function jawnosWorkspacePanelTabs() {
+	var strip = $('<div class="taskbar_panel_tabs" role="tablist"></div>');
+	var tabs = [
+		['desks', 'Desks', 'Workspaces'],
+		['remote', 'Remote', 'Remote windows'],
+		['saved', 'Saved', 'Saved rooms'],
+		['machines', 'Machines', 'Machines']
+	];
+	$.each(tabs, function (i, tab) {
+		var button = $('<button type="button" class="taskbar_panel_tab" role="tab"></button>')
+			.attr('data-ws-tab', tab[0])
+			.attr('aria-selected', jawnosWorkspaceUiState.tab == tab[0] ? 'true' : 'false')
+			.attr('title', jawnosT(tab[2]))
+			.attr('aria-label', jawnosT(tab[2]))
+			.text(jawnosT(tab[1]));
+		if (jawnosWorkspaceUiState.tab == tab[0]) { button.addClass('active'); }
+		strip.append(button);
+	});
+	return strip;
+}
+
+function jawnosWorkspacePanelHead(active) {
+	var head = $('<div class="taskbar_panel_head"></div>');
+	head.append($('<h4></h4>').text((active && active.name) || jawnosT('Workspace')));
+	var layout = jawnosShellLayout();
+	var local = (typeof jawnosShellLocalHost == 'function') ? jawnosShellLocalHost() : { name: '' };
+	var bits = [(layout.workspaces || []).length + ' ' + jawnosT('desks')];
+	if (local.name) { bits.push(local.name); }
+	head.append($('<span class="taskbar_panel_head_note"></span>').text(bits.join(' · ')));
+	return head;
+}
+
+function jawnosWorkspacePanelDeskRow(desk, active) {
+	var row = $('<button type="button" class="taskbar_panel_row taskbar_panel_workspace taskbar_desk_row"></button>')
+		.attr('data-workspace', desk.id)
+		.attr('aria-pressed', desk.id == active.id ? 'true' : 'false');
+	if (desk.id == active.id) { row.addClass('taskbar_panel_active'); }
+	row.append($('<span class="taskbar_desk_mini"></span>').append(jawnosWorkspaceMiniMap(desk)));
+	var info = $('<span class="taskbar_desk_info"></span>');
+	var top = $('<span class="taskbar_desk_top"></span>');
+	top.append($('<span class="taskbar_panel_label"></span>').text(desk.name || jawnosT('Workspace')));
+	if (desk.id == active.id) {
+		top.append($('<span class="taskbar_panel_badge"></span>').text(jawnosT('in front')));
+	}
+	if (desk.kind == 'peer') {
+		top.append($('<span class="taskbar_panel_badge"></span>').text(jawnosT('Remote')));
+	}
+	else if (desk.kind == 'room') {
+		top.append($('<span class="taskbar_panel_badge"></span>').text(jawnosT('Saved')));
+	}
+	else {
+		var host = desk.host || '';
+		top.append($('<span class="taskbar_panel_dot"></span>')
+			.attr('data-online', jawnosWorkspaceHostOnline(host) ? '1' : '0'));
+		var host_name = host ? jawnosWorkspaceDeskHostName(desk) : '';
+		if (host_name && !jawnosWorkspaceIsLocalHost(host)) {
+			top.append($('<span class="taskbar_panel_badge"></span>').text(host_name));
+		}
+	}
+	info.append(top);
+	var summary = jawnosWorkspaceDeskSummary(desk);
+	var meta = $('<span class="taskbar_desk_meta"></span>');
+	meta.append($('<span class="taskbar_panel_count"></span>').text(
+		summary.windows + ' ' + (summary.windows == 1 ? jawnosT('window') : jawnosT('windows'))));
+	if (summary.local && summary.minimized) {
+		meta.append($('<span class="taskbar_panel_count"></span>').text(summary.minimized + ' ' + jawnosT('minimized')));
+	}
+	info.append(meta);
+	var chip = jawnosWorkspaceHealthChip(jawnosWorkspaceMachineStatus(desk.host || ''));
+	if (chip) { info.append(chip); }
+	row.append(info);
+	return row;
+}
+
+function jawnosWorkspacePanelDesks(panel, active) {
+	var layout = jawnosShellLayout();
+	var section = $('<div class="taskbar_panel_section taskbar_panel_desks" data-ws-panel="desks"></div>');
+	$.each(layout.workspaces, function (i, desk) {
+		section.append(jawnosWorkspacePanelDeskRow(desk, active));
+	});
+	if (layout.workspaces.length < jawnosShellMaxWorkspaces) {
+		section.append($('<button type="button" class="taskbar_panel_open" data-workspace-add="1"></button>').text(jawnosT('Add workspace')));
+	}
+	else {
+		section.append($('<p class="taskbar_panel_note"></p>').text(jawnosT('Seven workspaces is the most')));
+	}
+	if (layout.workspaces.length > 1 && active.id != layout.workspaces[0].id
+		&& (typeof jawnosWorkspaceDeskMine != 'function' || jawnosWorkspaceDeskMine(active))) {
+		section.append($('<button type="button" class="taskbar_panel_open" data-workspace-remove="1"></button>').text(jawnosT('Remove this workspace')));
+	}
+	panel.append(section);
+}
+
+function jawnosWorkspacePanelSaved(panel) {
+	var section = $('<div class="taskbar_panel_section" data-ws-panel="saved"></div>');
+	var rooms = jawnosWorkspaceSources.rooms;
+	if (rooms === null) {
+		section.append($('<p class="taskbar_panel_empty"></p>').text(jawnosT('Loading…')));
+		panel.append(section);
+		return;
+	}
+	if (!rooms.length) {
+		section.append($('<p class="taskbar_panel_empty"></p>').text(jawnosT('No saved rooms')));
+		panel.append(section);
+		return;
+	}
+	$.each(rooms, function (i, room) {
+		var row = $('<button type="button" class="taskbar_panel_row taskbar_panel_workspace"></button>')
+			.attr('data-room-index', i);
+		row.append($('<span class="taskbar_panel_label"></span>').text(room.name));
+		var count = Number(room.windows) || 0;
+		row.append($('<span class="taskbar_panel_count"></span>').text(
+			count + ' ' + (count == 1 ? jawnosT('window') : jawnosT('windows'))));
+		var age = jawnosWorkspaceAgo(room.timestamp);
+		if (age) { row.append($('<span class="taskbar_panel_count"></span>').text(age)); }
+		section.append(row);
+	});
+	panel.append(section);
+}
+
+function jawnosWorkspacePanelMachines(panel) {
+	var section = $('<div class="taskbar_panel_section" data-ws-panel="machines"></div>');
+	var local = jawnosWorkspaceLocalStatus();
+	var mine = (typeof jawnosShellLocalHost == 'function') ? jawnosShellLocalHost() : { name: '' };
+	if (local || mine.name) {
+		var own = $('<div class="taskbar_panel_row taskbar_machine_row"></div>');
+		own.append($('<span class="taskbar_panel_dot"></span>').attr('data-online', '1'));
+		own.append($('<span class="taskbar_panel_label"></span>').text(
+			(local && (local.hostname || local.name)) || mine.name || jawnosT('this machine')));
+		own.append($('<span class="taskbar_panel_badge"></span>').text(jawnosT('this machine')));
+		var own_chip = jawnosWorkspaceHealthChip(local);
+		if (own_chip) { own.append(own_chip); }
+		var own_seen = jawnosWorkspaceAgo(local && local.seen);
+		if (own_seen) { own.append($('<span class="taskbar_panel_count"></span>').text(own_seen)); }
+		section.append(own);
+	}
+	var peers = jawnosWorkspaceSources.machines;
+	if (peers === null) {
+		section.append($('<p class="taskbar_panel_empty"></p>').text(jawnosT('Loading…')));
+	}
+	else if (!peers.length) {
+		section.append($('<p class="taskbar_panel_empty"></p>').text(jawnosT('No machines')));
+	}
+	else {
+		$.each(peers, function (i, machine) {
+			var row = $('<button type="button" class="taskbar_panel_row taskbar_panel_workspace taskbar_machine_row"></button>')
+				.attr('data-machine-index', i);
+			row.append($('<span class="taskbar_panel_dot"></span>').attr('data-online', machine.online ? '1' : '0'));
+			row.append($('<span class="taskbar_panel_label"></span>').text(
+				machine.hostname || machine.device || machine.uuid || machine.manager));
+			if (machine.device) {
+				row.append($('<span class="taskbar_panel_badge"></span>').text(jawnosT(machine.device)));
+			}
+			var chip = jawnosWorkspaceHealthChip(machine);
+			if (chip) { row.append(chip); }
+			var seen = jawnosWorkspaceAgo(machine.seen);
+			if (seen) { row.append($('<span class="taskbar_panel_count"></span>').text(seen)); }
+			row.append($('<span class="taskbar_panel_open"></span>').text(jawnosT('Open Manager')));
+			section.append(row);
+		});
+	}
+	panel.append(section);
+}
+
+// Windows another machine has open: grouped by desk, then by the machine that
+// wrote the roster. The machine group is folded until it is opened, and even
+// then shows six windows at a time, so a desk with a full day on it does not
+// push everything else off the panel.
+function jawnosWorkspacePanelRemote(panel) {
+	var section = $('<div class="taskbar_panel_section" data-ws-panel="remote"></div>');
+	var pool = (typeof jawnosWorkspaceRemotePool == 'function') ? jawnosWorkspaceRemotePool() : [];
+	if (!pool.length) {
+		section.append($('<p class="taskbar_panel_empty"></p>').text(jawnosT('No remote windows')));
+		panel.append(section);
+		return;
+	}
+	$.each(pool, function (i, group) {
+		var desk = group.desk || {};
+		var desk_group = $('<div class="taskbar_remote_desk"></div>');
+		var desk_top = $('<div class="taskbar_remote_desk_top"></div>');
+		desk_top.append($('<h4></h4>').text(desk.name || jawnosT('Workspace')));
+		desk_top.append($('<span class="taskbar_panel_count"></span>').text(
+			(group.rosters || []).length + ' ' + jawnosT('machines')));
+		desk_group.append(desk_top);
+		desk_group.append($('<p class="taskbar_panel_note"></p>').text(
+			desk.host ? (group.online ? jawnosT('online') : jawnosT('offline')) : jawnosT('released')));
+		// The desk can be given to this machine, or released so another one can
+		// claim it. Both write only the desk; the rosters stay where they are.
+		if (!desk.host || desk.host != jawnosWorkspaceSignatorial()) {
+			desk_group.append($('<button type="button" class="taskbar_panel_open" data-remote-desk="' + i + '" data-remote-host-here="1"></button>')
+				.text(jawnosT('Make this machine the host')));
+		}
+		if (desk.host) {
+			desk_group.append($('<button type="button" class="taskbar_panel_open" data-remote-desk="' + i + '" data-remote-release="1"></button>')
+				.text(jawnosT('Release this desk')));
+		}
+		$.each(group.rosters || [], function (j, roster) {
+			if (!roster) { return; }
+			var key = String(desk.id || '') + '|' + String(roster.signatorial || j);
+			var open = !!jawnosWorkspaceUiState.expanded[key];
+			var head = $('<button type="button" class="taskbar_panel_row taskbar_remote_head"></button>')
+				.attr('data-remote-toggle', key)
+				.attr('aria-expanded', open ? 'true' : 'false');
+			head.append($('<span class="taskbar_panel_caret">\u25b8</span>'));
+			head.append($('<span class="taskbar_panel_dot"></span>').attr('data-online', roster.online ? '1' : '0'));
+			head.append($('<span class="taskbar_panel_label"></span>').text(roster.name || jawnosT('Remote')));
+			var state = roster.online ? jawnosT('online') : jawnosT('offline');
+			if (roster.stale) { state += ' · ' + jawnosT('stale'); }
+			else if (roster.cached) { state += ' · ' + jawnosT('cached'); }
+			head.append($('<span class="taskbar_panel_badge"></span>').text(state));
+			head.append($('<span class="taskbar_panel_count"></span>').text(
+				(roster.windows || []).length + ' ' + jawnosT('windows')));
+			desk_group.append(head);
+			var chip = jawnosWorkspaceHealthChip(roster.machine || jawnosWorkspaceMachineStatus(roster.signatorial));
+			if (chip) { desk_group.append(chip); }
+			var seen = jawnosWorkspaceAgo((roster.machine && roster.machine.seen) || roster.at);
+			if (seen) { desk_group.append($('<p class="taskbar_panel_note"></p>').text(seen)); }
+			// Forget drops this machine's cached roster (all desks); the desk and
+			// every other machine's roster stay.
+			if (roster.signatorial && roster.signatorial != jawnosWorkspaceSignatorial()) {
+				var actions = $('<div class="taskbar_remote_actions"></div>');
+				actions.append($('<button type="button" class="taskbar_panel_open"></button>')
+					.attr('data-remote-forget', roster.signatorial)
+					.attr('data-remote-forget-desk', desk.id || '')
+					.attr('data-remote-forget-name', roster.name || '')
+					.text(jawnosT('Forget')));
+				desk_group.append(actions);
+			}
+			var group_body = $('<div class="taskbar_remote_group"></div>').attr('hidden', open ? null : 'hidden');
+			var list = roster.windows || [];
+			if (!open) { desk_group.append(group_body); return; }
+			var show_all = !!jawnosWorkspaceUiState.expanded[key + ':all'];
+			var max = show_all ? list.length : Math.min(6, list.length);
+			for (var k = 0; k < max; k++) {
+				var w = list[k];
+				if (!w || !w.app) { continue; }
+				var row = $('<button type="button" class="taskbar_panel_row taskbar_panel_workspace"></button>')
+					.attr('data-remote-index', i).attr('data-remote-roster', j).attr('data-remote-window', k);
+				if (w.icon) { row.append($('<img class="taskbar_panel_icon" alt="">').attr('src', w.icon)); }
+				else { row.append($('<span class="taskbar_panel_dot"></span>').attr('data-online', '1')); }
+				row.append($('<span class="taskbar_panel_label"></span>').text(w.title || w.app));
+				row.append($('<span class="taskbar_panel_badge"></span>').text(w.app));
+				group_body.append(row);
+			}
+			if (!list.length) {
+				group_body.append($('<p class="taskbar_panel_empty"></p>').text(jawnosT('No windows')));
+			}
+			else if (list.length > 6 && !show_all) {
+				group_body.append($('<button type="button" class="taskbar_panel_open"></button>')
+					.attr('data-remote-showall', key)
+					.text(jawnosT('Show all') + ' ' + list.length));
+			}
+			desk_group.append(group_body);
+		});
+		section.append(desk_group);
+	});
+	panel.append(section);
+}
+
 function jawnosWorkspaceWidgetPanelBuild(panel) {
 	if (!panel || !panel.length) { return; }
 	panel.empty();
@@ -1071,138 +1588,20 @@ function jawnosWorkspaceWidgetPanelBuild(panel) {
 			if (typeof jawnosTaskbarPanelClose === 'function') { jawnosTaskbarPanelClose(); }
 		})
 		.appendTo(document.body);
-	var layout = jawnosShellLayout();
 	var active = jawnosShellActiveWorkspace();
-	var section = $('<div class="taskbar_panel_section"></div>');
-	section.append($('<h4></h4>').text(jawnosT('Workspaces')));
-	$.each(layout.workspaces, function (i, ws) {
-		var row = $('<button type="button" class="taskbar_panel_row taskbar_panel_workspace"></button>')
-			.attr('data-workspace', ws.id)
-			.attr('aria-pressed', ws.id == active.id ? 'true' : 'false');
-		if (ws.id == active.id) { row.addClass('taskbar_panel_active'); }
-		row.append($('<span class="taskbar_panel_label"></span>').text(ws.name || jawnosT('Workspace')));
-		if (ws.kind == 'peer') { row.append($('<span class="taskbar_panel_badge"></span>').text(jawnosT('Remote'))); }
-		else if (ws.kind == 'room') { row.append($('<span class="taskbar_panel_badge"></span>').text(jawnosT('Saved'))); }
-		// A desk another machine runs is shown with the machine that hosts it.
-		else if (jawnosWorkspaceDeskRemote(ws)) {
-			var host_name = jawnosWorkspaceDeskHostName(ws);
-			if (host_name) { row.append($('<span class="taskbar_panel_badge"></span>').text(host_name)); }
-		}
-		section.append(row);
-	});
-	if (layout.workspaces.length < jawnosShellMaxWorkspaces) {
-		section.append($('<button type="button" class="taskbar_panel_open" data-workspace-add="1"></button>').text(jawnosT('Add workspace')));
-	}
-	else {
-		section.append($('<p class="taskbar_panel_note"></p>').text(jawnosT('Seven workspaces is the most')));
-	}
-	if (layout.workspaces.length > 1 && active.id != layout.workspaces[0].id
-		&& (typeof jawnosWorkspaceDeskMine != 'function' || jawnosWorkspaceDeskMine(active))) {
-		section.append($('<button type="button" class="taskbar_panel_open" data-workspace-remove="1"></button>').text(jawnosT('Remove this workspace')));
-	}
-	panel.append(section);
+	// A sticky head names the desk in front; the tab strip under it says which
+	// part of the house is on screen. One sticky wrapper keeps the two together
+	// while the body scrolls, with no gap for content to show through.
+	panel.append($('<div class="taskbar_panel_top"></div>')
+		.append(jawnosWorkspacePanelHead(active))
+		.append(jawnosWorkspacePanelTabs()));
+	var body = $('<div class="taskbar_panel_body"></div>');
+	panel.append(body);
+	if (jawnosWorkspaceUiState.tab == 'desks') { jawnosWorkspacePanelDesks(body, active); }
 
-	// Saved rooms from the console.
-	var saved = $('<div class="taskbar_panel_section"></div>');
-	saved.append($('<h4></h4>').text(jawnosT('Saved')));
-	var rooms = jawnosWorkspaceSources.rooms;
-	if (rooms === null) {
-		saved.append($('<p class="taskbar_panel_empty"></p>').text(jawnosT('Loading…')));
-	}
-	else if (!rooms.length) {
-		saved.append($('<p class="taskbar_panel_empty"></p>').text(jawnosT('No saved rooms')));
-	}
-	else {
-		$.each(rooms, function (i, room) {
-			var row = $('<button type="button" class="taskbar_panel_row taskbar_panel_workspace"></button>')
-				.attr('data-room-index', i);
-			row.append($('<span class="taskbar_panel_label"></span>').text(room.name));
-			row.append($('<span class="taskbar_panel_value"></span>').text(room.windows || 0));
-			saved.append(row);
-		});
-	}
-	panel.append(saved);
-
-	// The other machines in the house.
-	var machines = $('<div class="taskbar_panel_section"></div>');
-	machines.append($('<h4></h4>').text(jawnosT('Machines')));
-	var peers = jawnosWorkspaceSources.machines;
-	if (peers === null) {
-		machines.append($('<p class="taskbar_panel_empty"></p>').text(jawnosT('Loading…')));
-	}
-	else if (!peers.length) {
-		machines.append($('<p class="taskbar_panel_empty"></p>').text(jawnosT('No machines')));
-	}
-	else {
-		$.each(peers, function (i, machine) {
-			var row = $('<button type="button" class="taskbar_panel_row taskbar_panel_workspace"></button>')
-				.attr('data-machine-index', i);
-			row.append($('<span class="taskbar_panel_dot"></span>').attr('data-online', machine.online ? '1' : '0'));
-			row.append($('<span class="taskbar_panel_label"></span>').text(machine.hostname || machine.device || machine.uuid || machine.manager));
-			if (machine.device) {
-				row.append($('<span class="taskbar_panel_badge"></span>').text(jawnosT(machine.device)));
-			}
-			machines.append(row);
-		});
-	}
-	panel.append(machines);
-
-	// Windows another machine has open: a pool the person can call on, not tiles
-	// on every local bar. A desk is grouped under its host, then under each
-	// machine that wrote a roster for it. Nothing here interferes with the local
-	// desks until a row is pressed.
-	var remote_pool = (typeof jawnosWorkspaceRemotePool == 'function') ? jawnosWorkspaceRemotePool() : [];
-	if (remote_pool.length) {
-		var remote_section = $('<div class="taskbar_panel_section"></div>');
-		remote_section.append($('<h4></h4>').text(jawnosT('Remote windows')));
-		$.each(remote_pool, function (i, group) {
-			var head = $('<div class="taskbar_panel_note"></div>').text(
-				(group.host_name || jawnosT('Remote')) + ' - ' + ((group.desk && group.desk.name) || jawnosT('Workspace'))
-				+ ' - ' + (group.desk && group.desk.host ? (group.online ? jawnosT('online') : jawnosT('offline')) : jawnosT('released'))
-			);
-			remote_section.append(head);
-			// The desk can be given to this machine, or released so another one can
-			// claim it. Both write only the desk; the rosters stay where they are.
-			if (group.desk && (!group.desk.host || group.desk.host != jawnosWorkspaceSignatorial())) {
-				remote_section.append($('<button type="button" class="taskbar_panel_open" data-remote-desk="' + i + '" data-remote-host-here="1"></button>')
-					.text(jawnosT('Make this machine the host')));
-			}
-			if (group.desk && group.desk.host) {
-				remote_section.append($('<button type="button" class="taskbar_panel_open" data-remote-desk="' + i + '" data-remote-release="1"></button>')
-					.text(jawnosT('Release this desk')));
-			}
-			$.each(group.rosters || [], function (j, roster) {
-				if (!roster) { return; }
-				var note = (roster.name || jawnosT('Remote')) + ' - ' + (roster.online ? jawnosT('online') : jawnosT('offline'));
-				if (roster.stale) { note += ' - ' + jawnosT('stale'); }
-				else if (roster.cached) { note += ' - ' + jawnosT('cached'); }
-				var note_row = $('<div class="taskbar_panel_note"></div>').text(note);
-				// Forget drops this machine's cached roster (all desks); the desk and
-				// every other machine's roster stay.
-				if (roster.signatorial && roster.signatorial != jawnosWorkspaceSignatorial()) {
-					note_row.append(' ');
-					note_row.append($('<button type="button" class="taskbar_panel_open"></button>')
-						.attr('data-remote-forget', roster.signatorial)
-						.attr('data-remote-forget-desk', group.desk ? group.desk.id : '')
-						.attr('data-remote-forget-name', roster.name || '')
-						.text(jawnosT('Forget')));
-				}
-				remote_section.append(note_row);
-				if (!roster.windows || !roster.windows.length) { return; }
-				$.each(roster.windows, function (k, w) {
-					if (!w || !w.app) { return; }
-					var row = $('<button type="button" class="taskbar_panel_row taskbar_panel_workspace"></button>')
-						.attr('data-remote-index', i).attr('data-remote-roster', j).attr('data-remote-window', k);
-					if (w.icon) { row.append($('<img class="taskbar_panel_icon" alt="">').attr('src', w.icon)); }
-					else { row.append($('<span class="taskbar_panel_dot"></span>').attr('data-online', '1')); }
-					row.append($('<span class="taskbar_panel_label"></span>').text(w.title || w.app));
-					row.append($('<span class="taskbar_panel_badge"></span>').text(w.app));
-					remote_section.append(row);
-				});
-			});
-		});
-		panel.append(remote_section);
-	}
+	if (jawnosWorkspaceUiState.tab == 'saved') { jawnosWorkspacePanelSaved(body); }
+	else if (jawnosWorkspaceUiState.tab == 'machines') { jawnosWorkspacePanelMachines(body); }
+	else if (jawnosWorkspaceUiState.tab == 'remote') { jawnosWorkspacePanelRemote(body); }
 
 	// The desk's own file and folder menu is one press from the panel when the
 	// panel was opened on the empty desk. Every other open has no such row.
@@ -1227,9 +1626,91 @@ function jawnosWorkspaceWidgetPanelBuild(panel) {
 	}
 }
 
+// The status read is the panel's richer view of the house: each desk, the
+// machines with their usage and battery, this machine's own reading, and the
+// saved rooms. It is additive - a deployment without the route keeps the older
+// house, machines and rooms reads - so the panel still works while the server
+// side catches up.
+function jawnosWorkspaceStatusMerge(status) {
+	if (!status || typeof status != 'object') { return; }
+	var state = jawnosWorkspaceUiState;
+	state.status = status;
+	state.status_at = Date.now();
+	state.status_fallback = false;
+	jawnosWorkspaceSources.at = state.status_at;
+	var machines = jawnosWorkspaceList(status.machines);
+	if (machines) { jawnosWorkspaceSources.machines = machines; }
+	var rooms = jawnosWorkspaceList(status.rooms);
+	if (rooms) { jawnosWorkspaceSources.rooms = rooms; }
+	var desks = jawnosWorkspaceList(status.desks)
+		|| (status.house ? jawnosWorkspaceList(status.house.workspaces) : null);
+	if (!desks || typeof jawnosShellLayout != 'function') { return; }
+	var layout = jawnosShellLayout();
+	var by = {};
+	$.each(layout.workspaces || [], function (i, desk) { if (desk && desk.id) { by[String(desk.id)] = desk; } });
+	$.each(desks, function (i, fresh) {
+		if (!fresh || !fresh.id) { return; }
+		var have = by[String(fresh.id)];
+		if (!have) { return; }
+		if (fresh.name) { have.name = fresh.name; }
+		if (fresh.host !== undefined) { have.host = fresh.host; }
+		if (fresh.host_name !== undefined) { have.host_name = fresh.host_name; }
+		if ($.isArray(fresh.windows)) { have.windows = fresh.windows; }
+		if ($.isArray(fresh.rosters)) { have.rosters = fresh.rosters; }
+	});
+	if (typeof jawnosWorkspaceRosterCacheMerge == 'function') { jawnosWorkspaceRosterCacheMerge(desks); }
+}
+
+function jawnosWorkspaceStatusLoad() {
+	if (typeof $ == 'undefined' || !$.getJSON) { return; }
+	var state = jawnosWorkspaceUiState;
+	if (state.status_loading) { return; }
+	state.status_loading = true;
+	$.getJSON('/manager/shell/workspace_status', function (status) {
+		state.status_loading = false;
+		jawnosWorkspaceStatusMerge(status || {});
+		jawnosWorkspaceWidgetPanelRebuild();
+	}).fail(function () {
+		// No status route yet (404), or the read failed: keep the older sources.
+		// Ask them once and let their own rebuild settle.
+		state.status_loading = false;
+		state.status_fallback = true;
+		if (typeof jawnosWorkspaceSourcesLoad == 'function') { jawnosWorkspaceSourcesLoad(); }
+		if (typeof jawnosWorkspaceHouseRefresh == 'function') { jawnosWorkspaceHouseRefresh(); }
+	});
+}
+
+function jawnosWorkspaceStatusPollStop() {
+	if (jawnosWorkspaceUiState.poll) {
+		clearInterval(jawnosWorkspaceUiState.poll);
+		jawnosWorkspaceUiState.poll = null;
+	}
+}
+
+// Ten seconds while the panel is open, never while the page is hidden. The
+// interval closes itself on the first tick after the panel goes away.
+function jawnosWorkspaceStatusPollStart() {
+	jawnosWorkspaceStatusLoad();
+	if (jawnosWorkspaceUiState.poll) { return; }
+	jawnosWorkspaceUiState.poll = setInterval(function () {
+		if (typeof jawnosTaskbarPanelIsOpen != 'function'
+			|| !jawnosTaskbarPanelIsOpen('taskbar_workspaces_panel')) {
+			jawnosWorkspaceStatusPollStop();
+			return;
+		}
+		if (document.hidden) { return; }
+		jawnosWorkspaceStatusLoad();
+	}, 10000);
+}
+
 function jawnosWorkspaceWidgetPanelRebuild() {
 	var panel = $('#taskbar_workspaces_panel');
-	if (panel.length) { jawnosWorkspaceWidgetPanelBuild(panel); }
+	if (!panel.length) { return; }
+	// A rebuild is a roster push or a status tick: the person's place in the
+	// list has to survive it.
+	var scroll = panel.scrollTop();
+	jawnosWorkspaceWidgetPanelBuild(panel);
+	panel.scrollTop(scroll);
 }
 
 // The switcher panel opens from a widget, from a phone's background long press,
@@ -1241,7 +1722,10 @@ function jawnosWorkspacePanelOpen(anchor, from_desk) {
 		? jawnosTaskbarPanelEnsure('taskbar_workspaces_panel')
 		: $('#taskbar_workspaces_panel');
 	if (panel.length) { panel.attr('desk_press', from_desk ? '1' : '0'); }
+	var was_open = (typeof jawnosTaskbarPanelIsOpen == 'function') && jawnosTaskbarPanelIsOpen('taskbar_workspaces_panel');
 	jawnosTaskbarPanelToggle('taskbar_workspaces_panel', anchor, jawnosWorkspaceWidgetPanelBuild);
+	if (was_open) { jawnosWorkspaceStatusPollStop(); }
+	else { jawnosWorkspaceStatusPollStart(); }
 }
 
 // Every bar carries a copy of the widget, and a copy has no id: the handler is
@@ -1316,6 +1800,32 @@ $(document).on('click', '#taskbar_workspaces_panel [data-workspace-add]', functi
 $(document).on('click', '#taskbar_workspaces_panel [data-workspace-remove]', function () {
 	var active = jawnosShellActiveWorkspace();
 	if (active) { jawnosShellWorkspaceRemove(active.id); }
+	jawnosWorkspaceWidgetPanelRebuild();
+});
+
+// The tab strip keeps its choice in jawnosWorkspaceUiState, so a live roster
+// rebuild lands the person back on the same part of the house.
+$(document).on('click', '#taskbar_workspaces_panel [data-ws-tab]', function () {
+	var tab = $(this).attr('data-ws-tab');
+	if (!tab) { return; }
+	jawnosWorkspaceUiState.tab = tab;
+	jawnosWorkspaceWidgetPanelRebuild();
+});
+
+// A machine group is folded by default; the key keeps the choice per desk and
+// machine across rebuilds.
+$(document).on('click', '#taskbar_workspaces_panel [data-remote-toggle]', function () {
+	var key = $(this).attr('data-remote-toggle');
+	if (!key) { return; }
+	jawnosWorkspaceUiState.expanded[key] = !jawnosWorkspaceUiState.expanded[key];
+	jawnosWorkspaceWidgetPanelRebuild();
+});
+
+// Six rows first; this opens the rest of that machine's roster.
+$(document).on('click', '#taskbar_workspaces_panel [data-remote-showall]', function () {
+	var key = $(this).attr('data-remote-showall');
+	if (!key) { return; }
+	jawnosWorkspaceUiState.expanded[key + ':all'] = true;
 	jawnosWorkspaceWidgetPanelRebuild();
 });
 
@@ -1416,6 +1926,19 @@ $(document).on('click', '#taskbar_workspaces_panel [data-remote-release]', funct
 
 $(function () {
 	if (typeof jawnosWorkspaceWidgetSync == 'function') { jawnosWorkspaceWidgetSync(); }
+	// The status poll belongs to this panel, so it stops the moment the shared
+	// frame closes, whichever door was used (the corner close, an outside press
+	// or Escape). The interval also checks for itself on every tick.
+	if (typeof jawnosTaskbarPanelClose == 'function' && !jawnosTaskbarPanelClose.jawnos_workspaces_wrapped) {
+		var close_panel = jawnosTaskbarPanelClose;
+		jawnosTaskbarPanelClose = function () {
+			var was = (typeof jawnosTaskbarPanelOpenId != 'undefined') ? jawnosTaskbarPanelOpenId : null;
+			var result = close_panel.apply(this, arguments);
+			if (was == 'taskbar_workspaces_panel') { jawnosWorkspaceStatusPollStop(); }
+			return result;
+		};
+		jawnosTaskbarPanelClose.jawnos_workspaces_wrapped = true;
+	}
 	// Seed the local roster cache from the house the page embedded, so a reload
 	// shows a machine's last windows before its fresh row arrives.
 	if (typeof jawnosWorkspaceRosterCacheMerge == 'function') { jawnosWorkspaceRosterCacheMerge(jawnosShellLayout().workspaces); }

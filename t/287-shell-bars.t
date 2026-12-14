@@ -187,7 +187,7 @@ like($space, qr/jawnosWorkspaceWindowOn\(win, jawnosWorkspaceActiveId\(\)\)/, 't
 like($space, qr/function jawnosWorkspaceWindowShow\(win, id, on\)/, 'the window menu can add or drop a desk');
 like($space, qr/windowTiledLeave\(win, true\)/, 'a window on several desks floats free of their piles');
 like($space, qr/removeAttr\('workspaces'\)/, 'moving it to a desktop leaves that one only');
-like($events, qr/act="win_ws_show"/, 'the window menu offers Show on desktops');
+like($events, qr/act="win_ws_show"/, 'the window menu ticks the window on each desk');
 like($events, qr/jawnosWorkspaceWindowOn\(wind, desk\)/, 'each desk is ticked where the window shows');
 like($storage, qr/workspaces: \(shown_on && shown_on\.length > 1\)/, 'the saved record keeps the set of desks');
 like($storage, qr/var storage_key = app \+ '\|' \+ instance \+ '\|' \+ storage_desk;/, 'several windows of one app are saved apart');
@@ -393,9 +393,10 @@ like($space, qr/data-machine-index/, 'and so are the machines');
 # --- a window moves to another desk from its own menu ----------------------
 like($events, qr/act="win_ws"/, 'a window can be sent to another desktop');
 like($events, qr/jawnosWorkspaceWindowMove/, 'through the workspace layer');
-like($events, qr/Move to desktop/, 'the menu names the move');
-like($events, qr/ws\.kind == 'peer'/, 'a peer desktop is left out of the list');
-like($events, qr/clash = true/, 'and a desk already holding the same single-window app');
+like($events, qr/jawnosT\('Desks'\)/, 'the menu has one Desks section');
+like($events, qr/jawnosT\('move here'\)/, 'with a small move action on each row');
+like($events, qr/ws\.kind != 'peer'/, 'a peer desktop is left out of the list');
+like($events, qr/can_move = false/, 'and a desk already holding the same single-window app');
 like($space, qr/function jawnosWorkspaceWindowMove/, 'the move re-homes the window');
 like($space, qr/windowTiledLeave\(win, free\)/, 'closing the pile it leaves');
 like($space, qr/windowTiledInsertAt/, 'and joining the target desktop\'s pile');
