@@ -73,11 +73,12 @@ perl -Ilib -MJawnOS::Video::Engine -MJSON::PP -e \
 - **No window tracking.** The spike takes one rect, not the live `#video` box.
   A production overlay needs the same `videoHost` rect handshake (and the
   `.wind` observer the MSE overlay now uses) so a drag or resize follows.
-- **No clock bridge in the host.** The picture is shown as frames arrive. The
-  Manager now publishes the jawn-audio master position in the native `state`
-  reply for the engine-primary path, but the shell host must consume it (or
-  follow the browser's audio clock on the video-only path) and mirror the
-  transport.
+- **No clock bridge inside the host.** The picture is shown as frames arrive.
+  The Manager publishes the jawn-audio master position in the native `state`
+  reply for the engine-primary path, and `public/js/music.js` now consumes it
+  (seek, readout, play glyph, reconnect hello) instead of reading the parked
+  `#video`. The shell host still only places the window and mirrors the
+  transport it is given; it does not derive its own clock.
 - **One viewer.** The engine's `StreamSink` is one browser; a second client
   replaces the first. A production path must arbitrate the single client (or
   relay/fan out in the Manager).
@@ -114,19 +115,46 @@ stacked:
 
 `public/js/music.js` exposes `window.musicNativeVideoTest(mode)` (and
 `musicNativeVideoExit()`) for the manual experiment, and ordinary local
-playback now uses the same path: after the probe, a browser-sound video asks
-the engine to start native (`native: true`), and a `stream` reply carrying
-`native` and `sink_port` hides the MSE overlay and shows the shell window with
-`video_native`. A 250 ms / animation-frame rect reader follows `#video`
-(thumbnail), the span between `#interface` and `.music_player_bar` (theatre), or
-the whole viewport (fullscreen, where `body.music_native_behind` opens the
-picture hole), hooked to window resize, capture-phase scroll, the `.wind`
-observer and the fullscreen/theatre switches, so a drag moves the native window
-without waiting for a poll. A refused `show`, an engine-primary run, a remote
-view or a browser without the host keeps the MSE overlay. Only a request with
-`test: true` starts a test pattern; a request with no port and no test flag is
-refused, so the three modes can still be measured on their own without a live
-playback quietly putting a pattern on screen.
+playback now uses the same path. Two local runs may ask the engine for the
+shell's native picture; the native host is **video-only**, so in both the sound
+must live somewhere the page can reach.
+
+- **Browser sound.** After the probe, a browser-sound video (the browser plays
+  the file whole, or demuxes it with playable audio) asks the engine to start
+  native (`native: true`), and a `stream` reply carrying `native` and
+  `sink_port` hides the MSE overlay and shows the shell window with
+  `video_native`. The browser keeps `#video`'s own clock, which is the run's
+  transport and readout.
+- **Engine primary plus Audio engine.** When the page asked for
+  `local_audio = engine` and the probe confirms it (`audio_engine: 1`), a
+  native run is also allowed for a file the browser cannot play whole. jawn-audio
+  is the master, the engine stream is video-only, and the native `state` reply
+  carries the master `time`, `paused` and `rate: 1`; the page uses that master
+  second for seek, readout, the play glyph and a reconnect hello, never the
+  parked `#video` or the hidden MSE overlay.
+
+The **Audio engine requirement is explicit, not forced**. `local_audio =
+engine` alone is not enough: the probe must confirm the Manager took the audio
+engine (the engine is available and no Studio transport owns it). If it answers
+`audio_engine: 0`, or the probe was for a browser-sound run, the page keeps the
+MSE overlay — the muxed stream still has sound that the video-only native host
+would drop. The page does not force the audio engine just because a native host
+exists. It also falls back to the relay if a native stream still carries an
+`audio_codec`: that means the Manager's plan fell back to the muxed stream after
+the probe, and a native picture would be silent.
+
+A 250 ms / animation-frame rect reader follows `#video` (thumbnail), the span
+between `#interface` and `.music_player_bar` (theatre), or the whole viewport
+(fullscreen, where `body.music_native_behind` opens the picture hole), hooked
+to window resize, capture-phase scroll, the `.wind` observer and the
+fullscreen/theatre switches, so a drag moves the native window without waiting
+for a poll. A fresh `stream` id or sink port rebuilds the host window. A
+refused `show`, an engine-primary run whose probe did not confirm the audio
+engine, a remote view, a stream that still muxes audio, or a browser without
+the host keeps the MSE overlay. Only a request with `test: true` starts a test
+pattern; a request with no port and no test flag is refused, so the three modes
+can still be measured on their own without a live playback quietly putting a
+pattern on screen.
 
 The Manager half of real playback now exists. A `start` control on
 `/manager/music/video/mse` may carry `native: true` (a `hello` may carry it
@@ -147,9 +175,12 @@ On the engine-primary path (the hello asks for `audio_engine` and its
 jawn-audio transport has started) the same reply's `time` is the audio
 transport's position in seconds and `paused` follows that transport, not the
 parked browser element or the video worker; `rate` is `1`, because the audio
-transport has no playback-rate control. The status read is bounded, and a
-failed read keeps the route's remembered second. Non-native replies keep their
-old shape.
+transport has no playback-rate control. The plan then asks for
+`mux_audio: false`, so the engine stream is video-only and the shell's native
+host can draw it without dropping sound; a plan that does not echo `mux_audio:
+false` falls back to the muxed stream, and the page keeps MSE when that stream
+still carries an `audio_codec`. The status read is bounded, and a failed read
+keeps the route's remembered second. Non-native replies keep their old shape.
 
 A native failure before any sink port exists (a plan, start or port-poll
 failure) sends `{"type":"error","native":true,"error":"..."}` and stops and

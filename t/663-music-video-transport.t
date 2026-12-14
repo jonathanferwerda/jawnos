@@ -20,7 +20,7 @@ like($js, qr/if \(playing === want_play\) \{ return true; \}\s*musicPlayToggleLo
 	'play/pause hand the toggle to the UI path');
 like($js, qr/if \(typeof music_video_want_play !== 'undefined'\) \{ music_video_want_play = 0; \}/,
 	'stop clears the overlay intent');
-like($js, qr/function musicTransportStateLocal\(\) \{[\s\S]*?musicVideoClockEl\(\)[\s\S]*?playing: \(clock && !clock\.paused && !clock\.ended\)/,
-	'the state read uses the clock too');
+like($js, qr/function musicTransportStateLocal\(\) \{[\s\S]*?musicVideoClockEl\(\)[\s\S]*?var native_clock = \(typeof musicNativeVideoClock == 'function'\)[\s\S]*?playing: playing \? 1 : 0/,
+	'the state read prefers the native master clock, else the picture clock');
 
 done_testing();

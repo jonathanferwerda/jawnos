@@ -2928,6 +2928,13 @@ function musicTransportRun(action, opts) {
 		sound.state = 0;
 		if (typeof music_video_want_play !== 'undefined') { music_video_want_play = 0; }
 		if (typeof music_video_mse != 'undefined' && music_video_mse) { music_video_mse.auto_paused = false; }
+		// A native primary run's overlay is parked and already paused, so
+		// pausing it raises no event. Send the route's pause and hide the
+		// shell window explicitly; the MSE path keeps its own handler.
+		if (typeof musicVideoMseTransport == 'function' && typeof musicVideoPrimary == 'function'
+			&& musicVideoPrimary() && music_video_mse.native) {
+			musicVideoMseTransport('pause');
+		}
 		pick('#play_logo').attr('src', jawnosPlayIcon());
 		remoteTrackToggle({ file: (tree.songs[0] ? tree.songs[0].file : ''), toggle: 'off', seek: (clock ? clock.currentTime : sound.currentTime) });
 		playerCacheSaver(undefined, true);
@@ -3009,10 +3016,18 @@ function musicTransportStateLocal() {
 	var program = (typeof musicVideoProgramStart == 'function') ? musicVideoProgramStart() : 0;
 	var duration = (typeof musicVideoDuration == 'function' && musicVideoDuration())
 		|| ((clock && isFinite(clock.duration)) ? clock.duration : (sound.duration || 0));
-	var current = ((clock ? clock.currentTime : 0) || 0) - program;
+	// An engine-primary native run parks #video and hides the MSE overlay; its
+	// jawn-audio master second is the only truthful position and play state.
+	var native_clock = (typeof musicNativeVideoClock == 'function') ? musicNativeVideoClock() : null;
+	var current = ((native_clock
+		? native_clock.time
+		: ((clock ? clock.currentTime : 0) || 0))) - program;
+	var playing = native_clock
+		? !native_clock.paused
+		: !!(clock && !clock.paused && !clock.ended);
 	return {
 		ok: 1,
-		playing: (clock && !clock.paused && !clock.ended) ? 1 : 0,
+		playing: playing ? 1 : 0,
 		key: tree.current_track || '',
 		file: file,
 		title: title,
@@ -4189,7 +4204,11 @@ function playerCacheSaver(type, force) {
 		var clock_el = (typeof musicVideoClockEl == 'function') ? (musicVideoClockEl() || tree.sound) : tree.sound;
 		var primary = !!(clock_el && clock_el !== tree.sound
 			&& typeof music_video_mse != 'undefined' && music_video_mse.primary);
-		var at = clock_el ? clock_el.currentTime : tree.sound.currentTime;
+		// An engine-primary native run's parked overlay reports zero; the
+		// jawn-audio master second is the position the next open must restore.
+		var native_clock = (typeof musicNativeVideoClock == 'function') ? musicNativeVideoClock() : null;
+		var at = native_clock ? native_clock.time
+			: (clock_el ? clock_el.currentTime : tree.sound.currentTime);
 		if (!primary && tree.sound.readyState < 1) {
 			if (tree.sound.start_at == null) { tree.sound.start_at = at; }
 			at = tree.sound.start_at;
@@ -10605,9 +10624,14 @@ function musicPlayToggleLocal() {
 		// the pause or reconnect recorded its second in start_at. The browser
 		// path's own element still answers for itself.
 		var pause_clock = musicVideoClockEl() || tree.sound;
-		var at = (pause_clock && isFinite(pause_clock.currentTime) && pause_clock.currentTime > 0)
-			? pause_clock.currentTime
-			: ((tree.sound.start_at > 0) ? tree.sound.start_at : 0);
+		// A native primary run has no live element clock: its master second is
+		// the second the person left and the one a rebuild must resume at.
+		var native_clock = (typeof musicNativeVideoClock == 'function') ? musicNativeVideoClock() : null;
+		var at = native_clock
+			? native_clock.time
+			: ((pause_clock && isFinite(pause_clock.currentTime) && pause_clock.currentTime > 0)
+				? pause_clock.currentTime
+				: ((tree.sound.start_at > 0) ? tree.sound.start_at : 0));
 		tree.sound.state = 1;
 		if (active) { music_video_want_play = 1; }
 		if (typeof music_video_mse != 'undefined' && music_video_mse) { music_video_mse.auto_paused = false; }
@@ -10659,6 +10683,13 @@ function musicPlayToggleLocal() {
 		tree.sound.state = 0;
 		if (active) { music_video_want_play = 0; }
 		if (typeof music_video_mse != 'undefined' && music_video_mse) { music_video_mse.auto_paused = false; }
+		// A native primary overlay is parked and already paused, so el.pause()
+		// raises no pause event. Send the route's pause and hide the native
+		// window here instead of waiting for a handler that cannot fire.
+		if (typeof musicVideoMseTransport == 'function' && typeof musicVideoPrimary == 'function'
+			&& musicVideoPrimary() && music_video_mse.native) {
+			musicVideoMseTransport('pause');
+		}
 		// A play's liveness ask must not resume a picture the person has
 		// already paused again.
 		if (typeof musicVideoMseStateCancel == 'function') { musicVideoMseStateCancel(); }
@@ -11153,7 +11184,9 @@ function musicSeekBy(seconds) {
 	var program = (typeof musicVideoProgramStart == 'function') ? musicVideoProgramStart() : 0;
 	// a trackpad sends a stream of small deltas: accumulate them and seek once a
 	// frame, or a long scroll decodes a frame per event and the picture stutters
-	var base = (musicSeekTarget == null) ? ((el.currentTime || 0) - program) : musicSeekTarget;
+	var native_clock = (typeof musicNativeVideoClock == 'function') ? musicNativeVideoClock() : null;
+	var base_at = native_clock ? native_clock.time : (el.currentTime || 0);
+	var base = (musicSeekTarget == null) ? (base_at - program) : musicSeekTarget;
 	musicSeekTarget = Math.max(0, Math.min(dur, base + seconds));
 	var to = musicSeekTarget;
 	// move the visible bar at once; the playing interval tells a remote output
@@ -13510,11 +13543,18 @@ function musicNativeVideoLocal() {
 // subtitles are on, so the browser's own captions remain visible.
 function musicNativeVideoCaptionsOn() {
 	if (typeof musicSubtitleMode == 'function' && musicSubtitleMode() !== 'none') { return true; }
+	var m = (typeof music_video_mse != 'undefined') ? music_video_mse : null;
+	var els = [];
 	var v = (typeof musicMediaEl == 'function') ? musicMediaEl() : document.getElementById('video');
-	var tracks = v && v.textTracks;
-	if (!tracks) { return false; }
-	for (var i = 0; i < tracks.length; i++) {
-		if (tracks[i] && tracks[i].mode === 'showing') { return true; }
+	if (v) { els.push(v); }
+	// The engine-primary overlay is the element that would carry a text track.
+	if (m && m.primary && m.overlay && m.overlay !== v) { els.push(m.overlay); }
+	for (var e = 0; e < els.length; e++) {
+		var tracks = els[e] && els[e].textTracks;
+		if (!tracks) { continue; }
+		for (var i = 0; i < tracks.length; i++) {
+			if (tracks[i] && tracks[i].mode === 'showing') { return true; }
+		}
 	}
 	return false;
 }
@@ -13522,11 +13562,20 @@ function musicNativeVideoCaptionsOn() {
 // A native GStreamer picture has no playbackRate: it always plays at 1x. A
 // rate control that moved #video would leave the picture at normal speed and
 // the sound/time display lying. Keep the native path for 1x only; any other
-// rate is served by the MSE relay, which applies the element's own rule.
+// rate is served by the MSE relay, which applies the element's own rule. In
+// primary the overlay, not the parked #video, is the element a rate control
+// moves.
 function musicNativeVideoRateOk() {
+	var m = (typeof music_video_mse != 'undefined') ? music_video_mse : null;
+	var els = [];
+	if (m && m.primary && m.overlay) { els.push(m.overlay); }
 	var v = (typeof musicMediaEl == 'function') ? musicMediaEl() : document.getElementById('video');
-	var rate = (v && v.playbackRate) ? Number(v.playbackRate) : 1;
-	return !isFinite(rate) || Math.abs(rate - 1) < 0.001;
+	if (v && v !== (m && m.overlay)) { els.push(v); }
+	for (var i = 0; i < els.length; i++) {
+		var rate = (els[i] && els[i].playbackRate) ? Number(els[i].playbackRate) : 1;
+		if (isFinite(rate) && Math.abs(rate - 1) >= 0.001) { return false; }
+	}
+	return true;
 }
 
 // The shell's failure callback is a JSON object ({"ok":false,"error":...});
@@ -13567,6 +13616,13 @@ function musicNativeVideoClockTime() {
 	var nv = music_native_video;
 	if (nv.audio_engine && nv.clock) { return nv.clock.time; }
 	var m = (typeof music_video_mse != 'undefined') ? music_video_mse : null;
+	// An engine-primary native run parks #video and hides the MSE overlay, so
+	// neither element can answer. Until the first state poll arrives, the run's
+	// own start/playhead is the only second there is; a zero there is still the
+	// truth, never the parked element's stale position.
+	if (m && m.native && m.primary) {
+		return (m.playhead > 0) ? m.playhead : (m.start || 0);
+	}
 	return (m && m.original && m.original.currentTime) || 0;
 }
 
@@ -13574,6 +13630,11 @@ function musicNativeVideoClockPaused() {
 	var nv = music_native_video;
 	if (nv.audio_engine && nv.clock) { return !!nv.clock.paused; }
 	var m = (typeof music_video_mse != 'undefined') ? music_video_mse : null;
+	// The engine-primary native picture follows jawn-audio, whose play intent
+	// the transport owns. #video is parked paused by us and says nothing.
+	if (m && m.native && m.primary) {
+		return !music_video_want_play;
+	}
 	return !!(m && m.original && m.original.paused);
 }
 
@@ -13581,25 +13642,37 @@ function musicNativeVideoClockRate() {
 	var nv = music_native_video;
 	if (nv.audio_engine && nv.clock) { return nv.clock.rate; }
 	var m = (typeof music_video_mse != 'undefined') ? music_video_mse : null;
+	if (m && m.native && m.primary) { return 1; }
 	return (m && m.original && m.original.playbackRate) || 1;
 }
 
-// Only the local browser-sound picture hands its rectangle to the shell: the
-// browser keeps the sound and #video's own clock, while the engine sends no
-// MSE relay for a native start. Everything else stays on the overlay.
+// Only a local run may hand its rectangle to the shell. The native sink is
+// video-only, so the browser either keeps the sound (the muted-picture path)
+// or jawn-audio does (the engine-primary path). An engine-primary run is
+// therefore native only when the page asked for `local_audio = engine` and the
+// probe confirmed the Manager took it: the muxed stream still has sound the
+// native host would drop. Everything else stays on the overlay.
 function musicNativeVideoPathWanted(m) {
 	m = m || (typeof music_video_mse != 'undefined' ? music_video_mse : null);
-	if (!m || !m.active || m.primary) { return false; }
-	// The native sink replaces the picture relay only while the browser owns
-	// the sound; an audio-engine run hands that job to jawnos-audio instead.
-	if (typeof music_video != 'undefined' && (music_video.local_audio || 'browser') == 'engine') {
-		return false;
-	}
+	if (!m || !m.active) { return false; }
 	if (!musicNativeVideoAvailable() || !musicNativeVideoLocal()) { return false; }
 	if (music_native_video.denied) { return false; }
 	// Captions and non-1x playback are browser/MSE features. Falling back is
 	// deliberate: a native picture that silently ignores them would lie.
 	if (musicNativeVideoCaptionsOn() || !musicNativeVideoRateOk()) { return false; }
+	if (m.primary) {
+		// Engine-primary: jawn-audio is the master and the engine stream is
+		// video-only. The probe's audio_engine is the Manager's confirmation
+		// that the transport is really this run's; without it the stream
+		// carries muxed sound that a video-only host would silently drop.
+		return !!m.audio_engine
+			&& (typeof music_video != 'undefined' && (music_video.local_audio || 'browser') == 'engine');
+	}
+	// The muted-picture path: the browser keeps the sound and #video its
+	// clock. An audio-engine run hands that job to jawnos-audio instead.
+	if (typeof music_video != 'undefined' && (music_video.local_audio || 'browser') == 'engine') {
+		return false;
+	}
 	return true;
 }
 
@@ -13876,7 +13949,14 @@ function musicNativeVideoSoon() {
 function musicNativeVideoShow() {
 	var nv = music_native_video;
 	var m = (typeof music_video_mse != 'undefined') ? music_video_mse : null;
-	if (!nv.port) { return false; }
+	// A show with no sink port cannot place a picture. Treat it like a refused
+	// show: deny native for this run and ask for the MSE relay once. A caller
+	// with a dead/absent port must not fall through into a silent no-op.
+	if (!nv.port) {
+		nv.last_error = 'native show has no sink port';
+		musicNativeVideoFallback();
+		return false;
+	}
 	if (!musicNativeVideoPathWanted(m)) {
 		// A rate or subtitle change since the stream named the sink makes the
 		// native path unsafe; request the relay rather than show a picture the
@@ -14023,6 +14103,10 @@ function musicNativeVideoStateReply(d) {
 	if (clock) {
 		nv.audio_engine = true;
 		nv.clock = clock;
+		// Keep the run's remembered second on the master clock, so a fallback,
+		// reconnect or cache save has the position even while the overlay and
+		// #video are parked.
+		if (clock.time > 0 && m) { m.playhead = clock.time; }
 		if (was_paused !== clock.paused && typeof musicVideoPlayGlyph == 'function') {
 			musicVideoPlayGlyph(!clock.paused);
 		}
@@ -14057,12 +14141,16 @@ function musicNativeVideoStateReply(d) {
 // socket that is already gone still takes the full reconnect.
 function musicNativeVideoRelayOnce() {
 	var m = (typeof music_video_mse != 'undefined') ? music_video_mse : null;
-	if (!m || !m.active || m.primary) { return; }
+	if (!m || !m.active) { return; }
 	m.native = false;
 	m.native_port = 0;
 	m.started = false;
 	m.awaiting = true;
-	musicVideoMseShow();
+	// An engine-primary fallback keeps `primary`: the muxed relay is the media
+	// element again and the overlay takes the sound. The browser-sound path was
+	// never primary, so this only changes the engine-primary case.
+	// Show the parked MSE picture again; the native helper owns the element.
+	if (typeof musicNativeVideoMseShow == 'function') { musicNativeVideoMseShow(); }
 	var ws = m.ws;
 	if (ws && ws.readyState == 1) {
 		musicVideoMseStartRun(true);
@@ -14087,7 +14175,7 @@ function musicNativeVideoFailed(reason) {
 	musicNativeVideoHide();
 	nv.port = 0;
 	nv.stream = '';
-	if (!m || !m.active || m.primary || nv.failed_mse) { return true; }
+	if (!m || !m.active || nv.failed_mse) { return true; }
 	nv.failed_mse = true;
 	musicNativeVideoRelayOnce();
 	return true;
@@ -14103,7 +14191,11 @@ function musicNativeVideoFallback() {
 	musicNativeVideoHide();
 	nv.port = 0;
 	nv.stream = '';
-	if (!m || !m.active || m.primary || nv.denied) { return; }
+	// The native master clock belonged to the picture that is going away; the
+	// MSE relay's own overlay clock is what the page must read again.
+	nv.audio_engine = false;
+	nv.clock = null;
+	if (!m || !m.active || nv.denied) { return; }
 	nv.denied = true;
 	nv.failed_mse = true;
 	musicNativeVideoRelayOnce();
@@ -14122,6 +14214,8 @@ function musicNativeVideoStartError(d) {
 	musicNativeVideoHide();
 	nv.port = 0;
 	nv.stream = '';
+	nv.audio_engine = false;
+	nv.clock = null;
 	if (m) {
 		m.native = false;
 		m.native_port = 0;
@@ -14618,6 +14712,10 @@ var music_video_mse = {
 	// (empty when silent), `container` and `mime` are what addSourceBuffer needs.
 	// `primary` is true when the overlay (not #video) is the media element.
 	audio: '', container: 'video/mp4', mime: '', primary: false,
+	// The probe's confirmation that the Manager took the audio-engine hello:
+	// the engine-primary native gate needs the sound in jawn-audio, because the
+	// shell's native host is video-only.
+	audio_engine: false,
 	// A native picture run: the engine named a sink port (no MSE relay) and the
 	// shell draws the picture over the page. `native_port` is that port.
 	native: false, native_port: 0,
@@ -16342,9 +16440,13 @@ function musicVideoMseMessage(raw) {
 	try { d = JSON.parse(raw); } catch (e) { return; }
 	if (!d) { return; }
 	if (d.type == 'state') {
-		// The native poll's answer carries the current sink port and stream id.
-		if (d.native && typeof musicNativeVideoStateReply == 'function'
-			&& musicNativeVideoStateReply(d)) { return; }
+		// The native poll's answer carries the current sink port, stream id and
+		// (engine-primary) the jawn-audio master clock. A native reply can also
+		// answer a play's liveness ask, so it is processed here and then falls
+		// through to the seq check instead of swallowing that callback.
+		if (d.native && typeof musicNativeVideoStateReply == 'function') {
+			try { musicNativeVideoStateReply(d); } catch (e) {}
+		}
 		var check = m.state_check;
 		if (!check) { return; }
 		if (d.seq != null && check.seq != null && String(d.seq) !== String(check.seq)) { return; }
@@ -16355,6 +16457,10 @@ function musicVideoMseMessage(raw) {
 	}
 	if (d.type == 'probe') {
 		m.probe = d;
+		// The Manager confirms whether its hello really took the audio engine
+		// (available and not owned by a Studio transport). The engine-primary
+		// native gate reads this confirmation, not the page's request alone.
+		m.audio_engine = !!d.audio_engine;
 		// `#video` already plays an audio-only file; there is no picture to run.
 		if (!d.video_codec) { musicVideoMseStop(); return; }
 		var v = musicVideoMseOriginal();
@@ -16448,6 +16554,12 @@ function musicVideoMseMessage(raw) {
 				&& typeof music_native_video != 'undefined'
 				&& typeof musicNativeVideoShow == 'function'
 				&& musicNativeVideoPathWanted(m));
+			// The native host is video-only. An engine-primary run is safe only
+			// while the Manager really left the sound to jawn-audio: a stream
+			// that still carries audio means the audio transport did not start
+			// (or the engine ignored `mux_audio`), so a native picture would be
+			// silent. Take the ordinary muxed relay instead.
+			if (m.primary && d.audio_codec) { can_native = false; }
 			if (native_port > 0 && can_native) {
 				var native_stream = d.stream ? String(d.stream) : '';
 				var nv = music_native_video;
@@ -16463,13 +16575,34 @@ function musicVideoMseMessage(raw) {
 				m.awaiting = false;
 				m.anchored = true;
 				m.held = false;
-				m.resume = !!(m.original && !m.original.paused && !m.original.ended);
+				// Engine-primary follows the play intent (the overlay is parked);
+				// the browser-sound path reads #video, which owns its own play.
+				m.resume = m.primary
+					? !!music_video_want_play
+					: !!(m.original && !m.original.paused && !m.original.ended);
 				m.seek_pending = false;
 				nv.denied = false;
 				nv.failed_mse = false;
 				nv.port = native_port;
 				nv.stream = native_stream;
 				nv.suspended = !m.resume;
+				// Seed the master clock from the stream's own second so a seek
+				// or readout before the first state poll never falls back to
+				// the parked #video. The poll replaces it with jawn-audio's
+				// live position, pause state and explicit rate.
+				if (m.primary && m.audio_engine) {
+					nv.audio_engine = true;
+					nv.clock = {
+						time: (d.start || 0),
+						paused: !m.resume,
+						rate: 1
+					};
+					if (d.start > 0) { m.playhead = d.start; }
+				}
+				else {
+					nv.audio_engine = false;
+					nv.clock = null;
+				}
 				if (m.resume) {
 					musicNativeVideoMseHide();
 					musicNativeVideoShow();
@@ -16491,7 +16624,7 @@ function musicVideoMseMessage(raw) {
 			m.native = false;
 			m.native_port = 0;
 			if (typeof musicNativeVideoReset == 'function') { musicNativeVideoReset(); }
-			if (typeof musicVideoMseShow == 'function') { musicVideoMseShow(); }
+			if (typeof musicNativeVideoMseShow == 'function') { musicNativeVideoMseShow(); }
 		}
 		// A seek's reply must not pause #video until the picture anchors: the
 		// engine is restarting at the new second, and holding the sound there
@@ -16575,6 +16708,9 @@ function musicVideoMseMessage(raw) {
 	function musicVideoMsePictureStale() {
 	var m = music_video_mse;
 	if (!m || !m.active || !m.overlay || !m.started) { return false; }
+	// A native run's picture is the shell's window; the page's MSE element is
+	// hidden and legitimately has no readyState or buffered range.
+	if (m.native) { return false; }
 	if (m.awaiting || m.reconnect_timer || !m.anchored) { return false; }
 	// The anchor's own prime parks the element and can drop readyState below
 	// HAVE_CURRENT_DATA for a moment. That is the run placing its first frame,
@@ -16654,6 +16790,9 @@ function musicVideoMseConnect() {
 	m.probe = null;
 	m.started = false;
 	m.start_pending = false;
+	// A fresh socket gets a fresh hello and probe; never gate native on the
+	// previous probe's audio-engine confirmation.
+	m.audio_engine = false;
 	musicVideoMseStartTimerCancel();
 	ws.onopen = function() {
 		if (m.ws !== ws) { return; }
@@ -16825,8 +16964,16 @@ function musicVideoMseStart(resume_at) {
 	// requested start is the fallback.
 	if (resume_at == null || !(resume_at > 0.5)) {
 		resume_at = null;
-		var live = (typeof musicVideoClockEl == 'function') ? musicVideoClockEl() : null;
-		if (live && isFinite(live.currentTime) && live.currentTime > 0.5) { resume_at = live.currentTime; }
+		// An engine-primary native run has no browser clock: its jawn-audio
+		// master second is the playhead to carry into the fresh run.
+		if (typeof musicNativeVideoClock == 'function' && musicNativeVideoClock()
+			&& typeof musicNativeVideoClockTime == 'function') {
+			resume_at = musicNativeVideoClockTime();
+		}
+		if (resume_at == null) {
+			var live = (typeof musicVideoClockEl == 'function') ? musicVideoClockEl() : null;
+			if (live && isFinite(live.currentTime) && live.currentTime > 0.5) { resume_at = live.currentTime; }
+		}
 		if (resume_at == null && tree && tree.sound && tree.sound.start_at != null && tree.sound.start_at > 0.5) {
 			resume_at = tree.sound.start_at;
 		}
@@ -16846,6 +16993,9 @@ function musicVideoMseStart(resume_at) {
 	m.freeze = '';
 	m.last_frame = '';
 	m.probe = null;
+	// The probe that follows decides whether the Manager took the audio
+	// engine; a new run must not inherit the previous confirmation.
+	m.audio_engine = false;
 	m.started = false;
 	m.start_pending = false;
 	m.resume_at = resume_at;
@@ -16932,6 +17082,7 @@ function musicVideoMseStop() {
 	m.start = 0;
 	m.resume_at = null;
 	m.probe = null;
+	m.audio_engine = false;
 	m.started = false;
 	m.start_pending = false;
 	// The overlay is gone; if #video holds the browser picture again, the opt-in

@@ -366,12 +366,13 @@ like($css, qr/body\.music_native_behind #music #video,\s*\n\s*body\.music_native
 	'and hides the page picture while the native one shows');
 
 # ------------------------------------------------------- the native playback
-# A local browser-sound video asks the engine for the shell's native sink
-# instead of a relayed MSE picture. Only that path qualifies: an engine-primary
-# run, a remote view, the audio-engine path, a browser without the host, or a
-# refused show keeps the overlay.
-like($js, qr/function musicNativeVideoPathWanted\(m\) \{.*?if \(!m \|\| !m\.active \|\| m\.primary\) \{ return false; \}.*?local_audio.*?'browser'\) == 'engine'.*?music_native_video\.denied.*?musicNativeVideoCaptionsOn\(\)/s,
-	'native is limited to the local browser-sound picture, at 1x, without captions');
+# A local video asks the engine for the shell's native sink instead of a
+# relayed MSE picture. The browser-sound picture qualifies as before; an
+# engine-primary run qualifies only with the page-requested, probe-confirmed
+# audio engine (the native host is video-only), at 1x, without captions. A
+# remote view, a missing host, or a refused show keeps the overlay.
+like($js, qr/function musicNativeVideoPathWanted\(m\) \{.*?if \(!m \|\| !m\.active\) \{ return false; \}.*?music_native_video\.denied.*?musicNativeVideoCaptionsOn\(\).*?if \(m\.primary\) \{.*?return !!m\.audio_engine.*?local_audio.*?'engine'.*?local_audio.*?'engine'.*?return true;/s,
+	'native covers the browser-sound picture and an engine-primary run with a confirmed audio engine');
 like($js, qr/if \(typeof musicNativeVideoPathWanted == 'function' && musicNativeVideoPathWanted\(m\)\) \{ start\.native = true; \}/,
 	'a qualifying start asks the engine for native');
 like($js, qr/if \(d\.native \|\| d\.sink_port\) \{[\s\S]*?var native_port = parseInt\(d\.sink_port, 10\) \|\| 0;/,

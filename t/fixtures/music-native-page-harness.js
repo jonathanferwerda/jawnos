@@ -331,6 +331,20 @@ test('a show answered {ok:false,error:"missing port"} denies native and asks for
 	assert(w.countRelay() === 1, 'a second fallback did not spend another relay');
 });
 
+test('a bare show with no sink port denies native and asks for MSE once', function() {
+	var w = makeWorld();
+	w.nv.port = 0;
+	w.nv.stream = '';
+	var sent = w.context.musicNativeVideoShow();
+	assert(sent === false, 'show refused a run with no port');
+	assert(w.countPosts('show') === 0, 'no show frame was posted');
+	assert(w.nv.denied === true, 'native was denied instead of silently doing nothing');
+	assert(w.nv.last_error === 'native show has no sink port', 'the no-port sentence was kept');
+	assert(w.countRelay() === 1, 'the relay start was requested exactly once');
+	w.context.musicNativeVideoShow();
+	assert(w.countRelay() === 1, 'a repeated no-port show did not spend a second relay');
+});
+
 test('a show answered {ok:false} without a sentence still denies native once', function() {
 	var w = makeWorld();
 	w.nv.port = 4212;
