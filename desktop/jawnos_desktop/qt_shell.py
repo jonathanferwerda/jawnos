@@ -2185,6 +2185,8 @@ def main(argv=None):
             return host.show(port, rect, bool(message.get("behind")),
                              start_test=bool(message.get("test")))
         return {"ok": False, "error": "bad op"}
+
+    def install_bridge(page_obj, view_obj, allowed_host, manager_base, extra_js=""):
         if QWebChannel is not None:
             channel = QWebChannel(page_obj)
 
