@@ -236,7 +236,7 @@ unlike($mse, qr/m\.overlay\.setAttribute\('autoplay'/, 'a playing run never auto
 like($mse, qr/try \{ m\.overlay\.pause\(\); \} catch \(e\) \{\}/, 'the stream reply parks the overlay for the anchor');
 like($mse, qr/m\.overlay\.removeAttribute\('autoplay'\)/, 'a paused restore removes it');
 like($mse, qr/else \{\s*\/\/ A paused restore must hold its frame[\s\S]*?m\.overlay\.pause\(\)/, 'and the anchor keeps the paused frame parked');
-like($mse, qr/else \{\s*\/\/ A paused restore must hold its frame[\s\S]*?musicVideoMseTransport\('pause'\)/, 'and a paused restore idles the engine too');
+like($mse, qr/else \{\s*\/\/ A paused restore must hold its frame[\s\S]*?musicVideoMseTransport\('pause'/, 'and a paused restore idles the engine too');
 like($mse, qr/if \(d\.type == 'probe'\)/, 'the client handles the capability probe');
 like($mse, qr/if \(!d\.video_codec\) \{ musicVideoMseStop\(\); return; \}/,
 	'an audio-only probe stops the overlay');
@@ -265,14 +265,14 @@ like($js, qr/function musicVideoOpen\(v, machines\)/, 'the remote open is unchan
 like($js, qr/function musicVideoMachinesLoad\(cb\)/, 'the remote machine load is unchanged');
 
 # --- pause idles the engine; the overlay keeps its frame --------------------
-like($mse, qr/function musicVideoMseTransport\(action\) \{/, 'a transport helper exists');
-like($mse, qr/if \(!m\.active \|\| !m\.started \|\| m\.awaiting\) \{ return; \}/,
+like($mse, qr/function musicVideoMseTransport\(action, forced\) \{/, 'a transport helper exists');
+like($mse, qr/if \(!m\.active \|\| !m\.started\) \{ return; \}/,
 	'only a live, settled run takes a transport control');
-like($mse, qr/if \(action == 'pause' && !m\.anchored\) \{ return; \}/,
+like($mse, qr/if \(action == 'pause' && !forced && \(m\.awaiting \|\| !m\.anchored\)\) \{ return; \}/,
 	'a pause waits for the anchor, while a resume may wake a run that has not drawn one');
 like($mse, qr/musicVideoMseTransport\('pause'\)/, 'pause idles the engine');
 like($mse, qr/musicVideoMseTransport\('resume'\)/, 'play resumes it');
-like($mse, qr/musicVideoMseControl\(action, \{ time: \(m\.overlay && m\.overlay\.currentTime\) \|\| 0 \}\)/,
+like($mse, qr/musicVideoMseControl\(action, \{\s*time: m\.anchored \?/,
 	'and the paused second rides the control');
 
 # --- a play asks whether the engine run is still there ---------------------
@@ -298,7 +298,10 @@ like($mse, qr/function musicVideoUserPauseTake\(\)/, 'the pause handler consumes
 like($mse, qr/function musicVideoUserPauseClear\(\)/, 'a real play can clear the mark');
 like($mse, qr/oh\.play = function\(\) \{[\s\S]*?musicVideoUserPauseClear\(\);/, 'the overlay play clears the user-pause mark');
 like($js, qr/musicVideoUserPauseClear\(\);/, 'the transport play clears the user-pause mark');
-like($mse, qr/if \(musicVideoUserPauseTake\(\)\) \{/, 'a user pause is told apart from an automatic one');
+like($mse, qr/var user_pause = musicVideoUserPauseTake\(\);/, 'a user pause is told apart from an automatic one');
+like($mse, qr/musicVideoMseTransport\('pause', user_pause\)/, 'the person\'s pause tells the transport it is not the reset\'s');
+like($mse, qr/musicVideoMseTransport\('pause', true\)/, 'and a pause during a reset still idles the engine');
+like($mse, qr/time: m\.anchored \? \(\(m\.overlay && m\.overlay\.currentTime\) \|\| 0\) : \(m\.playhead \|\| m\.start \|\| 0\)/, 'the paused second falls back to the remembered playhead');
 like($mse, qr/m\.auto_paused = !!music_video_want_play;/, 'an automatic pause keeps the play intent');
 like($js, qr/if \(typeof musicVideoUserPauseMark == 'function'\) \{ musicVideoUserPauseMark\(\); \}/,
 	'the transport marks a user pause before it pauses');

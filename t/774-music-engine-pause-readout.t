@@ -54,7 +54,7 @@ like($js, qr/if \(\(m\.overlay\.readyState \|\| 0\) < 2\) \{ return true; \}/,
 	'an anchored run with no decodable frame is stale');
 like($js, qr/return !buffered \|\| buffered\.length === 0;/,
 	'and so is one whose buffer was dropped');
-like($js, qr/if \(action == 'pause' && !m\.anchored\) \{ return; \}/,
+like($js, qr/if \(action == 'pause' && !forced && \(m\.awaiting \|\| !m\.anchored\)\) \{ return; \}/,
 	'a pause still waits for the anchor, but a resume reaches the engine');
 like($js, qr/var stale = \(typeof musicVideoMsePictureStale == 'function' && musicVideoMsePictureStale\(\)\);/,
 	'the overlay play asks the stale test once');
@@ -64,11 +64,11 @@ like($js, qr/if \(m\.anchoring \|\| m\.overlay\.seeking\) \{ return false; \}/,
 	'the anchor\'s own prime is not a stale picture');
 like($js, qr/if \(m\.anchoring\) \{ return; \}/,
 	'and its prime seek sends no engine seek');
-like($js, qr/if \(m\.awaiting \|\| m\.reconnect_timer\) \{ return; \}/,
+like($js, qr/if \(m\.awaiting \|\| m\.reconnect_timer\) \{\s*if \(user_pause\)/,
 	'a reset\'s own pause does not clear the play intent');
 
 # --- the two pure pieces, run in node --------------------------------------
-my ($transport) = $js =~ /(function musicVideoMseTransport\(action\)\s*\{.*?\n\})/s;
+my ($transport) = $js =~ /(function musicVideoMseTransport\(action, forced\)\s*\{.*?\n\})/s;
 my ($stale)     = $js =~ /(function musicVideoMsePictureStale\(\)\s*\{.*?\n\})/s;
 ok(defined $transport, 'the transport function is found');
 ok(defined $stale, 'the stale test is found');
@@ -85,6 +85,7 @@ SKIP: {
 		. $transport . "\n"
 		. $stale . "\n"
 		. "function run(state, action) { music_video_mse = state; sent = []; if (action) { musicVideoMseTransport(action); } return sent.slice(); }\n"
+		. "function run_forced(state, action) { music_video_mse = state; sent = []; if (action) { musicVideoMseTransport(action, true); } return sent.slice(); }\n"
 		. "function stale(state) { music_video_mse = state; return musicVideoMsePictureStale(); }\n"
 		. "var base = { active:true, started:true, awaiting:false, anchored:true, reconnect_timer:null, overlay:{ currentTime:12.5, readyState:3, buffered:{ length:1 } } };\n"
 		. "var unanchored = Object.assign({}, base, { anchored:false });\n"
@@ -98,6 +99,10 @@ SKIP: {
 		. "\tresume_before_anchor: run(unanchored, 'resume'),\n"
 		. "\tpause_before_anchor: run(unanchored, 'pause'),\n"
 		. "\tpause_anchored: run(base, 'pause'),\n"
+		. "\tpause_before_anchor_forced: run_forced(unanchored, 'pause'),\n"
+		. "\tpause_awaiting: run(awaiting, 'pause'),\n"
+		. "\tpause_awaiting_forced: run_forced(awaiting, 'pause'),\n"
+		. "\tresume_awaiting: run(awaiting, 'resume'),\n"
 		. "\tresume_anchored: run(base, 'resume'),\n"
 		. "\tstale_healthy: stale(base),\n"
 		. "\tstale_unanchored: stale(unanchored),\n"
@@ -120,6 +125,10 @@ SKIP: {
 	is_deeply($got->{'pause_before_anchor'}, [],
 		'while the anchor\'s own pause is still held back');
 	is_deeply($got->{'pause_anchored'}, ['pause'], 'a settled run still takes a pause');
+	is_deeply($got->{'pause_before_anchor_forced'}, ['pause'], 'a person\'s pause reaches a run that has not drawn a frame');
+	is_deeply($got->{'pause_awaiting'}, [], 'while an automatic pause during a rebuild is still held back');
+	is_deeply($got->{'pause_awaiting_forced'}, ['pause'], 'and a person\'s pause during a rebuild idles the engine');
+	is_deeply($got->{'resume_awaiting'}, ['resume'], 'a resume reaches a run awaiting a fresh stream');
 	is_deeply($got->{'resume_anchored'}, ['resume'], 'and a resume');
 	ok(!$got->{'stale_healthy'}, 'a healthy anchored run is not stale');
 	ok(!$got->{'stale_unanchored'}, 'a run still anchoring is not stale');

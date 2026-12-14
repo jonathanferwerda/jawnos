@@ -2957,7 +2957,7 @@ function musicTransportRun(action, opts) {
 		// shell window explicitly; the MSE path keeps its own handler.
 		if (typeof musicVideoMseTransport == 'function' && typeof musicVideoPrimary == 'function'
 			&& musicVideoPrimary() && music_video_mse.native) {
-			musicVideoMseTransport('pause');
+			musicVideoMseTransport('pause', true);
 		}
 		pick('#play_logo').attr('src', jawnosPlayIcon());
 		remoteTrackToggle({ file: (tree.songs[0] ? tree.songs[0].file : ''), toggle: 'off', seek: (clock ? clock.currentTime : sound.currentTime) });
@@ -10724,7 +10724,7 @@ function musicPlayToggleLocal() {
 		// window here instead of waiting for a handler that cannot fire.
 		if (typeof musicVideoMseTransport == 'function' && typeof musicVideoPrimary == 'function'
 			&& musicVideoPrimary() && music_video_mse.native) {
-			musicVideoMseTransport('pause');
+			musicVideoMseTransport('pause', true);
 		}
 		// A play's liveness ask must not resume a picture the person has
 		// already paused again.
@@ -15506,7 +15506,8 @@ function musicVideoMseListen() {
 	h.playing = function() { musicVideoMseSync(true); };
 	h.pause = function() {
 		if (m.primary) { return; }
-		musicVideoMseTransport('pause');
+		var user_pause = musicVideoUserPauseTake();
+		musicVideoMseTransport('pause', user_pause);
 		musicVideoMsePause();
 	};
 	h.ratechange = function() {
@@ -15573,10 +15574,24 @@ function musicVideoMseListen() {
 		oh.pause = function() {
 			if (!musicVideoPrimary()) { return; }
 			musicVideoMseStateCancel();
+			// Take the person's mark first: a reset can raise a pause of its own in
+			// the same window, and the mark belongs to the person's pause, not to the
+			// next one.
+			var user_pause = musicVideoUserPauseTake();
 			// A reset parks the element while it rebuilds the source, and that can
-			// raise a pause of its own. It is not the person stopping: keep the play
-			// intent and the paused second a rebuild just recorded.
-			if (m.awaiting || m.reconnect_timer) { return; }
+			// raise a pause of its own. It is not the person stopping, unless the
+			// mark says it is: then the engine must idle too, or it keeps streaming
+			// while the buffer grows to its 60 s reconnect.
+			if (m.awaiting || m.reconnect_timer) {
+				if (user_pause) {
+					m.auto_paused = false;
+					music_video_want_play = 0;
+					if (tree && tree.sound) { tree.sound.state = 0; }
+					musicVideoPlayGlyph(false);
+					musicVideoMseTransport('pause', true);
+				}
+				return;
+			}
 			// A socket close while paused releases the run; the paused second is
 			// what a later play must restart from. While the overlay is anchored
 			// its clock is the truth; a reset has parked it at zero, so the last
@@ -15586,12 +15601,12 @@ function musicVideoMseListen() {
 				m.playhead = at;
 				if (tree && tree.sound) { tree.sound.start_at = at; }
 			}
-			musicVideoMseTransport('pause');
+			musicVideoMseTransport('pause', user_pause);
 			// A pause the person asked for clears the intent and stays paused. A
 			// pause with no user mark is the browser or the OS (a machine sleep, a
 			// media suspend, an external pause): keep the intent and mark the run
 			// auto-paused so the wake check resumes it at `at`.
-			if (musicVideoUserPauseTake()) {
+			if (user_pause) {
 				m.auto_paused = false;
 				music_video_want_play = 0;
 				if (tree && tree.sound) { tree.sound.state = 0; }
@@ -15993,10 +16008,13 @@ function musicVideoMseLevel(now) {
 // run that has not drawn a frame yet - a paused restore, or a reconnect parked
 // at the playhead - or the engine would stay idle and the picture black while
 // the element's clock ran on.
-function musicVideoMseTransport(action) {
+function musicVideoMseTransport(action, forced) {
 	var m = music_video_mse;
-	if (!m.active || !m.started || m.awaiting) { return; }
-	if (action == 'pause' && !m.anchored) { return; }
+	if (!m.active || !m.started) { return; }
+	// A person's pause (forced) reaches a run that is rebuilding or has not drawn
+	// a frame; the anchor's own pause and the browser's do not, or the engine
+	// would idle before it can show the picture. A resume always reaches one.
+	if (action == 'pause' && !forced && (m.awaiting || !m.anchored)) { return; }
 	// The node harness extracts this function without the native block.
 	var native = (typeof music_native_video != 'undefined') ? music_native_video : null;
 	if (m.native) {
@@ -16034,7 +16052,9 @@ function musicVideoMseTransport(action) {
 		}
 		return;
 	}
-	musicVideoMseControl(action, { time: (m.overlay && m.overlay.currentTime) || 0 });
+	musicVideoMseControl(action, {
+		time: m.anchored ? ((m.overlay && m.overlay.currentTime) || 0) : (m.playhead || m.start || 0)
+	});
 }
 
 // Forget a pending liveness ask without calling its callback: a stop or a new

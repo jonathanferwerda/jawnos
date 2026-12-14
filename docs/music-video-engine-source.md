@@ -179,7 +179,9 @@ rate. `{"cmd":"video","action":"pause"}` now stops `next_frame` and every sink w
 encoder, relay, sinks and the browser's MediaSource; the browser keeps the paused frame. `resume` continues from that
 frame and restarts wall-clock pacing, and a seek while paused presents exactly one frame. Music sends both from the
 overlay's own `play`/`pause` (primary) and from `#video`'s in the muted-picture path, guarded so the anchor's initial
-park cannot pause the engine. The engine reports `status.paused`.
+park cannot pause the engine. A person's pause is marked before the element pauses and passes that guard: it reaches a run
+that is still rebuilding or has not anchored, so the engine stops streaming instead of filling the MSE buffer to its 60 s
+reconnect; the matching resume always reaches such a run. The engine reports `status.paused`.
 
 Seek keeps the existing control shape: `{type:control, action:seek, time}` to the route, which calls
 `video_engine_seek` and replies with a fresh `stream`/`start` the browser rebases on (`musicVideoMseSeek`

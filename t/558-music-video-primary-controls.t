@@ -42,18 +42,18 @@ like($js, qr/oh\.pause = function\(\)[\s\S]*?musicVideoPlayGlyph\(false\)/,
 	'oh.pause mirrors a paused overlay onto the button');
 
 # --- pause idles the engine; the paused frame stays --------------------------
-like($js, qr/function musicVideoMseTransport\(action\)/, 'the overlay has a transport helper');
-like($js, qr/oh\.pause = function\(\)[\s\S]*?musicVideoMseTransport\('pause'\)/,
+like($js, qr/function musicVideoMseTransport\(action, forced\)/, 'the overlay has a transport helper');
+like($js, qr/oh\.pause = function\(\)[\s\S]*?musicVideoMseTransport\('pause', user_pause\)/,
 	'a paused primary overlay idles the engine');
 like($js, qr/oh\.play = function\(\)[\s\S]*?musicVideoMseTransport\('resume'\)/,
 	'and playing it resumes the engine');
-like($js, qr/h\.pause = function\(\)[\s\S]*?musicVideoMseTransport\('pause'\)/,
+like($js, qr/h\.pause = function\(\)[\s\S]*?musicVideoMseTransport\('pause', user_pause\)/,
 	'the muted-picture path idles the engine on #video pause');
 like($js, qr/h\.play = function\(\)[\s\S]*?musicVideoMseTransport\('resume'\)/,
 	'and resumes it on #video play');
-like($js, qr/if \(!m\.active \|\| !m\.started \|\| m\.awaiting\) \{ return; \}/,
+like($js, qr/if \(!m\.active \|\| !m\.started\) \{ return; \}/,
 	'only a live, settled run takes a transport control');
-like($js, qr/if \(action == 'pause' && !m\.anchored\) \{ return; \}/,
+like($js, qr/if \(action == 'pause' && !forced && \(m\.awaiting \|\| !m\.anchored\)\) \{ return; \}/,
 	'a pause waits for the anchor, while a resume may wake a run that has not drawn one');
 
 # --- the seek bar and its clock read the overlay ----------------------------
