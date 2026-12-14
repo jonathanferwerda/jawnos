@@ -261,7 +261,7 @@ graph:
 
 ```text
 ffmpeg -ss T -re -hwaccel vaapi -hwaccel_output_format vaapi -i FILE \
-  [-vf scale_vaapi=w=W:h=H] [-r RATE] -map 0:v:0 -map 0:a:0? \
+  -vf scale_vaapi=[w=W:h=H:]format=nv12 [-r RATE] -map 0:v:0 -map 0:a:0? \
   [-af EQ_NORMALIZATION] -c:a aac -b:a 128k \
   -vaapi_device /dev/dri/renderD128 \
   -c:v h264_vaapi -qp 23 -bf 0 -g GOP -maxrate M -bufsize B \
@@ -272,14 +272,24 @@ ffmpeg -ss T -re -hwaccel vaapi -hwaccel_output_format vaapi -i FILE \
 Music's equalizer and normalization filter rides the same `-af`, so a saved
 EQ curve does not send the run back to the frame graph.
 
+The filter chain always names the encoder's **nv12** surface, whether or not a
+scale is needed: `h264_vaapi` takes only an nv12 surface, so an AVI that is not
+8-bit 4:2:0 (DV, DivX, Xvid, a 4:2:2 camera file) would otherwise be refused at
+once and the run would fail instead of playing. `scale_vaapi` with no width or
+height is the identity scale, so one filter covers both cases and no frame is
+ever uploaded from system memory.
+
 The stream sink binds the same loopback port and forwards the fMP4 bytes, so
 the Manager, browser and native shell keep their contract. `-re` paces the
 file at its native rate; the direct path deliberately has no read-ahead burst.
 The process is spawned before the listener (a failure falls back to the frame
 graph), a client that goes away kills it, a seek restarts it with `-ss`, and
 pause simply stops draining its stdout (the pipe backpressure freezes
-production). A mid-run overlay, recording or program switch is refused with a
-visible error instead of being silently dropped. Plans this path cannot serve
+production). A transcode that dies mid-run is handed back to the frame graph
+instead of being published as an error, so a source this VA-API refuses still
+plays (it costs more CPU, but it plays). An overlay, recording or program switch
+that arrives after the run started is refused with a visible error instead of
+being silently dropped. Plans this path cannot serve
 stay on the frame graph: any pixel stage, a non-muxed sound (an audio-engine
 master needs the worker's clock pacing), a source whose first video stream is
 not H.264, a non-fMP4 stream, or a machine whose probe did not choose VA-API.

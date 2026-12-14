@@ -3358,10 +3358,12 @@ fn finish_worker(shared: &Shared, frames: u64, error: Option<String>) {
 // Rust graph and re-encodes. That download/convert/re-upload is the dominant
 // cost: measured on the laptop iGPU, `-hwaccel auto -pix_fmt rgba` at 1080p60
 // was 482% of one core, while the same file decoded, scaled and encoded on the
-// GPU in one process was 92%. This path is only chosen when the plan asks for
-// no CPU pixel stage at all: no effects, geometry, timeline, overlay, record or
-// playback speed, and the sound is muxed (an audio-engine master needs the
-// worker's clock pacing). Everything else keeps the frame graph.
+// GPU in one process was 92%. This path is chosen when the plan asks for no
+// CPU pixel stage: no effects, geometry, timeline, overlay, record or playback
+// speed, and the sound is muxed (an audio-engine master needs the worker's
+// clock pacing). An empty effect plan is the common case, so a plain file play
+// gets the GPU transcode; anything with a pixel stage keeps the frame graph -
+// effects alone must never push the CPU cost back to the frame graph's level.
 
 /// A run the engine can hand to one VA-API ffmpeg process.
 struct DirectRun {
@@ -3504,12 +3506,21 @@ fn direct_transcode_arguments(run: &DirectRun, start_seconds: f64) -> Vec<String
         "-i",
     ]));
     args.push(run.path.to_string_lossy().into_owned());
-    if run.scale {
-        args.extend(strings(&[
-            "-vf",
-            &format!("scale_vaapi=w={}:h={}", run.width, run.height),
-        ]));
-    }
+    // The encoder only writes an nv12 surface, so the filter chain must always
+    // name one: a source that is not already 8-bit 4:2:0 (a DV or DivX AVI, a
+    // 4:2:2 camera file) or a run that needs no scale would otherwise hand
+    // ffmpeg a surface h264_vaapi refuses, and the transcode would exit at
+    // once. `scale_vaapi` with no width or height is the identity scale, so one
+    // filter covers both cases.
+    let filter = if run.scale {
+        format!(
+            "scale_vaapi=w={}:h={}:format=nv12",
+            run.width, run.height
+        )
+    } else {
+        "scale_vaapi=format=nv12".to_string()
+    };
+    args.extend(strings(&["-vf", filter.as_str()]));
     if run.drop_fps {
         args.extend(strings(&["-r", rate.as_str()]));
     }
@@ -3861,11 +3872,17 @@ fn run_direct_worker(
                             } else {
                                 format!("the direct transcode exited ({code}): {tail}")
                             };
-                            finish_worker(&shared, frames, Some(reason));
+                            // A transcode that dies is not the end of the run.
+                            // The frame graph can still play the file, and on a
+                            // machine whose VA-API refuses this source it is the
+                            // only path that works. Hand the run back so
+                            // `run_worker` falls through to it instead of
+                            // publishing a sink no viewer can read.
+                            eprintln!("jawn-video: {reason}; using the frame graph");
                             if let Some(stream) = client.take() {
                                 let _ = stream.shutdown(std::net::Shutdown::Both);
                             }
-                            return Ok(());
+                            return Err(reason);
                         }
                     }
                     Err(error) => {
@@ -8310,6 +8327,44 @@ mod tests {
     }
 
     #[test]
+    fn direct_arguments_always_pin_an_nv12_surface() {
+        let plain = DirectRun {
+            path: PathBuf::from("/videos/film.avi"),
+            width: 1280,
+            height: 720,
+            fps: FrameRate::hz(24),
+            scale: false,
+            drop_fps: false,
+            audio: true,
+            audio_filter: None,
+            port: 0,
+        };
+        let text = direct_transcode_arguments(&plain, 0.0).join(" ");
+        assert!(
+            text.contains("-vf scale_vaapi=format=nv12"),
+            "a run that needs no scale still names the encoder's nv12 surface: {text}"
+        );
+        assert_eq!(
+            text.matches("-vf ").count(),
+            1,
+            "exactly one filter chain names the surface: {text}"
+        );
+        assert!(
+            !text.contains("hwupload"),
+            "the upload stays on the GPU: {text}"
+        );
+        let scaled = DirectRun {
+            scale: true,
+            ..plain
+        };
+        let text = direct_transcode_arguments(&scaled, 0.0).join(" ");
+        assert!(
+            text.contains("-vf scale_vaapi=w=1280:h=720:format=nv12"),
+            "a scaled run converts to nv12 in the same pass: {text}"
+        );
+    }
+
+    #[test]
     fn direct_arguments_decode_scale_and_encode_on_the_gpu() {
         let run = DirectRun {
             path: PathBuf::from("/videos/film.mp4"),
@@ -8352,7 +8407,10 @@ mod tests {
             port: 0,
         };
         let text = direct_transcode_arguments(&run, 0.0).join(" ");
-        assert!(!text.contains("scale_vaapi"), "{text}");
+        assert!(
+            text.contains("-vf scale_vaapi=format=nv12"),
+            "a run that needs no scale still names the encoder's nv12 surface: {text}"
+        );
         assert!(!text.contains(" -r "), "{text}");
         assert!(text.contains("-an"), "{text}");
         assert!(!text.contains("-ss"), "{text}");
