@@ -160,6 +160,22 @@ like($shell, qr/function jawnosShellWorkspaceCloneBars\(source\)/, 'a new desk c
 like($shell, qr/bars: jawnosShellWorkspaceCloneBars\(jawnosShellActiveWorkspace\(\)\)/, 'so its taskbars and docks open where they were');
 like($shell, qr/var active = jawnosShellActiveWorkspace\(\);[\s\S]*?var foundActive = null;/s,
 	'the desk in front owns a bar id another desk also names');
+# The primary ids are the page's own pair, whichever desk names them. A house
+# layout can name them on two desks and normalize can only leave one flagged,
+# so placement must go by the id; reading the flag let the active desk's
+# non-primary descriptor wipe the dock's finder geometry (and its tuck).
+like($shell, qr/function jawnosShellBarIsPrimary\(id\) \{\s*if \(!id\) \{ return false; \}[\s\S]{0,400}id == jawnosShellPrimaryId\('taskbar'\) \|\| id == jawnosShellPrimaryId\('dock'\)/s,
+	'the page\'s own bar ids are primary even when the desk in front holds the other descriptor');
+like($shell, qr/if \(jawnosShellBarIsPrimary\(desc\.id\) && mode == 'edge'\)/,
+	'the first pair keeps the finder and tuck geometry on its edge');
+unlike($shell, qr/if \(desc\.primary && mode == 'edge'\)/,
+	'a descriptor flag another desk can hold no longer decides it');
+like($shell, qr/if \(jawnosShellBarIsPrimary\(found\.bar\.id\)\) \{\s*var key = found\.bar\.kind == 'taskbar'/s,
+	'a position change on the first pair still writes the misc setting');
+like($shell, qr/if \(!found \|\| jawnosShellBarIsPrimary\(found\.bar\.id\)\) \{ return; \}/,
+	'the page\'s own pair cannot be removed as an added bar');
+like($shell, qr/if \(jawnosShellBarIsPrimary\(desc\.id\)\) \{\s*var key = desc\.kind == 'taskbar'/s,
+	'a drag of the first pair writes the misc setting too');
 like($shell, qr/jawnosShellWorkspaceCloneBars\(jawnosShellSeed\(\)\.workspaces\[0\]\)/,
 	'a new desk inherits the misc taskbar and dock when the desk in front has none');
 like($shell, qr/mode: bar\.mode == 'floating' \? 'floating' : 'edge'/, 'an edge stays an edge');

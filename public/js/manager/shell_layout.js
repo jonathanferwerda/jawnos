@@ -304,6 +304,13 @@ function jawnosShellBarGet(id) {
 }
 
 function jawnosShellBarIsPrimary(id) {
+	if (!id) { return false; }
+	// The page's own pair always wears the primary ids; every added bar gets a
+	// generated id. A house layout may name those ids on more than one desk
+	// (the phone's local desk and the first desk both do), and only one of the
+	// descriptors can stay flagged primary, so the id is what names the bar
+	// actually on the glass.
+	if (id == jawnosShellPrimaryId('taskbar') || id == jawnosShellPrimaryId('dock')) { return true; }
 	var bar = jawnosShellBarGet(id);
 	return !!(bar && bar.primary);
 }
@@ -385,8 +392,8 @@ function jawnosShellPlace(el, desc) {
 	else { el.removeAttr('align'); }
 	// the first pair keeps its own placement: the legacy CSS (taskbar) and the
 	// dock's free-space maths own their edge, and clearing it here would undo
-	// the left the dock's finder just wrote
-	if (desc.primary && mode == 'edge') {
+	// the left the dock's finder just wrote (and the tuck it just took)
+	if (jawnosShellBarIsPrimary(desc.id) && mode == 'edge') {
 		el.attr('position', edge);
 		// a row dock can sit at the left, centre or right of its edge: the finder
 		// has just centred it, so only the two off-centre cases need moving
@@ -422,7 +429,7 @@ function jawnosShellPlace(el, desc) {
 	}
 	el.attr('position', edge);
 	// the first pair keeps its own placement; the CSS owns both of them
-	if (desc.primary) { return; }
+	if (jawnosShellBarIsPrimary(desc.id)) { return; }
 }
 
 // The primary descriptors follow the legacy position settings, which the context
@@ -759,7 +766,7 @@ function jawnosShellBarAdd(kind) {
 
 function jawnosShellBarRemove(id) {
 	var found = jawnosShellBarFound(id);
-	if (!found || found.bar.primary) { return; }
+	if (!found || jawnosShellBarIsPrimary(found.bar.id)) { return; }
 	var workspace = found.workspace;
 	// never leave a workspace with no bar at all: its menu is the only way back
 	if (workspace.bars.length <= 1) { return; }
@@ -787,7 +794,7 @@ function jawnosShellBarEdgeSet(id, edge) {
 		found.bar.edge = edge;
 		if (found.bar.kind == 'dock') { found.bar.align = found.bar.align || 'center'; }
 	}
-	if (found.bar.primary) {
+	if (jawnosShellBarIsPrimary(found.bar.id)) {
 		var key = found.bar.kind == 'taskbar' ? 'taskbar' : 'dock';
 		jawnosBars[key] = edge;
 		jawnosTaskbarSave(key == 'taskbar' ? 'taskbar_position' : 'dock_position', edge);
@@ -948,7 +955,7 @@ function jawnosShellDragEnd() {
 		desc.w = parseInt(drag.el.css('width'), 10) || drag.rect.width;
 		desc.h = parseInt(drag.el.css('height'), 10) || drag.rect.height;
 	}
-	if (desc.primary) {
+	if (jawnosShellBarIsPrimary(desc.id)) {
 		var key = desc.kind == 'taskbar' ? 'taskbar' : 'dock';
 		jawnosBars[key] = drag.edge || 'floating';
 		jawnosTaskbarSave(key == 'taskbar' ? 'taskbar_position' : 'dock_position', jawnosBars[key]);
