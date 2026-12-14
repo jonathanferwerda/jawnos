@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-14
 
+- v0.1.5927 - desktop: a refused native window handle rotates sinks instead of falling back to MSE
 - v0.1.5926 - downloads: the app release names 0.118.427 (jawnos-app-1425-0.118.427.apk)
 - v0.1.5925 - windows: pause a covered window's visual
 - v0.1.5924 - music: the window cache follows the video setting, so engine audio is not pinned to browser

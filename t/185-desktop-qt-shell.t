@@ -619,6 +619,9 @@ host.sink = HandleSink()
 overlay = Overlay(True)
 host._set_handle(overlay=overlay)
 print("handle-ok", json.dumps(overlay.seen))
+overlay = Overlay(None)
+host._set_handle(overlay=overlay)
+print("handle-none", json.dumps(overlay.seen))
 overlay = Overlay(False)
 try:
     host._set_handle(overlay=overlay)
@@ -696,8 +699,10 @@ PYINNER
 		'test:true is the only path that may start the pattern');
 	like($lifecycle, qr/^handle-ok \[4242\]$/m,
 		'_set_handle passes the X window and accepts a true return');
+	like($lifecycle, qr/^handle-none \[4242\]$/m,
+		'a None return is the PyGObject void binding, not a refusal');
 	like($lifecycle, qr/^handle-fail True$/m,
-		'_set_handle fails when the sink rejects the handle');
+		'_set_handle fails when the sink explicitly rejects the handle');
 	like($lifecycle, qr/^handle-instance 4242$/m,
 		'the instance-method fallback is still checked');
 	like($lifecycle, qr/^bus-failure .*"hidden": true.*"pipeline": false.*"scripts": \["window\.musicNativeVideoFailed && window\.musicNativeVideoFailed\(\{\\"ok\\": false, \\"error\\": \\"bus exploded\\", \\"id\\": \d+\}\)"\]/m,
@@ -1403,6 +1408,203 @@ like($native, qr/WindowTransparentForInput/, 'and input-transparent');
 like($native, qr/def hide_caption\(self\):/, 'empty text/hide can drop it');
 like($qt, qr/window\.JawnDesktop\.videoHost\.captions = true/,
 	'the page marker advertises caption support');
+
+# The table blocker was a false refusal: PyGObject's set_window_handle returns
+# None (the C gboolean is not annotated). Only an explicit false is a refusal;
+# a real refusal rotates through GL then appsink, without dropping captions or
+# notifying the page (which would fall back to MSE).
+{
+	my $tmp = tempdir(CLEANUP => 1);
+	my $script = "$tmp/sinks.py";
+	write_file($script, <<'PYINNER');
+import json
+import gi
+gi.require_version("Gst", "1.0")
+gi.require_version("GstVideo", "1.0")
+from gi.repository import Gst
+from jawnos_desktop import video_native as v
+
+Gst.init(None)
+
+def find_in(names):
+    return lambda name: name if name in names else None
+
+print("sinks", ",".join(v.sink_candidates()))
+print("choose-first", v.choose_sink(find=find_in(("xvimagesink", "glimagesink", "appsink"))))
+print("choose-gl", v.choose_sink(find=find_in(("glimagesink", "appsink"))))
+print("choose-app", v.choose_sink(find=find_in(("appsink",))))
+print("next-xv", v.next_sink("xvimagesink", find=find_in(("xvimagesink", "glimagesink", "appsink"))))
+print("next-gl", v.next_sink("glimagesink", find=find_in(("xvimagesink", "glimagesink", "appsink"))))
+print("next-app", v.next_sink("appsink", find=find_in(("xvimagesink", "glimagesink", "appsink"))))
+print("next-gap", v.next_sink("xvimagesink", find=find_in(("xvimagesink", "appsink"))))
+print("debug-off", v.native_debug_enabled({}))
+print("debug-on", v.native_debug_enabled({"JAWNOS_VIDEO_NATIVE_DEBUG": "1"}))
+
+class Caption:
+    def __init__(self):
+        self.visible = True
+        self.shows = 0
+    def isVisible(self):
+        return self.visible
+    def hide(self):
+        self.visible = False
+    def show(self):
+        self.visible = True
+        self.shows += 1
+    def raise_(self):
+        pass
+    def update(self):
+        pass
+
+class Window:
+    frame_image = None
+
+def rotate_harness(fail_gl=False):
+    host = v.NativeVideoHost(None)
+    host.window = Window()
+    host.pipeline = object()
+    host.port = 7100
+    host.decoder = "avdec_h264"
+    host.sink_name = "xvimagesink"
+    host.rect = (11, 22, 333, 444)
+    host.caption = Caption()
+    calls = []
+    def build(port, decoder_name=None, sink_name=None):
+        calls.append([port, decoder_name, sink_name])
+        if fail_gl and sink_name == "glimagesink":
+            return {"ok": False, "error": "gl build failed"}
+        host.sink_name = sink_name
+        host.pipeline = object()
+        host.port = port
+        return None
+    host._build = build
+    ok = host._rotate_sink("the GStreamer sink rejected the window handle")
+    return {"ok": ok, "calls": calls, "sink": host.sink_name,
+            "caption": host.caption.visible, "shows": host.caption.shows,
+            "rect": list(host.rect)}
+
+v.next_sink = lambda current, find=None: {
+    "xvimagesink": "glimagesink",
+    "glimagesink": "appsink",
+}.get(current)
+print("rotate", json.dumps(rotate_harness(), sort_keys=True))
+print("rotate-two", json.dumps(rotate_harness(True), sort_keys=True))
+
+end = v.NativeVideoHost(None)
+end.window = Window()
+end.sink_name = "appsink"
+end.caption = Caption()
+v.next_sink = lambda current, find=None: None
+print("rotate-end", end._rotate_sink("nothing left"), end.caption.visible)
+
+class Page:
+    def __init__(self):
+        self.scripts = []
+    def runJavaScript(self, script):
+        self.scripts.append(script)
+class View:
+    def __init__(self):
+        self.pg = Page()
+    def page(self):
+        return self.pg
+
+def start_harness(fallback):
+    host = v.NativeVideoHost(View())
+    host.window = Window()
+    host.sink = object()
+    host.sink_name = "xvimagesink"
+    host.pipeline = object()
+    host.port = 7100
+    host.decoder = "avdec_h264"
+    host._generation = 1
+    host._start_show_id = 1
+    host._show_seq = 1
+    host._exposed = lambda: True
+    def refuse():
+        raise v.WindowHandleError("the GStreamer sink rejected the window handle")
+    host._set_handle = refuse
+    host.rotated = []
+    host._rotate_sink = lambda reason: host.rotated.append(reason) or fallback
+    host.failed = []
+    host._fail_page = lambda reason: host.failed.append(reason)
+    host._runtime_failure = lambda reason: host.failed.append(reason)
+    host._watch_playing = lambda *args: None
+    host._start_when_mapped(1)
+    return {"rotated": host.rotated, "failed": host.failed,
+            "scripts": host.view.pg.scripts}
+
+print("start-fallback", json.dumps(start_harness(True), sort_keys=True))
+print("start-exhausted", json.dumps(start_harness(False), sort_keys=True))
+
+reply = v.NativeVideoHost(None)
+reply.sink_name = "glimagesink"
+reply.port = 7100
+reply.decoder = "avdec_h264"
+reply.playing = True
+reply._show_seq = 7
+print("reply", json.dumps(reply._reply(), sort_keys=True))
+
+caps = Gst.Caps.from_string("video/x-raw,format=RGBA,width=2,height=2")
+buffer = Gst.Buffer.new_wrapped(b"\xff\x00\x00\xff" * 4)
+sample = Gst.Sample.new(buffer, caps, None, None)
+class Sink:
+    def emit(self, name):
+        return sample
+app_host = v.NativeVideoHost(None)
+app_host.window = Window()
+app_host._frame_signal = None
+flow = app_host._on_appsink_sample(Sink())
+image = app_host.window.frame_image
+print("appsink", flow == Gst.FlowReturn.OK,
+      image.width() if image is not None else None,
+      image.height() if image is not None else None)
+PYINNER
+	my $sinks = `cd "$root" && PYTHONPATH=desktop python3 "$script" 2>&1`;
+	like($sinks, qr/^sinks xvimagesink,glimagesink,appsink$/m,
+		'the sink order is overlay, GL, then appsink');
+	like($sinks, qr/^choose-first xvimagesink$/m, 'xvimagesink is preferred');
+	like($sinks, qr/^choose-gl glimagesink$/m, 'glimagesink is the GL fallback');
+	like($sinks, qr/^choose-app appsink$/m, 'appsink is the last resort');
+	like($sinks, qr/^next-xv glimagesink$/m, 'a refused Xv handle moves to GL');
+	like($sinks, qr/^next-gl appsink$/m, 'a refused GL handle moves to appsink');
+	like($sinks, qr/^next-app None$/m, 'appsink has no further overlay fallback');
+	like($sinks, qr/^next-gap appsink$/m, 'a missing GL build skips straight to appsink');
+	like($sinks, qr/^debug-off False$/m, 'handle diagnostics stay off by default');
+	like($sinks, qr/^debug-on True$/m, 'and turn on only with the debug switch');
+	like($sinks, qr/^rotate \{(?=.*"caption": true)(?=.*"calls": \[\[7100, "avdec_h264", "glimagesink"\]\])(?=.*"ok": true)(?=.*"rect": \[11, 22, 333, 444\])(?=.*"shows": 1)(?=.*"sink": "glimagesink").*\}$/m,
+		'a handle refusal rebuilds on GL and keeps the caption and rect');
+	like($sinks, qr/^rotate-two \{(?=.*"calls": \[\[7100, "avdec_h264", "glimagesink"\], \[7100, "avdec_h264", "appsink"\]\])(?=.*"ok": true)(?=.*"sink": "appsink").*\}$/m,
+		'and falls through a failed GL build to appsink');
+	like($sinks, qr/^rotate-end False False$/m,
+		'an exhausted sink chain stops instead of looping');
+	like($sinks, qr/^start-fallback \{"failed": \[\], "rotated": \["the GStreamer sink rejected the window handle"\], "scripts": \[\]\}$/m,
+		'a handle mismatch with a working fallback sends no page failure (no MSE)');
+	like($sinks, qr/^start-exhausted \{"failed": \["the GStreamer sink rejected the window handle"\], "rotated": \["the GStreamer sink rejected the window handle"\], "scripts": \[\]\}$/m,
+		'only an exhausted fallback becomes the host failure');
+	like($sinks, qr/^reply \{.*"decoder": "avdec_h264".*"ok": true.*"sink": "glimagesink".*\}$/m,
+		'the show reply names the sink actually in use');
+	like($sinks, qr/^appsink True 2 2$/m,
+		'an appsink sample becomes a QImage frame for the window');
+	like($native, qr/^SINK_CANDIDATES = \("xvimagesink", "glimagesink", "appsink"\)$/m,
+		'the sink policy is one ordered list');
+	like($native, qr/if accepted is not None and not accepted:/,
+		'only an explicit false return refuses the handle');
+	like($native, qr/raise WindowHandleError\("the GStreamer sink rejected the window handle"\)/,
+		'a real refusal has its own error type');
+	like($native, qr/def _rotate_sink\(self, reason\):/,
+		'the host rotates sinks after a refusal');
+	like($native, qr/next_sink\(current\)/, 'through the ordered install check');
+	like($native, qr/if self\.sink_name != "appsink":\s*\n\s*self\._set_handle\(\)/,
+		'appsink skips the window handle entirely');
+	like($native, qr/self\.sink\.connect\("new-sample", self\._on_appsink_sample\)/,
+		'and paints frames from new-sample');
+	like($native, qr/QImage\.Format\.Format_RGBA8888/, 'as RGBA QImages');
+	like($native, qr/"sink": self\.sink_name/, 'the reply reports the chosen sink');
+	like($native, qr/def native_debug_enabled\(/,
+		'handle diagnostics have their own debug switch');
+	like($native, qr/platform=%s.*accepted=%r/s,
+		'which logs platform and return without leaking to a normal night');
+}
 
 my $videohost = `cd "$root" && PYTHONPATH=desktop python3 -c '
 from jawnos_desktop import bridge

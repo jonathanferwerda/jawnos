@@ -36,6 +36,72 @@ from typing import Any, Dict, Optional, Tuple
 H264_DECODERS = ("vah264dec", "vaapih264dec", "qsvh264dec", "nvh264dec", "avdec_h264")
 SOFTWARE_DECODER = "avdec_h264"
 
+# The X overlay is the cheapest path. If it will not take the window handle (or
+# a driver/build refuses it), try OpenGL, then an appsink painted into the same
+# QWidget so the picture still stays outside WebEngine.
+SINK_CANDIDATES = ("xvimagesink", "glimagesink", "appsink")
+DEFAULT_SINK = "xvimagesink"
+
+
+def sink_candidates():
+    """The video sinks this host tries, cheapest first."""
+    return list(SINK_CANDIDATES)
+
+
+def choose_sink(find=None):
+    """Name the first installed video sink, or None when none is installed."""
+    if find is None:
+        def find(name):
+            from gi.repository import Gst
+            return Gst.ElementFactory.find(name)
+    for name in SINK_CANDIDATES:
+        try:
+            if find(name) is not None:
+                return name
+        except Exception:
+            continue
+    return None
+
+
+def next_sink(start, find=None):
+    """The next installed sink after ``start``, or None at the end."""
+    if find is None:
+        def find(name):
+            from gi.repository import Gst
+            return Gst.ElementFactory.find(name)
+    try:
+        after = SINK_CANDIDATES.index(start) + 1
+    except ValueError:
+        after = 0
+    for name in SINK_CANDIDATES[after:]:
+        try:
+            if find(name) is not None:
+                return name
+        except Exception:
+            continue
+    return None
+
+
+def sink_name_of(sink):
+    """The factory name of a built sink, or '' for a fake/unknown element."""
+    try:
+        return str(sink.get_factory().get_name() or "")
+    except Exception:
+        return ""
+
+
+def native_debug_enabled(env=None):
+    """True only when the operator asked for native/handle diagnostics."""
+    env = os.environ if env is None else env
+    for key in ("JAWNOS_VIDEO_NATIVE_DEBUG", "JAWNOS_QT_DEBUG"):
+        if str(env.get(key, "")).strip().lower() in ("1", "true", "yes", "on"):
+            return True
+    return False
+
+
+class WindowHandleError(RuntimeError):
+    """The sink refused the native X window handle."""
+
 # Opaque ground used when the page's own background cannot be read. Restoring
 # this on the way out of behind mode is better than leaving the page
 # transparent over whatever Chromium paints next.
@@ -424,11 +490,23 @@ def start_test_pattern(path: Optional[str] = None) -> Dict[str, Any]:
     return {"ok": False, "error": "the test pattern never bound a stream sink"}
 
 
-def pipeline(port: int, decoder_name: Optional[str] = None):
+def _set_property(element, name, value):
+    """Set a property only when the element actually has it."""
+    try:
+        if element.find_property(name) is not None:
+            element.set_property(name, value)
+    except Exception:
+        pass
+
+
+def pipeline(port: int, decoder_name: Optional[str] = None,
+             sink_name: Optional[str] = None):
     """Return (pipeline, sink, decoder) for the engine's H.264 fMP4 stream.
 
     ``decoder_name`` forces a candidate for a runtime fallback; without it the
-    first installed decoder in ``H264_DECODERS`` is chosen.
+    first installed decoder in ``H264_DECODERS`` is chosen. ``sink_name``
+    selects the video sink (xvimagesink, glimagesink or appsink); without it the
+    first installed candidate is used.
     """
     import gi
     gi.require_version("Gst", "1.0")
@@ -439,7 +517,12 @@ def pipeline(port: int, decoder_name: Optional[str] = None):
     if decoder_name is None:
         raise RuntimeError(
             "no H.264 decoder is installed (tried %s)" % ", ".join(decoder_candidates()))
+    sink_name = sink_name or choose_sink()
+    if sink_name is None:
+        raise RuntimeError(
+            "no video sink is installed (tried %s)" % ", ".join(sink_candidates()))
     print("video_native: decoding H.264 with %s" % decoder_name, file=sys.stderr)
+    print("video_native: painting into %s" % sink_name, file=sys.stderr)
     pipe = Gst.Pipeline.new("native-video")
     src = Gst.ElementFactory.make("tcpclientsrc", "source")
     demux = Gst.ElementFactory.make("qtdemux", "demux")
@@ -447,17 +530,27 @@ def pipeline(port: int, decoder_name: Optional[str] = None):
     parser = Gst.ElementFactory.make("h264parse", "parser")
     decoder = Gst.ElementFactory.make(decoder_name, "decoder")
     convert = Gst.ElementFactory.make("videoconvert", "convert")
-    sink = Gst.ElementFactory.make("xvimagesink", "sink")
+    sink = Gst.ElementFactory.make(sink_name, "sink")
     for element in (src, demux, queue, parser, decoder, convert, sink):
         if element is None:
             raise RuntimeError("GStreamer is missing an element")
         pipe.add(element)
     src.set_property("host", "127.0.0.1")
     src.set_property("port", int(port))
-    sink.set_property("force-aspect-ratio", True)
-    sink.set_property("handle-events", False)
-    sink.set_property("handle-expose", True)
-    sink.set_property("sync", False)
+    if sink_name == "appsink":
+        _set_property(sink, "emit-signals", True)
+        _set_property(sink, "max-buffers", 2)
+        _set_property(sink, "drop", True)
+        _set_property(sink, "sync", False)
+        try:
+            sink.set_property("caps", Gst.Caps.from_string("video/x-raw,format=RGBA"))
+        except Exception:
+            pass
+    else:
+        _set_property(sink, "force-aspect-ratio", True)
+        _set_property(sink, "handle-events", False)
+        _set_property(sink, "handle-expose", True)
+        _set_property(sink, "sync", False)
     src.link(demux)
     queue.link(parser)
     parser.link(decoder)
@@ -519,6 +612,7 @@ class NativeVideoHost:
         self.window = None
         self.pipeline = None
         self.sink = None
+        self.sink_name = ""
         self.decoder = ""
         self.port = 0
         self.rect: Tuple[int, int, int, int] = (0, 0, 1, 1)
@@ -552,20 +646,43 @@ class NativeVideoHost:
         # The caption is a separate top-level window above both the page and
         # the native picture; it is created only when a live caption arrives.
         self.caption = None
+        # The appsink fallback paints into this window on the GUI thread.
+        self._frame_signal = None
 
     def _ensure_window(self):
         if self.window is not None:
             return
-        from PySide6.QtCore import Qt
+        from PySide6.QtCore import QObject, Qt, Signal
+        from PySide6.QtGui import QPainter
         from PySide6.QtWidgets import QWidget
 
-        window = QWidget()
+        class VideoWindow(QWidget):
+            """The black top-level window; appsink paints a frame into it."""
+
+            def paintEvent(self, event):
+                image = getattr(self, "frame_image", None)
+                if image is not None and not image.isNull():
+                    painter = QPainter(self)
+                    try:
+                        painter.drawImage(self.rect(), image)
+                    finally:
+                        painter.end()
+                    return
+                super().paintEvent(event)
+
+        class FrameSignal(QObject):
+            ready = Signal()
+
+        window = VideoWindow()
+        window.frame_image = None
         window.setWindowFlags(Qt.WindowType.Window | Qt.WindowType.FramelessWindowHint
                               | Qt.WindowType.WindowDoesNotAcceptFocus)
         window.setAttribute(Qt.WidgetAttribute.WA_NativeWindow)
         window.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
         window.setAttribute(Qt.WidgetAttribute.WA_NoSystemBackground)
         window.setStyleSheet("background: #000;")
+        self._frame_signal = FrameSignal(window)
+        self._frame_signal.ready.connect(window.update)
         self.window = window
 
     def _set_page_translucent(self, on: bool):
@@ -766,6 +883,9 @@ class NativeVideoHost:
                 return started
             return self._reply()
         self.stop_pipeline()
+        # A new user show starts from the preferred sink; a fallback sink is
+        # only kept within one run (decoder retry) or across its own rotation.
+        self.sink_name = ""
         # This is a new user-visible show. Its identity makes any older
         # waiter a superseded one and gives the page a stale-id to ignore.
         self._show_seq += 1
@@ -796,22 +916,31 @@ class NativeVideoHost:
             return started
         return self._reply()
 
-    def _build(self, port: int, decoder_name: Optional[str] = None):
+    def _build(self, port: int, decoder_name: Optional[str] = None,
+               sink_name: Optional[str] = None):
         """Build, show and start a pipeline, replacing any current one.
 
         Returns None on success or the bridge-shaped error. It does not move
         the window or change the page translucency, so a runtime fallback keeps
-        the rect, stacking and hole exactly as they were.
+        the rect, stacking and hole exactly as they were. ``sink_name`` keeps a
+        decoder fallback on the sink that is already working.
         """
+        sink_name = sink_name or self.sink_name or None
         try:
-            pipe, sink, decoder = pipeline(port, decoder_name)
+            pipe, sink, decoder = pipeline(port, decoder_name, sink_name)
         except Exception as error:  # noqa: BLE001 - the bridge answers one line
             return {"ok": False, "error": "the native pipeline did not build (%s)" % error}
         self.pipeline = pipe
         self.sink = sink
+        self.sink_name = sink_name_of(sink) or sink_name or DEFAULT_SINK
         self.decoder = decoder
         self.fallback_chain = fallback_chain(decoder)
         self.port = int(port)
+        if self.sink_name == "appsink":
+            try:
+                self.sink.connect("new-sample", self._on_appsink_sample)
+            except Exception:
+                pass
         self._generation += 1
         generation = self._generation
         self._start_show_id = self._show_seq
@@ -828,6 +957,44 @@ class NativeVideoHost:
             # never, so the failure names the sink instead of hanging.
             self._start_when_mapped(generation)
         return None
+
+    def _on_appsink_sample(self, sink):
+        """Copy one appsink RGBA frame into the window and repaint it.
+
+        The callback runs on GStreamer's streaming thread. The QImage is made
+        once per frame and handed to the GUI thread through a queued Qt signal;
+        no QPainter touches the buffer from here.
+        """
+        try:
+            gi = __import__("gi")
+            gi.require_version("Gst", "1.0")
+            gi.require_version("GstVideo", "1.0")
+            from gi.repository import Gst, GstVideo
+            from PySide6.QtGui import QImage
+            sample = sink.emit("pull-sample")
+            if sample is None:
+                return Gst.FlowReturn.OK
+            buffer = sample.get_buffer()
+            caps = sample.get_caps()
+            ok, info = GstVideo.VideoInfo.from_caps(caps)
+            if not ok or buffer is None:
+                return Gst.FlowReturn.OK
+            mapped, mapinfo = buffer.map(Gst.MapFlags.READ)
+            if not mapped:
+                return Gst.FlowReturn.OK
+            try:
+                data = bytes(mapinfo.data)
+            finally:
+                buffer.unmap(mapinfo)
+            image = QImage(data, info.width, info.height, info.stride[0],
+                           QImage.Format.Format_RGBA8888).copy()
+            if self.window is not None:
+                self.window.frame_image = image
+                if self._frame_signal is not None:
+                    self._frame_signal.ready.emit()
+            return Gst.FlowReturn.OK
+        except Exception:
+            return None
 
     def _result_for(self, show_id):
         if self._start_result is not None and self._start_result_show == show_id:
@@ -961,9 +1128,12 @@ class NativeVideoHost:
                 next_decoder = self.fallback_chain.pop(0)
                 print("video_native: %s failed (%s); trying %s"
                       % (current, reason, next_decoder), file=sys.stderr)
+                keep_caption = self._caption_visible()
                 self.stop_pipeline()
                 failure = self._build(port, next_decoder)
                 if failure is None:
+                    if keep_caption:
+                        self._restore_caption(force=True)
                     print("video_native: now decoding H.264 with %s"
                           % next_decoder, file=sys.stderr)
                     return
@@ -979,8 +1149,8 @@ class NativeVideoHost:
 
     def _reply(self) -> Dict[str, Any]:
         return {"ok": True, "port": self.port, "behind": self.behind,
-                "decoder": self.decoder, "playing": self.playing,
-                "id": self._show_seq}
+                "decoder": self.decoder, "sink": self.sink_name,
+                "playing": self.playing, "id": self._show_seq}
 
     def _exposed(self) -> bool:
         window = self.window
@@ -1000,6 +1170,50 @@ class NativeVideoHost:
         except Exception:
             return False
 
+    def _caption_visible(self):
+        try:
+            return bool(self.caption is not None and self.caption.isVisible())
+        except Exception:
+            return False
+
+    def _restore_caption(self, force=False):
+        if not force and not self._caption_visible():
+            return
+        if self.caption is None:
+            return
+        try:
+            self.caption.show()
+            self.caption.raise_()
+            self.caption.update()
+        except Exception:
+            pass
+
+    def _rotate_sink(self, reason):
+        """Rebuild on the next sink after a handle refusal, keeping captions.
+
+        The decoder is not consumed: this is a sink compatibility problem, not
+        a codec one. The port, rect, stacking and a visible caption all stay.
+        """
+        port = self.port
+        decoder = self.decoder
+        keep_caption = self._caption_visible()
+        current = self.sink_name or DEFAULT_SINK
+        self.stop_pipeline()
+        while True:
+            candidate = next_sink(current)
+            if candidate is None:
+                return False
+            print("video_native: %s refused the window (%s); trying %s"
+                  % (current, reason, candidate), file=sys.stderr)
+            failure = self._build(port, decoder, candidate)
+            if failure is None:
+                if keep_caption:
+                    self._restore_caption(force=True)
+                return True
+            print("video_native: %s did not build (%s)"
+                  % (candidate, failure.get("error", "unknown")), file=sys.stderr)
+            current = candidate
+
     def _start_when_mapped(self, generation, attempt=0):
         """Attach the X window and go to actual PLAYING after Qt exposes it."""
         show_id = self._start_show_id
@@ -1016,12 +1230,20 @@ class NativeVideoHost:
             except Exception:
                 pass
         try:
-            self._set_handle()
+            if self.sink_name != "appsink":
+                self._set_handle()
             state = self.pipeline.set_state(_gst_state("PLAYING"))
             if state == _gst_state_failure():
                 raise RuntimeError("the pipeline refused PLAYING")
             # ASYNC is not success: PLAYING is proven by get_state below.
             self._watch_playing(generation, show_id)
+        except WindowHandleError as error:
+            print("video_native: the sink handle was refused (%s)" % error,
+                  file=sys.stderr)
+            if self._rotate_sink(str(error)):
+                return
+            self._fail_page(str(error))
+            return
         except Exception as error:  # noqa: BLE001 - never raise into the Qt loop
             print("video_native: the picture did not start (%s)" % error, file=sys.stderr)
             self._runtime_failure(str(error))
@@ -1073,15 +1295,20 @@ class NativeVideoHost:
             lambda: self._watch_playing(generation, show_id))
 
     def _set_handle(self, overlay=None):
-        """Give the sink the X window, and fail if it did not take it.
+        """Give an overlay sink the X window, and fail only on a real refusal.
 
-        ``set_window_handle`` returns a gboolean; a false return means PLAYING
-        would paint nothing. Some PyGObject builds expose the interface method
-        on the type object, older ones only on the element instance (hence the
-        AttributeError fallback). ``overlay`` is injectable for a headless test.
+        PyGObject exposes ``GstVideo.VideoOverlay.set_window_handle`` without a
+        return annotation: the C gboolean is invisible and the Python call
+        returns ``None`` even when the sink accepted the handle. Treating
+        ``None`` as false was the table blocker. An explicit ``False``/0 is a
+        refusal; ``None`` means "the binding does not carry the result" and is
+        accepted. Some builds expose the method only on the element instance,
+        hence the AttributeError fallback. ``overlay`` is injectable for tests.
         """
         try:
             handle = int(self.window.winId())
+            if handle <= 0:
+                raise WindowHandleError("the native window has no X window id")
             if overlay is None:
                 gi = __import__("gi")
                 gi.require_version("GstVideo", "1.0")
@@ -1093,8 +1320,23 @@ class NativeVideoHost:
                 # Some PyGObject builds expose the interface method only on the
                 # element instance, not the type object.
                 accepted = self.sink.set_window_handle(handle)
-            if not accepted:
-                raise RuntimeError("the GStreamer sink rejected the window handle")
+            if native_debug_enabled():
+                platform = "?"
+                try:
+                    from PySide6.QtGui import QGuiApplication
+                    platform = QGuiApplication.platformName() or "?"
+                except Exception:
+                    pass
+                sys.stderr.write(
+                    "video_native: handle sink=%s handle=%s winId=%s "
+                    "exposed=%s platform=%s accepted=%r\n"
+                    % (self.sink_name or sink_name_of(self.sink),
+                       handle, self.window.winId(), self._exposed(),
+                       platform, accepted))
+            if accepted is not None and not accepted:
+                raise WindowHandleError("the GStreamer sink rejected the window handle")
+        except WindowHandleError:
+            raise
         except Exception as error:  # noqa: BLE001
             raise RuntimeError("the GStreamer sink could not take the window: %s" % error)
 
@@ -1172,6 +1414,11 @@ class NativeVideoHost:
         self.sink = None
         self.port = 0
         self.decoder = ""
+        if self.window is not None:
+            try:
+                self.window.frame_image = None
+            except Exception:
+                pass
 
     def close(self):
         self.hide()

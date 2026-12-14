@@ -292,27 +292,39 @@ The host picks its decoder before building the pipeline: `vah264dec`,
 `vaapih264dec`, `qsvh264dec`, `nvh264dec`, then `avdec_h264`, each tested with
 `Gst.ElementFactory.find`, so a machine with no hardware decoder still plays on
 the software element. If the chosen hardware decoder fails at runtime (the
-first bus ERROR, a refused PLAYING, or a failed handle attach), the host
-rebuilds once per remaining candidate with the same port, rect and stacking,
-ending at `avdec_h264`; the `show` reply and stderr name the decoder, and every
-fallback is logged. The sink's X window is attached only after Qt has mapped
-and exposed the top-level window (a deferred start that a hide or a new port
-invalidates); leaving behind mode restores the page's own background instead of
-flashing white (or opaque black when that background could not be read).
+first bus ERROR or a refused PLAYING), the host rebuilds once per remaining
+candidate with the same port, rect and stacking, ending at `avdec_h264`; the
+`show` reply and stderr name the decoder, and every fallback is logged. The
+sink's X window is attached only after Qt has mapped and exposed the top-level
+window (a deferred start that a hide or a new port invalidates); leaving behind
+mode restores the page's own background instead of flashing white (or opaque
+black when that background could not be read).
+
+The picture sink is a separate compatibility chain: `xvimagesink`, then
+`glimagesink`, then an `appsink` painted into the same QWidget as RGBA
+`QImage` frames. A refused window handle rotates to the next sink instead of
+consuming a decoder or notifying the page, so a sink/driver mismatch cannot
+send the page back to MSE. `set_window_handle` is checked carefully:
+PyGObject does not expose the C gboolean, so the call returns `None` even on
+success; only an explicit `False`/0 is a refusal. The reply names the chosen
+sink, and handle diagnostics (`sink`, handle, winId, exposure, platform,
+return value) are written only under `JAWNOS_VIDEO_NATIVE_DEBUG` or
+`JAWNOS_QT_DEBUG`.
 
 `show` waits for that deferred starter through a bounded nested event loop and
 answers with the real result, so a page never believes a black window is live.
 GStreamer's ASYNC return from `set_state(PLAYING)` is not success: the host
 polls `get_state` until PLAYING is actually reported, and the same 2 s deadline
 turns a start that never gets there into a failure. An unrecoverable bus error
-or a handle the sink refuses stops and hides the pipeline, puts the page ground
-back, and calls
+or an exhausted sink/decoder fallback stops and hides the pipeline, puts the
+page ground back, and calls
 `window.musicNativeVideoFailed({ok: false, error: <reason>, id: <show id>})`
 only after the decoder chain is exhausted. The reply and the failure carry the
 same show id, so the page can ignore a stale callback that arrives after a
 reload. A hide or newer show during the wait supersedes the old start quietly:
 it never hides the new window, restores translucency under it, or notifies the
-page. The sink's `set_window_handle` return value is checked. A renderer death
+page. A visible caption follows a sink rotation and is restored on the new
+sink. A renderer death
 closes the native host before the reload is scheduled, not only when the next
 navigation reports `loadStarted`, and a destroyed page removes its own teardown
 closure instead of holding every window until shell exit. Page rects are scaled
