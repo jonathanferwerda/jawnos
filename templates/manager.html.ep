@@ -214,6 +214,8 @@
 	.thejawn_companion_menu_row:focus { background: var(--panel-2); outline: none; }
 	.thejawn_companion_menu_row[aria-checked="true"] { font-weight: 600; }
 	.thejawn_companion_menu_check { width: 1em; text-align: center; opacity: .85; }
+	.thejawn_companion_menu_arrow { margin-left: auto; padding-left: 12px; opacity: .7; }
+	.thejawn_companion_submenu { z-index: 990003; }
 	.thejawn_companion_menu_sep { height: 0; margin: 4px 2px; border-top: 1px solid var(--line); opacity: .7; }
 	/* His speech bubble: the unprompted line, with quick replies. It rides
 	   beside the face when it can, otherwise above or below, and never starts
@@ -286,10 +288,20 @@
 		cursor: var(--jawnos-cursor-pointer, pointer);
 	}
 
-	/* The voice listener on the desk: a ring while it is armed, a faster ring
-	   while the question is recorded, and a close button that stops the
-	   listener without saying "bye jawn". All words live in his speech
-	   bubble; nothing hangs above his face. */
+	/* The voice listener on the desk: a small dot and a ring while it is
+	   armed, a faster ring/dot while the question is recorded. All words
+	   live in his speech bubble; nothing textual hangs above his face. */
+	#thejawn_companion.thejawn_companion_listening::before {
+		content: ""; position: absolute; top: -2px; right: -2px;
+		width: 10px; height: 10px; border-radius: 50%;
+		background: #ffd400; border: 1px solid #141414;
+		box-shadow: 0 0 0 2px rgba(255,212,0,.28);
+		animation: thejawn_voice_dot 1.8s ease-in-out infinite;
+		pointer-events: none;
+	}
+	#thejawn_companion.thejawn_companion_listening.thejawn_companion_hearing::before {
+		background: #ff8c00;
+	}
 	#thejawn_companion.thejawn_companion_listening::after {
 		content: ""; position: absolute; top: -7px; right: -7px; bottom: -7px; left: -7px;
 		border: 2px solid #ffd400; border-radius: 50%;
@@ -300,6 +312,10 @@
 	#thejawn_companion.thejawn_companion_listening.thejawn_companion_hearing::after {
 		border-color: #ff8c00; box-shadow: 0 0 20px rgba(255,140,0,.9);
 		animation-duration: .55s;
+	}
+	@keyframes thejawn_voice_dot {
+		0%, 100% { opacity: .65; transform: scale(.9); }
+		50% { opacity: 1; transform: scale(1.1); }
 	}
 	@keyframes thejawn_voice_pulse {
 		0%, 100% { opacity: .4; transform: scale(.98); }

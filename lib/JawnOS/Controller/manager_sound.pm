@@ -638,6 +638,18 @@ sub action_53059 {
 	});
 }
 
+# POST /manager/sound/wake/chat - the native overlay asks the page to open the
+# Guide chat. One generic frame; the page owns the panel and its position.
+sub action_53060 {
+	my $c = shift;
+	&Websocket::send('server', {
+		type => 'chat',
+		action => 'open',
+		timestamp => time(),
+	});
+	$c->render(json => { ok => 1 });
+}
+
 # POST /manager/sound/target - one target change from the Guide. A successful
 # answer carries a fresh targets list, the same way /manager/sound/app carries
 # the Apps reading, so the caller updates from one response. Always JSON.

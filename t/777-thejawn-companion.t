@@ -280,7 +280,7 @@ like($manager_ep, qr/\.thejawn_companion_menu/, 'the shell styles the status men
 like($defaults, qr/\[ 'health', 'thejawn_companion_status' \]/, 'the status is a per-machine setting');
 like($misc, qr/\$setting \/\/ ''\) eq 'thejawn_companion_status'/, 'the generic setter knows the status key');
 like($misc, qr/\$value eq 'active' \|\| \$value eq 'calm' \|\| \$value eq 'idle'/, 'and refuses a value outside the set');
-like($help, qr/Right-click him, or long-press him on a phone, for Status/, 'the Health topic explains the status menu');
+like($help, qr/Right-click him, or long-press him on a phone, for a Status submenu/, 'the Health topic explains the status submenu');
 like($help, qr/Calm stops the constant motion/, 'the topic explains Calm');
 like($help, qr/Calm stops the constant motion.*eyes following the pointer/s,
 	'the topic says calm still follows the pointer');

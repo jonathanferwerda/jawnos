@@ -199,7 +199,7 @@ only answer in prose.
 
 `desktop/jawnos-voice-widget` is the native floating Jawn for an X11 desktop
 (XFCE first). It is a frameless, always-on-top, sticky GTK window: the same
-`persona/face` Jawn, a yellow listening ring, and a speech bubble for what he
+`persona/face` Jawn, a yellow listening ring with a small listening dot, and a speech bubble for what he
 heard and the answer. Drag him anywhere; the position is remembered in
 `~/.config/jawnos/voice-widget.json`. The bubble shows his status when clicked,
 puts every word under the face rather than above it, and hides itself after ten
@@ -219,12 +219,13 @@ takes the indicator back over; **Stop listening** stops the listener itself
 
 The right-click menu is the same one the page companion shows: the manager
 serves the rows (`/manager/sound/wake/menu`), and both surfaces render them and
-map each row to their own action. Status (Active, Calm, Idle), the Jawn surface
-(**WebUI Jawn** or **Desktop overlay**), **Set as number 1 position**, **Change
+map each row to their own action: a **Status** submenu (Active, Calm, Idle), the Jawn surface
+(**WebUI Jawn** or **Desktop overlay**), **Set as number 1 position**, **Chat**, **Change
 outfit**, **Start/Stop listening**, **Open WebUI**, **Open Desktop** and **Quit
 the floating Jawn** are therefore present on both, instead of each surface
 carrying half the menu. The surface rows hand the character between the in-page
-companion and the native overlay; the Open rows launch the UI itself.
+companion and the native overlay; the Open rows launch the UI itself. **Chat**
+opens the Guide chat, and a quick fling of Jawn does the same.
 
 While this process is running its pid file makes the manager hide the in-page
 companion on that machine, so there is one Jawn on the glass; a phone or tablet

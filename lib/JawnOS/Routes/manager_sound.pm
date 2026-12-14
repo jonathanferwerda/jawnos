@@ -32,6 +32,7 @@ sub routes {
 		[53057, 'get',  '/manager/sound/wake/menu',   'action_53057'],
 		[53058, 'get',  '/manager/sound/wake/companion', 'action_53058'],
 		[53059, 'post', '/manager/sound/wake/surface','action_53059'],
+		[53060, 'post', '/manager/sound/wake/chat',   'action_53060'],
 	);
 }
 

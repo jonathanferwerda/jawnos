@@ -55,6 +55,9 @@ window { background-color: transparent; }
 #jawn_portrait.listening { border-color: #ffd400; }
 #jawn_portrait.listening.pulse { border-color: #fff27a; }
 #jawn_portrait.hearing { border-color: #6fd3ff; }
+#jawn_dot { background: #ffd400; border: 1px solid #141414; border-radius: 50%;
+            box-shadow: 0 0 0 2px rgba(255,212,0,0.28); }
+#jawn_dot.pulse { background: #fff27a; }
 #jawn_bubble { background: rgba(22,22,22,0.96); color: #ededed;
                border: 1px solid #555; border-radius: 12px;
                padding: 8px 10px; font-size: 13px; }
@@ -301,8 +304,15 @@ class FloatingJawn:
         self.bubble_timer = 0
         self.tap_timer = 0
         self.last_tap_at = 0.0
+        self.dot = None
         self.drag = None
         self.drag_moved = False
+        self.drag_speed = 0.0
+        self.drag_distance = 0.0
+        self.drag_started_at = 0.0
+        self.drag_last_at = 0.0
+        self.drag_last_x = 0.0
+        self.drag_last_y = 0.0
         self.stop_event = threading.Event()
         self.layout_lock = threading.Lock()
         self.layout = {}
@@ -403,6 +413,16 @@ class FloatingJawn:
         self.face.set_size_request(FACE_W, FACE_H)
         self.portrait.add(self.face)
         overlay.add(self.portrait)
+
+        # A small non-text listening dot, so the state is visible on him.
+        self.dot = Gtk.EventBox()
+        self.dot.set_name("jawn_dot")
+        self.dot.set_size_request(10, 10)
+        self.dot.set_halign(Gtk.Align.END)
+        self.dot.set_valign(Gtk.Align.START)
+        self.dot.set_no_show_all(True)
+        self.dot.hide()
+        overlay.add_overlay(self.dot)
 
         # The bubble sits under the face: showing it grows the window downward
         # and `show_bubble` anchors the face, so the person never sees him jump.
@@ -609,8 +629,12 @@ class FloatingJawn:
         self.pulse_on = not self.pulse_on
         if self.pulse_on:
             self.portrait.get_style_context().add_class("pulse")
+            if self.dot:
+                self.dot.get_style_context().add_class("pulse")
         else:
             self.portrait.get_style_context().remove_class("pulse")
+            if self.dot:
+                self.dot.get_style_context().remove_class("pulse")
         return True
 
     def _start_pulse(self):
@@ -626,6 +650,8 @@ class FloatingJawn:
         self.pulse_on = False
         if self.portrait:
             self.portrait.get_style_context().remove_class("pulse")
+        if self.dot:
+            self.dot.get_style_context().remove_class("pulse")
 
     # ---- drag and clicks -------------------------------------------------
 
@@ -640,6 +666,12 @@ class FloatingJawn:
         x, y = self.window.get_position()
         self.drag = (event.x_root, event.y_root, x, y)
         self.drag_moved = False
+        self.drag_speed = 0.0
+        self.drag_distance = 0.0
+        self.drag_started_at = time.time()
+        self.drag_last_at = self.drag_started_at
+        self.drag_last_x = event.x_root
+        self.drag_last_y = event.y_root
         return True
 
     def _on_face_motion(self, _widget, event):
@@ -651,6 +683,17 @@ class FloatingJawn:
         dy = int(event.y_root - sy)
         if abs(dx) + abs(dy) > 3:
             self.drag_moved = True
+        now = time.time()
+        dt = max(0.001, now - self.drag_last_at)
+        step = ((event.x_root - self.drag_last_x) ** 2
+                + (event.y_root - self.drag_last_y) ** 2) ** 0.5
+        speed = step / dt
+        self.drag_speed = (self.drag_speed * 0.65 + speed * 0.35
+                           if self.drag_speed else speed)
+        self.drag_distance = (dx * dx + dy * dy) ** 0.5
+        self.drag_last_at = now
+        self.drag_last_x = event.x_root
+        self.drag_last_y = event.y_root
         self.window.move(ox + dx, oy + dy)
         return True
 
@@ -665,6 +708,11 @@ class FloatingJawn:
                 self.spots, left, top, time.time())
             self.manual_spot = (left, top)
             save_layout(left, top, self.spots, manual=True)
+            flung = (self.drag_speed >= 0.70
+                     or (time.time() - self.drag_started_at < 0.30
+                         and self.drag_distance > 80))
+            if flung:
+                self._open_chat()
         elif self.drag:
             self._tap()
         self.drag = None
@@ -732,7 +780,7 @@ class FloatingJawn:
         return {
             "listening": 1 if self.listening else 0,
             "groups": [
-                {"head": "Status", "items": [
+                {"head": "Status", "submenu": True, "items": [
                     {"id": "status:active", "label": "Active", "kind": "radio"},
                     {"id": "status:calm", "label": "Calm", "kind": "radio"},
                     {"id": "status:idle", "label": "Idle", "kind": "radio"},
@@ -748,6 +796,7 @@ class FloatingJawn:
                      "label": "Set as number 1 position", "kind": "radio"},
                 ]},
                 {"head": None, "items": [
+                    {"id": "chat:open", "label": "Chat", "kind": "item"},
                     {"id": "outfit:next", "label": "Change outfit", "kind": "item"},
                     {"id": "listen:toggle",
                      "label": "Stop listening" if self.listening else "Start listening",
@@ -772,6 +821,28 @@ class FloatingJawn:
             return self.surface != "webui"
         return False
 
+    def _menu_add_items(self, menu, items):
+        radio_group = None
+        for item in items or []:
+            item = item if isinstance(item, dict) else {}
+            row_id = str(item.get("id") or "")
+            if not row_id:
+                continue
+            text = str(item.get("label") or row_id)
+            if item.get("kind") == "radio":
+                if radio_group is None:
+                    row = Gtk.RadioMenuItem(label=text)
+                    radio_group = row
+                else:
+                    row = Gtk.RadioMenuItem.new_with_label_from_widget(
+                        radio_group, text)
+                row.set_active(self._menu_checked(row_id))
+            else:
+                row = Gtk.MenuItem(label=text)
+            row.connect("activate",
+                        lambda _w, action=row_id: self._menu_act(action))
+            menu.append(row)
+
     def _menu(self, event):
         spec = self._menu_spec()
         self.surface = str(spec.get("surface") or self.surface or "desktop")
@@ -779,31 +850,22 @@ class FloatingJawn:
         groups = spec.get("groups") or []
         for index, group in enumerate(groups):
             group = group if isinstance(group, dict) else {}
-            head = group.get("head")
-            if head:
-                title = Gtk.MenuItem(label=str(head))
-                title.set_sensitive(False)
-                menu.append(title)
-            radio_group = None
-            for item in group.get("items") or []:
-                item = item if isinstance(item, dict) else {}
-                row_id = str(item.get("id") or "")
-                if not row_id:
-                    continue
-                text = str(item.get("label") or row_id)
-                if item.get("kind") == "radio":
-                    if radio_group is None:
-                        row = Gtk.RadioMenuItem(label=text)
-                        radio_group = row
-                    else:
-                        row = Gtk.RadioMenuItem.new_with_label_from_widget(
-                            radio_group, text)
-                    row.set_active(self._menu_checked(row_id))
-                else:
-                    row = Gtk.MenuItem(label=text)
-                row.connect("activate",
-                            lambda _w, action=row_id: self._menu_act(action))
-                menu.append(row)
+            if group.get("submenu"):
+                head = str(group.get("head") or "Status")
+                if head == "Status":
+                    head += ": " + self.status.capitalize()
+                parent = Gtk.MenuItem(label=head)
+                submenu = Gtk.Menu()
+                self._menu_add_items(submenu, group.get("items") or [])
+                parent.set_submenu(submenu)
+                menu.append(parent)
+            else:
+                head = group.get("head")
+                if head:
+                    title = Gtk.MenuItem(label=str(head))
+                    title.set_sensitive(False)
+                    menu.append(title)
+                self._menu_add_items(menu, group.get("items") or [])
             if index < len(groups) - 1:
                 menu.append(Gtk.SeparatorMenuItem())
         menu.show_all()
@@ -815,6 +877,9 @@ class FloatingJawn:
             return
         if row_id.startswith("status:"):
             self._set_status(row_id.split(":", 1)[1])
+            return
+        if row_id == "chat:open":
+            self._open_chat()
             return
         if row_id == "position:pin":
             self._pin_position()
@@ -966,6 +1031,16 @@ class FloatingJawn:
         else:
             os.system("xdg-open '%s' >/dev/null 2>&1 &" % self._manager_url())
 
+    def _open_chat(self):
+        # The page owns the Guide panel; the manager forwards one generic chat
+        # frame to it, and this brings the desktop window forward to show it.
+        try:
+            self.client.post_form("/manager/sound/wake/chat", {"open": 1})
+        except Exception:
+            pass
+        self._open_desktop()
+        self.show_bubble("Opening the chat.")
+
     def _on_window_press(self, _widget, event):
         self._bubble_interacted()
         if event.button == 3:
@@ -1001,9 +1076,13 @@ class FloatingJawn:
         if not self.listening:
             self.portrait.get_style_context().remove_class("listening")
             self.portrait.get_style_context().remove_class("hearing")
+            if self.dot:
+                self.dot.hide()
             self._stop_pulse()
             return
         self.portrait.get_style_context().add_class("listening")
+        if self.dot:
+            self.dot.show()
         self._start_pulse()
         if self.capturing:
             self.portrait.get_style_context().add_class("hearing")

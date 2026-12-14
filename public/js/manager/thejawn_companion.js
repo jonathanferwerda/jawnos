@@ -343,6 +343,9 @@ var thejawnCompanionGazeIdleMs = 2500;
 var THEJAWN_DRAG_RAGE_MS = 10000;
 var THEJAWN_DRAG_MEDIUM = 0.25;
 var THEJAWN_DRAG_FAST = 0.80;
+var THEJAWN_FLING_SPEED = 0.70;
+var THEJAWN_FLING_QUICK_MS = 300;
+var THEJAWN_FLING_QUICK_PX = 80;
 
 /* Rapid pointer movement over him is a chase. A meter fills while the pointer
    is over him and moving fast, cools when it slows or wanders away, and at the
@@ -1321,6 +1324,9 @@ function thejawnCompanionArmDrag(el) {
 	var finish = function (e) {
 		if (!press) { return; }
 		var wasMoved = press.moved;
+		var speed = press.speed;
+		var startedAt = press.startedAt;
+		var movedPx = thejawnCompanionMovedPx;
 		press = null;
 		thejawnCompanionDragStartedAt = 0;
 		thejawnCompanionDragReactionState = '';
@@ -1339,6 +1345,12 @@ function thejawnCompanionArmDrag(el) {
 			   the bubble. The distance is left standing (a new press clears it),
 			   and this window covers the click either way. */
 			thejawnCompanionSuppressClickUntil = Date.now() + 350;
+			/* A fling is the old pseudonym gesture: a quick, fast throw. It
+			   opens the chat panel instead of only choosing a new spot. */
+			var flung = speed >= THEJAWN_FLING_SPEED
+				|| (Date.now() - startedAt < THEJAWN_FLING_QUICK_MS
+					&& movedPx > THEJAWN_FLING_QUICK_PX);
+			if (flung) { thejawnCompanionOpen(); }
 		}
 	};
 	el.on('pointerup pointercancel', finish);
@@ -2976,6 +2988,8 @@ function thejawnCompanionSetStatus(status) {
 /* The status menu itself: right-click on a desk, long-press on a phone (the
    shell's long-press helper dispatches the same contextmenu event). */
 var thejawnCompanionMenu = null;
+var thejawnCompanionSubmenu = null;
+var thejawnCompanionSubmenuTimer = null;
 
 /* The person's number 1 position: where he should stand by default, chosen by
    hand from the menu. It is written as the manual spot (which the home target
@@ -3033,7 +3047,17 @@ function thejawnCompanionMenuLabel(text) {
 	return (typeof jawnosT == 'function') ? jawnosT(text) : text;
 }
 
+function thejawnCompanionMenuSubmenuClose() {
+	clearTimeout(thejawnCompanionSubmenuTimer);
+	thejawnCompanionSubmenuTimer = null;
+	if (thejawnCompanionSubmenu) {
+		thejawnCompanionSubmenu.remove();
+		thejawnCompanionSubmenu = null;
+	}
+}
+
 function thejawnCompanionMenuClose() {
+	thejawnCompanionMenuSubmenuClose();
 	if (thejawnCompanionMenu) { thejawnCompanionMenu.remove(); thejawnCompanionMenu = null; }
 }
 
@@ -3044,7 +3068,7 @@ function thejawnCompanionMenuClose() {
 var thejawnCompanionMenuFallbackSpec = {
 	listening: 0,
 	groups: [
-		{ head: 'Status', items: [
+		{ head: 'Status', submenu: 1, items: [
 			{ id: 'status:active', label: 'Active', kind: 'radio' },
 			{ id: 'status:calm', label: 'Calm', kind: 'radio' },
 			{ id: 'status:idle', label: 'Idle', kind: 'radio' }
@@ -3057,6 +3081,7 @@ var thejawnCompanionMenuFallbackSpec = {
 			{ id: 'position:pin', label: 'Set as number 1 position', kind: 'radio' }
 		] },
 		{ head: null, items: [
+			{ id: 'chat:open', label: 'Chat', kind: 'item' },
 			{ id: 'outfit:next', label: 'Change outfit', kind: 'item' },
 			{ id: 'listen:toggle', label: 'Start listening', kind: 'item' },
 			{ id: 'open:webui', label: 'Open WebUI', kind: 'item' },
@@ -3125,6 +3150,7 @@ function thejawnCompanionNextOutfit() {
 
 function thejawnCompanionMenuAct(id) {
 	if (!id) { return; }
+	if (id === 'chat:open') { thejawnCompanionOpen(); return; }
 	if (id.indexOf('status:') === 0) { thejawnCompanionSetStatus(id.slice(7)); return; }
 	if (id === 'position:pin') { thejawnCompanionPinFirst(); return; }
 	if (id === 'outfit:next') { thejawnCompanionNextOutfit(); return; }
@@ -3196,6 +3222,70 @@ function thejawnCompanionOpenDesktop() {
 	thejawnBubbleShowLocal('The JawnOS desktop app is on the computer.', false);
 }
 
+function thejawnCompanionMenuRow(item, el) {
+	var id = String(item.id || '');
+	if (!id) { return null; }
+	var radio = item.kind === 'radio';
+	var checked = radio && thejawnCompanionMenuChecked(id, el);
+	var row = $('<button type="button" class="thejawn_companion_menu_row"></button>')
+		.attr('role', radio ? 'menuitemradio' : 'menuitem')
+		.attr('data-menu-id', id)
+		.attr('aria-checked', radio ? (checked ? 'true' : 'false') : null);
+	if (radio) {
+		row.append($('<span class="thejawn_companion_menu_check" aria-hidden="true"></span>')
+			.text(checked ? '\u2713' : ''));
+	}
+	row.append($('<span class="thejawn_companion_menu_name"></span>')
+		.text(thejawnCompanionMenuLabel(item.label || id)));
+	return row;
+}
+
+function thejawnCompanionSubmenuCloseSoon() {
+	clearTimeout(thejawnCompanionSubmenuTimer);
+	thejawnCompanionSubmenuTimer = setTimeout(function () {
+		thejawnCompanionSubmenuTimer = null;
+		thejawnCompanionMenuSubmenuClose();
+	}, 180);
+}
+
+/* A submenu opens toward the side that has room: right of the parent row,
+   or left when the right edge is too near; it is clamped vertically too. */
+function thejawnCompanionMenuSubmenuShow(parent, group, el) {
+	thejawnCompanionMenuSubmenuClose();
+	var items = (group && group.items) || [];
+	if (!items.length) { return; }
+	var menu = $('<div class="thejawn_companion_menu thejawn_companion_submenu" role="menu"></div>');
+	for (var i = 0; i < items.length; i++) {
+		var row = thejawnCompanionMenuRow(items[i] || {}, el);
+		if (row) { menu.append(row); }
+	}
+	menu.on('click', '.thejawn_companion_menu_row', function (e) {
+		e.preventDefault();
+		e.stopPropagation();
+		var id = $(this).attr('data-menu-id');
+		thejawnCompanionMenuClose();
+		thejawnCompanionMenuAct(id);
+	});
+	menu.on('mouseenter', function () {
+		clearTimeout(thejawnCompanionSubmenuTimer);
+		thejawnCompanionSubmenuTimer = null;
+	});
+	menu.on('mouseleave', thejawnCompanionSubmenuCloseSoon);
+	$('body').append(menu);
+	var parentBox = parent[0].getBoundingClientRect();
+	var w = menu.outerWidth() || 150;
+	var h = menu.outerHeight() || 120;
+	var vw = (typeof window !== 'undefined' && window.innerWidth) ? window.innerWidth : $(window).width();
+	var vh = (typeof window !== 'undefined' && window.innerHeight) ? window.innerHeight : $(window).height();
+	var left = parentBox.right + 4;
+	if (left + w > vw - 8) { left = parentBox.left - w - 4; }
+	left = Math.max(8, Math.min(left, vw - w - 8));
+	var top = parentBox.top;
+	if (top + h > vh - 8) { top = Math.max(8, vh - h - 8); }
+	menu.css({ left: left + 'px', top: top + 'px' });
+	thejawnCompanionSubmenu = menu;
+}
+
 function thejawnCompanionMenuRender(spec, x, y) {
 	var el = thejawnCompanionEl();
 	if (!el.length || !el[0]) { return; }
@@ -3205,39 +3295,59 @@ function thejawnCompanionMenuRender(spec, x, y) {
 	var menu = $('<div class="thejawn_companion_menu" role="menu"></div>');
 	for (var g = 0; g < groups.length; g++) {
 		var group = groups[g] || {};
-		if (group.head) {
-			menu.append($('<div class="thejawn_companion_menu_head"></div>')
-				.text(thejawnCompanionMenuLabel(group.head)));
-		}
-		var items = group.items || [];
-		for (var i = 0; i < items.length; i++) {
-			var item = items[i] || {};
-			var id = String(item.id || '');
-			if (!id) { continue; }
-			var radio = item.kind === 'radio';
-			var checked = radio && thejawnCompanionMenuChecked(id, el);
-			var row = $('<button type="button" class="thejawn_companion_menu_row"></button>')
-				.attr('role', radio ? 'menuitemradio' : 'menuitem')
-				.attr('data-menu-id', id)
-				.attr('aria-checked', radio ? (checked ? 'true' : 'false') : null);
-			if (radio) {
-				row.append($('<span class="thejawn_companion_menu_check" aria-hidden="true"></span>')
-					.text(checked ? '\u2713' : ''));
+		if (group.submenu) {
+			var label = String(group.head || 'Status');
+			if (group.head === 'Status') {
+				var status = thejawnCompanionStatus();
+				label += ': ' + status.charAt(0).toUpperCase() + status.slice(1);
 			}
-			row.append($('<span class="thejawn_companion_menu_name"></span>')
-				.text(thejawnCompanionMenuLabel(item.label || id)));
-			menu.append(row);
+			var parent = $('<button type="button" class="thejawn_companion_menu_row thejawn_companion_menu_parent"></button>')
+				.attr('role', 'menuitem')
+				.attr('aria-haspopup', 'true')
+				.data('submenu-group', group);
+			parent.append($('<span class="thejawn_companion_menu_name"></span>')
+				.text(thejawnCompanionMenuLabel(label)));
+			parent.append($('<span class="thejawn_companion_menu_arrow" aria-hidden="true">\u203a</span>'));
+			parent.on('mouseenter', function () {
+				clearTimeout(thejawnCompanionSubmenuTimer);
+				thejawnCompanionMenuSubmenuShow($(this), $(this).data('submenu-group'), el);
+			});
+			parent.on('mouseleave', thejawnCompanionSubmenuCloseSoon);
+			parent.on('click', function (e) {
+				e.preventDefault();
+				e.stopPropagation();
+				thejawnCompanionMenuSubmenuShow($(this), $(this).data('submenu-group'), el);
+			});
+			menu.append(parent);
+		}
+		else {
+			if (group.head) {
+				menu.append($('<div class="thejawn_companion_menu_head"></div>')
+					.text(thejawnCompanionMenuLabel(group.head)));
+			}
+			var items = group.items || [];
+			for (var i = 0; i < items.length; i++) {
+				var row = thejawnCompanionMenuRow(items[i] || {}, el);
+				if (row) { menu.append(row); }
+			}
 		}
 		if (g < groups.length - 1) {
 			menu.append($('<div class="thejawn_companion_menu_sep" role="separator"></div>'));
 		}
 	}
 	menu.on('click', '.thejawn_companion_menu_row', function (e) {
+		if ($(this).hasClass('thejawn_companion_menu_parent')) { return; }
 		e.preventDefault();
 		e.stopPropagation();
 		var id = $(this).attr('data-menu-id');
+		if (!id) { return; }
 		thejawnCompanionMenuClose();
 		thejawnCompanionMenuAct(id);
+	});
+	menu.on('mouseleave', thejawnCompanionSubmenuCloseSoon);
+	menu.on('mouseenter', function () {
+		clearTimeout(thejawnCompanionSubmenuTimer);
+		thejawnCompanionSubmenuTimer = null;
 	});
 	$('body').append(menu);
 	var w = menu.outerWidth() || 160;
@@ -3578,6 +3688,11 @@ function thejawnVoiceState(data) {
 if (typeof document !== 'undefined' && document.addEventListener) {
 	document.addEventListener('jawnos:voice', function (e) {
 		thejawnVoiceState(e && e.detail ? e.detail : {});
+	});
+	/* The native overlay asks for the Guide chat through the manager; the
+	   page owns the panel, so this is the one place it opens. */
+	document.addEventListener('jawnos:chat', function () {
+		thejawnCompanionOpen();
 	});
 }
 

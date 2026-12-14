@@ -401,6 +401,7 @@ sub voice_companion_menu {
 		groups => [
 			{
 				head => 'Status',
+				submenu => 1,
 				items => [
 					{ id => 'status:active', label => 'Active', kind => 'radio' },
 					{ id => 'status:calm',   label => 'Calm',   kind => 'radio' },
@@ -423,6 +424,7 @@ sub voice_companion_menu {
 			{
 				head => undef,
 				items => [
+					{ id => 'chat:open', label => 'Chat', kind => 'item' },
 					{ id => 'outfit:next', label => 'Change outfit', kind => 'item' },
 					{ id => 'listen:toggle',
 					  label => $listening ? 'Stop listening' : 'Start listening',

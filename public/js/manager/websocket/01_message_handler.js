@@ -364,6 +364,13 @@ function wsMessageDispatch(raw) {
 				document.dispatchEvent(new CustomEvent('jawnos:voice', { detail: data }));
 			} catch (e) {}
 		}
+		else if (data['type'] == 'chat') {
+			/* The native overlay asks for the Guide chat; the companion
+			   feature owns the panel and opens it on this generic event. */
+			try {
+				document.dispatchEvent(new CustomEvent('jawnos:chat', { detail: data }));
+			} catch (e) {}
+		}
 		else if (data['type'] == 'notification') {
 			// Our own card, not the browser's Notification: the desktop showed
 			// the browser's only sometimes, and it cannot be themed, searched or
