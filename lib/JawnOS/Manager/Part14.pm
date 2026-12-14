@@ -709,13 +709,16 @@ sub manager_reset($c) {
 					$need_s = 10 if $need_s < 10;
 					$need_s = 60 if $need_s > 60;
 					if ($heard_s < $need_s) {
+						# The row goes, and the stop write below finds nothing to
+						# update, so a skip leaves no appointment behind on this
+						# machine or on any peer the tombstone reaches. The header
+						# still renders after the write, as every press does.
 						&subs::records_tombstone($app, $o->{'uuid'});
-						($appt_header, $header_appts) = &subs::appt_header_printer({ app => $app, timestamp => $timestamp, skip_toggle => 1 });
-						$seg->('play_drop');
-						next;
 					}
-					$play_data->{'played'} = 1;
-					$stop_data = eval { encode_json($play_data) } || $stop_data;
+					else {
+						$play_data->{'played'} = 1;
+						$stop_data = eval { encode_json($play_data) } || $stop_data;
+					}
 				}
 			}
 			if ($seen eq 'yes') {
