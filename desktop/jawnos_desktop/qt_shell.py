@@ -547,10 +547,15 @@ def device_seed_js(host, port, base=None):
             "}catch(e){}})()" % json.dumps(value))
 
 
+# The desktop app takes updates through the press-to-update pill, never by
+# reloading a hidden page: a background reload can take the glass from another
+# window. The marker is read by jawnosUpdateAutoReload() in the page.
+_DESKTOP_POLICY_JS = (
+    "try { window.jawnos_desktop_app = true; } catch (e) {}")
+
 # Sets every migrated key, once, then marks the profile so a later Qt run does
 # not overwrite what the person changed here.
-_MIGRATE_JS = """
-(function () {
+_MIGRATE_JS = """(function () {
   try {
     if (localStorage.getItem('__jawn_qt_migrated')) { return 'already'; }
     var data = %s;
@@ -2770,8 +2775,13 @@ def main(argv=None):
     # itself (nothing loads before the view's setUrl at the end of main).
     new_window_handler["open"] = open_new_window
 
+    desktop_js = device_seed_js(host, port) if manager else ""
+    if desktop_js:
+        desktop_js += "\n"
+    desktop_js += _DESKTOP_POLICY_JS
+
     install_bridge(page, view, host or "", manager_base,
-                   device_seed_js(host, port) if manager else "",
+                   desktop_js,
                    native_origin=url_origin(manager) if manager else "",
                    native_local=bool(manager))
 

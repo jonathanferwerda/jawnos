@@ -566,6 +566,14 @@ class WebViewPanel(Gtk.Box):
                 WebKit2.UserScriptInjectionTime.START,
                 None, None,
             ))
+            # The app takes updates through the pill, not by reloading a hidden
+            # page: a background reload can take the glass from another window.
+            content.add_script(WebKit2.UserScript.new(
+                "try { window.jawnos_desktop_app = true; } catch (e) {}",
+                WebKit2.UserContentInjectedFrames.TOP_FRAME,
+                WebKit2.UserScriptInjectionTime.START,
+                None, None,
+            ))
             # A peer Manager's page has its own origin and therefore its own
             # localStorage. Seed this install's device id there, so the peer's
             # app-required page can ask this app to sign its login instead of

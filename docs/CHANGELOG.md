@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-14
 
+- v0.1.5917 - desktop: desktop updates follow content, and a hidden page cannot take focus to reload
 - v0.1.5916 - menus: grow upward at the foot and ignore presses inside
 - v0.1.5915 - desktop: the fling boomerangs before the bubble, and only a real throw flings
 - v0.1.5914 - phone companion: listen for real and step aside on the frame

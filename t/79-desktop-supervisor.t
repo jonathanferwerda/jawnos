@@ -118,7 +118,7 @@ like($core, qr/if git_update_in_progress\(\):/, 'and skips the version restart w
 my $python = qx{python3 --version 2>/dev/null};
 
 SKIP: {
-	skip 'python3 is not installed', 9 unless $python;
+	skip 'python3 is not installed', 13 unless $python;
 
 	my $dir = tempdir(CLEANUP => 1);
 	my $state = tempdir(CLEANUP => 1);
@@ -127,7 +127,6 @@ SKIP: {
 import os
 import sys
 import time
-
 os.environ['HOME'] = sys.argv[2]
 os.environ['XDG_STATE_HOME'] = sys.argv[2]
 os.environ['XDG_DATA_HOME'] = sys.argv[2] + '/data'
@@ -174,6 +173,31 @@ print('gitidle:' + str(core.version_mismatch('/x')))
 core.version_mismatch = lambda d: ('1.0', '1.1')
 core.restart_all = lambda d, with_ble=True: (True, 'restarted')
 print('stale:' + core.restart_if_stale('/x')[0])
+
+# The desktop self-update must not restart on a VERSION bump when the desktop
+# tree's content did not move. A touch changes the mtime; the content stamp
+# stays put, while a real edit moves it.
+stamp_root = os.path.join(sys.argv[2], 'stamp_tree')
+os.makedirs(stamp_root, exist_ok=True)
+stamp_file = os.path.join(stamp_root, 'a.py')
+open(stamp_file, 'w').write('one')
+s1 = core._tree_stamp(stamp_root)
+os.utime(stamp_file, None)
+s2 = core._tree_stamp(stamp_root)
+open(stamp_file, 'w').write('two')
+s3 = core._tree_stamp(stamp_root)
+print('stampsame:' + str(s1 == s2))
+print('stampchange:' + str(s1 != s3))
+
+core.repo_desktop_ready = lambda s: True
+core.repo_desktop_dir = lambda s: stamp_root
+core.desktop_version = lambda d: (2, '0.0.2')
+core.installed_info = lambda: {'stamp': s1, 'versionCode': 1}
+open(stamp_file, 'w').write('one')
+os.utime(stamp_file, None)
+print('autosame:' + str(core.auto_update_available({'jawn_dir': '/x'})))
+open(stamp_file, 'w').write('two')
+print('autochanged:' + str(core.auto_update_available({'jawn_dir': '/x'})))
 PY
 
 	open(my $fh, '-|', 'python3', $py, $root, $state) or die "python3: $!\n";
@@ -188,6 +212,10 @@ PY
 	like($out, qr/^gitidle:\('1\.0', '1\.1'\)$/m, 'once the marker is stale the restart proceeds');
 	like($out, qr/^data:\Q$state\E\/data$/m, 'the data root honours XDG_DATA_HOME as before');
 	like($out, qr/^split:True$/m, 'core re-exports the split modules');
+	like($out, qr/^stampsame:True$/m, 'a touched desktop tree keeps its content stamp');
+	like($out, qr/^stampchange:True$/m, 'a real desktop edit moves the content stamp');
+	like($out, qr/^autosame:None$/m, 'a VERSION bump with no desktop change does not restart the app');
+	like($out, qr/^autochanged:\('0\.0\.2', 2\)$/m, 'a real desktop change is offered to the self-update');
 }
 
 done_testing();

@@ -1540,6 +1540,7 @@ SKIP: {
 like($qt, qr/QSystemTrayIcon/, 'the shell keeps a tray');
 like($qt, qr/class Supervisor/, 'and supervises jawn');
 like($qt, qr/auto_update_available/, 'including the desktop self-update');
+like($qt, qr/jawnos_desktop_app/, 'the desktop page is marked pill-only');
 like($qt, qr/version_mismatch/, 'and the version restart');
 like($qt, qr/core\.jawn_health\(jawn_dir, timeout=3\.0\)/,
 	'the supervisor asks the health route, not just the port');

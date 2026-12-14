@@ -31,6 +31,8 @@ like($reload, qr/function jawnosUpdateAutoReload\(\)/,
 	'a single reader answers whether auto-reload is on');
 like($reload, qr/localStorage\.getItem\('jawnos_update_autoreload'\) === 'on'/,
 	'it reads the namespaced per-device key and treats absent as off');
+like($reload, qr/window\.jawnos_desktop_app/,
+	'the desktop app is pill-only, so a hidden page cannot take the glass');
 
 # --- off waits for the press; hidden takes it only with Auto-reload --------
 like($reload, qr/var auto = jawnosUpdateAutoReload\(\);/,
@@ -137,6 +139,8 @@ like($help, qr/even when its window is covered or otherwise unfocused/,
 	'off waits even when the window is not in focus');
 like($help, qr/On makes a hidden tab take the update at once/,
 	'and says Auto-reload takes a hidden tab');
+like($help, qr/The desktop app always uses the pill/,
+	'the desktop app cannot auto-reload, so it cannot take focus');
 like($tpl, qr/Off: the page always waits for the press/,
 	'the setting hint matches the help');
 

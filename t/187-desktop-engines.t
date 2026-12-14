@@ -125,6 +125,7 @@ is(scalar(@view_reloads), 1,
 
 # --- the GTK shell ------------------------------------------------------------
 like($gtk_shell, qr/require_version\("WebKit2", "4\.1"\)/, 'the view loads WebKitGTK 4.1');
+like($gtk_shell, qr/jawnos_desktop_app/, 'the GTK page is marked pill-only');
 like($gtk_shell, qr/enable-webrtc/, 'and asks the build for WebRTC where it has it');
 like($gtk_shell, qr/_probe_caps/, 'then probes the loaded page for what the build carries');
 like($gtk_shell, qr/evaluate_javascript_finish/, 'reading the probe answer back');

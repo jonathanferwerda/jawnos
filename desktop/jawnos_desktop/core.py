@@ -24,6 +24,7 @@ callers keep one import: ``core_paths`` (paths), ``core_process``
 (login unit) and ``core_shell`` (browser/terminal launch).
 """
 
+import hashlib
 import json
 import os
 import re
@@ -165,18 +166,33 @@ def _walk_installable(root):
 
 
 def _tree_stamp(root):
-    """A stamp that changes when any file in the tree does: newest mtime and
-    the file count."""
-    newest = 0
+    """A content stamp for the app's own tree.
+
+    A git pull or a peer sync rewrites file mtimes even when the bytes did not
+    change. The app's self-update must not restart for that: the stamp hashes
+    the paths and contents, so a pure VERSION bump with an unchanged desktop
+    tree leaves it alone, while a real edit still moves it.
+    """
+    digest = hashlib.sha1()
     count = 0
     for dirpath, dirnames, filenames in _walk_installable(root):
-        for name in filenames:
+        for name in sorted(filenames):
+            path = os.path.join(dirpath, name)
+            rel = os.path.relpath(path, root).replace(os.sep, "/")
             try:
-                newest = max(newest, os.path.getmtime(os.path.join(dirpath, name)))
-                count += 1
+                with open(path, "rb") as fh:
+                    digest.update(rel.encode("utf-8", "replace"))
+                    digest.update(b"\0")
+                    while True:
+                        chunk = fh.read(65536)
+                        if not chunk:
+                            break
+                        digest.update(chunk)
+                    digest.update(b"\0")
             except OSError:
-                pass
-    return "%d-%d" % (int(newest), count)
+                continue
+            count += 1
+    return "content-%s-%d" % (digest.hexdigest(), count)
 
 
 def installed_stamp_path():

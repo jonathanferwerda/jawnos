@@ -373,10 +373,13 @@ the tree when they differ — a code sync (git or a peer tar) replaces the files
 without touching the process, which is how a server could sit on old code while
 its `VERSION` already said the new one. The dashboard runs the same check on its
 own tick and also applies a newer `desktop/` tree and restarts itself, so a
-pushed version lands without pressing **Update app**. That automatic restart is
-tied to a `VERSION` bump, not to a file's modification time: an in-progress edit
-changes the tree stamp but ships nothing, and it must not take the app down.
-**Update app** still applies any edit under `desktop/` on demand.
+pushed desktop change lands without pressing **Update app**. That automatic
+restart follows a change in the desktop tree's **content**, not a manager
+`VERSION` bump: a version bump alone no longer restarts the app, and touching a
+file without changing it does not either. **Update app** still applies any edit
+under `desktop/` on demand. The desktop page always takes its scripts through
+the press-to-update pill, so a hidden page cannot reload itself and take focus
+from another window.
 
 Add `--tray` for a status-tray icon: it carries jawn's state as a coloured dot
 in the corner of the icon — green running, amber starting/restarting, red

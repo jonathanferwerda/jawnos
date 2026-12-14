@@ -38,6 +38,7 @@ let errorHandler = null;
 let prefilter = null;
 const ajaxCalls = [];
 const timers = [];
+const docEvents = {};
 let reloads = 0;
 
 function el() {
@@ -78,9 +79,17 @@ const sandbox = {
 	$: $,
 	console: { log: function () {} },
 	document: {
-		addEventListener: function () {},
+		addEventListener: function (name, fn) {
+			(docEvents[name] = docEvents[name] || []).push(fn);
+		},
+		removeEventListener: function (name, fn) {
+			const a = docEvents[name] || [];
+			const i = a.indexOf(fn);
+			if (i >= 0) { a.splice(i, 1); }
+		},
 		getElementById: function () { return null; },
-		hidden: false
+		hidden: false,
+		hasFocus: function () { return true; }
 	},
 	window: { __jawnSessionReloading: false },
 	location: { reload: function () { reloads++; } },
@@ -157,6 +166,30 @@ ok(sandbox.window.__jawnSessionReloading === true,
 errorHandler(third, 'error', 'Unauthorized');
 ok(timers.length === 0 && reloads === 1,
 	'a further 401 while reloading does nothing');
+
+/* a page in another window must not take the glass to sign in again */
+reloads = 0;
+timers.length = 0;
+sandbox.window.__jawnSessionReloading = false;
+sandbox.window.__jawnSessionReloadPending = null;
+sandbox.document.hidden = true;
+const hidden = {
+	status: 401,
+	jawnos_url: '/manager/poll',
+	jawnos_options: { url: '/manager/poll' },
+	jawnos_auth_retry: 2
+};
+errorHandler(hidden, 'error', 'Unauthorized');
+ok(reloads === 0 && timers.length === 0,
+	'a hidden page defers the session reload');
+ok(typeof sandbox.window.__jawnSessionReloadPending === 'function',
+	'and remembers to take it when the person returns');
+sandbox.document.hidden = false;
+(docEvents.visibilitychange || []).slice().forEach(function (fn) { fn(); });
+ok(timers.length === 1 && timers[0].ms === 400,
+	'returning to the page schedules the one reload');
+timers.shift().fn();
+ok(reloads === 1, 'and reloads then');
 
 process.exit(fails ? 1 : 0);
 JS

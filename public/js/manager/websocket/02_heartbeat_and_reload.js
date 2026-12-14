@@ -562,6 +562,9 @@ function jawnosUpdateNote(text) {
 // focus. On takes a hidden tab at once, and also takes a note already shown if
 // its tab then becomes hidden.
 function jawnosUpdateAutoReload() {
+	// The desktop app is always pill-only: reloading a hidden page there can
+	// take the glass from another window. The webUI keeps the per-device choice.
+	if (typeof window !== 'undefined' && window.jawnos_desktop_app) { return false; }
 	try { return localStorage.getItem('jawnos_update_autoreload') === 'on'; } catch (e) { return false; }
 }
 

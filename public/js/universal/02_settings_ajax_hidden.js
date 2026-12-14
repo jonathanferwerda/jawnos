@@ -308,8 +308,33 @@ $.ajaxSetup({
 			}
 			console.log('session lapsed:', (e.jawnos_url || 'request'));
 			if (!window.__jawnSessionReloading && !document.getElementById('welcome_logo')) {
-				window.__jawnSessionReloading = true;
-				setTimeout(function() { location.reload(); }, 400);
+				var reload = function() {
+					window.__jawnSessionReloading = true;
+					setTimeout(function() { location.reload(); }, 400);
+				};
+				// A page in another window must not take the glass just to sign
+				// in again. Defer the reload until the person returns; a visible,
+				// focused page reloads at once.
+				var away = document.hidden
+					|| (typeof document.hasFocus === 'function' && !document.hasFocus());
+				if (!away) { reload(); }
+				else if (!window.__jawnSessionReloadPending) {
+					var whenBack = function() {
+						if (document.hidden) { return; }
+						if (typeof document.hasFocus === 'function' && !document.hasFocus()) { return; }
+						window.__jawnSessionReloadPending = null;
+						if (document.removeEventListener) {
+							document.removeEventListener('visibilitychange', whenBack);
+							document.removeEventListener('focus', whenBack);
+						}
+						reload();
+					};
+					window.__jawnSessionReloadPending = whenBack;
+					if (document.addEventListener) {
+						document.addEventListener('visibilitychange', whenBack);
+						document.addEventListener('focus', whenBack);
+					}
+				}
 			}
 			return;
 		}
