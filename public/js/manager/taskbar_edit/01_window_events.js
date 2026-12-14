@@ -214,13 +214,23 @@ if (typeof jawnosContextMenuOn == 'function') { jawnosContextMenuOn('.jawnos_tas
 
 // The title bar answers a right-click (or a hold) with the window's own menu,
 // the same one its app icon opens. The icon's own press arrives through the
-// inline jawnosWindowMenuOpen so a phone's tap is not lost to the drag.
+// inline jawnosWindowMenuOpen so a phone's tap is not lost to the drag. A hold
+// that starts on one of the bar's own controls belongs to that control: Maximize
+// (or Restore, Minimize, Close, a quiet control) must not also raise the menu
+// over itself.
 $(document).on('contextmenu', '.wind > .top_navbar', function (e) {
 	e.preventDefault();
+	if ($(e.target).closest('.navbar_buttons, .navbar_quiet').length) { return; }
 	var win = $(this).closest('.wind');
 	if (win.length) { jawnosWindowMenuAt(win, e.clientX, e.clientY); }
 });
 if (typeof jawnosContextMenuOn == 'function') { jawnosContextMenuOn('.wind > .top_navbar'); }
+// The shared long-press timer is set before this delegated handler runs. Clear
+// it when the press starts on a control, so the hold that presses Maximize
+// cannot turn into the window menu 550ms later either.
+$(document).on('touchstart', '.wind > .top_navbar .navbar_buttons, .wind > .top_navbar .navbar_quiet', function () {
+	if (typeof jawnos_context_timer !== 'undefined') { clearTimeout(jawnos_context_timer); }
+});
 
 // any press elsewhere, or Escape, puts it away
 $(document).on('click', function (e) {

@@ -64,6 +64,12 @@ like($events, qr/\.on\('contextmenu', '\.wind > \.top_navbar'/,
 	'a right-click on the title bar opens the same menu');
 like($events, qr/jawnosContextMenuOn\('\.wind > \.top_navbar'\)/,
 	'and a long press on a phone does too');
+# A hold that starts on one of the bar's controls belongs to that control: a
+# phone's Maximize press also raised the window menu over itself.
+like($events, qr/if \(\$\(e\.target\)\.closest\('\.navbar_buttons, \.navbar_quiet'\)\.length\) \{ return; \}/,
+	'a hold on a window control does not open the window menu');
+like($events, qr/\.on\('touchstart', '\.wind > \.top_navbar \.navbar_buttons, \.wind > \.top_navbar \.navbar_quiet'/,
+	'and its long-press timer is cleared before it can fire');
 
 # --- a tap on the icon is not a drag --------------------------------------
 like($fit, qr/cancel: 'input,textarea,button,select,option,\.window_icon_holder,\.window_icon,/,

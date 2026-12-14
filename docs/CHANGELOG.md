@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-14
 
+- v0.1.5883 - phone: a title-bar control press does not raise the window menu
 - v0.1.5881 - workspaces: the switcher close clears the workspace tabs
 - v0.1.5880 - music: the native page takes the shell's object failure and master clock
 - v0.1.5878 - workspaces: the switcher has a corner close, so the phone taskbar and dock are one press away
