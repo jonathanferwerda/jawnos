@@ -160,6 +160,19 @@ function musicRemoteVolume() {
 	// graph stays at full gain; the remote must hear that level too, not 1.
 	return (musicSystemWired ? musicSystemLevel : master_volume) * musicChannelGain;
 }
+// One answer from the volume panel, applied to the running player. The launcher's
+// music channel is a live gain on everything this player makes, so a fader moved
+// in the Sound window must reach the element (or the engine's transport) without
+// waiting for the page to be shown or reloaded. An unchanged value is left
+// alone, so the watch below cannot repaint a level the person is dragging.
+function musicChannelSet(volume, muted) {
+	var level = parseFloat(volume);
+	if (isNaN(level)) { level = 100; }
+	level = muted ? 0 : Math.max(0, Math.min(1, level / 100));
+	if (Math.abs(level - musicChannelGain) < 0.001) { return; }
+	musicChannelGain = level;
+	musicVolumeApply();
+}
 // Read the launcher's music channel once at load and again whenever the page is
 // shown, so a slider moved in another window follows. The gain stays 1 until the
 // answer arrives, which is what keeps the autoplay handshake audible; a muted
@@ -168,13 +181,24 @@ function musicChannelRefresh() {
 	$.getJSON('/manager/controller/volume', function (data) {
 		var row = data && data.channels && data.channels.music;
 		if (!row) { return; }
-		var volume = parseFloat(row.volume);
-		if (isNaN(volume)) { volume = 100; }
-		musicChannelGain = row.muted ? 0 : Math.max(0, Math.min(1, volume / 100));
-		musicVolumeApply();
+		musicChannelSet(row.volume, row.muted);
 	});
 }
-$(function () { musicChannelRefresh(); });
+// The Sound window is another window of this same page, and stacking it in front
+// of the player does not fire visibilitychange: a fader moved there used to sit
+// unseen until a reload, so the music slider did nothing while the film played.
+// Ask while a Music window is open, front or behind; musicChannelSet() ignores an
+// unchanged answer, so the cost is one small request every few seconds.
+var musicChannelInterval = null;
+function musicChannelWatch() {
+	clearInterval(musicChannelInterval);
+	musicChannelInterval = setInterval(function() {
+		if (document.hidden) { return; }
+		if (!musicPick('#music').length) { return; }
+		musicChannelRefresh();
+	}, 5000);
+}
+$(function () { musicChannelRefresh(); musicChannelWatch(); });
 var musicGraphTrying = false;
 function musicVolumeApply() {
 	if (!tree || !tree.sound) { return; }

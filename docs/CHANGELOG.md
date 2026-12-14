@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-14
 
+- v0.1.5890 - music: the app music fader is a live gain on the player
 - v0.1.5889 - music: the engine-primary picture takes the native host, and a portless show falls back
 - v0.1.5888 - desktop: a fling keeps Jawn in place and opens only that machine's chat
 - v0.1.5886 - workspaces: the switcher close clears the tabs and the panel z-order

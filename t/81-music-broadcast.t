@@ -1,4 +1,4 @@
-# tests-for: lib/JawnOS/Domain/Format.pm lib/JawnOS/Manager/Part04.pm perl/Music.pl perl/Music/ perl/help.pl perl/help/ perl/language.pl perl/language/ public/css/music.css public/js/music.js templates/
+# tests-for: lib/JawnOS/Domain/Format.pm lib/JawnOS/Manager/Part04.pm perl/Music.pl perl/Music/ perl/help.pl perl/help/ perl/language.pl perl/language/ public/css/music.css public/js/music.js public/js/manager/sound/03_apps.js templates/
 # covers:    A remote output that is down used to stay enabled forever: the saved setting still said on, so the stream kept...
 
 use strict;
@@ -20,6 +20,7 @@ use RepoSource;
 
 my $root = repo_root();
 my $js = read_file("$root/public/js/music.js");
+my $sound_apps = read_file("$root/public/js/manager/sound/03_apps.js");
 my $template = read_file("$root/templates/apps/music/music.html.ep");
 my $css = read_file("$root/public/css/music.css");
 my $music = music_source();
@@ -168,11 +169,22 @@ like($help, qr/\$topic\{'music'\} = \{[\s\S]{0,60000}?broadcasting[\s\S]{0,60000
 # its level deciders. It starts at 1 so the autoplay handshake is never silenced
 # before the first answer, and the channel is read again when the page returns.
 like($js, qr/var musicChannelGain = 1;/, 'the music channel gain starts at one');
+like($js, qr/function musicChannelSet\(volume, muted\)/, 'one setter applies a channel answer');
+like($js, qr/level = muted \? 0 : Math\.max\(0, Math\.min\(1, level \/ 100\)\)/,
+	'a muted channel is a zero gain');
+like($js, qr/if \(Math\.abs\(level - musicChannelGain\) < 0\.001\) \{ return; \}/,
+	'an unchanged channel is left alone');
 like($js, qr/function musicChannelRefresh\(\)/, 'a refresh reads the launcher channel');
 like($js, qr#\$\.getJSON\('/manager/controller/volume'#, 'from the volume panel endpoint');
 like($js, qr/var row = data && data\.channels && data\.channels\.music;/,
 	'it reads the music channel row');
-like($js, qr/musicChannelGain = row\.muted \? 0 : /, 'a muted channel is a zero gain');
+like($js, qr/musicChannelSet\(row\.volume, row\.muted\)/,
+	'the refresh applies it to the running player');
+like($js, qr/function musicChannelWatch\(\)/, 'a watch follows the channel while a window is open');
+like($js, qr/if \(!musicPick\('#music'\)\.length\) \{ return; \}/,
+	'the watch follows an open Music window, front or behind');
+like($sound_apps, qr/musicChannelSet\(channels\.music\.volume, channels\.music\.muted\)/,
+	'the Sound apps fader applies the music channel at once');
 like($js, qr/return master_volume \* musicChannelGain;/,
 	'the local level carries the channel gain');
 like($js, qr/return \(musicSystemWired \? musicSystemLevel : master_volume\) \* musicChannelGain;/,

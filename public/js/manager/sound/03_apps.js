@@ -120,6 +120,13 @@ function soundAppsRender(data, win) {
 	var w = soundResolveWindow(win);
 	data = data || {};
 	var channels = data.channels || {};
+	// The Music window is another window of this same page. Its player reads the
+	// launcher's music channel as a live gain, so hand it every fresh reading
+	// here instead of waiting for the player's own watch; this is what makes the
+	// music fader move the picture's sound while it is being dragged.
+	if (channels.music && typeof musicChannelSet == 'function') {
+		musicChannelSet(channels.music.volume, channels.music.muted);
+	}
 	var channelRows = [];
 	$.each(['music', 'phone', 'alarm'], function(i, name) {
 		var channel = channels[name];
