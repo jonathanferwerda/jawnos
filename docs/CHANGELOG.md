@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-14
 
+- v0.1.5859 - downloads: the app release names 0.118.419 (jawnos-app-1417-0.118.419.apk)
 - v0.1.5858 - workspaces: the phone opens a peer Manager through its full-screen view
 - v0.1.5857 - desktop: restore install_bridge after the native video split
 - v0.1.5856 - phone: the overlay face honours the menu pin, changes coat, and steps aside
