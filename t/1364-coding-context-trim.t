@@ -5,8 +5,10 @@
 #           them whole, with a sticky elision boundary that makes the prompt
 #           append-only between compactions, a cap sized from the role's context
 #           and a staged action kept verbatim; the window a pass hands to the
-#           next pass so a follow-up run extends the last request; and the trim
-#           counters the run view carries and the panel's window line draws.
+#           next pass so a follow-up run extends the last request, and the
+#           thinking slot that keeps the boundary call in the same cache slot;
+#           and the trim counters the run view carries and the panel's window
+#           line draws.
 
 use strict;
 use warnings;
@@ -70,10 +72,14 @@ like($loader_src, qr/agent_store_window_save agent_store_window_load agent_store
 	'and the window store is in the AgentStore map');
 like($coding_src, qr/agent_store_window_load\(\$conversation\)/,
 	'a run reads the carried window before it builds its history');
-like($coding_src, qr/agent_store_window_save\(\$conversation, \$history_sent, \$window_turns, \$id\)/,
-	'and hands its own window to the next pass');
+like($coding_src, qr/agent_store_window_save\(\$conversation, \$history_sent, \$window_turns, \$id, \$history_thinking\)/,
+	'and hands the next pass its window and the thinking slot of its last call');
 like($coding_src, qr/agent_store_window_forget\(\$conversation\)/,
 	'a compaction drops the window it replaced');
+like($coding_src, qr/\$window_used && ref \$carried eq 'HASH'/,
+	'only a carried window seeds the boundary slot');
+like($coding_src, qr/\$think_state\{'first'\} = \$carried->\{'thinking'\}/,
+	'with the level its last call ran at');
 like(read_file("$root/lib/JawnOS/Domain/AgentStore.pm"), qr/sub agent_store_window_save\b/,
 	'the store keeps one window per conversation');
 
@@ -152,8 +158,9 @@ unlike($staged->{text}, qr/OBS-1-TAIL/, 'its neighbours still elide');
 # provider's prefix cache reaches the prior pass and its observations stay in
 # the prompt.
 my $thread = [ { role => 'user', content => 'first ask' } ];
-my ($pass1, $carry1) = subs::coding_thread_lines(undef, $thread, 'task one');
+my ($pass1, $carry1, $used1) = subs::coding_thread_lines(undef, $thread, 'task one');
 is($carry1, 2, 'a first pass records the thread once its task is saved');
+is($used1, 0, 'and says it did not carry a window');
 is_deeply([ @{$pass1}[ -2 .. -1 ] ], [ 'USER: task one', 'TASK: task one' ],
 	'the task is the last thing the first pass sends');
 my $win1 = subs::coding_model_window($pass1, { cap => 1_000_000 });
@@ -161,9 +168,10 @@ my $win1 = subs::coding_model_window($pass1, { cap => 1_000_000 });
 # The caller saves the task and, when the pass ends, the answer to the thread.
 push @{$thread}, { role => 'user', content => 'task one' };
 push @{$thread}, { role => 'assistant', content => 'first answer' };
-my ($pass2, $carry2) = subs::coding_thread_lines(
-	{ text => $win1->{text}, turns => $carry1 }, $thread, 'task two');
+my ($pass2, $carry2, $used2) = subs::coding_thread_lines(
+	{ text => $win1->{text}, turns => $carry1, thinking => 'high' }, $thread, 'task two');
 my $win2 = subs::coding_model_window($pass2, { cap => 1_000_000 });
+is($used2, 1, 'a follow-up pass says it carried the window');
 is(index($win2->{text}, $win1->{text}), 0,
 	'the second pass extends the first pass window byte for byte');
 like($win2->{text}, qr/^AGENT: first answer$/m, 'it carries the answer saved since');
@@ -172,8 +180,9 @@ is($carry2, 4, 'the next cursor includes the new task');
 
 # A compacted or forgotten thread is shorter than the window's cursor: the
 # window belongs to a history that no longer exists, so rebuild from the thread.
-my ($pass3) = subs::coding_thread_lines(
+my ($pass3, undef, $used3) = subs::coding_thread_lines(
 	{ text => 'OLD-WINDOW', turns => 9 }, $thread, 'task three');
+is($used3, 0, 'a compacted thread says the window was not used');
 unlike(join("\n", @{$pass3}), qr/OLD-WINDOW/, 'a compacted thread drops the stale window');
 like(join("\n", @{$pass3}), qr/^AGENT: first answer$/m, 'and still carries the thread');
 
@@ -184,16 +193,46 @@ my ($pass4) = subs::coding_thread_lines(
 unlike(join("\n", @{$pass4}), qr/OLD-WINDOW/, 'a window 40+ turns behind is dropped');
 unlike(join("\n", @{$pass4}), qr/^USER: turn 1$/m, 'and the old thread head is not replayed');
 
+# ---- the boundary call keeps the pass's cache slot --------------------------
+# The window carries the level its last call ran at. The first call of the next
+# pass takes that slot, so the request extends the predecessor in both bytes
+# and options; the next turn adapts (and may latch) as usual.
+is(subs::coding_thinking_for_turn('high', undef, 0, 6, { first => 'low' }), 'low',
+	'the first call of a pass takes the previous pass slot');
+my %slot = (first => 'max');
+is(subs::coding_thinking_for_turn('high', undef, 0, 6, \%slot), 'max',
+	'even when the configured rung is lower');
+ok(!exists $slot{'first'}, 'the carried slot is consumed once');
+is(subs::coding_thinking_for_turn('high', { action => 'read' }, 1, 6, \%slot), 'low',
+	'the next read-only turn adapts to low');
+is(subs::coding_thinking_for_turn('high', undef, 0, 6, { first => '' }), 'high',
+	'a no-thinking predecessor does not mute the new pass');
+is(subs::coding_thinking_for_turn('high', undef, 0, 6, { first => 'bogus' }), 'high',
+	'an unknown slot falls back to the configured level');
+is(subs::coding_thinking_for_turn('', undef, 0, 6, { first => 'low' }), '',
+	'a disabled thinking switch still sends nothing');
+
 # The window lives beside the run transcripts, one file per conversation.
 {
 	local $ENV{JAWNOS_CODING_TRANSCRIPT_DIR} = "$tmp/windows-store";
-	ok(subs::agent_store_window_save('conv-a', "HISTORY\nTASK: x", 3, 42),
+	ok(subs::agent_store_window_save('conv-a', "HISTORY\nTASK: x", 3, 42, 'high'),
 		'a window is saved');
 	my $back = subs::agent_store_window_load('conv-a');
 	ok(ref $back eq 'HASH', 'and reads back');
 	is($back->{'text'}, "HISTORY\nTASK: x", 'with the exact text');
 	is($back->{'turns'}, 3, 'and its thread cursor');
+	is($back->{'thinking'}, 'high', 'and the thinking slot of its last call');
 	ok(-f "$tmp/windows-store/windows/conv-a.json", 'in the conversation windows directory');
+
+	# A window written before the slot was kept still loads; the run then starts
+	# at its configured level.
+	open my $legacy, '>', "$tmp/windows-store/windows/conv-b.json" or die $!;
+	print $legacy '{"v":1,"text":"OLD\nTASK: y","turns":2}';
+	close $legacy;
+	my $old = subs::agent_store_window_load('conv-b');
+	ok(ref $old eq 'HASH', 'a window without a slot still loads');
+	ok(!exists $old->{'thinking'}, 'and carries no slot');
+
 	ok(subs::agent_store_window_forget('conv-a'), 'it can be forgotten');
 	is(subs::agent_store_window_load('conv-a'), undef, 'and is then absent');
 	is(subs::agent_store_window_forget('conv-a'), 1, 'forgetting an absent window is the goal state');

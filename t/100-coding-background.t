@@ -21,9 +21,11 @@ require JawnOS::Domain::Misc;
 # Ai2 sizes the model window from the role's context and answers the model call;
 # Device2 resolves which provider a model id points at. Both are lazy modules:
 # load them before the stubs below, or a load inside the run would replace the
-# stub with the real call.
+# stub with the real call. The same holds for AgentStore, whose window save the
+# run calls.
 require JawnOS::Domain::Ai2;
 require JawnOS::Domain::Device2;
+require JawnOS::Domain::AgentStore;
 
 sub source {
 	my ($rel) = @_;
@@ -217,8 +219,8 @@ sub run_fake_job {
 			return $window->{$name} ? { %{ $window->{$name} } } : undef;
 		};
 		local *subs::agent_store_window_save = sub {
-			my ($name, $text, $turns) = @_;
-			$window->{$name} = { text => $text, turns => $turns };
+			my ($name, $text, $turns, undef, $thinking) = @_;
+			$window->{$name} = { text => $text, turns => $turns, thinking => $thinking };
 			return 1;
 		};
 		local *Manager::coding_system_prompt = sub { 'system' };
@@ -334,6 +336,8 @@ sub run_fake_job {
 	ok(exists $window{'selftest'}, 'a finished pass saves the window it ended with');
 	like($window{'selftest'}{'text'}, qr/OBSERVATION: read 42 bytes/,
 		'including the observation it gathered');
+	ok(exists $window{'selftest'}{'thinking'},
+		'and the thinking slot of the call that produced it');
 	# The real caller saves the task and the answer to the thread; the stub
 	# conversation store hands the run a copy, so mirror that here.
 	push @{$thread}, { role => 'user', content => 'do it' };

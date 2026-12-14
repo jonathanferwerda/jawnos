@@ -23,9 +23,11 @@ require JawnOS::Domain::Misc;
 # Ai2 sizes the model window from the role's context and answers the model call;
 # Device2 resolves which provider a model id points at. Both are lazy modules:
 # load them before the stubs below, or a load inside the run would replace the
-# stub with the real call.
+# stub with the real call. The same holds for AgentStore, whose window save the
+# run calls.
 require JawnOS::Domain::Ai2;
 require JawnOS::Domain::Device2;
+require JawnOS::Domain::AgentStore;
 
 sub source {
 	my ($rel) = @_;

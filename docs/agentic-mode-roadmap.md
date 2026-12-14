@@ -828,3 +828,18 @@ been exercised. Before this is called done, in the real JawnOS WebUI:
   `t/1364` covers the byte-for-byte second pass, the stale-window fallbacks and
   the store round-trip; `t/100` runs two passes and proves the second still
   sees the first's observation.
+
+- 2026-12-14 — The boundary call keeps the previous pass's cache slot (worktree
+  `coding-cache-boundary-slot`). Carrying the window fixed the context reset
+  (run 235 opened at 106,580 input instead of ~7k), but its first request was
+  still billed at full price — 1% cached, $0.02 — while the next call hit 96%.
+  A new pass opened on the configured thinking rung, and Ollama Cloud keys its
+  prefix cache by that slot (0% on every flip, measured earlier). The window
+  now stores the level the call that produced it ran at
+  (`agent_store_window_save`'s `thinking`), and `coding_thinking_for_turn` takes
+  it from `state->{'first'}` for the first call and consumes it, so the second
+  turn adapts and latches as before. An empty slot (a retry that ran without
+  thinking) and an unknown value fall back to the configured rung, and a
+  disabled switch still sends nothing. The run logs the slot it continues once,
+  so a boundary that still misses can be told from an eviction. `t/1364` covers
+  the slot take, its consumption, and the fallbacks; `t/100` pins the saved slot.

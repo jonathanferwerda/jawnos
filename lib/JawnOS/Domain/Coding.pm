@@ -1222,7 +1222,23 @@ sub coding_conversation_thinking {
 sub coding_thinking_for_turn {
 	my ($level, $last_action, $read_streak, $soft, $state) = @_;
 	$level = &coding_thinking_level($level);
+	# A new pass continues the provider cache slot the previous pass ended in.
+	# The caller puts that call's level in `first`; the first request then
+	# extends the predecessor in both bytes and options instead of flipping
+	# slots, which would pay the whole carried window at full price once (run
+	# 235: 106k prompt, 1% cached, then 96% on the next call). The value is
+	# consumed, so the second turn adapts as usual. An empty `first` is a call
+	# that ran without thinking (a retry); it is ignored rather than muting the
+	# new pass, and an unknown value falls back to the configured level.
+	my $first;
+	if (ref $state eq 'HASH' && exists $state->{'first'}) {
+		$first = $state->{'first'};
+		delete $state->{'first'};
+	}
 	return '' unless length $level;
+	if (defined $first && !ref $first && length $first && &coding_thinking_level($first) eq $first) {
+		return $first;
+	}
 	$soft = (defined $soft && !ref $soft && "$soft" =~ /^\d+$/) ? $soft + 0 : 6;
 	$read_streak = (defined $read_streak && !ref $read_streak && "$read_streak" =~ /^\d+$/)
 		? $read_streak + 0 : 0;
@@ -2502,7 +2518,8 @@ sub coding_window_turn {
 # a compacted or forgotten thread, or a window more than 40 turns behind - it
 # falls back to the recent thread, as before. The task is appended last either
 # way; the returned count is the thread size after the caller saves it, which is
-# what the next run's window cursor will be.
+# what the next run's window cursor will be, and the last flag says whether the
+# carried window was used (only then does its slot apply).
 sub coding_thread_lines {
 	my ($carried, $remembered, $task) = @_;
 	$task = '' unless defined $task && !ref $task;
@@ -2510,6 +2527,7 @@ sub coding_thread_lines {
 	my $count = scalar @thread;
 	my $from = $count > 40 ? $count - 40 : 0;
 	my $base = '';
+	my $used = 0;
 	if (ref $carried eq 'HASH'
 		&& defined $carried->{'text'} && !ref $carried->{'text'} && length $carried->{'text'}
 		&& defined $carried->{'turns'} && !ref $carried->{'turns'} && "$carried->{'turns'}" =~ /^\d+$/) {
@@ -2521,6 +2539,7 @@ sub coding_thread_lines {
 		if ($at <= $count && $count - $at <= 40) {
 			$from = $at;
 			$base = $carried->{'text'};
+			$used = 1;
 		}
 	}
 	my @lines = length $base ? split(/\n/, $base) : ();
@@ -2531,7 +2550,7 @@ sub coding_thread_lines {
 	}
 	push @lines, 'USER: ' . $task;
 	push @lines, 'TASK: ' . $task;
-	return (\@lines, $count + 1);
+	return (\@lines, $count + 1, $used);
 }
 
 # The model window from the run's line stream. Returns { text, chars, full_chars,
@@ -4443,6 +4462,9 @@ sub coding_run_job {
 		# The history text the last call sent. The pass hands it to the next run
 		# in this thread, so its observations (and the provider's cache) survive.
 		my $history_sent = '';
+		# The thinking level of that same call. The window keeps it so the next
+		# pass can start in the same provider cache slot instead of flipping.
+		my $history_thinking = '';
 		my @lines;
 		# The store keeps up to 200 turns; the prompt only needs the recent thread,
 		# so an old conversation cannot grow the model call without bound. A
@@ -4454,7 +4476,7 @@ sub coding_run_job {
 		# a forgotten thread, or a window too far behind falls back to the
 		# recent thread.
 		my $carried = eval { &subs::agent_store_window_load($conversation) };
-		my ($thread_lines, $window_turns) = &coding_thread_lines($carried, $remembered, $task);
+		my ($thread_lines, $window_turns, $window_used) = &coding_thread_lines($carried, $remembered, $task);
 		@lines = @{$thread_lines};
 		# The ask joins the thread before the model runs, not only at the end: a
 		# worker that dies mid-run (a reboot, a kill) must leave the task visible
@@ -4490,6 +4512,18 @@ sub coding_run_job {
 		my $read_streak = 0;
 		my $last_action;
 		my %think_state;
+		# The carried window also carries the level its last call ran at: start
+		# this pass in that slot, so its first request extends the predecessor in
+		# both bytes and options. One log line names the slot, so a boundary that
+		# still misses can be told from an eviction.
+		if ($window_used && ref $carried eq 'HASH') {
+			$think_state{'first'} = $carried->{'thinking'}
+				if exists $carried->{'thinking'} && defined $carried->{'thinking'}
+					&& !ref $carried->{'thinking'};
+			eval { &subs::log_writer('coding run ' . $id . ': pass window of run '
+				. ($carried->{'run'} // '?') . ' continues in thinking slot '
+				. (length($carried->{'thinking'} // '') ? $carried->{'thinking'} : 'none')) };
+		}
 		my $survey_refusals = 0;
 		# Consecutive replies with no usable JSON action (empty or cut off).
 		# The third in a row ends the run; the second forces thinking off,
@@ -4646,6 +4680,7 @@ sub coding_run_job {
 			# After two unusable replies, reasoning may be what cut the JSON:
 			# spend no more of the output budget on it.
 			$turn_thinking = '' if $force_no_thinking;
+			$history_thinking = $turn_thinking;
 			my ($parts, $err) = $timed_model->(
 				$model, $fallback,
 				[ { role => 'system', content => $system },
@@ -4662,6 +4697,7 @@ sub coding_run_job {
 			if (($err || !defined $text || !length $text) && !$empty_retry) {
 				$empty_retry = 1;
 				push @lines, 'INSTRUCTION: The previous reply contained no JSON action. Reply with the single next JSON action object now, and nothing else.';
+				$history_thinking = '';
 				($parts, $err) = $timed_model->(
 					$model, $fallback,
 					[ { role => 'system', content => $system },
@@ -4715,6 +4751,7 @@ sub coding_run_job {
 			if (!$action && !$parse_retry && &coding_looks_like_action($text)) {
 				$parse_retry = 1;
 				push @lines, 'INSTRUCTION: Your previous reply was not one complete JSON action object. Do not use XML or tool-call tags. Reply with exactly one complete action object (a batch of read-only actions counts as one), on one line, and nothing else.';
+				$history_thinking = '';
 				($parts, $err) = $timed_model->(
 					$model, $fallback,
 					[ { role => 'system', content => $system },
@@ -5226,7 +5263,7 @@ sub coding_run_job {
 		# in place; a compaction, a forget, or a thread that shrank past the
 		# cursor makes the reader ignore it.
 		if (length $history_sent) {
-			eval { &subs::agent_store_window_save($conversation, $history_sent, $window_turns, $id) };
+			eval { &subs::agent_store_window_save($conversation, $history_sent, $window_turns, $id, $history_thinking) };
 		}
 		# A run that used its whole budget without a final answer is not a
 		# success: say so, or the panel would show the last step as if the work

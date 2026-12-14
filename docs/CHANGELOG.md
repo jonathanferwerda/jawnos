@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-14
 
+- v0.1.6027 - Coding: start the next pass in the previous call's thinking slot
 - v0.1.6026 - delete and tombstone a music play that never reached the floor
 - v0.1.6024 - count a music play once it passes the floor, not at stop
 - v0.1.6023 - changelog: match the desktop decoder entry to its landed version

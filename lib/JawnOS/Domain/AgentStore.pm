@@ -407,14 +407,17 @@ sub agent_store_window_path {
 }
 
 # Replace the conversation's window in one rename, so a reader never sees half
-# a JSON document. Like the transcript, it must never take a save down.
+# a JSON document. `thinking` is the level the call that produced the text ran
+# at ('' when it ran without thinking), so the next pass can start in the same
+# provider cache slot. Like the transcript, it must never take a save down.
 sub agent_store_window_save {
-	my ($name, $text, $turns, $run) = @_;
+	my ($name, $text, $turns, $run, $thinking) = @_;
 	return 0 unless defined $text && !ref $text;
 	my $path = &agent_store_window_path($name);
 	return 0 unless defined $path && length $path;
 	$turns = (defined $turns && !ref $turns && "$turns" =~ /^\d+$/) ? $turns + 0 : 0;
 	$run = '' unless defined $run && !ref $run;
+	$thinking = (defined $thinking && !ref $thinking) ? "$thinking" : '';
 	my $dir = &agent_store_window_dir();
 	return 0 unless defined $dir && length $dir;
 	my $ok = eval {
@@ -423,11 +426,12 @@ sub agent_store_window_save {
 			return 0 unless -d $dir;
 		}
 		my $json = encode_json({
-			v     => 1,
-			text  => $text,
-			turns => $turns,
-			run   => "$run",
-			at    => &_agent_store_now(),
+			v        => 1,
+			text     => $text,
+			turns    => $turns,
+			run      => "$run",
+			thinking => $thinking,
+			at       => &_agent_store_now(),
 		});
 		my $tmp = $path . '.tmp.' . $$;
 		open my $fh, '>', $tmp or return 0;
@@ -460,6 +464,12 @@ sub agent_store_window_load {
 		return undef unless defined $decoded->{'turns'} && !ref $decoded->{'turns'}
 			&& "$decoded->{'turns'}" =~ /^\d+$/;
 		$decoded->{'turns'} = $decoded->{'turns'} + 0;
+		# A window written before the slot was kept has no `thinking`; the run
+		# then starts at its configured level. Anything non-scalar is ignored.
+		if (exists $decoded->{'thinking'}
+			&& (!defined $decoded->{'thinking'} || ref $decoded->{'thinking'})) {
+			delete $decoded->{'thinking'};
+		}
 		$decoded;
 	};
 	return ref $win eq 'HASH' ? $win : undef;
