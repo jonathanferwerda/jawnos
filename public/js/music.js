@@ -15142,12 +15142,23 @@ function musicVideoMseLogTick() {
 	var ov = m.overlay;
 	var rs = 0, pz = '?', rate = 0;
 	try { if (ov) { rs = ov.readyState || 0; pz = ov.paused ? 1 : 0; rate = ov.playbackRate || 0; } } catch (e) { }
+	// The renderer's own counters, when it has them: a stream can be clean and
+	// the picture still wrong, and these say which side dropped a frame.
+	var dv = -1, tv = -1, wk = -1;
+	try {
+		if (ov && typeof ov.getVideoPlaybackQuality === 'function') {
+			var vq = ov.getVideoPlaybackQuality();
+			dv = vq.droppedVideoFrames; tv = vq.totalVideoFrames;
+		}
+	} catch (e) { }
+	try { if (ov && typeof ov.webkitDecodedFrameCount === 'number') { wk = ov.webkitDecodedFrameCount; } } catch (e) { }
 	musicVideoMseLog('tick file=' + m.file + ' song=' + m.song + ' stream=' + m.stream
 		+ ' span=' + musicVideoMseBufferedSpan().toFixed(1)
 		+ ' queue=' + m.queue.length + ' bytes=' + m.queue_bytes
 		+ ' t=' + t.toFixed(1) + ' rs=' + rs + ' pz=' + pz + ' rate=' + rate
 		+ ' anch=' + (m.anchored ? 1 : 0) + ' held=' + (m.held ? 1 : 0) + ' prim=' + (m.primary ? 1 : 0)
-		+ ' resets=' + (m.resets || 0) + ' drops=' + (m.drops || 0));
+		+ ' resets=' + (m.resets || 0) + ' drops=' + (m.drops || 0)
+		+ ' dv=' + dv + ' tv=' + tv + ' wk=' + wk);
 }
 
 function musicVideoMseSupported(codec, audio, container) {

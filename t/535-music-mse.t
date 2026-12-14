@@ -209,6 +209,8 @@ like($js, qr/musicVideoMseLog\('reset/, 'a reset records the run it dropped');
 like($js, qr/musicVideoMseLog\('(bound|drop)/, 'a bound/drop records the span and queue');
 like($js, qr/musicVideoMseLogTick\(\)/, 'and a periodic tick records the live window');
 like($js, qr/jawnos-mse:/, 'under the MSE log prefix');
+like($js, qr/getVideoPlaybackQuality/, 'the tick reads the renderer frame quality');
+like($js, qr/dv=' \+ dv \+ ' tv=' \+ tv/, 'and logs dropped and total frames');
 like($js, qr/musicVideoMseSongKey/, 'the track identity is part of the run');
 like($js, qr/m\.song = song_key;/, 'and a new row resets the source');
 
