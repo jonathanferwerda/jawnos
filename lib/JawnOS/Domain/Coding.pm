@@ -1234,16 +1234,40 @@ sub coding_conversation_thinking {
 # or stop is a decision), and after any turn that was not a pure look (a
 # patch, a check, a refusal: a decision is likely). Pure.
 sub coding_thinking_for_turn {
-	my ($level, $last_action, $read_streak, $soft) = @_;
+	my ($level, $last_action, $read_streak, $soft, $state) = @_;
 	$level = &coding_thinking_level($level);
 	return '' unless length $level;
 	$soft = (defined $soft && !ref $soft && "$soft" =~ /^\d+$/) ? $soft + 0 : 6;
 	$read_streak = (defined $read_streak && !ref $read_streak && "$read_streak" =~ /^\d+$/)
 		? $read_streak + 0 : 0;
-	return $level unless ref $last_action eq 'HASH';
-	return $level if $read_streak >= $soft;
-	return 'low' if &coding_action_read_only($last_action);
-	return $level;
+	# Once a decision turn escalates the level it sticks for the rest of
+	# the run (when the caller passes a $state hashref to hold it in):
+	# flipping low/high on alternate turns puts each call in a different
+	# provider cache slot, and Ollama Cloud measured 0% cached on every
+	# flip against ~45% when alternating slots (2026-12-14 probe). One
+	# escalation busts the cache once; flipping back and forth busts it
+	# every other call. The first turn keeps the full level without
+	# latching, so a survey that follows still drops to low.
+	if (ref $state eq 'HASH' && length($state->{'latched'} // '')) {
+		return $state->{'latched'};
+	}
+	my $turn;
+	if (ref $last_action ne 'HASH') {
+		$turn = $level;
+	}
+	elsif ($read_streak >= $soft) {
+		$turn = $level;
+	}
+	elsif (&coding_action_read_only($last_action)) {
+		$turn = 'low';
+	}
+	else {
+		$turn = $level;
+	}
+	if (ref $state eq 'HASH' && ref $last_action eq 'HASH' && $turn eq $level) {
+		$state->{'latched'} = $level;
+	}
+	return $turn;
 }
 
 # Remember the choices a conversation made. Only the keys the caller names are
@@ -2801,6 +2825,7 @@ sub coding_run_subagent {
 		my $child_parse_fail_streak = 0;
 		my $child_force_no_thinking = 0;
 		my $last_act;
+		my %child_think_state;
 		# A child's window is sized the same way: the role's context, less its
 		# own system prompt and the output budget. Its stream is short (six
 		# turns), so this mostly matters on a small local window.
@@ -2815,7 +2840,7 @@ sub coding_run_subagent {
 			my $parse_retry = 0;
 			my $system = &coding_protocols_call($turns, $coding_child_turns) eq 'digest' ? $system_digest : $system_full;
 			my $window_now = sub { &coding_model_window(\@lines, { cap => $window_cap }) };
-			my $child_thinking = &coding_thinking_for_turn($opt->{'thinking'}, $last_act, 0, 1);
+			my $child_thinking = &coding_thinking_for_turn($opt->{'thinking'}, $last_act, 0, 1, \%child_think_state);
 			$child_thinking = '' if $child_force_no_thinking;
 			my ($parts, $err) = $timed_model->(
 				$opt->{'model'}, $opt->{'fallback'},
@@ -4365,6 +4390,7 @@ sub coding_run_job {
 		# reply is refused rather than executed.
 		my $read_streak = 0;
 		my $last_action;
+		my %think_state;
 		my $survey_refusals = 0;
 		# Consecutive replies with no usable JSON action (empty or cut off).
 		# The third in a row ends the run; the second forces thinking off,
@@ -4515,7 +4541,7 @@ sub coding_run_job {
 			};
 			my $system = &coding_protocols_call($tries, $turn_max) eq 'digest' ? $system_digest : $system_full;
 			my $survey_note = &coding_survey_note($read_streak, $survey_soft, $survey_hard);
-			my $turn_thinking = &coding_thinking_for_turn($thinking, $last_action, $read_streak, $survey_soft);
+			my $turn_thinking = &coding_thinking_for_turn($thinking, $last_action, $read_streak, $survey_soft, \%think_state);
 			# After two unusable replies, reasoning may be what cut the JSON:
 			# spend no more of the output budget on it.
 			$turn_thinking = '' if $force_no_thinking;

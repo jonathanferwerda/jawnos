@@ -190,6 +190,24 @@ is(survey_call('coding_thinking_for_turn', 'low', { action => 'read' }, 0, 6), '
 is(survey_call('coding_thinking_for_turn', 'max', { actions => [ { action => 'read' } ] }, 0, 6), 'low',
 	'a survey continuation after a read-only batch thinks low');
 
+# --- an escalated level latches, so the level stops flipping ------------------
+# Flipping low/high between turns puts each call in a different provider
+# cache slot (Ollama Cloud: 0% cached on a flip, 97% on a repeat), so one
+# escalation sticks for the run; the first turn does not latch.
+{
+	my %state;
+	is(&subs::coding_thinking_for_turn('high', undef, 0, 6, \%state), 'high',
+		'with state, a first turn still thinks at the configured level');
+	ok !$state{'latched'}, 'and the first turn does not latch it';
+	is(&subs::coding_thinking_for_turn('high', { action => 'read' }, 1, 6, \%state), 'low',
+		'a survey continuation still drops to low');
+	is(&subs::coding_thinking_for_turn('high', { action => 'patch', path => 'x' }, 0, 6, \%state), 'high',
+		'a turn after a patch escalates to the configured level');
+	is($state{'latched'}, 'high', 'and that escalation latches');
+	is(&subs::coding_thinking_for_turn('high', { action => 'read' }, 1, 6, \%state), 'high',
+		'a later survey continuation keeps the latched level instead of flipping back to low');
+}
+
 # --- the task phase keeps the previous one when no keyword speaks ------------
 is(&subs::coding_task_phase('can you build it?'), 'write', 'build is a write word now');
 is(&subs::coding_task_phase('okay do those', 'write'), 'write',

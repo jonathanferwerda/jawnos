@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-14
 
+- v0.1.5997 - Coding: latch an escalated thinking level so turns stop flipping cache slots
 - v0.1.5996 - budget config panel: labelled sections, themed inputs, help topic and test
 - v0.1.5995 - keep the floating Jawn's face under the pointer while the bubble is open
 - v0.1.5994 - AI: read Ollama prompt_eval_cached_count so cache hits reach the ledger
