@@ -167,6 +167,8 @@ like($widget, qr{def _avoid_tick}, 'the widget steps off an in-app window');
 like($widget, qr{_avoid_tick\(force=True\)}, 'a settled layout from the page moves him on that call, not a tick later');
 like($widget, qr{def _start_pointer_listener}, 'the widget listens for pointer motion instead of polling');
 like($widget, qr{PointerListener}, 'and starts the global pointer listener when one is available');
+like($widget, qr{step=GAZE}, 'the listener speaks the units of the gaze cells the face renders');
+like($widget, qr{character = str\(layout\.get\("character"\) or ""\)}, 'the pushed character is the only authority for the face');
 like($widget, qr{def _apply_layout_character}, 'the page pushes the character it already chose');
 like($widget, qr{def face_slug}, 'each character keeps its own cached face');
 my $pointer = do { open my $fh, '<', "$root/desktop/jawnos_desktop/pointer.py" or die $!; local $/; <$fh> };

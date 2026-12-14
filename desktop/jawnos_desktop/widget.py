@@ -530,9 +530,14 @@ class FloatingJawn:
                     self.face_character = character or svg_character(svg)
                     write_text(face_cache_path(character), svg)
                     self.outfit = ""
+                    self.face_requested = ""
                     GLib.idle_add(self._render_variants)
                     return
                 time.sleep(2)
+            # A fetch that never lands must not wedge the guard in
+            # _apply_layout_character: release it so a later layout write for
+            # the same character can ask again.
+            self.face_requested = ""
         threading.Thread(target=work, daemon=True).start()
 
     def _render_variants(self):
@@ -575,7 +580,10 @@ class FloatingJawn:
         """The gaze cell for a global pointer at (px, py), window at (wx, wy)."""
         if gaze_for is not None:
             try:
-                return gaze_for(px, py, wx, wy, FACE_W, FACE_H)
+                # step=GAZE: the listener must speak the units of GAZE_OFFSETS,
+                # the cells _render_variants pre-renders into pix_gaze. Its own
+                # default (6) misses every key and the face never turns.
+                return gaze_for(px, py, wx, wy, FACE_W, FACE_H, step=GAZE)
             except Exception as exc:
                 self.log.warning("pointer gaze failed: %s", exc)
         dx = px - (wx + FACE_W / 2.0)
@@ -607,32 +615,15 @@ class FloatingJawn:
         if not front:
             self.front_app = ""
             self.app_character = ""
+        self.front_app = front
+        # The pushed payload is the only authority for which character is up.
+        # Asking /manager/wellness for the front app here was a second opinion
+        # that disagreed with the page mid-swap, and the two writers swapped
+        # the face back and forth with no app change at all.
         if (character and character != self.face_character
                 and character != self.face_requested):
             self.face_requested = character
             self._load_face_async(character)
-            return
-        if not front or front == self.front_app:
-            return
-        self.front_app = front
-
-        def work():
-            try:
-                raw = self.client.get_text(
-                    "/manager/wellness?app_host="
-                    + urllib.parse.quote(front, safe=""),
-                    timeout=5, limit=200000)
-                info = json.loads(raw) if raw else {}
-                found = str((info or {}).get("character") or "")
-            except Exception:
-                self.client.reset_session()
-                found = ""
-            self.app_character = found
-            if found and found != self.face_character:
-                self.face_requested = found
-                GLib.idle_add(self._load_face_async, found)
-
-        threading.Thread(target=work, daemon=True).start()
 
     def _track_pointer(self):
         if self.stop_event.is_set() or not self.window or self.status == "idle":
@@ -1550,31 +1541,10 @@ class FloatingJawn:
                     GLib.idle_add(
                         self._apply_status,
                         str(layout.get("status") or "active"))
-                    front = str(layout.get("front") or "")
-                    character = ""
-                    if front:
-                        if front != self.front_app:
-                            self.front_app = front
-                            try:
-                                raw = self.client.get_text(
-                                    "/manager/wellness?app_host="
-                                    + urllib.parse.quote(front, safe=""),
-                                    timeout=5, limit=200000)
-                                info = json.loads(raw) if raw else {}
-                                self.app_character = str(
-                                    (info or {}).get("character") or "")
-                            except Exception:
-                                self.client.reset_session()
-                                self.app_character = ""
-                        character = self.app_character
-                    else:
-                        self.front_app = ""
-                        self.app_character = ""
-                        character = str(layout.get("character") or "")
-                    if (character and character != self.face_character
-                            and character != self.face_requested):
-                        self.face_requested = character
-                        self._load_face_async(character)
+                    # The page resolves app -> character and pushes it here; a
+                    # second lookup of /manager/wellness disagreed mid-swap and
+                    # the two writers swapped the face back and forth.
+                    self._apply_layout_character(layout)
             time.sleep(pause)
 
     def _layout_file_path(self):
