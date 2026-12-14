@@ -73,8 +73,8 @@ class StructLayoutTest(unittest.TestCase):
     def test_range8_is_two_bytes(self):
         self.assertEqual(ctypes.sizeof(pointer._XRange8), 2)
 
-    def test_range16_grows_by_one(self):
-        self.assertEqual(ctypes.sizeof(pointer._XRange16), 3)
+    def test_range16_is_four_bytes(self):
+        self.assertEqual(ctypes.sizeof(pointer._XRange16), 4)
 
     def test_ext_range_is_six_bytes(self):
         self.assertEqual(ctypes.sizeof(pointer._XExtRange), 6)

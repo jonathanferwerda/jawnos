@@ -26,6 +26,25 @@ RECORD_END_OF_DATA = 5
 # Core X event codes we care about.
 MOTION_NOTIFY = 6
 
+# XRecordAllClients from <X11/extensions/record.h>: the spec that means
+# "every client's devices". A NULL spec (0) is a concrete client id the
+# server rejects with BadMatch, which is why the listener never started.
+XRECORD_ALL_CLIENTS = 3
+
+
+class _XRange8(ctypes.Structure):
+    _fields_ = [("first", ctypes.c_ubyte), ("last", ctypes.c_ubyte)]
+
+
+class _XRange16(ctypes.Structure):
+    _fields_ = [("first", ctypes.c_ushort), ("last", ctypes.c_ushort)]
+
+
+class _XExtRange(ctypes.Structure):
+    """XRecordExtRange: an XRecordRange8 major and an XRecordRange16 minor."""
+
+    _fields_ = [("ext_major", _XRange8), ("ext_minor", _XRange16)]
+
 
 class _XRecordRange(ctypes.Structure):
     """Mirror of XRecordRange in <X11/extensions/record.h>.
@@ -37,15 +56,15 @@ class _XRecordRange(ctypes.Structure):
     """
 
     _fields_ = [
-        ("core_requests", ctypes.c_ubyte * 2),
-        ("core_replies", ctypes.c_ubyte * 2),
-        ("ext_requests", ctypes.c_ubyte * 4),
-        ("ext_replies", ctypes.c_ubyte * 4),
-        ("delivered_events", ctypes.c_ubyte * 2),
-        ("device_events", ctypes.c_ubyte * 2),
-        ("errors", ctypes.c_ubyte * 2),
-        ("client_started", ctypes.c_bool),
-        ("client_died", ctypes.c_bool),
+        ("core_requests", _XRange8),
+        ("core_replies", _XRange8),
+        ("ext_requests", _XExtRange),
+        ("ext_replies", _XExtRange),
+        ("delivered_events", _XRange8),
+        ("device_events", _XRange8),
+        ("errors", _XRange8),
+        ("client_started", ctypes.c_int),
+        ("client_died", ctypes.c_int),
     ]
 
 
@@ -220,7 +239,7 @@ class PointerListener:
             x11.XCloseDisplay.argtypes = [ctypes.c_void_p]
             xtst.XRecordAllocRange.restype = ctypes.POINTER(_XRecordRange)
             xtst.XRecordCreateContext.argtypes = [
-                ctypes.c_void_p, ctypes.c_int, ctypes.POINTER(ctypes.c_void_p),
+                ctypes.c_void_p, ctypes.c_int, ctypes.POINTER(ctypes.c_ulong),
                 ctypes.c_int, ctypes.POINTER(ctypes.POINTER(_XRecordRange)),
                 ctypes.c_int]
             xtst.XRecordCreateContext.restype = ctypes.c_void_p
@@ -249,10 +268,10 @@ class PointerListener:
             if not range_ptr:
                 log.info("XRecordAllocRange returned NULL")
                 return
-            range_ptr.contents.device_events[0] = MOTION_NOTIFY
-            range_ptr.contents.device_events[1] = MOTION_NOTIFY
+            range_ptr.contents.device_events.first = MOTION_NOTIFY
+            range_ptr.contents.device_events.last = MOTION_NOTIFY
 
-            spec_arr = (ctypes.c_void_p * 1)(ctypes.c_void_p(0))
+            spec_arr = (ctypes.c_ulong * 1)(XRECORD_ALL_CLIENTS)
             ranges = (ctypes.POINTER(_XRecordRange) * 1)(range_ptr)
             ctx = xtst.XRecordCreateContext(display, 0, spec_arr, 1,
                                             ranges, 1)
