@@ -145,6 +145,23 @@ def local_manager_url(url, local_host=""):
     return bool(local) and host == local
 
 
+def caption_screen_rect(rect, dpr, bounds, zoom, origin):
+    """Map a caption's viewport CSS rect to screen pixels, or None.
+
+    The caption rect follows the same zoom/bounds validation as the picture;
+    the view's top-left origin then turns widget coordinates into the screen
+    coordinates a top-level window uses.
+    """
+    mapped = bridge.video_embed_rect(rect, dpr, bounds, zoom)
+    if mapped is None:
+        return None
+    try:
+        left, top = int(origin[0]), int(origin[1])
+    except (TypeError, ValueError, IndexError):
+        return None
+    return (left + mapped[0], top + mapped[1], mapped[2], mapped[3])
+
+
 # A renderer is a separate Chromium process. earlyoom can SIGTERM it under
 # memory pressure and a Blink CHECK can trap it (int3/SIGTRAP); the browser
 # process and the window survive, but the view keeps its black ground until
@@ -2277,6 +2294,28 @@ def main(argv=None):
                 host.hide()
             video_native.unpin_native_state(state)
             return {"ok": True}
+        if op == "caption":
+            if host is None:
+                return {"ok": False, "error": "not showing"}
+            text = video_native.caption_text(message.get("text"))
+            if text is None:
+                return {"ok": False, "error": "bad text"}
+            if not text:
+                host.hide_caption()
+                return {"ok": True}
+            bounds = (view_obj.width(), view_obj.height())
+            try:
+                from PySide6.QtCore import QPoint
+                origin = view_obj.mapToGlobal(QPoint(0, 0))
+            except Exception:
+                return {"ok": False, "error": "unavailable"}
+            rect = caption_screen_rect(
+                message.get("rect"), message.get("dpr"), bounds,
+                view_zoom_factor(view_obj), (origin.x(), origin.y()))
+            if rect is None:
+                return {"ok": False, "error": "bad rect"}
+            font_px = video_native.caption_font_px(message.get("font_px"), rect[3])
+            return host.set_caption(text, rect, font_px)
         if op in ("behind", "rect"):
             if host is None:
                 return {"ok": False, "error": "not showing"}
@@ -2371,7 +2410,9 @@ def main(argv=None):
                    bridge.BROWSE_BRIDGE_JS + "\n" + bridge.MEDIA_MONITOR_JS + "\n" +
                    bridge.video_host_js(True, video_embed_enabled()))
         if video_native.available() and native_local:
-            source += "\nif (window.JawnDesktop && window.JawnDesktop.videoHost) { window.JawnDesktop.videoHost.native = true; }\n"
+            source += ("\nif (window.JawnDesktop && window.JawnDesktop.videoHost) "
+                       "{ window.JawnDesktop.videoHost.native = true; "
+                       "window.JawnDesktop.videoHost.captions = true; }\n")
         if momentum_enabled():
             source += "\n" + _MOMENTUM_JS
         script = QWebEngineScript()

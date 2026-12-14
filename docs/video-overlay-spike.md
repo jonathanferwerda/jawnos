@@ -321,3 +321,16 @@ offset or oversize the window. `behind` only changes page translucency for a
 live port-bearing show, and the `window.JawnDesktop.videoHost.native` flag is
 injected only into the local primary Manager, never a peer/remote window.
 
+The `caption` op carries the same pinned route token as `rect`/`behind`: a
+missing or wrong token is `not authorized`, and a tokenless test pattern cannot
+carry captions. Its rect is viewport CSS pixels and is mapped through the same
+zoom/bounds rule plus the view origin. The shell draws the text in a separate
+top-level window: frameless, always-on-top, unfocused, translucent and
+click-through, with bold white text and a black outline wrapped to the supplied
+rect. That keeps it above both the page and the native picture in above-page
+(theatre/thumbnail) and behind-page (fullscreen) modes without covering the
+player bar outside the rect. Empty text hides it; hide, a new token/stream, a
+pipeline stop or host teardown also drops it. When the native capability is
+available the page marker carries `videoHost.captions = true` alongside
+`videoHost.native`; an older shell without that flag stays on the fallback path.
+

@@ -16,6 +16,7 @@ owner-only socket ``JawnOS::Video::Engine`` uses.
 from __future__ import annotations
 
 import json
+import math
 import os
 import re
 import socket
@@ -39,6 +40,39 @@ SOFTWARE_DECODER = "avdec_h264"
 # this on the way out of behind mode is better than leaving the page
 # transparent over whatever Chromium paints next.
 DEFAULT_PAGE_BACKGROUND = (0, 0, 0, 255)
+
+# Caption text is a page-provided string, so it is bounded before it reaches a
+# QPainter. A missing/nonsense font size falls back to a fraction of the
+# supplied rect height, then clamps to a readable range.
+CAPTION_TEXT_MAX = 4000
+CAPTION_FONT_MIN = 12
+CAPTION_FONT_MAX = 96
+CAPTION_FONT_RATIO = 0.075
+CAPTION_FONT_FALLBACK = 28
+
+
+def caption_text(value: Any) -> Optional[str]:
+    """Validated caption text; ``""`` means hide; ``None`` is a bad shape."""
+    if not isinstance(value, str):
+        return None
+    if len(value) > CAPTION_TEXT_MAX:
+        value = value[:CAPTION_TEXT_MAX]
+    return value if value.strip() else ""
+
+
+def caption_font_px(value: Any, height: Any = 0) -> float:
+    """A readable pixel size from ``font_px`` or the rect height."""
+    try:
+        size = float(value)
+    except (TypeError, ValueError):
+        size = 0.0
+    if not math.isfinite(size) or size <= 0:
+        try:
+            tall = float(height)
+        except (TypeError, ValueError):
+            tall = 0.0
+        size = tall * CAPTION_FONT_RATIO if tall > 0 else float(CAPTION_FONT_FALLBACK)
+    return float(max(CAPTION_FONT_MIN, min(CAPTION_FONT_MAX, size)))
 
 
 def decoder_candidates():
@@ -240,18 +274,23 @@ def authorize_native_request(message: Dict[str, Any], state: Dict[str, Any],
 
     Returns ``(request, None)`` when the op may proceed, or ``(None, reply)``
     with the bridge-shaped refusal. ``show`` uses the record's port and stream
-    and requires the page's request to match them; ``rect``/``behind``/``hide``
-    additionally require the token already pinned for this view. A tokenless
-    ``test:true`` is allowed only with the separate debug switch.
+    and requires the page's request to match them; ``rect``/``behind``/``hide``/
+    ``caption`` additionally require the token already pinned for this view.
+    A tokenless ``test:true`` is allowed only with the separate debug switch;
+    a caption always names the pinned token, so test mode cannot carry one.
     """
     unauthorized = {"ok": False, "error": "not authorized"}
     if not isinstance(message, dict):
         return None, {"ok": False, "error": "bad op"}
     op = message.get("op")
-    if op not in ("show", "rect", "behind", "hide"):
+    if op not in ("show", "rect", "behind", "hide", "caption"):
         return None, {"ok": False, "error": "bad op"}
     test_mode = bool(message.get("test"))
     if test_mode and not test_pattern_allowed(env):
+        return None, unauthorized
+    if op == "caption" and test_mode:
+        # A caption always names the pinned route token; the debug pattern has
+        # no token to pin, so it cannot carry captions.
         return None, unauthorized
     record = None
     if not test_mode:
@@ -510,6 +549,9 @@ class NativeVideoHost:
         # instead of firing musicNativeVideoFailed at the new state.
         self._show_seq = 0
         self._show_deadline = 0.0
+        # The caption is a separate top-level window above both the page and
+        # the native picture; it is created only when a live caption arrives.
+        self.caption = None
 
     def _ensure_window(self):
         if self.window is not None:
@@ -587,6 +629,94 @@ class NativeVideoHost:
                 self.window.raise_()
         except Exception:
             pass
+
+    def _ensure_caption_window(self):
+        if self.caption is not None:
+            return self.caption
+        from PySide6.QtCore import Qt
+        from PySide6.QtGui import QColor, QFont, QPainter, QPen
+        from PySide6.QtWidgets import QWidget
+
+        class CaptionWindow(QWidget):
+            """A transparent, always-on-top strip that paints wrapped text."""
+
+            def paintEvent(self, _event):
+                text = getattr(self, "caption_text", "")
+                font_px = getattr(self, "caption_font_px", CAPTION_FONT_FALLBACK)
+                painter = QPainter(self)
+                try:
+                    painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+                    painter.setRenderHint(QPainter.RenderHint.TextAntialiasing, True)
+                    font = QFont()
+                    font.setStyleHint(QFont.StyleHint.SansSerif)
+                    font.setPixelSize(max(1, int(font_px)))
+                    font.setBold(True)
+                    painter.setFont(font)
+                    flags = (Qt.AlignmentFlag.AlignHCenter
+                             | Qt.AlignmentFlag.AlignVCenter
+                             | Qt.TextFlag.TextWordWrap)
+                    area = self.rect().adjusted(6, 4, -6, -4)
+                    painter.setPen(QPen(QColor(0, 0, 0, 235)))
+                    for dx, dy in ((-2, 0), (2, 0), (0, -2), (0, 2),
+                                   (-1, -1), (1, 1), (-1, 1), (1, -1)):
+                        painter.drawText(area.translated(dx, dy), flags, text)
+                    painter.setPen(QPen(QColor(255, 255, 255, 255)))
+                    painter.drawText(area, flags, text)
+                finally:
+                    painter.end()
+
+        window = CaptionWindow()
+        window.setWindowFlags(
+            Qt.WindowType.Window
+            | Qt.WindowType.FramelessWindowHint
+            | Qt.WindowType.WindowStaysOnTopHint
+            | Qt.WindowType.WindowDoesNotAcceptFocus
+            | Qt.WindowType.WindowTransparentForInput)
+        window.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+        window.setAttribute(Qt.WidgetAttribute.WA_NoSystemBackground)
+        window.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        window.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
+        window.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        window.setStyleSheet("background: transparent;")
+        self.caption = window
+        return window
+
+    def set_caption(self, text: str, rect: Tuple[int, int, int, int],
+                    font_px: float = CAPTION_FONT_FALLBACK) -> Dict[str, Any]:
+        """Draw this caption over a live picture; ``""`` hides it."""
+        if not (self._shown and self.pipeline is not None and self.port):
+            return {"ok": False, "error": "not showing"}
+        if not text.strip():
+            self.hide_caption()
+            return {"ok": True}
+        try:
+            window = self._ensure_caption_window()
+            window.caption_text = text
+            window.caption_font_px = float(font_px)
+            window.setGeometry(*rect)
+            window.show()
+            window.raise_()
+            window.update()
+        except Exception as error:  # noqa: BLE001 - the bridge answers one line
+            return {"ok": False,
+                    "error": "the caption window did not open (%s)" % error}
+        return {"ok": True}
+
+    def hide_caption(self):
+        if self.caption is not None:
+            try:
+                self.caption.hide()
+            except Exception:
+                pass
+
+    def _destroy_caption(self):
+        window = self.caption
+        self.caption = None
+        if window is not None:
+            try:
+                window.deleteLater()
+            except Exception:
+                pass
 
     def move(self, rect: Tuple[int, int, int, int]):
         self.rect = rect
@@ -1024,6 +1154,9 @@ class NativeVideoHost:
         # Any deferred start still waiting for the window is now stale.
         self._generation += 1
         self.playing = False
+        # A caption belongs to the run that is being torn down; drop it with
+        # the picture so a stale line cannot sit over a new stream.
+        self.hide_caption()
         if self.timer is not None:
             try:
                 self.timer.stop()
@@ -1042,6 +1175,7 @@ class NativeVideoHost:
 
     def close(self):
         self.hide()
+        self._destroy_caption()
         window = self.window
         self.window = None
         if window is not None:

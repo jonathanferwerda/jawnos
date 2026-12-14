@@ -1166,13 +1166,21 @@ os.symlink(directory, os.path.join(link_home, ".president", "music_native"))
 print("symlink-dir", v.read_native_record(TOK, home=link_home) is None)
 
 state = {"native_token": TOK, "native_port": PORT, "native_stream": STREAM}
-for op in ("rect", "behind", "hide"):
+for op in ("rect", "behind", "hide", "caption"):
     request, error = auth({"op": op, "token": TOK}, state)
     print("pin-" + op, error is None)
 request, error = auth({"op": "rect", "token": TOK2}, state)
 print("pin-wrong-token", request is None, (error or {}).get("error"))
 request, error = auth({"op": "rect", "token": TOK, "port": 47002}, state)
 print("pin-wrong-port", request is None, (error or {}).get("error"))
+request, error = auth({"op": "caption", "token": TOK2}, state)
+print("caption-wrong-token", request is None, (error or {}).get("error"))
+request, error = auth({"op": "caption"}, state)
+print("caption-missing-token", request is None, (error or {}).get("error"))
+request, error = auth({"op": "caption", "token": TOK, "test": True},
+                      {"native_test": True},
+                      env={"JAWNOS_VIDEO_NATIVE_TEST": "1"})
+print("caption-test", request is None, (error or {}).get("error"))
 
 request, error = auth({"op": "show", "test": True}, env={})
 print("test-off", request is None, (error or {}).get("error"))
@@ -1211,6 +1219,14 @@ PYINNER
 	like($records, qr/^pin-rect True$/m, 'rect accepts the pinned token');
 	like($records, qr/^pin-behind True$/m, 'behind accepts the pinned token');
 	like($records, qr/^pin-hide True$/m, 'hide accepts the pinned token');
+	like($records, qr/^pin-caption True$/m,
+		'caption accepts the pinned token for the live host');
+	like($records, qr/^caption-wrong-token True not authorized$/m,
+		'caption refuses another run\'s token');
+	like($records, qr/^caption-missing-token True not authorized$/m,
+		'caption refuses a missing token');
+	like($records, qr/^caption-test True not authorized$/m,
+		'a tokenless test pattern cannot carry captions');
 	like($records, qr/^pin-wrong-token True not authorized$/m,
 		'rect refuses a different valid run token');
 	like($records, qr/^pin-wrong-port True not authorized$/m,
@@ -1247,6 +1263,146 @@ my $host_at = index($qt, 'host = state.get("host")');
 my $show_at = index($qt, 'host.show(request["port"], rect');
 ok($auth_at >= 0 && $host_at > $auth_at && $show_at > $auth_at,
 	'authorization happens before any host is obtained or shown');
+
+# The caption overlay: its own transparent top-level window, above the page and
+# the picture, click-through, wrapped and outlined. Empty text hides it, and a
+# hide/stop/close drops it with the run.
+{
+	my $tmp = tempdir(CLEANUP => 1);
+	my $script = "$tmp/caption.py";
+	write_file($script, <<'PYINNER');
+import json
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import QApplication
+from jawnos_desktop import video_native as v
+
+app = QApplication.instance() or QApplication([])
+RECT = (120, 700, 800, 120)
+
+def live_host():
+    host = v.NativeVideoHost(None)
+    host._shown = True
+    host.pipeline = object()
+    host.port = 7100
+    return host
+
+host = live_host()
+result = host.set_caption("first line\nsecond line", RECT, 28)
+window = host.caption
+flags = window.windowFlags()
+print("caption", json.dumps({
+    "ok": result.get("ok"),
+    "text": window.caption_text,
+    "font": window.caption_font_px,
+    "geom": [window.x(), window.y(), window.width(), window.height()],
+    "frameless": bool(flags & Qt.WindowType.FramelessWindowHint),
+    "top": bool(flags & Qt.WindowType.WindowStaysOnTopHint),
+    "nofocus": bool(flags & Qt.WindowType.WindowDoesNotAcceptFocus),
+    "input": bool(flags & Qt.WindowType.WindowTransparentForInput),
+    "mouse": window.testAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents),
+    "translucent": window.testAttribute(Qt.WidgetAttribute.WA_TranslucentBackground),
+    "nosystem": window.testAttribute(Qt.WidgetAttribute.WA_NoSystemBackground),
+    "nofocuspolicy": window.focusPolicy() == Qt.FocusPolicy.NoFocus,
+    "visible": window.isVisible(),
+}, sort_keys=True))
+
+print("empty", json.dumps(host.set_caption("", RECT, 28), sort_keys=True),
+      window.isVisible())
+host.set_caption("again", RECT, 28)
+host.hide()
+print("hide", window.isVisible(), host.pipeline is None)
+
+host = live_host()
+host.set_caption("stop", RECT, 28)
+window = host.caption
+host.stop_pipeline()
+print("stop", window.isVisible(), host.pipeline is None)
+
+host = live_host()
+host.set_caption("close", RECT, 28)
+window = host.caption
+host.close()
+print("close", host.caption is None, window.isVisible())
+
+dead = v.NativeVideoHost(None)
+print("dead", json.dumps(dead.set_caption("x", RECT, 28), sort_keys=True))
+
+print("text", json.dumps(v.caption_text("line\nline")),
+      repr(v.caption_text("   ")), v.caption_text(None))
+print("font", v.caption_font_px(28, 120), v.caption_font_px(0, 720),
+      v.caption_font_px(500, 720))
+PYINNER
+	my $caption = `cd "$root" && QT_QPA_PLATFORM=offscreen PYTHONPATH=desktop python3 "$script" 2>&1`;
+	SKIP: {
+		skip 'PySide6 is not installed here', 12
+			if $caption =~ /No module named .PySide6|ModuleNotFoundError/;
+		like($caption, qr/^caption \{[^}]*"ok": true[^}]*"text": "first line\\nsecond line"[^}]*\}$/m,
+			'a valid caption is drawn with its text');
+		like($caption, qr/^caption \{[^}]*"font": 28\.0[^}]*"geom": \[120, 700, 800, 120\][^}]*\}$/m,
+			'at the supplied rect and font size');
+		like($caption, qr/^caption \{(?=.*"frameless": true)(?=.*"top": true)(?=.*"nofocus": true)(?=.*"input": true).*\}$/m,
+			'the caption window is frameless, always-on-top, unfocused and input-transparent');
+		like($caption, qr/^caption \{(?=.*"mouse": true)(?=.*"translucent": true)(?=.*"nosystem": true)(?=.*"nofocuspolicy": true).*\}$/m,
+			'it is click-through and paints on a translucent ground');
+		unlike($caption, qr/^caption \{.*"mouse": false/m,
+			'and never intercepts a click');
+		like($caption, qr/^empty \{"ok": true\} False$/m,
+			'empty text hides the caption');
+		like($caption, qr/^hide False True$/m,
+			'hide drops the caption with the picture');
+		like($caption, qr/^stop False True$/m,
+			'stopping the pipeline hides it too');
+		like($caption, qr/^close True False$/m,
+			'close destroys the caption window');
+		like($caption, qr/^dead \{"error": "not showing", "ok": false\}$/m,
+			'a caption needs a live show');
+		like($caption, qr/^text "line\\nline" '' None$/m,
+			'caption text keeps its line breaks, whitespace hides, non-text is refused');
+		like($caption, qr/^font 28\.0 54\.0 96\.0$/m,
+			'a missing size is proportional, and an oversized one is clamped');
+	}
+}
+
+# The caption rect uses the same zoom/bounds validation as the picture, then
+# adds the view's screen origin.
+my $captionrect = `cd "$root" && PYTHONPATH=desktop python3 -c '
+from jawnos_desktop.qt_shell import caption_screen_rect as c
+r = {"x": 120, "y": 700, "width": 800, "height": 120}
+print("rect-1", c(r, 1, (4000, 4000), 1, (0, 0)))
+print("rect-origin", c(r, 1, (4000, 4000), 1, (37, 53)))
+print("rect-zoom", c(r, 1, (4000, 4000), 2, (100, 50)))
+print("rect-bad", c(r, 1, (4000, 4000), 0, (0, 0)))
+print("rect-offscreen", c(r, 1, (100, 100), 1, (0, 0)))
+' 2>&1`;
+like($captionrect, qr/^rect-1 \(120, 700, 800, 120\)$/m,
+	'the caption rect is the viewport rect at zoom 1');
+like($captionrect, qr/^rect-origin \(157, 753, 800, 120\)$/m,
+	'the view origin moves it onto the screen');
+like($captionrect, qr/^rect-zoom \(340, 1450, 1600, 240\)$/m,
+	'zoom scales offset and size before the origin is added');
+like($captionrect, qr/^rect-bad None$/m, 'a nonsense zoom is refused');
+like($captionrect, qr/^rect-offscreen None$/m,
+	'a rect outside the view is refused like the picture');
+like($qt, qr/def caption_screen_rect\(rect, dpr, bounds, zoom, origin\):/,
+	'one helper maps the caption to screen pixels');
+like($qt, qr/if op == "caption":/, 'the video_native branch handles caption');
+like($qt, qr/host\.set_caption\(text, rect, font_px\)/,
+	'and hands it to the host with the validated text and size');
+like($native, qr/if op not in \("show", "rect", "behind", "hide", "caption"\):/,
+	'caption is an allowlisted native op');
+like($native, qr/def set_caption\(self, text: str, rect: Tuple\[int, int, int, int\],/,
+	'the host owns the caption window');
+like($native, qr/class CaptionWindow\(QWidget\):/, 'the caption is a real Qt window');
+like($native, qr/QPainter\(self\)/, 'painted with QPainter');
+like($native, qr/TextWordWrap/, 'wrapped to the supplied rect');
+like($native, qr/font\.setPixelSize/, 'sized from font_px');
+like($native, qr/QColor\(255, 255, 255, 255\)/, 'white text');
+like($native, qr/QColor\(0, 0, 0, 235\)/, 'with a black outline');
+like($native, qr/WindowStaysOnTopHint/, 'above the page and the picture');
+like($native, qr/WindowTransparentForInput/, 'and input-transparent');
+like($native, qr/def hide_caption\(self\):/, 'empty text/hide can drop it');
+like($qt, qr/window\.JawnDesktop\.videoHost\.captions = true/,
+	'the page marker advertises caption support');
 
 my $videohost = `cd "$root" && PYTHONPATH=desktop python3 -c '
 from jawnos_desktop import bridge
