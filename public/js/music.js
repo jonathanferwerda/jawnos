@@ -15101,7 +15101,13 @@ var music_video_mse = {
 	// identity a reset must change, and the counters/clock the log line carries.
 	// `song` is the same key the Music queue uses (musicSongKey), so a new row
 	// for the same file still resets the source.
-	queue_bytes: 0, song: '', resets: 0, drops: 0, log_at: 0
+	queue_bytes: 0, song: '', resets: 0, drops: 0, log_at: 0,
+	// The renderer's per-frame census (requestVideoFrameCallback): a repeated
+	// mediaTime is a frame presented twice, a backward one a reorder, and a
+	// jump wider than a frame a skip. `rvfc_last` is the previous mediaTime,
+	// cleared on a reset so a new run does not read its jump as a fault.
+	rvfc: 0, rvfc_n: 0, rvfc_dup: 0, rvfc_back: 0, rvfc_gap: 0,
+	rvfc_maxgap_ms: 0, rvfc_last: null
 };
 
 // The MSE bounds audit and the track identity. The line goes through
@@ -15131,6 +15137,45 @@ function musicVideoMseSongKey(song) {
 	return String(song.file_uuid || song.file || '');
 }
 
+// The renderer's own frame census. requestVideoFrameCallback fires once for
+// each frame the compositor presents, so its mediaTime is the one number the
+// dropped-frame counter cannot give: the same mediaTime twice is a frame
+// presented twice, a backward one is a reorder, and a jump wider than a frame
+// is a skip. The counts are cumulative; the tick line carries them.
+function musicVideoMsePresentFrame(meta, now) {
+	var m = music_video_mse;
+	if (!m || !meta || typeof meta.mediaTime !== 'number') { return; }
+	var t = meta.mediaTime;
+	var fps = (m.probe && m.probe.fps > 0) ? m.probe.fps : 25;
+	var step = 1 / fps;
+	if (m.rvfc_last != null) {
+		var d = t - m.rvfc_last;
+		if (Math.abs(d) < 0.0005) { m.rvfc_dup = (m.rvfc_dup || 0) + 1; }
+		else if (d < -0.0005) { m.rvfc_back = (m.rvfc_back || 0) + 1; }
+		else if (d > step * 1.5) {
+			m.rvfc_gap = (m.rvfc_gap || 0) + 1;
+			var ms = Math.round(d * 1000);
+			if (ms > (m.rvfc_maxgap_ms || 0)) { m.rvfc_maxgap_ms = ms; }
+		}
+	}
+	m.rvfc_last = t;
+	m.rvfc_n = (m.rvfc_n || 0) + 1;
+}
+
+// Register the census once per overlay element, when the browser has the API.
+function musicVideoMsePresentWatch() {
+	var m = music_video_mse;
+	var o = m.overlay;
+	if (!o || m.rvfc || typeof o.requestVideoFrameCallback !== 'function') { return; }
+	m.rvfc = 1;
+	var tick = function(now, meta) {
+		if (!m.overlay || m.overlay !== o) { return; }
+		musicVideoMsePresentFrame(meta, now);
+		try { o.requestVideoFrameCallback(tick); } catch (e) { m.rvfc = 0; }
+	};
+	try { o.requestVideoFrameCallback(tick); } catch (e) { m.rvfc = 0; }
+}
+
 function musicVideoMseLogTick() {
 	var m = music_video_mse;
 	if (!m.active) { return; }
@@ -15158,7 +15203,10 @@ function musicVideoMseLogTick() {
 		+ ' t=' + t.toFixed(1) + ' rs=' + rs + ' pz=' + pz + ' rate=' + rate
 		+ ' anch=' + (m.anchored ? 1 : 0) + ' held=' + (m.held ? 1 : 0) + ' prim=' + (m.primary ? 1 : 0)
 		+ ' resets=' + (m.resets || 0) + ' drops=' + (m.drops || 0)
-		+ ' dv=' + dv + ' tv=' + tv + ' wk=' + wk);
+		+ ' dv=' + dv + ' tv=' + tv + ' wk=' + wk
+		+ ' rvfc=' + (m.rvfc_n || 0) + ' rdup=' + (m.rvfc_dup || 0)
+		+ ' rback=' + (m.rvfc_back || 0) + ' rgap=' + (m.rvfc_gap || 0)
+		+ ' rgapmax=' + (m.rvfc_maxgap_ms || 0));
 }
 
 function musicVideoMseSupported(codec, audio, container) {
@@ -15432,7 +15480,11 @@ function musicVideoMseEnsureOverlay(v) {
 		}
 		if (v.parentNode && o.previousSibling !== v) { v.parentNode.insertBefore(o, v.nextSibling); }
 		m.overlay = o;
+		// A fresh element starts a new census; its old callback died with it.
+		m.rvfc = 0;
+		m.rvfc_last = null;
 	}
+	musicVideoMsePresentWatch();
 	musicVideoMseWatchWind(v);
 	musicVideoMseLayout();
 	return m.overlay;
@@ -16264,6 +16316,7 @@ function musicVideoMseResetSource() {
 	if (m.end_timer != null) { try { clearTimeout(m.end_timer); } catch (e) {} m.end_timer = null; }
 	m.stall_at = 0;
 	m.last_ov = null;
+	m.rvfc_last = null;
 	musicVideoMseLog('reset file=' + m.file + ' song=' + m.song + ' stream=' + m.stream
 		+ ' span=' + span.toFixed(1) + ' queue=' + queued + ' bytes=' + queued_bytes
 		+ ' resets=' + ((m.resets || 0) + 1));

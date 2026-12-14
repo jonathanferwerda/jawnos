@@ -84,6 +84,18 @@ like($mse, qr/musicVideoMseWatchWind\(v\);\s*\n\s*musicVideoMseLayout\(\);/,
 	'every overlay layout starts the frame observer');
 like($mse, qr/getBoundingClientRect\(\)/, 'the layout can fall back to the measured box');
 
+# --- the renderer's own frame census ----------------------------------------
+like($mse, qr/typeof o\.requestVideoFrameCallback !== 'function'/,
+	'the per-frame census is skipped when the browser has no rVFC');
+like($mse, qr/function musicVideoMsePresentWatch\(\)/, 'a watcher registers the callback once per overlay');
+like($mse, qr/musicVideoMsePresentFrame\(meta, now\)/, 'each presented frame is counted');
+like($mse, qr/if \(Math\.abs\(d\) < 0\.0005\) \{ m\.rvfc_dup/, 'a repeated mediaTime counts as a duplicate');
+like($mse, qr/else if \(d < -0\.0005\) \{ m\.rvfc_back/, 'a backward mediaTime counts as a reorder');
+like($mse, qr/else if \(d > step \* 1\.5\)/, 'a jump wider than a frame counts as a skip');
+like($mse, qr/\+ ' rvfc=' \+ \(m\.rvfc_n \|\| 0\)/, 'the tick line carries the census');
+like($mse, qr/m\.rvfc_last = null;/, 'a reset clears the previous mediaTime');
+like($mse, qr/musicVideoMsePresentWatch\(\);/, 'the overlay registers the census');
+
 # --- the end race -------------------------------------------------------------
 like($mse, qr/m\.end_pending = true;/, 'the end is held pending rather than dropped');
 like($mse, qr/function musicVideoMseMaybeEnd\(\)/, 'a maybe-end retries it from the safe edges');
