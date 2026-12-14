@@ -5,8 +5,8 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-14
 
+- v0.1.6019 - changelog: drop the duplicate v0.1.6017 census line
 - v0.1.6018 - music MSE: log the compositor's per-frame census (repeat, reorder, skip)
-- v0.1.6017 - music MSE: log the compositor's per-frame census (repeat, reorder, skip), so a picture fault can be told from the stream
 - v0.1.6016 - make a double tap on Jawn a listening toggle in the webui and the desktop overlay
 - v0.1.6015 - music MSE: a person's pause during a rebuild or before the anchor now idles the engine
 - v0.1.6014 - music MSE: a person's pause during a rebuild or before the anchor now idles the engine, so the buffer cannot grow to the reconnect
