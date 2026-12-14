@@ -61,8 +61,12 @@ my $workspaces = read_file("$root/public/js/manager/shell_workspaces.js");
 like($workspaces, qr/function jawnosWorkspaceBackgroundPress\(/, 'a background press opens the workspace switcher');
 like($workspaces, qr/jawnosContextMenuOn\('canvas\.background, #background'\)/, 'the background long-press is bound');
 like($workspaces, qr/jawnosTaskbarPanelToggle\('taskbar_workspaces_panel', anchor, jawnosWorkspaceWidgetPanelBuild\)/, 'the press opens the workspaces panel');
+like($workspaces, qr/function jawnosWorkspaceDeskPanelPress\(/, 'the empty desk opens the same panel');
+like($workspaces, qr/data-desk-menu="1"/, 'the panel keeps a row back to the desk menu');
 my $folders_view = read_file("$root/public/js/manager/folders/01_view_and_commands.js");
-like($folders_view, qr/jawnosShellWorkspaceRows\(menu\)/, 'the desk context menu carries the workspaces rows');
+like($folders_view, qr/jawnosWorkspaceDeskPanelPress\(e\)/, 'the desk background hands the press to the switcher');
+like($folders_view, qr/e\.jawnos_desk_menu/, 'the panel\'s Desk menu row can still open the folders menu');
+like($folders_view, qr/jawnosShellWorkspaceRows\(menu\)/, 'the desk menu still carries the workspaces rows');
 
 # --- the pollers ------------------------------------------------------------
 my $power = read_file("$root/public/js/manager/taskbar_power.js");

@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-14
 
+- v0.1.5836 - workspaces: the empty desk opens the switcher panel
 - v0.1.5835 - desktop: moving the pointer over the speech bubble keeps it open
 - v0.1.5834 - music: the library and chrome follow the active theme
 - v0.1.5833 - desktop: the floating Jawn clears fullscreen video, keeps his words in the bubble, and wears a plain tee

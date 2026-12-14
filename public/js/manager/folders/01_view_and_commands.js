@@ -352,10 +352,21 @@ function foldersFileOpener(state) {
 $(document).on('contextmenu', '.folders_file, #folders_contents, #desk_layer', function(e) {
 	// a pinned app and a desk place each have their own short menu (desk.js)
 	if ($(e.target).closest('.desk_app, .desk_place').length) { return; }
+	var from_desk = $(this).is('#desk_layer');
+	// An empty desk opens the same Workspaces panel a phone's background long
+	// press does, rather than this file menu; its Desk menu row asks for this
+	// menu back, which is the one press that carries the flag.
+	if (from_desk && !e.jawnos_desk_menu && !$(e.target).closest('.folders_file').length
+		&& typeof jawnosWorkspaceDeskPanelPress == 'function') {
+		foldersActivateFrom(this);
+		e.preventDefault();
+		foldersClearSelection('desk');
+		jawnosWorkspaceDeskPanelPress(e);
+		return;
+	}
 	foldersActivateFrom(this);
 	e.preventDefault();
 	var press_x = e.clientX, press_y = e.clientY;
-	var from_desk = $(this).is('#desk_layer');
 	var surface = foldersSurfaceOf(this);
 	var st = foldersState(surface);
 	st.app = undefined;
@@ -388,9 +399,9 @@ $(document).on('contextmenu', '.folders_file, #folders_contents, #desk_layer', f
 		success:function(response) {
 			var menu = $(response.html).attr('surface', surface);
 			$('body').append(menu);
-			// The empty desktop is the one place the switcher has no bar to answer
-			// from; its rows ride the Folders menu there, so a long press on the
-			// desk changes workspaces in the desktop layout too.
+			// The desk's own menu is reached from the Workspaces panel's Desk
+			// menu row; it still carries the workspace rows so a desk can switch
+			// from here too, without going back through the panel.
 			if (from_desk && typeof jawnosShellWorkspaceRows == 'function') { jawnosShellWorkspaceRows(menu); }
 			var margin = 6;
 			var left = Math.min(press_x, $(window).width() - menu.outerWidth() - margin);

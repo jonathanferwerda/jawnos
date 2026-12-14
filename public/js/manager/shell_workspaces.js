@@ -1176,6 +1176,16 @@ function jawnosWorkspaceWidgetPanelBuild(panel) {
 		panel.append(remote_section);
 	}
 
+	// The desk's own file and folder menu is one press from the panel when the
+	// panel was opened on the empty desk. Every other open has no such row.
+	if (panel.attr('desk_press') == '1') {
+		var desk = $('<div class="taskbar_panel_section"></div>');
+		desk.append($('<h4></h4>').text(jawnosT('Desk')));
+		desk.append($('<button type="button" class="taskbar_panel_open" data-desk-menu="1"></button>')
+			.text(jawnosT('Desk menu…')));
+		panel.append(desk);
+	}
+
 	if (jawnosWorkspaceSources.rooms === null || jawnosWorkspaceSources.machines === null
 		|| Date.now() - jawnosWorkspaceSources.at > 30000) {
 		jawnosWorkspaceSourcesLoad();
@@ -1187,24 +1197,34 @@ function jawnosWorkspaceWidgetPanelRebuild() {
 	if (panel.length) { jawnosWorkspaceWidgetPanelBuild(panel); }
 }
 
+// The switcher panel opens from a widget, from a phone's background long press,
+// or from the empty desk on a computer. `from_desk` keeps the panel's own door
+// back to the desk's file and folder menu, which that press used to open.
+function jawnosWorkspacePanelOpen(anchor, from_desk) {
+	if (typeof jawnosTaskbarPanelToggle != 'function' || typeof jawnosWorkspaceWidgetPanelBuild != 'function') { return; }
+	var panel = (typeof jawnosTaskbarPanelEnsure == 'function')
+		? jawnosTaskbarPanelEnsure('taskbar_workspaces_panel')
+		: $('#taskbar_workspaces_panel');
+	if (panel.length) { panel.attr('desk_press', from_desk ? '1' : '0'); }
+	jawnosTaskbarPanelToggle('taskbar_workspaces_panel', anchor, jawnosWorkspaceWidgetPanelBuild);
+}
+
 // Every bar carries a copy of the widget, and a copy has no id: the handler is
 // bound by the widget's name so the switcher answers from any desk's bar.
 $(document).on('click', '.taskbar_widget[widget="workspaces"]', function () {
 	if (typeof jawnosTaskbarEditing == 'function' && jawnosTaskbarEditing()) { return; }
-	if (typeof jawnosTaskbarPanelToggle != 'function') { return; }
-	jawnosTaskbarPanelToggle('taskbar_workspaces_panel', $(this), jawnosWorkspaceWidgetPanelBuild);
+	jawnosWorkspacePanelOpen($(this), false);
 });
 
 // A press on the empty background belongs to the workspace switcher, not to a
-// window or an app. The desktop's own cover (the Folders menu) carries the same
-// rows while the desk is up; every other layout gets the switcher panel here.
+// window or an app.
 function jawnosWorkspaceBackgroundPress(e) {
 	if (e.isDefaultPrevented()) { return; }
 	var target = $(e.target);
 	if (!target.is('canvas.background, #background')) { return; }
 	if (target.closest('.wind, .jawnos_taskbar, #start_menu, .taskbar_context').length) { return; }
-	// While the desk is up its cover answers the press with the Folders menu,
-	// which now carries the workspaces rows too.
+	// While the desk is up its cover hands the empty press to the same panel
+	// (see jawnosWorkspaceDeskPanelPress and folders/01_view_and_commands.js).
 	if ($('#desk_layer').hasClass('active')) { return; }
 	var anchor = $('<span></span>').css({
 		position: 'fixed',
@@ -1214,9 +1234,28 @@ function jawnosWorkspaceBackgroundPress(e) {
 		height: '1px',
 		pointerEvents: 'none'
 	}).appendTo('body');
-	if (typeof jawnosTaskbarPanelToggle == 'function' && typeof jawnosWorkspaceWidgetPanelBuild == 'function') {
-		jawnosTaskbarPanelToggle('taskbar_workspaces_panel', anchor, jawnosWorkspaceWidgetPanelBuild);
-	}
+	jawnosWorkspacePanelOpen(anchor, false);
+	setTimeout(function () { anchor.remove(); }, 0);
+}
+
+// The empty desk is a background too. On a computer the desk layer covers the
+// printer canvases, so folders/01_view_and_commands.js asks for the panel here
+// instead of opening the desk's file menu; the panel's Desk menu row asks for
+// that menu back. The press point is kept so that row reopens it where the
+// person pressed.
+var jawnosWorkspaceDeskPressAt = null;
+function jawnosWorkspaceDeskPanelPress(e) {
+	if (!e) { return; }
+	jawnosWorkspaceDeskPressAt = { x: e.clientX || 0, y: e.clientY || 0 };
+	var anchor = $('<span></span>').css({
+		position: 'fixed',
+		left: jawnosWorkspaceDeskPressAt.x + 'px',
+		top: jawnosWorkspaceDeskPressAt.y + 'px',
+		width: '1px',
+		height: '1px',
+		pointerEvents: 'none'
+	}).appendTo('body');
+	jawnosWorkspacePanelOpen(anchor, true);
 	setTimeout(function () { anchor.remove(); }, 0);
 }
 $(document).on('contextmenu', 'canvas.background, #background', function (e) {
@@ -1240,6 +1279,22 @@ $(document).on('click', '#taskbar_workspaces_panel [data-workspace-remove]', fun
 	var active = jawnosShellActiveWorkspace();
 	if (active) { jawnosShellWorkspaceRemove(active.id); }
 	jawnosWorkspaceWidgetPanelRebuild();
+});
+
+// The panel's Desk menu row hands the empty desk back to its own file and
+// folder menu, at the point the desk was pressed. The synthetic event carries
+// the flag so folders/01_view_and_commands.js does not send it back here.
+$(document).on('click', '#taskbar_workspaces_panel [data-desk-menu]', function (e) {
+	e.preventDefault();
+	var at = jawnosWorkspaceDeskPressAt || { x: 24, y: 24 };
+	if (typeof jawnosTaskbarPanelClose == 'function') { jawnosTaskbarPanelClose(); }
+	setTimeout(function () {
+		$('#desk_layer').trigger($.Event('contextmenu', {
+			clientX: at.x,
+			clientY: at.y,
+			jawnos_desk_menu: 1
+		}));
+	}, 0);
 });
 
 $(document).on('click', '#taskbar_workspaces_panel [data-room-index]', function () {

@@ -284,9 +284,11 @@ function jawnosDockWidgetOpen(w, face) {
 	}
 	// The switcher's face hangs the same panel from itself.
 	if (w == 'workspaces') {
-		if (face && face.length && typeof jawnosTaskbarPanelToggle == 'function'
-			&& typeof jawnosWorkspaceWidgetPanelBuild == 'function') {
-			jawnosTaskbarPanelToggle('taskbar_workspaces_panel', face, jawnosWorkspaceWidgetPanelBuild);
+		if (face && face.length) {
+			if (typeof jawnosWorkspacePanelOpen == 'function') { jawnosWorkspacePanelOpen(face, false); }
+			else if (typeof jawnosTaskbarPanelToggle == 'function' && typeof jawnosWorkspaceWidgetPanelBuild == 'function') {
+				jawnosTaskbarPanelToggle('taskbar_workspaces_panel', face, jawnosWorkspaceWidgetPanelBuild);
+			}
 		}
 		return;
 	}
