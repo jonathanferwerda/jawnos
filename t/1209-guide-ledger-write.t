@@ -316,6 +316,32 @@ subs::preload('render_in_subprocess');
 		'counts in a list stay in each item label');
 }
 
+# ------------------------------------------- vendor and category search-match
+# A partial word picks out exactly one known app ("grocer" for
+# groceries, "corner" for corner_shop); an ambiguous partial files
+# under the item slug instead. "at <place>" stays a vendor even when
+# the same name is also the account paid from.
+{
+	my %opts = ( accounts => [ 'cash', 'koho', 'libro_chequing' ],
+		known_apps => { groceries => 1, hardware_store => 1, corner_shop => 1, book => 1,
+			card_shop => 1, card_store => 1 } );
+	my $grocer = help::ledger_intent_plan(q{i bought grocer for $5 cash, no tax}, \%opts);
+	is($grocer->{'params'}{'app'}, 'groceries', 'a partial item word search-matches its app');
+	my $corner = help::ledger_intent_plan(q{i bought a widget at the corner for $20 cash, no tax}, \%opts);
+	is($corner->{'params'}{'app'}, 'corner_shop', 'a partial vendor word search-matches its app');
+	is($corner->{'params'}{'vendor'}, 'corner', 'the vendor keeps the spoken words');
+	my $amb = help::ledger_intent_plan(q{i bought a widget at the card for $20 cash, no tax}, \%opts);
+	is($amb->{'params'}{'app'}, 'widget', 'an ambiguous partial matches no app, so the item slug stands');
+	my $plural = help::ledger_intent_plan(q{i bought books for $20 cash, no tax}, \%opts);
+	is($plural->{'params'}{'app'}, 'book', 'the plural search-matches the singular app');
+	my $both = help::ledger_intent_plan(
+		q{i bought a book at libro for $20 from libro chequing, no tax}, \%opts);
+	is($both->{'params'}{'account'}, 'libro_chequing', 'from libro chequing is the account');
+	is($both->{'params'}{'vendor'}, 'libro', 'at libro is the store, kept as vendor');
+	my $acct_only = help::ledger_intent_plan(q{i bought a book for $20 from libro, no tax}, \%opts);
+	ok(!defined $acct_only->{'params'}{'vendor'}, 'from libro alone stays account-only');
+}
+
 # ---------------------------------------------------------------- the draft ask
 # A clear write that names no account in a house with more than one asks which
 # it is instead of guessing cash. The partial draft is kept so the next line

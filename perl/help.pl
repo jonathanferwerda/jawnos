@@ -4334,10 +4334,19 @@ sub _ledger_item {
 sub _ledger_vendor {
 	my ($flat) = @_;
 	my $vendor;
-	if ($flat =~ /\b(?:to|from)\s+(?:a|an|the|my|our|your)?\s*([a-z0-9][a-z0-9 &'._-]{1,60}?)(?=\s+(?:for|at|on|with|and)\b|,|$)/) {
-		$vendor = $1;
+	# an "at <place>" phrase is a vendor even when a "from <account>"
+	# rides along later; a clock phrase ("at 6:45pm on dec 10 to ...")
+	# is not a place and falls through to the to/from reading below
+	if ($flat =~ /\bat\s+(?:the|a|an)?\s*([a-z][a-z0-9 &'._-]{1,60}?)(?=\s+for\b|,|$)/) {
+		my $place = $1;
+		if ($place !~ /^\d{1,2}(?::\d{2})?\s*(?:am|pm)$/
+			&& $place !~ /\b(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\.?\s+\d{1,2}\b/
+			&& $place !~ /\b(?:yesterday|today|tomorrow|tonight|noon|midnight)\b/) {
+			$vendor = $place;
+		}
 	}
-	elsif ($flat =~ /\bat\s+(?:the|a|an)?\s*([a-z0-9][a-z0-9 &'._-]{1,60}?)(?=\s+for\b|,|$)/) {
+	if (!defined $vendor
+		&& $flat =~ /\b(?:to|from)\s+(?:a|an|the|my|our|your)?\s*([a-z0-9][a-z0-9 &'._-]{1,60}?)(?=\s+(?:for|at|on|with|and)\b|,|$)/) {
 		$vendor = $1;
 	}
 	if (!defined $vendor) {
@@ -4434,6 +4443,31 @@ sub _ledger_account {
 	return $accounts->[0];
 }
 
+# A search match over known app keys: the spoken word picks out
+# exactly one key by prefix ("grocer" for groceries, "corner" for
+# corner_shop) or by containing all its words. Ambiguous or short
+# words match nothing, so a guess never files under the wrong app.
+sub _ledger_app_search {
+	my ($word, $keys) = @_;
+	return undef unless defined $word && length $word && ref $keys eq 'ARRAY';
+	my $norm = lc $word;
+	$norm =~ s/[^a-z0-9]+//g;
+	return undef if length $norm < 3;
+	my @tokens = grep { length } split /[^a-z0-9]+/, lc $word;
+	my @hits;
+	foreach my $key (@{$keys}) {
+		next unless defined $key && length $key;
+		my $knorm = lc $key;
+		$knorm =~ s/[^a-z0-9]+//g;
+		my %ktok = map { $_ => 1 } split /[\s_]+/, lc $key;
+		if (index($knorm, $norm) == 0 || index($norm, $knorm) == 0
+			|| (!grep { !$ktok{$_} } @tokens)) {
+			push @hits, $key;
+		}
+	}
+	return scalar @hits == 1 ? $hits[0] : undef;
+}
+
 # The category the transaction belongs to. A known app named by the item or
 # the vendor wins; otherwise the item or vendor slug is the category; the last
 # resort is the movement. Accounts are never categories.
@@ -4452,10 +4486,17 @@ sub _ledger_category {
 				$norm =~ s/[^a-z0-9]+/_/g;
 				$norm =~ s/^_+|_+$//g;
 				return $norm if $known->{$norm};
+				my $hit = _ledger_app_search($try, [ keys %{$known} ]);
+				return $hit if defined $hit && length $hit;
 				next;
 			}
 			my $app = eval { _data_plan_app_resolve($try) };
 			return $app if defined $app && length $app;
+			my $names = eval { &subs::appointment_names() };
+			if (ref $names eq 'HASH' && %{$names}) {
+				my $hit = _ledger_app_search($try, [ keys %{$names} ]);
+				return $hit if defined $hit && length $hit;
+			}
 		}
 		return undef;
 	};
@@ -5059,9 +5100,13 @@ sub ledger_intent_plan {
 
 	my $accounts = ref $opts->{'accounts'} eq 'ARRAY' ? $opts->{'accounts'} : &ledger_accounts();
 	# "from libro" named the account, not a vendor: when the vendor
-	# words are the named account's own words, there is no vendor here
+	# words are the named account's own words, there is no vendor here.
+	# A vendor the words place with "at" stays a vendor even then:
+	# "at libro ... from libro chequing" is a store and an account.
 	my $named_account = _ledger_named_account($flat, $accounts);
-	if (defined $named_account && defined $vendor && length $vendor) {
+	my $vendor_at_place = (defined $vendor && length $vendor
+		&& $flat =~ /\bat\s+(?:the\s+)?\Q$vendor\E\b/) ? 1 : 0;
+	if (!$vendor_at_place && defined $named_account && defined $vendor && length $vendor) {
 		my %awords = map { $_ => 1 } split /[\s_]+/, lc $named_account;
 		my @vwords = grep { length }
 			map { $_ eq 'checking' || $_ eq 'cheque' ? 'chequing' : $_ }
