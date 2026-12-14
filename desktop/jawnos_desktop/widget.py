@@ -2,11 +2,11 @@
 
 This is the native half of the wake listener. The manager page's companion
 cannot leave the JawnOS window, so this process owns a small always-on-top,
-frameless GTK window: Jawn's face, a listening ring and badge, and a speech
-bubble for what he heard and the answer. It is draggable, remembers where it was
-left, and posts the listener's own disable action when its close badge is
-pressed. The web page hides its companion while this process is running (a pid
-file the manager reads), so there is only one Jawn on the desktop.
+frameless GTK window: Jawn's face, a listening ring, and a speech bubble for
+what he heard and the answer. It is draggable, remembers where it was left,
+and posts the listener's own disable action when its close button is pressed.
+The web page hides its companion while this process is running (a pid file the
+manager reads), so there is only one Jawn on the desktop.
 
 The face is the same `persona/face` SVG the manager renders, fetched over the
 authenticated manager client and rasterized with librsvg. The state is the same
@@ -54,8 +54,6 @@ window { background-color: transparent; }
 #jawn_portrait.listening { border-color: #ffd400; }
 #jawn_portrait.listening.pulse { border-color: #fff27a; }
 #jawn_portrait.hearing { border-color: #6fd3ff; }
-#jawn_badge { background: #ffd400; color: #111; border-radius: 999px;
-              padding: 0 7px; font-size: 10px; font-weight: 600; }
 #jawn_bubble { background: rgba(22,22,22,0.96); color: #ededed;
                border: 1px solid #555; border-radius: 12px;
                padding: 8px 10px; font-size: 13px; }
@@ -293,12 +291,12 @@ class FloatingJawn:
         self.window = None
         self.face = None
         self.portrait = None
-        self.badge = None
         self.close = None
         self.bubble = None
         self.listening = False
         self.was_listening = False
         self.status = "active"
+        self.fullscreen_hidden = False
         self.mode_label = "Hey Jawn"
         self.last_heard = ""
         self.last_reply = ""
@@ -363,6 +361,10 @@ class FloatingJawn:
             window.set_visual(visual)
         window.connect("destroy", self._on_destroy)
         window.connect("button-press-event", self._on_window_press)
+        window.add_events(Gdk.EventMask.ENTER_NOTIFY_MASK
+                          | Gdk.EventMask.POINTER_MOTION_MASK)
+        window.connect("enter-notify-event", self._bubble_interacted)
+        window.connect("motion-notify-event", self._bubble_interacted)
 
         provider = Gtk.CssProvider()
         provider.load_from_data(_CSS.encode("utf-8"))
@@ -379,7 +381,6 @@ class FloatingJawn:
         self.bubble.set_xalign(0)
         self.bubble.set_no_show_all(True)
         self.bubble.hide()
-        outer.pack_start(self.bubble, False, False, 0)
 
         overlay = Gtk.Overlay()
         outer.pack_start(overlay, False, False, 0)
@@ -400,16 +401,6 @@ class FloatingJawn:
         self.portrait.add(self.face)
         overlay.add(self.portrait)
 
-        self.badge = Gtk.Label(label="● Listening")
-        self.badge.set_name("jawn_badge")
-        self.badge.set_halign(Gtk.Align.START)
-        self.badge.set_valign(Gtk.Align.START)
-        self.badge.set_margin_start(2)
-        self.badge.set_margin_top(2)
-        self.badge.set_no_show_all(True)
-        self.badge.hide()
-        overlay.add_overlay(self.badge)
-
         self.close = Gtk.Button(label="×")
         self.close.set_name("jawn_close")
         self.close.set_relief(Gtk.ReliefStyle.NONE)
@@ -422,6 +413,9 @@ class FloatingJawn:
         self.close.hide()
         self.close.connect("clicked", self._on_close)
         overlay.add_overlay(self.close)
+        # The bubble sits under the face: showing it grows the window downward
+        # and `show_bubble` anchors the face, so the person never sees him jump.
+        outer.pack_start(self.bubble, False, False, 0)
 
         self.window = window
         left, top, self.spots, manual = read_layout()
@@ -430,7 +424,6 @@ class FloatingJawn:
         window.show_all()
         GLib.idle_add(self._place)
         self.bubble.hide()
-        self.badge.hide()
         self.close.hide()
         self._load_face_async()
         self.avoid_timer = GLib.timeout_add(500, self._avoid_tick)
@@ -509,7 +502,7 @@ class FloatingJawn:
             self._apply_face()
             self._stop_animation_timers()
             self._start_animation_timers()
-            self.show_bubble("Say \u201cHey Jawn\u201d.", 20)
+            self.show_bubble("Say \u201cHey Jawn\u201d.", 10)
         except Exception as exc:
             self.log.warning("could not render the face: %s", exc)
         return False
@@ -646,6 +639,7 @@ class FloatingJawn:
     # ---- drag and clicks -------------------------------------------------
 
     def _on_face_press(self, _widget, event):
+        self._bubble_interacted()
         if event.button == 3:
             self._menu(event)
             return True
@@ -657,6 +651,7 @@ class FloatingJawn:
         return True
 
     def _on_face_motion(self, _widget, event):
+        self._bubble_interacted()
         if not self.drag:
             return False
         sx, sy, ox, oy = self.drag
@@ -880,6 +875,7 @@ class FloatingJawn:
         os.system("xdg-open 'https://127.0.0.1:%d/manager' >/dev/null 2>&1 &" % port)
 
     def _on_window_press(self, _widget, event):
+        self._bubble_interacted()
         if event.button == 3:
             self._menu(event)
             return True
@@ -915,7 +911,6 @@ class FloatingJawn:
         if not self.listening:
             self.portrait.get_style_context().remove_class("listening")
             self.portrait.get_style_context().remove_class("hearing")
-            self.badge.hide()
             self.close.hide()
             self._stop_pulse()
             return
@@ -923,30 +918,68 @@ class FloatingJawn:
         self._start_pulse()
         if self.capturing:
             self.portrait.get_style_context().add_class("hearing")
-            self.badge.set_text("\u25cf I heard you")
         elif busy:
             self.portrait.get_style_context().remove_class("hearing")
-            self.badge.set_text("\u25cf Thinking")
         else:
             self.portrait.get_style_context().remove_class("hearing")
-            self.badge.set_text("\u25cf Listening")
-        self.badge.show()
         self.close.show()
 
-    def show_bubble(self, text, seconds=12):
+    def _face_screen_pos(self):
+        """Where the face's top-left sits on the screen right now."""
+        try:
+            wx, wy = self.window.get_position()
+            alloc = self.portrait.get_allocation()
+        except Exception:
+            return None
+        return wx + alloc.x, wy + alloc.y
+
+    def _anchor_face(self, face_x, face_y):
+        """Move the window so the face stays where it was before a resize.
+
+        The bubble lives under the face in a vertical box. Showing or hiding it
+        changes the window height; the window's top-left is moved by the bubble
+        height instead, so the person sees only the bubble, never the face
+        jumping up or down.
+        """
+        if not self.window or self.stop_event.is_set():
+            return False
+        try:
+            alloc = self.portrait.get_allocation()
+            self.window.move(int(face_x - alloc.x), int(face_y - alloc.y))
+        except Exception:
+            pass
+        return False
+
+    def _bubble_interacted(self, *_args):
+        """A pointer or press on the bubble resets its ten-second idle clock."""
+        if self.bubble_timer and self.bubble.get_visible():
+            GLib.source_remove(self.bubble_timer)
+            self.bubble_timer = GLib.timeout_add_seconds(10, self._hide_bubble)
+        return False
+
+    def show_bubble(self, text, seconds=10):
         text = str(text or "").strip()
         if not text:
-            self.bubble.hide()
+            self._hide_bubble()
             return
+        face = self._face_screen_pos()
         self.bubble.set_text(text)
         self.bubble.show()
+        if face:
+            GLib.timeout_add(30, self._anchor_face, face[0], face[1])
         if self.bubble_timer:
             GLib.source_remove(self.bubble_timer)
-        self.bubble_timer = GLib.timeout_add_seconds(seconds, self._hide_bubble)
+        self.bubble_timer = GLib.timeout_add_seconds(
+            max(1, int(seconds or 10)), self._hide_bubble)
 
     def _hide_bubble(self):
         self.bubble_timer = 0
+        if not self.bubble.get_visible():
+            return False
+        face = self._face_screen_pos()
         self.bubble.hide()
+        if face:
+            GLib.timeout_add(30, self._anchor_face, face[0], face[1])
         return False
 
     def _apply(self, data):
@@ -1122,9 +1155,27 @@ class FloatingJawn:
             spots = placement.default_spots(vw, vh, width, height)
         return spots
 
+    def _layout_fullscreen(self):
+        """True when the page says a fullscreen video is on the glass."""
+        with self.layout_lock:
+            layout = dict(self.layout)
+            at = self.layout_at
+        if not layout or time.time() - at > 8:
+            return False
+        return bool(layout.get("fullscreen"))
+
     def _avoid_tick(self):
         if self.stop_event.is_set() or self.drag or not self.portrait:
             return True
+        if self._layout_fullscreen():
+            if not self.fullscreen_hidden:
+                self.fullscreen_hidden = True
+                self._hide_bubble()
+                self.window.hide()
+            return True
+        if self.fullscreen_hidden:
+            self.fullscreen_hidden = False
+            self.window.show()
         geometry = self._layout_geometry()
         if geometry is None:
             return True

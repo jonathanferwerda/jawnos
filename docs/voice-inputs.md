@@ -27,17 +27,20 @@ desktop-pid marker the daemon watches, so the microphone does not outlive the wi
 the Sound app's **Voice** pill and the taskbar's Sound panel. The setting may name
 `engine`, which follows the `jawnos-audio` patchbay's bound input node (`plan.inputs`)
 and reopens the mic when the plan changes. While the gate is armed the draggable Jawn
-on the desktop wears a listening ring and badge; his speech bubble carries the transcript
-and the answer, and its × (or the close badge on his shoulder) stops the listener. The
-default output is ducked to 10% while the question is recorded, then restored before the
+on the desktop wears a listening ring; his speech bubble carries the transcript
+and the answer and every status line, and hides after ten seconds without
+interaction. Its × (or the close button on his shoulder) stops the listener. The
+whole Jawn steps off the glass while a video is fullscreen.
+The default output is ducked to 10% while the question is recorded, then restored before the
 reply — a film or song on the speakers is not sent to whisper — with a durable volume
 marker and startup recovery. The turn runs through the spoken `voice_brain` the watch
 uses, so it can act (play/pause, appointments, notes) and ask its own confirmation.
 On an X11 desktop the floating Jawn is the native widget the desktop app owns:
 `jawnos-desktop` starts it with its pid and stops it when the app quits, so
 closing the app does not leave him running. It is an always-on-top, draggable
-GTK face with a listening ring/badge and a speech bubble, which hides the page
-companion on that machine while it runs. Its right-click menu is the same spec
+GTK face with a listening ring and a speech bubble, which hides the page
+companion on that machine while it runs and steps off the glass during a
+fullscreen video. Its right-click menu is the same spec
 the page companion renders (`/manager/sound/wake/menu`): status, number 1
 position, outfit, listening, open and quit live on both surfaces. A bare pause
 is taken as the Music transport, so "pause Star Trek" does not become a search.

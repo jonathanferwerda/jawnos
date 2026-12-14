@@ -283,16 +283,10 @@
 		cursor: var(--jawnos-cursor-pointer, pointer);
 	}
 
-	/* The voice listener on the desk: a ring and a small badge while it is
-	   armed, a faster ring while the question is recorded, and a close badge
-	   that stops the listener without saying "bye jawn". */
-	#thejawn_companion.thejawn_companion_listening::before {
-		content: "● Listening"; position: absolute; left: 50%; top: -19px; bottom: auto;
-		transform: translateX(-50%); padding: 1px 7px; border-radius: 999px;
-		background: #ffd400; color: #111; font-size: 10px; font-weight: 600;
-		letter-spacing: .02em; white-space: nowrap; pointer-events: none;
-		box-shadow: 0 2px 8px rgba(0,0,0,.28);
-	}
+	/* The voice listener on the desk: a ring while it is armed, a faster ring
+	   while the question is recorded, and a close button that stops the
+	   listener without saying "bye jawn". All words live in his speech
+	   bubble; nothing hangs above his face. */
 	#thejawn_companion.thejawn_companion_listening::after {
 		content: ""; position: absolute; top: -7px; right: -7px; bottom: -7px; left: -7px;
 		border: 2px solid #ffd400; border-radius: 50%;

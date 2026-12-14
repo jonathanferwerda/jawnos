@@ -1,4 +1,4 @@
-# tests-for: lib/JawnOS/Domain/Voice.pm lib/JawnOS/Controller/manager_sound.pm lib/JawnOS/Routes/manager_sound.pm templates/apps/sound.html.ep templates/manager.html.ep public/js/manager/sound.js public/js/manager/taskbar_sound.js public/js/manager/thejawn_companion.js public/css/manager.css desktop/jawnos_desktop/voice.py desktop/jawnos_desktop/widget.py desktop/jawnos_desktop/placement.py desktop/jawnos_desktop/companion.py desktop/jawnos_desktop/voice_service.py desktop/jawnos_desktop/session.py desktop/jawnos_desktop/qt_shell.py desktop/jawnos_desktop/gtk_panel.py desktop/install.sh
+# tests-for: lib/JawnOS/Domain/Voice.pm lib/JawnOS/Controller/manager_sound.pm lib/JawnOS/Routes/manager_sound.pm templates/apps/sound.html.ep templates/manager.html.ep templates/persona/face.html.ep public/js/manager/sound.js public/js/manager/taskbar_sound.js public/js/manager/thejawn_companion.js public/js/manager/persona_face.js public/css/manager.css desktop/jawnos_desktop/voice.py desktop/jawnos_desktop/widget.py desktop/jawnos_desktop/placement.py desktop/jawnos_desktop/companion.py desktop/jawnos_desktop/voice_service.py desktop/jawnos_desktop/session.py desktop/jawnos_desktop/qt_shell.py desktop/jawnos_desktop/gtk_panel.py desktop/install.sh
 # covers:    the wake word in Sound - its one settings/state pair, the route,
 #            the window's dropdown and the taskbar's row
 
@@ -111,13 +111,29 @@ like($taskbar, qr{data-sound-wake-mode}, 'the taskbar has the dropdown');
 my $shell = do { open my $fh, '<', "$root/templates/manager.html.ep" or die $!; local $/; <$fh> };
 like($shell, qr{thejawn_companion_listening}, 'the companion has a listening state');
 like($shell, qr{thejawn_voice_close}, 'the companion has a click-to-close badge');
+unlike($shell, qr{thejawn_companion_listening::before}, 'no status label hangs above his face');
+like($shell, qr{thejawn_companion_listening::after}, 'the listening ring still marks the state');
 my $companion = do { open my $fh, '<', "$root/public/js/manager/thejawn_companion.js" or die $!; local $/; <$fh> };
-like($companion, qr{function thejawnVoiceState}, 'the companion handles the voice state');
+my $widget = do { open my $fh, '<', "$root/desktop/jawnos_desktop/widget.py" or die $!; local $/; <$fh> };
+like($companion, qr{thejawnBubbleIdleMs = 10000}, 'the speech bubble hides after ten idle seconds');
+like($companion, qr{function thejawnBubbleIdleReset}, 'interacting with the bubble resets the clock');
+like($companion, qr{fullscreen: !!\(document\.fullscreenElement}, 'the page reports a fullscreen video');
+my $persona = do { open my $fh, '<', "$root/public/js/manager/persona_face.js" or die $!; local $/; <$fh> };
+like($persona, qr{THEJAWN_OUTFITS = \['plain', 'sweater'}, 'the plain day stays in the rotation');
+like($widget, qr{OUTFITS = \["plain", "sweater"}, 'the native rotation includes the plain day too');
+my $face_template = do { open my $fh, '<', "$root/templates/persona/face.html.ep" or die $!; local $/; <$fh> };
+like($face_template, qr{data-outfit="plain"[^>]*>\s*<path}, 'the plain outfit is a real tee, not an empty group');
+my $face_fallback = do { open my $fh, '<', "$root/desktop/jawnos_desktop/face.svg" or die $!; local $/; <$fh> };
+like($face_fallback, qr{data-outfit="plain"[^>]*>\s*<path}, 'the widget fallback carries the same plain tee');
+like($widget, qr{def _layout_fullscreen}, 'the native widget can tell the page is fullscreen');
+like($widget, qr{fullscreen_hidden}, 'and hides while it is');
+like($widget, qr{def _bubble_interacted}, 'a native bubble interaction resets its clock');
+like($widget, qr{show_bubble\(self, text, seconds=10\)}, 'the native bubble hides after ten seconds');
+unlike($widget, qr{self\.badge}, 'the native widget has no text badge above the face');
 like($companion, qr{function thejawnVoiceStop}, 'the companion can stop the listener');
 my $wshandler = do { open my $fh, '<', "$root/public/js/manager/websocket/01_message_handler.js" or die $!; local $/; <$fh> };
 like($wshandler, qr{type.*voice}, 'the page receives the voice state frame');
 
-my $widget = do { open my $fh, '<', "$root/desktop/jawnos_desktop/widget.py" or die $!; local $/; <$fh> };
 like($widget, qr{class FloatingJawn}, 'the native floating Jawn exists');
 like($widget, qr{set_keep_above\(True\)}, 'it floats above other windows');
 like($widget, qr{def show_bubble}, 'it has a speech bubble');

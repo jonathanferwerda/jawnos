@@ -3,6 +3,10 @@
 Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 (`v<version> - ...`) mark the points where `VERSION` was bumped.
 
+## 2026-12-14
+
+- v0.1.5833 - desktop: the floating Jawn clears fullscreen video, keeps his words in the bubble, and wears a plain tee
+
 ## 2026-12-13
 
 - v0.1.5832 - desktop: the wake listener starts and stops with the app

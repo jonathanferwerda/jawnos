@@ -181,10 +181,11 @@ The taskbar's Sound panel has a compact wake row, and the speaker glyph carries 
 small green dot while the gate is listening.
 
 While the listener is on, the draggable **Jawn** on the desktop wears a yellow
-listening ring and a **● Listening** badge, and a persistent system notification
-says what it is doing. When he hears something his speech bubble carries the
-transcript, then the answer; the bubble's × and the close badge on his shoulder
-stop the listener without saying "bye jawn". The default output is turned down
+listening ring, and a persistent system notification says what it is doing. When
+he hears something his speech bubble carries the transcript, then the answer;
+the bubble's × and the close button on his shoulder stop the listener without
+saying "bye jawn". The speech bubble carries every status line and hides itself
+after ten seconds without a hover, press or keystroke. The default output is turned down
 (10% by default) for the few seconds the question is recorded, then restored
 before the reply is spoken, so a film or a song is not transcribed back into the
 microphone. A durable volume marker and a startup recovery put the volume back
@@ -198,11 +199,12 @@ only answer in prose.
 
 `desktop/jawnos-voice-widget` is the native floating Jawn for an X11 desktop
 (XFCE first). It is a frameless, always-on-top, sticky GTK window: the same
-`persona/face` Jawn, a yellow listening ring and **● Listening** badge, and a
-speech bubble for what he heard and the answer. Drag him anywhere; the position
-is remembered in `~/.config/jawnos/voice-widget.json`. The bubble shows his
-status when clicked. He never takes keyboard focus, so a reload or a restart
-cannot pull the caret out of another window.
+`persona/face` Jawn, a yellow listening ring, and a speech bubble for what he
+heard and the answer. Drag him anywhere; the position is remembered in
+`~/.config/jawnos/voice-widget.json`. The bubble shows his status when clicked,
+puts every word under the face rather than above it, and hides itself after ten
+seconds without a hover, press or keystroke. When a video goes fullscreen he
+steps off the glass completely and returns when it leaves fullscreen.
 
 The desktop app owns him: `jawnos-desktop` starts the widget with its own pid
 and stops it on every way out (the window, the tray's **Quit**, or **Quit and

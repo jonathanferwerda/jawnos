@@ -1591,6 +1591,7 @@ function thejawnBubbleStep(n, seq, run) {
 
 function thejawnBubbleHide(force) {
 	if (thejawnBubbleChatOpen && !force) { return; }
+	thejawnBubbleIdleClear();
 	var bubble = thejawnBubbleEl();
 	if (bubble.length) { bubble.attr('hidden', 'hidden'); }
 	thejawnBubbleChatClear(bubble);
@@ -1658,6 +1659,39 @@ $(window).on('resize', function () {
 
 var thejawnBubbleHiddenId = '';
 
+/* The speech bubble is not a permanent label: it goes away ten seconds after
+   it appears unless the person touches it, types in it or hovers it. */
+var thejawnBubbleIdleMs = 10000;
+var thejawnBubbleIdleTimer = null;
+
+function thejawnBubbleIdleClear() {
+	clearTimeout(thejawnBubbleIdleTimer);
+	thejawnBubbleIdleTimer = null;
+}
+
+function thejawnBubbleIdleArm() {
+	thejawnBubbleIdleClear();
+	var bubble = thejawnBubbleEl();
+	if (!bubble.length || bubble.attr('hidden')) { return; }
+	thejawnBubbleIdleTimer = setTimeout(function () {
+		thejawnBubbleIdleTimer = null;
+		var now = thejawnBubbleEl();
+		if (!now.length || now.attr('hidden')) { return; }
+		thejawnBubbleHide(true);
+	}, thejawnBubbleIdleMs);
+}
+
+function thejawnBubbleIdleReset() {
+	var bubble = thejawnBubbleEl();
+	if (!bubble.length || bubble.attr('hidden')) { return; }
+	thejawnBubbleIdleArm();
+}
+
+$(document).on('mouseenter pointerdown keydown focusin',
+	'#thejawn_companion .thejawn_bubble', function () {
+		thejawnBubbleIdleReset();
+	});
+
 function thejawnBubbleShow(bubble, focusInput) {
 	if (!thejawnBubbleFresh(bubble, Date.now())) { return; }
 	if (thejawnBubbleCharacterStale(bubble, thejawnCompanionCharacterId())) {
@@ -1685,6 +1719,7 @@ function thejawnBubbleShow(bubble, focusInput) {
 	thejawnBubbleGrowInput(el.find('.thejawn_bubble_input').first());
 	thejawnBubblePlace(thejawnCompanionEl());
 	thejawnCompanionRefreshAttentive();
+	thejawnBubbleIdleArm();
 	/* Ready for input when he was clicked to it — a poll that merely
 	   appears never steals the caret. */
 	if (focusInput) {
@@ -1711,6 +1746,7 @@ function thejawnBubbleShowLocal(text, focusInput) {
 	thejawnBubbleGrowInput(el.find('.thejawn_bubble_input').first());
 	thejawnBubblePlace(thejawnCompanionEl());
 	thejawnCompanionRefreshAttentive();
+	thejawnBubbleIdleArm();
 	if (focusInput) {
 		el.find('.thejawn_bubble_input').first().focus();
 		thejawnBubbleSettle();
@@ -3396,6 +3432,11 @@ function thejawnVoiceShow() {
 			.attr('title', 'Stop listening')
 			.text('\u00d7'));
 	}
+	/* No label hangs above the face: the words are in the bubble. */
+	var bubble = el.find('.thejawn_bubble');
+	if (!bubble.attr('data-voice')) {
+		thejawnBubbleShowLocal('Listening for "' + (el.attr('data-voice-label') || 'Hey Jawn') + '".', false);
+	}
 	thejawnCompanionRefreshAttentive();
 }
 
@@ -3447,7 +3488,13 @@ function thejawnVoiceState(data) {
 			&& bubble.attr('data-voice') === 'reply') {
 		return;
 	}
-	thejawnBubbleHide(true);
+	if (text) {
+		bubble.attr('data-voice', 'listening');
+		thejawnBubbleShowLocal(text, false);
+	}
+	else {
+		thejawnBubbleHide(true);
+	}
 }
 
 /* The shell speaks a generic `jawnos:voice` event; this feature owns what to
@@ -3587,6 +3634,7 @@ function thejawnVoiceLayoutPayload() {
 				: '');
 		})(),
 		status: el.length ? String(el.attr('data-status') || 'active') : 'active',
+		fullscreen: !!(document.fullscreenElement || document.webkitFullscreenElement),
 		front: (typeof topWindow == 'function') ? String(topWindow() || '') : ''
 	};
 }
