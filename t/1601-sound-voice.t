@@ -1,4 +1,4 @@
-# tests-for: lib/JawnOS/Domain/Voice.pm lib/JawnOS/Controller/manager_sound.pm lib/JawnOS/Routes/manager_sound.pm templates/apps/sound.html.ep templates/manager.html.ep templates/persona/face.html.ep public/js/manager/sound.js public/js/manager/taskbar_sound.js public/js/manager/thejawn_companion.js public/js/manager/persona_face.js public/css/manager.css desktop/jawnos_desktop/voice.py desktop/jawnos_desktop/widget.py desktop/jawnos_desktop/placement.py desktop/jawnos_desktop/companion.py desktop/jawnos_desktop/voice_service.py desktop/jawnos_desktop/session.py desktop/jawnos_desktop/qt_shell.py desktop/jawnos_desktop/gtk_panel.py desktop/install.sh
+# tests-for: lib/JawnOS/Domain/Voice.pm lib/JawnOS/Controller/manager_sound.pm lib/JawnOS/Routes/manager_sound.pm templates/apps/sound.html.ep templates/manager.html.ep templates/persona/face.html.ep public/js/manager/sound.js public/js/manager/taskbar_sound.js public/js/manager/thejawn_companion.js public/js/manager/persona_face.js public/js/manager/windows/02_fit.js public/css/manager.css desktop/jawnos_desktop/voice.py desktop/jawnos_desktop/widget.py desktop/jawnos_desktop/placement.py desktop/jawnos_desktop/companion.py desktop/jawnos_desktop/voice_service.py desktop/jawnos_desktop/session.py desktop/jawnos_desktop/qt_shell.py desktop/jawnos_desktop/gtk_panel.py desktop/install.sh
 # covers:    the wake word in Sound - its one settings/state pair, the route,
 #            the window's dropdown and the taskbar's row
 
@@ -160,6 +160,13 @@ like($domain, qr{widget_running =>}, 'the wake reading says whether the widget o
 like($companion, qr{widget_running}, 'the page watches the native widget through the wake reading');
 like($companion, qr{thejawnVoiceNativeWatch}, 'the page takes its companion back when the widget quits');
 like($companion, qr{thejawnVoiceLayoutReport}, 'the page reports the windows under the floating Jawn');
+like($companion, qr{function thejawnVoiceLayoutPoke}, 'the page can poke the layout report');
+like($companion, qr{jawnos:windows-changed}, 'a moving window pokes the layout');
+like($companion, qr{addEventListener\('fullscreenchange', thejawnVoiceLayoutPoke\)}, 'a fullscreen change pokes it');
+my $fit = do { open my $fh, '<', "$root/public/js/manager/windows/02_fit.js" or die $!; local $/; <$fh> };
+like($fit, qr{trigger\('jawnos:windows-changed'\)}, 'the window drag notifies the companion');
+like($widget, qr{monitor_directory\(\s*Gio\.FileMonitorFlags}, 'the native widget watches the layout file');
+like($widget, qr{voice-widget-layout\.json}, 'the layout file is the one the manager writes');
 my $manager = do { open my $fh, '<', "$root/templates/manager.html.ep" or die $!; local $/; <$fh> };
 like($manager, qr{data-companion-on}, 'the page remembers the companion setting the widget overrode');
 like($manager, qr{thejawn_companion_menu_sep}, 'the merged menu can draw a separator');

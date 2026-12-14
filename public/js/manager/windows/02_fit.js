@@ -652,6 +652,7 @@ function windowDraggable(win) {
 				if (!windowPhoneChecker() && typeof windowTiledPreview === 'function') {
 					windowTiledPreview(win, mouse_position(), dragFromTile, dragFromStack, dragGroup);
 				}
+				$(document).trigger('jawnos:windows-changed');
 			},
 			stop: function(p,ui) {
 				var d = mouse_position();

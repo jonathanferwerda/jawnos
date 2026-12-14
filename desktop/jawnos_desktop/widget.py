@@ -31,7 +31,7 @@ import urllib.parse
 gi.require_version("Gtk", "3.0")
 gi.require_version("Gdk", "3.0")
 gi.require_version("Rsvg", "2.0")
-from gi.repository import Gdk, GdkPixbuf, GLib, Gtk, Rsvg  # noqa: E402
+from gi.repository import Gdk, GdkPixbuf, Gio, GLib, Gtk, Rsvg  # noqa: E402
 
 from . import core, core_paths, placement, usage  # noqa: E402
 
@@ -309,6 +309,7 @@ class FloatingJawn:
         self.layout_lock = threading.Lock()
         self.layout = {}
         self.layout_at = 0.0
+        self.layout_monitor = None
         self.spots = []
         self.manual_spot = None
         self.avoid_timer = 0
@@ -423,6 +424,7 @@ class FloatingJawn:
         self._place()
         window.show_all()
         GLib.idle_add(self._place)
+        self._watch_layout_file()
         self.bubble.hide()
         self.close.hide()
         self._load_face_async()
@@ -1041,11 +1043,11 @@ class FloatingJawn:
             GLib.idle_add(self._apply, data)
             ticks += 1
             if self.status == "idle":
-                every, pause = 4, 1.5
+                every, pause = 10, 1.5
             elif self.status == "calm":
-                every, pause = 2, 1.0
+                every, pause = 6, 1.0
             else:
-                every, pause = 2, 1.0
+                every, pause = 5, 1.0
             if ticks % every == 0:
                 try:
                     raw = self.client.get_text("/manager/sound/wake/layout",
@@ -1086,6 +1088,54 @@ class FloatingJawn:
                         self.face_requested = character
                         self._load_face_async(character)
             time.sleep(pause)
+
+    def _layout_file_path(self):
+        return os.path.join(core_paths.state_dir(), "voice-widget-layout.json")
+
+    def _read_layout_file(self):
+        try:
+            with open(self._layout_file_path(), "r", encoding="utf-8") as fh:
+                layout = json.load(fh)
+        except (OSError, ValueError):
+            return None
+        return layout if isinstance(layout, dict) else None
+
+    def _watch_layout_file(self):
+        """React the moment the page writes a moved window or fullscreen change.
+
+        The manager writes `voice-widget-layout.json` on the same machine; a
+        directory monitor wakes this process without a polling loop. The HTTP
+        poll stays as a slow fallback for a manager on another machine.
+        """
+        try:
+            directory = Gio.File.new_for_path(core_paths.state_dir())
+            self.layout_monitor = directory.monitor_directory(
+                Gio.FileMonitorFlags.NONE, None)
+            self.layout_monitor.connect("changed", self._on_layout_file_changed)
+            self.log.info("watching the layout file for changes")
+        except Exception as exc:
+            self.layout_monitor = None
+            self.log.warning("could not watch the layout file: %s", exc)
+
+    def _on_layout_file_changed(self, _monitor, file, _other_file, _event):
+        try:
+            if file is None or file.get_basename() != "voice-widget-layout.json":
+                return
+        except Exception:
+            return
+        layout = self._read_layout_file()
+        if not isinstance(layout, dict):
+            return
+        with self.layout_lock:
+            self.layout = layout
+            self.layout_at = time.time()
+        GLib.idle_add(self._apply_status,
+                      str(layout.get("status") or "active"))
+        GLib.idle_add(self._apply_layout_change)
+
+    def _apply_layout_change(self):
+        self._avoid_tick()
+        return False
 
     def _layout_geometry(self):
         with self.layout_lock:
@@ -1199,7 +1249,7 @@ class FloatingJawn:
             # tick before hauling him across the desk.
             self.blocked_since = now
             return True
-        if now - self.blocked_since < 0.6 or now - self.avoid_last_move < 1.0:
+        if now - self.blocked_since < 0.25 or now - self.avoid_last_move < 0.5:
             return True
         plan = placement.choose_spot(
             current, self._layout_spots(sx, sy, vw, vh, width, height),
@@ -1250,6 +1300,12 @@ class FloatingJawn:
         if self.desktop_timer:
             GLib.source_remove(self.desktop_timer)
             self.desktop_timer = 0
+        if self.layout_monitor:
+            try:
+                self.layout_monitor.cancel()
+            except Exception:
+                pass
+            self.layout_monitor = None
         self._stop_pulse()
         clear_pid()
         # A close from the face is a deliberate quit of the standalone widget.

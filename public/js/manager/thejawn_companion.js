@@ -3643,9 +3643,10 @@ var thejawnVoiceLayoutLast = "";
 var thejawnVoiceLayoutPostedAt = 0;
 
 function thejawnVoiceLayoutReport() {
+	clearTimeout(thejawnVoiceLayoutTimer);
+	thejawnVoiceLayoutTimer = null;
 	var el = thejawnCompanionEl();
 	if (!el.length || el.attr('data-voice-native') !== '1') {
-		thejawnVoiceLayoutTimer = null;
 		return;
 	}
 	var payload = thejawnVoiceLayoutPayload();
@@ -3659,8 +3660,29 @@ function thejawnVoiceLayoutReport() {
 		$.post('/manager/sound/wake/layout', { layout: key }, null, 'json');
 	}
 	var status = String(el.attr('data-status') || 'active');
-	var delay = status === 'idle' ? 5000 : (status === 'calm' ? 2000 : 1000);
+	var delay = status === 'idle' ? 6000 : (status === 'calm' ? 4000 : 3000);
 	thejawnVoiceLayoutTimer = setTimeout(thejawnVoiceLayoutReport, delay);
+}
+
+/* A window drag, a fullscreen change or a resize pokes the report at once,
+   so the native widget reacts in a frame instead of waiting for the timer. */
+var thejawnVoiceLayoutPokeTimer = null;
+function thejawnVoiceLayoutPoke() {
+	var el = thejawnCompanionEl();
+	if (!el.length || el.attr('data-voice-native') !== '1') { return; }
+	if (thejawnVoiceLayoutPokeTimer) { return; }
+	thejawnVoiceLayoutPokeTimer = setTimeout(function () {
+		thejawnVoiceLayoutPokeTimer = null;
+		thejawnVoiceLayoutReport();
+	}, 150);
+}
+
+$(document).on('jawnos:windows-changed', thejawnVoiceLayoutPoke);
+$(document).on('pointerup', thejawnVoiceLayoutPoke);
+$(window).on('resize', thejawnVoiceLayoutPoke);
+if (typeof document !== 'undefined' && document.addEventListener) {
+	document.addEventListener('fullscreenchange', thejawnVoiceLayoutPoke);
+	document.addEventListener('webkitfullscreenchange', thejawnVoiceLayoutPoke);
 }
 
 var thejawnVoiceWidgetStartTimer = null;
