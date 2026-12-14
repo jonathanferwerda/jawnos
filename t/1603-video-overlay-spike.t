@@ -30,6 +30,12 @@ like($py, qr/tcpclientsrc host=127\.0\.0\.1 port=%d ! qtdemux ! h264parse !/,
 	'it dials the engine loopback and demuxes the H.264 stream');
 like($py, qr/avdec_h264 ! videoconvert ! xvimagesink name=sink/,
 	'and decodes it natively into the overlay sink');
+like($py, qr/def file_uri\(/, 'a local file is named as a file URI');
+like($py, qr/def file_pipeline_text\(/, 'the direct-file line is printed');
+like($py, qr/uridecodebin uri=%s caps=video\/x-raw/,
+	'the direct file decodes once, with no engine or relay');
+like($py, qr/uridecodebin/, 'a local file is opened by uridecodebin');
+like($py, qr/deep-element-added/, 'the chosen decoder is reported for the A/B log');
 like($py, qr/GstVideo\.VideoOverlay\.set_window_handle\(sink, handle\)/,
 	'the GStreamer sink is embedded in the GTK window');
 like($py, qr/set_keep_above\(True\)/, 'the spike window stays over the Music window');
@@ -37,5 +43,6 @@ like($py, qr/set_keep_above\(True\)/, 'the spike window stays over the Music win
 my $help = `cd "$root" && python3 scripts/video_overlay_spike.py --help 2>&1`;
 is($? >> 8, 0, 'the spike answers --help');
 like($help, qr/--test-pattern/, 'and names the test-pattern switch');
+like($help, qr/--file/, 'and names the direct-file switch');
 
 done_testing();

@@ -50,7 +50,16 @@ python3 scripts/video_overlay_spike.py \
 # follow a stream the engine already publishes
 python3 scripts/video_overlay_spike.py \
     --port 40443 --rect 220,120,450,500 --seconds 20
+
+# play a local file directly: no engine process, no relay, one GStreamer decode
+python3 scripts/video_overlay_spike.py \
+    --file /home/jawn/Videos/film.mp4 --rect 220,120,450,500 --seconds 20
 ```
+
+`--file` opens the path with `uridecodebin` capped at raw video, so
+`decodebin` picks the highest-ranked decoder (VA-API before software) and the
+chosen decoder is logged. Unlike the stream mode the sink syncs to the file's
+own clock, because a local file is its own transport.
 
 Over SSH on the table, set the display and the X authority, and keep GTK off
 the accessibility bus (otherwise `Gtk.Window()` can wait on a bus that is not
@@ -89,6 +98,31 @@ states `nproc` and the load average, rows are sorted by CPU, and `--json`
 prints the same data for a scripted comparison. `--pattern` replaces the
 default set: `jawnos-desktop`, `QtWebEngineProcess`, `jawn-video`,
 `jawn-audio`, `ffmpeg`, `video_overlay_spike`, `Xorg`.
+
+### Direct local file vs the engine
+
+Measured on the laptop (iGPU, `vah264dec`, load ~1.7) with the same 1080p
+H.264/AAC clip used for the engine A/B. The direct run is the spike alone;
+the idle desktop, renderer and audio engine are not playing, so only the
+picture path is compared:
+
+| Path | Decode/paint | Xorg | Picture path total |
+|---|---:|---:|---:|
+| Engine stream, native GStreamer | 43.1% + engine 343.1% | 24.8% | ~411% |
+| Engine stream, MSE | 38.9% + engine 402.8% | 12.8% | ~455% |
+| **Direct local file** | **21.7%** | **24.1%** | **~45.8%** |
+
+The direct path also uses ~194 MB RSS (129.6 MB GStreamer + 63.9 MB Xorg);
+the engine alone was ~275 MB plus its shell decode. The engine's ffmpeg
+source decode and re-encode are what disappear: the direct file decodes the
+1080p picture once, in hardware, and paints it. A production version keeps
+the browser or jawn-audio as the sound and clock, so the browser element's
+cost remains; the engine's 343–403% does not.
+
+This is a standalone measurement, not a live Music-window run. It is enough
+to justify wiring a route-owned `file` capability into the native host; it
+does not yet prove A/V sync or drift under a Music seek, which the live A/B
+must measure.
 
 ## What is deliberately missing
 

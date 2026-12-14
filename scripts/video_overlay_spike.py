@@ -19,6 +19,9 @@ Usage:
     # follow the stream a running Music engine already publishes
     python3 scripts/video_overlay_spike.py --port 40443 --rect 220,120,450,500
 
+    # play a local file directly: no engine, no relay, one GStreamer decode
+    python3 scripts/video_overlay_spike.py --file /path/to/film.mp4 --rect 220,120,450,500
+
 The engine control socket is the same owner-only Unix socket the Manager uses.
 `--test-pattern` replaces whatever plan the engine is running; the Music page
 starts its own plan again the next time a video is played.
@@ -29,6 +32,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import pathlib
 import socket
 import sys
 from typing import Any, Dict, Optional, Tuple
@@ -144,6 +148,19 @@ def pipeline_text(port: int) -> str:
     ) % int(port)
 
 
+def file_uri(path: str) -> str:
+    """An absolute ``file://`` URI for a local path."""
+    return pathlib.Path(path).expanduser().resolve().as_uri()
+
+
+def file_pipeline_text(path: str) -> str:
+    """The direct-file equivalent line: one decode, no engine, no relay."""
+    return (
+        "uridecodebin uri=%s caps=video/x-raw ! videoconvert ! "
+        "xvimagesink name=sink"
+    ) % file_uri(path)
+
+
 def start_test_pattern(path: Optional[str] = None) -> int:
     """Plan and start the test pattern, then return its StreamSink port."""
     plan = test_plan()
@@ -168,7 +185,8 @@ def start_test_pattern(path: Optional[str] = None) -> int:
 # GTK + GStreamer
 # --------------------------------------------------------------------------
 
-def run_window(port: int, rect: Tuple[int, int, int, int], seconds: float) -> int:
+def run_window(port: int, rect: Tuple[int, int, int, int], seconds: float,
+               file_path: Optional[str] = None) -> int:
     import gi
 
     gi.require_version("Gtk", "3.0")
@@ -192,37 +210,78 @@ def run_window(port: int, rect: Tuple[int, int, int, int], seconds: float) -> in
     area.set_size_request(width, height)
     window.add(area)
 
-    pipeline = Gst.Pipeline.new("video-overlay-spike")
-    src = Gst.ElementFactory.make("tcpclientsrc", "source")
-    demux = Gst.ElementFactory.make("qtdemux", "demux")
-    queue = Gst.ElementFactory.make("queue", "video-queue")
-    parser = Gst.ElementFactory.make("h264parse", "parser")
-    decoder = Gst.ElementFactory.make("avdec_h264", "decoder")
+    pipeline = Gst.Pipeline.new(
+        "video-direct-spike" if file_path else "video-overlay-spike")
     convert = Gst.ElementFactory.make("videoconvert", "convert")
     sink = Gst.ElementFactory.make("xvimagesink", "sink")
-    for element in (src, demux, queue, parser, decoder, convert, sink):
+    for element in (convert, sink):
         if element is None:
             raise RuntimeError("GStreamer is missing an element")
         pipeline.add(element)
-    src.set_property("host", "127.0.0.1")
-    src.set_property("port", int(port))
     sink.set_property("force-aspect-ratio", True)
     sink.set_property("handle-events", False)
-    sink.set_property("sync", False)
-    src.link(demux)
-    queue.link(parser)
-    parser.link(decoder)
-    decoder.link(convert)
-    convert.link(sink)
 
-    def on_pad_added(_demux: Any, pad: Any) -> None:
-        caps = pad.get_current_caps() or pad.query_caps(None)
-        structure = caps.get_structure(0) if caps and caps.get_size() else None
-        name = structure.get_name() if structure else ""
-        if name.startswith("video/"):
-            pad.link(queue.get_static_pad("sink"))
+    if file_path:
+        # One decode of the local file: uridecodebin stops at raw video and
+        # picks the highest-ranked decoder (VA-API before software). The file
+        # is its own clock, so the sink syncs instead of discarding frames.
+        src = Gst.ElementFactory.make("uridecodebin", "source")
+        if src is None:
+            raise RuntimeError("GStreamer is missing uridecodebin")
+        pipeline.add(src)
+        src.set_property("uri", file_uri(file_path))
+        src.set_property("caps", Gst.Caps.from_string("video/x-raw"))
+        sink.set_property("sync", True)
 
-    demux.connect("pad-added", on_pad_added)
+        def on_file_pad(_src: Any, pad: Any) -> None:
+            caps = pad.get_current_caps() or pad.query_caps(None)
+            structure = caps.get_structure(0) if caps and caps.get_size() else None
+            name = structure.get_name() if structure else ""
+            if name.startswith("video/"):
+                pad.link(convert.get_static_pad("sink"))
+
+        def on_deep_element(_bin: Any, _sub: Any, element: Any) -> None:
+            try:
+                factory = element.get_factory()
+                if factory is None:
+                    return
+                klass = factory.get_metadata("klass") or ""
+                if "Decoder" in klass:
+                    sys.stderr.write(
+                        "video_overlay_spike: decoder %s\n" % factory.get_name())
+            except Exception:
+                pass
+
+        src.connect("pad-added", on_file_pad)
+        src.connect("deep-element-added", on_deep_element)
+        convert.link(sink)
+    else:
+        src = Gst.ElementFactory.make("tcpclientsrc", "source")
+        demux = Gst.ElementFactory.make("qtdemux", "demux")
+        queue = Gst.ElementFactory.make("queue", "video-queue")
+        parser = Gst.ElementFactory.make("h264parse", "parser")
+        decoder = Gst.ElementFactory.make("avdec_h264", "decoder")
+        for element in (src, demux, queue, parser, decoder):
+            if element is None:
+                raise RuntimeError("GStreamer is missing an element")
+            pipeline.add(element)
+        src.set_property("host", "127.0.0.1")
+        src.set_property("port", int(port))
+        sink.set_property("sync", False)
+        src.link(demux)
+        queue.link(parser)
+        parser.link(decoder)
+        decoder.link(convert)
+        convert.link(sink)
+
+        def on_pad_added(_demux: Any, pad: Any) -> None:
+            caps = pad.get_current_caps() or pad.query_caps(None)
+            structure = caps.get_structure(0) if caps and caps.get_size() else None
+            name = structure.get_name() if structure else ""
+            if name.startswith("video/"):
+                pad.link(queue.get_static_pad("sink"))
+
+        demux.connect("pad-added", on_pad_added)
 
     state = {"handle": None}
 
@@ -279,6 +338,8 @@ def main(argv: Optional[list] = None) -> int:
                         help="the engine StreamSink port; 0 reads it from status")
     parser.add_argument("--test-pattern", action="store_true",
                         help="plan and start a video-only test pattern on the engine")
+    parser.add_argument("--file", default="",
+                        help="play this local file directly (no engine, no relay)")
     parser.add_argument("--socket", default="",
                         help="override the engine control socket")
     parser.add_argument("--rect", default="220,120,450,500",
@@ -292,22 +353,34 @@ def main(argv: Optional[list] = None) -> int:
     except ValueError as error:
         parser.error(str(error))
 
-    path = args.socket or None
-    try:
-        port = args.port or (start_test_pattern(path) if args.test_pattern else 0)
-        if not port:
-            status = engine_command({"cmd": "video", "action": "status"}, path)
-            port = stream_port(status)
-        if not port:
-            raise RuntimeError("the engine has no live stream sink")
-    except RuntimeError as error:
-        sys.stderr.write("video_overlay_spike: %s\n" % error)
-        return 2
+    if args.file and (args.port or args.test_pattern):
+        parser.error("--file cannot be combined with --port or --test-pattern")
+    if not args.file:
+        path = args.socket or None
+        try:
+            port = args.port or (start_test_pattern(path) if args.test_pattern else 0)
+            if not port:
+                status = engine_command({"cmd": "video", "action": "status"}, path)
+                port = stream_port(status)
+            if not port:
+                raise RuntimeError("the engine has no live stream sink")
+        except RuntimeError as error:
+            sys.stderr.write("video_overlay_spike: %s\n" % error)
+            return 2
 
-    sys.stderr.write("video_overlay_spike: port %d, rect %s\n" % (port, rect))
-    sys.stderr.write("video_overlay_spike: %s\n" % pipeline_text(port))
+        sys.stderr.write("video_overlay_spike: port %d, rect %s\n" % (port, rect))
+        sys.stderr.write("video_overlay_spike: %s\n" % pipeline_text(port))
+    else:
+        if not os.path.isfile(os.path.expanduser(args.file)):
+            sys.stderr.write("video_overlay_spike: no such file: %s\n" % args.file)
+            return 2
+        sys.stderr.write("video_overlay_spike: file %s, rect %s\n"
+                         % (args.file, rect))
+        sys.stderr.write("video_overlay_spike: %s\n"
+                         % file_pipeline_text(args.file))
     try:
-        return run_window(port, rect, args.seconds)
+        return run_window(port if not args.file else 0, rect, args.seconds,
+                          args.file or None)
     except Exception as error:  # noqa: BLE001 - the spike reports one line
         sys.stderr.write("video_overlay_spike: %s\n" % error)
         return 1
