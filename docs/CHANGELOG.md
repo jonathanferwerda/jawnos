@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-14
 
+- v0.1.5908 - desktop: put the floating Jawn in the dock layer so a maximized app cannot bury him
 - v0.1.5907 - sound: the wake poll reads only the wake state, not the whole sound stack
 - v0.1.5906 - workspaces: keep the peer list peers-only and the close on the head
 - workspaces: integrate health, panel, help and the Guide query
