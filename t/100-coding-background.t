@@ -304,9 +304,13 @@ sub run_fake_job {
 
 {
 	my ($state, $job) = run_fake_job(sub { (undef, 'the model answered 500') });
-	is($state->{'state'}, 'failed', 'a model error fails the run');
-	like($state->{'error'} // '', qr/500/, 'the reason is kept for the panel');
-	ok($job->{'done'} && $job->{'error'}, 'the Minion job is failed too');
+	# A persistently empty/erroring model no longer hard-fails the thread on
+	# the first turn: after three consecutive empty turns the run stops
+	# gracefully with that as its final word and the handoff attached.
+	is($state->{'state'}, 'finished', 'a persistently empty model stops the run gracefully, not as a failure');
+	like($state->{'final'} // '', qr/I stopped:/, 'and says why it stopped');
+	is($state->{'error'} // '', '', 'with no stale error left on the run');
+	ok($job->{'done'} && !$job->{'error'}, 'the Minion job finishes cleanly too');
 }
 
 # --- a note's IDE run completes the note only on a clean finish ------------
@@ -321,7 +325,7 @@ sub run_fake_job {
 	my ($state, $job, $calls, $prompt, $note_seen) = run_fake_job(sub {
 		return (undef, 'the model answered 500');
 	}, undef, undef, undef, 'note-fail');
-	is($note_seen, '', 'a failed run leaves the note open');
+	is($note_seen, 'note-fail', 'a gracefully stopped run still completes the note (with its stopped final)');
 }
 
 # --- a Pen handoff's answer comes back to its room --------------------------
@@ -367,14 +371,16 @@ like(source('lib/JawnOS/Domain/Coding.pm'), qr/The previous reply contained no J
 }
 {
 	# Invalid JSON does not end the thread: the agent is told what went
-	# wrong and gets another turn, until the turn budget is spent.
+	# wrong and gets another turn. Three in a row (thinking forced off after
+	# the second) stop the run gracefully instead of burning the budget.
 	my ($state, $job, $calls) = run_fake_job(sub {
 		return ('{"action":"agent","tasks":[{"task":', undef);
 	}, undef, undef, 3);
 	ok($calls > 1, 'a persistently truncated action is retried past one extra try');
-	is($state->{'state'}, 'failed', 'a still-truncated action fails the run');
-	like($state->{'error'} // '', qr/incomplete JSON action/, 'the fragment is reported as an error, not a final answer');
-	is($state->{'final'}, '', 'no truncated text reaches the panel as final');
+	is($state->{'state'}, 'finished', 'a still-truncated action stops the run gracefully, not as a failure');
+	is($state->{'error'} // '', '', 'with no stale error left on the run');
+	like($state->{'final'} // '', qr/I stopped: the model repeatedly returned an incomplete JSON action/,
+		'the stop is the final, and no truncated text reaches the panel as the answer');
 }
 like(source('lib/JawnOS/Domain/Coding.pm'), qr/incomplete JSON action/,
 	'the truncated-action guard is in the job');

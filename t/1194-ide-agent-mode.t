@@ -173,6 +173,30 @@ like($coding_js, qr/\(p\.attr\('conversation'\) \|\| p\.attr\('mount'\)\) !== co
 like($panels, qr/\(p\.attr\('conversation'\) \|\| p\.attr\('mount'\)\) !== conv/,
 	'the awaiting-approval reattach refuses it too');
 
+# --- an unreachable host is retried, then the prompt comes back -------------
+my ($send_body) = $js =~ /(function ideAgentSend\b.*?)\nfunction ideAgentHealAttempt/s;
+my ($heal_body) = $js =~ /(function ideAgentHealAttempt\b.*?)\nfunction ideAgentStop/s;
+my ($stop_body) = $js =~ /(function ideAgentStop\b.*?)\nfunction ideAgentForget/s;
+like($js, qr/function ideAgentHealAttempt\b/, 'the heal send is one retryable attempt function');
+like($send_body // '', qr/ideAgentHealAttempt\(panel, conversation, host, task, 0\)/, 'send starts the heal at attempt 0');
+like($send_body // '', qr/clearTimeout\(retry_waiting\)/, 'a new send cancels a retry left pending by the last one');
+like($heal_body // '', qr/\[2000, 3000, 5000\]/, 'retries wait 2s, 3s and 5s (about 10s in all)');
+like($heal_body // '', qr{/peer did not answer\|did not return JSON\|could not be reached/i},
+	'only a peer or transport failure is retried');
+like($heal_body // '', qr/codingChatAdd\('ide_agent', 'step', ideAgentT\('The coding agent did not answer, trying again \(\{0\}\/3\)\./,
+	'each retry says it is trying again');
+like($heal_body // '', qr/p\.data\('ide_agent_retry_timer', handle\)/, 'the pending retry timer is kept on the panel');
+like($heal_body // '', qr/if \(!retry_panel\.data\('coding_running'\)\)/, 'a retry fires only while the send is still running');
+like($heal_body // '', qr/retryOrGiveUp\(ideAgentT\('The coding agent could not be reached\.'\)\)/, 'a transport failure retries too');
+like($heal_body // '', qr/codingChatAdd\('ide_agent', 'guide', message\);/, 'a validation error still answers at once');
+like($heal_body // '', qr/Gave up after 3 tries/, 'the final failure says it gave up');
+like($heal_body // '', qr/\.coding_chat_input'\)\.val\(task\)/, 'the final give-up puts the prompt back in the input');
+like($heal_body // '', qr/jawnosDraftPut\(codingChatDraftKey\(p\), task\)/, 'and back in the draft');
+like($select_body // '', qr/clearTimeout\(retry_waiting\)/, 'switching threads cancels a pending heal retry');
+like($select_body // '', qr/removeData\('ide_agent_retry_timer'\)/, 'and clears its timer handle');
+like($stop_body // '', qr/clearTimeout\(retry_waiting\)/, 'Stop cancels a pending heal retry');
+like($stop_body // '', qr/removeData\('ide_agent_retry_timer'\)/, 'and clears its timer handle');
+
 # --- the help topic moves with the UI ---------------------------------------
 my $help = source('perl/help/topics_apps.pl');
 like($help, qr/\$topic\{'ide_agent'\}/, 'the new pane has its own help topic');

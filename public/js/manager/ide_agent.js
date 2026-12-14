@@ -787,9 +787,12 @@ function ideAgentSelect(name, host, title) {
 	if (watching) { clearTimeout(watching); }
 	var pushing = panel.data('coding_push_timer');
 	if (pushing) { clearTimeout(pushing); }
+	var retry_waiting = panel.data('ide_agent_retry_timer');
+	if (retry_waiting) { clearTimeout(retry_waiting); }
 	panel.removeData('coding_poll_timer')
 		.removeData('coding_push_watch')
 		.removeData('coding_push_timer')
+		.removeData('ide_agent_retry_timer')
 		.removeData('coding_trimmed_html')
 		.removeData('coding_steps')
 		.removeData('coding_seq')
@@ -921,6 +924,9 @@ function ideAgentSend() {
 	var waiting = panel.data('coding_poll_timer');
 	if (waiting) { clearTimeout(waiting); }
 	panel.removeData('coding_poll_timer');
+	var retry_waiting = panel.data('ide_agent_retry_timer');
+	if (retry_waiting) { clearTimeout(retry_waiting); }
+	panel.removeData('ide_agent_retry_timer');
 	panel.data('coding_run', 0);
 	panel.data('coding_steps_shown', 0);
 	panel.data('coding_queued_shown', 0);
@@ -936,6 +942,40 @@ function ideAgentSend() {
 	panel.data('coding_running', 1);
 	codingChatRunning(panel);
 
+	ideAgentHealAttempt(panel, conversation, host, task, 0);
+}
+
+// One heal POST for the IDE panel, retried only when the host could not be
+// reached: a `peer did not answer` / non-JSON / unreachable error, or a
+// transport failure. Validation errors (no model, no task) answer at once,
+// as they always have. Three retries wait 2s, 3s and 5s (~10s); the spinner
+// (`coding_running`) stays up across them, and a final give-up puts the
+// person's words back in the input and its draft so they can send again.
+function ideAgentHealAttempt(panel, conversation, host, task, attempt) {
+	var retryOrGiveUp = function (message) {
+		var p = ideAgentPanel();
+		if (!p.length || (p.attr('conversation') || '') !== conversation) { return; }
+		if (attempt < 3) {
+			var delays = [2000, 3000, 5000];
+			codingChatAdd('ide_agent', 'step', ideAgentT('The coding agent did not answer, trying again ({0}/3).', attempt + 1));
+			var handle = setTimeout(function () {
+				var retry_panel = ideAgentPanel();
+				if (!retry_panel.length || (retry_panel.attr('conversation') || '') !== conversation) { return; }
+				if (!retry_panel.data('coding_running')) { return; }
+				retry_panel.removeData('ide_agent_retry_timer');
+				ideAgentHealAttempt(retry_panel, conversation, host, task, attempt + 1);
+			}, delays[attempt]);
+			p.data('ide_agent_retry_timer', handle);
+			return;
+		}
+		codingChatAdd('ide_agent', 'guide', ideAgentT('{0} Gave up after 3 tries — your words are back in the input.', message));
+		p.data('coding_running', 0);
+		codingChatRunning(p);
+		p.find('.coding_chat_input').val(task);
+		if (typeof jawnosDraftPut === 'function' && typeof codingChatDraftKey === 'function') {
+			jawnosDraftPut(codingChatDraftKey(p), task);
+		}
+	};
 	$.ajax({
 		url: '/manager/coding/heal',
 		type: 'POST',
@@ -954,7 +994,12 @@ function ideAgentSend() {
 			var p = ideAgentPanel();
 			if (!p.length || (p.attr('conversation') || '') !== conversation) { return; }
 			if (!r || r.error) {
-				codingChatAdd('ide_agent', 'guide', (r && r.error) || ideAgentT('The coding agent failed.'));
+				var message = (r && r.error) || ideAgentT('The coding agent failed.');
+				if (r && r.error && /peer did not answer|did not return JSON|could not be reached/i.test(r.error)) {
+					retryOrGiveUp(message);
+					return;
+				}
+				codingChatAdd('ide_agent', 'guide', message);
 				p.data('coding_running', 0);
 				codingChatRunning(p);
 				return;
@@ -976,9 +1021,7 @@ function ideAgentSend() {
 		error: function () {
 			var p = ideAgentPanel();
 			if (!p.length || (p.attr('conversation') || '') !== conversation) { return; }
-			codingChatAdd('ide_agent', 'guide', ideAgentT('The coding agent could not be reached.'));
-			p.data('coding_running', 0);
-			codingChatRunning(p);
+			retryOrGiveUp(ideAgentT('The coding agent could not be reached.'));
 		}
 	});
 }
@@ -988,6 +1031,13 @@ function ideAgentStop() {
 	if (!panel.length) { return; }
 	var conversation = panel.attr('conversation') || '';
 	if (!conversation) { return; }
+	var retry_waiting = panel.data('ide_agent_retry_timer');
+	if (retry_waiting) {
+		clearTimeout(retry_waiting);
+		panel.removeData('ide_agent_retry_timer');
+		panel.data('coding_running', 0);
+		codingChatRunning(panel);
+	}
 	$.ajax({
 		url: '/manager/coding/cancel',
 		type: 'POST',

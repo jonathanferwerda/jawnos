@@ -95,7 +95,10 @@ working tree vs HEAD; the pre-push hook still runs the full suite.
   instead of looping. The IDE's **Agent** mode
   (`templates/apps/ide_agent.html.ep`, `public/js/manager/ide_agent.js`) is the
   whole-window surface for the same run: a conversation rail and inline chat,
-  with a machine picker. A conversation names a host (`local` or a peer
+  with a machine picker. If the host does not answer when a task is sent, the
+  panel retries the same heal three times over about ten seconds (2s/3s/5s)
+  with a step line each time, then gives up, shows the peer's message, and
+  puts the prompt back in the input and its draft. A conversation names a host (`local` or a peer
   signatorial); `lib/JawnOS/Domain/AgentHost.pm` and the peer-gated
   `/manager/agent/host/*` routes forward the run over the signed rail.
   `docs/agentic-mode-roadmap.md` is the living plan. Doubles as the **error watch** (Configure → Plat →

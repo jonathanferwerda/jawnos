@@ -758,3 +758,9 @@ been exercised. Before this is called done, in the real JawnOS WebUI:
   band is six turns. The compaction size gate (96,000 characters) now applies at any turn count,
   so a two-turn thread carrying a large log compacts before its next run instead of being re-sent
   whole. `t/1364` and `t/1369` pin the caps and the gate.
+
+- 2026-12-14 — IDE Agent send retries an unreachable host (worktree
+  `agent/coding-json-retry`): a peer/transport failure on
+  `POST /manager/coding/heal` is retried three times after 2s/3s/5s with a
+  step line, Stop or a thread switch cancels the pending retry, and the
+  final give-up restores the prompt to the input and draft (`t/1194`).

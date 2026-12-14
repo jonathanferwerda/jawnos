@@ -2710,6 +2710,8 @@ sub coding_run_subagent {
 			. 'ALLOWED PATHS: ' . (@paths ? join(', ', map { "$_" } @paths) : '(any in the repo; read only)');
 		my @lines = ($prompt);
 		my $turns = 0;
+		my $child_parse_fail_streak = 0;
+		my $child_force_no_thinking = 0;
 		my $last_act;
 		# A child's window is sized the same way: the role's context, less its
 		# own system prompt and the output budget. Its stream is short (six
@@ -2726,6 +2728,7 @@ sub coding_run_subagent {
 			my $system = &coding_protocols_call($turns, $coding_child_turns) eq 'digest' ? $system_digest : $system_full;
 			my $window_now = sub { &coding_model_window(\@lines, { cap => $window_cap }) };
 			my $child_thinking = &coding_thinking_for_turn($opt->{'thinking'}, $last_act, 0, 1);
+			$child_thinking = '' if $child_force_no_thinking;
 			my ($parts, $err) = $timed_model->(
 				$opt->{'model'}, $opt->{'fallback'},
 				[ { role => 'system', content => $system },
@@ -2780,19 +2783,26 @@ sub coding_run_subagent {
 			unless ($act) {
 				# Invalid JSON does not stop the child's thread: its own reply goes
 				# into the history, it is told what went wrong, and it gets another
-				# turn to land one action object. Only the last turn ends it.
+				# turn to land one action object. On the last turn the record
+				# itself fails, so the parent sees a failed child, not an exception.
 				if (&coding_looks_like_action($text)) {
 					push @lines, 'ACTION: ' . $text;
 					push @lines, 'OBSERVATION: Your reply was not valid JSON, so no action ran (' . ($err || 'the reply was not one complete action object') . '). Reply with exactly one complete action object (a batch of read-only actions counts as one), on one line, and nothing else.';
+					$child_parse_fail_streak++;
+					$child_force_no_thinking = 1 if $child_parse_fail_streak >= 2;
 					if ($turns < $coding_child_turns) {
 						eval { $opt->{'on_delta'}->('text', '') } if ref $opt->{'on_delta'} eq 'CODE';
 						next;
 					}
-					die(($err || 'the model returned an incomplete JSON action') . "\n");
+					$record->{'error'} = ($err || 'the model returned an incomplete JSON action');
+					$record->{'final'} = '';
+					last;
 				}
 				$record->{'final'} = &coding_unwrap_final($text);
 				last;
 			}
+			$child_parse_fail_streak = 0;
+			$child_force_no_thinking = 0;
 			my $verb = $act->{'action'} // '';
 			# say and done are the child's answer, not another tool step; that
 			# keeps its record to the work it actually did.
@@ -4267,6 +4277,11 @@ sub coding_run_job {
 		my $read_streak = 0;
 		my $last_action;
 		my $survey_refusals = 0;
+		# Consecutive replies with no usable JSON action (empty or cut off).
+		# The third in a row ends the run; the second forces thinking off,
+		# because reasoning can eat the output budget and cut the JSON.
+		my $parse_fail_streak = 0;
+		my $force_no_thinking = 0;
 		my ($batch_bounced, $batch_seen) = (0, 0);
 		# The lookup state is per run: %lookup_state is the bounce's own memory
 		# ({once, "name:X"}), %located_name the names that have been through
@@ -4412,6 +4427,9 @@ sub coding_run_job {
 			my $system = &coding_protocols_call($tries, $turn_max) eq 'digest' ? $system_digest : $system_full;
 			my $survey_note = &coding_survey_note($read_streak, $survey_soft, $survey_hard);
 			my $turn_thinking = &coding_thinking_for_turn($thinking, $last_action, $read_streak, $survey_soft);
+			# After two unusable replies, reasoning may be what cut the JSON:
+			# spend no more of the output budget on it.
+			$turn_thinking = '' if $force_no_thinking;
 			my ($parts, $err) = $timed_model->(
 				$model, $fallback,
 				[ { role => 'system', content => $system },
@@ -4444,6 +4462,31 @@ sub coding_run_job {
 				my $failed = { action => { action => 'error' }, observation => $error };
 				$failed->{'reasoning'} = &coding_reasoning_view($reasoning) if length $reasoning;
 				push @steps, $failed;
+				my $why = "Your reply contained no JSON action, so no action ran ($error). Reply with the single next JSON action object now, and nothing else.";
+				push @lines, 'ACTION: ' . (defined $text ? $text : '');
+				push @lines, 'OBSERVATION: ' . $why;
+				$parse_fail_streak++;
+				$force_no_thinking = 1 if $parse_fail_streak >= 2;
+				# Three unusable replies in a row end the run, like the
+				# survey-refusal stop: by the third, thinking was already
+				# forced off, so another turn would only spend the budget.
+				if ($parse_fail_streak >= 3) {
+					$state->{'steps'} = \@steps;
+					$state->{'stop_reason'} = 'incomplete JSON action three times in a row';
+					$state->{'updated'} = &subs::rightNow();
+					&coding_run_state_save($id, $state);
+					&coding_run_push($id, $conversation, $state);
+					$final = 'I stopped: the model repeatedly returned an incomplete JSON action, so no further action ran. The work so far is in the handoff below.';
+					$error = '';
+					last;
+				}
+				if ($tries < $turn_max) {
+					$state->{'current'} = { state => 'thinking', at => &subs::rightNow() };
+					$state->{'updated'} = &subs::rightNow();
+					&coding_run_state_save($id, $state);
+					&coding_run_push($id, $conversation, $state);
+					next;
+				}
 				last;
 			}
 			my $action = &coding_parse_action($text);
@@ -4467,10 +4510,12 @@ sub coding_run_job {
 				$action = &coding_parse_action($text) unless $err || !defined $text || !length $text;
 			}
 			unless ($action) {
-				# Invalid JSON does not stop the thread: the reply goes into the
-				# history, the agent is told what was wrong, and the loop gives it
-				# another turn to send one correct action object. Only when the
-				# last turn is spent does it end as an error step.
+				# Invalid JSON does not stop the thread at once: the reply goes
+				# into the history, the agent is told what was wrong, and the
+				# loop gives it another turn to send one correct action object.
+				# But three in a row (the second already forced thinking off,
+				# since reasoning can eat the output budget and cut the JSON)
+				# end the run gracefully instead of burning the whole budget.
 				if (&coding_looks_like_action($text)) {
 					$error = $err || 'the model returned an incomplete JSON action';
 					my $why = "Your reply was not valid JSON, so no action ran ($error). Reply with exactly one complete action object (a batch of read-only actions counts as one), on one line, and nothing else.";
@@ -4479,6 +4524,18 @@ sub coding_run_job {
 					push @steps, $failed;
 					push @lines, 'ACTION: ' . $text;
 					push @lines, 'OBSERVATION: ' . $why;
+					$parse_fail_streak++;
+					$force_no_thinking = 1 if $parse_fail_streak >= 2;
+					if ($parse_fail_streak >= 3) {
+						$state->{'steps'} = \@steps;
+						$state->{'stop_reason'} = 'incomplete JSON action three times in a row';
+						$state->{'updated'} = &subs::rightNow();
+						&coding_run_state_save($id, $state);
+						&coding_run_push($id, $conversation, $state);
+						$final = 'I stopped: the model repeatedly returned an incomplete JSON action, so no further action ran. The work so far is in the handoff below.';
+						$error = '';
+						last;
+					}
 					if ($tries < $turn_max) {
 						$state->{'current'} = { state => 'thinking', at => &subs::rightNow() };
 						$state->{'updated'} = &subs::rightNow();
@@ -4490,6 +4547,11 @@ sub coding_run_job {
 				else { $final = $text; }
 				last;
 			}
+			# A parsed action clears any earlier failure: a stale $error must
+			# not land in the state when the run later finishes cleanly.
+			$error = '';
+			$parse_fail_streak = 0;
+			$force_no_thinking = 0;
 			# A Stop pressed while the model was thinking must not be erased by
 			# the save at the foot of this turn. The durable flag is checked, not
 			# only this snapshot's copy.
