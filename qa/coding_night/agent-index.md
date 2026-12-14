@@ -12,7 +12,7 @@ Counts only: `perl scripts/agent_help.pl <app>` names every file, route, table, 
 - app_measures (no topic): 1 file(s), 1 route(s)
 - appointments (topic appointments): 3 file(s), 3 route(s)
 - box_office (topic box_office): 17 file(s), 12 route(s)
-- budget (topic budget): 6 file(s), 27 route(s)
+- budget (topic budget): 7 file(s), 27 route(s)
 - camera (topic camera): 2 file(s), 3 route(s)
 - cards (topic cards): 7 file(s), 1 route(s)
 - chat (topic chat): 17 file(s), 2 route(s)

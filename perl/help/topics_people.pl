@@ -302,7 +302,7 @@ $topic{'games'} = {
 $topic{'budget'} = {
 		title => 'Accounting', category => 'apps', app => 'budget',
 		verified => '2026-12-11',
-		templates => [ 'templates/budget.html.ep', 'templates/budget_reconcile.html.ep', 'templates/budget/runway.html.ep', 'public/js/manager/budget.js' ],
+		templates => [ 'templates/budget.html.ep', 'templates/budget_reconcile.html.ep', 'templates/budget/runway.html.ep', 'templates/budget/settings.html.ep', 'public/js/manager/budget.js' ],
 		controls => [ 'App', 'Configure', 'Movement' ],
 		summary => 'Accrual income statement and balance sheet, cash flow, runway (how long until the money runs out), available balance, account activity, trial balance, receivables, scheduled payables, the ledger and bank reconciliation.',
 		aliases => [ 'available balance', 'balance', 'runway', 'run out', 'money', 'account balance', 'spending', 'bank', 'bank account', 'chequing', 'savings', 'koho', 'damage', 'brass', 'skint', 'spent', 'cost', 'bill' ],
