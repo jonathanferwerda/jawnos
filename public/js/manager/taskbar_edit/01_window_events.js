@@ -232,13 +232,20 @@ function jawnosTaskbarContextOpen(x, y, app, widget, bar, timestamp) {
 
 // Put a built menu at the pointer, kept on screen. The bar's own menu, a
 // widget's, a window's and a closed pin's all come through here.
+var jawnosTaskbarContextOpenedAt = 0;
 function jawnosTaskbarContextPlace(context, x, y) {
 	$('body').append(context);
+	var vw = $(window).width();
+	var vh = $(window).height();
 	var w = context.outerWidth();
 	var h = context.outerHeight();
-	var left = Math.max(4, Math.min(x, $(window).width() - w - 4));
-	var top = Math.max(4, Math.min(y, $(window).height() - h - 4));
+	// A menu opened near the foot of the screen grows upward, with its bottom
+	// edge at the press, instead of being pinned to the screen's bottom edge.
+	var left = Math.max(4, Math.min(x, vw - w - 4));
+	var top = (y + h > vh - 4) ? (y - h) : y;
+	top = Math.max(4, Math.min(top, vh - h - 4));
 	context.css({ left: left + 'px', top: top + 'px' });
+	jawnosTaskbarContextOpenedAt = Date.now();
 }
 
 // A closed app pin is a launcher, not a window: its menu is the bar's own pin
@@ -322,9 +329,27 @@ $(document).on('touchstart', '.wind > .top_navbar .navbar_buttons, .wind > .top_
 	if (typeof jawnos_context_timer !== 'undefined') { clearTimeout(jawnos_context_timer); }
 });
 
-// any press elsewhere, or Escape, puts it away
+// any press elsewhere, or Escape, puts it away. A press inside the menu is
+// never an outside press: check the point as well as the target, because a row
+// may rebuild the menu and detach the node the click started on. The first
+// moment after opening is also ignored, so the press that raised a menu on a
+// touch screen cannot be the click that dismisses it.
+function jawnosTaskbarContextHasPoint(e) {
+	var inside = false;
+	$('.taskbar_context').each(function () {
+		var r = this.getBoundingClientRect();
+		if (e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom) {
+			inside = true;
+			return false;
+		}
+	});
+	return inside;
+}
 $(document).on('click', function (e) {
-	if ($(e.target).closest('.taskbar_context, .jawnos_taskbar').length == 0) { jawnosTaskbarContextClose(); }
+	if ($(e.target).closest('.taskbar_context, .jawnos_taskbar').length) { return; }
+	if (jawnosTaskbarContextHasPoint(e)) { return; }
+	if (jawnosTaskbarContextOpenedAt && Date.now() - jawnosTaskbarContextOpenedAt < 350) { return; }
+	jawnosTaskbarContextClose();
 });
 $(document).on('keyup', function (e) {
 	if (e.keyCode == 27) { jawnosTaskbarContextClose(); }

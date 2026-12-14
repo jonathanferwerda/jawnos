@@ -686,10 +686,15 @@ function jawnosDockMenuPlace(menu, x, y) {
 	var w = menu.outerWidth();
 	var h = menu.outerHeight();
 	var left = Math.max(4, Math.min(x, vw - w - 4));
-	var top = Math.max(4, Math.min(y, vh - h - 4));
+	// Near the foot of the screen the menu grows upward, its bottom at the press.
+	var top = (y + h > vh - 4) ? (y - h) : y;
+	top = Math.max(4, Math.min(top, vh - h - 4));
 	// a menu taller than the room below its top scrolls inside that room, so a
 	// menu opened at the foot of the screen never runs off it
 	menu.css({ left: left + 'px', top: top + 'px', 'max-height': (vh - top - 4) + 'px' });
+	// The shared close handler uses the same opening stamp the taskbar menus do,
+	// so the press that raised this one cannot dismiss it.
+	if (typeof jawnosTaskbarContextOpenedAt != 'undefined') { jawnosTaskbarContextOpenedAt = Date.now(); }
 	// the dock's menus also put themselves away after a spell without a press
 	jawnosDockMenuArm();
 }

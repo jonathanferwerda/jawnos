@@ -8,6 +8,7 @@
 // pollers; this file owns the frame, the placing and the closing. A footer
 // button carrying data-app opens that app and closes the panel.
 var jawnosTaskbarPanelOpenId = null;
+var jawnosTaskbarPanelOpenedAt = 0;
 
 function jawnosTaskbarPanelEnsure(id) {
 	var panel = $('#' + id);
@@ -104,6 +105,7 @@ function jawnosTaskbarPanelOpen(id, anchor_selector, build) {
 	if (build) { build(panel); }
 	panel.addClass('open').show();
 	jawnosTaskbarPanelOpenId = id;
+	jawnosTaskbarPanelOpenedAt = Date.now();
 	jawnosTaskbarPanelPlace(panel, anchor_selector);
 	jawnosWidgetPanelUnfold(panel, panel.attr('data-below') == '1');
 }
@@ -134,14 +136,27 @@ $(document).on('click', '.taskbar_panel_open', function () {
 	}
 });
 
+// A press inside the panel never dismisses it, even when the row that handled
+// the press rebuilt the panel and detached the node the click started on. The
+// first moment after it opens is ignored too, so the tap that raises it on a
+// touch screen cannot be the click that puts it away.
+function jawnosTaskbarPanelHasPoint(e) {
+	var panel = $('#' + jawnosTaskbarPanelOpenId);
+	if (!panel.length) { return false; }
+	var r = panel[0].getBoundingClientRect();
+	return e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom;
+}
+
 $(document).on('click', function (e) {
 	if (!jawnosTaskbarPanelOpenId) { return; }
 	if ($(e.target).closest('.taskbar_panel').length) { return; }
+	if (jawnosTaskbarPanelHasPoint(e)) { return; }
 	var widget = jawnosTaskbarPanelWidgetId(jawnosTaskbarPanelOpenId);
 	if ($(e.target).closest(widget).length) { return; }
 	// A widget copied into an added bar has no id; its name is the same.
 	var name = String(jawnosTaskbarPanelOpenId).replace(/_panel$/, '').replace(/^taskbar_/, '');
 	if (name && $(e.target).closest('.taskbar_widget[widget="' + name + '"], .dock_widget[dock_widget="' + name + '"]').length) { return; }
+	if (jawnosTaskbarPanelOpenedAt && Date.now() - jawnosTaskbarPanelOpenedAt < 350) { return; }
 	jawnosTaskbarPanelClose();
 });
 
