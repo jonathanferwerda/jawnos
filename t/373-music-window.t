@@ -358,6 +358,12 @@ unlike($css, qr/\.playing \{[^}]*background-color: yellow/,
 	'the legacy playing rule no longer fills a selected row bright yellow');
 like($css, qr/#music \.music_track\.playing \{[^}]*background-color: rgba\(255, 207, 46, 0\.14\);[^}]*background-color: color-mix\(in srgb, var\(--music-accent\) 16%, transparent\);/s,
 	'the playing row takes a quiet wash of the theme accent');
+like($js, qr/function musicNativeVideoTest\(mode\)/, 'the native picture modes have a manual entry point');
+like($js, qr/window\.musicNativeVideoTest = musicNativeVideoTest;/, 'and it is reachable for the shell experiment');
+like($css, qr/body\.music_native_behind #music #music_theatre,\s*\n\s*body\.music_native_behind #music #music_theatre > div \{[^}]*background-color: transparent !important;/s,
+	'the native behind mode leaves the picture area transparent');
+like($css, qr/body\.music_native_behind #music #video,\s*\n\s*body\.music_native_behind #music #music_video_mse \{[^}]*opacity: 0 !important;/s,
+	'and hides the page picture while the native one shows');
 unlike($rows_tpl, qr/include \x27apps\/music\/track_description\x27/,
 	'the row partial does not inline the details panel');
 like($desc_tpl, qr/class="track_description"/, 'the details partial is still the one card source');

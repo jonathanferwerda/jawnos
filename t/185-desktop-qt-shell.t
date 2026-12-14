@@ -1,4 +1,4 @@
-# tests-for: desktop/jawnos_desktop/qt_shell.py desktop/jawnos_desktop/browser.py desktop/jawnos_desktop/ble.py desktop/jawnos_desktop/gps.py desktop/jawnos_desktop/qt_panel.py desktop/jawnos_desktop/bridge.py desktop/jawnos_desktop/keepawake.py desktop/jawnos_desktop/gpu.py desktop/jawnos_desktop/theme.py desktop/jawnos_desktop/errorpage.py desktop/jawnos_desktop/core.py desktop/jawnos_desktop/webauthn.py desktop/jawnos-desktop desktop/jawnos-qt desktop/wayland/jawnos-session desktop/install.sh scripts/jawnos_deps.pl
+# tests-for: desktop/jawnos_desktop/qt_shell.py desktop/jawnos_desktop/video_native.py desktop/jawnos_desktop/browser.py desktop/jawnos_desktop/ble.py desktop/jawnos_desktop/gps.py desktop/jawnos_desktop/qt_panel.py desktop/jawnos_desktop/bridge.py desktop/jawnos_desktop/keepawake.py desktop/jawnos_desktop/gpu.py desktop/jawnos_desktop/theme.py desktop/jawnos_desktop/errorpage.py desktop/jawnos_desktop/core.py desktop/jawnos_desktop/webauthn.py desktop/jawnos-desktop desktop/jawnos-qt desktop/wayland/jawnos-session desktop/install.sh scripts/jawnos_deps.pl
 # covers:    the Qt WebEngine desktop shell is the only engine: the same Manager
 #           page in Chromium, which is the engine with WebRTC, the ticket cookie
 #           kept on disk, microphone/camera grants, the house's own certificate
@@ -247,8 +247,8 @@ unlike($browse, qr/video_host_js/,
 	'Browse, a real browser, does not advertise native video hosting');
 
 # The action is allowlisted and follows the existing __jawnAppResult reply.
-like($qt, qr/"resume_fullscreen",\s*\n\s*"video_embed", "rtc_sidecar"\)/,
-	'video_embed (and the rtc sidecar) are allowlisted bridge actions');
+like($qt, qr/"resume_fullscreen",\s*\n\s*"video_embed", "video_native", "rtc_sidecar"\)/,
+	'video_embed, video_native (and the rtc sidecar) are allowlisted bridge actions');
 like($qt, qr/def video_embed_command\(message, view_obj\):/,
 	'one handler owns its four ops');
 like($qt, qr/state\["page"\]\.runJavaScript\(script\)/,
@@ -263,6 +263,25 @@ like($qt, qr/page_obj\.loadStarted\.connect\(_forget_video_embed\)/,
 like($qt, qr/video_embeds\["teardowns"\]/, 'each window registers its teardown');
 like($qt, qr/for teardown in list\(video_embeds\["teardowns"\]\):/,
 	'the child is destroyed before the profile');
+
+# The native picture experiment: a top-level GStreamer window, opt-in with
+# JAWN_VIDEO_NATIVE=1. It is stacked behind the page for a fullscreen's
+# transparent hole and above it for the thumbnail and theatre.
+like($qt, qr/if action == "video_native":/, 'video_native has its own bridge branch');
+like($qt, qr/def video_native_command\(message, view_obj\):/,
+	'one handler owns its show/rect/behind/hide ops');
+like($qt, qr/video_native\.available\(\)/, 'the native host is capability-gated');
+like($qt, qr/video_native_hosts\["teardowns"\]/, 'each window registers a native teardown');
+like($qt, qr/for teardown in list\(video_native_hosts\["teardowns"\]\):/,
+	'the native window is destroyed before the profile');
+like($qt, qr/window\.JawnDesktop\.videoHost\.native = true/,
+	'the page is told the native host is available');
+my $native = read_file("$root/desktop/jawnos_desktop/video_native.py");
+like($native, qr/def stream_port\(/, 'the native host reads the engine StreamSink port');
+like($native, qr/def start_test_pattern\(/, 'the experiment can start its own test pattern');
+like($native, qr/stackUnder\(self\.view\)/, 'behind mode stacks the window under the page');
+like($native, qr/window\.raise_\(\)/, 'above mode raises it over the page');
+like($native, qr/JAWN_VIDEO_NATIVE/, 'the experiment has its own opt-in');
 
 my $videohost = `cd "$root" && PYTHONPATH=desktop python3 -c '
 from jawnos_desktop import bridge

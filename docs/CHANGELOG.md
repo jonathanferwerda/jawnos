@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-14
 
+- v0.1.5852 - video: a native picture window for the composite experiment
 - v0.1.5851 - desktop: give the overlay start enough time to write its pid
 - v0.1.5850 - workspaces: phones open a peer in the app, and tickets use the public name
 - v0.1.5849 - desktop: the page learns which Jawn surface the wake reading names

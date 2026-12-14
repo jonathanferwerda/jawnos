@@ -13465,6 +13465,82 @@ function musicVideoMachinesLoad(cb) {
 	});
 }
 
+// ---- the native picture experiment (desktop shell) -------------------------
+// This is the second half of the overlay experiment: a native GStreamer window
+// the shell can stack behind this page (a transparent picture hole in a
+// fullscreen) or above it (thumbnail and theatre). The ordinary player stays
+// on the MSE path; `musicNativeVideoTest` is the manual entry point that lets
+// the shell and a person measure the modes before the manager handshake lands.
+function musicNativeVideoAvailable() {
+	return !!(window.JawnDesktop && window.JawnDesktop.videoHost
+		&& window.JawnDesktop.videoHost.native);
+}
+
+function musicNativeVideoPost(message) {
+	try {
+		var bridge = window.__jawnQtBridge;
+		if (!bridge || typeof bridge.postMessage != 'function') { return false; }
+		bridge.postMessage('jawnos', JSON.stringify(message));
+		return true;
+	} catch (e) { return false; }
+}
+
+function musicNativeVideoRect(mode) {
+	var m = musicPick('#music');
+	if (!m.length) { return null; }
+	var win = m[0].getBoundingClientRect();
+	if (mode === 'fullscreen') {
+		return { x: 0, y: 0, width: Math.round(win.width), height: Math.round(win.height) };
+	}
+	if (mode === 'theatre') {
+		var top = musicPick('#interface')[0];
+		var bar = musicPick('#music .media_controls.music_player_bar')[0];
+		var top_y = top ? top.getBoundingClientRect().bottom : win.top;
+		var bar_y = bar ? bar.getBoundingClientRect().top : win.bottom;
+		return {
+			x: Math.round(win.left),
+			y: Math.round(top_y),
+			width: Math.round(win.width),
+			height: Math.max(1, Math.round(bar_y - top_y))
+		};
+	}
+	var v = musicPick('#video')[0];
+	if (!v) { return null; }
+	var r = v.getBoundingClientRect();
+	return { x: Math.round(r.left), y: Math.round(r.top), width: Math.round(r.width), height: Math.round(r.height) };
+}
+
+function musicNativeVideoTest(mode) {
+	mode = String(mode || 'thumbnail');
+	if (!musicNativeVideoAvailable()) { return false; }
+	var rect = musicNativeVideoRect(mode);
+	if (!rect) { return false; }
+	if (mode === 'fullscreen') {
+		document.body.classList.add('music_native_behind');
+		musicPick('#music').addClass('music_native_behind');
+	}
+	else {
+		document.body.classList.remove('music_native_behind');
+		musicPick('#music').removeClass('music_native_behind');
+	}
+	return musicNativeVideoPost({
+		action: 'video_native',
+		op: 'show',
+		rect: rect,
+		behind: mode === 'fullscreen',
+		test: true
+	});
+}
+
+function musicNativeVideoExit() {
+	document.body.classList.remove('music_native_behind');
+	musicPick('#music').removeClass('music_native_behind');
+	return musicNativeVideoPost({ action: 'video_native', op: 'hide' });
+}
+
+window.musicNativeVideoTest = musicNativeVideoTest;
+window.musicNativeVideoExit = musicNativeVideoExit;
+
 // ---- the native video embed (desktop shell) --------------------------------
 // Some builds of the desktop shell can place a native child QWebEngineView
 // over #video (window.JawnDesktop.videoHost.canEmbed). When it can, Music asks

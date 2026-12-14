@@ -1287,6 +1287,31 @@ body.dark_theme .music_cfg_drawer {
 	background-color: lightgreen;
 }
 
+/* ---- the native picture experiment ----------------------------------------
+   The desktop shell can put a native GStreamer window behind this page
+   (JAWN_VIDEO_NATIVE=1). The page leaves exactly the picture area transparent
+   so the window shows through, and the top bar and player bar keep their own
+   opaque faces above it. The page class is added by the shell-side test entry
+   point, never by ordinary playback. */
+body.music_native_behind,
+body.music_native_behind #everything,
+body.music_native_behind #browser,
+body.music_native_behind .wind[app="music"],
+body.music_native_behind .wind[app="music"] > .window_contents,
+body.music_native_behind #music,
+body.music_native_behind #music #music_theatre,
+body.music_native_behind #music #music_theatre > div {
+	background-color: transparent !important;
+	background-image: none !important;
+}
+body.music_native_behind #music #music_library { display: none !important; }
+body.music_native_behind #music #video,
+body.music_native_behind #music #music_video_mse {
+	opacity: 0 !important;
+	visibility: hidden !important;
+}
+body.music_native_behind #browser > .wind:not([app="music"]) { display: none !important; }
+
 /* ---- the desk's material on the music surfaces ------------------------------
 
    The top interface bar, every track, and the player bar at the foot wear the

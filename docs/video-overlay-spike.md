@@ -98,3 +98,28 @@ page's `#video`/MSE while the child shows. Measure the same file with:
 If the native child wins on CPU without losing A/V sync, make it the engine
 path and keep MSE as the fallback. If it does not, leave `JAWN_VIDEO_EMBED`
 unset and pursue a shared-memory/DMA-BUF sink inside the engine instead.
+
+## Shell host (`JAWN_VIDEO_NATIVE=1`)
+
+`desktop/jawnos_desktop/video_native.py` is the shell-side half of that next
+step. It is a top-level GStreamer window, not a child widget, so it can be
+stacked:
+
+- **above** the page for the thumbnail and the theatre (the chrome does not
+  overlap the picture there), and
+- **behind** the page for a fullscreen, where the page leaves the picture area
+  transparent and the top bar and player bar stay opaque in front of it.
+
+`public/js/music.js` exposes `window.musicNativeVideoTest(mode)` (and
+`musicNativeVideoExit()`) for the manual experiment. The shell starts a test
+pattern when the request has no port, so the three modes can be measured before
+the Manager handshake exists. The page-side `body.music_native_behind` class
+turns the picture hole transparent and hides the page's own `#video` and MSE
+overlay.
+
+Still missing for real playback: the Manager must start the engine run and hand
+the shell the single StreamSink client (today the MSE WebSocket owns it), and
+the host must follow the live `#video` rect on every window move. The composite
+window itself was proven on the table: a native test pattern showed through a
+transparent middle with the mock top and player bars painted above it.
+

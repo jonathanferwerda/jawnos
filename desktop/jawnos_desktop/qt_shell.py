@@ -48,7 +48,7 @@ import threading
 import time
 from urllib.parse import urljoin, urlparse
 
-from . import bridge, companion, core, engine, errorpage, gps, gpu, theme, trust, webauthn
+from . import bridge, companion, core, engine, errorpage, gps, gpu, theme, trust, video_native, webauthn
 from .core_paths import config_dir, data_dir, state_dir
 from .core_process import spawn_detached
 from .core_secrets import manager_host
@@ -1550,6 +1550,10 @@ def main(argv=None):
     # registers a teardown here so the child is forgotten before the profile is
     # released (a QWebEnginePage must not outlive its QWebEngineProfile).
     video_embeds = {"teardowns": []}
+    # Native GStreamer picture windows for the composite experiment. They are
+    # top-level widgets, so the top-level sweep cannot see them; the same
+    # registry drains them before the profile and the pages are released.
+    video_native_hosts = {"teardowns": []}
     # Set just before the shell tears its pages down. A renderer that exits
     # during the sweep must not schedule a reload against a page being deleted.
     closing = {"now": False}
@@ -2139,7 +2143,48 @@ def main(argv=None):
             return {"ok": True}
         return {"ok": False, "error": "bad op"}
 
-    def install_bridge(page_obj, view_obj, allowed_host, manager_base, extra_js=""):
+    def video_native_command(message, view_obj):
+        """One allowlisted video_native op: the composite experiment's window."""
+        if not video_native.available():
+            return {"ok": False, "error": "disabled"}
+        state = getattr(view_obj, "_jawn_video_native", None)
+        if state is None:
+            return {"ok": False, "error": "unavailable"}
+        host = state.get("host")
+        if host is None:
+            host = video_native.NativeVideoHost(view_obj)
+            state["host"] = host
+        op = message.get("op")
+        if op == "hide":
+            host.hide()
+            return {"ok": True}
+        if op == "behind":
+            host.set_behind(bool(message.get("behind")))
+            return {"ok": True}
+        bounds = (view_obj.width(), view_obj.height())
+        if op in ("show", "rect"):
+            rect = bridge.video_embed_rect(
+                message.get("rect"), message.get("dpr"), bounds)
+            if rect is None:
+                return {"ok": False, "error": "bad rect"}
+            # The page rect is viewport CSS pixels; a top-level window is in
+            # screen pixels. The view's content origin carries the difference.
+            try:
+                from PySide6.QtCore import QPoint
+                origin = view_obj.mapToGlobal(QPoint(0, 0))
+                rect = (origin.x() + rect[0], origin.y() + rect[1], rect[2], rect[3])
+            except Exception:
+                return {"ok": False, "error": "unavailable"}
+            if op == "rect":
+                host.move(rect)
+                return {"ok": True}
+            try:
+                port = int(message.get("port") or 0)
+            except (TypeError, ValueError):
+                port = 0
+            return host.show(port, rect, bool(message.get("behind")),
+                             start_test=bool(message.get("test")))
+        return {"ok": False, "error": "bad op"}
         if QWebChannel is not None:
             channel = QWebChannel(page_obj)
 
@@ -2164,6 +2209,8 @@ def main(argv=None):
                    engine.caps_js("qt") + "\n" +
                    bridge.BROWSE_BRIDGE_JS + "\n" + bridge.MEDIA_MONITOR_JS + "\n" +
                    bridge.video_host_js(True, video_embed_enabled()))
+        if video_native.available():
+            source += "\nif (window.JawnDesktop && window.JawnDesktop.videoHost) { window.JawnDesktop.videoHost.native = true; }\n"
         if momentum_enabled():
             source += "\n" + _MOMENTUM_JS
         script = QWebEngineScript()
@@ -2191,6 +2238,25 @@ def main(argv=None):
             video_embeds["teardowns"].append(_forget_video_embed)
             try:
                 page_obj.loadStarted.connect(_forget_video_embed)
+            except Exception:
+                pass
+
+        if video_native.available():
+            # The composite experiment's native picture. It is a top-level
+            # window, not a child, so it can be stacked behind the page (a
+            # fullscreen's transparent hole) or above it (thumbnail/theatre).
+            state = {"host": None}
+            view_obj._jawn_video_native = state
+
+            def _forget_video_native(*_args):
+                host = state.get("host")
+                if host is not None:
+                    host.close()
+                state["host"] = None
+
+            video_native_hosts["teardowns"].append(_forget_video_native)
+            try:
+                page_obj.loadStarted.connect(_forget_video_native)
             except Exception:
                 pass
 
@@ -2264,7 +2330,7 @@ def main(argv=None):
         if action not in ("app_pubkey", "app_sign", "media_state",
                           "open_manager", "browse", "screen_list",
                           "screen_want", "screen_cancel", "resume_fullscreen",
-                          "video_embed", "rtc_sidecar"):
+                          "video_embed", "video_native", "rtc_sidecar"):
             return
         # Only the manager's own origin may use the bridge. A public page
         # loaded in this view must not be able to borrow the app's key.
@@ -2316,6 +2382,24 @@ def main(argv=None):
                     pass
             if os.environ.get("JAWNOS_QT_DEBUG"):
                 sys.stderr.write("qt-embed %s ok=%s error=%r\n" % (
+                    message.get("op"), reply.get("ok"), reply.get("error")))
+            return
+        if action == "video_native":
+            # The composite experiment's native picture (JAWN_VIDEO_NATIVE=1).
+            msg_id = message.get("id") or ""
+            try:
+                reply = video_native_command(message, view_obj)
+            except Exception:
+                reply = {"ok": False, "error": "unavailable"}
+            if msg_id:
+                try:
+                    page_obj.runJavaScript(
+                        "window.__jawnAppResult && window.__jawnAppResult(%s, %s);"
+                        % (json.dumps(msg_id), json.dumps(reply)))
+                except Exception:
+                    pass
+            if os.environ.get("JAWNOS_QT_DEBUG"):
+                sys.stderr.write("qt-native %s ok=%s error=%r\n" % (
                     message.get("op"), reply.get("ok"), reply.get("error")))
             return
         if action == "media_state":
@@ -3101,6 +3185,13 @@ def main(argv=None):
         # the sweep below cannot see them. Forget each before any page or the
         # profile is released, the same ordering as the views themselves.
         for teardown in list(video_embeds["teardowns"]):
+            try:
+                teardown()
+            except Exception:
+                pass
+        # Native picture windows are top-level widgets too: close them after
+        # the page children and before the profile is released.
+        for teardown in list(video_native_hosts["teardowns"]):
             try:
                 teardown()
             except Exception:
