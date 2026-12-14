@@ -219,19 +219,19 @@ def video_embed_src(src):
     return None
 
 
-def video_embed_rect(rect, dpr=1.0, bounds=None):
+def video_embed_rect(rect, dpr=1.0, bounds=None, zoom=1.0):
     """Map a page getBoundingClientRect() into (x, y, width, height), or None.
 
     The rect arrives in CSS pixels; a Qt widget's geometry is in
-    device-independent pixels, and at the view's zoom factor one CSS pixel is
-    one DIP. So the numbers are used as-is -- multiplying by ``dpr`` would
-    double the child on a 2x screen. ``dpr`` is validated (positive, finite)
-    and carried for a future zoom-aware path, but it does not scale here.
+    device-independent pixels. At zoom factor z one CSS pixel is z DIP, so the
+    rect is scaled by ``zoom`` before placement. ``dpr`` still does not scale:
+    a 2x screen's DIP geometry already accounts for the display ratio.
 
-    Bad shapes (not a dict, missing keys, NaN/Infinity, zero or negative size)
-    return None. Positions may be negative (a partly scrolled picture); edges
-    and size are clamped to the sane maximum. When ``bounds`` (the main view's
-    width, height) is given, the rect is clipped to it.
+    Bad shapes (not a dict, missing keys, NaN/Infinity, zero or negative size,
+    a nonsense dpr or zoom) return None. Positions may be negative (a partly
+    scrolled picture); edges and size are clamped to the sane maximum. When
+    ``bounds`` (the main view's width, height) is given, the rect is clipped to
+    it after scaling.
     """
     if not isinstance(rect, dict):
         return None
@@ -240,6 +240,12 @@ def video_embed_rect(rect, dpr=1.0, bounds=None):
         ratio = _finite(dpr)
         if ratio is None or ratio <= 0:
             return None
+    if zoom is not None:
+        factor = _finite(zoom)
+        if factor is None or factor <= 0:
+            return None
+    else:
+        factor = 1.0
     x = _finite(rect.get("x"))
     y = _finite(rect.get("y"))
     width = _finite(rect.get("width"))
@@ -248,6 +254,10 @@ def video_embed_rect(rect, dpr=1.0, bounds=None):
         return None
     if width <= 0 or height <= 0:
         return None
+    x *= factor
+    y *= factor
+    width *= factor
+    height *= factor
     limit = float(VIDEO_EMBED_MAX_EDGE)
     x = max(-limit, min(limit, x))
     y = max(-limit, min(limit, y))

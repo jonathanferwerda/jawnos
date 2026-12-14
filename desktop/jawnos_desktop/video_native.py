@@ -32,6 +32,11 @@ from typing import Any, Dict, Optional, Tuple
 H264_DECODERS = ("vah264dec", "vaapih264dec", "qsvh264dec", "nvh264dec", "avdec_h264")
 SOFTWARE_DECODER = "avdec_h264"
 
+# Opaque ground used when the page's own background cannot be read. Restoring
+# this on the way out of behind mode is better than leaving the page
+# transparent over whatever Chromium paints next.
+DEFAULT_PAGE_BACKGROUND = (0, 0, 0, 255)
+
 
 def decoder_candidates():
     """The H.264 decoders this shell tries, hardware before software."""
@@ -257,6 +262,10 @@ class NativeVideoHost:
     # slow compositor must not leave the picture black forever.
     EXPOSE_ATTEMPTS = 50
     EXPOSE_INTERVAL_MS = 10
+    # show() waits this long for the deferred starter to report a real result.
+    # A start that has not reached PLAYING by then is a failure, not a black
+    # window the page believes is live.
+    START_WAIT_MS = 2000
 
     def __init__(self, view: Any):
         self.view = view
@@ -281,6 +290,9 @@ class NativeVideoHost:
         # runtime failure cannot start a second fallback pass.
         self.fallback_chain = []
         self._fallback_busy = False
+        # The deferred starter writes the real outcome here; show() waits for
+        # it (bounded) instead of replying ok before a picture exists.
+        self._start_result: Optional[Dict[str, Any]] = None
 
     def _ensure_window(self):
         if self.window is not None:
@@ -330,6 +342,10 @@ class NativeVideoHost:
                         self._page_background_before = page.backgroundColor()
                     except Exception:
                         self._page_background_before = None
+                if self._page_background_before is None:
+                    # The previous ground could not be read; never leave the
+                    # page transparent when behind mode ends.
+                    self._page_background_before = QColor(*DEFAULT_PAGE_BACKGROUND)
                 self.view.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
                 self.page_translucent = True
                 if page is not None:
@@ -366,16 +382,22 @@ class NativeVideoHost:
 
         The sink can only take the X window after the top-level window is
         mapped/exposed, so the handle and PLAYING are deferred one event-loop
-        turn (and polled briefly if the compositor is slow). A repeated show
-        with the same port only restacks; a new port rebuilds the pipeline and
-        invalidates any start that was still waiting.
+        turn (and polled briefly if the compositor is slow). show() then waits
+        for that starter's real outcome: a deferred start is never reported as
+        ok before the pipeline is PLAYING. A repeated show with the same port
+        only restacks; a new port rebuilds the pipeline and invalidates any
+        start that was still waiting.
         """
         self._ensure_window()
-        if start_test or not port:
+        if start_test:
             started = start_test_pattern()
             if not started.get("ok"):
                 return started
             port = int(started["port"])
+        elif not port:
+            # A missing port is a caller bug, not an invitation to put a test
+            # pattern on screen. Only an explicit test:true may do that.
+            return {"ok": False, "error": "missing port"}
         try:
             port = int(port)
         except (TypeError, ValueError):
@@ -385,13 +407,32 @@ class NativeVideoHost:
         self._set_page_translucent(self.behind)
         if self._shown and self.pipeline is not None and self.port == port:
             self._stack()
+            if self.playing:
+                return self._reply()
+            started = self._await_start()
+            if not started.get("ok"):
+                self.hide()
+                return started
             return self._reply()
         self.stop_pipeline()
         failure = self._build(port)
         if failure is not None:
             self._set_page_translucent(False)
             self._shown = False
+            if self.window is not None:
+                try:
+                    self.window.hide()
+                except Exception:
+                    pass
+            self._start_result = failure
             return failure
+        started = self._await_start()
+        if not started.get("ok"):
+            # The starter already stopped/hid/restored when it failed; hide is
+            # idempotent and makes the invariant hold even for a timed-out or
+            # injected result.
+            self.hide()
+            return started
         return self._reply()
 
     def _build(self, port: int, decoder_name: Optional[str] = None):
@@ -412,6 +453,7 @@ class NativeVideoHost:
         self.port = int(port)
         self._generation += 1
         generation = self._generation
+        self._start_result = None
         self._shown = True
         self.window.show()
         self._stack()
@@ -424,13 +466,85 @@ class NativeVideoHost:
             self._start_when_mapped(generation)
         return None
 
+    def _await_start(self):
+        """Wait, bounded, for the deferred starter's real outcome.
+
+        The starter runs on the next event-loop turn (and may retry exposure),
+        so a plain return from show() would claim a picture before GStreamer
+        has taken the window. A nested event loop keeps the UI responsive while
+        it waits; without a QApplication there is nowhere for the singleShot to
+        run, so that is reported as a failure rather than a false ok.
+        """
+        if self._start_result is not None:
+            return self._start_result
+        try:
+            from PySide6.QtWidgets import QApplication
+            app = QApplication.instance()
+        except Exception:
+            app = None
+        if app is None:
+            return self._fail_page("the native picture did not start")
+        try:
+            from PySide6.QtCore import QEventLoop, QTimer
+        except Exception:
+            return self._fail_page("the native picture did not start")
+        loop = QEventLoop()
+        deadline = QTimer()
+        deadline.setSingleShot(True)
+        deadline.timeout.connect(loop.quit)
+        poll = QTimer()
+        poll.setInterval(10)
+
+        def _done():
+            if self._start_result is not None:
+                loop.quit()
+
+        poll.timeout.connect(_done)
+        deadline.start(self.START_WAIT_MS)
+        poll.start()
+        if self._start_result is None:
+            loop.exec()
+        poll.stop()
+        deadline.stop()
+        if self._start_result is None:
+            return self._fail_page("the native picture did not start in time")
+        return self._start_result
+
+    def _notify_page_failed(self, reason):
+        """Tell the page the native picture is gone, with a JSON reason."""
+        try:
+            page = self.view.page() if self.view is not None else None
+        except Exception:
+            page = None
+        if page is None:
+            return
+        payload = {"ok": False, "error": str(reason)}
+        script = ("window.musicNativeVideoFailed && "
+                  "window.musicNativeVideoFailed(%s)" % json.dumps(payload))
+        try:
+            page.runJavaScript(script)
+        except Exception:
+            pass
+
+    def _fail_page(self, reason):
+        """Unrecoverable: stop, hide, restore the page ground, notify it."""
+        message = str(reason or "the native picture stopped")
+        port = self.port
+        decoder = self.decoder
+        self.hide()
+        result = {"ok": False, "error": message, "port": port, "decoder": decoder}
+        self._start_result = result
+        self._notify_page_failed(message)
+        return result
+
     def _runtime_failure(self, reason):
         """Retry the next installed decoder after a live pipeline failure.
 
         The chain is the finite ``fallback_chain`` built beside the decoder, so
         each candidate is tried at most once and the last one is
         ``avdec_h264``. If software itself fails, or no candidate builds, the
-        picture stops rather than looping.
+        picture stops and the page is told; the page is never told while a
+        decoder remains to try.
         """
         if self._fallback_busy:
             return
@@ -443,7 +557,7 @@ class NativeVideoHost:
             if current == SOFTWARE_DECODER or not self.fallback_chain:
                 print("video_native: %s failed (%s); no fallback decoder left"
                       % (current or "the pipeline", reason), file=sys.stderr)
-                self.stop_pipeline()
+                self._fail_page(reason)
                 return
             while self.fallback_chain and current != SOFTWARE_DECODER:
                 next_decoder = self.fallback_chain.pop(0)
@@ -461,7 +575,7 @@ class NativeVideoHost:
                 reason = failure.get("error", reason)
             print("video_native: no H.264 decoder could start; the picture is stopped",
                   file=sys.stderr)
-            self.stop_pipeline()
+            self._fail_page(reason)
         finally:
             self._fallback_busy = False
 
@@ -507,23 +621,36 @@ class NativeVideoHost:
                 raise RuntimeError("the pipeline refused PLAYING")
             self.playing = True
             self._start_timer()
+            self._start_result = self._reply()
         except Exception as error:  # noqa: BLE001 - never raise into the Qt loop
             print("video_native: the picture did not start (%s)" % error, file=sys.stderr)
             self._runtime_failure(str(error))
             return
         self._stack()
 
-    def _set_handle(self):
+    def _set_handle(self, overlay=None):
+        """Give the sink the X window, and fail if it did not take it.
+
+        ``set_window_handle`` returns a gboolean; a false return means PLAYING
+        would paint nothing. Some PyGObject builds expose the interface method
+        on the type object, older ones only on the element instance (hence the
+        AttributeError fallback). ``overlay`` is injectable for a headless test.
+        """
         try:
-            gi = __import__("gi")
-            gi.require_version("GstVideo", "1.0")
-            from gi.repository import GstVideo
+            handle = int(self.window.winId())
+            if overlay is None:
+                gi = __import__("gi")
+                gi.require_version("GstVideo", "1.0")
+                from gi.repository import GstVideo
+                overlay = GstVideo.VideoOverlay
             try:
-                GstVideo.VideoOverlay.set_window_handle(self.sink, int(self.window.winId()))
+                accepted = overlay.set_window_handle(self.sink, handle)
             except AttributeError:
                 # Some PyGObject builds expose the interface method only on the
                 # element instance, not the type object.
-                self.sink.set_window_handle(int(self.window.winId()))
+                accepted = self.sink.set_window_handle(handle)
+            if not accepted:
+                raise RuntimeError("the GStreamer sink rejected the window handle")
         except Exception as error:  # noqa: BLE001
             raise RuntimeError("the GStreamer sink could not take the window: %s" % error)
 

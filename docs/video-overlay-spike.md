@@ -121,9 +121,10 @@ the whole viewport (fullscreen, where `body.music_native_behind` opens the
 picture hole), hooked to window resize, capture-phase scroll, the `.wind`
 observer and the fullscreen/theatre switches, so a drag moves the native window
 without waiting for a poll. A refused `show`, an engine-primary run, a remote
-view or a browser without the host keeps the MSE overlay. The shell starts a
-test pattern when the request has no port, so the three modes can still be
-measured on their own.
+view or a browser without the host keeps the MSE overlay. Only a request with
+`test: true` starts a test pattern; a request with no port and no test flag is
+refused, so the three modes can still be measured on their own without a live
+playback quietly putting a pattern on screen.
 
 The Manager half of real playback now exists. A `start` control on
 `/manager/music/video/mse` may carry `native: true` (a `hello` may carry it
@@ -176,5 +177,16 @@ ending at `avdec_h264`; the `show` reply and stderr name the decoder, and every
 fallback is logged. The sink's X window is attached only after Qt has mapped
 and exposed the top-level window (a deferred start that a hide or a new port
 invalidates); leaving behind mode restores the page's own background instead of
-flashing white.
+flashing white (or opaque black when that background could not be read).
+
+`show` waits for that deferred starter through a bounded nested event loop and
+answers with the real result, so a page never believes a black window is live.
+An unrecoverable bus error or a handle the sink refuses stops and hides the
+pipeline, puts the page ground back, and calls
+`window.musicNativeVideoFailed({ok: false, error: <reason>})` only after the
+decoder chain is exhausted. The sink's `set_window_handle` return value is
+checked. A renderer death closes the native host before the reload is
+scheduled, not only when the next navigation reports `loadStarted`. Page rects
+are scaled by the view's zoom factor before placement, so a zoomed WebEngine
+does not offset or oversize the window.
 

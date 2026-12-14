@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-14
 
+- v0.1.5875 - desktop: the native picture reports live only when it is, and fails visibly
 - v0.1.5874 - music: the native page falls back, follows a new run, and keeps captions honest
 - v0.1.5873 - downloads: the app release names 0.118.421 (jawnos-app-1419-0.118.421.apk)
 - v0.1.5872 - desktop: give the listening dot its own window so it paints

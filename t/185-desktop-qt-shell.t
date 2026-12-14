@@ -498,6 +498,279 @@ PYINNER
 		'a fallback already in progress is not re-entered');
 }
 
+# The shell-side lifecycle contract: show() answers with the starter's real
+# result, a missing port is refused instead of starting a test pattern, the
+# sink's handle return is checked, and an exhausted fallback chain tells the
+# page. The fakes stand in for Qt and GStreamer so this runs headless.
+{
+	my $tmp = tempdir(CLEANUP => 1);
+	my $script = "$tmp/lifecycle.py";
+	write_file($script, <<'PYINNER');
+import json
+from jawnos_desktop import video_native as v
+
+class FakeWindow:
+    def __init__(self):
+        self.visible = False
+        self.hidden = False
+    def show(self):
+        self.visible = True
+        self.hidden = False
+    def hide(self):
+        self.visible = False
+        self.hidden = True
+    def raise_(self):
+        pass
+    def stackUnder(self, other):
+        pass
+    def setGeometry(self, *args):
+        pass
+    def isVisible(self):
+        return self.visible
+    def windowHandle(self):
+        return None
+
+class FakePage:
+    def __init__(self):
+        self.scripts = []
+    def runJavaScript(self, script):
+        self.scripts.append(script)
+
+class FakeView:
+    def __init__(self):
+        self.pg = FakePage()
+    def page(self):
+        return self.pg
+    def testAttribute(self, attr):
+        return False
+    def setAttribute(self, attr, on):
+        pass
+
+def make_host():
+    host = v.NativeVideoHost(None)
+    host.view = FakeView()
+    host.window = FakeWindow()
+    host._ensure_window = lambda: None
+    host.events = []
+    host._set_page_translucent = lambda on: host.events.append(["translucent", on])
+    return host
+
+def show_harness(ok):
+    host = make_host()
+    def build(port):
+        host.events.append(["build", port])
+        host.pipeline = object()
+        host.port = port
+        host.decoder = "avdec_h264"
+        return None
+    host._build = build
+    def await_start():
+        host.events.append(["await", None])
+        if ok:
+            host.playing = True
+            host._start_result = {"ok": True}
+        else:
+            host._start_result = {"ok": False, "error": "the sink rejected the window"}
+        return host._start_result
+    host._await_start = await_start
+    result = host.show(7100, (0, 0, 100, 50), False)
+    return {"result": result, "events": host.events,
+            "hidden": host.window.hidden, "playing": host.playing}
+
+print("show-success", json.dumps(show_harness(True), sort_keys=True))
+print("show-failure", json.dumps(show_harness(False), sort_keys=True))
+
+calls = []
+v.start_test_pattern = lambda: calls.append("started") or {"ok": True, "port": 7101}
+host = make_host()
+print("missing-port", json.dumps(host.show(0, (0, 0, 10, 10), False), sort_keys=True),
+      json.dumps(calls))
+host = make_host()
+print("bad-port", json.dumps(host.show("nope", (0, 0, 10, 10), False), sort_keys=True),
+      json.dumps(calls))
+host = make_host()
+host._build = lambda port: calls.append(["build", port]) or None
+host._await_start = lambda: {"ok": True}
+host.show(0, (0, 0, 10, 10), False, start_test=True)
+print("test-start", json.dumps(calls))
+
+class HandleWindow:
+    def winId(self):
+        return 4242
+
+class HandleSink:
+    def __init__(self):
+        self.handle = None
+    def set_window_handle(self, handle):
+        self.handle = handle
+        return True
+
+class Overlay:
+    def __init__(self, accepted):
+        self.accepted = accepted
+        self.seen = []
+    def set_window_handle(self, sink, handle):
+        self.seen.append(handle)
+        return self.accepted
+
+host = v.NativeVideoHost(None)
+host.window = HandleWindow()
+host.sink = HandleSink()
+overlay = Overlay(True)
+host._set_handle(overlay=overlay)
+print("handle-ok", json.dumps(overlay.seen))
+overlay = Overlay(False)
+try:
+    host._set_handle(overlay=overlay)
+    print("handle-fail", "no exception")
+except RuntimeError as error:
+    print("handle-fail", "rejected" in str(error))
+
+class RaisingOverlay:
+    def set_window_handle(self, sink, handle):
+        raise AttributeError("only on the instance")
+
+host = v.NativeVideoHost(None)
+host.window = HandleWindow()
+host.sink = HandleSink()
+host._set_handle(overlay=RaisingOverlay())
+print("handle-instance", host.sink.handle)
+
+class Message:
+    type = "ERR"
+    def parse_error(self):
+        return ("bus exploded", None)
+
+class Bus:
+    def __init__(self):
+        self.messages = [Message()]
+    def pop_filtered(self, flags):
+        return self.messages.pop(0) if self.messages else None
+
+class Pipe:
+    def __init__(self):
+        self.bus = Bus()
+        self.state = None
+    def get_bus(self):
+        return self.bus
+    def set_state(self, state):
+        self.state = state
+        return "OK"
+
+v._gst_state = lambda name: name
+v._gst_message_errors = lambda: "ERR"
+v._gst_message_error = lambda: "ERR"
+
+def bus_harness(chain):
+    host = make_host()
+    host.pipeline = Pipe()
+    host.port = 7100
+    host.decoder = "vah264dec"
+    host.fallback_chain = list(chain)
+    host._shown = True
+    if chain:
+        def build(port, decoder_name=None):
+            host.pipeline = Pipe()
+            host.decoder = decoder_name or ""
+            host.port = port
+            return None
+        host._build = build
+    host._poll_bus()
+    return {"result": host._start_result, "hidden": host.window.hidden,
+            "pipeline": host.pipeline is not None,
+            "scripts": host.view.pg.scripts}
+
+print("bus-failure", json.dumps(bus_harness([]), sort_keys=True))
+print("bus-fallback", json.dumps(bus_harness(["avdec_h264"]), sort_keys=True))
+PYINNER
+	my $lifecycle = `cd "$root" && PYTHONPATH=desktop python3 "$script" 2>&1`;
+	like($lifecycle, qr/^show-success .*"events": \[\["translucent", false\], \["build", 7100\], \["await", null\]\].*"hidden": false.*"playing": true.*"result": \{[^}]*"ok": true[^}]*\}/m,
+		'show replies ok only after the deferred starter reports PLAYING');
+	like($lifecycle, qr/^show-failure .*"hidden": true.*"playing": false.*"result": \{"error": "the sink rejected the window", "ok": false\}/m,
+		'a failed start hides the window and replies the real failure');
+	like($lifecycle, qr/^missing-port \{"error": "missing port", "ok": false\} \[\]$/m,
+		'a show with no port is refused and starts no test pattern');
+	like($lifecycle, qr/^bad-port \{"error": "bad port", "ok": false\} \[\]$/m,
+		'and a non-numeric port is refused without a pattern');
+	like($lifecycle, qr/^test-start \["started", \["build", 7101\]\]$/m,
+		'test:true is the only path that may start the pattern');
+	like($lifecycle, qr/^handle-ok \[4242\]$/m,
+		'_set_handle passes the X window and accepts a true return');
+	like($lifecycle, qr/^handle-fail True$/m,
+		'_set_handle fails when the sink rejects the handle');
+	like($lifecycle, qr/^handle-instance 4242$/m,
+		'the instance-method fallback is still checked');
+	like($lifecycle, qr/^bus-failure .*"hidden": true.*"pipeline": false.*"scripts": \["window\.musicNativeVideoFailed && window\.musicNativeVideoFailed\(\{\\"ok\\": false, \\"error\\": \\"bus exploded\\"\}\)"\]/m,
+		'an exhausted bus failure stops, hides and notifies the page');
+	like($lifecycle, qr/^bus-fallback .*"hidden": false.*"pipeline": true.*"scripts": \[\]/m,
+		'a live fallback decoder does not emit the page failure');
+}
+
+# Leaving behind mode restores an opaque known ground even when the page's
+# background could not be read; never leave the page transparent.
+{
+	my $trans = `cd "$root" && QT_QPA_PLATFORM=offscreen PYTHONPATH=desktop python3 -c '
+from jawnos_desktop import video_native as v
+from PySide6.QtGui import QColor
+class Page:
+    def __init__(self, fail):
+        self.fail = fail
+        self.bg = []
+    def backgroundColor(self):
+        if self.fail:
+            raise RuntimeError("unreadable")
+        return QColor(10, 20, 30, 255)
+    def setBackgroundColor(self, color):
+        self.bg.append((color.red(), color.green(), color.blue(), color.alpha()))
+class View:
+    def __init__(self, page):
+        self.p = page
+        self.attrs = {}
+    def page(self):
+        return self.p
+    def testAttribute(self, attr):
+        return self.attrs.get(attr, False)
+    def setAttribute(self, attr, on):
+        self.attrs[attr] = on
+for fail in (False, True):
+    page = Page(fail)
+    host = v.NativeVideoHost(None)
+    host.view = View(page)
+    host._set_page_translucent(True)
+    host._set_page_translucent(False)
+    print("translucent", fail, host.page_translucent, page.bg[-1])
+' 2>&1`;
+	SKIP: {
+		skip 'PySide6 is not installed here', 2
+			if $trans =~ /No module named .PySide6|ModuleNotFoundError/;
+		like($trans, qr/^translucent False False \(10, 20, 30, 255\)$/m,
+			'leaving behind mode restores the remembered page ground');
+		like($trans, qr/^translucent True False \(0, 0, 0, 255\)$/m,
+			'an unreadable background restores opaque black, never transparent');
+	}
+}
+
+# A zoomed WebEngine lays the page out in CSS pixels while the window is in
+# DIP; the rect must carry the view zoom, and nonsense zoom is refused.
+my $zoom = `cd "$root" && PYTHONPATH=desktop python3 -c '
+from jawnos_desktop import bridge as b
+r = {"x": 4, "y": 6, "width": 80, "height": 40}
+print("zoom-1", b.video_embed_rect(r, 1, (1000, 1000), 1))
+print("zoom-2", b.video_embed_rect(r, 1, (1000, 1000), 2))
+print("zoom-clip", b.video_embed_rect(r, 1, (100, 100), 2))
+print("zoom-bad", b.video_embed_rect(r, 1, None, 0))
+print("zoom-nan", b.video_embed_rect(r, 1, None, "nan"))
+' 2>&1`;
+like($zoom, qr/^zoom-1 \(4, 6, 80, 40\)$/m, 'zoom 1 leaves the rect unchanged');
+like($zoom, qr/^zoom-2 \(8, 12, 160, 80\)$/m, 'a 2x view scales offset and size');
+like($zoom, qr/^zoom-clip \(8, 12, 92, 80\)$/m, 'the scaled rect is clipped to the view bounds');
+like($zoom, qr/^zoom-bad None$/m, 'a zero zoom is refused');
+like($zoom, qr/^zoom-nan None$/m, 'a nonsense zoom is refused');
+like($qt, qr/def view_zoom_factor\(view_obj\):/, 'the shell reads the view zoom once');
+like($qt, qr/view_zoom_factor\(view_obj\)\)/, 'and both video paths pass it to the validator');
+like($bridge, qr/def video_embed_rect\(rect, dpr=1\.0, bounds=None, zoom=1\.0\):/,
+	'the bridge validator gains the zoom factor as a named default');
+
 my $videohost = `cd "$root" && PYTHONPATH=desktop python3 -c '
 from jawnos_desktop import bridge
 import json, os
@@ -628,6 +901,15 @@ like($qt, qr/triggerAction\(QWebEnginePage\.WebAction\.Reload\)/,
 	'through the page action this binding exposes');
 like($qt, qr/NormalTerminationStatus/, 'a deliberate page close is not a crash');
 like($qt, qr/closing\.get\("now"\)/, 'and teardown does not schedule a reload');
+like($qt, qr/def _close_native_video/, 'the renderer path can close the native host');
+like($qt, qr/_jawn_video_native_teardown/, 'the page carries its host teardown');
+my ($terminated_src) = $qt =~ /(\n        def _renderer_terminated\(self.*?\n(?=        def ))/s;
+ok(defined $terminated_src, 'the renderer handler body is found');
+my $native_close_at = index($terminated_src, 'self._close_native_video()');
+my $reload_schedule_at = index($terminated_src,
+	'QTimer.singleShot(delay, self._reload_after_termination)');
+ok($native_close_at >= 0 && $reload_schedule_at > $native_close_at,
+	'the native host is closed before the reload is scheduled');
 
 # The Music overlay's bounds audit is a page console line; the shell routes its
 # prefix to a state log so a night that ends in a black window leaves the last

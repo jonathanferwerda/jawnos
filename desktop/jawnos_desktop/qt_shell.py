@@ -691,6 +691,19 @@ def video_embed_enabled():
     return bool(VIDEO_EMBED_SUPPORTED)
 
 
+def view_zoom_factor(view_obj):
+    """The view's WebEngine zoom factor, or 1.0 when it cannot be read.
+
+    A page rect is in CSS pixels; Qt widget/screen geometry is in DIP. At zoom
+    z one CSS pixel is z DIP, so the rect must be scaled before it is placed.
+    """
+    try:
+        zoom = float(view_obj.zoomFactor())
+    except Exception:
+        return 1.0
+    return zoom if zoom > 0 else 1.0
+
+
 def _webchannel_js():
     """Qt's QWebChannel JavaScript, read from the resource the library ships."""
     try:
@@ -1733,6 +1746,21 @@ def main(argv=None):
             except Exception:
                 pass
 
+        def _close_native_video(self):
+            """Tear the native picture down on the renderer-reload path.
+
+            A dead renderer has no page to move or hide the overlay; waiting
+            for loadStarted leaves a black top-level window over the shell
+            until the reload navigates. Close it before scheduling the reload.
+            """
+            teardown = getattr(self, "_jawn_video_native_teardown", None)
+            if teardown is None:
+                return
+            try:
+                teardown()
+            except Exception:
+                pass
+
         def _renderer_terminated(self, status, exit_code):
             """Reload after the page's renderer is killed or traps.
 
@@ -1752,6 +1780,7 @@ def main(argv=None):
                     return
             except Exception:
                 pass
+            self._close_native_video()
             now = time.monotonic()
             self._renderer_deaths = [
                 at for at in self._renderer_deaths
@@ -2021,8 +2050,8 @@ def main(argv=None):
     # session cookie must ride along), showing one <video> loaded from /play.
     # The page sends getBoundingClientRect(); the child is positioned in the
     # main view's own widget coordinates, which is where a child widget's
-    # geometry lives. CSS px == DIP at the view's zoom factor, so the rect maps
-    # 1:1 (bridge.video_embed_rect documents why dpr does not scale it).
+    # geometry lives. bridge.video_embed_rect maps CSS px to DIP using the
+    # view's zoom factor (dpr does not scale: DIP already carries the ratio).
     def _video_embed_hide(state):
         """Forget and destroy the child, page first, before anything else."""
         child = state.get("view")
@@ -2116,7 +2145,8 @@ def main(argv=None):
             if not src:
                 return {"ok": False, "error": "bad src"}
             rect = bridge.video_embed_rect(
-                message.get("rect"), message.get("dpr"), bounds)
+                message.get("rect"), message.get("dpr"), bounds,
+                view_zoom_factor(view_obj))
             if rect is None:
                 return {"ok": False, "error": "bad rect"}
             return _video_embed_show(state, view_obj, src, rect)
@@ -2124,7 +2154,8 @@ def main(argv=None):
             if state.get("view") is None:
                 return {"ok": False, "error": "not showing"}
             rect = bridge.video_embed_rect(
-                message.get("rect"), message.get("dpr"), bounds)
+                message.get("rect"), message.get("dpr"), bounds,
+                view_zoom_factor(view_obj))
             if rect is None:
                 return {"ok": False, "error": "bad rect"}
             if not _video_embed_place(state, view_obj, rect):
@@ -2164,7 +2195,8 @@ def main(argv=None):
         bounds = (view_obj.width(), view_obj.height())
         if op in ("show", "rect"):
             rect = bridge.video_embed_rect(
-                message.get("rect"), message.get("dpr"), bounds)
+                message.get("rect"), message.get("dpr"), bounds,
+                view_zoom_factor(view_obj))
             if rect is None:
                 return {"ok": False, "error": "bad rect"}
             # The page rect is viewport CSS pixels; a top-level window is in
@@ -2260,6 +2292,12 @@ def main(argv=None):
                 state["host"] = None
 
             video_native_hosts["teardowns"].append(_forget_video_native)
+            # The renderer-death path (not just loadStarted) must close this
+            # host before it schedules the reload.
+            try:
+                page_obj._jawn_video_native_teardown = _forget_video_native
+            except Exception:
+                pass
             try:
                 page_obj.loadStarted.connect(_forget_video_native)
             except Exception:
