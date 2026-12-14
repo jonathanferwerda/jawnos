@@ -261,11 +261,15 @@ runs one ffmpeg process instead of the frame graph:
 ```text
 ffmpeg -ss T -re -hwaccel vaapi -hwaccel_output_format vaapi -i FILE \
   [-vf scale_vaapi=w=W:h=H] [-r RATE] -map 0:v:0 -map 0:a:0? \
-  -c:a aac -b:a 128k -vaapi_device /dev/dri/renderD128 \
+  [-af EQ_NORMALIZATION] -c:a aac -b:a 128k \
+  -vaapi_device /dev/dri/renderD128 \
   -c:v h264_vaapi -qp 23 -bf 0 -g GOP -maxrate M -bufsize B \
   -frag_duration 50000 -movflags frag_keyframe+empty_moov+default_base_moof \
   -f mp4 pipe:1
 ```
+
+Music's equalizer and normalization filter rides the same `-af`, so a saved
+EQ curve does not send the run back to the frame graph.
 
 The stream sink binds the same loopback port and forwards the fMP4 bytes, so
 the Manager, browser and native shell keep their contract. `-re` paces the

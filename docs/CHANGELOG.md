@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-14
 
+- v0.1.5941 - engine: the direct transcode carries the music EQ and normalization
 - v0.1.5940 - light up the IDE Auto approve toggle when pressed: drop the inline opacity/background that beat its pressed rule, add a lit pressed background, cover it in t/1203
 - v0.1.5937 - engine: a no-effects plan transcodes on the GPU in one process
 - v0.1.5936 - coding: bound the window's head and observations

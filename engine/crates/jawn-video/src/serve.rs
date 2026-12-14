@@ -3379,6 +3379,8 @@ struct DirectRun {
     drop_fps: bool,
     /// True when the source's sound is muxed into the stream.
     audio: bool,
+    /// The plan's audio filter chain (the Music EQ/normalization), if any.
+    audio_filter: Option<String>,
     /// The requested loopback port, or zero.
     port: u16,
 }
@@ -3415,7 +3417,7 @@ fn direct_candidate(
     let [SinkSpec::Stream {
         port,
         format: StreamFormat::Fmp4,
-        audio_filter: None,
+        audio_filter,
     }] = sinks
     else {
         return None;
@@ -3435,6 +3437,7 @@ fn direct_candidate(
         scale: *scale,
         drop_fps: max_fps.is_some(),
         audio: true,
+        audio_filter: audio_filter.clone(),
         port: *port,
     })
 }
@@ -3478,7 +3481,15 @@ fn direct_transcode_arguments(run: &DirectRun, start_seconds: f64) -> Vec<String
     }
     args.extend(strings(&["-map", "0:v:0"]));
     if run.audio {
-        args.extend(strings(&["-map", "0:a:0?", "-c:a", "aac", "-b:a", "128k"]));
+        args.extend(strings(&["-map", "0:a:0?"]));
+        // Music's equalizer and normalization ride the muxed sound, exactly as
+        // they do on the frame-graph path; `-af` belongs to the output.
+        if let Some(filter) = run.audio_filter.as_deref() {
+            if !filter.is_empty() {
+                args.extend(strings(&["-af", filter]));
+            }
+        }
+        args.extend(strings(&["-c:a", "aac", "-b:a", "128k"]));
     } else {
         args.push("-an".to_string());
     }
@@ -3515,6 +3526,9 @@ struct DirectFfmpeg {
     child: Child,
     chunks: Option<Receiver<Vec<u8>>>,
     reader: Option<JoinHandle<()>>,
+    /// The last few KiB of ffmpeg's stderr, for a failure that names a reason.
+    stderr_tail: Arc<Mutex<String>>,
+    stderr_reader: Option<JoinHandle<()>>,
 }
 
 impl DirectFfmpeg {
@@ -3524,19 +3538,28 @@ impl DirectFfmpeg {
             .args(&arguments)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
-            .stderr(Stdio::null())
+            .stderr(Stdio::piped())
             .spawn()
             .map_err(|error| format!("could not start the direct transcode: {error}"))?;
         let stdout = child
             .stdout
             .take()
             .ok_or_else(|| "the direct transcode exposed no stdout".to_string())?;
+        let stderr = child
+            .stderr
+            .take()
+            .ok_or_else(|| "the direct transcode exposed no stderr".to_string())?;
+        let stderr_tail = Arc::new(Mutex::new(String::new()));
+        let tail = Arc::clone(&stderr_tail);
+        let stderr_reader = thread::spawn(move || read_direct_stderr(stderr, tail));
         let (sender, chunks) = sync_channel(16);
         let reader = thread::spawn(move || read_direct_chunks(stdout, sender));
         Ok(Self {
             child,
             chunks: Some(chunks),
             reader: Some(reader),
+            stderr_tail,
+            stderr_reader: Some(stderr_reader),
         })
     }
 
@@ -3582,10 +3605,18 @@ impl DirectFfmpeg {
             .map_err(|error| format!("could not read the direct transcode: {error}"))?
         {
             if pending.is_empty() {
-                return Ok(DirectPump::Ended(status));
+                return Ok(DirectPump::Ended(status, self.stderr_text()));
             }
         }
         Ok(DirectPump::Running)
+    }
+
+    /// The last stderr tail, trimmed, or an empty string.
+    fn stderr_text(&self) -> String {
+        self.stderr_tail
+            .lock()
+            .map(|tail| tail.trim().to_string())
+            .unwrap_or_default()
     }
 
     fn kill(&mut self) {
@@ -3594,6 +3625,9 @@ impl DirectFfmpeg {
         let _ = self.child.kill();
         let _ = self.child.wait();
         if let Some(reader) = self.reader.take() {
+            let _ = reader.join();
+        }
+        if let Some(reader) = self.stderr_reader.take() {
             let _ = reader.join();
         }
     }
@@ -3609,7 +3643,7 @@ impl Drop for DirectFfmpeg {
 enum DirectPump {
     Running,
     Disconnected,
-    Ended(std::process::ExitStatus),
+    Ended(std::process::ExitStatus, String),
 }
 
 /// Read the transcode's stdout in bounded chunks, like the stream encoder.
@@ -3626,6 +3660,30 @@ fn read_direct_chunks(mut stdout: impl Read, sender: SyncSender<Vec<u8>>) {
             Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
             Err(_) => break,
         }
+    }
+}
+
+/// Drain the transcode's stderr so a failure names ffmpeg's own reason.
+fn read_direct_stderr(mut stderr: impl Read, tail: Arc<Mutex<String>>) {
+    let mut buffer = [0u8; 4096];
+    let mut collected: Vec<u8> = Vec::new();
+    loop {
+        match stderr.read(&mut buffer) {
+            Ok(0) => break,
+            Ok(read) => {
+                collected.extend_from_slice(&buffer[..read]);
+                if collected.len() > 4096 {
+                    let excess = collected.len() - 4096;
+                    collected.drain(..excess);
+                }
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(_) => break,
+        }
+    }
+    let text = String::from_utf8_lossy(&collected).into_owned();
+    if let Ok(mut guard) = tail.lock() {
+        *guard = text;
     }
 }
 
@@ -3760,17 +3818,16 @@ fn run_direct_worker(
                         }
                         pending.clear();
                     }
-                    Ok(DirectPump::Ended(status)) => {
+                    Ok(DirectPump::Ended(status, tail)) => {
                         ended = true;
                         if !status.success() {
-                            finish_worker(
-                                &shared,
-                                frames,
-                                Some(format!(
-                                    "the direct transcode exited ({})",
-                                    status.code().unwrap_or(-1)
-                                )),
-                            );
+                            let code = status.code().unwrap_or(-1);
+                            let reason = if tail.is_empty() {
+                                format!("the direct transcode exited ({code})")
+                            } else {
+                                format!("the direct transcode exited ({code}): {tail}")
+                            };
+                            finish_worker(&shared, frames, Some(reason));
                             if let Some(stream) = client.take() {
                                 let _ = stream.shutdown(std::net::Shutdown::Both);
                             }
@@ -8086,6 +8143,25 @@ mod tests {
             .is_some(),
             "the plain stream plan takes the direct path"
         );
+        let filtered = SinkSpec::Stream {
+            port: 0,
+            format: StreamFormat::Fmp4,
+            audio_filter: Some("acompressor=threshold=-18dB:ratio=2".to_string()),
+        };
+        assert!(
+            direct_candidate(
+                HwEncoder::Vaapi,
+                &direct_source(),
+                &[filtered],
+                &plan,
+                false,
+                true,
+                false,
+                true,
+            )
+            .is_some(),
+            "an audio EQ/normalization chain rides the direct transcode"
+        );
         assert!(
             direct_candidate(
                 HwEncoder::Software,
@@ -8184,6 +8260,7 @@ mod tests {
             scale: true,
             drop_fps: true,
             audio: true,
+            audio_filter: Some("equalizer=f=1000:t=q:w=1:g=2.00".to_string()),
             port: 0,
         };
         let arguments = direct_transcode_arguments(&run, 12.5);
@@ -8194,7 +8271,7 @@ mod tests {
         );
         assert!(text.contains("scale_vaapi=w=1280:h=720"), "{text}");
         assert!(text.contains("-r 24/1"), "{text}");
-        assert!(text.contains("-map 0:a:0? -c:a aac -b:a 128k"), "{text}");
+        assert!(text.contains("-map 0:a:0? -af equalizer=f=1000:t=q:w=1:g=2.00 -c:a aac"), "{text}");
         assert!(text.contains("-c:v h264_vaapi"), "{text}");
         assert!(text.contains("-movflags frag_keyframe+empty_moov+default_base_moof"), "{text}");
         assert!(text.ends_with("pipe:1"), "{text}");
@@ -8212,6 +8289,7 @@ mod tests {
             scale: false,
             drop_fps: false,
             audio: false,
+            audio_filter: None,
             port: 0,
         };
         let text = direct_transcode_arguments(&run, 0.0).join(" ");
