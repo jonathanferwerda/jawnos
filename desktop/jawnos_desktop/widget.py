@@ -695,7 +695,12 @@ class FloatingJawn:
         self.drag_last_at = now
         self.drag_last_x = event.x_root
         self.drag_last_y = event.y_root
-        self.window.move(ox + dx, oy + dy)
+        screen = self.window.get_screen()
+        left = max(0, min(ox + dx,
+                           max(0, screen.get_width() - FACE_W - 8)))
+        top = max(0, min(oy + dy,
+                          max(0, screen.get_height() - FACE_H - 8)))
+        self.window.move(left, top)
         return True
 
     def _on_face_release(self, _widget, _event):
