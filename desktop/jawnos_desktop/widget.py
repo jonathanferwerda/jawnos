@@ -291,6 +291,7 @@ class FloatingJawn:
         self.listening = False
         self.was_listening = False
         self.status = "active"
+        self.surface = "desktop"
         self.fullscreen_hidden = False
         self.mode_label = "Hey Jawn"
         self.last_heard = ""
@@ -705,12 +706,18 @@ class FloatingJawn:
                     {"id": "status:calm", "label": "Calm", "kind": "radio"},
                     {"id": "status:idle", "label": "Idle", "kind": "radio"},
                 ]},
+                {"head": "Jawn", "items": [
+                    {"id": "surface:webui", "label": "WebUI Jawn",
+                     "kind": "radio"},
+                    {"id": "surface:desktop", "label": "Desktop overlay",
+                     "kind": "radio"},
+                ]},
                 {"head": "Position", "items": [
                     {"id": "position:pin",
                      "label": "Set as number 1 position", "kind": "radio"},
                 ]},
                 {"head": None, "items": [
-                    {"id": "outfit:next", "label": "Next outfit", "kind": "item"},
+                    {"id": "outfit:next", "label": "Change outfit", "kind": "item"},
                     {"id": "listen:toggle",
                      "label": "Stop listening" if self.listening else "Start listening",
                      "kind": "item"},
@@ -728,10 +735,15 @@ class FloatingJawn:
             return row_id.split(":", 1)[1] == self.status
         if row_id == "position:pin":
             return self._pin_active()
+        if row_id == "surface:webui":
+            return self.surface == "webui"
+        if row_id == "surface:desktop":
+            return self.surface != "webui"
         return False
 
     def _menu(self, event):
         spec = self._menu_spec()
+        self.surface = str(spec.get("surface") or self.surface or "desktop")
         menu = Gtk.Menu()
         groups = spec.get("groups") or []
         for index, group in enumerate(groups):
@@ -788,8 +800,34 @@ class FloatingJawn:
         if row_id == "open:desktop":
             self._open_desktop()
             return
+        if row_id == "surface:webui":
+            self._set_surface("webui")
+            return
+        if row_id == "surface:desktop":
+            self._set_surface("desktop")
+            return
         if row_id == "quit:jawn":
             self._quit()
+
+    def _set_surface(self, surface):
+        surface = "webui" if surface == "webui" else "desktop"
+        self.surface = surface
+        result = None
+        try:
+            result = self.client.post_form("/manager/sound/wake/surface",
+                                           {"surface": surface})
+        except Exception:
+            result = None
+        if surface == "webui":
+            # The route has stopped this process (or is about to); the page
+            # takes the companion over and the setting keeps it there.
+            if self.window and not self.stop_event.is_set():
+                self._quit()
+            return
+        if isinstance(result, dict) and result.get("widget_running"):
+            self.show_bubble("I am on the desktop.")
+        else:
+            self.show_bubble("The desktop overlay is already here.")
 
     def _set_status(self, status):
         self._apply_status(status)

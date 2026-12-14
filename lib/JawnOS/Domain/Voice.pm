@@ -21,6 +21,7 @@ use JSON::PP ();
 use File::Path qw(make_path);
 use File::Basename qw(dirname);
 use File::Spec;
+use POSIX ();
 
 use JawnOS::Platform::Paths ();
 
@@ -60,6 +61,137 @@ sub voice_state_path {
 
 sub voice_widget_pid_path {
 	return File::Spec->catfile(JawnOS::Platform::Paths::state_dir(), 'voice-widget.pid');
+}
+
+sub voice_surface_path {
+	return File::Spec->catfile(JawnOS::Platform::Paths::state_dir(), 'thejawn-companion-surface');
+}
+
+sub voice_widget_pid {
+	my $path = voice_widget_pid_path();
+	return 0 unless -f $path;
+	my $pid = 0;
+	eval {
+		open my $fh, '<:raw', $path or die "$!\n";
+		local $/;
+		my $text = <$fh>;
+		close $fh;
+		$pid = int($text || 0);
+	};
+	return $pid > 0 ? $pid : 0;
+}
+
+# Where this machine shows Jawn: the in-page WebUI companion or the native
+# desktop overlay. The state file is what the desktop app reads before it
+# starts the overlay; the settings row is what the page and menu read.
+sub voice_surface {
+	my $value = eval {
+		&subs::setting_grabber({ app => 'health', setting => 'thejawn_companion_surface' });
+	};
+	return (defined $value && !ref $value && $value eq 'webui') ? 'webui' : 'desktop';
+}
+
+sub voice_surface_mark {
+	my ($surface) = @_;
+	my $value = (defined $surface && $surface eq 'webui') ? 'webui' : 'desktop';
+	my $path = voice_surface_path();
+	eval { make_path(dirname($path)); 1 };
+	my $tmp = $path . '.tmp';
+	my $ok = eval {
+		open my $fh, '>:raw', $tmp or die "$!\n";
+		print {$fh} "$value\n";
+		close $fh;
+		chmod 0600, $tmp;
+		rename $tmp, $path;
+	};
+	return $ok ? 1 : 0;
+}
+
+sub _widget_unit {
+	my $xdg = $ENV{'XDG_CONFIG_HOME'};
+	my $home = JawnOS::Platform::Paths::home();
+	my $base = defined $xdg && length $xdg ? $xdg
+		: (defined $home && length $home ? File::Spec->catdir($home, '.config') : '.config');
+	return File::Spec->catfile($base, 'systemd', 'user', 'jawnos-voice-widget.service');
+}
+
+sub _widget_cli {
+	my $cli = _voice_cli();
+	my @dirs;
+	push @dirs, dirname($cli) if length $cli;
+	my $tree = JawnOS::Platform::Paths::tree_dir();
+	push @dirs, File::Spec->catdir($tree, 'desktop') if defined $tree && length $tree;
+	my $home = JawnOS::Platform::Paths::home();
+	push @dirs, File::Spec->catdir($home, '.local', 'share', 'jawnos', 'desktop')
+		if defined $home && length $home;
+	for my $dir (@dirs) {
+		my $path = File::Spec->catfile($dir, 'jawnos-voice-widget');
+		return $path if -x $path;
+	}
+	return '';
+}
+
+sub _desktop_app_pid {
+	my $path = File::Spec->catfile(JawnOS::Platform::Paths::state_dir(), 'desktop-app.pid');
+	return 0 unless -f $path;
+	my $pid = 0;
+	eval {
+		open my $fh, '<:raw', $path or die "$!\n";
+		local $/;
+		$pid = int(<$fh> || 0);
+		close $fh;
+	};
+	return ($pid > 0 && kill 0, $pid) ? $pid : 0;
+}
+
+sub voice_widget_stop {
+	if (-f _widget_unit()) {
+		_run(8, 'systemctl', '--user', 'stop', 'jawnos-voice-widget.service');
+	}
+	my $pid = voice_widget_pid();
+	return 1 unless $pid > 0 && _pid_alive($pid);
+	kill 'TERM', $pid;
+	for (1 .. 20) {
+		return 1 unless _pid_alive($pid);
+		select undef, undef, undef, 0.05;
+	}
+	kill 'KILL', $pid;
+	return 1;
+}
+
+sub _wait_widget_running {
+	my ($seconds) = @_;
+	my $tries = int(($seconds || 2) * 20);
+	for (1 .. $tries) {
+		return 1 if voice_widget_running();
+		select undef, undef, undef, 0.05;
+	}
+	return voice_widget_running();
+}
+
+sub voice_widget_start {
+	return 1 if voice_widget_running();
+	my $desktop = _desktop_app_pid();
+	my $widget = _widget_cli();
+	if ($desktop && $widget) {
+		my $child = fork();
+		if (defined $child) {
+			if (!$child) {
+				POSIX::setsid();
+				open STDIN, '<', '/dev/null';
+				open STDOUT, '>', '/dev/null';
+				open STDERR, '>&STDOUT';
+				exec($widget, '--desktop-pid', $desktop) or POSIX::_exit(1);
+			}
+			return _wait_widget_running(2.0) ? 1 : 0;
+		}
+	}
+	if (-f _widget_unit()) {
+		my ($failed) = _run(8, 'systemctl', '--user', 'start', 'jawnos-voice-widget.service');
+		return 0 if $failed;
+		return _wait_widget_running(2.0) ? 1 : 0;
+	}
+	return 0;
 }
 
 # The open manager page reports the in-app windows and the companion's ranked
@@ -265,6 +397,7 @@ sub voice_companion_menu {
 	return {
 		ok => 1,
 		listening => $listening,
+		surface => voice_surface(),
 		groups => [
 			{
 				head => 'Status',
@@ -272,6 +405,13 @@ sub voice_companion_menu {
 					{ id => 'status:active', label => 'Active', kind => 'radio' },
 					{ id => 'status:calm',   label => 'Calm',   kind => 'radio' },
 					{ id => 'status:idle',   label => 'Idle',   kind => 'radio' },
+				],
+			},
+			{
+				head => 'Jawn',
+				items => [
+					{ id => 'surface:webui',   label => 'WebUI Jawn', kind => 'radio' },
+					{ id => 'surface:desktop', label => 'Desktop overlay', kind => 'radio' },
 				],
 			},
 			{
@@ -283,7 +423,7 @@ sub voice_companion_menu {
 			{
 				head => undef,
 				items => [
-					{ id => 'outfit:next', label => 'Next outfit', kind => 'item' },
+					{ id => 'outfit:next', label => 'Change outfit', kind => 'item' },
 					{ id => 'listen:toggle',
 					  label => $listening ? 'Stop listening' : 'Start listening',
 					  kind => 'item' },
@@ -384,6 +524,7 @@ sub voice_status {
 		capturing => $state->{'capturing'} ? 1 : 0,
 		busy => $state->{'busy'} ? 1 : 0,
 		widget_running => voice_widget_running() ? 1 : 0,
+		surface => voice_surface(),
 		built => (-x voice_helper_path()) ? 1 : 0,
 		helper => voice_helper_path(),
 		last_wake => $state->{'last_wake'} || 0,

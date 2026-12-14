@@ -3034,11 +3034,15 @@ var thejawnCompanionMenuFallbackSpec = {
 			{ id: 'status:calm', label: 'Calm', kind: 'radio' },
 			{ id: 'status:idle', label: 'Idle', kind: 'radio' }
 		] },
+		{ head: 'Jawn', items: [
+			{ id: 'surface:webui', label: 'WebUI Jawn', kind: 'radio' },
+			{ id: 'surface:desktop', label: 'Desktop overlay', kind: 'radio' }
+		] },
 		{ head: 'Position', items: [
 			{ id: 'position:pin', label: 'Set as number 1 position', kind: 'radio' }
 		] },
 		{ head: null, items: [
-			{ id: 'outfit:next', label: 'Next outfit', kind: 'item' },
+			{ id: 'outfit:next', label: 'Change outfit', kind: 'item' },
 			{ id: 'listen:toggle', label: 'Start listening', kind: 'item' },
 			{ id: 'open:webui', label: 'Open WebUI', kind: 'item' },
 			{ id: 'open:desktop', label: 'Open Desktop', kind: 'item' },
@@ -3050,6 +3054,8 @@ var thejawnCompanionMenuFallbackSpec = {
 function thejawnCompanionMenuChecked(id, el) {
 	if (id.indexOf('status:') === 0) { return id.slice(7) === thejawnCompanionStatus(); }
 	if (id === 'position:pin') { return thejawnCompanionPinActive(el); }
+	if (id === 'surface:webui') { return String(el.attr('data-voice-surface') || '') !== 'desktop'; }
+	if (id === 'surface:desktop') { return String(el.attr('data-voice-surface') || '') === 'desktop'; }
 	return false;
 }
 
@@ -3114,7 +3120,49 @@ function thejawnCompanionMenuAct(id) {
 	}
 	if (id === 'open:webui') { thejawnCompanionOpenWebUI(); return; }
 	if (id === 'open:desktop') { thejawnCompanionOpenDesktop(); return; }
+	if (id === 'surface:webui') { thejawnCompanionUseWebUI(); return; }
+	if (id === 'surface:desktop') { thejawnCompanionUseDesktop(); return; }
 	if (id === 'quit:jawn') { thejawnCompanionSet(false); return; }
+}
+
+function thejawnCompanionSurfacePost(surface, done) {
+	$.post('/manager/sound/wake/surface', { surface: surface }, function (r) {
+		if (r && r.ok) { done(r); return; }
+		thejawnBubbleShowLocal((r && r.error) || 'I could not switch Jawn just now.', false);
+	}, 'json').fail(function () {
+		thejawnBubbleShowLocal('I could not switch Jawn just now.', false);
+	});
+}
+
+/* Take the overlay off the glass and show the in-page companion. */
+function thejawnCompanionUseWebUI() {
+	thejawnCompanionSurfacePost('webui', function () {
+		var el = thejawnCompanionEl();
+		el.attr('data-voice-surface', 'webui');
+		el.removeAttr('data-voice-native');
+		el.attr('data-on', 'on');
+		el.css('display', '');
+		thejawnCompanionSet(true);
+		thejawnBubbleShowLocal('Jawn is in the WebUI now.', false);
+	});
+}
+
+/* Hand him to the native overlay, if this machine has one. */
+function thejawnCompanionUseDesktop() {
+	thejawnCompanionSurfacePost('desktop', function (r) {
+		var el = thejawnCompanionEl();
+		el.attr('data-voice-surface', 'desktop');
+		if (!r || !r.widget_running) {
+			thejawnBubbleShowLocal('The desktop overlay is not available on this machine.', false);
+			return;
+		}
+		el.attr('data-voice-native', '1');
+		el.attr('data-on', 'off');
+		thejawnCompanionSet(false);
+		thejawnVoiceLayoutLast = '';
+		thejawnVoiceLayoutReport();
+		thejawnVoiceNativeWatch();
+	});
 }
 
 function thejawnCompanionOpenWebUI() {
@@ -3744,7 +3792,9 @@ if (typeof window !== 'undefined') { window.jawnosCompanionOverlay = jawnosCompa
 
 function thejawnVoiceWidgetStartWatch() {
 	var el = thejawnCompanionEl();
-	if (!el.length || el.attr('data-voice-native') === '1' || el.attr('data-voice-overlay') === '1') {
+	if (!el.length || el.attr('data-voice-native') === '1'
+			|| el.attr('data-voice-overlay') === '1'
+			|| el.attr('data-voice-surface') === 'webui') {
 		thejawnVoiceWidgetStartTimer = null;
 		return;
 	}

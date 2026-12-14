@@ -173,7 +173,10 @@
 	   eval { require JawnOS::Domain::Voice; $voice_listening = JawnOS::Domain::Voice::voice_status({ inputs => [] })->{'listening'} ? 1 : 0; }; %>
 	<% my $voice_label = eval { JawnOS::Domain::Voice::voice_status({ inputs => [] })->{'mode_label'} } || 'Hey Jawn'; %>
 	<% my $voice_native = eval { JawnOS::Domain::Voice::voice_widget_running() } || 0;
+	   my $companion_surface = &subs::setting_grabber({ app => 'health', setting => 'thejawn_companion_surface' });
+	   $companion_surface = (defined $companion_surface && !ref $companion_surface && $companion_surface eq 'webui') ? 'webui' : 'desktop';
 	   my $companion_setting_on = $companion_on;
+	   $voice_native = 0 if $companion_surface eq 'webui';
 	   if ($voice_native) { $voice_listening = 0; $companion_on = 0; } %>
 	<% my $companion_shuffle_minutes = eval { &subs::guide_character_shuffle_minutes() } || 720; %>
 	<% my $companion_part = eval { &subs::guide_character_partial($companion_character) } || 'persona/face'; %>
@@ -365,7 +368,7 @@
 		class="<%= $voice_listening ? 'thejawn_companion_listening' : '' %>"
 		data-character-choice="<%= $companion_character %>" data-face-choice="<%= $companion_character %>"
 		data-shuffle-minutes="<%= $companion_shuffle_minutes %>"
-		data-on="<%= $companion_on ? 'on' : 'off' %>" data-voice-on="<%= $voice_listening ? '1' : '0' %>" data-voice-native="<%= $voice_native ? '1' : '0' %>" data-companion-on="<%= $companion_setting_on ? 'on' : 'off' %>" data-voice-label="<%= $voice_label %>"
+		data-on="<%= $companion_on ? 'on' : 'off' %>" data-voice-on="<%= $voice_listening ? '1' : '0' %>" data-voice-native="<%= $voice_native ? '1' : '0' %>" data-companion-on="<%= $companion_setting_on ? 'on' : 'off' %>" data-voice-label="<%= $voice_label %>" data-voice-surface="<%= $companion_surface %>"
 		data-mood="<%= $companion_mood %>" data-size="<%= $companion_size %>"
 		data-status="<%= $companion_status %>" data-compact="<%= $companion_compact %>"
 		style="position:fixed;right:16px;bottom:64px;width:<%= $companion_dim->[0] %>px;height:<%= $companion_dim->[1] %>px;z-index:990000;display:<%= ($companion_on || $voice_listening) ? '' : 'none' %>;">

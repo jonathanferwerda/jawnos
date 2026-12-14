@@ -19,6 +19,34 @@ def desktop_pid_path():
     return os.path.join(core_paths.state_dir(), "desktop-app.pid")
 
 
+def surface_path():
+    return os.path.join(core_paths.state_dir(), "thejawn-companion-surface")
+
+
+def surface():
+    """Where this machine shows Jawn: the in-page companion or the overlay."""
+    try:
+        with open(surface_path(), "r", encoding="utf-8") as fh:
+            value = fh.read().strip().lower()
+    except OSError:
+        return "desktop"
+    return "webui" if value == "webui" else "desktop"
+
+
+def set_surface(value):
+    path = surface_path()
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        tmp = path + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as fh:
+            fh.write("webui\n" if value == "webui" else "desktop\n")
+        os.chmod(tmp, 0o600)
+        os.replace(tmp, path)
+    except OSError:
+        return False
+    return True
+
+
 def _cmdline(pid):
     try:
         with open("/proc/%d/cmdline" % int(pid), "rb") as fh:

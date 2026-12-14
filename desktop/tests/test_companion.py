@@ -10,6 +10,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest import mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), os.pardir))
 
@@ -98,6 +99,18 @@ class CompanionTests(unittest.TestCase):
         fresh = companion.read_pid()
         self.assertNotEqual(fresh, old, "the stale session's widget is replaced")
         self.assertEqual(companion.desktop_owner(fresh), os.getpid())
+
+    def test_webui_surface_skips_the_overlay(self):
+        from jawnos_desktop import session, voice_service
+        session.set_surface('webui')
+        with mock.patch.object(voice_service, 'start', return_value=True) as start, \
+                mock.patch.object(companion, 'start') as face:
+            self.assertFalse(companion.session_start(os.getpid()))
+            start.assert_called_once_with()
+            face.assert_not_called()
+        self.assertEqual(session.surface(), 'webui')
+        session.set_surface('desktop')
+        self.assertEqual(session.surface(), 'desktop')
 
     def test_no_display_means_no_start(self):
         os.environ.pop("DISPLAY", None)

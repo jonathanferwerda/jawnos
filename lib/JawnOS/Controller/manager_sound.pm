@@ -602,6 +602,42 @@ sub action_53058 {
 	$c->render(template => 'persona/overlay', reading => $reading, face_args => \%args);
 }
 
+# POST /manager/sound/wake/surface - choose where this machine shows Jawn:
+# the in-page WebUI companion or the native desktop overlay. The setting is
+# per-machine; the marker file is what the desktop app reads at launch.
+sub action_53059 {
+	my $c = shift;
+	my $surface = (($c->param('surface') // '') eq 'webui') ? 'webui' : 'desktop';
+	my $ok = eval {
+		&subs::setting_setter({
+			app => 'health',
+			setting => 'thejawn_companion_surface',
+			value => $surface,
+		});
+		# Choosing the WebUI surface must actually show the page companion,
+		# even if the Health pill had it off while the overlay was the surface.
+		&subs::setting_setter({
+			app => 'health',
+			setting => 'thejawn_companion',
+			value => 'on',
+		}) if $surface eq 'webui';
+		1;
+	};
+	JawnOS::Domain::Voice::voice_surface_mark($surface);
+	if ($surface eq 'webui') {
+		eval { JawnOS::Domain::Voice::voice_widget_stop() };
+	}
+	else {
+		eval { JawnOS::Domain::Voice::voice_widget_start() };
+	}
+	my $running = eval { JawnOS::Domain::Voice::voice_widget_running() } || 0;
+	$c->render(json => {
+		ok => $ok ? 1 : 0,
+		surface => $surface,
+		widget_running => $running ? 1 : 0,
+	});
+}
+
 # POST /manager/sound/target - one target change from the Guide. A successful
 # answer carries a fresh targets list, the same way /manager/sound/app carries
 # the Apps reading, so the caller updates from one response. Always JSON.

@@ -161,6 +161,8 @@ def session_start(desktop_pid=None):
     pid = int(desktop_pid or os.getpid())
     session.mark(pid)
     voice_service.start()
+    if session.surface() == "webui":
+        return False
     return start(pid)
 
 

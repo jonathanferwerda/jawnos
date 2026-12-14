@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-14
 
+- v0.1.5847 - desktop: switch Jawn between the WebUI companion and the desktop overlay
 - v0.1.5845 - guide: the phone overlay bubble can use the house's selected Guide model
 - v0.1.5844 - phone: the companion floats in his own Android overlay, and the page hands him the face
 - v0.1.5843 - downloads: the app release names 0.118.417 (jawnos-app-1415-0.118.417.apk)

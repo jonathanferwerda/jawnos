@@ -219,10 +219,12 @@ takes the indicator back over; **Stop listening** stops the listener itself
 
 The right-click menu is the same one the page companion shows: the manager
 serves the rows (`/manager/sound/wake/menu`), and both surfaces render them and
-map each row to their own action. Status (Active, Calm, Idle), **Set as number
-1 position**, **Next outfit**, **Start/Stop listening**, **Open WebUI**,
-**Open Desktop** and **Quit the floating Jawn** are therefore present on both,
-instead of each surface carrying half the menu.
+map each row to their own action. Status (Active, Calm, Idle), the Jawn surface
+(**WebUI Jawn** or **Desktop overlay**), **Set as number 1 position**, **Change
+outfit**, **Start/Stop listening**, **Open WebUI**, **Open Desktop** and **Quit
+the floating Jawn** are therefore present on both, instead of each surface
+carrying half the menu. The surface rows hand the character between the in-page
+companion and the native overlay; the Open rows launch the UI itself.
 
 While this process is running its pid file makes the manager hide the in-page
 companion on that machine, so there is one Jawn on the glass; a phone or tablet
