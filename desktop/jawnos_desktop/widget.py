@@ -417,6 +417,7 @@ class FloatingJawn:
         # A small non-text listening dot, so the state is visible on him.
         self.dot = Gtk.EventBox()
         self.dot.set_name("jawn_dot")
+        self.dot.set_visible_window(True)
         self.dot.set_size_request(10, 10)
         self.dot.set_halign(Gtk.Align.END)
         self.dot.set_valign(Gtk.Align.START)
