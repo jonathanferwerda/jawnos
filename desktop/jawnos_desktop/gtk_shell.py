@@ -116,6 +116,28 @@ def _is_skylake_x11():
     return False
 
 
+def _is_intel_x11():
+    """True on an X11 session whose display is any Intel GPU."""
+    if os.environ.get("WAYLAND_DISPLAY"):
+        return False
+    session = (os.environ.get("XDG_SESSION_TYPE") or "").strip().lower()
+    if session and session != "x11":
+        return False
+    if not os.environ.get("DISPLAY"):
+        return False
+    for path in glob.glob("/sys/class/drm/card*/device"):
+        name = os.path.basename(os.path.dirname(path))
+        if not name.startswith("card") or not name[4:].isdigit():
+            continue
+        try:
+            with open(os.path.join(path, "vendor"), "r", encoding="ascii") as fh:
+                if fh.read().strip().lower() == "0x8086":
+                    return True
+        except OSError:
+            continue
+    return False
+
+
 def _truthy(value):
     """A shell-style boolean: unset, empty, 0/false/no/off are false."""
     return bool(value) and value.strip().lower() not in ("0", "false", "no", "off")
@@ -137,7 +159,11 @@ def _apply_webkit_env():
     automatic Skylake/X11 fallback and drops the file's three software-renderer
     switches, so a machine that shares the live image's webkit.env can opt back
     in. A switch set in the real environment is never dropped: only values this
-    function copied in from the file are removed."""
+    function copied in from the file are removed.
+
+    On Intel X11 the VA-API H.264 decoder (vah264dec) corrupts the decoded
+    picture; only the decoder is demoted to software, so compositing stays on
+    the GPU and the Music picture keeps its rate and resolution."""
     values = {}
     path = os.path.join(core.config_dir(), "webkit.env")
     try:
@@ -163,6 +189,13 @@ def _apply_webkit_env():
     if _is_skylake_x11():
         os.environ.setdefault("WEBKIT_DISABLE_COMPOSITING_MODE", "1")
         os.environ.setdefault("WEBKIT_SKIA_ENABLE_CPU_RENDERING", "1")
+    # The VA-API H.264 decoder (vah264dec) corrupts the Music picture on Intel
+    # X11 (measured on Alder Lake Iris Xe, 2026-12-14: the engine stream and its
+    # timestamps were clean and VLC played the source smoothly, yet WebKit's
+    # decoded picture broke up). Keep GPU compositing and demote only the
+    # decoder to software avdec_h264, which is cheap at Music's sizes.
+    if "GST_PLUGIN_FEATURE_RANK" not in os.environ and _is_intel_x11():
+        os.environ["GST_PLUGIN_FEATURE_RANK"] = "vah264dec:0"
 
 
 # Apply before importing WebKit: loading the typelib is when libwebkit2gtk

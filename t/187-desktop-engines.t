@@ -137,6 +137,9 @@ like($gtk_shell, qr/webkit-probe /, 'in the qt-probe shape');
 like($trust, qr/def pem_trusted/, 'the PEM trust answer lives in trust.py, shared by both shells');
 like($gtk_shell, qr/trust\.set_tree\(settings\.get\("jawn_dir"\)\)/,
 	'and the GTK shell records its tree anchors before any page loads');
+like($gtk_shell, qr/def _is_intel_x11/, 'the GTK shell detects an Intel X11 display');
+like($gtk_shell, qr/GST_PLUGIN_FEATURE_RANK/, 'and demotes the VA-API H.264 decoder that corrupts the picture');
+like($gtk_shell, qr/vah264dec:0/, 'to software avdec_h264 while compositing stays on the GPU');
 
 # --- the sidecar, page to host to Qt window -----------------------------------
 like($bridge, qr/def sidecar_argv/, 'the sidecar command is built beside Browse launcher');

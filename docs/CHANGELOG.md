@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-14
 
+- v0.1.6021 - desktop: on Intel X11, demote the VA-API H.264 decoder so WebKit decodes in software and the Music picture stops breaking up
 - v0.1.6020 - Coding: carry a pass's window into the next pass
 - v0.1.6019 - changelog: drop the duplicate v0.1.6017 census line
 - v0.1.6018 - music MSE: log the compositor's per-frame census (repeat, reorder, skip)
