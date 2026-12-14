@@ -11,11 +11,13 @@ use utf8;
 
 use FindBin;
 use lib "$FindBin::Bin/lib", "t/lib";
+use File::Path qw(make_path);
+use File::Temp qw(tempdir);
 use IPC::Open3 qw(open3);
 use JSON::PP qw(decode_json);
 use Symbol qw(gensym);
 use Test::More;
-use File::Slurp qw(read_file);
+use File::Slurp qw(read_file write_file);
 
 my $root = "$FindBin::Bin/..";
 my $script = "$root/scripts/native_overlay_bench.py";
@@ -31,6 +33,7 @@ like($py, qr/def cpu_percent\(/, 'CPU percentage has a pure calculation');
 like($py, qr/def rss_mb\(/, 'RSS has a pure MiB calculation');
 like($py, qr/def format_table\(/, 'the table is rendered from the payload');
 like($py, qr/def run_benchmark\(/, 'the live sample returns one payload');
+like($py, qr/def read_exe\(/, 'the executable symlink has a reader');
 like($py, qr/DEFAULT_PATTERNS = \[/, 'the default process set is explicit');
 for my $name (qw(jawnos-desktop QtWebEngineProcess jawn-video jawn-audio ffmpeg video_overlay_spike Xorg)) {
 	like($py, qr/"\Q$name\E"/, "the default set names $name");
@@ -91,6 +94,23 @@ print(json.dumps({
             ["QtWebEngineProcess"], "QtWebEngineProc",
             ["/usr/lib/qt6/libexec/QtWebEngineProcess", "--type=renderer"],
         ),
+        "prefix": bench.process_matches(
+            ["QtWebEngineProcess"], "QtWebEngineProc", [], "",
+        ),
+        "exe": bench.process_matches(
+            ["QtWebEngineProcess"], "something-else", [],
+            "/usr/lib/qt6/libexec/QtWebEngineProcess",
+        ),
+        "crashpad": bench.process_matches(
+            ["chrome_crashpad_handler"], "chrome_crashpad", [], "",
+        ),
+        "earlyoom": bench.process_matches(
+            ["QtWebEngineProcess"], "earlyoom", ["earlyoom"],
+            "/usr/bin/earlyoom",
+        ),
+        "short": bench.process_matches(
+            ["chrome_crashpad_handler"], "chrome", ["chrome"], "",
+        ),
         "script": bench.process_matches(
             ["video_overlay_spike"], "python3",
             ["python3", "scripts/video_overlay_spike.py"],
@@ -126,8 +146,76 @@ if ($fixture) {
 		'the missing-/proc error explains itself without a traceback');
 	ok($fixture->{matches}{comm}, 'a comm match is accepted');
 	ok($fixture->{matches}{basename}, 'a truncated comm still matches the executable basename');
+	ok($fixture->{matches}{prefix}, 'a 15-character comm matches its full pattern prefix');
+	ok($fixture->{matches}{exe}, 'the /proc/<pid>/exe basename matches the full name');
+	ok($fixture->{matches}{crashpad}, 'another 15-character truncation (chrome_crashpad) matches');
+	ok(!$fixture->{matches}{earlyoom}, 'an unrelated short comm (earlyoom) is not overmatched');
+	ok(!$fixture->{matches}{short}, 'a short comm is not treated as a truncation prefix');
 	ok($fixture->{matches}{script}, 'a script basename matches without its .py suffix');
 	ok(!$fixture->{matches}{noise}, 'a name merely mentioned in arguments does not match');
+}
+
+# --------------------------------------------------------------------------
+# A fake /proc: the kernel's 15-character comm must not hide the renderer.
+# --------------------------------------------------------------------------
+
+sub write_bytes {
+	my ($path, $bytes) = @_;
+	open my $handle, '>:raw', $path or die "write $path: $!";
+	print {$handle} $bytes;
+	close $handle or die "close $path: $!";
+}
+
+sub fake_stat_line {
+	my ($pid, $comm) = @_;
+	return "$pid ($comm) S 1 $pid $pid 0 -1 4194560 0 0 0 0 "
+		. "10 20 0 0 20 0 1 0 98765 123456 128 18446744073709551615";
+}
+
+my $fake_proc = tempdir(CLEANUP => 1);
+my @fake_specs = (
+	# The real renderer: /proc/<pid>/exe has the full name.
+	[424242, 'QtWebEngineProc', '/usr/lib/qt6/libexec/QtWebEngineProcess',
+		"QtWebEngineProcess\0--type=renderer\0"],
+	# Unrelated, short name: must not be swept in.
+	[424243, 'earlyoom', '/usr/bin/earlyoom', "earlyoom\0"],
+	# No exe or cmdline: only the truncated comm proves the prefix rule.
+	[424244, 'QtWebEngineProc', undef, undef],
+);
+for my $spec (@fake_specs) {
+	my ($pid, $comm, $exe, $cmdline) = @{$spec};
+	my $dir = "$fake_proc/$pid";
+	make_path($dir);
+	write_bytes("$dir/stat", fake_stat_line($pid, $comm));
+	write_bytes("$dir/statm", "1000 250 100 20 0 80 0\n");
+	write_bytes("$dir/cmdline", $cmdline) if defined $cmdline;
+	symlink($exe, "$dir/exe") if defined $exe;
+}
+
+my $fake_code = <<"PY";
+import json, sys
+sys.path.insert(0, r"$root/scripts")
+import native_overlay_bench as bench
+
+snapshot, errors = bench.scan_processes(r"$fake_proc", bench.DEFAULT_PATTERNS)
+print(json.dumps({
+    "pids": sorted(snapshot),
+    "names": {str(pid): info["comm"] for pid, info in snapshot.items()},
+    "errors": errors,
+}))
+PY
+
+my ($fake_status, $fake_out, $fake_err) = py_json($fake_code);
+is($fake_status, 0, 'the fake /proc scan runs') or diag($fake_err);
+my $fake = eval { decode_json($fake_out) };
+ok($fake, 'the fake /proc scan is JSON') or diag($fake_out);
+if ($fake) {
+	is(join(',', @{$fake->{pids}}), '424242,424244',
+		'the default set catches the renderer by exe and by truncated comm');
+	is($fake->{names}{424242}, 'QtWebEngineProc',
+		'the exe-matched renderer keeps the kernel-truncated comm');
+	ok(!exists $fake->{names}{424243}, 'earlyoom is not swept into the sample');
+	is(scalar @{$fake->{errors}}, 0, 'the fake scan reports no errors');
 }
 
 # --------------------------------------------------------------------------

@@ -114,16 +114,28 @@ def short_command(cmdline: str, limit: int = 80) -> str:
     return command
 
 
-def process_matches(patterns: Sequence[str], comm: str, argv: Sequence[str]) -> bool:
+def process_matches(patterns: Sequence[str], comm: str, argv: Sequence[str],
+                    exe: str = "") -> bool:
     """Match a command name, not arbitrary text in its arguments.
 
-    `comm` is the kernel's name (often truncated to 15 characters); argv[0] is
-    the executable and, for a script, argv[1] is the script path. Matching the
-    basename keeps a shell command line that merely mentions "jawn-video" out
+    `comm` is the kernel's name (often truncated to 15 characters), `exe` is
+    the /proc/<pid>/exe target, and argv[0] is the executable. A long name such
+    as QtWebEngineProcess becomes "QtWebEngineProc" in comm; the executable
+    symlink is the reliable full name, and a pattern that starts with a
+    15-character comm is accepted as the kernel's own truncation. Matching
+    basenames keeps a shell command line that merely mentions "jawn-video" out
     of the sample. A trailing ".py" is dropped so a --pattern can name the
     script directly.
     """
+    if exe.endswith(" (deleted)"):
+        exe = exe[:-len(" (deleted)")]
     names = {comm.lower()}
+    if exe:
+        base = os.path.basename(exe)
+        if base:
+            names.add(base.lower())
+            if base.lower().endswith(".py"):
+                names.add(base[:-3].lower())
     for argument in argv:
         base = os.path.basename(argument)
         if not base:
@@ -132,7 +144,16 @@ def process_matches(patterns: Sequence[str], comm: str, argv: Sequence[str]) -> 
         if base.lower().endswith(".py"):
             names.add(base[:-3].lower())
     wanted = {pattern.lower() for pattern in patterns if pattern}
-    return bool(names & wanted)
+    if names & wanted:
+        return True
+    # The kernel truncates comm to 15 bytes. Only trust a prefix when comm is
+    # actually at the truncation limit, so a short name cannot overmatch.
+    comm_name = comm.lower()
+    if len(comm_name) == 15:
+        for pattern in wanted:
+            if len(pattern) > len(comm_name) and pattern.startswith(comm_name):
+                return True
+    return False
 
 
 def format_table(payload: Dict[str, Any]) -> str:
@@ -217,6 +238,14 @@ def read_cmdline(path: str) -> List[str]:
     ]
 
 
+def read_exe(path: str) -> str:
+    """The executable behind /proc/<pid>/exe, or "" when it is not readable."""
+    try:
+        return os.readlink(path)
+    except OSError:
+        return ""
+
+
 def scan_processes(proc_root: str, patterns: Sequence[str]) -> Tuple[Dict[int, Dict[str, Any]], List[Dict[str, Any]]]:
     """One snapshot of every matching process. Never signals or opens for write."""
     try:
@@ -248,7 +277,8 @@ def scan_processes(proc_root: str, patterns: Sequence[str]) -> Tuple[Dict[int, D
             argv = read_cmdline(os.path.join(base, "cmdline"))
         except (OSError, UnicodeError):
             argv = []  # a kernel thread has no cmdline; still match on comm
-        if not process_matches(patterns, stat["comm"], argv):
+        exe = read_exe(os.path.join(base, "exe"))
+        if not process_matches(patterns, stat["comm"], argv, exe):
             continue
 
         try:
@@ -464,7 +494,8 @@ def build_parser() -> argparse.ArgumentParser:
             "  python3 scripts/native_overlay_bench.py --label mse --seconds 20\n"
             "and repeat with the native overlay running and --label native.\n"
             "Patterns are literal, case-insensitive process names: a match is\n"
-            "comm, an executable basename, or a script basename without .py."
+            "comm (including the kernel's 15-character truncation), /proc/<pid>/exe,\n"
+            "an executable basename, or a script basename without .py."
         ),
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
@@ -492,8 +523,9 @@ def build_parser() -> argparse.ArgumentParser:
         action="append",
         metavar="TEXT",
         help=(
-            "process name to include (comm, executable basename, or a script "
-            "basename without .py); repeatable and replaces the default set (%s)"
+            "process name to include (comm, /proc/<pid>/exe, executable "
+            "basename, or a script basename without .py); repeatable and "
+            "replaces the default set (%s)"
             % ", ".join(DEFAULT_PATTERNS)
         ),
     )
