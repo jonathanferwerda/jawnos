@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-14
 
+- v0.1.5947 - desktop: a drag stays where it is dropped, and the drop follows the pointer
 - v0.1.5945 - desktop: a fling is a throw under 500 ms, not the average speed
 - v0.1.5943 - engine: only an H.264 source takes the direct transcode
 - v0.1.5942 - companion: event-driven eyes, immediate dodge and character swap

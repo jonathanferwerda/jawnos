@@ -336,6 +336,8 @@ class FloatingJawn:
         self.drag_last_at = 0.0
         self.drag_last_x = 0.0
         self.drag_last_y = 0.0
+        self.drag_left = 0
+        self.drag_top = 0
         self.stop_event = threading.Event()
         self.layout_lock = threading.Lock()
         self.layout = {}
@@ -343,6 +345,7 @@ class FloatingJawn:
         self.layout_monitor = None
         self.spots = []
         self.manual_spot = None
+        self.manual_obstacles = None
         self.avoid_timer = 0
         self.raise_timer = 0
         self.blocked_since = 0.0
@@ -783,6 +786,28 @@ class FloatingJawn:
 
     # ---- drag and clicks -------------------------------------------------
 
+    def _drag_target(self, x_root, y_root):
+        """Where the face goes for a pointer at (x_root, y_root).
+
+        The window manager acknowledges moves asynchronously, so asking the
+        window for its position during a drag can return the spot the press
+        started from. The pointer delta is the truth, clamped to the glass.
+        """
+        sx, sy, ox, oy = self.drag
+        screen = self.window.get_screen()
+        left = max(0, min(int(ox + (x_root - sx)),
+                           max(0, screen.get_width() - FACE_W - 8)))
+        top = max(0, min(int(oy + (y_root - sy)),
+                          max(0, screen.get_height() - FACE_H - 8)))
+        return left, top
+
+    def _current_obstacle_signature(self):
+        """The windows as they stand now, for holding a manual drop."""
+        geometry = self._layout_geometry()
+        if geometry is None:
+            return None
+        return placement.obstacle_signature(geometry[2])
+
     def _on_face_press(self, _widget, event):
         self._bubble_interacted()
         if event.button == 3:
@@ -800,6 +825,8 @@ class FloatingJawn:
         self.drag_last_at = self.drag_started_at
         self.drag_last_x = event.x_root
         self.drag_last_y = event.y_root
+        self.drag_left = x
+        self.drag_top = y
         return True
 
     def _on_face_motion(self, _widget, event):
@@ -822,11 +849,9 @@ class FloatingJawn:
         self.drag_last_at = now
         self.drag_last_x = event.x_root
         self.drag_last_y = event.y_root
-        screen = self.window.get_screen()
-        left = max(0, min(ox + dx,
-                           max(0, screen.get_width() - FACE_W - 8)))
-        top = max(0, min(oy + dy,
-                          max(0, screen.get_height() - FACE_H - 8)))
+        left, top = self._drag_target(event.x_root, event.y_root)
+        self.drag_left = left
+        self.drag_top = top
         self.window.move(left, top)
         return True
 
@@ -852,14 +877,14 @@ class FloatingJawn:
                 self._glide_to(left, top)
                 self._open_chat(toggle=True, bubble_delay=300)
                 return True
-            left, top = self.window.get_position()
-            screen = self.window.get_screen()
-            left = max(0, min(left, max(0, screen.get_width() - FACE_W - 8)))
-            top = max(0, min(top, max(0, screen.get_height() - FACE_H - 8)))
+            x_root = getattr(_event, "x_root", self.drag_last_x)
+            y_root = getattr(_event, "y_root", self.drag_last_y)
+            left, top = self._drag_target(x_root, y_root)
             self.window.move(left, top)
             self.spots = placement.remember_spot(
                 self.spots, left, top, time.time())
             self.manual_spot = (left, top)
+            self.manual_obstacles = self._current_obstacle_signature()
             save_layout(left, top, self.spots, manual=True)
         elif self.drag:
             self._tap()
@@ -1106,6 +1131,7 @@ class FloatingJawn:
         except Exception:
             return
         self.manual_spot = (left, top)
+        self.manual_obstacles = self._current_obstacle_signature()
         spots = []
         for spot in self.spots:
             try:
@@ -1744,6 +1770,13 @@ class FloatingJawn:
         if not obstacles:
             self.blocked_since = 0.0
             return True
+        signature = placement.obstacle_signature(obstacles)
+        if self.manual_spot and self.manual_obstacles == signature:
+            # A deliberate drop holds through the layout it was made in, even
+            # if that layout already has a window under it. A later window
+            # move changes the signature and lets the avoid pass work again.
+            self.blocked_since = 0.0
+            return True
         alloc = self.portrait.get_allocation()
         wx, wy = self.window.get_position()
         current = {"left": wx + alloc.x, "top": wy + alloc.y}
@@ -1754,6 +1787,8 @@ class FloatingJawn:
         box = placement.box(current["left"], current["top"], width, height)
         if not any(placement.overlaps(box, obstacle, 2) for obstacle in obstacles):
             self.blocked_since = 0.0
+            if self.manual_spot:
+                self.manual_obstacles = signature
             return True
         now = time.time()
         if force:
@@ -1787,6 +1822,7 @@ class FloatingJawn:
         self.avoid_last_move = now
         self.blocked_since = 0.0
         self.manual_spot = None
+        self.manual_obstacles = None
         save_layout(target_left, target_top, self.spots, manual=False)
         return True
 

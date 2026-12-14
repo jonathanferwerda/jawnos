@@ -51,6 +51,22 @@ def clamp(value, low, high):
     return max(low, min(float(value), high))
 
 
+def obstacle_signature(obstacles):
+    """A stable snapshot of the windows a manual drop was made against.
+
+    The page's window list can arrive in a different order, so sort it. The
+    rounded rectangles and app name are what matter; the active flag is left
+    out because bringing another app forward is not a window moving onto him.
+    """
+    return tuple(sorted(
+        (round(float(item.get("left", 0))),
+         round(float(item.get("top", 0))),
+         round(float(item.get("right", 0))),
+         round(float(item.get("bottom", 0))),
+         str(item.get("app") or ""))
+        for item in obstacles or []))
+
+
 def default_spots(vw, vh, width, height, top=DEFAULT_TOP, bottom=DEFAULT_BOTTOM):
     """The corners, in the order a fresh widget tries them."""
     right = max(0.0, vw - width)

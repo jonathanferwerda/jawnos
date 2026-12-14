@@ -72,5 +72,21 @@ class PlacementTest(unittest.TestCase):
         self.assertEqual((spots[3]["left"], spots[3]["top"]), (0, 40))
 
 
+    def test_obstacle_signature_ignores_order_and_active(self):
+        ide = {"left": 0, "top": 48, "right": 960, "bottom": 1015,
+               "app": "ide", "active": False}
+        music = {"left": 960, "top": 48, "right": 1920, "bottom": 1015,
+                 "app": "music"}
+        signature = placement.obstacle_signature([ide, music])
+        self.assertEqual(signature,
+                         placement.obstacle_signature([music, ide]))
+        self.assertEqual(signature,
+                         placement.obstacle_signature(
+                             [dict(ide, active=True), music]))
+        moved = dict(music, left=961, right=1921)
+        self.assertNotEqual(signature,
+                            placement.obstacle_signature([ide, moved]))
+
+
 if __name__ == "__main__":
     unittest.main()
