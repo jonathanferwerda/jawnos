@@ -3806,6 +3806,9 @@ function thejawnVoiceWidgetStartWatch() {
 				thejawnVoiceWidgetStartTimer = null;
 				return;
 			}
+			if (w && w.surface) {
+				now.attr('data-voice-surface', String(w.surface));
+			}
 			if (w && w.widget_running) { thejawnVoiceAdoptNative(); return; }
 			thejawnVoiceWidgetStartWatch();
 		}, 'json').fail(function () {
@@ -3828,6 +3831,9 @@ function thejawnVoiceNativeWatch() {
 		$.get('/manager/sound/wake', function (w) {
 			var now = thejawnCompanionEl();
 			if (!now.length || now.attr('data-voice-native') !== '1') { return; }
+			if (w && w.surface) {
+				now.attr('data-voice-surface', String(w.surface));
+			}
 			if (w && w.widget_running) {
 				thejawnVoiceNativeWatch();
 				return;
