@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-14
 
+- v0.1.6016 - make a double tap on Jawn a listening toggle in the webui and the desktop overlay
 - v0.1.6015 - music MSE: a person's pause during a rebuild or before the anchor now idles the engine
 - v0.1.6014 - music MSE: a person's pause during a rebuild or before the anchor now idles the engine, so the buffer cannot grow to the reconnect
 - v0.1.6012 - Coding: give a thinking turn room for its JSON action, and stop a stop-or-steer save from writing the run's steps twice

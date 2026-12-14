@@ -121,7 +121,11 @@ like($companion, qr/areas: thejawnCompanionAreas/, 'the usual spots ride the pan
 like($companion, qr/function thejawnCompanionListen/, 'a double-click starts the listener');
 my ($companion_click) = $companion =~ /(\$\(document\)\.on\('click', '#thejawn_companion'.*?\n\}\);)/s;
 ok(defined $companion_click, 'the companion click handler is readable');
-like($companion_click, qr/thejawnCompanionListen\(\)/, 'the second tap arms listening');
+like($companion_click, qr/thejawnCompanionListen\(\)/, 'the second tap toggles listening');
+my ($companion_listen) = $companion =~ /(function thejawnCompanionListen\(.*?\n\})/s;
+ok(defined $companion_listen, 'the listen helper is readable');
+like($companion_listen, qr/thejawnVoiceStop\(\)/, 'a double tap while listening stops it');
+like($companion_listen, qr/thejawnVoiceStart\(\)/, 'a double tap while idle starts it');
 unlike($companion_click, qr/thejawnCompanionConverse\(\)/, 'the second tap no longer opens the Guide');
 like($companion, qr/function thejawnBubbleToggle/, 'a single click toggles the bubble');
 like($companion, qr/thejawnCompanionClickAt/, 'a second tap inside the beat starts listening');

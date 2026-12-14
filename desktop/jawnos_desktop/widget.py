@@ -997,9 +997,8 @@ class FloatingJawn:
         return False
 
     def _listen_from_tap(self):
-        if self.listening:
-            self.show_bubble('Listening for \u201c%s\u201d.' % self.mode_label)
-            return
+        # The double tap is a listening toggle, as on the page companion: the
+        # first one arms the listener, a second one puts it down again.
         self._toggle_listening()
 
     def _status_bubble(self):

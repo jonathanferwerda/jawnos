@@ -1242,17 +1242,12 @@ function thejawnCompanionNoteActivity() {
 	state.opts.idlePaused = !thejawnCompanionWindowActive;
 }
 
-/* The double-click arms the wake listener. It deliberately does not open the
-   Guide: the listener is the desk's own microphone, and the bubble says what
-   it heard and answers in place. */
+/* A double-click toggles the wake listener: the first one arms the desk's own
+   microphone, a second one puts it down. It deliberately does not open the
+   Guide: the bubble says what it heard and answers in place. */
 function thejawnCompanionListen() {
 	if (thejawnVoiceListening()) {
-		var el = thejawnCompanionEl();
-		if (el.length) {
-			el.addClass('thejawn_companion_listening');
-			thejawnBubbleShowLocal('Listening for "' +
-				(el.attr('data-voice-label') || 'Hey Jawn') + '".', false);
-		}
+		thejawnVoiceStop();
 		return;
 	}
 	thejawnVoiceStart();
