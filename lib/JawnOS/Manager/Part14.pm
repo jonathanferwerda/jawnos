@@ -689,6 +689,35 @@ sub manager_reset($c) {
 					$stop_data = eval { encode_json($existing_data) } || $o->{'data'};
 				}
 			}
+			# A music play that never reached the house's floor was never a play:
+			# the appointment it opened is deleted and tombstoned, so the skip
+			# leaves this machine's history and the mesh's instead of sitting in
+			# it. The floor is five percent of the file, ten seconds at least and
+			# a minute at most. A play that cleared it is marked played on the row
+			# (the reads then count it without re-deriving the floor), a row the
+			# player already flagged played is a play whatever these readings say,
+			# and a stop carrying no usable length is left alone, never guessed
+			# away.
+			if ($music_row && $seen eq 'yes' && !$scheduled_stop && $o->{'uuid'}) {
+				my $play_data = eval { (defined $stop_data && length $stop_data) ? decode_json($stop_data) : {} };
+				$play_data = {} if $@ || ref $play_data ne 'HASH';
+				my $play_flagged = ($play_data->{'played'} && $play_data->{'played'} == 1) ? 1 : 0;
+				my $heard_s = ($play_data->{'pos_s'} || 0) + 0;
+				my $length_s = ($play_data->{'dur_s'} || 0) + 0;
+				if (!$play_flagged && $length_s > 0) {
+					my $need_s = 0.05 * $length_s;
+					$need_s = 10 if $need_s < 10;
+					$need_s = 60 if $need_s > 60;
+					if ($heard_s < $need_s) {
+						&subs::records_tombstone($app, $o->{'uuid'});
+						($appt_header, $header_appts) = &subs::appt_header_printer({ app => $app, timestamp => $timestamp, skip_toggle => 1 });
+						$seg->('play_drop');
+						next;
+					}
+					$play_data->{'played'} = 1;
+					$stop_data = eval { encode_json($play_data) } || $stop_data;
+				}
+			}
 			if ($seen eq 'yes') {
 
 				&subs::db_update('appointments', {

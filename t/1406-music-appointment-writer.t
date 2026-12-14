@@ -187,4 +187,17 @@ like($part14, qr/\$need = 10 if \$need < 10;/, 'ten seconds at least');
 like($part14, qr/\$need = 60 if \$need > 60;/, 'a minute at most');
 like($part14, qr/\$play_data->\{'played'\} = 1;/, 'and writes played only when they clear it');
 
+# ------------------------------------------------- the play that never was
+# The appointment is written at the press as usual. On the stop, a play that
+# never reached the floor is deleted and tombstoned, so a quick skip leaves no
+# appointment behind; one that cleared it is marked played on the row.
+like($part14, qr/&subs::records_tombstone\(\$app, \$o->\{'uuid'\}\);/,
+	'a play under the floor is deleted and tombstoned, not left in the history');
+like($part14, qr/if \(!\$play_flagged && \$length_s > 0\)/,
+	'a play the player already flagged played is never dropped');
+like($part14, qr/\$play_data->\{'played'\} = 1;\s*\n\s*\$stop_data = eval \{ encode_json\(\$play_data\) \}/,
+	'a play that cleared the floor is marked played on the row');
+like($part14, qr/my \$need_s = 0\.05 \* \$length_s;/,
+	'the stop judges the floor from the readings it carries');
+
 done_testing();
