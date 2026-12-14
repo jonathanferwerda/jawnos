@@ -4229,7 +4229,7 @@ sub ledger_write_intent {
 	my $flat = lc "$text";
 	return 0 if $flat =~ /\b(?:how\s+much|how\s+many|what\s+did|what\s+was|what(?:'s|s)|show|list|read|tell\s+me|balance|total\s+spent|spent\s+(?:this|today|yesterday))\b/;
 	my $amount = $flat =~ /\$\s*\d/ || $flat =~ /\b\d+(?:\.\d{1,2})?\s*(?:dollars?|bucks?|usd|cad|euros?)\b/;
-	my $verb = $flat =~ /\b(?:sold|sale|bought|buy|purchase[ds]?|paid|pay|spent|spend|income|expense|earned|receive[ds]?|deposit(?:ed)?|withdrew|withdraw|charged|refund(?:ed)?|transaction|ledger)\b/;
+	my $verb = $flat =~ /\b(?:sold|sale|sell|sells|bought|buy|buys|purchase[ds]?|paid|pay|spent|spend|income|expense|earned|earn|receive[ds]?|deposit(?:ed)?|withdrew|withdraw|charged|refund(?:ed)?|transaction|ledger)\b/;
 	return 0 unless $verb;
 	return 1 if $amount;
 	return 1 if $flat =~ /\b(?:transaction|ledger|income|expense|sold|sale|bought|purchase|earned|deposit|withdraw|refund)\b/;
@@ -4474,7 +4474,8 @@ sub _ledger_when_spec {
 		return $spec;
 	}
 	if ($flat =~ /\b(monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b(?:[\s,]+(?:at|around|about)?\s*)($clock)\b/) {
-		return "$1 $2";
+		# keep the "at": guide_resolve_when's weekday reader wants it
+		return "$1 at $2";
 	}
 	return undef;
 }
@@ -4486,8 +4487,31 @@ sub _ledger_when_spec {
 # the reader that understands named weekdays. An injected
 # when_resolver (tests) wins over all of them. Unreadable stays undef:
 # the route then keeps the current moment rather than a guess.
+# The tense a money sentence is spoken in, from its verb: future
+# ("will sell", "going to buy"), past ("sold", "bought", "had") or
+# present ("sell", "buy", "record a"). It decides which occurrence a
+# bare weekday or a yearless date names: a sale reported in the past
+# happened at the last such day, a planned one at the next.
+sub _ledger_tense {
+	my ($flat) = @_;
+	return undef unless defined $flat && length $flat;
+	return 'future' if $flat =~ /\b(?:will|shall|going\s+to|gonna|plan(?:s|ned)?\s+to)\s+(?:\w+\s+){0,2}?(?:sell|buy|purchase|record|make|earn|spend|pay)\b/;
+	return 'past' if $flat =~ /\b(?:sold|sells\s+.*\bago\b|bought|purchased|earned|spent|paid|had|was|recorded|made|received|deposited)\b/;
+	return 'present' if $flat =~ /\b(?:sell|sells|buy|buys|purchase|purchases|record|make|earn|spend)\b/;
+	return undef;
+}
+
+# One calendar year before/after a moment, same month/day/clock.
+sub _ledger_year_shift {
+	my ($ms, $years) = @_;
+	return undef unless defined $ms && $ms =~ /^\d+$/;
+	my @t = localtime(int($ms / 1000));
+	my $epoch = eval { POSIX::mktime($t[0], $t[1], $t[2], $t[3], $t[4], $t[5] + $years) };
+	return defined $epoch ? $epoch * 1000 : undef;
+}
+
 sub _ledger_resolve_when_spec {
-	my ($spec, $now, $opts) = @_;
+	my ($spec, $now, $opts, $tense) = @_;
 	return undef unless defined $spec && length $spec;
 	$opts = {} unless ref $opts eq 'HASH';
 	if (ref $opts->{'when_resolver'} eq 'CODE') {
@@ -4505,14 +4529,31 @@ sub _ledger_resolve_when_spec {
 		$gspec =~ s/\bmidnight\b/12am/g;
 		my $last_weekday = ($gspec =~ s/^\s*last\s+//) ? 1 : 0;
 		my $ms = eval { &subs::guide_resolve_when($gspec) };
-		if (defined $ms && $ms =~ /^\d+$/ && $last_weekday && $ms > $now) {
+		# a past-tense report names the most recent such weekday:
+		# the coming one the guide reads, one week back; present
+		# and future reports keep the coming occurrence
+		if (defined $ms && $ms =~ /^\d+$/ && $ms > $now
+			&& ($last_weekday || ($tense // '') eq 'past')) {
 			$ms -= 7 * 24 * 3600 * 1000;
 		}
 		return $ms if defined $ms && $ms =~ /^\d+$/ && $ms > 0 && $ms != $now;
 	}
 	my $ms = eval { &Manager::time_machine_read($spec, $now, 1) };
-	return $ms if defined $ms && $ms =~ /^\d+$/ && $ms > 0;
-	$ms = eval { &subs::resolve_when($spec, $now) };
+	$ms = eval { &subs::resolve_when($spec, $now) }
+		unless defined $ms && $ms =~ /^\d+$/ && $ms > 0;
+	# a yearless date names its occurrence on the tense's side of
+	# now: a past-tense sale this year or last, a present/future
+	# one this year or next; an explicit year is never moved
+	if (defined $ms && $ms =~ /^\d+$/ && $ms > 0 && $spec !~ /\d{4}/) {
+		if (($tense // '') eq 'past' && $ms > $now) {
+			my $shifted = _ledger_year_shift($ms, -1);
+			$ms = $shifted if defined $shifted;
+		}
+		elsif ((($tense // '') eq 'future' || ($tense // '') eq 'present') && $ms < $now) {
+			my $shifted = _ledger_year_shift($ms, 1);
+			$ms = $shifted if defined $shifted;
+		}
+	}
 	return $ms if defined $ms && $ms =~ /^\d+$/ && $ms > 0;
 	return undef;
 }
@@ -4528,7 +4569,7 @@ sub _ledger_when {
 	$now = time * 1000 unless defined $now && $now =~ /^\d+$/;
 	my $spec = _ledger_when_spec($flat);
 	if (defined $spec && length $spec) {
-		my $ms = _ledger_resolve_when_spec($spec, $now, $opts);
+		my $ms = _ledger_resolve_when_spec($spec, $now, $opts, _ledger_tense($flat));
 		return $ms if defined $ms && $ms =~ /^\d+$/ && $ms > 0;
 	}
 	return $now - $1 * 3600 * 1000 if $flat =~ /\b(\d{1,3})\s*(?:h|hr|hrs|hours?)\s+ago\b/;
@@ -4603,6 +4644,33 @@ sub _ledger_item_tax {
 	return (1, ref $codes eq 'ARRAY' ? $codes : []);
 }
 
+# The tax inside a spoken gross figure, at the given catalogue
+# entries: the share of the figure that is tax, in magnitude. The
+# spoken price is what was paid, so it is tax-inclusive and the
+# pre-tax amount is worked out from it, the same subtraction the
+# transaction form makes. Undef when the entries cannot be priced
+# (a code the catalogue does not know), so the caller can decline.
+sub _ledger_tax_inside {
+	my ($gross, $entries) = @_;
+	return 0 unless ref $entries eq 'ARRAY' && scalar @{$entries};
+	my $calc = eval { &subs::tax_compute(abs(0 + ($gross // 0)), $entries, 1) };
+	return undef unless ref $calc eq 'HASH' && defined $calc->{'tax'};
+	return abs(0 + $calc->{'tax'});
+}
+
+# The entries for one item's remembered codes, from the caller's
+# catalogue in tests or the house tax catalogue in life.
+sub _ledger_tax_entries {
+	my ($codes, $opts) = @_;
+	$opts = {} unless ref $opts eq 'HASH';
+	my $catalog = ref $opts->{'tax_catalog'} eq 'ARRAY' ? $opts->{'tax_catalog'}
+		: eval { &subs::tax_catalog() };
+	return undef unless ref $catalog eq 'ARRAY';
+	my $entries = eval { &subs::tax_entries_for_codes($catalog, $codes) };
+	return undef unless ref $entries eq 'ARRAY' && scalar @{$entries} == scalar @{$codes || []};
+	return $entries;
+}
+
 # The action a set of read parts becomes. Shared by the complete plan and the
 # draft answer so the sign and the tax switch are decided in one place.
 sub _ledger_action {
@@ -4612,14 +4680,18 @@ sub _ledger_action {
 	my $amount = 0 + ($parts->{'amount'} // 0);
 	my $signed = $movement eq 'expense' ? -abs($amount) : abs($amount);
 	# Only the slots record_spend declares may ride here: the executor refuses
-	# any other param, so the signed figure travels as `total` alone.
+	# any other param, so the signed figure travels as `total` alone. A
+	# computed tax (parts has_tax on) rides as its magnitude inside that
+	# total; the route takes the tax absolute and the pre-tax amount is
+	# worked out from total and tax there.
+	my $has_tax = ($parts->{'has_tax'} // '') eq 'on' ? 'on' : 'off';
 	my %params = (
 		account  => $parts->{'account'} // '',
 		app      => $parts->{'app'} // '',
 		movement => $movement,
 		total    => sprintf('%.2f', $signed),
-		has_tax  => 'off',
-		tax      => '0',
+		has_tax  => $has_tax,
+		tax      => $has_tax eq 'on' ? sprintf('%.2f', abs(0 + ($parts->{'tax'} // 0))) : '0',
 	);
 	$params{'item'} = $parts->{'item'} if defined $parts->{'item'} && length $parts->{'item'};
 	$params{'vendor'} = $parts->{'vendor'} if defined $parts->{'vendor'} && length $parts->{'vendor'};
@@ -4739,9 +4811,11 @@ sub ledger_draft_answer {
 #   "i bought groceries, 600g of ground beef for $6.97, 1l of milk for $4.69"
 # A date or clock time in the words ("at 6:45pm on dec 10") is read by
 # the time machine's own readers into the transaction's timestamp.
-# A read, a transfer (which needs a second account), a tax figure the plan
-# cannot compute, or an unclear amount returns undef so the model (now carrying
-# the account hint) keeps the turn. With `ask_missing`, a write that names no
+# A read, a transfer (which needs a second account), a tax word with no
+# rate or remembered codes to price it, or an unclear amount returns undef
+# so the model (now carrying the account hint) keeps the turn. The verb's
+# tense ("sold" vs "will sell" vs "sell") decides which side of now a
+# bare weekday or yearless date names. With `ask_missing`, a write that names no
 # account in a house with more than one returns an ask with the draft beside it,
 # so the next line can finish it instead of defaulting to cash.
 sub ledger_intent_plan {
@@ -4758,11 +4832,18 @@ sub ledger_intent_plan {
 	# A transfer needs both ends and one figure; this plan books one account.
 	return undef if $flat =~ /\btransfer(?:red|s|ring)?\b/;
 
-	# A tax figure (or a taxable total) needs arithmetic this plan cannot read.
+	# The tax inside the spoken figure, worked out here rather than left
+	# to the model: an explicit rate ("with 13% tax") or an item's
+	# remembered codes (below). A tax word with neither stays with the
+	# model, which carries the account hint and can ask.
 	my $no_tax = ($flat =~ /\b(?:no|without|zero|not?)\s+tax(?:es)?\b/
 		|| $flat =~ /\btax[-\s]?free\b/
 		|| $flat =~ /\b(?:tax\s+exempt|exempt\s+from\s+tax)\b/) ? 1 : 0;
-	return undef if !$no_tax && $flat =~ /\btax(?:es)?\b/;
+	my $explicit_rate;
+	if (!$no_tax && $flat =~ /(\d+(?:\.\d+)?)\s*%\s*tax(?:es)?\b/) {
+		$explicit_rate = 0 + $1;
+	}
+	return undef if !$no_tax && !defined $explicit_rate && $flat =~ /\btax(?:es)?\b/;
 
 	my $movement;
 	if ($flat =~ /\brefund(?:ed)?\b/) {
@@ -4783,17 +4864,32 @@ sub ledger_intent_plan {
 
 	# Several priced items in one breath book as one transaction whose
 	# total is their sum ("600g of ground beef for $6.97, ... milk for
-	# $4.69"). An item with remembered tax codes carries tax this plan
-	# cannot compute unless the words already said there was none, so
-	# that shape stays with the model; items remembered tax-off (the
-	# receipt scanner's choice for food) book with no tax.
+	# $4.69"). Tax inside each spoken price is worked out from the
+	# item's remembered codes (the receipt scanner's choice, kept per
+	# item) or the explicit rate; items remembered tax-off (food)
+	# carry none. A remembered code the catalogue cannot price keeps
+	# the turn with the model.
 	my $multi = _ledger_items($flat);
 	my ($item, $vendor, $app);
+	my $tax_total = 0;
 	if (ref $multi eq 'HASH') {
 		unless ($no_tax) {
-			foreach my $one (@{ $multi->{'items'} }) {
-				my ($known, $codes) = _ledger_item_tax($one->{'name'}, $opts);
-				return undef if $known && ref $codes eq 'ARRAY' && scalar @{$codes};
+			if (defined $explicit_rate) {
+				my $inside = _ledger_tax_inside($multi->{'total'},
+					[{ code => 'spoken', rate => $explicit_rate }]);
+				return undef unless defined $inside;
+				$tax_total = $inside;
+			}
+			else {
+				foreach my $one (@{ $multi->{'items'} }) {
+					my ($known, $codes) = _ledger_item_tax($one->{'name'}, $opts);
+					next unless $known && ref $codes eq 'ARRAY' && scalar @{$codes};
+					my $entries = _ledger_tax_entries($codes, $opts);
+					return undef unless defined $entries;
+					my $inside = _ledger_tax_inside($one->{'price'}, $entries);
+					return undef unless defined $inside;
+					$tax_total += $inside;
+				}
 			}
 		}
 		$amount = $multi->{'total'};
@@ -4813,6 +4909,24 @@ sub ledger_intent_plan {
 		return undef if (!defined $item || !length $item) && (!defined $vendor || !length $vendor);
 		$app = _ledger_category($flat, $item, $vendor, $movement, $opts);
 		return undef unless defined $app && length $app;
+		unless ($no_tax) {
+			if (defined $explicit_rate) {
+				my $inside = _ledger_tax_inside($amount,
+					[{ code => 'spoken', rate => $explicit_rate }]);
+				return undef unless defined $inside;
+				$tax_total = $inside;
+			}
+			else {
+				my ($known, $codes) = _ledger_item_tax($item, $opts);
+				if ($known && ref $codes eq 'ARRAY' && scalar @{$codes}) {
+					my $entries = _ledger_tax_entries($codes, $opts);
+					return undef unless defined $entries;
+					my $inside = _ledger_tax_inside($amount, $entries);
+					return undef unless defined $inside;
+					$tax_total = $inside;
+				}
+			}
+		}
 	}
 
 	my $accounts = ref $opts->{'accounts'} eq 'ARRAY' ? $opts->{'accounts'} : &ledger_accounts();
@@ -4824,6 +4938,7 @@ sub ledger_intent_plan {
 				movement => $movement, amount => $amount, item => $item, vendor => $vendor,
 				app => $app, currency => $currency, when => _ledger_when($flat, $opts),
 				items => (ref $multi eq 'HASH' ? $multi->{'items'} : undef),
+				has_tax => ($tax_total > 0 ? 'on' : 'off'), tax => $tax_total,
 			);
 			my $text = _ledger_ask_text($accounts);
 			return {
@@ -4850,6 +4965,7 @@ sub ledger_intent_plan {
 		item     => $item, vendor => $vendor, app => $app,
 		currency => $currency, when => _ledger_when($flat, $opts),
 		items    => (ref $multi eq 'HASH' ? $multi->{'items'} : undef),
+		has_tax  => ($tax_total > 0 ? 'on' : 'off'), tax => $tax_total,
 	);
 	return _ledger_action(\%parts);
 }

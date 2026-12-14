@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-14
 
+- v0.1.5976 - guide ledger: tense-aware dates and computed tax inside spoken prices
 - v0.1.5975 - ide defaults: configuration panel for model/thinking/auto-approve defaults on new conversations
 - v0.1.5974 - guide ledger: read dates through the time machine and book multi-item lists
 - v0.1.5973 - guide ledger: do not send undeclared amount param to record_spend

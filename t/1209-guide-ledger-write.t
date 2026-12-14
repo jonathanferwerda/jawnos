@@ -135,6 +135,40 @@ subs::preload('render_in_subprocess');
 		'last friday is in the past');
 	is(POSIX::strftime('%Y-%m-%d', localtime(int($friday->{'params'}{'timestamp'} / 1000))),
 		'2026-12-11', 'and it is the friday before');
+
+	# the verb's tense picks the occurrence: past reports the most
+	# recent such weekday, present and future the coming one
+	my $past_friday = help::ledger_intent_plan(
+		q{i sold a tablet friday at noon for $270 cash, no tax}, \%opts);
+	is(POSIX::strftime('%Y-%m-%d', localtime(int($past_friday->{'params'}{'timestamp'} / 1000))),
+		'2026-12-11', 'past tense: friday is the friday just gone');
+	my $present_friday = help::ledger_intent_plan(
+		q{i sell a tablet friday at noon for $270 cash, no tax}, \%opts);
+	ok(ref $present_friday eq 'HASH', 'present tense sell is a ledger write');
+	is(POSIX::strftime('%Y-%m-%d', localtime(int($present_friday->{'params'}{'timestamp'} / 1000))),
+		'2026-12-18', 'present tense: friday is the coming friday');
+	my $future_friday = help::ledger_intent_plan(
+		q{i will sell a tablet friday at noon for $270 cash, no tax}, \%opts);
+	is(POSIX::strftime('%Y-%m-%d', localtime(int($future_friday->{'params'}{'timestamp'} / 1000))),
+		'2026-12-18', 'future tense: friday is the coming friday');
+
+	# a yearless date follows the same rule across the year boundary
+	my $past_dec10 = help::ledger_intent_plan(
+		q{i sold a tablet on dec 10 for $270 cash, no tax}, \%opts);
+	is(POSIX::strftime('%Y-%m-%d', localtime(int($past_dec10->{'params'}{'timestamp'} / 1000))),
+		'2026-12-10', 'past tense dec 10 is this year, just gone');
+	my $present_dec10 = help::ledger_intent_plan(
+		q{i sell a tablet on dec 10 for $270 cash, no tax}, \%opts);
+	is(POSIX::strftime('%Y-%m-%d', localtime(int($present_dec10->{'params'}{'timestamp'} / 1000))),
+		'2027-12-10', 'present tense dec 10 has passed, so it is next year');
+	my $future_dec10 = help::ledger_intent_plan(
+		q{i will sell a tablet on dec 10 for $270 cash, no tax}, \%opts);
+	is(POSIX::strftime('%Y-%m-%d', localtime(int($future_dec10->{'params'}{'timestamp'} / 1000))),
+		'2027-12-10', 'future tense dec 10 is likewise next year');
+	my $explicit_year = help::ledger_intent_plan(
+		q{i sell a tablet on dec 10 2026 for $270 cash, no tax}, \%opts);
+	is(POSIX::strftime('%Y-%m-%d', localtime(int($explicit_year->{'params'}{'timestamp'} / 1000))),
+		'2026-12-10', 'an explicit year is never moved by tense');
 }
 
 # ------------------------------------------------------- several priced items
@@ -162,10 +196,20 @@ subs::preload('render_in_subprocess');
 	is_deeply([ grep { !$declared{$_} } sort keys %{ $shop->{'params'} } ], [],
 		'every groceries param is a declared record_spend slot');
 
+	my $taxed_shop = help::ledger_intent_plan(
+		q{i bought groceries, 600g of ground beef for $6.97, 1l of milk for $4.69},
+		{ %opts, item_tax_codes => { ground_beef => [ 'HST' ], milk => [] },
+			tax_catalog => [ { code => 'HST', name => 'HST', rate => 13 } ] });
+	ok(ref $taxed_shop eq 'HASH', 'an item remembered with tax codes still books, computed');
+	is($taxed_shop->{'params'}{'has_tax'}, 'on', 'its tax is switched on');
+	is($taxed_shop->{'params'}{'tax'}, '0.80',
+		'the tax inside the $6.97 at 13% is $0.80; the tax-off milk adds none');
+	is($taxed_shop->{'params'}{'total'}, '-11.66', 'the gross total is unchanged by the tax split');
 	ok(!help::ledger_intent_plan(
 		q{i bought groceries, 600g of ground beef for $6.97, 1l of milk for $4.69},
-		{ %opts, item_tax_codes => { ground_beef => [ 'HST' ], milk => [] } }),
-		'an item remembered with tax codes stays with the model');
+		{ %opts, item_tax_codes => { ground_beef => [ 'HST' ], milk => [] },
+			tax_catalog => [ { code => 'GST', name => 'GST', rate => 5 } ] }),
+		'a remembered code the catalogue cannot price stays with the model');
 	ok(help::ledger_intent_plan(
 		q{i bought groceries, 600g of ground beef for $6.97, 1l of milk for $4.69},
 		{ %opts, item_tax_codes => { ground_beef => [], milk => [] } }),
@@ -176,8 +220,12 @@ subs::preload('render_in_subprocess');
 		'a priced segment that does not parse declines rather than booking a partial sum');
 
 	ok(!help::ledger_intent_plan(q{how much did I spend this week}, \%opts), 'a read is not a plan');
-	ok(!help::ledger_intent_plan(q{make a transaction for tablet for $275, income, with 13% tax}, \%opts),
-		'a tax figure the plan cannot compute stays with the model');
+	my $taxed_sale = help::ledger_intent_plan(
+		q{make a transaction for tablet for $275, income, with 13% tax}, \%opts);
+	ok(ref $taxed_sale eq 'HASH', 'an explicit tax rate is computed by the plan');
+	is($taxed_sale->{'params'}{'has_tax'}, 'on', 'with the stated tax switched on');
+	is($taxed_sale->{'params'}{'tax'}, '31.64', 'the tax inside $275 at 13% is $31.64');
+	is($taxed_sale->{'params'}{'total'}, '275.00', 'and the gross total stands');
 	ok(!help::ledger_intent_plan(q{transfer $50 from cash to koho}, \%opts), 'a transfer is not this plan');
 }
 
@@ -325,7 +373,9 @@ sub act_prompt {
 }
 
 {
-	my $out = act_prompt(q{make a transaction for tablet for $275, income, facebook marketplace vendor, with 13% tax},
+	# a bare "with tax" (no rate, nothing remembered) still declines to
+	# the model; an explicit 13% is computed by the plan itself (above)
+	my $out = act_prompt(q{make a transaction for tablet for $275, income, facebook marketplace vendor, with tax},
 		{ app => 'music', title => 'Music' });
 	ok($out, 'the turn answers');
 	like($CAPTURED, qr/APP ACTIONS for budget/, 'Accounting actions are in the prompt while Music is in front');
