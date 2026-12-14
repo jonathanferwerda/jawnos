@@ -73,9 +73,11 @@ perl -Ilib -MJawnOS::Video::Engine -MJSON::PP -e \
 - **No window tracking.** The spike takes one rect, not the live `#video` box.
   A production overlay needs the same `videoHost` rect handshake (and the
   `.wind` observer the MSE overlay now uses) so a drag or resize follows.
-- **No clock bridge.** The picture is shown as frames arrive. A real Music
-  overlay must either follow the browser's audio clock (video-only) or own both
-  picture and sound and mirror the transport.
+- **No clock bridge in the host.** The picture is shown as frames arrive. The
+  Manager now publishes the jawn-audio master position in the native `state`
+  reply for the engine-primary path, but the shell host must consume it (or
+  follow the browser's audio clock on the video-only path) and mirror the
+  transport.
 - **One viewer.** The engine's `StreamSink` is one browser; a second client
   replaces the first. A production path must arbitrate the single client (or
   relay/fan out in the Manager).
@@ -141,6 +143,13 @@ When the engine has stopped under a native route, the next `state` reply says
 `started: false`, `running: false`, `sink_port: 0` and `stream_sink: 0` while
 still naming `native` and the last `stream` id; the route also releases its
 claim, so a later start rebuilds instead of being ignored as a second start.
+On the engine-primary path (the hello asks for `audio_engine` and its
+jawn-audio transport has started) the same reply's `time` is the audio
+transport's position in seconds and `paused` follows that transport, not the
+parked browser element or the video worker; `rate` is `1`, because the audio
+transport has no playback-rate control. The status read is bounded, and a
+failed read keeps the route's remembered second. Non-native replies keep their
+old shape.
 
 A native failure before any sink port exists (a plan, start or port-poll
 failure) sends `{"type":"error","native":true,"error":"..."}` and stops and

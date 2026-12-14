@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-14
 
+- v0.1.5877 - music: native audio-engine state follows the jawn-audio clock
 - v0.1.5876 - desktop: keep a flung Jawn on the glass while he is dragged
 - v0.1.5875 - desktop: the native picture reports live only when it is, and fails visibly
 - v0.1.5874 - music: the native page falls back, follows a new run, and keeps captions honest

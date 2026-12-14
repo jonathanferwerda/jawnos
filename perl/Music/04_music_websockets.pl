@@ -994,6 +994,25 @@ Manager::app->routes->websocket('/manager/music/video/mse' => sub ($c) {
 			? 0 + $pos : ($st->{'audio_time'} // 0);
 	};
 
+	# The engine-primary native run is paced by jawn-audio, not by the parked
+	# browser element or the video worker, so its transport status is the only
+	# truthful state clock. A one-second bound keeps a state poll from holding
+	# the worker behind a wedged engine; a failed read returns nothing and the
+	# caller keeps the route's remembered second instead of inventing one.
+	my $audio_clock = sub {
+		my $status = eval { &JawnOS::Audio::Engine::audio_engine_transport('status', undef, 1) };
+		return undef unless ref $status eq 'HASH' && $status->{'ok'}
+			&& ref $status->{'transport'} eq 'HASH';
+		my $transport = $status->{'transport'};
+		my $pos = $transport->{'position'};
+		return undef unless defined $pos && !ref $pos && $pos =~ /\A\d+(?:\.\d+)?\z/;
+		my $state = $transport->{'state'} // '';
+		return {
+			time   => 0 + $pos,
+			paused => ($state eq 'playing' || $state eq 'starting') ? 0 : 1,
+		};
+	};
+
 	# True while this route's transport is already playing (or its start is
 	# still building on the engine worker: a resume then needs no second
 	# start either, and the build it waits for is already this route's). A
@@ -2031,6 +2050,15 @@ Manager::app->routes->websocket('/manager/music/video/mse' => sub ($c) {
 			}
 			my $owner = (defined $music_video_engine_owner
 				&& $music_video_engine_owner eq $st->{'token'}) ? 1 : 0;
+			# On the engine-primary native path the browser element is parked
+			# and jawn-audio is the master, so its transport position and
+			# play state are the clock. Non-native replies and a native run
+			# without the audio engine keep their old video status fields.
+			my $clock;
+			if ($st->{'native'} && $st->{'audio_engine'}
+				&& $st->{'audio_started'} && $st->{'started'}) {
+				$clock = $audio_clock->();
+			}
 			my %state = (
 				type        => 'state',
 				seq         => $d->{'seq'},
@@ -2039,12 +2067,18 @@ Manager::app->routes->websocket('/manager/music/video/mse' => sub ($c) {
 				running     => $running,
 				owner       => $owner,
 				stream_sink => $stream_sink,
-				paused      => (ref $status eq 'HASH' && $status->{'paused'}) ? 1 : 0,
-				time        => 0 + ($st->{'time'} // 0),
+				paused      => $clock ? $clock->{'paused'}
+					: ((ref $status eq 'HASH' && $status->{'paused'}) ? 1 : 0),
+				time        => $clock ? 0 + $clock->{'time'}
+					: 0 + ($st->{'time'} // 0),
 			);
 			if ($st->{'native'}) {
 				$state{'native'} = \1;
 				$state{'sink_port'} = $port;
+				# The audio transport has no playback-rate control, so the
+				# master clock is always realtime; name it explicitly for the
+				# shell's clock rather than leaving a consumer to assume it.
+				$state{'rate'} = 1 if $st->{'audio_engine'};
 			}
 			$reply->(\%state);
 			return;
