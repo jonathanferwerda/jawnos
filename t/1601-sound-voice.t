@@ -155,7 +155,7 @@ like($wshandler, qr{type.*voice}, 'the page receives the voice state frame');
 
 like($widget, qr{class FloatingJawn}, 'the native floating Jawn exists');
 like($widget, qr{set_keep_above\(True\)}, 'it floats above other windows');
-like($widget, qr{WindowTypeHint\.DOCK}, 'the ornament rides the panel layer above a maximized app');
+like($widget, qr{WindowTypeHint\.NOTIFICATION}, 'the ornament rides the notification layer above a maximized app');
 like($widget, qr{def _keep_above}, 'a periodic restack keeps him on the glass');
 like($widget, qr{def show_bubble}, 'it has a speech bubble');
 like($widget, qr{def outfit_svg}, 'it wears the same daily outfits as the page');

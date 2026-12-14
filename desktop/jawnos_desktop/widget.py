@@ -363,11 +363,11 @@ class FloatingJawn:
         window.set_keep_above(True)
         window.set_skip_taskbar_hint(True)
         window.set_skip_pager_hint(True)
-        # A dock-type window rides the panel layer. A focused, maximized
-        # desktop page (or a terminal in front of it) could still bury a
-        # UTILITY window that asked for ABOVE on XFCE; the dock layer stays on
-        # the glass. It still takes pointer events and is moved by hand.
-        window.set_type_hint(Gdk.WindowTypeHint.DOCK)
+        # The notification layer stays above a focused, maximized desktop page
+        # and an active terminal without taking focus. A dock layer was still
+        # buried under the active terminal on XFCE; this layer is the one that
+        # keeps a desktop ornament on the glass.
+        window.set_type_hint(Gdk.WindowTypeHint.NOTIFICATION)
         # A desk ornament, not a dialog: mapping him, or rebuilding him on a
         # page reload, must never take the keyboard away from another window.
         window.set_accept_focus(False)
