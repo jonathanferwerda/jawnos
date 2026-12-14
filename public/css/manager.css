@@ -5508,6 +5508,29 @@ body.dark_theme .inventory_details {
 /* A taskbar widget's panel. taskbar_panel.js owns the frame, the placing and
    the closing; each widget builds its own contents in these classes. The
    clock's menu (#clock_nav) is the same idea, one widget over. */
+/* The workspaces switcher covers the bars on a phone; its corner close is
+   the way back to the taskbar and dock. */
+.taskbar_panel_close {
+	position: absolute;
+	top: 4px;
+	right: 4px;
+	z-index: 3;
+	width: 28px;
+	height: 28px;
+	padding: 0;
+	margin: 0;
+	border: 1px solid var(--line);
+	border-radius: 8px;
+	background: var(--panel-2);
+	color: inherit;
+	font: inherit;
+	font-size: 16px;
+	line-height: 1;
+	cursor: var(--jawnos-cursor-pointer, pointer);
+}
+.taskbar_panel_close:hover,
+.taskbar_panel_close:focus { background: var(--panel); outline: none; }
+
 .taskbar_panel {
 	position: fixed;
 	z-index: 40002;

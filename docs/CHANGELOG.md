@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-14
 
+- v0.1.5878 - workspaces: the switcher has a corner close, so the phone taskbar and dock are one press away
 - v0.1.5877 - music: native audio-engine state follows the jawn-audio clock
 - v0.1.5876 - desktop: keep a flung Jawn on the glass while he is dragged
 - v0.1.5875 - desktop: the native picture reports live only when it is, and fails visibly

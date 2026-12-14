@@ -137,6 +137,7 @@ my $storage = read_file("$root/public/js/manager/windows/01_storage.js");
 my $store = read_file("$root/public/js/manager/windows/00_store.js");
 my $stack = read_file("$root/public/js/manager/windows/03_stack.js");
 my $space = read_file("$root/public/js/manager/shell_workspaces.js");
+like($space, qr/taskbar_panel_close/, 'the switcher has a corner close');
 like($space, qr/function jawnosWorkspaceApplyWindows/, 'switching lays out the windows of the desk it reaches');
 like($space, qr/function jawnosWorkspaceWindowApplyOne/, 'a window is laid back on its desk');
 like($space, qr/function jawnosWorkspaceWindowHere/, 'the window list asks which desk a window is on');
