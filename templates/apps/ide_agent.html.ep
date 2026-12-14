@@ -102,13 +102,25 @@
 	/* An overlay under the navbar Defaults button (positioned on open), not
 	   a rail row: the rail head is crowded and the panel is transient. */
 	.ide_agent_defaults {
+		/* The row is portaled to <body>, outside #ide where --ide-accent is
+		   declared, so it carries the accent itself. Without this the pressed
+		   rule's var() is unresolved out here and Auto approve never lights. */
+		--ide-accent: #2f6feb;
 		position: fixed; z-index: 4000;
 		display: flex; flex-wrap: wrap; align-items: center; gap: 6px;
 		width: 340px; max-width: calc(100vw - 16px); box-sizing: border-box;
 		padding: 8px; border: 1px solid var(--line); border-radius: 8px;
 		background: var(--panel-2); box-shadow: 0 8px 24px rgba(0, 0, 0, .35);
 	}
+	body.dark_theme .ide_agent_defaults { --ide-accent: #6ea8fe; }
 	.ide_agent_defaults.closed { display: none; }
+	.ide_agent_defaults_auto {
+		font: inherit; font-size: 12px; padding: 2px 7px; border-radius: 5px;
+		border: 1px solid var(--line); color: inherit;
+		cursor: var(--jawnos-cursor-pointer, pointer);
+	}
+	/* Base look lives in CSS, not inline: an inline border/color would outrank
+	   the pressed rule below and the button would never highlight. */
 	.ide_agent_defaults_auto[aria-pressed="true"] {
 		border-color: var(--ide-accent); color: var(--ink); opacity: 1;
 		background: color-mix(in srgb, var(--ide-accent) 18%, transparent);
@@ -321,7 +333,7 @@
 			<label class="ide_agent_cfg" hint="Access">Access
 				<select class="ide_agent_defaults_access hover" hint="Access: Off is a shell with no guard; Guard is a shell that asks before a destructive command; Sandbox is the repo tools only. Default follows the house choice."><option value="">Default</option><option value="off">Off</option><option value="guard">Guard</option><option value="sandbox">Sandbox</option></select>
 			</label>
-			<button type="button" class="ide_agent_defaults_auto hover" aria-pressed="false" hint="Auto approve" style="font:inherit;font-size:12px;padding:2px 7px;border-radius:5px;border:1px solid var(--line);color:inherit;cursor:var(--jawnos-cursor-pointer, pointer);"><%= &subs::ui('Auto approve') %></button>
+			<button type="button" class="ide_agent_defaults_auto hover" aria-pressed="false" hint="Auto approve"><%= &subs::ui('Auto approve') %></button>
 			<button type="button" class="ide_agent_defaults_save hover" hint="Save defaults" style="font:inherit;font-size:12px;padding:2px 7px;border-radius:5px;border:1px solid var(--line);background:transparent;color:inherit;opacity:.7;cursor:var(--jawnos-cursor-pointer, pointer);"><%= &subs::ui('Save defaults') %></button>
 			<span class="ide_agent_defaults_note"><%= &subs::ui('New conversations start with these, unless a conversation chose its own.') %></span>
 		</div>

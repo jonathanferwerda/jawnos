@@ -70,6 +70,14 @@ like($agent_tpl, qr/ide_agent_auto_approve/, 'the Configure row carries an Auto 
 like($agent_js, qr/ideAgentAutoApprovePaint/, 'painted from the thread config');
 like($agent_tpl, qr/\.ide_agent_auto_approve\[aria-pressed="true"\][^{]*\{[^}]*background/, 'the pressed state gives the toggle a lit background');
 unlike($agent_tpl, qr/class="ide_agent_auto_approve[^"]*"[^>]*style="[^"]*opacity/, 'the inline style no longer pins opacity over the pressed rule');
+like($agent_tpl, qr/\.ide_agent_defaults\s*\{[^}]*--ide-accent:/s,
+	'the portaled defaults row carries the accent itself, so its pressed rule resolves');
+like($agent_tpl, qr/\.ide_agent_defaults_auto\s*\{[^}]*border: 1px solid var\(--line\)/s,
+	'the defaults Auto approve base border lives in CSS');
+like($agent_tpl, qr/\.ide_agent_defaults_auto\[aria-pressed="true"\][^{]*\{[^}]*background/,
+	'and its pressed state lights');
+unlike($agent_tpl, qr/class="ide_agent_defaults_auto[^"]*"[^>]*style="/,
+	'with no inline style to outrank the pressed rule');
 like($agent_tpl, qr/class="coding_chat_stats"/, 'the inline chat has the run stats line');
 like($agent_tpl, qr/coding_chat_stats_elapsed.*coding_chat_stats_rate/s,
 	'with elapsed, tokens up and down, and the rate');
