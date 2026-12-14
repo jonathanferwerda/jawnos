@@ -283,6 +283,87 @@ like($native, qr/stackUnder\(self\.view\)/, 'behind mode stacks the window under
 like($native, qr/window\.raise_\(\)/, 'above mode raises it over the page');
 like($native, qr/JAWN_VIDEO_NATIVE/, 'the experiment has its own opt-in');
 
+# The decoder policy: hardware H.264 first, the portable software element last.
+# Availability is a real GStreamer factory lookup, and the chosen name is both
+# printed and returned in the show reply so a night can be diagnosed.
+like($native, qr/^H264_DECODERS = \("vah264dec", "vaapih264dec", "qsvh264dec", "nvh264dec", "avdec_h264"\)$/m,
+	'the candidates are hardware first and avdec_h264 last');
+like($native, qr/Gst\.ElementFactory\.find\(name\)/,
+	'a factory lookup decides availability');
+like($native, qr/decoder = Gst\.ElementFactory\.make\(decoder_name, "decoder"\)/,
+	'the pipeline builds the chosen decoder');
+like($native, qr/return pipe, sink, decoder_name/, 'and reports which one it built');
+like($native, qr/"decoder": self\.decoder/, 'the show reply names the decoder');
+like($native, qr/decoding H\.264 with %s.*file=sys\.stderr/,
+	'and stderr carries it for a night log');
+my $decoders = `cd "$root" && PYTHONPATH=desktop python3 -c '
+from jawnos_desktop import video_native as v
+
+def find_in(names):
+    return lambda name: name if name in names else None
+
+print("order", ",".join(v.decoder_candidates()))
+print("none", v.choose_decoder(find=find_in(())))
+print("software", v.choose_decoder(find=find_in(("avdec_h264",))))
+print("va", v.choose_decoder(find=find_in(("vah264dec", "avdec_h264"))))
+print("nv", v.choose_decoder(find=find_in(("nvh264dec", "avdec_h264"))))
+print("mixed", v.choose_decoder(find=find_in(("qsvh264dec", "nvh264dec"))))
+print("raises", v.choose_decoder(find=lambda name: (_ for _ in ()).throw(RuntimeError(name)) if name == "vah264dec" else (name if name == "avdec_h264" else None)))
+' 2>&1`;
+like($decoders, qr/^order vah264dec,vaapih264dec,qsvh264dec,nvh264dec,avdec_h264$/m,
+	'the candidate order is the documented hardware-then-software order');
+like($decoders, qr/^none None$/m, 'no decoders is reported as None, never guessed');
+like($decoders, qr/^software avdec_h264$/m, 'the software decoder is the fallback');
+like($decoders, qr/^va vah264dec$/m, 'the first installed hardware decoder wins');
+like($decoders, qr/^nv nvh264dec$/m, 'a lower-priority hardware decoder is still chosen');
+like($decoders, qr/^mixed qsvh264dec$/m, 'order beats a lower candidate that is also present');
+like($decoders, qr/^raises avdec_h264$/m,
+	'a factory that raises is treated as absent, not fatal');
+
+# The handle is attached only after Qt has mapped the window: show() queues one
+# event-loop turn, the starter waits for exposure, and PLAYING lives there.
+my ($show_src) = $native =~ /(\n    def show\(self,.*?\n(?=    def ))/s;
+ok(defined $show_src, 'the show body is found');
+unlike($show_src, qr/_set_handle|set_state\(/,
+	'show never touches the sink handle or starts PLAYING itself');
+like($show_src, qr/self\.window\.show\(\)/, 'it shows the window');
+my $window_shown_at = index($show_src, 'self.window.show()');
+my $defer_at = index($show_src, 'QTimer.singleShot(0');
+ok($window_shown_at >= 0 && $defer_at > $window_shown_at,
+	'then queues the deferred attach after the window is shown');
+like($show_src, qr/if self\._shown and self\.pipeline is not None and self\.port == port:/,
+	'a repeated show with the same port only restacks');
+like($native, qr/def _start_when_mapped\(self, generation, attempt=0\):/,
+	'one deferred starter owns the handle and PLAYING');
+like($native, qr/generation != self\._generation/,
+	'a superseded deferred start is abandoned');
+like($native, qr/if not self\._exposed\(\) and attempt < self\.EXPOSE_ATTEMPTS:/,
+	'the starter waits for the window to be exposed');
+like($native, qr/self\.pipeline\.set_state\(_gst_state\("PLAYING"\)\)/,
+	'and only there does the pipeline go to PLAYING');
+
+# Teardown: hide stops the pipeline and invalidates a waiting start; close hides
+# first and then queues the window for deletion. Leaving behind mode restores
+# the page's own background instead of forcing white.
+my ($stop_src) = $native =~ /(\n    def stop_pipeline\(self\):.*?\n(?=    def ))/s;
+like($stop_src, qr/self\._generation \+= 1/, 'teardown invalidates a waiting start');
+like($stop_src, qr/set_state\(_gst_state\("NULL"\)\)/, 'the pipeline goes to NULL');
+like($stop_src, qr/self\.pipeline = None/, 'and the host forgets it');
+my ($hide_src) = $native =~ /(\n    def hide\(self\):.*?\n(?=    def ))/s;
+like($hide_src, qr/self\.stop_pipeline\(\)/, 'hide tears the pipeline down');
+like($hide_src, qr/self\.window\.hide\(\)/, 'and hides the window');
+like($hide_src, qr/self\._set_page_translucent\(False\)/, 'and puts the page ground back');
+my ($close_src) = $native =~ /(\n    def close\(self\):.*?\n(?=    def |\ndef ))/s;
+like($close_src, qr/self\.hide\(\)/, 'close hides first');
+like($close_src, qr/deleteLater\(\)/, 'then queues the window for deletion');
+like($native, qr/self\._page_background_before = page\.backgroundColor\(\)/,
+	'behind mode remembers the page background it replaces');
+like($native, qr/page\.setBackgroundColor\(self\._page_background_before\)/,
+	'leaving behind mode restores that background');
+unlike($native, qr/QColor\(255, 255, 255\)/, 'and never forces white back');
+like($native, qr/WA_TranslucentBackground,\s+bool\(self\._translucent_before\)/,
+	'the widget attribute is restored too');
+
 my $videohost = `cd "$root" && PYTHONPATH=desktop python3 -c '
 from jawnos_desktop import bridge
 import json, os

@@ -18,12 +18,44 @@ from __future__ import annotations
 import json
 import os
 import socket
+import sys
 from typing import Any, Dict, Optional, Tuple
 
 
 # --------------------------------------------------------------------------
 # Pure helpers (testable without Qt or GStreamer)
 # --------------------------------------------------------------------------
+
+# Hardware H.264 decoders in the order a desktop tries them, then the portable
+# software element. ``avdec_h264`` stays last: it is the fallback that plays on
+# a machine with no VA-API/QSV/NVENC device, so it is never removed.
+H264_DECODERS = ("vah264dec", "vaapih264dec", "qsvh264dec", "nvh264dec", "avdec_h264")
+SOFTWARE_DECODER = "avdec_h264"
+
+
+def decoder_candidates():
+    """The H.264 decoders this shell tries, hardware before software."""
+    return list(H264_DECODERS)
+
+
+def choose_decoder(find=None):
+    """Name the first installed H.264 decoder, or None when none is installed.
+
+    ``find`` has the shape of ``Gst.ElementFactory.find`` so the policy is a
+    pure function a test can pin without GStreamer. A factory that raises (a
+    plugin scan can on a broken install) is treated as absent, not fatal.
+    """
+    if find is None:
+        def find(name):
+            from gi.repository import Gst
+            return Gst.ElementFactory.find(name)
+    for name in H264_DECODERS:
+        try:
+            if find(name) is not None:
+                return name
+        except Exception:
+            continue
+    return None
 
 def engine_socket_path(env: Optional[Dict[str, str]] = None) -> str:
     env = os.environ if env is None else env
@@ -117,18 +149,23 @@ def start_test_pattern(path: Optional[str] = None) -> Dict[str, Any]:
 
 
 def pipeline(port: int):
-    """Return (pipeline, sink) for the engine's H.264 fMP4 loopback stream."""
+    """Return (pipeline, sink, decoder) for the engine's H.264 fMP4 stream."""
     import gi
     gi.require_version("Gst", "1.0")
     gi.require_version("GstVideo", "1.0")
     from gi.repository import Gst, GstVideo  # noqa: F401 - registers the overlay
     Gst.init(None)
+    decoder_name = choose_decoder()
+    if decoder_name is None:
+        raise RuntimeError(
+            "no H.264 decoder is installed (tried %s)" % ", ".join(decoder_candidates()))
+    print("video_native: decoding H.264 with %s" % decoder_name, file=sys.stderr)
     pipe = Gst.Pipeline.new("native-video")
     src = Gst.ElementFactory.make("tcpclientsrc", "source")
     demux = Gst.ElementFactory.make("qtdemux", "demux")
     queue = Gst.ElementFactory.make("queue", "video-queue")
     parser = Gst.ElementFactory.make("h264parse", "parser")
-    decoder = Gst.ElementFactory.make("avdec_h264", "decoder")
+    decoder = Gst.ElementFactory.make(decoder_name, "decoder")
     convert = Gst.ElementFactory.make("videoconvert", "convert")
     sink = Gst.ElementFactory.make("xvimagesink", "sink")
     for element in (src, demux, queue, parser, decoder, convert, sink):
@@ -156,7 +193,7 @@ def pipeline(port: int):
             pad.link(queue.get_static_pad("sink"))
 
     demux.connect("pad-added", on_pad_added)
-    return pipe, sink
+    return pipe, sink, decoder_name
 
 
 def available() -> bool:
@@ -184,16 +221,31 @@ def available() -> bool:
 class NativeVideoHost:
     """One native picture window for one shell view."""
 
+    # How long a deferred start waits for the compositor to expose the window
+    # (10 ms x 50 = 0.5 s) before attaching the handle anyway; an offscreen or
+    # slow compositor must not leave the picture black forever.
+    EXPOSE_ATTEMPTS = 50
+    EXPOSE_INTERVAL_MS = 10
+
     def __init__(self, view: Any):
         self.view = view
         self.window = None
         self.pipeline = None
         self.sink = None
+        self.decoder = ""
         self.port = 0
         self.rect: Tuple[int, int, int, int] = (0, 0, 1, 1)
         self.behind = False
         self.timer = None
         self.page_translucent = False
+        self.playing = False
+        # A start is queued one event-loop turn after ``show`` so Qt maps the
+        # window before GStreamer takes its X id. ``_generation`` makes a
+        # deferred start stale when hide/close/a new port supersedes it.
+        self._generation = 0
+        self._shown = False
+        self._translucent_before = False
+        self._page_background_before = None
 
     def _ensure_window(self):
         if self.window is not None:
@@ -211,14 +263,49 @@ class NativeVideoHost:
         self.window = window
 
     def _set_page_translucent(self, on: bool):
-        if not self.view or self.page_translucent == on:
+        """Reveal the page's ground behind the picture, then put it back.
+
+        Behind mode needs the page and its widget transparent so the native
+        window shows through the hole the page leaves. The page's previous
+        background is remembered and restored on the way out: forcing white
+        flashed a bright rectangle over the black shell for a frame.
+        """
+        if self.view is None or self.page_translucent == on:
             return
         try:
             from PySide6.QtCore import Qt
             from PySide6.QtGui import QColor
-            self.view.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, on)
-            self.view.page().setBackgroundColor(QColor(0, 0, 0, 0) if on else QColor(255, 255, 255))
-            self.page_translucent = on
+        except Exception:
+            return
+        page = None
+        try:
+            page = self.view.page()
+        except Exception:
+            page = None
+        try:
+            if on:
+                try:
+                    self._translucent_before = bool(
+                        self.view.testAttribute(Qt.WidgetAttribute.WA_TranslucentBackground))
+                except Exception:
+                    self._translucent_before = False
+                self._page_background_before = None
+                if page is not None:
+                    try:
+                        self._page_background_before = page.backgroundColor()
+                    except Exception:
+                        self._page_background_before = None
+                self.view.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+                self.page_translucent = True
+                if page is not None:
+                    page.setBackgroundColor(QColor(0, 0, 0, 0))
+            else:
+                self.view.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground,
+                                       bool(self._translucent_before))
+                if page is not None and self._page_background_before is not None:
+                    page.setBackgroundColor(self._page_background_before)
+                self._page_background_before = None
+                self.page_translucent = False
         except Exception:
             pass
 
@@ -240,35 +327,98 @@ class NativeVideoHost:
 
     def show(self, port: int, rect: Tuple[int, int, int, int], behind: bool,
              start_test: bool = False) -> Dict[str, Any]:
+        """Show the picture and start decoding once Qt has mapped the window.
+
+        The sink can only take the X window after the top-level window is
+        mapped/exposed, so the handle and PLAYING are deferred one event-loop
+        turn (and polled briefly if the compositor is slow). A repeated show
+        with the same port only restacks; a new port rebuilds the pipeline and
+        invalidates any start that was still waiting.
+        """
         self._ensure_window()
         if start_test or not port:
             started = start_test_pattern()
             if not started.get("ok"):
                 return started
             port = int(started["port"])
+        try:
+            port = int(port)
+        except (TypeError, ValueError):
+            return {"ok": False, "error": "bad port"}
         self.move(rect)
         self.behind = bool(behind)
         self._set_page_translucent(self.behind)
-        if port != self.port or self.pipeline is None:
-            self.stop_pipeline()
+        if self._shown and self.pipeline is not None and self.port == port:
+            self._stack()
+            return self._reply()
+        self.stop_pipeline()
+        try:
+            pipe, sink, decoder = pipeline(port)
+        except Exception as error:  # noqa: BLE001 - the bridge answers one line
+            self._set_page_translucent(False)
+            return {"ok": False, "error": "the native pipeline did not build (%s)" % error}
+        self.pipeline = pipe
+        self.sink = sink
+        self.decoder = decoder
+        self.port = port
+        self._generation += 1
+        generation = self._generation
+        self._shown = True
+        self.window.show()
+        self._stack()
+        try:
+            from PySide6.QtCore import QTimer
+            QTimer.singleShot(0, lambda: self._start_when_mapped(generation))
+        except Exception:
+            # No event loop (a headless probe): attach immediately rather than
+            # never, so the failure names the sink instead of hanging.
+            self._start_when_mapped(generation)
+        return self._reply()
+
+    def _reply(self) -> Dict[str, Any]:
+        return {"ok": True, "port": self.port, "behind": self.behind,
+                "decoder": self.decoder, "playing": self.playing}
+
+    def _exposed(self) -> bool:
+        window = self.window
+        if window is None:
+            return False
+        try:
+            handle = window.windowHandle()
+        except Exception:
+            handle = None
+        if handle is not None:
             try:
-                pipe, sink = pipeline(int(port))
-            except Exception as error:  # noqa: BLE001 - the bridge answers one line
-                return {"ok": False, "error": "the native pipeline did not build (%s)" % error}
-            self.pipeline = pipe
-            self.sink = sink
-            self.port = int(port)
-            self.window.show()
-            try:
-                from PySide6.QtWidgets import QApplication
-                QApplication.processEvents()
+                return bool(handle.isExposed())
             except Exception:
                 pass
+        try:
+            return bool(window.isVisible())
+        except Exception:
+            return False
+
+    def _start_when_mapped(self, generation, attempt=0):
+        """Attach the X window and go to PLAYING after Qt has exposed it."""
+        if generation != self._generation or self.pipeline is None or self.window is None:
+            return
+        if not self._exposed() and attempt < self.EXPOSE_ATTEMPTS:
+            try:
+                from PySide6.QtCore import QTimer
+                QTimer.singleShot(
+                    self.EXPOSE_INTERVAL_MS,
+                    lambda: self._start_when_mapped(generation, attempt + 1))
+                return
+            except Exception:
+                pass
+        try:
             self._set_handle()
             self.pipeline.set_state(_gst_state("PLAYING"))
+            self.playing = True
             self._start_timer()
+        except Exception as error:  # noqa: BLE001 - never raise into the Qt loop
+            print("video_native: the picture did not start (%s)" % error, file=sys.stderr)
+            self.stop_pipeline()
         self._stack()
-        return {"ok": True, "port": self.port, "behind": self.behind}
 
     def _set_handle(self):
         try:
@@ -314,11 +464,18 @@ class NativeVideoHost:
 
     def hide(self):
         self.stop_pipeline()
+        self._shown = False
         if self.window is not None:
-            self.window.hide()
+            try:
+                self.window.hide()
+            except Exception:
+                pass
         self._set_page_translucent(False)
 
     def stop_pipeline(self):
+        # Any deferred start still waiting for the window is now stale.
+        self._generation += 1
+        self.playing = False
         if self.timer is not None:
             try:
                 self.timer.stop()
@@ -333,15 +490,17 @@ class NativeVideoHost:
         self.pipeline = None
         self.sink = None
         self.port = 0
+        self.decoder = ""
 
     def close(self):
         self.hide()
-        if self.window is not None:
+        window = self.window
+        self.window = None
+        if window is not None:
             try:
-                self.window.deleteLater()
+                window.deleteLater()
             except Exception:
                 pass
-            self.window = None
 
 
 def _gst_state(name):

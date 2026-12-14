@@ -2182,8 +2182,11 @@ def main(argv=None):
                 port = int(message.get("port") or 0)
             except (TypeError, ValueError):
                 port = 0
-            return host.show(port, rect, bool(message.get("behind")),
-                             start_test=bool(message.get("test")))
+            try:
+                return host.show(port, rect, bool(message.get("behind")),
+                                 start_test=bool(message.get("test")))
+            except Exception as error:  # noqa: BLE001 - the bridge answers one line
+                return {"ok": False, "error": str(error)}
         return {"ok": False, "error": "bad op"}
 
     def install_bridge(page_obj, view_obj, allowed_host, manager_base, extra_js=""):

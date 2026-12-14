@@ -132,3 +132,11 @@ window move. The composite window itself was proven on the table: a native test
 pattern showed through a transparent middle with the mock top and player bars
 painted above it.
 
+The host picks its decoder before building the pipeline: `vah264dec`,
+`vaapih264dec`, `qsvh264dec`, `nvh264dec`, then `avdec_h264`, each tested with
+`Gst.ElementFactory.find`, so a machine with no hardware decoder still plays on
+the software element. The `show` reply and stderr name the one it chose. The
+sink's X window is attached only after Qt has mapped and exposed the top-level
+window (a deferred start that a hide or a new port invalidates); leaving behind
+mode restores the page's own background instead of flashing white.
+
