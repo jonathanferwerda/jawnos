@@ -1048,7 +1048,7 @@ sub action_11740 {
 	# already proved this device's app key, and pressing Go there is the person's
 	# own deliberate step, so they may mint the ticket. If the house has a
 	# reader or a paired phone/tablet, the mint waits for that fingerprint first.
-	my $browse_host = $rm->{'fqdn'} || $rm->{'domain'} || '';
+	my $browse_host = &subs::peer_public_host($rm);
 	# A mirror learned through a peer can carry that peer's loopback as its fqdn
 	# (the app's own address). For a remote machine that names this house, not
 	# the peer, so it must never become the Go window's host.

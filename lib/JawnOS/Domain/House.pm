@@ -64,8 +64,31 @@ sub house_domain {
 
 sub device_hosts {
 	my $raw = &setting_grabber({ app => '__president', setting => 'device_hosts', device => 'all' });
+	# Older houses wrote the one house-wide map against the machine's device
+	# class instead of `all`. Read it back from there rather than advertising no
+	# public name at all, which made a peer's ticket fall back to its literal IP
+	# and fail the public certificate's name check.
+	if (!defined $raw || $raw eq '') {
+		$raw = &setting_grabber({ app => '__president', setting => 'device_hosts' });
+	}
 	my $map = eval { &decode_json($raw) } || {};
 	return ref $map eq 'HASH' ? $map : {};
+}
+
+# The public name a peer is known by in the house's device_hosts map. A row's
+# own fqdn wins when it is a real name; a literal address (or an old loopback)
+# falls back to the map, because that is the name the public certificate is
+# issued for and the ticket door checks the host against it.
+sub peer_public_host {
+	my ($rm) = @_;
+	$rm ||= {};
+	my $host = $rm->{'fqdn'} || $rm->{'domain'} || '';
+	if ($host eq '' || &peer_host_is_literal($host)) {
+		my $hosts = &device_hosts();
+		my $named = $rm->{'signatorial'} ? ($hosts->{ $rm->{'signatorial'} } || '') : '';
+		$host = $named if length $named;
+	}
+	return $host;
 }
 
 # The public name a joining machine is given under the house domain: the first

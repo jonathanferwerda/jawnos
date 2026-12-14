@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-14
 
+- v0.1.5850 - workspaces: phones open a peer in the app, and tickets use the public name
 - v0.1.5849 - desktop: the page learns which Jawn surface the wake reading names
 - v0.1.5848 - downloads: the app release names 0.118.418 (jawnos-app-1416-0.118.418.apk)
 - v0.1.5847 - desktop: switch Jawn between the WebUI companion and the desktop overlay

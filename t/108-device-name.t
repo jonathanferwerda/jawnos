@@ -74,4 +74,25 @@ foreach my $file ('lib/JawnOS/Domain/Generate.pm', 'lib/JawnOS/Manager/Part33.pm
 	unlike($maker, qr/app => 'me', setting => 'computer_name'/, "$file does not read the synced computer_name");
 }
 
+# ------------------------------------------- device_hosts / peer_public_host
+{
+	my @asked;
+	local *subs::setting_grabber = sub {
+		my ($p) = @_;
+		push @asked, ($p->{'device'} // '');
+		return '' if (($p->{'device'} // '') eq 'all');
+		return '{"sig-a":"dev.jonathanferwerda.com"}';
+	};
+	is_deeply(subs::device_hosts(), { 'sig-a' => 'dev.jonathanferwerda.com' },
+		'a house map left on the machine row is still read');
+	is_deeply(\@asked, [ 'all', '' ], 'the house row is asked first, then the machine row');
+}
+{
+	local *subs::setting_grabber = sub { return '{"sig-a":"dev.jonathanferwerda.com"}' };
+	is(subs::peer_public_host({ fqdn => '127.0.0.1', signatorial => 'sig-a' }),
+		'dev.jonathanferwerda.com', 'a loopback row is named by the house map');
+	is(subs::peer_public_host({ fqdn => 'hub.jonathanferwerda.com', signatorial => 'sig-a' }),
+		'hub.jonathanferwerda.com', 'a real name in the row wins');
+}
+
 done_testing();

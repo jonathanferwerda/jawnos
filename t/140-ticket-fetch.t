@@ -7,6 +7,7 @@ use warnings;
 use FindBin;
 use lib "$FindBin::Bin/lib", "t/lib";
 use Test::More;
+use File::Slurp qw(read_file);
 use IO::Socket::INET;
 use POSIX ();
 use JawnOSTest;
@@ -85,5 +86,13 @@ ok($legacy->insecure, 'a rail with no CA keeps the lenient retry');
 
 kill 'TERM', $pid;
 waitpid($pid, 0);
+
+# A peer row whose fqdn is a loopback (the dev machine advertised its config
+# domain 127.0.0.1) still has its public name in the house's device_hosts map.
+# The ticket names that host; the map and the name preference are unit-tested
+# in t/108-device-name.t. This pins the ticket path to the same helper.
+my $part10 = read_file("$FindBin::Bin/../lib/JawnOS/Manager/Part10.pm");
+like($part10, qr/my \$ticket_host = &subs::peer_public_host\(\$rm\)/,
+	'the ticket host is the public name, not the literal the row was reached at');
 
 done_testing();

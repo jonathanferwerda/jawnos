@@ -651,7 +651,7 @@ sub remote_manager_ticket($c, $rm) {
 		# house happened to dial it on. A tailnet address does not match the
 		# peer's config domain, and the ticket door refuses a ticket whose
 		# host is not the house's own domain.
-		my $ticket_host = $rm->{'fqdn'} || $host || '';
+		my $ticket_host = &subs::peer_public_host($rm) || $host || '';
 		# A remote machine's ticket must never name this house's loopback:
 		# a mirror taken through a peer can carry 127.0.0.1 as its fqdn.
 		if ($ticket_host =~ /^(?:127\.0\.0\.1|localhost|\[?::1\]?)$/i) {

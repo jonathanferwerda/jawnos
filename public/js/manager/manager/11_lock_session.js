@@ -112,8 +112,17 @@ function jawnosRemoteManagerWindow(url, uuid, name, device, manager) {
 	if (!device_uuid) {
 		try { device_uuid = localStorage.getItem('device_uuid') || ''; } catch (e) { device_uuid = ''; }
 	}
-	if (!window.JawnDesktop) {
+	var surface = jawnosAppSurface();
+	if (!surface) {
 		jawnosRemoteHint((typeof jawnosT === 'function') ? jawnosT('Open this in the JawnOS app') : 'Open this in the JawnOS app');
+		return;
+	}
+	// The Android app is one WebView with no window manager of its own. Open the
+	// peer's Manager in that view: the page keeps the app's bridges, and the
+	// system Back button walks the WebView history back to this house. The
+	// desktop app still owns a real window through its own bridge.
+	if (surface == 'mobile') {
+		window.location.assign(url);
 		return;
 	}
 	jawnosDesktopCall('open_manager', { url: url, manager: manager || url, device_uuid: device_uuid, name: name || '' }).catch(function (err) {
@@ -124,12 +133,23 @@ function jawnosRemoteManagerWindow(url, uuid, name, device, manager) {
 	});
 }
 
+// Which installed app surface is showing this page: the desktop bridge gets a
+// real window, the Android app is a single WebView, and a plain browser gets
+// no remote Manager at all. The Android markers are the interfaces its
+// JawnAppActivity injects; a browser has none of them.
+function jawnosAppSurface() {
+	if (window.JawnDesktop) { return 'desktop'; }
+	if (window.JawnAdmin || window.JawnAppStorage || window.JawnBiometricKey) { return 'mobile'; }
+	return '';
+}
+
 function jawnosRemoteManagerOpen(uuid, manager) {
 	if (!uuid && !manager) { return; }
 	var data = {
 		timestamp: Date.now(),
-		// The desktop bridge is what opens a real JawnOS window; when it is
-		// missing the page can only explain that the app is required.
+		// The desktop bridge asks for a real JawnOS window; the Android app
+		// opens the ticket in its one WebView; a plain browser has neither
+		// and is told to use the app.
 		desktop: window.JawnDesktop ? 1 : 0,
 		bridge: (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.jawnos) ? 1 : 0
 	};
