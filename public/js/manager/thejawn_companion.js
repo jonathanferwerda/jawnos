@@ -80,6 +80,15 @@ function thejawnCompanionMoved(from, to, threshold) {
 	return Math.sqrt(dx * dx + dy * dy) > limit;
 }
 
+/* True when a drag is a throw: it travelled past the real-travel floor and
+   finished inside the 500 ms fling window. The clock alone decides, so a
+   long, fast drag is a drag and not a fling. */
+function thejawnCompanionIsFling(movedPx, duration) {
+	var travel = thejawnCompanionNum(movedPx, 0);
+	var ms = thejawnCompanionNum(duration, THEJAWN_FLING_QUICK_MS);
+	return travel > THEJAWN_FLING_QUICK_PX && ms < THEJAWN_FLING_QUICK_MS;
+}
+
 /* --- the three usual spots ------------------------------------------------
    A drop is a place the person likes him. Up to three are kept: a drop inside
    the radius of one refines that one (and bumps its count), a distant drop
@@ -343,8 +352,7 @@ var thejawnCompanionGazeIdleMs = 2500;
 var THEJAWN_DRAG_RAGE_MS = 10000;
 var THEJAWN_DRAG_MEDIUM = 0.25;
 var THEJAWN_DRAG_FAST = 0.80;
-var THEJAWN_FLING_SPEED = 0.70;
-var THEJAWN_FLING_QUICK_MS = 300;
+var THEJAWN_FLING_QUICK_MS = 500;
 var THEJAWN_FLING_QUICK_PX = 80;
 
 /* Rapid pointer movement over him is a chase. A meter fills while the pointer
@@ -1360,14 +1368,10 @@ function thejawnCompanionArmDrag(el) {
 		if (!thejawnCompanionHovering) { thejawnCompanionRefreshAttentive(); }
 		if (wasMoved) {
 			/* A fling is the old pseudonym gesture: a quick, fast throw. It
-			   opens the chat panel instead of only choosing a new spot. The
-			   average over the whole drag (not one fast sample) keeps a slow
-			   drag after a fling from being mistaken for another throw. */
+			   opens the chat panel instead of only choosing a new spot. Only
+			   the drag's duration decides, so a long, fast drag is a drag. */
 			var duration = Math.max(1, Date.now() - startedAt);
-			var average = movedPx / duration;
-			var flung = movedPx > THEJAWN_FLING_QUICK_PX
-				&& (average >= THEJAWN_FLING_SPEED
-					|| duration < THEJAWN_FLING_QUICK_MS);
+			var flung = thejawnCompanionIsFling(movedPx, duration);
 			if (flung) {
 				/* The throw is a gesture, not a new home. Boomerang him back
 				   to where the drag began: otherwise the chat would leave him

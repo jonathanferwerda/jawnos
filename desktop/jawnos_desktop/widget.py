@@ -834,12 +834,10 @@ class FloatingJawn:
         if self.drag and self.drag_moved:
             _sx, _sy, ox, oy = self.drag
             duration = max(0.001, time.time() - self.drag_started_at)
-            average = self.drag_distance / duration
-            # A throw needs real travel and either a fast average or a quick
-            # flick. A single large sample used to make any later drag look
-            # like a fling; the average over the whole drag does not.
-            flung = (self.drag_distance > 80
-                     and (average >= 0.70 or duration < 0.30))
+            # A throw is a quick gesture, not a slow placement: 500 ms is the
+            # line. Real travel still separates a throw from a small nudge;
+            # the clock alone decides, so a long, fast drag stays a drag.
+            flung = self.drag_distance > 80 and duration < 0.5
             if flung:
                 # A fling is a gesture, not a placement: put him back where
                 # the throw began. Otherwise the chat can leave him at the
