@@ -101,10 +101,14 @@ our $coding_survey_soft = 6;
 our $coding_survey_hard = 12;
 
 sub coding_survey_note {
-	my ($read_turns) = @_;
+	my ($read_turns, $soft, $hard) = @_;
 	$read_turns = (defined $read_turns && "$read_turns" =~ /^\d+$/) ? $read_turns + 0 : 0;
-	return '' if $read_turns < $coding_survey_soft;
-	if ($read_turns >= $coding_survey_hard) {
+	$soft = (defined $soft && "$soft" =~ /^\d+$/) ? $soft + 0 : $coding_survey_soft;
+	$soft = 0 if $soft < 0;
+	$hard = (defined $hard && "$hard" =~ /^\d+$/) ? $hard + 0 : $coding_survey_hard;
+	$hard = $soft + 1 if $hard <= $soft;
+	return '' if $read_turns < $soft;
+	if ($read_turns >= $hard) {
 		return "Survey budget spent: $read_turns turns without a write. Read-only"
 			. " replies (a batch, a terminal survey, a read) are refused now;"
 			. " write or patch with what you have, or answer done and say what"
@@ -115,18 +119,85 @@ sub coding_survey_note {
 		. " counts as a read), then write or patch with what you have.";
 }
 
-# A reply that only looks: a read verb, a read-only batch, the shell (often a
-# survey), or a read-scope subagent. run and test are checks, not reads: they
-# are not refused, but they do not reset the survey budget either.
+# The survey budget for one conversation: its own soft/hard settings first,
+# then the mail app's, then 6/12. Clamped so a typo cannot fail every write
+# task at once or let a run survey without bound. Any failure is the default.
+sub coding_survey_limits {
+	my ($conversation) = @_;
+	my ($soft, $hard) = (6, 12);
+	my $ok = eval {
+		my $name = &coding_conversation_key($conversation);
+		my $pick = sub {
+			my ($per_conv, $mail_name) = @_;
+			my $clean = sub {
+				my ($v) = @_;
+				return undef if !defined $v || ref $v;
+				$v = "$v";
+				$v =~ s/^\s+|\s+$//g;
+				return $v =~ /^\d+$/ ? $v + 0 : undef;
+			};
+			my $v = $clean->(&coding_conv_setting($per_conv, $name));
+			$v = $clean->(&subs::setting_grabber({ app => 'mail', setting => $mail_name }))
+				unless defined $v;
+			return $v;
+		};
+		my $soft_v = $pick->('coding_survey_soft_', 'coding_survey_soft');
+		my $hard_v = $pick->('coding_survey_hard_', 'coding_survey_hard');
+		$soft = defined $soft_v ? $soft_v : 6;
+		$hard = defined $hard_v ? $hard_v : 12;
+		$soft = 0 if $soft < 0;
+		$soft = 30 if $soft > 30;
+		$hard = $soft + 1 if $hard <= $soft;
+		$hard = 60 if $hard > 60;
+		1;
+	};
+	return (6, 12) unless $ok;
+	return ($soft, $hard);
+}
+
+# Whether a shell command only looks around, rather than running a check or
+# changing something. A write/check token wins over a read token: `cat x`
+# surveys, `cargo test` and `make x >log` do not, and neither is refused or
+# counted as a read by the survey budget. Pure.
+sub coding_terminal_read_only {
+	my ($command) = @_;
+	return 0 if !defined $command || ref $command;
+	my $cmd = "$command";
+	return 0 unless length $cmd;
+	return 0 if $cmd =~ /\b(?:test|prove|make|cargo|gradle|pio|build|commit|land|patch|bump|mv|cp|rm|chmod|tee)\b/;
+	return 0 if index($cmd, '>') >= 0;
+	return 0 if $cmd =~ /\bsed\s+-\w*i\w*(?:\s|$)/;
+	return 0 if $cmd =~ m{scripts/run_tests} || $cmd =~ /\brun_tests\b/;
+	return 0 if $cmd =~ /\b(?:agent_land|land_enqueue)\b/;
+	return 1 if $cmd =~ /\b(?:cat|grep|rg|head|tail|ls|find|wc|stat|file|echo)\b/;
+	return 1 if $cmd =~ /\bsed\s+-n(?:\s|$)/;
+	return 1 if $cmd =~ /\bgit\s+(?:log|show|diff|status|blame)\b/;
+	return 1 if $cmd =~ /\bperl\s+(?:-I\s*\S+\s+)*-c(?:\s|$)/;
+	return 1 if $cmd =~ /where\.pl|tests_for|agent_help|code_index/;
+	return 0;
+}
+
+# A reply that only looks: a read verb, a read-only batch (every item a look,
+# including a survey-shaped terminal command), or a read-scope subagent. run
+# and test are checks, not reads: they are not refused, but they do not reset
+# the survey budget either.
 our @CODING_SURVEY_READ_VERBS = qw(list read grep git tests_for locate help semantic);
 sub coding_action_read_only {
 	my ($action) = @_;
 	return 0 unless ref $action eq 'HASH';
-	return 1 if ref $action->{'actions'} eq 'ARRAY';
+	if (ref $action->{'actions'} eq 'ARRAY') {
+		return 0 unless @{ $action->{'actions'} };
+		foreach my $item (@{ $action->{'actions'} }) {
+			return 0 unless &coding_action_read_only($item);
+		}
+		return 1;
+	}
 	my $verb = $action->{'action'} // '';
-	return 1 if $verb eq 'terminal';
+	$verb = '' if ref $verb;
+	return &coding_terminal_read_only($action->{'command'} // '') if $verb eq 'terminal';
 	if ($verb eq 'agent') {
 		my $scope = $action->{'scope'} // 'read';
+		$scope = '' if ref $scope;
 		return $scope eq 'write' ? 0 : 1;
 	}
 	my %read = map { $_ => 1 } @CODING_SURVEY_READ_VERBS;
@@ -146,6 +217,114 @@ sub coding_action_progress {
 		return $scope eq 'write' ? 1 : 0;
 	}
 	return 0;
+}
+
+# The next survey streak after one turn. A progress turn resets it; a refused
+# turn leaves it alone (it never looked); a read-only turn advances it; any
+# other turn (a run, a test, a non-read terminal) is work of a kind, so it
+# leaves the streak where it was rather than counting as another look. Pure.
+sub coding_survey_streak {
+	my ($streak, $action, $refused) = @_;
+	$streak = (defined $streak && !ref $streak && "$streak" =~ /^\d+$/) ? $streak + 0 : 0;
+	return 0 if &coding_action_progress($action);
+	return $streak if $refused;
+	return $streak + 1 if &coding_action_read_only($action);
+	return $streak;
+}
+
+# One line of a turn's reasoning carried into the next turn's window. The
+# reasoning itself is never fed back (only ACTION/OBSERVATION lines are), so
+# without this the model re-derives its plan from scratch every turn and the
+# panel's thinking reads as if it had lost the assignment. The last substantial
+# paragraph is the decision the reasoning reached; cap it at a line's worth.
+# Pure.
+sub coding_reasoning_digest {
+	my ($text) = @_;
+	return '' if !defined $text || ref $text;
+	$text = "$text";
+	return '' unless $text =~ /\S/;
+	my @paras = grep { length $_ }
+		map { my $p = "$_"; $p =~ s/^\s+|\s+$//g; $p =~ s/\s+/ /g; $p }
+		split /\n\s*\n/, $text;
+	my @substantial = grep { length $_ >= 20 } @paras;
+	my $pick = @substantial ? $substantial[-1]
+		: (@paras ? $paras[-1] : '');
+	return '' unless length $pick;
+	if (length($pick) > 320) {
+		my $cut = substr($pick, 0, 317);
+		$cut =~ s/\s*\S*$// if $cut =~ /\s\S/;
+		$cut =~ s/\s+$//;
+		$pick = substr($cut, 0, 317) . '...';
+	}
+	return $pick;
+}
+
+# A bounded handoff appendix for an incomplete run's final answer: what it
+# read (with ranges), what it wrote, the last things it saw, and why it
+# stopped. The final answer is the next run's memory (the thread turns are
+# resent, the steps are not), so without this an extension re-surveys the
+# same files at full price. Pure over the step list.
+sub coding_run_handoff {
+	my ($steps, $reason) = @_;
+	$steps = [] unless ref $steps eq 'ARRAY';
+	$reason = (defined $reason && !ref $reason) ? "$reason" : '';
+	$reason =~ s/\s+/ /g;
+	$reason =~ s/^\s+|\s+$//g;
+	$reason = substr($reason, 0, 297) . '...' if length($reason) > 300;
+	my (@reads, %seen_read, @writes, %seen_write, @last_obs);
+	my $visit;
+	$visit = sub {
+		my ($action) = @_;
+		return unless ref $action eq 'HASH';
+		if (ref $action->{'actions'} eq 'ARRAY') {
+			&{$visit}($_) foreach @{ $action->{'actions'} };
+			return;
+		}
+		my $verb = $action->{'action'} // '';
+		return if ref $verb;
+		my $path = $action->{'path'} // $action->{'name'} // '';
+		$path = '' if ref $path;
+		if ($verb eq 'read' && length $path) {
+			my $entry = $path;
+			if (defined $action->{'offset'} && !ref $action->{'offset'}
+				&& defined $action->{'limit'} && !ref $action->{'limit'}) {
+				$entry .= ' (offset ' . $action->{'offset'} . ', limit ' . $action->{'limit'} . ')';
+			}
+			push @reads, $entry unless $seen_read{$entry}++;
+		}
+		elsif ($verb =~ /^(?:write|patch|commit|bump)$/ && length $path) {
+			push @writes, $path unless $seen_write{$path}++;
+		}
+	};
+	foreach my $step (@{$steps}) {
+		next unless ref $step eq 'HASH';
+		&{$visit}($step->{'action'});
+		my $obs = $step->{'observation'};
+		if (defined $obs && !ref $obs && "$obs" =~ /\S/) {
+			my $flat = "$obs";
+			$flat =~ s/\s+/ /g;
+			$flat =~ s/^\s+|\s+$//g;
+			$flat = substr($flat, 0, 237) . '...' if length($flat) > 240;
+			push @last_obs, $flat;
+		}
+	}
+	@reads = @reads[0 .. 11] if @reads > 12;
+	@writes = @writes[0 .. 7] if @writes > 8;
+	@last_obs = @last_obs[-2 .. -1] if @last_obs > 2;
+	my @lines;
+	push @lines, 'Reads: ' . join('; ', @reads) if @reads;
+	push @lines, 'Writes: ' . join('; ', @writes) if @writes;
+	push @lines, 'Last observations: ' . join(' | ', @last_obs) if @last_obs;
+	push @lines, 'Stopped: ' . $reason if length $reason;
+	return '' unless @lines;
+	my $text = join("\n", @lines);
+	if (length($text) > 1600) {
+		my $cut = substr($text, 0, 1597);
+		$cut =~ s/\s*\S*$// if $cut =~ /\s\S/;
+		$cut =~ s/\s+$//;
+		$text = substr($cut, 0, 1597) . '...';
+	}
+	return $text;
 }
 
 # Whether a thread has grown enough that its next run should compact before it
@@ -781,18 +960,23 @@ sub coding_conversation_auto_approve {
 # is not offered write, patch, agent, bump, commit or learn, so the prompt never
 # names a tool it may not use (and the prefix is smaller). A task that names any
 # change verb is a write task even when it also says "check".
-our @CODING_WRITE_WORDS = qw(fix change add remove rename update implement make write patch commit ship land refactor move delete create bump repair set install enable disable revert correct replace);
+our @CODING_WRITE_WORDS = qw(fix change add remove rename update implement build make write patch commit ship land refactor move delete create bump repair set install enable disable revert correct replace);
 our @CODING_READ_WORDS = qw(where what which who when why how explain tell show list find locate read review investigate summarise summarize describe check inspect look search trace);
 
 sub coding_task_phase {
-	my ($task) = @_;
-	$task = defined $task ? "$task" : '';
-	return 'write' unless length $task;
+	my ($task, $prev_phase) = @_;
+	$task = (defined $task && !ref $task) ? "$task" : '';
+	$prev_phase = (defined $prev_phase && !ref $prev_phase) ? "$prev_phase" : '';
 	my $word = qr/\b(?:${\ join('|', @CODING_WRITE_WORDS)})\b/i;
 	return 'write' if $task =~ $word;
 	my $ask = qr/\b(?:${\ join('|', @CODING_READ_WORDS)})\b/i;
 	return 'read' if $task =~ $ask;
 	return 'read' if $task =~ /\?\s*$/;
+	# A terse follow-up ("can you build it?" is a write word, but "go ahead" is
+	# neither) inherits this thread's last phase instead of flipping a write
+	# thread to read-only; a first ask with no keywords keeps the write default.
+	return 'write' if $prev_phase eq 'write';
+	return 'read' if $prev_phase eq 'read';
 	return 'write';
 }
 
@@ -2669,6 +2853,8 @@ sub coding_run_subagent {
 			}
 			push @lines, 'ACTION: ' . encode_json($act);
 			push @lines, 'OBSERVATION: ' . (defined $obs ? $obs : '');
+			my $child_digest = &coding_reasoning_digest($reasoning);
+			push @lines, 'NOTE: ' . $child_digest if length $child_digest;
 		}
 		1;
 	};
@@ -3930,7 +4116,15 @@ sub coding_run_job {
 		}
 	}
 	my $access = &subs::coding_conversation_access($conversation);
-	my $phase = &subs::coding_task_phase($task);
+	# A terse follow-up inherits this thread's last phase: keyword guessing
+	# flipped write threads read-only when the person just said "go ahead".
+	my $phase_key = eval { &coding_conversation_key($conversation) } // '';
+	my $prev_phase = length $phase_key
+		? (eval { &coding_conv_setting('coding_phase_', $phase_key) } // '') : '';
+	my $phase = &subs::coding_task_phase($task, $prev_phase);
+	# The phase is written back below, after the model check: nothing before
+	# that point may write a setting (a first write can load modules whose
+	# reads the config below has not made yet).
 	my $state = {
 		run          => $id + 0,
 		conversation => $conversation,
@@ -4047,6 +4241,7 @@ sub coding_run_job {
 		# Past the survey budget the instruction says to write, and a read-only
 		# reply is refused rather than executed.
 		my $read_streak = 0;
+	my $survey_refusals = 0;
 		my ($batch_bounced, $batch_seen) = (0, 0);
 		# The lookup state is per run: %lookup_state is the bounce's own memory
 		# ({once, "name:X"}), %located_name the names that have been through
@@ -4075,6 +4270,15 @@ sub coding_run_job {
 			return '…' . substr($text, -$coding_live_bytes);
 		};
 		my $turn_max = &coding_run_turn_max();
+		my ($survey_soft, $survey_hard) = &coding_survey_limits($conversation);
+		if (length $phase_key) {
+			eval {
+				&subs::setting_setter({
+					app => '__president', setting => 'coding_phase_' . $phase_key,
+					value => $phase, device => 'all',
+				});
+			};
+		}
 		while ($tries++ < $turn_max) {
 			# The master owns this process. If it was SIGKILLed, there is
 			# nobody left to report to; stop between steps rather than keep
@@ -4181,7 +4385,7 @@ sub coding_run_job {
 				return $w;
 			};
 			my $system = &coding_protocols_call($tries, $turn_max) eq 'digest' ? $system_digest : $system_full;
-			my $survey_note = &coding_survey_note($read_streak);
+			my $survey_note = &coding_survey_note($read_streak, $survey_soft, $survey_hard);
 			my ($parts, $err) = $timed_model->(
 				$model, $fallback,
 				[ { role => 'system', content => $system },
@@ -4296,7 +4500,7 @@ sub coding_run_job {
 			# The refusal is the turn's observation, so the next instruction
 			# says to write; a patch or write resets the budget at the foot.
 			my $survey_refused = '';
-			if (!$gated && $phase eq 'write' && $read_streak >= $coding_survey_hard
+			if (!$gated && $phase eq 'write' && $read_streak >= $survey_hard
 				&& &coding_action_read_only($action)) {
 				$survey_refused = "refused: the survey budget is spent ($read_streak turns without a write). Read-only actions (including terminal) are closed for this task; write or patch with what you have, or reply done and say what is still missing.";
 			}
@@ -4637,12 +4841,19 @@ sub coding_run_job {
 				$step->{'ms'} = ($children[0]{'ms'} // $tool_ms) + 0 if ref $children[0] eq 'HASH';
 				push @steps, $step;
 			}
-			# A turn that changed the tree resets the survey budget; a look, a
-			# check or a shell keeps it moving. A refused look still counts: it
-			# was a turn spent not writing.
-			$read_streak = &coding_action_progress($action) ? 0 : $read_streak + 1;
+			# The survey streak: a progress turn resets it, a read-only turn
+			# advances it, and a refused turn or a check (run/test/a non-read
+			# terminal) leaves it alone — none of those looked any further.
+			my $refused_turn = ($gated || length $survey_refused
+				|| (defined $obs && $obs =~ /^refused:/)) ? 1 : 0;
+			$read_streak = &coding_survey_streak($read_streak, $action, $refused_turn);
 			push @lines, 'ACTION: ' . encode_json($action);
 			push @lines, 'OBSERVATION: ' . (defined $obs ? $obs : '');
+			# Carry one line of the reasoning forward: it is the plan the
+			# action came from, and without it the next turn re-derives the
+			# task from ACTION/OBSERVATION lines alone.
+			my $digest = &coding_reasoning_digest($reasoning);
+			push @lines, 'NOTE: ' . $digest if length $digest;
 			# A branch leaves the worktree through the queue, so the run records
 			# the attempt: the panel then tells "queued" from "committed and
 			# forgotten", which used to look identical.
@@ -4664,6 +4875,24 @@ sub coding_run_job {
 			$state->{'updated'} = &subs::rightNow();
 			&coding_run_state_save($id, $state);
 			&coding_run_push($id, $conversation, $state);
+			# Two survey refusals in a row end the run instead of a third
+			# identical refusal: the model is not going to write with what it
+			# has, and each refusal still costs a full model call. The
+			# handoff appended to the final answer carries what was read.
+			if (defined $obs && $obs =~ /^refused: the survey budget is spent/) {
+				$survey_refusals++;
+			}
+			else {
+				$survey_refusals = 0;
+			}
+			if ($survey_refusals >= 2) {
+				$state->{'stop_reason'} = 'survey budget: reads refused twice';
+				$state->{'updated'} = &subs::rightNow();
+				&coding_run_state_save($id, $state);
+				&coding_run_push($id, $conversation, $state);
+				$final = 'I stopped: the survey budget is spent and reads are refused, so I cannot look further this run; what was read so far is in the handoff below.';
+				last;
+			}
 			# The same off-limits tool asked for twice ends the run: the stop
 			# is recorded on the run and the answer says what it cannot do,
 			# instead of the loop asking a third time.
@@ -4694,6 +4923,18 @@ sub coding_run_job {
 		# already saved above, so only the answer is appended here.
 		my $said = length $final ? $final
 			: (length $error ? 'The run failed: ' . $error : 'done');
+		# An incomplete run's answer is the next run's memory, and a bare
+		# "budget spent" teaches it nothing: append what was read and written
+		# so an extension resumes instead of re-surveying the same files.
+		my $incomplete = length $error
+			|| $said =~ /survey budget|budget is spent|could not|can(?:not|'t)|have not|not (?:yet )?(?:finished|finish|fixed|complete)|stopped/i;
+		if ($incomplete) {
+			my $handoff = eval {
+				&coding_run_handoff($state->{'steps'},
+					length $error ? $error : substr($said, 0, 160));
+			} // '';
+			$said .= "\n\n" . $handoff if length $handoff;
+		}
 		push @{$remembered}, { role => 'assistant', content => $said };
 		&Manager::coding_conversation_save($conversation, $remembered);
 		my $noted = &Manager::agent_registry_note('coding', $conversation, $remembered);

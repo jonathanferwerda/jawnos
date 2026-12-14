@@ -4080,6 +4080,10 @@ sub coding_system_prompt {
 	}
 	$system .= "\nWorking folder: $folder.";
 	$system .= "\nIf that folder is a git repository, do your work in the worktree the run made for this conversation; if it is not a repository, work in the folder directly and skip the worktree step.";
+	# Batch refusals are only discoverable by spending a turn on one, so the
+	# batch rules are stated here in both phases: semantic alone, locate not
+	# grep for a named symbol, and which verbs may batch (in order).
+	$system .= "\nBatch rules: semantic goes alone in its own turn (never with grep); to find a named symbol use locate with body:true rather than grep (grep is for literals); batch only the read/check verbs plus write/patch/test/run/terminal, which execute in order.\n";
 	# No clock here: a changing line at the head of a request invalidates the
 	# whole prefix cache. The run appends coding_time_line to its instruction,
 	# after the history, where it costs nothing to change.

@@ -3,6 +3,8 @@
 #           warning, twelve make a read-only reply refused until the agent
 #           writes; a patch, write, bump or commit resets the budget. A Guard
 #           shell does not mistake 2>/dev/null for a destructive redirect.
+#           The batch rules are stated in the prompt, custom survey limits
+#           still warn and spend, and a stopped run hands over what it read.
 
 use strict;
 use warnings;
@@ -19,6 +21,15 @@ require JawnOS::Domain::Loader;
 
 my $root = "$FindBin::Bin/..";
 sub source { my ($p) = @_; open(my $fh, '<', "$root/$p") or die "$p: $!"; local $/; my $s = <$fh>; close $fh; return $s; }
+
+# The newer survey helpers may not be in Coding.pm yet; calling one through
+# eval turns a missing sub into a failed case below instead of dying here.
+sub survey_call {
+	my ($name, @args) = @_;
+	no strict 'refs';
+	my $code = \&{"subs::$name"};
+	return eval { $code->(@args) };
+}
 
 # --- the note tightens at six and closes the read at twelve -----------------
 is(&subs::coding_survey_note(0), '', 'the first turns are free');
@@ -40,7 +51,10 @@ ok(&subs::coding_action_read_only({ action => 'read' }), 'a read is a look');
 ok(&subs::coding_action_read_only({ action => 'grep' }), 'a grep is a look');
 ok(&subs::coding_action_read_only({ actions => [ { action => 'read' } ] }),
 	'a read-only batch is a look');
-ok(&subs::coding_action_read_only({ action => 'terminal' }), 'the shell is a look');
+ok(&subs::coding_action_read_only({ action => 'terminal', command => 'cat some/file.pl' }),
+	'a shell survey is a look');
+ok(!&subs::coding_action_read_only({ action => 'terminal', command => 'cargo test --features serve' }),
+	'a shell check is not a look');
 ok(&subs::coding_action_read_only({ action => 'agent', scope => 'read' }),
 	'a read-scope subagent is a look');
 ok(!&subs::coding_action_read_only({ action => 'agent', scope => 'write' }),
@@ -59,16 +73,20 @@ ok(!&subs::coding_action_progress({ action => 'terminal' }), 'the shell does not
 
 # --- the loop uses both halves ----------------------------------------------
 my $coding = source('lib/JawnOS/Domain/Coding.pm');
-like($coding, qr/coding_survey_note\(\$read_streak\)/,
-	'each turn carries the survey note');
-like($coding, qr/\$read_streak >= \$coding_survey_hard/,
+like($coding, qr/coding_survey_note\(\$read_streak, \$survey_soft, \$survey_hard\)/,
+	'each turn carries the survey note at this conversation limits');
+like($coding, qr/\$read_streak >= \$survey_hard/,
 	'and the hard limit is checked');
 like($coding, qr/refused: the survey budget is spent/,
 	'with a refusal that says why');
 like($coding, qr/Read-only actions \(including terminal\) are closed/,
 	'and names the shell as closed too');
-like($coding, qr/\$read_streak = &coding_action_progress\(\$action\) \? 0 : \$read_streak \+ 1/,
-	'a progress turn resets the counter, a look advances it');
+like($coding, qr/coding_survey_streak\(\$read_streak, \$action, \$refused_turn\)/,
+	'the streak moves only through coding_survey_streak: progress resets, a look advances, a refusal or a check leaves it');
+like($coding, qr/\$survey_refusals >= 2/,
+	'and two survey refusals in a row end the run');
+like($coding, qr/NOTE:/,
+	'and each turn carries one line of its reasoning forward');
 
 # --- the prompt states the rule --------------------------------------------
 {
@@ -97,5 +115,127 @@ like(source('perl/gb/coding_tools.jawncode'), qr/or to a disk device/,
 
 like(source('perl/help/topics_apps.pl'), qr/stops surveying after a few read-only turns/,
 	'the IDE help says the agent stops surveying');
+
+# --- custom survey limits on the note ----------------------------------------
+is(&subs::coding_survey_note(1, 2, 4), '', 'one read turn is below a custom soft limit of two');
+like(&subs::coding_survey_note(3, 2, 4), qr/Stop the\s+broad survey/,
+	'a custom soft limit warns at three turns');
+unlike(&subs::coding_survey_note(3, 2, 4), qr/Survey budget spent/,
+	'but three is not spent yet under a hard limit of four');
+like(&subs::coding_survey_note(4, 2, 4), qr/Survey budget spent: 4 turns without a write/,
+	'a custom hard limit spends at four and names the count');
+like(&subs::coding_survey_note(0, 0, 1), qr/(?:Survey budget spent|Stop the\s+broad survey)/,
+	'a zero soft limit is not free at once');
+like(&subs::coding_survey_note(1, 0, 1), qr/Survey budget spent: 1 turns without a write/,
+	'a hard limit of one spends on the first read turn');
+
+my $bad_limits = eval { &subs::coding_survey_note(5, 6, 6) };
+is($@, '', 'equal soft and hard limits do not crash the note');
+is($bad_limits, '', 'five turns is still below an equal soft and hard limit of six');
+like(&subs::coding_survey_note(6, 6, 6), qr/(?:Survey budget spent|Stop the\s+broad survey)/,
+	'at an equal soft and hard limit it warns or spends, never silently passes');
+
+# --- which terminal commands are only reads ----------------------------------
+is(survey_call('coding_terminal_read_only', 'cat foo.pl'), 1, 'cat is a read-only terminal command');
+is(survey_call('coding_terminal_read_only', 'sed -n 1,40p foo'), 1, 'a printing sed is read-only');
+is(survey_call('coding_terminal_read_only', 'git status'), 1, 'git status is read-only');
+is(survey_call('coding_terminal_read_only', 'grep -rn x lib/'), 1, 'a grep in the shell is read-only');
+is(survey_call('coding_terminal_read_only', 'cargo test --features serve'), 0,
+	'a cargo test is a check, not a read');
+is(survey_call('coding_terminal_read_only', 'make -j4'), 0, 'a make is a check, not a read');
+is(survey_call('coding_terminal_read_only', 'perl scripts/run_tests.pl'), 0,
+	'a test script is a check, not a read');
+is(survey_call('coding_terminal_read_only', 'cat foo > out.txt'), 0,
+	'a redirect makes cat a write in the shell');
+is(survey_call('coding_terminal_read_only', 'sed -i s/a/b/ foo'), 0, 'an in-place sed edits in place');
+is(survey_call('coding_terminal_read_only', ''), 0, 'an empty command is not a read');
+
+# --- how a turn moves the survey streak --------------------------------------
+is(survey_call('coding_survey_streak', 3, { action => 'patch' }, 0), 0,
+	'a patch resets the streak to zero');
+is(survey_call('coding_survey_streak', 3, { action => 'read' }, 1), 3,
+	'a refused read leaves the streak unchanged');
+is(survey_call('coding_survey_streak', 3, { action => 'read' }, 0), 4,
+	'a read increments the streak');
+is(survey_call('coding_survey_streak', 3, { action => 'run', command => 'perl -Ilib t/1370-coding-survey.t' }, 0), 3,
+	'a run check leaves the streak unchanged');
+is(survey_call('coding_survey_streak', 3, { action => 'terminal', command => 'cat foo.pl' }, 0), 4,
+	'a terminal read increments the streak');
+is(survey_call('coding_survey_streak', 3, { action => 'terminal', command => 'cargo test --features serve' }, 0), 3,
+	'a terminal check leaves the streak unchanged');
+
+# --- the task phase keeps the previous one when no keyword speaks ------------
+is(&subs::coding_task_phase('can you build it?'), 'write', 'build is a write word now');
+is(&subs::coding_task_phase('okay do those', 'write'), 'write',
+	'no keyword keeps a write phase');
+is(&subs::coding_task_phase('okay do those', 'read'), 'read',
+	'no keyword keeps a read phase');
+is(&subs::coding_task_phase('check the file', 'write'), 'read',
+	'a read keyword overrides the previous write phase');
+is(&subs::coding_task_phase('what changed', undef), 'read',
+	'a question with no previous phase is a read');
+is(&subs::coding_task_phase('fix it', 'read'), 'write',
+	'a write keyword overrides the previous read phase');
+
+# --- the reasoning digest keeps the last word, briefly -----------------------
+is(survey_call('coding_reasoning_digest', ''), '', 'empty reasoning digests to nothing');
+is(survey_call('coding_reasoning_digest', "  \n\t  "), '', 'whitespace-only reasoning digests to nothing');
+is(survey_call('coding_reasoning_digest',
+		"First paragraph is here and it is also fairly long.\n\nSecond paragraph is the last one here.\n\nThird paragraph is the actual last paragraph."),
+	'Third paragraph is the actual last paragraph.',
+	'the digest picks the last paragraph');
+is(survey_call('coding_reasoning_digest',
+		"An earlier paragraph that is definitely long enough to count.\n\ntiny"),
+	'An earlier paragraph that is definitely long enough to count.',
+	'a trailing paragraph too short to count is skipped');
+is(survey_call('coding_reasoning_digest', "  hello   world\n  this is   reasoning  "),
+	'hello world this is reasoning',
+	'a single short paragraph is returned collapsed to one line');
+
+my $long_digest = survey_call('coding_reasoning_digest', 'reasoning ' x 100);
+ok(defined $long_digest && length($long_digest) <= 320,
+	'a long reasoning is capped at 320 characters');
+
+# --- a stopped run hands over what it did ------------------------------------
+# Stored steps flatten a batch into one step per item, so the ranged and
+# plain reads appear both inside their batch and as the single steps the
+# record keeps; either shape the handoff reads, both paths are there.
+my $handoff_steps = [
+	{ action => { actions => [
+			{ action => 'read', path => 'lib/JawnOS/Domain/Coding.pm', offset => 10, limit => 40 },
+			{ action => 'read', path => 't/1370-coding-survey.t' },
+		] }, observation => 'looked' },
+	{ action => { action => 'read', path => 'lib/JawnOS/Domain/Coding.pm', offset => 10, limit => 40 },
+		observation => 'looked' },
+	{ action => { action => 'read', path => 't/1370-coding-survey.t' },
+		observation => 'looked' },
+	{ action => { action => 'patch', path => 'lib/JawnOS/Manager/Part29.pm' },
+		observation => 'patched' },
+];
+my $handoff = survey_call('coding_run_handoff', $handoff_steps, 'survey budget spent');
+like($handoff // '', qr/Reads:/, 'the handoff lists what was read');
+like($handoff // '', qr/lib\/JawnOS\/Domain\/Coding\.pm/, 'with the first read path');
+like($handoff // '', qr/t\/1370-coding-survey\.t/, 'and the second read path');
+ok(defined $handoff && $handoff =~ /\b10\b/ && $handoff =~ /\b40\b/,
+	'the ranged read keeps its offset and limit');
+like($handoff // '', qr/Writes:/, 'the handoff lists what was written');
+like($handoff // '', qr/lib\/JawnOS\/Manager\/Part29\.pm/, 'with the patch path');
+like($handoff // '', qr/Stopped:\s*survey budget spent/,
+	'and says why the run stopped');
+ok(defined $handoff && length($handoff) <= 1650, 'the handoff stays within its length bound');
+is(survey_call('coding_run_handoff', [], ''), '', 'no steps and no reason hand over nothing');
+is(survey_call('coding_run_handoff', [], undef), '', 'no steps and no reason hand over nothing, undef too');
+
+# --- the prompt states the batch rules ---------------------------------------
+# A batch refusal costs a whole turn to discover, so semantic alone, locate
+# for a name and the verbs that may batch are said before the first turn.
+my $part29 = source('lib/JawnOS/Manager/Part29.pm');
+like($part29, qr/semantic goes alone in its own turn/,
+	'the system prompt says semantic goes alone');
+like($part29, qr/locate with body:true rather than grep/,
+	'and to locate a named symbol with its body rather than grep it');
+like($part29, qr/grep is for literals/, 'with grep kept for literals');
+like($part29, qr/batch only the read\/check verbs plus write\/patch\/test\/run\/terminal/,
+	'and names the verbs that may batch');
 
 done_testing();

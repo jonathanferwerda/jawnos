@@ -65,9 +65,14 @@ working tree vs HEAD; the pre-push hook still runs the full suite.
   each turn names it (`Turn 37 of 250`), and past half the budget it tells the agent to write and
   finish rather than survey; **Guard** and **Off** let one `terminal` call chain a whole survey
   (`rg …; sed …; git log …`), which replaces several turns. The configured budget is capped at 300.
-  A write task also has a **survey budget**: after six turns that only read, run or check, the
-  instruction says to stop surveying; after twelve, a read-only reply (including a shell survey) is refused. A write, patch,
-  bump or commit resets it. A redirect to `/dev/null` is a quiet diagnostic, not a destructive
+  A write task also has a **survey budget**: after six turns that only read, the
+  instruction says to stop surveying; after twelve, a read-only reply (including a shell survey) is refused. Only
+  read-only turns advance it — checks (`run`/`test`, a build-shaped `terminal`) and refused turns leave it
+  where it was, and two survey refusals in a row end the run. A write, patch,
+  bump or commit resets it. The soft/hard limits are per conversation (`coding_survey_soft_`/`coding_survey_hard_`,
+  else the mail app's, else 6/12). Each turn also carries one line of its reasoning forward (`NOTE:`), and an
+  incomplete run's answer ends with a handoff (reads, writes, why it stopped) so the next run resumes instead of
+  re-surveying. A redirect to `/dev/null` is a quiet diagnostic, not a destructive
   system-path write, and does not stage in Guard. A resumed conversation's linked worktree seeds the
   run's touched set with its uncommitted files, so the verifier and the commit include work a
   previous run left behind; the primary checkout and a person's own repo are not swept in.

@@ -219,6 +219,12 @@ Tools:
   `terminal` call may chain a whole survey, so several reads cost one turn. A
   write task also has a survey budget: six read-only turns earn a warning and
   twelve refuse a read-only reply (a shell survey included); a write, patch, bump or commit resets it.
+  Only read-only turns advance it (checks and refused turns do not; a
+  build-shaped `terminal` is a check, a survey-shaped one a look), two
+  refusals in a row end the run, and the limits are configurable per
+  conversation or house-wide. Each turn's reasoning leaves one `NOTE:` line
+  for the next turn, and an incomplete run's final answer carries a handoff
+  (reads/writes/why it stopped) into the next run.
   A redirect to `/dev/null` is not staged as a system-path write. A resumed
   conversation's linked worktree seeds the run's touched set with its
   uncommitted files, so the commit includes the prior run's work instead of
