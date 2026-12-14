@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-14
 
+- v0.1.5840 - music: the playing row stops glaring on a dark theme
 - v0.1.5839 - workspaces: the panel takes the desktop menu and carries Reload page
 - v0.1.5838 - desktop: window moves and fullscreen notify the floating Jawn at once
 - v0.1.5837 - music: keep the engine picture on the window when it moves

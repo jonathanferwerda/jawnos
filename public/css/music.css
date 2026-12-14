@@ -31,7 +31,7 @@ html, body {
 	border-width: 3px;
 	
 }
-.playing { border: solid; border-radius:2%; z-index:1100; background-color: yellow }
+.playing { border: solid; border-radius:2%; z-index:1100; }
 .hidden { display: none }
 #timer { position:absolute; top: 20px; left: 450%; top: 55%; z-index: 1200;}
 .lettering { z-index: 3100; padding-top: 5px; padding-bottom: 5px; height: 28px; border-radius: 10px; text-align: center; }
@@ -645,6 +645,11 @@ body.dark_theme .music_cfg_drawer {
 }
 
 #music .music_track.playing {
+	/* the playing row is marked by the accent edge and inset bar; the old
+	   legacy .playing rule filled the whole card yellow, which glared on a
+	   dark theme. A quiet wash of the same accent keeps it readable in both. */
+	background-color: rgba(255, 207, 46, 0.14);
+	background-color: color-mix(in srgb, var(--music-accent) 16%, transparent);
 	border-color: var(--music-accent);
 	box-shadow: inset 4px 0 0 var(--music-accent), 0 0 0 1px var(--music-accent);
 }

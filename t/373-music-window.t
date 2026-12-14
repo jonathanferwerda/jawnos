@@ -354,6 +354,10 @@ unlike($rows_tpl, qr/style="background-color:/,
 	'a track row does not paint a per-file background');
 unlike($rows_tpl, qr/colour="<%=/,
 	'nor carry the old manager colour on its hidden row');
+unlike($css, qr/\.playing \{[^}]*background-color: yellow/,
+	'the legacy playing rule no longer fills a selected row bright yellow');
+like($css, qr/#music \.music_track\.playing \{[^}]*background-color: rgba\(255, 207, 46, 0\.14\);[^}]*background-color: color-mix\(in srgb, var\(--music-accent\) 16%, transparent\);/s,
+	'the playing row takes a quiet wash of the theme accent');
 unlike($rows_tpl, qr/include \x27apps\/music\/track_description\x27/,
 	'the row partial does not inline the details panel');
 like($desc_tpl, qr/class="track_description"/, 'the details partial is still the one card source');
