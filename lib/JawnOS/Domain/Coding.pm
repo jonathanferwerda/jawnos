@@ -810,6 +810,7 @@ sub coding_conversation_delete_local {
 		# A conversation deleted starts fresh if the name is ever used again; spend
 		# from the deleted thread stays in the ledger but is not the new one's.
 		&subs::coding_conversation_epoch_bump($name) if $kind eq 'coding';
+		&subs::agent_store_window_forget($name) if $kind eq 'coding';
 	};
 	return 1;
 }
@@ -1380,6 +1381,9 @@ sub coding_conversation_compact {
 		@keep,
 	);
 	&Manager::coding_conversation_save($conversation, \@next);
+	# The compacted thread replaces the history the carried window was taken
+	# from, so that window must not be replayed into the next run.
+	eval { &subs::agent_store_window_forget($conversation) };
 	return {
 		ok        => 1,
 		compacted => 1,
@@ -2489,6 +2493,47 @@ sub coding_window_turn {
 	return $head . $marker . $body;
 }
 
+# The lines a run sends as its history, and the thread count that history
+# carries. With a window carried from the previous run (AgentStore keeps the
+# text under database/coding-runs/windows), the run starts from that text and
+# appends only the thread turns saved since `turns`, so its request extends the
+# last one: the provider's prefix cache reaches the prior pass and the
+# observations it gathered are still in the prompt. Without one - a first run,
+# a compacted or forgotten thread, or a window more than 40 turns behind - it
+# falls back to the recent thread, as before. The task is appended last either
+# way; the returned count is the thread size after the caller saves it, which is
+# what the next run's window cursor will be.
+sub coding_thread_lines {
+	my ($carried, $remembered, $task) = @_;
+	$task = '' unless defined $task && !ref $task;
+	my @thread = ref $remembered eq 'ARRAY' ? @{$remembered} : ();
+	my $count = scalar @thread;
+	my $from = $count > 40 ? $count - 40 : 0;
+	my $base = '';
+	if (ref $carried eq 'HASH'
+		&& defined $carried->{'text'} && !ref $carried->{'text'} && length $carried->{'text'}
+		&& defined $carried->{'turns'} && !ref $carried->{'turns'} && "$carried->{'turns'}" =~ /^\d+$/) {
+		my $at = $carried->{'turns'} + 0;
+		# A compacted or forgotten thread is shorter than the window records, so
+		# the window belongs to a history that no longer exists. A window more
+		# than 40 turns behind is not worth carrying either: the run rebuilds
+		# from the recent thread instead of replaying a stale one.
+		if ($at <= $count && $count - $at <= 40) {
+			$from = $at;
+			$base = $carried->{'text'};
+		}
+	}
+	my @lines = length $base ? split(/\n/, $base) : ();
+	foreach my $m ( @thread[ $from .. $#thread ] ) {
+		next unless ref $m eq 'HASH';
+		next unless defined $m->{'content'} && length $m->{'content'};
+		push @lines, (($m->{'role'} || 'user') eq 'user' ? 'USER: ' : 'AGENT: ') . $m->{'content'};
+	}
+	push @lines, 'USER: ' . $task;
+	push @lines, 'TASK: ' . $task;
+	return (\@lines, $count + 1);
+}
+
 # The model window from the run's line stream. Returns { text, chars, full_chars,
 # steps, keep_from, elided, omitted, capped, trimmed }. `cap` may be overridden
 # for a test; `keep_from` carries the first turn still sent whole across calls;
@@ -2529,9 +2574,11 @@ sub coding_model_window {
 	$keep_from = 0 if $keep_from < 0;
 	$keep_from = $n if $keep_from > $n;
 	# The task is the one line the window must never lose; a history long
-	# enough to crowd the steps gives up its oldest turns instead.
+	# enough to crowd the steps gives up its oldest turns instead. A carried
+	# window puts the newest task after the steps it follows, not in the head,
+	# so the newest TASK line anywhere in the stream is the one to keep.
 	my $task_line = '';
-	foreach my $l ( reverse @head ) { if ($l =~ /^TASK: /) { $task_line = $l; last } }
+	foreach my $l ( reverse @in ) { if ($l =~ /^TASK: /) { $task_line = $l; last } }
 	my $head_text = join("\n", @head);
 	my $head_room = int($cap / 2);
 	if (length($head_text) > $head_room) {
@@ -4393,17 +4440,22 @@ sub coding_run_job {
 		# one that misses the cache, and compaction waits for a real overflow.
 		my $window_cap = &coding_window_cap_for($model, length $system_full, $thinking);
 		my $window_keep_from = 0;
+		# The history text the last call sent. The pass hands it to the next run
+		# in this thread, so its observations (and the provider's cache) survive.
+		my $history_sent = '';
 		my @lines;
 		# The store keeps up to 200 turns; the prompt only needs the recent thread,
-		# so an old conversation cannot grow the model call without bound.
-		my $context = scalar @{$remembered} > 40
-			? [ @{$remembered}[ -40 .. -1 ] ]
-			: $remembered;
-		foreach my $m ( @{$context} ) {
-			next unless $m->{'content'};
-			push @lines, (($m->{'role'} || 'user') eq 'user' ? 'USER: ' : 'AGENT: ') . $m->{'content'};
-		}
-		push @lines, 'TASK: ' . $task;
+		# so an old conversation cannot grow the model call without bound. A
+		# carried window already holds the thread it was captured from.
+		# A follow-up run starts from the previous run's carried window, not
+		# from the thread alone: its prompt then extends the last request byte
+		# for byte, so the provider's prefix cache reaches the prior pass and
+		# the observations that pass gathered stay in the prompt. A compaction,
+		# a forgotten thread, or a window too far behind falls back to the
+		# recent thread.
+		my $carried = eval { &subs::agent_store_window_load($conversation) };
+		my ($thread_lines, $window_turns) = &coding_thread_lines($carried, $remembered, $task);
+		@lines = @{$thread_lines};
 		# The ask joins the thread before the model runs, not only at the end: a
 		# worker that dies mid-run (a reboot, a kill) must leave the task visible
 		# to another device, and the rail must list a new conversation while it is
@@ -4570,6 +4622,7 @@ sub coding_run_job {
 			my $window_now = sub {
 				my $w = &coding_model_window(\@lines, { protect => [ keys %staged_turn ], cap => $window_cap, keep_from => $window_keep_from });
 				$window_keep_from = $w->{'keep_from'} if defined $w->{'keep_from'};
+				$history_sent = $w->{'text'};
 				if ($w->{'trimmed'} && !$window_counted++) {
 					$state->{'window_trim'} = &coding_window_trim_note(
 						$state->{'window_trim'}, $w->{'full_chars'}, $w->{'chars'});
@@ -5165,6 +5218,15 @@ sub coding_run_job {
 				$final = $action->{'text'} // '';
 				last;
 			}
+		}
+		# Hand the next run in this thread the window this pass ended with. It is
+		# the last request's history (the final answer is appended to the thread
+		# below, so it is not in this text) plus the thread count it already
+		# carries. A run that never called the model leaves the previous window
+		# in place; a compaction, a forget, or a thread that shrank past the
+		# cursor makes the reader ignore it.
+		if (length $history_sent) {
+			eval { &subs::agent_store_window_save($conversation, $history_sent, $window_turns, $id) };
 		}
 		# A run that used its whole budget without a final answer is not a
 		# success: say so, or the panel would show the last step as if the work

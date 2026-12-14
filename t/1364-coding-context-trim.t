@@ -4,8 +4,9 @@
 #           observations only on a real overflow while the run record keeps
 #           them whole, with a sticky elision boundary that makes the prompt
 #           append-only between compactions, a cap sized from the role's context
-#           and a staged action kept verbatim; and the trim counters the run
-#           view carries and the panel's window line draws.
+#           and a staged action kept verbatim; the window a pass hands to the
+#           next pass so a follow-up run extends the last request; and the trim
+#           counters the run view carries and the panel's window line draws.
 
 use strict;
 use warnings;
@@ -22,6 +23,7 @@ my $root = "$FindBin::Bin/..";
 
 require JawnOS::Domain::Coding;
 require JawnOS::Domain::Loader;
+require JawnOS::Domain::AgentStore;
 require "$root/lib/JawnOS/Manager/Part29.pm";
 
 # ---- the protocols: full on the first call, a digest after it ---------------
@@ -63,6 +65,17 @@ my $loader_src = read_file("$root/lib/JawnOS/Domain/Loader.pm");
 unlike($loader_src, qr/coding_protocols_call/, 'the removed swap is out of the domain map');
 like($loader_src, qr/coding_window_label coding_window_summary coding_window_budget coding_window_cap_for coding_window_trim_note coding_model_window/,
 	'and the window helpers are in it');
+like($loader_src, qr/coding_thread_lines/, 'the thread/window seam is in the domain map');
+like($loader_src, qr/agent_store_window_save agent_store_window_load agent_store_window_forget/,
+	'and the window store is in the AgentStore map');
+like($coding_src, qr/agent_store_window_load\(\$conversation\)/,
+	'a run reads the carried window before it builds its history');
+like($coding_src, qr/agent_store_window_save\(\$conversation, \$history_sent, \$window_turns, \$id\)/,
+	'and hands its own window to the next pass');
+like($coding_src, qr/agent_store_window_forget\(\$conversation\)/,
+	'a compaction drops the window it replaced');
+like(read_file("$root/lib/JawnOS/Domain/AgentStore.pm"), qr/sub agent_store_window_save\b/,
+	'the store keeps one window per conversation');
 
 # ---- the window: old observations elided, the record whole ------------------
 my $filler = 'x' x 400;
@@ -132,6 +145,61 @@ like($stream, qr/OBS-1-TAIL/, 'the run stream itself keeps every byte');
 my $staged = subs::coding_model_window(\@lines, { protect => [1], cap => 11000 });
 like($staged->{text}, qr/OBS-2-TAIL/, 'a staged step stays verbatim while the rest elide');
 unlike($staged->{text}, qr/OBS-1-TAIL/, 'its neighbours still elide');
+
+# ---- a pass hands its window to the next pass -------------------------------
+# A conversation's follow-up run starts from the previous run's history text,
+# not from the thread alone: the request extends the last request, so the
+# provider's prefix cache reaches the prior pass and its observations stay in
+# the prompt.
+my $thread = [ { role => 'user', content => 'first ask' } ];
+my ($pass1, $carry1) = subs::coding_thread_lines(undef, $thread, 'task one');
+is($carry1, 2, 'a first pass records the thread once its task is saved');
+is_deeply([ @{$pass1}[ -2 .. -1 ] ], [ 'USER: task one', 'TASK: task one' ],
+	'the task is the last thing the first pass sends');
+my $win1 = subs::coding_model_window($pass1, { cap => 1_000_000 });
+
+# The caller saves the task and, when the pass ends, the answer to the thread.
+push @{$thread}, { role => 'user', content => 'task one' };
+push @{$thread}, { role => 'assistant', content => 'first answer' };
+my ($pass2, $carry2) = subs::coding_thread_lines(
+	{ text => $win1->{text}, turns => $carry1 }, $thread, 'task two');
+my $win2 = subs::coding_model_window($pass2, { cap => 1_000_000 });
+is(index($win2->{text}, $win1->{text}), 0,
+	'the second pass extends the first pass window byte for byte');
+like($win2->{text}, qr/^AGENT: first answer$/m, 'it carries the answer saved since');
+like($win2->{text}, qr/^TASK: task two$/m, 'and appends the new task last');
+is($carry2, 4, 'the next cursor includes the new task');
+
+# A compacted or forgotten thread is shorter than the window's cursor: the
+# window belongs to a history that no longer exists, so rebuild from the thread.
+my ($pass3) = subs::coding_thread_lines(
+	{ text => 'OLD-WINDOW', turns => 9 }, $thread, 'task three');
+unlike(join("\n", @{$pass3}), qr/OLD-WINDOW/, 'a compacted thread drops the stale window');
+like(join("\n", @{$pass3}), qr/^AGENT: first answer$/m, 'and still carries the thread');
+
+# A window more than 40 turns behind is not worth replaying either.
+my @long_thread = map { { role => ($_ % 2 ? 'assistant' : 'user'), content => "turn $_" } } 1 .. 60;
+my ($pass4) = subs::coding_thread_lines(
+	{ text => 'OLD-WINDOW', turns => 1 }, \@long_thread, 'task four');
+unlike(join("\n", @{$pass4}), qr/OLD-WINDOW/, 'a window 40+ turns behind is dropped');
+unlike(join("\n", @{$pass4}), qr/^USER: turn 1$/m, 'and the old thread head is not replayed');
+
+# The window lives beside the run transcripts, one file per conversation.
+{
+	local $ENV{JAWNOS_CODING_TRANSCRIPT_DIR} = "$tmp/windows-store";
+	ok(subs::agent_store_window_save('conv-a', "HISTORY\nTASK: x", 3, 42),
+		'a window is saved');
+	my $back = subs::agent_store_window_load('conv-a');
+	ok(ref $back eq 'HASH', 'and reads back');
+	is($back->{'text'}, "HISTORY\nTASK: x", 'with the exact text');
+	is($back->{'turns'}, 3, 'and its thread cursor');
+	ok(-f "$tmp/windows-store/windows/conv-a.json", 'in the conversation windows directory');
+	ok(subs::agent_store_window_forget('conv-a'), 'it can be forgotten');
+	is(subs::agent_store_window_load('conv-a'), undef, 'and is then absent');
+	is(subs::agent_store_window_forget('conv-a'), 1, 'forgetting an absent window is the goal state');
+	is(subs::agent_store_window_load('../etc/passwd'), undef,
+		'a name that is not a conversation key reads nothing');
+}
 
 # ---- the hard cap ----------------------------------------------------------
 my $capped = subs::coding_model_window(\@lines, { cap => 6000 });

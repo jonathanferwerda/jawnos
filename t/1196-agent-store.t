@@ -435,8 +435,10 @@ sub fake_rows {
 		'and the durable write gets the compact copy, not a second full encode');
 	like(sub_body($coding, 'coding_run_state_load'), qr/agent_store_run_load\(\$id\)/,
 		'a missing snapshot falls back to the store');
-	like(sub_body($coding, 'coding_run_job'), qr/-40 \.\. -1/,
-		'the model context keeps the newest 40 remembered turns');
+	like(sub_body($coding, 'coding_thread_lines'), qr/\$count > 40 \? \$count - 40/,
+		'the window fallback keeps the newest 40 remembered turns');
+	like(sub_body($coding, 'coding_run_job'), qr/agent_store_window_load\(\$conversation\)/,
+		'and a run reads the window the previous pass carried');
 }
 
 # ---- a live run table that predates the uuid column ------------------------

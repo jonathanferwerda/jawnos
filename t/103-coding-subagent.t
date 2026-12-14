@@ -361,6 +361,10 @@ sub run_fake_job {
 		local *subs::jawn_version = sub { '9.9.9' };
 		local *Manager::coding_conversation_load = sub { [] };
 		local *Manager::coding_conversation_save = sub { 1 };
+		# The pass window is a per-conversation file; a subagent test does not
+		# exercise the carry, so keep it out of the tree.
+		local *subs::agent_store_window_load = sub { undef };
+		local *subs::agent_store_window_save = sub { 1 };
 		local *Manager::coding_system_prompt = sub { 'system' };
 		local *Manager::coding_execute = sub {
 			my ($c, $action) = @_;
@@ -649,6 +653,10 @@ sub run_fake_job {
 		local *subs::jawn_version = sub { '9.9.9' };
 		local *Manager::coding_conversation_load = sub { [] };
 		local *Manager::coding_conversation_save = sub { 1 };
+		# The pass window is a per-conversation file; a subagent test does not
+		# exercise the carry, so keep it out of the tree.
+		local *subs::agent_store_window_load = sub { undef };
+		local *subs::agent_store_window_save = sub { 1 };
 		local *Manager::coding_system_prompt = sub { 'system' };
 		local *Manager::coding_execute = sub {
 			my ($c, $action, $touched) = @_;
@@ -725,6 +733,10 @@ sub run_fake_job {
 		local *subs::jawn_version = sub { '9.9.9' };
 		local *Manager::coding_conversation_load = sub { [] };
 		local *Manager::coding_conversation_save = sub { 1 };
+		# The pass window is a per-conversation file; a subagent test does not
+		# exercise the carry, so keep it out of the tree.
+		local *subs::agent_store_window_load = sub { undef };
+		local *subs::agent_store_window_save = sub { 1 };
 		local *Manager::coding_system_prompt = sub { 'system' };
 		local *Manager::coding_execute = sub { 'ok' };
 		local *Manager::agent_registry_note = sub { { title => 'A title' } };

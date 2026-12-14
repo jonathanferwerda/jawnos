@@ -380,6 +380,102 @@ sub agent_store_transcript_truncate {
 	return (-e $path) ? 0 : 1;
 }
 
+# The conversation's carried model window, beside the run transcripts: the
+# history text a run last sent (the system prompt is not in it), the thread
+# count that text already carries, and the run that wrote it. A follow-up run
+# starts from this text and appends only the turns saved since, so its request
+# extends the previous run's request instead of rebuilding the context from the
+# thread; the provider's prefix cache reaches the prior pass and the
+# observations it gathered stay in the prompt. A compacted or forgotten thread
+# is shorter than `turns`, so the reader ignores the file and rebuilds from the
+# thread. This is derived data: a missing or unreadable file never blocks a run.
+sub agent_store_window_dir {
+	my $dir = &agent_store_transcript_dir();
+	return undef unless defined $dir && length $dir;
+	return $dir . '/windows';
+}
+
+# The window file of one conversation ("<dir>/windows/<name>.json"), or undef
+# for a name that is not the sanitized conversation key: the name becomes a file
+# name, so nothing else reaches it.
+sub agent_store_window_path {
+	my ($name) = @_;
+	return undef unless defined $name && !ref $name && $name =~ /^[A-Za-z0-9_-]+$/;
+	my $dir = &agent_store_window_dir();
+	return undef unless defined $dir && length $dir;
+	return $dir . '/' . $name . '.json';
+}
+
+# Replace the conversation's window in one rename, so a reader never sees half
+# a JSON document. Like the transcript, it must never take a save down.
+sub agent_store_window_save {
+	my ($name, $text, $turns, $run) = @_;
+	return 0 unless defined $text && !ref $text;
+	my $path = &agent_store_window_path($name);
+	return 0 unless defined $path && length $path;
+	$turns = (defined $turns && !ref $turns && "$turns" =~ /^\d+$/) ? $turns + 0 : 0;
+	$run = '' unless defined $run && !ref $run;
+	my $dir = &agent_store_window_dir();
+	return 0 unless defined $dir && length $dir;
+	my $ok = eval {
+		unless (-d $dir) {
+			make_path($dir, { mode => 0700 });
+			return 0 unless -d $dir;
+		}
+		my $json = encode_json({
+			v     => 1,
+			text  => $text,
+			turns => $turns,
+			run   => "$run",
+			at    => &_agent_store_now(),
+		});
+		my $tmp = $path . '.tmp.' . $$;
+		open my $fh, '>', $tmp or return 0;
+		my $wrote = print $fh $json;
+		my $closed = close $fh;
+		unless ($wrote && $closed) { unlink $tmp; return 0 }
+		chmod 0600, $tmp;
+		unless (rename $tmp, $path) { unlink $tmp; return 0 }
+		1;
+	};
+	return $ok ? 1 : 0;
+}
+
+# The conversation's window, or undef when there is none (or it cannot decode).
+# `text` is the history the last run sent; `turns` is the thread count already
+# in it, so the caller appends only turns at that index and later.
+sub agent_store_window_load {
+	my ($name) = @_;
+	my $path = &agent_store_window_path($name);
+	return undef unless defined $path && length $path && -f $path;
+	my $win = eval {
+		open my $fh, '<', $path or return undef;
+		local $/;
+		my $json = <$fh>;
+		close $fh;
+		my $decoded = decode_json($json);
+		return undef unless ref $decoded eq 'HASH';
+		return undef unless defined $decoded->{'text'} && !ref $decoded->{'text'}
+			&& length $decoded->{'text'};
+		return undef unless defined $decoded->{'turns'} && !ref $decoded->{'turns'}
+			&& "$decoded->{'turns'}" =~ /^\d+$/;
+		$decoded->{'turns'} = $decoded->{'turns'} + 0;
+		$decoded;
+	};
+	return ref $win eq 'HASH' ? $win : undef;
+}
+
+# Removing an absent window is the goal state, so it answers 1.
+sub agent_store_window_forget {
+	my ($name) = @_;
+	my $path = &agent_store_window_path($name);
+	return 0 unless defined $path && length $path;
+	return 1 unless -e $path;
+	my $ok = eval { unlink $path; 1 };
+	return 0 unless $ok;
+	return (-e $path) ? 0 : 1;
+}
+
 sub agent_store_run_save {
 	my ($id, $state, $json) = @_;
 	return 0 unless defined $id && $id =~ /^[0-9]+$/ && ref $state eq 'HASH';

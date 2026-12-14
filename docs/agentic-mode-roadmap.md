@@ -810,3 +810,21 @@ been exercised. Before this is called done, in the real JawnOS WebUI:
   (`t/1196`, `t/100`). The duplicate was two processes on one machine — the
   manager and the worker — not the laptop's IDE client; `agent_run.host` was
   `local` and every call carried one machine hash.
+
+- 2026-12-14 — A pass hands its window to the next pass (worktree
+  `coding-cache-pass`). A run rebuilt its prompt from the USER/AGENT thread
+  alone, so a follow-up run dropped the `ACTION:`/`OBSERVATION:` stream where
+  the files it had read lived: the next run started at the system prompt
+  (~6.8k cached tokens, 84%) and surveyed `Part14.pm`, `Part21.pm` and
+  `music.js` again (runs 230→231, 231→232). `coding_thread_lines` now seeds a
+  run from the window the previous run ended with — the last request's history
+  text, kept by `AgentStore` under `database/coding-runs/windows/<conversation>.json`
+  with the thread count it already carries — and appends only the turns saved
+  since, so the request extends the last one and the provider's prefix cache
+  reaches the prior pass. A compacted or forgotten thread (shorter than the
+  cursor) and a window more than 40 turns behind fall back to the recent
+  thread, so compaction stays the only shrinker; the final answer is still
+  appended to the thread and is not duplicated in the carried text.
+  `t/1364` covers the byte-for-byte second pass, the stale-window fallbacks and
+  the store round-trip; `t/100` runs two passes and proves the second still
+  sees the first's observation.

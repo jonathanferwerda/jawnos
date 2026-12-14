@@ -57,7 +57,7 @@ like($agent_js, qr/ollama: 'Ollama \(local\)'/,
 	my $job = sub_body($coding, 'coding_run_job');
 	my $user_pushes = () = $job =~ /push \@\{\$remembered\}, \{ role => 'user'/g;
 	is($user_pushes, 1, 'the ask joins the thread exactly once');
-	like($job, qr/push \@lines, 'TASK: ' \. \$task;.{0,400}?&Manager::coding_conversation_save\(/s,
+	like($job, qr/coding_thread_lines\(\$carried, \$remembered, \$task\).{0,600}?push \@\{\$remembered\}, \{ role => 'user'.{0,300}?&Manager::coding_conversation_save\(/s,
 		'the ask is saved before the first model turn, so a dead worker loses no ask');
 	like($job, qr/The ask joins the thread before the model runs/,
 		'the reason is written down next to the save');

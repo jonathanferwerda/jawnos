@@ -155,7 +155,8 @@ like($why, qr/…$/, 'the reasoning trim is marked');
 }
 
 sub run_fake_job {
-	my ($responder, $execute, $remembered, $turn_max, $note_uuid, $pen_uuid) = @_;
+	my ($responder, $execute, $remembered, $turn_max, $note_uuid, $pen_uuid, $window_store) = @_;
+	my $window = ref $window_store eq 'HASH' ? $window_store : {};
 	my %state;
 	my $calls = 0;
 	my $prompt = '';
@@ -209,6 +210,17 @@ sub run_fake_job {
 		local $subs::coding_conversation_repo = sub { $root };
 		local *Manager::coding_conversation_load = sub { ref $remembered eq 'ARRAY' ? [ @{$remembered} ] : [] };
 		local *Manager::coding_conversation_save = sub { 1 };
+		# The pass window is a derived file on the box; keep it in memory here so
+		# a test can hand one pass's window to the next.
+		local *subs::agent_store_window_load = sub {
+			my ($name) = @_;
+			return $window->{$name} ? { %{ $window->{$name} } } : undef;
+		};
+		local *subs::agent_store_window_save = sub {
+			my ($name, $text, $turns) = @_;
+			$window->{$name} = { text => $text, turns => $turns };
+			return 1;
+		};
 		local *Manager::coding_system_prompt = sub { 'system' };
 		local *Manager::coding_execute = $execute || sub { 'read 42 bytes' };
 		local *Manager::agent_registry_note = sub { { title => 'A title' } };
@@ -300,6 +312,39 @@ sub run_fake_job {
 	is($state->{'title'}, 'A title', 'the registry title is carried back');
 	is($state->{'version'}, '9.9.9', 'the version is carried back');
 	ok($job->{'done'} && !$job->{'error'}, 'the Minion job is finished');
+}
+
+# --- a follow-up pass inherits the previous pass's working context ---------
+# The pass hands its model window to the next run in the thread, so the prompt
+# extends the last request: the provider's cache can reach it and the files the
+# first pass read are still there instead of being surveyed again.
+{
+	my %window;
+	my $thread = [
+		{ role => 'user', content => 'earlier ask' },
+		{ role => 'assistant', content => 'earlier answer' },
+	];
+	my $n = 0;
+	my ($state1, $job1, $calls1) = run_fake_job(sub {
+		$n++;
+		return $n <= 2
+			? ('{"action":"read","path":"AGENTS.md"}', undef)
+			: ('{"action":"done","text":"first done"}', undef);
+	}, undef, $thread, undef, undef, undef, \%window);
+	ok(exists $window{'selftest'}, 'a finished pass saves the window it ended with');
+	like($window{'selftest'}{'text'}, qr/OBSERVATION: read 42 bytes/,
+		'including the observation it gathered');
+	# The real caller saves the task and the answer to the thread; the stub
+	# conversation store hands the run a copy, so mirror that here.
+	push @{$thread}, { role => 'user', content => 'do it' };
+	push @{$thread}, { role => 'assistant', content => 'first done' };
+	my ($state2, $job2, $calls2, $prompt2) = run_fake_job(
+		sub { ('{"action":"done","text":"second done"}', undef) },
+		undef, $thread, undef, undef, undef, \%window);
+	like($prompt2, qr/OBSERVATION: read 42 bytes/,
+		'the follow-up pass still sees the observation the first one gathered');
+	like($prompt2, qr/^AGENT: first done$/m, 'and the answer saved between the passes');
+	like($prompt2, qr/^TASK: do it$/m, 'with the task it is continuing');
 }
 
 {
@@ -470,7 +515,10 @@ like($domain, qr/coding-queue\.db/, 'the queue has a file the master reload does
 	like($body, qr/coding_run_cancel_requested\(\$id\)/, "the stop flag is read between model turns");
 	like($body, qr/coding_conversation_save/, 'the finished turn joins the remembered conversation');
 	like($body, qr/agent_registry_note/, 'the agents list learns the run');
-	like($body, qr/\-40 \.\. \-1/, 'the model context is bounded to the last 40 remembered turns');
+	like($body, qr/coding_thread_lines\(\$carried, \$remembered, \$task\)/,
+		'the history is seeded from the carried window and the thread');
+	like(sub_body($domain, 'coding_thread_lines'), qr/\$count > 40 \? \$count - 40/,
+		'the fallback still bounds the model context to the newest 40 remembered turns');
 	like($body, qr/my \$timed_model = sub/, 'each model call is timed as it is made');
 	like($body, qr/\$step->\{'ms'\} = \$tool_ms/, 'and each step keeps how long its tool took');
 	like($body, qr/version\s*=>\s*&subs::jawn_version\(\)/,
