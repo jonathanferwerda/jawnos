@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-14
 
+- v0.1.5925 - windows: pause a covered window's visual
 - v0.1.5924 - music: the window cache follows the video setting, so engine audio is not pinned to browser
 - v0.1.5923 - help: the voice card follows touch, not a sensor
 - v0.1.5922 - phone companion: fall back to whisper.cpp and stop the sensor drain

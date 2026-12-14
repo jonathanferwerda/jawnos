@@ -34,6 +34,10 @@ function windowStacker(app, raise) {
 
 	if (app) {
 		var target = $('.wind[app="' + app + '"]').get(0);
+		// A press on a covered window's tab is the person bringing it back:
+		// restore its content now, so the raise paints the app, not a frame
+		// that the next sweep would keep paused while the cover is leaving.
+		if (target) { jawnosWindowVisualWake(target); }
 		if (!target || order.length < 2) { return; }
 		// the walk stays inside the deck the press was made in, and brings that
 		// deck forward; the other decks keep their own order
@@ -848,6 +852,123 @@ function jawnosWindowsOnScreen() {
 		}
 	});
 	return { onScreen: onScreen, top: top, topWindow: topWindow, byKey: byKey, byApp: byApp };
+}
+
+/* --- the visual a person can actually see --------------------------------
+ *
+ * A window can still be the front of the stack and yet have nothing of it on
+ * the glass: a panel, another window, the desk's own background or a covered
+ * workspace sits over it. The app inside keeps its timer, video or canvas
+ * running, and on a phone that paint is the largest steady cost. The frame
+ * stays where it is (and stays hit-testable); only .window_contents pauses.
+ * The next sweep samples the content box: while the window or one of its
+ * children is the top thing under a sample point, the content is visible and
+ * runs; when a cover is over every point, the content is hidden and the app is
+ * told, so a canvas or an animation loop can stop too. Bringing the window
+ * forward calls the wake, which restores the content before the next paint.
+ */
+var jawnosVisualSweepTimer = null;
+
+function jawnosWindowContentBox(win) {
+	var content = win.querySelector ? win.querySelector('.window_contents') : null;
+	var rect = (content && content.getBoundingClientRect) ? content.getBoundingClientRect() : null;
+	if (!rect || rect.width < 2 || rect.height < 2) {
+		rect = win.getBoundingClientRect ? win.getBoundingClientRect() : null;
+	}
+	return rect;
+}
+
+function jawnosWindowActuallyVisible(win) {
+	if (!win || !document || document.hidden) { return false; }
+	var $win = $(win);
+	if (!$win.length || !$win.is(':visible') || $win.hasClass('jawnos_ws_away')) { return false; }
+	if (($win.attr('ws_visible') || '') === 'no') { return false; }
+	var rect = jawnosWindowContentBox(win);
+	if (!rect) { return false; }
+	var vw = window.innerWidth || document.documentElement.clientWidth || 0;
+	var vh = window.innerHeight || document.documentElement.clientHeight || 0;
+	if (!vw || !vh || rect.bottom <= 0 || rect.right <= 0 || rect.top >= vh || rect.left >= vw) {
+		return false;
+	}
+	var xs = [rect.left + rect.width * 0.2, rect.left + rect.width * 0.5, rect.left + rect.width * 0.8];
+	var ys = [rect.top + rect.height * 0.2, rect.top + rect.height * 0.5, rect.top + rect.height * 0.8];
+	for (var i = 0; i < xs.length; i++) {
+		for (var j = 0; j < ys.length; j++) {
+			var x = Math.max(0, Math.min(vw - 1, xs[i]));
+			var y = Math.max(0, Math.min(vh - 1, ys[j]));
+			var hit = document.elementFromPoint(x, y);
+			if (hit && (hit === win || win.contains(hit))) { return true; }
+		}
+	}
+	return false;
+}
+
+function jawnosWindowVisualSet(win, paused) {
+	if (!win) { return; }
+	var $win = $(win);
+	if ($win[0].__jawnosVisualPaused === !!paused) { return; }
+	$win[0].__jawnosVisualPaused = !!paused;
+	$win.toggleClass('jawnos_visual_paused', !!paused);
+	$win.attr('data-jawnos-visible', paused ? 'no' : 'yes');
+	if (paused) {
+		$win.find('video,audio').each(function () {
+			if (!this.paused) {
+				this.__jawnosVisualWasPlaying = true;
+				try { this.pause(); } catch (e) { /* the clip is already gone */ }
+			}
+		});
+	}
+	else {
+		$win.find('video,audio').each(function () {
+			if (this.__jawnosVisualWasPlaying) {
+				this.__jawnosVisualWasPlaying = false;
+				try {
+					var played = this.play();
+					if (played && played.catch) { played.catch(function () { }); }
+				} catch (e) { /* a resumed clip may still be refused */ }
+			}
+		});
+	}
+	try {
+		win.dispatchEvent(new CustomEvent('jawnos:window-visibility', {
+			bubbles: true,
+			detail: { window: win, app: $win.attr('app') || '', visible: !paused }
+		}));
+	} catch (e) { /* an app that has no listener simply paints when shown */ }
+}
+
+function jawnosWindowVisualWake(win) {
+	if (!win) { return; }
+	jawnosWindowVisualSet(win, false);
+	setTimeout(jawnosWindowVisibilitySweep, 350);
+}
+
+function jawnosWindowVisibilitySweep() {
+	$('.wind').each(function () {
+		jawnosWindowVisualSet(this, !jawnosWindowActuallyVisible(this));
+	});
+}
+if (typeof window !== 'undefined') {
+	window.jawnosWindowVisibilitySweep = jawnosWindowVisibilitySweep;
+	window.jawnosWindowVisualWake = jawnosWindowVisualWake;
+}
+
+if (typeof window !== 'undefined' && typeof document !== 'undefined' && typeof $ === 'function') {
+	$(function () {
+		jawnosWindowVisibilitySweep();
+		if (jawnosVisualSweepTimer) { clearInterval(jawnosVisualSweepTimer); }
+		jawnosVisualSweepTimer = setInterval(jawnosWindowVisibilitySweep, 1000);
+	});
+	$(document).on('jawnos:windows-changed jawnos:workspace-changed', function () {
+		setTimeout(jawnosWindowVisibilitySweep, 100);
+	});
+	$(window).on('resize', function () { setTimeout(jawnosWindowVisibilitySweep, 120); });
+	$(document).on('pointerup', function () { setTimeout(jawnosWindowVisibilitySweep, 260); });
+	if (document.addEventListener) {
+		document.addEventListener('visibilitychange', function () {
+			setTimeout(jawnosWindowVisibilitySweep, 60);
+		});
+	}
 }
 
 // Place one background layer, writing only what actually changed. The view

@@ -1,0 +1,95 @@
+# tests-for: public/js/manager/windows/03_stack.js public/css/manager.css
+# covers:    A window that is front of the stack but fully covered by a panel,
+#            another window or the desk background pauses its app content and
+#            its media, dispatches jawnos:window-visibility, and restores it
+#            when the window is exposed or brought forward.
+
+use strict;
+use warnings;
+use utf8;
+
+use FindBin;
+use lib "$FindBin::Bin/lib", "t/lib", "$FindBin::Bin/../lib";
+use Test::More;
+use JawnOSTest;
+use File::Slurp qw(read_file);
+use File::Temp qw(tempfile);
+
+my $root = "$FindBin::Bin/..";
+my $js = read_file("$root/public/js/manager/windows/03_stack.js");
+my $css = read_file("$root/public/css/manager.css");
+
+like($js, qr/function jawnosWindowActuallyVisible\(/, 'a window is checked against the glass, not just the z stack');
+like($js, qr/document\.elementFromPoint\(/, 'the check samples what is actually on top');
+like($js, qr/function jawnosWindowVisualSet\(/, 'the content has an explicit pause and resume');
+like($js, qr/jawnos_visual_paused/, 'the paused state is a class the CSS can see');
+like($js, qr/jawnos:window-visibility/, 'the app is told when its window is hidden and shown');
+like($js, qr/function jawnosWindowVisualWake\(/, 'bringing a window forward restores it before the next paint');
+like($js, qr/jawnosWindowVisualWake\(target\)/, 'the window stacker wakes the target it raises');
+like($js, qr/setInterval\(jawnosWindowVisibilitySweep, 1000\)/, 'a slow sweep catches a cover that does not move the stack');
+like($js, qr/visibilitychange/, 'a hidden page pauses every window');
+like($js, qr/\.pause\(\)/, 'a playing video or audio clip is paused with the content');
+
+like($css, qr/\.wind\.jawnos_visual_paused > \.window_contents\s*\{[^}]*content-visibility:\s*hidden/s,
+	'the covered content stops rendering, while its frame stays');
+like($css, qr/\.wind\.jawnos_visual_paused > \.window_contents[^{]*\{[^}]*animation-play-state:\s*paused/s,
+	'and its CSS animations stop');
+
+my $node = (grep { -x $_ } map { "$_/node" } split /:/, ($ENV{PATH} || ''))[0];
+SKIP: {
+	skip 'node is needed to play the visibility check', 4 unless $node;
+
+	my ($fh, $harness) = tempfile(SUFFIX => '.js', UNLINK => 1);
+	print $fh <<'JS';
+const fs = require('fs');
+const src = fs.readFileSync(process.argv[2], 'utf8');
+function grab(name) {
+	const re = new RegExp('function ' + name + '\\([^)]*\\) \\{[\\s\\S]*?\\n\\}');
+	const m = src.match(re);
+	if (!m) { throw new Error('missing ' + name); }
+	return m[0];
+}
+let bad = 0;
+function check(ok, name) { if (!ok) { bad++; console.log('FAIL ' + name); } }
+try {
+	var fakeWin = {
+		getBoundingClientRect: function () { return { left: 0, top: 0, right: 100, bottom: 100, width: 100, height: 100 }; },
+		querySelector: function () { return null; },
+		contains: function () { return false; }
+	};
+	var document = {
+		hidden: false,
+		documentElement: { clientWidth: 100, clientHeight: 100 },
+		elementFromPoint: function () { return fakeWin; }
+	};
+	var window = { innerWidth: 100, innerHeight: 100 };
+	var $ = function () {
+		return {
+			length: 1,
+			is: function () { return true; },
+			hasClass: function () { return false; },
+			attr: function () { return 'yes'; }
+		};
+	};
+	eval(grab('jawnosWindowContentBox'));
+	eval(grab('jawnosWindowActuallyVisible'));
+	check(jawnosWindowActuallyVisible(fakeWin) === true, 'the window itself on top is visible');
+	document.elementFromPoint = function () { return {}; };
+	check(jawnosWindowActuallyVisible(fakeWin) === false, 'a cover over every sample point pauses it');
+	document.elementFromPoint = function () { return fakeWin; };
+	document.hidden = true;
+	check(jawnosWindowActuallyVisible(fakeWin) === false, 'a hidden page pauses it');
+	document.hidden = false;
+	fakeWin.getBoundingClientRect = function () { return { left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0 }; };
+	check(jawnosWindowActuallyVisible(fakeWin) === false, 'an off-screen window is not visible');
+}
+catch (e) { bad++; console.log('FAIL ' + e.message); }
+console.log(bad ? 'bad' : 'ok');
+process.exit(bad ? 1 : 0);
+JS
+	close $fh;
+	my $out = `$node $harness $root/public/js/manager/windows/03_stack.js 2>&1`;
+	is($? >> 8, 0, 'the visibility check follows the top element and the page state');
+}
+
+done_testing();

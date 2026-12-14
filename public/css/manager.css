@@ -1744,6 +1744,17 @@ body[data-window-effects="maximum"] {
    steps. */
 .window_contents,
 .window_drawer_contents { --panel: var(--window, #f7f7f7); }
+/* A window can be front of the stack and still have nothing on the glass; its
+   timer, video or canvas would keep painting behind the cover. The frame stays
+   (and stays hit-testable), the app content stops rendering and animating, and
+   the visibility sweep restores it when the window is exposed again. */
+.wind.jawnos_visual_paused > .window_contents {
+	content-visibility: hidden;
+}
+.wind.jawnos_visual_paused > .window_contents,
+.wind.jawnos_visual_paused > .window_contents * {
+	animation-play-state: paused !important;
+}
 /* Every window wears the same frame. It is an inset ring painted over the
    window (pointer-events: none, so nothing under it stops being clickable)
    rather than a real border on .wind: a border would be counted in the box and

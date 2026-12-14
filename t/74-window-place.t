@@ -119,7 +119,7 @@ like($storage, qr/if \(s\.w\) \{ w\.css\('width', '100%'\); \}/,
 	'and a delayed phone restore keeps its width a share of the glass');
 like($windows, qr/function windowTiledLeave\(win, float\)/, 'a window can leave the tile');
 like($stack, qr/function windowDeckOf\(win\)/, 'a phone window carries the deck it sits in');
-like($stack, qr/function windowStacker\(app, raise\)[\s\S]{0,1200}windowDeckOf\(el\) === deck/,
+like($stack, qr/function windowStacker\(app, raise\)[\s\S]{0,1800}windowDeckOf\(el\) === deck/,
 	'a walk stays inside the deck it was made in, and brings it forward');
 like($stack, qr/decks\.forEach\(function \(d\) \{ y\[d\] = windowTopLimit\(\); \}\)/,
 	'and every deck cascades from the desk\'s top');
