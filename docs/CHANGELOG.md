@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-14
 
+- v0.1.5952 - keep the coding thread alive when the model sends invalid JSON and correct it instead of stopping
 - v0.1.5950 - companion: gaze cells match the pre-rendered table, and the pushed character is the only voice for a face swap
 - v0.1.5947 - desktop: a drag stays where it is dropped, and the drop follows the pointer
 - v0.1.5945 - desktop: a fling is a throw under 500 ms, not the average speed

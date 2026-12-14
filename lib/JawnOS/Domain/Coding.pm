@@ -2526,8 +2526,18 @@ sub coding_run_subagent {
 				$act = &coding_parse_action($text) unless $err || !defined $text || !length $text;
 			}
 			unless ($act) {
-				die(($err || 'the model returned an incomplete JSON action') . "\n")
-					if &coding_looks_like_action($text);
+				# Invalid JSON does not stop the child's thread: its own reply goes
+				# into the history, it is told what went wrong, and it gets another
+				# turn to land one action object. Only the last turn ends it.
+				if (&coding_looks_like_action($text)) {
+					push @lines, 'ACTION: ' . $text;
+					push @lines, 'OBSERVATION: Your reply was not valid JSON, so no action ran (' . ($err || 'the reply was not one complete action object') . '). Reply with exactly one complete action object (a batch of read-only actions counts as one), on one line, and nothing else.';
+					if ($turns < $coding_child_turns) {
+						eval { $opt->{'on_delta'}->('text', '') } if ref $opt->{'on_delta'} eq 'CODE';
+						next;
+					}
+					die(($err || 'the model returned an incomplete JSON action') . "\n");
+				}
 				$record->{'final'} = &coding_unwrap_final($text);
 				last;
 			}
@@ -4182,11 +4192,25 @@ sub coding_run_job {
 				$action = &coding_parse_action($text) unless $err || !defined $text || !length $text;
 			}
 			unless ($action) {
+				# Invalid JSON does not stop the thread: the reply goes into the
+				# history, the agent is told what was wrong, and the loop gives it
+				# another turn to send one correct action object. Only when the
+				# last turn is spent does it end as an error step.
 				if (&coding_looks_like_action($text)) {
 					$error = $err || 'the model returned an incomplete JSON action';
-					my $failed = { action => { action => 'error' }, observation => $error };
+					my $why = "Your reply was not valid JSON, so no action ran ($error). Reply with exactly one complete action object (a batch of read-only actions counts as one), on one line, and nothing else.";
+					my $failed = { action => { action => 'error' }, observation => $why };
 					$failed->{'reasoning'} = &coding_reasoning_view($reasoning) if length $reasoning;
 					push @steps, $failed;
+					push @lines, 'ACTION: ' . $text;
+					push @lines, 'OBSERVATION: ' . $why;
+					if ($tries < $turn_max) {
+						$state->{'current'} = { state => 'thinking', at => &subs::rightNow() };
+						$state->{'updated'} = &subs::rightNow();
+						&coding_run_state_save($id, $state);
+						&coding_run_push($id, $conversation, $state);
+						next;
+					}
 				}
 				else { $final = $text; }
 				last;

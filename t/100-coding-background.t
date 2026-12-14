@@ -366,10 +366,12 @@ like(source('lib/JawnOS/Domain/Coding.pm'), qr/The previous reply contained no J
 	ok($job->{'done'} && !$job->{'error'}, 'the job is finished cleanly');
 }
 {
+	# Invalid JSON does not end the thread: the agent is told what went
+	# wrong and gets another turn, until the turn budget is spent.
 	my ($state, $job, $calls) = run_fake_job(sub {
 		return ('{"action":"agent","tasks":[{"task":', undef);
-	});
-	is($calls, 2, 'the retried turn is tried once, not forever');
+	}, undef, undef, 3);
+	ok($calls > 1, 'a persistently truncated action is retried past one extra try');
 	is($state->{'state'}, 'failed', 'a still-truncated action fails the run');
 	like($state->{'error'} // '', qr/incomplete JSON action/, 'the fragment is reported as an error, not a final answer');
 	is($state->{'final'}, '', 'no truncated text reaches the panel as final');
