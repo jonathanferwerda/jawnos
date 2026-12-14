@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-14
 
+- v0.1.5871 - music: native failures fall back and rebind on the same socket
 - v0.1.5870 - phone: maximize fills the desk and answers a touch after a drag
 - v0.1.5869 - workspaces: the Android app vouches for its own peer ticket
 - v0.1.5868 - desktop: listening dot, Chat and fling, and a Status submenu

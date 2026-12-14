@@ -136,8 +136,27 @@ native `state` reply keeps the ordinary fields and adds `native: true` and
 a non-native reply has neither field. When a native `state` poll sees a port
 that differs from the route's remembered one, it re-announces a fresh `stream`
 frame and names the new id and port in that state reply, still without a dial.
-A native run that cannot discover a port answers with an `error` instead of
-hanging, and a later `start` without `native` still uses the MSE relay.
+When the engine has stopped under a native route, the next `state` reply says
+`started: false`, `running: false`, `sink_port: 0` and `stream_sink: 0` while
+still naming `native` and the last `stream` id; the route also releases its
+claim, so a later start rebuilds instead of being ignored as a second start.
+
+A native failure before any sink port exists (a plan, start or port-poll
+failure) sends `{"type":"error","native":true,"error":"..."}` and stops and
+closes the run. The page reads the `native` marker, sets its native-denied flag
+and reconnects without `native`; it must not spend the relay's twelve-attempt
+reconnect budget on a run that never had a port. A later `start` without
+`native` is also accepted on the same WebSocket: the route stops the native run
+(and cancels its pending port poll), rebuilds the engine run and takes the
+ordinary MSE relay, byte for byte. Every other second start while a run is up
+is still ignored.
+
+The Manager can see a same-port new stream only when it causes one itself (an
+in-place seek, which emits a fresh id with the unchanged `sink_port`). Its
+`state` poll re-announces on a port change, not on an engine-internal rebind it
+cannot observe. A consumer must therefore treat a new `stream` id on the same
+port as a rebuild signal and force its host to rebuild from that id; the page
+already resets its source on an id change and owns the native host lifecycle.
 
 With the page-side start and rect reader above, the full local path is wired:
 the page names the rectangle on every move, and the host dials the sink,

@@ -6,10 +6,14 @@
 #            `sink_port` instead of dialling the loopback StreamSink or relaying
 #            its bytes. An in-place seek and a changed sink port each re-announce
 #            the stream with a fresh id and the current port, still without a
-#            dial. A native run with no port answers with a clear error and
-#            closes, never hangs. A start without `native` still dials and
-#            relays the engine's exact bytes. The engine is a fake Unix socket
-#            and the sink a fake TCP listener; no jawn-video binary is needed.
+#            dial. A native run with no port answers with a clear error marked
+#            `native: true`, stops its run and closes, never hangs. A later
+#            start without `native` on the same socket replaces a native run
+#            and dials the ordinary relay; a pending native poll is cancelled
+#            by stop, and a state ask after the engine stops releases the run.
+#            A start without `native` still dials and relays the engine's exact
+#            bytes. The engine is a fake Unix socket and the sink a fake TCP
+#            listener; no jawn-video binary is needed.
 
 use strict;
 use warnings;
@@ -206,6 +210,10 @@ sub start_engine {
 		my $mode = $opt{'mode'} // 'fresh';
 		my $port = $opt{'port'} // 1;
 		my $port_file = $opt{'port_file'};
+		my $running_file = $opt{'running_file'};
+		# Withhold the bound sink port for this many status replies after a
+		# start, so a test can stop while the native port poll is still pending.
+		my $status_hold = $opt{'status_hold'} // 0;
 		my $running = ($mode eq 'busy' || $mode eq 'stale') ? 1 : 0;
 
 		while (1) {
@@ -222,7 +230,22 @@ sub start_engine {
 			my $action = $request->{'action'} // '';
 			my $reply;
 			if ($action eq 'status') {
-				if ($running) {
+				# A test can stop the engine from outside the route (another
+				# program, a crash) and let the next state ask learn it.
+				if (defined $running_file && -e $running_file) {
+					if (open my $rfh, '<', $running_file) {
+						my $line = <$rfh>;
+						close $rfh;
+						$running = (defined $line && $line =~ /\A\s*1\s*\z/) ? 1 : 0;
+					}
+				}
+				if ($running && $status_hold > 0) {
+					$status_hold--;
+					$reply = { ok => 1, running => 1, sinks => [
+						{ name => 'stream', port => 0, format => 'fmp4' },
+					] };
+				}
+				elsif ($running) {
 					my $now_port = $port;
 					if (defined $port_file && -e $port_file) {
 						if (open my $pfh, '<', $port_file) {
@@ -389,6 +412,21 @@ ok(ref $route eq 'CODE', 'the MSE websocket route is registered');
 	my @now = grep { ($_->{'type'} // '') eq 'stream' } sent_texts($c);
 	isnt($now[-1]{'stream'}, $stream->{'stream'}, 'with a fresh stream id');
 	is($now[-1]{'sink_port'}, $port, 'and the current sink port');
+
+	# A same-port new stream is distinguishable by its id: the state reply
+	# names the fresh id while the port stays put, so the page can force its
+	# host to rebuild from the id without waiting for a port change.
+	my $streams_before_same_port_state = scalar(grep { ($_->{'type'} // '') eq 'stream' } sent_texts($c));
+	$c->{'handlers'}{'text'}->($c, encode_json({
+		type => 'control', action => 'state', seq => 12,
+	}));
+	my ($same_port_state) = grep { ($_->{'type'} // '') eq 'state' } reverse sent_texts($c);
+	is($same_port_state->{'stream'}, $now[-1]{'stream'},
+		'the state names the same-port re-announced stream id');
+	is($same_port_state->{'sink_port'}, $port,
+		'and keeps the unchanged port');
+	is(scalar(grep { ($_->{'type'} // '') eq 'stream' } sent_texts($c)),
+		$streams_before_same_port_state, 'a same-port state does not re-announce');
 	ok(!scalar(pending_connections($listener)), 'the seek never dials the sink');
 
 	# A changed sink port is announced with a fresh id, and still not dialled.
@@ -447,6 +485,174 @@ ok(ref $route eq 'CODE', 'the MSE websocket route is registered');
 	ok(@errors, 'it sends an error frame');
 	is($errors[-1]{'error'}, 'the native video stream has no sink port',
 		'with the native no-port sentence');
+	ok($errors[-1]{'native'}, 'the failure is marked native for the page fallback');
+	is(scalar(grep { ($_->{'type'} // '') eq 'stream' } sent_texts($c)), 0,
+		'a failed native start never announces a stream');
+	is((engine_actions($log))[-1], 'stop',
+		'and the run it started is stopped');
+}
+
+# --- a non-native start replaces a native run on the same socket ------------
+{
+	my $listener = start_stream_server();
+	my $port = $listener->sockport;
+	my ($path, $log) = start_engine(mode => 'fresh', port => $port);
+	local $ENV{JAWNOS_VIDEO_SOCKET} = $path;
+	local *subs::media_path_allowed = sub { 1 };
+
+	my $c = NativeFakeController->new(auth => 'approved');
+	$route->($c);
+	$c->{'handlers'}{'text'}->($c, encode_json({
+		type => 'hello', file => $video, time => 5, playing => 1,
+		rate => 1, width => 1280, height => 720, fps => 24,
+		quality => '720p', native => 1,
+	}));
+	$c->{'handlers'}{'text'}->($c, encode_json({
+		type => 'control', action => 'start', native => 1,
+	}));
+	ok(pump_until(sub {
+		return scalar(grep { ($_->{'type'} // '') eq 'stream' } sent_texts($c));
+	}), 'the native run announces first');
+	my ($native_stream) = grep { ($_->{'type'} // '') eq 'stream' } sent_texts($c);
+	ok($native_stream->{'native'}, 'the first frame is native');
+
+	# The page's shell refused the show; it asks for the ordinary relay on the
+	# same socket, without `native`.
+	my $actions_before = scalar(engine_actions($log));
+	$c->{'handlers'}{'text'}->($c, encode_json({
+		type => 'control', action => 'start',
+	}));
+	ok(pump_until(sub {
+		my @streams = grep { ($_->{'type'} // '') eq 'stream' } sent_texts($c);
+		return @streams > 1;
+	}), 'a non-native start on the same socket takes the relay');
+	my @streams = grep { ($_->{'type'} // '') eq 'stream' } sent_texts($c);
+	my $relay_stream = $streams[-1];
+	ok(!exists $relay_stream->{'native'}, 'the fallback stream is not native');
+	ok(!exists $relay_stream->{'sink_port'}, 'and carries no sink port');
+	isnt($relay_stream->{'stream'}, $native_stream->{'stream'},
+		'with a fresh stream id for the rebuilt run');
+	my @actions = engine_actions($log);
+	is_deeply([ @actions[$actions_before .. $actions_before + 5] ],
+		[qw(stop status plan seek start status)],
+		'the native run is stopped and rebuilt as the ordinary relay');
+
+	my $conn = accept_stream($listener);
+	if ($conn) {
+		binmode $conn;
+		$conn->autoflush(1);
+		print {$conn} "fmp4-after-native";
+		ok(pump_until(sub { scalar(sent_binaries($c)) }), 'the relay dials the sink');
+		my @binaries = sent_binaries($c);
+		is($binaries[0]{'binary'}, 'fmp4-after-native', 'and carries its exact bytes');
+	}
+
+	$c->{'handlers'}{'finish'}->($c);
+	is((engine_actions($log))[-1], 'stop', 'leaving stops the replacement run');
+}
+
+# --- a stop during a pending native poll cancels the wait -------------------
+{
+	local $Manager::studio_video_poll_tries = 5;
+	local $Manager::studio_video_poll_delay = 0.02;
+	my $listener = start_stream_server();
+	my $port = $listener->sockport;
+	my ($path, $log) = start_engine(mode => 'fresh', port => $port, status_hold => 1);
+	local $ENV{JAWNOS_VIDEO_SOCKET} = $path;
+	local *subs::media_path_allowed = sub { 1 };
+
+	my $c = NativeFakeController->new(auth => 'approved');
+	$route->($c);
+	$c->{'handlers'}{'text'}->($c, encode_json({
+		type => 'hello', file => $video, time => 0, playing => 1,
+		rate => 1, width => 1280, height => 720, fps => 24,
+		quality => '720p', native => 1,
+	}));
+	$c->{'handlers'}{'text'}->($c, encode_json({
+		type => 'control', action => 'start', native => 1,
+	}));
+	# The first poll ran inside the start and found no port yet; its retry is
+	# pending. Stop before that retry, then let the loop run past it.
+	my $status_before_stop = scalar(grep { $_ eq 'status' } engine_actions($log));
+	is(scalar(grep { ($_->{'type'} // '') eq 'stream' } sent_texts($c)), 0,
+		'no stream is announced before the port arrives');
+	$c->{'handlers'}{'text'}->($c, encode_json({
+		type => 'control', action => 'stop',
+	}));
+	ok($c->{'finished'}, 'stop finishes the socket');
+	my $deadline = time + 0.15;
+	Mojo::IOLoop->one_tick(0.01) while time < $deadline;
+	my @after = engine_actions($log);
+	is(scalar(grep { $_ eq 'status' } @after), $status_before_stop,
+		'the pending native poll is cancelled by stop');
+	is(scalar(grep { ($_->{'type'} // '') eq 'stream' } sent_texts($c)), 0,
+		'and no stream is re-announced after stop');
+	is_deeply([ grep { $_ eq 'stop' } @after ], [ 'stop' ],
+		'the run is stopped once');
+}
+
+# --- a native state ask after the engine stops releases the run ------------
+{
+	my $listener = start_stream_server();
+	my $port = $listener->sockport;
+	my $running_file = "$dir/running.txt";
+	my ($path, $log) = start_engine(mode => 'fresh', port => $port, running_file => $running_file);
+	local $ENV{JAWNOS_VIDEO_SOCKET} = $path;
+	local *subs::media_path_allowed = sub { 1 };
+
+	my $c = NativeFakeController->new(auth => 'approved');
+	$route->($c);
+	$c->{'handlers'}{'text'}->($c, encode_json({
+		type => 'hello', file => $video, time => 3, playing => 1,
+		rate => 1, width => 1280, height => 720, fps => 24,
+		quality => '720p', native => 1,
+	}));
+	$c->{'handlers'}{'text'}->($c, encode_json({
+		type => 'control', action => 'start', native => 1,
+	}));
+	ok(pump_until(sub {
+		return scalar(grep { ($_->{'type'} // '') eq 'stream' } sent_texts($c));
+	}), 'the native run announces before the engine stops');
+	my ($stream) = grep { ($_->{'type'} // '') eq 'stream' } sent_texts($c);
+
+	# Another program (or a crash) stops the engine; the native route has no
+	# relay close to tell it, so the state ask is the place it learns.
+	open my $rfh, '>', $running_file or die "write $running_file: $!";
+	print {$rfh} "0\n";
+	close $rfh;
+	$c->{'handlers'}{'text'}->($c, encode_json({
+		type => 'control', action => 'state', seq => 20,
+	}));
+	my ($state) = grep { ($_->{'type'} // '') eq 'state' } reverse sent_texts($c);
+	ok($state, 'a state ask after the engine stopped is answered');
+	ok($state->{'native'}, 'the reply still names the native mode');
+	is($state->{'sink_port'}, 0, 'with no live sink port');
+	is($state->{'started'}, 0, 'and the route no longer claims a run');
+	is($state->{'running'}, 0, 'because the engine is stopped');
+	is($state->{'stream_sink'}, 0, 'with no stream sink');
+	is($state->{'stream'}, $stream->{'stream'}, 'while keeping the last stream id');
+
+	# The run was released, so a later start is not dropped as a second start.
+	unlink $running_file;
+	$c->{'handlers'}{'text'}->($c, encode_json({
+		type => 'control', action => 'start',
+	}));
+	ok(pump_until(sub {
+		my @streams = grep { ($_->{'type'} // '') eq 'stream' } sent_texts($c);
+		return @streams > 1;
+	}), 'a later start rebuilds after the engine stop');
+	my @streams = grep { ($_->{'type'} // '') eq 'stream' } sent_texts($c);
+	ok(!exists $streams[-1]{'native'}, 'the rebuilt run takes the ordinary relay');
+	my $conn = accept_stream($listener);
+	if ($conn) {
+		binmode $conn;
+		$conn->autoflush(1);
+		print {$conn} "fmp4-after-stop";
+		ok(pump_until(sub { scalar(sent_binaries($c)) }), 'and dials the sink');
+	}
+
+	$c->{'handlers'}{'finish'}->($c);
+	is((engine_actions($log))[-1], 'stop', 'leaving stops the rebuilt engine run');
 }
 
 # --- a start without native keeps the MSE relay, byte for byte --------------

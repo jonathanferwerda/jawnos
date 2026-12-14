@@ -864,7 +864,7 @@ Manager::app->routes->websocket('/manager/music/video/mse' => sub ($c) {
 
 	# The clock clears after an in-place seek are a short burst; they are defined
 	# below, after the relay helpers that use them.
-	my ($stop_clears, $schedule_clears, $open_stream, $poll_stream, $begin, $watch_program);
+	my ($stop_clears, $schedule_clears, $stop_poll, $open_stream, $poll_stream, $begin, $watch_program);
 
 	# One text frame out. Nothing is sent after a close, so a late timer or a
 	# loopback read cannot land on a socket the browser has left.
@@ -878,7 +878,13 @@ Manager::app->routes->websocket('/manager/music/video/mse' => sub ($c) {
 		my ($sentence) = @_;
 		$sentence = 'the video stream could not be started'
 			unless defined $sentence && !ref $sentence && length $sentence;
-		$reply->({ type => 'error', error => $sentence });
+		my %frame = (type => 'error', error => $sentence);
+		# A native failure is where the page falls back. Mark it, including a
+		# plan/start/poll failure before any sink port exists, so the page can
+		# deny the native path and reconnect without it instead of spending its
+		# relay reconnect budget on a run that never had a port.
+		$frame{'native'} = \1 if $st->{'native'};
+		$reply->(\%frame);
 	};
 
 	# Refusing closes the browser's socket with one sentence, and nothing else.
@@ -1384,10 +1390,20 @@ Manager::app->routes->websocket('/manager/music/video/mse' => sub ($c) {
 		$reply->(\%frame);
 	};
 
+	# A native start waits for its sink port on a timer. A stop, a failure or a
+	# replacing start must cancel that wait, not merely suppress its frame: the
+	# route's run is over and a late poll must not keep asking the engine.
+	$stop_poll = sub {
+		if (my $id = delete $st->{'poll_timer'}) {
+			eval { Mojo::IOLoop->remove($id); };
+		}
+	};
+
 	# Only the engine this route started, and still owns, is its to stop. A
 	# stale route finishing after a newer Music run took the singleton must
 	# leave that newer run alone.
 	my $stop_engine = sub {
+		$stop_poll->();
 		$audio_stop->();
 		return unless $st->{'started'};
 		if ($st->{'owns'}
@@ -1558,6 +1574,7 @@ Manager::app->routes->websocket('/manager/music/video/mse' => sub ($c) {
 	$poll_stream = sub {
 		my ($gen, $tries) = @_;
 		return if $st->{'closed'} || $gen != $st->{'gen'} || $st->{'stream'};
+		delete $st->{'poll_timer'};
 		my $status = &JawnOS::Video::Engine::video_engine_status();
 		$st->{'hwaccel_encoder'} = $status->{'hwaccel'}{'encoder'}
 			if ref $status eq 'HASH' && ref $status->{'hwaccel'} eq 'HASH';
@@ -1580,7 +1597,8 @@ Manager::app->routes->websocket('/manager/music/video/mse' => sub ($c) {
 				: 'the video stream is not running');
 			return;
 		}
-		Mojo::IOLoop->timer($Manager::studio_video_poll_delay => sub { $poll_stream->($gen, $tries + 1) });
+		$st->{'poll_timer'} = Mojo::IOLoop->timer(
+			$Manager::studio_video_poll_delay => sub { $poll_stream->($gen, $tries + 1) });
 	};
 
 	# A running Music run seeks in place: the engine stores the request and its
@@ -1709,6 +1727,9 @@ Manager::app->routes->websocket('/manager/music/video/mse' => sub ($c) {
 		my $gen = ++$st->{'gen'};
 		$close_stream->();
 		$stop_engine->();
+		# A full rebuild has not bound a sink yet; a remembered port belongs
+		# to the run this one replaces (a native fallback or a port rebind).
+		$st->{'port'} = 0;
 		$st->{'time'} = $time;
 		delete $st->{'paused_at'};
 		# Start the audio engine first: its transport position is the master
@@ -1896,8 +1917,18 @@ Manager::app->routes->websocket('/manager/music/video/mse' => sub ($c) {
 		my $action = $d->{'action'} || '';
 		if ($action eq 'start') {
 			return unless $st->{'spec'} && !$st->{'closed'};
-			# A second start while this route's run is up is ignored.
-			return if $st->{'started'};
+			# A second start while this route's run is up is ignored, with one
+			# exception: a non-native start may replace a native run on the same
+			# socket. A native run has no relay to keep, so when the page's shell
+			# refuses the sink it asks once for the ordinary relay here. Stopping
+			# the native run (and its pending port poll) before the rebuild lets
+			# that ask take effect instead of being dropped.
+			if ($st->{'started'}) {
+				return unless $st->{'native'} && !$d->{'native'};
+				$st->{'gen'}++;
+				$close_stream->();
+				$stop_engine->();
+			}
 			# The start names the mode for this run. `native` plans and starts
 			# the same engine run but hands the shell the sink port; its absence
 			# keeps the MSE relay, byte-for-byte as before.
@@ -1960,6 +1991,20 @@ Manager::app->routes->websocket('/manager/music/video/mse' => sub ($c) {
 		if ($action eq 'state') {
 			my $status = eval { &JawnOS::Video::Engine::video_engine_status() };
 			my $running = (ref $status eq 'HASH' && $status->{'running'}) ? 1 : 0;
+			my $known_stopped = (ref $status eq 'HASH' && $status->{'ok'} && !$running) ? 1 : 0;
+			# A native run has no relay whose close ends it here. If status says
+			# the engine is gone, release the run so a later start rebuilds
+			# instead of being dropped as a second start; the mode stays named
+			# in the reply, with no live sink port. A status that did not answer
+			# proves nothing, so it never releases the claim (and its stop).
+			if ($known_stopped && $st->{'started'}) {
+				$st->{'started'} = 0;
+				$st->{'owns'} = 0;
+				$st->{'port'} = 0;
+				$music_video_engine_owner = undef
+					if defined $music_video_engine_owner
+						&& $music_video_engine_owner eq $st->{'token'};
+			}
 			# A native run follows the engine's sink if it rebinds. The shell
 			# asks `state` as it plays, so a changed port is announced here
 			# with a fresh stream id, still without dialling it in the Manager.
