@@ -13481,12 +13481,14 @@ function musicVideoMachinesLoad(cb) {
 // the manual entry point that measures the modes without the handshake.
 var MUSIC_NATIVE_REPLY_MS = 2000;
 var MUSIC_NATIVE_TICK_MS = 250;
+var MUSIC_NATIVE_STATE_MS = 3000;
 
 var music_native_video = {
 	showing: false, pending: false, suspended: false, denied: false,
-	port: 0, mode: '', behind: false, rect_key: '', raf: 0, timer: null,
+	port: 0, stream: '', mode: '', behind: false, rect_key: '', raf: 0, timer: null,
 	last_at: 0, armed: false, wind: null, wind_el: null,
-	replies: {}, result_prev: null, seq: 0, show_token: 0
+	replies: {}, result_prev: null, result_hooked: false, seq: 0, show_token: 0,
+	state_seq: 0, state_timer: null, last_error: '', failed_mse: false
 };
 
 function musicNativeVideoAvailable() {
@@ -13498,6 +13500,32 @@ function musicNativeVideoAvailable() {
 // that room renders it, never in this shell's native child.
 function musicNativeVideoLocal() {
 	return !(typeof musicRemoteTarget == 'function' && musicRemoteTarget());
+}
+
+// The native child draws the picture, so the page's own caption layer is the
+// only one that can stay above it. Browser text tracks are painted on #video,
+// which the native path hides; keeping the two in step is not possible without
+// drawing the cues twice. The safe answer is to keep this run on MSE whenever
+// subtitles are on, so the browser's own captions remain visible.
+function musicNativeVideoCaptionsOn() {
+	if (typeof musicSubtitleMode == 'function' && musicSubtitleMode() !== 'none') { return true; }
+	var v = (typeof musicMediaEl == 'function') ? musicMediaEl() : document.getElementById('video');
+	var tracks = v && v.textTracks;
+	if (!tracks) { return false; }
+	for (var i = 0; i < tracks.length; i++) {
+		if (tracks[i] && tracks[i].mode === 'showing') { return true; }
+	}
+	return false;
+}
+
+// A native GStreamer picture has no playbackRate: it always plays at 1x. A
+// rate control that moved #video would leave the picture at normal speed and
+// the sound/time display lying. Keep the native path for 1x only; any other
+// rate is served by the MSE relay, which applies the element's own rule.
+function musicNativeVideoRateOk() {
+	var v = (typeof musicMediaEl == 'function') ? musicMediaEl() : document.getElementById('video');
+	var rate = (v && v.playbackRate) ? Number(v.playbackRate) : 1;
+	return !isFinite(rate) || Math.abs(rate - 1) < 0.001;
 }
 
 // Only the local browser-sound picture hands its rectangle to the shell: the
@@ -13513,12 +13541,18 @@ function musicNativeVideoPathWanted(m) {
 	}
 	if (!musicNativeVideoAvailable() || !musicNativeVideoLocal()) { return false; }
 	if (music_native_video.denied) { return false; }
+	// Captions and non-1x playback are browser/MSE features. Falling back is
+	// deliberate: a native picture that silently ignores them would lie.
+	if (musicNativeVideoCaptionsOn() || !musicNativeVideoRateOk()) { return false; }
 	return true;
 }
 
 // Bridge replies come back through window.__jawnAppResult(id, reply). Keep our
-// own table and chain any handler already installed (the app-login gate owns
-// that slot until it settles); a reply we do not know is passed through.
+// own table and chain any handler already installed. The app-login gate writes
+// this slot itself (and nulls it when its own call settles), so replacing it
+// once is not enough: install a small accessor that always keeps the reply
+// dispatcher in the slot and remembers whichever handler someone else wants.
+// A reply we do not know is passed through to that handler.
 function musicNativeVideoReply(rid, reply) {
 	var pending = music_native_video.replies[rid];
 	if (pending) {
@@ -13533,19 +13567,48 @@ function musicNativeVideoReply(rid, reply) {
 }
 
 function musicNativeVideoResultArm() {
-	if (window.__jawnAppResult === musicNativeVideoReply) { return; }
-	music_native_video.result_prev = window.__jawnAppResult || null;
-	window.__jawnAppResult = musicNativeVideoReply;
+	var nv = music_native_video;
+	if (window.__jawnAppResult === musicNativeVideoReply) { nv.result_hooked = true; return; }
+	nv.result_hooked = true;
+	if (typeof window.__jawnAppResult == 'function' && window.__jawnAppResult !== musicNativeVideoReply) {
+		nv.result_prev = window.__jawnAppResult;
+	}
+	try {
+		Object.defineProperty(window, '__jawnAppResult', {
+			configurable: true,
+			get: function() { return musicNativeVideoReply; },
+			set: function(fn) {
+				music_native_video.result_prev =
+					(typeof fn == 'function' && fn !== musicNativeVideoReply) ? fn : null;
+			}
+		});
+	} catch (e) {
+		// An old engine may not expose the slot to defineProperty; the plain
+		// chain still works until the login handler replaces it.
+		window.__jawnAppResult = musicNativeVideoReply;
+	}
 }
 
+// The shell installs __jawnQtPost, which queues messages until QWebChannel is
+// ready and retries them itself. Prefer it; fall back to the raw bridge for a
+// shell that only exposes that. A missing transport is a real failure (the
+// caller falls back to MSE), not a silent drop.
 function musicNativeVideoPost(message, cb) {
 	var id = '';
+	var nv = music_native_video;
 	try {
-		var bridge = window.__jawnQtBridge;
-		if (!bridge || typeof bridge.postMessage != 'function') { return false; }
+		var transport = (typeof window.__jawnQtPost == 'function')
+			? function(raw) { window.__jawnQtPost('jawnos', raw); }
+			: null;
+		if (!transport) {
+			var bridge = window.__jawnQtBridge;
+			if (bridge && typeof bridge.postMessage == 'function') {
+				transport = function(raw) { bridge.postMessage('jawnos', raw); };
+			}
+		}
+		if (!transport) { return false; }
 		if (cb) {
 			musicNativeVideoResultArm();
-			var nv = music_native_video;
 			id = 'musicnative' + (++nv.seq) + Date.now();
 			message.id = id;
 			var entry = { cb: cb, timer: null };
@@ -13557,10 +13620,10 @@ function musicNativeVideoPost(message, cb) {
 			if (entry.timer && entry.timer.unref) { try { entry.timer.unref(); } catch (e) {} }
 			nv.replies[id] = entry;
 		}
-		bridge.postMessage('jawnos', JSON.stringify(message));
+		transport(JSON.stringify(message));
 		return true;
 	} catch (e) {
-		if (id) { delete music_native_video.replies[id]; }
+		if (id) { delete nv.replies[id]; }
 		return false;
 	}
 }
@@ -13611,7 +13674,6 @@ function musicNativeVideoRect(mode) {
 }
 
 function musicNativeVideoBehind(on) {
-	music_native_video.behind = !!on;
 	if (document.body) {
 		if (on) { document.body.classList.add('music_native_behind'); }
 		else { document.body.classList.remove('music_native_behind'); }
@@ -13684,29 +13746,52 @@ function musicNativeVideoArm() {
 	window.addEventListener('beforeunload', function() { musicNativeVideoHide(); });
 }
 
+function musicNativeVideoRectUsable(rect) {
+	return !!(rect && rect.width > 0 && rect.height > 0);
+}
+
 // One rect, sent only when it changes. The reader runs on the next frame and
 // is throttled to MUSIC_NATIVE_TICK_MS, so a drag follows the window at four
-// updates a second instead of waiting for a slow poll.
+// updates a second instead of waiting for a slow poll. State is recorded only
+// after the bridge accepted the frame; a dropped message therefore leaves the
+// key unset and the next heartbeats resend it. A rectangle with no area is not
+// a picture, and a failed post leaves neither path on screen: fall back to the
+// MSE relay rather than keeping the page hidden.
 function musicNativeVideoSync(force) {
 	var nv = music_native_video;
+	var m = (typeof music_video_mse != 'undefined') ? music_video_mse : null;
 	if (!nv.showing) { return; }
+	// A live native run must remain a path the native child can actually honour.
+	// A rate change, a subtitle switch, a lost host or a remote view all move
+	// this run back to MSE, with the page's own classes removed as it goes.
+	if (!musicNativeVideoPathWanted(m)) { musicNativeVideoFallback(); return; }
 	var mode = musicNativeVideoMode();
 	nv.mode = mode;
 	var behind = (mode === 'fullscreen');
-	if (behind !== nv.behind) {
+	if (force || behind !== nv.behind) {
+		if (!musicNativeVideoPost({ action: 'video_native', op: 'behind', behind: behind })) {
+			musicNativeVideoFallback();
+			return;
+		}
+		nv.behind = behind;
 		musicNativeVideoBehind(behind);
-		musicNativeVideoPost({ action: 'video_native', op: 'behind', behind: behind });
 	}
 	var rect = musicNativeVideoRect(mode);
-	if (!rect) { return; }
+	if (!musicNativeVideoRectUsable(rect)) {
+		musicNativeVideoFallback();
+		return;
+	}
 	var key = mode + ':' + rect.x + ',' + rect.y + ',' + rect.width + ',' + rect.height;
 	if (!force && key === nv.rect_key) { return; }
-	nv.rect_key = key;
-	nv.last_at = Date.now();
-	musicNativeVideoPost({
+	if (!musicNativeVideoPost({
 		action: 'video_native', op: 'rect', rect: rect,
 		dpr: window.devicePixelRatio || 1
-	});
+	})) {
+		musicNativeVideoFallback();
+		return;
+	}
+	nv.rect_key = key;
+	nv.last_at = Date.now();
 }
 
 function musicNativeVideoSoon() {
@@ -13735,35 +13820,59 @@ function musicNativeVideoSoon() {
 function musicNativeVideoShow() {
 	var nv = music_native_video;
 	var m = (typeof music_video_mse != 'undefined') ? music_video_mse : null;
-	if (!nv.port || !musicNativeVideoPathWanted(m)) { return false; }
+	if (!nv.port) { return false; }
+	if (!musicNativeVideoPathWanted(m)) {
+		// A rate or subtitle change since the stream named the sink makes the
+		// native path unsafe; request the relay rather than show a picture the
+		// page cannot keep in step.
+		if (m && m.active && m.native) { musicNativeVideoFallback(); }
+		return false;
+	}
+	// A paused restore or seek must not put a fresh native picture on screen.
+	// The stream handler sets m.resume from the element's own play state and
+	// the transport flips it on the resume, so this gate is the same truth.
+	if (m && m.native && !m.resume) {
+		musicNativeVideoHide();
+		return false;
+	}
 	if (nv.showing || nv.pending) { return true; }
 	var mode = musicNativeVideoMode();
 	var rect = musicNativeVideoRect(mode);
-	if (!rect) { return false; }
+	if (!musicNativeVideoRectUsable(rect)) {
+		musicNativeVideoFallback();
+		return false;
+	}
 	nv.pending = true;
 	nv.mode = mode;
 	nv.suspended = false;
 	var token = ++nv.show_token;
-	musicNativeVideoBehind(mode === 'fullscreen');
-	musicNativeVideoLive(true);
 	musicNativeVideoArm();
 	musicNativeVideoWatchWind(m && m.original);
 	var sent = musicNativeVideoPost({
-		action: 'video_native', op: 'show', port: nv.port, rect: rect,
-		dpr: window.devicePixelRatio || 1, behind: nv.behind
+		action: 'video_native', op: 'show', port: nv.port, stream: nv.stream,
+		rect: rect, dpr: window.devicePixelRatio || 1, behind: (mode === 'fullscreen')
 	}, function(reply) {
 		if (token !== nv.show_token) { return; }
 		nv.pending = false;
 		if (reply && reply.ok) {
 			nv.showing = true;
+			nv.behind = (mode === 'fullscreen');
 			nv.rect_key = '';
 			nv.last_at = 0;
+			musicNativeVideoBehind(nv.behind);
+			musicNativeVideoLive(true);
+			musicNativeVideoPollStart();
 			musicNativeVideoSync(true);
 			return;
 		}
 		musicNativeVideoFallback();
 	});
-	if (!sent) { nv.pending = false; }
+	if (!sent) {
+		nv.pending = false;
+		// No bridge could take the show. Do not leave the page believing a
+		// native picture may still arrive: ask for the relay now.
+		musicNativeVideoFallback();
+	}
 	return sent;
 }
 
@@ -13773,6 +13882,7 @@ function musicNativeVideoHide() {
 	nv.show_token = (nv.show_token || 0) + 1;
 	nv.showing = false;
 	nv.pending = false;
+	musicNativeVideoPollStop();
 	if (nv.raf && window.cancelAnimationFrame) {
 		try { window.cancelAnimationFrame(nv.raf); } catch (e) {}
 	}
@@ -13793,26 +13903,146 @@ function musicNativeVideoReset() {
 	var nv = music_native_video;
 	musicNativeVideoHide();
 	nv.port = 0;
+	nv.stream = '';
 	nv.suspended = false;
 	nv.denied = false;
+	nv.failed_mse = false;
+	nv.last_error = '';
+	nv.state_seq = 0;
 }
 
-// The shell refused (or never answered) the show. The native start carried no
-// MSE relay, so ask once for the ordinary one: clear `denied` only when a new
-// run starts, or a broken shell would loop.
-function musicNativeVideoFallback() {
-	var m = (typeof music_video_mse != 'undefined') ? music_video_mse : null;
+// While the native picture is live, ask the route for the run's state every
+// few seconds. This is how a rebound sink or a fresh stream id reaches the
+// page; it is also the heartbeat that resends a rect or behind frame whose
+// first post was dropped. It stops with the show, the stop and the teardown.
+function musicNativeVideoPollStop() {
 	var nv = music_native_video;
+	if (nv.state_timer) { try { clearInterval(nv.state_timer); } catch (e) {} }
+	nv.state_timer = null;
+}
+
+function musicNativeVideoPollStart() {
+	var nv = music_native_video;
+	if (nv.state_timer) { return; }
+	nv.state_timer = setInterval(function() { musicNativeVideoPoll(); }, MUSIC_NATIVE_STATE_MS);
+	if (nv.state_timer && nv.state_timer.unref) { try { nv.state_timer.unref(); } catch (e) {} }
+}
+
+function musicNativeVideoPoll() {
+	var nv = music_native_video;
+	var m = (typeof music_video_mse != 'undefined') ? music_video_mse : null;
+	if (!nv.showing || !m || !m.active || !m.native) { musicNativeVideoPollStop(); return; }
+	// Resend the current geometry even when it has not changed: a rect or
+	// behind frame dropped before the bridge was ready otherwise never lands.
+	musicNativeVideoSync(true);
+	nv.state_seq = (nv.state_seq || 0) + 1;
+	musicVideoMseControl('state', { seq: nv.state_seq, native: nv.port });
+}
+
+// The route's answer names the live sink port and stream id. A changed port or
+// stream means the old host window points at a run that no longer exists, so
+// rebuild it (hide then show) instead of leaving a stale picture. A reply that
+// says the run is no longer native falls back to the relay.
+function musicNativeVideoStateReply(d) {
+	var nv = music_native_video;
+	var m = (typeof music_video_mse != 'undefined') ? music_video_mse : null;
+	if (!nv.showing && !nv.pending) { return false; }
+	if (d.seq != null && (!nv.state_seq || String(d.seq) !== String(nv.state_seq))) { return false; }
+	if (!d.native) { musicNativeVideoFallback(); return true; }
+	var port = parseInt(d.sink_port, 10) || 0;
+	var stream = d.stream ? String(d.stream) : '';
+	if (!port) { musicNativeVideoFallback(); return true; }
+	if (port === nv.port && (!stream || stream === nv.stream)) { return true; }
+	nv.port = port;
+	nv.stream = stream;
+	if (m) {
+		m.native = true;
+		m.native_port = port;
+		m.awaiting = false;
+		m.anchored = true;
+	}
 	musicNativeVideoHide();
-	nv.port = 0;
-	if (!m || !m.active || m.primary || nv.denied) { return; }
-	nv.denied = true;
+	if (m && m.active) {
+		nv.suspended = false;
+		musicNativeVideoShow();
+	}
+	return true;
+}
+
+// Since v0.1.5871 the Manager lets a non-native `start` replace a native run
+// on the same socket: it stops the native engine and announces the ordinary
+// relay shape (no native/sink_port). Use that in place, so a refused show,
+// zero-size rectangle or dropped post never spends the reconnect budget. A
+// socket that is already gone still takes the full reconnect.
+function musicNativeVideoRelayOnce() {
+	var m = (typeof music_video_mse != 'undefined') ? music_video_mse : null;
+	if (!m || !m.active || m.primary) { return; }
 	m.native = false;
 	m.native_port = 0;
 	m.started = false;
 	m.awaiting = true;
 	musicVideoMseShow();
-	musicVideoMseStartRun(true);
+	var ws = m.ws;
+	if (ws && ws.readyState == 1) {
+		musicVideoMseStartRun(true);
+		return;
+	}
+	if (!m.reconnect_timer) { musicVideoMseReconnect(); }
+}
+
+// The shell reports an unrecoverable GStreamer failure through this entry
+// point. Hide the native window, clear its classes, and ask the MSE relay once;
+// a later run may try native again (reset clears the flag).
+function musicNativeVideoFailed(reason) {
+	var nv = music_native_video;
+	var m = (typeof music_video_mse != 'undefined') ? music_video_mse : null;
+	nv.last_error = String(reason || '');
+	nv.denied = true;
+	musicNativeVideoHide();
+	nv.port = 0;
+	nv.stream = '';
+	if (!m || !m.active || m.primary || nv.failed_mse) { return true; }
+	nv.failed_mse = true;
+	musicNativeVideoRelayOnce();
+	return true;
+}
+
+// The shell refused (or never answered) the show, the rectangle had no area,
+// or a bridge post failed. The native start carried no MSE relay, so ask once
+// for the ordinary one: clear `denied` only when a new run starts, or a broken
+// shell would loop.
+function musicNativeVideoFallback() {
+	var m = (typeof music_video_mse != 'undefined') ? music_video_mse : null;
+	var nv = music_native_video;
+	musicNativeVideoHide();
+	nv.port = 0;
+	nv.stream = '';
+	if (!m || !m.active || m.primary || nv.denied) { return; }
+	nv.denied = true;
+	nv.failed_mse = true;
+	musicNativeVideoRelayOnce();
+}
+
+// A native failure before any stream frame arrives as an error frame with
+// `native:1`. Deny native for this run and put the window away; the caller then
+// reconnects, and its start asks for the ordinary relay because the flag holds.
+function musicNativeVideoStartError(d) {
+	if (!(d && (d.native
+		|| (typeof music_native_video != 'undefined' && music_native_video.showing)))) { return false; }
+	var nv = music_native_video;
+	var m = (typeof music_video_mse != 'undefined') ? music_video_mse : null;
+	nv.denied = true;
+	nv.last_error = String((d && d.error) || 'native start failed');
+	musicNativeVideoHide();
+	nv.port = 0;
+	nv.stream = '';
+	if (m) {
+		m.native = false;
+		m.native_port = 0;
+		m.started = false;
+		m.awaiting = true;
+	}
+	return true;
 }
 
 function musicNativeVideoTest(mode) {
@@ -13844,6 +14074,7 @@ function musicNativeVideoExit() {
 
 window.musicNativeVideoTest = musicNativeVideoTest;
 window.musicNativeVideoExit = musicNativeVideoExit;
+window.musicNativeVideoFailed = musicNativeVideoFailed;
 
 // ---- the native video embed (desktop shell) --------------------------------
 // Some builds of the desktop shell can place a native child QWebEngineView
@@ -14754,7 +14985,18 @@ function musicVideoMseListen() {
 		musicVideoMseTransport('pause');
 		musicVideoMsePause();
 	};
-	h.ratechange = function() { musicVideoMseRate(); };
+	h.ratechange = function() {
+		// A native GStreamer picture ignores playbackRate. Leaving it up while
+		// the sound and clock run at 2x would be a lie, so move this run back
+		// to the MSE relay, which applies the element's own rate.
+		if (m.native && typeof musicNativeVideoRateOk == 'function' && !musicNativeVideoRateOk()) {
+			musicNativeVideoFallback(); return;
+		}
+		if (m.native && typeof musicNativeVideoCaptionsOn == 'function' && musicNativeVideoCaptionsOn()) {
+			musicNativeVideoFallback(); return;
+		}
+		musicVideoMseRate();
+	};
 	h.timeupdate = function() { musicVideoMseSync(false); musicVideoMseStallCheck(); };
 	h.ended = function() { if (m.primary) { return; } musicVideoMseEndStream(); musicVideoMseStop(); };
 	for (var k in h) { v.addEventListener(k, h[k]); }
@@ -15239,10 +15481,12 @@ function musicVideoMseTransport(action) {
 		var at = (m.original && m.original.currentTime) || 0;
 		musicVideoMseControl(action, { time: at });
 		if (action == 'pause') {
+			m.resume = false;
 			if (typeof musicNativeVideoHide == 'function') { musicNativeVideoHide(); }
 			if (native) { native.suspended = true; }
 		}
 		else if (action == 'resume') {
+			m.resume = true;
 			if (native) { native.suspended = false; }
 			if (typeof musicNativeVideoShow == 'function') { musicNativeVideoShow(); }
 		}
@@ -15990,6 +16234,9 @@ function musicVideoMseMessage(raw) {
 	try { d = JSON.parse(raw); } catch (e) { return; }
 	if (!d) { return; }
 	if (d.type == 'state') {
+		// The native poll's answer carries the current sink port and stream id.
+		if (d.native && typeof musicNativeVideoStateReply == 'function'
+			&& musicNativeVideoStateReply(d)) { return; }
 		var check = m.state_check;
 		if (!check) { return; }
 		if (d.seq != null && check.seq != null && String(d.seq) !== String(check.seq)) { return; }
@@ -16094,9 +16341,13 @@ function musicVideoMseMessage(raw) {
 				&& typeof musicNativeVideoShow == 'function'
 				&& musicNativeVideoPathWanted(m));
 			if (native_port > 0 && can_native) {
-				// A fresh sink port on the same run (a rebind or a seek)
-				// needs a fresh show; the old window points at another sink.
-				if (music_native_video.showing && music_native_video.port !== native_port) {
+				var native_stream = d.stream ? String(d.stream) : '';
+				var nv = music_native_video;
+				// A fresh sink port, or a fresh stream id on the same port, is a
+				// different run. Rebuild the host window; reusing it would leave
+				// the old pipeline's last frame on screen.
+				if (nv.showing
+					&& (nv.port !== native_port || (native_stream && nv.stream && native_stream !== nv.stream))) {
 					musicNativeVideoHide();
 				}
 				m.native = true;
@@ -16106,11 +16357,21 @@ function musicVideoMseMessage(raw) {
 				m.held = false;
 				m.resume = !!(m.original && !m.original.paused && !m.original.ended);
 				m.seek_pending = false;
-				music_native_video.denied = false;
-				music_native_video.port = native_port;
-				music_native_video.suspended = false;
-				musicNativeVideoMseHide();
-				musicNativeVideoShow();
+				nv.denied = false;
+				nv.failed_mse = false;
+				nv.port = native_port;
+				nv.stream = native_stream;
+				nv.suspended = !m.resume;
+				if (m.resume) {
+					musicNativeVideoMseHide();
+					musicNativeVideoShow();
+				}
+				else {
+					// A paused restore or a seek made while paused: the browser
+					// keeps the sound element parked there. No native picture
+					// belongs on screen until the person resumes.
+					musicNativeVideoHide();
+				}
 				return;
 			}
 			// Asked for native but could not place it: ask once for the relay.
@@ -16194,6 +16455,7 @@ function musicVideoMseMessage(raw) {
 		// relay lines on the laptop, 2026-12-12).
 		musicVideoMseLog('error ' + (d.error || ''));
 		musicVideoMseReconnect();
+		if (typeof musicNativeVideoStartError == 'function') { musicNativeVideoStartError(d); }
 	}
 }
 
