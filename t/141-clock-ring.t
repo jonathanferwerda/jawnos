@@ -1,5 +1,5 @@
 # tests-for: public/js/manager/clock.js public/js/manager/clock/01_alarms_timers.js public/js/manager/clock/02_stopwatch_world_ring.js public/js/manager/taskbar.js lib/JawnOS/Domain/Clock.pm lib/JawnOS/Domain/Clock2.pm lib/JawnOS/Domain/Clock3.pm lib/JawnOS/Domain/Pay2.pm lib/JawnOS/Controller/manager_clock.pm templates/apps/clock/body.html.ep templates/apps/clock/style.html.ep templates/apps/clock/nav.html.ep public/css/manager.css
-# covers:    The ring card belongs to every open Manager window, and a ring on one machine reaches the others; a ring stays until it is answered; a snoozed alarm shows its next chime and a Dismiss in the Clock app; pressing the taskbar clock opens its menu with the time-machine field focused, so a time can be typed straight away...
+# covers:    The ring card belongs to every open Manager window, and a ring on one machine reaches the others; a ring stays until it is answered; a snoozed alarm shows its next chime and a Dismiss in the Clock app; pressing the taskbar clock opens its menu with the time-machine field focused, so a time can be typed straight away; the field updates on Enter and on blur, Escape cancels...
 
 use strict;
 use warnings;
@@ -58,10 +58,20 @@ like($ring, qr/function jawnosClockNavOpen\(\)[\s\S]{0,900}input\.val\(current\)
 	'opening the menu focuses the field');
 like($ring, qr/input\[0\]\.select\(\)/,
 	'and selects what it carries, so typing replaces it');
-like($ring, qr/\$\(document\)\.on\('keydown keypress keyup', '\.clock_nav_input',[\s\S]{0,700}jawnosClockTimeMachineCommit\(value\)/,
-	'Enter in the field commits through the shared time-machine commit');
-like($ring, qr/e\.keyCode == 27\) \{[\s\S]{0,200}jawnosClockNavClose\(\);/,
-	'Escape in the field closes the menu without committing');
+like($ring, qr/function jawnosClockNavCommitInput\(input\) \{[\s\S]{0,700}jawnosClockTimeMachineCommit\(value\)/,
+	'the field commits through the shared time-machine commit');
+like($ring, qr/\$\(document\)\.on\('keydown keypress keyup', '\.clock_nav_input',[\s\S]{0,400}jawnosClockNavCommitInput\(\$\(this\)\)/,
+	'Enter in the field commits');
+like($ring, qr/\$\(document\)\.on\('focusout', '\.clock_nav_input', function \(\) \{\s*jawnosClockNavCommitInput\(\$\(this\)\);/,
+	'and leaving the field (blur) commits the same way');
+like($ring, qr/e\.keyCode == 27\) \{[\s\S]{0,200}clock_nav_cancelled/,
+	'Escape flags the field cancelled before closing');
+like($ring, qr/if \(input\.data\('clock_nav_cancelled'\)\) \{/,
+	'so the blur Escape causes cannot commit behind its back');
+like($ring, qr/if \(value === String\(current \|\| ''\)\.replace/,
+	'an unchanged entry commits nothing, so Enter-then-blur fetches once');
+like($taskbar, qr/\$\(document\)\.on\('keydown', '#time_machine', function \(e\) \{[\s\S]{0,200}trigger\('change'\)/,
+	'Enter in the desk time-machine field commits through its change, as blur does');
 like($taskbar, qr/function jawnosClockTimeMachineCommit\(value\) \{[\s\S]{0,600}localStorage\.setItem\('time_machine', value\)/,
 	'the shared commit stores the time machine');
 like($taskbar, qr/function jawnosClockTimeMachineCommit\(value\) \{[\s\S]{0,900}calculator\(\)/,

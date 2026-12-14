@@ -335,22 +335,42 @@ $(document).on('click', '#clock_nav [data-clock-action="time_machine"]', functio
 
 // Typing in the menu's head field: Enter carries the view to the named time
 // through the same commit the clock plate's own editor uses, and closes the
-// menu; Escape (or clicking away, which closes the menu) leaves the view
-// where it was. Blurring to a face button never commits - only Enter does.
+// menu. Leaving the field - clicking or tabbing away - commits the same way,
+// so a typed time is never silently dropped; Escape alone cancels, and the
+// blur its closing causes is flagged so it cannot commit behind its back.
+// An unchanged entry commits nothing (Enter closing the menu blurs the
+// field, and that second pass must not fetch twice).
+function jawnosClockNavCommitInput(input) {
+	if (!input || !input.length) { return; }
+	if (input.data('clock_nav_cancelled')) {
+		input.removeData('clock_nav_cancelled');
+		return;
+	}
+	var value = String(input.val() || '').replace(/^\s+|\s+$/g, '');
+	var current = '';
+	if (typeof jawnosClockTimeMachineCurrent == 'function') { current = jawnosClockTimeMachineCurrent(); }
+	if (value === String(current || '').replace(/^\s+|\s+$/g, '')) { return; }
+	if (typeof jawnosClockTimeMachineCommit == 'function') { jawnosClockTimeMachineCommit(value); }
+}
+
 $(document).on('keydown keypress keyup', '.clock_nav_input', function (e) {
 	// keep the typed keys away from the app's own shortcut handlers
 	e.stopPropagation();
 	if (e.type != 'keydown') { return; }
 	if (e.keyCode == 13) {
 		e.preventDefault();
-		var value = $(this).val() || '';
+		jawnosClockNavCommitInput($(this));
 		jawnosClockNavClose();
-		if (typeof jawnosClockTimeMachineCommit == 'function') { jawnosClockTimeMachineCommit(value); }
 	}
 	else if (e.keyCode == 27) {
 		e.preventDefault();
+		$(this).data('clock_nav_cancelled', 1);
 		jawnosClockNavClose();
 	}
+});
+
+$(document).on('focusout', '.clock_nav_input', function () {
+	jawnosClockNavCommitInput($(this));
 });
 
 // The taskbar clock's Time Machine row opens the Clock app on its time-machine

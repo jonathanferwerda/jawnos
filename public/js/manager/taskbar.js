@@ -470,8 +470,9 @@ if (typeof jawnos_tick_register == 'function') { jawnos_tick_register('taskbar_c
 
 // The clock doubles as a time machine: click it and type a time - "-3h", "jul
 // 16", "last dec 25", "dec 25 2025 at 7:04pm" - and Enter carries the view
-// there, exactly as the keyboard's #time_machine does. Escape or a click away
-// leaves the view where it was, and an empty entry is "now". The press now
+// there, exactly as the keyboard's #time_machine does. Escape leaves the
+// view where it was; Enter or leaving the field (blur) commits, and an
+// empty entry is "now". The press now
 // opens the clock menu with its own time-machine field focused (clock.js),
 // so both edits share the one commit below.
 function jawnosClockTimeMachineCurrent() {
@@ -534,6 +535,16 @@ $(document).on('keydown keypress keyup', '.taskbar_clock_input', function (e) {
 });
 $(document).on('focusout', '.taskbar_clock_input', function () {
 	jawnosClockEditEnd(true);
+});
+
+// The desk's own #time_machine field updates on blur through its native
+// change (manager.js), but Enter only counts as a commit in some engines:
+// make Enter commit there too, through that same change, so both read alike.
+$(document).on('keydown', '#time_machine', function (e) {
+	if (e.keyCode == 13) {
+		e.preventDefault();
+		$(this).trigger('change');
+	}
 });
 
 // The search's own home: the taskbar's right end, the start menu's header slot,
