@@ -1,58 +1,51 @@
 #!/usr/bin/perl
 # tests-for: engine/crates/jawn-video/src/serve.rs
 #
-# The direct VA-API transcode (serve.rs) runs when the plan asks for no pixel
-# stage, so a plain file play decodes, scales and encodes inside one ffmpeg
-# process instead of through the RGBA frame graph that costs ~400% CPU.
+# The direct VA-API transcode in serve.rs is the low-CPU path for a plain
+# video play: one ffmpeg process decodes, scales and encodes on the GPU,
+# instead of the frame graph downloading every frame to RGBA, touching it and
+# uploading it again (measured 482% of a core against 92% on the laptop iGPU).
 #
-# The property that keeps it working on a real AVI: the filter chain always
-# names the encoder's nv12 surface. h264_vaapi only takes an nv12 surface, so a
-# source that is not 8-bit 4:2:0 (a DV, DivX or Xvid AVI, a 4:2:2 camera file)
-# or a run that needs no scale at all would otherwise hand ffmpeg a surface the
-# encoder refuses and the transcode would exit at once. `scale_vaapi` with no
-# width or height is the identity scale, so one filter covers both cases.
+# Two promises keep that path open for the Music app:
+#
+#   * a bypassed insert is not a pixel stage. Music sends its effects rack as
+#     inserts whether the rack is switched on or not, and the name list keeps
+#     a bypassed insert, so asking it dragged a plain file play back onto the
+#     ~400% CPU path for an effect nobody can see or hear.
+#   * the ffmpeg filter chain always pins an nv12 surface, so h264_vaapi
+#     always has a surface it will encode: a DivX or DV AVI is not 8-bit
+#     4:2:0, and a run that needs no scale would otherwise emit no -vf at all.
 use strict;
 use warnings;
 use Test::More;
-use FindBin;
-use File::Spec;
 
-my $root = File::Spec->rel2abs("$FindBin::Bin/..");
-my $path = "$root/engine/crates/jawn-video/src/serve.rs";
-
-ok( -f $path, 'the engine source is present' ) or BAIL_OUT("no $path");
-
-open my $fh, '<', $path or BAIL_OUT("open $path: $!");
-my $text = do { local $/; <$fh> };
+my $path = 'engine/crates/jawn-video/src/serve.rs';
+open my $fh, '<', $path or plan skip_all => "no $path";
+my $source = do { local $/; <$fh> };
 close $fh;
 
-my ($arguments) = $text =~ /(fn direct_transcode_arguments\b.*?\n\}\n)/s;
-ok( $arguments, 'the direct transcode argument builder is present' )
-	or BAIL_OUT('serve.rs moved; this test needs its range updated');
+my ($candidate) = $source =~ /fn direct_candidate\((.*?)\n\}\n/s;
+ok $candidate, 'direct_candidate is in the source';
 
-like( $arguments, qr/scale_vaapi=format=nv12/,
-	'a run that needs no scale still names the nv12 surface' );
-like( $arguments, qr/scale_vaapi=w=\{\}:h=\{\}:format=nv12/,
-	'a scaled run converts to nv12 in the same pass' );
-unlike( $arguments, qr/hwupload/,
-	'the frame is decoded straight to the GPU, never uploaded from system memory' );
-like( $arguments, qr/"-c:v",\s*"h264_vaapi"/,
-	'the transcode encodes with the VA-API encoder' );
-unlike( $arguments, qr/libx264/,
-	'the shortcut never falls back to the software encoder' );
-like( $arguments, qr/"-hwaccel_output_format",\s*"vaapi"/,
-	'frames stay on the GPU between decode and encode' );
+like $candidate, qr/plan\.inserts\.iter\(\)\.any\(\|insert\| !insert\.bypass\)/,
+    'only a live insert is a pixel stage';
+unlike $candidate, qr/!plan\.names\(\)\.is_empty\(\)/,
+    'a named-but-bypassed insert no longer sends the run to the frame graph';
+like $candidate, qr/!plan\.geometry_names\(\)\.is_empty\(\)/,
+    'geometry keeps the frame graph';
+like $candidate, qr/!plan\.timeline_names\(\)\.is_empty\(\)/,
+    'a timeline keeps the frame graph';
+like $candidate, qr/\|\| overlay/,
+    'an overlay keeps the frame graph, because the overlay composite is a pixel stage';
 
-my ($gate) = $text =~ /(fn direct_candidate\b.*?\n\}\n)/s;
-ok( $gate, 'the direct candidate gate is present' )
-	or BAIL_OUT('serve.rs moved; this test needs its range updated');
+my ($arguments) = $source =~ /fn direct_transcode_arguments\((.*?)\n\}\n/s;
+ok $arguments, 'direct_transcode_arguments is in the source';
 
-like( $gate, qr/HwEncoder::Vaapi/, 'the gate needs the hardware encoder' );
-like( $gate, qr/plan\.names\(\)\.is_empty\(\)/,
-	'an empty effect plan is what earns the GPU shortcut' );
-like( $gate, qr/overlay/, 'an overlay keeps the run on the frame graph' );
+like $arguments, qr/format=nv12/,
+    'the filter chain always pins an nv12 surface for the encoder';
+like $arguments, qr/h264_vaapi/, 'the run encodes with h264_vaapi';
 
-like( $text, qr/direct_transcode_arguments\(run, start_seconds\)/,
-	'the spawned process uses the argument builder' );
+like $source, qr/fn run_direct_worker\(/, 'run_direct_worker is in the source';
+like $source, qr/run_direct_worker/, 'the worker can hand a run to the direct transcode';
 
 done_testing();

@@ -294,6 +294,10 @@ stay on the frame graph: any pixel stage, a non-muxed sound (an audio-engine
 master needs the worker's clock pacing), a source whose first video stream is
 not H.264, a non-fMP4 stream, or a machine whose probe did not choose VA-API.
 
+A **bypassed** insert is not a pixel stage: the plan skips it, so
+Music's effects rack left switched off still takes the direct transcode, and
+only a live effect sends the run back to the frame graph.
+
 Live Music on the laptop, the same 1080p60 H.264/AAC file with the browser
 keeping the sound: the engine's own ffmpeg fell from 321% decode + 81% encode
 to 12% total (`source: ffmpeg-direct`), and the whole measured process set from

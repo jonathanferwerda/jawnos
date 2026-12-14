@@ -3424,7 +3424,15 @@ fn direct_candidate(
     else {
         return None;
     };
-    if !plan.names().is_empty()
+    // A bypassed insert is out of the signal path: `plan.pipeline()` skips it,
+    // so the frame graph would touch exactly the same pixels as the GPU
+    // transcode. Music sends its effects rack as inserts whether the rack is
+    // switched on or not, and `plan.names()` keeps bypassed inserts, so
+    // testing the name list would drag a plain file play back onto the ~400%
+    // CPU path for an effect nobody can hear or see. Only a live insert is a
+    // pixel stage.
+    let any_effect = plan.inserts.iter().any(|insert| !insert.bypass);
+    if any_effect
         || !plan.geometry_names().is_empty()
         || !plan.timeline_names().is_empty()
         || overlay
