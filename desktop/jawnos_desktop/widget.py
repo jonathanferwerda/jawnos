@@ -21,6 +21,7 @@ import logging
 import os
 import random
 import re
+import shutil
 import signal
 import subprocess
 import sys
@@ -57,11 +58,6 @@ window { background-color: transparent; }
 #jawn_bubble { background: rgba(22,22,22,0.96); color: #ededed;
                border: 1px solid #555; border-radius: 12px;
                padding: 8px 10px; font-size: 13px; }
-#jawn_close { background: rgba(24,24,24,0.95); color: #ededed;
-              border: 1px solid #555; border-radius: 50%;
-              min-width: 22px; min-height: 22px; padding: 0;
-              font-size: 15px; }
-#jawn_close:hover { background: #333; }
 """
 
 _SVG_VARS = {
@@ -291,7 +287,6 @@ class FloatingJawn:
         self.window = None
         self.face = None
         self.portrait = None
-        self.close = None
         self.bubble = None
         self.listening = False
         self.was_listening = False
@@ -315,6 +310,10 @@ class FloatingJawn:
         self.avoid_timer = 0
         self.blocked_since = 0.0
         self.avoid_last_move = 0.0
+        self.glide_timer = 0
+        self.glide_from = None
+        self.glide_to = None
+        self.glide_started = 0.0
         self.quitting = False
         self.face_loaded = False
         self.svg_text = ""
@@ -402,18 +401,6 @@ class FloatingJawn:
         self.portrait.add(self.face)
         overlay.add(self.portrait)
 
-        self.close = Gtk.Button(label="×")
-        self.close.set_name("jawn_close")
-        self.close.set_relief(Gtk.ReliefStyle.NONE)
-        self.close.set_halign(Gtk.Align.END)
-        self.close.set_valign(Gtk.Align.START)
-        self.close.set_margin_end(0)
-        self.close.set_margin_top(0)
-        self.close.set_tooltip_text("Close the floating Jawn")
-        self.close.set_no_show_all(True)
-        self.close.hide()
-        self.close.connect("clicked", self._on_close)
-        overlay.add_overlay(self.close)
         # The bubble sits under the face: showing it grows the window downward
         # and `show_bubble` anchors the face, so the person never sees him jump.
         outer.pack_start(self.bubble, False, False, 0)
@@ -426,7 +413,6 @@ class FloatingJawn:
         GLib.idle_add(self._place)
         self._watch_layout_file()
         self.bubble.hide()
-        self.close.hide()
         self._load_face_async()
         self.avoid_timer = GLib.timeout_add(500, self._avoid_tick)
         if self.desktop_pid:
@@ -647,6 +633,7 @@ class FloatingJawn:
             return True
         if event.button != 1:
             return False
+        self._stop_glide()
         x, y = self.window.get_position()
         self.drag = (event.x_root, event.y_root, x, y)
         self.drag_moved = False
@@ -727,7 +714,9 @@ class FloatingJawn:
                     {"id": "listen:toggle",
                      "label": "Stop listening" if self.listening else "Start listening",
                      "kind": "item"},
-                    {"id": "open:ui", "label": "Open JawnOS", "kind": "item"},
+                    {"id": "open:webui", "label": "Open WebUI", "kind": "item"},
+                    {"id": "open:desktop", "label": "Open Desktop",
+                     "kind": "item"},
                     {"id": "quit:jawn", "label": "Quit the floating Jawn",
                      "kind": "item"},
                 ]},
@@ -793,8 +782,11 @@ class FloatingJawn:
         if row_id == "listen:toggle":
             self._toggle_listening()
             return
-        if row_id == "open:ui":
-            self._open_ui()
+        if row_id == "open:webui":
+            self._open_webui()
+            return
+        if row_id == "open:desktop":
+            self._open_desktop()
             return
         if row_id == "quit:jawn":
             self._quit()
@@ -869,12 +861,41 @@ class FloatingJawn:
             self.show_bubble(str(result.get("error")
                                  or "I could not change the listener."))
 
-    def _open_ui(self):
+    def _manager_url(self):
         try:
             port = core.jawn_working_port(self.client.jawn_dir)
         except Exception:
             port = 45545
-        os.system("xdg-open 'https://127.0.0.1:%d/manager' >/dev/null 2>&1 &" % port)
+        return "https://127.0.0.1:%d/manager" % port
+
+    def _open_webui(self):
+        os.system("xdg-open '%s' >/dev/null 2>&1 &" % self._manager_url())
+
+    def _open_desktop(self):
+        """Bring the running desktop app forward (its control panel is there)."""
+        if self.desktop_pid:
+            try:
+                found = subprocess.run(
+                    ["xdotool", "search", "--pid", str(self.desktop_pid),
+                     "--name", "JawnOS"],
+                    stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                    timeout=2, text=True)
+                windows = [w for w in (found.stdout or "").split() if w]
+                for wid in windows:
+                    subprocess.run(["xdotool", "windowmap", wid],
+                                   stdout=subprocess.DEVNULL,
+                                   stderr=subprocess.DEVNULL, timeout=2)
+                    subprocess.run(["xdotool", "windowactivate", wid],
+                                   stdout=subprocess.DEVNULL,
+                                   stderr=subprocess.DEVNULL, timeout=2)
+                if windows:
+                    return
+            except (OSError, subprocess.SubprocessError):
+                pass
+        if shutil.which("gtk-launch"):
+            os.system("gtk-launch jawnos >/dev/null 2>&1 &")
+        else:
+            os.system("xdg-open '%s' >/dev/null 2>&1 &" % self._manager_url())
 
     def _on_window_press(self, _widget, event):
         self._bubble_interacted()
@@ -894,14 +915,12 @@ class FloatingJawn:
         self.show_bubble("Wearing the " + self.outfit.replace("_", " ") + ".")
 
     def _on_close(self, *_args):
-        # The × is the way off the glass: close the floating Jawn and let the
-        # page companion take the listening indicator back over. The daemon
-        # keeps listening. The right-click menu's Stop listening row is how the
-        # listener itself is stopped.
+        # The × is gone: the context menu's Quit row is the way off the glass.
         self._quit()
 
     def _quit(self):
         self.quitting = True
+        self._stop_glide()
         self.window.destroy()
 
     # ---- state -----------------------------------------------------------
@@ -913,7 +932,6 @@ class FloatingJawn:
         if not self.listening:
             self.portrait.get_style_context().remove_class("listening")
             self.portrait.get_style_context().remove_class("hearing")
-            self.close.hide()
             self._stop_pulse()
             return
         self.portrait.get_style_context().add_class("listening")
@@ -924,7 +942,6 @@ class FloatingJawn:
             self.portrait.get_style_context().remove_class("hearing")
         else:
             self.portrait.get_style_context().remove_class("hearing")
-        self.close.show()
 
     def _face_screen_pos(self):
         """Where the face's top-left sits on the screen right now."""
@@ -1134,8 +1151,54 @@ class FloatingJawn:
         GLib.idle_add(self._apply_layout_change)
 
     def _apply_layout_change(self):
-        self._avoid_tick()
+        self._avoid_tick(force=True)
         return False
+
+    def _stop_glide(self):
+        if self.glide_timer:
+            GLib.source_remove(self.glide_timer)
+            self.glide_timer = 0
+        self.glide_from = None
+        self.glide_to = None
+
+    def _glide_to(self, left, top):
+        """Walk the face to a new spot instead of teleporting there."""
+        if not self.window or self.stop_event.is_set():
+            return
+        try:
+            current = self.window.get_position()
+        except Exception:
+            return
+        if abs(current[0] - left) < 1 and abs(current[1] - top) < 1:
+            return
+        self._stop_glide()
+        self.glide_from = current
+        self.glide_to = (int(left), int(top))
+        self.glide_started = time.time()
+        self.glide_timer = GLib.timeout_add(16, self._glide_step)
+
+    def _glide_step(self):
+        if (not self.window or self.stop_event.is_set() or self.drag
+                or not self.glide_from or not self.glide_to):
+            self.glide_timer = 0
+            return False
+        duration = 0.22
+        t = min(1.0, max(0.0, (time.time() - self.glide_started) / duration))
+        ease = 1.0 - (1.0 - t) ** 3
+        left = int(round(
+            self.glide_from[0] + (self.glide_to[0] - self.glide_from[0]) * ease))
+        top = int(round(
+            self.glide_from[1] + (self.glide_to[1] - self.glide_from[1]) * ease))
+        try:
+            self.window.move(left, top)
+        except Exception:
+            pass
+        if t >= 1.0:
+            self.glide_timer = 0
+            self.glide_from = None
+            self.glide_to = None
+            return False
+        return True
 
     def _layout_geometry(self):
         with self.layout_lock:
@@ -1214,12 +1277,13 @@ class FloatingJawn:
             return False
         return bool(layout.get("fullscreen"))
 
-    def _avoid_tick(self):
+    def _avoid_tick(self, force=False):
         if self.stop_event.is_set() or self.drag or not self.portrait:
             return True
         if self._layout_fullscreen():
             if not self.fullscreen_hidden:
                 self.fullscreen_hidden = True
+                self._stop_glide()
                 self._hide_bubble()
                 self.window.hide()
             return True
@@ -1249,7 +1313,9 @@ class FloatingJawn:
             # tick before hauling him across the desk.
             self.blocked_since = now
             return True
-        if now - self.blocked_since < 0.25 or now - self.avoid_last_move < 0.5:
+        if now - self.avoid_last_move < 0.5:
+            return True
+        if not force and now - self.blocked_since < 0.25:
             return True
         plan = placement.choose_spot(
             current, self._layout_spots(sx, sy, vw, vh, width, height),
@@ -1265,7 +1331,7 @@ class FloatingJawn:
         if abs(target_left - wx) < 4 and abs(target_top - wy) < 4:
             return True
         self.log.info("stepping off a window to %d,%d", target_left, target_top)
-        self.window.move(target_left, target_top)
+        self._glide_to(target_left, target_top)
         self.avoid_last_move = now
         self.blocked_since = 0.0
         self.manual_spot = None
@@ -1288,6 +1354,7 @@ class FloatingJawn:
 
     def _on_destroy(self, *_args):
         self.stop_event.set()
+        self._stop_glide()
         if self.blink_timer:
             GLib.source_remove(self.blink_timer)
             self.blink_timer = 0

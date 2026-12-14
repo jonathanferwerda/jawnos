@@ -1562,6 +1562,35 @@ def main(argv=None):
             self._shell_settings = shell_settings
             self._save_state_enabled = save_state
             self._tray = None
+            self._geometry_timer = None
+
+        def _shell_geometry_changed(self):
+            """Tell the page its window moved or resized, at most every 80 ms.
+
+            Super+Left/Right is the window manager moving this whole window;
+            the page gets no DOM move event, so the floating Jawn's layout
+            would wait for its heartbeat. This is the missing notification.
+            """
+            if self._geometry_timer is None:
+                self._geometry_timer = QTimer(self)
+                self._geometry_timer.setSingleShot(True)
+                self._geometry_timer.timeout.connect(self._notify_geometry)
+            self._geometry_timer.start(80)
+
+        def _notify_geometry(self):
+            try:
+                self.page().runJavaScript(
+                    "(window.jawnosShellGeometryChanged||function(){})();")
+            except Exception:
+                pass
+
+        def moveEvent(self, event):
+            super().moveEvent(event)
+            self._shell_geometry_changed()
+
+        def resizeEvent(self, event):
+            super().resizeEvent(event)
+            self._shell_geometry_changed()
 
         def _save_state(self):
             if not self._save_state_enabled:

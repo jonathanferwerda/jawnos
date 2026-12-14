@@ -110,7 +110,7 @@ like($taskbar, qr{data-sound-wake-mode}, 'the taskbar has the dropdown');
 
 my $shell = do { open my $fh, '<', "$root/templates/manager.html.ep" or die $!; local $/; <$fh> };
 like($shell, qr{thejawn_companion_listening}, 'the companion has a listening state');
-like($shell, qr{thejawn_voice_close}, 'the companion has a click-to-close badge');
+unlike($shell, qr{thejawn_voice_close}, 'the companion has no X button');
 unlike($shell, qr{thejawn_companion_listening::before}, 'no status label hangs above his face');
 like($shell, qr{thejawn_companion_listening::after}, 'the listening ring still marks the state');
 my $companion = do { open my $fh, '<', "$root/public/js/manager/thejawn_companion.js" or die $!; local $/; <$fh> };
@@ -127,6 +127,11 @@ my $face_fallback = do { open my $fh, '<', "$root/desktop/jawnos_desktop/face.sv
 like($face_fallback, qr{data-outfit="plain"[^>]*>\s*<path}, 'the widget fallback carries the same plain tee');
 like($widget, qr{def _layout_fullscreen}, 'the native widget can tell the page is fullscreen');
 like($widget, qr{fullscreen_hidden}, 'and hides while it is');
+like($widget, qr{def _glide_to}, 'the widget glides to its next spot');
+like($widget, qr{def _glide_step}, 'and steps the glide over time');
+like($widget, qr{def _open_webui}, 'the native menu opens the WebUI');
+like($widget, qr{def _open_desktop}, 'the native menu brings the desktop forward');
+unlike($widget, qr{self\.close}, 'the native widget has no X button');
 like($widget, qr{def _bubble_interacted}, 'a native bubble interaction resets its clock');
 like($widget, qr{show_bubble\(self, text, seconds=10\)}, 'the native bubble hides after ten seconds');
 unlike($widget, qr{self\.badge}, 'the native widget has no text badge above the face');
@@ -177,11 +182,15 @@ my $menu = JawnOS::Domain::Voice::voice_companion_menu();
 ok(ref $menu eq 'HASH' && ref $menu->{groups} eq 'ARRAY', 'the one companion menu exists');
 my @menu_ids = map { map { $_->{id} } @{ $_->{items} || [] } } @{ $menu->{groups} || [] };
 is_deeply(\@menu_ids,
-	[qw(status:active status:calm status:idle position:pin outfit:next listen:toggle open:ui quit:jawn)],
+	[qw(status:active status:calm status:idle position:pin outfit:next listen:toggle open:webui open:desktop quit:jawn)],
 	'status and position from the page, the commands from the widget, all on both');
 like($routes, qr{/manager/sound/wake/menu}, 'the shared menu has a route');
 like($controller, qr{sub action_53057}, 'the shared menu action');
 like($companion, qr{/manager/sound/wake/menu}, 'the page menu reads the shared spec');
+like($companion, qr{jawnosShellGeometryChanged}, 'the shell geometry hook is in the page');
+like($companion, qr{function thejawnCompanionOpenWebUI}, 'the page menu opens the WebUI');
+like($companion, qr{function thejawnCompanionOpenDesktop}, 'the page menu opens the desktop');
+like($companion, qr{Open WebUI}, 'the WebUI row is in the shared menu');
 like($companion, qr{function thejawnCompanionMenuAct}, 'the page maps a menu id to an action');
 like($companion, qr{function thejawnVoiceStart}, 'the page menu can start listening');
 like($companion, qr{function thejawnCompanionNextOutfit}, 'the page menu can change the outfit');
@@ -208,6 +217,9 @@ like($voice_py, qr{def _watch_desktop\(}, 'the listener watches the desktop app'
 like($voice_py, qr{session\.app_left\(\)}, 'and stops when its app is gone');
 my $qt = do { open my $fh, '<', "$root/desktop/jawnos_desktop/qt_shell.py" or die $!; local $/; <$fh> };
 like($qt, qr{companion\.session_start\(os\.getpid\(\)\)}, 'the Qt shell starts the session');
+like($qt, qr{def moveEvent}, 'the Qt shell notices its own window move');
+like($qt, qr{def resizeEvent}, 'the Qt shell notices its own window resize');
+like($qt, qr{jawnosShellGeometryChanged}, 'and pokes the page geometry hook');
 like($qt, qr{companion\.session_stop\(\)}, 'the Qt shell ends the session on the way out');
 my $gtk = do { open my $fh, '<', "$root/desktop/jawnos_desktop/gtk_panel.py" or die $!; local $/; <$fh> };
 like($gtk, qr{companion\.session_start\(os\.getpid\(\)\)}, 'the GTK shell starts the session');

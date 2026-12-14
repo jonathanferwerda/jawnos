@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-14
 
+- v0.1.5841 - desktop: Super+Left/Right wakes the Jawn at once, he glides to the spot, and the menu carries WebUI/Desktop
 - v0.1.5840 - music: the playing row stops glaring on a dark theme
 - v0.1.5839 - workspaces: the panel takes the desktop menu and carries Reload page
 - v0.1.5838 - desktop: window moves and fullscreen notify the floating Jawn at once

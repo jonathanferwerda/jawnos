@@ -29,7 +29,7 @@ the Sound app's **Voice** pill and the taskbar's Sound panel. The setting may na
 and reopens the mic when the plan changes. While the gate is armed the draggable Jawn
 on the desktop wears a listening ring; his speech bubble carries the transcript
 and the answer and every status line, and hides after ten seconds without
-interaction. Its × (or the close button on his shoulder) stops the listener. The
+interaction. The menu's Stop listening row stops the listener. The
 whole Jawn steps off the glass while a video is fullscreen.
 The default output is ducked to 10% while the question is recorded, then restored before the
 reply — a film or song on the speakers is not sent to whisper — with a durable volume

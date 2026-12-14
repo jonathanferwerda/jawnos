@@ -183,7 +183,7 @@ small green dot while the gate is listening.
 While the listener is on, the draggable **Jawn** on the desktop wears a yellow
 listening ring, and a persistent system notification says what it is doing. When
 he hears something his speech bubble carries the transcript, then the answer;
-the bubble's × and the close button on his shoulder stop the listener without
+the menu's Stop listening row stops the listener without
 saying "bye jawn". The speech bubble carries every status line and hides itself
 after ten seconds without a hover, press or keystroke. The default output is turned down
 (10% by default) for the few seconds the question is recorded, then restored
@@ -213,16 +213,16 @@ widget started by hand, or by the `jawnos-voice-widget.service` unit, is not
 tied to an app session and keeps its old behaviour; the installer no longer
 enables the unit at login, because the app is the normal owner.
 
-The × on his shoulder closes the floating Jawn and the page companion takes the
-indicator back over; the menu's **Stop listening** row stops the listener
-itself (the daemon keeps running until then).
+**Quit the floating Jawn** in his menu closes him and the page companion
+takes the indicator back over; **Stop listening** stops the listener itself
+(the daemon keeps running until then).
 
 The right-click menu is the same one the page companion shows: the manager
 serves the rows (`/manager/sound/wake/menu`), and both surfaces render them and
 map each row to their own action. Status (Active, Calm, Idle), **Set as number
-1 position**, **Next outfit**, **Start/Stop listening**, **Open JawnOS** and
-**Quit the floating Jawn** are therefore present on both, instead of each
-surface carrying half the menu.
+1 position**, **Next outfit**, **Start/Stop listening**, **Open WebUI**,
+**Open Desktop** and **Quit the floating Jawn** are therefore present on both,
+instead of each surface carrying half the menu.
 
 While this process is running its pid file makes the manager hide the in-page
 companion on that machine, so there is one Jawn on the glass; a phone or tablet

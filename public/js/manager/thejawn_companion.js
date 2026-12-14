@@ -1255,8 +1255,6 @@ function thejawnCompanionArmDrag(el) {
 	el.on('pointerdown', function (e) {
 		/* The bubble's own buttons press; they never start a drag. */
 		if ($(e.target).closest('.thejawn_bubble').length) { return; }
-		/* The listening close badge is a press, not a grip. */
-		if ($(e.target).closest('.thejawn_voice_close').length) { return; }
 		/* A hiding or peeking companion is not there to be grabbed. */
 		if (thejawnCompanionHideState) { return; }
 		if (e.button !== undefined && e.button !== 0) { return; }
@@ -3039,7 +3037,8 @@ var thejawnCompanionMenuFallbackSpec = {
 		{ head: null, items: [
 			{ id: 'outfit:next', label: 'Next outfit', kind: 'item' },
 			{ id: 'listen:toggle', label: 'Start listening', kind: 'item' },
-			{ id: 'open:ui', label: 'Open JawnOS', kind: 'item' },
+			{ id: 'open:webui', label: 'Open WebUI', kind: 'item' },
+			{ id: 'open:desktop', label: 'Open Desktop', kind: 'item' },
 			{ id: 'quit:jawn', label: 'Quit the floating Jawn', kind: 'item' }
 		] }
 	]
@@ -3110,8 +3109,25 @@ function thejawnCompanionMenuAct(id) {
 		else { thejawnVoiceStart(); }
 		return;
 	}
-	if (id === 'open:ui') { thejawnCompanionConverse(); return; }
+	if (id === 'open:webui') { thejawnCompanionOpenWebUI(); return; }
+	if (id === 'open:desktop') { thejawnCompanionOpenDesktop(); return; }
 	if (id === 'quit:jawn') { thejawnCompanionSet(false); return; }
+}
+
+function thejawnCompanionOpenWebUI() {
+	try { window.open(location.href, '_blank', 'noopener'); } catch (e) {}
+}
+
+/* Desktop means the app's own dashboard/control panel. The Qt/WebKit shell
+   answers `admin_console`; a plain browser has no desktop to bring forward. */
+function thejawnCompanionOpenDesktop() {
+	var bridge = (window.webkit && window.webkit.messageHandlers
+		&& window.webkit.messageHandlers.jawnos) || window.JawnAdmin;
+	if (bridge && typeof jawnosAdminConsole === 'function') {
+		jawnosAdminConsole();
+		return;
+	}
+	thejawnBubbleShowLocal('The JawnOS desktop app is on the computer.', false);
 }
 
 function thejawnCompanionMenuRender(spec, x, y) {
@@ -3224,7 +3240,7 @@ var thejawnCompanionDoubleMs = 320;
 
 $(document).on('click', '#thejawn_companion', function (e) {
 	/* A bubble button already handled its own press. */
-	if ($(e.target).closest('.thejawn_bubble, .thejawn_voice_close').length) { return; }
+	if ($(e.target).closest('.thejawn_bubble').length) { return; }
 	/* A hiding or peeking corner is not a button. */
 	if (thejawnCompanionHideState) { return; }
 	/* A drag never opens the bubble, even when a phone synthesises a click at
@@ -3426,13 +3442,8 @@ function thejawnVoiceShow() {
 	   the floor, it must not replace the listening bubble. */
 	thejawnBubbleStop();
 	el.addClass('thejawn_companion_listening');
-	if (!el.find('.thejawn_voice_close').length) {
-		el.append($('<button type="button" class="thejawn_voice_close"></button>')
-			.attr('aria-label', 'Stop listening')
-			.attr('title', 'Stop listening')
-			.text('\u00d7'));
-	}
-	/* No label hangs above the face: the words are in the bubble. */
+	/* No label or close glyph hangs above the face: the words are in the
+	   bubble, and the context menu stops the listener or quits him. */
 	var bubble = el.find('.thejawn_bubble');
 	if (!bubble.attr('data-voice')) {
 		thejawnBubbleShowLocal('Listening for "' + (el.attr('data-voice-label') || 'Hey Jawn') + '".', false);
@@ -3513,7 +3524,6 @@ function thejawnVoiceCleanup() {
 	el.attr('data-voice-on', '0');
 	el.removeClass('thejawn_companion_listening thejawn_companion_hearing');
 	el.removeAttr('data-voice-armed');
-	el.find('.thejawn_voice_close').remove();
 	el.find('.thejawn_bubble').removeAttr('data-voice');
 	thejawnBubbleHide(true);
 	if (thejawnVoiceWasOn) {
@@ -3530,7 +3540,6 @@ function thejawnVoiceStop() {
 	var el = thejawnCompanionEl();
 	el.removeClass('thejawn_companion_listening thejawn_companion_hearing');
 	el.removeAttr('data-voice-armed');
-	el.find('.thejawn_voice_close').remove();
 	el.find('.thejawn_bubble').removeAttr('data-voice');
 	thejawnBubbleHide(true);
 	$.ajax({
@@ -3546,12 +3555,6 @@ function thejawnVoiceStop() {
 		if (!thejawnVoiceActive) { thejawnVoiceCleanup(); }
 	}, 5000);
 }
-
-$(document).on('click', '.thejawn_voice_close', function (e) {
-	e.preventDefault();
-	e.stopPropagation();
-	thejawnVoiceStop();
-});
 
 $(document).on('click', '.thejawn_bubble_close', function (e) {
 	if (!thejawnVoiceActive) { return; }
@@ -3684,6 +3687,9 @@ if (typeof document !== 'undefined' && document.addEventListener) {
 	document.addEventListener('fullscreenchange', thejawnVoiceLayoutPoke);
 	document.addEventListener('webkitfullscreenchange', thejawnVoiceLayoutPoke);
 }
+/* The Qt shell's own window move/resize (Super+Left/Right) is not a DOM event;
+   it calls this from moveEvent/resizeEvent so the layout reports at once. */
+window.jawnosShellGeometryChanged = thejawnVoiceLayoutPoke;
 
 var thejawnVoiceWidgetStartTimer = null;
 
@@ -3699,7 +3705,6 @@ function thejawnVoiceAdoptNative() {
 	el.attr('data-on', 'off');
 	el.removeClass('thejawn_companion_listening thejawn_companion_hearing');
 	el.removeAttr('data-voice-armed');
-	el.find('.thejawn_voice_close').remove();
 	el.find('.thejawn_bubble').removeAttr('data-voice');
 	thejawnBubbleHide(true);
 	if (typeof thejawnCompanionSet === 'function') { thejawnCompanionSet(false); }
