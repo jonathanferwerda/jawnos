@@ -596,6 +596,38 @@ check(sandbox.thejawnCompanionGazeIdle(10000, 7000, 2500) === true, 'a still poi
 check(sandbox.thejawnCompanionGazeIdle(10000, 9000, 2500) === false, 'a recent pointer keeps his eyes on it');
 check(sandbox.thejawnCompanionGazeIdle(0, 0, 2500) === false, 'no samples yet does not settle the gaze');
 
+/* a fling toggles: close the visible Guide, or open when none is up */
+var toggledClosed = 0, toggledOpen = 0;
+var visiblePanel = {
+	length: 1,
+	is: function (sel) { return sel === ':visible'; },
+	attr: function () { return 'assistant'; },
+	find: function () {
+		return { first: function () {
+			return { length: 1, trigger: function (ev) { if (ev === 'click') { toggledClosed++; } } };
+		} };
+	}
+};
+sandbox.jawnos_assistant_last = visiblePanel;
+sandbox.$ = function (sel) {
+	if (sel === '.assistant_view') {
+		return { filter: function () { return { first: function () { return visiblePanel; } }; }, length: 1 };
+	}
+	return { on: function () { return this; }, attr: function () { return ''; }, length: 0 };
+};
+sandbox.thejawnCompanionToggle();
+check(toggledClosed === 1 && toggledOpen === 0, 'a fling closes the visible Guide');
+sandbox.jawnos_assistant_last = null;
+sandbox.$ = function (sel) {
+	if (sel === '.assistant_view') {
+		return { filter: function () { return { first: function () { return { length: 0 }; } }; }, length: 0 };
+	}
+	return { on: function () { return this; }, attr: function () { return ''; }, length: 0 };
+};
+sandbox.assistantOpen = function () { toggledOpen++; return { length: 1 }; };
+sandbox.thejawnCompanionToggle();
+check(toggledClosed === 1 && toggledOpen === 1, 'a fling with no Guide opens it');
+
 if (bad.length) {
 	console.log(bad.join('\n'));
 	process.exit(1);

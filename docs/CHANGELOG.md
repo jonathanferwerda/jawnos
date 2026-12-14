@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-14
 
+- v0.1.5903 - desktop: fling toggles the chat, boomerangs home, and does not wake a terminal
 - v0.1.5902 - sync: pin the unknown-column drop against a peer's newer continent row
 - v0.1.5901 - desktop: the native picture is bound to the primary Manager's exact origin
 - v0.1.5900 - music: feed the video clock from jawn-audio on the engine path

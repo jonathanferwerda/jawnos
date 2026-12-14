@@ -645,9 +645,11 @@ sub action_53060 {
 	my $c = shift;
 	my $device = $c->param('device_uuid') || $c->session('device_uuid') || '';
 	$device = '' unless $device =~ /^[A-Za-z0-9]{8,64}$/;
+	my $action = $c->param('action') || '';
+	$action = 'open' unless $action eq 'toggle';
 	my %frame = (
 		type => 'chat',
-		action => 'open',
+		action => $action,
 		timestamp => time(),
 	);
 	$frame{'target'} = $device if $device;

@@ -720,9 +720,9 @@ class FloatingJawn:
                                   max(0, screen.get_width() - FACE_W - 8)))
                 top = max(0, min(int(oy),
                                  max(0, screen.get_height() - FACE_H - 8)))
-                self.window.move(left, top)
                 self.drag = None
-                self._open_chat()
+                self._glide_to(left, top)
+                self._open_chat(toggle=True)
                 return True
             left, top = self.window.get_position()
             screen = self.window.get_screen()
@@ -1030,8 +1030,9 @@ class FloatingJawn:
 
         A maximized desktop page can be activated over an always-on-top utility
         window even though it asks for ABOVE. Re-assert the layer after the
-        window manager has finished the activation. `raise_` restacks without
-        taking keyboard focus, so the Guide's composer keeps the caret.
+        window manager has finished the activation. `xdotool windowraise` is
+        the same X raise the desktop app's own launcher uses, and it restacks
+        without taking keyboard focus, so the Guide's composer keeps the caret.
         """
         if not self.window:
             return False
@@ -1040,25 +1041,66 @@ class FloatingJawn:
             gdk_window = self.window.get_window()
             if gdk_window:
                 gdk_window.raise_()
+                # GDK's raise can land before the WM finishes activating the
+                # app, so repeat the plain X raise that wins in practice.
+                xid = gdk_window.get_xid()
+                if xid:
+                    subprocess.Popen(
+                        ["xdotool", "windowraise", str(xid)],
+                        stdout=subprocess.DEVNULL,
+                        stderr=subprocess.DEVNULL)
         except Exception:
             pass
         return False
 
     def _raise_above_soon(self):
-        GLib.timeout_add(250, self._raise_above)
-        GLib.timeout_add(900, self._raise_above)
+        # The activation is asynchronous and XFCE may re-raise the focused app
+        # once more after the page has taken the caret; cover that settling
+        # window rather than only the first frame.
+        for delay in (200, 700, 1500, 2600):
+            GLib.timeout_add(delay, self._raise_above)
+
+    def _desktop_windows(self):
+        """The app's real top-level windows, not the Qt helpers.
+
+        `xdotool search --name` is a case-insensitive substring match, so a
+        terminal whose title merely contains `~/jawnos` used to be mapped and
+        activated with the app for an instant. Require the exact app title and
+        skip the 1x1/3x3 helper windows that share it.
+        """
+        found = subprocess.run(
+            ["xdotool", "search", "--pid", str(self.desktop_pid),
+             "--name", "^JawnOS"],
+            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+            timeout=2, text=True)
+        usable = []
+        for wid in [w for w in (found.stdout or "").split() if w]:
+            geo = subprocess.run(
+                ["xdotool", "getwindowgeometry", "--shell", wid],
+                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                timeout=2, text=True)
+            width = height = 0
+            for line in (geo.stdout or "").splitlines():
+                if line.startswith("WIDTH="):
+                    try:
+                        width = int(line.split("=", 1)[1])
+                    except ValueError:
+                        width = 0
+                elif line.startswith("HEIGHT="):
+                    try:
+                        height = int(line.split("=", 1)[1])
+                    except ValueError:
+                        height = 0
+            if width >= 100 and height >= 100:
+                usable.append(wid)
+        return usable
 
     def _open_desktop(self):
         """Bring the running desktop app forward (its control panel is there)."""
         self._raise_above_soon()
         if self.desktop_pid:
             try:
-                found = subprocess.run(
-                    ["xdotool", "search", "--pid", str(self.desktop_pid),
-                     "--name", "JawnOS"],
-                    stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                    timeout=2, text=True)
-                windows = [w for w in (found.stdout or "").split() if w]
+                windows = self._desktop_windows()
                 for wid in windows:
                     subprocess.run(["xdotool", "windowmap", wid],
                                    stdout=subprocess.DEVNULL,
@@ -1123,12 +1165,16 @@ class FloatingJawn:
                 return value
         return ""
 
-    def _open_chat(self):
+    def _open_chat(self, toggle=False):
         # The page owns the Guide panel; the manager forwards one generic chat
         # frame to it, and this brings the desktop window forward to show it.
         # The frame names this machine when its identity is known, so a fling
-        # on this desktop does not open the chat on another device.
+        # on this desktop does not open the chat on another device. A fling
+        # asks the page to toggle (a second throw closes the panel); the Chat
+        # menu row still opens it.
         form = {"open": 1}
+        if toggle:
+            form["action"] = "toggle"
         device = self._device_uuid()
         if device:
             form["device_uuid"] = device
@@ -1137,7 +1183,7 @@ class FloatingJawn:
         except Exception:
             pass
         self._open_desktop()
-        self.show_bubble("Opening the chat.")
+        self.show_bubble("Chat." if toggle else "Opening the chat.")
 
     def _on_window_press(self, _widget, event):
         self._bubble_interacted()

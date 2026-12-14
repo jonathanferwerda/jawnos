@@ -1266,6 +1266,29 @@ function thejawnCompanionOpen() {
 	return null;
 }
 
+/* A fling toggles the Guide: a second throw closes the panel the first one
+   opened. Close through the header button so the panel is forgotten, not just
+   hidden; the fallback covers a panel without its close control. */
+function thejawnCompanionClose() {
+	var panel = (typeof jawnos_assistant_last !== 'undefined'
+		&& jawnos_assistant_last && jawnos_assistant_last.length
+		&& jawnos_assistant_last.is(':visible'))
+		? jawnos_assistant_last
+		: $('.assistant_view').filter(':visible').first();
+	if (!panel || !panel.length) { return false; }
+	var close = panel.find('.assistant_close').first();
+	if (close.length) { close.trigger('click'); return true; }
+	panel.hide();
+	if (typeof jawnosAgentOpenForget == 'function') {
+		jawnosAgentOpenForget('guide:' + (panel.attr('conversation') || 'assistant'));
+	}
+	return true;
+}
+function thejawnCompanionToggle() {
+	if (thejawnCompanionClose()) { return null; }
+	return thejawnCompanionOpen();
+}
+
 function thejawnCompanionArmDrag(el) {
 	if (el.attr('data-armed') === '1') { return; }
 	el.attr('data-armed', '1');
@@ -1343,16 +1366,22 @@ function thejawnCompanionArmDrag(el) {
 				|| (Date.now() - startedAt < THEJAWN_FLING_QUICK_MS
 					&& movedPx > THEJAWN_FLING_QUICK_PX);
 			if (flung) {
-				/* The throw is a gesture, not a new home. Put him back where
-				   the drag began: otherwise the chat would leave him at the
-				   edge (or under the Guide panel that just opened), which is
-				   exactly where a person loses him. The Guide panel is a
-				   window to the avoidance pass, so if it opens over this spot
-				   he steps out from under it. */
+				/* The throw is a gesture, not a new home. Boomerang him back
+				   to where the drag began: otherwise the chat would leave him
+				   at the edge (or under the Guide panel that just opened),
+				   which is exactly where a person loses him. The Guide panel
+				   is a window to the avoidance pass, so if it opens over this
+				   spot he steps out from under it. A second fling closes the
+				   panel the first one opened. */
+				el.addClass('thejawn_companion_moving');
+				if (el[0] && el[0].offsetWidth !== undefined) { void el[0].offsetWidth; }
 				thejawnCompanionPlace(el, { left: homeLeft, top: homeTop });
-				if (typeof thejawnBubblePlace == 'function') { thejawnBubblePlace(el); }
+				setTimeout(function () {
+					el.removeClass('thejawn_companion_moving');
+					thejawnCompanionSettleBubble(el);
+				}, 320);
 				thejawnCompanionSuppressClickUntil = Date.now() + 350;
-				thejawnCompanionOpen();
+				thejawnCompanionToggle();
 				return;
 			}
 			/* A drop is one of the three usual spots, and it is where he will
@@ -3717,6 +3746,8 @@ if (typeof document !== 'undefined' && document.addEventListener) {
 			var mine = (typeof jawnDeviceUuid === 'function') ? jawnDeviceUuid() : '';
 			if (!mine || mine !== target) { return; }
 		}
+		var action = (e && e.detail) ? String(e.detail.action || 'open') : 'open';
+		if (action === 'toggle') { thejawnCompanionToggle(); return; }
 		thejawnCompanionOpen();
 	});
 }
