@@ -1,4 +1,4 @@
-# tests-for: public/js/manager/taskbar_edit/01_window_events.js public/js/manager/taskbar_panel.js public/js/manager/keyboard.js
+# tests-for: public/js/manager/taskbar_edit/01_window_events.js public/js/manager/taskbar_panel.js public/js/manager/keyboard.js public/js/universal/07_hints_long_press_multiselect.js
 # covers:    A context menu opened near the foot of the screen grows upward with
 #            its bottom edge at the press, and a press inside a menu or a
 #            panel never dismisses it - even when a row rebuilt the panel and
@@ -19,6 +19,7 @@ my $root = repo_root();
 my $events = read_file("$root/public/js/manager/taskbar_edit/01_window_events.js");
 my $panel = read_file("$root/public/js/manager/taskbar_panel.js");
 my $keyboard = read_file("$root/public/js/manager/keyboard.js");
+my $universal = read_file("$root/public/js/universal/07_hints_long_press_multiselect.js");
 
 sub has {
 	my ($src, $text) = @_;
@@ -48,5 +49,12 @@ ok(has($panel, 'jawnosTaskbarPanelOpenedAt = Date.now();'), 'and stamps it on op
 ok(has($panel, 'function jawnosTaskbarPanelHasPoint(e)'), 'the panel can test the press point');
 ok(has($panel, 'if (jawnosTaskbarPanelHasPoint(e)) { return; }'), 'a press inside keeps the panel');
 ok(has($panel, 'Date.now() - jawnosTaskbarPanelOpenedAt < 350'), 'the opening press cannot dismiss it');
+
+# --- the delayed touch click is swallowed even without a point --------------
+ok(has($universal, 'function jawnosFreshMenuOpen()'), 'the press killer knows a fresh menu');
+ok(has($universal, 'jawnosTaskbarContextOpenedAt'), 'it reads the context menu opening stamp');
+ok(has($universal, 'jawnosTaskbarPanelOpenedAt'), 'and the panel opening stamp');
+ok(has($universal, 'if (!near && !jawnosFreshMenuOpen()) { return; }'), 'a press with no point is still swallowed');
+ok(has($universal, "if (jawnos_click_killer) { jawnosUnsuppressClick(); }"), 'a fresh touch clears the one-shot');
 
 done_testing();

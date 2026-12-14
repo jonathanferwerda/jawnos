@@ -47,22 +47,36 @@ var jawnos_killer_timer = null;
 // how near the press a click has to land to be the press's own; a fingertip's
 // worth of drift covers the lag between the finger and the browser's click
 var jawnos_click_slop = 30;
+// A menu or panel raised by a touch long-press is fresh for this long. The
+// browser's delayed click after the press can arrive with 0,0 coordinates or
+// with the menu now under the finger; either way it must not press a row.
+var jawnos_fresh_menu_ms = 1200;
+function jawnosFreshMenuOpen() {
+	var now = Date.now();
+	if (typeof jawnosTaskbarContextOpenedAt != 'undefined'
+		&& jawnosTaskbarContextOpenedAt && now - jawnosTaskbarContextOpenedAt < jawnos_fresh_menu_ms) { return true; }
+	if (typeof jawnosTaskbarPanelOpenedAt != 'undefined'
+		&& jawnosTaskbarPanelOpenedAt && now - jawnosTaskbarPanelOpenedAt < jawnos_fresh_menu_ms) { return true; }
+	return false;
+}
 // for a moment after a long press, throw away the click the browser is about to
-// deliver, so reading a hint does not also press the thing underneath it. Only
-// a click at the press is thrown away: that is where the press's own delayed
-// click lands, while a later tap elsewhere - a row on the timeline, say - keeps
-// its click even when it falls inside the moment. A press that names no point
-// keeps the old whole-page hold, since there is nothing to measure against.
+// deliver, so reading a hint does not also press the thing underneath it. A
+// click at the press is thrown away, and so is the first click after a menu or
+// panel opened even if the phone reports no point: that is the press's own
+// delayed click, not a second tap. A later tap elsewhere - a row on the
+// timeline, say - keeps its click even when it falls inside the moment.
 function jawnosSuppressClick(x, y) {
 	jawnosUnsuppressClick();
 	jawnos_click_killer = function (e) {
-		if (x != undefined && (Math.abs(e.clientX - x) > jawnos_click_slop || Math.abs(e.clientY - y) > jawnos_click_slop)) { return; }
+		var near = (x != undefined && Math.abs(e.clientX - x) <= jawnos_click_slop
+			&& Math.abs(e.clientY - y) <= jawnos_click_slop);
+		if (!near && !jawnosFreshMenuOpen()) { return; }
 		e.stopPropagation();
 		e.preventDefault();
 		jawnosUnsuppressClick();
 	};
 	document.addEventListener('click', jawnos_click_killer, true);
-	jawnos_killer_timer = setTimeout(jawnosUnsuppressClick, 700);
+	jawnos_killer_timer = setTimeout(jawnosUnsuppressClick, jawnos_fresh_menu_ms);
 }
 function jawnosUnsuppressClick() {
 	if (jawnos_click_killer) {
@@ -72,6 +86,12 @@ function jawnosUnsuppressClick() {
 	clearTimeout(jawnos_killer_timer);
 	jawnos_killer_timer = null;
 }
+
+// A fresh touch after the menu opened is the person's next press, not the one
+// that raised it: let its click through instead of swallowing it.
+$(document).on('touchstart', function () {
+	if (jawnos_click_killer) { jawnosUnsuppressClick(); }
+});
 
 var jawnos_hover_capable = true;
 try { jawnos_hover_capable = window.matchMedia('(hover: hover)').matches; } catch (e) {}

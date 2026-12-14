@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-14
 
+- v0.1.5919 - menus: swallow the delayed touch click after a long press
 - v0.1.5918 - downloads: the app release names 0.118.426 (jawnos-app-1424-0.118.426.apk)
 - v0.1.5917 - desktop: desktop updates follow content, and a hidden page cannot take focus to reload
 - v0.1.5916 - menus: grow upward at the foot and ignore presses inside
