@@ -204,7 +204,7 @@ sub action_41208 {
 	my $turns = $kind eq 'coding' ? coding_conversation_load($name) : guide_conversation_load($name);
 	my ($row) = grep { ($_->{'kind'} || '') eq $kind && ($_->{'name'} || '') eq $name } @{ &agent_registry() };
 	my $config = $kind eq 'coding' ? &subs::coding_conversation_config($name) : undef;
-	$c->render(json => { kind => $kind, name => $name, title => ($row ? ($row->{'title'} || '') : ''), transcript => $turns, config => $config });
+	$c->render(json => { kind => $kind, name => $name, title => ($row ? ($row->{'title'} || '') : ''), transcript => $turns, config => $config, defaults => &subs::coding_defaults_get() });
 }
 
 # GET /manager/agent/host/agents
@@ -290,6 +290,14 @@ sub action_41212 {
 	foreach my $key (qw(model thinking thinking_level folder access auto_approve)) {
 		my $value = $c->param($key);
 		$set{$key} = $value if defined $value;
+	}
+	# '__defaults__' saves this host's IDE defaults (the layer a new thread
+	# here starts from), not a conversation's choices; checked on the raw
+	# param before any per-conversation write, mirroring the gateway route.
+	if ((($c->param('conversation') // '') eq '__defaults__')) {
+		my $defaults = &subs::coding_defaults_set(\%set);
+		$c->render(json => { ok => 1, defaults => $defaults, config => { %{$defaults}, thinks => (&subs::coding_model_thinks($defaults->{'model'}) ? 1 : 0) }, host => 'local' });
+		return;
 	}
 	my $config = &subs::coding_conversation_config_set($conversation, \%set);
 	$c->render(json => { ok => 1, config => $config });

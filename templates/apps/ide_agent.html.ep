@@ -84,6 +84,32 @@
 		cursor: var(--jawnos-cursor-pointer, pointer);
 	}
 	.ide_agent_trash:hover, .ide_agent_trash.active { border-color: var(--ide-accent); color: var(--ink); }
+	.ide_agent_defaults_toggle {
+		flex: 0 0 auto;
+		box-sizing: border-box;
+		height: 30px;
+		padding: 0 8px;
+		border: 1px solid var(--line);
+		border-radius: 8px;
+		background: var(--panel);
+		color: var(--ink-muted);
+		font-family: inherit;
+		font-size: 12px;
+		cursor: var(--jawnos-cursor-pointer, pointer);
+	}
+	.ide_agent_defaults_toggle:hover, .ide_agent_defaults_toggle[aria-expanded="true"] { border-color: var(--ide-accent); color: var(--ink); }
+	/* The defaults row folds like .ide_agent_config: shut until the rail head opens it. */
+	.ide_agent_defaults {
+		display: flex; flex-wrap: wrap; align-items: center; gap: 6px;
+		padding: 6px 8px; border-bottom: 1px solid var(--line);
+		background: var(--panel-2);
+	}
+	.ide_agent_defaults.closed { display: none; }
+	.ide_agent_defaults_auto[aria-pressed="true"] {
+		border-color: var(--ide-accent); color: var(--ink); opacity: 1;
+		background: color-mix(in srgb, var(--ide-accent) 18%, transparent);
+	}
+	.ide_agent_defaults_note { flex: 1 1 100%; font-size: 12px; color: var(--ink-muted); }
 	.ide_agent_select_bar {
 		display: flex; flex-wrap: wrap; align-items: center; gap: 6px;
 		flex: 0 0 auto; padding: 6px 8px; border-bottom: 1px solid var(--line);
@@ -236,7 +262,7 @@
 		}
 		#ide[data-ide-sidebar="open"] .ide_agent_main { display: none; }
 		.ide_agent_main { padding: 6px; }
-		.ide_agent_config { gap: 4px; padding: 5px 6px; }
+		.ide_agent_config, .ide_agent_defaults { gap: 4px; padding: 5px 6px; }
 		.ide_agent_cfg_model { flex-basis: 100%; }
 		.ide_agent_cfg_folder { flex: 1 1 100%; }
 		.ide_agent_cfg_folder input { flex: 1 1 auto; max-width: none; }
@@ -265,7 +291,32 @@
 			<select class="ide_agent_host_indicator ide_agent_host_pick" hint="The machine this agent runs on">
 				<option value="local">This machine</option>
 			</select>
+			<button type="button" class="ide_agent_defaults_toggle hover" aria-expanded="false" aria-controls="ide_agent_defaults_row" hint="Defaults for new conversations"><%= &subs::ui('Defaults') %></button>
 			<button type="button" class="ide_agent_trash hover" hint="Trash">Trash</button>
+		</div>
+		<div class="ide_agent_defaults closed" id="ide_agent_defaults_row">
+			<label class="ide_agent_cfg ide_agent_cfg_model" hint="Model">Model
+				<select class="ide_agent_defaults_model" hint="Model">
+					<option value="">Default</option>
+				</select>
+			</label>
+			<label class="ide_agent_cfg" hint="Think">Think
+				<select class="ide_agent_defaults_think" hint="Think">
+					<option value="off">Off</option>
+					<option value="on">On</option>
+				</select>
+			</label>
+			<label class="ide_agent_cfg ide_agent_defaults_level_wrap" hint="Level">Level
+				<select class="ide_agent_defaults_think_level" hint="Level">
+					<option value="">Default</option>
+					<option value="low">Low</option>
+					<option value="high">High</option>
+					<option value="max">Max</option>
+				</select>
+			</label>
+			<button type="button" class="ide_agent_defaults_auto hover" aria-pressed="false" hint="Auto approve" style="font:inherit;font-size:12px;padding:2px 7px;border-radius:5px;border:1px solid var(--line);color:inherit;cursor:var(--jawnos-cursor-pointer, pointer);"><%= &subs::ui('Auto approve') %></button>
+			<button type="button" class="ide_agent_defaults_save hover" hint="Save defaults" style="font:inherit;font-size:12px;padding:2px 7px;border-radius:5px;border:1px solid var(--line);background:transparent;color:inherit;opacity:.7;cursor:var(--jawnos-cursor-pointer, pointer);"><%= &subs::ui('Save defaults') %></button>
+			<span class="ide_agent_defaults_note"><%= &subs::ui('New conversations start with these, unless a conversation chose its own.') %></span>
 		</div>
 		<div class="ide_agent_select_bar">
 			<label class="ide_agent_check_all_wrap hover" hint="Select every conversation shown"><input type="checkbox" class="ide_agent_check_all" hint="Select every conversation shown"> <%= &subs::ui('Select all') %></label>

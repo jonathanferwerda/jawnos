@@ -95,6 +95,59 @@ like($agent_js, qr/function ideAgentConfigToggle\b/, 'Configure opens and shuts 
 like($agent_js, qr/click\.ide_agent.*ide_agent_config_toggle/, 'the Configure button is bound');
 like($help, qr/'Configure'/, 'the help topic names the Configure control');
 
+# ---- defaults for new conversations ------------------------------------------
+# This file reads sources only and has no JS runner to drive a fake config
+# through, so the defaults paint is pinned by source instead: a config apply
+# that carries defaults stores and paints them into the defaults controls,
+# the paint never writes the thread's own pickers, and saving posts the
+# '__defaults__' conversation rather than the open thread.
+my ($defaults_block) = $agent_tpl =~ /(<div class="ide_agent_defaults closed".*?)(?=<div class="ide_agent_select_bar">)/s;
+like($agent_tpl, qr/class="ide_agent_defaults_toggle[^"]*"[^>]*aria-controls="ide_agent_defaults_row"/,
+	'the rail head carries the Defaults toggle');
+like($defaults_block // '', qr/id="ide_agent_defaults_row"/, 'and the shut defaults row below it');
+like($defaults_block // '', qr/class="ide_agent_defaults_model"/, 'the defaults carry a model picker');
+like($defaults_block // '', qr/class="ide_agent_defaults_think"/, 'and a thinking switch');
+like($defaults_block // '', qr/class="ide_agent_defaults_think_level"/, 'and a thinking level picker');
+like($defaults_block // '', qr/class="ide_agent_defaults_auto[^"]*"[^>]*aria-pressed="false"/,
+	'and an auto-approve toggle');
+like($defaults_block // '', qr/class="ide_agent_defaults_save/, 'and a Save defaults button');
+my ($defaults_apply_body) = $agent_js =~ /(function ideAgentConfigApply\b.*?)\nfunction ideAgentConfigControls/s;
+my ($defaults_paint_body) = $agent_js =~ /(function ideAgentDefaultsPaint\b.*?)\nfunction ideAgentDefaultsToggle/s;
+my ($defaults_controls_body) = $agent_js =~ /(function ideAgentDefaultsControls\b.*?)\nfunction ideAgentDefaultsAutoPaint/s;
+my ($defaults_save_body) = $agent_js =~ /(function ideAgentDefaultsSave\b.*?)(?=\n\$\(document\)\.on\('click', '#ide_agent \.ide_agent_defaults_toggle')/s;
+like($agent_js, qr/function ideAgentDefaultsPaint\b/, 'the defaults have their own paint');
+like($defaults_apply_body // '', qr/config\.defaults/, 'a config carrying defaults is consumed on apply');
+like($defaults_apply_body // '', qr/ide_agent_defaults = config\.defaults/, 'and stored as the defaults');
+like($defaults_apply_body // '', qr/ideAgentDefaultsPaint\(\)/, 'and painted into the defaults row on apply');
+like($defaults_paint_body // '', qr/\$\('#ide_agent \.ide_agent_model'\)/,
+	'the defaults model options are cloned from the thread model select');
+like($defaults_paint_body // '', qr/var dmodel = \$\('#ide_agent \.ide_agent_defaults_model'\);[\s\S]*?dmodel\.val\(want\)/,
+	'the paint sets the defaults model from the stored defaults');
+like($defaults_paint_body // '', qr/\.ide_agent_defaults_think'\)\.val\(defaults\.thinking/,
+	'and the defaults thinking switch');
+like($defaults_paint_body // '', qr/\.ide_agent_defaults_think_level'\)\.val\(defaults\.thinking_level/,
+	'and the defaults level');
+like($defaults_paint_body // '', qr/defaults\.auto_approve === 'on'/,
+	'and auto-approve pressed only from the stored default');
+unlike($defaults_paint_body // '', qr/\$\('#ide_agent \.ide_agent_model'\)\.val\(/,
+	'painting defaults does not set the thread model picker');
+unlike($defaults_paint_body // '', qr/\$\('#ide_agent \.ide_agent_think'\)\.val\(/,
+	'nor the thread thinking switch');
+unlike($defaults_paint_body // '', qr/\$\('#ide_agent \.ide_agent_think_level'\)\.val\(/,
+	'nor the thread level picker');
+unlike($defaults_paint_body // '', qr/\.ide_agent_auto_approve/,
+	'nor the thread auto-approve button');
+like($defaults_controls_body // '', qr/var think = \$\('#ide_agent \.ide_agent_defaults_think'\);[\s\S]*?think\.prop\('disabled', !thinks\)/,
+	'the defaults thinking controls follow whether the defaults model can think');
+like($defaults_controls_body // '', qr/var level = \$\('#ide_agent \.ide_agent_defaults_think_level'\);[\s\S]*?level\.prop\('disabled'/,
+	'and the defaults level follows the defaults thinking switch');
+like($defaults_save_body // '', qr/conversation:\s*'__defaults__'/,
+	'saving defaults posts the __defaults__ conversation');
+like($defaults_save_body // '', qr/host: panel\.data\('coding_host'\) \|\| 'local'/,
+	'with the panel host, as a thread save does');
+unlike($defaults_save_body // '', qr/ideAgentConfigSave\s*\(/,
+	'and does not save through the open conversation');
+
 like($agent_js, qr/function ideAgentModelsShow\b/, 'the model catalogue renders into the picker');
 like($agent_js, qr/function ideAgentConfigSave\b/, 'a change is saved against the conversation');
 like($agent_js, qr/function ideAgentFolderChanged\b/, 'the working folder has its own save');

@@ -32,6 +32,10 @@ var ide_agent_checked = {};
 var ide_agent_bulk_busy = 0;
 var ide_agent_menu = null;
 var ide_agent_config = null;
+// The house defaults for new conversations (model/thinking/level/auto-approve,
+// '' = unset). They ride thread replies as `defaults`; a thread's own choices
+// always win over them, so they are only ever painted into the defaults row.
+var ide_agent_defaults = null;
 // The rail is a window too: a house with thousands of threads must not build a
 // row for every one. The newest (and any running) rows are shown, the selected
 // row is kept in view, and "Show more" grows the window.
@@ -98,6 +102,13 @@ function ideAgentConfigApply(config) {
 	$('#ide_agent .ide_agent_think_level').val(config.thinking_level || '');
 	var folder = $('#ide_agent .ide_agent_folder');
 	if (folder.length && config.folder) { folder.val(config.folder); }
+	// Defaults for new conversations ride the thread config when the host
+	// nests them there; storing and painting them here leaves this thread's
+	// own controls above untouched (its choices always win).
+	if (config.defaults && typeof config.defaults === 'object') {
+		ide_agent_defaults = config.defaults;
+		ideAgentDefaultsPaint();
+	}
 	ideAgentConfigControls();
 }
 
@@ -217,11 +228,190 @@ function ideAgentConfigSave(fields) {
 				}
 				return;
 			}
-			if (r && r.config) { ideAgentConfigApply(r.config); }
+			if (r && r.config) {
+				var cfg = r.config;
+				if (r.defaults && typeof r.defaults === 'object'
+					&& !(cfg.defaults && typeof cfg.defaults === 'object')) {
+					cfg = $.extend({}, cfg, { defaults: r.defaults });
+				}
+				ideAgentConfigApply(cfg);
+			}
+			else if (r && r.defaults && typeof r.defaults === 'object') {
+				ide_agent_defaults = r.defaults;
+				ideAgentDefaultsPaint();
+			}
 		},
 		error: function () {}
 	});
 }
+
+// ---- defaults for new conversations ------------------------------------------
+// The rail head's Defaults row holds the house defaults a brand-new
+// conversation starts from (model, thinking, level, auto-approve; '' clears a
+// field back to the house setting). Unlike the per-thread pickers in the
+// Configure row, which save on every change, these are explicit-save: picking
+// here only repaints the thinking controls, and nothing reaches the host until
+// Save defaults is pressed, because a half-edited default should never silently
+// become what every new conversation starts with.
+
+// Mirror of ideAgentConfigControls, scoped to the defaults selects: a model
+// that cannot reason leaves both thinking controls disabled.
+function ideAgentDefaultsControls() {
+	var thinks = false;
+	var model = $('#ide_agent .ide_agent_defaults_model');
+	if (model.length) {
+		var opt = model.find('option:selected');
+		thinks = (opt.attr('data-thinks') || '0') === '1';
+	}
+	var think = $('#ide_agent .ide_agent_defaults_think');
+	var level = $('#ide_agent .ide_agent_defaults_think_level');
+	think.prop('disabled', !thinks);
+	level.prop('disabled', !thinks || think.val() !== 'on');
+	$('#ide_agent .ide_agent_defaults_level_wrap').css('opacity', (!thinks || think.val() !== 'on') ? '.5' : '1');
+}
+
+// The defaults auto-approve button, painted like the thread's: its look is
+// aria-pressed, and the held value rides on the button itself
+// (data-auto-approve) so a click toggles from what is shown, not from a guess.
+function ideAgentDefaultsAutoPaint(mode) {
+	var btn = $('#ide_agent .ide_agent_defaults_auto');
+	if (!btn.length) { return; }
+	if (mode !== 'on' && mode !== 'off') {
+		var held = btn.attr('data-auto-approve');
+		if (held === 'on' || held === 'off') { mode = held; }
+		else { mode = (ide_agent_defaults && ide_agent_defaults.auto_approve === 'on') ? 'on' : 'off'; }
+	}
+	btn.attr('data-auto-approve', mode);
+	btn.attr('aria-pressed', mode === 'on' ? 'true' : 'false');
+}
+
+function ideAgentDefaultsPaint() {
+	var dmodel = $('#ide_agent .ide_agent_defaults_model');
+	if (!dmodel.length) { return; }
+	var defaults = (ide_agent_defaults && typeof ide_agent_defaults === 'object') ? ide_agent_defaults : {};
+	var want = defaults.model || '';
+	var has_cloned = !!dmodel.find('option').filter(function () { return !!$(this).val(); }).length;
+	var has_want = !want || !!dmodel.find('option').filter(function () { return ($(this).val() || '') === want; }).length;
+	if (!has_cloned || !has_want) {
+		// Clone the thread picker's options (value, text and data-thinks) so
+		// the defaults picker offers the same models, behind a leading
+		// Default ('') that clears the choice back to the house setting. A
+		// remembered model the catalogue does not offer right now is kept as
+		// its own option, as the thread picker keeps it.
+		dmodel.empty();
+		dmodel.append($('<option></option>').val('').attr('data-thinks', '0').text(ideAgentT('Default')));
+		$('#ide_agent .ide_agent_model').find('option').each(function () {
+			var opt = $(this);
+			var value = opt.val() || '';
+			if (!value) { return; }
+			if (dmodel.find('option').filter(function () { return $(this).val() === value; }).length) { return; }
+			dmodel.append($('<option></option>').val(value).attr('data-thinks', opt.attr('data-thinks') || '0').text(opt.text()));
+		});
+		if (want && !dmodel.find('option').filter(function () { return $(this).val() === want; }).length) {
+			dmodel.append($('<option></option>').val(want).attr('data-thinks', '0').text(want));
+		}
+	}
+	dmodel.val(want);
+	$('#ide_agent .ide_agent_defaults_think').val(defaults.thinking === 'on' ? 'on' : 'off');
+	$('#ide_agent .ide_agent_defaults_think_level').val(defaults.thinking_level || '');
+	ideAgentDefaultsAutoPaint(defaults.auto_approve === 'on' ? 'on' : 'off');
+	ideAgentDefaultsControls();
+}
+
+function ideAgentDefaultsToggle() {
+	var row = $('#ide_agent .ide_agent_defaults');
+	if (!row.length) { return; }
+	var open = row.hasClass('closed');
+	row.toggleClass('closed', !open);
+	$('#ide_agent .ide_agent_defaults_toggle').attr('aria-expanded', open ? 'true' : 'false');
+	// Painting on open, as the Configure row paints auto-approve on open, so
+	// the row shows the stored defaults rather than whatever a page load left.
+	if (open) { ideAgentDefaultsPaint(); }
+}
+
+function ideAgentDefaultsAutoToggle() {
+	var btn = $('#ide_agent .ide_agent_defaults_auto');
+	if (!btn.length) { return; }
+	var held = btn.attr('data-auto-approve');
+	if (held !== 'on' && held !== 'off') {
+		held = (ide_agent_defaults && ide_agent_defaults.auto_approve === 'on') ? 'on' : 'off';
+	}
+	var next = held === 'on' ? 'off' : 'on';
+	btn.attr('data-auto-approve', next);
+	ideAgentDefaultsAutoPaint(next);
+}
+
+// Save defaults against the '__defaults__' conversation, never the open one:
+// the per-thread save helper targets the panel's current conversation, and a
+// thread's own choices must win over these, so this posts its own payload and
+// takes the returned defaults back without touching the thread's controls.
+function ideAgentDefaultsSave() {
+	var panel = ideAgentPanel();
+	var auto_btn = $('#ide_agent .ide_agent_defaults_auto');
+	var auto = auto_btn.attr('data-auto-approve');
+	if (auto !== 'on' && auto !== 'off') {
+		auto = (auto_btn.attr('aria-pressed') === 'true'
+			|| (ide_agent_defaults && ide_agent_defaults.auto_approve === 'on')) ? 'on' : 'off';
+	}
+	var data = {
+		conversation: '__defaults__',
+		host: panel.data('coding_host') || 'local',
+		model: $('#ide_agent .ide_agent_defaults_model').val() || '',
+		thinking: $('#ide_agent .ide_agent_defaults_think').val() || 'off',
+		thinking_level: $('#ide_agent .ide_agent_defaults_think_level').val() || '',
+		auto_approve: auto
+	};
+	$.ajax({
+		url: '/manager/coding/config',
+		type: 'POST',
+		dataType: 'json',
+		data: data,
+		success: function (r) {
+			if (r && r.ok === 0) {
+				if (typeof jawnosUpdateNote === 'function') {
+					var why = (r && r.error) ? String(r.error) : 'That change did not reach the host';
+					jawnosUpdateNote((typeof jawnosT === 'function') ? jawnosT(why) : why);
+				}
+				return;
+			}
+			if (r && r.defaults && typeof r.defaults === 'object') {
+				ide_agent_defaults = r.defaults;
+				ideAgentDefaultsPaint();
+			}
+			else if (r && r.config && r.config.defaults && typeof r.config.defaults === 'object') {
+				ide_agent_defaults = r.config.defaults;
+				ideAgentDefaultsPaint();
+			}
+			if (typeof jawnosUpdateNote === 'function') {
+				jawnosUpdateNote(ideAgentT('Defaults saved — new conversations start with these.'));
+			}
+		},
+		error: function () {}
+	});
+}
+
+$(document).on('click', '#ide_agent .ide_agent_defaults_toggle', function () {
+	ideAgentDefaultsToggle();
+});
+
+$(document).on('click', '#ide_agent .ide_agent_defaults_auto', function () {
+	ideAgentDefaultsAutoToggle();
+});
+
+$(document).on('click', '#ide_agent .ide_agent_defaults_save', function () {
+	ideAgentDefaultsSave();
+});
+
+// The defaults model only repaints the thinking controls here: defaults are
+// explicit-save (see above), so changing the model writes nothing until Save
+// defaults is pressed, unlike the per-thread model picker.
+$(document).on('change', '#ide_agent .ide_agent_defaults_model', function () {
+	ideAgentDefaultsControls();
+});
+
+$(document).on('change', '#ide_agent .ide_agent_defaults_think', function () {
+	ideAgentDefaultsControls();
+});
 
 // The provider a model belongs to when the catalogue did not stamp a group. The
 // catalogue is grouped by provider, but a model remembered from an older cache,
@@ -304,6 +494,14 @@ function ideAgentModelsShow(models, defaults) {
 		pick.val(want);
 	}
 	ideAgentConfigControls();
+	// The catalogue was just rebuilt, so any earlier clone in the defaults
+	// picker is stale: clear it to its Default placeholder and let the paint
+	// clone the fresh options (and re-settle the stored defaults) again.
+	var dmodel = $('#ide_agent .ide_agent_defaults_model');
+	if (dmodel.length) {
+		dmodel.empty().append($('<option></option>').val('').attr('data-thinks', '0').text(ideAgentT('Default')));
+		ideAgentDefaultsPaint();
+	}
 }
 
 function ideAgentModelChanged() {
@@ -838,7 +1036,22 @@ function ideAgentSelect(name, host, title) {
 		var p = ideAgentPanel();
 		if (!p.length || (p.attr('conversation') || '') !== name) { return; }
 		if (r && r.title) { ideAgentTitleShow(r.title, name); }
-		if (r && r.config) { ideAgentConfigApply(r.config); }
+		if (r && r.config) {
+			// A thread reply may carry the new-conversation defaults at the
+			// top level rather than nested in config; fold them in either way
+			// so the apply paints the defaults row without touching this
+			// thread's own controls.
+			var thread_cfg = r.config;
+			if (r.defaults && typeof r.defaults === 'object'
+				&& !(thread_cfg.defaults && typeof thread_cfg.defaults === 'object')) {
+				thread_cfg = $.extend({}, thread_cfg, { defaults: r.defaults });
+			}
+			ideAgentConfigApply(thread_cfg);
+		}
+		else if (r && r.defaults && typeof r.defaults === 'object') {
+			ide_agent_defaults = r.defaults;
+			ideAgentDefaultsPaint();
+		}
 		var transcript = (r && r.transcript) || [];
 		var shown = 0;
 		transcript.forEach(function (m) {

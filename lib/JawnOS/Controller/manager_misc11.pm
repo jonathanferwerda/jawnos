@@ -479,7 +479,7 @@ sub action_37211 {
 	}
 	my ($row) = grep { ($_->{'kind'} || '') eq $kind && ($_->{'name'} || '') eq $name } @{ &agent_registry() };
 	my $config = $kind eq 'coding' ? &subs::coding_conversation_config($name) : undef;
-	$c->render(json => { kind => $kind, name => $name, title => ($row ? ($row->{'title'} || '') : ''), transcript => $turns, config => $config });
+	$c->render(json => { kind => $kind, name => $name, title => ($row ? ($row->{'title'} || '') : ''), transcript => $turns, config => $config, defaults => &subs::coding_defaults_get() });
 }
 
 # A guide associate's turns, saved as it goes so the history list knows where
@@ -885,6 +885,31 @@ sub action_37573 {
 	foreach my $key (qw(model thinking thinking_level host folder access auto_approve)) {
 		my $value = $c->param($key);
 		$set{$key} = $value if defined $value;
+	}
+	# '__defaults__' is not a conversation: it saves the IDE defaults a new
+	# thread starts from, resolved through the same host logic as a thread
+	# (the host stores its own copy where its runs happen). Captured before
+	# the name is sanitised/defaulted, handled before any per-conversation
+	# write so no coding_<key>___defaults__ rows are ever made.
+	if ((($c->param('conversation') // '') eq '__defaults__')) {
+		my ($host, $rm) = &subs::agent_host_resolve('__defaults__', undef, $c->param('host'));
+		if ($host ne 'local' && $rm) {
+			my %forward = (conversation => '__defaults__', %set);
+			my $reply = &subs::agent_host_forward($host, 'post', '/manager/agent/host/config', \%forward);
+			if (ref $reply eq 'HASH' && ref $reply->{'config'} eq 'HASH') {
+				my %out = %{$reply};
+				$out{'host'} = $host;
+				$c->render(json => \%out);
+			}
+			else {
+				my $why = (ref $reply eq 'HASH' && $reply->{'error'}) ? $reply->{'error'} : 'the host did not take the change';
+				$c->render(json => { ok => 0, error => $why, host => $host });
+			}
+			return;
+		}
+		my $defaults = &subs::coding_defaults_set(\%set);
+		$c->render(json => { ok => 1, defaults => $defaults, config => { %{$defaults}, thinks => (&subs::coding_model_thinks($defaults->{'model'}) ? 1 : 0) }, host => 'local' });
+		return;
 	}
 	my $config = &subs::coding_conversation_config_set($conversation, \%set);
 	# A remote host must run the choice too, or the next task there would use the

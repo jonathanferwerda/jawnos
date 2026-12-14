@@ -879,24 +879,90 @@ sub coding_role_thinking_effective {
 	return &coding_thinking_level($level);
 }
 
+# The IDE defaults a new conversation starts from: the layer between a
+# conversation's own choices and the house mail settings, so the person picks
+# model/thinking/auto-approve once here instead of in every new thread. ''
+# means unset at each key. Read like coding_conv_setting (the house-wide row
+# first, defined wins even when empty, then the per-device row), but eval-safe:
+# a settings hiccup reads as unset rather than dying on a config read.
+sub coding_defaults_get {
+	my $read = sub {
+		my ($key) = @_;
+		my $v = eval { &subs::setting_grabber({ app => '__president', setting => 'coding_default_' . $key, device => 'all' }) };
+		return "$v" if defined $v && !ref $v;
+		my $fallback = eval { &subs::setting_grabber({ app => '__president', setting => 'coding_default_' . $key }) };
+		return (defined $fallback && !ref $fallback) ? "$fallback" : '';
+	};
+	return {
+		model          => $read->('model'),
+		thinking       => $read->('thinking'),
+		thinking_level => $read->('thinking_level'),
+		auto_approve   => $read->('auto_approve'),
+	};
+}
+
+# Store only the default keys the caller names, sanitised exactly as
+# coding_conversation_config_set sanitises a conversation's own choices, except
+# thinking/auto_approve keep '' for anything but the deliberate on/off words so
+# clearing a default really unsets it. Bad input never dies: a non-hash just
+# reads the current defaults back.
+sub coding_defaults_set {
+	my ($set) = @_;
+	return &coding_defaults_get() unless ref $set eq 'HASH';
+	if (exists $set->{'model'}) {
+		my $model = (defined $set->{'model'} && !ref $set->{'model'}) ? "$set->{'model'}" : '';
+		$model =~ s/[\x00-\x1f\x7f]//g;
+		$model =~ s/^\s+|\s+$//g;
+		&subs::setting_setter({ app => '__president', setting => 'coding_default_model', value => $model, device => 'all' });
+	}
+	if (exists $set->{'thinking'}) {
+		my $word = (defined $set->{'thinking'} && !ref $set->{'thinking'}) ? lc("$set->{'thinking'}") : '';
+		my $thinking = ($word eq 'on') ? 'on' : (($word eq 'off') ? 'off' : '');
+		&subs::setting_setter({ app => '__president', setting => 'coding_default_thinking', value => $thinking, device => 'all' });
+	}
+	if (exists $set->{'thinking_level'}) {
+		my $raw = (defined $set->{'thinking_level'} && !ref $set->{'thinking_level'}) ? $set->{'thinking_level'} : '';
+		my $level = &coding_thinking_level($raw);
+		&subs::setting_setter({ app => '__president', setting => 'coding_default_thinking_level', value => $level, device => 'all' });
+	}
+	if (exists $set->{'auto_approve'}) {
+		my $word = (defined $set->{'auto_approve'} && !ref $set->{'auto_approve'}) ? lc("$set->{'auto_approve'}") : '';
+		my $auto = ($word eq 'on') ? 'on' : (($word eq 'off') ? 'off' : '');
+		&subs::setting_setter({ app => '__president', setting => 'coding_default_auto_approve', value => $auto, device => 'all' });
+	}
+	return &coding_defaults_get();
+}
+
 sub coding_conversation_config {
 	my ($conversation) = @_;
 	my $name = &coding_conversation_key($conversation);
+	# Fetched once for the whole config: model, thinking switch, level and
+	# auto-approve all layer per-conversation > these defaults > house mail.
+	my $defaults = &coding_defaults_get();
 	my $house_model = &subs::setting_grabber({ app => 'mail', setting => 'coding_assistant' });
 	$house_model = &subs::setting_grabber({ app => 'mail', setting => 'help_assistant' })
 		unless defined $house_model && length $house_model;
 	my $house_fallback = &subs::setting_grabber({ app => 'mail', setting => 'coding_assistant_fallback' });
 	my $chosen = &coding_conv_setting('coding_model_', $name);
-	my $model = (defined $chosen && length $chosen) ? $chosen : ($house_model // '');
+	my $model = (defined $chosen && length $chosen) ? $chosen
+		: (length($defaults->{'model'} // '') ? $defaults->{'model'} : ($house_model // ''));
 	my $house_level = &coding_role_thinking_effective();
 	my $chosen_think = &coding_conv_setting('coding_thinking_', $name);
 	my $chosen_level = &coding_conv_setting('coding_thinking_level_', $name);
 	my $level = defined $chosen_level
 		? &coding_thinking_level($chosen_level)
-		: &coding_thinking_level($house_level);
+		: (length($defaults->{'thinking_level'} // '')
+			? &coding_thinking_level($defaults->{'thinking_level'})
+			: &coding_thinking_level($house_level));
 	my $thinking;
 	if (defined $chosen_think && length $chosen_think) {
 		$thinking = (lc($chosen_think) eq 'on') ? 'on' : 'off';
+	}
+	elsif (defined $defaults->{'thinking'} && lc($defaults->{'thinking'}) eq 'on') {
+		$thinking = 'on';
+	}
+	elsif (defined $defaults->{'thinking'} && lc($defaults->{'thinking'}) eq 'off') {
+		$thinking = 'off';
 	}
 	else {
 		$thinking = length($house_level // '') ? 'on' : 'off';
@@ -915,7 +981,7 @@ sub coding_conversation_config {
 		host          => $house_host,
 		folder        => &coding_conversation_folder($name),
 		access        => &coding_conversation_access($name),
-		auto_approve  => (&coding_conversation_auto_approve($name) ? 'on' : 'off'),
+		auto_approve  => (&coding_conversation_auto_approve($name, $defaults) ? 'on' : 'off'),
 	};
 }
 
@@ -947,12 +1013,20 @@ sub coding_conversation_access {
 # review pause, a guarded destructive command runs without waiting, and the
 # commit+land path may pass --allow-dirty (the primary's uncommitted work is
 # left for promotion, never swept in). Off unless the thread chose it in its
-# Configure row; a missing row is off, never silently on.
+# Configure row, or the IDE default (see coding_defaults_get) is on and the
+# thread chose nothing; no row at either layer is off, never silently on. The
+# optional second argument lets coding_conversation_config pass the defaults
+# it already fetched, so a config read fetches them once.
 sub coding_conversation_auto_approve {
-	my ($conversation) = @_;
+	my ($conversation, $defaults) = @_;
 	my $name = &coding_conversation_key($conversation);
 	my $chosen = &coding_conv_setting('coding_auto_approve_', $name);
-	return (defined $chosen && lc("$chosen") eq 'on') ? 1 : 0;
+	if (defined $chosen && !ref $chosen && length $chosen) {
+		return (lc("$chosen") eq 'on') ? 1 : 0;
+	}
+	$defaults = &coding_defaults_get() unless ref $defaults eq 'HASH';
+	my $fallback = $defaults->{'auto_approve'};
+	return (defined $fallback && !ref $fallback && lc("$fallback") eq 'on') ? 1 : 0;
 }
 
 # What the task is asking for, in two phases: `read` is an investigation or a

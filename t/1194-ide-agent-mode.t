@@ -197,6 +197,85 @@ like($select_body // '', qr/removeData\('ide_agent_retry_timer'\)/, 'and clears 
 like($stop_body // '', qr/clearTimeout\(retry_waiting\)/, 'Stop cancels a pending heal retry');
 like($stop_body // '', qr/removeData\('ide_agent_retry_timer'\)/, 'and clears its timer handle');
 
+# --- defaults for new conversations -----------------------------------------
+# The rail head carries a Defaults toggle and a shut row (model, think, level,
+# auto-approve, an explicit Save) for the house defaults a new conversation
+# starts from. The defaults ride thread replies as config.defaults and are
+# saved only through the '__defaults__' conversation, never through the open
+# thread's own save.
+my ($defaults_block) = $agent =~ /(<div class="ide_agent_defaults closed".*?)(?=<div class="ide_agent_select_bar">)/s;
+like($agent, qr/class="ide_agent_defaults_toggle[^"]*"[^>]*aria-expanded="false"[^>]*aria-controls="ide_agent_defaults_row"/,
+	'the rail head carries a Defaults toggle for the defaults row');
+like($agent, qr/ide_agent_defaults_toggle[^>]*hint="Defaults for new conversations"/,
+	'and the toggle keeps its on-screen hint');
+like($agent, qr/&subs::ui\('Defaults'\)/, 'and its label is translatable');
+ok($defaults_block, 'below the rail head is a defaults row');
+like($defaults_block // '', qr/id="ide_agent_defaults_row"/, 'the defaults row has its own id');
+like($defaults_block // '', qr/class="ide_agent_defaults_model"/, 'the defaults carry a model picker');
+like($defaults_block // '', qr/class="ide_agent_defaults_think"/, 'and a thinking on/off switch');
+like($defaults_block // '', qr/class="ide_agent_defaults_think_level"/, 'and a thinking level picker');
+like($defaults_block // '', qr/<option value="">Default<\/option>/, 'the level offers the house Default');
+like($defaults_block // '', qr/<option value="low">Low<\/option>/, 'and Low');
+like($defaults_block // '', qr/<option value="high">High<\/option>/, 'and High');
+like($defaults_block // '', qr/<option value="max">Max<\/option>/, 'and Max');
+like($defaults_block // '', qr/class="ide_agent_defaults_auto[^"]*"[^>]*aria-pressed="false"/,
+	'and an auto-approve toggle that starts unpressed');
+like($defaults_block // '', qr/class="ide_agent_defaults_save/, 'and an explicit Save defaults button');
+like($defaults_block // '', qr/&subs::ui\('Save defaults'\)/, 'whose label is translatable');
+like($defaults_block // '', qr/&subs::ui\('New conversations start with these, unless a conversation chose its own\.'\)/,
+	'and a note that a conversation own choices win');
+my $defaults_region = $js =~ /(function ideAgentDefaultsControls\b.*?)\n\/\/ The provider a model belongs/s ? $1 : '';
+my ($defaults_paint_body) = $js =~ /(function ideAgentDefaultsPaint\b.*?)\nfunction ideAgentDefaultsToggle/s;
+my ($defaults_controls_body) = $js =~ /(function ideAgentDefaultsControls\b.*?)\nfunction ideAgentDefaultsAutoPaint/s;
+my ($defaults_toggle_body) = $js =~ /(function ideAgentDefaultsToggle\b.*?)\nfunction ideAgentDefaultsAutoToggle/s;
+my ($defaults_save_body) = $js =~ /(function ideAgentDefaultsSave\b.*?)(?=\n\$\(document\)\.on\('click', '#ide_agent \.ide_agent_defaults_toggle')/s;
+my ($config_apply_body) = $js =~ /(function ideAgentConfigApply\b.*?)\nfunction ideAgentConfigControls/s;
+like($js, qr/var ide_agent_defaults = null;/, 'the stored defaults start unset');
+like($js, qr/function ideAgentDefaultsPaint\b/, 'the defaults paint exists');
+like($config_apply_body // '', qr/config\.defaults/, 'a config apply consumes config.defaults');
+like($config_apply_body // '', qr/ide_agent_defaults = config\.defaults/, 'and stores it as the defaults');
+like($config_apply_body // '', qr/ideAgentDefaultsPaint\(\)/, 'and repaints the defaults row from it');
+like($defaults_paint_body // '', qr/\$\('#ide_agent \.ide_agent_model'\)/,
+	'defaults model options are cloned from the thread model select');
+like($defaults_paint_body // '', qr/data-thinks/, 'and the clone keeps whether each model can think');
+like($defaults_paint_body // '', qr/\.ide_agent_defaults_think'\)\.val\(defaults\.thinking === 'on'/,
+	'the paint sets the defaults thinking switch from the stored defaults');
+like($defaults_paint_body // '', qr/\.ide_agent_defaults_think_level'\)\.val\(defaults\.thinking_level/,
+	'and the defaults thinking level');
+like($defaults_paint_body // '', qr/defaults\.auto_approve === 'on'/,
+	'and paints auto-approve only when the stored default is on');
+like($defaults_controls_body // '', qr/var think = \$\('#ide_agent \.ide_agent_defaults_think'\);[\s\S]*?think\.prop\('disabled', !thinks\)/,
+	'a model that cannot think disables the defaults thinking switch');
+like($defaults_controls_body // '', qr/var level = \$\('#ide_agent \.ide_agent_defaults_think_level'\);[\s\S]*?level\.prop\('disabled', !thinks \|\| think\.val\(\) !== 'on'\)/,
+	'and the defaults thinking level');
+like($defaults_toggle_body // '', qr/toggleClass\('closed', !open\)/, 'the Defaults toggle shuts and opens the row');
+like($defaults_toggle_body // '', qr/aria-expanded/, 'and keeps aria-expanded in step');
+like($defaults_toggle_body // '', qr/ideAgentDefaultsPaint\(\)/, 'and paints on open');
+like($js, qr/\$\(document\)\.on\('click', '#ide_agent \.ide_agent_defaults_toggle'/, 'the Defaults toggle is bound');
+like($js, qr/\$\(document\)\.on\('click', '#ide_agent \.ide_agent_defaults_auto'/, 'the defaults auto-approve toggle is bound');
+like($js, qr/data-auto-approve/, 'its held value rides on the button, as the thread toggle does');
+like($js, qr/\$\(document\)\.on\('click', '#ide_agent \.ide_agent_defaults_save'/, 'Save defaults is bound');
+like($js, qr/\$\(document\)\.on\('change', '#ide_agent \.ide_agent_defaults_model'/,
+	'the defaults model picker is bound');
+like($js, qr/ide_agent_defaults_model'.*?\n\tideAgentDefaultsControls\(\);/s,
+	'changing the defaults model only repaints the thinking controls until Save');
+like($defaults_save_body // '', qr/conversation:\s*'__defaults__'/,
+	'saving defaults posts the __defaults__ conversation');
+like($defaults_save_body // '', qr{/manager/coding/config}, 'to the coding config route');
+like($defaults_save_body // '', qr/host: panel\.data\('coding_host'\) \|\| 'local'/,
+	'and names the host the panel runs on, as a thread save does');
+like($defaults_save_body // '', qr/model:.*ide_agent_defaults_model/s, 'carrying the defaults model');
+like($defaults_save_body // '', qr/thinking:.*ide_agent_defaults_think'/s, 'the defaults thinking switch');
+like($defaults_save_body // '', qr/thinking_level:.*ide_agent_defaults_think_level/s, 'the defaults level');
+like($defaults_save_body // '', qr/auto_approve: auto/, 'and the held auto-approve choice');
+like($defaults_save_body // '', qr/ide_agent_defaults = r\.defaults/, 'and takes the answered defaults back');
+like($defaults_save_body // '', qr/Defaults saved .* new conversations start with these\./,
+	'and says the defaults were saved');
+unlike($defaults_save_body // '', qr/ideAgentConfigSave\s*\(/,
+	'saving defaults does not go through the open conversation save');
+unlike($defaults_save_body // '', qr/jawnosDraftPut/, 'saving defaults needs no draft write');
+unlike($defaults_region, qr/setTimeout|setInterval/, 'the defaults row needs no timer or delay');
+
 # --- the help topic moves with the UI ---------------------------------------
 my $help = source('perl/help/topics_apps.pl');
 like($help, qr/\$topic\{'ide_agent'\}/, 'the new pane has its own help topic');
