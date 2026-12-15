@@ -75,8 +75,8 @@ my $stop = js_function('musicPlaySessionStop');
 ok($stop, 'musicPlaySessionStop is defined');
 like($stop, qr/if \(!tree \|\| !tree\._play_session\) \{ return; \}/,
 	'stopping with no session is a no-op');
-like($stop, qr/function musicPlaySessionStop\(keep_file\)/,
-	'stopping can name the file that is still playing');
+like($stop, qr/function musicPlaySessionStop\(keep_file, keep_key\)/,
+	'stopping can name the file that is still playing, by path or media key');
 like($stop, qr/if \(keep_file && session\.file && session\.file == keep_file\) \{ return; \}/,
 	'a replay of the same file does not end the session');
 like($writer, qr/var same_open = type == 'start' && tree\._play_session[\s\S]*?tree\._play_session\.file == filename;/,
@@ -113,8 +113,8 @@ like($this, qr/if \(key != tree\.current_track\) \{ musicPlaySessionStop\(\); \}
 like($this, qr/musicPlaySessionStop\(\);[\s\S]*?\btreeMaker\(\);/,
 	'thisTrack stops before treeMaker rewrites the queue');
 my $playing = js_function('playing_now');
-like($playing, qr/if \(movement != 'update'\) \{\s*\n\s*var playing_entry = musicCurrentEntry\(\) \|\| \{\};\s*\n\s*musicPlaySessionStop\(playing_entry\.file \|\| playing_entry\.filename \|\| ''\);\s*\n\s*\}/,
-	'playing_now stops through the session only when the file has changed');
+like($playing, qr/if \(movement != 'update'\) \{\s*\n\s*var playing_entry = musicCurrentEntry\(\) \|\| \{\};\s*\n\s*musicPlaySessionStop\(playing_entry\.file \|\| playing_entry\.filename \|\| '', playing_entry\.file_uuid \|\| ''\);\s*\n\s*\}/,
+	'playing_now stops through the session only when the file has changed, by path or media key');
 my ($onended) = $music =~ /(tree\.sound\.onended.*?)(?=\n\t\t\}\n\t\})/s;
 ok($onended, 'the onended handler is found');
 like($onended // '', qr/musicPlaySessionStop\(\);/,
@@ -167,24 +167,37 @@ like($stop_branch, qr/my \$stop_data = \$o->\{'data'\};/,
 	'a data text that does not decode is kept as it was');
 
 # ------------------------------------------------------- the play floor
-# A play counts toward the Media statistics once it has been heard for five
-# percent of the file, never less than ten seconds and never more than a
-# minute. The client announces the crossing while the play is still running;
-# the server recomputes it and writes played, so the appointment counts from
-# that moment instead of waiting for a stop a quick skip never sends.
+# A play counts toward the Media statistics once ten seconds have actually
+# been watched, or ten percent of the file, whichever is lower. Watched time
+# is accumulated from forward cursor movement the wall clock accounts for -
+# a resume or seek near the end earns nothing - and a pause stops the
+# appointment while the next play starts it again. The client announces the
+# crossing while the play is still running; the server recomputes it and
+# writes played, so the appointment counts from that moment instead of
+# waiting for a stop a quick skip never sends.
 my $need_fn = js_function('musicPlayNeedSeconds');
 ok($need_fn, 'musicPlayNeedSeconds is found');
-like($need_fn, qr/if \(need < 10\) \{ need = 10; \}/, 'the floor is ten seconds at least');
-like($need_fn, qr/if \(need > 60\) \{ need = 60; \}/, 'and a minute at most');
+like($need_fn, qr/dur \* 0\.10/, 'the floor is ten percent of the file');
+like($need_fn, qr/if \(need > 10\) \{ need = 10; \}/, 'and ten seconds at most, whichever is lower');
+like($tick, qr/tree\._play_session\.watched = \(tree\._play_session\.watched \|\| 0\) \+ advanced;/,
+	'the tick accumulates watched time, not position');
+like($tick, qr/advanced > 0 && advanced <= elapsed_s \+ 2/,
+	'only a forward move the wall clock accounts for earns watched time, so a seek earns nothing');
+like($music, qr/tree\.sound\.onpause = in_window\(function\(\) \{[\s\S]*?if \(active\) \{ musicPlaySessionStop\(\); \}/,
+	'a pause stops the appointment');
 my $flag = js_function('musicPlaySessionFlagged');
 ok($flag, 'musicPlaySessionFlagged is found');
 like($flag, qr/if \(session\.played\) \{ return; \}/, 'it announces a play once per session');
 like($flag, qr/type: 'played'/, 'and posts the played mark while the play is still running');
-like($tick, qr/musicPlaySessionFlagged\(\);/, 'the tick calls it as the position rises');
+like($flag, qr/session\.watched < musicPlayNeedSeconds\(session\.dur\)/,
+	'and judges the crossing on watched time, never the file position');
+like($flag, qr/watched_s: isFinite\(session\.watched\)/,
+	'and sends the watched reading with the mark');
+like($tick, qr/musicPlaySessionFlagged\(\);/, 'the tick calls it as watched time rises');
 like($part14, qr/\(\$type \/\/ ''\) eq 'played'/, 'the server reads the played mark');
-like($part14, qr/my \$need = 0\.05 \* \$play_dur;/, 'the server recomputes the floor from the readings');
-like($part14, qr/\$need = 10 if \$need < 10;/, 'ten seconds at least');
-like($part14, qr/\$need = 60 if \$need > 60;/, 'a minute at most');
+like($part14, qr/my \$need = 0\.10 \* \$play_dur;/, 'the server recomputes the floor from the readings');
+like($part14, qr/\$need = 10 if \$need > 10;/, 'ten seconds at most, whichever is lower');
+like($part14, qr/if \(\$play_watched >= \$need\)/, 'and only clears it on watched time');
 like($part14, qr/\$play_data->\{'played'\} = 1;/, 'and writes played only when they clear it');
 
 # ------------------------------------------------- the play that never was
@@ -193,11 +206,17 @@ like($part14, qr/\$play_data->\{'played'\} = 1;/, 'and writes played only when t
 # appointment behind; one that cleared it is marked played on the row.
 like($part14, qr/&subs::records_tombstone\(\$app, \$o->\{'uuid'\}\);/,
 	'a play under the floor is deleted and tombstoned, not left in the history');
-like($part14, qr/if \(!\$play_flagged && \$length_s > 0\)/,
-	'a play the player already flagged played is never dropped');
+like($part14, qr/if \(\$length_s > 0 && \(!\$play_flagged \|\| \$has_watched\)\)/,
+	'a flagged play stands unless this stop carries a watched reading under the floor');
+like($stop_branch, qr/\$existing_data->\{'watched_s'\} = \$watched_s \+ 0 if defined \$watched_s/,
+	'a sent watched reading is merged into the data as a number');
 like($part14, qr/\$play_data->\{'played'\} = 1;\s*\n\s*\$stop_data = eval \{ encode_json\(\$play_data\) \}/,
 	'a play that cleared the floor is marked played on the row');
-like($part14, qr/my \$need_s = 0\.05 \* \$length_s;/,
+like($part14, qr/my \$need_s = 0\.10 \* \$length_s;/,
 	'the stop judges the floor from the readings it carries');
+like($part14, qr/my \$heard_s = \$has_watched \? \(\$play_data->\{'watched_s'\} \+ 0\)/,
+	'and judges on watched time when the row carries one, never position alone');
+like($stop, qr/watched_s: isFinite\(session\.watched\)/,
+	'the client stop sends watched time with the position');
 
 done_testing();

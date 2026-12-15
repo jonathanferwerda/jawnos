@@ -164,10 +164,12 @@ sub manager_reset($c) {
 	# A music play that passes the house's floor announces itself while it is
 	# still running, so the appointment counts from that moment instead of
 	# waiting for a stop a short skip never sends. The server is the judge: it
-	# recomputes the floor from the readings this post carries (5% of the file,
-	# never less than ten seconds, never more than a minute) and writes played
+	# recomputes the floor from the readings this post carries (ten seconds
+	# watched or ten percent of the file, whichever is lower) and writes played
 	# only when they clear it, so the client's claim is a hint, not the truth.
-	# The row itself is never dropped for being short - only not counted.
+	# Watched time is the measure, never the file position: a resume or seek
+	# near the end watched almost nothing. The row itself is never dropped for
+	# being short here - only not counted; the stop below tombstones it.
 	if ((($type // '') eq 'played') && ($c->param('account') // '') eq 'gallery') {
 		my $play_uuid = $target_uuid;
 		my $play_row = ($play_uuid)
@@ -176,19 +178,22 @@ sub manager_reset($c) {
 		my $played = 0;
 		if ($play_row && $play_row->{'uuid'}) {
 			my $play_pos = $c->param('pos_s');
+			my $play_watched = $c->param('watched_s');
+			$play_watched = (defined $play_pos && $play_pos =~ /\A-?\d+(?:\.\d+)?\z/) ? $play_pos : undef
+				unless defined $play_watched && $play_watched =~ /\A-?\d+(?:\.\d+)?\z/;
 			my $play_dur = $c->param('dur_s');
-			if ((defined $play_pos && $play_pos =~ /\A-?\d+(?:\.\d+)?\z/)
+			if ((defined $play_watched && $play_watched =~ /\A-?\d+(?:\.\d+)?\z/)
 				&& (defined $play_dur && $play_dur =~ /\A-?\d+(?:\.\d+)?\z/) && $play_dur > 0) {
-				my $need = 0.05 * $play_dur;
-				$need = 10 if $need < 10;
-				$need = 60 if $need > 60;
-				if ($play_pos >= $need) {
+				my $need = 0.10 * $play_dur;
+				$need = 10 if $need > 10;
+				if ($play_watched >= $need) {
 					my $play_data = eval { (defined $play_row->{'data'} && length $play_row->{'data'}) ? decode_json($play_row->{'data'}) : {} };
 					if (!$@ && ref $play_data eq 'HASH') {
-						$play_data->{'pos_s'} = $play_pos + 0;
+						$play_data->{'pos_s'} = $play_pos + 0 if defined $play_pos && $play_pos =~ /\A-?\d+(?:\.\d+)?\z/;
+						$play_data->{'watched_s'} = $play_watched + 0;
 						$play_data->{'dur_s'} = $play_dur + 0;
 						$play_data->{'played'} = 1;
-						$play_data->{'played_s'} = $play_pos + 0;
+						$play_data->{'played_s'} = $play_watched + 0;
 						my $play_json = eval { encode_json($play_data) };
 						if (defined $play_json && length $play_json) {
 							&subs::db_update('appointments', { data => $play_json, server_time => $server_time }, { uuid => $play_row->{'uuid'}, app => $app });
@@ -671,16 +676,19 @@ sub manager_reset($c) {
 			my $account_write = (defined $account && length $account) ? $account : $o->{'account'};
 			my $stop_data = $o->{'data'};
 			my $pos_s = $c->param('pos_s');
+			my $watched_s = $c->param('watched_s');
 			my $dur_s = $c->param('dur_s');
 			my $stop_media_key = $c->param('media_key');
 			my $music_row = (($o->{'source'} // '') eq 'music' || ($source // '') eq 'music') ? 1 : 0;
 			if ((defined $pos_s && $pos_s =~ /\A-?\d+(?:\.\d+)?\z/)
+				|| (defined $watched_s && $watched_s =~ /\A-?\d+(?:\.\d+)?\z/)
 				|| (defined $dur_s && $dur_s =~ /\A-?\d+(?:\.\d+)?\z/)
 				|| (defined $stop_media_key && length $stop_media_key)
 				|| ($music_row && $paused_ms > 0)) {
 				my $existing_data = eval { (defined $o->{'data'} && length $o->{'data'}) ? decode_json($o->{'data'}) : {} };
 				if (!$@ && ref $existing_data eq 'HASH') {
 					$existing_data->{'pos_s'} = $pos_s + 0 if defined $pos_s && $pos_s =~ /\A-?\d+(?:\.\d+)?\z/;
+					$existing_data->{'watched_s'} = $watched_s + 0 if defined $watched_s && $watched_s =~ /\A-?\d+(?:\.\d+)?\z/;
 					$existing_data->{'dur_s'} = $dur_s + 0 if defined $dur_s && $dur_s =~ /\A-?\d+(?:\.\d+)?\z/;
 					$existing_data->{'media_key'} = $stop_media_key if defined $stop_media_key && length $stop_media_key;
 					# The gap a merged play left out is not viewing; it is kept
@@ -692,22 +700,24 @@ sub manager_reset($c) {
 			# A music play that never reached the house's floor was never a play:
 			# the appointment it opened is deleted and tombstoned, so the skip
 			# leaves this machine's history and the mesh's instead of sitting in
-			# it. The floor is five percent of the file, ten seconds at least and
-			# a minute at most. A play that cleared it is marked played on the row
-			# (the reads then count it without re-deriving the floor), a row the
-			# player already flagged played is a play whatever these readings say,
-			# and a stop carrying no usable length is left alone, never guessed
-			# away.
+			# it. The floor is ten seconds watched or ten percent of the file,
+			# whichever is lower, judged on watched time - never the file
+			# position a resume or seek landed on. A play that cleared it is
+			# marked played on the row (the reads then count it without
+			# re-deriving the floor); a row the player already flagged played
+			# stands unless this stop carries a watched reading under the
+			# floor, and a stop carrying no usable length is left alone,
+			# never guessed away.
 			if ($music_row && $seen eq 'yes' && !$scheduled_stop && $o->{'uuid'}) {
 				my $play_data = eval { (defined $stop_data && length $stop_data) ? decode_json($stop_data) : {} };
 				$play_data = {} if $@ || ref $play_data ne 'HASH';
 				my $play_flagged = ($play_data->{'played'} && $play_data->{'played'} == 1) ? 1 : 0;
-				my $heard_s = ($play_data->{'pos_s'} || 0) + 0;
+				my $has_watched = (defined $play_data->{'watched_s'} && $play_data->{'watched_s'} =~ /\A-?\d+(?:\.\d+)?\z/) ? 1 : 0;
+				my $heard_s = $has_watched ? ($play_data->{'watched_s'} + 0) : (($play_data->{'pos_s'} || 0) + 0);
 				my $length_s = ($play_data->{'dur_s'} || 0) + 0;
-				if (!$play_flagged && $length_s > 0) {
-					my $need_s = 0.05 * $length_s;
-					$need_s = 10 if $need_s < 10;
-					$need_s = 60 if $need_s > 60;
+				if ($length_s > 0 && (!$play_flagged || $has_watched)) {
+					my $need_s = 0.10 * $length_s;
+					$need_s = 10 if $need_s > 10;
 					if ($heard_s < $need_s) {
 						# The row goes, and the stop write below finds nothing to
 						# update, so a skip leaves no appointment behind on this

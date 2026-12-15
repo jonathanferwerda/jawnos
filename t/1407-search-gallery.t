@@ -67,7 +67,7 @@ $play->('moved_song', 'gallery', 'music', '/music/new/moved.mp3', '', ts(2024, 3
 $play->('secret_track', 'gallery', 'music', '/music/secret.mp3', '', ts(2024, 4, 1, 11, 0, 0), '{"digest":"d2","pos_s":10,"dur_s":10}');
 $play->('secret_daytime', '', 'music', '/music/day.mp3', 'a secret garden party', ts(2024, 5, 1, 11, 0, 0), '{}');
 # Found only through its notes, keyed by a media_key instead of a digest.
-$play->('other_track', 'gallery', '', '/music/other.mp3', 'banana', ts(2024, 6, 1, 11, 0, 0), '{"media_key":"mk1","pos_s":5,"dur_s":20}');
+$play->('other_track', 'gallery', '', '/music/other.mp3', 'banana', ts(2024, 6, 1, 11, 0, 0), '{"media_key":"mk1","pos_s":5,"watched_s":1,"dur_s":20}');
 # Pseudo-apps with a visible row: still not apps.
 $play->('midnight_track', '', 'music', '/music/mid.mp3', '', ts(2024, 7, 1, 11, 0, 0), '{}');
 $play->('gallery_track', 'gallery', '', '/music/gal.mp3', '', ts(2024, 7, 2, 11, 0, 0), '{}');
@@ -75,8 +75,8 @@ $setting->('midnight_track', 'visible', 'on');
 $setting->('gallery_track', 'visible', 'on');
 # A built-in the house knows by name, with gallery rows of its own.
 $play->('knownapp', 'gallery', 'music', '/music/known.mp3', '', ts(2024, 8, 1, 11, 0, 0), '{}');
-# The floor a play must reach to count: five percent of the file, ten seconds
-# at least, a minute at most. Three seconds of a ten minute file is under it;
+# The floor a play must reach to count: ten seconds watched or ten percent
+# of the file, whichever is lower. Three seconds of a ten minute file is under it;
 # forty seconds is over; and a row the server already flagged played counts
 # even with no readings of its own.
 $play->('floor_track', 'gallery', 'music', '/music/long.mp3', '', ts(2024, 9, 1, 11, 0, 0), '{"digest":"d3","pos_s":3,"dur_s":600}');
@@ -144,7 +144,7 @@ is($by_file->[0]{'plays'}, 1, 'and counts only the counted plays under that path
 my $banana = Manager::search_media_matches('banana');
 is(scalar @{$banana}, 1, 'a notes word finds the play');
 is($banana->[0]{'app'}, 'other_track', 'the media_key group wears its newest app');
-is($banana->[0]{'plays'}, 0, 'a five-second skip of a twenty-second clip is under the ten-second floor and is not a play');
+is($banana->[0]{'plays'}, 0, 'one watched second of a twenty-second clip is under the two-second floor (ten percent, whichever is lower) and is not a play, whatever its position');
 is($banana->[0]{'frac'}, undef, 'and it contributes no listen-through');
 
 # A row that passed the floor counts, an earlier short skip does not, and a row
@@ -220,10 +220,12 @@ like($part21, qr/sub search_media_matches\(\$search, \$device = undef\)/,
 	'the matcher is registered beside the Apps matcher');
 like($part21, qr/json_extract\(data,'\$\.digest'\)/,
 	'and groups by the digest a play carries');
-like($part21, qr/my \$counted = q\{case when not json_valid\(data\) then 0 when json_extract\(data,'\$\.played'\) = 1 then 1/,
-	'a play counts once it cleared the floor or was flagged played by the server');
-like($part21, qr/min\(60\.0, max\(10\.0, 0\.05 \* json_extract\(data,'\$\.dur_s'\)\)\)/,
-	'and the floor is five percent of the file, ten seconds at least, a minute at most');
+like($part21, qr/my \$counted = q\{case when not json_valid\(data\) then 0 when json_type\(data,'\$\.watched_s'\)/,
+	'a play counts once its watched reading cleared the floor, a flagged row counts when it carries none');
+like($part21, qr/min\(10\.0, 0\.10 \* json_extract\(data,'\$\.dur_s'\)\)/,
+	'and the floor is ten seconds or ten percent of the file, whichever is lower');
+like($part21, qr/json_type\(data,'\$\.watched_s'\) in \('integer','real'\)/,
+	'and a row carrying a watched reading is judged on watched time first');
 
 my $index = read_file("$root/lib/JawnOS/Manager/Index.pm");
 like($index, qr/'search_media_matches'\s+=> 'JawnOS\/Manager\/Part21\.pm'/,

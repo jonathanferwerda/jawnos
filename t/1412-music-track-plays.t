@@ -25,6 +25,12 @@ like($routes, qr/if \(!\$closed && \$length_ms > 0 && \$span > \$length_ms\) \{ 
 	'and bounded by the track\'s own length');
 like($routes, qr/\$span -= \$pause if \$pause > 0;/,
 	'the pause a merged stop/start left is not watched time');
+like($routes, qr/my \$need_s = \$length_s > 0 \? \(0\.10 \* \$length_s > 10 \? 10 : 0\.10 \* \$length_s\) : 0;/,
+	'the play floor is ten seconds or ten percent, whichever is lower');
+like($routes, qr/if \(\$need_s > 0 && \$watched_s < \$need_s\) \{ next; \}/,
+	'a row under the watched floor does not count as a play');
+like($routes, qr/if \(!\$closed && !\(\$dat->\{'played'\} && \$dat->\{'played'\} == 1\) && \$need_s > 0\) \{ next; \}/,
+	'an open row the player never flagged played has not counted yet');
 like($routes, qr/\$stats->\{'plays'\}\+\+;/, 'the row counts as a play');
 like($routes, qr/\$stats->\{'played_ms'\} \+= \$span if \$span > 0;/,
 	'and its watched span is added up');

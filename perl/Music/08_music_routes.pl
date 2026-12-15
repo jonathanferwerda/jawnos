@@ -313,11 +313,25 @@ sub music_play_stats($f) {
 		my $span = $end - $start;
 		if (!$closed && $length_ms > 0 && $span > $length_ms) { $span = $length_ms; }
 		next unless $span > 0;
-		if (defined $row->{'data'} && $row->{'data'} =~ /"pause_ms"/) {
-			my $dat = eval { decode_json($row->{'data'}) };
-			my $pause = (ref $dat eq 'HASH') ? int($dat->{'pause_ms'} // 0) : 0;
+		my $dat = (defined $row->{'data'} && length $row->{'data'}) ? eval { decode_json($row->{'data'}) } : undef;
+		$dat = {} if $@ || ref $dat ne 'HASH';
+		if ($dat->{'pause_ms'}) {
+			my $pause = int($dat->{'pause_ms'} // 0);
 			$span -= $pause if $pause > 0;
 		}
+		# A play counts only once it clears the floor - ten seconds watched or
+		# ten percent of the file, whichever is lower - judged on the watched
+		# reading when the row carries one, else on its watched span. A row
+		# still open and never flagged played has not counted yet, and a
+		# surviving legacy row under the floor (flagged on position alone)
+		# does not count either.
+		my $length_s = ($dat->{'dur_s'} || 0) + 0;
+		$length_s = ($length_ms / 1000) if !$length_s && $length_ms > 0;
+		my $need_s = $length_s > 0 ? (0.10 * $length_s > 10 ? 10 : 0.10 * $length_s) : 0;
+		my $watched_s = (defined $dat->{'watched_s'} && $dat->{'watched_s'} =~ /\A-?\d+(?:\.\d+)?\z/)
+			? $dat->{'watched_s'} + 0 : ($span > 0 ? $span / 1000 : 0);
+		if ($need_s > 0 && $watched_s < $need_s) { next; }
+		if (!$closed && !($dat->{'played'} && $dat->{'played'} == 1) && $need_s > 0) { next; }
 		$stats->{'plays'}++;
 		$stats->{'played_ms'} += $span if $span > 0;
 	}

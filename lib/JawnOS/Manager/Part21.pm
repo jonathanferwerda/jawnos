@@ -752,13 +752,15 @@ sub search_media_matches($search, $device = undef) {
 	# error that empties the whole answer.
 	my $key = q{coalesce(case when json_valid(data) then json_extract(data,'$.digest') end, case when json_valid(data) then json_extract(data,'$.media_key') end, nullif(file,''), app)};
 	my $frac = q{case when json_valid(data) and json_type(data,'$.pos_s') in ('integer','real') and json_type(data,'$.dur_s') in ('integer','real') and json_extract(data,'$.dur_s') > 0 then min(1.0, max(0.0, json_extract(data,'$.pos_s') * 1.0 / json_extract(data,'$.dur_s'))) end};
-	# A play counts once it passed the house's floor: the played flag the
-	# server wrote when the play announced itself while still running, or - for
-	# a row written before that flag existed - its own readings clearing the
-	# same floor (5% of the file, never less than ten seconds, never more than
-	# a minute). The row always survives; only the count, the listen-through
-	# and the month skip a play that never got that far.
-	my $counted = q{case when not json_valid(data) then 0 when json_extract(data,'$.played') = 1 then 1 when json_type(data,'$.pos_s') in ('integer','real') and json_type(data,'$.dur_s') in ('integer','real') and json_extract(data,'$.dur_s') > 0 and json_extract(data,'$.pos_s') * 1.0 >= min(60.0, max(10.0, 0.05 * json_extract(data,'$.dur_s'))) then 1 else 0 end};
+	# A play counts once it passed the house's floor: ten seconds watched or
+	# ten percent of the file, whichever is lower, judged on the watched
+	# reading when the row carries one (a watched reading under the floor
+	# never counts, whatever flag an older build wrote). For a row written
+	# before watched readings existed, its own readings clearing the same
+	# floor, or the played flag the server wrote while it ran, count it. Only
+	# the count, the listen-through and the month skip a play that never got
+	# that far.
+	my $counted = q{case when not json_valid(data) then 0 when json_type(data,'$.watched_s') in ('integer','real') and json_type(data,'$.dur_s') in ('integer','real') and json_extract(data,'$.dur_s') > 0 then case when json_extract(data,'$.watched_s') * 1.0 >= min(10.0, 0.10 * json_extract(data,'$.dur_s')) then 1 else 0 end when json_extract(data,'$.played') = 1 then 1 when json_type(data,'$.pos_s') in ('integer','real') and json_type(data,'$.dur_s') in ('integer','real') and json_extract(data,'$.dur_s') > 0 and json_extract(data,'$.pos_s') * 1.0 >= min(10.0, 0.10 * json_extract(data,'$.dur_s')) then 1 else 0 end};
 	my $pred = q{(account = ? or source = ?) and (app like ? or file like ? or notes like ?)};
 	my @pred_params = ('gallery', 'music', $like, $like, $like);
 	# SQLite's localtime buckets follow the process zone, so adopt the house

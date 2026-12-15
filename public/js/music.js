@@ -2959,6 +2959,7 @@ function musicTransportRun(action, opts) {
 			&& musicVideoPrimary() && music_video_mse.native) {
 			musicVideoMseTransport('pause', true);
 		}
+		if (typeof musicPlaySessionStop == 'function') { musicPlaySessionStop(); }
 		pick('#play_logo').attr('src', jawnosPlayIcon());
 		remoteTrackToggle({ file: (tree.songs[0] ? tree.songs[0].file : ''), toggle: 'off', seek: (clock ? clock.currentTime : sound.currentTime) });
 		playerCacheSaver(undefined, true);
@@ -8037,6 +8038,21 @@ function mediaMaker(data) {
 							var session_file = session_entry.file || session_entry.filename || '';
 							if (tree._play_session.file && tree._play_session.file == session_file) {
 								tree._play_session.pos = Math.max(tree._play_session.pos || 0, file_cursor);
+								// Watched time is not position: a resume or seek near the
+								// end must not pass the play floor. Credit only a forward
+								// move the wall clock can account for, and re-baseline on
+								// every tick so a seek earns nothing.
+								var sess_now = Date.now();
+								if (isFinite(tree._play_session.last_pos) && isFinite(tree._play_session.last_wall)
+									&& musicPlaybackAlive()) {
+									var advanced = file_cursor - tree._play_session.last_pos;
+									var elapsed_s = (sess_now - tree._play_session.last_wall) / 1000;
+									if (advanced > 0 && advanced <= elapsed_s + 2) {
+										tree._play_session.watched = (tree._play_session.watched || 0) + advanced;
+									}
+								}
+								tree._play_session.last_pos = file_cursor;
+								tree._play_session.last_wall = sess_now;
 								// A play whose start never reached the server - a reload, or a
 								// version bump restarting the web UI under it - has no row
 								// behind it. Write it again after a wait long enough for the
@@ -8118,6 +8134,11 @@ function mediaMaker(data) {
 					// the person; the overlay owns the transport and the remote stream is
 					// unchanged, so leave both alone.
 					if (active && musicVideoPrimary()) { return; }
+					// A pause stops the appointment; the next play starts it again
+					// (the server merges a resume inside its window back onto the
+					// same row). Leaving it open across a pause ran the appointment
+					// while nothing played and stopped it again on the resume.
+					if (active) { musicPlaySessionStop(); }
 					if (active && tree.songs && tree.songs[0] && tree.songs[0].type == 'video') { music_video_want_play = 0; }
 					// the position the person stopped at is the one to come back to
 					tree.cache_dirty = true;
@@ -10487,7 +10508,8 @@ function musicPlaybackAlive() {
 // Keep one play row in step with what is really happening: a play the engine
 // began without the browser element firing (video or audio engine) opens the
 // row, a hand-over to another file closes the old one first, and an engine
-// that reached its end closes it. A pause is deliberately not an end.
+// that reached its end closes it. A pause stops the row in its own handler;
+// this only (re)opens one while playback is actually alive.
 function musicSessionReconcile(active) {
 	if (!tree || !active) { return; }
 	var entry = (typeof musicCurrentEntry == 'function' ? musicCurrentEntry() : null)
@@ -10522,6 +10544,7 @@ function musicPlaySessionBeacon() {
 		file: session.file || '',
 		uuid: session.uuid || '',
 		pos_s: isFinite(session.pos) ? session.pos : 0,
+		watched_s: isFinite(session.watched) ? session.watched : 0,
 		dur_s: isFinite(session.dur) ? session.dur : '',
 		media_key: session.media_key || '',
 		timestamp: Date.now()
@@ -10536,14 +10559,14 @@ function musicPlaySessionBeacon() {
 	$.post('/manager/reset', fields).fail(function () {});
 }
 
-// How much of a file must be heard before it counts as a play: five percent of
-// its length, never less than ten seconds and never more than a minute. The
+// How much of a file must actually be watched before it counts as a play:
+// ten seconds or ten percent of its length, whichever is lower. This is
+// watched time, never the file position a resume or seek landed on. The
 // server judges the same floor again from the readings this post carries, so
 // the client's word is a hint and the row is the record.
 function musicPlayNeedSeconds(dur) {
-	var need = (isFinite(dur) && dur > 0) ? dur * 0.05 : 0;
-	if (need < 10) { need = 10; }
-	if (need > 60) { need = 60; }
+	var need = (isFinite(dur) && dur > 0) ? dur * 0.10 : 10;
+	if (need > 10) { need = 10; }
 	return need;
 }
 
@@ -10554,8 +10577,8 @@ function musicPlaySessionFlagged() {
 	if (!tree || !tree._play_session) { return; }
 	var session = tree._play_session;
 	if (session.played) { return; }
-	if (!(isFinite(session.pos) && isFinite(session.dur) && session.dur > 0)) { return; }
-	if (session.pos < musicPlayNeedSeconds(session.dur)) { return; }
+	if (!(isFinite(session.watched) && isFinite(session.dur) && session.dur > 0)) { return; }
+	if (session.watched < musicPlayNeedSeconds(session.dur)) { return; }
 	session.played = 1;
 	$.ajax({
 		url: '/manager/reset',
@@ -10568,6 +10591,7 @@ function musicPlaySessionFlagged() {
 			file: session.file || '',
 			uuid: session.uuid || '',
 			pos_s: session.pos,
+			watched_s: isFinite(session.watched) ? session.watched : 0,
 			dur_s: session.dur,
 			timestamp: Date.now()
 		}
@@ -10577,10 +10601,17 @@ function musicPlaySessionFlagged() {
 // Close the open play, unless the caller names the file that is still playing:
 // the element fires play again on a resume, and the engine's parked <video>
 // does so on every re-anchor. Those are the same viewing and must not end it.
-function musicPlaySessionStop(keep_file) {
+function musicPlaySessionStop(keep_file, keep_key) {
 	if (!tree || !tree._play_session) { return; }
 	var session = tree._play_session;
 	if (keep_file && session.file && session.file == keep_file) { return; }
+	if (keep_key && session.media_key && session.media_key == keep_key) { return; }
+	// A pause stops this segment and the next play starts a new one (the
+	// server merges a resume inside its window back onto this row), so the
+	// watched total carries over for the same file: the floor judges the
+	// viewing, not its last segment alone.
+	tree._play_carry = { file: session.file || '', media_key: session.media_key || '',
+		watched: isFinite(session.watched) ? session.watched : 0, played: session.played || 0 };
 	// Clear before the post so a second caller (nextTrack then playing_now,
 	// onended then a gapless hand-over) cannot stop the same session twice.
 	tree._play_session = null;
@@ -10595,6 +10626,7 @@ function musicPlaySessionStop(keep_file) {
 			file: session.file,
 			uuid: session.uuid || '',
 			pos_s: session.pos,
+			watched_s: isFinite(session.watched) ? session.watched : 0,
 			dur_s: session.dur,
 			media_key: session.media_key || '',
 			timestamp: Date.now()
@@ -10655,12 +10687,17 @@ function musicAppointmentWriter(type,mute) {
 			// already raised and the retry it has already spent, so a lost reply
 			// neither resets the play nor starts the retries over.
 			var carried = (tree._play_session && tree._play_session.file == filename) ? tree._play_session : {};
+			if (!carried.watched && tree._play_carry && tree._play_carry.file == filename) { carried = tree._play_carry; }
 			tree._play_session = {
 				uuid: null,
 				file: filename,
 				name: musicData.app,
 				dur: duration,
 				pos: carried.pos || 0,
+				watched: carried.watched || 0,
+				played: carried.played || 0,
+				last_pos: carried.last_pos,
+				last_wall: carried.last_wall,
 				retry_at: carried.retry_at || 0,
 				retried: carried.retried || 0,
 				media_key: entry.file_uuid || ''
@@ -10801,6 +10838,9 @@ function musicPlayToggleLocal() {
 		if (typeof musicVideoMseTransport == 'function' && typeof musicVideoPrimary == 'function'
 			&& musicVideoPrimary() && music_video_mse.native) {
 			musicVideoMseTransport('pause', true);
+			// No pause event fires on this path either, so the appointment
+			// stops here; the next play starts it again.
+			if (active) { musicPlaySessionStop(); }
 		}
 		// A play's liveness ask must not resume a picture the person has
 		// already paused again.
@@ -11697,7 +11737,7 @@ function searchMusic(data) {
 function playing_now(movement) {
 	if (movement != 'update') {
 		var playing_entry = musicCurrentEntry() || {};
-		musicPlaySessionStop(playing_entry.file || playing_entry.filename || '');
+		musicPlaySessionStop(playing_entry.file || playing_entry.filename || '', playing_entry.file_uuid || '');
 	}
 	// Marked by key, never by #track_<number>: after a search re-render the numbers
 	// have moved on, so a number marked whichever track now sat there - or nothing
@@ -15713,6 +15753,7 @@ function musicVideoMseListen() {
 					music_video_want_play = 0;
 					if (tree && tree.sound) { tree.sound.state = 0; }
 					musicVideoPlayGlyph(false);
+					if (typeof musicPlaySessionStop == 'function') { musicPlaySessionStop(); }
 					musicVideoMseTransport('pause', true);
 				}
 				return;
@@ -15736,6 +15777,10 @@ function musicVideoMseListen() {
 				music_video_want_play = 0;
 				if (tree && tree.sound) { tree.sound.state = 0; }
 				musicVideoPlayGlyph(false);
+				// The person's pause stops the appointment (the parked #video
+				// handler above never runs in this path); an auto-pause leaves
+				// it open for the wake to resume.
+				if (typeof musicPlaySessionStop == 'function') { musicPlaySessionStop(); }
 			} else {
 				m.auto_paused = !!music_video_want_play;
 			}
