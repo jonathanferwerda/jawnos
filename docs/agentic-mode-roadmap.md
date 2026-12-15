@@ -924,3 +924,14 @@ been exercised. Before this is called done, in the real JawnOS WebUI:
   hit no hard cap, and both arms answered the hidden code 3/3. `t/1364`,
   `t/104` and `t/1203` cover the markers, shared budget, logical-record
   round-trip, legacy fallback, latest-message breakpoint and subagent phase.
+
+- 2026-12-15 — A follow-up run keeps the carried pass's system hint
+  (worktree `cache-hint-carry`). The automatic semantic hint is only generated
+  for a vague first ask, so a follow-up dropped it from the system prompt while
+  it carried the previous pass's window; the request changed at the head and
+  missed the prefix cache the carried window was meant to extend. The window
+  file now stores the `system_hint` the pass appended, and a run reuses it when
+  it carries that window, making the follow-up's first call extend the prior
+  request byte for byte. Old text-only windows and windows without a hint still
+  load unchanged. `t/1364` covers the store round-trip and legacy read, and
+  `t/100` pins the byte-identical system prompt and carried history.

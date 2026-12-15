@@ -428,9 +428,12 @@ sub agent_store_transcript_truncate {
 # starts from this text and appends only the turns saved since, so its request
 # extends the previous run's request instead of rebuilding the context from the
 # thread; the provider's prefix cache reaches the prior pass and the
-# observations it gathered stay in the prompt. A compacted or forgotten thread
-# is shorter than `turns`, so the reader ignores the file and rebuilds from the
-# thread. This is derived data: a missing or unreadable file never blocks a run.
+# observations it gathered stay in the prompt. `system_hint` is the optional
+# semantic block the pass appended to its system prompt, kept so the follow-up
+# can keep the head byte-identical instead of dropping it. A compacted or
+# forgotten thread is shorter than `turns`, so the reader ignores the file and
+# rebuilds from the thread. This is derived data: a missing or unreadable file
+# never blocks a run.
 sub agent_store_window_dir {
 	my $dir = &agent_store_transcript_dir();
 	return undef unless defined $dir && length $dir;
@@ -454,16 +457,20 @@ sub agent_store_window_path {
 # provider cache slot. `lines` is the same window as its logical records: a
 # record may contain newlines (an observation does), so re-splitting the text
 # on newlines could turn a file line beginning with "ACTION: " into a fake
-# step boundary. It is optional for an old caller; the reader falls back to
-# splitting `text`. Like the transcript, it must never take a save down.
+# step boundary. `system_hint` is the optional semantic block appended to the
+# system prompt; the follow-up reuses it so the head stays byte-identical. The
+# last two are optional for an old caller; the reader falls back to splitting
+# `text` and starts without a saved hint. Like the transcript, it must never
+# take a save down.
 sub agent_store_window_save {
-	my ($name, $text, $turns, $run, $thinking, $lines) = @_;
+	my ($name, $text, $turns, $run, $thinking, $lines, $system_hint) = @_;
 	return 0 unless defined $text && !ref $text;
 	my $path = &agent_store_window_path($name);
 	return 0 unless defined $path && length $path;
 	$turns = (defined $turns && !ref $turns && "$turns" =~ /^\d+$/) ? $turns + 0 : 0;
 	$run = '' unless defined $run && !ref $run;
 	$thinking = (defined $thinking && !ref $thinking) ? "$thinking" : '';
+	$system_hint = (defined $system_hint && !ref $system_hint && length $system_hint) ? "$system_hint" : '';
 	my $records = ref $lines eq 'ARRAY'
 		? [ map { defined $_ && !ref $_ ? "$_" : '' } @{$lines} ] : undef;
 	my $dir = &agent_store_window_dir();
@@ -480,6 +487,7 @@ sub agent_store_window_save {
 			turns    => $turns,
 			run      => "$run",
 			thinking => $thinking,
+			($system_hint ne '' ? (system_hint => $system_hint) : ()),
 			at       => &_agent_store_now(),
 		});
 		my $tmp = $path . '.tmp.' . $$;
@@ -527,6 +535,12 @@ sub agent_store_window_load {
 				$decoded->{'lines'} = [ map { defined $_ ? "$_" : '' } @{$rows} ];
 			}
 			else { delete $decoded->{'lines'} }
+		}
+		# A window written before the hint was kept, or one with a malformed
+		# value, simply has none: the follow-up starts from the current head.
+		if (exists $decoded->{'system_hint'}
+			&& (!defined $decoded->{'system_hint'} || ref $decoded->{'system_hint'})) {
+			delete $decoded->{'system_hint'};
 		}
 		$decoded;
 	};

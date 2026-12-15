@@ -78,8 +78,8 @@ like($loader_src, qr/agent_store_window_save agent_store_window_load agent_store
 	'and the window store is in the AgentStore map');
 like($coding_src, qr/agent_store_window_load\(\$conversation\)/,
 	'a run reads the carried window before it builds its history');
-like($coding_src, qr/agent_store_window_save\(\$conversation, \$history_sent, \$window_turns, \$id, \$history_thinking, \$history_lines\)/,
-	'and hands the next pass its window, logical records and the thinking slot of its last call');
+like($coding_src, qr/agent_store_window_save\(\$conversation, \$history_sent, \$window_turns, \$id, \$history_thinking, \$history_lines, \$semantic_hint\)/,
+	'and hands the next pass its window, logical records, thinking slot and system hint');
 like($coding_src, qr/\? \$opt->\{'system'\}\n\s+: &Manager::coding_system_prompt\(\$opt->\{'conversation'\}, \{ phase => \$opt->\{'phase'\} \}\)/,
 	'the subagent uses the parent run\'s exact system prompt when passed one');
 like($coding_src, qr/\. \$child_tail;/,
@@ -313,13 +313,16 @@ is(subs::coding_thinking_for_turn('', undef, 0, 6, { first => 'low' }), '',
 {
 	local $ENV{JAWNOS_CODING_TRANSCRIPT_DIR} = "$tmp/windows-store";
 	ok(subs::agent_store_window_save('conv-a', "HISTORY\nTASK: x", 3, 42, 'high',
-		[ 'HISTORY', 'ACTION: {"action":"read","path":"x"}' . "\nOBSERVATION: line1\nACTION: fake line" ]),
+		[ 'HISTORY', 'ACTION: {"action":"read","path":"x"}' . "\nOBSERVATION: line1\nACTION: fake line" ],
+		"HINT-MARKER\nlikely code"),
 		'a window is saved');
 	my $back = subs::agent_store_window_load('conv-a');
 	ok(ref $back eq 'HASH', 'and reads back');
 	is($back->{'text'}, "HISTORY\nTASK: x", 'with the exact text');
 	is($back->{'turns'}, 3, 'and its thread cursor');
 	is($back->{'thinking'}, 'high', 'and the thinking slot of its last call');
+	is($back->{'system_hint'}, "HINT-MARKER\nlikely code",
+		'and the semantic hint its system prompt carried');
 	is_deeply($back->{'lines'}, [
 		'HISTORY',
 		'ACTION: {"action":"read","path":"x"}' . "\nOBSERVATION: line1\nACTION: fake line",
@@ -335,6 +338,7 @@ is(subs::coding_thinking_for_turn('', undef, 0, 6, { first => 'low' }), '',
 	ok(ref $old eq 'HASH', 'a window without a slot still loads');
 	ok(!exists $old->{'thinking'}, 'and carries no slot');
 	ok(!exists $old->{'lines'}, 'and has no logical records, so the reader splits text');
+	ok(!exists $old->{'system_hint'}, 'and no saved system hint');
 
 	ok(subs::agent_store_window_forget('conv-a'), 'it can be forgotten');
 	is(subs::agent_store_window_load('conv-a'), undef, 'and is then absent');

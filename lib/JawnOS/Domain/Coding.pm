@@ -5340,6 +5340,23 @@ sub coding_run_job {
 		my $thinking = &subs::coding_conversation_thinking($config);
 		die "No Coding model is set (Configure \x{2192} Platform).\n" unless length $model;
 		$state->{'model'} = $model;
+		# The prior thread tells us whether this is a first ask or a follow-up. A
+		# follow-up already has the context, so the new hint is for a vague first
+		# ask; the carried window below decides if the prior hint stays.
+		my $remembered = &Manager::coding_conversation_load($conversation);
+		my $turns = ref $remembered eq 'ARRAY' ? scalar @$remembered : 0;
+		# The store keeps up to 200 turns; the prompt only needs the recent thread,
+		# so an old conversation cannot grow the model call without bound. A
+		# carried window already holds the thread it was captured from.
+		# A follow-up run starts from the previous run's carried window, not
+		# from the thread alone: its prompt then extends the last request byte
+		# for byte, so the provider's prefix cache reaches the prior pass and
+		# the observations that pass gathered stay in the prompt. A compaction,
+		# a forgotten thread, or a window too far behind falls back to the
+		# recent thread. Read it before the system prompt, so a follow-up can
+		# carry the prior pass's system hint too.
+		my $carried = eval { &subs::agent_store_window_load($conversation) };
+		my ($thread_lines, $window_turns, $window_used) = &coding_thread_lines($carried, $remembered, $task);
 		# The system prompt is built once for the run. Its only changing line used
 		# to be the clock; that moved to the instruction beside the history, so the
 		# prefix every turn sends is byte-identical and a provider can cache it.
@@ -5349,19 +5366,23 @@ sub coding_run_job {
 		# the whole prefix; a stable head is append-only from call one, which is the
 		# cheaper trade now that the file is cached.
 		my $system_full = &Manager::coding_system_prompt($conversation, { phase => $phase }) . $child_note;
-		# The prior thread tells us whether this is a first ask or a follow-up. A
-		# follow-up already has the context, so the hint is for a vague first ask.
-		my $remembered = &Manager::coding_conversation_load($conversation);
-		my $turns = ref $remembered eq 'ARRAY' ? scalar @$remembered : 0;
 		# Automatic retrieval: the prompt switch is separate from the semantic
 		# tool, and code_index_context self-gates on it. An empty block (off, no
-		# index, no match) leaves the prompt unchanged.
+		# index, no match) leaves the prompt unchanged. When a carried window is
+		# used, the follow-up reuses the hint that window's system prompt carried:
+		# dropping it would change the head on the boundary call and miss the
+		# whole carried prefix the window was saved to hit.
+		my $semantic_hint = '';
 		if (eval { &subs::coding_semantic_hint_wanted($task, $turns) }) {
 			my $hint = eval { &subs::code_index_context($task, { repo => $subs::coding_repo_override, limit => 4 }) };
-			if (defined $hint && length $hint) {
-				$system_full .= "\n" . $hint;
-			}
+			$semantic_hint = $hint if defined $hint && !ref $hint && length $hint;
 		}
+		elsif ($window_used && ref $carried eq 'HASH'
+			&& defined $carried->{'system_hint'} && !ref $carried->{'system_hint'}
+			&& length $carried->{'system_hint'}) {
+			$semantic_hint = $carried->{'system_hint'};
+		}
+		$system_full .= "\n" . $semantic_hint if length $semantic_hint;
 		# The window is sized to the role's context. The system prompt and the
 		# output budget are spent from num_ctx too, so only what is left may
 		# carry the history; the full prompt is what it is sized against
@@ -5380,19 +5401,7 @@ sub coding_run_job {
 		# The thinking level of that same call. The window keeps it so the next
 		# pass can start in the same provider cache slot instead of flipping.
 		my $history_thinking = '';
-		my @lines;
-		# The store keeps up to 200 turns; the prompt only needs the recent thread,
-		# so an old conversation cannot grow the model call without bound. A
-		# carried window already holds the thread it was captured from.
-		# A follow-up run starts from the previous run's carried window, not
-		# from the thread alone: its prompt then extends the last request byte
-		# for byte, so the provider's prefix cache reaches the prior pass and
-		# the observations that pass gathered stay in the prompt. A compaction,
-		# a forgotten thread, or a window too far behind falls back to the
-		# recent thread.
-		my $carried = eval { &subs::agent_store_window_load($conversation) };
-		my ($thread_lines, $window_turns, $window_used) = &coding_thread_lines($carried, $remembered, $task);
-		@lines = @{$thread_lines};
+		my @lines = @{$thread_lines};
 		# The ask joins the thread before the model runs, not only at the end: a
 		# worker that dies mid-run (a reboot, a kill) must leave the task visible
 		# to another device, and the rail must list a new conversation while it is
@@ -6211,7 +6220,7 @@ sub coding_run_job {
 		# in place; a compaction, a forget, or a thread that shrank past the
 		# cursor makes the reader ignore it.
 		if (length $history_sent) {
-			eval { &subs::agent_store_window_save($conversation, $history_sent, $window_turns, $id, $history_thinking, $history_lines) };
+			eval { &subs::agent_store_window_save($conversation, $history_sent, $window_turns, $id, $history_thinking, $history_lines, $semantic_hint) };
 		}
 		# A run that used its whole budget without a final answer is not a
 		# success: say so, or the panel would show the last step as if the work

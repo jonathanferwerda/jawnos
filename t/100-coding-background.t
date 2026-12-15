@@ -157,7 +157,7 @@ like($why, qr/…$/, 'the reasoning trim is marked');
 }
 
 sub run_fake_job {
-	my ($responder, $execute, $remembered, $turn_max, $note_uuid, $pen_uuid, $window_store) = @_;
+	my ($responder, $execute, $remembered, $turn_max, $note_uuid, $pen_uuid, $window_store, $capture) = @_;
 	my $window = ref $window_store eq 'HASH' ? $window_store : {};
 	my %state;
 	my $calls = 0;
@@ -180,6 +180,8 @@ sub run_fake_job {
 			my (undef, undef, $messages) = @_;
 			my $opt = $_[5];
 			$run_seen = $opt->{'run'} if ref $opt eq 'HASH';
+			push @{$capture}, [ map { ref $_ eq 'HASH' ? { %{$_} } : $_ } @{$messages} ]
+				if ref $capture eq 'ARRAY' && ref $messages eq 'ARRAY';
 			# The run sends the history and its instruction as two user messages so
 			# the history is a stable cache prefix; the checks below read the
 			# history, which is the first of them.
@@ -219,8 +221,12 @@ sub run_fake_job {
 			return $window->{$name} ? { %{ $window->{$name} } } : undef;
 		};
 		local *subs::agent_store_window_save = sub {
-			my ($name, $text, $turns, undef, $thinking) = @_;
-			$window->{$name} = { text => $text, turns => $turns, thinking => $thinking };
+			my ($name, $text, $turns, undef, $thinking, $lines, $system_hint) = @_;
+			$window->{$name} = {
+				text => $text, turns => $turns, thinking => $thinking,
+				(ref $lines eq 'ARRAY' ? (lines => [ @{$lines} ]) : ()),
+				(defined $system_hint && length $system_hint ? (system_hint => $system_hint) : ()),
+			};
 			return 1;
 		};
 		local *Manager::coding_system_prompt = sub { 'system' };
@@ -349,6 +355,40 @@ sub run_fake_job {
 		'the follow-up pass still sees the observation the first one gathered');
 	like($prompt2, qr/^AGENT: first done$/m, 'and the answer saved between the passes');
 	like($prompt2, qr/^TASK: do it$/m, 'with the task it is continuing');
+}
+
+# A first run's semantic hint stays in the carried system prompt on the
+# follow-up: dropping it would change the head and miss the carried prefix.
+{
+	my %window;
+	my $thread = [];
+	my ($cap1, $cap2) = ([], []);
+	{
+		no warnings 'redefine';
+		local *subs::coding_semantic_hint_wanted = sub { my (undef, $turns) = @_; return $turns == 0 ? 1 : 0 };
+		local *subs::code_index_context = sub { "HINT-MARKER\nlikely code" };
+		my $n = 0;
+		my ($state1) = run_fake_job(sub {
+			$n++;
+			return $n <= 2
+				? ('{"action":"read","path":"AGENTS.md"}', undef)
+				: ('{"action":"done","text":"first done"}', undef);
+		}, undef, $thread, undef, undef, undef, \%window, $cap1);
+		ok(exists $window{'selftest'}, 'the hint-bearing pass saves its window');
+		is($window{'selftest'}{'system_hint'}, "HINT-MARKER\nlikely code",
+			'with the semantic hint its system prompt carried');
+		my $win1 = $window{'selftest'}{'text'};
+		like($cap1->[0][0]{'content'}, qr/HINT-MARKER/, 'the first call carried the hint in its head');
+		push @{$thread}, { role => 'user', content => 'do it' };
+		push @{$thread}, { role => 'assistant', content => 'first done' };
+		my ($state2) = run_fake_job(
+			sub { ('{"action":"done","text":"second done"}', undef) },
+			undef, $thread, undef, undef, undef, \%window, $cap2);
+		is($cap2->[0][0]{'content'}, $cap1->[0][0]{'content'},
+			'the follow-up keeps the same system prompt byte for byte');
+		is(index($cap2->[0][1]{'content'}, $win1), 0,
+			'and its history extends the carried window, so the prefix cache reaches it');
+	}
 }
 
 {
