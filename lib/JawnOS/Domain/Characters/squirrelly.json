@@ -32,9 +32,9 @@
   },
   "decor": "<image href='/images/characters/squirrelly/base.png' x='0' y='0' width='200' height='240'/>",
   "clothes": {
-    "poncho": "<g/>",
+    "poncho": "<image href='/images/characters/squirrelly/poncho.png' x='0' y='0' width='200' height='240'/>",
     "plain": "<g/>",
-    "vest": "<g/>"
+    "vest": "<image href='/images/characters/squirrelly/vest.png' x='0' y='0' width='200' height='240'/>"
   },
   "accessories": {
     "acorn": "<g/>"

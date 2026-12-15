@@ -32,9 +32,9 @@
   },
   "decor": "<image href='/images/characters/canary/base.png' x='0' y='0' width='200' height='240'/>",
   "clothes": {
-    "tuxedo": "<g/>",
+    "tuxedo": "<image href='/images/characters/canary/tuxedo.png' x='0' y='0' width='200' height='240'/>",
     "plain": "<g/>",
-    "songscarf": "<g/>"
+    "songscarf": "<image href='/images/characters/canary/songscarf.png' x='0' y='0' width='200' height='240'/>"
   },
   "accessories": {
     "music_note": "<g/>"

@@ -32,9 +32,9 @@
   },
   "decor": "<image href='/images/characters/leonard/base.png' x='0' y='0' width='200' height='240'/>",
   "clothes": {
-    "cardigan": "<g/>",
+    "cardigan": "<image href='/images/characters/leonard/cardigan.png' x='0' y='0' width='200' height='240'/>",
     "plain": "<g/>",
-    "lounge": "<g/>"
+    "lounge": "<image href='/images/characters/leonard/lounge.png' x='0' y='0' width='200' height='240'/>"
   },
   "accessories": {
     "monocle": "<g/>"

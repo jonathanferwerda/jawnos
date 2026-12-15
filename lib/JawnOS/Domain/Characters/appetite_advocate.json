@@ -32,9 +32,9 @@
   },
   "decor": "<image href='/images/characters/appetite_advocate/base.png' x='0' y='0' width='200' height='240'/>",
   "clothes": {
-    "apron": "<g/>",
+    "apron": "<image href='/images/characters/appetite_advocate/apron.png' x='0' y='0' width='200' height='240'/>",
     "plain": "<g/>",
-    "feast": "<g/>"
+    "feast": "<image href='/images/characters/appetite_advocate/feast.png' x='0' y='0' width='200' height='240'/>"
   },
   "accessories": {
     "spoon": "<g/>"

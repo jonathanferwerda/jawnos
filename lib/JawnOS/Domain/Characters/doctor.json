@@ -32,9 +32,9 @@
   },
   "decor": "<image href='/images/characters/doctor/base.png' x='0' y='0' width='200' height='240'/>",
   "clothes": {
-    "scrubs": "<g/>",
+    "scrubs": "<image href='/images/characters/doctor/scrubs.png' x='0' y='0' width='200' height='240'/>",
     "plain": "<g/>",
-    "shawl": "<g/>"
+    "shawl": "<image href='/images/characters/doctor/shawl.png' x='0' y='0' width='200' height='240'/>"
   },
   "accessories": {
     "stethoscope": "<g/>"

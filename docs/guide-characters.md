@@ -278,8 +278,10 @@ layer frame (3 px per viewBox unit). The open-mouth painting supplies the
 talking mouth lens while the base keeps the closed smile. Painted arms, outfit
 and accessory layers stay optional: a raster character without arm art draws
 no arm rig, and its outfit/accessory slots may start as empty `<g/>` until a
-painted layer edit lands (Shrobbes already has its painted apron outfit). The
-generic base/open-mouth split lives in `.shots/lookdev/split_cast.py`.
+painted layer edit lands. Every cast member now has painted full-body layers
+for its plain outfit and both rotating outfits (`<id>/<outfit>.png`); the
+accessory slots are still empty `<g/>` placeholders. The generic
+base/open-mouth split lives in `.shots/lookdev/split_cast.py`.
 
 A raster character's optional `face` block gives it its own anchors instead of
 the vector template's fixed 86/104,103 eyes and unscaled mouth lens:

@@ -32,9 +32,9 @@
   },
   "decor": "<image href='/images/characters/pillow/base.png' x='0' y='0' width='200' height='240'/>",
   "clothes": {
-    "duvet": "<g/>",
+    "duvet": "<image href='/images/characters/pillow/duvet.png' x='0' y='0' width='200' height='240'/>",
     "plain": "<g/>",
-    "blanket": "<g/>"
+    "blanket": "<image href='/images/characters/pillow/blanket.png' x='0' y='0' width='200' height='240'/>"
   },
   "accessories": {
     "star_clip": "<g/>"

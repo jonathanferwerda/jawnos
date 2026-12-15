@@ -34,7 +34,7 @@
   "clothes": {
     "plain": "<g/>",
     "apron": "<image href='/images/characters/shrobbes/apron.png' x='0' y='0' width='200' height='240'/>",
-    "berry": "<g/>"
+    "berry": "<image href='/images/characters/shrobbes/berry.png' x='0' y='0' width='200' height='240'/>"
   },
   "accessories": {
     "bell": "<g/>"

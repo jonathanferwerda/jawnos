@@ -32,9 +32,9 @@
   },
   "decor": "<image href='/images/characters/madam_withdrawal/base.png' x='0' y='0' width='200' height='240'/>",
   "clothes": {
-    "gown": "<g/>",
+    "gown": "<image href='/images/characters/madam_withdrawal/gown.png' x='0' y='0' width='200' height='240'/>",
     "plain": "<g/>",
-    "sash": "<g/>"
+    "sash": "<image href='/images/characters/madam_withdrawal/sash.png' x='0' y='0' width='200' height='240'/>"
   },
   "accessories": {
     "earrings": "<g/>"

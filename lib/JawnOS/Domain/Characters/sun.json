@@ -32,9 +32,9 @@
   },
   "decor": "<image href='/images/characters/sun/base.png' x='0' y='0' width='200' height='240'/>",
   "clothes": {
-    "kimono": "<g/>",
+    "kimono": "<image href='/images/characters/sun/kimono.png' x='0' y='0' width='200' height='240'/>",
     "plain": "<g/>",
-    "luau": "<g/>"
+    "luau": "<image href='/images/characters/sun/luau.png' x='0' y='0' width='200' height='240'/>"
   },
   "accessories": {
     "sunglasses": "<g/>"

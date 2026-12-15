@@ -32,9 +32,9 @@
   },
   "decor": "<image href='/images/characters/alien/base.png' x='0' y='0' width='200' height='240'/>",
   "clothes": {
-    "jumpsuit": "<g/>",
+    "jumpsuit": "<image href='/images/characters/alien/jumpsuit.png' x='0' y='0' width='200' height='240'/>",
     "plain": "<g/>",
-    "hoodie": "<g/>"
+    "hoodie": "<image href='/images/characters/alien/hoodie.png' x='0' y='0' width='200' height='240'/>"
   },
   "accessories": {
     "star_pin": "<g/>"

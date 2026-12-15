@@ -32,9 +32,9 @@
   },
   "decor": "<image href='/images/characters/president/base.png' x='0' y='0' width='200' height='240'/>",
   "clothes": {
-    "overcoat": "<g/>",
+    "overcoat": "<image href='/images/characters/president/overcoat.png' x='0' y='0' width='200' height='240'/>",
     "plain": "<g/>",
-    "ceremonial": "<g/>"
+    "ceremonial": "<image href='/images/characters/president/ceremonial.png' x='0' y='0' width='200' height='240'/>"
   },
   "accessories": {
     "medal": "<g/>"

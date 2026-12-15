@@ -32,9 +32,9 @@
   },
   "decor": "<image href='/images/characters/scarapy/base.png' x='0' y='0' width='200' height='240'/>",
   "clothes": {
-    "cape": "<g/>",
+    "cape": "<image href='/images/characters/scarapy/cape.png' x='0' y='0' width='200' height='240'/>",
     "plain": "<g/>",
-    "band": "<g/>"
+    "band": "<image href='/images/characters/scarapy/band.png' x='0' y='0' width='200' height='240'/>"
   },
   "accessories": {
     "sunglasses": "<g/>"

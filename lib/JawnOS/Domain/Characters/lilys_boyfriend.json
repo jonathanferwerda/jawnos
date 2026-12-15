@@ -32,9 +32,9 @@
   },
   "decor": "<image href='/images/characters/lilys_boyfriend/base.png' x='0' y='0' width='200' height='240'/>",
   "clothes": {
-    "sweater": "<g/>",
+    "sweater": "<image href='/images/characters/lilys_boyfriend/sweater.png' x='0' y='0' width='200' height='240'/>",
     "plain": "<g/>",
-    "scarf": "<g/>"
+    "scarf": "<image href='/images/characters/lilys_boyfriend/scarf.png' x='0' y='0' width='200' height='240'/>"
   },
   "accessories": {
     "flower": "<g/>"

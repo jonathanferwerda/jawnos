@@ -32,9 +32,9 @@
   },
   "decor": "<image href='/images/characters/strawbeery/base.png' x='0' y='0' width='200' height='240'/>",
   "clothes": {
-    "sundress": "<g/>",
+    "sundress": "<image href='/images/characters/strawbeery/sundress.png' x='0' y='0' width='200' height='240'/>",
     "plain": "<g/>",
-    "festival": "<g/>"
+    "festival": "<image href='/images/characters/strawbeery/festival.png' x='0' y='0' width='200' height='240'/>"
   },
   "accessories": {
     "hair_ribbon": "<g/>"
