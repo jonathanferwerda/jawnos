@@ -30,8 +30,8 @@ before `grep`** — a grep answers "this string appears here", not "this is wher
   `--schema[=table]` gives columns, types, indexes and users.
 - `perl scripts/code_index.pl --query "<words>"` — ranks symbols by meaning with the local index
   (`granite-embedding:278m`), printing `path:start-end kind name`; use it when you cannot name the
-  symbol. `--report` shows chunks, model and indexed commit. The Coding agent's `semantic` tool reads
-  the same index.
+  symbol. `--report` shows chunks, model and indexed commit. The index rebuilds itself after a
+  landing; the Coding agent's `semantic` tool reads the same index.
 - `grep` is only for what the indexes cannot know: free text, a literal, a comment, a value that is
   not a name. If the locator misses something, improve it in the same change; keep its `file:line`
   output and `t/96`/`t/93` green.
