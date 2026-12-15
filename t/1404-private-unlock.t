@@ -1,4 +1,4 @@
-# tests-for: lib/JawnOS/Domain/GuidePrivate.pm lib/JawnOS/Domain/Loader.pm lib/JawnOS/Domain/GuideFolders.pm lib/JawnOS/Controller/manager_help.pm lib/JawnOS/Manager/Part31.pm lib/JawnOS/Manager/Part27.pm lib/JawnOS/Domain/Ai.pm public/js/manager/help.js public/js/manager/help/02_converse_coding_wiring.js public/js/universal/03_unlock_requests_media_locks.js
+# tests-for: lib/JawnOS/Domain/GuidePrivate.pm lib/JawnOS/Domain/Loader.pm lib/JawnOS/Domain/GuideFolders.pm lib/JawnOS/Controller/manager_help.pm lib/JawnOS/Manager/Part31.pm lib/JawnOS/Manager/Part27.pm lib/JawnOS/Domain/Ai.pm public/js/manager/help.js public/js/manager/help/02_converse_coding_wiring.js public/js/universal/03_unlock_requests_media_locks.js public/js/universal/06_biometric_unlock.js public/js/manager/security/01_house_key.js templates/locked_screen/script.html.ep
 # covers:    the private unlock core - the one gate (private_reachable_now &&
 #           private_revealed), the folders contract markers
 #           (needs_fingerprint locked / ephemeral revealed), one 30s padlock
@@ -211,6 +211,29 @@ like($uni, qr/helpPrivatePurgeEphemeral/, 'the private refresh purge hook fires 
 my $ai = read_file('lib/JawnOS/Domain/Ai.pm');
 like($ai, qr/guide_private_unlock_begin/, 'the voice path begins an unlock episode');
 like($ai, qr/guide_private_ephemeral_store/, 'the voice path stores ephemeral context instead of the ledger');
+
+# ------------------------------------------------------------ unlock latency
+# The requested app opens before any other surface is redrawn, the redraws
+# follow on idle, one grant delivered twice (websocket + reply token) redraws
+# once, and the local reader's result is polled tight over the same ~21s
+# window it always had - so a fingerprint opens its page in hundreds of
+# milliseconds, not seconds.
+my $refresh = substr($uni, index($uni, 'function jawnosPrivateRefresh'));
+my $grabber_at = index($refresh, 'appointmentGrabber(app, ts)');
+my $calculator_at = index($refresh, 'calculator();');
+ok($grabber_at > -1 && $calculator_at > -1 && $grabber_at < $calculator_at,
+	'the asked-for app opens before the timeline redraw');
+like($refresh, qr/requestIdleCallback\(redraw/, 'the other surfaces redraw on idle, after the app opens');
+like($refresh, qr/jawnosPrivateOpenedAt/, 'a grant delivered twice redraws once (coalesced)');
+my $uni06 = read_file('public/js/universal/06_biometric_unlock.js');
+ok(index($uni06, 'poll(token, tries + 1, attempt); }, 120)') > -1 && index($uni06, 'tries > 180') > -1,
+	'local fingerprint poll ticks at 120ms over the same ~21s window');
+my $locked = read_file('templates/locked_screen/script.html.ep');
+ok(index($locked, 'poll(token, tries + 1, attempt); }, 120)') > -1 && index($locked, 'tries > 180') > -1,
+	'the locked page fingerprint poll ticks at 120ms over the same ~21s window');
+my $house_key = read_file('public/js/manager/security/01_house_key.js');
+ok(index($house_key, 'setTimeout(poll, 150)') > -1 && index($house_key, 'tries++ > 140') > -1,
+	'the security reader poll ticks at 150ms over the same ~21s window');
 
 diag('episode window 30s, max attempts 5, grant mirrored from media_unlock/activity_timeout');
 done_testing();

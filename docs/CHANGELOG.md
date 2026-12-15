@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-15
 
+- v0.1.6079 - private app fingerprint opens its page first, redraws after
 - v0.1.6078 - Jawn becomes the looped J of the logo
 - v0.1.6077 - Health cartoon: tune head/shoulder ratio and track pointer in head/eye close-ups
 - v0.1.6076 - Health body figure: cartoon restyle and pointer-following eyes

@@ -337,9 +337,11 @@
 				if (!r || !r.pending || !r.token) { d.reject(r || { error: 'no reader' }); return; }
 				var tries = 0;
 				(function poll() {
-					if (tries++ > 18) { retryOrFinish({ error: 'timeout' }, attempt); return; }
+					// 140 tries at 150ms is the same ~21s window 18 at 1200ms was,
+					// without adding up to 1200ms after the finger has been read.
+					if (tries++ > 140) { retryOrFinish({ error: 'timeout' }, attempt); return; }
 					$.get('/manager/security/fingerprint_unlock_status', { token: r.token, browser_tab_id: tab }, function (s) {
-						if (s && s.pending) { setTimeout(poll, 1200); return; }
+						if (s && s.pending) { setTimeout(poll, 150); return; }
 						retryOrFinish(s || { error: 'not accepted' }, attempt);
 					}, 'json').fail(function () { retryOrFinish({ error: 'reader error' }, attempt); });
 				})();

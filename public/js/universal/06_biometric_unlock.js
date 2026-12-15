@@ -427,8 +427,10 @@ $(document).on('click', '.padlock_fingerprint', function () {
 		$.ajax({ url: '/manager/security/fingerprint_unlock_status', type: 'GET', data: { token: token, browser_tab_id: jawnosMediaTab(), device_uuid: jawnDeviceUuid() }, cache: false })
 			.then(function (res) {
 				if (res && res.pending) {
-					if (tries > 30) { retryOrFinish({ ok: 0, error: 'timeout' }, attempt); return; }
-					setTimeout(function () { poll(token, tries + 1, attempt); }, 700);
+					// 180 tries at 120ms is the same ~21s window 30 at 700ms was,
+					// without adding up to 700ms after the finger has been read.
+					if (tries > 180) { retryOrFinish({ ok: 0, error: 'timeout' }, attempt); return; }
+					setTimeout(function () { poll(token, tries + 1, attempt); }, 120);
 					return;
 				}
 				retryOrFinish(res, attempt);

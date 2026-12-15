@@ -283,9 +283,21 @@ $(document).on('mousemove mousedown keydown touchstart scroll wheel', function (
 	jawnosPrivateIdleTouch();
 });
 
+var jawnosPrivateOpenedAt = 0;
+
 function jawnosPrivateRefresh(opened) {
-	if (opened === 1) { jawnosPrivateIdleStart(); }
+	if (opened === 1) {
+		// One grant reaches this page twice (the websocket mediaUnlock and the
+		// unlock reply's token); the second delivery within two seconds is the
+		// same open, so the surfaces are redrawn once. A relock (opened 0,
+		// below) re-arms it.
+		var now = Date.now();
+		if (jawnosPrivateOpenedAt && now - jawnosPrivateOpenedAt < 2000) { return; }
+		jawnosPrivateOpenedAt = now;
+		jawnosPrivateIdleStart();
+	}
 	else if (opened === 0) {
+		jawnosPrivateOpenedAt = 0;
 		jawnosPrivateIdleStop();
 		// The lock returning vanishes the Guide's ephemeral unlocked thread.
 		if (typeof helpPrivatePurgeEphemeral === 'function') { try { helpPrivatePurgeEphemeral(); } catch (e) {} }
@@ -302,18 +314,10 @@ function jawnosPrivateRefresh(opened) {
 		}
 	}
 	catch (e) {}
-	if (typeof calculator === 'function') { calculator(); }
-	if (typeof appointment_chron === 'function') { appointment_chron(); }
-	if (typeof galleryFetch === 'function' && $('#gallery').length) { galleryFetch(true); }
-	if (typeof foldersOpener === 'function' && $('#folders').length) { foldersOpener(); }
-	if (typeof searchMusic === 'function' && $('#music').length) { searchMusic(); }
-	if (typeof healthFetch === 'function' && $('#health').length) { healthFetch(); }
-	if (typeof jawnosSearchRefresh === 'function') { jawnosSearchRefresh(); }
-	if (typeof window.jawnosSearchWindowRefresh === 'function' && $('#search_app').length) { window.jawnosSearchWindowRefresh(opened); }
-	// the start menu's markup is cached per tab, so a locked menu would keep
-	// naming a private app until the cache is dropped
-	if (typeof startMenuHtml !== 'undefined') { startMenuHtml = {}; }
-	if ($('#start_menu').is(':visible') && typeof startMenuToggle === 'function') { startMenuToggle({ source: 'private' }); }
+	// The app the person asked for opens first. Every surface below is redrawn
+	// afterwards, on idle, so the unlock's own page is never queued behind the
+	// timeline, gallery, folders, music, health and search-index fetches that
+	// used to fire ahead of it (seconds on a busy desk).
 	if (opened === 1) {
 		var frame = $('.padlock_frame[data-open-app]').filter(':visible').first();
 		if (frame.length) {
@@ -325,6 +329,27 @@ function jawnosPrivateRefresh(opened) {
 			if (app && typeof appointmentGrabber === 'function') { appointmentGrabber(app, ts); }
 		}
 	}
+	var redraw = function () {
+		if (typeof calculator === 'function') { calculator(); }
+		if (typeof appointment_chron === 'function') { appointment_chron(); }
+		if (typeof galleryFetch === 'function' && $('#gallery').length) { galleryFetch(true); }
+		if (typeof foldersOpener === 'function' && $('#folders').length) { foldersOpener(); }
+		if (typeof searchMusic === 'function' && $('#music').length) { searchMusic(); }
+		if (typeof healthFetch === 'function' && $('#health').length) { healthFetch(); }
+		if (typeof jawnosSearchRefresh === 'function') { jawnosSearchRefresh(); }
+		if (typeof window.jawnosSearchWindowRefresh === 'function' && $('#search_app').length) { window.jawnosSearchWindowRefresh(opened); }
+		// the start menu's markup is cached per tab, so a locked menu would keep
+		// naming a private app until the cache is dropped
+		if (typeof startMenuHtml !== 'undefined') { startMenuHtml = {}; }
+		if ($('#start_menu').is(':visible') && typeof startMenuToggle === 'function') { startMenuToggle({ source: 'private' }); }
+	};
+	// Idle, not now: appointmentGrabber above already queued its centre_view,
+	// and these redraws follow once that page is painted instead of competing
+	// with it for the server's workers and the main thread.
+	if (typeof window !== 'undefined' && window.requestIdleCallback) {
+		window.requestIdleCallback(redraw, { timeout: 400 });
+	}
+	else { setTimeout(redraw, 0); }
 }
 
 // Clear the visible state at once and ask the app to draw its locked view when
