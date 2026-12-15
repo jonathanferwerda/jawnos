@@ -8,6 +8,20 @@
 	<meta charset="utf-8">
 	<meta name="viewport" content="width=device-width, initial-scale=1">
 	<title>Jawn - the house persona</title>
+	<!-- Keep the rig hidden from first paint when the canvas backend can run;
+	     persona_face.js keeps it hidden (canvas) or sets inline visibility to
+	     show the live-SVG fallback (see layouts/manager). -->
+	<script>
+		(function () {
+			try {
+				var c = document.createElement('canvas');
+				if (typeof Path2D === 'function' && c.getContext && c.getContext('2d')) {
+					document.documentElement.className += ' thejawn_canvas_ready';
+				}
+			} catch (e) { /* no canvas: the rig paints as SVG */ }
+		})();
+	</script>
+	<style>html.thejawn_canvas_ready svg.thejawn-face:not(.thejawn_face_mini) { visibility: hidden; }</style>
 	<style>
 		:root {
 			--ink: #1b1d21;

@@ -160,6 +160,22 @@ Only the dynamic parts (rig transform, mouth lens, fill, rim and teeth clip,
 eye sclera/lids/pupils/brows, arms, tongue/pulse/twitch/spin/sway, warm/cool
 wash, outfit/accessory/weather visibility) are recomputed per frame.
 
+The rig is hidden before its first paint, not only when the canvas attaches.
+The manager layout, the phone overlay and the character demo run a small head
+check for `Path2D` and a 2D context and, when both exist, add
+`thejawn_canvas_ready` to `<html>`; the matching rule
+(`html.thejawn_canvas_ready svg.thejawn-face:not(.thejawn_face_mini)`) hides
+the server-rendered rig from first paint, so the browser never rasterizes the
+SVG once and then the canvas. The chat mini face is a static SVG and stays
+outside the rule. `thejawnFaceMount` then paints an active face's first canvas
+frame synchronously in the same task that attached the canvas, before
+`requestAnimationFrame` is scheduled, so no frame presents an empty canvas.
+The SVG keeps its plumbing and is shown again with inline `visibility`, which
+wins over the head rule: the live-SVG fallback (no canvas model, a failed
+build, a detached rig) sets it to `visible`, the swap theatre
+(`thejawnFaceCanvasSuspend`) shows the SVG and `thejawnFaceCanvasResume` hides
+it again.
+
 The model is rebuilt after a live character swap
 (`thejawnFaceInstallMarkup`), on a remount of the same rig (the existing
 wrapper and canvas are reused, never double-attached), and whenever

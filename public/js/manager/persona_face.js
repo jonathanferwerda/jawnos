@@ -1066,7 +1066,10 @@ function thejawnFaceCanvasSuspend(svg) {
 	if (!box || !box.model || box.suspended) { return false; }
 	box.suspended = true;
 	if (box.canvas) { box.canvas.style.visibility = 'hidden'; }
-	if (svg.style) { svg.style.visibility = ''; }
+	/* Inline 'visible' rather than clearing it: a page that hid the rig before
+	   its first canvas frame (html.thejawn_canvas_ready) must show the SVG for
+	   the transition, and an empty inline value would fall back to that rule. */
+	if (svg.style) { svg.style.visibility = 'visible'; }
 	if (box.params) { thejawnFaceApply(svg, box.params, box.opts); }
 	return true;
 }
@@ -1469,6 +1472,11 @@ function thejawnFaceMount(svg, opts) {
 		if (svg.__thejawnCanvas) { thejawnFaceCanvasRebuild(svg); }
 		else { thejawnFaceCanvasAttach(svg); }
 	} catch (e) { /* the live SVG keeps the face */ }
+	/* A page whose head hid the rig while it waited for the canvas
+	   (html.thejawn_canvas_ready) needs the live SVG shown again when the
+	   canvas backend is unavailable or its build failed. Inline visibility
+	   wins over that stylesheet rule; the canvas path leaves it hidden. */
+	if (!svg.__thejawnCanvas && svg.style) { svg.style.visibility = 'visible'; }
 	opts = opts || {};
 	/* Every caller wants a dressed face, and a character with data-outfits
 	   changes clothes by the day even when the caller forgets to ask. An
@@ -1700,6 +1708,11 @@ function thejawnFaceMount(svg, opts) {
 			lastDrawAt = at;
 			schedule();
 		};
+		/* First frame in the same task that hid the SVG: the host never
+		   presents an empty canvas (or waits a frame for the loop to start),
+		   and the rest cadence counts from this paint. */
+		draw(0);
+		lastDrawAt = nowMs();
 		state.raf = requestAnimationFrame(frame);
 		svg.setAttribute('data-animated', 'true');
 	}

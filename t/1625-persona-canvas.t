@@ -120,6 +120,30 @@ like($face, qr/canvasSwitched = thejawnFaceCanvasSuspend\(svg\);/,
 	'the swap suspends the canvas before the transition effects start');
 like($face, qr/if \(canvasSwitched\) \{\n\t\t\tcanvasSwitched = false;\n\t\t\tthejawnFaceCanvasResume\(svg\);/,
 	'and resume restores the canvas before reporting the swap done');
+like($face, qr/box\.suspended = true;\n\tif \(box\.canvas\) \{ box\.canvas\.style\.visibility = 'hidden'; \}\n\t\/\* Inline 'visible' rather than clearing it[\s\S]*?\n\tif \(svg\.style\) \{ svg\.style\.visibility = 'visible'; \}\n\tif \(box\.params\) \{ thejawnFaceApply/,
+	'a suspended canvas shows the svg theatre with inline visibility, overriding the pre-mount hide');
+like($face, qr/if \(!svg\.__thejawnCanvas && svg\.style\) \{ svg\.style\.visibility = 'visible'; \}\n\topts = opts \|\| \{\};/,
+	'the live-SVG fallback shows itself over the pre-mount hide');
+like($face, qr/\t\t\/\* First frame in the same task that hid the SVG:[\s\S]*?\*\/\n\t\tdraw\(0\);\n\t\tlastDrawAt = nowMs\(\);\n\t\tstate\.raf = requestAnimationFrame\(frame\);/,
+	'an active mount paints its first frame synchronously before the rAF loop starts');
+
+# --- the pre-mount hide ------------------------------------------------------
+# Pages that can paint on a canvas hide the server-rendered rig from first
+# paint (html.thejawn_canvas_ready), so the browser never rasterizes the SVG
+# and then the canvas; the chat mini face stays visible.
+my @hide_pages = (
+	[ 'the manager layout', "$root/templates/layouts/manager.html.ep" ],
+	[ 'the phone overlay', $overlay_ep ],
+	[ 'the face demo', $demo_ep ],
+);
+for my $pair (@hide_pages) {
+	my $label = $pair->[0];
+	my $src = read_file($pair->[1]);
+	like($src, qr/typeof Path2D === 'function' && c\.getContext && c\.getContext\('2d'\)[\s\S]*?document\.documentElement\.className \+= ' thejawn_canvas_ready'/,
+		"$label marks a canvas-capable host before first paint");
+	like($src, qr/html\.thejawn_canvas_ready svg\.thejawn-face:not\(\.thejawn_face_mini\) \{ visibility: hidden; \}/,
+		"$label hides rig SVGs (not the chat mini face) until the canvas paints");
+}
 
 # --- page and bundle load order ---------------------------------------------
 my $demo = read_file($demo_ep);
@@ -222,6 +246,7 @@ var svg2 = makeSvg();
 var state2 = s2.thejawnFaceMount(svg2, { mood: 'calm', outfit: 'plain', reducedMotion: true });
 if (state2 && state2.stop) { state2.stop(); }
 check(!svg2.__thejawnCanvas, 'a detached fake svg gets no canvas box');
+check(svg2.style.visibility === 'visible', 'the SVG fallback overrides a pre-mount hide with inline visibility');
 check(svg2._attrs['data-outfit'] === 'plain', 'the SVG path updates data-outfit');
 check(svg2._attrs['data-mood'] === 'calm', 'the SVG path updates data-mood');
 check(svg2._style['--thejawn-valence'] !== undefined, 'the SVG path sets the CSS custom property');
@@ -246,6 +271,7 @@ var svg3 = makeSvg();
 var state3 = s3.thejawnFaceMount(svg3, { mood: 'playful', outfit: 'plain', reducedMotion: true });
 if (state3 && state3.stop) { state3.stop(); }
 check(!svg3.__thejawnCanvas, 'a fake svg without parentNode keeps the SVG path even when canvas exists');
+check(svg3.style.visibility === 'visible', 'and it is shown over the pre-mount hide');
 check(created.indexOf('span') < 0, 'no wrapper span is created when attach bails');
 check(svg3._attrs['data-outfit'] === 'plain' && svg3._attrs['data-mood'] === 'playful',
 	'the SVG path still applies through both scripts');
@@ -261,6 +287,7 @@ s3.thejawnCanvasBuild = function () { throw new Error('broken model'); };
 var state4 = s3.thejawnFaceMount(svg4, { mood: 'calm', outfit: 'plain', reducedMotion: true });
 if (state4 && state4.stop) { state4.stop(); }
 check(!svg4.__thejawnCanvas, 'a failed build leaves no canvas box');
+check(svg4.style.visibility === 'visible', 'a failed build shows the live SVG over the pre-mount hide');
 check(parentOps.length === 0, 'a failed build does not wrap or move the svg');
 check(created.indexOf('span') < 0, 'a failed build creates no wrapper span');
 
@@ -302,7 +329,7 @@ for my $name (qw(chromium chromium-browser google-chrome google-chrome-stable)) 
 	if (defined $path && length $path && -x $path) { $chrome = $path; last; }
 }
 SKIP: {
-	skip 'chromium is not installed', 9 unless $chrome;
+	skip 'chromium is not installed', 13 unless $chrome;
 
 	my $template = read_file($face_ep);
 	my $svg = Mojo::Template->new(autoescape => 1)->render($template);
@@ -315,10 +342,16 @@ SKIP: {
 	try {
 		var svg = document.querySelector('#stage svg');
 		if (!svg) { report({ error: 'no svg' }); return; }
-		var state = thejawnFaceMount(svg, { mood: 'calm', outfit: 'plain', reducedMotion: true });
-		if (state && state.stop) { state.stop(); }
+		/* The head rule hides the server-rendered rig from first paint. */
+		var preHidden = getComputedStyle(svg).visibility === 'hidden';
+		/* Active mount: its first frame must be painted synchronously, in the
+		   same task that hid the SVG, before any requestAnimationFrame runs. */
+		var state = thejawnFaceMount(svg, { mood: 'calm', outfit: 'plain' });
 		var box = svg.__thejawnCanvas || null;
+		var firstPaints = box ? box.paints : 0;
+		if (state && state.stop) { state.stop(); }
 		var canvas = box && box.canvas;
+		var computedHidden = getComputedStyle(svg).visibility === 'hidden';
 		var covered = 0, w = 0, h = 0;
 		if (canvas) {
 			w = canvas.width; h = canvas.height;
@@ -329,27 +362,44 @@ SKIP: {
 				}
 			}
 		}
+		/* A rig whose model cannot build keeps the live SVG and must win over
+		   the head rule with inline visibility. */
+		var svg2 = document.querySelector('#stage2 svg');
+		thejawnCanvasBuild = function () { throw new Error('no model'); };
+		var state2 = svg2 ? thejawnFaceMount(svg2, { mood: 'calm', outfit: 'plain', reducedMotion: true }) : null;
+		if (state2 && state2.stop) { state2.stop(); }
 		report({
+			preHidden: preHidden,
 			canvas: !!canvas,
 			wrapper: !!(svg.parentNode && svg.parentNode.className === 'thejawn-face-canvas-host'),
 			hidden: svg.style.visibility === 'hidden',
+			computedHidden: computedHidden,
+			firstPaints: firstPaints,
 			paints: box ? box.paints : 0,
 			covered: covered,
 			w: w, h: h,
 			outfit: svg.getAttribute('data-outfit'),
-			mood: svg.getAttribute('data-mood')
+			mood: svg.getAttribute('data-mood'),
+			fallbackVisible: !!(svg2 && !svg2.__thejawnCanvas && svg2.style.visibility === 'visible'
+				&& getComputedStyle(svg2).visibility === 'visible')
 		});
 	} catch (e) {
 		report({ error: String(e && e.stack || e) });
 	}
 })();
 JS
-	my $html = '<!doctype html><html><head><meta charset="utf-8"><style>'
+	my $html = '<!doctype html><html><head><meta charset="utf-8">'
+			. '<script>(function(){try{var c=document.createElement("canvas");'
+			. 'if(typeof Path2D==="function"&&c.getContext&&c.getContext("2d")){'
+			. 'document.documentElement.className+=" thejawn_canvas_ready";}}catch(e){}})();</script>'
+			. '<style>html.thejawn_canvas_ready svg.thejawn-face:not(.thejawn_face_mini) { visibility: hidden; }</style>'
+			. '<style>'
 			. 'html,body{margin:0;background:#fff}'
-			. '#stage{width:200px;height:240px}'
-			. '#stage svg,#stage canvas{display:block;width:100%;height:100%}'
+			. '#stage,#stage2{width:200px;height:240px}'
+			. '#stage svg,#stage canvas,#stage2 svg{display:block;width:100%;height:100%}'
 			. '</style></head><body>'
 			. '<div id="stage">' . $svg . '</div>'
+			. '<div id="stage2">' . $svg . '</div>'
 			. '<pre id="canvas-smoke"></pre>'
 			. '<script>' . $canvas . '</script>'
 			. '<script>' . $face . '</script>'
@@ -379,12 +429,17 @@ JS
 		ok($d->{canvas} ? 1 : 0, 'the canvas backend attached in headless Chromium')
 			or diag(JSON::PP->new->canonical->encode($d));
 		ok($d->{wrapper} ? 1 : 0, 'the svg sits in the canvas host wrapper');
-		ok($d->{hidden} ? 1 : 0, 'the svg is hidden');
+		ok($d->{hidden} ? 1 : 0, 'the svg is hidden inline');
+		ok($d->{preHidden} ? 1 : 0, 'the head rule hides the server-rendered rig before mount');
+		ok($d->{computedHidden} ? 1 : 0, 'the svg stays hidden once the canvas owns the paint');
+		ok(($d->{firstPaints} || 0) == 1,
+			'an active mount paints its first frame synchronously, before any rAF (' . ($d->{firstPaints} // 0) . ')');
 		ok(($d->{paints} || 0) > 0, 'the canvas painted at least once (' . ($d->{paints} // 0) . ')');
 		ok(($d->{covered} || 0) > 1000, 'the painted frame is non-blank (' . ($d->{covered} // 0) . ' covered px)');
 		ok(($d->{w} || 0) > 0 && ($d->{h} || 0) > 0, 'the canvas has a backing size');
 		ok(($d->{outfit} // '') eq 'plain' && ($d->{mood} // '') eq 'calm',
 			'data-outfit and data-mood update on the svg');
+		ok($d->{fallbackVisible} ? 1 : 0, 'a rig whose model cannot build shows its live SVG over the head rule');
 	}
 
 done_testing();

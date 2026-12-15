@@ -259,6 +259,23 @@
 		</script>
 		<!-- the manager's scripts load at the foot of the body, so the desktop can
 		     paint before the parser waits on them; see the bundle there -->
+		<!-- A rig painted from the HTML would be rasterized once by the browser
+		     and again by the canvas persona_face.js attaches. When the canvas
+		     backend can run, keep the rig hidden from first paint; attach keeps
+		     it hidden, the live-SVG fallback and the swap theatre set inline
+		     visibility:visible, which wins over this rule. The chat mini face is
+		     a static SVG and stays out. -->
+		<script>
+			(function () {
+				try {
+					var c = document.createElement('canvas');
+					if (typeof Path2D === 'function' && c.getContext && c.getContext('2d')) {
+						document.documentElement.className += ' thejawn_canvas_ready';
+					}
+				} catch (e) { /* no canvas: the rig paints as SVG */ }
+			})();
+		</script>
+		<style>html.thejawn_canvas_ready svg.thejawn-face:not(.thejawn_face_mini) { visibility: hidden; }</style>
 		<link rel="stylesheet" href="/css/keyboard.css?string=<%= $c->stash('asset_version') || $string %>" />
 		<link rel="stylesheet" href="/css/music.css?string=<%= $c->stash('asset_version') || $string %>" />
 		<link rel="stylesheet" href="/css/universal.css?string=<%= $c->stash('asset_version') || $string %>" />
