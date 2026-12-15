@@ -255,6 +255,7 @@ like($widget, qr{def _drag_target}, 'a native drop follows the pointer, not the 
 like($widget, qr{if self\.manual_spot:}, 'a deliberate drop holds regardless of what covers it');
 like($widget, qr{def circle_add}, 'the GTK drag trail feeds the circle tracker');
 like($widget, qr{CIRCLE_START_DEG = 90}, 'GTK drawing starts at 90 degrees of sweep');
+like($widget, qr{CIRCLE_MIN_SPAN = 100}, 'GTK requires a 100px circle before it can complete');
 like($widget, qr{/manager/sound/wake/look}, 'a completed GTK circle posts its snapshot to the look route');
 like($widget, qr{def _circle_capture}, 'GTK captures its own screen for the circled area');
 like($widget, qr{self.fling_until = time.time\(\) \+ 3.0}, 'the fling pauses the avoid pass while he boomerangs');

@@ -698,7 +698,9 @@ function thejawnCompanionCornerSpot(corner, w, h, vw, vh, limit, bar, showW, sho
 var THEJAWN_CIRCLE_START_DEG = 90;
 var THEJAWN_CIRCLE_COMPLETE_DEG = 330;
 var THEJAWN_CIRCLE_MIN_STEP = 4;
-var THEJAWN_CIRCLE_MIN_SPAN = 40;
+/* A circle worth reading needs room for text: both box sides at least
+   this many pixels. Below it the gesture stays a plain drag. */
+var THEJAWN_CIRCLE_MIN_SPAN = 100;
 
 function thejawnCompanionCircleNew(stepPx) {
 	return { points: [], sweep: 0, lastHeading: null, started: false, complete: false,
@@ -743,7 +745,8 @@ function thejawnCompanionCircleAdd(state, x, y) {
 	if (Math.abs(state.sweep) >= THEJAWN_CIRCLE_START_DEG && span >= THEJAWN_CIRCLE_MIN_SPAN) {
 		state.started = true;
 	}
-	if (state.started && Math.abs(state.sweep) >= THEJAWN_CIRCLE_COMPLETE_DEG) {
+	if (state.started && Math.abs(state.sweep) >= THEJAWN_CIRCLE_COMPLETE_DEG
+		&& box && box.w >= THEJAWN_CIRCLE_MIN_SPAN && box.h >= THEJAWN_CIRCLE_MIN_SPAN) {
 		state.complete = true;
 	}
 	return state;

@@ -471,7 +471,8 @@ def save_layout(left, top, spots=None, manual=False):
 CIRCLE_START_DEG = 90.0
 CIRCLE_COMPLETE_DEG = 330.0
 CIRCLE_MIN_STEP = 4.0
-CIRCLE_MIN_SPAN = 40.0
+# Both box sides must reach this before a circle counts as readable.
+CIRCLE_MIN_SPAN = 100.0
 
 
 def circle_new(step=CIRCLE_MIN_STEP):
@@ -511,7 +512,9 @@ def circle_add(state, x, y):
     span = max(box[2] - box[0], box[3] - box[1]) if box else 0.0
     if abs(state["sweep"]) >= CIRCLE_START_DEG and span >= CIRCLE_MIN_SPAN:
         state["started"] = True
-    if state["started"] and abs(state["sweep"]) >= CIRCLE_COMPLETE_DEG:
+    if state["started"] and abs(state["sweep"]) >= CIRCLE_COMPLETE_DEG \
+            and box and box[2] - box[0] >= CIRCLE_MIN_SPAN \
+            and box[3] - box[1] >= CIRCLE_MIN_SPAN:
         state["complete"] = True
     return state
 
