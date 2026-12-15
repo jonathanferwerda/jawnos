@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-15
 
+- v0.1.6095 - Health: recall the saved body per person
 - v0.1.6094 - music: pause stops the gallery appointment, play floor judges watched time
 - v0.1.6093 - t/1364: preload Key before stubbing subs::home
 - v0.1.6092 - coding: pass the run's exact system prompt to subagents, log poor cache hits

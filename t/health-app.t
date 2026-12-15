@@ -446,6 +446,18 @@ ok(eval { require "$root/lib/JawnOS/Controller/manager_health_app.pm"; 1 }, 'the
 # through to a strange shape.
 my $kept = eval { Manager::_health_clean_profile({ sex => 'female', age => 33, height_cm => 168, weight_kg => 61, shoulders_cm => 40, hips_cm => 95, pant_length_cm => 76 }) };
 is_deeply($kept, { sex => 'female', age => 33, height_cm => 168, weight_kg => 61, shoulders_cm => 40, hips_cm => 95, pant_length_cm => 76 }, 'a good body is kept');
+# The saved shape is { values, units }: reading it back must keep every field,
+# or Save body answers with the defaults and the picture never changes.
+my $round_trip = eval { Manager::_health_clean_profile({ values => { sex => 'female', age => 33, height_cm => 168, weight_kg => 61, shoulders_cm => 40, hips_cm => 95, pant_length_cm => 76 }, units => { height => 'metric' } }) };
+is_deeply($round_trip, $kept, 'a body saved wrapped in values is recalled whole');
+like($profile_js, qr/health_subject.*\.val\(\)/, 'the save names the picked person');
+like($controller, qr/sub _health_bodies\b/, 'saved bodies are kept one entry per person');
+like($controller, qr/_health_profile_person/, 'the profile follows the picked person');
+my $bodies = eval { Manager::_health_bodies_from({ values => { sex => 'male' }, units => { height => 'imperial' } }) };
+is_deeply([ sort keys %{$bodies} ], [ Manager::_health_body_key('') ], 'the old single body becomes the house own entry');
+my $per_person = eval { Manager::_health_bodies_from({ jon => { values => { sex => 'male' } }, ada => { values => { sex => 'female' } } }) };
+is($per_person->{'jon'}->{'values'}->{'sex'}, 'male', 'one person entry is kept apart');
+is($per_person->{'ada'}->{'values'}->{'sex'}, 'female', 'and so is the other person');
 my $fallback = eval { Manager::_health_clean_profile({ sex => 'robot', age => 999, height_cm => 10, weight_kg => 999 }) };
 is($fallback->{'sex'}, 'neutral', 'a damaged body falls back to the neutral sex');
 is($fallback->{'age'}, 40, 'a damaged age falls back to the neutral adult');

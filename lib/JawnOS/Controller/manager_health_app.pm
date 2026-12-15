@@ -833,8 +833,11 @@ sub action_92319 {
 				length => $c->param('length_unit'),
 			},
 		});
-		&subs::setting_setter({ app => 'health', setting => 'body', value => encode_json($saved) });
-		$c->render(json => { ok => 1, profile => _health_profile() });
+		my $person = _health_profile_person($c->param('person') || $c->param('subject') || '');
+		my $bodies = _health_bodies();
+		$bodies->{ _health_body_key($person) } = $saved;
+		&subs::setting_setter({ app => 'health', setting => 'body', value => encode_json($bodies) });
+		$c->render(json => { ok => 1, profile => _health_profile($person), person => $person });
 		return;
 	}
 	if ($kind eq 'zone') {
@@ -1317,13 +1320,67 @@ sub action_92331 {
 
 # ---- body profile ----------------------------------------------------------
 
-# The body the outline is drawn from. A field the person set by hand wins; an
-# empty field falls back to the Me app's own measurement; a measurement that is
-# missing too falls back to a neutral adult, so the window always draws.
+# Whose body this is: the person named by the caller (the subject picker), else
+# the remembered Health subject, else the house's own "me". Validated against
+# the living people so a stale or mistyped name cannot own a body.
+sub _health_profile_person {
+	my ($given) = @_;
+	$given = &subs::unformat_name($given) if defined $given && !ref $given;
+	my $person = _health_person_app($given);
+	return $person if length $person;
+	my $subject = eval { _health_subject() } || '';
+	return $subject if length $subject;
+	my $me = eval { &subs::voice_funnel_self_app() } || '';
+	return _health_person_app($me);
+}
+
+# The map key a saved body is filed under. A person with no app of their own
+# (no "me" settled yet) still gets one stable slot rather than an empty key.
+sub _health_body_key {
+	my ($person) = @_;
+	return "$person" if defined $person && !ref $person && $person =~ /^[a-z0-9_]{1,60}$/;
+	my $me = eval { &subs::voice_funnel_self_app() } || '';
+	return "$me" if defined $me && $me =~ /^[a-z0-9_]{1,60}$/;
+	return 'self';
+}
+
+# Every saved body, one entry per person: person app -> { values, units }.
+# The row used to hold a single { values, units } for whoever saved last, so
+# that shape is read back as the house's own body's entry; the first save for
+# anyone else rewrites the row as the map and keeps that entry under its key.
+sub _health_bodies {
+	my $stored = eval { decode_json &subs::setting_grabber({ app => 'health', setting => 'body' }) };
+	return _health_bodies_from($stored);
+}
+
+sub _health_bodies_from {
+	my ($stored) = @_;
+	return {} unless ref $stored eq 'HASH';
+	if (ref $stored->{'values'} eq 'HASH' || exists $stored->{'sex'} || exists $stored->{'height_cm'}) {
+		my %entry = %{$stored};
+		my $values = delete $entry{'values'};
+		$entry{'values'} = $values if ref $values eq 'HASH';
+		return { _health_body_key('') => \%entry };
+	}
+	my %out;
+	foreach my $key ( keys %{$stored} ) {
+		next unless $key =~ /^[a-z0-9_]{1,60}$/ && ref $stored->{$key} eq 'HASH';
+		$out{$key} = $stored->{$key};
+	}
+	return \%out;
+}
+
+# The body the outline is drawn from, for the picked person. A field that
+# person set by hand wins; an empty field falls back to that person's own Me
+# measurements; a measurement that is missing too falls back to a neutral
+# adult, so the window always draws.
 sub _health_profile {
-	my $measurements = _health_measurements();
+	my ($given) = @_;
+	my $person = _health_profile_person($given);
+	my $measurements = _health_measurements($person);
 	my $base = _health_measurement_profile($measurements);
-	my $stored = eval { decode_json &subs::setting_grabber({ app => 'health', setting => 'body' }) } || {};
+	my $bodies = _health_bodies();
+	my $stored = $bodies->{ _health_body_key($person) } || {};
 	my $saved = _health_parse_profile($stored);
 	my %values = map { $_ => $base->{$_} } qw(sex age height_cm weight_kg shoulders_cm hips_cm pant_length_cm);
 	my %sources = %{ $base->{'sources'} || {} };
@@ -1336,6 +1393,8 @@ sub _health_profile {
 		$units{$family} = $saved->{'units'}->{$family} if length $saved->{'units'}->{$family};
 	}
 	my $profile = _health_finish_profile(\%values, \%units, \%sources);
+	$profile->{'person'} = $person;
+	$profile->{'subject'} = $person;
 	$profile->{'measurement_app'} = $measurements->{'app'} || '';
 	$profile->{'measurement_name'} = $measurements->{'name'} || '';
 	$profile->{'measurement_unit'} = $measurements->{'unit'} || '';
@@ -1364,6 +1423,17 @@ sub _health_clean_profile {
 sub _health_parse_profile {
 	my ($body) = @_;
 	$body = {} unless ref $body eq 'HASH';
+	# A saved body is stored wrapped as { values => {...}, units => {...} }.
+	# Unwrap it before reading the flat fields, or every saved field is missed
+	# here and the outline falls back to the measurements and defaults.
+	if (ref $body->{'values'} eq 'HASH') {
+		my %flat = %{ $body->{'values'} };
+		foreach my $key ( keys %{$body} ) {
+			next if $key eq 'values';
+			$flat{$key} = $body->{$key};
+		}
+		$body = \%flat;
+	}
 	my %values;
 	my %units;
 	my $given_units = (ref $body->{'units'} eq 'HASH') ? $body->{'units'} : {};
@@ -1457,7 +1527,9 @@ sub _health_finish_profile {
 # The Me app's measurements, flattened to name => value. The definition is a
 # hash carrying a value and sometimes a unit; an older row may be a bare value.
 sub _health_measurements {
-	my $app = eval { &subs::voice_funnel_self_app() } || '';
+	my ($given) = @_;
+	my $app = (defined $given && !ref $given && $given =~ /^[a-z0-9_]{1,60}$/) ? "$given" : '';
+	$app = eval { &subs::voice_funnel_self_app() } || '' unless length $app;
 	return { app => '', name => '', unit => '', measures => {} } unless length $app;
 	my $raw = eval { &subs::setting_grabber({ app => $app, setting => 'app_measures' }) } || '';
 	my $decoded = eval { decode_json $raw } || {};

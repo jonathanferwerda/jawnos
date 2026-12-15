@@ -36,6 +36,7 @@ $(document).on('click', '#health_profile_save', function() {
 	var units = current.units || {};
 	var profile = {
 		kind: 'profile',
+		person: healthSelect(win, '#health_subject').val() || current.person || current.subject || '',
 		sex: healthSelect(win, '#health_profile_sex').val() || 'neutral',
 		age: healthSelect(win, '#health_profile_age').val() || '',
 		height: healthSelect(win, '#health_profile_height').val() || '',
