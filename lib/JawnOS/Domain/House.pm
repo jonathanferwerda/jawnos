@@ -1703,6 +1703,7 @@ sub lan_presence_accept {
 	# whose tailnet is down still has a LAN peer that can reach the server, and the
 	# server is where another machine asks when its stored name goes stale. The
 	# call is self-throttled, so a failed forward retries on a later beacon.
+	eval { require './perl/AddressDirectory.pl' } unless defined &AddressDirectory::relay_presence;
 	eval { &AddressDirectory::relay_presence($msg, $peer_ip) } if defined &AddressDirectory::relay_presence;
 }
 

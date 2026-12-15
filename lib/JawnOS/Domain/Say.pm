@@ -1255,6 +1255,7 @@ sub device_tts_pcm_8k {
 sub crew_say_render {
 	my ($text) = @_;
 	return undef unless defined $text && length $text;
+	eval { require './perl/crew.pl' } unless defined &crew::dispatch;
 	return undef unless defined &crew::dispatch;
 	my $out = eval { &crew::dispatch('say.render', { text => $text }) };
 	if ($out && ref $out eq 'HASH' && !$out->{'ok'}) {

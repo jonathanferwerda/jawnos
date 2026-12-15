@@ -1,4 +1,5 @@
 # tests-for: lib/JawnOS/Manager/Deferred.pm lib/JawnOS/Manager.pm perl/help.pl perl/crew.pl perl/AddressDirectory.pl perl/tls.pl perl/webauthn.pl perl/tunnel.pl perl/junderground.pl
+# tests-for: lib/JawnOS/Domain/Ai.pm lib/JawnOS/Domain/Ai2.pm lib/JawnOS/Domain/Say.pm lib/JawnOS/Domain/House.pm lib/JawnOS/Domain/Guide.pm lib/JawnOS/Controller/manager_help.pm lib/JawnOS/Controller/manager_phone.pm
 # covers:    PURPOSE-gated deferred loading of the pure-package perl files:
 #            the eager sets per pool, AUTOLOAD-on-first-call dispatch in a
 #            gated worker, the defined-& probe semantics callers rely on, and
@@ -73,6 +74,8 @@ for my $file (@registered) {
 		like($src, qr{^\s*package \Q$pkg\E\b}m, "$file still declares package $pkg");
 	}
 }
+like(read_file("$root/perl/junderground.pl"), qr/^\s*package Manager\b/m,
+	'junderground.pl declares package Manager so a deferred require cannot land it in Deferred');
 
 my %jg_defined = map { $_ => 1 } (read_file("$root/perl/junderground.pl") =~ /^sub\s+(\w+)\s*\{/mg);
 is_deeply([ sort keys %JawnOS::Manager::Deferred::MANAGER_SUB_FILE ], [ sort keys %jg_defined],
@@ -86,5 +89,28 @@ JawnOS::Manager::Deferred::install_autoload('tls', './perl/tls.pl');
 my $providers = &tls::dns_providers();
 ok(JawnOS::Manager::Deferred::loaded('./perl/tls.pl'), 'calling tls::dns_providers loaded tls.pl');
 ok((grep { $_->{'id'} eq 'manual' } @{$providers}), 'the dispatched call returned the real data');
+
+# junderground.pl is deferred without a package AUTOLOAD (Manager::AUTOLOAD
+# dispatches its subs), so prove Deferred::require_file still defines them in
+# Manager, never in Deferred itself.
+JawnOS::Manager::Deferred::require_file('./perl/junderground.pl');
+ok(defined &Manager::jg_grade, 'requiring junderground through Deferred defines Manager::jg_grade');
+ok(!defined &JawnOS::Manager::Deferred::jg_grade, 'and does not leak it into Deferred');
+
+# Feature probes do not trigger AUTOLOAD: the call sites that need crew, help
+# or AddressDirectory load the file before probing (the old eager behaviour).
+for my $spec (
+	[ 'lib/JawnOS/Domain/Ai.pm', qr/require '\.\/perl\/crew\.pl'/ ],
+	[ 'lib/JawnOS/Domain/Say.pm', qr/require '\.\/perl\/crew\.pl'/ ],
+	[ 'lib/JawnOS/Domain/Ai2.pm', qr/require '\.\/perl\/crew\.pl'/ ],
+	[ 'lib/JawnOS/Domain/House.pm', qr/require '\.\/perl\/AddressDirectory\.pl'/ ],
+	[ 'lib/JawnOS/Domain/Guide.pm', qr/require '\.\/perl\/help\.pl'/ ],
+	[ 'lib/JawnOS/Controller/manager_help.pm', qr/require '\.\/perl\/help\.pl'/ ],
+	[ 'lib/JawnOS/Controller/manager_phone.pm', qr/require '\.\/perl\/crew\.pl'/ ],
+	[ 'perl/help.pl', qr/require '\.\/perl\/crew\.pl'/ ],
+) {
+	my ($rel, $re) = @$spec;
+	like(read_file("$root/$rel"), $re, "$rel loads its probe target before probing");
+}
 
 done_testing();

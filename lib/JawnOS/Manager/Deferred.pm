@@ -13,12 +13,11 @@ package JawnOS::Manager::Deferred;
 # PURPOSE is not in a file's eager set gets an AUTOLOAD in the file's package
 # instead: the first actual call loads the file in that worker and then
 # dispatches, so behaviour is preserved and only the memory is paid by
-# whoever calls. Two known degradations in a gated pool, both already the
-# semantics of "file not loaded" today:
-#   - `defined &crew::dispatch`-style feature probes see "not defined"
-#     until something loads the file, so the guarded feature stays off;
-#   - direct variable reads (`%help::topic`) see the empty declaration
-#     until a call loads the file.
+# whoever calls. Remember that a bare probe (`defined &crew::dispatch`,
+# `help->can(...)`) and a direct variable read (`%help::topic`) do NOT trigger
+# AUTOLOAD: call sites that need the feature must load the file first, the
+# way the Domain code already does for crew/help (`eval { require ... } unless
+# defined &...`). t/1623 pins the registry and the probe fallbacks.
 # The main pool (and any loader with no PURPOSE set: tests, scripts, morbo)
 # keeps the old eager behaviour for every file, so the pools that serve the
 # panel and every forked subprocessor of theirs are unchanged.
@@ -57,10 +56,10 @@ our %EAGER_PURPOSE = (
 	'./perl/junderground.pl'     => { 'main' => 1 },
 );
 
-# junderground.pl defines Manager-package subs (no package statement; it is
-# required from Manager.pm). Those resolve through Manager::AUTOLOAD, which
-# consults this map when a name is in neither the Part index nor the eager
-# load. t/1623 pins this list against the subs the file actually defines.
+# junderground.pl declares package Manager and defines Manager-package subs.
+# Those resolve through Manager::AUTOLOAD, which consults this map when a name
+# is in neither the Part index nor the eager load. t/1623 pins this list
+# against the subs the file actually defines and checks the package line.
 our %MANAGER_SUB_FILE = map { $_ => './perl/junderground.pl' } qw(
 	jg_setting jg_url jg_slug jg_handle jg_b64url jg_nonce jg_ua jg_key
 	jg_log_failure jg_call jg_register jg_dial_query jg_dial jg_house

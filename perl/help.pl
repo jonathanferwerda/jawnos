@@ -155,6 +155,7 @@ our %live_token = (
 	topics => sub { return scalar keys %topic },
 	crew => sub {
 		my $n = eval {
+			eval { require './perl/crew.pl' } unless defined &crew::abilities;
 			return 'unavailable' unless defined &crew::abilities;
 			my $a = &crew::abilities();
 			return ref $a eq 'ARRAY' ? scalar @{$a}

@@ -2590,6 +2590,7 @@ sub guide_memory_note {
 		# The newest line may name an app in lower case ("check the market");
 		# hand the pure layer the help registry's app names so it can read one.
 		my @app_names;
+		eval { require './perl/help.pl' } unless defined &help::get;
 		if (%help::topic) {
 			my %seen;
 			foreach my $topic (values %help::topic) {

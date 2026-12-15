@@ -699,6 +699,7 @@ sub _guide_memory_prompt {
 # POST /manager/help/act
 sub action_34818 {
 	my $c = shift;
+	eval { require './perl/help.pl' } unless defined &help::get;
 	my $model = $c->param('model');
 	my $topic = $c->param('topic');
 	# Mojo hands params back as character strings, but decode_json wants UTF-8

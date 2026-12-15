@@ -2662,6 +2662,7 @@ sub ai_chat_parts_role {
 	# the caller handed in; nothing else about the call changes
 	$thinking = '' unless &ai_role_thinking_allowed($role);
 	my ($placed, $placed_why, $placed_ok);
+	eval { require './perl/crew.pl' } unless defined &crew::choose_model;
 	if (defined &crew::choose_model) {
 		my @chosen = eval { &crew::choose_model($role) };
 		if ($@) {
@@ -2777,6 +2778,7 @@ sub evaluation_model_call {
 sub evaluation_model_available {
 	my ($model) = @_;
 	return 0 unless $model;
+	eval { require './perl/crew.pl' } unless defined &crew::abilities;
 	my $provider = &ai_model_provider($model);
 	if ($provider eq 'cloudflare') {
 		my $settings = &subs::settings_grabber({ app => 'mail', settings => [ 'cloudflare_account', 'cloudflare_token' ] });
@@ -2831,6 +2833,7 @@ sub evaluation_agent_ready {
 	my $ok = 0;
 	if ($primary) {
 		my $placed = $primary;
+		eval { require './perl/crew.pl' } unless defined &crew::choose_model;
 		if (defined &crew::choose_model) {
 			my @chosen = eval { &crew::choose_model('eval_assistant') };
 			if ($@) { $placed = $primary; }

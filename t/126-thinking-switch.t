@@ -94,9 +94,10 @@ my @calls;
 		my $v = $row{ (($s->{'app'} // '') eq 'mail' ? '' : ($s->{'app'} // '') . '/') . $s->{'setting'} };
 		return (defined $v ? $v : undef);
 	};
-	# the placement step (crew::choose_model) is absent in this file, so the
-	# configured model is the one called
+	# Keep placement out of this fixture: the role call now loads crew.pl when
+	# it can, so stub choose_model to leave the configured model alone.
 	no warnings 'redefine';
+	local *crew::choose_model = sub { return ($row{'coding_assistant'}, 'fixture'); };
 	local *subs::ai_model_device = sub { 'computer' };
 	local *subs::ai_chat_parts = sub {
 		my ($model, $messages, $thinking, $role) = @_;

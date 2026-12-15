@@ -705,6 +705,7 @@ sub whisper_peer_transcribe {
 	# '' when no peer answers (the caller then tries its own fallback).
 	my ($raw, $lang) = @_;
 	return '' if $whisper_no_peer;
+	eval { require './perl/crew.pl' } unless defined &crew::dispatch;
 	return '' unless defined &crew::dispatch;
 	my $out = eval {
 		&crew::dispatch('whisper.transcribe', {
@@ -723,6 +724,7 @@ sub whisper_house_available {
 	# can run the Crew's whisper.transcribe job. The Plat page offers the engine
 	# on that basis: a phone cannot run the wheel itself, but the house can.
 	return 1 if &whisper_available();
+	eval { require './perl/crew.pl' } unless defined &crew::place;
 	return 0 unless defined &crew::place;
 	my $me = eval { &subs::signatorial_designer() } || '';
 	my $where = eval { &crew::place('whisper.transcribe', {}, from => $me) };
@@ -3747,6 +3749,7 @@ sub _voice_brain_turn {
 # Best effort only: the turn never waits on it, and a peer with piper is warmed
 # exactly the same way as this machine's own demand loop.
 sub voice_warm_piper {
+	eval { require './perl/crew.pl' } unless defined &crew::dispatch;
 	return 0 unless defined &crew::dispatch;
 	# The warm-up is a child process. A platform without fork would run the
 	# peer HTTP call inline and make the turn wait, so it keeps the cold path.

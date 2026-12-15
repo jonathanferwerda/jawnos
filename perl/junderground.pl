@@ -10,6 +10,7 @@
 # The client only needs the switch URL and the house handle; everything else -
 # registration, dialling, tokens, presence, grading - is derived from the crest
 # and the house's own people/blacklist settings.
+package Manager;
 use strict;
 use warnings;
 use JSON::PP;

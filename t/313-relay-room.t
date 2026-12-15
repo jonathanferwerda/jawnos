@@ -18,15 +18,15 @@ my $root = repo_root();
 require "$root/perl/junderground.pl";
 
 # --- the room name is a switch slug, not a house handle --------------------
-is(main::jg_room_slug('Interview ABC_123'), 'interview-abc_123', 'a room slug is lower-case and keeps the allowed marks');
-is(main::jg_room_slug('  --Interview  '), 'interview', 'spaces and a leading dash are trimmed');
-ok(length(main::jg_room_slug('x' x 200)) <= 63, 'a room slug is capped at the switch length');
-like(main::jg_room_slug('123 abc'), qr/^[a-z0-9][a-z0-9._-]*$/, 'the first character is not a separator');
+is(Manager::jg_room_slug('Interview ABC_123'), 'interview-abc_123', 'a room slug is lower-case and keeps the allowed marks');
+is(Manager::jg_room_slug('  --Interview  '), 'interview', 'spaces and a leading dash are trimmed');
+ok(length(Manager::jg_room_slug('x' x 200)) <= 63, 'a room slug is capped at the switch length');
+like(Manager::jg_room_slug('123 abc'), qr/^[a-z0-9][a-z0-9._-]*$/, 'the first character is not a separator');
 
 # --- the signed record -----------------------------------------------------
 my @calls;
 {
-	local *main::jg_key = sub { return 'K' x 32 };
+	local *Manager::jg_key = sub { return 'K' x 32 };
 	local *subs::crest_record_read = sub { return { pubkey => 'P' x 44, name => 'Jawn' } };
 	local *subs::crest_sign_record = sub {
 		my ($record, $key) = @_;
@@ -34,12 +34,12 @@ my @calls;
 		$record->{'sig'} = 'SIGNATURE';
 		return $record;
 	};
-	local *main::jg_call = sub {
+	local *Manager::jg_call = sub {
 		my ($c, $method, $path, $body, $auth) = @_;
 		push @calls, { method => $method, path => $path, body => $body, auth => $auth };
 		return { ok => 1 };
 	};
-	my $made = main::jg_room_register(undef, 'Jawn House', 'Interview-ABC',
+	my $made = Manager::jg_room_register(undef, 'Jawn House', 'Interview-ABC',
 		name => 'Interview', policy => 'invite', max => 8, expires => 42);
 	ok($made->{'ok'}, 'the switch accepted the room');
 	is($made->{'room'}, 'interview-abc', 'the registered room is the slug');
@@ -66,12 +66,12 @@ my @calls;
 # --- the one-use pass ------------------------------------------------------
 @calls = ();
 {
-	local *main::jg_call = sub {
+	local *Manager::jg_call = sub {
 		my ($c, $method, $path, $body, $auth) = @_;
 		push @calls, { method => $method, path => $path, body => $body, auth => $auth };
 		return { ticket => 'JG1.pass', jti => 'j1', expires => 99 };
 	};
-	my $pass = main::jg_room_pass(undef, 'jawn_house', 'interview-abc',
+	my $pass = Manager::jg_room_pass(undef, 'jawn_house', 'interview-abc',
 		uses => 1, expires => 99, meta => { purpose => 'interview', name => 'Dana' });
 	is($pass->{'ticket'}, 'JG1.pass', 'the pass token comes back');
 	my $call = $calls[-1];

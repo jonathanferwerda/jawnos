@@ -31,7 +31,8 @@ template and script calls.
   it holds the table hooks and the manager bundle maps. The pure-package `perl/*.pl` preloads
   (`help`, `crew`, `AddressDirectory`, `tls`, `webauthn`, `Tunnel`, the junderground client) are
   PURPOSE-gated through `Manager/Deferred.pm`: the main pool loads them eagerly, other pools load
-  on first call through a package `AUTOLOAD` (pinned by `t/1623`).
+  on first call through a package `AUTOLOAD` (the junderground client itself through `Manager::AUTOLOAD`;
+  pinned by `t/1623`). Probes and direct variable reads must load the file first.
 - `lib/JawnOS/Manager/Part*.pm` — 599 helpers (~650 lines each), package `Manager`, **lazy**: the
   first call goes through `Manager::AUTOLOAD`, which `require`s the part that `Index.pm` names.
   `Declarations.pm` forward-declares every name so the eager files compile under strict and a call

@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-15
 
+- v0.1.6032 - Fix PURPOSE-gated deferred loading: junderground declares package Manager, probe call sites load their target first
 - v0.1.6031 - themes: Misc Colours swatches follow the active theme
 - v0.1.6030 - Lazy-load pure-package preloads by PURPOSE; classify unmapped assets in tests_for
 

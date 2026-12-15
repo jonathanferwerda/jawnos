@@ -12,9 +12,8 @@ use lib "$FindBin::Bin/lib", "t/lib";
 use Test::More;
 use Cwd qw(abs_path);
 
-# junderground.pl declares no package of its own: Manager.pl requires it, so
-# its subs live in Manager. Load it from the repo, not a sandbox - the file
-# needs no config, database or network.
+# junderground.pl declares package Manager itself. Load it from the repo, not
+# a sandbox - the file needs no config, database or network.
 my $root = abs_path("$FindBin::Bin/..");
 {
 	package Manager;

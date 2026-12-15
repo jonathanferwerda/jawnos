@@ -723,6 +723,7 @@ sub _ivr_audio_state {
 	return $ivr unless ref $ivr eq 'HASH';
 	my $self = eval { &phone_self_signatorial() } || '';
 	if (length($machine || '') && !(length $self && $machine eq $self)) {
+		eval { require './perl/crew.pl' } unless defined &crew::advert_get;
 		my $advert_get = eval { UNIVERSAL::can('crew', 'advert_get') };
 		my $advert = $advert_get ? eval { $advert_get->($machine) } : undef;
 		my $adv = (ref $advert eq 'HASH' && ref $advert->{'abilities'} eq 'HASH'
