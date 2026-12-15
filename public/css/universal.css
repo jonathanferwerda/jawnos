@@ -53,6 +53,7 @@ input[type=number] {
 }
 body {
 	background-color: var(--panel); color: var(--ink);
+	font-size: var(--jawnos-font-size, 16px);
 	/* the wallpaper gains a breath of light at the top and a shade at the foot:
 	   a flat fill reads as a placeholder, a gentle gradient reads as depth */
 	background-image: linear-gradient(180deg, rgba(255,255,255,.30), rgba(0,0,0,.035));
@@ -164,18 +165,18 @@ body.dark_theme [data-appt-ink] {
    cut off. box-sizing keeps that padding inside the min-height. A button is the
    same: its text is centred in the box, so a pill that pads itself (Skip Intro)
    keeps its label in the middle instead of on the bottom edge. */
-select { text-align:center; height: auto; min-height: 32px; box-sizing: border-box; font-size: 15px; border: solid; border-width: 1px; border-color: var(--line); border-radius: calc(var(--jawnos-corner, 12px) * .75); background-color: var(--panel); transition: border-color .15s ease, box-shadow .15s ease; }
-button { text-align:center; height: auto; min-height: 30px; box-sizing: border-box; line-height: 1.2; min-width: 28px; font-size: 15px; padding: 0 11px; border: solid; border-width: var(--button_border, 1px); border-color: var(--button_border_colour, var(--line)); border-radius: calc(var(--jawnos-corner, 12px) * .75); background-color: var(--panel); color: var(--ink); transition: background-color .15s ease, border-color .15s ease, box-shadow .15s ease; }
+select { text-align:center; height: auto; min-height: 32px; box-sizing: border-box; font-size: var(--jawnos-font-size, 15px); border: solid; border-width: 1px; border-color: var(--line); border-radius: calc(var(--jawnos-corner, 12px) * .75); background-color: var(--panel); transition: border-color .15s ease, box-shadow .15s ease; }
+button { text-align:center; height: auto; min-height: 30px; box-sizing: border-box; line-height: 1.2; min-width: 28px; font-size: var(--jawnos-font-size, 15px); padding: 0 11px; border: solid; border-width: var(--button_border, 1px); border-color: var(--button_border_colour, var(--line)); border-radius: calc(var(--jawnos-corner, 12px) * .75); background-color: var(--panel); color: var(--ink); transition: background-color .15s ease, border-color .15s ease, box-shadow .15s ease; }
 button:hover { background-color: var(--panel-2); border-color: var(--accent-line, var(--line)); }
 button.active { background-color: var(--accent-soft, #e6effb); border-color: var(--accent-line, var(--line)); }
-input { text-align:left; height: auto; min-height: 28px; box-sizing: border-box; font-size: 15px; border: solid; border-width: 1px; border-color: var(--line); border-radius: calc(var(--jawnos-corner, 12px) * .75); }
+input { text-align:left; height: auto; min-height: 28px; box-sizing: border-box; font-size: var(--jawnos-font-size, 15px); border: solid; border-width: 1px; border-color: var(--line); border-radius: calc(var(--jawnos-corner, 12px) * .75); }
 /* A focused field gets the accent ring, never the browser's stock orange. */
 :where(input, select, textarea, button, .text_editor):focus-visible { outline: 2px solid var(--accent, #3b7ddd); outline-offset: 1px; }
 /* A button-shaped input is a button for the border's purpose: it wears the
    Button Border pair like the pressed surfaces above, rather than only the
    width. Listed after the bare input rule so the colour wins. */
 input[type=button], input[type=submit], input[type=reset], input[type=image] { border-color: var(--button_border_colour, var(--line)); }
-textarea { text-align:left; height: auto; min-height: 30px; box-sizing: border-box; font-size: 15px; border: solid; border-width: 1px; border-color: var(--line); border-radius: calc(var(--jawnos-corner, 12px) * .75); }
+textarea { text-align:left; height: auto; min-height: 30px; box-sizing: border-box; font-size: var(--jawnos-font-size, 15px); border: solid; border-width: 1px; border-color: var(--line); border-radius: calc(var(--jawnos-corner, 12px) * .75); }
 /* Checkboxes are drawn by the desk so their corners follow the Corner Radius
    with every other surface: the native tick is a fixed square the browser
    paints, which no border-radius can reach. The tick is a white SVG mark on

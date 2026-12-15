@@ -248,6 +248,25 @@ sub theme_safe_corner {
 	return $n . 'px';
 }
 
+# A theme's two type sizes, in whole pixels: the base text size used by body
+# copy and controls, and the larger size used by headings and window titles.
+# Empty means "leave the desk's normal size alone".
+sub theme_safe_text_size {
+	my ($value) = @_;
+	return '' unless defined $value && !ref $value && $value =~ /^\s*(\d{1,2})\s*(?:px)?\s*$/;
+	my $n = $1 + 0;
+	return '' if $n < 11 || $n > 22;
+	return $n;
+}
+
+sub theme_safe_heading_size {
+	my ($value) = @_;
+	return '' unless defined $value && !ref $value && $value =~ /^\s*(\d{1,2})\s*(?:px)?\s*$/;
+	my $n = $1 + 0;
+	return '' if $n < 14 || $n > 40;
+	return $n;
+}
+
 # A wallpaper a theme may name. It is a still from one of the wallpaper
 # manifests, a house picture, or plain; a theme cannot follow another theme and
 # shuffle would make its dressing move under it, so both are refused. The shape
@@ -349,7 +368,7 @@ sub _theme_custom_palette {
 # derived from that panel's own hue and lightness the way theme_panel_css did
 # from the background alone.
 sub _theme_custom_chrome {
-	my ($bg, $panel_in, $window_in) = @_;
+	my ($bg, $panel_in, $window_in, $text_in) = @_;
 	my ($r, $g, $b) = &_theme_rgb($bg);
 	return {} unless defined $r;
 	my ($h, $s, $l) = &_rgb_to_hsl($r, $g, $b);
@@ -375,13 +394,17 @@ sub _theme_custom_chrome {
 	}
 	my $window = &_theme_hex($window_in);
 	$window = &_theme_window_from_bg($bg) unless length $window;
+	my $text = &_theme_hex($text_in);
+	my $ink = length $text ? $text : ($face_dark ? '#e6e6e6' : '#111417');
+	my $ink_muted = length $text ? &_theme_mix($panel, $ink, 0.62) : ($face_dark ? '#9a9a9a' : '#5b6169');
 	return {
 		panel     => $panel,
 		panel_2   => $panel2,
 		window    => $window,
 		line      => $line,
-		ink       => $face_dark ? '#e6e6e6' : '#111417',
-		ink_muted => $face_dark ? '#9a9a9a' : '#5b6169',
+		ink       => $ink,
+		ink_muted => $ink_muted,
+		text      => $text,
 	};
 }
 
@@ -404,7 +427,8 @@ sub theme_bundle {
 	my $background = &_theme_hex($theme->{'background'});
 	my $panel = &_theme_hex($theme->{'panel'});
 	my $window = &_theme_hex($theme->{'window'});
-	my $has_custom = (length $background || length $panel || length $window) ? 1 : 0;
+	my $text = &_theme_hex($theme->{'text'});
+	my $has_custom = (length $background || length $panel || length $window || length $text) ? 1 : 0;
 	my $bg = length $background ? $background : ($scheme ? &colour_scheme_manager_colour($scheme) : '');
 	my $icon_set = $theme->{'icon_set'} // '';
 	$icon_set = '' unless grep { $_ eq $icon_set } @gb::icon_sets;
@@ -428,7 +452,7 @@ sub theme_bundle {
 	$accent = &_theme_accent_from_bg($bg) if !length $accent && length $bg;
 	my $scheme_window = $scheme ? &colour_scheme_window_colour($scheme) : '';
 	my $chrome = length $bg
-		? &_theme_custom_chrome($bg, $has_custom ? $panel : '', length $window ? $window : $scheme_window)
+		? &_theme_custom_chrome($bg, $has_custom ? $panel : '', length $window ? $window : $scheme_window, $text)
 		: {};
 	my $palette = [];
 	if ($has_custom && length $bg) {
@@ -450,6 +474,9 @@ sub theme_bundle {
 		line       => $chrome->{'line'} // '',
 		ink        => $chrome->{'ink'} // '',
 		ink_muted  => $chrome->{'ink_muted'} // '',
+		text       => $text,
+		text_size  => &theme_safe_text_size($theme->{'text_size'}),
+		heading_size => &theme_safe_heading_size($theme->{'heading_size'}),
 		custom     => $has_custom,
 		palette    => $palette,
 		icon_set   => $icon_set,
@@ -491,7 +518,7 @@ sub active_theme_bundle {
 	if (defined $running && length $running) {
 		my $over = &theme_bundle($running);
 		my %merged = %{$system};
-		foreach my $key ( qw/scheme background panel panel_2 window line ink ink_muted palette custom icon_set cursor_set texture font corner accent wallpaper name/ ) {
+		foreach my $key ( qw/scheme background panel panel_2 window line ink ink_muted text text_size heading_size palette custom icon_set cursor_set texture font corner accent wallpaper name/ ) {
 			$merged{$key} = $over->{$key} if defined $over->{$key} && length $over->{$key};
 		}
 		$merged{'slug'} = &theme_canonical($running);
@@ -863,6 +890,8 @@ sub appointment_theme_push {
 	# slider's --corner_radius there.
 	my $corner = $bundle->{'slug'} ? &corner_radius() . 'px' : '';
 	my $accent = $bundle->{'accent'} || '';
+	my $text_size = $bundle->{'text_size'} // '';
+	my $heading_size = $bundle->{'heading_size'} // '';
 	my $signature = &theme_signature();
 	my $base_signature = &theme_base_signature($signature);
 	my %send = (
@@ -876,12 +905,14 @@ sub appointment_theme_push {
 		font => $font,
 		corner => $corner,
 		accent => $accent,
+		text_size => $text_size,
+		heading_size => $heading_size,
 		custom => $bundle->{'custom'} ? 1 : 0,
 		signature => $signature,
 		base_signature => $base_signature,
 	);
 	if ($bundle->{'custom'}) {
-		$send{$_} = $bundle->{$_} // '' for qw/panel panel_2 window line ink ink_muted/;
+		$send{$_} = $bundle->{$_} // '' for qw/panel panel_2 window line ink ink_muted text/;
 	}
 	# The launcher and the lock screen are native: they hold no manager session
 	# and cannot be sent a console line, so the same paint is written where they
@@ -938,8 +969,9 @@ sub theme_signature {
 	my $font = $bundle->{'font'} || &misc_setting('title_font') || 'system-ui, sans-serif';
 	my $corner = $bundle->{'slug'} ? &corner_radius() . 'px' : '';
 	my $accent = $bundle->{'accent'} || '';
-	my @custom = $bundle->{'custom'} ? ( $bundle->{'panel'} // '', $bundle->{'window'} // '' ) : ();
-	return join '|', map { defined $_ ? $_ : '' } ( $bg, &icon_set(), &cursor_set(), &cursor_size(), &texture_name(), $font, $corner, $accent, @custom );
+	my @custom = $bundle->{'custom'} ? ( $bundle->{'panel'} // '', $bundle->{'window'} // '', $bundle->{'text'} // '' ) : ();
+	my @type = ( $bundle->{'text_size'} // '', $bundle->{'heading_size'} // '' );
+	return join '|', map { defined $_ ? $_ : '' } ( $bg, &icon_set(), &cursor_set(), &cursor_size(), &texture_name(), $font, $corner, $accent, @custom, @type );
 }
 
 # The part of the dressing a kept window actually depends on: its light/dark

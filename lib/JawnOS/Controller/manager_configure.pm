@@ -820,10 +820,13 @@ sub action_9480 {
 	}
 	my $font = &subs::theme_safe_font($c->param('font'));
 	my $corner = &subs::theme_safe_corner($c->param('corner'));
+	my $text_size = &subs::theme_safe_text_size($c->param('text_size'));
+	my $heading_size = &subs::theme_safe_heading_size($c->param('heading_size'));
 	# The broad colour strokes a theme may carry: its desktop background,
-	# panel, window and accent. Invalid values are dropped rather than stored.
+	# panel, window, accent and text colour. Invalid values are dropped rather
+	# than stored.
 	my %colour;
-	foreach my $field ( qw(background panel window accent) ) {
+	foreach my $field ( qw(background panel window accent text) ) {
 		my $value = $c->param($field) // '';
 		$value = '' unless $value =~ /^\#?([0-9a-fA-F]{6})$/;
 		$value = '#' . lc $1 if length $value;
@@ -834,8 +837,10 @@ sub action_9480 {
 		name => $name, scheme => $scheme, icon_set => $icon_set,
 		cursor_set => $cursor_set, texture => $texture, wallpaper => $wallpaper,
 		font => $font, corner => $corner,
+		text_size => $text_size, heading_size => $heading_size,
 		background => $colour{'background'}, panel => $colour{'panel'},
 		window => $colour{'window'}, accent => $colour{'accent'},
+		text => $colour{'text'},
 	});
 	my $existing = &subs::db_query(
 		'select rowid from settings where app = ? and setting = ? and subsetting = ?',

@@ -469,7 +469,7 @@ html, body {
 .remote_access_empty { font-size: 11px; opacity: .6; }
 .remote_access_status { font-size: 11px; opacity: .75; min-height: 1.2em; }
 #appointment_wrapper { bottom: 0px; position: fixed; overflow:scroll; width: 100%; right: 0px;} 
-.appointment_name { background-color: var(--panel);font-size: 20px; text-align: center; top:0px; border-width: 1px; border: solid; border-color: var(--line); border-radius: var(--jawnos-corner, 10px);}
+.appointment_name { background-color: var(--panel);font-size: var(--jawnos-heading-size, 20px); text-align: center; top:0px; border-width: 1px; border: solid; border-color: var(--line); border-radius: var(--jawnos-corner, 10px);}
 .appointment_header { vertical-align:top; text-align: left; float: left; }
 /* the type icons are pictures of their own and the strip they sit in is not a
    box, so neither wears a frame; the time and the status text make their

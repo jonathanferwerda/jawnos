@@ -29,6 +29,7 @@ subs::preload('wallpaper_current_for_theme');
 			darker => {
 				name => 'Darker Deepjawn', scheme => 'Blue Dark',
 				background => '#101014', panel => '#18181c', window => '#202026',
+				text => '#f0ead8', text_size => '17', heading_size => '26',
 				texture => 'soft', corner => '10px',
 			},
 		};
@@ -38,6 +39,11 @@ subs::preload('wallpaper_current_for_theme');
 	is($custom->{'panel'}, '#18181c', 'the custom panel is carried in the bundle');
 	is($custom->{'window'}, '#202026', 'the custom window is carried in the bundle');
 	is($custom->{'custom'}, 1, 'the bundle is marked as carrying custom colour strokes');
+	is($custom->{'text'}, '#f0ead8', 'the custom text colour is carried in the bundle');
+	is($custom->{'ink'}, '#f0ead8', 'and paints the ink');
+	like($custom->{'ink_muted'}, qr/^#[0-9a-f]{6}$/, 'with a muted companion derived from it');
+	is($custom->{'text_size'}, 17, 'the base text size is carried in the bundle');
+	is($custom->{'heading_size'}, 26, 'and the heading size');
 	ok(ref $custom->{'palette'} eq 'ARRAY' && scalar @{$custom->{'palette'}} == 6,
 		'a custom theme gets a six-step palette from its strokes');
 	is(lc($custom->{'palette'}[2]), '#101014', 'the palette centre is the custom background');
@@ -49,6 +55,7 @@ subs::preload('wallpaper_current_for_theme');
 	like($css, qr/--panel:#18181c;/, 'theme_panel_css paints the custom panel');
 	like($css, qr/--window:#202026;/, 'and the custom window');
 	like($css, qr/--line:#[0-9a-fA-F]{6};/, 'with a line derived from the custom panel');
+	like($css, qr/--ink:#f0ead8;/, 'and the custom text colour paints --ink');
 
 	local *subs::theme_state = sub { return (1, undef, '#101014', $custom, undef, 0) };
 	local *subs::theme_is_dark = sub { return 1 };
@@ -86,7 +93,10 @@ unlike($tpl, qr/data-misc-colour/, 'the old stored-colour chip fallback is gone'
 like($tpl, qr/id="theme_background"/, 'the theme editor offers a background stroke');
 like($tpl, qr/id="theme_panel"/, 'a panels stroke');
 like($tpl, qr/id="theme_window"/, 'a windows stroke');
-like($tpl, qr/id="theme_accent"/, 'and the accent');
+like($tpl, qr/id="theme_accent"/, 'the accent');
+like($tpl, qr/id="theme_text"/, 'a text colour');
+like($tpl, qr/id="theme_text_size"/, 'a text size');
+like($tpl, qr/id="theme_heading_size"/, 'and a heading size');
 like($tpl, qr/<%= \$b->\{'builtin'\} \? &subs::ui\('Edit as new'\) : &subs::lang\('configure.edit_theme'\) %>/,
 	'preset cards offer Edit as new so Deepjawn can be copied and changed');
 like($tpl, qr/background: \$\('#theme_background'\)\.val\(\),/s,
@@ -99,10 +109,13 @@ like($tpl, qr/palette: r\.bundle\.palette \|\| \[\]/,
 	'a saved theme card takes the returned custom palette');
 like($tpl, qr/function jawnosThemeColourDefaults\(scheme\)/,
 	'opening the editor starts from the selected scheme when no custom strokes exist');
-like($save_pm, qr/foreach my \$field \( qw\(background panel window accent\) \)/,
-	'the save route validates all four broad colour strokes');
+like($save_pm, qr/foreach my \$field \( qw\(background panel window accent text\) \)/,
+	'the save route validates the broad colour strokes including text');
 like($save_pm, qr/background => \$colour\{'background'\}, panel => \$colour\{'panel'\},/,
 	'and stores them in the theme row');
+like($save_pm, qr/text => \$colour\{'text'\},/, 'with the custom text colour');
+like($save_pm, qr/my \$text_size = &subs::theme_safe_text_size\(/, 'and validates the base text size');
+like($save_pm, qr/my \$heading_size = &subs::theme_safe_heading_size\(/, 'and the heading size');
 like($manager_tpl, qr/var jawnos_theme_chrome = <%== encode_json\(\$chrome_values\) %>;/,
 	'the manager page seeds a custom theme chrome for the load-time ink pass');
 like($theme_js, qr/function jawnosThemeChromeApply\(chrome\)/,
@@ -120,8 +133,16 @@ like($tpl, qr/function jawnosThemePreviewRestore\(\)/,
 	'with a restore path for the snapshot');
 like($tpl, qr/jawnosThemePreviewState = jawnosThemePreviewSnapshot\(\);/,
 	'opening the editor arms the preview');
-like($tpl, qr/'#theme_background, #theme_panel, #theme_window, #theme_accent, #theme_accent_auto', function \(\) \{\s*jawnosThemePreviewQueue\(\);/s,
-	'editing a stroke queues a live preview');
+like($tpl, qr/'#theme_background, #theme_panel, #theme_window, #theme_text, #theme_accent, #theme_accent_auto, #theme_text_size, #theme_heading_size', function \(\) \{\s*jawnosThemePreviewQueue\(\);/s,
+	'editing a colour stroke or type size queues a live preview');
+like($tpl, qr/text: \$\('#theme_text'\)\.val\(\),\s*text_size: \$\('#theme_text_size'\)\.val\(\),\s*heading_size: \$\('#theme_heading_size'\)\.val\(\),/s,
+	'the editor sends the text colour and both sizes to theme_save');
+like($tpl, qr/min-height:116px; box-sizing:border-box;/, 'theme cards reserve enough height for the name, meta and edit button');
+like($theme_js, qr/function jawnosThemeTypeApply\(textSize, headingSize\)/,
+	'the live repaint has a helper for the theme font sizes');
+like($theme_js, qr/jawnosThemeTypeApply\(bundle\.text_size, bundle\.heading_size\);/, 'and a pushed bundle applies them');
+like($manager_tpl, qr/--jawnos-font-size: <%= \$theme_bundle->\{'text_size'\} %>px;/, 'the manager page seeds the theme text size');
+like($manager_tpl, qr/--jawnos-heading-size: <%= \$theme_bundle->\{'heading_size'\} %>px;/, 'and the heading size');
 like($tpl, qr/\$\('#theme_cancel'\)[^\n]*\n\t\tjawnosThemePreviewRestore\(\);/s,
 	'Cancel restores the chosen theme');
 like($tpl, qr/off\('click\.themeui-leave', '\.configure_toggle'\)/,
