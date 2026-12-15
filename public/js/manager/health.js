@@ -1805,6 +1805,18 @@ function healthDetailInsideChest() {
 				+ '<path style="fill:none;stroke:#d8c8b0;stroke-width:3" d="M 244 176 Q 202 192 160 184"></path>'
 				+ '<path style="fill:#e9a7b4;stroke:#a94f5b;stroke-width:2" d="M 86 78 C 62 88 56 132 66 184 C 72 212 94 220 106 212 C 118 204 120 176 118 138 C 116 100 106 82 86 78 Z"></path>'
 				+ '<path style="fill:#e9a7b4;stroke:#a94f5b;stroke-width:2" d="M 214 78 C 238 88 244 132 234 184 C 228 212 206 220 194 212 C 182 204 180 176 182 138 C 184 100 194 82 214 78 Z"></path>'
+				// The pericardium sac sits behind the heart and great vessels.
+				+ '<path style="fill:#e6f0f5;fill-opacity:0.75;stroke:#7f9fae;stroke-width:2" d="M 146 142 C 112 142 102 158 106 180 C 110 202 130 216 148 220 C 168 218 190 204 194 182 C 198 158 182 142 150 142 Z"></path>'
+				// Vena cava, pulmonary arteries and the pulmonary veins.
+				+ '<path style="fill:none;stroke:#6f93a8;stroke-width:9;stroke-linecap:round" d="M 180 108 Q 178 130 172 152"></path>'
+				+ '<path style="fill:none;stroke:#6f93a8;stroke-width:10;stroke-linecap:round" d="M 170 194 Q 172 212 166 232"></path>'
+				+ '<path style="fill:none;stroke:#7d9fbf;stroke-width:7;stroke-linecap:round" d="M 150 158 Q 148 136 148 122"></path>'
+				+ '<path style="fill:none;stroke:#7d9fbf;stroke-width:5;stroke-linecap:round" d="M 148 122 Q 130 126 112 140"></path>'
+				+ '<path style="fill:none;stroke:#7d9fbf;stroke-width:5;stroke-linecap:round" d="M 148 122 Q 166 124 188 138"></path>'
+				+ '<path style="fill:none;stroke:#d9737f;stroke-width:5;stroke-linecap:round" d="M 108 146 Q 122 150 134 158"></path>'
+				+ '<path style="fill:none;stroke:#d9737f;stroke-width:5;stroke-linecap:round" d="M 110 164 Q 122 164 132 168"></path>'
+				+ '<path style="fill:none;stroke:#d9737f;stroke-width:5;stroke-linecap:round" d="M 192 146 Q 178 150 166 158"></path>'
+				+ '<path style="fill:none;stroke:#d9737f;stroke-width:5;stroke-linecap:round" d="M 190 164 Q 178 164 168 168"></path>'
 				+ '<path style="fill:none;stroke:#e6c9b5;stroke-width:14;stroke-linecap:round" d="M 150 36 L 150 100"></path>'
 				+ '<path style="fill:none;stroke:#e6c9b5;stroke-width:9;stroke-linecap:round" d="M 150 100 L 108 128"></path>'
 				+ '<path style="fill:none;stroke:#e6c9b5;stroke-width:9;stroke-linecap:round" d="M 150 100 L 192 128"></path>'
@@ -1813,19 +1825,44 @@ function healthDetailInsideChest() {
 				+ '<path class="health_anatomy" data-part="thymus" style="fill:#f0d2b8;stroke:#b07a5a;stroke-width:2" d="M 152 56 C 164 52 176 62 176 78 C 176 92 166 100 154 94 C 148 88 148 72 152 56 Z"></path>'
 				+ '<path style="fill:none;stroke:#c94f5a;stroke-width:8;stroke-linecap:round" d="M 128 196 Q 112 160 128 132 Q 144 112 172 120"></path>'
 				+ '<path style="fill:#c94f5a;stroke:#8f2f39;stroke-width:2" d="M 146 164 C 140 150 120 150 116 166 C 112 184 136 200 148 208 C 160 200 184 184 180 166 C 176 150 156 150 150 164 Z"></path>'
+				// The coronary arteries trace over the heart surface.
+				+ '<path style="fill:none;stroke:#8f2f39;stroke-width:3.2;stroke-linecap:round" d="M 141 160 Q 127 168 125 182 Q 126 194 144 204"></path>'
+				+ '<path style="fill:none;stroke:#8f2f39;stroke-width:2.4;stroke-linecap:round" d="M 126 176 Q 119 178 120 184"></path>'
+				+ '<path style="fill:none;stroke:#8f2f39;stroke-width:3.2;stroke-linecap:round" d="M 154 160 Q 172 166 175 180 Q 173 194 156 203"></path>'
+				+ '<path style="fill:none;stroke:#8f2f39;stroke-width:2.4;stroke-linecap:round" d="M 172 172 Q 178 174 177 179"></path>'
+				// The four heart valves: pale cusps with a dark leaflet line.
+				+ '<ellipse cx="143" cy="166" rx="6" ry="4.5" style="fill:#f7e3cc;stroke:#8f2f39;stroke-width:1.4"></ellipse>'
+				+ '<path style="fill:none;stroke:#8f2f39;stroke-width:1.1;stroke-linecap:round" d="M 138 166 Q 143 162 148 166"></path>'
+				+ '<ellipse cx="159" cy="162" rx="6" ry="4.5" style="fill:#f7e3cc;stroke:#8f2f39;stroke-width:1.4"></ellipse>'
+				+ '<path style="fill:none;stroke:#8f2f39;stroke-width:1.1;stroke-linecap:round" d="M 154 162 Q 159 158 164 162"></path>'
+				+ '<ellipse cx="136" cy="179" rx="7" ry="5.5" style="fill:#f7e3cc;stroke:#8f2f39;stroke-width:1.4"></ellipse>'
+				+ '<path style="fill:none;stroke:#8f2f39;stroke-width:1.1;stroke-linecap:round" d="M 130 179 Q 136 174 142 179"></path>'
+				+ '<ellipse cx="163" cy="178" rx="7.5" ry="5.5" style="fill:#f7e3cc;stroke:#8f2f39;stroke-width:1.4"></ellipse>'
+				+ '<path style="fill:none;stroke:#8f2f39;stroke-width:1.1;stroke-linecap:round" d="M 156 178 Q 163 173 170 178"></path>'
 				+ '<path style="fill:#e0a98c;stroke:#a94f5b;stroke-width:2" d="M 62 226 Q 150 200 238 226 Q 150 250 62 226 Z"></path>';
 		},
 		parts: [
 			healthDetailPart('chest_cavity', 'Chest cavity', 'chest', null, 150, 150, 108, 120),
 			healthDetailPart('left_lung', 'Left lung', 'chest', null, 92, 146, 34, 68),
 			healthDetailPart('right_lung', 'Right lung', 'chest', null, 208, 146, 34, 68),
-			healthDetailPart('heart', 'Heart', 'chest', null, 148, 178, 34, 34),
 			healthDetailPart('diaphragm', 'Diaphragm', 'chest', null, 150, 230, 78, 16),
 			healthDetailPart('rib_left', 'Left ribs', 'chest', null, 66, 150, 14, 72),
 			healthDetailPart('rib_right', 'Right ribs', 'chest', null, 234, 150, 14, 72),
 			healthDetailPart('trachea', 'Trachea (windpipe)', 'chest', null, 150, 70, 12, 40),
 			healthDetailPart('bronchi', 'Bronchi', 'chest', null, 150, 112, 28, 12),
+			healthDetailPart('pericardium', 'Pericardium', 'chest', null, 148, 180, 42, 42),
+			healthDetailPart('heart', 'Heart', 'chest', null, 148, 178, 34, 34),
+			healthDetailPart('superior_vena_cava', 'Superior vena cava', 'chest', null, 176, 132, 9, 22),
+			healthDetailPart('inferior_vena_cava', 'Inferior vena cava', 'chest', null, 170, 209, 9, 14),
+			healthDetailPart('pulmonary_artery', 'Pulmonary artery', 'chest', null, 146, 136, 10, 18),
+			healthDetailPart('pulmonary_veins', 'Pulmonary veins', 'chest', null, 150, 160, 40, 9),
 			healthDetailPart('aorta', 'Aorta', 'chest', null, 126, 160, 12, 34),
+			healthDetailPart('left_coronary', 'Left coronary artery (LAD)', 'chest', null, 127, 184, 7, 21),
+			healthDetailPart('right_coronary', 'Right coronary artery', 'chest', null, 172, 184, 7, 20),
+			healthDetailPart('aortic_valve', 'Aortic valve', 'chest', null, 143, 166, 7, 5),
+			healthDetailPart('pulmonary_valve', 'Pulmonary valve', 'chest', null, 159, 162, 7, 5),
+			healthDetailPart('mitral_valve', 'Mitral valve', 'chest', null, 136, 179, 8, 7),
+			healthDetailPart('tricuspid_valve', 'Tricuspid valve', 'chest', null, 163, 178, 8, 7),
 			healthDetailPart('esophagus', 'Esophagus', 'chest', null, 166, 86, 8, 38),
 			healthDetailPart('thymus', 'Thymus', 'chest', null, 150, 78, 30, 24)
 		]

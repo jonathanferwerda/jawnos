@@ -144,6 +144,67 @@ ok(grep({ $_ eq 'swollen' } @{$spleen_symptoms}), 'and swollen');
 my $white_spots = subs::health_vocabulary_lookup('white spots on my tonsils');
 ok(grep({ ($_->{'symptom'} // '') eq 'discharge' } @{ $white_spots->{'symptoms'} || [] }),
 	'white spots read as discharge');
+# Heart and circulation detail: the close-up part words resolve to the finer
+# part and its chest zone, and the shelves carry heart symptoms.
+my %heart_word_part = (
+	'heart valve' => 'heart_valve',
+	'aortic valve' => 'aortic_valve',
+	'mitral valve' => 'mitral_valve',
+	'tricuspid valve' => 'tricuspid_valve',
+	'tricuspid' => 'tricuspid_valve',
+	'pulmonary valve' => 'pulmonary_valve',
+	'coronary artery' => 'coronary_artery',
+	'left coronary artery' => 'left_coronary',
+	'LAD' => 'left_coronary',
+	'right coronary' => 'right_coronary',
+	'vena cava' => 'vena_cava',
+	'superior vena cava' => 'superior_vena_cava',
+	'inferior vena cava' => 'inferior_vena_cava',
+	'pulmonary artery' => 'pulmonary_artery',
+	'pulmonary vein' => 'pulmonary_veins',
+	'pulmonary veins' => 'pulmonary_veins',
+	'pericardium' => 'pericardium',
+	'aorta' => 'aorta',
+	'heart' => 'heart',
+);
+for my $word (sort keys %heart_word_part) {
+	is(subs::health_part_from_text("my $word is sore"), $heart_word_part{$word},
+		"'$word' names the $heart_word_part{$word} part");
+}
+for my $part (qw(pericardium heart_valve aortic_valve mitral_valve pulmonary_valve
+	tricuspid_valve coronary_artery left_coronary right_coronary vena_cava
+	superior_vena_cava inferior_vena_cava pulmonary_artery pulmonary_veins aorta heart)) {
+	is(subs::health_part_default_zone($part), 'chest', "the $part part defaults to the chest zone");
+}
+for my $phrase ('aortic valve', 'mitral valve', 'tricuspid valve', 'pulmonary valve',
+	'coronary artery', 'left coronary artery', 'right coronary', 'superior vena cava',
+	'inferior vena cava', 'pulmonary artery', 'pulmonary vein', 'pericardium', 'heart') {
+	my $hit = subs::health_vocabulary_lookup("my $phrase is sore");
+	is_deeply(ids($hit->{'zones'}), ['chest'], "'$phrase' lands on the chest zone");
+}
+my $mitral = subs::health_vocabulary_lookup('my mitral valve is racing');
+is_deeply(ids($mitral->{'zones'}), ['chest'], 'a mitral valve sentence lands on the chest zone');
+is(subs::health_part_from_text('my mitral valve is racing'), 'mitral_valve', 'and names the mitral valve part');
+my %heart_shelf = map { $_->{'id'} => 1 } @{ subs::health_symptom_candidates('chest', 'heart') };
+ok($heart_shelf{'palpitations'}, 'the heart shelf offers palpitations');
+ok($heart_shelf{'tightness'}, 'and chest tightness');
+ok($heart_shelf{'breathless'}, 'and breathlessness');
+ok($heart_shelf{'dizzy'} && $heart_shelf{'fatigue'}, 'and dizziness and fatigue');
+my %mitral_shelf = map { $_->{'id'} => 1 } @{ subs::health_symptom_candidates('chest', 'mitral_valve') };
+ok($mitral_shelf{'palpitations'} && $mitral_shelf{'breathless'} && $mitral_shelf{'fatigue'},
+	'the mitral valve shelf offers palpitations, breathlessness and fatigue');
+my %pericardium_shelf = map { $_->{'id'} => 1 } @{ subs::health_symptom_candidates('chest', 'pericardium') };
+ok($pericardium_shelf{'sharp'} && $pericardium_shelf{'pressure'} && $pericardium_shelf{'tightness'},
+	'the pericardium shelf offers sharp, pressure and tightness');
+my %coronary_shelf = map { $_->{'id'} => 1 } @{ subs::health_symptom_candidates('chest', 'left_coronary') };
+ok($coronary_shelf{'tightness'} && $coronary_shelf{'sharp'} && $coronary_shelf{'sweating'},
+	'the coronary shelf offers tightness, sharp and sweating');
+my %cava_shelf = map { $_->{'id'} => 1 } @{ subs::health_symptom_candidates('chest', 'inferior_vena_cava') };
+ok($cava_shelf{'swollen'} && $cava_shelf{'pressure'} && $cava_shelf{'breathless'},
+	'the vena cava shelf offers swelling, pressure and breathlessness');
+my %pulmonary_shelf = map { $_->{'id'} => 1 } @{ subs::health_symptom_candidates('chest', 'pulmonary_artery') };
+ok($pulmonary_shelf{'breathless'} && $pulmonary_shelf{'pressure'} && $pulmonary_shelf{'dizzy'},
+	'the pulmonary artery shelf offers breathlessness, pressure and dizziness');
 
 my $vision = subs::health_vocabulary_lookup('my vision is blurry');
 is_deeply(ids($vision->{'emotions'}), ['blurred_vision'], 'blurred vision is its own feeling');

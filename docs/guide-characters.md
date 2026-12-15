@@ -310,11 +310,17 @@ the external anatomy and the internal organs (uterus, cervix, vagina, ovaries,
 fallopian tubes; prostate, seminal vesicles, vas deferens, testes; both sets for
 a neutral profile), and the torso close-up draws breasts or pecs by sex.
 `healthDetailPart` takes an optional sex list, so close-up hit areas, glows and
-markers only offer parts that exist in the profile's drawing. The health
-vocabulary (`lib/JawnOS/Domain/HealthVocabulary.pm`) gives these parts their
-own symptom shelves, everyday words and default zones (`pelvis` or `chest`),
-so tapping them records the existing zone plus the finer part. The whole-body
-`pelvis` anchor reaches a little lower over the groin for that reason.
+markers only offer parts that exist in the profile's drawing. The inside-chest
+cut-away draws the heart and circulation in the same clinical cartoon style:
+the pericardium sac behind the heart, the four valves (aortic, mitral,
+pulmonary, tricuspid), the left and right coronary arteries, the superior and
+inferior vena cava, the pulmonary artery and pulmonary veins, and the existing
+heart, aorta and lungs; the new parts stay on the server's `chest` zone. The
+health vocabulary (`lib/JawnOS/Domain/HealthVocabulary.pm`) gives these parts
+their own symptom shelves, everyday words and default zones (`pelvis` or
+`chest`), so tapping them records the existing zone plus the finer part. The
+whole-body `pelvis` anchor reaches a little lower over the groin for that
+reason.
 
 The lymphatic and immune system is drawn in the same clinical cartoon style,
 sex-neutral on every profile, over the existing zones: the palatine tonsils

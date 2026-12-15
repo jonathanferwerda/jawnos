@@ -86,6 +86,12 @@ my %tongue = map { $_->{'id'} => 1 } @{ subs::health_symptom_candidates('jaw', '
 ok($tongue{'stinging'}, 'a tongue offers stinging');
 ok($tongue{'taste_loss'}, 'and lost taste');
 
+my %heart = map { $_->{'id'} => 1 } @{ subs::health_symptom_candidates('chest', 'heart') };
+ok($heart{'palpitations'}, 'a heart offers palpitations');
+ok($heart{'breathless'}, 'and breathlessness');
+my %tricuspid = map { $_->{'id'} => 1 } @{ subs::health_symptom_candidates('chest', 'tricuspid_valve') };
+ok($tricuspid{'palpitations'} && $tricuspid{'swollen'}, 'a tricuspid valve offers palpitations and swelling');
+
 # The close-up reads the words into independent clauses and keeps each side.
 my $hands = subs::health_symptom_readings(
 	'My right hand has pretty bad eczema on the back side, with some rashing. '

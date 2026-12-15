@@ -92,6 +92,11 @@ like($health, qr/healthDetailPart\('inguinal_node_left'/, 'the pelvis close-up h
 like($health, qr/healthDetailPart\('thymus'/, 'the chest inside view has the thymus');
 like($health, qr/data-part="thymus"/, 'the chest art draws the thymus');
 like($health, qr/data-part="spleen"/, 'the belly art tags the spleen');
+like($health, qr/^function healthDetailInsideChest\(\)/m, 'the inside-chest detail draws the heart and lungs');
+like($health, qr/healthDetailPart\('pericardium'/, 'with the pericardium sac');
+like($health, qr/healthDetailPart\('mitral_valve'/, 'and the named heart valves');
+like($health, qr/healthDetailPart\('left_coronary'/, 'the coronary arteries');
+like($health, qr/healthDetailPart\('superior_vena_cava'/, 'and the great vessels');
 
 like($page, qr/id="health_body_canvas"/, 'the template carries the sibling canvas');
 like($page, qr/#health #health_body_canvas\s*\{[^}]*position:\s*absolute/s, 'the canvas sits over the stage');
@@ -319,6 +324,24 @@ check(jeansFig.indexOf('health_wear_denim') >= 0 && jeansFig.indexOf('health_wea
 	&& jeansFig.indexOf('health_wear_detail') >= 0, 'jeans are denim with stitching and rivets');
 check(sweaterFig.indexOf('health_wear_trim') >= 0 && sweaterFig.indexOf('health_glasses_lens') >= 0
 	&& jeansFig.indexOf('health_glasses_lens') < 0, 'sweater trim and translucent glasses lenses draw');
+var chestParts = partIds('inside_chest', 'front', prof);
+check(chestParts.indexOf('heart') >= 0 && chestParts.indexOf('aorta') >= 0
+	&& chestParts.indexOf('left_lung') >= 0, 'the inside chest keeps the heart, aorta and lungs');
+check(chestParts.indexOf('pericardium') >= 0 && chestParts.indexOf('aortic_valve') >= 0
+	&& chestParts.indexOf('mitral_valve') >= 0 && chestParts.indexOf('pulmonary_valve') >= 0
+	&& chestParts.indexOf('tricuspid_valve') >= 0, 'the inside chest offers the pericardium and four valves');
+check(chestParts.indexOf('left_coronary') >= 0 && chestParts.indexOf('right_coronary') >= 0
+	&& chestParts.indexOf('superior_vena_cava') >= 0 && chestParts.indexOf('inferior_vena_cava') >= 0
+	&& chestParts.indexOf('pulmonary_artery') >= 0 && chestParts.indexOf('pulmonary_veins') >= 0,
+	'it offers the coronary, caval and pulmonary vessels');
+var chestPartsAll = hctx.healthDetailRegions.inside_chest.parts;
+check(chestPartsAll.every(function (p) { return p.zone === 'chest'; }),
+	'every inside-chest part records the chest zone');
+var chestArt = hctx.healthDetailRegions.inside_chest.art('front', prof);
+check(chestArt.indexOf('stroke:#6f93a8') >= 0 && chestArt.indexOf('stroke:#8f2f39') >= 0
+	&& chestArt.indexOf('fill:#e6f0f5') >= 0 && chestArt.indexOf('fill:#f7e3cc') >= 0
+	&& chestArt.indexOf('cx="143" cy="166"') >= 0 && chestArt.indexOf('cx="163" cy="178"') >= 0,
+	'the inside-chest art draws the pericardium, vessels, coronaries and valves');
 if (bad.length) { console.log(bad.join('\n')); process.exit(1); }
 console.log('ok');
 JS

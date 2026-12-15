@@ -300,7 +300,7 @@ like($js_source, qr/\['female'\]\),/, 'some parts are limited to a sex');
 foreach my $rid (qw(brain inside_chest inside_belly inside_pelvis)) {
 	like($detail_src // '', qr/\b\Q$rid\E\s*:/, "$rid is an inside view");
 }
-foreach my $pid (qw(cerebrum cerebellum frontal_lobe spinal_cord heart left_lung right_lung trachea aorta diaphragm liver gallbladder pancreas spleen small_intestine large_intestine appendix kidney_left bladder rectum ureter_left pubic_bone thymus)) {
+foreach my $pid (qw(cerebrum cerebellum frontal_lobe spinal_cord heart left_lung right_lung trachea aorta diaphragm liver gallbladder pancreas spleen small_intestine large_intestine appendix kidney_left bladder rectum ureter_left pubic_bone thymus pericardium aortic_valve mitral_valve pulmonary_valve tricuspid_valve left_coronary right_coronary superior_vena_cava inferior_vena_cava pulmonary_artery pulmonary_veins)) {
 	like($js_source, qr/\b(?:part|healthDetailPart)\('\Q$pid\E'/, "the inside view has $pid");
 }
 # Lymphatic and immune anatomy: the tonsils and adenoids in the mouth, the
