@@ -17,6 +17,13 @@
 	// this phone has an enrolled fingerprint (the click then explains if the
 	// page is a plain browser without the app's bridge)
 	if (bio && (window.JawnBiometricKey || bio.getAttribute('data-enrolled') === '1')) { bio.style.display = ''; }
+	// This device has the reader and the bridge: put the OS fingerprint
+	// prompt in front of the person at once instead of leaving the locked
+	// screen waiting for a request broadcast to another device. Once only;
+	// a cancellation leaves the button there to press again.
+	if (bio && window.JawnBiometricKey && !bio.disabled) {
+		setTimeout(function () { if (!bio.disabled) { bio.click(); } }, 300);
+	}
 	var localfp = document.getElementById('locked_fingerprint');
 	// the reader belongs to the machine it is attached to; hide it on a phone
 	// even when the shared lock HTML was rendered by a computer
@@ -61,6 +68,10 @@
 	if (sendPhone) {
 		sendPhone.addEventListener('click', function () {
 			var note = document.getElementById('locked_phone_status');
+			// A reader on this device answers here, through the OS prompt;
+			// broadcasting asks everyone else and leaves this screen waiting.
+			var bioBtn = document.getElementById('locked_biometric');
+			if (bioBtn && window.JawnBiometricKey && !bioBtn.disabled) { bioBtn.click(); return; }
 			if (typeof padlockAskPhone === 'function') { padlockAskPhone('locker', lockedTarget); }
 			if (note) { note.textContent = <%== &subs::json_chars(&subs::ui('Sent. Confirm the fingerprint on your phone or laptop.')) %>; }
 		});

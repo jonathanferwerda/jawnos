@@ -6,7 +6,13 @@
 <% my $show_phone = defined $c->stash('phone_button') ? $c->stash('phone_button') : 1; %>
 <% my $show_fingerprint = ($c->stash('fingerprint') && (defined $c->stash('fingerprint_button') ? $c->stash('fingerprint_button') : 1)) ? 1 : 0; %>
 <% my $show_phone_key = defined $c->stash('phone_key') ? $c->stash('phone_key') : 1; %>
-<% my $show_biometric = (&subs::device_setter() eq 'mobile' && (defined $c->stash('biometric_button') ? $c->stash('biometric_button') : 1)) ? 1 : 0; %>
+<%# The phone's own reader belongs to the device showing this page, not to
+    the machine serving it: device_setter() names the server, so gating on
+    'mobile' hid the button whenever a remote_machine served the manager and
+    left only the broadcast to other devices. Render it (hidden) unless
+    explicitly disabled; the page JS reveals it only when the Android app's
+    biometric bridge is present here. %>
+<% my $show_biometric = (defined $c->stash('biometric_button') ? $c->stash('biometric_button') : 1) ? 1 : 0; %>
 <% my $logo = &subs::setting_grabber({ app => 'me', setting => 'logo' }) || '/images/jbuttons/logo1.png'; %>
 <%# How long a padlock living in Manager waits before its screensaver starts.
     The lock screen keeps its own fifteen seconds; this covers the in-app
@@ -45,16 +51,19 @@
 			<img class="padlock_unlocked" src="<%= &subs::icon_drawn('/images/jbuttons/padlock unlock.png') %>" alt="Unlocked">
 		</div>
 	</div>
-	<% if ($frame_mode ne 'security' && $show_phone) { %>
-		<button type="button" class="padlock_ask_phone"><%= &subs::ui('Unlock on my phone or laptop') %></button>
+	<%# A reader on this device is the first way in: it is offered before
+	    asking another device, and the page sends it straight to the OS
+	    prompt (see jawnosLocalBiometricAuto in 06_biometric_unlock.js). %>
+	<% if ($show_biometric) { %>
+		<button type="button" class="padlock_biometric" style="display:none;"><%= &subs::ui("Use this device's fingerprint") %></button>
+		<div class="padlock_fingerprint_status"></div>
 	<% } %>
 	<% if ($show_fingerprint) { %>
 		<button type="button" class="padlock_fingerprint">Use this computer's fingerprint</button>
 		<div class="padlock_fingerprint_status"></div>
 	<% } %>
-	<% if ($show_biometric) { %>
-		<button type="button" class="padlock_biometric">Use this phone's fingerprint</button>
-		<div class="padlock_fingerprint_status"></div>
+	<% if ($frame_mode ne 'security' && $show_phone) { %>
+		<button type="button" class="padlock_ask_phone"><%= &subs::ui('Unlock on my phone or laptop') %></button>
 	<% } %>
 	<% if ($frame_mode ne 'security' && $show_phone_key) { %>
 		<a href="/manager/security/padlock_key?mode=<%= $frame_mode %>" class="padlock_phone_key">Open the unlock page on this phone</a>

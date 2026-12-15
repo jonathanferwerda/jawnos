@@ -1,4 +1,4 @@
-# tests-for: templates/padlock.html.ep templates/denial.html.ep
+# tests-for: templates/padlock.html.ep templates/denial.html.ep templates/locked_screen/markup.html.ep templates/locked_screen/script.html.ep public/js/universal/06_biometric_unlock.js public/js/universal/03_unlock_requests_media_locks.js
 # covers:    The padlock frame wears one fixed surface - black with white text -
 #            so the locked screen and an app's window look the same, and a
 #            private app's denial window is black rather than a random colour.
@@ -33,5 +33,34 @@ like($denial, qr/#denial_window\.denial_private\s*\{[^}]*background-color:\s*#00
 	'a private app denial window is black');
 like($denial, qr/#denial_window\.denial_private\s*\{[^}]*color:\s*#ffffff/s,
 	'with white text');
+
+# A reader on the device showing the padlock answers here, through the OS
+# prompt, instead of the request being broadcast to another device or a
+# remote machine. The button is the client's, so its rendering cannot be
+# gated on the serving machine being a phone (device_setter names the
+# server): it renders hidden and the page JS reveals it only when the
+# Android biometric bridge is present, then sends it to the OS at once.
+unlike($padlock, qr/device_setter\(\) eq 'mobile'/,
+	"the phone fingerprint button is not gated on the serving machine being a phone");
+like($padlock, qr/class="padlock_biometric" style="display:none;"/,
+	'and it renders hidden until the page knows this device has the bridge');
+ok(index($padlock, 'padlock_biometric') < index($padlock, 'padlock_ask_phone'),
+	'and this device\'s fingerprint is offered before asking another device');
+
+my $biojs = slurp('public/js/universal/06_biometric_unlock.js');
+like($biojs, qr/function jawnosLocalBiometricHere\(\)\s*\{[^}]*window\.JawnBiometricKey/s,
+	'the local-reader check is the Android bridge being here');
+like($biojs, qr/function jawnosLocalBiometricAuto\(\)\s*\{.*?\.is\(':visible'\)/s,
+	'a shown padlock sends its fingerprint request to the OS at once');
+like($biojs, qr/frame\.data\('jawnosBiometricAuto', 1\)/,
+	'once per showing, so a cancellation is not prompted again unasked');
+
+my $ask = slurp('public/js/universal/03_unlock_requests_media_locks.js');
+like($ask, qr/jawnosLocalBiometricHere\(\) && !bio\.prop\('disabled'\)\) \{\s*frame\.removeData\('jawnosBiometricAuto'\);\s*bio\[0\]\.click\(\);/s,
+	'the ask-another-device button goes to this device\'s OS prompt first when a reader is here');
+
+my $locked_script = slurp('templates/locked_screen/script.html.ep');
+like($locked_script, qr/window\.JawnBiometricKey && !bioBtn\.disabled\) \{ bioBtn\.click\(\); return; \}/,
+	'the locked screen\'s Unlock goes to this device\'s OS prompt when a reader is here');
 
 done_testing();

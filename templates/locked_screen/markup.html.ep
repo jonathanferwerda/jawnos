@@ -6,7 +6,7 @@
 	</div>
 
 	<div id="locked_help">
-		<%= &subs::ui('Press Unlock to ask your phone or laptop, or use the recovery code.') %>
+		<%= &subs::ui('Use your fingerprint, press Unlock to ask your phone or laptop, or use the recovery code.') %>
 		<div id="locked_actions">
 			<button id="locked_unlock_request" type="button" hint="Unlock on my phone or laptop" aria-label="<%= &subs::ui('Unlock on my phone or laptop') %>"><%= &subs::ui('Unlock') %></button>
 			<% if ($fingerprint && &subs::device_setter() ne 'mobile') { %>

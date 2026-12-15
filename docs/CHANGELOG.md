@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-15
 
+- v0.1.6096 - padlock: this device's fingerprint goes straight to the OS prompt
 - v0.1.6095 - Health: recall the saved body per person
 - v0.1.6094 - music: pause stops the gallery appointment, play floor judges watched time
 - v0.1.6093 - t/1364: preload Key before stubbing subs::home

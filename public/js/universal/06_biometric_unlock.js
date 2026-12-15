@@ -342,6 +342,47 @@ function jawnPadlockArtUnlocking(el) {
 	void box[0].offsetWidth;
 	box.addClass('unlocking');
 }
+// A fingerprint reader on this device, as opposed to the machine serving the
+// page: the Android app's bridges are the only ones that can put the OS
+// prompt (BiometricPrompt / a Keystore key behind it) in front of the person
+// here. A plain browser has neither and stays on the server reader (fprintd)
+// or the broadcast to other devices.
+function jawnosLocalBiometricHere() {
+	return !!(window.JawnBiometricKey || window.JawnBiometric);
+}
+
+// The padlock template renders this device's fingerprint button hidden,
+// because the server cannot know which device is showing the page. Reveal it
+// only when the bridge is actually here.
+function jawnosRevealLocalBiometric() {
+	if (!jawnosLocalBiometricHere()) { return; }
+	$('.padlock_biometric').each(function () { this.style.display = ''; });
+}
+
+// When a padlock is put in front of the person on a device with a reader,
+// send the request to the OS straight away: the biometric button's own
+// handler calls JawnBiometricKey.sign (or falls back to JawnBiometric.confirm),
+// which is the system prompt, so the finger can authorize immediately instead
+// of waiting for a prompt to be sent to another device or a remote machine.
+// Once per showing of a frame: a cancellation leaves the button armed for a
+// manual press (and for the ask-phone button, which retries locally), and the
+// mark clears when the frame hides so the next lock prompts again.
+function jawnosLocalBiometricAuto() {
+	jawnosRevealLocalBiometric();
+	if (!jawnosLocalBiometricHere()) { return; }
+	$('.padlock_frame').each(function () {
+		var frame = $(this);
+		if (!frame.is(':visible')) { frame.removeData('jawnosBiometricAuto'); return; }
+		var bio = frame.find('.padlock_biometric').first();
+		if (!bio.length || bio.prop('disabled') || frame.data('jawnosBiometricAuto')) { return; }
+		frame.data('jawnosBiometricAuto', 1);
+		bio[0].click();
+	});
+}
+if (!window.__jawnosBiometricAutoTimer) {
+	window.__jawnosBiometricAutoTimer = setInterval(jawnosLocalBiometricAuto, 600);
+	$(function () { jawnosLocalBiometricAuto(); });
+}
 $(document).on('click', '.padlock_biometric, #locked_biometric', function () {
 	var button = $(this);
 	var frame = button.closest('.padlock_frame');

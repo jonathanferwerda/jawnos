@@ -434,12 +434,22 @@ $(function () {
 	jawnosMediaLockBeacon('');
 });
 // The app locks (gallery, music, folders) still carry the padlock partial's own
-// Unlock button; it asks the house for the same in-place prompt.
+// Unlock button; it asks the house for the same in-place prompt. But when this
+// device has its own fingerprint reader, the press goes to the OS prompt here
+// first (the frame's biometric button) instead of broadcasting a request the
+// person then has to go and answer elsewhere; only a device with no reader
+// falls back to asking the house.
 $(document).on('click', '.padlock_ask_phone', function () {
 	var button = $(this);
 	var frame = button.closest('.padlock_frame');
 	var mode = frame.attr('mode') || 'locker';
 	var target = frame.attr('target') || jawnDeviceUuid() || '';
+	var bio = frame.find('.padlock_biometric').first();
+	if (bio.length && typeof jawnosLocalBiometricHere === 'function' && jawnosLocalBiometricHere() && !bio.prop('disabled')) {
+		frame.removeData('jawnosBiometricAuto');
+		bio[0].click();
+		return;
+	}
 	padlockAskPhone(mode, target);
 	button.text('Sent.');
 });
