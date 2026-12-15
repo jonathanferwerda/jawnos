@@ -23,6 +23,8 @@ Manager::app->hook(before_dispatch => sub {
 	# a fresh settings memo for this request (see subroutines::setting_grabber)
 	%subs::setting_memo = ();
 	$subs::setting_memo_on = 1;
+	# The canonical-self resolver likewise (see Domain/People.pm).
+	%subs::self_identity_cache = ();
 	# The active agent-tool lists are derived from those settings; scope their
 	# cache to the request too, so one turn cannot see a previous turn's view.
 	%subs::agent_tool_active_cache = ();
@@ -767,6 +769,7 @@ Manager::app->hook(after_render => sub  {
 		&subs::request_busy_change(-1) if $c->stash('request_busy');
 		%subs::setting_memo = ();
 		$subs::setting_memo_on = 0;
+		%subs::self_identity_cache = ();
 		%subs::agent_tool_active_cache = ();
 		%subs::jawncode_index_cache = ();
 		# Work outside a request (a background sub, a worker between jobs) must

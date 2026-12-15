@@ -124,4 +124,27 @@ is(&subs::person_privilege({ uuid => 'jon-old', app => 'jon_ferwerda' }), 'citiz
 is(&subs::person_privilege({ uuid => 'guest-1', app => '', privilege => 'guest' }), 'guest',
 	'a guest row is not raised');
 
+# One identity per request: with the request memo on, a second resolve is the
+# cached answer even if the people rows move under it; clearing the cache (as
+# the dispatch hooks do) resolves again. Callers get a copy, so mutating a
+# returned row cannot poison the next caller's answer.
+{
+	local $subs::setting_memo_on = 1;
+	%subs::self_identity_cache = ();
+	my $first = &subs::self_identity();
+	is($first->{'uuid'}, 'jon-old', 'memo on: first resolve computes the identity');
+	my @saved_people = @PEOPLE;
+	@PEOPLE = grep { $_->{'uuid'} ne 'jon-old' } @PEOPLE;
+	my $second = &subs::self_identity();
+	is($second->{'uuid'}, 'jon-old', 'memo on: second resolve is the cached identity');
+	$second->{'person'}->{'name'} = 'MUTATED';
+	is(&subs::self_identity()->{'person'}->{'name'}, 'Jonathan Ferwerda',
+		'memo on: callers get a copy, not the cached row');
+	%subs::self_identity_cache = ();
+	is(&subs::self_identity()->{'uuid'}, 'jon-new',
+		'memo cleared: the next resolve reads the rows as they are');
+	@PEOPLE = @saved_people;
+	%subs::self_identity_cache = ();
+}
+
 done_testing();

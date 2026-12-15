@@ -958,7 +958,39 @@ sub _self_row_value {
 	return ($row && defined $row->{'value'}) ? "$row->{'value'}" : '';
 }
 
+# One identity per request: the resolver scans every active people row, and a
+# caller that settles many rows (Health's subject list settles one per person)
+# used to pay that scan per row - over a second on a house with hundreds of
+# people. The dispatch hooks clear this cache with the settings memo, so the
+# answer is computed once per request and never outlives it. Callers get a
+# copy: the cached row is shared, and a caller may treat its hash as its own.
+our %self_identity_cache;
+our $setting_memo_on;
+
 sub self_identity {
+	my ($opts) = @_;
+	$opts = {} unless ref $opts eq 'HASH';
+	my $memo = ($subs::setting_memo_on && !scalar keys %{$opts}) ? 1 : 0;
+	if ($memo && $self_identity_cache{'value'}) {
+		my $c = $self_identity_cache{'value'};
+		return {
+			%{$c},
+			aliases => [ @{ $c->{'aliases'} || [] } ],
+			person  => (ref $c->{'person'} eq 'HASH' ? { %{ $c->{'person'} } } : $c->{'person'}),
+		};
+	}
+	my $id = _self_identity_fresh($opts);
+	if ($memo) {
+		$self_identity_cache{'value'} = {
+			%{$id},
+			aliases => [ @{ $id->{'aliases'} || [] } ],
+			person  => (ref $id->{'person'} eq 'HASH' ? { %{ $id->{'person'} } } : $id->{'person'}),
+		};
+	}
+	return $id;
+}
+
+sub _self_identity_fresh {
 	my ($opts) = @_;
 	$opts = {} unless ref $opts eq 'HASH';
 	my $rows_rs = eval { &subs::db_select('people', undef, { status => 'active' }) };
