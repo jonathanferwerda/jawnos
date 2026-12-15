@@ -280,7 +280,7 @@
   <body<% if (length $body_class) { %> class="<%= $body_class %>"<% } %> style="background-color:<%= $manager_bg %>;<%= &subs::theme_panel_css($manager_bg) %>" data-texture="<%= &subs::texture_name() %>" data-icon-set="<%= &subs::icon_set() %>" data-cursor-set="<%= &subs::cursor_set() %>" data-theme-sig="<%= $theme_sig %>" data-theme-base-sig="<%= &subs::theme_base_signature($theme_sig) %>" data-window-effects="<%= $window_effects_level %>"<% if ($manager_appt_theme) { %> data-appt-theme="yes"<% } %><% if ($private_place) { %> data-private-place="yes"<% } %><% if ($private_mode) { %> data-private-mode="yes"<% } %>>
   <% my $title_font = $theme_bundle->{'font'} || &subs::setting_grabber({ app => 'misc', setting => 'title_font' }) || 'system-ui, sans-serif'; %>
   <style>
-    :root { --jawnos-font: <%= $title_font %>; --corner_radius: <%= $corner_misc %>px;<% if (length $corner_theme_now) { %> --jawnos-corner: <%= $corner_theme_now %>;<% } %><% if (length $theme_bundle->{'text_size'}) { %> --jawnos-font-size: <%= $theme_bundle->{'text_size'} %>px;<% } %><% if (length $theme_bundle->{'heading_size'}) { %> --jawnos-heading-size: <%= $theme_bundle->{'heading_size'} %>px;<% } %> }
+    :root { --jawnos-font: <%= $title_font %>; --corner_radius: <%= $corner_misc %>px;<% if (length $corner_theme_now) { %> --jawnos-corner: <%= $corner_theme_now %>;<% } %><% if (length $theme_bundle->{'text_size'}) { %> --jawnos-font-size: <%= $theme_bundle->{'text_size'} %>px;<% } %><% if (length $theme_bundle->{'heading_size'}) { %> --jawnos-heading-size: <%= $theme_bundle->{'heading_size'} %>px;<% } %><% if (length $theme_bundle->{'small_size'}) { %> --jawnos-small-size: <%= $theme_bundle->{'small_size'} %>px;<% } %> }
     /* the Misc → Font choice is the program's face, not just a few titles:
        the shell and the controls inherit it, while surfaces that declare their
        own family (the terminal, the IDE, mailed text) keep it. A theme's type
@@ -292,6 +292,7 @@
     h1 { font-size: var(--jawnos-heading-size, 2em); }
     h2 { font-size: var(--jawnos-heading-size, 1.5em); }
     h3 { font-size: var(--jawnos-heading-size, 1.17em); }
+    body p { font-size: var(--jawnos-small-size, inherit); }
   </style>
   <%# every cursor set's role map at the chosen size; the websocket push
       replaces this block when the size slider moves %>

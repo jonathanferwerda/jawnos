@@ -29,7 +29,7 @@ subs::preload('wallpaper_current_for_theme');
 			darker => {
 				name => 'Darker Deepjawn', scheme => 'Blue Dark',
 				background => '#101014', panel => '#18181c', window => '#202026',
-				text => '#f0ead8', text_size => '17', heading_size => '26',
+				text => '#f0ead8', text_size => '17', heading_size => '26', small_size => '12',
 				texture => 'soft', corner => '10px',
 			},
 		};
@@ -44,6 +44,7 @@ subs::preload('wallpaper_current_for_theme');
 	like($custom->{'ink_muted'}, qr/^#[0-9a-f]{6}$/, 'with a muted companion derived from it');
 	is($custom->{'text_size'}, 17, 'the base text size is carried in the bundle');
 	is($custom->{'heading_size'}, 26, 'and the heading size');
+	is($custom->{'small_size'}, 12, 'and the small helper text size');
 	ok(ref $custom->{'palette'} eq 'ARRAY' && scalar @{$custom->{'palette'}} == 6,
 		'a custom theme gets a six-step palette from its strokes');
 	is(lc($custom->{'palette'}[2]), '#101014', 'the palette centre is the custom background');
@@ -96,7 +97,8 @@ like($tpl, qr/id="theme_window"/, 'a windows stroke');
 like($tpl, qr/id="theme_accent"/, 'the accent');
 like($tpl, qr/id="theme_text"/, 'a text colour');
 like($tpl, qr/id="theme_text_size"/, 'a text size');
-like($tpl, qr/id="theme_heading_size"/, 'and a heading size');
+like($tpl, qr/id="theme_heading_size"/, 'a heading size');
+like($tpl, qr/id="theme_small_size"/, 'and a small helper text size');
 like($tpl, qr/<%= \$b->\{'builtin'\} \? &subs::ui\('Edit as new'\) : &subs::lang\('configure.edit_theme'\) %>/,
 	'preset cards offer Edit as new so Deepjawn can be copied and changed');
 like($tpl, qr/background: \$\('#theme_background'\)\.val\(\),/s,
@@ -116,6 +118,7 @@ like($save_pm, qr/background => \$colour\{'background'\}, panel => \$colour\{'pa
 like($save_pm, qr/text => \$colour\{'text'\},/, 'with the custom text colour');
 like($save_pm, qr/my \$text_size = &subs::theme_safe_text_size\(/, 'and validates the base text size');
 like($save_pm, qr/my \$heading_size = &subs::theme_safe_heading_size\(/, 'and the heading size');
+like($save_pm, qr/my \$small_size = &subs::theme_safe_small_size\(/, 'and the small text size');
 like($manager_tpl, qr/var jawnos_theme_chrome = <%== encode_json\(\$chrome_values\) %>;/,
 	'the manager page seeds a custom theme chrome for the load-time ink pass');
 like($theme_js, qr/function jawnosThemeChromeApply\(chrome\)/,
@@ -133,16 +136,23 @@ like($tpl, qr/function jawnosThemePreviewRestore\(\)/,
 	'with a restore path for the snapshot');
 like($tpl, qr/jawnosThemePreviewState = jawnosThemePreviewSnapshot\(\);/,
 	'opening the editor arms the preview');
-like($tpl, qr/'#theme_background, #theme_panel, #theme_window, #theme_text, #theme_accent, #theme_accent_auto, #theme_text_size, #theme_heading_size', function \(\) \{\s*jawnosThemePreviewQueue\(\);/s,
+like($tpl, qr/'#theme_background, #theme_panel, #theme_window, #theme_text, #theme_accent, #theme_accent_auto, #theme_text_size, #theme_heading_size, #theme_small_size', function \(\) \{\s*jawnosThemePreviewQueue\(\);/s,
 	'editing a colour stroke or type size queues a live preview');
-like($tpl, qr/text: \$\('#theme_text'\)\.val\(\),\s*text_size: \$\('#theme_text_size'\)\.val\(\),\s*heading_size: \$\('#theme_heading_size'\)\.val\(\),/s,
-	'the editor sends the text colour and both sizes to theme_save');
+like($tpl, qr/text: \$\('#theme_text'\)\.val\(\),\s*text_size: \$\('#theme_text_size'\)\.val\(\),\s*heading_size: \$\('#theme_heading_size'\)\.val\(\),\s*small_size: \$\('#theme_small_size'\)\.val\(\),/s,
+	'the editor sends the text colour and all three sizes to theme_save');
 like($tpl, qr/min-height:116px; box-sizing:border-box;/, 'theme cards reserve enough height for the name, meta and edit button');
-like($theme_js, qr/function jawnosThemeTypeApply\(textSize, headingSize\)/,
+like($theme_js, qr/function jawnosThemeTypeApply\(textSize, headingSize, smallSize\)/,
 	'the live repaint has a helper for the theme font sizes');
-like($theme_js, qr/jawnosThemeTypeApply\(bundle\.text_size, bundle\.heading_size\);/, 'and a pushed bundle applies them');
+like($theme_js, qr/jawnosThemeTypeApply\(bundle\.text_size, bundle\.heading_size, bundle\.small_size\);/, 'and a pushed bundle applies them');
 like($manager_tpl, qr/--jawnos-font-size: <%= \$theme_bundle->\{'text_size'\} %>px;/, 'the manager page seeds the theme text size');
-like($manager_tpl, qr/--jawnos-heading-size: <%= \$theme_bundle->\{'heading_size'\} %>px;/, 'and the heading size');
+like($manager_tpl, qr/--jawnos-heading-size: <%= \$theme_bundle->\{'heading_size'\} %>px;/, 'the heading size');
+like($manager_tpl, qr/--jawnos-small-size: <%= \$theme_bundle->\{'small_size'\} %>px;/, 'and the small helper text size');
+my $universal_css = read_file("$root/public/css/universal.css");
+my $configure_tpl = read_file("$root/templates/configure/configure.html.ep");
+like($universal_css, qr/\.jawn_help_body p \{[^}]*font-size: var\(--jawnos-small-size, 12\.5px\)/s,
+	'helper paragraphs under controls follow the small text size');
+like($configure_tpl, qr/\.cfg \.cfg-note \{[^}]*font-size:var\(--jawnos-small-size, 12\.5px\)/s,
+	'configure instruction notes follow the small text size too');
 like($tpl, qr/\$\('#theme_cancel'\)[^\n]*\n\t\tjawnosThemePreviewRestore\(\);/s,
 	'Cancel restores the chosen theme');
 like($tpl, qr/off\('click\.themeui-leave', '\.configure_toggle'\)/,

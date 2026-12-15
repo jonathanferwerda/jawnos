@@ -71,7 +71,7 @@
 		min-width: 0;
 	}
 	.display_card h3 { margin: 0; font-size: 16px; }
-	.display_card .display_note { margin: 0; font-size: 12px; line-height: 1.4; opacity: .75; }
+	.display_card .display_note { margin: 0; font-size: var(--jawnos-small-size, 12px); line-height: 1.4; opacity: .75; }
 	.display_card label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; }
 	.display_card select, .display_card input[type=text] {
 		width: 100%;

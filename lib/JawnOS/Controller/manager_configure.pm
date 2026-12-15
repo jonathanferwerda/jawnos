@@ -822,6 +822,7 @@ sub action_9480 {
 	my $corner = &subs::theme_safe_corner($c->param('corner'));
 	my $text_size = &subs::theme_safe_text_size($c->param('text_size'));
 	my $heading_size = &subs::theme_safe_heading_size($c->param('heading_size'));
+	my $small_size = &subs::theme_safe_small_size($c->param('small_size'));
 	# The broad colour strokes a theme may carry: its desktop background,
 	# panel, window, accent and text colour. Invalid values are dropped rather
 	# than stored.
@@ -837,7 +838,7 @@ sub action_9480 {
 		name => $name, scheme => $scheme, icon_set => $icon_set,
 		cursor_set => $cursor_set, texture => $texture, wallpaper => $wallpaper,
 		font => $font, corner => $corner,
-		text_size => $text_size, heading_size => $heading_size,
+		text_size => $text_size, heading_size => $heading_size, small_size => $small_size,
 		background => $colour{'background'}, panel => $colour{'panel'},
 		window => $colour{'window'}, accent => $colour{'accent'},
 		text => $colour{'text'},

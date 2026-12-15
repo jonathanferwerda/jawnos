@@ -39,7 +39,7 @@
 #intelligence .intelligence_card { border: 1px solid var(--line); border-radius: calc(var(--jawnos-corner, 12px) * .6); padding: 10px 12px; background: var(--panel-2, var(--panel)); min-width: 0; }
 #intelligence .intelligence_card h4 { margin: 0 0 6px; font-size: 14px; opacity: .8; }
 #intelligence .intelligence_value { font-size: 24px; font-weight: 600; font-variant-numeric: tabular-nums; }
-#intelligence .intelligence_sub { font-size: 13px; opacity: .72; }
+#intelligence .intelligence_sub { font-size: var(--jawnos-small-size, 13px); opacity: .72; }
 #intelligence .intelligence_columns { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-start; }
 #intelligence .intelligence_columns > .intelligence_card { flex: 1 1 240px; }
 #intelligence .intelligence_bar { height: 8px; border-radius: 999px; background: var(--line); overflow: hidden; margin: 8px 0 4px; }

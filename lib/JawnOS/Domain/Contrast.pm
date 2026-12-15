@@ -267,6 +267,14 @@ sub theme_safe_heading_size {
 	return $n;
 }
 
+sub theme_safe_small_size {
+	my ($value) = @_;
+	return '' unless defined $value && !ref $value && $value =~ /^\s*(\d{1,2})\s*(?:px)?\s*$/;
+	my $n = $1 + 0;
+	return '' if $n < 10 || $n > 18;
+	return $n;
+}
+
 # A wallpaper a theme may name. It is a still from one of the wallpaper
 # manifests, a house picture, or plain; a theme cannot follow another theme and
 # shuffle would make its dressing move under it, so both are refused. The shape
@@ -477,6 +485,7 @@ sub theme_bundle {
 		text       => $text,
 		text_size  => &theme_safe_text_size($theme->{'text_size'}),
 		heading_size => &theme_safe_heading_size($theme->{'heading_size'}),
+		small_size => &theme_safe_small_size($theme->{'small_size'}),
 		custom     => $has_custom,
 		palette    => $palette,
 		icon_set   => $icon_set,
@@ -518,7 +527,7 @@ sub active_theme_bundle {
 	if (defined $running && length $running) {
 		my $over = &theme_bundle($running);
 		my %merged = %{$system};
-		foreach my $key ( qw/scheme background panel panel_2 window line ink ink_muted text text_size heading_size palette custom icon_set cursor_set texture font corner accent wallpaper name/ ) {
+		foreach my $key ( qw/scheme background panel panel_2 window line ink ink_muted text text_size heading_size small_size palette custom icon_set cursor_set texture font corner accent wallpaper name/ ) {
 			$merged{$key} = $over->{$key} if defined $over->{$key} && length $over->{$key};
 		}
 		$merged{'slug'} = &theme_canonical($running);
@@ -892,6 +901,7 @@ sub appointment_theme_push {
 	my $accent = $bundle->{'accent'} || '';
 	my $text_size = $bundle->{'text_size'} // '';
 	my $heading_size = $bundle->{'heading_size'} // '';
+	my $small_size = $bundle->{'small_size'} // '';
 	my $signature = &theme_signature();
 	my $base_signature = &theme_base_signature($signature);
 	my %send = (
@@ -907,6 +917,7 @@ sub appointment_theme_push {
 		accent => $accent,
 		text_size => $text_size,
 		heading_size => $heading_size,
+		small_size => $small_size,
 		custom => $bundle->{'custom'} ? 1 : 0,
 		signature => $signature,
 		base_signature => $base_signature,
@@ -970,7 +981,7 @@ sub theme_signature {
 	my $corner = $bundle->{'slug'} ? &corner_radius() . 'px' : '';
 	my $accent = $bundle->{'accent'} || '';
 	my @custom = $bundle->{'custom'} ? ( $bundle->{'panel'} // '', $bundle->{'window'} // '', $bundle->{'text'} // '' ) : ();
-	my @type = ( $bundle->{'text_size'} // '', $bundle->{'heading_size'} // '' );
+	my @type = ( $bundle->{'text_size'} // '', $bundle->{'heading_size'} // '', $bundle->{'small_size'} // '' );
 	return join '|', map { defined $_ ? $_ : '' } ( $bg, &icon_set(), &cursor_set(), &cursor_size(), &texture_name(), $font, $corner, $accent, @custom, @type );
 }
 

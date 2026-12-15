@@ -73,9 +73,9 @@
 	.network_vpn_card { align-items:flex-start; }
 	.network_vpn_card h5 { margin:0 0 2px; font-size:13px; }
 	.network_vpn_line { font-size:12px; opacity:.85; }
-	.network_dev_note { font-size:11px; opacity:.7; margin:8px 0 0; }
+	.network_dev_note { font-size:var(--jawnos-small-size, 11px); opacity:.7; margin:8px 0 0; }
 	.network_manage_row { display:flex; align-items:center; gap:8px; font-size:13px; }
-	.network_manage_text { font-size:11px; opacity:.7; margin:6px 0 0; }
+	.network_manage_text { font-size:var(--jawnos-small-size, 11px); opacity:.7; margin:6px 0 0; }
 	#network_manager_note { display:block; font-size:12px; opacity:.85; margin:6px 0 0; }
 	#network_manager_note div { margin:2px 0 0; }
 	#network_profiles_list { max-height:260px; overflow-y:auto; }

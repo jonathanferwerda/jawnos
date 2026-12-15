@@ -237,7 +237,7 @@ function jawnosThemeChromeApply(chrome) {
 // A theme's two type sizes ride root custom properties so body text/controls
 // and headings/window titles scale without a reload. Out-of-range or empty
 // values clear the property and return to the desk's normal size.
-function jawnosThemeTypeApply(textSize, headingSize) {
+function jawnosThemeTypeApply(textSize, headingSize, smallSize) {
 	if (!document.documentElement) { return; }
 	var root = document.documentElement.style;
 	var ts = parseInt(textSize, 10);
@@ -246,6 +246,9 @@ function jawnosThemeTypeApply(textSize, headingSize) {
 	var hs = parseInt(headingSize, 10);
 	if (hs >= 14 && hs <= 40) { root.setProperty('--jawnos-heading-size', hs + 'px'); }
 	else { root.removeProperty('--jawnos-heading-size'); }
+	var ss = parseInt(smallSize, 10);
+	if (ss >= 10 && ss <= 18) { root.setProperty('--jawnos-small-size', ss + 'px'); }
+	else { root.removeProperty('--jawnos-small-size'); }
 }
 function jawnosApplyInk(accentOverride, keepExisting) {
 	var bg = '';
@@ -457,8 +460,8 @@ function jawnosThemeBundleApply(bundle, appt) {
 	if (bundle.font) {
 		document.documentElement.style.setProperty('--jawnos-font', bundle.font);
 	}
-	if ('text_size' in bundle || 'heading_size' in bundle) {
-		jawnosThemeTypeApply(bundle.text_size, bundle.heading_size);
+	if ('text_size' in bundle || 'heading_size' in bundle || 'small_size' in bundle) {
+		jawnosThemeTypeApply(bundle.text_size, bundle.heading_size, bundle.small_size);
 	}
 	if (bundle.corner) {
 		window.jawnos_theme_corner = bundle.corner;

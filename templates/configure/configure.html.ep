@@ -27,7 +27,7 @@
 	.cfg h2 { font-size:var(--jawnos-heading-size, 22px); margin:2px 0 10px; }
 	.cfg h3 { font-size:calc(var(--jawnos-heading-size, 20px) * .85); margin:16px 0 8px; }
 	.cfg h4 { font-size:calc(var(--jawnos-heading-size, 20px) * .75); margin:14px 0 6px; }
-	.cfg .cfg-note { opacity:.75; font-size:12.5px; line-height:1.4; margin:0 0 12px; }
+	.cfg .cfg-note { opacity:.75; font-size:var(--jawnos-small-size, 12.5px); line-height:1.4; margin:0 0 12px; }
 	.cfg-card { border:1px solid var(--line); border-radius:var(--jawnos-corner, 10px); background:var(--panel-2, var(--panel)); padding:10px 12px; margin:0 0 12px; }
 	.cfg-row { display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin:7px 0; }
 	.cfg-row > label, .cfg-label { flex:0 0 auto; min-width:150px; font-size:13px; opacity:.85; }
