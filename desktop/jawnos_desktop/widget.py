@@ -14,6 +14,7 @@ authenticated manager client and rasterized with the native cairo rig
 the same `/manager/sound/wake` reading the Sound app and taskbar use.
 """
 
+import base64
 import cairo
 import datetime
 import gi
@@ -29,6 +30,7 @@ import signal
 import sqlite3
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import urllib.parse
@@ -459,6 +461,95 @@ def save_layout(left, top, spots=None, manual=False):
         pass
 
 
+# --- the circled-area gesture ---------------------------------------------
+# While the face is dragged, the pointer trail is watched for a circle: the
+# cumulative heading change is the sweep. At 90 degrees the fitted circle
+# starts being drawn; at 330 degrees net sweep the circle is complete and
+# the bounding box of the trail is the area he looks at. This mirrors
+# thejawnCompanionCircle* in the WebUI companion and the Android overlay's
+# native drag tracker; keep the thresholds in step.
+CIRCLE_START_DEG = 90.0
+CIRCLE_COMPLETE_DEG = 330.0
+CIRCLE_MIN_STEP = 4.0
+CIRCLE_MIN_SPAN = 40.0
+
+
+def circle_new(step=CIRCLE_MIN_STEP):
+    return {"points": [], "sweep": 0.0, "heading": None,
+            "started": False, "complete": False, "step": float(step)}
+
+
+def circle_box(state):
+    pts = (state or {}).get("points") or []
+    if not pts:
+        return None
+    xs = [pt[0] for pt in pts]
+    ys = [pt[1] for pt in pts]
+    return (min(xs), min(ys), max(xs), max(ys))
+
+
+def circle_add(state, x, y):
+    if not state:
+        return state
+    pts = state["points"]
+    if pts:
+        lx, ly = pts[-1]
+        dx, dy = float(x) - lx, float(y) - ly
+        if math.hypot(dx, dy) < state["step"]:
+            return state
+        heading = math.atan2(dy, dx)
+        if state["heading"] is not None:
+            delta = heading - state["heading"]
+            while delta > math.pi:
+                delta -= 2 * math.pi
+            while delta < -math.pi:
+                delta += 2 * math.pi
+            state["sweep"] += math.degrees(delta)
+        state["heading"] = heading
+    pts.append((float(x), float(y)))
+    box = circle_box(state)
+    span = max(box[2] - box[0], box[3] - box[1]) if box else 0.0
+    if abs(state["sweep"]) >= CIRCLE_START_DEG and span >= CIRCLE_MIN_SPAN:
+        state["started"] = True
+    if state["started"] and abs(state["sweep"]) >= CIRCLE_COMPLETE_DEG:
+        state["complete"] = True
+    return state
+
+
+def circle_fit(points):
+    """Algebraic (Kasa) circle fit: (cx, cy, r) or None when degenerate."""
+    pts = list(points or [])
+    n = len(pts)
+    if n < 8:
+        return None
+    sx = sum(pt[0] for pt in pts)
+    sy = sum(pt[1] for pt in pts)
+    sxx = sum(pt[0] ** 2 for pt in pts)
+    syy = sum(pt[1] ** 2 for pt in pts)
+    sxy = sum(pt[0] * pt[1] for pt in pts)
+    sz = sum(pt[0] ** 2 + pt[1] ** 2 for pt in pts)
+    sxz = sum(pt[0] * (pt[0] ** 2 + pt[1] ** 2) for pt in pts)
+    syz = sum(pt[1] * (pt[0] ** 2 + pt[1] ** 2) for pt in pts)
+    a = [[sxx, sxy, sx, sxz], [sxy, syy, sy, syz], [sx, sy, float(n), sz]]
+    for i in range(3):
+        piv = max(range(i, 3), key=lambda r: abs(a[r][i]))
+        if abs(a[piv][i]) < 1e-9:
+            return None
+        a[i], a[piv] = a[piv], a[i]
+        div = a[i][i]
+        a[i] = [v / div for v in a[i]]
+        for r in range(3):
+            if r != i:
+                factor = a[r][i]
+                a[r] = [v - factor * w for v, w in zip(a[r], a[i])]
+    cx, cy = a[0][3] / 2.0, a[1][3] / 2.0
+    rad_sq = a[2][3] + (a[0][3] ** 2 + a[1][3] ** 2) / 4.0
+    if rad_sq <= 0:
+        return None
+    return (cx, cy, math.sqrt(rad_sq))
+
+
+
 class FloatingJawn:
     def __init__(self, log, desktop_pid=0):
         self.log = log
@@ -500,6 +591,9 @@ class FloatingJawn:
         self.drag_last_y = 0.0
         self.drag_left = 0
         self.drag_top = 0
+        self.circle = None
+        self.circle_window = None
+        self.circle_area = None
         self.stop_event = threading.Event()
         self.layout_lock = threading.Lock()
         self.layout = {}
@@ -1314,6 +1408,7 @@ class FloatingJawn:
         self.drag_last_y = event.y_root
         self.drag_left = x
         self.drag_top = y
+        self.circle = circle_new()
         return True
 
     def _on_face_motion(self, _widget, event):
@@ -1339,6 +1434,9 @@ class FloatingJawn:
         left, top = self._drag_target(event.x_root, event.y_root)
         self.drag_left = left
         self.drag_top = top
+        circle_add(self.circle, event.x_root, event.y_root)
+        if self.circle and self.circle["started"]:
+            self._circle_draw()
         if self.bubble.get_visible():
             # An open bubble must still fit beside him while he is dragged,
             # so it flips to the side of him that has room. Flip first, then
@@ -1353,6 +1451,14 @@ class FloatingJawn:
         return True
 
     def _on_face_release(self, _widget, _event):
+        circled = self.circle if (self.circle and self.circle["complete"]) else None
+        if self.circle and self.circle["started"]:
+            self._circle_hide()
+        if circled and self.drag and self.drag_moved:
+            self.drag = None
+            self.circle = None
+            self._circle_look(circled)
+            return True
         if self.drag and self.drag_moved:
             _sx, _sy, ox, oy = self.drag
             duration = max(0.001, time.time() - self.drag_started_at)
@@ -1402,7 +1508,165 @@ class FloatingJawn:
         elif self.drag:
             self._tap()
         self.drag = None
+        self.circle = None
         return True
+
+    # ---- the circled-area look -------------------------------------------
+
+    def _circle_draw(self):
+        """Show/refresh the glass-wide drawing of the circle being drawn."""
+        try:
+            if self.circle_window is None:
+                win = Gtk.Window(type=Gtk.WindowType.POPUP)
+                win.set_title("circle")
+                win.set_decorated(False)
+                win.set_resizable(False)
+                win.set_accept_focus(False)
+                win.set_focus_on_map(False)
+                win.set_can_focus(False)
+                win.set_keep_above(True)
+                win.set_type_hint(Gdk.WindowTypeHint.NOTIFICATION)
+                win.set_app_paintable(True)
+                area = Gtk.DrawingArea()
+                area.connect("draw", self._draw_circle)
+                win.add(area)
+                screen = win.get_screen()
+                win.move(0, 0)
+                win.resize(screen.get_width(), screen.get_height())
+                self.circle_window = win
+                self.circle_area = area
+                win.show_all()
+            self.circle_window.show()
+            if self.circle_area is not None:
+                self.circle_area.queue_draw()
+        except Exception:
+            self.log.exception("circle overlay failed")
+
+    def _draw_circle(self, _area, cr):
+        state = self.circle
+        if not state:
+            return False
+        cr.set_source_rgba(0.92, 0.96, 0.0, 1.0)
+        cr.set_line_width(3)
+        pts = state["points"]
+        if len(pts) >= 2:
+            cr.move_to(pts[0][0], pts[0][1])
+            for pt in pts[1:]:
+                cr.line_to(pt[0], pt[1])
+            cr.stroke()
+        fit = circle_fit(pts)
+        if fit:
+            cx, cy, radius = fit
+            cr.set_dash([10, 7])
+            cr.arc(cx, cy, radius, 0, 2 * math.pi)
+            cr.stroke()
+            cr.set_dash([])
+        return False
+
+    def _circle_hide(self):
+        try:
+            if self.circle_window is not None:
+                self.circle_window.hide()
+        except Exception:
+            pass
+
+    def _circle_look(self, state):
+        """A completed circle: snapshot its box and ask vision, off-thread.
+
+        The face and the drawing hide for the grab so neither is in the
+        picture; the answer lands in the speech bubble."""
+        box = circle_box(state)
+        if box is None:
+            return
+        self.show_bubble("Looking\u2026", seconds=30)
+        try:
+            self.window.hide()
+        except Exception:
+            pass
+        threading.Thread(target=self._circle_look_thread, args=(box,),
+                         daemon=True).start()
+        GLib.timeout_add(5000, self._circle_reshow)
+
+    def _circle_reshow(self):
+        try:
+            if self.window and not self.stop_event.is_set():
+                self.window.show()
+        except Exception:
+            pass
+        return False
+
+    def _circle_look_thread(self, box):
+        text = "I could not look at that just now."
+        try:
+            image = self._circle_capture(box)
+            if image:
+                answer = self.client.post_form(
+                    "/manager/sound/wake/look", {"image": image}, timeout=90)
+                if isinstance(answer, dict):
+                    text = str(answer.get("text") or answer.get("error") or text)
+        except Exception:
+            self.log.exception("circle look failed")
+        GLib.idle_add(self._circle_answer, text)
+
+    def _circle_answer(self, text):
+        self._circle_reshow()
+        self.show_bubble(text, seconds=60)
+        return False
+
+    def _circle_capture(self, box):
+        """Grab this display and crop to the circle's box (base64 PNG/WebP).
+
+        The same tool ladder as the manager's own screen grab: ImageMagick
+        import, scrot, gnome-screenshot, or grim under Wayland. None of
+        them is a hard dependency: no tool means no snapshot."""
+        x0, y0, x1, y1 = (int(round(v)) for v in box)
+        width = max(1, x1 - x0)
+        height = max(1, y1 - y0)
+        tmpdir = tempfile.mkdtemp(prefix="jawnos-circle-")
+        png = os.path.join(tmpdir, "screen.png")
+        cmds = []
+        imp = shutil.which("import")
+        scrot = shutil.which("scrot")
+        gnome = shutil.which("gnome-screenshot")
+        grim = shutil.which("grim")
+        if imp:
+            cmds.append([imp, "-window", "root", png])
+        if scrot:
+            cmds.append([scrot, "-o", png])
+        if gnome:
+            cmds.append([gnome, "-f", png])
+        if grim and os.environ.get("WAYLAND_DISPLAY"):
+            cmds.append([grim, png])
+        grabbed = False
+        for cmd in cmds:
+            try:
+                subprocess.run(cmd, stdout=subprocess.DEVNULL,
+                               stderr=subprocess.DEVNULL, timeout=20, check=False)
+            except Exception:
+                continue
+            if os.path.exists(png) and os.path.getsize(png) > 0:
+                grabbed = True
+                break
+        if not grabbed:
+            return None
+        conv = shutil.which("magick") or shutil.which("convert")
+        out = png
+        if conv:
+            cropped = os.path.join(tmpdir, "crop.png")
+            try:
+                subprocess.run([conv, png, "-crop", "%dx%d+%d+%d" % (width, height, x0, y0),
+                                "+repage", "-resize", "1024x1024>", cropped],
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                               timeout=20, check=False)
+                if os.path.exists(cropped) and os.path.getsize(cropped) > 0:
+                    out = cropped
+            except Exception:
+                pass
+        try:
+            with open(out, "rb") as fh:
+                return base64.b64encode(fh.read()).decode("ascii")
+        except OSError:
+            return None
 
     def _tap(self):
         """A single tap shows the status; a second inside the beat listens.

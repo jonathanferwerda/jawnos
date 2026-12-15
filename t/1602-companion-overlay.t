@@ -67,6 +67,9 @@ unlike($js, qr{thejawnOverlayLayoutTick|thejawnOverlayVoiceTick},
 unlike($js, qr{thejawnOverlayBlockedSince}, 'a blocked face moves without the old settle delay');
 like($js, qr{thejawnOverlayLastMove < 300}, 'the move throttle is short enough to feel immediate');
 like($js, qr{metrics\.dragging}, 'the overlay never relocates him while a native drag is in flight');
+like(read_file("$root/lib/JawnOS/Routes/manager_sound.pm"), qr{53061.*wake/look}, 'the look route is registered');
+like(read_file("$root/lib/JawnOS/Controller/manager_sound.pm"), qr{sub action_53061}, 'the look route has its action');
+like(read_file("$root/lib/JawnOS/Controller/manager_sound.pm"), qr/visual_assistant/, 'the look route asks the vision role');
 like($js, qr{/manager/sound/wake/companion\?state=1}, 'the overlay follows the Health change');
 like($js, qr{state\.version \|\| ''}, 'the overlay reloads when the jawnos version changes, so a new renderer arrives');
 like($js, qr{JawnCompanion}, 'the overlay talks to the native window');

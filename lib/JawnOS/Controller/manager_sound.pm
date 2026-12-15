@@ -613,6 +613,104 @@ sub action_53058 {
 	$c->render(template => 'persona/overlay', reading => $reading, face_args => \%args);
 }
 
+# POST /manager/sound/wake/look - the circled-area snapshot answer. A
+# completed circle drawn while dragging the companion sends either a cropped
+# image (`image`, base64, captured on the client: the GTK widget's own screen
+# grab, the Android manager page) or a region as fractions of the glass
+# (`x`,`y`,`w`,`h` in 0..1; the WebUI, whose manager host's screen is grabbed
+# here). Either way the house Vision role reads the crop and the caller puts
+# the reply in the speech bubble. No image and no usable region is an error
+# the bubble shows, never a silent empty answer.
+sub companion_look_crop {
+	my ($grab, $fx, $fy, $fw, $fh) = @_;
+	# Crop the (already resized) server grab to the circled fractions.
+	# Any failure hands back the full grab: a wider answer beats none.
+	my $w = defined $grab->{'width'} ? int($grab->{'width'}) : 0;
+	my $h = defined $grab->{'height'} ? int($grab->{'height'}) : 0;
+	return $grab unless $w > 8 && $h > 8;
+	my ($x, $y, $cw, $ch);
+	$x = int($fx * $w); $y = int($fy * $h);
+	$cw = int($fw * $w); $ch = int($fh * $h);
+	$x = 0 if $x < 0; $y = 0 if $y < 0;
+	$cw = $w - $x if $x + $cw > $w;
+	$ch = $h - $y if $y + $ch > $h;
+	return $grab unless $cw >= 8 && $ch >= 8;
+	my $conv = `command -v magick 2>/dev/null` =~ /\S/ ? 'magick' : (`command -v convert 2>/dev/null` =~ /\S/ ? 'convert' : '');
+	return $grab unless length $conv;
+	require File::Temp;
+	require MIME::Base64;
+	my $dir = File::Temp::tempdir('jawnos-look-XXXXXX', TMPDIR => 1, CLEANUP => 1);
+	return $grab unless $dir && -d $dir;
+	my $src = "$dir/src.webp";
+	my $dst = "$dir/crop.webp";
+	my $raw = MIME::Base64::decode_base64($grab->{'data'} // '');
+	return $grab unless length $raw;
+	open(my $sfh, '>:raw', $src) or return $grab;
+	print $sfh $raw;
+	close $sfh;
+	my $run = eval { &subs::subprocessor_command([$conv, $src, '-crop', "${cw}x${ch}+${x}+${y}", '+repage', '-resize', '1024x1024>', $dst], { name => 'look crop', stdout => 'capture', stderr => 'stdout', warranty => '20s' }) };
+	return $grab unless ref $run eq 'HASH' && -s $dst;
+	$raw = '';
+	if (open(my $cfh, '<:raw', $dst)) { local $/; $raw = <$cfh> // ''; close $cfh; }
+	return $grab unless length $raw;
+	return { ok => 1, mime => 'image/webp', data => MIME::Base64::encode_base64($raw, ''), width => $cw, height => $ch };
+}
+
+sub action_53061 {
+	my $c = shift;
+	my $fail = sub {
+		my ($err) = @_;
+		$c->render(json => { ok => 0, error => ($err && length $err ? $err : 'I could not look at that area.') });
+	};
+	my $image = $c->param('image') // '';
+	my $grab;
+	if ($image =~ /\S/) {
+		$image =~ s{^data:image/[^;]+;base64,}{};
+		require MIME::Base64;
+		my $raw = eval { MIME::Base64::decode_base64($image) } // '';
+		return $fail->('that snapshot was not readable') unless length($raw) >= 100;
+		return $fail->('that snapshot is too large') if length($raw) > 8 * 1024 * 1024;
+		$grab = { ok => 1, mime => 'image/png', data => MIME::Base64::encode_base64($raw, '') };
+	}
+	else {
+		my $num = sub {
+			my ($v, $d) = @_;
+			my $n = defined $v ? $v + 0 : $d;
+			$n = $d unless $n == $n;    # NaN guard without a module
+			return $n < 0 ? 0 : ($n > 1 ? 1 : $n);
+		};
+		my $fx = $num->($c->param('x'), 0);
+		my $fy = $num->($c->param('y'), 0);
+		my $fw = $num->($c->param('w'), 0);
+		my $fh = $num->($c->param('h'), 0);
+		return $fail->('circle that area again - I did not get a region to look at') unless $fw > 0.01 && $fh > 0.01;
+		$grab = eval { &subs::coding_screen_grab({}) } || { ok => 0, error => 'screen capture failed' };
+		return $fail->($grab->{'error'} // 'screen capture failed on this machine')
+			unless ref $grab eq 'HASH' && $grab->{'ok'};
+		$grab = companion_look_crop($grab, $fx, $fy, $fw, $fh);
+	}
+	my $question = (defined $c->param('question') && !ref $c->param('question')) ? "$c->param('question')" : '';
+	$question =~ s/^\s+|\s+$//g;
+	$question = 'The person drew a circle around this area of their screen. Say what is in the circled area: name the window, app or page, describe what it shows, and transcribe the key visible words exactly. Be concise and factual; do not guess text you cannot read.'
+		unless length $question;
+	my ($text, $err);
+	eval {
+		($text, $err) = &subs::ai_chat_role(
+			'visual_assistant',
+			[ { role => 'system', content => 'You look at a cropped area of a computer screen that the person circled and report exactly what is visible there. Be concise and factual.' },
+			  { role => 'user', content => $question,
+			    images => [ { data => $grab->{'data'}, mime => ($grab->{'mime'} || 'image/png') } ] } ],
+			&subs::ai_role_thinking_effective('visual_assistant')
+		);
+		1;
+	} or do { $err = "$@" unless length($err // ''); };
+	$text = defined $text ? "$text" : '';
+	$text =~ s/^\s+|\s+$//g;
+	if (length $text > 1500) { $text = substr($text, 0, 1500) . '...'; }
+	return $fail->(length($err // '') ? $err : 'the vision model returned nothing') unless length $text;
+	$c->render(json => { ok => 1, text => $text });
+}
+
 # POST /manager/sound/wake/surface - choose where this machine shows Jawn:
 # the in-page WebUI companion or the native desktop overlay. The setting is
 # per-machine; the marker file is what the desktop app reads at launch.

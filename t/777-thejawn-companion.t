@@ -208,6 +208,10 @@ like($record_area, qr/thejawnCompanionFreeSpot\(/, 'a drop is checked for clear 
 like($record_area, qr/if \(clear\) \{[\s\S]*thejawnCompanionRememberArea/, 'a drop clear of windows and clickables joins the usual spots');
 like($record_area, qr/thejawnCompanionClampedSpot/, 'a drop over a window or control is still kept as the manual spot');
 like($companion, qr/function thejawnCompanionHeld/, 'a press in flight is recognised from pointerdown, not only past the drag threshold');
+like($companion, qr/function thejawnCompanionCircleAdd/, 'the drag trail feeds the circle tracker');
+like($companion, qr/THEJAWN_CIRCLE_START_DEG = 90/, 'drawing starts at 90 degrees of sweep');
+like($companion, qr/thejawnCompanionCircleLook\(el, circled\)/, 'a completed circle looks instead of dropping');
+like($companion, qr{/manager/sound/wake/look}, 'the circled area is sent to the look route');
 like($companion, qr/var manualHold = !!plan\.manual;/, 'a person\'s drop holds over the soft preference');
 like($companion, qr/^function thejawnCompanionStepSpot\s*\(/m, 'the one-step landing helper is top-level');
 like($companion, qr/var home = thejawnCompanionAreaHome\(thejawnCompanionAreas, geometry\);/, 'the dodge looks at the usual spots before it moves');
@@ -555,6 +559,31 @@ var pickSoft = sandbox.thejawnCompanionAreaHome(softAreas, { w:72,h:86,vw:800,vh
 check(pickSoft && pickSoft.left === 500 && pickSoft.soft === false, 'a clear area beats a more-used soft one');
 var onlySoft = sandbox.thejawnCompanionAreaHome(softAreas, { w:72,h:86,vw:800,vh:600,limit:0,bar:40, soft:[{left:0,top:0,right:800,bottom:600}] });
 check(onlySoft && onlySoft.left === 100 && onlySoft.soft === true, 'the most-used soft area is used when nothing is clear');
+/* the circled-area gesture: heading sweep over the drag trail */
+function circleTrail(cx, cy, r, deg, n) {
+	var pts = [];
+	for (var i = 0; i < n; i++) {
+		var a = deg * Math.PI / 180 * i / (n - 1);
+		pts.push({ x: cx + r * Math.cos(a), y: cy + r * Math.sin(a) });
+	}
+	return pts;
+}
+var circ = sandbox.thejawnCompanionCircleNew();
+var arc90 = circleTrail(400, 300, 150, 110, 44);
+for (var ci = 0; ci < arc90.length; ci++) { sandbox.thejawnCompanionCircleAdd(circ, arc90[ci].x, arc90[ci].y); }
+check(circ.started === true && circ.complete === false, 'a past-quarter trail starts drawing at 90 degrees: sweep ' + circ.sweep.toFixed(1));
+var circFull = sandbox.thejawnCompanionCircleNew();
+var arc360 = circleTrail(400, 300, 150, 360, 140);
+for (var cj = 0; cj < arc360.length; cj++) { sandbox.thejawnCompanionCircleAdd(circFull, arc360[cj].x, arc360[cj].y); }
+check(circFull.complete === true, 'a full-circle trail completes: sweep ' + circFull.sweep.toFixed(1));
+var circFit = sandbox.thejawnCompanionCircleFit(circFull.points);
+check(circFit && Math.abs(circFit.cx - 400) < 5 && Math.abs(circFit.cy - 300) < 5 && Math.abs(circFit.r - 150) < 5,
+	'the fitted circle matches the drawn circle: ' + JSON.stringify(circFit));
+var circLine = sandbox.thejawnCompanionCircleNew();
+for (var ck = 0; ck < 100; ck++) { sandbox.thejawnCompanionCircleAdd(circLine, 100 + ck * 5, 300); }
+check(circLine.started === false && circLine.complete === false, 'a straight drag never starts a circle');
+var circBox = sandbox.thejawnCompanionCircleBox(circFull);
+check(circBox && circBox.w > 280 && circBox.h > 280, 'the circle box spans the drawn area: ' + JSON.stringify(circBox));
 var softManual = sandbox.thejawnCompanionHomeTarget({left:100,top:100}, softAreas, { w:72,h:86,vw:800,vh:600,limit:0,bar:40, soft:[textBox] });
 check(softManual && softManual.spot.left === 100 && softManual.manual && softManual.manual.left === 100, 'a manual drop on text holds and counts');
 var gaze = sandbox.thejawnCompanionGaze({left:300,top:200,width:72,height:86}, 800, 600, 800, 600);

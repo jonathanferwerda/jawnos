@@ -687,6 +687,104 @@ function thejawnCompanionCornerSpot(corner, w, h, vw, vh, limit, bar, showW, sho
 	return { left: Math.round(left), top: Math.round(top) };
 }
 
+/* --- the circled-area gesture ---------------------------------------------
+   While he is dragged, the pointer trail is watched for a circle: the
+   cumulative heading change (the path's turning) is the sweep. At 90
+   degrees of sweep the gesture is a circle being drawn, and the fitted
+   circle starts to be drawn on the glass; at 330 degrees net sweep the
+   circle is complete and the area inside its bounding box is what he looks
+   at. Samples closer than a few pixels are dropped, so a shaky hand does
+   not inflate the sweep. Pure, so t/777 drives it in a node sandbox. */
+var THEJAWN_CIRCLE_START_DEG = 90;
+var THEJAWN_CIRCLE_COMPLETE_DEG = 330;
+var THEJAWN_CIRCLE_MIN_STEP = 4;
+var THEJAWN_CIRCLE_MIN_SPAN = 40;
+
+function thejawnCompanionCircleNew(stepPx) {
+	return { points: [], sweep: 0, lastHeading: null, started: false, complete: false,
+		step: Math.max(1, thejawnCompanionNum(stepPx, THEJAWN_CIRCLE_MIN_STEP)) };
+}
+
+function thejawnCompanionCircleBox(state) {
+	var pts = (state && state.points) || [];
+	if (!pts.length) { return null; }
+	var minX = pts[0].x, maxX = pts[0].x, minY = pts[0].y, maxY = pts[0].y;
+	for (var i = 1; i < pts.length; i++) {
+		if (pts[i].x < minX) { minX = pts[i].x; }
+		if (pts[i].x > maxX) { maxX = pts[i].x; }
+		if (pts[i].y < minY) { minY = pts[i].y; }
+		if (pts[i].y > maxY) { maxY = pts[i].y; }
+	}
+	return { left: minX, top: minY, right: maxX, bottom: maxY,
+		w: maxX - minX, h: maxY - minY };
+}
+
+function thejawnCompanionCircleAdd(state, x, y) {
+	if (!state) { return state; }
+	var px = thejawnCompanionNum(x, NaN), py = thejawnCompanionNum(y, NaN);
+	if (!isFinite(px) || !isFinite(py)) { return state; }
+	var pts = state.points;
+	if (pts.length) {
+		var last = pts[pts.length - 1];
+		var dx0 = px - last.x, dy0 = py - last.y;
+		if (Math.sqrt(dx0 * dx0 + dy0 * dy0) < state.step) { return state; }
+		var heading = Math.atan2(dy0, dx0);
+		if (state.lastHeading !== null && state.lastHeading !== undefined) {
+			var d = heading - state.lastHeading;
+			while (d > Math.PI) { d -= 2 * Math.PI; }
+			while (d < -Math.PI) { d += 2 * Math.PI; }
+			state.sweep += d * 180 / Math.PI;
+		}
+		state.lastHeading = heading;
+	}
+	pts.push({ x: px, y: py });
+	var box = thejawnCompanionCircleBox(state);
+	var span = box ? Math.max(box.w, box.h) : 0;
+	if (Math.abs(state.sweep) >= THEJAWN_CIRCLE_START_DEG && span >= THEJAWN_CIRCLE_MIN_SPAN) {
+		state.started = true;
+	}
+	if (state.started && Math.abs(state.sweep) >= THEJAWN_CIRCLE_COMPLETE_DEG) {
+		state.complete = true;
+	}
+	return state;
+}
+
+/* Algebraic (Kasa) circle fit over the trail points: centre and radius of
+   the circle being drawn, or null when the trail does not carry one yet. */
+function thejawnCompanionCircleFit(points) {
+	var pts = points || [];
+	var n = pts.length;
+	if (n < 8) { return null; }
+	var sx = 0, sy = 0, sxx = 0, syy = 0, sxy = 0, sz = 0, sxz = 0, syz = 0, i;
+	for (i = 0; i < n; i++) {
+		var x = pts[i].x, y = pts[i].y, z = x * x + y * y;
+		sx += x; sy += y; sxx += x * x; syy += y * y; sxy += x * y;
+		sz += z; sxz += x * z; syz += y * z;
+	}
+	var a = [
+		[sxx, sxy, sx, sxz],
+		[sxy, syy, sy, syz],
+		[sx, sy, n, sz]
+	];
+	for (i = 0; i < 3; i++) {
+		var piv = i;
+		for (var r = i + 1; r < 3; r++) { if (Math.abs(a[r][i]) > Math.abs(a[piv][i])) { piv = r; } }
+		if (Math.abs(a[piv][i]) < 1e-9) { return null; }
+		if (piv !== i) { var t = a[i]; a[i] = a[piv]; a[piv] = t; }
+		var div = a[i][i];
+		for (var j = i; j < 4; j++) { a[i][j] /= div; }
+		for (var r2 = 0; r2 < 3; r2++) {
+			if (r2 === i) { continue; }
+			var f = a[r2][i];
+			for (var j2 = i; j2 < 4; j2++) { a[r2][j2] -= f * a[i][j2]; }
+		}
+	}
+	var cx = a[0][3] / 2, cy = a[1][3] / 2;
+	var radSq = a[2][3] + (a[0][3] * a[0][3] + a[1][3] * a[1][3]) / 4;
+	if (!(radSq > 0) || !isFinite(cx) || !isFinite(cy)) { return null; }
+	return { cx: cx, cy: cy, r: Math.sqrt(radSq) };
+}
+
 /* What a drag does to him: happy when slow, dizzy at a medium pace, sick at
    speed, and raging once it has lasted ten seconds. Pure. */
 function thejawnCompanionDragReaction(speed, held) {
@@ -1412,6 +1510,74 @@ function thejawnCompanionToggle() {
 	return thejawnCompanionOpen();
 }
 
+/* The circle being drawn, on a glass-wide overlay that never takes a
+   pointer: the person's trail, and the fitted circle once the trail's
+   sweep passes 90 degrees. */
+function thejawnCompanionCircleOverlayEl() {
+	var o = $('#thejawn_circle_overlay');
+	if (!o.length) {
+		o = $('<div id="thejawn_circle_overlay" style="position:fixed;left:0;top:0;right:0;bottom:0;pointer-events:none;z-index:10060"></div>');
+		$('body').append(o);
+	}
+	return o;
+}
+
+function thejawnCompanionCircleDraw(state) {
+	var o = thejawnCompanionCircleOverlayEl();
+	var pts = (state && state.points) || [];
+	var points = '';
+	for (var i = 0; i < pts.length; i++) {
+		points += (i ? ' ' : '') + Math.round(pts[i].x) + ',' + Math.round(pts[i].y);
+	}
+	var svg = '<svg width="100%" height="100%" style="display:block">';
+	if (points) {
+		svg += '<polyline points="' + points + '" fill="none" stroke="#fbea00" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>';
+	}
+	var fit = thejawnCompanionCircleFit(pts);
+	if (fit) {
+		svg += '<circle cx="' + Math.round(fit.cx) + '" cy="' + Math.round(fit.cy)
+			+ '" r="' + Math.round(fit.r) + '" fill="none" stroke="#fbea00" stroke-width="3" stroke-dasharray="10 7"/>';
+	}
+	svg += '</svg>';
+	o.html(svg).show();
+}
+
+function thejawnCompanionCircleHide() {
+	var o = $('#thejawn_circle_overlay');
+	if (o.length) { o.hide(); o.html(''); }
+}
+
+/* A completed circle: ask the manager to snapshot the circled area (the
+   manager host's screen, cropped to the circle's box) and describe it with
+   the vision role; the answer lands in the speech bubble. True when the
+   gesture completed and the look was sent. */
+function thejawnCompanionCircleLook(el, state) {
+	if (!state || !state.complete) { return false; }
+	var box = thejawnCompanionCircleBox(state);
+	if (!box) { return false; }
+	var view = thejawnCompanionVisualViewport();
+	var frac = function (v, total) {
+		var n = thejawnCompanionNum(v, 0) / Math.max(1, thejawnCompanionNum(total, 1));
+		return Math.max(0, Math.min(1, n));
+	};
+	var data = {
+		x: frac(box.left, view.w), y: frac(box.top - view.top, view.h),
+		w: frac(box.w, view.w), h: frac(box.h, view.h)
+	};
+	if (typeof thejawnBubbleShowLocal == 'function') { thejawnBubbleShowLocal(jawnosT('Looking…'), false); }
+	$.ajax({
+		url: '/manager/sound/wake/look', type: 'POST', dataType: 'json', data: data,
+		success: function (r) {
+			var text = (r && r.ok && r.text) ? r.text : ((r && r.error) || jawnosT('I could not look at that just now.'));
+			if (typeof thejawnBubbleShowLocal == 'function') { thejawnBubbleShowLocal(text, false); }
+		},
+		error: function () {
+			if (typeof thejawnBubbleShowLocal == 'function') { thejawnBubbleShowLocal(jawnosT('I could not look at that just now.'), false); }
+		}
+	});
+	return true;
+}
+
 function thejawnCompanionArmDrag(el) {
 	if (el.attr('data-armed') === '1') { return; }
 	el.attr('data-armed', '1');
@@ -1428,7 +1594,8 @@ function thejawnCompanionArmDrag(el) {
 			x: e.clientX, y: e.clientY,
 			lastX: e.clientX, lastY: e.clientY, lastT: started, speed: 0,
 			left: box.left, top: box.top,
-			moved: false, startedAt: started
+			moved: false, startedAt: started,
+			circle: thejawnCompanionCircleNew()
 		};
 		thejawnCompanionMovedPx = 0;
 		/* A fresh press is a fresh tap: a new pointerdown is the one thing a
@@ -1462,6 +1629,8 @@ function thejawnCompanionArmDrag(el) {
 			press.lastX = e.clientX;
 			press.lastY = e.clientY;
 			press.lastT = now;
+			thejawnCompanionCircleAdd(press.circle, e.clientX, e.clientY);
+			if (press.circle.started) { thejawnCompanionCircleDraw(press.circle); }
 			thejawnCompanionPlace(el, { left: press.left + dx, top: press.top + dy });
 			thejawnCompanionApplyDragReaction(
 				thejawnCompanionDragReaction(press.speed, Date.now() - press.startedAt));
@@ -1474,6 +1643,7 @@ function thejawnCompanionArmDrag(el) {
 		var movedPx = thejawnCompanionMovedPx;
 		var homeLeft = press.left;
 		var homeTop = press.top;
+		var circle = press.circle;
 		press = null;
 		thejawnCompanionDragStartedAt = 0;
 		thejawnCompanionDragReactionState = '';
@@ -1481,7 +1651,15 @@ function thejawnCompanionArmDrag(el) {
 		thejawnCompanionSetFaceAct('');
 		thejawnCompanionSetFaceMood(el, thejawnCompanionHomeMood);
 		if (!thejawnCompanionHovering) { thejawnCompanionRefreshAttentive(); }
+		var circled = (circle && circle.complete) ? circle : null;
+		if (circle && circle.started) { thejawnCompanionCircleHide(); }
 		if (wasMoved) {
+			/* A completed circle is a look, not a drop: snapshot the circled
+			   area and answer in the bubble (see thejawnCompanionCircleLook). */
+			if (circled && thejawnCompanionCircleLook(el, circled)) {
+				thejawnCompanionSuppressClickUntil = Date.now() + 350;
+				return;
+			}
 			/* A fling is the old pseudonym gesture: a quick, fast throw. It
 			   opens the chat panel instead of only choosing a new spot. Only
 			   the drag's duration decides, so a long, fast drag is a drag. */

@@ -253,6 +253,10 @@ like($widget, qr{_glide_to\(wx, wy\)}, 'a native fling boomerangs back to the fa
 like($widget, qr{self.drag_distance > 80 and duration < 0\.5}, 'a native fling is a throw under 500 ms');
 like($widget, qr{def _drag_target}, 'a native drop follows the pointer, not the cached window position');
 like($widget, qr{if self\.manual_spot:}, 'a deliberate drop holds regardless of what covers it');
+like($widget, qr{def circle_add}, 'the GTK drag trail feeds the circle tracker');
+like($widget, qr{CIRCLE_START_DEG = 90}, 'GTK drawing starts at 90 degrees of sweep');
+like($widget, qr{/manager/sound/wake/look}, 'a completed GTK circle posts its snapshot to the look route');
+like($widget, qr{def _circle_capture}, 'GTK captures its own screen for the circled area');
 like($widget, qr{self.fling_until = time.time\(\) \+ 3.0}, 'the fling pauses the avoid pass while he boomerangs');
 like($widget, qr{bubble_delay}, 'the chat bubble waits out the boomerang glide');
 like($routes, qr{/manager/sound/wake/surface}, 'the surface switch has a route');
