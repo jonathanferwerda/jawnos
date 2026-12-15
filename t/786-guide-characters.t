@@ -99,9 +99,9 @@ my @raster_rig = (
 	'id="thejawn-mouth-layer"', 'id="thejawn-eyes"', 'id="thejawn-eye-left"',
 	'id="thejawn-eye-right"', 'id="thejawn-pupil-left"', 'id="thejawn-pupil-right"',
 	'id="thejawn-lid-left"', 'id="thejawn-lid-right"',
-	'id="thejawn-outfit"', 'id="thejawn-accessories"', 'id="thejawn-arms"',
-	'id="thejawn-arm-left"', 'id="thejawn-arm-right"', 'data-style="raster"',
+	'id="thejawn-outfit"', 'id="thejawn-accessories"', 'data-style="raster"',
 );
+my @raster_arm_rig = map { $_ eq 'id="thejawn-accessories"' ? ('id="thejawn-accessories"', 'id="thejawn-arms"', 'id="thejawn-arm-left"', 'id="thejawn-arm-right"') : $_ } @raster_rig;
 
 for my $id (@cast) {
 	my $file = "$root/lib/JawnOS/Domain/Characters/$id.json";
@@ -132,7 +132,9 @@ for my $id (@cast) {
 		Mojo::Template->new(vars => 1, auto_escape => 1)->render($template, { character => $data });
 	};
 	is($@, '', "$id renders without dying") or next;
-	for my $need ($raster ? @raster_rig : @rig) {
+	my $raster_arms = $raster && ref $data->{arms} eq 'HASH'
+		&& grep { ref $data->{arms}{$_} eq 'HASH' && ($data->{arms}{$_}{art} || '') =~ /\S/ } qw(left right);
+	for my $need ($raster ? ($raster_arms ? @raster_arm_rig : @raster_rig) : @rig) {
 		like($svg, qr/\Q$need\E/, "$id rig keeps $need");
 	}
 	like($svg, qr/data-character="\Q$id\E"/, "$id is named on the rig");
@@ -166,26 +168,28 @@ for my $id (@cast) {
 			unlike($svg, qr/id="thejawn-mouth-teeth"/, "$id's filled mouth stays dark");
 		}
 	}
-	if ($id eq 'disoriented_cat') {
-		for my $outfit (qw(cardigan gown plain)) {
-			like($data->{clothes}{$outfit}, qr/clip-path=["']url\(#disoriented-body-clip\)["']/,
-				"the cat's $outfit is clipped to its body, so no sleeve hangs past the right side");
+	if (!$raster) {
+		if ($id eq 'disoriented_cat') {
+			for my $outfit (qw(cardigan gown plain)) {
+				like($data->{clothes}{$outfit}, qr/clip-path=["']url\(#disoriented-body-clip\)["']/,
+					"the cat's $outfit is clipped to its body, so no sleeve hangs past the right side");
+			}
 		}
-	}
-	if ($id eq 'strawbeery') {
-		like($svg, qr/data-motion=["']lock["']/, 'Strawbeery has full hair with front locks');
-		like($svg, qr/thejawn_tooth_gap/, 'Strawbeery has a subtle gap in her front teeth');
-		cmp_ok($data->{teeth_gap} || 0, '==', 5, 'Strawbeery teeth_gap is a subtle 5');
-	}
-	else {
-		unlike($svg, qr/thejawn_tooth_gap/, "$id teeth have no gap");
+		if ($id eq 'strawbeery') {
+			like($svg, qr/data-motion=["']lock["']/, 'Strawbeery has full hair with front locks');
+			like($svg, qr/thejawn_tooth_gap/, 'Strawbeery has a subtle gap in her front teeth');
+			cmp_ok($data->{teeth_gap} || 0, '==', 5, 'Strawbeery teeth_gap is a subtle 5');
+		}
+		else {
+			unlike($svg, qr/thejawn_tooth_gap/, "$id teeth have no gap");
+		}
 	}
 	if ($id eq 'froggoli') {
 		like($svg, qr/data-style=["']raster["']/, 'Froggoli wears the painted raster rig');
 		like($svg, qr/id="thejawn-arms" data-arm-mode="raster"/, 'Froggoli arms are painted layers');
 		unlike($svg, qr/id="thejawn-body"/, 'and no vector body is drawn under the painting');
 	}
-	if ($id eq 'sun') {
+	if ($id eq 'sun' && !$raster) {
 		like($svg, qr/data-gesture=["']spin["']/, 'the sun rays spin');
 	}
 	ok(length($data->{role} || ''), "$id has a part in the House");
@@ -193,32 +197,39 @@ for my $id (@cast) {
 	is($data->{voice}{name} || '', $data->{name}, "${id}'s voice uses its name");
 	ok(length($data->{voice}{self_description} || ''), "${id}'s voice has a self line");
 	ok(ref $data->{voice}{axes} eq 'HASH', "${id}'s voice has axes");
-	is(ref $data->{arms}, 'HASH', "$id has arms");
-	for my $side (qw(left right)) {
-		is(ref $data->{arms}{$side}, 'HASH', "$id has a $side arm");
-		if ($raster) {
-			ok(length($data->{arms}{$side}{art} || ''), "${id}'s $side arm has painted art");
-			ok(length($data->{arms}{$side}{pivot} || ''), "${id}'s $side arm has a pivot");
-		}
-		else {
+	if (!$raster) {
+		is(ref $data->{arms}, 'HASH', "$id has arms");
+		for my $side (qw(left right)) {
+			is(ref $data->{arms}{$side}, 'HASH', "$id has a $side arm");
 			ok(length($data->{arms}{$side}{path} || ''), "${id}'s $side arm has a path");
 			ok(length($data->{arms}{$side}{pivot} || ''), "${id}'s $side arm has a pivot");
 			ok(length($data->{arms}{$side}{hand} || ''), "${id}'s $side arm has a hand");
 		}
+		like($svg, qr/data-arm-pivot=/, "${id}'s arms carry a pivot");
+		like($svg, qr/data-arm-open=/, "${id}'s arms carry an open angle");
 	}
-	like($svg, qr/data-arm-pivot=/, "${id}'s arms carry a pivot");
-	like($svg, qr/data-arm-open=/, "${id}'s arms carry an open angle");
-	if ($id eq 'president') {
+	elsif ($raster_arms) {
+		for my $side (qw(left right)) {
+			ok(length($data->{arms}{$side}{art} || ''), "${id}'s $side arm has painted art");
+			ok(length($data->{arms}{$side}{pivot} || ''), "${id}'s $side arm has a pivot");
+		}
+		like($svg, qr/data-arm-pivot=/, "${id}'s arms carry a pivot");
+		like($svg, qr/data-arm-open=/, "${id}'s arms carry an open angle");
+	}
+	else {
+		unlike($svg, qr/id="thejawn-arms"/, "${id} has no painted arm layers, so no arm rig is drawn");
+	}
+	if ($id eq 'president' && !$raster) {
 		my ($pivot_y) = (($data->{arms}{left}{pivot} || '') =~ /^\s*\S+\s+([0-9.]+)/);
 		cmp_ok($pivot_y || 0, '>=', 190, 'Mr. President arms leave the suit shoulders, not the neck');
 		like($data->{clothes}{ceremonial} || '', qr/#b8232f/, 'Mr. President has a ceremonial sash outfit');
 	}
 	my %tail_swing = ( shrobbes => 18, pillow => 16, leonard => 14, squirrelly => 18 );
-	if ($tail_swing{$id}) {
+	if ($tail_swing{$id} && !$raster) {
 		my @swing = ($svg =~ /data-motion=["']tail["'][^>]*?data-swing=["']([0-9.]+)/g);
 		ok(@swing && $swing[0] >= $tail_swing{$id}, "${id}'s tail wag is bolder");
 	}
-	if ($id eq 'sun') {
+	if ($id eq 'sun' && !$raster) {
 		my @spin = ($svg =~ /data-motion=["']rays["'][^>]*?data-spin=["']([0-9.]+)/g);
 		ok(@spin && $spin[0] >= 5, 'the sun rays spin faster');
 	}

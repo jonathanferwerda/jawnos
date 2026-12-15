@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-15
 
+- v0.1.6066 - Paint the whole Guide cast as raster rigs
 - v0.1.6065 - Promote painted Froggoli into the production roster
 - v0.1.6064 - Froggoli painted rig: armless base, arms layer, outfits and leaf pin
 - v0.1.6063 - Raster arms: painted arm layers stay visible and raise on arm acts

@@ -493,9 +493,9 @@ my $room = $conversations->{'room-a'};
 	like($face->{'face_html'}, qr{/images/characters/froggoli/base\.png}, 'from its painted base layer');
 	my $sun_row = { uuid => 'msg-123', contact => 'pen', person => 'sun', manager_file => 'pen-reply', phone => undef, status => 'public' };
 	my $sun_face = subs::mail_sender_picture($sun_row, 'jane');
-	like($sun_face->{'face_html'}, qr/mini-body-msg-123/, 'a vector character still builds the animated mini rig under a per-message id');
-	like($sun_face->{'face_html'}, qr/mini_lid/, 'with its blink lid');
-	like($sun_face->{'face_html'}, qr/data-character="sun"/, 'drawn from the vector character\'s own data');
+	like($sun_face->{'face_html'}, qr/data-style="raster"/, 'every painted cast member builds a painted mini');
+	like($sun_face->{'face_html'}, qr{/images/characters/sun/base\.png}, 'from its own painted base layer');
+	like($sun_face->{'face_html'}, qr/data-character="sun"/, 'named from its own data');
 
 	my $phone_row = { contact => undef, person => undef, manager_file => 'someone-else', phone => '12345', sender_app => 'testing', status => 'inbox' };
 	my $pic = subs::mail_sender_picture($phone_row, 'jane');

@@ -269,6 +269,18 @@ Froggoli is the first production raster character:
 id checks, web-root PNG hrefs inlined as data URIs for its Chromium preview).
 The one-off split is `.shots/lookdev/split_froggoli.py`.
 
+The whole data cast (every character except Jawn) now ships painted raster
+rigs too. Each `lib/JawnOS/Domain/Characters/<id>.json` carries `"style":
+"raster"`, a painted `base.png` plus per-character `iris-left/right.png`,
+`lid-left/right.png` and `mouth-open.png` under
+`public/images/characters/<id>/`, and a `face` block measured in the 600x720
+layer frame (3 px per viewBox unit). The open-mouth painting supplies the
+talking mouth lens while the base keeps the closed smile. Painted arms, outfit
+and accessory layers stay optional: a raster character without arm art draws
+no arm rig, and its outfit/accessory slots may start as empty `<g/>` until a
+painted layer edit lands (Shrobbes already has its painted apron outfit). The
+generic base/open-mouth split lives in `.shots/lookdev/split_cast.py`.
+
 A raster character's optional `face` block gives it its own anchors instead of
 the vector template's fixed 86/104,103 eyes and unscaled mouth lens:
 
