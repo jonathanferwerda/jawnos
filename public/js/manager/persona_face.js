@@ -1314,7 +1314,11 @@ function thejawnFaceApply(svg, params, opts) {
 	var arms = thejawnFaceClamp(Number(params.arms) || 0, 0, 1);
 	var armsGroup = thejawnFaceById(svg, 'thejawn-arms');
 	if (armsGroup) {
-		thejawnFaceSet(armsGroup, 'opacity', arms.toFixed(3));
+		/* Painted arm layers are part of the standing character, so they stay
+		   visible at rest; vector arms only appear as `arms` rises. Both raise
+		   and sway with the same pivot/open/armWave transform below. */
+		var rasterArms = armsGroup.getAttribute && armsGroup.getAttribute('data-arm-mode') === 'raster';
+		thejawnFaceSet(armsGroup, 'opacity', rasterArms ? '1' : arms.toFixed(3));
 		thejawnFaceSet(armsGroup, 'transform', 'translate(0 ' + (-5 * arms).toFixed(2) + ')');
 		var armSides = [ [ 'left', 1 ], [ 'right', -1 ] ];
 		for (var as = 0; as < armSides.length; as++) {

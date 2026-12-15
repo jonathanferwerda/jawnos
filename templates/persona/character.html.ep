@@ -118,8 +118,12 @@
            hand_color => (defined $a->{hand_color} && !ref $a->{hand_color}) ? $a->{hand_color} : ((defined $a->{color} && !ref $a->{color}) ? $a->{color} : $skin),
            hand_r => (defined $a->{hand_r} && !ref $a->{hand_r} && $a->{hand_r} =~ /^\d+(?:\.\d+)?$/ && $a->{hand_r} > 0) ? $a->{hand_r} : 9,
            open => (defined $a->{open} && !ref $a->{open} && $a->{open} =~ /^\d+(?:\.\d+)?$/ && $a->{open} > 0) ? $a->{open} : 145,
+           # Raster arms are painted layers (raw SVG, usually <image>) instead
+           # of the vector stroke path; pivot and open still drive the arm acts.
+           art => (defined $a->{art} && !ref $a->{art} && $a->{art} =~ /\S/) ? $a->{art} : '',
        };
    }
+   my $raster_arms = ($raster && ($arm{left}{art} =~ /\S/ || $arm{right}{art} =~ /\S/)) ? 1 : 0;
    my $mouth = 'M ' . ($cx - 20) . ' ' . $cy
        . ' Q ' . $cx . ' ' . ($cy - 14) . ' ' . ($cx + 20) . ' ' . $cy
        . ' Q ' . $cx . ' ' . ($cy + 14) . ' ' . ($cx - 20) . ' ' . $cy . ' Z';
@@ -336,7 +340,9 @@
 		<%# 8. Arms, slung down at rest and raised together by persona_face.js.
 		    Each character supplies its own sleeve path, pivot, open angle and
 		    colours; the defaults are the original Jawn arms. Raster characters
-		    have no vector arms group; their arms are painted layers. %>
+		    may instead supply painted arm layers (arms.left/right.art): the
+		    group stays visible at rest (data-arm-mode="raster") and the same
+		    pivot/open rotation raises them for arm acts. %>
 <% if (!$raster) { %>
 		<g id="thejawn-arms" opacity="0" pointer-events="none">
 <% for my $side (qw(left right)) { my $a = $arm{$side}; %>
@@ -348,6 +354,12 @@
 				<circle cx="<%= $a->{hand_x} %>" cy="<%= $a->{hand_y} %>" r="<%= $a->{hand_r} %>" fill="<%= $a->{hand_color} %>"
 				        stroke="<%= $a->{outline} %>" stroke-width="3"/>
 			</g>
+<% } %>
+		</g>
+<% } elsif ($raster_arms) { %>
+		<g id="thejawn-arms" data-arm-mode="raster" pointer-events="none">
+<% for my $side (qw(left right)) { my $a = $arm{$side}; next unless $a->{art} =~ /\S/; %>
+			<g id="thejawn-arm-<%= $side %>" data-arm-pivot="<%= $a->{pivot_x} %> <%= $a->{pivot_y} %>" data-arm-open="<%= $a->{open} %>"><%== $a->{art} %></g>
 <% } %>
 		</g>
 <% } %>

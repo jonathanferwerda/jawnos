@@ -285,9 +285,17 @@ the vector template's fixed 86/104,103 eyes and unscaled mouth lens:
 `persona_canvas.js` reads a layer's `data-gaze-range` and `data-lid-travel` in
 preference to the vector defaults (±5 units, 34 units), and cairo does the same
 in `_dynamic_transform`. Without a `face` block a raster rig is a single
-painted layer (whole-rig motion still runs). Arms stay painted into the base
-until an arm split with the torso painted behind it exists, so raster rigs
-emit no `#thejawn-arms` group and arm acts are skipped.
+painted layer (whole-rig motion still runs).
+
+Painted arm layers are optional: `arms.left.art` / `arms.right.art` hold raw
+SVG (usually an `<image>` of the arm in the same 200×240 framing), with
+`pivot` and `open` as for vector arms. `character.html.ep` then emits
+`#thejawn-arms` with `data-arm-mode="raster"` and the two `#thejawn-arm-*`
+groups. Unlike vector arms, the group is opaque at rest (the painting already
+shows the arms) while the same pivot rotation and `armWave` sway raise them
+during arm acts; the canvas, `thejawnFaceApply` and cairo all keep raster arms
+at opacity 1. A raster rig without `arms.*.art` emits no `#thejawn-arms` and
+its arm acts are skipped, so the arms stay where the painter put them.
 
 ## Source art and clipped edges
 

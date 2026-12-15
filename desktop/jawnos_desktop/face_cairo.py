@@ -934,6 +934,11 @@ class _Renderer:
         if el_id == "thejawn-cool" and self.color_temperature is not None:
             return max(0.0, -self.color_temperature) * 0.16
         if el_id == "thejawn-arms" and self.arms is not None:
+            # Painted arm layers (data-arm-mode="raster") are part of the
+            # standing character and stay visible at rest; vector arms only
+            # appear as arms rises.
+            if _attr(el, "data-arm-mode") == "raster":
+                return 1.0
             return self.arms
         if el_id in ("thejawn-brow-left", "thejawn-brow-right") \
                 and "brow_raise" in self.state:

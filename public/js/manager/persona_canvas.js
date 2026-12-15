@@ -1331,6 +1331,9 @@ function thejawnCanvasCompileElement(model, el, inherited) {
 		}
 	}
 
+	if (logical === 'thejawn-arms' && el.getAttribute('data-arm-mode') === 'raster') {
+		node.armRaster = true;
+	}
 	if (logical === 'thejawn-arm-left' || logical === 'thejawn-arm-right') {
 		var side = (logical === 'thejawn-arm-left') ? 'left' : 'right';
 		var pivotRaw = (el.getAttribute('data-arm-pivot') || (side === 'left' ? '58 166' : '142 166'))
@@ -1837,9 +1840,16 @@ function thejawnCanvasDrawNode(ctx, node, model, state) {
 	if (role === 'rig') {
 		matrix = state.rigMatrix;
 	} else if (role === 'arms') {
-		if (!(state.arms > 0)) { return; }
-		opacity = state.arms;
-		matrix = thejawnCanvasTranslate(0, -5 * state.arms);
+		if (node.armRaster) {
+			/* Painted arm layers stay visible at rest; only the arm acts
+			   raise them (the rotate is on armLeft/armRight). */
+			opacity = 1;
+			matrix = thejawnCanvasTranslate(0, -5 * state.arms);
+		} else {
+			if (!(state.arms > 0)) { return; }
+			opacity = state.arms;
+			matrix = thejawnCanvasTranslate(0, -5 * state.arms);
+		}
 	} else if (role === 'armLeft' || role === 'armRight') {
 		if (!node.arm) { return; }
 		var armAngle = node.arm.dir * node.arm.open * state.arms + node.arm.dir * state.armWave * 22;

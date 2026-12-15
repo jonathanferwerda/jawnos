@@ -72,6 +72,8 @@ like($face, qr/^function thejawnFaceAnnounceSpeaking\(on, seconds, text\)/m, 'an
 like($face, qr/addEventListener\('jawnos:speaking'/, 'the face listens for the speaking event');
 like($face, qr/^function thejawnFaceSpeakMouth\(t\)/m, 'the speaking mouth is a pure syllable clock');
 like($canvas, qr/data-mouth-sx/, 'the canvas reads the raster mouth scale');
+like($canvas, qr/node\.armRaster = true;/, 'the canvas keeps painted arm layers visible at rest');
+like($face, qr/data-arm-mode/, 'the apply step detects painted arm layers');
 
 my $build_refs = () = $face =~ /thejawnCanvasBuild\(svg\)/g;
 cmp_ok($build_refs, '>=', 2, 'the model is built at attach and rebuilt on remount/install');
@@ -462,7 +464,7 @@ JS
 
 # --- headless-Chromium raster layer smoke ------------------------------------
 SKIP: {
-	skip 'chromium is not installed', 20 unless $chrome;
+	skip 'chromium is not installed', 22 unless $chrome;
 
 	my $png = sub {
 		'data:image/png;base64,' . encode_base64(read_file("$root/public/images/characters/froggoli/$_[0]"), '');
@@ -504,6 +506,14 @@ SKIP: {
 		'and omits the vector body, mouth fill/rim, vector eye parts and arms');
 	like($raster_svg // '', qr/data-mouth-sx="2\.48"[\s\S]*data-mouth-sy="0\.73"[\s\S]*data-gaze-range="2\.5 4\.8"[\s\S]*data-lid-travel="27"/,
 		'and emits the character\'s own eye and mouth anchors');
+	my %raster_arms_char = (%raster_char, arms => {
+		left => { art => '<image href="' . $png->('base.png') . '" x="0" y="120" width="60" height="80"/>', pivot => '50 196', open => '80' },
+		right => { art => '<image href="' . $png->('base.png') . '" x="140" y="120" width="60" height="80"/>', pivot => '150 196', open => '80' },
+	});
+	my $raster_arms_svg = Mojo::Template->new(vars => 1, auto_escape => 1)->render($raster_tpl, { character => \%raster_arms_char });
+	like($raster_arms_svg // '', qr/id="thejawn-arms" data-arm-mode="raster"[\s\S]*id="thejawn-arm-left" data-arm-pivot="50 196" data-arm-open="80"[\s\S]*<image href="data:image\/png;base64,[\s\S]*id="thejawn-arm-right"/,
+		'a raster character with arms.art emits painted arm layers with their pivots');
+	unlike($raster_arms_svg // '', qr/<path d="M 58 166/, 'and no vector sleeve paths are drawn under them');
 
 	my $raster_smoke = <<'JS';
 (function () {

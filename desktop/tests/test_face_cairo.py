@@ -322,6 +322,39 @@ class FaceCairoTest(unittest.TestCase):
         mouth = face_cairo.render_surface(svg, dict(state, mouth=(0.85, 0.35, 0.0)), 200, 240)
         self.assertGreater(differing(rest, mouth), 300, "the scaled mouth lens opens")
 
+    def test_raster_arm_layers_stay_visible_and_raise_with_arm_acts(self):
+        arm = self._png_data_uri((0.25, 0.65, 0.30, 1.0), 10, 30)
+        svg = ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 240">'
+               '<g id="thejawn-arms" data-arm-mode="raster" pointer-events="none">'
+               '<g id="thejawn-arm-left" data-arm-pivot="40 100" data-arm-open="120">'
+               '<image href="%s" x="22" y="120" width="24" height="60"/></g>'
+               '<g id="thejawn-arm-right" data-arm-pivot="160 100" data-arm-open="120">'
+               '<image href="%s" x="154" y="120" width="24" height="60"/></g>'
+               '</g></svg>' % (arm, arm))
+        # Painted arms are part of the standing character: at rest (and when
+        # arms is explicitly 0) the layer stays fully opaque.
+        rest = face_cairo.render_surface(svg, None, 200, 240)
+        r, g, b, a = pixel(rest, 34, 150)
+        self.assertEqual(a, 255)
+        self.assertGreater(g, r)
+        zero = face_cairo.render_surface(svg, {"arms": 0.0}, 200, 240)
+        self.assertEqual(differing(rest, zero), 0)
+        # An arm act raises the painted layers about their pivots.
+        raised = face_cairo.render_surface(svg, {"arms": 1.0}, 200, 240)
+        self.assertGreater(differing(rest, raised), 200,
+                           "the painted arm layers rotate for an arm act")
+        wave = face_cairo.render_surface(svg, {"arm_wave": 0.5}, 200, 240)
+        self.assertGreater(differing(rest, wave), 40,
+                           "the arm motion group swings the painted layers")
+        # The vector arm group is still hidden at rest (opacity 0).
+        vector = ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 240">'
+                  '<g id="thejawn-arms" opacity="0" pointer-events="none">'
+                  '<g id="thejawn-arm-left" data-arm-pivot="40 100" data-arm-open="120">'
+                  '<image href="%s" x="22" y="120" width="24" height="60"/></g>'
+                  '</g></svg>' % arm)
+        hidden = face_cairo.render_surface(vector, None, 200, 240)
+        self.assertEqual(pixel(hidden, 34, 150)[3], 0)
+
     def test_speaking_flaps_the_mouth_on_a_deterministic_clock(self):
         normal = face_cairo.render_surface(
             self.face, {"outfit": "plain"}, 104, 125)
