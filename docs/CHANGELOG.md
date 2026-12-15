@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-15
 
+- v0.1.6064 - Froggoli painted rig: armless base, arms layer, outfits and leaf pin
 - v0.1.6063 - Raster arms: painted arm layers stay visible and raise on arm acts
 - v0.1.6062 - Speaking mouth: flap the rig while the Guide talks
 - v0.1.6061 - start menu: five favourites above Recent with a star on each app row

@@ -202,8 +202,25 @@
 		    character's anchors (clips in viewBox units, gaze range, lid travel,
 		    mouth lens scale). The whole-rig transform, outfits, accessory,
 		    weather and swap transitions still run. %>
+<% if ($raster_arms) { %>
+		<%# Painted arm layers sit behind the base and outfits so the torso and
+		    clothes (with their armholes) overlap the shoulders naturally, while
+		    the arms show through the openings and around the silhouette. %>
+		<g id="thejawn-arms" data-arm-mode="raster" pointer-events="none">
+<% for my $side (qw(left right)) { my $a = $arm{$side}; next unless $a->{art} =~ /\S/; %>
+			<g id="thejawn-arm-<%= $side %>" data-arm-pivot="<%= $a->{pivot_x} %> <%= $a->{pivot_y} %>" data-arm-open="<%= $a->{open} %>"><%== $a->{art} %></g>
+<% } %>
+		</g>
+<% } %>
 <%== $decor_back %>
 <%== $decor %>
+		<%# Raster outfits are full painted layers over the base; they sit under
+		    the rig's eye and mouth layers so the face still animates. %>
+		<g id="thejawn-outfit">
+<% for my $outfit (@outfits) { %>
+			<g data-outfit="<%= $outfit %>"<%== $outfit eq $default ? '' : ' style="display:none"' %>><%== $clothes->{$outfit} %></g>
+<% } %>
+		</g>
 <% if ($raster_mouth || $raster_eyes) { %>
 		<defs>
 <% if ($raster_eyes) { for my $side (qw(left right)) { my $e = $feye{$side}; %>
@@ -317,12 +334,15 @@
 
 		<%# 6. The clothes. One group per outfit, keyed by data-outfit, so the rig
 		    can rotate them exactly as it rotates Jawn's wardrobe. The default is
-		    drawn; the rest stay hidden until the apply step dresses him. %>
+		    drawn; the rest stay hidden until the apply step dresses him.
+		    Raster characters already emitted #thejawn-outfit under the face. %>
+<% if (!$raster) { %>
 		<g id="thejawn-outfit">
 <% for my $outfit (@outfits) { %>
 			<g data-outfit="<%= $outfit %>"<%== $outfit eq $default ? '' : ' style="display:none"' %>><%== $clothes->{$outfit} %></g>
 <% } %>
 		</g>
+<% } %>
 
 		<%# 6b. The weather wardrobe, shared by every character: persona_face.js
 		    fills it with the raincoat and umbrella, the parka, or the sun hat
@@ -354,12 +374,6 @@
 				<circle cx="<%= $a->{hand_x} %>" cy="<%= $a->{hand_y} %>" r="<%= $a->{hand_r} %>" fill="<%= $a->{hand_color} %>"
 				        stroke="<%= $a->{outline} %>" stroke-width="3"/>
 			</g>
-<% } %>
-		</g>
-<% } elsif ($raster_arms) { %>
-		<g id="thejawn-arms" data-arm-mode="raster" pointer-events="none">
-<% for my $side (qw(left right)) { my $a = $arm{$side}; next unless $a->{art} =~ /\S/; %>
-			<g id="thejawn-arm-<%= $side %>" data-arm-pivot="<%= $a->{pivot_x} %> <%= $a->{pivot_y} %>" data-arm-open="<%= $a->{open} %>"><%== $a->{art} %></g>
 <% } %>
 		</g>
 <% } %>

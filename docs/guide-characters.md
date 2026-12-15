@@ -294,8 +294,12 @@ SVG (usually an `<image>` of the arm in the same 200×240 framing), with
 groups. Unlike vector arms, the group is opaque at rest (the painting already
 shows the arms) while the same pivot rotation and `armWave` sway raise them
 during arm acts; the canvas, `thejawnFaceApply` and cairo all keep raster arms
-at opacity 1. A raster rig without `arms.*.art` emits no `#thejawn-arms` and
-its arm acts are skipped, so the arms stay where the painter put them.
+at opacity 1. Raster arms are emitted behind the base and outfits so the torso
+and armholes overlap the shoulders and the arms show through the openings and
+around the silhouette. Raster outfits are full painted layers emitted under
+the rig's eye and mouth layers, so the face still animates. A raster rig
+without `arms.*.art` emits no `#thejawn-arms` and its arm acts are skipped, so
+the arms stay where the painter put them.
 
 ## Source art and clipped edges
 

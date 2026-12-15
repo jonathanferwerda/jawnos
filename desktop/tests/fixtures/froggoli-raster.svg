@@ -3,8 +3,8 @@
 <svg id="thejawn-face" class="thejawn-face" viewBox="0 0 200 240"
      role="img" aria-label="Froggoli (painted)" data-mood="calm"
      data-outfit="plain" data-character="froggoli_raster" data-style="raster"
-     data-default-outfit="plain" data-outfits="plain"
-     data-accessories=""
+     data-default-outfit="plain" data-outfits="overalls,plain,raincoat"
+     data-accessories="leaf_pin"
      preserveAspectRatio="xMidYMid meet"
      xmlns="http://www.w3.org/2000/svg"
      xmlns:xlink="http://www.w3.org/1999/xlink"
@@ -15,7 +15,27 @@
 
 		
 
+		
+		<g id="thejawn-arms" data-arm-mode="raster" pointer-events="none">
+
+			<g id="thejawn-arm-left" data-arm-pivot="43.33 113.33" data-arm-open="55"><image href='/images/characters/froggoli/arm-left.png' x='0' y='0' width='200' height='240'/></g>
+
+			<g id="thejawn-arm-right" data-arm-pivot="151.67 108.33" data-arm-open="55"><image href='/images/characters/froggoli/arm-right.png' x='0' y='0' width='200' height='240'/></g>
+
+		</g>
+
+
 <image href='/images/characters/froggoli/base.png' x='0' y='0' width='200' height='240'/>
+		
+		<g id="thejawn-outfit">
+
+			<g data-outfit="overalls" style="display:none"><image href='/images/characters/froggoli/overalls.png' x='0' y='0' width='200' height='240'/></g>
+
+			<g data-outfit="plain"><g/></g>
+
+			<g data-outfit="raincoat" style="display:none"><image href='/images/characters/froggoli/raincoat.png' x='0' y='0' width='200' height='240'/></g>
+
+		</g>
 
 		<defs>
 
@@ -57,17 +77,15 @@
 
 
 		
-		<g id="thejawn-outfit">
 
-			<g data-outfit="plain"><g/></g>
-
-		</g>
 
 		
 		<g id="thejawn-weather" style="display:none" aria-hidden="true"></g>
 
 		
 		<g id="thejawn-accessories">
+
+			<g data-accessory="leaf_pin"><image href='/images/characters/froggoli/leaf-pin.png' x='46.67' y='130' width='20.33' height='28'/></g>
 
 		</g>
 

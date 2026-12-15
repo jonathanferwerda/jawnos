@@ -500,8 +500,8 @@ SKIP: {
 	);
 	my $raster_tpl = read_file("$root/templates/persona/character.html.ep");
 	my $raster_svg = Mojo::Template->new(vars => 1, auto_escape => 1)->render($raster_tpl, { character => \%raster_char });
-	like($raster_svg // '', qr/data-style="raster"[\s\S]*id="thejawn-rig"[\s\S]*<image href="data:image\/png;base64,[\s\S]*id="thejawn-mouth-layer"[\s\S]*id="thejawn-outfit"/,
-		'the character template renders a raster rig: data-style, base image, mouth layer, outfits');
+	like($raster_svg // '', qr/data-style="raster"[\s\S]*id="thejawn-rig"[\s\S]*<image href="data:image\/png;base64,[\s\S]*id="thejawn-outfit"[\s\S]*id="thejawn-mouth-layer"/,
+		'the character template renders a raster rig: data-style, base image, outfits under the face, mouth layer');
 	unlike($raster_svg // '', qr/id="thejawn-(?:body|body-path|mouth-rim|mouth-fill|sclera-left|sclera-right|arms)"/,
 		'and omits the vector body, mouth fill/rim, vector eye parts and arms');
 	like($raster_svg // '', qr/data-mouth-sx="2\.48"[\s\S]*data-mouth-sy="0\.73"[\s\S]*data-gaze-range="2\.5 4\.8"[\s\S]*data-lid-travel="27"/,
