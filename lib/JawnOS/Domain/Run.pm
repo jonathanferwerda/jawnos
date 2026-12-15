@@ -1310,6 +1310,21 @@ sub ai_spend_note {
 		$machine, substr($minute, 0, 10), $provider, $model, $role, $app,
 		$in, $out, 1, ($metered ? 0 : 1),
 	);
+	# A caller that names what a call is doing (a run's first call, a retry, a
+	# thinking-slot change, a compaction) gets a line when the cache hit is
+	# poor, so a residual miss can be told from an eviction. Only calls big
+	# enough for a prefix cache to matter are logged; a miss on a short prompt
+	# is not news.
+	if ($run && $in >= 1000 && $cached * 2 < $in) {
+		my $why = $opt->{'cache_note'};
+		$why = '' unless defined $why && !ref $why && length $why;
+		my $share = int(100 * $cached / $in + 0.5);
+		eval {
+			&subs::log_writer('ai cache miss: run ' . $run . ' ' . ($role || 'call')
+				. ' ' . $cached . '/' . $in . ' cached (' . $share . '%)'
+				. (length $why ? ': ' . $why : ''));
+		};
+	}
 	return 1;
 }
 

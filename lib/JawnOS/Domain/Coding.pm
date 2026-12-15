@@ -3784,12 +3784,19 @@ sub coding_run_subagent {
 		# A child gets the same stable head as the run: the full protocols on every
 		# call, so its prompt is append-only and the provider cache holds it.
 		# The child shares the run's phase so a read-only task's subagents do
-		# not build (and pay for) the write-phase tool list and rules.
-		my $system_full = &Manager::coding_system_prompt($opt->{'conversation'}, { phase => $opt->{'phase'} }) . $child_tail;
+		# not build (and pay for) the write-phase tool list and rules. When the
+		# parent passes its exact system prompt, the child uses it byte for byte
+		# (the child tail moves to the first user message below): the whole head
+		# is then a cache hit against the parent's last call, not just the base
+		# before the parent's own subagent note.
+		my $system_full = (defined $opt->{'system'} && !ref $opt->{'system'} && length $opt->{'system'})
+			? $opt->{'system'}
+			: &Manager::coding_system_prompt($opt->{'conversation'}, { phase => $opt->{'phase'} });
 		my $prompt = 'PARENT TASK: ' . ($opt->{'parent_task'} // '') . "\n"
 			. 'SUBAGENT TASK: ' . $task . "\n"
 			. 'SCOPE: ' . $scope . "\n"
-			. 'ALLOWED PATHS: ' . (@paths ? join(', ', map { "$_" } @paths) : '(any in the repo; read only)');
+			. 'ALLOWED PATHS: ' . (@paths ? join(', ', map { "$_" } @paths) : '(any in the repo; read only)')
+			. $child_tail;
 		my @lines = ($prompt);
 		my $turns = 0;
 		my $child_parse_fail_streak = 0;
@@ -3803,6 +3810,7 @@ sub coding_run_subagent {
 		my $window_keep_from = 0;
 		my ($batch_bounced, $batch_seen) = (0, 0);
 		my $parent = $opt->{'parent_pid'} || 0;
+		my $child_last_thinking;
 		while ($turns++ < $coding_child_turns) {
 			# A child outlives nothing: if the process that started it is gone,
 			# it must not keep writing to the tree for a run nobody is watching.
@@ -3823,12 +3831,16 @@ sub coding_run_subagent {
 			};
 			my $child_thinking = &coding_thinking_for_turn($opt->{'thinking'}, $last_act, 0, 1, \%child_think_state);
 			$child_thinking = '' if $child_force_no_thinking;
+			my $child_cache_note = $turns == 1 ? 'subagent first call'
+				: (defined $child_last_thinking && $child_thinking ne $child_last_thinking
+					? 'subagent thinking slot change' : 'subagent next turn');
+			$child_last_thinking = $child_thinking;
 			my ($parts, $err) = $timed_model->(
 				$opt->{'model'}, $opt->{'fallback'},
 				[ { role => 'system', content => $system },
 				  { role => 'user', content => $window_now->()->{'text'} },
 				  { role => 'user', content => "Reply with one actions-batch of every independent read you need next (up to 6 read-only actions your tool list lets you batch). Send a single action only when exactly one read is needed, or when the action spawns an agent or ends the turn (say/done) - those always go alone. write, patch, test, run and terminal commands may batch: they run in order, each still checked (a destructive terminal still waits for its yes unless the thread auto-approves), and if any item is refused the batch's writes roll back.\n\n" . &coding_turn_note($turns, $coding_child_turns) . "\n" . &coding_time_line() } ],
-				$child_thinking, 'coding_assistant', { run => $opt->{'run'}, json => 1 }
+				$child_thinking, 'coding_assistant', { run => $opt->{'run'}, json => 1, cache_note => $child_cache_note }
 			);
 			my $text = &subs::ai_parts_text($parts, 'text');
 			my $reasoning = &subs::ai_parts_text($parts, 'reasoning');
@@ -3841,7 +3853,7 @@ sub coding_run_subagent {
 					[ { role => 'system', content => $system },
 					  { role => 'user', content => $window_now->()->{'text'} },
 					  { role => 'user', content => "Reply with one actions-batch of every independent read you need next (up to 6 read-only actions your tool list lets you batch). Send a single action only when exactly one read is needed, or when the action spawns an agent or ends the turn (say/done) - those always go alone. write, patch, test, run and terminal commands may batch: they run in order, each still checked (a destructive terminal still waits for its yes unless the thread auto-approves), and if any item is refused the batch's writes roll back.\n\n" . &coding_turn_note($turns, $coding_child_turns) . "\n" . &coding_time_line() } ],
-					'', 'coding_assistant', { run => $opt->{'run'}, json => 1, num_predict => 16384 }
+					'', 'coding_assistant', { run => $opt->{'run'}, json => 1, num_predict => 16384, cache_note => 'subagent retry (thinking off, raised output)' }
 				);
 				$text = &subs::ai_parts_text($parts, 'text');
 				$reasoning = &subs::ai_parts_text($parts, 'reasoning');
@@ -3868,7 +3880,7 @@ sub coding_run_subagent {
 					[ { role => 'system', content => $system },
 					  { role => 'user', content => $window_now->()->{'text'} },
 					  { role => 'user', content => "Reply with one actions-batch of every independent read you need next (up to 6 read-only actions your tool list lets you batch). Send a single action only when exactly one read is needed, or when the action spawns an agent or ends the turn (say/done) - those always go alone. write, patch, test, run and terminal commands may batch: they run in order, each still checked (a destructive terminal still waits for its yes unless the thread auto-approves), and if any item is refused the batch's writes roll back.\n\n" . &coding_turn_note($turns, $coding_child_turns) . "\n" . &coding_time_line() } ],
-					'', 'coding_assistant', { run => $opt->{'run'}, json => 1, num_predict => 16384 }
+					'', 'coding_assistant', { run => $opt->{'run'}, json => 1, num_predict => 16384, cache_note => 'subagent retry (thinking off, raised output)' }
 				);
 				$text = &subs::ai_parts_text($parts, 'text');
 				$reasoning = &subs::ai_parts_text($parts, 'reasoning');
@@ -5415,6 +5427,8 @@ sub coding_run_job {
 		my $read_streak = 0;
 		my $last_action;
 		my %think_state;
+		my $last_call_thinking;
+		my $last_window_elided = 0;
 		# The carried window also carries the level its last call ran at: start
 		# this pass in that slot, so its first request extends the predecessor in
 		# both bytes and options. One log line names the slot, so a boundary that
@@ -5585,12 +5599,34 @@ sub coding_run_job {
 			# spend no more of the output budget on it.
 			$turn_thinking = '' if $force_no_thinking;
 			$history_thinking = $turn_thinking;
+			my $call_win = $window_now->();
+			# Why this call is expected to hit or miss the prefix cache. It rides
+			# the call options and is only logged when the reported hit is poor,
+			# so a residual miss can be told from an eviction without another run.
+			my $cache_note;
+			if ($tries == 1) {
+				$cache_note = $window_used
+					? 'continuation first call, slot ' . (length $history_thinking ? $history_thinking : 'none')
+					: 'new conversation first call';
+			}
+			elsif (defined $last_call_thinking && $turn_thinking ne $last_call_thinking) {
+				$cache_note = 'thinking slot change (' . (length $last_call_thinking ? $last_call_thinking : 'none')
+					. ' -> ' . (length $turn_thinking ? $turn_thinking : 'none') . ')';
+			}
+			elsif (($call_win->{'elided'} // 0) > $last_window_elided) {
+				$cache_note = 'window compacted';
+			}
+			else {
+				$cache_note = 'next turn';
+			}
+			$last_call_thinking = $turn_thinking;
+			$last_window_elided = $call_win->{'elided'} // 0;
 			my ($parts, $err) = $timed_model->(
 				$model, $fallback,
 				[ { role => 'system', content => $system },
-				  { role => 'user', content => $window_now->()->{'text'} },
+				  { role => 'user', content => $call_win->{'text'} },
 				  { role => 'user', content => (length $survey_note ? $survey_note . "\n\n" : '') . "Reply with one actions-batch of every independent read you need next (up to 6 read-only actions your tool list lets you batch). Send a single action only when exactly one read is needed, or when the action spawns an agent or ends the turn (say/done) - those always go alone. write, patch, test, run and terminal commands may batch: they run in order, each still checked (a destructive terminal still waits for its yes unless the thread auto-approves), and if any item is refused the batch's writes roll back.\n\n" . &coding_turn_note($tries, $turn_max) . "\n" . &coding_time_line() } ],
-				$turn_thinking, 'coding_assistant', { on_delta => $sink, run => $id, json => 1 }
+				$turn_thinking, 'coding_assistant', { on_delta => $sink, run => $id, json => 1, cache_note => $cache_note }
 			);
 			my $text = &subs::ai_parts_text($parts, 'text');
 			my $reasoning = &subs::ai_parts_text($parts, 'reasoning');
@@ -5602,12 +5638,13 @@ sub coding_run_job {
 				$empty_retry = 1;
 				push @lines, 'INSTRUCTION: The previous reply contained no JSON action. Reply with the single next JSON action object now, and nothing else.';
 				$history_thinking = '';
+				$last_call_thinking = '';
 				($parts, $err) = $timed_model->(
 					$model, $fallback,
 					[ { role => 'system', content => $system },
 					  { role => 'user', content => $window_now->()->{'text'} },
 					  { role => 'user', content => (length $survey_note ? $survey_note . "\n\n" : '') . "Reply with one actions-batch of every independent read you need next (up to 6 read-only actions your tool list lets you batch). Send a single action only when exactly one read is needed, or when the action spawns an agent or ends the turn (say/done) - those always go alone. write, patch, test, run and terminal commands may batch: they run in order, each still checked (a destructive terminal still waits for its yes unless the thread auto-approves), and if any item is refused the batch's writes roll back.\n\n" . &coding_turn_note($tries, $turn_max) . "\n" . &coding_time_line() } ],
-					'', 'coding_assistant', { on_delta => $sink, run => $id, json => 1, num_predict => 16384 }
+					'', 'coding_assistant', { on_delta => $sink, run => $id, json => 1, num_predict => 16384, cache_note => 'retry (thinking off, raised output)' }
 				);
 				$text = &subs::ai_parts_text($parts, 'text');
 				$reasoning = &subs::ai_parts_text($parts, 'reasoning');
@@ -5656,12 +5693,13 @@ sub coding_run_job {
 				$parse_retry = 1;
 				push @lines, 'INSTRUCTION: Your previous reply was not one complete JSON action object. Do not use XML or tool-call tags. Reply with exactly one complete action object (a batch of read-only actions counts as one), on one line, and nothing else.';
 				$history_thinking = '';
+				$last_call_thinking = '';
 				($parts, $err) = $timed_model->(
 					$model, $fallback,
 					[ { role => 'system', content => $system },
 					  { role => 'user', content => $window_now->()->{'text'} },
 					  { role => 'user', content => (length $survey_note ? $survey_note . "\n\n" : '') . "Reply with one actions-batch of every independent read you need next (up to 6 read-only actions your tool list lets you batch). Send a single action only when exactly one read is needed, or when the action spawns an agent or ends the turn (say/done) - those always go alone. write, patch, test, run and terminal commands may batch: they run in order, each still checked (a destructive terminal still waits for its yes unless the thread auto-approves), and if any item is refused the batch's writes roll back.\n\n" . &coding_turn_note($tries, $turn_max) . "\n" . &coding_time_line() } ],
-					'', 'coding_assistant', { on_delta => $sink, run => $id, json => 1, num_predict => 16384 }
+					'', 'coding_assistant', { on_delta => $sink, run => $id, json => 1, num_predict => 16384, cache_note => 'retry (thinking off, raised output)' }
 				);
 				$text = &subs::ai_parts_text($parts, 'text');
 				$reasoning = &subs::ai_parts_text($parts, 'reasoning');
@@ -5808,6 +5846,7 @@ sub coding_run_job {
 						run          => $id,
 						conversation => $conversation,
 						phase        => $phase,
+						system       => $system_full,
 						state        => $state,
 						on_child    => sub {
 							my ($r, $slot) = @_;

@@ -74,10 +74,12 @@ like($coding_src, qr/agent_store_window_load\(\$conversation\)/,
 	'a run reads the carried window before it builds its history');
 like($coding_src, qr/agent_store_window_save\(\$conversation, \$history_sent, \$window_turns, \$id, \$history_thinking, \$history_lines\)/,
 	'and hands the next pass its window, logical records and the thinking slot of its last call');
-like($coding_src, qr/my \$system_full = &Manager::coding_system_prompt\(\$opt->\{'conversation'\}, \{ phase => \$opt->\{'phase'\} \}\)/,
-	'the subagent shares the run phase for its system prompt');
-like($coding_src, qr/conversation => \$conversation,\n\s+phase\s+=> \$phase,/,
-	'and the run passes its phase to the subagent batch');
+like($coding_src, qr/\? \$opt->\{'system'\}\n\s+: &Manager::coding_system_prompt\(\$opt->\{'conversation'\}, \{ phase => \$opt->\{'phase'\} \}\)/,
+	'the subagent uses the parent run\'s exact system prompt when passed one');
+like($coding_src, qr/\. \$child_tail;/,
+	'and its subagent tail rides in the first user message instead of the shared head');
+like($coding_src, qr/conversation => \$conversation,\n\s+phase\s+=> \$phase,\n\s+system\s+=> \$system_full,/,
+	'and the run passes its phase and exact system prompt to the subagent batch');
 like($coding_src, qr/agent_store_window_forget\(\$conversation\)/,
 	'a compaction drops the window it replaced');
 like($coding_src, qr/\$window_used && ref \$carried eq 'HASH'/,

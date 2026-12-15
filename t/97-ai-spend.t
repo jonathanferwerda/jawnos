@@ -76,6 +76,28 @@ package main;
 	ok !&subs::ai_spend_note('deepseek', undef, undef), 'a call that reported no usage is not banked';
 	ok !&subs::ai_spend_note('deepseek', 0, 0), 'and neither is a zero';
 	is scalar @inserted, 2, 'so nothing more was written';
+
+	# A poor cache hit on a named run call is logged with the caller's reason;
+	# a good hit, a short prompt or a call with no note stays quiet.
+	my @logged;
+	local *subs::log_writer = sub { push @logged, join(' ', @_) };
+	ok &subs::ai_spend_note('deepseek', 4000, 100, 'deepseek-chat', 'coding_assistant', {
+		run => '42', cached => 200, cache_note => 'retry (thinking off, raised output)',
+	}), 'a low-hit call still banks its row';
+	is scalar @logged, 1, 'and logs one cache miss line';
+	like $logged[0], qr/run 42 coding_assistant 200\/4000 cached \(5%\): retry \(thinking off, raised output\)/,
+		'with the run, role, counts and the caller\'s reason';
+	@logged = ();
+	&subs::ai_spend_note('deepseek', 4000, 100, 'deepseek-chat', 'coding_assistant', {
+		run => '42', cached => 3600, cache_note => 'next turn',
+	});
+	&subs::ai_spend_note('deepseek', 500, 100, 'deepseek-chat', 'coding_assistant', {
+		run => '42', cached => 0, cache_note => 'new conversation first call',
+	});
+	&subs::ai_spend_note('deepseek', 4000, 100, 'deepseek-chat', 'coding_assistant', {
+		cached => 0,
+	});
+	is scalar @logged, 0, 'a warm hit, a short prompt and an unnamed call log nothing';
 }
 
 # ---- the read: buckets ------------------------------------------------------
