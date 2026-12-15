@@ -260,7 +260,7 @@ voice turn measures itself when a profile exists — from the watch, the deck, o
 soft-keyboard dictation, whose match the Guide/associate turn then consumes as a prompt hint. The
 conversation is keyed to the matched person, and the Guide's prompt carries the name and score.
 The browser Guide now receives the session's person as well as the privilege. Enrolment and
-measurement are `scripts/voice_speaker.pl`, and the Health window's Guide pill enrols, lists and
+measurement are `scripts/voice_speaker.pl`, and the Intelligence Guide pill enrols, lists and
 forgets a profile from its own microphone and carries the naming switch; `docs/voice-speaker.md`
 is the operational and design record. Diarization and a calibrated posterior are still open, and a
 match remains a hint, never a credential.
@@ -322,7 +322,7 @@ per conversation per day (`_guide_feel_day_taken`). It never reads the Guide's r
 mood from a task or a silence, and never asks twice; the pending follow-up is per machine, never
 carried between machines. When the parser is unavailable or its model call fails, the original rule
 set (tired, stressed, anxious, sad, frustrated, happy and a physical complaint) reads the turn
-instead, so the rules are the fallback and the parser is the read. The Health Guide panel's portrait
+instead, so the rules are the fallback and the parser is the read. The Intelligence Guide panel's portrait
 stays; the duplicate portrait at the top of Now is gone. The same reader serves a spoken turn through
 `health_voice_feel_turn`, with a speaker-keyed follow-up and the voice path's own switch behaviour
 (the window's switch is not read for voice).

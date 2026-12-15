@@ -33,8 +33,8 @@ my $help_ctl  = read_file("$root/lib/JawnOS/Controller/manager_help.pm");
 my $routes    = read_file("$root/lib/JawnOS/Routes/manager_help.pm");
 my $companion = read_file("$root/public/js/manager/thejawn_companion.js");
 my $manager_ep = read_file("$root/templates/manager.html.ep");
-my $health_ep = read_file("$root/templates/apps/health.html.ep");
-my $health_js = read_file("$root/public/js/manager/health.js");
+my $health_ep = read_file("$root/templates/apps/intelligence/guide.html.ep");
+my $health_js = read_file("$root/public/js/manager/guide.js");
 my $topic     = read_file("$root/perl/help/topics_apps.pl");
 
 # ------------------------------------------------------------------- shape

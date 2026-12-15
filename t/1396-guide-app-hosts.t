@@ -1,4 +1,4 @@
-# tests-for: lib/JawnOS/Domain/GuideAppHost.pm lib/JawnOS/Controller/manager_health_app.pm lib/JawnOS/Routes/manager_health_app.pm lib/JawnOS/Controller/manager_help.pm lib/JawnOS/Domain/Guide.pm lib/JawnOS/Domain/TheJawn.pm perl/help.pl public/js/manager/help.js public/js/manager/thejawn_companion.js public/js/manager/health.js templates/manager.html.ep
+# tests-for: lib/JawnOS/Domain/GuideAppHost.pm lib/JawnOS/Controller/manager_health_app.pm lib/JawnOS/Routes/manager_health_app.pm lib/JawnOS/Controller/manager_intelligence.pm lib/JawnOS/Routes/manager_intelligence.pm lib/JawnOS/Controller/manager_help.pm lib/JawnOS/Domain/Guide.pm lib/JawnOS/Domain/TheJawn.pm perl/help.pl public/js/manager/help.js public/js/manager/thejawn_companion.js public/js/manager/health.js templates/manager.html.ep
 # covers:    the app-host map - the shipped character for each app, unmapped apps
 #            falling to Alien, house-wide reassignment (including by character
 #            display name), the enabled switch, the app-aware persona and
@@ -138,6 +138,8 @@ package main;
 
 require JawnOS::Controller::manager_health_app;
 require JawnOS::Routes::manager_health_app;
+require JawnOS::Controller::manager_intelligence;
+require JawnOS::Routes::manager_intelligence;
 
 subtest 'the wellness app_host GET and POST replies' => sub {
 	my $c = AppHostFakeController->new({ app_host => 'health' });
@@ -155,27 +157,27 @@ subtest 'the wellness app_host GET and POST replies' => sub {
 	my $post = AppHostFakeController->new({
 		op => 'app_host', app => 'market', value => 'appetite_advocate',
 	});
-	Manager::action_92331($post);
+	Manager::action_92407($post);
 	my $saved = $post->{'json'} || {};
 	ok($saved->{'ok'}, 'the POST saves the assignment');
 	ok($saved->{'assigned'}, 'the reply is marked assigned');
 	is($saved->{'character'}, 'appetite_advocate', 'the reply carries the new host');
 
 	my $you = AppHostFakeController->new({ op => 'app_host', app => 'health' });
-	Manager::action_92331($you);
+	Manager::action_92407($you);
 	is($you->{'json'}{'character'}, 'doctor', 'an omitted character is the character speaking for that app');
 
 	my $toggle = AppHostFakeController->new({ op => 'app_hosts', value => 'off' });
-	Manager::action_92331($toggle);
+	Manager::action_92407($toggle);
 	ok($toggle->{'json'}{'ok'}, 'the switch writes');
 	is($toggle->{'json'}{'enabled'}, 0, 'off is reported back');
 	subs::guide_app_host_set_enabled('on');
 };
 
 subtest 'the route row and the prompt wires carry the app' => sub {
-	my @routes = JawnOS::Routes::manager_health_app::routes();
-	ok(scalar(grep { $_->[1] eq 'post' && $_->[2] eq '/manager/wellness' && $_->[3] eq 'action_92312' } @routes),
-		'the base wellness POST route exists for the Guide action');
+	my @routes = JawnOS::Routes::manager_intelligence::routes();
+	ok(scalar(grep { $_->[1] eq 'post' && $_->[2] eq '/manager/intelligence/guide' && $_->[3] eq 'action_92407' } @routes),
+		'the Intelligence Guide POST route handles the app host ops');
 
 	my $help = read_file("$root/lib/JawnOS/Controller/manager_help.pm");
 	like($help, qr/the_jawn_block\('guide',\s*\{[^}]*app\s*=>\s*\$window_app/s,
@@ -197,17 +199,18 @@ subtest 'the client adopts and follows the app host' => sub {
 
 	my $help_js = read_file("$root/public/js/manager/help.js");
 	like($help_js, qr/a\.action === 'app_host'/, 'the Guide action assigns a host');
-	like($help_js, qr/op: 'app_host'/, 'it posts through the wellness op');
+	like($help_js, qr/op: 'app_host'/, 'it posts through the Guide op');
 	like($help_js, qr/thejawnCompanionCharacterId/, 'an unnamed "you" uses the character on the glass');
 
-	my $health_js = read_file("$root/public/js/manager/health.js");
+	my $health_js = read_file("$root/public/js/manager/guide.js");
 	like($health_js, qr/thejawnCompanionFollowApp\(true\)/, 'a house-character change re-checks the app in front');
-	like($health_js, qr/#health_guide_app_hosts/, 'the Health pill carries the per-app Guide switch');
-	like($health_js, qr/op: 'app_hosts'/, 'the switch writes through the wellness op');
-	my $health_ep = read_file("$root/templates/apps/health.html.ep");
+	like($health_js, qr/#health_guide_app_hosts/, 'the Intelligence Guide pill carries the per-app Guide switch');
+	like($health_js, qr/op: 'app_hosts'/, 'the switch writes through the Guide op');
+	my $health_ep = read_file("$root/templates/apps/intelligence/guide.html.ep");
 	like($health_ep, qr/id="health_guide_app_hosts"/, 'the checkbox is on the Guide pill');
 	like($health_ep, qr/Let each app choose the Guide/, 'and says what it does');
-	like($health_ep, qr/\.health_persona_field\[hidden\]\s*\{\s*display:\s*none/, 'a hidden persona row really hides');
+	my $intel_ep = read_file("$root/templates/apps/intelligence.html.ep");
+	like($intel_ep, qr/\.health_persona_field\[hidden\]\s*\{\s*display:\s*none/, 'a hidden persona row really hides');
 	like($health_ep, qr/id="health_guide_shuffle_row"[^>]*hidden/, 'the shuffle cadence starts hidden for a non-Shuffle character');
 
 	my $manager_ep = read_file("$root/templates/manager.html.ep");

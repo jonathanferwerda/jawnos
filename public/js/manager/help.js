@@ -599,14 +599,14 @@ function helpDoAction(a, cb, turn, panel) {
 	if (a.action === 'app_host') {
 		// A character can be put in charge of an app: the Guide takes that face
 		// and voice whenever the app is in front. With no character named, "you"
-		// is the character on the glass right now. The wellness route owns the
+		// is the character on the glass right now. The Guide route owns the
 		// assignment; its reply is the same shape the app-follow reads.
 		if (!a.app) { cb('I did not catch which app.', '', { ok: false }); return; }
 		var speaker = '';
 		if (!a.character && typeof thejawnCompanionCharacterId === 'function') {
 			speaker = thejawnCompanionCharacterId() || '';
 		}
-		$.post('/manager/wellness', { op: 'app_host', app: a.app, value: a.character || speaker || '' }, function (r) {
+		$.post('/manager/intelligence/guide', { op: 'app_host', app: a.app, value: a.character || speaker || '' }, function (r) {
 			if (!r || typeof r !== 'object' || r.ok === 0 || r.error) { cb((r && r.error) || 'I could not put anyone in charge of that app.', '', { ok: false }); return; }
 			var name = r.name || a.character || 'the character';
 			var app = r.app || a.app;

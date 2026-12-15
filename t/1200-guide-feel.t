@@ -1,4 +1,4 @@
-# tests-for: lib/JawnOS/Domain/Feel.pm lib/JawnOS/Domain/Guide.pm lib/JawnOS/Domain/Loader.pm lib/JawnOS/Controller/manager_health_app.pm templates/apps/health.html.ep public/js/manager/health.js perl/help/topics_apps.pl
+# tests-for: lib/JawnOS/Domain/Feel.pm lib/JawnOS/Domain/Guide.pm lib/JawnOS/Domain/Loader.pm lib/JawnOS/Controller/manager_health_app.pm templates/apps/health.html.ep templates/apps/intelligence/guide.html.ep public/js/manager/health.js perl/help/topics_apps.pl
 # covers:    the Guide conversation as an affect input: an explicit feeling is
 #            noted once per feeling per conversation per day, a neutral message
 #            writes nothing, the switch starts on and turns the read off, the
@@ -97,7 +97,8 @@ subtest 'the switch, topic and portrait are wired' => sub {
 	my $template = read_file(root() . '/templates/apps/health.html.ep');
 	like($template, qr/id="health_guide_feel"/, 'the Mood panel carries the switch');
 	unlike($template, qr/id="health_thejawn"/, 'the duplicate portrait is gone from Now');
-	like($template, qr/id="health_guide_face"/, 'the Guide pill keeps its portrait');
+	my $guide = read_file(root() . '/templates/apps/intelligence/guide.html.ep');
+	like($guide, qr/id="health_guide_face"/, 'the Guide pill keeps its portrait');
 	my $js = read_file(root() . '/public/js/manager/health.js');
 	like($js, qr/#health_guide_feel/, 'the script posts the switch');
 	unlike($js, qr/#health_thejawn\s+svg/, 'and no longer mounts the removed portrait');

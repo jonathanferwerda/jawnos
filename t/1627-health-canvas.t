@@ -61,7 +61,6 @@ like($health, qr/<g class="health_art">/, 'the figure art is wrapped in an art g
 like($health, qr/<g class="health_hits">/, 'the hit ellipses are wrapped in a hit group');
 like($health, qr/healthCanvasPaint\(svg\[0\]\)/, 'every figure draw repaints the canvas');
 like($health, qr/var art = svg\.find\('\.health_art'\)/, 'glows and markers are appended to the art group');
-like($health, qr/health_body, #health_body_canvas/, 'the Guide pill stage hides the canvas with the body');
 like($health, qr/^function healthEye\(g, side, cx, gaze\)/m, 'the figure draws cartoon eyes with gaze anchors');
 like($health, qr/class="health_eye_white"/, 'with whites of the eye');
 like($health, qr/'health_eye_iris'/, 'a blue-grey iris');

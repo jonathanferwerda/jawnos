@@ -11,7 +11,7 @@
 <% my %state_label = ( active => &subs::ui('Active'), scheduled => &subs::ui('Scheduled'), on_demand => &subs::ui('On demand'), idle => &subs::ui('Idle') ); %>
 <% my $only = defined $only_section ? $only_section : ''; %>
 <% my $active = (defined $active_section && length $active_section) ? $active_section : 'overview'; %>
-<% my @sections = qw(overview agents evaluations providers cost rules history); %>
+<% my @sections = qw(overview agents evaluations providers cost rules history guide); %>
 <% $only = '' unless grep { $_ eq $only } @sections; %>
 <% $active = 'overview' unless grep { $_ eq $active } @sections; %>
 <% my $render_section = sub {
@@ -151,6 +151,175 @@
 #intelligence .intelligence_field textarea { font-family: monospace; resize: vertical; }
 #intelligence .intelligence_form_actions { display: flex; gap: 6px; flex: 0 0 auto; }
 #intelligence .intelligence_form_actions button[type=submit] { background: var(--accent, #3b7ddd); border-color: var(--accent, #3b7ddd); color: #fff; }
+/* The Guide pill: the character's place, its read-only monitor and the
+   draft/active editor. The stage keeps the same room/pad/face geometry the
+   Guide had in Health, but it is a fixed box inside the Intelligence section
+   rather than the body stage. */
+#intelligence .intelligence_guide_stage {
+	position: relative;
+	flex: 0 0 auto;
+	width: 100%;
+	height: clamp(260px, 46vh, 520px);
+	overflow: hidden;
+	border: 1px solid var(--line);
+	border-radius: calc(var(--jawnos-corner, 12px) * .6);
+	background: var(--panel-2, var(--panel));
+}
+#intelligence .health_guide_room {
+	position: absolute;
+	inset: 0;
+	z-index: 1;
+	background: linear-gradient(var(--env-sky, #d9cdb6) 0%, var(--env-sky2, #d9cdb6) 72%, var(--env-ground, #9c6d3f) 72%, var(--env-grounddeep, #6d4728) 100%);
+}
+#intelligence .health_guide_room[data-kind="house"] {
+	background:
+		repeating-linear-gradient(90deg, rgba(180,160,130,0.20) 0 26px, rgba(255,255,255,0.13) 26px 52px),
+		linear-gradient(var(--env-sky, #d9cdb6) 0%, var(--env-sky2, #d9cdb6) 72%, var(--env-ground, #9c6d3f) 72%, var(--env-grounddeep, #6d4728) 100%);
+}
+#intelligence .health_guide_window[hidden], #intelligence .health_guide_lamp[hidden] { display: none; }
+#intelligence .health_guide_room[hidden] { display: none; }
+#intelligence .health_guide_room_art {
+	position: absolute;
+	inset: 0;
+	width: 100%;
+	height: 100%;
+	object-fit: cover;
+	object-position: center bottom;
+	pointer-events: none;
+	user-select: none;
+}
+#intelligence .health_guide_room_art[hidden] { display: none; }
+#intelligence .health_guide_room[data-art="1"] .health_guide_window,
+#intelligence .health_guide_room[data-art="1"] .health_guide_lamp,
+#intelligence .health_guide_room[data-art="1"] .health_guide_rug,
+#intelligence .health_guide_room[data-art="1"] .health_guide_prop { display: none; }
+#intelligence .health_guide_window {
+	position: absolute;
+	left: 8%; top: 10%;
+	width: 26%; height: 34%;
+	background: linear-gradient(#122245, #35558a);
+	border: 5px solid #f7f1e4;
+	box-sizing: border-box;
+}
+#intelligence .health_guide_window::before {
+	content: "";
+	position: absolute;
+	right: 18%; top: 16%;
+	width: 14px; height: 14px;
+	border-radius: 50%;
+	background: var(--env-accent, #ffe9a6);
+}
+#intelligence .health_guide_window::after {
+	content: "";
+	position: absolute;
+	left: 50%; top: 0; bottom: 0;
+	width: 4px;
+	background: #f7f1e4;
+}
+#intelligence .health_guide_lamp {
+	position: absolute;
+	right: 10%; top: 12%;
+	width: 13%; aspect-ratio: 1;
+	border-radius: 50%;
+	background: radial-gradient(circle, rgba(255,230,150,0.85) 0%, rgba(255,230,150,0.25) 45%, rgba(255,230,150,0) 70%);
+}
+#intelligence .health_guide_prop { position: absolute; width: 44px; height: 44px; object-fit: contain; opacity: 0.92; }
+#intelligence .health_guide_prop_left { left: 5%; bottom: 9%; }
+#intelligence .health_guide_prop_right { right: 5%; bottom: 9%; }
+#intelligence .health_guide_pad {
+	position: absolute;
+	right: 7%; bottom: 6%;
+	z-index: 0;
+	pointer-events: none;
+	max-width: var(--guide-pad-max-w, 280px);
+	max-height: var(--guide-pad-max-h, 420px);
+}
+#intelligence .health_guide_pad.is_window { right: 6%; top: 20%; bottom: auto; }
+#intelligence .health_guide_pad[hidden] { display: none; }
+#intelligence .health_guide_pad svg { display: block; width: 100%; height: 100%; }
+#intelligence .health_guide_rug {
+	position: absolute;
+	left: 50%; bottom: 3%;
+	transform: translateX(-50%);
+	width: 62%; height: 12%;
+	border-radius: 50%;
+	background: var(--env-accent, rgba(150,70,60,0.5));
+	opacity: 0.45;
+}
+#intelligence .health_guide_room_face {
+	position: absolute;
+	left: 50%; bottom: 4%;
+	z-index: 1;
+	transform: translateX(-50%);
+	height: 88%;
+	aspect-ratio: 200 / 240;
+}
+#intelligence .health_guide_room_face .thejawn-face-canvas-host,
+#intelligence .health_guide_face .thejawn-face-canvas-host { display: block; width: 100%; height: 100%; }
+#intelligence .health_guide_room_face svg,
+#intelligence .health_guide_room_face .thejawn-face-canvas,
+#intelligence .health_guide_face svg,
+#intelligence .health_guide_face .thejawn-face-canvas { display: block; width: 100%; height: 100%; pointer-events: none; }
+#intelligence .health_guide_place_next {
+	position: absolute;
+	right: 8px; top: 8px;
+	z-index: 2;
+	font: inherit;
+	font-size: 12px;
+	padding: 4px 10px;
+	border-radius: 999px;
+	border: 1px solid rgba(0,0,0,0.25);
+	background: rgba(255,255,255,0.82);
+	color: inherit;
+	cursor: var(--jawnos-cursor-pointer, pointer);
+}
+#intelligence .health_guide_person { display: flex; gap: 10px; align-items: center; margin-bottom: 6px; }
+#intelligence .health_guide_face { width: 74px; height: 89px; flex: 0 0 auto; }
+#intelligence .health_guide_name { font-size: 18px; font-weight: bold; }
+#intelligence .health_guide_mood { font-size: 12px; opacity: 0.8; }
+#intelligence .health_guide_doing { font-size: 13px; margin-top: 2px; }
+#intelligence .health_guide_monitor { font-size: 12px; margin: 2px 0 6px; }
+#intelligence .health_guide_monitor table { width: 100%; border-collapse: collapse; }
+#intelligence .health_guide_monitor th, #intelligence .health_guide_monitor td { text-align: left; padding: 2px 6px; border-bottom: 1px solid var(--line, rgba(0,0,0,0.2)); }
+#intelligence .health_persona_field { display: flex; flex-direction: column; gap: 2px; font-size: 12px; margin: 4px 0; }
+#intelligence .health_persona_field[hidden] { display: none; }
+#intelligence .health_persona_field input, #intelligence .health_persona_field textarea, #intelligence .health_persona_field select { font: inherit; font-size: 14px; padding: 4px 6px; border-radius: 6px; border: 1px solid var(--line, rgba(0,0,0,0.3)); background: var(--panel-2); color: inherit; }
+#intelligence .health_persona_field textarea { min-height: 54px; resize: vertical; }
+#intelligence .health_persona_axis { display: grid; grid-template-columns: 90px 1fr; gap: 6px; align-items: center; font-size: 12px; }
+#intelligence .health_persona_example { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin: 2px 0; }
+#intelligence .health_persona_example input { font: inherit; font-size: 13px; padding: 3px 6px; border-radius: 6px; border: 1px solid var(--line, rgba(0,0,0,0.3)); background: var(--panel-2); color: inherit; }
+#intelligence .health_persona_preview { font-size: 12px; white-space: pre-wrap; background: var(--panel-2); border-radius: 6px; padding: 6px; margin-top: 6px; }
+#intelligence .health_persona_preview h4 { margin: 6px 0 2px 0; font-size: 12px; opacity: 0.8; }
+#intelligence .health_source_pick { display: flex; flex-direction: column; gap: 4px; font-size: 12px; margin: 8px 0 4px; }
+#intelligence .health_source_pick select { min-height: 96px; font: inherit; font-size: 13px; padding: 4px 6px; border-radius: 8px; border: 1px solid var(--line, rgba(0,0,0,0.3)); background: var(--panel-2); color: inherit; }
+#intelligence .health_source_toggle { display: flex; align-items: center; gap: 6px; font-size: 13px; margin-top: 4px; }
+#intelligence .health_voice_pick { display: flex; gap: 6px; align-items: center; margin: 6px 0 2px; }
+#intelligence .health_voice_pick select { flex: 1 1 auto; }
+#intelligence .health_voice_pick input { flex: 1 1 auto; min-width: 80px; }
+#intelligence .health_voice_profile {
+	display: flex; gap: 8px; align-items: baseline; font-size: 13px;
+	padding: 3px 6px; border-bottom: 1px solid var(--line, rgba(0,0,0,0.2));
+}
+#intelligence .health_voice_who { font-weight: bold; }
+#intelligence .health_voice_when { opacity: 0.7; font-size: 12px; margin-left: auto; }
+#intelligence .health_chips { display: flex; flex-wrap: wrap; gap: 6px; }
+#intelligence .health_chip {
+	font: inherit; font-size: 14px; padding: 5px 12px; border-radius: 999px;
+	border: 1px solid var(--line, rgba(0,0,0,0.3)); background: var(--panel-2);
+	color: inherit; cursor: var(--jawnos-cursor-pointer, pointer);
+}
+#intelligence .health_note { font-size: 13px; opacity: 0.8; margin: 4px 0 6px; }
+#intelligence .health_actions { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0; }
+#intelligence .health_action {
+	font: inherit; font-size: 13px; padding: 4px 12px; border-radius: 999px;
+	border: 1px solid var(--line, rgba(0,0,0,0.3)); background: var(--panel-2);
+	color: inherit; cursor: var(--jawnos-cursor-pointer, pointer);
+}
+#intelligence .health_remove {
+	font: inherit; font-size: 12px; padding: 2px 8px; border-radius: 999px;
+	border: 1px solid var(--line, rgba(0,0,0,0.3)); background: var(--panel-2);
+	color: inherit; cursor: var(--jawnos-cursor-pointer, pointer);
+}
 </style>
 <div id="intelligence" app="intelligence">
 	<div class="intelligence_tabs" role="tablist" aria-label="<%= &subs::ui('Intelligence sections') %>">
@@ -161,6 +330,7 @@
 		<button type="button" class="intelligence_section_pill<%= $active eq 'cost' ? ' is-active' : '' %>" role="tab" data-section="cost" aria-selected="<%= $active eq 'cost' ? 'true' : 'false' %>" aria-controls="intelligence_section_cost" hint="<%= &subs::ui('Show this section') %>"><%= &subs::ui('Cost') %></button>
 		<button type="button" class="intelligence_section_pill<%= $active eq 'rules' ? ' is-active' : '' %>" role="tab" data-section="rules" aria-selected="<%= $active eq 'rules' ? 'true' : 'false' %>" aria-controls="intelligence_section_rules" hint="<%= &subs::ui('Show this section') %>"><%= &subs::ui('Rules') %></button>
 		<button type="button" class="intelligence_section_pill<%= $active eq 'history' ? ' is-active' : '' %>" role="tab" data-section="history" aria-selected="<%= $active eq 'history' ? 'true' : 'false' %>" aria-controls="intelligence_section_history" hint="<%= &subs::ui('Show this section') %>"><%= &subs::ui('History') %></button>
+		<button type="button" class="intelligence_section_pill<%= $active eq 'guide' ? ' is-active' : '' %>" role="tab" data-section="guide" aria-selected="<%= $active eq 'guide' ? 'true' : 'false' %>" aria-controls="intelligence_section_guide" hint="<%= &subs::ui('Show this section') %>"><%= &subs::ui('Guide') %></button>
 	</div>
 	<% foreach my $s (@sections) { %>
 	<section id="intelligence_section_<%= $s %>" class="intelligence_section<%= $active eq $s ? ' is-active' : '' %>" data-section="<%= $s %>" role="tabpanel"<%= $active eq $s ? '' : ' hidden' %><% if ($s eq 'evaluations') { %> data-day-labels="<%= join('|', map { &subs::ui($day_names[$_]) } 0 .. 6) %>" data-every-day="<%= &subs::ui('Every day') %>"<% } %>>

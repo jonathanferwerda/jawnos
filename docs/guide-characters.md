@@ -12,8 +12,8 @@ the resting mouth, and the eight moods. The resting loop is timer-scheduled at
 20 fps; an act, a mood transition, or the gaze returning to centre returns it
 to the display's rate.
 
-The eyes follow the pointer on the desktop companion and on the Health Guide
-faces (`#health_guide_face`, `#health_guide_room_face`): `health.js` aims each
+The eyes follow the pointer on the desktop companion and on the Intelligence
+Guide faces (`#health_guide_face`, `#health_guide_room_face`): `guide.js` aims each
 mounted rig with `thejawnFaceAimGaze` (the local-span `thejawnFacePointerGaze`
 math, the same idea as the companion's `thejawnCompanionGaze`) while the
 pointer moves, and lets it glide back to centre with
@@ -23,7 +23,7 @@ that window lands on the current aim too; Idle and reduced motion keep the
 mood's own rest gaze.
 
 The chosen character is a house-wide setting, `health/guide_character`, picked
-in **Health → Guide → Guide character**. A machine that chose a character or
+in **Intelligence → Guide → Guide character**. A machine that chose a character or
 Shuffle cadence before the setting became house-wide keeps its own row, and the
 readers fall back to it when no house row exists (`guide_character_setting`). The same avatar is drawn on the Guide
 pill's portrait, in the large scene on the Guide stage, and on the desktop
@@ -43,7 +43,7 @@ hours they turn at 00:00 and 12:00 UTC.
 
 ## Character style
 
-**Health → Guide → Character style** picks the painted look, a house-wide
+**Intelligence → Guide → Character style** picks the painted look, a house-wide
 setting `health/guide_character_style` read by `guide_character_style()` in
 `GuideCharacters.pm` (unknown or missing values are `cartoon`):
 
@@ -58,13 +58,13 @@ setting `health/guide_character_style` read by `guide_character_style()` in
 
 `guide_character_data($id, $style)` and `guide_character_partial($id, $style)`
 take the style, defaulting to the house setting, so every surface that draws
-the Guide (Health's pill portrait and stage face, the manager page companion,
+the Guide (Intelligence's pill portrait and stage face, the manager page companion,
 the sound wake face and overlay, the mail faces) follows it without a reload.
 A character whose semi-realistic art has not been painted yet keeps its cartoon
 painting: the loader falls back per character, and the wellness reply reports
 `style` (the choice) and `art_style` (what was really drawn). Picking a style
-posts `guide_character_style` to `/manager/wellness`; the reply carries the
-re-rendered rig and `health.js` (`healthGuideCharacterApply`) notices the style
+posts `guide_character_style` to `/manager/intelligence/guide`; the reply carries the
+re-rendered rig and `guide.js` (`healthGuideCharacterApply`) notices the style
 changed even when the character id is the same, so the faces swap with the
 usual transition. The picker shows a note while Semi-realistic is chosen that
 its paintings are still being made. `guide_character_check.pl <id> --style
@@ -183,7 +183,7 @@ them, or accept that a stretch reaches out from the body's sides.
 
 ### Several rigs on one page
 
-The desktop companion, the Health Guide's stage portrait and its editor portrait
+The desktop companion, the Intelligence Guide's stage portrait and its editor portrait
 are separate `<svg>` elements and can show different characters. Every rig ships
 the same readable ids, and `<use href="#...">` plus clip-path/mask/fill
 `url(#...)` resolve across the whole document, not inside their own `<svg>`.
@@ -700,10 +700,10 @@ look-around alike, with `landmark` (`[folder, file, x, z, y, size, sky?]`)
 the one thing worth turning toward in the round view. The character whose
 place it is bounces through the side view.
 
-Each environment also carries `art`, the painted backdrop the Health stage
+Each environment also carries `art`, the painted backdrop the Guide stage
 draws for it: one 512×768 WebP under
 `public/images/rooms/guide/<character>/<id>.webp`, an empty painted place with
-open floor for the character. The Health stage loads it as a full-bleed
+open floor for the character. The Guide stage loads it as a full-bleed
 `object-fit: cover` layer under the Guide, the pad and the Next place button,
 and marks the room `data-art="1"` so the synthetic window, lamp, rug and edge
 props step aside; without the picture (or before it loads) the CSS palette is
@@ -713,20 +713,20 @@ places from its kind, palette, props and landmark.
 The cartoon screensaver visits all fifty-one places a minute each, in cast
 order. The Guide pill stage takes the day's place for the chosen character
 (calendar day, like the outfits): `healthGuideStageEnvironment` in
-`public/js/manager/health.js` sets the palette as the `--env-*` CSS
+`public/js/manager/guide.js` sets the palette as the `--env-*` CSS
 variables on `#health_guide_room`, swaps its two edge props for the place's
 first pictures, and shows the window and lamp only in a house (the lamp
 also in a cave). **Next place**, the small button at the stage's top right,
 steps through the character's three places on demand instead; the choice
-is remembered per Health window and per character (a character change
+is remembered per Intelligence window and per character (a character change
 starts again at that day's place). With no environments file loaded, the screensaver keeps
 its four older shared scenes and the stage keeps Jawn's room.
 `t/1224-character-environments.t` pins the shape: three valid places per
 character, every picture real, no two prop lists alike.
 ## Weather wardrobe and the pad
 
-Two Guide switches in **Health → Guide** dress the cast beyond the calendar
-rotation. Both are house-wide, so every Health face and the desktop companion
+Two Guide switches in **Intelligence → Guide** dress the cast beyond the calendar
+rotation. Both are house-wide, so every Guide face and the desktop companion
 agree.
 
 **Dress them for the weather** replaces the day's outfit with one shared
@@ -759,7 +759,7 @@ field.
 
 ## Transitions
 
-Changing the character never needs a reload. The Health picker already
+Changing the character never needs a reload. The Guide picker already
 returned the new rig; `persona_face.js` now swaps it in through
 `thejawnFaceSwapAndMount`, and Shuffle faces watch the half-day slot in
 their draw loop (the companion tick covers reduced-motion faces) and

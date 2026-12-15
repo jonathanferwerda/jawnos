@@ -31,8 +31,8 @@ my $manager_js     = "$root/public/js/chunks/assistant.js";
 my $manager_ep     = "$root/templates/manager.html.ep";
 my $face_js_path   = "$root/public/js/manager/persona_face.js";
 my $face_ep_path   = "$root/templates/persona/face.html.ep";
-my $health_ep      = "$root/templates/apps/health.html.ep";
-my $health_js      = "$root/public/js/manager/health.js";
+my $health_ep      = "$root/templates/apps/intelligence/guide.html.ep";
+my $health_js      = "$root/public/js/manager/guide.js";
 my $editor_js      = "$root/public/js/manager/persona_editor.js";
 my $topic_path     = "$root/perl/help/topics_apps.pl";
 
@@ -103,7 +103,6 @@ my $face_includes = scalar(() = $healthep =~ /include 'persona\/face'/g);
 cmp_ok($face_includes, '==', 2, 'Health mounts the face on the Guide pill and in the room only');
 unlike($healthep, qr/id="health_thejawn"/, 'the duplicate portrait is gone from Now');
 like($healthjs, qr/health_guide_room/, 'the pill switch moves the room in and out');
-like($healthjs, qr/visibility.*hidden/s, 'the body rests hidden on the Guide pill, not un-drawn');
 like($topic, qr/different outfit each day/, 'the Health topic explains the daily outfit');
 like($topic, qr/stage is the character/, 'the Health topic explains the per-character stage');
 

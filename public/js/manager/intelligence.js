@@ -121,6 +121,12 @@ function intelligenceSectionReady(name) {
 	else if (name === 'rules') {
 		intelligenceRulesNoteShow();
 	}
+	else if (name === 'guide') {
+		if (typeof personaEditorInit === 'function') { personaEditorInit(); }
+		if (typeof healthGuideStageEnvironment === 'function') {
+			healthGuideStageEnvironment($('#intelligence_guide'));
+		}
+	}
 	else if (name === 'cost') {
 		if (typeof jawnosBalanceWindowRestore === 'function') {
 			jawnosBalanceWindowRestore(document.getElementById('intelligence'));

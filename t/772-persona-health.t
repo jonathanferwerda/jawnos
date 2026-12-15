@@ -1,8 +1,8 @@
-# tests-for: database/schema.sql lib/JawnOS/Domain/Migrations.pm lib/JawnOS/Domain/TheJawn.pm lib/JawnOS/Domain/Loader.pm lib/JawnOS/Controller/manager_health_app.pm lib/JawnOS/Routes/manager_health_app.pm templates/apps/health.html.ep public/js/manager/persona_editor.js perl/help/topics_apps.pl lib/JawnOS/Manager/Core1_tables_hooks.pm
+# tests-for: database/schema.sql lib/JawnOS/Domain/Migrations.pm lib/JawnOS/Domain/TheJawn.pm lib/JawnOS/Domain/Loader.pm lib/JawnOS/Controller/manager_intelligence.pm lib/JawnOS/Routes/manager_intelligence.pm templates/apps/intelligence/guide.html.ep public/js/manager/persona_editor.js perl/help/topics_apps.pl lib/JawnOS/Manager/Core1_tables_hooks.pm
 # covers:    Slice 3 of the personality roadmap: the versioned persona record
 #            (default fallback, malformed-row fallback, draft/promote/revert with
-#            exactly one active row, agenda sync) and the seventh Health pill that
-#            shows and tunes it (read routes, editor fields, help topic).
+#            exactly one active row, agenda sync) and the Intelligence app's Guide
+#            pill that shows and tunes it (read routes, editor fields, help topic).
 
 use strict;
 use warnings;
@@ -24,11 +24,13 @@ my $schema = read_file("$root/database/schema.sql");
 my $migrations = read_file("$root/lib/JawnOS/Domain/Migrations.pm");
 my $thejawn = read_file("$root/lib/JawnOS/Domain/TheJawn.pm");
 my $loader = read_file("$root/lib/JawnOS/Domain/Loader.pm");
-my $controller = read_file("$root/lib/JawnOS/Controller/manager_health_app.pm");
-my $routes = read_file("$root/lib/JawnOS/Routes/manager_health_app.pm");
-my $template = read_file("$root/templates/apps/health.html.ep");
+my $controller = read_file("$root/lib/JawnOS/Controller/manager_intelligence.pm");
+my $routes = read_file("$root/lib/JawnOS/Routes/manager_intelligence.pm");
+my $template = read_file("$root/templates/apps/intelligence/guide.html.ep");
 my $script = read_file("$root/public/js/manager/persona_editor.js");
 my $help = read_file("$root/perl/help/topics_apps.pl");
+my $health_ctl = read_file("$root/lib/JawnOS/Controller/manager_health_app.pm");
+my $health_tpl = read_file("$root/templates/apps/health.html.ep");
 my $core1 = read_file("$root/lib/JawnOS/Manager/Core1_tables_hooks.pm");
 
 # The table ships in the tracked schema ...
@@ -55,17 +57,19 @@ for my $sub (qw(the_jawn_grants_read the_jawn_grants_write the_jawn_grant_for th
 }
 
 # The controller actions and the routes that reach them.
-for my $pair ([92335, '/manager/wellness/persona'], [92339, '/manager/wellness/persona/save'],
-	[92343, '/manager/wellness/persona/preview'], [92347, '/manager/wellness/persona/promote'],
-	[92351, '/manager/wellness/persona/revert']) {
+for my $pair ([92401, '/manager/intelligence/persona'], [92402, '/manager/intelligence/persona/save'],
+	[92403, '/manager/intelligence/persona/preview'], [92404, '/manager/intelligence/persona/promote'],
+	[92405, '/manager/intelligence/persona/revert']) {
 	my ($id, $path) = @{$pair};
 	like($controller, qr/^sub action_\Q$id\E\b/m, "action_$id is defined");
 	like($routes, qr/\b\Q$id\E\b[^\n]*\Q$path\E/, "route $id reaches $path");
 }
 
-# The seventh pill and the editor are on the page, and the editor is a lazy part.
-like($template, qr/data-pill="guide"/, 'the Guide pill is drawn');
-like($template, qr/id="health_guide"/, 'the Guide panel is drawn');
+# The Guide pill and the editor live in the Intelligence app, and the editor is a
+# lazy part of its chunk.
+my $intel_tpl = read_file("$root/templates/apps/intelligence.html.ep");
+like($intel_tpl, qr/data-section="guide"/, 'the Guide pill is drawn');
+like($template, qr/id="intelligence_guide"/, 'the Guide panel is drawn');
 like($template, qr/id="persona_name"/, 'the name field is drawn');
 like($template, qr/id="persona_self_description"/, 'the self description field is drawn');
 like($template, qr/id="persona_temperament"/, 'the temperament field is drawn');
@@ -81,13 +85,13 @@ like($template, qr#include 'persona/face'#, 'the portrait reuses the face partia
 
 is(-f "$root/public/js/manager/persona_editor.js", 1, 'the editor script exists');
 like($script, qr/function personaEditorInit\b/, 'the editor initialises');
-like($script, qr#/manager/wellness/persona' \+ path#, 'the editor posts to the persona routes');
+like($script, qr#/manager/intelligence/persona' \+ path#, 'the editor posts to the persona routes');
 like($core1, qr{/js/manager/persona_editor\.js}, 'the editor is in the manager bundle');
-like($core1, qr{health\s*=>\s*\[qw\([^)]*persona_editor\.js}, 'the editor loads with the Health chunk');
+like($core1, qr{intelligence\s*=>\s*\[qw\([^)]*persona_editor\.js}, 'the editor loads with the Intelligence chunk');
 
 # The help topic names the pill, the monitor and the flow in on-screen words.
-like($help, qr/\$topic\{'health'\} = \{/, 'the Health help topic is present');
-like($help, qr/'Guide'/, 'the Health topic names the Guide pill');
+like($help, qr/\$topic\{'intelligence'\} = \{/, 'the Intelligence help topic is present');
+like($help, qr/'Guide'/, 'the topic names the Guide pill');
 like($help, qr/Save draft/, 'the topic explains saving a draft');
 like($help, qr/\bPromote\b/, 'the topic explains promotion');
 like($help, qr/\bRevert\b/, 'the topic explains reverting');
@@ -95,11 +99,11 @@ like($help, qr/persona_editor\.js/, 'the topic claims the editor script');
 
 # The learned acceptance/dismissal budget is wired from the Mood panel to the
 # speaking tick: a control pair, the ack op, and the number they update.
-like($controller, qr/\$op eq 'initiative_ack'/, 'the controller handles the budget ack');
-like($controller, qr/health_initiative_ack/, 'the ack reaches the domain helper');
-like($template, qr/id="health_initiative_more"/, 'More like this is drawn');
-like($template, qr/id="health_initiative_less"/, 'Less often is drawn');
-like($template, qr/id="health_initiative_budget"/, 'the learned number is drawn');
+like($health_ctl, qr/\$op eq 'initiative_ack'/, 'the controller handles the budget ack');
+like($health_ctl, qr/health_initiative_ack/, 'the ack reaches the domain helper');
+like($health_tpl, qr/id="health_initiative_more"/, 'More like this is drawn');
+like($health_tpl, qr/id="health_initiative_less"/, 'Less often is drawn');
+like($health_tpl, qr/id="health_initiative_budget"/, 'the learned number is drawn');
 my $health_js = read_file("$root/public/js/manager/health.js");
 like($health_js, qr/#health_initiative_more.*?initiative_ack.*?'accept'/s,
 	'More like this records an acceptance');

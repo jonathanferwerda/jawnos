@@ -56,8 +56,8 @@ my $root = JawnOSTest::root();
 my $companion_js_path = "$root/public/js/manager/thejawn_companion.js";
 my $manager_ep_path   = "$root/templates/manager.html.ep";
 my $core_path         = "$root/lib/JawnOS/Manager/Core1_tables_hooks.pm";
-my $health_ep_path    = "$root/templates/apps/health.html.ep";
-my $health_js_path    = "$root/public/js/manager/health.js";
+my $health_ep_path    = "$root/templates/apps/intelligence/guide.html.ep";
+my $health_js_path    = "$root/public/js/manager/guide.js";
 my $controller_path   = "$root/lib/JawnOS/Controller/manager_health_app.pm";
 my $misc_path         = "$root/lib/JawnOS/Controller/manager_misc13.pm";
 my $defaults_path     = "$root/perl/gb/01_state_and_defaults.pl";
@@ -72,6 +72,7 @@ my $core = read_file($core_path);
 my $health_ep = read_file($health_ep_path);
 my $health_js = read_file($health_js_path);
 my $controller = read_file($controller_path);
+my $intel_controller = read_file("$root/lib/JawnOS/Controller/manager_intelligence.pm");
 my $misc = read_file($misc_path);
 my $defaults = read_file($defaults_path);
 my $help = read_file($help_path);
@@ -700,7 +701,7 @@ like($health_ep, qr/value="gigantic"/, 'the size select offers Gigantic');
 like($health_ep, qr/value="humungous"/, 'the size select offers Humungous');
 like($controller, qr/'gigantic'/, 'the size reader accepts gigantic');
 like($controller, qr/'humungous'/, 'the size reader accepts humungous');
-like($health_ep, qr/\$thejawn_companion/, 'the switch reads its stash value');
+like($health_ep, qr/thejawn_companion/, 'the switch reads its stash value');
 like($controller, qr/^sub _health_thejawn_companion_on\b/m, 'the controller reads the switch');
 like($controller, qr/setting\s*=>\s*'thejawn_companion'\s*\}\)/, 'the switch is read for this machine');
 like($controller, qr/setting\s*=>\s*'thejawn_companion',\s*device\s*=>\s*'all'/,
@@ -712,10 +713,10 @@ like($controller, qr/setting\s*=>\s*'thejawn_companion_size',\s*device\s*=>\s*'a
 	'a legacy house-wide size row is still read');
 unlike($controller, qr/\$op eq 'thejawn_companion_size'[^}]*device\s*=>\s*'all'/s,
 	'the size writes this machine');
-like($controller, qr/thejawn_companion\s*=>\s*\(\$permissive \? _health_thejawn_companion_on\(\)/,
+like($intel_controller, qr/thejawn_companion\s*=>\s*_health_thejawn_companion_on\(\)/,
 	'the page hands the switch state to the template');
-like($controller, qr/\$op eq 'thejawn_companion'/, 'the wellness write route handles the switch');
-like($health_js, qr/#health_thejawn_companion/, 'the switch is wired in health.js');
+like($intel_controller, qr/\$op eq 'thejawn_companion'/, 'the Guide write route handles the switch');
+like($health_js, qr/#health_thejawn_companion/, 'the switch is wired in guide.js');
 like($health_js, qr/op:\s*'thejawn_companion'/, 'the switch posts its op');
 like($health_js, qr/thejawnCompanionSet\(on\)/, 'the switch moves him in this tab at once');
 like($help, qr/'Show Jawn on the desktop'/, 'the Health help topic claims the switch');

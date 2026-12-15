@@ -36,6 +36,8 @@ my $demo = read_file($demo_path);
 my $js   = read_file($js_path);
 my $health = read_file($health_path);
 my $health_js = read_file($health_js_path);
+my $guide = read_file("$root/templates/apps/intelligence/guide.html.ep");
+my $guide_js = read_file("$root/public/js/manager/guide.js");
 my $core = read_file($core_path);
 
 # --- the templates compile ---------------------------------------------------
@@ -637,15 +639,15 @@ unlike($js, qr/^\s*(?:import|export)\b/m, 'the module has no import/export depen
 # The portrait lives on the Guide pill only: the duplicate at the top of Now is
 # gone.
 unlike($health, qr/id="health_thejawn"/, 'Now no longer carries the duplicate portrait');
-like($health, qr/id="health_guide_face"/, 'the Guide pill carries the portrait');
-like($health, qr/include 'persona\/face'/, 'Health includes the face partial for the Guide pill');
+like($guide, qr/id="health_guide_face"/, 'the Guide pill carries the portrait');
+like($guide, qr/include 'persona\/face'/, 'the Guide pill includes the face partial');
 unlike($health_js, qr/function healthPersonaInit/, 'health.js no longer mounts a Now portrait');
 unlike($health_js, qr/#health_thejawn\s+svg/, 'nothing mounts the removed portrait');
-like($health_js, qr/\$\(document\)\.on\('pointermove',[\s\S]{0,400}?healthGuideGazeApply/, 'the Health Guide faces follow the pointer');
-like($health_js, qr/#health_guide_face svg, #health_guide_room_face svg/, 'both Guide faces are aimed, the pill portrait and the stage face');
-like($health_js, qr/thejawnFaceAimGaze\(faces\[i\]/, 'through the engine pointer-gaze helper');
-like($health_js, qr/thejawnFaceRelaxGaze\(faces\[i\]/, 'and rest back to centre when the pointer stops');
-like($health_js, qr/healthGuideGazeIdleMs = 2500/, 'after the companion\'s 2.5 second rest');
+like($guide_js, qr/\$\(document\)\.on\('pointermove',[\s\S]{0,400}?guideGazeApply/, 'the Guide faces follow the pointer');
+like($guide_js, qr/#health_guide_face svg, #health_guide_room_face svg/, 'both Guide faces are aimed, the pill portrait and the stage face');
+like($guide_js, qr/thejawnFaceAimGaze\(faces\[i\]/, 'through the engine pointer-gaze helper');
+like($guide_js, qr/thejawnFaceRelaxGaze\(faces\[i\]/, 'and rest back to centre when the pointer stops');
+like($guide_js, qr/guideGazeIdleMs = 2500/, 'after the companion\'s 2.5 second rest');
 
 # --- the bundle / lazy maps --------------------------------------------------
 # The face module is core since the desktop companion (t/777): he mounts the

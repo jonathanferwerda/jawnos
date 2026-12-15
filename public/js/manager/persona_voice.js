@@ -3,8 +3,9 @@
    dropped on the server. The recorder is the Help window's (jawnClipListen in
    the core bundle), so the microphone permission, the codec choice and the
    WebKit empty-clip fallback are the ones the dictation path already proves;
-   this file only carries the clip to /manager/wellness/voice and redraws the
-   list. Enrolling is the opt-in a biometric template needs, and Forget is the
+   this file only carries the clip to /manager/intelligence/voice and redraws
+   the list. The route is open like the rest of Intelligence, but it refuses a
+   write from anyone but the owner: a voice profile is a personal measurement. Enrolling is the opt-in a biometric template needs, and Forget is the
    way back out. */
 
 var personaVoiceRecording = false;
@@ -16,11 +17,10 @@ function personaVoiceNote(text) {
 
 function personaVoicePost(data, done) {
 	$.extend(data, {
-		unlock: $('#health').attr('unlock') || '',
 		device_uuid: (typeof jawnDeviceUuid === 'function') ? jawnDeviceUuid() : '',
 		browser_tab_id: (typeof jawnosMediaTab === 'function') ? jawnosMediaTab() : ''
 	});
-	$.post('/manager/wellness/voice', data, function(r) {
+	$.post('/manager/intelligence/voice', data, function(r) {
 		if (typeof done === 'function') { done(r || {}); }
 	}, 'json');
 }
@@ -38,20 +38,20 @@ function personaVoiceProfiles(list) {
 	if (!box.length) { return; }
 	list = $.isArray(list) ? list : [];
 	if (!list.length) {
-		box.html('<div class="health_note">' + healthEsc(healthT('No voice profiles yet.')) + '</div>');
+		box.html('<div class="health_note">' + guideEsc(guideT('No voice profiles yet.')) + '</div>');
 		return;
 	}
 	var html = '';
 	for (var i = 0; i < list.length; i++) {
 		var p = (list[i] && typeof list[i] === 'object') ? list[i] : {};
 		html += '<div class="health_voice_profile">'
-			+ '<span class="health_voice_who">' + healthEsc(p.name || healthT('Unnamed')) + '</span>'
-			+ '<span class="health_voice_mic">' + healthEsc(p.mic || healthT('unnamed microphone')) + '</span>'
-			+ '<span class="health_voice_when">' + healthEsc(p.when || personaVoiceWhen(p.created)) + '</span>'
+			+ '<span class="health_voice_who">' + guideEsc(p.name || guideT('Unnamed')) + '</span>'
+			+ '<span class="health_voice_mic">' + guideEsc(p.mic || guideT('unnamed microphone')) + '</span>'
+			+ '<span class="health_voice_when">' + guideEsc(p.when || personaVoiceWhen(p.created)) + '</span>'
 			+ '<button type="button" class="health_remove health_voice_forget"'
-			+ ' data-uuid="' + healthEsc(p.uuid || '') + '"'
-			+ ' data-name="' + healthEsc(p.name || '') + '">'
-			+ healthEsc(healthT('Forget')) + '</button>'
+			+ ' data-uuid="' + guideEsc(p.uuid || '') + '"'
+			+ ' data-name="' + guideEsc(p.name || '') + '">'
+			+ guideEsc(guideT('Forget')) + '</button>'
 			+ '</div>';
 	}
 	box.html(html);
@@ -70,20 +70,19 @@ function personaVoiceStop() {
 // form.
 function personaVoiceEnrol(blob) {
 	if (!blob || !blob.size) {
-		personaVoiceNote(healthT('I did not catch any audio.'));
+		personaVoiceNote(guideT('I did not catch any audio.'));
 		return;
 	}
-	personaVoiceNote(healthT('Measuring the voice…'));
+	personaVoiceNote(guideT('Measuring the voice…'));
 	var query = $.param({
 		op: 'enroll',
 		person: $('#health_voice_person').val() || '',
 		mic: $.trim($('#health_voice_mic').val() || ''),
-		unlock: $('#health').attr('unlock') || '',
 		device_uuid: (typeof jawnDeviceUuid === 'function') ? jawnDeviceUuid() : '',
 		browser_tab_id: (typeof jawnosMediaTab === 'function') ? jawnosMediaTab() : ''
 	});
 	$.ajax({
-		url: '/manager/wellness/voice?' + query,
+		url: '/manager/intelligence/voice?' + query,
 		type: 'POST',
 		data: blob,
 		processData: false,
@@ -92,15 +91,15 @@ function personaVoiceEnrol(blob) {
 		timeout: 120000,
 		success: function(r) {
 			if (!r || !r.ok) {
-				personaVoiceNote((r && r.error) || healthT('The voice could not be enrolled.'));
+				personaVoiceNote((r && r.error) || guideT('The voice could not be enrolled.'));
 				return;
 			}
-			var who = r.name || healthT('the chosen person');
-			personaVoiceNote(healthT('Enrolled') + ': ' + who + '.');
+			var who = r.name || guideT('the chosen person');
+			personaVoiceNote(guideT('Enrolled') + ': ' + who + '.');
 			personaVoiceProfiles(r.profiles || []);
 		},
 		error: function() {
-			personaVoiceNote(healthT('The voice could not be enrolled.'));
+			personaVoiceNote(guideT('The voice could not be enrolled.'));
 		}
 	});
 }
@@ -108,11 +107,11 @@ function personaVoiceEnrol(blob) {
 $(document).on('click', '#health_voice_record', function () {
 	if (personaVoiceRecording) { personaVoiceStop(); return; }
 	if (typeof jawnClipListen !== 'function') {
-		personaVoiceNote(healthT('This window cannot reach a microphone.'));
+		personaVoiceNote(guideT('This window cannot reach a microphone.'));
 		return;
 	}
 	var started = jawnClipListen({
-		owner: '#health',
+		owner: '#intelligence',
 		status: function (msg) { personaVoiceNote(msg); },
 		onstart: function () {
 			personaVoiceRecording = true;
@@ -130,7 +129,7 @@ $(document).on('click', '#health_voice_record', function () {
 		},
 		onBlob: function (blob) { personaVoiceEnrol(blob); }
 	});
-	if (!started) { personaVoiceNote(healthT('This window cannot reach a microphone.')); }
+	if (!started) { personaVoiceNote(guideT('This window cannot reach a microphone.')); }
 });
 
 $(document).on('click', '#health_voice_stop', function () {
@@ -144,14 +143,14 @@ $(document).on('click', '.health_voice_forget', function () {
 	var forget = function () {
 		personaVoicePost({ op: 'forget', uuid: uuid }, function (r) {
 			if (!r.ok) {
-				personaVoiceNote(r.error || healthT('The profile could not be forgotten.'));
+				personaVoiceNote(r.error || guideT('The profile could not be forgotten.'));
 				return;
 			}
-			personaVoiceNote(healthT('Forgotten.'));
+			personaVoiceNote(guideT('Forgotten.'));
 			personaVoiceProfiles(r.profiles || []);
 		});
 	};
-	var ask = healthT('Forget this voice profile') + (name ? (' - ' + name) : '') + '?';
+	var ask = guideT('Forget this voice profile') + (name ? (' - ' + name) : '') + '?';
 	if (typeof jawnosConfirm === 'function') { jawnosConfirm(ask, forget); }
 	else { forget(); }
 });
@@ -166,9 +165,9 @@ $(document).on('change', '#health_voice_look', function () {
 			// The server kept the old value, so the switch shows it rather than
 			// the press that did not land.
 			box.checked = !on;
-			personaVoiceNote(r.error || healthT('The switch could not be saved.'));
+			personaVoiceNote(r.error || guideT('The switch could not be saved.'));
 			return;
 		}
-		personaVoiceNote(on ? healthT('The Guide may name the speaker again.') : healthT('The Guide will not name the speaker.'));
+		personaVoiceNote(on ? guideT('The Guide may name the speaker again.') : guideT('The Guide will not name the speaker.'));
 	});
 });

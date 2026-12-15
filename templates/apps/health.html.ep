@@ -9,7 +9,6 @@
     sex and the body measurements rather than fixed.
     %>
 <% my $p = $profile || {}; my $d = $p->{display} || {}; my $src = $p->{sources} || {}; my $ward = $wardrobe || { articles => [], worn => [] }; %>
-<% my $guide_app_hosts_on = eval { &subs::guide_app_hosts_enabled() } ? 1 : 0; %>
 <% my @health_from;
    foreach my $health_field (qw(age height_cm weight_kg sex shoulders_cm hips_cm pant_length_cm)) {
 		push @health_from, join(' ', map { ucfirst } split /_/, $health_field =~ s/_cm$//r) if ($src->{$health_field} || '') eq 'measurement';
@@ -23,10 +22,9 @@
 <% my $zones_json = encode_json($appointment_zones); %>
 <% my $clothing_json = encode_json($clothing); %>
 <% my $wardrobe_json = encode_json($ward); $wardrobe_json =~ s{<}{\\u003c}g; %>
-<% my $persona_versions_json = encode_json($persona_versions || []); $persona_versions_json =~ s{<}{\\u003c}g; %>
 <%# One canonical read of the Health logic for the window: the projection reuses
     the derivation the route already made, so the readout and any JavaScript see
-    the same facts the voice, Guide, associate, peer and wrist read. %>
+    the same facts the voice, associate, peer and wrist read. %>
 <% my $logic_view = ref $health_logic eq 'HASH'
 	? &subs::health_logic_projection('health', { derived => $health_logic })
 	: undef; %>
@@ -87,134 +85,6 @@
 	min-height: 180px;
 	overflow: hidden;
 	border-radius: 10px;
-}
-/* The Guide pill's stage: the chosen character's place for the day, from
-   the shared environments (public/js/character_environments.js - the same
-   places the cartoon screensaver walks through). healthGuideStageEnvironment
-   in health.js sets the palette as CSS variables, the edge props and the
-   painter family (data-kind); the defaults below are Jawn's room, from the
-   screensaver's house scene - striped wallpaper, board floor, a night
-   window with its moon, the rug. Static CSS, no canvas: he stands in it
-   large while the body outline rests. */
-#health .health_guide_room {
-	position: absolute;
-	inset: 0;
-	z-index: 1;
-	background: linear-gradient(var(--env-sky, #d9cdb6) 0%, var(--env-sky2, #d9cdb6) 72%, var(--env-ground, #9c6d3f) 72%, var(--env-grounddeep, #6d4728) 100%);
-}
-#health .health_guide_room[data-kind="house"] {
-	background:
-		repeating-linear-gradient(90deg, rgba(180,160,130,0.20) 0 26px, rgba(255,255,255,0.13) 26px 52px),
-		linear-gradient(var(--env-sky, #d9cdb6) 0%, var(--env-sky2, #d9cdb6) 72%, var(--env-ground, #9c6d3f) 72%, var(--env-grounddeep, #6d4728) 100%);
-}
-#health .health_guide_window[hidden], #health .health_guide_lamp[hidden] { display: none; }
-#health .health_guide_room[hidden] { display: none; }
-/* The painted place: one 512x768 raster backdrop per environment, drawn
-   under the Guide, the pad and the Next place button. When it is present
-   (data-art="1") the synthetic window, lamp, rug and stand-in props hide so
-   the painting is the room; without it the CSS palette above is the room. */
-#health .health_guide_room_art {
-	position: absolute;
-	inset: 0;
-	width: 100%;
-	height: 100%;
-	object-fit: cover;
-	object-position: center bottom;
-	pointer-events: none;
-	user-select: none;
-}
-#health .health_guide_room_art[hidden] { display: none; }
-#health .health_guide_room[data-art="1"] .health_guide_window,
-#health .health_guide_room[data-art="1"] .health_guide_lamp,
-#health .health_guide_room[data-art="1"] .health_guide_rug,
-#health .health_guide_room[data-art="1"] .health_guide_prop { display: none; }
-#health .health_guide_window {
-	position: absolute;
-	left: 8%; top: 10%;
-	width: 26%; height: 34%;
-	background: linear-gradient(#122245, #35558a);
-	border: 5px solid #f7f1e4;
-	box-sizing: border-box;
-}
-#health .health_guide_window::before {
-	content: "";
-	position: absolute;
-	right: 18%; top: 16%;
-	width: 14px; height: 14px;
-	border-radius: 50%;
-	background: var(--env-accent, #ffe9a6);
-}
-#health .health_guide_window::after {
-	content: "";
-	position: absolute;
-	left: 50%; top: 0; bottom: 0;
-	width: 4px;
-	background: #f7f1e4;
-}
-#health .health_guide_lamp {
-	position: absolute;
-	right: 10%; top: 12%;
-	width: 13%; aspect-ratio: 1;
-	border-radius: 50%;
-	background: radial-gradient(circle, rgba(255,230,150,0.85) 0%, rgba(255,230,150,0.25) 45%, rgba(255,230,150,0) 70%);
-}
-#health .health_guide_prop { position: absolute; width: 44px; height: 44px; object-fit: contain; opacity: 0.92; }
-#health .health_guide_prop_left { left: 5%; bottom: 9%; }
-#health .health_guide_prop_right { right: 5%; bottom: 9%; }
-/* The pad: the piece of furniture that belongs in a character's first place.
-   health.js sizes it against the drawn character (no more than twice his
-   width or height) and fills it with the place's own colours. A window hangs
-   in the background on the far side; a chair or table stands at the right. */
-#health .health_guide_pad {
-	position: absolute;
-	right: 7%; bottom: 6%;
-	z-index: 0;
-	pointer-events: none;
-	max-width: var(--guide-pad-max-w, 280px);
-	max-height: var(--guide-pad-max-h, 420px);
-}
-#health .health_guide_pad.is_window { right: 6%; top: 20%; bottom: auto; }
-#health .health_guide_pad[hidden] { display: none; }
-#health .health_guide_pad svg { display: block; width: 100%; height: 100%; }
-#health .health_guide_rug {
-	position: absolute;
-	left: 50%; bottom: 3%;
-	transform: translateX(-50%);
-	width: 62%; height: 12%;
-	border-radius: 50%;
-	background: var(--env-accent, rgba(150,70,60,0.5));
-	opacity: 0.45;
-}
-#health .health_guide_room_face {
-	position: absolute;
-	left: 50%; bottom: 4%;
-	z-index: 1;
-	transform: translateX(-50%);
-	height: 88%;
-	aspect-ratio: 200 / 240;
-}
-/* The face rig is wrapped in .thejawn-face-canvas-host with the Canvas2D
-   sibling laid over the hidden SVG. The host fills the face box and the
-   canvas takes the same box as the SVG, so the stage, pill and room keep
-   their exact sizing. */
-#health .health_guide_room_face .thejawn-face-canvas-host,
-#health .health_guide_face .thejawn-face-canvas-host { display: block; width: 100%; height: 100%; }
-#health .health_guide_room_face svg,
-#health .health_guide_room_face .thejawn-face-canvas,
-#health .health_guide_face svg,
-#health .health_guide_face .thejawn-face-canvas { display: block; width: 100%; height: 100%; pointer-events: none; }
-#health .health_guide_place_next {
-	position: absolute;
-	right: 8px; top: 8px;
-	z-index: 2;
-	font: inherit;
-	font-size: 12px;
-	padding: 4px 10px;
-	border-radius: 999px;
-	border: 1px solid rgba(0,0,0,0.25);
-	background: rgba(255,255,255,0.82);
-	color: inherit;
-	cursor: var(--jawnos-cursor-pointer, pointer);
 }
 /* The body's weather: the newest feeling picks a place from
    health_environments.js, and healthSceneApply in health.js paints its palette,
@@ -424,25 +294,6 @@
 	padding: 2px 4px 8px 4px;
 }
 #health .health_panel[hidden] { display: none; }
-/* The Guide pill: the character as a person, its read-only monitor and the
-   draft/active editor. Kept compact so the panel fits beside the body. */
-#health .health_guide_person { display: flex; gap: 10px; align-items: center; margin-bottom: 6px; }
-#health .health_guide_face { width: 74px; height: 89px; flex: 0 0 auto; }
-#health .health_guide_name { font-size: 18px; font-weight: bold; }
-#health .health_guide_mood { font-size: 12px; opacity: 0.8; }
-#health .health_guide_doing { font-size: 13px; margin-top: 2px; }
-#health .health_guide_monitor { font-size: 12px; margin: 2px 0 6px; }
-#health .health_guide_monitor table { width: 100%; border-collapse: collapse; }
-#health .health_guide_monitor th, #health .health_guide_monitor td { text-align: left; padding: 2px 6px; border-bottom: 1px solid var(--line, rgba(0,0,0,0.2)); }
-#health .health_persona_field { display: flex; flex-direction: column; gap: 2px; font-size: 12px; margin: 4px 0; }
-#health .health_persona_field[hidden] { display: none; }
-#health .health_persona_field input, #health .health_persona_field textarea, #health .health_persona_field select { font: inherit; font-size: 14px; padding: 4px 6px; border-radius: 6px; border: 1px solid var(--line, rgba(0,0,0,0.3)); background: var(--panel-2); color: inherit; }
-#health .health_persona_field textarea { min-height: 54px; resize: vertical; }
-#health .health_persona_axis { display: grid; grid-template-columns: 90px 1fr; gap: 6px; align-items: center; font-size: 12px; }
-#health .health_persona_example { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin: 2px 0; }
-#health .health_persona_example input { font: inherit; font-size: 13px; padding: 3px 6px; border-radius: 6px; border: 1px solid var(--line, rgba(0,0,0,0.3)); background: var(--panel-2); color: inherit; }
-#health .health_persona_preview { font-size: 12px; white-space: pre-wrap; background: var(--panel-2); border-radius: 6px; padding: 6px; margin-top: 6px; }
-#health .health_persona_preview h4 { margin: 6px 0 2px 0; font-size: 12px; opacity: 0.8; }
 #health .health_mood_chart { width: 100%; height: 190px; }
 #health .health_mood_chart svg { display: block; width: 100%; height: 100%; }
 #health .health_mood_line { fill: none; stroke: #2b6; stroke-width: 2; }
@@ -474,16 +325,6 @@
 #health .health_source_toggle { display: flex; align-items: center; gap: 6px; font-size: 13px; margin-top: 4px; }
 #health .health_feel_sources { border: 0; padding: 0; margin: 8px 0 4px; }
 #health .health_feel_sources legend { font-size: 12px; padding: 0; }
-/* The Guide pill's voice profile: one row per enrolled person and microphone. */
-#health .health_voice_pick { display: flex; gap: 6px; align-items: center; margin: 6px 0 2px; }
-#health .health_voice_pick select { flex: 1 1 auto; }
-#health .health_voice_pick input { flex: 1 1 auto; min-width: 80px; }
-#health .health_voice_profile {
-	display: flex; gap: 8px; align-items: baseline; font-size: 13px;
-	padding: 3px 6px; border-bottom: 1px solid var(--line, rgba(0,0,0,0.2));
-}
-#health .health_voice_who { font-weight: bold; }
-#health .health_voice_when { opacity: 0.7; font-size: 12px; margin-left: auto; }
 #health .health_chips { display: flex; flex-wrap: wrap; gap: 6px; }
 #health .health_chip {
 	font: inherit;
@@ -630,7 +471,6 @@
 		<button type="button" class="health_pill" data-pill="wardrobe" role="tab"><%= &subs::ui('Wardrobe') %></button>
 		<button type="button" class="health_pill" data-pill="appointments" role="tab"><%= &subs::ui('Appointments') %></button>
 		<button type="button" class="health_pill" data-pill="mood" role="tab"><%= &subs::ui('Mood') %></button>
-		<button type="button" class="health_pill" data-pill="guide" role="tab"><%= &subs::ui('Guide') %></button>
 	</div>
 	<div id="health_feel_thread" class="health_feel_thread" hidden></div>
 	<div class="health_note" id="health_feel_note" role="status" aria-live="polite"></div>
@@ -661,20 +501,6 @@
 		<canvas id="health_body_canvas" class="health_body_canvas" aria-hidden="true"></canvas>
 		<svg id="health_body" viewBox="0 0 220 460" preserveAspectRatio="xMidYMid meet" aria-label="<%= &subs::ui('Body') %>"></svg>
 		<button type="button" id="health_zoom_back" class="health_chip health_zoom_back" hidden><%= &subs::ui('Zoom out') %></button>
-		<div id="health_guide_room" class="health_guide_room" data-kind="house" data-guide-pad="<%= $guide_env_pad ? 1 : 0 %>" hidden>
-			<img class="health_guide_room_art" alt="" hidden>
-			<div class="health_guide_window"></div>
-			<div class="health_guide_lamp"></div>
-			<img class="health_guide_prop health_guide_prop_left" src="<%= &subs::icon_for('/images/decipherable/clothesline.png') %>" alt="">
-			<img class="health_guide_prop health_guide_prop_right" src="<%= &subs::icon_for('/images/decipherable/watch.png') %>" alt="">
-			<div class="health_guide_rug"></div>
-			<div id="health_guide_pad" class="health_guide_pad" aria-hidden="true" hidden></div>
-<% my $guide_style_now = eval { &subs::guide_character_style() } || 'cartoon'; %>
-			<div id="health_guide_room_face" class="health_guide_room_face" data-mood="calm" data-character-choice="<%= (defined $guide_character && !ref $guide_character && length $guide_character) ? $guide_character : 'jawn' %>" data-character-style="<%= $guide_style_now %>" data-shuffle-minutes="<%= $guide_shuffle_minutes_value || 720 %>">
-<% if (defined $guide_face_html && length $guide_face_html) { %><%== $guide_face_html %><% } else { %><%= include 'persona/face' %><% } %>
-			</div>
-			<button type="button" id="health_guide_place_next" class="health_guide_place_next"><%= &subs::ui('Next place') %></button>
-		</div>
 		<div class="health_view_chips">
 			<select id="health_zoom_pick" class="health_zoom_pick" aria-label="<%= &subs::ui('Zoom in on a body part') %>">
 				<option value=""><%= &subs::ui('Whole body') %></option>
@@ -859,238 +685,11 @@
 			</select>
 		</div>
 	</div>
-	<div id="health_guide" class="health_panel" hidden>
-<% my $gp = ref $persona eq 'HASH' ? $persona : {};
-   my $gm = ref $guide_monitor eq 'HASH' ? $guide_monitor : { turns => 0, surfaces => [] };
-   my $gname = (defined $gp->{name} && length $gp->{name}) ? $gp->{name} : 'Jawn';
-   my $gspeaking = (defined $guide_speaking_name && !ref $guide_speaking_name && length $guide_speaking_name) ? $guide_speaking_name : $gname;
-   my $grole = (defined $guide_character_role && !ref $guide_character_role) ? $guide_character_role : '';
-   my $gdoing = (defined $persona_doing && length $persona_doing) ? $persona_doing : ($gp->{self_description} || '');
-   my $gmood = (defined $persona_mood && length $persona_mood) ? $persona_mood : 'calm';
-   my $gaxes = ref $gp->{axes} eq 'HASH' ? $gp->{axes} : {};
-   my $gexamples = ref $gp->{examples} eq 'ARRAY' ? $gp->{examples} : [];
-   $gexamples = [ {} ] unless @{$gexamples};
-   my $gcharter = ref $gp->{charter} eq 'ARRAY' ? $gp->{charter} : [];
-   my $gagenda = ref $gp->{agenda} eq 'ARRAY' ? $gp->{agenda} : [];
-   my @gsurfaces = @{ $gm->{surfaces} || [] };
-   my %gaxis_words = (
-		warmth => 'Warm', directness => 'Direct', humor => 'Funny',
-		formality => 'Formal', verbosity => 'Wordy', initiative => 'Quick to offer',
-   );
-%>
-		<div class="health_guide_person">
-			<div id="health_guide_face" class="health_guide_face" data-mood="<%= $gmood %>" data-character-choice="<%= (defined $guide_character && !ref $guide_character && length $guide_character) ? $guide_character : 'jawn' %>" data-character-style="<%= $guide_style_now %>" data-shuffle-minutes="<%= $guide_shuffle_minutes_value || 720 %>">
-<% if (defined $guide_face_html && length $guide_face_html) { %><%== $guide_face_html %><% } else { %><%= include 'persona/face' %><% } %>
-			</div>
-			<div class="health_guide_words">
-				<div class="health_guide_name" id="health_guide_name"><%= $gspeaking %></div>
-				<div class="health_guide_mood"><%= &subs::ui('Mood') %>: <span id="health_guide_mood"><%= $gmood %></span></div>
-				<div class="health_guide_doing" id="health_guide_doing"><%= $gdoing %></div>
-				<div class="health_guide_doing" id="health_guide_role"<%= length $grole ? '' : ' hidden' %>><% if (length $grole) { %><%= &subs::ui('Helps with') %>: <%= $grole %><% } %></div>
-				<span id="health_guide_speaking_name" style="display:none;"><%= $gspeaking %></span>
-			</div>
-		</div>
-		<label class="health_persona_field"><span><%= &subs::ui('Guide character') %></span>
-			<select id="health_guide_character" class="health_input">
-<% my $gchars = ref $guide_characters eq 'ARRAY' ? $guide_characters : [ { id => 'jawn', name => 'Jawn' } ];
-   my $gsel = (defined $guide_character && !ref $guide_character && length $guide_character) ? $guide_character : 'jawn';
-   foreach my $gc ( @{$gchars} ) { next unless ref $gc eq 'HASH'; %>
-				<option value="<%= $gc->{id} || '' %>"<%= (($gc->{id} || '') eq $gsel) ? ' selected' : '' %>><%= $gc->{name} || $gc->{id} || '' %></option>
-<% } %>
-			</select>
-		</label>
-		<label class="health_persona_field"><span><%= &subs::ui('Character style') %></span>
-			<select id="health_guide_character_style" class="health_input">
-<% my $gstyles = eval { &subs::guide_character_styles_list() } || [ { id => 'cartoon', name => 'Cartoon' }, { id => 'semi-realistic', name => 'Semi-realistic' } ];
-   my $gstyle_now = $guide_style_now;
-   foreach my $gs ( @{$gstyles} ) { next unless ref $gs eq 'HASH'; %>
-				<option value="<%= $gs->{id} || '' %>"<%= (($gs->{id} || '') eq $gstyle_now) ? ' selected' : '' %>><%= &subs::ui($gs->{name} || $gs->{id} || '') %></option>
-<% } %>
-			</select>
-		</label>
-		<div class="health_note" id="health_guide_style_note"<%= $gstyle_now eq 'semi-realistic' ? '' : ' hidden' %>><%= &subs::ui('Semi-realistic paintings are still being made: a character keeps its cartoon painting until its semi-realistic one is ready.') %></div>
-		<label class="health_persona_field" id="health_guide_shuffle_row"<%= $gsel eq 'shuffle' ? '' : ' hidden' %>><span><%= &subs::ui('Shuffle every') %></span>
-			<select id="health_guide_shuffle_minutes" class="health_input">
-<% my $smins = ref $guide_shuffle_minutes eq 'ARRAY' ? $guide_shuffle_minutes : [];
-   my $ssel = (defined $guide_shuffle_minutes_value && !ref $guide_shuffle_minutes_value && length $guide_shuffle_minutes_value) ? $guide_shuffle_minutes_value : 720;
-   foreach my $gm2 ( @{$smins} ) { next unless ref $gm2 eq 'HASH'; %>
-				<option value="<%= $gm2->{id} || '' %>"<%= (($gm2->{id} || '') eq $ssel) ? ' selected' : '' %>><%= $gm2->{name} || $gm2->{id} || '' %></option>
-<% } %>
-			</select>
-		</label>
-		<label class="health_source_toggle" for="health_guide_app_hosts">
-			<input type="checkbox" id="health_guide_app_hosts"<% if ($guide_app_hosts_on) { %> checked<% } %>>
-			<%= &subs::ui('Let each app choose the Guide') %>
-		</label>
-		<div class="health_note"><%= &subs::ui('Health is the Doctor, Music is Canary, Market and Accounting are Strawbeery, the controller roster is Scarapy, and the technical windows are Leo-nard. Any app with no host belongs to Alien.') %></div>
-		<label class="health_source_toggle" for="health_thejawn_companion">
-			<input type="checkbox" id="health_thejawn_companion"<% if ($thejawn_companion) { %> checked<% } %>>
-			<%= &subs::ui('Show Jawn on the desktop') %>
-		</label>
-		<div class="health_note"><%= &subs::ui('Drag him around the screen; click him to chat with the Guide, or press Converse in his panel to talk.') %></div>
-		<label class="health_persona_field"><span><%= &subs::ui('Jawn size on the desktop') %></span>
-			<select id="health_thejawn_size" class="health_input">
-				<option value="small"<% if (($thejawn_companion_size || 'medium') eq 'small') { %> selected<% } %>><%= &subs::ui('Small') %></option>
-				<option value="medium"<% if (($thejawn_companion_size || 'medium') eq 'medium') { %> selected<% } %>><%= &subs::ui('Medium') %></option>
-				<option value="large"<% if (($thejawn_companion_size || 'medium') eq 'large') { %> selected<% } %>><%= &subs::ui('Large') %></option>
-				<option value="xl"<% if (($thejawn_companion_size || 'medium') eq 'xl') { %> selected<% } %>><%= &subs::ui('Extra large') %></option>
-				<option value="gigantic"<% if (($thejawn_companion_size || 'medium') eq 'gigantic') { %> selected<% } %>><%= &subs::ui('Gigantic') %></option>
-				<option value="humungous"<% if (($thejawn_companion_size || 'medium') eq 'humungous') { %> selected<% } %>><%= &subs::ui('Humungous') %></option>
-			</select>
-		</label>
-		<label class="health_source_toggle" for="health_guide_weather_clothes">
-			<input type="checkbox" id="health_guide_weather_clothes"<% if ($guide_weather_clothes) { %> checked<% } %>>
-			<%= &subs::ui('Dress them for the weather') %>
-		</label>
-		<div class="health_note"><%= &subs::ui('Rain brings an umbrella, snow or cold a parka, and a hot day a sun hat. The whole cast changes together.') %></div>
-		<label class="health_source_toggle" for="health_guide_env_pad">
-			<input type="checkbox" id="health_guide_env_pad"<% if ($guide_env_pad) { %> checked<% } %>>
-			<%= &subs::ui('Give them a pad in their own place') %>
-		</label>
-		<div class="health_note"><%= &subs::ui('A chair, a table or a window in each character\'s first place.') %></div>
-		<div class="health_note"><%= &subs::ui('Recognise your voice') %></div>
-		<div class="health_note"><%= &subs::ui('A voice profile is a measurement of your voice, not a password: it never unlocks anything and never answers for you. The Guide uses it only to guess who is speaking, and you can forget it here at any time. The recording is measured and dropped.') %></div>
-<% if (!$voice_ready) { %>
-		<div class="health_note" id="health_voice_why"><%= $voice_why %></div>
-<% } %>
-		<div class="health_voice_pick">
-			<select id="health_voice_person" class="health_input" aria-label="<%= &subs::ui('Whose voice') %>">
-<% foreach my $vs (@{ $subjects || [] }) { next unless ref $vs eq 'HASH'; %>
-				<option value="<%= $vs->{app} || '' %>"<%= (($vs->{app} || '') eq ($subject || '')) ? ' selected' : '' %>><%= $vs->{name} || '' %></option>
-<% } %>
-			</select>
-			<input type="text" id="health_voice_mic" class="health_input" maxlength="40" placeholder="<%= &subs::ui('microphone name, e.g. desk') %>">
-		</div>
-		<div class="health_actions">
-			<button type="button" class="health_action" id="health_voice_record"<%= $voice_ready ? '' : ' disabled' %>><%= &subs::ui('Record and enrol') %></button>
-			<button type="button" class="health_action" id="health_voice_stop" hidden><%= &subs::ui('Stop and enrol') %></button>
-		</div>
-		<div class="health_note" id="health_voice_note" role="status" aria-live="polite"></div>
-		<label class="health_source_toggle" for="health_voice_look">
-			<input type="checkbox" id="health_voice_look"<%= $voice_look ? ' checked' : '' %>>
-			<%= &subs::ui('Let the Guide tell who is speaking from the voice') %>
-		</label>
-		<div id="health_voice_profiles" class="health_list">
-<% my $vprofiles = ref $voice_profiles eq 'ARRAY' ? $voice_profiles : [];
-   if (@$vprofiles) {
-     foreach my $vp ( @$vprofiles ) {
-       next unless ref $vp eq 'HASH';
-%>
-			<div class="health_voice_profile">
-				<span class="health_voice_who"><%= length($vp->{name} || '') ? $vp->{name} : &subs::ui('Unnamed') %></span>
-				<span class="health_voice_mic"><%= length($vp->{mic} || '') ? $vp->{mic} : &subs::ui('unnamed microphone') %></span>
-				<span class="health_voice_when"><%= $vp->{when} || '' %></span>
-				<button type="button" class="health_remove health_voice_forget" data-uuid="<%= $vp->{uuid} || '' %>" data-name="<%= $vp->{name} || '' %>"><%= &subs::ui('Forget') %></button>
-			</div>
-<%   }
-   } else { %>
-			<div class="health_note"><%= &subs::ui('No voice profiles yet.') %></div>
-<% } %>
-		</div>
-		<div class="health_note"><%= &subs::ui('How the Guide has been doing, by surface: turns, landed, liked of rated, latency and model. This reads the existing Guide turns; it is not a new record.') %></div>
-		<div class="health_guide_monitor" id="health_guide_monitor">
-<% if (@gsurfaces) { %>
-			<table>
-				<thead><tr><th><%= &subs::ui('Surface') %></th><th><%= &subs::ui('Turns') %></th><th><%= &subs::ui('Landed') %></th><th><%= &subs::ui('Liked') %></th><th><%= &subs::ui('Latency') %></th><th><%= &subs::ui('Model') %></th></tr></thead>
-				<tbody>
-<% foreach my $gs ( @gsurfaces ) { next unless ref $gs eq 'HASH'; %>
-					<tr><td><%= $gs->{surface} || '' %></td><td><%= $gs->{turns} || 0 %></td><td><%= $gs->{ok} || 0 %></td><td><%= $gs->{rated} ? ($gs->{liked} || 0) . '/' . $gs->{rated} : '-' %></td><td><%= defined $gs->{latency_ms} ? $gs->{latency_ms} . ' ms' : '-' %></td><td><%= $gs->{model} || '-' %></td></tr>
-<% } %>
-				</tbody>
-			</table>
-<% } else { %>
-			<div class="health_note"><%= &subs::ui('No Guide turns recorded yet.') %></div>
-<% } %>
-		</div>
-<% my $gchar_now = (defined $guide_character && !ref $guide_character && length $guide_character) ? $guide_character : 'jawn'; %>
-		<div class="health_note" id="health_guide_persona_hint"<%= $gchar_now eq 'jawn' ? ' hidden' : '' %>><%= &subs::ui('The editor tunes the House persona. The selected character adds its own voice and role.') %></div>
-		<div class="health_note"><%= &subs::ui('Tune the character. Save a draft, preview it on each surface, then promote it. Revert restores an earlier version. Only the owner who unlocks Health may do this.') %></div>
-		<div class="health_guide_editor" id="health_guide_editor">
-			<label class="health_persona_field"><span><%= &subs::ui('Name') %></span>
-				<input type="text" id="persona_name" maxlength="120" value="<%= $gname %>">
-			</label>
-			<label class="health_persona_field"><span><%= &subs::ui('Who it is') %></span>
-				<textarea id="persona_self_description"><%= $gp->{self_description} || '' %></textarea>
-			</label>
-			<label class="health_persona_field"><span><%= &subs::ui('Temperament') %></span>
-				<textarea id="persona_temperament"><%= $gp->{temperament} || '' %></textarea>
-			</label>
-			<div class="health_note"><%= &subs::ui('Axes') %></div>
-<% foreach my $gaxis (qw(warmth directness humor formality verbosity initiative)) { my $gv = (defined $gaxes->{$gaxis} && $gaxes->{$gaxis} =~ /^-?\d+(?:\.\d+)?$/) ? $gaxes->{$gaxis} : 0.5; %>
-			<label class="health_persona_axis"><span><%= &subs::ui($gaxis_words{$gaxis}) %></span>
-				<input type="range" min="0" max="1" step="0.05" id="persona_axis_<%= $gaxis %>" data-axis="<%= $gaxis %>" value="<%= $gv %>">
-			</label>
-<% } %>
-			<div class="health_note"><%= &subs::ui('In this voice / not this voice') %></div>
-			<div id="persona_examples">
-<% foreach my $ge ( @{$gexamples} ) { my $eh = ref $ge eq 'HASH' ? $ge : {}; %>
-				<div class="health_persona_example">
-					<input type="text" class="persona_example_yes" maxlength="400" placeholder="<%= &subs::ui('In this voice') %>" value="<%= $eh->{yes} || '' %>">
-					<input type="text" class="persona_example_no" maxlength="400" placeholder="<%= &subs::ui('Not this voice') %>" value="<%= $eh->{no} || '' %>">
-				</div>
-<% } %>
-			</div>
-			<div class="health_actions">
-				<button type="button" class="health_action" id="persona_example_add"><%= &subs::ui('Add example') %></button>
-			</div>
-			<label class="health_persona_field"><span><%= &subs::ui('Charter, one line each') %></span>
-				<textarea id="persona_charter"><%= join("\n", @{$gcharter}) %></textarea>
-			</label>
-			<label class="health_persona_field"><span><%= &subs::ui('Its own agenda, one line each') %></span>
-				<textarea id="persona_agenda"><%= join("\n", @{$gagenda}) %></textarea>
-			</label>
-			<label class="health_persona_field"><span><%= &subs::ui('Version') %></span>
-				<select id="persona_versions" class="health_input">
-<% foreach my $gver ( @{ $persona_versions || [] } ) { next unless ref $gver eq 'HASH'; my $gs = $gver->{status} || 'draft'; my $gselected = (defined $persona_active_uuid && ($gver->{uuid} || '') eq $persona_active_uuid) ? ' selected' : ''; %>
-					<option value="<%= $gver->{uuid} || '' %>" data-status="<%= $gs %>"<%= $gselected %>>v<%= $gver->{version} || 0 %> <%= $gs %></option>
-<% } %>
-				</select>
-			</label>
-			<div class="health_actions">
-				<button type="button" class="health_action" id="persona_save"><%= &subs::ui('Save draft') %></button>
-				<button type="button" class="health_action" id="persona_preview"><%= &subs::ui('Preview') %></button>
-				<button type="button" class="health_action" id="persona_promote"><%= &subs::ui('Promote') %></button>
-				<button type="button" class="health_action" id="persona_revert"><%= &subs::ui('Revert') %></button>
-			</div>
-			<div class="health_note" id="persona_note" role="status" aria-live="polite"></div>
-			<div class="health_persona_preview" id="persona_preview_out" hidden></div>
-		</div>
-		<div class="health_note"><%= &subs::ui('Helpers and guardians') %></div>
-		<div id="health_persona_grants">
-<% my $ggrants = ref $persona_grants eq 'ARRAY' ? $persona_grants : []; %>
-<% if (@$ggrants) { %>
-			<table>
-				<thead><tr><th><%= &subs::ui('Person') %></th><th><%= &subs::ui('Role') %></th><th></th></tr></thead>
-				<tbody>
-<% foreach my $gg ( @$ggrants ) { next unless ref $gg eq 'HASH'; %>
-					<tr><td><%= $gg->{name} || '' %></td><td><%= $gg->{role} || '' %></td><td><button type="button" class="health_action persona_grant_revoke" data-uuid="<%= $gg->{uuid} || '' %>"><%= &subs::ui('Revoke') %></button></td></tr>
-<% } %>
-				</tbody>
-			</table>
-<% } else { %>
-			<div class="health_note"><%= &subs::ui('No one else may tune this character.') %></div>
-<% } %>
-			<div class="health_source_pick">
-				<select id="persona_grant_person" class="health_input">
-<% foreach my $gs (@{ $subjects || [] }) { next unless ref $gs eq 'HASH'; next unless ($gs->{app} || '') ne ($persona_principal || $subject || ''); %>
-					<option value="<%= $gs->{app} || '' %>"><%= $gs->{name} || '' %></option>
-<% } %>
-				</select>
-				<select id="persona_grant_role" class="health_input">
-					<option value="helper"><%= &subs::ui('Helper') %></option>
-					<option value="guardian"><%= &subs::ui('Guardian') %></option>
-				</select>
-				<button type="button" class="health_action" id="persona_grant_add"><%= &subs::ui('Grant') %></button>
-			</div>
-		</div>
-	</div>
 		<script type="application/json" id="health_experiences"><%== encode_json($experiences) %></script>
 		<script type="application/json" id="health_zone_symptoms"><%== encode_json($health_zone_symptoms || { zones => {}, parts => {} }) %></script>
 		<script type="application/json" id="health_checkin"><%== encode_json($health_checkin || []) %></script>
 		<script type="application/json" id="health_vocabulary"><%== encode_json($health_vocabulary || []) %></script>
 		<script type="application/json" id="health_feeling_actions"><%== encode_json($feeling_actions || {}) %></script>
-	<script type="application/json" id="health_persona_versions_json"><%== $persona_versions_json %></script>
-	<script type="application/json" id="health_persona_active_json"><%== encode_json($persona_active_uuid || '') %></script>
 	<script type="application/json" id="health_appointments"><%== $appointments_json %></script>
 	<script type="application/json" id="health_appointment_zones"><%== $zones_json %></script>
 	<script type="application/json" id="health_clothing"><%== $clothing_json %></script>

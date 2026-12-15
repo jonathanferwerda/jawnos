@@ -1,7 +1,9 @@
 /* The Guide pill's editor. The panel is server-rendered; this collects the
    draft, posts it to the persona routes, and paints the reply. It never writes
-   the database itself - every action goes through the Health controller, behind
-   the same media padlock as the rest of the app.
+   the database itself - every action goes through the Intelligence controller,
+   which wraps the persona helpers. The Guide is house configuration, so the
+   editor is not behind the Health media padlock; the persona's own grant check
+   (the_jawn_may) still guards every write.
 
    The version list is embedded as JSON; a save makes a new draft, Promote makes
    one version active, and Revert activates an earlier one. The composed prompt
@@ -9,7 +11,6 @@
 
 var personaEditorVersions = [];
 var personaEditorActive = '';
-var personaEditorLoaded = false;
 
 var personaEditorAxisNames = ['warmth', 'directness', 'humor', 'formality', 'verbosity', 'initiative'];
 
@@ -70,8 +71,8 @@ function personaEditorBuildSelect(wanted) {
 		if (!v || !v.uuid) { continue; }
 		var status = v.status || 'draft';
 		var selected = (v.uuid === pick) ? ' selected' : '';
-		html += '<option value="' + healthEsc(v.uuid) + '" data-status="' + healthEsc(status) + '"' + selected + '>'
-			+ 'v' + (parseInt(v.version, 10) || 0) + ' ' + healthEsc(status) + '</option>';
+		html += '<option value="' + guideEsc(v.uuid) + '" data-status="' + guideEsc(status) + '"' + selected + '>'
+			+ 'v' + (parseInt(v.version, 10) || 0) + ' ' + guideEsc(status) + '</option>';
 	}
 	sel.html(html);
 }
@@ -85,8 +86,8 @@ function personaEditorExamples(list) {
 	for (var i = 0; i < list.length; i++) {
 		var pair = list[i] && typeof list[i] === 'object' ? list[i] : {};
 		html += '<div class="health_persona_example">'
-			+ '<input type="text" class="persona_example_yes" maxlength="400" placeholder="' + healthEsc(healthT('In this voice')) + '" value="' + healthEsc(pair.yes || '') + '">'
-			+ '<input type="text" class="persona_example_no" maxlength="400" placeholder="' + healthEsc(healthT('Not this voice')) + '" value="' + healthEsc(pair.no || '') + '">'
+			+ '<input type="text" class="persona_example_yes" maxlength="400" placeholder="' + guideEsc(guideT('In this voice')) + '" value="' + guideEsc(pair.yes || '') + '">'
+			+ '<input type="text" class="persona_example_no" maxlength="400" placeholder="' + guideEsc(guideT('Not this voice')) + '" value="' + guideEsc(pair.no || '') + '">'
 			+ '</div>';
 	}
 	box.html(html);
@@ -136,10 +137,9 @@ function personaEditorValues() {
 
 function personaEditorPost(path, data, done) {
 	data = data || {};
-	data.unlock = $('#health').attr('unlock') || '';
 	data.device_uuid = (typeof jawnDeviceUuid === 'function') ? jawnDeviceUuid() : '';
 	data.browser_tab_id = (typeof jawnosMediaTab === 'function') ? jawnosMediaTab() : '';
-	$.post('/manager/wellness/persona' + path, data, function(reply) {
+	$.post('/manager/intelligence/persona' + path, data, function(reply) {
 		if (typeof done === 'function') { done(reply || {}); }
 	}, 'json');
 }
@@ -180,7 +180,7 @@ function personaEditorShowPreview(surfaces) {
 	var html = '';
 	for (var i = 0; i < order.length; i++) {
 		var name = order[i];
-		html += '<h4>' + healthEsc(healthT(labels[name] || name)) + '</h4>' + healthEsc((surfaces && surfaces[name]) || '');
+		html += '<h4>' + guideEsc(guideT(labels[name] || name)) + '</h4>' + guideEsc((surfaces && surfaces[name]) || '');
 	}
 	box.html(html).removeAttr('hidden');
 }
@@ -191,10 +191,12 @@ function personaEditorFillSelected() {
 }
 
 function personaEditorInit() {
-	var root = $('#health_guide');
+	var root = $('#intelligence_guide');
 	if (!root.length) { return; }
 	personaEditorFace($('#health_guide_face').attr('data-mood') || 'calm');
-	if (personaEditorLoaded) { return; }
+	/* A reload of the Guide section replaces the editor markup, so every call
+	   re-reads the embedded versions and refills the fields. The bindings are
+	   delegated, so re-running this does not double them. */
 	personaEditorVersions = personaEditorParseJson('health_persona_versions_json', []);
 	if (!$.isArray(personaEditorVersions)) { personaEditorVersions = []; }
 	personaEditorActive = personaEditorParseJson('health_persona_active_json', '');
@@ -202,7 +204,6 @@ function personaEditorInit() {
 	personaEditorBuildSelect(personaEditorActive);
 	var active = personaEditorFind(personaEditorActive);
 	if (active) { personaEditorFill(active); }
-	personaEditorLoaded = true;
 }
 
 $(document).on('change', '#persona_versions', function() {
@@ -212,8 +213,8 @@ $(document).on('change', '#persona_versions', function() {
 
 $(document).on('click', '#persona_example_add', function() {
 	var html = '<div class="health_persona_example">'
-		+ '<input type="text" class="persona_example_yes" maxlength="400" placeholder="' + healthEsc(healthT('In this voice')) + '" value="">'
-		+ '<input type="text" class="persona_example_no" maxlength="400" placeholder="' + healthEsc(healthT('Not this voice')) + '" value="">'
+		+ '<input type="text" class="persona_example_yes" maxlength="400" placeholder="' + guideEsc(guideT('In this voice')) + '" value="">'
+		+ '<input type="text" class="persona_example_no" maxlength="400" placeholder="' + guideEsc(guideT('Not this voice')) + '" value="">'
 		+ '</div>';
 	$('#persona_examples').append(html);
 });
@@ -221,15 +222,15 @@ $(document).on('click', '#persona_example_add', function() {
 $(document).on('click', '#persona_save', function() {
 	var values = personaEditorValues();
 	if (!values.name) {
-		personaEditorNote(healthT('The persona needs a name.'));
+		personaEditorNote(guideT('The persona needs a name.'));
 		return;
 	}
 	personaEditorPost('/save', values, function(reply) {
 		if (!reply.ok) {
-			personaEditorNote(reply.error || healthT('The draft could not be saved.'));
+			personaEditorNote(reply.error || guideT('The draft could not be saved.'));
 			return;
 		}
-		personaEditorNote(healthT('Draft saved.'));
+		personaEditorNote(guideT('Draft saved.'));
 		personaEditorRefreshFrom(reply.state, reply.uuid || '');
 		var saved = personaEditorFind(reply.uuid || '');
 		if (saved) { personaEditorFill(saved); }
@@ -239,7 +240,7 @@ $(document).on('click', '#persona_save', function() {
 $(document).on('click', '#persona_preview', function() {
 	personaEditorPost('/preview', personaEditorValues(), function(reply) {
 		if (!reply.ok) {
-			personaEditorNote(reply.error || healthT('The preview could not be built.'));
+			personaEditorNote(reply.error || guideT('The preview could not be built.'));
 			return;
 		}
 		personaEditorNote('');
@@ -250,15 +251,15 @@ $(document).on('click', '#persona_preview', function() {
 $(document).on('click', '#persona_promote', function() {
 	var uuid = $('#persona_versions').val() || '';
 	if (!uuid) {
-		personaEditorNote(healthT('Save a draft first.'));
+		personaEditorNote(guideT('Save a draft first.'));
 		return;
 	}
 	personaEditorPost('/promote', { uuid: uuid }, function(reply) {
 		if (!reply.ok) {
-			personaEditorNote(reply.error || healthT('The version could not be promoted.'));
+			personaEditorNote(reply.error || guideT('The version could not be promoted.'));
 			return;
 		}
-		personaEditorNote(healthT('Promoted.'));
+		personaEditorNote(guideT('Promoted.'));
 		personaEditorRefreshFrom(reply.state, reply.uuid || uuid);
 		personaEditorFillSelected();
 	});
@@ -267,27 +268,27 @@ $(document).on('click', '#persona_promote', function() {
 $(document).on('click', '#persona_revert', function() {
 	personaEditorPost('/revert', { uuid: $('#persona_versions').val() || '' }, function(reply) {
 		if (!reply.ok) {
-			personaEditorNote(reply.error || healthT('No earlier version could be restored.'));
+			personaEditorNote(reply.error || guideT('No earlier version could be restored.'));
 			return;
 		}
-		personaEditorNote(healthT('Reverted.'));
+		personaEditorNote(guideT('Reverted.'));
 		personaEditorRefreshFrom(reply.state, reply.uuid || '');
 		personaEditorFillSelected();
 	});
 });
 
-// The helper and guardian grants share the wellness route: the server checks the
-// principal and the grant, saves the row and returns the active list. A reload
-// redraws the table with the grantee's name and role.
+// The helper and guardian grants share the Guide route: the server checks the
+// principal and the grant, saves the row and returns the active list. A section
+// reload redraws the table with the grantee's name and role.
 $(document).on('click', '#persona_grant_add', function() {
-	if (typeof healthWellnessPost !== 'function') { return; }
-	healthWellnessPost({
+	if (typeof guidePost !== 'function') { return; }
+	guidePost({
 		op: 'persona_grant_add',
 		grantee: $('#persona_grant_person').val() || '',
 		role: $('#persona_grant_role').val() || 'helper'
 	}, function(reply) {
 		if (reply && reply.ok) {
-			if (typeof healthFetch === 'function') { healthFetch(); }
+			if (typeof guideFetch === 'function') { guideFetch(); }
 		} else if (reply && reply.error) {
 			personaEditorNote(reply.error);
 		}
@@ -295,8 +296,8 @@ $(document).on('click', '#persona_grant_add', function() {
 });
 
 $(document).on('click', '.persona_grant_revoke', function() {
-	if (typeof healthWellnessPost !== 'function') { return; }
-	healthWellnessPost({ op: 'persona_grant_revoke', uuid: $(this).attr('data-uuid') || '' }, function(reply) {
-		if (reply && reply.ok && typeof healthFetch === 'function') { healthFetch(); }
+	if (typeof guidePost !== 'function') { return; }
+	guidePost({ op: 'persona_grant_revoke', uuid: $(this).attr('data-uuid') || '' }, function(reply) {
+		if (reply && reply.ok && typeof guideFetch === 'function') { guideFetch(); }
 	});
 });

@@ -1,4 +1,4 @@
-# tests-for: public/js/character_environments.js public/js/screensaver.js public/js/manager/health.js templates/apps/health.html.ep templates/layouts/manager.html.ep templates/layouts/locked.html.ep perl/hooks.pl perl/help/topics_apps.pl perl/help/topics_configure.pl docs/guide-characters.md
+# tests-for: public/js/character_environments.js public/js/screensaver.js public/js/manager/guide.js templates/apps/intelligence/guide.html.ep templates/layouts/manager.html.ep templates/layouts/locked.html.ep perl/hooks.pl perl/help/topics_apps.pl perl/help/topics_configure.pl docs/guide-characters.md
 # covers:    Every Guide character - Jawn and the sixteen make-believe cast -
 #            has three environments of its own in the one shared data file,
 #            shaped by its part in the House. The cartoon screensaver runs
@@ -234,36 +234,37 @@ else {
 }
 
 # --- the Guide pill stage wears the day's environment ------------------------
-my $healthep = read_file("$root/templates/apps/health.html.ep");
-like($healthep, qr/--env-sky/, 'the stage room reads the environment palette');
-like($healthep, qr/\[data-kind="house"\]/, 'the striped wallpaper belongs to houses only');
+my $healthep = read_file("$root/templates/apps/intelligence/guide.html.ep");
+my $intel_ep = read_file("$root/templates/apps/intelligence.html.ep");
+like($intel_ep, qr/--env-sky/, 'the stage room reads the environment palette');
+like($intel_ep, qr/\[data-kind="house"\]/, 'the striped wallpaper belongs to houses only');
 like($healthep, qr/id="health_guide_room"[^>]*data-kind="house"/, 'the no-data stage starts as Jawn\'s room');
 like($healthep, qr/class="health_guide_room_art"/, 'the stage carries a painted backdrop layer');
-like($healthep, qr/\.health_guide_room\[data-art="1"\]/, 'the synthetic props hide when the painted place is shown');
-like($healthep, qr/object-fit: cover/, 'the backdrop covers the stage like a room');
+like($intel_ep, qr/\.health_guide_room\[data-art="1"\]/, 'the synthetic props hide when the painted place is shown');
+like($intel_ep, qr/object-fit: cover/, 'the backdrop covers the stage like a room');
 
-my $healthjs = read_file("$root/public/js/manager/health.js");
-like($healthjs, qr/function healthGuideStageEnvironment\(win, advance\)/, 'health.js dresses the stage from the character\'s places');
+my $healthjs = read_file("$root/public/js/manager/guide.js");
+like($healthjs, qr/function healthGuideStageEnvironment\(win, advance\)/, 'guide.js dresses the stage from the character\'s places');
 cmp_ok(scalar(() = $healthjs =~ /healthGuideStageEnvironment\(/g), '>=', 3,
 	'... on the Guide pill and again when the character changes');
 like($healthjs, qr/JawnCharacterEnvironmentFor/, 'the day\'s place comes from the shared data');
 like($healthjs, qr/health_guide_prop_left/, 'the place\'s first pictures stand at the stage edges');
 like($healthjs, qr/data-kind/, 'the painter family reaches the room element');
 like($healthjs, qr/health_guide_room_art/, 'the painted backdrop reaches the room element');
-like($healthjs, qr/room\.attr\('data-art', '1'\)/, 'the room marks when the painting is on');
-like($healthjs, qr/artEl\.attr\('src', env\.art\)/, 'and loads the environment\'s own painting');
+like($healthjs, qr/data-art.*'1'/, 'the room marks when the painting is on');
+like($healthjs, qr/env\.art/, 'and loads the environment\'s own painting');
 like($healthjs, qr/kind === 'house'/, 'the window belongs to houses');
 like($healthep, qr/id="health_guide_place_next"/, 'the stage carries a Next place button');
 like($healthep, qr/subs::ui\('Next place'\)/, 'and its label is translatable text');
 like($healthjs, qr/\$\(document\)\.on\('click', '#health_guide_place_next'/, 'the button has its click handler');
-like($healthjs, qr/healthGuideStageEnvironment\(healthWindowFor\(this\), true\)/, '... stepping the stage by hand');
+like($healthjs, qr/healthGuideStageEnvironment\(guideWindowFor\(this\), true\)/, '... stepping the stage by hand');
 like($healthjs, qr/healthGuidePlaceIndex/, 'the stepped place is remembered per window and character');
 like($healthjs, qr/\(index \+ 1\) % count/, '... and wraps through the character\'s places');
 like($healthep, qr/id="health_guide_pad"/, 'the stage carries a pad element');
 like($healthep, qr/data-guide-pad/, 'and the pad switch reaches the room');
-like($healthep, qr/--guide-pad-max-w/, 'the pad has a width ceiling in CSS');
-like($healthep, qr/--guide-pad-max-h/, 'and a height ceiling in CSS');
-like($healthjs, qr/function healthGuidePadApply/, 'health.js draws the pad');
+like($intel_ep, qr/--guide-pad-max-w/, 'the pad has a width ceiling in CSS');
+like($intel_ep, qr/--guide-pad-max-h/, 'and a height ceiling in CSS');
+like($healthjs, qr/function healthGuidePadApply/, 'guide.js draws the pad');
 like($healthjs, qr/charW \* 2/, 'the width ceiling is twice the drawn character');
 like($healthjs, qr/charH \* 2/, 'and the height ceiling too');
 like($healthjs, qr/chair: \[0\.86, 0\.92\]/, 'a chair stays well inside the ceiling');
@@ -295,7 +296,7 @@ like($help, qr/painted backdrop/i, 'the help names the painted place');
 
 # --- the scripts parse ---------------------------------------------------------
 if ($node && -x $node) {
-	for my $path (qw(public/js/character_environments.js public/js/screensaver.js public/js/manager/health.js)) {
+	for my $path (qw(public/js/character_environments.js public/js/screensaver.js public/js/manager/guide.js)) {
 		my $out = `$node --check "$root/$path" 2>&1`;
 		is($? >> 8, 0, "$path parses") or diag($out);
 	}

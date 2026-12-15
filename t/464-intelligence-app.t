@@ -415,7 +415,7 @@ subs::preload($_) for qw(
 	my $menu = read_file("$FindBin::Bin/../templates/start_menu/start_menu.html.ep");
 	like($menu, qr/id="intelligence_toggle"/, 'the start menu carries the intelligence icon');
 	my $maps = read_file("$FindBin::Bin/../lib/JawnOS/Manager/Core1_tables_hooks.pm");
-	like($maps, qr/intelligence\s*=>\s*\[qw\(\/js\/manager\/intelligence\.js\)\]/, 'the app script is lazy');
+	like($maps, qr/intelligence\s*=>\s*\[qw\([^)]*\/js\/manager\/intelligence\.js/, 'the app script is lazy');
 	like($maps, qr/intelligence\s*=>\s*\[qw\(intelligenceOpener\)\]/, 'the entry stub is declared');
 	like($maps, qr/intelligence_toggle\s*=>\s*'intelligence'/, 'the first click is routed to the app');
 }

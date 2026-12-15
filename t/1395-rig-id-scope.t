@@ -23,7 +23,7 @@ my $root = repo_root();
 my $js_path = "$root/public/js/manager/persona_face.js";
 my $face_path = "$root/templates/persona/face.html.ep";
 my $character_path = "$root/templates/persona/character.html.ep";
-my $health_path = "$root/templates/apps/health.html.ep";
+my $health_path = "$root/templates/apps/intelligence/guide.html.ep";
 my $manager_path = "$root/templates/manager.html.ep";
 
 ok(-f $_, "the file exists: $_") for $js_path, $face_path, $character_path, $health_path, $manager_path;
@@ -57,7 +57,7 @@ like(read_file($character_path), qr/id="thejawn-mouth-layer"/, 'and its raster m
 # scoper answers.
 my $health = read_file($health_path);
 my @faces = ($health =~ /health_guide_room_face|health_guide_face/g);
-ok(scalar(@faces) >= 2, 'Health mounts more than one persona rig');
+ok(scalar(@faces) >= 2, 'the Guide mounts more than one persona rig');
 like(read_file($manager_path), qr/thejawn_companion/, 'and the desktop companion is another');
 
 my $node = `command -v node 2>/dev/null`;

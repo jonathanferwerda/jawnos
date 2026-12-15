@@ -332,8 +332,8 @@ ok(!$jawn_speaking->{role}, 'Jawn has no separate part line');
 my $draft = subs::the_jawn_speaking_persona({ persona => { name => 'Draft' } });
 is($draft->{name}, 'Draft', 'a persona preview is not overlaid by the avatar');
 
-# --- Health's Guide pill -----------------------------------------------------
-my $health = read_file("$root/templates/apps/health.html.ep");
+# --- The Guide pill in Intelligence -----------------------------------------
+my $health = read_file("$root/templates/apps/intelligence/guide.html.ep");
 like($health, qr/id="health_guide_character"/, 'the Guide pill offers a character picker');
 like($health, qr/guide_face_html/, 'the two faces render the chosen character');
 like($health, qr/include 'persona\/face'/, 'the face partial stays the fallback');
@@ -348,22 +348,23 @@ like($health, qr/id="health_guide_style_note"/, 'with a note while semi-realisti
 like($health, qr/data-character-style=/, 'the faces carry the chosen style');
 
 my $controller = read_file("$root/lib/JawnOS/Controller/manager_health_app.pm");
+my $intel_ctl = read_file("$root/lib/JawnOS/Controller/manager_intelligence.pm");
 like($controller, qr/sub _health_guide_character\b/, 'the controller reads the choice');
-like($controller, qr/op eq 'guide_character'/, 'and saves it through the wellness route');
-like($controller, qr/guide_face_html/, 'the page carries the rendered rig');
-like($controller, qr/setting => 'guide_character'[^\n]*device => 'all'/, 'the choice is house-wide');
-like($controller, qr/guide_speaking_name/, 'the controller reads the speaking name');
-like($controller, qr/guide_character_role/, 'and the role');
+like($intel_ctl, qr/op eq 'guide_character'/, 'and saves it through the Guide route');
+like($intel_ctl, qr/guide_face_html/, 'the page carries the rendered rig');
+like($intel_ctl, qr/setting => 'guide_character'[^\n]*device => 'all'/, 'the choice is house-wide');
+like($intel_ctl, qr/guide_speaking_name/, 'the controller reads the speaking name');
+like($intel_ctl, qr/guide_character_role/, 'and the role');
 like($controller, qr/name => \$name/, 'the picker reply names the character');
 like($controller, qr/sub _health_guide_character_reply\b/, 'one reply builds the rig and its speaking persona');
 like($controller, qr/self_description => \$self/, 'the reply carries the character self line');
 like($controller, qr/agenda => \$agenda/, 'and the agenda the greeting speaks from');
 like($controller, qr/guide_character_setting\('guide_character'\)/, 'the controller reads the house row with this machine as fallback');
-like($controller, qr/op eq 'guide_character_style'/, 'the style picker saves through its own op');
-like($controller, qr/setting => 'guide_character_style'[^\n]*device => 'all'/, 'the style is house-wide');
+like($intel_ctl, qr/op eq 'guide_character_style'/, 'the style picker saves through its own op');
+like($intel_ctl, qr/setting => 'guide_character_style'[^\n]*device => 'all'/, 'the style is house-wide');
 like($controller, qr/style => \$style, art_style =>/, 'the reply reports the chosen style and the art style actually drawn');
-like($controller, qr/guide_character_style => \$guide_character_style/, 'the page receives the style');
-like($controller, qr/guide_character_styles => &subs::guide_character_styles_list/, 'and the style list');
+like($intel_ctl, qr/guide_character_style\s*=>\s*\$style/, 'the page receives the style');
+like($intel_ctl, qr/guide_character_styles\s*=>\s*&subs::guide_character_styles_list/, 'and the style list');
 
 # A machine that chose Shuffle, or a cadence, before the house-wide split kept
 # its choice on its own row. Without the fallback the readers see no house row
@@ -394,7 +395,7 @@ like(read_file("$root/templates/manager.html.ep"), qr/guide_character_setting/, 
 like(read_file("$root/lib/JawnOS/Domain/Guide.pm"), qr/guide_character_setting/, 'the active-character reader uses it');
 like(read_file("$root/lib/JawnOS/Domain/TheJawn.pm"), qr/guide_character_setting/, 'and so does the speaking persona');
 
-my $health_js = read_file("$root/public/js/manager/health.js");
+my $health_js = read_file("$root/public/js/manager/guide.js");
 like($health_js, qr/#health_guide_character/, 'the picker has its change handler');
 like($health_js, qr/op: 'guide_character'/, 'the handler posts the choice');
 like($health_js, qr/r\.html/, 'the reply supplies the rendered rig');
@@ -415,8 +416,8 @@ like($health, qr/Dress them for the weather/, 'the weather switch is named');
 like($health, qr/Give them a pad in their own place/, 'the pad switch is named');
 like($controller, qr/sub _health_guide_weather_clothes_on\b/, 'the controller reads the weather switch');
 like($controller, qr/sub _health_guide_env_pad_on\b/, 'and the pad switch');
-like($controller, qr/op eq 'guide_weather_clothes'/, 'the weather switch saves through the wellness route');
-like($controller, qr/op eq 'guide_env_pad'/, 'and the pad switch too');
+like($intel_ctl, qr/op eq 'guide_weather_clothes'/, 'the weather switch saves through the Guide route');
+like($intel_ctl, qr/op eq 'guide_env_pad'/, 'and the pad switch too');
 like($controller, qr/setting => 'guide_weather_clothes'[^\n]*device => 'all'/, 'the weather switch is house-wide');
 like($controller, qr/setting => 'guide_env_pad'[^\n]*device => 'all'/, 'and the pad switch is house-wide');
 like($health_js, qr/#health_guide_weather_clothes/, 'the weather switch has its change handler');
@@ -504,7 +505,7 @@ like($help, qr/\bScarapy\b/, 'and Scarapy the serpent');
 like($help, qr/boyfriend company and waiting cheerfully/, "and Lily's boyfriend");
 like($help, qr/Disoriented Cat wobbly days/, 'and the Disoriented Cat');
 like($help, qr/Shuffle changes the avatar at the chosen cadence/, 'and Shuffle, changing at the chosen cadence');
-like($controller, qr/op eq 'guide_character_shuffle_minutes'/, 'the cadence picker saves through its own op');
+like($intel_ctl, qr/op eq 'guide_character_shuffle_minutes'/, 'the cadence picker saves through its own op');
 like($help, qr/poof/, 'and the avatar changes with a transition, no reload');
 like($controller, qr/param\('render_character'\)/, 'the read-only render route serves a rig for live swaps');
 like($help, qr/own voice and has a part/, 'the Health topic names the voices and parts');

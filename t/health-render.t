@@ -1,4 +1,4 @@
-# tests-for: templates/apps/health.html.ep
+# tests-for: templates/apps/health.html.ep templates/apps/intelligence/guide.html.ep
 # covers:    The Health page renders. t/297 compiles every template but never
 #            runs one, so the first version called encode_json without importing
 #            it and the route 500ed at render time. Executing the unlocked
@@ -127,40 +127,14 @@ like($html // '', qr/data-pill="appointments"/, 'the Appointments pill is drawn'
 like($html // '', qr/id="health_appointments"/, 'the Appointments panel is drawn');
 like($html // '', qr/data-pill="mood"/, 'the Mood pill is drawn');
 like($html // '', qr/id="health_mood"/, 'the Mood panel is drawn');
-like($html // '', qr/data-pill="guide"/, 'the Guide pill is drawn');
-like($html // '', qr/id="health_guide"/, 'the Guide panel is drawn');
+# The Guide pill and its persona editor moved to the Intelligence app; that
+# template is rendered separately, below. Here we only check that Health no
+# longer carries them.
+unlike($html // '', qr/data-pill="guide"/, 'the Guide pill is gone from Health');
+unlike($html // '', qr/id="health_guide"/, 'the Guide panel is gone from Health');
+unlike($html // '', qr/id="persona_name"/, 'the persona editor is gone from Health');
 like($html // '', qr/id="health_guide_feel"[^>]*checked/, 'the Guide mood switch is drawn and starts checked');
 like($html // '', qr/id="health_voice_feel"[^>]*checked/, 'the spoken-turn mood switch is drawn and starts checked');
-like($html // '', qr/id="health_guide_face"/, 'the Guide pill keeps its portrait');
-like($html // '', qr/id="health_guide_character"/, 'the Guide character picker is drawn');
-like($html // '', qr/id="health_guide_character_style"/, 'the character style picker is drawn');
-like($html // '', qr/<option value="cartoon" selected>Cartoon<\/option>/, 'with Cartoon selected by default');
-like($html // '', qr/<option value="semi-realistic">Semi-realistic<\/option>/, 'and Semi-realistic offered');
-like($html // '', qr/data-character-style="cartoon"/, 'the Guide faces carry the chosen style');
-like($html // '', qr/id="health_guide_shuffle_row"[^>]*hidden/, 'the shuffle cadence is hidden when the character is not Shuffle');
-like($html // '', qr/<option value="froggoli"/, 'the cast is listed in the picker');
-like($html // '', qr/id="health_voice_record"/, 'the voice enrol button is drawn');
-like($html // '', qr/id="health_voice_person"/, 'with the person picker');
-like($html // '', qr/id="health_voice_look"[^>]*checked/, 'and the naming switch starts checked');
-like($html // '', qr/class="health_remove health_voice_forget" data-uuid="vp1"/, 'an enrolled profile is listed with Forget');
-unlike($html // '', qr/id="health_thejawn"/, 'the duplicate portrait is gone from Now');
-like($html // '', qr/id="persona_name"[^>]*value="Jawn"/, 'the persona name is editable');
-like($html // '', qr/id="persona_self_description"/, 'the self description is editable');
-like($html // '', qr/id="persona_temperament"/, 'the temperament is editable');
-like($html // '', qr/id="persona_axis_warmth"/, 'the axes are sliders');
-like($html // '', qr/id="persona_axis_initiative"/, 'every axis has a slider');
-like($html // '', qr/id="persona_examples"/, 'the example pairs are editable');
-like($html // '', qr/id="persona_charter"/, 'the charter is editable');
-like($html // '', qr/id="persona_agenda"/, 'the agenda is editable');
-like($html // '', qr/id="persona_save"/, 'a draft can be saved');
-like($html // '', qr/id="persona_preview"/, 'the draft can be previewed');
-like($html // '', qr/id="persona_promote"/, 'a version can be promoted');
-like($html // '', qr/id="persona_revert"/, 'an earlier version can be restored');
-like($html // '', qr/id="persona_versions"/, 'the versions are selectable');
-like($html // '', qr/<option value="pv1"[^>]*selected/, 'the active version is selected');
-like($html // '', qr/test-model/, 'the monitor names the model by surface');
-like($html // '', qr/Reading the week\./, 'the doing line reaches the panel');
-like($html // '', qr/curious/, 'the current mood reaches the panel');
 like($html // '', qr/id="health_prosody"/, 'the prosody log reaches the page');
 like($html // '', qr/id="health_appointment_zones"/, 'the placement map reaches the page');
 like($html // '', qr/id="health_clothing"/, 'the clothing list reaches the page');
@@ -193,6 +167,47 @@ like($html // '', qr/id="health_zone_hint"/, 'the part under the pointer is name
 like($html // '', qr/id="health_zoom_pick"/, 'the close-up picker is drawn');
 like($html // '', qr/id="health_zoom_back"/, 'the close-up exit is drawn');
 like($html // '', qr/>Zoom out</, 'the close-up exit says Zoom out');
+
+# The Guide template renders on its own with the same data, wrapped as the
+# Intelligence section sees it. Bare Mojo::Template has no app helpers, so the
+# two subs the template calls are stubbed alongside include.
+my $guide_src = read_file("$root/templates/apps/intelligence/guide.html.ep");
+my $guide_html = eval {
+	Mojo::Template->new(vars => 1, auto_escape => 1,
+		prepend => "sub include { return '' }\nsub subs::icon_for { return defined \$_[0] ? \$_[0] : '' }\nsub subs::ui { return defined \$_[0] ? \$_[0] : '' }\n")
+		->render($guide_src, { intel => $body });
+};
+is($@, '', 'the Guide template renders without dying') or diag($@);
+like($guide_html // '', qr/id="intelligence_guide"/, 'the Guide panel is drawn');
+like($guide_html // '', qr/id="health_guide_face"/, 'the Guide pill keeps its portrait');
+like($guide_html // '', qr/id="health_guide_character"/, 'the Guide character picker is drawn');
+like($guide_html // '', qr/id="health_guide_character_style"/, 'the character style picker is drawn');
+like($guide_html // '', qr/<option value="cartoon" selected>Cartoon<\/option>/, 'with Cartoon selected by default');
+like($guide_html // '', qr/<option value="semi-realistic">Semi-realistic<\/option>/, 'and Semi-realistic offered');
+like($guide_html // '', qr/data-character-style="cartoon"/, 'the Guide faces carry the chosen style');
+like($guide_html // '', qr/id="health_guide_shuffle_row"[^>]*hidden/, 'the shuffle cadence is hidden when the character is not Shuffle');
+like($guide_html // '', qr/<option value="froggoli"/, 'the cast is listed in the picker');
+like($guide_html // '', qr/id="health_voice_record"/, 'the voice enrol button is drawn');
+like($guide_html // '', qr/id="health_voice_person"/, 'with the person picker');
+like($guide_html // '', qr/id="health_voice_look"[^>]*checked/, 'and the naming switch starts checked');
+like($guide_html // '', qr/class="health_remove health_voice_forget" data-uuid="vp1"/, 'an enrolled profile is listed with Forget');
+like($guide_html // '', qr/id="persona_name"[^>]*value="Jawn"/, 'the persona name is editable');
+like($guide_html // '', qr/id="persona_self_description"/, 'the self description is editable');
+like($guide_html // '', qr/id="persona_temperament"/, 'the temperament is editable');
+like($guide_html // '', qr/id="persona_axis_warmth"/, 'the axes are sliders');
+like($guide_html // '', qr/id="persona_axis_initiative"/, 'every axis has a slider');
+like($guide_html // '', qr/id="persona_examples"/, 'the example pairs are editable');
+like($guide_html // '', qr/id="persona_charter"/, 'the charter is editable');
+like($guide_html // '', qr/id="persona_agenda"/, 'the agenda is editable');
+like($guide_html // '', qr/id="persona_save"/, 'a draft can be saved');
+like($guide_html // '', qr/id="persona_preview"/, 'the draft can be previewed');
+like($guide_html // '', qr/id="persona_promote"/, 'a version can be promoted');
+like($guide_html // '', qr/id="persona_revert"/, 'an earlier version can be restored');
+like($guide_html // '', qr/id="persona_versions"/, 'the versions are selectable');
+like($guide_html // '', qr/<option value="pv1"[^>]*selected/, 'the active version is selected');
+like($guide_html // '', qr/test-model/, 'the monitor names the model by surface');
+like($guide_html // '', qr/Reading the week\./, 'the doing line reaches the panel');
+like($guide_html // '', qr/curious/, 'the current mood reaches the panel');
 
 # A private note is free text and lands in a <script> tag; a closing tag in it
 # must not break out. The controller escapes '<' before the page sees the JSON.

@@ -588,29 +588,6 @@ sub action_92311 {
 	my $initiative_machines = $permissive ? _health_initiative_machines() : [];
 	my $initiative_map = $permissive ? _health_initiative_machines_map() : {};
 	my $initiative_machine = ($permissive && length $subject) ? ($initiative_map->{$subject} || '') : '';
-	# The Guide pill's person, its version list, mood and doing line. Every read is
-	# guarded inside the helper, so a persona failure never breaks the page.
-	my $persona_state = $permissive
-		? _health_persona_state()
-		: { persona => {}, versions => [], active_uuid => '', mood => 'calm', doing => '' };
-	my $guide_monitor = $permissive ? _health_guide_monitor() : { turns => 0, surfaces => [] };
-	# The Guide pill's voice profile: whether this machine can record one, who is
-	# enrolled and whether the hint is on. Locked, the section draws nothing.
-	my $voice_state = $permissive
-		? _health_voice_state()
-		: { ready => 0, why => '', look => 1, profiles => [] };
-	# The avatar chosen in Health -> Guide -> Guide character. Jawn keeps the
-	# hand-written face partial; the make-believe cast renders from its data
-	# file. One rendered markup goes to both Guide faces.
-	my $guide_character = $permissive ? _health_guide_character() : 'jawn';
-	my $guide_character_style = &subs::guide_character_style();
-	my $guide_partial = &subs::guide_character_partial($guide_character, $guide_character_style);
-	my $guide_data = &subs::guide_character_data($guide_character, $guide_character_style);
-	my $guide_face_html = $c->render_to_string(
-		template => $guide_partial,
-		($guide_data && $guide_partial eq 'persona/character') ? (character => $guide_data) : ()
-	);
-	my $guide_speaking = eval { &subs::the_jawn_speaking_persona({ character => $guide_character }) } || {};
 	my $health_logic = $permissive
 		? &subs::health_logic_derive({ since => $mood_since, now => &subs::rightNow() })
 		: { ok => 0, error => 'locked' };
@@ -642,36 +619,11 @@ sub action_92311 {
 		health_zone_symptoms => ($permissive ? _health_zone_symptoms() : { zones => {}, parts => {} }),
 		health_checkin => $checkin,
 		feeling_actions => ($permissive ? &subs::health_feeling_action_map() : {}),
-		thejawn_companion => ($permissive ? _health_thejawn_companion_on() : 0),
-		thejawn_companion_size => ($permissive ? _health_thejawn_companion_size() : 'medium'),
-		guide_character => $guide_character,
-		guide_weather_clothes => ($permissive ? _health_guide_weather_clothes_on() : 0),
-		guide_env_pad => ($permissive ? _health_guide_env_pad_on() : 0),
-		guide_characters => &subs::guide_characters_list(),
-		guide_character_style => $guide_character_style,
-		guide_character_styles => &subs::guide_character_styles_list(),
-		guide_shuffle_minutes => &subs::guide_character_shuffle_minutes_list(),
-		guide_shuffle_minutes_value => &subs::guide_character_shuffle_minutes(),
-		guide_face_html => $guide_face_html,
-		guide_speaking_name => (ref $guide_speaking eq 'HASH' && defined $guide_speaking->{'name'} && !ref $guide_speaking->{'name'}) ? $guide_speaking->{'name'} : undef,
-		guide_character_role => (ref $guide_speaking eq 'HASH' && defined $guide_speaking->{'role'} && !ref $guide_speaking->{'role'}) ? $guide_speaking->{'role'} : '',
 		initiative_budget => ($permissive ? &subs::health_initiative_budget(&subs::rightNow()) : { daily => 1, until => 0, accepts => 0, dismissals => 0, active => 0 }),
 		initiative_machines => $initiative_machines,
 		initiative_machine => $initiative_machine,
 		dictate_mic => ($permissive ? &subs::health_dictate_mic() : 'auto'),
 		health_logic => $health_logic,
-		persona => $persona_state->{'persona'},
-		persona_versions => $persona_state->{'versions'},
-		persona_active_uuid => $persona_state->{'active_uuid'},
-		persona_mood => $persona_state->{'mood'},
-		persona_doing => $persona_state->{'doing'},
-		persona_grants => ($permissive ? _health_persona_grants_view(_health_persona_principal()) : []),
-		persona_principal => _health_persona_principal(),
-		guide_monitor => $guide_monitor,
-		voice_ready => $voice_state->{'ready'},
-		voice_why => $voice_state->{'why'},
-		voice_look => $voice_state->{'look'},
-		voice_profiles => $voice_state->{'profiles'},
 		now => &subs::rightNow(),
 	);
 	my $contents = &window_maker({
@@ -681,202 +633,6 @@ sub action_92311 {
 		contents => $content,
 	}, $c->param('timestamp'));
 	$c->render(text => $contents);
-}
-
-# GET /manager/wellness/persona
-# The Guide pill's read: the resolved persona, every stored version, the active
-# uuid, the mood, the doing line and the Guide monitor. Read-only.
-sub action_92335 {
-	my $c = shift;
-	unless (media_unlock_open($c, 'health')) {
-		$c->render(json => { ok => 0, error => 'locked' });
-		return;
-	}
-	my $state = _health_persona_state();
-	$c->render(json => {
-		ok => 1,
-		state => $state,
-		monitor => _health_guide_monitor(),
-	});
-}
-
-# POST /manager/wellness/persona/save
-# Save the editor's fields as a new draft version. The name is required; the
-# domain helper normalises and bounds the rest.
-sub action_92339 {
-	my $c = shift;
-	unless (media_unlock_open($c, 'health')) {
-		$c->render(json => { ok => 0, error => 'locked' });
-		return;
-	}
-	my $fields = _health_persona_fields($c);
-	my $may = _health_persona_may($c, 'draft');
-	unless ($may->{'ok'}) {
-		$c->render(json => { ok => 0, error => $may->{'error'} });
-		return;
-	}
-	my $result = eval { &subs::the_jawn_persona_save_draft($fields, $may->{'actor'}) };
-	$result = { ok => 0, error => 'the draft could not be saved' } unless ref $result eq 'HASH';
-	$c->render(json => { %{$result}, state => _health_persona_state() });
-}
-
-# POST /manager/wellness/persona/preview
-# Compose the persona block for each surface from an unsaved draft. No provider
-# call: the preview is the exact text the prompt would receive.
-sub action_92343 {
-	my $c = shift;
-	unless (media_unlock_open($c, 'health')) {
-		$c->render(json => { ok => 0, error => 'locked' });
-		return;
-	}
-	my $may = _health_persona_may($c, 'draft');
-	unless ($may->{'ok'}) {
-		$c->render(json => { ok => 0, error => $may->{'error'} });
-		return;
-	}
-	my $fields = _health_persona_fields($c);
-	my $surfaces = eval { &subs::the_jawn_persona_preview($fields) };
-	$surfaces = {} unless ref $surfaces eq 'HASH';
-	$c->render(json => { ok => 1, surfaces => $surfaces });
-}
-
-# POST /manager/wellness/persona/promote
-# Make a stored version active: the previous active row is retired, this one is
-# activated, and its agenda reaches __president/the_jawn_agenda.
-sub action_92347 {
-	my $c = shift;
-	unless (media_unlock_open($c, 'health')) {
-		$c->render(json => { ok => 0, error => 'locked' });
-		return;
-	}
-	my $may = _health_persona_may($c, 'promote');
-	unless ($may->{'ok'}) {
-		$c->render(json => { ok => 0, error => $may->{'error'} });
-		return;
-	}
-	my $uuid = $c->param('uuid') || '';
-	my $result = eval { &subs::the_jawn_persona_promote($uuid, $may->{'actor'}) };
-	$result = { ok => 0, error => 'the version could not be promoted' } unless ref $result eq 'HASH';
-	$c->render(json => { %{$result}, state => _health_persona_state() });
-}
-
-# POST /manager/wellness/persona/revert
-# Activate an earlier version (the named one, or the newest retired). Same swap.
-sub action_92351 {
-	my $c = shift;
-	unless (media_unlock_open($c, 'health')) {
-		$c->render(json => { ok => 0, error => 'locked' });
-		return;
-	}
-	my $may = _health_persona_may($c, 'promote');
-	unless ($may->{'ok'}) {
-		$c->render(json => { ok => 0, error => $may->{'error'} });
-		return;
-	}
-	my $uuid = $c->param('uuid') || '';
-	my $result = eval { &subs::the_jawn_persona_revert($uuid, $may->{'actor'}) };
-	$result = { ok => 0, error => 'no version could be reverted to' } unless ref $result eq 'HASH';
-	$c->render(json => { %{$result}, state => _health_persona_state() });
-}
-
-# POST /manager/wellness/voice
-# The Guide pill's voice profile. `enroll` takes the recorded clip as the body,
-# turns it into one mono WAV and one embedding in the off-request child (the
-# model load must not hold this worker), and writes one sealed profile for the
-# chosen person with the microphone's label. `forget` removes one profile, which
-# is the way back out of a biometric template. `look` is the switch that stops
-# naming anybody without throwing the profile away. Enrolling is the opt-in, and
-# the clip is never kept; docs/voice-speaker.md.
-sub action_92355 {
-	my $c = shift;
-	unless (media_unlock_open($c, 'health')) {
-		$c->render(json => { ok => 0, error => 'locked' });
-		return;
-	}
-	my $op = $c->param('op') || '';
-	if ($op eq 'look') {
-		my $value = ($c->param('value') || '') eq 'off' ? 'off' : 'on';
-		&subs::setting_setter({ app => 'voice', setting => 'speaker_id', value => $value });
-		$c->render(json => { ok => 1, value => $value, look => ($value eq 'on' ? 1 : 0) });
-		return;
-	}
-	if ($op eq 'forget') {
-		my $uuid = $c->param('uuid') || '';
-		unless ($uuid =~ /^[A-Za-z0-9_-]{1,80}$/) {
-			$c->render(json => { ok => 0, error => 'no such voice profile' });
-			return;
-		}
-		my $gone = eval { &subs::voice_print_delete({ uuid => $uuid }) };
-		$gone = { ok => 0, error => 'the profile could not be removed' } unless ref $gone eq 'HASH';
-		$c->render(json => { %{$gone}, profiles => _health_voice_profiles() });
-		return;
-	}
-	if ($op ne 'enroll') {
-		$c->render(json => { ok => 0, error => 'bad op' });
-		return;
-	}
-	my $person = _health_person_app($c->param('person') || '');
-	my $person_row = length $person
-		? eval { (&subs::db_select('people', undef, { app => $person, status => 'active' }))->hash }
-		: undef;
-	unless (ref $person_row eq 'HASH') {
-		$c->render(json => { ok => 0, error => 'no such person' });
-		return;
-	}
-	# The alternate spelling and the legacy "me" are the same person: enrol the
-	# profile under the canonical row so a voice match names one identity.
-	$person_row = eval { &subs::self_person_for_session($person_row) }
-		if ref $person_row eq 'HASH';
-	my ($ready, $why) = _health_voice_ready();
-	unless ($ready) {
-		$c->render(json => { ok => 0, missing => 1, error => $why });
-		return;
-	}
-	my $mic = _health_text($c->param('mic'), 40);
-	my $raw = $c->req->body;
-	$raw = $raw->slurp if ref $raw;
-	unless (defined $raw && length $raw) {
-		$c->render(json => { ok => 0, error => 'no-audio' });
-		return;
-	}
-	my $bin = &subs::voice_speaker_bin();
-	my $model = &subs::voice_speaker_model();
-	&subs::render_in_subprocess($c, sub {
-		my $wav = &subs::voice_clip_wav_file($raw);
-		return $wav unless $wav->{'ok'};
-		my $embedded = eval { &subs::voice_speaker_embed($wav->{'path'}, { bin => $bin, model => $model }) };
-		# The clip lived only long enough to be measured.
-		unlink $wav->{'path'};
-		return $embedded if ref $embedded eq 'HASH';
-		return { ok => 0, error => 'the speaker embedder could not be run' };
-	}, sub {
-		my ($c, $r) = @_;
-		$r = { ok => 0, error => 'the recording could not be measured' } unless ref $r eq 'HASH';
-		unless ($r->{'ok'} && ref $r->{'embedding'} eq 'ARRAY') {
-			$c->render(json => {
-				ok => 0,
-				missing => ($r->{'missing'} ? 1 : 0),
-				error => $r->{'error'} || 'the recording could not be measured',
-			});
-			return;
-		}
-		# The profile is written here, in the parent, because it needs the house's
-		# key and a database handle the child must not hold.
-		my $saved = eval {
-			&subs::voice_print_enroll({
-				embedding   => $r->{'embedding'},
-				person_uuid => $person_row->{'uuid'},
-				model       => $model,
-				mic         => $mic,
-				source      => 'health',
-			});
-		};
-		$saved = { ok => 0, error => 'the profile could not be saved' } unless ref $saved eq 'HASH';
-		$c->render(json => {
-			%{$saved},
-			profiles => _health_voice_profiles(),
-		});
-	});
 }
 
 # POST /manager/wellness/experiences
@@ -1248,40 +1004,6 @@ sub action_92312 {
 sub action_92331 {
 	my $c = shift;
 	my $op = $c->param('op') || '';
-	# The app host is house configuration the Guide changes by voice, not a
-	# private Health record: the voice path calls the same domain writer with no
-	# padlock, so the panel's write must not need one either. Both ops are
-	# handled before the media gate below.
-	if ($op eq 'app_host') {
-		my $app = $c->param('app') // '';
-		my $value = $c->param('value') // '';
-		$value = '' unless defined $value && !ref $value;
-		$value = &subs::guide_active_character({ app => $app }) unless length $value;
-		my $saved = &subs::guide_app_host_assign({
-			app => $app, character => $value, by => 'manager',
-		});
-		$saved = {} unless ref $saved eq 'HASH';
-		unless ($saved->{'ok'}) {
-			$c->render(json => {
-				ok => 0,
-				error => $saved->{'error'} || 'the app host could not be saved',
-			});
-			return;
-		}
-		my $reply = _health_guide_app_host_reply($c, $saved->{'app'});
-		$reply->{'assigned'} = 1;
-		$c->render(json => $reply);
-		return;
-	}
-	# The switch that lets the face follow the app in front. On by default.
-	if ($op eq 'app_hosts') {
-		my $enabled = &subs::guide_app_host_set_enabled($c->param('value'));
-		$c->render(json => {
-			ok => 1, enabled => $enabled,
-			value => $enabled ? 'on' : 'off',
-		});
-		return;
-	}
 	unless (media_unlock_open($c, 'health')) {
 		$c->render(json => { ok => 0, error => 'locked' });
 		return;
@@ -1334,96 +1056,11 @@ sub action_92331 {
 		$c->render(json => { ok => 1, value => $value });
 		return;
 	}
-	# The Guide pill's desktop companion switch: same shape, this device's row.
-	if ($op eq 'thejawn_companion') {
-		my $value = ($c->param('value') || '') eq 'on' ? 'on' : 'off';
-		&subs::setting_setter({ app => 'health', setting => 'thejawn_companion', value => $value });
-		$c->render(json => { ok => 1, value => $value });
-		return;
-	}
-	# How big he is drawn on the desktop: a closed size set, medium default.
-	if ($op eq 'thejawn_companion_size') {
-		my $value = $c->param('value') || 'medium';
-		$value = 'medium' unless $value eq 'small' || $value eq 'medium' || $value eq 'large' || $value eq 'xl'
-			|| $value eq 'gigantic' || $value eq 'humungous';
-		&subs::setting_setter({ app => 'health', setting => 'thejawn_companion_size', value => $value });
-		$c->render(json => { ok => 1, value => $value });
-		return;
-	}
-	# The Guide's clothes can follow the house's weather. House-wide, so the
-	# companion and every Health face wear the same garment; persona_face.js
-	# asks /manager/weather/guide for it once the switch is on.
-	if ($op eq 'guide_weather_clothes') {
-		my $value = ($c->param('value') || '') eq 'on' ? 'on' : 'off';
-		&subs::setting_setter({ app => 'health', setting => 'guide_weather_clothes', value => $value, device => 'all' });
-		$c->render(json => { ok => 1, value => $value });
-		return;
-	}
-	# A pad in each character's first place. House-wide; the stage draws it for
-	# the first environment only, so it stays that character's own spot.
-	if ($op eq 'guide_env_pad') {
-		my $value = ($c->param('value') || '') eq 'on' ? 'on' : 'off';
-		&subs::setting_setter({ app => 'health', setting => 'guide_env_pad', value => $value, device => 'all' });
-		$c->render(json => { ok => 1, value => $value });
-		return;
-	}
-	# Which avatar the Guide wears. House-wide: every face and the desktop
-	# companion change together. The reply carries the rendered rig so this tab
-	# can swap it without a reload.
-	if ($op eq 'guide_character') {
-		my $value = &subs::guide_character_normalize($c->param('value'));
-		&subs::setting_setter({ app => 'health', setting => 'guide_character', value => $value, device => 'all' });
-		$c->render(json => _health_guide_character_reply($c, $value));
-		return;
-	}
-	# Which painted look the Guide wears: Cartoon (the storybook paintings) or
-	# Semi-realistic. House-wide like the character choice; the reply re-renders
-	# the same character in the chosen style for a no-reload swap, and a
-	# character whose semi-realistic painting is not ready yet keeps its cartoon
-	# art (art_style says which was really drawn).
-	if ($op eq 'guide_character_style') {
-		my $style = &subs::guide_character_style_normalize($c->param('value'));
-		&subs::setting_setter({ app => 'health', setting => 'guide_character_style', value => $style, device => 'all' });
-		my $value = _health_guide_character();
-		$c->render(json => _health_guide_character_reply($c, $value));
-		return;
-	}
-	# How often Shuffle changes character. House-wide like the choice itself;
-	# the reply re-renders the current (possibly new-slot) character so this
-	# tab can swap a face whose slot the new cadence has already moved.
-	if ($op eq 'guide_character_shuffle_minutes') {
-		my $minutes = &subs::guide_character_shuffle_minutes_normalize($c->param('value'));
-		&subs::setting_setter({ app => 'health', setting => 'guide_character_shuffle_minutes', value => $minutes, device => 'all' });
-		my $value = _health_guide_character();
-		$c->render(json => _health_guide_character_reply($c, $value, $minutes));
-		return;
-	}
 	# The learned budget: "More like this" raises the daily cap, "Less often"
 	# lowers it, and the house-wide row it writes is read by the speaking tick.
 	if ($op eq 'initiative_ack') {
 		my $res = &subs::health_initiative_ack($c->param('value') || '', &subs::rightNow());
 		$c->render(json => $res);
-		return;
-	}
-	# The helper and guardian grants. Only the principal, or a guardian already
-	# granted, may add or revoke one; the check runs before anything is written.
-	if ($op eq 'persona_grant_add' || $op eq 'persona_grant_revoke') {
-		my $may = _health_persona_may($c, 'grant');
-		unless ($may->{'ok'}) {
-			$c->render(json => { ok => 0, error => $may->{'error'} });
-			return;
-		}
-		my $res;
-		if ($op eq 'persona_grant_add') {
-			my $grantee = _health_person_app(&subs::unformat_name($c->param('grantee') || ''));
-			$res = length $grantee
-				? &subs::the_jawn_grant_add({ principal => $may->{'principal'}, grantee => $grantee, role => $c->param('role'), by => $may->{'actor'} })
-				: { ok => 0, error => 'no such person' };
-		} else {
-			$res = &subs::the_jawn_grant_revoke($c->param('uuid') || '', $may->{'actor'});
-		}
-		$res = { ok => 0, error => 'the grant could not be saved' } unless ref $res eq 'HASH';
-		$c->render(json => { %{$res}, grants => _health_persona_grants_view($may->{'principal'}) });
 		return;
 	}
 	if ($op eq 'initiative_voice_machine') {

@@ -1,5 +1,5 @@
-# tests-for: lib/JawnOS/Controller/manager_health_app.pm lib/JawnOS/Routes/manager_health_app.pm lib/JawnOS/Domain/VoicePrint.pm lib/JawnOS/Domain/Loader.pm templates/apps/health.html.ep public/js/manager/persona_voice.js public/js/manager/help/02_converse_coding_wiring.js lib/JawnOS/Manager/Core1_tables_hooks.pm perl/help/topics_apps.pl
-# covers:    The Health window enrols a voice from the Guide pill: the clip is
+# tests-for: lib/JawnOS/Controller/manager_intelligence.pm lib/JawnOS/Routes/manager_intelligence.pm lib/JawnOS/Domain/VoicePrint.pm lib/JawnOS/Domain/Loader.pm templates/apps/health.html.ep public/js/manager/persona_voice.js public/js/manager/help/02_converse_coding_wiring.js lib/JawnOS/Manager/Core1_tables_hooks.pm perl/help/topics_apps.pl
+# covers:    The Intelligence app enrols a voice from the Guide pill: the clip is
 #            converted to one 16 kHz mono WAV and embedded in the off-request
 #            child, the parent writes one sealed profile for the chosen person
 #            and microphone, Forget removes it, and the switch stops the naming
@@ -32,21 +32,22 @@ subs::preload($_) for qw(
 	voice_speaker_enabled
 );
 require "$root/lib/JawnOS/Controller/manager_health_app.pm";
+require "$root/lib/JawnOS/Controller/manager_intelligence.pm";
 
 # ---------------------------------------------------------------- the source
-my $routes = read_file("$root/lib/JawnOS/Routes/manager_health_app.pm");
-like($routes, qr{\[92355,\s*'post',\s*'/manager/wellness/voice',\s*'action_92355'\]},
+my $routes = read_file("$root/lib/JawnOS/Routes/manager_intelligence.pm");
+like($routes, qr{\[92406,\s*'post',\s*'/manager/intelligence/voice',\s*'action_92406'\]},
 	'the voice profile has its own write route');
 
-my $ctl = read_file("$root/lib/JawnOS/Controller/manager_health_app.pm");
-like($ctl, qr/^sub action_92355\b/m, 'the voice action is defined');
-like($ctl, qr/media_unlock_open\(\$c,\s*'health'\)/, 'and it checks the media grant');
-like($ctl, qr/source\s*=>\s*'health'/, 'the profile records that the window wrote it');
+my $ctl = read_file("$root/lib/JawnOS/Controller/manager_intelligence.pm");
+like($ctl, qr/^sub action_92406\b/m, 'the voice action is defined');
+like($ctl, qr/Only the owner may change a voice profile/, 'and it checks the principal');
+like($ctl, qr/source\s*=>\s*'intelligence'/, 'the profile records that the window wrote it');
 like($ctl, qr/if \(\$op eq 'look'\)/, 'the switch has its own op');
 like($ctl, qr/if \(\$op eq 'forget'\)/, 'and forgetting has one');
-like($ctl, qr/voice_ready => \$voice_state->\{'ready'\}/, 'the window renders whether the recorder is here');
+like($ctl, qr/voice_ready\s*=>\s*\$voice_state->\{'ready'\}/, 'the window renders whether the recorder is here');
 
-my $tpl = read_file("$root/templates/apps/health.html.ep");
+my $tpl = read_file("$root/templates/apps/intelligence/guide.html.ep");
 like($tpl, qr/id="health_voice_record"/, 'the pill draws the enrol button');
 like($tpl, qr/id="health_voice_stop"/, 'and the stop button');
 like($tpl, qr/id="health_voice_person"/, 'the person picker');
@@ -58,7 +59,7 @@ like($tpl, qr/Let the Guide tell who is speaking from the voice/, 'the switch sa
 like($tpl, qr/never unlocks anything/, 'the note says a profile is not a password');
 
 my $js = read_file("$root/public/js/manager/persona_voice.js");
-like($js, qr{/manager/wellness/voice}, 'the script posts to the voice route');
+like($js, qr{/manager/intelligence/voice}, 'the script posts to the voice route');
 like($js, qr/jawnClipListen/, 'it records with the shared clip recorder');
 like($js, qr/onBlob/, 'and takes the clip instead of a transcript');
 like($js, qr/op: 'forget'/, 'Forget posts the forget op');
@@ -68,7 +69,7 @@ like($recorder, qr/opts\.onBlob\(blob\)/, 'the shared recorder hands a caller th
 
 my $core = read_file("$root/lib/JawnOS/Manager/Core1_tables_hooks.pm");
 like($core, qr{/js/manager/persona_voice\.js}, 'the script is a bundle entry');
-like($core, qr{health\s*=>\s*\[qw\([^)]*persona_voice\.js}, 'and Health loads it in its chunk');
+like($core, qr{intelligence\s*=>\s*\[qw\([^)]*persona_voice\.js}, 'and Intelligence loads it in its chunk');
 
 my $help = read_file("$root/perl/help/topics_apps.pl");
 like($help, qr/persona_voice\.js/, 'the help topic names the new script');
@@ -157,12 +158,12 @@ my (@clips, @settings);
 sub run_voice {
 	my (%params) = @_;
 	my $c = HealthVoiceController->new(%params);
-	Manager::action_92355($c);
+	Manager::action_92406($c);
 	return $c->rendered_json();
 }
 
 {
-	local *Manager::media_unlock_open = sub { return 1 };
+	local *subs::voice_funnel_self_app = sub { return 'alice_test' };
 	# The real helper forks to Mojo's subprocess pool; this test needs the answer.
 	local *subs::render_in_subprocess = sub {
 		my ($c, $work, $render) = @_;
@@ -192,7 +193,7 @@ sub run_voice {
 	is(scalar @{ $enrolled->{'profiles'} || [] }, 1, 'and carries the profile list');
 	my $profile = ($enrolled->{'profiles'} || [])->[0] || {};
 	is($profile->{'mic'}, 'desk', 'the microphone label is kept');
-	is($profile->{'source'}, 'health', 'the row says the window wrote it');
+	is($profile->{'source'}, 'intelligence', 'the row says the window wrote it');
 	ok(&subs::voice_speaker_enabled(), 'with a profile and a staged embedder the naming is on');
 	{
 		local *subs::setting_grabber = sub {
@@ -234,10 +235,10 @@ sub run_voice {
 		like($bare->{'error'}, qr/recorder/, 'in words the pill can show');
 	}
 	{
-		local *Manager::media_unlock_open = sub { return 0 };
+		local *subs::person_for_device = sub { return { app => 'bob_test' } };
 		my $locked = run_voice(op => 'enroll', person => 'alice_test', _body => 'clip');
-		ok(!$locked->{'ok'}, 'the window lock is the door');
-		is($locked->{'error'}, 'locked', 'even for the enrol op');
+		ok(!$locked->{'ok'}, 'another person cannot write a profile');
+		like($locked->{'error'}, qr/Only the owner/, 'the principal is the door');
 	}
 }
 
