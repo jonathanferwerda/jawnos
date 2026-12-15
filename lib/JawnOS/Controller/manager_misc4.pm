@@ -578,6 +578,17 @@ sub action_13164 {
 	$c->render(json => { recent => $recent });
 }
 
+# Pin or unpin an app in the Favourites group. `on` is 1 to pin and 0 to
+# unpin; without it the key toggles.
+# POST /manager/start_menu/favourite
+sub action_48605 {
+	my $c = shift;
+	my $on = $c->param('on');
+	$on = undef unless defined $on && length $on;
+	my $favourites = &start_menu_favourite($c->param('favourite'), $on);
+	$c->render(json => { favourites => $favourites });
+}
+
 # GET /manager/start_menu/htop_viewer
 sub action_13286 {
 	my $c = shift;

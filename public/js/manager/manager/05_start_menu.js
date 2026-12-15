@@ -435,6 +435,11 @@ function startMenuListify() {
 		clear.attr('aria-label', (forget_label + (label ? ' ' + label : '')).trim());
 		clear.text('✕');
 		item.append(clear);
+		// the star pins this app in the Favourites group above Recent; it lives
+		// on the catalogue row, and startMenuView() reads its state from there
+		var fav = $('<button type="button" class="start_menu_favourite_toggle"></button>');
+		fav.text('☆');
+		item.append(fav);
 		// the catalogue row's key survives a copy: the Recent group finds this
 		// row by it, so an icon with no id of its own can still be pressed there
 		var key = startMenuRowKey(item);
@@ -491,7 +496,7 @@ $(document).on('click', '.start_menu_item img[data-start-menu-target]', function
 // and so is the padding around them: a tap anywhere on the row opens the app,
 // rather than landing on the gap and only closing the menu
 $(document).on('click', '.start_menu_item', function (e) {
-	if ($(e.target).closest('.start_menu_recent_clear').length > 0) { return; }
+	if ($(e.target).closest('.start_menu_recent_clear, .start_menu_favourite_toggle').length > 0) { return; }
 	// the row beats while the app it opens loads
 	if (typeof jawnosLoadingPulse == 'function') { jawnosLoadingPulse($(this)); }
 	startMenuUseRecord($(this));
@@ -522,9 +527,73 @@ function startMenuRecent() {
 	return said.length ? said.split(',') : [];
 }
 
+function startMenuFavourites() {
+	var said = $('.start_menu_main_display').attr('favourites') || '';
+	return said.length ? said.split(',') : [];
+}
+
+function startMenuFavouriteHas(key) {
+	return $.inArray(key, startMenuFavourites()) >= 0;
+}
+
+function startMenuFavouriteLabels() {
+	var menu = $('#start_menu');
+	return {
+		add: (menu.attr('data-add-favourite-label') || '').trim() || 'Add to favourites',
+		remove: (menu.attr('data-remove-favourite-label') || '').trim() || 'Remove from favourites'
+	};
+}
+
+function startMenuFavouritePaint() {
+	var labels = startMenuFavouriteLabels();
+	$('.start_menu_all_group .start_menu_item').each(function () {
+		var row = $(this);
+		var on = startMenuFavouriteHas(startMenuRowKey(row));
+		var star = row.find('.start_menu_favourite_toggle').first();
+		if (!star.length) { return; }
+		star.text(on ? '★' : '☆')
+			.toggleClass('is_favourite', on)
+			.attr('aria-pressed', on ? 'true' : 'false')
+			.attr('aria-label', on ? labels.remove : labels.add)
+			.attr('title', on ? labels.remove : labels.add);
+	});
+}
+
+function startMenuFavouriteSet(key, on) {
+	if (!key) { return; }
+	var favourites = $.grep(startMenuFavourites(), function (k) { return k !== key; });
+	if (on) {
+		if (favourites.length >= 5) { return; }
+		favourites.push(key);
+		// a favourite is kept out of Recent, including one that was already there
+		var recent = $.grep(startMenuRecent(), function (k) { return k !== key; });
+		$('.start_menu_main_display').attr('recent', recent.join(','));
+	}
+	$('.start_menu_main_display').attr('favourites', favourites.join(','));
+	startMenuHtmlFlush();
+	$.ajax({
+		url: '/manager/start_menu/favourite',
+		type: 'POST',
+		data: { favourite: key, on: on ? '1' : '0' }
+	});
+	startMenuView();
+}
+
+$(document).on('click', '.start_menu_favourite_toggle', function (e) {
+	e.preventDefault();
+	e.stopPropagation();
+	var key = startMenuRowKey($(this).closest('.start_menu_item'));
+	if (!key) { return; }
+	var on = !startMenuFavouriteHas(key);
+	if (on && startMenuFavourites().length >= 5) { return; }
+	startMenuFavouriteSet(key, on);
+});
+
 function startMenuUseRecord(item) {
 	var key = startMenuRowKey(item);
 	if (!key) { return; }
+	// Opening a favourite must not push it into Recent.
+	if (startMenuFavouriteHas(key)) { return; }
 	var recent = $.grep(startMenuRecent(), function (k) { return k !== key; });
 	recent.unshift(key);
 	$('.start_menu_main_display').attr('recent', recent.join(','));
@@ -563,11 +632,13 @@ function startMenuShown(node) {
 function startMenuView() {
 	var main = $('.start_menu_main_display');
 	if (main.length == 0) { return; }
+	var favourites_group = main.find('.start_menu_favourites_group');
 	var recent_group = main.find('.start_menu_recent_group');
 	var all_group = main.find('.start_menu_all_group');
 	if (!all_group.length) { all_group = main; }
-	// the Recent group holds copies; a redraw takes them away first so they
+	// Favourites and Recent hold copies; a redraw takes them away first so they
 	// never count as catalogue rows
+	favourites_group.find('.start_menu_item').remove();
 	recent_group.find('.start_menu_item').remove();
 	var rows = main.find('.start_menu_item');
 	if (rows.length == 0) {
@@ -576,17 +647,42 @@ function startMenuView() {
 		return;
 	}
 	// every row stays parked in the catalogue, sorted alphabetically; the
-	// Recent group gets a copy of the first few, so All keeps listing them all
+	// Favourites and Recent groups get copies, so All keeps listing them all
 	rows.appendTo(all_group);
 	startMenuSort(main);
+	startMenuFavouritePaint();
 	var category = $('.start_menu_category.selected').attr('category') || 'all';
-	// only the whole catalogue has a recent section
+	// only the whole catalogue has Favourites and Recent sections
 	var show_recent = (category === 'all');
+	if (show_recent && favourites_group.length) {
+		var seen_fav = {};
+		var copied_fav = 0;
+		$.each(startMenuFavourites(), function (i, key) {
+			if (copied_fav >= 5 || seen_fav[key]) { return; }
+			var row = all_group.find('.start_menu_item').filter(function () {
+				return startMenuRowKey($(this)) === key;
+			}).first();
+			if (!row.length) { return; }
+			seen_fav[key] = true;
+			// the copy carries the catalogue row's key and presses that row's
+			// icon; it drops the catalogue-only controls and wears its icon
+			// above the name
+			var copy = row.clone();
+			copy.removeAttr('data-start-menu-key');
+			copy.find('[id]').removeAttr('id');
+			copy.find('.start_menu_favourite_toggle, .start_menu_recent_clear').remove();
+			copy.find('img').first().attr('data-start-menu-target', key);
+			copy.appendTo(favourites_group);
+			copied_fav++;
+		});
+	}
 	if (show_recent && recent_group.length) {
 		var seen = {};
 		var copied = 0;
 		$.each(startMenuRecent(), function (i, key) {
 			if (copied >= 5 || seen[key]) { return; }
+			// a favourite stays in Favourites alone
+			if (startMenuFavouriteHas(key)) { return; }
 			var row = all_group.find('.start_menu_item').filter(function () {
 				return startMenuRowKey($(this)) === key;
 			}).first();
@@ -598,6 +694,7 @@ function startMenuView() {
 			var copy = row.clone();
 			copy.removeAttr('data-start-menu-key');
 			copy.find('[id]').removeAttr('id');
+			copy.find('.start_menu_favourite_toggle').remove();
 			copy.find('img').first().attr('data-start-menu-target', key);
 			copy.appendTo(recent_group);
 			copied++;
@@ -612,11 +709,13 @@ function startMenuView() {
 	// the X is the recents' own: a catalogue row or a shelf's rows do not wear it
 	recent_group.find('.start_menu_recent_clear').show();
 	all_group.find('.start_menu_recent_clear').hide();
+	var favourites_visible = favourites_group.length ? favourites_group.find('.start_menu_item').filter(function () { return startMenuShown($(this)); }).length : 0;
 	var recent_visible = recent_group.length ? recent_group.find('.start_menu_item').filter(function () { return startMenuShown($(this)); }).length : 0;
 	var all_visible = all_group.find('.start_menu_item').filter(function () { return startMenuShown($(this)); }).length;
+	favourites_group.children('.start_menu_group_label').toggle(show_recent && favourites_visible > 0);
 	recent_group.children('.start_menu_group_label').toggle(show_recent && recent_visible > 0);
 	all_group.children('.start_menu_group_label').toggle(show_recent && all_visible > 0);
-	main.find('.start_menu_empty').toggle((recent_visible + all_visible) === 0);
+	main.find('.start_menu_empty').toggle((favourites_visible + recent_visible + all_visible) === 0);
 }
 
 // The shelf the menu wears: exactly one chip is selected and says so. All is

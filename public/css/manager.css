@@ -2514,6 +2514,47 @@ body.full_app_mode .window_fullview_exit { display: none !important; }
 #start_menu .start_menu_all_group {
 	display: block;
 }
+/* Five favourite tiles sit above Recent in one row, each with its icon over
+   the name. startMenuView() draws the copies from the catalogue rows. */
+#start_menu .start_menu_favourites_group {
+	display: grid;
+	grid-template-columns: repeat(5, minmax(0, 1fr));
+	gap: 2px 4px;
+	padding: 0 6px 4px;
+}
+#start_menu .start_menu_favourites_group .start_menu_group_label {
+	grid-column: 1 / -1;
+	padding: 10px 4px 4px;
+}
+#start_menu .start_menu_favourites_group .start_menu_item {
+	align-items: stretch;
+	justify-content: center;
+	padding: 2px;
+}
+#start_menu .start_menu_favourites_group .start_menu_item_open {
+	flex-direction: column;
+	justify-content: flex-start;
+	gap: 4px;
+	min-height: 78px;
+	padding: 6px 2px;
+	text-align: center;
+}
+#start_menu .start_menu_favourites_group .start_menu_item_open img {
+	width: 38px;
+	height: 38px;
+	max-width: 38px;
+}
+#start_menu .start_menu_favourites_group .start_menu_item_text {
+	flex: 0 0 auto;
+	width: 100%;
+	display: -webkit-box;
+	-webkit-line-clamp: 2;
+	-webkit-box-orient: vertical;
+	white-space: normal;
+	font-size: 11px;
+	line-height: 1.15;
+	text-align: center;
+}
 #start_menu .start_menu_group_label {
 	padding: 10px 10px 4px;
 	font-size: 10px;
@@ -2755,6 +2796,42 @@ body.full_app_mode .window_fullview_exit { display: none !important; }
 	opacity: 1;
 	background-color: color-mix(in srgb, #cc0000 12%, transparent);
 	box-shadow: none;
+}
+
+/* The star on each catalogue row pins or unpins the app in Favourites. It is a
+   quiet neutral glyph at rest and gold while the app is pinned. */
+#start_menu .start_menu_favourite_toggle {
+	flex: 0 0 auto;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: 28px;
+	height: 28px;
+	min-width: 28px;
+	min-height: 28px;
+	margin: 0 2px 0 0;
+	padding: 0;
+	box-sizing: border-box;
+	background-color: transparent;
+	background-image: none;
+	border: 0 !important;
+	border-radius: 50%;
+	box-shadow: none;
+	color: currentColor;
+	opacity: .55;
+	font-size: 18px;
+	line-height: 1;
+	cursor: var(--jawnos-cursor-pointer, pointer);
+}
+#start_menu .start_menu_favourite_toggle:hover,
+#start_menu .start_menu_favourite_toggle:focus-visible {
+	opacity: 1;
+	background-color: color-mix(in srgb, var(--accent-soft, #e6effb) 30%, transparent);
+	box-shadow: none;
+}
+#start_menu .start_menu_favourite_toggle.is_favourite {
+	color: #e6a700;
+	opacity: 1;
 }
 
 /* ---- the foot -------------------------------------------------------------

@@ -572,6 +572,14 @@ sub start_menu_recent() {
 	return [ ref $recent eq 'ARRAY' ? @{$recent} : () ];
 }
 
+# The apps pinned to the start menu's Favourites group, at most five, in the
+# order they were pinned. Like the recent list they live in the president's
+# per-device cache.
+sub start_menu_favourites() {
+	my $favourites = &subs::cache_get({ app => '__president', context => 'start_menu', subcontext => 'favourites' });
+	return [ ref $favourites eq 'ARRAY' ? @{$favourites} : () ];
+}
+
 # A press's key is the button's id, or its hint when it has none. It is a
 # cache value that the list renders back into the page, so the press and the
 # forget both cut it down to plain words first.
@@ -587,6 +595,8 @@ sub start_menu_key_clean($key) {
 sub start_menu_used($key) {
 	$key = &start_menu_key_clean($key);
 	return &start_menu_recent() unless length $key;
+	# A favourite opens from its own group and stays out of Recent.
+	return &start_menu_recent() if grep { $_ eq $key } @{ &start_menu_favourites() };
 	my $recent = &start_menu_recent();
 	@{$recent} = grep { $_ ne $key } @{$recent};
 	unshift @{$recent}, $key;
@@ -602,6 +612,27 @@ sub start_menu_forget($key) {
 	my $recent = [ grep { $_ ne $key } @{ &start_menu_recent() } ];
 	&subs::cache_set({ app => '__president', context => 'start_menu', subcontext => 'recent', warranty => '-1y' }, $recent);
 	return $recent;
+}
+
+# Pin or unpin an app in Favourites. At most five are kept; pinning an app also
+# takes it off Recent, since a favourite no longer counts there.
+sub start_menu_favourite($key, $on) {
+	$key = &start_menu_key_clean($key);
+	return &start_menu_favourites() unless length $key;
+	my $favourites = &start_menu_favourites();
+	my $has = grep { $_ eq $key } @{$favourites};
+	$on = !$has unless defined $on;
+	if ($on) {
+		if (!$has) {
+			return $favourites if scalar @{$favourites} >= 5;
+			push @{$favourites}, $key;
+		}
+	} else {
+		@{$favourites} = grep { $_ ne $key } @{$favourites};
+	}
+	&subs::cache_set({ app => '__president', context => 'start_menu', subcontext => 'favourites', warranty => '-1y' }, $favourites);
+	&start_menu_forget($key) if $on;
+	return $favourites;
 }
 
 # The start menu's static icon grid is the house's built-in apps, so a private
@@ -655,6 +686,7 @@ sub start_menu_maker($c, $opts = undef) {
 		padlock => &subs::db_select('security', ['level'], { level => 'padlock' })->hashes,
 		menu => $menu,
 		recent => &start_menu_recent(),
+		favourites => &start_menu_favourites(),
 		hidden_apps => [ &start_menu_hidden_apps() ],
 		dos_games => (exists $opts->{'dos_games'} ? $opts->{'dos_games'} : &subs::game_menu_entries())
 	);

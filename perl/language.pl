@@ -216,24 +216,24 @@ foreach my $code ( keys %power_labels ) {
 # filter and footer. These are core labels on every machine, so they are written
 # in every interface language here rather than left to the English backfill; the
 # sentences around them go through subs::ui/jawnosT on demand.
-my @start_menu_keys = qw( start_menu.upcoming start_menu.expiring start_menu.all start_menu.all_apps start_menu.forget start_menu.search_apps start_menu.start start_menu.more start_menu.site_type start_menu.no_matches );
+my @start_menu_keys = qw( start_menu.upcoming start_menu.expiring start_menu.all start_menu.all_apps start_menu.forget start_menu.search_apps start_menu.start start_menu.more start_menu.site_type start_menu.no_matches start_menu.favourites start_menu.add_favourite start_menu.remove_favourite );
 my %start_menu_labels = (
-en => [ 'Upcoming', 'Expiring', 'All', 'All apps', 'Forget', 'Search apps', 'Start', 'More', 'Site type', 'No apps match' ],
-zh => [ '即将', '即将到期', '全部', '所有应用', '忘记', '搜索应用', '开始', '更多', '站点类型', '没有匹配的应用' ],
-fr => [ 'À venir', 'Expire bientôt', 'Tout', 'Toutes les applications', 'Oublier', 'Rechercher des applications', 'Démarrer', 'Plus', 'Type de site', 'Aucune application ne correspond' ],
-es => [ 'Próximos', 'Por vencer', 'Todo', 'Todas las apps', 'Olvidar', 'Buscar apps', 'Iniciar', 'Más', 'Tipo de sitio', 'Ninguna app coincide' ],
-de => [ 'Anstehend', 'Ablaufend', 'Alle', 'Alle Apps', 'Vergessen', 'Apps suchen', 'Start', 'Mehr', 'Seitentyp', 'Keine Apps passen' ],
-pt => [ 'Próximos', 'A expirar', 'Tudo', 'Todos os apps', 'Esquecer', 'Pesquisar apps', 'Iniciar', 'Mais', 'Tipo de site', 'Nenhum app corresponde' ],
-hi => [ 'आगामी', 'समाप्त होने वाले', 'सभी', 'सभी ऐप्स', 'भूलें', 'ऐप्स खोजें', 'प्रारंभ', 'और', 'साइट प्रकार', 'कोई ऐप नहीं मिला' ],
-ar => [ 'القادمة', 'المنتهية', 'الكل', 'كل التطبيقات', 'نسيان', 'بحث عن التطبيقات', 'بدء', 'المزيد', 'نوع الموقع', 'لا توجد تطبيقات مطابقة' ],
-bn => [ 'আসন্ন', 'মেয়াদোত্তীর্ণ', 'সব', 'সব অ্যাপ', 'ভুলে যান', 'অ্যাপ খুঁজুন', 'শুরু', 'আরও', 'সাইটের ধরন', 'কোনো অ্যাপ মেলেনি' ],
-ru => [ 'Предстоящие', 'Истекающие', 'Все', 'Все приложения', 'Забыть', 'Поиск приложений', 'Запуск', 'Ещё', 'Тип сайта', 'Нет подходящих приложений' ],
-ja => [ '今後', '期限切れ間近', 'すべて', 'すべてのアプリ', '忘れる', 'アプリを検索', '開始', 'その他', 'サイトの種類', '一致するアプリなし' ],
-pa => [ 'ਆਗਾਮੀ', 'ਮਿਆਦ ਪੁੱਗਣ ਵਾਲੇ', 'ਸਾਰੇ', 'ਸਾਰੀਆਂ ਐਪਾਂ', 'ਭੁੱਲੋ', 'ਐਪਾਂ ਖੋਜੋ', 'ਸ਼ੁਰੂ', 'ਹੋਰ', 'ਸਾਈਟ ਕਿਸਮ', 'ਕੋਈ ਐਪ ਨਹੀਂ ਮਿਲੀ' ],
-id => [ 'Mendatang', 'Akan kedaluwarsa', 'Semua', 'Semua aplikasi', 'Lupakan', 'Cari aplikasi', 'Mulai', 'Lainnya', 'Jenis situs', 'Tidak ada aplikasi yang cocok' ],
-ko => [ '예정', '만료 예정', '전체', '모든 앱', '잊기', '앱 검색', '시작', '더 보기', '사이트 유형', '일치하는 앱 없음' ],
-it => [ 'In arrivo', 'In scadenza', 'Tutto', 'Tutte le app', 'Dimentica', 'Cerca app', 'Avvia', 'Altro', 'Tipo di sito', 'Nessuna app corrisponde' ],
-tr => [ 'Yaklaşan', 'Süresi dolan', 'Tümü', 'Tüm uygulamalar', 'Unut', 'Uygulama ara', 'Başlat', 'Daha fazla', 'Site türü', 'Eşleşen uygulama yok' ],
+en => [ 'Upcoming', 'Expiring', 'All', 'All apps', 'Forget', 'Search apps', 'Start', 'More', 'Site type', 'No apps match', 'Favourites', 'Add to favourites', 'Remove from favourites' ],
+zh => [ '即将', '即将到期', '全部', '所有应用', '忘记', '搜索应用', '开始', '更多', '站点类型', '没有匹配的应用', '收藏夹', '添加到收藏夹', '从收藏夹移除' ],
+fr => [ 'À venir', 'Expire bientôt', 'Tout', 'Toutes les applications', 'Oublier', 'Rechercher des applications', 'Démarrer', 'Plus', 'Type de site', 'Aucune application ne correspond', 'Favoris', 'Ajouter aux favoris', 'Retirer des favoris' ],
+es => [ 'Próximos', 'Por vencer', 'Todo', 'Todas las apps', 'Olvidar', 'Buscar apps', 'Iniciar', 'Más', 'Tipo de sitio', 'Ninguna app coincide', 'Favoritos', 'Añadir a favoritos', 'Quitar de favoritos' ],
+de => [ 'Anstehend', 'Ablaufend', 'Alle', 'Alle Apps', 'Vergessen', 'Apps suchen', 'Start', 'Mehr', 'Seitentyp', 'Keine Apps passen', 'Favoriten', 'Zu Favoriten hinzufügen', 'Aus Favoriten entfernen' ],
+pt => [ 'Próximos', 'A expirar', 'Tudo', 'Todos os apps', 'Esquecer', 'Pesquisar apps', 'Iniciar', 'Mais', 'Tipo de site', 'Nenhum app corresponde', 'Favoritos', 'Adicionar aos favoritos', 'Remover dos favoritos' ],
+hi => [ 'आगामी', 'समाप्त होने वाले', 'सभी', 'सभी ऐप्स', 'भूलें', 'ऐप्स खोजें', 'प्रारंभ', 'और', 'साइट प्रकार', 'कोई ऐप नहीं मिला', 'पसंदीदा', 'पसंदीदा में जोड़ें', 'पसंदीदा से हटाएँ' ],
+ar => [ 'القادمة', 'المنتهية', 'الكل', 'كل التطبيقات', 'نسيان', 'بحث عن التطبيقات', 'بدء', 'المزيد', 'نوع الموقع', 'لا توجد تطبيقات مطابقة', 'المفضلة', 'إضافة إلى المفضلة', 'إزالة من المفضلة' ],
+bn => [ 'আসন্ন', 'মেয়াদোত্তীর্ণ', 'সব', 'সব অ্যাপ', 'ভুলে যান', 'অ্যাপ খুঁজুন', 'শুরু', 'আরও', 'সাইটের ধরন', 'কোনো অ্যাপ মেলেনি', 'প্রিয়', 'প্রিয়তে যোগ করুন', 'প্রিয় থেকে সরান' ],
+ru => [ 'Предстоящие', 'Истекающие', 'Все', 'Все приложения', 'Забыть', 'Поиск приложений', 'Запуск', 'Ещё', 'Тип сайта', 'Нет подходящих приложений', 'Избранное', 'Добавить в избранное', 'Удалить из избранного' ],
+ja => [ '今後', '期限切れ間近', 'すべて', 'すべてのアプリ', '忘れる', 'アプリを検索', '開始', 'その他', 'サイトの種類', '一致するアプリなし', 'お気に入り', 'お気に入りに追加', 'お気に入りから削除' ],
+pa => [ 'ਆਗਾਮੀ', 'ਮਿਆਦ ਪੁੱਗਣ ਵਾਲੇ', 'ਸਾਰੇ', 'ਸਾਰੀਆਂ ਐਪਾਂ', 'ਭੁੱਲੋ', 'ਐਪਾਂ ਖੋਜੋ', 'ਸ਼ੁਰੂ', 'ਹੋਰ', 'ਸਾਈਟ ਕਿਸਮ', 'ਕੋਈ ਐਪ ਨਹੀਂ ਮਿਲੀ', 'ਮਨਪਸੰਦ', 'ਮਨਪਸੰਦ ਵਿੱਚ ਸ਼ਾਮਲ ਕਰੋ', 'ਮਨਪਸੰਦ ਤੋਂ ਹਟਾਓ' ],
+id => [ 'Mendatang', 'Akan kedaluwarsa', 'Semua', 'Semua aplikasi', 'Lupakan', 'Cari aplikasi', 'Mulai', 'Lainnya', 'Jenis situs', 'Tidak ada aplikasi yang cocok', 'Favorit', 'Tambahkan ke favorit', 'Hapus dari favorit' ],
+ko => [ '예정', '만료 예정', '전체', '모든 앱', '잊기', '앱 검색', '시작', '더 보기', '사이트 유형', '일치하는 앱 없음', '즐겨찾기', '즐겨찾기에 추가', '즐겨찾기에서 제거' ],
+it => [ 'In arrivo', 'In scadenza', 'Tutto', 'Tutte le app', 'Dimentica', 'Cerca app', 'Avvia', 'Altro', 'Tipo di sito', 'Nessuna app corrisponde', 'Preferiti', 'Aggiungi ai preferiti', 'Rimuovi dai preferiti' ],
+tr => [ 'Yaklaşan', 'Süresi dolan', 'Tümü', 'Tüm uygulamalar', 'Unut', 'Uygulama ara', 'Başlat', 'Daha fazla', 'Site türü', 'Eşleşen uygulama yok', 'Favoriler', 'Favorilere ekle', 'Favorilerden kaldır' ],
 );
 foreach my $code ( keys %start_menu_labels ) {
 	my %add;

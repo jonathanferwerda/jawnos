@@ -22,6 +22,8 @@
 <div id="start_menu" class="theme_surface<% if ($lockdown) { %> lockdown<% } %>" role="dialog"
      aria-label="<%= &subs::ui('Start menu') %>"
      data-forget-label="<%= &subs::lang('start_menu.forget') %>"
+     data-add-favourite-label="<%= &subs::lang('start_menu.add_favourite') %>"
+     data-remove-favourite-label="<%= &subs::lang('start_menu.remove_favourite') %>"
      style="display:none;max-width:100%;overflow:hidden;background-color:<%= &subs::theme_surface_colour('start_menu', $device) || 'var(--panel)' %>;">
 
 	<div class="start_menu_header">
@@ -92,6 +94,7 @@
 			<%# the menu is fetched with the list; the pre-rendered include carries no
 			    recent key, so it is read from the stash rather than a bare name %>
 			<% my $recent = $c->stash('recent') || []; %>
+			<% my $favourites = $c->stash('favourites') || []; %>
 			<div class="start_menu_app_menu">
 				<div class="start_menu_categories" role="tablist" aria-label="<%= &subs::ui('App categories') %>">
 					<button type="button" class="start_menu_category selected" category="all"
@@ -107,10 +110,14 @@
 						</button>
 					<% } %>
 				</div>
-				<div class="start_menu_main_display" recent="<%= join ',', @{$recent} %>" hidden_apps="<%= join '|', @{$hidden_apps || []} %>">
+				<div class="start_menu_main_display" recent="<%= join ',', @{$recent} %>" favourites="<%= join ',', @{$favourites} %>" hidden_apps="<%= join '|', @{$hidden_apps || []} %>">
 					<div class="start_menu_lockdown_note" style="display:none;padding:18px;line-height:1.5;max-width:520px;">
 						<h2><%= &subs::ui('Lockdown') %></h2>
 						<p><%= &subs::ui('An enemy is present, or this is a dangerous place. Only Security and apps marked Dangerous stay open. Open Security for the way out.') %></p>
+					</div>
+
+					<div class="start_menu_favourites_group">
+						<div class="start_menu_group_label start_menu_favourites_label"><%= &subs::lang('start_menu.favourites') %></div>
 					</div>
 
 					<div class="start_menu_recent_group">

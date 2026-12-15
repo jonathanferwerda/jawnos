@@ -179,6 +179,7 @@ like($template, qr/class="start_menu_category selected" category="all"[\s\S]{0,1
 	'the All category chip starts selected');
 like($template, qr/class="start_menu_categories" role="tablist"/,
 	'the category chips are a tablist');
+like($template, qr/class="start_menu_favourites_group"/, 'the app page has a Favourites group above Recent');
 like($template, qr/class="start_menu_recent_group"/, 'the app page has a Recent group');
 like($template, qr/class="start_menu_all_group"/, 'and an All apps group');
 like($template, qr/class="start_menu_footer"/, 'the panel has its footer');
@@ -212,7 +213,8 @@ like($template, qr/&subs::format_name\(\$category\)/,
 # real English label rather than the key itself.
 for my $key (qw(start_menu.upcoming start_menu.expiring start_menu.all start_menu.all_apps
 	start_menu.forget start_menu.search_apps start_menu.start start_menu.more
-	start_menu.site_type start_menu.no_matches)) {
+	start_menu.site_type start_menu.no_matches start_menu.favourites
+	start_menu.add_favourite start_menu.remove_favourite)) {
 	my $label = language::translate('en', $key);
 	ok(defined $label && length $label, "$key resolves in English");
 	isnt($label, $key, "$key is not left as the bare key");
@@ -226,8 +228,12 @@ for my $key (qw(start_menu.upcoming start_menu.expiring start_menu.all start_men
 # every page, so it no longer narrows the catalogue.
 like($menu_js, qr/function startMenuView\(\)/, 'startMenuView draws the catalogue');
 like($menu_js, qr/category === 'all'/, "startMenuView treats the All chip as the whole catalogue");
+like($menu_js, qr/\.start_menu_favourites_group/, 'the view copies favourite apps into the Favourites group');
 like($menu_js, qr/\.start_menu_recent_group/, 'the view copies recent apps into the Recent group');
 like($menu_js, qr/\.start_menu_all_group/, 'while All apps keeps every app');
+like($menu_js, qr/class="start_menu_favourite_toggle"/, 'each alphabetical row carries a favourite toggle');
+like($menu_js, qr/if \(startMenuFavouriteHas\(key\)\) \{ return; \}/, 'opening a favourite stays out of Recent');
+like($menu_js, qr{url: '/manager/start_menu/favourite'}, 'the toggle asks the favourite route');
 like($menu_js, qr/row\.clone\(\)/, 'the Recent group holds copies, not the catalogue rows');
 unlike($menu_js, qr/row\.appendTo\(recent_group\)/, 'no row leaves the catalogue for Recent');
 like($menu_js, qr/data-start-menu-target/, 'a copy presses the catalogue row by its id');
@@ -291,13 +297,15 @@ like($taskbar_js, qr/'height': '',/,
 # and that Help lives in the Apps list rather than at the foot.
 my ($start_menu_help) = $help_features =~ /\$topic\{'start_menu'\} = \{(.*?)\n\t\};/s;
 ok(defined $start_menu_help, 'the start_menu help topic is readable');
-like($start_menu_help, qr/2026-12-06/, 'the topic was verified against this rebuild');
+like($start_menu_help, qr/2026-12-15/, 'the topic was verified against this rebuild');
 like($start_menu_help, qr/Apps, Running, Upcoming, Expiring and System/,
 	'the guide names the labelled pages');
 like($start_menu_help, qr/search bar in the header/, 'the guide describes the app search');
 like($start_menu_help, qr/searches the house/, 'and says it searches the house');
 like($start_menu_help, qr/on every page/, 'on every page');
 like($start_menu_help, qr/Configure, the wrench, holds the header/, 'and that Configure holds the right edge');
+like($start_menu_help, qr/Favourites/, 'the guide describes the Favourites group');
+like($start_menu_help, qr/does not count towards Recent/, 'and says a favourite does not count towards Recent');
 like($start_menu_help, qr/Recent group/, 'the guide describes the Recent group');
 like($start_menu_help, qr/All apps lists every app alphabetically/, 'and the All apps list keeps every app');
 like($start_menu_help, qr/Leave, Site type and More/, 'the guide names the footer');
@@ -524,6 +532,7 @@ my $menu = do {
 	local *help::welcome_seen = sub { 1 };
 	local *Manager::parking_lot_grabber = sub { {} };
 	local *Manager::start_menu_recent = sub { [] };
+	local *Manager::start_menu_favourites = sub { [] };
 	local *Manager::start_menu_hidden_apps = sub { [] };
 	local *subs::config_reader = sub { {} };
 	local *subs::db_select = sub { FakeStartMenuRows->new };
@@ -535,5 +544,36 @@ my $menu = do {
 is($@, '', 'the maker runs when its caller passes only the controller');
 ok(ref $menu eq 'HASH' && ($menu->{'menu'} // '') eq 'app', 'and returns the app menu');
 is($c->{'args'}->{'device'}, 'computer', 'with the config device the template needs');
+
+# Favourites live beside Recent in the president's cache: up to five pinned
+# apps, a favourite stays out of Recent when used, and pinning clears it from
+# Recent.
+{
+	my %cache;
+	local *subs::cache_get = sub {
+		my $q = shift;
+		return $cache{($q->{'context'} // '') . '/' . ($q->{'subcontext'} // '')};
+	};
+	local *subs::cache_set = sub {
+		my ($q, $v) = @_;
+		return $cache{($q->{'context'} // '') . '/' . ($q->{'subcontext'} // '')} = $v;
+	};
+	is_deeply(Manager::start_menu_favourites(), [], 'favourites start empty');
+	Manager::start_menu_favourite('Music', 1);
+	Manager::start_menu_favourite('Pen', 1);
+	is_deeply(Manager::start_menu_favourites(), ['Music', 'Pen'], 'pinned apps keep their order');
+	Manager::start_menu_used('Music');
+	is_deeply(Manager::start_menu_recent(), [], 'a favourite opened does not count towards Recent');
+	Manager::start_menu_used('Mailbox');
+	is_deeply(Manager::start_menu_recent(), ['Mailbox'], 'an ordinary app still counts towards Recent');
+	Manager::start_menu_favourite('Mailbox', 1);
+	is_deeply(Manager::start_menu_recent(), [], 'pinning an app takes it off Recent');
+	Manager::start_menu_favourite($_, 1) for qw(Alpha Beta Gamma);
+	is_deeply(Manager::start_menu_favourites(), ['Music', 'Pen', 'Mailbox', 'Alpha', 'Beta'],
+		'the sixth favourite is refused');
+	Manager::start_menu_favourite('Music', 0);
+	is_deeply(Manager::start_menu_favourites(), ['Pen', 'Mailbox', 'Alpha', 'Beta'],
+		'unpinning removes the app');
+}
 
 done_testing();

@@ -196,6 +196,8 @@ sub tunnel_rail_allowed;
 sub contact_list_row_finder;
 sub lock_session;
 sub start_menu_recent;
+sub start_menu_favourites;
+sub start_menu_favourite;
 sub start_menu_key_clean;
 sub start_menu_used;
 sub start_menu_forget;
