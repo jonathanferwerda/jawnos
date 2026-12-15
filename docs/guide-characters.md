@@ -566,6 +566,29 @@ Put a tail, the sun's rays or long hair in `decor_back` (behind the body); ears,
 spots, short hair and a nose in `decor`; a tongue in `decor_front` (over the
 mouth rim). The eyes and mouth stay the rig's; do not draw those.
 
+## Speaking mouth
+
+While a character is speaking the mouth flaps on `thejawnFaceSpeakMouth(t)` (a
+deterministic sum of 4.6 Hz, 1.7 Hz and 6.9 Hz sines, aperture 0.10..0.85).
+`thejawnFaceState` blends it in when `opts.speaking` is true or a 0..1 amount,
+releases the resting close and softens the mood curve; the same clock is
+`speak_mouth` + `speaking=True, seconds=t` in `face_cairo.py`.
+
+The page-level signal is the `jawnos:speaking` document event, raised by
+`thejawnFaceAnnounceSpeaking(on, seconds, text)` in `persona_face.js`:
+
+- `public/js/chunks/assistant.js` calls it when the associate TTS route
+  (`/manager/assistant/say`) returns its duration estimate;
+- `thejawn_companion.js` calls it with the same words/2.5 + 0.8 estimate when
+  the wake listener sends a `reply` notice;
+- `thejawnFaceSetSpeaking(svg, on, { seconds })` turns one rig on or off, with
+  an optional auto-stop timer, and repaints immediately (canvas or SVG,
+  including still/reduced-motion faces, which hold one half-open pose).
+
+On the desktop the listener's `speaking` flag is carried by
+`/manager/sound/wake` (`voice_status`), and `widget.py` renders a fresh cairo
+speaking frame every ~65 ms while it is set.
+
 ## Looking at a motion frame
 
 `perl scripts/guide_character_check.pl sun --t=1.2` also writes a still frame

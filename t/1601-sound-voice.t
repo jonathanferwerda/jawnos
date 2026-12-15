@@ -74,11 +74,12 @@ like($logged, qr/voice disable/, 'the CLI was asked to disable');
 my $state_path = JawnOS::Domain::Voice::voice_state_path();
 make_path("$tmp/state/jawnos");
 open my $state_fh, '>', $state_path or die $!;
-print {$state_fh} '{"running":0,"enabled":1,"gate_ready":0,"last_heard":"hello there","engine":{"ok":1,"patching":1,"input":"alsa_input.usb-Mic"},"updated":1}';
+print {$state_fh} '{"running":0,"enabled":1,"gate_ready":0,"last_heard":"hello there","speaking":1,"engine":{"ok":1,"patching":1,"input":"alsa_input.usb-Mic"},"updated":1}';
 close $state_fh;
 my $heard = JawnOS::Domain::Voice::voice_status({ inputs => [ { id => 'mic0', name => 'Built-in Mic' } ] });
 is($heard->{last_heard}, 'hello there', 'the last heard line rides the reading');
 is($heard->{engine}{input}, 'alsa_input.usb-Mic', 'the engine input rides the reading');
+is($heard->{speaking}, 1, 'the listener\'s speaking flag rides the reading');
 
 my $off = JawnOS::Domain::Voice::voice_save({ mode => 'off' });
 ok($off->{ok}, 'off saves');
@@ -326,5 +327,21 @@ unlike($installer, qr{enable --now jawnos-voice-widget}, 'the widget is not a lo
 like($installer, qr{starts with jawnos-desktop and stops when it quits}, 'the installer says who owns the widget');
 unlike($installer, qr{enable --now jawnos-voice\.service}, 'the listener is not a login service either');
 like($installer, qr{starts and stops with jawnos-desktop}, 'the installer says the app owns the listener');
+
+# The speaking mouth: replies and the voice listener drive the rig's lip flap.
+my $assistant_js = do { open my $fh, '<', "$root/public/js/chunks/assistant.js" or die $!; local $/; <$fh> };
+like($assistant_js, qr/function assistantSpeak\(text\)[\s\S]*thejawnFaceAnnounceSpeaking\(true, parseFloat\(r\.seconds\)/,
+	'the associate TTS start announces the speaking duration');
+like($persona, qr/function thejawnFaceSetSpeaking\(svg, on, opts\)/, 'the rig has a per-face speaking switch');
+like($persona, qr/function thejawnFaceAnnounceSpeaking\(on, seconds, text\)/, 'and a page-wide speaking broadcast');
+like($persona, qr/jawnos:speaking/, 'the rig listens for the speaking event');
+like($persona, qr/function thejawnFaceSpeakMouth\(t\)/, 'the speaking mouth flaps on a deterministic clock');
+like($companion, qr/function thejawnVoiceSpeakSeconds\(text\)/, 'the companion estimates the listener reply length');
+like($companion, qr/state === 'reply'[\s\S]*thejawnFaceAnnounceSpeaking\(true, thejawnVoiceSpeakSeconds\(text\)/,
+	'a voice listener reply speaks through the face');
+like($widget, qr/self\._set_speaking\(bool\(data\.get\("speaking"\)\)\)/, 'the widget reads the speaking flag from the wake reading');
+like($widget, qr/def _speak_tick\(self\)/, 'and animates the mouth while it speaks');
+like($voice_py, qr/self\.speaking = True[\s\S]*self\._publish\(\)/, 'the listener publishes when speech starts');
+like($voice_py, qr/self\.speaking = False[\s\S]*self\._publish\(\)/, 'and when it ends');
 
 done_testing();

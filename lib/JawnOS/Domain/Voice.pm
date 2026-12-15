@@ -525,6 +525,7 @@ sub voice_status {
 		gate_ready => $state->{'gate_ready'} ? 1 : 0,
 		capturing => $state->{'capturing'} ? 1 : 0,
 		busy => $state->{'busy'} ? 1 : 0,
+		speaking => $state->{'speaking'} ? 1 : 0,
 		widget_running => voice_widget_running() ? 1 : 0,
 		surface => voice_surface(),
 		built => (-x voice_helper_path()) ? 1 : 0,

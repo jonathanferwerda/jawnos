@@ -67,6 +67,11 @@ like($face, qr/^function thejawnFaceCanvasPaintFrame\(svg, params, opts\)/m, 'th
 like($face, qr/^function thejawnFaceCanvasMeasure\(svg\)/m, 'the face measures the canvas host');
 like($face, qr/^function thejawnFaceCanvasRebuild\(svg\)/m, 'the face rebuilds the compiled model after markup changes');
 like($face, qr/^function thejawnFaceCanvasAttach\(svg\)/m, 'the face attaches a sibling canvas once');
+like($face, qr/^function thejawnFaceSetSpeaking\(svg, on, opts\)/m, 'the face exposes a per-rig speaking switch');
+like($face, qr/^function thejawnFaceAnnounceSpeaking\(on, seconds, text\)/m, 'and a page-level speech broadcast');
+like($face, qr/addEventListener\('jawnos:speaking'/, 'the face listens for the speaking event');
+like($face, qr/^function thejawnFaceSpeakMouth\(t\)/m, 'the speaking mouth is a pure syllable clock');
+like($canvas, qr/data-mouth-sx/, 'the canvas reads the raster mouth scale');
 
 my $build_refs = () = $face =~ /thejawnCanvasBuild\(svg\)/g;
 cmp_ok($build_refs, '>=', 2, 'the model is built at attach and rebuilt on remount/install');
@@ -457,7 +462,7 @@ JS
 
 # --- headless-Chromium raster layer smoke ------------------------------------
 SKIP: {
-	skip 'chromium is not installed', 18 unless $chrome;
+	skip 'chromium is not installed', 20 unless $chrome;
 
 	my $png = sub {
 		'data:image/png;base64,' . encode_base64(read_file("$root/public/images/characters/froggoli/$_[0]"), '');
@@ -538,7 +543,7 @@ SKIP: {
 			thejawnFaceApply(svg, p, opts);
 		}
 		function finish() {
-			var poses = { blinkDiff: 0, gazeDiff: 0, mouthDiff: 0 };
+			var poses = { blinkDiff: 0, gazeDiff: 0, mouthDiff: 0, speakingDiff: 0, speakingRestDiff: 0 };
 			try {
 				var base = thejawnFaceState('calm', 0, {});
 				var opts = { reducedMotion: true, outfit: 'plain' };
@@ -553,6 +558,10 @@ SKIP: {
 				withParams(base, { mouthAperture: 0.85, mouthCurve: 0.35, mouthClose: 0 }, opts);
 				poses.mouthDiff = diff(rest, snap());
 				withParams(base, {}, opts);
+				thejawnFaceAnnounceSpeaking(true, 0, 'test');
+				poses.speakingDiff = diff(rest, snap());
+				thejawnFaceAnnounceSpeaking(false, 0, '');
+				poses.speakingRestDiff = diff(rest, snap());
 			} catch (e) { poses.error = String(e && e.message || e); }
 			report({
 				canvas: !!canvas,
@@ -568,6 +577,8 @@ SKIP: {
 				blinkDiff: poses.blinkDiff,
 				gazeDiff: poses.gazeDiff,
 				mouthDiff: poses.mouthDiff,
+				speakingDiff: poses.speakingDiff,
+				speakingRestDiff: poses.speakingRestDiff,
 				poseError: poses.error || ''
 			});
 		}
@@ -623,6 +634,8 @@ JS
 	ok(($r->{gazeDiff} || 0) > 60, 'gaze moves the iris layers within their clips (' . ($r->{gazeDiff} // 0) . ' px)');
 	ok(($r->{mouthDiff} || 0) > 300, 'the scaled mouth lens opens the mouth interior (' . ($r->{mouthDiff} // 0) . ' px)')
 		or diag('pose error: ' . ($r->{poseError} // ''));
+	ok(($r->{speakingDiff} || 0) > 100, 'the speaking event moves the mouth while a character speaks (' . ($r->{speakingDiff} // 0) . ' px)');
+	ok(($r->{speakingRestDiff} || 0) < ($r->{speakingDiff} || 0) / 2, 'and the mouth returns to rest when the speech ends (' . ($r->{speakingRestDiff} // 0) . ' vs ' . ($r->{speakingDiff} // 0) . ' px)');
 }
 
 done_testing();

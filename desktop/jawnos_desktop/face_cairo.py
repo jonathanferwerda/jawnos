@@ -28,6 +28,11 @@ State keys (all optional):
     Replace the mouth lens on ``#thejawn-mouth``, ``#thejawn-mouth-fill``,
     ``#thejawn-mouth-rim`` and ``#thejawn-mouth-fill-clip`` using the same
     formula as ``thejawnFaceMouthPath``. Without it the authored mouth is held.
+``speaking=True`` (or a 0..1 amount), ``seconds=0.0``
+    The speaking mouth: when no explicit mouth/mouth_path is given, the lens
+    flaps on ``speak_mouth(seconds)`` (the same deterministic syllable wave as
+    thejawnFaceSpeakMouth in persona_face.js) with a soft neutral curve. The
+    widget advances ``seconds`` for each frame while the listener speaks.
 ``hearing=True``
     The "I heard you" pose: pupil dots widen (4.5 -> 5.8) and brows lift.
 ``breath=0..1``, ``tilt`` (deg), ``bob`` (units), ``sway`` (deg)
@@ -738,6 +743,16 @@ def mouth_lens_path(cx, cy, aperture, curve, close=0.0, sx=1.0, sy=1.0):
                cx, cy + half_h + bend, cx - half_w, corner_y))
 
 
+def speak_mouth(t=0.0):
+    """The speaking mouth aperture, matching thejawnFaceSpeakMouth in JS."""
+    s = _number(t, 0.0)
+    fast = 0.5 + 0.5 * math.sin(2.0 * math.pi * 4.6 * s)
+    slow = 0.5 + 0.5 * math.sin(2.0 * math.pi * 1.7 * s + 0.9)
+    ripple = 0.5 + 0.5 * math.sin(2.0 * math.pi * 6.9 * s + 1.3)
+    flap = fast * 0.72 + ripple * 0.28
+    return _clamp(0.10 + 0.62 * flap * (0.65 + 0.35 * slow), 0.0, 0.85)
+
+
 # ---- renderer -------------------------------------------------------------
 
 class _Renderer:
@@ -859,6 +874,20 @@ class _Renderer:
             self.mouth_path = mouth_lens_path(self.mouth_cx, self.mouth_cy,
                                               aperture, curve, close,
                                               self.mouth_sx, self.mouth_sy)
+        elif self.state.get("speaking"):
+            raw_speak = self.state.get("speaking")
+            if isinstance(raw_speak, (int, float)) and not isinstance(raw_speak, bool):
+                amount = _clamp(float(raw_speak), 0.0, 1.0)
+            else:
+                amount = 1.0
+            if amount > 0.0:
+                seconds = _number(
+                    self.state.get("seconds", self.state.get("time", 0.0)),
+                    0.0)
+                self.mouth_path = mouth_lens_path(
+                    self.mouth_cx, self.mouth_cy,
+                    speak_mouth(seconds) * amount, 0.18, 0.0,
+                    self.mouth_sx, self.mouth_sy)
 
         self.rig_transform = (
             "translate(0 %.2f) translate(100 140) rotate(%.2f) scale(%.4f) "
@@ -1629,6 +1658,10 @@ def main(argv=None):
     parser.add_argument("--mouth", default=None,
                         help="aperture,curve,close (0..1, -1..1, 0..1)")
     parser.add_argument("--mouth-path", default=None)
+    parser.add_argument("--speaking", action="store_true",
+                        help="flap the mouth as if speaking")
+    parser.add_argument("--seconds", type=float, default=0.0,
+                        help="speaking-mouth clock in seconds")
     parser.add_argument("--breath", type=float, default=0.0)
     parser.add_argument("--tilt", type=float, default=0.0)
     parser.add_argument("--bob", type=float, default=0.0)
@@ -1649,7 +1682,10 @@ def main(argv=None):
         "bob": args.bob,
         "sway": args.sway,
         "hearing": args.hearing,
+        "seconds": args.seconds,
     }
+    if args.speaking:
+        state["speaking"] = True
     if args.gaze is not None:
         state["gaze"] = tuple(_parse_pair(args.gaze, 2))
     if args.mouth is not None:

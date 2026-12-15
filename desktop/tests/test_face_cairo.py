@@ -322,6 +322,46 @@ class FaceCairoTest(unittest.TestCase):
         mouth = face_cairo.render_surface(svg, dict(state, mouth=(0.85, 0.35, 0.0)), 200, 240)
         self.assertGreater(differing(rest, mouth), 300, "the scaled mouth lens opens")
 
+    def test_speaking_flaps_the_mouth_on_a_deterministic_clock(self):
+        normal = face_cairo.render_surface(
+            self.face, {"outfit": "plain"}, 104, 125)
+        quiet = face_cairo.render_surface(
+            self.face, {"outfit": "plain", "speaking": False}, 104, 125)
+        self.assertEqual(differing(normal, quiet), 0)
+        frames = [face_cairo.render_surface(
+            self.face, {"outfit": "plain", "speaking": True, "seconds": t},
+            104, 125) for t in (0.0, 0.07, 0.14, 0.21, 0.28)]
+        self.assertGreater(differing(normal, frames[0]), 20)
+        self.assertGreater(max(differing(frames[0], frame) for frame in frames[1:]),
+                           10, "the speaking lens moves between frames")
+        again = face_cairo.render_surface(
+            self.face, {"outfit": "plain", "speaking": True, "seconds": 0.21},
+            104, 125)
+        self.assertEqual(differing(frames[3], again), 0)
+        # The pure clock stays in the lens's range and matches the JS wave's
+        # shape (open mid-syllable, closing in the gaps).
+        values = [face_cairo.speak_mouth(t / 100.0) for t in range(0, 100)]
+        self.assertGreaterEqual(min(values), 0.0)
+        self.assertLessEqual(max(values), 0.85)
+        self.assertGreater(max(values) - min(values), 0.25)
+        self.assertAlmostEqual(face_cairo.speak_mouth(0.21), face_cairo.speak_mouth(0.21))
+        # An explicit mouth pose still wins over the speaking clock.
+        explicit = face_cairo.render_surface(
+            self.face, {"outfit": "plain", "mouth": (0.2, 0.3, 0.0),
+                        "speaking": True, "seconds": 0.2}, 104, 125)
+        without = face_cairo.render_surface(
+            self.face, {"outfit": "plain", "mouth": (0.2, 0.3, 0.0)}, 104, 125)
+        self.assertEqual(differing(explicit, without), 0)
+
+    def test_raster_rig_speaks_through_its_mouth_lens(self):
+        svg = read(os.path.join(HERE, "fixtures", "froggoli-raster.svg"))
+        state = {"asset_root": os.path.join(ROOT, "..", "public")}
+        rest = face_cairo.render_surface(svg, dict(state), 200, 240)
+        speaking = face_cairo.render_surface(
+            svg, dict(state, speaking=True, seconds=0.0), 200, 240)
+        self.assertGreater(differing(rest, speaking), 100,
+                          "the painted mouth interior follows the speaking lens")
+
     def test_widget_prefers_cairo_and_keeps_librsvg_fallback(self):
         source = read(WIDGET_PY)
         self.assertIn("from . import face_cairo", source)
@@ -335,6 +375,10 @@ class FaceCairoTest(unittest.TestCase):
         self.assertIn("blink=1", source)
         self.assertIn("hearing=True", source)
         self.assertIn("gaze=(dx, dy)", source)
+        self.assertIn('"speaking": 1', source)
+        self.assertIn("def _set_speaking(", source)
+        self.assertIn("def _speak_tick(", source)
+        self.assertIn('data.get("speaking")', source)
 
 
 if __name__ == "__main__":

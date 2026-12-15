@@ -303,6 +303,40 @@ check(dozeClosed, 'the doze act closes his eyes');
 check(mouthShut, 'the resting mouth closes between acts');
 check(sandbox.thejawnFaceMouthRest(8, 'calm') >= 0 && sandbox.thejawnFaceMouthRest(8, 'calm') <= 1,
 	'the mouth rest stays in range');
+
+/* the speaking mouth: a deterministic syllable flap tied to the clock */
+check(typeof sandbox.thejawnFaceSpeakMouth === 'function', 'the speaking mouth helper exists');
+var spell = [0, 0.07, 0.14, 0.21, 0.28, 0.35, 0.42].map(function (tt) {
+	return sandbox.thejawnFaceSpeakMouth(tt);
+});
+var spellMin = Math.min.apply(null, spell), spellMax = Math.max.apply(null, spell);
+check(spellMin >= 0 && spellMax <= 0.85, 'the speaking mouth stays in range');
+check(spellMax - spellMin > 0.25, 'the speaking mouth opens and closes through a syllable');
+check(sandbox.thejawnFaceSpeakMouth(0.21) === sandbox.thejawnFaceSpeakMouth(0.21),
+	'the speaking mouth is deterministic at a fixed t');
+var spoke = state('calm', 0.21, { speaking: true });
+check(spoke.speaking === 1 && spoke.mouthClose === 0,
+	'speaking opens the mouth and releases the resting close');
+check(Math.abs(spoke.mouthAperture - sandbox.thejawnFaceSpeakMouth(0.21)) < 0.0001,
+	'speaking aperture follows the syllable clock');
+check(Math.abs(state('raging', 0.21, { speaking: true }).mouthAperture - spoke.mouthAperture) < 0.1,
+	'a speaking mouth overrides the mood preset aperture');
+check(state('calm', 0.21, { speaking: 0.5 }).mouthAperture !== spoke.mouthAperture,
+	'a partial speaking amount blends toward the mood mouth');
+check(state('calm', 0.2, { motion: 'calm', speaking: true }).mouthAperture
+	!== state('calm', 0.35, { motion: 'calm', speaking: true }).mouthAperture,
+	'a calm face still flaps while speaking');
+check(JSON.stringify(state('calm', 0.5, { reducedMotion: true, speaking: true }))
+	=== JSON.stringify(state('calm', 37.25, { reducedMotion: true, speaking: true })),
+	'reduced motion holds one speaking pose instead of flapping');
+check(sandbox.thejawnFaceBusy({ speaking: true, motion: 'calm' }) === true,
+	'a speaking face keeps the animation loop awake');
+check(sandbox.thejawnFaceRestInterval({ speaking: true, motion: 'calm' }) <= 100,
+	'a speaking face wakes faster than the calm poll');
+check(typeof sandbox.thejawnFaceSetSpeaking === 'function'
+	&& typeof sandbox.thejawnFaceAnnounceSpeaking === 'function'
+	&& typeof sandbox.thejawnFaceBroadcastSpeaking === 'function',
+	'the speaking broadcast and per-face setter are exported');
 check(state('calm', 9, { attentive: true }).act === '', 'a hovered face keeps still instead of acting');
 check(state('calm', 9, { attentive: true }).mouthClose === 0, 'a hovered face keeps its mouth as it was');
 check(state('calm', 9, { reducedMotion: true }).act === '', 'reduced motion suppresses the idle acts');

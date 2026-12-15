@@ -31,6 +31,7 @@ var THEJAWN_FACE_DEFAULTS = {
 	sway: 0,
 	armWave: 0,
 	mouthClose: 0,
+	speaking: 0,
 	wink: 0,
 	browFurrow: 0,
 	eyeNarrow: 0,
@@ -607,6 +608,20 @@ function thejawnFaceMouthRest(t, mood) {
 	return Math.sin(Math.PI * into / THEJAWN_FACE_MOUTH_REST_LENGTH);
 }
 
+/* The speaking mouth: a deterministic syllable flap. A fast 4.6 Hz carrier
+   rides a slower 1.7 Hz phrase swell with a 6.9 Hz ripple, so the lens opens
+   and closes several times a second without repeating on a short cycle. The
+   same formula lives in desktop/jawnos_desktop/face_cairo.py (speak_mouth) so
+   the canvas, the SVG fallback and the GTK widget flap in step. */
+function thejawnFaceSpeakMouth(t) {
+	var s = (typeof t === 'number' && isFinite(t)) ? t : 0;
+	var fast = 0.5 + 0.5 * Math.sin(2 * Math.PI * 4.6 * s);
+	var slow = 0.5 + 0.5 * Math.sin(2 * Math.PI * 1.7 * s + 0.9);
+	var ripple = 0.5 + 0.5 * Math.sin(2 * Math.PI * 6.9 * s + 1.3);
+	var flap = fast * 0.72 + ripple * 0.28;
+	return thejawnFaceClamp(0.10 + 0.62 * flap * (0.65 + 0.35 * slow), 0, 0.85);
+}
+
 /* Pure: mood + seconds + opts -> every parameter the rig reads.
    opts.motion is the desktop status: active (the full life), calm (no breath,
    gaze drift or secondary motion, a short blink now and then, a pointer gaze,
@@ -767,6 +782,22 @@ function thejawnFaceState(mood, t, opts) {
 		? thejawnFaceMouthRest(actClock, params.mood) : 0;
 	if (act && act.name === 'doze') { mouthRest = Math.max(mouthRest, arc); }
 	params.mouthClose = thejawnFaceClamp(mouthRest, 0, 1);
+
+	/* Speaking drives the mouth: the aperture flaps around the speaking shape,
+	   the curve settles to a soft neutral, and the resting close is released.
+	   opts.speaking may be true or a 0..1 amount; idle/reduced motion holds one
+	   half-open pose instead of flapping (still uses a fixed clock). */
+	var speakRaw = opts.speaking;
+	var speaking = (typeof speakRaw === 'number')
+		? thejawnFaceClamp(speakRaw, 0, 1)
+		: (speakRaw ? 1 : 0);
+	if (speaking > 0) {
+		var spokeOpen = thejawnFaceSpeakMouth(still ? 0 : seconds);
+		params.mouthAperture = params.mouthAperture * (1 - speaking) + spokeOpen * speaking;
+		params.mouthCurve = params.mouthCurve * (1 - 0.30 * speaking) + 0.18 * 0.30 * speaking;
+		params.mouthClose = params.mouthClose * (1 - speaking);
+	}
+	params.speaking = speaking;
 
 	params.mouthAperture = thejawnFaceClamp(params.mouthAperture, 0, 1);
 	params.mouthCurve = thejawnFaceClamp(params.mouthCurve, -1, 1);
@@ -1451,6 +1482,7 @@ function thejawnFaceBusy(state) {
 	   calm follows the pointer at the idle frame rate through its rest
 	   interval, and idle stays on the slow timer. */
 	if (opts.attentive && motion === 'active') { return true; }
+	if (state.speaking) { return true; }
 	if (state.moodFrom && state.moodAt !== null) { return true; }
 	if (state.lastAct) { return true; }
 	var gaze = state.gaze;
@@ -1467,6 +1499,7 @@ function thejawnFaceBusy(state) {
 var THEJAWN_FACE_CALM_BLINK_FRAME_MS = 120;
 
 function thejawnFaceRestInterval(state) {
+	if (state && state.speaking) { return 60; }
 	if (!state || state.motion !== 'calm') { return THEJAWN_FACE_IDLE_FRAME_MS; }
 	var gaze = state.gaze;
 	if (gaze && (Math.abs(Number(gaze.x) || 0) > THEJAWN_FACE_GAZE_EPSILON
@@ -1521,9 +1554,29 @@ function thejawnFaceMount(svg, opts) {
 	var existing = svg.__thejawnFace;
 	if (existing && existing.raf) { cancelAnimationFrame(existing.raf); }
 	if (existing && existing.timer != null) { clearTimeout(existing.timer); }
+	var speakingBefore = existing ? !!existing.speaking : false;
 	var state = existing || (svg.__thejawnFace = {});
 	state.raf = null;
 	state.timer = null;
+	/* Speaking survives a remount/swap unless the caller overrides it, so a
+	   character swap mid-sentence keeps the mouth moving. */
+	state.speaking = (opts.speaking !== undefined) ? !!opts.speaking : speakingBefore;
+	state.speakTimer = null;
+	if (state.speakUntil === undefined) { state.speakUntil = 0; }
+	if (typeof opts.speakUntil === 'number') { state.speakUntil = opts.speakUntil; }
+	if (state.speaking && state.speakUntil > 0) {
+		var speakRemaining = state.speakUntil - Date.now();
+		if (speakRemaining <= 0) {
+			state.speaking = false;
+			state.speakUntil = 0;
+		} else {
+			state.speakTimer = setTimeout(function () {
+				state.speakTimer = null;
+				state.speakUntil = 0;
+				if (svg.__thejawnFace === state) { thejawnFaceSetSpeaking(svg, false); }
+			}, speakRemaining);
+		}
+	}
 	/* A host that changes the gaze or the mood outside a frame asks for one. */
 	state.wake = null;
 	state.mood = thejawnFaceMoodName(opts.mood || svg.getAttribute('data-mood'));
@@ -1556,6 +1609,7 @@ function thejawnFaceMount(svg, opts) {
 			if (Object.prototype.hasOwnProperty.call(state.opts, key)) { out[key] = state.opts[key]; }
 		}
 		out.reducedMotion = state.reduced;
+		out.speaking = state.speaking ? 1 : 0;
 		if (state.opts.gaze && state.motion !== 'idle') {
 			var gx = Number(state.opts.gaze.x), gy = Number(state.opts.gaze.y);
 			if (!state.gaze) {
@@ -1627,8 +1681,11 @@ function thejawnFaceMount(svg, opts) {
 	state.stop = function () {
 		if (state.raf) { cancelAnimationFrame(state.raf); }
 		if (state.timer != null) { clearTimeout(state.timer); }
+		if (state.speakTimer != null) { clearTimeout(state.speakTimer); }
 		state.raf = null;
 		state.timer = null;
+		state.speaking = false;
+		state.speakUntil = 0;
 		svg.setAttribute('data-animated', 'false');
 	};
 
@@ -1644,6 +1701,12 @@ function thejawnFaceMount(svg, opts) {
 		state.wake = function () {
 			if (state !== svg.__thejawnFace || svg.isConnected === false) { return; }
 			if (svg.__thejawnCanvas && svg.__thejawnCanvas.model) { draw(0); }
+		};
+		/* The speaking switch repaints a still face whether it is on the canvas
+		   or the live SVG fallback (the wake path above only wakes the canvas). */
+		state.redraw = function () {
+			if (state !== svg.__thejawnFace || svg.isConnected === false) { return; }
+			draw(0);
 		};
 		/* A still face still changes clothes at midnight. One slow timer a day
 		   re-picks the outfit and the accessory; draw() only moves when the
@@ -2170,6 +2233,8 @@ function thejawnFaceSwapFeatures(svg, newSvg, done) {
 function thejawnFaceSwapAndMount(svg, markup, effect, opts) {
 	if (!svg || !markup) { return false; }
 	var old = svg.__thejawnFace || null;
+	var wasSpeaking = !!(old && old.speaking);
+	var wasSpeakUntil = (old && old.speakUntil) || 0;
 	thejawnFaceSwap(svg, markup, effect, function (ok) {
 		if (!ok) { return; }
 		var mood = (opts && opts.mood) || (old && old.mood) || svg.getAttribute('data-mood') || 'calm';
@@ -2183,6 +2248,10 @@ function thejawnFaceSwapAndMount(svg, markup, effect, opts) {
 			}
 		}
 		next.mood = mood;
+		if (next.speaking === undefined) {
+			next.speaking = wasSpeaking;
+			next.speakUntil = wasSpeakUntil;
+		}
 		thejawnFaceMount(svg, next);
 	});
 	return true;
@@ -2252,7 +2321,8 @@ function thejawnFaceWatchShuffle(svg) {
 	state.shuffleBusy = true;
 	thejawnFaceFetchShuffle(slot).then(function (data) {
 		if (!data || !data.html) { state.shuffleBusy = false; return; }
-		thejawnFaceSwapAndMount(svg, data.html, thejawnFaceTransitionForSlot(slot), { mood: state.mood, daily: true, shuffle: true, shuffleMinutes: state.opts.shuffleMinutes });
+		thejawnFaceSwapAndMount(svg, data.html, thejawnFaceTransitionForSlot(slot), { mood: state.mood, daily: true, shuffle: true, shuffleMinutes: state.opts.shuffleMinutes,
+			speaking: state.speaking, speakUntil: state.speakUntil || 0 });
 		thejawnFaceAnnounceCharacter(data);
 	});
 	return true;
@@ -2271,6 +2341,94 @@ function thejawnFaceSetMood(svg, mood) {
 	svg.setAttribute('data-mood', name);
 	thejawnFaceApply(svg, thejawnFaceState(name, 0, { reducedMotion: true }), {});
 	return name;
+}
+
+/* Turn the speaking mouth on or off for one mounted face. opts.seconds
+   schedules an automatic stop (the server's speech estimate); an explicit
+   call with on=false clears it. Works for a still/reduced face too: the draw
+   is synchronous so the fallback SVG and the canvas both update at once. */
+function thejawnFaceSetSpeaking(svg, on, opts) {
+	if (!svg || !svg.__thejawnFace) { return false; }
+	var state = svg.__thejawnFace;
+	opts = opts || {};
+	var speakOn = (typeof on === 'number') ? (on > 0) : !!on;
+	var seconds = Number(opts.seconds);
+	if (state.speakTimer != null) { clearTimeout(state.speakTimer); state.speakTimer = null; }
+	state.speaking = speakOn;
+	if (svg.setAttribute) { svg.setAttribute('data-speaking', speakOn ? 'true' : 'false'); }
+	if (speakOn && isFinite(seconds) && seconds > 0) {
+		state.speakUntil = Date.now() + Math.max(120, seconds * 1000);
+		state.speakTimer = setTimeout(function () {
+			state.speakTimer = null;
+			state.speakUntil = 0;
+			if (svg.__thejawnFace === state) { thejawnFaceSetSpeaking(svg, false); }
+		}, Math.max(120, seconds * 1000));
+	} else if (!speakOn) {
+		state.speakUntil = 0;
+	}
+	if (typeof state.redraw === 'function') { state.redraw(); }
+	else if (typeof state.wake === 'function') { state.wake(); }
+	return true;
+}
+
+/* The page-level speech signal. A TTS reply or the voice listener calls this
+   with the estimated duration; the matching jawnos:speaking event turns every
+   mounted rig's mouth on, and the timer turns them off when the estimate ends.
+   A longer overlap keeps the latest stop instead of cutting a later sentence
+   short; an explicit on=false stops them all at once. */
+var thejawnFaceSpeakTimer = null;
+var thejawnFaceSpeakUntil = 0;
+
+function thejawnFaceAnnounceSpeaking(on, seconds, text) {
+	if (typeof document === 'undefined' || !document.dispatchEvent) { return false; }
+	var ms = Math.max(0, Math.round((Number(seconds) || 0) * 1000));
+	if (on) {
+		var until = Date.now() + ms;
+		if (ms > 0 && until < thejawnFaceSpeakUntil) { return true; }
+		if (thejawnFaceSpeakTimer) { clearTimeout(thejawnFaceSpeakTimer); thejawnFaceSpeakTimer = null; }
+		thejawnFaceSpeakUntil = ms > 0 ? until : 0;
+		try {
+			document.dispatchEvent(new CustomEvent('jawnos:speaking', {
+				detail: { on: true, seconds: ms / 1000, text: String(text || '') }
+			}));
+		} catch (e) { /* a browser without CustomEvent just keeps the still face */ }
+		if (ms > 0) {
+			thejawnFaceSpeakTimer = setTimeout(function () {
+				thejawnFaceSpeakTimer = null;
+				thejawnFaceSpeakUntil = 0;
+				thejawnFaceAnnounceSpeaking(false, 0, '');
+			}, ms);
+		}
+		return true;
+	}
+	if (thejawnFaceSpeakTimer) { clearTimeout(thejawnFaceSpeakTimer); thejawnFaceSpeakTimer = null; }
+	thejawnFaceSpeakUntil = 0;
+	try {
+		document.dispatchEvent(new CustomEvent('jawnos:speaking', {
+			detail: { on: false, seconds: 0, text: '' }
+		}));
+	} catch (e) { /* ignore */ }
+	return true;
+}
+
+function thejawnFaceBroadcastSpeaking(detail) {
+	if (typeof document === 'undefined' || !document.querySelectorAll) { return 0; }
+	var d = detail || {};
+	var on = (d.on !== undefined) ? !!d.on
+		: ((typeof d.speaking === 'number') ? d.speaking > 0 : !!d.speaking);
+	var seconds = Number(d.seconds);
+	var svgs = document.querySelectorAll('svg.thejawn-face');
+	var n = 0;
+	for (var i = 0; i < svgs.length; i++) {
+		if (thejawnFaceSetSpeaking(svgs[i], on, { seconds: seconds })) { n++; }
+	}
+	return n;
+}
+
+if (typeof document !== 'undefined' && document.addEventListener) {
+	document.addEventListener('jawnos:speaking', function (e) {
+		thejawnFaceBroadcastSpeaking((e && e.detail) || {});
+	});
 }
 
 /* The weather switch is read from the manager shell's head (or set live by

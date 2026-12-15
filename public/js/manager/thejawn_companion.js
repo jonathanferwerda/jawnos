@@ -3697,6 +3697,16 @@ var thejawnVoiceWasOn = false;
 var thejawnVoiceReplyAt = 0;
 var thejawnVoiceCloseTimer = null;
 
+/* The voice listener's own speech estimate (the same words/2.5 + 0.8 ceiling
+   the server gives the associate's TTS route), so the companion's mouth flaps
+   while the listener reads the reply aloud. */
+function thejawnVoiceSpeakSeconds(text) {
+	var words = String(text || '').replace(/^\s+|\s+$/g, '').split(/\s+/);
+	var n = 0;
+	for (var i = 0; i < words.length; i++) { if (words[i]) { n++; } }
+	return n ? (0.8 + n / 2.5) : 0;
+}
+
 function thejawnVoiceShow() {
 	var el = thejawnCompanionEl();
 	if (!el.length) { return; }
@@ -3743,6 +3753,9 @@ function thejawnVoiceState(data) {
 		thejawnBubbleShowLocal(text || '', false);
 		el.find('.thejawn_bubble_close').attr('title', 'Stop listening')
 			.attr('aria-label', 'Stop listening');
+		if (text && typeof thejawnFaceAnnounceSpeaking === 'function') {
+			thejawnFaceAnnounceSpeaking(true, thejawnVoiceSpeakSeconds(text), text);
+		}
 		return;
 	}
 	if (state === 'error') {
@@ -3805,6 +3818,7 @@ if (typeof document !== 'undefined' && document.addEventListener) {
 function thejawnVoiceCleanup() {
 	thejawnVoiceActive = false;
 	thejawnVoiceReplyAt = 0;
+	if (typeof thejawnFaceAnnounceSpeaking === 'function') { thejawnFaceAnnounceSpeaking(false, 0, ''); }
 	clearTimeout(thejawnVoiceCloseTimer);
 	var el = thejawnCompanionEl();
 	el.attr('data-voice-on', '0');
@@ -3823,6 +3837,7 @@ function thejawnVoiceCleanup() {
 
 function thejawnVoiceStop() {
 	thejawnVoiceActive = false;
+	if (typeof thejawnFaceAnnounceSpeaking === 'function') { thejawnFaceAnnounceSpeaking(false, 0, ''); }
 	var el = thejawnCompanionEl();
 	el.removeClass('thejawn_companion_listening thejawn_companion_hearing');
 	el.removeAttr('data-voice-armed');

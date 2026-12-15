@@ -461,6 +461,9 @@ class FloatingJawn:
         self.gaze_x = 0
         self.gaze_y = 0
         self.blinking = False
+        self.speaking = False
+        self.speak_timer = 0
+        self.speak_started = 0.0
         self.pointer_timer = 0
         self.pointer_listener = 0
         self.pointer_last_at = 0.0
@@ -942,6 +945,19 @@ class FloatingJawn:
         return False
 
     def _apply_face(self):
+        if self.speaking and face_cairo is not None and self.svg_text:
+            try:
+                pix = face_cairo_pixbuf(self.svg_text, {
+                    "outfit": self.outfit,
+                    "reduced_motion": True,
+                    "speaking": 1,
+                    "seconds": time.monotonic() - self.speak_started,
+                })
+                if pix is not None:
+                    self.face.set_from_pixbuf(pix)
+                    return
+            except Exception as exc:
+                self.log.warning("could not draw the speaking mouth: %s", exc)
         if self.capturing:
             pix = self.pix_hearing
         elif self.blinking:
@@ -950,6 +966,28 @@ class FloatingJawn:
             pix = self.pix_gaze.get((self.gaze_x, self.gaze_y), self.pix_normal)
         if pix is not None:
             self.face.set_from_pixbuf(pix)
+
+    def _set_speaking(self, speaking):
+        speaking = bool(speaking)
+        if speaking == self.speaking:
+            return False
+        self.speaking = speaking
+        if speaking:
+            self.speak_started = time.monotonic()
+            if face_cairo is not None and not self.speak_timer:
+                self.speak_timer = GLib.timeout_add(65, self._speak_tick)
+        elif self.speak_timer:
+            GLib.source_remove(self.speak_timer)
+            self.speak_timer = 0
+        self._apply_face()
+        return False
+
+    def _speak_tick(self):
+        if not self.speaking or self.stop_event.is_set():
+            self.speak_timer = 0
+            return False
+        self._apply_face()
+        return True
 
     def _pointer_gaze(self, px, py, wx, wy):
         """The gaze cell for a global pointer at (px, py), window at (wx, wy)."""
@@ -1101,7 +1139,7 @@ class FloatingJawn:
     def _blink(self):
         self.blink_timer = 0
         if (self.pix_blink is not None and not self.capturing
-                and self.status != "idle"):
+                and not self.speaking and self.status != "idle"):
             self.blinking = True
             self.face.set_from_pixbuf(self.pix_blink)
             GLib.timeout_add(140, self._blink_open)
@@ -2032,6 +2070,8 @@ class FloatingJawn:
         listening = bool(data.get("listening"))
         capturing = bool(data.get("capturing"))
         busy = bool(data.get("busy"))
+        if bool(data.get("speaking")) != self.speaking:
+            self._set_speaking(bool(data.get("speaking")))
         self.mode_label = str(data.get("mode_label") or self.mode_label or "Hey Jawn")
         self.set_state(listening, capturing, busy)
         if listening and not self.was_listening and not self.bubble.get_visible():

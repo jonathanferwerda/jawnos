@@ -1292,6 +1292,10 @@ class Daemon:
             reply = self._ask(text)
             if reply:
                 self.last_reply = reply
+                # Tell the widget (and the Sound app) the moment the answer
+                # starts playing, so the floating face's mouth moves with it.
+                if self.settings.get("speak"):
+                    self.speaking = True
                 self._publish(last_reply=reply)
                 self._notice("reply", reply, persistent=False)
                 self._say(reply)
@@ -1394,11 +1398,14 @@ class Daemon:
     def _say(self, text):
         if not text or not self.settings.get("speak"):
             return
-        self.speaking = True
+        if not self.speaking:
+            self.speaking = True
+            self._publish()
         try:
             Speaker(self.settings, self.log).speak(text)
         finally:
             self.speaking = False
+            self._publish()
 
     def _notice(self, kind, text, persistent=False, title="Jawn"):
         """A listening/answer card over the desk and a system notification."""

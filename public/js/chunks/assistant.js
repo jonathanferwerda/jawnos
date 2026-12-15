@@ -42,7 +42,19 @@ function assistantSpeak(text) {
 	// the words go to the house voice in a fork of its own; the request comes
 	// back with an estimate of how long they take to say, so a conversation can
 	// hold its mic until the voice has stopped
-	return $.post('/manager/assistant/say', { text: text.slice(0, 800) });
+	var spoken = $.post('/manager/assistant/say', { text: text.slice(0, 800) });
+	// The same estimate drives the Guide's mouth: persona_face.js turns every
+	// mounted rig's speaking mouth on for that long (the server's ceiling, so
+	// the lips are still moving over the tail rather than stopping early).
+	if (spoken && spoken.done) {
+		spoken.done(function (r) {
+			if (!r || !r.ok) { return; }
+			if (typeof thejawnFaceAnnounceSpeaking === 'function') {
+				thejawnFaceAnnounceSpeaking(true, parseFloat(r.seconds) || 0, text);
+			}
+		});
+	}
+	return spoken;
 }
 
 function assistantConfirmRequired() {

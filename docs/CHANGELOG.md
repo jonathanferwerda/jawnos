@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-15
 
+- v0.1.6062 - Speaking mouth: flap the rig while the Guide talks
 - v0.1.6061 - start menu: five favourites above Recent with a star on each app row
 - v0.1.6060 - Raster Froggoli: split layers and data-driven face anchors
 - v0.1.6059 - Raster character art: <image> layers in canvas, cairo and the rig
