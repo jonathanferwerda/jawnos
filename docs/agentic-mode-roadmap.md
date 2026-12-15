@@ -695,6 +695,16 @@ been exercised. Before this is called done, in the real JawnOS WebUI:
   the way to another machine (an `ssh` command is the fallback), and a subagent
   never gets a shell.
 
+- 2026-12-15 — WebUI probe depth. `webui` mode `probe` now also reports the full
+  request list (method, status, type, duration, bytes), performance timing and
+  CDP metrics (heap, nodes, layout, script/task time, slowest resources),
+  localStorage/sessionStorage items (values under secret-looking keys masked and
+  truncated), IndexedDB databases/stores/counts/sample keys, Service Worker
+  registrations, Cache Storage names and cookie names (via CDP, no values). The
+  probe uses a fresh headless profile, so its storage is what the page creates
+  in that run, not an existing desktop app profile; the same limits apply on a
+  remote host over `/manager/agent/host/webui`.
+
 - 2026-12-15 — Diagnostics and remote console. The Coding agent gains two
   read-only verbs in Guard/Off: `screen` (capture the local display or a named
   peer's, shrink to WebP, answer a question through the Vision role

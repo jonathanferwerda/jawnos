@@ -353,7 +353,27 @@ subtest 'webui report reads staged fatals, terminal errors, logs and probe data'
 				ok => 1, finalUrl => 'https://127.0.0.1:3001/manager', title => 'Dev', readyState => 'complete',
 				nodes => 1200, hasStartMenu => 1, text => 'Balanced ... Notes',
 				consoleErrors => [ 'TypeError: bad thing' ], consoleWarnings => [],
+				consoleLogs => [ 'log: booted the manager' ],
 				exceptions => [], failedRequests => [ 'net::ERR_FAILED https://x/y.js' ], badResponses => [ '500 GET /manager/x' ],
+				network => [
+					{ method => 'GET', url => 'https://127.0.0.1:3001/manager', status => 200, type => 'Document', durationMs => 120, bytes => 5000 },
+					{ method => 'GET', url => 'https://127.0.0.1:3001/js/slow.js', status => 404, type => 'Script', durationMs => 80, bytes => 120, failed => '' },
+				],
+				performance => {
+					timing => { ttfbMs => 20, domContentLoadedMs => 400, loadEventMs => 900, transferBytes => 5120 },
+					resourceCount => 12,
+					metrics => { JSHeapUsedSize => 1234567, Nodes => 1200, LayoutCount => 3 },
+					memory => { usedBytes => 1234567 },
+					slowestResources => [ { name => 'https://127.0.0.1:3001/js/slow.js', durationMs => 80, transferBytes => 120 } ],
+				},
+				storage => {
+					localStorage => [ { key => 'jawnos_layout', value => 'desk' }, { key => 'auth_token', value => '***' } ],
+					sessionStorage => [ { key => 'tab', value => 'abc' } ],
+					indexedDB => [ { name => 'jawnos_notes', version => 3, stores => [ { name => 'notes', count => 42, keys => [ 'n1', 'n2' ] } ] } ],
+					serviceWorkers => [ { scope => 'https://127.0.0.1:3001/', active => 'https://127.0.0.1:3001/sw.js', waiting => '', installing => '' } ],
+					caches => [ 'jawnos-shell-v1' ],
+					cookieCount => 2, cookieNames => [ 'president', 'theme' ],
+				},
 			},
 		};
 	};
@@ -362,8 +382,19 @@ subtest 'webui report reads staged fatals, terminal errors, logs and probe data'
 	like($probe->{'text'}, qr/Live WebUI probe on test-box \(with the local ticket\)/, 'names the machine and ticket');
 	like($probe->{'text'}, qr/Title: Dev \| readyState: complete \| DOM nodes: 1200 \| start menu: yes/, 'summarises the page');
 	like($probe->{'text'}, qr/Console errors \(1\):\n  - TypeError: bad thing/, 'lists console errors');
+	like($probe->{'text'}, qr/Console messages \(1\):\n  - log: booted the manager/, 'lists non-error console messages');
 	like($probe->{'text'}, qr/Failed requests \(1\):\n  - net::ERR_FAILED/, 'lists failed requests');
 	like($probe->{'text'}, qr/Bad responses \(1\):\n  - 500 GET \/manager\/x/, 'lists bad responses');
+	like($probe->{'text'}, qr/Network: 2 requests, 1 failed\/bad, 5120 bytes transferred/, 'summarises network traffic');
+	like($probe->{'text'}, qr/GET 200 Document 120ms 5000B https:\/\/127\.0\.0\.1:3001\/manager/, 'lists requests with status, type, duration and bytes');
+	like($probe->{'text'}, qr/Performance: TTFB 20ms \| DOMContentLoaded 400ms \| load 900ms \| transfer 5120B \| resources 12 \| JSHeapUsedSize 1234567 \| Nodes 1200 \| LayoutCount 3/, 'reports timing and performance metrics');
+	like($probe->{'text'}, qr/Slowest resources:\n  - 80ms 120B .*slow\.js/, 'lists the slowest resources');
+	like($probe->{'text'}, qr/localStorage: 2 item\(s\)\n  - jawnos_layout = desk\n  - auth_token = \*\*\*/, 'lists localStorage items with secret-looking values masked');
+	like($probe->{'text'}, qr/sessionStorage: 1 item\(s\)\n  - tab = abc/, 'lists sessionStorage items');
+	like($probe->{'text'}, qr/IndexedDB: 1 database\(s\)\n  - jawnos_notes v3: notes\(42\) keys: n1, n2/, 'lists IndexedDB databases, stores, counts and sample keys');
+	like($probe->{'text'}, qr/Service workers: 1\n  - scope https:\/\/127\.0\.0\.1:3001\/ active=https:\/\/127\.0\.0\.1:3001\/sw\.js/, 'lists Service Worker registrations');
+	like($probe->{'text'}, qr/Cache Storage: jawnos-shell-v1/, 'lists Cache Storage names');
+	like($probe->{'text'}, qr/Cookies: 2 name\(s\) \(names only\): president, theme/, 'lists cookie names only');
 	ok(ref $probe->{'image'} eq 'HASH' && $probe->{'image'}{'ok'}, 'the screenshot grab rides along');
 };
 

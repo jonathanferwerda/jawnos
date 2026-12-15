@@ -753,6 +753,106 @@ sub coding_webui_report {
 		}
 		push @out, 'No console errors, exceptions, failed requests or bad responses.'
 			unless $errors;
+		if (ref $d->{'consoleLogs'} eq 'ARRAY' && @{$d->{'consoleLogs'}}) {
+			my $logs = $d->{'consoleLogs'};
+			push @out, 'Console messages (' . scalar(@{$logs}) . '):';
+			my $cap = @{$logs} > 10 ? 9 : $#{$logs};
+			push @out, map { '  - ' . substr("$_", 0, 400) } @{$logs}[0 .. $cap];
+		}
+		my $net = ref $d->{'network'} eq 'ARRAY' ? $d->{'network'} : [];
+		if (@{$net}) {
+			my ($bad, $bytes) = (0, 0);
+			foreach my $r ( @{$net} ) {
+				next unless ref $r eq 'HASH';
+				$bad++ if ($r->{'failed'} // '') ne '' || ($r->{'status'} || 0) >= 400;
+				$bytes += ($r->{'bytes'} || 0);
+			}
+			push @out, 'Network: ' . scalar(@{$net}) . " requests, $bad failed/bad, $bytes bytes transferred";
+			my @rows = sort { ($b->{'durationMs'} // 0) <=> ($a->{'durationMs'} // 0) } grep { ref $_ eq 'HASH' } @{$net};
+			my $cap = @rows > 12 ? 11 : $#rows;
+			push @out, map {
+				my $r = $_;
+				'  - ' . ($r->{'method'} // '?') . ' ' . ($r->{'status'} || 'ERR')
+					. (($r->{'failed'} // '') ne '' ? " ($r->{'failed'})" : '')
+					. ' ' . ($r->{'type'} // '')
+					. (defined $r->{'durationMs'} ? " $r->{'durationMs'}ms" : '')
+					. (defined $r->{'bytes'} ? " $r->{'bytes'}B" : '')
+					. ' ' . substr(($r->{'url'} // ''), 0, 300)
+			} @rows[0 .. $cap];
+			push @out, '  ... ' . (scalar(@rows) - 12) . ' more requests (not shown)' if @rows > 12;
+		}
+		my $perf = ref $d->{'performance'} eq 'HASH' ? $d->{'performance'} : {};
+		my $timing = ref $perf->{'timing'} eq 'HASH' ? $perf->{'timing'} : undef;
+		my $metrics = ref $perf->{'metrics'} eq 'HASH' ? $perf->{'metrics'} : {};
+		if ($timing || %{$metrics} || $perf->{'resourceCount'}) {
+			my @bits;
+			if ($timing) {
+				push @bits, 'TTFB ' . ($timing->{'ttfbMs'} // 0) . 'ms',
+					'DOMContentLoaded ' . ($timing->{'domContentLoadedMs'} // 0) . 'ms',
+					'load ' . ($timing->{'loadEventMs'} // 0) . 'ms',
+					'transfer ' . ($timing->{'transferBytes'} // 0) . 'B';
+			}
+			push @bits, 'resources ' . ($perf->{'resourceCount'} // 0) if exists $perf->{'resourceCount'};
+			for my $k (qw(JSHeapUsedSize JSHeapTotalSize Nodes Documents LayoutCount RecalcStyleCount ScriptDuration TaskDuration)) {
+				push @bits, "$k " . $metrics->{$k} if defined $metrics->{$k};
+			}
+			my $mem = ref $perf->{'memory'} eq 'HASH' ? $perf->{'memory'} : undef;
+			push @bits, 'JS heap used ' . $mem->{'usedBytes'} . 'B' if $mem && $mem->{'usedBytes'};
+			push @out, 'Performance: ' . join(' | ', @bits) if @bits;
+			my $slow = ref $perf->{'slowestResources'} eq 'ARRAY' ? $perf->{'slowestResources'} : [];
+			if (@{$slow}) {
+				push @out, 'Slowest resources:';
+				my $cap = @{$slow} > 5 ? 4 : $#{$slow};
+				push @out, map { '  - ' . ($_->{'durationMs'} // 0) . 'ms ' . ($_->{'transferBytes'} // 0) . 'B ' . substr(($_->{'name'} // ''), 0, 300) } @{$slow}[0 .. $cap];
+			}
+		}
+		my $st = ref $d->{'storage'} eq 'HASH' ? $d->{'storage'} : {};
+		if (%{$st}) {
+			for my $key (qw(localStorage sessionStorage)) {
+				my $items = ref $st->{$key} eq 'ARRAY' ? $st->{$key} : [];
+				push @out, "$key: " . scalar(@{$items}) . ' item(s)'
+					. (defined $st->{$key . 'Error'} ? " (error: $st->{$key . 'Error'})" : '');
+				if (@{$items}) {
+					my $cap = @{$items} > 15 ? 14 : $#{$items};
+					push @out, map { '  - ' . ($_->{'key'} // '') . ' = ' . substr(($_->{'value'} // ''), 0, 200) } @{$items}[0 .. $cap];
+					push @out, '  ... ' . (@{$items} - 15) . ' more' if @{$items} > 15;
+				}
+			}
+			my $idb = ref $st->{'indexedDB'} eq 'ARRAY' ? $st->{'indexedDB'} : [];
+			push @out, 'IndexedDB: ' . scalar(@{$idb}) . ' database(s)'
+				. (defined $st->{'indexedDBError'} ? " (error: $st->{'indexedDBError'})" : '');
+			if (@{$idb}) {
+				my $cap = @{$idb} > 12 ? 11 : $#{$idb};
+				foreach my $db ( @{$idb}[0 .. $cap] ) {
+					next unless ref $db eq 'HASH';
+					my @stores;
+					foreach my $s ( @{ ref $db->{'stores'} eq 'ARRAY' ? $db->{'stores'} : [] } ) {
+						next unless ref $s eq 'HASH';
+						my $line = ($s->{'name'} // '?') . '(' . (defined $s->{'count'} ? $s->{'count'} : '?') . ')';
+						$line .= ' keys: ' . join(', ', @{$s->{'keys'}}) if ref $s->{'keys'} eq 'ARRAY' && @{$s->{'keys'}};
+						push @stores, $line;
+					}
+					push @out, '  - ' . ($db->{'name'} // '?') . ' v' . ($db->{'version'} // '?') . ': ' . (@stores ? join('; ', @stores) : '(no stores)');
+				}
+			}
+			my $sws = ref $st->{'serviceWorkers'} eq 'ARRAY' ? $st->{'serviceWorkers'} : [];
+			push @out, 'Service workers: ' . scalar(@{$sws})
+				. (defined $st->{'serviceWorkersError'} ? " (error: $st->{'serviceWorkersError'})" : '');
+			if (@{$sws}) {
+				my $cap = @{$sws} > 10 ? 9 : $#{$sws};
+				foreach my $sw ( @{$sws}[0 .. $cap] ) {
+					next unless ref $sw eq 'HASH';
+					push @out, '  - scope ' . ($sw->{'scope'} // '') . ' active=' . ($sw->{'active'} // 'none')
+						. (($sw->{'waiting'} // '') ne '' ? ' waiting=' . $sw->{'waiting'} : '')
+						. (($sw->{'installing'} // '') ne '' ? ' installing=' . $sw->{'installing'} : '');
+				}
+			}
+			my $caches = ref $st->{'caches'} eq 'ARRAY' ? $st->{'caches'} : [];
+			push @out, 'Cache Storage: ' . (@{$caches} ? join(', ', @{$caches}) : 'none')
+				. (defined $st->{'cacheStorageError'} ? " (error: $st->{'cacheStorageError'})" : '');
+			push @out, 'Cookies: ' . ($st->{'cookieCount'} // 0) . ' name(s) (names only): '
+				. join(', ', @{ ref $st->{'cookieNames'} eq 'ARRAY' ? $st->{'cookieNames'} : [] });
+		}
 		return { ok => 1, text => join("\n", @out), image => $p->{'image'} };
 	}
 	my @out;

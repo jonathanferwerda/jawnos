@@ -19,8 +19,12 @@ Read this when a change is visible in the WebUI.
   (`perl/gb/coding_tools.jawncode`): `webui` mode `errors` reads browser JS fatals in `staged_fixes`
   (`source='js'`), Terminal browser error reports and recent error lines from `~/manager.log`/`~/pty.log`;
   mode `logs` tails those logs; mode `probe` runs `scripts/webui_probe.js` (headless Chromium over CDP
-  with `.shots/ticket.txt`, prints title/DOM/console errors/failed requests and a screenshot grab) and
-  the Vision role describes the picture. `screen` captures the desktop display (`import`/`scrot`/`grim`,
+  with `.shots/ticket.txt`, prints title/DOM/console errors and logs/failed and bad requests, the
+  request list with status/type/duration/bytes, performance timing and CDP metrics,
+  localStorage/sessionStorage with secret-looking keys masked, IndexedDB databases/stores/counts/
+  sample keys, Service Worker registrations, Cache Storage names, cookie names and a screenshot grab)
+  and the Vision role describes the picture. The probe is a fresh headless profile: its browser
+  storage is what the page creates in that run, not the running desktop app's existing profile. `screen` captures the desktop display (`import`/`scrot`/`grim`,
   WebP ≤1024px) and asks the Vision role. Both take `"host"` to run on a known remote machine over the
   signed agent-host rail (`/manager/agent/host/screen`, `/webui`); `terminal` takes `"host"` too
   (`/exec`). Guard still stages a destructive remote command for the person's yes; Sandbox refuses all

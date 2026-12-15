@@ -65,7 +65,8 @@ async function main() {
 	const result = {
 		ok: false, origin: ticketOrigin, path: where, finalUrl: '', title: '', readyState: '',
 		nodes: 0, hasStartMenu: false, text: '', consoleErrors: [], consoleWarnings: [],
-		exceptions: [], failedRequests: [], badResponses: [], screenshot: '',
+		consoleLogs: [], exceptions: [], failedRequests: [], badResponses: [], screenshot: '',
+		network: [], performance: {}, storage: {},
 	};
 	try {
 		let port = 0;
@@ -96,6 +97,7 @@ async function main() {
 		const pending = new Map();
 		const events = [];
 		const requestUrl = new Map();
+		const netByReq = new Map();
 		ws.onmessage = ev => {
 			const m = JSON.parse(ev.data);
 			if (m.id && pending.has(m.id)) {
@@ -105,8 +107,33 @@ async function main() {
 				m.error ? p.rej(new Error(JSON.stringify(m.error))) : p.res(m.result);
 			} else if (m.method) {
 				events.push(m);
-				if (m.method === 'Network.requestWillBeSent' && m.params && m.params.request) {
-					requestUrl.set(m.params.requestId, m.params.request.url || '');
+				const np = m.params || {};
+				if (m.method === 'Network.requestWillBeSent' && np.request) {
+					requestUrl.set(np.requestId, np.request.url || '');
+					netByReq.set(np.requestId, {
+						method: np.request.method || 'GET',
+						url: np.request.url || '',
+						start: Number(np.timestamp || 0),
+						status: 0, type: np.type || '', mime: '', durationMs: null, bytes: null, failed: '',
+					});
+				} else if (m.method === 'Network.responseReceived') {
+					const rec = netByReq.get(np.requestId);
+					if (rec) {
+						const r = np.response || {};
+						rec.status = Number(r.status || 0);
+						rec.type = np.type || rec.type;
+						rec.mime = String(r.mimeType || '').slice(0, 80);
+						if (rec.start && np.timestamp) rec.durationMs = Math.round((np.timestamp - rec.start) * 1000);
+					}
+				} else if (m.method === 'Network.loadingFinished') {
+					const rec = netByReq.get(np.requestId);
+					if (rec) {
+						if (np.encodedDataLength !== undefined) rec.bytes = Number(np.encodedDataLength || 0);
+						if (rec.start && np.timestamp) rec.durationMs = Math.round((np.timestamp - rec.start) * 1000);
+					}
+				} else if (m.method === 'Network.loadingFailed') {
+					const rec = netByReq.get(np.requestId);
+					if (rec) rec.failed = String(np.errorText || 'failed').slice(0, 120);
 				}
 			}
 		};
@@ -125,6 +152,7 @@ async function main() {
 		await call('Runtime.enable');
 		await call('Log.enable');
 		await call('Network.enable');
+		try { await call('Performance.enable'); } catch (e) { /* optional */ }
 		// The box-office ticket answers with a page whose script assigns
 		// window.location to the manager's working port. A client redirect like
 		// that leaves Page.navigate's reply hanging, so never wait on it: send
@@ -178,11 +206,13 @@ async function main() {
 				const line = (p.args || []).map(a => a.value !== undefined ? String(a.value) : (a.description || a.type || '')).join(' ').slice(0, 800);
 				if (p.type === 'error') pushCap(result.consoleErrors, line, 25);
 				else if (p.type === 'warning') pushCap(result.consoleWarnings, line, 15);
+				else pushCap(result.consoleLogs, `${p.type || 'log'}: ${line}`.slice(0, 600), 20);
 			} else if (ev.method === 'Log.entryAdded') {
 				const e = p.entry || {};
 				const line = (e.text || '').slice(0, 800) + (e.url ? ` (${e.url}${e.lineNumber !== undefined ? ':' + e.lineNumber : ''})` : '');
 				if (e.level === 'error') pushCap(result.consoleErrors, line, 25);
 				else if (e.level === 'warning') pushCap(result.consoleWarnings, line, 15);
+				else pushCap(result.consoleLogs, `${e.level || 'log'}: ${line}`.slice(0, 600), 20);
 			} else if (ev.method === 'Network.loadingFailed') {
 				if (!p.canceled) {
 					const u = requestUrl.get(p.requestId) || '';
@@ -216,6 +246,168 @@ async function main() {
 			result.hasStartMenu = !!probe.hasStartMenu;
 			result.text = String(probe.text || '');
 		}
+
+		// Every request the page made, with status, type, time and bytes. Data
+		// URLs are dropped (they are inline payloads, not network traffic); the
+		// rest are capped so one busy page cannot fill the probe record.
+		const netList = [];
+		for (const rec of netByReq.values()) {
+			if (!rec.url || /^data:/i.test(rec.url)) continue;
+			netList.push({
+				method: rec.method, url: String(rec.url).slice(0, 400), status: rec.status,
+				type: rec.type, mime: rec.mime, durationMs: rec.durationMs,
+				bytes: rec.bytes, failed: rec.failed,
+			});
+			if (netList.length >= 120) break;
+		}
+		result.network = netList;
+
+		// Performance: CDP metrics plus the page's own navigation/resource timing.
+		try {
+			const m = await call('Performance.getMetrics', {}, 5000);
+			const metrics = {};
+			for (const it of (m && m.metrics) || []) {
+				if (it && typeof it.name === 'string') metrics[it.name] = Math.round(Number(it.value || 0) * 1000) / 1000;
+			}
+			result.performance.metrics = metrics;
+		} catch (e) { /* optional */ }
+		try {
+			const perf = await evaluate(`(() => {
+				const nav = (performance.getEntriesByType && performance.getEntriesByType('navigation') || [])[0];
+				const res = (performance.getEntriesByType && performance.getEntriesByType('resource') || []);
+				const mem = performance.memory || null;
+				return {
+					timing: nav ? {
+						ttfbMs: Math.round(nav.responseStart || 0),
+						domContentLoadedMs: Math.round(nav.domContentLoadedEventEnd || 0),
+						loadEventMs: Math.round(nav.loadEventEnd || 0),
+						durationMs: Math.round(nav.duration || 0),
+						transferBytes: nav.transferSize || 0,
+						decodedBytes: nav.decodedBodySize || 0
+					} : null,
+					resourceCount: res.length,
+					slowestResources: res.slice().sort((a, b) => (b.duration || 0) - (a.duration || 0)).slice(0, 5)
+						.map(r => ({ name: String(r.name || '').slice(0, 300), durationMs: Math.round(r.duration || 0), transferBytes: r.transferSize || 0 })),
+					memory: mem ? { usedBytes: mem.usedJSHeapSize || 0, totalBytes: mem.totalJSHeapSize || 0, limitBytes: mem.jsHeapSizeLimit || 0 } : null
+				};
+			})()`);
+			if (perf && typeof perf === 'object') {
+				result.performance.timing = perf.timing || null;
+				result.performance.resourceCount = perf.resourceCount || 0;
+				result.performance.slowestResources = perf.slowestResources || [];
+				result.performance.memory = perf.memory || null;
+			}
+		} catch (e) { /* optional */ }
+
+		// Storage and installed browser state: localStorage/sessionStorage (values
+		// under secret-looking keys are masked, everything is truncated),
+		// IndexedDB database/store names with counts and a few sample keys,
+		// Service Worker registrations, Cache Storage names and cookie names.
+		try {
+			const st = await evaluate(`(async () => {
+				const redact = (key, val) => {
+					const k = String(key || '');
+					if (/token|secret|pass|auth|api[-_]?key|credential|cookie|session|private/i.test(k)) return '***';
+					const s = String(val === undefined || val === null ? '' : val);
+					return s.length > 200 ? s.slice(0, 200) + '...' : s;
+				};
+				const dump = store => {
+					const out = [];
+					try {
+						for (let i = 0; i < store.length && out.length < 25; i++) {
+							const k = store.key(i);
+							out.push({ key: String(k), value: redact(k, store.getItem(k)) });
+						}
+					} catch (e) { /* unavailable */ }
+					return out;
+				};
+				const out = {
+					localStorage: [], sessionStorage: [], indexedDB: [],
+					serviceWorkers: [], caches: [], cookieCount: 0, cookieNames: [],
+				};
+				try { out.localStorage = dump(window.localStorage); } catch (e) { out.localStorageError = String(e); }
+				try { out.sessionStorage = dump(window.sessionStorage); } catch (e) { out.sessionStorageError = String(e); }
+				try {
+					if (window.indexedDB && indexedDB.databases) {
+						const dbs = (await indexedDB.databases()).filter(d => d && d.name).slice(0, 12);
+						for (const d of dbs) {
+							const info = { name: String(d.name), version: d.version || null, stores: [] };
+							await new Promise(resolve => {
+								let done = false;
+								const fin = () => { if (!done) { done = true; resolve(); } };
+								const timer = setTimeout(fin, 2500);
+								let rq;
+								try { rq = indexedDB.open(String(d.name)); } catch (e) { clearTimeout(timer); fin(); return; }
+								rq.onerror = () => { clearTimeout(timer); fin(); };
+								rq.onblocked = () => { clearTimeout(timer); fin(); };
+								rq.onsuccess = async () => {
+									const db = rq.result;
+									try {
+										const names = Array.from(db.objectStoreNames || []).slice(0, 20);
+										for (const name of names) {
+											const stInfo = { name: String(name), count: null, keys: [] };
+											await new Promise(res2 => {
+												let done2 = false;
+												const fin2 = () => { if (!done2) { done2 = true; res2(); } };
+												const t2 = setTimeout(fin2, 1200);
+												try {
+													const tx = db.transaction(name, 'readonly');
+													const os = tx.objectStore(name);
+													const c = os.count();
+													c.onsuccess = () => { stInfo.count = c.result || 0; };
+													c.onerror = () => {};
+													const cur = os.openCursor();
+													cur.onsuccess = () => {
+														const cursor = cur.result;
+														if (!cursor) { clearTimeout(t2); fin2(); return; }
+														try {
+															const k = cursor.key;
+															stInfo.keys.push(String(typeof k === 'string' ? k : JSON.stringify(k)).slice(0, 120));
+														} catch (e) { /* key not printable */ }
+														if (stInfo.keys.length >= 5) { clearTimeout(t2); fin2(); return; }
+														try { cursor.continue(); } catch (e) { clearTimeout(t2); fin2(); }
+													};
+													cur.onerror = () => { clearTimeout(t2); fin2(); };
+												} catch (e) { clearTimeout(t2); fin2(); }
+											});
+											info.stores.push(stInfo);
+										}
+									} catch (e) { /* unreadable */ }
+									try { db.close(); } catch (e) {}
+									clearTimeout(timer); fin();
+								};
+							});
+							out.indexedDB.push(info);
+						}
+					}
+				} catch (e) { out.indexedDBError = String(e); }
+				try {
+					if (navigator.serviceWorker && navigator.serviceWorker.getRegistrations) {
+						const regs = await navigator.serviceWorker.getRegistrations();
+						out.serviceWorkers = regs.slice(0, 10).map(r => ({
+							scope: String(r.scope || ''),
+							active: r.active ? String(r.active.scriptURL || '') : '',
+							waiting: r.waiting ? String(r.waiting.scriptURL || '') : '',
+							installing: r.installing ? String(r.installing.scriptURL || '') : '',
+						}));
+					}
+				} catch (e) { out.serviceWorkersError = String(e); }
+				try { if (window.caches) out.caches = (await caches.keys()).slice(0, 20).map(String); } catch (e) { out.cacheStorageError = String(e); }
+				try {
+					const names = String(document.cookie || '').split(';').map(x => x.split('=')[0].trim()).filter(Boolean);
+					out.cookieCount = names.length;
+					out.cookieNames = names.slice(0, 30);
+				} catch (e) { /* cookies unavailable */ }
+				return out;
+			})()`);
+			if (st && typeof st === 'object') result.storage = st;
+			try {
+				const ck = await call('Network.getAllCookies', {}, 5000);
+				const list = Array.isArray(ck && ck.cookies) ? ck.cookies : [];
+				result.storage.cookieCount = list.length;
+				result.storage.cookieNames = list.slice(0, 30).map(c => String(c && c.name || '')).filter(Boolean);
+			} catch (e) { /* keep document.cookie names */ }
+		} catch (e) { result.storageError = String(e); }
 		try {
 			const shot = await call('Page.captureScreenshot', { format: 'png' }, 15000);
 			if (shot && shot.data) {

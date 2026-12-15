@@ -92,8 +92,12 @@ working tree vs HEAD; the pre-push hook still runs the full suite.
   browser JS fatals (`staged_fixes`, source `js`), Terminal browser error reports and recent
   error lines from `~/manager.log`/`~/pty.log` (`mode` errors, default), tails those logs
   (`mode` logs, with `lines`/`grep`), or loads the WebUI in headless Chromium with the local
-  ticket (`mode` probe, `scripts/webui_probe.js`: title, DOM state, console errors/warnings,
-  exceptions, failed/bad requests, screenshot described by Vision). `terminal`, `screen` and
+  ticket (`mode` probe, `scripts/webui_probe.js`: title, DOM state, console errors/warnings/logs,
+  exceptions, failed/bad requests, the request list with status/type/duration/bytes, performance
+  timing and CDP metrics, localStorage/sessionStorage (secret-looking keys masked), IndexedDB
+  databases/stores/counts/sample keys, Service Worker registrations, Cache Storage names, cookie
+  names, screenshot described by Vision; the probe uses a fresh headless profile, not an existing
+  desktop profile). `terminal`, `screen` and
   `webui` all accept `"host"` naming a known remote machine; a peer command forwards over the
   signed agent-host rail to `/manager/agent/host/{exec,screen,webui}`, carrying the same access
   mode and Guard confirmation, so the remote machine's own shell, database, logs and display are
