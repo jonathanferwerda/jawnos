@@ -75,7 +75,15 @@ like($chunk, qr/if \(sourceDevice && sourceDevice === mine\) \{\s*jawnPadlockPro
 	'a request from this device goes to its OS prompt at once');
 ok(index($chunk, 'sourceDevice === mine') < index($chunk, 'target && target === mine'),
 	'and ahead of the target check a media request (source and target both this device) would hit');
-like($chunk, qr/jawnPadlockPromptSeen\[key\] = 1;\s*jawnPadlockLocalBusy = true;/s,
+like($chunk, qr/jawnPadlockPromptSeen\[key\] = 1;/s,
 	'once per request, so a cancelled prompt is not re-sent unasked');
+like($chunk, qr/\$\('\.padlock_frame'\)\.filter\(function \(\) \{.*?\.is\(':visible'\)/s,
+	'and not at all when a visible padlock frame for the mode already owns the local prompt');
+like($biojs, qr/var jawnosBiometricUnlockPending = null;/,
+	'the shared unlock is single-flight');
+like($biojs, qr/if \(jawnosBiometricUnlockPending\) \{ return jawnosBiometricUnlockPending; \}/,
+	'a second caller joins the prompting attempt instead of showing a second Authenticate prompt');
+like($biojs, qr/if \(window\.jawnPadlockLocalBusy\) \{ return; \}/,
+	'and the frame auto-click stands down while the websocket prompt is answering');
 
 done_testing();

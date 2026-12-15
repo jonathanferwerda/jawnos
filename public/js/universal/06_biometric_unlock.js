@@ -242,7 +242,24 @@ function jawnosBiometricKeyReady(status) {
 		return jawnosBiometricEnroll(status).then(function () { return true; }).catch(function () { return false; });
 	});
 }
+// One OS prompt at a time. Two prompters exist for the same unlock — the
+// padlock frame's auto-click and the websocket prompt's local answer — and
+// both call this. Without single-flight they raced: the second sign call
+// overwrote the native callback the first was waiting on, and the person
+// saw two "Authenticate" prompts for one unlock. A caller arriving while
+// an unlock is already prompting joins that attempt instead of stacking
+// a second prompt behind it.
+var jawnosBiometricUnlockPending = null;
+
 function jawnosBiometricUnlock(mode, target, status, context, house, sourceHost, deviceName) {
+	if (jawnosBiometricUnlockPending) { return jawnosBiometricUnlockPending; }
+	var p = jawnosBiometricUnlockOnce(mode, target, status, context, house, sourceHost, deviceName);
+	jawnosBiometricUnlockPending = p;
+	var clear = function () { if (jawnosBiometricUnlockPending === p) { jawnosBiometricUnlockPending = null; } };
+	p.then(clear, clear);
+	return p;
+}
+function jawnosBiometricUnlockOnce(mode, target, status, context, house, sourceHost, deviceName) {
 	status = status || function () {};
 	mode = mode || 'locker';
 	house = !!house;
@@ -370,6 +387,9 @@ function jawnosRevealLocalBiometric() {
 function jawnosLocalBiometricAuto() {
 	jawnosRevealLocalBiometric();
 	if (!jawnosLocalBiometricHere()) { return; }
+	// The websocket prompt chunk is already answering this unlock locally;
+	// one OS prompt is enough.
+	if (window.jawnPadlockLocalBusy) { return; }
 	$('.padlock_frame').each(function () {
 		var frame = $(this);
 		if (!frame.is(':visible')) { frame.removeData('jawnosBiometricAuto'); return; }

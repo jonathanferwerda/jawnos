@@ -131,6 +131,14 @@ function jawnPadlockPromptLocal(mode, target, requestId, deviceName, sourceHost,
 	var key = requestId || ('request:' + (mode || 'locker') + ':' + (target || 'house'));
 	if (jawnPadlockPromptSeen[key]) { return; }
 	jawnPadlockPromptSeen[key] = 1;
+	// A visible padlock frame for this mode already owns the local prompt:
+	// its auto-click (06_biometric_unlock.js) sends the same request to the
+	// OS. Answering here too showed two Authenticate prompts for one unlock.
+	var frame = $('.padlock_frame').filter(function () {
+		return $(this).attr('mode') === (mode || 'locker') && $(this).is(':visible')
+			&& $(this).find('.padlock_biometric').length;
+	}).first();
+	if (frame.length) { return; }
 	jawnPadlockLocalBusy = true;
 	mode = mode || 'locker';
 	house = (typeof house === 'undefined') ? !target : !!house;
