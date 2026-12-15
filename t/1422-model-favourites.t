@@ -123,8 +123,16 @@ like($js, qr/model_picker_group['"\s+]*\+[^;]*favourites/, 'it wears the favouri
 like($js, qr/option\.disabled/, 'a disabled model cannot be chosen');
 like($js, qr/select\.marker_ai_model, select\.ide_agent_model/, 'Marker and Coding selects are enhanced too');
 like($js, qr/jawnosModelPickerSync/, 'the dynamically filled pickers refresh their button label');
+like($js, qr/classList\.add\('jawnos_model_select'\)/, 'an enhanced select wears the marker class so the native control hides');
+like($js, qr/sync\(select, button\);[\s\S]*?open\(select, button\)/, 'opening refreshes the button from the selected value');
+like($js, qr/setInterval\(syncAll/, 'external value changes are reflected in the button label');
+
+my $ide_tpl = read_file("$root/templates/apps/ide_agent.html.ep");
+like($ide_tpl, qr/class="ide_agent_defaults_model"/, 'the defaults panel keeps its model select');
+like($ide_tpl, qr/class="ide_agent_model"/, 'and each conversation keeps its model select');
 
 my $css = read_file("$root/public/css/manager.css");
+like($css, qr/select\.model_picker_native \{ display:none !important; \}/, 'every enhanced select hides its native control');
 like($css, qr/\.model_picker_star\.on/, 'the star has an on style');
 like($css, qr/\.model_picker_group\.favourites/, 'and the favourites group is highlighted');
 like($css, qr/\.ai_fav_list/, 'the Plat favourites card has styles');
@@ -133,6 +141,8 @@ like($css, qr/\.model_picker_item\.disabled/, 'disabled rows are dimmed');
 my $ide = read_file("$root/public/js/manager/ide_agent.js");
 like($ide, qr/m\.label/, 'the Coding picker uses the shared label');
 like($ide, qr/jawnosModelPickerSync/, 'and syncs the enhanced picker after filling it');
+like($ide, qr/jawnosModelPickerScan\(pick\[0\]\)/, 'the conversation picker is scanned even if the page missed it');
+like($ide, qr/jawnosModelPickerScan\(dmodel\[0\]\)/, 'and the defaults picker too');
 
 my $help = read_file("$root/perl/help/topics_functions.pl");
 like($help, qr/favourites/i, 'the Plat help topic names favourites');

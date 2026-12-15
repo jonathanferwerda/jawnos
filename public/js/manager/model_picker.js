@@ -295,6 +295,7 @@
 
 	function open(select, button) {
 		close();
+		sync(select, button);
 		var panel = document.createElement('div');
 		panel.className = 'model_picker_panel';
 		panel.setAttribute('role', 'listbox');
@@ -417,6 +418,7 @@
 	function enhance(select) {
 		if (!select || select.getAttribute('data-model-picker') === 'yes') { return; }
 		select.setAttribute('data-model-picker', 'yes');
+		select.classList.add('jawnos_model_select');
 		select.classList.add('model_picker_native');
 		var button = document.createElement('button');
 		button.type = 'button';
@@ -437,6 +439,7 @@
 		sync(select, button);
 		button.addEventListener('click', function (e) {
 			e.preventDefault();
+			sync(select, button);
 			if (OPEN && OPEN.select === select) { close(); return; }
 			open(select, button);
 		});
@@ -494,10 +497,17 @@
 	window.addEventListener('resize', function () { if (OPEN) { place(); } });
 	window.addEventListener('scroll', function () { if (OPEN) { place(); } }, true);
 
+	function syncAll() {
+		if (!document.querySelectorAll) { return; }
+		var list = document.querySelectorAll(SELECTOR);
+		for (var i = 0; i < list.length; i++) { syncSelect(list[i]); }
+	}
+
 	function boot() {
 		rememberLabelsFromDom();
 		updateFavouritesCard();
 		scan(document);
+		window.setInterval(syncAll, 400);
 		if (!window.MutationObserver) { return; }
 		var mo = new MutationObserver(function (records) {
 			for (var i = 0; i < records.length; i++) {

@@ -729,6 +729,7 @@ function markerAiModelsFill(data) {
 	else {
 		select.val('');
 	}
+	if (typeof window.jawnosModelPickerScan === 'function') { window.jawnosModelPickerScan(select[0]); }
 	if (typeof window.jawnosModelPickerSync === 'function') { window.jawnosModelPickerSync(select[0]); }
 }
 

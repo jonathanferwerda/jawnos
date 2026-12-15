@@ -98,6 +98,7 @@ function ideAgentConfigApply(config) {
 			model.append($('<option></option>').val(config.model).text(config.model));
 		}
 		model.val(config.model);
+		if (typeof window.jawnosModelPickerScan === 'function') { window.jawnosModelPickerScan(model[0]); }
 		if (typeof window.jawnosModelPickerSync === 'function') { window.jawnosModelPickerSync(model[0]); }
 	}
 	$('#ide_agent .ide_agent_think').val(config.thinking === 'on' ? 'on' : 'off');
@@ -333,6 +334,7 @@ function ideAgentDefaultsPaint() {
 		}
 	}
 	dmodel.val(want);
+	if (typeof window.jawnosModelPickerScan === 'function') { window.jawnosModelPickerScan(dmodel[0]); }
 	if (typeof window.jawnosModelPickerSync === 'function') { window.jawnosModelPickerSync(dmodel[0]); }
 	// '' is the unset default (fall through to the house choice), distinct
 	// from an explicit Off: saving an untouched row must not pin thinking off.
@@ -561,6 +563,7 @@ function ideAgentModelsShow(models, defaults) {
 		}
 		pick.val(want);
 	}
+	if (typeof window.jawnosModelPickerScan === 'function') { window.jawnosModelPickerScan(pick[0]); }
 	if (typeof window.jawnosModelPickerSync === 'function') { window.jawnosModelPickerSync(pick[0]); }
 	ideAgentConfigControls();
 	// The catalogue was just rebuilt, so any earlier clone in the defaults
