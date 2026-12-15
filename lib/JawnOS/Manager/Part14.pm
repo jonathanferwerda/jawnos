@@ -472,6 +472,21 @@ sub manager_reset($c) {
 			browser_tab_id => $browser_tab_id
 		});
 		}
+		# One play at a time: a new music start replaces whatever was playing,
+		# so any other row still open as a music start is closed at this press.
+		# The player's own stop is best-effort (async, and lost when it races a
+		# reload or a slow request); left open, the previous show read as still
+		# playing until its scheduled stop, a whole episode later. The twin
+		# above already handled this same track; this is every other track.
+		if (($source // '') eq 'music' && $seen eq 'yes') {
+			my $stale = eval { return &subs::db_query("select uuid, app, timestamp from appointments where source = 'music' and type in ('start', 'record') and (stop_seen is null or stop_seen = '') and uuid is not ? and cast(timestamp as integer) <= ?", $uuid, $timestamp)->hashes } || [];
+			foreach my $old (@{$stale || []}) {
+				next unless $old->{'uuid'};
+				my $span = $timestamp - (0 + ($old->{'timestamp'} // $timestamp));
+				$span = 0 if $span < 0;
+				&subs::db_update('appointments', { type => 'stop', duration => $span, stop_seen => 'yes', stop_timestamp => $timestamp, server_time => $server_time }, { uuid => $old->{'uuid'} });
+			}
+		}
 		# A start that names a running parent as its model or option belongs in
 		# that parent's list: the details view reads the list, not source_uuid.
 		&subs::source_model_option_add($source_link->{'parent_uuid'}, $source_link->{'table'}, {

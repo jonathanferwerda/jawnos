@@ -10671,6 +10671,10 @@ function musicAppointmentWriter(type,mute) {
 		interface: musicPick('#interface').html(),
 
 	};
+	// No entry, no appointment: a start with no file filed an empty-app row
+	// and overwrote the open session, orphaning the track that was playing
+	// (its stop then named the empty row, so the old show stayed open).
+	if (!filename) { return musicData; }
 	// A start for the file that is already open (a pause resumed, or the
 	// engine re-anchoring its element) continues the same play: posting a
 	// second start is what wrote an appointment per glitch. A placeholder the

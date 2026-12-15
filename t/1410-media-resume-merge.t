@@ -56,4 +56,14 @@ like($rollup, qr/then max\(0, cast\(stop_timestamp as integer\) - cast\(timestam
 	'and the rollup keeps summing stop - start unchanged');
 unlike($rollup, qr/json_extract/, 'the rollup needs no JSON function for it');
 
+# --- a new play replaces the old one, even across shows ----------------------
+# The twin adoption above is keyed by app (the track's title), so starting a
+# different show mints a new row and leaves the old show's row open unless the
+# player's best-effort stop landed. The start itself closes every other open
+# music row, so the first appointment cannot still read as playing.
+like($part14, qr/where source = 'music' and type in \('start', 'record'\) and \(stop_seen is null or stop_seen = ''\) and uuid is not \?/,
+	'a music start reads every other row still open as playing');
+like($part14, qr/&subs::db_update\('appointments', \{ type => 'stop', duration => \$span, stop_seen => 'yes', stop_timestamp => \$timestamp/,
+	'and closes each at this press, with the span it ran');
+
 done_testing();

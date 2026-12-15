@@ -34,4 +34,9 @@ like($music, qr/musicAudioClose\(\);\s*\n\s*musicPlaySessionBeacon\(\);/,
 like($music, qr/if \(!e\.originalEvent \|\| !e\.originalEvent\.persisted\) \{ musicPlaySessionBeacon\(\); \}/,
 	'a real page unload ends it, while a bfcache park leaves it open');
 
+my ($writer) = $music =~ /(function musicAppointmentWriter\(type,mute\) \{.*?\n\tvar same_open =)/s;
+ok($writer, 'the appointment writer is defined');
+like($writer, qr/if \(!filename\) \{ return musicData; \}/,
+	'a start with no current entry posts nothing, instead of filing an empty-app row over the open session');
+
 done_testing();

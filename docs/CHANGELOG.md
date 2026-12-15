@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-15
 
+- v0.1.6109 - music: a new play closes the previous show's gallery appointment
 - v0.1.6108 - updates: native shells poll /manager/health so the update pill appears without reopening
 - v0.1.6107 - downloads: the app release names 0.118.437 (jawnos-app-1435-0.118.437.apk)
 - v0.1.6106 - music: seek preview and engine thumbnail follow a zoomed window
