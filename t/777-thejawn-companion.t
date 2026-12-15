@@ -210,9 +210,12 @@ like($record_area, qr/thejawnCompanionClampedSpot/, 'a drop over a window or con
 like($companion, qr/function thejawnCompanionHeld/, 'a press in flight is recognised from pointerdown, not only past the drag threshold');
 like($companion, qr/function thejawnCompanionCircleAdd/, 'the drag trail feeds the circle tracker');
 like($companion, qr/THEJAWN_CIRCLE_START_DEG = 90/, 'drawing starts at 90 degrees of sweep');
-like($companion, qr/thejawnCompanionCircleLook\(el, circled\)/, 'a completed circle looks instead of dropping');
+like($companion, qr/thejawnCompanionCircleLook\(el, circle\)/, 'a completed circle looks instead of dropping');
 like($companion, qr{/manager/sound/wake/look}, 'the circled area is sent to the look route');
 like($companion, qr/THEJAWN_CIRCLE_MIN_SPAN = 100/, 'a circle must be at least 100px across to be read');
+like($companion, qr/THEJAWN_CIRCLE_CLOSE_DEG = 270/, 'closing the loop completes a coarse circle');
+like($companion, qr/#35d461/, 'a completed circle turns green');
+like($companion, qr/background:transparent/, 'the drawing overlay never paints over the background');
 like($companion, qr/var manualHold = !!plan\.manual;/, 'a person\'s drop holds over the soft preference');
 like($companion, qr/^function thejawnCompanionStepSpot\s*\(/m, 'the one-step landing helper is top-level');
 like($companion, qr/var home = thejawnCompanionAreaHome\(thejawnCompanionAreas, geometry\);/, 'the dodge looks at the usual spots before it moves');
@@ -595,6 +598,10 @@ for (var cm = 0; cm < 140; cm++) {
 	sandbox.thejawnCompanionCircleAdd(circFlat, 400 + 200 * Math.cos(fa), 300 + 30 * Math.sin(fa));
 }
 check(circFlat.started === true && circFlat.complete === false, 'a wide but flat ellipse starts drawing but cannot complete at under 100px tall');
+var circCoarse = sandbox.thejawnCompanionCircleNew();
+var arcCoarse = circleTrail(400, 300, 150, 360, 12);
+for (var cn = 0; cn < arcCoarse.length; cn++) { sandbox.thejawnCompanionCircleAdd(circCoarse, arcCoarse[cn].x, arcCoarse[cn].y); }
+check(circCoarse.complete === true, 'a coarse trail that closes back on its start completes even under the 330-degree sweep: ' + circCoarse.sweep.toFixed(1));
 var softManual = sandbox.thejawnCompanionHomeTarget({left:100,top:100}, softAreas, { w:72,h:86,vw:800,vh:600,limit:0,bar:40, soft:[textBox] });
 check(softManual && softManual.spot.left === 100 && softManual.manual && softManual.manual.left === 100, 'a manual drop on text holds and counts');
 var gaze = sandbox.thejawnCompanionGaze({left:300,top:200,width:72,height:86}, 800, 600, 800, 600);

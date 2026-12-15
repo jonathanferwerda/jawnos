@@ -470,6 +470,9 @@ def save_layout(left, top, spots=None, manual=False):
 # native drag tracker; keep the thresholds in step.
 CIRCLE_START_DEG = 90.0
 CIRCLE_COMPLETE_DEG = 330.0
+# Closing the loop counts too: a coarse trail undershoots the heading
+# sweep, so returning near the start after this much sweep completes it.
+CIRCLE_CLOSE_DEG = 270.0
 CIRCLE_MIN_STEP = 4.0
 # Both box sides must reach this before a circle counts as readable.
 CIRCLE_MIN_SPAN = 100.0
@@ -512,10 +515,15 @@ def circle_add(state, x, y):
     span = max(box[2] - box[0], box[3] - box[1]) if box else 0.0
     if abs(state["sweep"]) >= CIRCLE_START_DEG and span >= CIRCLE_MIN_SPAN:
         state["started"] = True
-    if state["started"] and abs(state["sweep"]) >= CIRCLE_COMPLETE_DEG \
-            and box and box[2] - box[0] >= CIRCLE_MIN_SPAN \
+    if state["started"] and box \
+            and box[2] - box[0] >= CIRCLE_MIN_SPAN \
             and box[3] - box[1] >= CIRCLE_MIN_SPAN:
-        state["complete"] = True
+        sweep = abs(state["sweep"])
+        fx, fy = pts[0]
+        closed = sweep >= CIRCLE_CLOSE_DEG and math.hypot(float(x) - fx, float(y) - fy) \
+            <= max(30.0, min(box[2] - box[0], box[3] - box[1]) * 0.25)
+        if sweep >= CIRCLE_COMPLETE_DEG or closed:
+            state["complete"] = True
     return state
 
 
@@ -1455,13 +1463,14 @@ class FloatingJawn:
 
     def _on_face_release(self, _widget, _event):
         circled = self.circle if (self.circle and self.circle["complete"]) else None
+        if circled and self.drag and self.drag_moved:
+            # Hold the green circle a beat so the completion reads, then look.
+            self._circle_draw()
+            self.drag = None
+            GLib.timeout_add(650, self._circle_look_later, circled)
+            return True
         if self.circle and self.circle["started"]:
             self._circle_hide()
-        if circled and self.drag and self.drag_moved:
-            self.drag = None
-            self.circle = None
-            self._circle_look(circled)
-            return True
         if self.drag and self.drag_moved:
             _sx, _sy, ox, oy = self.drag
             duration = max(0.001, time.time() - self.drag_started_at)
@@ -1530,7 +1539,11 @@ class FloatingJawn:
                 win.set_keep_above(True)
                 win.set_type_hint(Gdk.WindowTypeHint.NOTIFICATION)
                 win.set_app_paintable(True)
+                visual = win.get_screen().get_rgba_visual()
+                if visual and win.get_screen().is_composited():
+                    win.set_visual(visual)
                 area = Gtk.DrawingArea()
+                area.set_app_paintable(True)
                 area.connect("draw", self._draw_circle)
                 win.add(area)
                 screen = win.get_screen()
@@ -1549,7 +1562,15 @@ class FloatingJawn:
         state = self.circle
         if not state:
             return False
-        cr.set_source_rgba(0.92, 0.96, 0.0, 1.0)
+        # Truly transparent where nothing is drawn: the popup must never
+        # hide the desktop behind an opaque fullscreen rectangle.
+        cr.set_operator(cairo.OPERATOR_CLEAR)
+        cr.paint()
+        cr.set_operator(cairo.OPERATOR_OVER)
+        if state.get("complete"):
+            cr.set_source_rgba(0.21, 0.83, 0.38, 1.0)
+        else:
+            cr.set_source_rgba(0.92, 0.96, 0.0, 1.0)
         cr.set_line_width(3)
         pts = state["points"]
         if len(pts) >= 2:
@@ -1573,11 +1594,17 @@ class FloatingJawn:
         except Exception:
             pass
 
+    def _circle_look_later(self, state):
+        self._circle_look(state)
+        return False
+
     def _circle_look(self, state):
         """A completed circle: snapshot its box and ask vision, off-thread.
 
-        The face and the drawing hide for the grab so neither is in the
-        picture; the answer lands in the speech bubble."""
+        The drawing and the face window hide only for the grab itself, so
+        neither is in the picture and neither stays hidden while vision
+        thinks; the face is back before the answer is even posted."""
+        self._circle_hide()
         box = circle_box(state)
         if box is None:
             return
@@ -1588,7 +1615,6 @@ class FloatingJawn:
             pass
         threading.Thread(target=self._circle_look_thread, args=(box,),
                          daemon=True).start()
-        GLib.timeout_add(5000, self._circle_reshow)
 
     def _circle_reshow(self):
         try:
@@ -1602,6 +1628,7 @@ class FloatingJawn:
         text = "I could not look at that just now."
         try:
             image = self._circle_capture(box)
+            GLib.idle_add(self._circle_reshow)
             if image:
                 answer = self.client.post_form(
                     "/manager/sound/wake/look", {"image": image}, timeout=90)

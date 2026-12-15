@@ -697,6 +697,9 @@ function thejawnCompanionCornerSpot(corner, w, h, vw, vh, limit, bar, showW, sho
    not inflate the sweep. Pure, so t/777 drives it in a node sandbox. */
 var THEJAWN_CIRCLE_START_DEG = 90;
 var THEJAWN_CIRCLE_COMPLETE_DEG = 330;
+/* Closing the loop counts too: a coarse trail undershoots the heading
+   sweep, so returning near the start after this much sweep completes it. */
+var THEJAWN_CIRCLE_CLOSE_DEG = 270;
 var THEJAWN_CIRCLE_MIN_STEP = 4;
 /* A circle worth reading needs room for text: both box sides at least
    this many pixels. Below it the gesture stays a plain drag. */
@@ -745,9 +748,16 @@ function thejawnCompanionCircleAdd(state, x, y) {
 	if (Math.abs(state.sweep) >= THEJAWN_CIRCLE_START_DEG && span >= THEJAWN_CIRCLE_MIN_SPAN) {
 		state.started = true;
 	}
-	if (state.started && Math.abs(state.sweep) >= THEJAWN_CIRCLE_COMPLETE_DEG
-		&& box && box.w >= THEJAWN_CIRCLE_MIN_SPAN && box.h >= THEJAWN_CIRCLE_MIN_SPAN) {
-		state.complete = true;
+	if (state.started && box && box.w >= THEJAWN_CIRCLE_MIN_SPAN && box.h >= THEJAWN_CIRCLE_MIN_SPAN) {
+		var sweep = Math.abs(state.sweep);
+		var first = pts[0];
+		var closeDx = px - first.x, closeDy = py - first.y;
+		var closed = sweep >= THEJAWN_CIRCLE_CLOSE_DEG
+			&& Math.sqrt(closeDx * closeDx + closeDy * closeDy)
+				<= Math.max(30, Math.min(box.w, box.h) * 0.25);
+		if (sweep >= THEJAWN_CIRCLE_COMPLETE_DEG || closed) {
+			state.complete = true;
+		}
 	}
 	return state;
 }
@@ -1519,13 +1529,15 @@ function thejawnCompanionToggle() {
 function thejawnCompanionCircleOverlayEl() {
 	var o = $('#thejawn_circle_overlay');
 	if (!o.length) {
-		o = $('<div id="thejawn_circle_overlay" style="position:fixed;left:0;top:0;right:0;bottom:0;pointer-events:none;z-index:10060"></div>');
+		o = $('<div id="thejawn_circle_overlay" style="position:fixed;left:0;top:0;right:0;bottom:0;background:transparent;pointer-events:none;z-index:10060"></div>');
 		$('body').append(o);
 	}
 	return o;
 }
 
 function thejawnCompanionCircleDraw(state) {
+	/* Yellow while being drawn, green once the circle completes. */
+	var ink = (state && state.complete) ? '#35d461' : '#fbea00';
 	var o = thejawnCompanionCircleOverlayEl();
 	var pts = (state && state.points) || [];
 	var points = '';
@@ -1534,12 +1546,12 @@ function thejawnCompanionCircleDraw(state) {
 	}
 	var svg = '<svg width="100%" height="100%" style="display:block">';
 	if (points) {
-		svg += '<polyline points="' + points + '" fill="none" stroke="#fbea00" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>';
+		svg += '<polyline points="' + points + '" fill="none" stroke="' + ink + '" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>';
 	}
 	var fit = thejawnCompanionCircleFit(pts);
 	if (fit) {
 		svg += '<circle cx="' + Math.round(fit.cx) + '" cy="' + Math.round(fit.cy)
-			+ '" r="' + Math.round(fit.r) + '" fill="none" stroke="#fbea00" stroke-width="3" stroke-dasharray="10 7"/>';
+			+ '" r="' + Math.round(fit.r) + '" fill="none" stroke="' + ink + '" stroke-width="3" stroke-dasharray="10 7"/>';
 	}
 	svg += '</svg>';
 	o.html(svg).show();
@@ -1655,11 +1667,19 @@ function thejawnCompanionArmDrag(el) {
 		thejawnCompanionSetFaceMood(el, thejawnCompanionHomeMood);
 		if (!thejawnCompanionHovering) { thejawnCompanionRefreshAttentive(); }
 		var circled = (circle && circle.complete) ? circle : null;
-		if (circle && circle.started) { thejawnCompanionCircleHide(); }
+		if (circle && circle.complete) {
+			/* Hold the green circle a beat so the completion reads, then look. */
+			thejawnCompanionCircleDraw(circle);
+			setTimeout(function () {
+				thejawnCompanionCircleHide();
+				thejawnCompanionCircleLook(el, circle);
+			}, 650);
+		}
+		else if (circle && circle.started) { thejawnCompanionCircleHide(); }
 		if (wasMoved) {
 			/* A completed circle is a look, not a drop: snapshot the circled
 			   area and answer in the bubble (see thejawnCompanionCircleLook). */
-			if (circled && thejawnCompanionCircleLook(el, circled)) {
+			if (circled) {
 				thejawnCompanionSuppressClickUntil = Date.now() + 350;
 				return;
 			}
