@@ -54,6 +54,8 @@ like($canvas, qr/ctx\.filter = blurPx > 0/, 'the glow blur is drawn through the 
 like($canvas, qr/^function healthCanvasApplyGaze\(svg, gx, gy\)/m, 'the canvas backend applies eye gaze from the data-gaze anchors');
 like($canvas, qr/^function healthCanvasAim\(svg, px, py\)/m, 'it aims the eyes from a pointer');
 like($canvas, qr/^function healthCanvasGazeReset\(svg\)/m, 'and resets them to centre');
+like($canvas, qr/healthCanvasViewBox\(svg\)/, 'the pointer aim maps through the viewBox');
+like($canvas, qr/svg\.querySelector\('\[data-gaze\]'\)/, 'anchoring on the first gaze dot for every figure and close-up');
 
 like($health, qr/<g class="health_art">/, 'the figure art is wrapped in an art group');
 like($health, qr/<g class="health_hits">/, 'the hit ellipses are wrapped in a hit group');
@@ -62,13 +64,18 @@ like($health, qr/var art = svg\.find\('\.health_art'\)/, 'glows and markers are 
 like($health, qr/health_body, #health_body_canvas/, 'the Guide pill stage hides the canvas with the body');
 like($health, qr/^function healthEye\(g, side, cx, gaze\)/m, 'the figure draws cartoon eyes with gaze anchors');
 like($health, qr/class="health_eye_white"/, 'with whites of the eye');
-like($health, qr/class="health_eye_iris"/, 'a blue-grey iris');
-like($health, qr/class="health_eye_pupil"/, 'a dark pupil');
+like($health, qr/'health_eye_iris'/, 'a blue-grey iris');
+like($health, qr/'health_eye_pupil'/, 'a dark pupil');
 like($health, qr/class="health_brow"/, 'cartoon brows');
 like($health, qr/class="health_mouth"/, 'a friendly smile');
 like($health, qr/data-gaze="' \+ name/, 'the iris, pupil and glints carry their eye');
 like($health, qr/healthBodyGazeAim\(e\.clientX, e\.clientY\)/, 'pointer moves aim the body eyes');
 like($health, qr/healthBodyGazeRest/, 'leaving the page or window rests them');
+like($health, qr/shoulderHalf = Math\.max\(shoulderHalf, headRx \* 1\.05\)/, 'the cartoon head never outgrows the shoulders');
+like($health, qr/^function healthGazeDot\(cls, name, bx, by, r, gx, gy, tx, ty\)/m, 'gaze dots are shared by the figure and close-ups');
+like($health, qr/healthGazeDot\('health_eye_iris', 'left', 84, 100, 7, gx, gy, 5, 4\.5\)/, 'the head close-up eyes track the pointer');
+like($health, qr/healthGazeDot\('health_eye_iris', 'close', 120, 108, 37, gx, gy, 22, 5\)/, 'the eye close-up tracks the pointer too');
+like($health, qr/region\.art\(view, profile, look\)/, 'close-up art receives the current gaze');
 
 like($page, qr/id="health_body_canvas"/, 'the template carries the sibling canvas');
 like($page, qr/#health #health_body_canvas\s*\{[^}]*position:\s*absolute/s, 'the canvas sits over the stage');
@@ -175,6 +182,18 @@ check(front.indexOf('cx="102.7"') >= 0 && centre.indexOf('cx="101"') >= 0,
 	'healthFigure places the iris at its base plus the gaze offset');
 check(front.indexOf('data-gaze="left"') >= 0 && front.indexOf('data-gaze="right"') >= 0,
 	'and tags both eyes for the pointer');
+var narrow = hctx.healthGeom({ height_cm: 150, weight_kg: 45, sex: 'female', age: 20 });
+check(narrow.shoulderHalf >= narrow.headRx * 1.05 - 0.001,
+	'the cartoon head is never wider than the shoulders');
+check(narrow.headRx > 20 && narrow.headRx < 24, 'the tuned head is round but not oversized');
+check(Math.abs(hctx.healthGeom(prof).headRy - 21) < 0.001, 'the normal head stays near its tuned height');
+var headArt = hctx.healthDetailRegions.head.art('front', prof, { x: 1, y: 0 });
+var eyeArt = hctx.healthDetailRegions.eye_left.art('front', prof, { x: -1, y: 0 });
+var headCentre = hctx.healthDetailRegions.head.art('front', prof, { x: 0, y: 0 });
+check(headArt.indexOf('data-gaze="left"') >= 0 && headArt.indexOf('cx="89"') >= 0
+	&& headCentre.indexOf('cx="84"') >= 0, 'the head close-up eyes slide with the gaze');
+check(eyeArt.indexOf('data-gaze="close"') >= 0 && eyeArt.indexOf('cx="98"') >= 0
+	&& eyeArt.indexOf('cx="109"') >= 0, 'the eye close-up iris, pupil and glints slide with the gaze');
 if (bad.length) { console.log(bad.join('\n')); process.exit(1); }
 console.log('ok');
 JS
@@ -210,7 +229,7 @@ for my $name (qw(chromium chromium-browser google-chrome google-chrome-stable)) 
 	if (defined $path && length $path && -x $path) { $chrome = $path; last; }
 }
 SKIP: {
-	skip 'chromium is not installed', 12 unless $chrome;
+	skip 'chromium is not installed', 13 unless $chrome;
 	my $smoke = <<'JS';
 (function () {
 	function report(obj) {
@@ -245,6 +264,10 @@ SKIP: {
 		var after = sums();
 		var reset = healthCanvasGazeReset(svg);
 		var back = iris ? Number(iris.getAttribute('cx')) : 0;
+		var rect = svg.getBoundingClientRect();
+		var aimedByPointer = healthCanvasAim(svg, rect.right + 200, rect.bottom);
+		var aimX = iris ? Number(iris.getAttribute('cx')) : 0;
+		var aimY = iris ? Number(iris.getAttribute('cy')) : 0;
 		report({
 			ok: !!ok, canvas: !!canvas, w: w, h: h, covered: covered,
 			painted: svg.classList.contains('health_canvas_on'),
@@ -253,7 +276,8 @@ SKIP: {
 			hitPointer: hit ? getComputedStyle(hit).pointerEvents : '',
 			clicked: clicked,
 			aimed: !!aimed, moved: moved, after: after, before: before,
-			reset: !!reset, back: back
+			reset: !!reset, back: back,
+			aimedByPointer: !!aimedByPointer, aimX: aimX, aimY: aimY
 		});
 	} catch (e) { report({ error: String(e && e.stack || e) }); }
 })();
@@ -309,6 +333,8 @@ JS
 		'pointer gaze slides the eye dot inside the white');
 	ok($d->{reset} && abs(($d->{back} || 0) - 110) < 0.01, 'gaze reset returns it to centre');
 	ok(($d->{after} || 0) != ($d->{before} || 0), 'the canvas repaints when the eyes move');
+	ok($d->{aimedByPointer} && ($d->{aimX} || 0) > 111 && ($d->{aimY} || 0) > 91,
+		'healthCanvasAim anchors on the gaze dot and aims the eyes at the pointer');
 }
 
 done_testing();

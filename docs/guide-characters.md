@@ -261,13 +261,15 @@ soft-circle glow support. `render_surface(profile, state, width, height)`
 accepts a raw detail/close-up SVG via `state["svg"]` as well.
 `desktop/tests/test_health_cairo.py` and `t/1627-health-canvas.t` cover it.
 
-The figure is drawn in the cartoon house style: a rounder, bigger head on the
-same chin line, bold 3.2-unit outlines, capsule limbs with thicker skin
-strokes and a soft ground shadow; big white eyes with a blue-grey iris, dark
-pupil, two glints and curved brows; a button nose, rosy cheeks and a wide
-smile; rounder ears, hands and feet, and hair (long fringe, short cap or
-curls, greyed by age) with a highlight. The head close-up, glasses and zone
-anchors follow the same proportions.
+The figure is drawn in the cartoon house style: a rounder head on the same
+chin line, bold 3.2-unit outlines, capsule limbs with thicker skin strokes
+and a soft ground shadow; big white eyes with a blue-grey iris, dark pupil,
+two glints and curved brows; a button nose, rosy cheeks and a wide smile;
+rounder ears, hands and feet, and hair (long fringe, short cap or curls,
+greyed by age) with a highlight. The head is kept slightly wider than tall,
+and a shoulder floor (`shoulderHalf >= headRx * 1.05`) stops it outgrowing the
+body on a short, slight or narrowly measured profile. The head close-up,
+glasses and zone anchors follow the same proportions.
 
 The cartoon eyes watch the pointer. `healthFigure` writes the iris, pupil and
 glints with `data-gaze`, `data-base-cx/cy` and their travel range;
@@ -278,8 +280,12 @@ together. `health.js` throttles `pointermove` to one frame per figure and
 rests the eyes at centre on `mouseleave` or window blur; reduced motion keeps
 them centred. The aim is stored on the svg, so a redraw from a feeling or a
 front/back switch keeps the eyes where the pointer was (the back view has no
-face). Native callers pass `gaze={"x": -1..1, "y": -1..1}` to
-`health_cairo.figure_svg` or `render_surface`.
+face). The head close-up and the deeper eye close-up use the same gaze dots,
+so their irises, pupils and glints follow the pointer too; `healthCanvasAim`
+anchors on the first gaze dot mapped through the viewBox, so one aim works for
+the whole body and the zoomed views alike. Native callers pass
+`gaze={"x": -1..1, "y": -1..1}` to `health_cairo.figure_svg` or
+`render_surface`.
 
 ## Raster characters
 

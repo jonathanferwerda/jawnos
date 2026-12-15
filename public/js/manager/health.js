@@ -767,11 +767,13 @@ function healthGeom(p) {
 	var propH = healthClamp(h / 175, 0.8, 1.18);
 	var headScale = healthClamp(1 + (1 - propH) * 0.45, 0.93, 1.1);
 	var stoop = age >= 68 ? 3 : (age >= 60 ? 1.5 : 0);
-	// Cartoon proportions: a bigger, rounder head sitting on the same chin
-	// line, so the shoulders, limbs and zone anchors stay where they were.
-	var headRy = (22 + (age > 60 ? 1 : 0)) * headScale;
-	var headRx = (24 + (age > 60 ? 1 : 0)) * headScale;
-	var headCy = 46 + stoop;
+	// Cartoon proportions: a rounder head sitting on the same chin line, so
+	// the shoulders, limbs and zone anchors stay where they were. It is only
+	// slightly wider than tall, and the shoulder floor below keeps the head
+	// from outgrowing the body on a short, narrow-shouldered profile.
+	var headRy = (21 + (age > 60 ? 1 : 0)) * headScale;
+	var headRx = (22.5 + (age > 60 ? 1 : 0)) * headScale;
+	var headCy = 47 + stoop;
 	var chinY = headCy + headRy + 2;
 	var neckTop = chinY - 4;
 	var shoulderY = chinY + 14 + stoop * 0.6;
@@ -795,6 +797,9 @@ function healthGeom(p) {
 	var shoulderHalf = shoulderWidth
 		? healthClamp((shoulderWidth / 2) * scale, 20, 46)
 		: 27 + (build - 1) * 10 + (sex === 'male' ? 4 : (sex === 'female' ? -2 : 0));
+	// Keep the cartoon head narrower than the shoulders even for a short,
+	// slight or narrowly measured profile.
+	shoulderHalf = Math.max(shoulderHalf, headRx * 1.05);
 	var chestHalf = shoulderHalf * 0.9;
 	var waistHalf = (16 + (build - 1) * 8) * (sex === 'female' ? 0.9 : 1);
 	// The curve of the belly the waist rides on, and the hair colour age
@@ -922,10 +927,21 @@ function healthFoot(x, y) {
 	return s;
 }
 
+/* A gaze dot: the iris, pupil or glint of a cartoon eye. It carries
+   data-gaze / data-base-cx / data-base-cy and its travel range so the pointer
+   gaze (healthCanvasApplyGaze) can slide it inside the white without
+   redrawing the figure; health_cairo computes the same cx/cy up front. */
+function healthGazeDot(cls, name, bx, by, r, gx, gy, tx, ty) {
+	var x = Math.round((bx + gx * tx) * 1000) / 1000;
+	var y = Math.round((by + gy * ty) * 1000) / 1000;
+	return '<circle class="' + cls + '" data-gaze="' + name
+		+ '" data-base-cx="' + bx + '" data-base-cy="' + by
+		+ '" data-gaze-range-x="' + tx + '" data-gaze-range-y="' + ty
+		+ '" cx="' + x + '" cy="' + y + '" r="' + r + '"></circle>';
+}
+
 /* One cartoon eye: a big white of the eye with a blue-grey iris, dark pupil
-   and two glints. The iris, pupil and glints carry data-gaze / data-base-cx /
-   data-base-cy so the pointer gaze (healthCanvasApplyGaze and the cairo
-   renderer) can slide them inside the white without redrawing the figure. */
+   and two glints. */
 function healthEye(g, side, cx, gaze) {
 	var ex = cx + side * 9;
 	var ey = g.headCy - 1;
@@ -934,12 +950,7 @@ function healthEye(g, side, cx, gaze) {
 	var tx = 1.7, ty = 2.0;
 	var name = side < 0 ? 'left' : 'right';
 	var dot = function(cls, bx, by, r) {
-		var x = Math.round((bx + gx * tx) * 1000) / 1000;
-		var y = Math.round((by + gy * ty) * 1000) / 1000;
-		return '<circle class="' + cls + '" data-gaze="' + name
-			+ '" data-base-cx="' + bx + '" data-base-cy="' + by
-			+ '" data-gaze-range-x="' + tx + '" data-gaze-range-y="' + ty
-			+ '" cx="' + x + '" cy="' + y + '" r="' + r + '"></circle>';
+		return healthGazeDot(cls, name, bx, by, r, gx, gy, tx, ty);
 	};
 	var s = '';
 	s += '<ellipse class="health_eye_white" cx="' + ex + '" cy="' + ey + '" rx="5.6" ry="6.2"></ellipse>';
@@ -1022,8 +1033,10 @@ function healthDetailPartFor(region, view, zone, part) {
 	return null;
 }
 
-function healthDetailHeadArt(view, profile) {
+function healthDetailHeadArt(view, profile, gaze) {
 	var hair = (healthGeom(profile || {}).hairColor) || '#7a4a28';
+	var gx = healthClamp(+((gaze && gaze.x) || 0), -1, 1);
+	var gy = healthClamp(+((gaze && gaze.y) || 0), -1, 1);
 	var s = '';
 	s += '<path class="health_figure" d="M 84 196 Q 82 236 60 252 Q 110 268 160 252 Q 138 236 136 196 Z"></path>';
 	s += '<ellipse class="health_figure" cx="46" cy="106" rx="11" ry="20"></ellipse>';
@@ -1036,12 +1049,12 @@ function healthDetailHeadArt(view, profile) {
 		s += '<path class="health_hair" fill="' + hair + '" d="M 50 86 Q 56 30 110 28 Q 164 30 170 86 Q 150 62 130 60 Q 110 72 90 60 Q 70 62 50 86 Z"></path>';
 		s += '<ellipse class="health_eye_white" cx="84" cy="100" rx="14" ry="13"></ellipse>';
 		s += '<ellipse class="health_eye_white" cx="136" cy="100" rx="14" ry="13"></ellipse>';
-		s += '<circle class="health_eye_iris" cx="84" cy="100" r="7"></circle>';
-		s += '<circle class="health_eye_iris" cx="136" cy="100" r="7"></circle>';
-		s += '<circle class="health_eye_pupil" cx="84" cy="100" r="3.4"></circle>';
-		s += '<circle class="health_eye_pupil" cx="136" cy="100" r="3.4"></circle>';
-		s += '<circle class="health_eye_glint" cx="86.4" cy="97.2" r="1.9"></circle>';
-		s += '<circle class="health_eye_glint" cx="138.4" cy="97.2" r="1.9"></circle>';
+		s += healthGazeDot('health_eye_iris', 'left', 84, 100, 7, gx, gy, 5, 4.5);
+		s += healthGazeDot('health_eye_iris', 'right', 136, 100, 7, gx, gy, 5, 4.5);
+		s += healthGazeDot('health_eye_pupil', 'left', 84, 100, 3.4, gx, gy, 5, 4.5);
+		s += healthGazeDot('health_eye_pupil', 'right', 136, 100, 3.4, gx, gy, 5, 4.5);
+		s += healthGazeDot('health_eye_glint', 'left', 86.4, 97.2, 1.9, gx, gy, 5, 4.5);
+		s += healthGazeDot('health_eye_glint', 'right', 138.4, 97.2, 1.9, gx, gy, 5, 4.5);
 		s += '<path class="health_feature_line" d="M 66 84 Q 84 74 102 84"></path>';
 		s += '<path class="health_feature_line" d="M 118 84 Q 136 74 154 84"></path>';
 		s += '<path class="health_feature_line" d="M 110 102 C 118 114 118 122 110 126 C 105 127 102 124 101 121"></path>';
@@ -1059,7 +1072,7 @@ var healthDetailHead = {
 	id: 'head',
 	label: 'Head and face',
 	viewBox: '0 0 220 270',
-	art: function(view, profile) { return healthDetailHeadArt(view, profile); },
+	art: function(view, profile, gaze) { return healthDetailHeadArt(view, profile, gaze); },
 	parts: [
 		healthDetailPart('scalp', 'Scalp', 'head', null, 110, 58, 56, 34, 'brain'),
 		healthDetailPart('face', 'Face', 'face', ['front'], 110, 120, 52, 44),
@@ -1396,12 +1409,15 @@ function healthDetailEye(side) {
 		label: word + ' eye',
 		parent: 'head',
 		viewBox: '0 0 240 200',
-		art: function() {
+		art: function(view, profile, gaze) {
+			var gx = healthClamp(+((gaze && gaze.x) || 0), -1, 1);
+			var gy = healthClamp(+((gaze && gaze.y) || 0), -1, 1);
 			return '<path style="fill:none;stroke:#5a3d2b;stroke-width:8;stroke-linecap:round" d="M 54 40 Q 120 12 186 40"></path>'
 				+ '<path class="health_figure" style="fill:#fff" d="M 34 108 Q 120 40 206 108 Q 120 172 34 108 Z"></path>'
-				+ '<circle cx="120" cy="108" r="37" style="fill:#6f93a8;stroke:#2a3a33;stroke-width:2"></circle>'
-				+ '<circle cx="120" cy="108" r="15" style="fill:#17201d"></circle>'
-				+ '<circle class="health_eye_glint" cx="131" cy="97" r="7"></circle>'
+				+ healthGazeDot('health_eye_iris', 'close', 120, 108, 37, gx, gy, 22, 5)
+				+ healthGazeDot('health_eye_pupil', 'close', 120, 108, 15, gx, gy, 22, 5)
+				+ healthGazeDot('health_eye_glint', 'close', 131, 97, 7, gx, gy, 22, 5)
+				+ healthGazeDot('health_eye_glint health_eye_glint_small', 'close', 109, 120, 2.5, gx, gy, 22, 5)
 				+ '<path style="fill:none;stroke:#2a3a33;stroke-width:4;stroke-linecap:round" d="M 34 108 Q 120 40 206 108"></path>'
 				+ '<path style="fill:none;stroke:#2a3a33;stroke-width:2.4;stroke-linecap:round" d="M 46 116 Q 120 158 194 116"></path>'
 				+ lashes
@@ -1977,9 +1993,10 @@ function healthDrawFigure(win) {
 		// appointment rings land on the finer part when they name one, and on
 		// the first part of their body zone when they were recorded whole.
 		svg.attr('viewBox', region.viewBox || '0 0 220 460');
+		var look = svg[0] && svg[0].__healthBodyGaze;
 		svg.html('<g class="health_art"><defs><filter id="health_blur" x="-60%" y="-60%" width="220%" height="220%">'
 			+ '<feGaussianBlur stdDeviation="7"></feGaussianBlur></filter></defs>'
-			+ region.art(view, profile) + '</g><g class="health_hits">'
+			+ region.art(view, profile, look) + '</g><g class="health_hits">'
 			+ healthDetailHits(region, view) + '</g>');
 		var art = svg.find('.health_art');
 		$.each(glow, function(i, e) {

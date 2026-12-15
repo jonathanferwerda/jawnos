@@ -123,6 +123,17 @@ class HealthCairoTest(unittest.TestCase):
         centre = health_cairo.figure_svg(self.PROFILE, "front")
         self.assertIn('cx="101"', centre)
 
+    def test_head_ratio_never_outgrows_narrow_shoulders(self):
+        g = health_cairo.health_geom({
+            "height_cm": 150, "weight_kg": 45, "sex": "female", "age": 20,
+        })
+        self.assertGreaterEqual(g["shoulderHalf"], g["headRx"] * 1.05 - 0.001)
+        self.assertGreater(g["headRx"], 20.0)
+        self.assertLess(g["headRx"], 24.0)
+        normal = health_cairo.health_geom(self.PROFILE)
+        self.assertAlmostEqual(normal["headRy"], 21.0)
+        self.assertAlmostEqual(normal["chinY"], 70.0)
+
     def test_gaze_changes_rendered_pixels(self):
         right = health_cairo.render_surface(
             self.PROFILE, {"gaze": {"x": 1, "y": 0}}, 220, 460)

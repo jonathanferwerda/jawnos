@@ -431,12 +431,32 @@ function healthCanvasAim(svg, px, py) {
 	var rect = null;
 	try { rect = svg.getBoundingClientRect ? svg.getBoundingClientRect() : null; } catch (e) { rect = null; }
 	if (!rect || !(rect.width > 0) || !(rect.height > 0)) { return false; }
-	var vw = window.innerWidth || 0;
-	var ax = rect.left + rect.width / 2;
-	// The eyes sit in the head, about a tenth of the way down the figure.
-	var ay = rect.top + rect.height * 0.12;
-	var spanX = Math.max(120, Math.min(vw * 0.22, 360));
-	var spanY = Math.max(90, Math.min(rect.height * 0.7, 320));
+	var vb = healthCanvasViewBox(svg);
+	var scale = Math.min(rect.width / vb.w, rect.height / vb.h);
+	if (!(scale > 0)) { scale = 1; }
+	var left = rect.left + (rect.width - vb.w * scale) / 2;
+	var top = rect.top + (rect.height - vb.h * scale) / 2;
+	// Anchor on the first gaze dot (the left eye), mapped through the viewBox.
+	// That keeps the same aim working for the whole body and for the zoomed
+	// head and eye close-ups, which centre their eyes differently.
+	var ax = left + (0.5 * vb.w - vb.x) * scale;
+	var ay = top + (0.35 * vb.h - vb.y) * scale;
+	var node = null;
+	try { node = svg.querySelector ? svg.querySelector('[data-gaze]') : null; } catch (e) { node = null; }
+	if (node && node.getAttribute) {
+		var rawX = node.getAttribute('data-base-cx');
+		var rawY = node.getAttribute('data-base-cy');
+		var bx = parseFloat(rawX);
+		var by = parseFloat(rawY);
+		if (rawX !== null && rawY !== null && isFinite(bx) && isFinite(by)) {
+			ax = left + (bx - vb.x) * scale;
+			ay = top + (by - vb.y) * scale;
+		}
+	}
+	var renderedW = vb.w * scale;
+	var renderedH = vb.h * scale;
+	var spanX = Math.max(90, Math.min(renderedW * 0.9, 360));
+	var spanY = Math.max(70, Math.min(renderedH * 0.65, 320));
 	var gx = healthCanvasClamp(((Number(px) || ax) - ax) / spanX * 1.4, -1, 1);
 	var gy = healthCanvasClamp(((Number(py) || ay) - ay) / spanY * 1.4, -1, 1);
 	return healthCanvasGazeSet(svg, gx, gy);

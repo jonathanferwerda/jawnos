@@ -121,11 +121,13 @@ def health_geom(profile):
     prop_h = _clamp(h / 175.0, 0.8, 1.18)
     head_scale = _clamp(1.0 + (1.0 - prop_h) * 0.45, 0.93, 1.1)
     stoop = 3.0 if age >= 68 else (1.5 if age >= 60 else 0.0)
-    # Cartoon proportions: a bigger, rounder head on the same chin line, so
-    # the shoulders, limbs and zone anchors stay where they were.
-    head_ry = (22.0 + (1.0 if age > 60 else 0.0)) * head_scale
-    head_rx = (24.0 + (1.0 if age > 60 else 0.0)) * head_scale
-    head_cy = 46.0 + stoop
+    # Cartoon proportions: a rounder head on the same chin line, so the
+    # shoulders, limbs and zone anchors stay where they were. It is only
+    # slightly wider than tall, and the shoulder floor below keeps the head
+    # from outgrowing the body on a short, narrow-shouldered profile.
+    head_ry = (21.0 + (1.0 if age > 60 else 0.0)) * head_scale
+    head_rx = (22.5 + (1.0 if age > 60 else 0.0)) * head_scale
+    head_cy = 47.0 + stoop
     chin_y = head_cy + head_ry + 2.0
     neck_top = chin_y - 4.0
     shoulder_y = chin_y + 14.0 + stoop * 0.6
@@ -151,6 +153,9 @@ def health_geom(profile):
     else:
         shoulder_half = (27.0 + (build - 1.0) * 10.0
                          + (4.0 if sex == "male" else (-2.0 if sex == "female" else 0.0)))
+    # Keep the cartoon head narrower than the shoulders even for a short,
+    # slight or narrowly measured profile.
+    shoulder_half = max(shoulder_half, head_rx * 1.05)
     chest_half = shoulder_half * 0.9
     waist_half = (16.0 + (build - 1.0) * 8.0) * (0.9 if sex == "female" else 1.0)
     belly = _clamp((build - 1.0) * 10.0, -2.0, 11.0)
