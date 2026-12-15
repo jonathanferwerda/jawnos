@@ -43,7 +43,7 @@ require 'JawnOS/Domain/Recall.pm';
 my $now = timelocal(0, 0, 15, 2, 11, 125) * 1000;
 
 my @appts;
-my @person_apps = qw(casey_blake dana_lee);
+my @person_apps = qw(casey_blake dana_lee jim_eastman al_eastman);
 my @sql;
 
 local *subs::db_query = sub {
@@ -77,7 +77,13 @@ local *subs::guide_resolve_target = sub {
 	my $key = lc($text // '');
 	$key =~ s/^\s+|\s+$//g;
 	my %app = (programming => 'programming', water => 'water', vape => 'vape', home => 'home', riverside => 'riverside');
-	my %person = (casey => 'casey_blake', 'casey blake' => 'casey_blake');
+	my %person = (
+		casey => 'casey_blake', 'casey blake' => 'casey_blake',
+		'jim eastman' => 'jim_eastman', 'al eastman' => 'al_eastman',
+	);
+	if (($opts{'kind'} // '') eq 'person' && $key eq 'jam eastman') {
+		return { ok => 0, reason => 'ambiguous', candidates => [ { app => 'jim_eastman', name => 'Jim Eastman', score => 30 } ] };
+	}
 	my %map = (($opts{'kind'} // '') eq 'person') ? %person : %app;
 	return { ok => 1, target => { app => $map{$key}, name => ucfirst($key) } } if $map{$key};
 	return { ok => 0, reason => 'none', candidates => [] };
@@ -105,6 +111,10 @@ local *subs::period_bounds = sub {
 		my $next = $index + 1;
 		my $end = timelocal(0, 0, 0, 1, $next % 12, int($next / 12)) * 1000;
 		return ($begin, $end, 0);
+	}
+	if ($unit eq 'year') {
+		my $y = $lt[5] + 1900;
+		return (timelocal(0, 0, 0, 1, 0, $y) * 1000, timelocal(0, 0, 0, 1, 0, $y + 1) * 1000, 0);
 	}
 	return ();
 };
@@ -228,6 +238,32 @@ sub answer {
 	ok($r && $r->{'handled'}, 'a two-app total for all time answers');
 	is($r->{'speech'}, 'You spent 12 hours on Home and Riverside in total.',
 		'home 1h + 10h running and riverside 1h; the note is not counted');
+}
+
+# ------------------------------------------------------------ time spent with a person
+{
+	@appts = (
+		{ app => 'jim_eastman', type => 'stop', timestamp => $now - 2 * 3600000, duration => '-1800000' },
+		{ app => 'jim_eastman', type => 'stop', timestamp => $now - 3600000,     duration => '-1800000' },
+		{ app => 'al_eastman',  type => 'stop', timestamp => $now - 1800000,     duration => '-7200000' },
+	);
+	my $r = answer('how much time have i spent with jim eastman this year');
+	ok($r && $r->{'handled'}, 'the time-with-person question answers');
+	is($r->{'mode'}, 'time', 'in time mode');
+	is($r->{'person'} // '', 'jim_eastman', 'naming Jim Eastman');
+	is($r->{'seconds'}, 3600, 'summing only Jim\'s rows, not Al\'s');
+	is($r->{'speech'}, 'You spent 1 hour with Jim Eastman this year.',
+		'speaking with the person, not on the app');
+	my $act = &subs::voice_recall_action(
+		{ mode => 'time', person => 'jim eastman', period => 'this year' },
+		{ chip_id => 'device123' },
+	);
+	ok($act && $act->{'handled'}, 'the structured person field reaches the resolver');
+	is($act->{'speech'}, 'You spent 1 hour with Jim Eastman this year.',
+		'and builds the spent-with sentence from the person field');
+	ok(!defined answer('how much time have i spent with jam eastman this year'),
+		'a near-miss person name declines rather than guessing');
+	@appts = ();
 }
 
 # ------------------------------------------------------------ friends

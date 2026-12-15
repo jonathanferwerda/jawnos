@@ -129,6 +129,9 @@ w({ uuid => 'bill-3', movement => 'advance', account => 'accounts_payable', app 
 w({ movement => 'refund', account => 'cash', app => 'food', vendor => 'corner shop', total => 15, amount => 15, timestamp => ts(2026, 11, 4, 10) });
 w({ movement => 'transfer', account => 'cash', app => 'transfer', total => -300, amount => -300, timestamp => ts(2026, 11, 3, 10) });
 w({ movement => 'transfer', account => 'bank', app => 'transfer', total => 300, amount => 300, timestamp => ts(2026, 11, 3, 10) });
+# An older expense at a slug vendor: the "ham hardware" / "last transaction"
+# fixture, outside the trailing year so earlier questions are unaffected.
+w({ movement => 'expense', account => 'libro_chequing', app => 'computer_repair', vendor => 'home_hardware', item => 'vga_cable', total => -9.04, amount => -9.04, timestamp => ts(2025, 7, 3, 10) });
 
 $db->query("insert into ledger_accounts (uuid, code, name, type, normal, app, parent, active) values ('la-1000','1000','Cash','asset','debit','cash','','1'), ('la-4000','4000','Revenue','income','credit','salary','','1'), ('la-5000','5000','Food','expense','debit','food','','1')");
 $db->query("insert into journal (uuid, entry_uuid, timestamp, account_code, debit, credit, currency, memo, source_uuid, source_kind, app, account) values ('j1','e1',?,'1000',100,0,'CAD','','','warehouse','salary','cash'), ('j2','e1',?,'4000',0,100,'CAD','','','warehouse','salary','cash'), ('j3','e2',?,'5000',25.5,0,'CAD','','','warehouse','food','cash'), ('j4','e2',?,'1000',0,25.5,'CAD','','','warehouse','food','cash')",
@@ -220,6 +223,75 @@ $db->query("insert into guide_turn (uuid, timestamp, surface, question, answer, 
 	my $fast = eval { &subs::guide_turn_action_fast({ question => 'Break my spending down by vendor this month.' }) };
 	is($fast->{'action'} // '', 'accounting_query', 'a labelled accounting turn makes the same question fast');
 	is($fast->{'params'}->{'mode'} // '', 'breakdown', 'with the mode the extractor settled');
+}
+
+# ------------------------------------------------------------ last transaction at a spoken vendor
+{
+	my $vendor = &subs::guide_resolve_vendor('ham hardware');
+	ok($vendor && $vendor->{'ok'}, 'the spoken ham hardware resolves to a vendor');
+	is($vendor->{'target'}->{'vendor'} // '', 'home_hardware', 'to the canonical home_hardware key');
+	is($vendor->{'target'}->{'name'} // '', 'Home Hardware', 'and its display name');
+	my $none = &subs::guide_resolve_vendor('zzznope');
+	ok(!$none->{'ok'}, 'an unknown vendor does not resolve');
+	is($none->{'reason'} // '', 'none', 'with reason none');
+}
+{
+	my $p = &subs::_voice_funnel_accounting_params('What was my last transaction at ham hardware?', {});
+	ok($p && ref $p eq 'HASH', 'the last-transaction question parses');
+	is($p->{'mode'} // '', 'statement', 'as a statement');
+	is($p->{'vendor'} // '', 'ham hardware', 'keeping ham hardware without question punctuation');
+	is($p->{'period'} // '', 'all time', 'defaulting to all time');
+	is($p->{'count'} // 0, 1, 'and one line');
+
+	my $q = &subs::_voice_funnel_accounting_params('What was my most recent purchase at ham hardware last month?', {});
+	is($q->{'mode'} // '', 'statement', 'a most-recent purchase is a statement too');
+	is($q->{'period'} // '', 'last month', 'an explicit period is kept over all time');
+	is($q->{'vendor'} // '', 'ham hardware', 'and the vendor is still clean');
+	is($q->{'count'} // 0, 1, 'with one row');
+}
+{
+	my $rule = &subs::guide_turn_action_rule({ question => 'What was my last transaction at ham hardware?' });
+	is($rule->{'action'} // '', 'accounting_query', 'the Guide rule routes the last transaction to accounting');
+	is($rule->{'params'}->{'mode'} // '', 'statement', 'in statement mode');
+	is($rule->{'params'}->{'vendor'} // '', 'ham hardware', 'with the spoken vendor');
+	is($rule->{'params'}->{'period'} // '', 'all time', 'over all time');
+	is($rule->{'params'}->{'count'} // 0, 1, 'and one line');
+
+	my $r = &subs::voice_funnel_accounting_answer('What was my last transaction at ham hardware?', { chip_id => $device });
+	ok($r && $r->{'handled'} && ($r->{'kind'} // '') eq 'accounting', 'the watch fast path answers it');
+	like($r->{'speech'} // '', qr/Jul 03, 2025 Home Hardware -\$9\.04/, 'naming the date, formatted vendor and amount');
+	like($r->{'speech'} // '', qr/vga_cable/, 'and the item');
+	unlike($r->{'speech'} // '', qr/No transactions/, 'never the empty this-month answer');
+
+	my $ans = &subs::guide_accounting_answer({ mode => 'statement', vendor => 'ham hardware', period => 'all time', count => 1 });
+	ok($ans && $ans->{'ok'}, 'the accounting answer resolves the spoken vendor');
+	like($ans->{'speech'} // '', qr/Jul 03, 2025 Home Hardware -\$9\.04/, 'with the same readable line');
+}
+{
+	package FakeVendorRows;
+	sub new { bless { rows => $_[1] }, $_[0] }
+	sub hashes { return $_[0]->{'rows'} }
+	package main;
+	{
+		no warnings 'redefine';
+		local *subs::db_query = sub {
+			my ($sql) = @_;
+			if ($sql =~ /distinct vendor from warehouse/) {
+				return FakeVendorRows->new([ { vendor => 'home_hardware' }, { vendor => 'home_hardwares' } ]);
+			}
+			return FakeVendorRows->new([]);
+		};
+		my $amb = &subs::guide_resolve_vendor('ham hardware');
+		ok(!$amb->{'ok'}, 'two near vendors are not silently picked');
+		is($amb->{'reason'} // '', 'ambiguous', 'the resolver reports ambiguous');
+		my $ans = &subs::guide_accounting_answer({ mode => 'statement', vendor => 'ham hardware', period => 'all time' });
+		like($ans->{'speech'} // '', qr/No transactions all time/, 'an ambiguous vendor matches nothing rather than guessing one');
+	}
+}
+{
+	my $wh = &subs::guide_warehouse_answer({ mode => 'purchases', vendor => 'ham hardware', period => 'last year' });
+	ok($wh && $wh->{'ok'}, 'warehouse purchases resolves the same spoken vendor');
+	like($wh->{'speech'} // '', qr/At Home Hardware last year: 1 purchase totaling \$9\.04/, 'and names the canonical vendor');
 }
 
 done_testing();

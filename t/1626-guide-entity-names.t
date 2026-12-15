@@ -28,7 +28,7 @@ my ($fh, $dbfile) = tempfile('jawnos-entity-names-XXXXXX', TMPDIR => 1, UNLINK =
 close $fh;
 my $sql = Mojo::SQLite->new('sqlite:' . $dbfile);
 my $db  = $sql->db;
-$db->query('create table appointments (uuid text, app text, model text, type text, timestamp text, duration text, total text, quantity text, amount text, unit text, measures text, server_time text, source text, account text, movement text, data text, item text, vendor text, file text, warranty text, notes text)');
+$db->query('create table appointments (uuid text, app text, model text, type text, subtype text, timestamp text, stop_timestamp text, duration text, total text, quantity text, amount text, unit text, measures text, server_time text, source text, account text, movement text, data text, item text, vendor text, file text, warranty text, notes text)');
 $db->query('create table settings (setting text, value text, timestamp text, id integer primary key autoincrement, app text, server_time text, device text, browser_tab_id text, uuid text, ost text, subsetting text)');
 $db->query('create table people (uuid text, name text, privilege text, status text, created text, ost text, server_time text, app text, roles text, pin_hash text, pin_salt text, pin_set_at text, till_token_hash text, till_token_at text)');
 $db->query('create table roles (uuid text, name text, department text, permissions text, builtin integer, server_time text)');
@@ -131,6 +131,11 @@ $r = &subs::guide_resolve_target('Al Eastman', kind => 'person');
 ok($r->{'ok'}, 'Al Eastman resolves');
 is($r->{'target'}->{'app'} // '', 'al_eastman', 'to the Al Eastman person app');
 
+$r = &subs::guide_resolve_target('Jam Eastman', kind => 'person');
+ok(!$r->{'ok'}, 'Jam Eastman is a near miss and is not silently resolved');
+is($r->{'reason'} // '', 'ambiguous', 'the near miss is reported as ambiguous');
+is($r->{'candidates'}->[0]->{'app'} // '', 'jim_eastman', 'with Jim Eastman offered first as the likely correction');
+
 foreach my $name ('jim eastman', 'jimmy eastman', 'jimmie eastman', 'james eastman') {
 	my $hit = &subs::guide_resolve_target($name, kind => 'person');
 	ok($hit->{'ok'}, "$name resolves");
@@ -226,7 +231,7 @@ like($eastman_answer->{'speech'} // '', qr/Which one did you mean\?/, 'and which
 	my $when_text = sub {
 		my ($ms) = @_;
 		my $s = localtime($ms / 1000)->strftime('%A %B %d, %Y at %I:%M%p');
-		$s =~ s/\b0(\d:)/$1:/;
+		$s =~ s/\b0(\d):/$1:/;
 		$s =~ s/(\d)([AP]M)\b/$1 $2/;
 		return $s;
 	};
@@ -253,6 +258,34 @@ like($eastman_answer->{'speech'} // '', qr/Which one did you mean\?/, 'and which
 
 	my $unknown_hist = &subs::voice_funnel_history_answer('when did i last see nobody nowhere', { chip_id => 'x' });
 	ok(!defined $unknown_hist, 'an unknown history name returns undef');
+
+	# The recall time-with-person read uses the same resolver: Jim's own
+	# duration is summed, Al's larger row is never included, and the near miss
+	# declines instead of guessing Jim.
+	# Close the two older open Jim starts first so only the new duration falls
+	# inside today; the older rows are history visits, not running sessions.
+	appointment_row('jim_eastman', 'stop', $now - 29 * $day, '-1000', 'close old Jim start');
+	appointment_row('jim_eastman', 'stop', $now - 4 * $day, '-1000', 'close later Jim start');
+	appointment_row('jim_eastman', 'stop', $now - 3600000, '-7200000', 'Jim focused session');
+	appointment_row('al_eastman', 'stop', $now - 1800000, '-10800000', 'Al longer session');
+	require 'JawnOS/Domain/Recall.pm';
+	my $recall = &subs::voice_recall_answer('how much time have i spent with jim eastman today', { chip_id => 'x' });
+	ok($recall && $recall->{'handled'}, 'the recall time-with-person question answers');
+	is($recall->{'mode'} // '', 'time', 'in time mode');
+	is($recall->{'seconds'} // -1, 7200, 'totalling Jim\'s own appointment duration only');
+	is($recall->{'person'} // '', 'jim_eastman', 'and naming Jim Eastman as the person');
+	is($recall->{'speech'}, 'You spent 2 hours with Jim Eastman today.', 'speaking with, not on');
+	my $recall_jam = &subs::voice_recall_answer('how much time have i spent with jam eastman today', { chip_id => 'x' });
+	ok(!defined $recall_jam, 'the Jam Eastman near miss declines rather than guessing');
+
+	my $rule = &subs::guide_turn_action_rule({ question => 'How much time have I spent with Jim Eastman this year?' });
+	is($rule->{'action'} // '', 'recall', 'the Guide rule fast-routes a clear time-with-person question');
+	is($rule->{'params'}->{'mode'} // '', 'time', 'in time mode');
+	is($rule->{'params'}->{'person'} // '', 'jim eastman', 'with the spoken person');
+	is($rule->{'params'}->{'period'} // '', 'this year', 'and the period');
+	my $jam_rule = eval { &subs::guide_turn_action_rule({ question => 'How much time have I spent with Jam Eastman this year?' }) };
+	ok(!$jam_rule || ($jam_rule->{'action'} // '') ne 'recall',
+		'the near-miss Jam Eastman does not fast-route to recall');
 }
 
 done_testing();

@@ -252,11 +252,27 @@ sub guide_warehouse_answer {
 		my $vendor = $clean->($args->{'vendor'});
 		return { ok => 0, error => 'Name the vendor to read its purchases.' } unless length $vendor;
 		my ($begin, $end, $label) = _guide_warehouse_period_bounds($clean->($args->{'period'}), $anchor);
-		my $like = '%' . join('%', split /[\s_]+/, lc $vendor) . '%';
+		my $canonical = $vendor;
+		my $vendor_name = eval { &subs::format_name(eval { &subs::unformat_name($vendor) } || $vendor) } || $vendor;
+		my $resolved_vendor = 0;
+		my $resolved = eval { &subs::guide_resolve_vendor($vendor) };
+		if (ref $resolved eq 'HASH' && $resolved->{'ok'}
+			&& ref $resolved->{'target'} eq 'HASH'
+			&& length($resolved->{'target'}->{'vendor'} // '')) {
+			$canonical = $resolved->{'target'}->{'vendor'};
+			$vendor_name = $resolved->{'target'}->{'name'} // $vendor_name;
+			$resolved_vendor = 1;
+		}
+		elsif (ref $resolved eq 'HASH' && ($resolved->{'reason'} // '') eq 'ambiguous') {
+			return { ok => 0, error => 'I could not tell which vendor you meant.' };
+		}
+		my ($vendor_sql, $vendor_arg) = $resolved_vendor
+			? ('lower(vendor) = ?', lc $canonical)
+			: ('lower(vendor) like ?', '%' . join('%', split /[\s_]+/, lc $canonical) . '%');
 		my $rows = eval {
 			&subs::db_query(
-				"select item, total, timestamp from warehouse where kind = 'money' and type = 'transaction' and movement = 'expense' and cast(timestamp as integer) >= ? and cast(timestamp as integer) < ? and lower(vendor) like ? order by cast(timestamp as integer) desc",
-				$begin, $end, $like)->hashes;
+				"select item, total, timestamp from warehouse where kind = 'money' and type = 'transaction' and movement = 'expense' and cast(timestamp as integer) >= ? and cast(timestamp as integer) < ? and $vendor_sql order by cast(timestamp as integer) desc",
+				$begin, $end, $vendor_arg)->hashes;
 		} || [];
 		my ($n, $total) = (0, 0);
 		my (%seen, @items);
@@ -267,7 +283,6 @@ sub guide_warehouse_answer {
 			$it =~ s/^\s+|\s+$//g;
 			push @items, _guide_warehouse_name($it) if length $it && !$seen{ lc $it }++ && @items < 8;
 		}
-		my $vendor_name = eval { &subs::format_name(eval { &subs::unformat_name($vendor) } || $vendor) } || $vendor;
 		my $speech = 'At ' . $vendor_name . ' ' . $label . ': ' . $n . ' purchase' . ($n == 1 ? '' : 's') . ' totaling ' . &subs::price_formatter($total);
 		$speech .= ' (' . join(', ', @items) . ')' if @items;
 		return { ok => 1, speech => $speech . '.' };

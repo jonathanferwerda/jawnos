@@ -649,7 +649,7 @@ my %voice_funnel_history_not = map { $_ => 1 } qw(
 
 sub _voice_funnel_when($ts) {
 	my $when = localtime($ts / 1000)->strftime('%A %B %d, %Y at %I:%M%p');
-	$when =~ s/\b0(\d:)/$1:/;
+	$when =~ s/\b0(\d):/$1:/;
 	$when =~ s/(\d)([AP]M)\b/$1 $2/;
 	return $when;
 }
@@ -2291,6 +2291,8 @@ sub _voice_funnel_accounting_params {
 		&& $low !~ /\b(?:statement|breakdown|income|refund|transfer|payable|bills?|schedule|invoices?|receivables?|payments?)\b/) {
 		return undef;
 	}
+	my $last_shape = $low =~ /\b(?:last|latest|recent|most\s+recent)\s+(?:transactions?|purchases?|expenses?|payments?)\b/
+		&& $low =~ /\b(?:last|latest|recent|most\s+recent)\s+(?:transaction|purchase|expense|payment)\s+(?:at|from|to)\b/;
 	my $trigger = $low =~ /\bstatement\b|\bbreakdown\b|\bincome\b|\brefund|\btransfer/
 		|| $low =~ /\bbills?\b.*\b(?:due|owed|owe|unpaid|open)\b|\bwhat do i owe\b|\bpayables?\b/
 		|| $low =~ /\bschedule\b|\bnext bill\b|\bwhen\b.*\bdue\b|\bupcoming bills?\b/
@@ -2302,6 +2304,7 @@ sub _voice_funnel_accounting_params {
 		|| $low =~ /\bby (?:vendor|account|category|project|item)\b/
 		|| $low =~ /\btransactions?\b.*\b(?:transactions|statement|lines)\b/
 		|| $low =~ /\bshow\b.*\btransactions?\b/ || $low =~ /\btransactions?\b.*\bfor\b/
+		|| $last_shape
 		|| $low =~ /\bbiggest\b.*\bexpenses?\b|\blargest\b.*\bexpenses?\b/
 		|| $low =~ /\bearned\b|\bget paid\b|\bmoney in\b/;
 	return undef unless $trigger;
@@ -2310,7 +2313,10 @@ sub _voice_funnel_accounting_params {
 
 	# The shape of the answer.
 	my $mode;
-	if ($low =~ /\btrial balance\b/) {
+	if ($last_shape) {
+		$mode = 'statement';
+	}
+	elsif ($low =~ /\btrial balance\b/) {
 		$mode = 'trial';
 	}
 	elsif ($low =~ /\breceivables?\b|\bwho owes me\b|\b owed to me\b|\binvoices?\b/) {
@@ -2397,9 +2403,13 @@ sub _voice_funnel_accounting_params {
 
 	# The vendor, the category app and the project, as spoken.
 	my $vendor;
-	$vendor = $1 if $low =~ /\b(?:at|to|from) (?:the )?(.+?)(?=\s+(?:this|last|today|yesterday|in)\b|\s*[?.!]*$)/ && $mode =~ /^(?:statement|payments|income|refunds|schedule|bills|breakdown|compare|average|biggest)$/;
+	if ($mode =~ /^(?:statement|payments|income|refunds|schedule|bills|breakdown|compare|average|biggest)$/) {
+		my ($v) = $low =~ /\b(?:at|to|from) (?:the )?(.+?)(?=\s+(?:this|last|today|yesterday|in)\b|\s*[?.!]*$)/;
+		$vendor = $v if defined $v;
+	}
 	if (defined $vendor) {
 		$vendor =~ s/^(?:the|my|our)\s+//;
+		$vendor =~ s/\s*[?.!,;:]+\s*$//;
 		$vendor =~ s/^\s+|\s+$//g;
 		$args->{'vendor'} = $vendor if length $vendor;
 	}
@@ -2420,6 +2430,7 @@ sub _voice_funnel_accounting_params {
 
 	# The window, in the period words the structured answer reads.
 	my $per = _voice_funnel_fast_period($low);
+	my $explicit_period = $per ? 1 : 0;
 	if ($per) {
 		if ($per->{'last_n'}) {
 			$args->{'period'} = 'the last ' . $per->{'count'} . ' ' . $per->{'length'} . 's';
@@ -2441,9 +2452,19 @@ sub _voice_funnel_accounting_params {
 		}
 	}
 
+	# A "last transaction at <vendor>" is the newest single row across all
+	# time unless a period was spoken; a trailing "?" never joins the vendor.
+	if ($last_shape && !$explicit_period && !defined $args->{'period'}) {
+		$args->{'period'} = 'all time';
+	}
+
 	# How many statement lines were asked for.
 	if ($mode eq 'statement' && $low =~ /\b(?:last|latest|recent)\s+([0-9]+)\b|\b([0-9]+)\s+(?:transactions?|lines?)\b/) {
 		$args->{'count'} = $1 // $2;
+	}
+	if ($mode eq 'statement' && $last_shape && !defined $args->{'count'}
+		&& $low =~ /\b(?:last|latest|recent|most\s+recent)\s+(?:transaction|purchase|expense|payment)\b/) {
+		$args->{'count'} = 1;
 	}
 
 	return $args;

@@ -320,6 +320,14 @@ sub spend_plan {
 		'an unrelated "how much" is not caught');
 	is(spend_plan('how many cigarettes did I smoke this year?'), undef,
 		'a count with no spend word is not caught');
+	is(spend_plan('how much time have I spent with Jam Eastman this year?'), undef,
+		'a time-with-person question is not a spend total');
+	is(spend_plan('how many hours have I spent with Jim Eastman this year?'), undef,
+		'a how-many-hours question is not a spend total');
+	is(spend_plan('how much time did I spend at the gym this year?'), undef,
+		'a time-spent question is not a spend total');
+	is(spend_plan('how much did I spend at the hardware store this year?')->{'params'}{'vendor'},
+		'hardware store', 'a real spend-at-vendor question still plans');
 }
 
 # ---------------------------------------------------- the money action/route

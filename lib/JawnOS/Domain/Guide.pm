@@ -304,6 +304,144 @@ sub guide_resolve_target {
 	return { ok => 0, reason => 'ambiguous', candidates => \@candidates };
 }
 
+# Resolve a spoken or typed vendor name against the vendors the house actually
+# keeps (distinct non-empty vendor values in warehouse and appointments). Spoken
+# or ASR names can be near-misses ("ham hardware" for home_hardware), so the
+# comparison is token-wise with a consonant skeleton and edit-distance score,
+# similar to the people resolver. Only one clear winner is accepted; a tie or a
+# near-tie is ambiguous and never guessed.
+sub guide_resolve_vendor {
+	my ($text) = @_;
+	$text = '' unless defined $text && !ref $text;
+	$text =~ s/^\s+|\s+$//g;
+	return { ok => 0, reason => 'none', candidates => [] } unless length $text;
+	my $norm = sub {
+		my ($s) = @_;
+		$s = lc(defined $s ? "$s" : '');
+		$s =~ s/&/ and /g;
+		$s =~ s/[^a-z0-9]+/ /g;
+		$s =~ s/\s+/ /g;
+		$s =~ s/^\s+|\s+$//g;
+		$s =~ s/^the //;
+		return $s;
+	};
+	my $compact = sub {
+		my ($s) = @_;
+		$s = defined $s ? "$s" : '';
+		$s =~ s/\s+//g;
+		return $s;
+	};
+	my $skeleton = sub {
+		my ($s) = @_;
+		$s = $compact->($s);
+		$s =~ s/[aeiouy]//g;
+		$s =~ s/(.)\1+/$1/g;
+		return $s;
+	};
+	my $token_score = sub {
+		my ($a, $b) = @_;
+		return 0 unless defined $a && defined $b && length $a && length $b;
+		return 1.0 if $a eq $b;
+		if (length($a) >= 3 && length($b) >= 3) {
+			return 0.8 if index($a, $b) == 0 || index($b, $a) == 0;
+		}
+		my $sa = $skeleton->($a);
+		my $sb = $skeleton->($b);
+		if (length($sa) && $sa eq $sb && substr($a, 0, 1) eq substr($b, 0, 1)) {
+			return 0.9;
+		}
+		my $min = length($a) < length($b) ? length($a) : length($b);
+		my $d = &guide_name_distance($a, $b);
+		return 0.8 if $min >= 3 && $d <= 1;
+		return 0.6 if $min >= 5 && $d <= 2;
+		return 0;
+	};
+	my %seen_vendor;
+	my @vendor_rows;
+	foreach my $table (qw(warehouse appointments)) {
+		my $rows = eval {
+			&subs::db_query("select distinct vendor from $table where vendor is not null and trim(vendor) != ''")->hashes;
+		} || [];
+		if (ref $rows ne 'ARRAY') {
+			my $array = eval { $rows->to_array };
+			$rows = ref $array eq 'ARRAY' ? $array : [];
+		}
+		push @vendor_rows, @{$rows};
+	}
+	my $aka = eval { &guide_aka_read() } || {};
+	my $alias_map = eval { &guide_aliases_read() } || {};
+	my $qn = $norm->($text);
+	return { ok => 0, reason => 'none', candidates => [] } unless length $qn;
+	my $qc = $compact->($qn);
+	my $qsk = $skeleton->($qn);
+	my @candidates;
+	foreach my $row (@vendor_rows) {
+		next unless ref $row eq 'HASH';
+		my $vendor = $row->{'vendor'} // '';
+		$vendor =~ s/^\s+|\s+$//g;
+		next unless length $vendor && !$seen_vendor{$vendor}++;
+		my $name = eval { &subs::format_name($vendor) } || $vendor;
+		my @aliases = ($vendor, $name, @{ $aka->{$vendor} || [] });
+		foreach my $key (keys %{$alias_map}) {
+			my $entry = $alias_map->{$key};
+			next unless ref $entry eq 'HASH';
+			next unless (($entry->{'vendor'} // '') eq $vendor)
+				|| (($entry->{'app'} // '') eq $vendor);
+			push @aliases, $key;
+		}
+		my ($best, $how) = (0, '');
+		foreach my $raw (@aliases) {
+			next unless defined $raw && length $raw;
+			my $an = $norm->($raw);
+			next unless length $an;
+			my ($score, $label) = (0, '');
+			if ($an eq $qn || $compact->($an) eq $qc) {
+				($score, $label) = (100, 'exact');
+			}
+			else {
+				my @qa = split /\s+/, $qn;
+				my @aa = split /\s+/, $an;
+				if (@qa == @aa) {
+					my ($sum, $ok) = (0, 1);
+					foreach my $i (0 .. $#qa) {
+						my $ts = $token_score->($qa[$i], $aa[$i]);
+						if ($ts <= 0) { $ok = 0; last; }
+						$sum += $ts;
+					}
+					if ($ok) {
+						my $s = int(0.5 + 90 * ($sum / scalar @qa));
+						($score, $label) = ($s, 'fuzzy') if $s > $score;
+					}
+				}
+				if (length($qsk) >= 3 && $qsk eq $skeleton->($an)) {
+					($score, $label) = (75, 'near') if 75 > $score;
+				}
+			}
+			if ($score > $best) { ($best, $how) = ($score, $label); }
+		}
+		next unless $best > 0;
+		push @candidates, {
+			kind => 'vendor', vendor => $vendor, name => $name,
+			score => $best, how => $how,
+		};
+	}
+	@candidates = sort {
+		$b->{'score'} <=> $a->{'score'}
+			|| lc($a->{'name'} || '') cmp lc($b->{'name'} || '')
+			|| $a->{'vendor'} cmp $b->{'vendor'}
+	} @candidates;
+	my @kept = grep { ($_->{'score'} || 0) >= 60 } @candidates;
+	return { ok => 0, reason => 'none', candidates => [] } unless @kept;
+	my $top = $kept[0];
+	my $ties = grep { ($_->{'score'} || 0) == ($top->{'score'} || 0) } @kept;
+	if ($ties > 1 || (@kept > 1 && $top->{'score'} - $kept[1]->{'score'} < 10)) {
+		my @amb = grep { ($top->{'score'} - ($_->{'score'} || 0)) < 10 } @kept;
+		splice @amb, 12 if @amb > 12;
+		return { ok => 0, reason => 'ambiguous', candidates => \@amb };
+	}
+	return { ok => 1, target => $top, candidates => \@kept };
+}
+
 # The social people are settings rows (`pos` or `mab` = person), not the
 # `people` table's device accounts. One read builds the whole picture: every
 # app's effective construct, the settings uuid each device copy carries, and
@@ -3810,6 +3948,37 @@ sub guide_turn_action_rule {
 	$opts = {} unless ref $opts eq 'HASH';
 	my $question = defined $opts->{'question'} ? "$opts->{'question'}" : '';
 	return undef unless length $question;
+	# A clear time-with-person question is a recall read: "how much time have I
+	# spent with Jim Eastman this year" goes straight to the recall tool without
+	# a model. Only a person that resolves to one target qualifies; an ambiguous
+	# or near-miss name stays with the model instead of guessing.
+	if ($question =~ /\bhow\s+(?:much\s+time|many\s+(?:hours?|minutes?|seconds?))\b.*\b(?:spen[dt]|spending)\b.*\bwith\s+(.+)$/i) {
+		my $tail = lc $1;
+		$tail =~ s/[?.!,;:]+\s*$//;
+		$tail =~ s/^\s+|\s+$//g;
+		my $period = eval { &subs::_recall_period_word($tail) } || '';
+		if (length $period) {
+			my $person = $tail;
+			if ($period eq 'all') {
+				$person =~ s/\s+(?:all[\s-]*time|in\s+total|ever|all)\s*$//;
+			}
+			else {
+				$person =~ s/\s+\Q$period\E\s*$//;
+			}
+			$person =~ s/^\s+|\s+$//g;
+			if (length $person) {
+				my $res = eval { &guide_resolve_target($person, kind => 'person') } || {};
+				if (ref $res eq 'HASH' && $res->{'ok'}
+					&& ref $res->{'target'} eq 'HASH'
+					&& length($res->{'target'}->{'app'} // '')) {
+					return { action => 'recall', params => {
+						mode => 'time', person => $person,
+						period => ($period eq 'all' ? 'all time' : $period),
+					} };
+				}
+			}
+		}
+	}
 	# The inventory panel and the warehouse shelf, read by the voice
 	# funnel's own parsers: a question that settles on one app or item, one
 	# period and one shape ("how many hours of programming three weeks
@@ -3913,6 +4082,22 @@ sub guide_turn_action_rule {
 	# to the model (t/600 pins that decline), and the accounting reads
 	# reach the screen through the learned fast path below once a labelled
 	# turn has taught them, exactly as the money figures do.
+	# A "last transaction at <vendor>" question is one statement row over all
+	# time, not a money figure: settle it here so a model cannot default the
+	# period to this month or the count to five. Its own nouns ("transaction",
+	# "expense") are also write-intent words, so the write guard runs on the
+	# sentence with those read nouns masked out.
+	my $last_txn = eval { &subs::_voice_funnel_accounting_params($question, {}) };
+	if (ref $last_txn eq 'HASH'
+		&& ($last_txn->{'mode'} // '') eq 'statement'
+		&& ($last_txn->{'count'} // 0) == 1
+		&& ($last_txn->{'period'} // '') eq 'all time'
+		&& length($last_txn->{'vendor'} // '')) {
+		my $guard = lc $question;
+		$guard =~ s/\b(?:transactions?|expenses?|purchases?|payments?)\b//g;
+		return { action => 'accounting_query', params => $last_txn }
+			unless &_guide_write_intent($guard);
+	}
 	return undef if &_guide_write_intent($question);
 	my $flat = lc $question;
 	$flat =~ s/[^a-z0-9\s]//g;

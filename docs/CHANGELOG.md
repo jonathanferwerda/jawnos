@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-15
 
+- v0.1.6115 - Guide: resolve vendors, time-with-person, and fix doubled clock colon
 - v0.1.6114 - downloads: the app release names 0.118.438 (jawnos-app-1436-0.118.438.apk)
 - v0.1.6113 - padlock: each fingerprint button writes only to its own status line
 - v0.1.6112 - desktop: Qt polls for manager updates; a repo-run desktop restarts itself onto new Python

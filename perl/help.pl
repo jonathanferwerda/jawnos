@@ -1976,6 +1976,13 @@ sub money_spend_plan {
 	$flat =~ s/\s+/ /g;
 	$flat =~ s/^\s+|\s+$//g;
 	return undef unless $flat =~ /\b(?:spend|spends|spent|spending)\b/;
+	# A time-with-person question is not a spend total: "how much time have I
+	# spent with Jim Eastman this year" must never plan the money read.
+	return undef if $flat =~ /\bhow\s+much\s+time\b/;
+	return undef if $flat =~ /\bhow\s+many\s+(?:hours?|minutes?|seconds?|days?|weeks?|months?|years?)\b/;
+	return undef if $flat =~ /\btime\b.*\b(?:spend|spends|spent|spending)\b/;
+	return undef if $flat =~ /\bhow\s+long\b.*\b(?:spend|spends|spent|spending)\b/;
+	return undef if $flat =~ /\b(?:spend|spends|spent|spending)\b.*\bwith\b/;
 	return undef if _data_plan_write_intent($flat);
 	# An approved action rule is read_only by validation and answers with no
 	# model. It is consulted after the write guard, like the data planner, so a

@@ -94,6 +94,9 @@ sub _recall_ask_text($action) {
 		return length $app ? "what's the longest i've spent $app" : '';
 	}
 	if ($mode eq 'time') {
+		if (!length $app && length $person && length $period) {
+			return "how much time did i spend with $person $period";
+		}
 		return (length $app && length $period) ? "how much time did i spend on $app $period" : '';
 	}
 	if ($mode eq 'pace') {
@@ -271,7 +274,7 @@ sub _recall_time_spent($low, $device, $now) {
 		|| $done || $been;
 	my $period = &_recall_period_word($low);
 	return undef unless length $period;
-	my $entity;
+	my ($entity, $prep);
 	if ($been) {
 		# "how much programming have I been doing" puts the app before the
 		# auxiliaries; "how much time have I been programming" puts it after.
@@ -282,36 +285,46 @@ sub _recall_time_spent($low, $device, $now) {
 		if ($low =~ /\bhow\s+much\s+(.+?)\s+have\s+(?:i|we)\s+done\b/s) { $entity = $1; }
 	}
 	else {
-		if ($low =~ /\bspen[dt]\s+(?:doing\s+)?(?:on|with|in)\s+(.+?)\s*$/s) { $entity = $1; }
+		if ($low =~ /\bspen[dt]\s+(?:doing\s+)?(on|with|in)\s+(.+?)\s*$/s) { $prep = $1; $entity = $2; }
 		elsif ($low =~ /\bspen[dt]\s+(.+?)\s*$/s) { $entity = $1; }
-		elsif ($low =~ /\bspending\s+(?:on|with|in)\s+(.+?)\s*$/s) { $entity = $1; }
+		elsif ($low =~ /\bspending\s+(on|with|in)\s+(.+?)\s*$/s) { $prep = $1; $entity = $2; }
 		elsif ($low =~ /\bspending\s+(.+?)\s*$/s) { $entity = $1; }
 	}
 	return undef unless defined $entity && length $entity;
-	$entity =~ s/\s+(?:this|last)\s+(?:week|month|year)\s*$//;
+	$entity =~ s/\s+(?:this|last)\s+(?:year|month|week)\s*$//;
 	$entity =~ s/\s+(?:today|yesterday)\s*$//;
 	$entity =~ s/\s+(?:all[\s-]*time|in\s+total|ever|all)\s*$//;
 	$entity =~ s/^\s*(?:the|my|our|time|doing|spending|working\s+on)\s+//;
 	$entity =~ s/\s+$//;
 	return undef unless length $entity;
-	# One app, or several joined by "and"/"," for a combined total. The whole
-	# phrase is tried first, so an app whose own name carries "and" (Riverside Gas
-	# and Variety) is not split.
-	my @parts = grep { length } map { my $p = $_; $p =~ s/^\s+|\s+$//g; $p }
-		split /\s+and\s+|\s*,\s*|\s*\+\s*/i, $entity;
+	my $person = (defined $prep && $prep eq 'with') ? 1 : 0;
 	my @apps;
-	if (scalar @parts > 1) {
-		my @resolved = map { &_recall_resolve_app($_, $device) } @parts;
-		if (!grep { !length } @resolved) {
-			my %distinct;
-			@resolved = grep { !$distinct{$_}++ } @resolved;
-			@apps = @resolved if scalar @resolved > 1;
-		}
+	if ($person) {
+		# "spent with <person>" names a person, never an app; an ambiguous or
+		# unknown name declines so the Guide can ask rather than guess.
+		my $who = &_recall_resolve_person($entity, $device);
+		return undef unless length $who;
+		@apps = ($who);
 	}
-	unless (@apps) {
-		my $whole = &_recall_resolve_app($entity, $device);
-		return undef unless length $whole;
-		@apps = ($whole);
+	else {
+		# One app, or several joined by "and"/"," for a combined total. The whole
+		# phrase is tried first, so an app whose own name carries "and" (Riverside Gas
+		# and Variety) is not split.
+		my @parts = grep { length } map { my $p = $_; $p =~ s/^\s+|\s+$//g; $p }
+			split /\s+and\s+|\s*,\s*|\s*\+\s*/i, $entity;
+		if (scalar @parts > 1) {
+			my @resolved = map { &_recall_resolve_app($_, $device) } @parts;
+			if (!grep { !length } @resolved) {
+				my %distinct;
+				@resolved = grep { !$distinct{$_}++ } @resolved;
+				@apps = @resolved if scalar @resolved > 1;
+			}
+		}
+		unless (@apps) {
+			my $whole = &_recall_resolve_app($entity, $device);
+			return undef unless length $whole;
+			@apps = ($whole);
+		}
 	}
 	my %seen_app;
 	@apps = grep { !$seen_app{$_}++ } @apps;
@@ -346,8 +359,14 @@ sub _recall_time_spent($low, $device, $now) {
 	my @labels = map { &_recall_app_name($_) } @apps;
 	my $label = @labels == 1 ? $labels[0] : &_recall_list(@labels);
 	my $when = $period eq 'all' ? 'in total' : $period;
-	my $speech = 'You spent ' . &_recall_duration_words($total) . ' on ' . $label . ' ' . $when . '.';
-	return { handled => 1, kind => 'recall', mode => 'time', app => join(',', @apps), seconds => int($total / 1000), speech => $speech };
+	my $speech = 'You spent ' . &_recall_duration_words($total)
+		. ($person ? ' with ' : ' on ') . $label . ' ' . $when . '.';
+	my %answer = (
+		handled => 1, kind => 'recall', mode => 'time',
+		app => join(',', @apps), seconds => int($total / 1000), speech => $speech,
+	);
+	$answer{'person'} = $apps[0] if $person;
+	return \%answer;
 }
 
 # "Who are my friends?" - the person apps whose relationship setting is friend.
@@ -761,6 +780,8 @@ sub _recall_app_name($app) {
 
 # A period named in the question, in the bounds helper's vocabulary.
 sub _recall_period_word($low) {
+	return 'last year' if $low =~ /\blast\s+year\b/;
+	return 'this year' if $low =~ /\bthis\s+year\b/;
 	return 'last month' if $low =~ /\blast\s+month\b/;
 	return 'this month' if $low =~ /\bthis\s+month\b/;
 	return 'last week' if $low =~ /\blast\s+week\b/;
@@ -803,6 +824,13 @@ sub _recall_period_bounds($period, $now) {
 	elsif ($period eq 'last month') {
 		my ($this) = &subs::period_bounds('month', $now);
 		($begin, $end) = &subs::period_bounds('month', $this - 1);
+	}
+	elsif ($period eq 'this year') {
+		($begin, $end) = &subs::period_bounds('year', $now);
+	}
+	elsif ($period eq 'last year') {
+		my ($this) = &subs::period_bounds('year', $now);
+		($begin, $end) = &subs::period_bounds('year', $this - 1);
 	}
 	return unless defined $begin && defined $end;
 	return ($begin, $end);

@@ -115,10 +115,24 @@ sub _guide_accounting_rows {
 		}
 	}
 	if (defined $filters->{'vendor'} && length $filters->{'vendor'}) {
-		my @tokens = grep { length } split /[\s_]+/, lc $filters->{'vendor'};
-		if (@tokens) {
-			$where .= ' and lower(vendor) like ?';
-			push @args, '%' . join('%', @tokens) . '%';
+		my $resolved = eval { &subs::guide_resolve_vendor($filters->{'vendor'}) };
+		if (ref $resolved eq 'HASH' && $resolved->{'ok'}
+			&& ref $resolved->{'target'} eq 'HASH'
+			&& length($resolved->{'target'}->{'vendor'} // '')) {
+			$where .= ' and vendor = ?';
+			push @args, $resolved->{'target'}->{'vendor'};
+		}
+		elsif (ref $resolved eq 'HASH' && ($resolved->{'reason'} // '') eq 'ambiguous') {
+			# Several vendors fit the spoken words: match none rather than
+			# silently choosing one or broadening to every vendor.
+			$where .= ' and 1 = 0';
+		}
+		else {
+			my @tokens = grep { length } split /[\s_]+/, lc $filters->{'vendor'};
+			if (@tokens) {
+				$where .= ' and lower(vendor) like ?';
+				push @args, '%' . join('%', @tokens) . '%';
+			}
 		}
 	}
 	my $rows = eval {
@@ -213,7 +227,12 @@ sub _guide_accounting_payables {
 sub _guide_accounting_line {
 	my ($row) = @_;
 	my $total = ($row->{'total'} // 0) + 0;
-	my $what = ($row->{'vendor'} // '') ne '' ? $row->{'vendor'}
+	my $vendor = $row->{'vendor'} // '';
+	if (length $vendor && $vendor =~ /_/) {
+		my $formatted = eval { &subs::format_name($vendor) };
+		$vendor = $formatted if defined $formatted && length $formatted;
+	}
+	my $what = $vendor ne '' ? $vendor
 		: ($row->{'item'} // '') ne '' ? $row->{'item'}
 		: ($row->{'app'} // '') ne '' ? $row->{'app'} : ($row->{'movement'} // 'transaction');
 	my $text = _guide_accounting_when($row->{'timestamp'}) . ' ' . $what . ' ' . _guide_accounting_money($total);
@@ -347,13 +366,25 @@ sub guide_accounting_answer {
 		$list = [ grep { ref $_ eq 'HASH' } @{$list} ];
 		my $vendor_words = lc($clean->($args->{'vendor'}));
 		if (length $vendor_words) {
-			my @tokens = grep { length } split /[\s_]+/, $vendor_words;
-			$list = [ grep {
-				my $hay = lc(join ' ', ($_->{'vendor'} // ''), ($_->{'item'} // ''), ($_->{'app'} // ''));
-				my $ok = 1;
-				$ok = 0 if grep { index($hay, $_) < 0 } @tokens;
-				$ok;
-			} @{$list} ];
+			my $resolved = eval { &subs::guide_resolve_vendor($vendor_words) };
+			if (ref $resolved eq 'HASH' && $resolved->{'ok'}
+				&& ref $resolved->{'target'} eq 'HASH'
+				&& length($resolved->{'target'}->{'vendor'} // '')) {
+				my $want = lc($resolved->{'target'}->{'vendor'});
+				$list = [ grep { lc($_->{'vendor'} // '') eq $want } @{$list} ];
+			}
+			elsif (ref $resolved eq 'HASH' && ($resolved->{'reason'} // '') eq 'ambiguous') {
+				$list = [];
+			}
+			else {
+				my @tokens = grep { length } split /[\s_]+/, $vendor_words;
+				$list = [ grep {
+					my $hay = lc(join ' ', ($_->{'vendor'} // ''), ($_->{'item'} // ''), ($_->{'app'} // ''));
+					my $ok = 1;
+					$ok = 0 if grep { index($hay, $_) < 0 } @tokens;
+					$ok;
+				} @{$list} ];
+			}
 			return { ok => 1, speech => 'No bill schedule for ' . $clean->($args->{'vendor'}) . '.' } unless @{$list};
 		}
 		return { ok => 1, speech => 'No bill schedules are set.' } unless @{$list};
@@ -395,8 +426,20 @@ sub guide_accounting_answer {
 		my $payables = _guide_accounting_payables($anchor);
 		my @rows = @{ $payables->{'rows'} || [] };
 		if (length $vendor_words) {
-			my $needle = lc $vendor_words;
-			@rows = grep { lc($_->{'vendor'} // '') =~ /\Q$needle\E/ } @rows;
+			my $resolved = eval { &subs::guide_resolve_vendor($vendor_words) };
+			if (ref $resolved eq 'HASH' && $resolved->{'ok'}
+				&& ref $resolved->{'target'} eq 'HASH'
+				&& length($resolved->{'target'}->{'vendor'} // '')) {
+				my $want = lc($resolved->{'target'}->{'vendor'});
+				@rows = grep { lc($_->{'vendor'} // '') eq $want } @rows;
+			}
+			elsif (ref $resolved eq 'HASH' && ($resolved->{'reason'} // '') eq 'ambiguous') {
+				@rows = ();
+			}
+			else {
+				my $needle = lc $vendor_words;
+				@rows = grep { lc($_->{'vendor'} // '') =~ /\Q$needle\E/ } @rows;
+			}
 		}
 		return { ok => 1, speech => 'Nothing is owed on open bills.' } unless @rows;
 		my $total = 0;

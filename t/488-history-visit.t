@@ -21,6 +21,7 @@ use Test::More;
 use JawnOSTest;
 use Mojo::SQLite;
 use Time::Piece;
+use Time::Local qw(timelocal);
 
 binmode Test::More->builder->output,         ':encoding(UTF-8)';
 binmode Test::More->builder->failure_output, ':encoding(UTF-8)';
@@ -107,7 +108,7 @@ person_row('someone_two', 'Someone', 'p-someone-two');
 my $when = sub {
 	my ($ms) = @_;
 	my $s = localtime($ms / 1000)->strftime('%A %B %d, %Y at %I:%M%p');
-	$s =~ s/\b0(\d:)/$1:/;
+	$s =~ s/\b0(\d):/$1:/;
 	$s =~ s/(\d)([AP]M)\b/$1 $2/;
 	return $s;
 };
@@ -132,6 +133,9 @@ my $when = sub {
 	like($last->{'speech'}, qr/^You last saw Alex Morgan on /, 'the speech names the person');
 	like($last->{'speech'}, qr/\Q@{[ $when->($ts{'last'}) ]}\E/, 'last is the most recent past row');
 	unlike($last->{'speech'}, qr/\Q@{[ $when->($ts{'next'}) ]}\E/, 'a future row is never last');
+	unlike($last->{'speech'}, qr/\d::\d/, 'the spoken date never doubles the colon in a clock time');
+	like(&subs::_voice_funnel_when(timelocal(0, 48, 13, 7, 10, 126) * 1000),
+		qr/ at 1:48 PM\z/, 'a single-digit hour keeps one colon and a space before PM');
 
 	# ------------------------------------------------------------ next
 	my $next = &subs::voice_funnel_history_answer('when is the next time i see alex morgan', { chip_id => 'x' });
