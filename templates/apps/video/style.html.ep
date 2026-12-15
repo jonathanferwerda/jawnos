@@ -30,6 +30,16 @@
 			   it; it is the answer to a hover and must never sit under them */
 			z-index: 30;
 		}
+		/* Over the picture and the tools alike: the hover handler lifts the
+		   preview and its label out of the bar (whose stacking context, at
+		   the bar's z-index, trapped them under the corner thumbnail at
+		   z-index 1200) into the container, where this z-index - above the
+		   thumbnail's 1200 and the subtitle overlay's 1300 - is what lets
+		   them always be seen. */
+		#<%= $miss %>_position_preview,
+		#<%= $miss %>_position_preview_info {
+			z-index: 1400;
+		}
 		#<%= $miss %>_back {
 			position: absolute;
 			left: 220px;

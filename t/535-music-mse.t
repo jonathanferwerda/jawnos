@@ -91,6 +91,8 @@ like($mse, qr/'width:' \+ \(vr\.width \/ zoom_o\) \+ 'px;height:' \+ \(vr\.heigh
 	'and sizes the pin in the overlay own lengths, not viewport pixels');
 unlike($mse, qr/left:' \+ \(vr\.left - pr\.left - \(parent\.clientLeft/,
 	'no pin path still applies the raw rect difference inside a zoomed window');
+like($style, qr/#<%= \$miss %>_position_preview,\s*\n\s*#<%= \$miss %>_position_preview_info \{\s*\n\s*z-index: 1400;/,
+	'the seek preview and its label sit over the corner thumbnail (1200) and the subtitle overlay (1300)');
 
 # --- the renderer's own frame census ----------------------------------------
 like($mse, qr/typeof o\.requestVideoFrameCallback !== 'function'/,

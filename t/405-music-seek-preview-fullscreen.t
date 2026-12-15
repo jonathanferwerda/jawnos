@@ -12,7 +12,12 @@
 #            lengths inside its contents while the pointer stays in viewport
 #            pixels, so the placement is worked out in viewport pixels and
 #            divided by that zoom for the CSS lengths, or the preview stands
-#            up and left of the pointer on a zoomed-out window.
+#            up and left of the pointer on a zoomed-out window. The preview
+#            keeps a consistent height above the seek bar (anchored to the
+#            bar's top edge, not the pointer), and the hover lifts it out of
+#            the bar into the container so its z-index can sit over the
+#            picture and the tools instead of being trapped in the bar's
+#            stacking context beneath the corner thumbnail.
 
 use strict;
 use warnings;
@@ -58,6 +63,23 @@ like($hover, qr/'left': \(left \/ preview_zoom\), 'top': \(top \/ preview_zoom\)
 	'the CSS lengths are the viewport placement divided by the zoom');
 like($hover, qr/'top': \(\(top - 20\) \/ preview_zoom\)/, 'and the time label follows the same conversion');
 unlike($hover, qr/\{ 'position': 'fixed', 'left': left,/, 'no preview path still sets the raw viewport numbers');
+
+# The preview keeps a consistent height above the seek bar: anchored to the
+# bar's own top edge, not the pointer's y, which rose and fell inside the bar.
+like($hover, qr/var top = \(\(bar_rect && isFinite\(bar_rect\.top\)\) \? bar_rect\.top : m\['y'\]\) - vh - 10;/,
+	'the preview top is anchored to the seek bar top edge');
+unlike($hover, qr/var top = m\['y'\] - vh - 10;/, 'and no longer follows the pointer height in the bar');
+
+# Always seen: inside the bar the preview's z-index is trapped in the bar's
+# stacking context (z-index 16, under the corner thumbnail's 1200), so the
+# hover lifts it and its label into the container, where the stylesheet's
+# z-index competes with the picture's directly.
+like($hover, qr/var preview_host = \$\('#<%= \$miss %>_container'\)\[0\];/,
+	'the hover finds the container the preview is lifted into');
+like($hover, qr/preview_el\.parentNode !== preview_host\) \{ preview_host\.appendChild\(preview_el\); \}/,
+	'and moves the preview there');
+like($hover, qr/preview_info_el\.parentNode !== preview_host\) \{ preview_host\.appendChild\(preview_info_el\); \}/,
+	'and its time label with it');
 
 # A remote Music window has no element of its own for the peer's track. Its
 # seek preview asks the host for that file's frame over the relay, at the

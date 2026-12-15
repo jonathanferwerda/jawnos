@@ -1124,7 +1124,25 @@
 				if ((left) < wl) {
 					left = (wl);
 				}
-				var top = m['y'] - vh - 10;
+				// The preview keeps a consistent height above the seek bar
+				// itself, wherever in the bar the pointer rests - anchored to
+				// the bar's top edge, not to the pointer's y (which moved it
+				// up and down as the pointer crossed the bar).
+				var top = ((bar_rect && isFinite(bar_rect.top)) ? bar_rect.top : m['y']) - vh - 10;
+				// The preview must always be seen, over the picture and the
+				// tools alike. Inside the player bar its z-index is trapped in
+				// the bar's own stacking context (the bar sits at z-index 16,
+				// under the corner thumbnail's 1200), so no z-index of its own
+				// could lift it over the video. Move it and its time label up
+				// to the container, where their z-index (style.html.ep) competes
+				// with the picture's directly; fixed placement is unaffected.
+				var preview_host = $('#<%= $miss %>_container')[0];
+				if (preview_host) {
+					var preview_el = $('#<%= $miss %>_position_preview')[0];
+					var preview_info_el = $('#<%= $miss %>_position_preview_info')[0];
+					if (preview_el && preview_el.parentNode !== preview_host) { preview_host.appendChild(preview_el); }
+					if (preview_info_el && preview_info_el.parentNode !== preview_host) { preview_host.appendChild(preview_info_el); }
+				}
 				
 				var v = document.getElementById('<%= $id %>');
 				clearTimeout(v.positionPreviewHiderTimeout);
