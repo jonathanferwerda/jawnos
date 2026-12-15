@@ -23,6 +23,8 @@ like($controller, qr{sub companion_overlay_reading}, 'the overlay state is one r
 like($controller, qr{thejawn_companion_status}, 'the reading follows the status setting');
 like($controller, qr{guide_character_partial}, 'the reading uses the house character partial');
 like($controller, qr{\?state=1|param\('state'\)}, 'the native window can ask for JSON');
+like($controller, qr{version => scalar\(eval \{ &subs::jawn_version\(\) \} // ''\)}, 'the state carries the jawnos version so an update reloads the overlay');
+like($controller, qr{cache_control\('no-store, max-age=0'\)}, 'the overlay page and its scripts are never cached by the phone WebView');
 
 my $overlay = read_file("$root/templates/persona/overlay.html.ep");
 my $mt = Mojo::Template->new;
@@ -58,6 +60,7 @@ unlike($js, qr{thejawnOverlayLayoutTick|thejawnOverlayVoiceTick},
 unlike($js, qr{thejawnOverlayBlockedSince}, 'a blocked face moves without the old settle delay');
 like($js, qr{thejawnOverlayLastMove < 300}, 'the move throttle is short enough to feel immediate');
 like($js, qr{/manager/sound/wake/companion\?state=1}, 'the overlay follows the Health change');
+like($js, qr{state\.version \|\| ''}, 'the overlay reloads when the jawnos version changes, so a new renderer arrives');
 like($js, qr{JawnCompanion}, 'the overlay talks to the native window');
 like($js, qr{window\.jawnOverlayFallback}, 'the native window can ask for the local recorder');
 like($js, qr{JawnRecorder\.available}, 'it only records when the phone grants the microphone');

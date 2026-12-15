@@ -137,6 +137,46 @@ class RecordBindingTest(unittest.TestCase):
         self.assertNotIn("XRecordFreeContext(", src)
 
 
+class InterceptCallbackTest(unittest.TestCase):
+    """The XRecord callback receives (closure, data), in that order.
+
+    libXtst declares XRecordInterceptProc as (XPointer closure,
+    XRecordInterceptData *data). Swapping the two made data_ptr the NULL
+    closure on every event, so the floating face's eyes never moved.
+    """
+
+    def test_intercept_fields_match_the_c_structure(self):
+        self.assertEqual(
+            [name for name, _ in pointer._XRecordInterceptData._fields_],
+            ["id_base", "server_time", "client_seq", "category",
+             "client_swapped", "data", "data_len"],
+        )
+
+    def test_the_callback_type_puts_the_closure_first(self):
+        src = inspect.getsource(pointer.PointerListener._record_loop)
+        self.assertIn(
+            "ctypes.CFUNCTYPE(\n            None, ctypes.c_void_p, "
+            "ctypes.POINTER(_XRecordInterceptData))",
+            src,
+        )
+
+    def test_a_motion_event_after_the_closure_reaches_on_move(self):
+        seen = []
+        listener = pointer.PointerListener(lambda x, y: seen.append((x, y)))
+        listener._stop.clear()
+        event = bytearray(32)
+        event[0] = pointer.MOTION_NOTIFY
+        event[20:22] = (321).to_bytes(2, "little", signed=True)
+        event[22:24] = (123).to_bytes(2, "little", signed=True)
+        buf = (ctypes.c_ubyte * 32).from_buffer(event)
+        data = pointer._XRecordInterceptData()
+        data.category = pointer.RECORD_FROM_SERVER
+        data.data = ctypes.cast(buf, ctypes.c_void_p).value
+        data.data_len = 8
+        listener._on_intercept(None, ctypes.pointer(data))
+        self.assertEqual(seen, [(321, 123)])
+
+
 class PointerListenerTest(unittest.TestCase):
     """start() fails closed when there is no DISPLAY to listen on."""
 

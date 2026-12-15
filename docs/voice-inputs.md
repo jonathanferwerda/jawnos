@@ -45,7 +45,11 @@ layout report already carries the obstacles, the spots and the front window; it
 now carries the `character` too, so a character swap and a step off an app
 window happen on the frame the page writes that layout instead of on the next
 heartbeat, and the page writes it when the front window changes, not on a
-timer.
+timer. The `XRecordInterceptProc` callback takes the closure first and the
+`XRecordInterceptData` second; that ordering is what keeps the GTK eyes moving.
+The Android overlay's partner page is served `no-store` and its state reading
+carries the jawnos version, so after an update the floating phone face reloads
+and picks up the current (canvas) rig instead of an old cached page.
 The default output is ducked to 10% while the question is recorded, then restored before the
 reply — a film or song on the speakers is not sent to whisper — with a durable volume
 marker and startup recovery. The turn runs through the spoken `voice_brain` the watch

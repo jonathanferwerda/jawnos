@@ -74,6 +74,10 @@ class _XRecordInterceptData(ctypes.Structure):
         ("server_time", ctypes.c_ulong),
         ("client_seq", ctypes.c_ulong),
         ("category", ctypes.c_int),
+        # Bool in record.h: the library fills this before the pointer, so a
+        # missing field would shift data/data_len on a platform without
+        # padding between the int and the pointer.
+        ("client_swapped", ctypes.c_int),
         ("data", ctypes.c_void_p),
         ("data_len", ctypes.c_size_t),
     ]
@@ -231,8 +235,9 @@ class PointerListener:
         return True
 
     def _record_loop(self, x11, xtst, display):
+        # XRecordInterceptProc(closure, data): closure is first.
         cb_type = ctypes.CFUNCTYPE(
-            None, ctypes.POINTER(_XRecordInterceptData), ctypes.c_void_p)
+            None, ctypes.c_void_p, ctypes.POINTER(_XRecordInterceptData))
         ctx = None
         range_ptr = None
         try:
@@ -311,7 +316,11 @@ class PointerListener:
             except Exception:
                 pass
 
-    def _on_intercept(self, data_ptr, closure):
+    # XRecordInterceptProc in libXtst is (XPointer closure,
+    # XRecordInterceptData *data), not the other way round. Getting this
+    # backwards made data_ptr the NULL closure and silently ignored every
+    # motion event, so the floating face's eyes never moved.
+    def _on_intercept(self, closure, data_ptr):
         try:
             if not data_ptr or self._stop.is_set():
                 return

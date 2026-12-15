@@ -588,6 +588,10 @@ sub companion_overlay_reading {
 sub action_53058 {
 	my $c = shift;
 	my $reading = companion_overlay_reading();
+	# The page and its scripts must never be served from the Android
+	# WebView's cache: a jawnos update brings the canvas renderer, and an old
+	# overlay page would otherwise keep the SVG-only script list.
+	$c->res->headers->cache_control('no-store, max-age=0');
 	if ($c->param('state')) {
 		$c->render(json => {
 			ok => $reading->{'ok'},
@@ -598,6 +602,7 @@ sub action_53058 {
 			status => $reading->{'status'},
 			mood => $reading->{'mood'},
 			character => $reading->{'character'},
+			version => scalar(eval { &subs::jawn_version() } // ''),
 		});
 		return;
 	}

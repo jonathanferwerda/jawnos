@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-15
 
+- v0.1.6046 - GTK floating Jawn: read XRecord data after closure so eyes follow the pointer; Android overlay reloads on jawnos version
 - v0.1.6045 - model lists share the Plat AI format, with togglable LLM favourites
 - v0.1.6044 - coding: keep carried window prefix and logical records stable
 - v0.1.6043 - coding agent: widen question sources and read-only consult

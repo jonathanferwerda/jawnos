@@ -404,11 +404,12 @@ function thejawnOverlayStateTick() {
 		.then(function (r) { return r.json(); })
 		.then(function (state) {
 			if (!state || typeof state !== 'object') { return; }
-			var key = [state.on ? 1 : 0, state.character, state.size, state.status, state.mood].join('|');
+			var key = [state.version || '', state.on ? 1 : 0, state.character, state.size, state.status, state.mood].join('|');
 			if (!thejawnOverlayStateKey) { thejawnOverlayStateKey = key; return; }
 			if (key === thejawnOverlayStateKey) { return; }
-			/* A coat, a character, a mood or a size: the smallest correct
-			   answer is one reload of the small transparent page. */
+			/* A coat, a character, a mood, a size or a jawnos version (the canvas
+			   renderer and its script list): the smallest correct answer is one
+			   reload of the small transparent page. */
 			location.reload();
 		})
 		.catch(function () { /* keep the face */ })
