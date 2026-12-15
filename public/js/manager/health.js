@@ -1177,6 +1177,12 @@ function healthDetailHeadArt(view, profile, gaze) {
 		s += '<path style="fill:#d9737f;stroke:#a94f5b;stroke-width:0.8" d="M 92 148 Q 110 158 128 148 Q 110 154 92 148 Z"></path>';
 		s += '<path class="health_feature_line" d="M 58 130 Q 74 172 110 178 Q 146 172 162 130"></path>';
 		s += '<ellipse class="health_feature_line" cx="110" cy="206" rx="7" ry="10"></ellipse>';
+		// The thyroid gland wraps the trachea at the lower neck, with two lobes
+		// joined by the isthmus.
+		s += '<path style="fill:none;stroke:#d8b79a;stroke-width:5;stroke-linecap:round" d="M 110 214 L 110 244"></path>';
+		s += '<path style="fill:#e9a7b4;stroke:#a94f5b;stroke-width:1.6" data-part="thyroid_left" d="M 98 214 C 90 214 86 224 88 234 C 90 242 100 244 104 236 C 106 228 104 220 98 214 Z"></path>';
+		s += '<path style="fill:#e9a7b4;stroke:#a94f5b;stroke-width:1.6" data-part="thyroid_right" d="M 122 214 C 130 214 134 224 132 234 C 130 242 120 244 116 236 C 114 228 116 220 122 214 Z"></path>';
+		s += '<path style="fill:#e9a7b4;stroke:#a94f5b;stroke-width:1.6" data-part="thyroid_isthmus" d="M 104 228 Q 110 224 116 228 L 116 236 Q 110 240 104 236 Z"></path>';
 	}
 	// The cervical lymph nodes run in two short chains down the sides of the
 	// neck, a few small beans joined by a faint vessel line.
@@ -1226,6 +1232,9 @@ var healthDetailHead = {
 		healthDetailPart('adam_apple', "Adam's apple", 'throat', ['front'], 110, 206, 9, 11),
 		healthDetailPart('cervical_node_left', 'Left cervical lymph nodes', 'neck', null, 82, 217, 12, 18),
 		healthDetailPart('cervical_node_right', 'Right cervical lymph nodes', 'neck', null, 138, 217, 12, 18),
+		healthDetailPart('thyroid_left', 'Left thyroid lobe', 'neck', ['front'], 97, 228, 11, 13),
+		healthDetailPart('thyroid_right', 'Right thyroid lobe', 'neck', ['front'], 123, 228, 11, 13),
+		healthDetailPart('thyroid_isthmus', 'Thyroid isthmus', 'neck', ['front'], 110, 232, 9, 7),
 		healthDetailPart('mind', 'Mind', 'mind', null, 110, 20, 42, 10, 'brain')
 	]
 };
@@ -1770,6 +1779,11 @@ function healthDetailBrain() {
 				+ '<path style="fill:none;stroke:#2a3a33;stroke-width:1.6;opacity:0.5" d="M 160 50 Q 156 80 166 104"></path>'
 				+ '<path style="fill:none;stroke:#2a3a33;stroke-width:1.6;opacity:0.5" d="M 110 110 Q 150 124 196 116"></path>'
 				+ '<path style="fill:none;stroke:#2a3a33;stroke-width:1.6;opacity:0.5" d="M 112 66 Q 104 90 110 116"></path>'
+				// The endocrine seats inside the brain: the hypothalamus below the
+				// thalamus, above the pituitary, and the small pineal body behind it.
+				+ '<ellipse style="fill:#f2b36b;stroke:#b06d2e;stroke-width:1.6" data-part="hypothalamus" cx="146" cy="130" rx="11" ry="7"></ellipse>'
+				+ '<ellipse style="fill:#f0d98a;stroke:#b89a45;stroke-width:1.6" data-part="pineal" cx="122" cy="114" rx="7" ry="9"></ellipse>'
+				+ '<circle style="fill:#e9a7b4;stroke:#a94f5b;stroke-width:1.4" data-part="pituitary" cx="150" cy="146" r="5"></circle>'
 				+ '<path style="fill:none;stroke:#2a3a33;stroke-width:4;stroke-linecap:round" d="M 140 208 L 140 240"></path>';
 		},
 		parts: [
@@ -1782,6 +1796,8 @@ function healthDetailBrain() {
 			healthDetailPart('cerebellum', 'Cerebellum', 'head', null, 100, 150, 28, 24),
 			healthDetailPart('brainstem', 'Brainstem', 'head', null, 142, 180, 12, 30),
 			healthDetailPart('pituitary', 'Pituitary gland', 'head', null, 150, 146, 7, 7),
+			healthDetailPart('hypothalamus', 'Hypothalamus', 'head', null, 146, 130, 11, 8),
+			healthDetailPart('pineal', 'Pineal gland', 'head', null, 122, 114, 8, 9),
 			healthDetailPart('spinal_cord', 'Spinal cord', 'neck', null, 140, 224, 8, 20)
 		]
 	};
@@ -1887,6 +1903,9 @@ function healthDetailInsideBelly() {
 				+ '<path style="fill:#e6c97a;stroke:#b89a45;stroke-width:1.5" d="M 170 128 Q 206 138 240 130 Q 244 142 238 148 Q 204 156 170 146 Z"></path>'
 				+ '<path style="fill:#b56b6b;stroke:#7d4141;stroke-width:2" d="M 92 170 C 78 178 76 204 88 218 C 96 226 110 222 112 208 C 114 194 108 174 92 170 Z"></path>'
 				+ '<path style="fill:#b56b6b;stroke:#7d4141;stroke-width:2" d="M 228 170 C 242 178 244 204 232 218 C 224 226 210 222 208 208 C 206 194 212 174 228 170 Z"></path>'
+				// The adrenal glands cap the tops of the kidneys.
+				+ '<path style="fill:#e6c97a;stroke:#b89a45;stroke-width:1.8" data-part="adrenal_left" d="M 82 165 Q 92 152 103 160 Q 99 168 90 172 Z"></path>'
+				+ '<path style="fill:#e6c97a;stroke:#b89a45;stroke-width:1.8" data-part="adrenal_right" d="M 238 165 Q 228 152 217 160 Q 221 168 230 172 Z"></path>'
 				+ '<path style="fill:none;stroke:#c98a6a;stroke-width:8;stroke-linecap:round" d="M 104 250 L 112 278"></path>';
 		},
 		parts: [
@@ -1899,6 +1918,8 @@ function healthDetailInsideBelly() {
 			healthDetailPart('pancreas', 'Pancreas', 'abdomen', null, 204, 138, 36, 12),
 			healthDetailPart('kidney_left', 'Left kidney', 'lower_back', null, 92, 194, 18, 28),
 			healthDetailPart('kidney_right', 'Right kidney', 'lower_back', null, 228, 194, 18, 28),
+			healthDetailPart('adrenal_left', 'Left adrenal gland', 'lower_back', null, 92, 162, 13, 10),
+			healthDetailPart('adrenal_right', 'Right adrenal gland', 'lower_back', null, 228, 162, 13, 10),
 			healthDetailPart('gallbladder', 'Gallbladder', 'abdomen', null, 122, 148, 10, 14),
 			healthDetailPart('appendix', 'Appendix', 'abdomen', null, 108, 264, 6, 16)
 		]

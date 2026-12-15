@@ -295,6 +295,19 @@ foreach my $pid (qw(uterus cervix vagina ovary_left ovary_right fallopian_tube_l
 like($js_source, qr/healthPelvisInteriorArt\(profile\)/, 'the inside pelvis art follows the profile sex');
 like($js_source, qr/\['female'\]\),/, 'some parts are limited to a sex');
 
+# Endocrine anatomy: the thyroid in the neck, the adrenal glands on the kidneys,
+# and the hypothalamus and pineal gland in the brain.
+foreach my $pid (qw(thyroid_left thyroid_right thyroid_isthmus)) {
+	like($js_source, qr/\bhealthDetailPart\('\Q$pid\E'/, "the head close-up has $pid");
+}
+foreach my $pid (qw(adrenal_left adrenal_right hypothalamus pineal)) {
+	like($js_source, qr/\bhealthDetailPart\('\Q$pid\E'/, "the endocrine close-up has $pid");
+}
+like($js_source, qr/data-part="thyroid_left"/, 'the head close-up draws the thyroid gland');
+like($js_source, qr/data-part="adrenal_left"/, 'the belly view draws the adrenal glands');
+like($js_source, qr/data-part="hypothalamus"/, 'the brain draws the hypothalamus');
+like($js_source, qr/data-part="pineal"/, 'and the pineal gland');
+
 # The organs under the skin: four cut-away views, reached from the picker and
 # from the part they sit in.
 foreach my $rid (qw(brain inside_chest inside_belly inside_pelvis)) {

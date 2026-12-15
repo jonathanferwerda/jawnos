@@ -336,6 +336,21 @@ gland, swollen glands, tonsil, tonsillitis, adenoid, thymus, spleen), maps
 (swollen, tender, lump, sore, red, discharge/white spots, pressure and so on)
 without adding new server zones or kinds.
 
+close-up also draws the endocrine thyroid gland at the lower neck - left and
+right lobes with their isthmus, all recorded under the neck zone and offered
+the thyroid shelf (swelling or goiter, lump, fatigue, palpitations, tremor,
+sweating, hair loss, weight loss or gain, feeling cold or hot and difficulty
+swallowing). The inside-belly view adds the two adrenal glands capping the
+kidneys (lower-back zone, with fatigue, dizziness, thirst, palpitations,
+sweating and weight loss), and the brain close-up adds the hypothalamus and
+pineal gland alongside the pituitary, all under the head zone with their own
+shelves (thirst, appetite, sleep, sweating and headache). The health
+vocabulary (`lib/JawnOS/Domain/HealthVocabulary.pm`) maps those parts to
+everyday words and default zones (`neck`, `lower_back`, `head`, `pelvis` or
+`chest`), so tapping them records the existing zone plus the finer part. The
+whole-body `pelvis` anchor reaches a little lower over the groin for that
+reason.
+
 The wardrobe is drawn entirely in vector, on both the canvas/SVG path and
 `health_cairo.py`: `healthGarments` builds tapered tubes and filled panels for
 the 15 kinds (hat, glasses, scarf, shirt, sweater, jacket, gloves, underwear,

@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-15
 
+- v0.1.6085 - Health body map: endocrine anatomy
 - v0.1.6084 - resolve the canonical self once per request, not per people row
 - v0.1.6083 - Health body map: heart and circulation detail
 - v0.1.6082 - Health body map: lymphatic and immune anatomy

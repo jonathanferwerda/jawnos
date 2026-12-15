@@ -97,6 +97,10 @@ like($health, qr/healthDetailPart\('pericardium'/, 'with the pericardium sac');
 like($health, qr/healthDetailPart\('mitral_valve'/, 'and the named heart valves');
 like($health, qr/healthDetailPart\('left_coronary'/, 'the coronary arteries');
 like($health, qr/healthDetailPart\('superior_vena_cava'/, 'and the great vessels');
+like($health, qr/data-part="thyroid_left"/, 'the head close-up draws the thyroid lobes and isthmus');
+like($health, qr/data-part="adrenal_left"/, 'the belly view draws the adrenal glands on the kidneys');
+like($health, qr/data-part="hypothalamus"/, 'the brain close-up draws the hypothalamus');
+like($health, qr/data-part="pineal"/, 'and the pineal gland');
 
 like($page, qr/id="health_body_canvas"/, 'the template carries the sibling canvas');
 like($page, qr/#health #health_body_canvas\s*\{[^}]*position:\s*absolute/s, 'the canvas sits over the stage');
@@ -318,6 +322,37 @@ var torsoF = hctx.healthDetailRegions.torso_front.art('front', { sex: 'female' }
 var torsoM = hctx.healthDetailRegions.torso_front.art('front', { sex: 'male' });
 check(torsoF.indexOf('data-part="breast_left"') >= 0 && torsoM.indexOf('data-part="breast_left"') < 0
 	&& torsoM.indexOf('data-part="pec_left"') >= 0, 'the torso close-up draws breasts or pecs by sex');
+var headFrontParts = partIds('head', 'front', prof);
+var headBackParts = partIds('head', 'back', prof);
+check(headFrontParts.indexOf('thyroid_left') >= 0 && headFrontParts.indexOf('thyroid_right') >= 0
+	&& headFrontParts.indexOf('thyroid_isthmus') >= 0 && headBackParts.indexOf('thyroid_left') < 0,
+	'the head close-up offers the thyroid lobes and isthmus on the front');
+var bellyParts = partIds('inside_belly', 'front', prof);
+check(bellyParts.indexOf('kidney_left') >= 0 && bellyParts.indexOf('adrenal_left') >= 0
+	&& bellyParts.indexOf('adrenal_right') >= 0,
+	'the belly view offers both adrenal glands on top of the kidneys');
+var brainParts = partIds('brain', 'front', prof);
+check(brainParts.indexOf('hypothalamus') >= 0 && brainParts.indexOf('pineal') >= 0
+	&& brainParts.indexOf('pituitary') >= 0,
+	'the brain close-up offers the hypothalamus and pineal gland');
+var brainArt = hctx.healthDetailRegions.brain.art('front', prof);
+var bellyArt = hctx.healthDetailRegions.inside_belly.art('front', prof);
+var headBackArt = hctx.healthDetailRegions.head.art('back', prof, { x: 0, y: 0 });
+check(headArt.indexOf('data-part="thyroid_left"') >= 0 && headArt.indexOf('data-part="thyroid_isthmus"') >= 0
+	&& headBackArt.indexOf('data-part="thyroid_left"') < 0,
+	'the head close-up art draws the thyroid gland on the front');
+check(bellyArt.indexOf('data-part="adrenal_left"') >= 0 && bellyArt.indexOf('data-part="adrenal_right"') >= 0,
+	'the inside-belly art draws the adrenal glands');
+check(brainArt.indexOf('data-part="hypothalamus"') >= 0 && brainArt.indexOf('data-part="pineal"') >= 0,
+	'the brain art draws the hypothalamus and pineal gland');
+function partRecord(region, id) {
+	var parts = hctx.healthDetailRegions[region].parts;
+	for (var i = 0; i < parts.length; i++) { if (parts[i].id === id) { return parts[i]; } }
+	return null;
+}
+check(partRecord('head', 'thyroid_left').zone === 'neck' && partRecord('inside_belly', 'adrenal_left').zone === 'lower_back'
+	&& partRecord('brain', 'hypothalamus').zone === 'head' && partRecord('brain', 'pineal').zone === 'head',
+	'the endocrine parts carry their existing body zones');
 var jeansFig = hctx.healthFigure(prof, 'front', ['jeans'], { x: 0, y: 0 });
 var sweaterFig = hctx.healthFigure(prof, 'front', ['sweater', 'glasses'], { x: 0, y: 0 });
 check(jeansFig.indexOf('health_wear_denim') >= 0 && jeansFig.indexOf('health_wear_button') >= 0

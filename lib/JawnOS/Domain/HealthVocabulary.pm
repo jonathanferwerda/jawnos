@@ -164,7 +164,7 @@ my @HEALTH_SYMPTOMS = (
 		aliases => ['nail', 'nails', 'toenail', 'fingernail', 'ingrown nail', 'discoloured nail', 'brittle nail'] },
 	# swelling, numbness, stiffness, weakness
 	{ id => 'swollen',     label => 'Swollen',           kind => 'swelling',
-		aliases => [qw(swollen swelling puffy puffiness puffed edema oedema)] },
+		aliases => ['swollen', 'swelling', 'puffy', 'puffiness', 'puffed', 'edema', 'oedema', 'goiter', 'goitre', 'enlarged thyroid'] },
 	{ id => 'full',        label => 'Full or bloated',   kind => 'swelling',
 		aliases => [qw(full fullness bloated bloating distended)] },
 	{ id => 'numb',        label => 'Numb',              kind => 'numbness',
@@ -223,6 +223,14 @@ my @HEALTH_SYMPTOMS = (
 		aliases => ['flu', 'influenza', 'body aches', 'aching all over'] },
 	{ id => 'fatigue',     label => 'Tired',             kind => 'fatigue',
 		aliases => ['tired', 'fatigue', 'fatigued', 'exhausted', 'wiped', 'no energy', 'drained'] },
+	{ id => 'weight_loss', label => 'Losing weight',     kind => 'sick',
+		aliases => ['losing weight', 'weight loss', 'lost weight', 'weight dropping', 'losing weight without trying'] },
+	{ id => 'weight_gain', label => 'Gaining weight',    kind => 'sick',
+		aliases => ['gaining weight', 'weight gain', 'gained weight', 'putting on weight'] },
+	{ id => 'cold_intolerance', label => 'Feeling cold', kind => 'sick',
+		aliases => ['feeling cold', 'cold intolerance', 'always cold', 'sensitive to cold', 'cant get warm', 'can\'t get warm'] },
+	{ id => 'heat_intolerance', label => 'Feeling hot',  kind => 'sick',
+		aliases => ['feeling hot', 'heat intolerance', 'always hot', 'sensitive to heat', 'overheating', 'cant stand the heat', 'can\'t stand the heat'] },
 	# chest, breath and heart
 	{ id => 'cough',       label => 'Cough',             kind => 'breath',
 		aliases => [qw(cough coughing hacking)] },
@@ -447,6 +455,17 @@ my %HEALTH_SYMPTOM_PART = (
 	inferior_vena_cava => [qw(swollen pressure breathless fatigue dizzy)],
 	pulmonary_artery => [qw(breathless tightness pressure sharp dizzy fatigue)],
 	pulmonary_veins => [qw(breathless tightness pressure fatigue dizzy)],
+	# endocrine system
+	thyroid => [qw(swollen lump fatigue palpitations tremor sweating hair_loss weight_loss weight_gain cold_intolerance heat_intolerance difficulty_swallowing hoarse)],
+	thyroid_left => [qw(swollen lump fatigue palpitations tremor sweating hair_loss weight_loss weight_gain cold_intolerance heat_intolerance difficulty_swallowing hoarse)],
+	thyroid_right => [qw(swollen lump fatigue palpitations tremor sweating hair_loss weight_loss weight_gain cold_intolerance heat_intolerance difficulty_swallowing hoarse)],
+	thyroid_isthmus => [qw(swollen lump fatigue palpitations tremor sweating hair_loss weight_loss weight_gain cold_intolerance heat_intolerance difficulty_swallowing hoarse)],
+	adrenal => [qw(fatigue dizzy thirst palpitations sweating weight_loss)],
+	adrenal_left => [qw(fatigue dizzy thirst palpitations sweating weight_loss)],
+	adrenal_right => [qw(fatigue dizzy thirst palpitations sweating weight_loss)],
+	hypothalamus => [qw(thirst appetite_loss sleepiness insomnia sweating headache)],
+	pineal => [qw(insomnia sleepiness headache)],
+	pituitary => [qw(headache blurry fatigue thirst appetite_loss weight_loss weight_gain)],
 	# reproductive and breast health
 	breast_left => [qw(lump sore tender swollen red rash itchy discharge)],
 	breast_right => [qw(lump sore tender swollen red rash itchy discharge)],
@@ -541,15 +560,15 @@ my %HEALTH_TREATMENT_RESPONSE = (
 # word appears on both sides; a side word in the sentence narrows it in
 # health_vocabulary_lookup(). The ids are Domain::Feel's zones.
 my %HEALTH_ZONE_WORDS = (
-	head => [qw(head noggin cranium scalp)] ,
+	head => ['head', 'noggin', 'cranium', 'scalp', 'hypothalamus', 'pineal', 'pineal gland', 'pituitary', 'pituitary gland'] ,
 	face => [qw(face)] ,
 	jaw => [qw(jaw chin)] ,
 	throat => [qw(throat tonsil tonsils tonsillitis adenoid adenoids)] ,
-	neck => [qw(neck nape gland glands), 'lymph node', 'lymph nodes', 'lymph gland', 'lymph glands', 'swollen gland', 'swollen glands', 'cervical nodes'] ,
+	neck => [qw(neck nape gland glands), 'lymph node', 'lymph nodes', 'lymph gland', 'lymph glands', 'swollen gland', 'swollen glands', 'cervical nodes', 'thyroid', 'thyroid gland'] ,
 	chest => [qw(chest ribcage ribs breast breasts nipple nipples pectorals armpit armpits axilla thymus), 'axillary nodes', qw(heart aorta), 'heart valve', 'heart valves', 'aortic valve', 'mitral valve', 'pulmonary valve', 'tricuspid valve', 'tricuspid', 'coronary', 'coronary artery', 'coronary arteries', 'left coronary', 'left coronary artery', 'lad', 'right coronary', 'right coronary artery', 'vena cava', 'venae cavae', 'superior vena cava', 'inferior vena cava', 'pulmonary artery', 'pulmonary vein', 'pulmonary veins', 'pericardium'] ,
 	stomach => [qw(stomach)] ,
 	upper_back => ['upper back', 'between the shoulder blades', 'thoracic back'] ,
-	lower_back => ['lower back', 'lumbar', 'lumbago'] ,
+	lower_back => ['lower back', 'lumbar', 'lumbago', 'adrenal', 'adrenals', 'adrenal gland', 'adrenal glands'] ,
 	abdomen => [qw(abdomen belly tummy spleen)] ,
 	buttocks => [qw(buttocks butt rear)] ,
 	pelvis => [qw(pelvis groin crotch privates genital genitals vulva vagina labia clitoris penis scrotum testicle testicles testis testes perineum pubic uterus womb cervix ovary ovaries fallopian prostate), 'inguinal node', 'inguinal nodes'] ,
@@ -1310,6 +1329,12 @@ my %HEALTH_PART_WORDS = (
 	'pulmonary artery' => 'pulmonary_artery',
 	'pulmonary vein' => 'pulmonary_veins', 'pulmonary veins' => 'pulmonary_veins',
 	pericardium => 'pericardium',
+	thyroid => 'thyroid', 'thyroid gland' => 'thyroid',
+	adrenal => 'adrenal', adrenals => 'adrenal',
+	'adrenal gland' => 'adrenal', 'adrenal glands' => 'adrenal',
+	hypothalamus => 'hypothalamus',
+	pineal => 'pineal', 'pineal gland' => 'pineal',
+	pituitary => 'pituitary', 'pituitary gland' => 'pituitary',
 );
 
 # A close-up part that is not paired names the body zone it sits in, so a
@@ -1333,6 +1358,12 @@ my %HEALTH_PART_ZONE = (
 	lung => 'chest', stomach_organ => 'stomach',
 	liver => 'abdomen', kidney => 'lower_back', bladder => 'pelvis',
 	appendix => 'abdomen',
+	# endocrine system
+	thyroid => 'neck', thyroid_left => 'neck', thyroid_right => 'neck',
+	thyroid_isthmus => 'neck',
+	adrenal => 'lower_back', adrenal_left => 'lower_back',
+	adrenal_right => 'lower_back',
+	hypothalamus => 'head', pineal => 'head', pituitary => 'head',
 	# reproductive and breast health
 	breast_left => 'chest', breast_right => 'chest',
 	nipple_left => 'chest', nipple_right => 'chest',

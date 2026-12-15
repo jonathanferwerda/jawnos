@@ -205,6 +205,47 @@ ok($cava_shelf{'swollen'} && $cava_shelf{'pressure'} && $cava_shelf{'breathless'
 my %pulmonary_shelf = map { $_->{'id'} => 1 } @{ subs::health_symptom_candidates('chest', 'pulmonary_artery') };
 ok($pulmonary_shelf{'breathless'} && $pulmonary_shelf{'pressure'} && $pulmonary_shelf{'dizzy'},
 	'the pulmonary artery shelf offers breathlessness, pressure and dizziness');
+# Endocrine vocabulary: the thyroid, adrenal glands, hypothalamus and pineal
+# gland resolve to their existing body zones and offer their own shelves.
+my $thyroid = subs::health_vocabulary_lookup('my thyroid is swollen');
+is_deeply(ids($thyroid->{'zones'}), ['neck'], 'a thyroid word lands on the neck zone');
+is($thyroid->{'symptoms'}[0]{'symptom'}, 'swollen', 'and swollen is the descriptor');
+is(subs::health_part_from_text('my thyroid is swollen'), 'thyroid', 'the words name the thyroid part');
+is(subs::health_part_default_zone('thyroid'), 'neck', 'the thyroid defaults to the neck zone');
+is(subs::health_part_default_zone('thyroid_left'), 'neck', 'and so does a thyroid lobe');
+my $adrenal = subs::health_vocabulary_lookup('adrenal');
+is_deeply(ids($adrenal->{'zones'}), ['lower_back'], 'an adrenal word lands on the lower back');
+is(subs::health_part_from_text('my adrenal gland'), 'adrenal', 'and names the adrenal part');
+is(subs::health_part_default_zone('adrenal_left'), 'lower_back', 'an adrenal gland defaults to the lower back');
+my $hypothalamus = subs::health_vocabulary_lookup('my hypothalamus');
+is_deeply(ids($hypothalamus->{'zones'}), ['head'], 'the hypothalamus lands on the head');
+is(subs::health_part_from_text('my pineal gland'), 'pineal', 'the pineal gland is named as a part');
+is(subs::health_part_default_zone('hypothalamus'), 'head', 'the hypothalamus defaults to the head');
+is(subs::health_part_default_zone('pineal'), 'head', 'and the pineal gland too');
+my $thyroid_shelf = [ map { $_->{'id'} } @{ subs::health_symptom_candidates('neck', 'thyroid_left') } ];
+for my $want (qw(swollen lump fatigue palpitations tremor sweating hair_loss weight_loss weight_gain cold_intolerance heat_intolerance difficulty_swallowing)) {
+	ok(grep({ $_ eq $want } @{$thyroid_shelf}), "the thyroid shelf offers $want");
+}
+my $adrenal_shelf = [ map { $_->{'id'} } @{ subs::health_symptom_candidates('lower_back', 'adrenal_left') } ];
+for my $want (qw(fatigue dizzy thirst palpitations sweating weight_loss)) {
+	ok(grep({ $_ eq $want } @{$adrenal_shelf}), "the adrenal shelf offers $want");
+}
+my $hypothalamus_shelf = [ map { $_->{'id'} } @{ subs::health_symptom_candidates('head', 'hypothalamus') } ];
+for my $want (qw(thirst appetite_loss sleepiness insomnia sweating headache)) {
+	ok(grep({ $_ eq $want } @{$hypothalamus_shelf}), "the hypothalamus shelf offers $want");
+}
+my $pineal_shelf = [ map { $_->{'id'} } @{ subs::health_symptom_candidates('head', 'pineal') } ];
+for my $want (qw(insomnia sleepiness headache)) {
+	ok(grep({ $_ eq $want } @{$pineal_shelf}), "the pineal shelf offers $want");
+}
+my ($cold_hit) = @{ subs::health_symptom_lookup('I keep feeling cold') };
+is($cold_hit && $cold_hit->{'symptom'}, 'cold_intolerance', 'feeling cold is its own descriptor');
+my ($heat_hit) = @{ subs::health_symptom_lookup('heat intolerance') };
+is($heat_hit && $heat_hit->{'symptom'}, 'heat_intolerance', 'heat intolerance is its own descriptor');
+my ($weight_hit) = @{ subs::health_symptom_lookup('losing weight without trying') };
+is($weight_hit && $weight_hit->{'symptom'}, 'weight_loss', 'losing weight is its own descriptor');
+my ($gain_hit) = @{ subs::health_symptom_lookup('gaining weight') };
+is($gain_hit && $gain_hit->{'symptom'}, 'weight_gain', 'gaining weight is its own descriptor');
 
 my $vision = subs::health_vocabulary_lookup('my vision is blurry');
 is_deeply(ids($vision->{'emotions'}), ['blurred_vision'], 'blurred vision is its own feeling');
