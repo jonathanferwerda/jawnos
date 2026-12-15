@@ -103,14 +103,16 @@ for my $layer (@layers) {
 }
 like($rendered, qr{<image id="thejawn-base" href="/images/characters/jawn/base\.png"},
 	'the base is the painted J');
-like($rendered, qr/id="thejawn-mouth-teeth-clip"[^>]*>[\s\S]*?id="thejawn-mouth-fill-clip"[^>]*data-cx="112\.17"[^>]*data-cy="110"[^>]*data-mouth-sx="0\.43"[^>]*data-mouth-sy="0\.38"/,
-	'the mouth lens is cut at the painted mouth anchors');
+like($rendered, qr/id="thejawn-mouth-teeth-clip"[^>]*>[\s\S]*?id="thejawn-mouth-fill-clip"[^>]*data-cx="69\.5"[^>]*data-cy="175\.5"[^>]*data-mouth-sx="0\.76"[^>]*data-mouth-sy="0\.60"/,
+	'the mouth lens is cut at the loop hole anchors (the mouth is part of the loop)');
+like($rendered, qr/id="thejawn-mouth-layer" clip-path="url\(#thejawn-mouth-teeth-clip\)"[^>]*>\s*<image href="\/images\/characters\/jawn\/mouth-open\.png" x="44\.67" y="155" width="50" height="40"/,
+	'the open mouth is cropped to the bottom loop hole');
 like($rendered, qr/id="thejawn-mouth-layer" clip-path="url\(#thejawn-mouth-teeth-clip\)"[\s\S]*?mouth-open\.png/,
 	'the open-mouth layer is clipped to the lens');
-like($rendered, qr/id="thejawn-pupil-left" data-gaze-range="1\.56 2\.03"/, 'the left eye carries its painted gaze range');
-like($rendered, qr/id="thejawn-lid-left" data-lid-travel="13\.67"[^>]*lid-left\.png/, 'and its painted blink lid');
-like($rendered, qr/id="thejawn-pupil-right" data-gaze-range="1\.56 2\.03"/, 'the right eye carries its painted gaze range');
-like($rendered, qr/id="thejawn-lid-right" data-lid-travel="13\.67"[^>]*lid-right\.png/, 'and its painted blink lid');
+like($rendered, qr/id="thejawn-pupil-left" data-gaze-range="1\.35 2\.05"/, 'the left eye carries its painted gaze range');
+like($rendered, qr/id="thejawn-lid-left" data-lid-travel="13\.6"[^>]*lid-left\.png/, 'and its painted blink lid');
+like($rendered, qr/id="thejawn-pupil-right" data-gaze-range="1\.55 2\.25"/, 'the right eye carries its painted gaze range');
+like($rendered, qr/id="thejawn-lid-right" data-lid-travel="15\.0"[^>]*lid-right\.png/, 'and its painted blink lid');
 unlike($rendered, qr/id="thejawn-(?:body|body-path|mouth-rim|mouth-fill|sclera-left|sclera-right|arms|arm-left|arm-right|face-detail)"/,
 	'no vector body, mouth rim, sclera or arms are drawn under the painting');
 
@@ -143,6 +145,11 @@ for my $acc (qw(bowtie tie medal)) {
 }
 my $coat_nudge = ($face =~ /id="thejawn-weather"[^>]*data-weather-coat-nudge="(-?[\d.]+)"/) ? 0 + $1 : undef;
 ok(defined $coat_nudge && $coat_nudge < 0, "Jawn's weather layer nudges the shared coat left");
+like($face, qr/id="thejawn-weather"[\s\S]*?data-weather-shades-tx="7\.42" data-weather-shades-ty="-22" data-weather-shades-sx="0\.75"/,
+	"his weather layer moves the hot-weather shades onto his smaller, closer eyes");
+like($js, qr/function thejawnWeatherMarkup\(kind, accent, ink, white, nudge, shades\)/,
+	'the shared weather markup takes the optional shade placement');
+like($js, qr/data-weather-shades-tx/, 'the weather paint step reads the shade placement');
 
 # --- theme tokens and no forbidden ones -------------------------------------
 for my $token (qw(--thejawn-yellow --thejawn-body --thejawn-skin --thejawn-ink --thejawn-white --accent)) {
@@ -662,10 +669,12 @@ like($js, qr/^function thejawnFaceAccessoriesFor/m, 'the accessory helper is top
 like($js, qr/THEJAWN_DAILY_ACCESSORIES/, 'Jawn rotates an accessory a day');
 
 # --- the long top lobe on every painted layer --------------------------------
-# The House J's signature is its long rounded top lobe sweeping above the eyes
-# far out to the right (jbuttons/logo1.png, the cartoon reference). The old
-# painted base and outfits lost it, so every painted layer must reach past
-# x=520 in the 600x720 canvas (the old compact lobe stopped near x=469).
+# The House J is the looped J of the logo (jbuttons/logo1.png, logo2.png, the
+# cartoon reference): a long rounded top lobe sweeping far out to the right, a
+# short right arm lobe at eye level, and a closed bottom loop whose oval hole is
+# his mouth. Every painted layer must reach past x=570 in the 600x720 canvas
+# (the old compact lobe stopped near x=469, the earlier long-lobe pass at
+# x=552; the looped J reaches x=582..587).
 my $magick = '';
 foreach my $dir (split /:/, ($ENV{'PATH'} || '')) {
 	next unless length $dir;
@@ -680,7 +689,7 @@ SKIP: {
 		my $geom = `"$magick" "$root/public/images/characters/jawn/$file" -alpha extract -crop 600x300+0+0 +repage -threshold 50% -format %@ info: 2>/dev/null`;
 		my ($w, $x) = ($geom =~ /^(\d+)x\d+\+(\d+)\+(\d+)/);
 		my $right = (defined $w && defined $x) ? $w + $x : 0;
-		cmp_ok($right, '>=', 520, "the $name painted layer keeps the long top lobe reaching right (x=$right)");
+		cmp_ok($right, '>=', 570, "the $name painted layer keeps the long top lobe reaching right (x=$right)");
 	}
 }
 

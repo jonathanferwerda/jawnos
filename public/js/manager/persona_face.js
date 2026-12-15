@@ -177,8 +177,19 @@ function thejawnWeatherColor(svg, name, fallback) {
    ask for its coat to sit left or right of the drawn centre (Jawn's J does,
    through data-weather-coat-nudge); the nudge moves the coat alone, never the
    hat, umbrella or flakes. */
-function thejawnWeatherMarkup(kind, accent, ink, white, nudge) {
+function thejawnWeatherMarkup(kind, accent, ink, white, nudge, shades) {
 	var dx = Number(nudge) || 0;
+	shades = shades || {};
+	var shadeTx = Number(shades.tx) || 0;
+	var shadeTy = Number(shades.ty) || 0;
+	var shadeSx = Number(shades.sx);
+	if (!isFinite(shadeSx) || shadeSx <= 0) { shadeSx = 1; }
+	/* A rig with its own face layout (Jawn's looped J has smaller, closer
+	   eyes than the shared 86/104,103) places the hot-weather shades over its
+	   own eyes with one affine transform; every other rig keeps them as drawn. */
+	var shadeOpen = (shadeTx || shadeTy || shadeSx !== 1)
+		? '<g transform="translate(' + shadeTx + ' ' + shadeTy + ') scale(' + shadeSx + ' 1)">' : '';
+	var shadeClose = shadeOpen ? '</g>' : '';
 	var coat = function (markup) {
 		return dx ? '<g transform="translate(' + dx + ' 0)">' + markup + '</g>' : markup;
 	};
@@ -237,12 +248,14 @@ function thejawnWeatherMarkup(kind, accent, ink, white, nudge) {
 			+ 'fill="#e6c46a" stroke="' + ink + '" stroke-width="2.4" stroke-linejoin="round"/>'
 			+ '<path d="M 78 58 Q 100 54 122 58 L 122 66 Q 100 62 78 66 Z" '
 			+ 'fill="' + accent + '" stroke="' + ink + '" stroke-width="1.6"/>'
+			+ shadeOpen
 			+ '<g fill="' + ink + '" opacity="0.86">'
 			+ '<path d="M 75 99 L 95 99 L 93 110 Q 85 115 79 110 Z"/>'
 			+ '<path d="M 105 99 L 125 99 L 121 110 Q 115 115 107 110 Z"/>'
 			+ '<path d="M 95 101 L 105 101 L 105 105 L 95 105 Z"/>'
 			+ '</g>'
 			+ '<path d="M 72 100 L 68 98 M 128 100 L 132 98" stroke="' + ink + '" stroke-width="2" stroke-linecap="round"/>'
+			+ shadeClose
 			+ '</g>';
 	}
 	return '';
@@ -268,8 +281,12 @@ function thejawnWeatherPaint(svg, kind) {
 	var ink = thejawnWeatherColor(svg, '--thejawn-ink', '#141414');
 	var white = thejawnWeatherColor(svg, '--thejawn-white', '#ffffff');
 	var nudge = Number(layer.getAttribute('data-weather-coat-nudge')) || 0;
-	var key = kind + '|' + accent + '|' + ink + '|' + white;
-	layer.innerHTML = thejawnWeatherMarkup(kind, accent, ink, white, nudge);
+	var shadeTx = Number(layer.getAttribute('data-weather-shades-tx')) || 0;
+	var shadeTy = Number(layer.getAttribute('data-weather-shades-ty')) || 0;
+	var shadeSx = Number(layer.getAttribute('data-weather-shades-sx')) || 1;
+	var key = kind + '|' + accent + '|' + ink + '|' + white + '|' + nudge + '|' + shadeTx + '|' + shadeTy + '|' + shadeSx;
+	layer.innerHTML = thejawnWeatherMarkup(kind, accent, ink, white, nudge,
+		{ tx: shadeTx, ty: shadeTy, sx: shadeSx });
 	thejawnFaceSet(layer, 'data-weather', kind);
 	thejawnFaceSet(layer, 'data-weather-key', key);
 	thejawnFaceShow(layer, true);

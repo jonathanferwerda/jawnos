@@ -243,8 +243,8 @@ like($face, qr/data-style="raster"/, 'Jawn wears the painted raster rig too');
 like($face, qr{<image id="thejawn-base" href="/images/characters/jawn/base\.png"}, 'painted from his bare J base');
 like($face, qr/data-character="jawn"/, 'the rig identifies as Jawn');
 like($face, qr/id="thejawn-mouth-layer"[^>]*clip-path="url\(#thejawn-mouth-teeth-clip\)"/, 'the talking mouth is the painted open-mouth layer clipped to the lens');
-like($face, qr/data-mouth-sx="0\.43"[^>]*data-mouth-sy="0\.38"/, 'with his measured mouth lens scale');
-like($face, qr/id="thejawn-pupil-left" data-gaze-range="1\.56 2\.03"/, 'and his painted eye anchors');
+like($face, qr/data-mouth-sx="0\.76"[^>]*data-mouth-sy="0\.60"/, 'with his measured mouth lens scale (the loop hole)');
+like($face, qr/id="thejawn-pupil-left" data-gaze-range="1\.35 2\.05"/, 'and his painted eye anchors');
 for my $outfit (qw(plain sweater doctor cap scarf suit jeans leather_jacket top_hat cowboy_hat ballcap toque hoodie)) {
 	like($face, qr/data-outfit="\Q$outfit\E"/, "Jawn has the $outfit outfit layer");
 }

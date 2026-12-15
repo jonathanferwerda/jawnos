@@ -17,13 +17,17 @@
      rig re-dresses him from THEJAWN_OUTFITS each calendar day, and the
      daily accessory comes from bowtie/medal (tie on suit days).
 
-     The mouth lens is the resting lens (aperture 0.18, curve 0.25) scaled by
-     data-mouth-sx=0.43 / data-mouth-sy=0.38 about (112.17, 110); the engine
-     rewrites the path and clip every frame. The eyes carry their own
-     data-gaze-range (1.56 x 2.03) and data-lid-travel (13.67). The weather
-     layer nudges the shared coat left by data-weather-coat-nudge="-8" so the
-     coat sits on the painted J. There is no vector body path, mouth mask,
-     mouth rim, sclera, brow, face detail or arm group on this rig.
+     He is the looped J of the logo: a long rounded top lobe sweeping right,
+     a short right arm lobe at eye level, and a closed bottom loop whose oval
+     hole is his mouth. The resting mouth lens (aperture 0.18, curve 0.25) is
+     scaled by data-mouth-sx=0.76 / data-mouth-sy=0.60 about (69.5, 175.5) and
+     opens inside the loop hole; the engine rewrites the path and clip every
+     frame. The eyes carry their own data-gaze-range (1.35 x 2.05 left,
+     1.55 x 2.25 right) and data-lid-travel (13.6 left, 15.0 right). The
+     weather layer nudges the shared coat left by data-weather-coat-nudge="-8"
+     and moves the hot-weather shades onto his eyes (data-weather-shades-*).
+     There is no vector body path, mouth mask, mouth rim, sclera, brow, face
+     detail or arm group on this rig.
 
      Static markup: no stash reads, no helpers; the demo can compile it on
      its own. Regenerate it from templates/persona/face.html.ep whenever that
@@ -108,71 +112,73 @@
 		<g id="thejawn-accessories">
 			<g data-accessory="bowtie" style="display:none">
 				<image href="/images/characters/jawn/bowtie.png"
-				       x="83.67" y="99.67" width="59.67" height="52.33"/>
+				       x="64.5" y="102" width="36" height="31.6"/>
 			</g>
 			<g data-accessory="tie" style="display:none">
 				<image href="/images/characters/jawn/tie.png"
-				       x="94" y="96.67" width="46.67" height="121"/>
+				       x="72.5" y="100" width="20" height="51.85"/>
 			</g>
 			<g data-accessory="medal" style="display:none">
 				<image href="/images/characters/jawn/medal.png"
-				       x="96.33" y="114.33" width="28.33" height="50.33"/>
+				       x="71.5" y="108" width="22" height="39.06"/>
 			</g>
 		</g>
 
 		
 		<defs>
 			<clipPath id="thejawn-eye-clip-left" clipPathUnits="userSpaceOnUse">
-				<ellipse cx="97.33" cy="89" rx="6" ry="6.33"/>
+				<ellipse cx="71.17" cy="83" rx="5.1" ry="6.3"/>
 			</clipPath>
 			<clipPath id="thejawn-eye-iris-clip-left" clipPathUnits="userSpaceOnUse">
-				<ellipse cx="97.33" cy="89" rx="5.4" ry="5.7"/>
+				<ellipse cx="71.17" cy="83" rx="4.6" ry="5.7"/>
 			</clipPath>
 			<clipPath id="thejawn-eye-clip-right" clipPathUnits="userSpaceOnUse">
-				<ellipse cx="121.67" cy="89.33" rx="6" ry="6.33"/>
+				<ellipse cx="93.67" cy="82" rx="5.9" ry="7.0"/>
 			</clipPath>
 			<clipPath id="thejawn-eye-iris-clip-right" clipPathUnits="userSpaceOnUse">
-				<ellipse cx="121.67" cy="89.33" rx="5.4" ry="5.7"/>
+				<ellipse cx="93.67" cy="82" rx="5.3" ry="6.3"/>
 			</clipPath>
 			<clipPath id="thejawn-mouth-teeth-clip" clipPathUnits="userSpaceOnUse">
-				<path id="thejawn-mouth-fill-clip" data-cx="112.17" data-cy="110" data-mouth-sx="0.43" data-mouth-sy="0.38" d="M 103.50 109.67 Q 112.17 105.91 120.84 109.67 Q 112.17 115.28 103.50 109.67 Z"/>
+				<path id="thejawn-mouth-fill-clip" data-cx="69.5" data-cy="175.5" data-mouth-sx="0.76" data-mouth-sy="0.60" d="M 54.18 174.98 Q 69.50 169.05 84.82 174.98 Q 69.50 183.83 54.18 174.98 Z"/>
 			</clipPath>
-			<path id="thejawn-mouth" data-cx="112.17" data-cy="110" data-mouth-sx="0.43" data-mouth-sy="0.38" d="M 103.50 109.67 Q 112.17 105.91 120.84 109.67 Q 112.17 115.28 103.50 109.67 Z"/>
+			<path id="thejawn-mouth" data-cx="69.5" data-cy="175.5" data-mouth-sx="0.76" data-mouth-sy="0.60" d="M 54.18 174.98 Q 69.50 169.05 84.82 174.98 Q 69.50 183.83 54.18 174.98 Z"/>
 		</defs>
 		
 		<g id="thejawn-mouth-layer" clip-path="url(#thejawn-mouth-teeth-clip)" pointer-events="none">
-			<image href="/images/characters/jawn/mouth-open.png" x="97" y="95.67" width="30.33" height="28.67"/>
+			<image href="/images/characters/jawn/mouth-open.png" x="44.67" y="155" width="50" height="40"/>
 		</g>
 
 		
 		<g id="thejawn-eyes">
 			<g class="thejawn-eye" id="thejawn-eye-left">
 				<g clip-path="url(#thejawn-eye-iris-clip-left)">
-					<g id="thejawn-pupil-left" data-gaze-range="1.56 2.03">
+					<g id="thejawn-pupil-left" data-gaze-range="1.35 2.05">
 						<image href="/images/characters/jawn/iris-left.png"
-						       x="93.33" y="83.33" width="11" height="12"/>
+						       x="65.87" y="77.1" width="10.6" height="11.8"/>
 					</g>
 				</g>
 				<g clip-path="url(#thejawn-eye-clip-left)">
-					<image id="thejawn-lid-left" data-lid-travel="13.67" href="/images/characters/jawn/lid-left.png"
-					       x="90.67" y="82" width="13" height="13.67"/>
+					<image id="thejawn-lid-left" data-lid-travel="13.6" href="/images/characters/jawn/lid-left.png"
+					       x="65.57" y="76.03" width="11.2" height="13.6"/>
 				</g>
 			</g>
 			<g class="thejawn-eye" id="thejawn-eye-right">
 				<g clip-path="url(#thejawn-eye-iris-clip-right)">
-					<g id="thejawn-pupil-right" data-gaze-range="1.56 2.03">
+					<g id="thejawn-pupil-right" data-gaze-range="1.55 2.25">
 						<image href="/images/characters/jawn/iris-right.png"
-						       x="116" y="82.33" width="11.33" height="12"/>
+						       x="87.67" y="75.2" width="12" height="13.6"/>
 					</g>
 				</g>
 				<g clip-path="url(#thejawn-eye-clip-right)">
-					<image id="thejawn-lid-right" data-lid-travel="13.67" href="/images/characters/jawn/lid-right.png"
-					       x="115" y="82.33" width="13" height="13.67"/>
+					<image id="thejawn-lid-right" data-lid-travel="15.0" href="/images/characters/jawn/lid-right.png"
+					       x="87.27" y="74.33" width="12.8" height="15"/>
 				</g>
 			</g>
 		</g>
 
 		
-		<g id="thejawn-weather" data-weather-coat-nudge="-8" style="display:none" aria-hidden="true"></g>
+		<g id="thejawn-weather" data-weather-coat-nudge="-8"
+		   data-weather-shades-tx="7.42" data-weather-shades-ty="-22" data-weather-shades-sx="0.75"
+		   style="display:none" aria-hidden="true"></g>
 	</g>
 </svg>

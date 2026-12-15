@@ -120,7 +120,8 @@ broken one.
   splits that row with a subtle dark gap between the front teeth. The engine rewrites the fill and the
   teeth clip with the mask and rim every frame. Jawn's painted rig uses the
   same lens mechanism without a `mouth_fill`: its open-mouth layer is clipped
-  to the animated lens at his own anchors (112.17, 110, scale 0.43 x 0.38).
+  to the animated lens at his own anchors (69.5, 175.5, scale 0.76 x 0.60), the
+oval hole inside his bottom loop.
 
 ## The rig contract
 
@@ -353,27 +354,47 @@ base/open-mouth split lives in `.shots/lookdev/split_cast.py`.
 Jawn is painted too. `templates/persona/face.html.ep` is a static raster rig
 (same contract as `character.html.ep`, with no stash reads so the demo can
 compile it) that points at `public/images/characters/jawn/`: `base.png` (the
-bare yellow J with the irises painted out to sclera), `iris-left/right.png`,
+looped yellow J with the irises painted out to sclera), `iris-left/right.png`,
 `lid-left/right.png`, `mouth-open.png`, 12 full painted outfit layers
 (`doctor` is the static default, `plain` is the bare J base) and three
 feathered accessory sprites (`bowtie.png`, `tie.png`, `medal.png`) positioned
-in the 200x240 viewBox. The base and every outfit keep the J's signature long
-rounded top lobe above the eyes sweeping far out to the right (the silhouette
-of `public/images/jbuttons/logo1.png` and the cartoon reference): the painted
-base was made with `wan2.7-image-pro` from the old base plus `logo1.png` and
-`.shots/lookdev/cartoon-refs/jawn.png`, the five hat outfits were edited the
-same way against the new base, and the seven bare-top outfits took the new
-lobe by compositing the new base above the eyes (their faces, bodies and
-outfits untouched). The iris, lid and mouth layers and their anchors did not
-move. Layer order is base, outfits, accessories, mouth lens,
-eyes, weather: the accessories sit under the mouth lens so a bow tie or tie
-never covers the talking mouth. `scripts/guide_character_check.pl jawn`
-renders the face template, validates the raster rig ids and writes a Chromium
-still like it does for a data character. `desktop/jawnos_desktop/face.svg` is
-the same template rendered as the widget's offline fallback; the widget passes
-`public/` as `asset_root` to `face_cairo.render_surface` (and rewrites
-`/images/...` hrefs to `file://` for the librsvg fallback) so painted layers
-resolve on the desktop too.
+in the 200x240 viewBox.
+
+He is the looped J of the logo (`public/images/jbuttons/logo1.png`, the
+painted `logo2.png`, and `.shots/lookdev/cartoon-refs/jawn.png`): a long
+rounded top lobe above the eyes sweeping far out to the right, a short right
+arm lobe at eye level (the F-like bar), and a closed bottom loop whose oval
+cream-white hole is his mouth. The painted base (`base.png`) was repainted
+with `wan2.7-image-pro` from the earlier long-lobe base plus the two logo
+references and the cartoon reference; the open mouthed version of the same
+hole (`mouth-open.png`, dark cavity, upper teeth, pink tongue) was painted
+with `qwen-image-3.0-pro` and cropped to the hole (layer box 44.67, 155,
+50 x 40 in the viewBox). All 12 outfit layers were repainted over the new
+base with `wan2.7-image` against the previous outfit designs: the five hat
+layers wear their hats on the new head, and the seven body outfits (doctor,
+sweater, suit, jeans, leather_jacket, scarf, hoodie) fit the new body while
+leaving the bottom loop ring and its hole uncovered. The mouth lens opens
+inside the loop hole: `data-cx="69.5" data-cy="175.5" data-mouth-sx="0.76"
+data-mouth-sy="0.60"`, so the resting lens is a small dark mouth in the hole
+and the talking lens fills it with the painted teeth and tongue. The eyes
+moved to 71.17/83.0 (left) and 93.67/82.0 (right) with gaze ranges 1.35 x 2.05
+and 1.55 x 2.25 and lid travel 13.6 and 15.0; the same painted iris and lid
+sprites are re-boxed in the template. The accessory sprites are re-positioned
+on the new stem (bowtie at the collar, tie hanging to just above the loop
+hole, medal on the chest) and still sit under the mouth lens, so a bow tie or
+tie never covers the talking mouth. The shared weather layer keeps its coat
+nudge (`data-weather-coat-nudge="-8"`), and Jawn's weather group adds
+`data-weather-shades-tx="7.42" data-weather-shades-ty="-22"
+data-weather-shades-sx="0.75"` so the hot-weather shades are placed over his
+own, smaller and closer eyes instead of the shared vector positions.
+
+Layer order is base, outfits, accessories, mouth lens, eyes, weather.
+`scripts/guide_character_check.pl jawn` renders the face template, validates
+the raster rig ids and writes a Chromium still like it does for a data
+character. `desktop/jawnos_desktop/face.svg` is the same template rendered as
+the widget's offline fallback; the widget passes `public/` as `asset_root` to
+`face_cairo.render_surface` (and rewrites `/images/...` hrefs to `file://` for
+the librsvg fallback) so painted layers resolve on the desktop too.
 
 A raster character's optional `face` block gives it its own anchors instead of
 the vector template's fixed 86/104,103 eyes and unscaled mouth lens:

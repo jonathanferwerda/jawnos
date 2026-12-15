@@ -122,10 +122,11 @@ class FaceCairoTest(unittest.TestCase):
 
     def test_character_mouth_is_filled_not_a_hole(self):
         # Jawn is painted now too: his mouth is the painted open-mouth layer
-        # clipped to the lens at his own anchors, not a counter cut through.
+        # clipped to the lens at the bottom loop hole (69.5, 175.5), not a
+        # counter cut through.
         jawn = face_cairo.render_surface(
             self.face, {"outfit": "plain"}, 200, 240)
-        r, g, b, a = pixel(jawn, 112, 110)
+        r, g, b, a = pixel(jawn, 69, 175)
         self.assertEqual(a, 255)
         self.assertLess(r + g + b, 420, "the mouth interior is dark, not the backdrop")
         # Data characters fill the same lens with their mouth_fill colour.
