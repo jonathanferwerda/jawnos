@@ -145,6 +145,66 @@ is not drawn in that character's colour. Keep the template ids readable; the
 scoping is a runtime concern, so the art checker and the static partial stay as
 they are.
 
+## Canvas backend
+
+Every browser surface paints the same rig on a sibling 2D `<canvas>` when
+`public/js/manager/persona_canvas.js` is loaded. The manager bundle, the
+character demo and the phone overlay load it before `persona_face.js`.
+`persona_face.js` compiles the mounted SVG once with `thejawnCanvasBuild` into
+a model of Path2D shapes, gradients, clips, masks, groups, per-frame roles and
+`[data-motion]` parts, wraps the SVG in a `.thejawn-face-canvas-host` beside a
+`.thejawn-face-canvas`, hides the SVG with `visibility:hidden`, and paints
+frames with `thejawnCanvasPaint`. The SVG stays the layout anchor and the
+source of truth for data attributes, custom properties and the weather layer.
+Only the dynamic parts (rig transform, mouth lens, fill, rim and teeth clip,
+eye sclera/lids/pupils/brows, arms, tongue/pulse/twitch/spin/sway, warm/cool
+wash, outfit/accessory/weather visibility) are recomputed per frame.
+
+The model is rebuilt after a live character swap
+(`thejawnFaceInstallMarkup`), on a remount of the same rig (the existing
+wrapper and canvas are reused, never double-attached), and whenever
+`thejawnFaceCanvasRebuild` runs; `thejawnCanvasInvalidate` can rebuild if the
+markup was replaced underneath it. CSS custom properties are resolved from
+the SVG root when the model is compiled, so a palette change made without a
+remount needs a rebuild. The weather layer is compiled lazily and resynced
+when the kind changes or toggles off; a reduced-motion face also repaints on
+the weather refresh. The animated arms group composites on a scratch canvas
+when `0 < arms < 1`, so its group opacity matches the SVG rather than showing
+overlapping sleeve strokes through one another.
+
+When a 2D context or a buildable model is unavailable (no `persona_canvas.js`,
+a detached rig with no DOM parent, or a failed build), `thejawnFaceMount`
+leaves the DOM untouched and the live SVG path runs as before.
+
+The canvas backing is sized at the host size times
+`min(devicePixelRatio, 2)` (the DPR cap is 2), tracks layout with
+`ResizeObserver`, mirrors the SVG's transition `transform`, `opacity` and
+`transform-origin` with a `MutationObserver`, and copies the SVG's computed
+`filter` onto the canvas once at attach. `IntersectionObserver` marks an
+offscreen host hidden, which pauses the animation loop until it returns. The
+`data-outfit`, `data-mood`, `data-weather`, `data-reduced-motion`,
+`data-motion` attributes and the `--thejawn-*` custom properties still update
+on the SVG for hosts and CSS.
+
+The desktop companion's GTK widget has a matching native renderer in
+`desktop/jawnos_desktop/face_cairo.py`: pure Python + pycairo, needing no GTK,
+librsvg or display. It parses the same SVG rig subset and paints one static
+pose per state (`gaze`, `blink`, `mouth`, `hearing`, `tilt`/`bob`/`sway`,
+`outfit`, `accessories`, `reduced_motion`, and the optional extras) with the
+same mouth lens formula; `widget.py` prefers it and falls back to librsvg if
+it raises. `desktop/tests/test_face_cairo.py` covers it against `face.svg`
+and the `froggoli.svg` fixture. Unlike the browser canvas it is an
+event-driven still renderer: it holds secondary motion at the authored pose
+and does not run a frame loop.
+
+Known limitations: the canvas compiler covers the rig's SVG subset (shapes,
+`<use>`, clip paths, masks, gradients, transforms and presentation
+attributes); `<text>`, `<image>`, patterns, filters and CSS stylesheet rules
+are not compiled (the rigs avoid them by contract). Swap transition overlays
+(the particles, door and beams drawn into the hidden `<svg>`) do not paint on
+the canvas; the transform/opacity part of the swap and the rebuilt destination
+model do.
+
 ## Source art and clipped edges
 
 The originals live in `public/images/make believe/` (Strawbeery is
@@ -446,3 +506,9 @@ looked at. `.shots/` is gitignored.
 the check script: it renders each character and asserts the rig ids, the clothes
 group and the palette, so a broken file fails the push instead of disappearing
 behind the Jawn fallback.
+
+`t/1625-persona-canvas.t` covers the canvas backend: the node sandbox fallback
+when `persona_canvas.js` or a DOM parent is absent, source pins for the canvas
+wiring, bundle and script order, a headless-Chromium pixel smoke of one
+character at rest, and the cairo desktop renderer tests when `python3` and
+pycairo are available.

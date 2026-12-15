@@ -3006,10 +3006,37 @@ function healthGuideCharacterApply(win, r) {
 		healthSelect(win, '#health_guide_face').html(r.html);
 		healthSelect(win, '#health_guide_room_face').html(r.html);
 		if (companion.length) {
-			var oldSvg = companion.find('svg').first();
-			if (oldSvg.length) { oldSvg.replaceWith(r.html); }
-			else { companion.prepend(r.html); }
+			/* The canvas backend wraps the rig in .thejawn-face-canvas-host;
+			   replace the whole host so no stale canvas survives the swap. */
+			var oldWrap = companion.find('.thejawn-face-canvas-host').first();
+			if (oldWrap.length) { oldWrap.replaceWith(r.html); }
+			else {
+				var oldSvg = companion.find('svg').first();
+				if (oldSvg.length) { oldSvg.replaceWith(r.html); }
+				else { companion.prepend(r.html); }
+			}
 			if (typeof thejawnCompanionMountFace === 'function') { thejawnCompanionMountFace(companion); }
+			else if (typeof thejawnFaceMount === 'function') {
+				var freshComp = companion.find('svg').first()[0];
+				if (freshComp) {
+					thejawnFaceMount(freshComp, {
+						mood: moodNow, daily: true,
+						shuffle: (r.value || '') === 'shuffle',
+						shuffleMinutes: minutesNow
+					});
+				}
+			}
+		}
+		/* The fresh HTML carries a bare rig again; mount both Guide faces so
+		   the canvas backend re-attaches even if the editor does not run. */
+		if (typeof thejawnFaceMount === 'function') {
+			healthSelect(win, '#health_guide_face svg, #health_guide_room_face svg').each(function() {
+				thejawnFaceMount(this, {
+					mood: moodNow, daily: true,
+					shuffle: (r.value || '') === 'shuffle',
+					shuffleMinutes: minutesNow
+				});
+			});
 		}
 	}
 	if (typeof healthGuideStageEnvironment === 'function') { healthGuideStageEnvironment(win); }

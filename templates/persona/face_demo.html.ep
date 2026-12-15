@@ -92,6 +92,7 @@
 			<button type="button" data-thejawn-mood="guarded">Guarded</button>
 		</div>
 	</main>
+	<script src="/js/manager/persona_canvas.js"></script>
 	<script src="/js/manager/persona_face.js"></script>
 	<script>
 		(function () {

@@ -977,9 +977,184 @@ function thejawnFaceShow(el, show) {
 	if (el.style.display !== want) { el.style.display = want; }
 }
 
+/* --- Canvas backend -----------------------------------------------------
+   The rig markup stays the source of truth and the layout anchor: every host
+   looks up `svg`, reads its data attributes and keeps its CSS sizing. When a
+   2D canvas is available the rig is compiled once into Path2D draw data
+   (persona_canvas.js) and painted on a sibling <canvas>; the SVG itself is
+   hidden and never restyled per frame. Anything that cannot build a canvas
+   model keeps the live SVG path untouched. */
+
+function thejawnFaceCanvasMirror(svg) {
+	var box = svg && svg.__thejawnCanvas;
+	if (!box || !box.canvas) { return; }
+	var st = svg.style || {};
+	box.canvas.style.transform = st.transform || '';
+	box.canvas.style.opacity = st.opacity || '';
+	box.canvas.style.transformOrigin = st.transformOrigin || '';
+}
+
+function thejawnFaceCanvasFit(box) {
+	var cw = box.width, ch = box.height;
+	if (!cw || !ch) { return null; }
+	var scale = Math.min(cw / 200, ch / 240);
+	return { sx: scale, sy: scale, ox: (cw - 200 * scale) / 2, oy: (ch - 240 * scale) / 2 };
+}
+
+function thejawnFaceCanvasPaintFrame(svg, params, opts) {
+	var box = svg && svg.__thejawnCanvas;
+	if (!box || !box.model || !box.ctx || typeof thejawnCanvasPaint !== 'function') { return false; }
+	if (params) { box.params = params; box.opts = opts || {}; }
+	if (!box.params) { return false; }
+	var canvas = box.canvas;
+	if (!box.width || !box.height) {
+		var rect = box.wrap && box.wrap.getBoundingClientRect ? box.wrap.getBoundingClientRect() : null;
+		box.width = Math.round((rect && rect.width) || box.wrap.clientWidth || 0);
+		box.height = Math.round((rect && rect.height) || box.wrap.clientHeight || 0);
+		if (!box.width || !box.height) { return true; }
+	}
+	var fit = thejawnFaceCanvasFit(box);
+	if (!fit) { return true; }
+	var dpr = (typeof window !== 'undefined' && window.devicePixelRatio) || 1;
+	var ratio = Math.min(Math.max(1, dpr), box.ratioCap || 2);
+	var bw = Math.max(1, Math.round(box.width * ratio));
+	var bh = Math.max(1, Math.round(box.height * ratio));
+	if (canvas.width !== bw || canvas.height !== bh) {
+		canvas.width = bw;
+		canvas.height = bh;
+	}
+	var ctx = box.ctx;
+	ctx.setTransform(1, 0, 0, 1, 0, 0);
+	ctx.clearRect(0, 0, canvas.width, canvas.height);
+	ctx.setTransform(fit.sx * ratio, 0, 0, fit.sy * ratio, fit.ox * ratio, fit.oy * ratio);
+	thejawnCanvasPaint(ctx, box.model, box.params, box.opts);
+	box.paints++;
+	return true;
+}
+
+function thejawnFaceCanvasMeasure(svg) {
+	var box = svg && svg.__thejawnCanvas;
+	if (!box || !box.wrap) { return; }
+	var rect = box.wrap.getBoundingClientRect ? box.wrap.getBoundingClientRect() : null;
+	var w = Math.round((rect && rect.width) || box.wrap.clientWidth || 0);
+	var h = Math.round((rect && rect.height) || box.wrap.clientHeight || 0);
+	if (!w || !h || (w === box.width && h === box.height)) { return; }
+	box.width = w;
+	box.height = h;
+	if (box.params) { thejawnFaceCanvasPaintFrame(svg, null, null); }
+}
+
+function thejawnFaceCanvasRebuild(svg) {
+	var box = svg && svg.__thejawnCanvas;
+	if (!box) { return; }
+	try {
+		box.model = typeof thejawnCanvasBuild === 'function' ? (thejawnCanvasBuild(svg) || null) : null;
+	} catch (e) {
+		box.model = null;
+	}
+	box.params = null;
+	box.opts = null;
+}
+
+function thejawnFaceCanvasAttach(svg) {
+	if (!svg || typeof thejawnCanvasAvailable !== 'function' || !thejawnCanvasAvailable()) { return null; }
+	if (!svg.parentNode || !svg.ownerDocument || typeof svg.ownerDocument.createElement !== 'function') { return null; }
+	if (svg.__thejawnCanvas) { return svg.__thejawnCanvas; }
+	var model = null;
+	try { model = thejawnCanvasBuild(svg) || null; } catch (e) { model = null; }
+	if (!model) { return null; }
+	var doc = svg.ownerDocument;
+	var wrap = doc.createElement('span');
+	wrap.className = 'thejawn-face-canvas-host';
+	wrap.style.position = 'relative';
+	wrap.style.display = 'block';
+	wrap.style.width = '100%';
+	wrap.style.height = '100%';
+	var canvas = doc.createElement('canvas');
+	canvas.className = 'thejawn-face-canvas';
+	canvas.setAttribute('aria-hidden', 'true');
+	canvas.style.position = 'absolute';
+	canvas.style.left = '0';
+	canvas.style.top = '0';
+	canvas.style.width = '100%';
+	canvas.style.height = '100%';
+	canvas.style.display = 'block';
+	canvas.style.pointerEvents = 'none';
+	var ctx = null;
+	try { ctx = canvas.getContext ? canvas.getContext('2d') : null; } catch (e) { ctx = null; }
+	if (!ctx) { return null; }
+	var parent = svg.parentNode;
+	parent.insertBefore(wrap, svg);
+	wrap.appendChild(svg);
+	wrap.appendChild(canvas);
+	/* The companion wears its drop-shadow on the svg rule; the hidden svg
+	   cannot show it, so the canvas inherits the same filter once. */
+	if (doc.defaultView && doc.defaultView.getComputedStyle) {
+		try {
+			var cs = doc.defaultView.getComputedStyle(svg);
+			if (cs && cs.filter && cs.filter !== 'none') { canvas.style.filter = cs.filter; }
+		} catch (e) { /* computed style is optional */ }
+	}
+	if (svg.style) { svg.style.visibility = 'hidden'; }
+	var box = {
+		svg: svg, wrap: wrap, canvas: canvas, model: model, ctx: ctx,
+		width: 0, height: 0, ratioCap: 2, paints: 0,
+		params: null, opts: null, resizer: null, mutations: null, intersection: null
+	};
+	svg.__thejawnCanvas = box;
+	if (typeof ResizeObserver === 'function') {
+		try {
+			box.resizer = new ResizeObserver(function () { thejawnFaceCanvasMeasure(svg); });
+			box.resizer.observe(wrap);
+		} catch (e) { box.resizer = null; }
+	}
+	if (typeof MutationObserver === 'function') {
+		try {
+			box.mutations = new MutationObserver(function () { thejawnFaceCanvasMirror(svg); });
+			box.mutations.observe(svg, { attributes: true, attributeFilter: ['style'] });
+		} catch (e) { box.mutations = null; }
+	}
+	if (typeof IntersectionObserver === 'function') {
+		try {
+			box.intersection = new IntersectionObserver(function (entries) {
+				var e = entries && entries[0];
+				svg.__thejawnFaceOffscreen = !!(e && !e.isIntersecting);
+			});
+			box.intersection.observe(wrap);
+		} catch (e) { box.intersection = null; }
+	}
+	return box;
+}
+
 function thejawnFaceApply(svg, params, opts) {
 	if (!svg || !params) { return null; }
 	opts = opts || {};
+
+	/* Canvas backend: the compiled rig is painted directly, with no per-frame
+	   SVG attribute writes. Root attributes and custom properties still move,
+	   because hosts and the styles around the face read them. */
+	var canvasBox = svg.__thejawnCanvas || null;
+	if (canvasBox && canvasBox.model) {
+		var canvasOutfit = opts.outfit || params.outfit || 'doctor';
+		var canvasWeather = thejawnWeatherKind();
+		if (!canvasBox.model.hasWeather) { canvasWeather = ''; }
+		thejawnFaceSet(svg, 'data-outfit', canvasOutfit);
+		thejawnWeatherPaint(svg, canvasWeather);
+		thejawnFaceCanvasPaintFrame(svg, params, opts);
+		if (svg.style && svg.style.setProperty) {
+			var canvasSetVar = function (name, value) {
+				if (svg.style.getPropertyValue(name) !== value) { svg.style.setProperty(name, value); }
+			};
+			canvasSetVar('--thejawn-valence', (Number(params.valence) || 0).toFixed(3));
+			canvasSetVar('--thejawn-arousal', (Number(params.arousal) || 0).toFixed(3));
+			canvasSetVar('--thejawn-openness', (Number(params.openness) || 0).toFixed(3));
+			canvasSetVar('--thejawn-attention', (Number(params.attention) || 0).toFixed(3));
+			canvasSetVar('--thejawn-temperature', (Number(params.colorTemperature) || 0).toFixed(3));
+			canvasSetVar('--thejawn-blink', (Number(params.blink) || 0).toFixed(3));
+		}
+		if (params.mood) { thejawnFaceSet(svg, 'data-mood', params.mood); }
+		return params;
+	}
 
 	var rig = thejawnFaceById(svg, 'thejawn-rig');
 	var tilt = Number(params.tilt) || 0;
@@ -1259,6 +1434,13 @@ function thejawnFaceMount(svg, opts) {
 	/* Scope this rig's ids before the first lookup, so a page holding several
 	   rigs never lends one rig's body path, mouth mask or eye clip to another. */
 	thejawnFaceScope(svg);
+	/* Canvas backend when available: attach once, rebuild after a swap. A rig
+	   in a host without a parent/canvas (the node sandbox, a detached parse)
+	   keeps the SVG path. */
+	try {
+		if (svg.__thejawnCanvas) { thejawnFaceCanvasRebuild(svg); }
+		else { thejawnFaceCanvasAttach(svg); }
+	} catch (e) { /* the live SVG keeps the face */ }
 	opts = opts || {};
 	/* Every caller wants a dressed face, and a character with data-outfits
 	   changes clothes by the day even when the caller forgets to ask. An
@@ -1400,6 +1582,13 @@ function thejawnFaceMount(svg, opts) {
 	if (reduced) {
 		draw(0);
 		svg.setAttribute('data-animated', 'false');
+		/* A still face has no frame loop, but a host event (the weather
+		   switch or forecast refresh) still needs to repaint it - the canvas
+		   backend paints a still frame too. */
+		state.wake = function () {
+			if (state !== svg.__thejawnFace || svg.isConnected === false) { return; }
+			if (svg.__thejawnCanvas && svg.__thejawnCanvas.model) { draw(0); }
+		};
 		/* A still face still changes clothes at midnight. One slow timer a day
 		   re-picks the outfit and the accessory; draw() only moves when the
 		   calendar day really changed, so a long-lived reduced-motion surface
@@ -1422,7 +1611,8 @@ function thejawnFaceMount(svg, opts) {
 				? performance.now() : Date.now();
 		};
 		var isHidden = function () {
-			return typeof document !== 'undefined' && document.hidden;
+			return (typeof document !== 'undefined' && document.hidden)
+				|| svg.__thejawnFaceOffscreen === true;
 		};
 		var frame, tick, schedule;
 		schedule = function () {
@@ -1582,6 +1772,7 @@ function thejawnFaceInstallMarkup(svg, newSvg) {
 	/* The fresh markup carries the readable template ids again; re-suffix them
 	   so the installed rig stays self-contained. */
 	thejawnFaceScope(svg);
+	if (svg.__thejawnCanvas) { thejawnFaceCanvasRebuild(svg); }
 }
 
 function thejawnFaceFxGroup(svg) {

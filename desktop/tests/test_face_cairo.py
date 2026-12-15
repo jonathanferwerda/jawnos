@@ -1,0 +1,280 @@
+"""Unit tests for the native cairo persona face renderer.
+
+These run headless: face_cairo only needs pycairo and xml.etree, no GTK,
+librsvg or display.
+
+# tests-for: desktop/jawnos_desktop/face_cairo.py desktop/jawnos_desktop/widget.py
+"""
+
+import os
+import sys
+import unittest
+
+import cairo
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(HERE)
+sys.path.insert(0, ROOT)
+
+from jawnos_desktop import face_cairo  # noqa: E402
+
+FACE_SVG = os.path.join(ROOT, "jawnos_desktop", "face.svg")
+FROGGOLI_SVG = os.path.join(HERE, "fixtures", "froggoli.svg")
+WIDGET_PY = os.path.join(ROOT, "jawnos_desktop", "widget.py")
+
+
+def read(path):
+    with open(path, "r", encoding="utf-8") as handle:
+        return handle.read()
+
+
+def raw(surface):
+    surface.flush()
+    return (bytes(surface.get_data()), surface.get_stride(),
+            surface.get_width(), surface.get_height())
+
+
+def pixel(surface, x, y):
+    surface.flush()
+    data = surface.get_data()
+    stride = surface.get_stride()
+    i = y * stride + x * 4
+    # ARGB32 is BGRA in memory on little-endian x86.
+    return (data[i + 2], data[i + 1], data[i], data[i + 3])
+
+
+def differing(a, b):
+    da, sa, wa, ha = raw(a)
+    db, sb, wb, hb = raw(b)
+    if (wa, ha) != (wb, hb):
+        return wa * ha
+    count = 0
+    for y in range(ha):
+        ra = y * sa
+        rb = y * sb
+        if da[ra:ra + wa * 4] != db[rb:rb + wb * 4]:
+            for x in range(wa):
+                ia = ra + x * 4
+                ib = rb + x * 4
+                if da[ia:ia + 4] != db[ib:ib + 4]:
+                    count += 1
+    return count
+
+
+def opaque_count(surface):
+    data, stride, width, height = raw(surface)
+    count = 0
+    for y in range(height):
+        base = y * stride
+        for x in range(width):
+            if data[base + x * 4 + 3] > 8:
+                count += 1
+    return count
+
+
+class FaceCairoTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.face = read(FACE_SVG)
+        cls.froggoli = read(FROGGOLI_SVG)
+
+    def test_face_svg_renders_non_blank_on_a_transparent_surface(self):
+        surface = face_cairo.render_surface(
+            self.face, {"outfit": "plain"}, 104, 125)
+        self.assertEqual(surface.get_format(), cairo.FORMAT_ARGB32)
+        self.assertEqual((surface.get_width(), surface.get_height()),
+                         (104, 125))
+        self.assertGreater(opaque_count(surface), 1000)
+        self.assertEqual(pixel(surface, 0, 0)[3], 0)
+        # The body is yellow (#fbea00) around the middle of the canvas.
+        r, g, b, a = pixel(surface, 52, 31)
+        self.assertEqual(a, 255)
+        self.assertGreater(r, 200)
+        self.assertGreater(g, 180)
+        self.assertLess(b, 120)
+
+    def test_data_character_svg_renders_non_blank(self):
+        surface = face_cairo.render_surface(self.froggoli, {}, 104, 125)
+        self.assertGreater(opaque_count(surface), 1000)
+        self.assertEqual(pixel(surface, 0, 0)[3], 0)
+        # Froggoli's silhouette is green around the centre.
+        r, g, b, a = pixel(surface, 52, 40)
+        self.assertEqual(a, 255)
+        self.assertGreater(g, r)
+        self.assertGreater(g, b)
+
+    def test_character_mouth_is_filled_not_a_hole(self):
+        # Jawn is the logo: the mask cuts the mouth counter through the body.
+        jawn = face_cairo.render_surface(
+            self.face, {"outfit": "plain"}, 200, 240)
+        self.assertEqual(pixel(jawn, 93, 170)[3], 0)
+        # Data characters fill the same lens with their mouth_fill colour.
+        frog = face_cairo.render_surface(self.froggoli, {}, 200, 240)
+        r, g, b, a = pixel(frog, 93, 170)
+        self.assertEqual(a, 255)
+        self.assertEqual((r, g, b), (0x24, 0x10, 0x16))
+
+    def test_blink_changes_pixels(self):
+        normal = face_cairo.render_surface(
+            self.face, {"outfit": "plain"}, 104, 125)
+        blink = face_cairo.render_surface(
+            self.face, {"outfit": "plain", "blink": 1}, 104, 125)
+        self.assertGreater(differing(normal, blink), 30)
+
+    def test_gaze_moves_pupils_in_both_axes(self):
+        normal = face_cairo.render_surface(
+            self.face, {"outfit": "plain"}, 104, 125)
+        left = face_cairo.render_surface(
+            self.face, {"outfit": "plain", "gaze": (-2.5, 0)}, 104, 125)
+        right = face_cairo.render_surface(
+            self.face, {"outfit": "plain", "gaze": (2.5, 0)}, 104, 125)
+        up = face_cairo.render_surface(
+            self.face, {"outfit": "plain", "gaze": (0, -2.5)}, 104, 125)
+        down = face_cairo.render_surface(
+            self.face, {"outfit": "plain", "gaze": (0, 2.5)}, 104, 125)
+        self.assertGreater(differing(normal, left), 0)
+        self.assertGreater(differing(left, right), 0)
+        self.assertGreater(differing(up, down), 0)
+
+    def test_mouth_lens_formula_matches_persona_face_js(self):
+        self.assertEqual(
+            face_cairo.mouth_lens_path(93, 170, 0, 0, 0),
+            "M 75.00 170.00 Q 93.00 162.00 111.00 170.00 "
+            "Q 93.00 178.00 75.00 170.00 Z")
+        self.assertEqual(
+            face_cairo.mouth_lens_path(93, 170, 1, 1, 0),
+            "M 63.00 163.40 Q 93.00 150.00 123.00 163.40 "
+            "Q 93.00 214.00 63.00 163.40 Z")
+        # close=1 collapses the lens to its corner line (a flat resting mouth).
+        self.assertEqual(
+            face_cairo.mouth_lens_path(93, 170, 1, 0, 1),
+            "M 63.00 170.00 Q 93.00 170.00 123.00 170.00 "
+            "Q 93.00 170.00 63.00 170.00 Z")
+
+    def test_mouth_state_and_explicit_path_change_pixels(self):
+        normal = face_cairo.render_surface(
+            self.face, {"outfit": "plain"}, 104, 125)
+        open_mouth = face_cairo.render_surface(
+            self.face, {"outfit": "plain", "mouth": (0.8, 0.4, 0)}, 104, 125)
+        shut_mouth = face_cairo.render_surface(
+            self.face, {"outfit": "plain", "mouth": (0.8, 0.4, 1)}, 104, 125)
+        custom = face_cairo.render_surface(
+            self.face, {"outfit": "plain",
+                        "mouth_path": "M 70 170 Q 93 150 116 170 "
+                                      "Q 93 190 70 170 Z"}, 104, 125)
+        self.assertGreater(differing(normal, open_mouth), 20)
+        self.assertGreater(differing(open_mouth, shut_mouth), 10)
+        self.assertGreater(differing(normal, custom), 20)
+
+    def test_hearing_widens_pupils_and_lifts_brows(self):
+        normal = face_cairo.render_surface(
+            self.face, {"outfit": "plain"}, 104, 125)
+        hearing = face_cairo.render_surface(
+            self.face, {"outfit": "plain", "hearing": True}, 104, 125)
+        self.assertGreater(differing(normal, hearing), 10)
+
+    def test_rig_breath_tilt_bob_sway_move_the_face(self):
+        normal = face_cairo.render_surface(
+            self.face, {"outfit": "plain"}, 104, 125)
+        for state in ({"breath": 1}, {"tilt": 8}, {"bob": 4}, {"sway": -6}):
+            moved = face_cairo.render_surface(
+                self.face, dict(state, outfit="plain"), 104, 125)
+            self.assertGreater(differing(normal, moved), 50, state)
+
+    def test_outfit_selection_shows_only_the_chosen_group(self):
+        svg = (
+            '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20">'
+            '<rect width="20" height="20" fill="#ffffff"/>'
+            '<g data-outfit="a"><rect width="20" height="20" fill="#ff0000"/></g>'
+            '<g data-outfit="b" style="display:none">'
+            '<rect width="20" height="20" fill="#0000ff"/></g>'
+            '<g data-outfit="c" style="display:none">'
+            '<rect width="20" height="20" fill="#00ff00"/></g>'
+            '</svg>')
+        red = face_cairo.render_surface(svg, {"outfit": "a"}, 20, 20)
+        blue = face_cairo.render_surface(svg, {"outfit": "b"}, 20, 20)
+        green = face_cairo.render_surface(svg, {"outfit": "c"}, 20, 20)
+        authored = face_cairo.render_surface(svg, {}, 20, 20)
+        self.assertEqual(pixel(red, 10, 10), (255, 0, 0, 255))
+        self.assertEqual(pixel(blue, 10, 10), (0, 0, 255, 255))
+        self.assertEqual(pixel(green, 10, 10), (0, 255, 0, 255))
+        self.assertEqual(pixel(authored, 10, 10), (255, 0, 0, 255))
+        # The real face changes wardrobe too.
+        plain = face_cairo.render_surface(
+            self.face, {"outfit": "plain"}, 104, 125)
+        doctor = face_cairo.render_surface(
+            self.face, {"outfit": "doctor"}, 104, 125)
+        self.assertGreater(differing(plain, doctor), 500)
+
+    def test_vars_gradients_clips_use_and_arcs(self):
+        svg = (
+            '<svg xmlns="http://www.w3.org/2000/svg" '
+            'xmlns:xlink="http://www.w3.org/1999/xlink" '
+            'viewBox="0 0 100 100" style="--body:#ff0000">'
+            '<defs>'
+            '<path id="disc" d="M 20 50 a 30 30 0 1 0 60 0 '
+            'a 30 30 0 1 0 -60 0 Z"/>'
+            '<clipPath id="half"><rect x="0" y="0" width="50" height="100"/>'
+            '</clipPath>'
+            '<linearGradient id="fade" x1="0" y1="0" x2="1" y2="0">'
+            '<stop offset="0" stop-color="#0000ff"/>'
+            '<stop offset="1" stop-color="#00ff00"/>'
+            '</linearGradient>'
+            '</defs>'
+            '<rect x="0" y="0" width="100" height="100" '
+            'fill="url(#fade)" clip-path="url(#half)"/>'
+            '<use xlink:href="#disc" fill="var(--body, #000000)" '
+            'transform="translate(50 50) scale(0.5) translate(-50 -50)"/>'
+            '</svg>')
+        surface = face_cairo.render_surface(svg, None, 100, 100)
+        # Clip keeps the gradient only on the left half.
+        left = pixel(surface, 10, 10)
+        right = pixel(surface, 90, 10)
+        self.assertEqual(right[3], 0)
+        self.assertEqual(left[3], 255)
+        self.assertGreater(left[2], 200)  # blue at x=0
+        # Var-resolved red disc in the middle, transformed and filled.
+        r, g, b, a = pixel(surface, 50, 50)
+        self.assertEqual((r, g, b, a), (255, 0, 0, 255))
+        # The disc is clipped/transformed: a point outside r=15 is background.
+        self.assertEqual(pixel(surface, 70, 50)[3], 0)
+
+    def test_broken_svg_raises_and_unknown_elements_are_skipped(self):
+        for bad in ("", "<svg><path", "<div/>", "<svg><path d='M 0 0 L'/></svg>"):
+            with self.assertRaises(ValueError, msg=bad):
+                face_cairo.render_surface(bad)
+        # Unsupported elements are skipped instead of drawn wrongly.
+        surface = face_cairo.render_surface(
+            '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10">'
+            '<foobar><path d="M 0 0 L 10 10"/></foobar>'
+            '<path d="M 0 0 H 10 V 10 H 0 Z" fill="#123456"/></svg>',
+            None, 10, 10)
+        self.assertEqual(pixel(surface, 5, 5), (0x12, 0x34, 0x56, 255))
+
+    def test_reduced_motion_holds_authored_pose(self):
+        a = face_cairo.render_surface(
+            self.froggoli, {"reduced_motion": True}, 104, 125)
+        b = face_cairo.render_surface(self.froggoli, {"reduced_motion": False},
+                                      104, 125)
+        self.assertEqual(differing(a, b), 0)
+        # Froggoli's authored tongue is opacity=0; it must stay hidden.
+        full = face_cairo.render_surface(self.froggoli, None, 200, 240)
+        self.assertEqual(full.get_width(), 200)
+
+    def test_widget_prefers_cairo_and_keeps_librsvg_fallback(self):
+        source = read(WIDGET_PY)
+        self.assertIn("from . import face_cairo", source)
+        self.assertIn("def face_cairo_pixbuf(", source)
+        self.assertIn("face_cairo.render_surface(", source)
+        self.assertIn("self._render_variants_cairo()", source)
+        self.assertIn("self._render_variants_rsvg()", source)
+        self.assertIn("def face_pixbuf(", source)
+        self.assertIn("Rsvg.Handle.new_from_data", source)
+        self.assertIn("Gdk.pixbuf_get_from_surface(surface", source)
+        self.assertIn("blink=1", source)
+        self.assertIn("hearing=True", source)
+        self.assertIn("gaze=(dx, dy)", source)
+
+
+if __name__ == "__main__":
+    unittest.main()

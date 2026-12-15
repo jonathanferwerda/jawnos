@@ -9,8 +9,9 @@ The web page hides its companion while this process is running (a pid file the
 manager reads), so there is only one Jawn on the desktop.
 
 The face is the same `persona/face` SVG the manager renders, fetched over the
-authenticated manager client and rasterized with librsvg. The state is the same
-`/manager/sound/wake` reading the Sound app and taskbar use.
+authenticated manager client and rasterized with the native cairo rig
+(`face_cairo.py`), falling back to librsvg if that renderer fails. The state is
+the same `/manager/sound/wake` reading the Sound app and taskbar use.
 """
 
 import cairo
@@ -37,6 +38,14 @@ gi.require_version("Rsvg", "2.0")
 from gi.repository import Gdk, GdkPixbuf, Gio, GLib, Gtk, Rsvg  # noqa: E402
 
 from . import core, core_paths, placement, usage  # noqa: E402
+
+try:  # native cairo face rig; librsvg face_pixbuf stays the fallback
+    from . import face_cairo  # noqa: E402
+except Exception:  # pragma: no cover - only when pycairo is missing
+    try:
+        from jawnos_desktop import face_cairo  # noqa: E402
+    except Exception:
+        face_cairo = None
 
 FACE_W = 104
 FACE_H = 125
@@ -157,6 +166,18 @@ def face_pixbuf(svg, width=FACE_W, height=FACE_H):
     handle.render_cairo(ctx)
     surface.flush()
     return Gdk.pixbuf_get_from_surface(surface, 0, 0, width, height)
+
+
+def face_cairo_pixbuf(svg, state=None, width=FACE_W, height=FACE_H):
+    """Render one face pose with the native cairo rig as a GdkPixbuf."""
+    if face_cairo is None:
+        raise RuntimeError("face_cairo is unavailable")
+    surface = face_cairo.render_surface(svg, state or {}, width, height)
+    surface.flush()
+    pixbuf = Gdk.pixbuf_get_from_surface(surface, 0, 0, width, height)
+    if pixbuf is None:
+        raise RuntimeError("could not copy the cairo face to a pixbuf")
+    return pixbuf
 
 
 try:  # a real global pointer listener turns gazing into an event
@@ -599,6 +620,39 @@ class FloatingJawn:
             self.face_requested = ""
         threading.Thread(target=work, daemon=True).start()
 
+    def _render_variants_cairo(self):
+        """Pre-render the poses with the native cairo rig (one shot each)."""
+        svg = self.svg_text
+        base = {"outfit": self.outfit, "reduced_motion": True}
+
+        def pose(**extra):
+            state = dict(base)
+            state.update(extra)
+            return face_cairo_pixbuf(svg, state)
+
+        pix_normal = pose()
+        pix_blink = pose(blink=1)
+        pix_hearing = pose(hearing=True)
+        pix_gaze = {
+            (dx, dy): pose(gaze=(dx, dy))
+            for dx, dy in GAZE_OFFSETS
+        }
+        self.pix_normal = pix_normal
+        self.pix_blink = pix_blink
+        self.pix_hearing = pix_hearing
+        self.pix_gaze = pix_gaze
+
+    def _render_variants_rsvg(self):
+        """The librsvg fallback: regex-patched SVG poses."""
+        svg = outfit_svg(self.svg_text, self.outfit)
+        self.pix_normal = face_pixbuf(svg)
+        self.pix_blink = face_pixbuf(blink_svg(svg))
+        self.pix_hearing = face_pixbuf(hearing_svg(svg))
+        self.pix_gaze = {
+            (dx, dy): face_pixbuf(gaze_svg(svg, dx, dy))
+            for dx, dy in GAZE_OFFSETS
+        }
+
     def _render_variants(self):
         if not self.svg_text:
             return False
@@ -606,14 +660,15 @@ class FloatingJawn:
             outfits = svg_outfits(self.svg_text)
             if self.outfit not in outfits:
                 self.outfit = outfits[day_index() % len(outfits)]
-            svg = outfit_svg(self.svg_text, self.outfit)
-            self.pix_normal = face_pixbuf(svg)
-            self.pix_blink = face_pixbuf(blink_svg(svg))
-            self.pix_hearing = face_pixbuf(hearing_svg(svg))
-            self.pix_gaze = {
-                (dx, dy): face_pixbuf(gaze_svg(svg, dx, dy))
-                for dx, dy in GAZE_OFFSETS
-            }
+            if face_cairo is not None:
+                try:
+                    self._render_variants_cairo()
+                except Exception as exc:
+                    self.log.warning(
+                        "native face render failed, using librsvg: %s", exc)
+                    self._render_variants_rsvg()
+            else:
+                self._render_variants_rsvg()
             self.face_loaded = True
             self.log.info("dressed as %s in %s",
                           self.face_character or "jawn", self.outfit)

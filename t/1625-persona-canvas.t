@@ -1,0 +1,380 @@
+# tests-for: public/js/manager/persona_canvas.js public/js/manager/persona_face.js desktop/jawnos_desktop/face_cairo.py desktop/tests/test_face_cairo.py desktop/tests/fixtures/froggoli.svg
+# covers:    the Canvas2D backend for the persona face: the renderer compiles
+#            the mounted SVG rig into a Path2D model and paints it on a sibling
+#            canvas with the SVG hidden, without double-attaching on remount;
+#            the SVG path is still the fallback when the renderer or a DOM
+#            parent is absent (node sandbox and pose renders); the manager
+#            bundle and the demo/overlay pages load persona_canvas.js before
+#            persona_face.js and keep persona_face.js next to the companion;
+#            a headless-Chromium smoke paints one character at rest and checks
+#            the canvas exists, is non-blank, hides the svg and has painted;
+#            and the GTK cairo counterpart in desktop/jawnos_desktop/face_cairo.py
+#            parses and passes its Python tests when python3 + cairo exist.
+
+use strict;
+use warnings;
+
+use FindBin;
+use lib "$FindBin::Bin/lib", "t/lib";
+use Test::More;
+use File::Slurp qw(read_file);
+use File::Temp qw(tempdir tempfile);
+use JSON::PP ();
+use Mojo::Template;
+use RepoSource qw(repo_root);
+
+my $root = repo_root();
+my $canvas_js = "$root/public/js/manager/persona_canvas.js";
+my $face_js   = "$root/public/js/manager/persona_face.js";
+my $face_ep   = "$root/templates/persona/face.html.ep";
+my $demo_ep   = "$root/templates/persona/face_demo.html.ep";
+my $overlay_ep = "$root/templates/persona/overlay.html.ep";
+my $core_pm   = "$root/lib/JawnOS/Manager/Core1_tables_hooks.pm";
+my $guide_md  = "$root/docs/guide-characters.md";
+my $cairo_py  = "$root/desktop/jawnos_desktop/face_cairo.py";
+my $cairo_t   = "$root/desktop/tests/test_face_cairo.py";
+my $cairo_svg = "$root/desktop/tests/fixtures/froggoli.svg";
+
+ok(-f $_, "the file exists: $_")
+	for $canvas_js, $face_js, $face_ep, $demo_ep, $overlay_ep, $core_pm, $guide_md,
+		$cairo_py, $cairo_t, $cairo_svg;
+
+my $canvas = read_file($canvas_js);
+my $face   = read_file($face_js);
+my $core   = read_file($core_pm);
+my $guide  = read_file($guide_md);
+my $cairo  = read_file($cairo_py);
+my $cairo_test = read_file($cairo_t);
+my $cairo_fixture = read_file($cairo_svg);
+
+# --- the Canvas2D renderer source -------------------------------------------
+like($canvas, qr/^function thejawnCanvasAvailable\(\)/m, 'the canvas renderer exposes the availability probe');
+like($canvas, qr/^function thejawnCanvasBuild\(svg\)/m, 'the canvas renderer compiles a rig model');
+like($canvas, qr/^function thejawnCanvasPaint\(ctx, model, params, opts\)/m, 'and paints a frame onto a 2D context');
+like($canvas, qr/^function thejawnCanvasInvalidate\(model\)/m, 'and can invalidate/rebuild a model');
+like($canvas, qr/^function thejawnCanvasSyncWeather\(model, kind\)/m, 'weather markup is compiled lazily and resynced');
+like($canvas, qr/^function thejawnCanvasCompositeGroup\(ctx, node, model, state, opacity, matrix\)/m,
+	'partially transparent groups composite on a scratch canvas');
+like($canvas, qr/thejawnCanvasCompositeGroup\(ctx, node, model, state, opacity, matrix\)/,
+	'and the arms group takes that compositing path at 0 < arms < 1');
+like($canvas, qr/if \(typeof Path2D !== 'function'\) \{ return null; \}/,
+	'a host without Path2D cannot build a model and keeps the SVG path');
+
+# --- the face wiring source -------------------------------------------------
+like($face, qr/^function thejawnFaceCanvasMirror\(svg\)/m, 'the face mirrors svg transform/opacity onto the canvas');
+like($face, qr/^function thejawnFaceCanvasPaintFrame\(svg, params, opts\)/m, 'the face paints canvas frames');
+like($face, qr/^function thejawnFaceCanvasMeasure\(svg\)/m, 'the face measures the canvas host');
+like($face, qr/^function thejawnFaceCanvasRebuild\(svg\)/m, 'the face rebuilds the compiled model after markup changes');
+like($face, qr/^function thejawnFaceCanvasAttach\(svg\)/m, 'the face attaches a sibling canvas once');
+
+my $build_refs = () = $face =~ /thejawnCanvasBuild\(svg\)/g;
+cmp_ok($build_refs, '>=', 2, 'the model is built at attach and rebuilt on remount/install');
+like($face, qr/if \(svg\.__thejawnCanvas\) \{ thejawnFaceCanvasRebuild\(svg\); \}\n\s*else \{ thejawnFaceCanvasAttach\(svg\); \}/,
+	'mount reuses an existing box by rebuilding, otherwise attaches once');
+like($face, qr/if \(svg\.__thejawnCanvas\) \{ return svg\.__thejawnCanvas; \}/,
+	'attach returns the existing canvas box on a second call');
+like($face, qr/if \(!svg\.parentNode \|\| !svg\.ownerDocument/,
+	'attach refuses a rig with no DOM parent/ownerDocument');
+like($face, qr/if \(!model\) \{ return null; \}/,
+	'a failed model build leaves the DOM untouched');
+like($face, qr/if \(svg\.style\) \{ svg\.style\.visibility = 'hidden'; \}/,
+	'attach hides the source SVG');
+like($face, qr/wrap\.className = 'thejawn-face-canvas-host';/, 'attach wraps the SVG in the canvas host');
+like($face, qr/canvas\.className = 'thejawn-face-canvas';/, 'attach creates the sibling canvas');
+like($face, qr/new ResizeObserver\(/, 'attach tracks host size with ResizeObserver');
+like($face, qr/new MutationObserver\(/, 'attach mirrors svg style mutations');
+like($face, qr/new IntersectionObserver\(/, 'attach watches visibility with IntersectionObserver');
+like($face, qr/svg\.__thejawnFaceOffscreen = !!\(e && !e\.isIntersecting\);/,
+	'and marks an offscreen host hidden');
+like($face, qr/svg\.__thejawnFaceOffscreen === true/, 'the animation loop treats an offscreen rig as hidden');
+like($face, qr/ratioCap: 2/, 'the canvas backing ratio is capped at 2');
+like($face, qr/thejawnCanvasPaint\(ctx, box\.model, box\.params, box\.opts\);/,
+	'the frame painter calls the compiled canvas renderer');
+like($face, qr/if \(svg\.__thejawnCanvas && svg\.__thejawnCanvas\.model\) \{ draw\(0\); \}/,
+	'a reduced-motion face repaints on wake, so weather changes reach its canvas');
+like($face, qr/svg\.__thejawnCanvas\.model/,
+	'the apply step enters the canvas branch only when a model exists');
+
+# canvas branch still updates host-facing SVG state (attributes / CSS vars)
+like($face, qr/thejawnFaceSet\(svg, 'data-outfit', canvasOutfit\);/,
+	'the canvas branch still updates data-outfit');
+like($face, qr/canvasSetVar\('--thejawn-valence'/,
+	'the canvas branch still updates --thejawn-valence');
+like($face, qr/canvasSetVar\('--thejawn-blink'/,
+	'the canvas branch still updates --thejawn-blink');
+like($face, qr/thejawnFaceSet\(svg, 'data-mood', params\.mood\);/,
+	'and data-mood');
+like($face, qr/svg\.innerHTML = newSvg\.innerHTML;\n\tdelete svg\.__thejawnFaceMotion;/,
+	'a swap installs fresh markup');
+like($face, qr/if \(svg\.__thejawnCanvas\) \{ thejawnFaceCanvasRebuild\(svg\); \}\n\}/,
+	'and a swap rebuilds the canvas model after reinstalling markup');
+like($face, qr/^function thejawnFaceSwapAndMount\(svg, markup, effect, opts\)/m,
+	'the swap-and-mount entry point stays');
+
+# --- page and bundle load order ---------------------------------------------
+my $demo = read_file($demo_ep);
+my $overlay = read_file($overlay_ep);
+my $demo_canvas = index($demo, '/js/manager/persona_canvas.js');
+my $demo_face = index($demo, '/js/manager/persona_face.js');
+ok($demo_canvas >= 0 && $demo_face > $demo_canvas,
+	'the face demo loads persona_canvas.js before persona_face.js');
+my $overlay_canvas = index($overlay, '/js/manager/persona_canvas.js');
+my $overlay_face = index($overlay, '/js/manager/persona_face.js');
+my $overlay_comp = index($overlay, '/js/manager/companion_overlay.js');
+ok($overlay_canvas >= 0 && $overlay_face > $overlay_canvas && $overlay_comp > $overlay_face,
+	'the overlay loads persona_canvas.js, then persona_face.js, then companion_overlay.js');
+
+my ($bundle) = $core =~ /our \@manager_bundle_files = qw\((.*?)\)\s*;/s;
+ok(defined $bundle && length $bundle, 'the core bundle list is readable');
+my $bundle_canvas = index($bundle // '', '/js/manager/persona_canvas.js');
+my $bundle_face = index($bundle // '', '/js/manager/persona_face.js');
+my $bundle_comp = index($bundle // '', '/js/manager/thejawn_companion.js');
+ok($bundle_canvas >= 0, 'the bundle includes persona_canvas.js');
+ok($bundle_canvas >= 0 && $bundle_face > $bundle_canvas,
+	'the bundle loads persona_canvas.js before persona_face.js');
+like($bundle // '', qr{/js/manager/persona_face\.js\s+/js/manager/thejawn_companion\.js},
+	'and persona_face.js stays immediately before thejawn_companion.js (t/777 pin)');
+
+# --- docs -------------------------------------------------------------------
+like($guide, qr/^## Canvas backend$/m, 'the character guide has a Canvas backend section');
+like($guide, qr/desktop\/jawnos_desktop\/face_cairo\.py/, 'it documents the GTK cairo counterpart');
+like($guide, qr/ResizeObserver/, 'and canvas sizing');
+like($guide, qr/IntersectionObserver/, 'and the offscreen pause');
+like($guide, qr/Known limitations:/, 'and states the known limitations honestly');
+
+# --- cairo desktop renderer files -------------------------------------------
+like($cairo, qr/^def render_surface\(/m, 'face_cairo.py defines render_surface');
+like($cairo, qr/^def mouth_lens_path\(/m, 'and the shared mouth lens formula');
+like($cairo_test, qr/^class FaceCairoTest/m, 'the cairo test suite is present');
+like($cairo_fixture, qr/<svg\b/, 'the froggoli fixture is an SVG');
+like($cairo_fixture, qr/id="thejawn-body-path"/, 'and carries the rig contract ids');
+like($cairo_fixture, qr/data-character="froggoli"/, 'and names its data character');
+
+# --- node checks (sandbox + parse) ------------------------------------------
+my $node = `command -v node 2>/dev/null`;
+chomp $node if defined $node;
+SKIP: {
+	skip 'node is not installed', 3 unless $node && -x $node;
+
+	my $check = `$node --check "$canvas_js" 2>&1`;
+	is($? >> 8, 0, 'node --check parses persona_canvas.js') or diag($check);
+	$check = `$node --check "$face_js" 2>&1`;
+	is($? >> 8, 0, 'node --check parses persona_face.js') or diag($check);
+
+	my $js = <<'JS';
+var fs = require('fs'), vm = require('vm');
+var canvasSrc = fs.readFileSync(process.argv[2], 'utf8');
+var faceSrc = fs.readFileSync(process.argv[3], 'utf8');
+var bad = [];
+function check(cond, msg) { if (!cond) { bad.push(msg); } }
+
+function makeSvg(withOwner) {
+	var attrs = { 'data-mood': 'calm', 'data-character': 'jawn', 'data-default-outfit': 'plain' };
+	var styleVals = {};
+	var display = '';
+	var svg = {
+		parentNode: null, ownerDocument: null, isConnected: false,
+		getAttribute: function (n) { return Object.prototype.hasOwnProperty.call(attrs, n) ? attrs[n] : null; },
+		setAttribute: function (n, v) { attrs[n] = String(v); },
+		removeAttribute: function (n) { delete attrs[n]; },
+		querySelectorAll: function () { return []; },
+		querySelector: function () { return null; },
+		_attrs: attrs, _style: styleVals
+	};
+	Object.defineProperty(svg, 'style', {
+		value: {
+			get display() { return display; },
+			set display(v) { display = v; },
+			setProperty: function (n, v) { styleVals[n] = String(v); },
+			getPropertyValue: function (n) { return styleVals[n] || ''; }
+		}
+	});
+	if (withOwner) { svg.ownerDocument = withOwner; }
+	return svg;
+}
+
+/* 1. the canvas probe is false without a document or a 2D context */
+var s1 = {};
+vm.createContext(s1);
+vm.runInContext(canvasSrc, s1);
+check(typeof s1.thejawnCanvasAvailable === 'function', 'thejawnCanvasAvailable is defined');
+check(s1.thejawnCanvasAvailable() === false, 'thejawnCanvasAvailable is false without document');
+s1.document = { createElement: function () { return {}; } };
+check(s1.thejawnCanvasAvailable() === false, 'it is false when createElement has no getContext');
+s1.document = { createElement: function () { return { getContext: function () { return null; } }; } };
+check(s1.thejawnCanvasAvailable() === false, 'it is false when getContext returns null');
+
+/* 2. persona_face alone on a fake svg with no parentNode: SVG fallback */
+var s2 = {};
+vm.createContext(s2);
+vm.runInContext(faceSrc, s2);
+var svg2 = makeSvg();
+var state2 = s2.thejawnFaceMount(svg2, { mood: 'calm', outfit: 'plain', reducedMotion: true });
+if (state2 && state2.stop) { state2.stop(); }
+check(!svg2.__thejawnCanvas, 'a detached fake svg gets no canvas box');
+check(svg2._attrs['data-outfit'] === 'plain', 'the SVG path updates data-outfit');
+check(svg2._attrs['data-mood'] === 'calm', 'the SVG path updates data-mood');
+check(svg2._style['--thejawn-valence'] !== undefined, 'the SVG path sets the CSS custom property');
+
+/* 3. both scripts loaded, fake svg with no parentNode still falls back */
+var created = [];
+var doc3 = {
+	createElement: function (tag) {
+		created.push(tag);
+		if (tag === 'canvas') {
+			return { getContext: function () { return {}; } };
+		}
+		return { style: {}, setAttribute: function () {}, appendChild: function () {}, className: '' };
+	}
+};
+var s3 = { document: doc3 };
+vm.createContext(s3);
+vm.runInContext(canvasSrc, s3);
+vm.runInContext(faceSrc, s3);
+check(s3.thejawnCanvasAvailable() === true, 'the stub 2D canvas is available');
+var svg3 = makeSvg();
+var state3 = s3.thejawnFaceMount(svg3, { mood: 'playful', outfit: 'plain', reducedMotion: true });
+if (state3 && state3.stop) { state3.stop(); }
+check(!svg3.__thejawnCanvas, 'a fake svg without parentNode keeps the SVG path even when canvas exists');
+check(created.indexOf('span') < 0, 'no wrapper span is created when attach bails');
+check(svg3._attrs['data-outfit'] === 'plain' && svg3._attrs['data-mood'] === 'playful',
+	'the SVG path still applies through both scripts');
+
+/* 4. a failed model build leaves the DOM untouched */
+var parentOps = [];
+var svg4 = makeSvg(doc3);
+svg4.parentNode = {
+	insertBefore: function () { parentOps.push('insertBefore'); },
+	appendChild: function () { parentOps.push('appendChild'); }
+};
+s3.thejawnCanvasBuild = function () { throw new Error('broken model'); };
+var state4 = s3.thejawnFaceMount(svg4, { mood: 'calm', outfit: 'plain', reducedMotion: true });
+if (state4 && state4.stop) { state4.stop(); }
+check(!svg4.__thejawnCanvas, 'a failed build leaves no canvas box');
+check(parentOps.length === 0, 'a failed build does not wrap or move the svg');
+check(created.indexOf('span') < 0, 'a failed build creates no wrapper span');
+
+if (bad.length) { console.log(bad.join('\n')); process.exit(1); }
+console.log('ok');
+JS
+	my ($fh, $script_file) = tempfile(SUFFIX => '.js', UNLINK => 1);
+	print $fh $js;
+	close $fh;
+	my $out = `$node "$script_file" "$canvas_js" "$face_js" 2>&1`;
+	my $status = $? >> 8;
+	is($status, 0, 'the node sandbox proves canvas availability and the DOM-untouched SVG fallback')
+		or diag($out);
+}
+
+# --- Python parse + cairo desktop tests -------------------------------------
+my $python = `command -v python3 2>/dev/null`;
+chomp $python if defined $python;
+SKIP: {
+	skip 'python3 is not installed', 1 unless $python && -x $python;
+	my $code = "import ast, sys; [ast.parse(open(p, encoding='utf-8').read(), p) for p in sys.argv[1:]]";
+	my $out = `$python -c "$code" "$cairo_py" "$cairo_t" 2>&1`;
+	is($? >> 8, 0, 'face_cairo.py and test_face_cairo.py parse as Python') or diag($out);
+}
+SKIP: {
+	skip 'python3 is not installed', 2 unless $python && -x $python;
+	my $probe = `$python -c "import cairo" 2>&1`;
+	skip 'pycairo is not installed', 2 if ($? >> 8) != 0;
+	my $out = `cd "$root" && "$python" desktop/tests/test_face_cairo.py 2>&1`;
+	is($? >> 8, 0, 'the cairo desktop face tests pass') or diag($out);
+	like($out, qr/^OK$/m, 'and report OK');
+}
+
+# --- headless-Chromium pixel smoke ------------------------------------------
+my $chrome = '';
+for my $name (qw(chromium chromium-browser google-chrome google-chrome-stable)) {
+	my $path = `command -v $name 2>/dev/null`;
+	chomp $path if defined $path;
+	if (defined $path && length $path && -x $path) { $chrome = $path; last; }
+}
+SKIP: {
+	skip 'chromium is not installed', 9 unless $chrome;
+
+	my $template = read_file($face_ep);
+	my $svg = Mojo::Template->new(autoescape => 1)->render($template);
+	my $smoke = <<'JS';
+(function () {
+	function report(obj) {
+		var out = document.getElementById('canvas-smoke');
+		if (out) { out.textContent = JSON.stringify(obj); }
+	}
+	try {
+		var svg = document.querySelector('#stage svg');
+		if (!svg) { report({ error: 'no svg' }); return; }
+		var state = thejawnFaceMount(svg, { mood: 'calm', outfit: 'plain', reducedMotion: true });
+		if (state && state.stop) { state.stop(); }
+		var box = svg.__thejawnCanvas || null;
+		var canvas = box && box.canvas;
+		var covered = 0, w = 0, h = 0;
+		if (canvas) {
+			w = canvas.width; h = canvas.height;
+			if (w > 0 && h > 0) {
+				var data = canvas.getContext('2d').getImageData(0, 0, w, h).data;
+				for (var i = 3; i < data.length; i += 4) {
+					if (data[i] > 8) { covered++; }
+				}
+			}
+		}
+		report({
+			canvas: !!canvas,
+			wrapper: !!(svg.parentNode && svg.parentNode.className === 'thejawn-face-canvas-host'),
+			hidden: svg.style.visibility === 'hidden',
+			paints: box ? box.paints : 0,
+			covered: covered,
+			w: w, h: h,
+			outfit: svg.getAttribute('data-outfit'),
+			mood: svg.getAttribute('data-mood')
+		});
+	} catch (e) {
+		report({ error: String(e && e.stack || e) });
+	}
+})();
+JS
+	my $html = '<!doctype html><html><head><meta charset="utf-8"><style>'
+			. 'html,body{margin:0;background:#fff}'
+			. '#stage{width:200px;height:240px}'
+			. '#stage svg,#stage canvas{display:block;width:100%;height:100%}'
+			. '</style></head><body>'
+			. '<div id="stage">' . $svg . '</div>'
+			. '<pre id="canvas-smoke"></pre>'
+			. '<script>' . $canvas . '</script>'
+			. '<script>' . $face . '</script>'
+			. '<script>' . $smoke . '</script>'
+			. '</body></html>';
+		my $dir = tempdir(CLEANUP => 1);
+		my $page = "$dir/smoke.html";
+		open my $fh, '>', $page or die "$page: $!\n";
+		print $fh $html;
+		close $fh;
+
+		local $SIG{ALRM} = sub { die "chromium timed out\n" };
+		alarm 30;
+		my $out = eval {
+			`"$chrome" --headless --disable-gpu --no-sandbox --disable-dev-shm-usage --hide-scrollbars --force-device-scale-factor=1 --window-size=400,480 --virtual-time-budget=3000 --dump-dom "file://$page" 2>/dev/null`;
+		};
+		my $timed_out = $@ ? 1 : 0;
+		alarm 0;
+		my $status = $? >> 8;
+		my ($json) = defined($out) ? ($out =~ /<pre id="canvas-smoke">(.*?)<\/pre>/s) : ();
+		ok(!$timed_out && defined($json), 'the headless Chromium smoke page reports a result')
+			or diag("status=$status timeout=$timed_out " . substr(defined($out) ? $out : '', 0, 400));
+		my $data = defined($json) ? eval { JSON::PP->new->decode($json) } : undef;
+		ok(ref $data eq 'HASH', 'the smoke result is JSON')
+			or diag(defined($json) ? $json : 'no JSON');
+		my $d = ref $data eq 'HASH' ? $data : {};
+		ok($d->{canvas} ? 1 : 0, 'the canvas backend attached in headless Chromium')
+			or diag(JSON::PP->new->canonical->encode($d));
+		ok($d->{wrapper} ? 1 : 0, 'the svg sits in the canvas host wrapper');
+		ok($d->{hidden} ? 1 : 0, 'the svg is hidden');
+		ok(($d->{paints} || 0) > 0, 'the canvas painted at least once (' . ($d->{paints} // 0) . ')');
+		ok(($d->{covered} || 0) > 1000, 'the painted frame is non-blank (' . ($d->{covered} // 0) . ' covered px)');
+		ok(($d->{w} || 0) > 0 && ($d->{h} || 0) > 0, 'the canvas has a backing size');
+		ok(($d->{outfit} // '') eq 'plain' && ($d->{mood} // '') eq 'calm',
+			'data-outfit and data-mood update on the svg');
+	}
+
+done_testing();

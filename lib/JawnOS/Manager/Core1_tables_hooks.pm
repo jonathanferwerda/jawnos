@@ -224,6 +224,7 @@ our @manager_bundle_files = qw(
 	/js/manager/weather_map.js
 	/js/manager/weather_sources.js
 	/js/manager/weather_radar.js
+	/js/manager/persona_canvas.js
 	/js/manager/persona_face.js
 	/js/manager/thejawn_companion.js
 	/js/manager/health.js

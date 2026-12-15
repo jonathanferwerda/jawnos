@@ -149,6 +149,7 @@
 #health .health_guide_pad {
 	position: absolute;
 	right: 7%; bottom: 6%;
+	z-index: 0;
 	pointer-events: none;
 	max-width: var(--guide-pad-max-w, 280px);
 	max-height: var(--guide-pad-max-h, 420px);
@@ -168,11 +169,21 @@
 #health .health_guide_room_face {
 	position: absolute;
 	left: 50%; bottom: 4%;
+	z-index: 1;
 	transform: translateX(-50%);
 	height: 88%;
 	aspect-ratio: 200 / 240;
 }
-#health .health_guide_room_face svg { display: block; width: 100%; height: 100%; }
+/* The face rig is wrapped in .thejawn-face-canvas-host with the Canvas2D
+   sibling laid over the hidden SVG. The host fills the face box and the
+   canvas takes the same box as the SVG, so the stage, pill and room keep
+   their exact sizing. */
+#health .health_guide_room_face .thejawn-face-canvas-host,
+#health .health_guide_face .thejawn-face-canvas-host { display: block; width: 100%; height: 100%; }
+#health .health_guide_room_face svg,
+#health .health_guide_room_face .thejawn-face-canvas,
+#health .health_guide_face svg,
+#health .health_guide_face .thejawn-face-canvas { display: block; width: 100%; height: 100%; pointer-events: none; }
 #health .health_guide_place_next {
 	position: absolute;
 	right: 8px; top: 8px;
@@ -300,7 +311,6 @@
    draft/active editor. Kept compact so the panel fits beside the body. */
 #health .health_guide_person { display: flex; gap: 10px; align-items: center; margin-bottom: 6px; }
 #health .health_guide_face { width: 74px; height: 89px; flex: 0 0 auto; }
-#health .health_guide_face svg { display: block; width: 100%; height: 100%; }
 #health .health_guide_name { font-size: 18px; font-weight: bold; }
 #health .health_guide_mood { font-size: 12px; opacity: 0.8; }
 #health .health_guide_doing { font-size: 13px; margin-top: 2px; }
