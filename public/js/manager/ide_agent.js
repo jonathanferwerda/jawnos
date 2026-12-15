@@ -98,6 +98,7 @@ function ideAgentConfigApply(config) {
 			model.append($('<option></option>').val(config.model).text(config.model));
 		}
 		model.val(config.model);
+		if (typeof window.jawnosModelPickerSync === 'function') { window.jawnosModelPickerSync(model[0]); }
 	}
 	$('#ide_agent .ide_agent_think').val(config.thinking === 'on' ? 'on' : 'off');
 	$('#ide_agent .ide_agent_think_level').val(config.thinking_level || '');
@@ -332,6 +333,7 @@ function ideAgentDefaultsPaint() {
 		}
 	}
 	dmodel.val(want);
+	if (typeof window.jawnosModelPickerSync === 'function') { window.jawnosModelPickerSync(dmodel[0]); }
 	// '' is the unset default (fall through to the house choice), distinct
 	// from an explicit Off: saving an untouched row must not pin thinking off.
 	$('.ide_agent_defaults_think').val(
@@ -540,8 +542,13 @@ function ideAgentModelsShow(models, defaults) {
 		var holder = pick;
 		if (group) { holder = $('<optgroup></optgroup>').attr('label', group); pick.append(holder); }
 		groups[group].forEach(function (m) {
-			var label = group ? (m.short || m.name || m.value || '') : (m.name || m.short || m.value || '');
-			if (m.trial) { label = label + ' · ' + ideAgentT('free trial'); }
+			var label = m.label || '';
+			if (!label) {
+				label = group ? (m.short || m.name || m.value || '') : (m.name || m.short || m.value || '');
+				if (m.caps && m.caps.length) { label += ' · ' + m.caps.join('+'); }
+				if (m.trial) { label += ' · ' + ideAgentT('free trial'); }
+				else { label += ' · ' + (m.paid ? ideAgentT('paid') : ideAgentT('free')); }
+			}
 			holder.append($('<option></option>').val(m.value || '').attr('data-thinks', m.thinks ? '1' : '0').text(label));
 		});
 	});
@@ -554,6 +561,7 @@ function ideAgentModelsShow(models, defaults) {
 		}
 		pick.val(want);
 	}
+	if (typeof window.jawnosModelPickerSync === 'function') { window.jawnosModelPickerSync(pick[0]); }
 	ideAgentConfigControls();
 	// The catalogue was just rebuilt, so any earlier clone in the defaults
 	// picker is stale: clear it to its Default placeholder and let the paint

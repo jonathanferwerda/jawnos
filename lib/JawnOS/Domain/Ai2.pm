@@ -169,6 +169,81 @@ sub ai_catalogue_available {
 	return \@out;
 }
 
+# The one display shape every model list uses: the model's name, the
+# capabilities it serves (minus the catch-all "other"), and its price in the
+# same words Configure -> Plat -> AI uses. A grouped select can pass its own
+# short name, or leave it to the row's short/name/value.
+sub ai_model_choice_suffix {
+	my ($m) = @_;
+	return '' unless ref $m eq 'HASH';
+	my @caps = grep { defined $_ && !ref $_ && length $_ && $_ ne 'other' }
+		@{ ref $m->{'caps'} eq 'ARRAY' ? $m->{'caps'} : [] };
+	my $price = $m->{'trial'} ? &subs::ui('free trial')
+		: ($m->{'paid'} ? &subs::ui('paid') : &subs::ui('free'));
+	my @parts = (@caps ? join('+', @caps) : (), $price);
+	return @parts ? ' · ' . join(' · ', @parts) : '';
+}
+
+sub ai_model_choice_label {
+	my ($m, $name) = @_;
+	return '' unless ref $m eq 'HASH';
+	$name = $m->{'short'} if !defined $name;
+	$name = $m->{'name'} if !defined $name || !length $name;
+	$name = $m->{'value'} if !defined $name || !length $name;
+	$name = '' unless defined $name;
+	return $name . &ai_model_choice_suffix($m);
+}
+
+# The LLMs a person has starred, house-wide on the `all` settings row so every
+# device and every model picker sees the same list. The value is a JSON array of
+# model ids; older/generic settings writes may wrap it one level deeper, so the
+# same normalisation accepts an array, a JSON string or a comma list. Passing a
+# raw value cleans it instead of reading the setting, which the setter uses.
+sub ai_model_favourites {
+	my ($raw) = @_;
+	if (!defined $raw) {
+		$raw = eval { &subs::setting_grabber({ app => 'mail', setting => 'ai_model_favourites', device => 'all' }) };
+		if (!defined $raw || (!ref $raw && !length $raw)) {
+			my $local = eval { &subs::setting_grabber({ app => 'mail', setting => 'ai_model_favourites' }) };
+			$raw = $local if defined $local && length $local;
+		}
+	}
+	my @names;
+	if (ref $raw eq 'ARRAY') { @names = @{$raw} }
+	elsif (defined $raw && length $raw) {
+		my $list = eval { decode_json($raw) };
+		if (defined $list && !ref $list && $list =~ /^\s*\[/) {
+			my $again = eval { decode_json($list) };
+			$list = $again if ref $again eq 'ARRAY';
+		}
+		if (ref $list eq 'ARRAY') { @names = @{$list} }
+		elsif (defined $list && !ref $list) { @names = split /[\s,]+/, $list }
+		else { @names = split /[\s,]+/, $raw }
+	}
+	my (%seen, @out);
+	foreach my $n ( @names ) {
+		next if !defined $n || ref $n;
+		$n =~ s/^\s+|\s+$//g;
+		next unless $n =~ /^[A-Za-z0-9@][A-Za-z0-9._:+\/@-]{0,159}$/;
+		next if $seen{$n}++;
+		push @out, $n;
+		last if @out >= 500;
+	}
+	return \@out;
+}
+
+sub ai_model_favourites_set {
+	my ($list) = @_;
+	my $names = &ai_model_favourites(ref $list eq 'ARRAY' ? $list : (defined $list ? $list : []));
+	&subs::setting_setter({
+		app => 'mail',
+		setting => 'ai_model_favourites',
+		value => encode_json($names),
+		device => 'all',
+	});
+	return $names;
+}
+
 # Ollama's public cloud catalogue, as the rows a picker can offer. The endpoint
 # needs no key: it is the same list the cloud model library shows
 # (https://ollama.com/search?c=cloud) and each row already states its

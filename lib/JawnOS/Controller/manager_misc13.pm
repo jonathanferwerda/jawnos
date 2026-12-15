@@ -722,7 +722,9 @@ sub action_44852 {
 				push @models, {
 					value => $value,
 					name  => $name,
+					caps  => [ @{ ref $m->{'caps'} eq 'ARRAY' ? $m->{'caps'} : [] } ],
 					paid  => $m->{'paid'} ? 1 : 0,
+					trial => $m->{'trial'} ? 1 : 0,
 				};
 			}
 			next unless @models;
@@ -763,12 +765,20 @@ sub action_44852 {
 			my $value = $m->{'value'};
 			next unless defined $value && !ref $value && length $value;
 			$carries{$value} = 1;
+			my $row_name = (defined $m->{'name'} && !ref $m->{'name'} && length $m->{'name'}) ? $m->{'name'} : $value;
+			my $row_caps = ref $m->{'caps'} eq 'ARRAY' ? [ @{$m->{'caps'}} ] : [];
 			push @models, {
 				value      => $value,
-				name       => (defined $m->{'name'} && !ref $m->{'name'} && length $m->{'name'}) ? $m->{'name'} : $value,
+				name       => $row_name,
+				caps       => $row_caps,
 				ready      => $ready{$gid} ? 1 : 0,
 				configured => ($configured ne '' && $value eq $configured) ? 1 : 0,
 				paid       => $m->{'paid'} ? 1 : 0,
+				trial      => $m->{'trial'} ? 1 : 0,
+				label      => &subs::ai_model_choice_label({
+					name => $row_name, caps => $row_caps,
+					paid => ($m->{'paid'} ? 1 : 0), trial => ($m->{'trial'} ? 1 : 0),
+				}),
 			};
 		}
 		next unless @models;

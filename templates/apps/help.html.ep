@@ -199,8 +199,10 @@
 				<option value="">Choose a model…</option>
 				<% foreach my $g ( @horder ) { %>
 					<optgroup label="<%= length($g) ? $g : 'Models' %>">
-						<% foreach my $cm ( @{$hgroups{$g}} ) { my $mid = $cm->{'model'} || $cm->{'name'}; next unless $mid; %>
-							<option value="<%= $mid %>" <% if ($sel eq $mid) { %>selected<% $hshown = 1; } %>><%= $cm->{'short'} || $cm->{'name'} || $mid %><% if ($cm->{'trial'}) { %> · <%= &subs::ui('free trial') %><% } %></option>
+						<% foreach my $cm ( @{$hgroups{$g}} ) { my $mid = $cm->{'model'} || $cm->{'name'}; next unless $mid;
+						   my @hcaps = grep { $_ && $_ ne 'other' } @{ $cm->{'caps'} || [] };
+						   my $hprice = $cm->{'trial'} ? &subs::ui('free trial') : ($cm->{'paid'} ? &subs::ui('paid') : &subs::ui('free')); %>
+							<option value="<%= $mid %>" data-trial="<%= $cm->{'trial'} ? 1 : 0 %>" <% if ($sel eq $mid) { %>selected<% $hshown = 1; } %>><%= $cm->{'short'} || $cm->{'name'} || $mid %><% if (@hcaps) { %> · <%= join('+', @hcaps) %><% } %> · <%= $hprice %></option>
 						<% } %>
 					</optgroup>
 				<% } %>

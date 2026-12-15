@@ -32,6 +32,13 @@
 		return 'free trial' if $m->{'trial'};
 		return $m->{'paid'} ? 'paid' : 'free';
 	};
+	my $model_label = sub {
+		my ($m) = @_;
+		my @mcaps = grep { $_ && $_ ne 'other' } @{ $m->{'caps'} || [] };
+		return ($m->{'name'} || $m->{'value'} || '')
+			. (@mcaps ? ' · ' . join('+', @mcaps) : '')
+			. ' · ' . $price_label->($m);
+	};
 	# the scheduled evaluation's preferred worker: the server dispatches the run,
 	# and this names the machine it should ask first when that machine is ready
 	my $machines = &subs::remote_machine_lister({ self => 'yes', mirrors => 'none' });
@@ -203,7 +210,7 @@
 								<% foreach my $m ( @models ) {
 									my @mcaps = grep { $_ ne 'other' } @{ $m->{'caps'} };
 								%>
-									<option value="<%= $m->{'value'} %>" data-thinks="<%= ($thinking_cap && $thinks_of->($m->{'value'})) ? 1 : 0 %>" <% if ($current eq $m->{'value'}) { %>selected="selected"<% $shown = 1; } %>><%= $m->{'name'} %> · <%= join('+', @mcaps) %> · <%= $price_label->($m) %></option>
+									<option value="<%= $m->{'value'} %>" data-thinks="<%= ($thinking_cap && $thinks_of->($m->{'value'})) ? 1 : 0 %>" data-trial="<%= $m->{'trial'} ? 1 : 0 %>" <% if ($current eq $m->{'value'}) { %>selected="selected"<% $shown = 1; } %>><%= $m->{'name'} %> · <%= join('+', @mcaps) %> · <%= $price_label->($m) %></option>
 								<% } %>
 							</optgroup>
 						<% } %>
@@ -241,7 +248,7 @@
 						<% foreach my $g ( @forder ) { %>
 							<optgroup label="<%= length($g) ? $g : 'Models' %>">
 								<% foreach my $m ( @{$fgroups{$g}} ) { %>
-									<option value="<%= $m->{'value'} %>" <% if ($current && $m->{'value'} eq $current) { %>disabled="disabled"<% } %> <% if ($fallback eq $m->{'value'}) { %>selected="selected"<% } %>><%= $m->{'name'} %> · <%= $price_label->($m) %></option>
+									<option value="<%= $m->{'value'} %>" <% if ($current && $m->{'value'} eq $current) { %>disabled="disabled"<% } %> <% if ($fallback eq $m->{'value'}) { %>selected="selected"<% } %>><%= $model_label->($m) %></option>
 								<% } %>
 							</optgroup>
 						<% } %>
@@ -317,7 +324,7 @@
 										my $qa_selected = ($qa_ux_current eq $qa_m->{'value'}) ? 1 : 0;
 										$qa_ux_shown = 1 if $qa_selected;
 									%>
-										<option value="<%= $qa_m->{'value'} %>" <% if ($qa_selected) { %>selected<% } %>><%= $qa_m->{'name'} %> · <%= $price_label->($qa_m) %></option>
+										<option value="<%= $qa_m->{'value'} %>" <% if ($qa_selected) { %>selected<% } %>><%= $model_label->($qa_m) %></option>
 									<% } %>
 								</optgroup>
 							<% } %>
@@ -445,6 +452,27 @@
 	<details class="cfg-acc" data-acc="plat-providers">
 		<summary><%= &subs::lang('configure.provider_access') %></summary>
 	<%== &subs::help_note('Keys and accounts for each provider. Secrets are stored encrypted: a key that is already set shows “••• set” — leave it alone to keep it, or type a new value to replace it.', topic => 'configure') %>
+	<% my $fav_ids = &subs::ai_model_favourites();
+	   my %fav_label;
+	   foreach my $fp ( @{$catalogue} ) {
+	       next unless ref $fp eq 'HASH';
+	       foreach my $fm ( @{ ref $fp->{'models'} eq 'ARRAY' ? $fp->{'models'} : [] } ) {
+	           next unless ref $fm eq 'HASH' && defined $fm->{'value'};
+	           $fav_label{ $fm->{'value'} } ||= $model_label->($fm);
+	       }
+	   } %>
+	<div class="cfg-card ai_favourites_card" id="ai_favourites_card"<% if (!@{$fav_ids}) { %> style="display:none;"<% } %>>
+		<h4 style="margin-top:0;"><%= &subs::ui('Favourite models') %></h4>
+		<div class="ai_fav_list" id="ai_fav_list">
+			<% foreach my $fid ( @{$fav_ids} ) { %>
+			<div class="ai_fav_row" data-model="<%= $fid %>" data-label="<%= $fav_label{$fid} || $fid %>">
+				<span class="ai_fav_name"><%= $fav_label{$fid} || $fid %></span>
+				<button type="button" class="button ai_fav_remove" data-model="<%= $fid %>" hint="<%= &subs::ui('Remove from favourites') %>"><%= &subs::ui('Remove') %></button>
+			</div>
+			<% } %>
+		</div>
+		<p class="cfg-note ai_fav_empty" style="margin:6px 0 0;<% if (@{$fav_ids}) { %>display:none;<% } %>"><%= &subs::ui('No favourite models yet — press a star beside any model in a list to add it here.') %></p>
+	</div>
 	<% foreach my $p ( @{$providers} ) { %>
 		<% my $set_up = scalar( grep { my $v = $key_values->{$_->[0]}; defined $v && length $v } @{ $p->{'keys'} } ); %>
 		<div class="cfg-card">

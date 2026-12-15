@@ -186,8 +186,10 @@
 				next unless @{$list};
 			%>
 			<optgroup label="<%= $glabel %>">
-				<% foreach my $m ( @{$list} ) { my $value = $m->{'value'} // ''; next unless length $value; %>
-				<option value="<%= $value %>" <% if ($chosen_model eq $value) { %>selected<% } %>><%= $m->{'name'} || $value %><% if ($m->{'trial'}) { %> · <%= &subs::ui('free trial') %><% } %></option>
+				<% foreach my $m ( @{$list} ) { my $value = $m->{'value'} // ''; next unless length $value;
+				   my @scaps = grep { $_ && $_ ne 'other' } @{ $m->{'caps'} || [] };
+				   my $sprice = $m->{'trial'} ? &subs::ui('free trial') : ($m->{'paid'} ? &subs::ui('paid') : &subs::ui('free')); %>
+				<option value="<%= $value %>" data-trial="<%= $m->{'trial'} ? 1 : 0 %>" <% if ($chosen_model eq $value) { %>selected<% } %>><%= $m->{'name'} || $value %><% if (@scaps) { %> · <%= join('+', @scaps) %><% } %> · <%= $sprice %></option>
 				<% } %>
 			</optgroup>
 			<% } %>

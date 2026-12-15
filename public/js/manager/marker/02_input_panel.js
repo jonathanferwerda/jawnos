@@ -706,8 +706,11 @@ function markerAiModelsFill(data) {
 		for (var j = 0; j < models.length; j++) {
 			var m = models[j] || {};
 			if (!m.value) { continue; }
-			var label = m.name || m.value;
-			if (m.paid) { label += ' ' + jawnosT('(paid)'); }
+			var label = m.label || '';
+			if (!label) {
+				label = m.name || m.value;
+				if (m.paid) { label += ' ' + jawnosT('(paid)'); }
+			}
 			if (!m.ready) { label += ' ' + jawnosT('(key needed)'); }
 			var option = $('<option>').val(m.value).text(label);
 			if (!m.ready) { option.prop('disabled', true); }
@@ -726,6 +729,7 @@ function markerAiModelsFill(data) {
 	else {
 		select.val('');
 	}
+	if (typeof window.jawnosModelPickerSync === 'function') { window.jawnosModelPickerSync(select[0]); }
 }
 
 function markerAiModelsLoad() {

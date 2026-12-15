@@ -1421,7 +1421,7 @@ sub qa_ux_model_choices {
 			id     => $provider->{'id'},
 			label  => ($provider->{'label'} || $provider->{'id'}),
 			models => [ map {
-				{ value => $_->{'value'}, name => ($_->{'name'} || $_->{'value'}), paid => ($_->{'paid'} ? 1 : 0), trial => ($_->{'trial'} ? 1 : 0) }
+				{ value => $_->{'value'}, name => ($_->{'name'} || $_->{'value'}), caps => [ @{ ref $_->{'caps'} eq 'ARRAY' ? $_->{'caps'} : [] } ], paid => ($_->{'paid'} ? 1 : 0), trial => ($_->{'trial'} ? 1 : 0) }
 			} @models ],
 		};
 	}

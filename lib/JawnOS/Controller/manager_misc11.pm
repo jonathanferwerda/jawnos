@@ -1046,7 +1046,10 @@ sub action_37574 {
 					name   => ($_->{'name'} // $_->{'model'} // ''),
 					short  => ($_->{'short'} // ''),
 					group  => ($_->{'group'} // ''),
+					caps   => [ @{ ref $_->{'caps'} eq 'ARRAY' ? $_->{'caps'} : [] } ],
+					paid   => ($_->{'paid'} ? 1 : 0),
 					trial  => ($_->{'trial'} ? 1 : 0),
+					label  => &subs::ai_model_choice_label($_),
 					thinks => (&subs::ai_model_thinks($_->{'model'}) ? 1 : 0),
 				}
 			} grep { length($_->{'model'} // '') } @{$flat}

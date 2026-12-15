@@ -28,7 +28,10 @@
 %     my $g = $cm->{'group'} || '';
 %     push @porder, $g unless exists $pgroups{$g};
 %     push @{$pgroups{$g}}, $cm;
-%     $model_label{$mid} ||= $cm->{'short'} || $cm->{'name'} || $mid;
+%     my @lcaps = grep { $_ && $_ ne 'other' } @{ $cm->{'caps'} || [] };
+%     my $lprice = $cm->{'trial'} ? &subs::ui('free trial') : ($cm->{'paid'} ? &subs::ui('paid') : &subs::ui('free'));
+%     $model_label{$mid} ||= ($cm->{'short'} || $cm->{'name'} || $mid)
+%         . (@lcaps ? ' · ' . join('+', @lcaps) : '') . ' · ' . $lprice;
 % }
 
 %# The room owner picker's people, read once: the sidebar draws one editor, so
@@ -46,8 +49,10 @@
 <select class="pen_model_catalogue" style="display:none;" aria-hidden="true" tabindex="-1">
 	<% foreach my $g ( @porder ) { %>
 	<optgroup label="<%= length($g) ? $g : 'Models' %>">
-		<% foreach my $cm ( @{$pgroups{$g} || []} ) { my $mid = $cm->{'model'} // ''; next unless length $mid; %>
-		<option value="<%= $mid %>"><%= $cm->{'short'} || $cm->{'name'} || $mid %><% if ($cm->{'trial'}) { %> · <%= &subs::ui('free trial') %><% } %></option>
+		<% foreach my $cm ( @{$pgroups{$g} || []} ) { my $mid = $cm->{'model'} // ''; next unless length $mid;
+		   my @pcaps = grep { $_ && $_ ne 'other' } @{ $cm->{'caps'} || [] };
+		   my $pprice = $cm->{'trial'} ? &subs::ui('free trial') : ($cm->{'paid'} ? &subs::ui('paid') : &subs::ui('free')); %>
+		<option value="<%= $mid %>" data-trial="<%= $cm->{'trial'} ? 1 : 0 %>"><%= $cm->{'short'} || $cm->{'name'} || $mid %><% if (@pcaps) { %> · <%= join('+', @pcaps) %><% } %> · <%= $pprice %></option>
 		<% } %>
 	</optgroup>
 	<% } %>

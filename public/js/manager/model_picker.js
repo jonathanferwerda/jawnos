@@ -5,11 +5,157 @@
 // choosing a row sets its value and fires `change`, so every existing saver and
 // every Test button keeps working. Enhancement is progressive - without this
 // script the select is an ordinary dropdown.
+//
+// Every model row carries a star that toggles it into the house-wide favourites
+// list, and the panel draws that Favourites section first, above the providers.
+// The same list is drawn under Configure -> Plat -> AI -> Provider access; the
+// setting rides the `all` row so every machine sees the same stars.
 ( function () {
 	var OPEN = null;
+	var SELECTOR = 'select.jawnos_model_select, select.marker_ai_model, select.ide_agent_model, select.ide_agent_defaults_model';
+	var STORAGE_KEY = 'jawnos_model_favourites';
+	var FAVOURITE_SETTING = 'ai_model_favourites';
+	var knownLabels = {};
+
+	function t(text) {
+		return (typeof window.jawnosT === 'function') ? window.jawnosT(text) : text;
+	}
 
 	function textOf(node) {
 		return node ? (node.textContent || node.text || '').replace(/\s+/g, ' ').trim() : '';
+	}
+
+	function cleanFavourites(raw) {
+		var out = [];
+		var seen = {};
+		if (typeof raw === 'string') {
+			try { raw = JSON.parse(raw); } catch (e) { raw = []; }
+		}
+		if (!raw || typeof raw.length !== 'number') { return out; }
+		for (var i = 0; i < raw.length; i++) {
+			var value = (raw[i] == null) ? '' : String(raw[i]).replace(/^\s+|\s+$/g, '');
+			if (!value || seen[value]) { continue; }
+			seen[value] = 1;
+			out.push(value);
+		}
+		return out;
+	}
+
+	function loadFavourites() {
+		var raw = null;
+		if (Array.isArray(window.jawnos_model_favourites)) {
+			raw = window.jawnos_model_favourites;
+		}
+		else {
+			try { raw = localStorage.getItem(STORAGE_KEY); } catch (e) { raw = null; }
+		}
+		var list = cleanFavourites(raw);
+		window.jawnos_model_favourites = list;
+		return list;
+	}
+
+	var favourites = loadFavourites();
+
+	function favouriteHas(value) {
+		return favourites.indexOf(value) >= 0;
+	}
+
+	function rememberLabel(value, label) {
+		if (!value || !label) { return; }
+		knownLabels[value] = label;
+	}
+
+	function rememberLabelsFromDom() {
+		var rows = document.querySelectorAll ? document.querySelectorAll('#ai_fav_list .ai_fav_row') : [];
+		for (var i = 0; i < rows.length; i++) {
+			rememberLabel(rows[i].getAttribute('data-model') || '', rows[i].getAttribute('data-label') || textOf(rows[i].querySelector('.ai_fav_name')));
+		}
+	}
+
+	function persistFavourites() {
+		window.jawnos_model_favourites = favourites.slice();
+		try { localStorage.setItem(STORAGE_KEY, JSON.stringify(favourites)); } catch (e) {}
+		var payload = {
+			app: 'mail',
+			setting: FAVOURITE_SETTING,
+			value: JSON.stringify(favourites),
+			device: 'all',
+			timestamp: Date.now()
+		};
+		var jq = window.jQuery || window.$;
+		if (jq && typeof jq.post === 'function') {
+			jq.post('/manager/setting_setter', payload);
+		}
+		else if (window.fetch) {
+			var body = [];
+			for (var k in payload) {
+				if (Object.prototype.hasOwnProperty.call(payload, k)) {
+					body.push(encodeURIComponent(k) + '=' + encodeURIComponent(payload[k]));
+				}
+			}
+			window.fetch('/manager/setting_setter', {
+				method: 'POST',
+				headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+				body: body.join('&')
+			});
+		}
+	}
+
+	function updateFavouritesCard() {
+		var list = document.getElementById('ai_fav_list');
+		var card = document.getElementById('ai_favourites_card');
+		if (!list) { return; }
+		var oldLabels = {};
+		var rows = list.querySelectorAll('.ai_fav_row');
+		for (var i = 0; i < rows.length; i++) {
+			var key = rows[i].getAttribute('data-model') || '';
+			var label = rows[i].getAttribute('data-label') || textOf(rows[i].querySelector('.ai_fav_name'));
+			if (key) { oldLabels[key] = label; rememberLabel(key, label); }
+		}
+		while (list.firstChild) { list.removeChild(list.firstChild); }
+		for (var j = 0; j < favourites.length; j++) {
+			var value = favourites[j];
+			var row = document.createElement('div');
+			row.className = 'ai_fav_row';
+			row.setAttribute('data-model', value);
+			var rowLabel = knownLabels[value] || oldLabels[value] || value;
+			row.setAttribute('data-label', rowLabel);
+			var name = document.createElement('span');
+			name.className = 'ai_fav_name';
+			name.textContent = rowLabel;
+			var remove = document.createElement('button');
+			remove.type = 'button';
+			remove.className = 'button ai_fav_remove';
+			remove.setAttribute('data-model', value);
+			remove.title = t('Remove from favourites');
+			remove.textContent = t('Remove');
+			row.appendChild(name);
+			row.appendChild(remove);
+			list.appendChild(row);
+		}
+		if (card) {
+			card.style.display = favourites.length ? '' : 'none';
+			var empty = card.querySelector('.ai_fav_empty');
+			if (empty) { empty.style.display = favourites.length ? 'none' : ''; }
+		}
+	}
+
+	function setFavourite(value, on) {
+		value = (value == null) ? '' : String(value);
+		if (!value) { return; }
+		var at = favourites.indexOf(value);
+		if (on && at < 0) { favourites.push(value); }
+		if (!on && at >= 0) { favourites.splice(at, 1); }
+		persistFavourites();
+		updateFavouritesCard();
+	}
+
+	function refreshOpenPanel() {
+		if (!OPEN) { return; }
+		var select = OPEN.select;
+		var button = OPEN.button;
+		if (!select || !button) { return; }
+		open(select, button);
 	}
 
 	function labelOf(select) {
@@ -18,8 +164,10 @@
 	}
 
 	function sync(select, button) {
+		if (!select || !button) { return; }
 		var label = labelOf(select);
-		button.querySelector('.model_picker_label').textContent = label;
+		var labelNode = button.querySelector('.model_picker_label');
+		if (labelNode) { labelNode.textContent = label; }
 		button.title = label;
 	}
 
@@ -152,10 +300,35 @@
 		panel.setAttribute('role', 'listbox');
 		var current = select.value;
 		var opened = false;
-		sectionsOf(select).forEach(function (section) {
+		var sections = sectionsOf(select);
+		var optionByValue = {};
+		var optionLabels = {};
+		sections.forEach(function (section) {
+			section.options.forEach(function (option) {
+				if (!option.value) { return; }
+				if (!optionByValue[option.value]) { optionByValue[option.value] = option; }
+				optionLabels[option.value] = textOf(option) || option.value;
+				rememberLabel(option.value, optionLabels[option.value]);
+			});
+		});
+		var displaySections = [];
+		if (favourites.length) {
+			var favOptions = [];
+			var favSeen = {};
+			favourites.forEach(function (value) {
+				if (favSeen[value] || !optionByValue[value]) { return; }
+				favSeen[value] = 1;
+				favOptions.push(optionByValue[value]);
+			});
+			if (favOptions.length) {
+				displaySections.push({ label: t('Favourites'), options: favOptions, favourites: true });
+			}
+		}
+		displaySections = displaySections.concat(sections);
+		displaySections.forEach(function (section) {
 			if (!section.options.length) { return; }
 			var group = document.createElement('div');
-			group.className = 'model_picker_group';
+			group.className = 'model_picker_group' + (section.favourites ? ' favourites' : '');
 			var head = document.createElement('button');
 			head.type = 'button';
 			head.className = 'model_picker_group_head';
@@ -176,10 +349,16 @@
 			body.className = 'model_picker_group_body';
 			var hasCurrent = false;
 			section.options.forEach(function (option) {
+				var row = document.createElement('div');
+				row.className = 'model_picker_row';
 				var item = document.createElement('button');
 				item.type = 'button';
 				item.className = 'model_picker_item';
 				item.setAttribute('role', 'option');
+				if (option.disabled) {
+					item.disabled = true;
+					item.classList.add('disabled');
+				}
 				if (option.value === current) {
 					item.classList.add('selected');
 					item.setAttribute('aria-selected', 'true');
@@ -187,16 +366,38 @@
 				}
 				item.textContent = textOf(option) || option.value || '\u2014';
 				item.title = item.textContent;
-				item.addEventListener('click', function () { choose(select, button, option); });
-				body.appendChild(item);
+				if (!option.disabled) {
+					item.addEventListener('click', function () { choose(select, button, option); });
+				}
+				row.appendChild(item);
+				if (option.value) {
+					var on = favouriteHas(option.value);
+					var star = document.createElement('button');
+					star.type = 'button';
+					star.className = 'model_picker_star' + (on ? ' on' : '');
+					star.textContent = on ? '\u2605' : '\u2606';
+					star.setAttribute('aria-pressed', on ? 'true' : 'false');
+					star.setAttribute('data-model', option.value);
+					star.title = t(on ? 'Remove from favourites' : 'Add to favourites');
+					star.setAttribute('aria-label', star.title);
+					star.addEventListener('click', function (ev) {
+						ev.preventDefault();
+						ev.stopPropagation();
+						rememberLabel(option.value, optionLabels[option.value] || item.textContent);
+						setFavourite(option.value, !favouriteHas(option.value));
+						refreshOpenPanel();
+					});
+					row.appendChild(star);
+				}
+				body.appendChild(row);
 			});
 			head.addEventListener('click', function () {
 				var nowOpen = group.classList.toggle('open');
 				head.setAttribute('aria-expanded', nowOpen ? 'true' : 'false');
 			});
-			// The current model's provider opens; with nothing chosen the first
-			// section opens so the panel is never a row of closed headings.
-			if (hasCurrent || (!opened && !current)) {
+			// The Favourites group leads open; a provider opens when it holds the
+			// current model, or the first provider opens when nothing is chosen.
+			if (section.favourites || hasCurrent || (!opened && !current)) {
 				group.classList.add('open');
 				head.setAttribute('aria-expanded', 'true');
 				opened = true;
@@ -222,7 +423,7 @@
 		button.className = 'model_picker_button';
 		button.setAttribute('aria-haspopup', 'listbox');
 		button.setAttribute('aria-expanded', 'false');
-		var hint = select.getAttribute('hint') || select.getAttribute('aria-label') || '';
+		var hint = select.getAttribute('hint') || select.getAttribute('aria-label') || select.getAttribute('title') || '';
 		if (!hint && select.id) {
 			var forLabel = document.querySelector('label[for="' + select.id + '"]');
 			if (forLabel) { hint = textOf(forLabel); }
@@ -232,6 +433,7 @@
 		label.className = 'model_picker_label';
 		button.appendChild(label);
 		select.parentNode.insertBefore(button, select.nextSibling);
+		select._modelPickerButton = button;
 		sync(select, button);
 		button.addEventListener('click', function (e) {
 			e.preventDefault();
@@ -242,17 +444,26 @@
 			sync(select, button);
 			if (OPEN && OPEN.select === select) { close(); }
 		});
+		if (window.MutationObserver) {
+			var mo = new MutationObserver(function () { sync(select, button); });
+			mo.observe(select, { childList: true });
+		}
 	}
 
 	function scan(root) {
 		var scope = root && root.querySelectorAll ? root : document;
 		var found = [];
-		if (scope !== document && scope.matches && scope.matches('select.jawnos_model_select')) { found.push(scope); }
+		if (scope !== document && scope.matches && scope.matches(SELECTOR)) { found.push(scope); }
 		if (scope.querySelectorAll) {
-			var inside = scope.querySelectorAll('select.jawnos_model_select');
+			var inside = scope.querySelectorAll(SELECTOR);
 			for (var i = 0; i < inside.length; i++) { found.push(inside[i]); }
 		}
 		for (var j = 0; j < found.length; j++) { enhance(found[j]); }
+	}
+
+	function syncSelect(select) {
+		if (!select) { return; }
+		if (select._modelPickerButton) { sync(select, select._modelPickerButton); }
 	}
 
 	document.addEventListener('mousedown', function (e) {
@@ -267,10 +478,25 @@
 			button.focus();
 		}
 	});
+	document.addEventListener('click', function (e) {
+		var remove = e.target && e.target.closest ? e.target.closest('.ai_fav_remove') : null;
+		if (!remove) { return; }
+		e.preventDefault();
+		setFavourite(remove.getAttribute('data-model') || '', false);
+		refreshOpenPanel();
+	});
+	window.addEventListener('storage', function (e) {
+		if (e.key !== STORAGE_KEY) { return; }
+		favourites = loadFavourites();
+		updateFavouritesCard();
+		refreshOpenPanel();
+	});
 	window.addEventListener('resize', function () { if (OPEN) { place(); } });
 	window.addEventListener('scroll', function () { if (OPEN) { place(); } }, true);
 
 	function boot() {
+		rememberLabelsFromDom();
+		updateFavouritesCard();
 		scan(document);
 		if (!window.MutationObserver) { return; }
 		var mo = new MutationObserver(function (records) {
@@ -279,8 +505,8 @@
 				for (var j = 0; j < added.length; j++) {
 					var node = added[j];
 					if (node.nodeType !== 1) { continue; }
-					if ((node.matches && node.matches('select.jawnos_model_select')) ||
-						(node.querySelector && node.querySelector('select.jawnos_model_select'))) {
+					if ((node.matches && node.matches(SELECTOR)) ||
+						(node.querySelector && node.querySelector(SELECTOR))) {
 						scan(node);
 					}
 				}
@@ -293,5 +519,8 @@
 	else { boot(); }
 
 	window.jawnosModelPickerScan = scan;
+	window.jawnosModelPickerSync = syncSelect;
 	window.jawnosModelSelectSet = setSelectValue;
+	window.jawnosModelFavourites = function () { return favourites.slice(); };
+	window.jawnosModelFavouriteSet = setFavourite;
 } )();

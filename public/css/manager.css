@@ -6783,6 +6783,19 @@ select.jawnos_model_select.model_picker_native { display:none !important; }
 .model_picker_item { display:block; box-sizing:border-box; width:100%; padding:6px 9px; color:inherit; background:none; border:0; border-radius:6px; font:inherit; font-size:13px; text-align:left; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; cursor:var(--jawnos-cursor-pointer, pointer); }
 .model_picker_item:hover { background:var(--panel-2); }
 .model_picker_item.selected { color:var(--panel); background:var(--ink, #333); }
+.model_picker_row { display:flex; align-items:center; gap:2px; border-radius:6px; }
+.model_picker_row:hover { background:var(--panel-2); }
+.model_picker_row .model_picker_item { flex:1 1 auto; width:auto; min-width:0; }
+.model_picker_row .model_picker_item:hover { background:none; }
+.model_picker_star { flex:0 0 auto; padding:4px 6px; color:inherit; background:none; border:0; border-radius:6px; font:inherit; font-size:14px; line-height:1; opacity:.55; cursor:var(--jawnos-cursor-pointer, pointer); }
+.model_picker_star:hover { opacity:1; background:var(--panel-2); }
+.model_picker_star.on { opacity:1; color:#e8b923; }
+.model_picker_group.favourites .model_picker_group_label { color:#e8b923; }
+.model_picker_item.disabled { opacity:.45; cursor:var(--jawnos-cursor-default, default); }
+.ai_fav_list { display:flex; flex-direction:column; gap:4px; margin:6px 0 0; }
+.ai_fav_row { display:flex; align-items:center; gap:8px; font-size:13px; }
+.ai_fav_name { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.ai_fav_row .ai_fav_remove { margin-left:auto; }
 
 /* ---- a Configure input answers its save ---------------------------------
    A value the server took wears a light-green edge for five seconds; one it
