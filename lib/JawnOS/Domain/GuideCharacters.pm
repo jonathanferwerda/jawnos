@@ -43,29 +43,64 @@ my %GUIDE_CHARACTER_NAME = (
 
 my %GUIDE_CHARACTER_CACHE;
 
-sub _guide_character_file {
-	my ($id) = @_;
-	return File::Spec->catfile($CHARACTER_DIR, "$id.json");
+# The two looks the Guide can wear. Cartoon is the hand-painted storybook set
+# that ships in the character files today; semi-realistic is the second painted
+# set, each character's art in Characters/semi-realistic/<id>.json (Jawn's is
+# templates/persona/face_semi_realistic.html.ep). A character whose
+# semi-realistic art has not been painted yet keeps its cartoon painting, so
+# choosing the style never blanks the Guide.
+my @GUIDE_CHARACTER_STYLES = qw(cartoon semi-realistic);
+my %GUIDE_CHARACTER_STYLE_NAME = (
+	cartoon => 'Cartoon',
+	'semi-realistic' => 'Semi-realistic',
+);
+
+sub guide_character_style_normalize {
+	my ($value) = @_;
+	$value = '' unless defined $value && !ref $value;
+	$value =~ s/^\s+|\s+$//g;
+	$value = lc $value;
+	return $value if $GUIDE_CHARACTER_STYLE_NAME{$value};
+	return 'cartoon';
 }
 
-sub _guide_character_read {
-	my ($id) = @_;
-	return undef if !defined $id || $id eq '' || $id eq 'jawn';
-	return $GUIDE_CHARACTER_CACHE{$id} if exists $GUIDE_CHARACTER_CACHE{$id};
-	my $file = _guide_character_file($id);
-	my $data;
-	if (-f $file) {
-		my $raw = do {
-			open my $fh, '<', $file or return ($GUIDE_CHARACTER_CACHE{$id} = undef);
-			local $/;
-			<$fh>;
-		};
-		$data = eval { JSON::PP->new->utf8->decode($raw) };
+sub guide_character_styles_list {
+	return [ map { { id => $_, name => $GUIDE_CHARACTER_STYLE_NAME{$_} } } @GUIDE_CHARACTER_STYLES ];
+}
+
+# The house-wide style setting (Health -> Guide -> Character style). Reading
+# the setting is guarded: outside the manager (tests, tools) the default
+# cartoon look answers.
+sub guide_character_style {
+	my ($value) = @_;
+	if (!defined $value) {
+		$value = eval { &subs::guide_character_setting('guide_character_style') };
 	}
+	return guide_character_style_normalize($value);
+}
+
+sub _guide_character_file {
+	my ($id, $style) = @_;
+	$style = guide_character_style_normalize($style);
+	my $dir = $style eq 'cartoon' ? $CHARACTER_DIR : File::Spec->catdir($CHARACTER_DIR, $style);
+	return File::Spec->catfile($dir, "$id.json");
+}
+
+# One art file, read and validated for the requested style only (no fallback).
+sub _guide_character_read_file {
+	my ($id, $style) = @_;
+	my $file = _guide_character_file($id, $style);
+	return undef unless -f $file;
+	my $raw = do {
+		open my $fh, '<', $file or return undef;
+		local $/;
+		<$fh>;
+	};
+	my $data = eval { JSON::PP->new->utf8->decode($raw) };
 	# A character is only usable when its art is a hash carrying the pieces the
 	# template and persona_face.js address by id. A vector character needs a
 	# body_path silhouette; a raster character (style "raster", art as <image>
-	# layers) does not. Anything else is Jawn.
+	# layers) does not. Anything else is unusable.
 	my $raster = (ref $data eq 'HASH' && defined $data->{style} && !ref $data->{style}
 		&& lc $data->{style} eq 'raster') ? 1 : 0;
 	if (ref $data ne 'HASH'
@@ -74,10 +109,41 @@ sub _guide_character_read {
 		|| ref $data->{clothes} ne 'HASH'
 		|| !defined $data->{clothes}{plain} || ref $data->{clothes}{plain}
 		|| $data->{clothes}{plain} !~ /\S/) {
-		$data = undef;
+		return undef;
 	}
-	$GUIDE_CHARACTER_CACHE{$id} = $data;
 	return $data;
+}
+
+sub _guide_character_read {
+	my ($id, $style) = @_;
+	return undef if !defined $id || $id eq '' || $id eq 'jawn';
+	$style = defined $style ? guide_character_style_normalize($style) : guide_character_style();
+	my $key = "$style|$id";
+	return $GUIDE_CHARACTER_CACHE{$key} if exists $GUIDE_CHARACTER_CACHE{$key};
+	my $data = _guide_character_read_file($id, $style);
+	# No art in this style yet: the cartoon painting stands in for it.
+	$data = _guide_character_read_file($id, 'cartoon') if !defined $data && $style ne 'cartoon';
+	$GUIDE_CHARACTER_CACHE{$key} = $data;
+	return $data;
+}
+
+sub _guide_character_template_file {
+	my ($name) = @_;
+	return File::Spec->catfile($CHARACTER_DIR, '..', '..', '..', 'templates', 'persona', "$name.html.ep");
+}
+
+# Which art style a character actually wears right now: the requested style
+# when its art exists, otherwise cartoon. The picker and the reply report the
+# requested style; this tells a caller what was really drawn.
+sub guide_character_style_effective {
+	my ($id, $style) = @_;
+	$style = defined $style ? guide_character_style_normalize($style) : guide_character_style();
+	return 'cartoon' if $style eq 'cartoon';
+	my $resolved = _guide_character_resolved($id);
+	if ($resolved eq 'jawn') {
+		return -f _guide_character_template_file('persona/face_semi_realistic') ? $style : 'cartoon';
+	}
+	return defined _guide_character_read_file($resolved, $style) ? $style : 'cartoon';
 }
 
 # The picker list: id and display name for every character the Guide can wear,
@@ -173,10 +239,10 @@ sub guide_character_name {
 # The art data for a non-Jawn character, or undef for Jawn (whose rig is the
 # hand-written face partial). The template reads this as the `character` stash.
 sub guide_character_data {
-	my ($id) = @_;
+	my ($id, $style) = @_;
 	$id = _guide_character_resolved($id);
 	return undef if $id eq 'jawn';
-	return _guide_character_read($id);
+	return _guide_character_read($id, defined $style ? $style : guide_character_style());
 }
 
 # The character's own voice overlay, or undef for Jawn (the House persona).
@@ -184,7 +250,7 @@ sub guide_character_voice {
 	my ($id) = @_;
 	$id = _guide_character_resolved($id);
 	return undef if $id eq 'jawn';
-	my $data = _guide_character_read($id);
+	my $data = _guide_character_read($id, 'cartoon');
 	return undef unless ref $data eq 'HASH' && ref $data->{voice} eq 'HASH';
 	return $data->{voice};
 }
@@ -194,17 +260,22 @@ sub guide_character_role {
 	my ($id) = @_;
 	$id = _guide_character_resolved($id);
 	return '' if $id eq 'jawn';
-	my $data = _guide_character_read($id);
+	my $data = _guide_character_read($id, 'cartoon');
 	return '' unless ref $data eq 'HASH' && defined $data->{role} && !ref $data->{role};
 	return "$data->{role}";
 }
 
-# The template to render for a character: Jawn keeps the original face partial.
+# The template to render for a character: Jawn keeps the original face partial
+# (or his semi-realistic one when that template exists); every data character,
+# either style, renders through persona/character with its style's art data.
 sub guide_character_partial {
-	my ($id) = @_;
-	$id = _guide_character_resolved($id);
-	return 'persona/face' if $id eq 'jawn';
-	return 'persona/character';
+	my ($id, $style) = @_;
+	my $resolved = _guide_character_resolved($id);
+	return 'persona/character' if $resolved ne 'jawn';
+	$style = defined $style ? guide_character_style_normalize($style) : guide_character_style();
+	return 'persona/face' if $style eq 'cartoon';
+	return -f _guide_character_template_file('persona/face_semi_realistic')
+		? 'persona/face_semi_realistic' : 'persona/face';
 }
 
 1;

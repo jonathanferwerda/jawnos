@@ -41,6 +41,35 @@ every surface agreeing; the speaking voice follows the slot's character.
 Slots are aligned to the epoch in multiples of the cadence, so at twelve
 hours they turn at 00:00 and 12:00 UTC.
 
+## Character style
+
+**Health → Guide → Character style** picks the painted look, a house-wide
+setting `health/guide_character_style` read by `guide_character_style()` in
+`GuideCharacters.pm` (unknown or missing values are `cartoon`):
+
+- `cartoon` (the default) is the hand-painted storybook set that ships in
+  `lib/JawnOS/Domain/Characters/<id>.json` (Jawn: `templates/persona/face.html.ep`).
+- `semi-realistic` is the second painted set. A cast character's
+  semi-realistic art is a data file in
+  `lib/JawnOS/Domain/Characters/semi-realistic/<id>.json` (same shape, its own
+  art layers under `public/images/characters/<id>/semi-realistic/` or wherever
+  its `href`s point); Jawn's is `templates/persona/face_semi_realistic.html.ep`
+  when that template exists.
+
+`guide_character_data($id, $style)` and `guide_character_partial($id, $style)`
+take the style, defaulting to the house setting, so every surface that draws
+the Guide (Health's pill portrait and stage face, the manager page companion,
+the sound wake face and overlay, the mail faces) follows it without a reload.
+A character whose semi-realistic art has not been painted yet keeps its cartoon
+painting: the loader falls back per character, and the wellness reply reports
+`style` (the choice) and `art_style` (what was really drawn). Picking a style
+posts `guide_character_style` to `/manager/wellness`; the reply carries the
+re-rendered rig and `health.js` (`healthGuideCharacterApply`) notices the style
+changed even when the character id is the same, so the faces swap with the
+usual transition. The picker shows a note while Semi-realistic is chosen that
+its paintings are still being made. `guide_character_check.pl <id> --style
+semi-realistic` can render a styled data file for review.
+
 ## One character, one JSON file
 
 `lib/JawnOS/Domain/Characters/<id>.json`. The id is lower case and is also the

@@ -18,7 +18,8 @@ use utf8;
 use FindBin;
 use lib "$FindBin::Bin/lib", "t/lib";
 use Test::More;
-use File::Slurp qw(read_file);
+use File::Slurp qw(read_file write_file);
+use JSON::PP ();
 use Mojo::Template;
 use File::Temp qw(tempfile);
 use JawnOSTest;
@@ -57,6 +58,45 @@ is(subs::guide_character_normalize(undef), 'jawn', 'an empty setting falls back 
 is(subs::guide_character_name('sun'), 'Mr. Sun', 'the display name is the character name');
 is(subs::guide_character_partial('jawn'), 'persona/face', 'Jawn keeps the hand-written rig');
 is(subs::guide_character_data('jawn'), undef, 'Jawn carries no character data');
+
+# --- the character style switch ----------------------------------------------
+is(subs::guide_character_style_normalize('bogus'), 'cartoon', 'an unknown character style falls back to cartoon');
+is(subs::guide_character_style_normalize(' Semi-Realistic '), 'semi-realistic', 'the semi-realistic style is accepted');
+is(subs::guide_character_style_normalize(undef), 'cartoon', 'no style setting means cartoon');
+is(subs::guide_character_style('semi-realistic'), 'semi-realistic', 'an explicit style wins');
+is(subs::guide_character_style(), 'cartoon', 'outside the manager the style defaults to cartoon');
+my $styles = subs::guide_character_styles_list();
+is_deeply([ map { $_->{id} } @{$styles} ], [ 'cartoon', 'semi-realistic' ], 'the style picker lists cartoon and semi-realistic');
+is($styles->[1]{name}, 'Semi-realistic', 'with its display name');
+is(subs::guide_character_partial('froggoli', 'semi-realistic'), 'persona/character', 'every cast character renders through the data template in either style');
+is(subs::guide_character_style_effective('froggoli', 'semi-realistic'), 'cartoon', 'a character without semi-realistic art keeps its cartoon painting');
+is(subs::guide_character_data('froggoli', 'semi-realistic')->{id}, 'froggoli', 'and its cartoon data still loads under the semi-realistic style');
+is(subs::guide_character_partial('jawn', 'semi-realistic'), 'persona/face', 'Jawn keeps a face until his semi-realistic template exists');
+{
+	local *subs::setting_grabber = sub {
+		my ($opts) = @_;
+		return (($opts->{'setting'} || '') eq 'guide_character_style' && ($opts->{'device'} || '') eq 'all') ? 'semi-realistic' : undef;
+	};
+	is(subs::guide_character_style(), 'semi-realistic', 'the house-wide style row is read');
+	is(subs::guide_character_style_effective('froggoli'), 'cartoon', 'and a character without that art still reports cartoon');
+}
+{
+	my $dir = "$root/lib/JawnOS/Domain/Characters/semi-realistic";
+	my $made = mkdir $dir;
+	if ($made) {
+		my $art = subs::guide_character_data('sun', 'cartoon');
+		my $styled = { %$art, default_outfit => 'luau', semi_realistic_marker => 1 };
+		write_file("$dir/sun.json", JSON::PP->new->utf8->canonical->encode($styled));
+		is(subs::guide_character_style_effective('sun', 'semi-realistic'), 'semi-realistic', 'a semi-realistic art file is worn when it exists');
+		is(subs::guide_character_data('sun', 'semi-realistic')->{semi_realistic_marker}, 1, 'the styled art data is read for that style');
+		is(subs::guide_character_data('sun', 'cartoon')->{semi_realistic_marker}, undef, 'while the cartoon style keeps its own art');
+		unlink "$dir/sun.json";
+		rmdir $dir;
+	}
+	else {
+		skip 'the semi-realistic art directory could not be created for the fixture', 3;
+	}
+}
 
 # --- every data file draws on the contract -----------------------------------
 my $template = read_file("$root/templates/persona/character.html.ep");
@@ -283,6 +323,9 @@ like($health, qr/id="health_guide_role"/, 'the pill shows the character role');
 like($health, qr/id="health_guide_persona_hint"/, 'the editor explains the House persona');
 like($health, qr/guide_speaking_name/, 'the page receives the speaking name');
 like($health, qr/guide_character_role/, 'and the role');
+like($health, qr/id="health_guide_character_style"/, 'the Guide pill offers a character style picker');
+like($health, qr/id="health_guide_style_note"/, 'with a note while semi-realistic paintings are being made');
+like($health, qr/data-character-style=/, 'the faces carry the chosen style');
 
 my $controller = read_file("$root/lib/JawnOS/Controller/manager_health_app.pm");
 like($controller, qr/sub _health_guide_character\b/, 'the controller reads the choice');
@@ -296,6 +339,11 @@ like($controller, qr/sub _health_guide_character_reply\b/, 'one reply builds the
 like($controller, qr/self_description => \$self/, 'the reply carries the character self line');
 like($controller, qr/agenda => \$agenda/, 'and the agenda the greeting speaks from');
 like($controller, qr/guide_character_setting\('guide_character'\)/, 'the controller reads the house row with this machine as fallback');
+like($controller, qr/op eq 'guide_character_style'/, 'the style picker saves through its own op');
+like($controller, qr/setting => 'guide_character_style'[^\n]*device => 'all'/, 'the style is house-wide');
+like($controller, qr/style => \$style, art_style =>/, 'the reply reports the chosen style and the art style actually drawn');
+like($controller, qr/guide_character_style => \$guide_character_style/, 'the page receives the style');
+like($controller, qr/guide_character_styles => &subs::guide_character_styles_list/, 'and the style list');
 
 # A machine that chose Shuffle, or a cadence, before the house-wide split kept
 # its choice on its own row. Without the fallback the readers see no house row
@@ -335,6 +383,10 @@ like($health_js, qr/#health_guide_speaking_name/, 'the picker updates the speaki
 like($health_js, qr/r\.role/, 'and the role line');
 like($health_js, qr/thejawnCompanionApplyPersona/, 'the picker rewrites the bubble persona, not just its colour');
 like($health_js, qr/jawnos:character-changed/, 'a Shuffle turn updates the pill at once');
+like($health_js, qr/#health_guide_character_style/, 'the style picker has its change handler');
+like($health_js, qr/op: 'guide_character_style'/, 'the handler posts the style');
+like($health_js, qr/compStyleChanged/, 'a style change re-renders the same character instead of re-arming alone');
+like(read_file("$root/public/js/manager/thejawn_companion.js"), qr/data-character-style/, 'the companion remembers the style it wears');
 
 # --- the Guide's weather wardrobe and first-place pad -----------------------
 like($health, qr/id="health_guide_weather_clothes"/, 'the Guide pill offers the weather switch');
@@ -443,6 +495,8 @@ like($guide_doc, qr/## Arms/, 'and the per-character arms');
 like($help, qr/Dress them for the weather/, 'the Health topic names the weather switch');
 like($help, qr/Give them a pad in their own place/, 'and the pad switch');
 like($guide_doc, qr/## Weather wardrobe and the pad/, 'the authoring guide documents both switches');
+like($guide_doc, qr/## Character style/, 'the authoring guide documents the style switch');
+like($help, qr/Character style under Guide character/, 'the Health topic names the style picker');
 like($guide_doc, qr/guide_weather_kind/, 'and the weather classification');
 like($guide_doc, qr/mouth_fill/, 'and the filled mouths, Jawn hole excepted');
 ok(-f "$root/scripts/guide_character_check.pl", 'the art check script is committed');

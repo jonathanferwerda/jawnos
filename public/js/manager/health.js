@@ -3467,16 +3467,30 @@ function healthGuideCharacterApply(win, r) {
 	healthSelect(win, '#health_guide_face svg, #health_guide_room_face svg').each(function() { faceSvgs.push(this); });
 	var followApp = (typeof thejawnCompanionFollowApp === 'function');
 	var compSvg = companion.length ? companion.find('svg').first()[0] : null;
+	/* The character style (Cartoon or Semi-realistic) is part of what is on
+	   the glass: changing it re-renders the same character, so the same-id
+	   shortcut below must not skip the swap. */
+	var styleNow = (r.style && typeof r.style === 'string') ? r.style : '';
+	var prevStyle = healthSelect(win, '#health_guide_face, #health_guide_room_face').first().attr('data-character-style') || 'cartoon';
+	var styleChanged = !!(styleNow && styleNow !== prevStyle);
+	var compStyle = companion.attr('data-character-style') || 'cartoon';
+	var compStyleChanged = !!(styleNow && styleNow !== compStyle);
 	if (companion.length) {
 		companion.attr('data-character-choice', r.value || '');
 		companion.attr('data-shuffle-minutes', minutesNow);
+		if (styleNow) { companion.attr('data-character-style', styleNow); }
 	}
 	healthSelect(win, '#health_guide_face, #health_guide_room_face').attr('data-shuffle-minutes', minutesNow);
+	if (styleNow) { healthSelect(win, '#health_guide_face, #health_guide_room_face').attr('data-character-style', styleNow); }
+	var styleNote = healthSelect(win, '#health_guide_style_note');
+	if (styleNow === 'semi-realistic') { styleNote.removeAttr('hidden'); }
+	else if (styleNow) { styleNote.attr('hidden', 'hidden'); }
 	if (r.id) { healthSelect(win, '#health_guide_room_face').attr('data-character', r.id); }
 	if (typeof thejawnFaceSwapAndMount === 'function') {
 		faceSvgs.concat((compSvg && !followApp) ? [compSvg] : []).forEach(function(svg) {
 			var current = svg.getAttribute('data-character') || '';
-			if (r.id && current === r.id && svg.__thejawnFace && svg.__thejawnFace.opts) {
+			var sameStyle = (svg === compSvg) ? !compStyleChanged : !styleChanged;
+			if (r.id && current === r.id && sameStyle && svg.__thejawnFace && svg.__thejawnFace.opts) {
 				svg.__thejawnFace.opts.shuffleMinutes = minutesNow;
 				if (typeof thejawnFaceShuffleSlot === 'function') {
 					svg.__thejawnFace.shuffleSlot = thejawnFaceShuffleSlot(Date.now(), minutesNow);
@@ -3660,6 +3674,19 @@ $(document).on('change', '#health_guide_character', function() {
 	var win = healthWindowFor(this);
 	healthWellnessPost({ op: 'guide_character', value: $(this).val() || 'jawn' }, function(r) {
 		healthGuideCharacterApply(win, r);
+	}, win);
+});
+
+// The Guide's painted look: Cartoon (the storybook paintings) or
+// Semi-realistic. House-wide like the character choice; the reply re-renders
+// the same character in the chosen style (a character whose semi-realistic
+// painting is not ready yet keeps its cartoon art) and the faces swap with
+// the usual transition.
+$(document).on('change', '#health_guide_character_style', function() {
+	var win = healthWindowFor(this);
+	var style = $(this).val() || 'cartoon';
+	healthWellnessPost({ op: 'guide_character_style', value: style }, function(r) {
+		if (r && r.ok) { healthGuideCharacterApply(win, r); }
 	}, win);
 });
 

@@ -1974,6 +1974,7 @@ function thejawnCompanionAdoptCharacter(data) {
 	var shuffle = choice === 'shuffle' && String(data.source || 'house') !== 'app';
 	thejawnCompanionAppHostActive = String(data.source || '') === 'app';
 	if (choice) { el.attr('data-face-choice', choice); }
+	if (data.style && typeof data.style === 'string') { el.attr('data-character-style', data.style); }
 	var minutes = parseFloat(data.minutes);
 	if (isFinite(minutes) && minutes > 0) {
 		el.attr('data-shuffle-minutes', String(minutes));
@@ -2649,7 +2650,10 @@ function thejawnCompanionFollowApp(force) {
 			var wantChoice = String(r.value == null ? wantCharacter : r.value);
 			var haveCharacter = thejawnCompanionCharacterId();
 			var haveChoice = String(el.attr('data-face-choice') || el.attr('data-character-choice') || '');
-			if (wantCharacter !== haveCharacter || wantChoice !== haveChoice) {
+			var wantStyle = String(r.style || '');
+			var haveStyle = String(el.attr('data-character-style') || 'cartoon');
+			if (wantCharacter !== haveCharacter || wantChoice !== haveChoice
+				|| (wantStyle && wantStyle !== haveStyle)) {
 				thejawnCompanionAdoptCharacter(r);
 			}
 		},

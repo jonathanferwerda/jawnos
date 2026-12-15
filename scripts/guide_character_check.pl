@@ -22,15 +22,19 @@ use MIME::Base64 qw(encode_base64);
 use Mojo::Template;
 
 my $root = abs_path(File::Spec->catdir(dirname(__FILE__), '..'));
-my ($arg, $pose_t, $pose_act) = (undef, undef, '');
+my ($arg, $pose_t, $pose_act, $style_arg) = (undef, undef, '', '');
 while (@ARGV) {
 	my $next = shift @ARGV;
 	if ($next =~ /^--t=(.+)$/) { $pose_t = $1; }
 	elsif ($next eq '--t') { $pose_t = shift @ARGV; }
 	elsif ($next =~ /^--act=(.+)$/) { $pose_act = $1; }
 	elsif ($next eq '--act') { $pose_act = shift @ARGV; }
+	elsif ($next eq '--style') { $style_arg = shift @ARGV; }
+	elsif ($next =~ /^--style=(.+)$/) { $style_arg = $1; }
 	elsif (!defined $arg) { $arg = $next; }
 }
+$style_arg = '' unless defined $style_arg && !ref $style_arg;
+$style_arg = lc $style_arg;
 die "usage: $0 <id|path-to-json> [--t=SECONDS] [--act=NAME]\n" unless defined $arg && length $arg;
 $pose_act = '' unless defined $pose_act && $pose_act =~ /^[a-z]+$/;
 
@@ -43,7 +47,9 @@ if ($is_jawn) {
 }
 else {
 	$file = $arg =~ /\.json$/ ? $arg
-		: File::Spec->catfile($root, 'lib/JawnOS/Domain/Characters', "$arg.json");
+		: length($style_arg) && $style_arg ne 'cartoon'
+			? File::Spec->catfile($root, 'lib/JawnOS/Domain/Characters', $style_arg, "$arg.json")
+			: File::Spec->catfile($root, 'lib/JawnOS/Domain/Characters', "$arg.json");
 	die "no such character data file: $file\n" unless -f $file;
 
 	my $raw = do { local $/; open my $fh, '<', $file or die "$file: $!\n"; <$fh> };
@@ -84,8 +90,13 @@ if (@errors) {
 
 my $template = do {
 	local $/;
+	my $jawn_face = 'face.html.ep';
+	if ($is_jawn && length($style_arg) && $style_arg ne 'cartoon') {
+		my $styled = File::Spec->catfile($root, 'templates/persona', 'face_' . ($style_arg =~ tr/-/_/r) . '.html.ep');
+		$jawn_face = 'face_' . ($style_arg =~ tr/-/_/r) . '.html.ep' if -f $styled;
+	}
 	my $path = $is_jawn
-		? File::Spec->catfile($root, 'templates/persona/face.html.ep')
+		? File::Spec->catfile($root, 'templates/persona', $jawn_face)
 		: File::Spec->catfile($root, 'templates/persona/character.html.ep');
 	open my $fh, '<', $path
 		or die "cannot read the character template: $!\n";

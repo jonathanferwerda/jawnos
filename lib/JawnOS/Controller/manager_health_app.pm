@@ -498,8 +498,9 @@ sub _health_persona_fields {
 # the page was rendered with. `minutes` rides along only for a cadence change.
 sub _health_guide_character_reply {
 	my ($c, $value, $minutes) = @_;
-	my $partial = &subs::guide_character_partial($value);
-	my $data = &subs::guide_character_data($value);
+	my $style = &subs::guide_character_style();
+	my $partial = &subs::guide_character_partial($value, $style);
+	my $data = &subs::guide_character_data($value, $style);
 	my $html = $c->render_to_string(
 		template => $partial,
 		($data && $partial eq 'persona/character') ? (character => $data) : ()
@@ -511,6 +512,7 @@ sub _health_guide_character_reply {
 	my $agenda = (ref $speaking eq 'HASH' && ref $speaking->{'agenda'} eq 'ARRAY') ? $speaking->{'agenda'} : [];
 	my %reply = (
 		ok => 1, value => $value, id => &subs::_guide_character_resolved($value),
+		style => $style, art_style => &subs::guide_character_style_effective($value, $style),
 		html => $html, name => $name, role => $role,
 		self_description => $self, agenda => $agenda
 	);
@@ -601,8 +603,9 @@ sub action_92311 {
 	# hand-written face partial; the make-believe cast renders from its data
 	# file. One rendered markup goes to both Guide faces.
 	my $guide_character = $permissive ? _health_guide_character() : 'jawn';
-	my $guide_partial = &subs::guide_character_partial($guide_character);
-	my $guide_data = &subs::guide_character_data($guide_character);
+	my $guide_character_style = &subs::guide_character_style();
+	my $guide_partial = &subs::guide_character_partial($guide_character, $guide_character_style);
+	my $guide_data = &subs::guide_character_data($guide_character, $guide_character_style);
 	my $guide_face_html = $c->render_to_string(
 		template => $guide_partial,
 		($guide_data && $guide_partial eq 'persona/character') ? (character => $guide_data) : ()
@@ -645,6 +648,8 @@ sub action_92311 {
 		guide_weather_clothes => ($permissive ? _health_guide_weather_clothes_on() : 0),
 		guide_env_pad => ($permissive ? _health_guide_env_pad_on() : 0),
 		guide_characters => &subs::guide_characters_list(),
+		guide_character_style => $guide_character_style,
+		guide_character_styles => &subs::guide_character_styles_list(),
 		guide_shuffle_minutes => &subs::guide_character_shuffle_minutes_list(),
 		guide_shuffle_minutes_value => &subs::guide_character_shuffle_minutes(),
 		guide_face_html => $guide_face_html,
@@ -1368,6 +1373,18 @@ sub action_92331 {
 	if ($op eq 'guide_character') {
 		my $value = &subs::guide_character_normalize($c->param('value'));
 		&subs::setting_setter({ app => 'health', setting => 'guide_character', value => $value, device => 'all' });
+		$c->render(json => _health_guide_character_reply($c, $value));
+		return;
+	}
+	# Which painted look the Guide wears: Cartoon (the storybook paintings) or
+	# Semi-realistic. House-wide like the character choice; the reply re-renders
+	# the same character in the chosen style for a no-reload swap, and a
+	# character whose semi-realistic painting is not ready yet keeps its cartoon
+	# art (art_style says which was really drawn).
+	if ($op eq 'guide_character_style') {
+		my $style = &subs::guide_character_style_normalize($c->param('value'));
+		&subs::setting_setter({ app => 'health', setting => 'guide_character_style', value => $style, device => 'all' });
+		my $value = _health_guide_character();
 		$c->render(json => _health_guide_character_reply($c, $value));
 		return;
 	}

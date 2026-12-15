@@ -179,7 +179,8 @@
 	   $voice_native = 0 if $companion_surface eq 'webui';
 	   if ($voice_native) { $voice_listening = 0; $companion_on = 0; } %>
 	<% my $companion_shuffle_minutes = eval { &subs::guide_character_shuffle_minutes() } || 720; %>
-	<% my $companion_part = eval { &subs::guide_character_partial($companion_character) } || 'persona/face'; %>
+	<% my $companion_style = eval { &subs::guide_character_style() } || 'cartoon'; %>
+	<% my $companion_part = eval { &subs::guide_character_partial($companion_character, $companion_style) } || 'persona/face'; %>
 	<% my $companion_data = eval { &subs::guide_character_data($companion_character) }; %>
 	<% my %companion_face_args = ($companion_part eq 'persona/character' && $companion_data) ? (character => $companion_data) : (); %>
 	<style>
@@ -391,6 +392,7 @@
 	<div id="thejawn_companion" role="button" tabindex="0" aria-label="<%= $companion_name %>"
 		class="<%= $voice_listening ? 'thejawn_companion_listening' : '' %>"
 		data-character-choice="<%= $companion_character %>" data-face-choice="<%= $companion_character %>"
+		data-character-style="<%= $companion_style %>"
 		data-shuffle-minutes="<%= $companion_shuffle_minutes %>"
 		data-on="<%= $companion_on ? 'on' : 'off' %>" data-voice-on="<%= $voice_listening ? '1' : '0' %>" data-voice-native="<%= $voice_native ? '1' : '0' %>" data-companion-on="<%= $companion_setting_on ? 'on' : 'off' %>" data-voice-label="<%= $voice_label %>" data-voice-surface="<%= $companion_surface %>"
 		data-mood="<%= $companion_mood %>" data-size="<%= $companion_size %>"
