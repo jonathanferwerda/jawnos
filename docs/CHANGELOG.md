@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-15
 
+- v0.1.6041 - Play swap transitions on the visible rig and hand back to canvas
 - v0.1.6040 - Canvas2D backend for the persona face, plus native cairo for the GTK widget
 - v0.1.6039 - webui live mode: ask the real open page for playback jank, video and storage diagnostics
 - v0.1.6038 - themes: taller cards, text colour and font size controls

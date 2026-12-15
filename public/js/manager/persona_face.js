@@ -1056,6 +1056,34 @@ function thejawnFaceCanvasRebuild(svg) {
 	box.opts = null;
 }
 
+/* Swap transitions draw their theatre (a door, bubbles, sparks, puffs, the
+   staged feature swap) inside the rig SVG, which the canvas backend hides.
+   For the length of the transition show the SVG again - first painting its
+   DOM to the canvas's current pose so the first frame does not jump - and hand
+   the finished rig back to the canvas when the swap reports done. */
+function thejawnFaceCanvasSuspend(svg) {
+	var box = svg && svg.__thejawnCanvas;
+	if (!box || !box.model || box.suspended) { return false; }
+	box.suspended = true;
+	if (box.canvas) { box.canvas.style.visibility = 'hidden'; }
+	if (svg.style) { svg.style.visibility = ''; }
+	if (box.params) { thejawnFaceApply(svg, box.params, box.opts); }
+	return true;
+}
+
+function thejawnFaceCanvasResume(svg) {
+	var box = svg && svg.__thejawnCanvas;
+	if (!box || !box.suspended) { return; }
+	box.suspended = false;
+	var params = box.params;
+	var opts = box.opts;
+	thejawnFaceCanvasRebuild(svg);
+	if (svg.style) { svg.style.visibility = 'hidden'; }
+	if (box.canvas) { box.canvas.style.visibility = ''; }
+	thejawnFaceCanvasMirror(svg);
+	if (params) { thejawnFaceCanvasPaintFrame(svg, params, opts); }
+}
+
 function thejawnFaceCanvasAttach(svg) {
 	if (!svg || typeof thejawnCanvasAvailable !== 'function' || !thejawnCanvasAvailable()) { return null; }
 	if (!svg.parentNode || !svg.ownerDocument || typeof svg.ownerDocument.createElement !== 'function') { return null; }
@@ -1134,7 +1162,7 @@ function thejawnFaceApply(svg, params, opts) {
 	   SVG attribute writes. Root attributes and custom properties still move,
 	   because hosts and the styles around the face read them. */
 	var canvasBox = svg.__thejawnCanvas || null;
-	if (canvasBox && canvasBox.model) {
+	if (canvasBox && canvasBox.model && !canvasBox.suspended) {
 		var canvasOutfit = opts.outfit || params.outfit || 'doctor';
 		var canvasWeather = thejawnWeatherKind();
 		if (!canvasBox.model.hasWeather) { canvasWeather = ''; }
@@ -1795,7 +1823,14 @@ function thejawnFaceFxCircle(g, cx, cy, r, fill, opacity) {
 }
 
 function thejawnFaceSwap(svg, markup, effect, done) {
-	var finish = function (ok) { if (typeof done === 'function') { done(ok); } };
+	var canvasSwitched = false;
+	var finish = function (ok) {
+		if (canvasSwitched) {
+			canvasSwitched = false;
+			thejawnFaceCanvasResume(svg);
+		}
+		if (typeof done === 'function') { done(ok); }
+	};
 	if (!svg || !markup) { finish(false); return; }
 	var newSvg = thejawnFaceParseMarkup(markup);
 	if (!newSvg) { finish(false); return; }
@@ -1805,6 +1840,9 @@ function thejawnFaceSwap(svg, markup, effect, done) {
 		thejawnFaceInstallMarkup(svg, newSvg); finish(true); return;
 	}
 	effect = effect || 'poof';
+	/* An animated swap runs on the SVG (the FX layer lives there); the canvas
+	   comes back when finish() reports the swap done. */
+	canvasSwitched = thejawnFaceCanvasSuspend(svg);
 	if (effect === 'features') { thejawnFaceSwapFeatures(svg, newSvg, finish); return; }
 	var saved = { transform: svg.style.transform || '', opacity: svg.style.opacity || '', origin: svg.style.transformOrigin || '' };
 	svg.style.transformOrigin = '50% 55%';

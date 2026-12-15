@@ -110,6 +110,16 @@ like($face, qr/if \(svg\.__thejawnCanvas\) \{ thejawnFaceCanvasRebuild\(svg\); \
 	'and a swap rebuilds the canvas model after reinstalling markup');
 like($face, qr/^function thejawnFaceSwapAndMount\(svg, markup, effect, opts\)/m,
 	'the swap-and-mount entry point stays');
+like($face, qr/^function thejawnFaceCanvasSuspend\(svg\)/m,
+	'an animated swap can suspend the canvas to show the SVG FX layer');
+like($face, qr/^function thejawnFaceCanvasResume\(svg\)/m,
+	'and resume it after the swap finishes');
+like($face, qr/if \(canvasBox && canvasBox\.model && !canvasBox\.suspended\)/,
+	'a suspended rig lets the live SVG paint path run');
+like($face, qr/canvasSwitched = thejawnFaceCanvasSuspend\(svg\);/,
+	'the swap suspends the canvas before the transition effects start');
+like($face, qr/if \(canvasSwitched\) \{\n\t\t\tcanvasSwitched = false;\n\t\t\tthejawnFaceCanvasResume\(svg\);/,
+	'and resume restores the canvas before reporting the swap done');
 
 # --- page and bundle load order ---------------------------------------------
 my $demo = read_file($demo_ep);

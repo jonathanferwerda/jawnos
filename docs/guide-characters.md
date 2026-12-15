@@ -197,13 +197,18 @@ and the `froggoli.svg` fixture. Unlike the browser canvas it is an
 event-driven still renderer: it holds secondary motion at the authored pose
 and does not run a frame loop.
 
+An animated character swap (`thejawnFaceSwap`) runs on the SVG for its length:
+`thejawnFaceCanvasSuspend` first paints the SVG DOM to the canvas's current
+pose, hides the canvas and shows the SVG, so the door, bubbles, beams, puffs
+and the staged feature swap play exactly as before; `thejawnFaceCanvasResume`
+then hides the SVG again, rebuilds the model from the installed markup and
+paints the destination on the canvas. Reduced motion and instant swaps skip
+the theatre and go straight through `thejawnFaceInstallMarkup`.
+
 Known limitations: the canvas compiler covers the rig's SVG subset (shapes,
 `<use>`, clip paths, masks, gradients, transforms and presentation
 attributes); `<text>`, `<image>`, patterns, filters and CSS stylesheet rules
-are not compiled (the rigs avoid them by contract). Swap transition overlays
-(the particles, door and beams drawn into the hidden `<svg>`) do not paint on
-the canvas; the transform/opacity part of the swap and the rebuilt destination
-model do.
+are not compiled (the rigs avoid them by contract).
 
 ## Source art and clipped edges
 
