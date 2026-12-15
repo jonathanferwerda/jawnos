@@ -103,6 +103,33 @@ class HealthCairoTest(unittest.TestCase):
         self.assertGreater(skin, 1000)
         self.assertGreater(blue, 0)
 
+    def test_cartoon_style_and_gaze(self):
+        styles = health_cairo.style_map()
+        for name in ('health_eye_white', 'health_eye_iris', 'health_eye_pupil',
+                     'health_brow', 'health_mouth', 'health_shadow',
+                     'health_hair_glint'):
+            self.assertIn(name, styles)
+        self.assertIn('fill:#6f93a8', styles['health_eye_iris'])
+        front = health_cairo.figure_svg(self.PROFILE, "front")
+        self.assertIn('class="health_eye_white"', front)
+        self.assertIn('data-gaze="left"', front)
+        self.assertIn('data-gaze="right"', front)
+        back = health_cairo.figure_svg(self.PROFILE, "back")
+        self.assertNotIn('health_eye_white', back)
+        right = health_cairo.figure_svg(self.PROFILE, "front", gaze={"x": 1, "y": 0})
+        left = health_cairo.figure_svg(self.PROFILE, "front", gaze={"x": -1, "y": 0})
+        self.assertIn('cx="102.7"', right)
+        self.assertIn('cx="99.3"', left)
+        centre = health_cairo.figure_svg(self.PROFILE, "front")
+        self.assertIn('cx="101"', centre)
+
+    def test_gaze_changes_rendered_pixels(self):
+        right = health_cairo.render_surface(
+            self.PROFILE, {"gaze": {"x": 1, "y": 0}}, 220, 460)
+        left = health_cairo.render_surface(
+            self.PROFILE, {"gaze": {"x": -1, "y": 0}}, 220, 460)
+        self.assertNotEqual(pixels(right)[2], pixels(left)[2])
+
     def test_style_map_exposed(self):
         styles = health_cairo.style_map()
         self.assertIn('health_figure', styles)

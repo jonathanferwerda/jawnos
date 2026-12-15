@@ -8,7 +8,7 @@ with pycairo, needing no GTK, librsvg or display.
 Public API
 ----------
 
-``figure_svg(profile=None, view="front", clothing=None, glow=None, markers=None)``
+``figure_svg(profile=None, view="front", clothing=None, glow=None, markers=None, gaze=None)``
     Build the SVG text for the whole-body figure: the same geometry, hair,
     limbs, clothing and zone glow/marker placement as health.js's
     healthFigure/healthDrawFigure.
@@ -20,6 +20,7 @@ Public API
     ``clothing=["sweater", ...]`` (also ``profile["clothing"]``)
     ``glow=[{"zone": "head", "kind": "pain", "severity": 0.8}, ...]``
     ``markers=[{"zone": "head", "count": 1}, ...]``
+    ``gaze={"x": -1..1, "y": -1..1}`` aims the cartoon eyes (also ``look``)
     ``svg="<svg ...>"`` paints a supplied Health detail/close-up SVG
     instead of the whole body (still with the Health class style map).
 
@@ -36,16 +37,32 @@ VIEW_H = 460
 # The health_figure/health_* CSS declarations from templates/apps/health.html.ep.
 HEALTH_STYLE_MAP = {
     "health_figure": (
-        "fill:#ffe3c2;stroke:#2a3a33;stroke-width:2.6;"
+        "fill:#ffe3c2;stroke:#2a3a33;stroke-width:3.2;"
         "stroke-linejoin:round;stroke-linecap:round"
     ),
-    "health_hair": "stroke:#2a3a33;stroke-width:1.6;stroke-linejoin:round",
-    "health_cheek": "fill:#ff9d8a;opacity:0.55;stroke:none",
+    "health_hair": "stroke:#2a3a33;stroke-width:2.2;stroke-linejoin:round",
+    "health_hair_glint": (
+        "fill:none;stroke:rgba(255,255,255,0.45);stroke-width:1.8;"
+        "stroke-linecap:round"
+    ),
+    "health_cheek": "fill:#ff9d8a;opacity:0.6;stroke:none",
+    "health_eye_white": "fill:#ffffff;stroke:#2a3a33;stroke-width:1.8",
+    "health_eye_iris": "fill:#6f93a8;stroke:#2a3a33;stroke-width:1.2",
+    "health_eye_pupil": "fill:#17201d;stroke:none",
     "health_eye_glint": "fill:#ffffff;stroke:none",
+    "health_brow": (
+        "fill:none;stroke:#2a3a33;stroke-width:2.2;stroke-linecap:round"
+    ),
+    "health_mouth": (
+        "fill:none;stroke:#2a3a33;stroke-width:2.2;stroke-linecap:round"
+    ),
+    "health_shadow": "fill:rgba(42,58,51,0.12);stroke:none",
     "health_feature": "fill:#2a3a33;stroke:none",
-    "health_feature_line": "fill:none;stroke:#2a3a33;stroke-width:1.4;opacity:0.7",
+    "health_feature_line": (
+        "fill:none;stroke:#2a3a33;stroke-width:1.8;opacity:0.8"
+    ),
     "health_wear": (
-        "fill:rgba(75,107,138,0.30);stroke:#3b556e;stroke-width:1.6"
+        "fill:rgba(84,132,170,0.42);stroke:#33526b;stroke-width:2"
     ),
     "health_marker": (
         "fill:none;stroke:#1f5f8b;stroke-width:2;stroke-dasharray:4 3"
@@ -104,9 +121,11 @@ def health_geom(profile):
     prop_h = _clamp(h / 175.0, 0.8, 1.18)
     head_scale = _clamp(1.0 + (1.0 - prop_h) * 0.45, 0.93, 1.1)
     stoop = 3.0 if age >= 68 else (1.5 if age >= 60 else 0.0)
-    head_ry = (24.0 + (1.0 if age > 60 else 0.0)) * head_scale
-    head_rx = (19.0 + (1.0 if age > 60 else 0.0)) * head_scale
-    head_cy = 44.0 + stoop
+    # Cartoon proportions: a bigger, rounder head on the same chin line, so
+    # the shoulders, limbs and zone anchors stay where they were.
+    head_ry = (22.0 + (1.0 if age > 60 else 0.0)) * head_scale
+    head_rx = (24.0 + (1.0 if age > 60 else 0.0)) * head_scale
+    head_cy = 46.0 + stoop
     chin_y = head_cy + head_ry + 2.0
     neck_top = chin_y - 4.0
     shoulder_y = chin_y + 14.0 + stoop * 0.6
@@ -198,7 +217,7 @@ def health_zone_anchors(g, view):
     else:
         a["face"] = {"cx": c, "cy": g["headCy"] + 5.0,
                      "rx": g["headRx"] - 3.0, "ry": g["headRy"] - 5.0}
-        pair("eye", c - 6.0, g["headCy"] - 2.0, 6.0, 5.0)
+        pair("eye", c - 9.0, g["headCy"] - 1.0, 7.0, 7.0)
         a["jaw"] = {"cx": c, "cy": g["chinY"] - 2.0,
                     "rx": g["headRx"] - 4.0, "ry": 6.0}
         a["throat"] = {"cx": c, "cy": g["chinY"] + 7.0, "rx": 8.0, "ry": 7.0}
@@ -269,23 +288,51 @@ def health_limb(x1, y1, x2, y2, w):
     return (
         '<line class="health_figure" %s stroke-width="%s" style="stroke-width:%s"></line>'
         '<line class="health_limb_skin" %s stroke-width="%s" style="stroke:#ffe3c2;stroke-width:%s"></line>'
-    ) % (pts, _f(w + 3.5), _f(w + 3.5), pts, _f(w), _f(w))
+    ) % (pts, _f(w + 4.2), _f(w + 4.2), pts, _f(w), _f(w))
 
 
 def health_hand(x, y, side):
-    thumb_x = x + (6 if side < 0 else -6)
-    s = '<ellipse class="health_figure" data-part="hand" cx="%s" cy="%s" rx="6.5" ry="8.5"></ellipse>' % (_f(x), _f(y))
-    s += '<circle class="health_figure" data-part="thumb" cx="%s" cy="%s" r="2.8"></circle>' % (_f(thumb_x), _f(y + 1))
+    thumb_x = x + (7 if side < 0 else -7)
+    s = '<ellipse class="health_figure" data-part="hand" cx="%s" cy="%s" rx="7.5" ry="9.5"></ellipse>' % (_f(x), _f(y))
+    s += '<circle class="health_figure" data-part="thumb" cx="%s" cy="%s" r="3.2"></circle>' % (_f(thumb_x), _f(y + 1))
     for i in (-1, 1):
-        s += ('<line class="health_feature_line" data-part="finger" x1="%s" y1="%s" x2="%s" y2="%s" stroke-width="1.4"></line>'
-              % (_f(x + i * 2.6), _f(y + 4), _f(x + i * 2.8), _f(y + 7.5)))
+        s += ('<path class="health_feature_line" data-part="finger" d="M %s %s Q %s %s %s %s"></path>'
+              % (_f(x + i * 2.2), _f(y + 3.4), _f(x + i * 3.1), _f(y + 5.6),
+                 _f(x + i * 2.4), _f(y + 7.8)))
     return s
 
 
 def health_foot(x, y):
-    s = '<ellipse class="health_figure" data-part="foot" cx="%s" cy="%s" rx="10.5" ry="5.5"></ellipse>' % (_f(x), _f(y))
+    s = '<ellipse class="health_figure" data-part="foot" cx="%s" cy="%s" rx="11.5" ry="6.2"></ellipse>' % (_f(x), _f(y))
     for i in (-1, 0, 1):
-        s += '<circle class="health_feature" data-part="toe" cx="%s" cy="%s" r="1.2"></circle>' % (_f(x + i * 4.2), _f(y + 2.6))
+        s += '<circle class="health_feature" data-part="toe" cx="%s" cy="%s" r="1.3"></circle>' % (_f(x + i * 4.6), _f(y + 2.7))
+    return s
+
+
+def health_eye(g, side, cx, gaze):
+    """One cartoon eye, mirroring health.js healthEye; gaze slides iris/pupil."""
+    ex = cx + side * 9.0
+    ey = g["headCy"] - 1.0
+    gx = _clamp(_num(gaze or {}, "x", 0.0), -1.0, 1.0)
+    gy = _clamp(_num(gaze or {}, "y", 0.0), -1.0, 1.0)
+    tx, ty = 1.7, 2.0
+    name = "left" if side < 0 else "right"
+
+    def dot(cls, bx, by, r):
+        x = round(bx + gx * tx, 3)
+        y = round(by + gy * ty, 3)
+        return ('<circle class="%s" data-gaze="%s" data-base-cx="%s" data-base-cy="%s" '
+                'data-gaze-range-x="%s" data-gaze-range-y="%s" cx="%s" cy="%s" r="%s"></circle>'
+                % (cls, name, _f(bx), _f(by), _f(tx), _f(ty), _f(x), _f(y), _f(r)))
+
+    s = '<ellipse class="health_eye_white" cx="%s" cy="%s" rx="5.6" ry="6.2"></ellipse>' % (_f(ex), _f(ey))
+    s += dot("health_eye_iris", ex, ey, 2.9)
+    s += dot("health_eye_pupil", ex, ey, 1.45)
+    s += dot("health_eye_glint", ex - 1.0, ey - 1.2, 0.95)
+    s += dot("health_eye_glint health_eye_glint_small", ex + 1.0, ey + 1.0, 0.45)
+    s += ('<path class="health_brow" d="M %s %s Q %s %s %s %s"></path>'
+          % (_f(ex - 4.6), _f(ey - 10.6), _f(ex), _f(ey - 13.2),
+             _f(ex + 4.6), _f(ey - 10.6)))
     return s
 
 
@@ -378,10 +425,10 @@ def health_garments(g, clothing, view):
             c - g["headRx"] + 3, top + 3, c - g["headRx"] + 2, top - 9,
             c + g["headRx"] - 2, top - 9, c + g["headRx"] - 3, top + 3))
     if "glasses" in has and view != "back":
-        ey = g["headCy"] - 2
-        s += '<circle class="health_wear" cx="%s" cy="%s" r="4.2"></circle>' % (_f(c - 6), _f(ey))
-        s += '<circle class="health_wear" cx="%s" cy="%s" r="4.2"></circle>' % (_f(c + 6), _f(ey))
-        s += health_wear_line(c - 2, ey, c + 2, ey, 1.4)
+        ey = g["headCy"] - 1
+        s += '<circle class="health_wear" cx="%s" cy="%s" r="6.4"></circle>' % (_f(c - 9), _f(ey))
+        s += '<circle class="health_wear" cx="%s" cy="%s" r="6.4"></circle>' % (_f(c + 9), _f(ey))
+        s += health_wear_line(c - 2.6, ey, c + 2.6, ey, 1.6)
     return s
 
 
@@ -394,70 +441,97 @@ def health_hair(g, view):
     if g["sex"] == "female":
         out["back"] = (
             '<path class="health_hair" %s d="M %s %s C %s %s %s %s %s %s '
-            'C %s %s %s %s %s %s L %s %s C %s %s %s %s %s %s '
+            'C %s %s %s %s %s %s Q %s %s %s %s C %s %s %s %s %s %s '
             'C %s %s %s %s %s %s Z"></path>'
         ) % tuple([hair] + [_f(v) for v in (
             c, top - 4,
-            c - g["headRx"] - 7, top + 4, c - g["headRx"] - 8, g["headCy"] + 16,
+            c - g["headRx"] - 8, top + 3, c - g["headRx"] - 9, g["headCy"] + 17,
             c - g["headRx"] - 5, chin + 10,
             c - g["headRx"] - 3, g["shoulderY"] - 6, c - g["headRx"] + 2, g["shoulderY"] - 2,
-            c - g["headRx"] + 4, g["shoulderY"] - 14,
-            c + g["headRx"] - 4, g["shoulderY"] - 14,
+            c - g["headRx"] + 5, g["shoulderY"] - 14,
+            c, g["shoulderY"] - 8, c + g["headRx"] - 5, g["shoulderY"] - 14,
             c + g["headRx"] - 2, g["shoulderY"] - 2, c + g["headRx"] + 3, g["shoulderY"] - 6,
             c + g["headRx"] + 5, chin + 10,
-            c + g["headRx"] + 8, g["headCy"] + 16, c + g["headRx"] + 7, top + 4,
+            c + g["headRx"] + 9, g["headCy"] + 17, c + g["headRx"] + 8, top + 3,
             c, top - 4,
         )])
         if view != "back":
             out["front"] = (
                 '<path class="health_hair" %s d="M %s %s C %s %s %s %s %s %s '
-                'C %s %s %s %s %s %s C %s %s %s %s %s %s Z"></path>'
+                'C %s %s %s %s %s %s C %s %s %s %s %s %s '
+                'C %s %s %s %s %s %s Z"></path>'
             ) % tuple([hair] + [_f(v) for v in (
                 c - g["headRx"] - 1, g["headCy"] - 2,
-                c - g["headRx"] + 2, top - 3, c, top - 5, c + g["headRx"] + 1, g["headCy"] - 2,
-                c + g["headRx"] - 4, g["headCy"] - 5, c + 5, g["headCy"] - 2,
-                c + 1, g["headCy"] - 6,
-                c - 4, g["headCy"] - 1, c - g["headRx"] + 4, g["headCy"] - 5,
+                c - g["headRx"], top - 3, c, top - 5, c + g["headRx"] + 1, g["headCy"] - 2,
+                c + g["headRx"] - 4, g["headCy"] - 7, c + 9, g["headCy"] - 4,
+                c + 3, g["headCy"] - 7,
+                c - 1, g["headCy"] - 3, c - 7, g["headCy"] - 4,
+                c - g["headRx"] + 4, g["headCy"] - 7,
+                c - g["headRx"] + 1, g["headCy"] - 4, c - g["headRx"], g["headCy"] - 3,
                 c - g["headRx"] - 1, g["headCy"] - 2,
             )])
+            out["front"] += ('<ellipse class="health_hair" %s cx="%s" cy="%s" rx="3.6" ry="9"></ellipse>'
+                             % (hair, _f(c - g["headRx"] - 1), _f(g["headCy"] + 6)))
+            out["front"] += ('<ellipse class="health_hair" %s cx="%s" cy="%s" rx="3.6" ry="9"></ellipse>'
+                             % (hair, _f(c + g["headRx"] + 1), _f(g["headCy"] + 6)))
+            out["front"] += ('<path class="health_hair_glint" d="M %s %s Q %s %s %s %s"></path>'
+                             % (_f(c - g["headRx"] * 0.5), _f(top + 3.5),
+                                _f(c - 3), _f(top + 0.5),
+                                _f(c + g["headRx"] * 0.35), _f(top + 3)))
         else:
             out["front"] = ('<ellipse class="health_hair" %s cx="%s" cy="%s" rx="%s" ry="%s"></ellipse>'
                             % (hair, _f(c), _f(g["headCy"] + 3), _f(g["headRx"] + 1), _f(g["headRy"] + 2)))
     elif g["sex"] == "male":
         out["front"] = (
-            '<path class="health_hair" %s d="M %s %s A %s %s 0 0 1 %s %s '
+            '<path class="health_hair" %s d="M %s %s C %s %s %s %s %s %s '
+            'C %s %s %s %s %s %s C %s %s %s %s %s %s '
             'C %s %s %s %s %s %s C %s %s %s %s %s %s Z"></path>'
         ) % tuple([hair] + [_f(v) for v in (
-            c - g["headRx"] - 2, g["headCy"] - 3,
-            g["headRx"] + 2, g["headRy"] + 2, c + g["headRx"] + 2, g["headCy"] - 3,
-            c + g["headRx"] - 3, g["headCy"] - 11, c + 6, g["headCy"] - 9,
-            c, g["headCy"] - 13,
-            c - 6, g["headCy"] - 9, c - g["headRx"] + 3, g["headCy"] - 11,
-            c - g["headRx"] - 2, g["headCy"] - 3,
+            c - g["headRx"] - 1.5, g["headCy"] - 1,
+            c - g["headRx"] - 1, top - 2, c - g["headRx"] * 0.5, top - 5,
+            c, top - 5,
+            c + g["headRx"] * 0.5, top - 5, c + g["headRx"] + 1, top - 2,
+            c + g["headRx"] + 1.5, g["headCy"] - 1,
+            c + g["headRx"] - 2, g["headCy"] - 8, c + g["headRx"] * 0.5, g["headCy"] - 9,
+            c + 3, g["headCy"] - 6.5,
+            c - 2, g["headCy"] - 10, c - g["headRx"] * 0.5, g["headCy"] - 9,
+            c - g["headRx"] + 2, g["headCy"] - 8,
+            c - g["headRx"] + 1, g["headCy"] - 5, c - g["headRx"] - 0.5, g["headCy"] - 3,
+            c - g["headRx"] - 1.5, g["headCy"] - 1,
         )])
+        out["front"] += ('<path class="health_hair_glint" d="M %s %s Q %s %s %s %s"></path>'
+                         % (_f(c - g["headRx"] * 0.45), _f(top + 1),
+                            _f(c - 2), _f(top - 2.5),
+                            _f(c + g["headRx"] * 0.3), _f(top + 0.5)))
     else:
         curls = [
-            [c - 10, top + 5, 5.2], [c, top + 1, 6], [c + 10, top + 5, 5.2],
-            [c - g["headRx"] + 3, g["headCy"] - 9, 4.4],
-            [c + g["headRx"] - 3, g["headCy"] - 9, 4.4],
+            [c, top + 0.5, 7], [c - 10.5, top + 4, 5.8], [c + 10.5, top + 4, 5.8],
+            [c - g["headRx"] + 2, g["headCy"] - 9, 4.8],
+            [c + g["headRx"] - 2, g["headCy"] - 9, 4.8],
+            [c - 8, top + 9, 4.2], [c + 8, top + 9, 4.2],
         ]
         for cx, cy, r in curls:
             out["front"] += ('<circle class="health_hair" %s cx="%s" cy="%s" r="%s"></circle>'
                              % (hair, _f(cx), _f(cy), _f(r)))
+        out["front"] += ('<path class="health_hair_glint" d="M %s %s Q %s %s %s %s"></path>'
+                         % (_f(c - 4), _f(top + 0.5), _f(c + 1), _f(top - 1.5),
+                            _f(c + 5), _f(top + 1)))
     return out
 
 
-def health_figure_art(profile, view="front", clothing=None):
+def health_figure_art(profile, view="front", clothing=None, gaze=None):
     view = "back" if view == "back" else "front"
     g = health_geom(profile or {})
     c = g["cx"]
     s = ""
-    s += health_limb(c - g["shoulderHalf"], g["shoulderY"] + 4, c - g["elbowDx"], g["elbowY"], g["upperArmW"] * 2)
-    s += health_limb(c + g["shoulderHalf"], g["shoulderY"] + 4, c + g["elbowDx"], g["elbowY"], g["upperArmW"] * 2)
+    s += ('<ellipse class="health_shadow" cx="%s" cy="%s" rx="%s" ry="5"></ellipse>'
+          % (_f(c), _f(g["footY"] + 8.5), _f(min(46.0, g["ankleDx"] + 18.0))))
+    s += health_limb(c - g["shoulderHalf"] + 1.5, g["shoulderY"] + 8, c - g["elbowDx"], g["elbowY"], g["upperArmW"] * 2)
+    s += health_limb(c + g["shoulderHalf"] - 1.5, g["shoulderY"] + 8, c + g["elbowDx"], g["elbowY"], g["upperArmW"] * 2)
     s += health_limb(c - g["elbowDx"], g["elbowY"], c - g["wristDx"], g["wristY"], g["foreArmW"] * 2)
     s += health_limb(c + g["elbowDx"], g["elbowY"], c + g["wristDx"], g["wristY"], g["foreArmW"] * 2)
-    s += health_limb(c - g["hipDx"], g["hipY"] + 2, c - g["kneeDx"], g["kneeY"], g["thighW"] * 2)
-    s += health_limb(c + g["hipDx"], g["hipY"] + 2, c + g["kneeDx"], g["kneeY"], g["thighW"] * 2)
+    s += health_limb(c - g["hipDx"], g["hipY"] + 4, c - g["kneeDx"], g["kneeY"], g["thighW"] * 2)
+    s += health_limb(c + g["hipDx"], g["hipY"] + 4, c + g["kneeDx"], g["kneeY"], g["thighW"] * 2)
     s += health_limb(c - g["kneeDx"], g["kneeY"], c - g["ankleDx"], g["footY"] - 3, g["shinW"] * 2)
     s += health_limb(c + g["kneeDx"], g["kneeY"], c + g["ankleDx"], g["footY"] - 3, g["shinW"] * 2)
     hair = health_hair(g, view)
@@ -467,26 +541,32 @@ def health_figure_art(profile, view="front", clothing=None):
         _f(c - 7), _f(g["neckTop"]), _f(g["shoulderY"] - g["neckTop"] + 4))
     s += '<ellipse class="health_figure" data-part="head" cx="%s" cy="%s" rx="%s" ry="%s"></ellipse>' % (
         _f(c), _f(g["headCy"]), _f(g["headRx"]), _f(g["headRy"]))
-    s += '<ellipse class="health_figure" data-part="ear_left" cx="%s" cy="%s" rx="3.5" ry="5.5"></ellipse>' % (
-        _f(c - g["headRx"]), _f(g["headCy"] + 4))
-    s += '<ellipse class="health_figure" data-part="ear_right" cx="%s" cy="%s" rx="3.5" ry="5.5"></ellipse>' % (
-        _f(c + g["headRx"]), _f(g["headCy"] + 4))
+    s += '<ellipse class="health_figure" data-part="ear_left" cx="%s" cy="%s" rx="4.5" ry="6"></ellipse>' % (
+        _f(c - g["headRx"]), _f(g["headCy"] + 3))
+    s += '<ellipse class="health_figure" data-part="ear_right" cx="%s" cy="%s" rx="4.5" ry="6"></ellipse>' % (
+        _f(c + g["headRx"]), _f(g["headCy"] + 3))
+    s += ('<path class="health_feature_line" d="M %s %s Q %s %s %s %s"></path>'
+          % (_f(c - g["headRx"] + 0.5), _f(g["headCy"] + 1.5),
+             _f(c - g["headRx"] - 2), _f(g["headCy"] + 3),
+             _f(c - g["headRx"] + 0.5), _f(g["headCy"] + 5)))
+    s += ('<path class="health_feature_line" d="M %s %s Q %s %s %s %s"></path>'
+          % (_f(c + g["headRx"] - 0.5), _f(g["headCy"] + 1.5),
+             _f(c + g["headRx"] + 2), _f(g["headCy"] + 3),
+             _f(c + g["headRx"] - 0.5), _f(g["headCy"] + 5)))
     s += hair["front"]
     if view == "front":
-        s += '<circle class="health_feature" cx="%s" cy="%s" r="2.2"></circle>' % (_f(c - 6), _f(g["headCy"] - 2))
-        s += '<circle class="health_feature" cx="%s" cy="%s" r="2.2"></circle>' % (_f(c + 6), _f(g["headCy"] - 2))
-        s += '<circle class="health_eye_glint" cx="%s" cy="%s" r="0.7"></circle>' % (_f(c - 6.8), _f(g["headCy"] - 2.8))
-        s += '<circle class="health_eye_glint" cx="%s" cy="%s" r="0.7"></circle>' % (_f(c + 5.2), _f(g["headCy"] - 2.8))
-        s += '<path class="health_feature_line" d="M %s %s Q %s %s %s %s"></path>' % tuple(_f(v) for v in (
-            c - 10, g["headCy"] - 5.5, c - 6, g["headCy"] - 8, c - 2, g["headCy"] - 5.5))
-        s += '<path class="health_feature_line" d="M %s %s Q %s %s %s %s"></path>' % tuple(_f(v) for v in (
-            c + 2, g["headCy"] - 5.5, c + 6, g["headCy"] - 8, c + 10, g["headCy"] - 5.5))
-        s += '<path class="health_feature_line" d="M %s %s C %s %s %s %s %s %s"></path>' % tuple(_f(v) for v in (
-            c - 1, g["headCy"] + 1, c + 2, g["headCy"] + 4, c + 2, g["headCy"] + 7, c - 1, g["headCy"] + 8))
-        s += '<ellipse class="health_cheek" cx="%s" cy="%s" rx="4.2" ry="2.6"></ellipse>' % (_f(c - 12), _f(g["headCy"] + 7))
-        s += '<ellipse class="health_cheek" cx="%s" cy="%s" rx="4.2" ry="2.6"></ellipse>' % (_f(c + 12), _f(g["headCy"] + 7))
-        s += '<path class="health_feature_line" d="M %s %s Q %s %s %s %s"></path>' % tuple(_f(v) for v in (
-            c - 6, g["headCy"] + 10, c, g["headCy"] + 14, c + 6, g["headCy"] + 10))
+        s += health_eye(g, -1, c, gaze)
+        s += health_eye(g, 1, c, gaze)
+        s += ('<path class="health_feature_line" d="M %s %s Q %s %s %s %s"></path>'
+              % (_f(c - 1.5), _f(g["headCy"] + 4.5), _f(c - 2.5), _f(g["headCy"] + 7.5),
+                 _f(c), _f(g["headCy"] + 7.5)))
+        s += '<ellipse class="health_cheek" cx="%s" cy="%s" rx="5" ry="3.2"></ellipse>' % (
+            _f(c - 13.5), _f(g["headCy"] + 5.5))
+        s += '<ellipse class="health_cheek" cx="%s" cy="%s" rx="5" ry="3.2"></ellipse>' % (
+            _f(c + 13.5), _f(g["headCy"] + 5.5))
+        s += ('<path class="health_mouth" d="M %s %s Q %s %s %s %s"></path>'
+              % (_f(c - 7), _f(g["headCy"] + 11), _f(c), _f(g["headCy"] + 16.5),
+                 _f(c + 7), _f(g["headCy"] + 11)))
     else:
         s += '<path class="health_feature_line" d="M %s %s L %s %s"></path>' % tuple(_f(v) for v in (
             c, g["shoulderY"] + 2, c, g["hipY"] - 4))
@@ -498,10 +578,11 @@ def health_figure_art(profile, view="front", clothing=None):
     return s, g
 
 
-def figure_svg(profile=None, view="front", clothing=None, glow=None, markers=None):
-    """Build Health whole-body SVG text, including optional glows/markers."""
+def figure_svg(profile=None, view="front", clothing=None, glow=None, markers=None,
+               gaze=None):
+    """Build Health whole-body SVG text, including optional glows/markers and eye gaze."""
     view = "back" if view == "back" else "front"
-    art, g = health_figure_art(profile, view, clothing)
+    art, g = health_figure_art(profile, view, clothing, gaze)
     anchors = health_zone_anchors(g, view)
     extras = ""
     glow = glow or []
@@ -558,7 +639,8 @@ def render_surface(profile=None, state=None, width=VIEW_W, height=VIEW_H):
             clothing = profile.get("clothing")
         svg_text = figure_svg(
             profile or {}, view=view, clothing=clothing or [],
-            glow=state.get("glow"), markers=state.get("markers"))
+            glow=state.get("glow"), markers=state.get("markers"),
+            gaze=state.get("gaze") or state.get("look"))
     render_state = dict(state)
     render_state.setdefault("style_map", HEALTH_STYLE_MAP)
     return face_cairo.render_surface(svg_text, render_state, width, height)

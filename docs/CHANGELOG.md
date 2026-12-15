@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-15
 
+- v0.1.6076 - Health body figure: cartoon restyle and pointer-following eyes
 - v0.1.6075 - Guide eyes follow the pointer in Health
 - v0.1.6074 - Health body figure: Canvas2D backend and native cairo renderer
 - v0.1.6073 - context: note that AGENTS.md's code index rebuilds after each landing

@@ -767,9 +767,11 @@ function healthGeom(p) {
 	var propH = healthClamp(h / 175, 0.8, 1.18);
 	var headScale = healthClamp(1 + (1 - propH) * 0.45, 0.93, 1.1);
 	var stoop = age >= 68 ? 3 : (age >= 60 ? 1.5 : 0);
-	var headRy = (24 + (age > 60 ? 1 : 0)) * headScale;
-	var headRx = (19 + (age > 60 ? 1 : 0)) * headScale;
-	var headCy = 44 + stoop;
+	// Cartoon proportions: a bigger, rounder head sitting on the same chin
+	// line, so the shoulders, limbs and zone anchors stay where they were.
+	var headRy = (22 + (age > 60 ? 1 : 0)) * headScale;
+	var headRx = (24 + (age > 60 ? 1 : 0)) * headScale;
+	var headCy = 46 + stoop;
 	var chinY = headCy + headRy + 2;
 	var neckTop = chinY - 4;
 	var shoulderY = chinY + 14 + stoop * 0.6;
@@ -847,7 +849,7 @@ function healthZoneAnchors(g, view) {
 		a.buttocks = { cx: c, cy: g.hipY - 2, rx: g.hipHalf * 0.85, ry: 16 };
 	} else {
 		a.face = { cx: c, cy: g.headCy + 5, rx: g.headRx - 3, ry: g.headRy - 5 };
-		pair('eye', c - 6, g.headCy - 2, 6, 5);
+		pair('eye', c - 9, g.headCy - 1, 7, 7);
 		a.jaw = { cx: c, cy: g.chinY - 2, rx: g.headRx - 4, ry: 6 };
 		a.throat = { cx: c, cy: g.chinY + 7, rx: 8, ry: 7 };
 		a.chest = { cx: c, cy: g.chestY, rx: g.chestHalf * 0.86, ry: 24 };
@@ -889,34 +891,63 @@ function torsoPath(g) {
 		+ ' Z';
 }
 
-// A limb is two strokes: the figure ink underneath, a skin stroke over it,
-// so the limb reads as a filled cartoon capsule. Both widths are written
+// A limb is two strokes: the figure ink underneath, a thicker skin stroke
+// over it, so the limb reads as a filled cartoon capsule with a bold outline. Both widths are written
 // inline as well as in the attribute: the .health_figure class sets a
 // stroke-width (and stroke colour) of its own, and CSS beats the
 // presentation attribute, which is why the arms used to draw as sticks.
 function healthLimb(x1, y1, x2, y2, w) {
 	var pts = 'x1="' + x1 + '" y1="' + y1 + '" x2="' + x2 + '" y2="' + y2 + '" stroke-linecap="round"';
-	return '<line class="health_figure" ' + pts + ' stroke-width="' + (w + 3.5) + '" style="stroke-width:' + (w + 3.5) + '"></line>'
+	return '<line class="health_figure" ' + pts + ' stroke-width="' + (w + 4.2) + '" style="stroke-width:' + (w + 4.2) + '"></line>'
 		+ '<line class="health_limb_skin" ' + pts + ' stroke-width="' + w + '" style="stroke:#ffe3c2;stroke-width:' + w + '"></line>';
 }
 
 function healthHand(x, y, side) {
-	var thumbX = x + (side < 0 ? 6 : -6);
+	var thumbX = x + (side < 0 ? 7 : -7);
 	var s = '';
-	s += '<ellipse class="health_figure" data-part="hand" cx="' + x + '" cy="' + y + '" rx="6.5" ry="8.5"></ellipse>';
-	s += '<circle class="health_figure" data-part="thumb" cx="' + thumbX + '" cy="' + (y + 1) + '" r="2.8"></circle>';
+	s += '<ellipse class="health_figure" data-part="hand" cx="' + x + '" cy="' + y + '" rx="7.5" ry="9.5"></ellipse>';
+	s += '<circle class="health_figure" data-part="thumb" cx="' + thumbX + '" cy="' + (y + 1) + '" r="3.2"></circle>';
 	for (var i = -1; i <= 1; i += 2) {
-		s += '<line class="health_feature_line" data-part="finger" x1="' + (x + i * 2.6) + '" y1="' + (y + 4) + '" x2="' + (x + i * 2.8) + '" y2="' + (y + 7.5) + '" stroke-width="1.4"></line>';
+		s += '<path class="health_feature_line" data-part="finger" d="M ' + (x + i * 2.2) + ' ' + (y + 3.4) + ' Q ' + (x + i * 3.1) + ' ' + (y + 5.6) + ' ' + (x + i * 2.4) + ' ' + (y + 7.8) + '"></path>';
 	}
 	return s;
 }
 
 function healthFoot(x, y) {
 	var s = '';
-	s += '<ellipse class="health_figure" data-part="foot" cx="' + x + '" cy="' + y + '" rx="10.5" ry="5.5"></ellipse>';
+	s += '<ellipse class="health_figure" data-part="foot" cx="' + x + '" cy="' + y + '" rx="11.5" ry="6.2"></ellipse>';
 	for (var i = -1; i <= 1; i++) {
-		s += '<circle class="health_feature" data-part="toe" cx="' + (x + i * 4.2) + '" cy="' + (y + 2.6) + '" r="1.2"></circle>';
+		s += '<circle class="health_feature" data-part="toe" cx="' + (x + i * 4.6) + '" cy="' + (y + 2.7) + '" r="1.3"></circle>';
 	}
+	return s;
+}
+
+/* One cartoon eye: a big white of the eye with a blue-grey iris, dark pupil
+   and two glints. The iris, pupil and glints carry data-gaze / data-base-cx /
+   data-base-cy so the pointer gaze (healthCanvasApplyGaze and the cairo
+   renderer) can slide them inside the white without redrawing the figure. */
+function healthEye(g, side, cx, gaze) {
+	var ex = cx + side * 9;
+	var ey = g.headCy - 1;
+	var gx = healthClamp(+((gaze && gaze.x) || 0), -1, 1);
+	var gy = healthClamp(+((gaze && gaze.y) || 0), -1, 1);
+	var tx = 1.7, ty = 2.0;
+	var name = side < 0 ? 'left' : 'right';
+	var dot = function(cls, bx, by, r) {
+		var x = Math.round((bx + gx * tx) * 1000) / 1000;
+		var y = Math.round((by + gy * ty) * 1000) / 1000;
+		return '<circle class="' + cls + '" data-gaze="' + name
+			+ '" data-base-cx="' + bx + '" data-base-cy="' + by
+			+ '" data-gaze-range-x="' + tx + '" data-gaze-range-y="' + ty
+			+ '" cx="' + x + '" cy="' + y + '" r="' + r + '"></circle>';
+	};
+	var s = '';
+	s += '<ellipse class="health_eye_white" cx="' + ex + '" cy="' + ey + '" rx="5.6" ry="6.2"></ellipse>';
+	s += dot('health_eye_iris', ex, ey, 2.9);
+	s += dot('health_eye_pupil', ex, ey, 1.45);
+	s += dot('health_eye_glint', ex - 1.0, ey - 1.2, 0.95);
+	s += dot('health_eye_glint health_eye_glint_small', ex + 1.0, ey + 1.0, 0.45);
+	s += '<path class="health_brow" d="M ' + (ex - 4.6) + ' ' + (ey - 10.6) + ' Q ' + ex + ' ' + (ey - 13.2) + ' ' + (ex + 4.6) + ' ' + (ey - 10.6) + '"></path>';
 	return s;
 }
 
@@ -1003,12 +1034,14 @@ function healthDetailHeadArt(view, profile) {
 		s += '<path class="health_feature_line" d="M 110 46 L 110 172"></path>';
 	} else {
 		s += '<path class="health_hair" fill="' + hair + '" d="M 50 86 Q 56 30 110 28 Q 164 30 170 86 Q 150 62 130 60 Q 110 72 90 60 Q 70 62 50 86 Z"></path>';
-		s += '<ellipse class="health_figure" cx="84" cy="100" rx="14" ry="10"></ellipse>';
-		s += '<ellipse class="health_figure" cx="136" cy="100" rx="14" ry="10"></ellipse>';
-		s += '<circle class="health_feature" cx="84" cy="100" r="5.5"></circle>';
-		s += '<circle class="health_feature" cx="136" cy="100" r="5.5"></circle>';
-		s += '<circle class="health_eye_glint" cx="86.2" cy="97.8" r="1.7"></circle>';
-		s += '<circle class="health_eye_glint" cx="138.2" cy="97.8" r="1.7"></circle>';
+		s += '<ellipse class="health_eye_white" cx="84" cy="100" rx="14" ry="13"></ellipse>';
+		s += '<ellipse class="health_eye_white" cx="136" cy="100" rx="14" ry="13"></ellipse>';
+		s += '<circle class="health_eye_iris" cx="84" cy="100" r="7"></circle>';
+		s += '<circle class="health_eye_iris" cx="136" cy="100" r="7"></circle>';
+		s += '<circle class="health_eye_pupil" cx="84" cy="100" r="3.4"></circle>';
+		s += '<circle class="health_eye_pupil" cx="136" cy="100" r="3.4"></circle>';
+		s += '<circle class="health_eye_glint" cx="86.4" cy="97.2" r="1.9"></circle>';
+		s += '<circle class="health_eye_glint" cx="138.4" cy="97.2" r="1.9"></circle>';
 		s += '<path class="health_feature_line" d="M 66 84 Q 84 74 102 84"></path>';
 		s += '<path class="health_feature_line" d="M 118 84 Q 136 74 154 84"></path>';
 		s += '<path class="health_feature_line" d="M 110 102 C 118 114 118 122 110 126 C 105 127 102 124 101 121"></path>';
@@ -1791,66 +1824,77 @@ function healthGarments(g, clothing, view) {
 		s += '<path class="health_wear" d="M ' + (c - g.headRx + 3) + ' ' + (top + 3) + ' L ' + (c - g.headRx + 2) + ' ' + (top - 9) + ' L ' + (c + g.headRx - 2) + ' ' + (top - 9) + ' L ' + (c + g.headRx - 3) + ' ' + (top + 3) + ' Z"></path>';
 	}
 	if (has.glasses && view !== 'back') {
-		var ey = g.headCy - 2;
-		s += '<circle class="health_wear" cx="' + (c - 6) + '" cy="' + ey + '" r="4.2"></circle>';
-		s += '<circle class="health_wear" cx="' + (c + 6) + '" cy="' + ey + '" r="4.2"></circle>';
-		s += healthWearLine(c - 2, ey, c + 2, ey, 1.4);
+		var ey = g.headCy - 1;
+		s += '<circle class="health_wear" cx="' + (c - 9) + '" cy="' + ey + '" r="6.4"></circle>';
+		s += '<circle class="health_wear" cx="' + (c + 9) + '" cy="' + ey + '" r="6.4"></circle>';
+		s += healthWearLine(c - 2.6, ey, c + 2.6, ey, 1.6);
 	}
 	return s;
 }
 
-// The hair the profile wears: long with a scalloped fringe for a female
-// profile, a short cap for a male one, curls for a neutral one, greyed by
-// age in healthGeom. `back` falls behind the head and shoulders, `front`
-// sits on the head itself (and, from behind, covers its back).
+// The hair the profile wears: long with a rounded fringe for a female
+// profile, a short tousled cap for a male one, curls for a neutral one,
+// greyed by age in healthGeom. `back` falls behind the head and shoulders,
+// `front` sits on the head itself (and, from behind, covers its back).
 function healthHair(g, view) {
 	var c = g.cx, top = g.headCy - g.headRy, chin = g.chinY;
 	var hair = 'fill="' + (g.hairColor || '#7a4a28') + '"';
 	var out = { back: '', front: '' };
 	if (g.sex === 'female') {
 		out.back = '<path class="health_hair" ' + hair + ' d="M ' + c + ' ' + (top - 4)
-			+ ' C ' + (c - g.headRx - 7) + ' ' + (top + 4) + ' ' + (c - g.headRx - 8) + ' ' + (g.headCy + 16) + ' ' + (c - g.headRx - 5) + ' ' + (chin + 10)
-			+ ' C ' + (c - g.headRx - 3) + ' ' + (g.shoulderY - 6) + ' ' + (c - g.headRx + 2) + ' ' + (g.shoulderY - 2) + ' ' + (c - g.headRx + 4) + ' ' + (g.shoulderY - 14)
-			+ ' L ' + (c + g.headRx - 4) + ' ' + (g.shoulderY - 14)
+			+ ' C ' + (c - g.headRx - 8) + ' ' + (top + 3) + ' ' + (c - g.headRx - 9) + ' ' + (g.headCy + 17) + ' ' + (c - g.headRx - 5) + ' ' + (chin + 10)
+			+ ' C ' + (c - g.headRx - 3) + ' ' + (g.shoulderY - 6) + ' ' + (c - g.headRx + 2) + ' ' + (g.shoulderY - 2) + ' ' + (c - g.headRx + 5) + ' ' + (g.shoulderY - 14)
+			+ ' Q ' + c + ' ' + (g.shoulderY - 8) + ' ' + (c + g.headRx - 5) + ' ' + (g.shoulderY - 14)
 			+ ' C ' + (c + g.headRx - 2) + ' ' + (g.shoulderY - 2) + ' ' + (c + g.headRx + 3) + ' ' + (g.shoulderY - 6) + ' ' + (c + g.headRx + 5) + ' ' + (chin + 10)
-			+ ' C ' + (c + g.headRx + 8) + ' ' + (g.headCy + 16) + ' ' + (c + g.headRx + 7) + ' ' + (top + 4) + ' ' + c + ' ' + (top - 4) + ' Z"></path>';
+			+ ' C ' + (c + g.headRx + 9) + ' ' + (g.headCy + 17) + ' ' + (c + g.headRx + 8) + ' ' + (top + 3) + ' ' + c + ' ' + (top - 4) + ' Z"></path>';
 		if (view !== 'back') {
 			out.front = '<path class="health_hair" ' + hair + ' d="M ' + (c - g.headRx - 1) + ' ' + (g.headCy - 2)
-				+ ' C ' + (c - g.headRx + 2) + ' ' + (top - 3) + ' ' + c + ' ' + (top - 5) + ' ' + (c + g.headRx + 1) + ' ' + (g.headCy - 2)
-				+ ' C ' + (c + g.headRx - 4) + ' ' + (g.headCy - 5) + ' ' + (c + 5) + ' ' + (g.headCy - 2) + ' ' + (c + 1) + ' ' + (g.headCy - 6)
-				+ ' C ' + (c - 4) + ' ' + (g.headCy - 1) + ' ' + (c - g.headRx + 4) + ' ' + (g.headCy - 5) + ' ' + (c - g.headRx - 1) + ' ' + (g.headCy - 2) + ' Z"></path>';
+				+ ' C ' + (c - g.headRx) + ' ' + (top - 3) + ' ' + c + ' ' + (top - 5) + ' ' + (c + g.headRx + 1) + ' ' + (g.headCy - 2)
+				+ ' C ' + (c + g.headRx - 4) + ' ' + (g.headCy - 7) + ' ' + (c + 9) + ' ' + (g.headCy - 4) + ' ' + (c + 3) + ' ' + (g.headCy - 7)
+				+ ' C ' + (c - 1) + ' ' + (g.headCy - 3) + ' ' + (c - 7) + ' ' + (g.headCy - 4) + ' ' + (c - g.headRx + 4) + ' ' + (g.headCy - 7)
+				+ ' C ' + (c - g.headRx + 1) + ' ' + (g.headCy - 4) + ' ' + (c - g.headRx) + ' ' + (g.headCy - 3) + ' ' + (c - g.headRx - 1) + ' ' + (g.headCy - 2) + ' Z"></path>';
+			out.front += '<ellipse class="health_hair" ' + hair + ' cx="' + (c - g.headRx - 1) + '" cy="' + (g.headCy + 6) + '" rx="3.6" ry="9"></ellipse>';
+			out.front += '<ellipse class="health_hair" ' + hair + ' cx="' + (c + g.headRx + 1) + '" cy="' + (g.headCy + 6) + '" rx="3.6" ry="9"></ellipse>';
+			out.front += '<path class="health_hair_glint" d="M ' + (c - g.headRx * 0.5) + ' ' + (top + 3.5) + ' Q ' + (c - 3) + ' ' + (top + 0.5) + ' ' + (c + g.headRx * 0.35) + ' ' + (top + 3) + '"></path>';
 		} else {
 			out.front = '<ellipse class="health_hair" ' + hair + ' cx="' + c + '" cy="' + (g.headCy + 3) + '" rx="' + (g.headRx + 1) + '" ry="' + (g.headRy + 2) + '"></ellipse>';
 		}
 	} else if (g.sex === 'male') {
-		out.front = '<path class="health_hair" ' + hair + ' d="M ' + (c - g.headRx - 2) + ' ' + (g.headCy - 3)
-			+ ' A ' + (g.headRx + 2) + ' ' + (g.headRy + 2) + ' 0 0 1 ' + (c + g.headRx + 2) + ' ' + (g.headCy - 3)
-			+ ' C ' + (c + g.headRx - 3) + ' ' + (g.headCy - 11) + ' ' + (c + 6) + ' ' + (g.headCy - 9) + ' ' + c + ' ' + (g.headCy - 13)
-			+ ' C ' + (c - 6) + ' ' + (g.headCy - 9) + ' ' + (c - g.headRx + 3) + ' ' + (g.headCy - 11) + ' ' + (c - g.headRx - 2) + ' ' + (g.headCy - 3) + ' Z"></path>';
+		out.front = '<path class="health_hair" ' + hair + ' d="M ' + (c - g.headRx - 1.5) + ' ' + (g.headCy - 1)
+			+ ' C ' + (c - g.headRx - 1) + ' ' + (top - 2) + ' ' + (c - g.headRx * 0.5) + ' ' + (top - 5) + ' ' + c + ' ' + (top - 5)
+			+ ' C ' + (c + g.headRx * 0.5) + ' ' + (top - 5) + ' ' + (c + g.headRx + 1) + ' ' + (top - 2) + ' ' + (c + g.headRx + 1.5) + ' ' + (g.headCy - 1)
+			+ ' C ' + (c + g.headRx - 2) + ' ' + (g.headCy - 8) + ' ' + (c + g.headRx * 0.5) + ' ' + (g.headCy - 9) + ' ' + (c + 3) + ' ' + (g.headCy - 6.5)
+			+ ' C ' + (c - 2) + ' ' + (g.headCy - 10) + ' ' + (c - g.headRx * 0.5) + ' ' + (g.headCy - 9) + ' ' + (c - g.headRx + 2) + ' ' + (g.headCy - 8)
+			+ ' C ' + (c - g.headRx + 1) + ' ' + (g.headCy - 5) + ' ' + (c - g.headRx - 0.5) + ' ' + (g.headCy - 3) + ' ' + (c - g.headRx - 1.5) + ' ' + (g.headCy - 1) + ' Z"></path>';
+		out.front += '<path class="health_hair_glint" d="M ' + (c - g.headRx * 0.45) + ' ' + (top + 1) + ' Q ' + (c - 2) + ' ' + (top - 2.5) + ' ' + (c + g.headRx * 0.3) + ' ' + (top + 0.5) + '"></path>';
 	} else {
-		var curls = [[c - 10, top + 5, 5.2], [c, top + 1, 6], [c + 10, top + 5, 5.2],
-			[c - g.headRx + 3, g.headCy - 9, 4.4], [c + g.headRx - 3, g.headCy - 9, 4.4]];
+		var curls = [[c, top + 0.5, 7], [c - 10.5, top + 4, 5.8], [c + 10.5, top + 4, 5.8],
+			[c - g.headRx + 2, g.headCy - 9, 4.8], [c + g.headRx - 2, g.headCy - 9, 4.8],
+			[c - 8, top + 9, 4.2], [c + 8, top + 9, 4.2]];
 		for (var i = 0; i < curls.length; i++) {
 			out.front += '<circle class="health_hair" ' + hair + ' cx="' + curls[i][0] + '" cy="' + curls[i][1] + '" r="' + curls[i][2] + '"></circle>';
 		}
+		out.front += '<path class="health_hair_glint" d="M ' + (c - 4) + ' ' + (top + 0.5) + ' Q ' + (c + 1) + ' ' + (top - 1.5) + ' ' + (c + 5) + ' ' + (top + 1) + '"></path>';
 	}
 	return out;
 }
 
-function healthFigure(p, view, clothing) {
+function healthFigure(p, view, clothing, gaze) {
 	view = (view === 'back') ? 'back' : 'front';
 	var g = healthGeom(p);
 	var c = g.cx;
 	var s = '';
 	s += '<defs><filter id="health_blur" x="-60%" y="-60%" width="220%" height="220%">'
 		+ '<feGaussianBlur stdDeviation="7"></feGaussianBlur></filter></defs>';
+	// A soft shadow under the feet anchors the cartoon body to the stage.
+	s += '<ellipse class="health_shadow" cx="' + c + '" cy="' + (g.footY + 8.5) + '" rx="' + Math.min(46, g.ankleDx + 18) + '" ry="5"></ellipse>';
 	// limbs first, so the torso covers their roots
-	s += healthLimb(c - g.shoulderHalf, g.shoulderY + 4, c - g.elbowDx, g.elbowY, g.upperArmW * 2);
-	s += healthLimb(c + g.shoulderHalf, g.shoulderY + 4, c + g.elbowDx, g.elbowY, g.upperArmW * 2);
+	s += healthLimb(c - g.shoulderHalf + 1.5, g.shoulderY + 8, c - g.elbowDx, g.elbowY, g.upperArmW * 2);
+	s += healthLimb(c + g.shoulderHalf - 1.5, g.shoulderY + 8, c + g.elbowDx, g.elbowY, g.upperArmW * 2);
 	s += healthLimb(c - g.elbowDx, g.elbowY, c - g.wristDx, g.wristY, g.foreArmW * 2);
 	s += healthLimb(c + g.elbowDx, g.elbowY, c + g.wristDx, g.wristY, g.foreArmW * 2);
-	s += healthLimb(c - g.hipDx, g.hipY + 2, c - g.kneeDx, g.kneeY, g.thighW * 2);
-	s += healthLimb(c + g.hipDx, g.hipY + 2, c + g.kneeDx, g.kneeY, g.thighW * 2);
+	s += healthLimb(c - g.hipDx, g.hipY + 4, c - g.kneeDx, g.kneeY, g.thighW * 2);
+	s += healthLimb(c + g.hipDx, g.hipY + 4, c + g.kneeDx, g.kneeY, g.thighW * 2);
 	s += healthLimb(c - g.kneeDx, g.kneeY, c - g.ankleDx, g.footY - 3, g.shinW * 2);
 	s += healthLimb(c + g.kneeDx, g.kneeY, c + g.ankleDx, g.footY - 3, g.shinW * 2);
 	// long hair behind the shoulders (the limbs' round caps make the bends)
@@ -1861,20 +1905,20 @@ function healthFigure(p, view, clothing) {
 	s += '<rect class="health_figure" data-part="neck" x="' + (c - 7) + '" y="' + g.neckTop + '" width="14" height="' + (g.shoulderY - g.neckTop + 4) + '" rx="5"></rect>';
 	// head and ears
 	s += '<ellipse class="health_figure" data-part="head" cx="' + c + '" cy="' + g.headCy + '" rx="' + g.headRx + '" ry="' + g.headRy + '"></ellipse>';
-	s += '<ellipse class="health_figure" data-part="ear_left" cx="' + (c - g.headRx) + '" cy="' + (g.headCy + 4) + '" rx="3.5" ry="5.5"></ellipse>';
-	s += '<ellipse class="health_figure" data-part="ear_right" cx="' + (c + g.headRx) + '" cy="' + (g.headCy + 4) + '" rx="3.5" ry="5.5"></ellipse>';
+	s += '<ellipse class="health_figure" data-part="ear_left" cx="' + (c - g.headRx) + '" cy="' + (g.headCy + 3) + '" rx="4.5" ry="6"></ellipse>';
+	s += '<ellipse class="health_figure" data-part="ear_right" cx="' + (c + g.headRx) + '" cy="' + (g.headCy + 3) + '" rx="4.5" ry="6"></ellipse>';
+	s += '<path class="health_feature_line" d="M ' + (c - g.headRx + 0.5) + ' ' + (g.headCy + 1.5) + ' Q ' + (c - g.headRx - 2) + ' ' + (g.headCy + 3) + ' ' + (c - g.headRx + 0.5) + ' ' + (g.headCy + 5) + '"></path>';
+	s += '<path class="health_feature_line" d="M ' + (c + g.headRx - 0.5) + ' ' + (g.headCy + 1.5) + ' Q ' + (c + g.headRx + 2) + ' ' + (g.headCy + 3) + ' ' + (c + g.headRx - 0.5) + ' ' + (g.headCy + 5) + '"></path>';
 	s += hair.front;
 	if (view === 'front') {
-		s += '<circle class="health_feature" cx="' + (c - 6) + '" cy="' + (g.headCy - 2) + '" r="2.2"></circle>';
-		s += '<circle class="health_feature" cx="' + (c + 6) + '" cy="' + (g.headCy - 2) + '" r="2.2"></circle>';
-		s += '<circle class="health_eye_glint" cx="' + (c - 6.8) + '" cy="' + (g.headCy - 2.8) + '" r="0.7"></circle>';
-		s += '<circle class="health_eye_glint" cx="' + (c + 5.2) + '" cy="' + (g.headCy - 2.8) + '" r="0.7"></circle>';
-		s += '<path class="health_feature_line" d="M ' + (c - 10) + ' ' + (g.headCy - 5.5) + ' Q ' + (c - 6) + ' ' + (g.headCy - 8) + ' ' + (c - 2) + ' ' + (g.headCy - 5.5) + '"></path>';
-		s += '<path class="health_feature_line" d="M ' + (c + 2) + ' ' + (g.headCy - 5.5) + ' Q ' + (c + 6) + ' ' + (g.headCy - 8) + ' ' + (c + 10) + ' ' + (g.headCy - 5.5) + '"></path>';
-		s += '<path class="health_feature_line" d="M ' + (c - 1) + ' ' + (g.headCy + 1) + ' C ' + (c + 2) + ' ' + (g.headCy + 4) + ' ' + (c + 2) + ' ' + (g.headCy + 7) + ' ' + (c - 1) + ' ' + (g.headCy + 8) + '"></path>';
-		s += '<ellipse class="health_cheek" cx="' + (c - 12) + '" cy="' + (g.headCy + 7) + '" rx="4.2" ry="2.6"></ellipse>';
-		s += '<ellipse class="health_cheek" cx="' + (c + 12) + '" cy="' + (g.headCy + 7) + '" rx="4.2" ry="2.6"></ellipse>';
-		s += '<path class="health_feature_line" d="M ' + (c - 6) + ' ' + (g.headCy + 10) + ' Q ' + c + ' ' + (g.headCy + 14) + ' ' + (c + 6) + ' ' + (g.headCy + 10) + '"></path>';
+		s += healthEye(g, -1, c, gaze);
+		s += healthEye(g, 1, c, gaze);
+		// button nose: a small curve, not a stroke down the middle
+		s += '<path class="health_feature_line" d="M ' + (c - 1.5) + ' ' + (g.headCy + 4.5) + ' Q ' + (c - 2.5) + ' ' + (g.headCy + 7.5) + ' ' + c + ' ' + (g.headCy + 7.5) + '"></path>';
+		s += '<ellipse class="health_cheek" cx="' + (c - 13.5) + '" cy="' + (g.headCy + 5.5) + '" rx="5" ry="3.2"></ellipse>';
+		s += '<ellipse class="health_cheek" cx="' + (c + 13.5) + '" cy="' + (g.headCy + 5.5) + '" rx="5" ry="3.2"></ellipse>';
+		// a wide friendly smile
+		s += '<path class="health_mouth" d="M ' + (c - 7) + ' ' + (g.headCy + 11) + ' Q ' + c + ' ' + (g.headCy + 16.5) + ' ' + (c + 7) + ' ' + (g.headCy + 11) + '"></path>';
 	} else {
 		s += '<path class="health_feature_line" d="M ' + c + ' ' + (g.shoulderY + 2) + ' L ' + c + ' ' + (g.hipY - 4) + '"></path>';
 	}
@@ -3159,6 +3203,40 @@ function healthGuideGazeApply() {
 	return touched;
 }
 
+/* The body figure's cartoon eyes follow the same pointer: the aim is worked
+   out per figure from its box, throttled to one frame, and rests at centre
+   when the pointer leaves the page or the window loses focus. Reduced motion
+   keeps the eyes centred. */
+var healthBodyGazeRaf = 0;
+var healthBodyGazePx = 0;
+var healthBodyGazePy = 0;
+
+function healthBodyGazePaint() {
+	healthBodyGazeRaf = 0;
+	if (typeof document === 'undefined' || !document.querySelectorAll) { return; }
+	if (typeof healthCanvasPrefersReducedMotion === 'function' && healthCanvasPrefersReducedMotion()) { return; }
+	if (typeof healthCanvasAim !== 'function') { return; }
+	var bodies = document.querySelectorAll('#health_body');
+	for (var i = 0; i < bodies.length; i++) { healthCanvasAim(bodies[i], healthBodyGazePx, healthBodyGazePy); }
+}
+
+function healthBodyGazeAim(px, py) {
+	healthBodyGazePx = px;
+	healthBodyGazePy = py;
+	if (healthBodyGazeRaf) { return; }
+	var raf = (typeof requestAnimationFrame === 'function')
+		? requestAnimationFrame : function (fn) { return setTimeout(fn, 16); };
+	healthBodyGazeRaf = raf(healthBodyGazePaint);
+}
+
+function healthBodyGazeRest() {
+	healthBodyGazeRaf = 0;
+	if (typeof document === 'undefined' || !document.querySelectorAll) { return; }
+	if (typeof healthCanvasGazeReset !== 'function') { return; }
+	var bodies = document.querySelectorAll('#health_body');
+	for (var i = 0; i < bodies.length; i++) { healthCanvasGazeReset(bodies[i]); }
+}
+
 $(document).on('pointermove', function (e) {
 	healthGuideGazeX = e.clientX;
 	healthGuideGazeY = e.clientY;
@@ -3166,7 +3244,11 @@ $(document).on('pointermove', function (e) {
 	if (healthGuideGazeApply() > 0 && !healthGuideGazeTimer) {
 		healthGuideGazeTimer = setInterval(healthGuideGazeApply, 300);
 	}
+	if (e.pointerType !== 'touch') { healthBodyGazeAim(e.clientX, e.clientY); }
 });
+
+$(document).on('mouseleave', function () { healthBodyGazeRest(); });
+if (typeof window !== 'undefined') { $(window).on('blur', function () { healthBodyGazeRest(); }); }
 
 $(document).on('change', '#health_guide_character', function() {
 	var win = healthWindowFor(this);

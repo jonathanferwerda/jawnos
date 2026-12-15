@@ -332,7 +332,7 @@
 #health .health_figure {
 	fill: #ffe3c2;
 	stroke: #2a3a33;
-	stroke-width: 2.6;
+	stroke-width: 3.2;
 	stroke-linejoin: round;
 	stroke-linecap: round;
 }
@@ -340,11 +340,26 @@
    so this rule carries only its outline. */
 #health .health_hair {
 	stroke: #2a3a33;
-	stroke-width: 1.6;
+	stroke-width: 2.2;
 	stroke-linejoin: round;
 }
-#health .health_cheek { fill: #ff9d8a; opacity: 0.55; stroke: none; }
+#health .health_hair_glint {
+	fill: none;
+	stroke: rgba(255,255,255,0.45);
+	stroke-width: 1.8;
+	stroke-linecap: round;
+}
+#health .health_cheek { fill: #ff9d8a; opacity: 0.6; stroke: none; }
+/* The cartoon face: big whites of the eye, a blue-grey iris, dark pupil and
+   two glints. healthFigure moves the iris, pupil and glints with the pointer
+   by their data-gaze anchors, so keep the class paint flat and cheap. */
+#health .health_eye_white { fill: #ffffff; stroke: #2a3a33; stroke-width: 1.8; }
+#health .health_eye_iris { fill: #6f93a8; stroke: #2a3a33; stroke-width: 1.2; }
+#health .health_eye_pupil { fill: #17201d; stroke: none; }
 #health .health_eye_glint { fill: #ffffff; stroke: none; }
+#health .health_brow { fill: none; stroke: #2a3a33; stroke-width: 2.2; stroke-linecap: round; }
+#health .health_mouth { fill: none; stroke: #2a3a33; stroke-width: 2.2; stroke-linecap: round; }
+#health .health_shadow { fill: rgba(42,58,51,0.12); stroke: none; }
 #health .health_hit {
 	fill: transparent;
 	cursor: var(--jawnos-cursor-pointer, pointer);
@@ -438,7 +453,7 @@
 #health .health_list { display: flex; flex-direction: column; gap: 3px; }
 #health .health_row { display: flex; gap: 8px; font-size: 14px; align-items: baseline; }
 #health .health_zone_tag { font-size: 12px; padding: 1px 7px; border-radius: 999px; background: rgba(43,102,102,0.16); text-transform: capitalize; }
-#health .health_wear { fill: rgba(75,107,138,0.30); stroke: #3b556e; stroke-width: 1.6; }
+#health .health_wear { fill: rgba(84,132,170,0.42); stroke: #33526b; stroke-width: 2; }
 #health .health_marker { fill: none; stroke: #1f5f8b; stroke-width: 2; stroke-dasharray: 4 3; pointer-events: none; }
 #health .health_marker_count { fill: #1f5f8b; font-size: 9px; font-weight: bold; text-anchor: middle; pointer-events: none; }
 #health .health_row_on { background: rgba(43,102,102,0.14); border-radius: 6px; }
@@ -486,7 +501,7 @@
 
 #health .health_hit { pointer-events: all; }
 #health .health_feature { fill: #2a3a33; stroke: none; }
-#health .health_feature_line { fill: none; stroke: #2a3a33; stroke-width: 1.4; opacity: 0.7; }
+#health .health_feature_line { fill: none; stroke: #2a3a33; stroke-width: 1.8; opacity: 0.8; }
 #health .health_view_chips { position: absolute; top: 6px; right: 6px; z-index: 3; display: flex; gap: 4px; }
 #health .health_view_chips .health_chip { font-size: 12px; padding: 3px 9px; }
 #health .health_zoom_pick {

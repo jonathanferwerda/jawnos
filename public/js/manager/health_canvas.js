@@ -379,8 +379,81 @@ function healthCanvasLoop(svg, box) {
 	box.raf = requestAnimationFrame(step);
 }
 
+/* Pointer gaze for the cartoon eyes. The iris, pupil and glints carry
+   data-gaze / data-base-cx / data-base-cy (and their travel ranges); moving
+   them is just rewriting cx/cy, which both the SVG fallback and the canvas
+   traversal read. The aim is stored on the svg so a redraw from a feeling or
+   a front/back switch keeps the eyes where the pointer was. */
+function healthCanvasClamp(n, lo, hi) {
+	return n < lo ? lo : (n > hi ? hi : n);
+}
+
+function healthCanvasApplyGaze(svg, gx, gy) {
+	if (!svg || !svg.querySelectorAll) { return 0; }
+	gx = healthCanvasClamp(Number(gx) || 0, -1, 1);
+	gy = healthCanvasClamp(Number(gy) || 0, -1, 1);
+	var nodes;
+	try { nodes = svg.querySelectorAll('[data-gaze]'); } catch (e) { return 0; }
+	var moved = 0;
+	for (var i = 0; i < nodes.length; i++) {
+		var node = nodes[i];
+		if (!node || !node.getAttribute) { continue; }
+		var bx = healthCanvasNumber(node.getAttribute('data-base-cx'), 0);
+		var by = healthCanvasNumber(node.getAttribute('data-base-cy'), 0);
+		var tx = healthCanvasNumber(node.getAttribute('data-gaze-range-x'), 1.7);
+		var ty = healthCanvasNumber(node.getAttribute('data-gaze-range-y'), 2.0);
+		var nx = Math.round((bx + gx * tx) * 1000) / 1000;
+		var ny = Math.round((by + gy * ty) * 1000) / 1000;
+		if (node.setAttribute) {
+			node.setAttribute('cx', String(nx));
+			node.setAttribute('cy', String(ny));
+		}
+		moved++;
+	}
+	return moved;
+}
+
+function healthCanvasGazeSet(svg, gx, gy) {
+	if (!svg) { return false; }
+	gx = healthCanvasClamp(Number(gx) || 0, -1, 1);
+	gy = healthCanvasClamp(Number(gy) || 0, -1, 1);
+	svg.__healthBodyGaze = { x: gx, y: gy };
+	var moved = healthCanvasApplyGaze(svg, gx, gy);
+	var box = svg.__healthCanvas;
+	if (box && box.ctx && svg.classList && svg.classList.contains('health_canvas_on')) {
+		healthCanvasDraw(svg, box, (typeof performance !== 'undefined' ? performance.now() : Date.now()));
+	}
+	return moved > 0;
+}
+
+function healthCanvasAim(svg, px, py) {
+	if (!svg || typeof window === 'undefined') { return false; }
+	var rect = null;
+	try { rect = svg.getBoundingClientRect ? svg.getBoundingClientRect() : null; } catch (e) { rect = null; }
+	if (!rect || !(rect.width > 0) || !(rect.height > 0)) { return false; }
+	var vw = window.innerWidth || 0;
+	var ax = rect.left + rect.width / 2;
+	// The eyes sit in the head, about a tenth of the way down the figure.
+	var ay = rect.top + rect.height * 0.12;
+	var spanX = Math.max(120, Math.min(vw * 0.22, 360));
+	var spanY = Math.max(90, Math.min(rect.height * 0.7, 320));
+	var gx = healthCanvasClamp(((Number(px) || ax) - ax) / spanX * 1.4, -1, 1);
+	var gy = healthCanvasClamp(((Number(py) || ay) - ay) / spanY * 1.4, -1, 1);
+	return healthCanvasGazeSet(svg, gx, gy);
+}
+
+function healthCanvasGazeReset(svg) {
+	return healthCanvasGazeSet(svg, 0, 0);
+}
+
 function healthCanvasPaint(svg, now) {
-	if (!svg || !healthCanvasAvailable()) { return false; }
+	if (!svg) { return false; }
+	// Re-apply the last pointer aim to freshly rendered markup even when the
+	// canvas is absent and the SVG fallback owns the paint.
+	if (svg.__healthBodyGaze && typeof svg.querySelectorAll === 'function') {
+		healthCanvasApplyGaze(svg, svg.__healthBodyGaze.x, svg.__healthBodyGaze.y);
+	}
+	if (!healthCanvasAvailable()) { return false; }
 	if (!svg.parentNode || !svg.ownerDocument) { return false; }
 	var box = healthCanvasAttach(svg);
 	if (!box) { return false; }

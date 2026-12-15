@@ -51,18 +51,36 @@ like($canvas, qr/new ResizeObserver/, 'the canvas tracks host size');
 like($canvas, qr/CanvasRenderingContext2D|getContext\('2d'\)/, 'and asks for a 2D context');
 like($canvas, qr/health_canvas_on/, 'the SVG is marked when the canvas owns the paint');
 like($canvas, qr/ctx\.filter = blurPx > 0/, 'the glow blur is drawn through the 2D context filter');
+like($canvas, qr/^function healthCanvasApplyGaze\(svg, gx, gy\)/m, 'the canvas backend applies eye gaze from the data-gaze anchors');
+like($canvas, qr/^function healthCanvasAim\(svg, px, py\)/m, 'it aims the eyes from a pointer');
+like($canvas, qr/^function healthCanvasGazeReset\(svg\)/m, 'and resets them to centre');
 
 like($health, qr/<g class="health_art">/, 'the figure art is wrapped in an art group');
 like($health, qr/<g class="health_hits">/, 'the hit ellipses are wrapped in a hit group');
 like($health, qr/healthCanvasPaint\(svg\[0\]\)/, 'every figure draw repaints the canvas');
 like($health, qr/var art = svg\.find\('\.health_art'\)/, 'glows and markers are appended to the art group');
 like($health, qr/health_body, #health_body_canvas/, 'the Guide pill stage hides the canvas with the body');
+like($health, qr/^function healthEye\(g, side, cx, gaze\)/m, 'the figure draws cartoon eyes with gaze anchors');
+like($health, qr/class="health_eye_white"/, 'with whites of the eye');
+like($health, qr/class="health_eye_iris"/, 'a blue-grey iris');
+like($health, qr/class="health_eye_pupil"/, 'a dark pupil');
+like($health, qr/class="health_brow"/, 'cartoon brows');
+like($health, qr/class="health_mouth"/, 'a friendly smile');
+like($health, qr/data-gaze="' \+ name/, 'the iris, pupil and glints carry their eye');
+like($health, qr/healthBodyGazeAim\(e\.clientX, e\.clientY\)/, 'pointer moves aim the body eyes');
+like($health, qr/healthBodyGazeRest/, 'leaving the page or window rests them');
 
 like($page, qr/id="health_body_canvas"/, 'the template carries the sibling canvas');
 like($page, qr/#health #health_body_canvas\s*\{[^}]*position:\s*absolute/s, 'the canvas sits over the stage');
 like($page, qr/#health #health_body\.health_canvas_on \.health_art\s*\{\s*visibility:\s*hidden;/,
 	'the SVG art hides only when the canvas is active');
 like($page, qr/#health #health_body\s*\{[^}]*z-index:\s*2/s, 'the SVG hit layer stays above the canvas');
+like($page, qr/#health \.health_eye_white\s*\{[^}]*fill:\s*#ffffff/s, 'the template styles the white of the eye');
+like($page, qr/#health \.health_eye_iris\s*\{[^}]*fill:\s*#6f93a8/s, 'the iris is blue-grey');
+like($page, qr/#health \.health_brow\s*\{/, 'the brows have their own rule');
+like($page, qr/#health \.health_mouth\s*\{/, 'the smile has its own rule');
+like($page, qr/#health \.health_shadow\s*\{/, 'the feet cast a soft shadow');
+like($page, qr/#health \.health_hair_glint\s*\{/, 'the hair has a highlight');
 
 my ($bundle) = $core =~ /our \@manager_bundle_files = qw\((.*?)\)\s*;/s;
 ok(defined $bundle && length $bundle, 'the core bundle list is readable');
@@ -85,6 +103,8 @@ like($cairo, qr/^def figure_svg\(/m, 'health_cairo.py builds the figure SVG');
 like($cairo, qr/^def render_surface\(/m, 'health_cairo.py defines render_surface');
 like($cairo, qr/^HEALTH_STYLE_MAP = \{/m, 'and carries the Health CSS style map');
 like($cairo, qr/from \. import face_cairo/, 'it delegates SVG painting to face_cairo');
+like($cairo, qr/^def health_eye\(g, side, cx, gaze\):/m, 'health_cairo.py draws the same cartoon eye');
+like($cairo, qr/gaze=state\.get\("gaze"\) or state\.get\("look"\)/, 'and takes a gaze from render_surface state');
 like(read_file($face_cairo_py), qr/def _draw_text\(self, ctx, el, style\):/,
 	'face_cairo paints text for the marker counts');
 like(read_file($face_cairo_py), qr/self\.style_map = \{\}/,
@@ -119,13 +139,49 @@ ctx.document = { createElement: function () { return { getContext: function () {
 check(ctx.healthCanvasAvailable() === true, 'it is true with Path2D and a 2D context');
 var detached = { classList: { contains: function () { return false; }, add: function () { bad.push('class added'); } } };
 check(ctx.healthCanvasPaint(detached) === false, 'a detached figure keeps the SVG fallback');
+function fakeNode(cx, cy, rx, ry) {
+	var attrs = { 'data-base-cx': String(cx), 'data-base-cy': String(cy),
+		'data-gaze-range-x': String(rx), 'data-gaze-range-y': String(ry),
+		'cx': String(cx), 'cy': String(cy) };
+	return {
+		getAttribute: function (k) { return Object.prototype.hasOwnProperty.call(attrs, k) ? attrs[k] : null; },
+		setAttribute: function (k, v) { attrs[k] = String(v); },
+		attrs: attrs
+	};
+}
+var eyes = [fakeNode(101, 45, 1.7, 2), fakeNode(119, 45, 1.7, 2)];
+var fakeSvg = { querySelectorAll: function (sel) { return sel === '[data-gaze]' ? eyes : []; } };
+check(ctx.healthCanvasApplyGaze(fakeSvg, 2, -2) === 2, 'gaze touches every data-gaze dot');
+check(Math.abs(+eyes[0].attrs.cx - 102.7) < 0.001 && Math.abs(+eyes[0].attrs.cy - 43) < 0.001,
+	'gaze clamps to -1..1 and slides each dot by its range');
+check(Math.abs(+eyes[1].attrs.cx - 120.7) < 0.001, 'both eyes slide the same way');
+ctx.healthCanvasApplyGaze(fakeSvg, 0, 0);
+check(+eyes[0].attrs.cx === 101 && +eyes[0].attrs.cy === 45, 'centre gaze restores the base position');
+var fs2 = require('fs'), vm2 = require('vm');
+var hctx = { document: {}, window: {}, console: console };
+hctx.$ = function () { return { on: function () {}, length: 0, each: function () {} }; };
+hctx.$.each = function (arr, fn) { if (Array.isArray(arr)) { arr.forEach(function (v, i) { fn(i, v); }); } };
+vm2.createContext(hctx);
+vm2.runInContext(fs2.readFileSync(process.argv[3], 'utf8'), hctx);
+var prof = { height_cm: 175, weight_kg: 75, age: 40, sex: 'neutral' };
+var front = hctx.healthFigure(prof, 'front', [], { x: 1, y: 0 });
+var centre = hctx.healthFigure(prof, 'front', [], { x: 0, y: 0 });
+var back = hctx.healthFigure(prof, 'back', [], { x: 1, y: 0 });
+check(front.indexOf('health_eye_white') >= 0 && front.indexOf('health_eye_iris') >= 0
+	&& front.indexOf('health_eye_pupil') >= 0 && front.indexOf('health_brow') >= 0
+	&& front.indexOf('health_mouth') >= 0, 'the whole-body figure carries the cartoon face');
+check(back.indexOf('health_eye_white') < 0, 'the back view has no eyes');
+check(front.indexOf('cx="102.7"') >= 0 && centre.indexOf('cx="101"') >= 0,
+	'healthFigure places the iris at its base plus the gaze offset');
+check(front.indexOf('data-gaze="left"') >= 0 && front.indexOf('data-gaze="right"') >= 0,
+	'and tags both eyes for the pointer');
 if (bad.length) { console.log(bad.join('\n')); process.exit(1); }
 console.log('ok');
 JS
 	my ($fh, $script_file) = tempfile(SUFFIX => '.js', UNLINK => 1);
 	print $fh $js;
 	close $fh;
-	my $out = `$node "$script_file" "$canvas_js" 2>&1`;
+	my $out = `$node "$script_file" "$canvas_js" "$health_js" 2>&1`;
 	is($? >> 8, 0, 'the node sandbox proves availability and the detached fallback') or diag($out);
 }
 
@@ -154,7 +210,7 @@ for my $name (qw(chromium chromium-browser google-chrome google-chrome-stable)) 
 	if (defined $path && length $path && -x $path) { $chrome = $path; last; }
 }
 SKIP: {
-	skip 'chromium is not installed', 10 unless $chrome;
+	skip 'chromium is not installed', 12 unless $chrome;
 	my $smoke = <<'JS';
 (function () {
 	function report(obj) {
@@ -174,13 +230,30 @@ SKIP: {
 		var hit = svg.querySelector('.health_hit');
 		var clicked = 0;
 		if (hit) { hit.addEventListener('click', function () { clicked++; }); hit.dispatchEvent(new MouseEvent('click', { bubbles: true })); }
+		function sums() {
+			var sum = 0;
+			if (canvas && w > 0 && h > 0) {
+				var data = canvas.getContext('2d').getImageData(0, 0, w, h).data;
+				for (var i = 0; i < data.length; i += 4) { sum += data[i] + data[i + 1] + data[i + 2] + data[i + 3]; }
+			}
+			return sum;
+		}
+		var iris = svg.querySelector('[data-gaze]');
+		var before = sums();
+		var aimed = healthCanvasGazeSet(svg, 1, 0);
+		var moved = iris ? Number(iris.getAttribute('cx')) : 0;
+		var after = sums();
+		var reset = healthCanvasGazeReset(svg);
+		var back = iris ? Number(iris.getAttribute('cx')) : 0;
 		report({
 			ok: !!ok, canvas: !!canvas, w: w, h: h, covered: covered,
 			painted: svg.classList.contains('health_canvas_on'),
 			artHidden: art ? getComputedStyle(art).visibility === 'hidden' : false,
 			hitVisible: hit ? getComputedStyle(hit).visibility === 'visible' : false,
 			hitPointer: hit ? getComputedStyle(hit).pointerEvents : '',
-			clicked: clicked
+			clicked: clicked,
+			aimed: !!aimed, moved: moved, after: after, before: before,
+			reset: !!reset, back: back
 		});
 	} catch (e) { report({ error: String(e && e.stack || e) }); }
 })();
@@ -190,13 +263,16 @@ JS
 		. '#health #health_body{position:relative;z-index:2;display:block;width:100%;height:100%}'
 		. '#health #health_body_canvas{position:absolute;inset:0;z-index:1;display:block;width:100%;height:100%;pointer-events:none}'
 		. '#health #health_body.health_canvas_on .health_art{visibility:hidden}'
-		. '#health .health_figure{fill:#ffe3c2;stroke:#2a3a33;stroke-width:2.6;stroke-linejoin:round;stroke-linecap:round}'
+		. '#health .health_figure{fill:#ffe3c2;stroke:#2a3a33;stroke-width:3.2;stroke-linejoin:round;stroke-linecap:round}'
+		. '#health .health_eye_white{fill:#ffffff;stroke:#2a3a33;stroke-width:1.8}'
+		. '#health .health_eye_iris{fill:#6f93a8;stroke:#2a3a33;stroke-width:1.2}'
 		. '#health .health_hit{fill:transparent;pointer-events:all}'
 		. '</style></head><body><div id="health">'
 		. '<canvas id="health_body_canvas" class="health_body_canvas" aria-hidden="true"></canvas>'
 		. '<svg id="health_body" viewBox="0 0 220 460" preserveAspectRatio="xMidYMid meet">'
 		. '<g class="health_art"><defs><filter id="health_blur" x="-60%" y="-60%" width="220%" height="220%"><feGaussianBlur stdDeviation="7"></feGaussianBlur></filter></defs>'
-		. '<ellipse class="health_figure" cx="110" cy="120" rx="40" ry="80"></ellipse>'
+		. '<ellipse class="health_eye_white" cx="110" cy="90" rx="8" ry="8"></ellipse>'
+		. '<circle class="health_eye_iris" data-gaze="left" data-base-cx="110" data-base-cy="90" data-gaze-range-x="1.7" data-gaze-range-y="2" cx="110" cy="90" r="4"></circle>'
 		. '<circle class="health_glow" cx="110" cy="120" r="20" fill="#e23b3b" filter="url(#health_blur)"></circle>'
 		. '</g><g class="health_hits"><ellipse class="health_hit" data-zone="head" cx="110" cy="120" rx="30" ry="30"></ellipse></g>'
 		. '</svg></div><pre id="canvas-smoke"></pre>'
@@ -229,6 +305,10 @@ JS
 	ok($d->{hitVisible}, 'the SVG hit layer stays visible');
 	ok(($d->{hitPointer} // '') eq 'all', 'the hit layer keeps pointer events');
 	ok(($d->{clicked} || 0) == 1, 'a hit still receives a click');
+	ok($d->{aimed} && abs(($d->{moved} || 0) - 111.7) < 0.01,
+		'pointer gaze slides the eye dot inside the white');
+	ok($d->{reset} && abs(($d->{back} || 0) - 110) < 0.01, 'gaze reset returns it to centre');
+	ok(($d->{after} || 0) != ($d->{before} || 0), 'the canvas repaints when the eyes move');
 }
 
 done_testing();
