@@ -246,6 +246,67 @@ my ($weight_hit) = @{ subs::health_symptom_lookup('losing weight without trying'
 is($weight_hit && $weight_hit->{'symptom'}, 'weight_loss', 'losing weight is its own descriptor');
 my ($gain_hit) = @{ subs::health_symptom_lookup('gaining weight') };
 is($gain_hit && $gain_hit->{'symptom'}, 'weight_gain', 'gaining weight is its own descriptor');
+# Urinary words and shelves: every urinary organ names its finer part, default
+# zone and all four urinary descriptors.
+is(subs::health_part_from_text('my bladder hurts'), 'bladder', 'bladder names the bladder part');
+is(subs::health_part_from_text('my kidney aches'), 'kidney', 'kidney names the kidney part');
+is(subs::health_part_from_text('my left kidney aches'), 'kidney_left', 'left kidney names the left kidney');
+is(subs::health_part_from_text('my right kidney aches'), 'kidney_right', 'right kidney names the right kidney');
+is(subs::health_part_from_text('my ureter hurts'), 'ureter', 'ureter names the ureter part');
+is(subs::health_part_from_text('my left ureter hurts'), 'ureter_left', 'left ureter names the left ureter');
+is(subs::health_part_from_text('my urethra stings'), 'urethra', 'urethra names the urethra part');
+is(subs::health_part_default_zone('kidney_left'), 'lower_back', 'a kidney defaults to the lower back');
+is(subs::health_part_default_zone('ureter_left'), 'pelvis', 'a ureter defaults to the pelvis');
+is(subs::health_part_default_zone('urethra'), 'pelvis', 'the urethra defaults to the pelvis');
+for my $spec (
+	[ 'pelvis', 'bladder' ], [ 'lower_back', 'kidney' ], [ 'lower_back', 'kidney_left' ],
+	[ 'lower_back', 'kidney_right' ], [ 'pelvis', 'ureter' ], [ 'pelvis', 'ureter_left' ],
+	[ 'pelvis', 'ureter_right' ], [ 'pelvis', 'urethra' ], [ 'pelvis', 'pelvis' ],
+) {
+	my ($zone, $p) = @{$spec};
+	my $shelf = [ map { $_->{'id'} } @{ subs::health_symptom_candidates($zone, $p) } ];
+	my @missing = grep { my $want = $_; !grep { $_ eq $want } @{$shelf} }
+		qw(urination_pain urination_frequent urination_urgency blood_in_urine);
+	is(scalar @missing, 0, "the $p shelf offers all four urinary descriptors")
+		or diag('missing: ' . join(', ', @missing));
+}
+
+# Sinus and inner-ear words resolve to their parts and default zones.
+is(subs::health_part_from_text('my sinuses hurt'), 'sinus', 'sinuses name the generic sinus part');
+is(subs::health_part_from_text('my frontal sinus hurts'), 'frontal_sinus', 'frontal sinus names the frontal sinus');
+is(subs::health_part_from_text('my maxillary sinus hurts'), 'maxillary_sinus', 'maxillary sinus names the maxillary sinus');
+is(subs::health_part_from_text('my left maxillary sinus hurts'), 'maxillary_sinus_left', 'left maxillary sinus names its side');
+is(subs::health_part_from_text('my ethmoid hurts'), 'ethmoid_sinus', 'ethmoid names the ethmoid sinus');
+is(subs::health_part_from_text('my sphenoid sinus hurts'), 'sphenoid_sinus', 'sphenoid names the sphenoid sinus');
+is(subs::health_part_default_zone('frontal_sinus'), 'face', 'the frontal sinus defaults to the face');
+is(subs::health_part_default_zone('sphenoid_sinus'), 'face', 'the sphenoid sinus defaults to the face');
+is(subs::health_part_from_text('my eardrum hurts'), 'eardrum', 'eardrum names the eardrum');
+is(subs::health_part_from_text('my tympanic membrane hurts'), 'eardrum', 'tympanic membrane names the eardrum');
+is(subs::health_part_from_text('my middle ear hurts'), 'middle_ear', 'middle ear names the middle ear');
+is(subs::health_part_from_text('my eustachian tube pops'), 'eustachian_tube', 'eustachian tube names its part');
+is(subs::health_part_from_text('my cochlea rings'), 'cochlea', 'cochlea names the cochlea');
+is(subs::health_part_from_text('my semicircular canals spin'), 'semicircular_canals', 'semicircular canals name their part');
+is(subs::health_part_from_text('my inner ear hurts'), 'inner_ear', 'inner ear names the inner ear');
+my $sinus_find = subs::health_vocabulary_lookup('sinus pressure and facial pain');
+is_deeply(ids($sinus_find->{'zones'}), ['face'], 'a sinus finding lands on the face');
+my @sinus_ids = @{ ids($sinus_find->{'symptoms'}) };
+ok(grep({ $_ eq 'sinus_pressure' } @sinus_ids) && grep({ $_ eq 'facial_pain' } @sinus_ids),
+	'sinus pressure and facial pain resolve');
+my $ear_find = subs::health_vocabulary_lookup('ringing in my left ear');
+is_deeply(ids($ear_find->{'zones'}), ['ear_left'], 'a left-ear finding lands on ear_left');
+my @ear_ids = @{ ids($ear_find->{'symptoms'}) };
+ok(grep({ $_ eq 'ringing' } @ear_ids), 'and names ringing');
+my $sinus_shelf = [ map { $_->{'id'} } @{ subs::health_symptom_candidates('face', 'frontal_sinus') } ];
+for my $want (qw(sinus_pressure pressure blocked headache discharge smell_loss facial_pain sore tender)) {
+	ok(grep({ $_ eq $want } @{$sinus_shelf}), "the frontal sinus shelf offers $want");
+}
+my $ear_shelf = [ map { $_->{'id'} } @{ subs::health_symptom_candidates('ear_left', 'eardrum') } ];
+for my $want (qw(ringing hearing_loss popping pressure blocked discharge sore)) {
+	ok(grep({ $_ eq $want } @{$ear_shelf}), "the eardrum shelf offers $want");
+}
+my $cochlea_shelf = [ map { $_->{'id'} } @{ subs::health_symptom_candidates('ear_left', 'cochlea') } ];
+ok(grep({ $_ eq 'ringing' } @{$cochlea_shelf}) && grep({ $_ eq 'hearing_loss' } @{$cochlea_shelf})
+	&& grep({ $_ eq 'dizzy' } @{$cochlea_shelf}), 'the cochlea shelf offers ringing, muffled hearing and dizziness');
 
 my $vision = subs::health_vocabulary_lookup('my vision is blurry');
 is_deeply(ids($vision->{'emotions'}), ['blurred_vision'], 'blurred vision is its own feeling');

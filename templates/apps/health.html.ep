@@ -378,6 +378,17 @@
 	stroke-linecap: round;
 	stroke-linejoin: round;
 }
+/* Translucent cavities for the paranasal sinuses and inner ear: the outline
+   reads on top of the cartoon skin without hiding the anatomy underneath. */
+#health .health_anatomy_cavity {
+	fill: #f1e4cc;
+	fill-opacity: 0.55;
+	stroke: #2a3a33;
+	stroke-width: 1.8;
+	opacity: 0.85;
+	stroke-linejoin: round;
+	stroke-linecap: round;
+}
 #health .health_hit {
 	fill: transparent;
 	cursor: var(--jawnos-cursor-pointer, pointer);

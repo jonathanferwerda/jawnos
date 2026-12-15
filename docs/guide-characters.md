@@ -351,6 +351,18 @@ everyday words and default zones (`neck`, `lower_back`, `head`, `pelvis` or
 whole-body `pelvis` anchor reaches a little lower over the groin for that
 reason.
 
+The nose close-up adds the paranasal sinuses as translucent cut-away cavities
+(`health_anatomy_cavity`) around the nasal cavity: frontal, left and right
+ethmoid, left and right maxillary, and sphenoid, each a tappable face part. The
+ear close-ups add a cut-away inner ear medial to the canal: eardrum, middle ear
+with the ossicles, eustachian tube, cochlea and semicircular canals, each a
+tappable part on `ear_left`/`ear_right`. The health vocabulary gives the sinus
+and inner-ear parts their own symptom shelves, everyday words (sinus, maxillary
+sinus, eardrum, tympanic membrane, middle ear, eustachian tube, cochlea,
+semicircular canals, inner ear) and default zones; the urinary parts (bladder,
+kidney left/right, ureter left/right, urethra and the generic pelvis) offer the
+four urinary descriptors.
+
 The wardrobe is drawn entirely in vector, on both the canvas/SVG path and
 `health_cairo.py`: `healthGarments` builds tapered tubes and filled panels for
 the 15 kinds (hat, glasses, scarf, shirt, sweater, jacket, gloves, underwear,

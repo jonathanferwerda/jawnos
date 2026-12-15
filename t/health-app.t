@@ -264,6 +264,13 @@ foreach my $rid (qw(eye_left eye_right mouth ear_left ear_right nose)) {
 foreach my $pid (qw(pupil iris sclera upper_eyelid eyelashes tear_duct uvula tongue helix lobe nostril_left septum)) {
 	like($js_source, qr/\b(?:part|healthDetailPart)\('\Q$pid\E'/, "the close-up has $pid");
 }
+foreach my $pid (qw(frontal_sinus sphenoid_sinus ethmoid_left ethmoid_right
+	maxillary_sinus_left maxillary_sinus_right eardrum middle_ear ossicles
+	eustachian_tube cochlea semicircular_canals)) {
+	like($js_source, qr/\b(?:part|healthDetailPart)\('\Q$pid\E'/, "the close-up has $pid");
+}
+like($js_source, qr/var zone = 'ear' \+ z;/, 'the ear close-ups keep the ear_left and ear_right zones');
+like($template, qr/\.health_anatomy_cavity\s*\{/, 'the sinus and inner-ear cavities have a template style');
 like($js_source, qr/'tooth_upper_'\s*\+\s*sideWord/, 'the upper teeth are individual');
 like($js_source, qr/'tooth_lower_'\s*\+\s*sideWord/, 'the lower teeth are individual');
 like($js_source, qr/function healthZoomUp\b/, 'Zoom out goes up one level');

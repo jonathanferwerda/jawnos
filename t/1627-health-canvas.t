@@ -115,6 +115,7 @@ like($page, qr/#health \.health_shadow\s*\{/, 'the feet cast a soft shadow');
 like($page, qr/#health \.health_hair_glint\s*\{/, 'the hair has a highlight');
 like($page, qr/#health \.health_anatomy\s*\{/, 'the template styles the anatomical shapes');
 like($page, qr/#health \.health_anatomy_line\s*\{/, 'the template styles the fine anatomical ink lines');
+like($page, qr/#health \.health_anatomy_cavity\s*\{/, 'the template styles the translucent sinus and inner-ear cavities');
 like($page, qr/#health \.health_wear_chino\s*\{/, 'trousers have their own fabric');
 like($page, qr/#health \.health_wear_denim\s*\{/, 'and jeans their denim');
 like($page, qr/#health \.health_wear_trim\s*\{/, 'cuffs and waistbands have trim');
@@ -308,6 +309,29 @@ var lymphChest = hctx.healthDetailRegions.inside_chest.art('front', neutral);
 check(lymphChest.indexOf('data-part="thymus"') >= 0, 'the inside chest art draws the thymus');
 var lymphBelly = hctx.healthDetailRegions.inside_belly.art('front', neutral);
 check(lymphBelly.indexOf('data-part="spleen"') >= 0, 'the inside belly art tags the spleen');
+var noseParts = hctx.healthDetailParts(hctx.healthDetailRegions.nose, 'front', { sex: 'neutral' });
+var noseIds = noseParts.map(function (x) { return x.id; });
+check(noseIds.indexOf('frontal_sinus') >= 0 && noseIds.indexOf('sphenoid_sinus') >= 0
+	&& noseIds.indexOf('ethmoid_left') >= 0 && noseIds.indexOf('ethmoid_right') >= 0
+	&& noseIds.indexOf('maxillary_sinus_left') >= 0 && noseIds.indexOf('maxillary_sinus_right') >= 0,
+	'the nose close-up offers the paranasal sinuses');
+check(noseParts.every(function (x) { return x.zone === 'face'; }), 'the sinus parts carry the face zone');
+var earPartsL = hctx.healthDetailParts(hctx.healthDetailRegions.ear_left, 'front', { sex: 'neutral' });
+var earPartsR = hctx.healthDetailParts(hctx.healthDetailRegions.ear_right, 'front', { sex: 'neutral' });
+var earLIds = earPartsL.map(function (x) { return x.id; });
+var earRIds = earPartsR.map(function (x) { return x.id; });
+function hasEarInner(ids) {
+	return ['eardrum', 'middle_ear', 'ossicles', 'eustachian_tube', 'cochlea', 'semicircular_canals']
+		.every(function (id) { return ids.indexOf(id) >= 0; });
+}
+check(hasEarInner(earLIds) && hasEarInner(earRIds), 'the ear close-ups offer the inner-ear structures');
+check(earPartsL.every(function (x) { return x.zone === 'ear_left'; })
+	&& earPartsR.every(function (x) { return x.zone === 'ear_right'; }),
+	'the inner-ear parts keep their ear_left and ear_right zones');
+var noseArt = hctx.healthDetailRegions.nose.art('front', prof);
+var earArtL = hctx.healthDetailRegions.ear_left.art('front', prof);
+check(noseArt.indexOf('health_anatomy_cavity') >= 0 && earArtL.indexOf('health_anatomy_cavity') >= 0,
+	'the sinus and inner-ear art draws translucent cavities');
 var pelvisF = hctx.healthDetailRegions.pelvis.art('front', { sex: 'female' });
 var pelvisM = hctx.healthDetailRegions.pelvis.art('front', { sex: 'male' });
 check(pelvisF.indexOf('data-part="vulva"') >= 0 && pelvisF.indexOf('data-part="penis"') < 0

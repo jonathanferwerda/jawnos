@@ -81,6 +81,25 @@ my %ear = map { $_->{'id'} => 1 } @{ subs::health_symptom_candidates('ear_left',
 ok($ear{'popping'}, 'an ear offers popping');
 ok($ear{'ringing'}, 'and ringing');
 ok($ear{'blocked'}, 'and blocked');
+ok($ear{'pressure'}, 'and pressure');
+ok($ear{'dizzy'}, 'and dizziness');
+ok($ear{'hearing_loss'}, 'and muffled hearing');
+
+my %eardrum = map { $_->{'id'} => 1 } @{ subs::health_symptom_candidates('ear_left', 'eardrum') };
+ok($eardrum{'discharge'} && $eardrum{'sore'}, 'an eardrum offers discharge and soreness');
+my %canals = map { $_->{'id'} => 1 } @{ subs::health_symptom_candidates('ear_left', 'semicircular_canals') };
+ok($canals{'dizzy'} && $canals{'ringing'}, 'the semicircular canals offer dizziness and ringing');
+my %sinus = map { $_->{'id'} => 1 } @{ subs::health_symptom_candidates('face', 'maxillary_sinus_left') };
+ok($sinus{'sinus_pressure'} && $sinus{'blocked'} && $sinus{'smell_loss'} && $sinus{'facial_pain'},
+	'a maxillary sinus offers sinus pressure, blockage, lost smell and facial pain');
+my %bladder = map { $_->{'id'} => 1 } @{ subs::health_symptom_candidates('pelvis', 'bladder') };
+ok($bladder{'urination_pain'} && $bladder{'urination_frequent'} && $bladder{'urination_urgency'}
+	&& $bladder{'blood_in_urine'}, 'the bladder shelf offers all four urinary descriptors');
+my %kidney = map { $_->{'id'} => 1 } @{ subs::health_symptom_candidates('lower_back', 'kidney_left') };
+ok($kidney{'urination_pain'} && $kidney{'urination_frequent'} && $kidney{'urination_urgency'}
+	&& $kidney{'blood_in_urine'} && $kidney{'fever'}, 'the kidney shelf offers the urinary descriptors and fever');
+is(subs::health_symptom_lookup('facial tenderness')->[0]{'symptom'}, 'facial_pain',
+	'facial tenderness is the facial pain descriptor');
 
 my %tongue = map { $_->{'id'} => 1 } @{ subs::health_symptom_candidates('jaw', 'tongue') };
 ok($tongue{'stinging'}, 'a tongue offers stinging');

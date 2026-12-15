@@ -1709,7 +1709,26 @@ function healthDetailEar(side) {
 				+ '<ellipse class="health_figure" cx="98" cy="142" rx="22" ry="30"></ellipse>'
 				+ '<ellipse class="health_figure" cx="66" cy="138" rx="11" ry="15"></ellipse>'
 				+ '<ellipse style="fill:#3a2a26" cx="88" cy="150" rx="6" ry="8"></ellipse>'
-				+ '<ellipse class="health_figure" cx="100" cy="218" rx="26" ry="18"></ellipse>';
+				+ '<ellipse class="health_figure" cx="100" cy="218" rx="26" ry="18"></ellipse>'
+				// The cut-away inner ear sits medial to the canal: eardrum, middle
+				// ear cavity with ossicles, eustachian tube, cochlea and canals.
+				+ '<path class="health_anatomy_line" d="M 94 150 L 110 150"></path>'
+				+ '<path class="health_anatomy_cavity" d="M 114 136 Q 121 150 114 164 Q 108 150 114 136 Z"></path>'
+				+ '<ellipse class="health_anatomy_cavity" cx="139" cy="152" rx="17" ry="14"></ellipse>'
+				+ '<path class="health_anatomy_line" style="stroke-width:2.2" d="M 126 146 L 133 142 M 133 142 L 138 148 M 138 148 L 146 152 M 133 142 L 134 155"></path>'
+				+ '<circle class="health_feature" cx="126" cy="146" r="1.8"></circle>'
+				+ '<circle class="health_feature" cx="133" cy="142" r="1.8"></circle>'
+				+ '<circle class="health_feature" cx="138" cy="148" r="1.8"></circle>'
+				+ '<circle class="health_feature" cx="146" cy="152" r="1.8"></circle>'
+				+ '<path class="health_anatomy_cavity" d="M 128 165 Q 132 194 148 228 L 160 224 Q 145 191 142 163 Z"></path>'
+				+ '<path class="health_anatomy_line" style="stroke-width:2.4" d="M 156 152 L 159 150"></path>'
+				+ '<circle class="health_anatomy_soft" cx="168" cy="100" r="25"></circle>'
+				+ '<path class="health_anatomy_line" style="stroke-width:2.4" d="M 160 118 C 148 108 148 88 160 82 C 172 76 182 88 178 102"></path>'
+				+ '<path class="health_anatomy_line" style="stroke-width:2.4" d="M 162 118 C 160 102 166 86 178 86 C 190 86 192 102 182 112"></path>'
+				+ '<path class="health_anatomy_line" style="stroke-width:2.4" d="M 164 118 C 172 110 184 110 186 120 C 188 128 178 132 170 126"></path>'
+				+ '<path class="health_anatomy_line" style="stroke-width:2.4" d="M 169 132 L 168 120"></path>'
+				+ '<circle class="health_anatomy_cavity" cx="172" cy="148" r="16"></circle>'
+				+ '<path class="health_anatomy_line" style="stroke-width:2" d="M 173 148 C 178 144 182 150 178 155 C 172 161 162 158 161 149 C 160 138 170 131 180 136 C 190 142 190 156 181 162"></path>';
 		},
 		parts: [
 			part('helix', 'Helix (outer rim)', 76, 110, 40, 82),
@@ -1717,7 +1736,13 @@ function healthDetailEar(side) {
 			part('concha', 'Concha (bowl)', 98, 142, 24, 32),
 			part('lobe', 'Ear lobe', 100, 218, 28, 20),
 			part('tragus', 'Tragus', 66, 138, 13, 17),
-			part('ear_canal', 'Ear canal', 88, 150, 8, 10)
+			part('ear_canal', 'Ear canal', 88, 150, 8, 10),
+			part('eardrum', 'Eardrum (tympanic membrane)', 113, 150, 9, 17),
+			part('middle_ear', 'Middle ear', 139, 152, 20, 16),
+			part('ossicles', 'Ossicles', 135, 149, 12, 9),
+			part('eustachian_tube', 'Eustachian tube', 145, 198, 18, 35),
+			part('cochlea', 'Cochlea', 172, 148, 18, 19),
+			part('semicircular_canals', 'Semicircular canals', 168, 101, 25, 25)
 		]
 	};
 }
@@ -1736,7 +1761,18 @@ function healthDetailNose() {
 			return '<path class="health_figure" d="M 100 40 Q 88 90 80 140 Q 68 166 86 178 Q 100 186 114 178 Q 132 166 120 140 Q 112 90 100 40 Z"></path>'
 				+ '<ellipse style="fill:#3a2a26" cx="84" cy="166" rx="8" ry="5"></ellipse>'
 				+ '<ellipse style="fill:#3a2a26" cx="116" cy="166" rx="8" ry="5"></ellipse>'
-				+ '<path style="fill:none;stroke:#2a3a33;stroke-width:1.4;opacity:0.7" d="M 100 100 L 100 156"></path>';
+				+ '<path style="fill:none;stroke:#2a3a33;stroke-width:1.4;opacity:0.7" d="M 100 100 L 100 156"></path>'
+				// The paranasal sinuses in translucent cut-away around the nose:
+				// maxillary in the cheeks, frontal above, ethmoid either side of
+				// the bridge and the sphenoid deeper behind them.
+				+ '<path class="health_anatomy_cavity" d="M 50 106 Q 31 110 32 131 Q 35 151 53 150 Q 71 146 71 127 Q 69 110 50 106 Z"></path>'
+				+ '<path class="health_anatomy_cavity" d="M 150 106 Q 169 110 168 131 Q 165 151 147 150 Q 129 146 129 127 Q 131 110 150 106 Z"></path>'
+				+ '<path class="health_anatomy_cavity" d="M 76 56 Q 72 34 92 32 Q 100 38 100 50 Q 100 38 108 32 Q 128 34 124 56 Q 114 68 100 62 Q 86 68 76 56 Z"></path>'
+				+ '<path class="health_anatomy_line" style="stroke-width:1.3" d="M 100 38 L 100 60"></path>'
+				+ '<path class="health_anatomy_cavity" d="M 88 82 Q 88 69 100 69 Q 112 69 112 82 Q 112 95 100 95 Q 88 95 88 82 Z"></path>'
+				+ '<path class="health_anatomy_cavity" d="M 79 86 Q 88 88 88 104 Q 88 121 80 128 Q 69 121 69 106 Q 69 90 79 86 Z"></path>'
+				+ '<path class="health_anatomy_cavity" d="M 121 86 Q 112 88 112 104 Q 112 121 120 128 Q 131 121 131 106 Q 131 90 121 86 Z"></path>'
+				+ '<path class="health_anatomy_line" style="stroke-width:1.1" d="M 71 101 Q 79 99 86 102 M 71 111 Q 79 113 86 110 M 114 102 Q 121 99 129 101 M 114 110 Q 121 113 129 111"></path>';
 		},
 		parts: [
 			part('bridge', 'Bridge', 100, 86, 18, 54),
@@ -1745,7 +1781,13 @@ function healthDetailNose() {
 			part('side_right', 'Right side of nose', 132, 156, 12, 16),
 			part('nostril_left', 'Left nostril', 84, 170, 12, 8),
 			part('nostril_right', 'Right nostril', 116, 170, 12, 8),
-			part('septum', 'Septum', 100, 170, 6, 10)
+			part('septum', 'Septum', 100, 170, 6, 10),
+			part('frontal_sinus', 'Frontal sinus', 100, 48, 26, 16),
+			part('sphenoid_sinus', 'Sphenoid sinus', 100, 82, 14, 13),
+			part('ethmoid_left', 'Left ethmoid sinus', 79, 107, 11, 22),
+			part('ethmoid_right', 'Right ethmoid sinus', 121, 107, 11, 22),
+			part('maxillary_sinus_left', 'Left maxillary sinus', 51, 126, 22, 23),
+			part('maxillary_sinus_right', 'Right maxillary sinus', 149, 126, 22, 23)
 		]
 	};
 }
