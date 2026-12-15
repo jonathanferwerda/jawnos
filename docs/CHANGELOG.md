@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-15
 
+- v0.1.6071 - context: restore the locator rule to AGENTS.md and the baked Coding protocols
 - v0.1.6070 - Paint the Health rooms
 - v0.1.6069 - Paint Jawn as a raster rig
 - v0.1.6068 - Paint the cast's daily accessories

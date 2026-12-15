@@ -16,8 +16,8 @@ read-only for agents, even a lone one. Before the first edit:
 
 ## Look it up — do not grep for it
 
-Two commands read the tree's test-checked indexes; a third ranks code by meaning. Reach for them
-before `grep`.
+Two commands read the tree's test-checked indexes; a third ranks code by meaning. **Reach for them
+before `grep`** — a grep answers "this string appears here", not "this is where that lives".
 
 - `perl scripts/where.pl <name>` — one `file:line` for a Manager helper, domain sub, route action
   (`action_7408`), route path (`/manager/pen`, service-registered too), help topic,
@@ -149,6 +149,10 @@ sixteen, the rest translated **on demand**. Make text translatable in the same c
 - **Locator ledger.** Before editing `scripts/where.pl` or its maps, run
   `perl scripts/where_audit.pl --prompt`, fix misses/wrong/map drift, add a test per new shape, and
   report hits you acted on.
+- **Look it up before grepping.** `perl scripts/where.pl <name>` for a symbol, route, help topic or
+  file; `perl scripts/agent_help.pl <app>` for an app's facts; `perl scripts/code_index.pl --query
+  "<words>"` (the semantic `granite-embedding:278m` index) when you cannot name the symbol. `grep` is
+  only for free text, literals and comments.
 - **Fixtures only:** `email_test`, `email_tester`, `testing`, `testings`, `testingser`, plus the
   sanctioned phone/email in `docs/AGENTS-notes.md`. Other numbers/addresses are prohibited; only the
   sanctioned email receives mail.

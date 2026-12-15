@@ -342,6 +342,7 @@ like($run_src, qr/\$run->\{'context_sections'\}/, 'the run report records the pe
 	my $baked = read_file("$repo/docs/coding_agent_protocols.md");
 	like($baked, qr{scripts/where\.pl}, 'the baked protocol file names the locator');
 	like($baked, qr{scripts/agent_help\.pl}, 'and the technical brief');
+	like($baked, qr{scripts/code_index\.pl}, 'and the semantic code index');
 	like($baked, qr/Look it up before grepping/, 'as a rule, not a footnote');
 	like($baked, qr/^## Many agents at once$/m,
 		'and the concurrent-agent landing protocol travels to a fresh clone');
