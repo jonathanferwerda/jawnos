@@ -1078,13 +1078,82 @@ function thejawnCanvasReadMotion(el) {
 	};
 }
 
+/* --- image layers -------------------------------------------------------
+   A raster character (style "raster") draws its art as SVG <image> layers.
+   They compile to image nodes beside the path shapes, so every existing rule
+   still applies: groups, outfit/accessory/weather visibility, data-motion,
+   transforms, clips, masks and opacity. The paint step blits the bitmap into
+   the layer's x/y/width/height box (the SVG default stretch for an image with
+   both dimensions given). Bitmaps load asynchronously and are cached by src
+   across models; a load that finishes after the first frame asks each model
+   that uses it to repaint through model.onImageReady. */
+function thejawnCanvasImageSrc(href) {
+	var src = (href == null ? '' : String(href)).replace(/^\s+|\s+$/g, '');
+	if (!src) { return ''; }
+	if (/^(?:data:|blob:|https?:|file:|\/)/i.test(src)) { return src; }
+	try {
+		if (typeof document !== 'undefined' && document.baseURI && typeof URL === 'function') {
+			return new URL(src, document.baseURI).href;
+		}
+	} catch (e) { /* keep the authored src */ }
+	return src;
+}
+
+function thejawnCanvasImageEntry(src) {
+	if (!src) { return null; }
+	var cache = null;
+	try {
+		if (typeof window !== 'undefined') {
+			cache = window.__thejawnCanvasImages || (window.__thejawnCanvasImages = {});
+		}
+	} catch (e) { cache = null; }
+	if (!cache) { return { src: src, img: null, state: 'error' }; }
+	if (cache[src]) { return cache[src]; }
+	var entry = cache[src] = { src: src, img: null, state: 'idle' };
+	try {
+		if (typeof Image === 'function') {
+			var img = new Image();
+			img.onload = function () { entry.state = 'ready'; thejawnCanvasImageReady(entry); };
+			img.onerror = function () { entry.state = 'error'; };
+			img.src = src;
+			entry.img = img;
+			entry.state = 'loading';
+		} else { entry.state = 'error'; }
+	} catch (e) { entry.state = 'error'; }
+	return entry;
+}
+
+function thejawnCanvasImageWatch(model, src) {
+	if (!model || !src) { return; }
+	if (!model._images) { model._images = {}; }
+	if (model._images[src]) { return; }
+	model._images[src] = true;
+	if (typeof window === 'undefined') { return; }
+	try {
+		var models = window.__thejawnCanvasImageModels || (window.__thejawnCanvasImageModels = []);
+		if (models.indexOf(model) < 0) { models.push(model); }
+	} catch (e) { /* a host without a global registry just paints on the next frame */ }
+}
+
+function thejawnCanvasImageReady(entry) {
+	if (!entry || typeof window === 'undefined') { return; }
+	var models = window.__thejawnCanvasImageModels || [];
+	for (var i = models.length - 1; i >= 0; i--) {
+		var m = models[i];
+		if (!m || (m.svg && m.svg.isConnected === false)) { models.splice(i, 1); continue; }
+		if (m._images && m._images[entry.src] && typeof m.onImageReady === 'function') {
+			try { m.onImageReady(entry.src, entry.state); } catch (e) { /* repaint is best-effort */ }
+		}
+	}
+}
+
 function thejawnCanvasCompileElement(model, el, inherited) {
 	var tag = thejawnCanvasTag(el);
 	if (!tag) { return null; }
 	var styleMap = thejawnCanvasStyleMap(model, el);
 	var logical = thejawnCanvasLogicalId(model, el);
 	var isGroup = (tag === 'g' || tag === 'svg' || tag === 'a' || tag === 'switch');
-	var isShape = (tag === 'path' || tag === 'ellipse' || tag === 'circle' || tag === 'rect' || tag === 'use');
+	var isShape = (tag === 'path' || tag === 'ellipse' || tag === 'circle' || tag === 'rect' || tag === 'use' || tag === 'image');
 
 	if (!isGroup && !isShape) {
 		/* Unknown container: traverse as a group if it has element children. */
@@ -1172,6 +1241,33 @@ function thejawnCanvasCompileElement(model, el, inherited) {
 
 	if (isShape) {
 		var eff = thejawnCanvasApplyPresentation(model, inherited, el, styleMap);
+		if (tag === 'image') {
+			var ihref = el.getAttribute('href');
+			if (!ihref && el.getAttributeNS) {
+				ihref = el.getAttributeNS('http://www.w3.org/1999/xlink', 'href');
+			}
+			if (!ihref) { ihref = el.getAttribute('xlink:href'); }
+			var isrc = thejawnCanvasImageSrc(ihref || '');
+			var ix = Number(el.getAttribute('x'));
+			var iy = Number(el.getAttribute('y'));
+			var iw = Number(el.getAttribute('width'));
+			var ih = Number(el.getAttribute('height'));
+			if (!isFinite(ix)) { ix = 0; }
+			if (!isFinite(iy)) { iy = 0; }
+			if (!isFinite(iw)) { iw = 0; }
+			if (!isFinite(ih)) { ih = 0; }
+			node.type = 'image';
+			node.image = {
+				src: isrc,
+				entry: thejawnCanvasImageEntry(isrc),
+				x: ix, y: iy, w: iw, h: ih
+			};
+			node.style = eff;
+			node.childInherited = eff;
+			thejawnCanvasImageWatch(model, isrc);
+			model._nodeByEl.set(el, node);
+			return node;
+		}
 		if (tag === 'use') {
 			var href = el.getAttribute('href');
 			if (!href && el.getAttributeNS) {
@@ -1811,7 +1907,17 @@ function thejawnCanvasDrawNode(ctx, node, model, state) {
 		ctx.globalAlpha *= opacity;
 	}
 
-	if (node.type === 'shape') {
+	if (node.type === 'image') {
+		var bitmap = node.image && node.image.entry;
+		if (bitmap && bitmap.state === 'ready' && bitmap.img && node.image.w > 0 && node.image.h > 0) {
+			var hadQuality = ctx.imageSmoothingQuality !== undefined;
+			var prevQuality = ctx.imageSmoothingQuality;
+			if (hadQuality) { ctx.imageSmoothingQuality = 'high'; }
+			try { ctx.drawImage(bitmap.img, node.image.x, node.image.y, node.image.w, node.image.h); }
+			catch (e) { /* a bitmap that cannot decode yet is skipped this frame */ }
+			if (hadQuality) { ctx.imageSmoothingQuality = prevQuality; }
+		}
+	} else if (node.type === 'shape') {
 		if (useMouthPath) {
 			thejawnCanvasDrawFillStroke(ctx, node, state.mouthPath, null, false);
 		} else if (isDynamicEllipse) {

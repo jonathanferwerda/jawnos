@@ -5,6 +5,8 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-15
 
+- v0.1.6059 - Raster character art: <image> layers in canvas, cairo and the rig
+- Hide the rig SVG from first paint when canvas can own it
 - v0.1.6058 - coding UI: use the cursor variable on the Open result button
 - v0.1.6057 - downloads: the app release names 0.118.434 (jawnos-app-1432-0.118.434.apk)
 - v0.1.6056 - coding UI: put inputs and final statements in auto-height containers

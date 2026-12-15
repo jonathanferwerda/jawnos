@@ -1,4 +1,4 @@
-# tests-for: public/js/manager/persona_canvas.js public/js/manager/persona_face.js desktop/jawnos_desktop/face_cairo.py desktop/tests/test_face_cairo.py desktop/tests/fixtures/froggoli.svg
+# tests-for: public/js/manager/persona_canvas.js public/js/manager/persona_face.js templates/persona/character.html.ep templates/layouts/manager.html.ep templates/persona/overlay.html.ep templates/persona/face_demo.html.ep lib/JawnOS/Domain/GuideCharacters.pm public/images/characters/froggoli/base.png desktop/jawnos_desktop/face_cairo.py desktop/tests/test_face_cairo.py desktop/tests/fixtures/froggoli.svg
 # covers:    the Canvas2D backend for the persona face: the renderer compiles
 #            the mounted SVG rig into a Path2D model and paints it on a sibling
 #            canvas with the SVG hidden, without double-attaching on remount;
@@ -20,6 +20,7 @@ use Test::More;
 use File::Slurp qw(read_file);
 use File::Temp qw(tempdir tempfile);
 use JSON::PP ();
+use MIME::Base64 qw(encode_base64);
 use Mojo::Template;
 use RepoSource qw(repo_root);
 
@@ -126,6 +127,18 @@ like($face, qr/if \(!svg\.__thejawnCanvas && svg\.style\) \{ svg\.style\.visibil
 	'the live-SVG fallback shows itself over the pre-mount hide');
 like($face, qr/\t\t\/\* First frame in the same task that hid the SVG:[\s\S]*?\*\/\n\t\tdraw\(0\);\n\t\tlastDrawAt = nowMs\(\);\n\t\tstate\.raf = requestAnimationFrame\(frame\);/,
 	'an active mount paints its first frame synchronously before the rAF loop starts');
+
+# --- raster characters (image layers) ---------------------------------------
+like($canvas, qr/^function thejawnCanvasImageEntry\(src\)/m, 'the canvas renderer loads and caches image layers');
+like($canvas, qr/^function thejawnCanvasImageReady\(entry\)/m, 'and repaints the models that use a bitmap when it decodes');
+like($canvas, qr/if \(tag === 'image'\) \{[\s\S]*?node\.type = 'image';/, 'an <image> compiles to an image node');
+like($canvas, qr/if \(node\.type === 'image'\) \{[\s\S]*?ctx\.drawImage\(bitmap\.img, node\.image\.x, node\.image\.y, node\.image\.w, node\.image\.h\)/,
+	'and paints with drawImage into its x/y/width/height box');
+like($face, qr/model\.onImageReady = function \(\) \{\n\t\tif \(box\.params && !box\.suspended\) \{ thejawnFaceCanvasPaintFrame\(svg, null, null\); \}\n\t\};/,
+	'the face repaints when a raster layer decodes');
+like($cairo, qr/def _draw_image\(self, ctx, el, style\):/, 'the cairo renderer paints <image> layers');
+like($cairo, qr/def _image_surface\(self, href\):/, 'from a data URI, an absolute path or asset_root');
+unlike($cairo, qr/_SKIP_TAGS = frozenset\(\([^)]*"image"/s, 'and no longer skips images');
 
 # --- the pre-mount hide ------------------------------------------------------
 # Pages that can paint on a canvas hide the server-rendered rig from first
@@ -441,5 +454,106 @@ JS
 			'data-outfit and data-mood update on the svg');
 		ok($d->{fallbackVisible} ? 1 : 0, 'a rig whose model cannot build shows its live SVG over the head rule');
 	}
+
+# --- headless-Chromium raster layer smoke ------------------------------------
+SKIP: {
+	skip 'chromium is not installed', 12 unless $chrome;
+
+	my $png = read_file("$root/public/images/characters/froggoli/base.png");
+	ok(length($png) > 1000, 'the Froggoli raster base layer exists');
+	my $uri = 'data:image/png;base64,' . encode_base64($png, '');
+	my %raster_char = (
+		id => 'froggoli-raster', name => 'Froggoli (painted)', style => 'raster',
+		default_outfit => 'plain',
+		palette => { body => '#7cbf3f', skin => '#dceb96', ink => '#141414', sclera => '#ffffff', accent => '#2f7d8c' },
+		clothes => { plain => qq{<image href="$uri" x="0" y="0" width="200" height="240"/>} },
+		accessories => {},
+		role => 'look-dev',
+	);
+	my $raster_tpl = read_file("$root/templates/persona/character.html.ep");
+	my $raster_svg = Mojo::Template->new(vars => 1, auto_escape => 1)->render($raster_tpl, { character => \%raster_char });
+	like($raster_svg // '', qr/data-style="raster"[\s\S]*id="thejawn-outfit"[\s\S]*<image\b/,
+		'the character template renders a raster rig: data-style, outfits and the image layer');
+	unlike($raster_svg // '', qr/id="thejawn-(?:body|mouth-rim|mouth-fill|eyes|sclera-left|arms)"/,
+		'and omits the vector body, mouth, eyes and arms');
+
+	my $raster_smoke = <<'JS';
+(function () {
+	function report(obj) {
+		var out = document.getElementById('raster-smoke');
+		if (out) { out.textContent = JSON.stringify(obj); }
+	}
+	try {
+		var stage = document.getElementById('raster-stage');
+		var svg = stage.querySelector('svg');
+		var state = thejawnFaceMount(svg, { mood: 'calm', outfit: 'plain', reducedMotion: true });
+		var box = svg.__thejawnCanvas || null;
+		var canvas = box && box.canvas;
+		function coveredPixels() {
+			if (!canvas || !canvas.width || !canvas.height) { return 0; }
+			var d = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data;
+			var n = 0;
+			for (var i = 3; i < d.length; i += 4) { if (d[i] > 8) { n++; } }
+			return n;
+		}
+		function finish() {
+			report({
+				canvas: !!canvas,
+				wrapper: !!(svg.parentNode && svg.parentNode.className === 'thejawn-face-canvas-host'),
+				paints: box ? box.paints : 0,
+				covered: coveredPixels(),
+				style: svg.getAttribute('data-style'),
+				noVectorFace: !stage.querySelector('use[id^="thejawn-body"]') && !stage.querySelector('[id^="thejawn-eyes"]') && !stage.querySelector('[id^="thejawn-arms"]') && !stage.querySelector('[id^="thejawn-mouth-rim"]'),
+				outfits: stage.querySelectorAll('g[data-outfit]').length,
+				svgImage: !!stage.querySelector('image')
+			});
+		}
+		var tries = 0;
+		(function wait() {
+			if ((coveredPixels() > 1000 && box && box.paints > 1) || ++tries > 60) { finish(); return; }
+			setTimeout(wait, 30);
+		})();
+	} catch (e) { report({ error: String(e && e.stack || e) }); }
+})();
+JS
+	my $html = '<!doctype html><html><head><meta charset="utf-8"><style>'
+			. 'html,body{margin:0;background:#fff}'
+			. '#raster-stage{width:200px;height:240px}'
+			. '#raster-stage svg,#raster-stage canvas{display:block;width:100%;height:100%}'
+			. '</style></head><body>'
+			. '<div id="raster-stage">' . ($raster_svg // '') . '</div>'
+			. '<pre id="raster-smoke"></pre>'
+			. '<script>' . $canvas . '</script>'
+			. '<script>' . $face . '</script>'
+			. '<script>' . $raster_smoke . '</script>'
+			. '</body></html>';
+	my $dir = tempdir(CLEANUP => 1);
+	my $page = "$dir/raster.html";
+	open my $rfh, '>', $page or die "$page: $!\n";
+	print $rfh $html;
+	close $rfh;
+	local $SIG{ALRM} = sub { die "chromium timed out\n" };
+	alarm 30;
+	my $out = eval {
+		`"$chrome" --headless --disable-gpu --no-sandbox --disable-dev-shm-usage --hide-scrollbars --force-device-scale-factor=1 --window-size=400,480 --virtual-time-budget=4000 --dump-dom "file://$page" 2>/dev/null`;
+	};
+	my $timed_out = $@ ? 1 : 0;
+	alarm 0;
+	my $status = $? >> 8;
+	my ($rjson) = defined($out) ? ($out =~ /<pre id="raster-smoke">(.*?)<\/pre>/s) : ();
+	ok(!$timed_out && defined($rjson), 'the raster smoke page reports a result')
+		or diag("status=$status timeout=$timed_out " . substr(defined($out) ? $out : '', 0, 400));
+	my $rd = defined($rjson) ? eval { JSON::PP->new->decode($rjson) } : undef;
+	my $r = ref $rd eq 'HASH' ? $rd : {};
+	ok($r->{canvas} ? 1 : 0, 'the raster rig attaches a canvas')
+		or diag(JSON::PP->new->canonical->encode($r));
+	ok($r->{wrapper} ? 1 : 0, 'and sits in the canvas host wrapper');
+	ok(($r->{covered} || 0) > 1000, 'the <image> layer is decoded and painted onto the canvas (' . ($r->{covered} // 0) . ' covered px)');
+	ok(($r->{paints} || 0) > 1, 'the decoded bitmap repainted the still frame (' . ($r->{paints} // 0) . ' paints)');
+	ok(($r->{style} // '') eq 'raster', 'data-style reads raster');
+	ok($r->{noVectorFace} ? 1 : 0, 'no vector body, eyes or arms are in the raster rig');
+	ok(($r->{outfits} || 0) >= 1, 'the raster rig keeps the outfit group');
+	ok($r->{svgImage} ? 1 : 0, 'the SVG keeps the <image> layer for the live fallback');
+}
 
 done_testing();

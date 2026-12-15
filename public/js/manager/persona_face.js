@@ -1054,6 +1054,13 @@ function thejawnFaceCanvasRebuild(svg) {
 	}
 	box.params = null;
 	box.opts = null;
+	/* Raster layers decode after the model is built; repaint when a bitmap
+	   finishes (the frame loop would wait for its next tick otherwise). */
+	if (box.model) {
+		box.model.onImageReady = function () {
+			if (box.params && !box.suspended) { thejawnFaceCanvasPaintFrame(svg, null, null); }
+		};
+	}
 }
 
 /* Swap transitions draw their theatre (a door, bubbles, sparks, puffs, the
@@ -1133,6 +1140,9 @@ function thejawnFaceCanvasAttach(svg) {
 		params: null, opts: null, resizer: null, mutations: null, intersection: null
 	};
 	svg.__thejawnCanvas = box;
+	model.onImageReady = function () {
+		if (box.params && !box.suspended) { thejawnFaceCanvasPaintFrame(svg, null, null); }
+	};
 	if (typeof ResizeObserver === 'function') {
 		try {
 			box.resizer = new ResizeObserver(function () { thejawnFaceCanvasMeasure(svg); });

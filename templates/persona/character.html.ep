@@ -48,6 +48,12 @@
    my $accessories_attr = join(',', @accessory_names);
    my $name = defined $ch->{name} && !ref $ch->{name} ? $ch->{name} : 'Jawn';
    my $cid = defined $ch->{id} && !ref $ch->{id} ? $ch->{id} : 'jawn';
+   # "raster" is a painted character (style => "raster"): its slots carry raw
+   # SVG made of <image> layers and the vector body, mouth, eyes, brows, wash
+   # and arm parts are omitted, so the painted art is only painted by the
+   # canvas (or the SVG fallback) and never overdrawn with cartoon features.
+   my $style = (defined $ch->{style} && !ref $ch->{style} && lc $ch->{style} eq 'raster') ? 'raster' : 'vector';
+   my $raster = $style eq 'raster' ? 1 : 0;
    my $decor = defined $ch->{decor} && !ref $ch->{decor} ? $ch->{decor} : '';
    my $decor_back = defined $ch->{decor_back} && !ref $ch->{decor_back} ? $ch->{decor_back} : '';
    my $decor_front = defined $ch->{decor_front} && !ref $ch->{decor_front} ? $ch->{decor_front} : '';
@@ -83,7 +89,7 @@
 %>
 <svg id="thejawn-face" class="thejawn-face" viewBox="0 0 200 240"
      role="img" aria-label="<%= $name %>" data-mood="calm"
-     data-outfit="<%= $default %>" data-character="<%= $cid %>"
+     data-outfit="<%= $default %>" data-character="<%= $cid %>" data-style="<%= $style %>"
      data-default-outfit="<%= $default %>" data-outfits="<%= $outfits_attr %>"
      data-accessories="<%= $accessories_attr %>"
      preserveAspectRatio="xMidYMid meet"
@@ -129,6 +135,16 @@
 	         fill="url(#thejawn-ground-shade)" pointer-events="none"/>
 
 	<g id="thejawn-rig">
+<% if ($raster) { %>
+		<%# Raster rig: the painted art lives in decor_back / decor / decor_front
+		    (and clothes / accessories) as raw SVG, usually <image> layers in the
+		    200x240 viewBox. No vector body, mouth, eyes, brows, wash or arms are
+		    emitted; the painted layers carry them. The whole-rig transform,
+		    outfits, accessory, weather and swap transitions still run. %>
+<%== $decor_back %>
+<%== $decor %>
+<%== $decor_front %>
+<% } else { %>
 		<%# 0. Parts behind the body: a tail, the sun's rays, long hair. %>
 <%== $decor_back %>
 		<%# 1. The character's silhouette. The mask cuts the mouth counter through it. %>
@@ -209,6 +225,7 @@
 				      stroke-linecap="round" opacity="0.5"/>
 			</g>
 		</g>
+<% } %>
 
 		<%# 6. The clothes. One group per outfit, keyed by data-outfit, so the rig
 		    can rotate them exactly as it rotates Jawn's wardrobe. The default is
@@ -234,7 +251,9 @@
 
 		<%# 8. Arms, slung down at rest and raised together by persona_face.js.
 		    Each character supplies its own sleeve path, pivot, open angle and
-		    colours; the defaults are the original Jawn arms. %>
+		    colours; the defaults are the original Jawn arms. Raster characters
+		    have no vector arms group; their arms are painted layers. %>
+<% if (!$raster) { %>
 		<g id="thejawn-arms" opacity="0" pointer-events="none">
 <% for my $side (qw(left right)) { my $a = $arm{$side}; %>
 			<g id="thejawn-arm-<%= $side %>" data-arm-pivot="<%= $a->{pivot_x} %> <%= $a->{pivot_y} %>" data-arm-open="<%= $a->{open} %>">
@@ -247,5 +266,6 @@
 			</g>
 <% } %>
 		</g>
+<% } %>
 	</g>
 </svg>

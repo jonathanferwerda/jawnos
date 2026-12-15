@@ -63,10 +63,14 @@ sub _guide_character_read {
 		$data = eval { JSON::PP->new->utf8->decode($raw) };
 	}
 	# A character is only usable when its art is a hash carrying the pieces the
-	# template and persona_face.js address by id. Anything else is Jawn.
+	# template and persona_face.js address by id. A vector character needs a
+	# body_path silhouette; a raster character (style "raster", art as <image>
+	# layers) does not. Anything else is Jawn.
+	my $raster = (ref $data eq 'HASH' && defined $data->{style} && !ref $data->{style}
+		&& lc $data->{style} eq 'raster') ? 1 : 0;
 	if (ref $data ne 'HASH'
-		|| !defined $data->{body_path} || ref $data->{body_path}
-		|| $data->{body_path} !~ /\S/
+		|| (!$raster && (!defined $data->{body_path} || ref $data->{body_path}
+			|| $data->{body_path} !~ /\S/))
 		|| ref $data->{clothes} ne 'HASH'
 		|| !defined $data->{clothes}{plain} || ref $data->{clothes}{plain}
 		|| $data->{clothes}{plain} !~ /\S/) {

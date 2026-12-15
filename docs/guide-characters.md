@@ -226,6 +226,42 @@ Known limitations: the canvas compiler covers the rig's SVG subset (shapes,
 attributes); `<text>`, `<image>`, patterns, filters and CSS stylesheet rules
 are not compiled (the rigs avoid them by contract).
 
+## Raster characters
+
+A character can be painted instead of vector: `"style": "raster"` in its data
+file. The rig is the same SVG skeleton and the same engine, but the art arrives
+as raw SVG layers that are usually `<image>` elements in the 200×240 viewBox
+(PNG, `x`/`y`/`width`/`height`). `character.html.ep` emits only `decor_back`,
+`decor`, `decor_front`, the `data-outfit` groups, `#thejawn-weather` and the
+`data-accessory` groups; the vector body, mouth fill and rim, teeth, eyes,
+brows, wash and arms are left out, so painted art is never overdrawn with
+cartoon features. The loader (`GuideCharacters.pm`) still requires
+`clothes.plain`, but a raster character needs no `body_path`. The root `<svg>`
+carries `data-style="raster"` (vector characters carry `data-style="vector"`).
+
+`persona_canvas.js` compiles `<image>` into an image node beside the path
+shapes: groups, outfit/accessory/weather visibility, `data-motion`, transforms,
+clips, masks and opacity all apply as they do to vector nodes, and the paint
+step blits the bitmap into its box with `drawImage`. Bitmaps load
+asynchronously and are cached by resolved `src` across models; when one
+finishes, every model using it repaints through `model.onImageReady`
+(`thejawnFaceCanvasPaintFrame` with the last params), so a still face picks up
+its layers too. A missing or undecodable bitmap is skipped, not fatal, and the
+SVG fallback paints the same `<image>` natively.
+
+`face_cairo.py` paints `<image>` the same way: `href` may be a
+`data:image/png;base64,...` URI, an absolute path, or a path relative to
+`asset_root` (`state["asset_root"]` or `JAWNOS_FACE_ASSET_ROOT`), and the
+bitmap stretches into the x/y/width/height box (pixel size when both are
+omitted). Non-PNG formats are skipped.
+
+The first raster art is Froggoli's painted base
+(`public/images/characters/froggoli/base.png`, 600×720, three times the
+viewBox). It is one flattened layer so far: the whole-rig motion, daily
+outfit, accessory, weather and swap transitions run, while gaze, blink, mouth
+and arm acts wait for the split layers (their vector parts are intentionally
+absent from a raster rig).
+
 ## Source art and clipped edges
 
 The originals live in `public/images/make believe/` (Strawbeery is

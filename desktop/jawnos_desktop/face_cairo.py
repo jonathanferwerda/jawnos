@@ -45,13 +45,18 @@ Optional extras used by the JS rig are also understood: ``pupil`` (scale),
 ``lid_droop``, ``eye_narrow``, ``brow_raise``, ``valence``, ``furrow``,
 ``arms``, ``arm_wave`` and ``color_temperature``.
 
+``asset_root="/path/to/public"`` (or the ``JAWNOS_FACE_ASSET_ROOT`` environment
+variable) is where relative ``<image href>`` layer paths resolve; an absolute
+path or a ``data:image/png;base64,...`` URI needs no root.
+
 Supported SVG subset
 --------------------
 
 ``defs``, ``g``, ``use`` (``href`` with ``xlink:href`` fallback), ``path``
 (M/m L/l H/h V/v C/c S/s Q/q T/t A/a Z/z, arcs converted to cubic Beziers),
-``ellipse``, ``circle``, ``rect`` (with ``rx``/``ry``), ``line``, ``polyline``
-and ``polygon``. Transforms ``translate``, ``rotate`` (with centre), ``scale``,
+``ellipse``, ``circle``, ``rect`` (with ``rx``/``ry``), ``line``, ``polyline``,
+``polygon`` and ``image`` (PNG layers for raster characters: a data URI, an
+absolute path, or a path under ``asset_root``). Transforms ``translate``, ``rotate`` (with centre), ``scale``,
 ``matrix``, ``skewX``/``skewY``. Presentation attributes and inline ``style``:
 ``fill``, ``stroke``, ``stroke-width``, ``stroke-linecap``, ``stroke-linejoin``,
 ``stroke-miterlimit``, ``stroke-dasharray``, ``stroke-dashoffset``,
@@ -64,7 +69,7 @@ cuts out, e.g. ``#thejawn-mouth-mask``). ``linearGradient`` and
 ``radialGradient`` support stops, ``gradientUnits`` (default
 ``objectBoundingBox`` and ``userSpaceOnUse``) and stop opacity.
 
-Not implemented: text, images, filters, patterns, CSS stylesheets/classes,
+Not implemented: text, non-PNG image formats, filters, patterns, CSS stylesheets/classes,
 objectBoundingBox mask/clip regions (they fall back to the viewBox rect),
 gradientTransform, SMIL/CSS animation and live secondary motion. Unknown
 elements are skipped rather than drawn wrongly.
@@ -76,7 +81,10 @@ CLI::
 """
 
 import argparse
+import base64
+import io
 import math
+import os
 import re
 import sys
 import xml.etree.ElementTree as ET
@@ -145,7 +153,7 @@ _DEFAULT_STYLE = {
 _SKIP_TAGS = frozenset((
     "defs", "mask", "clipPath", "linearGradient", "radialGradient", "stop",
     "symbol", "style", "title", "desc", "metadata", "script", "pattern",
-    "filter", "marker", "text", "tspan", "image", "foreignObject",
+    "filter", "marker", "text", "tspan", "foreignObject",
 ))
 
 
@@ -724,6 +732,12 @@ class _Renderer:
         self.ids = {}
         self._keepalive = []
         self._mask_cache = {}
+        self._image_cache = {}
+        # <image href> resolution: a data:image/png URI, an absolute path, or
+        # a path relative to the asset root (state["asset_root"], or
+        # JAWNOS_FACE_ASSET_ROOT, or the current directory).
+        self.asset_root = str(self.state.get("asset_root")
+                              or os.environ.get("JAWNOS_FACE_ASSET_ROOT") or "")
         self.scale = 1.0
         self.view_w = VIEW_W
         self.view_h = VIEW_H
@@ -1325,6 +1339,71 @@ class _Renderer:
         elif tag in ("path", "ellipse", "circle", "rect", "line",
                      "polyline", "polygon"):
             self._draw_shape(ctx, el, style)
+        elif tag == "image":
+            self._draw_image(ctx, el, style)
+
+    # ---- raster layers -----------------------------------------------------
+
+    def _image_surface(self, href):
+        href = (href or "").strip()
+        if not href:
+            return None
+        if href in self._image_cache:
+            return self._image_cache[href]
+        surface = None
+        try:
+            if href.startswith("data:"):
+                head, _, payload = href.partition(",")
+                if ";base64" in head:
+                    surface = cairo.ImageSurface.create_from_png(
+                        io.BytesIO(base64.b64decode(payload)))
+            else:
+                path = href[7:] if href.startswith("file://") else href
+                if not os.path.isabs(path):
+                    path = os.path.join(self.asset_root, path.lstrip("/"))
+                surface = cairo.ImageSurface.create_from_png(path)
+        except Exception:
+            surface = None
+        self._image_cache[href] = surface
+        return surface
+
+    def _draw_image(self, ctx, el, style):
+        """Paint an <image> layer (a raster character's painted art).
+
+        href is read whole (not through _href, which strips use-fragment
+        '#'). The bitmap stretches into the x/y/width/height box, the same
+        box persona_canvas.js draws with drawImage; when both are omitted the
+        bitmap keeps its pixel size. Clips, masks, opacity and transforms are
+        applied by _render_element around this call.
+        """
+        href = _attr(el, "href")
+        if href is None:
+            href = el.attrib.get(_XLINK_HREF)
+        surface = self._image_surface(href or "")
+        if surface is None:
+            return
+        iw = surface.get_width()
+        ih = surface.get_height()
+        if iw <= 0 or ih <= 0:
+            return
+        w_attr = _attr(el, "width")
+        h_attr = _attr(el, "height")
+        w = _number(w_attr, iw) if w_attr is not None else iw
+        h = _number(h_attr, ih) if h_attr is not None else ih
+        if w <= 0 or h <= 0:
+            return
+        x = _number(_attr(el, "x"))
+        y = _number(_attr(el, "y"))
+        ctx.save()
+        try:
+            ctx.translate(x, y)
+            ctx.scale(w / iw, h / ih)
+            ctx.set_source_surface(surface, 0, 0)
+            pattern = ctx.get_source()
+            pattern.set_filter(cairo.FILTER_GOOD)
+            ctx.paint()
+        finally:
+            ctx.restore()
 
     def _render_element(self, ctx, el, parent_style, depth=0):
         if depth > 40:

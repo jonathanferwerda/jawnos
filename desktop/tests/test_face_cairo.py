@@ -6,8 +6,11 @@ librsvg or display.
 # tests-for: desktop/jawnos_desktop/face_cairo.py desktop/jawnos_desktop/widget.py
 """
 
+import base64
+import io
 import os
 import sys
+import tempfile
 import unittest
 
 import cairo
@@ -260,6 +263,49 @@ class FaceCairoTest(unittest.TestCase):
         # Froggoli's authored tongue is opacity=0; it must stay hidden.
         full = face_cairo.render_surface(self.froggoli, None, 200, 240)
         self.assertEqual(full.get_width(), 200)
+
+    def _png_data_uri(self, rgba=(0.9, 0.1, 0.2, 1.0), width=8, height=8):
+        surface = cairo.ImageSurface(cairo.FORMAT_ARGB32, width, height)
+        ctx = cairo.Context(surface)
+        ctx.set_source_rgba(*rgba)
+        ctx.paint()
+        buf = io.BytesIO()
+        surface.write_to_png(buf)
+        return ("data:image/png;base64,"
+                + base64.b64encode(buf.getvalue()).decode("ascii"))
+
+    def test_image_layers_paint_data_uris_into_their_box(self):
+        uri = self._png_data_uri()
+        svg = ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 240">'
+               '<image href="%s" x="40" y="60" width="60" height="80"/></svg>' % uri)
+        surface = face_cairo.render_surface(svg, None, 200, 240)
+        r, g, b, a = pixel(surface, 70, 100)
+        self.assertEqual(a, 255)
+        self.assertGreater(r, 200)
+        self.assertLess(g, 60)
+        # Outside the x/y/width/height box (and the viewBox) is background.
+        self.assertEqual(pixel(surface, 130, 100)[3], 0)
+        self.assertEqual(pixel(surface, 10, 10)[3], 0)
+
+    def test_image_layers_resolve_asset_root_and_skip_misses(self):
+        raw = base64.b64decode(
+            self._png_data_uri(rgba=(0.1, 0.3, 0.9, 1.0)).split(",", 1)[1])
+        with tempfile.TemporaryDirectory() as tmp:
+            os.makedirs(os.path.join(tmp, "layers"))
+            with open(os.path.join(tmp, "layers", "base.png"), "wb") as handle:
+                handle.write(raw)
+            svg = ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 240">'
+                   '<image href="layers/base.png" x="0" y="0" width="100" height="100"/>'
+                   '<image href="layers/missing.png" x="100" y="100" width="100" height="100"/>'
+                   '</svg>')
+            # The real PNG under asset_root paints; the missing one is skipped
+            # without raising.
+            surface = face_cairo.render_surface(svg, {"asset_root": tmp}, 200, 240)
+            r, g, b, a = pixel(surface, 10, 10)
+            self.assertEqual(a, 255)
+            self.assertGreater(b, 180)
+            self.assertEqual(pixel(surface, 150, 50)[3], 0)
+            self.assertEqual(pixel(surface, 150, 150)[3], 0)
 
     def test_widget_prefers_cairo_and_keeps_librsvg_fallback(self):
         source = read(WIDGET_PY)
