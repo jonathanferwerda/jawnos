@@ -3,8 +3,9 @@
 #            A gesture's slots are preserved through create, approve, merge and
 #            the active read; the executor fills a value slot and refuses a
 #            missing value or another app's gesture. The prompt lists only the
-#            app's gestures. consult_coding asks the Coding agent (read/list/run,
-#            never write) and is screen-only.
+#            app's gestures. consult_coding asks the Coding agent with the full
+#            read-phase toolset and batched reads, never writes or files a
+#            proposal, and is screen-only.
 
 use strict;
 use warnings;
@@ -270,6 +271,41 @@ my $slot_spec = {
 	$r = subs::coding_consult('how do I switch theatre mode?');
 	like( $r->{'text'}, qr/music_list_view/, 'a plain prose answer is accepted' );
 	is( scalar @{ $r->{'steps'} }, 0, 'with no steps taken' );
+
+	# The consult carries the full read-phase prompt, sources and tools, and a
+	# batch of reads runs in one model call. A batch containing a write is
+	# refused whole before anything executes.
+	my @systems;
+	local *subs::evaluation_model_call_with_fallback = sub {
+		my ($m, $fb, $sys) = @_;
+		push @systems, $sys;
+		my $text = shift @replies;
+		return ($text, undef);
+	};
+	@replies = (
+		encode_json({ actions => [
+			{ action => 'list', path => 'docs' },
+			{ action => 'read', path => 'docs/agent-tools.md', limit => 2 },
+		] }),
+		encode_json({ action => 'done', text => 'batched answer' }),
+	);
+	$r = subs::coding_consult('what docs cover agent tools?');
+	ok( $r->{'ok'}, 'a batched consult completes' );
+	is( $r->{'text'}, 'batched answer', 'with the final answer' );
+	like( $systems[0], qr/read-only consultation/, 'the consult tells the Coding agent it is read-only' );
+	like( $systems[0], qr/Sources beyond the code/, 'and carries the wider JawnOS source map' );
+	like( $systems[0], qr/\{"action":"grep"/, 'and offers the read-only research tools' );
+	like( $r->{'steps'}->[0]->{'observation'}, qr/\[1\/2\]/, 'the batch answers arrive labelled together' );
+	@replies = (
+		encode_json({ actions => [
+			{ action => 'read', path => 'docs/agent-tools.md' },
+			{ action => 'write', path => 't/never.t', content => '# x' },
+		] }),
+		encode_json({ action => 'done', text => 'I did not write.' }),
+	);
+	my $b = subs::coding_consult('change the docs');
+	like( $b->{'steps'}->[0]->{'observation'}, qr/consultation does not write/,
+		'a batch with a write is refused whole before any read runs' );
 }
 
 # --------------------------------------------------------------- the client

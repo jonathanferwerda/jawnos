@@ -168,6 +168,8 @@ subtest 'sandbox does not offer the shell and refuses it' => sub {
 	like($guard, qr/is staged: the person sees the exact command/, 'and that a destructive command stages');
 	like($guard, qr/repair scripts or the app's own routes first/, 'and prefers the repair scripts for a database');
 	like($guard, qr/Never print a\s+secret/, 'and never print a secret');
+	like($guard, qr/sqlite3 -readonly/, 'and names the read-only live-database path for questions');
+	like($guard, qr/never write the database directly/, 'without inviting a database write');
 
 	my $off = help::coding_prompt('off');
 	like($off, qr/\{"action":"terminal","command"/, 'the off prompt lists the terminal too');
@@ -636,6 +638,8 @@ subtest 'a tool that is not offered is refused hard, and a second refusal stops 
 	is(&subs::coding_task_phase('check the log and fix the crash'), 'write',
 		'a task that says fix is a write task even when it also says check');
 	is(&subs::coding_task_phase('add a Reset row'), 'write', 'a new row is a write task');
+	is(&subs::coding_task_phase('audit the sync path'), 'read', 'an audit is a read-only task');
+	is(&subs::coding_task_phase('compare the two retry paths'), 'read', 'a comparison is a read-only task');
 
 	my $read = help::coding_prompt('sandbox', 'read');
 	unlike($read, qr/\{"action":"write"/, 'a read-only prompt does not list write');
@@ -648,6 +652,11 @@ subtest 'a tool that is not offered is refused hard, and a second refusal stops 
 	like($read, qr/\{"action":"run"/, 'and the check tool');
 	like($read, qr/\{"action":"done"/, 'and done');
 	like($read, qr/This is a read-only task/, 'and says the task is read-only');
+	like($read, qr/Sources beyond the code/, 'and maps the docs, help and repository index sources');
+	like($read, qr/docs\/AGENTS-notes\.md/, 'naming the deep notes');
+	like($read, qr/qa\/coding_night\/agent-index\.md/, 'and the generated repository map');
+	like($read, qr/cannot be answered from the repo in Sandbox/,
+		'and is honest that live data needs Guard or Off in Sandbox');
 	# The write/ship guidance is absent too, so no named tool is unavailable.
 	unlike($read, qr/Prefer patch to write/, 'the patch guidance is absent');
 	unlike($read, qr/Definition of done/, 'so is the ship checklist');

@@ -523,13 +523,20 @@ proposed gesture row a `request_tool` gesture would.
 
 - `consult_coding` is the Guide's fallback before a patch. When it does not know
   how the house does something - the words, the route or the control that would
-  carry it - it asks the Coding agent, which reads files, routes and functions
-  and answers with the control/anchor or the code location. It is read-only: it
+  carry it - it asks the Coding agent, which reads files, docs, the repository
+  index, routes and functions and answers with the control/anchor or the code
+  location. It runs the Coding agent's read-phase prompt and full read-only
+  toolset (list, read by range/symbol/outline, grep, git history, tests_for,
+  test, locate, help with schema/routes/list/index, semantic when enabled, run),
+  accepts a batch of up to six independent reads per model call, and has a
+  bounded ten-turn / 60k-token budget. It is read-only: every write, patch,
+  commit, bump, learn or agent verb is refused before any executor runs, it
   writes no file, files no `agent_tools` row and stages nothing. The Guide then
   uses a control on the screen (a page action or a gesture), tries a jawncode
   source first, and files a patch only when the language cannot express the
   change. It is offered on the screen
-  (`guide` and `associate`), not the watch.
+  (`guide` and `associate`), not the watch; Pen's `@Coding` sense uses the same
+  bounded consult.
 - Add a `request_tool` tool to `@gb::guide_tools` (`perl/gb/03_engines_and_tools.pl`)
   with args `words`, `app`, `effect`, `params`, `source`, `why`. It is a write.
 - Resolve it in `Manager::guide_verb_execute` (`lib/JawnOS/Manager/Part29.pm`):

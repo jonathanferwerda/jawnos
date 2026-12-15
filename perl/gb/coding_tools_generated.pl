@@ -54,7 +54,7 @@ our @coding_tools_generated = (
 	},
 	{
 		name => 'help',
-		desc => 'an app\'s facts from scripts/agent_help.pl: its sources, routes, tables and the tests that claim them',
+		desc => 'facts from scripts/agent_help.pl: an app\'s sources, routes, tables, capabilities and the tests that claim them ("app"); every table or one table\'s columns and indexes ("schema":true or "schema":"appointments"); an app\'s full route rows ("app":"budget","routes":true); every app/topic name ("list":true); or the compact repository map of apps, tables, routes, capabilities, helpers and firmware ("index":true)',
 		example => '{"action":"help","app":"coding"}',
 		surfaces => [qw(coding)],
 	},

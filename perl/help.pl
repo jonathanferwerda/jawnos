@@ -8065,6 +8065,25 @@ sub coding_tool_on_surface {
 	return scalar grep { $_ eq $surface } @$s;
 }
 
+# Where a question's answer lives, beyond the code itself. The Coding agent is
+# asked about more than fixes: a control, a flow, a table, a setting, a route,
+# a design decision or a piece of firmware. Naming the prose sources and the
+# generated repository index once in the stable prompt prefix saves the agent
+# from guessing or grepping blind for every topic.
+sub coding_sources_rule {
+	return <<'SRC';
+- Sources beyond the code: docs/*.md hold design, roadmap and flow notes
+  (docs/AGENTS-notes.md has the deep data model, flows and history;
+  docs/AGENTS-facts.md the quick facts); user-facing help prose is
+  perl/help/topics_*.pl; qa/coding_night/agent-index.md maps every app, table,
+  route, capability, helper and firmware target; schema is
+  database/schema.sql. For a topic question, read or grep those directly, use
+  help for one app's facts (and its schema/routes options), locate for a name,
+  and semantic for a plain-words match. Do not answer a "how does JawnOS work"
+  question from guesswork when one of these sources can confirm it.
+SRC
+}
+
 # The Coding agent's prompt: the JawnOS Guide's self-healing half. It reads and
 # writes the repo, runs the release routine and ships - one JSON object per turn
 # (one action, or one batch of read-only actions), from @gb::coding_tools. Kept
@@ -8128,6 +8147,19 @@ TXT
   report `miss --found <path:line>`. Before changing the locator, run
   `perl scripts/where_audit.pl --prompt` and fix what it names.
 TXT
+	$rules .= &coding_sources_rule();
+	if ($access eq 'off' || $access eq 'guard') {
+		$rules .= "- For a question about the live house - its own records, settings, logs or a\n"
+			. "  running window - read ./database/jawnos.db with `sqlite3 -readonly` and a\n"
+			. "  SELECT through terminal (never write the database directly), or use an\n"
+			. "  app's own read route/audit script; use webui and screen for logs and the\n"
+			. "  current UI.\n";
+	}
+	else {
+		$rules .= "- A question about the live house's own records, settings, logs or screen\n"
+			. "  cannot be answered from the repo in Sandbox: say Guard or Off access is\n"
+			. "  needed instead of guessing, unless a read-only audit script answers it.\n";
+	}
 	# The batch paragraph's "send these alone" list is built from the offer, so
 	# it names no tool this run cannot use.
 	my @alone = grep { $offer->{$_} } qw(patch write run test say done agent terminal commit bump learn);

@@ -272,6 +272,18 @@ subtest 'locate and help call the repo scripts' => sub {
 		'help asks for an app');
 	like(act({ action => 'help', app => 'Coding' }), qr/^refused:/,
 		'help refuses a non-app name');
+	like(act({ action => 'help', schema => 1 }), qr/HELP: --schema$/,
+		'help schema true lists every table');
+	like(act({ action => 'help', schema => 'appointments' }),
+		qr/HELP: --schema=appointments$/, 'help schema names one table');
+	like(act({ action => 'help', schema => 'bad name' }), qr/^refused:/,
+		'help schema refuses a bad table name');
+	like(act({ action => 'help', app => 'budget', routes => 1 }),
+		qr/HELP: --routes budget$/, 'help routes asks for the full route rows');
+	like(act({ action => 'help', list => 1 }), qr/HELP: --list$/,
+		'help list names every app and topic');
+	like(act({ action => 'help', index => 1 }), qr/HELP: --index$/,
+		'help index prints the repository map');
 };
 
 # --- semantic ranks the code index and bundles the best match ---------------

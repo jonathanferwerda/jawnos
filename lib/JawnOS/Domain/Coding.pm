@@ -1738,7 +1738,7 @@ sub coding_conversation_auto_approve {
 # names a tool it may not use (and the prefix is smaller). A task that names any
 # change verb is a write task even when it also says "check".
 our @CODING_WRITE_WORDS = qw(fix change add remove rename update implement build make write patch commit ship land refactor move delete create bump repair set install enable disable revert correct replace);
-our @CODING_READ_WORDS = qw(where what which who when why how explain tell show list find locate read review investigate summarise summarize describe check inspect look search trace);
+our @CODING_READ_WORDS = qw(where what which who when why how explain tell show list find locate read review audit assess evaluate compare explore understand clarify investigate summarise summarize describe check inspect look search trace verify);
 
 sub coding_task_phase {
 	my ($task, $prev_phase) = @_;

@@ -205,11 +205,13 @@ only starts it:
 
 - **The Guide asks how first.** `consult_coding` is the fallback before a patch:
   when the Guide does not know how the house does something, it asks the Coding
-  agent, which reads files, routes and functions and answers with the
-  control/anchor or the code location. It writes nothing and files no row. The
-  Guide then uses a control on the screen (a page action or a gesture) or, only
-  when the answer shows the code must change, files a patch. It is offered on
-  the screen, not the watch.
+  agent, which uses the Coding agent's read-phase prompt and full read-only
+  toolset - files, docs, the repository index, schema/routes/help, history,
+  tests, locate, semantic and batched reads - and answers with the
+  control/anchor or the code location. It writes nothing, files no row and
+  refuses a batch that contains a write. The Guide then uses a control on the
+  screen (a page action or a gesture) or, only when the answer shows the code
+  must change, files a patch. It is offered on the screen, not the watch.
 - **The Guide asks.** Asked for an ability it does not have, the Guide files a
   **proposal** - the words the person used, the app, the expected effect, the
   parameters and why - and says it has asked the Coding agent. It never claims

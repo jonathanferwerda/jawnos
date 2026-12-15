@@ -528,10 +528,12 @@ sub coding_propose_execute {
 	return 'unknown action: ' . $a;
 }
 
-# One bounded consultation: the Guide asks the Coding agent how the house does
-# something. The agent may list and read files and run the read-only checks, but
-# it can never write or propose a file. Returns the answer, the steps it took and
-# the model it used.
+# One bounded consultation: the Guide (or a Pen room) asks the Coding agent how
+# the house does something. It is the read-only research counterpart of a coding
+# conversation: the same read-phase prompt, the same read-only tools and the
+# same batched reads, but it never writes, patches, commits, files a proposal or
+# changes an agent_tools row. Returns the answer, the steps it took and the
+# model it used.
 sub coding_consult {
 	my ($question, %opts) = @_;
 	$question = defined $question ? "$question" : '';
@@ -542,23 +544,68 @@ sub coding_consult {
 	my $ai_start = { calls => $ai_tokens->{'calls'}, in => $ai_tokens->{'in'}, out => $ai_tokens->{'out'} };
 	# a fallback model's stand-down notice must not speak from this fork
 	local $say_quiet = 1;
-	my $system = "You are the JawnOS Coding agent. The Guide asks how the house does something. "
-		. "Answer concretely: name the file/route/function/control and the steps. "
-		. "You may list/read files and run the read-only checks. Never write or propose files. "
-		. "Reply with one JSON action at a time; finish with done and a short answer.";
+	# Use the real Coding agent prompt and read-phase tool list when the Manager
+	# side is loaded (always true for the Guide and Pen workers). The fallback
+	# keeps the older minimal loop usable in isolation/tests.
+	my $base = eval { &help::coding_prompt('sandbox', 'read') } // '';
+	my $system;
+	if (length $base) {
+		$system = "You are the JawnOS Coding agent answering a question asked by the Guide or Pen. "
+			. "This is a read-only consultation: inspect the code, docs and data it exposes and answer concretely "
+			. "(name the file/route/function/control and the steps); never write, edit, patch, commit, file a proposal "
+			. "or claim to change anything.\n\n" . $base;
+	}
+	else {
+		$system = "You are the JawnOS Coding agent. The Guide asks how the house does something. "
+			. "Answer concretely: name the file/route/function/control and the steps. "
+			. "You may list/read files and run the read-only checks. Never write or propose files. "
+			. "Reply with one JSON action at a time; finish with done and a short answer.";
+	}
 	my $protocols = &coding_protocols_text();
 	$system .= "\n\nCodebase protocols (follow these):\n" . $protocols . "\n" if length $protocols;
+	my $folder = eval { &error_watch_repo() } // '';
+	$system .= "\nWorking folder: $folder.\n" if length $folder;
 	my @lines = ('THE GUIDE ASKS:', $question);
 	my $app = $opts{'app'} // '';
 	push @lines, 'APP: ' . $app if defined $app && !ref $app && length $app;
 	my $context = $opts{'context'} // '';
 	push @lines, 'CONTEXT: ' . $context if defined $context && !ref $context && length $context;
-	push @lines, 'Reply with the single next JSON action.';
+	push @lines, 'Reply with the single next JSON action (or an actions-batch of independent reads).';
 	my %staged;
 	my @steps;
 	my $final = '';
 	my $tries = 0;
-	while ($tries++ < 6) {
+	my $turn_max = 10;
+	my $token_cap = 60000;
+	# The exact read-phase offer: list, read, grep, git, tests_for, test, locate,
+	# help, semantic, run, say, done. A write verb is refused before it reaches
+	# any executor.
+	my %allowed = map { $_ => 1 } qw(list read grep git tests_for test locate help semantic run say done);
+	my %write_verbs = map { $_ => 1 } qw(write patch commit bump learn agent);
+	my $use_manager = (defined &Manager::coding_execute && defined &Manager::coding_path) ? 1 : 0;
+	my $refuse = sub {
+		my ($verb) = @_;
+		return 'refused: a consultation does not write' if $write_verbs{$verb};
+		return 'refused: a consultation is read-only and cannot use ' . $verb;
+	};
+	my $exec_one = sub {
+		my ($act) = @_;
+		$act = {} unless ref $act eq 'HASH';
+		my $verb = $act->{'action'} // '';
+		return $refuse->($verb) unless $allowed{$verb};
+		my $obs = eval {
+			if ($use_manager) {
+				&Manager::coding_execute(undef, $act, {}, { access => 'sandbox', phase => 'read' });
+			}
+			else {
+				&coding_propose_execute($act, \%staged, 1);
+			}
+		};
+		if ($@) { $obs = 'error: ' . $@; }
+		$obs = '' unless defined $obs;
+		return $obs;
+	};
+	while ($tries++ < $turn_max) {
 		my ($text, $err) = &subs::evaluation_model_call_with_fallback($model,
 			&subs::setting_grabber({ app => 'mail', setting => 'coding_assistant_fallback' }),
 			$system, join("\n", @lines), $thinking, 'coding_assistant');
@@ -566,11 +613,14 @@ sub coding_consult {
 			return { ok => 0, error => 'the model could not be reached: ' . ($err || 'no answer') };
 		}
 		my $action = eval { decode_json $text };
-		unless ($action && $action->{'action'}) {
+		unless (ref $action eq 'HASH' && (($action->{'action'} // '') ne '' || ref $action->{'actions'} eq 'ARRAY')) {
 			if ($text =~ /```(?:json)?\s*(.*?)\s*```/s) { $action = eval { decode_json $1 }; }
-			if (!($action && $action->{'action'}) && $text =~ /(\{.*\})/s) { $action = eval { decode_json $1 }; }
+			if (!(ref $action eq 'HASH' && (($action->{'action'} // '') ne '' || ref $action->{'actions'} eq 'ARRAY'))
+				&& $text =~ /(\{.*\})/s) {
+				$action = eval { decode_json $1 };
+			}
 		}
-		unless ($action && $action->{'action'}) {
+		unless (ref $action eq 'HASH' && (($action->{'action'} // '') ne '' || ref $action->{'actions'} eq 'ARRAY')) {
 			# A plain answer long enough to be the reply is the reply; a
 			# stub (a bare "done" in a fence) is nudged back into protocol
 			# instead of being filed as the answer.
@@ -582,17 +632,60 @@ sub coding_consult {
 			push @lines, 'OBSERVATION: that was not a JSON action and not an answer. Reply with the single next JSON action, or finish with {"action":"done","text":"<the short answer>"}';
 			next;
 		}
-		my $obs = &coding_propose_execute($action, \%staged, 1);
+		my $obs = '';
+		if (ref $action->{'actions'} eq 'ARRAY') {
+			my $list = $action->{'actions'};
+			my $bad = '';
+			if (!@{$list}) { $bad = 'refused: an actions-batch needs at least one action'; }
+			elsif (@{$list} > 6) { $bad = 'refused: a batch carries at most 6 actions; split the rest into the next turn'; }
+			else {
+				foreach my $sub (@{$list}) {
+					if (ref $sub ne 'HASH') { $bad = 'refused: every batch item must be an action object'; last; }
+					if (defined $sub->{'actions'}) { $bad = 'refused: a batch cannot nest another batch'; last; }
+					my $verb = $sub->{'action'} // '';
+					if (!length $verb) { $bad = 'refused: a batch item has no "action" verb'; last; }
+					if (!$allowed{$verb} || $verb eq 'say' || $verb eq 'done') {
+						$bad = $refuse->($verb);
+						last;
+					}
+				}
+			}
+			if (length $bad) {
+				$obs = $bad;
+			}
+			else {
+				my @items;
+				foreach my $i (0 .. $#{$list}) {
+					my $sobs = $exec_one->($list->[$i]);
+					push @items, { action => $list->[$i], obs => $sobs };
+				}
+				if (defined &subs::coding_batch_combine) {
+					$obs = &subs::coding_batch_combine(\@items);
+				}
+				else {
+					my $n = scalar @items;
+					$obs = join("\n\n", map {
+						'[' . ($_ + 1) . "/$n] " . (($items[$_]{'action'}{'action'} // '')) . "\n" . $items[$_]{'obs'}
+					} 0 .. $#items) . "\n";
+				}
+			}
+		}
+		else {
+			my $verb = $action->{'action'} // '';
+			$obs = $exec_one->($action);
+			if ($verb eq 'done' || $verb eq 'say') {
+				$final = defined $action->{'text'} && !ref $action->{'text'} ? "$action->{'text'}" : '';
+				$final =~ s/^\s+|\s+$//g;
+			}
+		}
 		push @steps, { action => $action, observation => $obs };
 		push @lines, 'ACTION: ' . encode_json($action);
 		push @lines, 'OBSERVATION: ' . $obs;
-		if ($action->{'action'} eq 'done' || $action->{'action'} eq 'say') {
-			$final = defined $action->{'text'} && !ref $action->{'text'} ? "$action->{'text'}" : '';
-			$final =~ s/^\s+|\s+$//g;
+		if (($action->{'action'} // '') eq 'done' || ($action->{'action'} // '') eq 'say') {
 			last if length $final;
 			push @lines, 'OBSERVATION: done needs its answer: finish again with {"action":"done","text":"<the short answer>"}';
 		}
-		if (($ai_tokens->{'in'} + $ai_tokens->{'out'}) - ($ai_start->{'in'} + $ai_start->{'out'}) > 40000) {
+		if (($ai_tokens->{'in'} + $ai_tokens->{'out'}) - ($ai_start->{'in'} + $ai_start->{'out'}) > $token_cap) {
 			$final = "stopped: this run's token cap";
 			last;
 		}

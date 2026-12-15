@@ -81,9 +81,18 @@ working tree vs HEAD; the pre-push hook still runs the full suite.
   run's touched set with its uncommitted files, so the verifier and the commit include work a
   previous run left behind; the primary checkout and a person's own repo are not swept in.
   per-call ledger records the cached share of the input (`ai_spend.tokens_cached`), so a run's cache
-  hit rate is read from the same table. Investigates with read-only tools — path-scoped `grep`,
-  `git` diff/show/blame/log, `where.pl`/`agent_help.pl` (`locate`/`help`) and `tests_for`/`test` —
-  and one `terminal` verb when the conversation's **Access** is Guard or Off. The levels are
+  hit rate is read from the same table. Its read phase is also the question-answering
+  surface for every JawnOS topic: the stable prompt names the prose and map sources
+  (`docs/*.md`, `docs/AGENTS-notes.md`, `docs/AGENTS-facts.md`, `perl/help/topics_*.pl`,
+  `qa/coding_night/agent-index.md`, `database/schema.sql`) beside the code locators.
+  Investigates with read-only tools — path-scoped `grep`,
+  `git` diff/show/blame/log, `where.pl`/`agent_help.pl` (`locate`/`help`; `help`
+  also takes `schema`, `routes`, `list` and `index`), `semantic` when the code index
+  is enabled, and `tests_for`/`test` —
+  and one `terminal` verb when the conversation's **Access** is Guard or Off.
+  The Guide's `consult_coding` (and Pen's `@Coding` sense) uses this same read-phase
+  prompt and read-only toolset in a bounded batched loop, refusing writes before any
+  executor; see `docs/agent-tools.md`. The levels are
   **Sandbox** (the repo tools only), **Guard** (a shell on the machine the conversation runs on;
   a command that could destroy something is staged with its reason and runs only on the person's
   yes — the OpenCode/Zed kind) and **Off** (a shell with no guard). Guard and Off also add the
@@ -144,7 +153,7 @@ the same change.
 | `grep` | `grep` |
 | `git` (diff/show/blame/log) | `git` through the shell |
 | `tests_for`, `test` | `perl scripts/tests_for.pl`, `perl scripts/run_tests.pl` |
-| `locate`, `help` | `perl scripts/where.pl`, `perl scripts/agent_help.pl` |
+| `locate`, `help` (`schema`, `routes`, `list`, `index`) | `perl scripts/where.pl`, `perl scripts/agent_help.pl` |
 | `semantic` | `perl scripts/code_index.pl --query` |
 | `write`, `patch` | `write`, `edit` |
 | `run` (closed whitelist) | the shell (unrestricted) |

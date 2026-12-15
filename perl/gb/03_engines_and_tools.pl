@@ -499,7 +499,7 @@ our @coding_tools_fallback = (
 	{ name => 'locate', example => '{"action":"locate","name":"coding_execute","body":true}',
 		desc => 'find where a helper, route, help topic or file lives with scripts/where.pl; "body":true includes the declaration body. Ask this before grepping. Batchable with other independent reads' },
 	{ name => 'help', example => '{"action":"help","app":"coding"}',
-		desc => 'an app\'s facts from scripts/agent_help.pl: its sources, routes, tables and the tests that claim them' },
+		desc => 'facts from scripts/agent_help.pl: an app\'s sources, routes, tables, capabilities and the tests that claim them ("app"); every table or one table\'s columns and indexes ("schema":true or "schema":"appointments"); an app\'s full route rows ("app":"budget","routes":true); every app/topic name ("list":true); or the compact repository map of apps, tables, routes, capabilities, helpers and firmware ("index":true)' },
 	{ name => 'semantic', example => '{"action":"semantic","query":"where the companion chooses his usual desktop spot"}',
 		desc => 'a first move for a change described in plain words ("add a Reset row to his right-click menu"): give it that sentence and it ranks source symbols by meaning, then returns the best match\'s code, the tests that observe it, and a help lead (plus path:start-end for every match). Use locate for a name you already have and grep for a literal' },
 	{ name => 'write', surfaces => [qw(coding watch)], example => '{"action":"write","path":"help.pl","content":"...the whole file..."}',

@@ -3487,12 +3487,40 @@ sub coding_execute($c, $action, $touched, $opt = undef) {
 		return $out =~ /\S/ ? $out : '(not found)';
 	}
 	if ($a eq 'help') {
-		my $app = $action->{'app'} // '';
-		return 'refused: help needs an app name' unless $app =~ /^[a-z][a-z0-9_]*$/;
 		my $repo = coding_repo();
 		return '(no app help in this project)' unless -f "$repo/scripts/agent_help.pl";
-		my ($out) = $coding_tool_run->(
-			[ $^X, "$repo/scripts/agent_help.pl", $app ], 30, $repo);
+		my @args = ($^X, "$repo/scripts/agent_help.pl");
+		my $schema = $action->{'schema'};
+		my $routes = $action->{'routes'} ? 1 : 0;
+		my $list = $action->{'list'} ? 1 : 0;
+		my $index = $action->{'index'} ? 1 : 0;
+		if ($list) {
+			push @args, '--list';
+		}
+		elsif ($index) {
+			push @args, '--index';
+		}
+		elsif (defined $schema) {
+			# schema => 1 lists every table; schema => "appointments" one table.
+			my $only = ref $schema ? '' : "$schema";
+			if ($only =~ /^(?:1|all)$/i) {
+				push @args, '--schema';
+			}
+			elsif ($only =~ /^[A-Za-z_][A-Za-z0-9_]*$/) {
+				push @args, "--schema=$only";
+			}
+			else {
+				return 'refused: schema wants true or a table name';
+			}
+		}
+		else {
+			my $app = $action->{'app'} // '';
+			return 'refused: help needs an app name (or schema, routes, list, index)' unless length $app;
+			return 'refused: help needs an app name' unless $app =~ /^[a-z][a-z0-9_]*$/;
+			push @args, '--routes' if $routes;
+			push @args, $app;
+		}
+		my ($out) = $coding_tool_run->(\@args, 30, $repo);
 		$out = $coding_tool_cap->($out);
 		return $out =~ /\S/ ? $out : '(no such app)';
 	}
