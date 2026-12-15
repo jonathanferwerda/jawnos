@@ -105,6 +105,14 @@ like($panels, qr/coding_chat_step_detail/, 'the detail is a fold in the log');
 like($panels, qr/class="coding_chat_step"[^>]*border:1px solid var\(--line\)/,
 	'a tool call is its own framed container, not a bare line');
 like($panels, qr/coding_chat_step_ms/, 'and carries the time it took at the foot of the frame');
+like($panels, qr/function codingChatOpenResults\b/, 'a web step extracts its public result URLs for the Open result buttons');
+like($panels, qr/function codingChatOpenResult\b/, 'the button opens the result in the browser');
+like($panels, qr/coding_chat_open_result/, 'the button has its own class and click handler');
+like($panels, qr/act === 'web_fetch'/, 'a fetch offers its final URL');
+like($panels, qr/act === 'web_search'/, 'a search offers each result URL');
+like($panels, qr/internetLaunch\(url, 'browse', '', ''\)/, 'it uses the house browser launcher when present');
+like($panels, qr/window\.open\(url, '_blank', 'noopener'\)/, 'and falls back to a safe new tab');
+like($panels, qr/\^https\?:\\\/\\\//, 'only http(s) URLs are accepted');
 like($panels, qr/coding_chat_now_ms/, 'a tool call still running shows its clock at the foot of the same frame');
 like($panels, qr/function codingChatDuration\b/, 'a duration reads in one voice across the frames and the stats line');
 like($panels, qr/JSON\.stringify\(copy, null, 2\)/,

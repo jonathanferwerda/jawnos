@@ -822,6 +822,50 @@ $(document).on('keydown', '.coding_chat_step_line', function (e) {
 	if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); codingChatStepToggle($(this)); }
 });
 
+// The public result URLs of a web_search or web_fetch step. The observation is
+// the model's own text; this reads the same shape defensively so the log can
+// offer Open result buttons without trusting the content or changing the record.
+function codingChatOpenResults(step) {
+	var s = (step && typeof step === 'object') ? step : {};
+	var a = (s.action && typeof s.action === 'object') ? s.action : {};
+	var act = a.action || '';
+	var obs = String(s.observation == null ? '' : s.observation);
+	var out = [], seen = {};
+	function add(url, label) {
+		url = String(url || '').trim();
+		if (!/^https?:\/\//i.test(url) || Object.prototype.hasOwnProperty.call(seen, url)) { return; }
+		seen[url] = true;
+		out.push({ url: url, title: String(label || url) });
+	}
+	if (act === 'web_fetch') {
+		var m = obs.match(/^URL:\s*(https?:\/\/\S+)/m);
+		var t = obs.match(/^TITLE:\s*(.+)$/m);
+		add(m ? m[1] : (a.url || ''), t ? $.trim(t[1]) : (a.url || ''));
+	}
+	else if (act === 'web_search') {
+		var lines = obs.split(/\r?\n/);
+		for (var i = 0; i < lines.length; i++) {
+			var mm = lines[i].match(/^\s{2}(https?:\/\/\S+)\s*$/);
+			if (!mm) { continue; }
+			var title = (lines[i - 1] || '').replace(/^\s*\[[^\]]+\]\s*/, '');
+			add(mm[1], $.trim(title) || mm[1]);
+		}
+	}
+	return out;
+}
+
+function codingChatOpenResult(url) {
+	if (typeof url !== 'string' || !/^https?:\/\//i.test(url)) { return; }
+	if (typeof internetLaunch === 'function') { internetLaunch(url, 'browse', '', ''); return; }
+	window.open(url, '_blank', 'noopener');
+}
+
+$(document).on('click', '.coding_chat_open_result', function (e) {
+	e.preventDefault();
+	e.stopPropagation();
+	codingChatOpenResult($(this).attr('data-url') || '');
+});
+
 // The index's step renderer. Each tool call is its own frame - the Zed shape:
 // a titled container that opens onto the whole answer, holding its reasoning
 // and any delegated card, with how long it took at the foot. One group is one
@@ -845,6 +889,20 @@ codingChatStepsShow = function (mount, steps) {
 		head.append($('<span class="chat_step coding_chat_step_line" role="button" tabindex="0" aria-expanded="false" style="flex:1;min-width:0;cursor:var(--jawnos-cursor-pointer, pointer);overflow-wrap:break-word;font-style:normal;opacity:.9;font-size:12px;"></span>')
 			.text('▸ ' + summary).data('coding_label', summary).attr('data-coding-label', summary));
 		wrap.append(head);
+		var results = codingChatOpenResults(s);
+		if (results.length) {
+			var actions = $('<div class="coding_chat_step_actions" style="display:flex;flex-wrap:wrap;gap:4px;margin-top:4px;"></div>');
+			results.forEach(function (r, i) {
+				var label = codingT(results.length > 1 ? 'Open result {0}' : 'Open result', i + 1);
+				actions.append($('<button type="button" class="coding_chat_open_result"></button>')
+					.attr('data-url', r.url)
+					.attr('title', r.title || r.url)
+					.attr('aria-label', label + (r.title ? ': ' + r.title : ''))
+					.attr('style', 'font-size:11px;padding:2px 7px;border:1px solid var(--line);border-radius:5px;background:transparent;color:inherit;cursor:pointer;')
+					.text(label));
+			});
+			wrap.append(actions);
+		}
 		wrap.append($('<div class="coding_chat_step_detail" style="display:none;text-align:left;white-space:pre-wrap;overflow-wrap:break-word;font-family:monospace;font-size:12px;max-height:260px;overflow:auto;background:rgba(0,0,0,.05);border-radius:5px;padding:4px 6px;margin:4px 0 0;"></div>'));
 		// The thinking that chose this tool comes first, then the tool, then any
 		// delegated card; the group keeps them together through a window trim.

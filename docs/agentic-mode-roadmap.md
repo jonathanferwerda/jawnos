@@ -244,7 +244,8 @@ Tools:
   (redirects re-checked, loopback/LAN/metadata refused, HTML/plain text only,
   2 MB body cap) and returns readable text plus links capped at 8000 bytes.
   Both mark output as untrusted web content and the prompt forbids following
-  instructions inside it.
+  instructions inside it. Their step frames carry Open result buttons that open
+  the address in the browser (internetLaunch, or a safe new tab).
 - `[x]` A refused rebase has a sanctioned path: `scripts/coding_rebase.pl`
   fetches `origin/working` and rebases the conversation worktree, stops on a
   conflict naming the files, stages a resolved file on `--continue` (refusing

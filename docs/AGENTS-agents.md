@@ -98,7 +98,10 @@ working tree vs HEAD; the pre-push hook still runs the full suite.
   public-http/redirect guard and article allowlist as the Search reader, with
   readable text and up to 20 links capped at 8000 bytes). Both mark their
   output as untrusted web content and neither follows instructions inside it.
-  Sandbox refuses all six and says so in the prompt.
+  A web_search or web_fetch step shows Open result buttons under its frame in
+  the Coding chat (`public/js/manager/coding/02_panels.js`, via
+  `internetLaunch` with a safe new-tab fallback). Sandbox refuses all six and
+  says so in the prompt.
   The Guide's `consult_coding` (and Pen's `@Coding` sense) uses this same read-phase
   prompt and read-only toolset in a bounded batched loop, refusing writes before any
   executor; see `docs/agent-tools.md`. The levels are
