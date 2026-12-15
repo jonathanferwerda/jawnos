@@ -72,7 +72,7 @@ my @no_behaviour = (
 	# art and sound, generated cursor sets, QA harnesses the qa profiles
 	# run, firmware fonts/models/boards/licences, and repo chrome.
 	qr{^public/cursors/sets/},
-	qr{^public/images/(?:cards|decipherable|make believe|studio|jbuttons|jonathans|palette|marker|icons)/},
+	qr{^public/images/(?:cards|characters|decipherable|make believe|rooms|studio|jbuttons|jonathans|palette|marker|icons)/},
 	qr{^public/css/images/},
 	qr{^public/icons/(?:lymeboard|original|pos)/},
 	qr{^public/icons/src/[^/]+\.(?:svg|png)$},

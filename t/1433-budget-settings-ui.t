@@ -1,5 +1,5 @@
 #!/usr/bin/perl
-# tests-for: templates/budget/settings.html.ep, public/css/manager.css
+# tests-for: templates/budget/settings.html.ep public/css/manager.css
 use strict;
 use warnings;
 use Test::More;

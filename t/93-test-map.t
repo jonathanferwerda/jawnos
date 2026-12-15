@@ -180,12 +180,14 @@ subtest 'a claimed app file is matched directly' => sub {
 	like($out, qr/"derived":\[\]/, 'and the app fallback is not needed');
 	unlike($out, qr/"full":1/, 'the whole suite is not selected');
 
-	# A file no app owns still fails safe: the derived tier narrows, never guesses.
+	# A vendored library script is a classified asset class (@NOT_TESTED_LATE):
+	# the mapper neither guesses an owner nor runs the whole suite for it.
 	my ($vendor_out, $vrc) = run_tests_for('--files', $vendor, '--json');
 	is($vrc, 0, 'a vendor script still runs');
-	like($vendor_out, qr/"full":1/, 'and runs the full suite');
-	like($vendor_out, qr/"unmapped":\["\Q$vendor\E"\]/,
-		'because it belongs to no app');
+	unlike($vendor_out, qr/"full":1/, 'and does not run the full suite');
+	like($vendor_out, qr/"unmapped":\[\]/,
+		'because the asset class owns it, not an app');
+	like($vendor_out, qr/"tests":\[\]/, 'and no test is selected for it');
 };
 
 subtest 'the picker reports how broad a selection is' => sub {
@@ -286,12 +288,12 @@ subtest 'gate mode defers whole-tree audits to promotion' => sub {
 };
 
 subtest 'gate mode pins an unmapped path instead of running everything' => sub {
-	my $vendor = join('/', 'public', 'js', 'jquery-ui' . '.js');
-	my ($out, $rc) = run_tests_for('--files', $vendor, '--gate', '--json');
+	my $ghost = join('/', 'unmapped', 'gate' . '_ghost.pm');
+	my ($out, $rc) = run_tests_for('--files', $ghost, '--gate', '--json');
 	is($rc, 0, 'the picker runs');
 	unlike($out, qr/"full":1/, 'not the full suite');
 	like($out, qr/"tests":\["t\/00-load\.t"\]/, 'the smoke pin only');
-	like($out, qr/"unmapped":\["\Q$vendor\E"\]/, 'and the path is still named');
+	like($out, qr/"unmapped":\["\Q$ghost\E"\]/, 'and the path is still named');
 };
 
 subtest 'a t/lib JS fixture scopes to its test, the shared Perl harness does not' => sub {

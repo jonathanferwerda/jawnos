@@ -400,7 +400,7 @@ my @NOT_TESTED = (
 my @NOT_TESTED_LATE = (
 	qr{^public/cursors/sets/},
 	qr{^public/js/(?:jquery-ui|jquery\.ui\.touch-punch|moment|numeral)},
-	qr{^public/images/(?:cards|decipherable|make believe|studio|jbuttons|jonathans|palette|marker|icons)/},
+	qr{^public/images/(?:cards|characters|decipherable|make believe|rooms|studio|jbuttons|jonathans|palette|marker|icons)/},
 	qr{^public/css/images/},
 	qr{^public/icons/(?:lymeboard|original|pos)/},
 	qr{^public/icons/src/[^/]+\.(?:svg|png)$},

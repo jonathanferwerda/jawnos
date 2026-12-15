@@ -182,6 +182,7 @@ is(subs::access_app_for_path('/manager/sco/arm'), 'reception', 'the phone recept
 is(subs::access_app_for_path('/manager/remote_engine'), 'device', 'the video engine viewer transport is device');
 is(subs::access_app_for_path('/manager/setting_setter'), 'core', 'a settings write is a shared rail');
 is(subs::access_app_for_path('/manager/ws'), 'core', 'the websocket is a shared rail');
+is(subs::access_app_for_path('/manager/webui_diag'), 'core', 'the webui diagnostics rail is core');
 is(subs::access_app_for_path('/manager'), 'core', 'the bare desk is core');
 is(subs::access_app_for_path('/manager/not_a_real_surface'), undef, 'an unclassified path is not waved through');
 is(subs::access_app_for_path('/sesh_check'), undef, 'a public rail is not a manager surface');

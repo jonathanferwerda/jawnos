@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-15
 
+- v0.1.6089 - fix the four red audits that blocked promotion
 - v0.1.6088 - Paint the first semi-realistic character (Strawbeery)
 - v0.1.6087 - Health body map: skin layer and skeleton view
 - v0.1.6086 - Health body map: sinus, inner ear and urinary vocab
