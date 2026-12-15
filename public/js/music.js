@@ -10851,20 +10851,17 @@ function nextTrack() {
 	if (typeof musicZero != 'undefined' && !musicZero.promoting) { musicZeroStop(); }
 	musicGaplessRetireStop();
 	var head = tree.songs[0] || null;
-	if (tree.songs.length == 0) {
-		if (musicPick('.music_repeat').attr('enabled') == 'on') {
-			for (var n = 0; n < tree.all_songs.length; n++ ) {
-				tree.songs.push(tree.all_songs[n]);
-			}
-			tree.past_songs = [];
-		}
-		else {
-			tree.sound.pause();
-			musicPick('.playing').removeClass('playing');
-		}
-	}
-	else {
+	if (tree.songs.length > 0) {
 		tree.past_songs.push(tree.songs.shift());
+	}
+	// Repeat also refills after the last row is shifted: the buffer splice and a
+	// person's Next call here while that row is still at the head, unlike onended
+	// which has already moved it off before deciding to wrap.
+	if (tree.songs.length == 0 && musicPick('.music_repeat').attr('enabled') == 'on') {
+		for (var n = 0; n < tree.all_songs.length; n++ ) {
+			tree.songs.push(tree.all_songs[n]);
+		}
+		tree.past_songs = [];
 	}
 	if (tree.songs.length == 0) {
 		tree.sound.pause();
