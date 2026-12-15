@@ -37,7 +37,7 @@
     "hoodie": "<image href='/images/characters/alien/hoodie.png' x='0' y='0' width='200' height='240'/>"
   },
   "accessories": {
-    "star_pin": "<g/>"
+    "star_pin": "<image href='/images/characters/alien/star_pin.png' x='106.0' y='130.33' width='14.33' height='19.67'/>"
   },
   "face": {
     "eyes": {

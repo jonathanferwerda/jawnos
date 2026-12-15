@@ -37,7 +37,7 @@
     "blanket": "<image href='/images/characters/pillow/blanket.png' x='0' y='0' width='200' height='240'/>"
   },
   "accessories": {
-    "star_clip": "<g/>"
+    "star_clip": "<image href='/images/characters/pillow/star_clip.png' x='121.33' y='57.67' width='15.33' height='16.33'/>"
   },
   "face": {
     "eyes": {

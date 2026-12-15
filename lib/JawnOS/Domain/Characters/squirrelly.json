@@ -37,7 +37,7 @@
     "vest": "<image href='/images/characters/squirrelly/vest.png' x='0' y='0' width='200' height='240'/>"
   },
   "accessories": {
-    "acorn": "<g/>"
+    "acorn": "<image href='/images/characters/squirrelly/acorn.png' x='96.33' y='119.33' width='15.33' height='20.67'/>"
   },
   "face": {
     "eyes": {

@@ -37,7 +37,7 @@
     "sash": "<image href='/images/characters/madam_withdrawal/sash.png' x='0' y='0' width='200' height='240'/>"
   },
   "accessories": {
-    "earrings": "<g/>"
+    "earrings": "<image href='/images/characters/madam_withdrawal/earrings.png' x='75.0' y='76.33' width='54.67' height='25.33'/>"
   },
   "face": {
     "eyes": {

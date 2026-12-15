@@ -37,7 +37,7 @@
     "band": "<image href='/images/characters/scarapy/band.png' x='0' y='0' width='200' height='240'/>"
   },
   "accessories": {
-    "sunglasses": "<g/>"
+    "sunglasses": "<image href='/images/characters/scarapy/sunglasses.png' x='60.0' y='58.0' width='78.0' height='26.67'/>"
   },
   "face": {
     "eyes": {

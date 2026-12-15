@@ -37,7 +37,7 @@
     "songscarf": "<image href='/images/characters/canary/songscarf.png' x='0' y='0' width='200' height='240'/>"
   },
   "accessories": {
-    "music_note": "<g/>"
+    "music_note": "<image href='/images/characters/canary/music_note.png' x='113.67' y='107.33' width='21.33' height='27.0'/>"
   },
   "face": {
     "eyes": {

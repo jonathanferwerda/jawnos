@@ -37,7 +37,7 @@
     "luau": "<image href='/images/characters/sun/luau.png' x='0' y='0' width='200' height='240'/>"
   },
   "accessories": {
-    "sunglasses": "<g/>"
+    "sunglasses": "<image href='/images/characters/sun/sunglasses.png' x='61.67' y='85.0' width='76.67' height='21.67'/>"
   },
   "face": {
     "eyes": {

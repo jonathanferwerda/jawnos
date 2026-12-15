@@ -37,7 +37,7 @@
     "feast": "<image href='/images/characters/appetite_advocate/feast.png' x='0' y='0' width='200' height='240'/>"
   },
   "accessories": {
-    "spoon": "<g/>"
+    "spoon": "<image href='/images/characters/appetite_advocate/spoon.png' x='113.33' y='136.0' width='23.33' height='31.67'/>"
   },
   "face": {
     "eyes": {

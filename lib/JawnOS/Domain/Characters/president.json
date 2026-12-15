@@ -37,7 +37,7 @@
     "ceremonial": "<image href='/images/characters/president/ceremonial.png' x='0' y='0' width='200' height='240'/>"
   },
   "accessories": {
-    "medal": "<g/>"
+    "medal": "<image href='/images/characters/president/medal.png' x='75.67' y='130.0' width='13.67' height='21.67'/>"
   },
   "face": {
     "eyes": {

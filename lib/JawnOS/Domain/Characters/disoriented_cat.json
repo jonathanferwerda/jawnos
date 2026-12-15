@@ -37,7 +37,7 @@
     "gown": "<image href='/images/characters/disoriented_cat/gown.png' x='0' y='0' width='200' height='240'/>"
   },
   "accessories": {
-    "bandage": "<g/>"
+    "bandage": "<image href='/images/characters/disoriented_cat/bandage.png' x='129.0' y='93.0' width='13.33' height='20.67'/>"
   },
   "face": {
     "eyes": {
