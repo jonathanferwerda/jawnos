@@ -972,7 +972,7 @@ codingChatStepsShow = function (mount, steps) {
 					.attr('data-url', r.url)
 					.attr('title', r.title || r.url)
 					.attr('aria-label', label + (r.title ? ': ' + r.title : ''))
-					.attr('style', 'font-size:11px;padding:2px 7px;border:1px solid var(--line);border-radius:5px;background:transparent;color:inherit;cursor:pointer;')
+					.attr('style', 'font-size:11px;padding:2px 7px;border:1px solid var(--line);border-radius:5px;background:transparent;color:inherit;cursor:var(--jawnos-cursor-pointer, pointer);')
 					.text(label));
 			});
 			wrap.append(actions);
