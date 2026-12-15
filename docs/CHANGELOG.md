@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-15
 
+- v0.1.6039 - webui live mode: ask the real open page for playback jank, video and storage diagnostics
 - v0.1.6038 - themes: taller cards, text colour and font size controls
 - v0.1.6037 - webui probe: report requests, performance, storage, IndexedDB, service workers and cookies
 - v0.1.6036 - themes: live colour preview, revert on cancel/leave, save the loaded background

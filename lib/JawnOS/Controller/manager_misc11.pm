@@ -1480,6 +1480,62 @@ sub action_37578 {
 	$c->render(json => { ok => 1, signature => ($row->{'signature'} || '') });
 }
 
+# ---- live page diagnostics, reported by universal/09_webui_diag.js ----------
+# POST /manager/webui_diag
+# A real browser/desktop page answers a `webuiDiag` console command from the
+# Coding agent's `webui` mode live. The request id is the answer file's prefix;
+# the agent polls ~/.president/webui_diag and deletes answered files. Written
+# to a temp name and renamed so the reader never sees half a JSON document.
+sub action_37590 {
+	my $c = shift;
+	my $raw = $c->req->body // '';
+	if (length($raw) > 262144) {
+		$c->render(json => { ok => 0, error => 'body too large' });
+		return;
+	}
+	my $body = eval { decode_json($raw) } || {};
+	my $rid = $body->{'rid'} // $c->param('rid') // '';
+	$rid =~ s/[^A-Za-z0-9_-]//g;
+	$rid = substr($rid, 0, 80);
+	my $snap = $body->{'snapshot'};
+	unless (length $rid && ref $snap eq 'HASH') {
+		$c->render(json => { ok => 0, error => 'rid and snapshot are required' });
+		return;
+	}
+	my $dir = &subs::home('~/.president/webui_diag');
+	my $made = eval { require File::Path; File::Path::make_path($dir); 1 };
+	unless ($made) {
+		$c->render(json => { ok => 0, error => 'could not open the diagnostics folder' });
+		return;
+	}
+	my $file = "$dir/${rid}_" . &subs::random_string_creator(8) . '.json';
+	my $tmp = "$file.tmp";
+	my $json = eval { encode_json({ rid => $rid, at => &subs::rightNow(), snapshot => $snap }) };
+	unless (defined $json && length $json) {
+		$c->render(json => { ok => 0, error => 'could not encode the snapshot' });
+		return;
+	}
+	my $wrote = eval {
+		&write_file($tmp, $json);
+		chmod 0600, $tmp;
+		rename($tmp, $file) or die "rename: $!";
+		1;
+	};
+	unless ($wrote) {
+		unlink $tmp if -e $tmp;
+		$c->render(json => { ok => 0, error => 'could not store the snapshot' });
+		return;
+	}
+	# Bound the folder: now and then drop answers older than an hour that no
+	# agent collected (a crashed run).
+	if (rand() < 0.02) {
+		foreach my $old ( glob("$dir/*.json") ) {
+			next unless -f $old && (time() - (stat($old))[9]) > 3600;
+			unlink $old;
+		}
+	}
+	$c->render(json => { ok => 1 });
+}
 
 
 # GET /manager/telephony

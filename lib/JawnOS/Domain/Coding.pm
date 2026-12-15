@@ -632,6 +632,66 @@ sub coding_screen_describe {
 	return $text;
 }
 
+
+# The storage half of a WebUI page snapshot, shared by the headless probe and
+# the live page report: localStorage/sessionStorage (masked values), IndexedDB
+# databases/stores/counts/sample keys, Service Workers, Cache Storage, cookie
+# names and the storage estimate.
+sub coding_webui_storage_lines {
+	my ($st) = @_;
+	$st = {} unless ref $st eq 'HASH';
+	my @lines;
+					for my $key (qw(localStorage sessionStorage)) {
+				my $items = ref $st->{$key} eq 'ARRAY' ? $st->{$key} : [];
+				push @lines, "$key: " . scalar(@{$items}) . ' item(s)'
+					. (defined $st->{$key . 'Error'} ? " (error: $st->{$key . 'Error'})" : '');
+				if (@{$items}) {
+					my $cap = @{$items} > 15 ? 14 : $#{$items};
+					push @lines, map { '  - ' . ($_->{'key'} // '') . ' = ' . substr(($_->{'value'} // ''), 0, 200) } @{$items}[0 .. $cap];
+					push @lines, '  ... ' . (@{$items} - 15) . ' more' if @{$items} > 15;
+				}
+			}
+			my $idb = ref $st->{'indexedDB'} eq 'ARRAY' ? $st->{'indexedDB'} : [];
+			push @lines, 'IndexedDB: ' . scalar(@{$idb}) . ' database(s)'
+				. (defined $st->{'indexedDBError'} ? " (error: $st->{'indexedDBError'})" : '');
+			if (@{$idb}) {
+				my $cap = @{$idb} > 12 ? 11 : $#{$idb};
+				foreach my $db ( @{$idb}[0 .. $cap] ) {
+					next unless ref $db eq 'HASH';
+					my @stores;
+					foreach my $s ( @{ ref $db->{'stores'} eq 'ARRAY' ? $db->{'stores'} : [] } ) {
+						next unless ref $s eq 'HASH';
+						my $line = ($s->{'name'} // '?') . '(' . (defined $s->{'count'} ? $s->{'count'} : '?') . ')';
+						$line .= ' keys: ' . join(', ', @{$s->{'keys'}}) if ref $s->{'keys'} eq 'ARRAY' && @{$s->{'keys'}};
+						push @stores, $line;
+					}
+					push @lines, '  - ' . ($db->{'name'} // '?') . ' v' . ($db->{'version'} // '?') . ': ' . (@stores ? join('; ', @stores) : '(no stores)');
+				}
+			}
+			my $sws = ref $st->{'serviceWorkers'} eq 'ARRAY' ? $st->{'serviceWorkers'} : [];
+			push @lines, 'Service workers: ' . scalar(@{$sws})
+				. (defined $st->{'serviceWorkersError'} ? " (error: $st->{'serviceWorkersError'})" : '');
+			if (@{$sws}) {
+				my $cap = @{$sws} > 10 ? 9 : $#{$sws};
+				foreach my $sw ( @{$sws}[0 .. $cap] ) {
+					next unless ref $sw eq 'HASH';
+					push @lines, '  - scope ' . ($sw->{'scope'} // '') . ' active=' . ($sw->{'active'} // 'none')
+						. (($sw->{'waiting'} // '') ne '' ? ' waiting=' . $sw->{'waiting'} : '')
+						. (($sw->{'installing'} // '') ne '' ? ' installing=' . $sw->{'installing'} : '');
+				}
+			}
+			my $caches = ref $st->{'caches'} eq 'ARRAY' ? $st->{'caches'} : [];
+			push @lines, 'Cache Storage: ' . (@{$caches} ? join(', ', @{$caches}) : 'none')
+				. (defined $st->{'cacheStorageError'} ? " (error: $st->{'cacheStorageError'})" : '');
+			push @lines, 'Cookies: ' . ($st->{'cookieCount'} // 0) . ' name(s) (names only): '
+				. join(', ', @{ ref $st->{'cookieNames'} eq 'ARRAY' ? $st->{'cookieNames'} : [] });
+
+			if (ref $st->{'estimate'} eq 'HASH') {
+				push @lines, 'Storage estimate: used ' . ($st->{'estimate'}{'usageBytes'} // 0) . 'B of quota ' . ($st->{'estimate'}{'quotaBytes'} // 0) . 'B';
+			}
+	return @lines;
+}
+
 # Load the JawnOS WebUI once in headless Chromium (scripts/webui_probe.js, over
 # CDP) using this machine's live box-office ticket, and report what happened:
 # final URL, title, DOM state, visible text snippet, console errors/warnings,
@@ -709,6 +769,191 @@ sub coding_webui_probe {
 	return { ok => 1, data => $data, image => $image, ticket => $ticket };
 }
 
+# Ask the real pages connected to this machine's manager for a live snapshot via
+# the `webuiDiag` console command (public/js/universal/09_webui_diag.js), wait
+# for their answers in ~/.president/webui_diag, and report them in compact text:
+# frame pacing over the window and the rolling last-3-minutes history, video
+# playback quality/buffering/drift, console ring, resource timing, JS heap and
+# the real browser profile's storage/IndexedDB/Service Workers. Never dies.
+sub coding_webui_live_report {
+	my ($opt) = @_;
+	$opt = {} unless ref $opt eq 'HASH';
+	my $seconds = (defined $opt->{'seconds'} && "$opt->{'seconds'}" =~ /^\d+(?:\.\d+)?$/) ? $opt->{'seconds'} + 0 : 4;
+	$seconds = 1 if $seconds < 1;
+	$seconds = 15 if $seconds > 15;
+	my $wait = (defined $opt->{'wait'} && "$opt->{'wait'}" =~ /^\d+$/) ? $opt->{'wait'} + 0 : 0;
+	$wait = int($seconds) + 5 if $wait < int($seconds) + 2;
+	$wait = 30 if $wait > 30;
+	my $host = eval { &subs::machine_hostname() } // '';
+	my $sig = eval { &subs::agent_host_sig() } // '';
+	my $dir = &subs::home('~/.president/webui_diag');
+	eval { File::Path::make_path($dir) } unless -d $dir;
+	my $rid = 'd' . int(Time::HiRes::time() * 1000) . '_' . sprintf('%08x', int(rand(0xffffffff)));
+	my ($sent, $send_err) = (0, '');
+	eval {
+		my $cmd = &Websocket::console_command('webuiDiag', $rid, $seconds);
+		&Websocket::send('server', { console => $cmd });
+		$sent = 1;
+		1;
+	} or do { $send_err = "$@"; $send_err =~ s/\s+/ /g; };
+	my (@payloads, %seen);
+	my $started = Time::HiRes::time();
+	my $deadline = $started + $wait;
+	while (Time::HiRes::time() < $deadline) {
+		foreach my $file ( glob("$dir/${rid}_*.json") ) {
+			next if $seen{$file}++;
+			my $raw = '';
+			if (open(my $fh, '<:raw', $file)) { local $/; $raw = <$fh> // ''; close $fh; }
+			my $doc = length $raw ? eval { decode_json($raw) } : undef;
+			push @payloads, $doc if ref $doc eq 'HASH' && ref $doc->{'snapshot'} eq 'HASH';
+			unlink $file;
+		}
+		last if @payloads && Time::HiRes::time() >= $started + $seconds + 0.8;
+		select(undef, undef, undef, 0.2);
+	}
+	unlink glob("$dir/${rid}_*.json");
+	my @out;
+	push @out, 'Live page diagnostics on ' . (length $host ? $host : 'this machine') . (length $sig ? " ($sig)" : '');
+	if (!@payloads) {
+		if (!$sent) {
+			push @out, 'Could not ask the connected pages: ' . (length $send_err ? $send_err : 'the websocket send failed') . '. Is the manager websocket worker running?';
+		}
+		else {
+			push @out, 'No connected live page answered within ' . $wait . 's. Open the JawnOS WebUI (the desktop app or a browser tab) on this machine and ask again; a page that is asleep or whose websocket is down cannot answer.';
+		}
+		return { ok => 1, text => join("\n", @out) };
+	}
+	my $n = 0;
+	foreach my $doc ( @payloads ) {
+		my $p = $doc->{'snapshot'};
+		$n++;
+		push @out, '--- page ' . $n . ': ' . ($p->{'href'} // '?') . ' | ' . ($p->{'title'} // '') . ' ---';
+		my @meta;
+		push @meta, 'visibility ' . ($p->{'visibility'} // '?');
+		push @meta, 'hidden' if $p->{'hidden'};
+		push @meta, 'fullscreen' if $p->{'fullscreen'};
+		push @meta, 'online=' . ($p->{'online'} ? 'yes' : 'no') if defined $p->{'online'};
+		push @meta, 'viewport ' . ($p->{'viewport'}{'width'} // '?') . 'x' . ($p->{'viewport'}{'height'} // '?') . '@' . ($p->{'viewport'}{'dpr'} // 1)
+			if ref $p->{'viewport'} eq 'HASH';
+		push @meta, 'screen ' . ($p->{'screen'}{'width'} // '?') . 'x' . ($p->{'screen'}{'height'} // '?')
+			if ref $p->{'screen'} eq 'HASH';
+		push @out, 'Page: ' . join(' | ', @meta) if @meta;
+		push @out, 'Client: ' . substr(($p->{'userAgent'} // ''), 0, 160) if length($p->{'userAgent'} // '');
+		if (ref $p->{'connection'} eq 'HASH' && ($p->{'connection'}{'effectiveType'} // '') ne '') {
+			push @out, 'Connection: ' . $p->{'connection'}{'effectiveType'}
+				. (defined $p->{'connection'}{'downlinkMbps'} ? ', ~' . $p->{'connection'}{'downlinkMbps'} . ' Mbps' : '')
+				. (defined $p->{'connection'}{'rttMs'} ? ', rtt ' . $p->{'connection'}{'rttMs'} . 'ms' : '')
+				. ($p->{'connection'}{'saveData'} ? ', save-data' : '');
+		}
+		my $j = ref $p->{'jank'} eq 'HASH' ? $p->{'jank'} : {};
+		push @out, 'Frame pacing (' . ($p->{'sampleSeconds'} // '?') . 's window): ' . ($j->{'frames'} // 0) . ' frames, '
+			. ($j->{'fps'} // 0) . ' fps avg, avg frame ' . ($j->{'avgFrameMs'} // 0) . 'ms, p95 ' . ($j->{'p95FrameMs'} // 0)
+			. 'ms, max gap ' . ($j->{'maxGapMs'} // 0) . 'ms, ' . ($j->{'jankyFrames'} // 0) . ' janky (>50ms), '
+			. ($j->{'longFrames'} // 0) . ' long (>100ms)'
+			. ($j->{'hiddenDuring'} ? ' [page hidden during window]' : '');
+		my $lt = ref $p->{'longTasks'} eq 'HASH' ? $p->{'longTasks'} : {};
+		if (($lt->{'count'} // 0) > 0) {
+			push @out, 'Long tasks in window: ' . $lt->{'count'} . ' (' . ($lt->{'totalMs'} // 0) . 'ms total, worst ' . ($lt->{'maxMs'} // 0) . 'ms)';
+		}
+		my $hist = ref $p->{'history'} eq 'ARRAY' ? $p->{'history'} : [];
+		my @vis = grep { ref $_ eq 'HASH' && !$_->{'hidden'} } @{$hist};
+		my @recent = @vis > 60 ? @vis[-60 .. -1] : @vis;
+		if (@recent) {
+			my @bad = grep {
+				($_->{'fps'} // 60) < 45 || ($_->{'jankyFrames'} // 0) > 0
+					|| (ref $_->{'video'} eq 'HASH' && (($_->{'video'}{'droppedDelta'} // 0) > 0 || ($_->{'video'}{'stallsDelta'} // 0) > 0))
+			} @recent;
+			my @low = sort { ($a->{'fps'} // 999) <=> ($b->{'fps'} // 999) } @recent;
+			my ($drop, $stalls, $stall_secs) = (0, 0, 0);
+			foreach my $b ( @recent ) {
+				next unless ref $b->{'video'} eq 'HASH';
+				$drop += ($b->{'video'}{'droppedDelta'} // 0);
+				$stalls += ($b->{'video'}{'stallsDelta'} // 0);
+				$stall_secs++ if ($b->{'video'}{'stallsDelta'} // 0) > 0;
+			}
+			push @out, 'Last ' . scalar(@recent) . 's history: ' . scalar(@bad) . ' janky second(s), worst fps '
+				. ($low[0]{'fps'} // '?') . ', video dropped +' . $drop . ', stalls ' . $stalls
+				. ($stall_secs ? " in $stall_secs s" : '');
+			if (@bad) {
+				my @last = @bad > 8 ? @bad[-8 .. -1] : @bad;
+				push @out, '  Janky seconds (most recent last):';
+				foreach my $b ( @last ) {
+					my $vid = ref $b->{'video'} eq 'HASH' ? $b->{'video'} : {};
+					push @out, '   - ' . scalar(localtime($b->{'t'} // time)) . ': ' . ($b->{'fps'} // '?') . ' fps, max gap '
+						. ($b->{'maxGapMs'} // '?') . 'ms, janky frames ' . ($b->{'jankyFrames'} // 0)
+						. (($vid->{'droppedDelta'} // 0) ? ', video dropped +' . $vid->{'droppedDelta'} : '')
+						. (($vid->{'stallsDelta'} // 0) ? ', video stalls +' . $vid->{'stallsDelta'} : '')
+						. (defined $vid->{'bufferAhead'} ? ', buffer ' . $vid->{'bufferAhead'} . 's' : '');
+				}
+			}
+		}
+		my $vids = ref $p->{'videos'} eq 'ARRAY' ? $p->{'videos'} : [];
+		if (@{$vids}) {
+			push @out, 'Video (' . scalar(@{$vids}) . ' element(s)):';
+			foreach my $v ( @{$vids} ) {
+				next unless ref $v eq 'HASH';
+				my $win = ref $v->{'window'} eq 'HASH' ? $v->{'window'} : {};
+				my $state = $v->{'paused'} ? 'PAUSED' : ($v->{'ended'} ? 'ENDED' : 'playing');
+				push @out, '  - ' . $state . ' readyState=' . ($v->{'readyState'} // '?') . ' netState=' . ($v->{'netState'} // '?')
+					. ' ' . ($v->{'width'} // 0) . 'x' . ($v->{'height'} // 0) . ' rate=' . ($v->{'playbackRate'} // 1)
+					. ' at ' . ($v->{'currentTime'} // 0) . 's' . (defined $v->{'duration'} ? '/' . $v->{'duration'} . 's' : '')
+					. ' bufferAhead=' . ($v->{'bufferedAhead'} // 0) . 's' . ($v->{'visible'} ? '' : ' (not visible)');
+				my @fr;
+				push @fr, 'total=' . (defined $v->{'totalFrames'} ? $v->{'totalFrames'} : '?') if defined $v->{'totalFrames'};
+				push @fr, 'dropped=' . (defined $v->{'droppedFrames'} ? $v->{'droppedFrames'} : '?') if defined $v->{'droppedFrames'};
+				push @fr, 'corrupted=' . (defined $v->{'corruptedFrames'} ? $v->{'corruptedFrames'} : '?') if defined $v->{'corruptedFrames'};
+				push @out, '    frames: ' . join(', ', @fr) if @fr;
+				if (%{$win}) {
+					my @w;
+					push @w, 'wall ' . ($win->{'wallSeconds'} // '?') . 's';
+					push @w, 'media advanced ' . ($win->{'mediaAdvance'} // '?') . 's';
+					push @w, 'drift ' . ($win->{'driftSeconds'} // '?') . 's';
+					push @w, 'dropped +' . ($win->{'droppedDelta'} // 0) if defined $win->{'droppedDelta'};
+					push @w, 'stalls ' . ($win->{'stallsDelta'} // 0) if defined $win->{'stallsDelta'};
+					push @out, '    this window: ' . join(', ', @w);
+				}
+				push @out, '    src: ' . ($v->{'src'} // '') if length($v->{'src'} // '');
+			}
+		}
+		else {
+			push @out, 'Video: none on this page';
+		}
+		my $logs = ref $p->{'console'} eq 'ARRAY' ? $p->{'console'} : [];
+		my @errs = grep { ($_->{'level'} // '') eq 'error' } grep { ref $_ eq 'HASH' } @{$logs};
+		my @warns = grep { ($_->{'level'} // '') eq 'warn' } grep { ref $_ eq 'HASH' } @{$logs};
+		my @others = grep { ($_->{'level'} // '') eq 'log' } grep { ref $_ eq 'HASH' } @{$logs};
+		if (@errs) {
+			my @last = @errs > 8 ? @errs[-8 .. -1] : @errs;
+			push @out, 'Console errors (last ' . scalar(@last) . ' of ' . scalar(@errs) . '):';
+			push @out, map { '  - ' . substr(($_->{'message'} // ''), 0, 400) } @last;
+		}
+		if (@warns) {
+			my @last = @warns > 5 ? @warns[-5 .. -1] : @warns;
+			push @out, 'Console warnings (last ' . scalar(@last) . ' of ' . scalar(@warns) . '):';
+			push @out, map { '  - ' . substr(($_->{'message'} // ''), 0, 300) } @last;
+		}
+		if (@others) {
+			my @last = @others > 5 ? @others[-5 .. -1] : @others;
+			push @out, 'Recent console logs: ' . join(' | ', map { substr(($_->{'message'} // ''), 0, 160) } @last);
+		}
+		push @out, 'Console ring: no errors or warnings captured.' unless @errs || @warns;
+		my $res = ref $p->{'resources'} eq 'HASH' ? $p->{'resources'} : {};
+		my $slow = ref $res->{'slowest'} eq 'ARRAY' ? $res->{'slowest'} : [];
+		push @out, 'Resources: ' . ($res->{'count'} // 0) . ' entries, ' . ($res->{'totalTransferBytes'} // 0) . ' bytes transfer'
+			. (@{$slow} ? '; slowest:' : '');
+		if (@{$slow}) {
+			my @last = @{$slow}[0 .. (@{$slow} > 5 ? 4 : $#{$slow})];
+			push @out, map { '  - ' . ($_->{'durationMs'} // 0) . 'ms ' . ($_->{'transferBytes'} // 0) . 'B ' . substr(($_->{'name'} // ''), 0, 240) } @last;
+		}
+		my $mem = ref $p->{'memory'} eq 'HASH' ? $p->{'memory'} : undef;
+		push @out, 'JS heap: used ' . ($mem->{'usedBytes'} // 0) . 'B of ' . ($mem->{'limitBytes'} // 0) . 'B' if $mem;
+		push @out, &subs::coding_webui_storage_lines($p->{'storage'}) if ref $p->{'storage'} eq 'HASH' && %{$p->{'storage'}};
+	}
+	my $text = join("\n", @out);
+	$text = substr($text, 0, 8000) . "\n... [trimmed]" if length($text) > 8000;
+	return { ok => 1, text => $text };
+}
+
 # One diagnostic report about the JawnOS WebUI on this machine:
 #   errors (default) - recent browser JS fatals from staged_fixes, browser
 #                      error reports from the Terminal app's log, error-watch
@@ -723,9 +968,12 @@ sub coding_webui_report {
 	my ($opt) = @_;
 	$opt = {} unless ref $opt eq 'HASH';
 	my $mode = lc((defined $opt->{'mode'} && !ref $opt->{'mode'}) ? "$opt->{'mode'}" : 'errors');
-	$mode = 'errors' unless $mode =~ /^(?:errors|logs|probe)$/;
+	$mode = 'errors' unless $mode =~ /^(?:errors|logs|probe|live)$/;
 	my $host = eval { &subs::machine_hostname() } // '';
 	my $sig = eval { &subs::agent_host_sig() } // '';
+	if ($mode eq 'live') {
+		return &coding_webui_live_report($opt);
+	}
 	if ($mode eq 'probe') {
 		my $p = &coding_webui_probe($opt);
 		return { ok => 0, error => $p->{'error'} } unless $p->{'ok'};
@@ -807,52 +1055,7 @@ sub coding_webui_report {
 			}
 		}
 		my $st = ref $d->{'storage'} eq 'HASH' ? $d->{'storage'} : {};
-		if (%{$st}) {
-			for my $key (qw(localStorage sessionStorage)) {
-				my $items = ref $st->{$key} eq 'ARRAY' ? $st->{$key} : [];
-				push @out, "$key: " . scalar(@{$items}) . ' item(s)'
-					. (defined $st->{$key . 'Error'} ? " (error: $st->{$key . 'Error'})" : '');
-				if (@{$items}) {
-					my $cap = @{$items} > 15 ? 14 : $#{$items};
-					push @out, map { '  - ' . ($_->{'key'} // '') . ' = ' . substr(($_->{'value'} // ''), 0, 200) } @{$items}[0 .. $cap];
-					push @out, '  ... ' . (@{$items} - 15) . ' more' if @{$items} > 15;
-				}
-			}
-			my $idb = ref $st->{'indexedDB'} eq 'ARRAY' ? $st->{'indexedDB'} : [];
-			push @out, 'IndexedDB: ' . scalar(@{$idb}) . ' database(s)'
-				. (defined $st->{'indexedDBError'} ? " (error: $st->{'indexedDBError'})" : '');
-			if (@{$idb}) {
-				my $cap = @{$idb} > 12 ? 11 : $#{$idb};
-				foreach my $db ( @{$idb}[0 .. $cap] ) {
-					next unless ref $db eq 'HASH';
-					my @stores;
-					foreach my $s ( @{ ref $db->{'stores'} eq 'ARRAY' ? $db->{'stores'} : [] } ) {
-						next unless ref $s eq 'HASH';
-						my $line = ($s->{'name'} // '?') . '(' . (defined $s->{'count'} ? $s->{'count'} : '?') . ')';
-						$line .= ' keys: ' . join(', ', @{$s->{'keys'}}) if ref $s->{'keys'} eq 'ARRAY' && @{$s->{'keys'}};
-						push @stores, $line;
-					}
-					push @out, '  - ' . ($db->{'name'} // '?') . ' v' . ($db->{'version'} // '?') . ': ' . (@stores ? join('; ', @stores) : '(no stores)');
-				}
-			}
-			my $sws = ref $st->{'serviceWorkers'} eq 'ARRAY' ? $st->{'serviceWorkers'} : [];
-			push @out, 'Service workers: ' . scalar(@{$sws})
-				. (defined $st->{'serviceWorkersError'} ? " (error: $st->{'serviceWorkersError'})" : '');
-			if (@{$sws}) {
-				my $cap = @{$sws} > 10 ? 9 : $#{$sws};
-				foreach my $sw ( @{$sws}[0 .. $cap] ) {
-					next unless ref $sw eq 'HASH';
-					push @out, '  - scope ' . ($sw->{'scope'} // '') . ' active=' . ($sw->{'active'} // 'none')
-						. (($sw->{'waiting'} // '') ne '' ? ' waiting=' . $sw->{'waiting'} : '')
-						. (($sw->{'installing'} // '') ne '' ? ' installing=' . $sw->{'installing'} : '');
-				}
-			}
-			my $caches = ref $st->{'caches'} eq 'ARRAY' ? $st->{'caches'} : [];
-			push @out, 'Cache Storage: ' . (@{$caches} ? join(', ', @{$caches}) : 'none')
-				. (defined $st->{'cacheStorageError'} ? " (error: $st->{'cacheStorageError'})" : '');
-			push @out, 'Cookies: ' . ($st->{'cookieCount'} // 0) . ' name(s) (names only): '
-				. join(', ', @{ ref $st->{'cookieNames'} eq 'ARRAY' ? $st->{'cookieNames'} : [] });
-		}
+		push @out, &subs::coding_webui_storage_lines($st) if %{$st};
 		return { ok => 1, text => join("\n", @out), image => $p->{'image'} };
 	}
 	my @out;

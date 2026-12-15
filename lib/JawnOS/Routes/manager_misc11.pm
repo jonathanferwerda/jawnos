@@ -54,6 +54,7 @@ sub routes {
 	[37582, 'post', '/manager/coding/steer', 'action_37582'],
 	[37583, 'post', '/manager/coding/project', 'action_37583'],
 	[37578, 'post', '/manager/js_error', 'action_37578'],
+	[37590, 'post', '/manager/webui_diag', 'action_37590'],
 
 	[40591, 'get', '/manager/telephony', 'action_40591'],
 	[40666, 'post', '/manager/sms/device', 'action_40666'],

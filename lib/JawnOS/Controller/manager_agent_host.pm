@@ -458,10 +458,11 @@ sub action_41219 {
 	unless ($rm && $rm->{'pubkey'} && &subs::peer_verify($c, $rm) && &subs::peer_allows($c, $rm, 'trusted')) { $c->rendered(403); return; }
 	my $report = eval {
 		&subs::coding_webui_report({
-			mode  => scalar($c->param('mode') // 'errors'),
-			lines => scalar($c->param('lines') // ''),
-			grep  => scalar($c->param('grep') // ''),
-			path  => scalar($c->param('path') // ''),
+			mode    => scalar($c->param('mode') // 'errors'),
+			lines   => scalar($c->param('lines') // ''),
+			grep    => scalar($c->param('grep') // ''),
+			path    => scalar($c->param('path') // ''),
+			seconds => scalar($c->param('seconds') // ''),
 		})
 	};
 	$report = { ok => 0, error => 'webui diagnostics failed on the peer' } unless ref $report eq 'HASH';

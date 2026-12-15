@@ -3909,10 +3909,11 @@ sub coding_execute($c, $action, $touched, $opt = undef) {
 		my ($target, $host_err) = &subs::coding_host_peer($action->{'host'});
 		return 'refused: ' . $host_err if length $host_err;
 		my %params = (
-			mode  => (defined $action->{'mode'} && !ref $action->{'mode'}) ? "$action->{'mode'}" : 'errors',
-			lines => (defined $action->{'lines'} && !ref $action->{'lines'}) ? "$action->{'lines'}" : '',
-			grep  => (defined $action->{'grep'} && !ref $action->{'grep'}) ? "$action->{'grep'}" : '',
-			path  => (defined $action->{'path'} && !ref $action->{'path'}) ? "$action->{'path'}" : '',
+			mode    => (defined $action->{'mode'} && !ref $action->{'mode'}) ? "$action->{'mode'}" : 'errors',
+			lines   => (defined $action->{'lines'} && !ref $action->{'lines'}) ? "$action->{'lines'}" : '',
+			grep    => (defined $action->{'grep'} && !ref $action->{'grep'}) ? "$action->{'grep'}" : '',
+			path    => (defined $action->{'path'} && !ref $action->{'path'}) ? "$action->{'path'}" : '',
+			seconds => (defined $action->{'seconds'} && !ref $action->{'seconds'}) ? "$action->{'seconds'}" : '',
 		);
 		my $report;
 		if ($target ne 'local') {

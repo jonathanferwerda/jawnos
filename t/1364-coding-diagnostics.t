@@ -1,4 +1,4 @@
-# tests-for: lib/JawnOS/Domain/Coding.pm lib/JawnOS/Manager/Part29.pm lib/JawnOS/Controller/manager_agent_host.pm lib/JawnOS/Routes/manager_agent_host.pm lib/JawnOS/Domain/Loader.pm perl/gb/03_engines_and_tools.pl perl/gb/coding_tools.jawncode perl/gb/coding_tools_generated.pl perl/help.pl scripts/webui_probe.js docs/AGENTS-agents.md docs/AGENTS-web.md docs/jawncode.md docs/agentic-mode-roadmap.md t/1193-agent-host.t t/1259-jawncode-coding-tools-flip.t t/1363-coding-access.t
+# tests-for: lib/JawnOS/Domain/Coding.pm lib/JawnOS/Manager/Part29.pm lib/JawnOS/Controller/manager_agent_host.pm lib/JawnOS/Routes/manager_agent_host.pm lib/JawnOS/Domain/Loader.pm lib/JawnOS/Controller/manager_misc11.pm lib/JawnOS/Routes/manager_misc11.pm perl/hooks.pl perl/gb/03_engines_and_tools.pl perl/gb/coding_tools.jawncode perl/gb/coding_tools_generated.pl perl/help.pl perl/help/topics_apps.pl scripts/webui_probe.js public/js/universal/09_webui_diag.js public/js/universal.js public/js/chunks/console_router.js docs/AGENTS-agents.md docs/AGENTS-web.md docs/jawncode.md docs/agentic-mode-roadmap.md t/1193-agent-host.t t/1259-jawncode-coding-tools-flip.t t/1363-coding-access.t
 # covers:    The Coding agent's diagnostic verbs and the peer half of remote
 #            console access. screen captures the display (local or a named peer)
 #            and answers a question about it with the Vision role plus OCR;
@@ -446,6 +446,130 @@ subtest 'webui_probe.js parses with node when node is installed' => sub {
 	plan skip_all => 'node is not installed' unless length $node;
 	my $rc = system($node, '--check', "$root/scripts/webui_probe.js");
 	is($rc, 0, 'scripts/webui_probe.js passes node --check');
+	my $rc2 = system($node, '--check', "$root/public/js/universal/09_webui_diag.js");
+	is($rc2, 0, 'public/js/universal/09_webui_diag.js passes node --check');
+};
+
+# --- live page diagnostics: the real open page, answered by the manager ------
+subtest 'webui mode live asks the real pages and reports the snapshot' => sub {
+	my $tmp = tempdir(CLEANUP => 1);
+	my @sent_cmds;
+	no warnings 'redefine';
+	local *subs::home = sub { my ($p) = @_; $p =~ s{^~}{$tmp}; return $p; };
+	local *subs::machine_hostname = sub { 'test-box' };
+	local *subs::agent_host_sig = sub { 'sig-test' };
+	local *Websocket::console_command = sub { my ($cmd, @args) = @_; return { cmd => $cmd, args => \@args }; };
+	local *Websocket::send = sub {
+		my ($app, $msg) = @_;
+		push @sent_cmds, [ $app, $msg ];
+		my $cmd = $msg->{'console'};
+		my $rid = $cmd->{'args'}[0];
+		my $dir = "$tmp/.president/webui_diag";
+		make_path($dir);
+		my $snapshot = {
+			at => time() * 1000, href => 'https://127.0.0.1:3001/manager', title => 'Dev',
+			visibility => 'visible', hidden => 0, fullscreen => 1,
+			viewport => { width => 1440, height => 900, dpr => 1 },
+			screen => { width => 1920, height => 1080 },
+			userAgent => 'Mozilla/5.0 QtWebEngine/6.8', platform => 'Linux x86_64',
+			online => 1, connection => { effectiveType => '4g', downlinkMbps => 9.5, rttMs => 40 },
+			memory => { usedBytes => 55500000, totalBytes => 80000000, limitBytes => 400000000 },
+			sampleSeconds => 4,
+			jank => { frames => 180, fps => 45, avgFrameMs => 22.2, p95FrameMs => 48, maxGapMs => 130, jankyFrames => 18, longFrames => 4, hiddenDuring => 0 },
+			longTasks => { count => 2, totalMs => 180, maxMs => 110 },
+			videos => [ {
+				src => 'https://127.0.0.1:3001/media/show.mp4', visible => 1, paused => 0, ended => 0, muted => 0,
+				readyState => 4, netState => 2, currentTime => 123.4, duration => 3600, playbackRate => 1,
+				width => 1920, height => 1080, bufferedAhead => 0.4,
+				totalFrames => 3000, droppedFrames => 27, corruptedFrames => 0, stalls => 3,
+				window => { wallSeconds => 4.1, mediaAdvance => 3.6, driftSeconds => -0.5, droppedDelta => 9, totalDelta => 120, corruptedDelta => 0, stallsDelta => 2 },
+			} ],
+			history => [
+				{ t => time() - 5, fps => 59, maxGapMs => 22, jankyFrames => 0, longFrames => 0, video => { playing => 1, bufferAhead => 2.0, droppedDelta => 0, stallsDelta => 0 } },
+				{ t => time() - 3, fps => 31, maxGapMs => 130, jankyFrames => 12, longFrames => 3, video => { playing => 1, bufferAhead => 0.3, droppedDelta => 7, stallsDelta => 1 } },
+				{ t => time() - 2, fps => 42, maxGapMs => 90, jankyFrames => 4, longFrames => 1, video => { playing => 1, bufferAhead => 0.5, droppedDelta => 2, stallsDelta => 1 } },
+			],
+			console => [
+				{ t => time(), level => 'error', message => 'TypeError: video seek failed' },
+				{ t => time(), level => 'warn', message => 'buffer low' },
+				{ t => time(), level => 'log', message => 'websocket rebuilt' },
+			],
+			resources => { count => 42, totalTransferBytes => 900000,
+				slowest => [ { name => 'https://127.0.0.1:3001/media/show.mp4', durationMs => 850, transferBytes => 400000 } ] },
+			storage => {
+				localStorage => [ { key => 'jawnos_layout', value => 'desk' }, { key => 'auth_token', value => '***' } ],
+				sessionStorage => [],
+				indexedDB => [ { name => 'jawnos_windows', version => 1, stores => [ { name => 'windows', count => 2, keys => [ 'w1' ] } ] } ],
+				serviceWorkers => [ { scope => 'https://127.0.0.1:3001/', active => 'https://127.0.0.1:3001/service_worker.js', waiting => '', installing => '' } ],
+				caches => [ 'jawnos-v1' ], cookieCount => 1, cookieNames => [ 'president' ],
+				estimate => { usageBytes => 2048, quotaBytes => 1048576 },
+			},
+		};
+		write_file("$dir/${rid}_abcd1234.json", encode_json({ rid => $rid, snapshot => $snapshot }));
+		return 1;
+	};
+	my $report = &subs::coding_webui_live_report({ seconds => 1, wait => 1 });
+	ok($report->{'ok'}, 'live report ok');
+	is($sent_cmds[0][0], 'server', 'the command goes to the manager pages');
+	is($sent_cmds[0][1]{'console'}{'cmd'}, 'webuiDiag', 'as the webuiDiag console command');
+	is($sent_cmds[0][1]{'console'}{'args'}[1], 1, 'carrying the sample seconds');
+	my $t = $report->{'text'};
+	like($t, qr/Live page diagnostics on test-box \(sig-test\)/, 'names the machine');
+	like($t, qr/--- page 1: https:\/\/127\.0\.0\.1:3001\/manager \| Dev ---/, 'names the page');
+	like($t, qr/Frame pacing \(4s window\): 180 frames, 45 fps avg, .*max gap 130ms, 18 janky \(>50ms\), 4 long \(>100ms\)/, 'reports frame pacing');
+	like($t, qr/Long tasks in window: 2 \(180ms total, worst 110ms\)/, 'reports long tasks');
+	like($t, qr/Last 3s history: 2 janky second\(s\), worst fps 31, video dropped \+9, stalls 2 in 2 s/, 'summarises the rolling history');
+	like($t, qr/Janky seconds \(most recent last\):/, 'heads the janky seconds list');
+	like($t, qr/- .*: 31 fps, max gap 130ms, janky frames 12, video dropped \+7, video stalls \+1, buffer 0\.3s/, 'names the first janky second with video drift');
+	like($t, qr/- .*: 42 fps, max gap 90ms, janky frames 4, video dropped \+2, video stalls \+1, buffer 0\.5s/, 'and the second janky second');
+	like($t, qr/Video \(1 element\(s\)\):\n  - playing readyState=4 netState=2 1920x1080 rate=1 at 123\.4s\/3600s bufferAhead=0\.4s/, 'reports the video state');
+	like($t, qr/frames: total=3000, dropped=27, corrupted=0/, 'reports the video frame counters');
+	like($t, qr/this window: wall 4\.1s, media advanced 3\.6s, drift -0\.5s, dropped \+9, stalls 2/, 'reports the video window deltas');
+	like($t, qr/Console errors \(last 1 of 1\):\n  - TypeError: video seek failed/, 'reports recent console errors');
+	like($t, qr/Console warnings \(last 1 of 1\):\n  - buffer low/, 'reports recent console warnings');
+	like($t, qr/Recent console logs: websocket rebuilt/, 'reports recent console logs');
+	like($t, qr/Resources: 42 entries, 900000 bytes transfer; slowest:\n  - 850ms 400000B .*show\.mp4/, 'reports resources');
+	like($t, qr/JS heap: used 55500000B of 400000000B/, 'reports JS heap');
+	like($t, qr/localStorage: 2 item\(s\)\n  - jawnos_layout = desk\n  - auth_token = \*\*\*/, 'reports the real profile localStorage');
+	like($t, qr/IndexedDB: 1 database\(s\)\n  - jawnos_windows v1: windows\(2\) keys: w1/, 'reports the real profile IndexedDB');
+	like($t, qr/Service workers: 1\n  - scope https:\/\/127\.0\.0\.1:3001\/ active=https:\/\/127\.0\.0\.1:3001\/service_worker\.js/, 'reports Service Workers');
+	like($t, qr/Storage estimate: used 2048B of quota 1048576B/, 'reports the storage estimate');
+};
+
+subtest 'webui mode live with no answering page says so' => sub {
+	my $tmp = tempdir(CLEANUP => 1);
+	no warnings 'redefine';
+	local *subs::home = sub { my ($p) = @_; $p =~ s{^~}{$tmp}; return $p; };
+	local *subs::machine_hostname = sub { 'test-box' };
+	local *subs::agent_host_sig = sub { 'sig-test' };
+	local *Websocket::console_command = sub { my ($cmd, @args) = @_; return { cmd => $cmd, args => \@args }; };
+	local *Websocket::send = sub { return 0 };
+	my $report = &subs::coding_webui_live_report({ seconds => 1, wait => 1 });
+	ok($report->{'ok'}, 'a missing page is still a normal answer');
+	like($report->{'text'}, qr/No connected live page answered within \d+s/, 'and says no page answered');
+};
+
+subtest 'the live page path is wired: route, CSRF marker, router and collector' => sub {
+	my $routes = read_file("$root/lib/JawnOS/Routes/manager_misc11.pm");
+	like($routes, qr{\[37590, 'post', '/manager/webui_diag', 'action_37590'\]}, 'the answer route is registered');
+	my $ctrl = read_file("$root/lib/JawnOS/Controller/manager_misc11.pm");
+	like($ctrl, qr/sub action_37590\b/, 'the answer action exists');
+	like($ctrl, qr/\.president\/webui_diag/, 'and writes answer files where the agent polls');
+	like(read_file("$root/perl/hooks.pl"), qr{\(?:debrief\|js_error\|security/media_lock\)},
+		'the CSRF beacon list stays the three existing beacons');
+	my $router = read_file("$root/public/js/chunks/console_router.js");
+	like($router, qr/\bwebuiDiag:\s*function\s*\(a\)/, 'the console router knows webuiDiag');
+	like($router, qr/jawnosWebuiDiagReport/, 'and calls the page collector');
+	my $js = read_file("$root/public/js/universal/09_webui_diag.js");
+	like($js, qr/window\.jawnosWebuiDiagReport\s*=/, 'the collector defines jawnosWebuiDiagReport');
+	like($js, qr/droppedVideoFrames/, 'and reports video dropped frames');
+	like($js, qr/indexedDB\.databases/, 'and reads IndexedDB from the real profile');
+	like($js, qr/serviceWorker\.getRegistrations/, 'and Service Worker registrations');
+	like($js, qr!/manager/webui_diag!, 'and posts to the answer route');
+	like($js, qr/'X-Requested-With':\s*'XMLHttpRequest'/, 'as an XHR-marked same-origin request that passes the CSRF guard');
+	like(read_file("$root/public/js/universal.js"), qr/09_webui_diag\.js/, 'the universal index names the new part');
+	like(read_file("$root/perl/help/topics_apps.pl"), qr/live snapshot of the actual open page/, 'the help topic mentions the live snapshot');
+	like(read_file("$root/perl/help.pl"), qr/mode live asks the REAL connected page/, 'the coding prompt explains live mode');
 };
 
 done_testing();

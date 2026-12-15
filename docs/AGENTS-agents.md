@@ -97,7 +97,14 @@ working tree vs HEAD; the pre-push hook still runs the full suite.
   timing and CDP metrics, localStorage/sessionStorage (secret-looking keys masked), IndexedDB
   databases/stores/counts/sample keys, Service Worker registrations, Cache Storage names, cookie
   names, screenshot described by Vision; the probe uses a fresh headless profile, not an existing
-  desktop profile). `terminal`, `screen` and
+  desktop profile). `mode` live asks the real connected page(s) on that machine (via the
+  `webuiDiag` console command and `public/js/universal/09_webui_diag.js`, answered at
+  `POST /manager/webui_diag` and polled from `~/.president/webui_diag`) for a snapshot from
+  their actual profile and current session: frame pacing over `seconds` and a rolling 3-minute
+  history, every `<video>` (buffer ahead, total/dropped/corrupted frames, media advance vs wall
+  time, drift, stalls), console ring, resource timing, JS heap, real localStorage/sessionStorage,
+  IndexedDB, Service Workers, Cache Storage and cookie names. Use it for "the show is jittery" to
+  tell dropped video frames or buffer starvation apart from JS/render jank. `terminal`, `screen` and
   `webui` all accept `"host"` naming a known remote machine; a peer command forwards over the
   signed agent-host rail to `/manager/agent/host/{exec,screen,webui}`, carrying the same access
   mode and Guard confirmation, so the remote machine's own shell, database, logs and display are

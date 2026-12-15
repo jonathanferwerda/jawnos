@@ -695,6 +695,20 @@ been exercised. Before this is called done, in the real JawnOS WebUI:
   the way to another machine (an `ssh` command is the fallback), and a subagent
   never gets a shell.
 
+- 2026-12-15 — Live page diagnostics (actual profile). `webui` mode `live` asks
+  the real pages connected to the manager (desktop app or browser tab) for a
+  snapshot through the new `webuiDiag` console command; the page-side collector
+  (`public/js/universal/09_webui_diag.js`) posts it to `POST /manager/webui_diag`
+  (marked `X-Requested-With: XMLHttpRequest` for the CSRF guard, answer files under `~/.president/webui_diag`) and the agent
+  polls it. The snapshot covers frame pacing over `seconds` plus a rolling
+  3-minute history, every `<video>` (play state, buffer ahead, total/dropped/
+  corrupted frames, media advance vs wall time, drift, stall events), a
+  console ring, resource timing, JS heap and the real browser profile's
+  localStorage/sessionStorage/IndexedDB/Service Workers/Cache Storage/cookies.
+  This is what makes "the show I'm watching on the laptop is jittery, how come?"
+  answerable: mode `probe` still uses a fresh headless profile, while `live`
+  measures the page that is actually playing (local or a remote `host`).
+
 - 2026-12-15 — WebUI probe depth. `webui` mode `probe` now also reports the full
   request list (method, status, type, duration, bytes), performance timing and
   CDP metrics (heap, nodes, layout, script/task time, slowest resources),

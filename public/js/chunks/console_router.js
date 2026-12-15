@@ -28,6 +28,14 @@ function jawnosBrowserCommandValid(command) {
 }
 
 var jawnosConsoleCommands = {
+	// The Coding agent's live page diagnostics (universal/09_webui_diag.js):
+	// sample this real page for a few seconds and POST the snapshot back to
+	// /manager/webui_diag with the request id the agent is polling.
+	webuiDiag: function (a) {
+		if (typeof window.jawnosWebuiDiagReport === 'function') {
+			window.jawnosWebuiDiagReport(String(a[0] || ''), Number(a[1] || 4));
+		}
+	},
 	appointmentDetailGrabber: function (a) {
 		if (typeof appointmentDetailGrabber === 'function') { appointmentDetailGrabber(String(a[0]), String(a[1])); }
 	},
