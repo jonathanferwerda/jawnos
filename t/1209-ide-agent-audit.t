@@ -98,13 +98,15 @@ like($agent_js, qr/ollama: 'Ollama \(local\)'/,
 		'the panel copy is bounded separately from what the model received');
 }
 
-# ---- thinking is framed and open, the data is not ---------------------------
+# ---- thinking and commands are plain flow; only subagents keep containers ---
 like($panels, qr/function codingChatStepDetailText\b/, 'a step can show its whole answer');
 like($panels, qr/function codingChatStepToggle\b/, 'and opens from one line');
 like($panels, qr/coding_chat_step_detail/, 'the detail is a fold in the log');
-like($panels, qr/class="coding_chat_step"[^>]*border:1px solid var\(--line\)/,
-	'a tool call is its own framed container, not a bare line');
-like($panels, qr/coding_chat_step_ms/, 'and carries the time it took at the foot of the frame');
+like($panels, qr/class="coding_chat_step" style="margin:2px 0;"/,
+	'a tool call is a plain line, not a framed container');
+unlike($panels, qr/class="coding_chat_step"[^>]*border:1px/,
+	'and carries no card border');
+like($panels, qr/coding_chat_step_ms/, 'and carries the time it took on its line');
 like($panels, qr/function codingChatOpenResults\b/, 'a web step extracts its public result URLs for the Open result buttons');
 like($panels, qr/function codingChatOpenResult\b/, 'the button opens the result in the browser');
 like($panels, qr/coding_chat_open_result/, 'the button has its own class and click handler');
@@ -113,47 +115,71 @@ like($panels, qr/act === 'web_search'/, 'a search offers each result URL');
 like($panels, qr/internetLaunch\(url, 'browse', '', ''\)/, 'it uses the house browser launcher when present');
 like($panels, qr/window\.open\(url, '_blank', 'noopener'\)/, 'and falls back to a safe new tab');
 like($panels, qr/\^https\?:\\\/\\\//, 'only http(s) URLs are accepted');
-like($panels, qr/coding_chat_now_ms/, 'a tool call still running shows its clock at the foot of the same frame');
-like($panels, qr/function codingChatDuration\b/, 'a duration reads in one voice across the frames and the stats line');
+like($panels, qr/coding_chat_now_ms/, 'a tool call still running shows its clock on its line');
+like($panels, qr/function codingChatDuration\b/, 'a duration reads in one voice across the lines and the stats line');
 like($panels, qr/JSON\.stringify\(copy, null, 2\)/,
 	'the action is shown as the model sent it, a write\'s whole content included');
 like($panels, qr/coding_chat_live_reasoning_toggle/, 'live thinking has its own toggle');
 like($panels, qr/coding_chat_live_reasoning" style="white-space:pre-wrap/,
 	'and opens with the turn while the answer streams');
 like($panels, qr/if \(whyOpen === undefined\) \{ whyOpen = true; \}/,
-	'the live frame starts open until a person closes it');
+	'the live thinking starts open until a person closes it');
 like($panels, qr/coding_live_reasoning_open/, 'closing it is remembered for that turn');
 like($panels, qr/coding_chat_thought_toggle" role="button" tabindex="0" aria-expanded="true"/,
 	'a finished turn\'s thinking opens with the log');
 like($panels, qr/coding_chat_thought" style="white-space:pre-wrap/,
-	'and its body is the frame\'s scroll area');
+	'and its body is the flowing text');
 like($panels, qr/if \(was === undefined\) \{ was = true; \}/,
 	'a click folds it away, and the next one opens it again');
-like($panels, qr/coding_chat_thought_frame/, 'a finished turn\'s thinking is its own frame');
-like($panels, qr/coding_chat_live_reasoning_frame/, 'and live thinking is framed the same way');
+like($panels, qr/coding_chat_thought_frame/, 'a finished turn\'s thinking keeps its wrapper');
+like($panels, qr/coding_chat_live_reasoning_frame/, 'and live thinking is wrapped the same way');
+unlike($panels, qr/thought_frame" style="[^"]*border:/,
+	'but thinking is not drawn as a card container');
+unlike($panels, qr/live_reasoning_frame" style="[^"]*border:/,
+	'live thinking is not a card either');
+unlike($panels, qr/coding_chat_live_text" style="[^"]*background:/,
+	'and the streaming answer has no box around it');
+unlike($panels, qr/coding_chat_thought" style="[^"]*max-height/,
+	'the whole thought flows with the log rather than scrolling in a capped box');
+unlike($panels, qr/coding_chat_live_reasoning" style="[^"]*max-height/,
+	'live thinking is not capped either');
 like($panels, qr/class="coding_chat_subagent_frame"[^>]*border:1px solid var\(--line\)/,
-	'a finished subagent is a frame too');
+	'a finished subagent keeps its container');
 like($panels, qr/class="coding_chat_subagent_row"[^>]*border:1px solid var\(--line\)/,
-	'each live child subagent is framed');
+	'each live child subagent keeps its container');
 like($panels, qr/coding_chat_subagent_body" style="display:[^"]*max-height:260px;overflow:auto/,
 	'and its body scrolls inside the frame');
 like($panels, qr/closest\('\.coding_chat_thought_frame'\)/,
-	'the thinking header finds its own frame');
+	'the thinking header finds its own wrapper');
 like($panels, qr/frame\.find\('\.coding_chat_thought'\)/,
 	'and opens the body inside it');
 like($panels, qr/closest\('\.coding_chat_subagent_frame'\)/,
 	'a subagent header finds its own frame');
 like($panels, qr/frame\.find\('\.coding_chat_subagent'\)/,
 	'and opens its body inside it');
+like($coding_js, qr/class="coding_chat_msg_text"/,
+	'a message is plain text in the column, not a bubble container');
+
+# ---- subagent cards name their thread, model, elapsed time and Stop ---------
+like($panels, qr/coding_child_name|sub\.name/, 'a subagent card names its thread');
+like($panels, qr/coding_chat_subagent_model/, 'shows the model it runs on');
+like($panels, qr/coding_chat_subagent_elapsed/, 'shows its elapsed time');
+like($panels, qr/function codingChatSubagentElapsedSpan\b/, 'the elapsed span is shared by live and finished cards');
+like($panels, qr/data-live="1"/, 'a running child\'s elapsed clock ticks');
+like($panels, qr/coding_chat_subagent_elapsed\[data-live="1"\]/, 'and the one-second tick updates it');
+like($panels, qr/coding_chat_subagent_stop/, 'a running child carries a Stop button');
+like($panels, qr/slot: slot/, 'Stop asks the server to cancel just that slot');
+like($panels, qr/coding_chat_subagent_stop'\)\.length\) \{ return; \}/,
+	'and pressing it does not fold the card');
 
 # ---- thinking and subagent frames take the room they are given --------------
-like($panels, qr/function codingChatFrameWays\b/, 'a thinking or subagent frame can be sized');
+like($panels, qr/function codingChatFrameWays\b/, 'a subagent frame can be sized');
 like($panels, qr/coding_chat_frame_grip/, 'with a grip to drag it taller');
 like($panels, qr/coding_chat_frame_max/, 'and a mark to maximize it');
-like($panels, qr/codingChatFrameWays\(frame, head, body\)/, 'a finished turn\'s thinking takes both');
 like($panels, qr/codingChatFrameWays\(frame, head, box\)/, 'a finished subagent takes both');
-like($panels, qr/codingChatFrameWays\(whyFrame, whyHead, whyBody\)/, 'so does live thinking');
 like($panels, qr/codingChatFrameWays\(row, head, body, fstate\)/, 'and a live child row');
+unlike($panels, qr/codingChatFrameWays\(frame, head, body\)/, 'thinking is not a sized frame anymore');
+unlike($panels, qr/codingChatFrameWays\(whyFrame, whyHead, whyBody\)/, 'nor is live thinking');
 like($panels, qr/coding_subagents_frame_states/, 'whose size survives the row rebuild as it streams');
 like($panels, qr/data-coding-frame-default-max/, 'and whose default height survives Show earlier');
 like($panels, qr/codingChatFrameSync\(row\)/, 'opening a child row reveals its controls');
@@ -322,6 +348,47 @@ like($panels, qr/codingChatStatsBegin\(mount\)/, 'the floating panel starts its 
 # ---- and the history lives on the server, not in the browser ----------------
 like($part29, qr/sub coding_conversation_save\b/, 'the transcript is saved by the coding conversation');
 like($coding, qr/our \$coding_step_view_bytes = 1200/, 'the panel copy stays bounded');
+{
+	my $job = sub_body($coding, 'coding_run_job');
+	like($job, qr/role => 'user', content => \$task, run_id => \$id/,
+		'each ask turn links to its run id');
+	like($job, qr/role => 'assistant', content => \$said, run_id => \$id/,
+		'and its answer turn carries the same run id');
+}
+like($panels, qr/function codingChatThreadShow\b/, 'a thread replays through one renderer');
+like($panels, qr/url: '\/manager\/coding\/run'/, 'each past run is fetched for its steps');
+like($panels, qr/codingChatStepsShow\(mount, view\.steps\)/,
+	'and its thinking, commands and subagents are drawn between the messages');
+like($agent_js, qr/codingChatThreadShow\('ide_agent', transcript, host, finish\)/,
+	'the IDE uses that replay when a thread is selected');
+like($panels, qr/codingChatThreadShow\(mount, \(r && r\.transcript\)/,
+	'as does the floating Coding panel');
+
+# ---- server child cards carry the model, name, elapsed time and Stop --------
+{
+	my $subagent = sub_body($coding, 'coding_run_subagent');
+	like($subagent, qr/name    => &coding_child_name/,
+		'a child record carries its thread name');
+	like($subagent, qr/model   => \(\$opt->\{'model'\} \/\/ ''\)/,
+		'and the model it ran on');
+	like($subagent, qr/started => &subs::rightNow\(\)/,
+		'and when it started');
+	like($subagent, qr/coding_child_cancel_requested\(\$child_run, \$child_slot\)/,
+		'and checks its own Stop flag between turns');
+	my $merge = sub_body($coding, 'coding_child_events_merge');
+	like($merge, qr/model     => \(\$ev->\{'model'\}/,
+		'the live child stream carries the model');
+	like($merge, qr/\$kid->\{'ms'\}/, 'and the elapsed time on done');
+	like($subagent, qr/coding_child_cancel_requested/,
+		'Stop is per child, not the whole run');
+	my $misc = source('lib/JawnOS/Controller/manager_misc11.pm');
+	like($misc, qr/coding_child_cancel\(\$id, \$slot\)/,
+		'the cancel route passes a slot to the child cancel');
+	my $host_cancel = source('lib/JawnOS/Controller/manager_agent_host.pm');
+	like($host_cancel, qr/coding_child_cancel\(\$id, \$slot\)/,
+		'and a peer-hosted run does the same over the rail');
+	like($panels, qr/slot: slot/, 'the browser sends the child slot');
+}
 
 
 done_testing();

@@ -747,15 +747,25 @@ sub action_37570 {
 		$c->render(json => { error => $host_err });
 		return;
 	}
+	my $slot = $c->param('slot') // '';
 	if ($host ne 'local' && $rm) {
 		my %params = (conversation => $conversation);
 		$params{'id'} = $id if $id =~ /^[0-9]+$/;
+		$params{'slot'} = $slot if $slot =~ /^[0-9]+$/;
 		$c->render(json => &subs::agent_host_forward($host, 'post', '/manager/agent/host/cancel', \%params));
 		return;
 	}
 	unless ($id =~ /^[0-9]+$/) {
 		my $current = &subs::coding_run_current($conversation);
 		$id = $current->{'run'} // '';
+	}
+	if ($slot =~ /^[0-9]+$/) {
+		unless ($id =~ /^[0-9]+$/ && &subs::coding_child_cancel($id, $slot)) {
+			$c->render(json => { ok => 0, error => 'no such subagent' });
+			return;
+		}
+		$c->render(json => { ok => 1, run => $id + 0, slot => $slot + 0 });
+		return;
 	}
 	unless ($id =~ /^[0-9]+$/ && &subs::coding_run_cancel($id)) {
 		$c->render(json => { ok => 0, error => 'no such run' });

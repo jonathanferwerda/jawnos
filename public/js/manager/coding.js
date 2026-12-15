@@ -60,10 +60,13 @@ function codingChatAdd(mount, role, text) {
 		log.append($('<div style="text-align:center;margin:5px 0;"><span class="chat_step">' + safe + '</span></div>'));
 	}
 	else {
+		// A message is plain text in the column, not a bubble or a card: only
+		// subagent containers keep a box around them.
 		var mine = (role === 'user');
-		var bubble = '<span style="display:inline-block;max-width:88%;overflow-wrap:break-word;border-radius:10px;padding:6px 10px;'
-			+ (mine ? 'background:var(--chat-bubble-me);' : 'background:var(--chat-bubble-them);') + '">' + safe + '</span>';
-		log.append($('<div style="display:flex;margin:4px 0;' + (mine ? 'justify-content:flex-end;' : 'justify-content:flex-start;') + '">' + bubble + '</div>'));
+		var text = '<span class="coding_chat_msg_text" style="display:inline-block;max-width:100%;overflow-wrap:break-word;'
+			+ (mine ? 'opacity:.9;' : '') + '">' + safe + '</span>';
+		log.append($('<div class="coding_chat_msg ' + (mine ? 'coding_chat_msg_user' : 'coding_chat_msg_guide')
+			+ '" style="display:flex;margin:4px 0;' + (mine ? 'justify-content:flex-end;' : 'justify-content:flex-start;') + '">' + text + '</div>'));
 	}
 	log.scrollTop(log[0].scrollHeight);
 	if (typeof codingChatTrim === 'function') { codingChatTrim(mount); }

@@ -112,10 +112,19 @@ sub action_41204 {
 	my $rm = ($signatorial && &subs::db_select('remote_machines', undef, { signatorial => $signatorial })->hashes->[0]);
 	unless ($rm && $rm->{'pubkey'} && &subs::peer_verify($c, $rm) && &subs::peer_allows($c, $rm, 'trusted')) { $c->rendered(403); return; }
 	my $id = $c->param('id') // '';
+	my $slot = $c->param('slot') // '';
 	unless ($id =~ /^[0-9]+$/) {
 		my $conversation = $c->param('conversation') || 'coding';
 		my $current = &subs::coding_run_current($conversation);
 		$id = $current->{'run'} // '';
+	}
+	if ($slot =~ /^[0-9]+$/) {
+		unless ($id =~ /^[0-9]+$/ && &subs::coding_child_cancel($id, $slot)) {
+			$c->render(json => { ok => 0, error => 'no such subagent' });
+			return;
+		}
+		$c->render(json => { ok => 1, run => $id + 0, slot => $slot + 0 });
+		return;
 	}
 	unless ($id =~ /^[0-9]+$/ && &subs::coding_run_cancel($id)) {
 		$c->render(json => { ok => 0, error => 'no such run' });

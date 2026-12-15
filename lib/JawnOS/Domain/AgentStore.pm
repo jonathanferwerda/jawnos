@@ -113,7 +113,7 @@ sub agent_store_turns {
 		($a->{'row'}{'created_at'} // '') cmp ($b->{'row'}{'created_at'} // '')
 			|| $a->{'seq'} <=> $b->{'seq'}
 	} @indexed;
-	return [ map {
+	my $turns = [ map {
 		my $r = $_->{'row'};
 		{
 			role       => ($r->{'role'} // 'user'),
@@ -123,6 +123,48 @@ sub agent_store_turns {
 			created_at => ($r->{'created_at'} // ''),
 		}
 	} @indexed ];
+	# Older coding turns were saved before a turn carried its run id. Pair
+	# each ask with its run row (same task text, oldest first) and hand the
+	# assistant reply the same id, so the IDE can replay the steps between
+	# completed messages from the run record. New turns already carry theirs.
+	if ($kind eq 'coding' && ref $turns eq 'ARRAY'
+		&& grep { !length($_->{'run_id'} // '') } @{$turns}) {
+		my $rows = eval { &subs::db_select('agent_run', ['id', 'task', 'started'], { kind => 'coding', name => $name })->hashes } || [];
+		my @runs = sort {
+			($a->{'started'} // 0) <=> ($b->{'started'} // 0)
+				|| ($a->{'id'} // 0) <=> ($b->{'id'} // 0)
+		} @$rows;
+		my %used;
+		foreach my $t ( @{$turns} ) {
+			my $rid = $t->{'run_id'} // '';
+			$used{$rid} = 1 if length $rid;
+		}
+		my $pending = '';
+		foreach my $t ( @{$turns} ) {
+			my $role = $t->{'role'} // 'user';
+			my $rid = $t->{'run_id'} // '';
+			if ($role eq 'user') {
+				if (length $rid) { $pending = $rid; next; }
+				(my $text = $t->{'content'} // '') =~ s/^\s+|\s+$//g;
+				$pending = '';
+				foreach my $r ( @runs ) {
+					my $id = $r->{'id'} // '';
+					next unless length $id && !$used{$id};
+					(my $task = $r->{'task'} // '') =~ s/^\s+|\s+$//g;
+					next unless $task eq $text;
+					$t->{'run_id'} = $id;
+					$used{$id} = 1;
+					$pending = $id;
+					last;
+				}
+			}
+			elsif ($role eq 'assistant') {
+				if (!length $rid && length $pending) { $t->{'run_id'} = $pending; }
+				$pending = '';
+			}
+		}
+	}
+	return $turns;
 }
 
 # Replace a conversation's turns with $rows, keeping the newest 200, and upsert
@@ -646,6 +688,8 @@ sub agent_store_run_load {
 					at          => (defined $step->{'at'} && !ref $step->{'at'} ? $step->{'at'} : ''),
 				);
 				$one{'subagent'} = $step->{'subagent'} if ref $step->{'subagent'} eq 'HASH';
+				$one{'ms'} = $step->{'ms'} if defined $step->{'ms'} && !ref $step->{'ms'};
+				$one{$_} = $step->{$_} for grep { exists $step->{$_} && defined $step->{$_} } qw(refused_tool terminal);
 				push @steps, \%one;
 			}
 			$state->{'steps'} = \@steps;

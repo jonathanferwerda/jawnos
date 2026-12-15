@@ -130,22 +130,81 @@ function codingChatTitleShow(panel) {
 	if (t) { panel.find('.coding_chat_title').text(t); }
 }
 
-// Re-open a thread from the agents list: the remembered turns are fetched and
-// replayed into the log (action rows and the tool's observations stay out of it).
+// Replay a thread's turns into a panel. Each assistant ask's run is fetched by
+// its run_id and drawn with the same step renderer the live run uses, so the
+// thinking, commands and subagents between completed messages stay visible
+// after a thread is re-opened or switched back to. An active run is left to
+// codingChatReattach, which draws its steps from the poll and keeps the panel
+// following it. `done(shown)` is called after the turns are in the log.
+function codingChatThreadShow(mount, transcript, host, done) {
+	var panel = codingChatPanel(mount);
+	if (!panel.length) { return; }
+	host = host || 'local';
+	var views = {};
+	var fetches = [];
+	(transcript || []).forEach(function (m) {
+		var rid = String((m && m.run_id) || '');
+		if (!rid || Object.prototype.hasOwnProperty.call(views, rid)) { return; }
+		views[rid] = null;
+		var request = $.ajax({
+			url: '/manager/coding/run',
+			type: 'GET',
+			dataType: 'json',
+			cache: false,
+			data: { id: rid, host: host }
+		});
+		fetches.push(request.done(function (r) {
+			views[rid] = (r && typeof r === 'object') ? r : {};
+		}));
+	});
+	var draw = function () {
+		var p = codingChatPanel(mount);
+		if (!p.length) { return; }
+		var drawn = {};
+		var shown = 0;
+		var drawRun = function (rid) {
+			if (!rid || drawn[rid]) { return; }
+			drawn[rid] = 1;
+			var view = views[rid];
+			if (!view || !Array.isArray(view.steps) || !view.steps.length) { return; }
+			var state = String(view.state || '');
+			if (/^(?:queued|active|thinking|subagents|awaiting_approval)$/.test(state)) { return; }
+			if (typeof codingChatStepsShow === 'function') { codingChatStepsShow(mount, view.steps); }
+		};
+		(transcript || []).forEach(function (m) {
+			var role = m.role || 'user';
+			var content = String(m.content || '');
+			var rid = String(m.run_id || '');
+			if (role === 'user') {
+				codingChatAdd(mount, 'user', content);
+				shown++;
+				drawRun(rid);
+			}
+			else if (role === 'assistant' && !/^\s*\{/.test(content) && content !== 'done') {
+				drawRun(rid);
+				codingChatAdd(mount, 'guide', content);
+				shown++;
+			}
+			else if (role === 'assistant') {
+				drawRun(rid);
+			}
+		});
+		if (typeof done === 'function') { done(shown); }
+	};
+	if (!fetches.length) { draw(); return; }
+	$.when.apply($, fetches).always(draw);
+}
+
+// Re-open a thread from the agents list: the remembered turns are replayed,
+// with each run's steps drawn between its ask and its answer.
 function codingChatHydrate(mount) {
 	var panel = codingChatPanel(mount);
 	if (!panel.length) { return; }
 	$.get('/manager/agents/thread', { kind: 'coding', name: mount }, function (r) {
-		var transcript = (r && r.transcript) || [];
 		if (r && r.title) { panel.data('title', r.title); codingChatTitleShow(panel); }
-		var shown = 0;
-		transcript.forEach(function (m) {
-			var role = m.role || 'user';
-			var content = String(m.content || '');
-			if (role === 'user') { codingChatAdd(mount, 'user', content); shown++; }
-			else if (role === 'assistant' && !/^\s*\{/.test(content) && content !== 'done') { codingChatAdd(mount, 'guide', content); shown++; }
+		codingChatThreadShow(mount, (r && r.transcript) || [], panel.data('coding_host') || 'local', function (shown) {
+			if (!shown) { codingChatAdd(mount, 'step', 'Nothing has been asked here yet.'); }
 		});
-		if (!shown) { codingChatAdd(mount, 'step', 'Nothing has been asked here yet.'); }
 	});
 }
 
@@ -564,6 +623,10 @@ setInterval(function () {
 			codingChatWrite(line.find('.coding_chat_now_ms').first(),
 				since ? codingChatDuration(Date.now() - since) : '');
 		}
+		panel.find('.coding_chat_subagent_elapsed[data-live="1"]').each(function () {
+			var started = parseInt($(this).attr('data-start'), 10) || 0;
+			if (started > 0) { codingChatWrite($(this), codingChatDuration(Math.max(0, Date.now() - started))); }
+		});
 	});
 }, 1000);
 
@@ -693,15 +756,13 @@ function codingChatThoughtShow(mount, reasoning, container) {
 	if (!log.length) { return; }
 	var target = (container && container.length) ? container : log;
 	var label = codingT('thinking');
-	var frame = $('<div class="coding_chat_thought_frame" style="margin:5px 0;border:1px solid var(--line);border-radius:7px;background:rgba(0,0,0,.025);padding:4px 8px;"></div>');
+	// Plain flowing text, not a card: the whole thought scrolls with the log.
+	var frame = $('<div class="coding_chat_thought_frame" style="margin:3px 0;"></div>');
 	var head = $('<div class="coding_chat_thought_head" style="display:flex;align-items:baseline;gap:6px;"></div>');
 	head.append($('<span class="coding_chat_thought_toggle" role="button" tabindex="0" aria-expanded="true" style="cursor:var(--jawnos-cursor-pointer, pointer);font-size:11px;opacity:.6;"></span>')
 		.text('▾ ' + label).data('coding_label', label).attr('data-coding-label', label));
-	// open with the log: the reasoning is part of the work, and the frame's own
-	// scroll keeps it from crowding the step beside it
-	var body = $('<div class="coding_chat_thought" style="white-space:pre-wrap;overflow-wrap:break-word;font-size:12px;opacity:.8;max-height:260px;overflow:auto;margin:4px 0 0;"></div>').text(why);
+	var body = $('<div class="coding_chat_thought" style="white-space:pre-wrap;overflow-wrap:break-word;font-size:12px;opacity:.8;margin:2px 0 0;"></div>').text(why);
 	frame.append(head).append(body);
-	codingChatFrameWays(frame, head, body);
 	target.append(frame);
 	if (target === log && typeof codingChatTrim === 'function') { codingChatTrim(mount); }
 }
@@ -711,7 +772,6 @@ $(document).on('click', '.coding_chat_thought_toggle', function () {
 	var box = frame.find('.coding_chat_thought').first();
 	var open = !box.is(':visible');
 	box.toggle(open);
-	codingChatFrameSync(frame);
 	$(this).attr('aria-expanded', open ? 'true' : 'false')
 		.text((open ? '▾ ' : '▸ ') + (codingChatLabel($(this)) || codingT('thinking')));
 });
@@ -731,11 +791,19 @@ function codingChatSubagentShow(mount, sub, container) {
 	var target = (container && container.length) ? container : log;
 	var task = $.trim(String(sub.task == null ? '' : sub.task));
 	if (task.length > 60) { task = task.slice(0, 60) + '…'; }
-	var label = codingT('subagent') + ': ' + task;
+	var name = $.trim(String(sub.name == null ? '' : sub.name));
+	if (!name) { name = task; }
+	if (name.length > 60) { name = name.slice(0, 60) + '…'; }
+	var label = codingT('subagent') + ': ' + (name || task);
+	var model = $.trim(String(sub.model == null ? '' : sub.model));
+	var ms = parseInt(sub.ms, 10);
+	if (isNaN(ms)) { ms = parseInt(sub.model_ms, 10); }
 	var frame = $('<div class="coding_chat_subagent_frame" style="margin:5px 0;border:1px solid var(--line);border-radius:7px;background:rgba(0,0,0,.025);padding:4px 8px;"></div>');
-	var head = $('<div class="coding_chat_subagent_frame_head" style="display:flex;align-items:baseline;gap:6px;"></div>');
+	var head = $('<div class="coding_chat_subagent_frame_head" style="display:flex;align-items:baseline;gap:6px;flex-wrap:wrap;"></div>');
 	head.append($('<span class="coding_chat_subagent_toggle" role="button" tabindex="0" aria-expanded="false" style="cursor:var(--jawnos-cursor-pointer, pointer);font-size:11px;opacity:.65;"></span>')
 		.text('▸ ' + label).data('coding_label', label).attr('data-coding-label', label));
+	if (model) { head.append($('<span class="coding_chat_subagent_model" style="font-size:11px;opacity:.55;"></span>').text(model)); }
+	if (!isNaN(ms) && ms >= 0) { head.append($('<span class="coding_chat_subagent_elapsed" style="font-size:11px;opacity:.55;font-variant-numeric:tabular-nums;white-space:nowrap;"></span>').text(codingChatDuration(ms))); }
 	var box = $('<div class="coding_chat_subagent" style="display:none;overflow-wrap:break-word;font-size:12px;opacity:.85;max-height:300px;overflow:auto;margin:4px 0 0;"></div>');
 	var children = Array.isArray(sub.steps) ? sub.steps : [];
 	children.forEach(function (child) {
@@ -881,13 +949,19 @@ codingChatStepsShow = function (mount, steps) {
 		var obs = codingChatBrief(s.observation);
 		var summary = codingChatLine(a) + (obs ? (' → ' + obs) : '');
 		var group = $('<div class="coding_chat_step_group"></div>');
-		var wrap = $('<div class="coding_chat_step" style="margin:6px 0;border:1px solid var(--line);border-radius:7px;background:rgba(0,0,0,.035);padding:5px 8px;"></div>').data('coding_step', s);
+		// A plain line and its fold, not a card: only subagent cards keep a
+		// container. The time a command took rides at the end of its own line.
+		var wrap = $('<div class="coding_chat_step" style="margin:2px 0;"></div>').data('coding_step', s);
 		var id = 's' + (++coding_step_uid);
 		store[id] = s;
 		wrap.attr('data-coding-step-id', id);
 		var head = $('<div class="coding_chat_step_head" style="display:flex;align-items:baseline;gap:6px;"></div>');
 		head.append($('<span class="chat_step coding_chat_step_line" role="button" tabindex="0" aria-expanded="false" style="flex:1;min-width:0;cursor:var(--jawnos-cursor-pointer, pointer);overflow-wrap:break-word;font-style:normal;opacity:.9;font-size:12px;"></span>')
 			.text('▸ ' + summary).data('coding_label', summary).attr('data-coding-label', summary));
+		var ms = parseInt(s.ms, 10);
+		if (!isNaN(ms) && ms >= 0) {
+			head.append($('<span class="coding_chat_step_ms" style="font-size:11px;opacity:.5;font-variant-numeric:tabular-nums;white-space:nowrap;"></span>').text(codingChatDuration(ms)));
+		}
 		wrap.append(head);
 		var results = codingChatOpenResults(s);
 		if (results.length) {
@@ -903,19 +977,13 @@ codingChatStepsShow = function (mount, steps) {
 			});
 			wrap.append(actions);
 		}
-		wrap.append($('<div class="coding_chat_step_detail" style="display:none;text-align:left;white-space:pre-wrap;overflow-wrap:break-word;font-family:monospace;font-size:12px;max-height:260px;overflow:auto;background:rgba(0,0,0,.05);border-radius:5px;padding:4px 6px;margin:4px 0 0;"></div>'));
+		wrap.append($('<div class="coding_chat_step_detail" style="display:none;text-align:left;white-space:pre-wrap;overflow-wrap:break-word;font-family:monospace;font-size:12px;max-height:260px;overflow:auto;margin:2px 0 4px 12px;"></div>'));
 		// The thinking that chose this tool comes first, then the tool, then any
 		// delegated card; the group keeps them together through a window trim.
 		codingChatThoughtShow(mount, s.reasoning, group);
 		group.append(wrap);
 		if (s.subagent && typeof s.subagent === 'object') { codingChatSubagentShow(mount, s.subagent, group); }
 		log.append(group);
-		// The foot of the frame, below everything it holds: how long this tool
-		// took. An older run kept no time, and draws no foot rather than a false 0s.
-		var ms = parseInt(s.ms, 10);
-		if (!isNaN(ms) && ms >= 0) {
-			wrap.append($('<div class="coding_chat_step_ms" style="text-align:right;font-size:11px;opacity:.5;margin-top:3px;"></div>').text(codingChatDuration(ms)));
-		}
 	});
 	panel.data('coding_steps', store);
 	log.scrollTop(log[0].scrollHeight);
@@ -947,12 +1015,12 @@ function codingChatNow(mount, current) {
 	var node = log[0];
 	var scroll = false;
 	if (!line.length) {
-		// A tool call in flight is already its own frame, the shape it becomes
-		// when it lands: a header line and the running clock at the foot.
-		// Thinking and delegating stay the quiet centred line.
+		// A tool call in flight is the same plain line it becomes when it
+		// lands, with the running clock beside it. Thinking and delegating stay
+		// the quiet centred line.
 		line = $('<div class="coding_chat_now"></div>');
-		line.append($('<div class="coding_chat_now_head" style="overflow-wrap:break-word;"></div>'));
-		line.append($('<div class="coding_chat_now_ms" style="text-align:right;font-size:11px;opacity:.5;margin-top:3px;"></div>'));
+		line.append($('<div class="coding_chat_now_head" style="overflow-wrap:break-word;flex:1;min-width:0;"></div>'));
+		line.append($('<div class="coding_chat_now_ms" style="text-align:right;font-size:11px;opacity:.5;margin-top:1px;font-variant-numeric:tabular-nums;white-space:nowrap;"></div>'));
 		log.append(line);
 		scroll = true;
 	}
@@ -964,12 +1032,13 @@ function codingChatNow(mount, current) {
 	var wasActing = line.data('coding_now_acting');
 	if (wasActing === undefined || wasActing !== acting) {
 		line.css(acting ? {
-			margin: '6px 0', border: '1px solid var(--line)', borderRadius: '7px',
-			background: 'rgba(0,0,0,.035)', padding: '5px 8px', textAlign: 'left',
-			fontSize: '13px', opacity: '1', fontStyle: 'normal'
+			margin: '2px 0', border: '0', borderRadius: '0',
+			background: 'transparent', padding: '0', textAlign: 'left',
+			display: 'flex', alignItems: 'baseline', justifyContent: 'flex-start', gap: '6px',
+			fontSize: '12px', opacity: '.9', fontStyle: 'normal'
 		} : {
 			margin: '4px 0', border: '0', borderRadius: '0', background: 'transparent',
-			padding: '0', textAlign: 'center', fontSize: '12px', opacity: '.6', fontStyle: 'italic'
+			padding: '0', display: 'block', textAlign: 'center', fontSize: '12px', opacity: '.6', fontStyle: 'italic'
 		});
 		line.find('.coding_chat_now_ms').first().css('display', acting ? '' : 'none');
 		line.data('coding_now_acting', acting);
@@ -1006,15 +1075,14 @@ function codingChatLive(mount, current) {
 	if (!block.length) {
 		block = $('<div class="coding_chat_live" style="margin:4px 0 0;"></div>');
 		var label = codingT('thinking');
-		var whyFrame = $('<div class="coding_chat_live_reasoning_frame" style="margin:0 0 4px;border:1px solid var(--line);border-radius:7px;background:rgba(0,0,0,.025);padding:4px 8px;"></div>');
+		var whyFrame = $('<div class="coding_chat_live_reasoning_frame" style="margin:0 0 2px;"></div>');
 		var whyHead = $('<div class="coding_chat_live_reasoning_head" style="display:flex;align-items:baseline;gap:6px;"></div>');
 		whyHead.append($('<span class="coding_chat_live_reasoning_toggle" role="button" tabindex="0" aria-expanded="true" style="cursor:var(--jawnos-cursor-pointer, pointer);font-size:11px;opacity:.6;display:block;"></span>')
 			.text('▾ ' + label).data('coding_label', label).attr('data-coding-label', label));
-		var whyBody = $('<div class="coding_chat_live_reasoning" style="white-space:pre-wrap;overflow-wrap:break-word;font-size:12px;opacity:.75;max-height:260px;overflow:auto;margin:4px 0 0;"></div>');
+		var whyBody = $('<div class="coding_chat_live_reasoning" style="white-space:pre-wrap;overflow-wrap:break-word;font-size:12px;opacity:.75;margin:2px 0 0;"></div>');
 		whyFrame.append(whyHead).append(whyBody);
-		codingChatFrameWays(whyFrame, whyHead, whyBody);
 		block.append(whyFrame);
-		block.append($('<div class="coding_chat_live_text" style="white-space:pre-wrap;overflow-wrap:break-word;font-family:monospace;font-size:12px;max-height:120px;overflow:auto;background:rgba(0,0,0,.05);border-radius:5px;padding:3px 6px;"></div>'));
+		block.append($('<div class="coding_chat_live_text" style="white-space:pre-wrap;overflow-wrap:break-word;font-family:monospace;font-size:12px;margin:2px 0 0;"></div>'));
 		log.append(block);
 	}
 	var whyFrameEl = block.find('.coding_chat_live_reasoning_frame').first();
@@ -1052,7 +1120,6 @@ function codingChatLive(mount, current) {
 	if (whyToggle.attr('aria-expanded') !== (openShown ? 'true' : 'false')) {
 		whyToggle.attr('aria-expanded', openShown ? 'true' : 'false');
 	}
-	codingChatFrameSync(whyFrameEl);
 	// a step appended below it leaves the live block above: bring it back down
 	if (block.next().length) { log.append(block); }
 	var node = log[0];
@@ -1067,13 +1134,29 @@ $(document).on('click', '.coding_chat_live_reasoning_toggle', function () {
 	var open = !was;
 	block.data('coding_live_reasoning_open', open);
 	block.find('.coding_chat_live_reasoning').first().toggle(open);
-	codingChatFrameSync(block.find('.coding_chat_live_reasoning_frame').first());
 	$(this).attr('aria-expanded', open ? 'true' : 'false')
 		.text((open ? '▾ ' : '▸ ') + (codingChatLabel($(this)) || codingT('thinking')));
 });
 $(document).on('keydown', '.coding_chat_live_reasoning_toggle', function (e) {
 	if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); $(this).trigger('click'); }
 });
+
+// The elapsed-time label for one subagent card: a finished child's recorded
+// time, or a live child's clock that the one-second tick moves. An empty
+// span when the child has neither, so an older run draws no false 0s.
+function codingChatSubagentElapsedSpan(kid, active) {
+	kid = kid || {};
+	var ms = parseInt(kid.ms, 10);
+	var started = parseInt(kid.started, 10) || 0;
+	var live = false;
+	var text = '';
+	if (!isNaN(ms) && ms >= 0) { text = codingChatDuration(ms); }
+	else if (active && started > 0) { text = codingChatDuration(Math.max(0, Date.now() - started)); live = true; }
+	if (!text) { return $(); }
+	var span = $('<span class="coding_chat_subagent_elapsed" style="font-size:11px;opacity:.55;font-variant-numeric:tabular-nums;white-space:nowrap;"></span>').text(text);
+	if (live) { span.attr('data-start', String(started)).attr('data-live', '1'); }
+	return span;
+}
 
 // The children a batch of subagents has already finished, under the live line: the
 // task each was given and what it said back, so a run that spends a while
@@ -1114,6 +1197,10 @@ function codingChatSubagents(mount, current) {
 	kids.forEach(function (child, i) {
 		var k = (child && typeof child === 'object') ? child : {};
 		sig += ':' + i + ':' + String(k.state == null ? '' : k.state)
+			+ ':' + String(k.name == null ? '' : k.name)
+			+ ':' + String(k.model == null ? '' : k.model)
+			+ ':' + String(k.started == null ? '' : k.started)
+			+ ':' + String(k.ms == null ? '' : k.ms)
 			+ ':' + String(k.reasoning == null ? '' : k.reasoning)
 			+ ':' + String(k.step == null ? '' : k.step)
 			+ ':' + (Array.isArray(k.steps) ? k.steps.join('|') : '');
@@ -1121,24 +1208,46 @@ function codingChatSubagents(mount, current) {
 	if (block.data('coding_subagents_sig') !== sig) {
 		block.data('coding_subagents_sig', sig);
 		block.find('.coding_chat_subagent_row').remove();
+		var stopping = block.data('coding_subagents_stopping') || {};
+		block.data('coding_subagents_stopping', stopping);
 		kids.forEach(function (child, i) {
 			var kid = (child && typeof child === 'object') ? child : {};
 			var slot = (kid.slot != null) ? String(kid.slot) : String(i);
 			var isOpen = !!open[slot];
 			var fstate = frame_states[slot] || (frame_states[slot] = {});
-			// One collapsible frame per child, the Zed shape: a header that names
-			// the task and its result, and a body that opens onto the live state, the
-			// child's folded reasoning and its one-line steps, scrolling inside it.
+			var st = String(kid.state == null ? '' : kid.state);
+			var active = (st === 'thinking' || st === 'acting');
+			if (!active) { delete stopping[slot]; }
+			// One collapsible frame per child, the Zed shape: a header naming the
+			// thread, its model and elapsed time (with Stop while it runs), and a
+			// body that opens onto the live state, folded reasoning and steps.
 			var row = $('<div class="coding_chat_subagent_row" style="overflow-wrap:break-word;margin:4px 0;border:1px solid var(--line);border-radius:7px;background:rgba(0,0,0,.025);padding:4px 8px;"></div>').attr('data-slot', slot);
-			var head = $('<div class="coding_chat_subagent_head" role="button" tabindex="0" style="cursor:var(--jawnos-cursor-pointer, pointer);"></div>')
+			var head = $('<div class="coding_chat_subagent_head" role="button" tabindex="0" style="display:flex;flex-wrap:wrap;align-items:baseline;gap:6px;cursor:var(--jawnos-cursor-pointer, pointer);"></div>')
 				.attr('aria-expanded', isOpen ? 'true' : 'false');
 			head.append($('<span class="coding_chat_subagent_chev" style="opacity:.5;"></span>').text(isOpen ? '▾' : '▸'));
-			head.append($('<span class="coding_chat_subagent_task"></span>').text(String(kid.task == null ? '' : kid.task)));
+			var kidName = String(kid.name == null ? '' : kid.name);
+			var taskText = String(kid.task == null ? '' : kid.task);
+			if (!kidName) { kidName = taskText || ('subagent ' + (i + 1)); }
+			head.append($('<span class="coding_chat_subagent_task"></span>').text(kidName));
+			if (taskText && taskText !== kidName) {
+				head.append($('<span class="coding_chat_subagent_task_note" style="font-size:11px;opacity:.55;"></span>').text(taskText));
+			}
+			var kidModel = String(kid.model == null ? '' : kid.model);
+			if (kidModel) {
+				head.append($('<span class="coding_chat_subagent_model" style="font-size:11px;opacity:.55;"></span>').text(kidModel));
+			}
+			head.append(codingChatSubagentElapsedSpan(kid, active));
+			if (active) {
+				var stop = $('<button type="button" class="coding_chat_subagent_stop hover" hint="Stop this subagent" style="font:inherit;font-size:11px;padding:1px 6px;border-radius:5px;border:1px solid var(--line);background:transparent;color:inherit;opacity:.75;cursor:var(--jawnos-cursor-pointer, pointer);"></button>')
+					.attr('data-slot', slot);
+				if (stopping[slot]) { stop.text(codingT('stopping…')).prop('disabled', true); }
+				else { stop.text(codingT('stop')); }
+				head.append(stop);
+			}
 			head.append($('<span class="coding_chat_subagent_arrow" style="opacity:.5;"></span>').text(' → '));
 			// a child that failed says so in colour; the word itself is the server's
-			var st = String(kid.state == null ? '' : kid.state);
 			var saidText = String(kid.said == null ? '' : kid.said);
-			if (!saidText && (st === 'thinking' || st === 'acting')) { saidText = codingT('working…'); }
+			if (!saidText && active) { saidText = codingT('working…'); }
 			head.append($('<span class="coding_chat_subagent_said"></span>')
 				.text(saidText)
 				.css('color', (kid.ok === 0 || kid.ok === '0') ? '#c33' : ''));
@@ -1207,12 +1316,44 @@ function codingChatSubagentRowToggle(head) {
 }
 
 $(document).on('click', '.coding_chat_subagent_head', function (e) {
-	if ($(e.target).closest('.coding_chat_subagent_why_toggle, .coding_chat_frame_max').length) { return; }
+	if ($(e.target).closest('.coding_chat_subagent_why_toggle, .coding_chat_frame_max, .coding_chat_subagent_stop').length) { return; }
 	codingChatSubagentRowToggle($(this));
 });
 $(document).on('keydown', '.coding_chat_subagent_head', function (e) {
-	if ($(e.target).closest('.coding_chat_subagent_why_toggle, .coding_chat_frame_max').length) { return; }
+	if ($(e.target).closest('.coding_chat_subagent_why_toggle, .coding_chat_frame_max, .coding_chat_subagent_stop').length) { return; }
 	if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); codingChatSubagentRowToggle($(this)); }
+});
+
+// Stop one subagent without stopping the parent run or its siblings. The server
+// sets that child's own cancel flag; the row says stopping until it settles.
+$(document).on('click', '.coding_chat_subagent_stop', function (e) {
+	e.preventDefault();
+	e.stopPropagation();
+	var button = $(this);
+	var row = button.closest('.coding_chat_subagent_row');
+	var block = row.closest('.coding_chat_subagents');
+	var panel = button.closest('.coding_chat');
+	var slot = String(row.attr('data-slot') == null ? button.attr('data-slot') || '' : row.attr('data-slot'));
+	var run = parseInt(panel.data('coding_run'), 10) || 0;
+	if (!panel.length || !slot.length || !run) { return; }
+	var stopping = block.data('coding_subagents_stopping') || {};
+	stopping[slot] = 1;
+	block.data('coding_subagents_stopping', stopping);
+	button.prop('disabled', true).text(codingT('stopping…'));
+	$.ajax({
+		url: '/manager/coding/cancel',
+		type: 'POST',
+		dataType: 'json',
+		data: {
+			id: run,
+			run: run,
+			slot: slot,
+			conversation: panel.attr('conversation') || panel.attr('mount'),
+			host: panel.data('coding_host') || 'local'
+		},
+		success: function () {},
+		error: function () {}
+	});
 });
 
 // The index draws a snapshot's steps; read the same snapshot's live state after

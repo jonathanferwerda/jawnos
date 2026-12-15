@@ -1125,6 +1125,20 @@ function ideAgentSelect(name, host, title) {
 			ideAgentDefaultsPaint();
 		}
 		var transcript = (r && r.transcript) || [];
+		var finish = function (shown) {
+			var shownPanel = ideAgentPanel();
+			if (!shownPanel.length || (shownPanel.attr('conversation') || '') !== name) { return; }
+			if (!shown) { codingChatAdd('ide_agent', 'step', ideAgentT('Nothing has been asked here yet.')); }
+			shownPanel.data('coding_steps_shown', 0);
+			if (typeof codingChatReattach === 'function') { codingChatReattach(shownPanel); }
+			shownPanel.find('.coding_chat_input').focus();
+		};
+		// Replay the thread through the shared renderer so each past run's
+		// thinking, commands and subagents are drawn between its ask and answer.
+		if (typeof codingChatThreadShow === 'function') {
+			codingChatThreadShow('ide_agent', transcript, host, finish);
+			return;
+		}
 		var shown = 0;
 		transcript.forEach(function (m) {
 			var role = m.role || 'user';
@@ -1135,10 +1149,7 @@ function ideAgentSelect(name, host, title) {
 				shown++;
 			}
 		});
-		if (!shown) { codingChatAdd('ide_agent', 'step', ideAgentT('Nothing has been asked here yet.')); }
-		p.data('coding_steps_shown', 0);
-		if (typeof codingChatReattach === 'function') { codingChatReattach(p); }
-		p.find('.coding_chat_input').focus();
+		finish(shown);
 	});
 }
 

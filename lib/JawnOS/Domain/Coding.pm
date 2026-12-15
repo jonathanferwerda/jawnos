@@ -3670,6 +3670,50 @@ sub coding_unwrap_final {
 	return $out;
 }
 
+# A subagent's thread name, shown in its card header: the task trimmed to one
+# line, or the numbered fallback when a task is blank.
+sub coding_child_name {
+	my ($task, $slot) = @_;
+	my $name = defined $task ? "$task" : '';
+	$name =~ s/\s+/ /g;
+	$name =~ s/^\s+|\s+$//g;
+	$name = substr($name, 0, 80) . '…' if length($name) > 80;
+	return length($name) ? $name : ('subagent ' . ((defined $slot && "$slot" =~ /^\d+$/) ? $slot + 1 : 1));
+}
+
+# Ask one child of a batch to stop: the flag is its own setting so a sibling's
+# snapshot save cannot lose it, and the child's own loop (and the parent's fork
+# loop) checks it between steps.
+sub coding_child_cancel {
+	my ($run, $slot) = @_;
+	return 0 unless defined $run && "$run" =~ /^[0-9]+$/;
+	return 0 unless defined $slot && "$slot" =~ /^[0-9]+$/;
+	&subs::setting_setter({
+		app     => '__president',
+		setting => 'coding_child_cancel_' . $run . '_' . $slot,
+		value   => &subs::rightNow(),
+	});
+	return 1;
+}
+
+sub coding_child_cancel_requested {
+	my ($run, $slot) = @_;
+	return 0 unless defined $run && "$run" =~ /^[0-9]+$/;
+	return 0 unless defined $slot && "$slot" =~ /^[0-9]+$/;
+	my $v = eval { &subs::setting_grabber({ app => '__president', setting => 'coding_child_cancel_' . $run . '_' . $slot }) };
+	return (defined $v && "$v" =~ /^[0-9]+$/ && $v > 0) ? 1 : 0;
+}
+
+# A slot number is reused by the next batch or the next single child in the
+# same run; clear the old Stop before a new child takes the slot.
+sub coding_child_cancel_clear {
+	my ($run, $slot) = @_;
+	return 0 unless defined $run && "$run" =~ /^[0-9]+$/;
+	return 0 unless defined $slot && "$slot" =~ /^[0-9]+$/;
+	eval { &subs::setting_deleter({ app => '__president', setting => 'coding_child_cancel_' . $run . '_' . $slot }) };
+	return 1;
+}
+
 # Run one child loop for an `agent` action. It is handed no parent transcript
 # and no sink, so its tokens and its view stay small; it can only answer with
 # the checked toolset, and write only inside the paths it was given. A failure
@@ -3685,12 +3729,18 @@ sub coding_run_subagent {
 	$scope = 'read' unless $scope eq 'write';
 	my @paths = ref $action->{'paths'} eq 'ARRAY' ? @{$action->{'paths'}} : ();
 	my $record = {
-		task  => $task,
-		scope => $scope,
-		paths => [ @paths ],
-		steps => [],
+		task    => $task,
+		name    => &coding_child_name($task, ($opt->{'slot'} // 0)),
+		model   => ($opt->{'model'} // ''),
+		scope   => $scope,
+		paths   => [ @paths ],
+		steps   => [],
+		started => &subs::rightNow(),
 	};
 	my $depth = $opt->{'depth'} // 0;
+	my $child_slot = ($opt->{'slot'} // 0);
+	my $child_run = $opt->{'run'};
+	&coding_child_cancel_clear($child_run, $child_slot) if defined $child_run;
 	my $count = $opt->{'count'} // 0;
 	my $max = $opt->{'max'};
 	$max = &coding_child_max_setting() unless defined $max;
@@ -3757,6 +3807,12 @@ sub coding_run_subagent {
 			# A child outlives nothing: if the process that started it is gone,
 			# it must not keep writing to the tree for a run nobody is watching.
 			die "the parent process is gone\n" if $parent && !kill(0, $parent);
+			if (&coding_child_cancel_requested($child_run, $child_slot)) {
+				$record->{'error'} = 'stopped at your request';
+				$record->{'final'} = 'Stopped at your request.';
+				$record->{'stopped'} = 1;
+				last;
+			}
 			my $empty_retry = 0;
 			my $parse_retry = 0;
 			my $system = $system_full;
@@ -4069,6 +4125,7 @@ sub coding_run_subagents {
 		my %child_opt = (
 			%{$opt},
 			action => $tasks->[0],
+			slot   => 0,
 			count  => ($opt->{'count'} // 0),
 		);
 		# One task is the plain path, but it shows the same live child the forked
@@ -4084,6 +4141,9 @@ sub coding_run_subagents {
 				children => [ {
 					slot      => 0,
 					task      => substr(($action->{'task'} // ''), 0, 120),
+					name      => &coding_child_name(($action->{'task'} // ''), 0),
+					model     => ($opt->{'model'} // ''),
+					started   => &subs::rightNow(),
 					state     => 'thinking',
 					reasoning => '',
 					steps     => [],
@@ -4148,10 +4208,12 @@ sub coding_run_subagents {
 				return if $event_closed || $event_bytes >= $coding_child_event_file_bytes;
 				$fields = {} unless ref $fields eq 'HASH';
 				my $ev = {
-					at   => &subs::rightNow(),
-					kind => ($kind // ''),
-					slot => $slot,
-					task => substr("$task_text", 0, 120),
+					at    => &subs::rightNow(),
+					kind  => ($kind // ''),
+					slot  => $slot,
+					task  => substr("$task_text", 0, 120),
+					name  => &coding_child_name($task_text, $slot),
+					model => ($opt->{'model'} // ''),
 					%$fields,
 				};
 				my $line = eval { encode_json($ev) };
@@ -4183,6 +4245,7 @@ sub coding_run_subagents {
 				$record = &coding_run_subagent({
 					%{$opt},
 					action     => $action,
+					slot       => $slot,
 					count      => ($opt->{'count'} // 0) + $slot,
 					parent_pid => $$,
 					on_delta   => $on_delta,
@@ -4198,7 +4261,7 @@ sub coding_run_subagents {
 			my $failed = (($record->{'error'} // '') ne '') ? 1 : 0;
 			my $said = $failed ? 'failed: ' . $record->{'error'}
 				: (length($record->{'final'} // '') ? $record->{'final'} : 'done');
-			$emit->('done', { said => &coding_child_cap_head($said), ok => $failed ? 0 : 1 });
+			$emit->('done', { said => &coding_child_cap_head($said), ok => $failed ? 0 : 1, ms => ($record->{'ms'} // 0) });
 			my $json = eval { encode_json($record) };
 			if (!defined $json) {
 				# Keep the reason, even when the record itself will not encode.
@@ -4223,6 +4286,7 @@ sub coding_run_subagents {
 	}
 	my %alive = map { defined $_ ? ($_ => 1) : () } @pids;
 	my %slot_of = map { defined $pids[$_] ? ($pids[$_] => $_) : () } 0 .. $#pids;
+	my %stopped_slot;
 	my $stopped = '';
 	my $master = $ENV{JAWNOS_MASTER_PID} || 0;
 	# The live view the parent folds its children's events into. The first look is
@@ -4244,7 +4308,17 @@ sub coding_run_subagents {
 			next unless defined $slot && !defined $records[$slot];
 			# A finished child has written its record; read it now, so the panel
 			# can count it while the others are still working.
-			$records[$slot] = &coding_child_record_read($scratch, $slot, $tasks->[$slot], '');
+			if ($stopped_slot{$slot}) {
+				my $rec = &coding_child_refused($tasks->[$slot], 'stopped at your request');
+				$rec->{'stopped'} = 1;
+				$rec->{'final'} = 'Stopped at your request.';
+				$rec->{'name'} = &coding_child_name(($tasks->[$slot]{'task'} // ''), $slot);
+				$rec->{'model'} = ($opt->{'model'} // '');
+				$records[$slot] = $rec;
+			}
+			else {
+				$records[$slot] = &coding_child_record_read($scratch, $slot, $tasks->[$slot], '');
+			}
 			if (ref $opt->{'on_child'} eq 'CODE') {
 				eval { $opt->{'on_child'}->($records[$slot], $slot) };
 			}
@@ -4255,6 +4329,17 @@ sub coding_run_subagents {
 		my $fresh = $opt->{'run'} ? &coding_run_state_load($opt->{'run'}) : {};
 		if (ref $fresh eq 'HASH' && $fresh->{'cancel'}) { $stopped = 'cancelled'; last; }
 		if ($master && !kill(0, $master)) { $stopped = 'orphaned'; last; }
+		# A single child's Stop asks just that fork to end; the others keep
+		# working. Its process group goes with it so a command does not outlive
+		# the press.
+		foreach my $pid ( keys %alive ) {
+			my $slot = $slot_of{$pid};
+			next unless defined $slot && !$stopped_slot{$slot};
+			if (&coding_child_cancel_requested($opt->{'run'}, $slot)) {
+				$stopped_slot{$slot} = 1;
+				kill 'TERM', -$pid; kill 'TERM', $pid;
+			}
+		}
 		# Merge each child's new events into the parent's snapshot about twice a
 		# second, and save at most about once a second. Only this parent reads
 		# those files; a child never writes `coding_run_<id>`.
@@ -4390,6 +4475,9 @@ sub coding_child_events_merge {
 			my $kid = $kids{$slot} // {
 				slot      => $slot,
 				task      => substr(defined $tasks->[$slot] ? "$tasks->[$slot]" : '', 0, 120),
+				name      => &coding_child_name((defined $tasks->[$slot] ? "$tasks->[$slot]" : ''), $slot),
+				model     => ($ev->{'model'} // ''),
+				started   => ($ev->{'at'} // &subs::rightNow()),
 				state     => 'thinking',
 				reasoning => '',
 				steps     => [],
@@ -4414,6 +4502,7 @@ sub coding_child_events_merge {
 				$kid->{'state'} = 'done';
 				$kid->{'said'} = &coding_child_cap_head($ev->{'said'}) if defined $ev->{'said'};
 				$kid->{'ok'} = $ev->{'ok'} ? 1 : 0 if defined $ev->{'ok'};
+				$kid->{'ms'} = $ev->{'ms'} + 0 if defined $ev->{'ms'};
 			}
 			$kids{$slot} = $kid;
 		}
@@ -5238,6 +5327,7 @@ sub coding_run_job {
 		my $fallback = $config->{'fallback'} // '';
 		my $thinking = &subs::coding_conversation_thinking($config);
 		die "No Coding model is set (Configure \x{2192} Platform).\n" unless length $model;
+		$state->{'model'} = $model;
 		# The system prompt is built once for the run. Its only changing line used
 		# to be the clock; that moved to the instruction beside the history, so the
 		# prefix every turn sends is byte-identical and a provider can cache it.
@@ -5295,7 +5385,7 @@ sub coding_run_job {
 		# worker that dies mid-run (a reboot, a kill) must leave the task visible
 		# to another device, and the rail must list a new conversation while it is
 		# still going. The final save appends the answer to these same turns.
-		push @{$remembered}, { role => 'user', content => $task };
+		push @{$remembered}, { role => 'user', content => $task, run_id => $id };
 		&Manager::coding_conversation_save($conversation, $remembered);
 		# Naming is a model call, and a run must not die before its first turn
 		# because a title could not be made. The turns are already durable; the
@@ -5726,11 +5816,15 @@ sub coding_run_job {
 								: (length($r->{'final'} // '') ? $r->{'final'} : 'done');
 							my $where = defined $slot ? $slot : scalar(@progress);
 							$progress[$where] = {
-								slot  => $where,
-								task  => substr(($r->{'task'} // ''), 0, 120),
-								state => $failed ? 'failed' : 'done',
-								said  => substr($said, 0, 160),
-								ok    => $failed ? 0 : 1,
+								slot    => $where,
+								task    => substr(($r->{'task'} // ''), 0, 120),
+								name    => ($r->{'name'} // &coding_child_name(($r->{'task'} // ''), $where)),
+								model   => ($r->{'model'} // $model),
+								started => ($r->{'started'} // 0),
+								ms      => ($r->{'ms'} // 0),
+								state   => $failed ? 'failed' : 'done',
+								said    => substr($said, 0, 160),
+								ok      => $failed ? 0 : 1,
 							};
 							# Keep the live rows of the children still working; only this
 							# slot becomes its finished summary.
@@ -6103,7 +6197,7 @@ sub coding_run_job {
 			} // '';
 			$said .= "\n\n" . $handoff if length $handoff;
 		}
-		push @{$remembered}, { role => 'assistant', content => $said };
+		push @{$remembered}, { role => 'assistant', content => $said, run_id => $id };
 		&Manager::coding_conversation_save($conversation, $remembered);
 		my $noted = &Manager::agent_registry_note('coding', $conversation, $remembered);
 		$state->{'title'} = $noted->{'title'} || '' if ref $noted eq 'HASH';

@@ -461,6 +461,15 @@ sub fake_rows {
 	like(source('database/schema.sql'), qr/CREATE TABLE IF NOT EXISTS agent_run \(\s*uuid/s,
 		'a new run table starts with uuid');
 }
+{
+	my $store = source('lib/JawnOS/Domain/AgentStore.pm');
+	my $turns = sub_body($store, 'agent_store_turns');
+	like($turns, qr/db_select\('agent_run'/, 'old coding turns are paired with their run rows');
+	like($turns, qr/\$t->\{'run_id'\} = \$id/, 'so each past ask and answer can replay its steps');
+	my $load = sub_body($store, 'agent_store_run_load');
+	like($load, qr/\$one\{'ms'\} = \$step->\{'ms'\}/,
+		'and a rebuilt step keeps the elapsed time the panel shows');
+}
 
 
 done_testing();

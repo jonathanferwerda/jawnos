@@ -313,6 +313,7 @@ sub run_fake_job {
 	my %state;
 	my @snapshots;
 	my @executed;
+	my @saved_turns;
 	my $calls = 0;
 	my $saw_sink = 0;
 	my $clock = 1000;
@@ -362,7 +363,11 @@ sub run_fake_job {
 		local *subs::coding_review_setting = sub { 0 };
 		local *subs::jawn_version = sub { '9.9.9' };
 		local *Manager::coding_conversation_load = sub { [] };
-		local *Manager::coding_conversation_save = sub { 1 };
+		local *Manager::coding_conversation_save = sub {
+			my ($conv, $rows) = @_;
+			@saved_turns = map { { %$_ } } @{ $rows || [] };
+			return 1;
+		};
 		# The pass window is a per-conversation file; a subagent test does not
 		# exercise the carry, so keep it out of the tree.
 		local *subs::agent_store_window_load = sub { undef };
@@ -376,12 +381,12 @@ sub run_fake_job {
 		local *Manager::agent_registry_note = sub { { title => 'A title' } };
 		&subs::coding_run_job($job, { task => 'do it', conversation => 'selftest' });
 	}
-	return ( $state{999} || {}, $job, $calls, \@executed, \@snapshots, $saw_sink );
+	return ( $state{999} || {}, $job, $calls, \@executed, \@snapshots, $saw_sink, \@saved_turns );
 }
 
 # A parent hands one read to a child, the child finishes, and the parent ships.
 {
-	my ($state, $job, $calls, $executed, $snapshots, $saw_sink) = run_fake_job(sub {
+	my ($state, $job, $calls, $executed, $snapshots, $saw_sink, $saved_turns) = run_fake_job(sub {
 		my $n = shift;
 		return ('{"action":"agent","task":"find the cursor","scope":"read","paths":[]}', undef) if $n == 1;
 		# The child's first single read bounces into a batch; resent alone, it runs.
@@ -406,6 +411,12 @@ sub run_fake_job {
 	like($child->{'steps'}[0]{'observation'}, qr/^refused: that read can batch/, 'the first single read bounces into a batch');
 	is($child->{'steps'}[1]{'action'}{'action'}, 'read', 'the resent read is the step that ran');
 	is($child->{'final'}, 'the cursor is in sync_cursors', 'the child final reaches the record');
+	is($child->{'model'}, 'fake-model', 'the child record names the model it ran on');
+	is($child->{'name'}, 'find the cursor', 'and its thread name');
+	ok(($child->{'started'} // 0) > 0, 'and when it started');
+	ok(defined $child->{'ms'}, 'and how long it took');
+	is($saved_turns->[0]{'run_id'}, 999, 'the ask turn carries the run id');
+	is($saved_turns->[1]{'run_id'}, 999, 'and so does the answer turn');
 	is_deeply($executed, [ 'read', 'done' ], 'the parent never sends agent to the toolset');
 	ok($job->{'done'} && !$job->{'error'}, 'the Minion job is finished');
 
@@ -887,6 +898,24 @@ like($help, qr/--policy-module-out/, 'and regenerates the policy module');
 	is(scalar @{ $k2->{steps} }, $subs::coding_child_steps_max,
 		'and only the newest steps are kept');
 	is($k2->{steps}[-1], 'step 8', 'the tail of the steps is what survives');
+}
+
+# --- a child's Stop is its own flag ------------------------------------------
+{
+	my %set;
+	no warnings 'redefine';
+	local *subs::setting_grabber = sub { my ($a) = @_; return $set{ $a->{'setting'} }; };
+	local *subs::setting_setter = sub { my ($a) = @_; $set{ $a->{'setting'} } = $a->{'value'}; 1 };
+	local *subs::rightNow = sub { 4242 };
+	is(&subs::coding_child_cancel_requested(77, 1), 0, 'no Stop flag means the child runs');
+	is(&subs::coding_child_cancel(77, 1), 1, 'a Stop flag is written for one slot');
+	is(&subs::coding_child_cancel_requested(77, 1), 1, 'that child sees its Stop');
+	is(&subs::coding_child_cancel_requested(77, 2), 0, 'its sibling does not');
+	is(&subs::coding_child_cancel_requested(78, 1), 0, 'nor another run');
+	is(&subs::coding_child_cancel('x', 1), 0, 'a non-numeric run is refused');
+	is(&subs::coding_child_name("  find   the cursor  ", 0), 'find the cursor',
+		'a child thread name is one trimmed line of its task');
+	is(&subs::coding_child_name('', 2), 'subagent 3', 'and a blank task falls back to its number');
 }
 
 # --- source: the live child stream and the inline guard ---------------------
