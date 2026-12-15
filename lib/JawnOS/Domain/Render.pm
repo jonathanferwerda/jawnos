@@ -77,7 +77,7 @@ sub render_signature {
 	my ( $theme_dark, undef, $theme_bg, $theme_bundle ) = &theme_state();
 	my @theme_parts = ( $theme_dark, $theme_bg );
 	if (ref $theme_bundle eq 'HASH') {
-		push @theme_parts, map { $theme_bundle->{$_} } qw/scheme texture font corner accent/;
+		push @theme_parts, map { $theme_bundle->{$_} } qw/scheme texture font corner accent background panel window/;
 	}
 	# the version is part of the signature so every release (each push bumps it)
 	# discards cached appointment renders - without it a template change to an

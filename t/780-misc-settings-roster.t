@@ -147,14 +147,10 @@ my @locations = eval { subs::location_types() };
 ok(@locations, 'location_types expands the template location families');
 like($template, qr/setting="<%=\s*\$l\s*%>_location"/, 'the template shape stipulated for *_location');
 like($template, qr/setting="<%=\s*\$l\s*%>_archive"/, 'the template shape stipulated for *_archive');
-like($template, qr/setting="<%=\s*\$k\s*%>_background_colour"/, 'the template shape stipulated for *_background_colour');
 foreach my $l (@locations) {
 	$in_template{$l . '_location'} = 1;
 	$in_template{$l . '_archive'} = 1;
 }
-my @colour_keys = @gb::misc_settings;
-ok(@colour_keys, 'gb misc_settings expands the template colour family');
-$in_template{$_ . '_background_colour'} = 1 foreach @colour_keys;
 
 diag('template misc settings: ' . join(', ', sort keys %in_template));
 
@@ -178,7 +174,6 @@ my %exempt = (
 	files_cache_full_percent     => 'number-input percent with a sentence-fragment label; deferred',
 	'*_location'                 => 'generated folder pickers, one per location type',
 	'*_archive'                  => 'generated archive-machine pickers, one per location type',
-	'*_background_colour'        => 'generated colour-pickers on the appearance chips',
 );
 my $exempt_reason = sub {
 	my ($name) = @_;

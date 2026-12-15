@@ -816,14 +816,22 @@ sub action_9480 {
 	my $wallpaper = &subs::theme_safe_wallpaper($c->param('wallpaper'));
 	my $font = &subs::theme_safe_font($c->param('font'));
 	my $corner = &subs::theme_safe_corner($c->param('corner'));
-	my $accent = $c->param('accent') // '';
-	$accent = '' unless $accent =~ /^\#?[0-9a-fA-F]{6}$/;
-	$accent = '#' . lc $accent if $accent =~ /^[0-9a-fA-F]{6}$/;
+	# The broad colour strokes a theme may carry: its desktop background,
+	# panel, window and accent. Invalid values are dropped rather than stored.
+	my %colour;
+	foreach my $field ( qw(background panel window accent) ) {
+		my $value = $c->param($field) // '';
+		$value = '' unless $value =~ /^\#?([0-9a-fA-F]{6})$/;
+		$value = '#' . lc $1 if length $value;
+		$colour{$field} = $value;
+	}
 	my $now = &subs::rightNow();
 	my $value = encode_json({
 		name => $name, scheme => $scheme, icon_set => $icon_set,
 		cursor_set => $cursor_set, texture => $texture, wallpaper => $wallpaper,
-		font => $font, corner => $corner, accent => $accent,
+		font => $font, corner => $corner,
+		background => $colour{'background'}, panel => $colour{'panel'},
+		window => $colour{'window'}, accent => $colour{'accent'},
 	});
 	my $existing = &subs::db_query(
 		'select rowid from settings where app = ? and setting = ? and subsetting = ?',

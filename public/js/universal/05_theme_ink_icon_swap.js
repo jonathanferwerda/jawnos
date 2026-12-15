@@ -221,6 +221,19 @@ function jawnosHslToHex(h, s, l) {
 // Recompute the panel and ink variables from the page background so windows and
 // text follow the active colour scheme. configure.js updates the body colour on a
 // live scheme change and then calls this, so windows re-theme without a reload.
+// A custom theme's broad colour strokes override the panel, window, line and
+// ink variables that jawnosApplyInk derives from the manager background. The
+// server renders the same values into the page and sends them on a live push.
+function jawnosThemeChromeApply(chrome) {
+	if (!chrome || typeof chrome !== 'object' || !document.body) { return; }
+	var style = document.body.style;
+	if (chrome.panel) { style.setProperty('--panel', chrome.panel); }
+	if (chrome.panel_2) { style.setProperty('--panel-2', chrome.panel_2); }
+	if (chrome.window) { style.setProperty('--window', chrome.window); }
+	if (chrome.line) { style.setProperty('--line', chrome.line); }
+	if (chrome.ink) { style.setProperty('--ink', chrome.ink); }
+	if (chrome.ink_muted) { style.setProperty('--ink-muted', chrome.ink_muted); }
+}
 function jawnosApplyInk(accentOverride, keepExisting) {
 	var bg = '';
 	try { bg = getComputedStyle(document.body).backgroundColor || ''; } catch (e) { bg = ''; }
@@ -302,6 +315,9 @@ function jawnosApplyInk(accentOverride, keepExisting) {
 	style.setProperty('--accent-soft', jawnosHslToHex(accent_h, accent_s, lum < 0.5 ? 0.24 : 0.94));
 	style.setProperty('--accent-line', jawnosHslToHex(accent_h, accent_s, lum < 0.5 ? 0.55 : 0.38));
 	style.setProperty('--accent-ink', jawnosContrastInk(accent));
+	if (keepExisting && typeof jawnos_theme_chrome !== 'undefined' && jawnos_theme_chrome) {
+		jawnosThemeChromeApply(jawnos_theme_chrome);
+	}
 	// the icon sets ship a light and a dark cut: when the desktop crosses the
 	// light/dark line the buttons on screen have to be asked for again
 	var was_dark = document.body.classList.contains('dark_theme');
@@ -454,6 +470,7 @@ function jawnosThemeBundleApply(bundle, appt) {
 	// or stop on the same theme still reloads nothing.
 	window.jawnos_theme_suppress_icon_reload = true;
 	jawnosApplyInk(bundle.accent || '');
+	if (bundle.custom) { jawnosThemeChromeApply(bundle); }
 	window.jawnos_theme_suppress_icon_reload = false;
 	// the layout canvas is painted from those computed variables, not from CSS:
 	// repaint it or the wallpaper and the drawn rows stay in the old theme

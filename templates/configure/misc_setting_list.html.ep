@@ -127,8 +127,6 @@
 	.misc_grid label { display:flex; flex-direction:column; gap:3px; }
 	.misc_grid label > b { font-size:13px; opacity:.85; }
 	.misc_grid label > select, .misc_grid label > input:not([type=color]) { width:100%; box-sizing:border-box; padding:7px 9px; border-radius:calc(var(--jawnos-corner, 12px) * .6); border:1px solid var(--line); background:var(--panel); color:var(--ink); font:inherit; }
-	.misc_colour_chip { display:flex; flex-direction:column; align-items:center; width:118px; font-size:13px; text-align:center; }
-	.misc_colour_chip input[type=color] { width:110px; height:34px; }
 	/* ---- named themes: a gallery of whole dressings ---------------------- */
 	.theme_gallery { display:grid; grid-template-columns:repeat(auto-fill,minmax(152px,1fr)); gap:10px; margin:4px 0 10px; }
 	.theme_card { position:relative; display:flex; flex-direction:column; gap:7px; padding:10px; border:1px solid var(--line); border-radius:var(--jawnos-corner, 14px); background:var(--panel); cursor:var(--jawnos-cursor-pointer, pointer); text-align:left; color:var(--ink); box-shadow:0 1px 2px rgba(0,0,0,.06); transition:border-color .15s ease, box-shadow .15s ease, transform .15s ease; }
@@ -233,12 +231,29 @@
 			<% } %>
 		</select>
 	</div>
+	<%# the stored Misc colour ramp for this desk, matched to a scheme so the
+	    picker opens on what Follow system is actually wearing %>
+	<% my @stored_scheme_colours = map {
+		my $c = $config->{$dev}->{$_}->{'background_colour'} // '';
+		$c = lc $c;
+		$c = '#' . $c if $c =~ /^[0-9a-f]{6}$/;
+		$c;
+	} @gb::misc_settings; %>
+	<% my $stored_scheme_name = ''; %>
+	<% foreach my $name ( @scheme_order ) { %>
+		<% my $pal = $schemes{$name}; next unless ref $pal eq 'ARRAY' && scalar @{$pal}; %>
+		<% my $match = 1; %>
+		<% foreach my $i ( 0 .. $#stored_scheme_colours ) { %>
+			<% if ($stored_scheme_colours[$i] ne lc($pal->[ $i % scalar @{$pal} ])) { $match = 0; last; } %>
+		<% } %>
+		<% if ($match) { $stored_scheme_name = $name; last; } %>
+	<% } %>
 	<div class="cfg-row">
 		<label><b>Colour Scheme</b></label>
 		<select id="colour_scheme">
-			<option value="">&mdash; choose &mdash;</option>
+			<option value=""<% if (!length $stored_scheme_name) { %> selected="selected"<% } %>><%= &subs::ui('Follow system') %></option>
 			<% foreach my $name (@scheme_order) { %>
-				<option value="<%= $name %>"><%= $name %></option>
+				<option value="<%= $name %>"<% if ($name eq $stored_scheme_name) { %> selected="selected"<% } %>><%= $name %></option>
 			<% } %>
 		</select>
 	</div>
@@ -318,7 +333,7 @@
 <details class="cfg-acc" data-acc="misc-themes" open>
 	<summary><%= &subs::lang('configure.themes') %></summary>
 <div class="misc_section cfg-card" id="theme_gallery_card">
-	<%== &subs::help_note(&subs::ui('A theme dresses the whole desktop: its colours, its icon set, its material, its face and its corner. Pick one for this machine, or save one of your own; an appointment can then wear it while it runs.'), topic => 'configure') %>
+	<%== &subs::help_note(&subs::ui('A theme dresses the whole desktop: its colours, its icon set, its material, its face and its corner. Pick one for this machine, or save one of your own; Edit as new copies a preset so its background, panels, windows and accent can be changed before saving. An appointment can then wear a theme while it runs.'), topic => 'configure') %>
 	<div class="theme_gallery">
 		<div class="theme_card<% if (!length $current_theme) { %> selected<% } %>" theme_slug="" role="button" tabindex="0">
 			<span class="theme_swatches">
@@ -330,12 +345,12 @@
 		</div>
 		<% foreach my $slug ( @theme_order ) { %>
 			<% my $b = &subs::theme_bundle($slug); %>
-			<% my $ramp = $subs::colour_schemes{ $b->{'scheme'} } || []; %>
+			<% my $ramp = $b->{'palette'} && scalar @{$b->{'palette'}} ? $b->{'palette'} : ($subs::colour_schemes{ $b->{'scheme'} } || []); %>
 			<div class="theme_card<% if ($current_theme eq $slug) { %> selected<% } %>" theme_slug="<%= $slug %>" data-builtin="<%= $b->{'builtin'} ? 1 : 0 %>" role="button" tabindex="0">
 				<span class="theme_swatches"><% foreach my $c ( @{$ramp} ) { %><span style="background:<%= $c %>"></span><% } %></span>
 				<span class="theme_card_name"><%= $b->{'name'} %></span>
 				<span class="theme_card_meta"><%= join ' · ', grep { length } ( $b->{'scheme'}, $gb::texture_labels{ $b->{'texture'} }, $gb::cursor_set_labels{ $b->{'cursor_set'} }, $b->{'corner'} ) %></span>
-				<% if (!$b->{'builtin'}) { %><button type="button" class="theme_edit" theme_slug="<%= $slug %>"><%= &subs::lang('configure.edit_theme') %></button><% } %>
+				<button type="button" class="theme_edit" theme_slug="<%= $slug %>"><%= $b->{'builtin'} ? &subs::ui('Edit as new') : &subs::lang('configure.edit_theme') %></button>
 			</div>
 		<% } %>
 	</div>
@@ -356,6 +371,16 @@
 			<select id="theme_scheme">
 				<% foreach my $scheme ( @subs::colour_scheme_order ) { %><option value="<%= $scheme %>"><%= $scheme %></option><% } %>
 			</select>
+		</label>
+		<%# Broad colour strokes: these paint the whole theme, not one surface %>
+		<label><%= &subs::ui('Background') %>
+			<input type="color" id="theme_background" value="#2b2b2d">
+		</label>
+		<label><%= &subs::ui('Panels') %>
+			<input type="color" id="theme_panel" value="#28282a">
+		</label>
+		<label><%= &subs::ui('Windows') %>
+			<input type="color" id="theme_window" value="#353538">
 		</label>
 		<label><%= &subs::ui('Icon set') %>
 			<select id="theme_icon_set">
@@ -653,22 +678,6 @@
 			</div>
 		</details>
 
-		<details class="cfg-acc cfg-acc-sub" data-acc="misc-<%= &subs::html_name($dt) %>-colours">
-			<summary><%= &subs::lang('configure.colours') %></summary>
-			<div class="cfg-actions" style="flex-wrap:wrap;gap:8px;">
-			<% my @colours = @gb::misc_settings; %>
-			<% foreach my $k ( @colours ) { %>
-				<%# show the colour the active theme paints this surface, but keep the
-				    stored Misc choice so Follow system can put it back without a reload %>
-				<% my $stored_colour = $config->{$dt}->{$k}->{'background_colour'} // ''; %>
-				<% my $shown_colour = &subs::theme_surface_colour($k, $dt) // $stored_colour; %>
-				<label class="misc_colour_chip">
-					<%= $k %>
-					<input type="color" object="<%= $k %>" id="<%= $k %>_background_colour" data-reading="configure.misc.<%= &subs::html_name($dt) %>.<%= $k %>_background_colour" app="appearance" device="<%= $dt %>" class="misc_setting" setting="<%= $k %>_background_colour" value="<%= $shown_colour %>" data-misc-colour="<%= $stored_colour %>">
-				</label>
-			<% } %>
-		</div>
-		</details>
 	</div>
 <% } %>
 </div>
@@ -677,46 +686,14 @@
 	var jawnos_colour_schemes = <%== encode_json \%schemes %>;
 	var jawnos_colour_keys = <%== encode_json \@gb::misc_settings %>;
 	(function () {
-		var applying_scheme = false;
-
 		function currentDevice() {
 			return $('.misc_device_tab.selected').attr('device');
 		}
-		function deviceColours(device) {
-			return $.map(jawnos_colour_keys, function (k) {
-				var v = $('.misc_setting[setting="' + k + '_background_colour"][device="' + device + '"]').val();
-				return ('' + (v === undefined ? '' : v)).toLowerCase();
-			});
-		}
-		// Which scheme, if any, do these colours correspond to? Blank once hand-edited.
-		function detectScheme(device) {
-			var colours = deviceColours(device);
-			var found = '';
-			$.each(jawnos_colour_schemes, function (name, palette) {
-				var matches = true;
-				for (var i = 0; i < colours.length; i++) {
-					if (colours[i] !== palette[i % palette.length].toLowerCase()) { matches = false; break; }
-				}
-				if (matches) { found = name; return false; }
-			});
-			return found;
-		}
-		function syncSchemeDropdown() {
-			if (applying_scheme) { return; }
-			var device = currentDevice();
-			if (!device) { return; }
-			$('#colour_scheme').val(detectScheme(device));
-		}
-		// The theme gallery calls this after a pick so the scheme dropdown
-		// follows the swatches now wearing the theme's palette.
-		window.jawnosColourSchemeSync = syncSchemeDropdown;
-
 		function showDevice(dev) {
 			$('.misc_device_tab').removeClass('selected');
 			$('.misc_device_tab[device="' + dev + '"]').addClass('selected');
 			$('.misc_device_block').hide();
 			$('.misc_device_block[device="' + dev + '"]').show();
-			syncSchemeDropdown();
 		}
 		$(document).on('click', '.misc_device_tab', function () {
 			var picked = $(this).attr('device');
@@ -727,11 +704,9 @@
 		var initial = (remembered && $('.misc_device_tab[device="' + remembered + '"]').length) ? remembered : $('.misc_device_tab').first().attr('device');
 		if (initial) { showDevice(initial); }
 
-		// A hand-edit to any colour swatch drops the scheme name if it no longer lines up.
-		$(document).on('change', '.misc_colour_chip .misc_setting', function () {
-			if ($(this).attr('device') == currentDevice()) { syncSchemeDropdown(); }
-		});
-
+		// The Follow system colour scheme writes the desk's stored surface ramp
+		// in one batch. A named theme carries its own broad colour strokes in the
+		// theme editor instead, so there are no per-surface swatches here.
 		$(document).on('change', '#colour_scheme', function () {
 			var name = $(this).val();
 			var palette = jawnos_colour_schemes[name];
@@ -739,23 +714,9 @@
 			var device = currentDevice();
 			if (!device) { return; }
 			var dark_before = $('body').hasClass('dark_theme');
-			// One batch, not one change event per swatch: the old loop posted ~23
-			// requests and repainted the desktop on each response, which held the
-			// WebKitGTK process at full tilt for tens of seconds.
 			var changes = {};
-			applying_scheme = true;
 			$.each(jawnos_colour_keys, function (i, k) {
-				var colour = palette[i % palette.length];
-				$('.misc_setting[setting="' + k + '_background_colour"][device="' + device + '"]').val(colour).attr('data-misc-colour', colour);
-				changes[k + '_background_colour'] = colour;
-			});
-			applying_scheme = false;
-			$('#colour_scheme').val(name);
-			// paint the swatches' own panels once, from the values just set
-			$.each(jawnos_colour_keys, function (i, k) {
-				var colour = changes[k + '_background_colour'];
-				if ($('#' + k).length) { $('#' + k).css('background-color', colour); }
-				if ($('.' + k).length) { $('.' + k).css('background-color', colour); }
+				changes[k + '_background_colour'] = palette[i % palette.length];
 			});
 			// give the person the change before the request returns; an appointment
 			// theme that is running still owns the body
@@ -768,8 +729,7 @@
 			$.ajax({
 				url: '/manager/configure/misc_settings',
 				type: 'POST',
-				data: { device: device, timestamp: Date.now(), settings: JSON.stringify(changes) },
-				error: function () { $('#colour_scheme').val(detectScheme(device)); }
+				data: { device: device, timestamp: Date.now(), settings: JSON.stringify(changes) }
 			}).done(function () {
 				// the icon sets ship a dark cut; once the scheme is stored, ask for the
 				// paths again so the buttons cross the light/dark line with it
@@ -880,7 +840,19 @@
 	// A card is applied with one write (the Misc setting appearance_theme); the
 	// editor saves a named bundle. Both handlers are namespaced because this
 	// panel is re-injected when Configure re-opens.
-	var jawnos_themes = <%== encode_json($theme_registry) %>;
+	<% my %theme_js;
+	   foreach my $slug ( keys %{$theme_registry} ) {
+		my $b = &subs::theme_bundle($slug);
+		$theme_js{$slug} = {
+			%{ $theme_registry->{$slug} },
+			palette => $b->{'palette'} || [],
+			effective_background => $b->{'background'} // '',
+			effective_panel => $b->{'panel'} // '',
+			effective_window => $b->{'window'} // '',
+			effective_accent => $b->{'accent'} // '',
+		};
+	   } %>
+	var jawnos_themes = <%== encode_json(\%theme_js) %>;
 	var jawnos_cursor_labels = <%== encode_json(\%gb::cursor_set_labels) %>;
 	var jawnos_theme_labels = { new_theme: <%== encode_json(&subs::lang('configure.new_theme')) %>, edit_theme: <%== encode_json(&subs::lang('configure.edit_theme')) %> };
 	function themePanelDevice() {
@@ -888,18 +860,39 @@
 		// own device's row, not whichever device tab happens to be open.
 		return '<%= $dev %>';
 	}
+	function jawnosThemePanelFor(hex) {
+		var m = /^#?([0-9a-fA-F]{6})$/.exec('' + (hex || ''));
+		if (!m) { return '#28282a'; }
+		var n = parseInt(m[1], 16), r = (n >> 16) & 255, g = (n >> 8) & 255, b = n & 255;
+		if (typeof jawnosRgbToHsl === 'function' && typeof jawnosHslToHex === 'function') {
+			var hsl = jawnosRgbToHsl(r, g, b);
+			var tint = hsl[1] < 0.18 ? hsl[1] : 0.18;
+			var lum = (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255;
+			return jawnosHslToHex(hsl[0], tint, lum < 0.5 ? 0.16 : 0.88);
+		}
+		return '#' + m[1].toLowerCase();
+	}
+	function jawnosThemeColourDefaults(scheme) {
+		var palette = jawnos_colour_schemes[scheme] || jawnos_colour_schemes['Graphite'] || [];
+		if (!palette.length) { palette = ['#f5f5f7', '#e8e8ed', '#d2d2d7', '#aeaeb2', '#8e8e93', '#6e6e73']; }
+		var bg = palette[2] || '#d2d2d7';
+		var window_colour = palette[3] || bg;
+		var m = /^#?([0-9a-fA-F]{6})$/.exec(bg);
+		var dark = false;
+		if (m) {
+			var n = parseInt(m[1], 16), r = (n >> 16) & 255, g = (n >> 8) & 255, b = n & 255;
+			dark = (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255 < 0.5;
+		}
+		var accent = dark ? (palette[5] || palette[4]) : (palette[4] || palette[5]);
+		return { background: bg, panel: jawnosThemePanelFor(bg), window: window_colour, accent: accent || '#3b7ddd' };
+	}
 	function themeCardRender(slug, theme) {
 		var card = $('<div class="theme_card"></div>').attr({ role: 'button', tabindex: '0' }).attr('theme_slug', slug || '');
 		if (theme) { card.attr('data-builtin', theme.builtin ? '1' : '0'); }
 		var sw = $('<span class="theme_swatches"></span>');
-		var palette = theme && jawnos_colour_schemes[theme.scheme];
+		var palette = theme && (theme.palette && theme.palette.length ? theme.palette : jawnos_colour_schemes[theme.scheme]);
 		if (palette && palette.length) {
 			$.each(palette, function (i, c) { sw.append($('<span></span>').css('background-color', c)); });
-		}
-		else {
-			$('.misc_colour_chip .misc_setting[device="' + themePanelDevice() + '"]').slice(0, 6).each(function () {
-				sw.append($('<span></span>').css('background-color', $(this).val()));
-			});
 		}
 		card.append(sw);
 		card.append($('<span class="theme_card_name"></span>').text(theme ? (theme.name || slug) : <%== encode_json(&subs::lang('configure.follow_system')) %>));
@@ -909,32 +902,47 @@
 		if (theme && theme.cursor_set) { meta.push(jawnos_cursor_labels[theme.cursor_set] || theme.cursor_set); }
 		if (theme && theme.corner) { meta.push(('' + theme.corner).replace('px', '') + 'px'); }
 		card.append($('<span class="theme_card_meta"></span>').text(meta.join(' \u00b7 ')));
-		if (theme && !theme.builtin && slug) {
-			card.append($('<button type="button" class="theme_edit"></button>').attr('theme_slug', slug).text(<%== encode_json(&subs::lang('configure.edit_theme')) %>));
+		if (slug) {
+			var edit = $('<button type="button" class="theme_edit"></button>').attr('theme_slug', slug);
+			edit.text(theme && theme.builtin ? <%== encode_json(&subs::ui('Edit as new')) %> : <%== encode_json(&subs::lang('configure.edit_theme')) %>);
+			card.append(edit);
 		}
 		return card;
 	}
 	function themeEditorOpen(slug) {
 		var t = jawnos_themes[slug] || {};
 		var dev = themePanelDevice();
+		var scheme = t.scheme || (slug ? 'Blue' : ($('#colour_scheme').val() || 'Blue'));
+		var defaults = jawnosThemeColourDefaults(scheme);
 		$('#theme_slug').val(t.builtin ? '' : (slug || ''));
-		$('#theme_name').val(t.name || '');
-		$('#theme_scheme').val(t.scheme || (slug ? 'Blue' : ($('#colour_scheme').val() || 'Blue')));
+		$('#theme_name').val(t.builtin ? '' : (t.name || ''));
+		$('#theme_scheme').val(scheme);
+		$('#theme_background').val(('' + (t.background || t.effective_background || defaults.background)).toLowerCase());
+		$('#theme_panel').val(('' + (t.panel || t.effective_panel || defaults.panel)).toLowerCase());
+		$('#theme_window').val(('' + (t.window || t.effective_window || defaults.window)).toLowerCase());
 		$('#theme_icon_set').val(t.icon_set || (slug ? '' : ($('.misc_setting[setting="icon_set"][device="' + dev + '"]').val() || '')));
 		$('#theme_cursor_set').val(t.cursor_set || (slug ? '' : ($('.misc_setting[setting="cursor_set"][device="' + dev + '"]').val() || '')));
 		$('#theme_texture').val(t.texture || (slug ? '' : ($('.misc_setting[setting="texture"][device="' + dev + '"]').val() || '')));
 		$('#theme_wallpaper').val(t.wallpaper || '');
 		$('#theme_font').val(t.font || (slug ? '' : ($('.misc_setting[setting="title_font"][device="' + dev + '"]').val() || '')));
 		$('#theme_corner').val(parseInt(t.corner, 10) || 10);
-		var accent = (t.accent || '').replace(/^#/, '');
-		$('#theme_accent_auto').prop('checked', !accent);
-		if (accent) { $('#theme_accent').val('#' + accent); }
+		var raw_accent = (t.accent || '').replace(/^#/, '');
+		var effective_accent = (raw_accent || t.effective_accent || defaults.accent || '#3b7ddd').replace(/^#/, '');
+		$('#theme_accent_auto').prop('checked', !raw_accent);
+		$('#theme_accent').val('#' + effective_accent);
 		$('#theme_delete').toggle(!!slug && !t.builtin);
 		$('#theme_editor h3').text(slug && !t.builtin ? jawnos_theme_labels.edit_theme : jawnos_theme_labels.new_theme);
 		$('#theme_status').text('');
 		$('#theme_editor').show();
 		$('#theme_name').trigger('focus');
 	}
+	$(document).off('change.themeui-scheme').on('change.themeui-scheme', '#theme_scheme', function () {
+		var d = jawnosThemeColourDefaults($(this).val());
+		$('#theme_background').val(d.background);
+		$('#theme_panel').val(d.panel);
+		$('#theme_window').val(d.window);
+		if ($('#theme_accent_auto').is(':checked')) { $('#theme_accent').val(d.accent); }
+	});
 	// Picking a card also moves the picker's preview: Follow theme shows the
 	// theme's own cursor, and a theme that names none shows the Misc choice.
 	function jawnosThemeCursorPanel(slug) {
@@ -979,25 +987,6 @@
 	function jawnosThemeWallpaperRefresh() {
 		if (typeof deskRailRefresh === 'function') { deskRailRefresh(); }
 	}
-	// The Colours section at the end of Misc shows the active theme's palette.
-	// Follow system (no theme) or a theme without a scheme puts the stored Misc
-	// colours back, which data-misc-colour keeps beside each swatch.
-	function jawnosThemeColoursPanel(slug) {
-		var t = jawnos_themes[slug];
-		var scheme = (t && t.scheme && jawnos_colour_schemes[t.scheme]) ? t.scheme : '';
-		var palette = scheme ? jawnos_colour_schemes[scheme] : [];
-		$('.misc_colour_chip .misc_setting').each(function () {
-			var input = $(this);
-			var colour = input.attr('data-misc-colour') || input.val();
-			if (palette.length) {
-				var key = (input.attr('setting') || '').replace(/_background_colour$/, '');
-				var index = $.inArray(key, jawnos_colour_keys);
-				colour = palette[(index < 0 ? 0 : index) % palette.length];
-			}
-			input.val(colour);
-		});
-		if (typeof window.jawnosColourSchemeSync === 'function') { window.jawnosColourSchemeSync(); }
-	}
 	$(document).off('click.themeui').on('click.themeui', '.theme_card[theme_slug]', function (e) {
 		if ($(e.target).closest('.theme_edit').length) { return; }
 		var slug = $(this).attr('theme_slug') || '';
@@ -1006,7 +995,6 @@
 		$.post('/manager/configure/misc_setting', {
 			setting: 'appearance_theme', value: slug, device: themePanelDevice(), timestamp: Date.now()
 		}, function () {
-			jawnosThemeColoursPanel(slug);
 			jawnosThemeCornerPanel(slug);
 			jawnosThemeCursorPanel(slug);
 			jawnosThemeWallpaperRefresh();
@@ -1025,25 +1013,37 @@
 		var name = $.trim($('#theme_name').val());
 		if (!name) { $('#theme_status').text(<%== encode_json(&subs::ui('Give the theme a name')) %>); return; }
 		$('#theme_status').text(<%== encode_json(&subs::ui('Saving...')) %>);
+		var raw_accent = $('#theme_accent_auto').is(':checked') ? '' : $('#theme_accent').val();
 		$.post('/manager/configure/theme_save', {
 			slug: $('#theme_slug').val(),
 			name: name,
 			scheme: $('#theme_scheme').val(),
+			background: $('#theme_background').val(),
+			panel: $('#theme_panel').val(),
+			window: $('#theme_window').val(),
 			icon_set: $('#theme_icon_set').val(),
 			cursor_set: $('#theme_cursor_set').val(),
 			texture: $('#theme_texture').val(),
 			wallpaper: $('#theme_wallpaper').val(),
 			font: $('#theme_font').val(),
 			corner: $('#theme_corner').val(),
-			accent: $('#theme_accent_auto').is(':checked') ? '' : $('#theme_accent').val()
+			accent: raw_accent
 		}, function (r) {
 			if (!r || r.error) { $('#theme_status').text((r && r.error) || <%== encode_json(&subs::ui('Could not save')) %>); return; }
 			jawnos_themes[r.slug] = $.extend({}, jawnos_themes[r.slug] || {}, {
 				name: r.name, builtin: 0, scheme: r.bundle.scheme,
+				background: r.bundle.background || '',
+				panel: r.bundle.panel || '',
+				window: r.bundle.window || '',
+				effective_background: r.bundle.background || '',
+				effective_panel: r.bundle.panel || '',
+				effective_window: r.bundle.window || '',
+				effective_accent: r.bundle.accent || '',
+				palette: r.bundle.palette || [],
 				icon_set: r.bundle.icon_set, cursor_set: r.bundle.cursor_set, texture: r.bundle.texture,
 				wallpaper: r.bundle.wallpaper || '',
 				font: r.bundle.font, corner: ('' + (r.bundle.corner || '')).replace('px', ''),
-				accent: r.bundle.accent || ''
+				accent: raw_accent || ''
 			});
 			var card = themeCardRender(r.slug, jawnos_themes[r.slug]);
 			var old = $('.theme_card[theme_slug="' + r.slug + '"]');
@@ -1052,7 +1052,6 @@
 			// owns the desk, and the server's push keeps that rule
 			$('.theme_card').removeClass('selected');
 			card.addClass('selected');
-			jawnosThemeColoursPanel(r.slug);
 			jawnosThemeCursorPanel(r.slug);
 			$.post('/manager/configure/misc_setting', {
 				setting: 'appearance_theme', value: r.slug, device: themePanelDevice(), timestamp: Date.now()
@@ -1072,7 +1071,6 @@
 			if ($('.theme_card.selected').attr('theme_slug') === slug) {
 				$('.theme_card').removeClass('selected');
 				$('.theme_card[theme_slug=""]').addClass('selected');
-				jawnosThemeColoursPanel('');
 			}
 			$('#theme_editor').hide();
 		});

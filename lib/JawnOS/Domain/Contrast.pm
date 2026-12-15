@@ -115,8 +115,8 @@ sub budget_icon {
 # an inline style attribute.
 sub theme_panel_css {
 	my ($bg, $accent) = @_;
+	my $bundle = &active_theme_bundle();
 	unless (defined $accent && length $accent) {
-		my $bundle = &active_theme_bundle();
 		$accent = $bundle->{'accent'} if defined $bundle->{'accent'} && length $bundle->{'accent'};
 	}
 	my ($r, $g, $b);
@@ -157,6 +157,12 @@ sub theme_panel_css {
 	my $accent_line = &_hsl_to_hex($ah, $as, $lum < 0.5 ? 0.55 : 0.38);
 	my $accent_ink = &contrast_ink($accent_hex);
 	my $accent_vars = "--accent:$accent_hex;--accent-soft:$accent_soft;--accent-line:$accent_line;--accent-ink:$accent_ink;";
+	# A custom theme's broad strokes name its panel and window explicitly; its
+	# panel-2, line and ink follow that panel rather than the scheme ramp.
+	if (ref $bundle eq 'HASH' && $bundle->{'custom'} && defined $bundle->{'panel'} && length $bundle->{'panel'}) {
+		my $window = $bundle->{'window'} || &_theme_window_from_bg($bg);
+		return "--ink:$bundle->{'ink'};--ink-muted:$bundle->{'ink_muted'};--panel:$bundle->{'panel'};--panel-2:$bundle->{'panel_2'};--window:$window;--line:$bundle->{'line'};$accent_vars";
+	}
 	# the curated window surface for a named scheme, or a shade of its own for a
 	# hand-picked manager colour (lighter than the desktop on a dark theme,
 	# lighter than the panel on a light one)
@@ -257,6 +263,128 @@ sub theme_safe_wallpaper {
 	return '';
 }
 
+# A theme's broad colour strokes: the desktop background, panels, windows and
+# accent. Stored in the saved theme JSON, they let a person darken Deepjawn's
+# backgrounds and save the result as their own theme without editing each of
+# the 22 individual surface colours.
+sub _theme_hex {
+	my ($value) = @_;
+	return '' unless defined $value && !ref $value && $value =~ /^\#?([0-9a-fA-F]{6})$/;
+	return '#' . lc $1;
+}
+
+sub _theme_rgb {
+	my ($hex) = @_;
+	$hex = &_theme_hex($hex);
+	return () unless length $hex;
+	return map { hex } ($hex =~ /^\#(..)(..)(..)$/);
+}
+
+sub _theme_mix {
+	my ($a, $b, $weight_b) = @_;
+	my @ca = &_theme_rgb($a);
+	my @cb = &_theme_rgb($b);
+	return $a unless @ca && @cb;
+	$weight_b = 0.5 unless defined $weight_b;
+	$weight_b = 0 if $weight_b < 0;
+	$weight_b = 1 if $weight_b > 1;
+	my @out = map { int($ca[$_] * (1 - $weight_b) + $cb[$_] * $weight_b + 0.5) } 0 .. 2;
+	return sprintf '#%02x%02x%02x', @out;
+}
+
+sub _theme_shade {
+	my ($hex, $delta) = @_;
+	my ($r, $g, $b) = &_theme_rgb($hex);
+	return $hex unless defined $r;
+	my ($h, $s, $l) = &_rgb_to_hsl($r, $g, $b);
+	$l += $delta;
+	$l = 0.03 if $l < 0.03;
+	$l = 0.97 if $l > 0.97;
+	return &_hsl_to_hex($h, $s, $l);
+}
+
+sub _theme_window_from_bg {
+	my ($bg) = @_;
+	my ($r, $g, $b) = &_theme_rgb($bg);
+	return '' unless defined $r;
+	my ($h, $s, $l) = &_rgb_to_hsl($r, $g, $b);
+	my $tint = $s < 0.18 ? $s : 0.18;
+	my $lum = (0.2126 * $r + 0.7152 * $g + 0.0722 * $b) / 255;
+	return &_hsl_to_hex($h, $tint, $lum < 0.5 ? 0.24 : 0.96);
+}
+
+sub _theme_accent_from_bg {
+	my ($bg) = @_;
+	my ($r, $g, $b) = &_theme_rgb($bg);
+	return '' unless defined $r;
+	my ($h, $s, $l) = &_rgb_to_hsl($r, $g, $b);
+	my $lum = (0.2126 * $r + 0.7152 * $g + 0.0722 * $b) / 255;
+	my $as = $s < 0.35 ? 0.58 : ($s > 0.78 ? 0.78 : $s);
+	$as = 0.55 if $s < 0.12;
+	my $al = $lum < 0.5 ? 0.68 : 0.46;
+	return &_hsl_to_hex($h, $as, $al);
+}
+
+# A six-step ramp from the four broad strokes, in @gb::misc_settings order:
+# two shades beside the background for the surfaces above and below it, the
+# background itself, the window surface, a muted accent step and the accent.
+sub _theme_custom_palette {
+	my ($bg, $window, $accent) = @_;
+	my ($r, $g, $b) = &_theme_rgb($bg);
+	return () unless defined $r;
+	my $lum = (0.2126 * $r + 0.7152 * $g + 0.0722 * $b) / 255;
+	my $dark = $lum < 0.5 ? 1 : 0;
+	$window = &_theme_hex($window);
+	$window = &_theme_window_from_bg($bg) unless length $window;
+	$accent = &_theme_hex($accent);
+	$accent = &_theme_accent_from_bg($bg) unless length $accent;
+	my $step0 = &_theme_shade($bg, $dark ? -0.075 : 0.075);
+	my $step1 = &_theme_shade($bg, $dark ? -0.035 : 0.035);
+	my $step4 = &_theme_mix($accent, $bg, $dark ? 0.42 : 0.18);
+	return ( $step0, $step1, $bg, $window, $step4, $accent );
+}
+
+# The panel/window/ink chrome for a theme's broad strokes. The panel follows
+# the background unless the theme names one, and the line/panel-2/ink steps are
+# derived from that panel's own hue and lightness the way theme_panel_css did
+# from the background alone.
+sub _theme_custom_chrome {
+	my ($bg, $panel_in, $window_in) = @_;
+	my ($r, $g, $b) = &_theme_rgb($bg);
+	return {} unless defined $r;
+	my ($h, $s, $l) = &_rgb_to_hsl($r, $g, $b);
+	my $tint = $s < 0.18 ? $s : 0.18;
+	my $panel_hex = &_theme_hex($panel_in);
+	my $panel = length $panel_hex ? $panel_hex : &_hsl_to_hex($h, $tint, $l < 0.5 ? 0.16 : 0.88);
+	my ($pr, $pg, $pb) = &_theme_rgb($panel);
+	my ($ph, $ps, $pl) = &_rgb_to_hsl($pr, $pg, $pb);
+	my $ptint = $ps < 0.18 ? $ps : 0.18;
+	my $face_dark = length $panel_hex ? ($pl < 0.5 ? 1 : 0) : ($l < 0.5 ? 1 : 0);
+	my ($panel2, $line);
+	if (length $panel_hex) {
+		my $l2 = $face_dark ? $pl + 0.07 : $pl - 0.08;
+		my $ll = $face_dark ? $pl + 0.16 : $pl - 0.22;
+		$l2 = 0.95 if $l2 > 0.95; $l2 = 0.05 if $l2 < 0.05;
+		$ll = 0.95 if $ll > 0.95; $ll = 0.05 if $ll < 0.05;
+		$panel2 = &_hsl_to_hex($ph, $ptint, $l2);
+		$line = &_hsl_to_hex($ph, $ptint, $ll);
+	}
+	else {
+		$panel2 = &_hsl_to_hex($h, $tint, $face_dark ? 0.23 : 0.80);
+		$line = &_hsl_to_hex($h, $tint, $face_dark ? 0.32 : 0.66);
+	}
+	my $window = &_theme_hex($window_in);
+	$window = &_theme_window_from_bg($bg) unless length $window;
+	return {
+		panel     => $panel,
+		panel_2   => $panel2,
+		window    => $window,
+		line      => $line,
+		ink       => $face_dark ? '#e6e6e6' : '#111417',
+		ink_muted => $face_dark ? '#9a9a9a' : '#5b6169',
+	};
+}
+
 # A name -> the whole bundle. Unknown names resolve to an empty bundle, which
 # means "the Misc settings are in charge". A bare colour-scheme name resolves
 # to that scheme and nothing else, so rows written before themes existed keep
@@ -273,19 +401,18 @@ sub theme_bundle {
 	return {} unless $theme;
 	my $scheme = $theme->{'scheme'} // '';
 	$scheme = '' unless $colour_schemes{$scheme};
-	my $background = $theme->{'background'} // '';
-	$background = '' unless $background =~ /^\#?[0-9a-fA-F]{6}$/;
-	$background = '#' . $background if $background =~ /^[0-9a-fA-F]{6}$/;
-	my $bg = $scheme ? &colour_scheme_manager_colour($scheme) : $background;
+	my $background = &_theme_hex($theme->{'background'});
+	my $panel = &_theme_hex($theme->{'panel'});
+	my $window = &_theme_hex($theme->{'window'});
+	my $has_custom = (length $background || length $panel || length $window) ? 1 : 0;
+	my $bg = length $background ? $background : ($scheme ? &colour_scheme_manager_colour($scheme) : '');
 	my $icon_set = $theme->{'icon_set'} // '';
 	$icon_set = '' unless grep { $_ eq $icon_set } @gb::icon_sets;
 	my $cursor_set = $theme->{'cursor_set'} // '';
 	$cursor_set = '' unless grep { $_ eq $cursor_set } @gb::cursor_sets;
 	my $texture = $theme->{'texture'} // '';
 	$texture = '' unless grep { $_ eq $texture } @gb::textures;
-	my $accent = $theme->{'accent'} // '';
-	$accent = '' unless $accent =~ /^\#?[0-9a-fA-F]{6}$/;
-	$accent = '#' . $accent if $accent =~ /^[0-9a-fA-F]{6}$/;
+	my $accent = &_theme_hex($theme->{'accent'});
 	# A theme that names no accent takes its scheme's own accent step, not a
 	# colour derived from the manager surface: on a charcoal window the derived
 	# hue is grey and the active tile loses the theme's colour entirely.
@@ -296,8 +423,20 @@ sub theme_bundle {
 			my ($r, $g, $b) = map { hex } ($1 =~ /(..)(..)(..)/);
 			$dark = ((0.2126 * $r + 0.7152 * $g + 0.0722 * $b) / 255) < 0.5 ? 1 : 0;
 		}
-		$accent = $pal->[ $dark ? 5 : 4 ] // $pal->[4] // '';
-		$accent = '#' . $accent if $accent =~ /^[0-9a-fA-F]{6}$/;
+		$accent = &_theme_hex($pal->[ $dark ? 5 : 4 ] // $pal->[4] // '');
+	}
+	$accent = &_theme_accent_from_bg($bg) if !length $accent && length $bg;
+	my $scheme_window = $scheme ? &colour_scheme_window_colour($scheme) : '';
+	my $chrome = length $bg
+		? &_theme_custom_chrome($bg, $has_custom ? $panel : '', length $window ? $window : $scheme_window)
+		: {};
+	my $palette = [];
+	if ($has_custom && length $bg) {
+		my @cols = &_theme_custom_palette($bg, $chrome->{'window'}, $accent);
+		$palette = \@cols if @cols;
+	}
+	elsif ($scheme && ref $colour_schemes{$scheme} eq 'ARRAY') {
+		$palette = [ @{ $colour_schemes{$scheme} } ];
 	}
 	return {
 		slug       => $name,
@@ -305,6 +444,14 @@ sub theme_bundle {
 		builtin    => $theme->{'builtin'} ? 1 : 0,
 		scheme     => $scheme,
 		background => $bg,
+		panel      => $chrome->{'panel'} // '',
+		panel_2    => $chrome->{'panel_2'} // '',
+		window     => $chrome->{'window'} // '',
+		line       => $chrome->{'line'} // '',
+		ink        => $chrome->{'ink'} // '',
+		ink_muted  => $chrome->{'ink_muted'} // '',
+		custom     => $has_custom,
+		palette    => $palette,
 		icon_set   => $icon_set,
 		cursor_set => $cursor_set,
 		texture    => $texture,
@@ -344,7 +491,7 @@ sub active_theme_bundle {
 	if (defined $running && length $running) {
 		my $over = &theme_bundle($running);
 		my %merged = %{$system};
-		foreach my $key ( qw/scheme background icon_set cursor_set texture font corner accent wallpaper name/ ) {
+		foreach my $key ( qw/scheme background panel panel_2 window line ink ink_muted palette custom icon_set cursor_set texture font corner accent wallpaper name/ ) {
 			$merged{$key} = $over->{$key} if defined $over->{$key} && length $over->{$key};
 		}
 		$merged{'slug'} = &theme_canonical($running);
@@ -729,9 +876,13 @@ sub appointment_theme_push {
 		font => $font,
 		corner => $corner,
 		accent => $accent,
+		custom => $bundle->{'custom'} ? 1 : 0,
 		signature => $signature,
 		base_signature => $base_signature,
 	);
+	if ($bundle->{'custom'}) {
+		$send{$_} = $bundle->{$_} // '' for qw/panel panel_2 window line ink ink_muted/;
+	}
 	# The launcher and the lock screen are native: they hold no manager session
 	# and cannot be sent a console line, so the same paint is written where they
 	# already read - the settings table. One house-wide row, and only when it
@@ -787,7 +938,8 @@ sub theme_signature {
 	my $font = $bundle->{'font'} || &misc_setting('title_font') || 'system-ui, sans-serif';
 	my $corner = $bundle->{'slug'} ? &corner_radius() . 'px' : '';
 	my $accent = $bundle->{'accent'} || '';
-	return join '|', map { defined $_ ? $_ : '' } ( $bg, &icon_set(), &cursor_set(), &cursor_size(), &texture_name(), $font, $corner, $accent );
+	my @custom = $bundle->{'custom'} ? ( $bundle->{'panel'} // '', $bundle->{'window'} // '' ) : ();
+	return join '|', map { defined $_ ? $_ : '' } ( $bg, &icon_set(), &cursor_set(), &cursor_size(), &texture_name(), $font, $corner, $accent, @custom );
 }
 
 # The part of the dressing a kept window actually depends on: its light/dark
@@ -969,15 +1121,14 @@ sub theme_surface_colour {
 	return undef unless defined $key && length $key;
 	my (undef, undef, undef, $bundle) = &theme_state();
 	my $dark = &theme_is_dark();
-	my $scheme = ref $bundle eq 'HASH' ? ($bundle->{'scheme'} // '') : '';
-	if (length $scheme && $colour_schemes{$scheme}) {
+	my $palette = ref $bundle eq 'HASH' && ref $bundle->{'palette'} eq 'ARRAY' ? $bundle->{'palette'} : [];
+	if (scalar @{$palette}) {
 		my $index = 0;
 		foreach my $k ( @gb::misc_settings ) {
 			last if $k eq $key;
 			$index++;
 		}
-		my $ramp = $colour_schemes{$scheme};
-		return $ramp->[ $index % scalar @{$ramp} ];
+		return $palette->[ $index % scalar @{$palette} ];
 	}
 	my $config = &config_reader();
 	$device = &device_setter() unless defined $device && length $device;

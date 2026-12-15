@@ -235,6 +235,9 @@
 			// reads this so a live scheme change picks the same curated window shade
 			// the server rendered
 			var jawnos_colour_windows = <%== encode_json({ map { lc($subs::colour_schemes{$_}->[2]) => $subs::colour_schemes{$_}->[3] } @subs::colour_scheme_order }) %>;
+			<% my $chrome_bundle = &subs::active_theme_bundle(); %>
+			<% my $chrome_values = $chrome_bundle->{'custom'} ? { map { $_ => $chrome_bundle->{$_} } qw/panel panel_2 window line ink ink_muted/ } : undef; %>
+			var jawnos_theme_chrome = <%== encode_json($chrome_values) %>;
 		</script>
 		<%# A sheet that fails to load while a worker restarts used to leave the
 		     page with no CSS at all - icons at their intrinsic size and a dead
