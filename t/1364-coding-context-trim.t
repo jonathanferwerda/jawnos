@@ -28,6 +28,12 @@ require JawnOS::Domain::Loader;
 require JawnOS::Domain::AgentStore;
 require "$root/lib/JawnOS/Manager/Part29.pm";
 
+# Load Key (home's module) before the *subs::home stub below: the first
+# coding_project_list read reaches setting_grabber, which lazy-loads Key and
+# would redefine the real home over the stub, so the first prompt built here
+# would differ from every later one (see Loader::preload).
+subs::preload('home');
+
 # ---- the protocols: full on the first call, a digest after it ---------------
 my $tmp = File::Temp->newdir;
 open my $fh, '>', "$tmp/AGENTS.md" or die "AGENTS.md: $!";
