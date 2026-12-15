@@ -231,6 +231,12 @@ Tools:
   conversation's linked worktree seeds the run's touched set with its
   uncommitted files, so the commit includes the prior run's work instead of
   stranding it.
+- `[x]` Read-only `sql` tool (Guard/Off only) against the conversation host's
+  live `./database/jawnos.db`: one SELECT or WITH ... SELECT, no writes, DDL,
+  PRAGMA or ATTACH, capped at 195 rows, secret-looking columns redacted; Sandbox
+  refuses it and the prompt says so. The Coding agent's prompt also names the
+  prose/schema/repository-map sources and routes live-data questions to `sql`,
+  `webui`, `screen` or an app's read route/audit script.
 - `[x]` A refused rebase has a sanctioned path: `scripts/coding_rebase.pl`
   fetches `origin/working` and rebases the conversation worktree, stops on a
   conflict naming the files, stages a resolved file on `--continue` (refusing

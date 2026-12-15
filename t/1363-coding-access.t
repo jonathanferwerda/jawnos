@@ -168,8 +168,8 @@ subtest 'sandbox does not offer the shell and refuses it' => sub {
 	like($guard, qr/is staged: the person sees the exact command/, 'and that a destructive command stages');
 	like($guard, qr/repair scripts or the app's own routes first/, 'and prefers the repair scripts for a database');
 	like($guard, qr/Never print a\s+secret/, 'and never print a secret');
-	like($guard, qr/sqlite3 -readonly/, 'and names the read-only live-database path for questions');
-	like($guard, qr/never write the database directly/, 'without inviting a database write');
+	like($guard, qr/use sql with one read-only SELECT/, 'and names the read-only sql tool for live questions');
+	like($guard, qr/never\s+write the database directly/, 'without inviting a database write');
 
 	my $off = help::coding_prompt('off');
 	like($off, qr/\{"action":"terminal","command"/, 'the off prompt lists the terminal too');
@@ -746,7 +746,7 @@ subtest 'the run record and the emitted registry' => sub {
 	like($coding, qr/command\s+=> &subs::coding_terminal_redact/, 'with the command masked');
 	like($coding, qr/confirmed => \$terminal_confirmed \? 1 : 0/, 'and whether a person said yes');
 
-	is(scalar @gb::coding_tools, 21, 'the coding-tool registry holds 21 rows');
+	is(scalar @gb::coding_tools, 22, 'the coding-tool registry holds 22 rows');
 
 	my $err = gensym;
 	my ($in, $out);

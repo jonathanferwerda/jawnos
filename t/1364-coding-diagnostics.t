@@ -9,6 +9,9 @@
 #            Guard confirmation for destructive commands; /screen and /webui are
 #            the same rail for screenshots and WebUI diagnostics. Sandbox is
 #            refused for all three; the tools are only offered in Guard/Off.
+#            sql is the read-only SELECT tool against the live jawnos.db: offered
+#            in Guard/Off only, one statement, refuses writes/DDL/PRAGMA/ATTACH,
+#            caps rows, and redacts secret-looking columns.
 
 use strict;
 use warnings;
@@ -20,6 +23,7 @@ use lib "$FindBin::Bin/lib", "t/lib", "$FindBin::Bin/../lib";
 use File::Path qw(make_path);
 use File::Slurp qw(read_file write_file);
 use File::Temp qw(tempdir);
+use DBI;
 use Mojo::JSON qw(decode_json encode_json);
 use Test::More;
 
@@ -74,7 +78,7 @@ sub with_peer {
 
 # --- the registry, prompt and offers -----------------------------------------
 subtest 'screen and webui are coding verbs offered only with a shell' => sub {
-	for my $name (qw(screen webui)) {
+	for my $name (qw(screen webui sql)) {
 		my ($row) = grep { ($_->{'name'} // '') eq $name } @gb::coding_tools;
 		ok(ref $row eq 'HASH', "$name has a row in \@gb::coding_tools");
 		my $ex = eval { decode_json($row->{'example'}) };
@@ -84,17 +88,20 @@ subtest 'screen and webui are coding verbs offered only with a shell' => sub {
 	my $sandbox = help::coding_prompt('sandbox');
 	unlike($sandbox, qr/\{"action":"screen"/, 'sandbox does not list screen');
 	unlike($sandbox, qr/\{"action":"webui"/, 'sandbox does not list webui');
+	unlike($sandbox, qr/\{"action":"sql"/, 'sandbox does not list sql');
 	my $guard = help::coding_prompt('guard');
 	like($guard, qr/\{"action":"screen"/, 'guard lists screen');
 	like($guard, qr/\{"action":"webui"/, 'guard lists webui');
+	like($guard, qr/\{"action":"sql"/, 'guard lists sql');
 	like($guard, qr/known remote machine/, 'guard explains the remote host parameter');
 	my $off = help::coding_prompt('off');
 	like($off, qr/\{"action":"screen"/, 'off lists screen');
 	like($off, qr/\{"action":"webui"/, 'off lists webui');
-	unlike(help::coding_propose_prompt(), qr/\{"action":"(?:screen|webui)"/,
-		'the error watch never offers screen or webui');
+	like($off, qr/\{"action":"sql"/, 'off lists sql');
+	unlike(help::coding_propose_prompt(), qr/\{"action":"(?:screen|webui|sql)"/,
+		'the error watch never offers screen, webui or sql');
 
-	for my $verb (qw(screen webui)) {
+	for my $verb (qw(screen webui sql)) {
 		is(&subs::coding_tool_offered($verb, 'sandbox', 'write'), 0, "$verb is not offered in sandbox");
 		is(&subs::coding_tool_offered($verb, 'guard', 'read'), 1, "$verb is offered in guard read");
 		is(&subs::coding_tool_offered($verb, 'off', 'write'), 1, "$verb is offered in off write");
@@ -123,6 +130,68 @@ subtest 'the executor refuses screen, webui and terminal in sandbox' => sub {
 	like(act({ action => 'screen' }), qr/^refused:.*Sandbox/, 'screen is refused in sandbox');
 	like(act({ action => 'webui' }), qr/^refused:.*Sandbox/, 'webui is refused in sandbox');
 	like(act({ action => 'terminal', command => 'ls' }), qr/^refused:.*Sandbox/, 'terminal is refused in sandbox');
+	like(act({ action => 'sql', sql => 'select 1' }), qr/^refused:.*Sandbox/, 'sql is refused in sandbox');
+};
+
+# --- sql: the read-only live database tool ----------------------------------
+subtest 'sql reads the live database read-only, caps rows and redacts secrets' => sub {
+	my $tmp = tempdir(CLEANUP => 1);
+	make_path("$tmp/jawnos/database");
+	my $dbfile = "$tmp/jawnos/database/jawnos.db";
+	my $db = DBI->connect("dbi:SQLite:dbname=$dbfile", '', '',
+		{ RaiseError => 1, PrintError => 0 });
+	$db->do('create table appointments (uuid text, app text, title text, password text)');
+	$db->do("insert into appointments (uuid, app, title, password) values ('u1','music','Song','hunter2')");
+	$db->do("insert into appointments (uuid, app, title, password) values ('u2','budget','Bill','s3cret')");
+	for my $i (1 .. 205) {
+		$db->do('insert into appointments (uuid, app, title, password) values (?,?,?,?)',
+			undef, "x$i", 'many', "row$i", 'nope');
+	}
+	$db->disconnect;
+	no warnings 'redefine';
+	local *subs::home = sub {
+		my ($p) = @_;
+		$p =~ s{^~}{$tmp};
+		return $p;
+	};
+
+	my $out = act({ action => 'sql', sql => 'select app, count(*) as n from appointments group by app order by app' },
+		{ access => 'guard' });
+	like($out, qr/app \| n\nbudget \| 1\nmany \| 205\nmusic \| 1/, 'a grouped SELECT returns rows with headers');
+	like($out, qr/\(3 rows\)/, 'and a row count');
+
+	$out = act({ action => 'sql', sql => "select title, password from appointments where uuid = 'u1'" },
+		{ access => 'off' });
+	like($out, qr/title \| password\nSong \| \[redacted\]/, 'secret-looking columns are redacted');
+	unlike($out, qr/hunter2/, 'and the secret value never appears');
+
+	$out = act({ action => 'sql', sql => 'select uuid from appointments' }, { access => 'guard' });
+	like($out, qr/capped at 195/, 'large results are capped');
+	like($out, qr/\(195 rows shown/, 'and the cap is stated');
+
+	for my $bad (
+		"update appointments set title = 'x'",
+		"delete from appointments",
+		"insert into appointments (uuid) values ('x')",
+		"drop table appointments",
+		"create table nope (x text)",
+		"pragma table_info(appointments)",
+		"attach database '/tmp/x.db' as x",
+		"select 1; delete from appointments",
+		"select load_extension('x')",
+	) {
+		like(act({ action => 'sql', sql => $bad }, { access => 'off' }), qr/^refused: sql/,
+			"sql refuses: $bad");
+	}
+	like(act({ action => 'sql', sql => "select * from appointments where title = 'a;b'" }, { access => 'guard' }),
+		qr/^no rows$/, 'a semicolon inside a literal is not treated as a second statement');
+	like(act({ action => 'sql', sql => 'select 1', host => 'peer-one' }, { access => 'off' }),
+		qr/^refused: sql reads the conversation host/, 'sql refuses a remote host');
+
+	my $check = DBI->connect("dbi:SQLite:dbname=$dbfile", '', '', { RaiseError => 1 });
+	my ($count) = $check->selectrow_array('select count(*) from appointments');
+	is($count, 207, 'none of the refused statements changed the database');
+	$check->disconnect;
 };
 
 # --- remote console over the peer rail --------------------------------------

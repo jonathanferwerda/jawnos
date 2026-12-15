@@ -8150,10 +8150,11 @@ TXT
 	$rules .= &coding_sources_rule();
 	if ($access eq 'off' || $access eq 'guard') {
 		$rules .= "- For a question about the live house - its own records, settings, logs or a\n"
-			. "  running window - read ./database/jawnos.db with `sqlite3 -readonly` and a\n"
-			. "  SELECT through terminal (never write the database directly), or use an\n"
-			. "  app's own read route/audit script; use webui and screen for logs and the\n"
-			. "  current UI.\n";
+			. "  running window - use sql with one read-only SELECT against\n"
+			. "  ./database/jawnos.db (schema via help; secret columns redacted; never\n"
+			. "  write the database directly), or use an app's own read route/audit\n"
+			. "  script; use webui and screen for logs and the current UI. terminal's\n"
+			. "  `sqlite3 -readonly` is the fallback only when sql cannot express the query.\n";
 	}
 	else {
 		$rules .= "- A question about the live house's own records, settings, logs or screen\n"
@@ -8163,7 +8164,7 @@ TXT
 	# The batch paragraph's "send these alone" list is built from the offer, so
 	# it names no tool this run cannot use.
 	my @alone = grep { $offer->{$_} } qw(patch write run test say done agent terminal commit bump learn);
-	my @diag_batch = grep { $offer->{$_} } qw(screen webui);
+	my @diag_batch = grep { $offer->{$_} } qw(screen webui sql);
 	$rules .= "- Batch by default: gather every independent read the next step needs into\n"
 		. "  one turn - reply {\"actions\":[{...},{...}]} with up to 6 read-only actions\n"
 		. "  (list, read, grep, git, tests_for, locate, help"

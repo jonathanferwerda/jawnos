@@ -89,7 +89,11 @@ working tree vs HEAD; the pre-push hook still runs the full suite.
   `git` diff/show/blame/log, `where.pl`/`agent_help.pl` (`locate`/`help`; `help`
   also takes `schema`, `routes`, `list` and `index`), `semantic` when the code index
   is enabled, and `tests_for`/`test` —
-  and one `terminal` verb when the conversation's **Access** is Guard or Off.
+  and, when the conversation's **Access** is Guard or Off, one `terminal` verb,
+  `screen`, `webui`, and `sql`: one read-only SELECT/WITH against the live
+  `./database/jawnos.db` (one statement, no writes/DDL/PRAGMA/ATTACH, capped at
+  195 rows, secret-looking columns redacted). Sandbox refuses all four and says
+  so in the prompt.
   The Guide's `consult_coding` (and Pen's `@Coding` sense) uses this same read-phase
   prompt and read-only toolset in a bounded batched loop, refusing writes before any
   executor; see `docs/agent-tools.md`. The levels are
@@ -156,6 +160,7 @@ the same change.
 | `locate`, `help` (`schema`, `routes`, `list`, `index`) | `perl scripts/where.pl`, `perl scripts/agent_help.pl` |
 | `semantic` | `perl scripts/code_index.pl --query` |
 | `write`, `patch` | `write`, `edit` |
+| `sql` (read-only SELECT/WITH on the live db, Guard/Off) | `sqlite3 -readonly` |
 | `run` (closed whitelist) | the shell (unrestricted) |
 | `terminal` (Guard: a destructive command is staged; Off: no guard; `"host"` runs on a known peer over `/manager/agent/host/exec`) | the shell (unrestricted), `ssh` for a one-off |
 | `screen` (capture display + Vision/OCR, local or `"host"` peer) | `import -window root`/`grim` then view the image, or OCR |

@@ -3524,6 +3524,99 @@ sub coding_execute($c, $action, $touched, $opt = undef) {
 		$out = $coding_tool_cap->($out);
 		return $out =~ /\S/ ? $out : '(no such app)';
 	}
+	if ($a eq 'sql') {
+		# Read-only SQL against the conversation host's live house database. This
+		# is a Guard/Off tool like terminal/screen/webui: it reaches state outside
+		# the repo, so Sandbox never offers it and the executor refuses it too.
+		my $access = (ref $opt eq 'HASH' && ($opt->{'access'} // '') =~ /^(?:off|guard)$/) ? $opt->{'access'} : 'sandbox';
+		return 'refused: sql is not available in Sandbox access; switch this conversation to Guard or Off in the coding bar to read the live database.'
+			unless $access eq 'off' || $access eq 'guard';
+		my $host = $action->{'host'} // '';
+		$host = '' if ref $host;
+		$host =~ s/^\s+|\s+$//g;
+		return "refused: sql reads the conversation host's local database only; use terminal with \"host\" for another machine"
+			if length($host) && lc($host) ne 'local';
+		my $q = $action->{'sql'} // $action->{'query'} // '';
+		$q = '' if ref $q;
+		$q =~ s/^\s+|\s+$//g;
+		$q =~ s/;\s*$//;
+		return 'refused: sql needs a "sql" string with one SELECT query' unless length $q;
+		return 'refused: that query is longer than 4000 characters' if length $q > 4000;
+		# Inspect the statement with quoted literals/identifiers blanked, so a
+		# value or column named like a keyword cannot hide or trigger the check.
+		my $scan = $q;
+		$scan =~ s/'(?:''|[^'])*'/' '/g;
+		$scan =~ s/"(?:""|[^"])*"/" "/g;
+		return 'refused: sql accepts one statement; remove the semicolon or the second statement' if $scan =~ /;/;
+		return 'refused: sql is read-only; only SELECT or WITH ... SELECT is allowed'
+			unless $scan =~ /^\s*(?:select|with)\b/i;
+		return 'refused: sql is read-only; that statement or function is not allowed'
+			if $scan =~ /\b(?:insert|update|delete|replace|drop|alter|create|attach|detach|pragma|vacuum|reindex|analyze|begin|commit|rollback|savepoint|release|load_extension|writefile|readfile|edit)\b/i;
+		my $db = &subs::home('~/jawnos') . '/database/jawnos.db';
+		if (!-f $db) {
+			my $repo = eval { coding_repo() } // '';
+			$db = "$repo/database/jawnos.db" if length $repo && -f "$repo/database/jawnos.db";
+		}
+		return 'the live database was not found at ' . $db unless -f $db;
+		my $dbh = eval {
+			require DBI;
+			DBI->connect("dbi:SQLite:dbname=$db", '', '',
+				{ RaiseError => 1, PrintError => 0, ReadOnly => 1 });
+		};
+		if (!$dbh) {
+			my $why = $@ || 'unknown error';
+			$why =~ s/\s+/ /g;
+			return 'refused: the live database could not be opened read-only: ' . substr($why, 0, 300);
+		}
+		eval { $dbh->do('PRAGMA query_only = ON') };
+		eval { $dbh->sqlite_busy_timeout(2000) } if $dbh->can('sqlite_busy_timeout');
+		my $stmt = eval { $dbh->prepare($q) };
+		if (!$stmt) {
+			my $why = $@ || 'prepare failed';
+			$why =~ s/\s+/ /g;
+			eval { $dbh->disconnect };
+			return 'sql error: ' . substr($why, 0, 300);
+		}
+		my $ran = eval { $stmt->execute };
+		if (!$ran) {
+			my $why = $@ || 'execute failed';
+			$why =~ s/\s+/ /g;
+			eval { $stmt->finish };
+			eval { $dbh->disconnect };
+			return 'sql error: ' . substr($why, 0, 300);
+		}
+		my $cols = $stmt->{'NAME'} || [];
+		my $secret_col = sub {
+			my $c = lc(defined $_[0] ? "$_[0]" : '');
+			return $c =~ /pass(?:word|phrase)?|secret|token|credential|privkey|private_key|pin_hash|pin_salt|cookie|ws_auth|payload|api_key|^key$|enc_file|salt/ ? 1 : 0;
+		};
+		my @lines;
+		my $rows = 0;
+		my $more = 0;
+		my $max_rows = 195;
+		while (my $row = $stmt->fetchrow_arrayref) {
+			if ($rows >= $max_rows) { $more = 1; last; }
+			push @lines, join(' | ', map { defined $_ ? "$_" : 'NULL' } @$cols) if $rows == 0;
+			my @vals;
+			for my $i (0 .. $#$row) {
+				my $c = $cols->[$i] // '';
+				my $v = $secret_col->($c) ? '[redacted]' : (defined $row->[$i] ? "$row->[$i]" : 'NULL');
+				$v =~ s/\x00//g;
+				$v =~ s/\r?\n/ /g;
+				$v =~ s/\|/\\|/g;
+				$v = substr($v, 0, 500) . '...' if length($v) > 500;
+				push @vals, $v;
+			}
+			push @lines, join(' | ', @vals);
+			$rows++;
+		}
+		eval { $stmt->finish };
+		eval { $dbh->disconnect };
+		my $out = $rows
+			? join("\n", @lines) . "\n($rows row" . ($rows == 1 ? '' : 's') . ($more ? ' shown; capped at ' . $max_rows : '') . ')'
+			: 'no rows';
+		return $coding_tool_cap->($out, 8000, 200);
+	}
 	if ($a eq 'semantic') {
 		return 'refused: the code index is not enabled on this machine'
 			unless eval { &subs::code_index_enabled() };
