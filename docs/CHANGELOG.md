@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-15
 
+- v0.1.6118 - downloads: the app release names 0.118.441 (jawnos-app-1439-0.118.441.apk)
 - v0.1.6117 - Companion: circle a screen area to look at it (all surfaces)
 - v0.1.6116 - Companion: never relocate mid-drag; a manual drop always holds
 - v0.1.6115 - Guide: resolve vendors, time-with-person, and fix doubled clock colon
