@@ -99,6 +99,52 @@ ok(grep({ $_ eq 'discharge' } @{$pelvic_symptoms}), 'and discharge');
 my $prostate_symptoms = [ map { $_->{'id'} } @{ subs::health_symptom_candidates('pelvis', 'prostate') } ];
 ok(grep({ $_ eq 'urination_pain' } @{$prostate_symptoms}), 'the prostate shelf offers pain when peeing');
 
+# Lymphatic and immune system words, defaults and shelves.
+my $glands = subs::health_vocabulary_lookup('my swollen glands are tender');
+is_deeply(ids($glands->{'zones'}), ['neck'], 'swollen glands land on the neck');
+my $gland_ids = ids($glands->{'symptoms'});
+is($gland_ids->[0], 'swollen_glands', 'as a swollen-glands reading');
+ok(grep({ $_ eq 'tender' } @{$gland_ids}), 'and keeps the tender descriptor');
+is(subs::health_part_from_text('my swollen glands are tender'), 'lymph_node', 'and name the lymph node part');
+is(subs::health_symptom_default_part('swollen_glands'), 'lymph_node', 'swollen glands default to the lymph nodes');
+is(subs::health_part_default_zone('lymph_node'), 'neck', 'the lymph node part sits in the neck');
+is(subs::health_part_from_text('my tonsils are sore'), 'tonsil', 'tonsils name the tonsil part');
+is(subs::health_part_from_text('I have tonsillitis'), 'tonsil', 'and tonsillitis too');
+is(subs::health_part_from_text('my adenoids are swollen'), 'adenoid', 'adenoids name the adenoid part');
+is(subs::health_part_from_text('my thymus feels sore'), 'thymus', 'the thymus is named');
+is(subs::health_part_from_text('my spleen hurts'), 'spleen', 'and the spleen is named');
+foreach my $pair (
+	['tonsil_left', 'throat'], ['tonsil_right', 'throat'], ['adenoid', 'throat'],
+	['cervical_node_left', 'neck'], ['cervical_node_right', 'neck'],
+	['axillary_node_left', 'chest'], ['axillary_node_right', 'chest'],
+	['inguinal_node_left', 'pelvis'], ['inguinal_node_right', 'pelvis'],
+	['thymus', 'chest'], ['spleen', 'abdomen'],
+) {
+	is(subs::health_part_default_zone($pair->[0]), $pair->[1], "$pair->[0] defaults to $pair->[1]");
+}
+my $tonsil_symptoms = [ map { $_->{'id'} } @{ subs::health_symptom_candidates('throat', 'tonsil_left') } ];
+ok(grep({ $_ eq 'sore' } @{$tonsil_symptoms}), 'the tonsil shelf offers sore');
+ok(grep({ $_ eq 'swollen' } @{$tonsil_symptoms}), 'and swollen');
+ok(grep({ $_ eq 'discharge' } @{$tonsil_symptoms}), 'and discharge or white spots');
+ok(grep({ $_ eq 'red' } @{$tonsil_symptoms}), 'and red');
+my $node_symptoms = [ map { $_->{'id'} } @{ subs::health_symptom_candidates('neck', 'cervical_node_left') } ];
+ok(grep({ $_ eq 'swollen_glands' } @{$node_symptoms}), 'the cervical node shelf offers swollen glands');
+ok(grep({ $_ eq 'tender' } @{$node_symptoms}), 'and tender');
+ok(grep({ $_ eq 'lump' } @{$node_symptoms}), 'and a lump');
+my $axillary_symptoms = [ map { $_->{'id'} } @{ subs::health_symptom_candidates('chest', 'axillary_node_right') } ];
+ok(grep({ $_ eq 'swollen' } @{$axillary_symptoms}), 'the axillary node shelf offers swollen');
+my $inguinal_symptoms = [ map { $_->{'id'} } @{ subs::health_symptom_candidates('pelvis', 'inguinal_node_left') } ];
+ok(grep({ $_ eq 'tender' } @{$inguinal_symptoms}), 'the inguinal node shelf offers tender');
+my $thymus_symptoms = [ map { $_->{'id'} } @{ subs::health_symptom_candidates('chest', 'thymus') } ];
+ok(grep({ $_ eq 'pressure' } @{$thymus_symptoms}), 'the thymus shelf offers pressure');
+ok(grep({ $_ eq 'lump' } @{$thymus_symptoms}), 'and a lump');
+my $spleen_symptoms = [ map { $_->{'id'} } @{ subs::health_symptom_candidates('abdomen', 'spleen') } ];
+ok(grep({ $_ eq 'sore' } @{$spleen_symptoms}), 'the spleen shelf offers sore');
+ok(grep({ $_ eq 'swollen' } @{$spleen_symptoms}), 'and swollen');
+my $white_spots = subs::health_vocabulary_lookup('white spots on my tonsils');
+ok(grep({ ($_->{'symptom'} // '') eq 'discharge' } @{ $white_spots->{'symptoms'} || [] }),
+	'white spots read as discharge');
+
 my $vision = subs::health_vocabulary_lookup('my vision is blurry');
 is_deeply(ids($vision->{'emotions'}), ['blurred_vision'], 'blurred vision is its own feeling');
 is_deeply(ids($vision->{'zones'}), [qw(eye_left eye_right)], 'at both eyes');

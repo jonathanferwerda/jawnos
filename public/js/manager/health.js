@@ -1178,6 +1178,15 @@ function healthDetailHeadArt(view, profile, gaze) {
 		s += '<path class="health_feature_line" d="M 58 130 Q 74 172 110 178 Q 146 172 162 130"></path>';
 		s += '<ellipse class="health_feature_line" cx="110" cy="206" rx="7" ry="10"></ellipse>';
 	}
+	// The cervical lymph nodes run in two short chains down the sides of the
+	// neck, a few small beans joined by a faint vessel line.
+	var nodeStyle = 'fill:#f4d7c2;opacity:0.95';
+	s += '<path class="health_anatomy_line" style="opacity:0.45" d="M 92 200 Q 87 212 84 232"></path>';
+	s += '<path class="health_anatomy_line" style="opacity:0.45" d="M 128 200 Q 133 212 136 232"></path>';
+	s += '<ellipse class="health_anatomy_line" data-part="cervical_node_left" cx="87" cy="210" rx="4" ry="6" style="' + nodeStyle + '"></ellipse>';
+	s += '<ellipse class="health_anatomy_line" data-part="cervical_node_left" cx="83" cy="223" rx="3.6" ry="5.5" style="' + nodeStyle + '"></ellipse>';
+	s += '<ellipse class="health_anatomy_line" data-part="cervical_node_right" cx="133" cy="210" rx="4" ry="6" style="' + nodeStyle + '"></ellipse>';
+	s += '<ellipse class="health_anatomy_line" data-part="cervical_node_right" cx="137" cy="223" rx="3.6" ry="5.5" style="' + nodeStyle + '"></ellipse>';
 	return s;
 }
 
@@ -1215,6 +1224,8 @@ var healthDetailHead = {
 		healthDetailPart('cheek_right', 'Right cheek', 'face', ['front'], 148, 130, 14, 9),
 		healthDetailPart('throat', 'Throat', 'throat', ['front'], 110, 212, 20, 20),
 		healthDetailPart('adam_apple', "Adam's apple", 'throat', ['front'], 110, 206, 9, 11),
+		healthDetailPart('cervical_node_left', 'Left cervical lymph nodes', 'neck', null, 82, 217, 12, 18),
+		healthDetailPart('cervical_node_right', 'Right cervical lymph nodes', 'neck', null, 138, 217, 12, 18),
 		healthDetailPart('mind', 'Mind', 'mind', null, 110, 20, 42, 10, 'brain')
 	]
 };
@@ -1244,6 +1255,15 @@ function healthTorsoFrontArt(profile) {
 	s += '<path class="health_feature_line" d="M 68 172 Q 84 186 110 184 Q 136 186 152 172"></path>';
 	s += '<path class="health_feature_line" d="M 84 210 Q 96 220 110 220 Q 124 220 136 210"></path>';
 	s += '<circle class="health_feature_line" cx="110" cy="232" r="4"></circle>';
+	// The axillary lymph nodes sit in each armpit, a small chain just outside
+	// the chest contour.
+	var axStyle = 'fill:#f4d7c2;opacity:0.95';
+	s += '<path class="health_anatomy_line" style="opacity:0.45" d="M 50 70 Q 58 82 54 100"></path>';
+	s += '<path class="health_anatomy_line" style="opacity:0.45" d="M 170 70 Q 162 82 166 100"></path>';
+	s += '<ellipse class="health_anatomy_line" data-part="axillary_node_left" cx="53" cy="79" rx="4" ry="6" style="' + axStyle + '"></ellipse>';
+	s += '<ellipse class="health_anatomy_line" data-part="axillary_node_left" cx="56" cy="92" rx="3.6" ry="5.5" style="' + axStyle + '"></ellipse>';
+	s += '<ellipse class="health_anatomy_line" data-part="axillary_node_right" cx="167" cy="79" rx="4" ry="6" style="' + axStyle + '"></ellipse>';
+	s += '<ellipse class="health_anatomy_line" data-part="axillary_node_right" cx="164" cy="92" rx="3.6" ry="5.5" style="' + axStyle + '"></ellipse>';
 	return s;
 }
 
@@ -1267,7 +1287,9 @@ var healthDetailTorsoFront = {
 		healthDetailPart('waist_right', 'Right side of waist', 'abdomen', null, 158, 206, 14, 24),
 		healthDetailPart('navel', 'Navel', 'abdomen', null, 110, 232, 7, 7),
 		healthDetailPart('nipple_left', 'Left nipple', 'chest', ['front'], 95, 116, 9, 9),
-		healthDetailPart('nipple_right', 'Right nipple', 'chest', ['front'], 125, 116, 9, 9)
+		healthDetailPart('nipple_right', 'Right nipple', 'chest', ['front'], 125, 116, 9, 9),
+		healthDetailPart('axillary_node_left', 'Left axillary lymph nodes', 'chest', ['front'], 56, 86, 12, 17),
+		healthDetailPart('axillary_node_right', 'Right axillary lymph nodes', 'chest', ['front'], 164, 86, 12, 17)
 	]
 };
 
@@ -1300,6 +1322,14 @@ function healthPelvisArt(view, profile) {
 		s += '<path class="health_feature_line" d="M 110 176 L 110 196"></path>';
 	} else {
 		s += '<path class="health_feature_line" d="M 74 120 Q 110 136 146 120"></path>';
+		// The inguinal lymph nodes follow the groin crease on each side.
+		var groinStyle = 'fill:#f4d7c2;opacity:0.95';
+		s += '<path class="health_anatomy_line" style="opacity:0.45" d="M 64 126 Q 76 136 88 144"></path>';
+		s += '<path class="health_anatomy_line" style="opacity:0.45" d="M 156 126 Q 144 136 132 144"></path>';
+		s += '<ellipse class="health_anatomy_line" data-part="inguinal_node_left" cx="72" cy="134" rx="4" ry="6" style="' + groinStyle + '"></ellipse>';
+		s += '<ellipse class="health_anatomy_line" data-part="inguinal_node_left" cx="84" cy="142" rx="3.6" ry="5.5" style="' + groinStyle + '"></ellipse>';
+		s += '<ellipse class="health_anatomy_line" data-part="inguinal_node_right" cx="148" cy="134" rx="4" ry="6" style="' + groinStyle + '"></ellipse>';
+		s += '<ellipse class="health_anatomy_line" data-part="inguinal_node_right" cx="136" cy="142" rx="3.6" ry="5.5" style="' + groinStyle + '"></ellipse>';
 		var cy = sex === 'female' ? 158 : (sex === 'male' ? 166 : 162);
 		s += healthGenitalArt(sex, 110, cy, 1.9, '');
 	}
@@ -1330,7 +1360,9 @@ var healthDetailPelvis = {
 		healthDetailPart('testis_left', 'Left testicle', 'pelvis', ['front'], 93, 187, 11, 12, '', ['male']),
 		healthDetailPart('testis_right', 'Right testicle', 'pelvis', ['front'], 127, 187, 11, 12, '', ['male']),
 		healthDetailPart('perineum', 'Perineum', 'pelvis', ['front'], 110, 204, 16, 6),
-		healthDetailPart('tailbone', 'Tailbone', 'pelvis', ['back'], 110, 180, 12, 14)
+		healthDetailPart('tailbone', 'Tailbone', 'pelvis', ['back'], 110, 180, 12, 14),
+		healthDetailPart('inguinal_node_left', 'Left inguinal lymph nodes', 'pelvis', ['front'], 78, 138, 13, 13),
+		healthDetailPart('inguinal_node_right', 'Right inguinal lymph nodes', 'pelvis', ['front'], 142, 138, 13, 13)
 	]
 };
 
@@ -1606,7 +1638,10 @@ function healthDetailMouth() {
 		healthDetailPart('lower_gums', 'Lower gums', 'jaw', null, 130, 156, 78, 12),
 		healthDetailPart('tongue', 'Tongue', 'jaw', null, 130, 174, 52, 22),
 		healthDetailPart('throat', 'Throat', 'throat', null, 130, 58, 20, 14),
-		healthDetailPart('uvula', 'Uvula', 'throat', null, 130, 78, 8, 12)
+		healthDetailPart('uvula', 'Uvula', 'throat', null, 130, 78, 8, 12),
+		healthDetailPart('adenoid', 'Adenoids', 'throat', null, 130, 58, 18, 11),
+		healthDetailPart('tonsil_left', 'Left tonsil', 'throat', null, 104, 120, 11, 14),
+		healthDetailPart('tonsil_right', 'Right tonsil', 'throat', null, 156, 120, 11, 14)
 	];
 	var teethArt = '';
 	for (var i = 0; i < xs.length; i++) {
@@ -1630,10 +1665,17 @@ function healthDetailMouth() {
 				+ '<path style="fill:#d9737f;stroke:#a94f5b;stroke-width:2" d="M 34 40 Q 130 4 226 40 Q 130 72 34 40 Z"></path>'
 				+ '<path style="fill:#d9737f;stroke:#a94f5b;stroke-width:2" d="M 34 196 Q 130 236 226 196 Q 130 224 34 196 Z"></path>'
 				+ '<ellipse cx="130" cy="70" rx="70" ry="16" style="fill:#b05a66"></ellipse>'
+				+ '<path class="health_anatomy_line" data-part="adenoid" style="fill:#e79aa8;opacity:1" d="M 114 54 Q 130 46 146 54 Q 152 60 146 64 Q 130 58 114 64 Q 108 60 114 54 Z"></path>'
 				+ '<rect x="48" y="80" width="164" height="15" rx="7" style="fill:#e58f9a"></rect>'
 				+ '<rect x="48" y="149" width="164" height="15" rx="7" style="fill:#e58f9a"></rect>'
 				+ '<ellipse cx="130" cy="174" rx="52" ry="22" style="fill:#e88f9c;stroke:#c46f7c;stroke-width:1.5"></ellipse>'
 				+ teethArt
+				+ '<ellipse class="health_anatomy_line" data-part="tonsil_left" cx="104" cy="120" rx="9" ry="13" style="fill:#e79aa8;opacity:1"></ellipse>'
+				+ '<ellipse class="health_anatomy_line" data-part="tonsil_right" cx="156" cy="120" rx="9" ry="13" style="fill:#e79aa8;opacity:1"></ellipse>'
+				+ '<circle cx="102" cy="116" r="1.3" style="fill:#b05a66"></circle>'
+				+ '<circle cx="106" cy="124" r="1.2" style="fill:#b05a66"></circle>'
+				+ '<circle cx="158" cy="116" r="1.3" style="fill:#b05a66"></circle>'
+				+ '<circle cx="154" cy="124" r="1.2" style="fill:#b05a66"></circle>'
 				+ '<path style="fill:#c46f7c" d="M 130 80 Q 124 92 130 100 Q 136 92 130 80 Z"></path>';
 		},
 		parts: parts
@@ -1767,6 +1809,8 @@ function healthDetailInsideChest() {
 				+ '<path style="fill:none;stroke:#e6c9b5;stroke-width:9;stroke-linecap:round" d="M 150 100 L 108 128"></path>'
 				+ '<path style="fill:none;stroke:#e6c9b5;stroke-width:9;stroke-linecap:round" d="M 150 100 L 192 128"></path>'
 				+ '<path style="fill:none;stroke:#d8b79a;stroke-width:7;stroke-linecap:round" d="M 166 44 L 166 120"></path>'
+				+ '<path class="health_anatomy" data-part="thymus" style="fill:#f0d2b8;stroke:#b07a5a;stroke-width:2" d="M 148 56 C 136 52 124 62 124 78 C 124 92 134 100 146 94 C 152 88 152 72 148 56 Z"></path>'
+				+ '<path class="health_anatomy" data-part="thymus" style="fill:#f0d2b8;stroke:#b07a5a;stroke-width:2" d="M 152 56 C 164 52 176 62 176 78 C 176 92 166 100 154 94 C 148 88 148 72 152 56 Z"></path>'
 				+ '<path style="fill:none;stroke:#c94f5a;stroke-width:8;stroke-linecap:round" d="M 128 196 Q 112 160 128 132 Q 144 112 172 120"></path>'
 				+ '<path style="fill:#c94f5a;stroke:#8f2f39;stroke-width:2" d="M 146 164 C 140 150 120 150 116 166 C 112 184 136 200 148 208 C 160 200 184 184 180 166 C 176 150 156 150 150 164 Z"></path>'
 				+ '<path style="fill:#e0a98c;stroke:#a94f5b;stroke-width:2" d="M 62 226 Q 150 200 238 226 Q 150 250 62 226 Z"></path>';
@@ -1782,7 +1826,8 @@ function healthDetailInsideChest() {
 			healthDetailPart('trachea', 'Trachea (windpipe)', 'chest', null, 150, 70, 12, 40),
 			healthDetailPart('bronchi', 'Bronchi', 'chest', null, 150, 112, 28, 12),
 			healthDetailPart('aorta', 'Aorta', 'chest', null, 126, 160, 12, 34),
-			healthDetailPart('esophagus', 'Esophagus', 'chest', null, 166, 86, 8, 38)
+			healthDetailPart('esophagus', 'Esophagus', 'chest', null, 166, 86, 8, 38),
+			healthDetailPart('thymus', 'Thymus', 'chest', null, 150, 78, 30, 24)
 		]
 	};
 }
@@ -1801,7 +1846,7 @@ function healthDetailInsideBelly() {
 				+ '<path style="fill:#8a4b3a;stroke:#5d3026;stroke-width:2" d="M 96 70 C 140 60 176 72 184 100 C 190 122 172 140 140 142 C 110 144 84 132 78 108 C 74 90 82 74 96 70 Z"></path>'
 				+ '<ellipse style="fill:#7aa86a;stroke:#4f7a44;stroke-width:1.5" cx="122" cy="146" rx="9" ry="13"></ellipse>'
 				+ '<path style="fill:#e79aa8;stroke:#a94f5b;stroke-width:2" d="M 210 80 C 236 84 246 110 238 136 C 230 160 206 170 190 160 C 176 150 180 132 190 118 C 198 106 200 92 210 80 Z"></path>'
-				+ '<ellipse style="fill:#9b7bb5;stroke:#6c4f8a;stroke-width:2" cx="248" cy="108" rx="15" ry="24"></ellipse>'
+				+ '<ellipse class="health_anatomy" data-part="spleen" style="fill:#9b7bb5;stroke:#6c4f8a;stroke-width:2" cx="248" cy="108" rx="15" ry="24"></ellipse>'
 				+ '<path style="fill:#e6c97a;stroke:#b89a45;stroke-width:1.5" d="M 170 128 Q 206 138 240 130 Q 244 142 238 148 Q 204 156 170 146 Z"></path>'
 				+ '<path style="fill:#b56b6b;stroke:#7d4141;stroke-width:2" d="M 92 170 C 78 178 76 204 88 218 C 96 226 110 222 112 208 C 114 194 108 174 92 170 Z"></path>'
 				+ '<path style="fill:#b56b6b;stroke:#7d4141;stroke-width:2" d="M 228 170 C 242 178 244 204 232 218 C 224 226 210 222 208 208 C 206 194 212 174 228 170 Z"></path>'

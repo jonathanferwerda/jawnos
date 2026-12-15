@@ -83,6 +83,15 @@ like($health, qr/^function healthPelvisInteriorArt\(profile\)/m, 'the inside-pel
 like($health, qr/^function healthWearTube\(pts, cls\)/m, 'garments are tapered vector tubes, not stacked sticks');
 like($health, qr/healthBodyAnatomy\(g, view\)/, 'the figure paints the anatomy under the clothes');
 like($health, qr/sexes: sexes \|\| null/, 'close-up parts can be limited to a sex');
+like($health, qr/healthDetailPart\('tonsil_left'/, 'the mouth close-up has the left tonsil');
+like($health, qr/healthDetailPart\('tonsil_right'/, 'and the right tonsil');
+like($health, qr/healthDetailPart\('adenoid'/, 'and the adenoids');
+like($health, qr/healthDetailPart\('cervical_node_left'/, 'the head close-up has the cervical nodes');
+like($health, qr/healthDetailPart\('axillary_node_left'/, 'the torso close-up has the axillary nodes');
+like($health, qr/healthDetailPart\('inguinal_node_left'/, 'the pelvis close-up has the inguinal nodes');
+like($health, qr/healthDetailPart\('thymus'/, 'the chest inside view has the thymus');
+like($health, qr/data-part="thymus"/, 'the chest art draws the thymus');
+like($health, qr/data-part="spleen"/, 'the belly art tags the spleen');
 
 like($page, qr/id="health_body_canvas"/, 'the template carries the sibling canvas');
 like($page, qr/#health #health_body_canvas\s*\{[^}]*position:\s*absolute/s, 'the canvas sits over the stage');
@@ -96,6 +105,7 @@ like($page, qr/#health \.health_mouth\s*\{/, 'the smile has its own rule');
 like($page, qr/#health \.health_shadow\s*\{/, 'the feet cast a soft shadow');
 like($page, qr/#health \.health_hair_glint\s*\{/, 'the hair has a highlight');
 like($page, qr/#health \.health_anatomy\s*\{/, 'the template styles the anatomical shapes');
+like($page, qr/#health \.health_anatomy_line\s*\{/, 'the template styles the fine anatomical ink lines');
 like($page, qr/#health \.health_wear_chino\s*\{/, 'trousers have their own fabric');
 like($page, qr/#health \.health_wear_denim\s*\{/, 'and jeans their denim');
 like($page, qr/#health \.health_wear_trim\s*\{/, 'cuffs and waistbands have trim');
@@ -251,6 +261,44 @@ check(inm.indexOf('prostate') >= 0 && inm.indexOf('vas_deferens_left') >= 0 && i
 	&& inm.indexOf('uterus') < 0, 'the male inside view offers prostate, vas deferens and testes');
 check(inn.indexOf('uterus') >= 0 && inn.indexOf('prostate') >= 0 && inn.indexOf('testis_left') >= 0,
 	'the neutral inside view combines both sets');
+var neutral = { sex: 'neutral' };
+var hp = partIds('head', 'front', neutral);
+check(hp.indexOf('cervical_node_left') >= 0 && hp.indexOf('cervical_node_right') >= 0,
+	'the neutral head close-up offers both cervical node chains');
+var tfp = partIds('torso_front', 'front', neutral);
+check(tfp.indexOf('axillary_node_left') >= 0 && tfp.indexOf('axillary_node_right') >= 0,
+	'the neutral torso close-up offers both axillary node chains');
+var pp = partIds('pelvis', 'front', neutral);
+check(pp.indexOf('inguinal_node_left') >= 0 && pp.indexOf('inguinal_node_right') >= 0,
+	'the neutral pelvis close-up offers both inguinal node chains');
+var mp = partIds('mouth', 'front', neutral);
+check(mp.indexOf('tonsil_left') >= 0 && mp.indexOf('tonsil_right') >= 0 && mp.indexOf('adenoid') >= 0,
+	'the mouth close-up offers both tonsils and the adenoids');
+var cp = partIds('inside_chest', 'front', neutral);
+check(cp.indexOf('thymus') >= 0, 'the inside chest offers the thymus');
+var bp = partIds('inside_belly', 'front', neutral);
+check(bp.indexOf('spleen') >= 0, 'the inside belly offers the spleen');
+var lymphHead = hctx.healthDetailRegions.head.art('front', neutral, { x: 0, y: 0 });
+check(lymphHead.indexOf('data-part="cervical_node_left"') >= 0
+	&& lymphHead.indexOf('data-part="cervical_node_right"') >= 0,
+	'the head close-up art draws both cervical node chains');
+var lymphTorso = hctx.healthDetailRegions.torso_front.art('front', neutral);
+check(lymphTorso.indexOf('data-part="axillary_node_left"') >= 0
+	&& lymphTorso.indexOf('data-part="axillary_node_right"') >= 0,
+	'the torso close-up art draws both axillary node chains');
+var lymphPelvis = hctx.healthDetailRegions.pelvis.art('front', neutral);
+check(lymphPelvis.indexOf('data-part="inguinal_node_left"') >= 0
+	&& lymphPelvis.indexOf('data-part="inguinal_node_right"') >= 0,
+	'the pelvis close-up art draws both inguinal node chains');
+var lymphMouth = hctx.healthDetailRegions.mouth.art('front', neutral);
+check(lymphMouth.indexOf('data-part="tonsil_left"') >= 0
+	&& lymphMouth.indexOf('data-part="tonsil_right"') >= 0
+	&& lymphMouth.indexOf('data-part="adenoid"') >= 0,
+	'the mouth art draws both tonsils and the adenoids');
+var lymphChest = hctx.healthDetailRegions.inside_chest.art('front', neutral);
+check(lymphChest.indexOf('data-part="thymus"') >= 0, 'the inside chest art draws the thymus');
+var lymphBelly = hctx.healthDetailRegions.inside_belly.art('front', neutral);
+check(lymphBelly.indexOf('data-part="spleen"') >= 0, 'the inside belly art tags the spleen');
 var pelvisF = hctx.healthDetailRegions.pelvis.art('front', { sex: 'female' });
 var pelvisM = hctx.healthDetailRegions.pelvis.art('front', { sex: 'male' });
 check(pelvisF.indexOf('data-part="vulva"') >= 0 && pelvisF.indexOf('data-part="penis"') < 0

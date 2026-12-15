@@ -316,6 +316,20 @@ own symptom shelves, everyday words and default zones (`pelvis` or `chest`),
 so tapping them records the existing zone plus the finer part. The whole-body
 `pelvis` anchor reaches a little lower over the groin for that reason.
 
+The lymphatic and immune system is drawn in the same clinical cartoon style,
+sex-neutral on every profile, over the existing zones: the palatine tonsils
+and adenoids in the mouth close-up (`throat`), the cervical lymph node chains
+in the head and neck close-up (`neck`), the axillary chains in the front torso
+close-up (`chest`), the inguinal chains along the groin crease in the pelvis
+close-up (`pelvis`), the thymus above the heart in the inside-chest view
+(`chest`) and the spleen in the inside-belly view (`abdomen`). The nodes are
+small bean shapes with faint connecting vessel lines, each with its own
+tappable detail part. The vocabulary names their everyday words (lymph node,
+gland, swollen glands, tonsil, tonsillitis, adenoid, thymus, spleen), maps
+`swollen glands` to the neck nodes, and gives every part its own shelf
+(swollen, tender, lump, sore, red, discharge/white spots, pressure and so on)
+without adding new server zones or kinds.
+
 The wardrobe is drawn entirely in vector, on both the canvas/SVG path and
 `health_cairo.py`: `healthGarments` builds tapered tubes and filled panels for
 the 15 kinds (hat, glasses, scarf, shirt, sweater, jacket, gloves, underwear,

@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-15
 
+- v0.1.6082 - Health body map: lymphatic and immune anatomy
 - v0.1.6081 - Add the Cartoon / Semi-realistic Guide character style switch
 - v0.1.6080 - Health body map: reproductive anatomy and vector wardrobe
 - v0.1.6079 - private app fingerprint opens its page first, redraws after

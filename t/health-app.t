@@ -300,9 +300,25 @@ like($js_source, qr/\['female'\]\),/, 'some parts are limited to a sex');
 foreach my $rid (qw(brain inside_chest inside_belly inside_pelvis)) {
 	like($detail_src // '', qr/\b\Q$rid\E\s*:/, "$rid is an inside view");
 }
-foreach my $pid (qw(cerebrum cerebellum frontal_lobe spinal_cord heart left_lung right_lung trachea aorta diaphragm liver gallbladder pancreas spleen small_intestine large_intestine appendix kidney_left bladder rectum ureter_left pubic_bone)) {
+foreach my $pid (qw(cerebrum cerebellum frontal_lobe spinal_cord heart left_lung right_lung trachea aorta diaphragm liver gallbladder pancreas spleen small_intestine large_intestine appendix kidney_left bladder rectum ureter_left pubic_bone thymus)) {
 	like($js_source, qr/\b(?:part|healthDetailPart)\('\Q$pid\E'/, "the inside view has $pid");
 }
+# Lymphatic and immune anatomy: the tonsils and adenoids in the mouth, the
+# cervical, axillary and inguinal nodes, the thymus above the heart and the
+# spleen in the belly, all in the existing body zones.
+foreach my $pid (qw(tonsil_left tonsil_right adenoid cervical_node_left
+	cervical_node_right axillary_node_left axillary_node_right
+	inguinal_node_left inguinal_node_right thymus spleen)) {
+	like($js_source, qr/\bhealthDetailPart\('\Q$pid\E'/, "the close-ups have lymphatic part $pid");
+}
+like($js_source, qr/data-part="tonsil_left"/, 'the mouth art draws the left tonsil');
+like($js_source, qr/data-part="tonsil_right"/, 'and the right tonsil');
+like($js_source, qr/data-part="adenoid"/, 'the adenoids sit in the throat');
+like($js_source, qr/data-part="cervical_node_left"/, 'the head art draws the cervical nodes');
+like($js_source, qr/data-part="axillary_node_left"/, 'the torso art draws the axillary nodes');
+like($js_source, qr/data-part="inguinal_node_left"/, 'the pelvis art draws the inguinal nodes');
+like($js_source, qr/data-part="thymus"/, 'the chest art draws the thymus');
+like($js_source, qr/data-part="spleen"/, 'the belly art tags the spleen');
 like($js_source, qr/healthDetailInsideOrder/, 'the picker lists the inside views');
 like($js_source, qr/'inside_chest'\)/, 'the chest opens the chest inside');
 like($js_source, qr/'inside_belly'\)/, 'the belly opens the organs inside');

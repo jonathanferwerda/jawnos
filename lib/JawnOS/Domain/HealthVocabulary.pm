@@ -148,7 +148,7 @@ my @HEALTH_SYMPTOMS = (
 	{ id => 'sunburn',     label => 'Sunburn',           kind => 'rash',
 		aliases => ['sunburn', 'sunburned', 'burnt by the sun'] },
 	{ id => 'discharge',   label => 'Discharge or oozing', kind => 'rash',
-		aliases => [qw(discharge oozing weeping pus pus-filled crusty)] },
+		aliases => ['discharge', 'oozing', 'weeping', 'pus', 'pus-filled', 'crusty', 'white spots', 'white patches', 'exudate'] },
 	{ id => 'boil',        label => 'Boil or cyst',      kind => 'rash',
 		aliases => [qw(boil abscess cyst cyst-like)] },
 	{ id => 'mole',        label => 'Mole or spot',      kind => 'lesion',
@@ -256,7 +256,7 @@ my @HEALTH_SYMPTOMS = (
 	{ id => 'hoarse',      label => 'Hoarse',            kind => 'sore_throat',
 		aliases => [qw(hoarse raspy voice)] },
 	{ id => 'swollen_glands', label => 'Swollen glands', kind => 'sore_throat',
-		aliases => ['swollen glands', 'glands', 'lymph nodes', 'swollen lymph'] },
+		aliases => ['swollen glands', 'swollen gland', 'glands', 'gland', 'lymph nodes', 'lymph node', 'lymph glands', 'swollen lymph', 'swollen lymph node', 'swollen lymph nodes'] },
 	{ id => 'lump_feeling', label => 'Lump in throat',   kind => 'sore_throat',
 		aliases => ['lump in my throat', 'something stuck in my throat', 'globus'] },
 	{ id => 'difficulty_swallowing', label => 'Hard to swallow', kind => 'sore_throat',
@@ -460,6 +460,23 @@ my %HEALTH_SYMPTOM_PART = (
 	vas_deferens_left => [qw(sore sharp)],
 	vas_deferens_right => [qw(sore sharp)],
 	urethra => [qw(burning urination_pain discharge itchy sore)],
+	# lymphatic and immune system
+	lymph_node => [qw(swollen_glands swollen tender lump sore red fever)],
+	cervical_node => [qw(swollen_glands swollen tender lump sore red fever)],
+	cervical_node_left => [qw(swollen_glands swollen tender lump sore red fever)],
+	cervical_node_right => [qw(swollen_glands swollen tender lump sore red fever)],
+	axillary_node => [qw(swollen_glands swollen tender lump sore red fever)],
+	axillary_node_left => [qw(swollen_glands swollen tender lump sore red fever)],
+	axillary_node_right => [qw(swollen_glands swollen tender lump sore red fever)],
+	inguinal_node => [qw(swollen_glands swollen tender lump sore red fever)],
+	inguinal_node_left => [qw(swollen_glands swollen tender lump sore red fever)],
+	inguinal_node_right => [qw(swollen_glands swollen tender lump sore red fever)],
+	tonsil => [qw(sore swollen tender red discharge ulcer sore_throat difficulty_swallowing fever)],
+	tonsil_left => [qw(sore swollen tender red discharge ulcer sore_throat difficulty_swallowing fever)],
+	tonsil_right => [qw(sore swollen tender red discharge ulcer sore_throat difficulty_swallowing fever)],
+	adenoid => [qw(blocked sore swollen discharge runny difficulty_swallowing)],
+	thymus => [qw(sore pressure lump swollen tender)],
+	spleen => [qw(sore ache tender pressure sharp swollen)],
 );
 
 # The modifiers a symptom may carry. Closed so the record and the model share
@@ -511,15 +528,15 @@ my %HEALTH_ZONE_WORDS = (
 	head => [qw(head noggin cranium scalp)] ,
 	face => [qw(face)] ,
 	jaw => [qw(jaw chin)] ,
-	throat => [qw(throat)] ,
-	neck => [qw(neck nape)] ,
-	chest => [qw(chest ribcage ribs breast breasts nipple nipples pectorals)] ,
+	throat => [qw(throat tonsil tonsils tonsillitis adenoid adenoids)] ,
+	neck => [qw(neck nape gland glands), 'lymph node', 'lymph nodes', 'lymph gland', 'lymph glands', 'swollen gland', 'swollen glands', 'cervical nodes'] ,
+	chest => [qw(chest ribcage ribs breast breasts nipple nipples pectorals armpit armpits axilla thymus), 'axillary nodes'] ,
 	stomach => [qw(stomach)] ,
 	upper_back => ['upper back', 'between the shoulder blades', 'thoracic back'] ,
 	lower_back => ['lower back', 'lumbar', 'lumbago'] ,
-	abdomen => [qw(abdomen belly tummy)] ,
+	abdomen => [qw(abdomen belly tummy spleen)] ,
 	buttocks => [qw(buttocks butt rear)] ,
-	pelvis => [qw(pelvis groin crotch privates genital genitals vulva vagina labia clitoris penis scrotum testicle testicles testis testes perineum pubic uterus womb cervix ovary ovaries fallopian prostate)] ,
+	pelvis => [qw(pelvis groin crotch privates genital genitals vulva vagina labia clitoris penis scrotum testicle testicles testis testes perineum pubic uterus womb cervix ovary ovaries fallopian prostate), 'inguinal node', 'inguinal nodes'] ,
 	hip_left => ['left hip'] ,
 	hip_right => ['right hip'] ,
 	shoulder_left => ['left shoulder'] ,
@@ -1226,6 +1243,7 @@ my %HEALTH_SYMPTOM_DEFAULT_ZONE = (
 );
 my %HEALTH_SYMPTOM_DEFAULT_PART = (
 	taste_loss => 'tongue', smell_loss => 'nostril',
+	swollen_glands => 'lymph_node',
 );
 # A close-up word in the sentence names the finer part beside its zone.
 my %HEALTH_PART_WORDS = (
@@ -1246,6 +1264,19 @@ my %HEALTH_PART_WORDS = (
 	'vaginal opening' => 'vaginal_opening',
 	uterus => 'uterus', womb => 'uterus', cervix => 'cervix',
 	prostate => 'prostate',
+	# lymphatic and immune system
+	tonsil => 'tonsil', tonsils => 'tonsil', tonsillitis => 'tonsil',
+	adenoid => 'adenoid', adenoids => 'adenoid',
+	'lymph node' => 'lymph_node', 'lymph nodes' => 'lymph_node',
+	'lymph gland' => 'lymph_node', 'lymph glands' => 'lymph_node',
+	gland => 'lymph_node', glands => 'lymph_node',
+	'swollen gland' => 'lymph_node', 'swollen glands' => 'lymph_node',
+	'cervical node' => 'cervical_node', 'cervical nodes' => 'cervical_node',
+	'axillary node' => 'axillary_node', 'axillary nodes' => 'axillary_node',
+	'armpit gland' => 'axillary_node', 'armpit glands' => 'axillary_node',
+	'inguinal node' => 'inguinal_node', 'inguinal nodes' => 'inguinal_node',
+	'groin gland' => 'inguinal_node', 'groin glands' => 'inguinal_node',
+	thymus => 'thymus', spleen => 'spleen',
 );
 
 # A close-up part that is not paired names the body zone it sits in, so a
@@ -1276,6 +1307,13 @@ my %HEALTH_PART_ZONE = (
 	prostate => 'pelvis', seminal_vesicle_left => 'pelvis',
 	seminal_vesicle_right => 'pelvis', vas_deferens_left => 'pelvis',
 	vas_deferens_right => 'pelvis', urethra => 'pelvis',
+	# lymphatic and immune system
+	lymph_node => 'neck',
+	cervical_node => 'neck', cervical_node_left => 'neck', cervical_node_right => 'neck',
+	axillary_node => 'chest', axillary_node_left => 'chest', axillary_node_right => 'chest',
+	inguinal_node => 'pelvis', inguinal_node_left => 'pelvis', inguinal_node_right => 'pelvis',
+	tonsil => 'throat', tonsil_left => 'throat', tonsil_right => 'throat',
+	adenoid => 'throat', thymus => 'chest', spleen => 'abdomen',
 );
 
 sub health_part_default_zone { return $HEALTH_PART_ZONE{ $_[0] // '' } || '' }
