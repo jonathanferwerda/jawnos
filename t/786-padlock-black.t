@@ -97,4 +97,21 @@ like($biojs, qr/if \(res && res\.ok\) \{ jawnosBiometricUnlockDone = \{ key: key
 like($biojs, qr/jawnosBiometricAutoAt\[akey\] && Date\.now\(\) - jawnosBiometricAutoAt\[akey\] < 30000/,
 	'the auto-prompt cooldown is per mode, surviving a frame replaced by a redraw');
 
+# Each fingerprint button owns its status line. Selecting the shared
+# .padlock_fingerprint_status wrote to both lines, so every status
+# ("Authenticate to unlock...", "Unlocked. Loading...") printed twice
+# under "Use this device's fingerprint".
+like($padlock, qr/class="padlock_fingerprint_status padlock_biometric_status"/,
+	'the device fingerprint button has its own status line');
+like($padlock, qr/class="padlock_fingerprint_status padlock_computer_status"/,
+	'and the computer fingerprint button has its own');
+unlike($biojs, qr/find\('\.padlock_fingerprint_status'\)/,
+	'no handler selects the shared status class any more');
+like($biojs, qr/find\('\.padlock_biometric_status'\)\.first\(\)/,
+	'the device handler writes only to its own line');
+like($biojs, qr/find\('\.padlock_computer_status'\)\.first\(\)/,
+	'the computer handler writes only to its own line');
+like($padlock, qr/\.no_local_fingerprint \.padlock_computer_status \{ display: none !important; \}/,
+	'a hidden computer button hides its status line too');
+
 done_testing();

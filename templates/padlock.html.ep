@@ -56,11 +56,11 @@
 	    prompt (see jawnosLocalBiometricAuto in 06_biometric_unlock.js). %>
 	<% if ($show_biometric) { %>
 		<button type="button" class="padlock_biometric" style="display:none;"><%= &subs::ui("Use this device's fingerprint") %></button>
-		<div class="padlock_fingerprint_status"></div>
+		<div class="padlock_fingerprint_status padlock_biometric_status"></div>
 	<% } %>
 	<% if ($show_fingerprint) { %>
 		<button type="button" class="padlock_fingerprint">Use this computer's fingerprint</button>
-		<div class="padlock_fingerprint_status"></div>
+		<div class="padlock_fingerprint_status padlock_computer_status"></div>
 	<% } %>
 	<% if ($frame_mode ne 'security' && $show_phone) { %>
 		<button type="button" class="padlock_ask_phone"><%= &subs::ui('Unlock on my phone or laptop') %></button>
@@ -171,6 +171,9 @@
 		    that may have rendered a remote listing, so the manager layout says
 		    whether it is here %>
 		.no_local_fingerprint .padlock_fingerprint { display: none !important; }
+		<%# each button owns its status line; a hidden button hides its line too,
+		    or the computer button's empty line sits under the phone button %>
+		.no_local_fingerprint .padlock_computer_status { display: none !important; }
 		.padlock_fingerprint_status {
 			min-height: 18px;
 			margin-top: 4px;
@@ -191,6 +194,7 @@
 		}
 		@media screen and (max-width:900px) {
 			.padlock_fingerprint { display: none; }
+			.padlock_frame .padlock_computer_status { display: none; }
 			/* the peer button stays: a tablet with no reader of its own has no
 			   other way in, and the phone-key page would be a dead end there */
 			.padlock_phone_key { display: block; }

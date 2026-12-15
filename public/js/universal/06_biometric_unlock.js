@@ -429,7 +429,9 @@ $(document).on('click', '.padlock_biometric, #locked_biometric', function () {
 	var button = $(this);
 	var frame = button.closest('.padlock_frame');
 	var mode = frame.length ? (frame.attr('mode') || 'locker') : 'locker';
-	var note = frame.length ? frame.find('.padlock_fingerprint_status') : $('#locked_phone_status');
+	// Only this button's own status line: the frame carries one per button,
+	// and writing to both printed every status twice under the button.
+	var note = frame.length ? frame.find('.padlock_biometric_status').first() : $('#locked_phone_status');
 	button.prop('disabled', true);
 	jawnPadlockArtLocked(false, button);
 	if (note.length) { note.text('Touch the fingerprint reader...'); }
@@ -477,7 +479,7 @@ $(document).on('click', '.padlock_fingerprint', function () {
 	var frame = button.closest('.padlock_frame');
 	if (!frame.length) { return; }
 	var mode = frame.attr('mode') || 'locker';
-	var note = frame.find('.padlock_fingerprint_status');
+	var note = frame.find('.padlock_computer_status').first();
 	var t = function (text) { return (typeof jawnosT === 'function') ? jawnosT(text) : text; };
 	var say = function (text) { if (note.length) { note.text(text); } };
 	var finish = function (res) {
