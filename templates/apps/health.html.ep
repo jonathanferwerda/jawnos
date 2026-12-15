@@ -310,11 +310,25 @@
 #health .health_scene[data-art="1"]::after { display: none; }
 #health #health_body {
 	position: relative;
-	z-index: 1;
+	z-index: 2;
 	display: block;
 	width: 100%;
 	height: 100%;
 }
+/* The body figure is painted on a sibling canvas by health_canvas.js; the
+   SVG stays the layout anchor and keeps only its transparent hit ellipses on
+   top. With the canvas absent or failed the SVG art stays visible as before. */
+#health #health_body_canvas {
+	position: absolute;
+	inset: 0;
+	z-index: 1;
+	display: block;
+	width: 100%;
+	height: 100%;
+	pointer-events: none;
+}
+#health #health_body.health_canvas_on .health_art { visibility: hidden; }
+#health #health_body.health_canvas_on .health_glow { animation: none; }
 #health .health_figure {
 	fill: #ffe3c2;
 	stroke: #2a3a33;
@@ -563,6 +577,7 @@
 			<img class="health_scene_prop health_scene_prop_right" alt="" hidden>
 			<div class="health_scene_rug" hidden></div>
 		</div>
+		<canvas id="health_body_canvas" class="health_body_canvas" aria-hidden="true"></canvas>
 		<svg id="health_body" viewBox="0 0 220 460" preserveAspectRatio="xMidYMid meet" aria-label="<%= &subs::ui('Body') %>"></svg>
 		<button type="button" id="health_zoom_back" class="health_chip health_zoom_back" hidden><%= &subs::ui('Zoom out') %></button>
 		<div id="health_guide_room" class="health_guide_room" data-kind="house" data-guide-pad="<%= $guide_env_pad ? 1 : 0 %>" hidden>

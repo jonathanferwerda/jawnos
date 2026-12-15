@@ -226,6 +226,32 @@ Known limitations: the canvas compiler covers the rig's SVG subset (shapes,
 attributes); `<text>`, `<image>`, patterns, filters and CSS stylesheet rules
 are not compiled (the rigs avoid them by contract).
 
+## Health body canvas
+
+The Health app's parametric body figure (the body map used to identify health
+concerns) also has a canvas backend: `public/js/manager/health_canvas.js` is
+loaded before `health.js` in the manager bundle and the Health lazy chunk. The
+figure SVG stays the layout anchor and keeps its transparent `.health_hit`
+ellipses on top for hover, clicks and double-clicks; `health.js` wraps the
+drawing in `.health_art`, so the canvas paints that group (shapes, computed
+CSS paint styles, marker text, blurred glowing zones and the same 2.6-second
+pulse, resting under reduced motion) onto the sibling
+`#health_body_canvas`. Only when a 2D context and `Path2D` are available does
+the SVG get `.health_canvas_on`, which hides `.health_art` with
+`visibility: hidden`; without the canvas or on a failed attach the SVG art
+stays visible as before. The stage hides the canvas with the body on the
+Guide pill, and a `ResizeObserver` keeps the backing size matched to the
+display at the document's DPR capped at 2.
+
+`desktop/jawnos_desktop/health_cairo.py` is the native cairo counterpart: pure
+Python + pycairo, no GTK or librsvg. It builds the same whole-body SVG
+(geometry, hair, clothes, garments, optional glow and marker state) and paints
+it through `face_cairo.render_surface`, which gains an optional CSS class
+`style_map` (the Health stylesheet's class declarations), `<text>` and
+soft-circle glow support. `render_surface(profile, state, width, height)`
+accepts a raw detail/close-up SVG via `state["svg"]` as well.
+`desktop/tests/test_health_cairo.py` and `t/1627-health-canvas.t` cover it.
+
 ## Raster characters
 
 A character can be painted instead of vector: `"style": "raster"` in its data

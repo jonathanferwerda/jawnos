@@ -158,7 +158,7 @@ _DEFAULT_STYLE = {
 _SKIP_TAGS = frozenset((
     "defs", "mask", "clipPath", "linearGradient", "radialGradient", "stop",
     "symbol", "style", "title", "desc", "metadata", "script", "pattern",
-    "filter", "marker", "text", "tspan", "foreignObject",
+    "filter", "marker", "tspan", "foreignObject",
 ))
 
 
@@ -764,6 +764,16 @@ class _Renderer:
         self._keepalive = []
         self._mask_cache = {}
         self._image_cache = {}
+        # Optional CSS class map (class name -> style declarations/decl dict),
+        # used by the Health body SVG whose stylesheet lives in the app page.
+        self.style_map = {}
+        raw_map = self.state.get("style_map") or {}
+        if isinstance(raw_map, dict):
+            for name, rule in raw_map.items():
+                if isinstance(rule, str):
+                    self.style_map[str(name)] = _parse_style(rule)
+                elif isinstance(rule, dict):
+                    self.style_map[str(name)] = dict(rule)
         # <image href> resolution: a data:image/png URI, an absolute path, or
         # a path relative to the asset root (state["asset_root"], or
         # JAWNOS_FACE_ASSET_ROOT, or the current directory).
@@ -900,12 +910,25 @@ class _Renderer:
 
     # ---- style / dynamic attribute helpers -------------------------------
 
+    def _class_props(self, el):
+        if not self.style_map:
+            return {}
+        props = {}
+        for name in str(_attr(el, "class") or "").split():
+            rule = self.style_map.get(name)
+            if rule:
+                props.update(rule)
+        return props
+
     def _element_style(self, el, parent_style):
         style = dict(parent_style)
         for name in _INHERITED_ATTRS:
             value = _attr(el, name)
             if value is not None:
                 style[name] = _resolve_vars(value, self.vars)
+        for key, value in self._class_props(el).items():
+            if key in _INHERITED_ATTRS:
+                style[key] = _resolve_vars(value, self.vars)
         props = _parse_style(_attr(el, "style"))
         for key, value in props.items():
             if key in _INHERITED_ATTRS:
@@ -916,10 +939,30 @@ class _Renderer:
         props = _parse_style(_attr(el, "style"))
         if name in props:
             return _resolve_vars(props[name], self.vars)
+        class_props = self._class_props(el)
+        if name in class_props:
+            return _resolve_vars(class_props[name], self.vars)
         value = _attr(el, name)
         if value is not None:
             return _resolve_vars(value, self.vars)
         return None
+
+    def _blur_std(self, el):
+        raw = _attr(el, "filter") or ""
+        match = _URL_ID_RE.search(raw)
+        if not match:
+            return 0.0
+        target = self.ids.get(match.group(1))
+        if target is None:
+            return 0.0
+        for child in target.iter():
+            if _local(child.tag) == "feGaussianBlur":
+                nums = _NUM_RE.findall(_attr(child, "stdDeviation") or "")
+                if nums:
+                    value = float(nums[0])
+                    if value > 0.0:
+                        return value
+        return 0.0
 
     def _element_opacity(self, el):
         raw = self._prop(el, "opacity")
@@ -1345,19 +1388,44 @@ class _Renderer:
         if not ops:
             return
         fill = self._paint_spec(style.get("fill", "#000000"))
+        blur_std = self._blur_std(el) if fill[0] == "color" else 0.0
         if fill[0] != "none":
             fill_opacity = _clamp(_number(style.get("fill-opacity"), 1.0),
                                   0.0, 1.0)
             if fill_opacity > 0:
-                bbox = _ops_bbox(ops) if fill[0] == "url" else None
-                ctx.new_path()
-                _emit_ops(ctx, ops)
-                if self._set_paint(ctx, fill, bbox, fill_opacity):
-                    rule = str(style.get("fill-rule", "nonzero")).strip().lower()
-                    ctx.set_fill_rule(cairo.FILL_RULE_EVEN_ODD
-                                      if rule == "evenodd"
-                                      else cairo.FILL_RULE_WINDING)
-                    ctx.fill()
+                if blur_std > 0.0 and _local(el.tag) == "circle":
+                    # A soft glow circle: a radial falloff approximates the
+                    # SVG feGaussianBlur without a pixel filter pass.
+                    cx = _number(_attr(el, "cx"))
+                    cy = _number(_attr(el, "cy"))
+                    r = abs(_number(_attr(el, "r")))
+                    if r > 0.0:
+                        rr = r + blur_std * 2.5
+                        red, green, blue, alpha = fill[1]
+                        pattern = cairo.RadialGradient(0.0, 0.0, 0.0,
+                                                       0.0, 0.0, rr)
+                        a = alpha * fill_opacity
+                        pattern.add_color_stop_rgba(0.0, red, green, blue, a)
+                        pattern.add_color_stop_rgba(r / rr, red, green, blue, a)
+                        pattern.add_color_stop_rgba(1.0, red, green, blue, 0.0)
+                        ctx.save()
+                        ctx.translate(cx, cy)
+                        ctx.new_path()
+                        ctx.arc(0.0, 0.0, rr, 0.0, math.pi * 2.0)
+                        ctx.set_source(pattern)
+                        ctx.fill()
+                        ctx.restore()
+                    fill = ("none", None, None)
+                if fill[0] != "none":
+                    bbox = _ops_bbox(ops) if fill[0] == "url" else None
+                    ctx.new_path()
+                    _emit_ops(ctx, ops)
+                    if self._set_paint(ctx, fill, bbox, fill_opacity):
+                        rule = str(style.get("fill-rule", "nonzero")).strip().lower()
+                        ctx.set_fill_rule(cairo.FILL_RULE_EVEN_ODD
+                                          if rule == "evenodd"
+                                          else cairo.FILL_RULE_WINDING)
+                        ctx.fill()
         stroke = self._paint_spec(style.get("stroke", "none"))
         if stroke[0] != "none":
             width = _number(style.get("stroke-width"), 1.0)
@@ -1410,8 +1478,49 @@ class _Renderer:
         elif tag in ("path", "ellipse", "circle", "rect", "line",
                      "polyline", "polygon"):
             self._draw_shape(ctx, el, style)
+        elif tag == "text":
+            self._draw_text(ctx, el, style)
         elif tag == "image":
             self._draw_image(ctx, el, style)
+
+    def _draw_text(self, ctx, el, style):
+        text = "".join(el.itertext())
+        if not text.strip():
+            return
+        fill = self._paint_spec(style.get("fill", "#000000"))
+        if fill[0] == "none":
+            return
+        size = _number(self._prop(el, "font-size"), 9.0)
+        if size <= 0.0:
+            return
+        weight = str(self._prop(el, "font-weight") or "normal").strip().lower()
+        bold = weight in ("bold", "bolder") or (
+            weight.isdigit() and int(weight) >= 600)
+        family = str(self._prop(el, "font-family") or "sans-serif").strip().strip("\"'")
+        if not family:
+            family = "sans-serif"
+        ctx.save()
+        try:
+            ctx.select_font_face(
+                family, cairo.FONT_SLANT_NORMAL,
+                cairo.FONT_WEIGHT_BOLD if bold else cairo.FONT_WEIGHT_NORMAL)
+            ctx.set_font_size(size)
+            x = _number(_attr(el, "x"))
+            y = _number(_attr(el, "y"))
+            anchor = str(self._prop(el, "text-anchor") or "start").strip().lower()
+            if anchor in ("middle", "end"):
+                advance = ctx.text_extents(text).x_advance
+                if anchor == "middle":
+                    x -= advance / 2.0
+                else:
+                    x -= advance
+            fill_opacity = _clamp(_number(style.get("fill-opacity"), 1.0),
+                                  0.0, 1.0)
+            if self._set_paint(ctx, fill, None, fill_opacity):
+                ctx.move_to(x, y)
+                ctx.show_text(text)
+        finally:
+            ctx.restore()
 
     # ---- raster layers -----------------------------------------------------
 

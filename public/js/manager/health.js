@@ -1884,15 +1884,18 @@ function healthFigure(p, view, clothing) {
 	s += healthFoot(c - g.ankleDx, g.footY);
 	s += healthFoot(c + g.ankleDx, g.footY);
 	s += healthGarments(g, clothing, view);
-	// hit zones, big first and small last
+	// hit zones, big first and small last. The art is one group and the hit
+	// ellipses another: a canvas backend paints the art group and leaves the
+	// transparent SVG hits on top for hover, clicks and double-clicks.
+	var hits = '';
 	var anchors = healthZoneAnchors(g, view);
 	for (var i = 0; i < healthZoneOrder.length; i++) {
 		var z = healthZoneOrder[i];
 		var a = anchors[z];
 		if (!a) { continue; }
-		s += '<ellipse class="health_hit" data-zone="' + z + '" cx="' + a.cx + '" cy="' + a.cy + '" rx="' + a.rx + '" ry="' + a.ry + '"></ellipse>';
+		hits += '<ellipse class="health_hit" data-zone="' + z + '" cx="' + a.cx + '" cy="' + a.cy + '" rx="' + a.rx + '" ry="' + a.ry + '"></ellipse>';
 	}
-	return s;
+	return '<g class="health_art">' + s + '</g><g class="health_hits">' + hits + '</g>';
 }
 
 function healthMood(list) {
@@ -1930,9 +1933,11 @@ function healthDrawFigure(win) {
 		// appointment rings land on the finer part when they name one, and on
 		// the first part of their body zone when they were recorded whole.
 		svg.attr('viewBox', region.viewBox || '0 0 220 460');
-		svg.html('<defs><filter id="health_blur" x="-60%" y="-60%" width="220%" height="220%">'
+		svg.html('<g class="health_art"><defs><filter id="health_blur" x="-60%" y="-60%" width="220%" height="220%">'
 			+ '<feGaussianBlur stdDeviation="7"></feGaussianBlur></filter></defs>'
-			+ region.art(view, profile) + healthDetailHits(region, view));
+			+ region.art(view, profile) + '</g><g class="health_hits">'
+			+ healthDetailHits(region, view) + '</g>');
+		var art = svg.find('.health_art');
 		$.each(glow, function(i, e) {
 			if (!e || !e.zone) { return; }
 			var p = healthDetailPartFor(region, view, e.zone, e.part);
@@ -1941,7 +1946,7 @@ function healthDrawFigure(win) {
 			var sev = parseFloat(e.severity) || 0.6;
 			var base = Math.min(p.rx, p.ry);
 			var r = Math.max(6, base * 1.2 + sev * 8);
-			svg.append('<circle class="health_glow" data-kind="' + e.kind + '" data-zone="' + e.zone
+			art.append('<circle class="health_glow" data-kind="' + e.kind + '" data-zone="' + e.zone
 				+ '" cx="' + p.cx + '" cy="' + p.cy + '" r="' + r + '" fill="' + k.color
 				+ '" filter="url(#health_blur)"></circle>');
 		});
@@ -1954,14 +1959,15 @@ function healthDrawFigure(win) {
 			var mp = healthDetailPartFor(region, view, zone, '');
 			if (!mp) { return; }
 			var mr = Math.max(8, Math.min(mp.rx, mp.ry) * 1.25);
-			svg.append('<circle class="health_marker" cx="' + mp.cx + '" cy="' + mp.cy + '" r="' + mr + '"></circle>');
-			if (n > 1) { svg.append('<text class="health_marker_count" x="' + mp.cx + '" y="' + (mp.cy + 3) + '">' + n + '</text>'); }
+			art.append('<circle class="health_marker" cx="' + mp.cx + '" cy="' + mp.cy + '" r="' + mr + '"></circle>');
+			if (n > 1) { art.append('<text class="health_marker_count" x="' + mp.cx + '" y="' + (mp.cy + 3) + '">' + n + '</text>'); }
 		});
 	} else {
 		var g = healthGeom(profile);
 		var anchors = healthZoneAnchors(g, st.healthView);
 		svg.attr('viewBox', '0 0 220 460');
 		svg.html(healthFigure(profile, st.healthView, healthClothing));
+		var art = svg.find('.health_art');
 		$.each(glow, function(i, e) {
 			var a = anchors[e.zone];
 			var k = healthKind[e.kind];
@@ -1969,7 +1975,7 @@ function healthDrawFigure(win) {
 			var sev = parseFloat(e.severity) || 0.6;
 			var base = Math.min(a.rx, a.ry);
 			var r = Math.max(7, base * 1.2 + sev * 10);
-			svg.append('<circle class="health_glow" data-kind="' + e.kind + '" data-zone="' + e.zone
+			art.append('<circle class="health_glow" data-kind="' + e.kind + '" data-zone="' + e.zone
 				+ '" cx="' + a.cx + '" cy="' + a.cy + '" r="' + r + '" fill="' + k.color
 				+ '" filter="url(#health_blur)"></circle>');
 		});
@@ -1995,10 +2001,11 @@ function healthDrawFigure(win) {
 			var ma = anchors[zone];
 			if (!ma) { return; }
 			var mr = Math.max(9, Math.min(ma.rx, ma.ry) * 1.25);
-			svg.append('<circle class="health_marker" cx="' + ma.cx + '" cy="' + ma.cy + '" r="' + mr + '"></circle>');
-			if (n > 1) { svg.append('<text class="health_marker_count" x="' + ma.cx + '" y="' + (ma.cy + 3) + '">' + n + '</text>'); }
+			art.append('<circle class="health_marker" cx="' + ma.cx + '" cy="' + ma.cy + '" r="' + mr + '"></circle>');
+			if (n > 1) { art.append('<text class="health_marker_count" x="' + ma.cx + '" y="' + (ma.cy + 3) + '">' + n + '</text>'); }
 		});
 	}
+	if (typeof healthCanvasPaint === 'function') { healthCanvasPaint(svg[0]); }
 	healthSceneApply(w);
 	healthZoneHintRestore(w);
 }
@@ -2840,7 +2847,7 @@ function healthShowPill(pill, win) {
 	// body outline: the figure rests (hidden, not un-drawn, so its geometry
 	// survives) and the large face stands in its environment instead.
 	var guideStage = (pill === 'guide');
-	healthSelect(w, '#health_body, #health .health_scene, #health .health_view_chips, #health_zone_hint, #health_zoom_back').css('visibility', guideStage ? 'hidden' : '');
+	healthSelect(w, '#health_body, #health_body_canvas, #health .health_scene, #health .health_view_chips, #health_zone_hint, #health_zoom_back').css('visibility', guideStage ? 'hidden' : '');
 	if (guideStage) { healthSelect(w, '#health_guide_room').removeAttr('hidden'); healthGuideStageEnvironment(w); }
 	else { healthSelect(w, '#health_guide_room').attr('hidden', 'hidden'); }
 	if (typeof healthPillChanged === 'function') { healthPillChanged(pill, w); }
