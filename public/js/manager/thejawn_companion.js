@@ -340,15 +340,46 @@ function thejawnCompanionAreaHome(areas, o) {
 	return fallback;
 }
 
+/* The manual spot clamped to the glass, obstacles ignored: a person put
+   him there, so a window, button or input covering that spot does not
+   evict him from it. Only the glass (and the taskbar strip) clamps it. */
+function thejawnCompanionClampedSpot(spot, o) {
+	o = o || {};
+	if (!thejawnCompanionSpotValid(spot)) { return null; }
+	var w = Math.max(0, thejawnCompanionNum(o.w, 72));
+	var h = Math.max(0, thejawnCompanionNum(o.h, 86));
+	var vw = Math.max(w, thejawnCompanionNum(o.vw, w));
+	var vh = Math.max(h, thejawnCompanionNum(o.vh, h));
+	var limit = Math.max(0, thejawnCompanionNum(o.limit, 0));
+	var bar = Math.max(0, thejawnCompanionNum(o.bar, 0));
+	var over = thejawnCompanionOverPx(o.over);
+	var minLeft = -over.left, minTop = limit - over.top;
+	var maxLeft = Math.max(minLeft, vw - w + over.right);
+	var maxTop = Math.max(minTop, vh - h - bar + over.bottom);
+	return { left: thejawnNumClamp(Math.round(Number(spot.left)), minLeft, maxLeft),
+		top: thejawnNumClamp(Math.round(Number(spot.top)), minTop, maxTop), soft: false };
+}
+
+/* True from pointerdown to pointerup/cancel: a press in flight (even one
+   that has not crossed the drag threshold yet) is the person's to place,
+   so no automatic pass may relocate him meanwhile. */
+function thejawnCompanionHeld(el) {
+	if (thejawnCompanionDragStartedAt) { return true; }
+	var node = el && el.length ? el : thejawnCompanionEl();
+	return !!(node && node.length && node.hasClass && node.hasClass('thejawn_companion_dragging'));
+}
+
 /* Where he should stand now. A manual drop holds even when a more-used spot
    is free, so preferred spots can drift as he is placed differently over the
    weeks. A drop on text or a picture holds too: it was the person's own
-   choice, and it counts as a usual spot. Once the chosen spot is covered,
-   the ranking takes over: most-used clear, then second, then third, then
-   nothing (out of the way). */
+   choice, and it counts as a usual spot. A manual drop holds even when a
+   window or a control covers it: the person put him there, and the avoid
+   pass never evicts a manual spot (see thejawnCompanionAvoid). With no
+   manual spot, the ranking takes over: most-used clear, then second, then
+   third, then nothing (out of the way). */
 function thejawnCompanionHomeTarget(manualSpot, areas, o) {
 	var manual = thejawnCompanionSpotValid(manualSpot)
-		? thejawnCompanionFreeSpot(manualSpot, o) : null;
+		? thejawnCompanionClampedSpot(manualSpot, o) : null;
 	if (manual) { return { spot: manual, manual: manual }; }
 	var home = thejawnCompanionAreaHome(areas, o);
 	if (home) { return { spot: home, manual: null }; }
@@ -1005,8 +1036,9 @@ function thejawnCompanionRestore(el) {
 		|| stored.spot;
 	if (spot) {
 		var placed = thejawnCompanionPlace(el, spot);
-		/* A saved manual spot that is no longer clear is released here, so a
-		   later load does not resurrect it. */
+		/* A saved manual spot holds even when it is no longer clear: the
+		   person put him there, so a load never evicts it. (The save below
+		   only fires if a future plan ever drops a manual spot.) */
 		if (stored.manual && !plan.manual) { thejawnCompanionSave(el); }
 		return placed;
 	}
@@ -1030,9 +1062,10 @@ function thejawnCompanionSave(el) {
 /* A person's drop is a usual spot when it lands clear of every window and
    clickable control. Text and pictures are allowed: the person put him there
    deliberately, so the drop holds and counts, even though his own automatic
-   steps prefer clear space. A drop over a window or a clickable only saves the
-   position and does not vote. Programmatic steps (a window, a keyboard) never
-   reach here. */
+   steps prefer clear space. A drop over a window or a clickable does not
+   vote for the ranking, but it is still the manual spot: the person put him
+   there, so he stays there regardless of what it covers, until the next
+   deliberate drop or pin replaces it. Programmatic steps never reach here. */
 function thejawnCompanionRecordArea(el) {
 	var left = parseFloat(el.css('left')), top = parseFloat(el.css('top'));
 	if (!isFinite(left) || !isFinite(top)) { return; }
@@ -1052,11 +1085,13 @@ function thejawnCompanionRecordArea(el) {
 			thejawnCompanionAreas, { left: left, top: top }, Date.now(),
 			thejawnCompanionAreaRadius, thejawnCompanionAreaMax, thejawnCompanionWeekMs,
 			g.vw, g.vh);
-		thejawnCompanionManualSpot = { left: clear.left, top: clear.top };
 	}
-	else {
-		thejawnCompanionManualSpot = null;
-	}
+	var clamped = thejawnCompanionClampedSpot({ left: left, top: top }, {
+		w: g.w, h: g.h, vw: g.vw, vh: g.vh, limit: g.limit, bar: g.bar, over: g.over
+	});
+	thejawnCompanionManualSpot = clamped
+		? { left: clamped.left, top: clamped.top }
+		: { left: Math.round(left), top: Math.round(top) };
 	thejawnCompanionSave(el);
 }
 
@@ -1074,6 +1109,7 @@ function thejawnCompanionSettleBubble(el) {
    screen. Guarded against a band shorter than he is, where nudging would
    oscillate. */
 function thejawnCompanionKeepVisible(el) {
+	if (thejawnCompanionHeld(el)) { return false; }
 	if (!el || !el.length || !el[0] || el[0].style.display === 'none') { return false; }
 	if (thejawnCompanionHideState) { return false; }
 	var view = thejawnCompanionVisualViewport();
@@ -1131,6 +1167,7 @@ function thejawnCompanionTextInputFocused() {
 }
 
 function thejawnCompanionDodgeKeyboard() {
+	if (thejawnCompanionHeld()) { return false; }
 	if (thejawnCompanionCanHover()) { return false; }
 	if (thejawnCompanionHideState) { return false; }
 	if (!thejawnCompanionTextInputFocused()) { return false; }
@@ -1173,6 +1210,7 @@ function thejawnCompanionDodgeKeyboard() {
 }
 
 function thejawnCompanionUndodgeKeyboard() {
+	if (thejawnCompanionHeld()) { return false; }
 	if (!thejawnCompanionDodgeFrom) { return false; }
 	if (thejawnCompanionHideState) { return false; }
 	if (thejawnCompanionTextInputFocused()) { return false; }
@@ -2588,7 +2626,9 @@ function thejawnCompanionAvoid() {
 	if (!el.length || !el[0] || el[0].style.display === 'none') { return false; }
 	/* He is off the glass on purpose; the avoid poll must not haul him back. */
 	if (thejawnCompanionHideState) { return false; }
-	if (el.hasClass('thejawn_companion_dragging')) { return false; }
+	/* Mid-press/mid-drag he is the person's to place: nothing relocates
+	   him until the release, whatever he is covering. */
+	if (thejawnCompanionHeld(el)) { return false; }
 	var rect = el[0].getBoundingClientRect ? el[0].getBoundingClientRect() : null;
 	if (!rect || rect.width < 2 || rect.height < 2) { return false; }
 	var windows = thejawnCompanionWindows();
@@ -2660,10 +2700,13 @@ function thejawnCompanionAvoid() {
 		setTimeout(function () { el.removeClass('thejawn_companion_moving'); thejawnCompanionSettleBubble(el); }, 340);
 		return true;
 	}
-	/* A window or a control pushed him out: the manual preference is over. */
-	if (thejawnCompanionManualSpot) {
-		thejawnCompanionManualSpot = null;
-		thejawnCompanionSave(el);
+	/* A window or a control covering a manual spot does not evict him:
+	   the person put him there deliberately. Only a manual spot he is no
+	   longer standing on (moved by a non-avoid pass) gives way here. */
+	if (thejawnCompanionManualSpot && isFinite(left) && isFinite(top)
+		&& Math.abs(thejawnCompanionManualSpot.left - left) <= 2
+		&& Math.abs(thejawnCompanionManualSpot.top - top) <= 2) {
+		return false;
 	}
 	/* Look before he steps. If a usual spot is clear he lands there directly:
 	   the nearest clear cell is only a way-station he would leave again on the

@@ -2459,12 +2459,23 @@ class FloatingJawn:
             return True
         sx, sy, obstacles = geometry
         signature = placement.obstacle_signature(obstacles)
-        if self.manual_spot and self.manual_obstacles == signature:
-            # A deliberate drop holds through the layout it was made in, even
-            # if that layout already has a window under it. A later window
-            # move changes the signature and lets the avoid pass work again.
-            self.blocked_since = 0.0
-            return True
+        if self.manual_spot:
+            # A deliberate drop is where the person put him: he stays there
+            # regardless of what covers it (a window, a button, an input),
+            # until the next deliberate drop or pin replaces the spot. The
+            # press itself is already excluded above (self.drag), so this
+            # only ever holds a released, manual placement.
+            try:
+                _alloc = self.portrait.get_allocation()
+                _wx, _wy = self.window.get_position()
+                _face = (int(round(_wx + _alloc.x)), int(round(_wy + _alloc.y)))
+            except Exception:
+                _face = None
+            if _face is not None and abs(_face[0] - self.manual_spot[0]) <= 2 \
+                    and abs(_face[1] - self.manual_spot[1]) <= 2:
+                self.blocked_since = 0.0
+                self.manual_obstacles = signature
+                return True
         alloc = self.portrait.get_allocation()
         wx, wy = self.window.get_position()
         current = {"left": wx + alloc.x, "top": wy + alloc.y}
@@ -2553,6 +2564,8 @@ class FloatingJawn:
         self._glide_to(target_left, target_top)
         self.avoid_last_move = now
         self.blocked_since = 0.0
+        # (A manual spot he is standing on never reaches this escape: the
+        # manual hold above returns first, whatever covers that spot.)
         # Remember where this escape pushed him from (face coords), once:
         # the unblocked pass above brings him home to the first ranked
         # spot that clears. A manual pin counts: it is appended to the

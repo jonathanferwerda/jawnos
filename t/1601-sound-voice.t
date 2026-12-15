@@ -252,7 +252,7 @@ like($widget, qr{def _open_chat\(self, toggle=False}, 'the native chat can toggl
 like($widget, qr{_glide_to\(wx, wy\)}, 'a native fling boomerangs back to the face spot');
 like($widget, qr{self.drag_distance > 80 and duration < 0\.5}, 'a native fling is a throw under 500 ms');
 like($widget, qr{def _drag_target}, 'a native drop follows the pointer, not the cached window position');
-like($widget, qr{self\.manual_obstacles == signature}, 'a deliberate drop holds through the layout it was made in');
+like($widget, qr{if self\.manual_spot:}, 'a deliberate drop holds regardless of what covers it');
 like($widget, qr{self.fling_until = time.time\(\) \+ 3.0}, 'the fling pauses the avoid pass while he boomerangs');
 like($widget, qr{bubble_delay}, 'the chat bubble waits out the boomerang glide');
 like($routes, qr{/manager/sound/wake/surface}, 'the surface switch has a route');

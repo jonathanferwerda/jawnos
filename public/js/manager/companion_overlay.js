@@ -11,8 +11,9 @@
  * window.thejawnOverlayAvoid() with that report on the same frame. This script
  * steps out of a window's way with the same rules as the desktop widget
  * (desktop/jawnos_desktop/placement.py), so "automove when in the way" means
- * the same thing on both desks. A drag is the person's choice: it wins for a
- * while, and the next report leaves it exactly where it was put.
+ * the same thing on both desks. A drag is the person's choice: while the
+ * native window reports a drag in flight nothing relocates him, and a
+ * manual drop stays where it was put regardless of what covers it.
  */
 
 var thejawnOverlayDrag = null;
@@ -265,6 +266,9 @@ function thejawnOverlayAvoid(layout) {
 	if (!layout || typeof layout !== 'object') { return; }
 	if (Date.now() < thejawnOverlayManualUntil) { return; }
 	var metrics = thejawnOverlayMetrics();
+	/* Mid-drag the native window is placing him: never move him out from
+	   under the person's finger, whatever window he is covering. */
+	if (metrics && metrics.dragging) { return; }
 	if (!metrics || !metrics.width || !metrics.height) { return; }
 	/* A drag or the menu's number 1 pin is the person's choice; the auto-move
 	   leaves it alone while the native window says it is manual. A manual

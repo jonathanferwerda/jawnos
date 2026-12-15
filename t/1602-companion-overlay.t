@@ -66,6 +66,7 @@ unlike($js, qr{thejawnOverlayLayoutTick|thejawnOverlayVoiceTick},
 	'it no longer polls the manager for layout or voice');
 unlike($js, qr{thejawnOverlayBlockedSince}, 'a blocked face moves without the old settle delay');
 like($js, qr{thejawnOverlayLastMove < 300}, 'the move throttle is short enough to feel immediate');
+like($js, qr{metrics\.dragging}, 'the overlay never relocates him while a native drag is in flight');
 like($js, qr{/manager/sound/wake/companion\?state=1}, 'the overlay follows the Health change');
 like($js, qr{state\.version \|\| ''}, 'the overlay reloads when the jawnos version changes, so a new renderer arrives');
 like($js, qr{JawnCompanion}, 'the overlay talks to the native window');

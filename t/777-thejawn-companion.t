@@ -18,7 +18,8 @@
 #            persona block. The companion also learns up to three usual spots from
 #            a drop, ranked by the drops in the last week; a drop over a window
 #            or a clickable control only saves the position and does not vote.
-#            A manual drop holds until something covers it, including one that
+#            A manual drop holds even when a window, button or input covers
+#            it, and no automatic pass relocates him mid-press/mid-drag,
 #            covers text or a picture: it was the person's own choice and it
 #            counts. After a kick the ranking chooses, highest clear first, then
 #            second and third. Clickables (buttons, links, desktop icons) are
@@ -205,6 +206,8 @@ my ($record_area) = $companion =~ /(function thejawnCompanionRecordArea\b.*?\n\}
 ok(defined $record_area, 'the drop recorder is readable');
 like($record_area, qr/thejawnCompanionFreeSpot\(/, 'a drop is checked for clear space');
 like($record_area, qr/if \(clear\) \{[\s\S]*thejawnCompanionRememberArea/, 'a drop clear of windows and clickables joins the usual spots');
+like($record_area, qr/thejawnCompanionClampedSpot/, 'a drop over a window or control is still kept as the manual spot');
+like($companion, qr/function thejawnCompanionHeld/, 'a press in flight is recognised from pointerdown, not only past the drag threshold');
 like($companion, qr/var manualHold = !!plan\.manual;/, 'a person\'s drop holds over the soft preference');
 like($companion, qr/^function thejawnCompanionStepSpot\s*\(/m, 'the one-step landing helper is top-level');
 like($companion, qr/var home = thejawnCompanionAreaHome\(thejawnCompanionAreas, geometry\);/, 'the dodge looks at the usual spots before it moves');
@@ -450,8 +453,8 @@ check(plan && plan.spot.left === 300 && plan.manual && plan.manual.left === 300,
 var coveredManual = { w: 72, h: 86, vw: 800, vh: 600, limit: 0, bar: 40,
 	windows: [ { left: 280, top: 280, right: 400, bottom: 400 } ] };
 plan = sandbox.thejawnCompanionHomeTarget(manualSpot, homeAreas, coveredManual);
-check(plan && plan.spot.left === 100 && plan.manual === null,
-	'a covered manual drop hands over to the ranking');
+check(plan && plan.spot.left === 300 && plan.manual && plan.manual.left === 300,
+	'a covered manual drop still holds: the person put him there');
 plan = sandbox.thejawnCompanionHomeTarget(null, homeAreas, homeGeo);
 check(plan && plan.spot.left === 100 && plan.manual === null, 'no manual drop uses the ranking');
 
