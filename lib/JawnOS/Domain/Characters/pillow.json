@@ -1,5 +1,6 @@
 {
   "id": "pillow",
+  "frame_inset": [0.165, 0.1819, 0.1517, 0.0458],
   "name": "Pillow",
   "style": "raster",
   "default_outfit": "plain",

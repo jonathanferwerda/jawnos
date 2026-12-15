@@ -1,5 +1,6 @@
 {
   "id": "squirrelly",
+  "frame_inset": [0.2183, 0.1625, 0.1933, 0.1181],
   "name": "Squirrelly",
   "style": "raster",
   "default_outfit": "plain",

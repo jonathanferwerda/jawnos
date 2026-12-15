@@ -1,5 +1,6 @@
 {
   "id": "madam_withdrawal",
+  "frame_inset": [0.2367, 0.0431, 0.1633, 0.0],
   "name": "Madam Withdrawal",
   "style": "raster",
   "default_outfit": "plain",

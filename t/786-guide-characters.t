@@ -108,6 +108,53 @@ unlike(join(' ', map { ref $_ ? '' : ($_ // '') } values %{$semi_sb->{clothes}},
 	'the semi-realistic data points at no cartoon layer');
 my $sb_cartoon = subs::guide_character_data('strawbeery', 'cartoon');
 like($sb_cartoon->{decor} // '', qr{/images/characters/strawbeery/base\.png}, 'the cartoon data keeps its own base layer');
+
+# --- frame_inset: the transparent padding the companions clamp by ----------
+for my $row (@{ subs::guide_characters_list() }) {
+	my $id = $row->{id};
+	next if $id eq 'jawn';
+	my $inset = subs::guide_character_frame_inset($id, 'cartoon');
+	ok($inset && $inset->{left} >= 0 && $inset->{left} <= 0.5
+		&& $inset->{top} >= 0 && $inset->{bottom} <= 0.5
+		&& $inset->{right} >= 0 && $inset->{right} <= 0.5,
+		"$id carries a usable frame inset");
+}
+my $jawn_inset = subs::guide_character_frame_inset('jawn');
+ok($jawn_inset && $jawn_inset->{left} > 0.04 && $jawn_inset->{left} < 0.07,
+	'Jawn (no data file) still reports his measured padding');
+my $semi_inset = subs::guide_character_frame_inset('strawbeery', 'semi-realistic');
+ok($semi_inset->{left} > 0.2, 'semi-realistic Strawbeery is a narrow figure in her rig (the edge gap)');
+is_deeply(subs::guide_character_frame_inset('froggoli', 'semi-realistic'),
+	subs::guide_character_frame_inset('froggoli', 'cartoon'),
+	'a character without semi-realistic art keeps its cartoon padding');
+SKIP: {
+	skip 'ImageMagick identify not available to re-measure the paintings', 1
+		unless system('command -v identify >/dev/null 2>&1') == 0;
+	# Re-measure Strawbeery's semi-realistic layers: the union alpha bbox of
+	# decor + clothes, in rig fractions, must match the data row.
+	my ($l, $t, $r, $b) = (1, 1, 0, 0);
+	for my $markup ($semi_sb->{decor}, values %{ $semi_sb->{clothes} }) {
+		next unless $markup =~ m{href='([^']+)' x='([\d.]+)' y='([\d.]+)' width='([\d.]+)' height='([\d.]+)'};
+		my ($href, $x, $y, $w, $h) = ($1, $2, $3, $4, $5);
+		my $path = $root . '/public' . $href . '[0]';
+		my $trim = '';
+		if (open my $identify, '-|', 'identify', '-format', '%w %h %@', $path) {
+			local $/;
+			$trim = <$identify> // '';
+			close $identify;
+		}
+		next unless $trim =~ /(\d+) (\d+) (\d+)x(\d+)\+(\d+)\+(\d+)/;
+		my ($pw, $ph, $bw, $bh, $ox, $oy) = ($1, $2, $3, $4, $5, $6);
+		$l = ($x + $ox / $pw * $w) / 200 if ($x + $ox / $pw * $w) / 200 < $l;
+		$t = ($y + $oy / $ph * $h) / 240 if ($y + $oy / $ph * $h) / 240 < $t;
+		$r = ($x + ($ox + $bw) / $pw * $w) / 200 if ($x + ($ox + $bw) / $pw * $w) / 200 > $r;
+		$b = ($y + ($oy + $bh) / $ph * $h) / 240 if ($y + ($oy + $bh) / $ph * $h) / 240 > $b;
+	}
+	ok(abs($l - $semi_inset->{left}) < 0.01 && abs($t - $semi_inset->{top}) < 0.01
+		&& abs((1 - $r) - $semi_inset->{right}) < 0.01 && abs((1 - $b) - $semi_inset->{bottom}) < 0.01,
+		'strawbeery semi-realistic frame inset matches her painted layers')
+		or diag("measured l=$l t=$t r=" . (1 - $r) . " b=" . (1 - $b));
+}
 my $semi_tpl = read_file("$root/templates/persona/character.html.ep");
 my $semi_html = eval {
 	Mojo::Template->new(vars => 1, auto_escape => 1)->render($semi_tpl, { character => $semi_sb });

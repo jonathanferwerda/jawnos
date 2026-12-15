@@ -1,5 +1,6 @@
 {
   "id": "doctor",
+  "frame_inset": [0.255, 0.0653, 0.2383, 0.0],
   "name": "The Doctor",
   "style": "raster",
   "default_outfit": "plain",

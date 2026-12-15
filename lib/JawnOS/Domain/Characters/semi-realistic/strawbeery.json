@@ -1,5 +1,6 @@
 {
   "id": "strawbeery",
+  "frame_inset": [0.2267, 0.0222, 0.1717, 0.0],
   "name": "Strawbeery",
   "style": "raster",
   "default_outfit": "plain",

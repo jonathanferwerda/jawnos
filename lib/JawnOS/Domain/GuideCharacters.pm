@@ -265,6 +265,35 @@ sub guide_character_role {
 	return "$data->{role}";
 }
 
+# The transparent padding inside the 200x240 rig, as fractions of width and
+# height eaten from each side by the painted figure: [left, top, right,
+# bottom] from the alpha-bbox union of the character's decor and clothes
+# layers (its `frame_inset` data row; Jawn's hand-written face layers measured
+# the same way). The companions clamp by the visible figure, not the box, so
+# the box and its listening ring may cross the glass edge by exactly this
+# much and the painted character can stand right at the edge. Undef when a
+# data file carries no usable row.
+my %GUIDE_CHARACTER_JAWN_FRAME_INSET = (
+	left => 0.0550, top => 0.0167, right => 0.0233, bottom => 0.0208,
+);
+
+sub guide_character_frame_inset {
+	my ($id, $style) = @_;
+	$id = _guide_character_resolved($id);
+	if ($id eq 'jawn') { return { %GUIDE_CHARACTER_JAWN_FRAME_INSET }; }
+	my $data = _guide_character_read($id, defined $style ? $style : guide_character_style());
+	return undef unless ref $data eq 'HASH' && ref $data->{frame_inset} eq 'ARRAY'
+		&& @{$data->{frame_inset}} == 4;
+	my @keys = qw(left top right bottom);
+	my %inset;
+	for my $i (0 .. 3) {
+		my $v = $data->{frame_inset}[$i];
+		return undef unless defined $v && !ref $v && $v =~ /\A[0-9.]*\z/ && $v >= 0 && $v <= 0.5;
+		$inset{$keys[$i]} = $v + 0.0;
+	}
+	return \%inset;
+}
+
 # The template to render for a character: Jawn keeps the original face partial
 # (or his semi-realistic one when that template exists); every data character,
 # either style, renders through persona/character with its style's art data.

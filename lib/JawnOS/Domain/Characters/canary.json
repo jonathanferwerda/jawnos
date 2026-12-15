@@ -1,5 +1,6 @@
 {
   "id": "canary",
+  "frame_inset": [0.2167, 0.1278, 0.1983, 0.1361],
   "name": "Canary",
   "style": "raster",
   "default_outfit": "plain",

@@ -43,18 +43,37 @@ function thejawnCompanionNum(value, fallback) {
 /* Keep a box of w x h inside a vw x vh glass, never above `limit` (the
    taskbar/clothesline ceiling the panels obey) and never under the taskbar
    box `barHeight`. A box bigger than the glass pins to the near edge. */
-function thejawnCompanionClampPos(pos, w, h, vw, vh, limit, barHeight) {
+/* The overshoot past each glass edge the box may take, in pixels: the
+   character rig's transparent padding (data-frame-inset, see
+   thejawnCompanionFrameOver). Clamping by the visible figure rather than the
+   box lets the painted character stand right at the screen edge, with the
+   box and its listening ring hanging off the glass. Missing sides are 0, so
+   every older caller clamps exactly as before. */
+function thejawnCompanionOverPx(over) {
+	over = over || {};
+	return {
+		left: Math.max(0, thejawnCompanionNum(over.left, 0)),
+		top: Math.max(0, thejawnCompanionNum(over.top, 0)),
+		right: Math.max(0, thejawnCompanionNum(over.right, 0)),
+		bottom: Math.max(0, thejawnCompanionNum(over.bottom, 0))
+	};
+}
+
+function thejawnCompanionClampPos(pos, w, h, vw, vh, limit, barHeight, over) {
 	pos = pos || {};
+	var o = thejawnCompanionOverPx(over);
 	var width = Math.max(0, thejawnCompanionNum(w, 0));
 	var height = Math.max(0, thejawnCompanionNum(h, 0));
 	var glassW = Math.max(width, thejawnCompanionNum(vw, width));
 	var glassH = Math.max(height, thejawnCompanionNum(vh, height));
 	var topLimit = Math.max(0, thejawnCompanionNum(limit, 0));
 	var bottomBar = Math.max(0, thejawnCompanionNum(barHeight, 0));
-	var maxLeft = Math.max(0, glassW - width);
-	var maxTop = Math.max(topLimit, glassH - height - bottomBar);
-	var left = thejawnNumClamp(thejawnCompanionNum(pos.left, maxLeft), 0, maxLeft);
-	var top = thejawnNumClamp(thejawnCompanionNum(pos.top, maxTop), topLimit, maxTop);
+	var minLeft = -o.left;
+	var maxLeft = Math.max(minLeft, glassW - width + o.right);
+	var minTop = topLimit - o.top;
+	var maxTop = Math.max(minTop, glassH - height - bottomBar + o.bottom);
+	var left = thejawnNumClamp(thejawnCompanionNum(pos.left, maxLeft), minLeft, maxLeft);
+	var top = thejawnNumClamp(thejawnCompanionNum(pos.top, maxTop), minTop, maxTop);
 	return { left: Math.round(left), top: Math.round(top) };
 }
 
@@ -63,12 +82,12 @@ function thejawnNumClamp(value, low, high) {
 }
 
 /* Where he sits the first time: bottom-right, just above the taskbar. */
-function thejawnCompanionDefaultPos(w, h, vw, vh, limit, barHeight) {
+function thejawnCompanionDefaultPos(w, h, vw, vh, limit, barHeight, over) {
 	var width = Math.max(0, thejawnCompanionNum(w, 72));
 	var height = Math.max(0, thejawnCompanionNum(h, 86));
 	return thejawnCompanionClampPos(
 		{ left: thejawnCompanionNum(vw, 0) - width - 16, top: thejawnCompanionNum(vh, 0) - height - thejawnCompanionNum(barHeight, 0) - 16 },
-		width, height, vw, vh, limit, barHeight);
+		width, height, vw, vh, limit, barHeight, over);
 }
 
 /* True when a press travelled past the drag threshold, so the click that
@@ -281,9 +300,12 @@ function thejawnCompanionFreeSpot(spot, o) {
 	var margin = Math.max(0, thejawnCompanionNum(o.margin, thejawnCompanionAvoidMargin));
 	var controlMargin = Math.max(0, thejawnCompanionNum(o.controlMargin, thejawnCompanionControlMargin));
 	var softMargin = Math.max(0, thejawnCompanionNum(o.softMargin, thejawnCompanionSoftMargin));
-	var maxLeft = Math.max(0, vw - w), maxTop = Math.max(limit, vh - h - bar);
-	var left = thejawnNumClamp(Math.round(Number(spot.left)), 0, maxLeft);
-	var top = thejawnNumClamp(Math.round(Number(spot.top)), limit, maxTop);
+	var over = thejawnCompanionOverPx(o.over);
+	var minLeft = -over.left, minTop = limit - over.top;
+	var maxLeft = Math.max(minLeft, vw - w + over.right);
+	var maxTop = Math.max(minTop, vh - h - bar + over.bottom);
+	var left = thejawnNumClamp(Math.round(Number(spot.left)), minLeft, maxLeft);
+	var top = thejawnNumClamp(Math.round(Number(spot.top)), minTop, maxTop);
 	var box = thejawnCompanionBox(left, top, w, h);
 	var windows = o.windows || [], controls = o.controls || [], soft = o.soft || [], i;
 	for (i = 0; i < windows.length; i++) {
@@ -462,14 +484,16 @@ function thejawnCompanionAvoidSpot(o) {
 	var pos = o.pos || {};
 	var posLeft = thejawnCompanionNum(pos.left, vw - w);
 	var posTop = thejawnCompanionNum(pos.top, vh - h - bar);
-	var maxLeft = Math.max(0, vw - w);
-	var maxTop = Math.max(limit, vh - h - bar);
+	var over = thejawnCompanionOverPx(o.over);
+	var minLeft = -over.left, minTop = limit - over.top;
+	var maxLeft = Math.max(minLeft, vw - w + over.right);
+	var maxTop = Math.max(minTop, vh - h - bar + over.bottom);
 	var bestFree = null, freeClear = -1, freeDist = Infinity;
 	var bestSoft = null, softClear = -1, softDist = Infinity;
 	var bestQuiet = null, quietClear = -1, quietDist = Infinity;
 	var bestControl = null, controlHits = Infinity, controlDist = Infinity;
-	for (var left = 0; left <= maxLeft + 0.5; left += step) {
-		for (var top = limit; top <= maxTop + 0.5; top += step) {
+	for (var left = minLeft; left <= maxLeft + 0.5; left += step) {
+		for (var top = minTop; top <= maxTop + 0.5; top += step) {
 			var box = thejawnCompanionBox(left, top, w, h);
 			var clear = Infinity, hitWindow = false, hitControl = false, hitSoft = false, controlCount = 0;
 			for (var i = 0; i < windows.length; i++) {
@@ -520,7 +544,7 @@ function thejawnCompanionAvoidSpot(o) {
 	if (bestSoft) { return bestSoft; }
 	if (bestQuiet) { return bestQuiet; }
 	if (bestControl) { return bestControl; }
-	return { left: thejawnNumClamp(posLeft, 0, maxLeft), top: thejawnNumClamp(posTop, limit, maxTop), free: false };
+	return { left: thejawnNumClamp(posLeft, minLeft, maxLeft), top: thejawnNumClamp(posTop, minTop, maxTop), free: false };
 }
 
 /* The landing for one step out of the way, looked at before he moves. A fully
@@ -885,6 +909,24 @@ function thejawnCompanionVisualViewport() {
 	return { w: Math.max(1, fallbackW), h: Math.max(1, fallbackH), top: 0, left: 0 };
 }
 
+/* The rig's transparent padding for `el`'s character, in pixels: fractions
+   (left,top,right,bottom) of the box from data-frame-inset, scaled by the
+   box. Absent or malformed is all-zero, the old box clamp. Pure, so t/777
+   drives it. */
+function thejawnCompanionFrameOver(attr, w, h) {
+	var parts = String(attr || '').split(',');
+	var frac = function (i) {
+		var n = thejawnCompanionNum(parts[i], 0);
+		return (n >= 0 && n <= 0.5) ? n : 0;
+	};
+	var width = Math.max(0, thejawnCompanionNum(w, 0));
+	var height = Math.max(0, thejawnCompanionNum(h, 0));
+	return {
+		left: Math.round(frac(0) * width), top: Math.round(frac(1) * height),
+		right: Math.round(frac(2) * width), bottom: Math.round(frac(3) * height)
+	};
+}
+
 function thejawnCompanionGlass(el) {
 	/* He is a desktop character, not a floating panel: the glass is the whole
 	   visual viewport, so he can be dragged to either edge of the screen. The
@@ -901,13 +943,16 @@ function thejawnCompanionGlass(el) {
 	   pick can put him there. */
 	var view = thejawnCompanionVisualViewport();
 	var edge = thejawnCompanionTaskbarEdge();
+	var gw = el.outerWidth() || 72;
+	var gh = el.outerHeight() || 86;
 	return {
-		w: el.outerWidth() || 72,
-		h: el.outerHeight() || 86,
+		w: gw,
+		h: gh,
 		vw: view.w + view.left,
 		vh: view.h + view.top,
 		limit: Math.max(view.top, edge.top),
-		bar: Math.max(0, edge.bottom)
+		bar: Math.max(0, edge.bottom),
+		over: thejawnCompanionFrameOver(el.attr('data-frame-inset'), gw, gh)
 	};
 }
 
@@ -930,7 +975,7 @@ function thejawnCompanionTaskbarEdge() {
 
 function thejawnCompanionPlace(el, pos) {
 	var g = thejawnCompanionGlass(el);
-	var clamped = thejawnCompanionClampPos(pos, g.w, g.h, g.vw, g.vh, g.limit, g.bar);
+	var clamped = thejawnCompanionClampPos(pos, g.w, g.h, g.vw, g.vh, g.limit, g.bar, g.over);
 	el.css({ left: clamped.left + 'px', top: clamped.top + 'px', right: 'auto', bottom: 'auto' });
 	return clamped;
 }
@@ -948,7 +993,7 @@ function thejawnCompanionRestore(el) {
 		windows: thejawnCompanionWindows(),
 		controls: obstacles.controls,
 		soft: obstacles.soft,
-		margin: thejawnCompanionAvoidMargin,
+		margin: thejawnCompanionAvoidMargin, over: g.over,
 		controlMargin: thejawnCompanionControlMargin,
 		softMargin: thejawnCompanionSoftMargin
 	};
@@ -966,7 +1011,7 @@ function thejawnCompanionRestore(el) {
 		return placed;
 	}
 	thejawnCompanionManualSpot = null;
-	var fallback = thejawnCompanionPlace(el, thejawnCompanionDefaultPos(g.w, g.h, g.vw, g.vh, g.limit, g.bar));
+	var fallback = thejawnCompanionPlace(el, thejawnCompanionDefaultPos(g.w, g.h, g.vw, g.vh, g.limit, g.bar, g.over));
 	if (stored.manual) { thejawnCompanionSave(el); }
 	return fallback;
 }
@@ -998,7 +1043,7 @@ function thejawnCompanionRecordArea(el) {
 		windows: thejawnCompanionWindows(),
 		controls: obstacles.controls,
 		soft: obstacles.soft,
-		margin: thejawnCompanionAvoidMargin,
+		margin: thejawnCompanionAvoidMargin, over: g.over,
 		controlMargin: thejawnCompanionControlMargin,
 		softMargin: thejawnCompanionSoftMargin
 	});
@@ -1039,12 +1084,15 @@ function thejawnCompanionKeepVisible(el) {
 	var pad = 8;
 	var safeTop = view.top + pad;
 	var safeBottom = view.top + view.h - pad;
+	/* Judge the visible figure, not the box: padding may hang off the band. */
+	var over = thejawnCompanionFrameOver(el.attr('data-frame-inset'), rect.width, rect.height);
+	var visTop = rect.top + over.top, visBottom = rect.bottom - over.bottom;
 	var dy = 0;
-	if (safeBottom - safeTop >= rect.height) {
-		if (rect.top < safeTop) { dy = safeTop - rect.top; }
-		else if (rect.bottom > safeBottom) { dy = safeBottom - rect.bottom; }
+	if (safeBottom - safeTop >= visBottom - visTop) {
+		if (visTop < safeTop) { dy = safeTop - visTop; }
+		else if (visBottom > safeBottom) { dy = safeBottom - visBottom; }
 	}
-	else if (rect.top > safeTop) { dy = safeTop - rect.top; }
+	else if (visTop > safeTop) { dy = safeTop - visTop; }
 	if (!dy) { return false; }
 	el.addClass('thejawn_companion_moving');
 	thejawnCompanionPlace(el, { left: left, top: top + dy });
@@ -1151,7 +1199,7 @@ function thejawnCompanionUndodgeKeyboard() {
 		windows: thejawnCompanionWindows(),
 		controls: obstacles.controls,
 		soft: obstacles.soft,
-		margin: thejawnCompanionAvoidMargin,
+		margin: thejawnCompanionAvoidMargin, over: g.over,
 		controlMargin: thejawnCompanionControlMargin,
 		softMargin: thejawnCompanionSoftMargin
 	};
@@ -2572,7 +2620,7 @@ function thejawnCompanionAvoid() {
 	var geometry = {
 		w: g.w, h: g.h, vw: g.vw, vh: g.vh, limit: g.limit, bar: g.bar,
 		windows: windows, controls: controls, soft: soft,
-		margin: thejawnCompanionAvoidMargin, controlMargin: thejawnCompanionControlMargin,
+		margin: thejawnCompanionAvoidMargin, over: g.over, controlMargin: thejawnCompanionControlMargin,
 		softMargin: thejawnCompanionSoftMargin
 	};
 	if (!blocked) {
@@ -2596,7 +2644,7 @@ function thejawnCompanionAvoid() {
 			var clearSpot = thejawnCompanionAvoidSpot({
 				pos: { left: isFinite(left) ? left : g.vw - g.w - 16, top: isFinite(top) ? top : g.vh - g.h - g.bar - 16 },
 				w: g.w, h: g.h, vw: g.vw, vh: g.vh, limit: g.limit, bar: g.bar,
-				windows: windows, controls: controls, soft: soft
+				windows: windows, controls: controls, soft: soft, over: g.over
 			});
 			if (clearSpot && clearSpot.free) { target = clearSpot; }
 		}
@@ -2624,7 +2672,7 @@ function thejawnCompanionAvoid() {
 	var avoid = thejawnCompanionAvoidSpot({
 		pos: { left: isFinite(left) ? left : g.vw - g.w - 16, top: isFinite(top) ? top : g.vh - g.h - g.bar - 16 },
 		w: g.w, h: g.h, vw: g.vw, vh: g.vh, limit: g.limit, bar: g.bar,
-		windows: windows, controls: controls, soft: soft
+		windows: windows, controls: controls, soft: soft, over: g.over
 	});
 	var home = thejawnCompanionAreaHome(thejawnCompanionAreas, geometry);
 	var spot = thejawnCompanionStepSpot(home, avoid);
@@ -3135,7 +3183,7 @@ function thejawnCompanionPinFirst() {
 		windows: thejawnCompanionWindows(),
 		controls: obstacles.controls,
 		soft: obstacles.soft,
-		margin: thejawnCompanionAvoidMargin,
+		margin: thejawnCompanionAvoidMargin, over: g.over,
 		controlMargin: thejawnCompanionControlMargin,
 		softMargin: thejawnCompanionSoftMargin
 	});

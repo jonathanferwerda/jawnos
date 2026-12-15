@@ -73,18 +73,35 @@ function thejawnOverlayClamp(value, low, high) {
 	return Math.max(low, Math.min(thejawnOverlayNum(value, low), high));
 }
 
-function thejawnOverlayDefaultSpots(vw, vh, w, h) {
-	var right = Math.max(0, vw - w);
-	var low = Math.max(0, vh - h);
+/* The overshoot past each screen edge the window may take, in CSS pixels:
+   the rig's transparent padding (the native window reports it in metrics as
+   insetLeft/insetTop/insetRight/insetBottom). Clamping by the visible figure
+   lets the painted character touch the edge, ring hanging off-screen.
+   Missing sides are 0. */
+function thejawnOverlayOverPx(over) {
+	over = over || {};
+	return {
+		left: Math.max(0, thejawnOverlayNum(over.left, 0)),
+		top: Math.max(0, thejawnOverlayNum(over.top, 0)),
+		right: Math.max(0, thejawnOverlayNum(over.right, 0)),
+		bottom: Math.max(0, thejawnOverlayNum(over.bottom, 0))
+	};
+}
+
+function thejawnOverlayDefaultSpots(vw, vh, w, h, over) {
+	var o = thejawnOverlayOverPx(over);
+	var right = vw - w + o.right;
+	var low = vh - h + o.bottom;
 	return [
 		{ left: right, top: low, count: 3 },
-		{ left: 0, top: low, count: 2 },
-		{ left: right, top: 0, count: 1 },
-		{ left: 0, top: 0, count: 0 }
+		{ left: -o.left, top: low, count: 2 },
+		{ left: right, top: -o.top, count: 1 },
+		{ left: -o.left, top: -o.top, count: 0 }
 	];
 }
 
-function thejawnOverlayPreparedSpots(spots, vw, vh, w, h) {
+function thejawnOverlayPreparedSpots(spots, vw, vh, w, h, over) {
+	var o = thejawnOverlayOverPx(over);
 	var out = [];
 	for (var i = 0; i < (spots || []).length; i++) {
 		var spot = spots[i] || {};
@@ -92,8 +109,8 @@ function thejawnOverlayPreparedSpots(spots, vw, vh, w, h) {
 		var top = thejawnOverlayNum(spot.top, NaN);
 		if (!isFinite(left) || !isFinite(top)) { continue; }
 		out.push({
-			left: thejawnOverlayClamp(left, 0, Math.max(0, vw - w)),
-			top: thejawnOverlayClamp(top, 0, Math.max(0, vh - h)),
+			left: thejawnOverlayClamp(left, -o.left, Math.max(-o.left, vw - w + o.right)),
+			top: thejawnOverlayClamp(top, -o.top, Math.max(-o.top, vh - h + o.bottom)),
 			count: thejawnOverlayNum(spot.count, 0),
 			last: thejawnOverlayNum(spot.last, 0)
 		});
@@ -118,15 +135,17 @@ function thejawnOverlayScore(candidate, obstacles, current) {
 
 /* The first clear usual spot wins; otherwise the nearest clear cell, then the
    quietest cell, then the least-covered one. Same order as placement.py. */
-function thejawnOverlayChooseSpot(current, spots, obstacles, vw, vh, w, h) {
+function thejawnOverlayChooseSpot(current, spots, obstacles, vw, vh, w, h, over) {
 	obstacles = obstacles || [];
-	var maxLeft = Math.max(0, vw - w);
-	var maxTop = Math.max(0, vh - h);
+	var o = thejawnOverlayOverPx(over);
+	var minLeft = -o.left, minTop = -o.top;
+	var maxLeft = Math.max(minLeft, vw - w + o.right);
+	var maxTop = Math.max(minTop, vh - h + o.bottom);
 	current = {
-		left: thejawnOverlayClamp(current && current.left, 0, maxLeft),
-		top: thejawnOverlayClamp(current && current.top, 0, maxTop)
+		left: thejawnOverlayClamp(current && current.left, minLeft, maxLeft),
+		top: thejawnOverlayClamp(current && current.top, minTop, maxTop)
 	};
-	var usual = thejawnOverlayPreparedSpots(spots, vw, vh, w, h);
+	var usual = thejawnOverlayPreparedSpots(spots, vw, vh, w, h, o);
 	for (var i = 0; i < usual.length; i++) {
 		var spotBox = thejawnOverlayBox(usual[i].left, usual[i].top, w, h);
 		var spotScore = thejawnOverlayScore(spotBox, obstacles, current);
@@ -137,8 +156,8 @@ function thejawnOverlayChooseSpot(current, spots, obstacles, vw, vh, w, h) {
 
 	var bestFree = null, bestQuiet = null, bestAny = null;
 	var step = 24;
-	for (var left = 0; left <= maxLeft + 0.5; left += step) {
-		for (var top = 0; top <= maxTop + 0.5; top += step) {
+	for (var left = minLeft; left <= maxLeft + 0.5; left += step) {
+		for (var top = minTop; top <= maxTop + 0.5; top += step) {
 			var candidate = thejawnOverlayBox(left, top, w, h);
 			var score = thejawnOverlayScore(candidate, obstacles, current);
 			var entry = {
@@ -188,7 +207,7 @@ function thejawnOverlayMetrics() {
    person earned them in), while ChooseSpot takes a ranked array. Put the
    manual #1 first (it outranks every earned area), then the areas in
    order; a missing or empty report falls back to the corners. */
-function thejawnOverlayLayoutSpots(layout, vw, vh, width, height) {
+function thejawnOverlayLayoutSpots(layout, vw, vh, width, height, over) {
 	var raw = layout && layout.spots;
 	var spots = [];
 	if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
@@ -212,7 +231,7 @@ function thejawnOverlayLayoutSpots(layout, vw, vh, width, height) {
 			top: thejawnOverlayDisplacedFrom.top, count: 0 });
 	}
 	if (!spots.length) {
-		spots = thejawnOverlayDefaultSpots(vw, vh, width, height);
+		spots = thejawnOverlayDefaultSpots(vw, vh, width, height, over);
 	}
 	return spots;
 }
@@ -259,6 +278,10 @@ function thejawnOverlayAvoid(layout) {
 	var oy = thejawnOverlayNum(metrics.originY, 0);
 	var width = thejawnOverlayNum(metrics.width, 1);
 	var height = thejawnOverlayNum(metrics.height, 1);
+	var over = thejawnOverlayOverPx({
+		left: metrics.insetLeft, top: metrics.insetTop,
+		right: metrics.insetRight, bottom: metrics.insetBottom
+	});
 	var current = {
 		left: thejawnOverlayNum(metrics.x, 0) - ox,
 		top: thejawnOverlayNum(metrics.y, 0) - oy
@@ -269,7 +292,7 @@ function thejawnOverlayAvoid(layout) {
 	for (var i = 0; i < obstacles.length; i++) {
 		if (thejawnOverlayOverlaps(box, obstacles[i], 2)) { blocked = true; break; }
 	}
-	var spots = thejawnOverlayLayoutSpots(layout, vw, vh, width, height);
+	var spots = thejawnOverlayLayoutSpots(layout, vw, vh, width, height, over);
 	/* Coming home is only for a face an escape displaced. A clear ranked
 	   spot is home whichever escape cell he parked on (the ranked list is
 	   spots #1-#3), and ChooseSpot already returns the first clear one;
@@ -278,7 +301,7 @@ function thejawnOverlayAvoid(layout) {
 	   the window that pushed him off may have closed entirely. */
 	if (!blocked) {
 		if (!thejawnOverlayDisplacedFrom) { return; }
-		var home = thejawnOverlayChooseSpot(current, spots, obstacles, vw, vh, width, height);
+		var home = thejawnOverlayChooseSpot(current, spots, obstacles, vw, vh, width, height, over);
 		if (!home || home.source !== 'spot') { return; }
 		var nowHome = Date.now();
 		if (nowHome - thejawnOverlayLastMove < 300) { return; }
@@ -301,7 +324,7 @@ function thejawnOverlayAvoid(layout) {
 	   from restarting mid-flight, not a settle delay. */
 	var now = Date.now();
 	if (now - thejawnOverlayLastMove < 300) { return; }
-	var plan = thejawnOverlayChooseSpot(current, spots, obstacles, vw, vh, width, height);
+	var plan = thejawnOverlayChooseSpot(current, spots, obstacles, vw, vh, width, height, over);
 	if (!plan) { return; }
 	var targetX = Math.round(plan.left + ox);
 	var targetY = Math.round(plan.top + oy);
@@ -553,6 +576,19 @@ function thejawnOverlayMount() {
 		shuffleMinutes: shuffleMinutes
 	});
 
+	/* The rig's transparent padding, as fractions: the native window clamps
+	   by the visible figure, so the ring may hang off the screen while the
+	   painted character stands at the edge. Reported before ready, whose
+	   clamp is the first to use it. */
+	if (bridge && typeof bridge.inset === 'function') {
+		var insetParts = String(thejawnOverlayBody('data-frame-inset') || '').split(',');
+		var insetFrac = function (i) {
+			var n = thejawnOverlayNum(insetParts[i], 0);
+			return (n >= 0 && n <= 0.5) ? n : 0;
+		};
+		try { bridge.inset(insetFrac(0), insetFrac(1), insetFrac(2), insetFrac(3)); }
+		catch (e) { /* the ring is native; the clamp falls back to the box */ }
+	}
 	if (bridge && typeof bridge.ready === 'function') {
 		bridge.ready(thejawnOverlayNum(thejawnOverlayBody('data-width'), 56),
 			thejawnOverlayNum(thejawnOverlayBody('data-height'), 67));

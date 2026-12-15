@@ -345,6 +345,23 @@ check(big.left === 0 && big.top === 0, 'an oversized box pins to the origin: ' +
 var junk = sandbox.thejawnCompanionClampPos({ left: 'x', top: null }, 'y', undefined, NaN, null, 'z', {});
 check(isFinite(junk.left) && isFinite(junk.top), 'non-numeric input still clamps to finite numbers');
 
+/* the visible-frame overshoot: the box may cross the glass edge by the rig's
+   transparent padding, so the painted figure can touch the edge (and the
+   listening ring hangs off-screen); no overshoot keeps the old box clamp */
+var over = { left: 16, top: 10, right: 20, bottom: 12 };
+eq(sandbox.thejawnCompanionClampPos({ left: -999, top: -999 }, 72, 86, 800, 600, 0, 40, over),
+	{ left: -16, top: -10 }, 'overshoot lets the box cross the near edges by the padding');
+eq(sandbox.thejawnCompanionClampPos({ left: 9999, top: 9999 }, 72, 86, 800, 600, 0, 40, over),
+	{ left: 748, top: 486 }, 'overshoot lets the box cross the far edges by the padding');
+eq(sandbox.thejawnCompanionClampPos({ left: -5, top: 5 }, 72, 86, 800, 600, 0, 40, over),
+	{ left: -5, top: 5 }, 'inside the overshoot a spot stands where it was put');
+eq(sandbox.thejawnCompanionFrameOver('0.25,0.1,0.2,0.05', 72, 86),
+	{ left: 18, top: 9, right: 14, bottom: 4 }, 'frame fractions scale by the box');
+eq(sandbox.thejawnCompanionFrameOver('junk', 72, 86),
+	{ left: 0, top: 0, right: 0, bottom: 0 }, 'a malformed frame inset is no padding');
+eq(sandbox.thejawnCompanionFrameOver('', 72, 86),
+	{ left: 0, top: 0, right: 0, bottom: 0 }, 'a missing frame inset is no padding');
+
 /* the drag threshold decides tap vs drag */
 check(sandbox.thejawnCompanionMoved({ x: 0, y: 0 }, { x: 7, y: 0 }) === false, 'seven pixels is still a tap');
 check(sandbox.thejawnCompanionMoved({ x: 0, y: 0 }, { x: 9, y: 0 }) === true, 'nine pixels is a drag');

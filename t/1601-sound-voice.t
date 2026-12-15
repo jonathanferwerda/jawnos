@@ -144,7 +144,10 @@ like($widget, qr{def _open_desktop}, 'the native menu brings the desktop forward
 like($widget, qr{def _open_chat}, 'the native menu opens the chat');
 like($widget, qr{def _raise_above}, 'the overlay re-asserts its layer after the desktop comes forward');
 like($widget, qr{def _draw_voice_view}, 'the native widget draws the listening view');
-like($widget, qr{rx, ry = pw / 2\.0 \+ 6\.0, ph / 2\.0 \+ 6\.0}, 'the listening ring wraps the face');
+like($widget, qr{rx, ry = pw / 2\.0 \+ 4\.0, ph / 2\.0 \+ 4\.0}, 'the listening ring wraps the face, drawn smaller');
+like($widget, qr{def pixbuf_frame_inset}, 'the GTK widget measures the painted figure inside its box');
+like($widget, qr{def _frame_over}, 'and clamps drags by that visible frame, ring off-screen at the edge');
+like($widget, qr{over=over}, 'the placement port receives the same overshoot');
 like($widget, qr{VOICE_YELLOW = \(255, 212, 0\)}, 'the listening ring wears the WebUI yellow');
 like($widget, qr{VOICE_ORANGE = \(255, 140, 0\)}, 'hearing turns the dot and ring orange');
 like($widget, qr{rdur = 0\.55 if hearing else 1\.8}, 'the ring pulses faster while hearing');

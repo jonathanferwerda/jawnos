@@ -22,6 +22,7 @@ like($controller, qr{sub action_53058}, 'the overlay action exists');
 like($controller, qr{sub companion_overlay_reading}, 'the overlay state is one reading');
 like($controller, qr{thejawn_companion_status}, 'the reading follows the status setting');
 like($controller, qr{guide_character_partial}, 'the reading uses the house character partial');
+like($controller, qr{guide_character_frame_inset}, 'the reading carries the visible-frame padding');
 like($controller, qr{\?state=1|param\('state'\)}, 'the native window can ask for JSON');
 like($controller, qr{version => scalar\(eval \{ &subs::jawn_version\(\) \} // ''\)}, 'the state carries the jawnos version so an update reloads the overlay');
 like($controller, qr{cache_control\('no-store, max-age=0'\)}, 'the overlay page and its scripts are never cached by the phone WebView');
@@ -40,6 +41,7 @@ my $ok = eval {
 $error = $@ unless $ok;
 ok($ok, 'the overlay template compiles') or diag($error);
 like($overlay, qr{include \$reading->\{'part'\}}, 'the overlay includes the chosen character partial');
+like($overlay, qr{data-frame-inset}, 'the overlay page ships the frame padding to the native window');
 like($overlay, qr{data-companion-on}, 'the overlay carries the companion switch');
 like($overlay, qr{data-status}, 'the overlay carries the life level');
 like($overlay, qr{persona_face\.js}, 'the overlay loads the same rig');
@@ -74,7 +76,11 @@ like($js, qr{/manager/dictate\?lang=en&punctuate=1}, 'the clip is transcribed by
 like($js, qr{bridge\.heard}, 'the local transcript becomes the same Guide turn as a recognised phrase');
 like($js, qr{bridge\.fallback}, 'the ring and Stop label follow the recorder too');
 like($js, qr{bridge\.hearing}, 'the native ring follows the WebUI hearing state');
+like($js, qr{bridge\.inset}, 'the overlay page hands the padding to the native clamp');
+like($js, qr{metrics\.insetLeft}, 'the native window reports the padding back for spot clamping');
+like($js, qr{thejawnOverlayOverPx}, 'overlay spots clamp by the visible figure, not the box');
 
+like(read_file("$root/templates/manager.html.ep"), qr{data-frame-inset}, 'the WebUI companion carries its frame padding');
 my $companion = read_file("$root/public/js/manager/thejawn_companion.js");
 like($companion, qr{function jawnosCompanionOverlay}, 'the page can hand the face to the overlay');
 like($companion, qr{data-voice-overlay}, 'the page stops drawing its own face in overlay mode');

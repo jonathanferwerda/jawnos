@@ -183,6 +183,8 @@
 	<% my $companion_part = eval { &subs::guide_character_partial($companion_character, $companion_style) } || 'persona/face'; %>
 	<% my $companion_data = eval { &subs::guide_character_data($companion_character) }; %>
 	<% my %companion_face_args = ($companion_part eq 'persona/character' && $companion_data) ? (character => $companion_data) : (); %>
+	<% my $companion_inset = eval { &subs::guide_character_frame_inset($companion_character, $companion_style) } || {};
+	   my $companion_inset_str = join(',', map { sprintf('%.4f', $companion_inset->{$_} // 0) } qw(left top right bottom)); %>
 	<style>
 	#thejawn_companion { cursor: var(--jawnos-cursor-grab, grab); touch-action: none; user-select: none; -webkit-user-select: none; }
 	#thejawn_companion.thejawn_companion_dragging { cursor: var(--jawnos-cursor-grabbing, grabbing); }
@@ -312,7 +314,7 @@
 		background: #ff8c00;
 	}
 	#thejawn_companion.thejawn_companion_listening::after {
-		content: ""; position: absolute; z-index: 2; top: -7px; right: -7px; bottom: -7px; left: -7px;
+		content: ""; position: absolute; z-index: 2; top: -4px; right: -4px; bottom: -4px; left: -4px;
 		border: 2px solid #ffd400; border-radius: 50%;
 		box-shadow: 0 0 14px rgba(255,212,0,.85);
 		animation: thejawn_voice_pulse 1.8s ease-in-out infinite;
@@ -391,6 +393,7 @@
 	</style>
 	<div id="thejawn_companion" role="button" tabindex="0" aria-label="<%= $companion_name %>"
 		class="<%= $voice_listening ? 'thejawn_companion_listening' : '' %>"
+		data-frame-inset="<%= $companion_inset_str %>"
 		data-character-choice="<%= $companion_character %>" data-face-choice="<%= $companion_character %>"
 		data-character-style="<%= $companion_style %>"
 		data-shuffle-minutes="<%= $companion_shuffle_minutes %>"

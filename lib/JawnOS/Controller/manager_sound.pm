@@ -556,6 +556,7 @@ sub companion_overlay_reading {
 	} || 'jawn';
 	my $part = eval { &subs::guide_character_partial($character) } || 'persona/face';
 	my $data = eval { &subs::guide_character_data($character) };
+	my $frame_inset = eval { &subs::guide_character_frame_inset($character) };
 	my $shuffle_minutes = eval { &subs::guide_character_shuffle_minutes() } || 720;
 
 	# The phone draws him one step down from the desktop: Medium is the old
@@ -578,6 +579,7 @@ sub companion_overlay_reading {
 		character => $character,
 		part => $part,
 		data => $data,
+		frame_inset => $frame_inset,
 		shuffle_minutes => $shuffle_minutes,
 	};
 }

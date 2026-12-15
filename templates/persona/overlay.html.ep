@@ -77,7 +77,7 @@
 		}
 		#jawn_companion_overlay.jawn_overlay_listening::after {
 			content: ""; position: absolute; z-index: 2;
-			top: -7px; right: -7px; bottom: -7px; left: -7px;
+			top: -4px; right: -4px; bottom: -4px; left: -4px;
 			border: 2px solid #ffd400; border-radius: 50%;
 			box-shadow: 0 0 14px rgba(255,212,0,.85);
 			animation: jawn_overlay_pulse 1.8s ease-in-out infinite;
@@ -98,7 +98,8 @@
 		}
 	</style>
 </head>
-<body data-companion-on="<%= $reading->{'on'} ? 'on' : 'off' %>"
+<body data-frame-inset="<%= join(',', map { sprintf('%.4f', ($reading->{'frame_inset'} || {})->{$_} // 0) } qw(left top right bottom)) %>"
+	data-companion-on="<%= $reading->{'on'} ? 'on' : 'off' %>"
 	data-mood="<%= $reading->{'mood'} %>"
 	data-status="<%= $reading->{'status'} %>"
 	data-size="<%= $reading->{'size'} %>"

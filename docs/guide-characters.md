@@ -56,6 +56,16 @@ setting `health/guide_character_style` read by `guide_character_style()` in
   its `href`s point); Jawn's is `templates/persona/face_semi_realistic.html.ep`
   when that template exists.
 
+Each data file also carries `frame_inset`: [left, top, right, bottom], the
+transparent padding inside the 200x240 rig as fractions of width/height,
+measured as the union alpha bounding box of the decor and clothes layers
+(Jawn's measured values live in `guide_character_frame_inset` in
+`GuideCharacters.pm`). The draggable companions (WebUI, the phone overlay
+and the GTK widget) clamp by this visible frame instead of by the box, so
+the painted character can stand right at a screen edge with the box and its
+listening ring hanging off the glass. Re-measure with ImageMagick
+(`identify -format '%wx%h %@'`) when repainting a character.
+
 `guide_character_data($id, $style)` and `guide_character_partial($id, $style)`
 take the style, defaulting to the house setting, so every surface that draws
 the Guide (Intelligence's pill portrait and stage face, the manager page companion,

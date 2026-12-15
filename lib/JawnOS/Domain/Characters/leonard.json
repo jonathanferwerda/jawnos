@@ -1,5 +1,6 @@
 {
   "id": "leonard",
+  "frame_inset": [0.22, 0.1125, 0.115, 0.0],
   "name": "Leo-nard",
   "style": "raster",
   "default_outfit": "plain",

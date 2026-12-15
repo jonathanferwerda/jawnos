@@ -67,24 +67,42 @@ def obstacle_signature(obstacles):
         for item in obstacles or []))
 
 
-def default_spots(vw, vh, width, height, top=DEFAULT_TOP, bottom=DEFAULT_BOTTOM):
+def _over(over):
+    # The overshoot past each glass edge the box may take, in pixels: the
+    # rig's transparent padding around the painted figure. Clamping by the
+    # visible figure lets the character touch the edge, ring off-screen.
+    over = over or {}
+    return {
+        "left": max(0.0, float(over.get("left") or 0)),
+        "top": max(0.0, float(over.get("top") or 0)),
+        "right": max(0.0, float(over.get("right") or 0)),
+        "bottom": max(0.0, float(over.get("bottom") or 0)),
+    }
+
+
+def default_spots(vw, vh, width, height, top=DEFAULT_TOP, bottom=DEFAULT_BOTTOM,
+                  over=None):
     """The corners, in the order a fresh widget tries them."""
-    right = max(0.0, vw - width)
-    low = max(top, vh - height - bottom)
+    o = _over(over)
+    right = vw - width + o["right"]
+    low = max(top - o["top"], vh - height - bottom + o["bottom"])
     return [
         {"left": right, "top": low, "count": 3},
-        {"left": 0.0, "top": low, "count": 2},
-        {"left": right, "top": top, "count": 1},
-        {"left": 0.0, "top": top, "count": 0},
+        {"left": -o["left"], "top": low, "count": 2},
+        {"left": right, "top": top - o["top"], "count": 1},
+        {"left": -o["left"], "top": top - o["top"], "count": 0},
     ]
 
 
-def _prepared(spots, vw, vh, width, height, top, bottom):
+def _prepared(spots, vw, vh, width, height, top, bottom, over=None):
+    o = _over(over)
     out = []
     for spot in spots or []:
         try:
-            left = clamp(spot.get("left", 0), 0, max(0, vw - width))
-            at = clamp(spot.get("top", top), top, max(top, vh - height - bottom))
+            left = clamp(spot.get("left", 0), -o["left"],
+                         max(-o["left"], vw - width + o["right"]))
+            at = clamp(spot.get("top", top), top - o["top"],
+                       max(top - o["top"], vh - height - bottom + o["bottom"]))
         except (TypeError, ValueError):
             continue
         out.append({
@@ -114,7 +132,7 @@ def _score(candidate, obstacles, current):
 
 def choose_spot(current, spots, obstacles, vw, vh, width, height,
                 top=DEFAULT_TOP, bottom=DEFAULT_BOTTOM,
-                step=DEFAULT_STEP, margin=DEFAULT_MARGIN):
+                step=DEFAULT_STEP, margin=DEFAULT_MARGIN, over=None):
     """Pick where the face should stand.
 
     A clear ranked spot is the strongest answer: the first one (the usual
@@ -124,13 +142,16 @@ def choose_spot(current, spots, obstacles, vw, vh, width, height,
     one with the most clearance, then the nearest.
     """
     obstacles = list(obstacles or [])
-    max_left = max(0.0, vw - width)
-    max_top = max(float(top), vh - height - bottom)
+    o = _over(over)
+    min_left = -o["left"]
+    min_top = float(top) - o["top"]
+    max_left = max(min_left, vw - width + o["right"])
+    max_top = max(min_top, vh - height - bottom + o["bottom"])
     current = {
-        "left": clamp(current.get("left", max_left), 0, max_left),
-        "top": clamp(current.get("top", max_top), top, max_top),
+        "left": clamp(current.get("left", max_left), min_left, max_left),
+        "top": clamp(current.get("top", max_top), min_top, max_top),
     }
-    spots = _prepared(spots, vw, vh, width, height, top, bottom)
+    spots = _prepared(spots, vw, vh, width, height, top, bottom, over)
     for spot in spots:
         candidate = box(spot["left"], spot["top"], width, height)
         hit_weight, active_hit, clearance, distance = _score(
@@ -147,9 +168,9 @@ def choose_spot(current, spots, obstacles, vw, vh, width, height,
     best_free = None
     best_quiet = None
     best_any = None
-    left = 0.0
+    left = min_left
     while left <= max_left + 0.5:
-        at = float(top)
+        at = min_top
         while at <= max_top + 0.5:
             candidate = box(left, at, width, height)
             hit_weight, active_hit, clearance, distance = _score(
@@ -194,7 +215,7 @@ def choose_spot(current, spots, obstacles, vw, vh, width, height,
     }
 
 
-def first_free_spot(spots, obstacles, vw, vh, width, height):
+def first_free_spot(spots, obstacles, vw, vh, width, height, over=None):
     """The highest-ranked usual spot no obstacle covers, or None.
 
     The return-home check for a face an escape displaced: spots are ranked
@@ -202,7 +223,7 @@ def first_free_spot(spots, obstacles, vw, vh, width, height):
     cell is never an answer here - grid cells were the escape, not home.
     """
     for spot in _prepared(spots, vw, vh, width, height,
-                          DEFAULT_TOP, DEFAULT_BOTTOM):
+                          DEFAULT_TOP, DEFAULT_BOTTOM, over):
         candidate = box(spot["left"], spot["top"], width, height)
         for obstacle in obstacles or []:
             if overlaps(candidate, obstacle, 0):

@@ -277,6 +277,47 @@ def face_cairo_pixbuf(svg, state=None, width=FACE_W, height=FACE_H):
     return pixbuf
 
 
+def pixbuf_frame_inset(pixbuf):
+    """The transparent padding inside a rendered face, in pixels per side.
+
+    The listening ring and every edge clamp used to treat the whole
+    FACE_W x FACE_H box as the character, so the painted figure (often a
+    quarter narrower than the box) could not reach a screen edge. Scanning
+    the rendered pixbuf's alpha gives the figure's own frame on any
+    character or outfit; no alpha (or no pixbuf yet) is no padding.
+    """
+    zero = {"left": 0, "top": 0, "right": 0, "bottom": 0}
+    try:
+        if pixbuf is None or not pixbuf.get_has_alpha():
+            return zero
+        width, height = pixbuf.get_width(), pixbuf.get_height()
+        if width <= 0 or height <= 0:
+            return zero
+        pixels = pixbuf.get_pixels()
+        stride = pixbuf.get_rowstride()
+        channels = pixbuf.get_n_channels()
+        alpha_at = channels - 1
+        left, top, right, bottom = width, height, -1, -1
+        for y in range(height):
+            row = y * stride
+            for x in range(width):
+                if pixels[row + x * channels + alpha_at] > 8:
+                    if x < left:
+                        left = x
+                    if x > right:
+                        right = x
+                    if y < top:
+                        top = y
+                    if y > bottom:
+                        bottom = y
+        if right < 0:
+            return zero
+        return {"left": left, "top": top,
+                "right": width - 1 - right, "bottom": height - 1 - bottom}
+    except Exception:
+        return zero
+
+
 try:  # a real global pointer listener turns gazing into an event
     try:
         from .pointer import PointerListener, gaze_for
@@ -803,7 +844,7 @@ class FloatingJawn:
         px, py, pw, ph = rect
         elapsed = max(0.0, time.monotonic() - (self.voice_started or 0.0))
         hearing = bool(self.capturing)
-        # Ring (::after): inset -7px, 2px solid, 50% radius, pulse 1.8s (.55s
+        # Ring (::after): inset -4px, 2px solid, 50% radius, pulse 1.8s (.55s
         # while hearing), opacity .4 -> 1, scale .98 -> 1.04.
         rdur = 0.55 if hearing else 1.8
         r_alpha = _keyframe(elapsed / rdur, 0.4, 1.0)
@@ -811,7 +852,7 @@ class FloatingJawn:
         rcol = VOICE_ORANGE if hearing else VOICE_YELLOW
         rr, rg, rb = (rcol[0] / 255.0, rcol[1] / 255.0, rcol[2] / 255.0)
         cx, cy = px + pw / 2.0, py + ph / 2.0
-        rx, ry = pw / 2.0 + 6.0, ph / 2.0 + 6.0
+        rx, ry = pw / 2.0 + 4.0, ph / 2.0 + 4.0
         cr.save()
         cr.translate(cx, cy)
         cr.scale(r_scale, r_scale)
@@ -851,6 +892,16 @@ class FloatingJawn:
         cr.fill()
         cr.restore()
 
+    def _frame_over(self):
+        """This face's transparent padding in pixels, cached per pixbuf."""
+        pixbuf = getattr(self, "pix_normal", None)
+        cached = getattr(self, "_frame_over_cache", None)
+        if cached is not None and cached[0] is pixbuf:
+            return cached[1]
+        over = pixbuf_frame_inset(pixbuf)
+        self._frame_over_cache = (pixbuf, over)
+        return over
+
     def _place(self):
         screen = self.window.get_screen()
         width = screen.get_width()
@@ -861,8 +912,9 @@ class FloatingJawn:
             top = max(0, height - FACE_H - 90)
         else:
             left, top = saved, saved_top
-        left = max(0, min(left, max(0, width - FACE_W - 8)))
-        top = max(0, min(top, max(0, height - FACE_H - 8)))
+        over = self._frame_over()
+        left = max(-over["left"], min(left, max(0, width - FACE_W + over["right"])))
+        top = max(-over["top"], min(top, max(0, height - FACE_H + over["bottom"])))
         try:
             # Layouts are remembered as the face on the glass, so a bubble on
             # the left does not shift where he is restored to.
@@ -1221,10 +1273,11 @@ class FloatingJawn:
         """
         sx, sy, ox, oy = self.drag
         screen = self.window.get_screen()
-        left = max(0, min(int(ox + (x_root - sx)),
-                           max(0, screen.get_width() - FACE_W - 8)))
-        top = max(0, min(int(oy + (y_root - sy)),
-                          max(0, screen.get_height() - FACE_H - 8)))
+        over = self._frame_over()
+        left = max(-over["left"], min(int(ox + (x_root - sx)),
+                           max(0, screen.get_width() - FACE_W + over["right"])))
+        top = max(-over["top"], min(int(oy + (y_root - sy)),
+                          max(0, screen.get_height() - FACE_H + over["bottom"])))
         return left, top
 
     def _current_obstacle_signature(self):
@@ -1312,10 +1365,11 @@ class FloatingJawn:
                 # the throw began. Otherwise the chat can leave him at the
                 # screen edge, which is how he goes missing.
                 screen = self.window.get_screen()
-                left = max(0, min(int(ox),
-                                  max(0, screen.get_width() - FACE_W - 8)))
-                top = max(0, min(int(oy),
-                                 max(0, screen.get_height() - FACE_H - 8)))
+                over = self._frame_over()
+                left = max(-over["left"], min(int(ox),
+                                  max(0, screen.get_width() - FACE_W + over["right"])))
+                top = max(-over["top"], min(int(oy),
+                                 max(0, screen.get_height() - FACE_H + over["bottom"])))
                 self.drag = None
                 self.fling_until = time.time() + 3.0
                 try:
@@ -2418,6 +2472,7 @@ class FloatingJawn:
         height = max(1, alloc.height)
         screen = self.window.get_screen()
         vw, vh = screen.get_width(), screen.get_height()
+        over = self._frame_over()
         box = placement.box(current["left"], current["top"], width, height)
         if not any(placement.overlaps(box, obstacle, 2) for obstacle in obstacles):
             self.blocked_since = 0.0
@@ -2440,12 +2495,14 @@ class FloatingJawn:
                 # he was pushed off as the top-ranked home when displaced
                 # from it (displaced_from holds that face position then).
                 home = placement.first_free_spot(
-                    spots, obstacles, vw, vh, width, height)
+                    spots, obstacles, vw, vh, width, height, over=over)
                 if home:
                     target_left = int(round(home["left"] - alloc.x))
                     target_top = int(round(home["top"] - alloc.y))
-                    target_left = max(0, min(target_left, max(0, vw - width - 8)))
-                    target_top = max(0, min(target_top, max(0, vh - height - 8)))
+                    target_left = max(-over["left"] - alloc.x,
+                                        min(target_left, vw - FACE_W + over["right"] - alloc.x))
+                    target_top = max(-over["top"] - alloc.y,
+                                     min(target_top, vh - FACE_H + over["bottom"] - alloc.y))
                     if abs(target_left - wx) < 4 and abs(target_top - wy) < 4:
                         self.displaced_from = None
                     elif time.time() - self.avoid_last_move >= 0.5:
@@ -2480,13 +2537,16 @@ class FloatingJawn:
             current, self._layout_spots(sx, sy, vw, vh, width, height),
             obstacles, vw, vh, width, height,
             top=placement.DEFAULT_TOP, bottom=placement.DEFAULT_BOTTOM,
-            step=placement.DEFAULT_STEP, margin=placement.DEFAULT_MARGIN)
+            step=placement.DEFAULT_STEP, margin=placement.DEFAULT_MARGIN,
+            over=over)
         if not plan:
             return True
         target_left = int(round(plan["left"] - alloc.x))
         target_top = int(round(plan["top"] - alloc.y))
-        target_left = max(0, min(target_left, max(0, vw - width - 8)))
-        target_top = max(0, min(target_top, max(0, vh - height - 8)))
+        target_left = max(-over["left"] - alloc.x,
+                            min(target_left, vw - FACE_W + over["right"] - alloc.x))
+        target_top = max(-over["top"] - alloc.y,
+                         min(target_top, vh - FACE_H + over["bottom"] - alloc.y))
         if abs(target_left - wx) < 4 and abs(target_top - wy) < 4:
             return True
         self.log.info("stepping off a window to %d,%d", target_left, target_top)

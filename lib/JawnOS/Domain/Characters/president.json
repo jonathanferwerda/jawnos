@@ -1,5 +1,6 @@
 {
   "id": "president",
+  "frame_inset": [0.2683, 0.1264, 0.25, 0.0],
   "name": "Mr. President",
   "style": "raster",
   "default_outfit": "plain",

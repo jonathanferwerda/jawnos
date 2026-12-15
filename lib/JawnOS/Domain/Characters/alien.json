@@ -1,5 +1,6 @@
 {
   "id": "alien",
+  "frame_inset": [0.2817, 0.0875, 0.2683, 0.0],
   "name": "Alien",
   "style": "raster",
   "default_outfit": "plain",

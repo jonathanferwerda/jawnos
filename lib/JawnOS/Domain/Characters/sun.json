@@ -1,5 +1,6 @@
 {
   "id": "sun",
+  "frame_inset": [0.2167, 0.2028, 0.225, 0.1417],
   "name": "Mr. Sun",
   "style": "raster",
   "default_outfit": "plain",

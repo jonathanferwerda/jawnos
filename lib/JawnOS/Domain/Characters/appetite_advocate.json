@@ -1,5 +1,6 @@
 {
   "id": "appetite_advocate",
+  "frame_inset": [0.2217, 0.1917, 0.2067, 0.0],
   "name": "Appetite Advocate",
   "style": "raster",
   "default_outfit": "plain",
