@@ -658,9 +658,13 @@
 			<div class="cfg-actions" style="flex-wrap:wrap;gap:8px;">
 			<% my @colours = @gb::misc_settings; %>
 			<% foreach my $k ( @colours ) { %>
+				<%# show the colour the active theme paints this surface, but keep the
+				    stored Misc choice so Follow system can put it back without a reload %>
+				<% my $stored_colour = $config->{$dt}->{$k}->{'background_colour'} // ''; %>
+				<% my $shown_colour = &subs::theme_surface_colour($k, $dt) // $stored_colour; %>
 				<label class="misc_colour_chip">
 					<%= $k %>
-					<input type="color" object="<%= $k %>" id="<%= $k %>_background_colour" data-reading="configure.misc.<%= &subs::html_name($dt) %>.<%= $k %>_background_colour" app="appearance" device="<%= $dt %>" class="misc_setting" setting="<%= $k %>_background_colour" value="<%= $config->{$dt}->{$k}->{'background_colour'} %>">
+					<input type="color" object="<%= $k %>" id="<%= $k %>_background_colour" data-reading="configure.misc.<%= &subs::html_name($dt) %>.<%= $k %>_background_colour" app="appearance" device="<%= $dt %>" class="misc_setting" setting="<%= $k %>_background_colour" value="<%= $shown_colour %>" data-misc-colour="<%= $stored_colour %>">
 				</label>
 			<% } %>
 		</div>
@@ -703,6 +707,9 @@
 			if (!device) { return; }
 			$('#colour_scheme').val(detectScheme(device));
 		}
+		// The theme gallery calls this after a pick so the scheme dropdown
+		// follows the swatches now wearing the theme's palette.
+		window.jawnosColourSchemeSync = syncSchemeDropdown;
 
 		function showDevice(dev) {
 			$('.misc_device_tab').removeClass('selected');
@@ -739,7 +746,7 @@
 			applying_scheme = true;
 			$.each(jawnos_colour_keys, function (i, k) {
 				var colour = palette[i % palette.length];
-				$('.misc_setting[setting="' + k + '_background_colour"][device="' + device + '"]').val(colour);
+				$('.misc_setting[setting="' + k + '_background_colour"][device="' + device + '"]').val(colour).attr('data-misc-colour', colour);
 				changes[k + '_background_colour'] = colour;
 			});
 			applying_scheme = false;
@@ -972,6 +979,25 @@
 	function jawnosThemeWallpaperRefresh() {
 		if (typeof deskRailRefresh === 'function') { deskRailRefresh(); }
 	}
+	// The Colours section at the end of Misc shows the active theme's palette.
+	// Follow system (no theme) or a theme without a scheme puts the stored Misc
+	// colours back, which data-misc-colour keeps beside each swatch.
+	function jawnosThemeColoursPanel(slug) {
+		var t = jawnos_themes[slug];
+		var scheme = (t && t.scheme && jawnos_colour_schemes[t.scheme]) ? t.scheme : '';
+		var palette = scheme ? jawnos_colour_schemes[scheme] : [];
+		$('.misc_colour_chip .misc_setting').each(function () {
+			var input = $(this);
+			var colour = input.attr('data-misc-colour') || input.val();
+			if (palette.length) {
+				var key = (input.attr('setting') || '').replace(/_background_colour$/, '');
+				var index = $.inArray(key, jawnos_colour_keys);
+				colour = palette[(index < 0 ? 0 : index) % palette.length];
+			}
+			input.val(colour);
+		});
+		if (typeof window.jawnosColourSchemeSync === 'function') { window.jawnosColourSchemeSync(); }
+	}
 	$(document).off('click.themeui').on('click.themeui', '.theme_card[theme_slug]', function (e) {
 		if ($(e.target).closest('.theme_edit').length) { return; }
 		var slug = $(this).attr('theme_slug') || '';
@@ -980,6 +1006,7 @@
 		$.post('/manager/configure/misc_setting', {
 			setting: 'appearance_theme', value: slug, device: themePanelDevice(), timestamp: Date.now()
 		}, function () {
+			jawnosThemeColoursPanel(slug);
 			jawnosThemeCornerPanel(slug);
 			jawnosThemeCursorPanel(slug);
 			jawnosThemeWallpaperRefresh();
@@ -1025,6 +1052,7 @@
 			// owns the desk, and the server's push keeps that rule
 			$('.theme_card').removeClass('selected');
 			card.addClass('selected');
+			jawnosThemeColoursPanel(r.slug);
 			jawnosThemeCursorPanel(r.slug);
 			$.post('/manager/configure/misc_setting', {
 				setting: 'appearance_theme', value: r.slug, device: themePanelDevice(), timestamp: Date.now()
@@ -1044,6 +1072,7 @@
 			if ($('.theme_card.selected').attr('theme_slug') === slug) {
 				$('.theme_card').removeClass('selected');
 				$('.theme_card[theme_slug=""]').addClass('selected');
+				jawnosThemeColoursPanel('');
 			}
 			$('#theme_editor').hide();
 		});

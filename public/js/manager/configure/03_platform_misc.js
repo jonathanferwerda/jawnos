@@ -291,7 +291,8 @@ $(document).on('change','.misc_setting', function() {
 				if ($('.' + object).length > 0) {
 					$('.' + object).css({'background-color': value});
 				}
-				$('.misc_setting[device="' + v.device + '"][setting="' + v.setting + '"]').val(v.value);
+				var saved_field = $('.misc_setting[device="' + v.device + '"][setting="' + v.setting + '"]').val(v.value);
+				if (/_background_colour$/.test(v.setting)) { saved_field.attr('data-misc-colour', v.value); }
 			});
 		}
 
