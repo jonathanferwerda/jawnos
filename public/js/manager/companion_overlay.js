@@ -257,13 +257,17 @@ function thejawnOverlayApplyVoice(reading) {
 	var host = document.getElementById('jawn_companion_overlay');
 	if (!host) { return; }
 	var listening = !!(reading && reading.listening);
+	var hearing = !!(reading && reading.hearing);
 	host.classList.toggle('jawn_overlay_listening', listening);
-	host.classList.toggle('jawn_overlay_hearing', !!(reading && reading.hearing));
+	host.classList.toggle('jawn_overlay_hearing', hearing);
 	/* The page's own ring is clipped by the small transparent window; the
-	   native window draws the same ring and badge around the face. */
+	   native window draws the same dot and ring around the face. */
 	var bridge = thejawnOverlayBridge();
 	if (bridge && typeof bridge.listening === 'function') {
 		try { bridge.listening(listening); } catch (e) { /* the ring is native */ }
+	}
+	if (bridge && typeof bridge.hearing === 'function') {
+		try { bridge.hearing(hearing); } catch (e) { /* the ring is native */ }
 	}
 }
 

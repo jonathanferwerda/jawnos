@@ -57,9 +57,11 @@ uses, so it can act (play/pause, appointments, notes) and ask its own confirmati
 On an X11 desktop the floating Jawn is the native widget the desktop app owns:
 `jawnos-desktop` starts it with its pid and stops it when the app quits, so
 closing the app does not leave him running. It is an always-on-top, draggable
-GTK face with a listening ring and a speech bubble, which hides the page
-companion on that machine while it runs and steps off the glass during a
-fullscreen video. Its right-click menu is the same spec
+GTK face with a listening dot and pulsing ring and the same speech bubble as
+the WebUI companion (240px panel, tail, open/close controls, chat pair,
+composer and action pills); the Android overlay draws the same bubble and
+listening view natively, which hides the page companion on that machine while
+it runs and steps off the glass during a fullscreen video. Its right-click menu is the same spec
 the page companion renders (`/manager/sound/wake/menu`): status, number 1
 position, outfit, listening, open and quit live on both surfaces. A bare pause
 is taken as the Music transport, so "pause Star Trek" does not become a search.

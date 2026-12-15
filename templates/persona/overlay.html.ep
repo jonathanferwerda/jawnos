@@ -46,30 +46,37 @@
 			filter: none;
 			pointer-events: none;
 		}
-		/* The listener's ring and badge, the same language as the page
-		   companion. The overlay has no bubble; the ring is the state. */
+		/* The listener's dot and ring, the same language as the page
+		   companion (templates/manager.html.ep): a small dot at the top
+		   right and a pulsing ring around the face, with no text badge. */
 		#jawn_companion_overlay.jawn_overlay_listening::before {
-			content: "● Listening";
-			position: absolute; z-index: 2; left: 50%; top: -18px;
-			transform: translateX(-50%);
-			padding: 1px 7px; border-radius: 999px;
-			background: #ffd400; color: #111;
-			font: 600 10px/1.4 system-ui, sans-serif;
-			letter-spacing: .02em; white-space: nowrap;
+			content: ""; position: absolute; z-index: 2;
+			top: -2px; right: -2px; width: 10px; height: 10px;
+			border-radius: 50%;
+			background: #ffd400; border: 1px solid #141414;
+			box-shadow: 0 0 0 2px rgba(255,212,0,.28);
+			animation: jawn_overlay_dot 1.8s ease-in-out infinite;
 			pointer-events: none;
 		}
+		#jawn_companion_overlay.jawn_overlay_listening.jawn_overlay_hearing::before {
+			background: #ff8c00;
+		}
 		#jawn_companion_overlay.jawn_overlay_listening::after {
-			content: "";
-			position: absolute; z-index: 2; top: -7px; right: -7px; bottom: -7px; left: -7px;
+			content: ""; position: absolute; z-index: 2;
+			top: -7px; right: -7px; bottom: -7px; left: -7px;
 			border: 2px solid #ffd400; border-radius: 50%;
 			box-shadow: 0 0 14px rgba(255,212,0,.85);
 			animation: jawn_overlay_pulse 1.8s ease-in-out infinite;
 			pointer-events: none;
 		}
-		#jawn_companion_overlay.jawn_overlay_hearing::after {
+		#jawn_companion_overlay.jawn_overlay_listening.jawn_overlay_hearing::after {
 			border-color: #ff8c00;
 			box-shadow: 0 0 20px rgba(255,140,0,.9);
 			animation-duration: .55s;
+		}
+		@keyframes jawn_overlay_dot {
+			0%, 100% { opacity: .65; transform: scale(.9); }
+			50% { opacity: 1; transform: scale(1.1); }
 		}
 		@keyframes jawn_overlay_pulse {
 			0%, 100% { opacity: .4; transform: scale(.98); }

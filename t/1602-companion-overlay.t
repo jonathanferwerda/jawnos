@@ -46,6 +46,11 @@ like($overlay, qr{persona_face\.js}, 'the overlay loads the same rig');
 like($overlay, qr{companion_overlay\.js}, 'the overlay loads its own mount and placement');
 like($overlay, qr{background: transparent}, 'the page is transparent');
 like($overlay, qr{filter: none}, 'the filtered SVG shadow is not paid for in the overlay');
+like($overlay, qr{jawn_overlay_listening::before}, 'the overlay has the WebUI listening dot');
+like($overlay, qr{jawn_overlay_listening::after}, 'the overlay has the WebUI listening ring');
+like($overlay, qr{jawn_overlay_hearing::before}, 'hearing turns the overlay dot orange');
+like($overlay, qr{\@keyframes jawn_overlay_dot}, 'the overlay dot carries the WebUI pulse');
+unlike($overlay, qr{content: "● Listening"}, 'the overlay has no text listening badge');
 
 my $js = read_file("$root/public/js/manager/companion_overlay.js");
 like($js, qr{function thejawnOverlayMount}, 'the overlay mounts the rig');
@@ -68,6 +73,7 @@ like($js, qr{window\.jawnRecorderSegment}, 'the recorded clip comes back to the 
 like($js, qr{/manager/dictate\?lang=en&punctuate=1}, 'the clip is transcribed by the Plat transcription role');
 like($js, qr{bridge\.heard}, 'the local transcript becomes the same Guide turn as a recognised phrase');
 like($js, qr{bridge\.fallback}, 'the ring and Stop label follow the recorder too');
+like($js, qr{bridge\.hearing}, 'the native ring follows the WebUI hearing state');
 
 my $companion = read_file("$root/public/js/manager/thejawn_companion.js");
 like($companion, qr{function jawnosCompanionOverlay}, 'the page can hand the face to the overlay');

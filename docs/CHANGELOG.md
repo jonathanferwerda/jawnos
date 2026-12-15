@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-15
 
+- v0.1.6052 - Android and GTK floating Jawn match the WebUI speech bubble and listening dot/ring
 - v0.1.6051 - downloads: the app release names 0.118.430 (jawnos-app-1428-0.118.430.apk)
 - v0.1.6050 - coding agent: add Guard/Off web_search and web_fetch tools
 - v0.1.6049 - downloads: the app release names 0.118.429 (jawnos-app-1427-0.118.429.apk)

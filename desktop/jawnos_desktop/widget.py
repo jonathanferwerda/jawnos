@@ -20,6 +20,7 @@ import gi
 import glob
 import json
 import logging
+import math
 import os
 import random
 import re
@@ -60,19 +61,85 @@ GAZE = 2.5
 GAZE_OFFSETS = [(0, 0), (-GAZE, 0), (GAZE, 0), (0, -GAZE), (0, GAZE),
                 (-GAZE, -GAZE), (GAZE, -GAZE), (-GAZE, GAZE), (GAZE, GAZE)]
 
+# The WebUI companion's palette and metrics (templates/manager.html.ep). The
+# bubble chrome, tail and listening ring/dot are drawn in Cairo with the same
+# geometry; these rules dress the native controls inside them.
+PANEL = "#1b1d21"
+PANEL_2 = "#272a30"
+LINE = "#3a3f47"
+INK = "#e9e6dc"
+CHAT_ME = "#2b4a33"
+CHAT_THEM = "#24394f"
+BUBBLE_W = 240
+BUBBLE_R = 12
+VOICE_YELLOW = (255, 212, 0)
+VOICE_ORANGE = (255, 140, 0)
+
 _CSS = """
 window { background-color: transparent; }
 #jawn_portrait { padding: 3px; border-radius: 52px; border: 3px solid transparent; }
-#jawn_portrait.listening { border-color: #ffd400; }
-#jawn_portrait.listening.pulse { border-color: #fff27a; }
-#jawn_portrait.hearing { border-color: #6fd3ff; }
-#jawn_dot { background: #ffd400; border: 1px solid #141414; border-radius: 50%;
-            box-shadow: 0 0 0 2px rgba(255,212,0,0.28); }
-#jawn_dot.pulse { background: #fff27a; }
-#jawn_bubble { background: rgba(22,22,22,0.96); color: #ededed;
-               border: 1px solid #555; border-radius: 12px;
-               padding: 8px 10px; font-size: 13px; }
+#jawn_bubble_text { color: #e9e6dc; font-size: 13px; }
+#jawn_bubble_open, #jawn_bubble_close {
+    min-width: 22px; min-height: 22px; padding: 0;
+    border-radius: 7px; border: 1px solid #3a3f47;
+    background-color: #272a30; background-image: none; box-shadow: none;
+    color: #e9e6dc; font-size: 14px;
+}
+#jawn_bubble_input {
+    background-color: #272a30; background-image: none; color: #e9e6dc;
+    border: 1px solid #3a3f47; border-radius: 8px;
+    padding: 4px 8px; font-size: 13px; min-height: 20px; box-shadow: none;
+}
+#jawn_bubble_ask, #jawn_bubble_more, #jawn_bubble_less {
+    padding: 3px 8px; min-height: 0; min-width: 0;
+    border-radius: 999px; border: 1px solid #3a3f47;
+    background-color: #272a30; background-image: none; box-shadow: none;
+    color: #e9e6dc; font-size: 12px;
+}
+#jawn_bubble_you, #jawn_bubble_reply {
+    padding: 4px 8px; border-radius: 9px; border: 1px solid #3a3f47;
+    color: #e9e6dc; font-size: 13px;
+}
+#jawn_bubble_you { background-color: #2b4a33; }
+#jawn_bubble_reply { background-color: #24394f; }
 """
+
+
+def hex_rgb(value):
+    value = str(value or "").lstrip("#")
+    if len(value) != 6:
+        return (0.0, 0.0, 0.0)
+    return tuple(int(value[i:i + 2], 16) / 255.0 for i in (0, 2, 4))
+
+
+def rounded_path(cr, x, y, w, h, radius):
+    r = max(0.0, min(radius, w / 2.0, h / 2.0))
+    cr.new_sub_path()
+    cr.arc(x + w - r, y + r, r, -math.pi / 2, 0)
+    cr.arc(x + w - r, y + h - r, r, 0, math.pi / 2)
+    cr.arc(x + r, y + h - r, r, math.pi / 2, math.pi)
+    cr.arc(x + r, y + r, r, math.pi, 3 * math.pi / 2)
+    cr.close_path()
+
+
+def ellipse_path(cr, cx, cy, rx, ry):
+    cr.save()
+    cr.translate(cx, cy)
+    cr.scale(max(0.001, rx), max(0.001, ry))
+    cr.arc(0, 0, 1, 0, 2 * math.pi)
+    cr.restore()
+    cr.close_path()
+
+
+def _keyframe(t, start, peak):
+    t = t - math.floor(t)
+    if t < 0.5:
+        u = t / 0.5
+        e = (1.0 - math.cos(math.pi * u)) / 2.0
+        return start + (peak - start) * e
+    u = (t - 0.5) / 0.5
+    e = (1.0 - math.cos(math.pi * u)) / 2.0
+    return peak + (start - peak) * e
 
 _SVG_VARS = {
     "thejawn-yellow": "#fbea00",
@@ -346,9 +413,12 @@ class FloatingJawn:
         self.last_error = ""
         self.state_loaded = False
         self.bubble_timer = 0
+        self.bubble_voice = False
         self.tap_timer = 0
         self.last_tap_at = 0.0
         self.dot = None
+        self.canvas = None
+        self.voice_started = 0.0
         self.drag = None
         self.drag_moved = False
         self.drag_speed = 0.0
@@ -439,70 +509,123 @@ class FloatingJawn:
         Gtk.StyleContext.add_provider_for_screen(
             screen, provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
 
+        # One transparent Cairo surface under the whole widget draws the
+        # WebUI's bubble chrome/tail and the listening ring/dot; the native
+        # widgets ride above it as the bubble's controls. The outer box stays
+        # the full window so the ring/glow/shadow have room in its margins.
         outer = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        self.canvas = outer
+        outer.connect("draw", self._draw_companion)
         window.add(outer)
         # The bubble and the face stand side by side. A bubble packed underneath
         # grows the window downward, off the bottom of the glass; one that opens
         # to the left or the right only uses room the screen already has.
-        self.row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        self.row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+        self.row.set_margin_start(16)
+        self.row.set_margin_end(16)
+        self.row.set_margin_top(16)
+        self.row.set_margin_bottom(16)
         outer.pack_start(self.row, False, False, 0)
 
-        # The bubble is the webui's bubble in brief: his last line above,
-        # the person's last line below, a one-line entry to type in, and the
-        # Ask / close pair. It stays hidden until a tap or a message.
-        self.bubble = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        # The exact WebUI bubble: top-right open/close, text or the last pair
+        # of chat bubbles, the full-width composer and the Ask/More/Less row.
+        # The card, border, shadow and tail are painted by _draw_companion.
+        self.bubble = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
         self.bubble.set_name("jawn_bubble")
-        self.bubble.set_size_request(FACE_W + 40, -1)
+        self.bubble.set_size_request(BUBBLE_W, -1)
+        self.bubble.set_valign(Gtk.Align.CENTER)
         self.bubble.set_no_show_all(True)
 
-        top = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=2)
-        top.set_halign(Gtk.Align.END)
-        self.bubble_ask = Gtk.Button(label="Ask")
-        self.bubble_ask.set_name("jawn_bubble_ask")
-        self.bubble_ask.set_relief(Gtk.ReliefStyle.NONE)
-        self.bubble_ask.connect("clicked", self._bubble_ask)
+        content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+        content.set_margin_start(13)
+        content.set_margin_end(13)
+        content.set_margin_top(11)
+        content.set_margin_bottom(11)
+        self.bubble_content = content
+        self.bubble.pack_start(content, True, True, 0)
+
+        self.bubble_top = Gtk.Box(
+            orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
+        self.bubble_top.set_halign(Gtk.Align.END)
+        self.bubble_top.set_margin_bottom(5)
+        self.bubble_open = Gtk.Button(label="\u2922")
+        self.bubble_open.set_name("jawn_bubble_open")
+        self.bubble_open.set_relief(Gtk.ReliefStyle.NONE)
+        self.bubble_open.set_size_request(24, 24)
+        self.bubble_open.set_tooltip_text("Open the Guide chat")
+        self.bubble_open.connect("clicked", self._bubble_open)
         self.bubble_close = Gtk.Button(label="\u00d7")
         self.bubble_close.set_name("jawn_bubble_close")
         self.bubble_close.set_relief(Gtk.ReliefStyle.NONE)
-        self.bubble_close.connect("clicked", lambda _b: self._hide_bubble())
-        top.pack_start(self.bubble_ask, False, False, 0)
-        top.pack_start(self.bubble_close, False, False, 0)
-        self.bubble.pack_start(top, False, False, 0)
+        self.bubble_close.set_size_request(24, 24)
+        self.bubble_close.connect("clicked", self._bubble_close)
+        self.bubble_top.pack_start(self.bubble_open, False, False, 0)
+        self.bubble_top.pack_start(self.bubble_close, False, False, 0)
+        content.pack_start(self.bubble_top, False, False, 0)
 
         self.bubble_text = Gtk.Label()
         self.bubble_text.set_name("jawn_bubble_text")
         self.bubble_text.set_line_wrap(True)
-        self.bubble_text.set_max_width_chars(20)
+        self.bubble_text.set_max_width_chars(26)
         self.bubble_text.set_xalign(0)
-        self.bubble.pack_start(self.bubble_text, False, False, 0)
+        content.pack_start(self.bubble_text, False, False, 0)
 
-        self.bubble_chat = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=3)
-        self.bubble_chat.set_no_show_all(True)
-        self.bubble_reply = Gtk.Label()
-        self.bubble_reply.set_name("jawn_bubble_reply")
-        self.bubble_reply.set_line_wrap(True)
-        self.bubble_reply.set_max_width_chars(20)
-        self.bubble_reply.set_xalign(0)
+        self.bubble_chat = Gtk.Box(
+            orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        self.bubble_chat.set_margin_bottom(6)
         self.bubble_you = Gtk.Label()
         self.bubble_you.set_name("jawn_bubble_you")
         self.bubble_you.set_line_wrap(True)
-        self.bubble_you.set_max_width_chars(20)
+        self.bubble_you.set_max_width_chars(24)
         self.bubble_you.set_xalign(1)
-        self.bubble_chat.pack_start(self.bubble_reply, False, False, 0)
+        self.bubble_you.set_halign(Gtk.Align.END)
+        self.bubble_reply = Gtk.Label()
+        self.bubble_reply.set_name("jawn_bubble_reply")
+        self.bubble_reply.set_line_wrap(True)
+        self.bubble_reply.set_max_width_chars(24)
+        self.bubble_reply.set_xalign(0)
+        self.bubble_reply.set_halign(Gtk.Align.START)
         self.bubble_chat.pack_start(self.bubble_you, False, False, 0)
-        self.bubble.pack_start(self.bubble_chat, False, False, 0)
+        self.bubble_chat.pack_start(self.bubble_reply, False, False, 0)
+        content.pack_start(self.bubble_chat, False, False, 0)
 
         self.bubble_input = Gtk.Entry()
         self.bubble_input.set_name("jawn_bubble_input")
-        self.bubble_input.set_placeholder_text("Ask")
+        self.bubble_input.set_placeholder_text("Ask Jawn\u2026")
+        self.bubble_input.set_margin_top(6)
         self.bubble_input.connect("activate", lambda _e: self._bubble_ask(None))
         self.bubble_input.connect("focus-in-event", lambda *a: self._bubble_interacted())
-        self.bubble.pack_start(self.bubble_input, False, False, 0)
+        content.pack_start(self.bubble_input, False, False, 0)
 
+        self.bubble_actions = Gtk.Box(
+            orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
+        self.bubble_actions.set_margin_top(6)
+        self.bubble_ask = Gtk.Button(label="Ask")
+        self.bubble_ask.set_name("jawn_bubble_ask")
+        self.bubble_ask.set_relief(Gtk.ReliefStyle.NONE)
+        self.bubble_ask.connect("clicked", self._bubble_ask)
+        self.bubble_more = Gtk.Button(label="More like this")
+        self.bubble_more.set_name("jawn_bubble_more")
+        self.bubble_more.set_relief(Gtk.ReliefStyle.NONE)
+        self.bubble_more.set_no_show_all(True)
+        self.bubble_less = Gtk.Button(label="Less often")
+        self.bubble_less.set_name("jawn_bubble_less")
+        self.bubble_less.set_relief(Gtk.ReliefStyle.NONE)
+        self.bubble_less.set_no_show_all(True)
+        self.bubble_actions.pack_start(self.bubble_ask, False, False, 0)
+        self.bubble_actions.pack_start(self.bubble_more, False, False, 0)
+        self.bubble_actions.pack_start(self.bubble_less, False, False, 0)
+        content.pack_start(self.bubble_actions, False, False, 0)
+
+        content.show_all()
+        self.bubble_chat.hide()
+        self.bubble_more.hide()
+        self.bubble_less.hide()
         self.bubble.hide()
 
         overlay = Gtk.Overlay()
         self.overlay = overlay
+        overlay.set_valign(Gtk.Align.CENTER)
         self.row.pack_start(overlay, False, False, 0)
 
         self.portrait = Gtk.EventBox()
@@ -521,20 +644,12 @@ class FloatingJawn:
         self.portrait.add(self.face)
         overlay.add(self.portrait)
 
-        # A small non-text listening dot, so the state is visible on him.
-        self.dot = Gtk.EventBox()
-        self.dot.set_name("jawn_dot")
-        self.dot.set_visible_window(True)
-        self.dot.set_size_request(10, 10)
-        self.dot.set_halign(Gtk.Align.END)
-        self.dot.set_valign(Gtk.Align.START)
-        self.dot.set_no_show_all(True)
-        self.dot.hide()
-        overlay.add_overlay(self.dot)
-
         # The bubble sits beside the face, on whichever side has room; showing
         # it grows the window sideways and `_anchor_face` keeps him still.
         self.row.pack_start(self.bubble, False, False, 0)
+        self.row.connect("size-allocate", lambda *_: self._queue_canvas())
+        self.bubble.connect("size-allocate", lambda *_: self._queue_canvas())
+        window.connect("size-allocate", lambda *_: self._queue_canvas())
 
         self.window = window
         left, top, self.spots, manual = read_layout()
@@ -550,6 +665,152 @@ class FloatingJawn:
         if self.desktop_pid:
             self.desktop_timer = GLib.timeout_add(2000, self._watch_desktop)
         threading.Thread(target=self._poll_loop, daemon=True).start()
+
+    # ---- the WebUI's bubble and listening view in Cairo ------------------
+
+    def _queue_canvas(self):
+        if self.canvas is not None:
+            self.canvas.queue_draw()
+
+    def _widget_rect(self, widget):
+        if widget is None or self.canvas is None:
+            return None
+        alloc = widget.get_allocation()
+        if alloc.width <= 0 or alloc.height <= 0:
+            return None
+        try:
+            pos = widget.translate_coordinates(self.canvas, 0, 0)
+        except Exception:
+            return None
+        if not pos:
+            return None
+        if len(pos) == 3:
+            ok, x, y = pos
+            if not ok:
+                return None
+        else:
+            x, y = pos[0], pos[1]
+        return float(x), float(y), float(alloc.width), float(alloc.height)
+
+    def _draw_companion(self, _widget, cr):
+        self._draw_bubble_chrome(cr)
+        self._draw_voice_view(cr)
+        return False
+
+    @staticmethod
+    def _triangle(cr, points):
+        cr.move_to(points[0][0], points[0][1])
+        cr.line_to(points[1][0], points[1][1])
+        cr.line_to(points[2][0], points[2][1])
+        cr.close_path()
+
+    def _draw_bubble_chrome(self, cr):
+        if not self.bubble or not self.bubble.get_visible():
+            return
+        rect = self._widget_rect(self.bubble)
+        if rect is None:
+            return
+        x, y, w, h = rect
+        # WebUI box-shadow: 0 6px 18px rgba(0,0,0,.3), drawn as soft layers.
+        for spread, alpha in ((12, 0.035), (9, 0.045), (6, 0.06), (3, 0.075)):
+            rounded_path(cr, x - spread, y + 6 - spread,
+                         w + spread * 2, h + spread * 2, BUBBLE_R + spread)
+            cr.set_source_rgba(0, 0, 0, alpha)
+            cr.fill()
+        # border: 2px solid --line, radius 12, background --panel.
+        rounded_path(cr, x + 1, y + 1, w - 2, h - 2, BUBBLE_R - 1)
+        cr.set_source_rgb(*hex_rgb(PANEL))
+        cr.fill_preserve()
+        cr.set_source_rgb(*hex_rgb(LINE))
+        cr.set_line_width(2)
+        cr.stroke()
+
+        side = getattr(self, "bubble_side", "right") or "right"
+        face = self._widget_rect(self.portrait)
+        if side in ("right", "left"):
+            ay = (face[1] + face[3] * 0.62) if face else (y + h / 2.0)
+            ay = max(y + 18, min(y + h - 18, ay))
+            if side == "right":
+                # Bubble right of the face: tail on the left, pointing at him.
+                border = ((x - 14, ay), (x, ay - 10), (x, ay + 10))
+                fill = ((x - 12, ay), (x + 2, ay - 10), (x + 2, ay + 10))
+            else:
+                border = ((x + w + 14, ay), (x + w, ay - 10), (x + w, ay + 10))
+                fill = ((x + w + 12, ay), (x + w - 2, ay - 10),
+                        (x + w - 2, ay + 10))
+        else:
+            ax = (face[0] + face[2] / 2.0) if face else (x + w / 2.0)
+            ax = max(x + 18, min(x + w - 18, ax))
+            if side == "above":
+                border = ((ax, y + h + 14), (ax - 10, y + h), (ax + 10, y + h))
+                fill = ((ax, y + h + 12), (ax - 10, y + h - 2),
+                        (ax + 10, y + h - 2))
+            else:
+                border = ((ax, y - 14), (ax - 10, y), (ax + 10, y))
+                fill = ((ax, y - 12), (ax - 10, y + 2), (ax + 10, y + 2))
+        self._triangle(cr, border)
+        cr.set_source_rgb(*hex_rgb(LINE))
+        cr.fill()
+        self._triangle(cr, fill)
+        cr.set_source_rgb(*hex_rgb(PANEL))
+        cr.fill()
+
+    def _draw_voice_view(self, cr):
+        if not self.listening or self.portrait is None:
+            return
+        rect = self._widget_rect(self.portrait)
+        if rect is None:
+            return
+        px, py, pw, ph = rect
+        elapsed = max(0.0, time.monotonic() - (self.voice_started or 0.0))
+        hearing = bool(self.capturing)
+        # Ring (::after): inset -7px, 2px solid, 50% radius, pulse 1.8s (.55s
+        # while hearing), opacity .4 -> 1, scale .98 -> 1.04.
+        rdur = 0.55 if hearing else 1.8
+        r_alpha = _keyframe(elapsed / rdur, 0.4, 1.0)
+        r_scale = _keyframe(elapsed / rdur, 0.98, 1.04)
+        rcol = VOICE_ORANGE if hearing else VOICE_YELLOW
+        rr, rg, rb = (rcol[0] / 255.0, rcol[1] / 255.0, rcol[2] / 255.0)
+        cx, cy = px + pw / 2.0, py + ph / 2.0
+        rx, ry = pw / 2.0 + 6.0, ph / 2.0 + 6.0
+        cr.save()
+        cr.translate(cx, cy)
+        cr.scale(r_scale, r_scale)
+        cr.translate(-cx, -cy)
+        layers = ((20, 0.12), (12, 0.17), (6, 0.24)) if hearing else (
+            (16, 0.08), (10, 0.13), (5, 0.20))
+        for lw, factor in layers:
+            ellipse_path(cr, cx, cy, rx, ry)
+            cr.set_source_rgba(rr, rg, rb, r_alpha * factor)
+            cr.set_line_width(lw)
+            cr.stroke()
+        ellipse_path(cr, cx, cy, rx, ry)
+        cr.set_source_rgba(rr, rg, rb, r_alpha)
+        cr.set_line_width(2)
+        cr.stroke()
+        cr.restore()
+
+        # Dot (::before): 12px outer at top -2px/right -2px, yellow (orange
+        # while hearing), pulse 1.8s, opacity .65 -> 1, scale .9 -> 1.1.
+        d_alpha = _keyframe(elapsed / 1.8, 0.65, 1.0)
+        d_scale = _keyframe(elapsed / 1.8, 0.9, 1.1)
+        dcol = VOICE_ORANGE if hearing else VOICE_YELLOW
+        dr, dg, db = (dcol[0] / 255.0, dcol[1] / 255.0, dcol[2] / 255.0)
+        dcx, dcy = px + pw - 4.0, py + 4.0
+        cr.save()
+        cr.translate(dcx, dcy)
+        cr.scale(d_scale, d_scale)
+        cr.translate(-dcx, -dcy)
+        ellipse_path(cr, dcx, dcy, 8, 8)
+        cr.set_source_rgba(1.0, 212 / 255.0, 0.0, 0.28 * d_alpha)
+        cr.fill()
+        ellipse_path(cr, dcx, dcy, 6, 6)
+        cr.set_source_rgb(20 / 255.0, 20 / 255.0, 20 / 255.0)
+        cr.fill()
+        ellipse_path(cr, dcx, dcy, 5, 5)
+        cr.set_source_rgba(dr, dg, db, d_alpha)
+        cr.fill()
+        cr.restore()
 
     def _place(self):
         screen = self.window.get_screen()
@@ -774,12 +1035,12 @@ class FloatingJawn:
         return 5000, 10000
 
     def _start_animation_timers(self):
+        if self.listening:
+            self._start_pulse()
         if self.status == "idle":
             return
         self._schedule_blink()
         self._start_pointer_listener()
-        if self.status == "active" and self.listening:
-            self._start_pulse()
 
     def _start_pointer_listener(self):
         """Prefer a real pointer listener; fall back to a slow poll."""
@@ -854,40 +1115,26 @@ class FloatingJawn:
         return False
 
     def _pulse(self):
-        if (not self.listening or not self.window
-                or self.status != "active"):
+        if not self.listening or not self.window:
             self.pulse_timer = 0
+            self._queue_canvas()
             return False
-        if self.capturing:
-            self.pulse_on = False
-            self.portrait.get_style_context().remove_class("pulse")
-            return True
-        self.pulse_on = not self.pulse_on
-        if self.pulse_on:
-            self.portrait.get_style_context().add_class("pulse")
-            if self.dot:
-                self.dot.get_style_context().add_class("pulse")
-        else:
-            self.portrait.get_style_context().remove_class("pulse")
-            if self.dot:
-                self.dot.get_style_context().remove_class("pulse")
+        self._queue_canvas()
         return True
 
     def _start_pulse(self):
-        if self.status != "active":
-            return
         if not self.pulse_timer:
-            self.pulse_timer = GLib.timeout_add(900, self._pulse)
+            if not self.voice_started:
+                self.voice_started = time.monotonic()
+            self.pulse_timer = GLib.timeout_add(33, self._pulse)
+        self._queue_canvas()
 
     def _stop_pulse(self):
         if self.pulse_timer:
             GLib.source_remove(self.pulse_timer)
             self.pulse_timer = 0
         self.pulse_on = False
-        if self.portrait:
-            self.portrait.get_style_context().remove_class("pulse")
-        if self.dot:
-            self.dot.get_style_context().remove_class("pulse")
+        self._queue_canvas()
 
     # ---- drag and clicks -------------------------------------------------
 
@@ -1060,11 +1307,12 @@ class FloatingJawn:
         if not self.listening:
             self.show_bubble("I am not listening.")
         elif self.capturing:
-            self.show_bubble("I heard you\u2026")
+            self.show_bubble("I heard you\u2026", voice=True)
         elif self.last_reply:
-            self.show_bubble(self.last_reply)
+            self.show_bubble(self.last_reply, voice=True)
         else:
-            self.show_bubble('Listening for \u201c%s\u201d.' % self.mode_label)
+            self.show_bubble('Listening for \u201c%s\u201d.' % self.mode_label,
+                             voice=True)
 
     def _menu_spec(self):
         """The shared menu the page companion reads too.
@@ -1299,7 +1547,8 @@ class FloatingJawn:
             self.set_state(listening, bool(wake.get("capturing")),
                            bool(wake.get("busy")))
             if listening:
-                self.show_bubble('Listening for \u201c%s\u201d.' % self.mode_label)
+                self.show_bubble('Listening for \u201c%s\u201d.' % self.mode_label,
+                                 voice=True)
             else:
                 self.show_bubble("I am not listening.")
         else:
@@ -1530,30 +1779,23 @@ class FloatingJawn:
     # ---- state -----------------------------------------------------------
 
     def set_state(self, listening, capturing, busy):
+        was_listening = self.listening
         self.listening = bool(listening)
         self.capturing = bool(capturing) if self.listening else False
         self._apply_face()
         if not self.listening:
-            self.portrait.get_style_context().remove_class("listening")
-            self.portrait.get_style_context().remove_class("hearing")
-            if self.dot:
-                self.dot.hide()
             self._stop_pulse()
+            self.voice_started = 0.0
+            self._queue_canvas()
             return
-        self.portrait.get_style_context().add_class("listening")
-        if self.dot:
-            self.dot.show()
+        if not was_listening or not self.voice_started:
+            self.voice_started = time.monotonic()
         self._start_pulse()
-        if self.capturing:
-            self.portrait.get_style_context().add_class("hearing")
-        elif busy:
-            self.portrait.get_style_context().remove_class("hearing")
-        else:
-            self.portrait.get_style_context().remove_class("hearing")
+        self._queue_canvas()
 
     def _bubble_fits(self, side, face_x, width):
         """Does the bubble have room on this side of the face right now?"""
-        need = FACE_W + 40 + 12
+        need = FACE_W + BUBBLE_W + 12
         if not width:
             return True
         if side == "right":
@@ -1598,6 +1840,7 @@ class FloatingJawn:
         except Exception:
             pass
         self.bubble_side = side
+        self._queue_canvas()
         if was_visible and was and was != side and pos and not self.drag:
             # Mid-drag the motion handler anchors the face itself; a second
             # correction here would move it twice, a bubble width off.
@@ -1637,19 +1880,39 @@ class FloatingJawn:
             self.bubble_timer = GLib.timeout_add_seconds(10, self._hide_bubble)
         return False
 
-    def show_bubble(self, text, seconds=10):
+    def _sync_bubble_parts(self):
+        """Show the same controls the WebUI bubble shows in this mode."""
+        self.bubble_top.show()
+        self.bubble_open.show()
+        self.bubble_close.show()
+        self.bubble_ask.show()
+        self.bubble_more.hide()
+        self.bubble_less.hide()
+        if self.bubble_voice:
+            self.bubble_input.hide()
+            self.bubble_actions.hide()
+        else:
+            self.bubble_input.show()
+            self.bubble_actions.show()
+
+    def _sync_chat_labels(self):
+        self.bubble_you.set_visible(bool(self.bubble_you.get_text().strip()))
+        self.bubble_reply.set_visible(bool(self.bubble_reply.get_text().strip()))
+
+    def show_bubble(self, text, seconds=10, voice=False):
         text = str(text or "").strip()
         if not text:
             self._hide_bubble()
             return
         self._bubble_side()
         face = self._face_screen_pos()
+        self.bubble_voice = bool(voice)
         self.bubble_text.set_text(text)
         self.bubble_text.show()
         self.bubble_chat.hide()
-        self.bubble_input.hide()
-        self.bubble_ask.hide()
+        self._sync_bubble_parts()
         self.bubble.show()
+        self._queue_canvas()
         if face:
             GLib.timeout_add(30, self._anchor_face, face[0], face[1])
         if self.bubble_timer:
@@ -1658,7 +1921,7 @@ class FloatingJawn:
             max(1, int(seconds or 10)), self._hide_bubble)
 
     def show_chat_bubble(self):
-        """Open the bubble in chat mode: last pair, the entry, Ask and close.
+        """Open the bubble in chat mode: last pair, the entry, actions, close.
 
         This is the webui's .thejawn_bubble_chat in brief, and it is what a
         single tap on the face now opens instead of a status line. The idle
@@ -1667,13 +1930,14 @@ class FloatingJawn:
         """
         self._bubble_side()
         face = self._face_screen_pos()
+        self.bubble_voice = False
         self.bubble_text.set_text("")
         self.bubble_text.hide()
-        self.bubble_chat.show_all()
-        self.bubble_input.show()
-        self.bubble_ask.show()
-        self.bubble_close.show()
+        self._sync_chat_labels()
+        self.bubble_chat.show()
+        self._sync_bubble_parts()
         self.bubble.show()
+        self._queue_canvas()
         if face:
             GLib.timeout_add(30, self._anchor_face, face[0], face[1])
         try:
@@ -1682,9 +1946,11 @@ class FloatingJawn:
             pass
 
     def set_chat_turns(self, you="", reply=""):
-        """The last two turns: his answer above, the person's line below."""
-        self.bubble_reply.set_text(str(reply or "").strip())
+        """The last two turns: the person's line and his answer, as webui."""
         self.bubble_you.set_text(str(you or "").strip())
+        self.bubble_reply.set_text(str(reply or "").strip())
+        self._sync_chat_labels()
+        self._queue_canvas()
 
     def _bubble_ask(self, _button):
         """Ask takes the entry text and posts it to the guide, like the webui."""
@@ -1696,8 +1962,13 @@ class FloatingJawn:
         if not said:
             return
         self.bubble_input.set_text("")
+        self.bubble_voice = False
+        self.bubble_text.hide()
         self.set_chat_turns(you=said, reply="Thinking\u2026")
-        self.bubble_chat.show_all()
+        self.bubble_chat.show()
+        self._sync_bubble_parts()
+        self.bubble.show()
+        self._queue_canvas()
         self._ask_guide(said)
 
     def _ask_guide(self, said):
@@ -1722,14 +1993,27 @@ class FloatingJawn:
             def write():
                 self.last_reply = text
                 self.set_chat_turns(you=said, reply=text)
-                self.bubble_chat.show_all()
+                self.bubble_chat.show()
                 if self.bubble.get_visible():
                     face = self._face_screen_pos()
                     if face:
                         GLib.timeout_add(30, self._anchor_face, face[0], face[1])
+                    self._queue_canvas()
                 return False
             GLib.idle_add(write)
         threading.Thread(target=work, daemon=True).start()
+
+    def _bubble_open(self, *_args):
+        """The open icon hands off to the Guide chat, like the WebUI's ⤢."""
+        self._hide_bubble()
+        self._open_chat()
+
+    def _bubble_close(self, *_args):
+        """The cross stops a listening turn, else just puts the bubble away."""
+        if self.listening:
+            self._toggle_listening()
+            return
+        self._hide_bubble()
 
     def _hide_bubble(self):
         self.bubble_timer = 0
@@ -1737,6 +2021,7 @@ class FloatingJawn:
             return False
         face = self._face_screen_pos()
         self.bubble.hide()
+        self._queue_canvas()
         if face:
             GLib.timeout_add(30, self._anchor_face, face[0], face[1])
         return False
@@ -1750,12 +2035,13 @@ class FloatingJawn:
         self.mode_label = str(data.get("mode_label") or self.mode_label or "Hey Jawn")
         self.set_state(listening, capturing, busy)
         if listening and not self.was_listening and not self.bubble.get_visible():
-            self.show_bubble('Listening for \u201c%s\u201d.' % self.mode_label, 10)
+            self.show_bubble('Listening for \u201c%s\u201d.' % self.mode_label, 10,
+                             voice=True)
         self.was_listening = listening
         if capturing and not self.was_capturing:
-            self.show_bubble("I heard you\u2026")
+            self.show_bubble("I heard you\u2026", voice=True)
         elif busy and not self.was_busy and not capturing:
-            self.show_bubble("Thinking\u2026")
+            self.show_bubble("Thinking\u2026", voice=bool(listening))
         self.was_capturing = capturing
         self.was_busy = busy
         heard = str(data.get("last_heard") or "")
@@ -1769,7 +2055,7 @@ class FloatingJawn:
         elif error and error != self.last_error:
             text = error
         if text and not capturing and self.state_loaded:
-            self.show_bubble(text)
+            self.show_bubble(text, voice=bool(listening))
         self.last_heard = heard
         self.last_reply = reply
         self.last_error = error
