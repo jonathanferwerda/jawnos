@@ -814,6 +814,10 @@ sub action_9480 {
 	my $texture = $c->param('texture') // '';
 	$texture = '' unless grep { $_ eq $texture } @gb::textures;
 	my $wallpaper = &subs::theme_safe_wallpaper($c->param('wallpaper'));
+	if ($c->param('use_current_wallpaper')) {
+		my $current = &subs::wallpaper_current_for_theme();
+		$wallpaper = $current if length $current;
+	}
 	my $font = &subs::theme_safe_font($c->param('font'));
 	my $corner = &subs::theme_safe_corner($c->param('corner'));
 	# The broad colour strokes a theme may carry: its desktop background,

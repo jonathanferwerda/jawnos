@@ -1417,6 +1417,27 @@ sub wallpaper_pick {
 	return { value => 'plain', kind => 'plain', opacity => $opacity + 0 };
 }
 
+# The picture currently on the desk as a wallpaper a theme may store. Resolves
+# the active Display choice (including the theme's own picture and shuffle's
+# current pick) to landscape:..., house:... or plain, so saving a theme can
+# take the background the person already has loaded.
+sub wallpaper_current_for_theme {
+	my $device = shift;
+	my $pick = eval { &wallpaper_pick($device) } || {};
+	return '' unless ref $pick eq 'HASH';
+	my $value = $pick->{'value'} // '';
+	return &theme_safe_wallpaper($value) if $value =~ /^(?:landscape|house):/;
+	if (($pick->{'kind'} // '') eq 'landscape' && length($pick->{'file'} // '')) {
+		return &theme_safe_wallpaper('landscape:' . $pick->{'file'});
+	}
+	if (($pick->{'kind'} // '') eq 'house' && ref $pick->{'house'} eq 'HASH') {
+		my $uuid = $pick->{'house'}->{'uuid'} // '';
+		return &theme_safe_wallpaper('house:' . $uuid) if length $uuid;
+	}
+	return 'plain' if ($pick->{'kind'} // '') eq 'plain';
+	return '';
+}
+
 # A misc setting that names a folder on this machine. The configure panel's Me
 # tab writes the signatorial row, but the class row is shared by machines that
 # are not alike - a laptop and a tablet are both 'computer' - and a recording,

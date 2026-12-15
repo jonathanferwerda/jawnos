@@ -1,4 +1,4 @@
-# tests-for: lib/JawnOS/Domain/Contrast.pm lib/JawnOS/Domain/Render.pm lib/JawnOS/Controller/manager_configure.pm templates/configure/misc_setting_list.html.ep templates/layouts/manager.html.ep public/js/universal/05_theme_ink_icon_swap.js public/js/manager/configure/03_platform_misc.js
+# tests-for: lib/JawnOS/Domain/Contrast.pm lib/JawnOS/Domain/Name.pm lib/JawnOS/Domain/Loader.pm lib/JawnOS/Domain/Render.pm lib/JawnOS/Controller/manager_configure.pm perl/help/topics_features.pl templates/configure/misc_setting_list.html.ep templates/layouts/manager.html.ep public/js/universal/05_theme_ink_icon_swap.js public/js/manager/configure/03_platform_misc.js
 # covers:    Misc no longer shows the 22 individual per-surface colour chips at
 #            the bottom of each device block; a theme is edited with broad
 #            colour strokes instead - background, panels, windows and accent -
@@ -19,6 +19,7 @@ use JawnOSTest;
 # Load the lazy domain module first: its own subs would otherwise replace the
 # stubs below.
 &subs::contrast_ink('#000000');
+subs::preload('wallpaper_current_for_theme');
 
 # --- a custom theme's broad strokes drive its bundle and paint --------------
 {
@@ -55,6 +56,20 @@ use JawnOSTest;
 		'app surfaces cycle through the custom palette');
 	is(&subs::theme_surface_colour('manager'), $custom->{'palette'}[2],
 		'including the manager background');
+}
+
+# --- the loaded background becomes the saved theme's wallpaper --------------
+{
+	no warnings 'redefine';
+	local *subs::wallpaper_pick = sub { return { value => 'shuffle', kind => 'landscape', file => 'astronomy-01-andromeda.jpg' } };
+	is(&subs::wallpaper_current_for_theme(), 'landscape:astronomy-01-andromeda.jpg',
+		'the currently loaded landscape/shuffled picture becomes a theme wallpaper value');
+	local *subs::wallpaper_pick = sub { return { value => 'house:abc123', kind => 'house', house => { uuid => 'abc123' } } };
+	is(&subs::wallpaper_current_for_theme(), 'house:abc123',
+		'a loaded house picture keeps its catalog id');
+	local *subs::wallpaper_pick = sub { return { value => 'theme', kind => 'plain' } };
+	is(&subs::wallpaper_current_for_theme(), 'plain',
+		'a desk with no picture saves plain');
 }
 
 # --- the panel offers broad strokes, not the per-surface chip list ----------
@@ -95,5 +110,38 @@ like($theme_js, qr/function jawnosThemeChromeApply\(chrome\)/,
 like($theme_js, qr/if \(bundle\.custom\) \{ jawnosThemeChromeApply\(bundle\);/,
 	'and a pushed custom bundle carries them too');
 unlike($js, qr/data-misc-colour/, 'the old chip stored-colour bookkeeping is gone');
+
+# --- the editor previews unsaved strokes and reverts on cancel/leave --------
+like($tpl, qr/function jawnosThemePreviewSnapshot\(\)/,
+	'the editor snapshots the chosen theme before previewing');
+like($tpl, qr/function jawnosThemePreviewApply\(\)/,
+	'and repaints the desk from the unsaved strokes');
+like($tpl, qr/function jawnosThemePreviewRestore\(\)/,
+	'with a restore path for the snapshot');
+like($tpl, qr/jawnosThemePreviewState = jawnosThemePreviewSnapshot\(\);/,
+	'opening the editor arms the preview');
+like($tpl, qr/'#theme_background, #theme_panel, #theme_window, #theme_accent, #theme_accent_auto', function \(\) \{\s*jawnosThemePreviewQueue\(\);/s,
+	'editing a stroke queues a live preview');
+like($tpl, qr/\$\('#theme_cancel'\)[^\n]*\n\t\tjawnosThemePreviewRestore\(\);/s,
+	'Cancel restores the chosen theme');
+like($tpl, qr/off\('click\.themeui-leave', '\.configure_toggle'\)/,
+	'leaving the Misc tab reverts the preview');
+like($tpl, qr/off\('click\.themeui-close', '\.close_button'\)/,
+	'closing Configure reverts the preview');
+like($tpl, qr/jawnosThemePreviewState = null;/,
+	'a successful save keeps the painted result instead of reverting it');
+like($tpl, qr/use_current_wallpaper: use_current_wallpaper,/,
+	'saving a theme without changing its wallpaper choice sends the loaded background as its wallpaper');
+like($save_pm, qr/if \(\$c->param\('use_current_wallpaper'\)\)/,
+	'the save route accepts the loaded-background flag');
+like($save_pm, qr/my \$current = &subs::wallpaper_current_for_theme\(\);/,
+	'and resolves the picture currently on the desk for the theme');
+my $name_pm = read_file("$root/lib/JawnOS/Domain/Name.pm");
+like($name_pm, qr/sub wallpaper_current_for_theme \{/,
+	'the wallpaper helper lives beside wallpaper_pick');
+like($name_pm, qr/return &theme_safe_wallpaper\('landscape:' \. \$pick->\{'file'\}\);/,
+	'it turns the loaded picture into a theme-safe landscape value');
+like($name_pm, qr/return 'plain' if \(\$pick->\{'kind'\} \/\/ ''\) eq 'plain';/,
+	'and keeps a plain background plain');
 
 done_testing();

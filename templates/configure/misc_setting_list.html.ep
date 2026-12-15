@@ -872,19 +872,128 @@
 		}
 		return '#' + m[1].toLowerCase();
 	}
+	function jawnosThemeHex(v) {
+		var m = /^#?([0-9a-fA-F]{6})$/.exec('' + (v || ''));
+		if (!m) { return null; }
+		var n = parseInt(m[1], 16);
+		return { hex: '#' + m[1].toLowerCase(), r: (n >> 16) & 255, g: (n >> 8) & 255, b: n & 255 };
+	}
+	function jawnosThemeIsDark(hex) {
+		var c = jawnosThemeHex(hex);
+		if (!c) { return false; }
+		return (0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b) / 255 < 0.5;
+	}
+	function jawnosThemeAccentFor(bg, scheme) {
+		var palette = jawnos_colour_schemes[scheme] || jawnos_colour_schemes['Graphite'] || [];
+		if (!palette.length) { return '#3b7ddd'; }
+		var dark = jawnosThemeIsDark(bg);
+		return (dark ? (palette[5] || palette[4]) : (palette[4] || palette[5])) || '#3b7ddd';
+	}
 	function jawnosThemeColourDefaults(scheme) {
 		var palette = jawnos_colour_schemes[scheme] || jawnos_colour_schemes['Graphite'] || [];
 		if (!palette.length) { palette = ['#f5f5f7', '#e8e8ed', '#d2d2d7', '#aeaeb2', '#8e8e93', '#6e6e73']; }
 		var bg = palette[2] || '#d2d2d7';
 		var window_colour = palette[3] || bg;
-		var m = /^#?([0-9a-fA-F]{6})$/.exec(bg);
-		var dark = false;
-		if (m) {
-			var n = parseInt(m[1], 16), r = (n >> 16) & 255, g = (n >> 8) & 255, b = n & 255;
-			dark = (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255 < 0.5;
+		return { background: bg, panel: jawnosThemePanelFor(bg), window: window_colour, accent: jawnosThemeAccentFor(bg, scheme) };
+	}
+	// Mirror the server's _theme_custom_chrome/_theme_custom_palette maths so an
+	// unsaved stroke preview matches what saving the theme will render.
+	function jawnosThemeChromeFromStrokes(bg, panel_in, window_in) {
+		var base = jawnosThemeHex(bg);
+		if (!base) { return null; }
+		if (typeof jawnosRgbToHsl !== 'function' || typeof jawnosHslToHex !== 'function') { return null; }
+		var hsl = jawnosRgbToHsl(base.r, base.g, base.b);
+		var lum = (0.2126 * base.r + 0.7152 * base.g + 0.0722 * base.b) / 255;
+		var tint = hsl[1] < 0.18 ? hsl[1] : 0.18;
+		var p = jawnosThemeHex(panel_in);
+		var panel = p ? p.hex : jawnosHslToHex(hsl[0], tint, lum < 0.5 ? 0.16 : 0.88);
+		var pc = jawnosThemeHex(panel);
+		var phsl = jawnosRgbToHsl(pc.r, pc.g, pc.b);
+		var ptint = phsl[1] < 0.18 ? phsl[1] : 0.18;
+		var face_dark = p ? (phsl[2] < 0.5 ? 1 : 0) : (lum < 0.5 ? 1 : 0);
+		var panel2, line;
+		if (p) {
+			var l2 = face_dark ? phsl[2] + 0.07 : phsl[2] - 0.08;
+			var ll = face_dark ? phsl[2] + 0.16 : phsl[2] - 0.22;
+			l2 = Math.max(0.05, Math.min(0.95, l2));
+			ll = Math.max(0.05, Math.min(0.95, ll));
+			panel2 = jawnosHslToHex(phsl[0], ptint, l2);
+			line = jawnosHslToHex(phsl[0], ptint, ll);
 		}
-		var accent = dark ? (palette[5] || palette[4]) : (palette[4] || palette[5]);
-		return { background: bg, panel: jawnosThemePanelFor(bg), window: window_colour, accent: accent || '#3b7ddd' };
+		else {
+			panel2 = jawnosHslToHex(hsl[0], tint, face_dark ? 0.23 : 0.80);
+			line = jawnosHslToHex(hsl[0], tint, face_dark ? 0.32 : 0.66);
+		}
+		var w = jawnosThemeHex(window_in);
+		var window_colour = w ? w.hex : jawnosHslToHex(hsl[0], tint, lum < 0.5 ? 0.24 : 0.96);
+		return {
+			panel: panel, panel_2: panel2, window: window_colour, line: line,
+			ink: face_dark ? '#e6e6e6' : '#111417',
+			ink_muted: face_dark ? '#9a9a9a' : '#5b6169'
+		};
+	}
+	// Live preview while the editor is open and unsaved. Snapshot the applied
+	// theme's inline paint once, then repaint the body vars from the editor's
+	// current strokes on every change; Cancel, leaving Misc or closing Configure
+	// restores the snapshot so nothing unsaved sticks to the desk.
+	var jawnosThemePreviewState = null;
+	var jawnosThemePreviewTimer = null;
+	var jawnosThemeEditorWallpaperInitial = '';
+	var jawnosThemePreviewVars = ['--ink', '--ink-muted', '--panel', '--panel-2', '--window', '--line', '--accent', '--accent-soft', '--accent-line', '--accent-ink'];
+	function jawnosThemePreviewSnapshot() {
+		var style = document.body.style;
+		var vars = {};
+		$.each(jawnosThemePreviewVars, function (i, p) { vars[p] = style.getPropertyValue(p); });
+		return {
+			background: style.backgroundColor,
+			vars: vars,
+			dark: $('body').hasClass('dark_theme'),
+			appt: $('body').attr('data-appt-theme')
+		};
+	}
+	function jawnosThemePreviewRestore() {
+		if (jawnosThemePreviewTimer) { clearTimeout(jawnosThemePreviewTimer); jawnosThemePreviewTimer = null; }
+		if (!jawnosThemePreviewState) { return; }
+		var snap = jawnosThemePreviewState;
+		jawnosThemePreviewState = null;
+		var style = document.body.style;
+		if (snap.background) { style.backgroundColor = snap.background; }
+		else { style.removeProperty('background-color'); }
+		$.each(snap.vars, function (p, v) {
+			if (v) { style.setProperty(p, v); }
+			else { style.removeProperty(p); }
+		});
+		$('body').toggleClass('dark_theme', !!snap.dark);
+		if (snap.appt === undefined) { $('body').removeAttr('data-appt-theme'); }
+		else { $('body').attr('data-appt-theme', snap.appt); }
+		if (typeof jawnosThemeLayoutRepaint === 'function') { jawnosThemeLayoutRepaint(); }
+	}
+	function jawnosThemePreviewApply() {
+		if (!jawnosThemePreviewState) { return; }
+		var scheme = $('#theme_scheme').val();
+		var defaults = jawnosThemeColourDefaults(scheme);
+		var bg = $('#theme_background').val() || defaults.background;
+		var panel = $('#theme_panel').val();
+		var window_colour = $('#theme_window').val();
+		var accent = $('#theme_accent_auto').is(':checked')
+			? jawnosThemeAccentFor(bg, scheme)
+			: ($('#theme_accent').val() || defaults.accent);
+		var chrome = jawnosThemeChromeFromStrokes(bg, panel, window_colour);
+		var suppress = window.jawnos_theme_suppress_icon_reload;
+		window.jawnos_theme_suppress_icon_reload = true;
+		$('body').css('background-color', bg);
+		if (typeof jawnosApplyInk === 'function') { jawnosApplyInk(accent, false); }
+		window.jawnos_theme_suppress_icon_reload = suppress;
+		if (chrome && typeof jawnosThemeChromeApply === 'function') { jawnosThemeChromeApply(chrome); }
+		if (typeof jawnosThemeLayoutRepaint === 'function') { jawnosThemeLayoutRepaint(); }
+	}
+	function jawnosThemePreviewQueue() {
+		if (!jawnosThemePreviewState) { return; }
+		if (jawnosThemePreviewTimer) { clearTimeout(jawnosThemePreviewTimer); }
+		jawnosThemePreviewTimer = setTimeout(function () {
+			jawnosThemePreviewTimer = null;
+			jawnosThemePreviewApply();
+		}, 0);
 	}
 	function themeCardRender(slug, theme) {
 		var card = $('<div class="theme_card"></div>').attr({ role: 'button', tabindex: '0' }).attr('theme_slug', slug || '');
@@ -910,6 +1019,7 @@
 		return card;
 	}
 	function themeEditorOpen(slug) {
+		jawnosThemePreviewRestore();
 		var t = jawnos_themes[slug] || {};
 		var dev = themePanelDevice();
 		var scheme = t.scheme || (slug ? 'Blue' : ($('#colour_scheme').val() || 'Blue'));
@@ -924,6 +1034,7 @@
 		$('#theme_cursor_set').val(t.cursor_set || (slug ? '' : ($('.misc_setting[setting="cursor_set"][device="' + dev + '"]').val() || '')));
 		$('#theme_texture').val(t.texture || (slug ? '' : ($('.misc_setting[setting="texture"][device="' + dev + '"]').val() || '')));
 		$('#theme_wallpaper').val(t.wallpaper || '');
+		jawnosThemeEditorWallpaperInitial = $('#theme_wallpaper').val() || '';
 		$('#theme_font').val(t.font || (slug ? '' : ($('.misc_setting[setting="title_font"][device="' + dev + '"]').val() || '')));
 		$('#theme_corner').val(parseInt(t.corner, 10) || 10);
 		var raw_accent = (t.accent || '').replace(/^#/, '');
@@ -934,6 +1045,7 @@
 		$('#theme_editor h3').text(slug && !t.builtin ? jawnos_theme_labels.edit_theme : jawnos_theme_labels.new_theme);
 		$('#theme_status').text('');
 		$('#theme_editor').show();
+		jawnosThemePreviewState = jawnosThemePreviewSnapshot();
 		$('#theme_name').trigger('focus');
 	}
 	$(document).off('change.themeui-scheme').on('change.themeui-scheme', '#theme_scheme', function () {
@@ -942,7 +1054,12 @@
 		$('#theme_panel').val(d.panel);
 		$('#theme_window').val(d.window);
 		if ($('#theme_accent_auto').is(':checked')) { $('#theme_accent').val(d.accent); }
+		jawnosThemePreviewQueue();
 	});
+	$(document).off('input.themeui-preview change.themeui-preview', '#theme_background, #theme_panel, #theme_window, #theme_accent, #theme_accent_auto')
+		.on('input.themeui-preview change.themeui-preview', '#theme_background, #theme_panel, #theme_window, #theme_accent, #theme_accent_auto', function () {
+			jawnosThemePreviewQueue();
+		});
 	// Picking a card also moves the picker's preview: Follow theme shows the
 	// theme's own cursor, and a theme that names none shows the Misc choice.
 	function jawnosThemeCursorPanel(slug) {
@@ -990,6 +1107,7 @@
 	$(document).off('click.themeui').on('click.themeui', '.theme_card[theme_slug]', function (e) {
 		if ($(e.target).closest('.theme_edit').length) { return; }
 		var slug = $(this).attr('theme_slug') || '';
+		jawnosThemePreviewRestore();
 		$('.theme_card').removeClass('selected');
 		$(this).addClass('selected');
 		$.post('/manager/configure/misc_setting', {
@@ -1008,12 +1126,30 @@
 		themeEditorOpen($(this).attr('theme_slug'));
 	});
 	$('#theme_new').off('click.themeui').on('click.themeui', function () { themeEditorOpen(''); });
-	$('#theme_cancel').off('click.themeui').on('click.themeui', function () { $('#theme_editor').hide(); });
+	$('#theme_cancel').off('click.themeui').on('click.themeui', function () {
+		jawnosThemePreviewRestore();
+		$('#theme_editor').hide();
+	});
+	// Leaving Misc, reloading its tab, or closing Configure drops an unsaved
+	// preview so the desk returns to the theme that is actually chosen.
+	$(document).off('click.themeui-leave', '.configure_toggle').on('click.themeui-leave', '.configure_toggle', function () {
+		if (!jawnosThemePreviewState) { return; }
+		jawnosThemePreviewRestore();
+		$('#theme_editor').hide();
+	});
+	$(document).off('click.themeui-close', '.close_button').on('click.themeui-close', '.close_button', function () {
+		if (!jawnosThemePreviewState) { return; }
+		if (!$(this).closest('.wind').find('#misc_setting_list').length) { return; }
+		jawnosThemePreviewRestore();
+		$('#theme_editor').hide();
+	});
 	$('#theme_save').off('click.themeui').on('click.themeui', function () {
 		var name = $.trim($('#theme_name').val());
 		if (!name) { $('#theme_status').text(<%== encode_json(&subs::ui('Give the theme a name')) %>); return; }
 		$('#theme_status').text(<%== encode_json(&subs::ui('Saving...')) %>);
 		var raw_accent = $('#theme_accent_auto').is(':checked') ? '' : $('#theme_accent').val();
+		var wallpaper_choice = $('#theme_wallpaper').val() || '';
+		var use_current_wallpaper = wallpaper_choice === jawnosThemeEditorWallpaperInitial ? 1 : 0;
 		$.post('/manager/configure/theme_save', {
 			slug: $('#theme_slug').val(),
 			name: name,
@@ -1024,12 +1160,17 @@
 			icon_set: $('#theme_icon_set').val(),
 			cursor_set: $('#theme_cursor_set').val(),
 			texture: $('#theme_texture').val(),
-			wallpaper: $('#theme_wallpaper').val(),
+			wallpaper: wallpaper_choice,
+			use_current_wallpaper: use_current_wallpaper,
 			font: $('#theme_font').val(),
 			corner: $('#theme_corner').val(),
 			accent: raw_accent
 		}, function (r) {
 			if (!r || r.error) { $('#theme_status').text((r && r.error) || <%== encode_json(&subs::ui('Could not save')) %>); return; }
+			// The preview is now the saved theme; keep the painted result and
+			// let the server's push settle the same values.
+			if (jawnosThemePreviewTimer) { clearTimeout(jawnosThemePreviewTimer); jawnosThemePreviewTimer = null; }
+			jawnosThemePreviewState = null;
 			jawnos_themes[r.slug] = $.extend({}, jawnos_themes[r.slug] || {}, {
 				name: r.name, builtin: 0, scheme: r.bundle.scheme,
 				background: r.bundle.background || '',
@@ -1064,6 +1205,7 @@
 	$('#theme_delete').off('click.themeui').on('click.themeui', function () {
 		var slug = $('#theme_slug').val();
 		if (!slug) { return; }
+		jawnosThemePreviewRestore();
 		$.post('/manager/configure/theme_delete', { slug: slug }, function (r) {
 			if (!r || !r.deleted) { $('#theme_status').text((r && r.error) || <%== encode_json(&subs::ui('Could not delete')) %>); return; }
 			$('.theme_card[theme_slug="' + slug + '"]').remove();
