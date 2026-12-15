@@ -477,6 +477,24 @@ function jawnosRevisionArrived(parts, version, was) {
 	window.jawnos_update_requested = '';
 }
 
+// The native shells poke this on a timer (GTK GLib timeout, Android Handler):
+// the page's own sockets/timers are what a hidden GTK page or a paused
+// Android WebView (pauseTimers in onPause) may never run, so the revision
+// that raises the pill could otherwise wait for a reopen. The fetch runs in
+// page context, so it uses this origin's session/TLS and works for a peer
+// manager too; jawnosRevisionArrived does the per-part comparison and keeps
+// the pill-only/auto-reload policy exactly as the socket path does.
+function jawnosNativeHealthCheck() {
+	if (window.jawnos_health_check_busy || !jawnosPageParts() || typeof jawnosRevisionArrived !== 'function' || !window.$) { return; }
+	window.jawnos_health_check_busy = 1;
+	$.ajax({ url: '/manager/health', type: 'GET', dataType: 'json', cache: false, timeout: 4000 })
+		.done(function (h) {
+			window.jawnos_health_check_busy = 0;
+			if (h && h.parts) { jawnosRevisionArrived(h.parts, h.version || '', h.boot || ''); }
+		})
+		.fail(function () { window.jawnos_health_check_busy = 0; });
+}
+
 // The stylesheet links move to the new build, losslessly; the windows re-render
 // themselves. Nothing here reloads the page.
 function jawnosUpdateInPlace(version, what, parts) {

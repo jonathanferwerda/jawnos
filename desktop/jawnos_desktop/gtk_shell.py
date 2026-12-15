@@ -366,6 +366,9 @@ class WebViewPanel(Gtk.Box):
         self._webkit_audio = False
         # The pending full-repaint timeout (see _schedule_full_repaint).
         self._repaint_source = 0
+        # Native update poll (see _poll_for_update): the page's own sockets
+        # are the usual revision path, but a hidden page may not run them.
+        self._update_poll_source = 0
         # Engine capabilities: the declared floor until the first finished
         # load probes the page (see _probe_caps).
         self._caps = engines.declared_capabilities("webkit")
@@ -421,6 +424,7 @@ class WebViewPanel(Gtk.Box):
         # restart) hits a closed port; count the retries so it cannot loop.
         self._load_retries = 0
         self.load(start_url or login or self._manager_url)
+        self._update_poll_source = GLib.timeout_add(30000, self._poll_for_update)
 
     # ---- navigation (no toolbar: the start menu's admin icon comes back here,
     # and the notebook's own tabs are always present) ----
@@ -440,6 +444,22 @@ class WebViewPanel(Gtk.Box):
 
     def view_home(self):
         self.load(self._manager_url)
+
+    def _poll_for_update(self):
+        """Ask the page to check /manager/health for a new build.
+
+        Native timer, so it fires even when the page is hidden and its own
+        timers/sockets are asleep; the page reuses jawnosRevisionArrived,
+        which on this shell (jawnos_desktop_app) can only raise the pill --
+        never a background reload that takes the glass. No-ops on pages
+        without the manager bundle (gate, public sites)."""
+        try:
+            self.view.evaluate_javascript(
+                "window.jawnosNativeHealthCheck && window.jawnosNativeHealthCheck();",
+                -1, None, None, None, None, None)
+        except Exception:
+            pass
+        return True
 
     # ---- fullscreen (drives whichever top-level window holds us) ----
 
@@ -707,6 +727,9 @@ class WebViewPanel(Gtk.Box):
         if self._repaint_source:
             GLib.source_remove(self._repaint_source)
             self._repaint_source = 0
+        if self._update_poll_source:
+            GLib.source_remove(self._update_poll_source)
+            self._update_poll_source = 0
         self._inhibitor.uninhibit()
 
     def _on_playing_audio(self, view, _param):

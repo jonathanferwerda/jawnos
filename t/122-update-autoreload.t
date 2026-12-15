@@ -1,4 +1,4 @@
-# tests-for: perl/help/topics_configure.pl perl/help/topics_apps.pl public/js/manager/configure/03_platform_misc.js public/js/manager/configure/01_update_controls.js public/js/manager/websocket/02_heartbeat_and_reload.js public/js/manager/websocket/01_message_handler.js public/js/manager/ide.js templates/ide.html.ep lib/JawnOS/Manager/Part35.pm lib/JawnOS/Controller/manager_ws.pm lib/JawnOS/Domain/Generate.pm lib/JawnOS/Domain/Loader.pm templates/configure/device_lister/body.html.ep templates/layouts/manager.html.ep
+# tests-for: perl/help/topics_configure.pl perl/help/topics_apps.pl public/js/manager/configure/03_platform_misc.js public/js/manager/configure/01_update_controls.js public/js/manager/websocket/02_heartbeat_and_reload.js public/js/manager/websocket/01_message_handler.js public/js/manager/ide.js templates/ide.html.ep lib/JawnOS/Manager/Part35.pm lib/JawnOS/Controller/manager_ws.pm lib/JawnOS/Domain/Generate.pm lib/JawnOS/Domain/Loader.pm templates/configure/device_lister/body.html.ep templates/layouts/manager.html.ep desktop/jawnos_desktop/gtk_shell.py
 # covers:    Auto-reload on update is a per-device choice, off by default. Off
 #            means pill only: a shipped script change waits for the press even
 #            when the window is covered or otherwise unfocused, and the waiting
@@ -230,5 +230,30 @@ like($ws_route, qr/jawnos_revision_sig/,
 like($ws_route, qr/revision_parts => \$parts/,
 	'and a beat carries the asset parts when they move without a restart');
 unlike($ws_route, qr/stat\(\$boot_file\)/, 'the socket no longer mints its own copy');
+
+# --- native shells poll the check, so the pill does not wait for a reopen ---
+# The socket revision only reaches a page whose timers/sockets are running:
+# a hidden GTK page or a paused Android WebView (pauseTimers in onPause) can
+# sit on an old build indefinitely. The shells therefore poke
+# jawnosNativeHealthCheck on a native timer; the page fetches /manager/health
+# in its own origin and feeds jawnosRevisionArrived, so peer managers work
+# and the pill policy above is unchanged.
+like($reload, qr/function jawnosNativeHealthCheck\(\)/,
+	'the page exposes a health check for the native shells to poke');
+like($reload, qr/\$\.ajax\(\{ url: '\/manager\/health'.*cache: false/s,
+	'it asks the health route fresh, never the cache');
+like($reload, qr/jawnosRevisionArrived\(h\.parts, h\.version \|\| '', h\.boot \|\| ''\)/,
+	'and feeds the parts to the same revision path as the socket');
+like($reload, qr/if \(window\.jawnos_health_check_busy \|\| !jawnosPageParts\(\)/,
+	'overlapping pokes and non-manager pages (gate, public sites) are refused');
+
+my $gtk = read_file("$root/desktop/jawnos_desktop/gtk_shell.py");
+like($gtk, qr/def _poll_for_update\(self\):/, 'the GTK shell polls natively');
+like($gtk, qr/GLib\.timeout_add\(30000, self\._poll_for_update\)/,
+	'on a 30s GLib timer, which runs while the page is hidden');
+like($gtk, qr/window\.jawnosNativeHealthCheck && window\.jawnosNativeHealthCheck\(\);/,
+	'by evaluating the page check in the view');
+like($gtk, qr/GLib\.source_remove\(self\._update_poll_source\)/,
+	'and the timer is removed when the panel is destroyed');
 
 done_testing();
