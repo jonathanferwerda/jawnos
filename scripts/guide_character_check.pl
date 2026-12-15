@@ -34,33 +34,44 @@ while (@ARGV) {
 die "usage: $0 <id|path-to-json> [--t=SECONDS] [--act=NAME]\n" unless defined $arg && length $arg;
 $pose_act = '' unless defined $pose_act && $pose_act =~ /^[a-z]+$/;
 
-my $file = $arg =~ /\.json$/ ? $arg
-	: File::Spec->catfile($root, 'lib/JawnOS/Domain/Characters', "$arg.json");
-die "no such character data file: $file\n" unless -f $file;
+# Jawn keeps his own hand-written template (templates/persona/face.html.ep)
+# rather than a data file; it renders on its own, so check it the same way.
+my $is_jawn = ($arg eq 'jawn') ? 1 : 0;
+my ($file, $data);
+if ($is_jawn) {
+	$data = { id => 'jawn', name => 'Jawn', style => 'raster', default_outfit => 'doctor' };
+}
+else {
+	$file = $arg =~ /\.json$/ ? $arg
+		: File::Spec->catfile($root, 'lib/JawnOS/Domain/Characters', "$arg.json");
+	die "no such character data file: $file\n" unless -f $file;
 
-my $raw = do { local $/; open my $fh, '<', $file or die "$file: $!\n"; <$fh> };
-my $data = eval { JSON::PP->new->utf8->decode($raw) };
-die "$file is not valid JSON: $@\n" if $@ || ref $data ne 'HASH';
+	my $raw = do { local $/; open my $fh, '<', $file or die "$file: $!\n"; <$fh> };
+	$data = eval { JSON::PP->new->utf8->decode($raw) };
+	die "$file is not valid JSON: $@\n" if $@ || ref $data ne 'HASH';
+}
 
 my $style = (defined $data->{style} && !ref $data->{style}) ? lc $data->{style} : 'vector';
 my $raster = $style eq 'raster' ? 1 : 0;
 my @errors;
 push @errors, 'id is missing' unless defined $data->{id} && !ref $data->{id} && $data->{id} =~ /\A[a-z][a-z0-9_]*\z/;
 push @errors, 'name is missing' unless defined $data->{name} && !ref $data->{name} && length $data->{name};
-if (!$raster) {
+if (!$is_jawn && !$raster) {
 	push @errors, 'body_path is missing' unless defined $data->{body_path} && !ref $data->{body_path} && length $data->{body_path};
 	push @errors, 'body_path must start with M and end with Z'
 		unless defined $data->{body_path} && !ref $data->{body_path}
 			&& $data->{body_path} =~ /\A\s*M\b/ && $data->{body_path} =~ /Z\s*\z/;
 }
-push @errors, 'clothes must be an object with a non-empty "plain" outfit'
-	unless ref $data->{clothes} eq 'HASH'
-		&& defined $data->{clothes}{plain} && !ref $data->{clothes}{plain}
-		&& $data->{clothes}{plain} =~ /\S/;
+if (!$is_jawn) {
+	push @errors, 'clothes must be an object with a non-empty "plain" outfit'
+		unless ref $data->{clothes} eq 'HASH'
+			&& defined $data->{clothes}{plain} && !ref $data->{clothes}{plain}
+			&& $data->{clothes}{plain} =~ /\S/;
+}
 my $default = defined $data->{default_outfit} ? $data->{default_outfit} : 'plain';
 push @errors, "default_outfit \"$default\" has no clothes group"
-	unless ref $data->{clothes} eq 'HASH' && defined $data->{clothes}{$default};
-push @errors, 'palette.body is missing' unless ref $data->{palette} eq 'HASH' && defined $data->{palette}{body};
+	unless $is_jawn || (ref $data->{clothes} eq 'HASH' && defined $data->{clothes}{$default});
+push @errors, 'palette.body is missing' unless $is_jawn || (ref $data->{palette} eq 'HASH' && defined $data->{palette}{body});
 push @errors, 'decor/clothes/accessories must be strings or objects, not nested arrays'
 	for grep { ref $data->{$_} eq 'ARRAY' } qw(decor clothes accessories);
 push @errors, 'the mouth must stay inside the canvas'
@@ -73,11 +84,16 @@ if (@errors) {
 
 my $template = do {
 	local $/;
-	open my $fh, '<', File::Spec->catfile($root, 'templates/persona/character.html.ep')
+	my $path = $is_jawn
+		? File::Spec->catfile($root, 'templates/persona/face.html.ep')
+		: File::Spec->catfile($root, 'templates/persona/character.html.ep');
+	open my $fh, '<', $path
 		or die "cannot read the character template: $!\n";
 	<$fh>;
 };
-my $svg = eval { Mojo::Template->new(vars => 1, auto_escape => 1)->render($template, { character => $data }) };
+my $svg = $is_jawn
+	? eval { Mojo::Template->new(autoescape => 1)->render($template) }
+	: eval { Mojo::Template->new(vars => 1, auto_escape => 1)->render($template, { character => $data }) };
 die "the template did not render: $@\n" if $@ || !defined $svg;
 
 my @required = (

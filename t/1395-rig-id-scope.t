@@ -47,8 +47,10 @@ like($js, qr/THEJAWN_PALETTE_VARS/, 'the palette custom properties are named exp
 
 # Both partials still emit the readable ids the template contract and the art
 # checker pin; scoping is a runtime concern, not a template edit.
-like(read_file($face_path), qr/id="thejawn-body-path"/, "Jawn's rig keeps its readable body id");
-like(read_file($character_path), qr/id="thejawn-body-path"/, 'and a data character does too');
+like(read_file($face_path), qr/id="thejawn-base"/, "Jawn's rig keeps its readable base id");
+like(read_file($face_path), qr/id="thejawn-mouth-layer"/, 'and its readable mouth layer id');
+like(read_file($character_path), qr/id="thejawn-body-path"/, 'and the data template keeps its vector body id for vector characters');
+like(read_file($character_path), qr/id="thejawn-mouth-layer"/, 'and its raster mouth layer id');
 
 # Health draws the stage portrait and the editor portrait from one pre-rendered
 # string, and the manager shell adds the companion: that is the collision the

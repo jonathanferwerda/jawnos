@@ -150,6 +150,12 @@ _SVG_VARS = {
 }
 
 
+def public_asset_root():
+    """The public web root the painted raster face layers live under."""
+    root = os.path.join(core_paths.default_jawn_dir(), "public")
+    return root if os.path.isdir(root) else ""
+
+
 def plain_svg(svg):
     """Resolve the face's CSS variables for librsvg.
 
@@ -226,7 +232,15 @@ def hearing_svg(svg):
 
 
 def face_pixbuf(svg, width=FACE_W, height=FACE_H):
-    handle = Rsvg.Handle.new_from_data(plain_svg(svg).encode("utf-8"))
+    text = plain_svg(svg)
+    # Painted raster layers use web-root hrefs; librsvg reads files, so point
+    # them at the public tree for the fallback renderer.
+    root = public_asset_root()
+    if root:
+        text = re.sub(r'href="(/images/[^"]+)"',
+                      lambda m: 'href="file://' + os.path.join(root, m.group(1).lstrip("/")) + '"',
+                      text)
+    handle = Rsvg.Handle.new_from_data(text.encode("utf-8"))
     surface = cairo.ImageSurface(cairo.FORMAT_ARGB32, width, height)
     ctx = cairo.Context(surface)
     ctx.scale(width / 200.0, height / 240.0)
@@ -239,7 +253,11 @@ def face_cairo_pixbuf(svg, state=None, width=FACE_W, height=FACE_H):
     """Render one face pose with the native cairo rig as a GdkPixbuf."""
     if face_cairo is None:
         raise RuntimeError("face_cairo is unavailable")
-    surface = face_cairo.render_surface(svg, state or {}, width, height)
+    merged = dict(state or {})
+    root = public_asset_root()
+    if root and not merged.get("asset_root"):
+        merged["asset_root"] = root
+    surface = face_cairo.render_surface(svg, merged, width, height)
     surface.flush()
     pixbuf = Gdk.pixbuf_get_from_surface(surface, 0, 0, width, height)
     if pixbuf is None:

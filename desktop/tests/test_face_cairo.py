@@ -9,6 +9,7 @@ librsvg or display.
 import base64
 import io
 import os
+import re
 import sys
 import tempfile
 import unittest
@@ -80,6 +81,19 @@ class FaceCairoTest(unittest.TestCase):
     def setUpClass(cls):
         cls.face = read(FACE_SVG)
         cls.froggoli = read(FROGGOLI_SVG)
+        # Jawn's painted raster layers name web-root hrefs; inline them so
+        # these tests do not depend on an asset root or the current directory.
+        public = os.path.join(ROOT, "..", "public")
+
+        def inline(match):
+            path = os.path.join(public, match.group(1).lstrip("/"))
+            if not os.path.isfile(path):
+                return match.group(0)
+            with open(path, "rb") as handle:
+                data = base64.b64encode(handle.read()).decode("ascii")
+            return 'href="data:image/png;base64,%s"' % data
+
+        cls.face = re.sub(r'href="(/images/[^"]+)"', inline, cls.face)
 
     def test_face_svg_renders_non_blank_on_a_transparent_surface(self):
         surface = face_cairo.render_surface(
@@ -107,10 +121,13 @@ class FaceCairoTest(unittest.TestCase):
         self.assertGreater(g, b)
 
     def test_character_mouth_is_filled_not_a_hole(self):
-        # Jawn is the logo: the mask cuts the mouth counter through the body.
+        # Jawn is painted now too: his mouth is the painted open-mouth layer
+        # clipped to the lens at his own anchors, not a counter cut through.
         jawn = face_cairo.render_surface(
             self.face, {"outfit": "plain"}, 200, 240)
-        self.assertEqual(pixel(jawn, 93, 170)[3], 0)
+        r, g, b, a = pixel(jawn, 112, 110)
+        self.assertEqual(a, 255)
+        self.assertLess(r + g + b, 420, "the mouth interior is dark, not the backdrop")
         # Data characters fill the same lens with their mouth_fill colour.
         frog = face_cairo.render_surface(self.froggoli, {}, 200, 240)
         r, g, b, a = pixel(frog, 93, 170)
@@ -170,10 +187,11 @@ class FaceCairoTest(unittest.TestCase):
         self.assertGreater(differing(normal, custom), 20)
 
     def test_hearing_widens_pupils_and_lifts_brows(self):
-        normal = face_cairo.render_surface(
-            self.face, {"outfit": "plain"}, 104, 125)
+        # The hearing pose is a vector-eye expression; the painted Jawn has no
+        # brows, so the vector cast fixture carries the check.
+        normal = face_cairo.render_surface(self.froggoli, {}, 104, 125)
         hearing = face_cairo.render_surface(
-            self.face, {"outfit": "plain", "hearing": True}, 104, 125)
+            self.froggoli, {"hearing": True}, 104, 125)
         self.assertGreater(differing(normal, hearing), 10)
 
     def test_rig_breath_tilt_bob_sway_move_the_face(self):

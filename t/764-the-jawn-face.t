@@ -83,12 +83,17 @@ like($rendered, qr/data-mood="[a-z]+"/, 'the mood is a data-mood attribute');
 like($rendered, qr/data-outfit="doctor"/, 'the default outfit is the doctor');
 
 # --- the layer contract ------------------------------------------------------
+# Jawn is a painted raster rig, like the cast: a base painting, painted outfit
+# layers, accessory sprites, per-eye iris and lid layers and a mouth-open layer
+# clipped to the animated lens. The vector body, mask, rim and arms are gone.
+like($rendered, qr/data-style="raster"/, 'the rig carries the raster style');
 my @layers = (
-	[ 'body',        'id="thejawn-body"' ],
-	[ 'mouth rim',   'id="thejawn-mouth-rim"' ],
-	[ 'eyes',        'id="thejawn-eyes"' ],
+	[ 'base',        'id="thejawn-base"' ],
 	[ 'outfit',      'id="thejawn-outfit"' ],
 	[ 'accessories', 'id="thejawn-accessories"' ],
+	[ 'mouth',       'id="thejawn-mouth-layer"' ],
+	[ 'eyes',        'id="thejawn-eyes"' ],
+	[ 'weather',     'id="thejawn-weather"' ],
 );
 my %at;
 for my $layer (@layers) {
@@ -96,37 +101,51 @@ for my $layer (@layers) {
 	ok($idx >= 0, "the rig has the $layer->[0] layer") or diag("missing $layer->[1]");
 	$at{$layer->[0]} = $idx;
 }
-my $mask_start = index($rendered, '<mask');
-my $mask_end   = index($rendered, '</mask>');
-ok($mask_start >= 0 && $mask_end > $mask_start, 'the mouth is cut by an SVG mask');
-my $mask_body = substr($rendered, $mask_start, $mask_end - $mask_start);
-like($mask_body, qr/id="thejawn-mouth"/, 'the mouth counter lives in the mask');
+like($rendered, qr{<image id="thejawn-base" href="/images/characters/jawn/base\.png"},
+	'the base is the painted J');
+like($rendered, qr/id="thejawn-mouth-teeth-clip"[^>]*>[\s\S]*?id="thejawn-mouth-fill-clip"[^>]*data-cx="112\.17"[^>]*data-cy="110"[^>]*data-mouth-sx="0\.43"[^>]*data-mouth-sy="0\.38"/,
+	'the mouth lens is cut at the painted mouth anchors');
+like($rendered, qr/id="thejawn-mouth-layer" clip-path="url\(#thejawn-mouth-teeth-clip\)"[\s\S]*?mouth-open\.png/,
+	'the open-mouth layer is clipped to the lens');
+like($rendered, qr/id="thejawn-pupil-left" data-gaze-range="1\.56 2\.03"/, 'the left eye carries its painted gaze range');
+like($rendered, qr/id="thejawn-lid-left" data-lid-travel="13\.67"[^>]*lid-left\.png/, 'and its painted blink lid');
+like($rendered, qr/id="thejawn-pupil-right" data-gaze-range="1\.56 2\.03"/, 'the right eye carries its painted gaze range');
+like($rendered, qr/id="thejawn-lid-right" data-lid-travel="13\.67"[^>]*lid-right\.png/, 'and its painted blink lid');
+unlike($rendered, qr/id="thejawn-(?:body|body-path|mouth-rim|mouth-fill|sclera-left|sclera-right|arms|arm-left|arm-right|face-detail)"/,
+	'no vector body, mouth rim, sclera or arms are drawn under the painting');
 
-ok($at{'body'} < $at{'mouth rim'}, 'the body paints before its mouth rim');
-ok($at{'mouth rim'} < $at{'eyes'}, 'the mouth paints before the eyes');
-ok($at{'eyes'} < $at{'outfit'}, 'the eyes paint before the outfit');
-ok($at{'outfit'} < $at{'accessories'}, 'the outfit paints before accessories');
-like($rendered, qr/id="thejawn-weather"/, 'the rig carries the weather wardrobe layer');
+ok($at{'base'} < $at{'outfit'}, 'the base paints before its outfits');
+ok($at{'outfit'} < $at{'accessories'}, 'the outfits paint before the accessories');
+ok($at{'accessories'} < $at{'mouth'}, 'the accessories sit under the mouth lens so they never cover it');
+ok($at{'mouth'} < $at{'eyes'}, 'the mouth paints before the eyes');
+ok($at{'eyes'} < $at{'weather'}, 'the weather wardrobe paints over the rig');
 like($rendered, qr/id="thejawn-weather"[^>]*style="display:none"/, 'and it starts hidden');
 
-# The cap brim stays inside the 200-wide canvas; the old ellipse ran to
-# x 202.8 and was cut flat by the SVG box on the right.
-like($rendered, qr/<ellipse cx="168" cy="52" rx="28" ry="9"/, 'the cap brim is drawn inside the canvas');
-my ($cap_cx, $cap_rx) = $rendered =~ /<ellipse cx="([0-9.]+)" cy="52" rx="([0-9.]+)" ry="9"/;
-ok(defined $cap_cx && defined $cap_rx && $cap_cx + $cap_rx + 1.25 <= 200,
-	'the cap brim and its stroke stay within x 200');
-
-# --- depth and the attentive pose -------------------------------------------
-like($rendered, qr/id="thejawn-shade"/, 'the body carries a depth shade');
-like($rendered, qr/id="thejawn-sheen"/, 'the body carries a highlight sheen');
-like($rendered, qr/id="thejawn-ground"/, 'a soft ground shadow sits under him');
-like($rendered, qr/id="thejawn-arms"[^>]*opacity="0"/, 'the arms start hidden for still surfaces');
-like($rendered, qr/id="thejawn-arm-left"/, 'the rig has a left arm');
-like($rendered, qr/id="thejawn-arm-right"/, 'the rig has a right arm');
-like($rendered, qr/id="thejawn-sclera-left"/, 'the sclera is addressable for a narrowed look');
+# --- the painted layers exist ------------------------------------------------
+my @outfits = qw(plain sweater doctor cap scarf suit jeans leather_jacket top_hat cowboy_hat ballcap toque hoodie);
+for my $outfit (@outfits) {
+	my $file = $outfit eq 'plain' ? 'base.png' : "$outfit.png";
+	like($rendered, qr{<g data-outfit="\Q$outfit\E"(?: style="display:none")?>\s*<image href="/images/characters/jawn/\Q$file\E"\s+x="0" y="0" width="200" height="240"/>},
+		"the $outfit group is one full painted layer");
+	my $path = "$root/public/images/characters/jawn/$file";
+	ok(-f $path && -s $path, "the painted $outfit layer exists");
+}
+like($rendered, qr/<g data-outfit="doctor">\s*<image /, 'the doctor renders visible as the static default');
+my $hidden_outfits = () = $rendered =~ /<g data-outfit="[^"]+" style="display:none">/g;
+is($hidden_outfits, scalar(@outfits) - 1, 'every other outfit starts hidden');
+for my $file (qw(base.png iris-left.png iris-right.png lid-left.png lid-right.png mouth-open.png bowtie.png tie.png medal.png)) {
+	my $path = "$root/public/images/characters/jawn/$file";
+	ok(-f $path && -s $path, "the painted layer exists: $file");
+}
+for my $acc (qw(bowtie tie medal)) {
+	like($rendered, qr/<g data-accessory="\Q$acc\E" style="display:none">\s*<image href="\/images\/characters\/jawn\/\Q$acc\E\.png"\s+x="[0-9.]+" y="[0-9.]+" width="[0-9.]+" height="[0-9.]+"\/>/,
+		"the $acc accessory is a positioned painted sprite");
+}
+my $coat_nudge = ($face =~ /id="thejawn-weather"[^>]*data-weather-coat-nudge="(-?[\d.]+)"/) ? 0 + $1 : undef;
+ok(defined $coat_nudge && $coat_nudge < 0, "Jawn's weather layer nudges the shared coat left");
 
 # --- theme tokens and no forbidden ones -------------------------------------
-for my $token (qw(--thejawn-yellow --thejawn-ink --thejawn-white --accent --line)) {
+for my $token (qw(--thejawn-yellow --thejawn-body --thejawn-skin --thejawn-ink --thejawn-white --accent)) {
 	like($face, qr/\Q$token\E/, "the rig uses $token");
 }
 for my $pair ([ 'face', $face ], [ 'demo', $demo ], [ 'module', $js ]) {
@@ -598,206 +617,9 @@ like($js, qr/state\.dailyOutfit = !!opts\.daily \|\| !outfitGiven/,
 like($js, qr/today !== state\.outfitDay/, 'the draw loop re-picks the outfit when the calendar day changes');
 like($js, qr/state\.opts\.outfit = thejawnFaceOutfitFor\(svg\)/, 'and the re-pick uses the same daily rotation as mount');
 like($face, qr/data-outfit="hoodie"/, 'the wardrobe has a hoodie');
-like($face, qr/data-outfit="hoodie"[^>]*clip-path="url\(#thejawn-body-clip\)"/, 'the hoodie is clipped to the J like the other torso outfits');
-my $hoodie_group = ($face =~ /<g data-outfit="hoodie".*?<\/g>/s) ? $& : '';
-is(scalar(() = $hoodie_group =~ /<path\b/g), 5, 'the hoodie is two panels, a collar, two drawstrings and a pocket');
+like($face, qr/data-outfit="hoodie"[^>]*>\s*<image href="\/images\/characters\/jawn\/hoodie\.png"/, 'the hoodie is a painted full-body layer');
 like($face, qr/data-accessory="medal"/, 'Jawn has a medal accessory');
 like($js, qr/^function thejawnFaceAccessoriesFor/m, 'the accessory helper is top-level');
 like($js, qr/THEJAWN_DAILY_ACCESSORIES/, 'Jawn rotates an accessory a day');
-
-# --- the torso garments cover the silhouette on both sides -------------------
-# The clip can only trim a panel back to the J's edge when the panel was drawn
-# past it. A panel whose outer edge stops inside the silhouette leaves a strip
-# of bare J between the outline and the cloth, which reads as skin: the doctor
-# coat's scrubs, the hoodie, then the suit and leather jacket all shipped that
-# way. The outfit groups are static markup, so the check samples each garment's
-# outer edge against the J's own polygon: it must run outside (or within the
-# 3-unit body stroke, which covers the boundary anyway).
-my $body_d = ($face =~ /id="thejawn-body-path"\s+d="([^"]+)"/) ? $1 : '';
-ok(length $body_d, 'the rig declares the body path the clip is cut from');
-
-my @j = ($body_d =~ /(-?[\d.]+)\s+(-?[\d.]+)/g);
-my @jpoly;
-push @jpoly, [ $j[$_], $j[ $_ + 1 ] ] for grep { $_ % 2 == 0 } 0 .. $#j;
-
-sub _pt_seg_dist {
-	my ($px, $py, $ax, $ay, $bx, $by) = @_;
-	my ($dx, $dy) = ($bx - $ax, $by - $ay);
-	my $len2 = $dx * $dx + $dy * $dy;
-	my $t = $len2 ? (($px - $ax) * $dx + ($py - $ay) * $dy) / $len2 : 0;
-	$t = 0 if $t < 0;
-	$t = 1 if $t > 1;
-	my ($qx, $qy) = ($ax + $t * $dx, $ay + $t * $dy);
-	return sqrt(($px - $qx) ** 2 + ($py - $qy) ** 2);
-}
-
-sub _in_j {
-	my ($px, $py) = @_;
-	my $in = 0;
-	for my $i (0 .. $#jpoly) {
-		my ($x1, $y1) = @{ $jpoly[$i] };
-		my ($x2, $y2) = @{ $jpoly[ ($i + 1) % @jpoly ] };
-		next unless ($y1 > $py) != ($y2 > $py);
-		my $x = $x1 + ($py - $y1) * ($x2 - $x1) / ($y2 - $y1);
-		$in = !$in if $px < $x;
-	}
-	return $in;
-}
-
-sub _edge_dist {
-	my ($px, $py) = @_;
-	my $best = 1e9;
-	for my $i (0 .. $#jpoly) {
-		my ($ax, $ay) = @{ $jpoly[$i] };
-		my ($bx, $by) = @{ $jpoly[ ($i + 1) % @jpoly ] };
-		my $d = _pt_seg_dist($px, $py, $ax, $ay, $bx, $by);
-		$best = $d if $d < $best;
-	}
-	return $best;
-}
-
-# The points a path actually passes through, in order - the endpoints of each
-# command, never a Bezier control point (a control can sit outside the J while
-# the drawn edge stays inside it, which is how a narrow panel hides).
-sub _on_curve {
-	my ($d) = @_;
-	my @tok;
-	while ($d =~ /([MLCZQ])|(-?\d+(?:\.\d+)?)/g) { push @tok, defined $1 ? $1 : $2 }
-	my (@pts, $cmd);
-	while (@tok) {
-		my $t = shift @tok;
-		if ($t =~ /^[MLCZQ]$/) { $cmd = $t; next }
-		if ($cmd eq 'Z') { next }
-		if ($cmd eq 'M' || $cmd eq 'L') {
-			push @pts, [ $t, shift @tok ];
-			$cmd = 'L';
-			next;
-		}
-		if ($cmd eq 'C') {
-			my @g = ($t, map { shift @tok } 1 .. 5);
-			push @pts, [ $g[4], $g[5] ];
-			next;
-		}
-		my @g = ($t, map { shift @tok } 1 .. 3);   # Q: control, then the end
-		push @pts, [ $g[2], $g[3] ];
-	}
-	return @pts;
-}
-
-# Is the outermost on-curve point of a path (min or max x) outside the J?
-sub _extreme_outside {
-	my ($d, $which) = @_;
-	my ($bx, $by);
-	for my $pt (_on_curve($d)) {
-		($bx, $by) = @$pt if !defined $bx || ($which eq 'min' ? $pt->[0] < $bx : $pt->[0] > $bx);
-	}
-	return 0 unless defined $bx;
-	return _in_j($bx, $by) ? 0 : 1;
-}
-
-# The worst distance any sample on a garment's outer curve sits INSIDE the J,
-# in viewBox units. The leading run after M, up to the first L, is the outer
-# edge; the Ls after it are the shoulder, the lapel and the hem.
-sub _panel_worst {
-	my ($side, $outfit) = @_;
-	$outfit ||= 'hoodie';
-	my $group = ($face =~ /<g data-outfit="$outfit".*?<\/g>/s) ? $& : '';
-	my @paths = ($group =~ /\bd="([^"]+)"/g);
-	my $panel = ($side eq 'left') ? $paths[0] : ($paths[1] || '');
-	return undef unless defined $panel;
-	my ($mx, $my, $curves) =
-		($panel =~ /\A\s*M\s*(-?[\d.]+)[ ,]+(-?[\d.]+)\s*((?:C\s*[-.\d ,]+)+)/);
-	return undef unless defined $curves;
-
-	my @n = ($curves =~ /(-?[\d.]+)/g);
-	my ($px, $py) = ($mx, $my);
-	my $worst = 0;
-	while (@n >= 6) {
-		my @c = splice(@n, 0, 6);
-		for my $k (1 .. 30) {
-			my $t = $k / 30;
-			my $u = 1 - $t;
-			my $x = $u**3 * $px + 3 * $u**2 * $t * $c[0] + 3 * $u * $t**2 * $c[2] + $t**3 * $c[4];
-			my $y = $u**3 * $py + 3 * $u**2 * $t * $c[1] + 3 * $u * $t**2 * $c[3] + $t**3 * $c[5];
-			next unless _in_j($x, $y);
-			my $d = _edge_dist($x, $y);
-			$worst = $d if $d > $worst;
-		}
-		($px, $py) = @c[ 4, 5 ];
-	}
-	return $worst;
-}
-
-for my $side (qw(left right)) {
-	my $w = _panel_worst($side);
-	ok(defined $w, "the hoodie has a $side panel with a curved outer edge") or next;
-	cmp_ok($w, '<=', 1.5,
-		"the $side hoodie panel runs past the J's edge, so no bare J shows beside it");
-}
-
-# The same invariant for the other clipped jackets. The sweater is the fit that
-# was always liked, so it is the reference: it measures 1.8 units at its worst,
-# under a pixel on screen, which is the tolerance the body's own stroke covers.
-for my $pair ([ sweater => 'sweater' ], [ suit => 'suit' ], [ leather_jacket => 'leather jacket' ]) {
-	for my $side (qw(left right)) {
-		my $w = _panel_worst($side, $pair->[0]);
-		ok(defined $w, "the $pair->[1] has a $side panel with a curved outer edge") or next;
-		cmp_ok($w, '<=', ($pair->[0] eq 'sweater' ? 2.0 : 1.5),
-			"the $pair->[1]'s $side panel runs past the J's edge, so no bare J shows beside it");
-	}
-}
-
-# The weather coat is one shared drawing, so Jawn's rig nudges it left
-# (data-weather-coat-nudge) to sit on his J, which is drawn left of the canvas
-# centre every other character uses. Sample the parka's outer left edge with and
-# without that nudge: the nudged edge must run past the J, and the shared edge
-# without it must not, or the bare J shows beside the coat like the first cut of
-# the hoodie did.
-my $coat_nudge = ($face =~ /id="thejawn-weather"[^>]*data-weather-coat-nudge="(-?[\d.]+)"/)
-	? 0 + $1 : undef;
-ok(defined $coat_nudge && $coat_nudge < 0, "Jawn's weather layer nudges the shared coat left");
-my $parka_d = ($js =~ /var parka = '<path d="([^"]+)"/) ? $1 : '';
-ok(length $parka_d, 'the weather parka declares its outer path');
-my ($lc1x, $lc1y, $lc2x, $lc2y, $lex, $ley) = $parka_d =~
-	/L\s*42\s+234\s+C\s*(-?[\d.]+)\s+(-?[\d.]+)\s+(-?[\d.]+)\s+(-?[\d.]+)\s+(-?[\d.]+)\s+(-?[\d.]+)/;
-ok(defined $ley, "the parka's left edge is the cubic that curves out from the hem");
-
-sub _parka_left_worst {
-	my ($nudge) = @_;
-	return undef unless defined $lex;
-	my ($px, $py) = (42, 234);
-	my $worst = 0;
-	for my $k (0 .. 40) {
-		my $t = $k / 40;
-		my $u = 1 - $t;
-		my $x = $u**3 * $px + 3 * $u**2 * $t * $lc1x + 3 * $u * $t**2 * $lc2x + $t**3 * $lex + $nudge;
-		my $y = $u**3 * $py + 3 * $u**2 * $t * $lc1y + 3 * $u * $t**2 * $lc2y + $t**3 * $ley;
-		next unless _in_j($x, $y);
-		my $d = _edge_dist($x, $y);
-		$worst = $d if $d > $worst;
-	}
-	return $worst;
-}
-
-if (defined $coat_nudge) {
-	my $nudged = _parka_left_worst($coat_nudge);
-	ok(defined $nudged, 'the parka left edge can be sampled');
-	cmp_ok($nudged, '<=', 1.5,
-		"the nudged weather coat runs past the J's left edge, so no bare J shows beside it");
-	my $shared = _parka_left_worst(0);
-	cmp_ok($shared, '>', 1.5,
-		'the shared coat without the nudge leaves a strip of bare J on Jawn');
-}
-
-# The jeans are a band and two legs, so their outer edges are straight corners
-# rather than curves. Each piece's outermost point must still sit outside the J,
-# or the clip has nothing to trim and a hip stays bare.
-my $jeans = ($face =~ /<g data-outfit="jeans".*?<\/g>/s) ? $& : '';
-my @jeans_paths = ($jeans =~ /\bd="([^"]+)"/g);
-ok(@jeans_paths >= 3, 'the jeans are a waistband and two legs');
-ok(_extreme_outside($jeans_paths[0], 'min'), "the jeans' left leg is drawn past the J's left edge");
-ok(_extreme_outside($jeans_paths[1], 'max'), "the jeans' right leg is drawn past the J's right edge");
-ok(_extreme_outside($jeans_paths[2], 'min') && _extreme_outside($jeans_paths[2], 'max'),
-	'the jeans waistband wraps to both edges of the J');
 
 done_testing();

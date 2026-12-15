@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-15
 
+- v0.1.6069 - Paint Jawn as a raster rig
 - v0.1.6068 - Paint the cast's daily accessories
 - v0.1.6067 - Paint the cast's rotating outfits
 - v0.1.6066 - Paint the whole Guide cast as raster rigs

@@ -239,15 +239,19 @@ for my $id (@cast) {
 my $face = read_file("$root/templates/persona/face.html.ep");
 like($face, qr/data-character="jawn"/, 'the original rig is marked as Jawn');
 like($face, qr/data-default-outfit="doctor"/, 'and keeps its doctor default');
-like($face, qr/data-motion=/, "Jawn's own rig has secondary motion");
-like($face, qr/id="thejawn-face-detail"/, 'Jawn has a nose and blush detail');
-like($face, qr/data-motion="stethoscope"/, "Jawn's doctor coat keeps its stethoscope over the scrubs");
-unlike($face, qr/thejawn-mouth-fill/, 'Jawn keeps the hole mouth - the logo is the only counter');
-like($face, qr/id="thejawn-body-clip"/, "Jawn's torso outfits are clipped to the J silhouette");
-like($face, qr/data-outfit="sweater"[^>]*clip-path="url\(#thejawn-body-clip\)"/, 'so no sweater panel hangs past either side');
-like($face, qr/<g data-outfit="doctor">/, 'the doctor coat keeps its original unclipped fit');
-like($face, qr/circle cx="94" cy="234"/, "Jawn's chestpiece sits on the mouth centre, left of canvas centre");
-like($face, qr/M 68 190 L 84 186 L 94 197/, 'the scrubs run wide under both coat panels, so no skin shows at the opening');
+like($face, qr/data-style="raster"/, 'Jawn wears the painted raster rig too');
+like($face, qr{<image id="thejawn-base" href="/images/characters/jawn/base\.png"}, 'painted from his bare J base');
+like($face, qr/data-character="jawn"/, 'the rig identifies as Jawn');
+like($face, qr/id="thejawn-mouth-layer"[^>]*clip-path="url\(#thejawn-mouth-teeth-clip\)"/, 'the talking mouth is the painted open-mouth layer clipped to the lens');
+like($face, qr/data-mouth-sx="0\.43"[^>]*data-mouth-sy="0\.38"/, 'with his measured mouth lens scale');
+like($face, qr/id="thejawn-pupil-left" data-gaze-range="1\.56 2\.03"/, 'and his painted eye anchors');
+for my $outfit (qw(plain sweater doctor cap scarf suit jeans leather_jacket top_hat cowboy_hat ballcap toque hoodie)) {
+	like($face, qr/data-outfit="\Q$outfit\E"/, "Jawn has the $outfit outfit layer");
+}
+for my $acc (qw(bowtie tie medal)) {
+	like($face, qr/data-accessory="\Q$acc\E"/, "Jawn has the $acc accessory");
+}
+unlike($face, qr/id="thejawn-body-path"/, 'the old vector body path is gone');
 
 # --- the speaking persona ----------------------------------------------------
 my $house = subs::the_jawn_persona({});

@@ -1,11 +1,11 @@
 # Guide characters
 
-The Guide wears one of seventeen avatars. Jawn keeps his hand-written rig
-(`templates/persona/face.html.ep`); Froggoli, Shrobbes, Pillow, Mr. President,
-Mr. Sun, Strawbeery, Leo-nard, the Appetite Advocate, Alien, Canary,
-Squirrelly, Madam Withdrawal, the Doctor, Scarapy, Lily's boyfriend and
-the Disoriented Cat are data files under
-`lib/JawnOS/Domain/Characters/`. Every one of them runs on the same
+The Guide wears one of seventeen avatars. Jawn keeps his own hand-written
+template (`templates/persona/face.html.ep`), now a painted raster rig like the
+rest; Froggoli, Shrobbes, Pillow, Mr. President, Mr. Sun, Strawbeery,
+Leo-nard, the Appetite Advocate, Alien, Canary, Squirrelly, Madam Withdrawal,
+the Doctor, Scarapy, Lily's boyfriend and the Disoriented Cat are data files
+under `lib/JawnOS/Domain/Characters/`. Every one of them runs on the same
 `public/js/manager/persona_face.js` engine, so the idle repertoire is identical:
 breathing and blinking, the eyes following the pointer, `look`, `stretch`,
 `yawn`, `wink`, `dance` and `doze`, the resting mouth, and the eight moods. The
@@ -109,9 +109,9 @@ broken one.
   is `dark` (a plain dark mouth) or `teeth` (a row of white teeth across the
   top, clipped to the animated mouth). An optional `teeth_gap` (mouth units)
   splits that row with a subtle dark gap between the front teeth. The engine rewrites the fill and the
-  teeth clip with the mask and rim every frame. **Jawn is the exception**:
-  the logo keeps a true counter cut through the J, so his mouth stays a hole
-  and `face.html.ep` has no fill.
+  teeth clip with the mask and rim every frame. Jawn's painted rig uses the
+  same lens mechanism without a `mouth_fill`: its open-mouth layer is clipped
+  to the animated lens at his own anchors (112.17, 110, scale 0.43 x 0.38).
 
 ## The rig contract
 
@@ -286,8 +286,25 @@ the JSON accessory slots for alien, appetite_advocate, canary, disoriented_cat,
 leonard, lilys_boyfriend, madam_withdrawal, pillow, president, scarapy,
 squirrelly and sun. Strawbeery's hair ribbon, the Doctor's stethoscope and
 Shrobbes' bell are already part of their painted base, so those slots stay
-empty `<g/>` placeholders (Froggoli keeps its painted leaf-pin). The generic base/open-mouth split lives in
-`.shots/lookdev/split_cast.py`.
+empty `<g/>` placeholders (Froggoli keeps its painted leaf-pin). The generic
+base/open-mouth split lives in `.shots/lookdev/split_cast.py`.
+
+Jawn is painted too. `templates/persona/face.html.ep` is a static raster rig
+(same contract as `character.html.ep`, with no stash reads so the demo can
+compile it) that points at `public/images/characters/jawn/`: `base.png` (the
+bare yellow J with the irises painted out to sclera), `iris-left/right.png`,
+`lid-left/right.png`, `mouth-open.png`, 12 full painted outfit layers
+(`doctor` is the static default, `plain` is the bare J base) and three
+feathered accessory sprites (`bowtie.png`, `tie.png`, `medal.png`) positioned
+in the 200x240 viewBox. Layer order is base, outfits, accessories, mouth lens,
+eyes, weather: the accessories sit under the mouth lens so a bow tie or tie
+never covers the talking mouth. `scripts/guide_character_check.pl jawn`
+renders the face template, validates the raster rig ids and writes a Chromium
+still like it does for a data character. `desktop/jawnos_desktop/face.svg` is
+the same template rendered as the widget's offline fallback; the widget passes
+`public/` as `asset_root` to `face_cairo.render_surface` (and rewrites
+`/images/...` hrefs to `file://` for the librsvg fallback) so painted layers
+resolve on the desktop too.
 
 A raster character's optional `face` block gives it its own anchors instead of
 the vector template's fixed 86/104,103 eyes and unscaled mouth lens:

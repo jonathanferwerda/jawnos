@@ -353,6 +353,13 @@ SKIP: {
 
 	my $template = read_file($face_ep);
 	my $svg = Mojo::Template->new(autoescape => 1)->render($template);
+	# Jawn's painted layers point at web-root PNGs; a file:// smoke page cannot
+	# load those, so inline them as data URIs for the pixel check.
+	$svg =~ s{href="/images/([^"]+?\.png)"}{
+		my $rel = $1;
+		my $path = "$root/public/images/$rel";
+		-f $path ? 'href="data:image/png;base64,' . encode_base64(read_file($path), '') . '"' : $&
+	}ge;
 	my $smoke = <<'JS';
 (function () {
 	function report(obj) {
@@ -372,37 +379,50 @@ SKIP: {
 		if (state && state.stop) { state.stop(); }
 		var canvas = box && box.canvas;
 		var computedHidden = getComputedStyle(svg).visibility === 'hidden';
-		var covered = 0, w = 0, h = 0;
-		if (canvas) {
-			w = canvas.width; h = canvas.height;
-			if (w > 0 && h > 0) {
-				var data = canvas.getContext('2d').getImageData(0, 0, w, h).data;
-				for (var i = 3; i < data.length; i += 4) {
-					if (data[i] > 8) { covered++; }
-				}
-			}
-		}
 		/* A rig whose model cannot build keeps the live SVG and must win over
 		   the head rule with inline visibility. */
 		var svg2 = document.querySelector('#stage2 svg');
 		thejawnCanvasBuild = function () { throw new Error('no model'); };
 		var state2 = svg2 ? thejawnFaceMount(svg2, { mood: 'calm', outfit: 'plain', reducedMotion: true }) : null;
 		if (state2 && state2.stop) { state2.stop(); }
-		report({
-			preHidden: preHidden,
-			canvas: !!canvas,
-			wrapper: !!(svg.parentNode && svg.parentNode.className === 'thejawn-face-canvas-host'),
-			hidden: svg.style.visibility === 'hidden',
-			computedHidden: computedHidden,
-			firstPaints: firstPaints,
-			paints: box ? box.paints : 0,
-			covered: covered,
-			w: w, h: h,
-			outfit: svg.getAttribute('data-outfit'),
-			mood: svg.getAttribute('data-mood'),
-			fallbackVisible: !!(svg2 && !svg2.__thejawnCanvas && svg2.style.visibility === 'visible'
-				&& getComputedStyle(svg2).visibility === 'visible')
-		});
+		function frame() {
+			var covered = 0, w = 0, h = 0;
+			if (canvas) {
+				w = canvas.width; h = canvas.height;
+				if (w > 0 && h > 0) {
+					var data = canvas.getContext('2d').getImageData(0, 0, w, h).data;
+					for (var i = 3; i < data.length; i += 4) {
+						if (data[i] > 8) { covered++; }
+					}
+				}
+			}
+			return { covered: covered, w: w, h: h };
+		}
+		var tries = 0;
+		(function wait() {
+			var f = frame();
+			/* Painted layers decode asynchronously; wait for the bitmap to land
+			   and repaint the still frame, as the raster smoke does. */
+			if ((f.covered > 1000 && box && box.paints > 1) || ++tries > 60) {
+				report({
+					preHidden: preHidden,
+					canvas: !!canvas,
+					wrapper: !!(svg.parentNode && svg.parentNode.className === 'thejawn-face-canvas-host'),
+					hidden: svg.style.visibility === 'hidden',
+					computedHidden: computedHidden,
+					firstPaints: firstPaints,
+					paints: box ? box.paints : 0,
+					covered: f.covered,
+					w: f.w, h: f.h,
+					outfit: svg.getAttribute('data-outfit'),
+					mood: svg.getAttribute('data-mood'),
+					fallbackVisible: !!(svg2 && !svg2.__thejawnCanvas && svg2.style.visibility === 'visible'
+						&& getComputedStyle(svg2).visibility === 'visible')
+				});
+				return;
+			}
+			setTimeout(wait, 30);
+		})();
 	} catch (e) {
 		report({ error: String(e && e.stack || e) });
 	}

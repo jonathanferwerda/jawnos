@@ -128,9 +128,13 @@ my $persona = do { open my $fh, '<', "$root/public/js/manager/persona_face.js" o
 like($persona, qr{THEJAWN_OUTFITS = \['plain', 'sweater'}, 'the plain day stays in the rotation');
 like($widget, qr{OUTFITS = \["plain", "sweater"}, 'the native rotation includes the plain day too');
 my $face_template = do { open my $fh, '<', "$root/templates/persona/face.html.ep" or die $!; local $/; <$fh> };
-like($face_template, qr{data-outfit="plain"[^>]*>\s*<path}, 'the plain outfit is a real tee, not an empty group');
+like($face_template, qr{data-style="raster"}, 'Jawn is the painted raster rig');
+like($face_template, qr{data-outfit="plain"[^>]*>\s*<image[^>]*base\.png}, 'the plain outfit is the painted bare J layer');
 my $face_fallback = do { open my $fh, '<', "$root/desktop/jawnos_desktop/face.svg" or die $!; local $/; <$fh> };
-like($face_fallback, qr{data-outfit="plain"[^>]*>\s*<path}, 'the widget fallback carries the same plain tee');
+like($face_fallback, qr{data-outfit="plain"[^>]*>\s*<image[^>]*base\.png}, 'the widget fallback carries the same painted plain layer');
+like($face_fallback, qr{data-outfit="doctor"[^>]*>\s*<image[^>]*doctor\.png}, 'and the painted doctor default');
+like($widget, qr{def public_asset_root}, 'the widget resolves the painted layers under public/');
+like($widget, qr{merged\["asset_root"\] = root}, 'and passes that asset root to the cairo renderer');
 like($widget, qr{def _layout_fullscreen}, 'the native widget can tell the page is fullscreen');
 like($widget, qr{fullscreen_hidden}, 'and hides while it is');
 like($widget, qr{def _glide_to}, 'the widget glides to its next spot');
