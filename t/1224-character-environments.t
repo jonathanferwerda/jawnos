@@ -105,6 +105,9 @@ if (ref $data eq 'HASH') {
 		for my $field (qw(sky sky2 ground ground2 accent)) {
 			like($scene->{$field} || '', qr/\A#[0-9a-f]{6}\z/i, "$where carries a $field colour");
 		}
+		my $art = $scene->{art} || '';
+		like($art, qr{\A/images/rooms/guide/[a-z_]+/[a-z0-9-]+\.webp\z}, "$where carries a painted backdrop");
+		ok($art && -f "$root/public$art" && -s "$root/public$art", "$where painted backdrop exists under public/");
 		for my $field (qw(hill hill2)) {
 			like($scene->{$field} || '#000000', qr/\A#[0-9a-f]{6}\z/i, "$where $field colour is a colour when set");
 		}
@@ -235,6 +238,9 @@ my $healthep = read_file("$root/templates/apps/health.html.ep");
 like($healthep, qr/--env-sky/, 'the stage room reads the environment palette');
 like($healthep, qr/\[data-kind="house"\]/, 'the striped wallpaper belongs to houses only');
 like($healthep, qr/id="health_guide_room"[^>]*data-kind="house"/, 'the no-data stage starts as Jawn\'s room');
+like($healthep, qr/class="health_guide_room_art"/, 'the stage carries a painted backdrop layer');
+like($healthep, qr/\.health_guide_room\[data-art="1"\]/, 'the synthetic props hide when the painted place is shown');
+like($healthep, qr/object-fit: cover/, 'the backdrop covers the stage like a room');
 
 my $healthjs = read_file("$root/public/js/manager/health.js");
 like($healthjs, qr/function healthGuideStageEnvironment\(win, advance\)/, 'health.js dresses the stage from the character\'s places');
@@ -243,6 +249,9 @@ cmp_ok(scalar(() = $healthjs =~ /healthGuideStageEnvironment\(/g), '>=', 3,
 like($healthjs, qr/JawnCharacterEnvironmentFor/, 'the day\'s place comes from the shared data');
 like($healthjs, qr/health_guide_prop_left/, 'the place\'s first pictures stand at the stage edges');
 like($healthjs, qr/data-kind/, 'the painter family reaches the room element');
+like($healthjs, qr/health_guide_room_art/, 'the painted backdrop reaches the room element');
+like($healthjs, qr/room\.attr\('data-art', '1'\)/, 'the room marks when the painting is on');
+like($healthjs, qr/artEl\.attr\('src', env\.art\)/, 'and loads the environment\'s own painting');
 like($healthjs, qr/kind === 'house'/, 'the window belongs to houses');
 like($healthep, qr/id="health_guide_place_next"/, 'the stage carries a Next place button');
 like($healthep, qr/subs::ui\('Next place'\)/, 'and its label is translatable text');
@@ -281,6 +290,8 @@ like($help, qr/Next place/, 'and the button that steps through them');
 my $doc = read_file("$root/docs/guide-characters.md");
 like($doc, qr/## Environments/, 'the authoring guide documents the environments');
 like($doc, qr/character_environments\.js/, 'and names the one data file');
+like($doc, qr/painted backdrop/i, 'and documents the painted backdrop layer');
+like($help, qr/painted backdrop/i, 'the help names the painted place');
 
 # --- the scripts parse ---------------------------------------------------------
 if ($node && -x $node) {

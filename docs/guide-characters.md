@@ -473,6 +473,16 @@ look-around alike, with `landmark` (`[folder, file, x, z, y, size, sky?]`)
 the one thing worth turning toward in the round view. The character whose
 place it is bounces through the side view.
 
+Each environment also carries `art`, the painted backdrop the Health stage
+draws for it: one 512×768 WebP under
+`public/images/rooms/guide/<character>/<id>.webp`, an empty painted place with
+open floor for the character. The Health stage loads it as a full-bleed
+`object-fit: cover` layer under the Guide, the pad and the Next place button,
+and marks the room `data-art="1"` so the synthetic window, lamp, rug and edge
+props step aside; without the picture (or before it loads) the CSS palette is
+the room as before. The screensaver ignores `art` and keeps painting the
+places from its kind, palette, props and landmark.
+
 The cartoon screensaver visits all fifty-one places a minute each, in cast
 order. The Guide pill stage takes the day's place for the chosen character
 (calendar day, like the outfits): `healthGuideStageEnvironment` in

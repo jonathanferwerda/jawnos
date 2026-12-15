@@ -75,7 +75,10 @@ angry, tired, unwell, tender, calm — through a word list that covers the emoti
 (excited, discouraged, giddy, nervous, ecstatic, horny, overwhelmed with happiness) and a
 valence/intensity fallback for an unknown word. `healthSceneApply` paints the palette as CSS
 variables, stands the place's first pictures at the stage edges, and shows a window in a house
-and a lamp in a house or a cave. A record older than two days leaves the scene blank, the plain gradient
+and a lamp in a house or a cave. Each weather also carries `art`: a painted backdrop of that place, 512x768, under
+`public/images/rooms/user/<mood>.webp`, drawn full-bleed behind the body outline with
+`data-art="1"` hiding the synthetic window, lamp, orb, rug and props (the gradient stays as the
+fallback when the picture is absent). A record older than two days leaves the scene blank, the plain gradient
 Health had before places existed, so the weather is never last week's. The Now pill also lists
 the newest feelings of the same two days, which is what makes an emotional feeling visible when
 it has no body zone. `t/1242-health-feelings.t` pins the data, the word map, the staleness

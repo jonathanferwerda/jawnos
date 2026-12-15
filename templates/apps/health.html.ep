@@ -109,6 +109,25 @@
 }
 #health .health_guide_window[hidden], #health .health_guide_lamp[hidden] { display: none; }
 #health .health_guide_room[hidden] { display: none; }
+/* The painted place: one 512x768 raster backdrop per environment, drawn
+   under the Guide, the pad and the Next place button. When it is present
+   (data-art="1") the synthetic window, lamp, rug and stand-in props hide so
+   the painting is the room; without it the CSS palette above is the room. */
+#health .health_guide_room_art {
+	position: absolute;
+	inset: 0;
+	width: 100%;
+	height: 100%;
+	object-fit: cover;
+	object-position: center bottom;
+	pointer-events: none;
+	user-select: none;
+}
+#health .health_guide_room_art[hidden] { display: none; }
+#health .health_guide_room[data-art="1"] .health_guide_window,
+#health .health_guide_room[data-art="1"] .health_guide_lamp,
+#health .health_guide_room[data-art="1"] .health_guide_rug,
+#health .health_guide_room[data-art="1"] .health_guide_prop { display: none; }
 #health .health_guide_window {
 	position: absolute;
 	left: 8%; top: 10%;
@@ -267,6 +286,28 @@
 	width: 58%; height: 11%; border-radius: 50%;
 	background: var(--env-accent, rgba(150,70,60,0.5)); opacity: 0.35;
 }
+/* The person's painted place: one raster backdrop per feeling, behind the
+   body outline in the scene box. When it is present (data-art="1") the
+   synthetic orb, window, lamp, rug, edge props and drifting dots step aside
+   so the painting is the place; the gradient stays as the fallback. */
+#health .health_scene_art {
+	position: absolute;
+	inset: 0;
+	width: 100%;
+	height: 100%;
+	object-fit: cover;
+	object-position: center bottom;
+	pointer-events: none;
+	user-select: none;
+}
+#health .health_scene_art[hidden] { display: none; }
+#health .health_scene[data-art="1"] .health_scene_orb,
+#health .health_scene[data-art="1"] .health_scene_window,
+#health .health_scene[data-art="1"] .health_scene_lamp,
+#health .health_scene[data-art="1"] .health_scene_rug,
+#health .health_scene[data-art="1"] .health_scene_prop { display: none; }
+#health .health_scene[data-art="1"]::before,
+#health .health_scene[data-art="1"]::after { display: none; }
 #health #health_body {
 	position: relative;
 	z-index: 1;
@@ -514,6 +555,7 @@
 	</div>
 	<div class="health_stage">
 		<div class="health_scene" data-mood="calm">
+			<img class="health_scene_art" alt="" hidden>
 			<div class="health_scene_window" hidden></div>
 			<div class="health_scene_lamp" hidden></div>
 			<div class="health_scene_orb" hidden></div>
@@ -524,6 +566,7 @@
 		<svg id="health_body" viewBox="0 0 220 460" preserveAspectRatio="xMidYMid meet" aria-label="<%= &subs::ui('Body') %>"></svg>
 		<button type="button" id="health_zoom_back" class="health_chip health_zoom_back" hidden><%= &subs::ui('Zoom out') %></button>
 		<div id="health_guide_room" class="health_guide_room" data-kind="house" data-guide-pad="<%= $guide_env_pad ? 1 : 0 %>" hidden>
+			<img class="health_guide_room_art" alt="" hidden>
 			<div class="health_guide_window"></div>
 			<div class="health_guide_lamp"></div>
 			<img class="health_guide_prop health_guide_prop_left" src="<%= &subs::icon_for('/images/decipherable/clothesline.png') %>" alt="">

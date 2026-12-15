@@ -17,6 +17,9 @@
 //   ground/ground2 the floor gradient
 //   accent     the one bright note (the sun, the window moon, a lamp)
 //   props      [folder, file] pairs from the house's own pictures
+//   art        the painted 512x768 backdrop for that place, under
+//              public/images/rooms/user/<id>.webp; the palette above is its
+//              fallback when the picture is missing
 
 var JAWN_HEALTH_ENVIRONMENT_STALE_MS = 48 * 60 * 60 * 1000;
 
@@ -29,42 +32,42 @@ var JAWN_HEALTH_ENVIRONMENT_DIRS = {
 
 var JAWN_HEALTH_ENVIRONMENTS = {
 	bright: {
-		id: 'bright', name: 'A bright day', kind: 'outdoors', particles: 'clouds', orb: 'sun',
+		id: 'bright', art: '/images/rooms/user/bright.webp', name: 'A bright day', kind: 'outdoors', particles: 'clouds', orb: 'sun',
 		sky: '#7cc8ff', sky2: '#eef9ff', ground: '#76c45b', ground2: '#3d7f2a', accent: '#ffe86b',
 		props: [['make', 'poppy.png'], ['deci', 'the bird.png'], ['make', 'heart.png']]
 	},
 	low: {
-		id: 'low', name: 'A low day', kind: 'outdoors', particles: 'none', orb: 'moon',
+		id: 'low', art: '/images/rooms/user/low.webp', name: 'A low day', kind: 'outdoors', particles: 'none', orb: 'moon',
 		sky: '#3c4a63', sky2: '#7b7f93', ground: '#3f5b4a', ground2: '#1e332a', accent: '#c8d6f0',
 		props: [['deci', 'nightlight.png'], ['cards', 'the moon.png'], ['make', 'water.png']]
 	},
 	anxious: {
-		id: 'anxious', name: 'An uneasy day', kind: 'cave', particles: 'motes',
+		id: 'anxious', art: '/images/rooms/user/anxious.webp', name: 'An uneasy day', kind: 'cave', particles: 'motes',
 		sky: '#2b2438', sky2: '#463a55', ground: '#241d2e', ground2: '#15101c', accent: '#b79cff',
 		props: [['make', 'eye.png'], ['make', 'key.png'], ['deci', 'watch.png']]
 	},
 	angry: {
-		id: 'angry', name: 'A stormy day', kind: 'outdoors', particles: 'clouds', orb: 'none',
+		id: 'angry', art: '/images/rooms/user/angry.webp', name: 'A stormy day', kind: 'outdoors', particles: 'clouds', orb: 'none',
 		sky: '#4a2a2a', sky2: '#c96b4a', ground: '#6b3b2a', ground2: '#331a14', accent: '#ff8a4a',
 		props: [['deci', 'stop sign.png'], ['make', 'bad.png'], ['make', 'detour.png']]
 	},
 	tired: {
-		id: 'tired', name: 'A quiet night in', kind: 'house', particles: 'none',
+		id: 'tired', art: '/images/rooms/user/tired.webp', name: 'A quiet night in', kind: 'house', particles: 'none',
 		sky: '#3a3a52', sky2: '#3a3a52', ground: '#5a4032', ground2: '#32231b', accent: '#ffe9a6',
 		props: [['deci', 'nightlight.png'], ['deci', 'headphones.png'], ['deci', 'watch.png']]
 	},
 	unwell: {
-		id: 'unwell', name: 'A resting room', kind: 'house', particles: 'none',
+		id: 'unwell', art: '/images/rooms/user/unwell.webp', name: 'A resting room', kind: 'house', particles: 'none',
 		sky: '#cbbfa6', sky2: '#cbbfa6', ground: '#8a6a4c', ground2: '#5a4432', accent: '#e8c98a',
 		props: [['deci', 'nightlight.png'], ['make', 'heart.png'], ['deci', 'watch.png']]
 	},
 	tender: {
-		id: 'tender', name: 'A warm room', kind: 'house', particles: 'none',
+		id: 'tender', art: '/images/rooms/user/tender.webp', name: 'A warm room', kind: 'house', particles: 'none',
 		sky: '#d8a48a', sky2: '#d8a48a', ground: '#8a4f4a', ground2: '#542e2c', accent: '#ffd2a1',
 		props: [['make', 'heart.png'], ['deci', 'gift.png'], ['cards', 'ace of cups.png']]
 	},
 	calm: {
-		id: 'calm', name: 'A calm day', kind: 'outdoors', particles: 'none', orb: 'sun',
+		id: 'calm', art: '/images/rooms/user/calm.webp', name: 'A calm day', kind: 'outdoors', particles: 'none', orb: 'sun',
 		sky: '#a9d8d0', sky2: '#e8f2d6', ground: '#8fbd7a', ground2: '#5d8a4a', accent: '#ffe9a6',
 		props: [['make', 'clover.png'], ['make', 'water.png'], ['deci', 'the bird.png']]
 	}

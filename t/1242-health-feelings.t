@@ -99,6 +99,9 @@ JS
 		for my $field (qw(sky sky2 ground ground2 accent)) {
 			like($env->{$field} || '', qr/\A#[0-9a-f]{6}\z/i, "$id carries a $field colour");
 		}
+		my $art = $env->{art} || '';
+		like($art, qr{\A/images/rooms/user/[a-z]+\.webp\z}, "$id carries a painted backdrop");
+		ok($art && -f "$root/public$art" && -s "$root/public$art", "$id painted backdrop exists under public/");
 		cmp_ok(scalar(@{ $env->{props} || [] }), '>=', 3, "$id has pictures to stand at the edges");
 		for my $prop (@{ $env->{props} || [] }) {
 			my ($folder, $file) = @{$prop};
@@ -147,6 +150,9 @@ like($health_js, qr/jawnHealthSceneFor\(healthFeelWeek, sceneList, now\)/, 'from
 like($health_js, qr/sceneList = \$\.grep\(healthExperiences/, 'a historical experience is left out of the weather');
 like($health_js, qr/health_scene_orb, #health \.health_scene_window, #health \.health_scene_lamp/, 'the orb, window and lamp follow the family');
 like($health_js, qr/jawnHealthEnvironmentPropUrl/, 'the place pictures are real house pictures');
+like($health_js, qr/health_scene_art/, 'the painted place reaches the scene element');
+like($health_js, qr/el\.attr\('data-art', '1'\)/, 'the scene marks when the painting is on');
+like($health_js, qr/sceneArt\.attr\('src', env\.art\)/, 'and loads the place\'s own painting');
 like($health_js, qr/function healthRenderNowFeelings\(win\)/, 'Now lists the recent feelings');
 like($health_js, qr/healthRenderNowFeelings\(w\)/, 'and the list is drawn when the window binds');
 like($health_js, qr/healthRecentFeelings/, 'the list uses the same two-day window as the weather');
@@ -156,6 +162,8 @@ like($health_js, qr/healthFeelWeek/, 'from the Mood chart facts');
 like($template, qr/--env-sky/, 'the scene reads the environment palette');
 like($template, qr/id="health_now_feelings"/, 'Now carries the feeling list');
 like($template, qr/Feeling now/, 'and names it');
+like($template, qr/class="health_scene_art"/, 'the stage has a painted backdrop layer');
+like($template, qr/\.health_scene\[data-art="1"\]/, 'the synthetic scene parts hide when the painting is shown');
 like($template, qr/class="health_scene_prop health_scene_prop_left"/, 'the stage has an edge prop');
 like($template, qr/class="health_scene_window"/, 'and a window');
 like($template, qr/class="health_scene_lamp"/, 'and a lamp');
@@ -174,6 +182,7 @@ like($help, qr/my headache went away/, 'and that a resolution clears the glow');
 
 my $doc = read_file("$root/docs/affect-roadmap.md");
 like($doc, qr/health_environments\.js/, 'the affect roadmap names the data file');
+like($doc, qr/painted backdrop/i, 'and its painted user backdrops');
 
 # --- the scripts parse -------------------------------------------------------
 if ($node && -x $node) {

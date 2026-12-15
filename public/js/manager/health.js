@@ -2021,14 +2021,27 @@ function healthSceneApply(win) {
 	var env = scene && scene.fresh ? scene.environment : null;
 	var vars = ['--env-sky', '--env-sky2', '--env-ground', '--env-ground2', '--env-accent'];
 	if (!env) {
-		el.attr('data-mood', 'calm').removeAttr('data-kind').removeAttr('data-particles').removeAttr('title');
+		el.attr('data-mood', 'calm').removeAttr('data-kind').removeAttr('data-particles').removeAttr('title').removeAttr('data-art');
 		for (var v = 0; v < vars.length; v++) { node.style.removeProperty(vars[v]); }
+		healthSelect(w, '#health .health_scene_art').attr('hidden', 'hidden').removeAttr('src');
 		healthSelect(w, '#health .health_scene_orb, #health .health_scene_window, #health .health_scene_lamp, #health .health_scene_rug, #health .health_scene_prop').attr('hidden', 'hidden');
 		return;
 	}
 	el.attr('data-mood', scene.mood || 'calm');
 	el.attr('data-kind', env.kind || 'outdoors');
 	el.attr('data-particles', env.particles || 'none');
+	/* The person's own painted place: one 512x768 backdrop per feeling
+	   under public/images/rooms/user/<mood>.webp. It replaces the synthetic
+	   window, lamp, orb, rug and stand-in props when present; the gradient
+	   stays as the fallback. The body outline always stands in front. */
+	var sceneArt = healthSelect(w, '#health .health_scene_art');
+	if (env.art) {
+		sceneArt.attr('src', env.art).removeAttr('hidden');
+		el.attr('data-art', '1');
+	} else {
+		sceneArt.attr('hidden', 'hidden').removeAttr('src');
+		el.removeAttr('data-art');
+	}
 	var palette = {
 		'--env-sky': env.sky, '--env-sky2': env.sky2 || env.sky,
 		'--env-ground': env.ground, '--env-ground2': env.ground2 || env.ground,
@@ -2773,6 +2786,19 @@ function healthGuideStageEnvironment(win, advance) {
 	var kind = env.kind || 'house';
 	room.attr('data-kind', kind);
 	if (env.name) { room.attr('title', env.name); }
+	/* The painted place: one 512x768 backdrop per environment under
+	   public/images/rooms/guide/<character>/<id>.webp. When it is present
+	   it replaces the synthetic window, lamp, rug and stand-in props; the
+	   CSS palette below stays as the fallback while it loads or if it is
+	   missing. The pad and the character still sit on top. */
+	var artEl = healthSelect(w, '#health_guide_room .health_guide_room_art');
+	if (env.art) {
+		artEl.attr('src', env.art).removeAttr('hidden');
+		room.attr('data-art', '1');
+	} else {
+		artEl.attr('hidden', 'hidden').removeAttr('src');
+		room.removeAttr('data-art');
+	}
 	var winEl = healthSelect(w, '#health_guide_room .health_guide_window');
 	var lampEl = healthSelect(w, '#health_guide_room .health_guide_lamp');
 	if (kind === 'house') { winEl.removeAttr('hidden'); } else { winEl.attr('hidden', 'hidden'); }
