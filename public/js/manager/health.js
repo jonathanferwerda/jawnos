@@ -3125,6 +3125,49 @@ if (typeof document !== 'undefined' && document.addEventListener) {
 	});
 }
 
+/* The Guide faces in Health follow the pointer with their eyes, like the
+   desktop companion: the nearest aim wins, and a pointer still for 2.5s lets
+   the eyes glide back to centre. The 300ms poll only runs while an aim is
+   fresh, so a remount or a character swap during that window lands on the
+   current aim too. Idle and reduced motion keep the mood's rest gaze. */
+var healthGuideGazeX = 0;
+var healthGuideGazeY = 0;
+var healthGuideGazeAt = 0;
+var healthGuideGazeTimer = null;
+var healthGuideGazeIdleMs = 2500;
+
+function healthGuideGazeApply() {
+	if (typeof document === 'undefined' || !document.querySelectorAll) { return 0; }
+	var fresh = healthGuideGazeAt > 0 && (Date.now() - healthGuideGazeAt) < healthGuideGazeIdleMs;
+	var faces = document.querySelectorAll('#health_guide_face svg, #health_guide_room_face svg');
+	var vw = (typeof window !== 'undefined' && window.innerWidth) || 0;
+	var vh = (typeof window !== 'undefined' && window.innerHeight) || 0;
+	var touched = 0;
+	for (var i = 0; i < faces.length; i++) {
+		if (fresh) {
+			if (typeof thejawnFaceAimGaze === 'function'
+				&& thejawnFaceAimGaze(faces[i], healthGuideGazeX, healthGuideGazeY, vw, vh)) { touched++; }
+		}
+		else if (typeof thejawnFaceRelaxGaze === 'function' && thejawnFaceRelaxGaze(faces[i])) {
+			touched++;
+		}
+	}
+	if (!fresh && healthGuideGazeTimer) {
+		clearInterval(healthGuideGazeTimer);
+		healthGuideGazeTimer = null;
+	}
+	return touched;
+}
+
+$(document).on('pointermove', function (e) {
+	healthGuideGazeX = e.clientX;
+	healthGuideGazeY = e.clientY;
+	healthGuideGazeAt = Date.now();
+	if (healthGuideGazeApply() > 0 && !healthGuideGazeTimer) {
+		healthGuideGazeTimer = setInterval(healthGuideGazeApply, 300);
+	}
+});
+
 $(document).on('change', '#health_guide_character', function() {
 	var win = healthWindowFor(this);
 	healthWellnessPost({ op: 'guide_character', value: $(this).val() || 'jawn' }, function(r) {

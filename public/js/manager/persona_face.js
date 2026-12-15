@@ -2347,6 +2347,54 @@ function thejawnFaceSetMood(svg, mood) {
 	return name;
 }
 
+/* The gaze vector from a face's box to a pointer, in the rig's -1..1 range.
+   Normalised against a local span, not half the window: a pointer just beside
+   the face already turns the eyes. A host that tracks its own pointer (the
+   desktop companion, Health's Guide faces) feeds the result to
+   thejawnFaceAimGaze. */
+function thejawnFacePointerGaze(rect, px, py, vw, vh) {
+	rect = rect || {};
+	var cx = (Number(rect.left) || 0) + (Number(rect.width) || 0) / 2;
+	var cy = (Number(rect.top) || 0) + (Number(rect.height) || 0) / 2;
+	var spanX = Math.max(140, Math.min((Number(vw) || 0) * 0.22, 380));
+	var spanY = Math.max(90, Math.min((Number(vh) || 0) * 0.14, 240));
+	var gx = isFinite(Number(px)) ? Number(px) : cx;
+	var gy = isFinite(Number(py)) ? Number(py) : cy;
+	return {
+		x: thejawnFaceClamp((gx - cx) / spanX * 1.4, -1, 1),
+		y: thejawnFaceClamp((gy - cy) / spanY * 1.4, -1, 1)
+	};
+}
+
+/* Aim a mounted face's eyes at a pointer. Calm follows it too; Idle (and
+   prefers-reduced-motion, which mounts as Idle) keeps the mood's own rest
+   gaze, and a hidden face has no box to aim from. Returns true when the aim
+   was stored. The first aim after a rest wakes the loop at once. */
+function thejawnFaceAimGaze(svg, px, py, vw, vh) {
+	if (!svg || !svg.__thejawnFace) { return false; }
+	var state = svg.__thejawnFace;
+	if (state.motion === 'idle') { return false; }
+	var rect = svg.getBoundingClientRect ? svg.getBoundingClientRect() : null;
+	if (!rect || !(Number(rect.width) > 0) || !(Number(rect.height) > 0)) { return false; }
+	var had = !!(state.opts && state.opts.gaze
+		&& (state.opts.gaze.x !== 0 || state.opts.gaze.y !== 0));
+	state.opts = state.opts || {};
+	state.opts.gaze = thejawnFacePointerGaze(rect, px, py, vw, vh);
+	if (!had && typeof state.wake === 'function') { state.wake(); }
+	return true;
+}
+
+/* A resting pointer: ease the eyes back to centre, the companion's habit. */
+function thejawnFaceRelaxGaze(svg) {
+	if (!svg || !svg.__thejawnFace) { return false; }
+	var state = svg.__thejawnFace;
+	if (!state.opts || !state.opts.gaze) { return false; }
+	if (state.opts.gaze.x === 0 && state.opts.gaze.y === 0) { return false; }
+	state.opts.gaze = { x: 0, y: 0 };
+	if (state.motion !== 'idle' && typeof state.wake === 'function') { state.wake(); }
+	return true;
+}
+
 /* Turn the speaking mouth on or off for one mounted face. opts.seconds
    schedules an automatic stop (the server's speech estimate); an explicit
    call with on=false clears it. Works for a still/reduced face too: the draw

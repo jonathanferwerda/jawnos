@@ -7,11 +7,20 @@ Leo-nard, the Appetite Advocate, Alien, Canary, Squirrelly, Madam Withdrawal,
 the Doctor, Scarapy, Lily's boyfriend and the Disoriented Cat are data files
 under `lib/JawnOS/Domain/Characters/`. Every one of them runs on the same
 `public/js/manager/persona_face.js` engine, so the idle repertoire is identical:
-breathing and blinking, the eyes following the pointer, `look`, `stretch`,
-`yawn`, `wink`, `dance` and `doze`, the resting mouth, and the eight moods. The
-resting loop is timer-scheduled at 20 fps; an act, a
-mood transition, or the gaze returning to centre returns it to the display's
-rate.
+breathing and blinking, `look`, `stretch`, `yawn`, `wink`, `dance` and `doze`,
+the resting mouth, and the eight moods. The resting loop is timer-scheduled at
+20 fps; an act, a mood transition, or the gaze returning to centre returns it
+to the display's rate.
+
+The eyes follow the pointer on the desktop companion and on the Health Guide
+faces (`#health_guide_face`, `#health_guide_room_face`): `health.js` aims each
+mounted rig with `thejawnFaceAimGaze` (the local-span `thejawnFacePointerGaze`
+math, the same idea as the companion's `thejawnCompanionGaze`) while the
+pointer moves, and lets it glide back to centre with
+`thejawnFaceRelaxGaze` after 2.5 seconds still, like the companion. A 300 ms
+poll runs only while an aim is fresh, so a remount or a character swap during
+that window lands on the current aim too; Idle and reduced motion keep the
+mood's own rest gaze.
 
 The chosen character is a house-wide setting, `health/guide_character`, picked
 in **Health → Guide → Guide character**. A machine that chose a character or

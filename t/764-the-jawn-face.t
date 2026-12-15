@@ -542,6 +542,37 @@ check(sandbox.thejawnFaceAccessoriesFor(jawnOnly, 'suit').join(',') === 'tie', '
 check(sandbox.THEJAWN_OUTFITS.length >= 13, 'Jawn has at least thirteen outfits');
 check(sandbox.THEJAWN_OUTFITS.indexOf('hoodie') >= 0, 'the hoodie is in the wardrobe');
 
+/* pointer gaze: a mounted face looks toward the pointer and eases back on rest */
+var faceRect = { left: 300, top: 200, width: 72, height: 86 };
+var lookRight = sandbox.thejawnFacePointerGaze(faceRect, 900, 243, 1000, 800);
+check(lookRight.x > 0.9 && Math.abs(lookRight.y) < 0.05, 'a pointer to the right turns the eyes right');
+var lookLeft = sandbox.thejawnFacePointerGaze(faceRect, 100, 243, 1000, 800);
+check(lookLeft.x < -0.9 && Math.abs(lookLeft.y) < 0.05, 'a pointer to the left turns the eyes left');
+var lookUp = sandbox.thejawnFacePointerGaze(faceRect, 336, 80, 1000, 800);
+check(lookUp.y < -0.9 && Math.abs(lookUp.x) < 0.05, 'a pointer above looks up');
+var lookDown = sandbox.thejawnFacePointerGaze(faceRect, 336, 500, 1000, 800);
+check(lookDown.y > 0.9, 'a pointer below looks down');
+var lookCentre = sandbox.thejawnFacePointerGaze(faceRect, 336, 243, 1000, 800);
+check(Math.abs(lookCentre.x) < 0.001 && Math.abs(lookCentre.y) < 0.001, 'a pointer at the face centre looks straight ahead');
+var woke = 0;
+var gazeSvg = { __thejawnFace: { opts: {}, motion: 'active', wake: function () { woke++; } },
+	getBoundingClientRect: function () { return faceRect; } };
+check(sandbox.thejawnFaceAimGaze(gazeSvg, 900, 243, 1000, 800) === true, 'a mounted face takes the pointer aim');
+check(gazeSvg.__thejawnFace.opts.gaze.x > 0.9 && woke === 1, 'the first aim stores the gaze and wakes the loop');
+check(sandbox.thejawnFaceAimGaze(gazeSvg, 800, 243, 1000, 800) === true && woke === 1,
+	'a later aim is stored without waking a running loop');
+check(sandbox.thejawnFaceRelaxGaze(gazeSvg) === true, 'a rest pointer relaxes the gaze');
+check(gazeSvg.__thejawnFace.opts.gaze.x === 0 && gazeSvg.__thejawnFace.opts.gaze.y === 0 && woke === 2,
+	'the eyes glide back to centre and wake the loop');
+check(sandbox.thejawnFaceRelaxGaze(gazeSvg) === false && woke === 2, 'a centred gaze is left alone');
+var idleSvg = { __thejawnFace: { opts: {}, motion: 'idle', wake: function () { woke++; } },
+	getBoundingClientRect: function () { return faceRect; } };
+check(sandbox.thejawnFaceAimGaze(idleSvg, 900, 243, 1000, 800) === false && !idleSvg.__thejawnFace.opts.gaze,
+	'an idle (or reduced-motion) face keeps its rest gaze');
+var hiddenSvg = { __thejawnFace: { opts: {}, motion: 'active', wake: function () {} },
+	getBoundingClientRect: function () { return { left: 0, top: 0, width: 0, height: 0 }; } };
+check(sandbox.thejawnFaceAimGaze(hiddenSvg, 900, 243, 1000, 800) === false, 'a hidden face is not aimed');
+
 if (bad.length) {
 	console.log(bad.join('\n'));
 	process.exit(1);
@@ -589,6 +620,9 @@ like($js, qr/thejawnFaceShow\(outfits\[o\]/, 'and so do the outfit groups');
 like($js, qr/gazeY \* 5/, 'the pupils travel five pixels vertically');
 like($js, qr/eyeLidY \+= gazeY/, 'a downward gaze lowers the lids');
 like($js, qr/lookDown \* 1\.6/, 'and dips the body a little');
+like($js, qr/^function thejawnFacePointerGaze/m, 'the pointer gaze helper is top-level');
+like($js, qr/^function thejawnFaceAimGaze/m, 'a host can aim a face at its pointer');
+like($js, qr/^function thejawnFaceRelaxGaze/m, 'and let it rest again');
 unlike($js, qr/^\s*(?:import|export)\b/m, 'the module has no import/export dependency');
 
 # --- the Health portrait -----------------------------------------------------
@@ -599,6 +633,11 @@ like($health, qr/id="health_guide_face"/, 'the Guide pill carries the portrait')
 like($health, qr/include 'persona\/face'/, 'Health includes the face partial for the Guide pill');
 unlike($health_js, qr/function healthPersonaInit/, 'health.js no longer mounts a Now portrait');
 unlike($health_js, qr/#health_thejawn\s+svg/, 'nothing mounts the removed portrait');
+like($health_js, qr/\$\(document\)\.on\('pointermove',[\s\S]{0,400}?healthGuideGazeApply/, 'the Health Guide faces follow the pointer');
+like($health_js, qr/#health_guide_face svg, #health_guide_room_face svg/, 'both Guide faces are aimed, the pill portrait and the stage face');
+like($health_js, qr/thejawnFaceAimGaze\(faces\[i\]/, 'through the engine pointer-gaze helper');
+like($health_js, qr/thejawnFaceRelaxGaze\(faces\[i\]/, 'and rest back to centre when the pointer stops');
+like($health_js, qr/healthGuideGazeIdleMs = 2500/, 'after the companion\'s 2.5 second rest');
 
 # --- the bundle / lazy maps --------------------------------------------------
 # The face module is core since the desktop companion (t/777): he mounts the
