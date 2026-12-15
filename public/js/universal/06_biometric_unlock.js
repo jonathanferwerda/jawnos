@@ -250,13 +250,25 @@ function jawnosBiometricKeyReady(status) {
 // an unlock is already prompting joins that attempt instead of stacking
 // a second prompt behind it.
 var jawnosBiometricUnlockPending = null;
+// The last successful unlock, kept briefly: Health redraws by replacing its
+// whole root, so a fetch begun before the unlock can repaint the locked
+// frame afterwards as a fresh element. That new frame must re-apply the
+// token the prompt just minted, not send the person to the OS again.
+var jawnosBiometricUnlockDone = null;
 
 function jawnosBiometricUnlock(mode, target, status, context, house, sourceHost, deviceName) {
 	if (jawnosBiometricUnlockPending) { return jawnosBiometricUnlockPending; }
+	var key = [mode || 'locker', target || '', house ? 1 : 0, jawnDeviceUuid()].join('|');
+	if (jawnosBiometricUnlockDone && jawnosBiometricUnlockDone.key === key && Date.now() - jawnosBiometricUnlockDone.at < 15000) {
+		return jawnosBiometricUnlockDone.p;
+	}
 	var p = jawnosBiometricUnlockOnce(mode, target, status, context, house, sourceHost, deviceName);
 	jawnosBiometricUnlockPending = p;
 	var clear = function () { if (jawnosBiometricUnlockPending === p) { jawnosBiometricUnlockPending = null; } };
 	p.then(clear, clear);
+	p.then(function (res) {
+		if (res && res.ok) { jawnosBiometricUnlockDone = { key: key, at: Date.now(), p: p }; }
+	}, function () {});
 	return p;
 }
 function jawnosBiometricUnlockOnce(mode, target, status, context, house, sourceHost, deviceName) {
@@ -384,6 +396,13 @@ function jawnosRevealLocalBiometric() {
 // Once per showing of a frame: a cancellation leaves the button armed for a
 // manual press (and for the ask-phone button, which retries locally), and the
 // mark clears when the frame hides so the next lock prompts again.
+// Last auto-prompt per mode. A frame replaced by a redraw (Health swaps
+// its whole root on a fetch) is a new element with no per-element mark, so
+// the cooldown is by mode, not by element: a second auto-prompt for the
+// same lock within half a minute is the same prompt the person just saw
+// (or just cancelled). The button itself stays available throughout.
+var jawnosBiometricAutoAt = {};
+
 function jawnosLocalBiometricAuto() {
 	jawnosRevealLocalBiometric();
 	if (!jawnosLocalBiometricHere()) { return; }
@@ -395,6 +414,9 @@ function jawnosLocalBiometricAuto() {
 		if (!frame.is(':visible')) { frame.removeData('jawnosBiometricAuto'); return; }
 		var bio = frame.find('.padlock_biometric').first();
 		if (!bio.length || bio.prop('disabled') || frame.data('jawnosBiometricAuto')) { return; }
+		var akey = frame.attr('mode') || 'locker';
+		if (jawnosBiometricAutoAt[akey] && Date.now() - jawnosBiometricAutoAt[akey] < 30000) { return; }
+		jawnosBiometricAutoAt[akey] = Date.now();
 		frame.data('jawnosBiometricAuto', 1);
 		bio[0].click();
 	});

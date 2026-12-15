@@ -86,4 +86,15 @@ like($biojs, qr/if \(jawnosBiometricUnlockPending\) \{ return jawnosBiometricUnl
 like($biojs, qr/if \(window\.jawnPadlockLocalBusy\) \{ return; \}/,
 	'and the frame auto-click stands down while the websocket prompt is answering');
 
+# Health redraws by replacing its whole root, so a fetch begun before an
+# unlock can repaint the locked frame as a fresh element after it: that
+# frame re-applies the just-minted token instead of prompting again, and
+# the auto-prompt cooldown is by mode, not by (replaceable) element.
+like($biojs, qr/jawnosBiometricUnlockDone\.key === key && Date\.now\(\) - jawnosBiometricUnlockDone\.at < 15000/,
+	'a just-succeeded unlock is reused briefly instead of prompting a second time');
+like($biojs, qr/if \(res && res\.ok\) \{ jawnosBiometricUnlockDone = \{ key: key/,
+	'only a success is reused, so a cancellation can still be retried at once');
+like($biojs, qr/jawnosBiometricAutoAt\[akey\] && Date\.now\(\) - jawnosBiometricAutoAt\[akey\] < 30000/,
+	'the auto-prompt cooldown is per mode, surviving a frame replaced by a redraw');
+
 done_testing();
