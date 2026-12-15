@@ -81,6 +81,7 @@ sub guide_resolve_target {
 			push @{ $alias_for_app{ $entry->{'app'} } }, $key;
 		}
 	}
+	my $query_variants = &guide_name_variants($text);
 	my $score_aliases = sub {
 		my ($aliases) = @_;
 		my ($score, $how) = (0, '');
@@ -88,20 +89,32 @@ sub guide_resolve_target {
 			next unless defined $raw && length $raw;
 			my $alias = &guide_name_normalize($raw);
 			next unless length $alias;
-			return (100, 'exact') if $alias eq $query;
-			if (index($alias, $query) == 0) {
-				($score, $how) = (70, 'prefix') if $score < 70;
+			my $alias_variants = &guide_name_variants($raw);
+			foreach my $qv ( @{$query_variants} ) {
+				next unless defined $qv && length $qv;
+				foreach my $av ( @{$alias_variants} ) {
+					return (100, 'exact') if defined $av && length $av && $qv eq $av;
+				}
 			}
-			elsif (length($alias) >= 3 && length($query) >= 4 && index($query, $alias) == 0) {
-				($score, $how) = (65, 'prefix') if $score < 65;
-			}
-			elsif (length($query) >= 4 && index($alias, $query) >= 0) {
-				($score, $how) = (45, 'part') if $score < 45;
-			}
-			elsif (length($query) >= 4 && abs(length($alias) - length($query)) <= 2) {
-				my $d = &guide_name_distance($alias, $query);
-				if ($d <= 1) { ($score, $how) = (30, 'near') if $score < 30; }
-				elsif ($d <= 2) { ($score, $how) = (20, 'near') if $score < 20; }
+			foreach my $qv ( @{$query_variants} ) {
+				next unless defined $qv && length $qv;
+				foreach my $av ( @{$alias_variants} ) {
+					next unless defined $av && length $av;
+					if (index($av, $qv) == 0) {
+						($score, $how) = (70, 'prefix') if $score < 70;
+					}
+					elsif (length($av) >= 3 && length($qv) >= 4 && index($qv, $av) == 0) {
+						($score, $how) = (65, 'prefix') if $score < 65;
+					}
+					elsif (length($qv) >= 4 && index($av, $qv) >= 0) {
+						($score, $how) = (45, 'part') if $score < 45;
+					}
+					elsif (length($qv) >= 4 && abs(length($av) - length($qv)) <= 2) {
+						my $d = &guide_name_distance($av, $qv);
+						if ($d <= 1) { ($score, $how) = (30, 'near') if $score < 30; }
+						elsif ($d <= 2) { ($score, $how) = (20, 'near') if $score < 20; }
+					}
+				}
 			}
 		}
 		return ($score, $how);
@@ -137,8 +150,30 @@ sub guide_resolve_target {
 	my $own_house_name = $own_crest->{'name'} || &subs::crest_house_name_read();
 	my %person;
 	my $people_rows = eval { &subs::db_select('people', undef, { status => 'active' })->hashes } || [];
-	foreach my $p ( @{$people_rows} ) {
-		$person{ $p->{'app'} } = $p if defined $p->{'app'} && length $p->{'app'};
+	# One person row per app, picked deterministically: an active row, newest
+	# server_time first, then a row with a uuid and lexical identity. Duplicate
+	# people rows for an app (or the same uuid/app again) never make a second
+	# candidate, and distinct apps keep their own rows and display names.
+	my @people_sorted = sort {
+		my $act_a = (($a->{'status'} // 'active') eq 'active') ? 0 : 1;
+		my $act_b = (($b->{'status'} // 'active') eq 'active') ? 0 : 1;
+		$act_a <=> $act_b
+			|| do {
+				my ($ta, $tb) = ($a->{'server_time'} // '', $b->{'server_time'} // '');
+				($ta =~ /^\d+(?:\.\d+)?$/ && $tb =~ /^\d+(?:\.\d+)?$/) ? ($tb <=> $ta) : ($tb cmp $ta);
+			}
+			|| (length($b->{'uuid'} // '') <=> length($a->{'uuid'} // ''))
+			|| (($a->{'uuid'} // '') cmp ($b->{'uuid'} // ''))
+			|| (($a->{'name'} // '') cmp ($b->{'name'} // ''))
+			|| (($a->{'app'} // '') cmp ($b->{'app'} // ''))
+			|| (($a->{'status'} // '') cmp ($b->{'status'} // ''))
+			|| (($a->{'created'} // '') cmp ($b->{'created'} // ''))
+	} grep { ref $_ eq 'HASH' } @{$people_rows};
+	foreach my $p ( @people_sorted ) {
+		my $app = $p->{'app'};
+		next unless defined $app && length $app;
+		next if exists $person{$app};
+		$person{$app} = $p;
 	}
 	my %used;
 	my $used_rows = eval { &subs::db_query('select app, max(server_time) as used from appointments group by app')->hashes } || [];
@@ -153,12 +188,16 @@ sub guide_resolve_target {
 	$apps{ $_->{'app'} } = 1 for @{$appt_rows};
 	$apps{$_} = 1 for keys %person;
 	my @candidates;
-	foreach my $app ( keys %apps ) {
+	my %seen_candidate;
+	my %seen_candidate_uuid;
+	foreach my $app ( sort keys %apps ) {
 		next unless defined $app && length $app;
 		my $is_person = $person{$app} ? 1 : 0;
 		my $kind = $is_person ? 'person' : 'app';
 		my $construct = $kind_of{$app} || '';
 		next unless $accept->($kind, $construct);
+		my $candidate_key = $kind . "\x1f" . $app;
+		next if $seen_candidate{$candidate_key}++;
 		my @aliases = ($app, &subs::format_name($app));
 		push @aliases, $display_name{$app} if ($display_name{$app} || '') ne '';
 		push @aliases, @{ $alias_for_app{$app} || [] };
@@ -167,6 +206,10 @@ sub guide_resolve_target {
 		next unless $score;
 		my $uuid = $is_person ? ($person{$app}->{'uuid'} || '') : '';
 		$uuid = &subs::construct_uuid($app) unless length $uuid;
+		if ($is_person && length $uuid) {
+			my $ukey = lc $uuid;
+			next if $seen_candidate_uuid{$ukey}++;
+		}
 		my @memberships;
 		if ($is_person) {
 			foreach my $chip ( @{ &people_chips($index, $app) || [] } ) {
@@ -247,6 +290,8 @@ sub guide_resolve_target {
 		$b->{'score'} <=> $a->{'score'}
 			|| ($b->{'used'} || 0) <=> ($a->{'used'} || 0)
 			|| lc($a->{'name'} || '') cmp lc($b->{'name'} || '')
+			|| ($a->{'app'} || '') cmp ($b->{'app'} || '')
+			|| ($a->{'uuid'} || '') cmp ($b->{'uuid'} || '')
 	} @candidates;
 	return { ok => 0, reason => 'none', candidates => [] } unless @candidates;
 	splice @candidates, 12 if scalar @candidates > 12;
@@ -1406,6 +1451,122 @@ sub guide_name_normalize {
 	$s =~ s/^(?:the|my|a|an)\s+//;
 	$s =~ s/\s+//g;
 	return $s;
+}
+
+# Common English given-name families: every spelling/diminutive in a row
+# canonicalizes to the same token, so "jimmy eastman", "jim eastman" and
+# "james eastman" all name the same person. Keep one canonical per row and do
+# not reuse a token in two rows (last row would silently win).
+my %GUIDE_NICKNAME_CANON;
+{
+	foreach my $family (
+		[ james => qw(james jim jimmy jimmie jamie jem) ],
+		[ robert => qw(robert bob bobby rob robbie robby bert) ],
+		[ william => qw(william bill billy will willy willie liam) ],
+		[ michael => qw(michael mike mikey mick mickey) ],
+		[ david => qw(david dave davey davy) ],
+		[ stephen => qw(stephen steven steve stevie) ],
+		[ daniel => qw(daniel dan danny) ],
+		[ thomas => qw(thomas tom tommy tomie) ],
+		[ joseph => qw(joseph joe joey jo) ],
+		[ christopher => qw(christopher chris topher) ],
+		[ patrick => qw(patrick pat patty paddy) ],
+		[ katherine => qw(katherine catherine kathryn katharine kate katie kathy kath kat cathy cate katy) ],
+		[ elizabeth => qw(elizabeth liz lizzie lizzy beth betty eliza bess bessie betsy) ],
+		[ susan => qw(susan suzanne sue susie suzy suzie) ],
+		[ alexander => qw(alexander alexandra alex xander lex) ],
+		[ andrew => qw(andrew andy drew) ],
+		[ anthony => qw(anthony tony) ],
+		[ benjamin => qw(benjamin ben benny bennie) ],
+		[ charles => qw(charles charlie chuck chas chaz) ],
+		[ edward => qw(edward ed eddie eddy ted teddy ned) ],
+		[ frederick => qw(frederick fred freddie freddy) ],
+		[ henry => qw(henry hank hal) ],
+		[ john => qw(john johnny jack) ],
+		[ jonathan => qw(jonathan jon jonny) ],
+		[ matthew => qw(matthew matt matty) ],
+		[ nicholas => qw(nicholas nicolas nick nicky) ],
+		[ peter => qw(peter pete) ],
+		[ richard => qw(richard rich rick ricky dick richie) ],
+		[ ronald => qw(ronald ron ronnie) ],
+		[ samuel => qw(samuel sam sammy) ],
+		[ timothy => qw(timothy tim timmy) ],
+		[ raymond => qw(raymond ray) ],
+		[ gregory => qw(gregory greg gregg) ],
+		[ kenneth => qw(kenneth ken kenny) ],
+		[ lawrence => qw(lawrence larry laurie) ],
+		[ margaret => qw(margaret maggie meg peggy marge margie madge) ],
+		[ patricia => qw(patricia trish trisha patsy tricia) ],
+		[ deborah => qw(deborah deb debbie debby) ],
+		[ barbara => qw(barbara barb barbie) ],
+		[ jennifer => qw(jennifer jen jenny jenn) ],
+		[ jessica => qw(jessica jess jessie) ],
+		[ rebecca => qw(rebecca becky becca reba) ],
+		[ victoria => qw(victoria vicky vicki tori torie) ],
+		[ christine => qw(christine christina) ],
+		[ stephanie => qw(stephanie steph steffi) ],
+		[ zachary => qw(zachary zach zack zac) ],
+		[ abigail => qw(abigail abby abbey abbie) ],
+		[ allison => qw(allison alison allie ally) ],
+		[ caroline => qw(caroline carolyn carol carrie) ],
+		[ dorothy => qw(dorothy dot dottie) ],
+		[ gerald => qw(gerald jerry gerry) ],
+		[ jacob => qw(jacob jake) ],
+		[ joshua => qw(joshua josh) ],
+		[ nathan => qw(nathan nate) ],
+		[ nathaniel => qw(nathaniel) ],
+		[ oliver => qw(oliver ollie) ],
+		[ philip => qw(philip phillip phil) ],
+		[ russell => qw(russell russ) ],
+		[ theresa => qw(theresa teresa terry tess tessa) ],
+		[ maxwell => qw(maxwell max) ],
+		[ vincent => qw(vincent vince vinny) ],
+		[ walter => qw(walter walt wally) ],
+		[ eugene => qw(eugene gene) ],
+		[ francis => qw(francis frank frankie) ],
+		[ louis => qw(louis lou louie) ],
+		[ martin => qw(martin marty) ],
+		[ leonard => qw(leonard leo len lenny) ],
+		[ arthur => qw(arthur art artie) ],
+		[ douglas => qw(douglas doug) ],
+		[ donald => qw(donald don donnie) ],
+		[ pamela => qw(pamela pam) ],
+		[ cynthia => qw(cynthia cindy) ],
+		[ sandra => qw(sandra sandy) ],
+		[ virginia => qw(virginia ginny) ],
+		[ judith => qw(judith judy) ],
+	) {
+		my ($canon, @names) = @{$family};
+		$GUIDE_NICKNAME_CANON{$_} = $canon for @names;
+	}
+}
+
+# The normalized forms of a spoken or typed name: the literal normalized form
+# first (existing behavior), then the token-canonicalized form where known
+# nicknames/diminutives are replaced by their family name ("jimmy eastman" ->
+# "jameseastman"). Returns a list in list context and an arrayref in scalar
+# context; duplicates and empty strings are dropped.
+sub guide_name_variants {
+	my ($text) = @_;
+	my @out;
+	my %seen;
+	my $add = sub {
+		my ($value) = @_;
+		return unless defined $value && length $value;
+		return if $seen{$value}++;
+		push @out, $value;
+	};
+	$add->(&guide_name_normalize($text));
+	my $flat = lc(defined $text ? $text : '');
+	$flat =~ s/[^\p{L}\p{N}]+/ /g;
+	$flat =~ s/^\s+|\s+$//g;
+	my @tokens = grep { length } split /\s+/, $flat;
+	shift @tokens if @tokens > 1 && $tokens[0] =~ /^(?:the|my|a|an)$/;
+	if (@tokens) {
+		my @canon = map { $GUIDE_NICKNAME_CANON{$_} // $_ } @tokens;
+		$add->(join('', @canon));
+	}
+	return wantarray ? @out : \@out;
 }
 
 sub guide_aliases_write {

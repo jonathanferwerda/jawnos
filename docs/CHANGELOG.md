@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-15
 
+- v0.1.6104 - Guide: resolve names by nickname and identity, not record count
 - v0.1.6102 - padlock: one Authenticate prompt per unlock
 - v0.1.6101 - padlock: one Authenticate prompt per unlock - the padlock frame and the websocket prompt no longer both send the same local fingerprint request to the OS at once
 - v0.1.6100 - downloads: the app release names 0.118.436 (jawnos-app-1434-0.118.436.apk)

@@ -1,12 +1,13 @@
-# tests-for: lib/JawnOS/Domain/VoiceFunnel.pm lib/JawnOS/Domain/Loader.pm lib/JawnOS/Manager/Part01.pm
+# tests-for: lib/JawnOS/Domain/VoiceFunnel.pm lib/JawnOS/Domain/Guide.pm lib/JawnOS/Domain/Loader.pm lib/JawnOS/Manager/Part01.pm
 # covers:    A spoken history/visit question is answered from the person's own
-#           appointments without a model. The resolver names the record's app
-#           through help_search, reads only that app's rows, and reports the
+#           appointments without a model. guide_resolve_target names the
+#           record's app, the answer reads only that app's rows, and reports the
 #           past-only last, the next, the first, a stop's duration and a count.
-#           An entity it cannot resolve is left to the Guide, a bare "next
-#           appointment" is not claimed, and the weather fast path still owns a
-#           weather question. help_search itself (the typed Guide's find) also
-#           reports a past-only last, never a future row.
+#           An ambiguous name asks which one was meant, an entity it cannot
+#           resolve is left to the Guide, a bare "next appointment" is not
+#           claimed, and the weather fast path still owns a weather question.
+#           help_search itself (the typed Guide's find) also reports a
+#           past-only last, never a future row.
 
 use strict;
 use warnings;
@@ -32,6 +33,10 @@ unlink $dbfile if -e $dbfile;
 my $sql = Mojo::SQLite->new('sqlite:' . $dbfile);
 my $db = $sql->db;
 $db->query('create table appointments (uuid text, app text, type text, timestamp text, duration integer, notes text, file text, project text, club text, account text, vendor text)');
+$db->query('create table settings (setting text, value text, timestamp text, id integer primary key autoincrement, app text, server_time text, device text, browser_tab_id text, uuid text, ost text, subsetting text)');
+$db->query('create table people (uuid text, name text, privilege text, status text, created text, ost text, server_time text, app text, roles text, pin_hash text, pin_salt text, pin_set_at text, till_token_hash text, till_token_at text)');
+$db->query('create table roles (uuid text, name text, department text, permissions text, builtin integer, server_time text)');
+$db->query('create table cache (timestamp text, server_time text, app text, context text, warranty text, subcontext text, device text, uuid text, ost text, data blob)');
 
 my $now = &subs::rightNow();
 my $day = 86400000;
@@ -71,7 +76,34 @@ $gb::database_holder = {
 };
 $subs::say_quiet = 1;
 
-# The resolver uses the same date shape as help_search; mirror it here.
+# The named constructs the Guide resolves: Alex is a person, River Trail a place,
+# and Someone is two distinct people with the same display name (the ambiguity
+# case). guide_resolve_target reads these settings/people rows, never the
+# appointment notes.
+my $device = &subs::device_setter();
+my $set_n = 0;
+sub setting_row {
+	my ($app, $setting, $value) = @_;
+	$set_n++;
+	$db->query('insert into settings (setting, value, app, device, uuid, server_time) values (?,?,?,?,?,?)',
+		$setting, $value, $app, $device, 'set-' . $set_n, $now);
+}
+sub person_row {
+	my ($app, $name, $uuid) = @_;
+	$db->query('insert into people (uuid, name, privilege, status, created, app, roles, server_time) values (?,?,?,?,?,?,?,?)',
+		$uuid, $name, 'resident', 'active', $now, $app, '[]', $now);
+}
+foreach my $app (qw(alex_morgan someone_one someone_two)) {
+	setting_row($app, 'pos', 'person');
+	setting_row($app, 'uuid', 'uuid-' . $app);
+}
+setting_row('river_trail', 'pos', 'place');
+setting_row('river_trail', 'uuid', 'uuid-river_trail');
+person_row('alex_morgan', 'Alex Morgan', 'p-alex');
+person_row('someone_one', 'Someone', 'p-someone-one');
+person_row('someone_two', 'Someone', 'p-someone-two');
+
+# The history answer uses the same date shape as help_search; mirror it here.
 my $when = sub {
 	my ($ms) = @_;
 	my $s = localtime($ms / 1000)->strftime('%A %B %d, %Y at %I:%M%p');
@@ -83,20 +115,13 @@ my $when = sub {
 &subs::preload('appointment_private_now');
 
 {
-	# The resolver names the app through help_search; this stub keeps the test
-	# off the live records while the resolver's own db_query reads the rows.
-	local *Manager::help_search = sub {
-		my ($q) = @_;
-		my %app_for = (
-			'alex morgan'   => 'alex_morgan',
-			'river trail' => 'river_trail',
-		);
-		my $app = $app_for{ lc(defined $q ? $q : '') };
-		return { apps => [] } unless $app;
-		return { apps => [ { app => $app, count => 1 } ] };
-	};
+	# guide_resolve_target names the app from the fixture's settings/people rows;
+	# these stubs keep visibility and privacy out of the unit's way.
+	local *subs::rightNow = sub { return $now };
 	local *Manager::help_app_visible = sub { return 1 };
 	local *subs::appointment_private_now = sub { return 0 };
+	local *subs::private_reachable_now = sub { return 0 };
+	local *subs::private_revealed = sub { return 0 };
 
 	# ------------------------------------------------------------ last
 	my $last = &subs::voice_funnel_history_answer('when did i last see alex morgan', { chip_id => 'x' });
@@ -175,11 +200,16 @@ my $when = sub {
 	ok(!defined $bare, 'a bare next appointment is left to the Guide');
 
 	{
-		local *Manager::help_search = sub {
-			return { apps => [ { app => 'a_one', count => 2 }, { app => 'a_two', count => 2 } ] };
-		};
 		my $tie = &subs::voice_funnel_history_answer('when did i last see someone', { chip_id => 'x' });
-		ok(!defined $tie, 'a tie between apps is left to the model');
+		ok($tie && $tie->{'handled'}, 'two same-named people are handled with a question');
+		is($tie->{'kind'} // '', 'history', 'as a history answer');
+		ok(!defined $tie->{'app'}, 'no app is silently picked for an ambiguous name');
+		like($tie->{'speech'} // '', qr/Which one did you mean/, 'asking which person was meant');
+		is_deeply(
+			[ sort map { $_->{'app'} // '' } @{ $tie->{'candidates'} || [] } ],
+			[ 'someone_one', 'someone_two' ],
+			'both same-named candidates are offered',
+		);
 	}
 
 	# ------------------------------------------------------------ fast path

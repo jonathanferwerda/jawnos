@@ -86,13 +86,34 @@ sub _guide_people_rows {
 	my $apps = ref $index->{'apps'} eq 'HASH' ? $index->{'apps'} : {};
 	my $people_rows = eval { &subs::db_raw("select * from people where status = 'active'") } || [];
 	$people_rows = [] unless ref $people_rows eq 'ARRAY';
+	# Pick one deterministic active people row per app: newest server_time,
+	# then a row with a uuid and lexical identity. Duplicate people rows for
+	# an app collapse here; distinct apps keep their own rows even when they
+	# share a display name, so two "Testing" people stay two people.
+	my @people_sorted = sort {
+		my $act_a = (($a->{'status'} // 'active') eq 'active') ? 0 : 1;
+		my $act_b = (($b->{'status'} // 'active') eq 'active') ? 0 : 1;
+		$act_a <=> $act_b
+			|| do {
+				my ($ta, $tb) = ($a->{'server_time'} // '', $b->{'server_time'} // '');
+				($ta =~ /^\d+(?:\.\d+)?$/ && $tb =~ /^\d+(?:\.\d+)?$/) ? ($tb <=> $ta) : ($tb cmp $ta);
+			}
+			|| (length($b->{'uuid'} // '') <=> length($a->{'uuid'} // ''))
+			|| (($a->{'uuid'} // '') cmp ($b->{'uuid'} // ''))
+			|| (($a->{'name'} // '') cmp ($b->{'name'} // ''))
+			|| (($a->{'app'} // '') cmp ($b->{'app'} // ''))
+			|| (($a->{'status'} // '') cmp ($b->{'status'} // ''))
+			|| (($a->{'created'} // '') cmp ($b->{'created'} // ''))
+	} grep { ref $_ eq 'HASH' } @{$people_rows};
 	my %by_app;
-	foreach my $row (@{$people_rows}) {
-		next unless ref $row eq 'HASH' && length($row->{'app'} // '');
-		next if exists $by_app{ $row->{'app'} };
-		$by_app{ $row->{'app'} } = $row;
+	foreach my $row (@people_sorted) {
+		my $app = $row->{'app'};
+		next unless defined $app && length $app;
+		next if exists $by_app{$app};
+		$by_app{$app} = $row;
 	}
 	my @out;
+	my %seen_uuid;
 	foreach my $app (sort keys %person_app) {
 		my $entry = $apps->{$app} || {};
 		next if length($entry->{'house_uuid'} // '');
@@ -105,6 +126,7 @@ sub _guide_people_rows {
 		my $rel = eval { &subs::person_relationship_value($app) } || '';
 		$rel = '' unless defined $rel && !ref $rel;
 		my $uuid = _guide_people_clean($row->{'uuid'});
+		next if length $uuid && $seen_uuid{$uuid}++;
 		my $role_keys = length $uuid ? (eval { &subs::person_role_keys($uuid) } || []) : [];
 		$role_keys = [] unless ref $role_keys eq 'ARRAY';
 		push @out, {
@@ -124,19 +146,58 @@ sub _guide_people_rows {
 
 sub _guide_people_find_rows {
 	my ($rows, $want) = @_;
-	$want = _guide_people_norm($want);
-	return () unless length $want;
-	my @hits;
-	foreach my $entry (@{$rows || []}) {
-		next unless ref $entry eq 'HASH';
-		my @keys = (_guide_people_norm($entry->{'name'}), _guide_people_norm($entry->{'app'}));
-		my $formatted = eval { &subs::format_name($entry->{'app'} // '') };
-		push @keys, _guide_people_norm($formatted) if defined $formatted;
-		if (grep { length $_ && $_ eq $want } @keys) {
-			push @hits, $entry;
+	my $want_norm = _guide_people_norm($want);
+	return () unless length $want_norm;
+	# Nickname/diminutive variants are compared in addition to the literal
+	# normalized form, so "Jimmy Eastman" reaches "Jim Eastman". The Guide
+	# helper may be absent in an isolated unit test, so the call is guarded.
+	my @want_variants;
+	{
+		my $v = eval { &subs::guide_name_variants($want) };
+		$v = [ $v ] if defined $v && !ref $v;
+		$v = [] unless ref $v eq 'ARRAY';
+		my %seen;
+		foreach my $item (@{$v}) {
+			next unless defined $item && !ref $item && length $item;
+			push @want_variants, $item unless $seen{$item}++;
 		}
 	}
-	return @hits;
+	my (@literal, @variant);
+	foreach my $entry (@{$rows || []}) {
+		next unless ref $entry eq 'HASH';
+		my @keys;
+		push @keys, $entry->{'name'} if defined $entry->{'name'};
+		push @keys, $entry->{'app'} if defined $entry->{'app'};
+		my $formatted = eval { &subs::format_name($entry->{'app'} // '') };
+		push @keys, $formatted if defined $formatted && !ref $formatted;
+		my ($is_literal, $is_variant) = (0, 0);
+		foreach my $key (@keys) {
+			next unless defined $key && !ref $key && length $key;
+			if (_guide_people_norm($key) eq $want_norm) {
+				$is_literal = 1;
+				last;
+			}
+			next unless @want_variants;
+			my $kv = eval { &subs::guide_name_variants($key) };
+			$kv = [ $kv ] if defined $kv && !ref $kv;
+			$kv = [] unless ref $kv eq 'ARRAY';
+			foreach my $item (@{$kv}) {
+				next unless defined $item && !ref $item && length $item;
+				if (grep { $_ eq $item } @want_variants) {
+					$is_variant = 1;
+					last;
+				}
+			}
+			last if $is_variant;
+		}
+		if ($is_literal) {
+			push @literal, $entry;
+		}
+		elsif ($is_variant) {
+			push @variant, $entry;
+		}
+	}
+	return @literal ? @literal : @variant;
 }
 
 # The one roster entry a name settles on, or undef when it settles on

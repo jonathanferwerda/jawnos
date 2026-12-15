@@ -667,8 +667,10 @@ sub _voice_funnel_duration($ms) {
 # Answer a "when did I last see <name>", "how long was my last visit to
 # <place>", "how many times have I been to <place>" question from the same
 # appointments the Guide's find reads - without a model. It is deliberately
-# conservative: an entity that does not resolve to one app returns undef, so an
-# unsure question still reaches the Guide.
+# conservative: the entity is resolved by name (the same resolver the Guide
+# uses), never by searching record text for it. An ambiguous name asks which
+# one was meant; an entity that does not resolve returns undef so an unsure
+# question still reaches the Guide.
 sub voice_funnel_history_answer($text, $meta = {}) {
 	$meta ||= {};
 	my $low = lc(defined $text ? $text : '');
@@ -703,13 +705,27 @@ sub voice_funnel_history_answer($text, $meta = {}) {
 	$entity =~ s/^\s+|\s+$//g;
 	return undef unless length $entity;
 	my $device = $meta->{'chip_id'};
-	my $found = eval { &Manager::help_search($entity, $device) };
-	return undef unless ref $found eq 'HASH' && ref $found->{'apps'} eq 'ARRAY' && @{ $found->{'apps'} };
-	my @apps = @{ $found->{'apps'} };
-	# Two apps with the same count is a question the resolver cannot answer
-	# without guessing; let the model ask.
-	return undef if @apps > 1 && ($apps[0]->{'count'} // 0) == ($apps[1]->{'count'} // 0);
-	my $app = $apps[0]->{'app'};
+	# Resolve the named thing itself: a "see" question names a person, while a
+	# visit may name a place construct or a person, so it asks with no kind
+	# filter. A name is not found by searching appointment notes for its words.
+	my $kind = $is_visit ? '' : 'person';
+	my $r = eval { &subs::guide_resolve_target($entity, kind => $kind) } || {};
+	$r = {} unless ref $r eq 'HASH';
+	if (!$r->{'ok'} && ($r->{'reason'} || '') eq 'ambiguous') {
+		my $cands = ref $r->{'candidates'} eq 'ARRAY' ? $r->{'candidates'} : [];
+		my $ask = eval { &subs::guide_ask_candidates($entity, $cands) };
+		my $speech = ref $ask eq 'HASH' && defined $ask->{'text'} && !ref $ask->{'text'} && length $ask->{'text'}
+			? $ask->{'text'}
+			: 'Which one did you mean?';
+		return {
+			handled => 1, kind => 'history', speech => $speech,
+			which => $which,
+			candidates => (ref $ask eq 'HASH' && ref $ask->{'candidates'} eq 'ARRAY')
+				? $ask->{'candidates'} : $cands,
+		};
+	}
+	return undef unless $r->{'ok'} && ref $r->{'target'} eq 'HASH';
+	my $app = $r->{'target'}->{'app'} // '';
 	return undef unless defined $app && length $app;
 	my $visible = eval { &Manager::help_app_visible($app, $device) };
 	return undef unless $visible;
