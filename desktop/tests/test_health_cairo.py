@@ -159,6 +159,83 @@ class HealthCairoTest(unittest.TestCase):
         centre = health_cairo.figure_svg(self.PROFILE, "front")
         self.assertIn('cx="101"', centre)
 
+    def test_skeleton_layer_front_and_back(self):
+        styles = health_cairo.style_map()
+        for name in ('health_bone', 'health_bone_soft', 'health_bone_line',
+                     'health_bone_outline', 'health_bone_shaft', 'health_bone_rib',
+                     'health_skin_epidermis', 'health_skin_dermis',
+                     'health_skin_subcutis', 'health_skin_follicle',
+                     'health_skin_gland', 'health_skin_nerve', 'health_skin_nail'):
+            self.assertIn(name, styles)
+        self.assertIn('fill:#f4ead2', styles['health_bone'])
+        front = health_cairo.figure_svg(
+            self.PROFILE, "front", ["sweater"], gaze={"x": 1, "y": 0}, layer="skeleton")
+        back = health_cairo.figure_svg(
+            self.PROFILE, "back", ["sweater"], layer="skeleton")
+        self.assertIn('class="health_bone"', front)
+        self.assertIn('data-part="skull"', front)
+        self.assertIn('data-part="spine"', front)
+        self.assertIn('data-part="pelvis"', front)
+        self.assertIn('data-part="sternum"', front)
+        self.assertIn('data-part="hand"', front)
+        self.assertIn('data-part="foot"', front)
+        self.assertIn('health_eye_white', front)
+        self.assertIn('data-gaze="left"', front)
+        self.assertIn('data-gaze="right"', front)
+        self.assertNotIn('health_wear', front)
+        self.assertNotIn('health_figure', front)
+        self.assertNotIn('health_hair', front)
+        self.assertIn('data-part="shoulder_blade_left"', back)
+        self.assertNotIn('health_eye_white', back)
+        self.assertNotIn('health_wear', back)
+        self.assertNotEqual(front, back)
+        alias = health_cairo.figure_svg(
+            self.PROFILE, "front", ["sweater"], gaze={"x": 1, "y": 0}, layer="bones")
+        self.assertEqual(front, alias)
+        skin = health_cairo.figure_svg(self.PROFILE, "front")
+        self.assertIn('class="health_figure"', skin)
+        self.assertNotIn('class="health_bone"', skin)
+
+    def test_skeleton_layer_class_counts_match_browser(self):
+        def counts(svg):
+            out = {}
+            import re
+            for cls in re.findall(r'class="([^"]+)"', svg):
+                for token in cls.split():
+                    out[token] = out.get(token, 0) + 1
+            return out
+        front = counts(health_cairo.figure_svg(self.PROFILE, "front", layer="skeleton"))
+        back = counts(health_cairo.figure_svg(self.PROFILE, "back", layer="skeleton"))
+        self.assertEqual(front, {
+            'health_art': 1, 'health_shadow': 1, 'health_bone': 38,
+            'health_bone_soft': 5, 'health_eye_white': 2, 'health_eye_iris': 2,
+            'health_eye_pupil': 2, 'health_eye_glint': 4,
+            'health_eye_glint_small': 2, 'health_brow': 2, 'health_feature': 1,
+            'health_bone_line': 6, 'health_bone_outline': 16,
+            'health_bone_rib': 8, 'health_bone_shaft': 14,
+        })
+        self.assertEqual(back, {
+            'health_art': 1, 'health_shadow': 1, 'health_bone': 39,
+            'health_bone_soft': 3, 'health_bone_line': 4,
+            'health_bone_outline': 16, 'health_bone_rib': 8,
+            'health_bone_shaft': 14,
+        })
+
+    def test_skeleton_layer_renders_and_keeps_gaze(self):
+        skin = health_cairo.render_surface(self.PROFILE, {"layer": "skin"}, 220, 460)
+        skeleton = health_cairo.render_surface(
+            self.PROFILE, {"layer": "skeleton"}, 220, 460)
+        self.assertGreater(nonblank(skeleton), 3000)
+        self.assertNotEqual(pixels(skin)[2], pixels(skeleton)[2])
+        back = health_cairo.render_surface(
+            self.PROFILE, {"healthLayer": "skeleton", "view": "back"}, 220, 460)
+        self.assertNotEqual(pixels(skeleton)[2], pixels(back)[2])
+        right = health_cairo.render_surface(
+            self.PROFILE, {"layer": "skeleton", "gaze": {"x": 1, "y": 0}}, 220, 460)
+        left = health_cairo.render_surface(
+            self.PROFILE, {"layer": "skeleton", "gaze": {"x": -1, "y": 0}}, 220, 460)
+        self.assertNotEqual(pixels(right)[2], pixels(left)[2])
+
     def test_head_ratio_never_outgrows_narrow_shoulders(self):
         g = health_cairo.health_geom({
             "height_cm": 150, "weight_kg": 45, "sex": "female", "age": 20,

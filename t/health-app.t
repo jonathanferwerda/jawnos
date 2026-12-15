@@ -340,6 +340,25 @@ like($js_source, qr/data-part="inguinal_node_left"/, 'the pelvis art draws the i
 like($js_source, qr/data-part="thymus"/, 'the chest art draws the thymus');
 like($js_source, qr/data-part="spleen"/, 'the belly art tags the spleen');
 like($js_source, qr/healthDetailInsideOrder/, 'the picker lists the inside views');
+like($js_source, qr/healthDetailDeepOrder\s*=\s*\[[^\]]*'skin'/s, 'the picker lists the skin cross-section');
+foreach my $pid (qw(epidermis dermis subcutis hair_follicle sweat_gland sebaceous_gland nerve_ending nail)) {
+	like($js_source, qr/\bhealthDetailPart\('\Q$pid\E'/, "the skin close-up has $pid");
+}
+
+# The skeleton layer: a whole-body option beside the skin layer with its own
+# remembered state and chips, keeping the same zone hits and gaze eyes.
+like($js_source, qr/^function healthFigureLayer\b/m, 'the figure has a named layer helper');
+like($js_source, qr/^function healthSkeletonArt\b/m, 'the whole-body skeleton is its own vector drawing');
+like($js_source, qr/healthRememberedChoice\('jawnos_health_layer'/, 'the body layer is read back from memory');
+like($js_source, qr/healthRememberChoice\('jawnos_health_layer'/, 'and saved under the health layer key');
+like($js_source, qr/^function healthSyncLayerChips\b/m, 'the layer chips stay in sync with the window');
+like($js_source, qr/healthFigure\(profile, st\.healthView, healthClothing, undefined, st\.healthLayer\)/,
+	'the whole-body draw passes the layer through');
+like($template, qr/data-layer="skin"/, 'the body map offers a skin layer chip');
+like($template, qr/data-layer="skeleton"/, 'and a skeleton layer chip');
+like($template, qr/#health \.health_bone\s*\{/, 'the skeleton bones have their fill and ink');
+like($template, qr/#health \.health_bone_rib\s*\{/, 'and the ribs their own bone stroke');
+like($template, qr/#health \.health_skin_epidermis\s*\{/, 'the skin close-up layers have their own paint');
 like($js_source, qr/'inside_chest'\)/, 'the chest opens the chest inside');
 like($js_source, qr/'inside_belly'\)/, 'the belly opens the organs inside');
 like($js_source, qr/'inside_pelvis'\)/, 'the pelvis opens the organs inside');

@@ -375,6 +375,29 @@ anatomy; the class palette lives in the template (`health_wear`,
 `health_wear_detail`, `health_wear_button`, `health_glasses_lens`,
 `health_glasses_frame`) and in `HEALTH_STYLE_MAP`.
 
+The skin close-up is the generic cross-section in the deeper close-up picker
+and `healthDetailRegions.skin`: epidermis, dermis and subcutis with a hair
+follicle and shaft, sebaceous gland, sweat gland, nerve ending and nail as
+tappable parts. Its vector art uses the `health_skin_*` classes in the
+template and `HEALTH_STYLE_MAP`; each part carries the existing `face` server
+zone (no new server zone) and the vocabulary maps its words, default zone and
+symptom shelf (`epidermis`, `dermis`, `subcutis`, `hair_follicle`,
+`sweat_gland`, `sebaceous_gland`, `nerve_ending`, `nail`).
+
+The whole-body figure has a layer option: `healthFigure(profile, view,
+clothing, gaze, layer)` defaults to `"skin"` and accepts `"skeleton"` (or
+`"bones"`), and `health_cairo.figure_svg` / `render_surface` take the same
+`layer` (state also accepts `healthLayer`). The normal skin output is
+unchanged; the skeleton layer replaces the body and clothing with a cartoon
+skeleton drawn from the same geometry (skull with the cartoon eyes and gaze on
+the front, spine, ribcage, pelvis, arm and leg bones, hands and feet hints,
+plus shoulder blades and cranial sutures on the back) while every zone anchor
+and hit ellipse stays in place. Its `health_bone*` classes live in the
+template and `HEALTH_STYLE_MAP`, and the JS and cairo art emit the same class
+counts. The **Skin / Skeleton** chips beside Front/Back remember the choice in
+local storage under `jawnos_health_layer` through the same state path as the
+body side; server-side saves are unchanged.
+
 The cartoon eyes watch the pointer. `healthFigure` writes the iris, pupil and
 glints with `data-gaze`, `data-base-cx/cy` and their travel range;
 `health_canvas.js` (`healthCanvasAim`, `healthCanvasApplyGaze`,

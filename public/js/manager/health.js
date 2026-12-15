@@ -126,6 +126,7 @@ function healthNewState() {
 		healthDraftKind: 'pain',
 		healthSpan: 'day',
 		healthView: healthRememberedChoice('jawnos_health_view', ['front', 'back'], 'front'),
+		healthLayer: healthRememberedChoice('jawnos_health_layer', ['skin', 'skeleton'], 'skin'),
 		healthPill: healthRememberedChoice('jawnos_health_pill', ['now', 'history', 'designate', 'wardrobe', 'appointments', 'mood', 'guide'], 'now'),
 		healthGlowProvider: null,
 		healthZoom: '',
@@ -384,6 +385,7 @@ function healthBind(win) {
 	if (typeof healthAppointmentsInit === 'function') { healthAppointmentsInit(w); }
 	if (typeof healthSearchInit === 'function') { healthSearchInit(); }
 	healthSyncViewChips(w);
+	healthSyncLayerChips(w);
 	healthZoomPickerInit(w);
 	healthZoomSync(w);
 	healthDrawFigure(w);
@@ -2063,6 +2065,7 @@ var healthDetailRegions = {
 	ear_left: healthDetailEar(-1),
 	ear_right: healthDetailEar(1),
 	nose: healthDetailNose(),
+	skin: healthDetailSkin(),
 	brain: healthDetailBrain(),
 	inside_chest: healthDetailInsideChest(),
 	inside_belly: healthDetailInsideBelly(),
@@ -2075,10 +2078,63 @@ var healthDetailOrder = [
 	'leg_left', 'leg_right', 'foot_left', 'foot_right'
 ];
 
-// The head's close-up opens further into these; the picker lists them too.
+// The head's close-up opens further into these; the picker lists them too,
+// along with the skin cross-section.
 var healthDetailDeepOrder = [
-	'eye_left', 'eye_right', 'mouth', 'ear_left', 'ear_right', 'nose'
+	'eye_left', 'eye_right', 'mouth', 'ear_left', 'ear_right', 'nose', 'skin'
 ];
+
+// The skin cross-section is generic anatomy, not a point on the outline, so the
+// picker lists it beside the deeper close-ups. Its parts carry the face zone
+// (an existing server zone) so a tap still records a real place.
+function healthDetailSkin() {
+	return {
+		id: 'skin',
+		label: 'Skin',
+		viewBox: '0 0 280 280',
+		art: function() {
+			var s = '';
+			// The three layers of a clinical skin cross-section.
+			s += '<path class="health_skin_subcutis" d="M 14 178 Q 58 190 110 180 T 162 180 T 214 180 Q 240 190 266 178 L 266 252 Q 220 264 170 254 T 70 254 Q 42 262 14 250 Z"></path>';
+			s += '<ellipse class="health_skin_fat" cx="40" cy="212" rx="16" ry="12"></ellipse>';
+			s += '<ellipse class="health_skin_fat" cx="74" cy="226" rx="17" ry="12"></ellipse>';
+			s += '<ellipse class="health_skin_fat" cx="108" cy="208" rx="15" ry="11"></ellipse>';
+			s += '<ellipse class="health_skin_fat" cx="142" cy="228" rx="18" ry="12"></ellipse>';
+			s += '<ellipse class="health_skin_fat" cx="176" cy="210" rx="15" ry="11"></ellipse>';
+			s += '<ellipse class="health_skin_fat" cx="210" cy="230" rx="17" ry="12"></ellipse>';
+			s += '<ellipse class="health_skin_fat" cx="238" cy="208" rx="13" ry="10"></ellipse>';
+			s += '<path class="health_skin_dermis" d="M 14 92 Q 40 100 66 94 T 106 94 T 146 94 T 186 94 T 226 94 Q 246 102 266 94 L 266 178 Q 240 190 214 180 T 162 180 T 110 180 T 58 180 L 14 178 Z"></path>';
+			s += '<path class="health_anatomy_line" d="M 28 116 Q 54 128 80 120 Q 104 114 126 122"></path>';
+			s += '<path class="health_anatomy_line" d="M 154 122 Q 182 112 214 126 Q 236 134 258 124"></path>';
+			s += '<path class="health_skin_epidermis" d="M 14 48 Q 32 36 52 48 T 92 48 T 132 48 T 172 48 T 212 48 T 252 48 Q 260 48 266 52 L 266 94 Q 246 102 226 94 T 186 94 T 146 94 T 106 94 T 66 94 Q 40 94 14 92 Z"></path>';
+			s += '<path class="health_anatomy_line" d="M 18 66 Q 42 58 66 66 T 106 66 T 146 66 T 186 66 T 226 66 Q 246 70 262 64"></path>';
+			// Hair follicle and shaft, sebaceous gland, sweat gland, nerve and nail.
+			s += '<path class="health_skin_follicle" data-part="hair_follicle" d="M 76 26 Q 82 20 88 26 Q 92 58 96 92 Q 100 124 106 148 Q 116 154 114 166 Q 108 176 96 172 Q 84 168 82 154 Q 80 140 82 126 Q 76 96 74 62 Q 72 42 76 26 Z"></path>';
+			s += '<ellipse class="health_skin_follicle" cx="98" cy="160" rx="10" ry="9"></ellipse>';
+			s += '<path class="health_skin_hair" d="M 82 16 Q 86 54 90 92 Q 94 126 99 154"></path>';
+			s += '<circle class="health_skin_gland" cx="120" cy="108" r="11"></circle>';
+			s += '<circle class="health_skin_gland" cx="130" cy="118" r="8"></circle>';
+			s += '<circle class="health_skin_gland" cx="114" cy="120" r="7"></circle>';
+			s += '<path class="health_skin_gland_line" d="M 34 46 Q 42 70 34 92 Q 28 114 44 126"></path>';
+			s += '<path class="health_skin_gland_line" d="M 44 126 Q 62 138 48 150 Q 34 162 52 170 Q 68 176 60 156 Q 54 140 44 126"></path>';
+			s += '<path class="health_skin_nerve" d="M 206 170 Q 202 146 208 124 L 204 100 M 208 124 L 220 108 M 208 124 L 194 110 M 204 100 L 200 86 M 204 100 L 210 88"></path>';
+			s += '<circle class="health_skin_nerve" cx="220" cy="108" r="2.2"></circle>';
+			s += '<circle class="health_skin_nerve" cx="194" cy="110" r="2.2"></circle>';
+			s += '<path class="health_skin_nail" data-part="nail" d="M 224 46 Q 234 26 258 30 Q 266 32 266 48 L 266 64 Q 248 70 230 64 Q 220 58 224 46 Z"></path>';
+			return s;
+		},
+		parts: [
+			healthDetailPart('epidermis', 'Epidermis', 'face', null, 140, 68, 124, 25),
+			healthDetailPart('dermis', 'Dermis', 'face', null, 140, 136, 124, 42),
+			healthDetailPart('subcutis', 'Subcutaneous tissue (subcutis)', 'face', null, 140, 216, 122, 38),
+			healthDetailPart('hair_follicle', 'Hair follicle', 'face', null, 90, 128, 16, 50),
+			healthDetailPart('sweat_gland', 'Sweat gland', 'face', null, 46, 146, 22, 28),
+			healthDetailPart('sebaceous_gland', 'Sebaceous gland', 'face', null, 122, 113, 18, 15),
+			healthDetailPart('nerve_ending', 'Nerve ending', 'face', null, 208, 124, 16, 34),
+			healthDetailPart('nail', 'Nail', 'face', null, 244, 48, 22, 18)
+		]
+	};
+}
 
 // The organs under the skin. They are not points on the outline, so the picker
 // lists them; the part they sit in also opens them.
@@ -2426,8 +2482,138 @@ function healthHair(g, view) {
 	return out;
 }
 
-function healthFigure(p, view, clothing, gaze) {
+function healthFigureLayer(layer) {
+	return (layer === 'skeleton' || layer === 'bones') ? 'skeleton' : 'skin';
+}
+
+// One limb bone: an ink underlay and a bone-coloured shaft, the same capsule
+// construction as the body's limbs so the skeleton reads at whole-body scale.
+function healthBoneSegment(x1, y1, x2, y2, w) {
+	var pts = 'x1="' + x1 + '" y1="' + y1 + '" x2="' + x2 + '" y2="' + y2 + '" stroke-linecap="round"';
+	return '<line class="health_bone_outline" ' + pts + ' stroke-width="' + (w + 3.2) + '" style="stroke-width:' + (w + 3.2) + '"></line>'
+		+ '<line class="health_bone_shaft" ' + pts + ' stroke-width="' + w + '" style="stroke-width:' + w + '"></line>';
+}
+
+// The whole-body skeleton layer: skull, spine, ribcage, pelvis and the limb
+// bones built from the same geometry as the skin figure, so every zone anchor
+// still lands on the right bone. The front keeps the cartoon eyes, so gaze
+// still works; the back is the bare skull and shoulder blades.
+function healthSkeletonArt(g, view, gaze) {
+	var c = g.cx;
+	var headRx = g.headRx, headRy = g.headRy, headCy = g.headCy, chinY = g.chinY;
+	var sy = g.shoulderY, hy = g.hipY;
+	var s = '';
+	s += '<ellipse class="health_bone" data-part="skull" cx="' + c + '" cy="' + headCy
+		+ '" rx="' + (headRx * 0.92).toFixed(2) + '" ry="' + (headRy * 0.92).toFixed(2) + '"></ellipse>';
+	var jawTop = headCy + headRy * 0.18;
+	var jawMid = headCy + headRy * 0.42;
+	s += '<path class="health_bone" data-part="jaw" d="M ' + (c - headRx * 0.62) + ' ' + jawTop
+		+ ' Q ' + (c - headRx * 0.58) + ' ' + (chinY + 1) + ' ' + c + ' ' + (chinY + 2)
+		+ ' Q ' + (c + headRx * 0.58) + ' ' + (chinY + 1) + ' ' + (c + headRx * 0.62) + ' ' + jawTop
+		+ ' L ' + (c + headRx * 0.38) + ' ' + jawMid
+		+ ' Q ' + c + ' ' + (chinY - 4) + ' ' + (c - headRx * 0.38) + ' ' + jawMid + ' Z"></path>';
+	if (view === 'front') {
+		s += '<ellipse class="health_bone_soft" cx="' + (c - 9) + '" cy="' + (headCy - 1) + '" rx="8" ry="7"></ellipse>';
+		s += '<ellipse class="health_bone_soft" cx="' + (c + 9) + '" cy="' + (headCy - 1) + '" rx="8" ry="7"></ellipse>';
+		s += healthEye(g, -1, c, gaze);
+		s += healthEye(g, 1, c, gaze);
+		s += '<path class="health_feature" data-part="nose" d="M ' + c + ' ' + (headCy + 3.4)
+			+ ' L ' + (c - 2.2) + ' ' + (headCy + 7.2) + ' L ' + (c + 2.2) + ' ' + (headCy + 7.2) + ' Z"></path>';
+		s += '<path class="health_bone_line" d="M ' + (c - 6.5) + ' ' + (headCy + 12)
+			+ ' L ' + (c + 6.5) + ' ' + (headCy + 12) + '"></path>';
+		for (var t = -1; t <= 1; t++) {
+			s += '<path class="health_bone_line" d="M ' + (c + t * 3) + ' ' + (headCy + 10)
+				+ ' L ' + (c + t * 3) + ' ' + (headCy + 14.4) + '"></path>';
+		}
+	} else {
+		s += '<path class="health_bone_line" d="M ' + c + ' ' + (headCy - headRy * 0.72)
+			+ ' Q ' + (c - 2) + ' ' + headCy + ' ' + c + ' ' + (headCy + headRy * 0.6) + '"></path>';
+		s += '<path class="health_bone_line" d="M ' + (c - headRx * 0.62) + ' ' + (headCy + 2)
+			+ ' Q ' + c + ' ' + (headCy + 6) + ' ' + (c + headRx * 0.62) + ' ' + (headCy + 2) + '"></path>';
+	}
+	for (var i = 0; i < 3; i++) {
+		var vy = chinY + 4 + i * 4.2;
+		s += '<rect class="health_bone" x="' + (c - 4) + '" y="' + vy + '" width="8" height="3.6" rx="1.8"></rect>';
+	}
+	var spineTop = sy + 12, spineBot = hy - 8;
+	for (var sp = 0; sp < 10; sp++) {
+		var spy = spineTop + (spineBot - spineTop) * sp / 9;
+		s += '<rect class="health_bone" data-part="spine" x="' + (c - 3.6) + '" y="' + spy
+			+ '" width="7.2" height="6" rx="2.4"></rect>';
+	}
+	var ph = g.hipHalf;
+	for (var side = -1; side <= 1; side += 2) {
+		var wing = 'M ' + (c + side * 4) + ' ' + (hy - 14)
+			+ ' Q ' + (c + side * ph * 0.85) + ' ' + (hy - 17) + ' ' + (c + side * ph * 1.02) + ' ' + (hy - 5)
+			+ ' Q ' + (c + side * ph * 1.04) + ' ' + (hy + 3) + ' ' + (c + side * ph * 0.56) + ' ' + (hy + 8)
+			+ ' L ' + (c + side * ph * 0.30) + ' ' + (hy + 1)
+			+ ' Q ' + (c + side * ph * 0.20) + ' ' + (hy - 6) + ' ' + (c + side * 4) + ' ' + (hy - 3) + ' Z';
+		s += '<path class="health_bone" data-part="pelvis" d="' + wing + '"></path>';
+		s += '<ellipse class="health_bone_line" cx="' + (c + side * ph * 0.58) + '" cy="' + (hy + 2) + '" rx="4" ry="5"></ellipse>';
+	}
+	s += '<path class="health_bone_soft" data-part="sacrum" d="M ' + (c - 5) + ' ' + (hy - 12)
+		+ ' Q ' + c + ' ' + (hy - 16) + ' ' + (c + 5) + ' ' + (hy - 12)
+		+ ' L ' + (c + 3) + ' ' + (hy + 6) + ' Q ' + c + ' ' + (hy + 10) + ' ' + (c - 3) + ' ' + (hy + 6) + ' Z"></path>';
+	for (var r = 0; r < 4; r++) {
+		var ryy = sy + 28 + r * 9.5;
+		var half = g.chestHalf * (1.0 - r * 0.07);
+		for (var rs = -1; rs <= 1; rs += 2) {
+			var rib = 'M ' + (c + rs * 3.5) + ' ' + ryy
+				+ ' Q ' + (c + rs * (half + 4)) + ' ' + (ryy + 1) + ' ' + (c + rs * half * 0.78) + ' ' + (ryy + 11)
+				+ ' Q ' + (c + rs * half * 0.4) + ' ' + (ryy + 15) + ' ' + (c + rs * 3.5) + ' ' + (ryy + 14);
+			s += '<path class="health_bone_outline" d="' + rib + '" stroke-width="5.4" style="stroke-width:5.4"></path>';
+			s += '<path class="health_bone_rib" d="' + rib + '"></path>';
+		}
+	}
+	if (view === 'front') {
+		s += '<rect class="health_bone" data-part="sternum" x="' + (c - 3.5) + '" y="' + (sy + 26)
+			+ '" width="7" height="44" rx="3.2"></rect>';
+	} else {
+		for (var sc = -1; sc <= 1; sc += 2) {
+			var scap = 'M ' + (c + sc * 10) + ' ' + (sy + 24)
+				+ ' L ' + (c + sc * (g.chestHalf * 0.78)) + ' ' + (sy + 30)
+				+ ' Q ' + (c + sc * (g.chestHalf * 0.82)) + ' ' + (sy + 52) + ' ' + (c + sc * 14) + ' ' + (sy + 66)
+				+ ' Z';
+			s += '<path class="health_bone" data-part="shoulder_blade_' + (sc < 0 ? 'left' : 'right') + '" d="' + scap + '"></path>';
+		}
+	}
+	for (var a = -1; a <= 1; a += 2) {
+		var shX = c + a * (g.shoulderHalf - 2), shY = sy + 10;
+		var elX = c + a * g.elbowDx, elY = g.elbowY;
+		var wrX = c + a * g.wristDx, wrY = g.wristY;
+		var haX = c + a * g.handDx, haY = g.handY;
+		s += healthBoneSegment(shX, shY, elX, elY, Math.max(4.2, g.upperArmW * 0.6));
+		s += healthBoneSegment(elX, elY, wrX, wrY, Math.max(3.8, g.foreArmW * 0.6));
+		s += '<circle class="health_bone" cx="' + shX + '" cy="' + shY + '" r="4.2"></circle>';
+		s += '<circle class="health_bone" cx="' + elX + '" cy="' + elY + '" r="3.4"></circle>';
+		s += '<circle class="health_bone" cx="' + wrX + '" cy="' + wrY + '" r="2.8"></circle>';
+		s += '<ellipse class="health_bone" data-part="hand" cx="' + haX + '" cy="' + haY + '" rx="4.8" ry="6"></ellipse>';
+		for (var f = -1; f <= 1; f++) {
+			s += '<line class="health_bone_shaft" x1="' + (haX + f * 2.2) + '" y1="' + (haY + 4)
+				+ '" x2="' + (haX + f * 2.6) + '" y2="' + (haY + 9.4)
+				+ '" stroke-width="2.2" style="stroke-width:2.2" stroke-linecap="round"></line>';
+		}
+	}
+	for (var l = -1; l <= 1; l += 2) {
+		var hpX = c + l * g.hipDx, hpY = hy + 2;
+		var knX = c + l * g.kneeDx, knY = g.kneeY;
+		var anX = c + l * g.ankleDx, anY = g.ankleY;
+		s += healthBoneSegment(hpX, hpY, knX, knY, Math.max(5.2, g.thighW * 0.58));
+		s += healthBoneSegment(knX, knY, anX, anY, Math.max(4.4, g.shinW * 0.58));
+		s += '<circle class="health_bone" cx="' + hpX + '" cy="' + hpY + '" r="4.2"></circle>';
+		s += '<circle class="health_bone_soft" cx="' + knX + '" cy="' + knY + '" r="4.4"></circle>';
+		s += '<circle class="health_bone" cx="' + anX + '" cy="' + anY + '" r="3.2"></circle>';
+		s += '<ellipse class="health_bone" data-part="foot" cx="' + anX + '" cy="' + g.footY + '" rx="8.6" ry="4.8"></ellipse>';
+		for (var t2 = -1; t2 <= 1; t2++) {
+			s += '<circle class="health_bone" data-part="toe" cx="' + (anX + t2 * 4.2) + '" cy="' + (g.footY + 3.2) + '" r="1.4"></circle>';
+		}
+	}
+	return s;
+}
+
+function healthFigure(p, view, clothing, gaze, layer) {
 	view = (view === 'back') ? 'back' : 'front';
+	layer = healthFigureLayer(layer);
 	var g = healthGeom(p);
 	var c = g.cx;
 	var s = '';
@@ -2435,6 +2621,9 @@ function healthFigure(p, view, clothing, gaze) {
 		+ '<feGaussianBlur stdDeviation="7"></feGaussianBlur></filter></defs>';
 	// A soft shadow under the feet anchors the cartoon body to the stage.
 	s += '<ellipse class="health_shadow" cx="' + c + '" cy="' + (g.footY + 8.5) + '" rx="' + Math.min(46, g.ankleDx + 18) + '" ry="5"></ellipse>';
+	if (layer === 'skeleton') {
+		s += healthSkeletonArt(g, view, gaze);
+	} else {
 	// limbs first, so the torso covers their roots
 	s += healthLimb(c - g.shoulderHalf + 1.5, g.shoulderY + 8, c - g.elbowDx, g.elbowY, g.upperArmW * 2);
 	s += healthLimb(c + g.shoulderHalf - 1.5, g.shoulderY + 8, c + g.elbowDx, g.elbowY, g.upperArmW * 2);
@@ -2477,6 +2666,7 @@ function healthFigure(p, view, clothing, gaze) {
 	s += healthFoot(c - g.ankleDx, g.footY);
 	s += healthFoot(c + g.ankleDx, g.footY);
 	s += healthGarments(g, clothing, view);
+	}
 	// hit zones, big first and small last. The art is one group and the hit
 	// ellipses another: a canvas backend paints the art group and leaves the
 	// transparent SVG hits on top for hover, clicks and double-clicks.
@@ -2560,7 +2750,7 @@ function healthDrawFigure(win) {
 		var g = healthGeom(profile);
 		var anchors = healthZoneAnchors(g, st.healthView);
 		svg.attr('viewBox', '0 0 220 460');
-		svg.html(healthFigure(profile, st.healthView, healthClothing));
+		svg.html(healthFigure(profile, st.healthView, healthClothing, undefined, st.healthLayer));
 		var art = svg.find('.health_art');
 		$.each(glow, function(i, e) {
 			var a = anchors[e.zone];
@@ -3133,6 +3323,14 @@ function healthSyncViewChips(win) {
 	var st = healthState(w) || healthScratchState();
 	healthSelect(w, '#health [data-view]').removeClass('health_chip_on')
 		.filter('[data-view="' + st.healthView + '"]').addClass('health_chip_on');
+}
+
+function healthSyncLayerChips(win) {
+	var w = healthWind(win);
+	var st = healthState(w) || healthScratchState();
+	var layer = healthFigureLayer(st.healthLayer);
+	healthSelect(w, '#health [data-layer]').removeClass('health_chip_on')
+		.filter('[data-layer="' + layer + '"]').addClass('health_chip_on');
 }
 
 // A few torso and face zones are drawn on one side only: the belly is on the
@@ -4067,6 +4265,15 @@ $(document).on('click', '#health [data-view]', function() {
 	healthSyncViewChips(win);
 	healthDrawFigure(win);
 	healthRenderNow(win);
+});
+
+$(document).on('click', '#health [data-layer]', function() {
+	var win = healthWindowFor(this);
+	var st = healthState(win) || healthScratchState();
+	st.healthLayer = healthFigureLayer($(this).attr('data-layer'));
+	healthRememberChoice('jawnos_health_layer', st.healthLayer);
+	healthSyncLayerChips(win);
+	healthDrawFigure(win);
 });
 
 // Choosing a part from the picker opens it close up; the same picker with

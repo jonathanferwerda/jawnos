@@ -307,6 +307,33 @@ for my $want (qw(ringing hearing_loss popping pressure blocked discharge sore)) 
 my $cochlea_shelf = [ map { $_->{'id'} } @{ subs::health_symptom_candidates('ear_left', 'cochlea') } ];
 ok(grep({ $_ eq 'ringing' } @{$cochlea_shelf}) && grep({ $_ eq 'hearing_loss' } @{$cochlea_shelf})
 	&& grep({ $_ eq 'dizzy' } @{$cochlea_shelf}), 'the cochlea shelf offers ringing, muffled hearing and dizziness');
+# The skin cross-section: layering words name their part, default to the
+# existing face zone, and each layer or appendage carries its own shelf.
+is(subs::health_part_from_text('my epidermis is dry'), 'epidermis', 'epidermis names the epidermis part');
+is(subs::health_part_from_text('the dermis is sore'), 'dermis', 'dermis names the dermis part');
+is(subs::health_part_from_text('a lump in the subcutaneous tissue'), 'subcutis', 'subcutaneous tissue names the subcutis');
+is(subs::health_part_from_text('subcutis'), 'subcutis', 'subcutis names itself');
+is(subs::health_part_from_text('an inflamed hair follicle'), 'hair_follicle', 'hair follicle names the follicle');
+is(subs::health_part_from_text('a blocked sweat gland'), 'sweat_gland', 'sweat gland names the gland');
+is(subs::health_part_from_text('an oil gland'), 'sebaceous_gland', 'oil gland is the sebaceous gland');
+is(subs::health_part_from_text('a pinched nerve ending'), 'nerve_ending', 'nerve ending names the nerve ending');
+is(subs::health_part_from_text('a cracked nail'), 'nail', 'nail names the nail part');
+is(subs::health_part_from_text('a cracked fingernail'), 'fingernail', 'fingernail still wins over nail');
+foreach my $part (qw(epidermis dermis subcutis hair_follicle sweat_gland sebaceous_gland nerve_ending nail)) {
+	is(subs::health_part_default_zone($part), 'face', "$part defaults to the existing face zone");
+}
+my $skin_shelf = [ map { $_->{'id'} } @{ subs::health_symptom_candidates('face', 'epidermis') } ];
+foreach my $id (qw(rash itchy dry mole lump acne eczema hives sunburn blister cut bruise)) {
+	ok(grep({ $_ eq $id } @{$skin_shelf}), "the epidermis shelf offers $id");
+}
+my $sebum_shelf = [ map { $_->{'id'} } @{ subs::health_symptom_candidates('face', 'sebaceous_gland') } ];
+ok(grep({ $_ eq 'acne' } @{$sebum_shelf}), 'the sebaceous gland shelf offers acne');
+ok(grep({ $_ eq 'boil' } @{$sebum_shelf}), 'and a boil');
+my $nail_shelf = [ map { $_->{'id'} } @{ subs::health_symptom_candidates('face', 'nail') } ];
+ok(grep({ $_ eq 'nail_change' } @{$nail_shelf}), 'the nail shelf offers a nail change');
+ok(grep({ $_ eq 'ingrown' } @{$nail_shelf}), 'and an ingrown nail');
+my $nerve_shelf = [ map { $_->{'id'} } @{ subs::health_symptom_candidates('face', 'nerve_ending') } ];
+ok(grep({ $_ eq 'tingling' } @{$nerve_shelf}), 'the nerve ending shelf offers tingling');
 
 my $vision = subs::health_vocabulary_lookup('my vision is blurry');
 is_deeply(ids($vision->{'emotions'}), ['blurred_vision'], 'blurred vision is its own feeling');

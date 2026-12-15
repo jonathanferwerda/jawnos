@@ -389,6 +389,24 @@
 	stroke-linejoin: round;
 	stroke-linecap: round;
 }
+/* The skin cross-section: the three layers, fat lobules and appendages. */
+#health .health_skin_epidermis { fill: #f7d7bd; stroke: #2a3a33; stroke-width: 2.2; stroke-linejoin: round; stroke-linecap: round; }
+#health .health_skin_dermis { fill: #f0b49a; stroke: #2a3a33; stroke-width: 2.2; stroke-linejoin: round; stroke-linecap: round; }
+#health .health_skin_subcutis { fill: #f7dfae; stroke: #2a3a33; stroke-width: 2.2; stroke-linejoin: round; stroke-linecap: round; }
+#health .health_skin_fat { fill: #f6df9f; stroke: #c9a95f; stroke-width: 1.2; }
+#health .health_skin_follicle { fill: #f8e8d8; stroke: #2a3a33; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+#health .health_skin_hair { fill: none; stroke: #4a3528; stroke-width: 2.4; stroke-linecap: round; }
+#health .health_skin_gland { fill: #e39aa4; stroke: #2a3a33; stroke-width: 1.8; stroke-linejoin: round; stroke-linecap: round; }
+#health .health_skin_gland_line { fill: none; stroke: #b46872; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
+#health .health_skin_nerve { fill: none; stroke: #caa53a; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+#health .health_skin_nail { fill: #fff3e4; stroke: #2a3a33; stroke-width: 1.8; stroke-linejoin: round; stroke-linecap: round; }
+/* The whole-body skeleton layer: bone fill, joints and the ink outlines. */
+#health .health_bone { fill: #f4ead2; stroke: #2a3a33; stroke-width: 2.2; stroke-linejoin: round; stroke-linecap: round; }
+#health .health_bone_soft { fill: #e6d6b8; stroke: #2a3a33; stroke-width: 1.8; stroke-linejoin: round; stroke-linecap: round; }
+#health .health_bone_line { fill: none; stroke: #2a3a33; stroke-width: 1.6; opacity: 0.75; stroke-linecap: round; stroke-linejoin: round; }
+#health .health_bone_outline { fill: none; stroke: #2a3a33; stroke-width: 5.2; stroke-linecap: round; stroke-linejoin: round; }
+#health .health_bone_shaft { fill: none; stroke: #f4ead2; stroke-linecap: round; stroke-linejoin: round; }
+#health .health_bone_rib { fill: none; stroke: #f4ead2; stroke-width: 3.2; stroke-linecap: round; stroke-linejoin: round; }
 #health .health_hit {
 	fill: transparent;
 	cursor: var(--jawnos-cursor-pointer, pointer);
@@ -550,7 +568,7 @@
 #health .health_hit { pointer-events: all; }
 #health .health_feature { fill: #2a3a33; stroke: none; }
 #health .health_feature_line { fill: none; stroke: #2a3a33; stroke-width: 1.8; opacity: 0.8; }
-#health .health_view_chips { position: absolute; top: 6px; right: 6px; z-index: 3; display: flex; gap: 4px; }
+#health .health_view_chips { position: absolute; top: 6px; right: 6px; z-index: 3; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px; max-width: calc(100% - 12px); }
 #health .health_view_chips .health_chip { font-size: 12px; padding: 3px 9px; }
 #health .health_zoom_pick {
 	font: inherit; font-size: 12px; padding: 2px 6px; border-radius: 999px;
@@ -663,6 +681,8 @@
 			</select>
 			<button type="button" class="health_chip health_chip_on" data-view="front"><%= &subs::ui('Front') %></button>
 			<button type="button" class="health_chip" data-view="back"><%= &subs::ui('Back') %></button>
+			<button type="button" class="health_chip health_chip_on" data-layer="skin"><%= &subs::ui('Skin') %></button>
+			<button type="button" class="health_chip" data-layer="skeleton"><%= &subs::ui('Skeleton') %></button>
 		</div>
 		<div class="health_zone_hint" id="health_zone_hint"></div>
 		<div id="health_symptom_picker" class="health_symptom_picker" hidden role="dialog" aria-label="<%= &subs::ui('What is it like?') %>"></div>

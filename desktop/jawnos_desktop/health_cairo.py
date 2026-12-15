@@ -21,6 +21,7 @@ Public API
     ``glow=[{"zone": "head", "kind": "pain", "severity": 0.8}, ...]``
     ``markers=[{"zone": "head", "count": 1}, ...]``
     ``gaze={"x": -1..1, "y": -1..1}`` aims the cartoon eyes (also ``look``)
+    ``layer="skin"|"skeleton"`` (also ``healthLayer``, plus ``"bones"`` alias)
     ``svg="<svg ...>"`` paints a supplied Health detail/close-up SVG
     instead of the whole body (still with the Health class style map).
 
@@ -65,6 +66,65 @@ HEALTH_STYLE_MAP = {
     "health_anatomy_line": (
         "fill:none;stroke:#2a3a33;stroke-width:2;opacity:0.75;"
         "stroke-linecap:round;stroke-linejoin:round"
+    ),
+    "health_skin_epidermis": (
+        "fill:#f7d7bd;stroke:#2a3a33;stroke-width:2.2;"
+        "stroke-linejoin:round;stroke-linecap:round"
+    ),
+    "health_skin_dermis": (
+        "fill:#f0b49a;stroke:#2a3a33;stroke-width:2.2;"
+        "stroke-linejoin:round;stroke-linecap:round"
+    ),
+    "health_skin_subcutis": (
+        "fill:#f7dfae;stroke:#2a3a33;stroke-width:2.2;"
+        "stroke-linejoin:round;stroke-linecap:round"
+    ),
+    "health_skin_fat": "fill:#f6df9f;stroke:#c9a95f;stroke-width:1.2",
+    "health_skin_follicle": (
+        "fill:#f8e8d8;stroke:#2a3a33;stroke-width:2;"
+        "stroke-linejoin:round;stroke-linecap:round"
+    ),
+    "health_skin_hair": (
+        "fill:none;stroke:#4a3528;stroke-width:2.4;stroke-linecap:round"
+    ),
+    "health_skin_gland": (
+        "fill:#e39aa4;stroke:#2a3a33;stroke-width:1.8;"
+        "stroke-linejoin:round;stroke-linecap:round"
+    ),
+    "health_skin_gland_line": (
+        "fill:none;stroke:#b46872;stroke-width:2.4;stroke-linecap:round;"
+        "stroke-linejoin:round"
+    ),
+    "health_skin_nerve": (
+        "fill:none;stroke:#caa53a;stroke-width:2;stroke-linecap:round;"
+        "stroke-linejoin:round"
+    ),
+    "health_skin_nail": (
+        "fill:#fff3e4;stroke:#2a3a33;stroke-width:1.8;"
+        "stroke-linejoin:round;stroke-linecap:round"
+    ),
+    "health_bone": (
+        "fill:#f4ead2;stroke:#2a3a33;stroke-width:2.2;"
+        "stroke-linejoin:round;stroke-linecap:round"
+    ),
+    "health_bone_soft": (
+        "fill:#e6d6b8;stroke:#2a3a33;stroke-width:1.8;"
+        "stroke-linejoin:round;stroke-linecap:round"
+    ),
+    "health_bone_line": (
+        "fill:none;stroke:#2a3a33;stroke-width:1.6;opacity:0.75;"
+        "stroke-linecap:round;stroke-linejoin:round"
+    ),
+    "health_bone_outline": (
+        "fill:none;stroke:#2a3a33;stroke-width:5.2;stroke-linecap:round;"
+        "stroke-linejoin:round"
+    ),
+    "health_bone_shaft": (
+        "fill:none;stroke:#f4ead2;stroke-linecap:round;stroke-linejoin:round"
+    ),
+    "health_bone_rib": (
+        "fill:none;stroke:#f4ead2;stroke-width:3.2;stroke-linecap:round;"
+        "stroke-linejoin:round"
     ),
     "health_feature": "fill:#2a3a33;stroke:none",
     "health_feature_line": (
@@ -916,13 +976,149 @@ def health_hair(g, view):
     return out
 
 
-def health_figure_art(profile, view="front", clothing=None, gaze=None):
+def health_figure_layer(layer):
+    return "skeleton" if layer in ("skeleton", "bones") else "skin"
+
+
+def health_bone_segment(x1, y1, x2, y2, w):
+    pts = 'x1="%s" y1="%s" x2="%s" y2="%s" stroke-linecap="round"' % (
+        _f(x1), _f(y1), _f(x2), _f(y2))
+    return (
+        '<line class="health_bone_outline" %s stroke-width="%s" style="stroke-width:%s"></line>'
+        '<line class="health_bone_shaft" %s stroke-width="%s" style="stroke-width:%s"></line>'
+    ) % (pts, _f(w + 3.2), _f(w + 3.2), pts, _f(w), _f(w))
+
+
+def health_skeleton_art(g, view, gaze):
+    """Whole-body skeleton layer: same element and class counts as health.js."""
+    c = g["cx"]
+    headRx, headRy, headCy, chinY = g["headRx"], g["headRy"], g["headCy"], g["chinY"]
+    sy, hy = g["shoulderY"], g["hipY"]
+    s = ""
+    s += ('<ellipse class="health_bone" data-part="skull" cx="%s" cy="%s" rx="%s" ry="%s"></ellipse>'
+          % (_f(c), _f(headCy), _f(round(headRx * 0.92, 2)), _f(round(headRy * 0.92, 2))))
+    jaw_top = headCy + headRy * 0.18
+    jaw_mid = headCy + headRy * 0.42
+    s += ('<path class="health_bone" data-part="jaw" d="M %s %s Q %s %s %s %s '
+          'Q %s %s %s %s L %s %s Q %s %s %s %s Z"></path>' % tuple(_f(v) for v in (
+              c - headRx * 0.62, jaw_top,
+              c - headRx * 0.58, chinY + 1, c, chinY + 2,
+              c + headRx * 0.58, chinY + 1, c + headRx * 0.62, jaw_top,
+              c + headRx * 0.38, jaw_mid,
+              c, chinY - 4, c - headRx * 0.38, jaw_mid)))
+    if view == "front":
+        s += ('<ellipse class="health_bone_soft" cx="%s" cy="%s" rx="8" ry="7"></ellipse>'
+              % (_f(c - 9), _f(headCy - 1)))
+        s += ('<ellipse class="health_bone_soft" cx="%s" cy="%s" rx="8" ry="7"></ellipse>'
+              % (_f(c + 9), _f(headCy - 1)))
+        s += health_eye(g, -1, c, gaze)
+        s += health_eye(g, 1, c, gaze)
+        s += ('<path class="health_feature" data-part="nose" d="M %s %s L %s %s L %s %s Z"></path>'
+              % (_f(c), _f(headCy + 3.4), _f(c - 2.2), _f(headCy + 7.2),
+                 _f(c + 2.2), _f(headCy + 7.2)))
+        s += ('<path class="health_bone_line" d="M %s %s L %s %s"></path>'
+              % (_f(c - 6.5), _f(headCy + 12), _f(c + 6.5), _f(headCy + 12)))
+        for t in (-1, 0, 1):
+            s += ('<path class="health_bone_line" d="M %s %s L %s %s"></path>'
+                  % (_f(c + t * 3), _f(headCy + 10), _f(c + t * 3), _f(headCy + 14.4)))
+    else:
+        s += ('<path class="health_bone_line" d="M %s %s Q %s %s %s %s"></path>'
+              % (_f(c), _f(headCy - headRy * 0.72), _f(c - 2), _f(headCy),
+                 _f(c), _f(headCy + headRy * 0.6)))
+        s += ('<path class="health_bone_line" d="M %s %s Q %s %s %s %s"></path>'
+              % (_f(c - headRx * 0.62), _f(headCy + 2), _f(c), _f(headCy + 6),
+                 _f(c + headRx * 0.62), _f(headCy + 2)))
+    for i in range(3):
+        vy = chinY + 4 + i * 4.2
+        s += ('<rect class="health_bone" x="%s" y="%s" width="8" height="3.6" rx="1.8"></rect>'
+              % (_f(c - 4), _f(vy)))
+    spine_top, spine_bot = sy + 12, hy - 8
+    for sp in range(10):
+        spy = spine_top + (spine_bot - spine_top) * sp / 9.0
+        s += ('<rect class="health_bone" data-part="spine" x="%s" y="%s" width="7.2" height="6" rx="2.4"></rect>'
+              % (_f(c - 3.6), _f(spy)))
+    ph = g["hipHalf"]
+    for side in (-1, 1):
+        wing = ("M %s %s Q %s %s %s %s Q %s %s %s %s L %s %s Q %s %s %s %s Z" % tuple(_f(v) for v in (
+            c + side * 4, hy - 14,
+            c + side * ph * 0.85, hy - 17, c + side * ph * 1.02, hy - 5,
+            c + side * ph * 1.04, hy + 3, c + side * ph * 0.56, hy + 8,
+            c + side * ph * 0.30, hy + 1,
+            c + side * ph * 0.20, hy - 6, c + side * 4, hy - 3)))
+        s += '<path class="health_bone" data-part="pelvis" d="%s"></path>' % wing
+        s += ('<ellipse class="health_bone_line" cx="%s" cy="%s" rx="4" ry="5"></ellipse>'
+              % (_f(c + side * ph * 0.58), _f(hy + 2)))
+    s += ('<path class="health_bone_soft" data-part="sacrum" d="M %s %s Q %s %s %s %s '
+          'L %s %s Q %s %s %s %s Z"></path>' % tuple(_f(v) for v in (
+              c - 5, hy - 12, c, hy - 16, c + 5, hy - 12,
+              c + 3, hy + 6, c, hy + 10, c - 3, hy + 6)))
+    for r in range(4):
+        ryy = sy + 28 + r * 9.5
+        half = g["chestHalf"] * (1.0 - r * 0.07)
+        for rs in (-1, 1):
+            rib = ("M %s %s Q %s %s %s %s Q %s %s %s %s" % tuple(_f(v) for v in (
+                c + rs * 3.5, ryy,
+                c + rs * (half + 4), ryy + 1, c + rs * half * 0.78, ryy + 11,
+                c + rs * half * 0.4, ryy + 15, c + rs * 3.5, ryy + 14)))
+            s += ('<path class="health_bone_outline" d="%s" stroke-width="5.4" '
+                  'style="stroke-width:5.4"></path>' % rib)
+            s += '<path class="health_bone_rib" d="%s"></path>' % rib
+    if view == "front":
+        s += ('<rect class="health_bone" data-part="sternum" x="%s" y="%s" width="7" height="44" rx="3.2"></rect>'
+              % (_f(c - 3.5), _f(sy + 26)))
+    else:
+        for sc in (-1, 1):
+            scap = ("M %s %s L %s %s Q %s %s %s %s Z" % tuple(_f(v) for v in (
+                c + sc * 10, sy + 24,
+                c + sc * (g["chestHalf"] * 0.78), sy + 30,
+                c + sc * (g["chestHalf"] * 0.82), sy + 52,
+                c + sc * 14, sy + 66)))
+            s += ('<path class="health_bone" data-part="shoulder_blade_%s" d="%s"></path>'
+                  % ("left" if sc < 0 else "right", scap))
+    for a in (-1, 1):
+        shX, shY = c + a * (g["shoulderHalf"] - 2), sy + 10
+        elX, elY = c + a * g["elbowDx"], g["elbowY"]
+        wrX, wrY = c + a * g["wristDx"], g["wristY"]
+        haX, haY = c + a * g["handDx"], g["handY"]
+        s += health_bone_segment(shX, shY, elX, elY, max(4.2, g["upperArmW"] * 0.6))
+        s += health_bone_segment(elX, elY, wrX, wrY, max(3.8, g["foreArmW"] * 0.6))
+        s += '<circle class="health_bone" cx="%s" cy="%s" r="4.2"></circle>' % (_f(shX), _f(shY))
+        s += '<circle class="health_bone" cx="%s" cy="%s" r="3.4"></circle>' % (_f(elX), _f(elY))
+        s += '<circle class="health_bone" cx="%s" cy="%s" r="2.8"></circle>' % (_f(wrX), _f(wrY))
+        s += ('<ellipse class="health_bone" data-part="hand" cx="%s" cy="%s" rx="4.8" ry="6"></ellipse>'
+              % (_f(haX), _f(haY)))
+        for f in (-1, 0, 1):
+            s += ('<line class="health_bone_shaft" x1="%s" y1="%s" x2="%s" y2="%s" '
+                  'stroke-width="2.2" style="stroke-width:2.2" stroke-linecap="round"></line>'
+                  % (_f(haX + f * 2.2), _f(haY + 4), _f(haX + f * 2.6), _f(haY + 9.4)))
+    for l in (-1, 1):
+        hpX, hpY = c + l * g["hipDx"], hy + 2
+        knX, knY = c + l * g["kneeDx"], g["kneeY"]
+        anX, anY = c + l * g["ankleDx"], g["ankleY"]
+        s += health_bone_segment(hpX, hpY, knX, knY, max(5.2, g["thighW"] * 0.58))
+        s += health_bone_segment(knX, knY, anX, anY, max(4.4, g["shinW"] * 0.58))
+        s += '<circle class="health_bone" cx="%s" cy="%s" r="4.2"></circle>' % (_f(hpX), _f(hpY))
+        s += '<circle class="health_bone_soft" cx="%s" cy="%s" r="4.4"></circle>' % (_f(knX), _f(knY))
+        s += '<circle class="health_bone" cx="%s" cy="%s" r="3.2"></circle>' % (_f(anX), _f(anY))
+        s += ('<ellipse class="health_bone" data-part="foot" cx="%s" cy="%s" rx="8.6" ry="4.8"></ellipse>'
+              % (_f(anX), _f(g["footY"])))
+        for t2 in (-1, 0, 1):
+            s += ('<circle class="health_bone" data-part="toe" cx="%s" cy="%s" r="1.4"></circle>'
+                  % (_f(anX + t2 * 4.2), _f(g["footY"] + 3.2)))
+    return s
+
+
+def health_figure_art(profile, view="front", clothing=None, gaze=None, layer="skin"):
     view = "back" if view == "back" else "front"
+    layer = health_figure_layer(layer)
     g = health_geom(profile or {})
     c = g["cx"]
     s = ""
     s += ('<ellipse class="health_shadow" cx="%s" cy="%s" rx="%s" ry="5"></ellipse>'
           % (_f(c), _f(g["footY"] + 8.5), _f(min(46.0, g["ankleDx"] + 18.0))))
+    if layer == "skeleton":
+        s += health_skeleton_art(g, view, gaze)
+        return s, g
     s += health_limb(c - g["shoulderHalf"] + 1.5, g["shoulderY"] + 8, c - g["elbowDx"], g["elbowY"], g["upperArmW"] * 2)
     s += health_limb(c + g["shoulderHalf"] - 1.5, g["shoulderY"] + 8, c + g["elbowDx"], g["elbowY"], g["upperArmW"] * 2)
     s += health_limb(c - g["elbowDx"], g["elbowY"], c - g["wristDx"], g["wristY"], g["foreArmW"] * 2)
@@ -978,10 +1174,11 @@ def health_figure_art(profile, view="front", clothing=None, gaze=None):
 
 
 def figure_svg(profile=None, view="front", clothing=None, glow=None, markers=None,
-               gaze=None):
+               gaze=None, layer="skin"):
     """Build Health whole-body SVG text, including optional glows/markers and eye gaze."""
     view = "back" if view == "back" else "front"
-    art, g = health_figure_art(profile, view, clothing, gaze)
+    layer = health_figure_layer(layer)
+    art, g = health_figure_art(profile, view, clothing, gaze, layer)
     anchors = health_zone_anchors(g, view)
     extras = ""
     glow = glow or []
@@ -1036,10 +1233,13 @@ def render_surface(profile=None, state=None, width=VIEW_W, height=VIEW_H):
         clothing = state.get("clothing")
         if clothing is None and isinstance(profile, dict):
             clothing = profile.get("clothing")
+        layer = state.get("layer")
+        if layer is None:
+            layer = state.get("healthLayer", "skin")
         svg_text = figure_svg(
             profile or {}, view=view, clothing=clothing or [],
             glow=state.get("glow"), markers=state.get("markers"),
-            gaze=state.get("gaze") or state.get("look"))
+            gaze=state.get("gaze") or state.get("look"), layer=layer)
     render_state = dict(state)
     render_state.setdefault("style_map", HEALTH_STYLE_MAP)
     return face_cairo.render_surface(svg_text, render_state, width, height)

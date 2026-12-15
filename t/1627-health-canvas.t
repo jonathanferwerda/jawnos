@@ -101,6 +101,12 @@ like($health, qr/data-part="thyroid_left"/, 'the head close-up draws the thyroid
 like($health, qr/data-part="adrenal_left"/, 'the belly view draws the adrenal glands on the kidneys');
 like($health, qr/data-part="hypothalamus"/, 'the brain close-up draws the hypothalamus');
 like($health, qr/data-part="pineal"/, 'and the pineal gland');
+like($health, qr/^function healthDetailSkin\(\)/m, 'the skin cross-section close-up is defined');
+like($health, qr/^function healthFigureLayer\(layer\)/m, 'the whole-body figure has a skin/skeleton layer helper');
+like($health, qr/^function healthSkeletonArt\(g, view, gaze\)/m, 'and draws a whole-body skeleton');
+like($health, qr/healthRememberedChoice\('jawnos_health_layer'/, 'the layer choice is remembered');
+like($health, qr/healthFigure\(profile, st\.healthView, healthClothing, undefined, st\.healthLayer\)/,
+	'the whole-body draw passes the layer through');
 
 like($page, qr/id="health_body_canvas"/, 'the template carries the sibling canvas');
 like($page, qr/#health #health_body_canvas\s*\{[^}]*position:\s*absolute/s, 'the canvas sits over the stage');
@@ -122,6 +128,11 @@ like($page, qr/#health \.health_wear_trim\s*\{/, 'cuffs and waistbands have trim
 like($page, qr/#health \.health_glasses_lens\s*\{/, 'glasses lenses stay translucent');
 like($page, qr/<option value="underwear">/, 'the wardrobe offers underwear');
 like($page, qr/<option value="bra">/, 'and a bra');
+like($page, qr/#health \.health_bone\s*\{/, 'the template styles the skeleton bones');
+like($page, qr/#health \.health_bone_rib\s*\{/, 'and the rib strokes');
+like($page, qr/#health \.health_skin_epidermis\s*\{/, 'the template styles the skin cross-section layers');
+like($page, qr/data-layer="skin"/, 'the stage offers a skin layer chip');
+like($page, qr/data-layer="skeleton"/, 'and a skeleton layer chip');
 
 my ($bundle) = $core =~ /our \@manager_bundle_files = qw\((.*?)\)\s*;/s;
 ok(defined $bundle && length $bundle, 'the core bundle list is readable');
@@ -149,6 +160,9 @@ like($cairo, qr/gaze=state\.get\("gaze"\) or state\.get\("look"\)/, 'and takes a
 like($cairo, qr/^def health_genital_art\(sex, cx, cy, s, prefix=""\):/m, 'health_cairo.py draws the same reproductive anatomy');
 like($cairo, qr/^def health_body_anatomy\(g, view\):/m, 'on the whole-body figure');
 like($cairo, qr/^def health_wear_tube\(pts, cls\):/m, 'with the same tapered clothing tubes');
+like($cairo, qr/^def health_figure_layer\(layer\):/m, 'health_cairo.py has the same layer helper');
+like($cairo, qr/^def health_skeleton_art\(g, view, gaze\):/m, 'and draws the same skeleton layer');
+like($cairo, qr/layer = state\.get\("layer"\)/, 'render_surface reads the skeleton layer from state');
 like(read_file($face_cairo_py), qr/def _draw_text\(self, ctx, el, style\):/,
 	'face_cairo paints text for the marker counts');
 like(read_file($face_cairo_py), qr/self\.style_map = \{\}/,
@@ -401,6 +415,57 @@ check(chestArt.indexOf('stroke:#6f93a8') >= 0 && chestArt.indexOf('stroke:#8f2f3
 	&& chestArt.indexOf('fill:#e6f0f5') >= 0 && chestArt.indexOf('fill:#f7e3cc') >= 0
 	&& chestArt.indexOf('cx="143" cy="166"') >= 0 && chestArt.indexOf('cx="163" cy="178"') >= 0,
 	'the inside-chest art draws the pericardium, vessels, coronaries and valves');
+var skinIds = partIds('skin', 'front', prof);
+check(['epidermis','dermis','subcutis','hair_follicle','sweat_gland','sebaceous_gland','nerve_ending','nail']
+	.every(function (id) { return skinIds.indexOf(id) >= 0; }), 'the skin close-up lists its layers and appendages');
+check(hctx.healthDetailRegions.skin.parts.every(function (p) { return p.zone === 'face'; }),
+	'the generic skin cross-section uses the existing face zone');
+var skinArt = hctx.healthDetailRegions.skin.art('front', prof);
+check(skinArt.indexOf('health_skin_epidermis') >= 0 && skinArt.indexOf('health_skin_dermis') >= 0
+	&& skinArt.indexOf('health_skin_subcutis') >= 0 && skinArt.indexOf('data-part="hair_follicle"') >= 0
+	&& skinArt.indexOf('data-part="nail"') >= 0, 'the skin cross-section draws its layers and appendages');
+var skelF = hctx.healthFigure(prof, 'front', ['sweater'], { x: 1, y: 0 }, 'skeleton');
+var skelB = hctx.healthFigure(prof, 'back', ['sweater'], { x: 0, y: 0 }, 'skeleton');
+var boneAlias = hctx.healthFigure(prof, 'front', ['sweater'], { x: 1, y: 0 }, 'bones');
+check(skelF === boneAlias, 'the bones alias is the skeleton layer');
+check(skelF.indexOf('health_bone') >= 0 && skelF.indexOf('data-part="skull"') >= 0
+	&& skelF.indexOf('data-part="spine"') >= 0 && skelF.indexOf('data-part="pelvis"') >= 0
+	&& skelF.indexOf('data-part="sternum"') >= 0 && skelF.indexOf('health_bone_rib') >= 0,
+	'the front skeleton draws skull, spine, ribcage and pelvis');
+check(skelF.indexOf('health_eye_white') >= 0 && skelF.indexOf('data-gaze="left"') >= 0
+	&& skelF.indexOf('cx="102.7"') >= 0, 'the front skeleton keeps the cartoon eyes and gaze');
+check(skelB.indexOf('health_eye_white') < 0 && skelB.indexOf('data-part="shoulder_blade_left"') >= 0,
+	'the back skeleton has shoulder blades and no eyes');
+check(skelF.indexOf('health_wear') < 0 && skelF.indexOf('health_figure') < 0
+	&& skelF.indexOf('health_hair') < 0 && skelF.indexOf('health_anatomy') < 0,
+	'the skeleton layer replaces skin, hair and clothing');
+check(skelF.indexOf('data-zone="head"') >= 0 && skelF.indexOf('data-zone="pelvis"') >= 0,
+	'the skeleton keeps the whole-body hit zones');
+check(hctx.healthFigure(prof, 'front', [], { x: 0, y: 0 }).indexOf('health_bone') < 0,
+	'the default layer stays the normal skin figure');
+function artCounts(html) {
+	var art = html.slice(html.indexOf('<g class="health_art">'), html.indexOf('<g class="health_hits">'));
+	var out = {}, re = /class="([^"]+)"/g, m;
+	while ((m = re.exec(art))) {
+		m[1].split(/\s+/).forEach(function (k) { out[k] = (out[k] || 0) + 1; });
+	}
+	return out;
+}
+var skelFCounts = artCounts(skelF), skelBCounts = artCounts(skelB);
+check(skelFCounts.health_art === 1 && skelFCounts.health_shadow === 1
+	&& skelFCounts.health_bone === 38 && skelFCounts.health_bone_soft === 5
+	&& skelFCounts.health_eye_white === 2 && skelFCounts.health_eye_iris === 2
+	&& skelFCounts.health_eye_pupil === 2 && skelFCounts.health_eye_glint === 4
+	&& skelFCounts.health_eye_glint_small === 2 && skelFCounts.health_brow === 2
+	&& skelFCounts.health_feature === 1 && skelFCounts.health_bone_line === 6
+	&& skelFCounts.health_bone_outline === 16 && skelFCounts.health_bone_rib === 8
+	&& skelFCounts.health_bone_shaft === 14,
+	'the front skeleton art has the fixed class counts cairo matches');
+check(skelBCounts.health_art === 1 && skelBCounts.health_shadow === 1
+	&& skelBCounts.health_bone === 39 && skelBCounts.health_bone_soft === 3
+	&& skelBCounts.health_bone_line === 4 && skelBCounts.health_bone_outline === 16
+	&& skelBCounts.health_bone_rib === 8 && skelBCounts.health_bone_shaft === 14
+	&& !skelBCounts.health_eye_white, 'the back skeleton art has the fixed class counts cairo matches');
 if (bad.length) { console.log(bad.join('\n')); process.exit(1); }
 console.log('ok');
 JS
