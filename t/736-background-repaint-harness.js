@@ -61,11 +61,22 @@ windowRef.displayWallpaperHold = {
 const held_payload = { __specs: { wallpaper: { kind: 'landscape', url: '/old.jpg', opacity: 1, value: 'landscape:old' } } };
 sandbox.backgroundPrinter(held_payload, {});
 const held_src = sources.length ? sources[sources.length - 1] : null;
+const d_held = draws;
+// The backing store is lost (cleared away) but the pick is unchanged: the
+// same-picture guard must not leave the canvas blank.
+canvas.width = 0; canvas.height = 0;
+sandbox.backgroundPrinter(held_payload, {});
+const cleared_redraws = draws - d_held;
+const d_cleared = draws;
+// The forced repaint the circle-to-look search calls redraws it too.
+const refreshed = sandbox.backgroundPrinterRefresh();
+const refresh_redraws = draws - d_cleared;
 console.log(JSON.stringify({
 	c1, d1, c2, d2, c3: clears, d3: draws, held_src,
 	held_value: held_payload.__specs.wallpaper.value,
 	backing: { width: canvas.width, height: canvas.height },
 	css_height: canvas.style.height,
+	cleared_redraws, refreshed, refresh_redraws,
 	tone: sandbox.jawnosWallpaperTone,
 	window_tone: windowRef.jawnosWallpaperTone
 }));

@@ -216,6 +216,8 @@ like($companion, qr/THEJAWN_CIRCLE_MIN_SPAN = 100/, 'a circle must be at least 1
 like($companion, qr/THEJAWN_CIRCLE_CLOSE_DEG = 270/, 'closing the loop completes a coarse circle');
 like($companion, qr/#35d461/, 'a completed circle turns green');
 like($companion, qr/background:transparent/, 'the drawing overlay never paints over the background');
+like($companion, qr/THEJAWN_CIRCLE_CANCEL_DEG = 45/, 'backtracking 45 degrees against the peak cancels a completed circle');
+like($companion, qr/backgroundPrinterRefresh/, 'the look repaints the wallpaper it may have lost while searching');
 like($companion, qr/var manualHold = !!plan\.manual;/, 'a person\'s drop holds over the soft preference');
 like($companion, qr/^function thejawnCompanionStepSpot\s*\(/m, 'the one-step landing helper is top-level');
 like($companion, qr/var home = thejawnCompanionAreaHome\(thejawnCompanionAreas, geometry\);/, 'the dodge looks at the usual spots before it moves');
@@ -602,6 +604,27 @@ var circCoarse = sandbox.thejawnCompanionCircleNew();
 var arcCoarse = circleTrail(400, 300, 150, 360, 12);
 for (var cn = 0; cn < arcCoarse.length; cn++) { sandbox.thejawnCompanionCircleAdd(circCoarse, arcCoarse[cn].x, arcCoarse[cn].y); }
 check(circCoarse.complete === true, 'a coarse trail that closes back on its start completes even under the 330-degree sweep: ' + circCoarse.sweep.toFixed(1));
+// Backtracking along the drawn circle, opposite to how it was drawn.
+var circBack = sandbox.thejawnCompanionCircleNew();
+for (var cb = 0; cb < arc360.length; cb++) { sandbox.thejawnCompanionCircleAdd(circBack, arc360[cb].x, arc360[cb].y); }
+check(circBack.complete === true, 'the backtrack fixture circle completes first');
+for (var cc = 1; cc <= 30; cc++) {
+	var ba = (360 - cc * 3) * Math.PI / 180;
+	sandbox.thejawnCompanionCircleAdd(circBack, 400 + 150 * Math.cos(ba), 300 + 150 * Math.sin(ba));
+}
+check(circBack.cancelled === true && circBack.complete === false, 'retracing the circle backwards cancels the completed search');
+for (var cd = 1; cd <= 120; cd++) {
+	var fa2 = (270 + cd * 3) * Math.PI / 180;
+	sandbox.thejawnCompanionCircleAdd(circBack, 400 + 150 * Math.cos(fa2), 300 + 150 * Math.sin(fa2));
+}
+check(circBack.cancelled === true && circBack.complete === false, 'a cancelled circle does not complete again on the same drag');
+var circSmallBack = sandbox.thejawnCompanionCircleNew();
+for (var ce = 0; ce < arc360.length; ce++) { sandbox.thejawnCompanionCircleAdd(circSmallBack, arc360[ce].x, arc360[ce].y); }
+for (var cf = 1; cf <= 6; cf++) {
+	var sa = (360 - cf * 3) * Math.PI / 180;
+	sandbox.thejawnCompanionCircleAdd(circSmallBack, 400 + 150 * Math.cos(sa), 300 + 150 * Math.sin(sa));
+}
+check(circSmallBack.complete === true && circSmallBack.cancelled === false, 'a short backward wiggle of 18 degrees does not cancel a completed circle');
 var softManual = sandbox.thejawnCompanionHomeTarget({left:100,top:100}, softAreas, { w:72,h:86,vw:800,vh:600,limit:0,bar:40, soft:[textBox] });
 check(softManual && softManual.spot.left === 100 && softManual.manual && softManual.manual.left === 100, 'a manual drop on text holds and counts');
 var gaze = sandbox.thejawnCompanionGaze({left:300,top:200,width:72,height:86}, 800, 600, 800, 600);

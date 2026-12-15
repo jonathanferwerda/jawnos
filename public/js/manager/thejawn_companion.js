@@ -700,6 +700,9 @@ var THEJAWN_CIRCLE_COMPLETE_DEG = 330;
 /* Closing the loop counts too: a coarse trail undershoots the heading
    sweep, so returning near the start after this much sweep completes it. */
 var THEJAWN_CIRCLE_CLOSE_DEG = 270;
+/* Backtracking cancels: once green, unwinding this much sweep against the
+   peak turns the circle yellow again and the release is a plain drop. */
+var THEJAWN_CIRCLE_CANCEL_DEG = 45;
 var THEJAWN_CIRCLE_MIN_STEP = 4;
 /* A circle worth reading needs room for text: both box sides at least
    this many pixels. Below it the gesture stays a plain drag. */
@@ -707,6 +710,7 @@ var THEJAWN_CIRCLE_MIN_SPAN = 100;
 
 function thejawnCompanionCircleNew(stepPx) {
 	return { points: [], sweep: 0, lastHeading: null, started: false, complete: false,
+		dir: 0, peak: 0, cancelled: false,
 		step: Math.max(1, thejawnCompanionNum(stepPx, THEJAWN_CIRCLE_MIN_STEP)) };
 }
 
@@ -748,7 +752,15 @@ function thejawnCompanionCircleAdd(state, x, y) {
 	if (Math.abs(state.sweep) >= THEJAWN_CIRCLE_START_DEG && span >= THEJAWN_CIRCLE_MIN_SPAN) {
 		state.started = true;
 	}
-	if (state.started && box && box.w >= THEJAWN_CIRCLE_MIN_SPAN && box.h >= THEJAWN_CIRCLE_MIN_SPAN) {
+	if (state.started) {
+		if (!state.dir) { state.dir = state.sweep >= 0 ? 1 : -1; }
+		var signedSweep = state.sweep * state.dir;
+		if (signedSweep > state.peak) { state.peak = signedSweep; }
+		if (state.complete && state.peak - signedSweep >= THEJAWN_CIRCLE_CANCEL_DEG) {
+			state.complete = false; state.cancelled = true;
+		}
+	}
+	if (state.started && !state.cancelled && box && box.w >= THEJAWN_CIRCLE_MIN_SPAN && box.h >= THEJAWN_CIRCLE_MIN_SPAN) {
 		var sweep = Math.abs(state.sweep);
 		var first = pts[0];
 		var closeDx = px - first.x, closeDy = py - first.y;
@@ -1579,14 +1591,26 @@ function thejawnCompanionCircleLook(el, state) {
 		x: frac(box.left, view.w), y: frac(box.top - view.top, view.h),
 		w: frac(box.w, view.w), h: frac(box.h, view.h)
 	};
+	/* The search must never leave the wallpaper gone: a poll during the
+	   wait can hide or clear #background, and its same-picture guard then
+	   never repaints it. Show it and force the painter at both ends. */
+	var repaint = function () {
+		try {
+			if (typeof backgroundPrinterRefresh == 'function' && backgroundPrinterRefresh()) { return; }
+			$('#background').show();
+		} catch (err) {}
+	};
+	repaint();
 	if (typeof thejawnBubbleShowLocal == 'function') { thejawnBubbleShowLocal(jawnosT('Looking…'), false); }
 	$.ajax({
 		url: '/manager/sound/wake/look', type: 'POST', dataType: 'json', data: data,
 		success: function (r) {
+			repaint();
 			var text = (r && r.ok && r.text) ? r.text : ((r && r.error) || jawnosT('I could not look at that just now.'));
 			if (typeof thejawnBubbleShowLocal == 'function') { thejawnBubbleShowLocal(text, false); }
 		},
 		error: function () {
+			repaint();
 			if (typeof thejawnBubbleShowLocal == 'function') { thejawnBubbleShowLocal(jawnosT('I could not look at that just now.'), false); }
 		}
 	});

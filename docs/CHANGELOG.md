@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-15
 
+- v0.1.6123 - Companion circle: backtracking cancels the look; look repaints the wallpaper
 - v0.1.6122 - downloads: the app release names 0.118.445 (jawnos-app-1443-0.118.445.apk)
 - v0.1.6121 - Companion circle: robust completion, green when complete, transparent overlays
 - v0.1.6120 - downloads: the app release names 0.118.443 (jawnos-app-1441-0.118.443.apk)

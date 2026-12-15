@@ -14,6 +14,10 @@
 // the chunk mounts.
 
 var currentBackground;
+// The last payload the painter ran with, so backgroundPrinterRefresh can
+// repaint the identical picture (the circle-to-look search uses it to put
+// the wallpaper back if the wait hid or cleared the canvas).
+var backgroundLastAppts, backgroundLastRespons;
 
 // The tone of the picture on the backdrop: 'light' or 'dark'. Canvas text over a
 // picture cannot trust the theme's ink (a dark scheme's near-white ink vanishes
@@ -78,6 +82,7 @@ function backgroundToneProbe(source, img) {
 }
 
 function backgroundPrinter(appts,respons) {
+	backgroundLastAppts = appts; backgroundLastRespons = respons;
 	canvas = document.getElementById('background');
 	var ctx = canvas.getContext('2d');
 	var specs = appts['__specs'] || {};
@@ -134,8 +139,11 @@ function backgroundPrinter(appts,respons) {
 	var height = $(window).height();
 	var dpr = backgroundPixelRatio();
 	var key = source.url + ':' + Math.round(width * dpr) + 'x' + Math.round(height * dpr);
-	// same picture at the same size? leave the pixels alone
-	if (currentBackground == key) { return; }
+	// same picture at the same size? leave the pixels alone - unless the
+	// backing store no longer matches it (cleared or resized away), which
+	// the guard alone would leave blank until the pick changes
+	if (currentBackground == key
+		&& canvas.width == Math.round(width * dpr) && canvas.height == Math.round(height * dpr)) { return; }
 	currentBackground = key;
 
 	backgroundCanvasSize(canvas, true);
@@ -161,6 +169,17 @@ function backgroundPrinter(appts,respons) {
 		backgroundFallback(ctx, appts, respons, canvas);
 	};
 	img.src = source.url;
+}
+
+// Repaint the last picture from scratch: show the canvas and drop the
+// same-picture guard so the pixels are drawn again. False when nothing
+// has been painted yet.
+function backgroundPrinterRefresh() {
+	if (!backgroundLastAppts) { return false; }
+	currentBackground = '';
+	$('#background').show();
+	backgroundPrinter(backgroundLastAppts, backgroundLastRespons);
+	return true;
 }
 
 // The screen's pixel ratio, never less than one. A device can report 0 in an

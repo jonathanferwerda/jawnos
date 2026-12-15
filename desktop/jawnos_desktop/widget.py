@@ -473,6 +473,9 @@ CIRCLE_COMPLETE_DEG = 330.0
 # Closing the loop counts too: a coarse trail undershoots the heading
 # sweep, so returning near the start after this much sweep completes it.
 CIRCLE_CLOSE_DEG = 270.0
+# Backtracking cancels: once green, unwinding this much sweep against the
+# peak turns the circle yellow again and the release is a plain drop.
+CIRCLE_CANCEL_DEG = 45.0
 CIRCLE_MIN_STEP = 4.0
 # Both box sides must reach this before a circle counts as readable.
 CIRCLE_MIN_SPAN = 100.0
@@ -480,7 +483,8 @@ CIRCLE_MIN_SPAN = 100.0
 
 def circle_new(step=CIRCLE_MIN_STEP):
     return {"points": [], "sweep": 0.0, "heading": None,
-            "started": False, "complete": False, "step": float(step)}
+            "started": False, "complete": False, "step": float(step),
+            "dir": 0, "peak": 0.0, "cancelled": False}
 
 
 def circle_box(state):
@@ -515,7 +519,16 @@ def circle_add(state, x, y):
     span = max(box[2] - box[0], box[3] - box[1]) if box else 0.0
     if abs(state["sweep"]) >= CIRCLE_START_DEG and span >= CIRCLE_MIN_SPAN:
         state["started"] = True
-    if state["started"] and box \
+    if state["started"]:
+        if not state.get("dir"):
+            state["dir"] = 1 if state["sweep"] >= 0 else -1
+        signed = state["sweep"] * state["dir"]
+        if signed > state.get("peak", 0.0):
+            state["peak"] = signed
+        if state["complete"] and state["peak"] - signed >= CIRCLE_CANCEL_DEG:
+            state["complete"] = False
+            state["cancelled"] = True
+    if state["started"] and not state.get("cancelled") and box \
             and box[2] - box[0] >= CIRCLE_MIN_SPAN \
             and box[3] - box[1] >= CIRCLE_MIN_SPAN:
         sweep = abs(state["sweep"])

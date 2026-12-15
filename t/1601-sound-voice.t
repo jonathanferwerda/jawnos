@@ -258,6 +258,7 @@ like($widget, qr{CIRCLE_START_DEG = 90}, 'GTK drawing starts at 90 degrees of sw
 like($widget, qr{CIRCLE_MIN_SPAN = 100}, 'GTK requires a 100px circle before it can complete');
 like($widget, qr{CIRCLE_CLOSE_DEG = 270}, 'GTK closing the loop completes a coarse circle');
 like($widget, qr{OPERATOR_CLEAR}, 'the GTK circle popup is transparent, never an opaque fullscreen rectangle');
+like($widget, qr{CIRCLE_CANCEL_DEG = 45}, 'GTK backtracking cancels a completed circle');
 like($widget, qr{0\.21, 0\.83, 0\.38}, 'a completed GTK circle turns green');
 like($widget, qr{/manager/sound/wake/look}, 'a completed GTK circle posts its snapshot to the look route');
 like($widget, qr{def _circle_capture}, 'GTK captures its own screen for the circled area');

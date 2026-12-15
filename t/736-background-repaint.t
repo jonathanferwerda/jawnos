@@ -36,6 +36,10 @@ is_deeply($result->{'backing'}, { width => 800, height => 600 },
 	'a picture is drawn at device-pixel resolution (2x the CSS box)');
 is($result->{'css_height'}, '300px',
 	'and the CSS box stays at the viewport height');
+cmp_ok($result->{'cleared_redraws'}, '>', 0,
+	'a same picture whose backing store was lost is redrawn, not left blank');
+is($result->{'refreshed'}, 1, 'backgroundPrinterRefresh reports the repaint');
+cmp_ok($result->{'refresh_redraws'}, '>', 0, 'and the forced repaint draws the picture again');
 is($result->{'tone'}, 'dark', 'a pick that names its tone publishes it for the printers');
 is($result->{'window_tone'}, 'dark', 'and on the window global canvas text reads');
 
