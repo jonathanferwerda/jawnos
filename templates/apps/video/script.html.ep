@@ -1100,21 +1100,37 @@
 					wl = numeral($(this).closest('.wind').css('left')).value();
 					wr = ($(window).width() - numeral($(this).closest('.wind').css('right')).value());
 				}
+				// A zoomed window scales every pixel length inside its contents
+				// (the per-window zoom on .window_contents), while the pointer
+				// and the clamp above are in viewport pixels. The preview is
+				// fixed inside that same zoomed subtree, so a viewport left/top
+				// set as-is renders scaled toward the viewport origin - up and
+				// left of the pointer at a zoom under 100%, right and down over
+				// it. Work the placement out in viewport pixels (the preview's
+				// own size scaled), then divide by the zoom for the CSS lengths:
+				// the zoom is the seek bar's rect over its layout width, which
+				// is 1 in an unzoomed window and under the page zoom alike.
+				var bar_rect = this.getBoundingClientRect ? this.getBoundingClientRect() : null;
+				var preview_zoom = (bar_rect && this.offsetWidth > 0 && bar_rect.width > 0)
+					? (bar_rect.width / this.offsetWidth) : 1;
+				if (!(preview_zoom > 0) || !isFinite(preview_zoom)) { preview_zoom = 1; }
+				var vw = w * preview_zoom;
+				var vh = h * preview_zoom;
 				var m = mouse_position();
-				var left = (m['x'] - (w / 2));
-				if ((m['x'] + (w / 2)) > wr) {
-					left = (wr - w);
+				var left = (m['x'] - (vw / 2));
+				if ((m['x'] + (vw / 2)) > wr) {
+					left = (wr - vw);
 				}
 				if ((left) < wl) {
 					left = (wl);
 				}
-				var top = m['y'] - h - 10;
+				var top = m['y'] - vh - 10;
 				
 				var v = document.getElementById('<%= $id %>');
 				clearTimeout(v.positionPreviewHiderTimeout);
 				clearTimeout(v.positionPreviewTimeout);
-				$('#<%= $miss %>_position_preview').css({ 'position': 'fixed', 'left': left, 'top': top, opacity: 3 });
-				$('#<%= $miss %>_position_preview_info').css({ 'position': 'fixed', 'height': '23px', 'background-color':'black', 'color': 'yellow', 'left': left, 'top': (top - 20), opacity: 3 });
+				$('#<%= $miss %>_position_preview').css({ 'position': 'fixed', 'left': (left / preview_zoom), 'top': (top / preview_zoom), opacity: 3 });
+				$('#<%= $miss %>_position_preview_info').css({ 'position': 'fixed', 'height': '23px', 'background-color':'black', 'color': 'yellow', 'left': (left / preview_zoom), 'top': ((top - 20) / preview_zoom), opacity: 3 });
 				// A remote window shows a peer's player, not this element's: the state
 				// poll carries that track's file, type and duration.
 				var remote_target = (typeof musicRemoteTarget === 'function') ? musicRemoteTarget() : '';

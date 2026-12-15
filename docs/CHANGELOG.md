@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-15
 
+- v0.1.6106 - music: seek preview and engine thumbnail follow a zoomed window
 - v0.1.6105 - padlock: Health repaints after unlock do not prompt a second time
 - v0.1.6104 - Guide: resolve names by nickname and identity, not record count
 - v0.1.6102 - padlock: one Authenticate prompt per unlock

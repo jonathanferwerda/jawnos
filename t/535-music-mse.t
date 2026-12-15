@@ -83,6 +83,14 @@ like($mse, qr/document\.addEventListener\('scroll', musicVideoMseLayout, true\)/
 like($mse, qr/musicVideoMseWatchWind\(v\);\s*\n\s*musicVideoMseLayout\(\);/,
 	'every overlay layout starts the frame observer');
 like($mse, qr/getBoundingClientRect\(\)/, 'the layout can fall back to the measured box');
+like($mse, qr/var zoom_o = \(o\.offsetWidth > 0 && or\.width > 0\) \? \(or\.width \/ o\.offsetWidth\) : 1;/,
+	'the pin measures the overlay own window zoom from its rect over its layout box');
+like($mse, qr/\(parent\.clientLeft \|\| 0\) \* zoom_p\) \/ zoom_o/,
+	'and scales the parent border back by the parent zoom before dividing');
+like($mse, qr/'width:' \+ \(vr\.width \/ zoom_o\) \+ 'px;height:' \+ \(vr\.height \/ zoom_o\)/,
+	'and sizes the pin in the overlay own lengths, not viewport pixels');
+unlike($mse, qr/left:' \+ \(vr\.left - pr\.left - \(parent\.clientLeft/,
+	'no pin path still applies the raw rect difference inside a zoomed window');
 
 # --- the renderer's own frame census ----------------------------------------
 like($mse, qr/typeof o\.requestVideoFrameCallback !== 'function'/,

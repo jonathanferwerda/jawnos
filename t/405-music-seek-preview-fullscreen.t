@@ -8,7 +8,11 @@
 #            bar's own pointer mapping, not the raw pixel fraction: a range
 #            input's thumb is inset half its width at each end, so x / width
 #            read ahead through the left half by a couple of percent, which is
-#            tens of seconds on a long film.
+#            tens of seconds on a long film. A zoomed window scales the pixel
+#            lengths inside its contents while the pointer stays in viewport
+#            pixels, so the placement is worked out in viewport pixels and
+#            divided by that zoom for the CSS lengths, or the preview stands
+#            up and left of the pointer on a zoomed-out window.
 
 use strict;
 use warnings;
@@ -39,6 +43,21 @@ like($hover, qr/else \{[\s\S]*?numeral\(\$\(this\)\.closest\('\.wind'\)\.css\('l
 # document.fullscreenElement.
 like($hover, qr/if \(!fullscreen\) \{ fullscreen = \$\('#<%= \$id %>'\)\.closest\('\.music_fullscreen'\)\[0\] \|\| null; \}/,
 	'a restored full screen is the same box as the top-layer one');
+
+# A zoomed window scales the CSS lengths inside its contents but not the
+# pointer: clientX/Y and the clamp are viewport pixels, the fixed preview's
+# left/top are lengths inside the zoomed subtree. Setting the viewport
+# numbers as-is rendered them scaled toward the origin - up and left of the
+# pointer at a zoom under 100%, in every dress. The zoom is the bar's own
+# rect over its layout width, and the size it centres on is scaled with it.
+like($hover, qr/var preview_zoom = \(bar_rect && this\.offsetWidth > 0 && bar_rect\.width > 0\)\s*\n\s*\? \(bar_rect\.width \/ this\.offsetWidth\) : 1;/,
+	'the hover measures the window zoom from the seek bar itself');
+like($hover, qr/var vw = w \* preview_zoom;/, 'and centres on the preview size in viewport pixels');
+like($hover, qr/var vh = h \* preview_zoom;/, 'scaled in height too');
+like($hover, qr/'left': \(left \/ preview_zoom\), 'top': \(top \/ preview_zoom\)/,
+	'the CSS lengths are the viewport placement divided by the zoom');
+like($hover, qr/'top': \(\(top - 20\) \/ preview_zoom\)/, 'and the time label follows the same conversion');
+unlike($hover, qr/\{ 'position': 'fixed', 'left': left,/, 'no preview path still sets the raw viewport numbers');
 
 # A remote Music window has no element of its own for the peer's track. Its
 # seek preview asks the host for that file's frame over the relay, at the

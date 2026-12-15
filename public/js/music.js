@@ -15406,10 +15406,23 @@ function musicVideoMseGeometry(style) {
 	var pr = null;
 	try { pr = parent.getBoundingClientRect(); } catch (e) { return; }
 	if (!pr) { return; }
+	// The rects are viewport pixels, but the lengths set here are in the
+	// overlay's own (possibly zoomed-window) lengths: inside a zoomed
+	// window's contents a CSS pixel renders at the window zoom, so pinning
+	// the raw rect difference undershoots toward the containing block's
+	// origin at a zoom under 100% - in the corner thumbnail, where the
+	// original sits right and low in its window, the engine picture then
+	// stood up and left of the original as a second thumbnail. Divide by
+	// each box's own zoom (its rect over its layout box; the parent's
+	// border, counted unzoomed in clientLeft, is scaled back the same way).
+	var zoom_o = (o.offsetWidth > 0 && or.width > 0) ? (or.width / o.offsetWidth) : 1;
+	if (!(zoom_o > 0) || !isFinite(zoom_o)) { zoom_o = 1; }
+	var zoom_p = (parent.offsetWidth > 0 && pr.width > 0) ? (pr.width / parent.offsetWidth) : 1;
+	if (!(zoom_p > 0) || !isFinite(zoom_p)) { zoom_p = 1; }
 	var fill = 'position:absolute;'
-		+ 'left:' + (vr.left - pr.left - (parent.clientLeft || 0)) + 'px;'
-		+ 'top:' + (vr.top - pr.top - (parent.clientTop || 0)) + 'px;'
-		+ 'width:' + vr.width + 'px;height:' + vr.height + 'px;'
+		+ 'left:' + ((vr.left - pr.left - (parent.clientLeft || 0) * zoom_p) / zoom_o) + 'px;'
+		+ 'top:' + ((vr.top - pr.top - (parent.clientTop || 0) * zoom_p) / zoom_o) + 'px;'
+		+ 'width:' + (vr.width / zoom_o) + 'px;height:' + (vr.height / zoom_o) + 'px;'
 		// the measured box includes the copied border, so the width must too
 		+ 'box-sizing:border-box;'
 		+ 'max-width:none;max-height:none;right:auto;bottom:auto;margin:0;';
