@@ -1294,7 +1294,6 @@ function thejawnFaceApply(svg, params, opts) {
 		if (isFinite(gy)) { gazeY = thejawnFaceClamp(gy, -1, 1); }
 	}
 	var pupilR = 4.5 * (Number(params.pupil) || 1);
-	var lidY = -34 + (Number(params.lidDroop) || 0) * 14 + (Number(params.blink) || 0) * 34;
 	var narrow = thejawnFaceClamp(Number(params.eyeNarrow) || 0, 0, 1);
 	var scleraRy = 11 * (1 - 0.42 * narrow);
 	var wink = Number(params.wink) || 0;
@@ -1304,13 +1303,34 @@ function thejawnFaceApply(svg, params, opts) {
 		var side = sides[i];
 		thejawnFaceSet(thejawnFaceById(svg, 'thejawn-sclera-' + side), 'ry', scleraRy.toFixed(2));
 		thejawnFaceSet(thejawnFaceById(svg, 'thejawn-sclera-outline-' + side), 'ry', scleraRy.toFixed(2));
-		thejawnFaceSet(thejawnFaceById(svg, 'thejawn-pupil-' + side), 'transform',
-			'translate(' + (gazeX * 5).toFixed(2) + ' ' + (gazeY * 5).toFixed(2) + ')');
+		/* A raster eye carries its own gaze range on the pupil group
+		   (data-gaze-range, in viewBox units); the vector rig's pupil
+		   keeps the original +-5 units. */
+		var pupil = thejawnFaceById(svg, 'thejawn-pupil-' + side);
+		var gazeRangeX = 5, gazeRangeY = 5;
+		if (pupil && pupil.getAttribute && pupil.getAttribute('data-gaze-range') !== null) {
+			var gazeRaw = String(pupil.getAttribute('data-gaze-range') || '').replace(/^\s+|\s+$/g, '').split(/\s+/);
+			var grx = Number(gazeRaw[0]), gry = Number(gazeRaw[1]);
+			if (isFinite(grx) && isFinite(gry)) { gazeRangeX = grx; gazeRangeY = gry; }
+		}
+		thejawnFaceSet(pupil, 'transform',
+			'translate(' + (gazeX * gazeRangeX).toFixed(2) + ' ' + (gazeY * gazeRangeY).toFixed(2) + ')');
 		thejawnFaceSet(thejawnFaceById(svg, 'thejawn-pupil-dot-' + side), 'r', pupilR.toFixed(2));
 		var lid = thejawnFaceById(svg, 'thejawn-lid-' + side);
 		if (lid) {
-			var eyeLidY = ((wink === 1 && side === 'left') || (wink === 2 && side === 'right')) ? 0 : lidY;
-			if (gazeY > 0) { eyeLidY += gazeY * 18; }
+			/* Raster lids carry data-lid-travel (how far the lid layer slides
+			   to close); the vector lid keeps the shared 34-unit travel. */
+			var lidTravel = 34, rasterLid = false;
+			if (lid.getAttribute && lid.getAttribute('data-lid-travel') !== null) {
+				var lidRaw = Number(lid.getAttribute('data-lid-travel'));
+				if (isFinite(lidRaw) && lidRaw > 0) { lidTravel = lidRaw; rasterLid = true; }
+			}
+			var eyeLidY = rasterLid
+				? (-lidTravel + ((Number(params.lidDroop) || 0) * 0.4 + (Number(params.blink) || 0)) * lidTravel)
+				: (-34 + (Number(params.lidDroop) || 0) * 14 + (Number(params.blink) || 0) * 34);
+			if (wink === 1 && side === 'left') { eyeLidY = 0; }
+			else if (wink === 2 && side === 'right') { eyeLidY = 0; }
+			if (gazeY > 0) { eyeLidY += gazeY * (rasterLid ? lidTravel * 0.5 : 18); }
 			thejawnFaceSet(lid, 'transform', 'translate(0 ' + eyeLidY.toFixed(2) + ')');
 		}
 		var brow = thejawnFaceById(svg, 'thejawn-brow-' + side);

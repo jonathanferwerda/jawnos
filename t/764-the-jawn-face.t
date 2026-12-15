@@ -624,7 +624,8 @@ like($js, qr/^function thejawnFaceSet/m, 'an unchanged SVG attribute is not rewr
 like($js, qr/^function thejawnFaceShow/m, 'a group already shown or hidden is not restyled');
 like($js, qr/thejawnFaceSet\(rig, 'transform'/, 'the rig moves through the guarded writer');
 like($js, qr/thejawnFaceShow\(outfits\[o\]/, 'and so do the outfit groups');
-like($js, qr/gazeY \* 5/, 'the pupils travel five pixels vertically');
+like($js, qr/gazeY \* gazeRangeY/, 'the live SVG pupils travel the raster gaze range, not the vector five units');
+like($js, qr/rasterLid\s*\?\s*\(-lidTravel/, 'and raster lids slide by their own data-lid-travel');
 like($js, qr/eyeLidY \+= gazeY/, 'a downward gaze lowers the lids');
 like($js, qr/lookDown \* 1\.6/, 'and dips the body a little');
 like($js, qr/^function thejawnFacePointerGaze/m, 'the pointer gaze helper is top-level');

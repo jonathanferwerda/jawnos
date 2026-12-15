@@ -70,6 +70,17 @@ usual transition. The picker shows a note while Semi-realistic is chosen that
 its paintings are still being made. `guide_character_check.pl <id> --style
 semi-realistic` can render a styled data file for review.
 
+Strawbeery is the first character with a complete semi-realistic set:
+`lib/JawnOS/Domain/Characters/semi-realistic/strawbeery.json` points at
+`public/images/characters/strawbeery/semi-realistic/` (base, sundress,
+festival, iris/lid layers, mouth-open), painted with `qwen-image-3.0-pro`
+(base and open mouth) and `wan2.7-image` (the two outfit layers) from her
+cartoon paintings and the doodle, then split with the cast splitter. Her
+semi-realistic eyes have smaller irises than the cartoon cast, so the iris
+and lid layers are cut tight to the iris and the lens is scaled to the
+smaller mouth. Choosing Semi-realistic shows her in the new set and every
+other character keeps its cartoon art until its turn comes.
+
 ## One character, one JSON file
 
 `lib/JawnOS/Domain/Characters/<id>.json`. The id is lower case and is also the

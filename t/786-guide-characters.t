@@ -1,4 +1,4 @@
-# tests-for: lib/JawnOS/Domain/GuideCharacters.pm lib/JawnOS/Domain/TheJawn.pm lib/JawnOS/Domain/Characters/froggoli.json lib/JawnOS/Domain/Characters/shrobbes.json lib/JawnOS/Domain/Characters/pillow.json lib/JawnOS/Domain/Characters/president.json lib/JawnOS/Domain/Characters/sun.json lib/JawnOS/Domain/Characters/strawbeery.json lib/JawnOS/Domain/Characters/leonard.json lib/JawnOS/Domain/Characters/appetite_advocate.json lib/JawnOS/Domain/Characters/alien.json lib/JawnOS/Domain/Characters/canary.json lib/JawnOS/Domain/Characters/squirrelly.json lib/JawnOS/Domain/Characters/madam_withdrawal.json lib/JawnOS/Domain/Characters/doctor.json lib/JawnOS/Domain/Characters/scarapy.json lib/JawnOS/Domain/Characters/lilys_boyfriend.json lib/JawnOS/Domain/Characters/disoriented_cat.json templates/persona/character.html.ep templates/persona/face.html.ep templates/apps/health.html.ep templates/manager.html.ep public/js/manager/persona_face.js public/js/manager/persona_editor.js public/js/manager/thejawn_companion.js public/js/manager/health.js lib/JawnOS/Controller/manager_health_app.pm lib/JawnOS/Domain/Loader.pm perl/help/topics_apps.pl scripts/guide_character_check.pl docs/guide-characters.md
+# tests-for: lib/JawnOS/Domain/GuideCharacters.pm lib/JawnOS/Domain/TheJawn.pm lib/JawnOS/Domain/Characters/froggoli.json lib/JawnOS/Domain/Characters/shrobbes.json lib/JawnOS/Domain/Characters/pillow.json lib/JawnOS/Domain/Characters/president.json lib/JawnOS/Domain/Characters/sun.json lib/JawnOS/Domain/Characters/strawbeery.json lib/JawnOS/Domain/Characters/leonard.json lib/JawnOS/Domain/Characters/appetite_advocate.json lib/JawnOS/Domain/Characters/alien.json lib/JawnOS/Domain/Characters/canary.json lib/JawnOS/Domain/Characters/squirrelly.json lib/JawnOS/Domain/Characters/madam_withdrawal.json lib/JawnOS/Domain/Characters/doctor.json lib/JawnOS/Domain/Characters/scarapy.json lib/JawnOS/Domain/Characters/lilys_boyfriend.json lib/JawnOS/Domain/Characters/disoriented_cat.json lib/JawnOS/Domain/Characters/semi-realistic/strawbeery.json public/images/characters/strawbeery/semi-realistic/base.png public/images/characters/strawbeery/semi-realistic/sundress.png public/images/characters/strawbeery/semi-realistic/festival.png public/images/characters/strawbeery/semi-realistic/mouth-open.png public/images/characters/strawbeery/semi-realistic/iris-left.png public/images/characters/strawbeery/semi-realistic/iris-right.png public/images/characters/strawbeery/semi-realistic/lid-left.png public/images/characters/strawbeery/semi-realistic/lid-right.png templates/persona/character.html.ep templates/persona/face.html.ep templates/apps/health.html.ep templates/manager.html.ep public/js/manager/persona_face.js public/js/manager/persona_editor.js public/js/manager/thejawn_companion.js public/js/manager/health.js lib/JawnOS/Controller/manager_health_app.pm lib/JawnOS/Domain/Loader.pm perl/help/topics_apps.pl scripts/guide_character_check.pl docs/guide-characters.md
 # covers:    The Guide's cast: Jawn plus the sixteen make-believe characters. Every
 #            data file renders on the one rig persona_face.js animates (body,
 #            mouth, eyes, arms, an outfit); the loader registers the cast and
@@ -82,21 +82,41 @@ is(subs::guide_character_partial('jawn', 'semi-realistic'), 'persona/face', 'Jaw
 }
 {
 	my $dir = "$root/lib/JawnOS/Domain/Characters/semi-realistic";
-	my $made = mkdir $dir;
-	if ($made) {
-		my $art = subs::guide_character_data('sun', 'cartoon');
-		my $styled = { %$art, default_outfit => 'luau', semi_realistic_marker => 1 };
-		write_file("$dir/sun.json", JSON::PP->new->utf8->canonical->encode($styled));
-		is(subs::guide_character_style_effective('sun', 'semi-realistic'), 'semi-realistic', 'a semi-realistic art file is worn when it exists');
-		is(subs::guide_character_data('sun', 'semi-realistic')->{semi_realistic_marker}, 1, 'the styled art data is read for that style');
-		is(subs::guide_character_data('sun', 'cartoon')->{semi_realistic_marker}, undef, 'while the cartoon style keeps its own art');
-		unlink "$dir/sun.json";
-		rmdir $dir;
-	}
-	else {
-		skip 'the semi-realistic art directory could not be created for the fixture', 3;
-	}
+	my $art = subs::guide_character_data('sun', 'cartoon');
+	my $styled = { %$art, default_outfit => 'luau', semi_realistic_marker => 1 };
+	write_file("$dir/sun.json", JSON::PP->new->utf8->canonical->encode($styled));
+	is(subs::guide_character_style_effective('sun', 'semi-realistic'), 'semi-realistic', 'a semi-realistic art file is worn when it exists');
+	is(subs::guide_character_data('sun', 'semi-realistic')->{semi_realistic_marker}, 1, 'the styled art data is read for that style');
+	is(subs::guide_character_data('sun', 'cartoon')->{semi_realistic_marker}, undef, 'while the cartoon style keeps its own art');
+	unlink "$dir/sun.json";
 }
+
+# --- the semi-realistic pilot: Strawbeery ------------------------------------
+is(subs::guide_character_style_effective('strawbeery', 'semi-realistic'), 'semi-realistic', 'Strawbeery wears her semi-realistic paintings');
+is(subs::guide_character_style_effective('strawbeery', 'cartoon'), 'cartoon', 'and her cartoon paintings in the cartoon style');
+my $semi_sb = subs::guide_character_data('strawbeery', 'semi-realistic');
+is(ref $semi_sb, 'HASH', 'her semi-realistic art file loads');
+is($semi_sb->{id}, 'strawbeery', 'under the same character id');
+like($semi_sb->{decor} // '', qr{/images/characters/strawbeery/semi-realistic/base\.png}, 'with the semi-realistic base layer');
+for my $outfit (qw(sundress festival)) {
+	like($semi_sb->{clothes}{$outfit} // '', qr{/images/characters/strawbeery/semi-realistic/\Q$outfit\E\.png}, "and the semi-realistic $outfit layer");
+}
+like($semi_sb->{face}{eyes}{left}{iris} // '', qr{/images/characters/strawbeery/semi-realistic/iris-left\.png}, 'its own iris layer');
+like($semi_sb->{face}{eyes}{right}{lid} // '', qr{data-lid-travel="[0-9.]+"[^>]*semi-realistic/lid-right\.png}, 'its own lid layer');
+like($semi_sb->{face}{mouth}{layer} // '', qr{/images/characters/strawbeery/semi-realistic/mouth-open\.png}, 'and its own open-mouth layer');
+unlike(join(' ', map { ref $_ ? '' : ($_ // '') } values %{$semi_sb->{clothes}}, $semi_sb->{decor} // '', $semi_sb->{face}{mouth}{layer} // ''), qr{strawbeery/(?![^']*semi-realistic)},
+	'the semi-realistic data points at no cartoon layer');
+my $sb_cartoon = subs::guide_character_data('strawbeery', 'cartoon');
+like($sb_cartoon->{decor} // '', qr{/images/characters/strawbeery/base\.png}, 'the cartoon data keeps its own base layer');
+my $semi_tpl = read_file("$root/templates/persona/character.html.ep");
+my $semi_html = eval {
+	Mojo::Template->new(vars => 1, auto_escape => 1)->render($semi_tpl, { character => $semi_sb });
+};
+is($@, '', 'the semi-realistic data renders through the character template') or diag($@);
+like($semi_html // '', qr/data-character="strawbeery"/, 'the rendered semi-realistic rig names Strawbeery');
+like($semi_html // '', qr/semi-realistic\/base\.png/, 'and draws her semi-realistic base');
+like($semi_html // '', qr/data-gaze-range="[0-9.]+ [0-9.]+"/, 'with a raster gaze range');
+like($semi_html // '', qr/data-mouth-sx="[0-9.]+"/, 'and the measured mouth lens');
 
 # --- every data file draws on the contract -----------------------------------
 my $template = read_file("$root/templates/persona/character.html.ep");
