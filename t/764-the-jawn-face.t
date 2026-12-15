@@ -1,4 +1,4 @@
-# tests-for: templates/persona/face.html.ep templates/persona/face_demo.html.ep public/js/manager/persona_face.js templates/apps/health.html.ep public/js/manager/health.js lib/JawnOS/Manager/Core1_tables_hooks.pm
+# tests-for: templates/persona/face.html.ep templates/persona/face_demo.html.ep public/js/manager/persona_face.js templates/apps/health.html.ep public/js/manager/health.js lib/JawnOS/Manager/Core1_tables_hooks.pm public/images/characters/jawn/
 # covers:    Jawn's face is a parametric SVG rig built from the logo, not an
 #            image: the template compiles and renders the J body, the masked
 #            mouth, the eyes and the doctor outfit in that order, plus the depth
@@ -621,5 +621,28 @@ like($face, qr/data-outfit="hoodie"[^>]*>\s*<image href="\/images\/characters\/j
 like($face, qr/data-accessory="medal"/, 'Jawn has a medal accessory');
 like($js, qr/^function thejawnFaceAccessoriesFor/m, 'the accessory helper is top-level');
 like($js, qr/THEJAWN_DAILY_ACCESSORIES/, 'Jawn rotates an accessory a day');
+
+# --- the long top lobe on every painted layer --------------------------------
+# The House J's signature is its long rounded top lobe sweeping above the eyes
+# far out to the right (jbuttons/logo1.png, the cartoon reference). The old
+# painted base and outfits lost it, so every painted layer must reach past
+# x=520 in the 600x720 canvas (the old compact lobe stopped near x=469).
+my $magick = '';
+foreach my $dir (split /:/, ($ENV{'PATH'} || '')) {
+	next unless length $dir;
+	if (-x "$dir/magick") { $magick = "$dir/magick"; last; }
+	if (-x "$dir/convert") { $magick = "$dir/convert"; last; }
+}
+SKIP: {
+	skip 'ImageMagick is not installed', 13 unless length $magick;
+	my @lobe = qw(base sweater doctor cap scarf suit jeans leather_jacket top_hat ballcap toque cowboy_hat hoodie);
+	for my $name (@lobe) {
+		my $file = $name eq 'base' ? 'base.png' : "$name.png";
+		my $geom = `"$magick" "$root/public/images/characters/jawn/$file" -alpha extract -crop 600x300+0+0 +repage -threshold 50% -format %@ info: 2>/dev/null`;
+		my ($w, $x) = ($geom =~ /^(\d+)x\d+\+(\d+)\+(\d+)/);
+		my $right = (defined $w && defined $x) ? $w + $x : 0;
+		cmp_ok($right, '>=', 520, "the $name painted layer keeps the long top lobe reaching right (x=$right)");
+	}
+}
 
 done_testing();

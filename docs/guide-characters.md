@@ -296,7 +296,15 @@ bare yellow J with the irises painted out to sclera), `iris-left/right.png`,
 `lid-left/right.png`, `mouth-open.png`, 12 full painted outfit layers
 (`doctor` is the static default, `plain` is the bare J base) and three
 feathered accessory sprites (`bowtie.png`, `tie.png`, `medal.png`) positioned
-in the 200x240 viewBox. Layer order is base, outfits, accessories, mouth lens,
+in the 200x240 viewBox. The base and every outfit keep the J's signature long
+rounded top lobe above the eyes sweeping far out to the right (the silhouette
+of `public/images/jbuttons/logo1.png` and the cartoon reference): the painted
+base was made with `wan2.7-image-pro` from the old base plus `logo1.png` and
+`.shots/lookdev/cartoon-refs/jawn.png`, the five hat outfits were edited the
+same way against the new base, and the seven bare-top outfits took the new
+lobe by compositing the new base above the eyes (their faces, bodies and
+outfits untouched). The iris, lid and mouth layers and their anchors did not
+move. Layer order is base, outfits, accessories, mouth lens,
 eyes, weather: the accessories sit under the mouth lens so a bow tie or tie
 never covers the talking mouth. `scripts/guide_character_check.pl jawn`
 renders the face template, validates the raster rig ids and writes a Chromium
