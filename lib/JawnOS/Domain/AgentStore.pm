@@ -409,15 +409,21 @@ sub agent_store_window_path {
 # Replace the conversation's window in one rename, so a reader never sees half
 # a JSON document. `thinking` is the level the call that produced the text ran
 # at ('' when it ran without thinking), so the next pass can start in the same
-# provider cache slot. Like the transcript, it must never take a save down.
+# provider cache slot. `lines` is the same window as its logical records: a
+# record may contain newlines (an observation does), so re-splitting the text
+# on newlines could turn a file line beginning with "ACTION: " into a fake
+# step boundary. It is optional for an old caller; the reader falls back to
+# splitting `text`. Like the transcript, it must never take a save down.
 sub agent_store_window_save {
-	my ($name, $text, $turns, $run, $thinking) = @_;
+	my ($name, $text, $turns, $run, $thinking, $lines) = @_;
 	return 0 unless defined $text && !ref $text;
 	my $path = &agent_store_window_path($name);
 	return 0 unless defined $path && length $path;
 	$turns = (defined $turns && !ref $turns && "$turns" =~ /^\d+$/) ? $turns + 0 : 0;
 	$run = '' unless defined $run && !ref $run;
 	$thinking = (defined $thinking && !ref $thinking) ? "$thinking" : '';
+	my $records = ref $lines eq 'ARRAY'
+		? [ map { defined $_ && !ref $_ ? "$_" : '' } @{$lines} ] : undef;
 	my $dir = &agent_store_window_dir();
 	return 0 unless defined $dir && length $dir;
 	my $ok = eval {
@@ -428,6 +434,7 @@ sub agent_store_window_save {
 		my $json = encode_json({
 			v        => 1,
 			text     => $text,
+			($records ? (lines => $records) : ()),
 			turns    => $turns,
 			run      => "$run",
 			thinking => $thinking,
@@ -469,6 +476,15 @@ sub agent_store_window_load {
 		if (exists $decoded->{'thinking'}
 			&& (!defined $decoded->{'thinking'} || ref $decoded->{'thinking'})) {
 			delete $decoded->{'thinking'};
+		}
+		# A window written before the logical records were kept has no `lines`;
+		# the reader splits `text` instead. Any non-string entry drops the list.
+		if (exists $decoded->{'lines'}) {
+			my $rows = $decoded->{'lines'};
+			if (ref $rows eq 'ARRAY' && !grep { ref $_ } @{$rows}) {
+				$decoded->{'lines'} = [ map { defined $_ ? "$_" : '' } @{$rows} ];
+			}
+			else { delete $decoded->{'lines'} }
 		}
 		$decoded;
 	};

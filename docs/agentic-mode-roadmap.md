@@ -885,3 +885,27 @@ been exercised. Before this is called done, in the real JawnOS WebUI:
   disabled switch still sends nothing. The run logs the slot it continues once,
   so a boundary that still misses can be told from an eviction. `t/1364` covers
   the slot take, its consumption, and the fallbacks; `t/100` pins the saved slot.
+
+- 2026-12-15 — The carried window keeps its elided block out of the thread head
+  (worktree `coding-cache-window`). A saved window's `STEP (elided)` lines had
+  no boundary, so re-reading the text put them in the head and spent the summary
+  budget again beside them; on a small window the next pass filled the cap and
+  fell back to `window trimmed to fit`, rewriting the prefix and dropping the
+  head/task context on every follow-up turn. The block is now marked
+  (`===JAWNOS-ELIDED-PREFIX===` / `===JAWNOS-END-ELIDED-PREFIX===`, with legacy
+  unmarked windows lifted into it once), the head and elided block share half the
+  window cap, and the carried block stays frozen at the front of the prefix.
+  `AgentStore` also saves the same window as logical records (`lines`), so an
+  observation holding a line that starts with `ACTION: ` no longer becomes a
+  fake step when re-read; old text-only windows still split the text. Three
+  smaller audit fixes ride along: `ai_wire_cache_mark` marks the latest stable
+  message rather than the largest earlier one (the cumulative prefix must clear
+  the cacheable floor), and a subagent now receives the parent run's phase in
+  `coding_system_prompt` so read-only tasks do not build the write-phase prompt.
+  Scaled A/B on the default model `ollama_cloud:deepseek-v4.1-flash:1214`
+  (3 trials per arm, 5 follow-up calls, 4,000-char cap, hidden code in a
+  summarised step; `.shots/cache_window_ab.pl`): old arm averaged 90.3% cached
+  input and hit the hard cap on all 3 final windows; new arm averaged 96.0%,
+  hit no hard cap, and both arms answered the hidden code 3/3. `t/1364`,
+  `t/104` and `t/1203` cover the markers, shared budget, logical-record
+  round-trip, legacy fallback, latest-message breakpoint and subagent phase.

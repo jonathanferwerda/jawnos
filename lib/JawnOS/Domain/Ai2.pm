@@ -799,9 +799,12 @@ sub ai_system_payload {
 
 # The conversation cache breakpoint, for the two transports that need it said
 # out loud (Anthropic, and a Claude model on OpenRouter). The final message is
-# the caller's instruction and changes every turn; the largest earlier message
-# is the history the Coding run appends to. Marking that prefix lets each turn
-# read the conversation at the cached rate instead of paying for it again.
+# the caller's instruction and changes every turn; the latest earlier message is
+# the end of the stable history the Coding run appends to. Marking that last
+# stable message (rather than the largest earlier one) lets each turn read the
+# whole conversation prefix at the cached rate, including any short trailing
+# turn after a long history. The cumulative prefix must clear Anthropic's
+# cacheable floor before a marker is worth sending.
 # Other providers cache a prefix automatically, so their messages are untouched.
 sub ai_wire_cache_mark {
 	my ($provider, $real, $wire) = @_;
@@ -816,11 +819,16 @@ sub ai_wire_cache_mark {
 		my $role = $m->{'role'} // '';
 		next unless $role eq 'user' || $role eq 'assistant';
 		next if ref $m->{'content'};
-		my $len = length($m->{'content'} // '');
-		next if $len < 2000;
-		$best = $i if !defined($best) || $len > length($wire->[$best]{'content'} // '');
+		$best = $i;
 	}
 	return $wire unless defined $best;
+	my $prefix = 0;
+	for my $i ( 0 .. $best ) {
+		my $m = $wire->[$i];
+		next unless ref $m eq 'HASH' && !ref $m->{'content'};
+		$prefix += length($m->{'content'} // '');
+	}
+	return $wire if $prefix < 2000;
 	$wire->[$best]{'content'} = [
 		{ type => 'text', text => $wire->[$best]{'content'}, cache_control => { type => 'ephemeral' } },
 	];

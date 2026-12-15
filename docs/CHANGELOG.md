@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-15
 
+- v0.1.6044 - coding: keep carried window prefix and logical records stable
 - v0.1.6043 - coding agent: widen question sources and read-only consult
 - v0.1.6042 - themes: small text size for helper paragraphs and notes
 - v0.1.6041 - Play swap transitions on the visible rig and hand back to canvas

@@ -136,4 +136,35 @@ my ($g_in, $g_out, $g_cached) = &subs::ai_stream_usage('google', {
 });
 is $g_cached, 35, 'Gemini names the cached part of promptTokenCount';
 
+# ---- the message breakpoint sits on the latest stable message ---------------
+my @wire = (
+	{ role => 'user', content => 'A' x 1500 },
+	{ role => 'assistant', content => 'B' x 1500 },
+	{ role => 'user', content => 'short tail' },
+	{ role => 'user', content => 'changing instruction' },
+);
+&subs::ai_wire_cache_mark('anthropic', 'claude-sonnet-4-5', \@wire);
+is(ref($wire[0]{'content'}), '', 'an earlier long message is left plain when a later one is stable');
+is($wire[0]{'content'}, 'A' x 1500, 'and its text is untouched');
+is(ref($wire[2]{'content'}), 'ARRAY', 'the latest message before the instruction is the breakpoint');
+is($wire[2]{'content'}[0]{'text'}, 'short tail', 'carrying the short tail text');
+is_deeply($wire[2]{'content'}[0]{'cache_control'}, { type => 'ephemeral' },
+	'with the ephemeral marker');
+is(ref($wire[3]{'content'}), '', 'the changing instruction stays outside the cached block');
+
+my @tiny = (
+	{ role => 'user', content => 'hi' },
+	{ role => 'assistant', content => 'yo' },
+	{ role => 'user', content => 'changing instruction' },
+);
+&subs::ai_wire_cache_mark('anthropic', 'claude-sonnet-4-5', \@tiny);
+is(ref($tiny[1]{'content'}), '', 'a prefix under the cacheable floor gets no marker');
+
+my @plain = (
+	{ role => 'user', content => 'A' x 3000 },
+	{ role => 'user', content => 'changing instruction' },
+);
+&subs::ai_wire_cache_mark('openai', 'gpt-5', \@plain);
+is(ref($plain[0]{'content'}), '', 'an automatic-prefix provider is left as plain strings');
+
 done_testing();

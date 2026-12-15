@@ -72,8 +72,12 @@ like($loader_src, qr/agent_store_window_save agent_store_window_load agent_store
 	'and the window store is in the AgentStore map');
 like($coding_src, qr/agent_store_window_load\(\$conversation\)/,
 	'a run reads the carried window before it builds its history');
-like($coding_src, qr/agent_store_window_save\(\$conversation, \$history_sent, \$window_turns, \$id, \$history_thinking\)/,
-	'and hands the next pass its window and the thinking slot of its last call');
+like($coding_src, qr/agent_store_window_save\(\$conversation, \$history_sent, \$window_turns, \$id, \$history_thinking, \$history_lines\)/,
+	'and hands the next pass its window, logical records and the thinking slot of its last call');
+like($coding_src, qr/my \$system_full = &Manager::coding_system_prompt\(\$opt->\{'conversation'\}, \{ phase => \$opt->\{'phase'\} \}\)/,
+	'the subagent shares the run phase for its system prompt');
+like($coding_src, qr/conversation => \$conversation,\n\s+phase\s+=> \$phase,/,
+	'and the run passes its phase to the subagent batch');
 like($coding_src, qr/agent_store_window_forget\(\$conversation\)/,
 	'a compaction drops the window it replaced');
 like($coding_src, qr/\$window_used && ref \$carried eq 'HASH'/,
@@ -193,6 +197,91 @@ my ($pass4) = subs::coding_thread_lines(
 unlike(join("\n", @{$pass4}), qr/OLD-WINDOW/, 'a window 40+ turns behind is dropped');
 unlike(join("\n", @{$pass4}), qr/^USER: turn 1$/m, 'and the old thread head is not replayed');
 
+# ---- a carried trimmed window keeps its elided block in the prefix zone -----
+# The old carried text was re-parsed as thread head when it started with
+# summaries, so the next pass spent the prefix budget again beside the frozen
+# block and fell back to a trimmed tail. The block is now marked and counted
+# once, and the thread head stays the only head-trimmed region.
+{
+	my $small = 4000;
+	my @stream = ('USER: task one', 'TASK: task one');
+	for my $i (1 .. 30) {
+		push @stream,
+			'ACTION: ' . encode_json({ action => 'read', path => "lib/file$i.pm" }),
+			'OBSERVATION: OBS-' . $i . ' ' . ('x' x 300) . " END$i";
+	}
+	my ($keep, $last) = (0, undef);
+	for my $n (1 .. 30) {
+		my @cur = @stream[ 0 .. 1 + 2 * $n ];
+		$last = subs::coding_model_window(\@cur, { cap => $small, keep_from => $keep });
+		$keep = $last->{keep_from};
+	}
+	my $saved = $last->{text};
+	ok($last->{elided} > 0, 'the first pass compacted with summaries');
+	like($saved, qr/^===JAWNOS-ELIDED-PREFIX===$/m, 'the elided block is marked in the saved window');
+	my @reparsed = split /\n/, $saved;
+	my $same = subs::coding_model_window(\@reparsed, { cap => $small });
+	is($same->{text}, $saved, 'a saved window re-reads byte for byte before new turns');
+
+	# A follow-up that stays under the cap extends the saved window exactly.
+	my $room_keep = 0;
+	my $room_win;
+	for my $n (1 .. 9) {
+		my @cur = @stream[ 0 .. 1 + 2 * $n ];
+		$room_win = subs::coding_model_window(\@cur, { cap => $small, keep_from => $room_keep });
+		$room_keep = $room_win->{keep_from};
+	}
+	ok(!$room_win->{trimmed}, 'the shorter pass has no elided block to carry');
+	my @room2 = split /\n/, $room_win->{text};
+	push @room2, 'AGENT: answer one', 'USER: task two', 'TASK: task two',
+		'ACTION: ' . encode_json({ action => 'read', path => 'lib/next.pm' }),
+		'OBSERVATION: NEXT-MARKER ' . ('y' x 100);
+	my $room_carry = subs::coding_model_window(\@room2, { cap => $small });
+	is(index($room_carry->{text}, $room_win->{text}), 0,
+		'the follow-up extends the previous pass window byte for byte');
+
+	# A follow-up that must compact keeps the old summaries, stays under the
+	# cap, and then grows append-only again instead of trimming the tail.
+	my @next = split /\n/, $saved;
+	push @next, 'AGENT: answer one', 'USER: task two', 'TASK: task two';
+	for my $i (31 .. 33) {
+		push @next,
+			'ACTION: ' . encode_json({ action => 'read', path => "lib/file$i.pm" }),
+			'OBSERVATION: OBS-' . $i . ' ' . ('y' x 300) . " END$i";
+	}
+	my ($next_keep, @seen) = (0);
+	for my $n (0 .. 2) {
+		my @cur = @next[ 0 .. $#next - 2 * (2 - $n) ];
+		my $w = subs::coding_model_window(\@cur, { cap => $small, keep_from => $next_keep });
+		$next_keep = $w->{keep_from};
+		push @seen, $w;
+	}
+	is($seen[0]{capped}, 0, 'the follow-up compacts instead of tripping the hard cap');
+	like($seen[0]{text}, qr/STEP \(elided\):/, 'the old summaries survive the compaction');
+	like($seen[0]{text}, qr/TASK: task two/, 'and the new task survives');
+	ok($seen[0]{text} !~ /^\.\.\. \[window trimmed to fit\]/m, 'the task and head are not replaced by a tail');
+	is($seen[1]{keep_from}, $seen[0]{keep_from}, 'the new boundary stays put after compaction');
+	is(index($seen[1]{text}, $seen[0]{text}), 0, 'the next turn extends the compacted window byte for byte');
+	cmp_ok($seen[2]{chars}, '<=', $small, 'and the whole follow-up stays inside the cap');
+
+	# A window written before the markers is read the same way once.
+	my @legacy = grep { $_ ne '===JAWNOS-ELIDED-PREFIX===' && $_ ne '===JAWNOS-END-ELIDED-PREFIX===' } split /\n/, $saved;
+	my $legacy_win = subs::coding_model_window(\@legacy, { cap => $small });
+	is($legacy_win->{text}, $saved, 'an unmarked legacy window is lifted back into the same block');
+
+	# The head and the elided block share half the cap, so a long thread plus
+	# summaries still leaves the body room to compact.
+	my @big_head = ('USER: ' . ('u' x 1800), 'TASK: BIG-HEAD', 'ACTION: ' . encode_json({ action => 'read', path => 'a.pm' }), 'OBSERVATION: ' . ('o' x 200));
+	for my $i (2 .. 20) {
+		push @big_head,
+			'ACTION: ' . encode_json({ action => 'read', path => "b$i.pm" }),
+			'OBSERVATION: ' . ('o' x 320);
+	}
+	my $big_win = subs::coding_model_window(\@big_head, { cap => $small });
+	is($big_win->{capped}, 0, 'a long thread head and many steps still compact inside the cap');
+	cmp_ok($big_win->{chars}, '<=', $small, 'without exceeding the window cap');
+}
+
 # ---- the boundary call keeps the pass's cache slot --------------------------
 # The window carries the level its last call ran at. The first call of the next
 # pass takes that slot, so the request extends the predecessor in both bytes
@@ -215,13 +304,18 @@ is(subs::coding_thinking_for_turn('', undef, 0, 6, { first => 'low' }), '',
 # The window lives beside the run transcripts, one file per conversation.
 {
 	local $ENV{JAWNOS_CODING_TRANSCRIPT_DIR} = "$tmp/windows-store";
-	ok(subs::agent_store_window_save('conv-a', "HISTORY\nTASK: x", 3, 42, 'high'),
+	ok(subs::agent_store_window_save('conv-a', "HISTORY\nTASK: x", 3, 42, 'high',
+		[ 'HISTORY', 'ACTION: {"action":"read","path":"x"}' . "\nOBSERVATION: line1\nACTION: fake line" ]),
 		'a window is saved');
 	my $back = subs::agent_store_window_load('conv-a');
 	ok(ref $back eq 'HASH', 'and reads back');
 	is($back->{'text'}, "HISTORY\nTASK: x", 'with the exact text');
 	is($back->{'turns'}, 3, 'and its thread cursor');
 	is($back->{'thinking'}, 'high', 'and the thinking slot of its last call');
+	is_deeply($back->{'lines'}, [
+		'HISTORY',
+		'ACTION: {"action":"read","path":"x"}' . "\nOBSERVATION: line1\nACTION: fake line",
+	], 'and its logical records, with the embedded newline kept in one record');
 	ok(-f "$tmp/windows-store/windows/conv-a.json", 'in the conversation windows directory');
 
 	# A window written before the slot was kept still loads; the run then starts
@@ -232,12 +326,45 @@ is(subs::coding_thinking_for_turn('', undef, 0, 6, { first => 'low' }), '',
 	my $old = subs::agent_store_window_load('conv-b');
 	ok(ref $old eq 'HASH', 'a window without a slot still loads');
 	ok(!exists $old->{'thinking'}, 'and carries no slot');
+	ok(!exists $old->{'lines'}, 'and has no logical records, so the reader splits text');
 
 	ok(subs::agent_store_window_forget('conv-a'), 'it can be forgotten');
 	is(subs::agent_store_window_load('conv-a'), undef, 'and is then absent');
 	is(subs::agent_store_window_forget('conv-a'), 1, 'forgetting an absent window is the goal state');
 	is(subs::agent_store_window_load('../etc/passwd'), undef,
 		'a name that is not a conversation key reads nothing');
+}
+
+# ---- carried logical records survive a fake ACTION line --------------------
+# An observation can contain a source line that starts with "ACTION: ". When
+# the window is stored as one record per turn, re-reading those records keeps
+# it inside that turn; splitting the saved text on newlines would turn it into
+# a fake step boundary on the next pass.
+{
+	my @stream = ('USER: show the file', 'TASK: show the file');
+	push @stream,
+		'ACTION: ' . encode_json({ action => 'read', path => 'lib/x.pm' }),
+		"OBSERVATION: line one\nACTION: this is file content, not a step\nline three";
+	my $first = subs::coding_model_window(\@stream, { cap => 100000 });
+	is($first->{steps}, 1, 'the fake ACTION line is inside the one real step');
+	is(scalar @{$first->{lines}}, 3, 'the saved window has two head records and one turn record');
+	my @carried = (@{ $first->{lines} }, 'USER: next', 'TASK: next');
+	my $second = subs::coding_model_window(\@carried, { cap => 100000 });
+	is($second->{steps}, 1, 'carrying the records keeps one step, not two');
+	is(index($second->{text}, $first->{text}), 0,
+		'and the next request extends the previous window byte for byte');
+	my @thread = ( { role => 'user', content => 'show the file' }, { role => 'user', content => 'same' } );
+	my ($thread_lines, undef, $used) = subs::coding_thread_lines(
+		{ text => $first->{text}, lines => $first->{lines}, turns => 2 }, \@thread, 'next');
+	is($used, 1, 'the thread seam takes the carried records');
+	is(scalar @{$thread_lines}, 5,
+		'the embedded newline stays inside its record, not split into extra lines');
+
+	# The same text without records falls back to the old split, which sees the
+	# fake boundary; the saved records are what fixes it.
+	my @split = split /\n/, $first->{text};
+	my $legacy = subs::coding_model_window(\@split, { cap => 100000 });
+	is($legacy->{steps}, 2, 'the old text-only fallback misreads the embedded line (hence the records)');
 }
 
 # ---- the hard cap ----------------------------------------------------------

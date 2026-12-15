@@ -3247,7 +3247,13 @@ sub coding_thread_lines {
 			$used = 1;
 		}
 	}
-	my @lines = length $base ? split(/\n/, $base) : ();
+	# Prefer the logical records saved beside the text: an observation may hold
+	# a source line that starts with "ACTION: ", and re-splitting the text on
+	# newlines would misread it as the start of a step on the next pass. A
+	# window from before records were kept still falls back to the split.
+	my @lines = (ref $carried eq 'HASH' && ref $carried->{'lines'} eq 'ARRAY' && $used)
+		? @{ $carried->{'lines'} }
+		: (length $base ? split(/\n/, $base) : ());
 	foreach my $m ( @thread[ $from .. $#thread ] ) {
 		next unless ref $m eq 'HASH';
 		next unless defined $m->{'content'} && length $m->{'content'};
@@ -3284,15 +3290,53 @@ sub coding_model_window {
 	foreach my $i ( ref $opt->{'protect'} eq 'ARRAY' ? @{ $opt->{'protect'} } : () ) {
 		$protect{ $i + 0 } = 1 if defined $i && "$i" =~ /^\d+$/;
 	}
+	# A carried window already contains its elided-steps block. Left in the line
+	# stream that block looks like part of the thread head, so the next pass both
+	# drops it from the summary budget and re-summarises the body beside it:
+	# on a small window that fills the cap and falls back to a trimmed tail,
+	# rewriting the whole prefix on every follow-up run. Pull the marked block
+	# out before splitting head from turns, and keep it in the summary zone.
+	my $prefix_start = '===JAWNOS-ELIDED-PREFIX===';
+	my $prefix_end = '===JAWNOS-END-ELIDED-PREFIX===';
+	my @seq;
+	my @carried_prefix;
+	for (my $i = 0; $i <= $#in; $i++) {
+		if ($in[$i] eq $prefix_start) {
+			my $j = $i + 1;
+			$j++ while $j <= $#in && $in[$j] ne $prefix_end;
+			if ($j <= $#in) {
+				push @carried_prefix, @in[ $i + 1 .. $j - 1 ];
+				$i = $j;
+				next;
+			}
+		}
+		push @seq, $in[$i];
+	}
 	# Everything before the first ACTION is the thread and the task; each
 	# ACTION and what follows it is one turn of this run.
-	my @starts = grep { $in[$_] =~ /^ACTION: / } 0 .. $#in;
-	my $first = @starts ? $starts[0] : scalar @in;
-	my @head = $first ? @in[ 0 .. $first - 1 ] : ();
+	my @starts = grep { $seq[$_] =~ /^ACTION: / } 0 .. $#seq;
+	# Windows written before the markers kept their summaries as unmarked lines
+	# between the thread head and the first turn. Read those as the same block
+	# once, so an upgrade does not replay them as thread history.
+	if (!@carried_prefix && @starts) {
+		my $legacy_at;
+		for my $i ( 0 .. $starts[0] - 1 ) {
+			if ($seq[$i] =~ /^(?:STEP \(elided\): |\(\d+ earlier steps? omitted from this window; the run record keeps them\)\z)/) {
+				$legacy_at = $i;
+				last;
+			}
+		}
+		if (defined $legacy_at) {
+			push @carried_prefix, splice(@seq, $legacy_at, $starts[0] - $legacy_at);
+			@starts = grep { $seq[$_] =~ /^ACTION: / } 0 .. $#seq;
+		}
+	}
+	my $first = @starts ? $starts[0] : scalar @seq;
+	my @head = $first ? @seq[ 0 .. $first - 1 ] : ();
 	my @groups;
 	foreach my $i (0 .. $#starts) {
-		my $end = $i < $#starts ? $starts[ $i + 1 ] - 1 : $#in;
-		push @groups, [ @in[ $starts[$i] .. $end ] ];
+		my $end = $i < $#starts ? $starts[ $i + 1 ] - 1 : $#seq;
+		push @groups, [ @seq[ $starts[$i] .. $end ] ];
 	}
 	my $n = scalar @groups;
 	$keep_from = 0 if $keep_from < 0;
@@ -3302,29 +3346,60 @@ sub coding_model_window {
 	# window puts the newest task after the steps it follows, not in the head,
 	# so the newest TASK line anywhere in the stream is the one to keep.
 	my $task_line = '';
-	foreach my $l ( reverse @in ) { if ($l =~ /^TASK: /) { $task_line = $l; last } }
-	my $head_text = join("\n", @head);
+	foreach my $l ( reverse @seq ) { if ($l =~ /^TASK: /) { $task_line = $l; last } }
+	my @head_records = @head;
+	my $head_text = join("\n", @head_records);
 	my $head_room = int($cap / 2);
 	if (length($head_text) > $head_room) {
 		my (@kept, $len);
 		$len = 0;
-		foreach my $l ( reverse @head ) {
+		foreach my $l ( reverse @head_records ) {
 			$len += length($l) + 1;
 			last if $len > $head_room;
 			unshift @kept, $l;
 		}
 		@kept = ($task_line) if !@kept && length $task_line;
-		$head_text = "(older thread turns omitted from this window; the transcript keeps them)"
-			. (@kept ? "\n" . join("\n", @kept) : '');
+		@head_records = (
+			'(older thread turns omitted from this window; the transcript keeps them)',
+			@kept,
+		);
+		$head_text = join("\n", @head_records);
 	}
+	# The head and the elided block share half the window; the body gets the
+	# rest. Counting them together is what guarantees a compaction can actually
+	# get under the cap instead of filling both halves and tripping the fallback.
+	my $prefix_budget = int($cap / 2);
+	$prefix_budget = 12000 if $prefix_budget > 12000;
+	$prefix_budget -= length($head_text);
+	$prefix_budget = 0 if $prefix_budget < 0;
+	my $wrapped_prefix_len = sub {
+		my ($records) = @_;
+		return 0 unless ref $records eq 'ARRAY' && @{$records};
+		return length($prefix_start) + 1 + length(join("\n", @{$records}))
+			+ 1 + length($prefix_end);
+	};
+	# A legacy block can predate the shared budget; keep the newest records that
+	# fit once, rather than letting it push the body into the hard cap.
+	if (&$wrapped_prefix_len(\@carried_prefix) > $prefix_budget && @carried_prefix) {
+		my (@keep, $len);
+		$len = 0;
+		for my $l ( reverse @carried_prefix ) {
+			last if $len + length($l) + 1 > $prefix_budget;
+			unshift @keep, $l;
+			$len += length($l) + 1;
+		}
+		@carried_prefix = @keep;
+	}
+	my $carried_block_len = &$wrapped_prefix_len(\@carried_prefix);
 	# The one-line record of the turns before $keep_from. A protected turn (one
 	# that staged a command for the person's yes) is sent whole here; the rest
 	# are summaries. The block is stable while $keep_from is, which is what keeps
-	# the prompt append-only between compactions.
+	# the prompt append-only between compactions. The carried block stays at the
+	# front of it, unchanged, so a follow-up pass extends the previous window.
 	my $prefix_for = sub {
 		my ($upto) = @_;
-		my $budget = int($cap / 2);
-		$budget = 12000 if $budget > 12000;
+		my $budget = $prefix_budget - $carried_block_len;
+		$budget -= 160 if $upto > 0;
 		$budget = 0 if $budget < 0;
 		my (@out, $len, $summarised, $omitted);
 		$len = 0;
@@ -3336,11 +3411,18 @@ sub coding_model_window {
 				$line = &coding_window_turn(join("\n", @{ $groups[$i] }));
 			}
 			else {
+				# A carried turn is one record holding ACTION, OBSERVATION and
+				# NOTE on separate lines; the summary wants the action line and
+				# the observation text, not a decode of the whole record.
+				my $action_line = $groups[$i][0];
+				$action_line =~ s/\n.*//s;
 				my $observe = '';
 				foreach my $l ( @{ $groups[$i] } ) {
-					if (defined $l && $l =~ /^OBSERVATION: (.*)$/s) { $observe = $1; last }
+					next unless defined $l;
+					if ($l =~ /^OBSERVATION: (.*)$/s) { $observe = $1; last }
+					if ($l =~ /(?:^|\n)OBSERVATION: (.*)$/s) { $observe = $1; last }
 				}
-				$line = &coding_window_summary($groups[$i][0], $observe);
+				$line = &coding_window_summary($action_line, $observe);
 				if ($len + length($line) + 1 > $budget) {
 					$omitted++;
 					next;
@@ -3350,26 +3432,41 @@ sub coding_model_window {
 			$len += length($line) + 1;
 			$summarised++ unless $protect{$i};
 		}
-		my $text = join("\n", @out);
-		$text .= ($text ? "\n" : '') . "($omitted earlier step" . ($omitted == 1 ? '' : 's')
-			. ' omitted from this window; the run record keeps them)' if $omitted;
-		return ($text, $summarised, $omitted);
+		my @footer;
+		if ($omitted) {
+			push @footer, "($omitted earlier step" . ($omitted == 1 ? '' : 's')
+				. ' omitted from this window; the run record keeps them)';
+		}
+		my @records;
+		if (@carried_prefix || @out || @footer) {
+			push @records, $prefix_start;
+			push @records, @carried_prefix;
+			push @records, @out;
+			push @records, @footer;
+			push @records, $prefix_end;
+		}
+		my $text = join("\n", @records);
+		return ($text, $summarised, $omitted, \@records);
 	};
 	my $render = sub {
 		my ($from) = @_;
-		my ($prefix, $summarised, $omitted) = $prefix_for->($from);
-		my (@body, $obs_trimmed);
+		my ($prefix, $summarised, $omitted, $prefix_records) = $prefix_for->($from);
+		my (@body_records, $obs_trimmed);
 		$obs_trimmed = 0;
 		for (my $i = $from; $i < $n; $i++) {
 			my $full = join("\n", @{ $groups[$i] });
 			my $turn = &coding_window_turn($full);
 			$obs_trimmed = 1 if length($turn) < length($full);
-			push @body, $turn;
+			push @body_records, $turn;
 		}
-		my $text = join("\n", grep { length } ($head_text, $prefix, @body));
-		return ($text, $summarised, $omitted, $obs_trimmed);
+		my @records;
+		push @records, @head_records if length $head_text;
+		push @records, @{$prefix_records};
+		push @records, grep { defined $_ && length $_ } @body_records;
+		my $text = join("\n", @records);
+		return ($text, $summarised, $omitted, $obs_trimmed, \@records);
 	};
-	my ($text, $elided, $omitted, $obs_trimmed) = $render->($keep_from);
+	my ($text, $elided, $omitted, $obs_trimmed, $records) = $render->($keep_from);
 	# Over budget: drop whole turns from the front until the window is back under
 	# the low-water mark. Doing it in one batch (rather than one turn per call)
 	# is what leaves a stretch of append-only calls before the next cache bust.
@@ -3385,7 +3482,7 @@ sub coding_model_window {
 			last if length($candidate) <= $low;
 		}
 		$keep_from = $next;
-		($text, $elided, $omitted, $obs_trimmed) = $render->($keep_from);
+		($text, $elided, $omitted, $obs_trimmed, $records) = $render->($keep_from);
 	}
 	my $capped = 0;
 	if (length($text) > $cap) {
@@ -3397,9 +3494,13 @@ sub coding_model_window {
 		my $tail = $room_left > 0 ? substr($text, -$room_left) : '';
 		$text = ($task_line ? "$task_line\n" : '') . '... [window trimmed to fit]' . "\n" . $tail;
 		$text = substr($text, 0, $cap) if $cap > 0 && length($text) > $cap;
+		# The tail is a byte slice, not record boundaries; carry it as plain
+		# lines so the next pass reads it the old way.
+		@$records = split(/\n/, $text);
 	}
 	return {
 		text    => $text,
+		lines   => $records,
 		chars   => length $text,
 		full_chars => length join("\n", @in),
 		steps   => $n,
@@ -3629,7 +3730,9 @@ sub coding_run_subagent {
 			. ". Batch only list and read, up to 6, as one actions object, when several independent reads are needed. Every other verb above (grep, locate, semantic, git, tests_for, help, test, agent, bump, commit, push, restart, learn, and patch/write in read scope) will be refused, and the bump/commit/land finishing routine is the parent's, not yours.";
 		# A child gets the same stable head as the run: the full protocols on every
 		# call, so its prompt is append-only and the provider cache holds it.
-		my $system_full = &Manager::coding_system_prompt($opt->{'conversation'}) . $child_tail;
+		# The child shares the run's phase so a read-only task's subagents do
+		# not build (and pay for) the write-phase tool list and rules.
+		my $system_full = &Manager::coding_system_prompt($opt->{'conversation'}, { phase => $opt->{'phase'} }) . $child_tail;
 		my $prompt = 'PARENT TASK: ' . ($opt->{'parent_task'} // '') . "\n"
 			. 'SUBAGENT TASK: ' . $task . "\n"
 			. 'SCOPE: ' . $scope . "\n"
@@ -5167,6 +5270,8 @@ sub coding_run_job {
 		# The history text the last call sent. The pass hands it to the next run
 		# in this thread, so its observations (and the provider's cache) survive.
 		my $history_sent = '';
+		# The same window as its logical records; see agent_store_window_save.
+		my $history_lines;
 		# The thinking level of that same call. The window keeps it so the next
 		# pass can start in the same provider cache slot instead of flipping.
 		my $history_thinking = '';
@@ -5362,6 +5467,7 @@ sub coding_run_job {
 				my $w = &coding_model_window(\@lines, { protect => [ keys %staged_turn ], cap => $window_cap, keep_from => $window_keep_from });
 				$window_keep_from = $w->{'keep_from'} if defined $w->{'keep_from'};
 				$history_sent = $w->{'text'};
+				$history_lines = $w->{'lines'} if ref $w->{'lines'} eq 'ARRAY';
 				if ($w->{'trimmed'} && !$window_counted++) {
 					$state->{'window_trim'} = &coding_window_trim_note(
 						$state->{'window_trim'}, $w->{'full_chars'}, $w->{'chars'});
@@ -5608,6 +5714,7 @@ sub coding_run_job {
 						max          => $child_max,
 						run          => $id,
 						conversation => $conversation,
+						phase        => $phase,
 						state        => $state,
 						on_child    => sub {
 							my ($r, $slot) = @_;
@@ -5968,7 +6075,7 @@ sub coding_run_job {
 		# in place; a compaction, a forget, or a thread that shrank past the
 		# cursor makes the reader ignore it.
 		if (length $history_sent) {
-			eval { &subs::agent_store_window_save($conversation, $history_sent, $window_turns, $id, $history_thinking) };
+			eval { &subs::agent_store_window_save($conversation, $history_sent, $window_turns, $id, $history_thinking, $history_lines) };
 		}
 		# A run that used its whole budget without a final answer is not a
 		# success: say so, or the panel would show the last step as if the work
