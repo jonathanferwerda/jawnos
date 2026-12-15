@@ -17,6 +17,12 @@
 
 var thejawnOverlayDrag = null;
 var thejawnOverlayLastMove = 0;
+/* Where he stood when a window first pushed him off it (page coords), or
+   null when he is standing on a spot of his own choosing. While set, every
+   report re-checks the ranked spots: the first one to clear is home, and
+   he glides back to it instead of staying parked on the grid cell the
+   escape chose. */
+var thejawnOverlayDisplacedFrom = null;
 var thejawnOverlayStateTimer = null;
 var thejawnOverlayManualUntil = 0;
 var thejawnOverlayStateKey = '';
@@ -178,6 +184,39 @@ function thejawnOverlayMetrics() {
 	catch (e) { return null; }
 }
 
+/* The page reports its usual spots as {manual, areas:[...]} (the order the
+   person earned them in), while ChooseSpot takes a ranked array. Put the
+   manual #1 first (it outranks every earned area), then the areas in
+   order; a missing or empty report falls back to the corners. */
+function thejawnOverlayLayoutSpots(layout, vw, vh, width, height) {
+	var raw = layout && layout.spots;
+	var spots = [];
+	if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+		if (raw.manual && typeof raw.manual === 'object') {
+			spots.push({ left: raw.manual.left, top: raw.manual.top, count: 999 });
+		}
+		var areas = raw.areas || [];
+		for (var i = 0; i < areas.length; i++) {
+			var a = areas[i] || {};
+			spots.push({ left: a.left, top: a.top,
+				count: thejawnOverlayNum(a.count, 0), last: thejawnOverlayNum(a.last, 0) });
+		}
+	}
+	else if (Array.isArray(raw)) {
+		spots = raw;
+	}
+	/* The spot he was displaced from is a usual spot too: if it still
+	   clears and nothing ranked above it does, it is where he belongs. */
+	if (thejawnOverlayDisplacedFrom) {
+		spots.push({ left: thejawnOverlayDisplacedFrom.left,
+			top: thejawnOverlayDisplacedFrom.top, count: 0 });
+	}
+	if (!spots.length) {
+		spots = thejawnOverlayDefaultSpots(vw, vh, width, height);
+	}
+	return spots;
+}
+
 function thejawnOverlayLayoutObstacles(layout) {
 	var out = [];
 	var windows = layout.windows || [];
@@ -209,8 +248,9 @@ function thejawnOverlayAvoid(layout) {
 	var metrics = thejawnOverlayMetrics();
 	if (!metrics || !metrics.width || !metrics.height) { return; }
 	/* A drag or the menu's number 1 pin is the person's choice; the auto-move
-	   leaves it alone while the native window says it is manual. */
-	if (metrics.manual) { return; }
+	   leaves it alone while the native window says it is manual. A manual
+	   spot is a new home, so any pending return is cancelled. */
+	if (metrics.manual) { thejawnOverlayDisplacedFrom = null; return; }
 	var page = layout.screen || {};
 	var vw = thejawnOverlayNum(page.w, thejawnOverlayNum(metrics.screenWidth, 0));
 	var vh = thejawnOverlayNum(page.h, thejawnOverlayNum(metrics.screenHeight, 0));
@@ -224,18 +264,43 @@ function thejawnOverlayAvoid(layout) {
 		top: thejawnOverlayNum(metrics.y, 0) - oy
 	};
 	var obstacles = thejawnOverlayLayoutObstacles(layout);
-	if (!obstacles.length) { return; }
 	var box = thejawnOverlayBox(current.left, current.top, width, height);
 	var blocked = false;
 	for (var i = 0; i < obstacles.length; i++) {
 		if (thejawnOverlayOverlaps(box, obstacles[i], 2)) { blocked = true; break; }
 	}
-	if (!blocked) { return; }
+	var spots = thejawnOverlayLayoutSpots(layout, vw, vh, width, height);
+	/* Coming home is only for a face an escape displaced. A clear ranked
+	   spot is home whichever escape cell he parked on (the ranked list is
+	   spots #1-#3), and ChooseSpot already returns the first clear one;
+	   anything else (a grid cell, his current cell) means home is still
+	   covered and he stays put. This runs with no obstacles at all too:
+	   the window that pushed him off may have closed entirely. */
+	if (!blocked) {
+		if (!thejawnOverlayDisplacedFrom) { return; }
+		var home = thejawnOverlayChooseSpot(current, spots, obstacles, vw, vh, width, height);
+		if (!home || home.source !== 'spot') { return; }
+		var nowHome = Date.now();
+		if (nowHome - thejawnOverlayLastMove < 300) { return; }
+		var homeLX = Math.round(home.left + ox);
+		var homeLY = Math.round(home.top + oy);
+		if (Math.abs(homeLX - thejawnOverlayNum(metrics.x, 0)) < 4
+				&& Math.abs(homeLY - thejawnOverlayNum(metrics.y, 0)) < 4) {
+			thejawnOverlayDisplacedFrom = null;
+			return;
+		}
+		var homeBridge = thejawnOverlayBridge();
+		if (homeBridge && typeof homeBridge.moveTo === 'function') {
+			homeBridge.moveTo(homeLX, homeLY);
+			thejawnOverlayLastMove = nowHome;
+			thejawnOverlayDisplacedFrom = null;
+		}
+		return;
+	}
 	/* A real overlap moves on this report. The throttle only keeps the animation
 	   from restarting mid-flight, not a settle delay. */
 	var now = Date.now();
 	if (now - thejawnOverlayLastMove < 300) { return; }
-	var spots = layout.spots || thejawnOverlayDefaultSpots(vw, vh, width, height);
 	var plan = thejawnOverlayChooseSpot(current, spots, obstacles, vw, vh, width, height);
 	if (!plan) { return; }
 	var targetX = Math.round(plan.left + ox);
@@ -246,6 +311,12 @@ function thejawnOverlayAvoid(layout) {
 	if (bridge && typeof bridge.moveTo === 'function') {
 		bridge.moveTo(targetX, targetY);
 		thejawnOverlayLastMove = now;
+		/* Remember the spot this escape pushed him from, once. The return
+		   check above sends him to the first ranked spot that clears, which
+		   may be this one or a better-ranked one that freed up meanwhile. */
+		if (!thejawnOverlayDisplacedFrom) {
+			thejawnOverlayDisplacedFrom = { left: current.left, top: current.top };
+		}
 	}
 }
 /* The native window calls this with the manager page's live layout report. */

@@ -72,6 +72,41 @@ class PlacementTest(unittest.TestCase):
         self.assertEqual((spots[3]["left"], spots[3]["top"]), (0, 40))
 
 
+    def test_first_free_spot_is_the_highest_clear_rank(self):
+        obstacles = [placement.box(600, 600, 200, 200)]
+        spots = [
+            {"left": 600, "top": 600, "count": 9},
+            {"left": 20, "top": 700, "count": 4},
+            {"left": 20, "top": 40, "count": 1},
+        ]
+        home = placement.first_free_spot(
+            spots, obstacles, 800, 800, 100, 100)
+        # 700 clamps to the lowest standable top (800 - 100 - 8).
+        self.assertEqual(home, {"left": 20.0, "top": 692.0})
+
+    def test_first_free_spot_none_when_all_covered(self):
+        obstacles = [placement.box(0, 0, 800, 800)]
+        spots = [{"left": 600, "top": 600, "count": 9}]
+        self.assertIsNone(placement.first_free_spot(
+            spots, obstacles, 800, 800, 100, 100))
+
+    def test_first_free_spot_with_no_obstacles_is_number_one(self):
+        spots = [{"left": 600, "top": 600, "count": 9},
+                 {"left": 20, "top": 700, "count": 4}]
+        home = placement.first_free_spot(spots, [], 800, 800, 100, 100)
+        self.assertEqual((home["left"], home["top"]), (600.0, 600.0))
+
+    def test_displaced_spot_is_a_home_candidate(self):
+        # The spot an escape pushed him from, appended last, still wins
+        # over staying on the escape's grid cell when it is the only
+        # ranked spot that clears.
+        obstacles = [placement.box(600, 600, 200, 200)]
+        spots = [{"left": 600, "top": 600, "count": 999},
+                 {"left": 300, "top": 300, "count": 0}]
+        home = placement.first_free_spot(
+            spots, obstacles, 800, 800, 100, 100)
+        self.assertEqual((home["left"], home["top"]), (300.0, 300.0))
+
     def test_obstacle_signature_ignores_order_and_active(self):
         ide = {"left": 0, "top": 48, "right": 960, "bottom": 1015,
                "app": "ide", "active": False}

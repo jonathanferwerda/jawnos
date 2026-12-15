@@ -57,6 +57,18 @@ OUTFITS = ["plain", "sweater", "doctor", "cap", "scarf", "suit", "jeans",
            "leather_jacket", "top_hat", "ballcap", "toque", "cowboy_hat",
            "hoodie"]
 
+# Canned openers for the chat bubble, by hour of day. Mirrors
+# THEJAWN_GREETINGS in public/js/manager/thejawn_companion.js and the
+# Android overlay's GREETINGS; keep the three in step.
+GREETINGS = {
+    "tired": ["Hey.", "Hey. Quiet out.", "Hey. Still here."],
+    "morning": ["Morning!", "Morning. Good to see you.",
+                "Morning! What are we doing today?", "Hey, morning."],
+    "day": ["Hey there.", "Hey. What is on your mind?", "Hello!",
+            "Hey there. I am here.", "Hi - what is on your mind?"],
+    "evening": ["Evening!", "Evening. Good to see you.", "Hey, evening."],
+}
+
 GAZE = 2.5
 GAZE_OFFSETS = [(0, 0), (-GAZE, 0), (GAZE, 0), (0, -GAZE), (0, GAZE),
                 (-GAZE, -GAZE), (GAZE, -GAZE), (-GAZE, GAZE), (GAZE, GAZE)]
@@ -455,6 +467,12 @@ class FloatingJawn:
         self.spots = []
         self.manual_spot = None
         self.manual_obstacles = None
+        # Face position (face coords) an escape pushed him off, or None when
+        # he stands on a spot of his own choosing. The avoid pass checks it
+        # on every layout: the first ranked spot (#1-#3) to clear is home.
+        self.displaced_from = None
+        self.greeting_count = 0
+        self.greeting_last = ""
         self.avoid_timer = 0
         self.raise_timer = 0
         self.blocked_since = 0.0
@@ -1324,6 +1342,8 @@ class FloatingJawn:
                 self.spots, left, top, time.time())
             self.manual_spot = (left, top)
             self.manual_obstacles = self._current_obstacle_signature()
+            # A deliberate drop is a new home: no return is pending.
+            self.displaced_from = None
             save_layout(left, top, self.spots, manual=True)
         elif self.drag:
             self._tap()
@@ -1573,6 +1593,7 @@ class FloatingJawn:
         left, top = pos
         self.manual_spot = (left, top)
         self.manual_obstacles = self._current_obstacle_signature()
+        self.displaced_from = None
         spots = []
         for spot in self.spots:
             try:
@@ -1778,8 +1799,32 @@ class FloatingJawn:
                 return value
         return ""
 
+    def _greeting_line(self):
+        """A canned opener for the chat bubble, chosen locally by the hour.
+
+        Opening the bubble never asks the model for these words: the pool
+        mirrors THEJAWN_GREETINGS in thejawn_companion.js and the Android
+        overlay's GREETINGS. Keep the three in step. No repeat back to back.
+        """
+        import datetime
+        hour = datetime.datetime.now().hour
+        if hour < 5:
+            pool = GREETINGS["tired"]
+        elif hour < 12:
+            pool = GREETINGS["morning"]
+        elif hour < 18:
+            pool = GREETINGS["day"]
+        else:
+            pool = GREETINGS["evening"]
+        self.greeting_count += 1
+        text = pool[(hour + self.greeting_count) % len(pool)]
+        if text == self.greeting_last and len(pool) > 1:
+            text = pool[(hour + self.greeting_count + 1) % len(pool)]
+        self.greeting_last = text
+        return text
+
     def _chat_bubble(self, toggle):
-        self.show_bubble("Chat." if toggle else "Opening the chat.")
+        self.show_bubble(self._greeting_line())
 
     def _open_chat(self, toggle=False, bubble_delay=0):
         # The page owns the Guide panel; the manager forwards one generic chat
@@ -2359,9 +2404,6 @@ class FloatingJawn:
         if geometry is None:
             return True
         sx, sy, obstacles = geometry
-        if not obstacles:
-            self.blocked_since = 0.0
-            return True
         signature = placement.obstacle_signature(obstacles)
         if self.manual_spot and self.manual_obstacles == signature:
             # A deliberate drop holds through the layout it was made in, even
@@ -2381,6 +2423,44 @@ class FloatingJawn:
             self.blocked_since = 0.0
             if self.manual_spot:
                 self.manual_obstacles = signature
+            # Coming home: an escape displaced him, and now a ranked spot
+            # (#1-#3, the manual pin if there was one, else the spots he
+            # earned) is clear again - glide back to the best clear one
+            # instead of staying parked on the escape's grid cell. This
+            # also runs with no obstacles at all: the window that pushed
+            # him off may have closed entirely. The file monitor forces
+            # this tick the moment the page reports the window gone, so
+            # the return lands on that same beat.
+            if self.displaced_from:
+                spots = self._layout_spots(sx, sy, vw, vh, width, height)
+                spots.append({"left": self.displaced_from[0],
+                              "top": self.displaced_from[1], "count": 0})
+                # _layout_spots already puts a live manual pin first; after
+                # an escape manual_spot is cleared below, so re-add the pin
+                # he was pushed off as the top-ranked home when displaced
+                # from it (displaced_from holds that face position then).
+                home = placement.first_free_spot(
+                    spots, obstacles, vw, vh, width, height)
+                if home:
+                    target_left = int(round(home["left"] - alloc.x))
+                    target_top = int(round(home["top"] - alloc.y))
+                    target_left = max(0, min(target_left, max(0, vw - width - 8)))
+                    target_top = max(0, min(target_top, max(0, vh - height - 8)))
+                    if abs(target_left - wx) < 4 and abs(target_top - wy) < 4:
+                        self.displaced_from = None
+                    elif time.time() - self.avoid_last_move >= 0.5:
+                        self.log.info("home spot is clear; returning to %d,%d",
+                                      target_left, target_top)
+                        self._glide_to(target_left, target_top)
+                        self.avoid_last_move = time.time()
+                        self.displaced_from = None
+                        # A pin he was pushed off is his again once home:
+                        # remember_spot already ranks the displaced face
+                        # position in self.spots via the drag that set it;
+                        # the layout write keeps the face spot, not origin.
+                        save_layout(int(round(home["left"])),
+                                    int(round(home["top"])),
+                                    self.spots, manual=False)
             return True
         now = time.time()
         if force:
@@ -2413,6 +2493,13 @@ class FloatingJawn:
         self._glide_to(target_left, target_top)
         self.avoid_last_move = now
         self.blocked_since = 0.0
+        # Remember where this escape pushed him from (face coords), once:
+        # the unblocked pass above brings him home to the first ranked
+        # spot that clears. A manual pin counts: it is appended to the
+        # home candidates, and _layout_spots ranks a live manual first.
+        if not self.displaced_from:
+            self.displaced_from = (int(round(current["left"])),
+                                   int(round(current["top"])))
         self.manual_spot = None
         self.manual_obstacles = None
         # Save the face spot, not the window origin: the bubble may be on

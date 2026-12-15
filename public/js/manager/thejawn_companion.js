@@ -688,6 +688,40 @@ function thejawnGreetingLine(state) {
 	return text;
 }
 
+/* Canned openers for the moment the bubble is opened by hand. Opening the
+   bubble shows one of these at once, locally: no fetch, no model call, no
+   waiting on the initiative tick's line. A real pending notice still
+   arrives through the bubble poll and replaces the greeting. The pools
+   mirror GREETINGS in desktop/jawnos_desktop/widget.py and
+   JawnCompanionOverlay.java on Android; keep the three in step. */
+var THEJAWN_GREETINGS = {
+	tired: ['Hey.', 'Hey. Quiet out.', 'Hey. Still here.'],
+	morning: ['Morning!', 'Morning. Good to see you.', 'Morning! What are we doing today?', 'Hey, morning.'],
+	day: ['Hey there.', 'Hey. What is on your mind?', 'Hello!', 'Hey there. I am here.', 'Hi - what is on your mind?'],
+	evening: ['Evening!', 'Evening. Good to see you.', 'Hey, evening.']
+};
+var thejawnGreetingOpenCount = 0;
+var thejawnGreetingLastPick = '';
+
+function thejawnGreetingPick(state) {
+	state = state || {};
+	var hour = thejawnCompanionNum(state.hour, new Date().getHours());
+	var mood = String(state.mood || 'calm').toLowerCase();
+	var pool = (mood === 'tired' || hour < 5) ? THEJAWN_GREETINGS.tired
+		: hour < 12 ? THEJAWN_GREETINGS.morning
+		: hour < 18 ? THEJAWN_GREETINGS.day
+		: THEJAWN_GREETINGS.evening;
+	thejawnGreetingOpenCount += 1;
+	var seed = Math.abs(Math.floor(thejawnCompanionNum(state.daySeed, 0)))
+		+ Math.floor(hour) + thejawnGreetingOpenCount;
+	var text = pool[seed % pool.length];
+	if (text === thejawnGreetingLastPick && pool.length > 1) {
+		text = pool[(seed + 1) % pool.length];
+	}
+	thejawnGreetingLastPick = text;
+	return thejawnGreetingWord(text);
+}
+
 /* How big he is drawn, chosen in Health's Guide pill (per-machine
    health/thejawn_companion_size). Heights keep the rig's 200:240 shape. A
    phone's sizes are one step down, so Medium is the old Small. */
@@ -2012,9 +2046,13 @@ function thejawnCompanionAdoptCharacter(data) {
 	return true;
 }
 
-/* A click toggles the bubble: a fresh server bubble when there is one,
-   his greeting bubble otherwise. Hiding by click is remembered for this
-   screen, so the next poll does not resurrect it. */
+/* A click toggles the bubble. Opening shows a canned greeting at once,
+   locally composed: no fetch and no model call on open. A real pending
+   bubble (a notice, an agenda line) still rides the bubble poll, which
+   runs every few seconds while the bubble is up, and replaces the
+   greeting when one lands; the poll never hides a local greeting.
+   Hiding by click is remembered for this screen, so the next poll does
+   not resurrect it. */
 function thejawnBubbleToggle() {
 	var el = thejawnBubbleEl();
 	if (el.length && !el.attr('hidden')) {
@@ -2023,20 +2061,7 @@ function thejawnBubbleToggle() {
 		thejawnBubbleHide(true);
 		return;
 	}
-	$.ajax({
-		url: '/manager/thejawn/bubble',
-		type: 'GET',
-		dataType: 'json',
-		success: function (r) {
-			if (r && r.bubble && !thejawnBubbleCharacterStale(r.bubble, thejawnCompanionCharacterId())) {
-				thejawnBubbleShow(r.bubble, true);
-			}
-			else { thejawnBubbleShowLocal(thejawnGreetingLine(thejawnCompanionPersonaState()), true); }
-		},
-		error: function () {
-			thejawnBubbleShowLocal(thejawnGreetingLine(thejawnCompanionPersonaState()), true);
-		}
-	});
+	thejawnBubbleShowLocal(thejawnGreetingPick(thejawnCompanionPersonaState()), true);
 }
 
 /* Poll cadence: a conversation in progress (or a bubble already up) gets a
@@ -2172,7 +2197,14 @@ function thejawnBubblePoll() {
 					thejawnBubbleShow(r.bubble);
 				}
 			}
-			else { thejawnBubbleHide(); thejawnBubbleShownId = ''; }
+			else {
+				/* No server line pending: settle nothing, and never hide a
+				   locally shown canned greeting for that. */
+				var el = thejawnBubbleEl();
+				if (el.length && el.attr('data-kind') !== 'local') {
+					thejawnBubbleHide(); thejawnBubbleShownId = '';
+				}
+			}
 		}
 	});
 }
@@ -3973,16 +4005,19 @@ function thejawnVoiceLayoutReport() {
 	thejawnVoiceLayoutFrontSeen = String(payload.front || '');
 	var key = JSON.stringify(payload);
 	var now = Date.now();
+	var changed = key !== thejawnVoiceLayoutLast;
 	/* The manager and the floating window share one process on Android. Hand
-	   the same report straight to the native bridge so the face moves on this
-	   frame, not on the overlay's next poll. The POST stays for the desktop
-	   widget and any other reader of the saved layout. */
-	if (window.JawnOverlay && typeof window.JawnOverlay.layout === 'function') {
+	   a changed report straight to the native bridge so the face moves on
+	   this frame, not on the overlay's next poll. An unchanged desk does not
+	   re-push: the heartbeat below reaches the bridge only through a real
+	   change, and the POST stays for the desktop widget and any other
+	   reader of the saved layout. */
+	if (changed && window.JawnOverlay && typeof window.JawnOverlay.layout === 'function') {
 		try { window.JawnOverlay.layout(key); } catch (e) { }
 	}
 	/* The windows only move sometimes; a still desk needs a heartbeat, not a
 	   write every second. A change posts at once, an unchanged desk every 5s. */
-	if (key !== thejawnVoiceLayoutLast || now - thejawnVoiceLayoutPostedAt >= 5000) {
+	if (changed || now - thejawnVoiceLayoutPostedAt >= 5000) {
 		thejawnVoiceLayoutLast = key;
 		thejawnVoiceLayoutPostedAt = now;
 		$.post('/manager/sound/wake/layout', { layout: key }, null, 'json');
@@ -3992,18 +4027,64 @@ function thejawnVoiceLayoutReport() {
 	thejawnVoiceLayoutTimer = setTimeout(thejawnVoiceLayoutReport, delay);
 }
 
-/* A window drag, a fullscreen change or a resize pokes the report at once,
-   so the native widget reacts in a frame instead of waiting for the timer. */
-var thejawnVoiceLayoutPokeTimer = null;
+/* The window-move broadcaster. Every listener that knows a window moved
+   (the panel system's jawnos:windows-changed, a drag in flight, a resize,
+   a fullscreen change, a DOM move of a panel) calls this, and the report
+   goes out on the next frame - requestAnimationFrame coalesces a burst of
+   moves into one report without the old 150ms settle delay. The native
+   overlays act on that same frame: Android through its bridge, the desktop
+   widget through the layout file it already watches. The 3s heartbeat in
+   thejawnVoiceLayoutReport stays only as a stale-desk fallback. */
+var thejawnVoiceLayoutFrame = null;
+var thejawnVoiceLayoutListeners = [];
+
+function thejawnVoiceLayoutSubscribe(fn) {
+	if (typeof fn === 'function') { thejawnVoiceLayoutListeners.push(fn); }
+}
+
+function thejawnVoiceLayoutBroadcast() {
+	var listeners = thejawnVoiceLayoutListeners.slice();
+	for (var i = 0; i < listeners.length; i++) {
+		try { listeners[i](); } catch (e) { }
+	}
+	thejawnVoiceLayoutPoke();
+}
+
 function thejawnVoiceLayoutPoke() {
 	var el = thejawnCompanionEl();
 	if (!el.length || (el.attr('data-voice-native') !== '1'
 			&& el.attr('data-voice-overlay') !== '1')) { return; }
-	if (thejawnVoiceLayoutPokeTimer) { return; }
-	thejawnVoiceLayoutPokeTimer = setTimeout(function () {
-		thejawnVoiceLayoutPokeTimer = null;
+	if (thejawnVoiceLayoutFrame !== null) { return; }
+	var run = function () {
+		thejawnVoiceLayoutFrame = null;
 		thejawnVoiceLayoutReport();
-	}, 150);
+	};
+	if (typeof window !== 'undefined' && window.requestAnimationFrame) {
+		thejawnVoiceLayoutFrame = window.requestAnimationFrame(run);
+	}
+	else {
+		thejawnVoiceLayoutFrame = setTimeout(run, 0);
+	}
+}
+
+/* A panel dragged with the pointer moves continuously, and panels moved by
+   script (fit, stack, a class/style change) move without any pointer at
+   all. Poke on both: pointermove only while a button is held, so an idle
+   pointer costs nothing, and a MutationObserver over the desk for scripted
+   moves. The frame coalescing above keeps either source to one report per
+   frame, and an unchanged desk never re-posts. */
+if (typeof document !== 'undefined' && document.addEventListener) {
+	document.addEventListener('pointermove', function (e) {
+		if (e && e.buttons) { thejawnVoiceLayoutBroadcast(); }
+	});
+}
+if (typeof MutationObserver !== 'undefined' && typeof document !== 'undefined'
+		&& document.documentElement) {
+	new MutationObserver(function () { thejawnVoiceLayoutBroadcast(); })
+		.observe(document.documentElement, {
+			childList: true, subtree: true,
+			attributes: true, attributeFilter: ['style', 'class', 'hidden']
+		});
 }
 
 /* The app in front can change without a drag: a dock click, a hash route, the
@@ -4025,16 +4106,21 @@ $(document).on('jawnos:windows-changed', thejawnVoiceLayoutFrontWatch);
 $(document).on('pointerup', thejawnVoiceLayoutFrontWatch);
 $(window).on('hashchange', thejawnVoiceLayoutFrontWatch);
 
-$(document).on('jawnos:windows-changed', thejawnVoiceLayoutPoke);
-$(document).on('pointerup', thejawnVoiceLayoutPoke);
-$(window).on('resize', thejawnVoiceLayoutPoke);
+/* Every one of these is a window-move listener feeding the one broadcaster:
+   the report leaves on the next frame, not on the heartbeat. */
+$(document).on('jawnos:windows-changed', thejawnVoiceLayoutBroadcast);
+$(document).on('pointerup', thejawnVoiceLayoutBroadcast);
+$(window).on('resize', thejawnVoiceLayoutBroadcast);
 if (typeof document !== 'undefined' && document.addEventListener) {
-	document.addEventListener('fullscreenchange', thejawnVoiceLayoutPoke);
-	document.addEventListener('webkitfullscreenchange', thejawnVoiceLayoutPoke);
+	document.addEventListener('fullscreenchange', thejawnVoiceLayoutBroadcast);
+	document.addEventListener('webkitfullscreenchange', thejawnVoiceLayoutBroadcast);
 }
 /* The Qt shell's own window move/resize (Super+Left/Right) is not a DOM event;
    it calls this from moveEvent/resizeEvent so the layout reports at once. */
-window.jawnosShellGeometryChanged = thejawnVoiceLayoutPoke;
+window.jawnosShellGeometryChanged = thejawnVoiceLayoutBroadcast;
+/* Other page code can subscribe to the same broadcast instead of keeping
+   its own timer. */
+window.jawnosWindowsMoved = thejawnVoiceLayoutSubscribe;
 
 var thejawnVoiceWidgetStartTimer = null;
 

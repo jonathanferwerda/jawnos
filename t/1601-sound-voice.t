@@ -219,7 +219,7 @@ like($companion, qr{thejawnVoiceNativeWatch}, 'the page takes its companion back
 like($companion, qr{thejawnVoiceLayoutReport}, 'the page reports the windows under the floating Jawn');
 like($companion, qr{function thejawnVoiceLayoutPoke}, 'the page can poke the layout report');
 like($companion, qr{jawnos:windows-changed}, 'a moving window pokes the layout');
-like($companion, qr{addEventListener\('fullscreenchange', thejawnVoiceLayoutPoke\)}, 'a fullscreen change pokes it');
+like($companion, qr{addEventListener\('fullscreenchange', thejawnVoiceLayoutBroadcast\)}, 'a fullscreen change broadcasts it');
 my $fit = do { open my $fh, '<', "$root/public/js/manager/windows/02_fit.js" or die $!; local $/; <$fh> };
 like($fit, qr{trigger\('jawnos:windows-changed'\)}, 'the window drag notifies the companion');
 like($widget, qr{monitor_directory\(\s*Gio\.FileMonitorFlags}, 'the native widget watches the layout file');

@@ -81,5 +81,20 @@ like($companion, qr{data-voice-overlay}, 'the page stops drawing its own face in
 like($companion, qr{window\.jawnosCompanionOverlay}, 'the app can find the page hook');
 like($companion, qr{thejawnVoiceLayoutReport}, 'the hidden page still reports where the windows are');
 like($companion, qr{window\.JawnOverlay\.layout}, 'the page pushes the layout straight to the native window');
+like($js, qr{thejawnOverlayDisplacedFrom}, 'the overlay remembers the spot an escape pushed him from');
+like($js, qr{home\.source !== 'spot'}, 'the overlay only comes home to a ranked spot, never a grid cell');
+like($js, qr{thejawnOverlayLayoutSpots}, 'the page spots report is normalised to the ranked list');
+like($js, qr{raw\.manual}, 'the manual number 1 spot outranks the earned areas');
+like($companion, qr{thejawnVoiceLayoutBroadcast}, 'window-move listeners feed one broadcaster');
+like($companion, qr{requestAnimationFrame}, 'the broadcast reports on the next frame, not a settle delay');
+like($companion, qr{pointermove}, 'a drag in flight reports while it moves');
+like($companion, qr{MutationObserver}, 'scripted panel moves report without a pointer');
+like($companion, qr{window\.jawnosWindowsMoved}, 'page code can subscribe to the window-move broadcast');
+unlike($companion, qr{\}, 150\);}, 'the old 150ms poke delay is gone');
+like($companion, qr{THEJAWN_GREETINGS}, 'the bubble has a canned greeting pool');
+like($companion, qr{function thejawnGreetingPick}, 'the opener is picked locally');
+like($companion, qr{thejawnBubbleShowLocal\(thejawnGreetingPick}, 'opening the bubble shows the canned greeting at once');
+like($companion, qr{Opening shows a canned greeting at once}, 'opening the bubble fetches nothing');
+like($companion, qr{data-kind.{0,8}local}, 'the poll never hides a local canned greeting');
 
 done_testing();

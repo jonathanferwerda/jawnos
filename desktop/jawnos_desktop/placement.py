@@ -194,6 +194,24 @@ def choose_spot(current, spots, obstacles, vw, vh, width, height,
     }
 
 
+def first_free_spot(spots, obstacles, vw, vh, width, height):
+    """The highest-ranked usual spot no obstacle covers, or None.
+
+    The return-home check for a face an escape displaced: spots are ranked
+    #1, #2, #3, so the first clear one is where he belongs again. A grid
+    cell is never an answer here - grid cells were the escape, not home.
+    """
+    for spot in _prepared(spots, vw, vh, width, height,
+                          DEFAULT_TOP, DEFAULT_BOTTOM):
+        candidate = box(spot["left"], spot["top"], width, height)
+        for obstacle in obstacles or []:
+            if overlaps(candidate, obstacle, 0):
+                break
+        else:
+            return {"left": spot["left"], "top": spot["top"]}
+    return None
+
+
 def remember_spot(spots, left, top, now, limit=3, radius=40, week=7 * 86400):
     """Record a person's drop, ranking it with the other usual spots."""
     out = []
