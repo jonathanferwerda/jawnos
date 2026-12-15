@@ -86,7 +86,18 @@ working tree vs HEAD; the pre-push hook still runs the full suite.
   and one `terminal` verb when the conversation's **Access** is Guard or Off. The levels are
   **Sandbox** (the repo tools only), **Guard** (a shell on the machine the conversation runs on;
   a command that could destroy something is staged with its reason and runs only on the person's
-  yes — the OpenCode/Zed kind) and **Off** (a shell with no guard). The choice is per conversation
+  yes — the OpenCode/Zed kind) and **Off** (a shell with no guard). Guard and Off also add the
+  read-only diagnostics: `screen` captures the display (local, or `"host"` naming a known peer)
+  and answers a `question` about it through the Vision role plus tesseract OCR; `webui` reads
+  browser JS fatals (`staged_fixes`, source `js`), Terminal browser error reports and recent
+  error lines from `~/manager.log`/`~/pty.log` (`mode` errors, default), tails those logs
+  (`mode` logs, with `lines`/`grep`), or loads the WebUI in headless Chromium with the local
+  ticket (`mode` probe, `scripts/webui_probe.js`: title, DOM state, console errors/warnings,
+  exceptions, failed/bad requests, screenshot described by Vision). `terminal`, `screen` and
+  `webui` all accept `"host"` naming a known remote machine; a peer command forwards over the
+  signed agent-host rail to `/manager/agent/host/{exec,screen,webui}`, carrying the same access
+  mode and Guard confirmation, so the remote machine's own shell, database, logs and display are
+  reached without moving the conversation. The choice is per conversation
   and deliberate; the run record names the level and the command (a secret is masked), and the
   prompt still sends the agent to the repo's repair scripts and app routes before raw `sqlite3`.
   The tool list is gated by the task's phase as well: a read-only ask offers the investigation and check
@@ -126,7 +137,9 @@ the same change.
 | `semantic` | `perl scripts/code_index.pl --query` |
 | `write`, `patch` | `write`, `edit` |
 | `run` (closed whitelist) | the shell (unrestricted) |
-| `terminal` (Guard: a destructive command is staged; Off: no guard) | the shell (unrestricted) |
+| `terminal` (Guard: a destructive command is staged; Off: no guard; `"host"` runs on a known peer over `/manager/agent/host/exec`) | the shell (unrestricted), `ssh` for a one-off |
+| `screen` (capture display + Vision/OCR, local or `"host"` peer) | `import -window root`/`grim` then view the image, or OCR |
+| `webui` (errors/logs/live headless Chromium probe + screenshot, local or `"host"` peer) | `scripts/webui_probe.js`, `~/manager.log`, `~/pty.log`, `staged_fixes` |
 | `agent` | `subagent` |
 | `bump`, `commit` | edit `VERSION`, `git commit` |
 | `learn` | edit `perl/gb/*.jawncode` and regenerate |

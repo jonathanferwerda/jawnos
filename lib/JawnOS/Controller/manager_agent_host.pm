@@ -380,4 +380,92 @@ sub action_41215 {
 	$c->render(json => &subs::coding_conversation_compact($conversation));
 }
 
+# POST /manager/agent/host/exec
+# Console access on this host for a coding conversation running elsewhere. The
+# caller's access mode and its person-confirmed flag ride along: Sandbox is
+# refused, and a Guard destructive command needs confirmed=1 (the caller staged
+# it for the person's yes before forwarding).
+sub action_41217 {
+	my $c = shift;
+	my $signatorial = $c->param('signatorial');
+	my $rm = ($signatorial && &subs::db_select('remote_machines', undef, { signatorial => $signatorial })->hashes->[0]);
+	unless ($rm && $rm->{'pubkey'} && &subs::peer_verify($c, $rm) && &subs::peer_allows($c, $rm, 'trusted')) { $c->rendered(403); return; }
+	my $command = $c->param('command') // '';
+	$command = "$command";
+	$command =~ s/^\s+|\s+$//g;
+	my $access = lc($c->param('access') // '');
+	$access = ($access eq 'off' || $access eq 'guard') ? $access : 'sandbox';
+	if ($access eq 'sandbox' || !length $command) {
+		$c->render(json => { ok => 0, error => 'remote console needs Off or Guard access and a command' });
+		return;
+	}
+	if (length($command) > 16384) {
+		$c->render(json => { ok => 0, error => 'that command is longer than 16384 characters' });
+		return;
+	}
+	if ($command =~ /^&/) {
+		$c->render(json => { ok => 0, error => 'a leading & is not a command' });
+		return;
+	}
+	my $confirmed = ($c->param('confirmed') // '') =~ /^(?:1|on|yes|true)$/i ? 1 : 0;
+	if ($access eq 'guard' && !$confirmed && length(&subs::coding_terminal_destructive($command))) {
+		$c->render(json => { ok => 0, error => 'that command could destroy something and was not confirmed by the person' });
+		return;
+	}
+	my $timeout = $c->param('timeout') // 60;
+	$timeout = 60 unless defined $timeout && "$timeout" =~ /^\d+$/;
+	$timeout += 0;
+	$timeout = 300 if $timeout > 300;
+	$timeout = 1 if $timeout < 1;
+	my $cwd = &subs::home('~/jawnos');
+	$cwd = &subs::home('~') unless -d $cwd;
+	my $out = eval {
+		&subs::run_command('terminal', $command, undef, {
+			terminal => 1,
+			capture  => 1,
+			cwd      => (length $cwd ? $cwd : undef),
+			warranty => $timeout . 's',
+		});
+	};
+	$out = '' unless defined $out;
+	$c->render(json => { ok => 1, output => $out });
+}
+
+# POST /manager/agent/host/screen
+# A screenshot of this host's display, shrunk to WebP, for the caller's Vision
+# role to read. The caller names an optional display (:0); the host's own
+# session display is found when it is omitted.
+sub action_41218 {
+	my $c = shift;
+	my $signatorial = $c->param('signatorial');
+	my $rm = ($signatorial && &subs::db_select('remote_machines', undef, { signatorial => $signatorial })->hashes->[0]);
+	unless ($rm && $rm->{'pubkey'} && &subs::peer_verify($c, $rm) && &subs::peer_allows($c, $rm, 'trusted')) { $c->rendered(403); return; }
+	my $display = $c->param('display') // '';
+	$display = "$display";
+	my $grab = eval { &subs::coding_screen_grab({ display => $display }) };
+	$grab = { ok => 0, error => 'screen capture failed on the peer' } unless ref $grab eq 'HASH';
+	$c->render(json => $grab);
+}
+
+# POST /manager/agent/host/webui
+# This host's JawnOS WebUI diagnostics: browser JS fatals and log tails
+# (mode=errors|logs) or a live headless Chromium probe (mode=probe), including a
+# screenshot grab for the caller's Vision role. Read-only.
+sub action_41219 {
+	my $c = shift;
+	my $signatorial = $c->param('signatorial');
+	my $rm = ($signatorial && &subs::db_select('remote_machines', undef, { signatorial => $signatorial })->hashes->[0]);
+	unless ($rm && $rm->{'pubkey'} && &subs::peer_verify($c, $rm) && &subs::peer_allows($c, $rm, 'trusted')) { $c->rendered(403); return; }
+	my $report = eval {
+		&subs::coding_webui_report({
+			mode  => scalar($c->param('mode') // 'errors'),
+			lines => scalar($c->param('lines') // ''),
+			grep  => scalar($c->param('grep') // ''),
+			path  => scalar($c->param('path') // ''),
+		})
+	};
+	$report = { ok => 0, error => 'webui diagnostics failed on the peer' } unless ref $report eq 'HASH';
+	$c->render(json => $report);
+}
+
 1;

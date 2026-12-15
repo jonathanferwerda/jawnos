@@ -15,3 +15,13 @@ Read this when a change is visible in the WebUI.
   `https://127.0.0.1:<working_port>/manager` (`working_port` from `config.json`; ticket served on `port`).
 - curl: `https://127.0.0.1:3000 -k`. Headless: `/usr/bin/chromium --headless=new --no-sandbox
   --disable-gpu --ignore-certificate-errors --remote-debugging-port=<p> --user-data-dir=/tmp/<p>`, over CDP.
+- **Coding-agent diagnostics.** In Guard/Off access the Coding agent has `webui` and `screen`
+  (`perl/gb/coding_tools.jawncode`): `webui` mode `errors` reads browser JS fatals in `staged_fixes`
+  (`source='js'`), Terminal browser error reports and recent error lines from `~/manager.log`/`~/pty.log`;
+  mode `logs` tails those logs; mode `probe` runs `scripts/webui_probe.js` (headless Chromium over CDP
+  with `.shots/ticket.txt`, prints title/DOM/console errors/failed requests and a screenshot grab) and
+  the Vision role describes the picture. `screen` captures the desktop display (`import`/`scrot`/`grim`,
+  WebP ≤1024px) and asks the Vision role. Both take `"host"` to run on a known remote machine over the
+  signed agent-host rail (`/manager/agent/host/screen`, `/webui`); `terminal` takes `"host"` too
+  (`/exec`). Guard still stages a destructive remote command for the person's yes; Sandbox refuses all
+  three.

@@ -5,8 +5,9 @@
 #            sandbox, round-trips through the conversation config, and changes
 #            the prompt and the executor. A command that could destroy
 #            something is staged with its reason and waits for the person's
-#            yes; a benign one runs at once. A one-off peer host is refused
-#            with the host picker named (ssh is the fallback). The run record
+#            yes; a benign one runs at once. A remote host on terminal rides the
+#            signed agent-host rail (/manager/agent/host/exec), and unknown hosts
+#            are refused. The run record
 #            carries the mode and the command, and the bar has a Sandbox
 #            button that is lit while it is on and asks once before turning off.
 
@@ -350,8 +351,9 @@ subtest 'the record keeps the mode and never a secret' => sub {
 	}
 };
 
-# --- the host picker is the route to a peer; ssh is the fallback -------------
-subtest 'a one-off peer host names the host picker' => sub {
+# --- a named peer is the remote console; unknown hosts are refused ----------
+subtest 'a peer host runs the command on that machine over the signed rail' => sub {
+	my @fwd;
 	no warnings 'redefine';
 	local *subs::db_select = sub {
 		my ($table, $cols, $where) = @_;
@@ -364,17 +366,25 @@ subtest 'a one-off peer host names the host picker' => sub {
 		return TestRows->new([ @rows ]);
 	};
 	local *subs::agent_host_sig = sub { 'this-box' };
+	local *subs::agent_host_forward = sub {
+		my ($host, $method, $path, $params) = @_;
+		push @fwd, [ $host, $method, $path, $params ];
+		return { ok => 1, output => "remote-ran\n" };
+	};
 	local *subs::run_command = sub { return "ran\n" };
 	local *subs::coding_repo = sub { $root };
 	local *Manager::coding_repo = sub { $root };
 
-	like(act({ action => 'terminal', command => 'ls', host => 'peer-one' }, { access => 'off' }),
-		qr/^refused:.*host picker/,
-		'a known peer is a host-picker move, not a one-off shell');
+	is(act({ action => 'terminal', command => 'ls', host => 'peer-one', timeout => 20 }, { access => 'off' }),
+		"remote-ran\n", 'a known peer runs the command remotely');
+	is($fwd[0][0], 'peer-one', 'the peer is called');
+	is($fwd[0][2], '/manager/agent/host/exec', 'on the exec route');
+	is($fwd[0][3]{'command'}, 'ls', 'with the command');
+	is($fwd[0][3]{'access'}, 'off', 'and the access mode');
 	like(act({ action => 'terminal', command => 'ls', host => 'nope' }, { access => 'off' }),
 		qr/^refused: unknown host/, 'an unknown host is refused');
-	like(act({ action => 'terminal', command => 'ls', host => 'this-box' }, { access => 'off' }),
-		qr/this machine/, 'this machine\'s own signatorial asks for the local host');
+	is(act({ action => 'terminal', command => 'ls', host => 'this-box' }, { access => 'off' }),
+		"ran\n", 'this machine\'s own signatorial stays local');
 	is(act({ action => 'terminal', command => 'ls', host => 'local' }, { access => 'off' }),
 		"ran\n", 'local runs');
 	is(act({ action => 'terminal', command => 'ls' }, { access => 'off' }),
@@ -727,7 +737,7 @@ subtest 'the run record and the emitted registry' => sub {
 	like($coding, qr/command\s+=> &subs::coding_terminal_redact/, 'with the command masked');
 	like($coding, qr/confirmed => \$terminal_confirmed \? 1 : 0/, 'and whether a person said yes');
 
-	is(scalar @gb::coding_tools, 19, 'the coding-tool registry holds 19 rows');
+	is(scalar @gb::coding_tools, 21, 'the coding-tool registry holds 21 rows');
 
 	my $err = gensym;
 	my ($in, $out);

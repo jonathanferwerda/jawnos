@@ -3807,10 +3807,6 @@ sub coding_execute($c, $action, $touched, $opt = undef) {
 		my $access = (ref $opt eq 'HASH' && ($opt->{'access'} // '') =~ /^(?:off|guard)$/) ? $opt->{'access'} : 'sandbox';
 		return 'refused: this conversation is in Sandbox access, so there is no shell. The person can switch it to Guard or Off in the coding bar; until then use read, patch, run and test.'
 			unless $access eq 'off' || $access eq 'guard';
-		# No shell writes to the primary checkout either, at any access level:
-		# read-only probes have the run verb and the read tools there.
-		my $blocked = $primary_write_block->('');
-		return $blocked if length $blocked;
 		my $cmd = $action->{'command'} // '';
 		$cmd = "$cmd";
 		$cmd =~ s/^\s+|\s+$//g;
@@ -3819,34 +3815,46 @@ sub coding_execute($c, $action, $touched, $opt = undef) {
 		return 'refused: a leading & is not a command' if $cmd =~ /^&/;
 		# A destructive command is staged by the run loop. A caller that reaches
 		# the executor directly (a subagent, a test) is refused rather than
-		# trusted to have asked the person.
+		# trusted to have asked the person. The same check covers a remote host:
+		# the person approves the command here, the peer runs it confirmed.
 		my $risk = &subs::coding_terminal_destructive($cmd);
 		if (length $risk && $access eq 'guard' && !(ref $opt eq 'HASH' && $opt->{'confirmed'})) {
 			return 'refused: that command could ' . $risk
 				. ", so it waits for the person's yes; the run stages it for them.";
-		}
-		# The host picker is how work reaches a peer: the run happens there and
-		# its own shell and database are local. A one-off host here names that
-		# route instead; ssh is the fallback.
-		my $host = $action->{'host'} // '';
-		$host = "$host";
-		$host =~ s/^\s+|\s+$//g;
-		if (length $host && lc($host) ne 'local') {
-			my $me = &subs::agent_host_sig();
-			return 'refused: that is this machine, so send the command with the local host'
-				if length $me && $host eq $me;
-			my $peer = eval { &subs::db_select('remote_machines', undef, { signatorial => $host })->hashes->[0] };
-			return 'refused: unknown host ' . $host . '; the host is local or a known remote_machines peer'
-				unless $peer;
-			return 'refused: a terminal runs where the conversation runs. Move this conversation to '
-				. $host . ' with the host picker beside + New, and its own shell is local there; '
-				. 'use ssh for a one-off on another machine.';
 		}
 		my $timeout = $action->{'timeout'} // 60;
 		$timeout = 60 unless defined $timeout && "$timeout" =~ /^\d+$/;
 		$timeout += 0;
 		$timeout = 300 if $timeout > 300;
 		$timeout = 1 if $timeout < 1;
+		# Host is local (the machine the conversation runs on) or a known peer.
+		# A peer command rides the signed agent-host rail to /exec there, with the
+		# same access mode and confirmed flag; the shell, database and files are
+		# the peer's own.
+		my ($target, $host_err) = &subs::coding_host_peer($action->{'host'});
+		return 'refused: ' . $host_err if length $host_err;
+		if ($target ne 'local') {
+			my $reply = eval {
+				&subs::agent_host_forward($target, 'post', '/manager/agent/host/exec', {
+					command   => $cmd,
+					timeout   => $timeout,
+					access    => $access,
+					confirmed => (ref $opt eq 'HASH' && $opt->{'confirmed'}) ? 1 : 0,
+				}, { connect_timeout => 3, inactivity_timeout => 15, request_timeout => $timeout + 20 });
+			};
+			$reply = { error => 'the remote console call failed' } unless ref $reply eq 'HASH';
+			my $why = $reply->{'error'} // '';
+			return 'refused: remote console on ' . $target . ' failed: ' . (length $why ? $why : 'no answer')
+				if length $why || !$reply->{'ok'};
+			my $out = $reply->{'output'} // '';
+			$out = &subs::coding_text_chars($out);
+			if (length $out > 8000) { $out = substr($out, 0, 8000) . "\n... [trimmed]"; }
+			return $out =~ /\S/ ? $out : '(no output)';
+		}
+		# No shell writes to the primary checkout either, at any access level:
+		# read-only probes have the run verb and the read tools there.
+		my $blocked = $primary_write_block->('');
+		return $blocked if length $blocked;
 		my $cwd = eval { coding_repo() } // '';
 		# The same terminal path the person's own shell uses: run_command sends
 		# the frame the terminal console shows and, asked to capture, hands the
@@ -3863,6 +3871,75 @@ sub coding_execute($c, $action, $touched, $opt = undef) {
 		$out = &subs::coding_text_chars($out);
 		if (length $out > 8000) { $out = substr($out, 0, 8000) . "\n... [trimmed]"; }
 		return $out =~ /\S/ ? $out : '(no output)';
+	}
+	if ($a eq 'screen') {
+		my $access = (ref $opt eq 'HASH' && ($opt->{'access'} // '') =~ /^(?:off|guard)$/) ? $opt->{'access'} : 'sandbox';
+		return 'refused: screen is not available in Sandbox access; switch this conversation to Guard or Off in the coding bar to look at a screen.'
+			unless $access eq 'off' || $access eq 'guard';
+		my ($target, $host_err) = &subs::coding_host_peer($action->{'host'});
+		return 'refused: ' . $host_err if length $host_err;
+		my $display = (defined $action->{'display'} && !ref $action->{'display'}) ? "$action->{'display'}" : '';
+		my $grab;
+		if ($target ne 'local') {
+			my $reply = eval {
+				&subs::agent_host_forward($target, 'post', '/manager/agent/host/screen', { display => $display },
+					{ connect_timeout => 3, inactivity_timeout => 25, request_timeout => 45 });
+			};
+			$reply = { ok => 0, error => 'the remote screen call failed' } unless ref $reply eq 'HASH';
+			return 'screen capture failed on ' . $target . ': ' . ($reply->{'error'} // 'no answer')
+				unless $reply->{'ok'};
+			$grab = $reply;
+		}
+		else {
+			$grab = &subs::coding_screen_grab({ display => $display });
+		}
+		return 'screen capture failed: ' . ($grab->{'error'} // 'unknown error')
+			unless ref $grab eq 'HASH' && $grab->{'ok'};
+		my $question = (defined $action->{'question'} && !ref $action->{'question'}) ? "$action->{'question'}" : '';
+		my $text = &subs::coding_screen_describe($grab, { question => $question });
+		$text = 'Host: ' . ($target eq 'local' ? 'local (this machine)' : $target) . "\n" . $text;
+		$text = &subs::coding_text_chars($text);
+		if (length $text > 8000) { $text = substr($text, 0, 8000) . "\n... [trimmed]"; }
+		return $text;
+	}
+	if ($a eq 'webui') {
+		my $access = (ref $opt eq 'HASH' && ($opt->{'access'} // '') =~ /^(?:off|guard)$/) ? $opt->{'access'} : 'sandbox';
+		return 'refused: webui is not available in Sandbox access; switch this conversation to Guard or Off in the coding bar to diagnose the WebUI.'
+			unless $access eq 'off' || $access eq 'guard';
+		my ($target, $host_err) = &subs::coding_host_peer($action->{'host'});
+		return 'refused: ' . $host_err if length $host_err;
+		my %params = (
+			mode  => (defined $action->{'mode'} && !ref $action->{'mode'}) ? "$action->{'mode'}" : 'errors',
+			lines => (defined $action->{'lines'} && !ref $action->{'lines'}) ? "$action->{'lines'}" : '',
+			grep  => (defined $action->{'grep'} && !ref $action->{'grep'}) ? "$action->{'grep'}" : '',
+			path  => (defined $action->{'path'} && !ref $action->{'path'}) ? "$action->{'path'}" : '',
+		);
+		my $report;
+		if ($target ne 'local') {
+			my $reply = eval {
+				&subs::agent_host_forward($target, 'post', '/manager/agent/host/webui', \%params,
+					{ connect_timeout => 3, inactivity_timeout => 30, request_timeout => 90 });
+			};
+			$reply = { ok => 0, error => 'the remote webui call failed' } unless ref $reply eq 'HASH';
+			return 'webui diagnostics failed on ' . $target . ': ' . ($reply->{'error'} // 'no answer')
+				unless $reply->{'ok'};
+			$report = $reply;
+		}
+		else {
+			$report = &subs::coding_webui_report(\%params);
+		}
+		return 'webui diagnostics failed: ' . ($report->{'error'} // 'unknown error')
+			unless ref $report eq 'HASH' && $report->{'ok'};
+		my $text = $report->{'text'} // '';
+		$text = 'Host: ' . $target . "\n" . $text if $target ne 'local';
+		if (ref $report->{'image'} eq 'HASH' && $report->{'image'}->{'ok'}) {
+			my $question = (defined $action->{'question'} && !ref $action->{'question'}) ? "$action->{'question'}" : '';
+			my $desc = &subs::coding_screen_describe($report->{'image'}, { question => $question });
+			$text .= "\n\nWebUI page screenshot:\n" . $desc;
+		}
+		$text = &subs::coding_text_chars($text);
+		if (length $text > 8000) { $text = substr($text, 0, 8000) . "\n... [trimmed]"; }
+		return $text =~ /\S/ ? $text : '(no output)';
 	}
 	if ($a eq 'bump') {
 		my $repo = coding_repo();

@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-15
 
+- v0.1.6035 - coding agent: screen/webui diagnostics and remote console over the peer rail
 - v0.1.6034 - themes: broad colour strokes replace the per-surface Misc chips
 - v0.1.6032 - Fix PURPOSE-gated deferred loading: junderground declares package Manager, probe call sites load their target first
 - v0.1.6031 - themes: Misc Colours swatches follow the active theme

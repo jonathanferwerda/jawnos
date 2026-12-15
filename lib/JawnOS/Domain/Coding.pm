@@ -24,6 +24,7 @@ use utf8;
 
 use Mojo::JSON qw(decode_json encode_json);
 use Minion;
+use MIME::Base64 ();
 use File::Temp ();
 use File::Path ();
 use Digest::SHA ();
@@ -181,7 +182,7 @@ sub coding_terminal_read_only {
 # including a survey-shaped terminal command), or a read-scope subagent. run
 # and test are checks, not reads: they are not refused, but they do not reset
 # the survey budget either.
-our @CODING_SURVEY_READ_VERBS = qw(list read grep git tests_for locate help semantic);
+our @CODING_SURVEY_READ_VERBS = qw(list read grep git tests_for locate help semantic screen webui);
 sub coding_action_read_only {
 	my ($action) = @_;
 	return 0 unless ref $action eq 'HASH';
@@ -436,6 +437,405 @@ our @CODING_TERMINAL_RISK = (
 		'writes to a disk device' ],
 	[ qr/\b(?:shutdown|reboot|halt|poweroff)\b/, 'stops the machine' ],
 );
+
+# Where a diagnostic verb's host names a machine. '' and 'local' and this
+# machine's own signatorial are local; any other name must be a dialable
+# remote_machines peer (its row carries a manager URL). Returns (host, error):
+# host is 'local' or the peer signatorial, error is '' or why it was refused.
+sub coding_host_peer {
+	my ($host) = @_;
+	$host = (defined $host && !ref $host) ? "$host" : '';
+	$host =~ s/^\s+|\s+$//g;
+	$host =~ s/[^A-Za-z0-9_-]//g;
+	return ('local', '') if !length $host || lc($host) eq 'local';
+	my $me = eval { &subs::agent_host_sig() } // '';
+	return ('local', '') if length $me && $host eq $me;
+	my $rm = eval { &subs::db_select('remote_machines', undef, { signatorial => $host })->hashes->[0] };
+	return ('', 'unknown host ' . $host . '; the host is local or a known remote_machines peer')
+		unless $rm && length($rm->{'manager'} // '');
+	return ($host, '');
+}
+
+# A small PATH lookup for the diagnostics helpers: first executable file, or ''.
+sub coding_tool_which {
+	my ($name) = @_;
+	$name = '' unless defined $name;
+	return '' unless length $name;
+	for my $dir ( split /:/, ($ENV{'PATH'} // '/usr/local/bin:/usr/bin:/bin') ) {
+		next unless length $dir;
+		return "$dir/$name" if -f "$dir/$name" && -x "$dir/$name";
+	}
+	return '';
+}
+
+# Capture what is on this machine's screen and shrink it to a small WebP the
+# vision model can read (max 1024x1024, quality 82 - docs/AGENTS-agent-work.md).
+# With `file` it skips the capture and shrinks that existing image instead
+# (webui probe screenshots). Returns { ok, mime, data (base64), bytes, width,
+# height, display } or { ok => 0, error }. Never dies.
+sub coding_screen_grab {
+	my ($opt) = @_;
+	$opt = {} unless ref $opt eq 'HASH';
+	my $src = (defined $opt->{'file'} && !ref $opt->{'file'} && length $opt->{'file'}) ? "$opt->{'file'}" : undef;
+	my $tmpdir = File::Temp->newdir(CLEANUP => 1);
+	my $dir = "$tmpdir";
+	my $png = defined $src ? $src : "$dir/capture.png";
+	return { ok => 0, error => 'no image file to shrink' } if defined $src && !-s $png;
+	my $display = '';
+	if (!defined $src) {
+		my $want = (defined $opt->{'display'} && !ref $opt->{'display'}) ? "$opt->{'display'}" : '';
+		$want =~ s/^\s+|\s+$//g;
+		$want = ':' . $want if length $want && $want =~ /^\d+(?:\.\d+)?$/;
+		return { ok => 0, error => 'display must look like :0 or :0.0' }
+			if length $want && $want !~ /^:[0-9]+(?:\.[0-9]+)?$/;
+		$display = $want;
+		if (!length $display && ($ENV{'DISPLAY'} // '') =~ /^:[0-9]+(?:\.[0-9]+)?$/) {
+			$display = $ENV{'DISPLAY'};
+		}
+		if (!length $display) {
+			my $set = eval { &subs::setting_grabber({ app => 'teletype', setting => 'display' }) } // '';
+			$display = ":$1" if defined $set && $set =~ /^:?(\d+(?:\.\d+)?)$/;
+		}
+		if (!length $display && -S '/tmp/.X11-unix/X0') { $display = ':0'; }
+		$display = ':0' unless length $display;
+		my %env = ( 'DISPLAY' => $display );
+		my $auth = $ENV{'XAUTHORITY'} // '';
+		if (!length $auth) {
+			my $set = eval { &subs::setting_grabber({ app => 'teletype', setting => 'xauthority' }) } // '';
+			$auth = $set if defined $set && -r $set;
+		}
+		my $home_auth = &subs::home('~/.Xauthority');
+		$auth = $home_auth if (!length $auth || !-r $auth) && -r $home_auth;
+		$env{'XAUTHORITY'} = $auth if length $auth;
+		my ($cmd, $label);
+		my $import = &coding_tool_which('import');
+		my $scrot = &coding_tool_which('scrot');
+		my $gnome = &coding_tool_which('gnome-screenshot');
+		my $grim = &coding_tool_which('grim');
+		if (length $import) { $cmd = [ $import, '-window', 'root', $png ]; $label = 'import'; }
+		elsif (length $scrot) { $cmd = [ $scrot, '-o', $png ]; $label = 'scrot'; }
+		elsif (length $gnome) { $cmd = [ $gnome, '-f', $png ]; $label = 'gnome-screenshot'; }
+		elsif (length $grim && ($ENV{'WAYLAND_DISPLAY'} // '') ne '') {
+			$cmd = [ $grim, $png ]; $label = 'grim'; delete $env{'DISPLAY'};
+		}
+		else {
+			return { ok => 0, error => 'no screen capture tool on this machine (need ImageMagick import, scrot or gnome-screenshot)' };
+		}
+		my $run = eval {
+			&subs::subprocessor_command($cmd, {
+				name => 'screen capture', stdout => 'capture', stderr => 'stdout',
+				warranty => '20s', env => \%env,
+			}) };
+		$run = { ok => 0, error => 'screen capture could not start' } unless ref $run eq 'HASH';
+		if (!-s $png) {
+			my $why = $run->{'timed_out'} ? 'the capture timed out'
+				: (($run->{'output'} // $run->{'error'} // '') =~ s/\s+/ /gr);
+			$why = 'no image was written' unless length $why;
+			return { ok => 0, error => "screen capture on display $display failed ($label): $why" };
+		}
+	}
+	my $conv = &coding_tool_which('magick') || &coding_tool_which('convert');
+	return { ok => 0, error => 'ImageMagick convert is not installed' } unless length $conv;
+	my $webp = "$dir/screen.webp";
+	my $cr = eval {
+		&subs::subprocessor_command([ $conv, $png, '-resize', '1024x1024>', '-quality', '82', $webp ], {
+			name => 'screen resize', stdout => 'capture', stderr => 'stdout', warranty => '20s',
+		}) };
+	$cr = {} unless ref $cr eq 'HASH';
+	if (!-s $webp) {
+		my $why = (($cr->{'output'} // $cr->{'error'} // '') =~ s/\s+/ /gr);
+		$why = 'no WebP was written' unless length $why;
+		return { ok => 0, error => 'could not convert the screenshot: ' . substr($why, 0, 400) };
+	}
+	my ($width, $height) = (0, 0);
+	my $id = &coding_tool_which('identify');
+	if (length $id) {
+		my $ir = eval { &subs::subprocessor_command([ $id, '-format', '%w %h', $webp ], {
+			name => 'screen size', stdout => 'capture', stderr => 'stdout', warranty => '10s' }) };
+		($width, $height) = ($1 + 0, $2 + 0) if ref $ir eq 'HASH' && ($ir->{'output'} // '') =~ /^\s*(\d+)\s+(\d+)/;
+	}
+	my $raw = '';
+	if (open(my $fh, '<:raw', $webp)) {
+		local $/;
+		$raw = <$fh> // '';
+		close $fh;
+	}
+	return { ok => 0, error => 'the resized screenshot was unreadable' } unless length $raw;
+	return {
+		ok      => 1,
+		mime    => 'image/webp',
+		data    => MIME::Base64::encode_base64($raw, ''),
+		bytes   => length $raw,
+		width   => $width,
+		height  => $height,
+		display => $display,
+	};
+}
+
+# Turn a screenshot grab into words the Coding agent can read: ask the house's
+# Vision role (visual_assistant) about it, and add local tesseract OCR as the
+# fallback and exact-text supplement. Never dies.
+sub coding_screen_describe {
+	my ($grab, $opt) = @_;
+	$opt = {} unless ref $opt eq 'HASH';
+	return 'screen capture failed: ' . ($grab->{'error'} // 'unknown error')
+		unless ref $grab eq 'HASH' && $grab->{'ok'};
+	my $question = (defined $opt->{'question'} && !ref $opt->{'question'}) ? "$opt->{'question'}" : '';
+	$question =~ s/^\s+|\s+$//g;
+	$question = 'Describe what is visible on this screen for a software engineer diagnosing the JawnOS WebUI or desktop. Name the window or page, what state it is in, any visible error message, dialog, blank or broken area, and transcribe the key visible words.'
+		unless length $question;
+	my ($vision, $verr) = ('', '');
+	eval {
+		my ($text, $err) = &subs::ai_chat_role(
+			'visual_assistant',
+			[ { role => 'system', content => 'You look at screenshots of a computer screen and report exactly what is visible. Be concise and factual. Transcribe error text exactly; do not guess text you cannot read.' },
+			  { role => 'user', content => $question,
+			    images => [ { data => $grab->{'data'}, mime => ($grab->{'mime'} || 'image/webp') } ] } ],
+			&subs::ai_role_thinking_effective('visual_assistant')
+		);
+		$vision = defined $text ? "$text" : '';
+		$verr = defined $err ? "$err" : '';
+		1;
+	} or do { $verr = "$@" unless length $verr; };
+	my $ocr = '';
+	my $ocr_ran = 0;
+	my $want_ocr = exists $opt->{'ocr'} ? $opt->{'ocr'} : 1;
+	if ($want_ocr) {
+		my $tess = &coding_tool_which('tesseract');
+		if (length $tess) {
+			$ocr_ran = 1;
+			my $td = File::Temp->newdir(CLEANUP => 1);
+			my $f = "$td/screen.webp";
+			if (open(my $fh, '>:raw', $f)) {
+				print {$fh} MIME::Base64::decode_base64($grab->{'data'});
+				close $fh;
+				my $r = eval { &subs::subprocessor_command([ $tess, $f, 'stdout' ], {
+					name => 'screen ocr', stdout => 'capture', stderr => 'stdout', warranty => '25s' }) };
+				$ocr = (ref $r eq 'HASH' ? ($r->{'output'} // '') : '');
+				$ocr =~ s/\s+/ /g;
+				$ocr =~ s/^\s+|\s+$//g;
+				$ocr = substr($ocr, 0, 1800);
+			}
+		}
+	}
+	my @out;
+	my $disp = length($grab->{'display'} // '') ? " display $grab->{'display'}" : '';
+	my $dim = ($grab->{'width'} && $grab->{'height'}) ? " ($grab->{'width'}x$grab->{'height'})" : '';
+	push @out, "Screenshot$disp$dim:";
+	if (length $vision) { push @out, $vision; }
+	elsif (length $verr) { push @out, "Vision model unavailable: $verr"; }
+	else { push @out, 'Vision model returned nothing.'; }
+	push @out, "OCR text: $ocr" if length $ocr;
+	push @out, '(no OCR tool installed)' if !$ocr_ran;
+	my $text = join "\n", @out;
+	$text = substr($text, 0, 6000) . "\n... [trimmed]" if length($text) > 6000;
+	return $text;
+}
+
+# Load the JawnOS WebUI once in headless Chromium (scripts/webui_probe.js, over
+# CDP) using this machine's live box-office ticket, and report what happened:
+# final URL, title, DOM state, visible text snippet, console errors/warnings,
+# uncaught exceptions, failed requests, bad responses, and a screenshot shrunk
+# to a WebP grab. The ticket secret never leaves this sub. Never dies.
+sub coding_webui_probe {
+	my ($opt) = @_;
+	$opt = {} unless ref $opt eq 'HASH';
+	my $node = &coding_tool_which('node');
+	if (!length $node) {
+		my $cand = &subs::home('~/.local/opt/node/bin/node');
+		$node = $cand if length $cand && -x $cand;
+	}
+	return { ok => 0, error => 'node is not installed on this machine (needed for the live WebUI probe)' }
+		unless length $node;
+	my $repo = '';
+	for my $cand ( (eval { &subs::coding_repo() } // ''), &subs::home('~/jawnos') ) {
+		next unless defined $cand && length $cand;
+		if (-f "$cand/scripts/webui_probe.js") { $repo = $cand; last; }
+	}
+	return { ok => 0, error => 'scripts/webui_probe.js was not found in the repo' } unless length $repo;
+	my $path = (defined $opt->{'path'} && !ref $opt->{'path'}) ? "$opt->{'path'}" : '';
+	$path =~ s/^\s+|\s+$//g;
+	$path = '' unless $path =~ m{^/[A-Za-z0-9_\-./?=&%]*$};
+	my $url = '';
+	for my $cand ( "$repo/.shots/ticket.txt", &subs::home('~/jawnos/.shots/ticket.txt'), &subs::home('~/.local/share/jawnos/.shots/ticket.txt') ) {
+		next unless defined $cand && length $cand && -r $cand;
+		open(my $fh, '<', $cand) or next;
+		my $line = <$fh> // '';
+		close $fh;
+		$line =~ s/^\s+|\s+$//g;
+		if ($line =~ m{^(https?://\S+)}) { $url = $1; last; }
+	}
+	my $ticket = length $url ? 1 : 0;
+	if (!length $url) {
+		my $port = '3000';
+		if (open(my $cf, '<', "$repo/config.json")) {
+			local $/;
+			my $raw = <$cf> // '';
+			close $cf;
+			my $cfg = eval { decode_json($raw) };
+			$port = "$cfg->{'port'}" if ref $cfg eq 'HASH' && ($cfg->{'port'} // '') =~ /^\d+$/;
+		}
+		$url = "https://127.0.0.1:$port/manager";
+	}
+	my $wait = (defined $opt->{'wait'} && "$opt->{'wait'}" =~ /^\d+$/) ? $opt->{'wait'} + 0 : 3200;
+	$wait = 1000 if $wait < 1000;
+	$wait = 15000 if $wait > 15000;
+	my $tmp = File::Temp->newdir(CLEANUP => 1);
+	my $out = "$tmp";
+	my $run = eval {
+		&subs::subprocessor_command([ $node, "$repo/scripts/webui_probe.js", $url, $out, $path, "$wait" ], {
+			name => 'webui probe', stdout => 'capture', stderr => 'stdout', warranty => '70s',
+		}) };
+	$run = {} unless ref $run eq 'HASH';
+	my $json = '';
+	if (open(my $fh, '<:raw', "$out/probe.json")) {
+		local $/;
+		$json = <$fh> // '';
+		close $fh;
+	}
+	my $data = length $json ? eval { decode_json($json) } : undef;
+	if (ref $data ne 'HASH') {
+		my $why = $run->{'timed_out'} ? 'the probe timed out'
+			: (($run->{'output'} // $run->{'error'} // '') =~ s/\s+/ /gr);
+		$why = 'no probe result was written' unless length $why;
+		return { ok => 0, error => 'webui probe failed: ' . substr($why, 0, 500) };
+	}
+	my $image;
+	if (($data->{'screenshot'} // '') ne '' && -s $data->{'screenshot'}) {
+		$image = &coding_screen_grab({ file => $data->{'screenshot'} });
+	}
+	delete $data->{'screenshot'};
+	delete $data->{'url'};
+	return { ok => 1, data => $data, image => $image, ticket => $ticket };
+}
+
+# One diagnostic report about the JawnOS WebUI on this machine:
+#   errors (default) - recent browser JS fatals from staged_fixes, browser
+#                      error reports from the Terminal app's log, error-watch
+#                      state, and recent error-looking lines from manager.log
+#                      and pty.log;
+#   logs             - tail of manager.log and pty.log, optional "lines"/"grep";
+#   probe            - live headless Chromium load of the WebUI (path default
+#                      the ticket landing, usually /manager) with console
+#                      errors, exceptions, failed/bad requests and a screenshot.
+# Returns { ok, text, image? } or { ok => 0, error }. Never dies.
+sub coding_webui_report {
+	my ($opt) = @_;
+	$opt = {} unless ref $opt eq 'HASH';
+	my $mode = lc((defined $opt->{'mode'} && !ref $opt->{'mode'}) ? "$opt->{'mode'}" : 'errors');
+	$mode = 'errors' unless $mode =~ /^(?:errors|logs|probe)$/;
+	my $host = eval { &subs::machine_hostname() } // '';
+	my $sig = eval { &subs::agent_host_sig() } // '';
+	if ($mode eq 'probe') {
+		my $p = &coding_webui_probe($opt);
+		return { ok => 0, error => $p->{'error'} } unless $p->{'ok'};
+		my $d = $p->{'data'} || {};
+		my @out;
+		push @out, 'Live WebUI probe' . (length $host ? " on $host" : '')
+			. ($p->{'ticket'} ? ' (with the local ticket)' : ' (no ticket found; this may be the Gate page)');
+		push @out, 'URL: ' . ($d->{'finalUrl'} // '') if length($d->{'finalUrl'} // '');
+		push @out, 'Title: ' . ($d->{'title'} // '') . ' | readyState: ' . ($d->{'readyState'} // '')
+			. ' | DOM nodes: ' . ($d->{'nodes'} // 0)
+			. ' | start menu: ' . ($d->{'hasStartMenu'} ? 'yes' : 'NO');
+		my $visible = $d->{'text'} // '';
+		$visible = substr($visible, 0, 700) . '...' if length($visible) > 700;
+		push @out, 'Visible text: ' . $visible if length $visible;
+		my $errors = 0;
+		for my $pair ( [ 'Exceptions', $d->{'exceptions'} ], [ 'Console errors', $d->{'consoleErrors'} ],
+			[ 'Console warnings', $d->{'consoleWarnings'} ], [ 'Failed requests', $d->{'failedRequests'} ],
+			[ 'Bad responses', $d->{'badResponses'} ] ) {
+			my ($name, $list) = @{$pair};
+			next unless ref $list eq 'ARRAY' && @{$list};
+			$errors += scalar @{$list} unless $name eq 'Console warnings';
+			push @out, "$name (" . scalar(@{$list}) . "):";
+			my $cap = @{$list} > 12 ? 11 : $#{$list};
+			push @out, map { '  - ' . substr("$_", 0, 500) } @{$list}[0 .. $cap];
+		}
+		push @out, 'No console errors, exceptions, failed requests or bad responses.'
+			unless $errors;
+		return { ok => 1, text => join("\n", @out), image => $p->{'image'} };
+	}
+	my @out;
+	push @out, 'WebUI diagnostics on ' . (length $host ? $host : 'this machine')
+		. (length $sig ? " ($sig)" : '');
+	my $tail = sub {
+		my ($file, $wanted, $grep, $chunk) = @_;
+		$chunk ||= 65536;
+		return [] unless defined $file && -r $file;
+		my $size = -s $file;
+		open(my $fh, '<:raw', $file) or return [];
+		my $start = $size > $chunk ? $size - $chunk : 0;
+		seek($fh, $start, 0);
+		my $raw = '';
+		{ local $/; $raw = <$fh> // ''; }
+		close $fh;
+		my @lines = split /\r?\n/, $raw;
+		shift @lines if $start > 0 && @lines;
+		@lines = grep { /$grep/i } @lines if defined $grep && length $grep;
+		return [] unless @lines;
+		@lines = @lines[ -$wanted .. -1 ] if @lines > $wanted;
+		return \@lines;
+	};
+	if ($mode eq 'logs') {
+		my $lines = (defined $opt->{'lines'} && "$opt->{'lines'}" =~ /^\d+$/) ? $opt->{'lines'} + 0 : 40;
+		$lines = 10 if $lines < 10;
+		$lines = 200 if $lines > 200;
+		my $grep = (defined $opt->{'grep'} && !ref $opt->{'grep'}) ? "$opt->{'grep'}" : '';
+		$grep =~ s/^\s+|\s+$//g;
+		$grep = substr($grep, 0, 100);
+		my $found = 0;
+		for my $name ( 'manager.log', 'pty.log' ) {
+			my $path = &subs::home("~/$name");
+			my $rows = $tail->($path, $lines, length($grep) ? $grep : undef, 131072);
+			next unless @{$rows};
+			$found++;
+			push @out, "--- $name (last " . scalar(@{$rows}) . ' lines' . (length $grep ? " matching /$grep/i" : '') . ') ---';
+			push @out, map { substr($_, 0, 500) } @{$rows};
+		}
+		push @out, 'No readable manager.log or pty.log on this machine.' unless $found;
+	} else {
+		my $watch = eval { &subs::setting_grabber({ app => 'mail', setting => 'error_watch' }) } // '';
+		push @out, 'Error watch: ' . (($watch eq 'on') ? 'on' : 'off (browser fatals are only recorded while it is on)');
+		my $rows = eval {
+			&subs::db_query("select source, sample, tally, status, coalesce(last_seen, server_time, '') as seen from staged_fixes where source = 'js' order by cast(coalesce(last_seen, server_time, '0') as integer) desc limit 12")->hashes
+		} || [];
+		if (@{$rows}) {
+			push @out, 'Recent browser JS fatals (staged_fixes, source=js): ' . scalar(@{$rows});
+			foreach my $row ( @{$rows} ) {
+				my $sample = $row->{'sample'} // '';
+				$sample =~ s/\s+/ /g;
+				$sample = substr($sample, 0, 500);
+				push @out, '  - [' . ($row->{'status'} // '?') . ', x' . ($row->{'tally'} // 1) . '] ' . $sample;
+			}
+		}
+		else {
+			push @out, 'No browser JS fatals recorded in staged_fixes (source=js).';
+		}
+		my $term_raw = eval { &subs::setting_grabber({ app => 'terminal', setting => 'errors' }) } // '';
+		my $term = length "$term_raw" ? eval { decode_json("$term_raw") } : undef;
+		if (ref $term eq 'ARRAY' && @{$term}) {
+			my @recent = @{$term}[ (@{$term} > 10 ? scalar(@{$term}) - 10 : 0) .. $#{$term} ];
+			push @out, 'Recent Terminal browser error reports (' . scalar(@recent) . ' of ' . scalar(@{$term}) . '):';
+			foreach my $e ( @recent ) {
+				next unless ref $e eq 'HASH';
+				my $msg = $e->{'msg'} // $e->{'message'} // '';
+				$msg =~ s/\s+/ /g;
+				push @out, '  - ' . ($e->{'code'} // 'browser') . ': ' . substr($msg, 0, 400);
+			}
+		}
+		my $err_re = qr/(?:error|fatal|warn|exception|uncaught|failed|traceback)/i;
+		for my $name ( 'manager.log', 'pty.log' ) {
+			my $path = &subs::home("~/$name");
+			my $lines = $tail->($path, 12, $err_re, 131072);
+			next unless @{$lines};
+			push @out, "--- $name, recent error-like lines (last " . scalar(@{$lines}) . ') ---';
+			push @out, map { substr($_, 0, 400) } @{$lines};
+		}
+	}
+	my $text = join "\n", @out;
+	$text = substr($text, 0, 7000) . "\n... [trimmed]" if length($text) > 7000;
+	return { ok => 1, text => $text };
+}
 
 sub coding_terminal_destructive {
 	my ($command) = @_;
@@ -1057,7 +1457,7 @@ sub coding_task_phase {
 # The verbs a phase offers, in the order the prompt has always listed them.
 # Read runs keep every investigation and check tool; the write and ship set
 # appears only when the task asks for a change. `terminal` is off-access only.
-our @CODING_VERB_ORDER = qw(list read grep git tests_for test locate help semantic write patch run terminal agent bump commit learn say done);
+our @CODING_VERB_ORDER = qw(list read grep git tests_for test locate help semantic write patch run terminal screen webui agent bump commit learn say done);
 our @CODING_READ_VERBS = qw(list read grep git tests_for test locate help semantic run say done);
 our @CODING_WRITE_VERBS = qw(write patch agent bump commit learn);
 
@@ -1068,6 +1468,8 @@ sub coding_tool_offers {
 	my %offer = map { $_ => 1 } @CODING_READ_VERBS;
 	if ($phase eq 'write') { $offer{$_} = 1 for @CODING_WRITE_VERBS; }
 	$offer{'terminal'} = 1 if $access eq 'off' || $access eq 'guard';
+	$offer{'screen'} = 1 if $access eq 'off' || $access eq 'guard';
+	$offer{'webui'} = 1 if $access eq 'off' || $access eq 'guard';
 	return \%offer;
 }
 
@@ -2112,7 +2514,7 @@ sub coding_batch_validate {
 	}
 	my %ok = $child
 		? map { $_ => 1 } qw(list read)
-		: map { $_ => 1 } qw(list read grep git tests_for locate help semantic run terminal write patch test);
+		: map { $_ => 1 } qw(list read grep git tests_for locate help semantic run terminal screen webui write patch test);
 	# The names this batch has located so far: seeded from the run, then each
 	# locate item in order, so [locate X, grep X] is allowed while a bare
 	# grep X is not.
@@ -2128,7 +2530,7 @@ sub coding_batch_validate {
 			unless length $verb;
 		return (undef, $child
 			? "batch item " . ($i + 1) . " ($verb): a subagent batch may carry only list and read; drop $verb or send an allowed verb alone"
-			: "batch item " . ($i + 1) . " ($verb) cannot batch; batch only list, read, grep, git, tests_for, locate, help, semantic, run, terminal, write, patch, test - send $verb alone next turn")
+			: "batch item " . ($i + 1) . " ($verb) cannot batch; batch only list, read, grep, git, tests_for, locate, help, semantic, run, terminal, screen, webui, write, patch, test - send $verb alone next turn")
 			unless $ok{$verb};
 		if (!$child && $verb eq 'locate') {
 			my $name = $sub->{'name'} // '';

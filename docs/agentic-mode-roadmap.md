@@ -695,6 +695,24 @@ been exercised. Before this is called done, in the real JawnOS WebUI:
   the way to another machine (an `ssh` command is the fallback), and a subagent
   never gets a shell.
 
+- 2026-12-15 — Diagnostics and remote console. The Coding agent gains two
+  read-only verbs in Guard/Off: `screen` (capture the local display or a named
+  peer's, shrink to WebP, answer a question through the Vision role
+  `visual_assistant` plus tesseract OCR) and `webui` (`errors` reads browser JS
+  fatals in `staged_fixes`, Terminal browser error reports and error-like lines
+  from `manager.log`/`pty.log`; `logs` tails both logs with `lines`/`grep`;
+  `probe` loads the WebUI in headless Chromium via `scripts/webui_probe.js`
+  with the local ticket, reporting title, DOM state, visible text, console
+  errors/warnings, exceptions, failed/bad requests, and a described
+  screenshot). `terminal`'s `"host"` no longer refuses a peer: a known
+  remote_machines signatorial runs the command on that machine's own shell over
+  the signed agent-host rail (`/manager/agent/host/exec`), carrying the same
+  access mode and Guard confirmation, with `/manager/agent/host/screen` and
+  `/manager/agent/host/webui` backing the other two (`@gb::coding_tools` now
+  has 21 rows; routes 41217–41219). Sandbox still refuses all three; a
+  destructive remote command in Guard is staged on the caller before anything
+  is forwarded; a peer failure is named rather than hidden (`t/1364`).
+
   The tool list is also gated by the task's **phase**: a read-only ask (and the
   first half of the prompt) offers the investigation and check verbs only, while
   a write task adds `write`, `patch`, `agent`, `bump`, `commit` and `learn`. The

@@ -1,0 +1,420 @@
+# tests-for: lib/JawnOS/Domain/Coding.pm lib/JawnOS/Manager/Part29.pm lib/JawnOS/Controller/manager_agent_host.pm lib/JawnOS/Routes/manager_agent_host.pm lib/JawnOS/Domain/Loader.pm perl/gb/03_engines_and_tools.pl perl/gb/coding_tools.jawncode perl/gb/coding_tools_generated.pl perl/help.pl scripts/webui_probe.js docs/AGENTS-agents.md docs/AGENTS-web.md docs/jawncode.md docs/agentic-mode-roadmap.md t/1193-agent-host.t t/1259-jawncode-coding-tools-flip.t t/1363-coding-access.t
+# covers:    The Coding agent's diagnostic verbs and the peer half of remote
+#            console access. screen captures the display (local or a named peer)
+#            and answers a question about it with the Vision role plus OCR;
+#            webui reads browser JS fatals, error reports and log tails, or loads
+#            the WebUI in headless Chromium for a live probe with console errors
+#            and a described screenshot. terminal's "host" now runs on a known
+#            remote machine over the signed agent-host rail (/exec), keeping the
+#            Guard confirmation for destructive commands; /screen and /webui are
+#            the same rail for screenshots and WebUI diagnostics. Sandbox is
+#            refused for all three; the tools are only offered in Guard/Off.
+
+use strict;
+use warnings;
+no warnings 'once';
+use utf8;
+
+use FindBin;
+use lib "$FindBin::Bin/lib", "t/lib", "$FindBin::Bin/../lib";
+use File::Path qw(make_path);
+use File::Slurp qw(read_file write_file);
+use File::Temp qw(tempdir);
+use Mojo::JSON qw(decode_json encode_json);
+use Test::More;
+
+my $root = "$FindBin::Bin/..";
+
+require JawnOS::Domain::Coding;
+require JawnOS::Domain::Loader;
+require JawnOS::Domain::AgentHost;
+require JawnOS::Domain::Render;
+require './perl/gb/03_engines_and_tools.pl';
+require './perl/help.pl';
+require "$root/lib/JawnOS/Manager/Part29.pm";
+
+&subs::preload('coding_repo');
+&subs::preload('home');
+
+{
+	no warnings 'redefine';
+	*Manager::coding_path = sub { &subs::coding_path(@_) };
+	*Manager::coding_repo = sub { &subs::coding_repo(@_) };
+}
+
+sub act {
+	my ($action, $opt) = @_;
+	return Manager::coding_execute(undef, $action, {}, $opt);
+}
+
+package TestRows;
+sub new { my ($class, $rows) = @_; return bless { rows => $rows }, $class; }
+sub hashes { my $self = shift; return $self->{'rows'}; }
+package main;
+
+sub with_peer {
+	my (%opt) = @_;
+	no warnings 'redefine';
+	local *subs::db_select = sub {
+		my ($table, $cols, $where) = @_;
+		my @rows;
+		if ($table eq 'remote_machines') {
+			my $want = ref $where eq 'HASH' ? ($where->{'signatorial'} // '') : '';
+			@rows = ( { signatorial => 'peer-one', manager => 'https://peer.example' } )
+				if !length $want || $want eq 'peer-one';
+		}
+		return TestRows->new([ @rows ]);
+	};
+	local *subs::agent_host_sig = sub { 'this-box' };
+	local *subs::agent_host_forward = $opt{'forward'} if $opt{'forward'};
+	local *subs::coding_repo = sub { $root };
+	local *Manager::coding_repo = sub { $root };
+	return;
+}
+
+# --- the registry, prompt and offers -----------------------------------------
+subtest 'screen and webui are coding verbs offered only with a shell' => sub {
+	for my $name (qw(screen webui)) {
+		my ($row) = grep { ($_->{'name'} // '') eq $name } @gb::coding_tools;
+		ok(ref $row eq 'HASH', "$name has a row in \@gb::coding_tools");
+		my $ex = eval { decode_json($row->{'example'}) };
+		is(ref $ex eq 'HASH' ? ($ex->{'action'} // '') : '', $name, "$name has a valid JSON example");
+		is_deeply($row->{'surfaces'}, ['coding'], "$name is offered on the coding surface only");
+	}
+	my $sandbox = help::coding_prompt('sandbox');
+	unlike($sandbox, qr/\{"action":"screen"/, 'sandbox does not list screen');
+	unlike($sandbox, qr/\{"action":"webui"/, 'sandbox does not list webui');
+	my $guard = help::coding_prompt('guard');
+	like($guard, qr/\{"action":"screen"/, 'guard lists screen');
+	like($guard, qr/\{"action":"webui"/, 'guard lists webui');
+	like($guard, qr/known remote machine/, 'guard explains the remote host parameter');
+	my $off = help::coding_prompt('off');
+	like($off, qr/\{"action":"screen"/, 'off lists screen');
+	like($off, qr/\{"action":"webui"/, 'off lists webui');
+	unlike(help::coding_propose_prompt(), qr/\{"action":"(?:screen|webui)"/,
+		'the error watch never offers screen or webui');
+
+	for my $verb (qw(screen webui)) {
+		is(&subs::coding_tool_offered($verb, 'sandbox', 'write'), 0, "$verb is not offered in sandbox");
+		is(&subs::coding_tool_offered($verb, 'guard', 'read'), 1, "$verb is offered in guard read");
+		is(&subs::coding_tool_offered($verb, 'off', 'write'), 1, "$verb is offered in off write");
+	}
+};
+
+subtest 'host resolution: local, this machine, a known peer, or refused' => sub {
+	local *subs::db_select = sub {
+		my ($table, $cols, $where) = @_;
+		my $want = ref $where eq 'HASH' ? ($where->{'signatorial'} // '') : '';
+		my @rows = ( { signatorial => 'peer-one', manager => 'https://peer.example' } ) if $want eq 'peer-one';
+		return TestRows->new([ @rows ]);
+	};
+	local *subs::agent_host_sig = sub { 'this-box' };
+	is_deeply([ &subs::coding_host_peer('') ], [ 'local', '' ], 'empty host is local');
+	is_deeply([ &subs::coding_host_peer('local') ], [ 'local', '' ], 'the word local is local');
+	is_deeply([ &subs::coding_host_peer('this-box') ], [ 'local', '' ], 'this machine signatorial is local');
+	is_deeply([ &subs::coding_host_peer('peer-one') ], [ 'peer-one', '' ], 'a known peer is returned');
+	my ($host, $err) = &subs::coding_host_peer('nope');
+	is($host, '', 'an unknown host is refused');
+	like($err, qr/unknown host nope/, 'and the error names it');
+};
+
+# --- sandbox refuses all three ----------------------------------------------
+subtest 'the executor refuses screen, webui and terminal in sandbox' => sub {
+	like(act({ action => 'screen' }), qr/^refused:.*Sandbox/, 'screen is refused in sandbox');
+	like(act({ action => 'webui' }), qr/^refused:.*Sandbox/, 'webui is refused in sandbox');
+	like(act({ action => 'terminal', command => 'ls' }), qr/^refused:.*Sandbox/, 'terminal is refused in sandbox');
+};
+
+# --- remote console over the peer rail --------------------------------------
+subtest 'terminal with a remote host forwards to /manager/agent/host/exec' => sub {
+	my @calls;
+	{
+		no warnings 'redefine';
+		local *subs::db_select = sub {
+			my ($table, $cols, $where) = @_;
+			my $want = ref $where eq 'HASH' ? ($where->{'signatorial'} // '') : '';
+			my @rows = ( { signatorial => 'peer-one', manager => 'https://peer.example' } ) if $want eq 'peer-one';
+			return TestRows->new([ @rows ]);
+		};
+		local *subs::agent_host_sig = sub { 'this-box' };
+		local *subs::agent_host_forward = sub {
+			my ($host, $method, $path, $params, $opts) = @_;
+			push @calls, [ $host, $method, $path, $params, $opts ];
+			return { ok => 1, output => "remote-hi\n" };
+		};
+		local *subs::run_command = sub { die 'local shell must not run for a remote host' };
+		local *subs::coding_repo = sub { $root };
+		local *Manager::coding_repo = sub { $root };
+
+		my $out = act({ action => 'terminal', command => 'hostname; sqlite3 ~/jawnos/database/jawnos.db ".tables"',
+			host => 'peer-one', timeout => 25 }, { access => 'off' });
+		is($out, "remote-hi\n", 'the remote output comes back');
+		is(scalar @calls, 1, 'one peer call was made');
+		is($calls[0][0], 'peer-one', 'to the named host');
+		is($calls[0][1], 'post', 'as a POST');
+		is($calls[0][2], '/manager/agent/host/exec', 'on the exec route');
+		is($calls[0][3]{'command'}, 'hostname; sqlite3 ~/jawnos/database/jawnos.db ".tables"', 'with the command');
+		is($calls[0][3]{'timeout'}, 25, 'the timeout');
+		is($calls[0][3]{'access'}, 'off', 'the access mode');
+		is($calls[0][3]{'confirmed'}, 0, 'and the confirmation flag');
+
+		@calls = ();
+		like(act({ action => 'terminal', command => 'rm -rf build', host => 'peer-one' }, { access => 'guard' }),
+			qr/^refused: that command could deletes files/, 'a destructive remote command still stages in guard');
+		is(scalar @calls, 0, 'and nothing is forwarded before the yes');
+
+		act({ action => 'terminal', command => 'rm -rf build', host => 'peer-one' },
+			{ access => 'guard', confirmed => 1 });
+		is($calls[0][3]{'confirmed'}, 1, 'an approved remote command forwards confirmed');
+
+		like(act({ action => 'terminal', command => 'ls', host => 'nope' }, { access => 'off' }),
+			qr/^refused: unknown host/, 'an unknown host is refused');
+	}
+	# A peer transport failure is reported, not hidden.
+	{
+		no warnings 'redefine';
+		local *subs::db_select = sub {
+			my ($table, $cols, $where) = @_;
+			my $want = ref $where eq 'HASH' ? ($where->{'signatorial'} // '') : '';
+			my @rows = ( { signatorial => 'peer-one', manager => 'https://peer.example' } ) if $want eq 'peer-one';
+			return TestRows->new([ @rows ]);
+		};
+		local *subs::agent_host_sig = sub { 'this-box' };
+		local *subs::agent_host_forward = sub { { error => 'the peer did not answer' } };
+		like(act({ action => 'terminal', command => 'ls', host => 'peer-one' }, { access => 'off' }),
+			qr/^refused: remote console on peer-one failed: the peer did not answer/,
+			'a peer failure is named');
+	}
+};
+
+# --- screen and webui execution ---------------------------------------------
+subtest 'screen captures locally or on a peer and describes the picture' => sub {
+	my $grab = { ok => 1, mime => 'image/webp', data => 'U0NSRUVO', bytes => 7, width => 800, height => 600, display => ':0' };
+	my @desc;
+	{
+		no warnings 'redefine';
+		local *subs::coding_host_peer = sub { ('local', '') };
+		local *subs::coding_screen_grab = sub { my ($o) = @_; push @desc, [ 'grab', $o ]; return $grab; };
+		local *subs::coding_screen_describe = sub { my ($g, $o) = @_; push @desc, [ 'describe', $o ]; return "I see the Manager page with a red error toast."; };
+		my $out = act({ action => 'screen', question => 'what is wrong?', display => ':1' }, { access => 'off' });
+		is($desc[0][0], 'grab', 'the local screen is captured');
+		is($desc[0][1]{'display'}, ':1', 'with the requested display');
+		is($desc[1][0], 'describe', 'and described');
+		is($desc[1][1]{'question'}, 'what is wrong?', 'with the question');
+		like($out, qr/^Host: local \(this machine\)\n/, 'the host is named');
+		like($out, qr/red error toast/, 'the vision answer is the observation');
+	}
+	{
+		my @calls;
+		no warnings 'redefine';
+		local *subs::coding_host_peer = sub { ('peer-one', '') };
+		local *subs::agent_host_forward = sub {
+			my ($host, $method, $path, $params) = @_;
+			push @calls, [ $host, $path, $params ];
+			return $grab;
+		};
+		local *subs::coding_screen_describe = sub { return 'Peer screen shows the IDE window.'; };
+		my $out = act({ action => 'screen', host => 'peer-one' }, { access => 'guard' });
+		is($calls[0][0], 'peer-one', 'screen asks the named peer');
+		is($calls[0][1], '/manager/agent/host/screen', 'on the screen route');
+		like($out, qr/^Host: peer-one\n/, 'the peer is named');
+		like($out, qr/Peer screen shows/, 'and its picture is described');
+	}
+	{
+		no warnings 'redefine';
+		local *subs::coding_host_peer = sub { ('local', '') };
+		local *subs::coding_screen_grab = sub { { ok => 0, error => 'no X display' } };
+		like(act({ action => 'screen' }, { access => 'off' }), qr/^screen capture failed: no X display/,
+			'a capture failure is reported');
+	}
+};
+
+subtest 'webui reports errors, logs, and a live probe on local or peer' => sub {
+	my @calls;
+	{
+		no warnings 'redefine';
+		local *subs::coding_host_peer = sub { ('local', '') };
+		local *subs::coding_webui_report = sub {
+			my ($p) = @_;
+			push @calls, $p;
+			return { ok => 1, text => 'Error watch: off' };
+		};
+		my $out = act({ action => 'webui' }, { access => 'off' });
+		is($calls[0]{'mode'}, 'errors', 'errors is the default mode');
+		is($out, 'Error watch: off', 'the local report is returned');
+	}
+	{
+		my @fwd;
+		no warnings 'redefine';
+		local *subs::coding_host_peer = sub { ('peer-one', '') };
+		local *subs::agent_host_forward = sub {
+			my ($host, $method, $path, $params) = @_;
+			push @fwd, [ $host, $path, $params ];
+			return {
+				ok => 1,
+				text => 'Live WebUI probe on peer: Title: Dev | start menu: yes',
+				image => { ok => 1, mime => 'image/webp', data => 'U0NSRUVO', bytes => 7, width => 640, height => 400 },
+			};
+		};
+		local *subs::coding_screen_describe = sub {
+			my ($g, $o) = @_;
+			return 'The page shows the Notes window with an empty list.';
+		};
+		my $out = act({ action => 'webui', mode => 'probe', path => '/manager/notes', question => 'is the list empty?', host => 'peer-one' },
+			{ access => 'off' });
+		is($fwd[0][0], 'peer-one', 'webui asks the named peer');
+		is($fwd[0][1], '/manager/agent/host/webui', 'on the webui route');
+		is($fwd[0][2]{'mode'}, 'probe', 'with the mode');
+		is($fwd[0][2]{'path'}, '/manager/notes', 'and the path');
+		like($out, qr/^Host: peer-one\n/, 'the peer is named');
+		like($out, qr/Title: Dev/, 'the probe report is included');
+		like($out, qr/WebUI page screenshot:\nThe page shows the Notes window/, 'and the screenshot is described');
+	}
+	{
+		no warnings 'redefine';
+		local *subs::coding_host_peer = sub { ('peer-one', '') };
+		local *subs::agent_host_forward = sub { { ok => 0, error => 'the peer refused this machine (HTTP 403)' } };
+		like(act({ action => 'webui', host => 'peer-one' }, { access => 'off' }),
+			qr/^webui diagnostics failed on peer-one: the peer refused this machine/,
+			'a peer failure is named');
+	}
+};
+
+# --- screen description: Vision role + OCR fallback --------------------------
+subtest 'screen describe sends the image to the Vision role and adds OCR' => sub {
+	my $grab = { ok => 1, mime => 'image/webp', data => 'U0NSRUVO', bytes => 7, width => 1280, height => 720, display => ':0' };
+	my @msgs;
+	no warnings 'redefine';
+	local *subs::ai_chat_role = sub {
+		my ($role, $messages, $thinking) = @_;
+		push @msgs, [ $role, $messages ];
+		return ('The Manager page shows a red toast saying Save failed.', undef);
+	};
+	local *subs::ai_role_thinking_effective = sub { '' };
+	local *subs::coding_tool_which = sub { '' };
+	my $text = &subs::coding_screen_describe($grab, { question => 'what does the toast say?' });
+	like($text, qr/^Screenshot display :0 \(1280x720\):/, 'the screen and size head the answer');
+	like($text, qr/red toast saying Save failed/, 'the Vision answer is included');
+	like($text, qr/\(no OCR tool installed\)/, 'and OCR absence is noted');
+	is($msgs[0][0], 'visual_assistant', 'the Vision role is asked');
+	my ($user) = grep { ($_->{'role'} // '') eq 'user' } @{ $msgs[0][1] };
+	is($user->{'content'}, 'what does the toast say?', 'the question is the prompt');
+	my ($img) = @{ $user->{'images'} || [] };
+	is($img->{'mime'}, 'image/webp', 'the WebP grab rides as an image part');
+	is($img->{'data'}, 'U0NSRUVO', 'with the base64 bytes');
+};
+
+# --- webui report: errors, logs, probe formatting ----------------------------
+subtest 'webui report reads staged fatals, terminal errors, logs and probe data' => sub {
+	my $tmp = tempdir(CLEANUP => 1);
+	write_file("$tmp/manager.log", join("\n",
+		"info normal line",
+		"ERROR something exploded in the manager",
+		"warn a warning line",
+		"fatal a fatal line") . "\n");
+	write_file("$tmp/pty.log", "uncaught exception from the shell\nnormal pty line\n");
+	no warnings 'redefine';
+	local *subs::home = sub { my ($p) = @_; $p =~ s{^~}{$tmp}; return $p; };
+	local *subs::machine_hostname = sub { 'test-box' };
+	local *subs::agent_host_sig = sub { 'sig-test' };
+	local *subs::setting_grabber = sub {
+		my ($o) = @_;
+		return 'on' if ($o->{'setting'} // '') eq 'error_watch';
+		return encode_json([ { code => 'browser', msg => 'TypeError: x is undefined' } ])
+			if ($o->{'app'} // '') eq 'terminal' && ($o->{'setting'} // '') eq 'errors';
+		return '';
+	};
+	local *subs::db_query = sub {
+		return TestRows->new([ { source => 'js', sample => 'JavaScript error on page /manager: boom', tally => 3, status => 'new' } ]);
+	};
+
+	my $errors = &subs::coding_webui_report({ mode => 'errors' });
+	ok($errors->{'ok'}, 'errors report ok');
+	like($errors->{'text'}, qr/Error watch: on/, 'names the watch state');
+	like($errors->{'text'}, qr/Recent browser JS fatals .*1/, 'lists staged browser JS fatals');
+	like($errors->{'text'}, qr/JavaScript error on page \/manager: boom/, 'with the sample');
+	like($errors->{'text'}, qr/\[new, x3\]/, 'and the tally');
+	like($errors->{'text'}, qr/TypeError: x is undefined/, 'lists Terminal browser error reports');
+	like($errors->{'text'}, qr/ERROR something exploded in the manager/, 'includes manager.log error lines');
+	like($errors->{'text'}, qr/uncaught exception from the shell/, 'includes pty.log error lines');
+
+	my $logs = &subs::coding_webui_report({ mode => 'logs', lines => 2, grep => 'warn|fatal' });
+	ok($logs->{'ok'}, 'logs report ok');
+	like($logs->{'text'}, qr/matching \/warn\|fatal\/i/, 'names the grep filter');
+	like($logs->{'text'}, qr/warn a warning line/, 'keeps matching lines');
+	unlike($logs->{'text'}, qr/info normal line/, 'drops non-matching lines');
+	like($logs->{'text'}, qr/--- manager\.log/, 'names the log file');
+
+	no warnings 'redefine';
+	local *subs::coding_webui_probe = sub {
+		return {
+			ok => 1, ticket => 1, image => { ok => 1, mime => 'image/webp', data => 'QQ==', bytes => 1, width => 10, height => 10 },
+			data => {
+				ok => 1, finalUrl => 'https://127.0.0.1:3001/manager', title => 'Dev', readyState => 'complete',
+				nodes => 1200, hasStartMenu => 1, text => 'Balanced ... Notes',
+				consoleErrors => [ 'TypeError: bad thing' ], consoleWarnings => [],
+				exceptions => [], failedRequests => [ 'net::ERR_FAILED https://x/y.js' ], badResponses => [ '500 GET /manager/x' ],
+			},
+		};
+	};
+	my $probe = &subs::coding_webui_report({ mode => 'probe', path => '/manager' });
+	ok($probe->{'ok'}, 'probe report ok');
+	like($probe->{'text'}, qr/Live WebUI probe on test-box \(with the local ticket\)/, 'names the machine and ticket');
+	like($probe->{'text'}, qr/Title: Dev \| readyState: complete \| DOM nodes: 1200 \| start menu: yes/, 'summarises the page');
+	like($probe->{'text'}, qr/Console errors \(1\):\n  - TypeError: bad thing/, 'lists console errors');
+	like($probe->{'text'}, qr/Failed requests \(1\):\n  - net::ERR_FAILED/, 'lists failed requests');
+	like($probe->{'text'}, qr/Bad responses \(1\):\n  - 500 GET \/manager\/x/, 'lists bad responses');
+	ok(ref $probe->{'image'} eq 'HASH' && $probe->{'image'}{'ok'}, 'the screenshot grab rides along');
+};
+
+subtest 'webui probe loads the ticket, calls the Node probe, and never returns the secret' => sub {
+	my $repo = tempdir(CLEANUP => 1);
+	my $home = tempdir(CLEANUP => 1);
+	make_path("$repo/scripts", "$repo/.shots");
+	write_file("$repo/scripts/webui_probe.js", "// fixture\n");
+	write_file("$repo/.shots/ticket.txt", "https://127.0.0.1:3000/box_office/abc?s=TOPSECRET\n");
+	my $secret = 'TOPSECRET';
+	my @argv;
+	no warnings 'redefine';
+	local *subs::coding_repo = sub { $repo };
+	local *subs::home = sub { my ($p) = @_; $p =~ s{^~}{$home}; return $p; };
+	local *subs::coding_tool_which = sub { my ($n) = @_; return "/usr/bin/$n" if $n eq 'node'; return ''; };
+	local *subs::subprocessor_command = sub {
+		my ($cmd, $params) = @_;
+		@argv = @{$cmd};
+		my $out = $cmd->[3];
+		my $shot = "$out/screenshot.png";
+		write_file($shot, 'PNGDATA');
+		write_file("$out/probe.json", encode_json({
+			ok => 1, url => $secret, origin => 'https://127.0.0.1:3000', finalUrl => 'https://127.0.0.1:3001/manager',
+			title => 'Dev', readyState => 'complete', nodes => 10, hasStartMenu => 1, text => 'hi',
+			consoleErrors => [], consoleWarnings => [], exceptions => [], failedRequests => [], badResponses => [],
+			screenshot => $shot,
+		}));
+		return { ok => 1, output => '' };
+	};
+	local *subs::coding_screen_grab = sub {
+		my ($o) = @_;
+		return { ok => 1, mime => 'image/webp', data => 'V0VCUA==', bytes => 4, width => 50, height => 40 } if ($o->{'file'} // '') ne '';
+		return { ok => 0, error => 'unexpected grab' };
+	};
+	my $p = &subs::coding_webui_probe({ path => '/manager/notes' });
+	ok($p->{'ok'}, 'the probe succeeds');
+	is($argv[0], '/usr/bin/node', 'node runs the probe');
+	like($argv[1], qr{scripts/webui_probe\.js$}, 'the checked-in script');
+	like($argv[2], qr{/box_office/}, 'with the ticket URL');
+	is($argv[4], '/manager/notes', 'and the requested path');
+	unlike(encode_json($p), qr/\Q$secret\E/, 'the ticket secret is not echoed in the result');
+	ok(ref $p->{'image'} eq 'HASH' && $p->{'image'}{'ok'}, 'the screenshot is shrunk to a grab');
+	is($p->{'data'}{'title'}, 'Dev', 'the probe data is returned');
+};
+
+# --- the real script is syntactically valid Node -----------------------------
+subtest 'webui_probe.js parses with node when node is installed' => sub {
+	my $node = &subs::coding_tool_which('node');
+	plan skip_all => 'node is not installed' unless length $node;
+	my $rc = system($node, '--check', "$root/scripts/webui_probe.js");
+	is($rc, 0, 'scripts/webui_probe.js passes node --check');
+};
+
+done_testing();

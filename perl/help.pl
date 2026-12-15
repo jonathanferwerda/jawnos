@@ -8131,9 +8131,11 @@ TXT
 	# The batch paragraph's "send these alone" list is built from the offer, so
 	# it names no tool this run cannot use.
 	my @alone = grep { $offer->{$_} } qw(patch write run test say done agent terminal commit bump learn);
+	my @diag_batch = grep { $offer->{$_} } qw(screen webui);
 	$rules .= "- Batch by default: gather every independent read the next step needs into\n"
 		. "  one turn - reply {\"actions\":[{...},{...}]} with up to 6 read-only actions\n"
 		. "  (list, read, grep, git, tests_for, locate, help"
+		. (@diag_batch ? ', ' . join(', ', @diag_batch) : '')
 		. ($sem_on ? ",\n  semantic when the index is enabled" : '') . ") and the answers come back together,\n"
 		. "  labelled [1/N], [2/N]. For example\n"
 		. "  {\"actions\":[{\"action\":\"read\",\"path\":\"lib/JawnOS/Domain/Coding.pm\",\"symbol\":\"coding_read_range\"},{\"action\":\"locate\",\"name\":\"coding_batch_validate\",\"body\":true}]}\n"
@@ -8254,10 +8256,11 @@ TXT
 			. "  still stages. For a narrow, known target the repo tools stay cheaper. For a\n"
 			. "  database repair use the repo's repair scripts or the app's own routes first,\n"
 			. "  and raw sqlite3 is a confirmed last resort followed by a re-read. The shell runs\n"
-			. "  where the conversation runs; to work on another machine move the conversation\n"
-			. "  there with the host picker, and use ssh only as the fallback. Never print a\n"
-			. "  secret (a key, a token, a password); the record masks them, and so must your\n"
-			. "  answer.\n";
+			. "  local (where the conversation runs) unless you pass \"host\" naming a known remote\n"
+			. "  machine: the command then runs on that machine's own shell, under this same Guard\n"
+			. "  (a destructive remote command stages here for the person's yes before anything\n"
+			. "  is sent). Never print a secret (a key, a token, a password); the record masks\n"
+			. "  them, and so must your answer.\n";
 	}
 	elsif ($access eq 'off') {
 		$rules .= "- Access is Off in this conversation: the terminal runs any command without\n"
@@ -8267,8 +8270,21 @@ TXT
 			. "  survey: chain independent reads with `;` or `&&` (`rg -n 'x' lib perl; sed -n\n"
 			. "  '1,80p' path; git log --oneline -5`). That replaces several turns, so for a\n"
 			. "  broad first look prefer one shell command over a list of separate reads. The\n"
-			. "  shell runs where the conversation runs; to work on another machine move the\n"
-			. "  conversation there with the host picker, and use ssh only as the fallback.\n";
+			. "  shell runs local (where the conversation runs) unless you pass \"host\" naming a\n"
+			. "  known remote machine; then it runs on that machine's shell, with no guard there\n"
+			. "  either.\n";
+	}
+	if ($access eq 'off' || $access eq 'guard') {
+		$rules .= "- Diagnosing what is on a screen or in the JawnOS WebUI: use screen to see the\n"
+			. "  actual display (pass \"host\" for another machine, \"question\" to ask about it) and\n"
+			. "  webui to inspect the WebUI: mode errors (default) lists browser JS fatals, browser\n"
+			. "  error reports and error lines from manager.log/pty.log; mode logs tails those\n"
+			. "  logs (lines, grep); mode probe loads the WebUI in headless Chromium with the\n"
+			. "  local ticket and reports title, DOM state, visible text, console errors, failed\n"
+			. "  requests and a described screenshot (path, question). Both take \"host\" naming a\n"
+			. "  known remote machine. For a WebUI problem start with webui (errors) and screen\n"
+			. "  on the machine where it is misbehaving; a remote machine's own logs, database and\n"
+			. "  display are reached by naming it in \"host\", not by moving the conversation.\n";
 	}
 	else {
 		$rules .= "- Access is Sandbox in this conversation: there is no shell. Only the verbs\n"
