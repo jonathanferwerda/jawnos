@@ -1,6 +1,7 @@
 {
   "id": "froggoli",
   "name": "Froggoli",
+  "style": "raster",
   "default_outfit": "plain",
   "role": "quick errands, reminders, and getting a small thing done now",
   "voice": {
@@ -22,10 +23,6 @@
       }
     ]
   },
-  "mouth_cx": 93,
-  "mouth_cy": 170,
-  "mouth_fill": "#241016",
-  "mouth_style": "dark",
   "palette": {
     "body": "#7cbf3f",
     "skin": "#dceb96",
@@ -33,38 +30,76 @@
     "sclera": "#ffffff",
     "accent": "#2f7d8c"
   },
-  "body_path": "M 100 54 C 70 54 48 78 42 112 C 37 144 40 176 50 200 C 60 222 78 232 100 232 C 122 232 140 222 150 200 C 160 176 163 144 158 112 C 152 78 130 54 100 54 Z",
-  "decor_back": "<g stroke='#141414' stroke-width='2.6' stroke-linejoin='round'><ellipse cx='39' cy='196' rx='15' ry='23' transform='rotate(16 39 196)' fill='#6fae38'/><ellipse cx='161' cy='196' rx='15' ry='23' transform='rotate(-16 161 196)' fill='#6fae38'/><path d='M 28 182 C 34 190 36 200 34 210' fill='none' stroke='#5aa832' stroke-width='2.2' stroke-linecap='round'/><path d='M 172 182 C 166 190 164 200 166 210' fill='none' stroke='#5aa832' stroke-width='2.2' stroke-linecap='round'/></g>",
-  "decor": "<defs><clipPath id='froggoli-body-clip'><path d='M 100 54 C 70 54 48 78 42 112 C 37 144 40 176 50 200 C 60 222 78 232 100 232 C 122 232 140 222 150 200 C 160 176 163 144 158 112 C 152 78 130 54 100 54 Z'/></clipPath><radialGradient id='froggoli-belly' cx='0.5' cy='0.55' r='0.65'><stop offset='0' stop-color='#f2f0b4'/><stop offset='0.65' stop-color='#d8de7e'/><stop offset='1' stop-color='#c2d468' stop-opacity='0'/></radialGradient></defs><g clip-path='url(#froggoli-body-clip)' mask='url(#thejawn-mouth-mask)'><ellipse cx='95' cy='186' rx='43' ry='46' fill='url(#froggoli-belly)'/><g fill='#5aa832' opacity='0.55'><ellipse cx='50' cy='134' rx='8' ry='11' transform='rotate(14 50 134)'/><ellipse cx='142' cy='130' rx='7' ry='10' transform='rotate(-14 142 130)'/><ellipse cx='56' cy='178' rx='6' ry='8' transform='rotate(10 56 178)'/><ellipse cx='136' cy='182' rx='6' ry='8' transform='rotate(-10 136 182)'/><ellipse cx='130' cy='86' rx='6' ry='4.5' transform='rotate(18 130 86)'/><ellipse cx='60' cy='90' rx='5.5' ry='4' transform='rotate(-18 60 90)'/></g><ellipse cx='86' cy='102' rx='15' ry='16' fill='#cfe68e' opacity='0.55'/><ellipse cx='104' cy='102' rx='15' ry='16' fill='#cfe68e' opacity='0.55'/><ellipse cx='95' cy='192' rx='16' ry='6' fill='#f2e6a0' opacity='0.45'/></g><g mask='url(#thejawn-mouth-mask)'><ellipse cx='61' cy='139' rx='6.5' ry='4' transform='rotate(-12 61 139)' fill='#ff5f7e' opacity='0.7'/><ellipse cx='129' cy='139' rx='6.5' ry='4' transform='rotate(12 129 139)' fill='#ff5f7e' opacity='0.7'/></g><g data-motion='throat' data-gesture='pulse' data-pivot='95 192' data-swing='0' data-phase='0.35'><ellipse cx='95' cy='192' rx='15' ry='6' fill='#f6ecb0' opacity='0.55'/></g>",
-  "decor_front": "<g data-motion='tongue' data-gesture='tongue' opacity='0' data-pivot='93 178' data-reach='36' data-angle='10' data-period='5.5' data-length='0.7' data-phase='0.2' data-swing='0'><path d='M 70 166 C 88 167 104 172 117 178 C 122 180 124 185 120 187 C 115 189 109 186 102 183 C 88 178 75 174 67 172 C 63 171 64 166 70 166 Z' fill='#f0829c' stroke='#b23a5c' stroke-width='1.6' stroke-linejoin='round'/><path d='M 78 170 C 92 173 104 177 114 181' fill='none' stroke='#f9b3c4' stroke-width='1.8' stroke-linecap='round' opacity='0.8'/></g>",
-  "arms": {
-    "left": {
-      "path": "M 50 196 C 40 206 36 218 39 228",
-      "pivot": "50 196",
-      "hand": "39 228",
-      "color": "#8fc76a",
-      "outline": "#141414",
-      "width": 13,
-      "hand_color": "#eef3b0",
-      "open": 80
-    },
-    "right": {
-      "path": "M 150 196 C 160 206 164 218 161 228",
-      "pivot": "150 196",
-      "hand": "161 228",
-      "color": "#8fc76a",
-      "outline": "#141414",
-      "width": 13,
-      "hand_color": "#eef3b0",
-      "open": 80
-    }
-  },
+  "decor": "<image href='/images/characters/froggoli/base.png' x='0' y='0' width='200' height='240'/>",
   "clothes": {
-    "overalls": "<g stroke-linejoin='round' stroke-linecap='round'><path d='M 52 204 C 68 196 122 196 138 204 L 142 238 L 48 238 Z' fill='#3f6fa8' stroke='#141414' stroke-width='2.4'/><path d='M 70 204 L 116 204 L 112 238 L 74 238 Z' fill='#4a80bd' stroke='#141414' stroke-width='1.8'/><path d='M 66 204 L 60 190 M 120 204 L 126 190' stroke='#141414' stroke-width='3' stroke-linecap='round'/><rect x='84' y='214' width='18' height='12' rx='2' fill='#3f6fa8' stroke='#141414' stroke-width='1.4'/><circle cx='78' cy='210' r='2.4' fill='#ffd21e'/><circle cx='108' cy='210' r='2.4' fill='#ffd21e'/></g>",
-    "plain": "<path d='M 48 198 C 60 192 72 192 78 198 L 76 232 C 64 236 50 234 44 226 C 40 216 42 204 48 198 Z' fill='#2f7d8c' stroke='#141414' stroke-width='2.4' stroke-linejoin='round'/><g transform='translate(200 0) scale(-1 1)'><path d='M 48 198 C 60 192 72 192 78 198 L 76 232 C 64 236 50 234 44 226 C 40 216 42 204 48 198 Z' fill='#2f7d8c' stroke='#141414' stroke-width='2.4' stroke-linejoin='round'/></g><path d='M 70 204 L 132 221' fill='none' stroke='#7a4a28' stroke-width='6' stroke-linecap='round'/><path d='M 70 204 L 132 221' fill='none' stroke='#a86a34' stroke-width='3.2' stroke-linecap='round'/><path d='M 124 216 L 150 218 L 151 232 C 141 236 130 235 123 231 Z' fill='#a86a34' stroke='#141414' stroke-width='2.2' stroke-linejoin='round'/><path d='M 124 216 L 150 218 L 150 224 L 123 223 Z' fill='#8a5527' stroke='#141414' stroke-width='1.6' stroke-linejoin='round'/><path d='M 138 208 L 150 204 L 152 213 L 140 217 Z' fill='#fff5e2' stroke='#141414' stroke-width='1.5' stroke-linejoin='round'/><g fill='#efe6b0' stroke='#141414' stroke-width='1.2'><circle cx='75' cy='209' r='2.6'/><circle cx='74' cy='221' r='2.6'/><circle cx='125' cy='209' r='2.6'/><circle cx='126' cy='221' r='2.6'/></g><g transform='translate(0 -4)'><g fill='#dceca0' stroke='#141414' stroke-width='2' stroke-linejoin='round'><path d='M 56 222 C 45 222 34 227 28 233 C 25 236 28 239 34 238 L 41 236 L 42 239 C 45 240 48 238 48 234 C 51 235 54 233 53 230 C 56 228 57 225 56 222 Z'/><path d='M 54 226 C 46 230 38 234 33 236' fill='none' stroke='#7fa84a' stroke-width='1.4' stroke-linecap='round'/></g></g><g transform='translate(0 -4)'><g transform='translate(200 0) scale(-1 1)'><g fill='#dceca0' stroke='#141414' stroke-width='2' stroke-linejoin='round'><path d='M 56 222 C 45 222 34 227 28 233 C 25 236 28 239 34 238 L 41 236 L 42 239 C 45 240 48 238 48 234 C 51 235 54 233 53 230 C 56 228 57 225 56 222 Z'/><path d='M 54 226 C 46 230 38 234 33 236' fill='none' stroke='#7fa84a' stroke-width='1.4' stroke-linecap='round'/></g></g></g>",
-    "raincoat": "<path d='M 42 198 C 36 214 38 228 48 236 L 80 236 C 76 222 76 208 82 198 C 68 192 54 192 42 198 Z' fill='#e3b63c' stroke='#141414' stroke-width='2.4' stroke-linejoin='round'/><path d='M 52 214 C 58 211 66 211 70 214 L 69 226 C 63 229 55 228 51 225 Z' fill='#c99a28' stroke='#141414' stroke-width='1.8' stroke-linejoin='round'/><g transform='translate(200 0) scale(-1 1)'><path d='M 42 198 C 36 214 38 228 48 236 L 80 236 C 76 222 76 208 82 198 C 68 192 54 192 42 198 Z' fill='#e3b63c' stroke='#141414' stroke-width='2.4' stroke-linejoin='round'/><path d='M 52 214 C 58 211 66 211 70 214 L 69 226 C 63 229 55 228 51 225 Z' fill='#c99a28' stroke='#141414' stroke-width='1.8' stroke-linejoin='round'/></g><path d='M 46 232 Q 62 226 78 232 M 122 232 Q 138 226 154 232' fill='none' stroke='#c99a28' stroke-width='2' stroke-linecap='round'/><g fill='#8a5527' stroke='#141414' stroke-width='1.4'><circle cx='83' cy='210' r='3'/><circle cx='82' cy='224' r='3'/><circle cx='117' cy='210' r='3'/><circle cx='118' cy='224' r='3'/></g><g transform='translate(0 -4)'><g fill='#dceca0' stroke='#141414' stroke-width='2' stroke-linejoin='round'><path d='M 56 222 C 45 222 34 227 28 233 C 25 236 28 239 34 238 L 41 236 L 42 239 C 45 240 48 238 48 234 C 51 235 54 233 53 230 C 56 228 57 225 56 222 Z'/><path d='M 54 226 C 46 230 38 234 33 236' fill='none' stroke='#7fa84a' stroke-width='1.4' stroke-linecap='round'/></g></g><g transform='translate(0 -4)'><g transform='translate(200 0) scale(-1 1)'><g fill='#dceca0' stroke='#141414' stroke-width='2' stroke-linejoin='round'><path d='M 56 222 C 45 222 34 227 28 233 C 25 236 28 239 34 238 L 41 236 L 42 239 C 45 240 48 238 48 234 C 51 235 54 233 53 230 C 56 228 57 225 56 222 Z'/><path d='M 54 226 C 46 230 38 234 33 236' fill='none' stroke='#7fa84a' stroke-width='1.4' stroke-linecap='round'/></g></g></g>"
+    "plain": "<g/>",
+    "overalls": "<image href='/images/characters/froggoli/overalls.png' x='0' y='0' width='200' height='240'/>",
+    "raincoat": "<image href='/images/characters/froggoli/raincoat.png' x='0' y='0' width='200' height='240'/>"
   },
   "accessories": {
-    "leaf_pin": "<path d='M 124 210 C 132 206 140 208 142 214 C 134 218 127 216 124 210 Z' fill='#5aa832' stroke='#141414' stroke-width='1.3' stroke-linejoin='round'/>"
+    "leaf_pin": "<image href='/images/characters/froggoli/leaf-pin.png' x='46.67' y='130' width='20.33' height='28'/>"
+  },
+  "arms": {
+    "left": {
+      "art": "<image href='/images/characters/froggoli/arm-left.png' x='0' y='0' width='200' height='240'/>",
+      "pivot": "43.33 113.33",
+      "open": "55"
+    },
+    "right": {
+      "art": "<image href='/images/characters/froggoli/arm-right.png' x='0' y='0' width='200' height='240'/>",
+      "pivot": "151.67 108.33",
+      "open": "55"
+    }
+  },
+  "face": {
+    "eyes": {
+      "left": {
+        "clip": [
+          55.5,
+          41.33,
+          10,
+          13.33
+        ],
+        "iris_clip": [
+          55.5,
+          41.33,
+          8.83,
+          12.33
+        ],
+        "gaze": [
+          2.5,
+          4.8
+        ],
+        "iris": "<image href=\"/images/characters/froggoli/iris-left.png\" x=\"48.31\" y=\"32.97\" width=\"14.37\" height=\"16.72\"/>",
+        "lid": "<image id=\"thejawn-lid-left\" data-lid-travel=\"27\" href=\"/images/characters/froggoli/lid-left.png\" x=\"45.33\" y=\"27.67\" width=\"20.33\" height=\"27\"/>"
+      },
+      "right": {
+        "clip": [
+          123.83,
+          42.5,
+          13.83,
+          14.67
+        ],
+        "iris_clip": [
+          123.83,
+          42.5,
+          12.67,
+          13.5
+        ],
+        "gaze": [
+          3.6,
+          4.5
+        ],
+        "iris": "<image href=\"/images/characters/froggoli/iris-right.png\" x=\"113.93\" y=\"32.6\" width=\"19.8\" height=\"19.8\"/>",
+        "lid": "<image id=\"thejawn-lid-right\" data-lid-travel=\"29.67\" href=\"/images/characters/froggoli/lid-right.png\" x=\"109.67\" y=\"27.67\" width=\"28\" height=\"29.67\"/>"
+      }
+    },
+    "mouth": {
+      "cx": 91,
+      "cy": 72.67,
+      "sx": 2.48,
+      "sy": 0.73,
+      "layer": "<image href='/images/characters/froggoli/mouth-open.png' x='38.33' y='46' width='105.33' height='54'/>"
+    }
   }
 }

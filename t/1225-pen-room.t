@@ -489,9 +489,13 @@ my $room = $conversations->{'room-a'};
 	my $face = subs::mail_sender_picture($pen_row, 'jane');
 	is($face->{'character'}, 'froggoli', 'a Pen row resolves its speaking character');
 	is($face->{'label'}, 'Froggoli', 'with the cast name for the pill');
-	like($face->{'face_html'}, qr/mini-body-msg-123/, 'and builds the animated mini rig under a per-message id');
-	like($face->{'face_html'}, qr/mini_lid/, 'with its blink lid');
-	like($face->{'face_html'}, qr/M 100 54/, 'drawn from the character\'s own body path');
+	like($face->{'face_html'}, qr/data-style="raster"/, 'a painted character builds a painted mini');
+	like($face->{'face_html'}, qr{/images/characters/froggoli/base\.png}, 'from its painted base layer');
+	my $sun_row = { uuid => 'msg-123', contact => 'pen', person => 'sun', manager_file => 'pen-reply', phone => undef, status => 'public' };
+	my $sun_face = subs::mail_sender_picture($sun_row, 'jane');
+	like($sun_face->{'face_html'}, qr/mini-body-msg-123/, 'a vector character still builds the animated mini rig under a per-message id');
+	like($sun_face->{'face_html'}, qr/mini_lid/, 'with its blink lid');
+	like($sun_face->{'face_html'}, qr/data-character="sun"/, 'drawn from the vector character\'s own data');
 
 	my $phone_row = { contact => undef, person => undef, manager_file => 'someone-else', phone => '12345', sender_app => 'testing', status => 'inbox' };
 	my $pic = subs::mail_sender_picture($phone_row, 'jane');

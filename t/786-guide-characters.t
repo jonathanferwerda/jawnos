@@ -94,6 +94,14 @@ my @rig = (
 	'id="thejawn-accessories"', 'id="thejawn-arms"', 'id="thejawn-arm-left"',
 	'id="thejawn-arm-right"',
 );
+my @raster_rig = (
+	'id="thejawn-rig"', 'id="thejawn-mouth"', 'id="thejawn-mouth-fill-clip"',
+	'id="thejawn-mouth-layer"', 'id="thejawn-eyes"', 'id="thejawn-eye-left"',
+	'id="thejawn-eye-right"', 'id="thejawn-pupil-left"', 'id="thejawn-pupil-right"',
+	'id="thejawn-lid-left"', 'id="thejawn-lid-right"',
+	'id="thejawn-outfit"', 'id="thejawn-accessories"', 'id="thejawn-arms"',
+	'id="thejawn-arm-left"', 'id="thejawn-arm-right"', 'data-style="raster"',
+);
 
 for my $id (@cast) {
 	my $file = "$root/lib/JawnOS/Domain/Characters/$id.json";
@@ -104,8 +112,11 @@ for my $id (@cast) {
 
 	is($data->{id}, $id, "$id names itself");
 	ok(length($data->{name} || ''), "$id has a display name");
-	like($data->{body_path} || '', qr/\A\s*M\b/, "$id body is a path");
-	like($data->{body_path} || '', qr/Z\s*\z/, "$id body path closes");
+	my $raster = (($data->{style} || '') eq 'raster') ? 1 : 0;
+	if (!$raster) {
+		like($data->{body_path} || '', qr/\A\s*M\b/, "$id body is a path");
+		like($data->{body_path} || '', qr/Z\s*\z/, "$id body path closes");
+	}
 	ok(ref $data->{clothes} eq 'HASH' && length($data->{clothes}{plain} || ''),
 		"$id is wearing clothes");
 	my @wardrobe = sort keys %{$data->{clothes}};
@@ -121,7 +132,7 @@ for my $id (@cast) {
 		Mojo::Template->new(vars => 1, auto_escape => 1)->render($template, { character => $data });
 	};
 	is($@, '', "$id renders without dying") or next;
-	for my $need (@rig) {
+	for my $need ($raster ? @raster_rig : @rig) {
 		like($svg, qr/\Q$need\E/, "$id rig keeps $need");
 	}
 	like($svg, qr/data-character="\Q$id\E"/, "$id is named on the rig");
@@ -131,8 +142,8 @@ for my $id (@cast) {
 	like($svg, qr/data-default-outfit="\Q$default\E"/, "$id tells the host its default outfit");
 	like($svg, qr/data-accessories="[^"]*\Q$props[0]\E/, "$id lists its accessory for the daily rotation");
 	like($svg, qr/data-accessory="\Q$props[0]\E"/, "$id draws its accessory");
-	like($svg, qr/data-motion=/, "$id carries secondary motion");
-	like($svg, qr/data-motion=["']\Q$signature{$id}\E["']/, "$id has its signature motion ($signature{$id})");
+	like($svg, qr/data-motion=/, "$id carries secondary motion") unless $raster;
+	like($svg, qr/data-motion=["']\Q$signature{$id}\E["']/, "$id has its signature motion ($signature{$id})") unless $raster;
 	my %mouth_style = (
 		froggoli => 'dark', sun => 'dark', alien => 'dark',
 		canary => 'dark', madam_withdrawal => 'dark',
@@ -142,12 +153,18 @@ for my $id (@cast) {
 		strawbeery => 'teeth', appetite_advocate => 'teeth', leonard => 'dark',
 		squirrelly => 'teeth',
 	);
-	is($data->{mouth_style} || '', $mouth_style{$id}, "$id declares its filled mouth");
-	like($data->{mouth_fill} || '', qr/\A#[0-9a-fA-F]{6}\z/, "$id has a mouth interior colour");
-	if ($mouth_style{$id} eq 'teeth') {
-		like($svg, qr/id="thejawn-mouth-teeth"/, "$id wears teeth across its filled mouth");
-	} else {
-		unlike($svg, qr/id="thejawn-mouth-teeth"/, "$id's filled mouth stays dark");
+	if ($raster) {
+		like($svg, qr/data-mouth-sx="[0-9.]+"[\s\S]*data-mouth-sy="[0-9.]+"/, "$id anchors its painted mouth lens");
+		like($data->{face}{mouth}{layer} || '', qr/<image\b/, "$id supplies a painted mouth interior layer");
+	}
+	else {
+		is($data->{mouth_style} || '', $mouth_style{$id}, "$id declares its filled mouth");
+		like($data->{mouth_fill} || '', qr/\A#[0-9a-fA-F]{6}\z/, "$id has a mouth interior colour");
+		if ($mouth_style{$id} eq 'teeth') {
+			like($svg, qr/id="thejawn-mouth-teeth"/, "$id wears teeth across its filled mouth");
+		} else {
+			unlike($svg, qr/id="thejawn-mouth-teeth"/, "$id's filled mouth stays dark");
+		}
 	}
 	if ($id eq 'disoriented_cat') {
 		for my $outfit (qw(cardigan gown plain)) {
@@ -164,7 +181,9 @@ for my $id (@cast) {
 		unlike($svg, qr/thejawn_tooth_gap/, "$id teeth have no gap");
 	}
 	if ($id eq 'froggoli') {
-		like($svg, qr/data-gesture=["']tongue["']/, 'Froggoli flicks a tongue');
+		like($svg, qr/data-style=["']raster["']/, 'Froggoli wears the painted raster rig');
+		like($svg, qr/id="thejawn-arms" data-arm-mode="raster"/, 'Froggoli arms are painted layers');
+		unlike($svg, qr/id="thejawn-body"/, 'and no vector body is drawn under the painting');
 	}
 	if ($id eq 'sun') {
 		like($svg, qr/data-gesture=["']spin["']/, 'the sun rays spin');
@@ -177,9 +196,15 @@ for my $id (@cast) {
 	is(ref $data->{arms}, 'HASH', "$id has arms");
 	for my $side (qw(left right)) {
 		is(ref $data->{arms}{$side}, 'HASH', "$id has a $side arm");
-		ok(length($data->{arms}{$side}{path} || ''), "${id}'s $side arm has a path");
-		ok(length($data->{arms}{$side}{pivot} || ''), "${id}'s $side arm has a pivot");
-		ok(length($data->{arms}{$side}{hand} || ''), "${id}'s $side arm has a hand");
+		if ($raster) {
+			ok(length($data->{arms}{$side}{art} || ''), "${id}'s $side arm has painted art");
+			ok(length($data->{arms}{$side}{pivot} || ''), "${id}'s $side arm has a pivot");
+		}
+		else {
+			ok(length($data->{arms}{$side}{path} || ''), "${id}'s $side arm has a path");
+			ok(length($data->{arms}{$side}{pivot} || ''), "${id}'s $side arm has a pivot");
+			ok(length($data->{arms}{$side}{hand} || ''), "${id}'s $side arm has a hand");
+		}
 	}
 	like($svg, qr/data-arm-pivot=/, "${id}'s arms carry a pivot");
 	like($svg, qr/data-arm-open=/, "${id}'s arms carry an open angle");
@@ -406,7 +431,11 @@ like($guide_doc, qr/## Weather wardrobe and the pad/, 'the authoring guide docum
 like($guide_doc, qr/guide_weather_kind/, 'and the weather classification');
 like($guide_doc, qr/mouth_fill/, 'and the filled mouths, Jawn hole excepted');
 ok(-f "$root/scripts/guide_character_check.pl", 'the art check script is committed');
-like(read_file("$root/scripts/guide_character_check.pl"), qr/--t=SECONDS|--t/, 'the art check can render a motion frame');
+my $check_src = read_file("$root/scripts/guide_character_check.pl");
+like($check_src, qr/--t=SECONDS|--t/, 'the art check can render a motion frame');
+like($check_src, qr/my \$raster = \$style eq 'raster'/, 'the art check understands raster characters');
+like($check_src, qr/_inline_raster_layers/, 'and inlines painted layers for its Chromium preview');
+like($guide_doc, qr/first production raster character/, 'the guide doc names Froggoli as the first production raster character');
 
 # --- the scripts parse -------------------------------------------------------
 my $node = `command -v node 2>/dev/null`;

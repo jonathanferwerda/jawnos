@@ -18,6 +18,7 @@ use File::Basename qw(dirname);
 use File::Path qw(make_path);
 use File::Spec;
 use JSON::PP ();
+use MIME::Base64 qw(encode_base64);
 use Mojo::Template;
 
 my $root = abs_path(File::Spec->catdir(dirname(__FILE__), '..'));
@@ -41,13 +42,17 @@ my $raw = do { local $/; open my $fh, '<', $file or die "$file: $!\n"; <$fh> };
 my $data = eval { JSON::PP->new->utf8->decode($raw) };
 die "$file is not valid JSON: $@\n" if $@ || ref $data ne 'HASH';
 
+my $style = (defined $data->{style} && !ref $data->{style}) ? lc $data->{style} : 'vector';
+my $raster = $style eq 'raster' ? 1 : 0;
 my @errors;
 push @errors, 'id is missing' unless defined $data->{id} && !ref $data->{id} && $data->{id} =~ /\A[a-z][a-z0-9_]*\z/;
 push @errors, 'name is missing' unless defined $data->{name} && !ref $data->{name} && length $data->{name};
-push @errors, 'body_path is missing' unless defined $data->{body_path} && !ref $data->{body_path} && length $data->{body_path};
-push @errors, 'body_path must start with M and end with Z'
-	unless defined $data->{body_path} && !ref $data->{body_path}
-		&& $data->{body_path} =~ /\A\s*M\b/ && $data->{body_path} =~ /Z\s*\z/;
+if (!$raster) {
+	push @errors, 'body_path is missing' unless defined $data->{body_path} && !ref $data->{body_path} && length $data->{body_path};
+	push @errors, 'body_path must start with M and end with Z'
+		unless defined $data->{body_path} && !ref $data->{body_path}
+			&& $data->{body_path} =~ /\A\s*M\b/ && $data->{body_path} =~ /Z\s*\z/;
+}
 push @errors, 'clothes must be an object with a non-empty "plain" outfit'
 	unless ref $data->{clothes} eq 'HASH'
 		&& defined $data->{clothes}{plain} && !ref $data->{clothes}{plain}
@@ -76,18 +81,43 @@ my $svg = eval { Mojo::Template->new(vars => 1, auto_escape => 1)->render($templ
 die "the template did not render: $@\n" if $@ || !defined $svg;
 
 my @required = (
-	'id="thejawn-rig"', 'id="thejawn-body-path"', 'id="thejawn-body"',
-	'id="thejawn-mouth-mask"', 'id="thejawn-mouth"', 'id="thejawn-mouth-rim"',
-	'id="thejawn-mouth-fill"', 'id="thejawn-mouth-fill-clip"',
-	'id="thejawn-eyes"', 'id="thejawn-sclera-left"', 'id="thejawn-sclera-right"',
-	'id="thejawn-pupil-dot-left"', 'id="thejawn-pupil-dot-right"',
-	'id="thejawn-lid-left"', 'id="thejawn-lid-right"',
-	'id="thejawn-brow-left"', 'id="thejawn-brow-right"',
+	'id="thejawn-rig"',
 	'id="thejawn-outfit"', 'id="thejawn-accessories"',
-	'id="thejawn-arms"', 'id="thejawn-arm-left"', 'id="thejawn-arm-right"',
 	'data-character="' . $data->{id} . '"',
 	'data-outfit="' . $default . '"',
 );
+if ($raster) {
+	push @required, 'data-style="raster"';
+	my $face = ref $data->{face} eq 'HASH' ? $data->{face} : {};
+	my $eyes = ref $face->{eyes} eq 'HASH' ? $face->{eyes} : {};
+	if (grep { ref $eyes->{$_} eq 'HASH' && ($eyes->{$_}{iris} || '') =~ /\S/ } qw(left right)) {
+		push @required, 'id="thejawn-eyes"', 'id="thejawn-eye-left"', 'id="thejawn-eye-right"',
+			'id="thejawn-pupil-left"', 'id="thejawn-pupil-right"',
+			'id="thejawn-lid-left"', 'id="thejawn-lid-right"';
+	}
+	if ((ref $face->{mouth} eq 'HASH' ? ($face->{mouth}{layer} || '') : '') =~ /\S/) {
+		push @required, 'id="thejawn-mouth"', 'id="thejawn-mouth-fill-clip"', 'id="thejawn-mouth-layer"';
+	}
+	my $arms = ref $data->{arms} eq 'HASH' ? $data->{arms} : {};
+	if (grep { ref $arms->{$_} eq 'HASH' && ($arms->{$_}{art} || '') =~ /\S/ } qw(left right)) {
+		push @required, 'id="thejawn-arms"', 'data-arm-mode="raster"';
+	}
+	for my $side (qw(left right)) {
+		push @required, 'id="thejawn-arm-' . $side . '"'
+			if ref $arms->{$side} eq 'HASH' && ($arms->{$side}{art} || '') =~ /\S/;
+	}
+}
+else {
+	push @required,
+		'id="thejawn-body-path"', 'id="thejawn-body"',
+		'id="thejawn-mouth-mask"', 'id="thejawn-mouth"', 'id="thejawn-mouth-rim"',
+		'id="thejawn-mouth-fill"', 'id="thejawn-mouth-fill-clip"',
+		'id="thejawn-eyes"', 'id="thejawn-sclera-left"', 'id="thejawn-sclera-right"',
+		'id="thejawn-pupil-dot-left"', 'id="thejawn-pupil-dot-right"',
+		'id="thejawn-lid-left"', 'id="thejawn-lid-right"',
+		'id="thejawn-brow-left"', 'id="thejawn-brow-right"',
+		'id="thejawn-arms"', 'id="thejawn-arm-left"', 'id="thejawn-arm-right"';
+}
 my @missing = grep { index($svg, $_) < 0 } @required;
 if (@missing) {
 	print STDERR "$file rendered an unusable rig; missing:\n";
@@ -95,11 +125,33 @@ if (@missing) {
 	exit 1;
 }
 
+# A raster rig points at web-root PNGs (/images/...); a file:// preview cannot
+# load those through the web root, so inline them as data URIs in the preview
+# copy (the validated template output above is left untouched).
+sub _inline_raster_layers {
+	my ($markup, $webroot) = @_;
+	$markup =~ s{href=(['"])/([^'"]+?\.png)\1}{
+		my ($q, $rel) = ($1, $2);
+		my $path = File::Spec->catfile($webroot, 'public', split m{/}, $rel);
+		my $bytes;
+		if (open my $fh, '<:raw', $path) {
+			local $/;
+			$bytes = <$fh>;
+			close $fh;
+		}
+		defined $bytes
+			? 'href=' . $q . 'data:image/png;base64,' . encode_base64($bytes, '') . $q
+			: "href=$q/$rel$q";
+	}ge;
+	return $markup;
+}
+my $preview_svg = $raster ? _inline_raster_layers($svg, $root) : $svg;
+
 my $out_dir = File::Spec->catdir($root, '.shots', 'characters');
 make_path($out_dir);
 my $svg_path = File::Spec->catfile($out_dir, "$data->{id}.svg");
 open my $out, '>', $svg_path or die "$svg_path: $!\n";
-print $out $svg;
+print $out $preview_svg;
 close $out;
 
 my $png_path = File::Spec->catfile($out_dir, "$data->{id}.png");
@@ -110,9 +162,28 @@ my $chrome = `command -v chromium 2>/dev/null`;
 chomp $chrome if defined $chrome;
 my $convert = `command -v convert 2>/dev/null`;
 chomp $convert if defined $convert;
+my $still_url = "file://$svg_path";
+if ($raster) {
+	# A painted rig needs the engine's first apply (rest gaze, lid travel, mouth
+	# lens) before the still looks like the live face, so mount it in HTML.
+	my $html_path = File::Spec->catfile($out_dir, "$data->{id}-still.html");
+	my $js_url = 'file://' . File::Spec->catfile($root, 'public/js/manager/persona_face.js');
+	my $html = '<!doctype html><html><head><meta charset="utf-8">'
+		. '<style>html,body{margin:0;background:#fff}svg{display:block;width:400px;height:480px}</style>'
+		. '</head><body>' . $preview_svg
+		. '<script src="' . $js_url . '"></script>'
+		. '<script>var svg=document.querySelector("svg");'
+		. 'var p=thejawnFaceState("calm",0,{reducedMotion:true});'
+		. 'thejawnFaceApply(svg,p,{outfit:svg.getAttribute("data-default-outfit")});</script>'
+		. '</body></html>';
+	open my $sf, '>', $html_path or die "$html_path: $!\n";
+	print $sf $html;
+	close $sf;
+	$still_url = "file://$html_path";
+}
 if ($chrome && length $chrome) {
 	system("$chrome --headless --disable-gpu --no-sandbox --hide-scrollbars "
-		. "--window-size=400,480 --screenshot='$png_path' 'file://$svg_path' >/dev/null 2>&1");
+		. "--window-size=400,480 --screenshot='$png_path' '$still_url' >/dev/null 2>&1");
 }
 elsif ($convert && length $convert) {
 	system($convert, $svg_path, '-background', 'white', '-flatten', $png_path);
@@ -127,7 +198,7 @@ if (defined $pose_t && $pose_t =~ /^-?\d+(?:\.\d+)?$/) {
 	my $act_js = length $pose_act ? "'$pose_act'" : 'null';
 	my $html = '<!doctype html><html><head><meta charset="utf-8">'
 		. '<style>html,body{margin:0;background:#fff}svg{display:block;width:400px;height:480px}</style>'
-		. '</head><body>' . $svg
+		. '</head><body>' . $preview_svg
 		. '<script src="' . $js_url . '"></script>'
 		. '<script>var svg=document.querySelector("svg");'
 		. 'var p=thejawnFaceState("calm",' . $pose_t . ',{reducedMotion:false,act:' . $act_js . ',actPhase:0.5});'

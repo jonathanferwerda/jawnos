@@ -898,6 +898,17 @@ sub mail_sender_picture {
 						. $eye->(86, 'left') . $eye->(104, 'right')
 						. $outfit
 						. '</svg>';
+					# A painted (raster) character has no vector body or
+					# features; its mini is the painted base with the default
+					# outfit over it, same viewBox and box as the vector minis.
+					if ((defined $ch->{'style'} && !ref $ch->{'style'} && lc $ch->{'style'} eq 'raster')) {
+						$face_html = '<svg class="thejawn-face thejawn_face_mini" viewBox="0 0 200 240" preserveAspectRatio="xMidYMin slice"'
+							. ' role="img" aria-label="' . $name . '" data-mood="calm" data-character="' . $id . '"'
+							. ' data-style="raster"'
+							. ' xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">'
+							. $decor_back . $decor . $outfit
+							. '</svg>';
+					}
 				}
 			}
 			return {

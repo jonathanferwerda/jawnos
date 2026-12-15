@@ -260,8 +260,14 @@ The first raster art is Froggoli's painted rig in
 viewBox, the flattened pass-2 painting with the irises painted out to sclera),
 `iris-left.png` and `iris-right.png`, `lid-left.png` and `lid-right.png` (skin
 patches that slide down to close each eye), and `mouth-open.png` (the mouth
-interior taken from the pass-1 open-mouth painting). The one-off split is
-`.shots/lookdev/split_froggoli.py`.
+interior taken from the pass-1 open-mouth painting), plus `arm-left.png` /
+`arm-right.png` (painted arms behind the torso), `overalls.png` and
+`raincoat.png` (full painted outfit layers) and `leaf-pin.png` (the accessory).
+Froggoli is the first production raster character:
+`lib/JawnOS/Domain/Characters/froggoli.json` has `"style": "raster"`, and
+`scripts/guide_character_check.pl` handles raster files (no `body_path`, raster
+id checks, web-root PNG hrefs inlined as data URIs for its Chromium preview).
+The one-off split is `.shots/lookdev/split_froggoli.py`.
 
 A raster character's optional `face` block gives it its own anchors instead of
 the vector template's fixed 86/104,103 eyes and unscaled mouth lens:
