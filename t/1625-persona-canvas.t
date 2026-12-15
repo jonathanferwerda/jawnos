@@ -457,25 +457,48 @@ JS
 
 # --- headless-Chromium raster layer smoke ------------------------------------
 SKIP: {
-	skip 'chromium is not installed', 12 unless $chrome;
+	skip 'chromium is not installed', 18 unless $chrome;
 
-	my $png = read_file("$root/public/images/characters/froggoli/base.png");
-	ok(length($png) > 1000, 'the Froggoli raster base layer exists');
-	my $uri = 'data:image/png;base64,' . encode_base64($png, '');
+	my $png = sub {
+		'data:image/png;base64,' . encode_base64(read_file("$root/public/images/characters/froggoli/$_[0]"), '');
+	};
+	my $base_uri = $png->('base.png');
+	ok(length($base_uri) > 1000, 'the Froggoli raster base layer exists');
 	my %raster_char = (
 		id => 'froggoli-raster', name => 'Froggoli (painted)', style => 'raster',
 		default_outfit => 'plain',
 		palette => { body => '#7cbf3f', skin => '#dceb96', ink => '#141414', sclera => '#ffffff', accent => '#2f7d8c' },
-		clothes => { plain => qq{<image href="$uri" x="0" y="0" width="200" height="240"/>} },
+		decor => qq{<image href="$base_uri" x="0" y="0" width="200" height="240"/>},
+		clothes => { plain => '<g/>' },
 		accessories => {},
+		face => {
+			eyes => {
+				left => {
+					clip => [55.5, 41.33, 10, 13.33], iris_clip => [55.5, 41.33, 8.83, 12.33], gaze => [2.5, 4.8],
+					iris => '<image href="' . $png->('iris-left.png') . '" x="48.31" y="32.97" width="14.37" height="16.72"/>',
+					lid => '<image id="thejawn-lid-left" data-lid-travel="27" href="' . $png->('lid-left.png') . '" x="45.33" y="27.67" width="20.33" height="27"/>',
+				},
+				right => {
+					clip => [123.83, 42.5, 13.83, 14.67], iris_clip => [123.83, 42.5, 12.67, 13.5], gaze => [3.6, 4.5],
+					iris => '<image href="' . $png->('iris-right.png') . '" x="113.93" y="32.6" width="19.8" height="19.8"/>',
+					lid => '<image id="thejawn-lid-right" data-lid-travel="29.67" href="' . $png->('lid-right.png') . '" x="109.67" y="27.67" width="28" height="29.67"/>',
+				},
+			},
+			mouth => {
+				cx => 91, cy => 72.67, sx => 2.48, sy => 0.73,
+				layer => '<image href="' . $png->('mouth-open.png') . '" x="38.33" y="46" width="105.33" height="54"/>',
+			},
+		},
 		role => 'look-dev',
 	);
 	my $raster_tpl = read_file("$root/templates/persona/character.html.ep");
 	my $raster_svg = Mojo::Template->new(vars => 1, auto_escape => 1)->render($raster_tpl, { character => \%raster_char });
-	like($raster_svg // '', qr/data-style="raster"[\s\S]*id="thejawn-outfit"[\s\S]*<image\b/,
-		'the character template renders a raster rig: data-style, outfits and the image layer');
-	unlike($raster_svg // '', qr/id="thejawn-(?:body|mouth-rim|mouth-fill|eyes|sclera-left|arms)"/,
-		'and omits the vector body, mouth, eyes and arms');
+	like($raster_svg // '', qr/data-style="raster"[\s\S]*id="thejawn-rig"[\s\S]*<image href="data:image\/png;base64,[\s\S]*id="thejawn-mouth-layer"[\s\S]*id="thejawn-outfit"/,
+		'the character template renders a raster rig: data-style, base image, mouth layer, outfits');
+	unlike($raster_svg // '', qr/id="thejawn-(?:body|body-path|mouth-rim|mouth-fill|sclera-left|sclera-right|arms)"/,
+		'and omits the vector body, mouth fill/rim, vector eye parts and arms');
+	like($raster_svg // '', qr/data-mouth-sx="2\.48"[\s\S]*data-mouth-sy="0\.73"[\s\S]*data-gaze-range="2\.5 4\.8"[\s\S]*data-lid-travel="27"/,
+		'and emits the character\'s own eye and mouth anchors');
 
 	my $raster_smoke = <<'JS';
 (function () {
@@ -496,16 +519,56 @@ SKIP: {
 			for (var i = 3; i < d.length; i += 4) { if (d[i] > 8) { n++; } }
 			return n;
 		}
+		function snap() {
+			if (!canvas || !canvas.width || !canvas.height) { return null; }
+			return canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data;
+		}
+		function diff(a, b) {
+			if (!a || !b || a.length !== b.length) { return -1; }
+			var n = 0;
+			for (var i = 0; i < a.length; i += 4) {
+				if (Math.abs(a[i] - b[i]) + Math.abs(a[i + 1] - b[i + 1]) + Math.abs(a[i + 2] - b[i + 2]) + Math.abs(a[i + 3] - b[i + 3]) > 24) { n++; }
+			}
+			return n;
+		}
+		function withParams(base, patch, opts) {
+			var p = {};
+			for (var k in base) { p[k] = base[k]; }
+			for (var j in patch) { p[j] = patch[j]; }
+			thejawnFaceApply(svg, p, opts);
+		}
 		function finish() {
+			var poses = { blinkDiff: 0, gazeDiff: 0, mouthDiff: 0 };
+			try {
+				var base = thejawnFaceState('calm', 0, {});
+				var opts = { reducedMotion: true, outfit: 'plain' };
+				thejawnFaceApply(svg, base, opts);
+				var rest = snap();
+				withParams(base, { blink: 1 }, opts);
+				poses.blinkDiff = diff(rest, snap());
+				withParams(base, {}, opts);
+				withParams(base, { gaze: { x: 1, y: 0 } }, { reducedMotion: true, outfit: 'plain', gaze: { x: 1, y: 0 } });
+				poses.gazeDiff = diff(rest, snap());
+				withParams(base, {}, opts);
+				withParams(base, { mouthAperture: 0.85, mouthCurve: 0.35, mouthClose: 0 }, opts);
+				poses.mouthDiff = diff(rest, snap());
+				withParams(base, {}, opts);
+			} catch (e) { poses.error = String(e && e.message || e); }
 			report({
 				canvas: !!canvas,
 				wrapper: !!(svg.parentNode && svg.parentNode.className === 'thejawn-face-canvas-host'),
 				paints: box ? box.paints : 0,
 				covered: coveredPixels(),
 				style: svg.getAttribute('data-style'),
-				noVectorFace: !stage.querySelector('use[id^="thejawn-body"]') && !stage.querySelector('[id^="thejawn-eyes"]') && !stage.querySelector('[id^="thejawn-arms"]') && !stage.querySelector('[id^="thejawn-mouth-rim"]'),
+				noVectorFace: !stage.querySelector('use[id^="thejawn-body"]') && !stage.querySelector('ellipse[id^="thejawn-sclera"]') && !stage.querySelector('[id^="thejawn-arms"]') && !stage.querySelector('[id^="thejawn-mouth-rim"]'),
 				outfits: stage.querySelectorAll('g[data-outfit]').length,
-				svgImage: !!stage.querySelector('image')
+				svgImage: !!stage.querySelector('image'),
+				gazeAnchors: stage.querySelectorAll('[data-gaze-range]').length,
+				lidAnchors: stage.querySelectorAll('[data-lid-travel]').length,
+				blinkDiff: poses.blinkDiff,
+				gazeDiff: poses.gazeDiff,
+				mouthDiff: poses.mouthDiff,
+				poseError: poses.error || ''
 			});
 		}
 		var tries = 0;
@@ -554,6 +617,12 @@ JS
 	ok($r->{noVectorFace} ? 1 : 0, 'no vector body, eyes or arms are in the raster rig');
 	ok(($r->{outfits} || 0) >= 1, 'the raster rig keeps the outfit group');
 	ok($r->{svgImage} ? 1 : 0, 'the SVG keeps the <image> layer for the live fallback');
+	ok(($r->{gazeAnchors} || 0) == 2 && ($r->{lidAnchors} || 0) == 2,
+		'the raster eyes carry their own gaze ranges and lid travel (' . ($r->{gazeAnchors} // 0) . '/' . ($r->{lidAnchors} // 0) . ')');
+	ok(($r->{blinkDiff} || 0) > 300, 'blink moves the lid layers over the eyes (' . ($r->{blinkDiff} // 0) . ' px)');
+	ok(($r->{gazeDiff} || 0) > 60, 'gaze moves the iris layers within their clips (' . ($r->{gazeDiff} // 0) . ' px)');
+	ok(($r->{mouthDiff} || 0) > 300, 'the scaled mouth lens opens the mouth interior (' . ($r->{mouthDiff} // 0) . ' px)')
+		or diag('pose error: ' . ($r->{poseError} // ''));
 }
 
 done_testing();

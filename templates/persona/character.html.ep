@@ -54,6 +54,43 @@
    # canvas (or the SVG fallback) and never overdrawn with cartoon features.
    my $style = (defined $ch->{style} && !ref $ch->{style} && lc $ch->{style} eq 'raster') ? 'raster' : 'vector';
    my $raster = $style eq 'raster' ? 1 : 0;
+   # The optional "face" block of a raster character gives the rig its own
+   # anchors instead of the vector template's fixed 86/104,103 eyes: per eye a
+   # clip ellipse (cx cy rx ry) around the painted opening, an iris_clip ellipse
+   # inside the rim, the max iris travel at gaze +-1 (gaze: dx dy), the iris
+   # layer raw SVG (wrapped in #thejawn-pupil-<side>), and the lid layer raw SVG
+   # (it carries id="thejawn-lid-<side>" and data-lid-travel). The mouth block
+   # gives cx cy, the lens scale sx sy, and the interior layer clipped by the
+   # animated mouth lens (#thejawn-mouth-fill-clip).
+   my $face = (ref $ch->{face} eq 'HASH') ? $ch->{face} : {};
+   my $fnum = sub { my ($v, $d) = @_; return (defined $v && !ref $v && $v =~ /\A-?\d+(?:\.\d+)?\z/) ? 0 + $v : $d; };
+   my $farr = sub {
+       my ($v, $n) = @_;
+       return undef unless ref $v eq 'ARRAY' && @$v >= $n;
+       my @o = map { $fnum->($_, undef) } @$v[0 .. $n - 1];
+       return (grep { !defined } @o) ? undef : \@o;
+   };
+   my %feye;
+   for my $side (qw(left right)) {
+       my $e = (ref $face->{eyes} eq 'HASH' && ref $face->{eyes}{$side} eq 'HASH') ? $face->{eyes}{$side} : {};
+       my $clip = $farr->($e->{clip}, 4) || [86, 103, 8, 11];
+       my $iclip = $farr->($e->{iris_clip}, 4) || $clip;
+       my $gaze = $farr->($e->{gaze}, 2) || [5, 5];
+       $feye{$side} = {
+           clip => $clip, iris_clip => $iclip, gaze => $gaze,
+           iris => (defined $e->{iris} && !ref $e->{iris}) ? $e->{iris} : '',
+           lid => (defined $e->{lid} && !ref $e->{lid}) ? $e->{lid} : '',
+       };
+   }
+   my $raster_eyes = ($raster && ($feye{left}{iris} =~ /\S/ || $feye{right}{iris} =~ /\S/)) ? 1 : 0;
+   my $fmouth = (ref $face->{mouth} eq 'HASH') ? $face->{mouth} : {};
+   my $raster_mouth = ($raster && defined $fmouth->{layer} && !ref $fmouth->{layer} && $fmouth->{layer} =~ /\S/) ? 1 : 0;
+   my $fm_cx = $fnum->($fmouth->{cx}, $cx);
+   my $fm_cy = $fnum->($fmouth->{cy}, $cy);
+   my $fm_sx = $fnum->($fmouth->{sx}, 1);
+   my $fm_sy = $fnum->($fmouth->{sy}, 1);
+   $fm_sx = 1 if $fm_sx <= 0;
+   $fm_sy = 1 if $fm_sy <= 0;
    my $decor = defined $ch->{decor} && !ref $ch->{decor} ? $ch->{decor} : '';
    my $decor_back = defined $ch->{decor_back} && !ref $ch->{decor_back} ? $ch->{decor_back} : '';
    my $decor_front = defined $ch->{decor_front} && !ref $ch->{decor_front} ? $ch->{decor_front} : '';
@@ -86,6 +123,21 @@
    my $mouth = 'M ' . ($cx - 20) . ' ' . $cy
        . ' Q ' . $cx . ' ' . ($cy - 14) . ' ' . ($cx + 20) . ' ' . $cy
        . ' Q ' . $cx . ' ' . ($cy + 14) . ' ' . ($cx - 20) . ' ' . $cy . ' Z';
+   # A raster mouth's authored lens is the resting lens (aperture .18, curve
+   # .25) scaled about its centre, so the SVG fallback and the cairo still
+   # frame show the same shape the engine animates.
+   if ($raster_mouth) {
+       $cx = $fm_cx;
+       $cy = $fm_cy;
+       my ($a, $c) = (0.18, 0.25);
+       my $halfW = (18 + 12 * $a) * $fm_sx;
+       my $halfH = (8 + 24 * $a) * $fm_sy;
+       my $bend = $c * (5 + 7 * $a) * $fm_sy;
+       my $cornerY = $cy - $bend * 0.55;
+       $mouth = 'M ' . sprintf('%.2f', $cx - $halfW) . ' ' . sprintf('%.2f', $cornerY)
+           . ' Q ' . sprintf('%.2f', $cx) . ' ' . sprintf('%.2f', $cy - $halfH + $bend) . ' ' . sprintf('%.2f', $cx + $halfW) . ' ' . sprintf('%.2f', $cornerY)
+           . ' Q ' . sprintf('%.2f', $cx) . ' ' . sprintf('%.2f', $cy + $halfH + $bend) . ' ' . sprintf('%.2f', $cx - $halfW) . ' ' . sprintf('%.2f', $cornerY) . ' Z';
+   }
 %>
 <svg id="thejawn-face" class="thejawn-face" viewBox="0 0 200 240"
      role="img" aria-label="<%= $name %>" data-mood="calm"
@@ -96,6 +148,7 @@
      xmlns="http://www.w3.org/2000/svg"
      xmlns:xlink="http://www.w3.org/1999/xlink"
      style="--thejawn-yellow:<%= $color %>;--thejawn-body:<%= $color %>;--thejawn-skin:<%= $skin %>;--thejawn-ink:<%= $ink %>;--thejawn-white:<%= $white %>;--accent:<%= $accent %>">
+<% if (!$raster) { %>
 	<defs>
 		<path id="thejawn-body-path" d="<%= $body %>"/>
 		<mask id="thejawn-mouth-mask" maskUnits="userSpaceOnUse" maskContentUnits="userSpaceOnUse"
@@ -133,16 +186,47 @@
 
 	<ellipse id="thejawn-ground" cx="100" cy="232" rx="54" ry="7"
 	         fill="url(#thejawn-ground-shade)" pointer-events="none"/>
+<% } %>
 
 	<g id="thejawn-rig">
 <% if ($raster) { %>
 		<%# Raster rig: the painted art lives in decor_back / decor / decor_front
 		    (and clothes / accessories) as raw SVG, usually <image> layers in the
 		    200x240 viewBox. No vector body, mouth, eyes, brows, wash or arms are
-		    emitted; the painted layers carry them. The whole-rig transform,
-		    outfits, accessory, weather and swap transitions still run. %>
+		    emitted; the painted layers carry them. When the data supplies a face
+		    block, the rig's own eye and mouth layers are emitted here at the
+		    character's anchors (clips in viewBox units, gaze range, lid travel,
+		    mouth lens scale). The whole-rig transform, outfits, accessory,
+		    weather and swap transitions still run. %>
 <%== $decor_back %>
 <%== $decor %>
+<% if ($raster_mouth || $raster_eyes) { %>
+		<defs>
+<% if ($raster_eyes) { for my $side (qw(left right)) { my $e = $feye{$side}; %>
+			<clipPath id="thejawn-eye-clip-<%= $side %>" clipPathUnits="userSpaceOnUse"><ellipse cx="<%= $e->{clip}[0] %>" cy="<%= $e->{clip}[1] %>" rx="<%= $e->{clip}[2] %>" ry="<%= $e->{clip}[3] %>"/></clipPath>
+			<clipPath id="thejawn-eye-iris-clip-<%= $side %>" clipPathUnits="userSpaceOnUse"><ellipse cx="<%= $e->{iris_clip}[0] %>" cy="<%= $e->{iris_clip}[1] %>" rx="<%= $e->{iris_clip}[2] %>" ry="<%= $e->{iris_clip}[3] %>"/></clipPath>
+<% } } %>
+<% if ($raster_mouth) { %>
+			<clipPath id="thejawn-mouth-teeth-clip" clipPathUnits="userSpaceOnUse"><path id="thejawn-mouth-fill-clip" data-cx="<%= $cx %>" data-cy="<%= $cy %>" data-mouth-sx="<%= $fm_sx %>" data-mouth-sy="<%= $fm_sy %>" d="<%= $mouth %>"/></clipPath>
+			<path id="thejawn-mouth" data-cx="<%= $cx %>" data-cy="<%= $cy %>" data-mouth-sx="<%= $fm_sx %>" data-mouth-sy="<%= $fm_sy %>" d="<%= $mouth %>"/>
+<% } %>
+		</defs>
+<% } %>
+<% if ($raster_mouth) { %>
+		<g id="thejawn-mouth-layer" clip-path="url(#thejawn-mouth-teeth-clip)" pointer-events="none"><%== $fmouth->{layer} %></g>
+<% } %>
+<% if ($raster_eyes) { %>
+		<g id="thejawn-eyes">
+<% for my $side (qw(left right)) { my $e = $feye{$side}; %>
+			<g class="thejawn-eye" id="thejawn-eye-<%= $side %>">
+				<g clip-path="url(#thejawn-eye-iris-clip-<%= $side %>)">
+					<g id="thejawn-pupil-<%= $side %>" data-gaze-range="<%= $e->{gaze}[0] %> <%= $e->{gaze}[1] %>"><%== $e->{iris} %></g>
+				</g>
+				<g clip-path="url(#thejawn-eye-clip-<%= $side %>)"><%== $e->{lid} %></g>
+			</g>
+<% } %>
+		</g>
+<% } %>
 <%== $decor_front %>
 <% } else { %>
 		<%# 0. Parts behind the body: a tail, the sun's rays, long hair. %>

@@ -307,6 +307,21 @@ class FaceCairoTest(unittest.TestCase):
             self.assertEqual(pixel(surface, 150, 50)[3], 0)
             self.assertEqual(pixel(surface, 150, 150)[3], 0)
 
+    def test_raster_rig_face_anchors_move_its_layers(self):
+        # The painted Froggoli rig from character.html.ep: base + iris/lid/mouth
+        # layers with data-gaze-range, data-lid-travel and the scaled mouth.
+        svg = read(os.path.join(HERE, "fixtures", "froggoli-raster.svg"))
+        state = {"asset_root": os.path.join(ROOT, "..", "public")}
+        rest = face_cairo.render_surface(svg, dict(state), 200, 240)
+        self.assertGreater(sum(1 for i in range(3, len(raw(rest)[0]), 4)
+                               if raw(rest)[0][i] > 8), 5000, "the raster rig paints")
+        blink = face_cairo.render_surface(svg, dict(state, blink=1.0), 200, 240)
+        self.assertGreater(differing(rest, blink), 300, "the lids close over the eyes")
+        gaze = face_cairo.render_surface(svg, dict(state, gaze=(5, 0.0)), 200, 240)
+        self.assertGreater(differing(rest, gaze), 60, "the irises follow the gaze")
+        mouth = face_cairo.render_surface(svg, dict(state, mouth=(0.85, 0.35, 0.0)), 200, 240)
+        self.assertGreater(differing(rest, mouth), 300, "the scaled mouth lens opens")
+
     def test_widget_prefers_cairo_and_keeps_librsvg_fallback(self):
         source = read(WIDGET_PY)
         self.assertIn("from . import face_cairo", source)

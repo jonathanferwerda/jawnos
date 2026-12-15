@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-15
 
+- v0.1.6060 - Raster Froggoli: split layers and data-driven face anchors
 - v0.1.6059 - Raster character art: <image> layers in canvas, cairo and the rig
 - Hide the rig SVG from first paint when canvas can own it
 - v0.1.6058 - coding UI: use the cursor variable on the Open result button

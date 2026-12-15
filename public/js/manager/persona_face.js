@@ -843,13 +843,19 @@ function thejawnFaceBlend(from, to, k) {
    the lens between its corners, so a resting mouth is a single inked line and a
    doze shuts it completely. A previous bend moved the lens without tilting it,
    so an angry preset read almost like a calm one. */
-function thejawnFaceMouthPath(cx, cy, aperture, curve, close) {
+function thejawnFaceMouthPath(cx, cy, aperture, curve, close, sx, sy) {
 	var a = thejawnFaceClamp(aperture, 0, 1);
 	var c = thejawnFaceClamp(curve, -1, 1);
 	var shut = thejawnFaceClamp(close == null ? 0 : close, 0, 1);
-	var halfW = 18 + 12 * a;
-	var halfH = (8 + 24 * a) * (1 - shut);
-	var bend = c * (5 + 7 * a);
+	/* Raster characters can size the lens to their painted mouth: sx scales
+	   its half-width, sy its half-height and bow, both about (cx, cy). The
+	   vector rig passes neither and keeps the original 18..30 x 8..32 lens. */
+	var scaleX = Number(sx), scaleY = Number(sy);
+	if (!isFinite(scaleX) || scaleX <= 0) { scaleX = 1; }
+	if (!isFinite(scaleY) || scaleY <= 0) { scaleY = 1; }
+	var halfW = (18 + 12 * a) * scaleX;
+	var halfH = (8 + 24 * a) * (1 - shut) * scaleY;
+	var bend = c * (5 + 7 * a) * scaleY;
 	var cornerY = cy - bend * 0.55;
 	return 'M ' + (cx - halfW).toFixed(2) + ' ' + cornerY.toFixed(2)
 		+ ' Q ' + cx.toFixed(2) + ' ' + (cy - halfH + bend).toFixed(2) + ' ' + (cx + halfW).toFixed(2) + ' ' + cornerY.toFixed(2)
@@ -1218,7 +1224,11 @@ function thejawnFaceApply(svg, params, opts) {
 	var cy = mouth ? Number(mouth.getAttribute('data-cy')) : 172;
 	if (!isFinite(cx)) { cx = 96; }
 	if (!isFinite(cy)) { cy = 172; }
-	var mouthPath = thejawnFaceMouthPath(cx, cy, params.mouthAperture, params.mouthCurve, params.mouthClose);
+	var mouthSx = mouth ? Number(mouth.getAttribute('data-mouth-sx')) : 1;
+	var mouthSy = mouth ? Number(mouth.getAttribute('data-mouth-sy')) : 1;
+	if (!(mouthSx > 0)) { mouthSx = 1; }
+	if (!(mouthSy > 0)) { mouthSy = 1; }
+	var mouthPath = thejawnFaceMouthPath(cx, cy, params.mouthAperture, params.mouthCurve, params.mouthClose, mouthSx, mouthSy);
 	thejawnFaceSet(mouth, 'd', mouthPath);
 	thejawnFaceSet(rim, 'd', mouthPath);
 	/* Data characters fill the counter (Jawn, the logo, keeps the hole):

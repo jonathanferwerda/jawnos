@@ -144,13 +144,16 @@ function thejawnCanvasTag(el) {
 /* Local fallbacks for helpers normally provided by persona_face.js    */
 /* ------------------------------------------------------------------ */
 
-function thejawnCanvasMouthPath(cx, cy, aperture, curve, close) {
+function thejawnCanvasMouthPath(cx, cy, aperture, curve, close, sx, sy) {
 	var a = thejawnCanvasClamp(aperture, 0, 1);
 	var c = thejawnCanvasClamp(curve, -1, 1);
 	var shut = thejawnCanvasClamp(close == null ? 0 : close, 0, 1);
-	var halfW = 18 + 12 * a;
-	var halfH = (8 + 24 * a) * (1 - shut);
-	var bend = c * (5 + 7 * a);
+	var scaleX = Number(sx), scaleY = Number(sy);
+	if (!isFinite(scaleX) || scaleX <= 0) { scaleX = 1; }
+	if (!isFinite(scaleY) || scaleY <= 0) { scaleY = 1; }
+	var halfW = (18 + 12 * a) * scaleX;
+	var halfH = (8 + 24 * a) * (1 - shut) * scaleY;
+	var bend = c * (5 + 7 * a) * scaleY;
 	var cornerY = cy - bend * 0.55;
 	return 'M ' + (cx - halfW).toFixed(2) + ' ' + cornerY.toFixed(2)
 		+ ' Q ' + cx.toFixed(2) + ' ' + (cy - halfH + bend).toFixed(2) + ' ' + (cx + halfW).toFixed(2) + ' ' + cornerY.toFixed(2)
@@ -1207,6 +1210,18 @@ function thejawnCanvasCompileElement(model, el, inherited) {
 	if (el.getAttribute('data-motion') !== null) {
 		node.motion = thejawnCanvasReadMotion(el);
 	}
+	/* Raster eye layers carry their own anchors: the iris travel at gaze +-1
+	   and how far the lid layer slides to close. */
+	if (el.getAttribute('data-gaze-range') !== null) {
+		var gazeRaw = (el.getAttribute('data-gaze-range') || '').replace(/^\s+|\s+$/g, '').split(/\s+/);
+		var grx = Number(gazeRaw[0]);
+		var gry = Number(gazeRaw[1]);
+		if (isFinite(grx) && isFinite(gry)) { node.gazeRange = [grx, gry]; }
+	}
+	if (el.getAttribute('data-lid-travel') !== null) {
+		var lidTravelRaw = Number(el.getAttribute('data-lid-travel'));
+		if (isFinite(lidTravelRaw) && lidTravelRaw > 0) { node.lidTravel = lidTravelRaw; }
+	}
 
 	var transformRaw = thejawnCanvasOwn(el, styleMap, 'transform');
 	node.transform = thejawnCanvasParseTransform(transformRaw);
@@ -1485,6 +1500,12 @@ function thejawnCanvasBuild(svg) {
 	if (!isFinite(cy)) { cy = 172; }
 	model.mouthCx = cx;
 	model.mouthCy = cy;
+	/* A raster mouth may scale the lens to its painted mouth (data-mouth-sx /
+	   data-mouth-sy on #thejawn-mouth); the vector rig keeps 1 x 1. */
+	model.mouthSx = mouthEl ? Number(mouthEl.getAttribute('data-mouth-sx')) : 1;
+	model.mouthSy = mouthEl ? Number(mouthEl.getAttribute('data-mouth-sy')) : 1;
+	if (!(model.mouthSx > 0)) { model.mouthSx = 1; }
+	if (!(model.mouthSy > 0)) { model.mouthSy = 1; }
 
 	model.fnMouth = (typeof thejawnFaceMouthPath === 'function') ? thejawnFaceMouthPath : thejawnCanvasMouthPath;
 	model.fnAngle = (typeof thejawnFaceMotionAngle === 'function') ? thejawnFaceMotionAngle : thejawnCanvasMotionAngle;
@@ -1824,11 +1845,17 @@ function thejawnCanvasDrawNode(ctx, node, model, state) {
 		var armAngle = node.arm.dir * node.arm.open * state.arms + node.arm.dir * state.armWave * 22;
 		matrix = thejawnCanvasRotateAt(armAngle, node.arm.px, node.arm.py);
 	} else if (role === 'pupilLeft' || role === 'pupilRight') {
-		matrix = state.pupilMatrix;
-	} else if (role === 'lidLeft') {
-		matrix = thejawnCanvasTranslate(0, state.lidLeftY);
-	} else if (role === 'lidRight') {
-		matrix = thejawnCanvasTranslate(0, state.lidRightY);
+		/* A raster eye carries its own gaze range (data-gaze-range); the
+		   vector pupil keeps the original +-5 units. */
+		var gazeRange = node.gazeRange || [5, 5];
+		matrix = thejawnCanvasTranslate(state.gazeX * gazeRange[0], state.gazeY * gazeRange[1]);
+	} else if (role === 'lidLeft' || role === 'lidRight') {
+		/* data-lid-travel is how far the lid layer slides to close (default
+		   34, the vector lid rect). It rests one full travel above the eye. */
+		var lidTravel = node.lidTravel || 34;
+		var lidShift = -lidTravel + (state.lidDroop * 0.4 + state.lidBlink) * lidTravel
+			+ Math.max(0, state.gazeY || 0) * lidTravel * 0.5;
+		matrix = thejawnCanvasTranslate(0, lidShift);
 	} else if (role === 'browLeft') {
 		matrix = state.browLeftMatrix;
 		opacity = state.browOpacity;
@@ -1974,7 +2001,8 @@ function thejawnCanvasPaint(ctx, model, params, opts) {
 	);
 
 	var mouthD = model.fnMouth(model.mouthCx, model.mouthCy,
-		params.mouthAperture, params.mouthCurve, params.mouthClose);
+		params.mouthAperture, params.mouthCurve, params.mouthClose,
+		model.mouthSx || 1, model.mouthSy || 1);
 	if (mouthD !== model._mouthD || !model._mouthPath) {
 		model._mouthD = mouthD;
 		model._mouthPath = new Path2D(mouthD);
@@ -2051,6 +2079,10 @@ function thejawnCanvasPaint(ctx, model, params, opts) {
 		mouthPath: mouthPath,
 		mouthCutPath: null,
 		pupilMatrix: thejawnCanvasTranslate(gazeX * 5, gazeY * 5),
+		gazeX: gazeX,
+		gazeY: gazeY,
+		lidBlink: Number(params.blink) || 0,
+		lidDroop: Number(params.lidDroop) || 0,
 		pupilR: pupilR,
 		scleraRy: scleraRy,
 		lidLeftY: leftBase,

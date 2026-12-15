@@ -255,12 +255,39 @@ SVG fallback paints the same `<image>` natively.
 bitmap stretches into the x/y/width/height box (pixel size when both are
 omitted). Non-PNG formats are skipped.
 
-The first raster art is Froggoli's painted base
-(`public/images/characters/froggoli/base.png`, 600×720, three times the
-viewBox). It is one flattened layer so far: the whole-rig motion, daily
-outfit, accessory, weather and swap transitions run, while gaze, blink, mouth
-and arm acts wait for the split layers (their vector parts are intentionally
-absent from a raster rig).
+The first raster art is Froggoli's painted rig in
+`public/images/characters/froggoli/`: `base.png` (600×720, three times the
+viewBox, the flattened pass-2 painting with the irises painted out to sclera),
+`iris-left.png` and `iris-right.png`, `lid-left.png` and `lid-right.png` (skin
+patches that slide down to close each eye), and `mouth-open.png` (the mouth
+interior taken from the pass-1 open-mouth painting). The one-off split is
+`.shots/lookdev/split_froggoli.py`.
+
+A raster character's optional `face` block gives it its own anchors instead of
+the vector template's fixed 86/104,103 eyes and unscaled mouth lens:
+
+- `eyes.left` / `eyes.right`: `clip` `[cx, cy, rx, ry]` (the lid's clip ellipse
+  around the painted opening), `iris_clip` (the ellipse inside the rim the
+  iris moves within), `gaze` `[dx, dy]` (iris travel at gaze ±1, viewBox
+  units), `iris` (raw SVG, wrapped in `#thejawn-pupil-<side>` carrying
+  `data-gaze-range`), and `lid` (raw SVG carrying `id="thejawn-lid-<side>"` and
+  `data-lid-travel`, how far the lid layer rests above the eye and slides to
+  close).
+- `mouth`: `cx`, `cy`, `sx`, `sy` (lens scale about its centre) and `layer`
+  (raw SVG clipped by the animated lens through `#thejawn-mouth-teeth-clip` /
+  `#thejawn-mouth-fill-clip`). The template emits the resting lens path with
+  `data-mouth-sx` / `data-mouth-sy`; `thejawnFaceMouthPath` and
+  `mouth_lens_path` take the same optional scale, so the SVG fallback, the
+  canvas and cairo draw the same lens. A raster rig emits no vector `<defs>`
+  (body path, mouth mask, eye clips, gradients) and no ground ellipse, so its
+  eye and mouth clip ids belong to the character alone.
+
+`persona_canvas.js` reads a layer's `data-gaze-range` and `data-lid-travel` in
+preference to the vector defaults (±5 units, 34 units), and cairo does the same
+in `_dynamic_transform`. Without a `face` block a raster rig is a single
+painted layer (whole-rig motion still runs). Arms stay painted into the base
+until an arm split with the torso painted behind it exists, so raster rigs
+emit no `#thejawn-arms` group and arm acts are skipped.
 
 ## Source art and clipped edges
 

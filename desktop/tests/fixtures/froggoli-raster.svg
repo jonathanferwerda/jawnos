@@ -1,0 +1,77 @@
+
+
+<svg id="thejawn-face" class="thejawn-face" viewBox="0 0 200 240"
+     role="img" aria-label="Froggoli (painted)" data-mood="calm"
+     data-outfit="plain" data-character="froggoli_raster" data-style="raster"
+     data-default-outfit="plain" data-outfits="plain"
+     data-accessories=""
+     preserveAspectRatio="xMidYMid meet"
+     xmlns="http://www.w3.org/2000/svg"
+     xmlns:xlink="http://www.w3.org/1999/xlink"
+     style="--thejawn-yellow:#7cbf3f;--thejawn-body:#7cbf3f;--thejawn-skin:#dceb96;--thejawn-ink:#141414;--thejawn-white:#ffffff;--accent:#2f7d8c">
+
+
+	<g id="thejawn-rig">
+
+		
+
+<image href='/images/characters/froggoli/base.png' x='0' y='0' width='200' height='240'/>
+
+		<defs>
+
+			<clipPath id="thejawn-eye-clip-left" clipPathUnits="userSpaceOnUse"><ellipse cx="55.5" cy="41.33" rx="10" ry="13.33"/></clipPath>
+			<clipPath id="thejawn-eye-iris-clip-left" clipPathUnits="userSpaceOnUse"><ellipse cx="55.5" cy="41.33" rx="8.83" ry="12.33"/></clipPath>
+
+			<clipPath id="thejawn-eye-clip-right" clipPathUnits="userSpaceOnUse"><ellipse cx="123.83" cy="42.5" rx="13.83" ry="14.67"/></clipPath>
+			<clipPath id="thejawn-eye-iris-clip-right" clipPathUnits="userSpaceOnUse"><ellipse cx="123.83" cy="42.5" rx="12.67" ry="13.5"/></clipPath>
+
+
+			<clipPath id="thejawn-mouth-teeth-clip" clipPathUnits="userSpaceOnUse"><path id="thejawn-mouth-fill-clip" data-cx="91" data-cy="72.67" data-mouth-sx="2.48" data-mouth-sy="0.73" d="M 41.00 72.04 Q 91.00 64.82 141.00 72.04 Q 91.00 82.81 41.00 72.04 Z"/></clipPath>
+			<path id="thejawn-mouth" data-cx="91" data-cy="72.67" data-mouth-sx="2.48" data-mouth-sy="0.73" d="M 41.00 72.04 Q 91.00 64.82 141.00 72.04 Q 91.00 82.81 41.00 72.04 Z"/>
+
+		</defs>
+
+
+		<g id="thejawn-mouth-layer" clip-path="url(#thejawn-mouth-teeth-clip)" pointer-events="none"><image href='/images/characters/froggoli/mouth-open.png' x='38.33' y='46' width='105.33' height='54'/></g>
+
+
+		<g id="thejawn-eyes">
+
+			<g class="thejawn-eye" id="thejawn-eye-left">
+				<g clip-path="url(#thejawn-eye-iris-clip-left)">
+					<g id="thejawn-pupil-left" data-gaze-range="2.5 4.8"><image href='/images/characters/froggoli/iris-left.png' x='48.31' y='32.97' width='14.37' height='16.72'/></g>
+				</g>
+				<g clip-path="url(#thejawn-eye-clip-left)"><image id='thejawn-lid-left' data-lid-travel='27' href='/images/characters/froggoli/lid-left.png' x='45.33' y='27.67' width='20.33' height='27'/></g>
+			</g>
+
+			<g class="thejawn-eye" id="thejawn-eye-right">
+				<g clip-path="url(#thejawn-eye-iris-clip-right)">
+					<g id="thejawn-pupil-right" data-gaze-range="3.6 4.5"><image href='/images/characters/froggoli/iris-right.png' x='113.93' y='32.6' width='19.8' height='19.8'/></g>
+				</g>
+				<g clip-path="url(#thejawn-eye-clip-right)"><image id='thejawn-lid-right' data-lid-travel='29.67' href='/images/characters/froggoli/lid-right.png' x='109.67' y='27.67' width='28' height='29.67'/></g>
+			</g>
+
+		</g>
+
+
+
+
+		
+		<g id="thejawn-outfit">
+
+			<g data-outfit="plain"><g/></g>
+
+		</g>
+
+		
+		<g id="thejawn-weather" style="display:none" aria-hidden="true"></g>
+
+		
+		<g id="thejawn-accessories">
+
+		</g>
+
+		
+
+	</g>
+</svg>

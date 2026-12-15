@@ -707,14 +707,30 @@ def _apply_transform(ctx, text):
 
 # ---- mouth lens -----------------------------------------------------------
 
-def mouth_lens_path(cx, cy, aperture, curve, close=0.0):
-    """The same lens as thejawnFaceMouthPath in persona_face.js."""
+def mouth_lens_path(cx, cy, aperture, curve, close=0.0, sx=1.0, sy=1.0):
+    """The same lens as thejawnFaceMouthPath in persona_face.js.
+
+    sx/sy scale the lens about (cx, cy) for raster characters whose painted
+    mouth is wider or taller than the vector rig's; the vector rig uses 1, 1.
+    """
     a = _clamp(float(aperture or 0.0), 0.0, 1.0)
     c = _clamp(float(curve or 0.0), -1.0, 1.0)
     shut = _clamp(float(close or 0.0), 0.0, 1.0)
-    half_w = 18.0 + 12.0 * a
-    half_h = (8.0 + 24.0 * a) * (1.0 - shut)
-    bend = c * (5.0 + 7.0 * a)
+    try:
+        sx = float(sx)
+    except (TypeError, ValueError):
+        sx = 1.0
+    try:
+        sy = float(sy)
+    except (TypeError, ValueError):
+        sy = 1.0
+    if sx <= 0.0:
+        sx = 1.0
+    if sy <= 0.0:
+        sy = 1.0
+    half_w = (18.0 + 12.0 * a) * sx
+    half_h = (8.0 + 24.0 * a) * (1.0 - shut) * sy
+    bend = c * (5.0 + 7.0 * a) * sy
     corner_y = cy - bend * 0.55
     return ("M %.2f %.2f Q %.2f %.2f %.2f %.2f Q %.2f %.2f %.2f %.2f Z"
             % (cx - half_w, corner_y,
@@ -812,9 +828,17 @@ class _Renderer:
         mouth_el = self.ids.get("thejawn-mouth")
         if mouth_el is None:
             mouth_el = self.ids.get("thejawn-mouth-rim")
+        self.mouth_sx = 1.0
+        self.mouth_sy = 1.0
         if mouth_el is not None:
             self.mouth_cx = _number(_attr(mouth_el, "data-cx"), 93.0)
             self.mouth_cy = _number(_attr(mouth_el, "data-cy"), 170.0)
+            sx = _number(_attr(mouth_el, "data-mouth-sx"), 1.0)
+            sy = _number(_attr(mouth_el, "data-mouth-sy"), 1.0)
+            if sx > 0.0:
+                self.mouth_sx = sx
+            if sy > 0.0:
+                self.mouth_sy = sy
         else:
             self.mouth_cx, self.mouth_cy = 93.0, 170.0
         self.mouth_path = None
@@ -833,7 +857,8 @@ class _Renderer:
                 curve = values[1] if len(values) > 1 else 0.0
                 close = values[2] if len(values) > 2 else 0.0
             self.mouth_path = mouth_lens_path(self.mouth_cx, self.mouth_cy,
-                                              aperture, curve, close)
+                                              aperture, curve, close,
+                                              self.mouth_sx, self.mouth_sy)
 
         self.rig_transform = (
             "translate(0 %.2f) translate(100 140) rotate(%.2f) scale(%.4f) "
@@ -891,13 +916,25 @@ class _Renderer:
         if el_id == "thejawn-rig":
             return self.rig_transform if self.rig_moves else authored
         if el_id in ("thejawn-pupil-left", "thejawn-pupil-right"):
-            if self.gaze_x or self.gaze_y:
-                return "translate(%.2f %.2f)" % (self.gaze_x, self.gaze_y)
+            # A raster eye carries its own gaze range (data-gaze-range, viewBox
+            # units at gaze +-1); the vector pupil keeps +-5 units.
+            range_text = (_attr(el, "data-gaze-range") or "").replace(",", " ").split()
+            rx_range = _number(range_text[0], 5.0) if range_text else 5.0
+            ry_range = _number(range_text[1], 5.0) if len(range_text) > 1 else 5.0
+            dx = (self.gaze_x / 5.0) * rx_range
+            dy = (self.gaze_y / 5.0) * ry_range
+            if dx or dy:
+                return "translate(%.2f %.2f)" % (dx, dy)
             return authored
         if el_id in ("thejawn-lid-left", "thejawn-lid-right"):
-            lid_y = -34.0 + self.blink * 34.0 + self.lid_droop * 14.0
+            # data-lid-travel is how far the lid layer slides to close (34 for
+            # the vector lid rect); it rests one full travel above the eye.
+            travel = _number(_attr(el, "data-lid-travel"), 34.0)
+            if travel <= 0.0:
+                travel = 34.0
+            lid_y = -travel + self.blink * travel + self.lid_droop * 0.4 * travel
             if self.gaze_y_norm > 0:
-                lid_y += self.gaze_y_norm * 18.0
+                lid_y += self.gaze_y_norm * 0.5 * travel
             return "translate(0 %.2f)" % lid_y
         if el_id in ("thejawn-brow-left", "thejawn-brow-right"):
             if not self.brow_dynamic:
@@ -1359,7 +1396,10 @@ class _Renderer:
                         io.BytesIO(base64.b64decode(payload)))
             else:
                 path = href[7:] if href.startswith("file://") else href
-                if not os.path.isabs(path):
+                if self.asset_root and path.startswith("/"):
+                    # A web-root href (/images/...) resolves under asset_root.
+                    path = os.path.join(self.asset_root, path.lstrip("/"))
+                elif not os.path.isabs(path):
                     path = os.path.join(self.asset_root, path.lstrip("/"))
                 surface = cairo.ImageSurface.create_from_png(path)
         except Exception:
