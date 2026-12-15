@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-15
 
+- v0.1.6056 - coding UI: put inputs and final statements in auto-height containers
 - v0.1.6055 - downloads: the app release names 0.118.433 (jawnos-app-1431-0.118.433.apk)
 - v0.1.6054 - coding UI: plain transcript flow, persistent steps, timed subagent cards with Stop
 - v0.1.6053 - coding agent: add Open result buttons for web steps

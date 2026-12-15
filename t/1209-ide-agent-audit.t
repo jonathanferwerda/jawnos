@@ -157,8 +157,10 @@ like($panels, qr/closest\('\.coding_chat_subagent_frame'\)/,
 	'a subagent header finds its own frame');
 like($panels, qr/frame\.find\('\.coding_chat_subagent'\)/,
 	'and opens its body inside it');
-like($coding_js, qr/class="coding_chat_msg_text"/,
-	'a message is plain text in the column, not a bubble container');
+like($coding_js, qr/class="coding_chat_msg_text"[^>]*height:auto;max-height:none[^>]*border:1px solid var\(--line\)/,
+	'inputs and final statements sit in containers that grow with their text');
+like($coding_js, qr/background:var\(--chat-bubble-me\)/, 'the person\'s input has its own bubble colour');
+like($coding_js, qr/background:var\(--chat-bubble-them\)/, 'and the final statement has the other');
 
 # ---- subagent cards name their thread, model, elapsed time and Stop ---------
 like($panels, qr/coding_child_name|sub\.name/, 'a subagent card names its thread');
