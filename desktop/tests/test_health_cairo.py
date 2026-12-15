@@ -67,6 +67,42 @@ class HealthCairoTest(unittest.TestCase):
         svg = health_cairo.figure_svg(self.PROFILE, "front", ["sweater", "trousers"])
         self.assertIn('class="health_wear"', svg)
 
+    def test_reproductive_anatomy_by_sex(self):
+        female = health_cairo.figure_svg({**self.PROFILE, "sex": "female"})
+        male = health_cairo.figure_svg({**self.PROFILE, "sex": "male"})
+        neutral = health_cairo.figure_svg(self.PROFILE)
+        self.assertIn('data-part="body_vulva"', female)
+        self.assertIn('data-part="body_breast_left"', female)
+        self.assertNotIn('data-part="body_penis"', female)
+        self.assertIn('data-part="body_penis"', male)
+        self.assertIn('data-part="body_scrotum"', male)
+        self.assertNotIn('data-part="body_vulva"', male)
+        self.assertIn('data-part="body_genitals"', neutral)
+        self.assertNotIn('data-part="body_vulva"', neutral)
+        back = health_cairo.figure_svg({**self.PROFILE, "sex": "female"}, "back")
+        self.assertNotIn('health_anatomy', back)
+
+    def test_clothing_layers_and_undergarments(self):
+        styles = health_cairo.style_map()
+        for name in ('health_anatomy', 'health_anatomy_line', 'health_wear_alt',
+                     'health_wear_chino', 'health_wear_denim', 'health_wear_trim',
+                     'health_wear_detail', 'health_glasses_lens'):
+            self.assertIn(name, styles)
+        svg = health_cairo.figure_svg(
+            {**self.PROFILE, "sex": "female"}, clothing=["underwear", "bra"])
+        self.assertIn('health_wear_alt', svg)
+        self.assertIn('health_wear_trim', svg)
+        self.assertGreater(svg.index('health_wear_alt'), svg.index('body_vulva'))
+        jeans = health_cairo.figure_svg(self.PROFILE, clothing=["jeans"])
+        self.assertIn('health_wear_denim', jeans)
+        self.assertIn('health_wear_button', jeans)
+        sweater = health_cairo.figure_svg(self.PROFILE, clothing=["sweater", "glasses"])
+        self.assertIn('health_wear_trim', sweater)
+        self.assertIn('health_glasses_lens', sweater)
+        trousers = health_cairo.figure_svg(self.PROFILE, clothing=["trousers"])
+        self.assertNotIn('health_glasses_lens', trousers)
+        self.assertNotIn('health_wear_denim', trousers)
+
     def test_glow_and_marker_extras(self):
         bare = health_cairo.render_surface(self.PROFILE, None, 220, 460)
         state = {

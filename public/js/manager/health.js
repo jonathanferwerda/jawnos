@@ -868,7 +868,9 @@ function healthZoneAnchors(g, view) {
 	pair('wrist', c - g.wristDx, g.wristY, 8, 8);
 	pair('hand', c - g.handDx, g.handY, 9, 11);
 	pair('finger', c - g.handDx, g.handY + 13, 8, 7);
-	a.pelvis = { cx: c, cy: g.pelvisY, rx: g.hipHalf * 0.82, ry: 12 };
+	// The pelvis zone reaches down over the groin so the reproductive anatomy
+	// and the pelvic organs are tappable on the whole-body figure.
+	a.pelvis = { cx: c, cy: g.pelvisY + 4, rx: g.hipHalf * 0.82, ry: 16 };
 	pair('hip', c - g.hipHalf * 0.7, g.hipY - 2, 11, 11);
 	pair('thigh', c - (g.hipDx + g.kneeDx) / 2, (g.hipY + g.kneeY) / 2, 10, 50);
 	pair('knee', c - g.kneeDx, g.kneeY, 10, 10);
@@ -927,6 +929,109 @@ function healthFoot(x, y) {
 	return s;
 }
 
+/* External reproductive anatomy in the body map's clinical cartoon style.
+   Coordinates are local: x centred on 0, y=0 at the top of the pubic mound,
+   so one drawing scales for the whole-body figure and the pelvis close-up.
+   Female draws the vulva, male the penis and scrotum, and neutral a simple
+   unspecified mound. Clothes are painted over it. */
+function healthGenitalArt(sex, cx, cy, s, prefix) {
+	var X = function (v) { return Math.round((cx + v * s) * 100) / 100; };
+	var Y = function (v) { return Math.round((cy + v * s) * 100) / 100; };
+	var Z = function (v) { return Math.round(v * s * 100) / 100; };
+	var p = prefix || '';
+	// The whole-body figure is drawn at half scale, where the finest inner
+	// lines would turn into a smudge; the close-ups keep every detail.
+	var fine = s >= 0.9;
+	var s0 = '';
+	if (sex === 'female') {
+		s0 += '<path class="health_anatomy" data-part="' + p + 'vulva" d="M ' + X(-13) + ' ' + Y(-4)
+			+ ' Q ' + X(-16) + ' ' + Y(12) + ' ' + X(-7) + ' ' + Y(22)
+			+ ' Q ' + X(0) + ' ' + Y(28) + ' ' + X(7) + ' ' + Y(22)
+			+ ' Q ' + X(16) + ' ' + Y(12) + ' ' + X(13) + ' ' + Y(-4)
+			+ ' Q ' + X(0) + ' ' + Y(-10) + ' ' + X(-13) + ' ' + Y(-4) + ' Z"></path>';
+		s0 += '<path class="health_anatomy_line" data-part="' + p + 'labia" d="M ' + X(0) + ' ' + Y(2)
+			+ ' Q ' + X(-6) + ' ' + Y(10) + ' ' + X(-1) + ' ' + Y(20) + '"></path>';
+		if (fine) {
+			s0 += '<path class="health_anatomy_line" d="M ' + X(-5) + ' ' + Y(2)
+				+ ' Q ' + X(-9) + ' ' + Y(11) + ' ' + X(-4) + ' ' + Y(19) + '"></path>';
+			s0 += '<path class="health_anatomy_line" d="M ' + X(5) + ' ' + Y(2)
+				+ ' Q ' + X(9) + ' ' + Y(11) + ' ' + X(4) + ' ' + Y(19) + '"></path>';
+			s0 += '<ellipse class="health_anatomy_line" data-part="' + p + 'vaginal_opening" cx="' + X(0) + '" cy="' + Y(18) + '" rx="' + Z(3.2) + '" ry="' + Z(4.2) + '"></ellipse>';
+			s0 += '<path class="health_anatomy_line" data-part="' + p + 'clitoris" d="M ' + X(-4) + ' ' + Y(1)
+				+ ' Q ' + X(0) + ' ' + Y(-3) + ' ' + X(4) + ' ' + Y(1) + '"></path>';
+		}
+	} else if (sex === 'male') {
+		s0 += '<ellipse class="health_anatomy" data-part="' + p + 'scrotum" cx="' + X(0) + '" cy="' + Y(10)
+			+ '" rx="' + Z(16) + '" ry="' + Z(10) + '"></ellipse>';
+		if (fine) {
+			s0 += '<ellipse class="health_anatomy_line" data-part="' + p + 'testis_left" cx="' + X(-9) + '" cy="' + Y(11)
+				+ '" rx="' + Z(5) + '" ry="' + Z(6) + '"></ellipse>';
+			s0 += '<ellipse class="health_anatomy_line" data-part="' + p + 'testis_right" cx="' + X(9) + '" cy="' + Y(11)
+				+ '" rx="' + Z(5) + '" ry="' + Z(6) + '"></ellipse>';
+		}
+		s0 += '<path class="health_anatomy" data-part="' + p + 'penis" d="M ' + X(-5.5) + ' ' + Y(-10)
+			+ ' Q ' + X(-5.5) + ' ' + Y(-14) + ' ' + X(0) + ' ' + Y(-14)
+			+ ' Q ' + X(5.5) + ' ' + Y(-14) + ' ' + X(5.5) + ' ' + Y(-10)
+			+ ' L ' + X(5.5) + ' ' + Y(6) + ' Q ' + X(5.5) + ' ' + Y(11) + ' ' + X(0) + ' ' + Y(11)
+			+ ' Q ' + X(-5.5) + ' ' + Y(11) + ' ' + X(-5.5) + ' ' + Y(6) + ' Z"></path>';
+		s0 += '<ellipse class="health_anatomy" data-part="' + p + 'glans" cx="' + X(0) + '" cy="' + Y(10)
+			+ '" rx="' + Z(7) + '" ry="' + Z(6.2) + '"></ellipse>';
+		if (fine) {
+			s0 += '<path class="health_anatomy_line" d="M ' + X(-4.5) + ' ' + Y(7)
+				+ ' Q ' + X(0) + ' ' + Y(4) + ' ' + X(4.5) + ' ' + Y(7) + '"></path>';
+		}
+	} else {
+		s0 += '<path class="health_anatomy" data-part="' + p + 'genitals" d="M ' + X(-12) + ' ' + Y(-4)
+			+ ' Q ' + X(0) + ' ' + Y(-9) + ' ' + X(12) + ' ' + Y(-4)
+			+ ' Q ' + X(12) + ' ' + Y(14) + ' ' + X(0) + ' ' + Y(23)
+			+ ' Q ' + X(-12) + ' ' + Y(14) + ' ' + X(-12) + ' ' + Y(-4) + ' Z"></path>';
+		s0 += '<path class="health_anatomy_line" d="M ' + X(0) + ' ' + Y(3) + ' L ' + X(0) + ' ' + Y(17) + '"></path>';
+	}
+	return s0;
+}
+
+/* The chest and external reproductive anatomy on the whole-body figure, drawn
+   after the torso and before the clothes. The back view has none. */
+function healthBodyAnatomy(g, view) {
+	if (view === 'back') { return ''; }
+	var c = g.cx;
+	var sex = g.sex || 'neutral';
+	var half = g.chestHalf;
+	var cy = g.chestY + 4;
+	var s = '';
+	var arc = function (sign, k, lift, close) {
+		var x0 = c + sign * half * 0.9 * k;
+		var x1 = c + sign * half * 1.02 * k;
+		var x2 = c + sign * half * 0.36 * k;
+		var x3 = c + sign * half * 0.08 * k;
+		var x4 = c + sign * 1.5;
+		var d = 'M ' + x0 + ' ' + (cy + lift)
+			+ ' Q ' + x1 + ' ' + (cy + lift + 18 * k) + ' ' + x2 + ' ' + (cy + lift + 20 * k)
+			+ ' Q ' + x3 + ' ' + (cy + lift + 16 * k) + ' ' + x4 + ' ' + (cy + lift + 3);
+		if (close) { d += ' L ' + x0 + ' ' + (cy + lift) + ' Z'; }
+		return d;
+	};
+	if (sex === 'female' || sex === 'neutral') {
+		var k = sex === 'female' ? 1 : 0.78;
+		var lift = sex === 'female' ? -2 : 0;
+		for (var i = -1; i <= 1; i += 2) {
+			var side = i < 0 ? 'left' : 'right';
+			s += '<path class="health_anatomy_soft" d="' + arc(i, k, lift, true) + '"></path>';
+			s += '<path class="health_anatomy_line" data-part="body_breast_' + side + '" d="' + arc(i, k, lift, false) + '"></path>';
+			s += '<circle class="health_feature" data-part="body_nipple_' + side + '" cx="' + (c + i * half * 0.45 * k) + '" cy="' + (cy + lift + 12 * k) + '" r="' + (sex === 'female' ? 1.5 : 1.2) + '"></circle>';
+		}
+	} else {
+		for (var j = -1; j <= 1; j += 2) {
+			var sideM = j < 0 ? 'left' : 'right';
+			s += '<path class="health_anatomy_line" data-part="body_pec_' + sideM + '" d="M ' + (c + j * half * 0.86) + ' ' + (cy + 4)
+				+ ' Q ' + (c + j * half * 0.5) + ' ' + (cy + 16) + ' ' + (c + j * 2) + ' ' + (cy + 8) + '"></path>';
+			s += '<circle class="health_feature" data-part="body_nipple_' + sideM + '" cx="' + (c + j * half * 0.48) + '" cy="' + (cy + 12) + '" r="1.2"></circle>';
+		}
+	}
+	s += healthGenitalArt(sex, c, g.hipY + 5, 0.5, 'body_');
+	return s;
+}
+
 /* A gaze dot: the iris, pupil or glint of a cartoon eye. It carries
    data-gaze / data-base-cx / data-base-cy and its travel range so the pointer
    gaze (healthCanvasApplyGaze) can slide it inside the white without
@@ -972,28 +1077,36 @@ function healthEye(g, side, cx, gaze) {
    sides. A finer part carries the body zone it belongs to, so a tap still
    records a real experience; `part` keeps the finer name beside the zone.
    --------------------------------------------------------------------------- */
-function healthDetailPart(id, label, zone, views, cx, cy, rx, ry, deeper) {
-	return { id: id, label: label, zone: zone, views: views, cx: +cx, cy: +cy, rx: +rx, ry: +ry, deeper: deeper || '' };
+function healthDetailPart(id, label, zone, views, cx, cy, rx, ry, deeper, sexes) {
+	return { id: id, label: label, zone: zone, views: views, cx: +cx, cy: +cy, rx: +rx, ry: +ry, deeper: deeper || '', sexes: sexes || null };
 }
 
-function healthDetailVisible(part, view) {
-	return !part.views || $.inArray(view, part.views) >= 0;
+function healthDetailVisible(part, view, profile) {
+	if (part.views && $.inArray(view, part.views) < 0) { return false; }
+	// Some anatomy exists only in one sex's drawing (the vulva, the penis and
+	// scrotum, and the sex-specific organs inside the pelvis). A neutral
+	// profile shows the shared or combined view, so its parts carry 'neutral'.
+	if (part.sexes && part.sexes.length) {
+		var sex = (profile && profile.sex) || 'neutral';
+		if ($.inArray(sex, part.sexes) < 0) { return false; }
+	}
+	return true;
 }
 
 // The parts of a region that belong to the current surface, in the order their
 // hit areas are drawn: the big regions first, the small ones (nails, knuckles)
 // last so they still take the press.
-function healthDetailParts(region, view) {
+function healthDetailParts(region, view, profile) {
 	var out = [];
 	var parts = (region && region.parts) || [];
 	for (var i = 0; i < parts.length; i++) {
-		if (healthDetailVisible(parts[i], view)) { out.push(parts[i]); }
+		if (healthDetailVisible(parts[i], view, profile)) { out.push(parts[i]); }
 	}
 	return out;
 }
 
-function healthDetailHits(region, view) {
-	var parts = healthDetailParts(region, view);
+function healthDetailHits(region, view, profile) {
+	var parts = healthDetailParts(region, view, profile);
 	var s = '';
 	for (var i = 0; i < parts.length; i++) {
 		var p = parts[i];
@@ -1018,8 +1131,8 @@ function healthDetailDeeper(region, sub) {
 // Where an experience sits inside a close-up: its finer name first, then its
 // body zone. An experience recorded on the whole body has no finer name, so it
 // lands on the first part of its zone.
-function healthDetailPartFor(region, view, zone, part) {
-	var parts = healthDetailParts(region, view);
+function healthDetailPartFor(region, view, zone, part, profile) {
+	var parts = healthDetailParts(region, view, profile);
 	var i;
 	if (part) {
 		for (i = 0; i < parts.length; i++) { if (parts[i].id === part) { return parts[i]; } }
@@ -1106,23 +1219,45 @@ var healthDetailHead = {
 	]
 };
 
+function healthTorsoFrontArt(profile) {
+	var sex = (profile && profile.sex) || 'neutral';
+	var s = '<path class="health_figure" d="M 48 40 Q 110 18 172 40 L 182 118 Q 172 168 166 210 Q 152 266 110 286 Q 68 266 54 210 Q 48 168 38 118 Z"></path>';
+	s += '<path class="health_feature_line" d="M 62 58 Q 86 76 110 70 Q 134 76 158 58"></path>';
+	if (sex === 'female' || sex === 'neutral') {
+		var k = sex === 'female' ? 1 : 0.82;
+		for (var i = -1; i <= 1; i += 2) {
+			var side = i < 0 ? 'left' : 'right';
+			var xo = 110 + i * 42 * k;
+			var xi = 110 + i * 4;
+			var cx0 = (xo + xi) / 2;
+			s += '<path class="health_anatomy_soft" d="M ' + xo + ' 96 Q ' + (xo + i * 4 * k) + ' 132 ' + cx0 + ' 134 Q ' + (xi - i * 2) + ' 132 ' + xi + ' 100 Z"></path>';
+			s += '<path class="health_anatomy_line" data-part="breast_' + side + '" d="M ' + xo + ' 96 Q ' + (xo + i * 4 * k) + ' 132 ' + cx0 + ' 134 Q ' + (xi - i * 2) + ' 132 ' + xi + ' 100"></path>';
+			s += '<circle class="health_feature" data-part="nipple_' + side + '" cx="' + (cx0 + i * 2) + '" cy="116" r="2.2"></circle>';
+		}
+	} else {
+		for (var j = -1; j <= 1; j += 2) {
+			var sideM = j < 0 ? 'left' : 'right';
+			s += '<path class="health_anatomy_line" data-part="pec_' + sideM + '" d="M ' + (110 + j * 42) + ' 100 Q ' + (110 + j * 26) + ' 124 ' + (110 + j * 4) + ' 112"></path>';
+			s += '<circle class="health_feature" data-part="nipple_' + sideM + '" cx="' + (110 + j * 27) + '" cy="114" r="2.2"></circle>';
+		}
+	}
+	s += '<path class="health_feature_line" d="M 68 172 Q 84 186 110 184 Q 136 186 152 172"></path>';
+	s += '<path class="health_feature_line" d="M 84 210 Q 96 220 110 220 Q 124 220 136 210"></path>';
+	s += '<circle class="health_feature_line" cx="110" cy="232" r="4"></circle>';
+	return s;
+}
+
 var healthDetailTorsoFront = {
 	id: 'torso_front',
 	label: 'Front of torso',
 	viewBox: '0 0 220 300',
-	art: function() {
-		return '<path class="health_figure" d="M 48 40 Q 110 18 172 40 L 182 118 Q 172 168 166 210 Q 152 266 110 286 Q 68 266 54 210 Q 48 168 38 118 Z"></path>'
-			+ '<path class="health_feature_line" d="M 62 58 Q 86 76 110 70 Q 134 76 158 58"></path>'
-			+ '<path class="health_feature_line" d="M 62 96 Q 78 108 92 98"></path>'
-			+ '<path class="health_feature_line" d="M 158 96 Q 142 108 128 98"></path>'
-			+ '<path class="health_feature_line" d="M 66 126 Q 80 138 94 128"></path>'
-			+ '<path class="health_feature_line" d="M 154 126 Q 140 138 126 128"></path>'
-			+ '<circle class="health_feature_line" cx="110" cy="232" r="4"></circle>';
-	},
+	art: function(view, profile) { return healthTorsoFrontArt(profile); },
 	parts: [
 		healthDetailPart('chest', 'Chest', 'chest', null, 110, 96, 62, 48, 'inside_chest'),
 		healthDetailPart('stomach', 'Stomach', 'stomach', null, 110, 174, 54, 38, 'inside_belly'),
 		healthDetailPart('abdomen', 'Abdomen', 'abdomen', null, 110, 244, 44, 34, 'inside_belly'),
+		healthDetailPart('breast_left', 'Left breast', 'chest', ['front'], 87, 112, 26, 23),
+		healthDetailPart('breast_right', 'Right breast', 'chest', ['front'], 133, 112, 26, 23),
 		healthDetailPart('collarbone_left', 'Left collarbone', 'chest', null, 78, 60, 28, 8),
 		healthDetailPart('collarbone_right', 'Right collarbone', 'chest', null, 142, 60, 28, 8),
 		healthDetailPart('rib_left', 'Left ribs', 'chest', null, 78, 106, 16, 38, 'inside_chest'),
@@ -1130,7 +1265,9 @@ var healthDetailTorsoFront = {
 		healthDetailPart('sternum', 'Sternum', 'chest', null, 110, 88, 11, 38),
 		healthDetailPart('waist_left', 'Left side of waist', 'abdomen', null, 62, 206, 14, 24),
 		healthDetailPart('waist_right', 'Right side of waist', 'abdomen', null, 158, 206, 14, 24),
-		healthDetailPart('navel', 'Navel', 'abdomen', null, 110, 232, 7, 7)
+		healthDetailPart('navel', 'Navel', 'abdomen', null, 110, 232, 7, 7),
+		healthDetailPart('nipple_left', 'Left nipple', 'chest', ['front'], 95, 116, 9, 9),
+		healthDetailPart('nipple_right', 'Right nipple', 'chest', ['front'], 125, 116, 9, 9)
 	]
 };
 
@@ -1154,29 +1291,45 @@ var healthDetailTorsoBack = {
 	]
 };
 
+function healthPelvisArt(view, profile) {
+	var sex = (profile && profile.sex) || 'neutral';
+	var s = '<path class="health_figure" d="M 42 34 Q 110 14 178 34 L 176 118 Q 168 186 110 212 Q 52 186 44 118 Z"></path>';
+	if (view === 'back') {
+		s += '<path class="health_feature_line" d="M 110 56 L 110 184"></path>';
+		s += '<path class="health_feature_line" d="M 66 150 Q 110 178 154 150"></path>';
+		s += '<path class="health_feature_line" d="M 110 176 L 110 196"></path>';
+	} else {
+		s += '<path class="health_feature_line" d="M 74 120 Q 110 136 146 120"></path>';
+		var cy = sex === 'female' ? 158 : (sex === 'male' ? 166 : 162);
+		s += healthGenitalArt(sex, 110, cy, 1.9, '');
+	}
+	return s;
+}
+
 var healthDetailPelvis = {
 	id: 'pelvis',
 	label: 'Pelvis and hips',
 	viewBox: '0 0 220 250',
-	art: function(view) {
-		var s = '<path class="health_figure" d="M 42 34 Q 110 14 178 34 L 176 118 Q 168 186 110 212 Q 52 186 44 118 Z"></path>';
-		if (view === 'back') {
-			s += '<path class="health_feature_line" d="M 110 56 L 110 184"></path>';
-			s += '<path class="health_feature_line" d="M 66 150 Q 110 178 154 150"></path>';
-			s += '<path class="health_feature_line" d="M 110 176 L 110 196"></path>';
-		} else {
-			s += '<path class="health_feature_line" d="M 72 120 Q 110 138 148 120"></path>';
-			s += '<path class="health_feature_line" d="M 110 138 L 110 186"></path>';
-		}
-		return s;
-	},
+	art: function(view, profile) { return healthPelvisArt(view, profile); },
 	parts: [
 		healthDetailPart('pelvis', 'Pelvis', 'pelvis', ['front'], 110, 78, 52, 40, 'inside_pelvis'),
 		healthDetailPart('sacrum', 'Sacrum', 'pelvis', ['back'], 110, 82, 34, 38, 'inside_pelvis'),
 		healthDetailPart('hip_left', 'Left hip', 'hip_left', null, 56, 116, 26, 32),
 		healthDetailPart('hip_right', 'Right hip', 'hip_right', null, 164, 116, 26, 32),
+		healthDetailPart('pubic_area', 'Pubic area', 'pelvis', ['front'], 110, 153, 32, 17),
+		healthDetailPart('vulva', 'Vulva', 'pelvis', ['front'], 110, 183, 30, 27, '', ['female']),
+		healthDetailPart('labia', 'Labia', 'pelvis', ['front'], 110, 184, 22, 23, '', ['female']),
+		healthDetailPart('penis', 'Penis', 'pelvis', ['front'], 110, 162, 16, 25, '', ['male']),
+		healthDetailPart('glans', 'Glans', 'pelvis', ['front'], 110, 184, 15, 12, '', ['male']),
+		healthDetailPart('scrotum', 'Scrotum', 'pelvis', ['front'], 110, 185, 31, 20, '', ['male']),
+		healthDetailPart('genitals', 'Genitals', 'pelvis', ['front'], 110, 179, 27, 27, '', ['neutral']),
 		healthDetailPart('buttock_left', 'Left buttock', 'buttocks', ['back'], 82, 132, 32, 40),
 		healthDetailPart('buttock_right', 'Right buttock', 'buttocks', ['back'], 138, 132, 32, 40),
+		healthDetailPart('clitoris', 'Clitoris', 'pelvis', ['front'], 110, 161, 9, 8, '', ['female']),
+		healthDetailPart('vaginal_opening', 'Vaginal opening', 'pelvis', ['front'], 110, 192, 8, 9, '', ['female']),
+		healthDetailPart('testis_left', 'Left testicle', 'pelvis', ['front'], 93, 187, 11, 12, '', ['male']),
+		healthDetailPart('testis_right', 'Right testicle', 'pelvis', ['front'], 127, 187, 11, 12, '', ['male']),
+		healthDetailPart('perineum', 'Perineum', 'pelvis', ['front'], 110, 204, 16, 6),
 		healthDetailPart('tailbone', 'Tailbone', 'pelvis', ['back'], 110, 180, 12, 14)
 	]
 };
@@ -1670,29 +1823,78 @@ function healthDetailInsideBelly() {
 	};
 }
 
+function healthPelvisInteriorArt(profile) {
+	var sex = (profile && profile.sex) || 'neutral';
+	var female = (sex === 'female' || sex === 'neutral');
+	var male = (sex === 'male' || sex === 'neutral');
+	var s = '<path style="fill:#f4ead2;stroke:#b9a98a;stroke-width:2" d="M 40 40 Q 130 18 220 40 L 214 120 Q 200 190 130 212 Q 60 190 46 120 Z"></path>';
+	s += '<path style="fill:#e6d6b8;stroke:#b9a98a;stroke-width:1.5" d="M 108 44 Q 130 36 152 44 L 150 78 Q 130 86 110 78 Z"></path>';
+	s += '<path style="fill:none;stroke:#b57a5a;stroke-width:16;stroke-linecap:round" d="M 130 64 L 130 118"></path>';
+	s += '<path style="fill:none;stroke:#e0b46a;stroke-width:6;stroke-linecap:round" d="M 92 62 Q 98 100 108 126"></path>';
+	s += '<path style="fill:none;stroke:#e0b46a;stroke-width:6;stroke-linecap:round" d="M 168 62 Q 162 100 152 126"></path>';
+	if (male) {
+		// The vas deferens and testes sit low, behind the bladder.
+		s += '<path style="fill:none;stroke:#c98a5a;stroke-width:4;stroke-linecap:round" d="M 108 132 Q 84 148 84 186"></path>';
+		s += '<path style="fill:none;stroke:#c98a5a;stroke-width:4;stroke-linecap:round" d="M 152 132 Q 176 148 176 186"></path>';
+		s += '<ellipse style="fill:#e9c39a;stroke:#a97a4a;stroke-width:2" cx="84" cy="196" rx="15" ry="12"></ellipse>';
+		s += '<ellipse style="fill:#e9c39a;stroke:#a97a4a;stroke-width:2" cx="176" cy="196" rx="15" ry="12"></ellipse>';
+		s += '<ellipse style="fill:#e9c39a;stroke:#a97a4a;stroke-width:2" cx="108" cy="132" rx="10" ry="7"></ellipse>';
+		s += '<ellipse style="fill:#e9c39a;stroke:#a97a4a;stroke-width:2" cx="152" cy="132" rx="10" ry="7"></ellipse>';
+	}
+	if (female) {
+		// The vagina runs behind the bladder; the uterus, tubes and ovaries sit
+		// above it.
+		s += '<path style="fill:none;stroke:#b56a7a;stroke-width:13;stroke-linecap:round" d="M 130 136 L 130 186"></path>';
+		s += '<path style="fill:none;stroke:#eaa7b6;stroke-width:9;stroke-linecap:round" d="M 130 136 L 130 186"></path>';
+		s += '<ellipse style="fill:#f0d98a;stroke:#b89a45;stroke-width:2" cx="78" cy="96" rx="14" ry="10"></ellipse>';
+		s += '<ellipse style="fill:#f0d98a;stroke:#b89a45;stroke-width:2" cx="182" cy="96" rx="14" ry="10"></ellipse>';
+		s += '<path style="fill:none;stroke:#c97a8a;stroke-width:5;stroke-linecap:round" d="M 112 94 Q 96 78 82 90"></path>';
+		s += '<path style="fill:none;stroke:#c97a8a;stroke-width:5;stroke-linecap:round" d="M 148 94 Q 164 78 178 90"></path>';
+		s += '<path style="fill:#eaa7b6;stroke:#b56a7a;stroke-width:2.5" d="M 108 96 Q 130 82 152 96 Q 148 114 139 122 L 139 130 L 121 130 L 121 122 Q 112 114 108 96 Z"></path>';
+		s += '<ellipse style="fill:#e39aa9;stroke:#b56a7a;stroke-width:2" cx="130" cy="130" rx="9" ry="6"></ellipse>';
+	}
+	// The bladder sits in front of the reproductive tract.
+	s += '<ellipse style="fill:#f0d98a;stroke:#b89a45;stroke-width:2" cx="130" cy="' + (male && !female ? 140 : 146) + '" rx="24" ry="19"></ellipse>';
+	if (male) {
+		s += '<ellipse style="fill:#e9c39a;stroke:#a97a4a;stroke-width:2" cx="130" cy="174" rx="17" ry="13"></ellipse>';
+		s += '<path style="fill:none;stroke:#f0d98a;stroke-width:4;stroke-linecap:round" d="M 130 158 L 130 198"></path>';
+	}
+	s += '<path style="fill:none;stroke:#b9a98a;stroke-width:8;stroke-linecap:round" d="M 98 200 Q 130 214 162 200"></path>';
+	return s;
+}
+
 function healthDetailInsidePelvis() {
+	var both = ['female', 'neutral'];
+	var males = ['male', 'neutral'];
 	return {
 		id: 'inside_pelvis',
-		label: 'Bladder and lower organs',
+		label: 'Pelvic organs and reproductive system',
 		parent: 'pelvis',
 		viewBox: '0 0 260 240',
-		art: function() {
-			return '<path style="fill:#f4ead2;stroke:#b9a98a;stroke-width:2" d="M 40 40 Q 130 18 220 40 L 214 120 Q 200 190 130 212 Q 60 190 46 120 Z"></path>'
-				+ '<path style="fill:#e6d6b8;stroke:#b9a98a;stroke-width:1.5" d="M 108 44 Q 130 36 152 44 L 150 78 Q 130 86 110 78 Z"></path>'
-				+ '<path style="fill:none;stroke:#b57a5a;stroke-width:18;stroke-linecap:round" d="M 130 64 L 130 128"></path>'
-				+ '<path style="fill:none;stroke:#e0b46a;stroke-width:6;stroke-linecap:round" d="M 92 62 Q 100 100 112 130"></path>'
-				+ '<path style="fill:none;stroke:#e0b46a;stroke-width:6;stroke-linecap:round" d="M 168 62 Q 160 100 148 130"></path>'
-				+ '<ellipse style="fill:#f0d98a;stroke:#b89a45;stroke-width:2" cx="130" cy="154" rx="30" ry="26"></ellipse>'
-				+ '<path style="fill:none;stroke:#b9a98a;stroke-width:8;stroke-linecap:round" d="M 98 194 Q 130 208 162 194"></path>';
-		},
+		art: function(view, profile) { return healthPelvisInteriorArt(profile); },
 		parts: [
 			healthDetailPart('pelvic_cavity', 'Pelvic cavity', 'pelvis', null, 130, 112, 100, 92),
 			healthDetailPart('sacrum', 'Sacrum', 'pelvis', null, 130, 60, 26, 20),
-			healthDetailPart('rectum', 'Rectum', 'pelvis', null, 130, 96, 14, 40),
-			healthDetailPart('bladder', 'Bladder', 'pelvis', null, 130, 154, 32, 28),
-			healthDetailPart('ureter_left', 'Left ureter', 'pelvis', null, 102, 98, 8, 40),
-			healthDetailPart('ureter_right', 'Right ureter', 'pelvis', null, 158, 98, 8, 40),
-			healthDetailPart('pubic_bone', 'Pubic bone', 'pelvis', null, 130, 198, 34, 10)
+			healthDetailPart('rectum', 'Rectum', 'pelvis', null, 130, 92, 14, 32),
+			healthDetailPart('uterus', 'Uterus', 'pelvis', null, 130, 101, 23, 19, '', both),
+			healthDetailPart('prostate', 'Prostate', 'pelvis', null, 130, 174, 18, 13, '', males),
+			healthDetailPart('ovary_left', 'Left ovary', 'pelvis', null, 78, 96, 15, 12, '', both),
+			healthDetailPart('ovary_right', 'Right ovary', 'pelvis', null, 182, 96, 15, 12, '', both),
+			healthDetailPart('testis_left', 'Left testicle', 'pelvis', null, 84, 196, 16, 13, '', males),
+			healthDetailPart('testis_right', 'Right testicle', 'pelvis', null, 176, 196, 16, 13, '', males),
+			healthDetailPart('fallopian_tube_left', 'Left fallopian tube', 'pelvis', null, 94, 84, 16, 9, '', both),
+			healthDetailPart('fallopian_tube_right', 'Right fallopian tube', 'pelvis', null, 166, 84, 16, 9, '', both),
+			healthDetailPart('seminal_vesicle_left', 'Left seminal vesicle', 'pelvis', null, 108, 132, 11, 8, '', males),
+			healthDetailPart('seminal_vesicle_right', 'Right seminal vesicle', 'pelvis', null, 152, 132, 11, 8, '', males),
+			healthDetailPart('vas_deferens_left', 'Left vas deferens', 'pelvis', null, 90, 164, 11, 26, '', males),
+			healthDetailPart('vas_deferens_right', 'Right vas deferens', 'pelvis', null, 170, 164, 11, 26, '', males),
+			healthDetailPart('cervix', 'Cervix', 'pelvis', null, 130, 130, 10, 8, '', both),
+			healthDetailPart('vagina', 'Vagina', 'pelvis', null, 130, 164, 10, 28, '', both),
+			healthDetailPart('ureter_left', 'Left ureter', 'pelvis', null, 102, 96, 8, 34),
+			healthDetailPart('ureter_right', 'Right ureter', 'pelvis', null, 158, 96, 8, 34),
+			healthDetailPart('bladder', 'Bladder', 'pelvis', null, 130, 146, 25, 20),
+			healthDetailPart('urethra', 'Urethra', 'pelvis', null, 130, 196, 7, 14),
+			healthDetailPart('pubic_bone', 'Pubic bone', 'pelvis', null, 130, 203, 34, 10)
 		]
 	};
 }
@@ -1757,8 +1959,50 @@ var healthZoneRegion = {
 	ear_left: 'head', ear_right: 'head', eye_left: 'head', eye_right: 'head', mind: 'head'
 };
 
-function healthWearLine(x1, y1, x2, y2, w) {
-	return '<line class="health_wear" x1="' + x1 + '" y1="' + y1 + '" x2="' + x2 + '" y2="' + y2 + '" stroke-width="' + w + '" style="stroke-width:' + w + '" stroke-linecap="round"></line>';
+function healthWearLine(cls, x1, y1, x2, y2, w) {
+	return '<line class="' + cls + '" x1="' + x1 + '" y1="' + y1 + '" x2="' + x2 + '" y2="' + y2
+		+ '" stroke-width="' + w + '" style="stroke-width:' + w + '" stroke-linecap="round"></line>';
+}
+
+/* A garment limb: the figure ink underneath and the fabric stroke over it, so
+   a sleeve or trouser leg is a filled capsule with an outline, the same
+   construction as the body's own limbs. */
+function healthWearCapsule(x1, y1, x2, y2, w, fabric) {
+	var pts = 'x1="' + x1 + '" y1="' + y1 + '" x2="' + x2 + '" y2="' + y2 + '"';
+	return '<line class="health_wear_outline" ' + pts + ' stroke-width="' + (w + 4.2) + '" style="stroke-width:' + (w + 4.2) + '"></line>'
+		+ '<line class="health_wear_fabric ' + (fabric || '') + '" ' + pts + ' stroke-width="' + w + '" style="stroke-width:' + w + '"></line>';
+}
+
+/* A tapered garment tube (sleeve, trouser leg): one continuous filled path
+   through the joint points, with rounded ends, so the elbow and knee read as
+   fabric rather than as two stacked capsules. */
+function healthWearTube(pts, cls) {
+	var d = '';
+	var i, p;
+	p = pts[0];
+	d = 'M ' + (p[0] - p[2] / 2) + ' ' + p[1];
+	for (i = 1; i < pts.length; i++) {
+		p = pts[i];
+		d += ' L ' + (p[0] - p[2] / 2) + ' ' + p[1];
+	}
+	p = pts[pts.length - 1];
+	var w = p[2] / 2;
+	d += ' Q ' + (p[0] - w) + ' ' + (p[1] + w) + ' ' + p[0] + ' ' + (p[1] + w);
+	d += ' Q ' + (p[0] + w) + ' ' + (p[1] + w) + ' ' + (p[0] + w) + ' ' + p[1];
+	for (i = pts.length - 2; i >= 0; i--) {
+		p = pts[i];
+		d += ' L ' + (p[0] + p[2] / 2) + ' ' + p[1];
+	}
+	p = pts[0];
+	w = p[2] / 2;
+	d += ' Q ' + (p[0] + w) + ' ' + (p[1] - w) + ' ' + p[0] + ' ' + (p[1] - w);
+	d += ' Q ' + (p[0] - w) + ' ' + (p[1] - w) + ' ' + (p[0] - w) + ' ' + p[1] + ' Z';
+	return '<path class="' + cls + '" d="' + d + '"></path>';
+}
+
+function healthWearBand(cls, x, y, w, h) {
+	var r = Math.min(h / 2, w / 2);
+	return '<rect class="' + cls + '" x="' + (x - w / 2) + '" y="' + (y - h / 2) + '" width="' + w + '" height="' + h + '" rx="' + r + '"></rect>';
 }
 
 function shirtPath(g, inset) {
@@ -1773,77 +2017,219 @@ function shirtPath(g, inset) {
 		+ ' Z';
 }
 
+// The full set of garments the body can wear, drawn as vector clothes: each
+// kind has its own silhouette and trim, and everything follows the same
+// geometry as the body. Underwear and bra sit under the outer layers.
 function healthGarments(g, clothing, view) {
 	if (!clothing || !clothing.length) { return ''; }
 	var c = g.cx;
+	var sex = g.sex || 'neutral';
+	var sy = g.shoulderY, wy = g.waistY, hy = g.hipY, ky = g.kneeY, ay = g.ankleY, fy = g.footY;
+	var sh = g.shoulderHalf, ch = g.chestHalf, wh = g.waistHalf, hh = g.hipHalf;
+	var tW = g.thighW * 2, sW = g.shinW * 2, uW = g.upperArmW * 2, fW = g.foreArmW * 2;
 	var has = {};
 	$.each(clothing, function(i, id) { if (id) { has[id] = 1; } });
 	var s = '';
-	// Trousers and shorts cover the pelvis as well as the legs, following
-	// the torso's own curve from the waist round the hip line.
-	var pelvisCover = '<path class="health_wear" d="M ' + (c - g.waistHalf - 2) + ' ' + (g.waistY + 6)
-		+ ' C ' + (c - g.hipHalf - 1) + ' ' + (g.waistY + 18) + ' ' + (c - g.hipHalf) + ' ' + (g.hipY - 12) + ' ' + (c - g.hipHalf + 3) + ' ' + (g.hipY - 2)
-		+ ' Q ' + c + ' ' + (g.hipY + 5) + ' ' + (c + g.hipHalf - 3) + ' ' + (g.hipY - 2)
-		+ ' C ' + (c + g.hipHalf) + ' ' + (g.hipY - 12) + ' ' + (c + g.hipHalf + 1) + ' ' + (g.waistY + 18) + ' ' + (c + g.waistHalf + 2) + ' ' + (g.waistY + 6)
-		+ ' Q ' + c + ' ' + (g.waistY + 14) + ' ' + (c - g.waistHalf - 2) + ' ' + (g.waistY + 6) + ' Z"></path>';
-	if (has.trousers || has.jeans) {
-		s += pelvisCover;
-		s += healthWearLine(c - g.hipDx, g.hipY + 2, c - g.kneeDx, g.kneeY, g.thighW * 2 + 3);
-		s += healthWearLine(c + g.hipDx, g.hipY + 2, c + g.kneeDx, g.kneeY, g.thighW * 2 + 3);
-		s += healthWearLine(c - g.kneeDx, g.kneeY, c - g.ankleDx, g.ankleY - 4, g.shinW * 2 + 3);
-		s += healthWearLine(c + g.kneeDx, g.kneeY, c + g.ankleDx, g.ankleY - 4, g.shinW * 2 + 3);
+
+	// The hips and pelvis a lower garment wraps, following the torso's curve.
+	var pelvisCover = function (cls, topInset, bottomDrop) {
+		var top = wy + topInset;
+		var bot = hy + bottomDrop;
+		return '<path class="' + cls + '" d="M ' + (c - wh - 1) + ' ' + top
+			+ ' C ' + (c - hh - 1) + ' ' + (top + 12) + ' ' + (c - hh) + ' ' + (hy - 12) + ' ' + (c - hh + 3) + ' ' + (bot - 2)
+			+ ' Q ' + c + ' ' + (bot + 5) + ' ' + (c + hh - 3) + ' ' + (bot - 2)
+			+ ' C ' + (c + hh) + ' ' + (hy - 12) + ' ' + (c + hh + 1) + ' ' + (top + 12) + ' ' + (c + wh + 1) + ' ' + top
+			+ ' Q ' + c + ' ' + (top + 8) + ' ' + (c - wh - 1) + ' ' + top + ' Z"></path>';
+	};
+	var waistband = function (cls, y) {
+		return '<path class="' + cls + '" d="M ' + (c - wh - 2) + ' ' + (y - 4)
+			+ ' Q ' + c + ' ' + (y + 4) + ' ' + (c + wh + 2) + ' ' + (y - 4)
+			+ ' L ' + (c + wh + 2) + ' ' + (y + 2)
+			+ ' Q ' + c + ' ' + (y + 10) + ' ' + (c - wh - 2) + ' ' + (y + 2) + ' Z"></path>';
+	};
+
+	if (has.underwear) {
+		s += pelvisCover('health_wear_alt', 15, -2);
+		if (sex === 'male') {
+			var ub = hy + (ky - hy) * 0.26;
+			s += healthWearTube([[c - g.hipDx, hy + 2, tW + 2], [c - g.kneeDx, ub, tW + 2]], 'health_wear_alt');
+			s += healthWearTube([[c + g.hipDx, hy + 2, tW + 2], [c + g.kneeDx, ub, tW + 2]], 'health_wear_alt');
+			s += healthWearBand('health_wear_trim', c - g.kneeDx, ub + 1, tW + 3, 5);
+			s += healthWearBand('health_wear_trim', c + g.kneeDx, ub + 1, tW + 3, 5);
+		} else {
+			s += '<path class="health_wear_detail" d="M ' + (c - hh + 4) + ' ' + (hy - 6)
+				+ ' Q ' + (c - hh * 0.5) + ' ' + (hy + 2) + ' ' + c + ' ' + (hy + 7)
+				+ ' Q ' + (c + hh * 0.5) + ' ' + (hy + 2) + ' ' + (c + hh - 4) + ' ' + (hy - 6) + '"></path>';
+		}
+		s += waistband('health_wear_trim', wy + 24);
 	}
-	if (has.shorts) {
-		s += pelvisCover;
-		s += healthWearLine(c - g.hipDx, g.hipY + 2, c - g.kneeDx, g.kneeY, g.thighW * 2 + 3);
-		s += healthWearLine(c + g.hipDx, g.hipY + 2, c + g.kneeDx, g.kneeY, g.thighW * 2 + 3);
+
+	if (has.bra) {
+		var by = g.chestY + 16;
+		var bandW = ch + 2;
+		s += '<path class="health_wear_alt" d="M ' + (c - bandW) + ' ' + (by - 3)
+			+ ' Q ' + c + ' ' + (by + 2) + ' ' + (c + bandW) + ' ' + (by - 3)
+			+ ' L ' + (c + bandW) + ' ' + (by + 4)
+			+ ' Q ' + c + ' ' + (by + 9) + ' ' + (c - bandW) + ' ' + (by + 4) + ' Z"></path>';
+		for (var bi = -1; bi <= 1; bi += 2) {
+			var bo = c + bi * (bandW - 1);
+			var bcup = c + bi * 3;
+			var bmid = (bo + bcup) / 2;
+			s += '<path class="health_wear_alt" d="M ' + bo + ' ' + (by - 2) + ' L ' + (bo - bi) + ' ' + (by - 14)
+				+ ' Q ' + bmid + ' ' + (by - 20) + ' ' + (bcup + bi * 2) + ' ' + (by - 10)
+				+ ' L ' + bcup + ' ' + (by - 1) + ' Z"></path>';
+			s += healthWearLine('health_wear_fabric_alt', c + bi * sh * 0.5, sy + 3, bmid, by - 15, 3.2);
+			s += '<path class="health_wear_detail" d="M ' + bcup + ' ' + (by - 2) + ' Q ' + bmid + ' ' + (by - 12)
+				+ ' ' + (bo - bi) + ' ' + (by - 3) + '"></path>';
+		}
 	}
+
 	if (has.socks) {
-		s += healthWearLine(c - g.kneeDx, g.kneeY + (g.ankleY - g.kneeY) * 0.55, c - g.ankleDx, g.ankleY - 2, g.shinW * 2 + 2);
-		s += healthWearLine(c + g.kneeDx, g.kneeY + (g.ankleY - g.kneeY) * 0.55, c + g.ankleDx, g.ankleY - 2, g.shinW * 2 + 2);
+		for (var si = -1; si <= 1; si += 2) {
+			var sx1 = c + si * g.kneeDx, sx2 = c + si * g.ankleDx;
+			var sy1 = ky + (ay - ky) * 0.55;
+			s += healthWearTube([[sx1, sy1, sW + 2], [sx2, ay - 2, sW + 2]], 'health_wear_alt');
+			s += healthWearBand('health_wear_trim', sx1, sy1 + 1, sW + 3, 5);
+		}
 	}
+
+	// Trousers, jeans and shorts share one cut; denim adds stitching and rivets.
+	if (has.trousers || has.jeans || has.shorts) {
+		var denim = has.jeans && !has.trousers;
+		var fillCls = denim ? 'health_wear_denim' : 'health_wear_chino';
+		s += pelvisCover(fillCls, 6, 0);
+		if (has.shorts) {
+			var bottom = hy + (ky - hy) * 0.42;
+			s += healthWearTube([[c - g.hipDx, hy + 2, tW + 4], [c - g.kneeDx, bottom, tW + 4]], fillCls);
+			s += healthWearTube([[c + g.hipDx, hy + 2, tW + 4], [c + g.kneeDx, bottom, tW + 4]], fillCls);
+			s += healthWearBand('health_wear_trim', c - g.kneeDx, bottom + 1, tW + 4, 5);
+			s += healthWearBand('health_wear_trim', c + g.kneeDx, bottom + 1, tW + 4, 5);
+		} else {
+			s += healthWearTube([[c - g.hipDx, hy + 2, tW + 4], [c - g.kneeDx, ky, (tW + sW) / 2 + 4], [c - g.ankleDx, ay - 4, sW + 4]], fillCls);
+			s += healthWearTube([[c + g.hipDx, hy + 2, tW + 4], [c + g.kneeDx, ky, (tW + sW) / 2 + 4], [c + g.ankleDx, ay - 4, sW + 4]], fillCls);
+			s += healthWearBand('health_wear_trim', c - g.ankleDx, ay - 3, sW + 4, 5);
+			s += healthWearBand('health_wear_trim', c + g.ankleDx, ay - 3, sW + 4, 5);
+		}
+		s += waistband('health_wear_trim', wy + 10);
+		s += '<path class="health_wear_detail" d="M ' + c + ' ' + (wy + 18) + ' L ' + c + ' ' + (hy - 10) + '"></path>';
+		for (var pi = -1; pi <= 1; pi += 2) {
+			var px1 = c + pi * (hh - 3);
+			var px2 = c + pi * (hh - 12);
+			s += '<path class="health_wear_detail" d="M ' + px1 + ' ' + (wy + 18) + ' Q ' + (c + pi * (hh - 2))
+				+ ' ' + (wy + 32) + ' ' + px2 + ' ' + (wy + 30) + '"></path>';
+			if (denim) {
+				s += '<circle class="health_wear_button" cx="' + px2 + '" cy="' + (wy + 28) + '" r="1.4"></circle>';
+			}
+		}
+	}
+
 	if (has.boots) {
-		s += healthWearLine(c - g.kneeDx, g.kneeY + (g.ankleY - g.kneeY) * 0.62, c - g.ankleDx, g.ankleY, g.shinW * 2 + 3);
-		s += healthWearLine(c + g.kneeDx, g.kneeY + (g.ankleY - g.kneeY) * 0.62, c + g.ankleDx, g.ankleY, g.shinW * 2 + 3);
+		for (var bt = -1; bt <= 1; bt += 2) {
+			var bx1 = c + bt * g.kneeDx, bx2 = c + bt * g.ankleDx;
+			var bTop = ky + (ay - ky) * 0.62;
+			s += healthWearTube([[bx1, bTop, sW + 5], [bx2, ay, sW + 5]], 'health_wear_leather');
+			s += healthWearBand('health_wear_trim', bx1, bTop + 2, sW + 4, 5);
+			s += '<ellipse class="health_wear_sole" cx="' + (c + bt * g.ankleDx) + '" cy="' + (fy + 2.6) + '" rx="12.5" ry="4.2"></ellipse>';
+			s += '<ellipse class="health_wear_leather" cx="' + (c + bt * g.ankleDx) + '" cy="' + (fy - 0.5) + '" rx="12" ry="6.6"></ellipse>';
+		}
+	} else if (has.shoes) {
+		for (var f2 = -1; f2 <= 1; f2 += 2) {
+			var fx = c + f2 * g.ankleDx;
+			s += '<ellipse class="health_wear_sole" cx="' + fx + '" cy="' + (fy + 3.2) + '" rx="12.5" ry="3.8"></ellipse>';
+			s += '<ellipse class="health_wear_leather" cx="' + fx + '" cy="' + (fy - 0.2) + '" rx="11.5" ry="6.2"></ellipse>';
+			s += '<path class="health_wear_detail" d="M ' + (fx - 5) + ' ' + (fy - 3) + ' L ' + (fx + 3) + ' ' + (fy - 3)
+				+ ' M ' + (fx - 4) + ' ' + (fy - 0.5) + ' L ' + (fx + 4) + ' ' + (fy - 0.5) + '"></path>';
+		}
 	}
-	if (has.shoes || has.boots) {
-		s += '<ellipse class="health_wear" cx="' + (c - g.ankleDx) + '" cy="' + g.footY + '" rx="10" ry="6"></ellipse>';
-		s += '<ellipse class="health_wear" cx="' + (c + g.ankleDx) + '" cy="' + g.footY + '" rx="10" ry="6"></ellipse>';
-	}
+
 	if (has.shirt) {
 		s += '<path class="health_wear" d="' + shirtPath(g, 4) + '"></path>';
-		s += healthWearLine(c - g.shoulderHalf, g.shoulderY + 6, c - (g.shoulderHalf + g.elbowDx) / 2, (g.shoulderY + g.elbowY) / 2, g.upperArmW * 2 + 1);
-		s += healthWearLine(c + g.shoulderHalf, g.shoulderY + 6, c + (g.shoulderHalf + g.elbowDx) / 2, (g.shoulderY + g.elbowY) / 2, g.upperArmW * 2 + 1);
+		for (var sl = -1; sl <= 1; sl += 2) {
+			var slx = c + sl * (sh - 3), sly = sy + 8;
+			var slx2 = c + sl * (sh + 10), sly2 = sy + 34;
+			s += healthWearTube([[slx, sly, uW + 3], [slx2, sly2, uW + 3]], 'health_wear');
+			s += healthWearBand('health_wear_trim', slx2, sly2 + 1, uW + 3, 5);
+			s += '<path class="health_wear" d="M ' + (c + sl * 7) + ' ' + (sy + 6)
+				+ ' L ' + (c + sl * 16) + ' ' + (sy + 13) + ' L ' + (c + sl * 5) + ' ' + (sy + 19) + ' Z"></path>';
+		}
+		s += '<path class="health_wear_detail" d="M ' + (c - 8) + ' ' + (sy + 13) + ' Q ' + c + ' ' + (sy + 24)
+			+ ' ' + (c + 8) + ' ' + (sy + 13) + '"></path>';
+		s += '<path class="health_wear_detail" d="M ' + c + ' ' + (sy + 16) + ' L ' + c + ' ' + (wy - 3) + '"></path>';
+		for (var bt2 = 0; bt2 < 3; bt2++) {
+			s += '<circle class="health_wear_button" cx="' + c + '" cy="' + (sy + (wy - sy) * (0.32 + bt2 * 0.2)) + '" r="1.9"></circle>';
+		}
+		var pockX = c + ch * 0.36, pockY = sy + 34;
+		s += '<path class="health_wear_detail" d="M ' + pockX + ' ' + pockY + ' L ' + (pockX + 11) + ' ' + pockY
+			+ ' L ' + (pockX + 11) + ' ' + (pockY + 11) + ' Q ' + (pockX + 5.5) + ' ' + (pockY + 14) + ' ' + pockX + ' ' + (pockY + 11) + ' Z"></path>';
 	}
+
 	if (has.sweater) {
-		s += '<path class="health_wear" d="' + shirtPath(g, 3) + '"></path>';
-		s += healthWearLine(c - g.shoulderHalf, g.shoulderY + 6, c - g.wristDx, g.wristY, g.upperArmW * 2 + 3);
-		s += healthWearLine(c + g.shoulderHalf, g.shoulderY + 6, c + g.wristDx, g.wristY, g.upperArmW * 2 + 3);
-	}
-	if (has.jacket) {
+		var swH = Math.max(4, wh - 1);
 		s += '<path class="health_wear" d="' + shirtPath(g, 2) + '"></path>';
-		s += healthWearLine(c - (g.elbowDx + g.wristDx) / 2, (g.elbowY + g.wristY) / 2, c - g.wristDx, g.wristY, g.foreArmW * 2 + 2);
-		s += healthWearLine(c + (g.elbowDx + g.wristDx) / 2, (g.elbowY + g.wristY) / 2, c + g.wristDx, g.wristY, g.foreArmW * 2 + 2);
+		s += '<path class="health_wear_trim" d="M ' + (c - swH) + ' ' + (wy - 9)
+			+ ' Q ' + c + ' ' + (wy - 2) + ' ' + (c + swH) + ' ' + (wy - 9)
+			+ ' L ' + (c + swH + 1) + ' ' + (wy + 1)
+			+ ' Q ' + c + ' ' + (wy + 8) + ' ' + (c - swH - 1) + ' ' + (wy + 1) + ' Z"></path>';
+		s += '<rect class="health_wear_trim" x="' + (c - 11) + '" y="' + (sy - 1) + '" width="22" height="9" rx="4.5"></rect>';
+		for (var rib = -2; rib <= 2; rib++) {
+			s += healthWearLine('health_wear_detail', c + rib * (swH * 0.4), wy - 7 + Math.abs(rib) * 0.6, c + rib * (swH * 0.4), wy + 1, 1.2);
+		}
+		for (var sw = -1; sw <= 1; sw += 2) {
+			s += healthWearTube([[c + sw * (sh - 2), sy + 8, uW + 4], [c + sw * g.elbowDx, g.elbowY, (uW + fW) / 2 + 4], [c + sw * g.wristDx, g.wristY, fW + 4]], 'health_wear');
+			s += healthWearBand('health_wear_trim', c + sw * g.wristDx, g.wristY - 1, fW + 4, 5.5);
+		}
 	}
+
+	if (has.jacket) {
+		var jsh = Math.max(6, sh - 2), jwa = Math.max(6, wh + 1), jbelly = (g.belly || 0) * 0.8;
+		for (var jk = -1; jk <= 1; jk += 2) {
+			var jd = 'M ' + (c + jk * jsh) + ' ' + (sy + 4)
+				+ ' C ' + (c + jk * (jsh + 1)) + ' ' + (sy + 36) + ' ' + (c + jk * (jwa + jbelly * 0.6)) + ' ' + (wy - 28) + ' ' + (c + jk * jwa) + ' ' + wy
+				+ ' L ' + (c + jk * 4) + ' ' + wy
+				+ ' L ' + (c + jk * 4) + ' ' + (sy + 24)
+				+ ' L ' + (c + jk * jsh * 0.5) + ' ' + (sy + 4) + ' Z';
+			s += '<path class="health_wear_alt" d="' + jd + '"></path>';
+			s += '<path class="health_wear_trim" d="M ' + (c + jk * jsh * 0.5) + ' ' + (sy + 4)
+				+ ' L ' + (c + jk * (jsh * 0.22)) + ' ' + (sy + 18) + ' L ' + (c + jk * 4) + ' ' + (sy + 24)
+				+ ' L ' + (c + jk * 8) + ' ' + (sy + 10) + ' Z"></path>';
+			s += healthWearLine('health_wear_detail', c + jk * 12, wy - 18, c + jk * (jwa - 2), wy - 14, 1.2);
+			s += healthWearTube([[c + jk * (sh - 2), sy + 8, uW + 5], [c + jk * g.elbowDx, g.elbowY, (uW + fW) / 2 + 5], [c + jk * g.wristDx, g.wristY, fW + 5]], 'health_wear_alt');
+			s += healthWearBand('health_wear_trim', c + jk * g.wristDx, g.wristY - 1, fW + 5, 5.5);
+		}
+	}
+
 	if (has.scarf) {
-		var ny = (g.chinY + g.shoulderY) / 2 + 2;
-		s += '<rect class="health_wear" x="' + (c - 11) + '" y="' + ny + '" width="22" height="9" rx="4"></rect>';
-		s += healthWearLine(c + 7, ny + 7, c + 12, g.chestY - 6, 4);
+		var ny = (g.chinY + sy) / 2;
+		s += healthWearCapsule(c + 8, ny + 8, c + 13, g.chestY - 12, 8, 'health_wear_fabric_alt');
+		s += healthWearBand('health_wear_trim', c + 13, g.chestY - 11, 9, 4);
+		s += '<rect class="health_wear_alt" x="' + (c - 16) + '" y="' + (ny - 2) + '" width="32" height="12" rx="6"></rect>';
+		s += '<path class="health_wear_detail" d="M ' + (c - 11) + ' ' + (ny + 4) + ' Q ' + c + ' ' + (ny + 8)
+			+ ' ' + (c + 11) + ' ' + (ny + 4) + '"></path>';
 	}
+
 	if (has.gloves) {
-		s += '<ellipse class="health_wear" cx="' + (c - g.handDx) + '" cy="' + g.handY + '" rx="6" ry="9"></ellipse>';
-		s += '<ellipse class="health_wear" cx="' + (c + g.handDx) + '" cy="' + g.handY + '" rx="6" ry="9"></ellipse>';
+		for (var gl = -1; gl <= 1; gl += 2) {
+			s += '<ellipse class="health_wear_alt" cx="' + (c + gl * g.handDx) + '" cy="' + (g.handY + 1) + '" rx="8.6" ry="10.4"></ellipse>';
+			s += healthWearBand('health_wear_trim', c + gl * g.handDx, g.handY - 9.5, 15, 5);
+		}
 	}
+
 	if (has.hat) {
 		var top = g.headCy - g.headRy;
-		s += '<path class="health_wear" d="M ' + (c - g.headRx - 4) + ' ' + (top + 3) + ' L ' + (c + g.headRx + 4) + ' ' + (top + 3) + ' L ' + (c + g.headRx + 1) + ' ' + (top + 7) + ' L ' + (c - g.headRx - 1) + ' ' + (top + 7) + ' Z"></path>';
-		s += '<path class="health_wear" d="M ' + (c - g.headRx + 3) + ' ' + (top + 3) + ' L ' + (c - g.headRx + 2) + ' ' + (top - 9) + ' L ' + (c + g.headRx - 2) + ' ' + (top - 9) + ' L ' + (c + g.headRx - 3) + ' ' + (top + 3) + ' Z"></path>';
+		s += '<path class="health_wear" d="M ' + (c - g.headRx - 1) + ' ' + (top + 2)
+			+ ' Q ' + (c - g.headRx) + ' ' + (top - 16) + ' ' + c + ' ' + (top - 17)
+			+ ' Q ' + (c + g.headRx) + ' ' + (top - 16) + ' ' + (c + g.headRx + 1) + ' ' + (top + 2) + ' Z"></path>';
+		s += '<rect class="health_wear_trim" x="' + (c - g.headRx - 2) + '" y="' + (top - 1) + '" width="' + (g.headRx * 2 + 4) + '" height="8" rx="4"></rect>';
+		s += '<circle class="health_wear_trim" cx="' + c + '" cy="' + (top - 19) + '" r="4.2"></circle>';
 	}
+
 	if (has.glasses && view !== 'back') {
 		var ey = g.headCy - 1;
-		s += '<circle class="health_wear" cx="' + (c - 9) + '" cy="' + ey + '" r="6.4"></circle>';
-		s += '<circle class="health_wear" cx="' + (c + 9) + '" cy="' + ey + '" r="6.4"></circle>';
-		s += healthWearLine(c - 2.6, ey, c + 2.6, ey, 1.6);
+		s += '<circle class="health_glasses_lens" cx="' + (c - 9) + '" cy="' + ey + '" r="6.4"></circle>';
+		s += '<circle class="health_glasses_lens" cx="' + (c + 9) + '" cy="' + ey + '" r="6.4"></circle>';
+		s += '<path class="health_glasses_frame" d="M ' + (c - 2.6) + ' ' + ey + ' L ' + (c + 2.6) + ' ' + ey + '"></path>';
+		s += '<path class="health_glasses_frame" d="M ' + (c - 15.4) + ' ' + (ey - 1) + ' L ' + (c - g.headRx) + ' ' + (ey - 2) + '"></path>';
+		s += '<path class="health_glasses_frame" d="M ' + (c + 15.4) + ' ' + (ey - 1) + ' L ' + (c + g.headRx) + ' ' + (ey - 2) + '"></path>';
 	}
 	return s;
 }
@@ -1938,6 +2324,8 @@ function healthFigure(p, view, clothing, gaze) {
 	} else {
 		s += '<path class="health_feature_line" d="M ' + c + ' ' + (g.shoulderY + 2) + ' L ' + c + ' ' + (g.hipY - 4) + '"></path>';
 	}
+	// chest and reproductive anatomy (front only), under the clothes
+	s += healthBodyAnatomy(g, view);
 	// hands and feet
 	s += healthHand(c - g.handDx, g.handY, -1);
 	s += healthHand(c + g.handDx, g.handY, 1);
@@ -1997,11 +2385,11 @@ function healthDrawFigure(win) {
 		svg.html('<g class="health_art"><defs><filter id="health_blur" x="-60%" y="-60%" width="220%" height="220%">'
 			+ '<feGaussianBlur stdDeviation="7"></feGaussianBlur></filter></defs>'
 			+ region.art(view, profile, look) + '</g><g class="health_hits">'
-			+ healthDetailHits(region, view) + '</g>');
+			+ healthDetailHits(region, view, profile) + '</g>');
 		var art = svg.find('.health_art');
 		$.each(glow, function(i, e) {
 			if (!e || !e.zone) { return; }
-			var p = healthDetailPartFor(region, view, e.zone, e.part);
+			var p = healthDetailPartFor(region, view, e.zone, e.part, profile);
 			var k = healthKind[e.kind];
 			if (!p || !k) { return; }
 			var sev = parseFloat(e.severity) || 0.6;
@@ -2013,11 +2401,11 @@ function healthDrawFigure(win) {
 		});
 		var detailMarkers = {};
 		$.each(healthAppointmentMarkers, function(i, m) {
-			if (!m || !m.zone || !healthDetailPartFor(region, view, m.zone, '')) { return; }
+			if (!m || !m.zone || !healthDetailPartFor(region, view, m.zone, '', profile)) { return; }
 			detailMarkers[m.zone] = (detailMarkers[m.zone] || 0) + 1;
 		});
 		$.each(detailMarkers, function(zone, n) {
-			var mp = healthDetailPartFor(region, view, zone, '');
+			var mp = healthDetailPartFor(region, view, zone, '', profile);
 			if (!mp) { return; }
 			var mr = Math.max(8, Math.min(mp.rx, mp.ry) * 1.25);
 			art.append('<circle class="health_marker" cx="' + mp.cx + '" cy="' + mp.cy + '" r="' + mr + '"></circle>');
@@ -2624,7 +3012,8 @@ function healthEnsureViewForZone(win, zone) {
 	healthSyncViewChips(w);
 	if (st.healthZoom) {
 		var region = healthDetailRegions[st.healthZoom];
-		if (!region || !healthDetailPartFor(region, side, zone, '')) { st.healthZoom = ''; }
+		var profile = healthProfile(w);
+		if (!region || !healthDetailPartFor(region, side, zone, '', profile)) { st.healthZoom = ''; }
 		else { st.healthZoom = healthZoomRegionForView(st.healthZoom, side); }
 		healthZoomSync(w);
 	}

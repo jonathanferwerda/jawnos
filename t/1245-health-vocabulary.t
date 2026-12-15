@@ -84,6 +84,21 @@ ok($knuckle_zones{'finger_left'} && $knuckle_zones{'finger_right'}, 'and both se
 	is_deeply(ids($back->{'zones'}), ['lower_back'], 'the lower back is the lower back');
 	ok(!scalar(grep { ($_->{'weather'} // '') eq 'low' } @{ $back->{'emotions'} || [] }), 'and it is not a low mood');
 
+my $uterus = subs::health_vocabulary_lookup('my uterus is cramping');
+is_deeply(ids($uterus->{'zones'}), ['pelvis'], 'a uterus word lands on the pelvis zone');
+is(subs::health_part_from_text('my uterus is cramping'), 'uterus', 'and names the uterus part');
+my $breast = subs::health_vocabulary_lookup('a lump in my left breast');
+is_deeply(ids($breast->{'zones'}), ['chest'], 'a breast word lands on the chest zone');
+is(subs::health_part_from_text('a lump in my breast'), '', 'a side-less breast does not guess a side');
+is(subs::health_part_default_zone('vulva'), 'pelvis', 'the vulva defaults to the pelvis zone');
+is(subs::health_part_default_zone('testis_left'), 'pelvis', 'a testicle defaults to the pelvis zone');
+is(subs::health_part_default_zone('breast_left'), 'chest', 'a breast part defaults to the chest zone');
+my $pelvic_symptoms = [ map { $_->{'id'} } @{ subs::health_symptom_candidates('pelvis', 'vulva') } ];
+ok(grep({ $_ eq 'burning' } @{$pelvic_symptoms}), 'the vulva shelf offers burning');
+ok(grep({ $_ eq 'discharge' } @{$pelvic_symptoms}), 'and discharge');
+my $prostate_symptoms = [ map { $_->{'id'} } @{ subs::health_symptom_candidates('pelvis', 'prostate') } ];
+ok(grep({ $_ eq 'urination_pain' } @{$prostate_symptoms}), 'the prostate shelf offers pain when peeing');
+
 my $vision = subs::health_vocabulary_lookup('my vision is blurry');
 is_deeply(ids($vision->{'emotions'}), ['blurred_vision'], 'blurred vision is its own feeling');
 is_deeply(ids($vision->{'zones'}), [qw(eye_left eye_right)], 'at both eyes');

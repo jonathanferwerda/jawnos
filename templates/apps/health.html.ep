@@ -360,6 +360,24 @@
 #health .health_brow { fill: none; stroke: #2a3a33; stroke-width: 2.2; stroke-linecap: round; }
 #health .health_mouth { fill: none; stroke: #2a3a33; stroke-width: 2.2; stroke-linecap: round; }
 #health .health_shadow { fill: rgba(42,58,51,0.12); stroke: none; }
+/* The body map's reproductive and chest anatomy: skin-filled shapes with a
+   lighter ink line, so the clinical details read without shouting. */
+#health .health_anatomy {
+	fill: #ffe3c2;
+	stroke: #2a3a33;
+	stroke-width: 2.2;
+	stroke-linejoin: round;
+	stroke-linecap: round;
+}
+#health .health_anatomy_soft { fill: #f8d0ae; opacity: 0.75; stroke: none; }
+#health .health_anatomy_line {
+	fill: none;
+	stroke: #2a3a33;
+	stroke-width: 2;
+	opacity: 0.75;
+	stroke-linecap: round;
+	stroke-linejoin: round;
+}
 #health .health_hit {
 	fill: transparent;
 	cursor: var(--jawnos-cursor-pointer, pointer);
@@ -453,7 +471,26 @@
 #health .health_list { display: flex; flex-direction: column; gap: 3px; }
 #health .health_row { display: flex; gap: 8px; font-size: 14px; align-items: baseline; }
 #health .health_zone_tag { font-size: 12px; padding: 1px 7px; border-radius: 999px; background: rgba(43,102,102,0.16); text-transform: capitalize; }
-#health .health_wear { fill: rgba(84,132,170,0.42); stroke: #33526b; stroke-width: 2; }
+/* Clothing: solid fabric fills with the same ink outline as the figure, so a
+   dressed body reads as clearly as the skin. The _fabric classes are the
+   inner stroke of a sleeve or trouser-leg capsule over its ink outline. */
+#health .health_wear { fill: #9db6cf; stroke: #2a3a33; stroke-width: 2.2; stroke-linejoin: round; stroke-linecap: round; }
+#health .health_wear_alt { fill: #819bb5; stroke: #2a3a33; stroke-width: 2.2; stroke-linejoin: round; stroke-linecap: round; }
+#health .health_wear_chino { fill: #c2b094; stroke: #2a3a33; stroke-width: 2.2; stroke-linejoin: round; stroke-linecap: round; }
+#health .health_wear_denim { fill: #7b97b8; stroke: #2a3a33; stroke-width: 2.2; stroke-linejoin: round; stroke-linecap: round; }
+#health .health_wear_leather { fill: #a08263; stroke: #2a3a33; stroke-width: 2.2; stroke-linejoin: round; stroke-linecap: round; }
+#health .health_wear_trim { fill: #6e7f93; stroke: #2a3a33; stroke-width: 1.8; stroke-linejoin: round; stroke-linecap: round; }
+#health .health_wear_sole { fill: #5b4a3f; stroke: #2a3a33; stroke-width: 1.6; stroke-linejoin: round; }
+#health .health_wear_outline { fill: none; stroke: #2a3a33; stroke-linecap: round; stroke-linejoin: round; }
+#health .health_wear_fabric { fill: none; stroke: #9db6cf; stroke-linecap: round; stroke-linejoin: round; }
+#health .health_wear_fabric_alt { fill: none; stroke: #819bb5; stroke-linecap: round; stroke-linejoin: round; }
+#health .health_wear_fabric_chino { fill: none; stroke: #c2b094; stroke-linecap: round; stroke-linejoin: round; }
+#health .health_wear_fabric_denim { fill: none; stroke: #7b97b8; stroke-linecap: round; stroke-linejoin: round; }
+#health .health_wear_fabric_leather { fill: none; stroke: #a08263; stroke-linecap: round; stroke-linejoin: round; }
+#health .health_wear_detail { fill: none; stroke: #2a3a33; stroke-width: 1.2; opacity: 0.55; stroke-linecap: round; stroke-linejoin: round; }
+#health .health_wear_button { fill: #f1e7d0; stroke: #2a3a33; stroke-width: 1; }
+#health .health_glasses_lens { fill: rgba(255,255,255,0.35); stroke: #2a3a33; stroke-width: 2; }
+#health .health_glasses_frame { fill: none; stroke: #2a3a33; stroke-width: 2; stroke-linecap: round; }
 #health .health_marker { fill: none; stroke: #1f5f8b; stroke-width: 2; stroke-dasharray: 4 3; pointer-events: none; }
 #health .health_marker_count { fill: #1f5f8b; font-size: 9px; font-weight: bold; text-anchor: middle; pointer-events: none; }
 #health .health_row_on { background: rgba(43,102,102,0.14); border-radius: 6px; }
@@ -695,6 +732,8 @@
 					<option value="sweater"><%= &subs::ui('Sweater') %></option>
 					<option value="jacket"><%= &subs::ui('Jacket') %></option>
 					<option value="gloves"><%= &subs::ui('Gloves') %></option>
+					<option value="underwear"><%= &subs::ui('Underwear') %></option>
+					<option value="bra"><%= &subs::ui('Bra') %></option>
 					<option value="trousers"><%= &subs::ui('Trousers') %></option>
 					<option value="jeans"><%= &subs::ui('Jeans') %></option>
 					<option value="shorts"><%= &subs::ui('Shorts') %></option>

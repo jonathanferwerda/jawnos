@@ -280,6 +280,21 @@ foreach my $z (@detail_zones) {
 	ok($zone_has{$z}, "detail part zone $z is a real zone");
 }
 
+# Reproductive and breast health: the chest and pelvis close-ups name the
+# finer parts, with the sex-specific ones limited to the matching profile sex.
+foreach my $pid (qw(breast_left breast_right nipple_left nipple_right vulva labia clitoris
+	vaginal_opening pubic_area perineum penis glans scrotum testis_left testis_right
+	genitals)) {
+	like($js_source, qr/\bhealthDetailPart\('\Q$pid\E'/, "the close-ups have $pid");
+}
+foreach my $pid (qw(uterus cervix vagina ovary_left ovary_right fallopian_tube_left
+	fallopian_tube_right prostate seminal_vesicle_left seminal_vesicle_right
+	vas_deferens_left vas_deferens_right)) {
+	like($js_source, qr/\bhealthDetailPart\('\Q$pid\E'/, "the inside views have $pid");
+}
+like($js_source, qr/healthPelvisInteriorArt\(profile\)/, 'the inside pelvis art follows the profile sex');
+like($js_source, qr/\['female'\]\),/, 'some parts are limited to a sex');
+
 # The organs under the skin: four cut-away views, reached from the picker and
 # from the part they sit in.
 foreach my $rid (qw(brain inside_chest inside_belly inside_pelvis)) {
@@ -330,7 +345,7 @@ my @server_clothing = sort grep { length } split /\s+/, ($server_clothing_src //
 my ($client_wear_src) = $wear_js =~ /var healthWearIds = \[(.*?)\];/s;
 my @client_wear = sort (($client_wear_src // '') =~ /'([a-z_]+)'/g);
 is_deeply(\@client_wear, \@server_clothing, 'the wardrobe and the server know the same garments');
-foreach my $garment (qw(glasses scarf sweater gloves jeans shorts socks boots)) {
+foreach my $garment (qw(glasses scarf sweater gloves underwear bra jeans shorts socks boots)) {
 	ok(grep { $_ eq $garment } @server_clothing, "$garment is a garment kind");
 }
 

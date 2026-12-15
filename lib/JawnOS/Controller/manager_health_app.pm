@@ -23,7 +23,7 @@ use Mojo::JSON qw(decode_json encode_json);
 # the body draws one garment for the kind, however many articles share it.
 our @health_clothing_ids = qw(
 	hat glasses scarf shirt sweater jacket gloves
-	trousers jeans shorts socks boots shoes
+	underwear bra trousers jeans shorts socks boots shoes
 );
 our %health_clothing_names = map { $_ => 1 } @health_clothing_ids;
 

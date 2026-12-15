@@ -76,6 +76,13 @@ like($health, qr/^function healthGazeDot\(cls, name, bx, by, r, gx, gy, tx, ty\)
 like($health, qr/healthGazeDot\('health_eye_iris', 'left', 84, 100, 7, gx, gy, 5, 4\.5\)/, 'the head close-up eyes track the pointer');
 like($health, qr/healthGazeDot\('health_eye_iris', 'close', 120, 108, 37, gx, gy, 22, 5\)/, 'the eye close-up tracks the pointer too');
 like($health, qr/region\.art\(view, profile, look\)/, 'close-up art receives the current gaze');
+like($health, qr/^function healthGenitalArt\(sex, cx, cy, s, prefix\)/m, 'the body map draws external reproductive anatomy');
+like($health, qr/^function healthBodyAnatomy\(g, view\)/m, 'the whole-body figure adds chest and reproductive anatomy');
+like($health, qr/^function healthPelvisArt\(view, profile\)/m, 'the pelvis close-up follows the profile sex');
+like($health, qr/^function healthPelvisInteriorArt\(profile\)/m, 'the inside-pelvis view draws the reproductive organs');
+like($health, qr/^function healthWearTube\(pts, cls\)/m, 'garments are tapered vector tubes, not stacked sticks');
+like($health, qr/healthBodyAnatomy\(g, view\)/, 'the figure paints the anatomy under the clothes');
+like($health, qr/sexes: sexes \|\| null/, 'close-up parts can be limited to a sex');
 
 like($page, qr/id="health_body_canvas"/, 'the template carries the sibling canvas');
 like($page, qr/#health #health_body_canvas\s*\{[^}]*position:\s*absolute/s, 'the canvas sits over the stage');
@@ -88,6 +95,13 @@ like($page, qr/#health \.health_brow\s*\{/, 'the brows have their own rule');
 like($page, qr/#health \.health_mouth\s*\{/, 'the smile has its own rule');
 like($page, qr/#health \.health_shadow\s*\{/, 'the feet cast a soft shadow');
 like($page, qr/#health \.health_hair_glint\s*\{/, 'the hair has a highlight');
+like($page, qr/#health \.health_anatomy\s*\{/, 'the template styles the anatomical shapes');
+like($page, qr/#health \.health_wear_chino\s*\{/, 'trousers have their own fabric');
+like($page, qr/#health \.health_wear_denim\s*\{/, 'and jeans their denim');
+like($page, qr/#health \.health_wear_trim\s*\{/, 'cuffs and waistbands have trim');
+like($page, qr/#health \.health_glasses_lens\s*\{/, 'glasses lenses stay translucent');
+like($page, qr/<option value="underwear">/, 'the wardrobe offers underwear');
+like($page, qr/<option value="bra">/, 'and a bra');
 
 my ($bundle) = $core =~ /our \@manager_bundle_files = qw\((.*?)\)\s*;/s;
 ok(defined $bundle && length $bundle, 'the core bundle list is readable');
@@ -112,6 +126,9 @@ like($cairo, qr/^HEALTH_STYLE_MAP = \{/m, 'and carries the Health CSS style map'
 like($cairo, qr/from \. import face_cairo/, 'it delegates SVG painting to face_cairo');
 like($cairo, qr/^def health_eye\(g, side, cx, gaze\):/m, 'health_cairo.py draws the same cartoon eye');
 like($cairo, qr/gaze=state\.get\("gaze"\) or state\.get\("look"\)/, 'and takes a gaze from render_surface state');
+like($cairo, qr/^def health_genital_art\(sex, cx, cy, s, prefix=""\):/m, 'health_cairo.py draws the same reproductive anatomy');
+like($cairo, qr/^def health_body_anatomy\(g, view\):/m, 'on the whole-body figure');
+like($cairo, qr/^def health_wear_tube\(pts, cls\):/m, 'with the same tapered clothing tubes');
 like(read_file($face_cairo_py), qr/def _draw_text\(self, ctx, el, style\):/,
 	'face_cairo paints text for the marker counts');
 like(read_file($face_cairo_py), qr/self\.style_map = \{\}/,
@@ -168,6 +185,7 @@ var fs2 = require('fs'), vm2 = require('vm');
 var hctx = { document: {}, window: {}, console: console };
 hctx.$ = function () { return { on: function () {}, length: 0, each: function () {} }; };
 hctx.$.each = function (arr, fn) { if (Array.isArray(arr)) { arr.forEach(function (v, i) { fn(i, v); }); } };
+hctx.$.inArray = function (v, a) { return a.indexOf(v); };
 vm2.createContext(hctx);
 vm2.runInContext(fs2.readFileSync(process.argv[3], 'utf8'), hctx);
 var prof = { height_cm: 175, weight_kg: 75, age: 40, sex: 'neutral' };
@@ -194,6 +212,65 @@ check(headArt.indexOf('data-gaze="left"') >= 0 && headArt.indexOf('cx="89"') >= 
 	&& headCentre.indexOf('cx="84"') >= 0, 'the head close-up eyes slide with the gaze');
 check(eyeArt.indexOf('data-gaze="close"') >= 0 && eyeArt.indexOf('cx="98"') >= 0
 	&& eyeArt.indexOf('cx="109"') >= 0, 'the eye close-up iris, pupil and glints slide with the gaze');
+var fem = { height_cm: 165, weight_kg: 62, age: 30, sex: 'female' };
+var mal = { height_cm: 180, weight_kg: 78, age: 35, sex: 'male' };
+var femFig = hctx.healthFigure(fem, 'front', [], { x: 0, y: 0 });
+var malFig = hctx.healthFigure(mal, 'front', [], { x: 0, y: 0 });
+var neuFig = hctx.healthFigure(prof, 'front', [], { x: 0, y: 0 });
+var backFig = hctx.healthFigure(fem, 'back', [], { x: 0, y: 0 });
+check(femFig.indexOf('data-part="body_vulva"') >= 0 && femFig.indexOf('data-part="body_breast_left"') >= 0
+	&& femFig.indexOf('data-part="body_penis"') < 0, 'a female figure has the vulva and breasts');
+check(malFig.indexOf('data-part="body_penis"') >= 0 && malFig.indexOf('data-part="body_scrotum"') >= 0
+	&& malFig.indexOf('data-part="body_vulva"') < 0, 'a male figure has the penis and scrotum');
+check(neuFig.indexOf('data-part="body_genitals"') >= 0 && neuFig.indexOf('data-part="body_vulva"') < 0
+	&& neuFig.indexOf('data-part="body_penis"') < 0, 'a neutral figure has the unspecified mound');
+check(backFig.indexOf('health_anatomy') < 0, 'the back view has no front anatomy');
+var dressed = hctx.healthFigure(fem, 'front', ['underwear', 'bra'], { x: 0, y: 0 });
+check(dressed.indexOf('body_vulva') >= 0 && dressed.indexOf('health_wear_alt') > dressed.indexOf('body_vulva')
+	&& dressed.indexOf('health_wear_trim') > dressed.indexOf('health_wear_alt'),
+	'underwear and bra are painted over the anatomy');
+function partIds(region, view, p) {
+	return hctx.healthDetailParts(hctx.healthDetailRegions[region], view, p).map(function (x) { return x.id; });
+}
+var pf = partIds('pelvis', 'front', { sex: 'female' });
+var pm = partIds('pelvis', 'front', { sex: 'male' });
+var pn = partIds('pelvis', 'front', { sex: 'neutral' });
+check(pf.indexOf('vulva') >= 0 && pf.indexOf('clitoris') >= 0 && pf.indexOf('penis') < 0
+	&& pf.indexOf('scrotum') < 0, 'the female pelvis close-up offers only female external parts');
+check(pm.indexOf('penis') >= 0 && pm.indexOf('scrotum') >= 0 && pm.indexOf('testis_left') >= 0
+	&& pm.indexOf('vulva') < 0, 'the male pelvis close-up offers only male external parts');
+check(pn.indexOf('genitals') >= 0 && pn.indexOf('vulva') < 0 && pn.indexOf('penis') < 0,
+	'the neutral pelvis close-up offers the generic genitals part');
+var inf = partIds('inside_pelvis', 'front', { sex: 'female' });
+var inm = partIds('inside_pelvis', 'front', { sex: 'male' });
+var inn = partIds('inside_pelvis', 'front', { sex: 'neutral' });
+check(inf.indexOf('uterus') >= 0 && inf.indexOf('ovary_left') >= 0 && inf.indexOf('fallopian_tube_left') >= 0
+	&& inf.indexOf('prostate') < 0 && inf.indexOf('testis_left') < 0,
+	'the female inside view offers uterus, ovaries and tubes');
+check(inm.indexOf('prostate') >= 0 && inm.indexOf('vas_deferens_left') >= 0 && inm.indexOf('testis_left') >= 0
+	&& inm.indexOf('uterus') < 0, 'the male inside view offers prostate, vas deferens and testes');
+check(inn.indexOf('uterus') >= 0 && inn.indexOf('prostate') >= 0 && inn.indexOf('testis_left') >= 0,
+	'the neutral inside view combines both sets');
+var pelvisF = hctx.healthDetailRegions.pelvis.art('front', { sex: 'female' });
+var pelvisM = hctx.healthDetailRegions.pelvis.art('front', { sex: 'male' });
+check(pelvisF.indexOf('data-part="vulva"') >= 0 && pelvisF.indexOf('data-part="penis"') < 0
+	&& pelvisM.indexOf('data-part="penis"') >= 0 && pelvisM.indexOf('data-part="vulva"') < 0,
+	'the pelvis close-up art matches the profile sex');
+var insideF = hctx.healthDetailRegions.inside_pelvis.art('front', { sex: 'female' });
+var insideM = hctx.healthDetailRegions.inside_pelvis.art('front', { sex: 'male' });
+check(insideF.indexOf('cx="78" cy="96"') >= 0 && insideF.indexOf('cx="84" cy="196"') < 0
+	&& insideM.indexOf('cx="84" cy="196"') >= 0 && insideM.indexOf('cx="78" cy="96"') < 0,
+	'the inside-pelvis art draws the organs for the profile sex');
+var torsoF = hctx.healthDetailRegions.torso_front.art('front', { sex: 'female' });
+var torsoM = hctx.healthDetailRegions.torso_front.art('front', { sex: 'male' });
+check(torsoF.indexOf('data-part="breast_left"') >= 0 && torsoM.indexOf('data-part="breast_left"') < 0
+	&& torsoM.indexOf('data-part="pec_left"') >= 0, 'the torso close-up draws breasts or pecs by sex');
+var jeansFig = hctx.healthFigure(prof, 'front', ['jeans'], { x: 0, y: 0 });
+var sweaterFig = hctx.healthFigure(prof, 'front', ['sweater', 'glasses'], { x: 0, y: 0 });
+check(jeansFig.indexOf('health_wear_denim') >= 0 && jeansFig.indexOf('health_wear_button') >= 0
+	&& jeansFig.indexOf('health_wear_detail') >= 0, 'jeans are denim with stitching and rivets');
+check(sweaterFig.indexOf('health_wear_trim') >= 0 && sweaterFig.indexOf('health_glasses_lens') >= 0
+	&& jeansFig.indexOf('health_glasses_lens') < 0, 'sweater trim and translucent glasses lenses draw');
 if (bad.length) { console.log(bad.join('\n')); process.exit(1); }
 console.log('ok');
 JS

@@ -57,12 +57,74 @@ HEALTH_STYLE_MAP = {
         "fill:none;stroke:#2a3a33;stroke-width:2.2;stroke-linecap:round"
     ),
     "health_shadow": "fill:rgba(42,58,51,0.12);stroke:none",
+    "health_anatomy": (
+        "fill:#ffe3c2;stroke:#2a3a33;stroke-width:2.2;"
+        "stroke-linejoin:round;stroke-linecap:round"
+    ),
+    "health_anatomy_soft": "fill:#f8d0ae;opacity:0.75;stroke:none",
+    "health_anatomy_line": (
+        "fill:none;stroke:#2a3a33;stroke-width:2;opacity:0.75;"
+        "stroke-linecap:round;stroke-linejoin:round"
+    ),
     "health_feature": "fill:#2a3a33;stroke:none",
     "health_feature_line": (
         "fill:none;stroke:#2a3a33;stroke-width:1.8;opacity:0.8"
     ),
     "health_wear": (
-        "fill:rgba(84,132,170,0.42);stroke:#33526b;stroke-width:2"
+        "fill:#9db6cf;stroke:#2a3a33;stroke-width:2.2;"
+        "stroke-linejoin:round;stroke-linecap:round"
+    ),
+    "health_wear_alt": (
+        "fill:#819bb5;stroke:#2a3a33;stroke-width:2.2;"
+        "stroke-linejoin:round;stroke-linecap:round"
+    ),
+    "health_wear_chino": (
+        "fill:#c2b094;stroke:#2a3a33;stroke-width:2.2;"
+        "stroke-linejoin:round;stroke-linecap:round"
+    ),
+    "health_wear_denim": (
+        "fill:#7b97b8;stroke:#2a3a33;stroke-width:2.2;"
+        "stroke-linejoin:round;stroke-linecap:round"
+    ),
+    "health_wear_leather": (
+        "fill:#a08263;stroke:#2a3a33;stroke-width:2.2;"
+        "stroke-linejoin:round;stroke-linecap:round"
+    ),
+    "health_wear_trim": (
+        "fill:#6e7f93;stroke:#2a3a33;stroke-width:1.8;"
+        "stroke-linejoin:round;stroke-linecap:round"
+    ),
+    "health_wear_sole": (
+        "fill:#5b4a3f;stroke:#2a3a33;stroke-width:1.6;stroke-linejoin:round"
+    ),
+    "health_wear_outline": (
+        "fill:none;stroke:#2a3a33;stroke-linecap:round;stroke-linejoin:round"
+    ),
+    "health_wear_fabric": (
+        "fill:none;stroke:#9db6cf;stroke-linecap:round;stroke-linejoin:round"
+    ),
+    "health_wear_fabric_alt": (
+        "fill:none;stroke:#819bb5;stroke-linecap:round;stroke-linejoin:round"
+    ),
+    "health_wear_fabric_chino": (
+        "fill:none;stroke:#c2b094;stroke-linecap:round;stroke-linejoin:round"
+    ),
+    "health_wear_fabric_denim": (
+        "fill:none;stroke:#7b97b8;stroke-linecap:round;stroke-linejoin:round"
+    ),
+    "health_wear_fabric_leather": (
+        "fill:none;stroke:#a08263;stroke-linecap:round;stroke-linejoin:round"
+    ),
+    "health_wear_detail": (
+        "fill:none;stroke:#2a3a33;stroke-width:1.2;opacity:0.55;"
+        "stroke-linecap:round;stroke-linejoin:round"
+    ),
+    "health_wear_button": "fill:#f1e7d0;stroke:#2a3a33;stroke-width:1",
+    "health_glasses_lens": (
+        "fill:rgba(255,255,255,0.35);stroke:#2a3a33;stroke-width:2"
+    ),
+    "health_glasses_frame": (
+        "fill:none;stroke:#2a3a33;stroke-width:2;stroke-linecap:round"
     ),
     "health_marker": (
         "fill:none;stroke:#1f5f8b;stroke-width:2;stroke-dasharray:4 3"
@@ -241,8 +303,10 @@ def health_zone_anchors(g, view):
     pair("wrist", c - g["wristDx"], g["wristY"], 8.0, 8.0)
     pair("hand", c - g["handDx"], g["handY"], 9.0, 11.0)
     pair("finger", c - g["handDx"], g["handY"] + 13.0, 8.0, 7.0)
-    a["pelvis"] = {"cx": c, "cy": g["pelvisY"], "rx": g["hipHalf"] * 0.82,
-                   "ry": 12.0}
+    # The pelvis zone reaches down over the groin so the reproductive anatomy
+    # and the pelvic organs are tappable on the whole-body figure.
+    a["pelvis"] = {"cx": c, "cy": g["pelvisY"] + 4.0,
+                   "rx": g["hipHalf"] * 0.82, "ry": 16.0}
     pair("hip", c - g["hipHalf"] * 0.7, g["hipY"] - 2.0, 11.0, 11.0)
     pair("thigh", c - (g["hipDx"] + g["kneeDx"]) / 2.0,
          (g["hipY"] + g["kneeY"]) / 2.0, 10.0, 50.0)
@@ -314,6 +378,133 @@ def health_foot(x, y):
     return s
 
 
+def health_genital_art(sex, cx, cy, s, prefix=""):
+    """External reproductive anatomy in the body map's clinical cartoon style.
+
+    Coordinates are local: x centred on 0, y=0 at the top of the pubic mound,
+    so one drawing scales for the whole-body figure and the pelvis close-up.
+    Female draws the vulva, male the penis and scrotum, neutral a simple
+    unspecified mound. Clothes are painted over it.
+    """
+    def X(v):
+        return round(cx + v * s, 2)
+
+    def Y(v):
+        return round(cy + v * s, 2)
+
+    def Z(v):
+        return round(v * s, 2)
+
+    p = prefix or ""
+    # The whole-body figure is drawn at half scale, where the finest inner
+    # lines would turn into a smudge; the close-ups keep every detail.
+    fine = s >= 0.9
+    out = ""
+    if sex == "female":
+        out += ('<path class="health_anatomy" data-part="%svulva" d="M %s %s '
+                'Q %s %s %s %s Q %s %s %s %s Q %s %s %s %s Q %s %s %s %s Z"></path>'
+                % (p, _f(X(-13)), _f(Y(-4)), _f(X(-16)), _f(Y(12)), _f(X(-7)), _f(Y(22)),
+                   _f(X(0)), _f(Y(28)), _f(X(7)), _f(Y(22)),
+                   _f(X(16)), _f(Y(12)), _f(X(13)), _f(Y(-4)),
+                   _f(X(0)), _f(Y(-10)), _f(X(-13)), _f(Y(-4))))
+        out += ('<path class="health_anatomy_line" data-part="%slabia" d="M %s %s '
+                'Q %s %s %s %s"></path>'
+                % (p, _f(X(0)), _f(Y(2)), _f(X(-6)), _f(Y(10)), _f(X(-1)), _f(Y(20))))
+        if fine:
+            out += ('<path class="health_anatomy_line" d="M %s %s Q %s %s %s %s"></path>'
+                    % (_f(X(-5)), _f(Y(2)), _f(X(-9)), _f(Y(11)), _f(X(-4)), _f(Y(19))))
+            out += ('<path class="health_anatomy_line" d="M %s %s Q %s %s %s %s"></path>'
+                    % (_f(X(5)), _f(Y(2)), _f(X(9)), _f(Y(11)), _f(X(4)), _f(Y(19))))
+            out += ('<ellipse class="health_anatomy_line" data-part="%svaginal_opening" '
+                    'cx="%s" cy="%s" rx="%s" ry="%s"></ellipse>'
+                    % (p, _f(X(0)), _f(Y(18)), _f(Z(3.2)), _f(Z(4.2))))
+            out += ('<path class="health_anatomy_line" data-part="%sclitoris" d="M %s %s '
+                    'Q %s %s %s %s"></path>'
+                    % (p, _f(X(-4)), _f(Y(1)), _f(X(0)), _f(Y(-3)), _f(X(4)), _f(Y(1))))
+    elif sex == "male":
+        out += ('<ellipse class="health_anatomy" data-part="%sscrotum" cx="%s" cy="%s" '
+                'rx="%s" ry="%s"></ellipse>'
+                % (p, _f(X(0)), _f(Y(10)), _f(Z(16)), _f(Z(10))))
+        if fine:
+            out += ('<ellipse class="health_anatomy_line" data-part="%stestis_left" '
+                    'cx="%s" cy="%s" rx="%s" ry="%s"></ellipse>'
+                    % (p, _f(X(-9)), _f(Y(11)), _f(Z(5)), _f(Z(6))))
+            out += ('<ellipse class="health_anatomy_line" data-part="%stestis_right" '
+                    'cx="%s" cy="%s" rx="%s" ry="%s"></ellipse>'
+                    % (p, _f(X(9)), _f(Y(11)), _f(Z(5)), _f(Z(6))))
+        out += ('<path class="health_anatomy" data-part="%spenis" d="M %s %s '
+                'Q %s %s %s %s Q %s %s %s %s L %s %s Q %s %s %s %s '
+                'Q %s %s %s %s Z"></path>'
+                % (p, _f(X(-5.5)), _f(Y(-10)),
+                   _f(X(-5.5)), _f(Y(-14)), _f(X(0)), _f(Y(-14)),
+                   _f(X(5.5)), _f(Y(-14)), _f(X(5.5)), _f(Y(-10)),
+                   _f(X(5.5)), _f(Y(6)),
+                   _f(X(5.5)), _f(Y(11)), _f(X(0)), _f(Y(11)),
+                   _f(X(-5.5)), _f(Y(11)), _f(X(-5.5)), _f(Y(6))))
+        out += ('<ellipse class="health_anatomy" data-part="%sglans" cx="%s" cy="%s" '
+                'rx="%s" ry="%s"></ellipse>'
+                % (p, _f(X(0)), _f(Y(10)), _f(Z(7)), _f(Z(6.2))))
+        if fine:
+            out += ('<path class="health_anatomy_line" d="M %s %s Q %s %s %s %s"></path>'
+                    % (_f(X(-4.5)), _f(Y(7)), _f(X(0)), _f(Y(4)), _f(X(4.5)), _f(Y(7))))
+    else:
+        out += ('<path class="health_anatomy" data-part="%sgenitals" d="M %s %s '
+                'Q %s %s %s %s Q %s %s %s %s Q %s %s %s %s Z"></path>'
+                % (p, _f(X(-12)), _f(Y(-4)), _f(X(0)), _f(Y(-9)), _f(X(12)), _f(Y(-4)),
+                   _f(X(12)), _f(Y(14)), _f(X(0)), _f(Y(23)),
+                   _f(X(-12)), _f(Y(14)), _f(X(-12)), _f(Y(-4))))
+        out += ('<path class="health_anatomy_line" d="M %s %s L %s %s"></path>'
+                % (_f(X(0)), _f(Y(3)), _f(X(0)), _f(Y(17))))
+    return out
+
+
+def health_body_anatomy(g, view):
+    """Chest and external reproductive anatomy on the whole-body figure."""
+    if view == "back":
+        return ""
+    c = g["cx"]
+    sex = g["sex"] or "neutral"
+    half = g["chestHalf"]
+    cy = g["chestY"] + 4.0
+    out = ""
+
+    def arc(sign, k, lift, close):
+        x0 = c + sign * half * 0.9 * k
+        x1 = c + sign * half * 1.02 * k
+        x2 = c + sign * half * 0.36 * k
+        x3 = c + sign * half * 0.08 * k
+        x4 = c + sign * 1.5
+        d = ("M %s %s Q %s %s %s %s Q %s %s %s %s"
+             % (_f(x0), _f(cy + lift), _f(x1), _f(cy + lift + 18 * k),
+                _f(x2), _f(cy + lift + 20 * k), _f(x3), _f(cy + lift + 16 * k),
+                _f(x4), _f(cy + lift + 3)))
+        if close:
+            d += " L %s %s Z" % (_f(x0), _f(cy + lift))
+        return d
+
+    if sex in ("female", "neutral"):
+        k = 1.0 if sex == "female" else 0.78
+        lift = -2.0 if sex == "female" else 0.0
+        for i in (-1, 1):
+            side = "left" if i < 0 else "right"
+            out += '<path class="health_anatomy_soft" d="%s"></path>' % arc(i, k, lift, True)
+            out += ('<path class="health_anatomy_line" data-part="body_breast_%s" d="%s"></path>'
+                    % (side, arc(i, k, lift, False)))
+            out += ('<circle class="health_feature" data-part="body_nipple_%s" cx="%s" cy="%s" r="%s"></circle>'
+                    % (side, _f(c + i * half * 0.45 * k), _f(cy + lift + 12 * k),
+                       "1.5" if sex == "female" else "1.2"))
+    else:
+        for j in (-1, 1):
+            side = "left" if j < 0 else "right"
+            out += ('<path class="health_anatomy_line" data-part="body_pec_%s" d="M %s %s Q %s %s %s %s"></path>'
+                    % (side, _f(c + j * half * 0.86), _f(cy + 4), _f(c + j * half * 0.5),
+                       _f(cy + 16), _f(c + j * 2), _f(cy + 8)))
+            out += ('<circle class="health_feature" data-part="body_nipple_%s" cx="%s" cy="%s" r="1.2"></circle>'
+                    % (side, _f(c + j * half * 0.48), _f(cy + 12)))
+    out += health_genital_art(sex, c, g["hipY"] + 5.0, 0.5, "body_")
+    return out
+
+
 def health_eye(g, side, cx, gaze):
     """One cartoon eye, mirroring health.js healthEye; gaze slides iris/pupil."""
     ex = cx + side * 9.0
@@ -341,10 +532,42 @@ def health_eye(g, side, cx, gaze):
     return s
 
 
-def health_wear_line(x1, y1, x2, y2, w):
-    return ('<line class="health_wear" x1="%s" y1="%s" x2="%s" y2="%s" stroke-width="%s" '
+def health_wear_line(cls, x1, y1, x2, y2, w):
+    return ('<line class="%s" x1="%s" y1="%s" x2="%s" y2="%s" stroke-width="%s" '
             'style="stroke-width:%s" stroke-linecap="round"></line>') % (
-        _f(x1), _f(y1), _f(x2), _f(y2), _f(w), _f(w))
+        cls, _f(x1), _f(y1), _f(x2), _f(y2), _f(w), _f(w))
+
+
+def health_wear_capsule(x1, y1, x2, y2, w, fabric):
+    pts = 'x1="%s" y1="%s" x2="%s" y2="%s"' % (_f(x1), _f(y1), _f(x2), _f(y2))
+    return ('<line class="health_wear_outline" %s stroke-width="%s" style="stroke-width:%s"></line>'
+            '<line class="health_wear_fabric %s" %s stroke-width="%s" style="stroke-width:%s"></line>'
+            ) % (pts, _f(w + 4.2), _f(w + 4.2), fabric or "", pts, _f(w), _f(w))
+
+
+def health_wear_tube(pts, cls):
+    d = ""
+    p = pts[0]
+    d = "M %s %s" % (_f(p[0] - p[2] / 2.0), _f(p[1]))
+    for p in pts[1:]:
+        d += " L %s %s" % (_f(p[0] - p[2] / 2.0), _f(p[1]))
+    p = pts[-1]
+    w = p[2] / 2.0
+    d += " Q %s %s %s %s" % (_f(p[0] - w), _f(p[1] + w), _f(p[0]), _f(p[1] + w))
+    d += " Q %s %s %s %s" % (_f(p[0] + w), _f(p[1] + w), _f(p[0] + w), _f(p[1]))
+    for p in reversed(pts[:-1]):
+        d += " L %s %s" % (_f(p[0] + p[2] / 2.0), _f(p[1]))
+    p = pts[0]
+    w = p[2] / 2.0
+    d += " Q %s %s %s %s" % (_f(p[0] + w), _f(p[1] - w), _f(p[0]), _f(p[1] - w))
+    d += " Q %s %s %s %s Z" % (_f(p[0] - w), _f(p[1] - w), _f(p[0] - w), _f(p[1]))
+    return '<path class="%s" d="%s"></path>' % (cls, d)
+
+
+def health_wear_band(cls, x, y, w, h):
+    r = min(h / 2.0, w / 2.0)
+    return ('<rect class="%s" x="%s" y="%s" width="%s" height="%s" rx="%s"></rect>'
+            % (cls, _f(x - w / 2.0), _f(y - h / 2.0), _f(w), _f(h), _f(r)))
 
 
 def shirt_path(g, inset):
@@ -364,76 +587,245 @@ def shirt_path(g, inset):
 
 
 def health_garments(g, clothing, view):
+    """The vector wardrobe, mirroring health.js healthGarments."""
     if not clothing:
         return ""
     c = g["cx"]
+    sex = g["sex"] or "neutral"
+    sy, wy, hy = g["shoulderY"], g["waistY"], g["hipY"]
+    ky, ay, fy = g["kneeY"], g["ankleY"], g["footY"]
+    sh, ch, wh, hh = (g["shoulderHalf"], g["chestHalf"], g["waistHalf"],
+                      g["hipHalf"])
+    tW, sW, uW, fW = (g["thighW"] * 2, g["shinW"] * 2,
+                      g["upperArmW"] * 2, g["foreArmW"] * 2)
     has = set(x for x in clothing if x)
     s = ""
-    pelvis_cover = (
-        '<path class="health_wear" d="M %s %s C %s %s %s %s %s %s Q %s %s %s %s '
-        'C %s %s %s %s %s %s Q %s %s %s %s Z"></path>'
-    ) % tuple(_f(v) for v in (
-        c - g["waistHalf"] - 2, g["waistY"] + 6,
-        c - g["hipHalf"] - 1, g["waistY"] + 18,
-        c - g["hipHalf"], g["hipY"] - 12,
-        c - g["hipHalf"] + 3, g["hipY"] - 2,
-        c, g["hipY"] + 5, c + g["hipHalf"] - 3, g["hipY"] - 2,
-        c + g["hipHalf"], g["hipY"] - 12,
-        c + g["hipHalf"] + 1, g["waistY"] + 18,
-        c + g["waistHalf"] + 2, g["waistY"] + 6,
-        c, g["waistY"] + 14, c - g["waistHalf"] - 2, g["waistY"] + 6,
-    ))
-    if "trousers" in has or "jeans" in has:
-        s += pelvis_cover
-        s += health_wear_line(c - g["hipDx"], g["hipY"] + 2, c - g["kneeDx"], g["kneeY"], g["thighW"] * 2 + 3)
-        s += health_wear_line(c + g["hipDx"], g["hipY"] + 2, c + g["kneeDx"], g["kneeY"], g["thighW"] * 2 + 3)
-        s += health_wear_line(c - g["kneeDx"], g["kneeY"], c - g["ankleDx"], g["ankleY"] - 4, g["shinW"] * 2 + 3)
-        s += health_wear_line(c + g["kneeDx"], g["kneeY"], c + g["ankleDx"], g["ankleY"] - 4, g["shinW"] * 2 + 3)
-    if "shorts" in has:
-        s += pelvis_cover
-        s += health_wear_line(c - g["hipDx"], g["hipY"] + 2, c - g["kneeDx"], g["kneeY"], g["thighW"] * 2 + 3)
-        s += health_wear_line(c + g["hipDx"], g["hipY"] + 2, c + g["kneeDx"], g["kneeY"], g["thighW"] * 2 + 3)
+
+    def pelvis_cover(cls, top_inset, bottom_drop):
+        top = wy + top_inset
+        bot = hy + bottom_drop
+        return ('<path class="%s" d="M %s %s C %s %s %s %s %s %s Q %s %s %s %s '
+                'C %s %s %s %s %s %s Q %s %s %s %s Z"></path>') % tuple(
+            [cls] + [_f(v) for v in (
+                c - wh - 1, top,
+                c - hh - 1, top + 12, c - hh, hy - 12, c - hh + 3, bot - 2,
+                c, bot + 5, c + hh - 3, bot - 2,
+                c + hh, hy - 12, c + hh + 1, top + 12, c + wh + 1, top,
+                c, top + 8, c - wh - 1, top,
+            )])
+
+    def waistband(cls, y):
+        return ('<path class="%s" d="M %s %s Q %s %s %s %s L %s %s Q %s %s %s %s Z"></path>'
+                ) % tuple([cls] + [_f(v) for v in (
+                    c - wh - 2, y - 4, c, y + 4, c + wh + 2, y - 4,
+                    c + wh + 2, y + 2, c, y + 10, c - wh - 2, y + 2,
+                )])
+
+    if "underwear" in has:
+        s += pelvis_cover("health_wear_alt", 15, -2)
+        if sex == "male":
+            ub = hy + (ky - hy) * 0.26
+            s += health_wear_tube([[c - g["hipDx"], hy + 2, tW + 2],
+                                   [c - g["kneeDx"], ub, tW + 2]], "health_wear_alt")
+            s += health_wear_tube([[c + g["hipDx"], hy + 2, tW + 2],
+                                   [c + g["kneeDx"], ub, tW + 2]], "health_wear_alt")
+            s += health_wear_band("health_wear_trim", c - g["kneeDx"], ub + 1, tW + 3, 5)
+            s += health_wear_band("health_wear_trim", c + g["kneeDx"], ub + 1, tW + 3, 5)
+        else:
+            s += ('<path class="health_wear_detail" d="M %s %s Q %s %s %s %s Q %s %s %s %s"></path>'
+                  % (_f(c - hh + 4), _f(hy - 6), _f(c - hh * 0.5), _f(hy + 2),
+                     _f(c), _f(hy + 7), _f(c + hh * 0.5), _f(hy + 2),
+                     _f(c + hh - 4), _f(hy - 6)))
+        s += waistband("health_wear_trim", wy + 24)
+
+    if "bra" in has:
+        by = g["chestY"] + 16
+        band_w = ch + 2
+        s += ('<path class="health_wear_alt" d="M %s %s Q %s %s %s %s L %s %s Q %s %s %s %s Z"></path>'
+              % tuple(_f(v) for v in (
+                  c - band_w, by - 3, c, by + 2, c + band_w, by - 3,
+                  c + band_w, by + 4, c, by + 9, c - band_w, by + 4)))
+        for bi in (-1, 1):
+            bo = c + bi * (band_w - 1)
+            bcup = c + bi * 3
+            bmid = (bo + bcup) / 2.0
+            s += ('<path class="health_wear_alt" d="M %s %s L %s %s Q %s %s %s %s L %s %s Z"></path>'
+                  % tuple(_f(v) for v in (
+                      bo, by - 2, bo - bi, by - 14, bmid, by - 20,
+                      bcup + bi * 2, by - 10, bcup, by - 1)))
+            s += health_wear_line("health_wear_fabric_alt", c + bi * sh * 0.5, sy + 3, bmid, by - 15, 3.2)
+            s += ('<path class="health_wear_detail" d="M %s %s Q %s %s %s %s"></path>'
+                  % (_f(bcup), _f(by - 2), _f(bmid), _f(by - 12), _f(bo - bi), _f(by - 3)))
+
     if "socks" in has:
-        s += health_wear_line(c - g["kneeDx"], g["kneeY"] + (g["ankleY"] - g["kneeY"]) * 0.55, c - g["ankleDx"], g["ankleY"] - 2, g["shinW"] * 2 + 2)
-        s += health_wear_line(c + g["kneeDx"], g["kneeY"] + (g["ankleY"] - g["kneeY"]) * 0.55, c + g["ankleDx"], g["ankleY"] - 2, g["shinW"] * 2 + 2)
+        for si in (-1, 1):
+            sx1 = c + si * g["kneeDx"]
+            sx2 = c + si * g["ankleDx"]
+            sy1 = ky + (ay - ky) * 0.55
+            s += health_wear_tube([[sx1, sy1, sW + 2], [sx2, ay - 2, sW + 2]], "health_wear_alt")
+            s += health_wear_band("health_wear_trim", sx1, sy1 + 1, sW + 3, 5)
+
+    if "trousers" in has or "jeans" in has or "shorts" in has:
+        denim = "jeans" in has and "trousers" not in has
+        fill_cls = "health_wear_denim" if denim else "health_wear_chino"
+        s += pelvis_cover(fill_cls, 6, 0)
+        if "shorts" in has:
+            bottom = hy + (ky - hy) * 0.42
+            s += health_wear_tube([[c - g["hipDx"], hy + 2, tW + 4],
+                                   [c - g["kneeDx"], bottom, tW + 4]], fill_cls)
+            s += health_wear_tube([[c + g["hipDx"], hy + 2, tW + 4],
+                                   [c + g["kneeDx"], bottom, tW + 4]], fill_cls)
+            s += health_wear_band("health_wear_trim", c - g["kneeDx"], bottom + 1, tW + 4, 5)
+            s += health_wear_band("health_wear_trim", c + g["kneeDx"], bottom + 1, tW + 4, 5)
+        else:
+            s += health_wear_tube([[c - g["hipDx"], hy + 2, tW + 4],
+                                   [c - g["kneeDx"], ky, (tW + sW) / 2.0 + 4],
+                                   [c - g["ankleDx"], ay - 4, sW + 4]], fill_cls)
+            s += health_wear_tube([[c + g["hipDx"], hy + 2, tW + 4],
+                                   [c + g["kneeDx"], ky, (tW + sW) / 2.0 + 4],
+                                   [c + g["ankleDx"], ay - 4, sW + 4]], fill_cls)
+            s += health_wear_band("health_wear_trim", c - g["ankleDx"], ay - 3, sW + 4, 5)
+            s += health_wear_band("health_wear_trim", c + g["ankleDx"], ay - 3, sW + 4, 5)
+        s += waistband("health_wear_trim", wy + 10)
+        s += ('<path class="health_wear_detail" d="M %s %s L %s %s"></path>'
+              % (_f(c), _f(wy + 18), _f(c), _f(hy - 10)))
+        for pi in (-1, 1):
+            px1 = c + pi * (hh - 3)
+            px2 = c + pi * (hh - 12)
+            s += ('<path class="health_wear_detail" d="M %s %s Q %s %s %s %s"></path>'
+                  % (_f(px1), _f(wy + 18), _f(c + pi * (hh - 2)), _f(wy + 32),
+                     _f(px2), _f(wy + 30)))
+            if denim:
+                s += ('<circle class="health_wear_button" cx="%s" cy="%s" r="1.4"></circle>'
+                      % (_f(px2), _f(wy + 28)))
+
     if "boots" in has:
-        s += health_wear_line(c - g["kneeDx"], g["kneeY"] + (g["ankleY"] - g["kneeY"]) * 0.62, c - g["ankleDx"], g["ankleY"], g["shinW"] * 2 + 3)
-        s += health_wear_line(c + g["kneeDx"], g["kneeY"] + (g["ankleY"] - g["kneeY"]) * 0.62, c + g["ankleDx"], g["ankleY"], g["shinW"] * 2 + 3)
-    if "shoes" in has or "boots" in has:
-        s += '<ellipse class="health_wear" cx="%s" cy="%s" rx="10" ry="6"></ellipse>' % (_f(c - g["ankleDx"]), _f(g["footY"]))
-        s += '<ellipse class="health_wear" cx="%s" cy="%s" rx="10" ry="6"></ellipse>' % (_f(c + g["ankleDx"]), _f(g["footY"]))
+        for bt in (-1, 1):
+            bx1 = c + bt * g["kneeDx"]
+            bx2 = c + bt * g["ankleDx"]
+            b_top = ky + (ay - ky) * 0.62
+            s += health_wear_tube([[bx1, b_top, sW + 5], [bx2, ay, sW + 5]], "health_wear_leather")
+            s += health_wear_band("health_wear_trim", bx1, b_top + 2, sW + 4, 5)
+            s += ('<ellipse class="health_wear_sole" cx="%s" cy="%s" rx="12.5" ry="4.2"></ellipse>'
+                  % (_f(c + bt * g["ankleDx"]), _f(fy + 2.6)))
+            s += ('<ellipse class="health_wear_leather" cx="%s" cy="%s" rx="12" ry="6.6"></ellipse>'
+                  % (_f(c + bt * g["ankleDx"]), _f(fy - 0.5)))
+    elif "shoes" in has:
+        for f2 in (-1, 1):
+            fx = c + f2 * g["ankleDx"]
+            s += ('<ellipse class="health_wear_sole" cx="%s" cy="%s" rx="12.5" ry="3.8"></ellipse>'
+                  % (_f(fx), _f(fy + 3.2)))
+            s += ('<ellipse class="health_wear_leather" cx="%s" cy="%s" rx="11.5" ry="6.2"></ellipse>'
+                  % (_f(fx), _f(fy - 0.2)))
+            s += ('<path class="health_wear_detail" d="M %s %s L %s %s M %s %s L %s %s"></path>'
+                  % (_f(fx - 5), _f(fy - 3), _f(fx + 3), _f(fy - 3),
+                     _f(fx - 4), _f(fy - 0.5), _f(fx + 4), _f(fy - 0.5)))
+
     if "shirt" in has:
         s += '<path class="health_wear" d="%s"></path>' % shirt_path(g, 4)
-        s += health_wear_line(c - g["shoulderHalf"], g["shoulderY"] + 6, c - (g["shoulderHalf"] + g["elbowDx"]) / 2, (g["shoulderY"] + g["elbowY"]) / 2, g["upperArmW"] * 2 + 1)
-        s += health_wear_line(c + g["shoulderHalf"], g["shoulderY"] + 6, c + (g["shoulderHalf"] + g["elbowDx"]) / 2, (g["shoulderY"] + g["elbowY"]) / 2, g["upperArmW"] * 2 + 1)
+        for sl in (-1, 1):
+            slx = c + sl * (sh - 3)
+            sly = sy + 8
+            slx2 = c + sl * (sh + 10)
+            sly2 = sy + 34
+            s += health_wear_tube([[slx, sly, uW + 3], [slx2, sly2, uW + 3]], "health_wear")
+            s += health_wear_band("health_wear_trim", slx2, sly2 + 1, uW + 3, 5)
+            s += ('<path class="health_wear" d="M %s %s L %s %s L %s %s Z"></path>'
+                  % (_f(c + sl * 7), _f(sy + 6), _f(c + sl * 16), _f(sy + 13),
+                     _f(c + sl * 5), _f(sy + 19)))
+        s += ('<path class="health_wear_detail" d="M %s %s Q %s %s %s %s"></path>'
+              % (_f(c - 8), _f(sy + 13), _f(c), _f(sy + 24), _f(c + 8), _f(sy + 13)))
+        s += ('<path class="health_wear_detail" d="M %s %s L %s %s"></path>'
+              % (_f(c), _f(sy + 16), _f(c), _f(wy - 3)))
+        for bt2 in range(3):
+            s += ('<circle class="health_wear_button" cx="%s" cy="%s" r="1.9"></circle>'
+                  % (_f(c), _f(sy + (wy - sy) * (0.32 + bt2 * 0.2))))
+        pock_x = c + ch * 0.36
+        pock_y = sy + 34
+        s += ('<path class="health_wear_detail" d="M %s %s L %s %s L %s %s Q %s %s %s %s Z"></path>'
+              % (_f(pock_x), _f(pock_y), _f(pock_x + 11), _f(pock_y),
+                 _f(pock_x + 11), _f(pock_y + 11), _f(pock_x + 5.5), _f(pock_y + 14),
+                 _f(pock_x), _f(pock_y + 11)))
+
     if "sweater" in has:
-        s += '<path class="health_wear" d="%s"></path>' % shirt_path(g, 3)
-        s += health_wear_line(c - g["shoulderHalf"], g["shoulderY"] + 6, c - g["wristDx"], g["wristY"], g["upperArmW"] * 2 + 3)
-        s += health_wear_line(c + g["shoulderHalf"], g["shoulderY"] + 6, c + g["wristDx"], g["wristY"], g["upperArmW"] * 2 + 3)
-    if "jacket" in has:
+        sw_h = max(4.0, wh - 1)
         s += '<path class="health_wear" d="%s"></path>' % shirt_path(g, 2)
-        s += health_wear_line(c - (g["elbowDx"] + g["wristDx"]) / 2, (g["elbowY"] + g["wristY"]) / 2, c - g["wristDx"], g["wristY"], g["foreArmW"] * 2 + 2)
-        s += health_wear_line(c + (g["elbowDx"] + g["wristDx"]) / 2, (g["elbowY"] + g["wristY"]) / 2, c + g["wristDx"], g["wristY"], g["foreArmW"] * 2 + 2)
+        s += ('<path class="health_wear_trim" d="M %s %s Q %s %s %s %s L %s %s Q %s %s %s %s Z"></path>'
+              % tuple(_f(v) for v in (
+                  c - sw_h, wy - 9, c, wy - 2, c + sw_h, wy - 9,
+                  c + sw_h + 1, wy + 1, c, wy + 8, c - sw_h - 1, wy + 1)))
+        s += ('<rect class="health_wear_trim" x="%s" y="%s" width="22" height="9" rx="4.5"></rect>'
+              % (_f(c - 11), _f(sy - 1)))
+        for rib in (-2, -1, 0, 1, 2):
+            s += health_wear_line("health_wear_detail", c + rib * (sw_h * 0.4),
+                                  wy - 7 + abs(rib) * 0.6, c + rib * (sw_h * 0.4), wy + 1, 1.2)
+        for sw in (-1, 1):
+            s += health_wear_tube([[c + sw * (sh - 2), sy + 8, uW + 4],
+                                   [c + sw * g["elbowDx"], g["elbowY"], (uW + fW) / 2.0 + 4],
+                                   [c + sw * g["wristDx"], g["wristY"], fW + 4]], "health_wear")
+            s += health_wear_band("health_wear_trim", c + sw * g["wristDx"], g["wristY"] - 1, fW + 4, 5.5)
+
+    if "jacket" in has:
+        jsh = max(6.0, sh - 2)
+        jwa = max(6.0, wh + 1)
+        jbelly = (g["belly"] or 0.0) * 0.8
+        for jk in (-1, 1):
+            jd = ("M %s %s C %s %s %s %s %s %s L %s %s L %s %s L %s %s Z") % tuple(
+                _f(v) for v in (
+                    c + jk * jsh, sy + 4,
+                    c + jk * (jsh + 1), sy + 36, c + jk * (jwa + jbelly * 0.6), wy - 28,
+                    c + jk * jwa, wy, c + jk * 4, wy, c + jk * 4, sy + 24,
+                    c + jk * jsh * 0.5, sy + 4))
+            s += '<path class="health_wear_alt" d="%s"></path>' % jd
+            s += ('<path class="health_wear_trim" d="M %s %s L %s %s L %s %s L %s %s Z"></path>'
+                  % tuple(_f(v) for v in (
+                      c + jk * jsh * 0.5, sy + 4, c + jk * (jsh * 0.22), sy + 18,
+                      c + jk * 4, sy + 24, c + jk * 8, sy + 10)))
+            s += health_wear_line("health_wear_detail", c + jk * 12, wy - 18,
+                                  c + jk * (jwa - 2), wy - 14, 1.2)
+            s += health_wear_tube([[c + jk * (sh - 2), sy + 8, uW + 5],
+                                   [c + jk * g["elbowDx"], g["elbowY"], (uW + fW) / 2.0 + 5],
+                                   [c + jk * g["wristDx"], g["wristY"], fW + 5]], "health_wear_alt")
+            s += health_wear_band("health_wear_trim", c + jk * g["wristDx"], g["wristY"] - 1, fW + 5, 5.5)
+
     if "scarf" in has:
-        ny = (g["chinY"] + g["shoulderY"]) / 2 + 2
-        s += '<rect class="health_wear" x="%s" y="%s" width="22" height="9" rx="4"></rect>' % (_f(c - 11), _f(ny))
-        s += health_wear_line(c + 7, ny + 7, c + 12, g["chestY"] - 6, 4)
+        ny = (g["chinY"] + sy) / 2.0
+        s += health_wear_capsule(c + 8, ny + 8, c + 13, g["chestY"] - 12, 8, "health_wear_fabric_alt")
+        s += health_wear_band("health_wear_trim", c + 13, g["chestY"] - 11, 9, 4)
+        s += ('<rect class="health_wear_alt" x="%s" y="%s" width="32" height="12" rx="6"></rect>'
+              % (_f(c - 16), _f(ny - 2)))
+        s += ('<path class="health_wear_detail" d="M %s %s Q %s %s %s %s"></path>'
+              % (_f(c - 11), _f(ny + 4), _f(c), _f(ny + 8), _f(c + 11), _f(ny + 4)))
+
     if "gloves" in has:
-        s += '<ellipse class="health_wear" cx="%s" cy="%s" rx="6" ry="9"></ellipse>' % (_f(c - g["handDx"]), _f(g["handY"]))
-        s += '<ellipse class="health_wear" cx="%s" cy="%s" rx="6" ry="9"></ellipse>' % (_f(c + g["handDx"]), _f(g["handY"]))
+        for gl in (-1, 1):
+            s += ('<ellipse class="health_wear_alt" cx="%s" cy="%s" rx="8.6" ry="10.4"></ellipse>'
+                  % (_f(c + gl * g["handDx"]), _f(g["handY"] + 1)))
+            s += health_wear_band("health_wear_trim", c + gl * g["handDx"], g["handY"] - 9.5, 15, 5)
+
     if "hat" in has:
         top = g["headCy"] - g["headRy"]
-        s += '<path class="health_wear" d="M %s %s L %s %s L %s %s L %s %s Z"></path>' % tuple(_f(v) for v in (
-            c - g["headRx"] - 4, top + 3, c + g["headRx"] + 4, top + 3,
-            c + g["headRx"] + 1, top + 7, c - g["headRx"] - 1, top + 7))
-        s += '<path class="health_wear" d="M %s %s L %s %s L %s %s L %s %s Z"></path>' % tuple(_f(v) for v in (
-            c - g["headRx"] + 3, top + 3, c - g["headRx"] + 2, top - 9,
-            c + g["headRx"] - 2, top - 9, c + g["headRx"] - 3, top + 3))
+        s += ('<path class="health_wear" d="M %s %s Q %s %s %s %s Q %s %s %s %s Z"></path>'
+              % tuple(_f(v) for v in (
+                  c - g["headRx"] - 1, top + 2, c - g["headRx"], top - 16, c, top - 17,
+                  c + g["headRx"], top - 16, c + g["headRx"] + 1, top + 2)))
+        s += ('<rect class="health_wear_trim" x="%s" y="%s" width="%s" height="8" rx="4"></rect>'
+              % (_f(c - g["headRx"] - 2), _f(top - 1), _f(g["headRx"] * 2 + 4)))
+        s += ('<circle class="health_wear_trim" cx="%s" cy="%s" r="4.2"></circle>'
+              % (_f(c), _f(top - 19)))
+
     if "glasses" in has and view != "back":
         ey = g["headCy"] - 1
-        s += '<circle class="health_wear" cx="%s" cy="%s" r="6.4"></circle>' % (_f(c - 9), _f(ey))
-        s += '<circle class="health_wear" cx="%s" cy="%s" r="6.4"></circle>' % (_f(c + 9), _f(ey))
-        s += health_wear_line(c - 2.6, ey, c + 2.6, ey, 1.6)
+        s += ('<circle class="health_glasses_lens" cx="%s" cy="%s" r="6.4"></circle>'
+              % (_f(c - 9), _f(ey)))
+        s += ('<circle class="health_glasses_lens" cx="%s" cy="%s" r="6.4"></circle>'
+              % (_f(c + 9), _f(ey)))
+        s += ('<path class="health_glasses_frame" d="M %s %s L %s %s"></path>'
+              % (_f(c - 2.6), _f(ey), _f(c + 2.6), _f(ey)))
+        s += ('<path class="health_glasses_frame" d="M %s %s L %s %s"></path>'
+              % (_f(c - 15.4), _f(ey - 1), _f(c - g["headRx"]), _f(ey - 2)))
+        s += ('<path class="health_glasses_frame" d="M %s %s L %s %s"></path>'
+              % (_f(c + 15.4), _f(ey - 1), _f(c + g["headRx"]), _f(ey - 2)))
     return s
 
 
@@ -575,6 +967,8 @@ def health_figure_art(profile, view="front", clothing=None, gaze=None):
     else:
         s += '<path class="health_feature_line" d="M %s %s L %s %s"></path>' % tuple(_f(v) for v in (
             c, g["shoulderY"] + 2, c, g["hipY"] - 4))
+    # chest and reproductive anatomy (front only), under the clothes
+    s += health_body_anatomy(g, view)
     s += health_hand(c - g["handDx"], g["handY"], -1)
     s += health_hand(c + g["handDx"], g["handY"], 1)
     s += health_foot(c - g["ankleDx"], g["footY"])

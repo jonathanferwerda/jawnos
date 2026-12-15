@@ -272,6 +272,33 @@ and a shoulder floor (`shoulderHalf >= headRx * 1.05`) stops it outgrowing the
 body on a short, slight or narrowly measured profile. The head close-up,
 glasses and zone anchors follow the same proportions.
 
+The body map is clinical as well as cartoon: `healthBodyAnatomy` adds the
+chest contours and the external reproductive anatomy under the clothes on the
+front view, and `healthGenitalArt` draws the vulva, the penis and scrotum, or a
+neutral unspecified mound from one scaled local drawing shared by the figure
+and the pelvis close-up. The pelvis close-up and the inside-pelvis view draw
+the external anatomy and the internal organs (uterus, cervix, vagina, ovaries,
+fallopian tubes; prostate, seminal vesicles, vas deferens, testes; both sets for
+a neutral profile), and the torso close-up draws breasts or pecs by sex.
+`healthDetailPart` takes an optional sex list, so close-up hit areas, glows and
+markers only offer parts that exist in the profile's drawing. The health
+vocabulary (`lib/JawnOS/Domain/HealthVocabulary.pm`) gives these parts their
+own symptom shelves, everyday words and default zones (`pelvis` or `chest`),
+so tapping them records the existing zone plus the finer part. The whole-body
+`pelvis` anchor reaches a little lower over the groin for that reason.
+
+The wardrobe is drawn entirely in vector, on both the canvas/SVG path and
+`health_cairo.py`: `healthGarments` builds tapered tubes and filled panels for
+the 15 kinds (hat, glasses, scarf, shirt, sweater, jacket, gloves, underwear,
+bra, trousers, jeans, shorts, socks, boots, shoes), each with an ink outline,
+trim bands, seams, pockets, buttons, soles or lenses as appropriate. Underwear
+(per profile sex) and the bra sit under the outer layers and cover the added
+anatomy; the class palette lives in the template (`health_wear`,
+`health_wear_alt`, `health_wear_chino`, `health_wear_denim`,
+`health_wear_leather`, `health_wear_trim`, `health_wear_sole`,
+`health_wear_detail`, `health_wear_button`, `health_glasses_lens`,
+`health_glasses_frame`) and in `HEALTH_STYLE_MAP`.
+
 The cartoon eyes watch the pointer. `healthFigure` writes the iris, pupil and
 glints with `data-gaze`, `data-base-cx/cy` and their travel range;
 `health_canvas.js` (`healthCanvasAim`, `healthCanvasApplyGaze`,

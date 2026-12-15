@@ -6,13 +6,13 @@
 
 var healthWearIds = [
 	'hat', 'glasses', 'scarf', 'shirt', 'sweater', 'jacket', 'gloves',
-	'trousers', 'jeans', 'shorts', 'socks', 'boots', 'shoes'
+	'underwear', 'bra', 'trousers', 'jeans', 'shorts', 'socks', 'boots', 'shoes'
 ];
 var healthWearLabels = {
 	hat: 'Hat', glasses: 'Glasses', scarf: 'Scarf', shirt: 'Shirt',
 	sweater: 'Sweater', jacket: 'Jacket', gloves: 'Gloves',
-	trousers: 'Trousers', jeans: 'Jeans', shorts: 'Shorts', socks: 'Socks',
-	boots: 'Boots', shoes: 'Shoes'
+	underwear: 'Underwear', bra: 'Bra', trousers: 'Trousers', jeans: 'Jeans',
+	shorts: 'Shorts', socks: 'Socks', boots: 'Boots', shoes: 'Shoes'
 };
 
 function healthWearLabel(kind) {
