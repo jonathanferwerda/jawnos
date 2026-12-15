@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-15
 
+- v0.1.6099 - padlock prompt: this device's own request goes straight to its OS fingerprint prompt
 - v0.1.6098 - coding: keep the carried system hint on a follow-up run
 - v0.1.6097 - Overlays come home, report window moves at once, and open with canned greetings
 - v0.1.6096 - padlock: this device's fingerprint goes straight to the OS prompt

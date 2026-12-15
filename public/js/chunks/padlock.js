@@ -118,6 +118,58 @@ function jawnPadlockPromptClear(requestId) {
 	jawnPadlockPromptDismiss();
 }
 
+// This device asked for the unlock (it is the request's source) and it has
+// its own fingerprint reader: answer here through the OS prompt instead of
+// waiting for another device to pick the request up. Once per request; a
+// device with no reader here leaves the request for the other devices, whose
+// in-place prompt below is unchanged.
+var jawnPadlockLocalBusy = false;
+
+function jawnPadlockPromptLocal(mode, target, requestId, deviceName, sourceHost, house) {
+	if (jawnPadlockLocalBusy) { return; }
+	if (typeof jawnosLocalBiometricHere !== 'function' || !jawnosLocalBiometricHere()) { return; }
+	var key = requestId || ('request:' + (mode || 'locker') + ':' + (target || 'house'));
+	if (jawnPadlockPromptSeen[key]) { return; }
+	jawnPadlockPromptSeen[key] = 1;
+	jawnPadlockLocalBusy = true;
+	mode = mode || 'locker';
+	house = (typeof house === 'undefined') ? !target : !!house;
+	var unlockLabel = jawnPadlockUnlockLabel(mode, house, deviceName, sourceHost);
+	var opened;
+	if (mode === 'go') {
+		if (window.JawnBiometricKey && typeof jawnosBiometricGo === 'function') {
+			opened = jawnosBiometricGo(requestId, deviceName, function () {});
+		}
+		else {
+			opened = jawnPadlockConfirm(jawnPadlockPromptText('Approve Go to {0}', deviceName || jawnPadlockPromptText('another machine'))).then(function (ok) {
+				if (!ok) { throw { error: 'cancelled' }; }
+				return jawnGoSignApproval(requestId, function () {});
+			});
+		}
+	}
+	else if (window.JawnBiometricKey && typeof jawnosBiometricUnlock === 'function') {
+		opened = jawnosBiometricUnlock(mode, target, function () {}, null, house, sourceHost, deviceName).catch(function (err) {
+			var e = (err && err.error) || '';
+			if (e !== 'unavailable' && e !== 'no key' && e !== 'invalidated') { throw err; }
+			return jawnPadlockConfirm(unlockLabel).then(function (ok) {
+				if (!ok) { throw { error: 'cancelled' }; }
+				return jawnPadlockSignOpen(mode, target, function () {}, house);
+			});
+		});
+	}
+	else {
+		opened = jawnPadlockConfirm(unlockLabel).then(function (ok) {
+			if (!ok) { throw { error: 'cancelled' }; }
+			return jawnPadlockSignOpen(mode, target, function () {}, house);
+		});
+	}
+	opened.then(function (res) {
+		if (res && res.unlock && typeof jawnosMediaApplyToken === 'function') {
+			jawnosMediaApplyToken(mode, res.unlock, res.target);
+		}
+	}, function () {}).then(function () { jawnPadlockLocalBusy = false; });
+}
+
 function jawnPadlockPrompt(mode, target, requestId, deviceName, sourceDevice, sourceHost, house) {
 	if ((location.pathname || '') == '/manager/security/padlock_key') { return; }
 	if (!document.getElementById('taskbar') && !document.getElementById('locked_screen')) { return; }
@@ -131,10 +183,15 @@ function jawnPadlockPrompt(mode, target, requestId, deviceName, sourceDevice, so
 	if (mode === 'go' && document.getElementById('jawnos_go_prompt')) { return; }
 	var mine = jawnDeviceUuid();
 	if (!mine) { return; }
-	// the locked screen is not asked to sign itself open, and the screen that
-	// pressed Unlock is not asked to confirm its own request
+	// the locked screen is not asked to sign itself open. The screen that
+	// pressed Unlock is not asked to confirm its own request on another
+	// device either: when it has a reader of its own, it answers here
+	// through the OS prompt at once instead of waiting for a peer.
+	if (sourceDevice && sourceDevice === mine) {
+		jawnPadlockPromptLocal(mode, target, requestId, deviceName, sourceHost, house);
+		return;
+	}
 	if (target && target === mine) { return; }
-	if (sourceDevice && sourceDevice === mine) { return; }
 	if (jawnPadlockPromptOpen) { return; }
 	var key = requestId || ('request:' + (mode || 'locker') + ':' + (target || 'house'));
 	if (jawnPadlockPromptSeen[key]) { return; }

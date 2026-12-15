@@ -1,4 +1,4 @@
-# tests-for: templates/padlock.html.ep templates/denial.html.ep templates/locked_screen/markup.html.ep templates/locked_screen/script.html.ep public/js/universal/06_biometric_unlock.js public/js/universal/03_unlock_requests_media_locks.js
+# tests-for: templates/padlock.html.ep templates/denial.html.ep templates/locked_screen/markup.html.ep templates/locked_screen/script.html.ep public/js/universal/06_biometric_unlock.js public/js/universal/03_unlock_requests_media_locks.js public/js/chunks/padlock.js
 # covers:    The padlock frame wears one fixed surface - black with white text -
 #            so the locked screen and an app's window look the same, and a
 #            private app's denial window is black rather than a random colour.
@@ -62,5 +62,20 @@ like($ask, qr/jawnosLocalBiometricHere\(\) && !bio\.prop\('disabled'\)\) \{\s*fr
 my $locked_script = slurp('templates/locked_screen/script.html.ep');
 like($locked_script, qr/window\.JawnBiometricKey && !bioBtn\.disabled\) \{ bioBtn\.click\(\); return; \}/,
 	'the locked screen\'s Unlock goes to this device\'s OS prompt when a reader is here');
+
+# The in-place websocket prompt: a request this device itself made is
+# answered here through the OS prompt when a reader is present, instead of
+# being ignored while another device is waited on. The source check must
+# precede the target check, because a media padlock names this device as
+# both source and target.
+my $chunk = slurp('public/js/chunks/padlock.js');
+like($chunk, qr/function jawnPadlockPromptLocal\(mode, target, requestId, deviceName, sourceHost, house\)\s*\{.*?jawnosLocalBiometricHere\(\)/s,
+	'the requesting device\'s own reader is checked before prompting');
+like($chunk, qr/if \(sourceDevice && sourceDevice === mine\) \{\s*jawnPadlockPromptLocal\(mode, target, requestId, deviceName, sourceHost, house\);/s,
+	'a request from this device goes to its OS prompt at once');
+ok(index($chunk, 'sourceDevice === mine') < index($chunk, 'target && target === mine'),
+	'and ahead of the target check a media request (source and target both this device) would hit');
+like($chunk, qr/jawnPadlockPromptSeen\[key\] = 1;\s*jawnPadlockLocalBusy = true;/s,
+	'once per request, so a cancelled prompt is not re-sent unasked');
 
 done_testing();
