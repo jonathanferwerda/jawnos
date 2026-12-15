@@ -1669,6 +1669,27 @@ def main(argv=None):
             self._save_state_enabled = save_state
             self._tray = None
             self._geometry_timer = None
+            # Native update poll (see _poll_for_update): the page's own
+            # sockets are the usual revision path, but a hidden page may
+            # not run them.
+            self._update_poll = QTimer(self)
+            self._update_poll.timeout.connect(self._poll_for_update)
+            self._update_poll.start(30000)
+
+        def _poll_for_update(self):
+            """Ask the page to check /manager/health for a new build.
+
+            Native timer, so it fires even when the view is hidden and the
+            page's own timers are asleep; the page reuses
+            jawnosRevisionArrived, which on this shell (jawnos_desktop_app)
+            can only raise the pill -- never a background reload that
+            takes the glass. No-ops on pages without the manager bundle.
+            """
+            try:
+                self.page().runJavaScript(
+                    "(window.jawnosNativeHealthCheck||function(){})();")
+            except Exception:
+                pass
 
         def _shell_geometry_changed(self):
             """Tell the page its window moved or resized, at most every 80 ms.

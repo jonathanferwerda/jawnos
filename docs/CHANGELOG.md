@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-15
 
+- v0.1.6112 - desktop: Qt polls for manager updates; a repo-run desktop restarts itself onto new Python
 - v0.1.6111 - thejawn companions: clamp by the visible figure so the character reaches the screen edge
 - v0.1.6110 - music: seek preview rides a fixed height over the bar, over the picture
 - v0.1.6109 - music: a new play closes the previous show's gallery appointment

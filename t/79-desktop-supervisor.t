@@ -198,6 +198,27 @@ os.utime(stamp_file, None)
 print('autosame:' + str(core.auto_update_available({'jawn_dir': '/x'})))
 open(stamp_file, 'w').write('two')
 print('autochanged:' + str(core.auto_update_available({'jawn_dir': '/x'})))
+
+# Running straight from the repo tree (house/dev machine): there is no
+# separate installed copy, so the baseline is this process's first check.
+# A content edit alone (no VERSION rise) must not offer a restart; a
+# VERSION rise with the stamp still put must not either; both together
+# offer it, applying moves the baseline, and the next check is quiet.
+core.repo_desktop_ready = lambda s: False
+core.DESKTOP_DIR = stamp_root
+core.desktop_version = lambda d: (2, '0.0.2')
+open(stamp_file, 'w').write('one')
+core._startup_snapshot.clear()
+print('selfbase:' + str(core.auto_update_available({'jawn_dir': '/x'})))
+open(stamp_file, 'w').write('two')
+print('selfedit:' + str(core.auto_update_available({'jawn_dir': '/x'})))
+core.desktop_version = lambda d: (3, '0.0.3')
+open(stamp_file, 'w').write('one')
+print('selfbumpnostamp:' + str(core.auto_update_available({'jawn_dir': '/x'})))
+open(stamp_file, 'w').write('two')
+print('selfchanged:' + str(core.auto_update_available({'jawn_dir': '/x'})))
+print('selfapply:' + str(core.apply_update({'jawn_dir': '/x'})))
+print('selfafter:' + str(core.auto_update_available({'jawn_dir': '/x'})))
 PY
 
 	open(my $fh, '-|', 'python3', $py, $root, $state) or die "python3: $!\n";
@@ -216,6 +237,12 @@ PY
 	like($out, qr/^stampchange:True$/m, 'a real desktop edit moves the content stamp');
 	like($out, qr/^autosame:None$/m, 'a VERSION bump with no desktop change does not restart the app');
 	like($out, qr/^autochanged:\('0\.0\.2', 2\)$/m, 'a real desktop change is offered to the self-update');
+	like($out, qr/^selfbase:None$/m, 'a repo-run copy baselines itself on its first check');
+	like($out, qr/^selfedit:None$/m, 'a repo-run edit with no VERSION rise does not offer a restart');
+	like($out, qr/^selfbumpnostamp:None$/m, 'a repo-run VERSION rise with no desktop change does not offer one');
+	like($out, qr/^selfchanged:\('0\.0\.3', 3\)$/m, 'both together offer the repo-run copy its restart');
+	like($out, qr/^selfapply:\(True, '0\.0\.3', 3\)$/m, 'applying in place needs no copy');
+	like($out, qr/^selfafter:None$/m, 'and the applied baseline does not offer it again');
 }
 
 done_testing();

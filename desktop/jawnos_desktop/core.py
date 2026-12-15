@@ -261,7 +261,7 @@ def auto_update_available(settings):
     app already uses. The manual "Update app" button still calls
     update_available(), which follows any edit."""
     if not repo_desktop_ready(settings):
-        return None
+        return _self_update_available(settings)
     info = installed_info()
     code, name = desktop_version(settings.get("jawn_dir") or default_jawn_dir())
     try:
@@ -275,6 +275,41 @@ def auto_update_available(settings):
     return (name or "", code)
 
 
+# Running straight from the repo tree (the house/dev machine): there is no
+# separate installed copy to copy over, and repo_desktop_ready() is False by
+# construction, so the release check above can never fire and Python edits
+# wait for a manual reopen. The in-memory snapshot of (versionCode, tree
+# stamp) from this process's first check is the baseline instead: a VERSION
+# rise plus a moved stamp offers the same execv restart, with no copy.
+# Capturing on first use (the panels' first tick, seconds after launch)
+# keeps import/startup free of a tree hash; a landing inside that first
+# window is missed once, the next reopen is the manual one.
+_startup_snapshot = {}
+
+
+def _self_update_available(settings):
+    """(versionName, versionCode) when this repo-run copy is out of date.
+
+    Only when the repo desktop tree IS this copy; anything else (no tree,
+    another tree) is not ours to restart onto."""
+    repo = repo_desktop_dir(settings)
+    try:
+        if os.path.realpath(repo) != os.path.realpath(DESKTOP_DIR):
+            return None
+    except OSError:
+        return None
+    code, name = desktop_version(settings.get("jawn_dir") or default_jawn_dir())
+    stamp = _tree_stamp(repo)
+    snap = _startup_snapshot.get("snap")
+    if snap is None:
+        _startup_snapshot["snap"] = (code, stamp)
+        return None
+    base_code, base_stamp = snap
+    if code and code > base_code and stamp != base_stamp:
+        return (name or "", code)
+    return None
+
+
 def apply_update(settings):
     """Copy the repo's desktop/ over this copy and record the new version.
 
@@ -282,7 +317,15 @@ def apply_update(settings):
     code (a running process cannot swap its own modules). The stored login
     ticket lives in the config dir, not here, so the copy leaves it alone."""
     if not repo_desktop_ready(settings):
-        return (False, "", 0)
+        # Repo-run copy: the files are already in place, so applying is
+        # moving the snapshot baseline; the caller's execv restart runs
+        # the new Python. No stamp file is written into the tree (it would
+        # perturb the very stamp being compared, and dirty the checkout).
+        if not _self_update_available(settings):
+            return (False, "", 0)
+        code, vname = desktop_version(settings.get("jawn_dir") or default_jawn_dir())
+        _startup_snapshot["snap"] = (code, _tree_stamp(repo_desktop_dir(settings)))
+        return (True, vname or "", code)
     repo = repo_desktop_dir(settings)
     import shutil
     for dirpath, dirnames, filenames in _walk_installable(repo):

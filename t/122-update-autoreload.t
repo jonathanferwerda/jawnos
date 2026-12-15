@@ -1,4 +1,4 @@
-# tests-for: perl/help/topics_configure.pl perl/help/topics_apps.pl public/js/manager/configure/03_platform_misc.js public/js/manager/configure/01_update_controls.js public/js/manager/websocket/02_heartbeat_and_reload.js public/js/manager/websocket/01_message_handler.js public/js/manager/ide.js templates/ide.html.ep lib/JawnOS/Manager/Part35.pm lib/JawnOS/Controller/manager_ws.pm lib/JawnOS/Domain/Generate.pm lib/JawnOS/Domain/Loader.pm templates/configure/device_lister/body.html.ep templates/layouts/manager.html.ep desktop/jawnos_desktop/gtk_shell.py
+# tests-for: perl/help/topics_configure.pl perl/help/topics_apps.pl public/js/manager/configure/03_platform_misc.js public/js/manager/configure/01_update_controls.js public/js/manager/websocket/02_heartbeat_and_reload.js public/js/manager/websocket/01_message_handler.js public/js/manager/ide.js templates/ide.html.ep lib/JawnOS/Manager/Part35.pm lib/JawnOS/Controller/manager_ws.pm lib/JawnOS/Domain/Generate.pm lib/JawnOS/Domain/Loader.pm templates/configure/device_lister/body.html.ep templates/layouts/manager.html.ep desktop/jawnos_desktop/gtk_shell.py desktop/jawnos_desktop/qt_shell.py
 # covers:    Auto-reload on update is a per-device choice, off by default. Off
 #            means pill only: a shipped script change waits for the press even
 #            when the window is covered or otherwise unfocused, and the waiting
@@ -255,5 +255,14 @@ like($gtk, qr/window\.jawnosNativeHealthCheck && window\.jawnosNativeHealthCheck
 	'by evaluating the page check in the view');
 like($gtk, qr/GLib\.source_remove\(self\._update_poll_source\)/,
 	'and the timer is removed when the panel is destroyed');
+
+my $qt = read_file("$root/desktop/jawnos_desktop/qt_shell.py");
+like($qt, qr/def _poll_for_update\(self\):/, 'the Qt shell polls natively too');
+like($qt, qr/self\._update_poll\.start\(30000\)/,
+	'on a 30s QTimer, which runs while the view is hidden');
+like($qt, qr/window\.jawnosNativeHealthCheck\|\|function\(\)\{\}/,
+	'by evaluating the page check in the view');
+like($qt, qr/self\._update_poll\.timeout\.connect\(self\._poll_for_update\)/,
+	'wired in the view constructor, so every manager view polls');
 
 done_testing();
