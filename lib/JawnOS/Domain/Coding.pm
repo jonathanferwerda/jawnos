@@ -182,7 +182,7 @@ sub coding_terminal_read_only {
 # including a survey-shaped terminal command), or a read-scope subagent. run
 # and test are checks, not reads: they are not refused, but they do not reset
 # the survey budget either.
-our @CODING_SURVEY_READ_VERBS = qw(list read grep git tests_for locate help sql semantic screen webui);
+our @CODING_SURVEY_READ_VERBS = qw(list read grep git tests_for locate help sql web_search web_fetch semantic screen webui);
 sub coding_action_read_only {
 	my ($action) = @_;
 	return 0 unless ref $action eq 'HASH';
@@ -1760,7 +1760,7 @@ sub coding_task_phase {
 # The verbs a phase offers, in the order the prompt has always listed them.
 # Read runs keep every investigation and check tool; the write and ship set
 # appears only when the task asks for a change. `terminal` is off-access only.
-our @CODING_VERB_ORDER = qw(list read grep git tests_for test locate help sql semantic write patch run terminal screen webui agent bump commit learn say done);
+our @CODING_VERB_ORDER = qw(list read grep git tests_for test locate help sql web_search web_fetch semantic write patch run terminal screen webui agent bump commit learn say done);
 our @CODING_READ_VERBS = qw(list read grep git tests_for test locate help semantic run say done);
 our @CODING_WRITE_VERBS = qw(write patch agent bump commit learn);
 
@@ -1774,6 +1774,8 @@ sub coding_tool_offers {
 	$offer{'screen'} = 1 if $access eq 'off' || $access eq 'guard';
 	$offer{'webui'} = 1 if $access eq 'off' || $access eq 'guard';
 	$offer{'sql'} = 1 if $access eq 'off' || $access eq 'guard';
+	$offer{'web_search'} = 1 if $access eq 'off' || $access eq 'guard';
+	$offer{'web_fetch'} = 1 if $access eq 'off' || $access eq 'guard';
 	return \%offer;
 }
 
@@ -2818,7 +2820,7 @@ sub coding_batch_validate {
 	}
 	my %ok = $child
 		? map { $_ => 1 } qw(list read)
-		: map { $_ => 1 } qw(list read grep git tests_for locate help sql semantic run terminal screen webui write patch test);
+		: map { $_ => 1 } qw(list read grep git tests_for locate help sql web_search web_fetch semantic run terminal screen webui write patch test);
 	# The names this batch has located so far: seeded from the run, then each
 	# locate item in order, so [locate X, grep X] is allowed while a bare
 	# grep X is not.
@@ -2834,7 +2836,7 @@ sub coding_batch_validate {
 			unless length $verb;
 		return (undef, $child
 			? "batch item " . ($i + 1) . " ($verb): a subagent batch may carry only list and read; drop $verb or send an allowed verb alone"
-			: "batch item " . ($i + 1) . " ($verb) cannot batch; batch only list, read, grep, git, tests_for, locate, help, sql, semantic, run, terminal, screen, webui, write, patch, test - send $verb alone next turn")
+			: "batch item " . ($i + 1) . " ($verb) cannot batch; batch only list, read, grep, git, tests_for, locate, help, sql, web_search, web_fetch, semantic, run, terminal, screen, webui, write, patch, test - send $verb alone next turn")
 			unless $ok{$verb};
 		if (!$child && $verb eq 'locate') {
 			my $name = $sub->{'name'} // '';

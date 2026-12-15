@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-15
 
+- v0.1.6050 - coding agent: add Guard/Off web_search and web_fetch tools
 - v0.1.6049 - downloads: the app release names 0.118.429 (jawnos-app-1427-0.118.429.apk)
 - v0.1.6048 - model pickers hide their native select and sync the selected value
 - v0.1.6047 - coding agent: add read-only sql tool for Guard/Off

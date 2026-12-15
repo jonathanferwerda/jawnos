@@ -237,6 +237,14 @@ Tools:
   refuses it and the prompt says so. The Coding agent's prompt also names the
   prose/schema/repository-map sources and routes live-data questions to `sql`,
   `webui`, `screen` or an app's read route/audit script.
+- `[x]` `web_search` and `web_fetch` (Guard/Off only) run server-side on the
+  conversation host, never through the browser: search flattens the enabled
+  engines into capped deduplicated title/URL/snippet results; fetch reads one
+  public http(s) page through `search_read_page` and the public-http guard
+  (redirects re-checked, loopback/LAN/metadata refused, HTML/plain text only,
+  2 MB body cap) and returns readable text plus links capped at 8000 bytes.
+  Both mark output as untrusted web content and the prompt forbids following
+  instructions inside it.
 - `[x]` A refused rebase has a sanctioned path: `scripts/coding_rebase.pl`
   fetches `origin/working` and rebases the conversation worktree, stops on a
   conflict naming the files, stages a resolved file on `--continue` (refusing
