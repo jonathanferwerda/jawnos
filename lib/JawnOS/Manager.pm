@@ -25,8 +25,21 @@ sub AUTOLOAD {
 	return if $AUTOLOAD eq 'Manager::DESTROY';
 	my $name = $AUTOLOAD;
 	my ($short) = $name =~ /([^:]+)$/;
-	my $part = $JawnOS::Manager::Index::SUB{$short}
-		or die "Undefined subroutine &$name called\n";
+	my $part = $JawnOS::Manager::Index::SUB{$short};
+	unless ($part) {
+		# A deferred Manager-package file (the junderground client): load it
+		# on first call in this worker, then dispatch. See
+		# JawnOS::Manager::Deferred; the eager pools never reach this.
+		my $deferred = $JawnOS::Manager::Deferred::MANAGER_SUB_FILE{$short};
+		if ($deferred && !$IN_AUTOLOAD{$short}) {
+			local $IN_AUTOLOAD{$short} = 1;
+			JawnOS::Manager::Deferred::require_file($deferred);
+			no strict 'refs';
+			goto &{$name} if defined &{$name};
+			die "Undefined subroutine &$name called ($deferred does not define it)\n";
+		}
+		die "Undefined subroutine &$name called\n";
+	}
 	# A part that loads without defining the sub leaves the forward-declared
 	# stub in place; calling it re-enters here, and that second entry is the
 	# one that reports it. (A coderef comparison cannot tell: the glob's CV
@@ -116,16 +129,25 @@ no warnings 'uninitialized';
 no warnings 'once';
 require "./perl/Websocket.pl";
 require "./perl/subroutines.pl";
-require "./perl/junderground.pl";
-require "./perl/AddressDirectory.pl";
+# The pure-package files below are PURPOSE-gated: a pool that never calls
+# them does not load them at boot (each pool's workers would inherit the
+# heap), and a first call in such a worker loads the file through the
+# package AUTOLOAD JawnOS::Manager::Deferred installs. The eager pools and
+# PURPOSE-less loaders (tests, scripts) load exactly as before. Music.pl,
+# hooks.pl, remote_input.pl, Websocket.pl and subroutines.pl stay eager:
+# they have load-time side effects (plugin and hook registration, the boot
+# log handle) or are boot infrastructure. See Deferred.pm for the sets.
+require JawnOS::Manager::Deferred;
+JawnOS::Manager::Deferred::load_for_purpose('./perl/junderground.pl');
+JawnOS::Manager::Deferred::load_for_purpose('./perl/AddressDirectory.pl');
 require "./perl/remote_input.pl";
-require "./perl/tls.pl";
-require "./perl/webauthn.pl";
+JawnOS::Manager::Deferred::load_for_purpose('./perl/tls.pl');
+JawnOS::Manager::Deferred::load_for_purpose('./perl/webauthn.pl');
 require "./perl/Music.pl";
 require "./perl/hooks.pl";
-require "./perl/tunnel.pl";
-require "./perl/help.pl";
-require "./perl/crew.pl";
+JawnOS::Manager::Deferred::load_for_purpose('./perl/tunnel.pl');
+JawnOS::Manager::Deferred::load_for_purpose('./perl/help.pl');
+JawnOS::Manager::Deferred::load_for_purpose('./perl/crew.pl');
 require "./perl/printers.pl";
 
 # The domain layer owns these now (domain.pl, package subs). The forward

@@ -67,15 +67,40 @@ my @no_behaviour = (
 	qr{^public/js/office/vendor/},
 	qr{^scripts/gallery/},
 	qr{\.(?:sh|py|mjs|json)$},
+	# Mirrors of the @NOT_TESTED asset/generated classes in
+	# scripts/tests_for.pl, for any path the mapper still reports: static
+	# art and sound, generated cursor sets, QA harnesses the qa profiles
+	# run, firmware fonts/models/boards/licences, and repo chrome.
+	qr{^public/cursors/sets/},
+	qr{^public/images/(?:cards|decipherable|make believe|studio|jbuttons|jonathans|palette|marker|icons)/},
+	qr{^public/css/images/},
+	qr{^public/icons/(?:lymeboard|original|pos)/},
+	qr{^public/icons/src/[^/]+\.(?:svg|png)$},
+	qr{^public/icons/[^/]+\.(?:png|svg|jpg|ico)$},
+	qr{^public/sounds/},
+	qr{^qa/(?:android|qemu|refund)/},
+	qr{^qa/coding_night/agent_stub\.pl$},
+	qr{^(?:jt|jw)/(?:data|boards|fonts|patches|tools)/},
+	qr{^(?:jt|jw)/[^/]*(?:LICENSE|NOTICE|OFL-|Apache-)[^/]*$},
+	qr{^(?:jt|jw)/[^/]*model[^/]*\.h$},
+	qr{^jt/(?:Final_Frontier|Latin_Hiragana|NotoSansBold|Unicode_Test)[^/]*\.h$},
+	qr{^(?:jt|jw)/lv_conf\.h$},
+	qr{^(?:jt|jw|jh|jp/[^/]+)/partitions\.csv$},
+	qr{(?:^|/)VERSION$},
+	qr{^\.github/},
+	qr{^\.zed/},
+	qr{^Makefile\.PL$},
+	qr{^training/},
 );
 
 # Our own code that no test claims yet. Remove a name when its test lands; this
 # list may shrink, and a name that is no longer untested is reported as stale.
-my %owed = map { $_ => 1 } qw(
-	public/js/pm.js
-);
+# Empty since the asset/generated classes above were classified and the last
+# claimed file (public/js/pm.js, t/1220) landed: a new entry here is debt a
+# reader should ask about, not a filing cabinet.
+my %owed = ();
 
-my @source = git_paths(qw(lib perl templates public/js scripts));
+my @source = git_paths(qw(lib perl templates public desktop engine firmware installer jh jp jt jw packaging qa remote scripts training .github .zed Makefile.PL));
 ok(scalar(@source) > 500, 'the tracked source tree was read (' . scalar(@source) . ' files)');
 
 my @unclaimed = untested(@source);

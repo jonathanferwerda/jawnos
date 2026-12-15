@@ -381,9 +381,43 @@ my @NOT_TESTED = (
 	qr{^server/},
 	qr{\.md$},
 	qr{^LICENSE$},
-	qr{^\.gitignore$},
+	qr{(?:^|/)\.gitignore$},
 	qr{^\.gitattributes$},
 	qr{^config\.json$},
+	# Repo chrome no tree test observes (t/99 mirrors this classification).
+	qr{^\.github/},
+	qr{^\.zed/},
+	qr{^Makefile\.PL$},
+	qr{^training/},
+);
+
+# Static or generated assets and harness/data trees a Perl test does not
+# observe file by file (t/99 mirrors this classification). These are checked
+# AFTER the claim lookup below (@NOT_TESTED_LATE), unlike the list above:
+# some files inside these trees ARE claimed (the studio pedal art, the boot
+# logo), and a claim must keep selecting its test. An unclaimed file in one
+# of these trees is ignored instead of forcing the full suite.
+my @NOT_TESTED_LATE = (
+	qr{^public/cursors/sets/},
+	qr{^public/js/(?:jquery-ui|jquery\.ui\.touch-punch|moment|numeral)},
+	qr{^public/images/(?:cards|decipherable|make believe|studio|jbuttons|jonathans|palette|marker|icons)/},
+	qr{^public/css/images/},
+	qr{^public/icons/(?:lymeboard|original|pos)/},
+	qr{^public/icons/src/[^/]+\.(?:svg|png)$},
+	qr{^public/icons/[^/]+\.(?:png|svg|jpg|ico)$},
+	qr{^public/sounds/},
+	# QA harnesses run by the qa profiles, not by this suite.
+	qr{^qa/(?:android|qemu|refund)/},
+	qr{^qa/coding_night/agent_stub\.pl$},
+	# Firmware generated data and vendored blobs: font/model headers, LVGL
+	# fonts and configs, board JSON, partition tables, licences, dev tools.
+	# The sketches that include them are claimed by the firmware tests.
+	qr{^(?:jt|jw)/(?:data|boards|fonts|patches|tools)/},
+	qr{^(?:jt|jw)/[^/]*(?:LICENSE|NOTICE|OFL-|Apache-)[^/]*$},
+	qr{^(?:jt|jw)/[^/]*model[^/]*\.h$},
+	qr{^jt/(?:Final_Frontier|Latin_Hiragana|NotoSansBold|Unicode_Test)[^/]*\.h$},
+	qr{^(?:jt|jw)/lv_conf\.h$},
+	qr{^(?:jt|jw|jh|jp/[^/]+)/partitions\.csv$},
 );
 
 sub not_tested {
@@ -392,6 +426,14 @@ sub not_tested {
 	# claims nothing (dozens of tests merely mention the file).
 	return 1 if $gate && $path =~ m{(?:^|/)VERSION$};
 	for my $re (@NOT_TESTED) {
+		return 1 if $path =~ $re;
+	}
+	return 0;
+}
+
+sub not_tested_late {
+	my $path = shift;
+	for my $re (@NOT_TESTED_LATE) {
 		return 1 if $path =~ $re;
 	}
 	return 0;
@@ -434,6 +476,13 @@ for my $path (@changed) {
 		}
 	}
 	my @hit = tests_for_path($path);
+	if (!@hit && not_tested_late($path)) {
+		# Unclaimed asset/data file (see @NOT_TESTED_LATE): a claim above
+		# would have selected its test; without one, nothing observes it.
+		push @ignored, $path;
+		$path_tests{$path} = '(not tested)';
+		next;
+	}
 	unless (@hit) {
 		@hit = derived_tests($path);
 		$path_app{$path} = join(', ', agent_help::app_for_path($path)) if @hit;

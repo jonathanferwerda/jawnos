@@ -9,7 +9,7 @@
 # tests-for: public/js/manager/clothesline.js public/js/manager/stored.js public/js/manager/screen_sources.js
 # tests-for: public/js/manager/game_session.js public/js/manager/keyboard.js public/js/manager/keyboard/01_side_dock.js
 # tests-for: public/js/manager/remote_input.js public/js/manager/text_editor_variables.js
-# tests-for: public/js/manager/window_share_host.js public/js/pm.js
+# tests-for: public/js/manager/window_share_host.js public/js/pm.js public/service_worker.js
 # covers:    The shell boundary from docs/refresh-roadmap.md. A shell file may
 #            not name an app's symbols: a thejawn/assistant identifier, an
 #            app-namespace DOM selector (.office_view, #gallery) or an
@@ -57,6 +57,7 @@ my @SHELL_FILES = qw(
 	public/js/manager/text_editor_variables.js
 	public/js/manager/window_share_host.js
 	public/js/pm.js
+	public/service_worker.js
 );
 my @SHELL_GLOBS = qw(
 	public/js/manager/windows/*.js

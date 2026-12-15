@@ -1,4 +1,4 @@
-# tests-for: lib/JawnOS/Domain/Firmware.pm lib/JawnOS/Domain/Loader.pm lib/JawnOS/Domain/Ble.pm lib/JawnOS/Domain/Ble2.pm lib/JawnOS/Manager/Part34.pm lib/JawnOS/Controller/manager_embedded.pm templates/embedded/body.html.ep public/js/manager/embedded/01_ota_nowme.js perl/gb/01_state_and_defaults.pl perl/utility_jobs.pl scripts/fw_version.py scripts/stage_firmware.pl jp/alarmclock/alarmclock_01_globals_clock_ble.ino jp/alarmclock/alarmclock_02_ble_handlers_wifi_setup.ino jt/jt_01_globals_ble_house.ino jt/jt_03_setup.ino jt/jt_05_loop.ino jw/jw_01_globals.ino jw/jw_05_loop2.ino
+# tests-for: lib/JawnOS/Domain/Firmware.pm lib/JawnOS/Domain/Loader.pm lib/JawnOS/Domain/Ble.pm lib/JawnOS/Domain/Ble2.pm lib/JawnOS/Manager/Part34.pm lib/JawnOS/Controller/manager_embedded.pm templates/embedded/body.html.ep public/js/manager/embedded/01_ota_nowme.js perl/gb/01_state_and_defaults.pl perl/utility_jobs.pl scripts/fw_version.py scripts/stage_firmware.pl jp/alarmclock/alarmclock_01_globals_clock_ble.ino jp/alarmclock/alarmclock_02_ble_handlers_wifi_setup.ino jt/jt_01_globals_ble_house.ino jt/jt_03_setup.ino jt/jt_05_loop.ino jw/jw_01_globals.ino jw/jw_05_loop2.ino jh/platformio.ini jh/jh_01_globals.ino jh/jh_11_ota.ino jt/utilities.h
 # covers:    Every embedded device knows (and says) which build it is running,
 #            and the house knows which build it would send. The version is
 #            compiled in from VERSION, reported in state_request and
@@ -34,7 +34,7 @@ like($script, qr/JAWN_FW_VERSION/, 'the build script injects JAWN_FW_VERSION');
 like($script, qr/VERSION/, 'from the checkout\'s VERSION');
 like($script, qr/os\.path\.join\(\$?here, "VERSION"\)|"VERSION"/, 'walking up to find it');
 
-foreach my $ini (qw(jp/alarmclock/platformio.ini jt/platformio.ini jw/platformio.ini)) {
+foreach my $ini (qw(jp/alarmclock/platformio.ini jt/platformio.ini jw/platformio.ini jh/platformio.ini)) {
 	my $src = $read->($ini);
 	like($src, qr/^\s*extra_scripts\s*=\s*pre:.*scripts\/fw_version\.py/m, "$ini runs it before compiling");
 }
@@ -44,6 +44,7 @@ foreach my $globals (qw(
 	jp/alarmclock/alarmclock_01_globals_clock_ble.ino
 	jt/jt_01_globals_ble_house.ino
 	jw/jw_01_globals.ino
+	jh/jh_01_globals.ino
 )) {
 	my $src = $read->($globals);
 	like($src, qr/#ifndef\s+JAWN_FW_VERSION/, "$globals has a fallback");
@@ -57,6 +58,7 @@ my %reports = (
 	'jt/jt_05_loop.ino' => [ qr/req\["version"\]\s*=\s*JAWN_FW_VERSION/ ],
 	'jt/jt_03_setup.ino' => [ qr/g\["version"\]\s*=\s*JAWN_FW_VERSION/ ],
 	'jw/jw_05_loop2.ino' => [ qr/req\["version"\]\s*=\s*JAWN_FW_VERSION/ ],
+	'jh/jh_11_ota.ino'   => [ qr/g\["version"\]\s*=\s*JAWN_FW_VERSION/ ],
 );
 foreach my $file (sort keys %reports) {
 	my $src = $read->($file);

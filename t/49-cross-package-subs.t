@@ -253,6 +253,19 @@ for my $path (keys %scan) {
 	}
 }
 
+# The files Manager.pm hands to Deferred::load_for_purpose, parsed from the
+# call sites so this list cannot drift from the registry t/1623 pins.
+my %deferred_files;
+{
+	my $manager_pm = abs_path("$FindBin::Bin/..") . '/lib/JawnOS/Manager.pm';
+	if (open my $fh, '<', $manager_pm) {
+		local $/;
+		my $text = <$fh>;
+		close $fh;
+		$deferred_files{$_} = 1 for $text =~ /load_for_purpose\('([^']+)'\)/g;
+	}
+}
+
 	sub closure_of {
 	my $start = shift;
 	my %seen;
@@ -284,6 +297,13 @@ for my $path (keys %scan) {
 	# from anything that loads the route table - which every worker does.
 	if ($seen{'./lib/JawnOS/Routes.pm'}) {
 		$seen{$_} = 1 for grep { m{^\./lib/JawnOS/(?:Routes|Controller)/} } keys %scan;
+	}
+	# Manager/Deferred.pm can require any file Manager.pm registers through
+	# load_for_purpose on the first call into it (or eagerly, by PURPOSE),
+	# so the registered files are reachable from a closure holding the
+	# loader even though no literal `require './perl/help.pl'` remains.
+	if ($seen{'./lib/JawnOS/Manager/Deferred.pm'}) {
+		$seen{$_} = 1 for grep { $deferred_files{$_} } keys %scan;
 	}
 	return \%seen;
 }
