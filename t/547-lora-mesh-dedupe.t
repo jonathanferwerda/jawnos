@@ -50,7 +50,7 @@ like($readradio, qr/if \(id\.length\(\)\) \{ loraRemember\(id\); \}/,
 	'an id-less packet still files, for compatibility');
 
 # --- the queue refuses a payload too big for the radio -----------------------
-my ($queue) = $jt_radio =~ /(static void loraQueuePayload\(.*?\n\}\n)/s;
+my ($queue) = $jt_radio =~ /(static bool loraQueuePayload\(.*?\n\}\n)/s;
 ok($queue, 'loraQueuePayload was found');
 like($queue, qr/payload\.length\(\) > 240/, 'it bounds the payload at 240 bytes');
 like($queue, qr/exceeds the 240-byte limit; dropped/, 'and says so when it drops one');

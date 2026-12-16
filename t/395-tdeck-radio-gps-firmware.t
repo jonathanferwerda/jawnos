@@ -52,7 +52,7 @@ like($apply, qr/if \(lorawan_enabled && hasRadio\) \{.*?return;/s,
 	'a live LoRaWAN modem is not re-initialised for a raw setting');
 
 # --- every raw transmit goes through one CAD-guarded queue --------------------
-my ($queue) = $jt_radio =~ /(static void loraQueuePayload\(.*?\n\}\n)/s;
+my ($queue) = $jt_radio =~ /(static bool loraQueuePayload\(.*?\n\}\n)/s;
 ok($queue, 'loraQueuePayload was found');
 like($queue, qr/radio\.scanChannel\(\)/, 'the queue listens (CAD) before it talks');
 like($queue, qr/RADIOLIB_LORA_DETECTED/, 'and backs off when the channel is busy');

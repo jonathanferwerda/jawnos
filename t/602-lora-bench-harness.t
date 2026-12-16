@@ -66,6 +66,11 @@ like($jw_bench, qr/radio\.getTimeOnAir\(body\.length\(\)\)/, 'on the watch too')
 like($jt_bench, qr/getTimeOnAir\(body\.length\(\)\) \/ 1000/, 'in microseconds, reported as ms');
 like($jw_bench, qr/getTimeOnAir\(body\.length\(\)\) \/ 1000/, 'and divided the same way');
 like($jt_bench, qr/loraPingAir \+= air_ms;/, 'the deck sums the airtime for the duty figure');
+like($jt_bench, qr/bool queued = loraQueuePayload\(body\);/, 'the deck takes the queue\'s result');
+like($jw_bench, qr/bool queued = loraSend\(body\);/, 'the watch takes the send helper\'s result');
+like($jt_bench, qr/if \(!queued\) \{ loraPingRefused\+\+; \}/, 'a refused frame is counted as refused');
+like($jw_bench, qr/if \(!queued\) \{ loraPingRefused\+\+; \}/, 'on both');
+like($jt_bench, qr/%u sent, %u refused/, 'and the summary reports both');
 like($jt_bench, qr/% of the window/, 'and reports it as a percentage of the run');
 like($jw_bench, qr/loraSend\(body\);/, 'the watch sends through the one helper');
 unlike($jw_bench, qr/radio\.startTransmit/, 'never by a second transmit call');

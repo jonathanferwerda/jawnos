@@ -21,6 +21,7 @@
 
 static int      loraPingLeft = 0;
 static int      loraPingSent = 0;
+static int      loraPingRefused = 0;
 static unsigned loraPingSize = 48;
 static unsigned loraPingGap  = 1200;
 static uint32_t loraPingAt = 0;
@@ -72,8 +73,8 @@ static String loraPingPayload(uint32_t n, unsigned bytes) {
 
 static void loraBenchSummary() {
   uint32_t elapsed = millis() - loraPingRunAt;
-  deckLog("[lorabench] done %u packets, %uB, %lu ms, air %lu ms (%.1f%% of the window)",
-          loraPingSent, loraPingSize, (unsigned long)elapsed,
+  deckLog("[lorabench] done %u sent, %u refused, %uB, %lu ms, air %lu ms (%.1f%% of the window)",
+          loraPingSent, loraPingRefused, loraPingSize, (unsigned long)elapsed,
           (unsigned long)loraPingAir,
           elapsed ? (100.0 * (double)loraPingAir / (double)elapsed) : 0.0);
   loraPingLeft = 0;
@@ -95,13 +96,14 @@ void loraBenchTick() {
   // RadioLib's time-on-air is in microseconds (see calculateTimeOnAir), so the
   // millisecond figure the run reports is a division, not a unit it returns.
   unsigned air_ms = (unsigned)(radio.getTimeOnAir(body.length()) / 1000);
-  loraQueuePayload(body);
+  bool queued = loraQueuePayload(body);
   loraPingAir += air_ms;
-  loraPingSent++;
+  if (!queued) { loraPingRefused++; } else { loraPingSent++; }
   loraPingLeft--;
   loraPingAt = millis() + loraPingGap;
-  deckLog("[lorabench] tx %u/%u %uB air %ums", loraPingSent,
-          loraPingSent + loraPingLeft, (unsigned)body.length(), air_ms);
+  deckLog("[lorabench] tx %u/%u %uB air %ums%s", loraPingSent,
+          loraPingSent + loraPingLeft, (unsigned)body.length(), air_ms,
+          queued ? "" : " REFUSED");
   if (loraPingLeft == 0) { loraBenchSummary(); }
 }
 
@@ -185,6 +187,7 @@ void loraBenchCommand(String rest) {
       return;
     }
     loraPingSent = 0;
+    loraPingRefused = 0;
     loraPingAir = 0;
     loraPingSeq = 0;
     loraPingRunAt = millis();

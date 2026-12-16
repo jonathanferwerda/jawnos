@@ -406,14 +406,17 @@ static void loraApply() {
 
 // One raw transmit, after listening on the channel first. The SX1262 can CAD,
 // so a message waits out a busy channel instead of talking over a packet that
-// is already in the air. Only one payload is held; each try is bounded.
-static void loraQueuePayload(const String& payload) {
-  if (!hasRadio || lorawan_enabled || payload.length() == 0) { return; }
+// is already in the air. Only one payload is held; each try is bounded. Returns
+// false when the frame did not reach the modem (no radio, too big, a busy
+// channel it gave up on, or startTransmit failing) so a bench run can count a
+// send it did not make.
+static bool loraQueuePayload(const String& payload) {
+  if (!hasRadio || lorawan_enabled || payload.length() == 0) { return false; }
   // RadioLib's packet is 255 bytes; the JSON id/timestamp ride inside it, so a
   // body over 240 bytes cannot go out whole. Drop it rather than truncate.
   if (payload.length() > 240) {
     deckLog("[lora] payload %u bytes exceeds the 240-byte limit; dropped", (unsigned)payload.length());
-    return;
+    return false;
   }
   int16_t cad = radio.scanChannel();
   // scanChannel() is blocking and its CAD_DONE also fires DIO1, so the flag it
@@ -425,6 +428,7 @@ static void loraQueuePayload(const String& payload) {
     if (loraPendingTries <= 4) {
       loraPendingAt = millis() + 80 + (esp_random() % 120);
       deckLog("[lora] channel busy, retrying (%u)", (unsigned)loraPendingTries);
+      return true;   // held for the retry the loop makes
     }
     else {
       deckLog("[lora] channel busy, dropped after %u tries", (unsigned)loraPendingTries);
@@ -434,7 +438,7 @@ static void loraQueuePayload(const String& payload) {
       // deaf for the next packet.
       if (loraChatReceiver) { radio.startReceive(); } else { radio.standby(); }
     }
-    return;
+    return false;
   }
   if (cad != RADIOLIB_CHANNEL_FREE) {
     // CAD could not answer; a message is better late than never
@@ -450,11 +454,12 @@ static void loraQueuePayload(const String& payload) {
     loraTxPending = false;
     deckLog("[lora] transmit start failed (%d)", st);
     if (loraChatReceiver) { radio.startReceive(); } else { radio.standby(); }
-    return;
+    return false;
   }
   loraPendingPayload = "";
   loraPendingTries = 0;
   deckLog("[lora] queued %u bytes", (unsigned)payload.length());
+  return true;
 }
 
 // The loop's half: retry a payload the channel was busy for, and stop waiting

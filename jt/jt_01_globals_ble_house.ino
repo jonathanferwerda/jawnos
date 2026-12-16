@@ -58,7 +58,7 @@ static void diagDump();
 // the raw radio settings and GPS settings (jt_02/jt_04) are applied from the
 // Now Me handlers in jt_03/jt_05 and from the loop
 static void loraApply();
-static void loraQueuePayload(const String& payload);
+static bool loraQueuePayload(const String& payload);
 static void loraService();
 static void gpsApply();
 
