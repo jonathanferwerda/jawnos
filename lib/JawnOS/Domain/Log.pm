@@ -132,8 +132,15 @@ sub log_reader {
 			# the still-running line wants the type index: left to choose, the planner
 			# takes "stop_timestamp is null" for an equality and walks every
 			# never-stopped row (tens of thousands) instead of the dozen start/record
-			# rows. idx12_appts (type,app) is the one it should use.
-			[ 'appointments indexed by idx12_appts', '(stop_timestamp is null and type in (?,?) and ' . $tint . ' <= ?)', [ 'start', 'record', $fetch_end ] ],
+			# rows. idx12_appts (type,app) is the one it should use. A running span
+			# is not only a null stop: a start written with a duration (a music
+			# play, a timed session) carries its scheduled end in stop_timestamp
+			# while it runs, and stop_seen stays empty until a stop actually lands
+			# (a stopped row also changes type to 'stop'). So running here is a
+			# start/record begun by the window's end whose scheduled end is still
+			# past the window's start -- a long movie begun before the scope must
+			# not vanish from its own view.
+			[ 'appointments indexed by idx12_appts', '(type in (?,?) and ' . $tint . ' <= ? and (stop_timestamp is null or stop_timestamp = \'\' or ' . $stopint . ' > ?))', [ 'start', 'record', $fetch_end, $t ] ],
 		);
 		my $stick_suffix = '';
 		my @stick_suffix_variables;
@@ -333,8 +340,12 @@ sub log_reader {
 		# what catches a span that began before the period and was still going when it
 		# opened; the old test only ever looked at start/record rows and so missed
 		# them.
-		my $presence = "(($tint >= ? AND $tint <= ?) OR ($stopint >= ? AND $stopint <= ?) OR (stop_timestamp IS NULL AND type IN (?,?) AND $tint <= ?))";
-		my @presence = ($t, $t2, $t, $t2, 'start', 'record', $t2);
+		# The running branch is an overlap, not a null test, for the same reason
+		# as the viewer's stick line: a span begun with a duration carries its
+		# scheduled end in stop_timestamp while it runs (stop_seen is what a
+		# real stop sets), so a long session begun before the period is present.
+		my $presence = "(($tint >= ? AND $tint <= ?) OR ($stopint >= ? AND $stopint <= ?) OR (((stop_timestamp IS NULL OR stop_timestamp = '') OR $stopint > ?) AND type IN (?,?) AND $tint <= ?))";
+		my @presence = ($t, $t2, $t, $t2, $t, 'start', 'record', $t2);
 		if ($data->{'uuid'}) {
 			$results = &subs::db_raw("select * from appointments where app=? and uuid=? order by server_time DESC", $chosen_app, $data->{'uuid'});
 		}

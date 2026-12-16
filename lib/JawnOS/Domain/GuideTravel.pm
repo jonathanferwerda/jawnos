@@ -331,8 +331,8 @@ sub _guide_travel_trips {
 	my ($begin, $end) = @_;
 	my $appts = eval {
 		&subs::db_query(
-			"select uuid, app, timestamp from appointments where (cast(timestamp as integer) between ? and ?) or (cast(stop_timestamp as integer) between ? and ?) or (stop_timestamp is null and type in ('start','record') and cast(timestamp as integer) > 0 and cast(timestamp as integer) <= ?)",
-			$begin, $end, $begin, $end, $end)->hashes;
+			"select uuid, app, timestamp from appointments where (cast(timestamp as integer) between ? and ?) or (cast(stop_timestamp as integer) between ? and ?) or (((stop_timestamp is null or stop_timestamp = '') or cast(stop_timestamp as integer) > ?) and type in ('start','record') and cast(timestamp as integer) > 0 and cast(timestamp as integer) <= ?)",
+			$begin, $end, $begin, $end, $begin, $end)->hashes;
 	} || [];
 	my %appt;
 	foreach my $a (@{$appts}) {

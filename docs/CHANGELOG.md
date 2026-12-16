@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-16
 
+- v0.1.6144 - Running appointments: a scheduled end is not a stop
 - v0.1.6143 - workspaces: each machine keeps its own desk, remote desks mirror as guests, hidden desks park
 - v0.1.6142 - wallpaper canvas lives at body level with a watchdog; companion dodges the soft keyboard dock
 - v0.1.6141 - thejawn bubble: wider with Ask beside the entry; tap-opened bubbles no longer time out

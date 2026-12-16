@@ -553,7 +553,9 @@ sub action_33700 {
 
 	# A filed fix carries its appointment's uuid as a prefix; a track is drawn only
 	# inside one appointment, so fixes from different sessions are never joined.
-	my $appt_rows = &subs::db_query('select uuid from appointments where (timestamp between ? and ?) or (stop_timestamp between ? and ?) or (stop_timestamp is null and type in (?,?) and timestamp > 0 and timestamp <= ?)', $t, $t2, $t, $t2, 'start', 'record', $t2)->hashes;
+	# running is an overlap, not a null stop: a span begun with a duration
+	# carries its scheduled end in stop_timestamp while it runs.
+	my $appt_rows = &subs::db_query('select uuid from appointments where (timestamp between ? and ?) or (stop_timestamp between ? and ?) or (((stop_timestamp is null or stop_timestamp = \'\') or stop_timestamp > ?) and type in (?,?) and timestamp > 0 and timestamp <= ?)', $t, $t2, $t, $t2, $t, 'start', 'record', $t2)->hashes;
 	my %travel_appt_uuid = map { $_->{'uuid'} => 1 } @{$appt_rows};
 
 	# One appointment can hold fixes from more than one device: a tablet left in

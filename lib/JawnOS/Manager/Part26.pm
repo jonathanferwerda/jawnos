@@ -405,8 +405,10 @@ sub travel_atlas_appointments {
 	my ($start,$end) = @_;
 	return [] unless defined $start && length $start && defined $end && length $end;
 	my $rows = &subs::db_raw(
-		'select distinct app from appointments where app is not null and ((timestamp >= ? and timestamp <= ?) or (stop_timestamp >= ? and stop_timestamp <= ?) or (stop_timestamp is null and type in (?,?) and timestamp > 0 and timestamp <= ?))',
-		$start, $end, $start, $end, 'start', 'record', $end);
+		# running is an overlap, not a null stop: a span begun with a duration
+		# carries its scheduled end in stop_timestamp while it runs.
+		'select distinct app from appointments where app is not null and ((timestamp >= ? and timestamp <= ?) or (stop_timestamp >= ? and stop_timestamp <= ?) or (((stop_timestamp is null or stop_timestamp = \'\') or stop_timestamp > ?) and type in (?,?) and timestamp > 0 and timestamp <= ?))',
+		$start, $end, $start, $end, $start, 'start', 'record', $end);
 	my @apps = map { $_->{'app'} } @{$rows};
 	return [] unless @apps;
 	my $sql = 'select app, latitude, longitude, timestamp from continent where latitude is not null and (type is null or (type != ? and type != ?)) and app in (' . join(',', map { '?' } @apps) . ') and timestamp <= ? order by timestamp desc';
