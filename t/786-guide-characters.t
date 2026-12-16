@@ -483,6 +483,7 @@ like($health_js, qr/jawnos:character-changed/, 'a Shuffle turn updates the pill 
 like($health_js, qr/#health_guide_character_style/, 'the style picker has its change handler');
 like($health_js, qr/op: 'guide_character_style'/, 'the handler posts the style');
 like($health_js, qr/compStyleChanged/, 'a style change re-renders the same character instead of re-arming alone');
+like($health_js, qr/styleNow && !followApp/, 'a follow-app companion keeps its style attribute until the follow fetch adopts the new painting (pre-setting it made style-only changes invisible to the follow tick)');
 like(read_file("$root/public/js/manager/thejawn_companion.js"), qr/data-character-style/, 'the companion remembers the style it wears');
 
 # --- the Guide's weather wardrobe and first-place pad -----------------------

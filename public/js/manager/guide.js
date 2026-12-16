@@ -374,7 +374,12 @@ function healthGuideCharacterApply(win, r) {
 	if (companion.length) {
 		companion.attr('data-character-choice', r.value || '');
 		companion.attr('data-shuffle-minutes', minutesNow);
-		if (styleNow) { companion.attr('data-character-style', styleNow); }
+		/* When the front app owns the companion face, leave its style
+		   attribute alone: the forced follow fetch below compares the
+		   server's style against that attribute to decide whether to
+		   adopt, and pre-setting it here made a style-only change look
+		   already adopted - the floating face kept the old painting. */
+		if (styleNow && !followApp) { companion.attr('data-character-style', styleNow); }
 	}
 	guideSelect(win, '#health_guide_face, #health_guide_room_face').attr('data-shuffle-minutes', minutesNow);
 	if (styleNow) { guideSelect(win, '#health_guide_face, #health_guide_room_face').attr('data-character-style', styleNow); }

@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-16
 
+- v0.1.6184 - guide style switch: let the follow-app companion adopt style-only changes
 - v0.1.6183 - downloads: the app release names 0.118.459 (jawnos-app-1457-0.118.459.apk)
 - v0.1.6182 - Jawn is cartoon at all times
 - v0.1.6181 - thejawn menu on every surface; menu presses are not taps
