@@ -5,6 +5,10 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-16
 
+- v0.1.6222 - docs: changelog for the sensor inventory and house sensor work
+- configure: draw the phone's full sensor inventory and wire reads
+- configure: draw the phone's full sensor inventory, wire per-sensor reads and the activity-permission prompt
+- house: sample the phone's sensors into the house store and expose them to the Guide
 - v0.1.6221 - desktop accessibility: outside-browser site time and real laptop/table sensors over ssh
 - v0.1.6220 - desktop accessibility: outside-browser site time from the address bar, and real laptop/table sensors over ssh
 - v0.1.6219 - accessibility integration: privacy, assist, Linux service, modes, Guide context, circle-to-look
