@@ -5,6 +5,8 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-16
 
+- v0.1.6179 - thejawn menu: Activity submenu and Size submenu
+- v0.1.6178 - thejawn menu: Activity submenu (Active/Calm/Idle) and a Size submenu with the Intelligence Guide pill sizes
 - v0.1.6177 - semi-realistic Jawn: paint every layer from the cartoon itself
 - v0.1.6176 - downloads: the app release names 0.118.458 (jawnos-app-1456-0.118.458.apk)
 - v0.1.6175 - Health bind: fix the queue-drain flag name that aborted startup

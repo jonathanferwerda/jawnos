@@ -219,7 +219,7 @@ takes the indicator back over; **Stop listening** stops the listener itself
 
 The right-click menu is the same one the page companion shows: the manager
 serves the rows (`/manager/sound/wake/menu`), and both surfaces render them and
-map each row to their own action: a **Status** submenu (Active, Calm, Idle), the Jawn surface
+map each row to their own action: an **Activity** submenu (Active, Calm, Idle), a **Size** submenu (the Guide pill's Small to Humungous), the Jawn surface
 (**WebUI Jawn** or **Desktop overlay**), **Set as number 1 position**, **Chat**, **Change
 outfit**, **Start/Stop listening**, **Open WebUI**, **Open Desktop** and **Quit
 the floating Jawn** are therefore present on both, instead of each surface

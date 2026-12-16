@@ -54,6 +54,17 @@ FACE_W = 104
 FACE_H = 125
 MARGIN = 18
 
+# The Intelligence Guide pill's sizes, in its words; the menu's Size rows and
+# the page companion read the same setting.
+SIZE_LABELS = {
+    "small": "Small",
+    "medium": "Medium",
+    "large": "Large",
+    "xl": "Extra large",
+    "gigantic": "Gigantic",
+    "humungous": "Humungous",
+}
+
 # Same order as persona_face.js; one outfit a day, like the web companion.
 OUTFITS = ["plain", "sweater", "doctor", "cap", "scarf", "suit", "jeans",
            "leather_jacket", "top_hat", "ballcap", "toque", "cowboy_hat",
@@ -635,6 +646,7 @@ class FloatingJawn:
         self.listening = False
         self.was_listening = False
         self.status = "active"
+        self.size = "medium"
         self.surface = "desktop"
         self.fullscreen_hidden = False
         self.mode_label = "Hey Jawn"
@@ -1958,10 +1970,18 @@ class FloatingJawn:
         return {
             "listening": 1 if self.listening else 0,
             "groups": [
-                {"head": "Status", "submenu": True, "items": [
+                {"head": "Activity", "submenu": True, "items": [
                     {"id": "status:active", "label": "Active", "kind": "radio"},
                     {"id": "status:calm", "label": "Calm", "kind": "radio"},
                     {"id": "status:idle", "label": "Idle", "kind": "radio"},
+                ]},
+                {"head": "Size", "submenu": True, "items": [
+                    {"id": "size:small", "label": "Small", "kind": "radio"},
+                    {"id": "size:medium", "label": "Medium", "kind": "radio"},
+                    {"id": "size:large", "label": "Large", "kind": "radio"},
+                    {"id": "size:xl", "label": "Extra large", "kind": "radio"},
+                    {"id": "size:gigantic", "label": "Gigantic", "kind": "radio"},
+                    {"id": "size:humungous", "label": "Humungous", "kind": "radio"},
                 ]},
                 {"head": "Jawn", "items": [
                     {"id": "surface:webui", "label": "WebUI Jawn",
@@ -1991,6 +2011,8 @@ class FloatingJawn:
     def _menu_checked(self, row_id):
         if row_id.startswith("status:"):
             return row_id.split(":", 1)[1] == self.status
+        if row_id.startswith("size:"):
+            return row_id.split(":", 1)[1] == self.size
         if row_id == "position:pin":
             return self._pin_active()
         if row_id == "surface:webui":
@@ -2021,7 +2043,22 @@ class FloatingJawn:
                         lambda _w, action=row_id: self._menu_act(action))
             menu.append(row)
 
+    def _refresh_size(self):
+        """The house size setting, so the Size submenu ticks the Guide pill's
+        choice even when it was changed from the page, not from this menu."""
+        try:
+            raw = self.client.get_text("/manager/sound/wake/companion?state=1",
+                                       timeout=3, limit=120000)
+            reading = json.loads(raw) if raw else None
+        except Exception:
+            reading = None
+        if isinstance(reading, dict):
+            size = str(reading.get("size") or "")
+            if size in SIZE_LABELS:
+                self.size = size
+
     def _menu(self, event):
+        self._refresh_size()
         spec = self._menu_spec()
         self.surface = str(spec.get("surface") or self.surface or "desktop")
         menu = Gtk.Menu()
@@ -2029,9 +2066,11 @@ class FloatingJawn:
         for index, group in enumerate(groups):
             group = group if isinstance(group, dict) else {}
             if group.get("submenu"):
-                head = str(group.get("head") or "Status")
-                if head == "Status":
-                    head += ": " + self.status.capitalize()
+                head = str(group.get("head") or "Activity")
+                if head in ("Status", "Activity"):
+                    head = "Activity: " + self.status.capitalize()
+                elif head == "Size":
+                    head += ": " + SIZE_LABELS.get(self.size, "Medium")
                 parent = Gtk.MenuItem(label=head)
                 submenu = Gtk.Menu()
                 self._menu_add_items(submenu, group.get("items") or [])
@@ -2055,6 +2094,9 @@ class FloatingJawn:
             return
         if row_id.startswith("status:"):
             self._set_status(row_id.split(":", 1)[1])
+            return
+        if row_id.startswith("size:"):
+            self._set_size(row_id.split(":", 1)[1])
             return
         if row_id == "chat:open":
             self._open_chat()
@@ -2117,6 +2159,23 @@ class FloatingJawn:
         except Exception:
             pass
         self.show_bubble("Status: " + status.capitalize() + ".")
+
+    def _set_size(self, size):
+        if size not in SIZE_LABELS:
+            size = "medium"
+        self.size = size
+        # The same house setting the Guide pill and the page companion write,
+        # so the choice holds wherever he is drawn.
+        try:
+            self.client.post_form("/manager/setting_setter", {
+                "app": "health",
+                "setting": "thejawn_companion_size",
+                "value": size,
+                "timestamp": int(time.time() * 1000),
+            })
+        except Exception:
+            pass
+        self.show_bubble("Size: " + SIZE_LABELS[size] + ".")
 
     def _pin_active(self):
         if not self.manual_spot or not self.window:

@@ -1237,6 +1237,13 @@ sub action_45199 {
 		$value = (defined $value && ($value eq 'active' || $value eq 'calm' || $value eq 'idle'))
 			? $value : 'active';
 	}
+	# The companion's size is the same closed set, written by its menu: a
+	# hand-made POST must not leave a size no surface can name.
+	if (($app // '') eq 'health' && ($setting // '') eq 'thejawn_companion_size') {
+		$value = (defined $value && ($value eq 'small' || $value eq 'medium' || $value eq 'large'
+			|| $value eq 'xl' || $value eq 'gigantic' || $value eq 'humungous'))
+			? $value : 'medium';
+	}
 	if (($app // '') eq 'health' && ($setting // '') eq 'thejawn_companion_surface') {
 		$value = (defined $value && $value eq 'webui') ? 'webui' : 'desktop';
 	}

@@ -400,12 +400,24 @@ sub voice_companion_menu {
 		surface => voice_surface(),
 		groups => [
 			{
-				head => 'Status',
+				head => 'Activity',
 				submenu => 1,
 				items => [
 					{ id => 'status:active', label => 'Active', kind => 'radio' },
 					{ id => 'status:calm',   label => 'Calm',   kind => 'radio' },
 					{ id => 'status:idle',   label => 'Idle',   kind => 'radio' },
+				],
+			},
+			{
+				head => 'Size',
+				submenu => 1,
+				items => [
+					{ id => 'size:small',     label => 'Small',       kind => 'radio' },
+					{ id => 'size:medium',    label => 'Medium',      kind => 'radio' },
+					{ id => 'size:large',     label => 'Large',       kind => 'radio' },
+					{ id => 'size:xl',        label => 'Extra large', kind => 'radio' },
+					{ id => 'size:gigantic',  label => 'Gigantic',    kind => 'radio' },
+					{ id => 'size:humungous', label => 'Humungous',   kind => 'radio' },
 				],
 			},
 			{

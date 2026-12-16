@@ -984,6 +984,30 @@ function thejawnCompanionSizePx(size, compact) {
 	return { w: dims[0], h: dims[1] };
 }
 
+/* A stored size is a closed set, the Guide pill's six; anything else is
+   Medium. The labels are that pill's, so the menu and the pill read alike. */
+var THEJAWN_COMPANION_SIZE_LABELS = {
+	small: 'Small',
+	medium: 'Medium',
+	large: 'Large',
+	xl: 'Extra large',
+	gigantic: 'Gigantic',
+	humungous: 'Humungous'
+};
+
+function thejawnCompanionSizeName(value) {
+	var name = String(value || '').toLowerCase();
+	return THEJAWN_COMPANION_SIZE_LABELS.hasOwnProperty(name) ? name : 'medium';
+}
+
+function thejawnCompanionSizeLabel(value) {
+	return THEJAWN_COMPANION_SIZE_LABELS[thejawnCompanionSizeName(value)];
+}
+
+function thejawnCompanionSizeNow(el) {
+	return thejawnCompanionSizeName(el && el.length ? el.attr('data-size') : '');
+}
+
 /* A bubble is current for a day from when the tick wrote it; older lines
    are history, not something to say now. Pure, like the clamp helpers. */
 function thejawnBubbleFresh(bubble, nowMs) {
@@ -3813,6 +3837,23 @@ function thejawnCompanionSetStatus(status) {
 	}
 }
 
+/* The menu's Size rows write the same per-machine setting the Intelligence
+   Guide pill writes, then resize him live; an open Guide pill follows. */
+function thejawnCompanionSetSize(size) {
+	var el = thejawnCompanionEl();
+	if (!el.length) { return; }
+	var next = thejawnCompanionSizeName(size);
+	if (thejawnCompanionSizeNow(el) === next) { return; }
+	thejawnCompanionSize(next);
+	if ($('#health_thejawn_size').length) { $('#health_thejawn_size').val(next); }
+	if (typeof $ !== 'undefined' && $.post) {
+		$.post('/manager/setting_setter', {
+			app: 'health', setting: 'thejawn_companion_size',
+			value: next, timestamp: Date.now()
+		}, function () {}, 'json');
+	}
+}
+
 /* The status menu itself: right-click on a desk, long-press on a phone (the
    shell's long-press helper dispatches the same contextmenu event). */
 var thejawnCompanionMenu = null;
@@ -3896,10 +3937,18 @@ function thejawnCompanionMenuClose() {
 var thejawnCompanionMenuFallbackSpec = {
 	listening: 0,
 	groups: [
-		{ head: 'Status', submenu: 1, items: [
+		{ head: 'Activity', submenu: 1, items: [
 			{ id: 'status:active', label: 'Active', kind: 'radio' },
 			{ id: 'status:calm', label: 'Calm', kind: 'radio' },
 			{ id: 'status:idle', label: 'Idle', kind: 'radio' }
+		] },
+		{ head: 'Size', submenu: 1, items: [
+			{ id: 'size:small', label: 'Small', kind: 'radio' },
+			{ id: 'size:medium', label: 'Medium', kind: 'radio' },
+			{ id: 'size:large', label: 'Large', kind: 'radio' },
+			{ id: 'size:xl', label: 'Extra large', kind: 'radio' },
+			{ id: 'size:gigantic', label: 'Gigantic', kind: 'radio' },
+			{ id: 'size:humungous', label: 'Humungous', kind: 'radio' }
 		] },
 		{ head: 'Jawn', items: [
 			{ id: 'surface:webui', label: 'WebUI Jawn', kind: 'radio' },
@@ -3921,6 +3970,7 @@ var thejawnCompanionMenuFallbackSpec = {
 
 function thejawnCompanionMenuChecked(id, el) {
 	if (id.indexOf('status:') === 0) { return id.slice(7) === thejawnCompanionStatus(); }
+	if (id.indexOf('size:') === 0) { return thejawnCompanionSizeName(id.slice(5)) === thejawnCompanionSizeNow(el); }
 	if (id === 'position:pin') { return thejawnCompanionPinActive(el); }
 	if (id === 'surface:webui') { return String(el.attr('data-voice-surface') || '') !== 'desktop'; }
 	if (id === 'surface:desktop') { return String(el.attr('data-voice-surface') || '') === 'desktop'; }
@@ -3980,6 +4030,7 @@ function thejawnCompanionMenuAct(id) {
 	if (!id) { return; }
 	if (id === 'chat:open') { thejawnCompanionOpen(); return; }
 	if (id.indexOf('status:') === 0) { thejawnCompanionSetStatus(id.slice(7)); return; }
+	if (id.indexOf('size:') === 0) { thejawnCompanionSetSize(id.slice(5)); return; }
 	if (id === 'position:pin') { thejawnCompanionPinFirst(); return; }
 	if (id === 'outfit:next') { thejawnCompanionNextOutfit(); return; }
 	if (id === 'listen:toggle') {
@@ -4130,10 +4181,13 @@ function thejawnCompanionMenuRender(spec, x, y) {
 	for (var g = 0; g < groups.length; g++) {
 		var group = groups[g] || {};
 		if (group.submenu) {
-			var label = String(group.head || 'Status');
-			if (group.head === 'Status') {
+			var label = String(group.head || 'Activity');
+			if (group.head === 'Status' || group.head === 'Activity') {
 				var status = thejawnCompanionStatus();
-				label += ': ' + status.charAt(0).toUpperCase() + status.slice(1);
+				label = 'Activity: ' + status.charAt(0).toUpperCase() + status.slice(1);
+			}
+			else if (group.head === 'Size') {
+				label += ': ' + thejawnCompanionSizeLabel(thejawnCompanionSizeNow(el));
 			}
 			var parent = $('<button type="button" class="thejawn_companion_menu_row thejawn_companion_menu_parent"></button>')
 				.attr('role', 'menuitem')

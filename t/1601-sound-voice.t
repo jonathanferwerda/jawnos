@@ -256,8 +256,14 @@ my $menu = JawnOS::Domain::Voice::voice_companion_menu();
 ok(ref $menu eq 'HASH' && ref $menu->{groups} eq 'ARRAY', 'the one companion menu exists');
 my @menu_ids = map { map { $_->{id} } @{ $_->{items} || [] } } @{ $menu->{groups} || [] };
 is_deeply(\@menu_ids,
-	[qw(status:active status:calm status:idle surface:webui surface:desktop position:pin chat:open outfit:next listen:toggle open:webui open:desktop quit:jawn)],
-	'status, the Jawn surface, position, then the commands, all on both');
+	[qw(status:active status:calm status:idle size:small size:medium size:large size:xl size:gigantic size:humungous surface:webui surface:desktop position:pin chat:open outfit:next listen:toggle open:webui open:desktop quit:jawn)],
+	'activity, size, the Jawn surface, position, then the commands, all on both');
+my @menu_heads = map { $_->{head} } grep { $_->{submenu} } @{ $menu->{groups} || [] };
+is_deeply(\@menu_heads, ['Activity', 'Size'], 'the two submenus are Activity and Size, in that order');
+my ($size_group) = grep { ($_->{head} // '') eq 'Size' } @{ $menu->{groups} || [] };
+is_deeply([map { $_->{label} } @{ $size_group->{items} || [] }],
+	['Small', 'Medium', 'Large', 'Extra large', 'Gigantic', 'Humungous'],
+	'the Size submenu carries the Intelligence Guide pill sizes in its words');
 like($routes, qr{/manager/sound/wake/menu}, 'the shared menu has a route');
 like($controller, qr{sub action_53057}, 'the shared menu action');
 like($routes, qr{/manager/sound/wake/chat}, 'the Chat menu route');
@@ -323,6 +329,11 @@ like($companion, qr{thejawnCompanionUseWebUI}, 'the page can switch to its own c
 like($companion, qr{thejawnCompanionUseDesktop}, 'and hand back to the overlay');
 like($companion, qr{Change outfit}, 'the outfit command has a clearer title');
 like($companion, qr{thejawnCompanionMenuSubmenuShow}, 'the page can open a submenu');
+like($companion, qr{function thejawnCompanionSetSize}, 'the page menu can set the size');
+like($companion, qr{thejawn_companion_size}, 'the page Size rows write the Guide pill size setting');
+like($companion, qr{size:humungous}, 'the page fallback spec carries the Size submenu');
+like($widget, qr{def _set_size}, 'the native menu can set the size');
+like($widget, qr{size:humungous}, 'the native fallback spec carries the Size submenu');
 like($companion, qr{THEJAWN_FLING_QUICK_MS = 500}, 'a fling is a throw under 500 ms');
 like($companion, qr{thejawnCompanionIsFling\(movedPx, duration\)}, 'a fling uses the drag duration');
 like($companion, qr{travel > THEJAWN_FLING_QUICK_PX}, 'a fling needs real travel');

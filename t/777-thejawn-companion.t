@@ -308,7 +308,9 @@ like($manager_ep, qr/\.thejawn_companion_menu/, 'the shell styles the status men
 like($defaults, qr/\[ 'health', 'thejawn_companion_status' \]/, 'the status is a per-machine setting');
 like($misc, qr/\$setting \/\/ ''\) eq 'thejawn_companion_status'/, 'the generic setter knows the status key');
 like($misc, qr/\$value eq 'active' \|\| \$value eq 'calm' \|\| \$value eq 'idle'/, 'and refuses a value outside the set');
-like($help, qr/Right-click him, or long-press him on a phone, for a Status submenu/, 'the Health topic explains the status submenu');
+like($misc, qr/thejawn_companion_size.*\n.*humungous/s, 'the generic setter closed-set guards the companion size too');
+like($help, qr/Right-click him, or long-press him on a phone, for an Activity submenu/, 'the Health topic explains the activity submenu');
+like($help, qr/and a Size submenu \(Small, Medium, Large, Extra large, Gigantic, Humungous/, 'the topic names the Size submenu sizes from the Guide pill');
 like($help, qr/Calm stops the constant motion/, 'the topic explains Calm');
 like($help, qr/Calm stops the constant motion.*eyes following the pointer/s,
 	'the topic says calm still follows the pointer');
