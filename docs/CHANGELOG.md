@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-16
 
+- v0.1.6253 - ble beacon: fit the advertisement in 31 bytes
 - v0.1.6252 - travel: the scale legend moves bottom right, and the compass reads live
 - v0.1.6251 - ble beacon: advertise the adapter alias, not the host name
 - v0.1.6250 - ble: register the gateway beacon asynchronously

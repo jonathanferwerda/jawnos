@@ -131,14 +131,17 @@ phone checks the chosen gateway's live state before it answers.
 ## The gateway beacon and the RSSI sighting
 
 Each gateway's desktop bridge advertises a small BLE beacon beside its central
-links: the adapter's own `Name` (`jawnos-table`, `jawnos-vivotop`), a gateway
-service UUID, and a `JG` manufacturer payload. The watch/board `JW` payload is
+links: the adapter's own `Alias` (`jawnos-table`, `jawnos-vivotop`) and a `JG`
+manufacturer payload. The watch/board `JW` payload is
 deliberately not used: the manager's adoption scan matches `JW` and would try
 to connect to the gateway as if it were a board. The phone ranks candidates by
 the **advertisement** RSSI of these beacons, not by the connected link's RSSI.
 On the same watch the GATT link read -85 dBm while the advertisement read
 -62 dBm, because the connection's channel and power control are not the
-advertising channel's. `JAWNOS_BLE_GATEWAY=0` turns the beacon off.
+advertising channel's. `JAWNOS_BLE_GATEWAY=0` turns the beacon off. The
+advertisement has no service UUID: a 128-bit UUID beside the name and the
+manufacturer data exceeds the 31-byte packet, and BlueZ then registers it
+without putting it on air.
 
 The scan also records the anchor's reading. `ble_rssi_record` writes `rssi`,
 `rssi_seen` and `rssi_samples` into the machine's own `devices.chip_ids`

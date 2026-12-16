@@ -3,12 +3,13 @@
 The phone ranks its IVR candidates by the advertisement RSSI of each gateway.
 The watch/board payload ("JW") is deliberately not used here: the manager's
 adoption scan would try to connect to the gateway as if it were a board. The
-gateway beacon carries a gateway service UUID, a "JG" manufacturer payload and
-the adapter's own name, which is the name ``phone.ivr_machines`` already
-matches.
+gateway beacon carries a "JG" manufacturer payload and the adapter's own name,
+which is the name ``phone.ivr_machines`` already matches. It has no service
+UUID: a 128-bit UUID plus the name and the manufacturer data is more than the
+31-byte advertising packet, and BlueZ then registers the advertisement without
+putting it on air.
 """
 
-GATEWAY_SERVICE = "6e400010-b5a3-f393-e0a9-e50e24dcca9e"
 GATEWAY_MAGIC = b"JG"
 GATEWAY_VERSION = 1
 # The advertising payload is 31 bytes; the flags and the UUID leave room for a
@@ -40,7 +41,6 @@ def gateway_props(name):
     return {
         "Type": "peripheral",
         "LocalName": local_name(name),
-        "ServiceUUIDs": [GATEWAY_SERVICE],
         "ManufacturerData": {0xFFFF: GATEWAY_MAGIC + bytes([GATEWAY_VERSION])},
         "Includes": ["local-name"],
     }

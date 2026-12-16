@@ -39,7 +39,9 @@ class PayloadTests(unittest.TestCase):
         props = ble_adv.gateway_props("jawnos-table")
         self.assertEqual(props["Type"], "peripheral")
         self.assertEqual(props["LocalName"], "jawnos-table")
-        self.assertIn(ble_adv.GATEWAY_SERVICE, props["ServiceUUIDs"])
+        # The 31-byte advertising packet has no room for a 128-bit UUID
+        # beside the name and the manufacturer data.
+        self.assertNotIn("ServiceUUIDs", props)
         self.assertEqual(props["ManufacturerData"][0xFFFF], b"JG\x01")
         self.assertEqual(props["Includes"], ["local-name"])
 
