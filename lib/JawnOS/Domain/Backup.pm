@@ -1299,7 +1299,11 @@ sub appointments_since {
 # The settings that churn on this machine and are never house data: window
 # geometry, open tabs, per-machine timers and remote_* state. One list, so the
 # durable WHERE and the merge agree on exactly which named rows are local.
-our @house_local_settings = qw(open_tabs scrollTop jopen dimensions utility_controller remote_connect_timer remote_upgrade remote_backup_lock remote_auth_probe_timer ws_pa chip_chyea settings_sync_timer remote_sync_state log schema_version toggle ci errors email_config);
+# A key rotation is this machine's own work: each machine re-seals its own files.
+# Sharing the marker, its cursor and the last-completed record let a peer hand a
+# finished rotation back, and every boot restarted the walk - on 2026-12-16 table
+# decrypted and shredded 3528 sealed files to re-seal none of them.
+our @house_local_settings = qw(open_tabs scrollTop jopen dimensions utility_controller remote_connect_timer remote_upgrade remote_backup_lock remote_auth_probe_timer ws_pa chip_chyea settings_sync_timer remote_sync_state log schema_version toggle ci errors email_config rotation_pending rotation_progress rotation_last);
 
 # True when a setting is this machine's own churn, by name or by the remote_
 # family.

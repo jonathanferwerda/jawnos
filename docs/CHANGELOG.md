@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-16
 
+- v0.1.6241 - rotation: the marker, its cursor and its record are per machine
 - v0.1.6240 - pen: the cast mini draws its painted base again
 - rotation: a marker the sync handed back is not work
 - v0.1.6239 - rotation: a pulled key is not a rotation

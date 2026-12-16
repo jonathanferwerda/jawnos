@@ -37,6 +37,17 @@ like($where, qr/app not in/, 'the per-device app exclusion is still there');
 like($where, qr/app = 'cards' and setting in \('mode','variant'\)/,
 	'the cards mode/variant rows are triggers on a protected app');
 
+# A rotation's marker, its progress cursor and its last-completed record belong
+# to the machine doing the re-seal, not to the house.
+ok(!subs::setting_house_row_shared('__president', 'rotation_pending', 'all'),
+	'a rotation marker is this machine\'s own, even when it wears a house row');
+ok(!subs::setting_house_row_shared('__president', 'rotation_progress', 'all'),
+	'and so is the cursor its walk resumes from');
+ok(!subs::setting_house_row_shared('__president', 'rotation_last', 'all'),
+	'and the record of the last rotation this machine finished');
+like($where, qr/setting not in \([^)]*'rotation_pending'/,
+	'the durable WHERE leaves the rotation rows to their own machine');
+
 # The merge refuses the write times the 2026-11-21 backfill collapsed ~25k rows
 # onto: they are newer than the true times, so trusting one re-stamps a repaired
 # machine and keeps a 25k-row hour in motion.
