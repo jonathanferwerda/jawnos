@@ -91,7 +91,7 @@ like( $mgrpart, qr/assistantGuideStep\(panel, 0, null\);/, 'the spoken and dragg
 
 # a request that times out asks the ledger before calling it a failure
 like( $mgr, qr/function assistantFollowup\(panel, data, tries\)/, 'the associate has a follow-up after a lost answer' );
-like( $mgr, qr/error: function \(\) \{ assistantFollowup\(panel, data, 0\); \}/, 'its failed request follows up instead of saying the guide is gone' );
+like( $mgr, qr/error: function \(\) \{ if \(!guide_stale\(\)\) \{ assistantFollowup\(panel, data, 0\); \} \}/, 'its failed request follows up instead of saying the guide is gone (unless superseded)' );
 like( $mgr, qr/since: String\(Date\.now\(\)\)/, 'and sends the moment the request started' );
 like( $wiring, qr/function helpAgentFollowup\(data, tries\)/, 'the Help window has the same follow-up' );
 like( $wiring, qr/error: function \(\) \{ helpAgentFollowup\(data, 0\); \}/, 'and follows up after a failed request too' );

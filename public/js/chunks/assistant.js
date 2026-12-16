@@ -629,6 +629,17 @@ function assistantGuideStep(panel, n, run) {
 	// whole run and dropped once the first step has read it.
 	var speaker = (run && run.speaker) || panel.data('turn_speaker') || null;
 	if (n === 0) { panel.removeData('turn_speaker'); }
+	// One turn at a time: a fresh question supersedes every step still in
+	// flight from the last one. Without the token check a slow first turn
+	// (a balance lookup, say) lands its answer — and speaks it — under
+	// each follow-up asked while it ran.
+	var guide_token = (run && typeof run.token === 'number') ? run.token : null;
+	if (n === 0) {
+		guide_token = (panel.data('guide_token') || 0) + 1;
+		panel.data('guide_token', guide_token);
+	}
+	else if (guide_token === null || guide_token !== panel.data('guide_token')) { return; }
+	var guide_stale = function () { return panel.data('guide_token') !== guide_token; };
 	if (n >= 6) {
 		// A failed retry must not erase an earlier success: answer with the last
 		// successful observation when there is one.
@@ -702,6 +713,7 @@ function assistantGuideStep(panel, n, run) {
 		dataType: 'json',
 		data: data,
 		success: function (r) {
+			if (guide_stale()) { return; }
 			if (r && r.error) { assistantChatAdd(panel, 'step', r.error); return; }
 			var a = (r && r.action) || {};
 			if (a.action === 'say' || a.action === 'ask' || a.action === 'done') {
@@ -740,6 +752,7 @@ function assistantGuideStep(panel, n, run) {
 			assistantRemember(panel, 'assistant', JSON.stringify(a));
 			if (typeof helpDoAction !== 'function') { assistantChatAdd(panel, 'step', 'The guide is not available.'); return; }
 			helpDoAction(a, function (obs, friendly, result) {
+				if (guide_stale()) { return; }
 				result = result || { ok: false };
 				assistantRemember(panel, 'tool', obs);
 				if (friendly) {
@@ -761,10 +774,10 @@ function assistantGuideStep(panel, n, run) {
 				}
 				var nextOk = (result.ok && result.outcome !== 'unverified' && obs)
 					? { obs: obs, turn: r && r.turn } : (run && run.lastOk);
-				assistantGuideStep(panel, n + 1, { sig: sig, seen: seen, obs: obs, result: result, turn: r && r.turn, lastOk: nextOk, speaker: speaker });
+				assistantGuideStep(panel, n + 1, { sig: sig, seen: seen, obs: obs, result: result, turn: r && r.turn, lastOk: nextOk, speaker: speaker, token: guide_token });
 			}, r && r.turn, panel);
 		},
-		error: function () { assistantFollowup(panel, data, 0); }
+		error: function () { if (!guide_stale()) { assistantFollowup(panel, data, 0); } }
 	});
 }
 
