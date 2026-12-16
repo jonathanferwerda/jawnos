@@ -256,14 +256,23 @@ my $menu = JawnOS::Domain::Voice::voice_companion_menu();
 ok(ref $menu eq 'HASH' && ref $menu->{groups} eq 'ARRAY', 'the one companion menu exists');
 my @menu_ids = map { map { $_->{id} } @{ $_->{items} || [] } } @{ $menu->{groups} || [] };
 is_deeply(\@menu_ids,
-	[qw(status:active status:calm status:idle size:small size:medium size:large size:xl size:gigantic size:humungous surface:webui surface:desktop position:pin chat:open outfit:next listen:toggle open:webui open:desktop quit:jawn)],
-	'activity, size, the Jawn surface, position, then the commands, all on both');
+	[qw(status:active status:calm status:idle size:small size:medium size:large size:xl size:gigantic size:humungous character:jawn character:froggoli character:shrobbes character:pillow character:president character:sun character:strawbeery character:leonard character:appetite_advocate character:alien character:canary character:squirrelly character:madam_withdrawal character:doctor character:scarapy character:lilys_boyfriend character:disoriented_cat character:shuffle surface:webui surface:desktop position:pin chat:open outfit:next listen:toggle open:webui open:desktop quit:jawn)],
+	'activity, size, character, the Jawn surface, position, then the commands, all on both');
 my @menu_heads = map { $_->{head} } grep { $_->{submenu} } @{ $menu->{groups} || [] };
-is_deeply(\@menu_heads, ['Activity', 'Size'], 'the two submenus are Activity and Size, in that order');
+is_deeply(\@menu_heads, ['Activity', 'Size', 'Character'], 'the submenus are Activity, Size and Character, in that order');
 my ($size_group) = grep { ($_->{head} // '') eq 'Size' } @{ $menu->{groups} || [] };
 is_deeply([map { $_->{label} } @{ $size_group->{items} || [] }],
 	['Small', 'Medium', 'Large', 'Extra large', 'Gigantic', 'Humungous'],
 	'the Size submenu carries the Intelligence Guide pill sizes in its words');
+my ($char_group) = grep { ($_->{head} // '') eq 'Character' } @{ $menu->{groups} || [] };
+ok($char_group && $char_group->{submenu}, 'the Character group is a submenu');
+is_deeply([map { $_->{label} } @{ $char_group->{items} || [] }],
+	['Jawn', 'Froggoli', 'Shrobbes', 'Pillow', 'Mr. President', 'Mr. Sun',
+	 'Strawbeery', 'Leo-nard', 'Appetite Advocate', 'Alien', 'Canary',
+	 'Squirrelly', 'Madam Withdrawal', 'The Doctor', 'Scarapy',
+	 "Lily's boyfriend", 'Disoriented Cat', 'Shuffle'],
+	'the Character submenu lists the whole cast, with Shuffle last');
+like($menu->{character} // '', qr/\S/, 'the menu names the current character for its title and tick');
 like($routes, qr{/manager/sound/wake/menu}, 'the shared menu has a route');
 like($controller, qr{sub action_53057}, 'the shared menu action');
 like($routes, qr{/manager/sound/wake/chat}, 'the Chat menu route');
@@ -305,6 +314,9 @@ like($companion, qr{Open WebUI}, 'the WebUI row is in the shared menu');
 like($companion, qr{function thejawnCompanionMenuAct}, 'the page maps a menu id to an action');
 like($companion, qr{function thejawnVoiceStart}, 'the page menu can start listening');
 like($companion, qr{function thejawnCompanionNextOutfit}, 'the page menu can change the outfit');
+like($companion, qr{function thejawnCompanionSetCharacter\s*\(}, 'the page menu can change the character');
+like($companion, qr{op:\s*'guide_character'}, 'the page Character rows write the Guide character');
+like($companion, qr/id\.slice\(10\) === String\(el\.attr\('data-character-choice'\)/, 'the page ticks the current character');
 like($widget, qr{def _menu_act}, 'the native menu maps a menu id to an action');
 like($widget, qr{def _pin_position}, 'the native menu pins the number 1 position');
 like($widget, qr{/manager/sound/wake/menu}, 'the native menu reads the shared spec');
@@ -333,6 +345,9 @@ like($companion, qr{function thejawnCompanionSetSize}, 'the page menu can set th
 like($companion, qr{thejawn_companion_size}, 'the page Size rows write the Guide pill size setting');
 like($companion, qr{size:humungous}, 'the page fallback spec carries the Size submenu');
 like($widget, qr{def _set_size}, 'the native menu can set the size');
+like($widget, qr{def _set_character}, 'the native menu can change the character');
+like($widget, qr{"/manager/intelligence/guide"}, 'the native Character rows write the Guide character');
+like($widget, qr{id\.split\(":", 1\)\[1\] == self\.character_choice}, 'the native menu ticks the current character');
 like($widget, qr{size:humungous}, 'the native fallback spec carries the Size submenu');
 like($widget, qr{def _apply_size}, 'the native widget redraws itself at the chosen size');
 like($widget, qr{SIZE_DIMS}, 'the widget sizes are the desktop companion table');

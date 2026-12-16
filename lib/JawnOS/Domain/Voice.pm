@@ -394,10 +394,28 @@ sub voice_modes {
 sub voice_companion_menu {
 	my $listening = 0;
 	eval { $listening = voice_status({ inputs => [] })->{'listening'} ? 1 : 0; };
+	# The Character submenu's rows are the Guide's own cast list, so the menu
+	# and the Intelligence pill can never offer different characters. The
+	# top-level `character` is the stored choice (Shuffle names itself), which
+	# each surface uses to title the submenu and tick the current row.
+	my $character = 'jawn';
+	eval { require JawnOS::Domain::GuideCharacters; 1 };
+	eval {
+		$character = &subs::guide_character_normalize(&subs::guide_character_setting('guide_character'));
+		$character = 'jawn' unless defined $character && !ref $character && length $character;
+	};
+	my $characters = eval { &subs::guide_characters_list() };
+	$characters = [ { id => 'jawn', name => 'Jawn' }, { id => 'shuffle', name => 'Shuffle' } ]
+		unless ref $characters eq 'ARRAY' && @{$characters};
+	my @character_items = map {
+		{ id => 'character:' . $_->{'id'}, label => $_->{'name'}, kind => 'radio' }
+	} grep { ref $_ eq 'HASH' && defined $_->{'id'} && !ref $_->{'id'} && length $_->{'id'}
+		&& defined $_->{'name'} && !ref $_->{'name'} && length $_->{'name'} } @{$characters};
 	return {
 		ok => 1,
 		listening => $listening,
 		surface => voice_surface(),
+		character => $character,
 		groups => [
 			{
 				head => 'Activity',
@@ -419,6 +437,11 @@ sub voice_companion_menu {
 					{ id => 'size:gigantic',  label => 'Gigantic',    kind => 'radio' },
 					{ id => 'size:humungous', label => 'Humungous',   kind => 'radio' },
 				],
+			},
+			{
+				head => 'Character',
+				submenu => 1,
+				items => \@character_items,
 			},
 			{
 				head => 'Jawn',

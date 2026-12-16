@@ -738,6 +738,7 @@ class FloatingJawn:
         self.face_loaded = False
         self.svg_text = ""
         self.face_character = ""
+        self.character_choice = "jawn"
         self.face_requested = ""
         self.front_app = ""
         self.app_character = ""
@@ -2030,6 +2031,9 @@ class FloatingJawn:
             spec = None
         if (isinstance(spec, dict) and isinstance(spec.get("groups"), list)
                 and spec.get("groups")):
+            choice = spec.get("character")
+            if isinstance(choice, str) and choice:
+                self.character_choice = choice
             return spec
         return self._menu_fallback()
 
@@ -2080,6 +2084,8 @@ class FloatingJawn:
             return row_id.split(":", 1)[1] == self.status
         if row_id.startswith("size:"):
             return row_id.split(":", 1)[1] == self.size
+        if row_id.startswith("character:"):
+            return row_id.split(":", 1)[1] == self.character_choice
         if row_id == "position:pin":
             return self._pin_active()
         if row_id == "surface:webui":
@@ -2147,6 +2153,14 @@ class FloatingJawn:
                     head = "Activity: " + self.status.capitalize()
                 elif head == "Size":
                     head += ": " + SIZE_LABELS.get(self.size, "Medium")
+                elif head == "Character":
+                    current = "character:" + self.character_choice
+                    for item in group.get("items") or []:
+                        if (isinstance(item, dict)
+                                and item.get("id") == current):
+                            head += ": " + str(item.get("label")
+                                                or self.character_choice)
+                            break
                 parent = Gtk.MenuItem(label=head)
                 submenu = Gtk.Menu()
                 self._menu_add_items(submenu, group.get("items") or [])
@@ -2173,6 +2187,9 @@ class FloatingJawn:
             return
         if row_id.startswith("size:"):
             self._set_size(row_id.split(":", 1)[1])
+            return
+        if row_id.startswith("character:"):
+            self._set_character(row_id.split(":", 1)[1])
             return
         if row_id == "chat:open":
             self._open_chat()
@@ -2253,6 +2270,27 @@ class FloatingJawn:
         except Exception:
             pass
         # No bubble, for the same reason as the status rows above.
+
+    def _set_character(self, character):
+        """Write the house-wide Guide character and mount it at once.
+
+        The same setting the Intelligence pill writes. Shuffle is a choice:
+        the reply's `id` is this slot's character, and the widget draws that
+        one until the layout pushes a new slot."""
+        character = str(character or "jawn")
+        result = None
+        try:
+            result = self.client.post_form("/manager/intelligence/guide", {
+                "op": "guide_character",
+                "value": character,
+            })
+        except Exception:
+            result = None
+        self.character_choice = character
+        resolved = ""
+        if isinstance(result, dict):
+            resolved = str(result.get("id") or "")
+        self._load_face_async(resolved or character)
 
     def _pin_active(self):
         if not self.manual_spot or not self.window:

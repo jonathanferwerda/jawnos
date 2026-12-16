@@ -4139,6 +4139,9 @@ var thejawnCompanionMenuFallbackSpec = {
 function thejawnCompanionMenuChecked(id, el) {
 	if (id.indexOf('status:') === 0) { return id.slice(7) === thejawnCompanionStatus(); }
 	if (id.indexOf('size:') === 0) { return thejawnCompanionSizeName(id.slice(5)) === thejawnCompanionSizeNow(el); }
+	if (id.indexOf('character:') === 0) {
+		return id.slice(10) === String(el.attr('data-character-choice') || 'jawn');
+	}
 	if (id === 'position:pin') { return thejawnCompanionPinActive(el); }
 	if (id === 'surface:webui') { return String(el.attr('data-voice-surface') || '') !== 'desktop'; }
 	if (id === 'surface:desktop') { return String(el.attr('data-voice-surface') || '') === 'desktop'; }
@@ -4194,11 +4197,35 @@ function thejawnCompanionNextOutfit() {
 	thejawnCompanionNoteActivity();
 }
 
+/* The Character rows write the same house-wide choice the Intelligence Guide
+   pill writes, then mount the returned rig and persona at once so the face
+   changes without a reload. Shuffle is a choice, not a character: the server
+   resolves this slot's character and the face keeps rotating from there. */
+function thejawnCompanionSetCharacter(value) {
+	var el = thejawnCompanionEl();
+	if (!el.length) { return; }
+	$.ajax({
+		url: '/manager/intelligence/guide', type: 'POST', dataType: 'json',
+		data: {
+			op: 'guide_character',
+			value: value,
+			device_uuid: (typeof jawnDeviceUuid === 'function') ? jawnDeviceUuid() : ''
+		},
+		success: function (r) {
+			if (!r || r.ok === false) { return; }
+			var choice = String(r.value == null ? value : r.value);
+			el.attr('data-character-choice', choice);
+			thejawnCompanionAdoptCharacter(r);
+		}
+	});
+}
+
 function thejawnCompanionMenuAct(id) {
 	if (!id) { return; }
 	if (id === 'chat:open') { thejawnCompanionOpen(); return; }
 	if (id.indexOf('status:') === 0) { thejawnCompanionSetStatus(id.slice(7)); return; }
 	if (id.indexOf('size:') === 0) { thejawnCompanionSetSize(id.slice(5)); return; }
+	if (id.indexOf('character:') === 0) { thejawnCompanionSetCharacter(id.slice(10)); return; }
 	if (id === 'position:pin') { thejawnCompanionPinFirst(); return; }
 	if (id === 'outfit:next') { thejawnCompanionNextOutfit(); return; }
 	if (id === 'listen:toggle') {
@@ -4357,6 +4384,16 @@ function thejawnCompanionMenuRender(spec, x, y) {
 			}
 			else if (group.head === 'Size') {
 				label += ': ' + thejawnCompanionSizeLabel(thejawnCompanionSizeNow(el));
+			}
+			else if (group.head === 'Character') {
+				var characterChoice = String(el.attr('data-character-choice') || 'jawn');
+				var characterItems = group.items || [];
+				for (var ci = 0; ci < characterItems.length; ci++) {
+					if (String(characterItems[ci].id || '') === 'character:' + characterChoice) {
+						label += ': ' + String(characterItems[ci].label || characterChoice);
+						break;
+					}
+				}
 			}
 			var parent = $('<button type="button" class="thejawn_companion_menu_row thejawn_companion_menu_parent"></button>')
 				.attr('role', 'menuitem')
