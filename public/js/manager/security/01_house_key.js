@@ -300,7 +300,13 @@
 		if (!s.length) {
 			s = $('<div class="security_confirm_status" style="position:fixed;left:50%;transform:translateX(-50%);bottom:26px;background:#222;color:#fff;padding:10px 16px;border-radius:10px;font-size:14px;z-index:99999;"></div>').appendTo('body');
 		}
-		return s;
+		return s.show();
+	}
+
+	// A read nobody answered in time: hide the "being read" toast rather
+	// than leave it up. askStatus shows it again on the next press.
+	function hideAskStatus(st) {
+		if (st) { st.text('').hide(); }
 	}
 
 	window.jawnosSecurityGrant = function (grant) {
@@ -326,7 +332,9 @@
 		function retryOrFinish(s, attempt) {
 			if (s && s.ok && s.unlock) { d.resolve(String(s.unlock)); return; }
 			var e = (s && s.error) || '';
-			if ((e === 'not accepted' || e === 'timeout') && attempt <= max_retries) {
+			// A timeout ends the read at once (confirmWith hides the line);
+			// only a genuine refusal re-arms the reader for another read.
+			if (e === 'not accepted' && attempt <= max_retries) {
 				setTimeout(function () { once(attempt + 1); }, 250);
 				return;
 			}
@@ -369,7 +377,9 @@
 				if (r && r.unlock) { st.text(''); window.jawnosSecurityGrant(r.unlock); then(String(r.unlock)); }
 				else { st.text('Not confirmed.'); }
 			}, function (e) {
-				st.text(typeof jawnosBiometricError === 'function' ? jawnosBiometricError(e) : 'Not confirmed.');
+				var err_code = (e && e.error) || '';
+				if (err_code === 'timeout' || err_code === 'cancelled') { hideAskStatus(st); }
+				else { st.text(typeof jawnosBiometricError === 'function' ? jawnosBiometricError(e) : 'Not confirmed.'); }
 			});
 			return;
 		}
@@ -379,8 +389,11 @@
 			window.jawnosSecurityGrant(grant);
 			then(grant);
 		}, function (e) {
+			// Nobody put a finger down in time: hide the line and stop there -
+			// no phone fallback for a read that simply lapsed. Press again.
+			if (e && e.error === 'timeout') { hideAskStatus(st); return; }
 			// no reader here, or it was busy: the phone is the other way in
-			if (e && e.error && e.error !== 'no fingerprint' && e.error !== 'local only' && e.error !== 'busy' && e.error !== 'no reader' && e.error !== 'timeout' && e.error !== 'no result' && e.error !== 'reader error' && e.error !== 'no device') {
+			if (e && e.error && e.error !== 'no fingerprint' && e.error !== 'local only' && e.error !== 'busy' && e.error !== 'no reader' && e.error !== 'no result' && e.error !== 'reader error' && e.error !== 'no device') {
 				st.text('The reader did not accept that print.');
 				return;
 			}

@@ -244,6 +244,12 @@ ok(index($uni06, 'No fingerprint was read') == -1 && index($locked, 'No fingerpr
 my $house_key = read_file('public/js/manager/security/01_house_key.js');
 ok(index($house_key, 'setTimeout(poll, 150)') > -1 && index($house_key, 'tries++ > 140') > -1,
 	'the security reader poll ticks at 150ms over the same ~21s window');
+ok(index($house_key, "if (e === 'not accepted' && attempt <= max_retries)") > -1,
+	'the security door does not retry a fingerprint timeout into another read');
+ok(index($house_key, "if (e && e.error === 'timeout') { hideAskStatus(st); return; }") > -1,
+	'the security door hides its being-read toast on a reader timeout instead of asking the phone');
+ok(index($house_key, "if (err_code === 'timeout' || err_code === 'cancelled') { hideAskStatus(st); }") > -1 && index($house_key, 'return s.show();') > -1,
+	'a security-door phone prompt that times out hides the toast, and the next press shows it again');
 
 diag('episode window 30s, max attempts 5, grant mirrored from media_unlock/activity_timeout');
 done_testing();
