@@ -450,6 +450,15 @@ $(document).on('click', '.padlock_ask_phone', function () {
 		bio[0].click();
 		return;
 	}
+	// This computer's own fprintd reader, when the frame offers it here, is
+	// the same kind of local answer: start that read instead of broadcasting
+	// a request for another device to answer.
+	var fp = frame.find('.padlock_fingerprint').first();
+	if (fp.length && fp.is(':visible') && !fp.prop('disabled') && window.jawnos_local_fingerprint !== 0) {
+		frame.removeData('jawnosComputerFingerprintAuto');
+		fp[0].click();
+		return;
+	}
 	padlockAskPhone(mode, target);
 	button.text('Sent.');
 });

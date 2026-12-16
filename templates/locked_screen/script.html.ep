@@ -33,6 +33,15 @@
 	hideLocalFingerprint();
 	document.addEventListener('DOMContentLoaded', hideLocalFingerprint);
 	setTimeout(hideLocalFingerprint, 0);
+	// The computer's fprintd reader gets the same head start as the phone's
+	// bridge above: when this screen has the computer fingerprint button (only
+	// rendered for a non-mobile screen with a reader fitted), start the read
+	// at once instead of leaving fprintd waiting for a click. Once only; a
+	// refusal leaves the button there to press again.
+	if (localfp && !window.JawnBiometricKey && localfp.style.display !== 'none'
+		&& !(typeof jawnMobileHere === 'function' && jawnMobileHere())) {
+		setTimeout(function () { if (!localfp.disabled && localfp.style.display !== 'none') { localfp.click(); } }, 300);
+	}
 	var go = document.getElementById('locked_recovery_go');
 	if (go) {
 		go.addEventListener('click', function () {

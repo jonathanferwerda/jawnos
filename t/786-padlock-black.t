@@ -114,4 +114,24 @@ like($biojs, qr/find\('\.padlock_computer_status'\)\.first\(\)/,
 like($padlock, qr/\.no_local_fingerprint \.padlock_computer_status \{ display: none !important; \}/,
 	'a hidden computer button hides its status line too');
 
+# The computer's own fprintd reader gets the same automatic head start as the
+# phone's bridge: a shown padlock clicks its visible .padlock_fingerprint
+# button at once (the server only offers that button where a reader is fitted
+# here, and .no_local_fingerprint hides it elsewhere), once per showing under
+# its own cooldown key, instead of waiting for a click before fprintd-verify
+# starts reading. The locked screen's #locked_fingerprint does likewise, and
+# the ask-another-device button goes to this computer's reader first.
+like($biojs, qr/find\('\.padlock_fingerprint'\)\.first\(\)[\s\S]*?fp\.is\(':visible'\)/,
+	'the auto-start offers this computer\'s fprintd button when it is shown here');
+like($biojs, qr/frame\.data\('jawnosComputerFingerprintAuto', 1\)/,
+	'and only once per showing of the frame');
+like($biojs, qr/var ckey = akey \+ ':computer';/,
+	'under its own cooldown key, so it never stacks with the phone prompt');
+unlike($biojs, qr/function jawnosLocalBiometricAuto\(\) \{\s*jawnosRevealLocalBiometric\(\);\s*if \(!jawnosLocalBiometricHere\(\)\) \{ return; \}/,
+	'and the auto-start no longer stands down without the Android bridge');
+like($locked_script, qr/localfp && !window\.JawnBiometricKey[\s\S]*?localfp\.click\(\)/,
+	'the locked screen starts this computer\'s reader at once, like the phone bridge');
+like($ask, qr/find\('\.padlock_fingerprint'\)\.first\(\)[\s\S]*?fp\[0\]\.click\(\);\s*return;/,
+	'and the ask-another-device button goes to this computer\'s reader first');
+
 done_testing();

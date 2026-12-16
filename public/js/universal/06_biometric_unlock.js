@@ -405,20 +405,38 @@ var jawnosBiometricAutoAt = {};
 
 function jawnosLocalBiometricAuto() {
 	jawnosRevealLocalBiometric();
-	if (!jawnosLocalBiometricHere()) { return; }
 	// The websocket prompt chunk is already answering this unlock locally;
 	// one OS prompt is enough.
 	if (window.jawnPadlockLocalBusy) { return; }
 	$('.padlock_frame').each(function () {
 		var frame = $(this);
-		if (!frame.is(':visible')) { frame.removeData('jawnosBiometricAuto'); return; }
-		var bio = frame.find('.padlock_biometric').first();
-		if (!bio.length || bio.prop('disabled') || frame.data('jawnosBiometricAuto')) { return; }
+		if (!frame.is(':visible')) { frame.removeData('jawnosBiometricAuto'); frame.removeData('jawnosComputerFingerprintAuto'); return; }
 		var akey = frame.attr('mode') || 'locker';
-		if (jawnosBiometricAutoAt[akey] && Date.now() - jawnosBiometricAutoAt[akey] < 30000) { return; }
-		jawnosBiometricAutoAt[akey] = Date.now();
-		frame.data('jawnosBiometricAuto', 1);
-		bio[0].click();
+		// This device's own reader, whichever kind it is: the Android app's
+		// biometric bridge, or this computer's fprintd reader behind the
+		// server (the .padlock_fingerprint button, shown only when the house
+		// says a reader is attached here - .no_local_fingerprint hides it and
+		// :visible then fails). The phone auto-start never applied to fprintd,
+		// so a laptop padlock still waited for a click before fprintd-verify
+		// started reading; click that button the same way, once per showing
+		// and under its own cooldown key, so the two readers never stack.
+		var bio = frame.find('.padlock_biometric').first();
+		if (jawnosLocalBiometricHere() && bio.length && bio.is(':visible')) {
+			if (bio.prop('disabled') || frame.data('jawnosBiometricAuto')) { return; }
+			if (jawnosBiometricAutoAt[akey] && Date.now() - jawnosBiometricAutoAt[akey] < 30000) { return; }
+			jawnosBiometricAutoAt[akey] = Date.now();
+			frame.data('jawnosBiometricAuto', 1);
+			bio[0].click();
+			return;
+		}
+		if (window.jawnos_local_fingerprint === 0) { return; }
+		var fp = frame.find('.padlock_fingerprint').first();
+		if (!fp.length || fp.prop('disabled') || !fp.is(':visible') || frame.data('jawnosComputerFingerprintAuto')) { return; }
+		var ckey = akey + ':computer';
+		if (jawnosBiometricAutoAt[ckey] && Date.now() - jawnosBiometricAutoAt[ckey] < 30000) { return; }
+		jawnosBiometricAutoAt[ckey] = Date.now();
+		frame.data('jawnosComputerFingerprintAuto', 1);
+		fp[0].click();
 	});
 }
 if (!window.__jawnosBiometricAutoTimer) {
