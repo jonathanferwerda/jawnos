@@ -28,6 +28,7 @@ function accessibilityDeviceApply() {
 		var on = ($(this).attr('data-accessibility-device') || '') === key;
 		$(this).attr('status', on ? 'active' : '');
 	});
+	if (typeof accessibilitySensorsOnShow === 'function') { accessibilitySensorsOnShow(); }
 }
 
 function accessibilitySelectedView() {
@@ -98,13 +99,20 @@ function accessibilityGather(view) {
 		var n = Number(view.find(selector).val());
 		return isFinite(n) ? n : fallback;
 	};
+	var blocked = String(view.find('.accessibility_blocked_packages').val() || '');
+	var blockedList = blocked.split(/[\s,]+/).map(function(s) { return s.trim(); }).filter(function(s) { return s.length; });
 	var config = {
 		enabled: view.find('.accessibility_enabled').prop('checked') ? true : false,
+		paused: view.find('.accessibility_paused').prop('checked') ? true : false,
 		capture_text: view.find('.accessibility_capture_text').prop('checked') ? true : false,
 		screenshot_fallback: view.find('.accessibility_screenshot_fallback').prop('checked') ? true : false,
+		redact_fields: view.find('.accessibility_redact_fields').prop('checked') ? true : false,
 		debounce_ms: number('.accessibility_debounce_ms', 600),
 		max_nodes: number('.accessibility_max_nodes', 400),
 		keep_snapshots: number('.accessibility_keep_snapshots', 10),
+		retention_minutes: number('.accessibility_retention_minutes', 0),
+		audit_keep: number('.accessibility_audit_keep', 50),
+		blocked_packages: blockedList,
 		apps: []
 	};
 	view.find('.accessibility_apps .accessibility_app_row').each(function() {

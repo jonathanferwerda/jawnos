@@ -17,6 +17,7 @@
      15_agent_tools.js     - the Guide's tool proposals: build, approve, merge, disable
      16_landing_queue.js   - the landing queue: live, last finished and the history drawer
      17_accessibility.js   - the Accessibility pill: per-machine settings, tracked apps and probe
+     18_accessibility_sensors.js - phone sensor readouts, Wi-Fi, location, device state and hardware list
    /js/manager/bundle.js concatenates the index and these parts.
    [[/js-split]] */
 var global_constraints = { 'video': false, 'audio': false };

@@ -40,6 +40,7 @@
 </style>
 
 <div id="accessibility_panel">
+<%= include 'configure/accessibility' %>
 <%# Every machine in the house, this one first and the peers by name; a stored
     key the roster dropped still gets a chip so its settings stay reachable. %>
 <% my $self_name = eval { &subs::machine_hostname() } || ''; %>
@@ -146,6 +147,24 @@
 							</ul>
 						</div>
 					<% } %>
+					<% my $audit = ref $bridge_result->{'audit'} eq 'ARRAY' ? $bridge_result->{'audit'} : []; %>
+					<% if (scalar @{$audit}) { %>
+						<div class="accessibility_audit_block" hint="<%= &subs::html_text(&subs::ui('Recent audit entries')) %>">
+							<p class="cfg-note"><%= &subs::ui('Audit log') %></p>
+							<ul class="accessibility_snapshots">
+								<% foreach my $entry ( @{$audit} ) { %>
+									<% next unless ref $entry eq 'HASH'; %>
+									<li>
+										<% if (defined $entry->{'at'}) { %><%= &subs::html_text($entry->{'at'}) %> · <% } %>
+										<% if (defined $entry->{'package'}) { %><strong><%= &subs::html_text($entry->{'package'}) %></strong><% } %>
+										<% if (defined $entry->{'mode'}) { %> · <%= &subs::html_text($entry->{'mode'}) %><% } %>
+										· <%= $entry->{'ok'} ? &subs::ui('ok') : &subs::ui('failed') %>
+										<% if (defined $entry->{'error'} && length $entry->{'error'}) { %> — <%= &subs::html_text($entry->{'error'}) %><% } %>
+									</li>
+								<% } %>
+							</ul>
+						</div>
+					<% } %>
 				<% } else { %>
 					<p class="cfg-note accessibility_bridge_note"><%= &subs::ui('Android bridge did not answer') %></p>
 				<% } %>
@@ -160,12 +179,20 @@
 				<input type="checkbox" class="accessibility_enabled" id="accessibility_enabled_<%= &subs::html_text($key) %>" hint="<%= &subs::html_text(&subs::ui('Turn the accessibility service on or off')) %>"<% if ($as_bool->($config->{'enabled'})) { %> checked<% } %>>
 			</div>
 			<div class="cfg-row">
+				<label for="accessibility_paused_<%= &subs::html_text($key) %>" hint="<%= &subs::html_text(&subs::ui('Pause screen reads without turning the service off')) %>"><%= &subs::ui('Paused') %></label>
+				<input type="checkbox" class="accessibility_paused" id="accessibility_paused_<%= &subs::html_text($key) %>" hint="<%= &subs::html_text(&subs::ui('Pause screen reads without turning the service off')) %>"<% if ($as_bool->($config->{'paused'})) { %> checked<% } %>>
+			</div>
+			<div class="cfg-row">
 				<label for="accessibility_capture_text_<%= &subs::html_text($key) %>" hint="<%= &subs::html_text(&subs::ui('Capture the text of each screen')) %>"><%= &subs::ui('Capture text') %></label>
 				<input type="checkbox" class="accessibility_capture_text" id="accessibility_capture_text_<%= &subs::html_text($key) %>" hint="<%= &subs::html_text(&subs::ui('Capture the text of each screen')) %>"<% if ($as_bool->($config->{'capture_text'})) { %> checked<% } %>>
 			</div>
 			<div class="cfg-row">
 				<label for="accessibility_screenshot_fallback_<%= &subs::html_text($key) %>" hint="<%= &subs::html_text(&subs::ui('Take a screenshot when the screen tree cannot be read')) %>"><%= &subs::ui('Screenshot fallback') %></label>
 				<input type="checkbox" class="accessibility_screenshot_fallback" id="accessibility_screenshot_fallback_<%= &subs::html_text($key) %>" hint="<%= &subs::html_text(&subs::ui('Take a screenshot when the screen tree cannot be read')) %>"<% if ($as_bool->($config->{'screenshot_fallback'})) { %> checked<% } %>>
+			</div>
+			<div class="cfg-row">
+				<label for="accessibility_redact_fields_<%= &subs::html_text($key) %>" hint="<%= &subs::html_text(&subs::ui('Hide editable and password text before a snapshot is kept')) %>"><%= &subs::ui('Redact fields') %></label>
+				<input type="checkbox" class="accessibility_redact_fields" id="accessibility_redact_fields_<%= &subs::html_text($key) %>" hint="<%= &subs::html_text(&subs::ui('Hide editable and password text before a snapshot is kept')) %>"<% if ($as_bool->($config->{'redact_fields'})) { %> checked<% } %>>
 			</div>
 			<div class="cfg-row">
 				<label for="accessibility_debounce_ms_<%= &subs::html_text($key) %>" hint="<%= &subs::html_text(&subs::ui('Wait this many milliseconds between screen reads')) %>"><%= &subs::ui('Debounce (ms)') %></label>
@@ -178,6 +205,18 @@
 			<div class="cfg-row">
 				<label for="accessibility_keep_snapshots_<%= &subs::html_text($key) %>" hint="<%= &subs::html_text(&subs::ui('How many recent snapshots to keep')) %>"><%= &subs::ui('Keep snapshots') %></label>
 				<input type="number" min="1" max="100" step="1" class="accessibility_keep_snapshots" id="accessibility_keep_snapshots_<%= &subs::html_text($key) %>" hint="<%= &subs::html_text(&subs::ui('How many recent snapshots to keep')) %>" value="<%= &subs::html_text($config->{'keep_snapshots'}) %>">
+			</div>
+			<div class="cfg-row">
+				<label for="accessibility_retention_minutes_<%= &subs::html_text($key) %>" hint="<%= &subs::html_text(&subs::ui('Minutes to keep snapshots; 0 keeps them until the count above drops them')) %>"><%= &subs::ui('Retention (minutes, 0 keeps)') %></label>
+				<input type="number" min="0" max="10080" step="1" class="accessibility_retention_minutes" id="accessibility_retention_minutes_<%= &subs::html_text($key) %>" hint="<%= &subs::html_text(&subs::ui('Minutes to keep snapshots; 0 keeps them until the count above drops them')) %>" value="<%= &subs::html_text($config->{'retention_minutes'}) %>">
+			</div>
+			<div class="cfg-row">
+				<label for="accessibility_audit_keep_<%= &subs::html_text($key) %>" hint="<%= &subs::html_text(&subs::ui('How many audit entries to keep')) %>"><%= &subs::ui('Audit entries to keep') %></label>
+				<input type="number" min="1" max="500" step="1" class="accessibility_audit_keep" id="accessibility_audit_keep_<%= &subs::html_text($key) %>" hint="<%= &subs::html_text(&subs::ui('How many audit entries to keep')) %>" value="<%= &subs::html_text($config->{'audit_keep'}) %>">
+			</div>
+			<div class="cfg-row">
+				<label for="accessibility_blocked_packages_<%= &subs::html_text($key) %>" hint="<%= &subs::html_text(&subs::ui('Android package names, separated by commas or new lines, the service never reads')) %>"><%= &subs::ui('Blocked packages') %></label>
+				<textarea class="accessibility_blocked_packages" id="accessibility_blocked_packages_<%= &subs::html_text($key) %>" rows="2" placeholder="com.example.bank, com.example.pay" hint="<%= &subs::html_text(&subs::ui('Android package names, separated by commas or new lines, the service never reads')) %>"><%= &subs::html_text(join("\n", @{ ref $config->{'blocked_packages'} eq 'ARRAY' ? $config->{'blocked_packages'} : [] })) %></textarea>
 			</div>
 
 			<div class="accessibility_apps_block">

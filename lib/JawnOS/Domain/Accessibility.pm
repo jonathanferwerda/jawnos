@@ -6,8 +6,9 @@ package subs;
 # reached through the device bridge; other machines keep their settings here
 # until their own service arrives (Linux later). The JSON shape is the same one
 # the Android service reads:
-#   { enabled, capture_text, screenshot_fallback, debounce_ms, max_nodes,
-#     keep_snapshots, apps => [ { package, label, mode } ] }
+#   { enabled, paused, capture_text, screenshot_fallback, redact_fields,
+#     debounce_ms, max_nodes, keep_snapshots, retention_minutes, audit_keep,
+#     blocked_packages => [], apps => [ { package, label, mode, account } ] }
 #
 # Loaded on demand by lib/JawnOS/Domain/Loader.pm.
 use strict;
@@ -30,11 +31,16 @@ sub accessibility_modes {
 sub accessibility_defaults {
 	return {
 		enabled             => Mojo::JSON::true(),
+		paused              => Mojo::JSON::false(),
 		capture_text        => Mojo::JSON::true(),
 		screenshot_fallback => Mojo::JSON::false(),
+		redact_fields       => Mojo::JSON::true(),
 		debounce_ms         => 600,
 		max_nodes           => 400,
 		keep_snapshots      => 10,
+		retention_minutes   => 0,
+		audit_keep          => 50,
+		blocked_packages    => [],
 		apps                => [],
 	};
 }
@@ -94,13 +100,33 @@ sub accessibility_config_normalize($raw) {
 			push @apps, { package => $package, label => $label, mode => $mode, account => $account };
 		}
 	}
+	my (@blocked, %seen_blocked);
+	my $raw_blocked = $data->{'blocked_packages'};
+	my @blocked_in = ref $raw_blocked eq 'ARRAY' ? @{$raw_blocked}
+		: (defined $raw_blocked && !ref $raw_blocked ? split(/[\s,]+/, $raw_blocked) : ());
+	foreach my $pkg ( @blocked_in ) {
+		next if ref $pkg;
+		$pkg = "$pkg";
+		$pkg =~ s/^\s+|\s+$//g;
+		$pkg =~ s/[\x00-\x1f]//g;
+		next if $pkg eq '';
+		$pkg = substr($pkg, 0, 200);
+		next if $seen_blocked{$pkg}++;
+		push @blocked, $pkg;
+		last if @blocked >= 100;
+	}
 	return {
 		enabled             => _accessibility_bool($data->{'enabled'}, 1),
+		paused              => _accessibility_bool($data->{'paused'}, 0),
 		capture_text        => _accessibility_bool($data->{'capture_text'}, 1),
 		screenshot_fallback => _accessibility_bool($data->{'screenshot_fallback'}, 0),
+		redact_fields       => _accessibility_bool($data->{'redact_fields'}, 1),
 		debounce_ms         => _accessibility_int($data->{'debounce_ms'}, 600, 100, 10000),
 		max_nodes           => _accessibility_int($data->{'max_nodes'}, 400, 50, 2000),
 		keep_snapshots      => _accessibility_int($data->{'keep_snapshots'}, 10, 1, 100),
+		retention_minutes   => _accessibility_int($data->{'retention_minutes'}, 0, 0, 10080),
+		audit_keep          => _accessibility_int($data->{'audit_keep'}, 50, 1, 500),
+		blocked_packages    => \@blocked,
 		apps                => \@apps,
 	};
 }

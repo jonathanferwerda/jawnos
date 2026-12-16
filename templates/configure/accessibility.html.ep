@@ -1,0 +1,230 @@
+<% no warnings 'uninitialized'; %>
+<div id="accessibility_sensors_section">
+	<style>
+	#accessibility_sensors_section .acc_header { display:flex; flex-wrap:wrap; gap:10px; align-items:center; justify-content:space-between; }
+	#accessibility_sensors_section .acc_header h3 { margin:0; }
+	#accessibility_sensors_section .acc_status_strip { display:flex; flex-wrap:wrap; gap:8px 14px; align-items:center; }
+	#accessibility_sensors_section .acc_badge { display:inline-flex; align-items:center; gap:5px; padding:2px 9px; border-radius:999px; border:1px solid var(--line); font-size:12px; background:var(--panel); }
+	#accessibility_sensors_section .acc_badge[data-state="ok"] { border-color:var(--accent, #3b7ddd); }
+	#accessibility_sensors_section .acc_badge[data-state="bad"] { opacity:.8; }
+	#accessibility_sensors_section .acc_sensor_grid { display:grid; grid-template-columns:repeat(auto-fit, minmax(210px, 1fr)); gap:10px; }
+	#accessibility_sensors_section .acc_sensor_card { margin:0; min-height:78px; display:flex; flex-direction:column; gap:4px; }
+	#accessibility_sensors_section .acc_sensor_card h4 { margin:0; font-size:14px; }
+	#accessibility_sensors_section .acc_sensor_primary { font-size:15px; font-variant-numeric:tabular-nums; line-height:1.25; overflow-wrap:anywhere; }
+	#accessibility_sensors_section .acc_sensor_raw { font-size:11.5px; opacity:.68; overflow-wrap:anywhere; }
+	#accessibility_sensors_section .acc_sensor_card[data-state="error"] .acc_sensor_primary { opacity:.75; font-style:italic; }
+	#accessibility_sensors_section .acc_sensor_card[data-state="empty"] .acc_sensor_primary { opacity:.55; }
+	#accessibility_sensors_section .acc_kv { display:grid; grid-template-columns:minmax(120px, 0.7fr) 1.3fr; gap:5px 10px; font-size:13px; align-items:baseline; }
+	#accessibility_sensors_section .acc_kv dt { opacity:.72; margin:0; }
+	#accessibility_sensors_section .acc_kv dd { margin:0; overflow-wrap:anywhere; font-variant-numeric:tabular-nums; }
+	#accessibility_sensors_section .acc_list { margin:6px 0 0; padding-left:18px; font-size:12.5px; line-height:1.45; max-height:220px; overflow:auto; }
+	#accessibility_sensors_section .acc_list li { margin:2px 0; overflow-wrap:anywhere; }
+	#accessibility_sensors_section .acc_empty { font-size:12.5px; opacity:.72; }
+	#accessibility_sensors_section .acc_wifi_row { border-bottom:1px solid var(--line); padding:5px 0; font-size:13px; }
+	#accessibility_sensors_section .acc_wifi_row:last-child { border-bottom:0; }
+	#accessibility_sensors_section .acc_wifi_row .acc_wifi_meta { font-size:11.5px; opacity:.68; }
+	#accessibility_sensors_section .acc_inline_status { font-size:12.5px; opacity:.8; min-height:1.2em; }
+	#accessibility_sensors_section .cfg-card h4 { margin-top:0; }
+	#accessibility_sensors_section .cfg-actions button.acc_busy { opacity:.6; }
+	@media (max-width:560px) {
+		#accessibility_sensors_section .acc_kv { grid-template-columns:1fr; gap:1px 0; }
+		#accessibility_sensors_section .acc_kv dt { margin-top:5px; }
+	}
+	</style>
+
+	<div class="cfg-card">
+		<div class="acc_header">
+			<h3><%= &subs::ui('Phone sensors') %></h3>
+			<div class="cfg-actions" style="margin:0;">
+				<button type="button" id="accessibility_refresh_sensors" hint="<%= &subs::html_text(&subs::ui('Read the phone sensors, Wi-Fi and device state again')) %>"><%= &subs::ui('Refresh sensors') %></button>
+				<label style="display:inline-flex;gap:5px;align-items:center;font-size:12.5px;opacity:.85;">
+					<input type="checkbox" id="accessibility_auto_refresh" hint="<%= &subs::html_text(&subs::ui('Refresh the sensor readings every ten seconds while this tab is open')) %>"> <%= &subs::ui('Auto-refresh') %>
+				</label>
+			</div>
+		</div>
+		<p class="cfg-note" style="margin:8px 0 6px;"><%= &subs::ui('Readings come from the JawnOS app\'s device bridge on this phone. If the phone is away or the bridge is not running, the panel shows what it can and says so instead of waiting.') %></p>
+		<div class="acc_status_strip">
+			<span class="acc_badge" id="accessibility_bridge_badge" data-state="empty"><%= &subs::ui('Bridge') %>: <span id="accessibility_bridge_status"><%= &subs::ui('not checked') %></span></span>
+			<span class="cfg-note" id="accessibility_sensors_status" role="status" aria-live="polite" style="margin:0;"></span>
+		</div>
+	</div>
+
+	<details class="cfg-acc" data-acc="accessibility-motion" open>
+		<summary><%= &subs::ui('Motion') %></summary>
+		<div class="acc_sensor_grid">
+			<div class="cfg-card acc_sensor_card" data-sensor="accelerometer">
+				<h4><%= &subs::ui('Accelerometer') %></h4>
+				<div class="acc_sensor_primary" data-sensor-primary>—</div>
+				<div class="acc_sensor_raw" data-sensor-raw></div>
+			</div>
+			<div class="cfg-card acc_sensor_card" data-sensor="linear_acceleration">
+				<h4><%= &subs::ui('Linear acceleration') %></h4>
+				<div class="acc_sensor_primary" data-sensor-primary>—</div>
+				<div class="acc_sensor_raw" data-sensor-raw></div>
+			</div>
+			<div class="cfg-card acc_sensor_card" data-sensor="gravity">
+				<h4><%= &subs::ui('Gravity') %></h4>
+				<div class="acc_sensor_primary" data-sensor-primary>—</div>
+				<div class="acc_sensor_raw" data-sensor-raw></div>
+			</div>
+			<div class="cfg-card acc_sensor_card" data-sensor="gyroscope">
+				<h4><%= &subs::ui('Gyroscope') %></h4>
+				<div class="acc_sensor_primary" data-sensor-primary>—</div>
+				<div class="acc_sensor_raw" data-sensor-raw></div>
+			</div>
+			<div class="cfg-card acc_sensor_card" data-sensor="rotation_vector">
+				<h4><%= &subs::ui('Rotation vector') %></h4>
+				<div class="acc_sensor_primary" data-sensor-primary>—</div>
+				<div class="acc_sensor_raw" data-sensor-raw></div>
+			</div>
+			<div class="cfg-card acc_sensor_card" data-sensor="game_rotation_vector">
+				<h4><%= &subs::ui('Game rotation vector') %></h4>
+				<div class="acc_sensor_primary" data-sensor-primary>—</div>
+				<div class="acc_sensor_raw" data-sensor-raw></div>
+			</div>
+		</div>
+	</details>
+
+	<details class="cfg-acc" data-acc="accessibility-environment" open>
+		<summary><%= &subs::ui('Environment') %></summary>
+		<div class="acc_sensor_grid">
+			<div class="cfg-card acc_sensor_card" data-sensor="light">
+				<h4><%= &subs::ui('Ambient light') %></h4>
+				<div class="acc_sensor_primary" data-sensor-primary>—</div>
+				<div class="acc_sensor_raw" data-sensor-raw></div>
+			</div>
+			<div class="cfg-card acc_sensor_card" data-sensor="proximity">
+				<h4><%= &subs::ui('Proximity') %></h4>
+				<div class="acc_sensor_primary" data-sensor-primary>—</div>
+				<div class="acc_sensor_raw" data-sensor-raw></div>
+			</div>
+			<div class="cfg-card acc_sensor_card" data-sensor="pressure">
+				<h4><%= &subs::ui('Pressure') %></h4>
+				<div class="acc_sensor_primary" data-sensor-primary>—</div>
+				<div class="acc_sensor_raw" data-sensor-raw></div>
+			</div>
+			<div class="cfg-card acc_sensor_card" data-sensor="step_counter">
+				<h4><%= &subs::ui('Step counter') %></h4>
+				<div class="acc_sensor_primary" data-sensor-primary>—</div>
+				<div class="acc_sensor_raw" data-sensor-raw></div>
+				<p class="cfg-note" id="accessibility_step_permission_note" hidden style="margin:4px 0 0;"><%= &subs::ui('Steps need Android\'s physical activity permission (ACTIVITY_RECOGNITION). Grant it to the JawnOS app on the phone\'s app permissions screen or app dashboard, then refresh.') %></p>
+			</div>
+		</div>
+	</details>
+
+	<details class="cfg-acc" data-acc="accessibility-gestures">
+		<summary><%= &subs::ui('Gestures and orientation') %></summary>
+		<div class="acc_sensor_grid">
+			<div class="cfg-card acc_sensor_card" data-sensor="device_orientation">
+				<h4><%= &subs::ui('Device orientation') %></h4>
+				<div class="acc_sensor_primary" data-sensor-primary>—</div>
+				<div class="acc_sensor_raw" data-sensor-raw></div>
+			</div>
+			<div class="cfg-card acc_sensor_card" data-sensor="tilt_detector">
+				<h4><%= &subs::ui('Tilt detector') %></h4>
+				<div class="acc_sensor_primary" data-sensor-primary>—</div>
+				<div class="acc_sensor_raw" data-sensor-raw></div>
+			</div>
+			<div class="cfg-card acc_sensor_card" data-sensor="pick_up_gesture">
+				<h4><%= &subs::ui('Pick-up gesture') %></h4>
+				<div class="acc_sensor_primary" data-sensor-primary>—</div>
+				<div class="acc_sensor_raw" data-sensor-raw></div>
+			</div>
+			<div class="cfg-card acc_sensor_card" data-sensor="significant_motion">
+				<h4><%= &subs::ui('Significant motion') %></h4>
+				<div class="acc_sensor_primary" data-sensor-primary>—</div>
+				<div class="acc_sensor_raw" data-sensor-raw></div>
+			</div>
+		</div>
+	</details>
+
+	<details class="cfg-acc" data-acc="accessibility-radio" open>
+		<summary><%= &subs::ui('Presence and radio') %></summary>
+		<div class="cfg-card">
+			<h4><%= &subs::ui('Wi-Fi') %></h4>
+			<div class="acc_kv" id="accessibility_wifi_info">
+				<dt><%= &subs::ui('Network') %></dt><dd data-wifi="ssid">—</dd>
+				<dt><%= &subs::ui('Signal') %></dt><dd data-wifi="rssi">—</dd>
+				<dt><%= &subs::ui('Link speed') %></dt><dd data-wifi="link_speed_mbps">—</dd>
+				<dt><%= &subs::ui('Frequency') %></dt><dd data-wifi="frequency_mhz">—</dd>
+			</div>
+			<div class="cfg-actions">
+				<button type="button" id="accessibility_wifi_scan_button" hint="<%= &subs::html_text(&subs::ui('Scan for nearby Wi-Fi networks')) %>"><%= &subs::ui('Scan Wi-Fi') %></button>
+				<span class="acc_inline_status" id="accessibility_wifi_scan_status" role="status" aria-live="polite"></span>
+			</div>
+			<div id="accessibility_wifi_list" class="acc_empty"></div>
+		</div>
+		<div class="cfg-card">
+			<h4><%= &subs::ui('Location') %></h4>
+			<p class="cfg-note" style="margin:0 0 6px;"><%= &subs::ui('Read on demand so opening this tab does not wait for a GPS fix.') %></p>
+			<div class="cfg-actions">
+				<button type="button" id="accessibility_read_location_button" hint="<%= &subs::html_text(&subs::ui('Ask the phone for its current location now')) %>"><%= &subs::ui('Read location') %></button>
+				<span class="acc_inline_status" id="accessibility_location_status" role="status" aria-live="polite"></span>
+			</div>
+			<div class="acc_kv" id="accessibility_location_result" style="margin-top:8px;">
+				<dt><%= &subs::ui('Latitude') %></dt><dd data-location="latitude">—</dd>
+				<dt><%= &subs::ui('Longitude') %></dt><dd data-location="longitude">—</dd>
+				<dt><%= &subs::ui('Altitude') %></dt><dd data-location="altitude">—</dd>
+				<dt><%= &subs::ui('Speed') %></dt><dd data-location="speed">—</dd>
+				<dt><%= &subs::ui('Bearing') %></dt><dd data-location="bearing">—</dd>
+				<dt><%= &subs::ui('Accuracy') %></dt><dd data-location="accuracy">—</dd>
+				<dt><%= &subs::ui('Vertical accuracy') %></dt><dd data-location="vertical_accuracy">—</dd>
+			</div>
+		</div>
+	</details>
+
+	<details class="cfg-acc" data-acc="accessibility-device">
+		<summary><%= &subs::ui('Power, audio and device') %></summary>
+		<div class="cfg-card">
+			<h4><%= &subs::ui('Device state') %></h4>
+			<div class="acc_kv">
+				<dt><%= &subs::ui('Screen') %></dt><dd data-device="screen_on">—</dd>
+				<dt><%= &subs::ui('Locked') %></dt><dd data-device="locked">—</dd>
+				<dt><%= &subs::ui('Orientation') %></dt><dd data-device="orientation">—</dd>
+				<dt><%= &subs::ui('Battery saver') %></dt><dd data-device="battery_saver">—</dd>
+				<dt><%= &subs::ui('Thermal status') %></dt><dd data-device="thermal_status">—</dd>
+				<dt><%= &subs::ui('Ringer mode') %></dt><dd data-device="ringer_mode">—</dd>
+				<dt><%= &subs::ui('Audio route') %></dt><dd data-device="audio_route">—</dd>
+				<dt><%= &subs::ui('Headphones') %></dt><dd data-device="headphones">—</dd>
+				<dt><%= &subs::ui('Bluetooth audio') %></dt><dd data-device="bluetooth_audio">—</dd>
+				<dt><%= &subs::ui('USB audio') %></dt><dd data-device="usb_audio">—</dd>
+			</div>
+		</div>
+		<div class="cfg-card">
+			<h4><%= &subs::ui('Microphone level') %></h4>
+			<p class="cfg-note" style="margin:0 0 6px;"><%= &subs::ui('Measures the microphone for one second and reports the level in dBFS. Android may ask for microphone permission the first time.') %></p>
+			<div class="cfg-actions">
+				<button type="button" id="accessibility_audio_level_button" hint="<%= &subs::html_text(&subs::ui('Measure the microphone level now')) %>"><%= &subs::ui('Measure microphone') %></button>
+				<span class="acc_inline_status" id="accessibility_audio_level_status" role="status" aria-live="polite"></span>
+			</div>
+			<div class="acc_kv" id="accessibility_audio_level_result" style="margin-top:6px;">
+				<dt><%= &subs::ui('RMS') %></dt><dd data-audio="rms_dbfs">—</dd>
+				<dt><%= &subs::ui('Peak') %></dt><dd data-audio="peak_dbfs">—</dd>
+			</div>
+		</div>
+	</details>
+
+	<details class="cfg-acc" data-acc="accessibility-all-sensors">
+		<summary><%= &subs::ui('All hardware sensors') %></summary>
+		<div class="cfg-card">
+			<p class="cfg-note" style="margin:0 0 8px;"><%= &subs::ui('The full inventory the phone reports through the bridge, including sensors this panel does not draw a card for.') %></p>
+			<div class="cfg-actions">
+				<button type="button" id="accessibility_sensor_list_button" hint="<%= &subs::html_text(&subs::ui('Load the full hardware sensor list')) %>"><%= &subs::ui('Load sensor list') %></button>
+				<span class="acc_inline_status" id="accessibility_sensor_list_status" role="status" aria-live="polite"></span>
+			</div>
+			<div class="cfg-scroll" id="accessibility_sensor_table" style="margin-top:8px;" hidden>
+				<table>
+					<thead><tr>
+						<th><%= &subs::ui('Name') %></th>
+						<th><%= &subs::ui('Type') %></th>
+						<th><%= &subs::ui('Vendor') %></th>
+						<th><%= &subs::ui('Permission') %></th>
+						<th><%= &subs::ui('Wake-up') %></th>
+					</tr></thead>
+					<tbody></tbody>
+				</table>
+			</div>
+		</div>
+	</details>
+	<p class="cfg-note" style="margin:10px 0 0;"><%= &subs::ui('Looking for display text size and desk scaling? Those live under Display > Accessibility in the desktop settings.') %></p>
+</div>

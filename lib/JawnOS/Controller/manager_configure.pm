@@ -888,4 +888,194 @@ sub action_9541 {
 	$c->render(json => { deleted => 1, slug => $slug });
 }
 
+# ---- Accessibility tab: phone sensors and the Android accessibility service --
+# The phone's DeviceService bridge answers these over loopback. device_call
+# returns undef when no phone bridge is connected, so every route below degrades
+# to a plain JSON { ok => 0, error => 'bridge_unavailable' } rather than dying.
+# The lister itself never calls the bridge: the panel draws at once and fills
+# its readings from the lightweight endpoints on demand.
+sub accessibility_bridge_hash {
+	my ($method, $args, $wait) = @_;
+	my $result = eval { &subs::device_call($method, $args, $wait) };
+	return (ref $result eq 'HASH') ? $result : undef;
+}
+
+# GET /manager/configure/accessibility_lister
+sub action_99818 {
+	my $c = shift;
+	$c->render(template => 'configure/accessibility');
+}
+
+# GET /manager/configure/accessibility_state
+# One combined read for the page: accessibility state plus the current sensor
+# snapshot, Wi-Fi info and device state. Location is deliberately left to the
+# on-demand route, so opening the tab never waits on a GPS fix.
+sub action_99819 {
+	my $c = shift;
+	my $accessibility = &accessibility_bridge_hash('accessibility.get', {}, 2);
+	unless (defined $accessibility) {
+		return $c->render(json => { ok => 0, error => 'bridge_unavailable' });
+	}
+	my $snapshot = &accessibility_bridge_hash('sensor.snapshot', { timeout_ms => 1500 }, 4);
+	my $wifi = &accessibility_bridge_hash('wifi.info', {}, 2);
+	my $device = &accessibility_bridge_hash('device.state', {}, 2);
+	$c->render(json => {
+		ok => 1,
+		accessibility => $accessibility,
+		snapshot => $snapshot,
+		wifi => $wifi,
+		device => $device,
+	});
+}
+
+# GET /manager/configure/accessibility_sensors
+sub action_99820 {
+	my $c = shift;
+	my $snapshot = &accessibility_bridge_hash('sensor.snapshot', { timeout_ms => 1500 }, 4);
+	unless (defined $snapshot) {
+		return $c->render(json => { ok => 0, error => 'bridge_unavailable' });
+	}
+	my $wifi = &accessibility_bridge_hash('wifi.info', {}, 2);
+	my $device = &accessibility_bridge_hash('device.state', {}, 2);
+	$c->render(json => {
+		ok => 1,
+		snapshot => $snapshot,
+		wifi => $wifi,
+		device => $device,
+	});
+}
+
+# GET /manager/configure/accessibility_sensor_list
+sub action_99821 {
+	my $c = shift;
+	my $result = &accessibility_bridge_hash('sensor.list', {}, 3);
+	unless (defined $result) {
+		return $c->render(json => { ok => 0, error => 'bridge_unavailable' });
+	}
+	$c->render(json => { ok => 1, sensors => $result->{'sensors'} || [] });
+}
+
+# POST /manager/configure/accessibility_read_sensor
+sub action_99822 {
+	my $c = shift;
+	my $type = $c->param('type');
+	$type = '' unless defined $type;
+	$type =~ s/^\s+|\s+$//g;
+	return $c->render(json => { ok => 0, error => 'missing_type' }) unless length $type;
+	my %args = (type => ($type =~ /^\d+$/ ? int($type) : $type));
+	my $name = $c->param('name');
+	$args{'name'} = $name if defined $name && length $name;
+	my $timeout_ms = $c->param('timeout_ms');
+	if (defined $timeout_ms && $timeout_ms =~ /^\d+$/) {
+		$timeout_ms = 100 if $timeout_ms < 100;
+		$timeout_ms = 10000 if $timeout_ms > 10000;
+		$args{'timeout_ms'} = int($timeout_ms);
+	}
+	my $wait = defined $args{'timeout_ms'} ? int($args{'timeout_ms'} / 1000) + 2 : 3;
+	$wait = 2 if $wait < 2;
+	$wait = 12 if $wait > 12;
+	my $reading = &accessibility_bridge_hash('sensor.read', \%args, $wait);
+	unless (defined $reading) {
+		return $c->render(json => { ok => 0, error => 'bridge_unavailable' });
+	}
+	$c->render(json => { ok => 1, reading => $reading });
+}
+
+# GET /manager/configure/accessibility_location
+sub action_99823 {
+	my $c = shift;
+	my $provider = $c->param('provider') // 'gps';
+	$provider = 'gps' unless $provider =~ /^[a-z_]+$/;
+	my $timeout_ms = $c->param('timeout_ms');
+	$timeout_ms = 1000 unless defined $timeout_ms && $timeout_ms =~ /^\d+$/;
+	$timeout_ms = 500 if $timeout_ms < 500;
+	$timeout_ms = 20000 if $timeout_ms > 20000;
+	my $wait = int($timeout_ms / 1000) + 1;
+	$wait = 20 if $wait > 20;
+	my $location = &accessibility_bridge_hash(
+		'location.current',
+		{ provider => $provider, timeout_ms => int($timeout_ms) },
+		$wait
+	);
+	unless (defined $location) {
+		return $c->render(json => { ok => 0, error => 'bridge_unavailable' });
+	}
+	$c->render(json => { ok => 1, location => $location });
+}
+
+# GET /manager/configure/accessibility_wifi_scan
+sub action_99824 {
+	my $c = shift;
+	my %args;
+	my $limit = $c->param('limit');
+	if (defined $limit && $limit =~ /^\d+$/) {
+		$limit = 1 if $limit < 1;
+		$limit = 100 if $limit > 100;
+		$args{'limit'} = int($limit);
+	}
+	my $result = &accessibility_bridge_hash('wifi.scan', \%args, 6);
+	unless (defined $result) {
+		return $c->render(json => { ok => 0, error => 'bridge_unavailable' });
+	}
+	my %out = (ok => 1, networks => $result->{'networks'} || []);
+	$out{'error'} = $result->{'error'} if defined $result->{'error'};
+	$c->render(json => \%out);
+}
+
+# POST /manager/configure/accessibility_audio_level
+sub action_99825 {
+	my $c = shift;
+	my $duration_ms = $c->param('duration_ms');
+	$duration_ms = 1000 unless defined $duration_ms && $duration_ms =~ /^\d+$/;
+	$duration_ms = 100 if $duration_ms < 100;
+	$duration_ms = 5000 if $duration_ms > 5000;
+	my $wait = int($duration_ms / 1000) + 2;
+	$wait = 8 if $wait > 8;
+	my $level = &accessibility_bridge_hash('audio.level', { duration_ms => int($duration_ms) }, $wait);
+	unless (defined $level) {
+		return $c->render(json => { ok => 0, error => 'bridge_unavailable' });
+	}
+	$c->render(json => { ok => 1, level => $level });
+}
+
+# POST /manager/configure/accessibility_save
+sub action_99826 {
+	my $c = shift;
+	my $raw = $c->param('config');
+	$raw = '' unless defined $raw;
+	my $config = eval { decode_json($raw) };
+	if (ref $config ne 'HASH') {
+		return $c->render(json => { ok => 0, error => 'invalid_config' });
+	}
+	my $result = &accessibility_bridge_hash('accessibility.set', { config => $config }, 4);
+	unless (defined $result) {
+		return $c->render(json => { ok => 0, error => 'bridge_unavailable' });
+	}
+	$c->render(json => { ok => 1, accessibility => $result });
+}
+
+# POST /manager/configure/accessibility_open_settings
+sub action_99827 {
+	my $c = shift;
+	my $result = &accessibility_bridge_hash('accessibility.open_settings', {}, 2);
+	unless (defined $result) {
+		return $c->render(json => { ok => 0, error => 'bridge_unavailable' });
+	}
+	$c->render(json => {
+		ok => 1,
+		opened => ($result->{'opened'} ? 1 : 0),
+		result => $result,
+	});
+}
+
+# GET /manager/configure/accessibility_apps
+sub action_99828 {
+	my $c = shift;
+	my $result = &accessibility_bridge_hash('accessibility.apps', {}, 4);
+	unless (defined $result) {
+		return $c->render(json => { ok => 0, error => 'bridge_unavailable' });
+	}
+	$c->render(json => { ok => 1, apps => $result->{'apps'} || [] });
+}
+
 1;

@@ -52,11 +52,12 @@ require "$root/scripts/agent_help.pl";
 	# The clothesline hangs test claims the schema, so its name joins the brief too.
 	# The device-forget test is one more name under Configure. The Handbook Today
 	# summary and the thejawn bubble/voice slices add route and source names, so
-	# the ceiling carries those too.
-	cmp_ok(length $text, '<', 13_000, 'the default brief stays small');
+	# the ceiling carries those too. The sensor/accessibility tab adds its test
+	# and eleven routes, so the ceiling and count carry those too.
+	cmp_ok(length $text, '<', 15_000, 'the default brief stays small');
 	# The count moves when a route lands. A branch made before that landing can
 	# show this red while the trunk is green; rebase on origin/working first.
-	like($text, qr/^routes \(147\)$/m, 'it counts every route');
+	like($text, qr/^routes \(164\)$/m, 'it counts every route');
 	like($text, qr/brace form: .*means/, 'and explains the shorthand');
 	like($text, qr{^  get\s+/manager/configure$}m, 'a parent route is printed whole');
 	like($text, qr{^  get\s+/manager\{/configure/\{}m,

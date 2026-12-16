@@ -41,6 +41,17 @@ sub routes {
 	[9480, 'post', '/manager/configure/theme_save', 'action_9480'],
 	[9541, 'post', '/manager/configure/theme_delete', 'action_9541'],
 	[9542, 'post', '/manager/configure/ai_model_test', 'action_9542'],
+	[99818, 'get', '/manager/configure/accessibility_lister', 'action_99818'],
+	[99819, 'get', '/manager/configure/accessibility_state', 'action_99819'],
+	[99820, 'get', '/manager/configure/accessibility_sensors', 'action_99820'],
+	[99821, 'get', '/manager/configure/accessibility_sensor_list', 'action_99821'],
+	[99822, 'post', '/manager/configure/accessibility_read_sensor', 'action_99822'],
+	[99823, 'get', '/manager/configure/accessibility_location', 'action_99823'],
+	[99824, 'get', '/manager/configure/accessibility_wifi_scan', 'action_99824'],
+	[99825, 'post', '/manager/configure/accessibility_audio_level', 'action_99825'],
+	[99826, 'post', '/manager/configure/accessibility_save', 'action_99826'],
+	[99827, 'post', '/manager/configure/accessibility_open_settings', 'action_99827'],
+	[99828, 'get', '/manager/configure/accessibility_apps', 'action_99828'],
 	);
 }
 
