@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-16
 
+- v0.1.6225 - downloads: the app release names 0.118.487 (jawnos-app-1485-0.118.487.apk)
 - v0.1.6224 - tests: follow the registry to 179 app actions and 100 guide tools
 - house: read the phone's sensors into the house state store
 - v0.1.6223 - desktop: X11 app/site time alongside Sway, with xprop focus detection
