@@ -121,6 +121,10 @@ sub file_reference_places {
 		{ table => 'option', column => 'files', shape => 'entries' },
 		{ table => 'option_category', column => 'file', shape => 'entries' },
 		{ table => 'subcategory', column => 'file', shape => 'entries' },
+		# An app's chosen `main_image` is a path like any other: opening its seal
+		# (.enc -> plaintext) or moving the file must hand the row the new path, or
+		# the icon and the Store cover go blank while the bytes sit right beside it.
+		{ table => 'settings', column => 'value', shape => 'path', where => "setting = 'main_image'" },
 		{ table => 'backups', column => 'enc_file', shape => 'path' }
 	);
 }
@@ -162,8 +166,12 @@ sub file_reference_read {
 	foreach my $place ( &file_reference_places() ) {
 		my $table = $place->{'table'};
 		my $column = $place->{'column'};
-		my $select = "rowid, $column" . ($place->{'standard'} ? ', encryption_standard' : '') . ($place->{'app'} ? ', app' : '');
-		my $found = eval { &db_query("select $select from $table where $column is not null and $column != ''")->hashes } || [];
+		# `rowid AS rowid`: a table whose INTEGER PRIMARY KEY is named something else
+		# (settings.id) reports that name for a bare `rowid`, and the apply below
+		# would then have no key to write back.
+		my $select = "rowid AS rowid, $column" . ($place->{'standard'} ? ', encryption_standard' : '') . ($place->{'app'} ? ', app' : '');
+		my $where = ($place->{'where'} && length $place->{'where'}) ? ' and (' . $place->{'where'} . ')' : '';
+		my $found = eval { &db_query("select $select from $table where $column is not null and $column != ''$where")->hashes } || [];
 		foreach my $row ( @{$found} ) {
 			my $info = {
 				table => $table,
@@ -426,7 +434,7 @@ sub folders_encrypt_job {
 			push @errors, $name . ': it could not be sealed';
 			next;
 		}
-		system('shred', '-u', $file);
+		&secure_unlink($file);
 		$moved{$file} = { to => $sealed_path, of => $name, standard => $standard };
 		$sealed++;
 		$bytes += (-s $sealed_path) || 0;
@@ -543,7 +551,7 @@ sub folders_decrypt_job {
 			next;
 		}
 		rename $temp, $path;
-		system('shred', '-u', $file);
+		&secure_unlink($file);
 		$moved{$file} = { to => $path, clear_standard => 1 };
 		$opened++;
 		$bytes += (-s $path) || 0;
@@ -648,6 +656,27 @@ sub folders_reseal_roots {
 	return [ grep { !$seen{$_}++ } @roots ];
 }
 
+# A walk killed mid-file (Android stops the app, the worker is replaced) leaves
+# its decrypted temp beside the seal: `.opening`, `.verifying`, or a `.resealing`
+# that never took its place. A temp a job is still writing is seconds old; one
+# older than an hour belongs to a walk that is gone. Remove it, so the library
+# does not keep a second copy of itself in plaintext. On Android the direct
+# `shred` calls this replaces silently failed (there is no shred), which is how
+# thousands of these accumulated.
+sub folders_temp_tidy {
+	my ($file, $age) = @_;
+	return 0 unless defined $file && length $file;
+	$age = 3600 unless defined $age;
+	my $removed = 0;
+	foreach my $suffix (qw(.opening .resealing .verifying)) {
+		my $temp = $file . $suffix;
+		next unless -e $temp;
+		next if (time() - (((stat($temp))[9]) || 0)) < $age;
+		$removed++ if &secure_unlink($temp);
+	}
+	return $removed;
+}
+
 sub folders_reseal_job {
 	my ($job, $data) = @_;
 	my $suds = eval { &suds_grabber() };
@@ -693,6 +722,7 @@ sub folders_reseal_job {
 		}
 		# a run that ran out of time left its cursor: everything at or before it
 		# is already walked (the list is sorted, so this stays stable)
+		&folders_temp_tidy($file);
 		if (length $after && $file le $after) { $passed++; next; }
 		if (($job->info->{'notes'} || {})->{'cancel'}) { $cancelled = 1; last; }
 		if (time() - $started > $budget) { $out_of_time = 1; last; }
@@ -730,12 +760,12 @@ sub folders_reseal_job {
 			last if defined $opened_with;
 		}
 		unless (defined $opened_with) {
-			system('shred', '-u', $clear) if -e $clear;
+			&secure_unlink($clear) if -e $clear;
 			$unopened++;
 			next;
 		}
 		if ($opened_with eq $suds) {
-			system('shred', '-u', $clear) if -e $clear;
+			&secure_unlink($clear) if -e $clear;
 			$current++;
 			next;
 		}
@@ -747,7 +777,7 @@ sub folders_reseal_job {
 		my $status = system('openssl', 'enc', '-e', '-k', $suds, "-$opened_standard", '-pbkdf2', '-in', $clear, '-out', $seal);
 		if ($status != 0 || !-e $seal || (-s $seal) == 0) {
 			push @errors, $file . ': it could not be sealed again';
-			system('shred', '-u', $clear) if -e $clear;
+			&secure_unlink($clear) if -e $clear;
 			unlink $seal if -e $seal;
 			next;
 		}
@@ -756,20 +786,20 @@ sub folders_reseal_job {
 		my $same = ($status == 0 && -e $verify) ? (system('cmp', '-s', $clear, $verify) == 0 ? 1 : 0) : 0;
 		if (!$same) {
 			push @errors, $file . ': the new seal did not open back to the same bytes';
-			system('shred', '-u', $clear) if -e $clear;
-			system('shred', '-u', $verify) if -e $verify;
+			&secure_unlink($clear) if -e $clear;
+			&secure_unlink($verify) if -e $verify;
 			unlink $seal if -e $seal;
 			next;
 		}
 		unless (rename $seal, $file) {
 			push @errors, $file . ': the new seal could not take its place';
-			system('shred', '-u', $clear) if -e $clear;
-			system('shred', '-u', $verify) if -e $verify;
+			&secure_unlink($clear) if -e $clear;
+			&secure_unlink($verify) if -e $verify;
 			unlink $seal if -e $seal;
 			next;
 		}
-		system('shred', '-u', $clear) if -e $clear;
-		system('shred', '-u', $verify) if -e $verify;
+		&secure_unlink($clear) if -e $clear;
+		&secure_unlink($verify) if -e $verify;
 		$resealed++;
 	}
 	my $result = { resealed => $resealed, current => $current, unopened => $unopened, skipped => $skipped, backups => $backups, passed => $passed, cursor => $last, files => scalar @files };

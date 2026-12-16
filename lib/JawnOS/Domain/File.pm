@@ -56,14 +56,19 @@ our %m;
 # Remove a file after it has been sealed or converted. `shred -u` is the wear
 # path on a desktop, but the Android runtime carries no shred, and the old
 # backtick left BOTH the plaintext and the sealed copy on the phone. Fall back
-# to unlink, which is all a flash filesystem can honour anyway.
+# to unlink, which is all a flash filesystem can honour anyway. The probe is
+# cached: a walk over a whole library must not fork `command -v` per file.
+our $shred_tool_known;
 sub secure_unlink {
 	my ($path) = @_;
 	return 0 unless defined $path && length $path;
 	return 0 unless -e $path || -l $path;
 	return 0 if -d $path;
-	my $shred = `command -v shred 2>/dev/null`;
-	system('shred', '-u', $path) if defined $shred && $shred =~ /\S/;
+	unless (defined $shred_tool_known) {
+		my $found = `command -v shred 2>/dev/null`;
+		$shred_tool_known = (defined $found && $found =~ /\S/) ? 1 : 0;
+	}
+	system('shred', '-u', $path) if $shred_tool_known;
 	unlink $path if -e $path || -l $path;
 	return (-e $path || -l $path) ? 0 : 1;
 }
