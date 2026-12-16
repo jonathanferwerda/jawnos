@@ -1151,6 +1151,12 @@ our @guide_tools_generated = (
 			'feeling' => 'discouraged',
 		},
 	},
+	{
+		name => 'house_environment',
+		desc => 'read the phone\'s own light, pressure, humidity and step sensors as the house keeps them, with any room the house has mapped',
+		example => '{"action":"house_environment"}',
+		args => {},
+	},
 );
 
 1;

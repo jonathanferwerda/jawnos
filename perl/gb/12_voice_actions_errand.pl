@@ -328,6 +328,31 @@ push @gb::app_actions_fallback, (
 			return 'The ' . $label . ' door is now ' . ($locked ? 'locked' : 'unlocked') . '.';
 		},
 	},
+	{
+		app => 'house', do => 'sensors', kind => 'read',
+		method => 'get', route => '/manager/home/sensors',
+		params => {},
+		desc => 'read the phone\'s light, pressure and step sensors as the house keeps them',
+		speech => sub {
+			my ($d) = @_;
+			$d = {} unless ref $d eq 'HASH';
+			# The route answers one sentence over the same JSON; speak it rather
+			# than repeat the reading logic here.
+			my $speech = $d->{'speech'} // '';
+			return $speech if length $speech;
+			return 'There is no sensor reading yet.' unless $d->{'known'};
+			my $env = ref $d->{'environment'} eq 'HASH' ? $d->{'environment'} : {};
+			my @parts;
+			push @parts, ($env->{'light_lux'} + 0) . ' lux' if defined $env->{'light_lux'};
+			push @parts, ($env->{'pressure_hpa'} + 0) . ' hectopascals' if defined $env->{'pressure_hpa'};
+			push @parts, ($env->{'temperature_c'} + 0) . ' degrees Celsius' if defined $env->{'temperature_c'};
+			push @parts, ($env->{'humidity_pct'} + 0) . ' percent humidity' if defined $env->{'humidity_pct'};
+			return &subs::ui('The sensors read ' . join(', ', @parts) . '.') if @parts;
+			my $act = ref $d->{'activity'} eq 'HASH' ? $d->{'activity'} : {};
+			return &subs::ui('The step counter reads ' . int($act->{'steps'}) . ' steps.') if defined $act->{'steps'};
+			return 'There is no sensor reading yet.';
+		},
+	},
 
 );
 

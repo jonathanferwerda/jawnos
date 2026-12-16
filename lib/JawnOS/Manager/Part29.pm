@@ -571,7 +571,7 @@ my %guide_program_read_verb = map { $_ => 1 } qw(
 	say ask done find lookup weather history person place note task measure
 	agenda recall travel media money records brief capabilities translate
 	translate_languages play_music open_app close_app open_gallery show_place
-	where_when help compute inventory_query warehouse_query budget_query accounting_query market_query email_query gallery_query news_query store_query office_query music_query people_query travel_query appointments_query studio_query synth_query phone_query chat_query embedded_query folders_query network_query health_query security_query sound_query notifications_query stage_query ide_query power_query clock_query workspace_query screen_context
+	where_when help compute inventory_query warehouse_query budget_query accounting_query market_query email_query gallery_query news_query store_query office_query music_query people_query travel_query appointments_query studio_query synth_query phone_query chat_query embedded_query folders_query network_query health_query security_query sound_query notifications_query stage_query ide_query power_query clock_query workspace_query screen_context house_environment
 );
 
 sub _guide_program_step_writes($step) {
@@ -1521,6 +1521,7 @@ sub guide_verb_execute($c, $action, $opts = undef) {
 		embedded_query => { path => '/manager/help/embedded_query', keys => [qw(mode name device chip_id edt purpose type q search count timestamp)] },
 		folders_query => { path => '/manager/help/folders_query', keys => [qw(mode id job uuid path folder dir host machine q search count timestamp)] },
 		health_query => { path => '/manager/help/health_query', keys => [qw(mode q search symptom kind zone person period days count timestamp unlock)] },
+		house_environment => { path => '/manager/home/sensors', keys => [] },
 	);
 	if ($read_route{$name}) {
 		my $spec = $read_route{$name};

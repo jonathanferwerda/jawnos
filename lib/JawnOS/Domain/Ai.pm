@@ -1964,6 +1964,9 @@ our %VOICE_VERB_GROUP = (
 	remote => 'remote', generate => 'generate',
 	request_tool => 'system', learn => 'system',
 	screen_context => 'records', accessibility_action => 'system',
+	# The phone's own sensors as the house keeps them: a read, in the house group
+	# so the House voice controls gate it like the other house reads.
+	house_environment => 'house',
 	# A remembered rule is a house write, like the other system settings; the
 	# device's Voice controls keep it behind the full level.
 	remember_rule => 'system', forget_rule => 'system',
@@ -1982,6 +1985,7 @@ our %VOICE_READ_VERB = map { $_ => 1 } qw(
 	jawn_house froggoli_quick shrobbes_stores pillow_rest president_record sun_day strawbeery_kitchen
 	leonard_wander appetite_wants alien_outside canary_alerts squirrelly_lost madam_quiet
 	doctor_check scarapy_route lilys_boyfriend_company disoriented_cat_gentle
+	house_environment
 	screen_context
 );
 

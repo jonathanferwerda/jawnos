@@ -452,6 +452,12 @@
       },
       {
          "app" : "house",
+         "do" : "sensors",
+         "name" : "house_sensors",
+         "source" : "(define-capability (house_sensors)\n  (words \"read the phone's light, pressure and step sensors as the house keeps them\")\n  (desc \"read the phone's light, pressure and step sensors as the house keeps them\")\n  (effect :read)\n  (group :house)\n  (route \"/manager/home/sensors\")\n  (method \"get\")\n  (surfaces :voice :guide :associate :script)\n  (returns \"the route's JSON answer, spoken as a sentence\")\n  (answers \"can you read the phone's sensors?\" \"please read the phone's sensors\")\n  (cost :fast)\n  (scope :local)\n  (speech builtin)\n  (does (app \"house\" \"sensors\"))\n)\n"
+      },
+      {
+         "app" : "house",
          "do" : "set_door",
          "name" : "house_set_door",
          "source" : "(define-capability (house_set_door)\n  (words \"record whether a door is locked from a sensor or a person\")\n  (desc \"record whether a door is locked from a sensor or a person\")\n  (effect :write)\n  (group :house)\n  (route \"/manager/home/door\")\n  (method \"post\")\n  (surfaces :voice :guide :associate :script)\n  (returns \"the route's JSON result after it runs; never say the write happened before it does\")\n  (answers \"can you record whether a door is locked from a sensor or a person?\" \"please record whether a door is locked from a sensor or a person\")\n  (cost :fast)\n  (scope :local)\n  (confirm \"I can record the door state. Confirm it and I will.\")\n  (speech builtin)\n  (slots\n    (door string \"the door, front unless given\" required \"the door\")\n    (locked string \"1 for locked, 0 for unlocked\" required \"whether it is locked\")\n  )\n  (does (app \"house\" \"set_door\" (door $door) (locked $locked)))\n)\n"

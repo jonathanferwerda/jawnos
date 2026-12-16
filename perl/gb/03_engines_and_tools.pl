@@ -298,6 +298,8 @@ our @guide_tools_fallback = (
 	{ name => 'feel_actions', args => { feeling => 'discouraged', doing => 'walk' },
 	  example => '{"action":"feel_actions","feeling":"discouraged"}',
 	  desc => 'read the actions linked to a feeling in Relational, or the feelings linked to an action. Name a feeling ("discouraged") or an action ("walk"). Health must be unlocked' },
+	{ name => 'house_environment', args => {}, example => '{"action":"house_environment"}',
+	  desc => 'read the phone\'s own light, pressure, humidity and step sensors as the house keeps them, with any room the house has mapped. Answer a light, pressure, step or room-temperature question from this reading; never guess a reading or a room' },
 );
 
 # Build @guide_tools from the generated data module when it is present, keeping

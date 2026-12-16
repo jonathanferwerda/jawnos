@@ -2424,6 +2424,16 @@ our @app_actions_generated = (
 		speaks => 1,
 	},
 	{
+		app => 'house',
+		do => 'sensors',
+		kind => 'read',
+		method => 'get',
+		route => '/manager/home/sensors',
+		desc => 'read the phone\'s light, pressure and step sensors as the house keeps them',
+		params => {},
+		speaks => 1,
+	},
+	{
 		app => 'music',
 		do => 'now_playing',
 		kind => 'read',

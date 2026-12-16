@@ -253,13 +253,14 @@ $topic{'window_share'} = {
 	};
 
 $topic{'house'} = {
-		title => 'The house state', category => 'apps', app => 'house',
-		'verified' => '2026-12-03',
-		summary => 'The laundry, room temperatures and the doors: what a sensor or a person last reported.',
+		'title' => 'The house state', category => 'apps', app => 'house',
+		'verified' => '2026-12-16',
+		summary => 'The laundry, room temperatures, the doors and the phone\'s own sensors: what a sensor or a person last reported.',
 		body => [
 			'The house keeps a small state store for the readings no app owns: whether the laundry is dry, each room\'s temperature, and whether a door is locked. It is not a model of an appliance and it never invents one: it holds only what a sensor or a person has written, and an unset reading says so rather than guessing.',
 			'A sensor or a person writes one reading through POST /manager/home/laundry (state dry, wet or damp), POST /manager/home/room_climate (room, temperature and optional unit C or F) or POST /manager/home/door (door, locked 1 or 0). The matching GET reads it back as JSON. Each room and door keeps its own key, so a second room does not replace the first.',
-			'Ask the Guide "is the laundry dry", "what\'s the temperature in the living room" or "is the front door locked". With no reading the laundry says there is no state yet and the door says it does not know; a room with no reading is left to the Guide rather than answered with a temperature the house does not have. The security padlock reports this screen\'s own lock, not the front door, so it is not used as a door reading.'
+			'Ask the Guide "is the laundry dry", "what\'s the temperature in the living room" or "is the front door locked". With no reading the laundry says there is no state yet and the door says it does not know; a room with no reading is left to the Guide rather than answered with a temperature the house does not have. The security padlock reports this screen\'s own lock, not the front door, so it is not used as a door reading.',
+			'The phone\'s own sensors are read through the device bridge and kept as one sensors document: light, proximity, pressure, the step counter and, where the phone has them, temperature and humidity. GET /manager/home/sensors samples when that document is more than a minute old and reads back its environment, presence and activity; POST /manager/home/sensors accepts a phone\'s push or samples now. A phone\'s ambient-temperature sensor often reports the battery\'s temperature rather than the room\'s, so that value is kept as the phone\'s own temperature; it is written into a room\'s climate only when the sensor names itself as a room sensor and POST /manager/home/sensors/room has named the room. With no room set the temperature stays in the sensors document and the house does not guess a room.'
 		],
 		related => [ 'phone', 'clothesline', 'market' ]
 	};
