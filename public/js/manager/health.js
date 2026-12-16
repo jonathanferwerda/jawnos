@@ -3519,22 +3519,45 @@ function healthZoomRegionForView(regionId, view) {
 	return regionId;
 }
 
+// The close-up menu groups regions by the body part they belong to: each
+// part is its own accordion, its close-ups and subtypes inside it. A
+// native select proved unreliable in the desktop shell (it offered only
+// Whole body), so the menu is built from buttons instead.
+var healthZoomGroups = [
+	{ label: 'Head', ids: ['head', 'eye_left', 'eye_right', 'mouth', 'ear_left', 'ear_right', 'nose', 'brain'] },
+	{ label: 'Torso', ids: ['torso_front', 'torso_back', 'inside_chest'] },
+	{ label: 'Belly', ids: ['inside_belly'] },
+	{ label: 'Pelvis', ids: ['pelvis', 'inside_pelvis'] },
+	{ label: 'Arm', ids: ['arm_left', 'arm_right'] },
+	{ label: 'Hand', ids: ['hand_left', 'hand_right'] },
+	{ label: 'Leg', ids: ['leg_left', 'leg_right'] },
+	{ label: 'Foot', ids: ['foot_left', 'foot_right'] },
+	{ label: 'Skin', ids: ['skin'] }
+];
+
 function healthZoomPickerInit(win) {
-	var sel = healthSelect(win, '#health_zoom_pick');
-	if (!sel.length || sel.data('health_built')) { return; }
-	var group = function(label, order) {
-		var out = '<optgroup label="' + healthT(label) + '">';
-		for (var i = 0; i < order.length; i++) {
-			var r = healthDetailRegions[order[i]];
-			if (r) { out += '<option value="' + order[i] + '">' + healthT(r.label) + '</option>'; }
-		}
-		return out + '</optgroup>';
+	var menu = healthSelect(win, '#health_zoom_menu');
+	if (!menu.length || menu.data('health_built')) { return; }
+	var item = function(id, label) {
+		return '<button type="button" class="health_zoom_item" data-zoom-to="' + id + '">' + healthT(label) + '</button>';
 	};
-	var html = '<option value="">' + healthT('Whole body') + '</option>';
-	html += group('Close-ups', healthDetailOrder);
-	html += group('Deeper close-ups', healthDetailDeepOrder);
-	html += group('Inside the body', healthDetailInsideOrder);
-	sel.html(html).data('health_built', 1);
+	var html = item('', healthT('Whole body'));
+	for (var g = 0; g < healthZoomGroups.length; g++) {
+		var group = healthZoomGroups[g];
+		html += '<details class="health_zoom_group"><summary>' + healthT(group.label) + '</summary>';
+		for (var i = 0; i < group.ids.length; i++) {
+			var r = healthDetailRegions[group.ids[i]];
+			if (r) { html += item(group.ids[i], r.label); }
+		}
+		html += '</details>';
+	}
+	menu.html(html).data('health_built', 1);
+}
+
+function healthZoomMenuHide(win) {
+	var menu = healthSelect(win, '#health_zoom_menu');
+	if (menu.length) { menu.attr('hidden', 'hidden'); }
+	healthSelect(win, '#health_zoom_pick').attr('aria-expanded', 'false');
 }
 
 // Put the stage hint back to what the current zoom means. A hover replaces it
@@ -3559,8 +3582,18 @@ function healthZoomSync(win) {
 	var w = healthWind(win);
 	var st = healthState(w) || healthScratchState();
 	if (st.healthZoom && !healthDetailRegions[st.healthZoom]) { st.healthZoom = ''; }
-	var sel = healthSelect(w, '#health_zoom_pick');
-	if (sel.length) { sel.val(st.healthZoom || ''); }
+	var pick = healthSelect(w, '#health_zoom_pick');
+	if (pick.length) {
+		var region = st.healthZoom ? healthDetailRegions[st.healthZoom] : null;
+		pick.text(region ? healthT(region.label) : healthT('Whole body'));
+	}
+	var menu = healthSelect(w, '#health_zoom_menu');
+	if (menu.length) {
+		menu.find('.health_zoom_item').each(function() {
+			var on = ($(this).attr('data-zoom-to') || '') === (st.healthZoom || '');
+			$(this).toggleClass('health_zoom_item_on', on).attr('aria-current', on ? 'true' : 'false');
+		});
+	}
 	var back = healthSelect(w, '#health_zoom_back');
 	if (back.length) {
 		if (st.healthZoom) { back.removeAttr('hidden'); }
@@ -3938,8 +3971,35 @@ $(document).on('change', '#health_layer_pick', function() {
 
 // Choosing a part from the picker opens it close up; the same picker with
 // Whole body returns to the outline. Zoom out backs up one level.
-$(document).on('change', '#health_zoom_pick', function() {
-	healthZoomTo($(this).val() || '', healthWindowFor(this));
+// The close-up menu button toggles its accordion panel; choosing an
+// item zooms to that region and closes the menu.
+$(document).on('click', '#health_zoom_pick', function() {
+	var win = healthWindowFor(this);
+	var menu = healthSelect(win, '#health_zoom_menu');
+	if (!menu.length) { return; }
+	var open = menu.attr('hidden') ? false : true;
+	if (open) {
+		healthZoomMenuHide(win);
+	} else {
+		menu.removeAttr('hidden');
+		$(this).attr('aria-expanded', 'true');
+	}
+});
+
+$(document).on('click', '#health_zoom_menu [data-zoom-to]', function() {
+	var win = healthWindowFor(this);
+	healthZoomTo($(this).attr('data-zoom-to') || '', win);
+	healthZoomMenuHide(win);
+});
+
+$(document).on('click', function(e) {
+	if ($(e.target).closest('.health_zoom_wrap').length) { return; }
+	$('.wind[app="health"]').each(function() { healthZoomMenuHide(this); });
+});
+
+$(document).on('keydown', function(e) {
+	if (e.key !== 'Escape' && e.which !== 27) { return; }
+	$('.wind[app="health"]').each(function() { healthZoomMenuHide(this); });
 });
 
 $(document).on('click', '#health_zoom_back', function() {

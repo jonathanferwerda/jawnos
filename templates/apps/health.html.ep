@@ -425,6 +425,23 @@
 	border: 1px solid var(--line, rgba(0,0,0,0.3)); background: var(--panel-2);
 	color: inherit; max-width: 130px;
 }
+#health .health_zoom_wrap { position: relative; }
+#health .health_zoom_menu {
+	position: absolute; right: 0; top: calc(100% + 4px); z-index: 8;
+	width: 230px; max-height: 52vh; overflow-y: auto; padding: 6px;
+	border-radius: 10px; border: 1px solid var(--line, rgba(0,0,0,0.3));
+	background: var(--panel-2); color: inherit; box-shadow: 0 6px 20px rgba(0,0,0,0.28);
+	text-align: left;
+}
+#health .health_zoom_menu[hidden] { display: none; }
+#health .health_zoom_group > summary { cursor: var(--jawnos-cursor-pointer, pointer); font-size: 12px; font-weight: 700; padding: 5px 4px 2px; }
+#health .health_zoom_item {
+	display: block; width: 100%; box-sizing: border-box; text-align: left;
+	font: inherit; font-size: 12px; padding: 4px 8px; border: 0; border-radius: 6px;
+	background: transparent; color: inherit; cursor: var(--jawnos-cursor-pointer, pointer);
+}
+#health .health_zoom_item:hover, #health .health_zoom_item:focus { background: rgba(43,102,102,0.18); }
+#health .health_zoom_item_on { font-weight: 700; background: rgba(43,102,102,0.22); }
 #health .health_zoom_pick {
 	font: inherit; font-size: 12px; padding: 2px 6px; border-radius: 999px;
 	border: 1px solid var(--line, rgba(0,0,0,0.3)); background: var(--panel-2);
@@ -517,9 +534,10 @@
 		<svg id="health_body" viewBox="0 0 220 460" preserveAspectRatio="xMidYMid meet" aria-label="<%= &subs::ui('Body') %>"></svg>
 		<button type="button" id="health_zoom_back" class="health_chip health_zoom_back" hidden><%= &subs::ui('Zoom out') %></button>
 		<div class="health_view_chips">
-			<select id="health_zoom_pick" class="health_zoom_pick" aria-label="<%= &subs::ui('Zoom in on a body part') %>">
-				<option value=""><%= &subs::ui('Whole body') %></option>
-			</select>
+			<div class="health_zoom_wrap">
+				<button type="button" id="health_zoom_pick" class="health_zoom_pick" aria-haspopup="true" aria-expanded="false" aria-label="<%= &subs::ui('Zoom in on a body part') %>"><%= &subs::ui('Whole body') %></button>
+				<div id="health_zoom_menu" class="health_zoom_menu" hidden></div>
+			</div>
 			<button type="button" class="health_chip health_chip_on" data-view="front"><%= &subs::ui('Front') %></button>
 			<button type="button" class="health_chip" data-view="back"><%= &subs::ui('Back') %></button>
 			<select id="health_layer_pick" class="health_layer_pick" aria-label="<%= &subs::ui('Body layer') %>">
