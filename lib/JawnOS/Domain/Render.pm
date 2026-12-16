@@ -490,6 +490,9 @@ sub signatorial_identity_mirror {
 
 sub signatorial_identity_write {
 	my $id = shift;
+	$id = '' unless defined $id;
+	$id =~ s/\A\s+|\s+\z//g;
+	return $id unless length $id;
 	for my $file ( &signatorial_identity_file(), &signatorial_identity_mirror() ) {
 		next unless defined $file && length $file;
 		if (open my $fh, '>', $file) {
@@ -515,8 +518,8 @@ sub signatorial_designer {
 	for my $file ( @identity_files ) {
 		next unless defined $file && length $file && -e $file;
 		my $id = &_slurp_or_empty($file);
-		chomp $id;
-		if ($id =~ /^[0-9a-f]{16,64}$/i) {
+		$id =~ s/\A\s+|\s+\z//g;
+		if ($id =~ /^[0-9a-f]{16,64}\z/i) {
 			$gb::signatorial = lc $id;
 			# heal the other copy if it is missing (a wrong HOME, a new mirror)
 			&signatorial_identity_write($gb::signatorial);
@@ -540,7 +543,8 @@ sub signatorial_designer {
 			)->hash;
 		};
 		my $mine = ($row && $row->{'signatorial'}) ? lc $row->{'signatorial'} : '';
-		if ($mine =~ /^[0-9a-f]{16,64}$/) {
+		$mine =~ s/\A\s+|\s+\z//g;
+		if ($mine =~ /^[0-9a-f]{16,64}\z/) {
 			&signatorial_identity_write($mine);
 			$gb::signatorial = $mine;
 			return $gb::signatorial;
@@ -567,7 +571,8 @@ sub signatorial_designer {
 	my $stored;
 	for my $candidate ( @{$candidates} ) {
 		my $id = $candidate->{'device'} || '';
-		next unless $id =~ /^[0-9a-f]{16,64}$/i;
+		$id =~ s/\A\s+|\s+\z//g;
+		next unless $id =~ /^[0-9a-f]{16,64}\z/i;
 		$id = lc $id;
 		my $vault = eval {
 			&db_query(

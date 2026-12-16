@@ -23,7 +23,7 @@
 				localStorage.setItem('browser_tab', '<%= $browser_tab %>');
 			}
 			var device = "<%= $device %>";
-			var signatorial = "<%= $signatorial %>";
+			var signatorial = <%== encode_json($signatorial // '') %>;
 			// Health's Guide pill: may the characters dress for the house's
 			// weather? The switch is house-wide; persona_face.js asks
 			// /manager/weather/guide for the garment when it is on.
