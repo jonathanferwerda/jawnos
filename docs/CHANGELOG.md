@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-16
 
+- v0.1.6217 - downloads: the app release names 0.118.486 (jawnos-app-1484-0.118.486.apk)
 - v0.1.6216 - navigation: accept still GPS heartbeats in native_location
 - v0.1.6215 - configure: add Accessibility tab for phone sensors and service controls
 - v0.1.6214 - manager: trim and JSON-escape the signatorial in the boot script
