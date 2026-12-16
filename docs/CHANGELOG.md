@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-16
 
+- v0.1.6204 - downloads: the app release names 0.118.475 (jawnos-app-1473-0.118.475.apk)
 - v0.1.6203 - downloads: the app release names 0.118.474 (jawnos-app-1472-0.118.474.apk)
 - v0.1.6202 - downloads: the app release names 0.118.473 (jawnos-app-1471-0.118.473.apk)
 - v0.1.6201 - accessibility pill: align Android clamps, bridge timeout, screenshot probe option
