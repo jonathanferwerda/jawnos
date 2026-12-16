@@ -1819,6 +1819,41 @@ function thejawnBubbleGrowInput(input) {
 
 var thejawnBubbleChatOpen = false;
 var thejawnBubbleChatSeq = 0;
+/* The last exchange, kept so closing and reopening the bubble brings the
+   same conversation back instead of a fresh greeting. The thread above
+   carries the words to the Guide; this pair is what the bubble shows. */
+var thejawnBubbleLastReplyText = '';
+var thejawnBubbleLastRestored = false;
+var THEJAWN_BUBBLE_LAST_KEY = 'jawnos.tjawn.bubble.last';
+
+function thejawnBubbleRememberLast() {
+	try {
+		if (typeof localStorage == 'undefined') { return; }
+		localStorage.setItem(THEJAWN_BUBBLE_LAST_KEY, JSON.stringify({
+			you: thejawnBubbleLastSaid(),
+			reply: thejawnBubbleLastReplyText
+		}));
+	} catch (e) { /* private mode etc: in-memory thread still persists */ }
+}
+
+function thejawnBubbleRestoreLast() {
+	if (thejawnBubbleLastRestored) { return; }
+	thejawnBubbleLastRestored = true;
+	try {
+		if (typeof localStorage == 'undefined') { return; }
+		var saved = JSON.parse(localStorage.getItem(THEJAWN_BUBBLE_LAST_KEY) || 'null');
+		if (!saved) { return; }
+		if (saved.you && typeof thejawnBubbleThread == 'object' && !thejawnBubbleThread.length) {
+			thejawnBubbleThread.push({ role: 'user', content: String(saved.you) });
+		}
+		if (saved.reply) {
+			thejawnBubbleLastReplyText = String(saved.reply);
+			if (typeof thejawnBubbleThread == 'object' && !thejawnBubbleThread.length) {
+				thejawnBubbleThread.push({ role: 'assistant', content: String(saved.reply) });
+			}
+		}
+	} catch (e) { /* a stale save must not break the bubble */ }
+}
 
 /* Clear the in-place chat so the next bubble is an initiative line or a
    greeting. A pending answer is invalidated with the sequence. */
@@ -1860,13 +1895,25 @@ function thejawnBubbleLastSaid() {
 function thejawnBubbleRenderTurns() {
 	var bubble = thejawnBubbleEl();
 	if (!bubble.length) { return; }
+	thejawnBubbleRestoreLast();
 	var said = thejawnBubbleLastSaid();
 	if (said) { bubble.find('.thejawn_bubble_chat .thejawn_bubble_you').text(said); }
+	var reply = thejawnBubbleLastReplyText;
+	if (!reply) {
+		for (var i = thejawnBubbleThread.length - 1; i >= 0; i--) {
+			var m = thejawnBubbleThread[i] || {};
+			var c = String(m.content || '');
+			if (m.role === 'assistant' && c && c.charAt(0) !== '{') { reply = c; break; }
+		}
+	}
+	if (reply) { bubble.find('.thejawn_bubble_chat .thejawn_bubble_reply').text(reply); }
 }
 
 function thejawnBubbleChatReply(text) {
 	var bubble = thejawnBubbleEl();
 	if (!bubble.length) { return; }
+	thejawnBubbleLastReplyText = String(text || '');
+	thejawnBubbleRememberLast();
 	var chat = bubble.find('.thejawn_bubble_chat');
 	chat.find('.thejawn_bubble_reply').text(String(text || ''));
 	var said = thejawnBubbleLastSaid();
@@ -2364,6 +2411,29 @@ function thejawnCompanionAdoptCharacter(data) {
    greeting when one lands; the poll never hides a local greeting.
    Hiding by click is remembered for this screen, so the next poll does
    not resurrect it. */
+/* Reopen the same exchange the person closed, if there is one: the last
+   pair comes back in chat mode instead of a fresh canned greeting. */
+function thejawnBubbleShowAgain(focusInput) {
+	var el = thejawnBubbleEl();
+	if (!el.length) { return false; }
+	thejawnBubbleRestoreLast();
+	if (!thejawnBubbleLastSaid() && !thejawnBubbleLastReplyText) { return false; }
+	thejawnBubbleShownId = '';
+	thejawnBubbleHiddenId = '';
+	el.attr('data-kind', 'local');
+	el.attr('data-bubble-id', '');
+	thejawnBubbleChatShow(el);
+	el.removeAttr('hidden');
+	thejawnBubbleGrowInput(el.find('.thejawn_bubble_input').first());
+	thejawnBubblePlace(thejawnCompanionEl());
+	thejawnCompanionRefreshAttentive();
+	if (focusInput) {
+		el.find('.thejawn_bubble_input').first().focus();
+		thejawnBubbleSettle();
+	}
+	return true;
+}
+
 function thejawnBubbleToggle() {
 	var el = thejawnBubbleEl();
 	if (el.length && !el.attr('hidden')) {
@@ -2372,6 +2442,7 @@ function thejawnBubbleToggle() {
 		thejawnBubbleHide(true);
 		return;
 	}
+	if (thejawnBubbleShowAgain(true)) { return; }
 	thejawnBubbleShowLocal(thejawnGreetingPick(thejawnCompanionPersonaState()), true);
 }
 
@@ -2496,6 +2567,21 @@ function thejawnPresenceBeat() {
 	}
 }
 
+/* The line already waiting when this page loaded stays waiting: loading
+   the page must not pop the bubble up unasked. Only a bubble first seen by
+   a later poll arrived while the person was here. The first poll's id (or
+   its absence) is the baseline. Pure apart from that baseline. */
+var thejawnBubbleAtLoadId = null;
+
+function thejawnBubbleArrivedAfterLoad(bubble) {
+	var id = String((bubble && bubble.id) || '');
+	if (thejawnBubbleAtLoadId === null) {
+		thejawnBubbleAtLoadId = id;
+		return false;
+	}
+	return !!id && id !== thejawnBubbleAtLoadId;
+}
+
 function thejawnBubblePoll() {
 	$.ajax({
 		url: '/manager/thejawn/bubble',
@@ -2503,12 +2589,15 @@ function thejawnBubblePoll() {
 		dataType: 'json',
 		success: function (r) {
 			if (r && r.bubble && !thejawnBubbleCharacterStale(r.bubble, thejawnCompanionCharacterId())) {
-				if (!thejawnBubbleChatOpen) {
+				if (!thejawnBubbleChatOpen && thejawnBubbleArrivedAfterLoad(r.bubble)) {
 					thejawnBubbleMaybeSpeak(r.bubble);
 					thejawnBubbleShow(r.bubble);
 				}
 			}
 			else {
+				/* First poll with nothing pending still sets the at-load
+				   baseline, so the next line to arrive can show. */
+				thejawnBubbleArrivedAfterLoad(null);
 				/* No server line pending: settle nothing, and never hide a
 				   locally shown canned greeting for that. */
 				var el = thejawnBubbleEl();

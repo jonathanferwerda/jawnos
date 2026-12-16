@@ -64,6 +64,12 @@ eq(sandbox.thejawnBubblePollDelay(true, false), 5000, 'a live conversation polls
 eq(sandbox.thejawnBubblePollDelay(false, true), 5000, 'a visible bubble polls every five seconds');
 eq(sandbox.thejawnBubblePollDelay(true, true), 5000, 'both stay at five seconds');
 eq(sandbox.thejawnBubblePollDelay(undefined, undefined), 60000, 'unknown state polls lazily');
+eq(typeof sandbox.thejawnBubbleArrivedAfterLoad, 'function', 'the at-load bubble baseline helper loaded');
+eq(sandbox.thejawnBubbleArrivedAfterLoad({id: 'old'}), false, 'a bubble already waiting at load does not show');
+eq(sandbox.thejawnBubbleArrivedAfterLoad({id: 'old'}), false, 'the same waiting bubble stays down on later polls');
+eq(sandbox.thejawnBubbleArrivedAfterLoad({id: 'new'}), true, 'a bubble arriving after load shows');
+eq(sandbox.thejawnBubbleArrivedAfterLoad(null), false, 'a poll with no bubble does not show');
+eq(sandbox.thejawnBubbleArrivedAfterLoad({id: 'new'}), true, 'the arrived bubble still counts after an empty poll');
 if (bad.length) { console.log(bad.join('\n')); process.exit(1); }
 console.log('ok');
 JS

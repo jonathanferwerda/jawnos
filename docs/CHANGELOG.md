@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-16
 
+- v0.1.6129 - thejawn bubble: no pop-up on page load, last exchange persisted
 - v0.1.6128 - downloads: the app release names 0.118.449 (jawnos-app-1447-0.118.449.apk)
 - v0.1.6127 - Music video pause still: hold the frame over #video on pause
 - v0.1.6126 - desktop Jawn: the speech bubble Ask entry accepts typing

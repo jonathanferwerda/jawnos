@@ -106,5 +106,10 @@ like($companion, qr{function thejawnGreetingPick}, 'the opener is picked locally
 like($companion, qr{thejawnBubbleShowLocal\(thejawnGreetingPick}, 'opening the bubble shows the canned greeting at once');
 like($companion, qr{Opening shows a canned greeting at once}, 'opening the bubble fetches nothing');
 like($companion, qr{data-kind.{0,8}local}, 'the poll never hides a local canned greeting');
+like($companion, qr{function thejawnBubbleArrivedAfterLoad}, 'a bubble waiting at page load does not pop up');
+like($companion, qr{function thejawnBubbleShowAgain}, 'reopening the bubble brings the last exchange back');
+like($companion, qr{THEJAWN_BUBBLE_LAST_KEY}, 'the last exchange is kept across a page reload');
+like($companion, qr{thejawnBubbleLastReplyText}, 'his last reply is kept beside the thread');
+like($companion, qr{if \(thejawnBubbleShowAgain\(true\)\)}, 'a tap reopens the conversation before a fresh greeting');
 
 done_testing();
