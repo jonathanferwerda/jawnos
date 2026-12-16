@@ -116,7 +116,7 @@ is($semi_sb->{face}{mouth}{cy} + 0, 83.17, 'its mouth lens centre sits on the pa
 unlike(join(' ', map { ref $_ ? '' : ($_ // '') } values %{$semi_sb->{clothes}}, $semi_sb->{decor} // '', $semi_sb->{face}{mouth}{layer} // ''), qr{strawbeery/(?![^']*semi-realistic)},
 	'the semi-realistic data points at no cartoon layer');
 my $sb_cartoon = subs::guide_character_data('strawbeery', 'cartoon');
-like($sb_cartoon->{decor} // '', qr{/images/characters/strawbeery/base\.png}, 'the cartoon data keeps its own base layer');
+like($sb_cartoon->{body_path} || '', qr/\A\s*M\b/, 'her cartoon is the restored vector rig, like the rest of the cast');
 
 # --- Jawn: vector cartoon face, raster semi-realistic face -------------------
 ok(-f "$root/templates/persona/face_semi_realistic.html.ep", 'Jawn semi-realistic template ships');

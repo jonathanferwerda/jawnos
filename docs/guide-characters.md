@@ -101,8 +101,10 @@ anyone but Strawbeery. The vector files are restored as `cartoon` (with
 today's voice and role text kept, and a `frame_inset` measured from each
 body path), and the raster paintings moved under `semi-realistic/`
 unchanged, so Cartoon and Semi-realistic once again draw different
-paintings for the whole cast. Strawbeery is the exception that proves
-it: her cartoon file is her own raster painting, kept as it was. Jawn
+paintings for the whole cast. Strawbeery follows the same split: her
+cartoon is the restored vector rig, and her semi-realistic slot keeps
+the realistic painting from her pilot set (the raster painting that
+was her cartoon file until this restore is retired to history). Jawn
 follows the same split - vector face for Cartoon, the raster face for
 Semi-realistic - after generated repaints of his exact logo shape were
 attempted and rejected for reading rigid beside the cartoon (their
