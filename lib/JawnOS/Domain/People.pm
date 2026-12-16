@@ -850,11 +850,14 @@ sub mail_sender_picture {
 					my $outfit = (defined $clothes->{$default} && !ref $clothes->{$default}) ? $clothes->{$default} : '';
 					# The cast is painted (raster): the mini is the painted base with
 					# the default outfit over it, same viewBox and box as the full rig.
+					# The base is the bottom layer the outfit and decor sit on, so it
+					# comes first; without it the mini drew the clothes on nothing.
+					my $base = "<image href='/images/characters/" . $id . "/base.png' x='0' y='0' width='200' height='240'/>";
 					$face_html = '<svg class="thejawn-face thejawn_face_mini" viewBox="0 0 200 240" preserveAspectRatio="xMidYMin slice"'
 						. ' role="img" aria-label="' . $name . '" data-mood="calm" data-character="' . $id . '"'
 						. ' data-style="raster"'
 						. ' xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">'
-						. $decor_back . $decor . $outfit
+						. $base . $decor_back . $decor . $outfit
 						. '</svg>';
 				}
 			}

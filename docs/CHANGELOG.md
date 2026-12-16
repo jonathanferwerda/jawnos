@@ -5,6 +5,8 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-16
 
+- v0.1.6240 - pen: the cast mini draws its painted base again
+- rotation: a marker the sync handed back is not work
 - v0.1.6239 - rotation: a pulled key is not a rotation
 - v0.1.6238 - LoRa: a console bench harness, and a damaged FAT no longer hangs the boot
 - v0.1.6237 - downloads: the app release names 0.118.488 (jawnos-app-1486-0.118.488.apk)
