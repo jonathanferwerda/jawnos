@@ -671,6 +671,16 @@ class FloatingJawn:
         self.bubble_timer = 0
         self.bubble_voice = False
         self._bubble_typing = False
+        # Bubble Ask turns: a generation per typed question (a late reply
+        # to a superseded one is dropped, never painted), its watchdog,
+        # the last settled exchange for follow-up context, and the
+        # one-shot voice ask (empty entry) waiting on the wake listener.
+        self.bubble_generation = 0
+        self.bubble_watchdog = 0
+        self.bubble_last_you = ""
+        self.bubble_last_reply = ""
+        self.bubble_oneshot = False
+        self.bubble_oneshot_timer = 0
         # The unsolicited server line on show, for verdict acks: its id while
         # verdicts ride it, its text, the first-fetch baseline stamp, and the
         # id last closed by hand so a poll does not resurrect it.
@@ -900,6 +910,7 @@ class FloatingJawn:
         self.bubble_ask = Gtk.Button(label="Ask")
         self.bubble_ask.set_name("jawn_bubble_ask")
         self.bubble_ask.set_relief(Gtk.ReliefStyle.NONE)
+        self.bubble_ask.set_tooltip_text("Ask by voice, or send what is typed")
         self.bubble_ask.connect("clicked", self._bubble_ask)
         self.bubble_input_row = Gtk.Box(
             orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
@@ -2280,27 +2291,37 @@ class FloatingJawn:
         self.show_bubble("This is the number 1 position.")
 
     def _toggle_listening(self):
+        # Off the UI thread: the wake post can take seconds on a waking
+        # manager, and a double tap must not freeze the widget meanwhile.
         action = "disable" if self.listening else "enable"
-        result = None
-        try:
-            result = self.client.post_form("/manager/sound/wake",
-                                           {"action": action})
-        except Exception:
-            result = None
-        result = result if isinstance(result, dict) else {}
-        if result.get("ok"):
-            wake = result.get("wake") if isinstance(result.get("wake"), dict) else {}
-            listening = bool(wake.get("listening"))
-            self.set_state(listening, bool(wake.get("capturing")),
-                           bool(wake.get("busy")))
-            if listening:
-                self.show_bubble('Listening for \u201c%s\u201d.' % self.mode_label,
-                                 voice=True)
-            else:
-                self.show_bubble("I am not listening.")
-        else:
-            self.show_bubble(str(result.get("error")
-                                 or "I could not change the listener."))
+
+        def work():
+            try:
+                result = self.client.post_form("/manager/sound/wake",
+                                               {"action": action})
+            except Exception:
+                result = None
+            result = result if isinstance(result, dict) else {}
+
+            def write():
+                if result.get("ok"):
+                    wake = result.get("wake") if isinstance(result.get("wake"), dict) else {}
+                    listening = bool(wake.get("listening"))
+                    self.set_state(listening, bool(wake.get("capturing")),
+                                   bool(wake.get("busy")))
+                    if listening:
+                        self.show_bubble('Listening for \u201c%s\u201d.' % self.mode_label,
+                                         voice=True)
+                    else:
+                        self.bubble_oneshot = False
+                        self.show_bubble("I am not listening.")
+                else:
+                    self.bubble_oneshot = False
+                    self.show_bubble(str(result.get("error")
+                                         or "I could not change the listener."))
+                return False
+            GLib.idle_add(write)
+        threading.Thread(target=work, daemon=True).start()
 
     def _manager_url(self):
         try:
@@ -2819,6 +2840,7 @@ class FloatingJawn:
         except Exception:
             said = ""
         if not said:
+            self._bubble_ask_voice()
             return
         self.bubble_input.set_text("")
         # Engaged in chat now: the unsolicited idle clock must not fire.
@@ -2839,26 +2861,106 @@ class FloatingJawn:
         GLib.idle_add(self._grab_bubble_input)
         self._ask_guide(said)
 
+    def _bubble_ask_voice(self):
+        """Ask with the entry empty: a one-shot listen, like the panel's.
+
+        Arms the wake listener for a single question (say the wake word,
+        then ask); the reply lands in the chat bubble and the listener
+        goes back down. While already listening, Ask stops it. The
+        double tap remains the conversational form that stays armed."""
+        if self.listening:
+            self.bubble_oneshot = False
+            if self.bubble_oneshot_timer:
+                GLib.source_remove(self.bubble_oneshot_timer)
+                self.bubble_oneshot_timer = 0
+            self._toggle_listening()
+            return
+        self.bubble_oneshot = True
+        self._toggle_listening()
+        if self.bubble_oneshot_timer:
+            GLib.source_remove(self.bubble_oneshot_timer)
+        self.bubble_oneshot_timer = GLib.timeout_add_seconds(
+            45, self._bubble_oneshot_timeout)
+
+    def _bubble_oneshot_timeout(self):
+        self.bubble_oneshot_timer = 0
+        if not self.bubble_oneshot:
+            return False
+        self.bubble_oneshot = False
+        if self.listening:
+            self._toggle_listening()
+        self.show_bubble("I did not hear a question.")
+        return False
+
+    def _bubble_guide_watchdog(self, generation):
+        self.bubble_watchdog = 0
+        if generation != self.bubble_generation:
+            return False
+        # The reply never landed (the write path cancels this timer):
+        # end the turn in words instead of leaving Thinking… standing.
+        self.set_chat_turns(
+            you=self.bubble_you.get_text(),
+            reply="The Guide is taking too long. Ask again, or tap \u2922 "
+                  "to open the conversation.")
+        self.bubble_chat.show()
+        self.bubble_voice = False
+        self._sync_bubble_parts()
+        if self.bubble.get_visible():
+            self._queue_canvas()
+        return False
+
     def _ask_guide(self, said):
+        # A new question supersedes the thinking one: the generation makes
+        # the old reply drop instead of painting over this question (and
+        # the old watchdog go quiet with it).
+        self.bubble_generation += 1
+        generation = self.bubble_generation
+        if self.bubble_watchdog:
+            GLib.source_remove(self.bubble_watchdog)
+        self.bubble_watchdog = GLib.timeout_add_seconds(
+            60, self._bubble_guide_watchdog, generation)
+        messages = []
+        prev_you = getattr(self, "bubble_last_you", "") or ""
+        prev_reply = getattr(self, "bubble_last_reply", "") or ""
+        if prev_you and prev_reply and "Thinking" not in prev_reply:
+            messages.append({"role": "user", "content": prev_you})
+            messages.append({"role": "assistant", "content": prev_reply})
+        messages.append({"role": "user", "content": said})
+
         def work():
             try:
                 data = self.client.post_form(
                     "/manager/help/act",
                     {"question": said,
-                     "transcript": json.dumps([{"role": "user", "content": said}]),
+                     "transcript": json.dumps(messages),
                      "conversation": "thejawn_desktop",
-                     "context": "{}"})
+                     "context": "{}"},
+                    timeout=90)
             except Exception as exc:
                 self.last_error = str(exc)
                 data = None
             text = ""
             if isinstance(data, dict):
                 action = data.get("action") if isinstance(data.get("action"), dict) else {}
-                text = str(action.get("text") or data.get("text") or data.get("reply") or "")
+                text = str(action.get("text") or data.get("text")
+                           or data.get("reply") or "")
+                if not text and data.get("error"):
+                    text = str(data.get("error"))
+                verb = str(action.get("action") or "")
+                if not text and verb and verb not in ("say", "ask", "done"):
+                    text = ("I can do that in the Guide chat \u2014 tap "
+                            "\u2922 to open it.")
             if not text:
                 text = "I could not answer that just now."
 
             def write():
+                if generation != self.bubble_generation:
+                    return False
+                if self.bubble_watchdog:
+                    GLib.source_remove(self.bubble_watchdog)
+                    self.bubble_watchdog = 0
+                self.bubble_last_you = said
+                self.bubble_last_reply = text
                 self.last_reply = text
                 self.set_chat_turns(you=said, reply=text)
                 self.bubble_chat.show()
@@ -2885,6 +2987,12 @@ class FloatingJawn:
 
     def _hide_bubble(self):
         self.bubble_timer = 0
+        # Closing the bubble ends a one-shot voice ask's claim on it; the
+        # listener itself is stopped by the close button's toggle above.
+        self.bubble_oneshot = False
+        if getattr(self, "bubble_oneshot_timer", 0):
+            GLib.source_remove(self.bubble_oneshot_timer)
+            self.bubble_oneshot_timer = 0
         # A line closed by hand (or timed out) is not resurrected by the poll.
         if getattr(self, "bubble_verdict_id", ""):
             self.bubble_dismissed_id = self.bubble_verdict_id
@@ -2995,6 +3103,25 @@ class FloatingJawn:
             text = "Heard: " + heard
         elif error and error != self.last_error:
             text = error
+        if (text and reply and reply != self.last_reply
+                and getattr(self, "bubble_oneshot", False)
+                and not capturing and self.state_loaded):
+            # The one-shot voice ask landed: paint the pair in the chat
+            # bubble and put the listener back down.
+            self.bubble_oneshot = False
+            if self.bubble_oneshot_timer:
+                GLib.source_remove(self.bubble_oneshot_timer)
+                self.bubble_oneshot_timer = 0
+            self.bubble_voice = False
+            self.bubble_text.hide()
+            self.set_chat_turns(you=heard, reply=reply, new_turn=True)
+            self.bubble_chat.show()
+            self._sync_bubble_parts()
+            self.bubble.show()
+            self._queue_canvas()
+            if listening:
+                self._toggle_listening()
+            text = ""
         if text and not capturing and self.state_loaded:
             self.show_bubble(text, voice=bool(listening))
         self.last_heard = heard
