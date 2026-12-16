@@ -314,7 +314,10 @@ sub engine_command {
 # the engine's own way of saying it is ready for another command.
 sub engine_answers {
 	my ($path) = @_;
-	my $reply = engine_command($path, { cmd => 'status' });
+	# `probe` keeps this health check from renewing the engine's capture
+	# lease: the supervisor polls every few seconds, and counting that as use
+	# would hold a plan's input captures open for the engine's whole life.
+	my $reply = engine_command($path, { cmd => 'status', probe => 1 });
 	return 0 unless $reply && $reply->{'ok'};
 	return $reply;
 }
@@ -1974,7 +1977,8 @@ while (!$stop) {
 		}
 		if (time >= $next_sync) {
 			$next_sync = time + $ADOPT_POLL;
-			my $reply = engine_command($socket, { cmd => 'status' });
+			# A probe, not use: see the capture lease in engine/src/socket.rs.
+			my $reply = engine_command($socket, { cmd => 'status', probe => 1 });
 			if ($reply && $reply->{'ok'}) {
 				sync_system_mix($reply);
 				follow_plan($reply);

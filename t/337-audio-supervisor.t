@@ -808,4 +808,16 @@ ENGINE
 }
 
 
+# A supervisor's status poll must not count as use of the engine: the engine
+# renews a plan's capture lease on every command except a probe, and this is the
+# flag that tells the two apart (see the lease in engine/src/socket.rs). Without
+# it the house's own health check would hold the input captures open forever.
+{
+	my $supervisor = read_text($audio);
+	my @status = ($supervisor =~ /engine_command\(\$\w+, \{ cmd => 'status'[^}]*\}\)/g);
+	ok(scalar @status >= 2, 'the supervisor asks the engine for status in more than one place');
+	is(scalar(grep { /probe => 1/ } @status), scalar(@status),
+		'every supervisor status poll is marked a probe, so no poll renews a capture lease');
+}
+
 done_testing();

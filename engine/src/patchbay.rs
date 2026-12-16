@@ -1280,7 +1280,24 @@ impl Patchbay {
         };
     }
 
+    /// A local input's capture has been stopped because the patch is idle.
+    /// The source stays declared and routed, so its fader, its inserts and its
+    /// place in the mix are still there and the next attach lands in the same
+    /// slot; until then every block pops silence for it. Unlike
+    /// `silence_input`, nothing is forgotten - the routes, the channel and the
+    /// summary are left exactly as they were - because this is a pause and not
+    /// a failure.
+    #[cfg_attr(not(feature = "alsa"), allow(dead_code))]
+    pub fn detach_input(&mut self, index: usize) {
+        let Some(source) = self.sources.get_mut(index) else {
+            return;
+        };
+        source.input = None;
+    }
+
     /// An input's capture could not start. Only that source is silenced: the
+    /// machine's ordinary audio and every other route keep playing, and the
+    /// source's id is named in `silent` so the status can say why.
     /// machine's ordinary audio and every other route keep playing, and the
     /// source's id is named in `silent` so the status can say why.
     #[cfg_attr(not(feature = "alsa"), allow(dead_code))]

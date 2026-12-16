@@ -217,6 +217,28 @@ const MAX_VALUE_DEPTH: usize = 4;
 /// gone. A reply is one short line, so this is generous.
 const SEND_RETRIES: usize = 2_000;
 
+/// When the lease clock started. Monotonic, not wall time: a clock jump must
+/// never keep a capture open for hours, nor close one that is in use.
+static LEASE_ORIGIN: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+
+/// Milliseconds since the lease clock started.
+fn lease_now_ms() -> u64 {
+    LEASE_ORIGIN
+        .get_or_init(std::time::Instant::now)
+        .elapsed()
+        .as_millis() as u64
+}
+
+/// The default `--capture-idle-ms`: ten quiet minutes, the same window the
+/// whisper and piper servers use before they stop.
+pub(crate) const CAPTURE_IDLE_DEFAULT_MS: u64 = 10 * 60 * 1000;
+
+/// Whether a plan's input captures should be open at `now`. `idle_ms` of zero
+/// is the old behaviour: a capture that never closes, whatever the lease says.
+fn captures_wanted(wanted_until: u64, now: u64, idle_ms: u64) -> bool {
+    idle_ms == 0 || now < wanted_until
+}
+
 /// The engine's shape for a take, plus where it listens.
 #[derive(Clone)]
 pub(crate) struct Config {
@@ -247,6 +269,11 @@ pub(crate) struct Config {
     /// The peer uplink, when `--serve --uplink ADDR` named one. `None` leaves
     /// every `peer` source pending; a peer source never opens its own port.
     pub uplink: Option<UplinkConfig>,
+    /// `--capture-idle-ms`: how long a plan's input captures stay open after
+    /// the last command that used the engine. Each one is a `parec` on the
+    /// source's node, parked for as long as the patch runs; while nobody is
+    /// playing it is pure wakeups. Zero keeps the old behaviour (never close).
+    pub capture_idle_ms: u64,
 }
 
 /// `--socket`, else `$JAWNOS_AUDIO_SOCKET`, else `$HOME/.president/audio.sock`.
@@ -1633,19 +1660,36 @@ impl Server {
             } else {
                 "off".to_string()
             },
+            captures: "pending".to_string(),
             levels: PatchLevels::default(),
             error: String::new(),
         }));
         let stop = Arc::new(AtomicBool::new(false));
         let alive = Arc::new(AtomicBool::new(true));
+        // A fresh lease: the `patch` command that got us here is the first use,
+        // so a plan's input captures open at once and close only after the
+        // engine has been quiet for `capture_idle_ms`.
+        let captures_wanted_until =
+            Arc::new(AtomicU64::new(lease_now_ms() + self.config.capture_idle_ms));
         let spawned = {
             let status = Arc::clone(&status);
             let stop = Arc::clone(&stop);
             let alive = Arc::clone(&alive);
+            let captures_wanted_until = Arc::clone(&captures_wanted_until);
             let config = self.config.clone();
             thread::Builder::new()
                 .name("jawn-audio-patch".to_string())
-                .spawn(move || run_patch_worker(config, patchbay, status, stop, alive, system_device))
+                .spawn(move || {
+                    run_patch_worker(
+                        config,
+                        patchbay,
+                        status,
+                        stop,
+                        alive,
+                        system_device,
+                        captures_wanted_until,
+                    )
+                })
         };
         match spawned {
             Ok(handle) => {
@@ -1663,6 +1707,7 @@ impl Server {
                     bus_ids,
                     tap,
                     alive,
+                    captures_wanted_until,
                 });
                 Ok(summary)
             }
@@ -1916,6 +1961,23 @@ impl Server {
             Some(Value::Str(command)) => command.as_str(),
             _ => return Action::Reply(error_line("unknown command")),
         };
+        // Every command but `quit` is somebody using the engine, so the patch's
+        // input captures stay open for `capture_idle_ms` after the last one.
+        // A `patch` that starts a plan takes a fresh lease of its own.
+        //
+        // A supervisor's liveness probe is not use: the house keeps one
+        // running and polls it every few seconds, so counting it would keep a
+        // capture open for as long as the engine lived (`probe: true` is what
+        // Audio.pl sends from its own health check).
+        let probe = matches!(get(&object, "probe"), Some(Value::Bool(true)));
+        if command != "quit" && !probe {
+            if let Some(session) = self.patch.as_ref() {
+                session.captures_wanted_until.store(
+                    lease_now_ms() + self.config.capture_idle_ms,
+                    Ordering::Relaxed,
+                );
+            }
+        }
         match command {
             "record" => Action::Reply(self.record(&object)),
             "play" => Action::Reply(self.play(&object)),
@@ -10172,6 +10234,11 @@ struct PatchStatus {
     /// `system_route` (`routed`/`fallback`), so a decoder that keeps the last
     /// duplicate cannot mistake the route for the capture state.
     system: String,
+    /// Whether the plan's input captures are open: `live` while they are,
+    /// `idle` once the lease has lapsed (the patch keeps playing and the
+    /// inputs stay silent until the next command), `pending` while one is
+    /// still being opened, `off` when the plan routes no local input at all.
+    captures: String,
     /// The peaks the patch rendered on its last block, per source, route,
     /// bus and sink. The worker rewrites them every block and `status`
     /// reports the latest, so a meter polling `status` sees real audio.
@@ -10215,6 +10282,11 @@ struct PatchSession {
     /// close its file with the frames that already exist instead of waiting
     /// for a producer that is gone.
     alive: Arc<AtomicBool>,
+    /// When the plan's input captures are wanted until, on the lease clock.
+    /// Every command but `quit` pushes it forward (see the `handle`
+    /// dispatcher), so the captures are open while somebody is using the
+    /// engine and close ten quiet minutes after the last thing that did.
+    captures_wanted_until: Arc<AtomicU64>,
 }
 
 impl PatchSession {
@@ -10266,12 +10338,13 @@ impl PatchSession {
 fn patch_line(status: &PatchStatus) -> String {
     let ok = status.state != State::Failed;
     format!(
-        "{{\"ok\":{},\"state\":\"{}\",\"frames\":{},\"xruns\":{},\"system\":\"{}\",{},{},\"error\":\"{}\"}}",
+        "{{\"ok\":{},\"state\":\"{}\",\"frames\":{},\"xruns\":{},\"system\":\"{}\",\"captures\":\"{}\",{},{},\"error\":\"{}\"}}",
         ok,
         status.state.name(),
         status.frames,
         status.xruns,
         jawn_audio::loopback::json_escape(&status.system),
+        jawn_audio::loopback::json_escape(&status.captures),
         status.summary.json(),
         status.levels.json(),
         jawn_audio::loopback::json_escape(&status.error)
@@ -10287,12 +10360,18 @@ fn run_patch_worker(
     stop: Arc<AtomicBool>,
     alive: Arc<AtomicBool>,
     system_device: Option<String>,
+    captures_wanted_until: Arc<AtomicU64>,
 ) {
     let outcome: Result<(u64, usize), String> = match config.backend {
         BackendKind::Null => patch_null(&mut patchbay, &config, &status, &stop),
-        BackendKind::Alsa | BackendKind::PipeWire => {
-            patch_hardware(&config, patchbay, &status, &stop, system_device)
-        }
+        BackendKind::Alsa | BackendKind::PipeWire => patch_hardware(
+            &config,
+            patchbay,
+            &status,
+            &stop,
+            system_device,
+            captures_wanted_until,
+        ),
         BackendKind::Jack => Err(crate::listen_support_message()),
         BackendKind::Oboe => Err(crate::oboe_capture_only_message()),
     };
@@ -10346,18 +10425,42 @@ fn patch_null(
 }
 
 #[cfg(feature = "alsa")]
+struct InputCapture {
+    spec: crate::patchbay::InputStream,
+    /// The running `parec` and its ring, or `None` while the patch is idle.
+    live: Option<crate::system_capture::SystemCapture>,
+    /// Whether a failed start has already been reported, so an unreachable
+    /// node does not print once a second for the life of the patch.
+    reported: bool,
+}
+
+#[cfg(feature = "alsa")]
 struct SocketPatchSink<'a> {
     patchbay: Patchbay,
     status: &'a Arc<Mutex<PatchStatus>>,
     /// Device channels per frame, learned in `prepared`.
     channels: usize,
     frames: u64,
+    /// The sample rate, learned in `prepared`, so the reconcile runs about
+    /// once a second without a timer of its own.
+    rate: u32,
+    /// Frames rendered since the last capture reconcile.
+    since_reconcile: u64,
+    /// The plan's routed local inputs. Each is a `parec` on its node, opened
+    /// while the lease says somebody is using the engine (see
+    /// `reconcile_captures`).
+    inputs: Vec<InputCapture>,
+    /// When the captures are wanted until, on the lease clock.
+    wanted_until: Arc<AtomicU64>,
+    /// How long a capture outlives the last command. Zero never closes one.
+    idle_ms: u64,
 }
 
 #[cfg(feature = "alsa")]
 impl listen::ListenSink for SocketPatchSink<'_> {
 	fn prepared(&mut self, rate: u32, period: usize, channels: usize) -> Result<(), String> {
 		self.channels = channels;
+		self.rate = rate;
 		self.patchbay.prepared(rate, period, channels)?;
 		// The device may have granted fewer channels than the process was
 		// configured for; a source that lost its channel is silent now, and
@@ -10382,6 +10485,14 @@ impl listen::ListenSink for SocketPatchSink<'_> {
         system: &[f32],
         output: &mut [i16],
     ) -> Result<(), String> {
+        // Opening and closing the plan's input captures happens here, on the
+        // block the device loop already runs: no second timer, and a capture
+        // that closes never races the block that would read it.
+        self.since_reconcile += (input.len() / self.channels.max(1)) as u64;
+        if self.since_reconcile >= u64::from(self.rate.max(1)) {
+            self.since_reconcile = 0;
+            self.reconcile_captures();
+        }
         self.patchbay.block_with_system_f32(input, system, output)?;
         self.record(input.len() / self.channels);
         Ok(())
@@ -10389,7 +10500,92 @@ impl listen::ListenSink for SocketPatchSink<'_> {
 }
 
 #[cfg(feature = "alsa")]
+impl Drop for SocketPatchSink<'_> {
+    fn drop(&mut self) {
+        // The device loop is over; a capture still running would outlive the
+        // patch that owns it.
+        for input in &mut self.inputs {
+            if let Some(mut capture) = input.live.take() {
+                capture.stop();
+            }
+        }
+    }
+}
+
+#[cfg(feature = "alsa")]
 impl SocketPatchSink<'_> {
+    /// Open or close the plan's input captures to match the lease. Called from
+    /// the block loop about once a second, so a command that renews the lease
+    /// has its capture back within a second, and an idle patch stops paying
+    /// for a parked `parec` once the window has run out.
+    fn reconcile_captures(&mut self) {
+        let wanted = captures_wanted(
+            self.wanted_until.load(Ordering::Relaxed),
+            lease_now_ms(),
+            self.idle_ms,
+        );
+        let mut live = 0;
+        for input in &mut self.inputs {
+            match (input.live.is_some(), wanted) {
+                (false, true) => {
+                    let node = input
+                        .spec
+                        .node
+                        .as_deref()
+                        .unwrap_or(crate::system_capture::DEFAULT_INPUT);
+                    match crate::system_capture::SystemCapture::start_channel(
+                        node,
+                        self.rate,
+                        input.spec.channel,
+                        self.channels,
+                    ) {
+                        Ok((capture, consumer)) => {
+                            self.patchbay.attach_input(input.spec.index, consumer);
+                            input.live = Some(capture);
+                        }
+                        Err(error) => {
+                            if !input.reported {
+                                eprintln!("jawn-audio: input {}: {error}", input.spec.id);
+                                input.reported = true;
+                            }
+                            // The source keeps its routes and its place; the
+                            // next renew asks the node again.
+                            self.patchbay.detach_input(input.spec.index);
+                        }
+                    }
+                }
+                (true, false) => {
+                    // A pause, not a failure: the routes and the plan's shape
+                    // stay, and nothing is named `silent`. The next window
+                    // tries a node that failed before, once.
+                    self.patchbay.detach_input(input.spec.index);
+                    input.live = None;
+                    input.reported = false;
+                }
+                _ => {}
+            }
+            if input.live.is_some() {
+                live += 1;
+            }
+        }
+        let state = if live > 0 {
+            "live"
+        } else if self.inputs.is_empty() {
+            "off"
+        } else if wanted {
+            "pending"
+        } else {
+            "idle"
+        };
+        let mut current = self
+            .status
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if current.captures != state {
+            current.captures = state.to_string();
+        }
+    }
+
     fn record(&mut self, frames: usize) {
         self.frames += frames as u64;
         let mut current = self
@@ -10404,10 +10600,11 @@ impl SocketPatchSink<'_> {
 #[cfg(feature = "alsa")]
 fn patch_hardware(
     config: &Config,
-    mut patchbay: Patchbay,
+    patchbay: Patchbay,
     status: &Arc<Mutex<PatchStatus>>,
     stop: &AtomicBool,
     system_device: Option<String>,
+    captures_wanted_until: Arc<AtomicU64>,
 ) -> Result<(u64, usize), String> {
     // The system mix is the machine's own audio; the engine plays the output
     // the mix replaced, so capturing the sink is not a loop.
@@ -10432,31 +10629,10 @@ fn patch_hardware(
         },
         None => (None, None),
     };
-    // Every routed input gets its own capture on the PipeWire backend. A
-    // failed one is named in `silent` and the rest of the patch, including the
-    // machine's ordinary audio, keeps playing.
-    let mut input_captures = Vec::new();
-    for input in &streams.inputs {
-        let node = input
-            .node
-            .as_deref()
-            .unwrap_or(crate::system_capture::DEFAULT_INPUT);
-        match crate::system_capture::SystemCapture::start_channel(
-            node,
-            config.rate,
-            input.channel,
-            config.channels,
-        ) {
-            Ok((capture, consumer)) => {
-                patchbay.attach_input(input.index, consumer);
-                input_captures.push(capture);
-            }
-            Err(error) => {
-                eprintln!("jawn-audio: input {}: {error}", input.id);
-                patchbay.silence_input(input.index);
-            }
-        }
-    }
+    // Every routed input's capture is opened by the block loop, not here. A
+    // plan's input is a `parec` on its node, and one that runs while nobody is
+    // playing is a wakeup every 20 ms for the life of the engine; the specs
+    // travel into the sink below, which opens and closes them with the lease.
     {
         let mut current = status
             .lock()
@@ -10469,12 +10645,28 @@ fn patch_hardware(
             "off".to_string()
         };
     }
-    let sink = SocketPatchSink {
+    let mut sink = SocketPatchSink {
         patchbay,
         status,
         channels: config.channels,
         frames: 0,
+        rate: config.rate,
+        since_reconcile: 0,
+        inputs: streams
+            .inputs
+            .iter()
+            .map(|spec| InputCapture {
+                spec: spec.clone(),
+                live: None,
+                reported: false,
+            })
+            .collect(),
+        wanted_until: Arc::clone(&captures_wanted_until),
+        idle_ms: config.capture_idle_ms,
     };
+    // Open what the lease asks for before the first block, so a take that
+    // starts with the patch does not miss the opening second.
+    sink.reconcile_captures();
     // A PipeWire playback that falls back to the default sink would play into
     // the sink captured above. Build the guard before opening, and report a
     // refusal as this pass's own verdict so the supervisor can hand the machine
@@ -10539,9 +10731,6 @@ fn patch_hardware(
             ));
         }
     };
-    for mut capture in input_captures {
-        capture.stop();
-    }
     if let Some(capture) = capture.as_mut() {
         capture.stop();
     }
@@ -10588,8 +10777,9 @@ fn patch_hardware(
     status: &Arc<Mutex<PatchStatus>>,
     stop: &AtomicBool,
     system_device: Option<String>,
+    captures_wanted_until: Arc<AtomicU64>,
 ) -> Result<(u64, usize), String> {
-    let _ = (config, patchbay, status, stop, system_device);
+    let _ = (config, patchbay, status, stop, system_device, captures_wanted_until);
     Err("this build has no ALSA/PipeWire backend; rebuild with --features alsa".to_string())
 }
 
@@ -12091,6 +12281,29 @@ break"}"#).is_err());
         assert!(parse_object(r#"{"a":1,}"#).is_err());
         assert!(parse_object("{\"a\":1}").is_ok(), "a good object parses");
     }
+    /// The capture lease is what keeps a plan's input `parec` from running
+    /// forever: open while the deadline is ahead, closed once it is reached,
+    /// and never closed at all when the caller asked for the old behaviour.
+    #[test]
+    fn a_capture_lease_lapses_after_the_idle_window() {
+        assert!(
+            captures_wanted(1_000, 999, 600_000),
+            "a command one millisecond ago keeps the captures open"
+        );
+        assert!(
+            !captures_wanted(1_000, 1_000, 600_000),
+            "the deadline itself has run out"
+        );
+        assert!(
+            !captures_wanted(1_000, 900_000, 600_000),
+            "a quiet window longer than the lease closes them"
+        );
+        assert!(
+            captures_wanted(0, 10_000_000, 0),
+            "zero means never close, whatever the lease says"
+        );
+    }
+
     fn socket_server() -> Server {
         // A server built for a protocol test has no one to stop it; the flag is
         // static because that is what the real one reads.
@@ -12110,6 +12323,7 @@ break"}"#).is_err());
                 system_device: None,
                 handset_device: None,
                 uplink: None,
+                capture_idle_ms: CAPTURE_IDLE_DEFAULT_MS,
             },
             &STOP,
             None,
@@ -13135,6 +13349,7 @@ break"}"#).is_err());
                         player: "off",
                     },
                     system: capture.to_string(),
+                    captures: "live".to_string(),
                     levels: PatchLevels::default(),
                     error: String::new(),
                 };

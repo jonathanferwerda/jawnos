@@ -256,6 +256,10 @@ jawn-audio — the JawnOS audio engine
   --handset-device NAME
                   capture a plan's `handset` source from this PulseAudio/
                   PipeWire source (default jawn_call_in.monitor)
+  --capture-idle-ms MS
+                  how long a plan's input captures stay open after the last
+                  command that used the engine (default 600000, 0 = never
+                  close). An idle patch then parks no `parec` at all.
   --uplink ADDR   listen on UDP ADDR for a peer's audio (e.g.
                   0.0.0.0:7060); needs --session-key-hex HEX64 (or
                   $JAWNOS_AUDIO_SESSION_KEY). A plan's `peer` source is
@@ -502,6 +506,9 @@ struct Options {
     handset_device_given: bool,
     /// `--uplink`: the UDP address a `--serve` listens on for peer audio.
     uplink: Option<String>,
+    /// `--capture-idle-ms`: how long a plan's input captures stay open after
+    /// the last command that used the engine (0 = never close them).
+    capture_idle_ms: u64,
     start_at: u64,
     gain: f32,
     pan: f32,
@@ -590,6 +597,7 @@ fn default_options() -> Options {
         handset_device: None,
         handset_device_given: false,
         uplink: None,
+        capture_idle_ms: socket::CAPTURE_IDLE_DEFAULT_MS,
         start_at: 0,
         gain: 1.0,
         pan: 0.0,
@@ -791,6 +799,12 @@ fn parse_arguments(
             }
             "--uplink" => {
                 options.uplink = Some(value(&mut args, "--uplink")?);
+            }
+            "--capture-idle-ms" => {
+                let raw = value(&mut args, "--capture-idle-ms")?;
+                options.capture_idle_ms = raw.parse().map_err(|_| {
+                    format!("--capture-idle-ms wants whole milliseconds, not `{raw}`")
+                })?;
             }
             "--start-at" => {
                 let raw = value(&mut args, "--start-at")?;
@@ -1784,6 +1798,7 @@ fn run_serve(options: &Options) -> Result<ExitCode, String> {
             system_device: options.system_device.clone(),
             handset_device: options.handset_device.clone(),
             uplink,
+            capture_idle_ms: options.capture_idle_ms,
         },
         stop,
         wake_fd,
