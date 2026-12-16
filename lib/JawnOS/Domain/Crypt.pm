@@ -310,9 +310,36 @@ sub rotation_sweep_job {
 # A killed rotation leaves its marker behind. Look at the phase before putting
 # work back on the queue: a marker already walking files must not be swept again,
 # and a marker already pushing must not start a second sweep.
+# The last completed rotation's record, or undef when there is none.
+sub rotation_last_read {
+	my $rows = &db_select('settings', ['value'], { app => '__president', setting => 'rotation_last', device => 'all' });
+	my $row = $rows ? $rows->hashes->[0] : undef;
+	return undef unless $row && defined $row->{'value'} && length $row->{'value'};
+	my $last = eval { decode_json($row->{'value'}) };
+	return ref $last eq 'HASH' ? $last : undef;
+}
+
+# A marker older than the last completed rotation is not work. A rotation's
+# delete never travels with the sync, so a machine that still holds the row can
+# hand it back after the rotation finished - and every resume then walked the
+# whole library again. The completed record is the authority.
+sub rotation_marker_stale {
+	my ($marker, $last) = @_;
+	return 0 unless ref $marker eq 'HASH' && ref $last eq 'HASH';
+	my $before = $marker->{'before'};
+	my $at = $last->{'at'};
+	return 0 unless defined $before && length $before && defined $at && length $at;
+	return $at > $before ? 1 : 0;
+}
+
 sub rotation_resume_check {
 	my $marker = &rotation_marker_read();
 	return 0 unless $marker;
+	# A leftover the sync handed back: the rotation it names has finished.
+	if (&rotation_marker_stale($marker, &rotation_last_read())) {
+		&db_delete('settings', { app => '__president', setting => 'rotation_pending', device => 'all' });
+		return 0;
+	}
 	my $before = defined $marker->{'before'} ? $marker->{'before'} : 0;
 	my $phase = defined $marker->{'phase'} ? $marker->{'phase'} : '';
 	if ($phase eq 'files') {

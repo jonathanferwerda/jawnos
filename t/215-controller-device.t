@@ -106,8 +106,11 @@ like($crypt, qr/rotation_marker_update\(\{ phase => 'files'/,
 	'and names the files phase in the marker');
 like($crypt, qr/rotation_progress_write\(\{ phase => 'files'/,
 	'and writes the live progress row');
-unlike($crypt, qr/&db_delete\([^\n]*rotation_pending/,
-	'Crypt no longer clears the rotation marker itself');
+# The one exception is a marker the sync handed back: it predates the last
+# completed rotation, so it is cleared where it is first read rather than
+# starting the whole walk again.
+like($crypt, qr/rotation_marker_stale\(\$marker, &rotation_last_read\(\)\)[\s\S]{0,200}?&db_delete\([^\n]*rotation_pending/,
+	'Crypt clears only a stale marker, not the one a running rotation owns');
 like($house, qr/encode_json\(\{ before => \$now, push => 0, phase => 'sweeping' \}\)/,
 	'an offline pull leaves the push off while it sweeps');
 like($house, qr/&rotation_sweep\(\$suds, \$now, \{\}\)/,

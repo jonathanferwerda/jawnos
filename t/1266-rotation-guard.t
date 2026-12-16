@@ -59,4 +59,19 @@ ok(!&subs::rotation_walk_finished(1, 0, 0, 0, 1),
 ok(!&subs::rotation_walk_finished(0, 0, 0, 0, 0),
 	'a walk with no rotation tag never finalizes');
 
+
+# ---- guard 3: a marker the sync handed back is not work ---------------------
+ok(&subs::rotation_marker_stale({ before => 100 }, { at => 200 }),
+	'a marker older than the last completed rotation is stale');
+ok(!&subs::rotation_marker_stale({ before => 300 }, { at => 200 }),
+	'a marker newer than the last completion is live work');
+ok(!&subs::rotation_marker_stale({ before => 200 }, { at => 200 }),
+	'a marker stamped with the completion is not older than it');
+ok(!&subs::rotation_marker_stale({}, { at => 200 }),
+	'a marker with no start stamp is not judged stale');
+ok(!&subs::rotation_marker_stale({ before => 100 }, {}),
+	'no completed record, nothing to compare against');
+ok(!&subs::rotation_marker_stale(undef, { at => 200 }), 'no marker at all');
+is(&subs::rotation_last_read(), undef, 'a house with no completed rotation reads none');
+
 done_testing();

@@ -559,6 +559,13 @@ sub job_rotation_reseal {
 			sleep 60;
 			next;
 		}
+		# A leftover the sync handed back: the rotation it names has finished.
+		if (&subs::rotation_marker_stale($marker, &subs::rotation_last_read())) {
+			eval { &subs::log_writer('rotation reseal: the pending marker predates the last completed rotation; clearing it') };
+			&subs::db_delete('settings', { app => '__president', setting => 'rotation_pending', device => 'all' });
+			sleep 15;
+			next;
+		}
 		my $before = defined $marker->{'before'} ? $marker->{'before'} : 0;
 		# An older marker has only `before`; its push (if any) was queued for the
 		# Minion worker, so a missing flag means this loop does not push.
