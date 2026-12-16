@@ -1999,6 +1999,8 @@ function thejawnBubbleChatShow(bubble) {
 	bubble.find('.thejawn_bubble_more, .thejawn_bubble_less').css('display', 'none');
 	chat.removeAttr('hidden');
 	thejawnBubbleChatOpen = true;
+	/* Engaged chat is sticky: no idle timeout under the person. */
+	thejawnBubbleIdleClear();
 	thejawnBubbleRenderTurns();
 }
 
@@ -2230,7 +2232,7 @@ function thejawnBubblePlace(el) {
 	var placed = thejawnBubblePlacement(
 		{ left: rect.left - view.left, top: rect.top - view.top, w: rect.width, h: rect.height },
 		view.w, view.h,
-		bubble.outerWidth() || 230, bubble.outerHeight() || 110,
+		bubble.outerWidth() || 320, bubble.outerHeight() || 110,
 		controls, windows);
 	bubble.css({ left: placed.left + 'px', top: placed.top + 'px', bottom: 'auto', transform: 'none' });
 	bubble.toggleClass('thejawn_bubble_above', placed.side === 'above');
@@ -2271,8 +2273,9 @@ $(window).on('resize', function () {
 
 var thejawnBubbleHiddenId = '';
 
-/* The speech bubble is not a permanent label: it goes away ten seconds after
-   it appears unless the person touches it, types in it or hovers it. */
+/* An unsolicited bubble is not a permanent label: it goes away ten seconds
+   after it appears unless the person touches it, types in it or hovers it.
+   A bubble opened by tapping him never arms this timer. */
 var thejawnBubbleIdleMs = 10000;
 var thejawnBubbleIdleTimer = null;
 
@@ -2287,6 +2290,8 @@ function thejawnBubbleIdleArm() {
 	if (!bubble.length || bubble.attr('hidden')) { return; }
 	thejawnBubbleIdleTimer = setTimeout(function () {
 		thejawnBubbleIdleTimer = null;
+		/* An engaged chat never times out from under the person. */
+		if (thejawnBubbleChatOpen) { return; }
 		var now = thejawnBubbleEl();
 		if (!now.length || now.attr('hidden')) { return; }
 		thejawnBubbleHide(true);
@@ -2294,6 +2299,7 @@ function thejawnBubbleIdleArm() {
 }
 
 function thejawnBubbleIdleReset() {
+	if (thejawnBubbleChatOpen) { return; }
 	var bubble = thejawnBubbleEl();
 	if (!bubble.length || bubble.attr('hidden')) { return; }
 	thejawnBubbleIdleArm();
@@ -2344,7 +2350,9 @@ function thejawnBubbleShow(bubble, focusInput) {
 /* His own words, locally composed: the greeting line from the persona the
    shell shipped with the associate panel. No server id, so the verdict
    buttons stay hidden and Tell me more simply opens the conversation. */
-function thejawnBubbleShowLocal(text, focusInput) {
+/* sticky: opened by tapping him, so it stays until he is tapped or closed
+   again -- the idle timeout is only for unsolicited lines. */
+function thejawnBubbleShowLocal(text, focusInput, sticky) {
 	var el = thejawnBubbleEl();
 	if (!el.length) { return; }
 	thejawnBubbleShownId = '';
@@ -2359,7 +2367,8 @@ function thejawnBubbleShowLocal(text, focusInput) {
 	thejawnBubbleGrowInput(el.find('.thejawn_bubble_input').first());
 	thejawnBubblePlace(thejawnCompanionEl());
 	thejawnCompanionRefreshAttentive();
-	thejawnBubbleIdleArm();
+	if (sticky) { thejawnBubbleIdleClear(); }
+	else { thejawnBubbleIdleArm(); }
 	if (focusInput) {
 		el.find('.thejawn_bubble_input').first().focus();
 		thejawnBubbleSettle();
@@ -2585,7 +2594,9 @@ function thejawnBubbleShowLastLine(focusInput) {
 	thejawnBubbleGrowInput(el.find('.thejawn_bubble_input').first());
 	thejawnBubblePlace(thejawnCompanionEl());
 	thejawnCompanionRefreshAttentive();
-	thejawnBubbleIdleArm();
+	/* Opened by tapping him: stays until tapped/closed again. The idle
+	   timeout is only for unsolicited lines. */
+	thejawnBubbleIdleClear();
 	if (focusInput) {
 		el.find('.thejawn_bubble_input').first().focus();
 		thejawnBubbleSettle();
@@ -2603,7 +2614,7 @@ function thejawnBubbleToggle() {
 	}
 	if (thejawnBubbleShowLastLine(true)) { return; }
 	if (thejawnBubbleShowAgain(true)) { return; }
-	thejawnBubbleShowLocal(thejawnGreetingPick(thejawnCompanionPersonaState()), true);
+	thejawnBubbleShowLocal(thejawnGreetingPick(thejawnCompanionPersonaState()), true, true);
 }
 
 /* Poll cadence: a conversation in progress (or a bubble already up) gets a

@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-16
 
+- v0.1.6141 - thejawn bubble: wider with Ask beside the entry; tap-opened bubbles no longer time out
 - v0.1.6140 - downloads: the app release names 0.118.453 (jawnos-app-1451-0.118.453.apk)
 - v0.1.6139 - Health UI audit: taller dressed figure, doctor chat under it, folded detail
 - v0.1.6138 - Music video paused restore: show the engine frame instead of black

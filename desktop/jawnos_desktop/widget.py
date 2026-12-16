@@ -84,7 +84,7 @@ LINE = "#3a3f47"
 INK = "#e9e6dc"
 CHAT_ME = "#2b4a33"
 CHAT_THEM = "#24394f"
-BUBBLE_W = 240
+BUBBLE_W = 320
 BUBBLE_R = 12
 VOICE_YELLOW = (255, 212, 0)
 VOICE_ORANGE = (255, 140, 0)
@@ -811,7 +811,7 @@ class FloatingJawn:
         self.bubble_text = Gtk.Label()
         self.bubble_text.set_name("jawn_bubble_text")
         self.bubble_text.set_line_wrap(True)
-        self.bubble_text.set_max_width_chars(26)
+        self.bubble_text.set_max_width_chars(34)
         self.bubble_text.set_xalign(0)
         content.pack_start(self.bubble_text, False, False, 0)
 
@@ -821,13 +821,13 @@ class FloatingJawn:
         self.bubble_you = Gtk.Label()
         self.bubble_you.set_name("jawn_bubble_you")
         self.bubble_you.set_line_wrap(True)
-        self.bubble_you.set_max_width_chars(24)
+        self.bubble_you.set_max_width_chars(32)
         self.bubble_you.set_xalign(1)
         self.bubble_you.set_halign(Gtk.Align.END)
         self.bubble_reply = Gtk.Label()
         self.bubble_reply.set_name("jawn_bubble_reply")
         self.bubble_reply.set_line_wrap(True)
-        self.bubble_reply.set_max_width_chars(24)
+        self.bubble_reply.set_max_width_chars(32)
         self.bubble_reply.set_xalign(0)
         self.bubble_reply.set_halign(Gtk.Align.START)
         self.bubble_chat.pack_start(self.bubble_you, False, False, 0)
@@ -842,15 +842,22 @@ class FloatingJawn:
         self.bubble_input.connect("button-press-event",
                                   lambda *_a: self._bubble_entry_pressed())
         self.bubble_input.connect("focus-in-event", lambda *a: self._bubble_interacted())
-        content.pack_start(self.bubble_input, False, False, 0)
 
-        self.bubble_actions = Gtk.Box(
-            orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
-        self.bubble_actions.set_margin_top(6)
+        # Ask sits beside the entry, not under it; verdicts stay below.
         self.bubble_ask = Gtk.Button(label="Ask")
         self.bubble_ask.set_name("jawn_bubble_ask")
         self.bubble_ask.set_relief(Gtk.ReliefStyle.NONE)
         self.bubble_ask.connect("clicked", self._bubble_ask)
+        self.bubble_input_row = Gtk.Box(
+            orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
+        self.bubble_input_row.set_margin_top(6)
+        self.bubble_input_row.pack_start(self.bubble_input, True, True, 0)
+        self.bubble_input_row.pack_start(self.bubble_ask, False, False, 0)
+        content.pack_start(self.bubble_input_row, False, False, 0)
+
+        self.bubble_actions = Gtk.Box(
+            orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
+        self.bubble_actions.set_margin_top(6)
         self.bubble_more = Gtk.Button(label="More like this")
         self.bubble_more.set_name("jawn_bubble_more")
         self.bubble_more.set_relief(Gtk.ReliefStyle.NONE)
@@ -859,7 +866,6 @@ class FloatingJawn:
         self.bubble_less.set_name("jawn_bubble_less")
         self.bubble_less.set_relief(Gtk.ReliefStyle.NONE)
         self.bubble_less.set_no_show_all(True)
-        self.bubble_actions.pack_start(self.bubble_ask, False, False, 0)
         self.bubble_actions.pack_start(self.bubble_more, False, False, 0)
         self.bubble_actions.pack_start(self.bubble_less, False, False, 0)
         content.pack_start(self.bubble_actions, False, False, 0)
@@ -2520,10 +2526,10 @@ class FloatingJawn:
         self.bubble_more.hide()
         self.bubble_less.hide()
         if self.bubble_voice:
-            self.bubble_input.hide()
+            self.bubble_input_row.hide()
             self.bubble_actions.hide()
         else:
-            self.bubble_input.show()
+            self.bubble_input_row.show()
             self.bubble_actions.show()
 
     def _sync_chat_labels(self):
@@ -2559,6 +2565,11 @@ class FloatingJawn:
         clock is not armed while it is up, so the person can type without it
         vanishing under them.
         """
+        # Opened by tapping him: sticky. Any idle clock an unsolicited line
+        # armed is cancelled, so the bubble stays until closed by hand.
+        if self.bubble_timer:
+            GLib.source_remove(self.bubble_timer)
+            self.bubble_timer = 0
         self._bubble_side()
         face = self._face_screen_pos()
         self.bubble_voice = False
@@ -2593,6 +2604,10 @@ class FloatingJawn:
         if not said:
             return
         self.bubble_input.set_text("")
+        # Engaged in chat now: the unsolicited idle clock must not fire.
+        if self.bubble_timer:
+            GLib.source_remove(self.bubble_timer)
+            self.bubble_timer = 0
         self.bubble_voice = False
         self.bubble_text.hide()
         self.set_chat_turns(you=said, reply="Thinking\u2026")

@@ -115,6 +115,11 @@ like($companion, qr{THEJAWN_BUBBLE_LAST_KEY}, 'the last exchange is kept across 
 like($companion, qr{thejawnBubbleLastReplyText}, 'his last reply is kept beside the thread');
 like($companion, qr{if \(thejawnBubbleShowAgain\(true\)\)}, 'a tap reopens the conversation before a fresh greeting');
 like($companion, qr{function thejawnBubbleShowLastLine}, 'a tap shows the last thing the Guide said');
+like($companion, qr{sticky: opened by tapping him}, 'a tap-opened bubble does not time out');
+like($companion, qr{ShowLocal\(thejawnGreetingPick\(thejawnCompanionPersonaState\(\)\), true, true\)}, 'the tapped greeting is sticky');
+like($companion, qr{Engaged chat is sticky}, 'an engaged chat never idle-times-out');
+like(read_file("$root/templates/manager.html.ep"), qr/min\(320px, calc\(100vw - 16px\)\)/, 'the WebUI bubble is wider');
+like(read_file("$root/templates/manager.html.ep"), qr/\.thejawn_bubble_row \{[^}]*display: flex/, 'the WebUI Ask button sits beside the entry');
 like($companion, qr{function thejawnBubbleTapLine}, 'the last line wins only when newer than the last exchange');
 like($companion, qr{thejawnBubbleRememberLine\(r\.bubble\)}, 'every polled line is remembered for the next tap');
 

@@ -236,7 +236,7 @@
 		bottom: calc(100% + 12px);
 		left: 50%;
 		transform: translateX(-50%);
-		width: 240px;
+		width: min(320px, calc(100vw - 16px));
 		box-sizing: border-box;
 		padding: 9px 11px;
 		border: 2px solid var(--line);
@@ -382,9 +382,15 @@
 	#thejawn_companion .thejawn_bubble.thejawn_bubble_left::after {
 		right: -12px; border-left: 12px solid var(--panel);
 	}
-	#thejawn_companion .thejawn_bubble_row { margin-top: 6px; }
+	/* Ask sits beside the entry, not under it; verdicts stay in the row below. */
+	#thejawn_companion .thejawn_bubble_row { margin-top: 6px; display: flex; gap: 4px; align-items: stretch; }
+	#thejawn_companion .thejawn_bubble_row .thejawn_bubble_send {
+		font: inherit; font-size: 12px; padding: 3px 10px; border-radius: 999px; flex: none;
+		border: 1px solid var(--line); background: var(--panel-2); color: inherit;
+		cursor: var(--jawnos-cursor-pointer, pointer);
+	}
 	#thejawn_companion .thejawn_bubble_input {
-		width: 100%;
+		flex: 1 1 auto; min-width: 0; width: auto;
 		font: inherit; font-size: 13px; line-height: 1.35; padding: 4px 8px; border-radius: 8px;
 		border: 1px solid var(--line); background: var(--panel-2); color: inherit;
 		box-sizing: border-box; min-height: 28px; resize: none; overflow-y: auto;
@@ -414,9 +420,9 @@
 			</div>
 			<div class="thejawn_bubble_row">
 				<textarea class="thejawn_bubble_input" rows="1" placeholder="<%= &subs::ui('Ask') %> <%= $companion_name %>…" aria-label="<%= &subs::ui('Ask') %> <%= $companion_name %>"></textarea>
+				<button type="button" class="thejawn_bubble_send"><%= &subs::ui('Ask') %></button>
 			</div>
 			<div class="thejawn_bubble_actions">
-				<button type="button" class="thejawn_bubble_send"><%= &subs::ui('Ask') %></button>
 				<button type="button" class="thejawn_bubble_more"><%= &subs::ui('More like this') %></button>
 				<button type="button" class="thejawn_bubble_less"><%= &subs::ui('Less often') %></button>
 			</div>

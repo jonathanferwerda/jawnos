@@ -169,7 +169,8 @@ like($widget, qr{jawn_bubble_ask}, 'the Ask button has its own name for styling'
 like($widget, qr{jawn_bubble_open}, 'the native bubble carries the WebUI open control');
 like($widget, qr{jawn_bubble_more}, 'the native bubble carries the More like this control');
 like($widget, qr{jawn_bubble_less}, 'the native bubble carries the Less often control');
-like($widget, qr{BUBBLE_W = 240}, 'the native bubble is the WebUI width');
+like($widget, qr{BUBBLE_W = 320}, 'the native bubble is the WebUI width');
+like($widget, qr{bubble_input_row\.pack_start\(self\.bubble_ask}, 'the native Ask button sits beside the entry');
 like($widget, qr{rounded_path\(cr, x - spread, y \+ 6 - spread}, 'the native bubble casts the WebUI shadow');
 like($widget, qr{def _draw_bubble_chrome}, 'the native bubble chrome and tail are drawn');
 like($widget, qr{def _bubble_open}, 'the open icon hands off like the WebUI');
