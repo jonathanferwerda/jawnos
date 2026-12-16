@@ -619,13 +619,26 @@ class Bridge(object):
             props = gateway_props(name)
             self.advertisement = GatewayAdvertisement(self.bus, props)
             self._adv_manager = self._iface(self.bus, adapter, ADV_MANAGER_IFACE)
+            # Register asynchronously: BlueZ asks this object for its
+            # properties (GetAll) while the call is in flight. A synchronous
+            # call blocks the loop that has to answer it, and the daemon then
+            # sits before "bluez ready" with no control listener at all.
             self._adv_manager.RegisterAdvertisement(
                 dbus.ObjectPath(self.advertisement.PATH),
-                dbus.Dictionary({}, signature="sv"))
-            self._adv_registered = True
-            self.info("gateway beacon:", props["LocalName"])
+                dbus.Dictionary({}, signature="sv"),
+                reply_handler=self._advertisement_registered,
+                error_handler=self._advertisement_failed)
         except Exception as exc:
             self.info("gateway beacon failed:", exc)
+
+    def _advertisement_registered(self):
+        self._adv_registered = True
+        name = (self.advertisement.props.get("LocalName")
+                if self.advertisement is not None else "")
+        self.info("gateway beacon:", name)
+
+    def _advertisement_failed(self, exc):
+        self.info("gateway beacon failed:", exc)
 
     # ---- discovery (shared by scan and every connect) ----
     #

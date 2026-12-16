@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-16
 
+- v0.1.6250 - ble: register the gateway beacon asynchronously
 - v0.1.6249 - ble: a gateway beacon and the RSSI sighting
 - v0.1.6248 - travel: a scale legend at the bottom of the map
 - v0.1.6247 - ble scan: a repeat scan keeps the live RSSI

@@ -30,6 +30,8 @@ is($status, 0, 'the gateway beacon tests pass')
 my $ble = read_file("$root/desktop/jawnos_desktop/ble.py");
 like($ble, qr/RegisterAdvertisement/, 'the bridge registers the beacon');
 like($ble, qr/UnregisterAdvertisement/, 'and releases it on shutdown');
+like($ble, qr/RegisterAdvertisement\([^;]*reply_handler=/s,
+	'the registration is asynchronous, so BlueZ can ask for GetAll while it is in flight');
 like($ble, qr/JAWNOS_BLE_GATEWAY/, 'the beacon can be turned off');
 
 done_testing();
