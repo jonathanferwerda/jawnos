@@ -622,37 +622,83 @@ sub action_53058 {
 # the reply in the speech bubble. No image and no usable region is an error
 # the bubble shows, never a silent empty answer.
 sub companion_look_crop {
-	my ($grab, $fx, $fy, $fw, $fh) = @_;
-	# Crop the (already resized) server grab to the circled fractions.
-	# Any failure hands back the full grab: a wider answer beats none.
+	my ($grab, $fx, $fy, $fw, $fh, $opts) = @_;
+	$opts = {} unless ref $opts eq 'HASH';
+	# Crop the (already resized) server grab to the circled fractions, then
+	# mask everything outside the drawn outline to black. Any failure is
+	# undef (the caller errors): the full grab must never reach the vision
+	# model in place of the area the person circled.
 	my $w = defined $grab->{'width'} ? int($grab->{'width'}) : 0;
 	my $h = defined $grab->{'height'} ? int($grab->{'height'}) : 0;
-	return $grab unless $w > 8 && $h > 8;
+	return undef unless $w > 8 && $h > 8;
 	my ($x, $y, $cw, $ch);
 	$x = int($fx * $w); $y = int($fy * $h);
 	$cw = int($fw * $w); $ch = int($fh * $h);
 	$x = 0 if $x < 0; $y = 0 if $y < 0;
 	$cw = $w - $x if $x + $cw > $w;
 	$ch = $h - $y if $y + $ch > $h;
-	return $grab unless $cw >= 8 && $ch >= 8;
+	return undef unless $cw >= 8 && $ch >= 8;
 	my $conv = `command -v magick 2>/dev/null` =~ /\S/ ? 'magick' : (`command -v convert 2>/dev/null` =~ /\S/ ? 'convert' : '');
-	return $grab unless length $conv;
+	return undef unless length $conv;
+	# The outline in crop pixels: the client's polygon fractions, or an
+	# ellipse polygon built from cx/cy/rx/ry fractions. A rectangle needs
+	# no mask beyond the crop; any other shape with no usable outline
+	# cannot be masked, so the look fails rather than leaking its corners.
+	my @poly;
+	my $shape = $opts->{'shape'} // '';
+	if (ref $opts->{'poly'} eq 'ARRAY' && @{$opts->{'poly'}} >= 3) {
+		for my $pt (@{$opts->{'poly'}}) {
+			next unless ref $pt eq 'ARRAY' && @$pt >= 2;
+			push @poly, [int($pt->[0] * $w) - $x, int($pt->[1] * $h) - $y];
+		}
+	}
+	elsif (($shape eq 'circle' || $shape eq 'ellipse')
+			&& defined $opts->{'cx'} && defined $opts->{'cy'}
+			&& defined $opts->{'rx'} && defined $opts->{'ry'}
+			&& $opts->{'rx'} > 0 && $opts->{'ry'} > 0) {
+		for my $i (0 .. 47) {
+			my $a = 2 * 3.14159265358979 * $i / 48;
+			push @poly, [int(($opts->{'cx'} + $opts->{'rx'} * cos($a)) * $w) - $x,
+				int(($opts->{'cy'} + $opts->{'ry'} * sin($a)) * $h) - $y];
+		}
+	}
+	return undef if @poly && @poly < 3;
+	return undef if !@poly && $shape ne 'square' && $shape ne 'rectangle';
 	require File::Temp;
 	require MIME::Base64;
 	my $dir = File::Temp::tempdir('jawnos-look-XXXXXX', TMPDIR => 1, CLEANUP => 1);
-	return $grab unless $dir && -d $dir;
+	return undef unless $dir && -d $dir;
 	my $src = "$dir/src.webp";
 	my $dst = "$dir/crop.webp";
 	my $raw = MIME::Base64::decode_base64($grab->{'data'} // '');
-	return $grab unless length $raw;
-	open(my $sfh, '>:raw', $src) or return $grab;
+	return undef unless length $raw;
+	open(my $sfh, '>:raw', $src) or return undef;
 	print $sfh $raw;
 	close $sfh;
-	my $run = eval { &subs::subprocessor_command([$conv, $src, '-crop', "${cw}x${ch}+${x}+${y}", '+repage', '-resize', '1024x1024>', $dst], { name => 'look crop', stdout => 'capture', stderr => 'stdout', warranty => '20s' }) };
-	return $grab unless ref $run eq 'HASH' && -s $dst;
+	my $run_cmd = sub {
+		my ($args) = @_;
+		return eval { &subs::subprocessor_command($args, { name => 'look crop', stdout => 'capture', stderr => 'stdout', warranty => '20s' }) };
+	};
+	my $cropped = "$dir/cropped.webp";
+	$run_cmd->([$conv, $src, '-crop', "${cw}x${ch}+${x}+${y}", '+repage', $cropped]);
+	return undef unless -s $cropped;
+	my $final = $cropped;
+	if (@poly) {
+		my $draw = 'polygon ' . join(' ', map { sprintf('%d,%d', $_->[0], $_->[1]) } @poly);
+		my $mask = "$dir/mask.png";
+		$run_cmd->([$conv, '-size', "${cw}x${ch}", 'xc:black', '-fill', 'white', '-draw', $draw, $mask]);
+		return undef unless -s $mask;
+		$run_cmd->([$conv, $cropped, $mask, '-compose', 'CopyOpacity', '-composite',
+			'-background', 'black', '-alpha', 'remove', '-alpha', 'off', $dst]);
+		return undef unless -s $dst;
+		$final = $dst;
+	}
+	my $resized = "$dir/resized.webp";
+	$run_cmd->([$conv, $final, '-resize', '1024x1024>', $resized]);
+	return undef unless -s $resized;
 	$raw = '';
-	if (open(my $cfh, '<:raw', $dst)) { local $/; $raw = <$cfh> // ''; close $cfh; }
-	return $grab unless length $raw;
+	if (open(my $cfh, '<:raw', $resized)) { local $/; $raw = <$cfh> // ''; close $cfh; }
+	return undef unless length $raw;
 	return { ok => 1, mime => 'image/webp', data => MIME::Base64::encode_base64($raw, ''), width => $cw, height => $ch };
 }
 
@@ -663,6 +709,11 @@ sub action_53061 {
 		$c->render(json => { ok => 0, error => ($err && length $err ? $err : 'I could not look at that area.') });
 	};
 	my $image = $c->param('image') // '';
+	# The shape the person drew, whitelisted: it words the prompt and, on the
+	# fraction path, decides the mask. Direct-image clients (GTK, Android)
+	# crop and mask on the device and only name the shape here.
+	my $shape = (defined $c->param('shape') && !ref $c->param('shape')) ? "$c->param('shape')" : '';
+	$shape = 'circle' unless $shape =~ /^(circle|ellipse|square|rectangle)$/;
 	my $grab;
 	if ($image =~ /\S/) {
 		$image =~ s{^data:image/[^;]+;base64,}{};
@@ -687,11 +738,27 @@ sub action_53061 {
 		$grab = eval { &subs::coding_screen_grab({}) } || { ok => 0, error => 'screen capture failed' };
 		return $fail->($grab->{'error'} // 'screen capture failed on this machine')
 			unless ref $grab eq 'HASH' && $grab->{'ok'};
-		$grab = companion_look_crop($grab, $fx, $fy, $fw, $fh);
+		my %opts = (shape => $shape);
+		my $poly_raw = (defined $c->param('poly') && !ref $c->param('poly')) ? "$c->param('poly')" : '';
+		my @poly;
+		for my $pair (split /;/, $poly_raw) {
+			if ($pair =~ /^\s*([0-9]*\.?[0-9]+)\s*,\s*([0-9]*\.?[0-9]+)\s*$/) {
+				push @poly, [$1 + 0, $2 + 0];
+			}
+		}
+		$opts{'poly'} = \@poly if @poly >= 3;
+		$opts{'cx'} = $num->($c->param('cx'), -1);
+		$opts{'cy'} = $num->($c->param('cy'), -1);
+		$opts{'rx'} = $num->($c->param('rx'), 0);
+		$opts{'ry'} = $num->($c->param('ry'), 0);
+		$grab = companion_look_crop($grab, $fx, $fy, $fw, $fh, \%opts);
+		return $fail->('I could not crop to that shape just now - draw it again')
+			unless ref $grab eq 'HASH' && $grab->{'ok'} && length($grab->{'data'} // '');
 	}
 	my $question = (defined $c->param('question') && !ref $c->param('question')) ? "$c->param('question')" : '';
 	$question =~ s/^\s+|\s+$//g;
-	$question = 'The person drew a circle around this area of their screen. Say what is in the circled area: name the window, app or page, describe what it shows, and transcribe the key visible words exactly. Be concise and factual; do not guess text you cannot read.'
+	my $shape_words = $shape eq 'ellipse' ? 'an oval (ellipse)' : "a $shape";
+	$question = "The person drew $shape_words around part of their screen. Everything outside the shape is blacked out. Say only what is inside the shape: name the window, app or page, describe what it shows, and transcribe the key visible words exactly. Be concise and factual; do not guess text you cannot read."
 		unless length $question;
 	my ($text, $err);
 	eval {

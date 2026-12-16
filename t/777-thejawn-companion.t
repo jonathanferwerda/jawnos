@@ -217,6 +217,9 @@ like($companion, qr/THEJAWN_CIRCLE_CLOSE_DEG = 270/, 'closing the loop completes
 like($companion, qr/#35d461/, 'a completed circle turns green');
 like($companion, qr/background:transparent/, 'the drawing overlay never paints over the background');
 like($companion, qr/THEJAWN_CIRCLE_CANCEL_DEG = 45/, 'backtracking 45 degrees against the peak cancels a completed circle');
+like($companion, qr/function thejawnCompanionShapeClassify/, 'the drawn shape is classified (circle, ellipse, square or rectangle)');
+like($companion, qr/data\.poly = poly\.join\(';\'\)/, 'the look sends the drawn outline so the server can mask outside it');
+like($companion, qr/shape: state\.shape/, 'the look names the drawn shape to the server');
 like($companion, qr/backgroundPrinterRefresh/, 'the look repaints the wallpaper it may have lost while searching');
 like($companion, qr/var manualHold = !!plan\.manual;/, 'a person\'s drop holds over the soft preference');
 like($companion, qr/^function thejawnCompanionStepSpot\s*\(/m, 'the one-step landing helper is top-level');
@@ -590,6 +593,40 @@ for (var ck = 0; ck < 100; ck++) { sandbox.thejawnCompanionCircleAdd(circLine, 1
 check(circLine.started === false && circLine.complete === false, 'a straight drag never starts a circle');
 var circBox = sandbox.thejawnCompanionCircleBox(circFull);
 check(circBox && circBox.w > 280 && circBox.h > 280, 'the circle box spans the drawn area: ' + JSON.stringify(circBox));
+check(sandbox.thejawnCompanionShapeClassify(circFull.points) === 'circle',
+	'a full-circle trail classifies as a circle: ' + sandbox.thejawnCompanionShapeClassify(circFull.points));
+function rectTrail(x0, y0, x1, y1, n) {
+	var pts = [], per = 2 * ((x1 - x0) + (y1 - y0));
+	for (var i = 0; i < n; i++) {
+		var d = per * i / (n - 1);
+		if (d < (x1 - x0)) { pts.push({ x: x0 + d, y: y0 }); }
+		else if (d < (x1 - x0) + (y1 - y0)) { pts.push({ x: x1, y: y0 + (d - (x1 - x0)) }); }
+		else if (d < 2 * (x1 - x0) + (y1 - y0)) { pts.push({ x: x1 - (d - (x1 - x0) - (y1 - y0)), y: y1 }); }
+		else { pts.push({ x: x0, y: y1 - (d - 2 * (x1 - x0) - (y1 - y0)) }); }
+	}
+	return pts;
+}
+var rectPts = rectTrail(200, 150, 600, 450, 160);
+check(sandbox.thejawnCompanionShapeClassify(rectPts) === 'rectangle',
+	'a wide closed perimeter trail classifies as a rectangle: ' + sandbox.thejawnCompanionShapeClassify(rectPts));
+var squarePts = rectTrail(250, 150, 550, 450, 140);
+check(sandbox.thejawnCompanionShapeClassify(squarePts) === 'square',
+	'a square closed perimeter trail classifies as a square: ' + sandbox.thejawnCompanionShapeClassify(squarePts));
+var ellipseTrail = [];
+for (var ei = 0; ei < 140; ei++) {
+	var ea = 360 * Math.PI / 180 * ei / 139;
+	ellipseTrail.push({ x: 400 + 200 * Math.cos(ea), y: 300 + 120 * Math.sin(ea) });
+}
+check(sandbox.thejawnCompanionShapeClassify(ellipseTrail) === 'ellipse',
+	'a wide flat closed trail classifies as an ellipse: ' + sandbox.thejawnCompanionShapeClassify(ellipseTrail));
+var rectGesture = sandbox.thejawnCompanionCircleNew();
+for (var rg = 0; rg < rectPts.length; rg++) { sandbox.thejawnCompanionCircleAdd(rectGesture, rectPts[rg].x, rectPts[rg].y); }
+check(rectGesture.complete === true && rectGesture.shape === 'rectangle',
+	'a drawn rectangle completes the gesture as a rectangle: shape=' + rectGesture.shape + ' sweep=' + rectGesture.sweep.toFixed(1));
+var squareGesture = sandbox.thejawnCompanionCircleNew();
+for (var sg = 0; sg < squarePts.length; sg++) { sandbox.thejawnCompanionCircleAdd(squareGesture, squarePts[sg].x, squarePts[sg].y); }
+check(squareGesture.complete === true && squareGesture.shape === 'square',
+	'a drawn square completes the gesture as a square: shape=' + squareGesture.shape + ' sweep=' + squareGesture.sweep.toFixed(1));
 var circSmall = sandbox.thejawnCompanionCircleNew();
 var arcSmall = circleTrail(200, 200, 30, 360, 60);
 for (var cl = 0; cl < arcSmall.length; cl++) { sandbox.thejawnCompanionCircleAdd(circSmall, arcSmall[cl].x, arcSmall[cl].y); }

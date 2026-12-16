@@ -484,7 +484,40 @@ CIRCLE_MIN_SPAN = 100.0
 def circle_new(step=CIRCLE_MIN_STEP):
     return {"points": [], "sweep": 0.0, "heading": None,
             "started": False, "complete": False, "step": float(step),
-            "dir": 0, "peak": 0.0, "cancelled": False}
+            "dir": 0, "peak": 0.0, "cancelled": False, "shape": None}
+
+
+def circle_classify(points):
+    """'circle', 'ellipse', 'square' or 'rectangle' for a closed trail, else None.
+
+    Mirrors thejawnCompanionShapeClassify in the WebUI companion: an ellipse's
+    points sit near ((x-cx)/rx)^2+((y-cy)/ry)^2 = 1, while a rectangle's
+    perimeter runs far from that curve and visits the bounding-box corners."""
+    pts = [(float(pt[0]), float(pt[1])) for pt in (points or [])]
+    if len(pts) < 12:
+        return None
+    xs = [pt[0] for pt in pts]
+    ys = [pt[1] for pt in pts]
+    x0, x1, y0, y1 = min(xs), max(xs), min(ys), max(ys)
+    w, h = x1 - x0, y1 - y0
+    if w < 1 or h < 1:
+        return None
+    cx, cy, rx, ry = (x0 + x1) / 2.0, (y0 + y1) / 2.0, w / 2.0, h / 2.0
+    err = sum(abs(((x - cx) / rx) ** 2 + ((y - cy) / ry) ** 2 - 1.0)
+              for x, y in pts) / len(pts)
+    tol = max(15.0, min(w, h) * 0.16)
+    visited = 0
+    for corner in ((x0, y0), (x1, y0), (x0, y1), (x1, y1)):
+        if any(math.hypot(x - corner[0], y - corner[1]) <= tol for x, y in pts):
+            visited += 1
+    aspect = w / h
+    if err <= 0.22 and visited <= 1:
+        return "circle" if 0.82 <= aspect <= 1.22 else "ellipse"
+    if visited >= 3:
+        return "square" if 0.87 <= aspect <= 1.15 else "rectangle"
+    if err <= 0.32:
+        return "circle" if 0.82 <= aspect <= 1.22 else "ellipse"
+    return "square" if 0.87 <= aspect <= 1.15 else "rectangle"
 
 
 def circle_box(state):
@@ -533,10 +566,11 @@ def circle_add(state, x, y):
             and box[3] - box[1] >= CIRCLE_MIN_SPAN:
         sweep = abs(state["sweep"])
         fx, fy = pts[0]
-        closed = sweep >= CIRCLE_CLOSE_DEG and math.hypot(float(x) - fx, float(y) - fy) \
+        closed = sweep >= CIRCLE_CLOSE_DEG - 5.0 and math.hypot(float(x) - fx, float(y) - fy) \
             <= max(30.0, min(box[2] - box[0], box[3] - box[1]) * 0.25)
         if sweep >= CIRCLE_COMPLETE_DEG or closed:
             state["complete"] = True
+            state["shape"] = circle_classify(pts)
     return state
 
 
@@ -1596,13 +1630,28 @@ class FloatingJawn:
             for pt in pts[1:]:
                 cr.line_to(pt[0], pt[1])
             cr.stroke()
-        fit = circle_fit(pts)
-        if fit:
-            cx, cy, radius = fit
-            cr.set_dash([10, 7])
-            cr.arc(cx, cy, radius, 0, 2 * math.pi)
+        shape = state.get("shape") if state.get("complete") else None
+        if shape is None and state.get("complete"):
+            shape = circle_classify(pts)
+        box = circle_box(state)
+        cr.set_dash([10, 7])
+        if shape in ("square", "rectangle") and box:
+            cr.rectangle(box[0], box[1], box[2] - box[0], box[3] - box[1])
             cr.stroke()
-            cr.set_dash([])
+        elif shape in ("circle", "ellipse") and box:
+            cr.save()
+            cr.translate((box[0] + box[2]) / 2.0, (box[1] + box[3]) / 2.0)
+            cr.scale((box[2] - box[0]) / 2.0, (box[3] - box[1]) / 2.0)
+            cr.arc(0, 0, 1.0, 0, 2 * math.pi)
+            cr.restore()
+            cr.stroke()
+        else:
+            fit = circle_fit(pts)
+            if fit:
+                cx, cy, radius = fit
+                cr.arc(cx, cy, radius, 0, 2 * math.pi)
+                cr.stroke()
+        cr.set_dash([])
         return False
 
     def _circle_hide(self):
@@ -1631,7 +1680,9 @@ class FloatingJawn:
             self.window.hide()
         except Exception:
             pass
-        threading.Thread(target=self._circle_look_thread, args=(box,),
+        threading.Thread(target=self._circle_look_thread,
+                         args=(box, list(state.get("points") or []),
+                               state.get("shape") or circle_classify(state.get("points"))),
                          daemon=True).start()
 
     def _circle_reshow(self):
@@ -1642,14 +1693,17 @@ class FloatingJawn:
             pass
         return False
 
-    def _circle_look_thread(self, box):
+    def _circle_look_thread(self, box, points=None, shape=None):
         text = "I could not look at that just now."
         try:
-            image = self._circle_capture(box)
+            image = self._circle_capture(box, points, shape)
             GLib.idle_add(self._circle_reshow)
             if image:
+                form = {"image": image}
+                if shape in ("circle", "ellipse", "square", "rectangle"):
+                    form["shape"] = shape
                 answer = self.client.post_form(
-                    "/manager/sound/wake/look", {"image": image}, timeout=90)
+                    "/manager/sound/wake/look", form, timeout=90)
                 if isinstance(answer, dict):
                     text = str(answer.get("text") or answer.get("error") or text)
         except Exception:
@@ -1661,12 +1715,14 @@ class FloatingJawn:
         self.show_bubble(text, seconds=60)
         return False
 
-    def _circle_capture(self, box):
-        """Grab this display and crop to the circle's box (base64 PNG/WebP).
+    def _circle_capture(self, box, points=None, shape=None):
+        """Grab this display, crop to the drawn shape's box and mask
+        everything outside the drawn outline to black (base64 PNG).
 
         The same tool ladder as the manager's own screen grab: ImageMagick
-        import, scrot, gnome-screenshot, or grim under Wayland. None of
-        them is a hard dependency: no tool means no snapshot."""
+        import, scrot, gnome-screenshot, or grim under Wayland. No converter
+        or a failed mask means no snapshot at all: the full-screen grab is
+        never sent in place of the circled area."""
         x0, y0, x1, y1 = (int(round(v)) for v in box)
         width = max(1, x1 - x0)
         height = max(1, y1 - y0)
@@ -1698,18 +1754,57 @@ class FloatingJawn:
         if not grabbed:
             return None
         conv = shutil.which("magick") or shutil.which("convert")
-        out = png
-        if conv:
-            cropped = os.path.join(tmpdir, "crop.png")
+        if not conv:
+            return None
+        cropped = os.path.join(tmpdir, "crop.png")
+        try:
+            subprocess.run([conv, png, "-crop", "%dx%d+%d+%d" % (width, height, x0, y0),
+                            "+repage", cropped],
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                           timeout=20, check=False)
+        except Exception:
+            return None
+        if not (os.path.exists(cropped) and os.path.getsize(cropped) > 0):
+            return None
+        out = cropped
+        # Mask outside the drawn outline (the trail itself, down-sampled):
+        # for a circle/ellipse this blacks the box corners, for a square or
+        # rectangle it keeps the drawn box and trims hand-rounded corners.
+        trail = [(float(pt[0]) - x0, float(pt[1]) - y0)
+                 for pt in (points or [])]
+        if len(trail) >= 3:
+            step = max(1, int(math.ceil(len(trail) / 64.0)))
+            outline = trail[::step]
+            draw = "polygon " + " ".join(
+                "%d,%d" % (round(px), round(py)) for px, py in outline)
+            mask = os.path.join(tmpdir, "mask.png")
+            masked = os.path.join(tmpdir, "masked.png")
             try:
-                subprocess.run([conv, png, "-crop", "%dx%d+%d+%d" % (width, height, x0, y0),
-                                "+repage", "-resize", "1024x1024>", cropped],
+                subprocess.run([conv, "-size", "%dx%d" % (width, height),
+                                "xc:black", "-fill", "white", "-draw", draw, mask],
                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                                timeout=20, check=False)
-                if os.path.exists(cropped) and os.path.getsize(cropped) > 0:
-                    out = cropped
+                subprocess.run([conv, cropped, mask, "-compose", "CopyOpacity",
+                                "-composite", "-background", "black",
+                                "-alpha", "remove", "-alpha", "off", masked],
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                               timeout=20, check=False)
             except Exception:
-                pass
+                return None
+            if not (os.path.exists(masked) and os.path.getsize(masked) > 0):
+                return None
+            out = masked
+        elif shape in ("circle", "ellipse"):
+            return None
+        resized = os.path.join(tmpdir, "resized.png")
+        try:
+            subprocess.run([conv, out, "-resize", "1024x1024>", resized],
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                           timeout=20, check=False)
+        except Exception:
+            pass
+        if os.path.exists(resized) and os.path.getsize(resized) > 0:
+            out = resized
         try:
             with open(out, "rb") as fh:
                 return base64.b64encode(fh.read()).decode("ascii")

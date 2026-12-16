@@ -268,6 +268,11 @@ like($widget, qr{CIRCLE_CANCEL_DEG = 45}, 'GTK backtracking cancels a completed 
 like($widget, qr{0\.21, 0\.83, 0\.38}, 'a completed GTK circle turns green');
 like($widget, qr{/manager/sound/wake/look}, 'a completed GTK circle posts its snapshot to the look route');
 like($widget, qr{def _circle_capture}, 'GTK captures its own screen for the circled area');
+like($widget, qr{def circle_classify}, 'GTK classifies the drawn shape (circle, ellipse, square or rectangle)');
+like($widget, qr{CopyOpacity}, 'GTK masks everything outside the drawn outline to black');
+unlike($widget, qr{Any failure hands back the full grab|a wider answer beats none}, 'GTK never sends the full-screen grab in place of the circled area');
+like($controller, qr{Everything outside the shape is blacked out}, 'the look prompt names the drawn shape and the blacked-out outside');
+unlike($controller, qr{a wider answer beats none}, 'the server never hands back the full grab when a crop fails');
 like($widget, qr{self.fling_until = time.time\(\) \+ 3.0}, 'the fling pauses the avoid pass while he boomerangs');
 like($widget, qr{bubble_delay}, 'the chat bubble waits out the boomerang glide');
 like($routes, qr{/manager/sound/wake/surface}, 'the surface switch has a route');

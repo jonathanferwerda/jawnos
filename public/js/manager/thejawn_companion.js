@@ -710,7 +710,7 @@ var THEJAWN_CIRCLE_MIN_SPAN = 100;
 
 function thejawnCompanionCircleNew(stepPx) {
 	return { points: [], sweep: 0, lastHeading: null, started: false, complete: false,
-		dir: 0, peak: 0, cancelled: false,
+		dir: 0, peak: 0, cancelled: false, shape: null,
 		step: Math.max(1, thejawnCompanionNum(stepPx, THEJAWN_CIRCLE_MIN_STEP)) };
 }
 
@@ -764,14 +764,57 @@ function thejawnCompanionCircleAdd(state, x, y) {
 		var sweep = Math.abs(state.sweep);
 		var first = pts[0];
 		var closeDx = px - first.x, closeDy = py - first.y;
-		var closed = sweep >= THEJAWN_CIRCLE_CLOSE_DEG
+		var closed = sweep >= THEJAWN_CIRCLE_CLOSE_DEG - 5
 			&& Math.sqrt(closeDx * closeDx + closeDy * closeDy)
 				<= Math.max(30, Math.min(box.w, box.h) * 0.25);
 		if (sweep >= THEJAWN_CIRCLE_COMPLETE_DEG || closed) {
 			state.complete = true;
+			state.shape = thejawnCompanionShapeClassify(pts);
 		}
 	}
 	return state;
+}
+
+/* What closed shape the trail drew: 'circle', 'ellipse', 'square' or
+   'rectangle', or null when the trail carries no closed shape yet. An ellipse
+   earns its name when its points sit near ((x-cx)/rx)^2+((y-cy)/ry)^2 = 1
+   (mean error small); a rectangle's perimeter runs far from that curve and
+   visits the bounding-box corners, so corner visits plus that error tell the
+   two apart. Pure, so t/777 drives it. */
+function thejawnCompanionShapeClassify(points) {
+	var pts = points || [];
+	if (pts.length < 12) { return null; }
+	var box = thejawnCompanionCircleBox({ points: pts });
+	if (!box || box.w < 1 || box.h < 1) { return null; }
+	var cx = (box.left + box.right) / 2, cy = (box.top + box.bottom) / 2;
+	var rx = box.w / 2, ry = box.h / 2;
+	var err = 0;
+	for (var i = 0; i < pts.length; i++) {
+		var nx = (pts[i].x - cx) / rx, ny = (pts[i].y - cy) / ry;
+		err += Math.abs(nx * nx + ny * ny - 1);
+	}
+	err /= pts.length;
+	var tol = Math.max(15, Math.min(box.w, box.h) * 0.16);
+	var corners = [[box.left, box.top], [box.right, box.top],
+		[box.left, box.bottom], [box.right, box.bottom]];
+	var visited = 0;
+	for (var c = 0; c < corners.length; c++) {
+		for (var j = 0; j < pts.length; j++) {
+			var cdx = pts[j].x - corners[c][0], cdy = pts[j].y - corners[c][1];
+			if (Math.sqrt(cdx * cdx + cdy * cdy) <= tol) { visited++; break; }
+		}
+	}
+	var aspect = box.w / box.h;
+	if (err <= 0.22 && visited <= 1) {
+		return (aspect >= 0.82 && aspect <= 1.22) ? 'circle' : 'ellipse';
+	}
+	if (visited >= 3) {
+		return (aspect >= 0.87 && aspect <= 1.15) ? 'square' : 'rectangle';
+	}
+	if (err <= 0.32) {
+		return (aspect >= 0.82 && aspect <= 1.22) ? 'circle' : 'ellipse';
+	}
+	return (aspect >= 0.87 && aspect <= 1.15) ? 'square' : 'rectangle';
 }
 
 /* Algebraic (Kasa) circle fit over the trail points: centre and radius of
@@ -1560,10 +1603,26 @@ function thejawnCompanionCircleDraw(state) {
 	if (points) {
 		svg += '<polyline points="' + points + '" fill="none" stroke="' + ink + '" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>';
 	}
-	var fit = thejawnCompanionCircleFit(pts);
-	if (fit) {
-		svg += '<circle cx="' + Math.round(fit.cx) + '" cy="' + Math.round(fit.cy)
-			+ '" r="' + Math.round(fit.r) + '" fill="none" stroke="' + ink + '" stroke-width="3" stroke-dasharray="10 7"/>';
+	var shape = state && state.complete
+		? (state.shape || thejawnCompanionShapeClassify(pts)) : null;
+	var cbox = thejawnCompanionCircleBox(state);
+	if ((shape === 'square' || shape === 'rectangle') && cbox) {
+		svg += '<rect x="' + Math.round(cbox.left) + '" y="' + Math.round(cbox.top)
+			+ '" width="' + Math.round(cbox.w) + '" height="' + Math.round(cbox.h)
+			+ '" fill="none" stroke="' + ink + '" stroke-width="3" stroke-dasharray="10 7"/>';
+	}
+	else if ((shape === 'circle' || shape === 'ellipse') && cbox) {
+		svg += '<ellipse cx="' + Math.round((cbox.left + cbox.right) / 2)
+			+ '" cy="' + Math.round((cbox.top + cbox.bottom) / 2)
+			+ '" rx="' + Math.round(cbox.w / 2) + '" ry="' + Math.round(cbox.h / 2)
+			+ '" fill="none" stroke="' + ink + '" stroke-width="3" stroke-dasharray="10 7"/>';
+	}
+	else {
+		var fit = thejawnCompanionCircleFit(pts);
+		if (fit) {
+			svg += '<circle cx="' + Math.round(fit.cx) + '" cy="' + Math.round(fit.cy)
+				+ '" r="' + Math.round(fit.r) + '" fill="none" stroke="' + ink + '" stroke-width="3" stroke-dasharray="10 7"/>';
+		}
 	}
 	svg += '</svg>';
 	o.html(svg).show();
@@ -1588,9 +1647,21 @@ function thejawnCompanionCircleLook(el, state) {
 		return Math.max(0, Math.min(1, n));
 	};
 	var data = {
-		x: frac(box.left, view.w), y: frac(box.top - view.top, view.h),
-		w: frac(box.w, view.w), h: frac(box.h, view.h)
+		x: frac(box.left - view.left, view.w), y: frac(box.top - view.top, view.h),
+		w: frac(box.w, view.w), h: frac(box.h, view.h),
+		shape: state.shape || thejawnCompanionShapeClassify(state.points) || 'circle'
 	};
+	/* The drawn outline itself, down-sampled: the server masks everything
+	   outside this polygon to black, so only what is inside the shape the
+	   person drew reaches the vision model. */
+	var pts = state.points || [];
+	var step = Math.max(1, Math.ceil(pts.length / 64));
+	var poly = [];
+	for (var pi = 0; pi < pts.length; pi += step) {
+		poly.push(frac(pts[pi].x - view.left, view.w).toFixed(4) + ','
+			+ frac(pts[pi].y - view.top, view.h).toFixed(4));
+	}
+	if (poly.length >= 3) { data.poly = poly.join(';'); }
 	/* The search must never leave the wallpaper gone: a poll during the
 	   wait can hide or clear #background, and its same-picture guard then
 	   never repaints it. Show it and force the painter at both ends. */
