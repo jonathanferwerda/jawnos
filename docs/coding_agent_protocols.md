@@ -8,7 +8,7 @@ every machine.
 ## Worktree per task
 
 Every source write — edit, new file, delete — happens in a worktree; the primary checkout is
-read-only for agents, even a lone one. Before the first edit:
+read-only for agents, even a lone one. before the first edit:
 `git -C ~/jawnos worktree add .worktrees/<task> -b agent/<task> origin/working`, then work in it.
 
 
@@ -49,8 +49,8 @@ for the exact file/folder/name. A wrong guess costs far more tokens than a quest
   agent or not. Agents never land on `main` or `testing`.
 - **Never run `scripts/agent_land.pl`** — it pushes `main` directly and starves the queue — unless
   the human owner has explicitly expressed permission for that specific landing, then only with
-  `--owner-permission` (refused otherwise; `--dry-run` excepted). The worktree and queue rules hold
-  for a sole agent: the owner's word, not your judgement.
+  `--owner-permission` (refused otherwise; `--dry-run` excepted). Sole agent? The worktree rule still holds: the owner's word, not your judgement. Use the primary checkout's lander:
+  `perl ~/jawnos/scripts/agent_land.pl`.
 - Promoter `scripts/land_promote.pl`: `working` → `testing` daily, `testing` → `main` on release. A
   test machine can follow `testing` in Dev → Update branch. The pre-push hook refuses a
   `main`/`testing` push neither tool marked. Never push or restart by hand.
@@ -98,9 +98,9 @@ sixteen, the rest translated **on demand**. Make text translatable in the same c
   windows. Ask, don't curl.
 - **Writes go through the app's routes**; standalone `appointments` writes can be overwritten —
   re-read.
-- **DB is per device — never restore one machine's `jawnos.db` onto another.** After a cross-machine
-  restore, repair identity (own `devices` row, direct `remote_machines` peers, no source rows):
-  `docs/AGENTS-records.md`.
+- **DB is per device — never restore one machine's `jawnos.db` onto another.** Restore only onto the same machine.
+  After a cross-machine restore, repair identity (own `devices` row, direct `remote_machines` peers, no source rows).
+  The incident and the exact repair: `docs/AGENTS-records.md`.
 - **Audits are read-only** (`--json` for machine form); use before changing a model or loop:
   `clothesline_audit.pl --days 7` (learned day), `guide_audit.pl --days 7` +
   `guide_completion_audit.pl --days 7` (Guide turns/loops), `persona_audit.pl --days 7` (House
