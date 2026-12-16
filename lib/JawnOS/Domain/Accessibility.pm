@@ -87,7 +87,11 @@ sub accessibility_config_normalize($raw) {
 			my $mode = defined $app->{'mode'} && !ref $app->{'mode'} ? lc($app->{'mode'}) : '';
 			$mode =~ s/^\s+|\s+$//g;
 			$mode = 'ledger' unless $allowed_mode{$mode};
-			push @apps, { package => $package, label => $label, mode => $mode };
+			my $account = defined $app->{'account'} && !ref $app->{'account'} ? $app->{'account'} : '';
+			$account =~ s/^\s+|\s+$//g;
+			$account =~ s/[\x00-\x1f]//g;
+			$account = substr($account, 0, 200);
+			push @apps, { package => $package, label => $label, mode => $mode, account => $account };
 		}
 	}
 	return {
@@ -150,6 +154,106 @@ sub accessibility_bridge_call($method, $args = undef, $wait = undef) {
 	my $result = eval { &subs::device_call($method, ref $args eq 'HASH' ? $args : {}, $wait) };
 	return { ok => 0, error => 'Android bridge did not answer' } unless ref $result eq 'HASH';
 	return { ok => 1, result => $result };
+}
+
+# --- Libro accessibility snapshot -> bank lines ------------------------------
+# The Libro app screen prints each row as "<description><amount><balance>"
+# with no separators (e.g. "EFTPOS Flash Purchase; Dairy Mart Wyoming
+# Onca-$53.10$22.94"), grouped under "Mon DD, YYYY" headings. The last two
+# currency tokens on a row are the amount and the running balance; anything
+# earlier is part of the description (Libro puts a service charge inside an
+# e-transfer row's description).
+sub accessibility_libro_lines($text) {
+	require Time::Local;
+	my %month = (
+		jan => 1, feb => 2, mar => 3, apr => 4, may => 5, jun => 6,
+		jul => 7, aug => 8, sep => 9, oct => 10, nov => 11, dec => 12,
+	);
+	my ($date_ts, @lines, $file_balance);
+	foreach my $raw ( split /\n/, (defined $text ? $text : '') ) {
+		my $line = $raw;
+		$line =~ s/\r$//;
+		$line =~ s/^\s+|\s+$//g;
+		next unless length $line;
+		if ($line =~ /^([A-Za-z]{3,9})\.?\s+(\d{1,2}),\s*(\d{4})$/) {
+			my $m = $month{lc(substr($1, 0, 3))};
+			next unless $m;
+			my $ts = eval { Time::Local::timelocal(0, 0, 12, $2 + 0, $m - 1, $3 + 0) };
+			$date_ts = defined $ts ? $ts * 1000 : undef;
+			next;
+		}
+		next unless defined $date_ts;
+		my @amounts;
+		while ($line =~ /(-?\$\s?[0-9][0-9,]*\.[0-9]{2})/g) {
+			my ($token, $start, $len) = ($1, $-[1], $+[1] - $-[1]);
+			my $value = $token;
+			$value =~ s/[^\d.,\-]//g;
+			$value =~ s/,//g;
+			push @amounts, { token => $token, value => $value + 0, start => $start, len => $len };
+		}
+		next unless scalar @amounts >= 2;
+		my $bal = $amounts[-1];
+		my $amt = $amounts[-2];
+		my $description = substr($line, 0, $amt->{'start'});
+		$description =~ s/\s+$//g;
+		next unless length $description;
+		push @lines, {
+			timestamp   => $date_ts,
+			amount      => $amt->{'value'},
+			balance     => $bal->{'value'},
+			description => $description,
+			type        => ($description =~ /\be[\s-]?transfer\b/i ? 'Transfer' : ''),
+		};
+	}
+	# The screenshot lists newest rows first. Pick the balance of the newest
+	# dated row for the closing figure, then return lines oldest-first for the
+	# same matcher the CSV/OFX importer uses.
+	if (scalar @lines) {
+		my ($newest) = sort { ($b->{'timestamp'} || 0) <=> ($a->{'timestamp'} || 0) } @lines;
+		$file_balance = $newest->{'balance'};
+	}
+	@lines = sort { $a->{'timestamp'} <=> $b->{'timestamp'} || $a->{'description'} cmp $b->{'description'} } @lines;
+	return (\@lines, $file_balance);
+}
+
+# Resolve the ledger account an accessibility tracked app belongs to: the
+# entry's own `account`, else a house account setting whose app name shares a
+# word with the package or label (Libro -> libro_chequing).
+sub accessibility_account_for($entry) {
+	$entry = {} unless ref $entry eq 'HASH';
+	my $own = defined $entry->{'account'} && !ref $entry->{'account'} ? $entry->{'account'} : '';
+	$own =~ s/^\s+|\s+$//g;
+	return $own if length $own;
+	my $hay = lc(($entry->{'label'} || '') . ' ' . ($entry->{'package'} || ''));
+	my @tokens = grep { length > 2 && !/^(com|org|net|android|app|ca|the|and)$/ } split /[^a-z0-9]+/, $hay;
+	my $rows = eval { &subs::db_query("select distinct app from settings where (setting='pos' or setting='mab') and value='account'")->hashes } || [];
+	foreach my $tok ( @tokens ) {
+		foreach my $row ( @{$rows} ) {
+			my $app = lc($row->{'app'} || '');
+			return $row->{'app'} if length $app && index($app, $tok) >= 0;
+		}
+	}
+	return '';
+}
+
+our $accessibility_suggestions_setting = 'accessibility_suggestions';
+
+sub accessibility_suggestions_read {
+	my $raw = eval { &subs::setting_grabber({ app => $accessibility_app, setting => $accessibility_suggestions_setting, device => 'all' }) };
+	return {} unless defined $raw && !ref $raw && length $raw;
+	my $data = eval { decode_json($raw) };
+	return ref $data eq 'HASH' ? $data : {};
+}
+
+sub accessibility_suggestions_write($data) {
+	$data = {} unless ref $data eq 'HASH';
+	my $json = eval { encode_json($data) };
+	return 0 unless defined $json && length $json;
+	my $ok = eval {
+		&subs::setting_setter({ app => $accessibility_app, setting => $accessibility_suggestions_setting, device => 'all', value => $json });
+		1;
+	} ? 1 : 0;
+	return $ok;
 }
 
 1;

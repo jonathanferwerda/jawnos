@@ -102,8 +102,9 @@ function accessibilityGather(view) {
 		var pkg = $.trim(row.find('.accessibility_app_package').val() || '');
 		if (!pkg) { return; }
 		var label = $.trim(row.find('.accessibility_app_label').val() || '');
+		var account = $.trim(row.find('.accessibility_app_account').val() || '');
 		var mode = row.find('.accessibility_app_mode').val() || 'ledger';
-		config.apps.push({ package: pkg, label: label || pkg, mode: mode });
+		config.apps.push({ package: pkg, label: label || pkg, mode: mode, account: account });
 	});
 	return config;
 }
@@ -196,6 +197,33 @@ $(document).on('click', '.accessibility_probe', function() {
 		error: function() {
 			button.prop('disabled', false);
 			out.text(accessibilityT('The probe could not reach that machine.'));
+		}
+	});
+});
+
+$(document).on('click', '.accessibility_ledger_check', function() {
+	var button = $(this);
+	var view = button.closest('.accessibility_device_view');
+	var out = view.find('.accessibility_probe_output');
+	out.prop('hidden', false).text(accessibilityT('Checking…'));
+	button.prop('disabled', true);
+	$.ajax({
+		url: '/manager/accessibility/ledger/check',
+		type: 'POST',
+		dataType: 'json',
+		data: {},
+		success: function(response) {
+			button.prop('disabled', false);
+			var text;
+			try { text = JSON.stringify(response, null, 2); }
+			catch (e) { text = String(response); }
+			if (typeof text !== 'string') { text = String(response); }
+			if (text.length > 24000) { text = text.slice(0, 24000) + '\n…'; }
+			out.text(text);
+		},
+		error: function() {
+			button.prop('disabled', false);
+			out.text(accessibilityT('The ledger check could not run.'));
 		}
 	});
 });

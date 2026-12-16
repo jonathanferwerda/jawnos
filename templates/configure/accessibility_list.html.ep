@@ -185,6 +185,7 @@
 						<div class="accessibility_app_row">
 							<input type="text" class="accessibility_app_package" value="<%= &subs::html_text($app->{'package'}) %>" placeholder="ca.libro / com.facebook.orca" hint="<%= &subs::html_text(&subs::ui('Android package name')) %>">
 							<input type="text" class="accessibility_app_label" value="<%= &subs::html_text($app->{'label'}) %>" placeholder="<%= &subs::html_text(&subs::ui('Label')) %>" hint="<%= &subs::html_text(&subs::ui('Name shown for this app')) %>">
+							<input type="text" class="accessibility_app_account" value="<%= &subs::html_text($app->{'account'}) %>" placeholder="libro_chequing" hint="<%= &subs::html_text(&subs::ui('Ledger account for this app')) %>">
 							<select class="accessibility_app_mode" hint="<%= &subs::html_text(&subs::ui('How this app is read')) %>">
 								<% foreach my $mode ( @modes ) { %>
 									<option value="<%= &subs::html_text($mode) %>"<% if (($app->{'mode'} || '') eq $mode) { %> selected<% } %>><%= &subs::ui($mode_label{$mode}) %></option>
@@ -219,6 +220,7 @@
 				</div>
 				<div class="cfg-actions">
 					<button type="button" class="accessibility_probe" hint="<%= &subs::html_text(&subs::ui('Probe the current screen')) %>"><%= &subs::ui('Probe current screen') %></button>
+					<button type="button" class="accessibility_ledger_check" hint="<%= &subs::html_text(&subs::ui('Check the Libro screen against the ledger now')) %>"><%= &subs::ui('Check ledger now') %></button>
 					<% if ($is_self) { %>
 						<button type="button" class="accessibility_open_settings" hint="<%= &subs::html_text(&subs::ui('Open Android Accessibility settings')) %>"><%= &subs::ui('Open accessibility settings') %></button>
 					<% } %>
@@ -233,6 +235,7 @@
 <div class="accessibility_app_row accessibility_app_row_template" hidden>
 	<input type="text" class="accessibility_app_package" value="" placeholder="ca.libro / com.facebook.orca" hint="<%= &subs::html_text(&subs::ui('Android package name')) %>">
 	<input type="text" class="accessibility_app_label" value="" placeholder="<%= &subs::html_text(&subs::ui('Label')) %>" hint="<%= &subs::html_text(&subs::ui('Name shown for this app')) %>">
+	<input type="text" class="accessibility_app_account" value="" placeholder="libro_chequing" hint="<%= &subs::html_text(&subs::ui('Ledger account for this app')) %>">
 	<select class="accessibility_app_mode" hint="<%= &subs::html_text(&subs::ui('How this app is read')) %>">
 		<% foreach my $mode ( @modes ) { %>
 			<option value="<%= &subs::html_text($mode) %>"<% if ($mode eq 'ledger') { %> selected<% } %>><%= &subs::ui($mode_label{$mode}) %></option>

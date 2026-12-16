@@ -1774,7 +1774,7 @@ function thejawnCompanionArmDrag(el) {
 	var press = null;
 	el.on('pointerdown', function (e) {
 		/* The bubble's own buttons press; they never start a drag. */
-		if ($(e.target).closest('.thejawn_bubble').length) { return; }
+		if ($(e.target).closest('.thejawn_bubble, .thejawn_suggestions').length) { return; }
 		/* A hiding or peeking companion is not there to be grabbed. */
 		if (thejawnCompanionHideState) { return; }
 		if (e.button !== undefined && e.button !== 0) { return; }
@@ -2711,7 +2711,148 @@ function thejawnBubbleShowLastLine(focusInput) {
 	return true;
 }
 
+/* --- companion suggestions -------------------------------------------------
+   Ledger checks and other house suggestions park here instead of popping his
+   speech bubble: a small dot and a class on his corner say he has something,
+   and a tap opens the list of actions (Record, Dismiss, ...). */
+var thejawnSuggestionsPayload = null;
+
+function thejawnSuggestionsT(text) {
+	return (typeof jawnosT === 'function') ? jawnosT(String(text || '')) : String(text || '');
+}
+
+function thejawnSuggestionsPanel() {
+	return $('#thejawn_companion .thejawn_suggestions');
+}
+
+function thejawnSuggestionsCount() {
+	if (!thejawnSuggestionsPayload) { return 0; }
+	var rows = thejawnSuggestionsPayload.suggestions;
+	if (Object.prototype.toString.call(rows) === '[object Array]') { return rows.length; }
+	return thejawnCompanionNum(thejawnSuggestionsPayload.count, 0);
+}
+
+function thejawnSuggestionsHide() {
+	var panel = thejawnSuggestionsPanel();
+	if (panel.length) {
+		panel.attr('hidden', 'hidden');
+		panel.find('.thejawn_suggestions_status').text('');
+	}
+}
+
+function thejawnSuggestionsApply(payload) {
+	var rows = (payload && payload.suggestions && Object.prototype.toString.call(payload.suggestions) === '[object Array]')
+		? payload.suggestions : [];
+	thejawnSuggestionsPayload = rows.length ? { meta: payload, suggestions: rows } : null;
+	var el = thejawnCompanionEl();
+	var count = thejawnSuggestionsCount();
+	el.toggleClass('thejawn_companion_has_suggestions', count > 0);
+	var badge = el.find('.thejawn_suggestions_badge');
+	if (badge.length) { if (count > 0) { badge.removeAttr('hidden'); } else { badge.attr('hidden', 'hidden'); } }
+	var panel = thejawnSuggestionsPanel();
+	if (!count) {
+		thejawnSuggestionsHide();
+		return;
+	}
+	if (panel.length && !panel.attr('hidden')) { thejawnSuggestionsRender(); }
+}
+
+function thejawnSuggestionsRender() {
+	var panel = thejawnSuggestionsPanel();
+	if (!panel.length) { return; }
+	var payload = thejawnSuggestionsPayload;
+	if (!payload || !thejawnSuggestionsCount()) { thejawnSuggestionsHide(); return; }
+	var meta = payload.meta || {};
+	var metaText = '';
+	if (meta.account) {
+		metaText = String(meta.account);
+		if (meta.lines_count !== undefined) { metaText += ' · ' + meta.lines_count + ' ' + thejawnSuggestionsT('lines'); }
+		if (meta.matched_count !== undefined) { metaText += ' · ' + meta.matched_count + ' ' + thejawnSuggestionsT('matched'); }
+		var delta = meta.delta;
+		if (meta.delta_defined && delta !== undefined && delta !== null && isFinite(Number(delta))) {
+			metaText += ' · ' + thejawnSuggestionsT('difference') + ' $' + Number(delta).toFixed(2);
+		}
+	}
+	panel.find('.thejawn_suggestions_meta').text(metaText);
+	var list = panel.find('.thejawn_suggestions_list').empty();
+	for (var i = 0; i < payload.suggestions.length; i++) {
+		var row = payload.suggestions[i] || {};
+		var card = $('<div class="thejawn_suggestion"></div>');
+		card.append($('<div class="thejawn_suggestion_title"></div>').text(String(row.title || '')));
+		if (row.detail) {
+			card.append($('<div class="thejawn_suggestion_detail"></div>').text(String(row.detail)));
+		}
+		var actions = (row.actions && Object.prototype.toString.call(row.actions) === '[object Array]') ? row.actions : [];
+		if (actions.length) {
+			var box = $('<div class="thejawn_suggestion_actions"></div>');
+			for (var j = 0; j < actions.length; j++) {
+				var act = actions[j] || {};
+				if (!act.id) { continue; }
+				box.append($('<button type="button" class="thejawn_suggestion_action"></button>')
+					.attr('data-suggestion-id', String(row.id || ''))
+					.attr('data-suggestion-op', String(act.id))
+					.text(thejawnSuggestionsT(String(act.label || act.id))));
+			}
+			card.append(box);
+		}
+		list.append(card);
+	}
+}
+
+function thejawnSuggestionsToggle() {
+	if (!thejawnSuggestionsCount()) { return false; }
+	var panel = thejawnSuggestionsPanel();
+	if (panel.length && !panel.attr('hidden')) {
+		thejawnSuggestionsHide();
+		return true;
+	}
+	thejawnBubbleHide(true);
+	if (!panel.length) { return true; }
+	thejawnSuggestionsRender();
+	panel.removeAttr('hidden');
+	return true;
+}
+
+$(document).on('click', '.thejawn_suggestions_close', function (e) {
+	e.preventDefault();
+	e.stopPropagation();
+	thejawnSuggestionsHide();
+});
+
+$(document).on('click', '.thejawn_suggestion_action', function (e) {
+	e.preventDefault();
+	e.stopPropagation();
+	var button = $(this);
+	var panel = thejawnSuggestionsPanel();
+	var id = button.attr('data-suggestion-id') || '';
+	var op = button.attr('data-suggestion-op') || '';
+	if (!id || !op) { return; }
+	button.prop('disabled', true);
+	panel.find('.thejawn_suggestions_status').text(thejawnSuggestionsT('Working…'));
+	$.ajax({
+		url: '/manager/accessibility/suggestions/act',
+		type: 'POST',
+		dataType: 'json',
+		data: { id: id, op: op },
+		success: function (r) {
+			button.prop('disabled', false);
+			if (!r || r.ok === 0) {
+				panel.find('.thejawn_suggestions_status').text((r && r.error) || thejawnSuggestionsT('That action could not be completed.'));
+				return;
+			}
+			var next = r.suggestions || { count: 0, suggestions: [] };
+			thejawnSuggestionsApply(next);
+			panel.find('.thejawn_suggestions_status').text(op === 'record' ? thejawnSuggestionsT('Recorded.') : '');
+		},
+		error: function () {
+			button.prop('disabled', false);
+			panel.find('.thejawn_suggestions_status').text(thejawnSuggestionsT('That action could not be completed.'));
+		}
+	});
+});
+
 function thejawnBubbleToggle() {
+	if (thejawnSuggestionsToggle()) { return; }
 	var el = thejawnBubbleEl();
 	if (el.length && !el.attr('hidden')) {
 		thejawnBubbleHiddenId = thejawnBubbleShownId;
@@ -2897,9 +3038,15 @@ function thejawnBubblePoll() {
 		type: 'GET',
 		dataType: 'json',
 		success: function (r) {
+			if (r && Object.prototype.hasOwnProperty.call(r, 'suggestions')) {
+				thejawnSuggestionsApply(r.suggestions);
+			}
 			if (r && r.bubble && !thejawnBubbleCharacterStale(r.bubble, thejawnCompanionCharacterId())) {
 				thejawnBubbleRememberLine(r.bubble);
 				var disposition = thejawnBubblePollDisposition(r.bubble, thejawnBubbleChatOpen);
+				/* While a suggestion is waiting, keep the speech bubble out of
+				   the way; his corner dot carries the news until he is tapped. */
+				if (thejawnSuggestionsCount() && disposition === 'show') { disposition = 'hold'; }
 				if (disposition === 'show') {
 					thejawnBubbleMaybeSpeak(r.bubble);
 					thejawnBubbleShow(r.bubble);
@@ -4340,7 +4487,7 @@ $(document).on('click', '#thejawn_companion', function (e) {
 	   to the menu, not to him. */
 	if (thejawnCompanionMenuOpenedAt && Date.now() - thejawnCompanionMenuOpenedAt < 1000) { return; }
 	/* A bubble button already handled its own press. */
-	if ($(e.target).closest('.thejawn_bubble').length) { return; }
+	if ($(e.target).closest('.thejawn_bubble, .thejawn_suggestions').length) { return; }
 	/* A hiding or peeking corner is not a button. */
 	if (thejawnCompanionHideState) { return; }
 	/* A drag never opens the bubble, even when a phone synthesises a click at
@@ -4367,7 +4514,7 @@ $(document).on('click', '#thejawn_companion', function (e) {
 
 $(document).on('keydown', '#thejawn_companion', function (e) {
 	/* Enter/Space on a bubble button is that button's press, not his. */
-	if ($(e.target).closest('.thejawn_bubble').length) { return; }
+	if ($(e.target).closest('.thejawn_bubble, .thejawn_suggestions').length) { return; }
 	if (thejawnCompanionHideState) { return; }
 	/* The keyboard's context-menu key (or Shift+F10) opens the status menu at
 	   his foot, so the status is reachable without a right-click. */
@@ -4386,7 +4533,7 @@ $(document).on('keydown', '#thejawn_companion', function (e) {
 /* A right-click on a desk, or the long-press the shell's helper turns into the
    same event on a phone, opens the status menu. */
 $(document).on('contextmenu', '#thejawn_companion', function (e) {
-	if ($(e.target).closest('.thejawn_bubble').length) { return; }
+	if ($(e.target).closest('.thejawn_bubble, .thejawn_suggestions').length) { return; }
 	if (thejawnCompanionHideState) { return; }
 	e.preventDefault();
 	e.stopPropagation();

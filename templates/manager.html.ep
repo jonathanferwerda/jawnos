@@ -230,6 +230,71 @@
 	/* His speech bubble: the unprompted line, with quick replies. It rides
 	   beside the face when it can, otherwise above or below, and never starts
 	   a drag. */
+	/* A quiet cue that he has a suggestion waiting: no speech bubble until
+	   tapped, just a small pulsing dot on his corner and a list of actions. */
+	#thejawn_companion .thejawn_suggestions_badge {
+		position: absolute; z-index: 3; top: 2px; right: 2px;
+		width: 12px; height: 12px; border-radius: 50%;
+		background: #ffd400; border: 1px solid #141414;
+		box-shadow: 0 0 0 3px rgba(255,212,0,.22);
+		animation: thejawn_suggestions_pulse 2.2s ease-in-out infinite;
+		pointer-events: none;
+	}
+	#thejawn_companion .thejawn_suggestions_badge[hidden] { display: none; }
+	@keyframes thejawn_suggestions_pulse {
+		0%, 100% { opacity: .65; transform: scale(.92); }
+		50% { opacity: 1; transform: scale(1.08); }
+	}
+	#thejawn_companion .thejawn_suggestions {
+		position: absolute; z-index: 4;
+		bottom: calc(100% + 12px); left: 50%; transform: translateX(-50%);
+		width: 320px; max-width: calc(100vw - 24px);
+		max-height: min(50vh, 360px); overflow-y: auto;
+		box-sizing: border-box; padding: 9px 11px;
+		border: 2px solid var(--line); border-radius: 12px;
+		background: var(--panel); color: var(--ink);
+		box-shadow: 0 6px 18px rgba(0,0,0,.3);
+		cursor: var(--jawnos-cursor-default, default);
+	}
+	#thejawn_companion .thejawn_suggestions[hidden] { display: none; }
+	#thejawn_companion .thejawn_suggestions_head {
+		display: flex; align-items: center; justify-content: space-between;
+		gap: 8px; margin: -2px -2px 6px;
+	}
+	#thejawn_companion .thejawn_suggestions_head strong { font-size: 13px; }
+	#thejawn_companion .thejawn_suggestions_close {
+		width: 24px; height: 24px; padding: 0; line-height: 1;
+		font: inherit; font-size: 14px; border-radius: 7px;
+		border: 1px solid var(--line); background: var(--panel-2); color: inherit;
+		cursor: var(--jawnos-cursor-pointer, pointer);
+	}
+	#thejawn_companion .thejawn_suggestions_meta {
+		font-size: 12px; opacity: .75; margin: 0 0 6px; line-height: 1.35;
+	}
+	#thejawn_companion .thejawn_suggestions_list {
+		display: flex; flex-direction: column; gap: 8px;
+	}
+	#thejawn_companion .thejawn_suggestion {
+		border: 1px solid var(--line); border-radius: 9px;
+		padding: 6px 8px; background: var(--panel-2, var(--panel));
+	}
+	#thejawn_companion .thejawn_suggestion_title {
+		font-size: 12.5px; font-weight: 600; line-height: 1.35; overflow-wrap: break-word;
+	}
+	#thejawn_companion .thejawn_suggestion_detail {
+		font-size: 12px; opacity: .8; margin-top: 2px; line-height: 1.35; overflow-wrap: break-word;
+	}
+	#thejawn_companion .thejawn_suggestion_actions {
+		display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px;
+	}
+	#thejawn_companion .thejawn_suggestion_actions button {
+		font: inherit; font-size: 12px; padding: 3px 9px; border-radius: 999px;
+		border: 1px solid var(--line); background: var(--panel); color: inherit;
+		cursor: var(--jawnos-cursor-pointer, pointer);
+	}
+	#thejawn_companion .thejawn_suggestions_status {
+		font-size: 12px; opacity: .8; margin-top: 6px; min-height: 1.1em;
+	}
 	#thejawn_companion .thejawn_bubble {
 		position: absolute;
 		z-index: 2;
@@ -408,6 +473,7 @@
 		data-status="<%= $companion_status %>" data-compact="<%= $companion_compact %>"
 		style="position:fixed;right:16px;bottom:64px;width:<%= $companion_dim->[0] %>px;height:<%= $companion_dim->[1] %>px;z-index:990000;display:<%= ($companion_on || $voice_listening) ? '' : 'none' %>;">
 		<%= include $companion_part, %companion_face_args %>
+		<div class="thejawn_suggestions_badge" hidden aria-hidden="true"></div>
 		<div class="thejawn_bubble" hidden>
 			<div class="thejawn_bubble_top">
 				<button type="button" class="thejawn_bubble_open" aria-label="<%= &subs::ui('Open the Guide chat') %>" hint="<%= &subs::ui('Open the Guide chat') %>">⤢</button>
@@ -430,6 +496,15 @@
 				<button type="button" class="thejawn_bubble_up" aria-label="<%= &subs::ui('Thumbs up') %>">👍</button>
 				<button type="button" class="thejawn_bubble_down" aria-label="<%= &subs::ui('Thumbs down') %>">👎</button>
 			</div>
+		</div>
+		<div class="thejawn_suggestions" hidden>
+			<div class="thejawn_suggestions_head">
+				<strong><%= &subs::ui('Suggested actions') %></strong>
+				<button type="button" class="thejawn_suggestions_close" aria-label="<%= &subs::ui('Close') %>">×</button>
+			</div>
+			<div class="thejawn_suggestions_meta"></div>
+			<div class="thejawn_suggestions_list"></div>
+			<div class="thejawn_suggestions_status" role="status" aria-live="polite"></div>
 		</div>
 	</div>
 <!-- the menu hangs off the corner itself rather than out of the button box: it

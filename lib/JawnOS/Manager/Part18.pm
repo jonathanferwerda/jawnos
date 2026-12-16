@@ -1028,6 +1028,175 @@ sub bank_reconcile_result {
 	};
 }
 
+# --- Accessibility ledger check --------------------------------------------
+# Read the latest Libro screen snapshot (or a supplied text in a test), parse
+# its rows with the same statement matcher the CSV import uses, and write the
+# deltas as actionable suggestions the companion shows without opening a
+# speech bubble. A clean check writes an empty suggestion list.
+sub accessibility_ledger_check {
+	my ($arg) = @_;
+	$arg = {} unless ref $arg eq 'HASH';
+	my $package = $arg->{'package'} || 'ca.libro.android';
+	my $text = $arg->{'text'};
+	my $snapshot_at = $arg->{'snapshot_at'};
+	unless (defined $text && length $text) {
+		my $bridge = &subs::accessibility_bridge_call('accessibility.snapshot', { package => $package, mode => 'ledger' }, 5);
+		return { ok => 0, error => $bridge->{'error'} || 'Android bridge did not answer' } unless $bridge->{'ok'};
+		my $snap = ref $bridge->{'result'} eq 'HASH' ? $bridge->{'result'}->{'snapshot'} : undef;
+		return { ok => 0, error => 'No Libro screen snapshot yet.' } unless ref $snap eq 'HASH' && length($snap->{'text'} || '');
+		$text = $snap->{'text'};
+		$snapshot_at = $snap->{'at'} unless defined $snapshot_at;
+		$package = $snap->{'package'} if defined $snap->{'package'} && length $snap->{'package'};
+	}
+	my ($lines, $file_balance) = &subs::accessibility_libro_lines($text);
+	unless (ref $lines eq 'ARRAY' && scalar @{$lines}) {
+		return { ok => 0, error => 'No dated transaction lines were found on the Libro screen.' };
+	}
+	my $cfg = &subs::accessibility_for(&subs::signatorial_designer());
+	my ($entry) = grep { ref $_ eq 'HASH' && ($_->{'package'} || '') eq $package } @{ $cfg->{'apps'} || [] };
+	$entry ||= { package => $package, label => 'Libro', mode => 'ledger' };
+	my $account = $arg->{'account'} || &subs::accessibility_account_for($entry);
+	return { ok => 0, error => 'No ledger account matches this app.' } unless defined $account && length $account;
+	my $result = &bank_reconcile_result($account, $lines, 'libro-screen', $file_balance, undef, undef);
+	my $now = &subs::rightNow();
+	my @suggestions;
+	foreach my $line ( @{ $result->{'lines'} || [] } ) {
+		next if $line->{'match'} || $line->{'settled'} || $line->{'covered'};
+		my $amount = defined $line->{'record_amount'} ? $line->{'record_amount'} + 0 : ($line->{'amount'} || 0) + 0;
+		next if abs($amount) < 0.005;
+		my $movement = $line->{'movement'} || ($amount < 0 ? 'expense' : 'income');
+		my $id = 'rec:' . &subs::md5_sum(join '|', $account, $line->{'timestamp'} || 0, $line->{'description'} || '', $amount);
+		my $detail = sprintf('%s %.2f%s',
+			($movement eq 'income' ? '+' : '-'), abs($amount),
+			(length($line->{'suggested_app'} || '') ? ' · app ' . $line->{'suggested_app'} : ''));
+		my $title = ($amount < 0 ? 'Record expense: ' : 'Record income: ') . ($line->{'description'} || '');
+		$title = substr($title, 0, 180);
+		push @suggestions, {
+			id       => $id,
+			kind     => 'record_line',
+			account  => $account,
+			title    => $title,
+			detail   => $detail,
+			amount   => $amount,
+			movement => $movement,
+			line     => {
+				timestamp   => $line->{'timestamp'} || 0,
+				description => $line->{'description'} || '',
+				amount      => $amount,
+				movement    => $movement,
+				app_default => $line->{'app_default'} || $account,
+				suggested_app    => $line->{'suggested_app'} || '',
+				suggested_vendor => $line->{'suggested_vendor'} || '',
+				suggested_item   => $line->{'suggested_item'} || '',
+			},
+			actions  => [ { id => 'record', label => 'Record' }, { id => 'dismiss', label => 'Dismiss' } ],
+		};
+	}
+	foreach my $row ( @{ $result->{'outstanding'} || [] } ) {
+		my $amount = ($row->{'total'} || 0) + 0;
+		next if abs($amount) < 0.005;
+		my $id = 'led:' . &subs::md5_sum(join '|', $account, $row->{'uuid'} || '', $amount);
+		my $title = 'On ledger, not on Libro: ' . ($row->{'vendor'} || $row->{'item'} || $row->{'app'} || 'transaction');
+		$title = substr($title, 0, 180);
+		push @suggestions, {
+			id       => $id,
+			kind     => 'ledger_only',
+			account  => $account,
+			title    => $title,
+			detail   => sprintf('%s %.2f · %s', ($amount < 0 ? '-' : '+'), abs($amount), $row->{'movement'} || ''),
+			amount   => $amount,
+			actions  => [ { id => 'dismiss', label => 'Dismiss' } ],
+		};
+	}
+	my $delta_defined = $result->{'delta_defined'} ? 1 : 0;
+	my $delta = $delta_defined && defined $result->{'delta'} ? $result->{'delta'} + 0 : undef;
+	if ($delta_defined && defined $delta && abs($delta) >= 0.005 && !scalar @suggestions) {
+		push @suggestions, {
+			id      => 'bal:' . &subs::md5_sum(join '|', $account, $delta, $file_balance || ''),
+			kind    => 'balance_delta',
+			account => $account,
+			title   => sprintf('Libro shows $%.2f; ledger is $%.2f', $file_balance || 0, $result->{'ledger_balance'} || 0),
+			detail  => sprintf('Difference: $%.2f', $delta),
+			actions => [ { id => 'dismiss', label => 'Dismiss' } ],
+		};
+	}
+	my $payload = {
+		at                => $now,
+		checked_at        => $arg->{'checked_at'} || $now,
+		package           => $package,
+		account           => $account,
+		source            => $arg->{'source'} || 'screen',
+		snapshot_at       => defined $snapshot_at ? $snapshot_at + 0 : 0,
+		lines_count       => scalar @{$lines},
+		matched_count     => $result->{'matched_count'} || 0,
+		unmatched_count   => $result->{'unmatched_count'} || 0,
+		covered_count     => $result->{'covered_count'} || 0,
+		delta_defined     => $delta_defined,
+		delta             => $delta,
+		statement_balance => defined $result->{'statement_balance'} ? $result->{'statement_balance'} : '',
+		ledger_balance    => $result->{'ledger_balance'} || 0,
+		count             => scalar @suggestions,
+		suggestions       => \@suggestions,
+	};
+	&subs::accessibility_suggestions_write($payload);
+	&subs::log_writer('accessibility ledger check: account=' . $account
+		. ' lines=' . scalar(@{$lines})
+		. ' matched=' . ($result->{'matched_count'} || 0)
+		. ' suggestions=' . scalar(@suggestions)
+		. (defined $delta ? sprintf(' delta=%.2f', $delta) : ''));
+	return { ok => 1, %{$payload} };
+}
+
+# Apply one suggestion's action: Record writes the missing ledger row through
+# the same reconcile writer (no anchor), Dismiss drops it. Returns the updated
+# suggestion payload so the companion list can redraw immediately.
+sub accessibility_suggestions_act {
+	my ($id, $op, $arg) = @_;
+	$arg = {} unless ref $arg eq 'HASH';
+	$id = '' unless defined $id && !ref $id;
+	$op = '' unless defined $op && !ref $op;
+	my $payload = &subs::accessibility_suggestions_read();
+	my @suggestions = @{ ref $payload->{'suggestions'} eq 'ARRAY' ? $payload->{'suggestions'} : [] };
+	my ($found) = grep { ref $_ eq 'HASH' && (($_->{'id'} || '') eq $id) } @suggestions;
+	unless ($found) { return { ok => 0, error => 'That suggestion is no longer current.' }; }
+	my $recorded = 0;
+	if ($op eq 'record') {
+		unless (($found->{'kind'} || '') eq 'record_line') {
+			return { ok => 0, error => 'That suggestion cannot be recorded.' };
+		}
+		my $line = ref $found->{'line'} eq 'HASH' ? $found->{'line'} : {};
+		my $account = $found->{'account'} || $payload->{'account'} || '';
+		my $app = &subs::unformat_name($line->{'suggested_app'} || $line->{'app_default'} || $account);
+		$app = $account unless length $app;
+		my $description = $line->{'description'} || '';
+		my $vendor = &subs::unformat_name($line->{'suggested_vendor'} || $description);
+		my $item = &subs::unformat_name($line->{'suggested_item'} || $description);
+		my $amount = defined $line->{'amount'} ? $line->{'amount'} + 0 : ($found->{'amount'} || 0) + 0;
+		my $movement = $line->{'movement'} || $found->{'movement'} || ($amount < 0 ? 'expense' : 'income');
+		my $apply = &budget_reconcile_apply($account, undef, undef, [ {
+			action      => 'record',
+			timestamp   => $line->{'timestamp'} || &subs::rightNow(),
+			description => $description,
+			amount      => $amount,
+			record_amount => $amount,
+			movement    => $movement,
+			app         => $app,
+			vendor      => $vendor,
+			item        => $item,
+		} ]);
+		$recorded = ref $apply eq 'HASH' ? ($apply->{'recorded'} || 0) : 0;
+	}
+	elsif ($op ne 'dismiss') {
+		return { ok => 0, error => 'Unknown suggestion action.' };
+	}
+	@suggestions = grep { ref $_ eq 'HASH' && (($_->{'id'} || '') ne $id) } @suggestions;
+	$payload->{'suggestions'} = \@suggestions;
+	$payload->{'count'} = scalar @suggestions;
+	$payload->{'at'} = &subs::rightNow();
+	&subs::accessibility_suggestions_write($payload);
+	return { ok => 1, recorded => $recorded, dismissed => ($op eq 'dismiss' ? 1 : 0), suggestions => $payload };
+}
+
 # Write the decisions of a reconciliation: each line left on Record becomes a
 # transaction, then the statement's closing balance becomes the account's newest
 # inventory anchor. Nothing is read back from the browser to decide this, so the

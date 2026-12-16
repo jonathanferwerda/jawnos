@@ -4683,7 +4683,33 @@ sub _thejawn_bubble_current {
 sub action_37723 {
 	my $c = shift;
 	my $bubble = eval { _thejawn_bubble_current() };
-	$c->render(json => { ok => 1, bubble => $bubble });
+	my $suggestions = eval { &subs::accessibility_suggestions_read() };
+	$suggestions = { count => 0, suggestions => [] }
+		unless ref $suggestions eq 'HASH' && ref $suggestions->{'suggestions'} eq 'ARRAY';
+	$suggestions->{'count'} = scalar @{ $suggestions->{'suggestions'} };
+	$c->render(json => { ok => 1, bubble => $bubble, suggestions => $suggestions });
+}
+
+# POST /manager/accessibility/ledger/check
+# Run the Libro snapshot check now (the phone alarm also runs it on a new
+# snapshot) and return the suggestion payload. Nothing is written when the
+# screen matches the ledger; deltas become companion suggestions.
+sub action_37757 {
+	my $c = shift;
+	my $result = eval { &Manager::accessibility_ledger_check({}) };
+	$result = { ok => 0, error => ($@ || 'the ledger check failed') } unless ref $result eq 'HASH';
+	$c->render(json => $result);
+}
+
+# POST /manager/accessibility/suggestions/act
+# id + op (record or dismiss) from the companion's suggestion list.
+sub action_37758 {
+	my $c = shift;
+	my $id = $c->param('id') || '';
+	my $op = $c->param('op') || '';
+	my $result = eval { &Manager::accessibility_suggestions_act($id, $op) };
+	$result = { ok => 0, error => ($@ || 'the suggestion action failed') } unless ref $result eq 'HASH';
+	$c->render(json => $result);
 }
 
 # POST /manager/thejawn/bubble/ack

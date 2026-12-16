@@ -472,6 +472,28 @@ sub notification_watcher {
 	return ($result->{'fresh'} || 0) + 0;
 }
 
+# The phone's accessibility service keeps a snapshot of the Libro screen. When
+# a new snapshot lands (one per window change, debounced in the app), run the
+# ledger check on it and write any deltas as companion suggestions. This runs
+# in the same minute tick as the notification watcher, only on the phone.
+sub accessibility_watcher {
+	return 0 unless ($device || '') eq 'mobile';
+	my $got = eval { &subs::accessibility_bridge_call('accessibility.snapshot', { package => 'ca.libro.android', mode => 'ledger' }, 5) };
+	return 0 unless ref $got eq 'HASH' && $got->{'ok'} && ref $got->{'result'} eq 'HASH';
+	my $snap = $got->{'result'}->{'snapshot'};
+	return 0 unless ref $snap eq 'HASH' && length($snap->{'text'} || '');
+	my $at = ($snap->{'at'} || 0) + 0;
+	my $last = eval { &subs::setting_grabber({ app => 'accessibility', setting => 'ledger_last_snapshot_at' }) };
+	return 0 if defined $last && !ref $last && "$last" eq "$at";
+	my $res = eval { &accessibility_ledger_check({
+		package     => $snap->{'package'} || 'ca.libro.android',
+		text        => $snap->{'text'},
+		snapshot_at => $at,
+	}) };
+	eval { &subs::setting_setter({ app => 'accessibility', setting => 'ledger_last_snapshot_at', value => $at }) };
+	return (ref $res eq 'HASH' && $res->{'ok'}) ? 1 : 0;
+}
+
 sub travel_speed_calculator($data) {
 	my $distance = $data->{'distance'};
 	my $start = $data->{'start'};

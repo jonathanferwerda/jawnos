@@ -812,6 +812,10 @@ if ($ENV{PURPOSE} eq "alarm") {
 	Mojo::IOLoop->recurring(60 => sub {
 		eval { &Manager::notification_watcher(); };
 		$log->error('notification watcher: ' . $@) if $@;
+		# The phone's accessibility snapshots feed the ledger check; a new Libro
+		# screen becomes suggestions for the companion, not a speech bubble.
+		eval { &Manager::accessibility_watcher(); };
+		$log->error('accessibility watcher: ' . $@) if $@;
 	});
 
 	app->start;
