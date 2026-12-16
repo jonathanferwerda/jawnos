@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-16
 
+- v0.1.6160 - private apps: hide fingerprint being-read message on timeout; a private read that times out ends at once and clears its status line (computer reader and phone prompt) instead of leaving try-again / not-accepted text
 - v0.1.6159 - Health close-ups: join the disconnected parts
 - Taskbar Health widget + body-layer dropdown and collar fix
 - v0.1.6158 - workspaces: a parked window's record survives its close teardown

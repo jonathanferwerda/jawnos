@@ -231,6 +231,11 @@ ok(index($uni06, 'poll(token, tries + 1, attempt); }, 120)') > -1 && index($uni0
 my $locked = read_file('templates/locked_screen/script.html.ep');
 ok(index($locked, 'poll(token, tries + 1, attempt); }, 120)') > -1 && index($locked, 'tries > 180') > -1,
 	'the locked page fingerprint poll ticks at 120ms over the same ~21s window');
+ok(index($uni06, "(e === 'timeout' && mode === 'private') ? ''") > -1,
+	'a private-apps fingerprint timeout hides the being-read message instead of saying try again');
+like($uni06, qr/e === 'timeout' && mode !== 'private'/, 'a private-apps timeout is not retried into a fresh being-read message');
+ok(index($uni06, "mode === 'private' && (err_code === 'timeout' || err_code === 'cancelled')") > -1 && index($uni06, "note.text('')") > -1,
+	'a private-apps phone prompt that times out (reported cancelled) clears its status line');
 my $house_key = read_file('public/js/manager/security/01_house_key.js');
 ok(index($house_key, 'setTimeout(poll, 150)') > -1 && index($house_key, 'tries++ > 140') > -1,
 	'the security reader poll ticks at 150ms over the same ~21s window');

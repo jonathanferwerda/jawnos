@@ -479,7 +479,14 @@ $(document).on('click', '.padlock_biometric, #locked_biometric', function () {
 	}).catch(function (err) {
 		jawnPadlockArtLocked(true, button);
 		button.prop('disabled', false);
-		if (note.length) { note.text(jawnosBiometricError(err)); }
+		if (note.length) {
+			var err_code = (err && err.error) || '';
+			// Private apps: a prompt nobody answered in time (the OS reports a
+			// timeout as 'cancelled') leaves no message behind - hide the
+			// "being read" line instead of blaming the finger.
+			if (mode === 'private' && (err_code === 'timeout' || err_code === 'cancelled')) { note.text(''); }
+			else { note.text(jawnosBiometricError(err)); }
+		}
 	});
 });
 
@@ -512,7 +519,10 @@ $(document).on('click', '.padlock_fingerprint', function () {
 		button.prop('disabled', false);
 		if (typeof jawnPadlockArtLocked === 'function') { jawnPadlockArtLocked(true, button); }
 		var e = (res && res.error) || '';
-		say((e === 'busy') ? t('A fingerprint is already being read.')
+		// Private apps: nobody put a finger down before the read timed out,
+		// so hide the "being read" line rather than leave "try again" up.
+		say((e === 'timeout' && mode === 'private') ? ''
+			: (e === 'busy') ? t('A fingerprint is already being read.')
 			: (e === 'timeout') ? t('No fingerprint was read. Try again.')
 			: (e === 'local only') ? t('This reader only works on the computer it is attached to.')
 			: (e === 'no fingerprint') ? t('No fingerprint is enrolled on this computer.')
@@ -543,7 +553,10 @@ $(document).on('click', '.padlock_fingerprint', function () {
 	var retryOrFinish = function (res, attempt) {
 		if (res && res.ok) { finish(res); return; }
 		var e = (res && res.error) || '';
-		if ((e === 'not accepted' || e === 'timeout') && attempt <= max_retries) {
+		// A private-apps timeout ends the read at once (finish hides the line);
+		// retrying it would repaint a "not accepted" line for a finger that
+		// never arrived. A genuine refusal still retries below.
+		if ((e === 'not accepted' || (e === 'timeout' && mode !== 'private')) && attempt <= max_retries) {
 			setTimeout(function () { start(attempt + 1); }, 250);
 			return;
 		}
