@@ -68,6 +68,31 @@ class HealthCairoTest(unittest.TestCase):
         svg = health_cairo.figure_svg(self.PROFILE, clothing=[])
         self.assertNotIn("health_wear", svg)
 
+    def test_stocky_figure_and_covered_crotch(self):
+        prof = {"sex": "male", "age": 45, "height_cm": 175, "weight_kg": 78.5,
+                "shoulders_cm": 46, "hips_cm": 102, "pant_length_cm": 81}
+        g = health_cairo.health_geom(prof)
+        self.assertGreaterEqual(g["headRy"], 25)
+        self.assertGreaterEqual(g["waistHalf"], g["chestHalf"] * 0.66)
+        # The trouser crotch paints over the anatomy: the centre below the
+        # pelvis cover is chino, the same fill as the trouser leg.
+        surf = health_cairo.render_surface(prof, {"clothing": ["shirt", "trousers"]}, 220, 460)
+        w, h, data = pixels(surf)
+        def px(x, y):
+            i = (int(round(y)) * w + int(round(x))) * 4
+            return data[i:i + 4]
+        self.assertEqual(px(g["cx"], g["hipY"] + 10),
+                         px(g["cx"] - g["hipDx"], g["hipY"] + 40))
+        # The short sleeve sits on the upper-arm line: a point part-way
+        # from shoulder to elbow is shirt fabric, not bare arm skin.
+        sx = (g["cx"] - g["shoulderHalf"] + 1.5)
+        ex = g["cx"] - g["elbowDx"]
+        mx = sx + (ex - sx) * 0.2
+        my = (g["shoulderY"] + 8) + (g["elbowY"] - g["shoulderY"] - 8) * 0.2
+        below = (g["cx"] - g["elbowDx"] + (g["cx"] - g["wristDx"] - (g["cx"] - g["elbowDx"])) * 0.5)
+        self.assertEqual(px(mx, my), px(g["cx"] + 10, g["shoulderY"] + 40))
+        self.assertNotEqual(px(mx, my), px(below, (g["elbowY"] + g["wristY"]) / 2))
+
     def test_clothing_draws(self):
         bare = health_cairo.render_surface(self.PROFILE, {"clothing": []}, 220, 460)
         dressed = health_cairo.render_surface(
@@ -251,10 +276,10 @@ class HealthCairoTest(unittest.TestCase):
         })
         self.assertGreaterEqual(g["shoulderHalf"], g["headRx"] * 1.05 - 0.001)
         self.assertGreater(g["headRx"], 20.0)
-        self.assertLess(g["headRx"], 24.0)
+        self.assertLess(g["headRx"], g["shoulderHalf"])
         normal = health_cairo.health_geom(self.PROFILE)
-        self.assertAlmostEqual(normal["headRy"], 21.0)
-        self.assertAlmostEqual(normal["chinY"], 70.0)
+        self.assertAlmostEqual(normal["headRy"], 25.5)
+        self.assertAlmostEqual(normal["chinY"], 74.5)
 
     def test_gaze_changes_rendered_pixels(self):
         right = health_cairo.render_surface(

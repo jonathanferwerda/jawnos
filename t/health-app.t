@@ -532,6 +532,11 @@ unlike($template, qr/Each garment keeps how often/, 'the long wardrobe paragraph
 like($js_source, qr/healthEverydayClothing = \['shirt', 'trousers', 'socks', 'shoes'\]/, 'the figure wears everyday clothes by default');
 like($js_source, qr/function healthDrawnClothing\b/, 'the drawn clothes fall back to everyday clothes');
 like($js_source, qr/healthFigure\(profile, st\.healthView, healthDrawnClothing\(\)/, 'the whole-body draw uses the dressed fallback');
+like($js_source, qr/var headRy = \(25\.5/, 'the head is drawn bigger');
+like($js_source, qr/chestHalf \* 0\.66/, 'the waist stays at least two-thirds of the chest');
+like($js_source, qr/pelvisCover\(fillCls, 6, 16\)/, 'the trouser cover reaches over the crotch');
+like($js_source, qr/\* 0\.42/, 'the short sleeve ends part-way along the arm line');
+like($js_source, qr/sh \* 0\.64/, 'the shirt waist stays wide');
 like($js_source, qr/healthCommonKinds/, 'only the common ailments show first');
 like($js_source, qr/data-more-kinds/, 'the rest sit behind More kinds');
 like($template, qr/id="health_feel_text"[^>]*enterkeyhint="done"/, 'the feeling input asks the keyboard for a done key');

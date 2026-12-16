@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-16
 
+- v0.1.6148 - Health figure: bigger head, stockier torso, shirt and trousers that cover
 - v0.1.6147 - thejawn cast: align mouth lenses to the painted mouths and fit the weather wardrobe to each rig
 - v0.1.6146 - thejawn bubble: thumbs up/down verdicts and the previous exchange shown above the last pair
 - v0.1.6145 - downloads: the app release names 0.118.454 (jawnos-app-1452-0.118.454.apk)

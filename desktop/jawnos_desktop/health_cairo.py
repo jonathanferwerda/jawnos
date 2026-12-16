@@ -247,12 +247,12 @@ def health_geom(profile):
     # shoulders, limbs and zone anchors stay where they were. It is only
     # slightly wider than tall, and the shoulder floor below keeps the head
     # from outgrowing the body on a short, narrow-shouldered profile.
-    head_ry = (21.0 + (1.0 if age > 60 else 0.0)) * head_scale
-    head_rx = (22.5 + (1.0 if age > 60 else 0.0)) * head_scale
+    head_ry = (25.5 + (1.0 if age > 60 else 0.0)) * head_scale
+    head_rx = (27.0 + (1.0 if age > 60 else 0.0)) * head_scale
     head_cy = 47.0 + stoop
     chin_y = head_cy + head_ry + 2.0
     neck_top = chin_y - 4.0
-    shoulder_y = chin_y + 14.0 + stoop * 0.6
+    shoulder_y = chin_y + 10.0 + stoop * 0.6
     chest_y = shoulder_y + 42.0
     waist_y = shoulder_y + 106.0
     hip_y = shoulder_y + 142.0
@@ -279,17 +279,17 @@ def health_geom(profile):
     # slight or narrowly measured profile.
     shoulder_half = max(shoulder_half, head_rx * 1.05)
     chest_half = shoulder_half * 0.9
-    waist_half = (16.0 + (build - 1.0) * 8.0) * (0.9 if sex == "female" else 1.0)
-    belly = _clamp((build - 1.0) * 10.0, -2.0, 11.0)
+    waist_half = max((20.0 + (build - 1.0) * 13.0) * (0.92 if sex == "female" else 1.0), chest_half * 0.66)
+    belly = _clamp((build - 1.0) * 15.0, -2.0, 14.0)
     hair_color = ("#b9b9b4" if age >= 62 else
                   ("#8d7a66" if age >= 52 else "#7a4a28"))
     if hip_width:
         hip_half = _clamp((hip_width / 2.0) * scale, 18.0, 42.0)
     else:
         hip_half = 21.0 + (build - 1.0) * 10.0 + (4.0 if sex == "female" else 0.0)
-    upper_arm_w = 7.5 + (build - 1.0) * 3.0
+    upper_arm_w = 8.0 + (build - 1.0) * 4.0
     fore_arm_w = 6.0 + (build - 1.0) * 2.4
-    thigh_w = 11.0 + (build - 1.0) * 4.0
+    thigh_w = 12.0 + (build - 1.0) * 6.0
     shin_w = 8.0 + (build - 1.0) * 3.0
     elbow_y = shoulder_y + 68.0
     wrist_y = elbow_y + 66.0
@@ -382,6 +382,7 @@ def health_zone_anchors(g, view):
 def torso_path(g):
     c, sy, wy, hy = g["cx"], g["shoulderY"], g["waistY"], g["hipY"]
     belly = g["belly"] or 0.0
+    mid = max(g["waistHalf"] + belly * 0.55, g["chestHalf"] * 0.7)
     return (
         "M %s %s"
         " C %s %s %s %s %s %s"
@@ -394,7 +395,7 @@ def torso_path(g):
     ) % tuple(_f(v) for v in (
         c - g["shoulderHalf"], sy,
         c - g["shoulderHalf"] - 2, sy + 30, c - g["chestHalf"] - 2, sy + 52,
-        c - g["waistHalf"] - belly * 0.55, wy - 34,
+        c - mid, wy - 34,
         c - g["waistHalf"] - belly, wy - 14,
         c - g["waistHalf"] - belly * 0.4, wy - 4,
         c - g["waistHalf"], wy,
@@ -405,7 +406,7 @@ def torso_path(g):
         c + g["waistHalf"], wy,
         c + g["waistHalf"] + belly * 0.4, wy - 4,
         c + g["waistHalf"] + belly, wy - 14,
-        c + g["waistHalf"] + belly * 0.55, wy - 34,
+        c + mid, wy - 34,
         c + g["chestHalf"] + 2, sy + 52, c + g["shoulderHalf"] + 2, sy + 30,
         c + g["shoulderHalf"], sy,
     ))
@@ -632,17 +633,18 @@ def health_wear_band(cls, x, y, w, h):
 
 def shirt_path(g, inset):
     c, sy, wy = g["cx"], g["shoulderY"], g["waistY"]
-    sh = max(6.0, g["shoulderHalf"] - inset)
-    wa = max(6.0, g["waistHalf"] - inset + 2.0)
+    sh = max(6.0, g["shoulderHalf"] - inset + 6.0)
+    wa = max(6.0, g["waistHalf"] - inset + 6.0, sh * 0.64)
     belly = (g["belly"] or 0.0) * 0.8
+    mid = max(wa + belly * 0.6, sh * 0.68)
     return ("M %s %s C %s %s %s %s %s %s Q %s %s %s %s C %s %s %s %s %s %s Z") % tuple(
         _f(v) for v in (
-            c - sh, sy + 4,
-            c - sh - 1, sy + 36, c - wa - belly * 0.6, wy - 28,
-            c - wa, wy,
-            c, wy + 4, c + wa, wy,
-            c + wa + belly * 0.6, wy - 28, c + sh + 1, sy + 36,
-            c + sh, sy + 4,
+            c - sh, sy - 1,
+            c - sh - 1, sy + 36, c - mid, wy - 28,
+            c - wa, wy + 14,
+            c, wy + 18, c + wa, wy + 14,
+            c + mid, wy - 28, c + sh + 1, sy + 36,
+            c + sh, sy - 1,
         ))
 
 
@@ -669,7 +671,7 @@ def health_garments(g, clothing, view):
             [cls] + [_f(v) for v in (
                 c - wh - 1, top,
                 c - hh - 1, top + 12, c - hh, hy - 12, c - hh + 3, bot - 2,
-                c, bot + 5, c + hh - 3, bot - 2,
+                c, bot + 11, c + hh - 3, bot - 2,
                 c + hh, hy - 12, c + hh + 1, top + 12, c + wh + 1, top,
                 c, top + 8, c - wh - 1, top,
             )])
@@ -682,7 +684,7 @@ def health_garments(g, clothing, view):
                 )])
 
     if "underwear" in has:
-        s += pelvis_cover("health_wear_alt", 15, -2)
+        s += pelvis_cover("health_wear_alt", 15, 4)
         if sex == "male":
             ub = hy + (ky - hy) * 0.26
             s += health_wear_tube([[c - g["hipDx"], hy + 2, tW + 2],
@@ -728,7 +730,7 @@ def health_garments(g, clothing, view):
     if "trousers" in has or "jeans" in has or "shorts" in has:
         denim = "jeans" in has and "trousers" not in has
         fill_cls = "health_wear_denim" if denim else "health_wear_chino"
-        s += pelvis_cover(fill_cls, 6, 0)
+        s += pelvis_cover(fill_cls, 6, 16)
         if "shorts" in has:
             bottom = hy + (ky - hy) * 0.42
             s += health_wear_tube([[c - g["hipDx"], hy + 2, tW + 4],
@@ -784,12 +786,12 @@ def health_garments(g, clothing, view):
     if "shirt" in has:
         s += '<path class="health_wear" d="%s"></path>' % shirt_path(g, 4)
         for sl in (-1, 1):
-            slx = c + sl * (sh - 3)
+            slx = c + sl * (sh - 6)
             sly = sy + 8
-            slx2 = c + sl * (sh + 10)
-            sly2 = sy + 34
-            s += health_wear_tube([[slx, sly, uW + 3], [slx2, sly2, uW + 3]], "health_wear")
-            s += health_wear_band("health_wear_trim", slx2, sly2 + 1, uW + 3, 5)
+            slx2 = slx + (c + sl * g["elbowDx"] - slx) * 0.42
+            sly2 = sly + (g["elbowY"] - sly) * 0.42
+            s += health_wear_tube([[slx, sly, uW + 6], [slx2, sly2, uW + 6]], "health_wear")
+            s += health_wear_band("health_wear_trim", slx2, sly2 + 1, uW + 6, 5)
             s += ('<path class="health_wear" d="M %s %s L %s %s L %s %s Z"></path>'
                   % (_f(c + sl * 7), _f(sy + 6), _f(c + sl * 16), _f(sy + 13),
                      _f(c + sl * 5), _f(sy + 19)))
@@ -916,10 +918,12 @@ def health_hair(g, view):
             out["front"] = (
                 '<path class="health_hair" %s d="M %s %s C %s %s %s %s %s %s '
                 'C %s %s %s %s %s %s C %s %s %s %s %s %s '
-                'C %s %s %s %s %s %s Z"></path>'
+                'C %s %s %s %s %s %s C %s %s %s %s %s %s Z"></path>'
             ) % tuple([hair] + [_f(v) for v in (
                 c - g["headRx"] - 1, g["headCy"] - 2,
-                c - g["headRx"], top - 3, c, top - 5, c + g["headRx"] + 1, g["headCy"] - 2,
+                c - g["headRx"] - 1, top - 1, c - g["headRx"] * 0.55, top - 4, c, top - 4,
+                c + g["headRx"] * 0.55, top - 4, c + g["headRx"] + 1, top - 1,
+                c + g["headRx"] + 1, g["headCy"] - 2,
                 c + g["headRx"] - 4, g["headCy"] - 7, c + 9, g["headCy"] - 4,
                 c + 3, g["headCy"] - 7,
                 c - 1, g["headCy"] - 3, c - 7, g["headCy"] - 4,
@@ -961,11 +965,13 @@ def health_hair(g, view):
                             _f(c - 2), _f(top - 2.5),
                             _f(c + g["headRx"] * 0.3), _f(top + 0.5)))
     else:
+        hs = g["headRx"] / 27.0 or 1.0
         curls = [
-            [c, top + 0.5, 7], [c - 10.5, top + 4, 5.8], [c + 10.5, top + 4, 5.8],
-            [c - g["headRx"] + 2, g["headCy"] - 9, 4.8],
-            [c + g["headRx"] - 2, g["headCy"] - 9, 4.8],
-            [c - 8, top + 9, 4.2], [c + 8, top + 9, 4.2],
+            [c, top + 0.5 * hs, 7 * hs], [c - 10.5 * hs, top + 4 * hs, 5.8 * hs],
+            [c + 10.5 * hs, top + 4 * hs, 5.8 * hs],
+            [c - g["headRx"] + 2, g["headCy"] - 9, 4.8 * hs],
+            [c + g["headRx"] - 2, g["headCy"] - 9, 4.8 * hs],
+            [c - 8 * hs, top + 9 * hs, 4.2 * hs], [c + 8 * hs, top + 9 * hs, 4.2 * hs],
         ]
         for cx, cy, r in curls:
             out["front"] += ('<circle class="health_hair" %s cx="%s" cy="%s" r="%s"></circle>'

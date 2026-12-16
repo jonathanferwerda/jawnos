@@ -236,8 +236,8 @@ check(front.indexOf('data-gaze="left"') >= 0 && front.indexOf('data-gaze="right"
 var narrow = hctx.healthGeom({ height_cm: 150, weight_kg: 45, sex: 'female', age: 20 });
 check(narrow.shoulderHalf >= narrow.headRx * 1.05 - 0.001,
 	'the cartoon head is never wider than the shoulders');
-check(narrow.headRx > 20 && narrow.headRx < 24, 'the tuned head is round but not oversized');
-check(Math.abs(hctx.healthGeom(prof).headRy - 21) < 0.001, 'the normal head stays near its tuned height');
+check(narrow.headRx > 20 && narrow.headRx < narrow.shoulderHalf, 'the tuned head is round but not oversized');
+check(Math.abs(hctx.healthGeom(prof).headRy - 25.5) < 0.001, 'the normal head stays near its tuned height');
 var headArt = hctx.healthDetailRegions.head.art('front', prof, { x: 1, y: 0 });
 var eyeArt = hctx.healthDetailRegions.eye_left.art('front', prof, { x: -1, y: 0 });
 var headCentre = hctx.healthDetailRegions.head.art('front', prof, { x: 0, y: 0 });
