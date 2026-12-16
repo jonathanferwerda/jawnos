@@ -25,6 +25,9 @@ void createDir(fs::FS &fs, const char * path);
 void listDir(fs::FS &fs, const char * dirname, uint8_t levels);
 void deleteFile(fs::FS &fs, const char * path);
 void https_download(fs::FS &fs, String url, String filename);
+// The guarded HTTPS GET lives in jt_07, after this part: declare it here so the
+// parts before it (setup, these helpers, the core-0 worker) can call it.
+String https_request(String url);
 bool sd_tester();
 // the deck's serial logger (defined near the bottom); the BLE callbacks run
 // before its definition
@@ -99,9 +102,10 @@ static volatile bool wifi_save_pending = false;
 static bool diagMode = false;
 #define DIAG_PATH "/diag.txt"
 #define DIAG_MAX_BYTES 6000
-// set by the /now_me web route: applying Now Me fetches over HTTPS and drives
-// LVGL, which must not run inside the web handler (it nests the TLS client in the
-// HTTP server's stack and reboots the deck). loop() does the work instead.
+// set by the /now_me web route: applying Now Me drives LVGL, which must not run
+// inside the web handler (it nests the TLS client in the HTTP server's stack and
+// reboots the deck). loop() draws; the room fetch the redraw needs goes to the
+// core-0 network worker (jt_04), so a slow house cannot hold the panel.
 static volatile bool now_me_requested = false;
 // Voice activation (the panel's voice_trigger setting): loop() keeps a listener
 // armed for anything voice_models_has() knows, and stands aside while a manual
@@ -711,6 +715,11 @@ bool ws_connected = 0;
 // configRestore() asks for the control socket; loop() makes the dial once the
 // screen is up, so a slow or dead homebase never delays the boot.
 static bool tauth_connect_pending = false;
+// A Now Me push asks for the socket while the person is using the deck. The dial
+// spends the connect and TLS timeout (2 s + 3 s, HouseCaDeckTcpClient) on the
+// loop, so it waits for the dark panel like the retry does. An explicit choice
+// (the remote input button, configRestore) leaves this false and dials at once.
+static bool tauth_connect_dark_only = false;
 void wsMessageCallback(WebsocketsMessage message) {
   //    Serial.print("Got Message: ");
   //    Serial.println(message.data());
@@ -745,6 +754,13 @@ static void deck_low_power_sleep();
 // the speaker (buttons live next to the text box in the chat and pen rooms)
 static void micRecordToggle(lv_event_t *e);
 static void recordingPlay(lv_event_t *e);
+// A Now Me push (BLE or the /now_me route) asks for the control socket without
+// dialing it on the loop; defined beside tauth_connect() in jt_10.
+static void tauth_request_connect_dark();
+// The core-0 network worker (jt_04) hands finished work to loop(), which is the
+// only core allowed to touch LVGL. These draw the result where the room lives.
+static void deck_room_payload_apply(const String &body, bool now_me);
+static void deck_turn_payload_apply(const String &tag, const String &body);
 // voice activation: defined with the voice code at the bottom, called by loop(),
 // configRestore() and the /now_me route
 static void voice_trigger_apply();

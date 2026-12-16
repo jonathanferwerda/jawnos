@@ -202,7 +202,9 @@ int16_t lorawanSend(const String& text, bool confirmed) {
       String request = "https://" + homebaseIP + "/watch/chat_received?message=" + urlEncode(down)
                        + "&username=" + urlEncode(computer_name)
                        + "&transport=lorawan&contact=lora";
-      https_request(request);
+      // The downlink is already in hand; reporting it is fire and forget, so a
+      // slow house does not hold the caller while the radio is still busy.
+      deck_net_post(request);
     }
   }
   // rx is the receive window the node opened (0 = no downlink arrived). An
@@ -263,7 +265,9 @@ static void roomInputSend(lv_event_t *e) {
                        + "&team=" + urlEncode(team_room) + "&account=" + urlEncode(account_room)
                        + "&project=" + urlEncode(project_room) + "&contact=" + urlEncode(contact_room)
                        + "&person=" + urlEncode(person_room);
-      https_request(request);
+      // No reply is drawn for our own line, so the post goes to core 0 and the
+      // keyboard stays responsive while it is on the wire.
+      deck_net_post(request);
     }
     loraChatBroadcast(computer_name, text, timestamp);
   }
@@ -272,11 +276,9 @@ static void roomInputSend(lv_event_t *e) {
     if (authorization != "") {
       if (pen_target == "guide") {
         String request = "https://" + homebaseIP + "/teletype/guide?message=" + urlEncode(text);
-        String information = https_request(request);
-        JSONVar info = JSON.parse(information);
-        String reply = (JSON.typeof(info["message"]) == "string")
-                         ? String((const char *)info["message"]) : String("I could not reach the Guide.");
-        chat_text_writer("Guide", reply, rightNow());
+        // A turn waits on a language model: tens of seconds on the loop with the
+        // panel frozen. The reply is drawn when it lands.
+        deck_net_turn_fetch(request, "Guide");
       }
       else {
         String request = "https://" + homebaseIP + "/teletype/pen?message=" + urlEncode(text)
@@ -284,11 +286,7 @@ static void roomInputSend(lv_event_t *e) {
         if (pen_room_uuid.length()) {
           request += "&conversation_uuid=" + urlEncode(pen_room_uuid);
         }
-        String information = https_request(request);
-        JSONVar info = JSON.parse(information);
-        String reply = (JSON.typeof(info["message"]) == "string")
-                         ? String((const char *)info["message"]) : String("Pen did not answer.");
-        chat_text_writer("Pen", reply, rightNow());
+        deck_net_turn_fetch(request, "Pen");
       }
     }
   }
@@ -351,6 +349,30 @@ long rightNow() {
   long timestamp = rtc.getLocalEpoch() - rtc.offset;
 
   return timestamp;
+}
+
+// A Guide or Pen turn came back on core 0. The reply belongs on the log in the
+// pen room that asked for it; drawing is the UI core's job, so it happens here.
+static void deck_turn_payload_apply(const String &tag, const String &body) {
+  if (jw_room != "pen") {
+    deckLog("[pen] %s reply arrived after the room closed", tag.c_str());
+    return;
+  }
+  bool guide = (tag == "Guide");
+  if (body == "failure" || body.length() <= 2) {
+    if (guide) { chat_text_writer("Guide", "I could not reach the Guide.", rightNow()); }
+    else { chat_text_writer("Pen", "Pen did not answer.", rightNow()); }
+    return;
+  }
+  JSONVar info = JSON.parse(body);
+  String reply = (JSON.typeof(info["message"]) == "string")
+                   ? String((const char *)info["message"]) : String("");
+  if (guide) {
+    chat_text_writer("Guide", reply.length() ? reply : String("I could not reach the Guide."), rightNow());
+  }
+  else {
+    chat_text_writer("Pen", reply.length() ? reply : String("Pen did not answer."), rightNow());
+  }
 }
 
 void https_download(fs::FS &fs, String url, String filename) {

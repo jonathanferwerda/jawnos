@@ -4,6 +4,10 @@ void jawn_loop() {
   uint32_t loopStart = millis();
   // a press's relay outcome paints its button for two seconds
   button_feedback_tick();
+  // Work finished on the core-0 network worker: adopt a room payload, draw a
+  // Guide/Pen reply. This is the only place those bodies touch LVGL, and it is
+  // one non-blocking queue test per pass.
+  deck_net_poll();
   static uint32_t lastKbProbe = 0;
   char keyValue = 0;
   // Only poll a live socket: a stopped TLS client can block in its read path
@@ -29,9 +33,9 @@ void jawn_loop() {
       buttoned_before = false;   // re-fetch the room from the machine now serving
       deckLog("[house] now using %s:%d", host.c_str(), arm);
       if (tauth_remote_enabled == "on" && authorization != "") {
-        wsclient.close();
-        ws_connected = 0;
-        tauth_connect();
+        // The new machine's socket is a fresh dial: ask for it, do not spend the
+        // connect and TLS timeout on the loop in front of the person.
+        tauth_request_connect_dark();
       }
     }
   }
@@ -54,8 +58,13 @@ void jawn_loop() {
   {
     static uint32_t ws_retry_at = 0;
     static uint32_t ws_backoff = 30000;
+    // A dial a Now Me push asked for waits for the panel to be dark; a person
+    // who switched remote input on, or a boot restoring its config, still dials
+    // at once.
+    bool dial_allowed = (!tauth_connect_dark_only || screenAsleep);
     if (tauth_remote_enabled == "on" && ws_connected == 0 && authorization != ""
         && twshomebaseIP.length() && WiFi.status() == WL_CONNECTED
+        && dial_allowed
         && (tauth_connect_pending || (screenAsleep && millis() - ws_retry_at > ws_backoff))) {
       // A failed dial spends the whole connect and TLS timeout (2 s + 3 s, see
       // HouseCaDeckTcpClient), and it used to do that on the loop every half
@@ -65,6 +74,7 @@ void jawn_loop() {
       // refusing. A person switching remote input on still dials at once, and
       // the socket is up again before they wake the screen.
       tauth_connect_pending = false;
+      tauth_connect_dark_only = false;
       ws_retry_at = millis();
       tauth_connect();
       if (ws_connected) {
@@ -272,11 +282,9 @@ void jawn_loop() {
           deckLog("[bt] now_me applied");
           remote_room();
           // Now Me is the whole authorization: remote input follows it with no
-          // password step, and it may name a different House machine.
-          tauth_remote_enabled = "on";
-          wsclient.close();
-          ws_connected = 0;
-          tauth_connect();
+          // password step, and it may name a different House machine. The dial
+          // itself waits for the dark panel (see the retry gate above).
+          tauth_request_connect_dark();
         }
         else if (mtype == "room") {
           // a room payload pushed by the bridge: the same picture the http
@@ -425,21 +433,21 @@ void jawn_loop() {
   }
 
   // Now Me arrived on the /now_me web route: draw it here, not in the web
-  // handler (remote_room() fetches over HTTPS and drives LVGL - nesting that in
-  // the HTTP server's stack reboots the deck)
+  // handler (driving LVGL from the HTTP server's stack reboots the deck)
   if (now_me_requested) {
     now_me_requested = false;
+    // Ask for the room before drawing: the fetch is seconds of TLS on a slow or
+    // absent house, so it runs on core 0 and this pass shows what it has.
+    deck_net_room_fetch(true);
     remote_room();
     buttonMillis = millis();
     lastMillis = millis();
-    authorization_pusher(before_me);
+    // authorization_pusher() runs when the fetched room lands: the body is what
+    // names the house, and it is not here yet (see deck_room_payload_apply).
     // Now Me is the whole authorization: the wss control socket opens on the
     // pair it just delivered, with no password to type. It may also name a
     // different House machine, so drop the old socket before redialing.
-    tauth_remote_enabled = "on";
-    wsclient.close();
-    ws_connected = 0;
-    tauth_connect();
+    tauth_request_connect_dark();
     voice_trigger_apply();
     if (loraApplyRequested) { loraApply(); }
     if (gpsApplyRequested) { gpsApply(); }
@@ -475,16 +483,9 @@ void jawn_loop() {
       }
       else if (homebaseIP.length() && WiFi.status() == WL_CONNECTED) {
         room_ask_tries = 0;
-        String watchRequest = https_request("https://" + homebaseIP + "/watch?room=" + room);
-        if (watchRequest != "failure" && watchRequest.length() > 2) {
-          before_me = watchRequest;
-          buttoned_before = true;
-          deckLog("[room] fetched over wifi (%u bytes)", (unsigned)watchRequest.length());
-          remote_room();
-        }
-        else {
-          deckLog("%s", "[room] wifi fetch failed; will try again");
-        }
+        // The fetch belongs on core 0; the result redraws the room when it
+        // lands. A retry while one is still in flight is a no-op.
+        deck_net_room_fetch(false);
       }
     }
   }

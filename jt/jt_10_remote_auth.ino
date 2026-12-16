@@ -430,7 +430,24 @@ void tauth_connect() {
       }
     }
   }
+  // Whatever asked for this dial has had it: a direct call (the remote input
+  // button, a key press) must not leave a deferred request behind to fire later.
+  tauth_connect_pending = false;
+  tauth_connect_dark_only = false;
   tauth_remote_enabled = "on";
 
+}
+
+// A Now Me push arrives while the person is using the deck, so the socket it
+// asks for cannot be dialled here: HouseCaDeckTcpClient spends up to 2 s on the
+// TCP connect and 3 s on the handshake, and that is the loop. Close the old
+// socket (it names a machine the push may have replaced) and ask for the dial;
+// loop()'s dark-panel gate makes it while nothing is on screen.
+static void tauth_request_connect_dark() {
+  wsclient.close();
+  ws_connected = 0;
+  tauth_remote_enabled = "on";
+  tauth_connect_dark_only = true;
+  tauth_connect_pending = true;
 }
 

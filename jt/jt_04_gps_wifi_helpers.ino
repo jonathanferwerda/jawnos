@@ -611,3 +611,202 @@ static String raw_json_field(const String &src, const char *key) {
   return src.substring(start, start + len);
 }
 
+// ---- background network work (core 0) --------------------------------------
+// The deck answers /device_query once per loop pass, so a TLS round trip taken
+// on the loop is that much latency the house sees, and seconds of it whenever a
+// Now Me push asks for the room from a slow or absent machine. The fetch runs on
+// a core-0 worker instead: the loop enqueues a URL, keeps working, and adopts
+// the body when it lands. LVGL is still only touched from loop() - the worker
+// returns text, never a widget.
+//
+// Jobs and results travel as heap pointers through FreeRTOS queues, following
+// sayFetchWorker (jt_15): the deck's fragmented internal heap cannot reliably
+// start a fresh 8 KB task per fetch, so this worker is created once, on first
+// use, and then waits for work.
+//
+enum DeckNetKind : uint8_t {
+  DECK_NET_ROOM = 1,   // /watch?room=N: loop() adopts the body and redraws
+  DECK_NET_TURN = 2,   // a Guide/Pen turn: loop() draws the reply
+  DECK_NET_POST = 3,   // fire and forget (a chat line, a LoRa downlink)
+};
+
+struct DeckNetJob {
+  uint8_t kind = 0;
+  uint32_t gen = 0;
+  bool now_me = false;   // this room fetch is the one a Now Me push asked for
+  String url;
+  String tag;            // "Guide" / "Pen" for a turn
+};
+
+struct DeckNetResult {
+  uint8_t kind = 0;
+  uint32_t gen = 0;
+  bool now_me = false;
+  bool ok = false;
+  String tag;
+  String body;
+};
+
+static QueueHandle_t deck_net_jobs = nullptr;
+static QueueHandle_t deck_net_results = nullptr;
+static bool deck_net_worker_ok = false;
+static bool deck_net_warned = false;   // a start failure is reported once, not every retry
+// One room fetch in flight. The worker clears it when the request returns, so a
+// dead house cannot wedge the room's retry. The timestamp is a backstop for a
+// request that never returns at all.
+static volatile bool deck_net_room_busy = false;
+static uint32_t deck_net_room_started = 0;
+// Bumped whenever a room fetch is asked for. A result carrying any other number
+// belongs to a room or a House machine that is no longer on screen.
+static volatile uint32_t deck_net_room_gen = 0;
+// A Now Me push set the room fetch that is running, or one that is still to
+// come (the push can land while an older fetch holds the slot).
+static bool deck_net_room_now_me = false;
+
+static void deck_net_worker(void *pv) {
+  (void)pv;
+  for (;;) {
+    DeckNetJob *job = nullptr;
+    if (xQueueReceive(deck_net_jobs, &job, portMAX_DELAY) != pdTRUE || !job) { continue; }
+    uint8_t kind = job->kind;
+    uint32_t gen = job->gen;
+    bool now_me = job->now_me;
+    String url = job->url;
+    String tag = job->tag;
+    delete job;
+    if (kind == DECK_NET_POST) {
+      // Nobody waits on this one: the room already shows what was sent.
+      https_request(url);
+      continue;
+    }
+    String body = https_request(url);
+    if (kind == DECK_NET_ROOM) { deck_net_room_busy = false; }
+    DeckNetResult *res = new DeckNetResult();
+    if (!res) {
+      deckLog("[net] result dropped (%u bytes, out of heap)", (unsigned)body.length());
+      continue;
+    }
+    res->kind = kind;
+    res->gen = gen;
+    res->now_me = now_me;
+    res->ok = (body != "failure" && body.length() > 2);
+    res->tag = tag;
+    res->body = body;
+    if (xQueueSend(deck_net_results, &res, pdMS_TO_TICKS(2000)) != pdPASS) {
+      deckLog("%s", "[net] result queue full; dropped");
+      delete res;
+    }
+  }
+}
+
+static bool deck_net_ready() {
+  if (deck_net_worker_ok) { return true; }
+  if (!deck_net_jobs) { deck_net_jobs = xQueueCreate(4, sizeof(DeckNetJob *)); }
+  if (!deck_net_results) { deck_net_results = xQueueCreate(4, sizeof(DeckNetResult *)); }
+  if (!deck_net_jobs || !deck_net_results) { return false; }
+  deck_net_worker_ok = (xTaskCreatePinnedToCore(deck_net_worker, "NetFetch", 8192, NULL, 1, NULL, 0) == pdPASS);
+  if (!deck_net_worker_ok && !deck_net_warned) {
+    deck_net_warned = true;
+    deckLog("%s", "[net] worker could not start");
+  }
+  return deck_net_worker_ok;
+}
+
+static bool deck_net_submit(uint8_t kind, const String &url, uint32_t gen, bool now_me, const String &tag) {
+  if (url.length() == 0) { return false; }
+  if (!deck_net_ready()) { return false; }
+  DeckNetJob *job = new DeckNetJob();
+  if (!job) {
+    deckLog("%s", "[net] job allocation failed");
+    return false;
+  }
+  job->kind = kind;
+  job->gen = gen;
+  job->now_me = now_me;
+  job->url = url;
+  job->tag = tag;
+  if (xQueueSend(deck_net_jobs, &job, 0) != pdPASS) {
+    delete job;
+    return false;
+  }
+  return true;
+}
+
+// Ask for the room the deck is showing. Exactly one fetch is in flight; the
+// caller draws what it has and the result redraws the room.
+static bool deck_net_room_fetch(bool now_me) {
+  if (now_me) {
+    // The room may now belong to a different House machine: whatever is already
+    // in flight is not this deck's room any more, so its result is stale.
+    // A plain store, not ++: the counter is volatile (read by the worker).
+    deck_net_room_gen = deck_net_room_gen + 1;
+    deck_net_room_now_me = true;
+  }
+  if (deck_net_room_busy && millis() - deck_net_room_started > 20000) {
+    // The worker serialises the jobs anyway, so releasing the slot cannot put
+    // two TLS clients on the wire at once; it only lets the room try again.
+    deckLog("%s", "[room] fetch past its deadline; asking again");
+    deck_net_room_busy = false;
+  }
+  if (deck_net_room_busy) { return false; }
+  if (homebaseIP.length() == 0 || authorization.length() == 0) { return false; }
+  if (WiFi.status() != WL_CONNECTED) { return false; }
+  deck_net_room_gen = deck_net_room_gen + 1;
+  uint32_t gen = deck_net_room_gen;
+  // The room and address are snapshotted here, on the UI core: the fetch keeps
+  // the room the person is on even if they turn the roller while it runs.
+  // https_request appends the pairing parameters on the worker, as every other
+  // request does.
+  String url = "https://" + homebaseIP + "/watch?room=" + String(room);
+  bool push_auth = deck_net_room_now_me;
+  if (!deck_net_submit(DECK_NET_ROOM, url, gen, push_auth, "")) { return false; }
+  // The push stays wanted until an attempt actually lands: a failed fetch (a
+  // house still coming up) must not lose the auth entry the push carried.
+  deck_net_room_busy = true;
+  deck_net_room_started = millis();
+  return true;
+}
+
+// A line to post, or a LoRa downlink to report: no reply is drawn, so the caller
+// does not wait for it.
+static void deck_net_post(const String &url) {
+  if (!deck_net_submit(DECK_NET_POST, url, 0, false, "")) {
+    deckLog("%s", "[net] post not queued");
+  }
+}
+
+// A Guide or Pen turn. The URL names the brain route, so https_request keeps
+// the long timeout that allows a model to answer.
+static void deck_net_turn_fetch(const String &url, const char *tag) {
+  if (!deck_net_submit(DECK_NET_TURN, url, 0, false, tag ? tag : "")) {
+    deckLog("[pen] %s request not queued", tag ? tag : "");
+  }
+}
+
+// Take everything the worker finished and apply it. loop() calls this: the
+// bodies draw, and drawing belongs to the UI core.
+static void deck_net_poll() {
+  if (!deck_net_results) { return; }
+  DeckNetResult *res = nullptr;
+  for (int drained = 0; drained < 4; drained++) {
+    if (xQueueReceive(deck_net_results, &res, 0) != pdTRUE) { break; }
+    if (!res) { continue; }
+    if (res->kind == DECK_NET_ROOM) {
+      if (res->gen != deck_net_room_gen) {
+        deckLog("%s", "[room] stale fetch discarded");
+      }
+      else if (!res->ok) {
+        deckLog("%s", "[room] wifi fetch failed; will try again");
+      }
+      else {
+        if (res->now_me) { deck_net_room_now_me = false; }
+        deck_room_payload_apply(res->body, res->now_me);
+      }
+    }
+    else if (res->kind == DECK_NET_TURN) {
+      deck_turn_payload_apply(res->tag, res->body);
+    }
+    delete res;
+  }
+}
+

@@ -284,13 +284,12 @@ void call_the_president() {
       deckLog("[bt] room requested");
     }
     else {
-      String req = "https://" + homebaseIP + "/watch?room=" + room;
-      Serial.println(req);
-      String watchRequest = https_request(req);
-      Serial.println(watchRequest);
-      if (watchRequest != "failure") {
-        before_me = watchRequest;
-        buttoned_before = true;
+      // The room fetch is a TLS round trip - seconds on a slow or absent house -
+      // and this runs from the room's entry point (a roller turn, a tap, a Now
+      // Me) with the person looking at the panel. Core 0 fetches it; loop()
+      // adopts the body and redraws when it lands.
+      if (!deck_net_room_fetch(false)) {
+        deckLog("%s", "[room] fetch already in flight");
       }
     }
   }
@@ -694,6 +693,28 @@ void remote_room() {
   presidents_buttons();
   remote_writer();
   presidents_title();
+}
+
+// A room the core-0 worker fetched has landed. Adopt the body and redraw only
+// when the room is still the one on screen: a result from before the person
+// turned the roller (or before a Now Me moved to another house) is stale.
+static void deck_room_payload_apply(const String &body, bool now_me) {
+  before_me = body;
+  buttoned_before = true;
+  deckLog("[room] fetched over wifi (%u bytes)", (unsigned)body.length());
+  if (now_me) {
+    // The /now_me route cannot do this itself: the payload is what names the
+    // house, and it only exists now. It is the same call loop() used to make
+    // after its blocking fetch.
+    authorization_pusher(before_me);
+  }
+  if (jw_room == "room" && troom != "typewriter") {
+    // The typewriter overlay shares the room; rebuilding would delete the
+    // keyboard under the person's fingers, so the body waits for the next draw.
+    presidents_buttons();
+    remote_writer();
+    presidents_title();
+  }
 }
 void when_i_get_in(JSONVar wigi_item, String url) {
   
