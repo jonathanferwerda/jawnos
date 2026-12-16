@@ -29,7 +29,21 @@ sub action_53010 {
 # GET /manager/power_status
 sub action_53011 {
 	my $c = shift;
-	$c->render(json => eval { &subs::power_status() } || { ok => 0, error => 'the power reading failed' });
+	# The taskbar's Power widget and the app's own windows ask for this, and the
+	# reading walks /sys and the battery's own record, so it is taken once and
+	# shared for a few seconds (see subs::poll_snapshot). A POST under
+	# /manager/power drops it, so a plan applied a moment ago shows at once.
+	my $answer = &subs::poll_snapshot({
+		name  => 'power_status',
+		ttl   => 3,
+		build => sub {
+			my $read = eval { &subs::power_status() };
+			return $read if ref $read eq 'HASH' && $read->{'ok'};
+			return { ok => 0, error => 'the power reading failed' };
+		},
+	});
+	$answer = { ok => 0, error => 'the power reading failed' } unless ref $answer eq 'HASH';
+	$c->render(json => $answer);
 }
 
 # POST /manager/power/plan

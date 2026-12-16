@@ -762,6 +762,24 @@ sub _device_forget_scrub {
 	return $v;
 }
 
+# The interface address that makes a neighbour row this very machine, or '' when
+# it is somebody else. A row can arrive without an ip - an interface that
+# reported none, an ARP entry the kernel has since dropped - and comparing an
+# undef warned once per row on every poll (the phone wrote one a second to
+# manager.log) while it could never match anything.
+sub neighbour_own_ip {
+	my ($address, $neigh) = @_;
+	return '' unless ref $address eq 'HASH' && ref $neigh eq 'HASH';
+	my $ip = $neigh->{'ip'} // $neigh->{'ip_address'};
+	return '' unless defined $ip && length $ip;
+	foreach my $nic ( keys %{$address} ) {
+		my $pool_ip = ref $address->{$nic} eq 'HASH' ? $address->{$nic}->{'ip'} : undef;
+		next unless defined $pool_ip && length $pool_ip;
+		return $pool_ip if $pool_ip eq $ip;
+	}
+	return '';
+}
+
 sub device_lister {
 	my ($timestamp,$load_type,$ip_range,$chip_id) = @_;
 	$load_type = defined $load_type ? $load_type : '';
@@ -851,9 +869,7 @@ sub device_lister {
 		$d->{'formatted_time'} = &subs::formatted_time($d->{'timestamp'});
 		foreach my $a ( keys %{$d->{'address'}} ) {
 			foreach my $n ( @{$d->{'address'}->{$a}->{'neigh'}} ) {
-				if (my @pool = grep { $d->{'address'}->{$_}->{'ip'} eq $n->{'ip'} } keys %{$d->{'address'}} ) {
-					$n->{'me'} = 'me';
-				}
+				$n->{'me'} = 'me' if length &neighbour_own_ip($d->{'address'}, $n);
 				if ($load_type eq 'watch' && $n->{'purpose'} eq 'watch') {
 					if ($chip_id) {
 						if ($chip_id eq 'all') {

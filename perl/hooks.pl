@@ -51,6 +51,15 @@ Manager::app->hook(before_dispatch => sub {
 		}
 	}
 	my $path = $c->req->url->path->to_string;
+	# A poll reading that a POST can change must not outlive the write. The
+	# readings a page polls are shared for a few seconds each (subs::poll_snapshot);
+	# a write under an app drops its own reading here, so the refresh the page asks
+	# for right after the write is the new answer, not the one the cache was built
+	# from. On a machine with no such file this is one failed unlink.
+	if (($c->req->method // '') eq 'POST') {
+		my ($poll_group) = $path =~ m{^/manager/(network|power|sound)(?:/|$)};
+		&subs::poll_snapshot_drop($poll_group . '_status') if $poll_group;
+	}
 	# Tell the worker supervisor (President.pl) that this worker is inside a
 	# request. Static assets are skipped: they are microseconds long, and a burst
 	# of them must not look like a full pool. A pool only asks for this when its

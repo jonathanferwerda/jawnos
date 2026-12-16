@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-16
 
+- v0.1.6246 - power: idle pollers share one reading; a phone sheds the archive watch
 - v0.1.6245 - travel: a compass in the map's top right corner
 - v0.1.6244 - docs: the rotation rows are per machine
 - v0.1.6243 - LoRa bench: a run counts the frames it refused, not just the ones it sent

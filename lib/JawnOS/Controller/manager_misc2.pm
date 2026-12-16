@@ -303,10 +303,22 @@ sub action_7857 {
 	# The domain's answer already carries the helper's interfaces/wifi/vpn plus
 	# the saved config, last application, manager and secret status. One helper
 	# read per poll instead of a second status subprocess.
-	my $answer = eval { &subs::network_status() };
-	if (ref $answer ne 'HASH' || !$answer->{'ok'}) {
-		$answer = eval { &network_helper(['status']) };
-	}
+	#
+	# Every open window asks for this, and the reading forks two helpers, so it
+	# is taken once and shared for a few seconds (see subs::poll_snapshot). A
+	# POST under /manager/network drops it, so a change shows at once.
+	my $answer = &subs::poll_snapshot({
+		name  => 'network_status',
+		ttl   => 3,
+		build => sub {
+			my $read = eval { &subs::network_status() };
+			if (ref $read ne 'HASH' || !$read->{'ok'}) {
+				$read = eval { &network_helper(['status']) };
+			}
+			$read = { ok => 0, error => 'The network status could not be read.' } unless ref $read eq 'HASH';
+			return $read;
+		},
+	});
 	$answer = { ok => 0, error => 'The network status could not be read.' } unless ref $answer eq 'HASH';
 	$c->render(json => $answer);
 }

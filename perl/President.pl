@@ -1064,8 +1064,13 @@ sub manager_starter() {
 		&subs::subprocessor(\&jobs::job_cloud_sync_sweep, { name => 'cloud sync sweep' });
 		# The archive drive's filesystem watch. It idles on a machine without
 		# the drive (or without inotifywait), so the hourly digest check stays
-		# the fallback everywhere else.
-		&subs::subprocessor(\&jobs::job_archive_watch, { name => 'archive watch', fork => 1 });
+		# the fallback everywhere else. A phone is skipped outright: it is never
+		# the drive's host, and every resident loop is another full copy of the
+		# tree on the machine Android reclaims first (2026-12-16: 98% of RAM in
+		# use, 2 GB of zram, and this watch one more for nothing). The hourly
+		# check it falls back to belongs to the drive's own host.
+		&subs::subprocessor(\&jobs::job_archive_watch, { name => 'archive watch', fork => 1 })
+			unless $device eq 'mobile';
 	}
 
 	# A controller runs no Minion worker, so the key re-seal jobs a rotation

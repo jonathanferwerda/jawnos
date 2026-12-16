@@ -70,7 +70,16 @@ sub action_53020 {
 # GET /manager/sound_status
 sub action_53021 {
 	my $c = shift;
-	$c->render(json => &sound_reading());
+	# The taskbar's Sound widget, its panel and the Sound app all read the same
+	# shape, and building it asks the audio stack several times (devices, house
+	# level, profiles, running levels, the wake listener). One reading is taken
+	# and shared for a couple of seconds (see subs::poll_snapshot); a POST under
+	# /manager/sound drops it, so a volume change shows at once.
+	$c->render(json => &subs::poll_snapshot({
+		name  => 'sound_status',
+		ttl   => 2,
+		build => \&sound_reading,
+	}));
 }
 
 # POST /manager/sound/volume

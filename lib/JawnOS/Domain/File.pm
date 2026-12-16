@@ -891,6 +891,92 @@ sub cache_get {
 	}
 }
 
+# ---- poll snapshots ---------------------------------------------------------
+#
+# A reading a page polls, shared by every prefork worker for a few seconds.
+#
+# The taskbar and the dashboard ask the same handful of readings every minute
+# (network status, power status, sound status) and each answer was rebuilt from
+# scratch in whichever worker took the request. Two of them fork helper
+# processes and take most of a second, so a page left open on an idle machine
+# cost a core a fraction at a time, forever. One small file per reading under
+# ~/.president/poll, written atomically and served while its mtime is younger
+# than the caller's ttl, turns every tab and every window into one build per
+# ttl.
+#
+# The file is the sharing point, not the process: prefork workers are separate
+# interpreters, so a hash in one worker is invisible to the one that answers the
+# next poll. A reading that cannot round-trip through JSON (a blessed value, a
+# cycle) is answered but not stored, so a poll can never fail because of the
+# cache. A reading that answers `ok => 0` is not stored either: an error is the
+# one thing that should be retried on the next poll, not held for the ttl.
+#
+# Anything that changes what a reading shows calls poll_snapshot_drop, so the
+# refresh a page asks for right after its write is fresh (hooks.pl drops it on a
+# POST under the reading's own app).
+sub poll_snapshot {
+	my ($params) = @_;
+	$params = {} unless ref $params eq 'HASH';
+	my $name = $params->{'name'} // '';
+	my $build = $params->{'build'};
+	return undef unless ref $build eq 'CODE';
+	my $ttl = $params->{'ttl'};
+	$ttl = 3 unless defined $ttl && $ttl =~ /\A\d+(?:\.\d+)?\z/ && $ttl > 0;
+	my $file = &poll_snapshot_path($name);
+	# No writable home is not a reason for a poll to break: build it directly.
+	return $build->() unless length $file;
+	my $now = time;
+	if (open(my $fh, '<:raw', $file)) {
+		my $mtime = (stat $fh)[9];
+		if (defined $mtime && $now - $mtime <= $ttl) {
+			local $/;
+			my $text = <$fh>;
+			close $fh;
+			my $data = eval { JSON::PP->new->utf8->decode($text // '') };
+			return $data if ref $data eq 'HASH';
+		}
+		else { close $fh }
+	}
+	my $built = $build->();
+	return $built unless ref $built eq 'HASH';
+	return $built if defined $built->{'ok'} && !$built->{'ok'};
+	my $text = eval { JSON::PP->new->utf8->allow_nonref->encode($built) };
+	return $built unless defined $text && length $text;
+	my $tmp = $file . '.' . $$;
+	if (open(my $out, '>:raw', $tmp)) {
+		print $out $text;
+		close $out;
+		# The readings are house state (the network one names this machine's own
+		# addressing), so the file is private however the tree was started: a
+		# ./jawn from a terminal carries no systemd UMask.
+		chmod 0600, $tmp;
+		rename $tmp, $file or unlink $tmp;
+	}
+	return $built;
+}
+
+# Where one reading is kept. The name is the route's own word (network_status),
+# so the folder stays readable and nothing a request supplies can become a path.
+sub poll_snapshot_path {
+	my ($name) = @_;
+	return '' unless defined $name && $name =~ /\A[A-Za-z0-9_]+\z/;
+	my $dir = &home('~/.president/poll');
+	return '' unless defined $dir && length $dir;
+	unless (-d $dir) {
+		my $made = eval { File::Path::make_path($dir, { mode => 0700 }); 1 };
+		return '' unless $made && -d $dir;
+	}
+	return "$dir/$name.json";
+}
+
+# Forget a reading now instead of letting its ttl run out.
+sub poll_snapshot_drop {
+	my ($name) = @_;
+	my $file = &poll_snapshot_path($name);
+	return 0 unless length $file && -e $file;
+	return unlink($file) ? 1 : 0;
+}
+
 # One detached runner for a folder, found by its script and the folder argument.
 # The cache row is the fast path, but a runner started outside the app (or one a
 # worker's read view cannot see) is still found here, so the status and Cancel
