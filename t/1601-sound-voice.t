@@ -249,6 +249,8 @@ like($widget, qr{voice-widget-layout\.json}, 'the layout file is the one the man
 my $manager = do { open my $fh, '<', "$root/templates/manager.html.ep" or die $!; local $/; <$fh> };
 like($manager, qr{data-companion-on}, 'the page remembers the companion setting the widget overrode');
 like($manager, qr{thejawn_companion_menu_sep}, 'the merged menu can draw a separator');
+like($manager, qr/\.thejawn_companion_menu\s*\{[^}]*max-height[^}]*overflow-y:\s*auto/s,
+	'a long character submenu scrolls instead of running off the glass');
 
 # One shared context menu: the page and the native widget read the same rows
 # and map each id to their own action.
