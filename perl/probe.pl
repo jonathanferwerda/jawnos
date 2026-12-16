@@ -73,6 +73,7 @@ sub serving {
 	my $path    = $option{'path'} || '/manager/health';
 
 	require HTTP::Tiny;
+	require Time::HiRes;
 	my $ua = HTTP::Tiny->new(
 		timeout      => $timeout,
 		verify_SSL   => 0,
@@ -83,7 +84,17 @@ sub serving {
 
 	foreach my $scheme (qw(https http)) {
 		my $url = $scheme . '://127.0.0.1:' . $port . $path;
-		my $res = eval { $ua->get($url) };
+		# HTTP::Tiny's timeout does not bound a TLS read: the 5-byte record
+		# header can wait in the kernel forever against a worker that stopped
+		# writing, and the master's event loop blocked with it. A wall-clock
+		# alarm interrupts the read, so the probe is bounded whatever the peer.
+		my $res;
+		{
+			local $SIG{'ALRM'} = sub { die "probe timeout\n" };
+			Time::HiRes::alarm($timeout);
+			$res = eval { $ua->get($url) };
+			Time::HiRes::alarm(0);
+		}
 		next unless $res && ref $res eq 'HASH';
 		my $status = $res->{'status'} || 0;
 		return 1 if $status >= 200 && $status < 500;

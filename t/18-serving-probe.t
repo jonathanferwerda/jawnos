@@ -10,6 +10,7 @@ use Test::More;
 use Cwd qw(abs_path);
 use IO::Socket::INET;
 use POSIX qw(_exit);
+use Time::HiRes ();
 
 # probe.pl answers the master's liveness question for ./jawn's watchdog.
 #
@@ -57,7 +58,7 @@ sub start_stub {
 			# this returns undef when the client gives up and we take the next
 			my $request = <$conn>;
 			next unless defined $request;
-			if ($mode eq 'hang') { sleep 2; close $conn; next; }
+			if ($mode eq 'hang') { sleep 30; close $conn; next; }
 			my ($code, $body) = $mode eq 'error'
 				? ('503 Service Unavailable', 'no')
 				: ('200 OK', 'ok');
@@ -106,8 +107,12 @@ stop_stub($error_pid);
 
 my ($hang_pid, $hang_port) = start_stub('hang');
 ok $hang_port, 'the wedged stub is listening';
+my $hang_started = Time::HiRes::time();
 is probe::serving($hang_port, 'timeout' => $timeout), 0,
 	'an open port that never answers is not serving - exactly what a bare connect() called healthy';
+my $hang_elapsed = Time::HiRes::time() - $hang_started;
+cmp_ok($hang_elapsed, '<', 3 * $timeout + 0.5,
+	'and the probe is bounded by its timeout, not by the peer - a stalled TLS read cannot wedge the master');
 stop_stub($hang_pid);
 
 
