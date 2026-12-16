@@ -104,6 +104,7 @@ for my $outfit (qw(sundress festival)) {
 like($semi_sb->{face}{eyes}{left}{iris} // '', qr{/images/characters/strawbeery/semi-realistic/iris-left\.png}, 'its own iris layer');
 like($semi_sb->{face}{eyes}{right}{lid} // '', qr{data-lid-travel="[0-9.]+"[^>]*semi-realistic/lid-right\.png}, 'its own lid layer');
 like($semi_sb->{face}{mouth}{layer} // '', qr{/images/characters/strawbeery/semi-realistic/mouth-open\.png}, 'and its own open-mouth layer');
+is($semi_sb->{face}{mouth}{cy} + 0, 83.17, 'its mouth lens centre sits on the painted mouth (measured against the base painting)');
 unlike(join(' ', map { ref $_ ? '' : ($_ // '') } values %{$semi_sb->{clothes}}, $semi_sb->{decor} // '', $semi_sb->{face}{mouth}{layer} // ''), qr{strawbeery/(?![^']*semi-realistic)},
 	'the semi-realistic data points at no cartoon layer');
 my $sb_cartoon = subs::guide_character_data('strawbeery', 'cartoon');
@@ -265,6 +266,26 @@ for my $id (@cast) {
 	if ($raster) {
 		like($svg, qr/data-mouth-sx="[0-9.]+"[\s\S]*data-mouth-sy="[0-9.]+"/, "$id anchors its painted mouth lens");
 		like($data->{face}{mouth}{layer} || '', qr/<image\b/, "$id supplies a painted mouth interior layer");
+		# The lens centre must sit on the open-mouth layer's centre: the layer
+		# was cut from the open-mouth edit of the base painting, so a cy that
+		# drifts from the layer box opens the mouth off the painted mouth.
+		my $mlayer = $data->{face}{mouth}{layer} || '';
+		if ($mlayer =~ /x=["']([0-9.]+)["']\s+y=["']([0-9.]+)["']\s+width=["']([0-9.]+)["']\s+height=["']([0-9.]+)["']/) {
+			my ($mx, $my, $mw, $mh) = ($1, $2, $3, $4);
+			ok(abs(($mx + $mw / 2) - ($data->{face}{mouth}{cx} || -999)) < 0.6
+				&& abs(($my + $mh / 2) - ($data->{face}{mouth}{cy} || -999)) < 0.6,
+				"${id}'s mouth lens centre matches its open-mouth layer centre");
+		}
+		# Measured against the closed mouth painted in base.png (rest and
+		# yawn stills through guide_character_check.pl): pin the centres
+		# that had drifted off the painting.
+		my %measured_cy = (
+			leonard => 79, madam_withdrawal => 86.5, scarapy => 102.3,
+			appetite_advocate => 107.33, disoriented_cat => 110,
+			president => 99.33, pillow => 101,
+		);
+		is($data->{face}{mouth}{cy} + 0, $measured_cy{$id}, "${id}'s mouth sits on its painted mouth")
+			if exists $measured_cy{$id};
 	}
 	else {
 		is($data->{mouth_style} || '', $mouth_style{$id}, "$id declares its filled mouth");
@@ -524,6 +545,12 @@ unlike($character, qr/data-weather-coat-nudge/, 'a centred character keeps the c
 like($face_js, qr/data-weather-coat-nudge/, 'the paint step reads the coat nudge');
 like($face_js, qr/coat\(raincoat\)/, 'the raincoat carries the nudge');
 like($face_js, qr/coat\(parka\)/, 'and so does the parka');
+like($face_js, qr/function thejawnWeatherFit\(svg\)/, 'the weather wardrobe is fitted to each rig anchors');
+like($face_js, qr/shades\.fit/, 'and the shared markup takes that fit');
+like($face_js, qr/\{ tx: shadeTx, ty: shadeTy, sx: shadeSx, fit: fit \}/, 'the paint step passes the fit with the shade placement');
+like($character, qr/data-frame-inset/, 'a data rig carries its painted figure inset for the weather fit');
+like($face, qr/data-frame-inset="0\.0550,0\.0167,0\.0233,0\.0208"/,
+	"Jawn's rig carries his measured frame inset for the weather fit");
 
 my $editor = read_file("$root/public/js/manager/persona_editor.js");
 like($editor, qr/data-character/, 'the Guide faces read their character');

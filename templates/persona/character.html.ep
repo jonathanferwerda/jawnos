@@ -142,9 +142,15 @@
            . ' Q ' . sprintf('%.2f', $cx) . ' ' . sprintf('%.2f', $cy - $halfH + $bend) . ' ' . sprintf('%.2f', $cx + $halfW) . ' ' . sprintf('%.2f', $cornerY)
            . ' Q ' . sprintf('%.2f', $cx) . ' ' . sprintf('%.2f', $cy + $halfH + $bend) . ' ' . sprintf('%.2f', $cx - $halfW) . ' ' . sprintf('%.2f', $cornerY) . ' Z';
    }
+   # The painted figure's padding inside the box (frame_inset fractions,
+   # left,top,right,bottom), so the weather paint can size its coat to the
+   # figure instead of the whole 200x240 box. Absent rows keep the box.
+   my $inset_attr = (ref $ch->{frame_inset} eq 'ARRAY' && @{$ch->{frame_inset}} == 4
+       && !(grep { !defined $_ || ref $_ || $_ !~ /\A[0-9.]*\z/ } @{$ch->{frame_inset}}))
+       ? join(',', map { sprintf('%.4f', $_ + 0) } @{$ch->{frame_inset}}) : '';
 %>
 <svg id="thejawn-face" class="thejawn-face" viewBox="0 0 200 240"
-     role="img" aria-label="<%= $name %>" data-mood="calm"
+     role="img" aria-label="<%= $name %>" data-mood="calm" data-frame-inset="<%= $inset_attr %>"
      data-outfit="<%= $default %>" data-character="<%= $cid %>" data-style="<%= $style %>"
      data-default-outfit="<%= $default %>" data-outfits="<%= $outfits_attr %>"
      data-accessories="<%= $accessories_attr %>"

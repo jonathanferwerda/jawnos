@@ -171,12 +171,75 @@ function thejawnWeatherColor(svg, name, fallback) {
 	return /^#[0-9a-fA-F]{3,8}$/.test(value) ? value : fallback;
 }
 
+/* The weather fit for one rig, read from the anchors the rig already
+   declares: the eye clips (centre and size of each painted opening), the
+   mouth centre, and data-frame-inset (the transparent padding fractions the
+   templates emit, so the coat can size itself to the painted figure rather
+   than to the whole 200x240 box). Defaults are the shared vector rig
+   (eyes 86/104,103, mouth 93,170, figure filling the box). A raster or
+   semi-realistic figure whose face sits high and small in the box - eyes
+   at y58, say - gets a hat scaled to sit on its head instead of the shared
+   hat at y24-92 centred x100, which covered its eyes outright. */
+function thejawnWeatherFit(svg) {
+	var fit = { eyeMidX: 95, eyeMidY: 103, eyeTop: 92, eyeSpan: 18,
+		mouthCx: 93, mouthCy: 170, figL: 0, figT: 0, figW: 200, figH: 240 };
+	if (!svg || !svg.querySelector) { return fit; }
+	var eyeOf = function (side, dx, dy) {
+		var el = null;
+		var clip = thejawnFaceById(svg, 'thejawn-eye-clip-' + side);
+		if (clip && clip.querySelectorAll) {
+			var found = clip.querySelectorAll('ellipse');
+			if (found && found.length) { el = found[0]; }
+		}
+		if (!el && clip && clip.getAttribute) { el = clip; }
+		if (el && el.getAttribute) {
+			var cx = Number(el.getAttribute('cx')), cy = Number(el.getAttribute('cy'));
+			var rx = Number(el.getAttribute('rx')), ry = Number(el.getAttribute('ry'));
+			if (isFinite(cx) && isFinite(cy)) {
+				return { x: cx, y: cy,
+					rx: isFinite(rx) && rx > 0 ? rx : 8,
+					ry: isFinite(ry) && ry > 0 ? ry : 11 };
+			}
+		}
+		return { x: dx, y: dy, rx: 8, ry: 11 };
+	};
+	var left = eyeOf('left', 86, 103), right = eyeOf('right', 104, 103);
+	fit.eyeMidX = (left.x + right.x) / 2;
+	fit.eyeMidY = (left.y + right.y) / 2;
+	fit.eyeTop = Math.min(left.y - left.ry, right.y - right.ry);
+	fit.eyeSpan = Math.abs(right.x - left.x) || 18;
+	var mouth = thejawnFaceById(svg, 'thejawn-mouth');
+	if (mouth && mouth.getAttribute) {
+		var mcx = Number(mouth.getAttribute('data-cx')), mcy = Number(mouth.getAttribute('data-cy'));
+		if (isFinite(mcx)) { fit.mouthCx = mcx; }
+		if (isFinite(mcy)) { fit.mouthCy = mcy; }
+	}
+	var inset = svg.getAttribute ? String(svg.getAttribute('data-frame-inset') || '') : '';
+	var parts = inset.split(',');
+	if (parts.length === 4) {
+		var frac = parts.map(function (v) { var n = Number(v); return isFinite(n) ? n : 0; });
+		fit.figL = frac[0] * 200; fit.figT = frac[1] * 240;
+		fit.figW = 200 * (1 - frac[0] - frac[2]);
+		fit.figH = 240 * (1 - frac[1] - frac[3]);
+		if (!(fit.figW > 20)) { fit.figW = 200; }
+		if (!(fit.figH > 20)) { fit.figH = 240; }
+	}
+	return fit;
+}
+
 /* One shared markup function: the three weather coats sit over the torso with
    a V opening that keeps the mouth clear, and every extra (umbrella, beanie,
    shades) is drawn above or beside the face rather than over it. A rig can
    ask for its coat to sit left or right of the drawn centre (Jawn's J does,
    through data-weather-coat-nudge); the nudge moves the coat alone, never the
-   hat, umbrella or flakes. */
+   hat, umbrella or flakes. When the paint step passes a fit (shades.fit,
+   from thejawnWeatherFit) the shared art is scaled and placed on this rig:
+   the hats sit on the head between the figure top and the eyes, the shades
+   sit on the eyes, the umbrella stands beside the head, and the coat is
+   centred under the face at the figure's own width instead of the shared
+   140-wide coat centred x100 - which hung to the right of Jawn's narrow
+   neck and swamped the smaller semi-realistic figures. A rig's own
+   data-weather-shades-* placement still wins over the fitted shades. */
 function thejawnWeatherMarkup(kind, accent, ink, white, nudge, shades) {
 	var dx = Number(nudge) || 0;
 	shades = shades || {};
@@ -184,13 +247,54 @@ function thejawnWeatherMarkup(kind, accent, ink, white, nudge, shades) {
 	var shadeTy = Number(shades.ty) || 0;
 	var shadeSx = Number(shades.sx);
 	if (!isFinite(shadeSx) || shadeSx <= 0) { shadeSx = 1; }
+	var fit = shades.fit || null;
+	var clampN = function (v, lo, hi) { return v < lo ? lo : (v > hi ? hi : v); };
+	var num = function (v, d) { var n = Number(v); return isFinite(n) ? n : d; };
+	var wrapFit = function (markup, tx, ty, sx, sy) {
+		if (!fit) { return markup; }
+		return '<g transform="translate(' + tx.toFixed(2) + ' ' + ty.toFixed(2)
+			+ ') scale(' + sx.toFixed(3) + ' ' + sy.toFixed(3) + ')">' + markup + '</g>';
+	};
+	/* Hat scale: no larger than the eye span allows, and small enough that
+	   the dome still fits between the top of the box and the eyes. */
+	var hatS = 1, shadeS = 1, umbrellaS = 1;
+	var coatCx = 100 + dx, coatTop = 152, coatSx = 1, coatSy = 1;
+	if (fit) {
+		var eyeMidX = num(fit.eyeMidX, 95), eyeMidY = num(fit.eyeMidY, 103);
+		var eyeTop = num(fit.eyeTop, 92), eyeSpan = num(fit.eyeSpan, 18);
+		hatS = clampN(Math.min(eyeSpan / 18, eyeTop / 80), 0.45, 1.2);
+		shadeS = clampN(eyeSpan / 18, 0.5, 1.2);
+		umbrellaS = clampN(hatS, 0.5, 1.1);
+		/* The coat hangs under the face: centred between the eyes and the
+		   mouth (Jawn's looped J torso sits under his mouth at x69.5, not
+		   at the box centre), at the painted figure's width, its top at
+		   the figure's shoulders rather than the vector rig's y152. */
+		coatCx = (eyeMidX + num(fit.mouthCx, 93)) / 2 + dx;
+		var figW = num(fit.figW, 200), figH = num(fit.figH, 240);
+		var coatW = clampN(figW * 0.78, 56, 150);
+		coatSx = coatW / 140;
+		coatSy = (coatW * 82 / 140) / 82;
+		coatTop = num(fit.figT, 0) + figH * 0.62;
+	}
 	/* A rig with its own face layout (Jawn's looped J has smaller, closer
 	   eyes than the shared 86/104,103) places the hot-weather shades over its
-	   own eyes with one affine transform; every other rig keeps them as drawn. */
+	   own eyes with one affine transform; every other rig keeps them as drawn
+	   unless a fit places them. */
 	var shadeOpen = (shadeTx || shadeTy || shadeSx !== 1)
 		? '<g transform="translate(' + shadeTx + ' ' + shadeTy + ') scale(' + shadeSx + ' 1)">' : '';
 	var shadeClose = shadeOpen ? '</g>' : '';
+	if (fit && !shadeOpen) {
+		shadeOpen = '<g transform="translate(' + (num(fit.eyeMidX, 95) - 100 * shadeS).toFixed(2)
+			+ ' ' + ((num(fit.eyeMidY, 103) + 3) - 107 * shadeS).toFixed(2)
+			+ ') scale(' + shadeS.toFixed(3) + ' ' + shadeS.toFixed(3) + ')">';
+		shadeClose = '</g>';
+	}
 	var coat = function (markup) {
+		if (fit) {
+			return '<g transform="translate(' + (coatCx - 100 * coatSx).toFixed(2) + ' '
+				+ (coatTop - 152 * coatSy).toFixed(2) + ') scale(' + coatSx.toFixed(3)
+				+ ' ' + coatSy.toFixed(3) + ')">' + markup + '</g>';
+		}
 		return dx ? '<g transform="translate(' + dx + ' 0)">' + markup + '</g>' : markup;
 	};
 	var raincoat = '<path d="M 30 156 L 62 152 L 78 190 L 100 200 L 122 190 L 138 152 L 170 156 '
@@ -210,6 +314,15 @@ function thejawnWeatherMarkup(kind, accent, ink, white, nudge, shades) {
 		+ '<g stroke="' + accent + '" stroke-width="2" stroke-linecap="round" opacity="0.8">'
 		+ '<path d="M 28 76 L 24 92 M 44 66 L 40 82 M 20 108 L 16 124"/>'
 		+ '</g>';
+	if (fit) {
+		/* The canopy stands beside the head, its top inside the box even
+		   when the face sits high (small figures): centre it right of the
+		   eyes and no higher than the box top. */
+		var uTop = Math.max(2, num(fit.eyeTop, 92) - 70);
+		umbrella = wrapFit(umbrella,
+			(num(fit.eyeMidX, 95) + 79) - 174 * umbrellaS, uTop - 4 * umbrellaS,
+			umbrellaS, umbrellaS);
+	}
 	if (kind === 'rain') {
 		return '<g data-weather-piece="rain">' + umbrella + coat(raincoat) + '</g>';
 	}
@@ -236,18 +349,30 @@ function thejawnWeatherMarkup(kind, accent, ink, white, nudge, shades) {
 			+ '<path d="M 48 104 L 48 116 M 42 110 L 54 110"/>'
 			+ '</g>'
 		: '';
+	if (fit) {
+		/* The beanie's brim ends just above the eyes, centred on them, at
+		   hatS - never down over the face as the shared y68-92 brim did on
+		   a high-eyed rig. */
+		hat = wrapFit(hat, num(fit.eyeMidX, 95) - 100 * hatS,
+			(num(fit.eyeTop, 92) - 3) - 92 * hatS, hatS, hatS);
+	}
 	if (kind === 'snow' || kind === 'cold') {
 		return '<g data-weather-piece="' + kind + '">' + hat + coat(parka) + flakes + '</g>';
 	}
 	if (kind === 'hot') {
-		return '<g data-weather-piece="hot">'
-			+ '<path d="M 40 70 Q 70 56 100 56 Q 130 56 160 70 Q 170 78 158 84 Q 140 74 130 72 '
+		var sunhat = '<path d="M 40 70 Q 70 56 100 56 Q 130 56 160 70 Q 170 78 158 84 Q 140 74 130 72 '
 			+ 'Q 116 66 100 66 Q 84 66 70 72 Q 60 74 42 84 Q 30 78 40 70 Z" '
 			+ 'fill="#e6c46a" stroke="' + ink + '" stroke-width="2.4" stroke-linejoin="round"/>'
 			+ '<path d="M 78 66 C 78 40 86 26 100 22 C 114 26 122 40 122 66 Z" '
 			+ 'fill="#e6c46a" stroke="' + ink + '" stroke-width="2.4" stroke-linejoin="round"/>'
 			+ '<path d="M 78 58 Q 100 54 122 58 L 122 66 Q 100 62 78 66 Z" '
-			+ 'fill="' + accent + '" stroke="' + ink + '" stroke-width="1.6"/>'
+			+ 'fill="' + accent + '" stroke="' + ink + '" stroke-width="1.6"/>';
+		if (fit) {
+			sunhat = wrapFit(sunhat, num(fit.eyeMidX, 95) - 100 * hatS,
+				(num(fit.eyeTop, 92) - 4) - 84 * hatS, hatS, hatS);
+		}
+		return '<g data-weather-piece="hot">'
+			+ sunhat
 			+ shadeOpen
 			+ '<g fill="' + ink + '" opacity="0.86">'
 			+ '<path d="M 75 99 L 95 99 L 93 110 Q 85 115 79 110 Z"/>'
@@ -284,9 +409,14 @@ function thejawnWeatherPaint(svg, kind) {
 	var shadeTx = Number(layer.getAttribute('data-weather-shades-tx')) || 0;
 	var shadeTy = Number(layer.getAttribute('data-weather-shades-ty')) || 0;
 	var shadeSx = Number(layer.getAttribute('data-weather-shades-sx')) || 1;
-	var key = kind + '|' + accent + '|' + ink + '|' + white + '|' + nudge + '|' + shadeTx + '|' + shadeTy + '|' + shadeSx;
+	var fit = thejawnWeatherFit(svg);
+	var fitKey = [fit.eyeMidX, fit.eyeMidY, fit.eyeTop, fit.eyeSpan, fit.mouthCx,
+		fit.figL, fit.figT, fit.figW, fit.figH].map(function (v) {
+			return Math.round(Number(v) * 100) / 100;
+		}).join(',');
+	var key = kind + '|' + accent + '|' + ink + '|' + white + '|' + nudge + '|' + shadeTx + '|' + shadeTy + '|' + shadeSx + '|' + fitKey;
 	layer.innerHTML = thejawnWeatherMarkup(kind, accent, ink, white, nudge,
-		{ tx: shadeTx, ty: shadeTy, sx: shadeSx });
+		{ tx: shadeTx, ty: shadeTy, sx: shadeSx, fit: fit });
 	thejawnFaceSet(layer, 'data-weather', kind);
 	thejawnFaceSet(layer, 'data-weather-key', key);
 	thejawnFaceShow(layer, true);

@@ -85,10 +85,10 @@
     },
     "mouth": {
       "cx": 99.67,
-      "cy": 120.0,
+      "cy": 110.0,
       "sx": 0.66,
       "sy": 0.56,
-      "layer": "<image href='/images/characters/disoriented_cat/mouth-open.png' x='76.67' y='99.33' width='46.0' height='41.33'/>"
+      "layer": "<image href='/images/characters/disoriented_cat/mouth-open.png' x='76.67' y='89.33' width='46.0' height='41.33'/>"
     }
   }
 }

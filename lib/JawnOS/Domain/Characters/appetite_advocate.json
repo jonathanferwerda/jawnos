@@ -85,10 +85,10 @@
     },
     "mouth": {
       "cx": 100.33,
-      "cy": 100.33,
+      "cy": 107.33,
       "sx": 0.91,
       "sy": 1.05,
-      "layer": "<image href='/images/characters/appetite_advocate/mouth-open.png' x='68.67' y='61.67' width='63.33' height='77.33'/>"
+      "layer": "<image href='/images/characters/appetite_advocate/mouth-open.png' x='68.67' y='68.67' width='63.33' height='77.33'/>"
     }
   }
 }

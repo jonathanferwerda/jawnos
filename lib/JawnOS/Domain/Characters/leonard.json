@@ -85,10 +85,10 @@
     },
     "mouth": {
       "cx": 99.33,
-      "cy": 84.0,
+      "cy": 79.0,
       "sx": 0.39,
       "sy": 0.25,
-      "layer": "<image href='/images/characters/leonard/mouth-open.png' x='85.67' y='74.67' width='27.33' height='18.67'/>"
+      "layer": "<image href='/images/characters/leonard/mouth-open.png' x='85.67' y='69.67' width='27.33' height='18.67'/>"
     }
   }
 }

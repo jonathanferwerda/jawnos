@@ -85,10 +85,10 @@
     },
     "mouth": {
       "cx": 99.83,
-      "cy": 98.0,
+      "cy": 101.0,
       "sx": 0.54,
       "sy": 0.31,
-      "layer": "<image href='/images/characters/pillow/mouth-open.png' x='81.0' y='86.33' width='37.67' height='23.33'/>"
+      "layer": "<image href='/images/characters/pillow/mouth-open.png' x='81.0' y='89.33' width='37.67' height='23.33'/>"
     }
   }
 }

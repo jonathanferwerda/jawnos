@@ -62,7 +62,7 @@
     layer stays an empty group here and is filled by persona_face.js when the
     weather switch is on; it paints above the accessories and eyes. %>
 <svg id="thejawn-face" class="thejawn-face" viewBox="0 0 200 240"
-     role="img" aria-label="Jawn" data-mood="calm"
+     role="img" aria-label="Jawn" data-mood="calm" data-frame-inset="0.0550,0.0167,0.0233,0.0208"
      data-outfit="doctor" data-character="jawn" data-default-outfit="doctor"
      data-style="raster"
      preserveAspectRatio="xMidYMid meet"

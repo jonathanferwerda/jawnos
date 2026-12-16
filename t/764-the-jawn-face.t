@@ -582,6 +582,38 @@ var hiddenSvg = { __thejawnFace: { opts: {}, motion: 'active', wake: function ()
 	getBoundingClientRect: function () { return { left: 0, top: 0, width: 0, height: 0 }; } };
 check(sandbox.thejawnFaceAimGaze(hiddenSvg, 900, 243, 1000, 800) === false, 'a hidden face is not aimed');
 
+/* the weather fit: a fitted hat brim stays above the eyes and the coat
+   centres under the mouth, for a high-eyed semi-realistic rig (eyes y58)
+   and for Jawn (mouth x69.5, coat nudged -8), not at the shared x100 */
+function fittedTransforms(markup) {
+	var out = [], m = /<g transform="translate\((-?[\d.]+) (-?[\d.]+)\) scale\((-?[\d.]+) (-?[\d.]+)\)"/g, hit;
+	while ((hit = m.exec(markup))) { out.push({ tx: +hit[1], ty: +hit[2], sx: +hit[3], sy: +hit[4] }); }
+	return out;
+}
+var semiFit = { eyeMidX: 102.5, eyeMidY: 57.9, eyeTop: 55.5, eyeSpan: 18.9,
+	mouthCx: 104, mouthCy: 83.17, figL: 45.3, figT: 5.3, figW: 120.3, figH: 234.7 };
+var semiCold = sandbox.thejawnWeatherMarkup('cold', '#2a7fa0', '#141414', '#ffffff', 0, { fit: semiFit });
+var semiT = fittedTransforms(semiCold);
+check(semiT.length === 2, 'a fitted cold rig wraps its hat and coat');
+check(Math.abs((semiT[0].tx + 100 * semiT[0].sx) - semiFit.eyeMidX) < 0.5
+	&& (semiT[0].ty + 92 * semiT[0].sy) <= semiFit.eyeTop - 2,
+	'the fitted beanie brim sits on the head, above the semi-realistic eyes');
+check(Math.abs((semiT[1].tx + 100 * semiT[1].sx) - 104) < 1
+	&& (140 * semiT[1].sx) < 110
+	&& (semiT[1].ty + 152 * semiT[1].sy) > 130,
+	'the fitted coat centres under the mouth at the figure width, not the shared 140 at x100');
+var jawnFit = { eyeMidX: 82.42, eyeMidY: 82.5, eyeTop: 75, eyeSpan: 22.5,
+	mouthCx: 69.5, mouthCy: 175.5, figL: 11, figT: 4, figW: 184.3, figH: 231 };
+var jawnCold = sandbox.thejawnWeatherMarkup('cold', '#2a7fa0', '#141414', '#ffffff', -8, { fit: jawnFit });
+var jawnT = fittedTransforms(jawnCold);
+check(jawnT.length === 2 && Math.abs((jawnT[1].tx + 100 * jawnT[1].sx) - 68) < 1,
+	"Jawn's fitted coat centres under his mouth (x69.5, nudged -8), not at x92");
+check((jawnT[0].ty + 92 * jawnT[0].sy) <= jawnFit.eyeTop - 2,
+	"Jawn's fitted beanie brim stays above his eyes");
+var legacyCold = sandbox.thejawnWeatherMarkup('cold', '#2a7fa0', '#141414', '#ffffff', -8);
+check(legacyCold.indexOf('translate(-8 0)') >= 0 && legacyCold.indexOf('data-weather-piece="cold"') >= 0,
+	'a call without a fit keeps the shared coat nudge as drawn');
+
 if (bad.length) {
 	console.log(bad.join('\n'));
 	process.exit(1);

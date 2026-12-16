@@ -85,10 +85,10 @@
     },
     "mouth": {
       "cx": 104.0,
-      "cy": 79.17,
+      "cy": 83.17,
       "sx": 0.32,
       "sy": 0.2,
-      "layer": "<image href=\"/images/characters/strawbeery/semi-realistic/mouth-open.png\" x=\"92.67\" y=\"71.67\" width=\"22.67\" height=\"15.0\"/>"
+      "layer": "<image href=\"/images/characters/strawbeery/semi-realistic/mouth-open.png\" x=\"92.67\" y=\"75.67\" width=\"22.67\" height=\"15.0\"/>"
     }
   }
 }

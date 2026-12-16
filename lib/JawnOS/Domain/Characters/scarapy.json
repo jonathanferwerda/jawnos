@@ -85,10 +85,10 @@
     },
     "mouth": {
       "cx": 96.7,
-      "cy": 107.3,
+      "cy": 102.3,
       "sx": 0.52,
       "sy": 0.46,
-      "layer": "<image href='/images/characters/scarapy/mouth-open.png' x='78.67' y='90.67' width='36.0' height='33.33'/>"
+      "layer": "<image href='/images/characters/scarapy/mouth-open.png' x='78.67' y='85.67' width='36.0' height='33.33'/>"
     }
   }
 }

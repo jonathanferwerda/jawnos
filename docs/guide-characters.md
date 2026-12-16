@@ -555,7 +555,12 @@ the vector template's fixed 86/104,103 eyes and unscaled mouth lens:
   close).
 - `mouth`: `cx`, `cy`, `sx`, `sy` (lens scale about its centre) and `layer`
   (raw SVG clipped by the animated lens through `#thejawn-mouth-teeth-clip` /
-  `#thejawn-mouth-fill-clip`). The template emits the resting lens path with
+  `#thejawn-mouth-fill-clip`). `cx`/`cy` is the centre of the closed mouth
+  painted in the base layer, and the `layer` box is centred on the same
+  point: measure both against the base painting (rest and yawn stills from
+  `scripts/guide_character_check.pl`), because a centre a few units too
+  high or low opens the talking mouth visibly off the painted one. The
+  template emits the resting lens path with
   `data-mouth-sx` / `data-mouth-sy`; `thejawnFaceMouthPath` and
   `mouth_lens_path` take the same optional scale, so the SVG fallback, the
   canvas and cairo draw the same lens. A raster rig emits no vector `<defs>`
@@ -745,11 +750,16 @@ weather layer (`#thejawn-weather` in both rig templates, painted by
 for rain, a parka, beanie and scarf for snow or cold, and a straw sun hat with
 shades for a hot day. The layer is one drawing for every character, coloured
 from its palette, so a new cast member inherits the wardrobe without a data
-file change; the daily outfit and accessory are hidden while it is on. Jawn's
-rig asks for the coat alone to sit 8 units left (`data-weather-coat-nudge`),
-because his J torso is drawn left of the canvas centre the other characters
-use, so the shared coat would otherwise leave a strip of bare J showing at his
-left edge; the beanie, umbrella and flakes stay centred on the face. The
+file change; the daily outfit and accessory are hidden while it is on. The
+paint step fits that drawing to the rig (`thejawnWeatherFit`, from the eye
+clips, the mouth centre and the rig's `data-frame-inset`): the hats sit on
+the head above the eyes instead of covering a high-eyed or semi-realistic
+face, the shades sit on the eyes, the umbrella stands beside the head, and
+the coat centres under the face at the painted figure's own width. Jawn's
+rig asks for the coat alone to sit 8 units further left
+(`data-weather-coat-nudge`), because his J torso is drawn left of the canvas
+centre the other characters use; his own `data-weather-shades-*` placement
+still wins over the fitted shades. The
 kind comes from `GET /manager/weather/guide`, which reads the house's own
 ground through `guide_weather_snapshot` and classifies it with
 `guide_weather_kind`: snow outranks rain, a wet forecast at or below freezing
