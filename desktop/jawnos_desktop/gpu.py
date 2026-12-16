@@ -17,10 +17,16 @@ Two knobs are set here, both before Qt WebEngine initialises:
 
 ``QTWEBENGINE_CHROMIUM_FLAGS``
     ``--ignore-gpu-blocklist`` and ``--enable-gpu-rasterization`` on a real
-    card with a render node. A machine with no render node, or only a virtual
-    display GPU, gets the software path (``--disable-gpu`` and
+    card with a render node. A machine with no render node, only a virtual
+    display GPU, or only a weak integrated Intel GPU (the pre-Ice Lake
+    HD/UHD generations Chromium blocklists -- the Table's Skylake HD 530
+    among them, which ran out of GL memory mid-session under the video
+    engine's textures), gets the software path (``--disable-gpu`` and
     ``--disable-gpu-compositing``) instead, so Chromium does not spin a
-    failing GPU process; the page still renders. Append-only: a flag the user
+    failing GPU process; the page still renders, on integrated graphics
+    machines included. Discrete cards (AMD, NVIDIA) and modern integrated
+    Intel (Iris/Iris Xe and newer) keep the GPU path, so a machine with a
+    real GPU still opens on it. Append-only: a flag the user
     or an environment already set is never replaced, and ``--disable-gpu`` in
     the real environment wins outright. ``--enable-zero-copy`` is deliberately
     not added: it is the flag most likely to flicker on an older Intel X11
@@ -44,9 +50,10 @@ Escape hatches, in this order (the real environment always wins):
   nothing to Chromium and are skipped.
 * ``~/.config/jawnos/qt.env`` -- ``KEY=VALUE`` per line, ``#`` comments; read
   after ``webkit.env``, so it wins.
-* ``JAWNOS_GPU=0`` asks for the software path (``--disable-gpu``); any truthy
-  value keeps -- or forces -- the GPU flags, even on a virtual card; unset lets
-  the hardware decide.
+* ``JAWNOS_GPU=0`` asks for the software path (``--disable-gpu``); any other
+  truthy value keeps -- or forces -- the GPU flags, even on a virtual card or
+  a weak integrated Intel; unset (or ``auto``) lets the hardware decide as
+  above.
 """
 
 import glob
@@ -86,6 +93,22 @@ _VA_DRIVER_SUFFIX = "_drv_video.so"
 # about -- using the card at all, and keeping raster work off the CPU under load.
 _GPU_FLAGS = ("--ignore-gpu-blocklist", "--enable-gpu-rasterization")
 _SOFTWARE_FLAGS = ("--disable-gpu", "--disable-gpu-compositing")
+
+# Integrated Intel device-id ranges too weak for Chromium's GPU path: the
+# Sandy Bridge through Comet Lake HD/UHD generations (0x0100, Haswell
+# 0x0400, Broadwell 0x1600, Skylake 0x1900 -- the Table's HD 530 is 0x1912 --
+# Kaby/Coffee 0x5900 and 0x3e00, Comet 0x9bc0). Chromium blocklists most of
+# these, and forcing the blocklist off (as the GPU flags do, for the cards
+# that do work) leaves them to die with GL_OUT_OF_MEMORY under a texture-
+# heavy page. Ice Lake Iris (0x8a50+) and newer are not listed and keep the
+# GPU path, as do discrete AMD/NVIDIA cards anywhere in the machine.
+_INTEL_WEAK_RANGES = (
+    (0x0100, 0x01FF), (0x0400, 0x049F), (0x0A00, 0x0FFF), (0x1600, 0x16FF),
+    (0x1900, 0x19FF), (0x3100, 0x31FF), (0x3E00, 0x3EFF), (0x5900, 0x59FF),
+    (0x9BC0, 0x9BFF),
+)
+_INTEL_VENDOR = "0x8086"
+_DISCRETE_VENDORS = frozenset(("0x1002", "0x10de"))  # AMD, NVIDIA
 
 # Chromium's mDNS ice-candidate hider. The remote screen's agent cannot parse a
 # `.local` candidate, so the desktop viewer turns this one feature off.
@@ -234,6 +257,41 @@ def _only_virtual(cards=None):
     return bool(families) and families <= VIRTUAL_VENDORS
 
 
+def _device_number(value):
+    """An injected or sysfs device id as an int, or None when unparsable."""
+    try:
+        return int(str(value).strip().lower(), 16)
+    except (TypeError, ValueError):
+        return None
+
+
+def _weak_intel_only(cards=None):
+    """True when the only real GPU is a weak integrated Intel (see ranges).
+
+    A discrete AMD/NVIDIA card anywhere keeps the GPU path: Chromium can
+    pick it, and it is not the weak card. An Intel card whose device id is
+    outside the weak ranges (Iris/Iris Xe and newer) also keeps it.
+    """
+    if cards is None:
+        cards = drm_cards()
+    vendors = [str(card[0]).strip().lower() if isinstance(card, (tuple, list)) and card
+               else str(card).strip().lower() for card in cards]
+    if any(vendor in _DISCRETE_VENDORS for vendor in vendors):
+        return False
+    intel = [card for card in cards
+             if (str(card[0]).strip().lower() if isinstance(card, (tuple, list)) and card
+                 else str(card).strip().lower()) == _INTEL_VENDOR]
+    if not intel:
+        return False
+    for card in intel:
+        device = _device_number(card[1]) if isinstance(card, (tuple, list)) and len(card) > 1 else None
+        if device is None:
+            return False  # unknown generation: do not guess it weak
+        if not any(low <= device <= high for low, high in _INTEL_WEAK_RANGES):
+            return False
+    return True
+
+
 def choose_vaapi_driver(cards=None, render_nodes=None, drivers=None):
     """The VA-API driver for the hardware present, or ``None``.
 
@@ -319,10 +377,12 @@ def prepare_env(environ=None, config_dir=None, cards=None,
             environ["QTWEBENGINE_CHROMIUM_FLAGS"] = flags
             applied["QTWEBENGINE_CHROMIUM_FLAGS"] = flags
         return applied
-    if "JAWNOS_GPU" in environ:
-        software = not _truthy(environ.get("JAWNOS_GPU"))
+    gpu_mode = environ.get("JAWNOS_GPU")
+    if gpu_mode is not None and str(gpu_mode).strip().lower() != "auto":
+        software = not _truthy(gpu_mode)
     else:
-        software = not _render_nodes(render_nodes) or _only_virtual(cards)
+        software = (not _render_nodes(render_nodes) or _only_virtual(cards)
+                    or _weak_intel_only(cards))
     additions = _SOFTWARE_FLAGS if software else _GPU_FLAGS
     flags = (flags + " " + " ".join(additions)).strip()
     if remote_ice:

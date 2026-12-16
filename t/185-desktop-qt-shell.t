@@ -2324,7 +2324,7 @@ SKIP: {
 	my $tmp = tempdir(CLEANUP => 1);
 	write_file("$tmp/webkit.env", "WEBKIT_DMABUF_RENDERER_FORCE_SHM=1\nLIBVA_DRIVER_NAME=i965\n");
 	write_file("$tmp/qt.env", "QTWEBENGINE_CHROMIUM_FLAGS=--from-qt-env\n");
-	my $out = `cd "$root" && PYTHONPATH=desktop python3 -c 'import json; from jawnos_desktop import gpu; e={"QTWEBENGINE_CHROMIUM_FLAGS":"--from-real"}; a=gpu.prepare_env(e, config_dir="$tmp", cards=[("0x8086","0x1912")], render_nodes=["/dev/dri/renderD128"], drivers={"iHD"}); print(json.dumps([a, e]))' 2>&1`;
+	my $out = `cd "$root" && PYTHONPATH=desktop python3 -c 'import json; from jawnos_desktop import gpu; e={"QTWEBENGINE_CHROMIUM_FLAGS":"--from-real"}; a=gpu.prepare_env(e, config_dir="$tmp", cards=[("0x8086","0x9a49")], render_nodes=["/dev/dri/renderD128"], drivers={"iHD"}); print(json.dumps([a, e]))' 2>&1`;
 	like($out, qr/"--from-real --ignore-gpu-blocklist --enable-gpu-rasterization"/,
 		'the real flags are kept and the GPU flags appended');
 	like($out, qr/"LIBVA_DRIVER_NAME": "i965"/,
@@ -2341,7 +2341,7 @@ import json
 from jawnos_desktop import gpu
 
 def run(env, remote_ice=False):
-    gpu.prepare_env(env, config_dir="/nonexistent", cards=[("0x8086", "0x1912")], render_nodes=["/dev/dri/renderD128"], drivers={"iHD"}, remote_ice=remote_ice)
+    gpu.prepare_env(env, config_dir="/nonexistent", cards=[("0x8086", "0x9a49")], render_nodes=["/dev/dri/renderD128"], drivers={"iHD"}, remote_ice=remote_ice)
     return env.get("QTWEBENGINE_CHROMIUM_FLAGS")
 
 default = run({})
@@ -2392,6 +2392,10 @@ cases = {
     "qxl": ([("0x1b36", "0x0100")], ["/dev/dri/renderD128"], set(), {}),
     "no_node": ([("0x8086", "0x1912")], [], {"iHD"}, {}),
     "force_virtual": ([("0x1af4", "0x1050")], ["/dev/dri/renderD128"], set(), {"JAWNOS_GPU": "1"}),
+    "intel_modern": ([("0x8086", "0x9a49")], ["/dev/dri/renderD128"], {"iHD"}, {}),
+    "intel_forced": ([("0x8086", "0x1912")], ["/dev/dri/renderD128"], {"iHD"}, {"JAWNOS_GPU": "1"}),
+    "intel_auto": ([("0x8086", "0x1912")], ["/dev/dri/renderD128"], {"iHD"}, {"JAWNOS_GPU": "auto"}),
+    "hybrid": ([("0x8086", "0x1912"), ("0x1002", "0x73ff")], ["/dev/dri/renderD128"], {"iHD", "radeonsi"}, {}),
     "gpu_zero": ([("0x8086", "0x1912")], ["/dev/dri/renderD128"], {"iHD"}, {"JAWNOS_GPU": "0"}),
     "disable_gpu": ([("0x8086", "0x1912")], ["/dev/dri/renderD128"], {"iHD"}, {"QTWEBENGINE_CHROMIUM_FLAGS": "--disable-gpu --from-real"}),
     "real_driver": ([("0x8086", "0x1912")], ["/dev/dri/renderD128"], {"iHD"}, {"LIBVA_DRIVER_NAME": "i965"}),
@@ -2405,12 +2409,20 @@ for name, (cards, nodes, drivers, env) in cases.items():
     out[name] = [e.get("LIBVA_DRIVER_NAME"), e.get("QTWEBENGINE_CHROMIUM_FLAGS")]
 print(json.dumps(out))
 ' 2>&1`;
-	like($matrix, qr/"intel": \["iHD", "--ignore-gpu-blocklist --enable-gpu-rasterization"\]/,
-		'Intel Gen9+ picks iHD and keeps the GPU path');
-	like($matrix, qr/"intel_i965": \["i965", "--ignore-gpu-blocklist/,
-		'older Intel falls back to i965');
-	like($matrix, qr/"intel_no_driver": \[null, "--ignore-gpu-blocklist/,
+	like($matrix, qr/"intel": \["iHD", "--disable-gpu --disable-gpu-compositing"\]/,
+		'a weak integrated Intel (Skylake HD 530, the Table) picks iHD decode but the software path');
+	like($matrix, qr/"intel_i965": \["i965", "--disable-gpu --disable-gpu-compositing"\]/,
+		'older Intel falls back to i965, still software-rendered');
+	like($matrix, qr/"intel_no_driver": \[null, "--disable-gpu --disable-gpu-compositing"\]/,
 		'with no Intel VA driver the variable is left unset');
+	like($matrix, qr/"intel_modern": \["iHD", "--ignore-gpu-blocklist --enable-gpu-rasterization"\]/,
+		'a modern integrated Intel (Iris Xe) keeps the GPU path');
+	like($matrix, qr/"intel_forced": \["iHD", "--ignore-gpu-blocklist --enable-gpu-rasterization"\]/,
+		'JAWNOS_GPU=1 forces the GPU path even on a weak integrated Intel');
+	like($matrix, qr/"intel_auto": \["iHD", "--disable-gpu --disable-gpu-compositing"\]/,
+		'JAWNOS_GPU=auto is the heuristic, not a force');
+	like($matrix, qr/"hybrid": \["iHD", "--ignore-gpu-blocklist/,
+		'a discrete card beside a weak Intel keeps the GPU path');
 	like($matrix, qr/"amd": \["radeonsi", "--ignore-gpu-blocklist/,
 		'AMD uses Mesa radeonsi');
 	like($matrix, qr/"amd_no_driver": \[null, "--ignore-gpu-blocklist/,
@@ -2431,7 +2443,7 @@ print(json.dumps(out))
 		'JAWNOS_GPU=0 asks for software rendering');
 	like($matrix, qr/"disable_gpu": \["iHD", "--disable-gpu --from-real"\]/,
 		'an existing --disable-gpu is never touched');
-	like($matrix, qr/"real_driver": \["i965", "--ignore-gpu-blocklist/,
+	like($matrix, qr/"real_driver": \["i965", "--disable-gpu --disable-gpu-compositing"\]/,
 		'a driver chosen by the real environment wins over auto-detection');
 	like($matrix, qr/"unknown": \[null, "--ignore-gpu-blocklist/,
 		'an unknown vendor is not guessed, but keeps the GPU path');

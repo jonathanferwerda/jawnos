@@ -496,16 +496,24 @@ CPU and the rest of the view still uses the card.
 
 With a render node and a real card, the two Chromium flags keep a blocklisted
 GPU off SwiftShader and the raster work on the card, which is what stays smooth
-when the machine is busy. A machine with **no render node**, or with **only a
-virtual display GPU**, gets the software path instead
-(`--disable-gpu --disable-gpu-compositing`), so Chromium does not spin a failing
-GPU process (the live image under QEMU otherwise logs ZINK/Vulkan and DRM
-errors); the page still renders. `JAWNOS_GPU=1` forces the GPU flags even on a
-virtual card, `JAWNOS_GPU=0` asks for software, and an existing `--disable-gpu`
-in the flags is never touched.
+when the machine is busy. A machine with **no render node**, with **only a
+virtual display GPU**, or with **only a weak integrated Intel GPU** (the
+pre-Ice Lake HD/UHD generations Chromium blocklists, Skylake HD 530 included —
+forcing those onto the GPU path runs them out of GL memory under the video
+engine's textures), gets the software path instead
+(`--disable-gpu --disable-gpu-compositing`), so Chromium does not spin a
+failing GPU process (the live image under QEMU otherwise logs ZINK/Vulkan
+and DRM errors); the page still renders. Discrete AMD/NVIDIA cards and
+modern integrated Intel (Iris/Iris Xe and newer) keep the GPU path, so a
+machine with a real GPU still opens on it, and in a hybrid machine the
+discrete card wins the choice. `JAWNOS_GPU=1` forces the GPU flags even on a
+virtual card or a weak integrated Intel, `JAWNOS_GPU=0` asks for software,
+`JAWNOS_GPU=auto` (the unset default) is this hardware choice, and an
+existing `--disable-gpu` in the flags is never touched.
 
 `--probe` reports the WebGL renderer, so this is checkable rather than
-assumed:
+assumed: on a GPU-path machine it names the card, on a software-path one it
+names the software rasteriser instead:
 
 ```sh
 ./desktop/jawnos-qt --probe
