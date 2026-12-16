@@ -36,6 +36,10 @@ function windowSaver(skip_act) {
 	var storage = JSON.parse(json_storage) ? JSON.parse(json_storage) : {};
 
 	$('.wind').each(function(i,v) {
+		// A guest copy of another machine's window is never saved as ours:
+		// the server tab record and the next reload must not resurrect the
+		// host's windows as local ones after the host has moved on.
+		if ($(v).attr('data-ws-guest') === 'yes') { return; }
 		var app = $(v).attr('app');
 		var data = [];
 		if (app == 'marker') {
@@ -135,7 +139,10 @@ function windowSaver(skip_act) {
 			// on the page, even under a new stamp a restore gave it;
 			// a closed or moved window's record is dropped instead of
 			// being restored again beside its live self.
-			if (!jawnosWindowRecordLive(v, i)) {
+			// A parked record belongs to a desk that is not in front: its
+			// window is closed to spare the machine, but the record stays
+			// until the desk is entered again and restored from it.
+			if (!v.parked && !jawnosWindowRecordLive(v, i)) {
 				delete storage[i];
 			}
 		}
@@ -193,12 +200,23 @@ function ticketWindowRetriever() {
 		$.ajax({
 			url: '/manager/window_retriever',
 			type: 'GET',
-			data: {},
+			// The server matches this tab's saved windows by tab id and user
+			// agent; sending neither matched nothing, so a reload with a
+			// cleared session came back with no windows at all.
+			data: {
+				browser_tab_id: sessionStorage.getItem('browser_tab_id') || '',
+				user_agent: navigator.userAgent
+			},
 			success:function(response) {
 				if (response.tab.windows) {
 					var windows = response.tab.windows;
 					sessionStorage.setItem('window_storage', windows);
 					windowRetriever();
+				}
+				else if (typeof jawnosWorkspaceOwnRosterRetriever == 'function') {
+					// No saved tab set: rebuild this machine's own windows
+					// from its workspace rosters, the desk it was on first.
+					jawnosWorkspaceOwnRosterRetriever();
 				}
 			},
 			complete: function () {
@@ -249,6 +267,10 @@ function windowRetriever(saved) {
 	});
 	$.each(storage, function(i,v) {
 		if (v.type != 'window') { return; }
+		// A parked record waits for its desk to be entered: a reload brings
+		// back only the desk in front, not every hidden desk's windows.
+		if (v.parked && typeof jawnosWorkspaceActiveId == 'function'
+			&& (v.workspace || '') != jawnosWorkspaceActiveId()) { return; }
 		var key = String(i);
 		var parts = key.split('|');
 		// An old app|instance record (two segments) is superseded by the same

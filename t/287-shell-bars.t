@@ -1,4 +1,4 @@
-# tests-for: public/js/manager/shell_layout.js public/js/manager/shell_workspaces.js public/js/manager/taskbar.js public/js/manager/taskbar_panel.js public/js/manager/taskbar_edit.js public/js/manager/taskbar_edit/01_window_events.js public/js/manager/keyboard.js public/js/manager/windows.js public/js/manager/windows/00_store.js public/js/manager/windows/01_storage.js public/js/manager/windows/03_stack.js public/css/manager.css templates/manager.html.ep templates/pseudonyms.html.ep templates/layouts/manager.html.ep lib/JawnOS/Manager/Core1_tables_hooks.pm lib/JawnOS/Routes/manager_misc13.pm lib/JawnOS/Controller/manager_misc13.pm public/icons/workspaces.svg perl/help/topics_features.pl public/js/manager/websocket/01_message_handler.js
+# tests-for: public/js/manager/shell_layout.js public/js/manager/shell_workspaces.js public/js/manager/taskbar.js public/js/manager/taskbar_panel.js public/js/manager/taskbar_edit.js public/js/manager/taskbar_edit/01_window_events.js public/js/manager/keyboard.js public/js/manager/windows.js public/js/manager/windows/00_store.js public/js/manager/windows/01_storage.js public/js/manager/windows/03_stack.js public/css/manager.css templates/manager.html.ep templates/pseudonyms.html.ep templates/layouts/manager.html.ep lib/JawnOS/Manager/Core1_tables_hooks.pm lib/JawnOS/Routes/manager_misc13.pm lib/JawnOS/Controller/manager_misc13.pm lib/JawnOS/Controller/manager_misc4.pm public/icons/workspaces.svg perl/help/topics_features.pl public/js/manager/websocket/01_message_handler.js
 # suite: slots 2
 # covers:    More than one workspace, taskbar and dock. A bar added in edit mode
 #            takes the next free edge; every bar can be dragged by the grip on
@@ -30,6 +30,7 @@ my $layout = read_file("$root/templates/layouts/manager.html.ep");
 my $core = read_file("$root/lib/JawnOS/Manager/Core1_tables_hooks.pm");
 my $routes13 = read_file("$root/lib/JawnOS/Routes/manager_misc13.pm");
 my $ctrl13 = read_file("$root/lib/JawnOS/Controller/manager_misc13.pm");
+my $ctrl4 = read_file("$root/lib/JawnOS/Controller/manager_misc4.pm");
 my $ws_handler = read_file("$root/public/js/manager/websocket/01_message_handler.js");
 
 # --- the state: workspaces, each with its own bars --------------------------
@@ -297,7 +298,7 @@ like($space, qr/expected_host/, 'and a takeover names the host it is replacing')
 like($space, qr!\$\.getJSON\('/manager/shell/workspace_house'!,
 	'and the house row is read back');
 like($space, qr/function jawnosWorkspaceDeskEnter\(ws\) \{[\s\S]*?if \(jawnosWorkspaceDeskRemote\(ws\)\) \{[\s\S]*?return;[\s\S]*?\}[\s\S]*?jawnosWorkspaceDeskAdopt\(ws\);/,
-	'a remote desk is mirrored, never adopted as local copies');
+	'a remote desk is mirrored, never adopted as this machine\'s own');
 
 # --- the switcher pools a remote machine's windows ----------------------------
 like($space, qr/function jawnosWorkspaceRemotePool\(\)/,
@@ -383,6 +384,58 @@ like($shell, qr/jawnosWorkspaceDeskEnter\(found\);/,
 	'switching to a desk enters it');
 like($shell, qr/jawnosWorkspaceDeskRemove\(id\);/,
 	'removing a desk drops it from the house');
+
+# --- each machine owns its first desk; a remote desk is in addition ----------
+like($shell, qr/Each machine owns its first desk/,
+	'with no chosen desk the front desk is this machine\'s own, not the house\'s first');
+like($space, qr/function jawnosWorkspaceOwnRosterWindows\(ws\)/,
+	'and this machine\'s own roster for a desk is named');
+like($space, qr/function jawnosWorkspaceDeskMirror\(ws\)/,
+	'entering a remote-hosted desk mirrors the host\'s windows here');
+like($space, qr/jawnosWorkspaceDeskMirror\(ws\);/,
+	'in addition to our own desks, without claiming the desk');
+like($space, qr/guest: guest \? 1 : 0/,
+	'as guest copies, marked so they are never saved or rostered as ours');
+like($space, qr/if \(win\.attr\('data-ws-guest'\) === 'yes'\) \{ return; \}/,
+	'and the roster skips a guest copy');
+like($storage, qr/if \(\$\(v\)\.attr\('data-ws-guest'\) === 'yes'\) \{ return; \}/,
+	'and the saved windows skip a guest copy too');
+unlike($space, qr/function jawnosWorkspaceHouseRefresh\(\) \{[\s\S]*?wid\.indexOf\('window_'\) === 0/s,
+	'another machine claiming a desk never closes this machine\'s windows on it');
+
+# --- a reload pulls this machine\'s windows from the desk it was on ----------
+like($storage, qr/browser_tab_id: sessionStorage\.getItem\('browser_tab_id'\) \|\| '',[\s\S]*?user_agent: navigator\.userAgent/,
+	'the tab restore names its tab and user agent, so the server can match it');
+like($storage, qr/jawnosWorkspaceOwnRosterRetriever\(\);/,
+	'with no saved tab set the reload rebuilds from this machine\'s own rosters');
+like($space, qr/function jawnosWorkspaceOwnRosterRetriever\(\)/,
+	'from its own roster on every desk');
+like($space, qr/function jawnosWorkspaceRosterStorage\(\)/,
+	'keyed by app, instance and desk, so each desk keeps its own windows');
+
+# --- a desk nobody is looking at is parked, not running ----------------------
+like($space, qr/function jawnosWorkspaceParkAway\(\)/,
+	'leaving a desk parks its windows');
+like($space, qr/v\.parked = 1;/,
+	'their saved records are marked parked');
+like($space, qr/closeWindow\(a\.timestamp\)/,
+	'and they are closed, so their timers and polls stop spending the machine');
+like($space, qr/if \(playing\) \{ return; \}/,
+	'a window playing media stays live');
+like($shell, qr/jawnosWorkspaceParkAway\(\)/,
+	'switching desks parks the desk just left');
+like($storage, qr/if \(!v\.parked && !jawnosWindowRecordLive\(v, i\)\)/,
+	'a parked record survives the saver\'s pruning until its desk returns');
+like($storage, qr/if \(v\.parked && typeof jawnosWorkspaceActiveId == 'function'/,
+	'a reload restores only the desk in front, not every parked desk');
+like($space, qr/function jawnosWorkspaceDeskRestoreStored\(ws\)/,
+	'entering a parked desk reopens its saved records');
+like($space, qr/delete copy\.parked;/,
+	'unmarked as it comes back');
+like($ctrl4, qr/if \(defined \$browser_tab_id && length \$browser_tab_id\)/,
+	'the tab restore matches a named tab id instead of `= NULL`');
+like($ctrl4, qr/\$returner->\{\$ws->\{'app'\}\} = \$ws;\s*last;/,
+	'and takes the newest saved tab set, not the oldest');
 
 # --- the machine list names the signatorial a desk host is matched by --------
 like($ctrl13, qr/sub action_45302 \{[\s\S]*?signatorial => \(\$rm->\{'signatorial'\} \|\| ''\),/,

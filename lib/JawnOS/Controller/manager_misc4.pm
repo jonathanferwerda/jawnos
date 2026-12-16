@@ -537,7 +537,21 @@ sub action_13131 {
 	my $c = shift;
 	my $ticket_uuid = $c->session('ticket_uuid');
 	my $user_agent = $c->param('user_agent');
-	my $wsq = &subs::db_query('select distinct(app) as app,* from websockets where ticket_uuid = ? and user_agent = ? order by server_time desc LIMIT 20', $ticket_uuid, $user_agent)->hashes;
+	my $browser_tab_id = $c->param('browser_tab_id');
+	# Match this tab only as far as the caller named it: an absent tab id or
+	# user agent must not become `= NULL`, which matches nothing and lost
+	# every window on a reload with a cleared session.
+	my @where = ('ticket_uuid = ?');
+	my @args = ($ticket_uuid);
+	if (defined $browser_tab_id && length $browser_tab_id) {
+		push @where, 'browser_tab_id = ?';
+		push @args, $browser_tab_id;
+	}
+	if (defined $user_agent && length $user_agent) {
+		push @where, 'user_agent = ?';
+		push @args, $user_agent;
+	}
+	my $wsq = &subs::db_query('select distinct(app) as app,* from websockets where ' . join(' and ', @where) . ' order by server_time desc LIMIT 20', @args)->hashes;
 	my @actuals = grep { $_->{'browser_tab_id'} eq $c->param('browser_tab_id') } @{$wsq};
 	if (scalar @actuals > 0) {
 		@{$wsq} = @actuals;
@@ -545,7 +559,10 @@ sub action_13131 {
 	my $returner = { 'tab' => {}, 'server' => {}, 'music' => {} };
 	foreach my $ws ( @{$wsq} ) {
 		if ( $ws->{'app'} eq 'tab' && $ws->{'windows'}) {
+			# Newest first: the first tab row is this tab's last word. Walking
+			# on kept overwriting it with older and older saves.
 			$returner->{$ws->{'app'}} = $ws;
+			last;
 		}
 	}
 

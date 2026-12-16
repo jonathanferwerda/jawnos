@@ -196,8 +196,8 @@ like($storage_js, qr/centreViewWriter\(response, shell_win\.length \? shell_win 
 	'and names it to the render, so the render lands in the shell instead of beside it');
 like($storage_js, qr/mailMaker\(null, i, restored_shell\.length \? restored_shell : null\);/,
 	'the mail family restore names its shell too (mailMaker mints its own stamp)');
-like($storage_js, qr/if \(!jawnosWindowRecordLive\(v, i\)\)/,
-	'windowSaver prunes records whose window identity is gone, keeping one a restore restamped');
+like($storage_js, qr/if \(!v\.parked && !jawnosWindowRecordLive\(v, i\)\)/,
+	'windowSaver prunes records whose window identity is gone (but keeps a parked desk\'s), keeping one a restore restamped');
 my $music_route = read_file("$root/perl/Music.pl");
 like($music_route, qr/\$window_timestamp = \(\(\$c->param\('timestamp'\)/,
 	'the Music route stamps its render with the opener\'s timestamp when one is named');

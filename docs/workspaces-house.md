@@ -185,7 +185,8 @@ machine's roster are untouched.
 ### Who owns the desk
 
 A desk is hosted by one machine at a time. While that machine is online it owns the live windows,
-writes the host's roster, and keeps the hidden desks running. The other machines keep their own
+writes the host's roster, and keeps the hidden desks parked (saved and closed, reopened on
+return). The other machines keep their own
 local windows on the desk and write their own rosters too; every roster is listed in the switcher's
 Remote windows pool, not painted on the local bar, so a machine's own work is never replaced by a
 host that claimed the same desk.
@@ -207,8 +208,10 @@ machine's Manager otherwise (`jawnosRemoteManagerOpen`, the same `/manager/remot
 peer desk uses). An offline machine is marked unavailable rather than offering a dead press, except a
 cached row, which is a best-effort press; each machine roster also carries a **Forget** action (see
 below).
-Nothing appears on the local bar or interferes with the local desks until a pool row is pressed
-(`jawnosWorkspaceRemotePool`, `public/js/manager/shell_workspaces.js`).
+Nothing appears on the local bar until a pool row is pressed or the desk itself is chosen;
+choosing it mirrors the host's windows as guest copies on that desk only
+(`jawnosWorkspaceDeskMirror`, `public/js/manager/shell_workspaces.js`), never as this machine's
+own windows or roster.
 
 ### Release and Host here
 
@@ -228,13 +231,40 @@ as the host, and opens the roster's windows locally (`jawnosWorkspaceDeskAdopt`,
 way from the roster (`jawnosWorkspaceHostResume`). The house row is the election: the last writer
 is the host, and a returning machine that writes again has taken the desk back.
 
-### A hidden desk keeps running
+### A hidden desk is parked, not running
 
-On its host, a desk that no machine is looking at is still a desk. Its windows stay open and
-hidden, not destroyed, so switching to it does not rebuild them. The switcher hides the windows of
-the desk being left and restores their own visible/minimised state when it returns
-(`public/js/manager/shell_workspaces.js`, `jawnosWorkspaceWindowApplyOne`). While the host is
-online, a guest mirrors that set from the roster and the host keeps the windows themselves alive.
+On its host, a desk that no machine is looking at is still a desk, but its windows do not stay
+live: a hidden window's timers, polls and renders kept spending the machine (a phone at high CPU
+for windows nobody could see). Switching away now parks the desk being left
+(`jawnosWorkspaceParkAway`, called from `jawnosShellWorkspaceSet`): its roster is pushed, its
+windows are saved and marked `parked` in their saved records, and they are closed. A window
+playing media stays live, and a private window is left to its own lock. The saver keeps a parked
+record (`windows/01_storage.js`, `jawnosWindowRecordLive` pruning), and entering the desk again
+reopens exactly those records (`jawnosWorkspaceDeskRestoreStored`), so switching back restores the
+desk as it was left without a hidden desk ever running unseen. A reload likewise restores only
+the desk in front: parked records for other desks are skipped by the retriever until their desk
+is entered.
+
+### Each machine owns its first desk; a remote desk is in addition
+
+The desk in front when a machine has not chosen one is its own (or unclaimed), never another
+machine's hosted desk that sorts first in the house rows (`shell_layout.js`,
+`jawnosShellLayout`). Choosing a desk another machine hosts mirrors the host's roster windows
+here as guest copies (`jawnosWorkspaceDeskMirror`), in addition to this machine's own desks:
+guest windows are marked `data-ws-guest`, are never saved into this machine's window records or
+written into its roster, and park like any other window when the desk is left. Another machine
+claiming a desk therefore never closes this machine's windows on it: every machine keeps its own
+roster on every desk, and the house refresh no longer closes local copies when the host changes.
+
+### A reload rebuilds from this machine's own rosters
+
+The tab's saved windows are matched server-side by tab id and user agent
+(`GET /manager/window_retriever`, `manager_misc4.pm` `action_13131`): an absent parameter no
+longer becomes `= NULL` (which matched nothing), and the newest saved tab set wins. When the
+server has no set for the tab - a new tab, a cleared session, a version change - the page rebuilds
+this machine's windows from its own per-desk rosters (`jawnosWorkspaceOwnRosterWindows`,
+`jawnosWorkspaceRosterStorage`, `jawnosWorkspaceOwnRosterRetriever`), the desk it was on being the
+one in front. `jawnosWorkspaceHostResume` covers desks whose windows arrive after that restore.
 
 ## The live per-window view
 
@@ -266,7 +296,7 @@ does), and Release this desk wherever it has a host. Each machine's group carrie
 that machine's cache entry for every desk and tombstones its roster for the one on screen, leaving the
 desk and every other machine's rows alone. The local bar always shows the local windows: another
 machine's windows are never painted on it, and nothing in the pool touches the local desks until a row
-is pressed.
+is pressed or that desk is chosen, when its host's windows mirror there as guest copies.
 
 ## One window per app
 

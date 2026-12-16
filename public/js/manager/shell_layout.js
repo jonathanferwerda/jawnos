@@ -181,6 +181,22 @@ function jawnosShellLayout() {
 		jawnosShell.layout = jawnosShellNormalize(source || local_layout || jawnosShellSeed());
 		if (local_layout && local_layout.active) { jawnosShell.layout.active = local_layout.active; }
 		jawnosShellNormalize(jawnosShell.layout);
+		// Each machine owns its first desk: when this machine has not chosen
+		// one, the desk in front is its own (or unclaimed), never another
+		// machine's hosted desk that happens to sort first in the house rows.
+		// A remote desk stays in addition, one switch away.
+		if (!(local_layout && local_layout.active)) {
+			var own_sig = jawnosShellLocalHost().sig;
+			var front = null;
+			$.each(jawnosShell.layout.workspaces, function (i, ws) { if (ws.id == jawnosShell.layout.active) { front = ws; } });
+			if (front && front.host && own_sig && String(front.host) != own_sig) {
+				var own = null;
+				$.each(jawnosShell.layout.workspaces, function (i, ws) {
+					if (!own && ws.kind != 'peer' && (!ws.host || String(ws.host) == own_sig)) { own = ws; }
+				});
+				if (own) { jawnosShell.layout.active = own.id; }
+			}
+		}
 		// The primary pair's place is the house's too. Seed the legacy per-machine
 		// settings from it, or jawnosShellPrimarySync would compare the house edge
 		// with this machine's old taskbar_position and rewrite the shared place on
@@ -620,6 +636,9 @@ function jawnosShellWorkspaceSet(id) {
 	// A desk whose host is another online machine is mirrored; an unclaimed or
 	// offline-hosted desk with a roster can be taken over here.
 	if (typeof jawnosWorkspaceDeskEnter == 'function') { jawnosWorkspaceDeskEnter(found); }
+	// The desk just left is parked: saved and closed, so its hidden windows
+	// stop spending the machine while this desk is in front.
+	if (typeof jawnosWorkspaceParkAway == 'function') { jawnosWorkspaceParkAway(); }
 	if (typeof taskbarDisplayer == 'function') { taskbarDisplayer(); }
 	// the first dock has just rebuilt its window faces; the added ones copy it
 	if (typeof jawnosShellDockSync == 'function') { jawnosShellDockSync(); }
