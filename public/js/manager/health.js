@@ -2358,11 +2358,13 @@ function healthGarments(g, clothing, view) {
 		s += '<path class="health_wear" d="' + shirtPath(g, 4) + '"></path>';
 		for (var sl = -1; sl <= 1; sl += 2) {
 			// The short sleeve follows the upper-arm line itself (shoulder
-			// joint to elbow), wider than the arm it covers and starting a
-			// little down it, so the sleeve cap stays below the shoulder line.
+			// joint to elbow), wider than the arm it covers. Its start is
+			// set from the tube width so the cap's highest point lands
+			// exactly on the shoulder line, neither above nor below it.
 			var slAx = c + sl * (sh - 1.5), slAy = sy + 8;
 			var slBx = c + sl * g.elbowDx, slBy = g.elbowY;
-			var slx = slAx + (slBx - slAx) * 0.17, sly = slAy + (slBy - slAy) * 0.17;
+			var slT0 = healthClamp(((uW + 10) / 2 - 8) / (slBy - slAy), 0, 0.4);
+			var slx = slAx + (slBx - slAx) * slT0, sly = slAy + (slBy - slAy) * slT0;
 			var slx2 = slAx + (slBx - slAx) * 0.55;
 			var sly2 = slAy + (slBy - slAy) * 0.55;
 			s += healthWearTube([[slx, sly, uW + 10], [slx2, sly2, uW + 10]], 'health_wear');

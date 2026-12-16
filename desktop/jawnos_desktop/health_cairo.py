@@ -790,8 +790,9 @@ def health_garments(g, clothing, view):
             sl_ay = sy + 8
             sl_bx = c + sl * g["elbowDx"]
             sl_by = g["elbowY"]
-            slx = sl_ax + (sl_bx - sl_ax) * 0.17
-            sly = sl_ay + (sl_by - sl_ay) * 0.17
+            sl_t0 = _clamp(((uW + 10) / 2.0 - 8) / (sl_by - sl_ay), 0.0, 0.4)
+            slx = sl_ax + (sl_bx - sl_ax) * sl_t0
+            sly = sl_ay + (sl_by - sl_ay) * sl_t0
             slx2 = sl_ax + (sl_bx - sl_ax) * 0.55
             sly2 = sl_ay + (sl_by - sl_ay) * 0.55
             s += health_wear_tube([[slx, sly, uW + 10], [slx2, sly2, uW + 10]], "health_wear")
