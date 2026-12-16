@@ -2653,6 +2653,16 @@ function thejawnBubbleArrivedAfterLoad(bubble) {
 	return !!id && id !== thejawnBubbleAtLoadId;
 }
 
+/* What a polled line may do here: 'show' (speak it and put the bubble up)
+   for one that arrived after load, 'speak' for the baseline line that was
+   already waiting -- he still says it, in a gap or at the next turn
+   boundary, he just does not pop the bubble up for a line that predates
+   the page -- and '' while a chat is open. Pure apart from the baseline. */
+function thejawnBubblePollDisposition(bubble, chatOpen) {
+	if (!bubble || chatOpen) { return ''; }
+	return thejawnBubbleArrivedAfterLoad(bubble) ? 'show' : 'speak';
+}
+
 function thejawnBubblePoll() {
 	$.ajax({
 		url: '/manager/thejawn/bubble',
@@ -2660,9 +2670,10 @@ function thejawnBubblePoll() {
 		dataType: 'json',
 		success: function (r) {
 			if (r && r.bubble && !thejawnBubbleCharacterStale(r.bubble, thejawnCompanionCharacterId())) {
-				if (!thejawnBubbleChatOpen && thejawnBubbleArrivedAfterLoad(r.bubble)) {
+				var disposition = thejawnBubblePollDisposition(r.bubble, thejawnBubbleChatOpen);
+				if (disposition) {
 					thejawnBubbleMaybeSpeak(r.bubble);
-					thejawnBubbleShow(r.bubble);
+					if (disposition === 'show') { thejawnBubbleShow(r.bubble); }
 				}
 			}
 			else {

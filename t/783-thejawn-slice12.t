@@ -70,6 +70,11 @@ eq(sandbox.thejawnBubbleArrivedAfterLoad({id: 'old'}), false, 'the same waiting 
 eq(sandbox.thejawnBubbleArrivedAfterLoad({id: 'new'}), true, 'a bubble arriving after load shows');
 eq(sandbox.thejawnBubbleArrivedAfterLoad(null), false, 'a poll with no bubble does not show');
 eq(sandbox.thejawnBubbleArrivedAfterLoad({id: 'new'}), true, 'the arrived bubble still counts after an empty poll');
+eq(typeof sandbox.thejawnBubblePollDisposition, 'function', 'the poll disposition helper loaded');
+eq(sandbox.thejawnBubblePollDisposition({id: 'old'}, false), 'speak', 'the at-load waiting line is spoken, just not shown');
+eq(sandbox.thejawnBubblePollDisposition({id: 'new'}, false), 'show', 'a line arriving after load is spoken and shown');
+eq(sandbox.thejawnBubblePollDisposition({id: 'new'}, true), '', 'an open chat takes no polled line');
+eq(sandbox.thejawnBubblePollDisposition(null, false), '', 'no line, no disposition');
 if (bad.length) { console.log(bad.join('\n')); process.exit(1); }
 console.log('ok');
 JS
