@@ -4371,6 +4371,11 @@ function thejawnCompanionMenuRender(spec, x, y) {
 	if (!el.length || !el[0]) { return; }
 	thejawnCompanionMenuClose();
 	thejawnCompanionMenuOpenedAt = Date.now();
+	/* The spec is fetched fresh for this open, so its house choice is the
+	   truth even when an earlier change came from the Intelligence pill. */
+	if (spec && typeof spec.character === 'string' && spec.character) {
+		el.attr('data-character-choice', spec.character);
+	}
 	var groups = (spec && spec.groups && spec.groups.length)
 		? spec.groups : thejawnCompanionMenuFallbackSpec.groups;
 	var menu = $('<div class="thejawn_companion_menu" role="menu"></div>');

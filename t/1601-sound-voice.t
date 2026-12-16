@@ -319,6 +319,7 @@ like($companion, qr{function thejawnCompanionNextOutfit}, 'the page menu can cha
 like($companion, qr{function thejawnCompanionSetCharacter\s*\(}, 'the page menu can change the character');
 like($companion, qr{op:\s*'guide_character'}, 'the page Character rows write the Guide character');
 like($companion, qr/id\.slice\(10\) === String\(el\.attr\('data-character-choice'\)/, 'the page ticks the current character');
+like($companion, qr/attr\('data-character-choice', spec\.character\)/, 'the page adopts the menu spec\'s current character on open');
 like($widget, qr{def _menu_act}, 'the native menu maps a menu id to an action');
 like($widget, qr{def _pin_position}, 'the native menu pins the number 1 position');
 like($widget, qr{/manager/sound/wake/menu}, 'the native menu reads the shared spec');
