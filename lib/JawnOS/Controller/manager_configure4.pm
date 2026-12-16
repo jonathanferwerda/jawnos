@@ -778,6 +778,217 @@ sub action_19422 {
 	$c->render(json => $saved);
 }
 
+# GET /manager/configure/accessibility
+#
+# The Accessibility pill's panel: every machine in the house, this one first,
+# each with its own accessibility settings. The phone's own card asks its
+# Android service for status and snapshots through the device bridge and falls
+# back to the stored blob when the bridge does not answer.
+sub action_19441 {
+	my $c = shift;
+	my $machine_type = &subs::device_setter();
+	my $self = &subs::signatorial_designer() || '';
+	$c->render(
+		template      => 'configure/accessibility_list',
+		machine_type  => $machine_type,
+		self_signatorial => $self,
+	);
+}
+
+# POST /manager/configure/accessibility/save
+sub action_19442 {
+	my $c = shift;
+	my $self = &subs::signatorial_designer() || '';
+	my $target = $c->param('device') || $self;
+	my $raw = $c->param('config');
+	my $decoded = ref $raw eq 'HASH' ? $raw : eval { decode_json($raw // '') };
+	unless (ref $decoded eq 'HASH') {
+		return $c->render(json => { ok => 0, error => &subs::ui('The accessibility settings were not valid JSON.') });
+	}
+	my $saved = &subs::accessibility_apply({
+		device      => $target,
+		config      => $decoded,
+		change_time => $c->param('change_time'),
+	});
+	unless ($saved->{'ok'}) {
+		return $c->render(json => { ok => 0, error => $saved->{'error'} });
+	}
+	&subs::log_writer('accessibility save: sig=' . substr($self, 0, 8)
+		. ' device=' . substr($target, 0, 8)
+		. ' apps=' . scalar(@{ $saved->{'saved'}->{'apps'} || [] }));
+
+	my $machine_type = &subs::device_setter();
+	my %answer = (
+		ok     => 1,
+		device => $target,
+		saved  => $saved->{'saved'},
+	);
+	if ($target eq $self && $machine_type eq 'mobile') {
+		$answer{'bridge'} = &subs::accessibility_bridge_call(
+			'accessibility.set',
+			{ config => encode_json($saved->{'saved'}) },
+		);
+	}
+	elsif ($target ne $self) {
+		# Another machine owns this card: relay it now through the same peer door
+		# utility schedules use. The origin broadcasts once; a receiver carries
+		# the relay_id and never forwards it again.
+		my $relay_id = $c->param('relay_id') || '';
+		unless (length $relay_id || ($c->param('remoted') || '') eq 'yes') {
+			$relay_id = &subs::random_string_creator(30);
+			eval { &subs::relay_fresh($relay_id) };
+			my %relay = (
+				signatorial        => $self,
+				source_signatorial => $self,
+				device             => $target,
+				config             => encode_json($saved->{'saved'}),
+				change_time        => $saved->{'change_time'},
+				dissemination      => 'yes',
+				relay_from         => $self,
+				relay_id           => $relay_id,
+			);
+			eval { &subs::subprocessor(sub {
+				Mojo::IOLoop->reset;
+				&subs::remote_relay_request($c, {
+					override      => 'manual',
+					url           => '/manager/configure/accessibility/peer',
+					type          => 'post',
+					dissemination => 'yes',
+					params        => \%relay,
+				});
+			}, { name => 'accessibility relay' }); };
+		}
+	}
+	$c->render(json => \%answer);
+}
+
+# POST /manager/configure/accessibility/peer
+#
+# The peer door for accessibility settings another machine saved on this
+# machine's card. Same pinned-key proof and trusted grant as the utility peer
+# door; a phone that is the target also has the change pushed to its Android
+# service.
+sub action_19443 {
+	my $c = shift;
+	my $signatorial = $c->param('signatorial') || '';
+	my $rm = ($signatorial && &subs::db_select('remote_machines', undef, { signatorial => $signatorial })->hashes->[0]);
+	unless ($rm && $rm->{'pubkey'} && &subs::peer_verify($c, $rm) && &subs::peer_allows($c, $rm, 'trusted')) {
+		return $c->rendered(403);
+	}
+	my $self = &subs::signatorial_designer() || '';
+	my $target = $c->param('device') || '';
+	my $raw = $c->param('config');
+	my $decoded = ref $raw eq 'HASH' ? $raw : eval { decode_json($raw // '') };
+	unless (ref $decoded eq 'HASH') {
+		return $c->render(json => { ok => 0, error => &subs::ui('The accessibility settings were not valid JSON.') });
+	}
+	my $saved = &subs::accessibility_apply({
+		device      => $target,
+		config      => $decoded,
+		change_time => $c->param('change_time'),
+	});
+	&subs::log_writer('accessibility from ' . substr($signatorial, 0, 8) . ': '
+		. ($saved->{'ok'}
+			? 'settings for ' . substr($target, 0, 8)
+			: $saved->{'error'}));
+	unless ($saved->{'ok'}) {
+		return $c->render(json => { ok => 0, error => $saved->{'error'} });
+	}
+	my %answer = (
+		ok     => 1,
+		device => $target,
+		saved  => $saved->{'saved'},
+	);
+	if ($target eq $self && &subs::device_setter() eq 'mobile') {
+		$answer{'bridge'} = &subs::accessibility_bridge_call(
+			'accessibility.set',
+			{ config => encode_json($saved->{'saved'}) },
+		);
+	}
+	$c->render(json => \%answer);
+}
+
+# POST /manager/configure/accessibility/probe
+#
+# Ask one machine's accessibility service what is on screen. The phone runs it
+# through the device bridge; another machine is relayed the same route over the
+# signed peer rail. A machine with no service yet says so instead of pretending.
+sub action_19444 {
+	my $c = shift;
+	my $self = &subs::signatorial_designer() || '';
+	my $target = $c->param('device') || $self;
+	my $package = defined $c->param('package') ? $c->param('package') : '';
+	$package =~ s/^\s+|\s+$//g;
+	my $screenshot = $c->param('screenshot') ? 1 : 0;
+	my $not_built = sub {
+		return $c->render(json => {
+			ok    => 0,
+			error => &subs::ui('The accessibility service is not built for this machine yet.'),
+		});
+	};
+	if ($target eq $self) {
+		return $not_built->() unless &subs::device_setter() eq 'mobile';
+		my %args = ();
+		$args{'package'} = $package if length $package;
+		$args{'screenshot'} = 1 if $screenshot;
+		my $bridge = &subs::accessibility_bridge_call('accessibility.probe', \%args);
+		unless ($bridge->{'ok'}) {
+			return $c->render(json => { ok => 0, error => $bridge->{'error'} });
+		}
+		return $c->render(json => { ok => 1, probe => $bridge->{'result'} || {} });
+	}
+	if (($c->param('remoted') || '') eq 'yes') {
+		return $c->render(json => { ok => 0, error => &subs::ui('That probe was already relayed.') });
+	}
+	my $rm = eval { &subs::db_select('remote_machines', undef, { signatorial => $target })->hashes->[0] };
+	unless ($rm && length($rm->{'uuid'} || '')) {
+		return $c->render(json => { ok => 0, error => &subs::ui('That machine is not on the roster.') });
+	}
+	if (defined $rm->{'device'} && length $rm->{'device'} && $rm->{'device'} ne 'mobile') {
+		return $not_built->();
+	}
+	my %params = (
+		device             => $target,
+		source_signatorial => $self,
+	);
+	$params{'package'} = $package if length $package;
+	$params{'screenshot'} = 1 if $screenshot;
+	my $body = eval {
+		&subs::remote_relay_request($c, {
+			override    => 'manual',
+			url         => '/manager/configure/accessibility/probe',
+			params      => \%params,
+			type        => 'post',
+			remote_uuid => $rm->{'uuid'},
+		});
+	};
+	my $answer = eval { decode_json($body // '') };
+	return $c->render(json => ref $answer eq 'HASH'
+		? $answer
+		: { ok => 0, error => &subs::ui('That machine did not answer.') });
+}
+
+# POST /manager/configure/accessibility/open_settings
+#
+# The phone's quick way to the Android Accessibility settings screen, where the
+# service has to be switched on before the probe can see a tree.
+sub action_19445 {
+	my $c = shift;
+	my $self = &subs::signatorial_designer() || '';
+	my $target = $c->param('device') || $self;
+	unless ($target eq $self && &subs::device_setter() eq 'mobile') {
+		return $c->render(json => {
+			ok    => 0,
+			error => &subs::ui('The accessibility service is not built for this machine yet.'),
+		});
+	}
+	my $bridge = &subs::accessibility_bridge_call('accessibility.open_settings', {});
+	unless ($bridge->{'ok'}) {
+		return $c->render(json => { ok => 0, error => $bridge->{'error'} });
+	}
+	$c->render(json => { ok => 1, result => $bridge->{'result'} || {} });
+}
+
 # POST /manager/configure/utility_batch_group/save
 sub action_19355 {
 	my $c = shift;

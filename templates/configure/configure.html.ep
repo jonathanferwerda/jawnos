@@ -108,6 +108,7 @@
 				<button type="button" class="configure_toggle"  name="backup" id="restore_list">Enc</button>
 				<button type="button" class="configure_toggle"  name="system" id="system_setting_lister">Sys</button>
 				<button type="button" class="configure_toggle"  id="misc_setting">Misc</button>
+				<button type="button" class="configure_toggle"  id="accessibility_setting" hint="<%= &subs::html_text(&subs::ui('Accessibility settings')) %>"><%= &subs::ui('Accessibility') %></button>
 				<button type="button" class="configure_toggle"  id="plat_setting">Plat</button>
 				<button type="button" class="configure_toggle"  id="appointment_list_grabber">App</button>
 				<button type="button" class="configure_toggle"  id="device_lister" load_type="list">Dev</button>
@@ -125,6 +126,7 @@
 	<div style="display:none;" id="system_list"></div>
 	<div style="display:none;" id="configure_appointment_list"></div>
 	<div style="display:none;" id="misc_setting_list"></div>
+	<div style="display:none;" id="accessibility_list"></div>
 	<div style="display:none;" id="plat_setting_list"></div>
 	<div style="display:none;" id="store_list"></div>
 

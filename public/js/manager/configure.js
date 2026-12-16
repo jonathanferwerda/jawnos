@@ -16,6 +16,7 @@
      14_guide_audit.js     - the Guide audit: run now and its cadence
      15_agent_tools.js     - the Guide's tool proposals: build, approve, merge, disable
      16_landing_queue.js   - the landing queue: live, last finished and the history drawer
+     17_accessibility.js   - the Accessibility pill: per-machine settings, tracked apps and probe
    /js/manager/bundle.js concatenates the index and these parts.
    [[/js-split]] */
 var global_constraints = { 'video': false, 'audio': false };
@@ -31,6 +32,7 @@ var jawnos_configure_panels = {
 	restore_list: 'backup_list',
 	system_setting_lister: 'system_list',
 	misc_setting: 'misc_setting_list',
+	accessibility_setting: 'accessibility_list',
 	plat_setting: 'plat_setting_list',
 	appointment_list_grabber: 'configure_appointment_list',
 	device_lister: 'device_list',
