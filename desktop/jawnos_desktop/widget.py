@@ -645,6 +645,14 @@ class FloatingJawn:
         self.bubble_timer = 0
         self.bubble_voice = False
         self._bubble_typing = False
+        # The unsolicited server line on show, for verdict acks: its id while
+        # verdicts ride it, its text, the first-fetch baseline stamp, and the
+        # id last closed by hand so a poll does not resurrect it.
+        self.bubble_verdict_id = ""
+        self.bubble_line_text = ""
+        self.bubble_line_kind = ""
+        self.bubble_baseline_seen = False
+        self.bubble_dismissed_id = ""
         self.tap_timer = 0
         self.last_tap_at = 0.0
         self.dot = None
@@ -894,6 +902,11 @@ class FloatingJawn:
         self.bubble_actions.pack_start(self.bubble_less, False, False, 0)
         self.bubble_actions.pack_start(self.bubble_up, False, False, 0)
         self.bubble_actions.pack_start(self.bubble_down, False, False, 0)
+        # Thumbs are the More/Less verdicts in short form, same ack endpoint.
+        self.bubble_more.connect("clicked", lambda *_: self._bubble_verdict("accept"))
+        self.bubble_up.connect("clicked", lambda *_: self._bubble_verdict("accept"))
+        self.bubble_less.connect("clicked", lambda *_: self._bubble_verdict("dismiss"))
+        self.bubble_down.connect("clicked", lambda *_: self._bubble_verdict("dismiss"))
         content.pack_start(self.bubble_actions, False, False, 0)
 
         content.show_all()
@@ -2551,10 +2564,17 @@ class FloatingJawn:
         self.bubble_open.show()
         self.bubble_close.show()
         self.bubble_ask.show()
-        self.bubble_more.hide()
-        self.bubble_less.hide()
-        self.bubble_up.hide()
-        self.bubble_down.hide()
+        # Verdicts (More/Less and thumbs) ride only a live unsolicited line
+        # in text mode, like the WebUI; chat and voice modes hide them.
+        verdicts = bool(getattr(self, "bubble_verdict_id", "")
+                        and not self.bubble_voice
+                        and self.bubble_text.get_visible())
+        for verdict in (self.bubble_more, self.bubble_less,
+                        self.bubble_up, self.bubble_down):
+            if verdicts:
+                verdict.show()
+            else:
+                verdict.hide()
         if self.bubble_voice:
             self.bubble_input_row.hide()
             self.bubble_actions.hide()
@@ -2573,6 +2593,9 @@ class FloatingJawn:
         if not text:
             self._hide_bubble()
             return
+        # A status/reply line replacing the unsolicited one ends its verdicts.
+        if text != getattr(self, "bubble_line_text", ""):
+            self.bubble_verdict_id = ""
         self._bubble_side()
         face = self._face_screen_pos()
         self.bubble_voice = bool(voice)
@@ -2705,6 +2728,9 @@ class FloatingJawn:
 
     def _hide_bubble(self):
         self.bubble_timer = 0
+        # A line closed by hand (or timed out) is not resurrected by the poll.
+        if getattr(self, "bubble_verdict_id", ""):
+            self.bubble_dismissed_id = self.bubble_verdict_id
         # Back to a no-focus ornament: the caret belongs to other windows now.
         self._set_bubble_typing_focus(False)
         if not self.bubble.get_visible():
@@ -2714,6 +2740,55 @@ class FloatingJawn:
         self._queue_canvas()
         if face:
             GLib.timeout_add(30, self._anchor_face, face[0], face[1])
+        return False
+
+    def _bubble_verdict(self, op):
+        """Post a verdict (accept/dismiss) for the line on show, like the WebUI."""
+        bid = str(getattr(self, "bubble_verdict_id", "") or "")
+        if not bid:
+            return
+
+        def work():
+            try:
+                data = self.client.post_form(
+                    "/manager/thejawn/bubble/ack", {"op": op, "id": bid})
+            except Exception as exc:
+                self.log.warning("bubble verdict failed: %s", exc)
+                data = None
+
+            def write():
+                if isinstance(data, dict) and data.get("ok"):
+                    if self.bubble_verdict_id == bid:
+                        self.bubble_verdict_id = ""
+                        self.bubble_line_text = ""
+                    self._hide_bubble()
+                return False
+            GLib.idle_add(write)
+        threading.Thread(target=work, daemon=True).start()
+
+    def _apply_server_bubble(self, bubble):
+        """A polled unsolicited line: first fetch is the at-load baseline
+        (tracked, not popped up), later arrivals show with verdicts."""
+        if not getattr(self, "bubble_baseline_seen", False):
+            self.bubble_baseline_seen = True
+            if isinstance(bubble, dict):
+                self.bubble_line_text = str(bubble.get("text") or "").strip()
+                self.bubble_line_kind = str(bubble.get("kind") or "")
+            return False
+        if not isinstance(bubble, dict):
+            self.bubble_verdict_id = ""
+            return False
+        bid = str(bubble.get("id") or "")
+        text = str(bubble.get("text") or "").strip()
+        kind = str(bubble.get("kind") or "agenda")
+        if not bid or not text or bid == getattr(self, "bubble_dismissed_id", ""):
+            return False
+        if self.bubble_verdict_id == bid and self.bubble.get_visible():
+            return False
+        self.bubble_line_text = text
+        self.bubble_line_kind = kind
+        self.bubble_verdict_id = bid if kind in ("rest", "agenda") else ""
+        self.show_bubble(text, seconds=10, voice=False)
         return False
 
     def _apply(self, data):
@@ -2801,6 +2876,19 @@ class FloatingJawn:
                     # second lookup of /manager/wellness disagreed mid-swap and
                     # the two writers swapped the face back and forth.
                     self._apply_layout_character(layout)
+                # The unsolicited bubble row, for verdict acks (see
+                # _apply_server_bubble); fetched on the slow cadence only.
+                try:
+                    raw = self.client.get_text("/manager/thejawn/bubble",
+                                               timeout=5, limit=200000)
+                    fetched = json.loads(raw) if raw else None
+                    server_bubble = fetched.get("bubble") if isinstance(fetched, dict) else None
+                except Exception:
+                    server_bubble = None
+                    fetched = None
+                # Only a successful fetch may clear the showing line.
+                if fetched is not None:
+                    GLib.idle_add(self._apply_server_bubble, server_bubble)
             time.sleep(pause)
 
     def _layout_file_path(self):

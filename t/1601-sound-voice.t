@@ -172,6 +172,10 @@ like($widget, qr{jawn_bubble_less}, 'the native bubble carries the Less often co
 like($widget, qr{BUBBLE_W = 320}, 'the native bubble is the WebUI width');
 like($widget, qr{bubble_input_row\.pack_start\(self\.bubble_ask}, 'the native Ask button sits beside the entry');
 like($widget, qr{jawn_bubble_up}, 'the native bubble carries a thumbs up');
+like($widget, qr{def _bubble_verdict}, 'the native verdict buttons post an ack');
+like($widget, qr{/manager/thejawn/bubble/ack}, 'the GTK verdicts use the same ack endpoint as the WebUI');
+like($widget, qr{def _apply_server_bubble}, 'the GTK widget polls the unsolicited bubble row');
+like($widget, qr{/manager/thejawn/bubble"}, 'the GTK poll reads the current bubble line');
 like($widget, qr{jawn_bubble_down}, 'and a thumbs down');
 like($widget, qr{bubble_you_prev}, 'the native bubble shows the exchange before the last');
 like($widget, qr{def set_chat_turns\(self, you="", reply="", new_turn=False\)}, 'a new ask shifts the showing pair up');
