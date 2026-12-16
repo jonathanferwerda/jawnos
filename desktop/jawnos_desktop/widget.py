@@ -651,8 +651,12 @@ class FloatingJawn:
         self.bubble_verdict_id = ""
         self.bubble_line_text = ""
         self.bubble_line_kind = ""
+        self.bubble_line_id = ""
+        self.bubble_line_ts = 0
         self.bubble_baseline_seen = False
+        self.bubble_baseline_id = ""
         self.bubble_dismissed_id = ""
+        self.bubble_exchange_at = 0
         self.tap_timer = 0
         self.last_tap_at = 0.0
         self.dot = None
@@ -1241,7 +1245,8 @@ class FloatingJawn:
             self._apply_face()
             self._stop_animation_timers()
             self._start_animation_timers()
-            self.show_bubble("Say \u201cHey Jawn\u201d.", 10)
+            # No greeting bubble on (re)start or re-render: the bubble waits
+            # for a tap, like the WebUI after a page load.
         except Exception as exc:
             self.log.warning("could not render the face: %s", exc)
         return False
@@ -1886,9 +1891,31 @@ class FloatingJawn:
             GLib.source_remove(self.tap_timer)
         self.tap_timer = GLib.timeout_add(320, self._single_tap)
 
+    def _show_tapped_line(self):
+        """A tap shows the last Guide line when it is newer than the last
+        exchange (the at-load baseline line counts), sticky like the
+        WebUI's tap-opened bubble. False when there is nothing to show."""
+        text = str(getattr(self, "bubble_line_text", "") or "").strip()
+        if not text:
+            return False
+        line_ts = getattr(self, "bubble_line_ts", 0) or 0
+        exchange_at = getattr(self, "bubble_exchange_at", 0) or 0
+        if line_ts and exchange_at and line_ts < exchange_at:
+            return False
+        kind = str(getattr(self, "bubble_line_kind", "") or "")
+        line_id = str(getattr(self, "bubble_line_id", "") or "")
+        self.bubble_verdict_id = line_id if kind in ("rest", "agenda") else ""
+        self.show_bubble(text, sticky=True)
+        self._set_bubble_typing_focus(True)
+        GLib.idle_add(self._grab_bubble_input)
+        return True
+
     def _single_tap(self):
-        # A single tap opens the chat, like the webui's bubble: type, Ask, close.
+        # A single tap opens the bubble, like the webui's: the last thing
+        # said when there is one, else the chat.
         self.tap_timer = 0
+        if self._show_tapped_line():
+            return False
         self.show_chat_bubble()
         return False
 
@@ -2588,7 +2615,7 @@ class FloatingJawn:
         self.bubble_you.set_visible(bool(self.bubble_you.get_text().strip()))
         self.bubble_reply.set_visible(bool(self.bubble_reply.get_text().strip()))
 
-    def show_bubble(self, text, seconds=10, voice=False):
+    def show_bubble(self, text, seconds=10, voice=False, sticky=False):
         text = str(text or "").strip()
         if not text:
             self._hide_bubble()
@@ -2609,8 +2636,12 @@ class FloatingJawn:
             GLib.timeout_add(30, self._anchor_face, face[0], face[1])
         if self.bubble_timer:
             GLib.source_remove(self.bubble_timer)
-        self.bubble_timer = GLib.timeout_add_seconds(
-            max(1, int(seconds or 10)), self._hide_bubble)
+            self.bubble_timer = 0
+        # Sticky (tap-opened): no idle clock. Otherwise the unsolicited
+        # line times out after `seconds` like the WebUI.
+        if not sticky:
+            self.bubble_timer = GLib.timeout_add_seconds(
+                max(1, int(seconds or 10)), self._hide_bubble)
 
     def show_chat_bubble(self):
         """Open the bubble in chat mode: last pair, the entry, actions, close.
@@ -2671,6 +2702,7 @@ class FloatingJawn:
             self.bubble_timer = 0
         self.bubble_voice = False
         self.bubble_text.hide()
+        self.bubble_exchange_at = time.time() * 1000
         self.set_chat_turns(you=said, reply="Thinking\u2026", new_turn=True)
         self.bubble_chat.show()
         self._sync_bubble_parts()
@@ -2772,8 +2804,14 @@ class FloatingJawn:
         if not getattr(self, "bubble_baseline_seen", False):
             self.bubble_baseline_seen = True
             if isinstance(bubble, dict):
+                self.bubble_baseline_id = str(bubble.get("id") or "")
+                self.bubble_line_id = self.bubble_baseline_id
                 self.bubble_line_text = str(bubble.get("text") or "").strip()
                 self.bubble_line_kind = str(bubble.get("kind") or "")
+                try:
+                    self.bubble_line_ts = float(bubble.get("ts") or 0)
+                except (TypeError, ValueError):
+                    self.bubble_line_ts = 0
             return False
         if not isinstance(bubble, dict):
             self.bubble_verdict_id = ""
@@ -2783,10 +2821,18 @@ class FloatingJawn:
         kind = str(bubble.get("kind") or "agenda")
         if not bid or not text or bid == getattr(self, "bubble_dismissed_id", ""):
             return False
+        # The at-load baseline stays down until tapped, however often polled.
+        if bid == getattr(self, "bubble_baseline_id", ""):
+            return False
         if self.bubble_verdict_id == bid and self.bubble.get_visible():
             return False
+        self.bubble_line_id = bid
         self.bubble_line_text = text
         self.bubble_line_kind = kind
+        try:
+            self.bubble_line_ts = float(bubble.get("ts") or 0)
+        except (TypeError, ValueError):
+            self.bubble_line_ts = 0
         self.bubble_verdict_id = bid if kind in ("rest", "agenda") else ""
         self.show_bubble(text, seconds=10, voice=False)
         return False
@@ -2801,13 +2847,16 @@ class FloatingJawn:
             self._set_speaking(bool(data.get("speaking")))
         self.mode_label = str(data.get("mode_label") or self.mode_label or "Hey Jawn")
         self.set_state(listening, capturing, busy)
-        if listening and not self.was_listening and not self.bubble.get_visible():
+        # The first reading after (re)start only establishes the edges: no
+        # bubble pops up unasked on reopen, like the WebUI's page load.
+        first = not self.state_loaded
+        if listening and not self.was_listening and not self.bubble.get_visible() and not first:
             self.show_bubble('Listening for \u201c%s\u201d.' % self.mode_label, 10,
                              voice=True)
         self.was_listening = listening
-        if capturing and not self.was_capturing:
+        if capturing and not self.was_capturing and not first:
             self.show_bubble("I heard you\u2026", voice=True)
-        elif busy and not self.was_busy and not capturing:
+        elif busy and not self.was_busy and not capturing and not first:
             self.show_bubble("Thinking\u2026", voice=bool(listening))
         self.was_capturing = capturing
         self.was_busy = busy
