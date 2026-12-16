@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-16
 
+- v0.1.6213 - downloads: the app release names 0.118.485 (jawnos-app-1483-0.118.485.apk)
 - v0.1.6212 - docs: restore AGENTS map phrases pinned by t/123
 - budget: fix share_pending route comment
 - budget: phone share inbox, instant notification check, configurable notification accounts
