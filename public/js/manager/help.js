@@ -1395,6 +1395,7 @@ function helpDoAction(a, cb, turn, panel) {
 			verified: r.verified ? true : undefined,
 			staged: !!(r.staged || r.outcome === 'staged'),
 			terminal: !!r.terminal,
+			ephemeral: !!r.ephemeral,
 			changed: r.verified ? true : undefined
 		};
 		// A write - an app action or a binding - is held for the person's yes.

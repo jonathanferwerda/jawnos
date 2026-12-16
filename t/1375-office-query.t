@@ -340,7 +340,7 @@ ok($tool && ($tool->{'args'} // {})->{'kind'}, 'it takes a kind');
 ok($tool && ($tool->{'args'} // {})->{'uuid'}, 'it takes a uuid');
 my ($fallback) = grep { ($_->{'name'} // '') eq 'office_query' } @gb::guide_tools_fallback;
 ok($fallback, 'the hand-written fallback row is in step');
-is(scalar @gb::guide_tools, 97, 'the registry now holds 97 tools');
+is(scalar @gb::guide_tools, 99, 'the registry now holds 99 tools');
 is(eval { &subs::voice_verb_group('office_query') }, 'records', 'its voice group resolves to records');
 
 my %route = map { lc($_->[1]) . ' ' . $_->[2] => $_->[3] } @{ JawnOS::Routes->table };

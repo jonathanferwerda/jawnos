@@ -8,7 +8,12 @@ package subs;
 # the Android service reads:
 #   { enabled, paused, capture_text, screenshot_fallback, redact_fields,
 #     debounce_ms, max_nodes, keep_snapshots, retention_minutes, audit_keep,
-#     blocked_packages => [], apps => [ { package, label, mode, account } ] }
+#     blocked_packages => [ package ], read_aloud,
+#     apps => [ { package, label, mode, account } ] }
+# `read_aloud` is the assistive opt-in kept on the server side; older Android
+# services ignore it and the server preserves it when merging their config.
+# Assistive layout prefs (text size, contrast, reduced motion) are ordinary
+# per-device misc settings, read here so the pill and the Manager layout agree.
 #
 # Loaded on demand by lib/JawnOS/Domain/Loader.pm.
 use strict;
@@ -41,6 +46,7 @@ sub accessibility_defaults {
 		retention_minutes   => 0,
 		audit_keep          => 50,
 		blocked_packages    => [],
+		read_aloud          => Mojo::JSON::false(),
 		apps                => [],
 	};
 }
@@ -76,6 +82,20 @@ sub accessibility_config_normalize($raw) {
 	}
 	$data = {} unless ref $data eq 'HASH';
 	my %allowed_mode = map { $_ => 1 } accessibility_modes();
+	my (@blocked, %seen_blocked);
+	if (ref $data->{'blocked_packages'} eq 'ARRAY') {
+		foreach my $item ( @{ $data->{'blocked_packages'} } ) {
+			next if ref $item;
+			my $package = defined $item ? $item : '';
+			$package =~ s/^\s+|\s+$//g;
+			$package =~ s/[\x00-\x1f]//g;
+			next if $package eq '';
+			$package = substr($package, 0, 200);
+			next if $seen_blocked{$package}++;
+			push @blocked, $package;
+			last if scalar @blocked >= 200;
+		}
+	}
 	my (@apps, %seen);
 	if (ref $data->{'apps'} eq 'ARRAY') {
 		foreach my $app ( @{ $data->{'apps'} } ) {
@@ -100,21 +120,6 @@ sub accessibility_config_normalize($raw) {
 			push @apps, { package => $package, label => $label, mode => $mode, account => $account };
 		}
 	}
-	my (@blocked, %seen_blocked);
-	my $raw_blocked = $data->{'blocked_packages'};
-	my @blocked_in = ref $raw_blocked eq 'ARRAY' ? @{$raw_blocked}
-		: (defined $raw_blocked && !ref $raw_blocked ? split(/[\s,]+/, $raw_blocked) : ());
-	foreach my $pkg ( @blocked_in ) {
-		next if ref $pkg;
-		$pkg = "$pkg";
-		$pkg =~ s/^\s+|\s+$//g;
-		$pkg =~ s/[\x00-\x1f]//g;
-		next if $pkg eq '';
-		$pkg = substr($pkg, 0, 200);
-		next if $seen_blocked{$pkg}++;
-		push @blocked, $pkg;
-		last if @blocked >= 100;
-	}
 	return {
 		enabled             => _accessibility_bool($data->{'enabled'}, 1),
 		paused              => _accessibility_bool($data->{'paused'}, 0),
@@ -127,7 +132,179 @@ sub accessibility_config_normalize($raw) {
 		retention_minutes   => _accessibility_int($data->{'retention_minutes'}, 0, 0, 10080),
 		audit_keep          => _accessibility_int($data->{'audit_keep'}, 50, 1, 500),
 		blocked_packages    => \@blocked,
+		read_aloud          => _accessibility_bool($data->{'read_aloud'}, 0),
 		apps                => \@apps,
+	};
+}
+
+# --- assistive display preferences -------------------------------------------
+# These are Manager-UI preferences (not Android service config): a larger text
+# preset that rides the existing --jawnos-font-size/heading/small tokens, a high
+# contrast palette and a reduced-motion switch. They are misc settings on the
+# machine's own row, like cursor_size and ui_zoom, so the layout and pill read the
+# same answer.
+
+sub accessibility_assist_defaults {
+	return {
+		text_size      => 'normal',
+		contrast       => 'off',
+		reduced_motion => 'off',
+	};
+}
+
+sub accessibility_assist_normalize($raw) {
+	my $data = $raw;
+	if (!ref $data) {
+		$data = eval { decode_json($data // '') } || {};
+	}
+	$data = {} unless ref $data eq 'HASH';
+	my $text = defined $data->{'text_size'} && !ref $data->{'text_size'}
+		? lc($data->{'text_size'}) : '';
+	$text =~ s/^\s+|\s+$//g;
+	$text = 'normal' unless $text eq 'large' || $text eq 'larger';
+	my $contrast = defined $data->{'contrast'} && !ref $data->{'contrast'}
+		? lc($data->{'contrast'}) : '';
+	$contrast =~ s/^\s+|\s+$//g;
+	$contrast = $contrast eq 'high' ? 'high' : 'off';
+	my $motion = defined $data->{'reduced_motion'} && !ref $data->{'reduced_motion'}
+		? lc($data->{'reduced_motion'}) : '';
+	$motion =~ s/^\s+|\s+$//g;
+	$motion = ($motion eq 'on' || $motion eq '1' || $motion eq 'true' || $motion eq 'yes') ? 'on' : 'off';
+	return {
+		text_size      => $text,
+		contrast       => $contrast,
+		reduced_motion => $motion,
+	};
+}
+
+sub accessibility_assist_for($device) {
+	my $text = eval { &subs::misc_setting('assist_text_size', $device) };
+	my $contrast = eval { &subs::misc_setting('assist_contrast', $device) };
+	my $motion = eval { &subs::misc_setting('assist_reduced_motion', $device) };
+	return accessibility_assist_normalize({
+		text_size      => $text,
+		contrast       => $contrast,
+		reduced_motion => $motion,
+	});
+}
+
+sub accessibility_assist_apply {
+	my (%arg) = @_ == 1 && ref $_[0] eq 'HASH' ? %{ $_[0] } : @_;
+	my $device = $arg{'device'} // '';
+	return { ok => 0, error => 'bad device' } unless $device =~ /^[0-9a-f]{32}$/i;
+	my $assist = accessibility_assist_normalize($arg{'assist'});
+	my $stamp = ($arg{'change_time'} // '') =~ /^\s*\d+\s*$/ ? ($arg{'change_time'} + 0) : &rightNow();
+	my @rows = (
+		[ 'assist_text_size', $assist->{'text_size'} ],
+		[ 'assist_contrast', $assist->{'contrast'} ],
+		[ 'assist_reduced_motion', $assist->{'reduced_motion'} ],
+	);
+	foreach my $row ( @rows ) {
+		eval {
+			&subs::setting_setter({
+				app       => 'misc',
+				setting   => $row->[0],
+				value     => $row->[1],
+				device    => $device,
+				timestamp => $stamp,
+			});
+		};
+	}
+	return {
+		ok          => 1,
+		device      => $device,
+		saved       => $assist,
+		assist      => $assist,
+		change_time => $stamp,
+	};
+}
+
+# --- Read aloud (assistive spoken screen text) --------------------------------
+# Resolve what to speak: explicit selected/pasted text first, else a recent
+# selection snapshot from the phone's accessibility service, else the current
+# screen through the same probe the Configure pill uses. The words are spoken
+# through the house voice (say_it) and never logged. A missing bridge or empty
+# screen returns a clear error instead of pretending. Callers enforce the
+# read_aloud opt-in.
+our $accessibility_read_aloud_cap = 12000;
+
+sub accessibility_read_aloud_text_clean($raw) {
+	my $text = defined $raw && !ref $raw ? $raw : '';
+	$text =~ s/\r\n?/\n/g;
+	$text =~ s/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]//g;
+	$text =~ s/^\s+|\s+$//g;
+	$text = substr($text, 0, $accessibility_read_aloud_cap) if length($text) > $accessibility_read_aloud_cap;
+	return $text;
+}
+
+sub accessibility_read_aloud($arg) {
+	$arg = {} unless ref $arg eq 'HASH';
+	my $text = accessibility_read_aloud_text_clean($arg->{'text'});
+	my $source = 'selection';
+	my $bridge = $arg->{'bridge'} ? 1 : 0;
+	if (!length $text) {
+		unless ($bridge) {
+			return {
+				ok    => 0,
+				error => &subs::ui('There is no selected text to read aloud, and this machine has no screen reader bridge.'),
+			};
+		}
+		my $snap = &accessibility_bridge_call('accessibility.snapshot', { mode => 'selection' }, 5);
+		if ($snap->{'ok'} && ref $snap->{'result'} eq 'HASH'
+			&& $snap->{'result'}->{'found'}
+			&& ref $snap->{'result'}->{'snapshot'} eq 'HASH') {
+			my $picked = accessibility_read_aloud_text_clean($snap->{'result'}->{'snapshot'}->{'text'});
+			$text = $picked if length $picked;
+		}
+	}
+	if (!length $text && $bridge) {
+		my $probe = &accessibility_bridge_call('accessibility.probe', { capture_text => 1 }, 8);
+		unless ($probe->{'ok'} && ref $probe->{'result'} eq 'HASH') {
+			return {
+				ok    => 0,
+				error => &subs::ui('The Android accessibility service did not answer.'),
+			};
+		}
+		my $result = $probe->{'result'};
+		my $connected = ref $result->{'service_connected'}
+			? ($result->{'service_connected'} ? 1 : 0)
+			: (defined $result->{'service_connected'}
+				&& $result->{'service_connected'} =~ /^(?:1|true|yes|on)$/i ? 1 : 0);
+		unless ($connected) {
+			return {
+				ok    => 0,
+				error => &subs::ui('The Android accessibility service is not connected. Enable it in Settings > Accessibility.'),
+			};
+		}
+		my $err = defined $result->{'error'} && !ref $result->{'error'} ? $result->{'error'} : '';
+		if (length $err) {
+			return {
+				ok    => 0,
+				error => $err eq 'no_active_window'
+					? &subs::ui('There is no active window to read aloud.')
+					: &subs::ui('The accessibility service could not read the screen.'),
+			};
+		}
+		my $picked = accessibility_read_aloud_text_clean($result->{'text'});
+		if (length $picked) {
+			$text = $picked;
+			$source = 'screen';
+		}
+	}
+	if (!length $text) {
+		return {
+			ok    => 0,
+			error => &subs::ui('There is no selected text or screen text to read aloud.'),
+		};
+	}
+	my $words = scalar( split /\s+/, $text );
+	&subs::say_it($text);
+	return {
+		ok     => 1,
+		spoke  => 1,
+		source => $source,
+		chars  => length($text),
+		words  => $words,
 	};
 }
 
@@ -180,6 +357,325 @@ sub accessibility_bridge_call($method, $args = undef, $wait = undef) {
 	my $result = eval { &subs::device_call($method, ref $args eq 'HASH' ? $args : {}, $wait) };
 	return { ok => 0, error => 'Android bridge did not answer' } unless ref $result eq 'HASH';
 	return { ok => 1, result => $result };
+}
+
+# --- Linux AT-SPI2 accessibility service ------------------------------------
+# The desktop counterpart to the Android bridge: scripts/accessibility_linux.pl
+# reads the focused window's accessible tree through the AT-SPI2 bus and prints
+# one JSON object. Run it without a shell, with a timeout and an output cap, so
+# a broken bus or missing helper can never hang or crash the Configure panel.
+our $accessibility_linux_script = $ENV{'JAWNOS_ACCESSIBILITY_LINUX_SCRIPT'} || 'scripts/accessibility_linux.pl';
+our $accessibility_linux_timeout = 8;
+our $accessibility_linux_max_bytes = 131072;
+
+sub accessibility_linux_supported {
+	return $^O eq 'linux' ? 1 : 0;
+}
+
+# Start one command and read both pipes up to a deadline and a byte cap.
+sub accessibility_linux_capture($argv, $timeout = undef, $max_bytes = undef) {
+	$argv = [] unless ref $argv eq 'ARRAY';
+	$timeout = $accessibility_linux_timeout unless defined $timeout && $timeout > 0;
+	$max_bytes = $accessibility_linux_max_bytes unless defined $max_bytes && $max_bytes > 0;
+	require IPC::Open3;
+	require IO::Select;
+	require Symbol;
+	my $err = Symbol::gensym();
+	my ($in, $out);
+	my $pid = eval { IPC::Open3::open3($in, $out, $err, @{$argv}) };
+	return { ok => 0, error => 'could not start ' . ($argv->[0] // 'the Linux accessibility helper') . ': ' . ($@ || 'open failed') }
+		unless $pid;
+	close $in;
+	my $select = IO::Select->new($out, $err);
+	my ($stdout, $stderr, $truncated) = ('', '', 0);
+	my $deadline = time + $timeout;
+	while ($select->count) {
+		my $left = $deadline - time;
+		last if $left <= 0;
+		my @ready = $select->can_read($left > 0.2 ? 0.2 : $left);
+		foreach my $fh ( @ready ) {
+			my $chunk;
+			my $n = sysread($fh, $chunk, 65536);
+			if (!defined $n || !$n) { $select->remove($fh); next; }
+			if ($fh == $out) {
+				$stdout .= $chunk;
+				if (length($stdout) > $max_bytes) {
+					$stdout = substr($stdout, 0, $max_bytes);
+					$truncated = 1;
+				}
+			}
+			else {
+				$stderr .= $chunk;
+				$stderr = substr($stderr, 0, 4096) if length($stderr) > 4096;
+			}
+		}
+	}
+	my $timed_out = 0;
+	if ($select->count) {
+		$timed_out = 1;
+		kill 'TERM', $pid;
+		kill 'KILL', $pid;
+	}
+	close $out;
+	close $err;
+	waitpid($pid, 0);
+	my $status = $? == -1 ? 127 : ($? & 127 ? 128 + ($? & 127) : ($? >> 8));
+	return {
+		ok        => 1,
+		stdout    => $stdout,
+		stderr    => $stderr,
+		status    => $status,
+		timed_out => $timed_out,
+		truncated => $truncated,
+	};
+}
+
+sub accessibility_linux_argv($opts) {
+	$opts ||= {};
+	my $mode = defined $opts->{'mode'} && length $opts->{'mode'} ? $opts->{'mode'} : 'probe';
+	my @argv = ($^X, $accessibility_linux_script);
+	push @argv, $mode eq 'snapshot' ? '--snapshot'
+		: $mode eq 'status' ? '--status'
+		: '--probe';
+	foreach my $pair ( [ package => $opts->{'package'} ], [ mode => $opts->{'app_mode'} ],
+		[ fixture => $opts->{'fixture'} ], [ 'config-json' => $opts->{'config_json'} ],
+		[ device => $opts->{'device'} ] ) {
+		my ($flag, $value) = @{$pair};
+		next unless defined $value && !ref $value && length $value;
+		push @argv, "--$flag", $value;
+	}
+	push @argv, '--timeout', int($opts->{'timeout'}) if defined $opts->{'timeout'} && $opts->{'timeout'} > 0;
+	return \@argv;
+}
+
+# Run the helper and decode its one JSON object. Every failure is a hash with
+# ok => 0 and a readable error, never a die.
+sub accessibility_linux_run($opts) {
+	$opts ||= {};
+	my $argv = ref $opts->{'argv'} eq 'ARRAY' ? $opts->{'argv'}
+		: defined $opts->{'mode'} || defined $opts->{'package'} || defined $opts->{'app_mode'}
+			? &accessibility_linux_argv($opts)
+			: $opts->{'argv'};
+	$argv ||= [];
+	my $timeout = defined $opts->{'timeout'} && $opts->{'timeout'} > 0 ? $opts->{'timeout'} : $accessibility_linux_timeout;
+	my $cap = &accessibility_linux_capture($argv, $timeout, $opts->{'max_bytes'} || $accessibility_linux_max_bytes);
+	unless (ref $cap eq 'HASH' && $cap->{'ok'}) {
+		return { ok => 0, supported => 1, service_connected => 0, error => (ref $cap eq 'HASH' ? $cap->{'error'} : '') || 'The Linux accessibility helper did not answer.' };
+	}
+	if ($cap->{'timed_out'}) {
+		return { ok => 0, supported => 1, service_connected => 0, error => 'The Linux accessibility helper timed out.' };
+	}
+	if ($cap->{'truncated'}) {
+		return { ok => 0, supported => 1, service_connected => 0, error => 'The Linux accessibility helper returned too much output.' };
+	}
+	my $data = eval { decode_json($cap->{'stdout'} // '') };
+	unless (ref $data eq 'HASH') {
+		return { ok => 0, supported => 1, service_connected => 0, error => 'The Linux accessibility helper returned invalid JSON.' };
+	}
+	$data->{'supported'} = 1;
+	return $data;
+}
+
+sub accessibility_linux_status($opts) {
+	$opts ||= {};
+	return { ok => 0, supported => 0, available => 0, service_connected => 0, error => 'The Linux accessibility service is Linux only.' }
+		unless &accessibility_linux_supported();
+	my %run = (
+		mode    => 'status',
+		timeout => defined $opts->{'timeout'} ? $opts->{'timeout'} : 3,
+	);
+	$run{'device'} = $opts->{'device'} if defined $opts->{'device'} && !ref $opts->{'device'} && length $opts->{'device'};
+	my $result = &accessibility_linux_run({
+		argv => &accessibility_linux_argv(\%run),
+		timeout => $run{'timeout'},
+	});
+	$result->{'supported'} = 1;
+	$result->{'ok'} = $result->{'ok'} ? 1 : 0;
+	$result->{'service_connected'} = $result->{'service_connected'} ? 1 : 0;
+	return $result;
+}
+
+sub accessibility_linux_probe($opts) {
+	$opts ||= {};
+	my %run = (
+		mode    => 'probe',
+		timeout => defined $opts->{'timeout'} ? $opts->{'timeout'} : $accessibility_linux_timeout,
+	);
+	foreach my $key ( qw(package device fixture config_json) ) {
+		$run{$key} = $opts->{$key} if defined $opts->{$key} && !ref $opts->{$key} && length $opts->{$key};
+	}
+	my $result = &accessibility_linux_run({
+		argv => &accessibility_linux_argv(\%run),
+		timeout => $run{'timeout'},
+	});
+	$result->{'ok'} = $result->{'ok'} ? 1 : 0;
+	$result->{'service_connected'} = $result->{'service_connected'} ? 1 : 0;
+	return $result;
+}
+
+sub accessibility_linux_snapshot($opts) {
+	$opts ||= {};
+	my %run = (
+		mode    => 'snapshot',
+		timeout => defined $opts->{'timeout'} ? $opts->{'timeout'} : $accessibility_linux_timeout,
+	);
+	foreach my $key ( qw(package device fixture config_json) ) {
+		$run{$key} = $opts->{$key} if defined $opts->{$key} && !ref $opts->{$key} && length $opts->{$key};
+	}
+	$run{'app_mode'} = $opts->{'app_mode'} if defined $opts->{'app_mode'} && !ref $opts->{'app_mode'} && length $opts->{'app_mode'};
+	my $result = &accessibility_linux_run({
+		argv => &accessibility_linux_argv(\%run),
+		timeout => $run{'timeout'},
+	});
+	$result->{'ok'} = $result->{'ok'} ? 1 : 0;
+	$result->{'service_connected'} = $result->{'service_connected'} ? 1 : 0;
+	return $result;
+}
+
+# --- Guide screen context and actions ----------------------------------------
+# The Guide may read the phone's active screen on demand for one answer and
+# perform one accessibility action. Neither helper stores a snapshot, status or
+# screen text in a setting, database row or log: the bridge returns the current
+# screen (or runs the action) and the caller keeps the text ephemeral.
+#
+# accessibility.context bridge args: { package?, screenshot? }
+# accessibility.action  bridge args: { action, text?, resource_id?, direction? }
+
+my @accessibility_actions = qw(click set_text scroll_forward scroll_backward back home recents);
+
+sub accessibility_action_names {
+	return @accessibility_actions;
+}
+
+sub accessibility_error_message($code) {
+	my $raw = defined $code && !ref $code ? "$code" : '';
+	$raw =~ s/^\s+|\s+$//g;
+	return 'The accessibility service is not available on this machine.'
+		unless length $raw;
+	return 'The accessibility service is not enabled on the phone. Turn it on in Settings > Accessibility.'
+		if $raw eq 'service_not_enabled';
+	return 'I could not find an active window on the phone.'
+		if $raw eq 'no_active_window';
+	return 'That app is blocked from accessibility capture.'
+		if $raw eq 'blocked_package';
+	return "The phone's accessibility bridge did not answer. Make sure the phone app is open and the accessibility service is enabled."
+		if $raw eq 'Android bridge did not answer' || $raw eq 'bridge_unavailable' || $raw eq 'not_built';
+	return 'I do not know that screen action.'
+		if $raw eq 'unsupported_action';
+	return 'I need a screen node id to click.'
+		if $raw eq 'missing_resource_id';
+	return 'I need the text to type.'
+		if $raw eq 'missing_text';
+	return 'That screen node is no longer on the phone\'s screen.'
+		if $raw eq 'node_not_found' || $raw eq 'node_missing';
+	# A bridge failure that already reads like a sentence is passed through;
+	# a bare error code is named so it can be acted on.
+	return $raw if $raw =~ /\s/;
+	return 'The phone could not do that (' . $raw . ').';
+}
+
+sub accessibility_screen_context($args = undef) {
+	$args = {} unless ref $args eq 'HASH';
+	my %call;
+	my $package = defined $args->{'package'} && !ref $args->{'package'} ? "$args->{'package'}" : '';
+	$package =~ s/^\s+|\s+$//g;
+	$package =~ s/[\x00-\x1f]//g;
+	$package = substr($package, 0, 200);
+	$call{'package'} = $package if length $package;
+	$call{'screenshot'} = 1 if $args->{'screenshot'};
+	my $bridge = accessibility_bridge_call('accessibility.context', \%call, 8);
+	unless ($bridge->{'ok'}) {
+		return { ok => 0, error => ($bridge->{'error'} // 'Android bridge did not answer') };
+	}
+	my $ctx = ref $bridge->{'result'} eq 'HASH' ? $bridge->{'result'} : {};
+	if (defined $ctx->{'error'} && !ref $ctx->{'error'} && length "$ctx->{'error'}") {
+		return { ok => 0, error => "$ctx->{'error'}", context => $ctx };
+	}
+	if (exists $ctx->{'service_connected'} && !$ctx->{'service_connected'}) {
+		return { ok => 0, error => 'service_not_enabled', context => $ctx };
+	}
+	return { ok => 1, context => $ctx };
+}
+
+sub accessibility_screen_context_summary($ctx) {
+	$ctx = {} unless ref $ctx eq 'HASH';
+	my $clean = sub {
+		my ($v) = @_;
+		$v = defined $v && !ref $v ? "$v" : '';
+		$v =~ s/[\r\n\t]+/ /g;
+		$v =~ s/^\s+|\s+$//g;
+		$v =~ s/\s+/ /g;
+		return $v;
+	};
+	my $package = $clean->($ctx->{'package'});
+	my $title = $clean->($ctx->{'window_title'});
+	my $text = defined $ctx->{'text'} && !ref $ctx->{'text'} ? "$ctx->{'text'}" : '';
+	$text =~ s/\r\n?/\n/g;
+	$text =~ s/^\s+|\s+$//g;
+	$text = substr($text, 0, 4000) . '…' if length($text) > 4000;
+	my $head = 'On the phone\'s screen';
+	$head .= ': ' . $title if length $title;
+	$head .= ' (' . $package . ')' if length $package;
+	$head .= '.';
+	my $lines = defined $ctx->{'line_count'} && !ref $ctx->{'line_count'} ? $ctx->{'line_count'} : undef;
+	my $out = $head;
+	$out .= ' ' . $lines . ' line' . ($lines == 1 ? '' : 's') . ' visible.' if defined $lines && $lines =~ /^\d+$/;
+	$out .= "\n" . $text if length $text;
+	return $out;
+}
+
+sub accessibility_action_validate($args = undef) {
+	$args = {} unless ref $args eq 'HASH';
+	my %allowed = map { $_ => 1 } @accessibility_actions;
+	my $act = defined $args->{'action'} && !ref $args->{'action'} ? lc("$args->{'action'}") : '';
+	$act =~ s/^\s+|\s+$//g;
+	return { ok => 0, error => 'unsupported_action' } unless $allowed{$act};
+	my %call = (action => $act);
+	foreach my $k (qw(resource_id direction)) {
+		next unless exists $args->{$k} && defined $args->{$k};
+		return { ok => 0, error => 'invalid_' . $k } if ref $args->{$k};
+		my $v = "$args->{$k}";
+		$v =~ s/^\s+|\s+$//g;
+		$v =~ s/[\x00-\x1f]//g;
+		return { ok => 0, error => 'invalid_' . $k } if length($v) > 500;
+		$call{$k} = $v if length $v;
+	}
+	if ($act eq 'set_text') {
+		return { ok => 0, error => 'missing_text' }
+			unless exists $args->{'text'} && defined $args->{'text'} && !ref $args->{'text'};
+		my $t = "$args->{'text'}";
+		return { ok => 0, error => 'text_too_long' } if length($t) > 4000;
+		$call{'text'} = $t;
+	}
+	elsif (exists $args->{'text'} && defined $args->{'text'}
+		&& !ref $args->{'text'} && length "$args->{'text'}") {
+		my $t = "$args->{'text'}";
+		return { ok => 0, error => 'text_too_long' } if length($t) > 4000;
+		$call{'text'} = $t;
+	}
+	return { ok => 0, error => 'missing_resource_id' }
+		if $act eq 'click' && !length($call{'resource_id'} // '');
+	return { ok => 1, args => \%call };
+}
+
+sub accessibility_action($args = undef) {
+	my $valid = accessibility_action_validate($args);
+	return $valid unless $valid->{'ok'};
+	my $bridge = accessibility_bridge_call('accessibility.action', $valid->{'args'}, 8);
+	unless ($bridge->{'ok'}) {
+		return { ok => 0, error => ($bridge->{'error'} // 'Android bridge did not answer') };
+	}
+	my $res = ref $bridge->{'result'} eq 'HASH' ? $bridge->{'result'} : {};
+	if ((exists $res->{'ok'} && !$res->{'ok'})
+		|| (defined $res->{'error'} && !ref $res->{'error'} && length "$res->{'error'}")) {
+		return { ok => 0, error => ($res->{'error'} // 'action_failed'), result => $res };
+	}
+	return {
+		ok     => 1,
+		action => (defined $res->{'action'} && !ref $res->{'action'} ? $res->{'action'} : $valid->{'args'}{'action'}),
+		(defined $res->{'matched'} ? (matched => $res->{'matched'}) : ()),
+		result => $res,
+	};
 }
 
 # --- Libro accessibility snapshot -> bank lines ------------------------------
@@ -280,6 +776,215 @@ sub accessibility_suggestions_write($data) {
 		1;
 	} ? 1 : 0;
 	return $ok;
+}
+
+# --- Generic accessibility snapshot -> rows ----------------------------------
+# The general screen reader beside the Libro-specific parser: common bank and
+# receipt screens print a dated heading (or an inline date) above rows that
+# carry either an amount with a running balance ("Coffee Shop  -4.50  120.30")
+# or one amount ("Total $12.34"). The last money token on a row is the balance
+# when two or more tokens appear (and the second-last is the amount); a single
+# token is the amount. Rows without a date in their heading or on the line are
+# skipped, and the return shape matches accessibility_libro_lines so the same
+# statement matcher can consume either parser.
+sub accessibility_generic_lines($text) {
+	require Time::Local;
+	my %month = (
+		jan => 1, feb => 2, mar => 3, apr => 4, may => 5, jun => 6,
+		jul => 7, aug => 8, sep => 9, oct => 10, nov => 11, dec => 12,
+	);
+	my $date_ts = sub {
+		my ($s) = @_;
+		return undef unless defined $s;
+		$s =~ s/^\s+|\s+$//g;
+		my ($y, $m, $d);
+		if ($s =~ /^(\d{4})[-\/](\d{1,2})[-\/](\d{1,2})(?:\b|$)/) {
+			($y, $m, $d) = ($1 + 0, $2 + 0, $3 + 0);
+		}
+		elsif ($s =~ /^([A-Za-z]{3,9})\.?\s+(\d{1,2})(?:st|nd|rd|th)?,?\s*(\d{4})\b/) {
+			$m = $month{lc(substr($1, 0, 3))}; return undef unless $m;
+			$d = $2 + 0; $y = $3 + 0;
+		}
+		elsif ($s =~ /^(\d{1,2})(?:st|nd|rd|th)?\s+([A-Za-z]{3,9})\.?,?\s+(\d{4})\b/) {
+			$d = $1 + 0; $m = $month{lc(substr($2, 0, 3))}; return undef unless $m;
+			$y = $3 + 0;
+		}
+		elsif ($s =~ /^(\d{1,2})[-\/](\d{1,2})[-\/](\d{4})\b/) {
+			my ($a, $b) = ($1 + 0, $2 + 0);
+			if ($a > 12 && $b <= 12) { ($d, $m) = ($a, $b); }
+			else { ($m, $d) = ($a, $b); }
+			$y = $3 + 0;
+		}
+		else { return undef; }
+		return undef unless $m >= 1 && $m <= 12 && $d >= 1 && $d <= 31 && $y >= 1970;
+		my $ts = eval { Time::Local::timelocal(0, 0, 12, $d, $m - 1, $y) };
+		return defined $ts ? $ts * 1000 : undef;
+	};
+	my $date_pat = qr{
+		(?:
+			\d{4}[-\/]\d{1,2}[-\/]\d{1,2}
+			| (?:[A-Za-z]{3,9})\.?\s+\d{1,2}(?:st|nd|rd|th)?,?\s+\d{4}
+			| \d{1,2}(?:st|nd|rd|th)?\s+(?:[A-Za-z]{3,9})\.?,?\s+\d{4}
+			| \d{1,2}[-\/]\d{1,2}[-\/]\d{4}
+		)
+	}x;
+	my ($heading_ts, @lines);
+	foreach my $raw ( split /\n/, (defined $text ? $text : '') ) {
+		my $line = $raw;
+		$line =~ s/\r$//;
+		$line =~ s/\s+$//g;
+		$line =~ s/^\s+//;
+		next unless length $line;
+		my $head = $line;
+		$head =~ s/^(?:Date|As of)\s*[:\-]?\s*//i;
+		$head =~ s/^[\[\]\(\)\s]+|[\[\]\(\)\s]+$//g;
+		if ($head =~ /^(?:\d{4}[-\/]\d{1,2}[-\/]\d{1,2}|[A-Za-z]{3,9}\.?\s+\d{1,2}(?:st|nd|rd|th)?,?\s+\d{4}|\d{1,2}(?:st|nd|rd|th)?\s+[A-Za-z]{3,9}\.?,?\s+\d{4}|\d{1,2}[-\/]\d{1,2}[-\/]\d{4})$/i) {
+			my $ts = $date_ts->($head);
+			if (defined $ts) {
+				$heading_ts = $ts;
+				next;
+			}
+		}
+		my $row_ts = $heading_ts;
+		my $body = $line;
+		if ($body =~ s/$date_pat//) {
+			my $inline = $&;
+			my $ts = $date_ts->($inline);
+			$row_ts = $ts if defined $ts;
+			$body =~ s/^\s*[:\-|•·]\s*|\s*[:\-|•·]\s*$//g;
+			$body =~ s/^\s+|\s+$//g;
+		}
+		next unless defined $row_ts;
+		my @amounts;
+		while ($body =~ /(?<![\d.,])(-?\s*(?:\$\s*-?)?)(\d[\d,]*(?:\.\d{2}))(?!\d)/g) {
+			my ($prefix, $digits) = ($1 // '', $2);
+			my $start = $-[0];
+			my $len = $+[0] - $-[0];
+			my $value = $digits;
+			$value =~ s/,//g;
+			$value += 0;
+			$value = -$value if $prefix =~ /-/ || $prefix =~ /\$-/;
+			push @amounts, { token => substr($body, $start, $len), value => $value, start => $start, len => $len };
+		}
+		next unless scalar @amounts;
+		my ($amt, $bal);
+		if (scalar @amounts >= 2) {
+			$bal = $amounts[-1];
+			$amt = $amounts[-2];
+		}
+		else {
+			$amt = $amounts[0];
+		}
+		my $description = substr($body, 0, $amt->{'start'});
+		$description =~ s/[\s\-|•·:]+$//g;
+		$description =~ s/^\s+|\s+$//g;
+		next unless length $description;
+		push @lines, {
+			timestamp   => $row_ts,
+			amount      => $amt->{'value'},
+			balance     => defined $bal ? $bal->{'value'} : undef,
+			description => $description,
+			type        => ($description =~ /\be[\s-]?transfer\b|\btransfer\b/i ? 'Transfer' : ''),
+		};
+	}
+	my $file_balance;
+	if (scalar @lines) {
+		my @with_bal = grep { defined $_->{'balance'} } @lines;
+		if (@with_bal) {
+			my ($newest) = sort { ($b->{'timestamp'} || 0) <=> ($a->{'timestamp'} || 0) } @with_bal;
+			$file_balance = $newest->{'balance'};
+		}
+	}
+	@lines = sort { $a->{'timestamp'} <=> $b->{'timestamp'} || $a->{'description'} cmp $b->{'description'} } @lines;
+	return (\@lines, $file_balance);
+}
+
+# --- Selection and transcript helpers ---------------------------------------
+# Selected/picked text is just the snapshot's text with terminal controls
+# removed and the ends trimmed; the person still has to press an action before
+# anything is saved, translated or spoken.
+sub accessibility_selection_text($text) {
+	my $out = defined $text ? "$text" : '';
+	$out =~ s/\r\n?/\n/g;
+	$out =~ s/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]//g;
+	$out =~ s/[ \t]+$//mg;
+	$out =~ s/^\s+|\s+$//g;
+	$out = substr($out, 0, 20000) if length($out) > 20000;
+	return $out;
+}
+
+# Turn one changed snapshot into only the lines that were not already on the
+# previous snapshot: repeated lines and window chrome (status clock, battery,
+# navigation labels, the tracked window title) are dropped, and the result is
+# capped so a long scrolling screen cannot grow the transcript without bound.
+# Returns { lines => [...], text => "...", count => N, dropped => N, truncated => 0/1 }.
+sub accessibility_transcript_diff($previous, $current, $arg = undef) {
+	$arg = {} unless ref $arg eq 'HASH';
+	my $max_lines = defined $arg->{'max_lines'} && $arg->{'max_lines'} =~ /^\d+$/ ? $arg->{'max_lines'} + 0 : 200;
+	$max_lines = 1 if $max_lines < 1;
+	$max_lines = 1000 if $max_lines > 1000;
+	my $max_chars = defined $arg->{'max_chars'} && $arg->{'max_chars'} =~ /^\d+$/ ? $arg->{'max_chars'} + 0 : 8000;
+	$max_chars = 80 if $max_chars < 80;
+	my %chrome;
+	for my $key (qw(window_title label package)) {
+		my $v = $arg->{$key};
+		if (defined $v && !ref $v) {
+			$v =~ s/^\s+|\s+$//g;
+			$chrome{lc $v} = 1 if length $v;
+		}
+	}
+	my $clean = sub {
+		my ($text) = @_;
+		my (@out, %seen);
+		foreach my $raw ( split /\n/, (defined $text ? "$text" : '') ) {
+			my $line = $raw;
+			$line =~ s/\r$//;
+			$line =~ s/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]//g;
+			$line =~ s/^\s+|\s+$//g;
+			$line =~ s/[ \t]+/ /g;
+			next unless length $line;
+			next if $line =~ /^\d{1,2}:\d{2}(?:\s*[APap]\.?M\.?)?$/;
+			next if $line =~ /^\d{1,3}\s*%$/;
+			next if $line =~ /^(?:Back|Home|Recents|Overview|Navigate up|Menu|Close|Search)$/i;
+			next if $chrome{lc $line};
+			next if $seen{$line}++;
+			push @out, $line;
+		}
+		return \@out;
+	};
+	my @prev_lines = ref $previous eq 'ARRAY' ? @{$previous} : @{ $clean->($previous) };
+	my %prev_count;
+	for my $line (@prev_lines) { $prev_count{$line}++ if defined $line && length $line; }
+	my @current = @{ $clean->($current) };
+	my (@new, $dropped);
+	for my $line (@current) {
+		if (($prev_count{$line} || 0) > 0) {
+			$prev_count{$line}--;
+			$dropped++;
+		}
+		else {
+			push @new, $line;
+		}
+	}
+	my $truncated = 0;
+	if (scalar @new > $max_lines) {
+		@new = @new[0 .. $max_lines - 1];
+		$truncated = 1;
+	}
+	my $text = join "\n", @new;
+	if (length($text) > $max_chars) {
+		$text = substr($text, 0, $max_chars);
+		$text =~ s/\n[^\n]*$// if $text =~ /\n/;
+		@new = split /\n/, $text;
+		$truncated = 1;
+	}
+	return {
+		lines     => \@new,
+		text      => $text,
+		count     => scalar @new,
+		dropped   => $dropped || 0,
+		truncated => $truncated,
+	};
 }
 
 1;

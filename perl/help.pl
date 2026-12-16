@@ -2230,7 +2230,7 @@ my %PROMPT_TOOL_STOP = map { $_ => 1 } qw(
 );
 my %PROMPT_TOOL_WRITE = map { $_ => 1 } qw(
 	create remind schedule promote discard update undo alias unalias stop delete
-	generate remote request_tool
+	generate remote request_tool accessibility_action
 );
 my %PROMPT_TOOL_BASE = map { $_ => 1 } qw(
 	say ask done capabilities request_tool program

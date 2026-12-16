@@ -571,7 +571,7 @@ my %guide_program_read_verb = map { $_ => 1 } qw(
 	say ask done find lookup weather history person place note task measure
 	agenda recall travel media money records brief capabilities translate
 	translate_languages play_music open_app close_app open_gallery show_place
-	where_when help compute inventory_query warehouse_query budget_query accounting_query market_query email_query gallery_query news_query store_query office_query music_query people_query travel_query appointments_query studio_query synth_query phone_query chat_query embedded_query folders_query network_query health_query security_query sound_query notifications_query stage_query ide_query power_query clock_query workspace_query
+	where_when help compute inventory_query warehouse_query budget_query accounting_query market_query email_query gallery_query news_query store_query office_query music_query people_query travel_query appointments_query studio_query synth_query phone_query chat_query embedded_query folders_query network_query health_query security_query sound_query notifications_query stage_query ide_query power_query clock_query workspace_query screen_context
 );
 
 sub _guide_program_step_writes($step) {
@@ -1305,6 +1305,84 @@ sub guide_verb_execute($c, $action, $opts = undef) {
 		return $summary if $opts->{'voice'};
 		return join("\n", @lines) . "\n\n" . $summary if @lines;
 		return $summary;
+	}
+	# Screen context is a one-answer read of the phone's active screen. It is
+	# volatile: the observation is context for this answer only, never stored
+	# in the Guide turn ledger, notes, answer cache or logs.
+	if ($name eq 'screen_context') {
+		my %p;
+		my $package = defined $action->{'package'} && !ref $action->{'package'} ? "$action->{'package'}" : '';
+		$p{'package'} = $package if length $package;
+		$p{'screenshot'} = 1 if $action->{'screenshot'};
+		my $r = eval { &subs::accessibility_screen_context(\%p) };
+		$r = { ok => 0, error => 'Android bridge did not answer' } unless ref $r eq 'HASH';
+		if (!$r->{'ok'}) {
+			my $msg = eval { &subs::accessibility_error_message($r->{'error'}) }
+				|| 'The accessibility service is not available on this machine.';
+			return { ok => 0, error => $msg, speech => $msg };
+		}
+		my $summary = eval { &subs::accessibility_screen_context_summary($r->{'context'}) }
+			|| 'The phone screen was read but had no readable text.';
+		return { ok => 1, speech => $summary, volatile => 1 };
+	}
+	# Acting on the phone's screen goes through accessibility.action. Every action
+	# is a write to the device, so it is validated first and held for the same
+	# confirmation the app bridge and learned verbs use; a resume or the
+	# Confirmation Requirement being off lets it run.
+	if ($name eq 'accessibility_action') {
+		my $do = $action->{'do'} // $action->{'op'} // '';
+		$do = '' if ref $do;
+		my %want = (action => $do);
+		foreach my $k (qw(text resource_id direction)) {
+			$want{$k} = $action->{$k} if exists $action->{$k};
+		}
+		my $valid = eval { &subs::accessibility_action_validate(\%want) };
+		$valid = { ok => 0, error => 'unsupported_action' } unless ref $valid eq 'HASH';
+		if (!$valid->{'ok'}) {
+			my $msg = eval { &subs::accessibility_error_message($valid->{'error'}) }
+				|| 'I do not know that screen action.';
+			return { ok => 0, error => $msg, speech => $msg };
+		}
+		my $confirm = &subs::setting_grabber({ app => '__president', setting => 'guide_confirm', device => 'all' });
+		my $auto = (defined $confirm && $confirm eq 'off');
+		my $confirmed = 0;
+		if (!$opts->{'voice'} && defined $action->{'confirmed'}) {
+			my $flag = $action->{'confirmed'};
+			$confirmed = ($flag && $flag !~ /^(?:0|no|false)$/i) ? 1 : 0;
+		}
+		if (!$auto && !$confirmed && !$opts->{'resume'}) {
+			my %args = (do => lc($valid->{'args'}{'action'}));
+			foreach my $k (qw(text resource_id direction)) {
+				my $v = $action->{$k};
+				next unless defined $v && !ref $v;
+				next unless length($v) || ($k eq 'text' && $args{'do'} eq 'set_text');
+				$args{$k} = $v;
+			}
+			my $phrase = $args{'do'};
+			$phrase .= ' ' . $args{'resource_id'} if $args{'do'} eq 'click' && length($args{'resource_id'} // '');
+			$phrase .= ' "' . $args{'text'} . '"' if $args{'do'} eq 'set_text' && defined $args{'text'};
+			$phrase =~ s/_/ /g;
+			$phrase =~ s/\s+/ /g;
+			$phrase =~ s/^\s+|\s+$//g;
+			my $label = 'use the phone screen: ' . $phrase;
+			my $staged = &app_action_pending_store($opts, {
+				kind => 'verb', action => $name, label => $label,
+				args => \%args, app => '',
+			});
+			my $question = 'I can ' . $label . '. Confirm that and I will.';
+			$question .= ' Say yes to confirm.' if $opts->{'voice'};
+			return { ok => 0, confirm => 1, staged => $staged, speech => $question };
+		}
+		my $r = eval { &subs::accessibility_action($valid->{'args'}) };
+		$r = { ok => 0, error => 'Android bridge did not answer' } unless ref $r eq 'HASH';
+		if (!$r->{'ok'}) {
+			my $msg = eval { &subs::accessibility_error_message($r->{'error'}) }
+				|| 'The phone could not do that.';
+			return { ok => 0, error => $msg, speech => $msg };
+		}
+		my $label = $valid->{'args'}{'action'};
+		$label =~ s/_/ /g;
+		return { ok => 1, speech => 'Done: ' . $label . ' on the phone screen.', app => 'accessibility' };
 	}
 	# Asking the Coding agent how the house does something is a read-only
 	# consultation: it reads code and answers, and can never write.

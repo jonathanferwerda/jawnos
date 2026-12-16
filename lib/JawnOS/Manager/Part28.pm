@@ -1262,6 +1262,12 @@ sub remote_command_execute($c, $action, $opts = undef) {
 		&Websocket::send('server', { console => $js });
 		return 'translating this window into ' . $to;
 	}
+	# The phone screen tools share the Guide's executor so the screen read stays
+	# volatile and a screen action meets the same confirmation gate here.
+	if ($a eq 'screen_context' || $a eq 'accessibility_action') {
+		my $r = eval { &guide_verb_execute($c, $action, ref $opts eq 'HASH' ? $opts : {}) };
+		return ref $r eq 'HASH' ? ($r->{'speech'} || $r->{'error'} || '') : $r;
+	}
 	# "What's my home address?" and any other saved value: the person's own
 	# settings first, then the records and contact lines the help route reads.
 	if ($a eq 'lookup') {

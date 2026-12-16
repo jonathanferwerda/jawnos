@@ -11,6 +11,8 @@
 	probe      => 'Probe',
 ); %>
 <% my $as_bool = sub { my $v = shift; return $v ? 1 : 0; }; %>
+<% my $linux_supported_flag = $linux_supported ? 1 : 0; %>
+<% my $linux_state = ref $linux_status eq 'HASH' ? $linux_status : {}; %>
 
 <style>
 /* The Accessibility pill: one machine at a time, chosen from a scrolling chip
@@ -31,6 +33,13 @@
 #accessibility_panel .accessibility_probe_output { white-space:pre-wrap; overflow-wrap:anywhere; max-height:360px; overflow:auto; padding:8px 10px; border:1px solid var(--line); border-radius:calc(var(--jawnos-corner, 12px) * .6); background:var(--panel); color:var(--ink); font-size:12px; line-height:1.35; margin:8px 0 0; }
 #accessibility_panel .accessibility_snapshots { margin:6px 0 0; padding-left:18px; font-size:12.5px; line-height:1.45; }
 #accessibility_panel .accessibility_snapshots li { margin:2px 0; overflow-wrap:anywhere; }
+#accessibility_panel .accessibility_audit { margin:6px 0 0; padding-left:18px; font-size:12.5px; line-height:1.45; }
+#accessibility_panel .accessibility_audit li { margin:2px 0; overflow-wrap:anywhere; }
+#accessibility_panel .accessibility_blocked_packages { display:flex; flex-direction:column; gap:6px; margin:6px 0; }
+#accessibility_panel .accessibility_blocked_row { display:flex; gap:6px; flex-wrap:wrap; align-items:center; }
+#accessibility_panel .accessibility_blocked_row input { flex:1 1 200px; min-width:0; box-sizing:border-box; padding:6px 8px; border-radius:calc(var(--jawnos-corner, 12px) * .6); border:1px solid var(--line); background:var(--panel); color:var(--ink); font:inherit; }
+#accessibility_panel .accessibility_blocked_remove { flex:0 0 auto; }
+#accessibility_panel .accessibility_paused_indicator { font-weight:600; }
 #accessibility_panel .accessibility_bridge_status strong { font-weight:700; }
 #accessibility_panel .accessibility_save_status { min-height:1.2em; }
 #accessibility_panel .cfg-card h4 { margin-top:0; }
@@ -87,13 +96,19 @@
 	<% my $is_self = $d->{'self'} ? 1 : 0; %>
 	<% my $is_mobile = $is_self ? ($mtype eq 'mobile' ? 1 : 0) : (($d->{'type'} || '') eq 'mobile' ? 1 : 0); %>
 	<% my $config = &subs::accessibility_config_normalize($blob->{$key}); %>
+	<% my $stored_config = $config; %>
+	<% my $assist = &subs::accessibility_assist_for($key); %>
 	<% my ($bridge_ok, $bridge_failed, $bridge_result) = (0, 0, {}); %>
 	<% if ($is_self && $mtype eq 'mobile') { %>
 		<% my $got = &subs::accessibility_bridge_call('accessibility.get'); %>
 		<% if ($got->{'ok'}) { %>
 			<% $bridge_ok = 1; $bridge_result = $got->{'result'} || {}; %>
 			<% if (defined $bridge_result->{'config'}) { %>
-				<% $config = &subs::accessibility_config_normalize($bridge_result->{'config'}); %>
+				<% my $bridge_config = &subs::accessibility_config_normalize($bridge_result->{'config'}); %>
+				<%# The older Android service drops unknown keys; Read aloud is an
+				    assistive server preference, so keep the stored value. %>
+				<% $bridge_config->{'read_aloud'} = $stored_config->{'read_aloud'}; %>
+				<% $config = $bridge_config; %>
 			<% } %>
 		<% } else { %>
 			<% $bridge_failed = 1; %>
@@ -106,6 +121,7 @@
 	<div class="accessibility_device_view" data-accessibility-device="<%= &subs::html_text($key) %>"<% if (!$is_self) { %> hidden<% } %>>
 		<div class="cfg-card accessibility_settings_card">
 			<h4 hint="<%= &subs::html_text(&subs::ui('Accessibility settings')) %>"><%= &subs::ui('Accessibility') %> — <%= &subs::html_text($d->{'name'}) %></h4>
+			<p class="cfg-note accessibility_paused_indicator" role="status" hint="<%= &subs::html_text(&subs::ui('Capture is paused for this machine')) %>"<% unless ($as_bool->($config->{'paused'})) { %> hidden<% } %>><%= &subs::ui('Paused — capture is on hold.') %></p>
 
 			<% if ($is_self && $mtype eq 'mobile') { %>
 				<% if ($bridge_ok) { %>
@@ -147,19 +163,18 @@
 							</ul>
 						</div>
 					<% } %>
-					<% my $audit = ref $bridge_result->{'audit'} eq 'ARRAY' ? $bridge_result->{'audit'} : []; %>
-					<% if (scalar @{$audit}) { %>
-						<div class="accessibility_audit_block" hint="<%= &subs::html_text(&subs::ui('Recent audit entries')) %>">
-							<p class="cfg-note"><%= &subs::ui('Audit log') %></p>
-							<ul class="accessibility_snapshots">
-								<% foreach my $entry ( @{$audit} ) { %>
+					<% my $audit_log = ref $bridge_result->{'audit'} eq 'ARRAY' ? $bridge_result->{'audit'} : []; %>
+					<% if (scalar @{$audit_log}) { %>
+						<div class="accessibility_audit_block" hint="<%= &subs::html_text(&subs::ui('Recent accessibility audit entries (metadata only)')) %>">
+							<p class="cfg-note"><%= &subs::ui('Audit ring (metadata only)') %></p>
+							<ul class="accessibility_audit" aria-label="<%= &subs::html_text(&subs::ui('Recent accessibility audit entries (metadata only)')) %>">
+								<% foreach my $entry ( @{$audit_log} ) { %>
 									<% next unless ref $entry eq 'HASH'; %>
 									<li>
 										<% if (defined $entry->{'at'}) { %><%= &subs::html_text($entry->{'at'}) %> · <% } %>
-										<% if (defined $entry->{'package'}) { %><strong><%= &subs::html_text($entry->{'package'}) %></strong><% } %>
-										<% if (defined $entry->{'mode'}) { %> · <%= &subs::html_text($entry->{'mode'}) %><% } %>
-										· <%= $entry->{'ok'} ? &subs::ui('ok') : &subs::ui('failed') %>
-										<% if (defined $entry->{'error'} && length $entry->{'error'}) { %> — <%= &subs::html_text($entry->{'error'}) %><% } %>
+										<% if (defined $entry->{'package'} && length $entry->{'package'}) { %><strong><%= &subs::html_text($entry->{'package'}) %></strong> · <% } %>
+										<% if (defined $entry->{'mode'} && length $entry->{'mode'}) { %><%= &subs::html_text($entry->{'mode'}) %> · <% } %>
+										<% if ($as_bool->($entry->{'ok'})) { %><%= &subs::ui('ok') %><% } else { %><%= &subs::ui('error') %><% if (defined $entry->{'error'} && length $entry->{'error'}) { %>: <%= &subs::html_text(substr($entry->{'error'}, 0, 200)) %><% } %><% } %>
 									</li>
 								<% } %>
 							</ul>
@@ -170,8 +185,24 @@
 				<% } %>
 			<% } elsif ($is_mobile) { %>
 				<p class="cfg-note"><%= &subs::ui('Settings are saved here and sent to that machine; its Android accessibility service applies them.') %></p>
+			<% } elsif ($is_self && $linux_supported_flag) { %>
+				<p class="cfg-note accessibility_linux_status" role="status">
+					<%= &subs::ui('Linux accessibility service:') %>
+					<% if ($linux_state->{'service_connected'}) { %>
+						<strong><%= &subs::ui('connected') %></strong>
+					<% } elsif ($linux_state->{'available'}) { %>
+						<strong><%= &subs::ui('available, no accessibility bus') %></strong>
+					<% } else { %>
+						<strong><%= &subs::ui('not available') %></strong>
+					<% } %>
+					<% if (defined $linux_state->{'dependency'} && !ref $linux_state->{'dependency'} && length $linux_state->{'dependency'}) { %> — <%= &subs::ui('using') %> <%= &subs::html_text($linux_state->{'dependency'}) %><% } %>
+					<% if (defined $linux_state->{'error'} && !ref $linux_state->{'error'} && length $linux_state->{'error'}) { %> — <%= &subs::html_text($linux_state->{'error'}) %><% } %>
+				</p>
+				<p class="cfg-note"><%= &subs::ui('Reads the focused window through the desktop AT-SPI2 accessibility bus. Probe current screen reads its accessible tree; a missing bus or helper is reported here and in the probe.') %></p>
+			<% } elsif ($is_self) { %>
+				<p class="cfg-note accessibility_not_built_note"><%= &subs::ui('The accessibility service is not built for this machine yet; settings are stored for when it arrives.') %></p>
 			<% } else { %>
-				<p class="cfg-note accessibility_not_built_note"><%= &subs::ui('The accessibility service for this machine is not built yet (Linux later); settings are stored for when it arrives.') %></p>
+				<p class="cfg-note"><%= &subs::ui('Settings are saved here and sent to that machine; its accessibility service applies them.') %></p>
 			<% } %>
 
 			<div class="cfg-row">
@@ -191,8 +222,8 @@
 				<input type="checkbox" class="accessibility_screenshot_fallback" id="accessibility_screenshot_fallback_<%= &subs::html_text($key) %>" hint="<%= &subs::html_text(&subs::ui('Take a screenshot when the screen tree cannot be read')) %>"<% if ($as_bool->($config->{'screenshot_fallback'})) { %> checked<% } %>>
 			</div>
 			<div class="cfg-row">
-				<label for="accessibility_redact_fields_<%= &subs::html_text($key) %>" hint="<%= &subs::html_text(&subs::ui('Hide editable and password text before a snapshot is kept')) %>"><%= &subs::ui('Redact fields') %></label>
-				<input type="checkbox" class="accessibility_redact_fields" id="accessibility_redact_fields_<%= &subs::html_text($key) %>" hint="<%= &subs::html_text(&subs::ui('Hide editable and password text before a snapshot is kept')) %>"<% if ($as_bool->($config->{'redact_fields'})) { %> checked<% } %>>
+				<label for="accessibility_read_aloud_<%= &subs::html_text($key) %>" hint="<%= &subs::html_text(&subs::ui('Allow Read aloud to speak selected text or the screen when asked')) %>" aria-label="<%= &subs::html_text(&subs::ui('Read aloud')) %>"><%= &subs::ui('Read aloud') %></label>
+				<input type="checkbox" class="accessibility_read_aloud" id="accessibility_read_aloud_<%= &subs::html_text($key) %>" hint="<%= &subs::html_text(&subs::ui('Allow Read aloud to speak selected text or the screen when asked')) %>" aria-label="<%= &subs::html_text(&subs::ui('Read aloud')) %>"<% if ($as_bool->($config->{'read_aloud'})) { %> checked<% } %>>
 			</div>
 			<div class="cfg-row">
 				<label for="accessibility_debounce_ms_<%= &subs::html_text($key) %>" hint="<%= &subs::html_text(&subs::ui('Wait this many milliseconds between screen reads')) %>"><%= &subs::ui('Debounce (ms)') %></label>
@@ -207,16 +238,40 @@
 				<input type="number" min="1" max="100" step="1" class="accessibility_keep_snapshots" id="accessibility_keep_snapshots_<%= &subs::html_text($key) %>" hint="<%= &subs::html_text(&subs::ui('How many recent snapshots to keep')) %>" value="<%= &subs::html_text($config->{'keep_snapshots'}) %>">
 			</div>
 			<div class="cfg-row">
-				<label for="accessibility_retention_minutes_<%= &subs::html_text($key) %>" hint="<%= &subs::html_text(&subs::ui('Minutes to keep snapshots; 0 keeps them until the count above drops them')) %>"><%= &subs::ui('Retention (minutes, 0 keeps)') %></label>
-				<input type="number" min="0" max="10080" step="1" class="accessibility_retention_minutes" id="accessibility_retention_minutes_<%= &subs::html_text($key) %>" hint="<%= &subs::html_text(&subs::ui('Minutes to keep snapshots; 0 keeps them until the count above drops them')) %>" value="<%= &subs::html_text($config->{'retention_minutes'}) %>">
+				<label for="accessibility_paused_<%= &subs::html_text($key) %>" hint="<%= &subs::html_text(&subs::ui('Pause capture until this is turned off')) %>"><%= &subs::ui('Pause capture') %></label>
+				<input type="checkbox" class="accessibility_paused" id="accessibility_paused_<%= &subs::html_text($key) %>" hint="<%= &subs::html_text(&subs::ui('Pause capture until this is turned off')) %>"<% if ($as_bool->($config->{'paused'})) { %> checked<% } %>>
 			</div>
 			<div class="cfg-row">
-				<label for="accessibility_audit_keep_<%= &subs::html_text($key) %>" hint="<%= &subs::html_text(&subs::ui('How many audit entries to keep')) %>"><%= &subs::ui('Audit entries to keep') %></label>
+				<label for="accessibility_redact_fields_<%= &subs::html_text($key) %>" hint="<%= &subs::html_text(&subs::ui('Hide password and other sensitive fields from captured text')) %>"><%= &subs::ui('Redact password fields') %></label>
+				<input type="checkbox" class="accessibility_redact_fields" id="accessibility_redact_fields_<%= &subs::html_text($key) %>" hint="<%= &subs::html_text(&subs::ui('Hide password and other sensitive fields from captured text')) %>"<% if ($as_bool->($config->{'redact_fields'})) { %> checked<% } %>>
+			</div>
+			<div class="cfg-row">
+				<label for="accessibility_retention_minutes_<%= &subs::html_text($key) %>" hint="<%= &subs::html_text(&subs::ui('How many minutes to keep captured content; 0 keeps it until replaced')) %>"><%= &subs::ui('Retention (minutes)') %></label>
+				<input type="number" min="0" max="10080" step="1" class="accessibility_retention_minutes" id="accessibility_retention_minutes_<%= &subs::html_text($key) %>" hint="<%= &subs::html_text(&subs::ui('How many minutes to keep captured content; 0 keeps it until replaced')) %>" value="<%= &subs::html_text($config->{'retention_minutes'}) %>">
+			</div>
+			<div class="cfg-row">
+				<label for="accessibility_audit_keep_<%= &subs::html_text($key) %>" hint="<%= &subs::html_text(&subs::ui('How many audit entries to keep')) %>"><%= &subs::ui('Audit keep') %></label>
 				<input type="number" min="1" max="500" step="1" class="accessibility_audit_keep" id="accessibility_audit_keep_<%= &subs::html_text($key) %>" hint="<%= &subs::html_text(&subs::ui('How many audit entries to keep')) %>" value="<%= &subs::html_text($config->{'audit_keep'}) %>">
 			</div>
-			<div class="cfg-row">
-				<label for="accessibility_blocked_packages_<%= &subs::html_text($key) %>" hint="<%= &subs::html_text(&subs::ui('Android package names, separated by commas or new lines, the service never reads')) %>"><%= &subs::ui('Blocked packages') %></label>
-				<textarea class="accessibility_blocked_packages" id="accessibility_blocked_packages_<%= &subs::html_text($key) %>" rows="2" placeholder="com.example.bank, com.example.pay" hint="<%= &subs::html_text(&subs::ui('Android package names, separated by commas or new lines, the service never reads')) %>"><%= &subs::html_text(join("\n", @{ ref $config->{'blocked_packages'} eq 'ARRAY' ? $config->{'blocked_packages'} : [] })) %></textarea>
+
+			<div class="accessibility_blocked_block">
+				<h4 hint="<%= &subs::html_text(&subs::ui('Packages the accessibility service ignores')) %>"><%= &subs::ui('Blocked packages') %></h4>
+				<div class="accessibility_blocked_packages">
+					<% my $blocked = ref $config->{'blocked_packages'} eq 'ARRAY' ? $config->{'blocked_packages'} : []; %>
+					<% foreach my $pkg ( @{$blocked} ) { %>
+						<div class="accessibility_blocked_row">
+							<input type="text" class="accessibility_blocked_package" value="<%= &subs::html_text($pkg) %>" placeholder="com.example.app" hint="<%= &subs::html_text(&subs::ui('Android package name to ignore')) %>">
+							<button type="button" class="accessibility_blocked_remove" hint="<%= &subs::html_text(&subs::ui('Remove blocked package')) %>"><%= &subs::ui('Remove') %></button>
+						</div>
+					<% } %>
+				</div>
+				<div class="cfg-actions">
+					<button type="button" class="accessibility_blocked_add" hint="<%= &subs::html_text(&subs::ui('Add a blocked package')) %>"><%= &subs::ui('Add blocked package') %></button>
+				</div>
+				<div class="accessibility_blocked_row accessibility_blocked_row_template" hidden>
+					<input type="text" class="accessibility_blocked_package" value="" placeholder="com.example.app" hint="<%= &subs::html_text(&subs::ui('Android package name to ignore')) %>">
+					<button type="button" class="accessibility_blocked_remove" hint="<%= &subs::html_text(&subs::ui('Remove blocked package')) %>"><%= &subs::ui('Remove') %></button>
+				</div>
 			</div>
 
 			<div class="accessibility_apps_block">
@@ -282,26 +337,78 @@
 			<p class="cfg-note accessibility_save_status" role="status" aria-live="polite"></p>
 		</div>
 
-		<% if ($is_mobile) { %>
+		<div class="cfg-card accessibility_assist_card">
+			<h4 hint="<%= &subs::html_text(&subs::ui('Assistive display controls for the Manager on this machine')) %>"><%= &subs::ui('Assistive display') %> — <%= &subs::html_text($d->{'name'}) %></h4>
+			<p class="cfg-note"><%= &subs::ui('These apply to the Manager desk on this machine and save with Save. Display zoom still scales the whole desk.') %></p>
+			<div class="cfg-row">
+				<label for="accessibility_assist_text_size_<%= &subs::html_text($key) %>" hint="<%= &subs::html_text(&subs::ui('Make layout text larger across the Manager')) %>" aria-label="<%= &subs::html_text(&subs::ui('Text size')) %>"><%= &subs::ui('Text size') %></label>
+				<select class="accessibility_assist_text_size" id="accessibility_assist_text_size_<%= &subs::html_text($key) %>" hint="<%= &subs::html_text(&subs::ui('Make layout text larger across the Manager')) %>" aria-label="<%= &subs::html_text(&subs::ui('Text size')) %>">
+					<option value="normal"<% if ($assist->{'text_size'} eq 'normal') { %> selected<% } %>><%= &subs::ui('Normal') %></option>
+					<option value="large"<% if ($assist->{'text_size'} eq 'large') { %> selected<% } %>><%= &subs::ui('Large') %></option>
+					<option value="larger"<% if ($assist->{'text_size'} eq 'larger') { %> selected<% } %>><%= &subs::ui('Larger') %></option>
+				</select>
+			</div>
+			<div class="cfg-row">
+				<label for="accessibility_assist_contrast_<%= &subs::html_text($key) %>" hint="<%= &subs::html_text(&subs::ui('Increase contrast across the Manager')) %>" aria-label="<%= &subs::html_text(&subs::ui('Contrast')) %>"><%= &subs::ui('Contrast') %></label>
+				<select class="accessibility_assist_contrast" id="accessibility_assist_contrast_<%= &subs::html_text($key) %>" hint="<%= &subs::html_text(&subs::ui('Increase contrast across the Manager')) %>" aria-label="<%= &subs::html_text(&subs::ui('Contrast')) %>">
+					<option value="off"<% if ($assist->{'contrast'} eq 'off') { %> selected<% } %>><%= &subs::ui('Off') %></option>
+					<option value="high"<% if ($assist->{'contrast'} eq 'high') { %> selected<% } %>><%= &subs::ui('High') %></option>
+				</select>
+			</div>
+			<div class="cfg-row">
+				<label for="accessibility_assist_reduced_motion_<%= &subs::html_text($key) %>" hint="<%= &subs::html_text(&subs::ui('Slow or stop animations in the Manager')) %>" aria-label="<%= &subs::html_text(&subs::ui('Reduce motion')) %>"><%= &subs::ui('Reduce motion') %></label>
+				<input type="checkbox" class="accessibility_assist_reduced_motion" id="accessibility_assist_reduced_motion_<%= &subs::html_text($key) %>" hint="<%= &subs::html_text(&subs::ui('Slow or stop animations in the Manager')) %>" aria-label="<%= &subs::html_text(&subs::ui('Reduce motion')) %>"<% if ($assist->{'reduced_motion'} eq 'on') { %> checked<% } %>>
+			</div>
+		</div>
+
+		<div class="cfg-card accessibility_read_aloud_card">
+			<h4 hint="<%= &subs::html_text(&subs::ui('Read selected text or the current screen aloud')) %>"><%= &subs::ui('Read aloud') %></h4>
+			<p class="cfg-note"><%= &subs::ui('Uses the house voice from Misc > Speech when you press Read aloud. Turn Read aloud on in the settings above and Save first.') %></p>
+			<div class="cfg-row">
+				<label for="accessibility_read_aloud_text_<%= &subs::html_text($key) %>" hint="<%= &subs::html_text(&subs::ui('Selected text to read aloud; leave blank to read the recent selection or current screen')) %>" aria-label="<%= &subs::html_text(&subs::ui('Selected text (optional)')) %>"><%= &subs::ui('Selected text (optional)') %></label>
+				<textarea class="accessibility_read_aloud_text" id="accessibility_read_aloud_text_<%= &subs::html_text($key) %>" rows="2" placeholder="<%= &subs::html_text(&subs::ui('Type or paste selected text, or leave blank for the screen')) %>" hint="<%= &subs::html_text(&subs::ui('Selected text to read aloud; leave blank to read the recent selection or current screen')) %>" aria-label="<%= &subs::html_text(&subs::ui('Selected text (optional)')) %>"></textarea>
+			</div>
+			<div class="cfg-actions">
+				<button type="button" class="accessibility_read_aloud_play" hint="<%= &subs::html_text(&subs::ui('Read the selected text or current screen aloud')) %>" aria-label="<%= &subs::html_text(&subs::ui('Read aloud')) %>"><%= &subs::ui('Read aloud') %></button>
+			</div>
+			<p class="cfg-note accessibility_read_aloud_status" role="status" aria-live="polite"></p>
+		</div>
+
+		<% if ($is_mobile || ($is_self && $linux_supported_flag)) { %>
 			<div class="cfg-card accessibility_probe_card">
 				<h4 hint="<%= &subs::html_text(&subs::ui('Inspect the accessibility tree on screen')) %>"><%= &subs::ui('Probe') %></h4>
-				<p class="cfg-note"><%= &subs::ui('Read the current screen tree (and optionally a screenshot) from the accessibility service.') %></p>
+				<p class="cfg-note"><%= $is_mobile ? &subs::ui('Read the current screen tree (and optionally a screenshot) from the accessibility service.') : &subs::ui('Read the focused window\'s accessible tree through the desktop AT-SPI2 accessibility bus.') %></p>
 				<div class="cfg-row">
-					<label for="accessibility_probe_package_<%= &subs::html_text($key) %>" hint="<%= &subs::html_text(&subs::ui('Only probe this Android package; leave blank for the focused app')) %>"><%= &subs::ui('Package (optional)') %></label>
-					<input type="text" class="accessibility_probe_package" id="accessibility_probe_package_<%= &subs::html_text($key) %>" placeholder="ca.libro / com.facebook.orca" hint="<%= &subs::html_text(&subs::ui('Only probe this Android package; leave blank for the focused app')) %>">
+					<label for="accessibility_probe_package_<%= &subs::html_text($key) %>" hint="<%= &subs::html_text($is_mobile ? &subs::ui('Only probe this Android package; leave blank for the focused app') : &subs::ui('Only probe this app; leave blank for the focused app')) %>"><%= &subs::ui('Package (optional)') %></label>
+					<input type="text" class="accessibility_probe_package" id="accessibility_probe_package_<%= &subs::html_text($key) %>" placeholder="ca.libro / com.facebook.orca" hint="<%= &subs::html_text($is_mobile ? &subs::ui('Only probe this Android package; leave blank for the focused app') : &subs::ui('Only probe this app; leave blank for the focused app')) %>">
 				</div>
 				<div class="cfg-row">
 					<label for="accessibility_probe_screenshot_<%= &subs::html_text($key) %>" hint="<%= &subs::html_text(&subs::ui('Include a screenshot with the node tree')) %>"><%= &subs::ui('With screenshot') %></label>
-					<input type="checkbox" class="accessibility_probe_screenshot" id="accessibility_probe_screenshot_<%= &subs::html_text($key) %>" hint="<%= &subs::html_text(&subs::ui('Include a screenshot with the node tree')) %>">
+					<input type="checkbox" class="accessibility_probe_screenshot" id="accessibility_probe_screenshot_<%= &subs::html_text($key) %>" hint="<%= &subs::html_text(&subs::ui('Include a screenshot with the node tree')) %>"<% if (!$is_mobile) { %> disabled<% } %>>
 				</div>
 				<div class="cfg-actions">
 					<button type="button" class="accessibility_probe" hint="<%= &subs::html_text(&subs::ui('Probe the current screen')) %>"><%= &subs::ui('Probe current screen') %></button>
 					<button type="button" class="accessibility_ledger_check" hint="<%= &subs::html_text(&subs::ui('Check the Libro screen against the ledger now')) %>"><%= &subs::ui('Check ledger now') %></button>
-					<% if ($is_self) { %>
+					<% if ($is_mobile && $is_self) { %>
 						<button type="button" class="accessibility_open_settings" hint="<%= &subs::html_text(&subs::ui('Open Android Accessibility settings')) %>"><%= &subs::ui('Open accessibility settings') %></button>
 					<% } %>
 				</div>
 				<pre class="accessibility_probe_output" hidden></pre>
+			</div>
+			<div class="cfg-card accessibility_modes_card">
+				<h4 hint="<%= &subs::html_text(&subs::ui('Selection and transcript actions')) %>"><%= &subs::ui('Selection and transcript') %></h4>
+				<p class="cfg-note"><%= &subs::ui('Selection and transcript apps send quiet suggested actions to the companion. These buttons act on the latest snapshot now; nothing is saved or spoken until you press one.') %></p>
+				<div class="cfg-row">
+					<label for="accessibility_modes_app_<%= &subs::html_text($key) %>" hint="<%= &subs::html_text(&subs::ui('App to save the transcript or selection into; leave notes for the Notes app')) %>"><%= &subs::ui('Save to app') %></label>
+					<input type="text" class="accessibility_modes_app" id="accessibility_modes_app_<%= &subs::html_text($key) %>" placeholder="<%= &subs::html_text(&subs::ui('notes')) %>" hint="<%= &subs::html_text(&subs::ui('App to save the transcript or selection into; leave notes for the Notes app')) %>">
+				</div>
+				<div class="cfg-actions">
+					<button type="button" class="accessibility_selection_save" hint="<%= &subs::html_text(&subs::ui('Save the selected text as a note or in the chosen app')) %>" aria-label="<%= &subs::html_text(&subs::ui('Save selection')) %>"><%= &subs::ui('Save selection') %></button>
+					<button type="button" class="accessibility_selection_translate" hint="<%= &subs::html_text(&subs::ui('Translate the selected text into the house language')) %>" aria-label="<%= &subs::html_text(&subs::ui('Translate selection')) %>"><%= &subs::ui('Translate selection') %></button>
+					<button type="button" class="accessibility_selection_speak" hint="<%= &subs::html_text(&subs::ui('Read the selected text aloud')) %>" aria-label="<%= &subs::html_text(&subs::ui('Read selection aloud')) %>"><%= &subs::ui('Read selection aloud') %></button>
+					<button type="button" class="accessibility_transcript_save" hint="<%= &subs::html_text(&subs::ui('Save the captured transcript as a note or in the chosen app')) %>" aria-label="<%= &subs::html_text(&subs::ui('Save transcript')) %>"><%= &subs::ui('Save transcript') %></button>
+				</div>
+				<p class="cfg-note accessibility_modes_status" role="status" aria-live="polite"></p>
 			</div>
 		<% } %>
 	</div>

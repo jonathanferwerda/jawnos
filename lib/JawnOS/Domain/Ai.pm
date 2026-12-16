@@ -1963,6 +1963,7 @@ our %VOICE_VERB_GROUP = (
 	play_music => 'media',
 	remote => 'remote', generate => 'generate',
 	request_tool => 'system', learn => 'system',
+	screen_context => 'records', accessibility_action => 'system',
 	# A remembered rule is a house write, like the other system settings; the
 	# device's Voice controls keep it behind the full level.
 	remember_rule => 'system', forget_rule => 'system',
@@ -1981,6 +1982,7 @@ our %VOICE_READ_VERB = map { $_ => 1 } qw(
 	jawn_house froggoli_quick shrobbes_stores pillow_rest president_record sun_day strawbeery_kitchen
 	leonard_wander appetite_wants alien_outside canary_alerts squirrelly_lost madam_quiet
 	doctor_check scarapy_route lilys_boyfriend_company disoriented_cat_gentle
+	screen_context
 );
 
 sub voice_type_allowed($controls, $type) {
@@ -2306,6 +2308,9 @@ sub voice_brain {
 	$meta->{'voice_controls'} = eval { &subs::voice_controls_for($meta->{'edt'} || 'watch', $meta->{'chip_id'} || '') }
 		|| { level => 'full', types => {} };
 	my $result = &_voice_brain_turn($text, $meta);
+	my $volatile = (ref $result eq 'HASH'
+		&& ($result->{'volatile'}
+			|| (ref $result->{'app_action'} eq 'HASH' && $result->{'app_action'}{'volatile'}))) ? 1 : 0;
 	# The private-unlock core (GuidePrivate.pm): a private answer (flagged
 	# needs_fingerprint/ephemeral by its module, or a private verb/kind this
 	# layer can name) never reaches the answer cache or the ledger. Locked:
@@ -2317,10 +2322,11 @@ sub voice_brain {
 	my $priv_eph = 0;
 	if (ref $result eq 'HASH' && $result->{'handled'}) {
 		my $app_action = ref $result->{'app_action'} eq 'HASH' ? $result->{'app_action'} : {};
-		my $private_turn = ($result->{'needs_fingerprint'} || $app_action->{'needs_fingerprint'}
-			|| $result->{'ephemeral'} || $app_action->{'ephemeral'}
-			|| ($result->{'kind'} // '') eq 'folders'
-			|| eval { &subs::guide_private_verb($result->{'action'} // '') }) ? 1 : 0;
+		my $private_turn = (!$volatile
+			&& ($result->{'needs_fingerprint'} || $app_action->{'needs_fingerprint'}
+				|| $result->{'ephemeral'} || $app_action->{'ephemeral'}
+				|| ($result->{'kind'} // '') eq 'folders'
+				|| eval { &subs::guide_private_verb($result->{'action'} // '') })) ? 1 : 0;
 		if ($private_turn) {
 			my $vdevice = $meta->{'chip_id'} // '';
 			$vdevice = eval { &subs::device_setter() } unless defined $vdevice && !ref $vdevice && "$vdevice" =~ /^[A-Za-z0-9]{8,64}$/;
@@ -2359,7 +2365,7 @@ sub voice_brain {
 	# entry it was checking, and a terminal read keeps its answer for the next
 	# spoken repeat. This runs whether or not the ledger table exists, because the
 	# cache is a separate store.
-	if (ref $result eq 'HASH' && $result->{'handled'} && !$priv_needs && !$priv_eph) {
+	if (ref $result eq 'HASH' && $result->{'handled'} && !$priv_needs && !$priv_eph && !$volatile) {
 		my $cache_answer = $result->{'said'} // $result->{'observation'} // '';
 		my $cache_action = $result->{'action'} // '';
 		my $wrote = 0;
@@ -2379,7 +2385,7 @@ sub voice_brain {
 			}
 		}
 	}
-	if (ref $result eq 'HASH' && $result->{'handled'} && !$priv_needs && !$priv_eph && &_voice_turn_ledger_ok()) {
+	if (ref $result eq 'HASH' && $result->{'handled'} && !$priv_needs && !$priv_eph && !$volatile && &_voice_turn_ledger_ok()) {
 		my $answer = $result->{'said'} // $result->{'observation'} // '';
 		my $action = $result->{'action'} // '';
 		my $ok = 0;
@@ -3727,6 +3733,12 @@ sub _voice_brain_turn {
 			my $speech = $r->{'speech'} || $r->{'error'} || '';
 			return undef unless length $speech;
 			$reply->($speech);
+			if ($r->{'volatile'}) {
+				# Screen context is ephemeral: never write its text to the log,
+				# answer cache or Guide turn ledger.
+				$log->info('voice: brain ' . $a . ' (not saved)');
+				return { handled => 1, action => $a, said => $speech, volatile => 1 };
+			}
 			$log->info('voice: brain ' . $a . (defined $r->{'staged'} ? ' held' : ' ran') . ' "' . $speech . '"');
 			my $out = { handled => 1, action => $a, said => $speech };
 			$out->{'staged'} = $r->{'staged'} if defined $r->{'staged'};

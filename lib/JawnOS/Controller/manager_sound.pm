@@ -613,14 +613,16 @@ sub action_53058 {
 	$c->render(template => 'persona/overlay', reading => $reading, face_args => \%args);
 }
 
-# POST /manager/sound/wake/look - the circled-area snapshot answer. A
-# completed circle drawn while dragging the companion sends either a cropped
-# image (`image`, base64, captured on the client: the GTK widget's own screen
-# grab, the Android manager page) or a region as fractions of the glass
-# (`x`,`y`,`w`,`h` in 0..1; the WebUI, whose manager host's screen is grabbed
-# here). Either way the house Vision role reads the crop and the caller puts
-# the reply in the speech bubble. No image and no usable region is an error
-# the bubble shows, never a silent empty answer.
+# POST /manager/sound/wake/look - the circled-area answer. A completed
+# circle drawn while dragging the companion sends either accessibility text
+# extracted from the nodes inside the shape (`text`, preferred when non-empty;
+# the house Guide text role answers from that text without capturing the
+# screen) or a cropped image (`image`, base64, captured on the client: the GTK
+# widget's own screen grab, the Android manager page) or a region as fractions
+# of the glass (`x`,`y`,`w`,`h` in 0..1; the WebUI, whose manager host's screen
+# is grabbed here). Without text the house Vision role reads the crop. The
+# caller puts the reply in the speech bubble. No usable text, image or region
+# is an error the bubble shows, never a silent empty answer.
 sub companion_look_crop {
 	my ($grab, $fx, $fy, $fw, $fh, $opts) = @_;
 	$opts = {} unless ref $opts eq 'HASH';
@@ -708,12 +710,44 @@ sub action_53061 {
 		my ($err) = @_;
 		$c->render(json => { ok => 0, error => ($err && length $err ? $err : 'I could not look at that area.') });
 	};
-	my $image = $c->param('image') // '';
 	# The shape the person drew, whitelisted: it words the prompt and, on the
 	# fraction path, decides the mask. Direct-image clients (GTK, Android)
 	# crop and mask on the device and only name the shape here.
-	my $shape = (defined $c->param('shape') && !ref $c->param('shape')) ? "$c->param('shape')" : '';
+	my $shape = (defined $c->param('shape') && !ref $c->param('shape')) ? $c->param('shape') . '' : '';
 	$shape = 'circle' unless $shape =~ /^(circle|ellipse|square|rectangle)$/;
+	my $shape_words = $shape eq 'ellipse' ? 'an oval (ellipse)' : "a $shape";
+	# Accessibility text visible inside the circled shape, sent by clients that
+	# have it. Any non-empty text wins over an image/region capture: the Guide
+	# text role answers from it, and a text-model failure is reported rather
+	# than grabbing the screen.
+	my $circle_text = (defined $c->param('text') && !ref $c->param('text')) ? $c->param('text') . '' : '';
+	$circle_text =~ s/^\s+|\s+$//g;
+	if (length $circle_text) {
+		if (length($circle_text) > 10000) {
+			$circle_text = substr($circle_text, 0, 10000);
+			$circle_text =~ s/\s+$//;
+		}
+		my $ask = "The person drew $shape_words around part of their screen. This is the text visible inside that shape:\n\n"
+			. $circle_text
+			. "\n\nName the window, app or page from that text, describe what it shows concisely, and transcribe its key visible words exactly. Be factual; do not invent any text that is not in the text above.";
+		my ($reply, $err);
+		eval {
+			($reply, $err) = &subs::ai_chat_role(
+				'help_assistant',
+				[ { role => 'system', content => 'You answer what is inside an area the person circled on their screen using only the text visible inside that shape, not a picture. Name the window, app or page from the text, describe or transcribe what it shows concisely, and never invent text.' },
+				  { role => 'user', content => $ask } ],
+				&subs::ai_role_thinking_effective('help_assistant')
+			);
+			1;
+		} or do { $err = "$@" unless length($err // ''); };
+		$reply = defined $reply ? "$reply" : '';
+		$reply =~ s/^\s+|\s+$//g;
+		if (length $reply > 1500) { $reply = substr($reply, 0, 1500) . '...'; }
+		return $fail->(length($err // '') ? $err : 'the text model returned nothing') unless length $reply;
+		$c->render(json => { ok => 1, text => $reply });
+		return;
+	}
+	my $image = $c->param('image') // '';
 	my $grab;
 	if ($image =~ /\S/) {
 		$image =~ s{^data:image/[^;]+;base64,}{};
@@ -755,9 +789,8 @@ sub action_53061 {
 		return $fail->('I could not crop to that shape just now - draw it again')
 			unless ref $grab eq 'HASH' && $grab->{'ok'} && length($grab->{'data'} // '');
 	}
-	my $question = (defined $c->param('question') && !ref $c->param('question')) ? "$c->param('question')" : '';
+	my $question = (defined $c->param('question') && !ref $c->param('question')) ? $c->param('question') . '' : '';
 	$question =~ s/^\s+|\s+$//g;
-	my $shape_words = $shape eq 'ellipse' ? 'an oval (ellipse)' : "a $shape";
 	$question = "The person drew $shape_words around part of their screen. Everything outside the shape is blacked out. Say only what is inside the shape: name the window, app or page, describe what it shows, and transcribe the key visible words exactly. Be concise and factual; do not guess text you cannot read."
 		unless length $question;
 	my ($text, $err);

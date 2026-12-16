@@ -5,6 +5,8 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-16
 
+- v0.1.6219 - accessibility integration: privacy, assist, Linux service, modes, Guide context, circle-to-look
+- v0.1.6218 - accessibility integration: privacy and safety controls, assistive controls, Linux AT-SPI2 service, selection and transcript modes, generalized ledger parser, screen-aware Guide context and confirmed screen actions, circle-to-look accessibility text
 - v0.1.6217 - downloads: the app release names 0.118.486 (jawnos-app-1484-0.118.486.apk)
 - v0.1.6216 - navigation: accept still GPS heartbeats in native_location
 - v0.1.6215 - configure: add Accessibility tab for phone sensors and service controls

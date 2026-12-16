@@ -437,8 +437,8 @@ ok($tool, 'the runtime registry holds workspace_query');
 like($tool->{'desc'} // '', qr/read-only/, 'its words call it read-only');
 like($tool->{'desc'} // '', qr/Per-window CPU is not available/, 'its words decline per-window CPU');
 ok($tool && ($tool->{'args'} // {})->{'since'}, 'it takes a since bound');
-is(scalar @gb::guide_tools, 97, 'the guide-tool registry holds 97 rows');
-is(scalar @gb::guide_tools_fallback, 97, 'the hand-written fallback keeps pace');
+is(scalar @gb::guide_tools, 99, 'the guide-tool registry holds 99 rows');
+is(scalar @gb::guide_tools_fallback, 99, 'the hand-written fallback keeps pace');
 is(eval { &subs::voice_verb_group('workspace_query') }, 'records', 'its voice group resolves to records');
 
 my %route = map { lc($_->[1]) . ' ' . $_->[2] => $_->[3] } @{ JawnOS::Routes->table };

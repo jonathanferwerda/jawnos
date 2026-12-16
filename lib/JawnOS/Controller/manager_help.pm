@@ -1018,11 +1018,59 @@ sub action_34818 {
 	# channel keeps its own smaller list.
 	$allowed->{ $_->{'name'} } = 1 for @{ &help::binding_verb_names() };
 	delete $allowed->{'page'} unless $page_available;
+	# A screen question reads the phone's active screen on demand for this answer
+	# only. The caption is prompt context, never a ledger row, cache entry, note
+	# or log line: the reply below carries ephemeral => 1 and opens no turn.
+	my $screen_question = 0;
+	my $screen_context_block = '';
+	if (length $question && $question =~ /\b(?:what\s+am\s+i\s+(?:looking\s+at|seeing)|what(?:['\x{2019}]s|\s+is)\s+(?:currently\s+)?(?:on\s+)?(?:my|the|this)\s+screen|(?:read|describe|explain|show)\s+(?:me\s+)?(?:my|the|this)\s+screen|what\s+does\s+(?:my|the|this)\s+screen\s+say|what(?:['\x{2019}]s|\s+is)\s+on\s+screen)\b/i) {
+		$screen_question = 1;
+	}
+	if ($screen_question) {
+		if (!$model) {
+			$c->render(json => { error => 'No model is selected for the guide.' });
+			return;
+		}
+		my $sr = eval { &subs::accessibility_screen_context({}) };
+		$sr = { ok => 0, error => 'Android bridge did not answer' } unless ref $sr eq 'HASH';
+		if (!$sr->{'ok'}) {
+			my $msg = eval { &subs::accessibility_error_message($sr->{'error'}) }
+				|| 'The accessibility service is not available on this machine.';
+			$c->render(json => {
+				action => { action => 'say', text => $msg },
+				ephemeral => 1,
+				final => 1,
+			});
+			return;
+		}
+		my $ctx = ref $sr->{'context'} eq 'HASH' ? $sr->{'context'} : {};
+		my $clean = sub {
+			my ($v) = @_;
+			$v = defined $v && !ref $v ? "$v" : '';
+			$v =~ s/[\r\n\t]+/ /g;
+			$v =~ s/^\s+|\s+$//g;
+			$v =~ s/\s+/ /g;
+			return $v;
+		};
+		my $pkg = $clean->($ctx->{'package'});
+		my $title = $clean->($ctx->{'window_title'});
+		my $text = defined $ctx->{'text'} && !ref $ctx->{'text'} ? "$ctx->{'text'}" : '';
+		$text =~ s/\r\n?/\n/g;
+		$text =~ s/^\s+|\s+$//g;
+		$text = substr($text, 0, 6000) . '…' if length($text) > 6000;
+		my $line_count = defined $ctx->{'line_count'} && !ref $ctx->{'line_count'} ? "$ctx->{'line_count'}" : '';
+		$screen_context_block = "\nPHONE SCREEN (read on demand for this one answer only; never save, quote at length, log or store this text, and never call a tool to write it anywhere):\n";
+		$screen_context_block .= 'Package: ' . $pkg . "\n" if length $pkg;
+		$screen_context_block .= 'Window: ' . $title . "\n" if length $title;
+		$screen_context_block .= 'Lines: ' . $line_count . "\n" if length $line_count;
+		$screen_context_block .= "Visible text:\n" . (length $text ? $text : '(no readable text)') . "\n";
+		$screen_context_block .= "Answer the newest USER line about what is on the phone's screen using only this screen context. Reply with {\"action\":\"say\",\"text\":\"...\"} and no other action.\n";
+	}
 	# The explicit intents the model kept confounding in the live history: media
 	# (open+play, a transport step), a completion acknowledgment, and the learned
 	# start time. Each is a narrow, deterministic shape, so answer it here without a
 	# model turn and mark the reply final so the browser stops after the action.
-	if (length $question) {
+	if (length $question && !$screen_question) {
 		my $ledger = &help::ledger_intent_plan($question, { ask_missing => 1 });
 		# The account is the one value a clear write may not be able to name.
 		# Ask which it is, hold the partial draft for this device, and let the
@@ -1439,7 +1487,7 @@ sub action_34818 {
 	# the model path below records an explicit miss, so the audit's known count
 	# is the real denominator instead of the hits alone.
 	my $guide_cache_checked = 0;
-	if (length $question) {
+	if (length $question && !$screen_question) {
 		my $ckey = &_guide_answer_key($question, 'act', $window_app, $device, $person, $conversation);
 		if (length $ckey) {
 			$guide_cache_checked = 1;
@@ -1490,7 +1538,7 @@ sub action_34818 {
 	# The clear-intent money rule is a safe read that needs no ledger or labels,
 	# so it answers "how much cash do I have" even while the ledger has none. It
 	# runs before the learned fast path, which still needs labelled successes.
-	if (length $question) {
+	if (length $question && !$screen_question) {
 		my $fast = &subs::guide_turn_action_rule({ question => $question })
 			|| &help::money_spend_plan($question)
 			|| &subs::guide_turn_action_fast({
@@ -1557,7 +1605,7 @@ sub action_34818 {
 	# model turn. A last-time or a span read was already said above, before the
 	# cache. It is conservative: an unclear table, metric or period, and every
 	# write, stays with the model below.
-	if (length $question && $allowed->{'data'}) {
+	if (length $question && $allowed->{'data'} && !$screen_question) {
 		my $auto = eval {
 			&help::data_plan_question(
 				$question,
@@ -1662,6 +1710,7 @@ sub action_34818 {
 		}
 	}
 	my $system = &help::actions_prompt($only, $page_available, $rule_text, undef, $surface, $prompt_app, $relation, ($context->{'app'} // '')) . "\n\n";
+	$system .= $screen_context_block if length $screen_context_block;
 	# A dropped element is one thing on the person's screen. If it is not a
 	# control the guide can name and operate, do not invent an edit: admit it
 	# and offer to learn it from a drag.
@@ -1947,6 +1996,28 @@ sub action_34818 {
 			$c->render(json => { error => $message, turn => $turn });
 			return;
 		}
+		# A screen question is answered from the ephemeral screen context only:
+		# no guide_turn row, no answer cache entry and no memory note is written,
+		# so the captured screen text never outlives this reply.
+		if ($screen_question) {
+			my $parsed = &subs::json_from_model($text);
+			my $ans = '';
+			if (ref $parsed eq 'HASH') {
+				my $v = $parsed->{'text'} // $parsed->{'answer'} // '';
+				$ans = "$v" if defined $v && !ref $v;
+			}
+			if (!length $ans) {
+				$ans = "$text";
+				$ans =~ s/^\s+|\s+$//g;
+			}
+			$ans = 'I could not describe the screen.' unless length $ans;
+			$c->render(json => {
+				action => { action => 'say', text => $ans },
+				ephemeral => 1,
+				final => 1,
+			});
+			return;
+		}
 		my $action = &subs::json_from_model($text);
 		# A selection the model answered in prose is still a selection. Replay
 		# the stored pending action rather than losing the turn to a say/ask.
@@ -2004,11 +2075,11 @@ sub action_34818 {
 		my %GUIDE_READ_VERB = map { $_ => 1 } qw(
 			records brief recall agenda note task measure history person place travel
 			weather media translate translate_page translate_languages find lookup
-			play_music show_place where_when data inventory_query warehouse_query budget_query accounting_query market_query email_query gallery_query news_query store_query office_query music_query people_query travel_query appointments_query studio_query synth_query phone_query chat_query embedded_query folders_query network_query health_query security_query sound_query notifications_query stage_query ide_query power_query clock_query workspace_query
+			play_music show_place where_when data inventory_query warehouse_query budget_query accounting_query market_query email_query gallery_query news_query store_query office_query music_query people_query travel_query appointments_query studio_query synth_query phone_query chat_query embedded_query folders_query network_query health_query security_query sound_query notifications_query stage_query ide_query power_query clock_query workspace_query screen_context
 		);
 		my %GUIDE_WRITE_VERB = map { $_ => 1 } qw(
 			create update delete promote discard stop app page remote remind schedule
-			generate undo request_tool program
+			generate undo request_tool program accessibility_action
 		);
 		my $verb_kind = $GUIDE_READ_VERB{$verb} ? 'read' : $GUIDE_WRITE_VERB{$verb} ? 'write' : undef;
 		# One row per acting turn. A read is finished once the browser has it; a write
@@ -2524,8 +2595,9 @@ sub action_36856 {
 	# The private-unlock contract (GuidePrivate.pm): an executor result with
 	# ephemeral => 1 is stored as ephemeral context only (its ledger row is
 	# dropped below, no answer-cache entry); needs_fingerprint => 1 starts
-	# the 30s padlock episode instead of answering.
-	my ($private_ephemeral, $private_needs, $private_episode);
+	# the 30s padlock episode instead of answering. A volatile read (the phone's
+	# screen context) is dropped the same way without storing the text anywhere.
+	my ($private_ephemeral, $private_needs, $private_episode, $screen_volatile);
 	# A read-back an app write can prove: the executor reports whether it saw
 	# the change and what it saw. Only the app branch fills these; a learned
 	# verb or binding has no read-back and leaves them undefined.
@@ -2710,6 +2782,7 @@ sub action_36856 {
 		my $r = &Manager::guide_verb_execute($c, $action, { scope_app => $app });
 		$private_ephemeral = 1 if ref $r eq 'HASH' && $r->{'ephemeral'};
 		$private_needs = 1 if ref $r eq 'HASH' && $r->{'needs_fingerprint'};
+		$screen_volatile = 1 if ref $r eq 'HASH' && $r->{'volatile'};
 		$app_result = $r if ref $r eq 'HASH' && !defined $app_result;
 		# A learned gesture is a page action the browser runs. Hand it back with
 		# the speech so the client can press it on the screen, rather than
@@ -2777,10 +2850,11 @@ sub action_36856 {
 		$observation = eval { &subs::guide_private_unlock_ask_speech() } || 'That is private. Touch your fingerprint to unlock it, and I can answer.';
 		$private_episode = $episode;
 	}
-	if ($private_ephemeral || $private_needs) {
+	if ($private_ephemeral || $private_needs || $screen_volatile) {
 		# No ledger row survives an ephemeral/needs turn: keep the exchange
 		# (when there is data) in ephemeral context, drop the row the act
 		# opened, and let $turn be undef below so no result/cache write lands.
+		# A volatile screen read is dropped without storing its text anywhere.
 		if (defined $turn && length $turn) {
 			my $found = eval { &subs::db_select_simple('guide_turn', ['question', 'conversation'], { uuid => $turn }) };
 			my $t = $found ? $found->hashes->[0] : undef;
@@ -2885,7 +2959,7 @@ sub action_36856 {
 	}
 	$json{'terminal'} = 1 if $terminal;
 	$json{'needs_fingerprint'} = 1 if $private_needs;
-	$json{'ephemeral'} = 1 if $private_ephemeral;
+	$json{'ephemeral'} = 1 if $private_ephemeral || $screen_volatile;
 	$json{'private_unlock'} = { episode => ($private_episode->{'episode'} // ''), deadline => ($private_episode->{'deadline'} // 0) } if $private_needs;
 	$json{'verified'} = 1 if $verified;
 	$json{'observed'} = $observed if defined $observed;
@@ -4709,6 +4783,40 @@ sub action_37758 {
 	my $op = $c->param('op') || '';
 	my $result = eval { &Manager::accessibility_suggestions_act($id, $op) };
 	$result = { ok => 0, error => ($@ || 'the suggestion action failed') } unless ref $result eq 'HASH';
+	$c->render(json => $result);
+}
+
+# POST /manager/accessibility/selection/act
+# op (note, save_app, translate, speak, dismiss) for the latest selection
+# snapshot or a supplied text; app is the optional target app for save_app.
+sub action_37759 {
+	my $c = shift;
+	my $op = $c->param('op') || '';
+	my $arg = {
+		text    => $c->param('text'),
+		package => $c->param('package'),
+		app     => $c->param('app'),
+		to      => $c->param('to'),
+		voice   => $c->param('voice'),
+	};
+	my $result = eval { &Manager::accessibility_selection_act($op, $arg) };
+	$result = { ok => 0, error => ($@ || 'the selection action failed') } unless ref $result eq 'HASH';
+	$c->render(json => $result);
+}
+
+# POST /manager/accessibility/transcript/save
+# Save the captured transcript (or supplied text) through the Notes routes;
+# app names an appointment app other than notes.
+sub action_37760 {
+	my $c = shift;
+	my $arg = {
+		package => $c->param('package'),
+		app     => $c->param('app'),
+		text    => $c->param('text'),
+		id      => $c->param('id'),
+	};
+	my $result = eval { &Manager::accessibility_transcript_save($arg) };
+	$result = { ok => 0, error => ($@ || 'the transcript could not be saved') } unless ref $result eq 'HASH';
 	$c->render(json => $result);
 }
 

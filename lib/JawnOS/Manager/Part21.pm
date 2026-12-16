@@ -472,26 +472,127 @@ sub notification_watcher {
 	return ($result->{'fresh'} || 0) + 0;
 }
 
-# The phone's accessibility service keeps a snapshot of the Libro screen. When
-# a new snapshot lands (one per window change, debounced in the app), run the
-# ledger check on it and write any deltas as companion suggestions. This runs
-# in the same minute tick as the notification watcher, only on the phone.
+# The phone's accessibility service keeps a snapshot for every tracked app.
+# When a new snapshot lands (one per window change, debounced in the app), each
+# tracked app is read by its mode: ledger runs the screen-to-ledger check (Libro
+# parser for ca.libro, the generic parser for other bank/receipt apps), selection
+# offers quiet actions on the picked text, and transcript appends only new clean
+# lines to the transcript note. Suggestions merge into the companion payload so
+# one app's update does not erase another's waiting card. This runs in the same
+# minute tick as the notification watcher, only on the phone.
 sub accessibility_watcher {
-	return 0 unless ($device || '') eq 'mobile';
-	my $got = eval { &subs::accessibility_bridge_call('accessibility.snapshot', { package => 'ca.libro.android', mode => 'ledger' }, 5) };
-	return 0 unless ref $got eq 'HASH' && $got->{'ok'} && ref $got->{'result'} eq 'HASH';
-	my $snap = $got->{'result'}->{'snapshot'};
-	return 0 unless ref $snap eq 'HASH' && length($snap->{'text'} || '');
-	my $at = ($snap->{'at'} || 0) + 0;
-	my $last = eval { &subs::setting_grabber({ app => 'accessibility', setting => 'ledger_last_snapshot_at' }) };
-	return 0 if defined $last && !ref $last && "$last" eq "$at";
-	my $res = eval { &accessibility_ledger_check({
-		package     => $snap->{'package'} || 'ca.libro.android',
-		text        => $snap->{'text'},
-		snapshot_at => $at,
-	}) };
-	eval { &subs::setting_setter({ app => 'accessibility', setting => 'ledger_last_snapshot_at', value => $at }) };
-	return (ref $res eq 'HASH' && $res->{'ok'}) ? 1 : 0;
+	my $is_mobile = ($device || '') eq 'mobile';
+	return 0 unless $is_mobile || &subs::accessibility_linux_supported();
+	my $cfg = eval { &subs::accessibility_for(&subs::signatorial_designer()) } || {};
+	my @apps = grep { ref $_ eq 'HASH' && length($_->{'package'} || '') } @{ $cfg->{'apps'} || [] };
+	return 0 unless $is_mobile || ($cfg->{'enabled'} && @apps);
+	@apps = ({ package => 'ca.libro.android', label => 'Libro', mode => 'ledger', account => '' }) unless @apps;
+	my $now = eval { &subs::rightNow() } || 0;
+	my @new_suggestions;
+	my @replace_ids;
+	my %ledger_kind = ( record_line => 1, ledger_only => 1, balance_delta => 1 );
+	my %refreshed_ledger;
+	my $ledger_meta;
+	my $ledger_meta_package = '';
+	my $changed = 0;
+	foreach my $entry ( @apps ) {
+		my $package = $entry->{'package'} || '';
+		my $mode = lc($entry->{'mode'} || 'ledger');
+		next unless $mode eq 'ledger' || $mode eq 'selection' || $mode eq 'transcript';
+		my $snap;
+		if ($is_mobile) {
+			my $got = eval { &subs::accessibility_bridge_call('accessibility.snapshot', { package => $package, mode => $mode }, 5) };
+			next unless ref $got eq 'HASH' && $got->{'ok'} && ref $got->{'result'} eq 'HASH';
+			$snap = $got->{'result'}->{'snapshot'};
+		}
+		else {
+			my %lopts = ( app_mode => $mode );
+			$lopts{'package'} = $package if length $package && $package ne 'ca.libro.android';
+			my $linux = eval { &subs::accessibility_linux_snapshot(\%lopts) };
+			next unless ref $linux eq 'HASH' && $linux->{'ok'} && length($linux->{'text'} || '');
+			$snap = {
+				text         => $linux->{'text'},
+				package      => $linux->{'package'} || $package,
+				at           => $linux->{'at'} || 0,
+				label        => $linux->{'label'},
+				window_title => $linux->{'window_title'},
+			};
+		}
+		next unless ref $snap eq 'HASH' && length($snap->{'text'} || '');
+		my $at = ($snap->{'at'} || 0) + 0;
+		$package = $snap->{'package'} if defined $snap->{'package'} && length $snap->{'package'};
+		my $last_key = 'last_snapshot_' . &subs::md5_sum($package . '|' . $mode);
+		my $last = eval { &subs::setting_grabber({ app => 'accessibility', setting => $last_key }) };
+		next if defined $last && !ref $last && "$last" eq "$at";
+		eval { &subs::setting_setter({ app => 'accessibility', setting => $last_key, value => $at }) };
+		$changed++;
+		my %base = (
+			package      => $package,
+			text         => $snap->{'text'},
+			snapshot_at  => $at,
+			entry        => $entry,
+			label        => $snap->{'label'},
+			window_title => $snap->{'window_title'},
+		);
+		if ($mode eq 'ledger') {
+			my $res = eval {
+				&accessibility_ledger_check({
+					package     => $package,
+					text        => $snap->{'text'},
+					snapshot_at => $at,
+					no_write    => 1,
+				});
+			};
+			if (ref $res eq 'HASH' && $res->{'ok'}) {
+				push @new_suggestions, @{ $res->{'suggestions'} || [] };
+				$refreshed_ledger{$package} = 1;
+				if (!$ledger_meta) {
+					$ledger_meta = $res;
+					$ledger_meta_package = $package;
+				}
+			}
+		}
+		elsif ($mode eq 'selection') {
+			my $res = eval { &accessibility_selection_offer(\%base) };
+			if (ref $res eq 'HASH' && $res->{'ok'} && ref $res->{'suggestion'} eq 'HASH') {
+				push @new_suggestions, $res->{'suggestion'};
+				push @replace_ids, $res->{'suggestion'}->{'id'};
+			}
+			elsif (ref $res eq 'HASH' && !$res->{'ok'}) {
+				# an empty selection clears the previous card for this app
+				push @replace_ids, 'sel:' . &subs::md5_sum($package);
+			}
+		}
+		elsif ($mode eq 'transcript') {
+			my $res = eval { &accessibility_transcript_ingest(\%base) };
+			if (ref $res eq 'HASH' && $res->{'ok'} && ref $res->{'suggestion'} eq 'HASH') {
+				push @new_suggestions, $res->{'suggestion'};
+				push @replace_ids, $res->{'suggestion'}->{'id'};
+			}
+		}
+	}
+	return 0 unless $changed;
+	my $payload = eval { &subs::accessibility_suggestions_read() } || {};
+	$payload = {} unless ref $payload eq 'HASH';
+	my @existing = @{ ref $payload->{'suggestions'} eq 'ARRAY' ? $payload->{'suggestions'} : [] };
+	my %replace = map { $_ => 1 } @replace_ids;
+	@existing = grep {
+		ref $_ eq 'HASH'
+			&& !$replace{ $_->{'id'} || '' }
+			&& !($ledger_kind{ $_->{'kind'} || '' }
+				&& ($refreshed_ledger{ $_->{'package'} || '' } || !length($_->{'package'} || '')))
+	} @existing;
+	push @existing, @new_suggestions;
+	$payload->{'suggestions'} = \@existing;
+	$payload->{'count'} = scalar @existing;
+	$payload->{'at'} = $now;
+	if (ref $ledger_meta eq 'HASH') {
+		for my $key (qw(package account checked_at source snapshot_at lines_count matched_count unmatched_count covered_count delta_defined delta statement_balance ledger_balance)) {
+			$payload->{$key} = $ledger_meta->{$key} if exists $ledger_meta->{$key};
+		}
+	}
+	eval { &subs::accessibility_suggestions_write($payload) };
+	return 1;
 }
 
 sub travel_speed_calculator($data) {

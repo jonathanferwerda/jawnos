@@ -2237,6 +2237,7 @@ sub guide_rows_announce_now {
 # list has one home here rather than a copy in each caller.
 my %GUIDE_TERMINAL_READ = map { $_ => 1 } qw(
 	money records recall travel weather history person place measure agenda task note brief where_when data
+	screen_context
 );
 
 sub guide_terminal_read {
@@ -2251,7 +2252,7 @@ sub guide_terminal_read {
 # dropping the cache for it only costs a model turn).
 my %GUIDE_WRITE_ACTION = map { $_ => 1 } qw(
 	app create update delete promote discard stop page remote remind schedule
-	generate undo request_tool program
+	generate undo request_tool program accessibility_action
 );
 
 sub guide_write_action {

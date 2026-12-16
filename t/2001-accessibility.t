@@ -205,14 +205,34 @@ my $sig_b = 'b' x 32;
 	is($c->{'rendered'}, 403, 'the peer door answers 403 without a verified trusted peer');
 }
 
-# Probe on a non-mobile machine is refused with the friendly error.
+# Probe on a Linux non-mobile machine calls the local AT-SPI2 helper.
+{
+	my @calls;
+	no warnings 'redefine';
+	local *subs::signatorial_designer = sub { return $sig_a };
+	local *subs::device_setter        = sub { return 'computer' };
+	local *subs::accessibility_linux_supported = sub { return 1 };
+	local *subs::accessibility_linux_probe = sub {
+		my ($args) = @_;
+		push @calls, $args;
+		return { ok => 1, service_connected => 1, package => 'ca.libro', app => 'ca.libro', window_title => 'Libro', line_count => 1, text => 'hello' };
+	};
+	my $c = AccessCtl->new(device => $sig_a, package => ' ca.libro ');
+	Manager::action_19444($c);
+	is($c->{'json'}->{'ok'}, 1, 'probing a Linux computer uses the local helper');
+	is($calls[0]->{'package'}, 'ca.libro', 'passing the trimmed package');
+	is($c->{'json'}->{'probe'}->{'text'}, 'hello', 'returns the Linux probe result');
+}
+
+# Probe on a non-mobile machine with no Linux support is still refused.
 {
 	no warnings 'redefine';
 	local *subs::signatorial_designer = sub { return $sig_a };
 	local *subs::device_setter        = sub { return 'computer' };
+	local *subs::accessibility_linux_supported = sub { return 0 };
 	my $c = AccessCtl->new(device => $sig_a);
 	Manager::action_19444($c);
-	is($c->{'json'}->{'ok'}, 0, 'probing a computer is refused');
+	is($c->{'json'}->{'ok'}, 0, 'probing an unsupported computer is refused');
 	like($c->{'json'}->{'error'}, qr/not built for this machine yet/, 'with the not-built note');
 }
 

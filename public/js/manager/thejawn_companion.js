@@ -2788,10 +2788,15 @@ function thejawnSuggestionsRender() {
 			for (var j = 0; j < actions.length; j++) {
 				var act = actions[j] || {};
 				if (!act.id) { continue; }
-				box.append($('<button type="button" class="thejawn_suggestion_action"></button>')
+				var actLabel = thejawnSuggestionsT(String(act.label || act.id));
+				var actionButton = $('<button type="button" class="thejawn_suggestion_action"></button>')
 					.attr('data-suggestion-id', String(row.id || ''))
 					.attr('data-suggestion-op', String(act.id))
-					.text(thejawnSuggestionsT(String(act.label || act.id))));
+					.attr('hint', actLabel)
+					.attr('aria-label', actLabel)
+					.text(actLabel);
+				if (act.app) { actionButton.attr('data-suggestion-app', String(act.app)); }
+				box.append(actionButton);
 			}
 			card.append(box);
 		}
@@ -2826,6 +2831,7 @@ $(document).on('click', '.thejawn_suggestion_action', function (e) {
 	var panel = thejawnSuggestionsPanel();
 	var id = button.attr('data-suggestion-id') || '';
 	var op = button.attr('data-suggestion-op') || '';
+	var app = button.attr('data-suggestion-app') || '';
 	if (!id || !op) { return; }
 	button.prop('disabled', true);
 	panel.find('.thejawn_suggestions_status').text(thejawnSuggestionsT('Working…'));
@@ -2833,16 +2839,22 @@ $(document).on('click', '.thejawn_suggestion_action', function (e) {
 		url: '/manager/accessibility/suggestions/act',
 		type: 'POST',
 		dataType: 'json',
-		data: { id: id, op: op },
+		data: { id: id, op: op, app: app },
 		success: function (r) {
 			button.prop('disabled', false);
 			if (!r || r.ok === 0) {
 				panel.find('.thejawn_suggestions_status').text((r && r.error) || thejawnSuggestionsT('That action could not be completed.'));
 				return;
 			}
-			var next = r.suggestions || { count: 0, suggestions: [] };
-			thejawnSuggestionsApply(next);
-			panel.find('.thejawn_suggestions_status').text(op === 'record' ? thejawnSuggestionsT('Recorded.') : '');
+			if (r.suggestions) { thejawnSuggestionsApply(r.suggestions); }
+			var done = '';
+			if (op === 'record') { done = thejawnSuggestionsT('Recorded.'); }
+			else if (op === 'note' || op === 'save_app' || op === 'save_note') { done = thejawnSuggestionsT('Saved.'); }
+			else if (op === 'speak') { done = thejawnSuggestionsT('Reading aloud.'); }
+			else if (op === 'translate') {
+				done = r.translation ? (thejawnSuggestionsT('Translation:') + ' ' + String(r.translation)) : thejawnSuggestionsT('Translated.');
+			}
+			panel.find('.thejawn_suggestions_status').text(done);
 		},
 		error: function () {
 			button.prop('disabled', false);

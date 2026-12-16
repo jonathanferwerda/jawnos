@@ -795,11 +795,17 @@ sub action_19441 {
 			$installed_apps = $got->{'result'}->{'apps'};
 		}
 	}
+	my $linux_supported = &subs::accessibility_linux_supported() ? 1 : 0;
+	my $linux_status = ($linux_supported && $machine_type ne 'mobile')
+		? &subs::accessibility_linux_status({ device => $self, timeout => 3 })
+		: {};
 	$c->render(
 		template      => 'configure/accessibility_list',
 		machine_type  => $machine_type,
 		self_signatorial => $self,
 		installed_apps => $installed_apps,
+		linux_supported => $linux_supported,
+		linux_status => $linux_status,
 	);
 }
 
@@ -813,6 +819,14 @@ sub action_19442 {
 	unless (ref $decoded eq 'HASH') {
 		return $c->render(json => { ok => 0, error => &subs::ui('The accessibility settings were not valid JSON.') });
 	}
+	my $assist_raw = $c->param('assist');
+	my $assist_input;
+	if (defined $assist_raw && (ref $assist_raw || length $assist_raw)) {
+		$assist_input = ref $assist_raw eq 'HASH' ? $assist_raw : eval { decode_json($assist_raw) };
+		unless (ref $assist_input eq 'HASH') {
+			return $c->render(json => { ok => 0, error => &subs::ui('The assistive display settings were not valid JSON.') });
+		}
+	}
 	my $saved = &subs::accessibility_apply({
 		device      => $target,
 		config      => $decoded,
@@ -821,9 +835,22 @@ sub action_19442 {
 	unless ($saved->{'ok'}) {
 		return $c->render(json => { ok => 0, error => $saved->{'error'} });
 	}
+	my $assist_saved;
+	if ($assist_input) {
+		my $assist_result = &subs::accessibility_assist_apply({
+			device      => $target,
+			assist      => $assist_input,
+			change_time => $c->param('change_time'),
+		});
+		unless ($assist_result->{'ok'}) {
+			return $c->render(json => { ok => 0, error => $assist_result->{'error'} });
+		}
+		$assist_saved = $assist_result->{'assist'};
+	}
 	&subs::log_writer('accessibility save: sig=' . substr($self, 0, 8)
 		. ' device=' . substr($target, 0, 8)
-		. ' apps=' . scalar(@{ $saved->{'saved'}->{'apps'} || [] }));
+		. ' apps=' . scalar(@{ $saved->{'saved'}->{'apps'} || [] })
+		. ' read_aloud=' . ($saved->{'saved'}->{'read_aloud'} ? 1 : 0));
 
 	my $machine_type = &subs::device_setter();
 	my %answer = (
@@ -831,6 +858,7 @@ sub action_19442 {
 		device => $target,
 		saved  => $saved->{'saved'},
 	);
+	$answer{'assist'} = $assist_saved if $assist_saved;
 	if ($target eq $self && $machine_type eq 'mobile') {
 		$answer{'bridge'} = &subs::accessibility_bridge_call(
 			'accessibility.set',
@@ -855,6 +883,7 @@ sub action_19442 {
 				relay_from         => $self,
 				relay_id           => $relay_id,
 			);
+			$relay{'assist'} = encode_json($assist_saved) if $assist_saved;
 			eval { &subs::subprocessor(sub {
 				Mojo::IOLoop->reset;
 				&subs::remote_relay_request($c, {
@@ -890,6 +919,14 @@ sub action_19443 {
 	unless (ref $decoded eq 'HASH') {
 		return $c->render(json => { ok => 0, error => &subs::ui('The accessibility settings were not valid JSON.') });
 	}
+	my $assist_raw = $c->param('assist');
+	my $assist_input;
+	if (defined $assist_raw && (ref $assist_raw || length $assist_raw)) {
+		$assist_input = ref $assist_raw eq 'HASH' ? $assist_raw : eval { decode_json($assist_raw) };
+		unless (ref $assist_input eq 'HASH') {
+			return $c->render(json => { ok => 0, error => &subs::ui('The assistive display settings were not valid JSON.') });
+		}
+	}
 	my $saved = &subs::accessibility_apply({
 		device      => $target,
 		config      => $decoded,
@@ -902,11 +939,21 @@ sub action_19443 {
 	unless ($saved->{'ok'}) {
 		return $c->render(json => { ok => 0, error => $saved->{'error'} });
 	}
+	my $assist_saved;
+	if ($assist_input) {
+		my $assist_result = &subs::accessibility_assist_apply({
+			device      => $target,
+			assist      => $assist_input,
+			change_time => $c->param('change_time'),
+		});
+		$assist_saved = $assist_result->{'assist'} if $assist_result->{'ok'};
+	}
 	my %answer = (
 		ok     => 1,
 		device => $target,
 		saved  => $saved->{'saved'},
 	);
+	$answer{'assist'} = $assist_saved if $assist_saved;
 	if ($target eq $self && &subs::device_setter() eq 'mobile') {
 		$answer{'bridge'} = &subs::accessibility_bridge_call(
 			'accessibility.set',
@@ -935,15 +982,30 @@ sub action_19444 {
 		});
 	};
 	if ($target eq $self) {
-		return $not_built->() unless &subs::device_setter() eq 'mobile';
-		my %args = ();
-		$args{'package'} = $package if length $package;
-		$args{'screenshot'} = 1 if $screenshot;
-		my $bridge = &subs::accessibility_bridge_call('accessibility.probe', \%args, 8);
-		unless ($bridge->{'ok'}) {
-			return $c->render(json => { ok => 0, error => $bridge->{'error'} });
+		if (&subs::device_setter() eq 'mobile') {
+			my %args = ();
+			$args{'package'} = $package if length $package;
+			$args{'screenshot'} = 1 if $screenshot;
+			my $bridge = &subs::accessibility_bridge_call('accessibility.probe', \%args, 8);
+			unless ($bridge->{'ok'}) {
+				return $c->render(json => { ok => 0, error => $bridge->{'error'} });
+			}
+			return $c->render(json => { ok => 1, probe => $bridge->{'result'} || {} });
 		}
-		return $c->render(json => { ok => 1, probe => $bridge->{'result'} || {} });
+		if (&subs::accessibility_linux_supported()) {
+			my %args = ( device => $self, timeout => 8 );
+			$args{'package'} = $package if length $package;
+			my $probe = &subs::accessibility_linux_probe(\%args);
+			unless ($probe->{'ok'}) {
+				return $c->render(json => {
+					ok    => 0,
+					error => $probe->{'error'} || &subs::ui('The Linux accessibility service did not answer.'),
+					probe => $probe,
+				});
+			}
+			return $c->render(json => { ok => 1, probe => $probe });
+		}
+		return $not_built->();
 	}
 	if (($c->param('remoted') || '') eq 'yes') {
 		return $c->render(json => { ok => 0, error => &subs::ui('That probe was already relayed.') });
@@ -952,9 +1014,8 @@ sub action_19444 {
 	unless ($rm && length($rm->{'uuid'} || '')) {
 		return $c->render(json => { ok => 0, error => &subs::ui('That machine is not on the roster.') });
 	}
-	if (defined $rm->{'device'} && length $rm->{'device'} && $rm->{'device'} ne 'mobile') {
-		return $not_built->();
-	}
+	# A peer's own action answers "not built" when that machine has no
+	# accessibility service, so a Linux computer or server can be probed too.
 	my %params = (
 		device             => $target,
 		source_signatorial => $self,
@@ -995,6 +1056,67 @@ sub action_19445 {
 		return $c->render(json => { ok => 0, error => $bridge->{'error'} });
 	}
 	$c->render(json => { ok => 1, result => $bridge->{'result'} || {} });
+}
+
+# POST /manager/configure/accessibility/read_aloud
+#
+# Read selected text or the phone's current screen aloud through the house
+# voice. Explicit text is spoken directly; otherwise the phone's accessibility
+# service is asked for a recent selection snapshot, then the active screen. No
+# screen text is logged. Another machine is relayed the same route over the
+# signed peer rail.
+sub action_19446 {
+	my $c = shift;
+	my $self = &subs::signatorial_designer() || '';
+	my $target = $c->param('device') || $self;
+	my $text = $c->param('text') // '';
+	$text =~ s/^\s+|\s+$//g;
+	if ($target eq $self) {
+		my $config = &subs::accessibility_for($target);
+		unless ($config->{'read_aloud'}) {
+			return $c->render(json => {
+				ok    => 0,
+				error => &subs::ui('Turn Read aloud on and Save this machine first.'),
+			});
+		}
+		my $is_mobile = &subs::device_setter() eq 'mobile';
+		my $res = &subs::accessibility_read_aloud({
+			device => $target,
+			text   => $text,
+			bridge => $is_mobile ? 1 : 0,
+		});
+		if ($res->{'ok'}) {
+			&subs::log_writer('accessibility read aloud: device=' . substr($target, 0, 8)
+				. ' source=' . ($res->{'source'} || '')
+				. ' chars=' . ($res->{'chars'} || 0));
+		}
+		return $c->render(json => $res);
+	}
+	if (($c->param('remoted') || '') eq 'yes') {
+		return $c->render(json => { ok => 0, error => &subs::ui('That read aloud request was already relayed.') });
+	}
+	my $rm = eval { &subs::db_select('remote_machines', undef, { signatorial => $target })->hashes->[0] };
+	unless ($rm && length($rm->{'uuid'} || '')) {
+		return $c->render(json => { ok => 0, error => &subs::ui('That machine is not on the roster.') });
+	}
+	my %params = (
+		device             => $target,
+		source_signatorial => $self,
+	);
+	$params{'text'} = $text if length $text;
+	my $body = eval {
+		&subs::remote_relay_request($c, {
+			override    => 'manual',
+			url         => '/manager/configure/accessibility/read_aloud',
+			params      => \%params,
+			type        => 'post',
+			remote_uuid => $rm->{'uuid'},
+		});
+	};
+	my $answer = eval { decode_json($body // '') };
+	return $c->render(json => ref $answer eq 'HASH'
+		? $answer
+		: { ok => 0, error => &subs::ui('That machine did not answer.') });
 }
 
 # POST /manager/configure/utility_batch_group/save

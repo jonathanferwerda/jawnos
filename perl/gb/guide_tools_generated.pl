@@ -440,7 +440,7 @@ our @guide_tools_generated = (
 	},
 	{
 		name => 'store_query',
-		desc => 'answer a store question from the Store read the way the panels show it: the open register orders and their totals, catalogue items and prices, what the till sold in a period and its breakdowns by item, customer or payment, who is on shift and what the drawer should hold, customers and their documents, quotes, catalogue categories, the floor plan and its taken seats, and the store printers. Set ',
+		desc => 'answer a store question from the Store read the way the panels show it: the open register orders and their totals, catalogue items and prices, what the till sold in a period and its breakdowns by item, customer or payment, who is on shift and what the drawer should hold, customers and their documents, quotes, catalogue categories, the floor plan and its taken seats, and the store printers. Set "mode" to open (the open orders, optionally one named in "order"), find (items matching "search" or "q", optionally one "type"), item (one named item: its price and kind), sales (sales in "period", default today), breakdown (sales grouped by "group": item, customer or payment), shifts (who opened a till in "period"), shift (the open till\'s drawer report), customers (customers matching "customer"), customer (one customer\'s documents, totals, paid and balance), quotes, quote (one quote by "uuid" or for a "customer", with its lines), categories, floor (seats and which are taken), printers, or counts (open orders, sales in "period" and open tills). Ringing an item up and completing a sale stay with the store app actions, staged for confirmation. It never guesses an item, a price, a customer or an order',
 		example => '{"action":"store_query","mode":"sales","period":"today"}',
 		args => {
 			'category' => 'product',
@@ -976,6 +976,25 @@ our @guide_tools_generated = (
 			'app' => 'music',
 			'context' => 'the page on screen',
 			'question' => 'how does the music seek control work?',
+		},
+	},
+	{
+		name => 'screen_context',
+		desc => 'read what is on the phone\'s active screen through the Android accessibility service: the package, window title and visible text, read on demand for this answer only and never saved to the turn record, notes or logs. Use it for "what am I looking at?" or "what\'s on my screen?"; if the service or bridge is unavailable, or the app is blocked, say so plainly',
+		example => '{"action":"screen_context"}',
+		args => {
+			'package' => 'the phone app package, optional',
+		},
+	},
+	{
+		name => 'accessibility_action',
+		desc => 'act on the phone\'s screen through the Android accessibility service. Set "do" to click (needs resource_id from screen_context), set_text (needs text, optionally resource_id), scroll_forward, scroll_backward, back, home or recents. Every action is proposed for the person\'s confirmation before it runs, and says so when the service, bridge or target is unavailable',
+		example => '{"action":"accessibility_action","do":"click","resource_id":"n12"}',
+		args => {
+			'direction' => 'scroll direction, optional',
+			'do' => 'click, set_text, scroll_forward, scroll_backward, back, home or recents',
+			'resource_id' => 'the screen node id from screen_context',
+			'text' => 'the text to type',
 		},
 	},
 	{

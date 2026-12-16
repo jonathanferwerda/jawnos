@@ -6931,3 +6931,59 @@ select.model_picker_native { display:none !important; }
 	border-color: #c0392b !important;
 	box-shadow: 0 0 0 2px rgba(192, 57, 43, .22);
 }
+
+/* ---- assistive display preferences (Configure -> Accessibility) ----------
+   Scoped to the Manager desk by body data attributes. Text presets ride the
+   same root tokens a theme uses; high contrast overrides the derived palette
+   and focus ring; reduced motion slows transitions and animations without
+   removing layout or feedback. Normal/Off writes no rule, so the desk returns
+   to its theme unchanged. */
+body[data-assist-text="large"] {
+	--jawnos-font-size: 18px;
+	--jawnos-heading-size: 26px;
+	--jawnos-small-size: 14.5px;
+}
+body[data-assist-text="larger"] {
+	--jawnos-font-size: 20px;
+	--jawnos-heading-size: 29px;
+	--jawnos-small-size: 16px;
+}
+body[data-assist-contrast="high"] {
+	background-color: #ffffff !important;
+	--panel: #ffffff !important;
+	--panel-2: #f4f4f4 !important;
+	--window: #ffffff !important;
+	--line: #1b1b1b !important;
+	--ink: #000000 !important;
+	--ink-muted: #262626 !important;
+	--accent: #005fcc !important;
+	--accent-line: #003f8f !important;
+	--accent-soft: #dbeafe !important;
+	--accent-ink: #ffffff !important;
+}
+body.dark_theme[data-assist-contrast="high"] {
+	background-color: #000000 !important;
+	--panel: #000000 !important;
+	--panel-2: #111111 !important;
+	--window: #000000 !important;
+	--line: #ffffff !important;
+	--ink: #ffffff !important;
+	--ink-muted: #e8e8e8 !important;
+	--accent: #ffd84d !important;
+	--accent-line: #ffea8a !important;
+	--accent-soft: #333300 !important;
+	--accent-ink: #000000 !important;
+}
+body[data-assist-contrast="high"] :focus-visible {
+	outline: 3px solid var(--accent, #005fcc) !important;
+	outline-offset: 2px !important;
+}
+body[data-assist-motion="on"] *,
+body[data-assist-motion="on"] *::before,
+body[data-assist-motion="on"] *::after {
+	animation-duration: 0.001ms !important;
+	animation-iteration-count: 1 !important;
+	transition-duration: 0.001ms !important;
+	scroll-behavior: auto !important;
+}
+body[data-assist-motion="on"] .jawnos_emerge_ghost { display: none !important; }

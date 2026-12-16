@@ -1127,24 +1127,44 @@ sub accessibility_ledger_check {
 	my $text = $arg->{'text'};
 	my $snapshot_at = $arg->{'snapshot_at'};
 	unless (defined $text && length $text) {
-		my $bridge = &subs::accessibility_bridge_call('accessibility.snapshot', { package => $package, mode => 'ledger' }, 5);
-		return { ok => 0, error => $bridge->{'error'} || 'Android bridge did not answer' } unless $bridge->{'ok'};
-		my $snap = ref $bridge->{'result'} eq 'HASH' ? $bridge->{'result'}->{'snapshot'} : undef;
-		return { ok => 0, error => 'No Libro screen snapshot yet.' } unless ref $snap eq 'HASH' && length($snap->{'text'} || '');
-		$text = $snap->{'text'};
-		$snapshot_at = $snap->{'at'} unless defined $snapshot_at;
-		$package = $snap->{'package'} if defined $snap->{'package'} && length $snap->{'package'};
+		if (&subs::device_setter() ne 'mobile' && &subs::accessibility_linux_supported()) {
+			my %lopts = ( app_mode => 'ledger' );
+			$lopts{'package'} = $package if length $package && $package ne 'ca.libro.android';
+			my $linux = &subs::accessibility_linux_snapshot(\%lopts);
+			return { ok => 0, error => $linux->{'error'} || 'Linux accessibility service did not answer' } unless $linux->{'ok'};
+			return { ok => 0, error => 'No Libro screen snapshot yet.' } unless length($linux->{'text'} || '');
+			$text = $linux->{'text'};
+			$snapshot_at = $linux->{'at'} unless defined $snapshot_at;
+			$package = $linux->{'package'} if defined $linux->{'package'} && length $linux->{'package'};
+		}
+		else {
+			my $bridge = &subs::accessibility_bridge_call('accessibility.snapshot', { package => $package, mode => 'ledger' }, 5);
+			return { ok => 0, error => $bridge->{'error'} || 'Android bridge did not answer' } unless $bridge->{'ok'};
+			my $snap = ref $bridge->{'result'} eq 'HASH' ? $bridge->{'result'}->{'snapshot'} : undef;
+			my $bridge_libro = ($package =~ /^ca\.libro(?:\.|$)/i) ? 1 : 0;
+			return { ok => 0, error => ($bridge_libro ? 'No Libro screen snapshot yet.' : 'No screen snapshot yet.') }
+				unless ref $snap eq 'HASH' && length($snap->{'text'} || '');
+			$text = $snap->{'text'};
+			$snapshot_at = $snap->{'at'} unless defined $snapshot_at;
+			$package = $snap->{'package'} if defined $snap->{'package'} && length $snap->{'package'};
+		}
 	}
-	my ($lines, $file_balance) = &subs::accessibility_libro_lines($text);
-	unless (ref $lines eq 'ARRAY' && scalar @{$lines}) {
-		return { ok => 0, error => 'No dated transaction lines were found on the Libro screen.' };
-	}
+	my $use_libro = ($package =~ /^ca\.libro(?:\.|$)/i) ? 1 : 0;
 	my $cfg = &subs::accessibility_for(&subs::signatorial_designer());
 	my ($entry) = grep { ref $_ eq 'HASH' && ($_->{'package'} || '') eq $package } @{ $cfg->{'apps'} || [] };
-	$entry ||= { package => $package, label => 'Libro', mode => 'ledger' };
+	$entry ||= { package => $package, label => ($use_libro ? 'Libro' : $package), mode => 'ledger' };
+	my ($lines, $file_balance) = $use_libro
+		? &subs::accessibility_libro_lines($text)
+		: &subs::accessibility_generic_lines($text);
+	unless (ref $lines eq 'ARRAY' && scalar @{$lines}) {
+		return { ok => 0, error => ($use_libro
+			? 'No dated transaction lines were found on the Libro screen.'
+			: 'No dated transaction lines were found on the screen.') };
+	}
 	my $account = $arg->{'account'} || &subs::accessibility_account_for($entry);
 	return { ok => 0, error => 'No ledger account matches this app.' } unless defined $account && length $account;
-	my $result = &bank_reconcile_result($account, $lines, 'libro-screen', $file_balance, undef, undef);
+	my $screen_name = $use_libro ? 'Libro' : ($entry->{'label'} || $entry->{'package'} || 'screen');
+	my $result = &bank_reconcile_result($account, $lines, ($use_libro ? 'libro-screen' : 'screen'), $file_balance, undef, undef);
 	my $now = &subs::rightNow();
 	my @suggestions;
 	foreach my $line ( @{ $result->{'lines'} || [] } ) {
@@ -1161,6 +1181,7 @@ sub accessibility_ledger_check {
 		push @suggestions, {
 			id       => $id,
 			kind     => 'record_line',
+			package  => $package,
 			account  => $account,
 			title    => $title,
 			detail   => $detail,
@@ -1183,11 +1204,12 @@ sub accessibility_ledger_check {
 		my $amount = ($row->{'total'} || 0) + 0;
 		next if abs($amount) < 0.005;
 		my $id = 'led:' . &subs::md5_sum(join '|', $account, $row->{'uuid'} || '', $amount);
-		my $title = 'On ledger, not on Libro: ' . ($row->{'vendor'} || $row->{'item'} || $row->{'app'} || 'transaction');
+		my $title = 'On ledger, not on ' . $screen_name . ': ' . ($row->{'vendor'} || $row->{'item'} || $row->{'app'} || 'transaction');
 		$title = substr($title, 0, 180);
 		push @suggestions, {
 			id       => $id,
 			kind     => 'ledger_only',
+			package  => $package,
 			account  => $account,
 			title    => $title,
 			detail   => sprintf('%s %.2f · %s', ($amount < 0 ? '-' : '+'), abs($amount), $row->{'movement'} || ''),
@@ -1201,8 +1223,9 @@ sub accessibility_ledger_check {
 		push @suggestions, {
 			id      => 'bal:' . &subs::md5_sum(join '|', $account, $delta, $file_balance || ''),
 			kind    => 'balance_delta',
+			package => $package,
 			account => $account,
-			title   => sprintf('Libro shows $%.2f; ledger is $%.2f', $file_balance || 0, $result->{'ledger_balance'} || 0),
+			title   => sprintf('%s shows $%.2f; ledger is $%.2f', $screen_name, $file_balance || 0, $result->{'ledger_balance'} || 0),
 			detail  => sprintf('Difference: $%.2f', $delta),
 			actions => [ { id => 'dismiss', label => 'Dismiss' } ],
 		};
@@ -1225,7 +1248,7 @@ sub accessibility_ledger_check {
 		count             => scalar @suggestions,
 		suggestions       => \@suggestions,
 	};
-	&subs::accessibility_suggestions_write($payload);
+	&subs::accessibility_suggestions_write($payload) unless $arg->{'no_write'};
 	&subs::log_writer('accessibility ledger check: account=' . $account
 		. ' lines=' . scalar(@{$lines})
 		. ' matched=' . ($result->{'matched_count'} || 0)
@@ -1246,9 +1269,12 @@ sub accessibility_suggestions_act {
 	my @suggestions = @{ ref $payload->{'suggestions'} eq 'ARRAY' ? $payload->{'suggestions'} : [] };
 	my ($found) = grep { ref $_ eq 'HASH' && (($_->{'id'} || '') eq $id) } @suggestions;
 	unless ($found) { return { ok => 0, error => 'That suggestion is no longer current.' }; }
+	my $kind = $found->{'kind'} || '';
 	my $recorded = 0;
+	my $remove = 1;
+	my %extra;
 	if ($op eq 'record') {
-		unless (($found->{'kind'} || '') eq 'record_line') {
+		unless ($kind eq 'record_line') {
 			return { ok => 0, error => 'That suggestion cannot be recorded.' };
 		}
 		my $line = ref $found->{'line'} eq 'HASH' ? $found->{'line'} : {};
@@ -1273,15 +1299,69 @@ sub accessibility_suggestions_act {
 		} ]);
 		$recorded = ref $apply eq 'HASH' ? ($apply->{'recorded'} || 0) : 0;
 	}
+	elsif ($kind eq 'selection') {
+		if ($op eq 'note' || $op eq 'save_app') {
+			my $app = $arg->{'app'};
+			$app = $found->{'app'} if ($op eq 'save_app' && (!defined $app || !length $app));
+			$app = '' if $op eq 'note' && !defined $app;
+			my $res = &accessibility_selection_act($op, {
+				text => $found->{'text'},
+				app  => $app,
+				to   => $arg->{'to'},
+				id   => $id,
+			});
+			return { %{$res}, suggestions => $payload } unless $res->{'ok'};
+			$extra{'saved'} = 1;
+			$extra{'note_uuid'} = $res->{'note_uuid'} if defined $res->{'note_uuid'};
+			$extra{'appt_uuid'} = $res->{'appt_uuid'} if defined $res->{'appt_uuid'};
+		}
+		elsif ($op eq 'translate' || $op eq 'speak') {
+			my $res = &accessibility_selection_act($op, {
+				text => $found->{'text'},
+				to   => $arg->{'to'},
+				voice => $arg->{'voice'},
+				id   => $id,
+			});
+			return { %{$res}, suggestions => $payload } unless $res->{'ok'};
+			$extra{'translated'} = 1 if $op eq 'translate';
+			$extra{'spoke'} = 1 if $op eq 'speak';
+			$extra{'translation'} = $res->{'translation'} if defined $res->{'translation'};
+			$extra{'to'} = $res->{'to'} if defined $res->{'to'};
+			$remove = 0;
+		}
+		elsif ($op ne 'dismiss') {
+			return { ok => 0, error => 'Unknown suggestion action.' };
+		}
+	}
+	elsif ($kind eq 'transcript') {
+		if ($op eq 'save_note' || $op eq 'save_app') {
+			my $app = $op eq 'save_note' ? 'notes' : ($arg->{'app'} // $found->{'app'} // '');
+			my $res = &accessibility_transcript_save({
+				package => $found->{'package'},
+				app     => $app,
+				text    => (defined $arg->{'text'} && length $arg->{'text'}) ? $arg->{'text'} : $found->{'text'},
+				id      => $id,
+			});
+			return { %{$res}, suggestions => $payload } unless $res->{'ok'};
+			$extra{'saved'} = 1;
+			$extra{'note_uuid'} = $res->{'note_uuid'} if defined $res->{'note_uuid'};
+			$extra{'appt_uuid'} = $res->{'appt_uuid'} if defined $res->{'appt_uuid'};
+		}
+		elsif ($op ne 'dismiss') {
+			return { ok => 0, error => 'Unknown suggestion action.' };
+		}
+	}
 	elsif ($op ne 'dismiss') {
 		return { ok => 0, error => 'Unknown suggestion action.' };
 	}
-	@suggestions = grep { ref $_ eq 'HASH' && (($_->{'id'} || '') ne $id) } @suggestions;
+	if ($remove) {
+		@suggestions = grep { ref $_ eq 'HASH' && (($_->{'id'} || '') ne $id) } @suggestions;
+	}
 	$payload->{'suggestions'} = \@suggestions;
 	$payload->{'count'} = scalar @suggestions;
 	$payload->{'at'} = &subs::rightNow();
-	&subs::accessibility_suggestions_write($payload);
-	return { ok => 1, recorded => $recorded, dismissed => ($op eq 'dismiss' ? 1 : 0), suggestions => $payload };
+	&subs::accessibility_suggestions_write($payload) if $remove;
+	return { ok => 1, recorded => $recorded, dismissed => ($op eq 'dismiss' ? 1 : 0), %extra, suggestions => $payload };
 }
 
 # Write the decisions of a reconciliation: each line left on Record becomes a
@@ -1454,6 +1534,303 @@ sub accounting_receivables {
 	}
 	@{$returner->{'rows'}} = sort { $b->{'age'} <=> $a->{'age'} } @{$returner->{'rows'}};
 	return $returner;
+}
+
+
+# --- Accessibility selection and transcript actions -------------------------
+# Save text through the Notes app's own route actions: action_24950 creates the
+# note row, and action_24989 turns that note into a note-type appointment in a
+# chosen app when an app other than notes is named. The bridge only passes
+# params and captures the JSON each action renders.
+sub accessibility_save_text {
+	my ($text, $app, $c) = @_;
+	$text = &subs::accessibility_selection_text($text);
+	return { ok => 0, error => 'Nothing is selected.' } unless length $text;
+	require JawnOS::AccessibilityBridge unless defined &JawnOS::AccessibilityBridge::call_action;
+	my $note = eval {
+		JawnOS::AccessibilityBridge->call_action('action_24950', { text => $text, category => '', status => '' });
+	} || {};
+	return { ok => 0, error => 'The note could not be saved.' }
+		unless ref $note eq 'HASH' && length($note->{'uuid'} || '');
+	my $uuid = $note->{'uuid'};
+	my $out = { ok => 1, uuid => $uuid, note_uuid => $uuid, app => 'notes', text => $text };
+	my $target = defined $app && !ref $app ? $app : '';
+	$target =~ s/^\s+|\s+$//g;
+	if (length $target && lc($target) ne 'notes') {
+		my $app_name = &subs::unformat_name($target);
+		my $appt = eval {
+			JawnOS::AccessibilityBridge->call_action('action_24989', { uuid => $uuid, app => $app_name, appt_uuid => '' });
+		} || {};
+		if (ref $appt eq 'HASH' && length($appt->{'uuid'} || '')) {
+			$out->{'app'} = $app_name;
+			$out->{'appt_uuid'} = $appt->{'uuid'};
+			$out->{'appointment_created'} = $appt->{'created'} ? 1 : 0;
+		}
+		else {
+			$out->{'ok'} = 0;
+			$out->{'app'} = $app_name;
+			$out->{'error'} = 'The note was saved, but the appointment could not be created.';
+		}
+	}
+	return $out;
+}
+
+# Read the latest snapshot for a tracked selection app. A caller may name a
+# package or let the first tracked selection app answer.
+sub accessibility_selection_snapshot {
+	my ($arg) = @_;
+	$arg = {} unless ref $arg eq 'HASH';
+	my $package = $arg->{'package'} || '';
+	my $cfg = eval { &subs::accessibility_for(&subs::signatorial_designer()) } || {};
+	my @apps = grep { ref $_ eq 'HASH' && length($_->{'package'} || '') } @{ $cfg->{'apps'} || [] };
+	my ($entry) = grep { ($_->{'package'} || '') eq $package } @apps;
+	if (!length $package) {
+		($entry) = grep { ($_->{'mode'} || '') eq 'selection' } @apps;
+		$package = $entry->{'package'} if $entry;
+		$entry ||= { package => $package, label => $package, mode => 'selection' };
+	}
+	return { ok => 0, error => 'No selection app is tracked.' } unless length $package;
+	my $bridge = &subs::accessibility_bridge_call('accessibility.snapshot', { package => $package, mode => 'selection' }, 5);
+	return { ok => 0, error => $bridge->{'error'} || 'Android bridge did not answer' } unless $bridge->{'ok'};
+	my $snap = ref $bridge->{'result'} eq 'HASH' ? $bridge->{'result'}->{'snapshot'} : undef;
+	return { ok => 0, error => 'No selection snapshot yet.' }
+		unless ref $snap eq 'HASH' && length($snap->{'text'} || '');
+	my $snap_pkg = (defined $snap->{'package'} && length $snap->{'package'}) ? $snap->{'package'} : $package;
+	$entry ||= { package => $snap_pkg, label => ($snap->{'label'} || $snap_pkg), mode => 'selection' };
+	return {
+		ok          => 1,
+		text        => $snap->{'text'},
+		package     => $snap_pkg,
+		label       => ($snap->{'label'} || $entry->{'label'} || $snap_pkg),
+		snapshot_at => (($snap->{'at'} || 0) + 0),
+		entry       => $entry,
+	};
+}
+
+# Act on selected/picked text. Read-only until called: note/save_app saves it
+# through the Notes routes, translate asks the existing on-demand translator,
+# speak uses the existing speech helper. The text may be supplied (tests or a
+# caller that already holds it) or read from the tracked app's latest snapshot.
+sub accessibility_selection_act {
+	my ($op, $arg) = @_;
+	$op = '' unless defined $op && !ref $op;
+	$arg = {} unless ref $arg eq 'HASH';
+	my $text = $arg->{'text'};
+	my $package = $arg->{'package'} || '';
+	if (!defined $text || !length $text) {
+		my $snap = &accessibility_selection_snapshot({ package => $package });
+		return $snap unless $snap->{'ok'};
+		$text = $snap->{'text'};
+		$package = $snap->{'package'} unless length $package;
+	}
+	$text = &subs::accessibility_selection_text($text);
+	return { ok => 0, error => 'Nothing is selected.' } unless length $text;
+	if ($op eq 'note' || $op eq 'save_app') {
+		my $app = defined $arg->{'app'} && !ref $arg->{'app'} ? $arg->{'app'} : '';
+		my $res = &accessibility_save_text($text, $app);
+		return $res unless $res->{'ok'};
+		return { %{$res}, package => $package, selection => $text };
+	}
+	if ($op eq 'translate') {
+		my $to = $arg->{'to'};
+		$to = &subs::language() unless defined $to && !ref $to && length $to;
+		my $res = eval { &subs::translate_engine({ to => $to, text => $text }) } || {};
+		return { ok => 0, error => (ref $res eq 'HASH' && $res->{'error'}) ? $res->{'error'} : 'I could not translate that.' }
+			unless ref $res eq 'HASH' && $res->{'ok'};
+		my $out = $res->{'translation'};
+		$out = $res->{'translations'}->{$text}
+			if (!defined $out || !length $out) && ref $res->{'translations'} eq 'HASH';
+		$out = '' unless defined $out;
+		return { ok => 0, error => 'I could not translate that.' } unless length $out;
+		my $to_name = $res->{'to'};
+		$to_name = (ref $to_name eq 'HASH') ? ($to_name->{'name'} || $to_name->{'code'} || $to) : $to_name;
+		return { ok => 1, translation => $out, to => $to_name, package => $package, selection => $text };
+	}
+	if ($op eq 'speak') {
+		my $say_text = length($text) > 4000 ? substr($text, 0, 4000) : $text;
+		my $voice = $arg->{'voice'};
+		$voice = undef unless defined $voice && !ref $voice && length $voice;
+		my $ok = eval { &subs::say_it($say_text, $voice); 1 } ? 1 : 0;
+		return { ok => 0, error => 'I could not read that aloud.' } unless $ok;
+		return { ok => 1, spoke => 1, chars => length($say_text), package => $package, selection => $text };
+	}
+	if ($op eq 'dismiss') {
+		return { ok => 1, dismissed => 1, package => $package };
+	}
+	return { ok => 0, error => 'Unknown selection action.' };
+}
+
+# Build the quiet companion suggestion for a changed selection snapshot. It is
+# only a card with action buttons; nothing is saved, translated or spoken until
+# the person presses one (or acts through the Accessibility pill).
+sub accessibility_selection_offer {
+	my ($arg) = @_;
+	$arg = {} unless ref $arg eq 'HASH';
+	my $text = &subs::accessibility_selection_text($arg->{'text'});
+	return { ok => 0, error => 'Nothing is selected.' } unless length $text;
+	my $package = $arg->{'package'} || '';
+	my $entry = ref $arg->{'entry'} eq 'HASH' ? $arg->{'entry'} : {};
+	my $label = $arg->{'label'} || $entry->{'label'} || $entry->{'package'} || $package || 'app';
+	my $target = &subs::unformat_name($label);
+	my $stored = length($text) > 8000 ? substr($text, 0, 8000) : $text;
+	my $preview = $stored;
+	$preview =~ s/\s+/ /g;
+	$preview =~ s/^\s+|\s+$//g;
+	$preview = substr($preview, 0, 160) . (length($preview) > 160 ? '…' : '');
+	my @actions = ( { id => 'note', label => 'Save to Notes' } );
+	push @actions, { id => 'save_app', label => 'Save to app', app => $target }
+		if length $target && $target ne 'notes';
+	push @actions,
+		{ id => 'translate', label => 'Translate' },
+		{ id => 'speak', label => 'Read aloud' },
+		{ id => 'dismiss', label => 'Dismiss' };
+	return {
+		ok => 1,
+		suggestion => {
+			id      => 'sel:' . &subs::md5_sum($package),
+			kind    => 'selection',
+			package => $package,
+			app     => $target,
+			label   => $label,
+			title   => 'Selection: ' . ($preview || 'selected text'),
+			detail  => 'Selected text from ' . $label,
+			text    => $stored,
+			actions => \@actions,
+		},
+	};
+}
+
+# Ingest one changed snapshot for a transcript app: diff against the last
+# snapshot, append only new clean lines to the stored transcript, cap it, and
+# offer a save suggestion when lines were added. The state keeps both the last
+# raw snapshot and the captured transcript so a later snapshot never duplicates
+# lines already captured.
+sub accessibility_transcript_ingest {
+	my ($arg) = @_;
+	$arg = {} unless ref $arg eq 'HASH';
+	my $text = &subs::accessibility_selection_text($arg->{'text'});
+	my $package = $arg->{'package'} || '';
+	return { ok => 0, error => 'No transcript app is tracked.' } unless length $package;
+	return { ok => 0, error => 'No screen text yet.' } unless length $text;
+	my $state_key = 'transcript_state_' . &subs::md5_sum($package);
+	my $raw = eval { &subs::setting_grabber({ app => 'accessibility', setting => $state_key }) };
+	my $state = {};
+	if (defined $raw && !ref $raw && length $raw) {
+		my $decoded = eval { decode_json($raw) };
+		$state = $decoded if ref $decoded eq 'HASH';
+	}
+	my $prev = (defined $state->{'last'} && !ref $state->{'last'}) ? $state->{'last'} : '';
+	my $transcript = (defined $state->{'transcript'} && !ref $state->{'transcript'}) ? $state->{'transcript'} : '';
+	my $entry = ref $arg->{'entry'} eq 'HASH' ? $arg->{'entry'} : {};
+	my $label = $arg->{'label'} || $entry->{'label'} || $entry->{'package'} || $package;
+	my $target = &subs::unformat_name($label);
+	my $diff = &subs::accessibility_transcript_diff($prev, $text, {
+		window_title => $arg->{'window_title'},
+		label        => $arg->{'label'} || $entry->{'label'},
+		package      => $package,
+		max_lines    => 200,
+		max_chars    => 8000,
+	});
+	my @new = @{ $diff->{'lines'} || [] };
+	my $added = scalar @new;
+	if ($added) {
+		my $tail = join "\n", @new;
+		$transcript = length($transcript) ? ($transcript . "\n" . $tail) : $tail;
+		my @tlines = split /\n/, $transcript;
+		@tlines = @tlines[-400 .. -1] if scalar @tlines > 400;
+		$transcript = join "\n", @tlines;
+		if (length($transcript) > 8000) {
+			$transcript = substr($transcript, -8000);
+			$transcript =~ s/^[^\n]*\n// if $transcript =~ /\n/;
+		}
+	}
+	my $now = eval { &subs::rightNow() } || 0;
+	$state = {
+		last       => substr($text, 0, 20000),
+		transcript => $transcript,
+		updated_at => $now,
+	};
+	my $json = eval { encode_json($state) };
+	eval { &subs::setting_setter({ app => 'accessibility', setting => $state_key, value => $json }) }
+		if defined $json;
+	my $suggestion;
+	if ($added && length $transcript) {
+		my $preview = join ' / ', @new[0 .. ($#new > 2 ? 2 : $#new)];
+		$preview =~ s/\s+/ /g;
+		$preview = substr($preview, 0, 160) . (length($preview) > 160 ? '…' : '');
+		my @actions = ( { id => 'save_note', label => 'Save transcript to Notes' } );
+		push @actions, { id => 'save_app', label => 'Save transcript to app', app => $target }
+			if length $target && $target ne 'notes';
+		push @actions, { id => 'dismiss', label => 'Dismiss' };
+		$suggestion = {
+			id          => 'tr:' . &subs::md5_sum($package),
+			kind        => 'transcript',
+			package     => $package,
+			app         => $target,
+			label       => $label,
+			title       => 'Transcript: ' . $label,
+			detail      => $added . ' new ' . ($added == 1 ? 'line' : 'lines') . ($preview ne '' ? ' · ' . $preview : ''),
+			text        => $transcript,
+			lines_count => scalar(split /\n/, $transcript),
+			actions     => \@actions,
+		};
+	}
+	return {
+		ok         => 1,
+		added      => $added,
+		lines      => \@new,
+		transcript => $transcript,
+		suggestion => $suggestion,
+	};
+}
+
+# Save the captured transcript (or supplied text) as a note, or as a note plus a
+# note-type appointment in a chosen app, through the Notes route actions. Clear
+# the transcript buffer but keep the last snapshot so the next screen change
+# only adds lines that are genuinely new.
+sub accessibility_transcript_save {
+	my ($arg) = @_;
+	$arg = {} unless ref $arg eq 'HASH';
+	my $package = $arg->{'package'} || '';
+	my $text = defined $arg->{'text'} ? &subs::accessibility_selection_text($arg->{'text'}) : '';
+	my $state_key = length $package ? ('transcript_state_' . &subs::md5_sum($package)) : '';
+	if (!length $text && length $state_key) {
+		my $raw = eval { &subs::setting_grabber({ app => 'accessibility', setting => $state_key }) };
+		if (defined $raw && !ref $raw && length $raw) {
+			my $state = eval { decode_json($raw) };
+			$text = &subs::accessibility_selection_text($state->{'transcript'})
+				if ref $state eq 'HASH' && defined $state->{'transcript'};
+		}
+	}
+	return { ok => 0, error => 'No transcript has been captured yet.' } unless length $text;
+	my $app = $arg->{'app'};
+	$app = 'notes' unless defined $app && !ref $app && length $app;
+	my $res = &accessibility_save_text($text, $app);
+	return $res unless $res->{'ok'};
+	if (length $state_key) {
+		my $raw = eval { &subs::setting_grabber({ app => 'accessibility', setting => $state_key }) };
+		my $state = {};
+		if (defined $raw && !ref $raw && length $raw) {
+			my $decoded = eval { decode_json($raw) };
+			$state = $decoded if ref $decoded eq 'HASH';
+		}
+		$state->{'transcript'} = '';
+		$state->{'updated_at'} = eval { &subs::rightNow() } || 0;
+		my $json = eval { encode_json($state) };
+		eval { &subs::setting_setter({ app => 'accessibility', setting => $state_key, value => $json }) }
+			if defined $json;
+		my $payload = eval { &subs::accessibility_suggestions_read() } || {};
+		if (ref $payload eq 'HASH' && ref $payload->{'suggestions'} eq 'ARRAY') {
+			my $id = 'tr:' . &subs::md5_sum($package);
+			my @kept = grep { ref $_ eq 'HASH' && (($_->{'id'} || '') ne $id) } @{ $payload->{'suggestions'} };
+			if (scalar @kept != scalar @{ $payload->{'suggestions'} }) {
+				$payload->{'suggestions'} = \@kept;
+				$payload->{'count'} = scalar @kept;
+				&subs::accessibility_suggestions_write($payload);
+			}
+		}
+	}
+	return { ok => 1, %{$res}, package => $package, transcript => $text };
 }
 
 1;
