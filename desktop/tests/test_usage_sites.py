@@ -200,5 +200,137 @@ class ProbeActiveSiteTests(unittest.TestCase):
                                                   runner=lambda: done))
 
 
+class X11ParsingTests(unittest.TestCase):
+    def test_active_window_id(self):
+        self.assertEqual(
+            usage.parse_active_window("_NET_ACTIVE_WINDOW(WINDOW): window id # 0x3a00007"),
+            "0x3a00007")
+        self.assertEqual(usage.parse_active_window("_NET_ACTIVE_WINDOW: window id # 0x0"), "")
+        self.assertEqual(usage.parse_active_window("_NET_ACTIVE_WINDOW:  not found."), "")
+
+    def test_window_class_and_title(self):
+        text = ('WM_CLASS(STRING) = "Navigator", "Firefox"\n'
+                '_NET_WM_NAME(UTF8_STRING) = "Example - Firefox"\n')
+        props = usage.parse_window_props(text)
+        self.assertEqual(props["instance"], "Navigator")
+        self.assertEqual(props["class"], "Firefox")
+        self.assertEqual(props["title"], "Example - Firefox")
+
+    def test_wm_name_is_the_title_fallback(self):
+        text = ('WM_CLASS(STRING) = "chromium", "Chromium"\n'
+                'WM_NAME(STRING) = "Example"\n')
+        props = usage.parse_window_props(text)
+        self.assertEqual(props["title"], "Example")
+
+    def test_utf8_title_wins_over_wm_name(self):
+        text = ('_NET_WM_NAME(UTF8_STRING) = "Caf\u00e9 - Firefox"\n'
+                'WM_NAME(STRING) = "Cafe - Firefox"\n')
+        props = usage.parse_window_props(text)
+        self.assertEqual(props["title"], "Caf\u00e9 - Firefox")
+
+    def test_browser_key_uses_class_and_navigator(self):
+        self.assertEqual(usage.x11_app_key("Navigator", "Firefox"), "firefox")
+        self.assertEqual(usage.x11_app_key("google-chrome", "Google-chrome"), "google-chrome")
+        self.assertEqual(usage.x11_app_key("code", "Code"), "Code")
+        self.assertTrue(usage.is_browser_app("Navigator"))
+
+
+class X11FocusTests(unittest.TestCase):
+    @staticmethod
+    def runner(root, props):
+        def run(args):
+            if args[:2] == ["-root", "_NET_ACTIVE_WINDOW"]:
+                return root
+            if args and args[0] == "-id":
+                return props
+            return None
+        return run
+
+    def test_firefox_window(self):
+        run = self.runner(
+            "_NET_ACTIVE_WINDOW(WINDOW): window id # 0x3a00007",
+            'WM_CLASS(STRING) = "Navigator", "Firefox"\n'
+            '_NET_WM_NAME(UTF8_STRING) = "Example - Firefox"\n')
+        key, title, ok = usage.focused_detail_from_x11(run)
+        self.assertTrue(ok)
+        self.assertEqual(key, "firefox")
+        self.assertEqual(title, "Example - Firefox")
+
+    def test_private_window_is_empty(self):
+        run = self.runner(
+            "_NET_ACTIVE_WINDOW(WINDOW): window id # 0x3a00007",
+            'WM_CLASS(STRING) = "Navigator", "Firefox"\n'
+            '_NET_WM_NAME(UTF8_STRING) = "Private Browsing - Firefox"\n')
+        key, title, ok = usage.focused_detail_from_x11(run)
+        self.assertTrue(ok)
+        self.assertEqual((key, title), ("", ""))
+
+    def test_lock_screen_is_empty(self):
+        run = self.runner(
+            "_NET_ACTIVE_WINDOW(WINDOW): window id # 0x3a00007",
+            'WM_CLASS(STRING) = "i3lock", "i3lock"\n')
+        key, title, ok = usage.focused_detail_from_x11(run)
+        self.assertTrue(ok)
+        self.assertEqual((key, title), ("", ""))
+
+    def test_no_active_window(self):
+        run = self.runner("_NET_ACTIVE_WINDOW:  not found.", "")
+        self.assertEqual(usage.focused_detail_from_x11(run), ("", "", True))
+
+    def test_xprop_failure_leaves_the_span_open(self):
+        self.assertEqual(usage.focused_detail_from_x11(lambda args: None),
+                         (None, "", False))
+
+
+class SourceSelectionTests(unittest.TestCase):
+    def test_explicit_source_wins(self):
+        self.assertEqual(usage.resolve_source("x11"), "x11")
+        self.assertEqual(usage.resolve_source("sway"), "sway")
+
+    def test_auto_prefers_sway_when_its_socket_is_present(self):
+        with mock.patch.dict(os.environ, {"SWAYSOCK": "/tmp/sway"}, clear=True), \
+                mock.patch.object(usage, "swaymsg_available", return_value=True), \
+                mock.patch.object(usage, "x11_available", return_value=True):
+            self.assertEqual(usage.resolve_source("auto"), "sway")
+
+    def test_auto_falls_back_to_x11(self):
+        with mock.patch.dict(os.environ, {"DISPLAY": ":0"}, clear=True), \
+                mock.patch.object(usage, "swaymsg_available", return_value=False), \
+                mock.patch.object(usage, "x11_available", return_value=True):
+            self.assertEqual(usage.resolve_source("auto"), "x11")
+
+    def test_no_source(self):
+        with mock.patch.dict(os.environ, {}, clear=True), \
+                mock.patch.object(usage, "swaymsg_available", return_value=False), \
+                mock.patch.object(usage, "x11_available", return_value=False):
+            self.assertEqual(usage.resolve_source("auto"), "")
+
+
+class X11WatcherTests(unittest.TestCase):
+    def setUp(self):
+        self.clock = {"now": 1_000}
+        self._old_now = usage.now_ms
+        usage.now_ms = lambda: self.clock["now"]
+
+    def tearDown(self):
+        usage.now_ms = self._old_now
+
+    def test_poll_uses_the_x11_source_and_tags_the_span(self):
+        watcher = usage.FocusWatcher(
+            site_probe=lambda key, title: {"url": "https://example.com/"},
+            dry_run=True, source="x11")
+        watcher.log = mock.Mock()
+        with mock.patch.object(usage, "focused_detail_from_x11",
+                               return_value=("firefox", "Example - Firefox", True)):
+            watcher.poll_state()
+        self.assertEqual(watcher._current["key"], "firefox")
+        self.assertEqual(watcher._current_site["key"], "example.com")
+        self.clock["now"] += 4_000
+        watcher._close_locked()
+        app = [r for r in watcher._queue if r["kind"] == "app"]
+        self.assertEqual(app[0]["source"], "x11")
+        self.assertEqual(app[0]["title"], "Example - Firefox")
+
+
 if __name__ == "__main__":
     unittest.main()

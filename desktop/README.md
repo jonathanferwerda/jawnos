@@ -694,6 +694,20 @@ ticket, as before. `--mode measure` is unchanged: pick an element, the live
 document goes to `/manager/web/measure/live`, and the returned candidates are
 shown in a dialog.
 
+## App and site time
+
+`desktop/jawnos-usage` records the focused app as `kind=app` usage and, when a
+browser is focused, the address-bar site as `kind=site`. Under Sway it
+subscribes to Sway's IPC; under X11 it reads `_NET_ACTIVE_WINDOW`, `WM_CLASS`
+and the window title with `xprop` (the `xorg-xprop` / `x11-utils` /
+`xorg-x11-utils` package) and polls once a second. `--source auto` prefers Sway
+when its socket is present and otherwise X11; `--source sway` or `--source x11`
+forces one. A Sway session starts it in `desktop/wayland/sway.conf`; on X11, add
+`jawnos-usage` to the desktop session's autostart or login items. Private
+windows, lock screens and a paused or blocked accessibility setting record
+nothing. The site URL comes from `scripts/accessibility_linux.pl --active`, the
+same AT-SPI reader the Configure pill uses.
+
 ## Windows
 
 The Windows `Setup.exe` opens the Manager in a **WebView2** window with a tray

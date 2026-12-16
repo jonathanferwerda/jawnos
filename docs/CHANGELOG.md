@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-16
 
+- v0.1.6223 - desktop: X11 app/site time alongside Sway, with xprop focus detection
 - v0.1.6222 - docs: changelog for the sensor inventory and house sensor work
 - configure: draw the phone's full sensor inventory and wire reads
 - configure: draw the phone's full sensor inventory, wire per-sensor reads and the activity-permission prompt

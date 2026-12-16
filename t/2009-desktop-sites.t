@@ -1,4 +1,4 @@
-# tests-for: desktop/jawnos_desktop/usage.py desktop/jawnos_desktop/sites.py desktop/jawnos_desktop/browser.py desktop/tests/test_usage_sites.py scripts/accessibility_linux.pl docs/internet-contract.md
+# tests-for: desktop/jawnos_desktop/usage.py desktop/jawnos_desktop/sites.py desktop/jawnos_desktop/browser.py desktop/tests/test_usage_sites.py scripts/accessibility_linux.pl docs/internet-contract.md desktop/README.md
 # covers:    outside-browser page accounting: the shared site key, the Sway
 #            watcher's site spans, the atspi --active helper, the native
 #            browser's shared helper import, and the documented contract.
@@ -20,6 +20,7 @@ my $sites = read_file("$root/desktop/jawnos_desktop/sites.py");
 my $browser = read_file("$root/desktop/jawnos_desktop/browser.py");
 my $helper = read_file("$root/scripts/accessibility_linux.pl");
 my $contract = read_file("$root/docs/internet-contract.md");
+my $readme = read_file("$root/desktop/README.md");
 
 # --- the Python unit suite ---------------------------------------------------
 {
@@ -48,6 +49,12 @@ like($usage, qr/registrable_domain\(url\)/, 'the site span is keyed by domain');
 like($usage, qr/"kind": SITE_KIND/, 'the queued site row carries its kind');
 like($usage, qr/--no-sites/, 'site probing can be switched off');
 like($usage, qr/--site-timeout/, 'the probe timeout is configurable');
+like($usage, qr/^def focused_detail_from_x11/m, 'the watcher can read X11 focus');
+like($usage, qr/_NET_ACTIVE_WINDOW/, 'from the EWMH active window');
+like($usage, qr/WM_CLASS/, 'and the window class');
+like($usage, qr/xprop/, 'using xprop');
+like($usage, qr/^def resolve_source/m, 'it chooses Sway or X11');
+like($usage, qr/--source/, 'and the source can be forced');
 
 # --- the helper --------------------------------------------------------------
 like($helper, qr/'active'\s*=>\s*\\\$opt_active/, 'the helper accepts --active');
@@ -60,5 +67,10 @@ like($helper, qr/paused.*url|\$out\{'blocked'\}/s, 'and honours pause and block 
 like($contract, qr/App-focus watcher/, 'the contract names the desktop watcher');
 like($contract, qr/kind='site'/, 'and the site rows');
 like($contract, qr/outside|address bar|accessibility/i, 'and explains outside-browser pages');
+like($contract, qr/Sway IPC or X11/, 'and names both focus sources');
+like($contract, qr/_NET_ACTIVE_WINDOW/, 'the contract explains the X11 read');
+like($readme, qr/App and site time/, 'the desktop README has an app/site time section');
+like($readme, qr/jawnos-usage.*--source|--source auto/s, 'and documents the source choice');
+like($readme, qr/xprop/, 'and the X11 reader');
 
 done_testing();

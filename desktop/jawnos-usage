@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""jawnos-usage -- the Sway app-focus watcher."""
+"""jawnos-usage -- the Sway/X11 app-focus watcher."""
 import os
 import sys
 

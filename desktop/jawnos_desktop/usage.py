@@ -1,9 +1,10 @@
-"""``jawnos-usage`` -- the Sway app-focus and outside-browser watcher.
+"""``jawnos-usage`` -- the Sway/X11 app-focus and outside-browser watcher.
 
-Sway is the compositor, so it -- not the manager page -- knows which window a
-person is actually looking at. This process subscribes to Sway's IPC and turns
-each focus span into a ``usage_sessions`` row with ``kind=app`` and
-``source=sway``. When the focused window is a browser, it also asks
+The compositor or the X server knows which window a person is actually looking
+at. This process subscribes to Sway's IPC under Sway, or reads the X server's
+``_NET_ACTIVE_WINDOW``, ``WM_CLASS`` and title with ``xprop`` under X11, and
+turns each focus span into a ``usage_sessions`` row with ``kind=app``. When the
+focused window is a browser, it also asks
 ``scripts/accessibility_linux.pl --active`` for the address-bar URL and queues a
 second row with ``kind=site`` and ``source=browser``; the manager's existing
 domain -> app map then keeps the matching appointment running.
@@ -54,17 +55,19 @@ MAX_SPAN_MS = 12 * 60 * 60 * 1000
 FLUSH_SECONDS = 30
 MAX_PENDING = 1000
 SITE_PROBE_TTL_MS = 60_000
+X11_POLL_SECONDS = 1.0
+X11_XPROP_TIMEOUT = 2.0
 
 # A browser's focused window is the only outside program whose current page can
 # be read reliably: its accessible tree carries the address bar. Keying on the
 # compositor's app id keeps the probe off every other window. The list is
 # deliberately generous; a miss only means no site span, never a wrong one.
 BROWSER_KEYS = frozenset({
-    "firefox", "librewolf", "waterfox", "tor-browser", "mullvad-browser",
-    "chromium", "chrome", "google-chrome", "google-chrome-stable",
-    "brave", "brave-browser", "microsoft-edge", "msedge", "vivaldi",
-    "vivaldi-stable", "opera", "epiphany", "gnome-web", "falkon",
-    "qutebrowser", "webkit2gtk",
+    "firefox", "navigator", "librewolf", "waterfox", "tor-browser",
+    "mullvad-browser", "chromium", "chrome", "google-chrome",
+    "google-chrome-stable", "brave", "brave-browser", "microsoft-edge",
+    "msedge", "vivaldi", "vivaldi-stable", "opera", "epiphany",
+    "gnome-web", "falkon", "qutebrowser", "webkit2gtk",
 })
 
 # Lock screens and private browsing windows are not app time: they are the
@@ -72,7 +75,9 @@ BROWSER_KEYS = frozenset({
 # records nothing while one is focused.
 LOCK_APPS = frozenset({
     "swaylock", "swaylock-effects", "gtklock", "hyprlock", "i3lock",
-    "xsecurelock", "swayidle", "swaybg",
+    "xsecurelock", "swayidle", "swaybg", "xscreensaver", "light-locker",
+    "xfce4-screensaver", "gnome-screensaver", "mate-screensaver",
+    "cinnamon-screensaver",
 })
 PRIVATE_TITLE = re.compile(
     r"(?i)(private browsing|private window|incognito|inprivate|"
@@ -171,15 +176,20 @@ def focused_container(tree):
     return None
 
 
+def private_app(key, title):
+    """True for a lock screen, a private browser window, or no app at all."""
+    name = (key or "").strip().lower()
+    if not name:
+        return True
+    if name in LOCK_APPS or name.startswith("swaylock"):
+        return True
+    return bool(PRIVATE_TITLE.search(title or ""))
+
+
 def private_window(node):
     """True for a lock screen, a private browser window, or no app at all."""
-    key = container_app_key(node).lower()
-    if not key:
-        return True
-    if key in LOCK_APPS or key.startswith("swaylock"):
-        return True
     title = (node.get("name") or "") if isinstance(node, dict) else ""
-    return bool(PRIVATE_TITLE.search(title or ""))
+    return private_app(container_app_key(node), title)
 
 
 def focused_detail_from_tree(tree):
@@ -211,8 +221,137 @@ def is_browser_app(key):
     if not name:
         return False
     return name in BROWSER_KEYS or any(
-        token in name for token in ("firefox", "chromium", "chrome", "brave",
-                                    "vivaldi", "opera", "webkit"))
+        token in name for token in ("firefox", "navigator", "chromium",
+                                    "chrome", "brave", "vivaldi", "opera",
+                                    "webkit"))
+
+
+_ACTIVE_WINDOW_RE = re.compile(r"window id #\s*(0x[0-9a-fA-F]+|\d+)")
+_PROP_RE = re.compile(r"^([A-Za-z0-9_]+)(?:\([^)]*\))?\s*=\s*(.*)$")
+_QUOTED_RE = re.compile(r'"((?:[^"\\]|\\.)*)"')
+
+
+def x11_available():
+    """True when an X display and the xprop reader are both present."""
+    return bool(os.environ.get("DISPLAY")) and shutil.which("xprop") is not None
+
+
+def xprop(args, runner=None, timeout=X11_XPROP_TIMEOUT):
+    """Run one xprop query and return its text, or None when it cannot answer."""
+    if runner is not None:
+        return runner(list(args))
+    exe = shutil.which("xprop")
+    if not exe:
+        return None
+    try:
+        done = subprocess.run([exe] + list(args), capture_output=True,
+                              timeout=timeout)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if done.returncode != 0:
+        return None
+    return done.stdout.decode("utf-8", "replace")
+
+
+def parse_active_window(text):
+    """The active window id from ``xprop -root _NET_ACTIVE_WINDOW``, or ''."""
+    match = _ACTIVE_WINDOW_RE.search(text or "")
+    if not match:
+        return ""
+    wid = match.group(1)
+    return "" if wid in ("0", "0x0", "0X0") else wid
+
+
+def _unquote(value):
+    return value.replace('\\"', '"').replace("\\\\", "\\")
+
+
+def parse_window_props(text):
+    """Read WM_CLASS and the title from one ``xprop -id`` answer."""
+    props = {}
+    for line in (text or "").splitlines():
+        match = _PROP_RE.match(line.strip())
+        if not match:
+            continue
+        name, value = match.group(1), match.group(2).strip()
+        if name == "WM_CLASS":
+            quoted = _QUOTED_RE.findall(value)
+            if quoted:
+                props["instance"] = _unquote(quoted[0])
+                props["class"] = _unquote(quoted[-1])
+            continue
+        if name in ("_NET_WM_NAME", "WM_NAME"):
+            if name == "WM_NAME" and "title" in props:
+                continue
+            quoted = _QUOTED_RE.findall(value)
+            props["title"] = _unquote(quoted[0]) if quoted else value
+    return props
+
+
+def x11_app_key(instance, klass):
+    """The usage key for an X11 window: a browser's lower-case name, else WM_CLASS."""
+    for value in (klass, instance):
+        if is_browser_app(value):
+            return value.strip().lower()
+    return (klass or instance or "").strip()
+
+
+def _xdotool_active_window():
+    """A fallback for an X server whose WM does not publish _NET_ACTIVE_WINDOW."""
+    exe = shutil.which("xdotool")
+    if not exe:
+        return ""
+    try:
+        done = subprocess.run([exe, "getactivewindow"], capture_output=True,
+                              timeout=X11_XPROP_TIMEOUT)
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+    if done.returncode != 0:
+        return ""
+    return done.stdout.decode("utf-8", "replace").strip()
+
+
+def focused_detail_from_x11(runner=None):
+    """(key, title, ok): the focused X11 window, and whether X answered.
+
+    ``ok`` is False when xprop could not be run or answered for the active
+    window, so a transient failure never ends the open span. A missing active
+    window is ``("", "", True)``: the person is between windows.
+    """
+    root = xprop(["-root", "_NET_ACTIVE_WINDOW"], runner)
+    if root is None:
+        return None, "", False
+    wid = parse_active_window(root)
+    if not wid and runner is None:
+        wid = _xdotool_active_window()
+    if not wid:
+        return "", "", True
+    props_text = xprop(["-id", wid, "WM_CLASS", "_NET_WM_NAME", "WM_NAME"], runner)
+    if props_text is None:
+        return None, "", False
+    props = parse_window_props(props_text)
+    key = x11_app_key(props.get("instance", ""), props.get("class", ""))
+    title = props.get("title", "")
+    if private_app(key, title):
+        return "", "", True
+    return key, title, True
+
+
+def resolve_source(requested="auto"):
+    """Pick the focus source: an explicit one, or Sway before X11 on auto."""
+    requested = (requested or "auto").strip().lower()
+    if requested in ("sway", "x11"):
+        return requested
+    if requested != "auto":
+        return ""
+    if (os.environ.get("SWAYSOCK") or os.environ.get("I3SOCK")
+            or os.environ.get("WAYLAND_DISPLAY")) and swaymsg_available():
+        return "sway"
+    if x11_available():
+        return "x11"
+    if swaymsg_available():
+        return "sway"
+    return ""
 
 
 def probe_active_site(jawn_dir, key, title, timeout=3.0, runner=None):
@@ -502,12 +641,15 @@ class FocusWatcher:
     """Turn Sway focus events into app and outside-browser ``usage_sessions``."""
 
     def __init__(self, client=None, flush_seconds=FLUSH_SECONDS, dry_run=False,
-                 logger=None, site_probe=None, site_ttl_ms=SITE_PROBE_TTL_MS):
+                 logger=None, site_probe=None, site_ttl_ms=SITE_PROBE_TTL_MS,
+                 source="sway"):
         self.client = client
         self.flush_seconds = max(5, int(flush_seconds or FLUSH_SECONDS))
         self.dry_run = dry_run
         self.log = logger or LOG
         self.stop = threading.Event()
+        self.source = "x11" if source == "x11" else "sway"
+        self.source_name = "x11" if self.source == "x11" else SOURCE
         self._lock = threading.RLock()
         self._queue = collections.deque()
         self._current = None
@@ -544,7 +686,7 @@ class FocusWatcher:
             "started_at": int(start),
             "ended_at": int(end),
             "idle_ms": 0,
-            "source": SOURCE,
+            "source": self.source_name,
         }
         title = current.get("title") or ""
         url = current.get("url") or ""
@@ -649,7 +791,10 @@ class FocusWatcher:
 
     def poll_state(self):
         """Re-read the focused window. A failed query leaves the span open."""
-        key, title, ok = focused_detail_from_tree(get_tree())
+        if self.source == "x11":
+            key, title, ok = focused_detail_from_x11()
+        else:
+            key, title, ok = focused_detail_from_tree(get_tree())
         if ok:
             self._set_focus(key, title)
 
@@ -747,12 +892,14 @@ class FocusWatcher:
     # ---- main ----
 
     def run(self):
+        if self.source == "x11":
+            return self._run_x11()
         if not swaymsg_available():
             self.log.error("swaymsg was not found; app time is recorded only "
                            "inside a Sway session")
             return 1
         self.log.info("watching Sway focus (kind=%s, source=%s, flush=%ds)",
-                      KIND, SOURCE, self.flush_seconds)
+                      KIND, self.source_name, self.flush_seconds)
         if self.site_probe:
             self.log.info("outside-browser pages are recorded as kind=%s, source=%s",
                           SITE_KIND, SITE_SOURCE)
@@ -769,6 +916,35 @@ class FocusWatcher:
                     self.flush(roll=True)
                     last_flush = stamp
                 if stamp - last_poll >= 5.0:
+                    self.poll_state()
+                    last_poll = stamp
+        finally:
+            with self._lock:
+                self._close_locked()
+            self.flush()
+        return 0
+
+    def _run_x11(self):
+        """Poll the X server's active window; X has no focus event we can hear."""
+        if not x11_available():
+            self.log.error("xprop or DISPLAY is missing; app time is recorded only "
+                           "inside an X11 session")
+            return 1
+        self.log.info("watching X11 focus (kind=%s, source=%s, flush=%ds)",
+                      KIND, self.source_name, self.flush_seconds)
+        if self.site_probe:
+            self.log.info("outside-browser pages are recorded as kind=%s, source=%s",
+                          SITE_KIND, SITE_SOURCE)
+        self.poll_state()
+        last_flush = time.monotonic()
+        last_poll = time.monotonic()
+        try:
+            while not self.stop.wait(0.5):
+                stamp = time.monotonic()
+                if stamp - last_flush >= self.flush_seconds:
+                    self.flush(roll=True)
+                    last_flush = stamp
+                if stamp - last_poll >= X11_POLL_SECONDS:
                     self.poll_state()
                     last_poll = stamp
         finally:
@@ -811,6 +987,8 @@ def main(argv=None):
                              "or $JAWNOS_DIR)")
     parser.add_argument("--flush-seconds", type=int, default=FLUSH_SECONDS,
                         help="how often a span is persisted (default: 30)")
+    parser.add_argument("--source", choices=("auto", "sway", "x11"), default="auto",
+                        help="focus source: Sway IPC, X11 _NET_ACTIVE_WINDOW, or auto")
     parser.add_argument("--no-sites", action="store_true",
                         help="do not read browser address bars; record app time only")
     parser.add_argument("--site-timeout", type=float, default=3.0,
@@ -829,6 +1007,11 @@ def main(argv=None):
 
     settings = core.load_settings()
     jawn_dir = os.path.expanduser(args.jawn_dir or settings["jawn_dir"])
+    source = resolve_source(args.source)
+    if not source:
+        LOG.error("no focus source found: start this under Sway, or an X11 "
+                  "session with xprop installed")
+        return 1
 
     lock = None
     if not args.dry_run:
@@ -843,7 +1026,8 @@ def main(argv=None):
         site_probe = lambda key, title: probe_active_site(
             jawn_dir, key, title, timeout=args.site_timeout)
     watcher = FocusWatcher(client, flush_seconds=args.flush_seconds,
-                           dry_run=args.dry_run, site_probe=site_probe)
+                           dry_run=args.dry_run, site_probe=site_probe,
+                           source=source)
 
     def _stop(signum=None, frame=None):
         watcher.stop.set()
