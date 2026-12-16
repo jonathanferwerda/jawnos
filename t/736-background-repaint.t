@@ -48,6 +48,8 @@ is($result->{'toggle_after_refresh'}, 'on', 'and the background_images toggle is
 ok($result->{'moved_top'}, 'the backdrop canvas is moved to the top level, out of any container that can hide it');
 cmp_ok($result->{'watchdog_redraws'}, '>', 0,
 	'a lost backing store is repainted by the watchdog without waiting for a poll or a reload');
+cmp_ok($result->{'pixel_watchdog_redraws'}, '>', 0,
+	'blank pixels at full size are sampled and repainted by the watchdog');
 is($result->{'tone'}, 'dark', 'a pick that names its tone publishes it for the printers');
 is($result->{'window_tone'}, 'dark', 'and on the window global canvas text reads');
 

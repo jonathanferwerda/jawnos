@@ -12,11 +12,13 @@ const src = fs.readFileSync(process.argv[2], 'utf8');
 let clears = 0;
 let draws = 0;
 const sources = [];
+let blankPixels = false;
 const ctx = {
 	save() {},
 	restore() {},
 	clearRect() { clears++; },
-	drawImage() { draws++; }
+	drawImage() { draws++; },
+	getImageData() { return { data: blankPixels ? [0, 0, 0, 0] : [10, 20, 30, 255] }; }
 };
 const canvas = { width: 0, height: 0, style: {}, getContext() { return ctx; } };
 // A phone reports a pixel ratio above one; the picture path must size the
@@ -101,6 +103,13 @@ canvas.width = 0; canvas.height = 0;
 const d_before_watchdog = draws;
 if (watchdogFn) { watchdogFn(); }
 const watchdog_redraws = draws - d_before_watchdog;
+// Blank pixels at full size (the host WebView cleared the backing store):
+// no DOM signal fires, so the watchdog must sample and repaint.
+blankPixels = true;
+const d_before_pixel_watchdog = draws;
+if (watchdogFn) { watchdogFn(); }
+const pixel_watchdog_redraws = draws - d_before_pixel_watchdog;
+blankPixels = false;
 console.log(JSON.stringify({
 	c1, d1, c2, d2, c3: clears, d3: draws, held_src,
 	held_value: held_payload.__specs.wallpaper.value,
@@ -108,7 +117,7 @@ console.log(JSON.stringify({
 	css_height: canvas.style.height,
 	cleared_redraws, refreshed, refresh_redraws,
 	refreshed_after_poll, refresh_after_poll_redraws, last_src,
-	moved_top: movedTop, watchdog_redraws,
+	moved_top: movedTop, watchdog_redraws, pixel_watchdog_redraws,
 	toggle_after_refresh: storedToggle,
 	tone: tone_before_poll,
 	window_tone: window_tone_before_poll

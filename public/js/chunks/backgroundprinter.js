@@ -120,6 +120,23 @@ function backgroundWatchdog() {
 			if (style && (style.display === 'none' || style.visibility === 'hidden')) { lost = true; }
 		}
 		if (!lost && canvas.parentNode !== document.body) { lost = true; }
+		/* Blank pixels are invisible to every DOM check: a snapshot draw or
+		   a layer-type switch in the host WebView can clear the backing
+		   store at full size. Sample a few points; all-transparent (where
+		   a picture was) counts as lost. A tainted canvas throws and is
+		   left alone. */
+		if (!lost && canvas.width > 4 && canvas.height > 4 && canvas.getContext) {
+			try {
+				var ctx = canvas.getContext('2d');
+				var pts = [[canvas.width >> 1, canvas.height >> 1], [5, 5],
+					[canvas.width - 5, canvas.height - 5]];
+				var blank = true;
+				for (var pi = 0; pi < pts.length; pi++) {
+					if (ctx.getImageData(pts[pi][0], pts[pi][1], 1, 1).data[3] !== 0) { blank = false; break; }
+				}
+				if (blank) { lost = true; }
+			} catch (e) {}
+		}
 		if (lost) { backgroundPrinterRefresh(); }
 	} catch (e) {}
 }
