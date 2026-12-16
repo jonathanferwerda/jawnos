@@ -1964,10 +1964,14 @@ var THEJAWN_BUBBLE_LAST_KEY = 'jawnos.tjawn.bubble.last';
 function thejawnBubbleRememberLast() {
 	try {
 		if (typeof localStorage == 'undefined') { return; }
+		var pairs = (typeof thejawnBubblePairs == 'function') ? thejawnBubblePairs() : [];
+		var prev = pairs.length > 1 ? pairs[pairs.length - 2] : null;
 		localStorage.setItem(THEJAWN_BUBBLE_LAST_KEY, JSON.stringify({
 			you: thejawnBubbleLastSaid(),
 			reply: thejawnBubbleLastReplyText,
-			at: thejawnBubbleLastExchangeAt
+			at: thejawnBubbleLastExchangeAt,
+			prevYou: prev ? prev.you : '',
+			prevReply: prev ? prev.reply : ''
 		}));
 	} catch (e) { /* private mode etc: in-memory thread still persists */ }
 }
@@ -1979,7 +1983,16 @@ function thejawnBubbleRestoreLast() {
 		if (typeof localStorage == 'undefined') { return; }
 		var saved = JSON.parse(localStorage.getItem(THEJAWN_BUBBLE_LAST_KEY) || 'null');
 		if (!saved) { return; }
+		if (typeof thejawnBubbleThread == 'object' && !thejawnBubbleThread.length) {
+			if (saved.prevYou) { thejawnBubbleThread.push({ role: 'user', content: String(saved.prevYou) }); }
+			if (saved.prevReply) { thejawnBubbleThread.push({ role: 'assistant', content: String(saved.prevReply) }); }
+		}
 		if (saved.you && typeof thejawnBubbleThread == 'object' && !thejawnBubbleThread.length) {
+			thejawnBubbleThread.push({ role: 'user', content: String(saved.you) });
+		}
+		else if (saved.you && typeof thejawnBubbleThread == 'object'
+			&& thejawnBubbleThread.length && saved.prevYou
+			&& String((thejawnBubbleThread[thejawnBubbleThread.length - 1] || {}).content || '') !== String(saved.you)) {
 			thejawnBubbleThread.push({ role: 'user', content: String(saved.you) });
 		}
 		thejawnBubbleLastExchangeAt = thejawnCompanionNum(saved.at, 0);
@@ -2032,7 +2045,7 @@ function thejawnBubbleChatShow(bubble) {
 	var chat = bubble.find('.thejawn_bubble_chat');
 	if (!chat.length) { return; }
 	bubble.find('.thejawn_bubble_text').attr('hidden', 'hidden');
-	bubble.find('.thejawn_bubble_more, .thejawn_bubble_less').css('display', 'none');
+	bubble.find('.thejawn_bubble_more, .thejawn_bubble_less, .thejawn_bubble_up, .thejawn_bubble_down').css('display', 'none');
 	chat.removeAttr('hidden');
 	thejawnBubbleChatOpen = true;
 	/* Engaged chat is sticky: no idle timeout under the person. */
@@ -2050,21 +2063,42 @@ function thejawnBubbleLastSaid() {
 	return '';
 }
 
+/* The thread as exchanges: each user line with the assistant answer that
+   followed it. The bubble shows the last two pairs. Pure. */
+function thejawnBubblePairs() {
+	var pairs = [];
+	var cur = null;
+	for (var i = 0; i < thejawnBubbleThread.length; i++) {
+		var m = thejawnBubbleThread[i] || {};
+		var c = String(m.content || '');
+		if (m.role === 'user') {
+			cur = { you: c, reply: '' };
+			pairs.push(cur);
+		}
+		else if (m.role === 'assistant' && c && c.charAt(0) !== '{' && cur && !cur.reply) {
+			cur.reply = c;
+		}
+	}
+	return pairs;
+}
+
 function thejawnBubbleRenderTurns() {
 	var bubble = thejawnBubbleEl();
 	if (!bubble.length) { return; }
 	thejawnBubbleRestoreLast();
-	var said = thejawnBubbleLastSaid();
-	if (said) { bubble.find('.thejawn_bubble_chat .thejawn_bubble_you').text(said); }
-	var reply = thejawnBubbleLastReplyText;
-	if (!reply) {
-		for (var i = thejawnBubbleThread.length - 1; i >= 0; i--) {
-			var m = thejawnBubbleThread[i] || {};
-			var c = String(m.content || '');
-			if (m.role === 'assistant' && c && c.charAt(0) !== '{') { reply = c; break; }
-		}
+	var pairs = thejawnBubblePairs();
+	var last = pairs.length ? pairs[pairs.length - 1] : null;
+	var prev = pairs.length > 1 ? pairs[pairs.length - 2] : null;
+	var chat = bubble.find('.thejawn_bubble_chat');
+	var said = (last && last.you) || thejawnBubbleLastSaid();
+	if (said) { chat.find('.thejawn_bubble_you:not(.thejawn_bubble_prev)').text(said); }
+	var reply = thejawnBubbleLastReplyText || (last && last.reply) || '';
+	if (reply) { chat.find('.thejawn_bubble_reply:not(.thejawn_bubble_prev)').text(reply); }
+	chat.find('.thejawn_bubble_prev').css('display', prev ? '' : 'none');
+	if (prev) {
+		chat.find('.thejawn_bubble_you.thejawn_bubble_prev').text(prev.you);
+		chat.find('.thejawn_bubble_reply.thejawn_bubble_prev').text(prev.reply);
 	}
-	if (reply) { bubble.find('.thejawn_bubble_chat .thejawn_bubble_reply').text(reply); }
 }
 
 function thejawnBubbleChatReply(text) {
@@ -2074,9 +2108,11 @@ function thejawnBubbleChatReply(text) {
 	thejawnBubbleLastExchangeAt = Date.now();
 	thejawnBubbleRememberLast();
 	var chat = bubble.find('.thejawn_bubble_chat');
-	chat.find('.thejawn_bubble_reply').text(String(text || ''));
+	chat.find('.thejawn_bubble_reply:not(.thejawn_bubble_prev)').text(String(text || ''));
 	var said = thejawnBubbleLastSaid();
-	if (said) { chat.find('.thejawn_bubble_you').text(said); }
+	if (said) { chat.find('.thejawn_bubble_you:not(.thejawn_bubble_prev)').text(said); }
+	/* Fill in the previous exchange behind this one. */
+	thejawnBubbleRenderTurns();
 	thejawnBubblePlace(thejawnCompanionEl());
 }
 
@@ -2377,7 +2413,7 @@ function thejawnBubbleShow(bubble, focusInput) {
 	el.attr('data-character', String(bubble.character || ''));
 	/* Notices and local words carry no budget verdict to give. */
 	var verdicts = (kind === 'rest' || kind === 'agenda');
-	el.find('.thejawn_bubble_more, .thejawn_bubble_less').css('display', verdicts ? '' : 'none');
+	el.find('.thejawn_bubble_more, .thejawn_bubble_less, .thejawn_bubble_up, .thejawn_bubble_down').css('display', verdicts ? '' : 'none');
 	el.removeAttr('hidden');
 	thejawnBubbleGrowInput(el.find('.thejawn_bubble_input').first());
 	thejawnBubblePlace(thejawnCompanionEl());
@@ -2406,7 +2442,7 @@ function thejawnBubbleShowLocal(text, focusInput, sticky) {
 	el.attr('data-bubble-id', '');
 	el.attr('data-kind', 'local');
 	el.attr('data-character', '');
-	el.find('.thejawn_bubble_more, .thejawn_bubble_less').css('display', 'none');
+	el.find('.thejawn_bubble_more, .thejawn_bubble_less, .thejawn_bubble_up, .thejawn_bubble_down').css('display', 'none');
 	el.removeAttr('hidden');
 	thejawnBubbleGrowInput(el.find('.thejawn_bubble_input').first());
 	thejawnBubblePlace(thejawnCompanionEl());
@@ -2633,7 +2669,7 @@ function thejawnBubbleShowLastLine(focusInput) {
 	el.attr('data-kind', kind);
 	el.attr('data-character', '');
 	var verdicts = (kind === 'rest' || kind === 'agenda');
-	el.find('.thejawn_bubble_more, .thejawn_bubble_less').css('display', verdicts ? '' : 'none');
+	el.find('.thejawn_bubble_more, .thejawn_bubble_less, .thejawn_bubble_up, .thejawn_bubble_down').css('display', verdicts ? '' : 'none');
 	el.removeAttr('hidden');
 	thejawnBubbleGrowInput(el.find('.thejawn_bubble_input').first());
 	thejawnBubblePlace(thejawnCompanionEl());
@@ -3013,6 +3049,15 @@ $(document).on('click', '.thejawn_bubble_more', function (e) {
 	thejawnBubbleAck('accept');
 });
 $(document).on('click', '.thejawn_bubble_less', function (e) {
+	e.stopPropagation();
+	thejawnBubbleAck('dismiss');
+});
+/* Thumbs are the same verdicts in short form: up accepts, down dismisses. */
+$(document).on('click', '.thejawn_bubble_up', function (e) {
+	e.stopPropagation();
+	thejawnBubbleAck('accept');
+});
+$(document).on('click', '.thejawn_bubble_down', function (e) {
 	e.stopPropagation();
 	thejawnBubbleAck('dismiss');
 });

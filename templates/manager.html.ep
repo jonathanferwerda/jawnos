@@ -415,6 +415,8 @@
 			</div>
 			<div class="thejawn_bubble_text"></div>
 			<div class="thejawn_bubble_chat" hidden>
+				<div class="thejawn_bubble_you thejawn_bubble_prev"></div>
+				<div class="thejawn_bubble_reply thejawn_bubble_prev"></div>
 				<div class="thejawn_bubble_you"></div>
 				<div class="thejawn_bubble_reply"></div>
 			</div>
@@ -425,6 +427,8 @@
 			<div class="thejawn_bubble_actions">
 				<button type="button" class="thejawn_bubble_more"><%= &subs::ui('More like this') %></button>
 				<button type="button" class="thejawn_bubble_less"><%= &subs::ui('Less often') %></button>
+				<button type="button" class="thejawn_bubble_up" aria-label="<%= &subs::ui('Thumbs up') %>">👍</button>
+				<button type="button" class="thejawn_bubble_down" aria-label="<%= &subs::ui('Thumbs down') %>">👎</button>
 			</div>
 		</div>
 	</div>

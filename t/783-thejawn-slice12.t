@@ -82,6 +82,19 @@ eq(sandbox.thejawnBubbleTapLine(), false, 'a newer bubble exchange wins over an 
 sandbox.thejawnBubbleLastExchangeAt = 0;
 sandbox.thejawnBubbleLastLineText = '';
 eq(sandbox.thejawnBubbleTapLine(), false, 'nothing said yet: the tap falls back to a greeting');
+eq(typeof sandbox.thejawnBubblePairs, 'function', 'the exchange-pairs helper loaded');
+sandbox.thejawnBubbleThread = [
+	{role: 'user', content: 'q1'}, {role: 'assistant', content: 'a1'},
+	{role: 'tool', content: 'obs'},
+	{role: 'user', content: 'q2'}, {role: 'assistant', content: '{"x":1}'},
+	{role: 'assistant', content: 'a2'}
+];
+var pairs = sandbox.thejawnBubblePairs();
+eq(pairs.length, 2, 'two exchanges pair up');
+eq(pairs[0].you, 'q1', 'the earlier pair keeps its question');
+eq(pairs[0].reply, 'a1', 'the earlier pair keeps its answer');
+eq(pairs[1].you, 'q2', 'the last pair is the newest question');
+eq(pairs[1].reply, 'a2', 'a JSON action line is not shown as the answer');
 eq(sandbox.thejawnBubblePollDisposition({id: 'new'}, false), 'show', 'a line arriving after load is spoken and shown');
 eq(sandbox.thejawnBubblePollDisposition({id: 'new'}, true), '', 'an open chat takes no polled line');
 eq(sandbox.thejawnBubblePollDisposition(null, false), '', 'no line, no disposition');

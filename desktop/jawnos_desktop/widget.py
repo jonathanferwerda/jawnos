@@ -104,18 +104,18 @@ window { background-color: transparent; }
     border: 1px solid #3a3f47; border-radius: 8px;
     padding: 4px 8px; font-size: 13px; min-height: 20px; box-shadow: none;
 }
-#jawn_bubble_ask, #jawn_bubble_more, #jawn_bubble_less {
+#jawn_bubble_ask, #jawn_bubble_more, #jawn_bubble_less, #jawn_bubble_up, #jawn_bubble_down {
     padding: 3px 8px; min-height: 0; min-width: 0;
     border-radius: 999px; border: 1px solid #3a3f47;
     background-color: #272a30; background-image: none; box-shadow: none;
     color: #e9e6dc; font-size: 12px;
 }
-#jawn_bubble_you, #jawn_bubble_reply {
+#jawn_bubble_you, #jawn_bubble_reply, #jawn_bubble_you_prev, #jawn_bubble_reply_prev {
     padding: 4px 8px; border-radius: 9px; border: 1px solid #3a3f47;
     color: #e9e6dc; font-size: 13px;
 }
-#jawn_bubble_you { background-color: #2b4a33; }
-#jawn_bubble_reply { background-color: #24394f; }
+#jawn_bubble_you, #jawn_bubble_you_prev { background-color: #2b4a33; }
+#jawn_bubble_reply, #jawn_bubble_reply_prev { background-color: #24394f; }
 """
 
 
@@ -830,6 +830,21 @@ class FloatingJawn:
         self.bubble_reply.set_max_width_chars(32)
         self.bubble_reply.set_xalign(0)
         self.bubble_reply.set_halign(Gtk.Align.START)
+        # The exchange before the last pair, above it (like the WebUI).
+        self.bubble_you_prev = Gtk.Label()
+        self.bubble_you_prev.set_name("jawn_bubble_you_prev")
+        self.bubble_you_prev.set_line_wrap(True)
+        self.bubble_you_prev.set_max_width_chars(32)
+        self.bubble_you_prev.set_xalign(1)
+        self.bubble_you_prev.set_halign(Gtk.Align.END)
+        self.bubble_reply_prev = Gtk.Label()
+        self.bubble_reply_prev.set_name("jawn_bubble_reply_prev")
+        self.bubble_reply_prev.set_line_wrap(True)
+        self.bubble_reply_prev.set_max_width_chars(32)
+        self.bubble_reply_prev.set_xalign(0)
+        self.bubble_reply_prev.set_halign(Gtk.Align.START)
+        self.bubble_chat.pack_start(self.bubble_you_prev, False, False, 0)
+        self.bubble_chat.pack_start(self.bubble_reply_prev, False, False, 0)
         self.bubble_chat.pack_start(self.bubble_you, False, False, 0)
         self.bubble_chat.pack_start(self.bubble_reply, False, False, 0)
         content.pack_start(self.bubble_chat, False, False, 0)
@@ -866,14 +881,27 @@ class FloatingJawn:
         self.bubble_less.set_name("jawn_bubble_less")
         self.bubble_less.set_relief(Gtk.ReliefStyle.NONE)
         self.bubble_less.set_no_show_all(True)
+        # Thumbs mirror More/Less like the WebUI (hidden with them here).
+        self.bubble_up = Gtk.Button(label="👍")
+        self.bubble_up.set_name("jawn_bubble_up")
+        self.bubble_up.set_relief(Gtk.ReliefStyle.NONE)
+        self.bubble_up.set_no_show_all(True)
+        self.bubble_down = Gtk.Button(label="👎")
+        self.bubble_down.set_name("jawn_bubble_down")
+        self.bubble_down.set_relief(Gtk.ReliefStyle.NONE)
+        self.bubble_down.set_no_show_all(True)
         self.bubble_actions.pack_start(self.bubble_more, False, False, 0)
         self.bubble_actions.pack_start(self.bubble_less, False, False, 0)
+        self.bubble_actions.pack_start(self.bubble_up, False, False, 0)
+        self.bubble_actions.pack_start(self.bubble_down, False, False, 0)
         content.pack_start(self.bubble_actions, False, False, 0)
 
         content.show_all()
         self.bubble_chat.hide()
         self.bubble_more.hide()
         self.bubble_less.hide()
+        self.bubble_up.hide()
+        self.bubble_down.hide()
         self.bubble.hide()
 
         overlay = Gtk.Overlay()
@@ -2525,6 +2553,8 @@ class FloatingJawn:
         self.bubble_ask.show()
         self.bubble_more.hide()
         self.bubble_less.hide()
+        self.bubble_up.hide()
+        self.bubble_down.hide()
         if self.bubble_voice:
             self.bubble_input_row.hide()
             self.bubble_actions.hide()
@@ -2533,6 +2563,8 @@ class FloatingJawn:
             self.bubble_actions.show()
 
     def _sync_chat_labels(self):
+        self.bubble_you_prev.set_visible(bool(self.bubble_you_prev.get_text().strip()))
+        self.bubble_reply_prev.set_visible(bool(self.bubble_reply_prev.get_text().strip()))
         self.bubble_you.set_visible(bool(self.bubble_you.get_text().strip()))
         self.bubble_reply.set_visible(bool(self.bubble_reply.get_text().strip()))
 
@@ -2587,8 +2619,14 @@ class FloatingJawn:
         self._set_bubble_typing_focus(True)
         GLib.idle_add(self._grab_bubble_input)
 
-    def set_chat_turns(self, you="", reply=""):
-        """The last two turns: the person's line and his answer, as webui."""
+    def set_chat_turns(self, you="", reply="", new_turn=False):
+        """The last two exchanges: each person's line and his answer, as webui.
+
+        A new ask (new_turn) shifts the showing pair up into the previous
+        slot first; an answer landing does not."""
+        if new_turn and self.bubble_you.get_text().strip():
+            self.bubble_you_prev.set_text(self.bubble_you.get_text())
+            self.bubble_reply_prev.set_text(self.bubble_reply.get_text())
         self.bubble_you.set_text(str(you or "").strip())
         self.bubble_reply.set_text(str(reply or "").strip())
         self._sync_chat_labels()
@@ -2610,7 +2648,7 @@ class FloatingJawn:
             self.bubble_timer = 0
         self.bubble_voice = False
         self.bubble_text.hide()
-        self.set_chat_turns(you=said, reply="Thinking\u2026")
+        self.set_chat_turns(you=said, reply="Thinking\u2026", new_turn=True)
         self.bubble_chat.show()
         self._sync_bubble_parts()
         self.bubble.show()

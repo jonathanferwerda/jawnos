@@ -120,6 +120,12 @@ like($companion, qr{ShowLocal\(thejawnGreetingPick\(thejawnCompanionPersonaState
 like($companion, qr{Engaged chat is sticky}, 'an engaged chat never idle-times-out');
 like(read_file("$root/templates/manager.html.ep"), qr/min\(320px, calc\(100vw - 16px\)\)/, 'the WebUI bubble is wider');
 like(read_file("$root/templates/manager.html.ep"), qr/\.thejawn_bubble_row \{[^}]*display: flex/, 'the WebUI Ask button sits beside the entry');
+like(read_file("$root/templates/manager.html.ep"), qr/class="thejawn_bubble_up"/, 'the WebUI bubble carries a thumbs up');
+like(read_file("$root/templates/manager.html.ep"), qr/class="thejawn_bubble_down"/, 'and a thumbs down');
+like($companion, qr/\.thejawn_bubble_up.*thejawnBubbleAck\('accept'\)/s, 'thumbs up accepts like More like this');
+like($companion, qr/\.thejawn_bubble_down.*thejawnBubbleAck\('dismiss'\)/s, 'thumbs down dismisses like Less often');
+like(read_file("$root/templates/manager.html.ep"), qr/thejawn_bubble_prev/, 'the WebUI bubble shows the exchange before the last');
+like($companion, qr/function thejawnBubblePairs/, 'exchanges pair up for the previous-pair rows');
 like($companion, qr{function thejawnBubbleTapLine}, 'the last line wins only when newer than the last exchange');
 like($companion, qr{thejawnBubbleRememberLine\(r\.bubble\)}, 'every polled line is remembered for the next tap');
 
