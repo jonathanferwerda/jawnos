@@ -299,12 +299,6 @@ function deskRender() {
 	$.each(body, function (i, e) {
 		append((e.kind == 'app') ? deskAppItem(e.data) : deskFileItem(e.data));
 	});
-	if (!body.length) {
-		var note = $('<div class="desk_empty"></div>').text(jawnosT('Your desktop is empty'));
-		// Keep the note beside the places rather than under a full-width grid row.
-		note.css({ 'grid-column': '1', 'pointer-events': 'none' });
-		layer.append(note);
-	}
 	foldersDraggable();
 	foldersSelectionSync('desk');
 }

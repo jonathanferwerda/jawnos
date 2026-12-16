@@ -194,6 +194,9 @@ like($desk_js, qr/jawnosT\('Synced'\)/, 'in the same words, ready for translatio
 like($desk_js, qr/unreached: jawnosT\('Not reached'\)/, 'including the yellow question');
 like($desk_js, qr/var hint = f\['sync_note'\] \? word \+ ': ' \+ f\['sync_note'\] : word;/,
 	'and the desk hint carries the reason too');
+unlike($desk_js, qr/Your desktop is empty|desk_empty/,
+	'no empty-desktop note beside the Computer and Recycle Bin icons');
+unlike($css, qr/desk_empty/, 'and no styling left for that note');
 like($help, qr/green check when every chosen device has it/, 'the help explains the green check');
 like($help, qr/blue turning mark while a change is still on its way/, 'the blue mark');
 like($help, qr/red cross when a device refused the last copy/, 'the red cross');

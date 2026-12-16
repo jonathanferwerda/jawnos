@@ -4836,7 +4836,7 @@ body.dark_theme .folders_file.selected { background: rgba(110, 168, 254, .20); }
 	.folders_contents[data-view=list] .folders_size,
 	.folders_contents[data-view=list] .folders_modified { display: none; }
 }
-.folders_empty, .desk_empty { grid-column: 1 / -1; padding: 28px 12px; text-align: center; opacity: .6; font-size: 14px; }
+.folders_empty { grid-column: 1 / -1; padding: 28px 12px; text-align: center; opacity: .6; font-size: 14px; }
 .folders_contents[data-view=list] .folders_empty { display: block; }
 /* CloudSync is a place, not a folder: the listing shows its watched folders in
    the pane itself, with no file columns behind them. */
@@ -4962,7 +4962,6 @@ body.dark_theme #desk { --desk-accent: #6ea8fe; }
 }
 #desk_layer .folders_file:hover { background: rgba(255, 255, 255, .14); }
 #desk_layer .folders_file.selected { background: rgba(255, 255, 255, .22); border-color: #fff; }
-#desk_layer .desk_empty { color: #fff; text-shadow: 0 1px 3px rgba(0, 0, 0, .6); }
 /* Computer and Recycle Bin are fixed places on the desk, not files: they keep
    their corners, carry a count badge instead of a shortcut mark, and are never
    dragged or selected into a file operation. */
