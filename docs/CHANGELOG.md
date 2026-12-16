@@ -3,6 +3,11 @@
 Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 (`v<version> - ...`) mark the points where `VERSION` was bumped.
 
+## 2026-12-16
+
+- v0.1.6126 - desktop Jawn: the speech bubble Ask entry accepts typing
+- v0.1.6125 - desktop Jawn: the speech bubble Ask entry accepts typing (focusable only while typing is wanted)
+
 ## 2026-12-15
 
 - v0.1.6124 - downloads: the app release names 0.118.447 (jawnos-app-1445-0.118.447.apk)

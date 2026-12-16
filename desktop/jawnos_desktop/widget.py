@@ -600,6 +600,7 @@ class FloatingJawn:
         self.state_loaded = False
         self.bubble_timer = 0
         self.bubble_voice = False
+        self._bubble_typing = False
         self.tap_timer = 0
         self.last_tap_at = 0.0
         self.dot = None
@@ -686,6 +687,8 @@ class FloatingJawn:
         window.set_type_hint(Gdk.WindowTypeHint.NOTIFICATION)
         # A desk ornament, not a dialog: mapping him, or rebuilding him on a
         # page reload, must never take the keyboard away from another window.
+        # _set_bubble_typing_focus lifts this only while the Ask entry is
+        # wanted, and _hide_bubble puts it back.
         window.set_accept_focus(False)
         window.set_focus_on_map(False)
         window.set_can_focus(False)
@@ -792,6 +795,8 @@ class FloatingJawn:
         self.bubble_input.set_placeholder_text("Ask Jawn\u2026")
         self.bubble_input.set_margin_top(6)
         self.bubble_input.connect("activate", lambda _e: self._bubble_ask(None))
+        self.bubble_input.connect("button-press-event",
+                                  lambda *_a: self._bubble_entry_pressed())
         self.bubble_input.connect("focus-in-event", lambda *a: self._bubble_interacted())
         content.pack_start(self.bubble_input, False, False, 0)
 
@@ -2335,6 +2340,65 @@ class FloatingJawn:
             pass
         return False
 
+    def _set_bubble_typing_focus(self, want):
+        """Let the Ask entry take the keyboard, or take that right away.
+
+        The face is a desk ornament: built with accept-focus off and a
+        NOTIFICATION hint so mapping him never pulls the caret out of another
+        window. That same setup made the bubble's entry untypeable -- a
+        notification window will not accept focus, so grab_focus() on the
+        entry silently went nowhere. While (and only while) the person has
+        asked to type -- a tap opens chat mode, or a press lands in a status
+        bubble's entry -- the window becomes a focusable UTILITY window;
+        hiding the bubble puts the no-focus ornament back. The hint only
+        takes effect on a re-map, so a visible window is hidden and re-shown
+        in the same tick, keeping its place on the glass.
+        """
+        want = bool(want)
+        if getattr(self, "_bubble_typing", False) == want and self.window:
+            return False
+        self._bubble_typing = want
+        if not self.window:
+            return False
+        try:
+            visible = self.window.get_visible()
+            pos = self.window.get_position() if visible else None
+            if visible:
+                self.window.hide()
+            self.window.set_accept_focus(want)
+            self.window.set_focus_on_map(want)
+            self.window.set_can_focus(want)
+            self.window.set_type_hint(
+                Gdk.WindowTypeHint.UTILITY if want
+                else Gdk.WindowTypeHint.NOTIFICATION)
+            if visible:
+                self.window.show()
+                if pos:
+                    self.window.move(int(pos[0]), int(pos[1]))
+        except Exception:
+            pass
+        return False
+
+    def _grab_bubble_input(self):
+        """Put the caret in the Ask entry once the window can hold focus."""
+        if self.stop_event.is_set() or not self.window:
+            return False
+        try:
+            if not self.bubble_input.get_visible():
+                return False
+            self.window.present()
+            self.bubble_input.grab_focus()
+        except Exception:
+            pass
+        return False
+
+    def _bubble_entry_pressed(self):
+        """A press in the Ask entry is asking to type there: take focus."""
+        self._set_bubble_typing_focus(True)
+        GLib.idle_add(self._grab_bubble_input)
+        self._bubble_interacted()
+        return False
+
     def _bubble_interacted(self, *_args):
         """A pointer or press on the bubble resets its ten-second idle clock."""
         if self.bubble_timer and self.bubble.get_visible():
@@ -2402,10 +2466,10 @@ class FloatingJawn:
         self._queue_canvas()
         if face:
             GLib.timeout_add(30, self._anchor_face, face[0], face[1])
-        try:
-            self.bubble_input.grab_focus()
-        except Exception:
-            pass
+        # A tap on the face is an explicit ask to type: become focusable
+        # first (the ornament window otherwise refuses the caret), then grab.
+        self._set_bubble_typing_focus(True)
+        GLib.idle_add(self._grab_bubble_input)
 
     def set_chat_turns(self, you="", reply=""):
         """The last two turns: the person's line and his answer, as webui."""
@@ -2431,6 +2495,10 @@ class FloatingJawn:
         self._sync_bubble_parts()
         self.bubble.show()
         self._queue_canvas()
+        # Keep the caret here for the next line; Ask was a button press, so
+        # focus may be sitting on the button rather than the entry.
+        self._set_bubble_typing_focus(True)
+        GLib.idle_add(self._grab_bubble_input)
         self._ask_guide(said)
 
     def _ask_guide(self, said):
@@ -2479,6 +2547,8 @@ class FloatingJawn:
 
     def _hide_bubble(self):
         self.bubble_timer = 0
+        # Back to a no-focus ornament: the caret belongs to other windows now.
+        self._set_bubble_typing_focus(False)
         if not self.bubble.get_visible():
             return False
         face = self._face_screen_pos()

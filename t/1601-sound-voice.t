@@ -203,7 +203,13 @@ my $pointer = do { open my $fh, '<', "$root/desktop/jawnos_desktop/pointer.py" o
 like($pointer, qr{class PointerListener}, 'an X11 record listener delivers pointer motion as an event');
 like($pointer, qr{def gaze_for}, 'the listener and the slow fallback share one gaze map');
 like($pointer, qr{XRecordEnableContext}, 'the listener costs nothing while the desk is still');
-like($widget, qr{set_accept_focus\(False\)}, 'the widget never takes keyboard focus');
+like($widget, qr{set_accept_focus\(False\)}, 'the widget starts as a no-focus ornament');
+like($widget, qr{def _set_bubble_typing_focus}, 'the bubble entry can be given keyboard focus on purpose');
+like($widget, qr{set_accept_focus\(want\)}, 'typing focus is lifted only by that helper');
+like($widget, qr{WindowTypeHint\.UTILITY if want}, 'a typing bubble is a focusable utility window, not a notification one');
+like($widget, qr{def _grab_bubble_input}, 'the chat bubble puts the caret in the Ask entry');
+like($widget, qr{def _bubble_entry_pressed}, 'a press in a status bubble Ask entry asks to type there');
+like($widget, qr{_set_bubble_typing_focus\(False\)}, 'hiding the bubble hands the keyboard back');
 like($widget, qr{def _apply_status}, 'the widget honours calm and idle status');
 like($widget, qr{def _load_face_async}, 'the widget follows the front app character');
 like($widget, qr{face_cache_path}, 'the widget keeps a face for a locked house');
