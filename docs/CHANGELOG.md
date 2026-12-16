@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-16
 
+- v0.1.6207 - accessibility pill: installed-app dropdown for tracked apps
 - v0.1.6206 - downloads: the app release names 0.118.477 (jawnos-app-1475-0.118.477.apk)
 - v0.1.6205 - accessibility ledger check: Libro snapshot reconciliation and companion suggestions
 - v0.1.6204 - downloads: the app release names 0.118.475 (jawnos-app-1473-0.118.475.apk)

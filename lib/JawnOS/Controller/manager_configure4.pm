@@ -788,10 +788,18 @@ sub action_19441 {
 	my $c = shift;
 	my $machine_type = &subs::device_setter();
 	my $self = &subs::signatorial_designer() || '';
+	my $installed_apps = [];
+	if ($machine_type eq 'mobile') {
+		my $got = &subs::accessibility_bridge_call('accessibility.apps', {}, 5);
+		if ($got->{'ok'} && ref $got->{'result'} eq 'HASH' && ref $got->{'result'}->{'apps'} eq 'ARRAY') {
+			$installed_apps = $got->{'result'}->{'apps'};
+		}
+	}
 	$c->render(
 		template      => 'configure/accessibility_list',
 		machine_type  => $machine_type,
 		self_signatorial => $self,
+		installed_apps => $installed_apps,
 	);
 }
 

@@ -67,16 +67,26 @@ $(document).on('click', '.accessibility_device_chip', function() {
 
 $(document).on('click', '.accessibility_app_add', function() {
 	var view = $(this).closest('.accessibility_device_view');
-	var template = $('#accessibility_panel .accessibility_app_row_template').first();
+	var template = view.find('.accessibility_app_row_template').first();
+	if (!template.length) { template = $('#accessibility_panel .accessibility_app_row_template').first(); }
 	if (!view.length || !template.length) { return; }
 	var row = template.clone()
 		.removeClass('accessibility_app_row_template')
 		.removeAttr('hidden')
 		.removeAttr('id');
 	row.find('input').val('');
-	row.find('select').val('ledger');
+	row.find('select.accessibility_app_package').prop('selectedIndex', 0);
+	row.find('select.accessibility_app_mode').val('ledger');
 	view.find('.accessibility_apps').append(row);
 	row.find('.accessibility_app_package').trigger('focus');
+});
+
+$(document).on('change', 'select.accessibility_app_package', function() {
+	var select = $(this);
+	var row = select.closest('.accessibility_app_row');
+	var label = row.find('.accessibility_app_label');
+	var picked = $.trim(String(select.find('option:selected').attr('data-label') || ''));
+	if (picked && !$.trim(label.val() || '')) { label.val(picked); }
 });
 
 $(document).on('click', '.accessibility_app_remove', function() {

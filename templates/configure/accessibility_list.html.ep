@@ -25,7 +25,7 @@
 #accessibility_panel .accessibility_app_row { display:flex; gap:6px; flex-wrap:wrap; align-items:center; }
 #accessibility_panel .accessibility_app_row input,
 #accessibility_panel .accessibility_app_row select { flex:1 1 130px; min-width:0; box-sizing:border-box; padding:6px 8px; border-radius:calc(var(--jawnos-corner, 12px) * .6); border:1px solid var(--line); background:var(--panel); color:var(--ink); font:inherit; }
-#accessibility_panel .accessibility_app_row input.accessibility_app_package { flex:1.2 1 170px; }
+#accessibility_panel .accessibility_app_row .accessibility_app_package { flex:1.2 1 170px; }
 #accessibility_panel .accessibility_app_row select.accessibility_app_mode { flex:0 1 130px; }
 #accessibility_panel .accessibility_app_row .accessibility_app_remove { flex:0 0 auto; }
 #accessibility_panel .accessibility_probe_output { white-space:pre-wrap; overflow-wrap:anywhere; max-height:360px; overflow:auto; padding:8px 10px; border:1px solid var(--line); border-radius:calc(var(--jawnos-corner, 12px) * .6); background:var(--panel); color:var(--ink); font-size:12px; line-height:1.35; margin:8px 0 0; }
@@ -99,6 +99,9 @@
 		<% } %>
 	<% } %>
 	<% my $apps = ref $config->{'apps'} eq 'ARRAY' ? $config->{'apps'} : []; %>
+	<% my $installed_list = ref $installed_apps eq 'ARRAY' ? $installed_apps : []; %>
+	<% my $has_app_list = ($is_self && $mtype eq 'mobile' && scalar @{$installed_list}) ? 1 : 0; %>
+	<% my %installed_has = map { ($_->{'package'} || '') => 1 } grep { ref $_ eq 'HASH' } @{$installed_list}; %>
 	<div class="accessibility_device_view" data-accessibility-device="<%= &subs::html_text($key) %>"<% if (!$is_self) { %> hidden<% } %>>
 		<div class="cfg-card accessibility_settings_card">
 			<h4 hint="<%= &subs::html_text(&subs::ui('Accessibility settings')) %>"><%= &subs::ui('Accessibility') %> — <%= &subs::html_text($d->{'name'}) %></h4>
@@ -183,7 +186,20 @@
 					<% foreach my $app ( @{$apps} ) { %>
 						<% next unless ref $app eq 'HASH'; %>
 						<div class="accessibility_app_row">
-							<input type="text" class="accessibility_app_package" value="<%= &subs::html_text($app->{'package'}) %>" placeholder="ca.libro / com.facebook.orca" hint="<%= &subs::html_text(&subs::ui('Android package name')) %>">
+							<% if ($has_app_list) { %>
+								<select class="accessibility_app_package" hint="<%= &subs::html_text(&subs::ui('Installed app')) %>">
+									<option value="">Choose app…</option>
+									<% foreach my $ia ( @{$installed_list} ) { %>
+										<% next unless ref $ia eq 'HASH' && length($ia->{'package'} || ''); %>
+										<option value="<%= &subs::html_text($ia->{'package'}) %>" data-label="<%= &subs::html_text($ia->{'label'}) %>"<% if (($ia->{'package'} || '') eq ($app->{'package'} || '')) { %> selected<% } %>><%= &subs::html_text($ia->{'label'} || $ia->{'package'}) %> (<%= &subs::html_text($ia->{'package'}) %>)</option>
+									<% } %>
+									<% if (length($app->{'package'} || '') && !$installed_has{ $app->{'package'} || '' }) { %>
+										<option value="<%= &subs::html_text($app->{'package'}) %>" data-label="<%= &subs::html_text($app->{'label'} || $app->{'package'}) %>" selected><%= &subs::html_text($app->{'label'} || $app->{'package'}) %> (<%= &subs::html_text($app->{'package'}) %>)</option>
+									<% } %>
+								</select>
+							<% } else { %>
+								<input type="text" class="accessibility_app_package" value="<%= &subs::html_text($app->{'package'}) %>" placeholder="ca.libro / com.facebook.orca" hint="<%= &subs::html_text(&subs::ui('Android package name')) %>">
+							<% } %>
 							<input type="text" class="accessibility_app_label" value="<%= &subs::html_text($app->{'label'}) %>" placeholder="<%= &subs::html_text(&subs::ui('Label')) %>" hint="<%= &subs::html_text(&subs::ui('Name shown for this app')) %>">
 							<input type="text" class="accessibility_app_account" value="<%= &subs::html_text($app->{'account'}) %>" placeholder="libro_chequing" hint="<%= &subs::html_text(&subs::ui('Ledger account for this app')) %>">
 							<select class="accessibility_app_mode" hint="<%= &subs::html_text(&subs::ui('How this app is read')) %>">
@@ -197,6 +213,27 @@
 				</div>
 				<div class="cfg-actions">
 					<button type="button" class="accessibility_app_add" hint="<%= &subs::html_text(&subs::ui('Add a tracked app')) %>"><%= &subs::ui('Add app') %></button>
+				</div>
+				<div class="accessibility_app_row accessibility_app_row_template" hidden>
+					<% if ($has_app_list) { %>
+						<select class="accessibility_app_package" hint="<%= &subs::html_text(&subs::ui('Installed app')) %>">
+							<option value="">Choose app…</option>
+							<% foreach my $ia ( @{$installed_list} ) { %>
+								<% next unless ref $ia eq 'HASH' && length($ia->{'package'} || ''); %>
+								<option value="<%= &subs::html_text($ia->{'package'}) %>" data-label="<%= &subs::html_text($ia->{'label'}) %>"><%= &subs::html_text($ia->{'label'} || $ia->{'package'}) %> (<%= &subs::html_text($ia->{'package'}) %>)</option>
+							<% } %>
+						</select>
+					<% } else { %>
+						<input type="text" class="accessibility_app_package" value="" placeholder="ca.libro / com.facebook.orca" hint="<%= &subs::html_text(&subs::ui('Android package name')) %>">
+					<% } %>
+					<input type="text" class="accessibility_app_label" value="" placeholder="<%= &subs::html_text(&subs::ui('Label')) %>" hint="<%= &subs::html_text(&subs::ui('Name shown for this app')) %>">
+					<input type="text" class="accessibility_app_account" value="" placeholder="libro_chequing" hint="<%= &subs::html_text(&subs::ui('Ledger account for this app')) %>">
+					<select class="accessibility_app_mode" hint="<%= &subs::html_text(&subs::ui('How this app is read')) %>">
+						<% foreach my $mode ( @modes ) { %>
+							<option value="<%= &subs::html_text($mode) %>"<% if ($mode eq 'ledger') { %> selected<% } %>><%= &subs::ui($mode_label{$mode}) %></option>
+						<% } %>
+					</select>
+					<button type="button" class="accessibility_app_remove" hint="<%= &subs::html_text(&subs::ui('Remove app')) %>"><%= &subs::ui('Remove') %></button>
 				</div>
 			</div>
 
@@ -232,15 +269,4 @@
 <% } %>
 </div>
 
-<div class="accessibility_app_row accessibility_app_row_template" hidden>
-	<input type="text" class="accessibility_app_package" value="" placeholder="ca.libro / com.facebook.orca" hint="<%= &subs::html_text(&subs::ui('Android package name')) %>">
-	<input type="text" class="accessibility_app_label" value="" placeholder="<%= &subs::html_text(&subs::ui('Label')) %>" hint="<%= &subs::html_text(&subs::ui('Name shown for this app')) %>">
-	<input type="text" class="accessibility_app_account" value="" placeholder="libro_chequing" hint="<%= &subs::html_text(&subs::ui('Ledger account for this app')) %>">
-	<select class="accessibility_app_mode" hint="<%= &subs::html_text(&subs::ui('How this app is read')) %>">
-		<% foreach my $mode ( @modes ) { %>
-			<option value="<%= &subs::html_text($mode) %>"<% if ($mode eq 'ledger') { %> selected<% } %>><%= &subs::ui($mode_label{$mode}) %></option>
-		<% } %>
-	</select>
-	<button type="button" class="accessibility_app_remove" hint="<%= &subs::html_text(&subs::ui('Remove app')) %>"><%= &subs::ui('Remove') %></button>
-</div>
 </div>

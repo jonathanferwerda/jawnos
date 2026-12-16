@@ -281,8 +281,33 @@ like($body, qr/Linux accessibility service/, 'says the Linux service is still to
 ok((grep { $_ eq 'templates/configure/accessibility_list.html.ep' } @{ $topic->{'templates'} || [] }),
 	'the help topic lists the accessibility template');
 
+# The phone's Configure panel asks the bridge for installed apps to build the
+# tracked-app package dropdown.
+{
+	my @calls;
+	no warnings 'redefine';
+	local *subs::signatorial_designer = sub { return $sig_a };
+	local *subs::device_setter        = sub { return 'mobile' };
+	local *subs::device_call          = sub {
+		my ($method, $args) = @_;
+		push @calls, $method;
+		return { apps => [ { package => 'ca.libro.android', label => 'Libro' }, { package => 'com.facebook.orca', label => 'Messenger' } ] }
+			if $method eq 'accessibility.apps';
+		return undef;
+	};
+	my $c = AccessCtl->new();
+	Manager::action_19441($c);
+	is_deeply($c->{'render_args'}->{'installed_apps'}, [
+		{ package => 'ca.libro.android', label => 'Libro' },
+		{ package => 'com.facebook.orca', label => 'Messenger' },
+	], 'the panel receives installed apps for the dropdown');
+	is($calls[0], 'accessibility.apps', 'the panel asks the bridge for installed apps');
+}
+
 my $template = read_file("$root/templates/configure/accessibility_list.html.ep");
 like($template, qr/id="accessibility_device_bar"/, 'the template has the device chip bar');
+like($template, qr/select class="accessibility_app_package"/, 'the phone rows use an installed-app dropdown');
+like($template, qr/accessibility_app_row_template/, 'each view carries its own add-app template row');
 like($template, qr/class="accessibility_app_add"/, 'the template has Add app');
 like($template, qr/class="accessibility_save"/, 'the template has Save');
 like($template, qr/class="accessibility_probe"/, 'the template has Probe current screen');
