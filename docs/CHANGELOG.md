@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-16
 
+- v0.1.6233 - desktop: keep the XDG watcher entry as the systemd unit's fallback
 - v0.1.6231 - desktop: supervise app/site time with a systemd user unit
 - v0.1.6230 - configure: read far proximity, unknown orientation and trigger waits honestly
 - configure: far proximity, unknown orientation and trigger/step waits read honestly

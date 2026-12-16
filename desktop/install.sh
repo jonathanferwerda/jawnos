@@ -360,11 +360,10 @@ fi
 if [ "$WITH_AUTOSTART" -eq 1 ]; then
 	"$DEST/jawnosctl" autostart enable
 fi
-# A systemd --user install supervises the watcher with jawnos-usage.service;
-# keep the XDG usage entry out of the way so the two do not race for the lock.
-if [ "$WITH_SYSTEMD" -eq 1 ]; then
-	rm -f "${XDG_CONFIG_HOME:-$HOME/.config}/autostart/jawnos-usage.desktop"
-fi
+# A systemd --user install also enables jawnos-usage.service. The XDG entry
+# stays as the fallback for a user manager that starts before the graphical
+# session environment exists; jawnos-usage's single-instance lock lets one win
+# and exit 3 stops the systemd unit from spinning.
 
 # A listener that was on before the install stays on in voice.json; the next
 # jawnos-desktop launch starts it and quitting ends it. Do not start the

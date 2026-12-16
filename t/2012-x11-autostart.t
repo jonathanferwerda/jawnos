@@ -49,7 +49,7 @@ like($systemd, qr/^WantedBy=default\.target$/m, 'it starts with the user manager
 like($systemd, qr/^PartOf=graphical-session\.target$/m, 'and follows the graphical session');
 like($install, qr/jawnos-bt jawnos jawnos-watch jawnos-voice jawnos-voice-widget jawnos-usage/, 'the installer writes the unit');
 like($install, qr/enable --now jawnos-usage\.service/, 'and enables it');
-like($install, qr/rm -f .*jawnos-usage\.desktop/s, 'and removes the racing XDG entry');
+like($install, qr/single-instance lock lets one win/s, 'and keeps the XDG fallback');
 like($readme, qr/jawnos-usage\.service.*Restart=always/s, 'the README names the systemd safety net');
 
 # --- functional -------------------------------------------------------------
@@ -105,8 +105,8 @@ open(unit, 'w').write('[Unit]\n')
 open(wants, 'w').write('')
 check(core_autostart.usage_systemd_enabled(), 'the systemd unit reads enabled')
 check(core_autostart.set_usage_autostart(True), 'enabling with systemd succeeds')
-check(not os.path.exists(path), 'the XDG usage unit is not written when systemd owns it')
-check(core_autostart.usage_autostart_enabled(), 'and the watcher still reads enabled')
+check(os.path.exists(path), 'the XDG fallback is kept alongside the unit')
+check(core_autostart.usage_autostart_enabled(), 'and the watcher reads enabled')
 
 sys.exit(1 if fails else 0)
 PY

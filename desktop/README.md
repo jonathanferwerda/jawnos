@@ -716,8 +716,9 @@ until the next login. `install.sh --systemd` also installs
 `jawnos-usage.service` with `Restart=always` as a second safety net; it exits 3
 when another watcher holds the single-instance lock and 4 when the login has no
 Sway/X11 focus source yet, and `RestartPreventExitStatus` keeps systemd from
-spinning on either. That install removes the XDG usage entry, so the unit is the
-only starter and a systemd session gets the supervisor.
+spinning on either. The XDG entry stays as the fallback for a user manager that
+starts before the display environment exists; the single-instance lock lets one
+starter win, and the loser's exit 3 is not restarted.
 
 ## Windows
 

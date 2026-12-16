@@ -66,13 +66,14 @@ def usage_autostart_enabled():
 
 
 def set_usage_autostart(enabled):
-    """Write or remove the app-time watcher's login entry.
+    """Write or remove the app-time watcher's XDG login entry.
 
     The XDG unit is skipped under Sway (its ``sway.conf`` already starts the
-    watcher), and it is not written when the systemd --user unit is enabled:
-    the unit is the supervisor in that case, and two starters would race for
-    the single-instance lock. Off Linux there is no X11 or Sway to watch, so
-    this is a no-op.
+    watcher). It stays alongside an enabled systemd --user unit on purpose: a
+    user manager can start before the graphical session environment exists, so
+    the XDG entry is the fallback that still starts the watcher. Both starters
+    are safe because ``jawnos-usage`` holds a single-instance lock. Off Linux
+    there is no X11 or Sway to watch, so this is a no-op.
     """
     path = usage_autostart_path()
     if not path:
@@ -83,12 +84,6 @@ def set_usage_autostart(enabled):
         except OSError:
             pass
         return not usage_autostart_enabled()
-    if usage_systemd_enabled():
-        try:
-            os.remove(path)
-        except OSError:
-            pass
-        return True
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path, "w", encoding="utf-8") as fh:
         fh.write(_USAGE_AUTOSTART_UNIT.format(
