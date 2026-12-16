@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-16
 
+- v0.1.6132 - downloads: the app release names 0.118.451 (jawnos-app-1449-0.118.451.apk)
 - v0.1.6131 - thejawn bubble: a line waiting at page load is still spoken, just not shown
 - v0.1.6130 - circle-to-look: classify circle/square/rectangle and mask outside the drawn shape
 - v0.1.6129 - thejawn bubble: no pop-up on page load, last exchange persisted
