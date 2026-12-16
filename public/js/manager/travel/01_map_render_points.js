@@ -213,6 +213,7 @@ function travelViewer(data, win) {
 			travelCanvas(w).show();
 			travelPick(w, '#travel_proxy_view').html(response['html']);
 			travelMapRender(response, w);
+			if (typeof travelCompassStart === 'function') { travelCompassStart(); }
 			travelPick(w, '#travel_start_time').attr('timestamp', response['start_time']);
 			travelPick(w, '#travel_end_time').attr('timestamp', response['end_time']);
 			travelPick(w, '#travel_appt').val(response['settings']['search']);

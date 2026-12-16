@@ -51,6 +51,61 @@ sub sensor_phone_read($type, $timeout_ms = undef) {
 	return ref $result eq 'HASH' ? $result : undef;
 }
 
+# ---- heading ----------------------------------------------------------------
+
+# A rotation vector is [x, y, z, w]: the quaternion that turns the phone's own
+# axes into the world's (x east, y north, z up). The phone points along its own
+# +y, so that axis lands on the rotation matrix's second column and the heading
+# is atan2(east, north). Android builds that column as (2(xy - wz),
+# 1 - 2(xx + zz), ...), which is what this reads. Rounded to a tenth of a degree,
+# the precision the picture records keep.
+sub sensor_rotation_heading($values) {
+	my @v;
+	if (ref $values eq 'ARRAY') { @v = @{$values}; }
+	elsif (ref $values eq 'HASH') { @v = map { $values->{$_} } qw(x y z w); }
+	else { return undef; }
+	return undef if @v < 4;
+	for my $v (@v[0 .. 3]) {
+		return undef if !defined $v || ref $v;
+		return undef unless "$v" =~ /^-?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?$/;
+	}
+	my ($x, $y, $z, $w) = map { $_ + 0 } @v[0 .. 3];
+	my $length = sqrt($x * $x + $y * $y + $z * $z + $w * $w);
+	return undef if $length < 1e-6;
+	($x, $y, $z, $w) = map { $_ / $length } ($x, $y, $z, $w);
+	my $east  = 2 * ($x * $y - $w * $z);
+	my $north = 1 - 2 * ($x * $x + $z * $z);
+	return undef if abs($east) < 1e-9 && abs($north) < 1e-9;
+	my $heading = atan2($east, $north) * 180 / 3.141592653589793;
+	$heading += 360 while $heading < 0;
+	$heading -= 360 while $heading >= 360;
+	my $rounded = sprintf('%.1f', $heading) + 0;
+	$rounded = 0 if $rounded >= 360;
+	return $rounded;
+}
+
+# One heading through the bridge, in the shape a route can render. The phone's
+# rotation vector is the sensor that knows true north, so a missing or refused
+# one is an error the caller can name rather than a zero.
+sub sensor_phone_heading($timeout_ms = 600) {
+	$timeout_ms = 600
+		unless defined $timeout_ms && !ref $timeout_ms && $timeout_ms =~ /^\d+$/ && $timeout_ms > 0;
+	my $result = &sensor_phone_read('rotation_vector', $timeout_ms);
+	my $error = &_sensor_error($result);
+	return { ok => 0, type => 'rotation_vector', error => $error } if length $error;
+	my $heading = &sensor_rotation_heading($result->{'values'});
+	return { ok => 0, type => 'rotation_vector', error => 'no_value' } unless defined $heading;
+	return {
+		ok => 1,
+		type => 'rotation_vector',
+		heading => $heading,
+		source => 'rotation_vector',
+		name => ($result->{'name'} // ''),
+		accuracy => ($result->{'accuracy'} // 0) + 0,
+		timestamp_ns => ($result->{'timestamp_ns'} // 0) + 0,
+	};
+}
+
 # The error a result names, or '' when it carries a value. A missing result is a
 # bridge outage; an app refusal is its own word (permission_denied, timeout, ...).
 sub _sensor_error($result) {

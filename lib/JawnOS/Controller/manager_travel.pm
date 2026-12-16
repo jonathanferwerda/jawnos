@@ -872,4 +872,18 @@ sub action_54032 {
 	return &action_54031($c);
 }
 
+# GET /manager/travel/heading
+# The compass's true north: the phone's rotation vector through the device
+# bridge, turned into a clockwise heading. The browser's own absolute orientation
+# is the fast path; this is what answers when the WebView reports none, and what
+# a tap on the rose asks for. A phone with no rotation vector, or a manager that
+# is not the phone itself, says so rather than answering zero.
+sub action_54321 {
+	my $c = shift;
+	my $heading = &subs::sensor_phone_heading(600);
+	$heading = { ok => 0, type => 'rotation_vector', error => 'bridge_unavailable' }
+		unless ref $heading eq 'HASH';
+	$c->render(json => $heading);
+}
+
 1;

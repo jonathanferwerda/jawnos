@@ -55,6 +55,19 @@
 				<button type="button" id="travel_zoom_in" hint="Zoom in" style="width:30px;height:30px;padding:0;line-height:1;font-size:16px;font-weight:bold;border-radius:6px;border:1px solid var(--line);background:var(--panel);color:var(--ink);cursor:var(--jawnos-cursor-pointer, pointer);box-shadow:0 2px 6px rgba(0,0,0,.25);">+</button>
 				<button type="button" id="travel_zoom_out" hint="Zoom out" style="width:30px;height:30px;padding:0;line-height:1;font-size:16px;font-weight:bold;border-radius:6px;border:1px solid var(--line);background:var(--panel);color:var(--ink);cursor:var(--jawnos-cursor-pointer, pointer);box-shadow:0 2px 6px rgba(0,0,0,.25);">&minus;</button>
 			</span>
+			<button type="button" id="travel_compass" hint="<%= &subs::ui('Compass') %>" title="<%= &subs::ui('Compass') %>" style="position:absolute;right:10px;top:10px;z-index:9;width:62px;padding:3px 0 2px;border-radius:10px;border:1px solid var(--line);background:var(--panel);color:var(--ink);cursor:var(--jawnos-cursor-pointer, pointer);box-shadow:0 2px 6px rgba(0,0,0,.25);text-align:center;line-height:1;">
+				<svg viewBox="0 0 64 64" width="54" height="54" aria-hidden="true" style="display:block;margin:0 auto;">
+					<circle cx="32" cy="32" r="24" fill="none" stroke="currentColor" stroke-opacity=".35" stroke-width="1.5"/>
+					<text x="32" y="13" text-anchor="middle" font-size="8" fill="currentColor">N</text>
+					<text x="55" y="35" text-anchor="middle" font-size="8" fill="currentColor">E</text>
+					<text x="32" y="60" text-anchor="middle" font-size="8" fill="currentColor">S</text>
+					<text x="9" y="35" text-anchor="middle" font-size="8" fill="currentColor">W</text>
+					<g class="travel_compass_needle" style="transform-origin:32px 32px;transition:transform .15s linear;">
+						<path d="M32 15 L37.5 35 L32 31 L26.5 35 Z" fill="#d33"/>
+					</g>
+				</svg>
+				<span class="travel_compass_text" style="display:block;font-size:11px;opacity:.85;">—</span>
+			</button>
 		</div>
 		<div class="travel_map_hint" style="font-size:12px;opacity:.7;"><%= &subs::ui('Drag to move · tap for nearby pictures · long-press for street view, 3D, globe or the house street map') %></div>
 	<% } %>

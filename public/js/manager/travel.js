@@ -7,6 +7,7 @@
      05_basemap.js - the same ground on the house's own PMTiles street map
      06_world.js - the same ground as a walkable A-Frame world, with its pictures
      07_libs.js - installing a view's library from the note that names it
+     08_compass.js - the compass rose in the map's corner
    /js/manager/bundle.js concatenates the index and these parts.
    [[/js-split]] */
 // One window per copy. A Travel desk may hold several Travel windows; each owns
