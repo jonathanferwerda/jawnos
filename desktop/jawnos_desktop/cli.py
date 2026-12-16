@@ -434,7 +434,7 @@ def build_parser():
     p.add_argument("path", nargs="?")
     p.set_defaults(func=cmd_dir)
 
-    p = sub.add_parser("autostart", help="toggle the BLE bridge at login")
+    p = sub.add_parser("autostart", help="toggle the BLE bridge and app/site time at login")
     p.add_argument("action", choices=["enable", "disable", "status"])
     p.set_defaults(func=cmd_autostart)
 

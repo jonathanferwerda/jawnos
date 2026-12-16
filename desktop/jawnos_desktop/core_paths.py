@@ -142,6 +142,11 @@ def daemon_path():
     return os.path.join(DESKTOP_DIR, "jawnos-bt-daemon")
 
 
+def usage_path():
+    """The Sway/X11 app and site time watcher that ships beside this package."""
+    return os.path.join(DESKTOP_DIR, "jawnos-usage")
+
+
 def default_jawn_dir():
     """Prefer the tree this package lives in (a checkout); else the platform's
     default install.

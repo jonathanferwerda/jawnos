@@ -344,6 +344,12 @@ def resolve_source(requested="auto"):
         return requested
     if requested != "auto":
         return ""
+    session = (os.environ.get("XDG_SESSION_TYPE") or "").strip().lower()
+    if session == "wayland" and not (os.environ.get("SWAYSOCK")
+                                     or os.environ.get("I3SOCK")):
+        # GNOME/KDE Wayland has no generic focus API; XWayland would only see
+        # the X11 windows, which is a wrong half of the desk.
+        return ""
     if (os.environ.get("SWAYSOCK") or os.environ.get("I3SOCK")
             or os.environ.get("WAYLAND_DISPLAY")) and swaymsg_available():
         return "sway"

@@ -58,7 +58,7 @@ desktop/
 
 ```sh
 ./desktop/install.sh                 # app + CLI + dashboard under ~/.local
-./desktop/install.sh --autostart     # also bring the BLE bridge up at login
+./desktop/install.sh --autostart     # also bring the BLE bridge and app/site time up at login
 ./desktop/install.sh --systemd       # also install systemd --user units
 ./desktop/install.sh --input-access  # also let the desk read all keyboards/mice
 ./desktop/install.sh --with-wallet   # also install Sparrow + USB wallet rules
@@ -356,7 +356,7 @@ jawnosctl watch               # restart when the running version is not the disk
 jawnosctl open                # open the JawnOS app (a browser on a headless box)
 jawnosctl log -n 200 -f       # tail ~/manager.log
 jawnosctl dir ~/jawnos        # point at a different jawn tree
-jawnosctl autostart enable    # start the BLE bridge at login
+jawnosctl autostart enable    # start the BLE bridge and app/site time at login
 ```
 
 `jawnos-desktop` is the same thing as a window, with a live status line, the
@@ -702,11 +702,14 @@ subscribes to Sway's IPC; under X11 it reads `_NET_ACTIVE_WINDOW`, `WM_CLASS`
 and the window title with `xprop` (the `xorg-xprop` / `x11-utils` /
 `xorg-x11-utils` package) and polls once a second. `--source auto` prefers Sway
 when its socket is present and otherwise X11; `--source sway` or `--source x11`
-forces one. A Sway session starts it in `desktop/wayland/sway.conf`; on X11, add
-`jawnos-usage` to the desktop session's autostart or login items. Private
-windows, lock screens and a paused or blocked accessibility setting record
-nothing. The site URL comes from `scripts/accessibility_linux.pl --active`, the
-same AT-SPI reader the Configure pill uses.
+forces one. Other Wayland compositors have no generic focus API, so auto leaves
+them alone rather than recording only their XWayland windows. A Sway session
+starts it in `desktop/wayland/sway.conf`; on X11, `jawnosctl autostart enable`
+writes an XDG autostart entry for it (the entry is skipped under Sway, where
+`sway.conf` already starts the watcher). Private windows, lock screens and a
+paused or blocked accessibility setting record nothing. The site URL comes from
+`scripts/accessibility_linux.pl --active`, the same AT-SPI reader the Configure
+pill uses.
 
 ## Windows
 

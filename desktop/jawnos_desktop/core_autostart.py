@@ -1,18 +1,21 @@
-"""Login autostart for the BLE bridge.
+"""Login autostart for the BLE bridge and X11 app/site time.
 
-Linux writes an XDG ``.desktop`` file under ``$XDG_CONFIG_HOME/autostart``, the
-desktop analogue of the Android boot receiver. Windows has no BLE bridge yet
-(it is a BlueZ D-Bus central), so the three functions are a no-op there; the
-Windows installer owns the house's own login item instead. macOS (P2) will use
-a LaunchAgent plist.
+Linux writes XDG ``.desktop`` files under ``$XDG_CONFIG_HOME/autostart``, the
+desktop analogue of the Android boot receiver. The BLE bridge is one; the
+Sway/X11 app-time watcher is the other, and it is skipped under Sway because
+``sway.conf`` already starts it there. Windows has no BLE bridge yet (it is a
+BlueZ D-Bus central), so the functions are a no-op there; the Windows installer
+owns the house's own login item instead. macOS (P2) will use a LaunchAgent
+plist.
 """
 
 import os
 import sys
 
-from .core_paths import _xdg, ble_log_path, daemon_path
+from .core_paths import _xdg, ble_log_path, daemon_path, usage_path
 
 IS_WINDOWS = os.name == "nt"
+IS_LINUX = sys.platform.startswith("linux")
 
 
 def autostart_path():
@@ -31,6 +34,44 @@ def autostart_enabled():
     return os.path.exists(autostart_path())
 
 
+def usage_autostart_path():
+    """The XDG unit for the Sway/X11 app-time watcher, or None off Linux."""
+    if IS_WINDOWS or not IS_LINUX:
+        return None
+    return os.path.join(_xdg("XDG_CONFIG_HOME", ".config"), "autostart",
+                        "jawnos-usage.desktop")
+
+
+def usage_autostart_enabled():
+    path = usage_autostart_path()
+    return bool(path) and os.path.exists(path)
+
+
+def set_usage_autostart(enabled):
+    """Write or remove the app-time watcher's login entry.
+
+    The unit is skipped under Sway (its ``sway.conf`` already starts the
+    watcher), so one autostart toggle serves both desktops without a second
+    instance. Off Linux there is no X11 or Sway to watch, so this is a no-op.
+    """
+    path = usage_autostart_path()
+    if not path:
+        return True
+    if not enabled:
+        try:
+            os.remove(path)
+        except OSError:
+            pass
+        return not os.path.exists(path)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w", encoding="utf-8") as fh:
+        fh.write(_USAGE_AUTOSTART_UNIT.format(
+            python=sys.executable,
+            usage=usage_path(),
+        ))
+    return True
+
+
 def set_autostart(enabled):
     if IS_WINDOWS:
         # Nothing to write: the Windows package has no BLE daemon, and the
@@ -43,6 +84,7 @@ def set_autostart(enabled):
                 os.remove(candidate)
             except OSError:
                 pass
+        set_usage_autostart(False)
         return not autostart_enabled()
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path, "w", encoding="utf-8") as fh:
@@ -51,6 +93,7 @@ def set_autostart(enabled):
             log=ble_log_path(),
             python=sys.executable,
         ))
+    set_usage_autostart(True)
     return True
 
 
@@ -63,4 +106,16 @@ Icon=jawnos
 Terminal=false
 Hidden=false
 X-GNOME-Autostart-enabled=true
+"""
+
+_USAGE_AUTOSTART_UNIT = """[Desktop Entry]
+Type=Application
+Name=JawnOS app and site time
+Comment=Record the focused app and outside-browser site time
+Exec={python} "{usage}" --source auto
+Icon=jawnos
+Terminal=false
+Hidden=false
+X-GNOME-Autostart-enabled=true
+NotShowIn=sway;Sway;
 """

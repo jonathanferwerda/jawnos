@@ -3,7 +3,7 @@
 # (except the optional --input-access grant, which needs sudo once).
 #
 #   ./desktop/install.sh                 # app + CLI + dashboard into ~/.local
-#   ./desktop/install.sh --autostart     # also start the BLE bridge at login
+#   ./desktop/install.sh --autostart     # also start the BLE bridge and app/site time at login
 #   ./desktop/install.sh --systemd       # also install systemd --user units
 #   ./desktop/install.sh --input-access  # let the desk read all keyboards/mice
 #   ./desktop/install.sh --with-wallet   # also install Sparrow + USB wallet rules
@@ -352,6 +352,8 @@ if [ "$WITH_HEADLESS" -eq 1 ]; then
 fi
 
 # --- XDG autostart ----------------------------------------------------------
+# The BLE bridge and the app/site time watcher; the watcher's unit is skipped
+# under Sway, where sway.conf already starts it.
 if [ "$WITH_AUTOSTART" -eq 1 ]; then
 	"$DEST/jawnosctl" autostart enable
 fi

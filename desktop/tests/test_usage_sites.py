@@ -299,6 +299,15 @@ class SourceSelectionTests(unittest.TestCase):
                 mock.patch.object(usage, "x11_available", return_value=True):
             self.assertEqual(usage.resolve_source("auto"), "x11")
 
+    def test_auto_refuses_other_wayland(self):
+        with mock.patch.dict(os.environ, {
+                "XDG_SESSION_TYPE": "wayland", "WAYLAND_DISPLAY": "wayland-0",
+                "DISPLAY": ":0"}, clear=True), \
+                mock.patch.object(usage, "swaymsg_available", return_value=False), \
+                mock.patch.object(usage, "x11_available", return_value=True):
+            self.assertEqual(usage.resolve_source("auto"), "")
+            self.assertEqual(usage.resolve_source("x11"), "x11")
+
     def test_no_source(self):
         with mock.patch.dict(os.environ, {}, clear=True), \
                 mock.patch.object(usage, "swaymsg_available", return_value=False), \
