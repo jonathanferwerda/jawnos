@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-16
 
+- v0.1.6259 - ble beacon: advertise with a bluetoothctl child
 - v0.1.6258 - calendar: an undefined timespan widens to nothing
 - v0.1.6256 - deck: the control-socket dial and a missing GPS no longer freeze the loop
 - firmware: fragmented, acknowledged long chats over the raw LoRa mesh

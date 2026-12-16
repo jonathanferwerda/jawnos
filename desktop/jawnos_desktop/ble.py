@@ -54,13 +54,13 @@ import math
 import os
 import re
 import socket
+import subprocess
 import sys
 import threading
 import time
 import zlib
 from collections import deque
 
-from .ble_adv import adapter_name, gateway_props
 from .ble_scan import ScanState, event_fields, rssi_value
 from .core import BRIDGE_PORT
 from .core_paths import ble_pid_path, config_dir
@@ -88,8 +88,6 @@ GATT_CHAR_IFACE = "org.bluez.GattCharacteristic1"
 # handler still receives the *changed object's* iface as its first argument, so
 # nothing else changes.
 DBUS_PROPS = "org.freedesktop.DBus.Properties"
-ADV_IFACE = "org.bluez.LEAdvertisement1"
-ADV_MANAGER_IFACE = "org.bluez.LEAdvertisingManager1"
 
 # The JawnOS watches and boards all speak the Nordic UART Service. These are
 # the fallback when a connect names no characteristics of its own.
@@ -402,43 +400,6 @@ class Link(object):
             self.since = time.time()
 
 
-if HAVE_BLUEZ:
-    class GatewayAdvertisement(dbus.service.Object):
-        """The org.bluez.LEAdvertisement1 object the adapter registers.
-
-        BlueZ asks for the properties through org.freedesktop.DBus.Properties
-        (GetAll/Get) and calls Release when the registration ends. The values
-        are converted here because dbus-python needs the exact signatures.
-        """
-
-        PATH = "/org/jawnos/gateway_advertisement"
-
-        def __init__(self, bus, props):
-            self.props = dict(props)
-            dbus.service.Object.__init__(self, bus, self.PATH)
-
-        @dbus.service.method(DBUS_PROPS, in_signature="s", out_signature="a{sv}")
-        def GetAll(self, interface):
-            return {
-                "Type": dbus.String(self.props["Type"]),
-                "LocalName": dbus.String(self.props["LocalName"]),
-                "ServiceUUIDs": dbus.Array(self.props["ServiceUUIDs"], signature="s"),
-                "ManufacturerData": dbus.Dictionary({
-                    dbus.UInt16(company): dbus.Array(list(payload), signature="y")
-                    for company, payload in self.props["ManufacturerData"].items()
-                }, signature="qv"),
-                "Includes": dbus.Array(self.props["Includes"], signature="s"),
-            }
-
-        @dbus.service.method(DBUS_PROPS, in_signature="ss", out_signature="v")
-        def Get(self, interface, name):
-            return self.GetAll(interface).get(name)
-
-        @dbus.service.method(ADV_IFACE, in_signature="", out_signature="")
-        def Release(self):
-            pass
-
-
 class Bridge(object):
     def __init__(self, port=BRIDGE_PORT, log=None, restore=False):
         self.port = port
@@ -464,9 +425,8 @@ class Bridge(object):
         self.bus = None
         self.loop = None
         self.om = None
-        self.advertisement = None
-        self._adv_manager = None
-        self._adv_registered = False
+        self._adv_process = None
+        self._adv_next_try = 0.0
         # MAC -> Link. Insertion order is the order connects were accepted.
         self.links = {}
         self.host_name = bridge_name()
@@ -598,49 +558,51 @@ class Bridge(object):
     def _start_advertisement(self):
         """Advertise this machine as an IVR gateway.
 
-        The phone ranks candidates by the advertisement RSSI, so the beacon
-        carries the adapter's own name (the name ``phone.ivr_machines``
-        matches) and a gateway-only payload. The board "JW" magic is not used:
-        the manager's adoption scan would try to connect to the gateway as if
-        it were a board.
+        ``bluetoothctl advertise on`` is BlueZ's own generic advertisement: it
+        carries the adapter alias (``jawnos-table``, ``jawnos-vivotop``), which
+        is the name ``phone.ivr_machines`` matches. A custom LEAdvertisement1
+        object was not usable here: the system bus policy does not let
+        bluetoothd call back into a user-owned object, so the registration
+        succeeded with nothing on air. The child's stdin stays open for the
+        bridge's lifetime; closing it ends the advertisement.
         """
         if os.environ.get("JAWNOS_BLE_GATEWAY", "1").strip() == "0":
             self.info("gateway beacon off")
             return
-        adapter = self._adapter_path()
-        if adapter is None:
-            self.info("gateway beacon: no adapter")
+        if self._adv_process is not None:
             return
-        # Adapter1.Name is the host ("table"); Alias is the name the phone
-        # bonds to ("jawnos-table"). _prop() reads Device1 and cannot answer
-        # for the adapter, so read the managed adapter properties directly.
-        adapter_props = self._managed().get(
-            dbus.ObjectPath(adapter), {}).get(ADAPTER_IFACE, {})
-        name = adapter_name(adapter_props, self.host_name)
         try:
-            props = gateway_props(name)
-            self.advertisement = GatewayAdvertisement(self.bus, props)
-            self._adv_manager = self._iface(self.bus, adapter, ADV_MANAGER_IFACE)
-            # Register asynchronously: BlueZ asks this object for its
-            # properties (GetAll) while the call is in flight. A synchronous
-            # call blocks the loop that has to answer it, and the daemon then
-            # sits before "bluez ready" with no control listener at all.
-            self._adv_manager.RegisterAdvertisement(
-                dbus.ObjectPath(self.advertisement.PATH),
-                dbus.Dictionary({}, signature="sv"),
-                reply_handler=self._advertisement_registered,
-                error_handler=self._advertisement_failed)
+            self._adv_process = subprocess.Popen(
+                ["bluetoothctl"],
+                stdin=subprocess.PIPE,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                text=True)
+            self._adv_process.stdin.write("advertise on\n")
+            self._adv_process.stdin.flush()
+            self.info("gateway beacon: bluetoothctl")
         except Exception as exc:
+            self._adv_process = None
             self.info("gateway beacon failed:", exc)
 
-    def _advertisement_registered(self):
-        self._adv_registered = True
-        name = (self.advertisement.props.get("LocalName")
-                if self.advertisement is not None else "")
-        self.info("gateway beacon:", name)
-
-    def _advertisement_failed(self, exc):
-        self.info("gateway beacon failed:", exc)
+    def _stop_advertisement(self):
+        proc = self._adv_process
+        self._adv_process = None
+        if proc is None:
+            return
+        try:
+            proc.stdin.write("advertise off\n")
+            proc.stdin.flush()
+            proc.stdin.close()
+        except Exception:
+            pass
+        try:
+            proc.wait(timeout=3)
+        except Exception:
+            try:
+                proc.terminate()
+            except Exception:
+                pass
 
     # ---- discovery (shared by scan and every connect) ----
     #
@@ -1142,6 +1104,15 @@ class Bridge(object):
         if not self.running:
             return False
         now = time.time()
+        # The beacon is a child process; if bluetoothctl exits (or never
+        # started), try again on a slow cadence without spamming the log.
+        if (self._adv_process is not None
+                and self._adv_process.poll() is not None):
+            self._adv_process = None
+        if (self._adv_process is None and now >= self._adv_next_try
+                and os.environ.get("JAWNOS_BLE_GATEWAY", "1").strip() != "0"):
+            self._start_advertisement()
+            self._adv_next_try = now + 30.0
         for link in list(self.links.values()):
             if self.links.get(link.mac) is not link:
                 continue
@@ -1660,12 +1631,7 @@ class Bridge(object):
             self._stop_discovery(self.discovery_owner)
         except Exception:
             pass
-        try:
-            if self._adv_registered and self._adv_manager is not None:
-                self._adv_manager.UnregisterAdvertisement(
-                    dbus.ObjectPath(GatewayAdvertisement.PATH))
-        except Exception:
-            pass
+        self._stop_advertisement()
         try:
             if self.server:
                 self.server.close()

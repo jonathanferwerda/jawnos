@@ -130,18 +130,19 @@ phone checks the chosen gateway's live state before it answers.
 
 ## The gateway beacon and the RSSI sighting
 
-Each gateway's desktop bridge advertises a small BLE beacon beside its central
-links: the adapter's own `Alias` (`jawnos-table`, `jawnos-vivotop`) and a `JG`
-manufacturer payload. The watch/board `JW` payload is
-deliberately not used: the manager's adoption scan matches `JW` and would try
-to connect to the gateway as if it were a board. The phone ranks candidates by
-the **advertisement** RSSI of these beacons, not by the connected link's RSSI.
-On the same watch the GATT link read -85 dBm while the advertisement read
+Each gateway's desktop bridge runs `bluetoothctl advertise on` as a managed
+child while the bridge is up. That is BlueZ's own generic advertisement: it
+carries the adapter alias (`jawnos-table`, `jawnos-vivotop`), which is the
+name `phone.ivr_machines` matches. A custom `LEAdvertisement1` object did not
+work on these machines: the system bus policy does not let bluetoothd call
+back into a user-owned object, so the registration succeeded with nothing on
+air. The child's stdin stays open for the bridge's lifetime; closing it ends
+the advertisement, and the bridge starts a child again if it exits.
+`JAWNOS_BLE_GATEWAY=0` turns the beacon off. The phone ranks candidates by the
+**advertisement** RSSI of these beacons, not by the connected link's RSSI: on
+the same watch the GATT link read -85 dBm while the advertisement read
 -62 dBm, because the connection's channel and power control are not the
-advertising channel's. `JAWNOS_BLE_GATEWAY=0` turns the beacon off. The
-advertisement has no service UUID: a 128-bit UUID beside the name and the
-manufacturer data exceeds the 31-byte packet, and BlueZ then registers it
-without putting it on air.
+advertising channel's.
 
 The scan also records the anchor's reading. `ble_rssi_record` writes `rssi`,
 `rssi_seen` and `rssi_samples` into the machine's own `devices.chip_ids`
