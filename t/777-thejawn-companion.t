@@ -347,6 +347,12 @@ check(sandbox.thejawnCompanionStatusName('calm') === 'calm', 'calm is a status')
 check(sandbox.thejawnCompanionStatusName('idle') === 'idle', 'idle is a status');
 check(sandbox.thejawnCompanionStatusName('dance') === 'active', 'a non-status value falls back to active');
 
+/* the size is the Guide pill's closed set; anything else is Medium */
+check(sandbox.thejawnCompanionSizeName('XL') === 'xl', 'a size name reads case-insensitively');
+check(sandbox.thejawnCompanionSizeName('humungous') === 'humungous', 'humungous is a size');
+check(sandbox.thejawnCompanionSizeName('dance') === 'medium', 'a non-size value falls back to medium');
+check(sandbox.thejawnCompanionSizeLabel('xl') === 'Extra large', 'the xl label is the Guide pill words');
+
 /* clamped inside the glass, above the taskbar bar */
 eq(sandbox.thejawnCompanionClampPos({ left: -50, top: 9999 }, 72, 86, 800, 600, 0, 40),
 	{ left: 0, top: 474 }, 'an off-glass spot clamps to the near edges');

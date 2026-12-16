@@ -5,6 +5,8 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-16
 
+- v0.1.6181 - thejawn menu on every surface; menu presses are not taps
+- v0.1.6180 - thejawn menu works on every surface: the GTK widget redraws at the chosen size, the Android overlay menu ticks and applies sizes, and no menu press anywhere counts as a tap on him
 - v0.1.6179 - thejawn menu: Activity submenu and Size submenu
 - v0.1.6178 - thejawn menu: Activity submenu (Active/Calm/Idle) and a Size submenu with the Intelligence Guide pill sizes
 - v0.1.6177 - semi-realistic Jawn: paint every layer from the cartoon itself

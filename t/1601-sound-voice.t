@@ -334,6 +334,14 @@ like($companion, qr{thejawn_companion_size}, 'the page Size rows write the Guide
 like($companion, qr{size:humungous}, 'the page fallback spec carries the Size submenu');
 like($widget, qr{def _set_size}, 'the native menu can set the size');
 like($widget, qr{size:humungous}, 'the native fallback spec carries the Size submenu');
+like($widget, qr{def _apply_size}, 'the native widget redraws itself at the chosen size');
+like($widget, qr{SIZE_DIMS}, 'the widget sizes are the desktop companion table');
+like($companion, qr{function thejawnCompanionTapCancel}, 'opening the page menu cancels a pending tap');
+like($companion, qr{thejawnCompanionMenuPressSeen}, 'a press that dismissed the menu is not a tap on him');
+like($companion, qr{e\.button !== undefined && e\.button !== 0}, 'only the primary button taps the page companion');
+like($widget, qr{getattr\(_event, "button", 1\) == 3}, 'the right press that opened the widget menu never taps');
+unlike($widget, qr{show_bubble\("Status: "}, 'choosing a status in the widget menu opens no bubble');
+unlike($widget, qr{show_bubble\("Size: "}, 'choosing a size in the widget menu opens no bubble');
 like($companion, qr{THEJAWN_FLING_QUICK_MS = 500}, 'a fling is a throw under 500 ms');
 like($companion, qr{thejawnCompanionIsFling\(movedPx, duration\)}, 'a fling uses the drag duration');
 like($companion, qr{travel > THEJAWN_FLING_QUICK_PX}, 'a fling needs real travel');

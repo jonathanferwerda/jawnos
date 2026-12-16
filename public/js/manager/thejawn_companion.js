@@ -1789,8 +1789,11 @@ function thejawnCompanionArmDrag(el) {
 		};
 		thejawnCompanionMovedPx = 0;
 		/* A fresh press is a fresh tap: a new pointerdown is the one thing a
-		   synthesised post-drag click never has, so it ends the suppression. */
+		   synthesised post-drag click never has, so it ends the suppression.
+		   The menu-dismiss handler (document, bubbling after this one) may
+		   still claim this press for the menu right after. */
 		thejawnCompanionSuppressClickUntil = 0;
+		thejawnCompanionMenuPressSeen = false;
 		thejawnCompanionDragStartedAt = started;
 		thejawnCompanionDragReactionState = '';
 		thejawnCompanionChaseReset();
@@ -3859,6 +3862,12 @@ function thejawnCompanionSetSize(size) {
 var thejawnCompanionMenu = null;
 var thejawnCompanionSubmenu = null;
 var thejawnCompanionSubmenuTimer = null;
+/* A press that opens, uses or dismisses the context menu is not a tap on
+   him: the stamp covers the opening press's own synthesised click, and the
+   flag covers a press that began while the menu stood open (its pointerdown
+   put the menu away, but its click is still his). */
+var thejawnCompanionMenuOpenedAt = 0;
+var thejawnCompanionMenuPressSeen = false;
 
 /* The person's number 1 position: where he should stand by default, chosen by
    hand from the menu. It is written as the manual spot (which the home target
@@ -4175,6 +4184,7 @@ function thejawnCompanionMenuRender(spec, x, y) {
 	var el = thejawnCompanionEl();
 	if (!el.length || !el[0]) { return; }
 	thejawnCompanionMenuClose();
+	thejawnCompanionMenuOpenedAt = Date.now();
 	var groups = (spec && spec.groups && spec.groups.length)
 		? spec.groups : thejawnCompanionMenuFallbackSpec.groups;
 	var menu = $('<div class="thejawn_companion_menu" role="menu"></div>');
@@ -4301,7 +4311,34 @@ var thejawnCompanionClickTimer = null;
 var thejawnCompanionClickAt = 0;
 var thejawnCompanionDoubleMs = 320;
 
+/* A tap still waiting out its double-tap beat is cancelled outright when
+   the menu opens: it was a tap, but the person's next act was the menu. */
+function thejawnCompanionTapCancel() {
+	clearTimeout(thejawnCompanionClickTimer);
+	thejawnCompanionClickTimer = null;
+	thejawnCompanionClickAt = 0;
+}
+
 $(document).on('click', '#thejawn_companion', function (e) {
+	/* Only the primary button taps him: the right press that opened his
+	   menu must not also count as the tap that opens his bubble. */
+	if (e.button !== undefined && e.button !== 0) { return; }
+	/* A click on the context menu (or a submenu) is a menu choice, never
+	   a tap on him, wherever the menu happens to hang. */
+	if ($(e.target).closest('.thejawn_companion_menu').length) {
+		thejawnCompanionMenuPressSeen = false;
+		return;
+	}
+	/* This press began while his menu stood open: it put the menu away,
+	   and that is all it was. */
+	if (thejawnCompanionMenuPressSeen) {
+		thejawnCompanionMenuPressSeen = false;
+		return;
+	}
+	/* The press that opened the menu can still deliver a delayed click
+	   (a long-press release, a right-click in some engines): it belongs
+	   to the menu, not to him. */
+	if (thejawnCompanionMenuOpenedAt && Date.now() - thejawnCompanionMenuOpenedAt < 1000) { return; }
 	/* A bubble button already handled its own press. */
 	if ($(e.target).closest('.thejawn_bubble').length) { return; }
 	/* A hiding or peeking corner is not a button. */
@@ -4353,12 +4390,19 @@ $(document).on('contextmenu', '#thejawn_companion', function (e) {
 	if (thejawnCompanionHideState) { return; }
 	e.preventDefault();
 	e.stopPropagation();
+	thejawnCompanionTapCancel();
 	thejawnCompanionMenuShow(e.clientX, e.clientY);
 });
 if (typeof jawnosContextMenuOn == 'function') { jawnosContextMenuOn('#thejawn_companion'); }
 
 /* Any press elsewhere, or Escape, puts the menu away. */
 $(document).on('pointerdown.jawnosCompanionMenu click.jawnosCompanionMenu', function (e) {
+	/* A press on him while the menu stands open dismisses the menu; mark
+	   it so the click that ends the press is not read as a tap on him. */
+	if (e.type === 'pointerdown' && thejawnCompanionMenu
+			&& $(e.target).closest('#thejawn_companion').length) {
+		thejawnCompanionMenuPressSeen = true;
+	}
 	if (!$(e.target).closest('.thejawn_companion_menu').length) { thejawnCompanionMenuClose(); }
 });
 $(document).on('keydown.jawnosCompanionMenu', function (e) {
@@ -4740,6 +4784,7 @@ function thejawnVoiceLayoutPayload() {
 			return mounted || seen || chosen;
 		})(),
 		status: el.length ? String(el.attr('data-status') || 'active') : 'active',
+		size: el.length ? thejawnCompanionSizeName(el.attr('data-size')) : 'medium',
 		fullscreen: !!(document.fullscreenElement || document.webkitFullscreenElement),
 		front: (typeof topWindow == 'function') ? String(topWindow() || '') : ''
 	};

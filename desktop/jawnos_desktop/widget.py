@@ -65,6 +65,18 @@ SIZE_LABELS = {
     "humungous": "Humungous",
 }
 
+# The desktop box for each size, the companion reading's non-mobile table;
+# the widget re-renders his pixbufs at these dimensions when the size the
+# house holds changes (Guide pill, page menu or this menu).
+SIZE_DIMS = {
+    "small": (56, 67),
+    "medium": (72, 86),
+    "large": (96, 115),
+    "xl": (128, 154),
+    "gigantic": (192, 230),
+    "humungous": (256, 307),
+}
+
 # Same order as persona_face.js; one outfit a day, like the web companion.
 OUTFITS = ["plain", "sweater", "doctor", "cap", "scarf", "suit", "jeans",
            "leather_jacket", "top_hat", "ballcap", "toque", "cowboy_hat",
@@ -647,6 +659,8 @@ class FloatingJawn:
         self.was_listening = False
         self.status = "active"
         self.size = "medium"
+        self.face_w = FACE_W
+        self.face_h = FACE_H
         self.surface = "desktop"
         self.fullscreen_hidden = False
         self.mode_label = "Hey Jawn"
@@ -941,7 +955,7 @@ class FloatingJawn:
         self.portrait = Gtk.EventBox()
         self.portrait.set_visible_window(False)
         self.portrait.set_name("jawn_portrait")
-        self.portrait.set_size_request(FACE_W + 6, FACE_H + 6)
+        self.portrait.set_size_request(self.face_w + 6, self.face_h + 6)
         self.portrait.add_events(
             Gdk.EventMask.BUTTON_PRESS_MASK
             | Gdk.EventMask.BUTTON_RELEASE_MASK
@@ -950,7 +964,7 @@ class FloatingJawn:
         self.portrait.connect("button-release-event", self._on_face_release)
         self.portrait.connect("motion-notify-event", self._on_face_motion)
         self.face = Gtk.Image()
-        self.face.set_size_request(FACE_W, FACE_H)
+        self.face.set_size_request(self.face_w, self.face_h)
         self.portrait.add(self.face)
         overlay.add(self.portrait)
 
@@ -1138,13 +1152,13 @@ class FloatingJawn:
         height = screen.get_height()
         saved, saved_top, _spots, _manual = read_layout()
         if saved is None:
-            left = max(0, width - FACE_W - MARGIN)
-            top = max(0, height - FACE_H - 90)
+            left = max(0, width - self.face_w - MARGIN)
+            top = max(0, height - self.face_h - 90)
         else:
             left, top = saved, saved_top
         over = self._frame_over()
-        left = max(-over["left"], min(left, max(0, width - FACE_W + over["right"])))
-        top = max(-over["top"], min(top, max(0, height - FACE_H + over["bottom"])))
+        left = max(-over["left"], min(left, max(0, width - self.face_w + over["right"])))
+        top = max(-over["top"], min(top, max(0, height - self.face_h + over["bottom"])))
         try:
             # Layouts are remembered as the face on the glass, so a bubble on
             # the left does not shift where he is restored to.
@@ -1210,7 +1224,7 @@ class FloatingJawn:
         def pose(**extra):
             state = dict(base)
             state.update(extra)
-            return face_cairo_pixbuf(svg, state)
+            return face_cairo_pixbuf(svg, state, self.face_w, self.face_h)
 
         pix_normal = pose()
         pix_blink = pose(blink=1)
@@ -1227,11 +1241,11 @@ class FloatingJawn:
     def _render_variants_rsvg(self):
         """The librsvg fallback: regex-patched SVG poses."""
         svg = outfit_svg(self.svg_text, self.outfit)
-        self.pix_normal = face_pixbuf(svg)
-        self.pix_blink = face_pixbuf(blink_svg(svg))
-        self.pix_hearing = face_pixbuf(hearing_svg(svg))
+        self.pix_normal = face_pixbuf(svg, self.face_w, self.face_h)
+        self.pix_blink = face_pixbuf(blink_svg(svg), self.face_w, self.face_h)
+        self.pix_hearing = face_pixbuf(hearing_svg(svg), self.face_w, self.face_h)
         self.pix_gaze = {
-            (dx, dy): face_pixbuf(gaze_svg(svg, dx, dy))
+            (dx, dy): face_pixbuf(gaze_svg(svg, dx, dy), self.face_w, self.face_h)
             for dx, dy in GAZE_OFFSETS
         }
 
@@ -1271,7 +1285,7 @@ class FloatingJawn:
                     "reduced_motion": True,
                     "speaking": 1,
                     "seconds": time.monotonic() - self.speak_started,
-                })
+                }, self.face_w, self.face_h)
                 if pix is not None:
                     self.face.set_from_pixbuf(pix)
                     return
@@ -1285,6 +1299,42 @@ class FloatingJawn:
             pix = self.pix_gaze.get((self.gaze_x, self.gaze_y), self.pix_normal)
         if pix is not None:
             self.face.set_from_pixbuf(pix)
+
+    def _apply_size(self, size):
+        """Draw him at the house size: re-render the poses at the new box,
+        keep the spot, and clamp him back inside the glass."""
+        if size not in SIZE_DIMS:
+            return
+        self.size = size
+        width, height = SIZE_DIMS[size]
+        if (width, height) == (self.face_w, self.face_h):
+            return
+        self.face_w, self.face_h = width, height
+        if self.portrait is not None:
+            self.portrait.set_size_request(width + 6, height + 6)
+        if self.face is not None:
+            self.face.set_size_request(width, height)
+        if self.svg_text:
+            self._render_variants()
+        else:
+            self._apply_face()
+        if self.window is not None:
+            try:
+                x, y = self.window.get_position()
+                alloc = self.portrait.get_allocation() if self.portrait else None
+                over = self._frame_over()
+                screen = self.window.get_screen()
+                left = max(-over["left"],
+                           min(x + (alloc.x if alloc else 0),
+                               max(0, screen.get_width() - width + over["right"])))
+                top = max(-over["top"],
+                          min(y + (alloc.y if alloc else 0),
+                              max(0, screen.get_height() - height + over["bottom"])))
+                self.window.move(int(left - (alloc.x if alloc else 0)),
+                                   int(top - (alloc.y if alloc else 0)))
+            except Exception:
+                pass
+        self._queue_canvas()
 
     def _set_speaking(self, speaking):
         speaking = bool(speaking)
@@ -1315,11 +1365,11 @@ class FloatingJawn:
                 # step=GAZE: the listener must speak the units of GAZE_OFFSETS,
                 # the cells _render_variants pre-renders into pix_gaze. Its own
                 # default (6) misses every key and the face never turns.
-                return gaze_for(px, py, wx, wy, FACE_W, FACE_H, step=GAZE)
+                return gaze_for(px, py, wx, wy, self.face_w, self.face_h, step=GAZE)
             except Exception as exc:
                 self.log.warning("pointer gaze failed: %s", exc)
-        dx = px - (wx + FACE_W / 2.0)
-        dy = py - (wy + FACE_H / 2.0)
+        dx = px - (wx + self.face_w / 2.0)
+        dy = py - (wy + self.face_h / 2.0)
         gx = 0 if abs(dx) < 40 else (GAZE if dx > 0 else -GAZE)
         gy = 0 if abs(dy) < 30 else (GAZE if dy > 0 else -GAZE)
         return gx, gy
@@ -1366,8 +1416,8 @@ class FloatingJawn:
             wx, wy = self.window.get_position()
         except Exception:
             return True
-        dx = px - (wx + FACE_W / 2.0)
-        dy = py - (wy + FACE_H / 2.0)
+        dx = px - (wx + self.face_w / 2.0)
+        dy = py - (wy + self.face_h / 2.0)
         gx = 0 if abs(dx) < 40 else (GAZE if dx > 0 else -GAZE)
         gy = 0 if abs(dy) < 30 else (GAZE if dy > 0 else -GAZE)
         if (gx, gy) != (self.gaze_x, self.gaze_y):
@@ -1506,9 +1556,9 @@ class FloatingJawn:
         screen = self.window.get_screen()
         over = self._frame_over()
         left = max(-over["left"], min(int(ox + (x_root - sx)),
-                           max(0, screen.get_width() - FACE_W + over["right"])))
+                           max(0, screen.get_width() - self.face_w + over["right"])))
         top = max(-over["top"], min(int(oy + (y_root - sy)),
-                          max(0, screen.get_height() - FACE_H + over["bottom"])))
+                          max(0, screen.get_height() - self.face_h + over["bottom"])))
         return left, top
 
     def _current_obstacle_signature(self):
@@ -1588,6 +1638,12 @@ class FloatingJawn:
         return True
 
     def _on_face_release(self, _widget, _event):
+        # The right press that opened (or the press that chose from) the
+        # context menu is never a tap on him.
+        if getattr(_event, "button", 1) == 3:
+            self.drag = None
+            self.circle = None
+            return True
         circled = self.circle if (self.circle and self.circle["complete"]) else None
         if circled and self.drag and self.drag_moved:
             # Hold the green circle a beat so the completion reads, then look.
@@ -1611,9 +1667,9 @@ class FloatingJawn:
                 screen = self.window.get_screen()
                 over = self._frame_over()
                 left = max(-over["left"], min(int(ox),
-                                  max(0, screen.get_width() - FACE_W + over["right"])))
+                                  max(0, screen.get_width() - self.face_w + over["right"])))
                 top = max(-over["top"], min(int(oy),
-                                 max(0, screen.get_height() - FACE_H + over["bottom"])))
+                                 max(0, screen.get_height() - self.face_h + over["bottom"])))
                 self.drag = None
                 self.fling_until = time.time() + 3.0
                 try:
@@ -2043,21 +2099,30 @@ class FloatingJawn:
                         lambda _w, action=row_id: self._menu_act(action))
             menu.append(row)
 
-    def _refresh_size(self):
-        """The house size setting, so the Size submenu ticks the Guide pill's
-        choice even when it was changed from the page, not from this menu."""
+    def _companion_reading(self):
         try:
             raw = self.client.get_text("/manager/sound/wake/companion?state=1",
                                        timeout=3, limit=120000)
             reading = json.loads(raw) if raw else None
         except Exception:
             reading = None
-        if isinstance(reading, dict):
-            size = str(reading.get("size") or "")
-            if size in SIZE_LABELS:
-                self.size = size
+        return reading if isinstance(reading, dict) else None
+
+    def _refresh_size(self):
+        """The house size setting, so the Size submenu ticks the Guide pill's
+        choice even when it was changed from the page, not from this menu;
+        he is redrawn at that size too."""
+        reading = self._companion_reading()
+        if reading is not None:
+            self._apply_size(str(reading.get("size") or ""))
 
     def _menu(self, event):
+        # Opening the menu is not a tap: a single tap still waiting out its
+        # double-tap beat must not pop the bubble under the menu.
+        if self.tap_timer:
+            GLib.source_remove(self.tap_timer)
+            self.tap_timer = 0
+        self.last_tap_at = 0.0
         self._refresh_size()
         spec = self._menu_spec()
         self.surface = str(spec.get("surface") or self.surface or "desktop")
@@ -2158,12 +2223,13 @@ class FloatingJawn:
             })
         except Exception:
             pass
-        self.show_bubble("Status: " + status.capitalize() + ".")
+        # No bubble: a menu choice is not a tap on him (the page and phone
+        # surfaces answer these rows silently too).
 
     def _set_size(self, size):
         if size not in SIZE_LABELS:
             size = "medium"
-        self.size = size
+        self._apply_size(size)
         # The same house setting the Guide pill and the page companion write,
         # so the choice holds wherever he is drawn.
         try:
@@ -2175,7 +2241,7 @@ class FloatingJawn:
             })
         except Exception:
             pass
-        self.show_bubble("Size: " + SIZE_LABELS[size] + ".")
+        # No bubble, for the same reason as the status rows above.
 
     def _pin_active(self):
         if not self.manual_spot or not self.window:
@@ -2500,12 +2566,12 @@ class FloatingJawn:
 
     def _bubble_fits(self, side, face_x, width):
         """Does the bubble have room on this side of the face right now?"""
-        need = FACE_W + BUBBLE_W + 12
+        need = self.face_w + BUBBLE_W + 12
         if not width:
             return True
         if side == "right":
             return face_x + need <= width
-        return face_x - (need - FACE_W) >= 0
+        return face_x - (need - self.face_w) >= 0
 
     def _bubble_side(self):
         """Open the bubble on the side of the face that has room, preferring
@@ -2532,7 +2598,7 @@ class FloatingJawn:
         elif left:
             side = "left"
         elif width:
-            side = "right" if (width - (face_x + FACE_W)) >= face_x else "left"
+            side = "right" if (width - (face_x + self.face_w)) >= face_x else "left"
         else:
             side = "right"
         try:
@@ -2980,6 +3046,13 @@ class FloatingJawn:
                     GLib.idle_add(
                         self._apply_status,
                         str(layout.get("status") or "active"))
+                    # The house size rides the same slow beat as the status:
+                    # a Guide-pill or page-menu change redraws him here too.
+                    reading = self._companion_reading()
+                    if reading is not None and reading.get("size"):
+                        GLib.idle_add(self._apply_size, str(reading.get("size")))
+                    elif layout.get("size"):
+                        GLib.idle_add(self._apply_size, str(layout.get("size")))
                     # The page resolves app -> character and pushes it here; a
                     # second lookup of /manager/wellness disagreed mid-swap and
                     # the two writers swapped the face back and forth.
@@ -3242,9 +3315,9 @@ class FloatingJawn:
                     target_left = int(round(home["left"] - alloc.x))
                     target_top = int(round(home["top"] - alloc.y))
                     target_left = max(-over["left"] - alloc.x,
-                                        min(target_left, vw - FACE_W + over["right"] - alloc.x))
+                                        min(target_left, vw - self.face_w + over["right"] - alloc.x))
                     target_top = max(-over["top"] - alloc.y,
-                                     min(target_top, vh - FACE_H + over["bottom"] - alloc.y))
+                                     min(target_top, vh - self.face_h + over["bottom"] - alloc.y))
                     if abs(target_left - wx) < 4 and abs(target_top - wy) < 4:
                         self.displaced_from = None
                     elif time.time() - self.avoid_last_move >= 0.5:
@@ -3286,9 +3359,9 @@ class FloatingJawn:
         target_left = int(round(plan["left"] - alloc.x))
         target_top = int(round(plan["top"] - alloc.y))
         target_left = max(-over["left"] - alloc.x,
-                            min(target_left, vw - FACE_W + over["right"] - alloc.x))
+                            min(target_left, vw - self.face_w + over["right"] - alloc.x))
         target_top = max(-over["top"] - alloc.y,
-                         min(target_top, vh - FACE_H + over["bottom"] - alloc.y))
+                         min(target_top, vh - self.face_h + over["bottom"] - alloc.y))
         if abs(target_left - wx) < 4 and abs(target_top - wy) < 4:
             return True
         self.log.info("stepping off a window to %d,%d", target_left, target_top)
