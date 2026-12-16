@@ -21,6 +21,19 @@ class NameTests(unittest.TestCase):
         self.assertEqual(ble_adv.local_name(None), "jawnos-gateway")
 
 
+class AdapterNameTests(unittest.TestCase):
+    def test_the_alias_wins_over_the_host_name(self):
+        self.assertEqual(
+            ble_adv.adapter_name({"Alias": "jawnos-table", "Name": "table"}, "x"),
+            "jawnos-table")
+
+    def test_the_name_is_the_fallback(self):
+        self.assertEqual(ble_adv.adapter_name({"Name": "table"}, "x"), "table")
+
+    def test_the_host_is_the_last_resort(self):
+        self.assertEqual(ble_adv.adapter_name({}, "Laptop"), "Laptop")
+
+
 class PayloadTests(unittest.TestCase):
     def test_the_beacon_carries_its_own_magic(self):
         props = ble_adv.gateway_props("jawnos-table")

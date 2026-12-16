@@ -24,6 +24,17 @@ def local_name(name):
     return name[:MAX_NAME]
 
 
+def adapter_name(props, fallback=""):
+    """The adapter's advertised name: the Alias the phone bonds to.
+
+    BlueZ's Adapter1.Name is the machine's host name ("table"); the Alias is
+    the name the firmware/btmgmt set and the phone sees when it bonds
+    ("jawnos-table"). The beacon must match the latter.
+    """
+    props = props or {}
+    return local_name(str(props.get("Alias") or props.get("Name") or fallback))
+
+
 def gateway_props(name):
     """The advertisement's properties, in the shape the D-Bus object exports."""
     return {

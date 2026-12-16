@@ -60,7 +60,7 @@ import time
 import zlib
 from collections import deque
 
-from .ble_adv import gateway_props
+from .ble_adv import adapter_name, gateway_props
 from .ble_scan import ScanState, event_fields, rssi_value
 from .core import BRIDGE_PORT
 from .core_paths import ble_pid_path, config_dir
@@ -611,10 +611,12 @@ class Bridge(object):
         if adapter is None:
             self.info("gateway beacon: no adapter")
             return
-        try:
-            name = str(self._prop(adapter, "Name") or self.host_name)
-        except Exception:
-            name = self.host_name
+        # Adapter1.Name is the host ("table"); Alias is the name the phone
+        # bonds to ("jawnos-table"). _prop() reads Device1 and cannot answer
+        # for the adapter, so read the managed adapter properties directly.
+        adapter_props = self._managed().get(
+            dbus.ObjectPath(adapter), {}).get(ADAPTER_IFACE, {})
+        name = adapter_name(adapter_props, self.host_name)
         try:
             props = gateway_props(name)
             self.advertisement = GatewayAdvertisement(self.bus, props)

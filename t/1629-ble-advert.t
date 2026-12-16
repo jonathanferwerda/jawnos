@@ -32,6 +32,7 @@ like($ble, qr/RegisterAdvertisement/, 'the bridge registers the beacon');
 like($ble, qr/UnregisterAdvertisement/, 'and releases it on shutdown');
 like($ble, qr/RegisterAdvertisement\([^;]*reply_handler=/s,
 	'the registration is asynchronous, so BlueZ can ask for GetAll while it is in flight');
+like($ble, qr/adapter_name\(/, 'the beacon uses the adapter alias, not the host name');
 like($ble, qr/JAWNOS_BLE_GATEWAY/, 'the beacon can be turned off');
 
 done_testing();
