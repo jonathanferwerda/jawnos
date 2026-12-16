@@ -782,9 +782,11 @@ sub folders_reseal_job {
 	# driver that carries the cursor itself passes nofollow). A rotation's
 	# follow-up stays tagged and names itself in the marker, so the screens keep
 	# following the same walk.
+	my $followed = 0;
 	if ($out_of_time && length $last && !$data->{'nofollow'}) {
 		my $run = ($data->{'run'} || 1) + 1;
 		if ($run <= 20) {
+			$followed = 1;
 			my %next = ( before => $before, budget => $budget, run => $run, roots => $data->{'roots'}, after => $last );
 			$next{'rotation'} = 1 if $rotation;
 			my $id = eval { &minion_grabber()->enqueue('folders_reseal' => [ \%next ] => { attempts => 2 }) };
@@ -797,7 +799,7 @@ sub folders_reseal_job {
 	# name this walk (or start a fresh one) once its counts are in. A controller
 	# loop passes nofollow: it finalizes after its push instead.
 	my $key_running = 0;
-	if ($rotation && !$out_of_time && !$cancelled && !$data->{'nofollow'}) {
+	if ($rotation && !$cancelled && !$data->{'nofollow'}) {
 		my $marker = &rotation_marker_read() || {};
 		my $key_id = $marker->{'key_job'};
 		if (defined $key_id && length $key_id) {
@@ -809,7 +811,7 @@ sub folders_reseal_job {
 			}
 		}
 	}
-	if ($rotation && !$out_of_time && !$cancelled && !$data->{'nofollow'} && !$key_running) {
+	if (&rotation_walk_finished($rotation, $followed, $cancelled, $data->{'nofollow'}, $key_running)) {
 		my $final_counts = &rotation_counts_read();
 		&rotation_last_write({
 			at => &rightNow(),

@@ -383,6 +383,35 @@ sub rotation_counts_read {
 	return \%counts;
 }
 
+# Where a resumed walk picks up. The progress row is the only place a sliced
+# walk records its cursor, and starting the next slice over from the first file
+# is how a restart turned one sweep into hours of decrypting the whole library
+# again. A cursor is only this rotation's when it was written after the marker.
+sub rotation_resume_cursor {
+	my ($progress, $before) = @_;
+	return '' unless ref $progress eq 'HASH';
+	return '' unless (($progress->{'phase'} // '') eq 'files');
+	my $cursor = $progress->{'cursor'};
+	return '' unless defined $cursor && length $cursor;
+	my $at = $progress->{'at'};
+	if (defined $before && length $before && defined $at && length $at && $at < $before) {
+		return '';
+	}
+	return $cursor;
+}
+
+# Whether this is the last slice: the walk is over, no follow-up was queued, it
+# was not cancelled, and the database sweep it belongs to is not still running.
+# A slice that ran out of time is the end when its follow-up could not be queued
+# (or the cap was reached) - otherwise the marker outlives the walk and every
+# later resume starts it from the top.
+sub rotation_walk_finished {
+	my ($rotation, $followed, $cancelled, $nofollow, $key_running) = @_;
+	return 0 unless $rotation;
+	return 0 if $followed || $cancelled || $nofollow || $key_running;
+	return 1;
+}
+
 # Make sure one tagged folder walk is on the queue and name it in the marker.
 # A job already active or waiting is reused; a finished walk is replaced. The
 # controller loop does not call this (it drives the job itself).
@@ -407,7 +436,16 @@ sub rotation_files_job_ensure {
 			return $job->{'id'};
 		}
 	}
-	my $id = eval { &minion_grabber()->enqueue('folders_reseal' => [ { before => $before, budget => 600, rotation => 1 } ] => { attempts => 2 }) };
+	my $after = '';
+	my $pr = &db_select('settings', ['value'], { app => '__president', setting => 'rotation_progress', device => 'all' });
+	my $prow = $pr ? $pr->hashes->[0] : undef;
+	if ($prow && defined $prow->{'value'} && length $prow->{'value'}) {
+		my $progress = eval { decode_json($prow->{'value'}) };
+		$after = &rotation_resume_cursor($progress, $before);
+	}
+	my %args = ( before => $before, budget => 600, rotation => 1 );
+	$args{'after'} = $after if length $after;
+	my $id = eval { &minion_grabber()->enqueue('folders_reseal' => [ \%args ] => { attempts => 2 }) };
 	&rotation_marker_update({ phase => 'files', files_job => $id }) if $id;
 	return $id;
 }

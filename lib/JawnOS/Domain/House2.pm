@@ -843,6 +843,20 @@ sub vault_pull_one {
 	return $suds;
 }
 
+# Whether a key pulled from a peer needs the re-seal walk. Adopting the key the
+# house's own canary already names is not a rotation: an unreadable vault is
+# locked, not stale, and re-sealing every sealed file to discover that is the
+# wear this guard exists to stop. A key this machine can read and that differs
+# is a real catch-up. A machine with no vault row at all may still hold content
+# under a key it has lost, so that case is treated as one.
+sub vault_pull_rekey_needed {
+	my ($old, $pulled, $canary_ok, $vault_present) = @_;
+	return 0 unless defined $pulled && length $pulled;
+	return 1 if defined $old && length $old && $old ne $pulled;
+	return 1 unless $canary_ok;
+	return $vault_present ? 0 : 1;
+}
+
 sub vault_pull_from_peer {
 	# once per five minutes per process; a keyless machine calls this on every
 	# resolution, so it must not hammer the mesh
@@ -872,11 +886,22 @@ sub vault_pull_from_peer {
 		# check, but leave the live house untouched - no oldkey row, no marker, no
 		# re-seal work. Only a real pull adopts the new key and keeps the old one.
 		return $suds if scalar keys %only;
+		# A pull is not a rotation. This runs whenever the local vault cannot be
+		# validated - most often because the house is locked and a fresh process
+		# cannot open it - and a peer can only hand over the key the house already
+		# uses. Queueing a re-seal walk for that decrypted every sealed file to
+		# find nothing to re-seal, on every such boot.
+		my ($Kold) = &vault_read();
+		my $vault_present = 0;
+		my $vq = &db_select('settings', ['uuid'], { app => '__president', setting => 'vault', device => &signatorial_designer() });
+		$vault_present = 1 if $vq && ($vq->hash || {})->{'uuid'};
+		unless (&vault_pull_rekey_needed($Kold, $suds, &suds_current($suds), $vault_present)) {
+			return $suds;
+		}
 		# The machine was offline during the rotation: its vault still holds the
 		# key that was replaced. Keep that key as an oldkey row (wrapped under the
 		# new key) so content sealed before the rotation still opens; dedupe so a
 		# repeated pull never stacks rows.
-		my ($Kold) = &vault_read();
 		if (defined $Kold && length $Kold && $Kold ne $suds) {
 			my $q = &db_select('security', ['credential'], { level => 'oldkey' });
 			my $seen = 0;
