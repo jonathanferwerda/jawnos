@@ -53,8 +53,8 @@ setting `health/guide_character_style` read by `guide_character_style()` in
   semi-realistic art is a data file in
   `lib/JawnOS/Domain/Characters/semi-realistic/<id>.json` (same shape, its own
   art layers under `public/images/characters/<id>/semi-realistic/` or wherever
-  its `href`s point); Jawn's is `templates/persona/face_semi_realistic.html.ep`
-  when that template exists.
+  its `href`s point). Jawn has no semi-realistic set: he is cartoon at all
+  times (see below).
 
 Each data file also carries `frame_inset`: [left, top, right, bottom], the
 transparent padding inside the 200x240 rig as fractions of width/height,
@@ -91,20 +91,16 @@ and lid layers are cut tight to the iris and the lens is scaled to the
 smaller mouth. Choosing Semi-realistic shows her in the new set and every
 other character keeps its cartoon art until its turn comes.
 
-Jawn's semi-realistic set is `templates/persona/face_semi_realistic.html.ep`
-over `public/images/characters/jawn/semi-realistic/`: every layer is the
-matching cartoon layer under a painterly treatment (median flattening
-blended back with the original detail, soft-light mottling and grain), so
-the silhouette and internal shading are the cartoon's exactly - the
-continuous curve from loop through stem into the nose lobe, the
-close-together eyes - and only the texture changes. (Generated repaints
-were tried first and rejected: their shading pooled a shadow crease at
-the stem base and read rigid beside the cartoon.) The loop hole is
-punched transparent through base and outfits alike (no beige disc), and
-lid patches are blended from the treated base. His mouth keeps the
-cartoon's loop-hole placement: the lens centre sits low in the hole
-(measured hole centre 69.73/176.54, lens cy 179.54, sy 0.80) so the open
-mouth fills the lower loop.
+Jawn is cartoon at all times. Semi-realistic repaints of his exact logo
+shape were attempted and rejected: generated repaints (from the cartoon,
+from the logo shapes, and described from the logo alone) kept drifting
+taller and stiffer, with a flat segment at the top of the loop before the
+stem, and even texture derived deterministically from the cartoon itself
+read as the same rigid shape beside the hand-painted original. The
+semi-realistic Jawn template and layers were removed rather than shipped
+beside a cartoon that plainly beats them; `guide_character_partial` and
+`guide_character_style_effective` return the cartoon face for Jawn in
+either style, so the style switch never blanks or swaps him.
 
 ## One character, one JSON file
 

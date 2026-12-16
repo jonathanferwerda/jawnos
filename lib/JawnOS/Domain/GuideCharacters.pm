@@ -45,10 +45,12 @@ my %GUIDE_CHARACTER_CACHE;
 
 # The two looks the Guide can wear. Cartoon is the hand-painted storybook set
 # that ships in the character files today; semi-realistic is the second painted
-# set, each character's art in Characters/semi-realistic/<id>.json (Jawn's is
-# templates/persona/face_semi_realistic.html.ep). A character whose
-# semi-realistic art has not been painted yet keeps its cartoon painting, so
-# choosing the style never blanks the Guide.
+# set, each character's art in Characters/semi-realistic/<id>.json. Jawn is
+# cartoon at all times: semi-realistic repaints of his exact logo shape were
+# tried (generated, clipped to his alpha, derived from the cartoon) and
+# never read right beside the cartoon, so the style switch never applies
+# to him. A character whose semi-realistic art has not been painted yet
+# keeps its cartoon painting, so choosing the style never blanks the Guide.
 my @GUIDE_CHARACTER_STYLES = qw(cartoon semi-realistic);
 my %GUIDE_CHARACTER_STYLE_NAME = (
 	cartoon => 'Cartoon',
@@ -142,9 +144,8 @@ sub guide_character_style_effective {
 	$style = defined $style ? guide_character_style_normalize($style) : guide_character_style();
 	return 'cartoon' if $style eq 'cartoon';
 	my $resolved = _guide_character_resolved($id);
-	if ($resolved eq 'jawn') {
-		return -f _guide_character_template_file('persona/face_semi_realistic') ? $style : 'cartoon';
-	}
+	# Jawn is cartoon at all times (see the styles note above).
+	return 'cartoon' if $resolved eq 'jawn';
 	return defined _guide_character_read_file($resolved, $style) ? $style : 'cartoon';
 }
 
@@ -279,21 +280,10 @@ my %GUIDE_CHARACTER_JAWN_FRAME_INSET = (
 	left => 0.0550, top => 0.0167, right => 0.0233, bottom => 0.0208,
 );
 
-# Jawn's semi-realistic painting (templates/persona/face_semi_realistic.html.ep),
-# measured the same way over its base and outfit layers.
-my %GUIDE_CHARACTER_JAWN_SEMI_FRAME_INSET = (
-	left => 0.0550, top => 0.0167, right => 0.0250, bottom => 0.0194,
-);
-
 sub guide_character_frame_inset {
 	my ($id, $style) = @_;
 	$id = _guide_character_resolved($id);
-	if ($id eq 'jawn') {
-		my $wanted = defined $style ? guide_character_style_normalize($style) : guide_character_style();
-		return { %GUIDE_CHARACTER_JAWN_SEMI_FRAME_INSET }
-			if $wanted eq 'semi-realistic' && -f _guide_character_template_file('persona/face_semi_realistic');
-		return { %GUIDE_CHARACTER_JAWN_FRAME_INSET };
-	}
+	if ($id eq 'jawn') { return { %GUIDE_CHARACTER_JAWN_FRAME_INSET }; }
 	my $data = _guide_character_read($id, defined $style ? $style : guide_character_style());
 	return undef unless ref $data eq 'HASH' && ref $data->{frame_inset} eq 'ARRAY'
 		&& @{$data->{frame_inset}} == 4;
@@ -307,17 +297,15 @@ sub guide_character_frame_inset {
 	return \%inset;
 }
 
-# The template to render for a character: Jawn keeps the original face partial
-# (or his semi-realistic one when that template exists); every data character,
-# either style, renders through persona/character with its style's art data.
+# The template to render for a character: Jawn keeps the original face
+# partial in both styles (he is cartoon at all times); every data
+# character, either style, renders through persona/character with its
+# style's art data.
 sub guide_character_partial {
 	my ($id, $style) = @_;
 	my $resolved = _guide_character_resolved($id);
 	return 'persona/character' if $resolved ne 'jawn';
-	$style = defined $style ? guide_character_style_normalize($style) : guide_character_style();
-	return 'persona/face' if $style eq 'cartoon';
-	return -f _guide_character_template_file('persona/face_semi_realistic')
-		? 'persona/face_semi_realistic' : 'persona/face';
+	return 'persona/face';
 }
 
 1;
