@@ -454,7 +454,7 @@
          "app" : "house",
          "do" : "sensors",
          "name" : "house_sensors",
-         "source" : "(define-capability (house_sensors)\n  (words \"read the phone's light, pressure and step sensors as the house keeps them\")\n  (desc \"read the phone's light, pressure and step sensors as the house keeps them\")\n  (effect :read)\n  (group :house)\n  (route \"/manager/home/sensors\")\n  (method \"get\")\n  (surfaces :voice :guide :associate :script)\n  (returns \"the route's JSON answer, spoken as a sentence\")\n  (answers \"can you read the phone's sensors?\" \"please read the phone's sensors\")\n  (cost :fast)\n  (scope :local)\n  (speech builtin)\n  (does (app \"house\" \"sensors\"))\n)\n"
+         "source" : "(define-capability (house_sensors)\n  (words \"read the phone's light, pressure and step sensors as the house keeps them\")\n  (desc \"read the phone's light, pressure and step sensors as the house keeps them\")\n  (effect :read)\n  (group :house)\n  (route \"/manager/home/sensors\")\n  (method \"get\")\n  (surfaces :voice :guide :associate :script)\n  (returns \"the route's JSON answer, spoken as a sentence\")\n  (answers \"can you read the phone's light, pressure and step sensors as the house keeps them?\" \"please read the phone's light, pressure and step sensors as the house keeps them\")\n  (cost :fast)\n  (scope :local)\n  (speech builtin)\n  (does (app \"house\" \"sensors\"))\n)\n"
       },
       {
          "app" : "house",

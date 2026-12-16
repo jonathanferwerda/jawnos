@@ -416,8 +416,8 @@ battery_cache();
 {
 	my @tools = map { $_->{'name'} } @gb::guide_tools;
 	ok(scalar(grep { $_ eq 'power_query' } @tools), 'power_query is a live guide tool');
-	is(scalar @gb::guide_tools, 99, 'the guide-tool registry holds 99 rows');
-	is(scalar @gb::guide_tools_fallback, 99, 'the hand-written fallback keeps pace');
+	is(scalar @gb::guide_tools, 100, 'the guide-tool registry holds 99 rows');
+	is(scalar @gb::guide_tools_fallback, 100, 'the hand-written fallback keeps pace');
 	my @apps = map { $_->{'app'} . '/' . ($_->{'do'} // '') } @gb::app_actions;
 	for my $name (qw(plan charge)) {
 		ok(scalar(grep { $_ eq 'power/' . $name } @apps), "the declared power action '$name' is present");

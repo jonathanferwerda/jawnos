@@ -3022,7 +3022,7 @@
   (method "get")
   (surfaces :voice :guide :associate :script)
   (returns "the route's JSON answer, spoken as a sentence")
-  (answers "can you read the phone's sensors?" "please read the phone's sensors")
+  (answers "can you read the phone's light, pressure and step sensors as the house keeps them?" "please read the phone's light, pressure and step sensors as the house keeps them")
   (cost :fast)
   (scope :local)
   (speech builtin)
