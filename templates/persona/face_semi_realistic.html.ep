@@ -4,8 +4,10 @@
     with painted raster layers for the eyes, lids, talking mouth, the whole
     wardrobe and his accessories. The outfits are the earlier v2 outfit
     paintings cut out and registered to the cartoon framing; the base was
-    repainted from the cartoon base with the logo shapes as references so
-    the silhouette keeps the cartoon's flow.
+    repainted from the cartoon base itself (two wan2.7-image candidates,
+    the flowing-curve one kept) and clipped to the cartoon alpha, so the
+    shading follows the cartoon's curve from loop through stem to nose
+    and the silhouette cannot drift.
 
     This partial is deliberately static: no stash reads and no helpers, so it
     renders on its own and the demo can compile it without the manager. The

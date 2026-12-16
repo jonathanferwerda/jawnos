@@ -95,9 +95,10 @@ Jawn's semi-realistic set is `templates/persona/face_semi_realistic.html.ep`
 over `public/images/characters/jawn/semi-realistic/`: the twelve outfit
 paintings are the earlier v2 outfit edits cut out and registered to the
 cartoon framing (trims within a pixel or two, so no per-outfit offsets);
-the plain base is a `wan2.7-image` repaint of the cartoon base with the
-logo shapes as flow references, registered to the cartoon trim, with eyes
-blanked and lid patches blended from it. Every layer's painterly texture
+the plain base is a `wan2.7-image` repaint of the cartoon base itself
+(picked from two candidates for the continuous loop-to-nose curve),
+registered to the cartoon trim, with eyes blanked and lid patches
+blended from it. Every layer's painterly texture
 is then clipped to the matching cartoon layer's alpha, so the silhouette
 is the cartoon/logo shape exactly and only the texture changes; the loop
 hole is punched transparent through base and outfits alike (no beige
