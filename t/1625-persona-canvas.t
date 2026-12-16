@@ -668,4 +668,101 @@ JS
 	ok(($r->{speakingRestDiff} || 0) < ($r->{speakingDiff} || 0) / 2, 'and the mouth returns to rest when the speech ends (' . ($r->{speakingRestDiff} // 0) . ' vs ' . ($r->{speakingDiff} // 0) . ' px)');
 }
 
+# --- headless-Chromium semi-realistic blink smoke ----------------------------
+# The Android overlay mounts this same canvas rig, so the semi-realistic
+# Strawbeery (small eyes y58, lid travel ~8.5) must blink through it too,
+# not only the wide-eyed raster fixture above.
+SKIP: {
+	skip 'chromium is not installed', 6 unless $chrome;
+
+	my $semi_raw = read_file("$root/lib/JawnOS/Domain/Characters/semi-realistic/strawbeery.json");
+	my $semi = JSON::PP->new->utf8->decode($semi_raw);
+	my $inline;
+	$inline = sub {
+		my ($v) = @_;
+		if (ref $v eq 'HASH') { $_ = $inline->($_) for values %{$v}; return $v; }
+		if (ref $v eq 'ARRAY') { $_ = $inline->($_) for @{$v}; return $v; }
+		return $v unless defined $v && !ref $v;
+		$v =~ s{href=(['"])/images/characters/strawbeery/semi-realistic/([^'"]+?\.png)\1}{
+			my ($q, $file) = ($1, $2);
+			my $path = "$root/public/images/characters/strawbeery/semi-realistic/$file";
+			'href=' . $q . 'data:image/png;base64,' . encode_base64(read_file($path), '') . $q;
+		}ge if $v =~ /semi-realistic/;
+		return $v;
+	};
+	$inline->($semi);
+	my $semi_tpl = read_file("$root/templates/persona/character.html.ep");
+	my $semi_svg = Mojo::Template->new(vars => 1, auto_escape => 1)->render($semi_tpl, { character => $semi });
+	my $semi_smoke = <<'JS';
+(function () {
+	function report(obj) { var out = document.getElementById('semi-smoke'); if (out) { out.textContent = JSON.stringify(obj); } }
+	try {
+		var stage = document.getElementById('semi-stage');
+		var svg = stage.querySelector('svg');
+		thejawnFaceMount(svg, { mood: 'calm', outfit: 'plain', reducedMotion: true });
+		var box = svg.__thejawnCanvas || null;
+		var canvas = box && box.canvas;
+		function snap() { if (!canvas || !canvas.width) { return null; } return canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data; }
+		function diff(a, b) { if (!a || !b) { return -1; } var n = 0; for (var i = 0; i < a.length; i += 4) { if (Math.abs(a[i] - b[i]) + Math.abs(a[i + 1] - b[i + 1]) + Math.abs(a[i + 2] - b[i + 2]) > 24) { n++; } } return n; }
+		function finish() {
+			var base = thejawnFaceState('calm', 0, {});
+			var opts = { reducedMotion: true, outfit: 'plain' };
+			thejawnFaceApply(svg, base, opts);
+			var rest = snap();
+			var blinked = Object.assign({}, base); blinked.blink = 1;
+			thejawnFaceApply(svg, blinked, opts);
+			var blinkDiff = diff(rest, snap());
+			var opened = Object.assign({}, base); opened.mouthAperture = 0.9; opened.mouthClose = 0;
+			thejawnFaceApply(svg, opened, opts);
+			report({ canvas: !!canvas, paints: box ? box.paints : 0, blinkDiff: blinkDiff,
+				mouthDiff: diff(rest, snap()),
+				lidAnchors: stage.querySelectorAll('[data-lid-travel]').length });
+		}
+		var tries = 0;
+		(function wait() {
+			var covered = 0;
+			try { if (canvas && canvas.width) { var d = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data; for (var i = 3; i < d.length; i += 4) { if (d[i] > 8) { covered++; } } } } catch (e) { }
+			if ((covered > 1000 && box && box.paints > 1) || ++tries > 60) { finish(); return; }
+			setTimeout(wait, 30);
+		})();
+	} catch (e) { report({ error: String(e && e.stack || e) }); }
+})();
+JS
+	my $html = '<!doctype html><html><head><meta charset="utf-8"><style>'
+			. 'html,body{margin:0;background:#fff}'
+			. '#semi-stage{width:200px;height:240px}'
+			. '#semi-stage svg,#semi-stage canvas{display:block;width:100%;height:100%}'
+			. '</style></head><body>'
+			. '<div id="semi-stage">' . ($semi_svg // '') . '</div>'
+			. '<pre id="semi-smoke"></pre>'
+			. '<script>' . $canvas . '</script>'
+			. '<script>' . $face . '</script>'
+			. '<script>' . $semi_smoke . '</script>'
+			. '</body></html>';
+	my $dir = tempdir(CLEANUP => 1);
+	my $page = "$dir/semi.html";
+	open my $sfh, '>', $page or die "$page: $!\n";
+	print $sfh $html;
+	close $sfh;
+	local $SIG{ALRM} = sub { die "chromium timed out\n" };
+	alarm 30;
+	my $out = eval {
+		`"$chrome" --headless --disable-gpu --no-sandbox --disable-dev-shm-usage --hide-scrollbars --force-device-scale-factor=1 --window-size=400,480 --virtual-time-budget=4000 --dump-dom "file://$page" 2>/dev/null`;
+	};
+	my $timed_out = $@ ? 1 : 0;
+	alarm 0;
+	my ($sjson) = defined($out) ? ($out =~ /<pre id="semi-smoke">(.*?)<\/pre>/s) : ();
+	ok(!$timed_out && defined($sjson), 'the semi-realistic smoke page reports a result')
+		or diag("timeout=$timed_out");
+	my $sd = defined($sjson) ? eval { JSON::PP->new->decode($sjson) } : undef;
+	my $s = ref $sd eq 'HASH' ? $sd : {};
+	ok($s->{canvas} ? 1 : 0, 'the semi-realistic rig attaches a canvas')
+		or diag(JSON::PP->new->canonical->encode($s));
+	ok(($s->{lidAnchors} || 0) == 2, 'its eyes carry their own lid travel (8.33/8.67)');
+	ok(($s->{blinkDiff} || 0) > 30, 'blink moves the semi-realistic lid layers over the eyes (' . ($s->{blinkDiff} // 0) . ' px)')
+		or diag(JSON::PP->new->canonical->encode($s));
+	ok(($s->{mouthDiff} || 0) > 30, 'the semi-realistic mouth lens opens at its measured centre (' . ($s->{mouthDiff} // 0) . ' px)');
+	ok(($s->{paints} || 0) > 1, 'the decoded semi-realistic layers repainted the still frame');
+}
+
 done_testing();

@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-16
 
+- v0.1.6155 - thejawn weather QA: per-eye shades for wide-set eyes, brim anchored to the head top
 - v0.1.6154 - downloads: the app release names 0.118.455 (jawnos-app-1453-0.118.455.apk)
 - v0.1.6153 - wallpaper watchdog samples pixels, not just DOM state
 - v0.1.6152 - Health short sleeves: cap top meeting the shoulder line

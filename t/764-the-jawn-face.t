@@ -613,6 +613,19 @@ check((jawnT[0].ty + 92 * jawnT[0].sy) <= jawnFit.eyeTop - 2,
 var legacyCold = sandbox.thejawnWeatherMarkup('cold', '#2a7fa0', '#141414', '#ffffff', -8);
 check(legacyCold.indexOf('translate(-8 0)') >= 0 && legacyCold.indexOf('data-weather-piece="cold"') >= 0,
 	'a call without a fit keeps the shared coat nudge as drawn');
+/* very wide-set eyes (Froggoli, span 68) cannot take one uniform shade
+   transform: each lens is centred on its own eye instead */
+var frogFit = { eyeMidX: 89.67, eyeMidY: 41.9, eyeTop: 27.8, eyeSpan: 68.33,
+	eyeL: { x: 55.5, y: 41.33, rx: 10, ry: 13.33 }, eyeR: { x: 123.83, y: 42.5, rx: 13.83, ry: 14.67 },
+	mouthCx: 91, mouthCy: 72.67, figL: 32, figT: 28, figW: 145, figH: 200 };
+var frogHot = sandbox.thejawnWeatherMarkup('hot', '#2a7fa0', '#141414', '#ffffff', 0, { fit: frogFit });
+var frogT = fittedTransforms(frogHot);
+check(frogT.length === 3
+	&& Math.abs((frogT[1].tx + 85 * frogT[1].sx) - 55.5) < 0.5
+	&& Math.abs((frogT[2].tx + 115 * frogT[2].sx) - 123.83) < 0.5,
+	'a wide-set rig gets a shade lens centred on each of its eyes');
+check((frogT[0].ty + 84 * frogT[0].sy) <= frogFit.figT + 6 && (frogT[0].ty + 84 * frogT[0].sy) >= frogFit.eyeTop,
+	'its sun-hat brim sits on its head (below the silhouette top), not floating above protruding eyes');
 
 if (bad.length) {
 	console.log(bad.join('\n'));

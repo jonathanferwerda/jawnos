@@ -182,6 +182,7 @@ function thejawnWeatherColor(svg, name, fallback) {
    hat at y24-92 centred x100, which covered its eyes outright. */
 function thejawnWeatherFit(svg) {
 	var fit = { eyeMidX: 95, eyeMidY: 103, eyeTop: 92, eyeSpan: 18,
+		eyeL: { x: 86, y: 103, rx: 8, ry: 11 }, eyeR: { x: 104, y: 103, rx: 8, ry: 11 },
 		mouthCx: 93, mouthCy: 170, figL: 0, figT: 0, figW: 200, figH: 240 };
 	if (!svg || !svg.querySelector) { return fit; }
 	var eyeOf = function (side, dx, dy) {
@@ -204,6 +205,7 @@ function thejawnWeatherFit(svg) {
 		return { x: dx, y: dy, rx: 8, ry: 11 };
 	};
 	var left = eyeOf('left', 86, 103), right = eyeOf('right', 104, 103);
+	fit.eyeL = left; fit.eyeR = right;
 	fit.eyeMidX = (left.x + right.x) / 2;
 	fit.eyeMidY = (left.y + right.y) / 2;
 	fit.eyeTop = Math.min(left.y - left.ry, right.y - right.ry);
@@ -256,13 +258,21 @@ function thejawnWeatherMarkup(kind, accent, ink, white, nudge, shades) {
 			+ ') scale(' + sx.toFixed(3) + ' ' + sy.toFixed(3) + ')">' + markup + '</g>';
 	};
 	/* Hat scale: no larger than the eye span allows, and small enough that
-	   the dome still fits between the top of the box and the eyes. */
+	   the dome still fits between the top of the box and the eyes. A rig
+	   whose eyes bulge at the very top of its head gets a small hat
+	   perched there - the only size whose dome is visible at all. */
 	var hatS = 1, shadeS = 1, umbrellaS = 1;
 	var coatCx = 100 + dx, coatTop = 152, coatSx = 1, coatSy = 1;
+	var hatBrim = null;
 	if (fit) {
 		var eyeMidX = num(fit.eyeMidX, 95), eyeMidY = num(fit.eyeMidY, 103);
 		var eyeTop = num(fit.eyeTop, 92), eyeSpan = num(fit.eyeSpan, 18);
 		hatS = clampN(Math.min(eyeSpan / 18, eyeTop / 80), 0.45, 1.2);
+		/* The brim ends just above the eyes - unless the painted head top
+		   sits below the eye tops (protruding eyes, Froggoli), where an
+		   eye-anchored brim floats in the air above the head; there it
+		   ends just below the silhouette top instead, over the eye tops. */
+		hatBrim = Math.max(eyeTop - 3, num(fit.figT, 0) + 4);
 		shadeS = clampN(eyeSpan / 18, 0.5, 1.2);
 		umbrellaS = clampN(hatS, 0.5, 1.1);
 		/* The coat hangs under the face: centred between the eyes and the
@@ -283,11 +293,39 @@ function thejawnWeatherMarkup(kind, accent, ink, white, nudge, shades) {
 	var shadeOpen = (shadeTx || shadeTy || shadeSx !== 1)
 		? '<g transform="translate(' + shadeTx + ' ' + shadeTy + ') scale(' + shadeSx + ' 1)">' : '';
 	var shadeClose = shadeOpen ? '</g>' : '';
-	if (fit && !shadeOpen) {
+	var wideSpan = !!(fit && fit.eyeL && fit.eyeR
+		&& Math.abs(num(fit.eyeR.x, 104) - num(fit.eyeL.x, 86)) > 36);
+	if (fit && !shadeOpen && !wideSpan) {
 		shadeOpen = '<g transform="translate(' + (num(fit.eyeMidX, 95) - 100 * shadeS).toFixed(2)
 			+ ' ' + ((num(fit.eyeMidY, 103) + 3) - 107 * shadeS).toFixed(2)
 			+ ') scale(' + shadeS.toFixed(3) + ' ' + shadeS.toFixed(3) + ')">';
 		shadeClose = '</g>';
+	}
+	/* Very wide-set eyes (span over twice the shared rig's, Froggoli at 68)
+	   cannot take one uniform shade transform: the lenses would land
+	   between the eyes. Those get a lens per eye, scaled to that eye's
+	   own opening and centred on it, joined by a bridge. */
+	var perEyeShades = null;
+	if (fit && !shadeOpen && fit.eyeL && fit.eyeR
+		&& Math.abs(num(fit.eyeR.x, 104) - num(fit.eyeL.x, 86)) > 36) {
+		var lensFor = function (eye, path, pathCx) {
+			var s = clampN(num(eye.rx, 8) / 8, 0.6, 2.5);
+			return { s: s, markup: '<g transform="translate('
+				+ (num(eye.x, 95) - pathCx * s).toFixed(2) + ' '
+				+ (num(eye.y, 103) - 107 * s).toFixed(2) + ') scale(' + s.toFixed(3)
+				+ ' ' + s.toFixed(3) + ')"><path d="' + path + '"/></g>' };
+		};
+		var lensL = lensFor(fit.eyeL, 'M 75 99 L 95 99 L 93 110 Q 85 115 79 110 Z', 85);
+		var lensReye = lensFor(fit.eyeR, 'M 105 99 L 125 99 L 121 110 Q 115 115 107 110 Z', 115);
+		var bridgeX1 = num(fit.eyeL.x, 86) + 10 * lensL.s;
+		var bridgeX2 = num(fit.eyeR.x, 104) - 10 * lensReye.s;
+		var bridgeY = (num(fit.eyeL.y, 103) + num(fit.eyeR.y, 103)) / 2 - 4;
+		perEyeShades = '<g fill="' + ink + '" opacity="0.86">' + lensL.markup + lensReye.markup + '</g>'
+			+ (bridgeX2 > bridgeX1
+				? '<path d="M ' + bridgeX1.toFixed(2) + ' ' + bridgeY.toFixed(2)
+					+ ' L ' + bridgeX2.toFixed(2) + ' ' + bridgeY.toFixed(2)
+					+ '" stroke="' + ink + '" stroke-width="3" stroke-linecap="round"/>'
+				: '');
 	}
 	var coat = function (markup) {
 		if (fit) {
@@ -354,7 +392,7 @@ function thejawnWeatherMarkup(kind, accent, ink, white, nudge, shades) {
 		   hatS - never down over the face as the shared y68-92 brim did on
 		   a high-eyed rig. */
 		hat = wrapFit(hat, num(fit.eyeMidX, 95) - 100 * hatS,
-			(num(fit.eyeTop, 92) - 3) - 92 * hatS, hatS, hatS);
+			hatBrim - 92 * hatS, hatS, hatS);
 	}
 	if (kind === 'snow' || kind === 'cold') {
 		return '<g data-weather-piece="' + kind + '">' + hat + coat(parka) + flakes + '</g>';
@@ -369,18 +407,18 @@ function thejawnWeatherMarkup(kind, accent, ink, white, nudge, shades) {
 			+ 'fill="' + accent + '" stroke="' + ink + '" stroke-width="1.6"/>';
 		if (fit) {
 			sunhat = wrapFit(sunhat, num(fit.eyeMidX, 95) - 100 * hatS,
-				(num(fit.eyeTop, 92) - 4) - 84 * hatS, hatS, hatS);
+				(hatBrim - 1) - 84 * hatS, hatS, hatS);
 		}
 		return '<g data-weather-piece="hot">'
 			+ sunhat
-			+ shadeOpen
-			+ '<g fill="' + ink + '" opacity="0.86">'
-			+ '<path d="M 75 99 L 95 99 L 93 110 Q 85 115 79 110 Z"/>'
-			+ '<path d="M 105 99 L 125 99 L 121 110 Q 115 115 107 110 Z"/>'
-			+ '<path d="M 95 101 L 105 101 L 105 105 L 95 105 Z"/>'
-			+ '</g>'
-			+ '<path d="M 72 100 L 68 98 M 128 100 L 132 98" stroke="' + ink + '" stroke-width="2" stroke-linecap="round"/>'
-			+ shadeClose
+			+ (perEyeShades || (shadeOpen
+				+ '<g fill="' + ink + '" opacity="0.86">'
+				+ '<path d="M 75 99 L 95 99 L 93 110 Q 85 115 79 110 Z"/>'
+				+ '<path d="M 105 99 L 125 99 L 121 110 Q 115 115 107 110 Z"/>'
+				+ '<path d="M 95 101 L 105 101 L 105 105 L 95 105 Z"/>'
+				+ '</g>'
+				+ '<path d="M 72 100 L 68 98 M 128 100 L 132 98" stroke="' + ink + '" stroke-width="2" stroke-linecap="round"/>'
+				+ shadeClose))
 			+ '</g>';
 	}
 	return '';
