@@ -84,7 +84,7 @@ like($jw_net, qr/static void loraService\(\) \{/, 'the loop has a radio service'
 like($jw_net, qr/if \(operationDone && loraTxPending\)/, 'a pending transmit is finished on its DIO1');
 like($jw_net, qr/radio\.finishTransmit\(\);/, 'finishTransmit ends it');
 like($jw_net, qr/millis\(\) - loraTxAt > 5000/, 'and a 5 s timeout stops a stuck transmit');
-like($jw_loop, qr/loraService\(\);\s*\n\s*if \(loraChatReceiver\) \{/,
+like($jw_loop, qr/loraService\(\);\s*\n\s*(?:loraBenchTick\(\);[^\n]*\n\s*)?if \(loraChatReceiver\) \{/,
 	'the service runs every pass, before the receive gate');
 
 # --- the chat names itself and its time --------------------------------------

@@ -405,6 +405,17 @@ static void tilt_serial_command(String line) {
     Serial.printf("[blesimframe] %d round(s)\n", rounds);
     xTaskCreatePinnedToCore(blesimframe_task, "bleSimTask", 3584, (void *)(intptr_t)rounds, 1, NULL, 0);
   }
+  else if (line == "lora" || line.startsWith("lora ")) {
+    // the LoRa bench (jw_17): "lora", "lora cfg sf=12 bw=125 pwr=22",
+    // "lora ping n=20 b=48 gap=1200". The deck takes the same commands.
+    loraBenchCommand(line.length() > 4 ? line.substring(5) : String(""));
+    // This poll also runs inside the doze beat, where readRadio() still hears
+    // packets but jawn_loop() (and so the ping tick) does not run. Leave the
+    // doze the way a crown press does, and rebase the screen timeout so a run
+    // is not cut short by the screen going dark.
+    buttonMillis = millis();
+    pmuIrq = true;
+  }
   else if (line == "irtest" || line.startsWith("irtest ")) {
     // A watch on USB can prove the emitter's carrier: `irtest` sends one known
     // NEC frame, `irtest burst`/`on` a 200 ms 38 kHz burst, and `irtest off`

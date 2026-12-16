@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-16
 
+- v0.1.6238 - LoRa: a console bench harness, and a damaged FAT no longer hangs the boot
 - v0.1.6237 - downloads: the app release names 0.118.488 (jawnos-app-1486-0.118.488.apk)
 - v0.1.6236 - navigation: export the GPS hold and saved-place wake hints
 - v0.1.6235 - media: keep a thumbnail under the file's own name

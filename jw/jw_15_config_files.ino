@@ -345,10 +345,17 @@ String readFile(fs::FS &fs, const char * path) {
   }
   
   // Serial.println("- read from file:");
-  while (file.available()) {
-    char fString = (char)file.read();
-    returner += fString;
-    
+  // A damaged FAT can report a size its truncated cluster chain cannot deliver:
+  // `available()` then never reaches zero and the boot spins here for ever.
+  // Bound the read, and stop on a read error instead of treating it as a byte.
+  while (file.available() && returner.length() < 65536) {
+    int c = file.read();
+    if (c < 0) { break; }
+    returner += (char)c;
+  }
+  if (file.available()) {
+    Serial.printf("[file] %s: stopped at %u bytes, the FAT says %u\n", path,
+                  (unsigned)returner.length(), (unsigned)file.size());
   }
   file.close();
   // the whole file used to go to the console from here: a 25 KB config printed

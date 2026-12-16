@@ -137,6 +137,32 @@ listener clip.
 - **Rollback if it holes:** set `VOICE_BLE_PACE_MS` back to 45 in
   `jw/jw_08_voice.ino`, rebuild and stage, reflash the watch, and repeat.
 
+## 7. The raw LoRa link answers a ping
+
+Both consoles take the same commands (`jt/jt_18_lora_bench.ino`,
+`jw/jw_17_lora_bench.ino`): the deck's are `JAWNLORA …`, the watch's `lora …`.
+Put both on one channel first and turn the mesh flags on.
+
+- `JAWNLORA INFO` (watch: `lora`) prints the modem in use:
+  `[lorabench] raw freq=433.000 SF9 BW125.0 pwr=22 tx=… rx=…`.
+- `JAWNLORA RX ON` and `JAWNLORA TX ON` (watch: `lora rx on`, `lora tx on`).
+- Sender: `JAWNLORA PING N=10 B=48 GAP=1200` (watch: `lora ping n=10 b=48 gap=1200`).
+  Each packet logs `[lorabench] tx <n>/<N> 48B air 398ms`; the run closes with
+  the airtime summed and the duty that represents. The receiver logs
+  `[lora] rx 48 bytes rssi … snr …`, and `JAWNLORA` / `lora` then reports
+  `heard <n> (min rssi …, max snr …)`.
+- **Pass:** every packet counted as sent and most heard at the far end, with
+  SNR well above zero. A same-room pair reads about −15 dBm and +11 dB at SF9.
+- **Range walk:** carry one board away and run a long one
+  (`PING N=60 B=48 GAP=2000`), then read the stationary end's min RSSI. `CFG SF=12`
+  buys about 9 dB at eight times the airtime — raise `GAP` with it, or the duty
+  climbs. 22 dBm is a bench setting: on 433 MHz in the US it is above the
+  low-power Part 15 limits, so measure at 10 dBm for the figure that counts.
+- **Record as a failure:** `[lorabench] no radio` (the boot line names the
+  reason), or a send the helper refuses. A watch that answers the console but
+  never transmits is dozing — `lora` leaves the doze beat, so the command has to
+  come first.
+
 ## Results
 
 | # | Check | Watch | Deck | Notes |
@@ -148,6 +174,7 @@ listener clip.
 | 4 | Reply fetch retry / final failure | | — | |
 | 5 | Com stream header auth | | — | |
 | 6 | BLE 20 ms reassembly | | — | |
+| 7 | LoRa ping, both directions | | | |
 
 Record each failure with its serial line and timestamp. If a failure needs a
 code change, add or update the matching test in the same change — never edit the

@@ -310,6 +310,7 @@ void readRadio() {
   loraSignalDirty = true;
   Serial.printf("[lora] rx %u bytes rssi %.1f dBm snr %.1f dB\n",
                 (unsigned)str.length(), lora_last_rssi, lora_last_snr);
+  loraBenchRx(str.length(), lora_last_rssi, lora_last_snr);
   radio.startReceive();
 
   JSONVar js = JSON.parse(str);

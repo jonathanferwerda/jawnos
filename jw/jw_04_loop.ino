@@ -412,6 +412,7 @@ void jawn_loop() {
   // in flight has to be finished even when Receive is off, or its DIO1 is never
   // handled and the radio stays in TX.
   loraService();
+  loraBenchTick();   // a bench ping run advances one packet at a time
   if (loraChatReceiver) {
     readRadio();
   }

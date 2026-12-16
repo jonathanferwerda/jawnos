@@ -42,6 +42,7 @@ void readRadio() {
     // the packet that just arrived, not whatever the next one will be.
     lora_last_rssi = radio.getRSSI();
     lora_last_snr = radio.getSNR();
+    loraBenchRx(str.length(), lora_last_rssi, lora_last_snr);
     lora_has_signal = true;
     loraSignalDirty = true;
     deckLog("[lora] rx %u bytes rssi %.1f dBm snr %.1f dB",

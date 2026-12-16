@@ -478,8 +478,18 @@ String readFile(fs::FS &fs, const char * path) {
     return "failure";
   }
 
-  while (file.available()) {
-    returner += (char)file.read();
+  // A damaged FAT can report a size its truncated cluster chain cannot deliver:
+  // `available()` then never reaches zero and the boot spins here for ever (the
+  // deck sat at 90% after a power cut mid-write). Bound the read, and stop on a
+  // read error instead of treating it as a byte.
+  while (file.available() && returner.length() < 65536) {
+    int c = file.read();
+    if (c < 0) { break; }
+    returner += (char)c;
+  }
+  if (file.available()) {
+    deckLog("[file] %s: stopped at %u bytes, the FAT says %u", path,
+            (unsigned)returner.length(), (unsigned)file.size());
   }
   file.close();
   // a size, not the file: this used to print it a character at a time, and a

@@ -754,6 +754,7 @@ void jawn_loop() {
   server.handleClient();
   readRadio();
   loraService();
+  loraBenchTick();   // a bench ping run advances one packet at a time
   uint32_t tAfterRadio = millis();
     // The GPS bring-up retries in the background: bounded, and it stops trying
     // after a few goes so a missing module costs nothing after that. Only while
@@ -859,6 +860,11 @@ void jawn_loop() {
                 voice_floor = fl.length() ? fl : "auto";
                 Serial.printf("JAWNFLOOR %s (room %u -> %u)\n", voice_floor.c_str(),
                               (unsigned)voice_ambient_rms, (unsigned)voice_end_floor());
+            }
+            else if (hostLine.startsWith("JAWNLORA")) {
+                // the LoRa bench (jt_18): "JAWNLORA INFO", "RX ON", "CFG SF=12",
+                // "PING N=20 B=48 GAP=1200". The watch takes the same commands.
+                loraBenchCommand(hostLine.substring(8));
             }
             else if (hostLine.startsWith("JAWNDIAG")) {
                 // "JAWNDIAG on|off|clear|dump": a boot that crashed in an

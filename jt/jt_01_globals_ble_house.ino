@@ -35,6 +35,10 @@ extern i2s_chan_handle_t mic_rx_handle;
 // prints a file as base64 over the usb serial, for pulling a recording off the
 // deck without wifi (see the "JAWNDUMP" line handling in loop())
 static void serialDumpFile(String name);
+// the LoRa bench (jt_18): readRadio() counts what it heard, and loop() drives a
+// ping run; both are defined after those callers in the concatenated sketch
+void loraBenchRx(unsigned len, float rssi, float snr);
+void loraBenchTick();
 // starts a recording from the host ("JAWNREC <seconds>") and writes one codec
 // register ("JAWNREG <reg> <value>", hex)
 static void serialRecordStart(uint32_t seconds);
