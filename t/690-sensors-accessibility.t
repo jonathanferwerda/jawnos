@@ -41,6 +41,7 @@ my @expect_routes = (
 	[99826, 'post', '/manager/configure/accessibility_save',          'action_99826'],
 	[99827, 'post', '/manager/configure/accessibility_open_settings', 'action_99827'],
 	[99828, 'get',  '/manager/configure/accessibility_apps',          'action_99828'],
+	[99829, 'post', '/manager/configure/accessibility_open_permissions', 'action_99829'],
 );
 for my $r (@expect_routes) {
 	my ($id, $method, $path, $action) = @$r;
@@ -62,16 +63,22 @@ unlike(action_body('action_99818'), qr/device_call|accessibility_bridge_hash\b/,
 
 like(action_body('action_99819'), qr/accessibility_bridge_hash\('accessibility\.get'/, 'state reads accessibility.get');
 like(action_body('action_99819'), qr/accessibility_bridge_hash\('sensor\.snapshot'/, 'state reads a sensor snapshot');
+like(action_body('action_99819'), qr/accessibility_bridge_hash\('sensor\.list'/, 'state reads the sensor inventory');
+like(action_body('action_99819'), qr/inventory\s*=>\s*\$inventory/, 'state returns the raw inventory');
+like(action_body('action_99819'), qr/sensors\s*=>\s*\$sensors/, 'state returns the inventory sensors array');
 like(action_body('action_99819'), qr/accessibility_bridge_hash\('wifi\.info'/, 'state reads wifi.info');
 like(action_body('action_99819'), qr/accessibility_bridge_hash\('device\.state'/, 'state reads device.state');
 
 like(action_body('action_99820'), qr/accessibility_bridge_hash\('sensor\.snapshot'/, 'sensors route reads sensor.snapshot');
+like(action_body('action_99820'), qr/accessibility_bridge_hash\('sensor\.list'/, 'sensors route reads the sensor inventory');
+like(action_body('action_99820'), qr/inventory\s*=>\s*\$inventory/, 'sensors route returns the raw inventory');
 like(action_body('action_99820'), qr/accessibility_bridge_hash\('wifi\.info'/, 'sensors route reads wifi.info');
 like(action_body('action_99820'), qr/accessibility_bridge_hash\('device\.state'/, 'sensors route reads device.state');
 like(action_body('action_99821'), qr/accessibility_bridge_hash\('sensor\.list'/, 'sensor list route reads sensor.list');
 like(action_body('action_99822'), qr/accessibility_bridge_hash\('sensor\.read'/, 'read sensor route reads sensor.read');
 like(action_body('action_99822'), qr/param\('type'\)/, 'read sensor takes a type');
 like(action_body('action_99822'), qr/param\('name'\)/, 'read sensor takes an optional name');
+like(action_body('action_99822'), qr/param\('exact_name'\)/, 'read sensor takes an optional exact name');
 like(action_body('action_99822'), qr/param\('timeout_ms'\)/, 'read sensor takes an optional timeout');
 like(action_body('action_99823'), qr/accessibility_bridge_hash\(\s*'location\.current'/, 'location route reads location.current');
 like(action_body('action_99823'), qr/provider\s*=>\s*\$provider/, 'location route passes the provider');
@@ -83,6 +90,8 @@ like(action_body('action_99826'), qr/accessibility_bridge_hash\('accessibility\.
 	'save sends the parsed config to accessibility.set');
 like(action_body('action_99827'), qr/accessibility_bridge_hash\('accessibility\.open_settings'/, 'open settings calls accessibility.open_settings');
 like(action_body('action_99828'), qr/accessibility_bridge_hash\('accessibility\.apps'/, 'apps route reads accessibility.apps');
+like(action_body('action_99829'), qr/accessibility_bridge_hash\('permissions\.open'/, 'grant route opens the phone permission screen');
+like(action_body('action_99829'), qr/param\('permission'\)/, 'grant route accepts a permission name');
 
 like($controller, qr/return \$c->render\(json\s*=>\s*\{\s*ok\s*=>\s*0,\s*error\s*=>\s*'bridge_unavailable'\s*\}\)/,
 	'actions degrade to a JSON bridge_unavailable error');
@@ -95,6 +104,9 @@ like($configure_js, qr/accessibility_setting:\s*'accessibility_list'/, 'configur
 like($configure_js, qr/18_accessibility_sensors\.js/, 'configure.js names the new sensor part in its manifest');
 unlike($configure, qr/id="accessibility_lister"/, 'the tab is not duplicated beside the landed Accessibility pill');
 like($list_template, qr/include 'configure\/accessibility'/, 'the Accessibility panel includes the phone sensor partial');
+like($list_template, qr/if\s*\(\s*\$mtype\s+eq\s+'mobile'\s*\)\s*\{.*?include\s+'configure\/accessibility'/s,
+	'the phone sensor panel renders only on the phone');
+like($template, qr/Sensors on this phone/, 'the phone panel carries its visible phone label');
 like($list_template, qr/class="accessibility_save"/, 'the Accessibility panel keeps its save control from the existing pill');
 like($list_template, qr/class="accessibility_open_settings"/, 'the Accessibility panel keeps its open-settings control');
 like($list_template, qr/class="accessibility_paused"/, 'the service form carries the paused toggle');
@@ -114,7 +126,8 @@ like($template, qr/<details class="cfg-acc" data-acc="accessibility-all-sensors"
 
 
 for my $sensor (qw(accelerometer linear_acceleration gravity gyroscope rotation_vector game_rotation_vector
-		light proximity pressure step_counter device_orientation tilt_detector pick_up_gesture significant_motion)) {
+		light proximity pressure step_counter device_orientation tilt_detector pick_up_gesture significant_motion
+		magnetic_field)) {
 	like($template, qr/data-sensor="\Q$sensor\E"/, "sensor card exists for $sensor");
 }
 
@@ -126,6 +139,10 @@ like($template, qr/id="accessibility_wifi_scan_button"/, 'Wi-Fi scan button exis
 like($template, qr/id="accessibility_read_location_button"/, 'location is read on demand');
 like($template, qr/id="accessibility_audio_level_button"/, 'microphone level button exists');
 like($template, qr/id="accessibility_sensor_list_button"/, 'sensor list is loaded on demand');
+like($template, qr/id="accessibility_open_permissions_button"/, 'the grant activity permission button exists');
+like($template, qr/id="accessibility_open_permissions_status"/, 'the grant action has a status line');
+like($template, qr/id="accessibility_sensor_table"/, 'the full inventory table exists');
+like($template, qr/<th><%= &subs::ui\('Status'\) %><\/th>/, 'the inventory table carries a status column');
 like($template, qr/id="accessibility_sensors_section"/, 'the partial has its own sensor section wrapper');
 for my $field (qw(enabled paused capture_text screenshot_fallback redact_fields debounce_ms max_nodes
 		keep_snapshots retention_minutes audit_keep blocked_packages)) {
@@ -146,6 +163,18 @@ like($js, qr/function accessibilitySensorsOnShow\(/, 'sensor JS exposes the pane
 like($js_services, qr/accessibilitySensorsOnShow\(\)/, 'the existing Accessibility JS calls the sensor show hook');
 like($js, qr/url:\s*'\/manager\/configure\/accessibility_sensors'/, 'JS refreshes sensors from the lightweight route');
 like($js, qr/url:\s*'\/manager\/configure\/accessibility_sensor_list'/, 'JS loads the hardware sensor list');
+like($js, qr/url:\s*'\/manager\/configure\/accessibility_read_sensor'/, 'JS reads one sensor on demand');
+like($js, qr/url:\s*'\/manager\/configure\/accessibility_open_permissions'/, 'JS asks for the permission screen');
+like($js, qr/function accessibilityRenderInventory\(/, 'JS draws the full inventory');
+like($js, qr/function accessibilityPreferredSensor\(/, 'JS picks the preferred entry for a duplicated type');
+like($js, qr/function accessibilitySensorStatus\(/, 'JS has one honest status vocabulary');
+like($js, qr/Not on this phone/, 'the missing-sensor status is distinct');
+like($js, qr/Needs activity permission/, 'the permission status is named');
+like($js, qr/Waiting for motion/, 'a trigger timeout is not a red error');
+like($js, qr/No reading arrived in time/, 'a continuous timeout says so');
+like($js, qr/Present .{1,6}waiting for a change/, 'a present sensor waiting for a change says so');
+like($js, qr/data-sensor-read/, 'featured cards can be read');
+like($js, qr/acc_read_sensor/, 'inventory rows can be read');
 like($js, qr/url:\s*'\/manager\/configure\/accessibility_wifi_scan'/, 'JS scans Wi-Fi');
 like($js, qr/url:\s*'\/manager\/configure\/accessibility_location'/, 'JS reads location on demand');
 like($js, qr/url:\s*'\/manager\/configure\/accessibility_audio_level'/, 'JS measures the microphone');
@@ -247,6 +276,61 @@ require "$root/lib/JawnOS/Controller/manager_configure.pm";
 	is($c->{rendered}->{reading}->{values}->[0], 42, 'read sensor returns the reading');
 }
 
+{
+	my $c = AccessibilityTestController->new(params => {
+		type => 27, name => 'Orientation (non-wakeup)', exact_name => 'Orientation (non-wakeup)', timeout_ms => 2000,
+	});
+	my ($method, $args);
+	local *subs::device_call = sub {
+		($method, $args) = @_;
+		return { ok => 1, type => 27, type_name => 'device_orientation', values => [1] };
+	};
+	Manager::action_99822($c);
+	is($method, 'sensor.read', 'read sensor names the exact sensor when asked');
+	is($args->{type}, 27, 'read sensor forwards numeric types');
+	is($args->{name}, 'Orientation (non-wakeup)', 'read sensor forwards the name');
+	is($args->{exact_name}, 'Orientation (non-wakeup)', 'read sensor forwards exact_name');
+}
+
+{
+	my $c = AccessibilityTestController->new();
+	my %answers = (
+		'accessibility.get' => { service_connected => 1 },
+		'sensor.snapshot'   => { readings => { light => { values => [42], type_name => 'light' } } },
+		'sensor.list'       => { sensors => [ { name => 'lsm6dso Light', type => 5, type_name => 'light' } ] },
+		'wifi.info'         => { ssid => 'house' },
+		'device.state'      => { screen_on => 1 },
+	);
+	local *subs::device_call = sub { my ($method) = @_; return $answers{$method} || {} };
+	Manager::action_99819($c);
+	is($c->{rendered}->{ok}, 1, 'state returns ok when the bridge answers');
+	is(scalar @{ $c->{rendered}->{sensors} }, 1, 'state carries the inventory sensors array');
+	is($c->{rendered}->{inventory}->{sensors}->[0]->{name}, 'lsm6dso Light',
+		'state carries the raw inventory alongside the array');
+}
+
+{
+	my $c = AccessibilityTestController->new(params => { permission => 'ACTIVITY_RECOGNITION' });
+	my ($method, $args);
+	local *subs::device_call = sub {
+		($method, $args) = @_;
+		return { opened => 1 };
+	};
+	Manager::action_99829($c);
+	is($method, 'permissions.open', 'grant calls permissions.open');
+	is($args->{permission}, 'ACTIVITY_RECOGNITION', 'grant forwards the permission name');
+	is($c->{rendered}->{ok}, 1, 'grant returns ok when the phone answers');
+	is($c->{rendered}->{opened}, 1, 'grant reports that the permission screen opened');
+}
+
+{
+	my $c = AccessibilityTestController->new();
+	local *subs::device_call = sub { return undef };
+	Manager::action_99829($c);
+	is($c->{rendered}->{ok}, 0, 'grant degrades when the bridge is unavailable');
+	is($c->{rendered}->{error}, 'bridge_unavailable', 'grant names bridge_unavailable');
+}
+
 # --- domain config covers the new privacy fields ----------------------------
 {
 	my $normalized = subs::accessibility_config_normalize({
@@ -266,6 +350,9 @@ like($help, qr/Accessibility is its own pill/, 'the Configure help topic describ
 like($help, qr/templates\/configure\/accessibility\.html\.ep/, 'the help topic names the template');
 like($help, qr/public\/js\/manager\/configure\/17_accessibility\.js/, 'the help topic names the JS part');
 like($help, qr/Phone sensors/, 'the help topic describes the phone sensor readouts');
+like($help, qr/Sensors on this phone/, 'the help topic names the phone-only panel');
+like($help, qr/Grant activity permission/, 'the help topic names the grant control');
+like($help, qr/Waiting for motion/, 'the help topic explains the trigger status words');
 like($help, qr/Refresh sensors/, 'the help topic names the refresh control');
 like($help, qr/Android accessibility service/, 'the help topic describes the accessibility service controls');
 

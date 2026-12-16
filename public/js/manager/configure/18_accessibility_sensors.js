@@ -137,17 +137,124 @@ function accessibilitySensorPrimary(key, r) {
 	return accessibilityVec(vals, '', 3);
 }
 
-function accessibilityErrorText(r) {
+function accessibilityErrorText(r, context) {
 	var err = (r && r.error) ? String(r.error) : '';
 	if (err === 'permission_denied') {
-		var msg = accessibilityT('Permission denied');
+		var msg = (context === 'sensor')
+			? accessibilityT('Needs activity permission')
+			: accessibilityT('Permission denied');
 		if (r && r.permission) { msg += ' (' + r.permission + ')'; }
 		return msg;
 	}
 	if (err === 'timeout') { return accessibilityT('No reading arrived in time'); }
-	if (err === 'sensor_unavailable') { return accessibilityT('Not available on this phone'); }
+	if (err === 'sensor_unavailable') { return accessibilityT('Not on this phone'); }
 	if (err) { return accessibilityT('Unavailable') + ': ' + err; }
-	return accessibilityT('Not available on this phone');
+	return accessibilityT('Not on this phone');
+}
+
+// The fifteen sensor types this panel draws a featured card for. The rest of
+// the phone's inventory is listed in the All sensors table and named from its
+// own type_name.
+var accessibilityCuratedKeys = ['light', 'proximity', 'pressure', 'accelerometer', 'linear_acceleration', 'gravity',
+	'gyroscope', 'rotation_vector', 'game_rotation_vector', 'magnetic_field', 'step_counter',
+	'device_orientation', 'tilt_detector', 'pick_up_gesture', 'significant_motion'];
+
+// Android sensor type constants, so an inventory row maps back to its featured
+// card even when the vendor words type_name differently.
+function accessibilitySensorTypeKey(type) {
+	var map = {
+		1: 'accelerometer', 2: 'magnetic_field', 4: 'gyroscope', 5: 'light',
+		6: 'pressure', 8: 'proximity', 9: 'gravity', 10: 'linear_acceleration',
+		11: 'rotation_vector', 15: 'game_rotation_vector', 17: 'significant_motion',
+		19: 'step_counter', 22: 'tilt_detector', 25: 'pick_up_gesture', 27: 'device_orientation'
+	};
+	return map[Number(type)] || '';
+}
+
+function accessibilityCuratedKeyFor(sensor) {
+	if (!sensor) { return ''; }
+	var byType = accessibilitySensorTypeKey(sensor.type);
+	if (byType) { return byType; }
+	var name = String(sensor.type_name || sensor.name || '').toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '');
+	if (accessibilityCuratedKeys.indexOf(name) >= 0) { return name; }
+	var aliases = { ambient_light: 'light', magnetic_field_calibrated: 'magnetic_field', steps: 'step_counter' };
+	return aliases[name] || '';
+}
+
+// A bridge answer is either the inventory hash or the sensors array already
+// pulled out of it; both shapes are accepted so the state and list routes can
+// share one renderer.
+function accessibilityInventorySensors(inv) {
+	if (Array.isArray(inv)) { return inv; }
+	if (inv && Array.isArray(inv.sensors)) { return inv.sensors; }
+	return [];
+}
+
+// A curated type can carry two entries (this phone reports device_orientation
+// twice). Prefer the non-wakeup one for the featured card; the full table lists
+// both by name so either can be read.
+function accessibilityPreferredSensor(key, sensors) {
+	var matches = [];
+	for (var i = 0; i < sensors.length; i++) {
+		var s = sensors[i] || {};
+		if (accessibilityCuratedKeyFor(s) === key) { matches.push(s); }
+	}
+	if (!matches.length) { return null; }
+	for (var j = 0; j < matches.length; j++) {
+		if (!matches[j].wakeup) { return matches[j]; }
+	}
+	return matches[0];
+}
+
+function accessibilityTriggerSensor(key, sensor, r) {
+	var flags = [sensor, r];
+	for (var i = 0; i < flags.length; i++) {
+		var f = flags[i] || {};
+		if (f.trigger === true || f.trigger === 1 || f.is_trigger === true || f.one_shot === true) { return true; }
+	}
+	return key === 'tilt_detector' || key === 'pick_up_gesture' || key === 'significant_motion'
+		|| key === 'wake_gesture' || key === 'glance_gesture' || key === 'stationary_detect' || key === 'motion_detect';
+}
+
+// One place for the honest status words: a missing sensor is not an error, a
+// trigger sensor that has not moved yet is not a failure, and a permission the
+// app has not been granted says what to do about it.
+function accessibilitySensorStatus(key, r, sensor) {
+	if (!r) { return { text: accessibilityT('No reading'), state: 'empty' }; }
+	var err = r.error ? String(r.error) : '';
+	if (err === 'permission_denied') {
+		return { text: accessibilityErrorText(r, 'sensor'), state: 'warn' };
+	}
+	if (err === 'sensor_unavailable') {
+		return { text: accessibilityT('Not on this phone'), state: 'empty' };
+	}
+	if (err === 'timeout') {
+		if (accessibilityTriggerSensor(key, sensor, r)) {
+			return { text: accessibilityT('Waiting for motion'), state: 'warn' };
+		}
+		return { text: accessibilityT('No reading arrived in time'), state: 'error' };
+	}
+	if (err || r.ok === false) {
+		return { text: accessibilityErrorText(r, 'sensor'), state: 'error' };
+	}
+	if (r.permission_granted === false) {
+		return { text: accessibilityT('Needs activity permission'), state: 'warn' };
+	}
+	if (r.waiting === true || r.present === true || r.state === 'waiting' || r.state === 'present') {
+		return { text: accessibilityT('Present — waiting for a change'), state: 'ok' };
+	}
+	var primary = accessibilitySensorPrimary(key, r);
+	return { text: primary || accessibilityT('No reading'), state: primary ? 'ok' : 'empty' };
+}
+
+function accessibilityReadingRaw(r) {
+	var raw = [];
+	var vals = accessibilityValues(r);
+	if (vals.length) { raw.push('[' + vals.join(', ') + ']'); }
+	if (r.accuracy !== undefined && r.accuracy !== null) { raw.push(accessibilityT('accuracy') + ' ' + r.accuracy); }
+	if (r.type_name) { raw.push(r.type_name); }
+	if (r.name && r.name !== r.type_name) { raw.push(r.name); }
+	return raw.join(' · ');
 }
 
 function accessibilitySensorCard(key) {
@@ -162,44 +269,190 @@ function accessibilityPaintCard(key, primary, raw, state) {
 	card.find('[data-sensor-raw]').text(raw || '');
 }
 
-function accessibilityRenderReading(key, r) {
-	if (!r) {
-		accessibilityPaintCard(key, accessibilityT('No reading'), '', 'empty');
-		return;
+function accessibilityRenderReading(key, r, sensor) {
+	var section = $('#accessibility_sensors_section');
+	var readings = section.data('accReadings') || {};
+	var status = accessibilitySensorStatus(key, r, sensor);
+	accessibilityPaintCard(key, status.text, (r && !r.error && r.ok !== false) ? accessibilityReadingRaw(r) : '', status.state);
+	if (r) { readings[key] = r; } else { delete readings[key]; }
+	section.data('accReadings', readings);
+	if (r && (r.error === 'permission_denied' || r.permission_granted === false)) {
+		$('#accessibility_step_permission_note').prop('hidden', false);
 	}
-	if (r.error) {
-		accessibilityPaintCard(key, accessibilityErrorText(r), '', 'error');
-		return;
-	}
-	if (r.ok === false) {
-		accessibilityPaintCard(key, accessibilityErrorText(r), '', 'error');
-		return;
-	}
-	var primary = accessibilitySensorPrimary(key, r);
-	if (!primary) { primary = accessibilityT('No reading'); }
-	var raw = [];
-	var vals = accessibilityValues(r);
-	if (vals.length) { raw.push('[' + vals.join(', ') + ']'); }
-	if (r.accuracy !== undefined && r.accuracy !== null) { raw.push(accessibilityT('accuracy') + ' ' + r.accuracy); }
-	if (r.type_name) { raw.push(r.type_name); }
-	accessibilityPaintCard(key, primary, raw.join(' · '), primary ? 'ok' : 'empty');
+	accessibilityUpdateGrantButton();
 }
 
 function accessibilityRenderSnapshot(snap) {
-	var keys = ['light', 'proximity', 'pressure', 'accelerometer', 'linear_acceleration', 'gravity',
-		'gyroscope', 'rotation_vector', 'game_rotation_vector', 'magnetic_field', 'step_counter',
-		'device_orientation', 'tilt_detector', 'pick_up_gesture', 'significant_motion'];
+	var keys = accessibilityCuratedKeys;
 	var readings = (snap && snap.readings && typeof snap.readings === 'object') ? snap.readings : {};
 	var missing = (snap && Array.isArray(snap.missing)) ? snap.missing : [];
+	var section = $('#accessibility_sensors_section');
+	var inventory = section.data('accInventory') || [];
+	// A sensor the snapshot did not read is only "not on this phone" when the
+	// inventory agrees; a trigger sensor the phone still reports stays present.
 	for (var i = 0; i < missing.length; i++) {
-		if (!readings[missing[i]]) { readings[missing[i]] = { error: 'sensor_unavailable' }; }
+		if (!readings[missing[i]] && !accessibilityPreferredSensor(missing[i], inventory)) {
+			readings[missing[i]] = { error: 'sensor_unavailable' };
+		}
 	}
 	for (var j = 0; j < keys.length; j++) {
-		accessibilityRenderReading(keys[j], readings[keys[j]]);
+		var key = keys[j];
+		if (readings[key] === undefined) { continue; }
+		accessibilityRenderReading(key, readings[key], accessibilityPreferredSensor(key, inventory));
 	}
-	var step = readings['step_counter'];
-	var stepDenied = !!(step && step.error === 'permission_denied');
+	var stored = section.data('accReadings') || {};
+	var step = readings['step_counter'] || stored['step_counter'];
+	var stepDenied = !!(step && (step.error === 'permission_denied' || step.permission_granted === false));
 	$('#accessibility_step_permission_note').prop('hidden', !stepDenied);
+	accessibilityUpdateGrantButton();
+}
+
+function accessibilityPermissionWord(s) {
+	if (s.permission_granted === false || s.permission_denied === true) { return accessibilityT('Needs activity permission'); }
+	if (s.permission_granted === true) { return accessibilityT('Granted'); }
+	return s.permission || '—';
+}
+
+function accessibilityInventoryStatus(s) {
+	if (s.permission_granted === false || s.permission_denied === true) {
+		return { text: accessibilityT('Needs activity permission'), state: 'warn' };
+	}
+	if (s.present === false || s.available === false) {
+		return { text: accessibilityT('Not on this phone'), state: 'empty' };
+	}
+	if (accessibilityTriggerSensor(accessibilityCuratedKeyFor(s), s, null)) {
+		return { text: accessibilityT('Present — waiting for a change'), state: 'ok' };
+	}
+	return { text: accessibilityT('Tap Read'), state: '' };
+}
+
+function accessibilityInventoryRow(sensor, index) {
+	var s = sensor || {};
+	var tr = $('<tr></tr>').attr('data-sensor-index', index);
+	$('<td></td>').text(s.name || '—').appendTo(tr);
+	$('<td></td>').text(s.type_name || (s.type !== undefined && s.type !== null ? '#' + s.type : '—')).appendTo(tr);
+	$('<td></td>').text(s.vendor || '—').appendTo(tr);
+	$('<td></td>').text(accessibilityPermissionWord(s)).appendTo(tr);
+	$('<td></td>').text(accessibilityBoolWord(!!s.wakeup)).appendTo(tr);
+	var status = accessibilityInventoryStatus(s);
+	$('<td class="acc_sensor_row_status"></td>').attr('data-state', status.state).text(status.text).appendTo(tr);
+	$('<td></td>').append(
+		$('<button type="button" class="acc_read_sensor"></button>')
+			.attr('hint', accessibilityT('Take one reading from this sensor'))
+			.text(accessibilityT('Read'))
+	).appendTo(tr);
+	return tr;
+}
+
+// Draw the featured cards' availability and the All sensors table from the
+// phone's own inventory. The curated cards keep their human labels; every other
+// sensor is named by type_name or its own name.
+function accessibilityRenderInventory(inv) {
+	var section = $('#accessibility_sensors_section');
+	if (!section.length) { return; }
+	var sensors = accessibilityInventorySensors(inv);
+	var haveInventory = sensors.length > 0;
+	section.data('accInventory', sensors);
+	for (var i = 0; i < accessibilityCuratedKeys.length; i++) {
+		var key = accessibilityCuratedKeys[i];
+		var card = accessibilitySensorCard(key);
+		if (!card.length) { continue; }
+		var preferred = accessibilityPreferredSensor(key, sensors);
+		var current = card.find('[data-sensor-primary]').text();
+		var placeholder = accessibilityTriggerSensor(key, preferred, null)
+			? accessibilityT('Present — waiting for a change')
+			: accessibilityT('Present — tap Read');
+		if (preferred) {
+			card.attr('data-sensor-present', '1');
+			if (!current || current === '—' || current === accessibilityT('Not on this phone')) {
+				var raw = [];
+				if (preferred.type_name) { raw.push(preferred.type_name); }
+				if (preferred.vendor) { raw.push(preferred.vendor); }
+				accessibilityPaintCard(key, placeholder, raw.join(' · '), 'ok');
+			}
+		}
+		else if (haveInventory) {
+			card.attr('data-sensor-present', '0');
+			if (!current || current === '—' || current === accessibilityT('Present — tap Read')
+				|| current === accessibilityT('Present — waiting for a change')) {
+				accessibilityPaintCard(key, accessibilityT('Not on this phone'), '', 'empty');
+			}
+		}
+	}
+	var wrap = $('#accessibility_sensor_table');
+	var tbody = wrap.find('tbody');
+	tbody.empty();
+	if (!haveInventory) {
+		wrap.prop('hidden', true);
+		$('#accessibility_sensor_list_status').text(accessibilityT('No sensors reported.'));
+		accessibilityUpdateGrantButton();
+		return;
+	}
+	for (var j = 0; j < sensors.length; j++) {
+		tbody.append(accessibilityInventoryRow(sensors[j], j));
+	}
+	wrap.prop('hidden', false);
+	$('#accessibility_sensor_list_status').text(sensors.length + ' ' + accessibilityT('sensors'));
+	accessibilityUpdateGrantButton();
+}
+
+// The Grant button appears only when the phone says a sensor's permission is
+// missing, or a read came back permission_denied.
+function accessibilityUpdateGrantButton() {
+	var section = $('#accessibility_sensors_section');
+	var button = $('#accessibility_open_permissions_button');
+	if (!section.length || !button.length) { return; }
+	var need = false;
+	var sensors = section.data('accInventory') || [];
+	for (var i = 0; i < sensors.length && !need; i++) {
+		var s = sensors[i] || {};
+		if (s.permission_granted === false || s.permission_denied === true) { need = true; }
+	}
+	var readings = section.data('accReadings') || {};
+	for (var key in readings) {
+		if (!Object.prototype.hasOwnProperty.call(readings, key)) { continue; }
+		var r = readings[key] || {};
+		if (r.error === 'permission_denied' || r.permission_granted === false) { need = true; }
+	}
+	button.prop('hidden', !need);
+}
+
+// One POST for one reading. The type alone is enough for the older app; the
+// name and exact_name pin the entry when a type appears twice.
+function accessibilityReadSensor(sensor, key, done) {
+	var s = sensor || {};
+	var type = (s.type !== undefined && s.type !== null) ? s.type : (key || '');
+	var data = { type: type, timeout_ms: 2000, timestamp: Date.now() };
+	if (s.name) { data.name = s.name; data.exact_name = s.name; }
+	$.ajax({
+		url: '/manager/configure/accessibility_read_sensor',
+		type: 'POST',
+		dataType: 'json',
+		data: data,
+		success: function(r) {
+			if (!r || !r.ok) {
+				done({ error: (r && r.error) ? r.error : 'bridge_unavailable' });
+				return;
+			}
+			done(r.reading || { error: 'sensor_unavailable' });
+		},
+		error: function() {
+			done({ error: 'bridge_unavailable' });
+		}
+	});
+}
+
+function accessibilityEnsureCardReadButtons() {
+	$('#accessibility_sensors_section .acc_sensor_card[data-sensor]').each(function() {
+		var card = $(this);
+		if (card.find('[data-sensor-actions]').length) { return; }
+		var actions = $('<div class="acc_sensor_actions" data-sensor-actions></div>');
+		$('<button type="button" data-sensor-read></button>')
+			.attr('hint', accessibilityT('Take one reading from this sensor'))
+			.text(accessibilityT('Read'))
+			.appendTo(actions);
+		actions.appendTo(card);
+	});
 }
 
 function accessibilityRenderWifi(w) {
@@ -283,17 +536,18 @@ function accessibilityBridgeUnavailable(r) {
 	accessibilitySetBridge(false, accessibilityT('not connected'));
 	$('#accessibility_sensors_status').text(msg);
 	$('#accessibility_step_permission_note').prop('hidden', true);
-	var keys = ['light', 'proximity', 'pressure', 'accelerometer', 'linear_acceleration', 'gravity',
-		'gyroscope', 'rotation_vector', 'game_rotation_vector', 'step_counter',
-		'device_orientation', 'tilt_detector', 'pick_up_gesture', 'significant_motion'];
-	for (var i = 0; i < keys.length; i++) {
-		accessibilityPaintCard(keys[i], accessibilityT('Phone bridge unavailable'), '', 'error');
+	$('#accessibility_sensor_table').prop('hidden', true);
+	$('#accessibility_sensor_list_status').text(accessibilityT('Phone bridge unavailable'));
+	$('#accessibility_open_permissions_button').prop('hidden', true);
+	for (var i = 0; i < accessibilityCuratedKeys.length; i++) {
+		accessibilityPaintCard(accessibilityCuratedKeys[i], accessibilityT('Phone bridge unavailable'), '', 'error');
 	}
 	accessibilityRenderWifi(null);
 	accessibilityRenderDevice(null);
 }
 
 var accessibilityAutoRefreshTimer = null;
+var accessibilityRefreshInFlight = false;
 function accessibilityStopAutoRefresh() {
 	if (accessibilityAutoRefreshTimer) {
 		clearInterval(accessibilityAutoRefreshTimer);
@@ -313,9 +567,10 @@ function accessibilityStartAutoRefresh() {
 
 function accessibilityRefreshSensors(silent) {
 	var panel = $('#accessibility_sensors_section');
-	if (!panel.length) { return; }
+	if (!panel.length || accessibilityRefreshInFlight) { return; }
 	var button = $('#accessibility_refresh_sensors');
 	var status = $('#accessibility_sensors_status');
+	accessibilityRefreshInFlight = true;
 	if (!silent) {
 		button.attr('disabled', 'disabled').addClass('acc_busy');
 		status.text(accessibilityT('Reading sensors…'));
@@ -327,15 +582,20 @@ function accessibilityRefreshSensors(silent) {
 		cache: false,
 		data: { timestamp: Date.now() },
 		success: function(r) {
+			accessibilityRefreshInFlight = false;
 			button.removeAttr('disabled').removeClass('acc_busy');
 			if (!r || !r.ok) { accessibilityBridgeUnavailable(r); return; }
 			accessibilitySetBridge(true, accessibilityT('connected'));
 			$('#accessibility_sensors_status').text(accessibilityT('Updated') + ' ' + new Date().toLocaleTimeString());
+			if (r.inventory !== undefined || r.sensors !== undefined) {
+				accessibilityRenderInventory(Array.isArray(r.sensors) ? r.sensors : r.inventory);
+			}
 			accessibilityRenderSnapshot(r.snapshot);
 			accessibilityRenderWifi(r.wifi);
 			accessibilityRenderDevice(r.device);
 		},
 		error: function() {
+			accessibilityRefreshInFlight = false;
 			button.removeAttr('disabled').removeClass('acc_busy');
 			accessibilitySetBridge(false, accessibilityT('unreachable'));
 			$('#accessibility_sensors_status').text(accessibilityT('Could not reach JawnOS. Try again.'));
@@ -358,6 +618,9 @@ function accessibilityLoadState() {
 				return;
 			}
 			accessibilitySetBridge(true, accessibilityT('connected'));
+			if (r.inventory !== undefined || r.sensors !== undefined) {
+				accessibilityRenderInventory(Array.isArray(r.sensors) ? r.sensors : r.inventory);
+			}
 			if (r.snapshot !== undefined && r.snapshot !== null) {
 				accessibilityRenderSnapshot(r.snapshot);
 				$('#accessibility_sensors_status').text(accessibilityT('Updated') + ' ' + new Date().toLocaleTimeString());
@@ -375,6 +638,7 @@ function accessibilityLoadState() {
 function accessibilitySensorsOnShow() {
 	var section = $('#accessibility_sensors_section');
 	if (!section.length) { return; }
+	accessibilityEnsureCardReadButtons();
 	accessibilityStopAutoRefresh();
 	if (!section.data('accSensorsLoaded')) {
 		section.data('accSensorsLoaded', 1);
@@ -533,7 +797,6 @@ $(document).on('click', '#accessibility_audio_level_button', function() {
 $(document).on('click', '#accessibility_sensor_list_button', function() {
 	var status = $('#accessibility_sensor_list_status');
 	var button = $(this);
-	var wrap = $('#accessibility_sensor_table');
 	button.attr('disabled', 'disabled');
 	status.text(accessibilityT('Loading sensor list…'));
 	$.ajax({
@@ -545,21 +808,75 @@ $(document).on('click', '#accessibility_sensor_list_button', function() {
 		success: function(r) {
 			button.removeAttr('disabled');
 			if (!r || !r.ok) { status.text(accessibilityBridgeMessage(r)); return; }
-			var sensors = Array.isArray(r.sensors) ? r.sensors : [];
-			var tbody = wrap.find('tbody');
-			tbody.empty();
-			for (var i = 0; i < sensors.length; i++) {
-				var s = sensors[i] || {};
-				var tr = $('<tr></tr>');
-				$('<td></td>').text(s.name || '—').appendTo(tr);
-				$('<td></td>').text(s.type_name || (s.type !== undefined && s.type !== null ? '#' + s.type : '—')).appendTo(tr);
-				$('<td></td>').text(s.vendor || '—').appendTo(tr);
-				$('<td></td>').text(s.permission || '—').appendTo(tr);
-				$('<td></td>').text(accessibilityBoolWord(!!s.wakeup)).appendTo(tr);
-				tbody.append(tr);
+			accessibilityRenderInventory(r.sensors);
+		},
+		error: function() {
+			button.removeAttr('disabled');
+			status.text(accessibilityT('Could not reach JawnOS. Try again.'));
+		}
+	});
+});
+
+// A Read on a featured card takes one reading for its curated type, using the
+// non-wakeup entry when the phone reports the type twice.
+$(document).on('click', '#accessibility_sensors_section [data-sensor-read]', function() {
+	var button = $(this);
+	var card = button.closest('.acc_sensor_card');
+	var key = card.attr('data-sensor') || '';
+	var sensors = $('#accessibility_sensors_section').data('accInventory') || [];
+	var sensor = accessibilityPreferredSensor(key, sensors);
+	button.attr('disabled', 'disabled');
+	accessibilityReadSensor(sensor, key, function(reading) {
+		button.removeAttr('disabled');
+		accessibilityRenderReading(key, reading, sensor);
+	});
+});
+
+// A Read on an inventory row names the exact sensor, so the two
+// device_orientation entries stay distinct.
+$(document).on('click', '#accessibility_sensor_table .acc_read_sensor', function() {
+	var button = $(this);
+	var row = button.closest('tr');
+	var index = Number(row.attr('data-sensor-index'));
+	var section = $('#accessibility_sensors_section');
+	var sensors = section.data('accInventory') || [];
+	var sensor = sensors[index] || null;
+	var key = accessibilityCuratedKeyFor(sensor || {});
+	var statusCell = row.find('.acc_sensor_row_status');
+	button.attr('disabled', 'disabled');
+	statusCell.attr('data-state', '').text(accessibilityT('Reading…'));
+	accessibilityReadSensor(sensor, key, function(reading) {
+		button.removeAttr('disabled');
+		var status = accessibilitySensorStatus(key, reading, sensor);
+		statusCell.attr('data-state', status.state).text(status.text);
+		var readings = section.data('accReadings') || {};
+		readings['sensor_' + index] = reading;
+		section.data('accReadings', readings);
+		if (key && accessibilityPreferredSensor(key, sensors) === sensor) {
+			accessibilityRenderReading(key, reading, sensor);
+		}
+		accessibilityUpdateGrantButton();
+	});
+});
+
+$(document).on('click', '#accessibility_open_permissions_button', function() {
+	var button = $(this);
+	var status = $('#accessibility_open_permissions_status');
+	button.attr('disabled', 'disabled');
+	status.text(accessibilityT('Opening the phone app permission screen…'));
+	$.ajax({
+		url: '/manager/configure/accessibility_open_permissions',
+		type: 'POST',
+		dataType: 'json',
+		data: { permission: 'ACTIVITY_RECOGNITION', timestamp: Date.now() },
+		success: function(r) {
+			button.removeAttr('disabled');
+			if (!r || !r.ok) {
+				$('#accessibility_step_permission_note').prop('hidden', false);
+				status.text(accessibilityT('The phone app could not open its permission screen. Grant activity permission in the JawnOS app settings on the phone, then refresh.'));
+				return;
 			}
-			wrap.prop('hidden', false);
-			status.text(sensors.length + ' ' + accessibilityT('sensors'));
+			status.text(accessibilityT('Opened the phone app permission screen. Grant activity permission there, then refresh.'));
 		},
 		error: function() {
 			button.removeAttr('disabled');

@@ -13,7 +13,15 @@
 	#accessibility_sensors_section .acc_sensor_primary { font-size:15px; font-variant-numeric:tabular-nums; line-height:1.25; overflow-wrap:anywhere; }
 	#accessibility_sensors_section .acc_sensor_raw { font-size:11.5px; opacity:.68; overflow-wrap:anywhere; }
 	#accessibility_sensors_section .acc_sensor_card[data-state="error"] .acc_sensor_primary { opacity:.75; font-style:italic; }
+	#accessibility_sensors_section .acc_sensor_card[data-state="warn"] .acc_sensor_primary { color:var(--warn, #b7791f); }
 	#accessibility_sensors_section .acc_sensor_card[data-state="empty"] .acc_sensor_primary { opacity:.55; }
+	#accessibility_sensors_section .acc_sensor_actions { display:flex; flex-wrap:wrap; gap:6px; align-items:center; margin-top:2px; }
+	#accessibility_sensors_section .acc_sensor_actions button { font-size:11.5px; padding:2px 8px; }
+	#accessibility_sensors_section .acc_sensor_row_status { font-size:12px; }
+	#accessibility_sensors_section .acc_sensor_row_status[data-state="warn"] { color:var(--warn, #b7791f); }
+	#accessibility_sensors_section .acc_sensor_row_status[data-state="error"] { opacity:.75; font-style:italic; }
+	#accessibility_sensors_section .acc_sensor_row_status[data-state="empty"] { opacity:.6; }
+	#accessibility_sensors_section .acc_read_sensor { font-size:11.5px; padding:2px 8px; }
 	#accessibility_sensors_section .acc_kv { display:grid; grid-template-columns:minmax(120px, 0.7fr) 1.3fr; gap:5px 10px; font-size:13px; align-items:baseline; }
 	#accessibility_sensors_section .acc_kv dt { opacity:.72; margin:0; }
 	#accessibility_sensors_section .acc_kv dd { margin:0; overflow-wrap:anywhere; font-variant-numeric:tabular-nums; }
@@ -34,9 +42,10 @@
 
 	<div class="cfg-card">
 		<div class="acc_header">
-			<h3><%= &subs::ui('Phone sensors') %></h3>
+			<h3><%= &subs::ui('Sensors on this phone') %></h3>
 			<div class="cfg-actions" style="margin:0;">
 				<button type="button" id="accessibility_refresh_sensors" hint="<%= &subs::html_text(&subs::ui('Read the phone sensors, Wi-Fi and device state again')) %>"><%= &subs::ui('Refresh sensors') %></button>
+				<button type="button" id="accessibility_open_permissions_button" hidden hint="<%= &subs::html_text(&subs::ui('Open the phone app permission screen so activity permission can be granted')) %>"><%= &subs::ui('Grant activity permission') %></button>
 				<label style="display:inline-flex;gap:5px;align-items:center;font-size:12.5px;opacity:.85;">
 					<input type="checkbox" id="accessibility_auto_refresh" hint="<%= &subs::html_text(&subs::ui('Refresh the sensor readings every ten seconds while this tab is open')) %>"> <%= &subs::ui('Auto-refresh') %>
 				</label>
@@ -46,6 +55,7 @@
 		<div class="acc_status_strip">
 			<span class="acc_badge" id="accessibility_bridge_badge" data-state="empty"><%= &subs::ui('Bridge') %>: <span id="accessibility_bridge_status"><%= &subs::ui('not checked') %></span></span>
 			<span class="cfg-note" id="accessibility_sensors_status" role="status" aria-live="polite" style="margin:0;"></span>
+			<span class="acc_inline_status" id="accessibility_open_permissions_status" role="status" aria-live="polite"></span>
 		</div>
 	</div>
 
@@ -79,6 +89,11 @@
 			</div>
 			<div class="cfg-card acc_sensor_card" data-sensor="game_rotation_vector">
 				<h4><%= &subs::ui('Game rotation vector') %></h4>
+				<div class="acc_sensor_primary" data-sensor-primary>—</div>
+				<div class="acc_sensor_raw" data-sensor-raw></div>
+			</div>
+			<div class="cfg-card acc_sensor_card" data-sensor="magnetic_field">
+				<h4><%= &subs::ui('Magnetic field') %></h4>
 				<div class="acc_sensor_primary" data-sensor-primary>—</div>
 				<div class="acc_sensor_raw" data-sensor-raw></div>
 			</div>
@@ -205,11 +220,11 @@
 	</details>
 
 	<details class="cfg-acc" data-acc="accessibility-all-sensors">
-		<summary><%= &subs::ui('All hardware sensors') %></summary>
+		<summary><%= &subs::ui('All sensors') %></summary>
 		<div class="cfg-card">
-			<p class="cfg-note" style="margin:0 0 8px;"><%= &subs::ui('The full inventory the phone reports through the bridge, including sensors this panel does not draw a card for.') %></p>
+			<p class="cfg-note" style="margin:0 0 8px;"><%= &subs::ui('Every sensor the phone reports through the bridge, including the ones without a featured card above. Two sensors with the same type are listed by their own names. Press Read on a row to take one reading now.') %></p>
 			<div class="cfg-actions">
-				<button type="button" id="accessibility_sensor_list_button" hint="<%= &subs::html_text(&subs::ui('Load the full hardware sensor list')) %>"><%= &subs::ui('Load sensor list') %></button>
+				<button type="button" id="accessibility_sensor_list_button" hint="<%= &subs::html_text(&subs::ui('Load the full hardware sensor list')) %>"><%= &subs::ui('Reload sensor list') %></button>
 				<span class="acc_inline_status" id="accessibility_sensor_list_status" role="status" aria-live="polite"></span>
 			</div>
 			<div class="cfg-scroll" id="accessibility_sensor_table" style="margin-top:8px;" hidden>
@@ -220,6 +235,8 @@
 						<th><%= &subs::ui('Vendor') %></th>
 						<th><%= &subs::ui('Permission') %></th>
 						<th><%= &subs::ui('Wake-up') %></th>
+						<th><%= &subs::ui('Status') %></th>
+						<th></th>
 					</tr></thead>
 					<tbody></tbody>
 				</table>

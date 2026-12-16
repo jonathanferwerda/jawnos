@@ -56,7 +56,11 @@
 </style>
 
 <div id="accessibility_panel">
+<%# The phone sensor panel is served by the phone's own bridge over loopback;
+    another machine's Configure page must not ask its own loopback for it. %>
+<% if ($mtype eq 'mobile') { %>
 <%= include 'configure/accessibility' %>
+<% } %>
 <%# Every machine in the house, this one first and the peers by name; a stored
     key the roster dropped still gets a chip so its settings stay reachable. %>
 <% my $self_name = eval { &subs::machine_hostname() } || ''; %>

@@ -52,6 +52,7 @@ sub routes {
 	[99826, 'post', '/manager/configure/accessibility_save', 'action_99826'],
 	[99827, 'post', '/manager/configure/accessibility_open_settings', 'action_99827'],
 	[99828, 'get', '/manager/configure/accessibility_apps', 'action_99828'],
+	[99829, 'post', '/manager/configure/accessibility_open_permissions', 'action_99829'],
 	);
 }
 

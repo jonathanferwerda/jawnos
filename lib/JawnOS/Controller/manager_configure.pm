@@ -908,8 +908,10 @@ sub action_99818 {
 
 # GET /manager/configure/accessibility_state
 # One combined read for the page: accessibility state plus the current sensor
-# snapshot, Wi-Fi info and device state. Location is deliberately left to the
-# on-demand route, so opening the tab never waits on a GPS fix.
+# snapshot, the full sensor inventory, Wi-Fi info and device state. Location is
+# deliberately left to the on-demand route, so opening the tab never waits on a
+# GPS fix. The inventory travels with the state so the panel can draw every
+# sensor the phone reports without a second round trip.
 sub action_99819 {
 	my $c = shift;
 	my $accessibility = &accessibility_bridge_hash('accessibility.get', {}, 2);
@@ -917,29 +919,40 @@ sub action_99819 {
 		return $c->render(json => { ok => 0, error => 'bridge_unavailable' });
 	}
 	my $snapshot = &accessibility_bridge_hash('sensor.snapshot', { timeout_ms => 1500 }, 4);
+	my $inventory = &accessibility_bridge_hash('sensor.list', {}, 3);
 	my $wifi = &accessibility_bridge_hash('wifi.info', {}, 2);
 	my $device = &accessibility_bridge_hash('device.state', {}, 2);
+	my $sensors = (defined $inventory && ref $inventory->{'sensors'} eq 'ARRAY') ? $inventory->{'sensors'} : [];
 	$c->render(json => {
 		ok => 1,
 		accessibility => $accessibility,
 		snapshot => $snapshot,
+		inventory => $inventory,
+		sensors => $sensors,
 		wifi => $wifi,
 		device => $device,
 	});
 }
 
 # GET /manager/configure/accessibility_sensors
+# The lightweight refresh: the continuous snapshot and the inventory, without
+# the accessibility service state. Trigger sensors are not read here; they only
+# answer when the phone reports a change.
 sub action_99820 {
 	my $c = shift;
 	my $snapshot = &accessibility_bridge_hash('sensor.snapshot', { timeout_ms => 1500 }, 4);
 	unless (defined $snapshot) {
 		return $c->render(json => { ok => 0, error => 'bridge_unavailable' });
 	}
+	my $inventory = &accessibility_bridge_hash('sensor.list', {}, 3);
 	my $wifi = &accessibility_bridge_hash('wifi.info', {}, 2);
 	my $device = &accessibility_bridge_hash('device.state', {}, 2);
+	my $sensors = (defined $inventory && ref $inventory->{'sensors'} eq 'ARRAY') ? $inventory->{'sensors'} : [];
 	$c->render(json => {
 		ok => 1,
 		snapshot => $snapshot,
+		inventory => $inventory,
+		sensors => $sensors,
 		wifi => $wifi,
 		device => $device,
 	});
@@ -965,6 +978,8 @@ sub action_99822 {
 	my %args = (type => ($type =~ /^\d+$/ ? int($type) : $type));
 	my $name = $c->param('name');
 	$args{'name'} = $name if defined $name && length $name;
+	my $exact_name = $c->param('exact_name');
+	$args{'exact_name'} = $exact_name if defined $exact_name && length $exact_name;
 	my $timeout_ms = $c->param('timeout_ms');
 	if (defined $timeout_ms && $timeout_ms =~ /^\d+$/) {
 		$timeout_ms = 100 if $timeout_ms < 100;
@@ -1076,6 +1091,31 @@ sub action_99828 {
 		return $c->render(json => { ok => 0, error => 'bridge_unavailable' });
 	}
 	$c->render(json => { ok => 1, apps => $result->{'apps'} || [] });
+}
+
+# POST /manager/configure/accessibility_open_permissions
+# Opens the phone app's own permission screen so a person can grant the physical
+# activity permission the step counter and step detector need. An older app that
+# does not know the method refuses it, which the bridge reports as no answer, so
+# the page keeps its existing note rather than pretending the screen opened.
+sub action_99829 {
+	my $c = shift;
+	my %args;
+	my $permission = $c->param('permission');
+	if (defined $permission) {
+		$permission =~ s/^\s+|\s+$//g;
+		$args{'permission'} = $permission
+			if length $permission && $permission =~ /^[A-Za-z0-9_.]+$/;
+	}
+	my $result = &accessibility_bridge_hash('permissions.open', \%args, 4);
+	unless (defined $result) {
+		return $c->render(json => { ok => 0, error => 'bridge_unavailable' });
+	}
+	$c->render(json => {
+		ok => 1,
+		opened => ($result->{'opened'} ? 1 : 0),
+		result => $result,
+	});
 }
 
 1;
