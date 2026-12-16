@@ -171,6 +171,10 @@ like($js, qr/function accessibilitySensorStatus\(/, 'JS has one honest status vo
 like($js, qr/Not on this phone/, 'the missing-sensor status is distinct');
 like($js, qr/Needs activity permission/, 'the permission status is named');
 like($js, qr/Waiting for motion/, 'a trigger timeout is not a red error');
+like($js, qr/trigger_unavailable/, 'a trigger the phone already holds reads as waiting');
+like($js, qr/Waiting for a step/, 'the step detector says it is waiting for a step');
+like($js, qr/Unknown/, 'an unknown orientation is not the raw -1');
+like($js, qr/max_range/, 'proximity far is read from the sensor range');
 like($js, qr/No reading arrived in time/, 'a continuous timeout says so');
 like($js, qr/Present .{1,6}waiting for a change/, 'a present sensor waiting for a change says so');
 like($js, qr/data-sensor-read/, 'featured cards can be read');

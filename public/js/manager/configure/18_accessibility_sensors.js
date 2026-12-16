@@ -41,8 +41,10 @@ function accessibilityBoolWord(v) {
 
 function accessibilityOrientationWord(v) {
 	if (v === null || v === undefined || v === '') { return '—'; }
+	if (String(v) === '-1') { return accessibilityT('Unknown'); }
 	if (typeof v === 'number' || /^\d+$/.test(String(v))) {
 		var n = Number(v);
+		if (n < 0) { return accessibilityT('Unknown'); }
 		if (n === 0) { return accessibilityT('Portrait'); }
 		if (n === 1) { return accessibilityT('Landscape left'); }
 		if (n === 2) { return accessibilityT('Reverse portrait'); }
@@ -79,7 +81,7 @@ function accessibilityCompassWord(deg) {
 	return accessibilityT(dirs[Math.floor(((deg + 22.5) % 360) / 45)]);
 }
 
-function accessibilitySensorPrimary(key, r) {
+function accessibilitySensorPrimary(key, r, sensor) {
 	var vals = accessibilityValues(r);
 	var v0 = vals.length ? vals[0] : undefined;
 	if (key === 'light') {
@@ -88,6 +90,9 @@ function accessibilitySensorPrimary(key, r) {
 	if (key === 'proximity') {
 		var n = Number(v0);
 		if (isNaN(n)) { return vals.length ? String(v0) : ''; }
+		var range = sensor ? Number(sensor.max_range) : NaN;
+		if (!isNaN(range) && range > 0 && n >= range) { return accessibilityT('Far'); }
+		if (isNaN(range) && n >= 5) { return accessibilityT('Far'); }
 		return n <= 0 ? accessibilityT('Near') : accessibilityNum(n, 1) + ' cm';
 	}
 	if (key === 'pressure') {
@@ -166,7 +171,7 @@ function accessibilitySensorTypeKey(type) {
 		1: 'accelerometer', 2: 'magnetic_field', 4: 'gyroscope', 5: 'light',
 		6: 'pressure', 8: 'proximity', 9: 'gravity', 10: 'linear_acceleration',
 		11: 'rotation_vector', 15: 'game_rotation_vector', 17: 'significant_motion',
-		19: 'step_counter', 22: 'tilt_detector', 25: 'pick_up_gesture', 27: 'device_orientation'
+		18: 'step_detector', 19: 'step_counter', 22: 'tilt_detector', 25: 'pick_up_gesture', 27: 'device_orientation'
 	};
 	return map[Number(type)] || '';
 }
@@ -228,7 +233,13 @@ function accessibilitySensorStatus(key, r, sensor) {
 	if (err === 'sensor_unavailable') {
 		return { text: accessibilityT('Not on this phone'), state: 'empty' };
 	}
+	if (err === 'trigger_unavailable') {
+		return { text: accessibilityT('Waiting for motion'), state: 'warn' };
+	}
 	if (err === 'timeout') {
+		if (key === 'step_detector') {
+			return { text: accessibilityT('Waiting for a step'), state: 'warn' };
+		}
 		if (accessibilityTriggerSensor(key, sensor, r)) {
 			return { text: accessibilityT('Waiting for motion'), state: 'warn' };
 		}
@@ -243,7 +254,7 @@ function accessibilitySensorStatus(key, r, sensor) {
 	if (r.waiting === true || r.present === true || r.state === 'waiting' || r.state === 'present') {
 		return { text: accessibilityT('Present — waiting for a change'), state: 'ok' };
 	}
-	var primary = accessibilitySensorPrimary(key, r);
+	var primary = accessibilitySensorPrimary(key, r, sensor);
 	return { text: primary || accessibilityT('No reading'), state: primary ? 'ok' : 'empty' };
 }
 
