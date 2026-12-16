@@ -513,6 +513,7 @@ sub _health_guide_character_reply {
 	my %reply = (
 		ok => 1, value => $value, id => &subs::_guide_character_resolved($value),
 		style => $style, art_style => &subs::guide_character_style_effective($value, $style),
+		has_semi => &subs::guide_character_has_semi($value),
 		html => $html, name => $name, role => $role,
 		self_description => $self, agenda => $agenda
 	);

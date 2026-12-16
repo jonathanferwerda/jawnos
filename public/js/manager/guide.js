@@ -386,6 +386,12 @@ function healthGuideCharacterApply(win, r) {
 	var styleNote = guideSelect(win, '#health_guide_style_note');
 	if (styleNow === 'semi-realistic') { styleNote.removeAttr('hidden'); }
 	else if (styleNow) { styleNote.attr('hidden', 'hidden'); }
+	/* The style picker only appears for a character that actually has
+	   semi-realistic art; elsewhere switching it changed nothing. */
+	if (r.has_semi !== undefined) {
+		guideSelect(win, '#health_guide_style_row').toggle(!!r.has_semi);
+		if (!r.has_semi) { styleNote.attr('hidden', 'hidden'); }
+	}
 	if (r.id) { guideSelect(win, '#health_guide_room_face').attr('data-character', r.id); }
 	if (typeof thejawnFaceSwapAndMount === 'function') {
 		faceSvgs.concat((compSvg && !followApp) ? [compSvg] : []).forEach(function(svg) {
@@ -485,6 +491,7 @@ if (typeof document !== 'undefined' && document.addEventListener) {
 				else { role.text('').attr('hidden', 'hidden'); }
 			}
 			if (data.id) { guideSelect(win, '#health_guide_room_face').attr('data-character', data.id); }
+			if (data.hasSemi !== undefined) { guideSelect(win, '#health_guide_style_row').toggle(!!data.hasSemi); }
 			if (typeof healthGuideStageEnvironment === 'function') { healthGuideStageEnvironment(win); }
 		});
 	});

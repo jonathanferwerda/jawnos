@@ -63,14 +63,14 @@
 <% } %>
 		</select>
 	</label>
-	<label class="health_persona_field"><span><%= &subs::ui('Character style') %></span>
+	<label class="health_persona_field" id="health_guide_style_row"<%= (defined $g->{guide_character_has_semi} && $g->{guide_character_has_semi}) ? '' : ' hidden' %>><span><%= &subs::ui('Character style') %></span>
 		<select id="health_guide_character_style" class="health_input">
 <% foreach my $gs ( @{$gstyles} ) { next unless ref $gs eq 'HASH'; %>
 			<option value="<%= $gs->{id} || '' %>"<%= (($gs->{id} || '') eq $guide_style_now) ? ' selected' : '' %>><%= &subs::ui($gs->{name} || $gs->{id} || '') %></option>
 <% } %>
 		</select>
 	</label>
-	<div class="health_note" id="health_guide_style_note"<%= $guide_style_now eq 'semi-realistic' ? '' : ' hidden' %>><%= &subs::ui('Semi-realistic paintings are still being made: a character keeps its cartoon painting until its semi-realistic one is ready.') %></div>
+	<div class="health_note" id="health_guide_style_note"<%= ($guide_style_now eq 'semi-realistic' && $g->{guide_character_has_semi}) ? '' : ' hidden' %>><%= &subs::ui('Semi-realistic paintings are still being made: a character keeps its cartoon painting until its semi-realistic one is ready.') %></div>
 	<label class="health_persona_field" id="health_guide_shuffle_row"<%= $gchar_now eq 'shuffle' ? '' : ' hidden' %>><span><%= &subs::ui('Shuffle every') %></span>
 		<select id="health_guide_shuffle_minutes" class="health_input">
 <% foreach my $gm2 ( @{$smins} ) { next unless ref $gm2 eq 'HASH'; %>

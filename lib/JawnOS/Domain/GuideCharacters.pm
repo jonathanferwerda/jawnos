@@ -149,6 +149,18 @@ sub guide_character_style_effective {
 	return defined _guide_character_read_file($resolved, $style) ? $style : 'cartoon';
 }
 
+# Whether a character has semi-realistic art of its own, so the style
+# picker only appears where switching it changes the painting: Jawn
+# never (always cartoon), a character without a semi-realistic file
+# keeps its cartoon painting in either style. Shuffle answers for the
+# character its current slot resolves to.
+sub guide_character_has_semi {
+	my ($id) = @_;
+	my $resolved = _guide_character_resolved($id);
+	return 0 if $resolved eq 'jawn';
+	return defined _guide_character_read_file($resolved, 'semi-realistic') ? 1 : 0;
+}
+
 # The picker list: id and display name for every character the Guide can wear,
 # plus Shuffle last: not a character but a promise to change on a cadence.
 sub guide_characters_list {

@@ -59,6 +59,7 @@ sub _intelligence_guide_data {
 		subjects             => _health_subjects(),
 		guide_character      => $character,
 		guide_character_style => $style,
+		guide_character_has_semi => &subs::guide_character_has_semi($character),
 		guide_characters     => &subs::guide_characters_list(),
 		guide_character_styles => &subs::guide_character_styles_list(),
 		guide_shuffle_minutes => &subs::guide_character_shuffle_minutes_list(),

@@ -73,6 +73,9 @@ is(subs::guide_character_style_effective('froggoli', 'semi-realistic'), 'cartoon
 is(subs::guide_character_data('froggoli', 'semi-realistic')->{id}, 'froggoli', 'and its cartoon data still loads under the semi-realistic style');
 is(subs::guide_character_partial('jawn', 'semi-realistic'), 'persona/face', 'Jawn is cartoon at all times, in either style');
 is(subs::guide_character_style_effective('jawn', 'semi-realistic'), 'cartoon', 'and the semi-realistic style never takes effect for him');
+is(subs::guide_character_has_semi('jawn'), 0, 'Jawn has no semi-realistic art, so the style picker hides for him');
+is(subs::guide_character_has_semi('froggoli'), 0, 'a character without a semi-realistic file keeps the picker hidden');
+is(subs::guide_character_has_semi('strawbeery'), 1, 'Strawbeery has semi-realistic art, so the picker shows for her');
 {
 	local *subs::setting_grabber = sub {
 		my ($opts) = @_;
@@ -420,6 +423,7 @@ like($health, qr/id="health_guide_persona_hint"/, 'the editor explains the House
 like($health, qr/guide_speaking_name/, 'the page receives the speaking name');
 like($health, qr/guide_character_role/, 'and the role');
 like($health, qr/id="health_guide_character_style"/, 'the Guide pill offers a character style picker');
+like($health, qr/id="health_guide_style_row"[\s\S]*?guide_character_has_semi/, 'and hides that picker unless the character has semi-realistic art');
 like($health, qr/id="health_guide_style_note"/, 'with a note while semi-realistic paintings are being made');
 like($health, qr/data-character-style=/, 'the faces carry the chosen style');
 
@@ -484,6 +488,8 @@ like($health_js, qr/#health_guide_character_style/, 'the style picker has its ch
 like($health_js, qr/op: 'guide_character_style'/, 'the handler posts the style');
 like($health_js, qr/compStyleChanged/, 'a style change re-renders the same character instead of re-arming alone');
 like($health_js, qr/styleNow && !followApp/, 'a follow-app companion keeps its style attribute until the follow fetch adopts the new painting (pre-setting it made style-only changes invisible to the follow tick)');
+like($health_js, qr/health_guide_style_row.*has_semi|has_semi.*health_guide_style_row/s, 'a character swap shows or hides the style picker by whether it has semi-realistic art');
+like($controller, qr/has_semi => &subs::guide_character_has_semi/, 'the swap reply carries whether the new character has semi-realistic art');
 like(read_file("$root/public/js/manager/thejawn_companion.js"), qr/data-character-style/, 'the companion remembers the style it wears');
 
 # --- the Guide's weather wardrobe and first-place pad -----------------------
