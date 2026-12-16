@@ -365,6 +365,7 @@ sub accessibility_bridge_call($method, $args = undef, $wait = undef) {
 # one JSON object. Run it without a shell, with a timeout and an output cap, so
 # a broken bus or missing helper can never hang or crash the Configure panel.
 our $accessibility_linux_script = $ENV{'JAWNOS_ACCESSIBILITY_LINUX_SCRIPT'} || 'scripts/accessibility_linux.pl';
+our $sensors_linux_script = $ENV{'JAWNOS_SENSORS_LINUX_SCRIPT'} || 'scripts/sensors_linux.pl';
 our $accessibility_linux_timeout = 8;
 our $accessibility_linux_max_bytes = 131072;
 
@@ -529,6 +530,32 @@ sub accessibility_linux_snapshot($opts) {
 	});
 	$result->{'ok'} = $result->{'ok'} ? 1 : 0;
 	$result->{'service_connected'} = $result->{'service_connected'} ? 1 : 0;
+	return $result;
+}
+
+# Real sensors on a Linux computer (or a peer over ssh). The sensor reader is a
+# separate script because it reads kernel surfaces, not the accessibility bus;
+# it still prints one JSON object and still fails as a note rather than a die.
+# A host must be a simple name so the local ssh config decides the address and
+# port; the manager never passes an arbitrary command line through.
+sub accessibility_linux_sensors($opts) {
+	$opts ||= {};
+	return { ok => 0, supported => 0, error => 'The Linux sensor reader is Linux only.' }
+		unless &accessibility_linux_supported();
+	my $host = defined $opts->{'host'} && !ref $opts->{'host'} ? "$opts->{'host'}" : '';
+	$host =~ s/^\s+|\s+$//g;
+	return { ok => 0, supported => 1, error => 'That is not a simple host name.' }
+		if length($host) && $host !~ /^[A-Za-z0-9._-]{1,255}$/;
+	my $timeout = defined $opts->{'timeout'} && $opts->{'timeout'} =~ /^\d+$/ ? int($opts->{'timeout'}) : 20;
+	$timeout = 2 if $timeout < 2;
+	$timeout = 45 if $timeout > 45;
+	my @argv = ($^X, $sensors_linux_script, '--json', '--timeout', $timeout);
+	push @argv, '--host', $host if length $host;
+	push @argv, '--root', $opts->{'root'} if defined $opts->{'root'} && !ref $opts->{'root'} && length $opts->{'root'};
+	push @argv, '--no-tools' if $opts->{'no_tools'};
+	my $result = &accessibility_linux_run({ argv => \@argv, timeout => $timeout + 5 });
+	$result->{'ok'} = $result->{'ok'} ? 1 : 0;
+	$result->{'host'} = length($host) ? $host : 'local' unless defined $result->{'host'};
 	return $result;
 }
 

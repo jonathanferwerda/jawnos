@@ -12,7 +12,7 @@ nested inside it: a live browser cannot run inside a WebView/WebKit page, so
 | **Web** component | existing `websites`/measures pipeline, unchanged routes | manager (Perl) |
 | **Browse** component | native WebKitGTK window / Android `JawnBrowserActivity` | desktop app / Android app |
 | Session bar | `desktop/jawnos_desktop/shell.py` (layer-shell) | desktop app |
-| App-focus watcher | `desktop/jawnos_desktop/usage.py` (Sway IPC) | desktop app |
+| App-focus watcher | `desktop/jawnos_desktop/usage.py` (Sway IPC + AT-SPI) | desktop app |
 | HOME launcher | Android `JawnHomeActivity` | Android app |
 
 The Internet window's Browse tab is a **launcher and history panel**, not an
@@ -81,6 +81,16 @@ kind, key, started_at, ended_at, idle_ms?, source?, url?, title?
 browser is foreground and the device is not idle. App-time is the focused
 Sway window's `app_id` while the session is active. Do not count background
 tabs or audio-only playback as active time.
+
+**Outside browsers.** The Sway watcher records every focused app. When the
+focused app is a browser, it also asks `scripts/accessibility_linux.pl --active`
+for the address-bar URL (the same AT-SPI2 reader the Configure pill uses) and
+queues a second row with `kind='site'` and `source='browser'`. The watcher keeps
+one site span per registrable domain, so moving page-to-page on the same site
+is one visit, exactly like the native Browse window. A private window, a paused
+or disabled accessibility config, a blocked package and a redacted field all
+produce no site row. The existing domain -> app map (section 7) then keeps the
+mapped appointment running; no new mapping path is introduced here.
 
 ## 4. Measuring a live page
 

@@ -31,6 +31,13 @@
 #accessibility_panel .accessibility_app_row select.accessibility_app_mode { flex:0 1 130px; }
 #accessibility_panel .accessibility_app_row .accessibility_app_remove { flex:0 0 auto; }
 #accessibility_panel .accessibility_probe_output { white-space:pre-wrap; overflow-wrap:anywhere; max-height:360px; overflow:auto; padding:8px 10px; border:1px solid var(--line); border-radius:calc(var(--jawnos-corner, 12px) * .6); background:var(--panel); color:var(--ink); font-size:12px; line-height:1.35; margin:8px 0 0; }
+#accessibility_panel .accessibility_computer_sensors_result { margin:8px 0 0; font-size:12.5px; line-height:1.45; }
+#accessibility_panel .accessibility_computer_sensors_result h5 { margin:8px 0 3px; font-size:12.5px; }
+#accessibility_panel .accessibility_computer_sensors_result dl { display:grid; grid-template-columns:minmax(110px, .7fr) 1.3fr; gap:3px 10px; margin:0; }
+#accessibility_panel .accessibility_computer_sensors_result dt { opacity:.72; margin:0; }
+#accessibility_panel .accessibility_computer_sensors_result dd { margin:0; overflow-wrap:anywhere; font-variant-numeric:tabular-nums; }
+#accessibility_panel .accessibility_computer_sensors_result ul { margin:3px 0 0; padding-left:18px; }
+#accessibility_panel .accessibility_computer_sensors_result li { margin:1px 0; overflow-wrap:anywhere; }
 #accessibility_panel .accessibility_snapshots { margin:6px 0 0; padding-left:18px; font-size:12.5px; line-height:1.45; }
 #accessibility_panel .accessibility_snapshots li { margin:2px 0; overflow-wrap:anywhere; }
 #accessibility_panel .accessibility_audit { margin:6px 0 0; padding-left:18px; font-size:12.5px; line-height:1.45; }
@@ -409,6 +416,18 @@
 					<button type="button" class="accessibility_transcript_save" hint="<%= &subs::html_text(&subs::ui('Save the captured transcript as a note or in the chosen app')) %>" aria-label="<%= &subs::html_text(&subs::ui('Save transcript')) %>"><%= &subs::ui('Save transcript') %></button>
 				</div>
 				<p class="cfg-note accessibility_modes_status" role="status" aria-live="polite"></p>
+			</div>
+		<% } %>
+
+		<% unless ($is_mobile) { %>
+			<div class="cfg-card accessibility_computer_sensors_card">
+				<h4 hint="<%= &subs::html_text(&subs::ui('Read the real sensors on this computer or another Linux machine')) %>"><%= &subs::ui('Computer sensors') %> — <%= &subs::html_text($d->{'name'}) %></h4>
+				<p class="cfg-note"><%= &subs::ui('Power, thermal, memory, load, backlight, Wi-Fi and hardware sensors read from this computer. Another machine is read over ssh with this computer\'s own key; a phone uses the Android bridge above instead.') %></p>
+				<div class="cfg-actions">
+					<button type="button" class="accessibility_computer_sensors_read" hint="<%= &subs::html_text(&subs::ui('Read the sensors on this machine now')) %>"><%= &subs::ui('Read sensors') %></button>
+					<span class="acc_inline_status accessibility_computer_sensors_status" role="status" aria-live="polite"></span>
+				</div>
+				<div class="accessibility_computer_sensors_result" hidden></div>
 			</div>
 		<% } %>
 	</div>

@@ -8,8 +8,9 @@
 #
 #   perl scripts/accessibility_linux.pl --probe [--package APP] [--config-json JSON]
 #   perl scripts/accessibility_linux.pl --snapshot [--package APP] [--mode MODE]
+#   perl scripts/accessibility_linux.pl --active
 #   perl scripts/accessibility_linux.pl --status
-#   perl scripts/accessibility_linux.pl --fixture PATH [--config-json JSON] [--probe|--snapshot]
+#   perl scripts/accessibility_linux.pl --fixture PATH [--config-json JSON] [--probe|--snapshot|--active]
 #   perl scripts/accessibility_linux.pl --selftest
 #
 # The configuration has the same JSON shape the Android service reads, keyed by
@@ -42,10 +43,12 @@ chdir "$FindBin::Bin/.." or do {
 };
 
 my ($opt_probe, $opt_snapshot, $opt_status, $opt_selftest, $opt_help);
+my ($opt_active);
 my ($opt_fixture, $opt_config, $opt_config_json, $opt_device, $opt_db);
 my ($opt_package, $opt_mode, $opt_max_nodes, $opt_max_depth, $opt_max_line, $opt_timeout);
 GetOptions(
 	'probe'                    => \$opt_probe,
+	'active'                   => \$opt_active,
 	'snapshot'                 => \$opt_snapshot,
 	'status'                   => \$opt_status,
 	'selftest'                 => \$opt_selftest,
@@ -62,7 +65,7 @@ GetOptions(
 	'max-line=i'               => \$opt_max_line,
 	'timeout=i'                => \$opt_timeout,
 ) or do {
-	print STDERR "usage: perl scripts/accessibility_linux.pl [--probe|--snapshot|--status|--selftest] [--fixture PATH] [--config-json JSON] [--package APP] [--mode MODE]\n";
+	print STDERR "usage: perl scripts/accessibility_linux.pl [--probe|--snapshot|--active|--status|--selftest] [--fixture PATH] [--config-json JSON] [--package APP] [--mode MODE]\n";
 	exit 2;
 };
 if ($opt_help) {
@@ -70,6 +73,7 @@ if ($opt_help) {
 usage: perl scripts/accessibility_linux.pl [options]
 
   --probe              read the focused window (the default action)
+  --active             read the focused app, title, and browser URL
   --snapshot           read a tracked app from this machine's house settings
   --status             report whether the AT-SPI2 bus and helper are available
   --fixture PATH       read a JSON fixture tree instead of the live desktop
@@ -980,6 +984,193 @@ sub perform_read {
 	return \%out;
 }
 
+# --- active window, title and browser URL ----------------------------------
+# The usage watcher needs the focused app and, when it is a browser, the page
+# URL so the manager's domain -> app map can keep an appointment running. The
+# address bar is the reliable cross-browser source: Firefox names it "Search
+# with ... or enter address", Chromium "Address and search bar". A page field
+# that happens to be named "Location" is only considered when the focused app
+# is a known browser and its text looks like an http(s) URL or bare host.
+
+sub is_browser_app_name {
+	my ($name) = @_;
+	my $key = lc trim($name);
+	return 0 unless length $key;
+	my %browser = map { $_ => 1 } qw(
+		firefox librewolf waterfox tor-browser mullvad-browser
+		chromium chrome google-chrome google-chrome-stable
+		brave brave-browser microsoft-edge msedge vivaldi vivaldi-stable
+		opera epiphany gnome-web falkon qutebrowser webkit2gtk
+	);
+	return 1 if $browser{$key};
+	return 1 if $key =~ /(?:firefox|chromium|chrome|brave|vivaldi|opera|webkit)/;
+	return 0;
+}
+
+sub url_looks_like {
+	my ($value) = @_;
+	my $text = trim($value);
+	return '' unless length $text;
+	return '' if $text =~ /\s/;
+	return $text if $text =~ m{^https?://[^\s]+$}i;
+	return '' if $text =~ /^[a-z][a-z0-9+.-]*:/i;
+	if ($text =~ m{^(?:localhost|\[[0-9a-fA-F:]+\]|[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?\.[A-Za-z]{2,})(?::\d+)?(?:[/?#].*)?$}) {
+		return 'https://' . $text;
+	}
+	return '';
+}
+
+sub url_candidate_label {
+	my ($name, $desc) = @_;
+	my $hay = lc trim($name . ' ' . $desc);
+	return 0 unless length $hay;
+	return 1 if $hay =~ /\b(?:address|location|url)\b/ && $hay =~ /\b(?:bar|box|field|entry)\b/;
+	return 1 if $hay =~ /\b(?:enter|type)\s+(?:a\s+|an\s+|the\s+)?(?:address|url|web address)\b/;
+	return 1 if $hay =~ /\bsearch\b.*\benter\b.*\baddress\b/;
+	return 1 if $hay =~ /^\s*(?:address|location|url)\s*$/;
+	return 0;
+}
+
+sub node_url_values {
+	my ($node) = @_;
+	my @values;
+	foreach my $field ( qw(url uri href) ) {
+		my $value = $node->{$field};
+		push @values, $value if defined $value && !ref $value && length trim($value);
+	}
+	if (ref $node->{'attributes'} eq 'HASH') {
+		foreach my $field ( qw(url uri href) ) {
+			my $value = $node->{'attributes'}->{$field};
+			push @values, $value if defined $value && !ref $value && length trim($value);
+		}
+	}
+	return @values;
+}
+
+sub node_text_values {
+	my ($node) = @_;
+	my $text = $node->{'text'};
+	return map { string_or_empty($_) } @{$text} if ref $text eq 'ARRAY';
+	return (string_or_empty($text)) if defined $text && !ref $text && length $text;
+	return ();
+}
+
+sub node_showing {
+	my ($node) = @_;
+	return 0 if exists $node->{'visible'} && !truthy($node->{'visible'});
+	return 0 if exists $node->{'showing'} && !truthy($node->{'showing'});
+	if (ref $node->{'state'} eq 'HASH') {
+		return 0 if exists $node->{'state'}->{'showing'} && !truthy($node->{'state'}->{'showing'});
+		return 0 if truthy($node->{'state'}->{'hidden'}) || truthy($node->{'state'}->{'invisible'});
+	}
+	elsif (ref $node->{'state'} eq 'ARRAY') {
+		my %state = map { lc($_) => 1 } @{ $node->{'state'} };
+		return 0 if $state{'hidden'} || $state{'invisible'};
+	}
+	return 1;
+}
+
+sub url_from_tree {
+	my ($root, $cfg, $budget) = @_;
+	$budget = 1200 unless defined $budget && $budget > 0;
+	my %redact = map { lc($_) => 1 } grep { length } @{ ref $cfg eq 'HASH' && ref $cfg->{'redact_fields'} eq 'ARRAY' ? $cfg->{'redact_fields'} : [] };
+	my @queue = ($root);
+	while (@queue && $budget-- > 0) {
+		my $node = shift @queue;
+		next unless ref $node eq 'HASH';
+		next unless node_showing($node);
+		my $role = lc trim(defined $node->{'role'} ? $node->{'role'} : ($node->{'role_name'} // ''));
+		next if $role =~ /^(?:password|password[ _-]?text|protected[ _-]?text|passwd)$/;
+		# An explicit URL on the node (a web document or a fixture) wins.
+		foreach my $value ( node_url_values($node) ) {
+			my $url = url_looks_like($value);
+			return $url if length $url;
+		}
+		my $name = trim(defined $node->{'name'} ? $node->{'name'} : ($node->{'label'} // ''));
+		my $desc = trim(defined $node->{'description'} ? $node->{'description'} : ($node->{'desc'} // ''));
+		my $hay = lc($name . ' ' . $desc);
+		my $redacted = 0;
+		for my $field ( keys %redact ) {
+			if (length $field && index($hay, $field) >= 0) { $redacted = 1; last; }
+		}
+		if (!$redacted && url_candidate_label($name, $desc)) {
+			foreach my $value ( node_text_values($node) ) {
+				my $url = url_looks_like($value);
+				return $url if length $url;
+			}
+		}
+		if (ref $node->{'children'} eq 'ARRAY') {
+			push @queue, grep { ref $_ eq 'HASH' } @{ $node->{'children'} };
+		}
+	}
+	return '';
+}
+
+sub perform_active {
+	my $device = signatorial_for_machine();
+	my $cfg = resolve_config($device);
+	my $at = int(time() * 1000);
+	my $timeout = defined $opt_timeout && $opt_timeout > 0 ? $opt_timeout : 8;
+	my $max_nodes = defined $opt_max_nodes ? $opt_max_nodes : $cfg->{'max_nodes'};
+	$max_nodes = 600 if !defined $max_nodes || $max_nodes < 600;
+	my $max_depth = defined $opt_max_depth ? $opt_max_depth : $DEFAULT_MAX_DEPTH;
+	if (!$cfg->{'enabled'}) {
+		return { ok => 1, service_connected => 0, disabled => 1, url => '', at => $at };
+	}
+	if ($cfg->{'paused'}) {
+		return { ok => 1, service_connected => 0, paused => 1, url => '', at => $at };
+	}
+	my $info;
+	if (defined $opt_fixture && length $opt_fixture) {
+		$info = load_fixture($opt_fixture);
+		return { ok => 0, service_connected => 0, error => 'The accessibility fixture could not be read.', at => $at }
+			unless $info;
+	}
+	else {
+		$info = live_probe('', $max_nodes, $max_depth, $timeout);
+	}
+	unless ($info->{'ok'}) {
+		my %out = (
+			ok                => 0,
+			service_connected => $info->{'service_connected'} ? 1 : 0,
+			error             => $info->{'error'} || 'The AT-SPI2 accessibility tree could not be read.',
+			at                => $at,
+		);
+		$out{'available'}  = $info->{'available'}  if exists $info->{'available'};
+		$out{'dependency'} = $info->{'dependency'} if exists $info->{'dependency'};
+		return \%out;
+	}
+	my $pkg = $info->{'package'} || '';
+	my $app = $info->{'app'} || $pkg;
+	my %out = (
+		ok                => 1,
+		service_connected => 1,
+		package           => $pkg,
+		app               => $app,
+		window_title      => $info->{'window_title'} || '',
+		browser           => (is_browser_app_name($app) || is_browser_app_name($pkg)) ? 1 : 0,
+		url               => '',
+		at                => $at,
+	);
+	$out{'dependency'} = $info->{'dependency'} if defined $info->{'dependency'};
+	if (length($pkg) && package_blocked($cfg, $pkg)) {
+		$out{'blocked'} = 1;
+		return \%out;
+	}
+	if (length($app) && package_blocked($cfg, $app)) {
+		$out{'blocked'} = 1;
+		return \%out;
+	}
+	if ($out{'browser'}) {
+		my $url = url_from_tree($info->{'tree'}, $cfg, 1200);
+		if (length $url) {
+			$out{'url'} = $url;
+			$out{'url_source'} = 'address_bar';
+		}
+	}
+	return \%out;
+}
+
 # --- selftest ---------------------------------------------------------------
 
 sub run_selftest {
@@ -1029,6 +1220,32 @@ sub run_selftest {
 	$check->('blocked package suffix', package_blocked($cfg, 'com.example.bank.mobile') == 1);
 	$check->('blocked package other', package_blocked($cfg, 'com.example.other') == 0);
 
+	$check->('bare host becomes https', url_looks_like('example.com/checkout') eq 'https://example.com/checkout');
+	$check->('https kept', url_looks_like('https://example.com/a?b=1') eq 'https://example.com/a?b=1');
+	$check->('prose is not a URL', url_looks_like('Search the web') eq '');
+	$check->('about scheme refused', url_looks_like('about:blank') eq '');
+	$check->('browser name', is_browser_app_name('Firefox') && is_browser_app_name('google-chrome'));
+	$check->('non-browser name', !is_browser_app_name('org.gnome.Terminal'));
+	my $browser_tree = {
+		role => 'frame', name => 'Example — Firefox', visible => 1, children => [
+			{ role => 'entry', name => 'Search with Google or enter address', text => 'https://example.com/page', visible => 1 },
+			{ role => 'document web', name => 'Example', visible => 1 },
+		],
+	};
+	$check->('address bar read', url_from_tree($browser_tree, $cfg, 100) eq 'https://example.com/page');
+	my $hidden_bar = {
+		role => 'frame', name => 'Example — Firefox', visible => 1, children => [
+			{ role => 'entry', name => 'Address and search bar', text => 'https://hidden.example/', visible => 0 },
+		],
+	};
+	$check->('hidden bar skipped', url_from_tree($hidden_bar, $cfg, 100) eq '');
+	my $redacted_bar = {
+		role => 'frame', name => 'Example — Firefox', visible => 1, children => [
+			{ role => 'entry', name => 'Address and search bar Social Insurance Number', text => 'https://secret.example/', visible => 1 },
+		],
+	};
+	$check->('redacted bar skipped', url_from_tree($redacted_bar, $cfg, 100) eq '');
+
 	my $json = json_encoder()->encode({
 		ok => scalar(@fail) ? 0 : 1,
 		selftest => 1,
@@ -1049,6 +1266,16 @@ if ($opt_status) {
 	$status->{'service_connected'} = truthy($status->{'service_connected'}) ? 1 : 0;
 	$status->{'available'} = truthy($status->{'available'}) ? 1 : 0 if exists $status->{'available'};
 	say_json($status);
+	exit 0;
+}
+
+if ($opt_active) {
+	my $active = perform_active();
+	$active->{'ok'} = truthy($active->{'ok'}) ? 1 : 0;
+	$active->{'service_connected'} = truthy($active->{'service_connected'}) ? 1 : 0
+		if exists $active->{'service_connected'};
+	$active->{'browser'} = truthy($active->{'browser'}) ? 1 : 0 if exists $active->{'browser'};
+	say_json($active);
 	exit 0;
 }
 

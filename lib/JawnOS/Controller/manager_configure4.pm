@@ -1119,6 +1119,68 @@ sub action_19446 {
 		: { ok => 0, error => &subs::ui('That machine did not answer.') });
 }
 
+# POST /manager/configure/accessibility/computer_sensors
+#
+# Read the real sensors on a Linux computer: this one locally, or a peer over
+# ssh (the person's own key and ssh config). The phone keeps using the Android
+# sensor bridge, so a mobile target says so instead of pretending. Readings are
+# returned as the sensor script's JSON and are never logged.
+sub action_19447 {
+	my $c = shift;
+	my $self = &subs::signatorial_designer() || '';
+	my $target = $c->param('device') || $self;
+	my $host = '';
+	if ($target eq $self) {
+		if (&subs::device_setter() eq 'mobile') {
+			return $c->render(json => {
+				ok    => 0,
+				error => &subs::ui('The computer sensor reader is not used on this phone; its sensors come from the Android bridge.'),
+			});
+		}
+	}
+	else {
+		my $rm = eval { &subs::db_select('remote_machines', undef, { signatorial => $target })->hashes->[0] };
+		unless ($rm && length($rm->{'uuid'} || '')) {
+			return $c->render(json => { ok => 0, error => &subs::ui('That machine is not on the roster.') });
+		}
+		if (($rm->{'device'} || '') eq 'mobile') {
+			return $c->render(json => {
+				ok    => 0,
+				error => &subs::ui('That machine is a phone; its sensors come from the Android bridge.'),
+			});
+		}
+		my $name = $rm->{'hostname'} || '';
+		$name =~ s/^\s+|\s+$//g;
+		$name = lc $name;
+		$name = $rm->{'ip'} || '' unless $name =~ /^[A-Za-z0-9._-]{1,255}$/;
+		$name =~ s/^\s+|\s+$//g;
+		$host = $name if $name =~ /^[A-Za-z0-9._-]{1,255}$/;
+		unless (length $host) {
+			return $c->render(json => { ok => 0, error => &subs::ui('That machine has no ssh address.') });
+		}
+	}
+	my $snapshot = eval { &subs::accessibility_linux_sensors({ host => $host, timeout => 20 }) };
+	unless (ref $snapshot eq 'HASH') {
+		return $c->render(json => { ok => 0, error => &subs::ui('The sensor reader did not answer.') });
+	}
+	&subs::log_writer('accessibility sensors: device=' . substr($target, 0, 8)
+		. ' host=' . (length($host) ? $host : 'local')
+		. ' ok=' . ($snapshot->{'ok'} ? 1 : 0));
+	my %answer = (
+		device   => $target,
+		host     => length($host) ? $host : 'local',
+		snapshot => $snapshot,
+	);
+	if ($snapshot->{'ok'}) {
+		$answer{'ok'} = 1;
+	}
+	else {
+		$answer{'ok'} = 0;
+		$answer{'error'} = $snapshot->{'error'} || &subs::ui('The sensor reader did not answer.');
+	}
+	$c->render(json => \%answer);
+}
+
 # POST /manager/configure/utility_batch_group/save
 sub action_19355 {
 	my $c = shift;

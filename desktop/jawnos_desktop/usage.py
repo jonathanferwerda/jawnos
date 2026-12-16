@@ -1,9 +1,12 @@
-"""``jawnos-usage`` -- the Sway app-focus watcher.
+"""``jawnos-usage`` -- the Sway app-focus and outside-browser watcher.
 
 Sway is the compositor, so it -- not the manager page -- knows which window a
 person is actually looking at. This process subscribes to Sway's IPC and turns
 each focus span into a ``usage_sessions`` row with ``kind=app`` and
-``source=sway``:
+``source=sway``. When the focused window is a browser, it also asks
+``scripts/accessibility_linux.pl --active`` for the address-bar URL and queues a
+second row with ``kind=site`` and ``source=browser``; the manager's existing
+domain -> app map then keeps the matching appointment running.
 
 * on a focus change it closes the previous span and queues it,
 * every :data:`FLUSH_SECONDS` it posts the queued spans (and rolls the open one
@@ -38,15 +41,31 @@ import urllib.parse
 import urllib.request
 
 from . import DESKTOP_DIR, core, secrets
+from .sites import normalise_url, registrable_domain
 
 LOG = logging.getLogger("jawnos.usage")
 
 KIND = "app"
 SOURCE = "sway"
+SITE_KIND = "site"
+SITE_SOURCE = "browser"
 MIN_SPAN_MS = 1000
 MAX_SPAN_MS = 12 * 60 * 60 * 1000
 FLUSH_SECONDS = 30
 MAX_PENDING = 1000
+SITE_PROBE_TTL_MS = 60_000
+
+# A browser's focused window is the only outside program whose current page can
+# be read reliably: its accessible tree carries the address bar. Keying on the
+# compositor's app id keeps the probe off every other window. The list is
+# deliberately generous; a miss only means no site span, never a wrong one.
+BROWSER_KEYS = frozenset({
+    "firefox", "librewolf", "waterfox", "tor-browser", "mullvad-browser",
+    "chromium", "chrome", "google-chrome", "google-chrome-stable",
+    "brave", "brave-browser", "microsoft-edge", "msedge", "vivaldi",
+    "vivaldi-stable", "opera", "epiphany", "gnome-web", "falkon",
+    "qutebrowser", "webkit2gtk",
+})
 
 # Lock screens and private browsing windows are not app time: they are the
 # person deliberately not being observed, so the watcher closes the span and
@@ -163,20 +182,76 @@ def private_window(node):
     return bool(PRIVATE_TITLE.search(title or ""))
 
 
-def focused_key_from_tree(tree):
-    """(key, ok): the focused app key, and whether Sway answered at all.
+def focused_detail_from_tree(tree):
+    """(key, title, ok): the focused app, its window title, and whether Sway answered.
 
     ``ok`` is False when the tree query failed, so a transient IPC error never
     ends the session that is currently open.
     """
     if not isinstance(tree, dict) or not tree:
-        return None, False
+        return None, "", False
     node = focused_container(tree)
     if node is None:
-        return "", True
+        return "", "", True
     if private_window(node):
-        return "", True
-    return container_app_key(node), True
+        return "", "", True
+    title = (node.get("name") or "") if isinstance(node, dict) else ""
+    return container_app_key(node), str(title).strip(), True
+
+
+def focused_key_from_tree(tree):
+    """(key, ok): the focused app key, and whether Sway answered at all."""
+    key, _title, ok = focused_detail_from_tree(tree)
+    return key, ok
+
+
+def is_browser_app(key):
+    """True when a compositor app id names a browser we can read a page from."""
+    name = (key or "").strip().lower()
+    if not name:
+        return False
+    return name in BROWSER_KEYS or any(
+        token in name for token in ("firefox", "chromium", "chrome", "brave",
+                                    "vivaldi", "opera", "webkit"))
+
+
+def probe_active_site(jawn_dir, key, title, timeout=3.0, runner=None):
+    """Read the focused browser's URL through the AT-SPI helper, or None.
+
+    The helper is the same scripts/accessibility_linux.pl the Configure pill
+    uses; it honours the machine's paused, blocked and redacted settings. The
+    returned URL is normalised to http(s) and never logged here.
+    """
+    if not is_browser_app(key):
+        return None
+    jawn_dir = os.path.expanduser(jawn_dir or "")
+    script = os.path.join(jawn_dir, "scripts", "accessibility_linux.pl")
+    if runner is None:
+        if not jawn_dir or not os.path.isfile(script):
+            return None
+        perl = shutil.which("perl")
+        if not perl:
+            return None
+        runner = lambda: subprocess.run(
+            [perl, script, "--active", "--timeout", str(max(1, int(timeout)))],
+            capture_output=True, timeout=max(1.0, float(timeout)) + 1.0,
+            env=_sway_env())
+    try:
+        done = runner()
+        if done.returncode != 0:
+            return None
+        data = json.loads(done.stdout.decode("utf-8", "replace"))
+    except (OSError, subprocess.TimeoutExpired, ValueError):
+        return None
+    if not isinstance(data, dict) or not data.get("ok"):
+        return None
+    if data.get("paused") or data.get("blocked") or data.get("disabled"):
+        return None
+    url = normalise_url(data.get("url") or "")
+    if not url:
+        return None
+    page_title = str(data.get("window_title") or title or "").strip()
+    return {"url": url, "title": page_title, "app": str(data.get("app") or key)}
 
 
 # --------------------------------------------------------------------------
@@ -424,10 +499,10 @@ def format_duration(ms):
 # --------------------------------------------------------------------------
 
 class FocusWatcher:
-    """Turn Sway focus events into ``usage_sessions`` rows."""
+    """Turn Sway focus events into app and outside-browser ``usage_sessions``."""
 
     def __init__(self, client=None, flush_seconds=FLUSH_SECONDS, dry_run=False,
-                 logger=None):
+                 logger=None, site_probe=None, site_ttl_ms=SITE_PROBE_TTL_MS):
         self.client = client
         self.flush_seconds = max(5, int(flush_seconds or FLUSH_SECONDS))
         self.dry_run = dry_run
@@ -436,10 +511,14 @@ class FocusWatcher:
         self._lock = threading.RLock()
         self._queue = collections.deque()
         self._current = None
+        self._current_site = None
+        self.site_probe = site_probe
+        self.site_ttl_ms = max(5000, int(site_ttl_ms or SITE_PROBE_TTL_MS))
+        self._probe_cache = {}
 
     # ---- state ----
 
-    def _emit_locked(self, key, start, end):
+    def _slice_locked(self, emit, current, start, end):
         start = int(start)
         end = int(end)
         if end <= start:
@@ -447,59 +526,148 @@ class FocusWatcher:
         # The manager rejects a span over 12 h; slice a long sleep/suspend gap
         # instead of losing the whole span to the clamp.
         while end - start > MAX_SPAN_MS:
-            self._queued_locked(key, start, start + MAX_SPAN_MS)
+            emit(current, start, start + MAX_SPAN_MS)
             start += MAX_SPAN_MS
         if end - start >= MIN_SPAN_MS:
-            self._queued_locked(key, start, end)
+            emit(current, start, end)
 
-    def _queued_locked(self, key, start, end):
+    def _queued_locked(self, record):
         if len(self._queue) >= MAX_PENDING:
             self._queue.popleft()
             self.log.warning("usage queue full; dropped the oldest span")
-        self._queue.append({
+        self._queue.append(record)
+
+    def _emit_app_locked(self, current, start, end):
+        record = {
             "kind": KIND,
-            "key": key,
-            "started_at": start,
-            "ended_at": end,
+            "key": current["key"],
+            "started_at": int(start),
+            "ended_at": int(end),
             "idle_ms": 0,
             "source": SOURCE,
+        }
+        title = current.get("title") or ""
+        url = current.get("url") or ""
+        if title:
+            record["title"] = title
+        if url:
+            record["url"] = url
+        self._queued_locked(record)
+
+    def _emit_site_locked(self, current, start, end):
+        self._queued_locked({
+            "kind": SITE_KIND,
+            "key": current["key"],
+            "started_at": int(start),
+            "ended_at": int(end),
+            "idle_ms": 0,
+            "source": SITE_SOURCE,
+            "url": current.get("url") or "",
+            "title": current.get("title") or "",
         })
 
-    def _set_focus(self, key):
+    def _set_focus(self, key, title=""):
         if key is None:
             return
+        title = (title or "").strip()
         with self._lock:
             if self._current and self._current["key"] == key:
+                if title and title != self._current.get("title"):
+                    self._current["title"] = title
+                    self._sync_site_locked(key, title, now_ms())
                 return
             stamp = now_ms()
             self._close_locked(stamp)
             if key:
-                self._current = {"key": key, "started_at": stamp}
+                self._current = {"key": key, "started_at": stamp, "title": title}
                 self.log.info("focus: %s", key)
+                self._sync_site_locked(key, title, stamp)
 
-    def _close_locked(self, stamp=None):
-        if not self._current:
+    def _sync_site_locked(self, key, title, stamp):
+        """Keep the site span in step with the focused browser page."""
+        if not self.site_probe or not is_browser_app(key):
+            self._close_site_locked(stamp)
+            return
+        url = self._probe_url_locked(key, title)
+        domain = registrable_domain(url) if url else ""
+        if not domain:
+            self._close_site_locked(stamp)
+            return
+        if self._current_site and self._current_site["key"] == domain:
+            # A page-to-page move on the same site is the same visit; the
+            # native browser keeps its span this way too.
+            self._current_site["url"] = url
+            if title:
+                self._current_site["title"] = title
+            if self._current:
+                self._current["url"] = url
+            return
+        self._close_site_locked(stamp)
+        self._current_site = {
+            "key": domain,
+            "url": url,
+            "title": title,
+            "started_at": stamp,
+        }
+        if self._current:
+            self._current["url"] = url
+
+    def _probe_url_locked(self, key, title):
+        cache_key = (key, title)
+        now = now_ms()
+        cached = self._probe_cache.get(cache_key)
+        if cached and now - cached[1] < self.site_ttl_ms:
+            return cached[0]
+        try:
+            result = self.site_probe(key, title)
+        except Exception as exc:  # a broken helper is never fatal to app time
+            self.log.debug("site probe failed: %s", exc)
+            result = None
+        url = ""
+        if isinstance(result, dict):
+            url = normalise_url(result.get("url") or "") or ""
+        if len(self._probe_cache) > 64:
+            self._probe_cache.clear()
+        self._probe_cache[cache_key] = (url, now)
+        return url
+
+    def _close_site_locked(self, stamp=None):
+        if not self._current_site:
             return
         stamp = stamp if stamp is not None else now_ms()
-        self._emit_locked(self._current["key"], self._current["started_at"], stamp)
-        self._current = None
+        self._slice_locked(self._emit_site_locked, self._current_site,
+                           self._current_site["started_at"], stamp)
+        self._current_site = None
+
+    def _close_locked(self, stamp=None):
+        if self._current:
+            stamp = stamp if stamp is not None else now_ms()
+            self._slice_locked(self._emit_app_locked, self._current,
+                               self._current["started_at"], stamp)
+            self._current = None
+        self._close_site_locked(stamp)
 
     def poll_state(self):
         """Re-read the focused window. A failed query leaves the span open."""
-        key, ok = focused_key_from_tree(get_tree())
+        key, title, ok = focused_detail_from_tree(get_tree())
         if ok:
-            self._set_focus(key)
+            self._set_focus(key, title)
 
     # ---- posting ----
 
     def flush(self, roll=False):
-        """Post queued spans; with ``roll``, also close and restart the open one."""
+        """Post queued spans; with ``roll``, also close and restart the open ones."""
         with self._lock:
-            if roll and self._current:
+            if roll:
                 stamp = now_ms()
-                self._emit_locked(self._current["key"],
-                                  self._current["started_at"], stamp)
-                self._current["started_at"] = stamp
+                if self._current:
+                    self._slice_locked(self._emit_app_locked, self._current,
+                                       self._current["started_at"], stamp)
+                    self._current["started_at"] = stamp
+                if self._current_site:
+                    self._slice_locked(self._emit_site_locked, self._current_site,
+                                       self._current_site["started_at"], stamp)
+                    self._current_site["started_at"] = stamp
         while True:
             with self._lock:
                 if not self._queue:
@@ -532,9 +700,10 @@ class FocusWatcher:
         if "container" in event and change == "focus":
             container = event.get("container")
             if private_window(container):
-                self._set_focus("")
+                self._set_focus("", "")
             else:
-                self._set_focus(container_app_key(container))
+                title = container.get("name") if isinstance(container, dict) else ""
+                self._set_focus(container_app_key(container), title)
             return
         if "current" in event:
             # workspace events: focus may have moved to an empty workspace
@@ -584,6 +753,9 @@ class FocusWatcher:
             return 1
         self.log.info("watching Sway focus (kind=%s, source=%s, flush=%ds)",
                       KIND, SOURCE, self.flush_seconds)
+        if self.site_probe:
+            self.log.info("outside-browser pages are recorded as kind=%s, source=%s",
+                          SITE_KIND, SITE_SOURCE)
         self.poll_state()
         subscriber = threading.Thread(
             target=self._subscribe_loop, name="sway-subscribe", daemon=True)
@@ -632,12 +804,17 @@ def _single_instance():
 def main(argv=None):
     parser = argparse.ArgumentParser(
         prog="jawnos-usage",
-        description="Record the focused Sway app as JawnOS usage sessions.")
+        description="Record focused apps and outside-browser pages as JawnOS "
+                    "usage sessions.")
     parser.add_argument("--jawn-dir", default=None,
                         help="the jawn tree (default: the desktop setting, "
                              "or $JAWNOS_DIR)")
     parser.add_argument("--flush-seconds", type=int, default=FLUSH_SECONDS,
                         help="how often a span is persisted (default: 30)")
+    parser.add_argument("--no-sites", action="store_true",
+                        help="do not read browser address bars; record app time only")
+    parser.add_argument("--site-timeout", type=float, default=3.0,
+                        help="seconds allowed for one browser URL probe (default: 3)")
     parser.add_argument("--dry-run", action="store_true",
                         help="print finished spans as JSON lines; post nothing")
     parser.add_argument("--verbose", action="store_true",
@@ -661,8 +838,12 @@ def main(argv=None):
             return 0
 
     client = None if args.dry_run else ManagerClient(jawn_dir)
+    site_probe = None
+    if not args.no_sites:
+        site_probe = lambda key, title: probe_active_site(
+            jawn_dir, key, title, timeout=args.site_timeout)
     watcher = FocusWatcher(client, flush_seconds=args.flush_seconds,
-                           dry_run=args.dry_run)
+                           dry_run=args.dry_run, site_probe=site_probe)
 
     def _stop(signum=None, frame=None):
         watcher.stop.set()

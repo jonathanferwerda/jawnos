@@ -58,7 +58,7 @@ require "$root/scripts/agent_help.pl";
 	cmp_ok(length $text, '<', 16_000, 'the default brief stays small');
 	# The count moves when a route lands. A branch made before that landing can
 	# show this red while the trunk is green; rebase on origin/working first.
-	like($text, qr/^routes \(165\)$/m, 'it counts every route');
+	like($text, qr/^routes \(166\)$/m, 'it counts every route');
 	like($text, qr/brace form: .*means/, 'and explains the shorthand');
 	like($text, qr{^  get\s+/manager/configure$}m, 'a parent route is printed whole');
 	like($text, qr{^  get\s+/manager\{/configure/\{}m,

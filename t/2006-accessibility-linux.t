@@ -100,6 +100,56 @@ my $fixture = write_json_file('tree.json', {
 	is($json->{'text'}, '', 'disabled config emits no screen text');
 }
 
+# --- active window and browser URL ------------------------------------------
+my $browser_fixture = write_json_file('browser.json', {
+	app          => 'Firefox',
+	package      => 'firefox',
+	window_title => 'Example - Firefox',
+	service_connected => 1,
+	tree => {
+		role => 'frame', name => 'Example - Firefox', visible => 1, children => [
+			{ role => 'entry', name => 'Search with Google or enter address',
+			  text => 'https://example.com/checkout', visible => 1 },
+			{ role => 'document web', name => 'Example', visible => 1 },
+		],
+	},
+});
+{
+	my ($rc, $json) = run_script('--active', '--fixture', $browser_fixture,
+		'--config-json', '{"enabled":true}');
+	ok($rc == 0 && $json->{'ok'}, 'active mode exits cleanly');
+	is($json->{'app'}, 'Firefox', 'active mode names the focused app');
+	is($json->{'window_title'}, 'Example - Firefox', 'active mode carries the window title');
+	is($json->{'browser'}, 1, 'active mode marks a browser');
+	is($json->{'url'}, 'https://example.com/checkout', 'active mode reads the address bar');
+	is($json->{'url_source'}, 'address_bar', 'active mode says where the URL came from');
+}
+{
+	my ($rc, $json) = run_script('--active', '--fixture', $browser_fixture,
+		'--config-json', '{"enabled":true,"paused":true}');
+	ok($rc == 0 && $json->{'ok'} && $json->{'paused'}, 'active mode honours the paused switch');
+	is($json->{'url'}, '', 'a paused machine emits no URL');
+}
+{
+	my ($rc, $json) = run_script('--active', '--fixture', $browser_fixture,
+		'--config-json', '{"enabled":true,"blocked_packages":["firefox"]}');
+	ok($rc == 0 && $json->{'ok'} && $json->{'blocked'}, 'active mode honours a blocked browser');
+	is($json->{'url'}, '', 'a blocked browser emits no URL');
+}
+{
+	my ($rc, $json) = run_script('--active', '--fixture', $browser_fixture,
+		'--config-json', '{"enabled":true,"redact_fields":["address"]}');
+	ok($rc == 0 && $json->{'ok'}, 'active mode redacts a matching field');
+	is($json->{'url'}, '', 'a redacted address bar emits no URL');
+}
+{
+	my ($rc, $json) = run_script('--active', '--fixture', $fixture,
+		'--config-json', '{"enabled":true}');
+	ok($rc == 0 && $json->{'ok'}, 'active mode reads a non-browser window');
+	is($json->{'browser'}, 0, 'a non-browser app is not a browser');
+	is($json->{'url'}, '', 'a non-browser app emits no URL');
+}
+
 {
 	my $config = write_json_file('config.json', {
 		enabled => 1,

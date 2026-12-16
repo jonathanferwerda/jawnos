@@ -38,6 +38,7 @@ sub routes {
 	[19444, 'post', '/manager/configure/accessibility/probe', 'action_19444'],
 	[19445, 'post', '/manager/configure/accessibility/open_settings', 'action_19445'],
 	[19446, 'post', '/manager/configure/accessibility/read_aloud', 'action_19446'],
+	[19447, 'get', '/manager/configure/accessibility/computer_sensors', 'action_19447'],
 	[60001, 'post', '/manager/vacation/start', 'action_60001'],
 	[60002, 'post', '/manager/vacation/end', 'action_60002'],
 	[60003, 'post', '/manager/vacation/cancel', 'action_60003'],
