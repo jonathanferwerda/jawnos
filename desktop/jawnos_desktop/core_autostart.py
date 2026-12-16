@@ -42,17 +42,37 @@ def usage_autostart_path():
                         "jawnos-usage.desktop")
 
 
+def usage_systemd_unit_path():
+    """The systemd --user unit for the watcher, or None off Linux."""
+    if IS_WINDOWS or not IS_LINUX:
+        return None
+    return os.path.join(_xdg("XDG_CONFIG_HOME", ".config"), "systemd", "user",
+                        "jawnos-usage.service")
+
+
+def usage_systemd_enabled():
+    """True when ``systemctl --user enable`` has linked the unit in."""
+    unit = usage_systemd_unit_path()
+    if not unit:
+        return False
+    wants = os.path.join(os.path.dirname(unit), "default.target.wants",
+                         "jawnos-usage.service")
+    return os.path.exists(wants)
+
+
 def usage_autostart_enabled():
     path = usage_autostart_path()
-    return bool(path) and os.path.exists(path)
+    return usage_systemd_enabled() or (bool(path) and os.path.exists(path))
 
 
 def set_usage_autostart(enabled):
     """Write or remove the app-time watcher's login entry.
 
-    The unit is skipped under Sway (its ``sway.conf`` already starts the
-    watcher), so one autostart toggle serves both desktops without a second
-    instance. Off Linux there is no X11 or Sway to watch, so this is a no-op.
+    The XDG unit is skipped under Sway (its ``sway.conf`` already starts the
+    watcher), and it is not written when the systemd --user unit is enabled:
+    the unit is the supervisor in that case, and two starters would race for
+    the single-instance lock. Off Linux there is no X11 or Sway to watch, so
+    this is a no-op.
     """
     path = usage_autostart_path()
     if not path:
@@ -62,7 +82,13 @@ def set_usage_autostart(enabled):
             os.remove(path)
         except OSError:
             pass
-        return not os.path.exists(path)
+        return not usage_autostart_enabled()
+    if usage_systemd_enabled():
+        try:
+            os.remove(path)
+        except OSError:
+            pass
+        return True
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path, "w", encoding="utf-8") as fh:
         fh.write(_USAGE_AUTOSTART_UNIT.format(

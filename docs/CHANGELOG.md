@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-16
 
+- v0.1.6231 - desktop: supervise app/site time with a systemd user unit
 - v0.1.6230 - configure: read far proximity, unknown orientation and trigger waits honestly
 - configure: far proximity, unknown orientation and trigger/step waits read honestly
 - v0.1.6228 - desktop: app/site time watcher restarts itself on a version change

@@ -1,7 +1,7 @@
-# tests-for: desktop/jawnos_desktop/core_autostart.py desktop/jawnos_desktop/core_paths.py desktop/jawnos_desktop/cli.py desktop/install.sh desktop/README.md
-# covers:    the XDG autostart entry for the app/site time watcher: the unit
-#            path and text, the enable/disable path with and without the BLE
-#            bridge, and the docs that name it.
+# tests-for: desktop/jawnos_desktop/core_autostart.py desktop/jawnos_desktop/core_paths.py desktop/jawnos_desktop/cli.py desktop/install.sh desktop/README.md desktop/systemd/jawnos-usage.service.in
+# covers:    the XDG autostart entry and the systemd user unit for the app/site
+#            time watcher: their paths and text, the enable/disable path with
+#            and without the BLE bridge, and the docs that name them.
 
 use strict;
 use warnings;
@@ -21,6 +21,7 @@ my $paths = read_file("$root/desktop/jawnos_desktop/core_paths.py");
 my $cli = read_file("$root/desktop/jawnos_desktop/cli.py");
 my $install = read_file("$root/desktop/install.sh");
 my $readme = read_file("$root/desktop/README.md");
+my $systemd = read_file("$root/desktop/systemd/jawnos-usage.service.in");
 
 # --- the pieces -------------------------------------------------------------
 like($paths, qr/^def usage_path\(\):/m, 'core_paths owns the watcher path');
@@ -37,6 +38,19 @@ like($cli, qr/toggle the BLE bridge and app\/site time at login/, 'the CLI help 
 like($install, qr/BLE bridge and app\/site time at login/, 'the installer help names both');
 like($readme, qr/jawnosctl autostart enable.*app\/site time/s, 'the README names the autostart path');
 like($readme, qr/skipped under Sway/, 'and explains the Sway skip');
+
+# --- the systemd user unit ---------------------------------------------------
+like($systemd, qr/ExecStart=\@PYTHON\@ \@DESKTOP\@\/jawnos-usage --source auto/, 'the unit runs the watcher');
+like($systemd, qr/^Restart=always$/m, 'and restarts after a crash or failed re-exec');
+like($systemd, qr/^RestartPreventExitStatus=3 4$/m, 'without spinning on the lock or no source');
+like($autostart, qr/^def usage_systemd_enabled\(\):/m, 'the XDG setter knows a systemd install');
+like($autostart, qr/default\.target\.wants/, 'by the enable symlink');
+like($systemd, qr/^WantedBy=default\.target$/m, 'it starts with the user manager');
+like($systemd, qr/^PartOf=graphical-session\.target$/m, 'and follows the graphical session');
+like($install, qr/jawnos-bt jawnos jawnos-watch jawnos-voice jawnos-voice-widget jawnos-usage/, 'the installer writes the unit');
+like($install, qr/enable --now jawnos-usage\.service/, 'and enables it');
+like($install, qr/rm -f .*jawnos-usage\.desktop/s, 'and removes the racing XDG entry');
+like($readme, qr/jawnos-usage\.service.*Restart=always/s, 'the README names the systemd safety net');
 
 # --- functional -------------------------------------------------------------
 SKIP: {
@@ -82,6 +96,17 @@ check(core_autostart.usage_autostart_enabled(), 'the usage unit exists beside it
 check(core_autostart.set_autostart(False), 'the BLE disable succeeds')
 check(not os.path.exists(core_autostart.autostart_path()), 'the BLE unit is removed')
 check(not core_autostart.usage_autostart_enabled(), 'the usage unit is removed with it')
+
+unit = os.path.join(home, 'config', 'systemd', 'user', 'jawnos-usage.service')
+wants = os.path.join(home, 'config', 'systemd', 'user', 'default.target.wants',
+                     'jawnos-usage.service')
+os.makedirs(os.path.dirname(wants), exist_ok=True)
+open(unit, 'w').write('[Unit]\n')
+open(wants, 'w').write('')
+check(core_autostart.usage_systemd_enabled(), 'the systemd unit reads enabled')
+check(core_autostart.set_usage_autostart(True), 'enabling with systemd succeeds')
+check(not os.path.exists(path), 'the XDG usage unit is not written when systemd owns it')
+check(core_autostart.usage_autostart_enabled(), 'and the watcher still reads enabled')
 
 sys.exit(1 if fails else 0)
 PY

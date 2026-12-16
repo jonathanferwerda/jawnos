@@ -257,14 +257,14 @@ fi
 # --- systemd --user units (a desktop, not a server) -------------------------
 if [ "$WITH_SYSTEMD" -eq 1 ] && [ "$WITH_HEADLESS" -eq 0 ]; then
 	mkdir -p "$UNITS"
-	for unit in jawnos-bt jawnos jawnos-watch jawnos-voice jawnos-voice-widget; do
+	for unit in jawnos-bt jawnos jawnos-watch jawnos-voice jawnos-voice-widget jawnos-usage; do
 		sed -e "s|@PYTHON@|$PYTHON|g" \
 			-e "s|@PERL@|${PERL:-/usr/bin/perl}|g" \
 			-e "s|@DESKTOP@|$DEST|g" \
 			-e "s|@JAWN_DIR@|$JAWN_DIR|g" \
 			"$DESKTOP_SRC/systemd/$unit.service.in" > "$UNITS/$unit.service"
 	done
-	echo "Wrote $UNITS/jawnos-bt.service, jawnos.service, jawnos-watch.service, jawnos-voice.service and jawnos-voice-widget.service"
+	echo "Wrote $UNITS/jawnos-bt.service, jawnos.service, jawnos-watch.service, jawnos-voice.service, jawnos-voice-widget.service and jawnos-usage.service"
 	if command -v systemctl >/dev/null 2>&1; then
 		systemctl --user daemon-reload || true
 		systemctl --user enable --now jawnos-bt.service 2>/dev/null \
@@ -273,6 +273,9 @@ if [ "$WITH_SYSTEMD" -eq 1 ] && [ "$WITH_HEADLESS" -eq 0 ]; then
 		systemctl --user enable --now jawnos-watch.service 2>/dev/null \
 			&& echo "Enabled jawnos-watch.service (starts jawn when down, restarts it when stale)" \
 			|| echo "Enable it with: systemctl --user enable --now jawnos-watch.service"
+		systemctl --user enable --now jawnos-usage.service 2>/dev/null \
+			&& echo "Enabled jawnos-usage.service (app/site time; restarted after a crash)" \
+			|| echo "Enable it with: systemctl --user enable --now jawnos-usage.service"
 		# The wake-word listener belongs to the desktop app session: the unit
 		# exists, but the app starts it when voice.json is enabled and stops
 		# it on the way out. Never start the microphone at login.
@@ -356,6 +359,11 @@ fi
 # under Sway, where sway.conf already starts it.
 if [ "$WITH_AUTOSTART" -eq 1 ]; then
 	"$DEST/jawnosctl" autostart enable
+fi
+# A systemd --user install supervises the watcher with jawnos-usage.service;
+# keep the XDG usage entry out of the way so the two do not race for the lock.
+if [ "$WITH_SYSTEMD" -eq 1 ]; then
+	rm -f "${XDG_CONFIG_HOME:-$HOME/.config}/autostart/jawnos-usage.desktop"
 fi
 
 # A listener that was on before the install stays on in voice.json; the next

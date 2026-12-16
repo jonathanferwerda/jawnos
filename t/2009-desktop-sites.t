@@ -59,6 +59,8 @@ like($usage, qr/^def code_stamp/m, 'it stamps the files it runs');
 like($usage, qr/def _check_restart/, 'and checks the stamp after a flush');
 like($usage, qr/RESTART_EXIT/, 'asking main for a re-exec');
 like($usage, qr/os\.execv/, 'which main performs');
+like($usage, qr/^LOCKED_EXIT = 3$/m, 'a second watcher exits without a restart');
+like($usage, qr/^NO_SOURCE_EXIT = 4$/m, 'and a login with no focus source exits without one');
 
 # --- the helper --------------------------------------------------------------
 like($helper, qr/'active'\s*=>\s*\\\$opt_active/, 'the helper accepts --active');

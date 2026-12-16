@@ -1,0 +1,28 @@
+[Unit]
+Description=JawnOS app and site time
+Documentation=https://github.com/jonathanferwerda/jawnos
+# The focus source (Sway or X11) belongs to the graphical session. A desktop
+# that does not publish this target still starts the unit from default.target;
+# if the session environment is not there yet, the watcher exits 4 and the XDG
+# autostart entry runs it instead.
+After=graphical-session.target
+PartOf=graphical-session.target
+
+[Service]
+Type=simple
+UMask=0077
+StateDirectory=jawnos
+PassEnvironment=DISPLAY WAYLAND_DISPLAY XDG_SESSION_TYPE SWAYSOCK I3SOCK DBUS_SESSION_BUS_ADDRESS
+ExecStart=@PYTHON@ @DESKTOP@/jawnos-usage --source auto
+# Restart=always is the safety net for a crashed watcher or a failed self-
+# re-exec. Exit 3 means the XDG autostart entry already holds the single-
+# instance lock; exit 4 means the login has no Sway/X11 focus source. Neither
+# is a failure, and neither may spin.
+Restart=always
+RestartSec=5
+RestartPreventExitStatus=3 4
+StandardOutput=append:%h/.local/state/jawnos/jawnos-usage.log
+StandardError=append:%h/.local/state/jawnos/jawnos-usage.log
+
+[Install]
+WantedBy=default.target

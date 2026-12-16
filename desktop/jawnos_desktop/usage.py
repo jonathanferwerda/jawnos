@@ -59,6 +59,11 @@ SITE_PROBE_TTL_MS = 60_000
 X11_POLL_SECONDS = 1.0
 X11_XPROP_TIMEOUT = 2.0
 RESTART_EXIT = 2
+# Distinct exits a systemd unit must not restart on: another watcher owns the
+# single-instance lock, or the login has no focus source yet. A plain failure
+# (a crash) stays a failure and is restarted.
+LOCKED_EXIT = 3
+NO_SOURCE_EXIT = 4
 
 # A browser's focused window is the only outside program whose current page can
 # be read reliably: its accessible tree carries the address bar. Keying on the
@@ -1083,14 +1088,14 @@ def main(argv=None):
     if not source:
         LOG.error("no focus source found: start this under Sway, or an X11 "
                   "session with xprop installed")
-        return 1
+        return NO_SOURCE_EXIT
 
     lock = None
     if not args.dry_run:
         lock = _single_instance()
         if lock is None:
             LOG.info("another jawnos-usage is already watching; nothing to do")
-            return 0
+            return LOCKED_EXIT
 
     client = None if args.dry_run else ManagerClient(jawn_dir)
     site_probe = None

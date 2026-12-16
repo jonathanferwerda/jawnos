@@ -712,7 +712,12 @@ paused or blocked accessibility setting record nothing. The site URL comes from
 pill uses. After each flush the watcher hashes its own source, the Linux reader
 and the tree's `VERSION`; when any moves it flushes, releases its lock and
 re-execs itself, so a pull or version bump does not leave old code running
-until the next login.
+until the next login. `install.sh --systemd` also installs
+`jawnos-usage.service` with `Restart=always` as a second safety net; it exits 3
+when another watcher holds the single-instance lock and 4 when the login has no
+Sway/X11 focus source yet, and `RestartPreventExitStatus` keeps systemd from
+spinning on either. That install removes the XDG usage entry, so the unit is the
+only starter and a systemd session gets the supervisor.
 
 ## Windows
 
