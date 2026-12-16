@@ -193,6 +193,23 @@ class HealthCairoTest(unittest.TestCase):
         centre = health_cairo.figure_svg(self.PROFILE, "front")
         self.assertIn('cx="101"', centre)
 
+    def test_body_layers(self):
+        prof = {**self.PROFILE, "sex": "male"}
+        clothes = health_cairo.figure_svg(prof, clothing=["shirt", "trousers"], layer="clothes")
+        self.assertIn('health_wear', clothes)
+        skin = health_cairo.figure_svg(prof, clothing=["shirt", "trousers"], layer="skin")
+        self.assertNotIn('health_wear', skin)
+        self.assertIn('data-part="body_penis"', skin)
+        nervous = health_cairo.figure_svg(prof, clothing=["shirt"], layer="nervous")
+        self.assertIn('data-part="spinal_cord"', nervous)
+        self.assertIn('data-part="brain"', nervous)
+        self.assertNotIn('health_wear"', nervous)
+        self.assertEqual(health_cairo.health_figure_layer("skeleton"), "skeletal")
+        self.assertEqual(health_cairo.health_figure_layer(None), "clothes")
+        styles = health_cairo.style_map()
+        for name in ("health_nerve_brain", "health_nerve_line", "health_nerve_dot"):
+            self.assertIn(name, styles)
+
     def test_skeleton_layer_front_and_back(self):
         styles = health_cairo.style_map()
         for name in ('health_bone', 'health_bone_soft', 'health_bone_line',

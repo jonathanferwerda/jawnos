@@ -345,13 +345,17 @@ foreach my $pid (qw(epidermis dermis subcutis hair_follicle sweat_gland sebaceou
 # remembered state and chips, keeping the same zone hits and gaze eyes.
 like($js_source, qr/^function healthFigureLayer\b/m, 'the figure has a named layer helper');
 like($js_source, qr/^function healthSkeletonArt\b/m, 'the whole-body skeleton is its own vector drawing');
-like($js_source, qr/healthRememberedChoice\('jawnos_health_layer'/, 'the body layer is read back from memory');
-like($js_source, qr/healthRememberChoice\('jawnos_health_layer'/, 'and saved under the health layer key');
-like($js_source, qr/^function healthSyncLayerChips\b/m, 'the layer chips stay in sync with the window');
+unlike($js_source, qr/jawnos_health_layer/, 'the body layer is not remembered');
+like($js_source, qr/healthLayer: 'clothes'/, 'every open starts on the clothes layer');
+like($js_source, qr/function healthNervousArt\b/, 'the nervous system is drawn');
+like($js_source, qr/^function healthSyncLayerPick\b/m, 'the layer dropdown stays in sync with the window');
 like($js_source, qr/healthFigure\(profile, st\.healthView, healthDrawnClothing\(\), undefined, st\.healthLayer\)/,
 	'the whole-body draw passes the layer through');
-like($template, qr/data-layer="skin"/, 'the body map offers a skin layer chip');
-like($template, qr/data-layer="skeleton"/, 'and a skeleton layer chip');
+like($template, qr/id="health_layer_pick"/, 'the body layer is a dropdown');
+like($template, qr/value="clothes"/, 'with Clothes first');
+like($template, qr/value="skin"/, 'then Skin');
+like($template, qr/value="nervous"/, 'then Nervous');
+like($template, qr/value="skeletal"/, 'then Skeletal');
 like($template, qr/#health \.health_bone\s*\{/, 'the skeleton bones have their fill and ink');
 like($template, qr/#health \.health_bone_rib\s*\{/, 'and the ribs their own bone stroke');
 like($template, qr/#health \.health_skin_epidermis\s*\{/, 'the skin close-up layers have their own paint');
@@ -564,5 +568,7 @@ like($controller, qr/health_symptom_custom_note/, 'the experience route notes a 
 like($controller, qr/health_symptom_promoted_id/, 'and applies the promoted id to matching rows');
 like($js_source, qr/op: 'checkin'/, 'a check-in answer posts to the check-in op');
 like($js_source, qr/function healthRenderFeelThread/, 'the client renders the conversation');
+like($js_source, qr/function healthWidgetPendingFill/, 'words stashed by the taskbar widget land in the feeling box');
+like($js_source, qr/jawnosHealthWidgetPendingTake/, 'and the stash is spent on transplant');
 
 done_testing();

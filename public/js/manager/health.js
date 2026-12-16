@@ -133,7 +133,7 @@ function healthNewState() {
 		healthDraftKind: 'pain',
 		healthSpan: 'day',
 		healthView: healthRememberedChoice('jawnos_health_view', ['front', 'back'], 'front'),
-		healthLayer: healthRememberedChoice('jawnos_health_layer', ['skin', 'skeleton'], 'skin'),
+		healthLayer: 'clothes', // always opens dressed; the choice is per-visit, never remembered
 		healthPill: healthRememberedChoice('jawnos_health_pill', ['now', 'history', 'designate', 'wardrobe', 'appointments', 'mood'], 'now'),
 		healthGlowProvider: null,
 		healthZoom: '',
@@ -371,6 +371,18 @@ function healthFetch(win) {
 	});
 }
 
+// Words the taskbar Health widget could not record itself (the app was
+// locked here, or a follow-up is waiting) are stashed in the browser's
+// storage by taskbar_health.js; on the next draw they land in this
+// window's feeling box, ready to record, and the stash is spent.
+function healthWidgetPendingFill(win) {
+	if (typeof jawnosHealthWidgetPendingTake !== 'function') { return; }
+	var box = healthSelect(win, '#health_feel_text');
+	if (!box.length || (box.val() || '').replace(/^\s+|\s+$/g, '')) { return; }
+	var text = jawnosHealthWidgetPendingTake();
+	if (text) { box.val(text); }
+}
+
 function healthBind(win) {
 	var w = healthWindowFor(win);
 	var root = healthSelect(w, '#health');
@@ -385,12 +397,13 @@ function healthBind(win) {
 	healthLoadFeelCoding(w);
 	healthSourcesInit(w);
 	healthSubjectInit(w);
+	healthWidgetPendingFill(w);
 	if (typeof healthWearInit === 'function') { healthWearInit(); }
 	if (typeof healthWardrobeInit === 'function') { healthWardrobeInit(); }
 	if (typeof healthAppointmentsInit === 'function') { healthAppointmentsInit(w); }
 	if (typeof healthSearchInit === 'function') { healthSearchInit(); }
 	healthSyncViewChips(w);
-	healthSyncLayerChips(w);
+	healthSyncLayerPick(w);
 	healthZoomPickerInit(w);
 	healthZoomSync(w);
 	healthDrawFigure(w);
@@ -2369,12 +2382,13 @@ function healthGarments(g, clothing, view) {
 			var sly2 = slAy + (slBy - slAy) * 0.55;
 			s += healthWearTube([[slx, sly, uW + 10], [slx2, sly2, uW + 10]], 'health_wear');
 			s += healthWearBand('health_wear_trim', slx2, sly2 + 1, uW + 10, 5);
-			s += '<path class="health_wear" d="M ' + (c + sl * 7) + ' ' + (sy + 6)
-				+ ' L ' + (c + sl * 16) + ' ' + (sy + 13) + ' L ' + (c + sl * 5) + ' ' + (sy + 19) + ' Z"></path>';
+			// Collar flaps hug the neckline at the top of the shirt.
+			s += '<path class="health_wear" d="M ' + (c + sl * 7) + ' ' + (sy + 1)
+				+ ' L ' + (c + sl * 16) + ' ' + (sy + 6) + ' L ' + (c + sl * 5) + ' ' + (sy + 13) + ' Z"></path>';
 		}
-		s += '<path class="health_wear_detail" d="M ' + (c - 8) + ' ' + (sy + 13) + ' Q ' + c + ' ' + (sy + 24)
-			+ ' ' + (c + 8) + ' ' + (sy + 13) + '"></path>';
-		s += '<path class="health_wear_detail" d="M ' + c + ' ' + (sy + 16) + ' L ' + c + ' ' + (wy - 3) + '"></path>';
+		s += '<path class="health_wear_detail" d="M ' + (c - 8) + ' ' + (sy + 4) + ' Q ' + c + ' ' + (sy + 15)
+			+ ' ' + (c + 8) + ' ' + (sy + 4) + '"></path>';
+		s += '<path class="health_wear_detail" d="M ' + c + ' ' + (sy + 12) + ' L ' + c + ' ' + (wy - 3) + '"></path>';
 		for (var bt2 = 0; bt2 < 3; bt2++) {
 			s += '<circle class="health_wear_button" cx="' + c + '" cy="' + (sy + (wy - sy) * (0.32 + bt2 * 0.2)) + '" r="1.9"></circle>';
 		}
@@ -2504,7 +2518,43 @@ function healthHair(g, view) {
 }
 
 function healthFigureLayer(layer) {
-	return (layer === 'skeleton' || layer === 'bones') ? 'skeleton' : 'skin';
+	if (layer === 'skeleton' || layer === 'bones' || layer === 'skeletal') { return 'skeletal'; }
+	if (layer === 'skin' || layer === 'nervous' || layer === 'clothes') { return layer; }
+	return 'clothes';
+}
+
+// The wired whole-body systems, drawn over the skin figure: the brain and
+// brainstem, the spinal cord, and the nerves running out along the arms
+// and legs to the hands and feet, with ganglion dots at the joints.
+function healthNervousArt(g, view) {
+	var c = g.cx;
+	var s = '';
+	s += '<ellipse class="health_nerve_brain" data-part="brain" cx="' + c + '" cy="' + (g.headCy - g.headRy * 0.38) + '" rx="' + (g.headRx * 0.6) + '" ry="' + (g.headRy * 0.48) + '"></ellipse>';
+	s += '<path class="health_nerve_line" data-part="brainstem" d="M ' + c + ' ' + (g.headCy + g.headRy * 0.1) + ' L ' + c + ' ' + (g.chinY + 6) + '"></path>';
+	s += '<path class="health_nerve_line" data-part="spinal_cord" d="M ' + c + ' ' + g.chinY + ' L ' + c + ' ' + (g.pelvisY + 8) + '"></path>';
+	for (var side = -1; side <= 1; side += 2) {
+		s += '<path class="health_nerve_line" data-part="nerve_arm" d="M ' + c + ' ' + g.chestY
+			+ ' L ' + (c + side * (g.shoulderHalf - 1)) + ' ' + (g.shoulderY + 8)
+			+ ' L ' + (c + side * g.elbowDx) + ' ' + g.elbowY
+			+ ' L ' + (c + side * g.wristDx) + ' ' + g.wristY
+			+ ' L ' + (c + side * g.handDx) + ' ' + g.handY + '"></path>';
+		s += '<path class="health_nerve_line" data-part="nerve_leg" d="M ' + c + ' ' + g.pelvisY
+			+ ' L ' + (c + side * g.hipDx) + ' ' + (g.hipY + 4)
+			+ ' L ' + (c + side * g.kneeDx) + ' ' + g.kneeY
+			+ ' L ' + (c + side * g.ankleDx) + ' ' + g.ankleY
+			+ ' L ' + (c + side * g.ankleDx) + ' ' + g.footY + '"></path>';
+		for (var rib = 0; rib < 3; rib++) {
+			var ry = g.shoulderY + 30 + rib * 18;
+			s += '<path class="health_nerve_line" d="M ' + c + ' ' + ry + ' L ' + (c + side * g.chestHalf * 0.72) + ' ' + (ry + 6) + '"></path>';
+		}
+	}
+	var dots = [[c, g.headCy - g.headRy * 0.38], [c, g.chestY], [c, g.pelvisY],
+		[c - g.elbowDx, g.elbowY], [c + g.elbowDx, g.elbowY],
+		[c - g.kneeDx, g.kneeY], [c + g.kneeDx, g.kneeY]];
+	for (var d = 0; d < dots.length; d++) {
+		s += '<circle class="health_nerve_dot" cx="' + dots[d][0] + '" cy="' + dots[d][1] + '" r="2.2"></circle>';
+	}
+	return s;
 }
 
 // One limb bone: an ink underlay and a bone-coloured shaft, the same capsule
@@ -2642,7 +2692,7 @@ function healthFigure(p, view, clothing, gaze, layer) {
 		+ '<feGaussianBlur stdDeviation="7"></feGaussianBlur></filter></defs>';
 	// A soft shadow under the feet anchors the cartoon body to the stage.
 	s += '<ellipse class="health_shadow" cx="' + c + '" cy="' + (g.footY + 8.5) + '" rx="' + Math.min(46, g.ankleDx + 18) + '" ry="5"></ellipse>';
-	if (layer === 'skeleton') {
+	if (layer === 'skeletal') {
 		s += healthSkeletonArt(g, view, gaze);
 	} else {
 	// limbs first, so the torso covers their roots
@@ -2686,7 +2736,8 @@ function healthFigure(p, view, clothing, gaze, layer) {
 	s += healthHand(c + g.handDx, g.handY, 1);
 	s += healthFoot(c - g.ankleDx, g.footY);
 	s += healthFoot(c + g.ankleDx, g.footY);
-	s += healthGarments(g, clothing, view);
+	s += healthGarments(g, layer === 'clothes' ? clothing : [], view);
+	if (layer === 'nervous') { s += healthNervousArt(g, view); }
 	}
 	// hit zones, big first and small last. The art is one group and the hit
 	// ellipses another: a canvas backend paints the art group and leaves the
@@ -3366,12 +3417,11 @@ function healthSyncViewChips(win) {
 		.filter('[data-view="' + st.healthView + '"]').addClass('health_chip_on');
 }
 
-function healthSyncLayerChips(win) {
+function healthSyncLayerPick(win) {
 	var w = healthWind(win);
 	var st = healthState(w) || healthScratchState();
-	var layer = healthFigureLayer(st.healthLayer);
-	healthSelect(w, '#health [data-layer]').removeClass('health_chip_on')
-		.filter('[data-layer="' + layer + '"]').addClass('health_chip_on');
+	var pick = healthSelect(w, '#health_layer_pick');
+	if (pick.length) { pick.val(healthFigureLayer(st.healthLayer)); }
 }
 
 // A few torso and face zones are drawn on one side only: the belly is on the
@@ -3822,12 +3872,12 @@ $(document).on('click', '#health [data-view]', function() {
 	healthRenderNow(win);
 });
 
-$(document).on('click', '#health [data-layer]', function() {
+// The layer dropdown is per-visit: every open starts on Clothes, dressed.
+$(document).on('change', '#health_layer_pick', function() {
 	var win = healthWindowFor(this);
 	var st = healthState(win) || healthScratchState();
-	st.healthLayer = healthFigureLayer($(this).attr('data-layer'));
-	healthRememberChoice('jawnos_health_layer', st.healthLayer);
-	healthSyncLayerChips(win);
+	st.healthLayer = healthFigureLayer($(this).val());
+	healthSyncLayerPick(win);
 	healthDrawFigure(win);
 });
 

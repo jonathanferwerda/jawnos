@@ -6143,6 +6143,28 @@ body.full_app_mode .wind.full_app_window .window_contents { padding-top:0 !impor
 	height: calc(var(--taskbar_h, 44px) - 16px);
 }
 .taskbar_notifications_glyph img { width: 100%; height: 100%; object-fit: contain; }
+.taskbar_health_glyph {
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	width: calc(var(--taskbar_h, 44px) - 20px);
+	height: calc(var(--taskbar_h, 44px) - 20px);
+}
+.taskbar_health_glyph img { width: 100%; height: 100%; object-fit: contain; }
+.taskbar_health_label { display: block; font-size: 13px; font-weight: 600; margin-bottom: 6px; }
+.taskbar_health_row { display: flex; gap: 6px; }
+.taskbar_health_row input {
+	flex: 1 1 auto;
+	min-width: 0;
+	font: inherit;
+	font-size: 13px;
+	padding: 5px 8px;
+	border-radius: 8px;
+	border: 1px solid var(--line);
+	background: var(--panel-2);
+	color: inherit;
+}
+.taskbar_health_row .taskbar_health_record { flex: 0 0 auto; }
 .taskbar_notifications_badge {
 	position: absolute;
 	top: 1px;

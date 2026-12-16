@@ -131,6 +131,10 @@ my %ALLOWED = (
 	'public/js/manager/taskbar_power.js' => [
 		[ qr/\Apower_status\z/, 'power widget status URL' ],
 	],
+	'public/js/manager/taskbar_health.js' => [
+		[ qr/\A#health(?:_subject)?\z/, 'health widget reads the open Health window unlock token and person picker' ],
+		[ qr/\AhealthFetch\z/, 'health widget refreshes an open Health window after recording (guarded)' ],
+	],
 	'public/js/manager/taskbar_sound.js' => [
 		[ qr/\Asound_[A-Za-z0-9_]+\z/, 'sound widget labels, levels and selectors' ],
 		[ qr/\A#sound_section_remote\z/, 'sound widget section id' ],

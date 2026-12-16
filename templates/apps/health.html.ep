@@ -277,6 +277,9 @@
 #health .health_skin_nerve { fill: none; stroke: #caa53a; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 #health .health_skin_nail { fill: #fff3e4; stroke: #2a3a33; stroke-width: 1.8; stroke-linejoin: round; stroke-linecap: round; }
 /* The whole-body skeleton layer: bone fill, joints and the ink outlines. */
+#health .health_nerve_brain { fill: #f6df9f; stroke: #8a5f10; stroke-width: 2; stroke-linejoin: round; }
+#health .health_nerve_line { fill: none; stroke: #b97d10; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
+#health .health_nerve_dot { fill: #b97d10; stroke: none; }
 #health .health_bone { fill: #f4ead2; stroke: #2a3a33; stroke-width: 2.2; stroke-linejoin: round; stroke-linecap: round; }
 #health .health_bone_soft { fill: #e6d6b8; stroke: #2a3a33; stroke-width: 1.8; stroke-linejoin: round; stroke-linecap: round; }
 #health .health_bone_line { fill: none; stroke: #2a3a33; stroke-width: 1.6; opacity: 0.75; stroke-linecap: round; stroke-linejoin: round; }
@@ -417,6 +420,11 @@
 #health .health_feature_line { fill: none; stroke: #2a3a33; stroke-width: 1.8; opacity: 0.8; }
 #health .health_view_chips { position: absolute; top: 6px; right: 6px; z-index: 3; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px; max-width: calc(100% - 12px); }
 #health .health_view_chips .health_chip { font-size: 12px; padding: 3px 9px; }
+#health .health_layer_pick {
+	font: inherit; font-size: 12px; padding: 2px 6px; border-radius: 999px;
+	border: 1px solid var(--line, rgba(0,0,0,0.3)); background: var(--panel-2);
+	color: inherit; max-width: 130px;
+}
 #health .health_zoom_pick {
 	font: inherit; font-size: 12px; padding: 2px 6px; border-radius: 999px;
 	border: 1px solid var(--line, rgba(0,0,0,0.3)); background: var(--panel-2);
@@ -514,8 +522,12 @@
 			</select>
 			<button type="button" class="health_chip health_chip_on" data-view="front"><%= &subs::ui('Front') %></button>
 			<button type="button" class="health_chip" data-view="back"><%= &subs::ui('Back') %></button>
-			<button type="button" class="health_chip health_chip_on" data-layer="skin"><%= &subs::ui('Skin') %></button>
-			<button type="button" class="health_chip" data-layer="skeleton"><%= &subs::ui('Skeleton') %></button>
+			<select id="health_layer_pick" class="health_layer_pick" aria-label="<%= &subs::ui('Body layer') %>">
+				<option value="clothes" selected><%= &subs::ui('Clothes') %></option>
+				<option value="skin"><%= &subs::ui('Skin') %></option>
+				<option value="nervous"><%= &subs::ui('Nervous') %></option>
+				<option value="skeletal"><%= &subs::ui('Skeletal') %></option>
+			</select>
 		</div>
 		<div class="health_zone_hint" id="health_zone_hint"></div>
 		<div id="health_symptom_picker" class="health_symptom_picker" hidden role="dialog" aria-label="<%= &subs::ui('What is it like?') %>"></div>

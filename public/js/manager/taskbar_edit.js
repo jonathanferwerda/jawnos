@@ -36,7 +36,8 @@ var jawnosTaskbarWidgets = {
 	sound: { hint: 'Sound', icon: '/icons/sound.svg' },
 	notifications: { hint: 'Notifications', icon: '/icons/notifications.svg' },
 	desktop: { hint: 'Desktop', icon: '/icons/desktop.svg' },
-	workspaces: { hint: 'Workspaces', icon: '/icons/workspaces.svg' }
+	workspaces: { hint: 'Workspaces', icon: '/icons/workspaces.svg' },
+	health: { hint: 'Health', icon: '/icons/health.svg' }
 };
 
 function jawnosTaskbarWidgetItem(w, mode) {
@@ -533,6 +534,12 @@ function jawnosTaskbarWidgetMake(item) {
 		el.append('<span class="taskbar_desktop_glyph"><i></i><i></i></span>');
 		el.append('<span class="taskbar_desktop_text taskbar_widget_text"></span>');
 		setTimeout(function () { if (typeof jawnosDesktopTaskbarSync === 'function') { jawnosDesktopTaskbarSync(); } }, 0);
+	}
+	else if (w == 'health') {
+		var heart = (typeof jawnosIconSetPath === 'function') ? jawnosIconSetPath('health', '/icons/health.svg') : '/icons/health.svg';
+		el.append('<span class="taskbar_health_glyph"><img src="' + heart + '" alt=""></span>');
+		el.append('<span class="taskbar_health_text taskbar_widget_text"></span>');
+		setTimeout(function () { if (typeof jawnosHealthTaskbarSync === 'function') { jawnosHealthTaskbarSync(); } }, 0);
 	}
 	else if (w == 'workspaces') {
 		el.append('<span class="taskbar_workspaces_glyph"></span>');

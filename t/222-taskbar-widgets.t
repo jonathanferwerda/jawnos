@@ -1,4 +1,4 @@
-# tests-for: public/js/manager/taskbar_edit.js public/js/manager/taskbar_edit/01_window_events.js public/js/manager/taskbar_power.js public/js/manager/taskbar_network.js public/js/manager/taskbar_sound.js public/js/manager/taskbar_notifications.js public/js/manager/taskbar_desktop.js public/js/manager/taskbar_panel.js public/js/manager/notifications_toast.js templates/manager.html.ep public/css/manager.css scripts/jawnos_network.pl public/icons/network.svg public/icons/notifications.svg public/icons/desktop.svg perl/help/topics_features.pl perl/help/topics_web.pl perl/help/topics_apps.pl public/js/manager/shell_workspaces.js public/js/manager/folders/01_view_and_commands.js
+# tests-for: public/js/manager/taskbar_edit.js public/js/manager/taskbar_edit/01_window_events.js public/js/manager/taskbar_power.js public/js/manager/taskbar_network.js public/js/manager/taskbar_sound.js public/js/manager/taskbar_notifications.js public/js/manager/taskbar_desktop.js public/js/manager/taskbar_health.js public/js/manager/taskbar_panel.js public/js/manager/notifications_toast.js templates/manager.html.ep public/css/manager.css scripts/jawnos_network.pl public/icons/network.svg public/icons/notifications.svg public/icons/desktop.svg public/icons/health.svg perl/help/topics_features.pl perl/help/topics_web.pl perl/help/topics_apps.pl public/js/manager/shell_workspaces.js public/js/manager/folders/01_view_and_commands.js
 # suite: slots 2
 # covers:    Taskbar widgets - the add-items list, the three display modes, the
 #            widget order, and the network widget's Wi-Fi/Ethernet reading.
@@ -36,6 +36,10 @@ like($edit, qr/desktop: \{ hint: 'Desktop'/, 'Desktop is a widget');
 like($edit, qr/w == 'desktop'/, 'the desktop widget builds its screen glyph');
 like($edit, qr/workspaces: \{ hint: 'Workspaces'/, 'Workspaces is a widget');
 like($edit, qr/w == 'workspaces'/, 'and builds its slot glyph');
+like($edit, qr/health: \{ hint: 'Health'/, 'Health is a widget');
+like($edit, qr/w == 'health'/, 'and builds its heart glyph');
+like($edit, qr/jawnosIconSetPath\('health', '\/icons\/health\.svg'\)/, 'the heart follows the desk\'s icon set');
+ok(-e "$root/public/icons/health.svg", 'the health icon exists');
 like($edit, qr/function jawnosTaskbarWidgetSet\(/, 'a widget mode can be written');
 like($edit, qr/function jawnosTaskbarWidgetToggle\(/, 'a widget can be turned on and off');
 like($edit, qr/function jawnosTaskbarWidgetMake\(/, 'a widget builds its element');
@@ -118,6 +122,28 @@ like($css, qr/\.taskbar_panel \.taskbar_panel_footer/, 'and so does the footer')
 like($panel, qr/function jawnosWidgetPanelUnfold/, 'a widget panel unfolds from the widget it answers');
 like($panel, qr/jawnosWindowMotionAllowed/, 'only when the desk wants motion');
 like($panel, qr/panel\.attr\('data-below', below \? 1 : 0\)/, 'the unfold origin follows the bar edge');
+
+# --- the health widget -------------------------------------------------------
+my $health_widget = read_file("$root/public/js/manager/taskbar_health.js");
+like($health_widget, qr/function jawnosHealthTaskbarSync\b/, 'the health widget paints itself');
+like($health_widget, qr/\.taskbar_widget\[widget="health"\]/, 'a press answers on any bar');
+like($health_widget, qr/jawnosT\('How are you feeling\?'\)/, 'its panel asks how you feel');
+like($health_widget, qr/id="taskbar_health_feel_text"/, 'the panel carries the feeling input');
+like($health_widget, qr/url: '\/manager\/wellness\/appointments'/, 'the line posts to the Health app route');
+like($health_widget, qr/op: 'feel'/, 'as a feeling record');
+like($health_widget, qr/\$\.ajax\(/, 'through the shared poster path');
+unlike($health_widget, qr/healthFeelTurns/, 'the widget carries on no conversation');
+unlike($health_widget, qr/r\.ask[^)]*text\(r\.ask\)/, 'and never shows the app\'s follow-up as its own reply');
+like($health_widget, qr/jawnosHealthWidgetPendingStash/, 'unrecorded words are stashed for the app');
+like($health_widget, qr/error === 'locked'/, 'a locked Health is named, not swallowed');
+like($health_widget, qr/data-app', 'health'/, 'the panel foot opens the Health app');
+like($health_widget, qr/jawnosT\('Open Health'\)/, 'and says so');
+like($health_widget, qr/enterkeyhint="done"/, 'the input asks the phone keyboard for a done key');
+like($health_widget, qr/e\.key !== 'Enter' && e\.which !== 13/, 'Enter records the line');
+like($health_widget, qr/jawnosTaskbarPanelToggle\('taskbar_health_panel'/, 'a press toggles its panel');
+like($core, qr{/js/manager/taskbar_health\.js}, 'the health widget is in the core bundle');
+like($css, qr/\.taskbar_health_glyph/, 'the heart glyph has its style');
+like($css, qr/\.taskbar_health_row input/, 'and the feeling input does too');
 like($css, qr/\.taskbar_panel\.jawnos_widget_panel_in,[\s\S]{0,80}#clock_nav\.jawnos_widget_panel_in/, 'the taskbar and clock panels share the unfold');
 like($css, qr/\@keyframes jawnos_widget_panel_in/, 'with the shell\'s own keyframes');
 like($css, qr/\@media \(prefers-reduced-motion: reduce\) \{[\s\S]{0,400}jawnos_widget_panel_in[\s\S]{0,80}animation: none/s, 'reduced motion puts the unfold away');

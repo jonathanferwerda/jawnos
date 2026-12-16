@@ -103,7 +103,7 @@ like($health, qr/data-part="pineal"/, 'and the pineal gland');
 like($health, qr/^function healthDetailSkin\(\)/m, 'the skin cross-section close-up is defined');
 like($health, qr/^function healthFigureLayer\(layer\)/m, 'the whole-body figure has a skin/skeleton layer helper');
 like($health, qr/^function healthSkeletonArt\(g, view, gaze\)/m, 'and draws a whole-body skeleton');
-like($health, qr/healthRememberedChoice\('jawnos_health_layer'/, 'the layer choice is remembered');
+unlike($health, qr/jawnos_health_layer/, 'the layer choice is not remembered: clothes is the default on open');
 like($health, qr/healthFigure\(profile, st\.healthView, healthDrawnClothing\(\), undefined, st\.healthLayer\)/,
 	'the whole-body draw passes the layer through');
 
@@ -130,8 +130,8 @@ like($page, qr/<option value="bra">/, 'and a bra');
 like($page, qr/#health \.health_bone\s*\{/, 'the template styles the skeleton bones');
 like($page, qr/#health \.health_bone_rib\s*\{/, 'and the rib strokes');
 like($page, qr/#health \.health_skin_epidermis\s*\{/, 'the template styles the skin cross-section layers');
-like($page, qr/data-layer="skin"/, 'the stage offers a skin layer chip');
-like($page, qr/data-layer="skeleton"/, 'and a skeleton layer chip');
+like($page, qr/id="health_layer_pick"/, 'the stage offers a body-layer dropdown');
+like($page, qr/value="nervous"/, 'with the nervous system among its layers');
 
 my ($bundle) = $core =~ /our \@manager_bundle_files = qw\((.*?)\)\s*;/s;
 ok(defined $bundle && length $bundle, 'the core bundle list is readable');

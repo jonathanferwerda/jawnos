@@ -103,6 +103,14 @@ HEALTH_STYLE_MAP = {
         "fill:#fff3e4;stroke:#2a3a33;stroke-width:1.8;"
         "stroke-linejoin:round;stroke-linecap:round"
     ),
+    "health_nerve_brain": (
+        "fill:#f6df9f;stroke:#8a5f10;stroke-width:2;stroke-linejoin:round"
+    ),
+    "health_nerve_line": (
+        "fill:none;stroke:#b97d10;stroke-width:2.2;"
+        "stroke-linecap:round;stroke-linejoin:round"
+    ),
+    "health_nerve_dot": "fill:#b97d10;stroke:none",
     "health_bone": (
         "fill:#f4ead2;stroke:#2a3a33;stroke-width:2.2;"
         "stroke-linejoin:round;stroke-linecap:round"
@@ -798,12 +806,12 @@ def health_garments(g, clothing, view):
             s += health_wear_tube([[slx, sly, uW + 10], [slx2, sly2, uW + 10]], "health_wear")
             s += health_wear_band("health_wear_trim", slx2, sly2 + 1, uW + 10, 5)
             s += ('<path class="health_wear" d="M %s %s L %s %s L %s %s Z"></path>'
-                  % (_f(c + sl * 7), _f(sy + 6), _f(c + sl * 16), _f(sy + 13),
-                     _f(c + sl * 5), _f(sy + 19)))
+                  % (_f(c + sl * 7), _f(sy + 1), _f(c + sl * 16), _f(sy + 6),
+                     _f(c + sl * 5), _f(sy + 13)))
         s += ('<path class="health_wear_detail" d="M %s %s Q %s %s %s %s"></path>'
-              % (_f(c - 8), _f(sy + 13), _f(c), _f(sy + 24), _f(c + 8), _f(sy + 13)))
+              % (_f(c - 8), _f(sy + 4), _f(c), _f(sy + 15), _f(c + 8), _f(sy + 4)))
         s += ('<path class="health_wear_detail" d="M %s %s L %s %s"></path>'
-              % (_f(c), _f(sy + 16), _f(c), _f(wy - 3)))
+              % (_f(c), _f(sy + 12), _f(c), _f(wy - 3)))
         for bt2 in range(3):
             s += ('<circle class="health_wear_button" cx="%s" cy="%s" r="1.9"></circle>'
                   % (_f(c), _f(sy + (wy - sy) * (0.32 + bt2 * 0.2))))
@@ -988,7 +996,48 @@ def health_hair(g, view):
 
 
 def health_figure_layer(layer):
-    return "skeleton" if layer in ("skeleton", "bones") else "skin"
+    if layer in ("skeleton", "bones", "skeletal"):
+        return "skeletal"
+    if layer in ("skin", "nervous", "clothes"):
+        return layer
+    return "clothes"
+
+
+def health_nervous_art(g, view):
+    c = g["cx"]
+    s = ""
+    s += ('<ellipse class="health_nerve_brain" data-part="brain" cx="%s" cy="%s" rx="%s" ry="%s"></ellipse>'
+          % (_f(c), _f(g["headCy"] - g["headRy"] * 0.38), _f(g["headRx"] * 0.6), _f(g["headRy"] * 0.4)))
+    s += ('<path class="health_nerve_line" data-part="brainstem" d="M %s %s L %s %s"></path>'
+          % (_f(c), _f(g["headCy"] + g["headRy"] * 0.1), _f(c), _f(g["chinY"] + 6)))
+    s += ('<path class="health_nerve_line" data-part="spinal_cord" d="M %s %s L %s %s"></path>'
+          % (_f(c), _f(g["chinY"]), _f(c), _f(g["pelvisY"] + 8)))
+    for side in (-1, 1):
+        s += ('<path class="health_nerve_line" data-part="nerve_arm" d="M %s %s L %s %s L %s %s L %s %s L %s %s"></path>'
+              % tuple(_f(v) for v in (
+                  c, g["chestY"],
+                  c + side * (g["shoulderHalf"] - 1), g["shoulderY"] + 8,
+                  c + side * g["elbowDx"], g["elbowY"],
+                  c + side * g["wristDx"], g["wristY"],
+                  c + side * g["handDx"], g["handY"])))
+        s += ('<path class="health_nerve_line" data-part="nerve_leg" d="M %s %s L %s %s L %s %s L %s %s L %s %s"></path>'
+              % tuple(_f(v) for v in (
+                  c, g["pelvisY"],
+                  c + side * g["hipDx"], g["hipY"] + 4,
+                  c + side * g["kneeDx"], g["kneeY"],
+                  c + side * g["ankleDx"], g["ankleY"],
+                  c + side * g["ankleDx"], g["footY"])))
+        for rib in range(3):
+            ry = g["shoulderY"] + 30 + rib * 18
+            s += ('<path class="health_nerve_line" d="M %s %s L %s %s"></path>'
+                  % (_f(c), _f(ry), _f(c + side * g["chestHalf"] * 0.72), _f(ry + 6)))
+    dots = [(c, g["headCy"] - g["headRy"] * 0.38), (c, g["chestY"]), (c, g["pelvisY"]),
+            (c - g["elbowDx"], g["elbowY"]), (c + g["elbowDx"], g["elbowY"]),
+            (c - g["kneeDx"], g["kneeY"]), (c + g["kneeDx"], g["kneeY"])]
+    for dx, dy in dots:
+        s += ('<circle class="health_nerve_dot" cx="%s" cy="%s" r="2.2"></circle>'
+              % (_f(dx), _f(dy)))
+    return s
 
 
 def health_bone_segment(x1, y1, x2, y2, w):
@@ -1119,7 +1168,7 @@ def health_skeleton_art(g, view, gaze):
     return s
 
 
-def health_figure_art(profile, view="front", clothing=None, gaze=None, layer="skin"):
+def health_figure_art(profile, view="front", clothing=None, gaze=None, layer="clothes"):
     view = "back" if view == "back" else "front"
     layer = health_figure_layer(layer)
     g = health_geom(profile or {})
@@ -1127,7 +1176,7 @@ def health_figure_art(profile, view="front", clothing=None, gaze=None, layer="sk
     s = ""
     s += ('<ellipse class="health_shadow" cx="%s" cy="%s" rx="%s" ry="5"></ellipse>'
           % (_f(c), _f(g["footY"] + 8.5), _f(min(46.0, g["ankleDx"] + 18.0))))
-    if layer == "skeleton":
+    if layer == "skeletal":
         s += health_skeleton_art(g, view, gaze)
         return s, g
     s += health_limb(c - g["shoulderHalf"] + 1.5, g["shoulderY"] + 8, c - g["elbowDx"], g["elbowY"], g["upperArmW"] * 2)
@@ -1180,12 +1229,14 @@ def health_figure_art(profile, view="front", clothing=None, gaze=None, layer="sk
     s += health_hand(c + g["handDx"], g["handY"], 1)
     s += health_foot(c - g["ankleDx"], g["footY"])
     s += health_foot(c + g["ankleDx"], g["footY"])
-    s += health_garments(g, clothing, view)
+    s += health_garments(g, clothing if layer == "clothes" else [], view)
+    if layer == "nervous":
+        s += health_nervous_art(g, view)
     return s, g
 
 
 def figure_svg(profile=None, view="front", clothing=None, glow=None, markers=None,
-               gaze=None, layer="skin"):
+               gaze=None, layer="clothes"):
     """Build Health whole-body SVG text, including optional glows/markers and eye gaze."""
     view = "back" if view == "back" else "front"
     layer = health_figure_layer(layer)
@@ -1246,7 +1297,7 @@ def render_surface(profile=None, state=None, width=VIEW_W, height=VIEW_H):
             clothing = profile.get("clothing")
         layer = state.get("layer")
         if layer is None:
-            layer = state.get("healthLayer", "skin")
+            layer = state.get("healthLayer", "clothes")
         svg_text = figure_svg(
             profile or {}, view=view, clothing=clothing or ["shirt", "trousers", "socks", "shoes"],
             glow=state.get("glow"), markers=state.get("markers"),
