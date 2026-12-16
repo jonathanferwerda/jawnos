@@ -2358,13 +2358,15 @@ function healthGarments(g, clothing, view) {
 		s += '<path class="health_wear" d="' + shirtPath(g, 4) + '"></path>';
 		for (var sl = -1; sl <= 1; sl += 2) {
 			// The short sleeve follows the upper-arm line itself (shoulder
-			// joint to elbow), wider than the arm it covers, with a cap at
-			// the shoulder so torso, sleeve and arm meet with no bare gap.
-			var slx = c + sl * (sh - 6), sly = sy + 8;
-			var slx2 = slx + (c + sl * g.elbowDx - slx) * 0.42;
-			var sly2 = sly + (g.elbowY - sly) * 0.42;
-			s += healthWearTube([[slx, sly, uW + 6], [slx2, sly2, uW + 6]], 'health_wear');
-			s += healthWearBand('health_wear_trim', slx2, sly2 + 1, uW + 6, 5);
+			// joint to elbow), wider than the arm it covers and starting a
+			// little down it, so the sleeve cap stays below the shoulder line.
+			var slAx = c + sl * (sh - 1.5), slAy = sy + 8;
+			var slBx = c + sl * g.elbowDx, slBy = g.elbowY;
+			var slx = slAx + (slBx - slAx) * 0.17, sly = slAy + (slBy - slAy) * 0.17;
+			var slx2 = slAx + (slBx - slAx) * 0.55;
+			var sly2 = slAy + (slBy - slAy) * 0.55;
+			s += healthWearTube([[slx, sly, uW + 10], [slx2, sly2, uW + 10]], 'health_wear');
+			s += healthWearBand('health_wear_trim', slx2, sly2 + 1, uW + 10, 5);
 			s += '<path class="health_wear" d="M ' + (c + sl * 7) + ' ' + (sy + 6)
 				+ ' L ' + (c + sl * 16) + ' ' + (sy + 13) + ' L ' + (c + sl * 5) + ' ' + (sy + 19) + ' Z"></path>';
 		}
@@ -2391,8 +2393,8 @@ function healthGarments(g, clothing, view) {
 			s += healthWearLine('health_wear_detail', c + rib * (swH * 0.4), wy - 7 + Math.abs(rib) * 0.6, c + rib * (swH * 0.4), wy + 1, 1.2);
 		}
 		for (var sw = -1; sw <= 1; sw += 2) {
-			s += healthWearTube([[c + sw * (sh - 2), sy + 8, uW + 4], [c + sw * g.elbowDx, g.elbowY, (uW + fW) / 2 + 4], [c + sw * g.wristDx, g.wristY, fW + 4]], 'health_wear');
-			s += healthWearBand('health_wear_trim', c + sw * g.wristDx, g.wristY - 1, fW + 4, 5.5);
+			s += healthWearTube([[c + sw * (sh - 2), sy + 8, uW + 8], [c + sw * g.elbowDx, g.elbowY, (uW + fW) / 2 + 8], [c + sw * g.wristDx, g.wristY, fW + 8]], 'health_wear');
+			s += healthWearBand('health_wear_trim', c + sw * g.wristDx, g.wristY - 1, fW + 8, 5.5);
 		}
 	}
 

@@ -535,7 +535,7 @@ like($js_source, qr/healthFigure\(profile, st\.healthView, healthDrawnClothing\(
 like($js_source, qr/var headRy = \(25\.5/, 'the head is drawn bigger');
 like($js_source, qr/chestHalf \* 0\.66/, 'the waist stays at least two-thirds of the chest');
 like($js_source, qr/pelvisCover\(fillCls, 6, 16\)/, 'the trouser cover reaches over the crotch');
-like($js_source, qr/\* 0\.42/, 'the short sleeve ends part-way along the arm line');
+like($js_source, qr/\* 0\.55/, 'the short sleeve ends part-way along the arm line');
 like($js_source, qr/sh \* 0\.64/, 'the shirt waist stays wide');
 like($js_source, qr/healthCommonKinds/, 'only the common ailments show first');
 like($js_source, qr/data-more-kinds/, 'the rest sit behind More kinds');

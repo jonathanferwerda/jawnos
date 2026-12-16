@@ -786,12 +786,16 @@ def health_garments(g, clothing, view):
     if "shirt" in has:
         s += '<path class="health_wear" d="%s"></path>' % shirt_path(g, 4)
         for sl in (-1, 1):
-            slx = c + sl * (sh - 6)
-            sly = sy + 8
-            slx2 = slx + (c + sl * g["elbowDx"] - slx) * 0.42
-            sly2 = sly + (g["elbowY"] - sly) * 0.42
-            s += health_wear_tube([[slx, sly, uW + 6], [slx2, sly2, uW + 6]], "health_wear")
-            s += health_wear_band("health_wear_trim", slx2, sly2 + 1, uW + 6, 5)
+            sl_ax = c + sl * (sh - 1.5)
+            sl_ay = sy + 8
+            sl_bx = c + sl * g["elbowDx"]
+            sl_by = g["elbowY"]
+            slx = sl_ax + (sl_bx - sl_ax) * 0.17
+            sly = sl_ay + (sl_by - sl_ay) * 0.17
+            slx2 = sl_ax + (sl_bx - sl_ax) * 0.55
+            sly2 = sl_ay + (sl_by - sl_ay) * 0.55
+            s += health_wear_tube([[slx, sly, uW + 10], [slx2, sly2, uW + 10]], "health_wear")
+            s += health_wear_band("health_wear_trim", slx2, sly2 + 1, uW + 10, 5)
             s += ('<path class="health_wear" d="M %s %s L %s %s L %s %s Z"></path>'
                   % (_f(c + sl * 7), _f(sy + 6), _f(c + sl * 16), _f(sy + 13),
                      _f(c + sl * 5), _f(sy + 19)))
@@ -822,10 +826,10 @@ def health_garments(g, clothing, view):
             s += health_wear_line("health_wear_detail", c + rib * (sw_h * 0.4),
                                   wy - 7 + abs(rib) * 0.6, c + rib * (sw_h * 0.4), wy + 1, 1.2)
         for sw in (-1, 1):
-            s += health_wear_tube([[c + sw * (sh - 2), sy + 8, uW + 4],
-                                   [c + sw * g["elbowDx"], g["elbowY"], (uW + fW) / 2.0 + 4],
-                                   [c + sw * g["wristDx"], g["wristY"], fW + 4]], "health_wear")
-            s += health_wear_band("health_wear_trim", c + sw * g["wristDx"], g["wristY"] - 1, fW + 4, 5.5)
+            s += health_wear_tube([[c + sw * (sh - 2), sy + 8, uW + 8],
+                                   [c + sw * g["elbowDx"], g["elbowY"], (uW + fW) / 2.0 + 8],
+                                   [c + sw * g["wristDx"], g["wristY"], fW + 8]], "health_wear")
+            s += health_wear_band("health_wear_trim", c + sw * g["wristDx"], g["wristY"] - 1, fW + 8, 5.5)
 
     if "jacket" in has:
         jsh = max(6.0, sh - 2)

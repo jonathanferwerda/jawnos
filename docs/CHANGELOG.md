@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-16
 
+- v0.1.6151 - Health sleeves: wider, starting lower on the arm
 - v0.1.6149 - padlock: this computer's fprintd fingerprint starts reading when the padlock shows, like the phone's does
 - v0.1.6148 - Health figure: bigger head, stockier torso, shirt and trousers that cover
 - v0.1.6147 - thejawn cast: align mouth lenses to the painted mouths and fit the weather wardrobe to each rig
