@@ -210,7 +210,7 @@ like($windows, qr/function jawnosWindowRestoreKey\(app, v\)/, 'a restore record 
 like($windows, qr/windowTiledRestore\[restore_key\]/, 'the tiler consumes the same key');
 like($storage, qr/restore_key = \(typeof jawnosWindowRestoreKey/, 'a restored window hands its record under that key');
 like($storage, qr/instance_apps\[key\]/, 'a plain record left by an older build is not restored twice');
-like($stack, qr/delete open_windows\[app \+ '\|' \+ instance \+ '\|' \+ close_desk\]/, 'closing one of several windows drops its own record');
+like($stack, qr/var desk_key = app \+ '\|' \+ instance \+ '\|' \+ close_desk;/, 'closing one of several windows drops its own record (unless parked, below)');
 like($store, qr/jawnosWindowRestoreKey\(app, v\)/, 'the stored shell is found under the instance key too');
 like($shell, qr/jawnosWorkspaceWindowIds\(win\)/, 'removing a desk drops it from a window set');
 
@@ -432,6 +432,10 @@ like($space, qr/function jawnosWorkspaceDeskRestoreStored\(ws\)/,
 	'entering a parked desk reopens its saved records');
 like($space, qr/delete copy\.parked;/,
 	'unmarked as it comes back');
+like($stack, qr/if \(!desk_parked\) \{ delete open_windows\[desk_key\]; \}/,
+	'and the close teardown keeps a parked window\'s record instead of deleting it');
+like($space, qr/var own = jawnosWorkspaceOwnRosterWindows\(ws\);[\s\S]*?jawnosWorkspaceDeskOpenWindows\(ws, own, false\);/,
+	'entering a desk whose records were lost reopens this machine\'s own roster');
 like($ctrl4, qr/if \(defined \$browser_tab_id && length \$browser_tab_id\)/,
 	'the tab restore matches a named tab id instead of `= NULL`');
 like($ctrl4, qr/\$returner->\{\$ws->\{'app'\}\} = \$ws;\s*last;/,

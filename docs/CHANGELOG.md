@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-16
 
+- v0.1.6158 - workspaces: a parked window's record survives its close teardown
 - v0.1.6157 - desktop Jawn: More/Less and thumbs wired to the bubble ack
 - v0.1.6156 - downloads: the app release names 0.118.456 (jawnos-app-1454-0.118.456.apk)
 - v0.1.6155 - thejawn weather QA: per-eye shades for wide-set eyes, brim anchored to the head top

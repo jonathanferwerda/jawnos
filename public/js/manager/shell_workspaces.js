@@ -729,6 +729,13 @@ function jawnosWorkspaceDeskEnter(ws) {
 		jawnosWorkspaceDeskRestoreStored(ws);
 		return;
 	}
+	// No saved records survived (a desk parked by an older build, whose close
+	// deleted them): this machine's own roster for the desk is still its set.
+	var own = jawnosWorkspaceOwnRosterWindows(ws);
+	if (own.length) {
+		jawnosWorkspaceDeskOpenWindows(ws, own, false);
+		return;
+	}
 	if (!(ws.windows && ws.windows.length)) { return; }
 	jawnosWorkspaceDeskAdopt(ws);
 }

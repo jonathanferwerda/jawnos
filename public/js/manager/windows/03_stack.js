@@ -321,12 +321,17 @@ function windowCloseTearDown(timestamp, win, done) {
 	$('#little_window_' + timestamp).remove();
 	var window_saver = sessionStorage.getItem('window_storage');
 	var open_windows = JSON.parse(window_saver) || {};
-	delete open_windows[app];
+	// A parked window is closed to park its desk, not because it went away:
+	// its record stays until the desk is entered and restored from it.
+	var plain_parked = open_windows[app] && open_windows[app].parked;
+	if (!plain_parked) { delete open_windows[app]; }
 	// one of several of its app (a Terminal session, a Folders window) was saved
 	// under its instance; drop that record too
 	var instance = win.attr('data-terminal-id') || win.attr('data-window-id') || '';
 	var close_desk = win.attr('workspace') || ((typeof jawnosWorkspaceActiveId == 'function') ? jawnosWorkspaceActiveId() : '');
-	delete open_windows[app + '|' + instance + '|' + close_desk];
+	var desk_key = app + '|' + instance + '|' + close_desk;
+	var desk_parked = open_windows[desk_key] && open_windows[desk_key].parked;
+	if (!desk_parked) { delete open_windows[desk_key]; }
 	var new_windows = JSON.stringify(open_windows);
 	sessionStorage.setItem('window_storage', new_windows);
 	$('#window_script_' + timestamp).remove();
