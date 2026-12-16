@@ -232,6 +232,8 @@ like($windows, qr/if \(shell_instance && \(sh\.getAttribute\('data-window-id'\) 
 	'matching that shell by instance and desk, so two windows of one app each land on their own shell');
 like($storage_js, qr/foldersOpener\(\{ window_id: \(v && v\.window_id\) \|\| '', new_window: v\.new_window \? 1 : 0 \}\)/,
 	'and the Folders restore passes its record\'s instance and New Window flag, like Terminal passes its session id');
+like($storage_js, qr/else if \(i == 'intelligence'\) \{\s*if \(typeof intelligenceOpener === 'function'\) \{ intelligenceOpener\(timestamp\); \}/,
+	'Intelligence restores through its own opener, so its { window: ... } envelope is painted instead of dropped');
 
 # --- a live update redraws in place instead of opening a second copy ----------
 my $heartbeat = read_file("$root/public/js/manager/websocket/02_heartbeat_and_reload.js");

@@ -562,6 +562,13 @@ function appWindowOpenerNow(i,timestamp,v) {
 		else if (i == 'controllers') {
 			if (typeof controllerOpener === 'function') { controllerOpener(); }
 		}
+		// Intelligence answers with its window wrapped in a { window: ... } envelope
+		// like the other bespoke openers, not with the bare HTML the generic path
+		// paints. Its own opener unwraps it and puts back the pill the person left
+		// open; without this branch a reload fetched the envelope and drew nothing.
+		else if (i == 'intelligence') {
+			if (typeof intelligenceOpener === 'function') { intelligenceOpener(timestamp); }
+		}
 		else {
 			$.ajax({
 				url: '/manager/' + i,
