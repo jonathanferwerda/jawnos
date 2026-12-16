@@ -128,6 +128,24 @@ A machine with no fresh advert is **not able**; the pane says "no advert" or
 (the sync is every five minutes), so it is a hint, not the final answer. The
 phone checks the chosen gateway's live state before it answers.
 
+## The gateway beacon and the RSSI sighting
+
+Each gateway's desktop bridge advertises a small BLE beacon beside its central
+links: the adapter's own `Name` (`jawnos-table`, `jawnos-vivotop`), a gateway
+service UUID, and a `JG` manufacturer payload. The watch/board `JW` payload is
+deliberately not used: the manager's adoption scan matches `JW` and would try
+to connect to the gateway as if it were a board. The phone ranks candidates by
+the **advertisement** RSSI of these beacons, not by the connected link's RSSI.
+On the same watch the GATT link read -85 dBm while the advertisement read
+-62 dBm, because the connection's channel and power control are not the
+advertising channel's. `JAWNOS_BLE_GATEWAY=0` turns the beacon off.
+
+The scan also records the anchor's reading. `ble_rssi_record` writes `rssi`,
+`rssi_seen` and `rssi_samples` into the machine's own `devices.chip_ids`
+sighting, throttled to a 3 dB change or one minute, so the synced `devices`
+rows carry one reading per anchor without churning the mesh. A summary event
+with `samples: 0` is the cached seed, not a live reading, and is ignored.
+
 ## Answer-time algorithm
 
 The app already waits for the gateway before answering; the loop only replaces
@@ -150,8 +168,9 @@ else:
 ```
 
 - **`gatewayProblem`** is unchanged (`JawnIvrAudio.java:166-218`): it checks
-  the bond, asks the Hands-Free profile to open, and waits up to 1.5 s. That
-  is the only place the phone knows about proximity.
+  the bond, asks the Hands-Free profile to open, and waits up to 1.5 s. The
+  beacon ranking above chooses the candidate; this remains the final local
+  gate.
 - **`scoState`** is `GET /manager/sco/status?machine=<key>`; the house proxies
   to that candidate's `Sco.pl`. The current "Send to gateway" already uses
   this handshake (`JawnInCallService.java:1059-1094`); answer time reuses it.

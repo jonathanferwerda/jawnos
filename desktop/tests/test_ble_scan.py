@@ -181,3 +181,16 @@ class BridgeScanTests(unittest.TestCase):
         scans = [event for event in self.events if event.get("event") == "scan"]
         self.assertEqual(len(scans), 1)
         self.assertEqual(scans[0]["rssi"], 0)
+
+    def test_a_cached_seed_without_rssi_is_not_announced_as_zero(self):
+        path = "/org/bluez/hci0/dev_64_E8_33_4B_38_39"
+        self.bridge.scan_state.remember_path(path, WATCH)
+        self.bridge._emit_scan(dict(SEED), address=WATCH, seed=True)
+        self.assertEqual(self.events, [])
+        self.bridge._on_properties_changed(
+            self.ble.DEVICE_IFACE, {"RSSI": -47}, [], path=path)
+        self.bridge._stop_scan()
+        scans = [event for event in self.events if event.get("event") == "scan"]
+        self.assertEqual(len(scans), 1)
+        self.assertEqual(scans[0]["rssi"], -47)
+        self.assertEqual(scans[0]["samples"], 1)

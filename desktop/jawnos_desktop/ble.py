@@ -60,6 +60,7 @@ import time
 import zlib
 from collections import deque
 
+from .ble_adv import gateway_props
 from .ble_scan import ScanState, event_fields, rssi_value
 from .core import BRIDGE_PORT
 from .core_paths import ble_pid_path, config_dir
@@ -67,6 +68,7 @@ from .core_paths import ble_pid_path, config_dir
 try:
     import dbus
     import dbus.mainloop.glib
+    import dbus.service
     from gi.repository import GLib
     HAVE_BLUEZ = True
 except Exception:  # pragma: no cover - reported to the user at runtime
@@ -86,6 +88,8 @@ GATT_CHAR_IFACE = "org.bluez.GattCharacteristic1"
 # handler still receives the *changed object's* iface as its first argument, so
 # nothing else changes.
 DBUS_PROPS = "org.freedesktop.DBus.Properties"
+ADV_IFACE = "org.bluez.LEAdvertisement1"
+ADV_MANAGER_IFACE = "org.bluez.LEAdvertisingManager1"
 
 # The JawnOS watches and boards all speak the Nordic UART Service. These are
 # the fallback when a connect names no characteristics of its own.
@@ -398,6 +402,43 @@ class Link(object):
             self.since = time.time()
 
 
+if HAVE_BLUEZ:
+    class GatewayAdvertisement(dbus.service.Object):
+        """The org.bluez.LEAdvertisement1 object the adapter registers.
+
+        BlueZ asks for the properties through org.freedesktop.DBus.Properties
+        (GetAll/Get) and calls Release when the registration ends. The values
+        are converted here because dbus-python needs the exact signatures.
+        """
+
+        PATH = "/org/jawnos/gateway_advertisement"
+
+        def __init__(self, bus, props):
+            self.props = dict(props)
+            dbus.service.Object.__init__(self, bus, self.PATH)
+
+        @dbus.service.method(DBUS_PROPS, in_signature="", out_signature="a{sv}")
+        def GetAll(self):
+            return {
+                "Type": dbus.String(self.props["Type"]),
+                "LocalName": dbus.String(self.props["LocalName"]),
+                "ServiceUUIDs": dbus.Array(self.props["ServiceUUIDs"], signature="s"),
+                "ManufacturerData": dbus.Dictionary({
+                    dbus.UInt16(company): dbus.Array(list(payload), signature="y")
+                    for company, payload in self.props["ManufacturerData"].items()
+                }, signature="qv"),
+                "Includes": dbus.Array(self.props["Includes"], signature="s"),
+            }
+
+        @dbus.service.method(DBUS_PROPS, in_signature="s", out_signature="v")
+        def Get(self, name):
+            return self.GetAll().get(name)
+
+        @dbus.service.method(ADV_IFACE, in_signature="", out_signature="")
+        def Release(self):
+            pass
+
+
 class Bridge(object):
     def __init__(self, port=BRIDGE_PORT, log=None, restore=False):
         self.port = port
@@ -423,6 +464,9 @@ class Bridge(object):
         self.bus = None
         self.loop = None
         self.om = None
+        self.advertisement = None
+        self._adv_manager = None
+        self._adv_registered = False
         # MAC -> Link. Insertion order is the order connects were accepted.
         self.links = {}
         self.host_name = bridge_name()
@@ -505,6 +549,7 @@ class Bridge(object):
             self._on_properties_changed, bus_name=BLUEZ,
             dbus_interface=DBUS_PROPS, signal_name="PropertiesChanged",
             path_keyword="path")
+        self._start_advertisement()
         self.info("bluez ready")
 
     def _managed(self):
@@ -549,6 +594,38 @@ class Bridge(object):
             self.emit_error("bluetooth adapter is powered off")
             return None
         return adapter
+
+    def _start_advertisement(self):
+        """Advertise this machine as an IVR gateway.
+
+        The phone ranks candidates by the advertisement RSSI, so the beacon
+        carries the adapter's own name (the name ``phone.ivr_machines``
+        matches) and a gateway-only payload. The board "JW" magic is not used:
+        the manager's adoption scan would try to connect to the gateway as if
+        it were a board.
+        """
+        if os.environ.get("JAWNOS_BLE_GATEWAY", "1").strip() == "0":
+            self.info("gateway beacon off")
+            return
+        adapter = self._adapter_path()
+        if adapter is None:
+            self.info("gateway beacon: no adapter")
+            return
+        try:
+            name = str(self._prop(adapter, "Name") or self.host_name)
+        except Exception:
+            name = self.host_name
+        try:
+            props = gateway_props(name)
+            self.advertisement = GatewayAdvertisement(self.bus, props)
+            self._adv_manager = self._iface(self.bus, adapter, ADV_MANAGER_IFACE)
+            self._adv_manager.RegisterAdvertisement(
+                dbus.ObjectPath(self.advertisement.PATH),
+                dbus.Dictionary({}, signature="sv"))
+            self._adv_registered = True
+            self.info("gateway beacon:", props["LocalName"])
+        except Exception as exc:
+            self.info("gateway beacon failed:", exc)
 
     # ---- discovery (shared by scan and every connect) ----
     #
@@ -619,7 +696,8 @@ class Bridge(object):
         self._emit_scan(changed or {}, address=address, live=True,
                         invalidated=invalidated, path=path)
 
-    def _emit_scan(self, props, address=None, live=False, invalidated=(), path=None):
+    def _emit_scan(self, props, address=None, live=False, invalidated=(),
+                   path=None, seed=False):
         props = props or {}
         address = (address or str(props.get("Address", ""))).upper()
         if not address:
@@ -634,6 +712,11 @@ class Bridge(object):
         rssi = rssi_value(props)
         if rssi is None:
             rssi = rssi_value(self.scan_state.props.get(address, {}))
+        # A cached seed with no measurement is not a reading of zero. It stays
+        # in scan_state for the summary, and stays out of the event stream so a
+        # repeat scan does not announce every known device at 0.
+        if seed and rssi is None:
+            return
         self._scan_event(address, self.scan_state.props[address], rssi)
 
     def _scan_event(self, address, props, rssi, extra=None):
@@ -665,7 +748,7 @@ class Bridge(object):
                 props = ifaces[DEVICE_IFACE]
                 address = self.scan_state.remember_path(
                     path, props.get("Address"))
-                self._emit_scan(props, address=address)
+                self._emit_scan(props, address=address, seed=True)
         self._start_discovery("scan")
         GLib.timeout_add_seconds(max(1, seconds), self._stop_scan)
 
@@ -1560,6 +1643,12 @@ class Bridge(object):
         self.links.clear()
         try:
             self._stop_discovery(self.discovery_owner)
+        except Exception:
+            pass
+        try:
+            if self._adv_registered and self._adv_manager is not None:
+                self._adv_manager.UnregisterAdvertisement(
+                    dbus.ObjectPath(GatewayAdvertisement.PATH))
         except Exception:
             pass
         try:

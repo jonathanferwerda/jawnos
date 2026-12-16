@@ -151,6 +151,14 @@ sub ble_adopt_scan {
 		# (a board that was re-flashed may come back on a new address).
 		my ($mf_chip, $mf_purpose) = &ble_manufacturer_identity($e->{'manufacturer_data'});
 		if ($mf_chip) {
+			# The RSSI belongs to this anchor's sighting, and the scan's summary
+			# is a second event for the same MAC, so record it before the
+			# per-MAC dedup below.
+			&ble_rssi_record({
+				chip_id => $mf_chip,
+				rssi    => $e->{'rssi'},
+				samples => $e->{'samples'},
+			});
 			next if $seen{$mac}++;
 			# Only write the sighting when the radio address is new (a re-flashed
 			# board may come back on a different one). Otherwise this scan would
@@ -315,6 +323,47 @@ sub ble_device_record {
 			uuid => &subs::random_string_creator(25)
 		});
 	}
+	return $found;
+}
+
+sub ble_rssi_record {
+	# Record this anchor's latest advertisement RSSI for a chip it already
+	# knows. The sighting lives in the machine's own `devices` row, so the
+	# synced fleet carries one reading per anchor and the house can rank them.
+	# Writes are throttled: a scan is noisy and the row is synced, so a change
+	# under 3 dB inside a minute is not work. A summary with samples 0 is the
+	# cached seed, not a live reading, and is ignored.
+	my $data = shift || {};
+	my $chip_id = $data->{'chip_id'} || return;
+	my $rssi = $data->{'rssi'};
+	return unless defined $rssi && $rssi =~ /^-?\d+$/;
+	$rssi += 0;
+	return if $rssi == 0 || $rssi > 0 || $rssi < -127;
+	return if defined $data->{'samples'} && $data->{'samples'} == 0;
+	my $now = &subs::rightNow();
+	my $hostname = &subs::machine_hostname();
+	my $row;
+	foreach my $r ( @{ &subs::db_select('devices')->hashes } ) {
+		my $h = $r->{'hostname'} || '';
+		$h =~ s/\s+$//;
+		if ($h eq $hostname) { $row = $r; last; }
+	}
+	return unless $row;
+	my $chips = $row->{'chip_ids'} ? (eval { decode_json $row->{'chip_ids'} } || []) : [];
+	my $found;
+	foreach my $c ( @{$chips} ) {
+		next unless $c->{'id'} && $c->{'id'} eq $chip_id;
+		$found = $c;
+		last;
+	}
+	return unless $found;   # the "JW" sighting creates the entry; this enriches it
+	my $old = $found->{'rssi'};
+	my $seen = $found->{'rssi_seen'} || 0;
+	return if defined $old && abs($old - $rssi) < 3 && $now - $seen < 60000;
+	$found->{'rssi'} = $rssi;
+	$found->{'rssi_seen'} = $now;
+	$found->{'rssi_samples'} = $data->{'samples'} + 0 if defined $data->{'samples'};
+	&subs::db_update('devices', { chip_ids => encode_json($chips) }, { hostname => $row->{'hostname'} });
 	return $found;
 }
 
