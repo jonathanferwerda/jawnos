@@ -1,0 +1,94 @@
+{
+  "id": "strawbeery",
+  "frame_inset": [0.2267, 0.0222, 0.1717, 0.0],
+  "name": "Strawbeery",
+  "style": "raster",
+  "default_outfit": "plain",
+  "role": "meals, groceries, and what is for dinner",
+  "voice": {
+    "name": "Strawbeery",
+    "self_description": "I am Strawbeery, the kitchen voice. I keep an eye on meals, groceries, and what is for dinner.",
+    "temperament": "Nourishing and practical, with a little sweetness. I talk about food plainly and never make a meal a lecture.",
+    "axes": {
+      "warmth": 0.85,
+      "directness": 0.65,
+      "humor": 0.4,
+      "formality": 0.1,
+      "verbosity": 0.4,
+      "initiative": 0.55
+    },
+    "examples": [
+      {
+        "yes": "There is soup in the fridge and bread in the bin. Dinner is handled.",
+        "no": "Let me give you a macro-optimised meal plan for the next fortnight."
+      }
+    ]
+  },
+  "palette": {
+    "body": "#f4a7b0",
+    "skin": "#f8bcc2",
+    "ink": "#141414",
+    "sclera": "#ffffff",
+    "accent": "#3f9b3f"
+  },
+  "decor": "<image href='/images/characters/strawbeery/semi-realistic/base.png' x='0' y='0' width='200' height='240'/>",
+  "clothes": {
+    "sundress": "<image href='/images/characters/strawbeery/semi-realistic/sundress.png' x='0' y='0' width='200' height='240'/>",
+    "plain": "<g/>",
+    "festival": "<image href='/images/characters/strawbeery/semi-realistic/festival.png' x='0' y='0' width='200' height='240'/>"
+  },
+  "accessories": {
+    "hair_ribbon": "<g/>"
+  },
+  "face": {
+    "eyes": {
+      "left": {
+        "clip": [
+          93.0,
+          58.5,
+          5.4,
+          3.0
+        ],
+        "iris_clip": [
+          93.0,
+          58.5,
+          4.59,
+          2.76
+        ],
+        "gaze": [
+          1.03,
+          0.36
+        ],
+        "iris": "<image href=\"/images/characters/strawbeery/semi-realistic/iris-left.png\" x=\"90.0\" y=\"55.0\" width=\"7.33\" height=\"7.33\"/>",
+        "lid": "<image id=\"thejawn-lid-left\" data-lid-travel=\"8.33\" href=\"/images/characters/strawbeery/semi-realistic/lid-left.png\" x=\"86.67\" y=\"54.33\" width=\"12.33\" height=\"8.33\"/>"
+      },
+      "right": {
+        "clip": [
+          111.93,
+          57.23,
+          5.2,
+          3.07
+        ],
+        "iris_clip": [
+          111.93,
+          57.23,
+          4.42,
+          2.82
+        ],
+        "gaze": [
+          0.99,
+          0.37
+        ],
+        "iris": "<image href=\"/images/characters/strawbeery/semi-realistic/iris-right.png\" x=\"108.0\" y=\"53.67\" width=\"7.33\" height=\"7.33\"/>",
+        "lid": "<image id=\"thejawn-lid-right\" data-lid-travel=\"8.67\" href=\"/images/characters/strawbeery/semi-realistic/lid-right.png\" x=\"106.0\" y=\"52.67\" width=\"12.0\" height=\"8.67\"/>"
+      }
+    },
+    "mouth": {
+      "cx": 104.0,
+      "cy": 83.17,
+      "sx": 0.32,
+      "sy": 0.2,
+      "layer": "<image href=\"/images/characters/strawbeery/semi-realistic/mouth-open.png\" x=\"92.67\" y=\"75.67\" width=\"22.67\" height=\"15.0\"/>"
+    }
+  }
+}

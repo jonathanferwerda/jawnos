@@ -1,6 +1,6 @@
 {
   "id": "strawbeery",
-  "frame_inset": [0.2267, 0.0222, 0.1717, 0.0],
+  "frame_inset": [0.205, 0.0347, 0.195, 0.0],
   "name": "Strawbeery",
   "style": "raster",
   "default_outfit": "plain",
@@ -31,11 +31,11 @@
     "sclera": "#ffffff",
     "accent": "#3f9b3f"
   },
-  "decor": "<image href='/images/characters/strawbeery/semi-realistic/base.png' x='0' y='0' width='200' height='240'/>",
+  "decor": "<image href='/images/characters/strawbeery/base.png' x='0' y='0' width='200' height='240'/>",
   "clothes": {
-    "sundress": "<image href='/images/characters/strawbeery/semi-realistic/sundress.png' x='0' y='0' width='200' height='240'/>",
+    "sundress": "<image href='/images/characters/strawbeery/sundress.png' x='0' y='0' width='200' height='240'/>",
     "plain": "<g/>",
-    "festival": "<image href='/images/characters/strawbeery/semi-realistic/festival.png' x='0' y='0' width='200' height='240'/>"
+    "festival": "<image href='/images/characters/strawbeery/festival.png' x='0' y='0' width='200' height='240'/>"
   },
   "accessories": {
     "hair_ribbon": "<g/>"
@@ -44,51 +44,51 @@
     "eyes": {
       "left": {
         "clip": [
-          93.0,
-          58.5,
-          5.4,
-          3.0
+          91.0,
+          65.33,
+          4.33,
+          5.0
         ],
         "iris_clip": [
-          93.0,
-          58.5,
-          4.59,
-          2.76
+          91.0,
+          65.33,
+          3.9,
+          4.5
         ],
         "gaze": [
-          1.03,
-          0.36
+          1.13,
+          1.6
         ],
-        "iris": "<image href=\"/images/characters/strawbeery/semi-realistic/iris-left.png\" x=\"90.0\" y=\"55.0\" width=\"7.33\" height=\"7.33\"/>",
-        "lid": "<image id=\"thejawn-lid-left\" data-lid-travel=\"8.33\" href=\"/images/characters/strawbeery/semi-realistic/lid-left.png\" x=\"86.67\" y=\"54.33\" width=\"12.33\" height=\"8.33\"/>"
+        "iris": "<image href=\"/images/characters/strawbeery/iris-left.png\" x=\"87.0\" y=\"60.67\" width=\"8.67\" height=\"9.67\"/>",
+        "lid": "<image id=\"thejawn-lid-left\" data-lid-travel=\"11.0\" href=\"/images/characters/strawbeery/lid-left.png\" x=\"86.0\" y=\"59.67\" width=\"9.67\" height=\"11.0\"/>"
       },
       "right": {
         "clip": [
-          111.93,
-          57.23,
-          5.2,
-          3.07
+          110.33,
+          65.33,
+          4.33,
+          5.0
         ],
         "iris_clip": [
-          111.93,
-          57.23,
-          4.42,
-          2.82
+          110.33,
+          65.33,
+          3.9,
+          4.5
         ],
         "gaze": [
-          0.99,
-          0.37
+          1.13,
+          1.6
         ],
-        "iris": "<image href=\"/images/characters/strawbeery/semi-realistic/iris-right.png\" x=\"108.0\" y=\"53.67\" width=\"7.33\" height=\"7.33\"/>",
-        "lid": "<image id=\"thejawn-lid-right\" data-lid-travel=\"8.67\" href=\"/images/characters/strawbeery/semi-realistic/lid-right.png\" x=\"106.0\" y=\"52.67\" width=\"12.0\" height=\"8.67\"/>"
+        "iris": "<image href=\"/images/characters/strawbeery/iris-right.png\" x=\"106.0\" y=\"60.67\" width=\"8.67\" height=\"9.67\"/>",
+        "lid": "<image id=\"thejawn-lid-right\" data-lid-travel=\"11.0\" href=\"/images/characters/strawbeery/lid-right.png\" x=\"105.33\" y=\"59.67\" width=\"9.67\" height=\"11.0\"/>"
       }
     },
     "mouth": {
-      "cx": 104.0,
-      "cy": 83.17,
-      "sx": 0.32,
+      "cx": 101.0,
+      "cy": 92.5,
+      "sx": 0.3,
       "sy": 0.2,
-      "layer": "<image href=\"/images/characters/strawbeery/semi-realistic/mouth-open.png\" x=\"92.67\" y=\"75.67\" width=\"22.67\" height=\"15.0\"/>"
+      "layer": "<image href='/images/characters/strawbeery/mouth-open.png' x='90.33' y='85.0' width='21.33' height='15.0'/>"
     }
   }
 }

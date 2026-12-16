@@ -349,6 +349,17 @@ $(document).on('change', '#health_guide_env_pad', function() {
 // picker and the Shuffle cadence picker: a reply whose resolved character
 // is the one already showing only re-arms the slot watcher at the new
 // cadence instead of replaying a transition to the same face.
+/* The style picker only appears where switching it changes the painting,
+   and each option only where that tier exists for the character on the
+   glass (Cartoon always; Semi-realistic and Realistic per character). */
+function guideStyleRowSync(win, hasSemi, hasReal) {
+	guideSelect(win, '#health_guide_style_row').toggle(!!(hasSemi || hasReal));
+	guideSelect(win, '#health_guide_character_style option').each(function() {
+		var v = $(this).attr('value');
+		$(this).prop('hidden', (v === 'semi-realistic' && !hasSemi) || (v === 'realistic' && !hasReal));
+	});
+}
+
 function healthGuideCharacterApply(win, r) {
 	if (!r || !r.ok || !r.html) { return; }
 	var companion = $('#thejawn_companion');
@@ -388,9 +399,9 @@ function healthGuideCharacterApply(win, r) {
 	else if (styleNow) { styleNote.attr('hidden', 'hidden'); }
 	/* The style picker only appears for a character that actually has
 	   semi-realistic art; elsewhere switching it changed nothing. */
-	if (r.has_semi !== undefined) {
-		guideSelect(win, '#health_guide_style_row').toggle(!!r.has_semi);
-		if (!r.has_semi) { styleNote.attr('hidden', 'hidden'); }
+	if (r.has_semi !== undefined || r.has_realistic !== undefined) {
+		guideStyleRowSync(win, r.has_semi, r.has_realistic);
+		if (!r.has_semi && !r.has_realistic) { styleNote.attr('hidden', 'hidden'); }
 	}
 	if (r.id) { guideSelect(win, '#health_guide_room_face').attr('data-character', r.id); }
 	if (typeof thejawnFaceSwapAndMount === 'function') {
@@ -491,7 +502,7 @@ if (typeof document !== 'undefined' && document.addEventListener) {
 				else { role.text('').attr('hidden', 'hidden'); }
 			}
 			if (data.id) { guideSelect(win, '#health_guide_room_face').attr('data-character', data.id); }
-			if (data.hasSemi !== undefined) { guideSelect(win, '#health_guide_style_row').toggle(!!data.hasSemi); }
+			if (data.hasSemi !== undefined || data.hasRealistic !== undefined) { guideStyleRowSync(win, data.hasSemi, data.hasRealistic); }
 			if (typeof healthGuideStageEnvironment === 'function') { healthGuideStageEnvironment(win); }
 		});
 	});

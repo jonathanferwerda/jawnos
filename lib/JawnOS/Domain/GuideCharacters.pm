@@ -43,20 +43,32 @@ my %GUIDE_CHARACTER_NAME = (
 
 my %GUIDE_CHARACTER_CACHE;
 
-# The two looks the Guide can wear. Cartoon is the hand-painted storybook set
-# that ships in the character files today; semi-realistic is the second painted
-# set, each character's art in Characters/semi-realistic/<id>.json. The
-# cartoon set is the original vector rigs (restored from
-# before the raster repaint); the semi-realistic set is the painted
-# raster cast. Jawn's semi-realistic template is the raster face that
-# shipped as his only face before the vector cartoon was restored.
-# A character whose semi-realistic art has not been painted yet keeps
-# its cartoon painting, so choosing the style never blanks the Guide.
-my @GUIDE_CHARACTER_STYLES = qw(cartoon semi-realistic);
+# The three looks the Guide can wear, in ascending order of paint:
+# cartoon is the original flat vector rigs; semi-realistic is the
+# painted raster cast; realistic is the most modelled painting set,
+# which only Strawbeery has so far. Each style's art lives in its own
+# directory (cartoon in Characters/, the others in
+# Characters/<style>/<id>.json; Jawn's semi-realistic template is the
+# raster face that shipped as his only face before the vector cartoon
+# was restored, and he has no realistic template). A character whose
+# art for the chosen style has not been painted yet falls back down
+# the tiers to the richest painting it does have, so choosing a style
+# never blanks the Guide.
+my @GUIDE_CHARACTER_STYLES = qw(cartoon semi-realistic realistic);
 my %GUIDE_CHARACTER_STYLE_NAME = (
 	cartoon => 'Cartoon',
 	'semi-realistic' => 'Semi-realistic',
+	realistic => 'Realistic',
 );
+
+# The tiers below a style, richest first: the fallback chain a missing
+# painting walks down (realistic -> semi-realistic -> cartoon).
+sub _guide_character_style_fallbacks {
+	my ($style) = @_;
+	return ('semi-realistic', 'cartoon') if $style eq 'realistic';
+	return ('cartoon') if $style eq 'semi-realistic';
+	return ();
+}
 
 sub guide_character_style_normalize {
 	my ($value) = @_;
@@ -124,8 +136,11 @@ sub _guide_character_read {
 	my $key = "$style|$id";
 	return $GUIDE_CHARACTER_CACHE{$key} if exists $GUIDE_CHARACTER_CACHE{$key};
 	my $data = _guide_character_read_file($id, $style);
-	# No art in this style yet: the cartoon painting stands in for it.
-	$data = _guide_character_read_file($id, 'cartoon') if !defined $data && $style ne 'cartoon';
+	# No art in this style yet: the next tier down stands in for it.
+	for my $fallback (_guide_character_style_fallbacks($style)) {
+		last if defined $data;
+		$data = _guide_character_read_file($id, $fallback);
+	}
 	$GUIDE_CHARACTER_CACHE{$key} = $data;
 	return $data;
 }
@@ -143,19 +158,23 @@ sub _guide_character_template_file {
 sub guide_character_style_effective {
 	my ($id, $style) = @_;
 	$style = defined $style ? guide_character_style_normalize($style) : guide_character_style();
-	return 'cartoon' if $style eq 'cartoon';
 	my $resolved = _guide_character_resolved($id);
-	if ($resolved eq 'jawn') {
-		return -f _guide_character_template_file('persona/face_semi_realistic') ? $style : 'cartoon';
+	for my $tier ($style, _guide_character_style_fallbacks($style)) {
+		if ($resolved eq 'jawn') {
+			return $tier if $tier eq 'cartoon';
+			my $file_tier = $tier =~ tr/-/_/r;
+			return $tier if -f _guide_character_template_file("persona/face_$file_tier");
+		}
+		elsif (defined _guide_character_read_file($resolved, $tier)) {
+			return $tier;
+		}
 	}
-	return defined _guide_character_read_file($resolved, $style) ? $style : 'cartoon';
+	return 'cartoon';
 }
 
 # Whether a character has semi-realistic art of its own, so the style
-# picker only appears where switching it changes the painting: Jawn
-# never (always cartoon), a character without a semi-realistic file
-# keeps its cartoon painting in either style. Shuffle answers for the
-# character its current slot resolves to.
+# picker only appears where switching it changes the painting.
+# Shuffle answers for the character its current slot resolves to.
 sub guide_character_has_semi {
 	my ($id) = @_;
 	my $resolved = _guide_character_resolved($id);
@@ -163,6 +182,16 @@ sub guide_character_has_semi {
 		return -f _guide_character_template_file('persona/face_semi_realistic') ? 1 : 0;
 	}
 	return defined _guide_character_read_file($resolved, 'semi-realistic') ? 1 : 0;
+}
+
+# Whether a character has realistic art of its own (Strawbeery, so far).
+sub guide_character_has_realistic {
+	my ($id) = @_;
+	my $resolved = _guide_character_resolved($id);
+	if ($resolved eq 'jawn') {
+		return -f _guide_character_template_file('persona/face_realistic') ? 1 : 0;
+	}
+	return defined _guide_character_read_file($resolved, 'realistic') ? 1 : 0;
 }
 
 # The picker list: id and display name for every character the Guide can wear,

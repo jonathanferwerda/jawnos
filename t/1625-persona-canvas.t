@@ -675,7 +675,7 @@ JS
 SKIP: {
 	skip 'chromium is not installed', 6 unless $chrome;
 
-	my $semi_raw = read_file("$root/lib/JawnOS/Domain/Characters/semi-realistic/strawbeery.json");
+	my $semi_raw = read_file("$root/lib/JawnOS/Domain/Characters/realistic/strawbeery.json");
 	my $semi = JSON::PP->new->utf8->decode($semi_raw);
 	my $inline;
 	$inline = sub {

@@ -2508,6 +2508,7 @@ function thejawnFaceAnnounceCharacter(data) {
 		role: String(data.role || ''),
 		selfDescription: String(data.self_description || ''),
 		hasSemi: data.has_semi !== undefined ? !!data.has_semi : undefined,
+		hasRealistic: data.has_realistic !== undefined ? !!data.has_realistic : undefined,
 		agenda: agenda
 	};
 	try {

@@ -16,7 +16,9 @@
    my $guide_style_now = (defined $g->{guide_character_style} && length $g->{guide_character_style}) ? $g->{guide_character_style} : 'cartoon';
    my $gchar_now = (defined $g->{guide_character} && !ref $g->{guide_character} && length $g->{guide_character}) ? $g->{guide_character} : 'jawn';
    my $gchars = ref $g->{guide_characters} eq 'ARRAY' ? $g->{guide_characters} : [ { id => 'jawn', name => 'Jawn' } ];
-   my $gstyles = ref $g->{guide_character_styles} eq 'ARRAY' ? $g->{guide_character_styles} : [ { id => 'cartoon', name => 'Cartoon' }, { id => 'semi-realistic', name => 'Semi-realistic' } ];
+   my $gstyles = ref $g->{guide_character_styles} eq 'ARRAY' ? $g->{guide_character_styles} : [ { id => 'cartoon', name => 'Cartoon' }, { id => 'semi-realistic', name => 'Semi-realistic' }, { id => 'realistic', name => 'Realistic' } ];
+   my $ghas_semi = (defined $g->{guide_character_has_semi} && $g->{guide_character_has_semi}) ? 1 : 0;
+   my $ghas_realistic = (defined $g->{guide_character_has_realistic} && $g->{guide_character_has_realistic}) ? 1 : 0;
    my $smins = ref $g->{guide_shuffle_minutes} eq 'ARRAY' ? $g->{guide_shuffle_minutes} : [];
    my $ssel = (defined $g->{guide_shuffle_minutes_value} && !ref $g->{guide_shuffle_minutes_value} && length $g->{guide_shuffle_minutes_value}) ? $g->{guide_shuffle_minutes_value} : 720;
    my $gface = defined $g->{guide_face_html} ? $g->{guide_face_html} : '';
@@ -63,14 +65,14 @@
 <% } %>
 		</select>
 	</label>
-	<label class="health_persona_field" id="health_guide_style_row"<%= (defined $g->{guide_character_has_semi} && $g->{guide_character_has_semi}) ? '' : ' hidden' %>><span><%= &subs::ui('Character style') %></span>
+	<label class="health_persona_field" id="health_guide_style_row"<%= ($ghas_semi || $ghas_realistic) ? '' : ' hidden' %>><span><%= &subs::ui('Character style') %></span>
 		<select id="health_guide_character_style" class="health_input">
-<% foreach my $gs ( @{$gstyles} ) { next unless ref $gs eq 'HASH'; %>
-			<option value="<%= $gs->{id} || '' %>"<%= (($gs->{id} || '') eq $guide_style_now) ? ' selected' : '' %>><%= &subs::ui($gs->{name} || $gs->{id} || '') %></option>
+<% foreach my $gs ( @{$gstyles} ) { next unless ref $gs eq 'HASH'; my $gid = $gs->{id} || ''; my $gshow = ($gid eq 'cartoon') || (($gid eq 'semi-realistic') && $ghas_semi) || (($gid eq 'realistic') && $ghas_realistic); %>
+			<option value="<%= $gid %>"<%= (($gid) eq $guide_style_now) ? ' selected' : '' %><%= $gshow ? '' : ' hidden' %>><%= &subs::ui($gs->{name} || $gid || '') %></option>
 <% } %>
 		</select>
 	</label>
-	<div class="health_note" id="health_guide_style_note"<%= ($guide_style_now eq 'semi-realistic' && $g->{guide_character_has_semi}) ? '' : ' hidden' %>><%= &subs::ui('Semi-realistic paintings are still being made: a character keeps its cartoon painting until its semi-realistic one is ready.') %></div>
+	<div class="health_note" id="health_guide_style_note"<%= ($guide_style_now eq 'semi-realistic' && $ghas_semi) ? '' : ' hidden' %>><%= &subs::ui('Semi-realistic paintings are still being made: a character keeps its cartoon painting until its semi-realistic one is ready.') %></div>
 	<label class="health_persona_field" id="health_guide_shuffle_row"<%= $gchar_now eq 'shuffle' ? '' : ' hidden' %>><span><%= &subs::ui('Shuffle every') %></span>
 		<select id="health_guide_shuffle_minutes" class="health_input">
 <% foreach my $gm2 ( @{$smins} ) { next unless ref $gm2 eq 'HASH'; %>

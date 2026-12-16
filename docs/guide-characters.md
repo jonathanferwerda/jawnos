@@ -54,10 +54,15 @@ setting `health/guide_character_style` read by `guide_character_style()` in
 - `semi-realistic` is the painted raster set. A cast character's
   semi-realistic art is a data file in
   `lib/JawnOS/Domain/Characters/semi-realistic/<id>.json` (its art layers
-  under `public/images/characters/<id>/semi-realistic/` for Strawbeery, or
-  the shared cast layers its `href`s point at); Jawn's is
+  under `public/images/characters/<id>/semi-realistic/` for Strawbeery's
+  realistic set, or the shared cast layers its `href`s point at); Jawn's is
   `templates/persona/face_semi_realistic.html.ep`, the raster face that
   shipped as his only face between the repaint and this restore.
+- `realistic` is the most modelled painting tier, in
+  `lib/JawnOS/Domain/Characters/realistic/<id>.json`. Only Strawbeery
+  has a realistic painting so far; everyone else falls back to their
+  semi-realistic painting, and the picker only offers tiers the
+  selected character actually has.
 
 Each data file also carries `frame_inset`: [left, top, right, bottom], the
 transparent padding inside the 200x240 rig as fractions of width/height,
@@ -83,28 +88,24 @@ usual transition. The picker shows a note while Semi-realistic is chosen that
 its paintings are still being made. `guide_character_check.pl <id> --style
 semi-realistic` can render a styled data file for review.
 
-Strawbeery is the first character with a complete semi-realistic set:
-`lib/JawnOS/Domain/Characters/semi-realistic/strawbeery.json` points at
+Strawbeery has all three tiers. Her realistic set,
+`lib/JawnOS/Domain/Characters/realistic/strawbeery.json`, points at
 `public/images/characters/strawbeery/semi-realistic/` (base, sundress,
 festival, iris/lid layers, mouth-open), painted with `qwen-image-3.0-pro`
 (base and open mouth) and `wan2.7-image` (the two outfit layers) from her
 cartoon paintings and the doodle, then split with the cast splitter. Her
-semi-realistic eyes have smaller irises than the cartoon cast, so the iris
+realistic eyes have smaller irises than the cartoon cast, so the iris
 and lid layers are cut tight to the iris and the lens is scaled to the
-smaller mouth. Choosing Semi-realistic shows her in the new set and every
-other character keeps its cartoon art until its turn comes.
+smaller mouth. Her semi-realistic slot holds the cast's raster repaint
+of her (the painting that was her cartoon file until the vector restore).
 
-The two sets are the cast's before-and-after: the vector cartoon rigs
-were the production cast until the painted raster repaint replaced them
-in place, which left the style switch with nothing to switch to for
-anyone but Strawbeery. The vector files are restored as `cartoon` (with
-today's voice and role text kept, and a `frame_inset` measured from each
-body path), and the raster paintings moved under `semi-realistic/`
-unchanged, so Cartoon and Semi-realistic once again draw different
-paintings for the whole cast. Strawbeery follows the same split: her
-cartoon is the restored vector rig, and her semi-realistic slot keeps
-the realistic painting from her pilot set (the raster painting that
-was her cartoon file until this restore is retired to history). Jawn
+The three sets are the cast's before-and-after-and-more: the vector
+cartoon rigs were the production cast until the painted raster repaint
+replaced them in place. The vector files are restored as `cartoon`
+(with today's voice and role text kept, and a `frame_inset` measured
+from each body path), and the raster paintings moved under
+`semi-realistic/` unchanged, so Cartoon and Semi-realistic once again
+draw different paintings for the whole cast. Jawn
 follows the same split - vector face for Cartoon, the raster face for
 Semi-realistic - after generated repaints of his exact logo shape were
 attempted and rejected for reading rigid beside the cartoon (their
