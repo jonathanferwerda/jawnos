@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-16
 
+- v0.1.6199 - downloads: the app release names 0.118.468 (jawnos-app-1466-0.118.468.apk)
 - v0.1.6198 - gtk bubble: Ask hears one-shot, typed asks supersede cleanly, watchdog ends stranded thinking
 - v0.1.6197 - guide panel: a fresh question supersedes in-flight steps (guide_token)
 - v0.1.6196 - downloads: the app release names 0.118.467 (jawnos-app-1465-0.118.467.apk)
