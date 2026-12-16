@@ -75,6 +75,13 @@ eq(sandbox.thejawnBubblePollDisposition({id: 'old'}, false), 'hold', 'the at-loa
 sandbox.thejawnBubbleHoldLine({id: 'old', kind: 'notice', text: 'waiting', ts: 1});
 eq(sandbox.thejawnPendingNotice && sandbox.thejawnPendingNotice.id, 'old', 'the held line waits for the next turn boundary');
 eq(sandbox.thejawnBubbleSpokenId, '', 'holding a line does not speak it');
+sandbox.thejawnBubbleRememberLine({id: 'old', kind: 'agenda', text: 'waiting line', ts: 100});
+eq(sandbox.thejawnBubbleTapLine(), true, 'a tap shows the last Guide line when nothing is newer');
+sandbox.thejawnBubbleLastExchangeAt = 200;
+eq(sandbox.thejawnBubbleTapLine(), false, 'a newer bubble exchange wins over an older line');
+sandbox.thejawnBubbleLastExchangeAt = 0;
+sandbox.thejawnBubbleLastLineText = '';
+eq(sandbox.thejawnBubbleTapLine(), false, 'nothing said yet: the tap falls back to a greeting');
 eq(sandbox.thejawnBubblePollDisposition({id: 'new'}, false), 'show', 'a line arriving after load is spoken and shown');
 eq(sandbox.thejawnBubblePollDisposition({id: 'new'}, true), '', 'an open chat takes no polled line');
 eq(sandbox.thejawnBubblePollDisposition(null, false), '', 'no line, no disposition');

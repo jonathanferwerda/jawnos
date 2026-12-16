@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-16
 
+- v0.1.6136 - thejawn bubble: tapping him shows the last thing said, else a canned greeting
 - v0.1.6135 - circle to look: sloppy rectangles classify, wallpaper survives the wait, keyboard shrinks the glass
 - v0.1.6133 - thejawn bubble: a line waiting at page load is held until the next turn the person starts
 - v0.1.6132 - downloads: the app release names 0.118.451 (jawnos-app-1449-0.118.451.apk)

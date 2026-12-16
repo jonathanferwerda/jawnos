@@ -114,5 +114,8 @@ like($companion, qr{function thejawnBubbleShowAgain}, 'reopening the bubble brin
 like($companion, qr{THEJAWN_BUBBLE_LAST_KEY}, 'the last exchange is kept across a page reload');
 like($companion, qr{thejawnBubbleLastReplyText}, 'his last reply is kept beside the thread');
 like($companion, qr{if \(thejawnBubbleShowAgain\(true\)\)}, 'a tap reopens the conversation before a fresh greeting');
+like($companion, qr{function thejawnBubbleShowLastLine}, 'a tap shows the last thing the Guide said');
+like($companion, qr{function thejawnBubbleTapLine}, 'the last line wins only when newer than the last exchange');
+like($companion, qr{thejawnBubbleRememberLine\(r\.bubble\)}, 'every polled line is remembered for the next tap');
 
 done_testing();

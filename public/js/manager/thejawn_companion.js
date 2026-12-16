@@ -1914,6 +1914,14 @@ var thejawnBubbleChatSeq = 0;
    same conversation back instead of a fresh greeting. The thread above
    carries the words to the Guide; this pair is what the bubble shows. */
 var thejawnBubbleLastReplyText = '';
+var thejawnBubbleLastExchangeAt = 0;
+/* The last Guide line the poll saw, held or shown: tapping him shows this
+   (when it is newer than the last exchange) instead of a canned greeting. */
+var thejawnBubbleLastLineId = '';
+var thejawnBubbleLastLineText = '';
+var thejawnBubbleLastLineKind = '';
+var thejawnBubbleLastLineTs = 0;
+var thejawnBubbleLineTappedId = '';
 var thejawnBubbleLastRestored = false;
 var THEJAWN_BUBBLE_LAST_KEY = 'jawnos.tjawn.bubble.last';
 
@@ -1922,7 +1930,8 @@ function thejawnBubbleRememberLast() {
 		if (typeof localStorage == 'undefined') { return; }
 		localStorage.setItem(THEJAWN_BUBBLE_LAST_KEY, JSON.stringify({
 			you: thejawnBubbleLastSaid(),
-			reply: thejawnBubbleLastReplyText
+			reply: thejawnBubbleLastReplyText,
+			at: thejawnBubbleLastExchangeAt
 		}));
 	} catch (e) { /* private mode etc: in-memory thread still persists */ }
 }
@@ -1937,6 +1946,7 @@ function thejawnBubbleRestoreLast() {
 		if (saved.you && typeof thejawnBubbleThread == 'object' && !thejawnBubbleThread.length) {
 			thejawnBubbleThread.push({ role: 'user', content: String(saved.you) });
 		}
+		thejawnBubbleLastExchangeAt = thejawnCompanionNum(saved.at, 0);
 		if (saved.reply) {
 			thejawnBubbleLastReplyText = String(saved.reply);
 			if (typeof thejawnBubbleThread == 'object' && !thejawnBubbleThread.length) {
@@ -1944,6 +1954,25 @@ function thejawnBubbleRestoreLast() {
 			}
 		}
 	} catch (e) { /* a stale save must not break the bubble */ }
+}
+
+function thejawnBubbleRememberLine(bubble) {
+	if (!bubble) { return; }
+	var text = String(bubble.text || '');
+	if (!text) { return; }
+	thejawnBubbleLastLineId = String(bubble.id || '');
+	thejawnBubbleLastLineText = text;
+	thejawnBubbleLastLineKind = String(bubble.kind || '');
+	thejawnBubbleLastLineTs = thejawnCompanionNum(bubble.ts, 0);
+}
+
+/* Whether a tap should show the last Guide line: there is one, and the
+   person's last bubble exchange is not newer than it. */
+function thejawnBubbleTapLine() {
+	if (!thejawnBubbleLastLineText) { return false; }
+	if (thejawnBubbleLastExchangeAt && thejawnBubbleLastLineTs
+		&& thejawnBubbleLastLineTs < thejawnBubbleLastExchangeAt) { return false; }
+	return true;
 }
 
 /* Clear the in-place chat so the next bubble is an initiative line or a
@@ -2004,6 +2033,7 @@ function thejawnBubbleChatReply(text) {
 	var bubble = thejawnBubbleEl();
 	if (!bubble.length) { return; }
 	thejawnBubbleLastReplyText = String(text || '');
+	thejawnBubbleLastExchangeAt = Date.now();
 	thejawnBubbleRememberLast();
 	var chat = bubble.find('.thejawn_bubble_chat');
 	chat.find('.thejawn_bubble_reply').text(String(text || ''));
@@ -2288,6 +2318,7 @@ function thejawnBubbleShow(bubble, focusInput) {
 	if (thejawnBubbleHiddenId === id) { return; }
 	if (thejawnBubbleShownId === id && !el.attr('hidden')) { return; }
 	thejawnBubbleShownId = id;
+	thejawnBubbleRememberLine(bubble);
 	thejawnBubbleChatClear(el);
 	var kind = String(bubble.kind || 'agenda');
 	el.find('.thejawn_bubble_text').text(String(bubble.text || ''));
@@ -2530,6 +2561,38 @@ function thejawnBubbleShowAgain(focusInput) {
 	return true;
 }
 
+/* A tap shows the last thing the Guide said -- the held at-load line counts
+   -- when there is one newer than the last exchange. Showing it settles the
+   hold: the poll will not park it again for a later turn. */
+function thejawnBubbleShowLastLine(focusInput) {
+	var el = thejawnBubbleEl();
+	if (!el.length || !thejawnBubbleTapLine()) { return false; }
+	thejawnBubbleShownId = thejawnBubbleLastLineId;
+	thejawnBubbleHiddenId = '';
+	thejawnBubbleLineTappedId = thejawnBubbleLastLineId;
+	if (thejawnPendingNotice && thejawnPendingNotice.id === thejawnBubbleLastLineId) {
+		thejawnPendingNotice = null;
+	}
+	thejawnBubbleChatClear(el);
+	var kind = thejawnBubbleLastLineKind || 'agenda';
+	el.find('.thejawn_bubble_text').text(thejawnBubbleLastLineText);
+	el.attr('data-bubble-id', thejawnBubbleLastLineId);
+	el.attr('data-kind', kind);
+	el.attr('data-character', '');
+	var verdicts = (kind === 'rest' || kind === 'agenda');
+	el.find('.thejawn_bubble_more, .thejawn_bubble_less').css('display', verdicts ? '' : 'none');
+	el.removeAttr('hidden');
+	thejawnBubbleGrowInput(el.find('.thejawn_bubble_input').first());
+	thejawnBubblePlace(thejawnCompanionEl());
+	thejawnCompanionRefreshAttentive();
+	thejawnBubbleIdleArm();
+	if (focusInput) {
+		el.find('.thejawn_bubble_input').first().focus();
+		thejawnBubbleSettle();
+	}
+	return true;
+}
+
 function thejawnBubbleToggle() {
 	var el = thejawnBubbleEl();
 	if (el.length && !el.attr('hidden')) {
@@ -2538,6 +2601,7 @@ function thejawnBubbleToggle() {
 		thejawnBubbleHide(true);
 		return;
 	}
+	if (thejawnBubbleShowLastLine(true)) { return; }
 	if (thejawnBubbleShowAgain(true)) { return; }
 	thejawnBubbleShowLocal(thejawnGreetingPick(thejawnCompanionPersonaState()), true);
 }
@@ -2686,6 +2750,8 @@ function thejawnBubbleHoldLine(bubble) {
 	var kind = String(bubble.kind || '');
 	var id = String(bubble.id || '');
 	if (!id || id === thejawnBubbleSpokenId) { return; }
+	/* Already shown on a tap: settling it there ends the hold. */
+	if (id === thejawnBubbleLineTappedId) { return; }
 	if ((kind === 'rest' || kind === 'agenda') && (bubble.voiced === 1 || bubble.voiced === '1')) {
 		thejawnBubbleSpokenId = id;
 		return;
@@ -2714,6 +2780,7 @@ function thejawnBubblePoll() {
 		dataType: 'json',
 		success: function (r) {
 			if (r && r.bubble && !thejawnBubbleCharacterStale(r.bubble, thejawnCompanionCharacterId())) {
+				thejawnBubbleRememberLine(r.bubble);
 				var disposition = thejawnBubblePollDisposition(r.bubble, thejawnBubbleChatOpen);
 				if (disposition === 'show') {
 					thejawnBubbleMaybeSpeak(r.bubble);
