@@ -382,6 +382,47 @@ sub voice_modes {
 	return [ map { { %$_ } } @MODES ];
 }
 
+# The shared companion spec: the canned openers, the wardrobe order and the
+# six size boxes. The WebUI, the desktop widget and the phone overlay all read
+# one of the readings below and keep a same-shaped fallback for the moment
+# before the first fetch lands, so the words and the order live here; a wording
+# or wardrobe change is one edit, not three. `t/1631` fails if a fallback drifts.
+my %COMPANION_GREETINGS = (
+	tired   => [ 'Hey.', 'Hey. Quiet out.', 'Hey. Still here.' ],
+	morning => [ 'Morning!', 'Morning. Good to see you.',
+		'Morning! What are we doing today?', 'Hey, morning.' ],
+	day     => [ 'Hey there.', 'Hey. What is on your mind?', 'Hello!',
+		'Hey there. I am here.', 'Hi - what is on your mind?' ],
+	evening => [ 'Evening!', 'Evening. Good to see you.', 'Hey, evening.' ],
+);
+
+my @COMPANION_OUTFITS = qw(plain sweater doctor cap scarf suit jeans
+	leather_jacket top_hat ballcap toque cowboy_hat hoodie);
+
+# A phone's boxes are one step down from the desktop's, so Medium is the old
+# Small there. Both are CSS pixels (dp), the units the manager page uses.
+my %COMPANION_SIZES = (
+	desktop => { small => [ 56, 67 ], medium => [ 72, 86 ], large => [ 96, 115 ],
+		xl => [ 128, 154 ], gigantic => [ 192, 230 ], humungous => [ 256, 307 ] },
+	mobile  => { small => [ 44, 53 ], medium => [ 56, 67 ], large => [ 72, 86 ],
+		xl => [ 96, 115 ], gigantic => [ 128, 154 ], humungous => [ 160, 192 ] },
+);
+
+sub voice_companion_greetings {
+	return { map { $_ => [ @{ $COMPANION_GREETINGS{$_} } ] } keys %COMPANION_GREETINGS };
+}
+
+sub voice_companion_outfits {
+	return [ @COMPANION_OUTFITS ];
+}
+
+sub voice_companion_sizes {
+	my ($kind) = @_;
+	my $key = (defined $kind && $kind eq 'mobile') ? 'mobile' : 'desktop';
+	my $table = $COMPANION_SIZES{$key};
+	return { map { $_ => [ @{ $table->{$_} } ] } keys %{$table} };
+}
+
 # One context menu for both Jawns: the page companion and the native floating
 # widget render these rows in this order, and each surface maps an `id` to its
 # own action. Keeping the labels and the order here is the whole point -- a
@@ -579,6 +620,11 @@ sub voice_status {
 			inputs => $engine->{'inputs'} || 0,
 			error => defined $engine->{'error'} ? "$engine->{'error'}" : '',
 		},
+		# The companion spec every surface draws from (see voice_companion_*).
+		greetings => voice_companion_greetings(),
+		outfits => voice_companion_outfits(),
+		sizes => voice_companion_sizes('desktop'),
+		sizes_mobile => voice_companion_sizes('mobile'),
 	};
 }
 

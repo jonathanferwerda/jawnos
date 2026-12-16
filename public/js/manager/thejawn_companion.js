@@ -925,26 +925,64 @@ function thejawnGreetingLine(state) {
 /* Canned openers for the moment the bubble is opened by hand. Opening the
    bubble shows one of these at once, locally: no fetch, no model call, no
    waiting on the initiative tick's line. A real pending notice still
-   arrives through the bubble poll and replaces the greeting. The pools
-   mirror GREETINGS in desktop/jawnos_desktop/widget.py and
-   JawnCompanionOverlay.java on Android; keep the three in step. */
+   arrives through the bubble poll and replaces the greeting. The server owns
+   the pools (`Voice.pm` voice_companion_greetings) and the last reading is
+   cached here; the object below is the pre-fetch fallback and t/1631 keeps
+   it in step. */
 var THEJAWN_GREETINGS = {
 	tired: ['Hey.', 'Hey. Quiet out.', 'Hey. Still here.'],
 	morning: ['Morning!', 'Morning. Good to see you.', 'Morning! What are we doing today?', 'Hey, morning.'],
 	day: ['Hey there.', 'Hey. What is on your mind?', 'Hello!', 'Hey there. I am here.', 'Hi - what is on your mind?'],
 	evening: ['Evening!', 'Evening. Good to see you.', 'Hey, evening.']
 };
+var thejawnCompanionGreetings = null;
+var thejawnCompanionSizes = null;
+var thejawnCompanionSizesMobile = null;
 var thejawnGreetingOpenCount = 0;
 var thejawnGreetingLastPick = '';
 
+/* Adopt the server's companion spec (`/manager/sound/wake`): the greeting
+   pools, the wardrobe order and the six size boxes. Each stays local until
+   the first reading lands, so a tap still greets without a fetch. */
+function thejawnCompanionAdoptSpec(reading) {
+	if (!reading || typeof reading !== 'object') { return false; }
+	var changed = false;
+	if (reading.greetings && typeof reading.greetings === 'object') {
+		thejawnCompanionGreetings = reading.greetings;
+		changed = true;
+	}
+	if (reading.outfits && typeof thejawnFaceSetOutfits === 'function'
+			&& thejawnFaceSetOutfits(reading.outfits)) {
+		changed = true;
+	}
+	if (reading.sizes && typeof reading.sizes === 'object') {
+		thejawnCompanionSizes = reading.sizes;
+		changed = true;
+	}
+	if (reading.sizes_mobile && typeof reading.sizes_mobile === 'object') {
+		thejawnCompanionSizesMobile = reading.sizes_mobile;
+		changed = true;
+	}
+	return changed;
+}
+
+function thejawnCompanionGreetingPools() {
+	return (thejawnCompanionGreetings && typeof thejawnCompanionGreetings === 'object')
+		? thejawnCompanionGreetings : THEJAWN_GREETINGS;
+}
+
 function thejawnGreetingPick(state) {
 	state = state || {};
+	var pools = thejawnCompanionGreetingPools();
 	var hour = thejawnCompanionNum(state.hour, new Date().getHours());
 	var mood = String(state.mood || 'calm').toLowerCase();
-	var pool = (mood === 'tired' || hour < 5) ? THEJAWN_GREETINGS.tired
-		: hour < 12 ? THEJAWN_GREETINGS.morning
-		: hour < 18 ? THEJAWN_GREETINGS.day
-		: THEJAWN_GREETINGS.evening;
+	var pool = (mood === 'tired' || hour < 5) ? pools.tired
+		: hour < 12 ? pools.morning
+		: hour < 18 ? pools.day
+		: pools.evening;
+	if (!pool || typeof pool.length !== 'number' || !pool.length) {
+		return thejawnGreetingLine(state);
+	}
 	thejawnGreetingOpenCount += 1;
 	var seed = Math.abs(Math.floor(thejawnCompanionNum(state.daySeed, 0)))
 		+ Math.floor(hour) + thejawnGreetingOpenCount;
@@ -979,7 +1017,9 @@ var THEJAWN_COMPANION_SIZES_COMPACT = {
 
 function thejawnCompanionSizePx(size, compact) {
 	var key = String(size || 'medium').toLowerCase();
-	var table = compact ? THEJAWN_COMPANION_SIZES_COMPACT : THEJAWN_COMPANION_SIZES;
+	var table = compact
+		? (thejawnCompanionSizesMobile || THEJAWN_COMPANION_SIZES_COMPACT)
+		: (thejawnCompanionSizes || THEJAWN_COMPANION_SIZES);
 	var dims = table[key] || table.medium;
 	return { w: dims[0], h: dims[1] };
 }
@@ -5179,6 +5219,7 @@ function thejawnVoiceWidgetStartWatch() {
 	clearTimeout(thejawnVoiceWidgetStartTimer);
 	thejawnVoiceWidgetStartTimer = setTimeout(function () {
 		$.get('/manager/sound/wake', function (w) {
+			thejawnCompanionAdoptSpec(w);
 			var now = thejawnCompanionEl();
 			if (!now.length || now.attr('data-voice-native') === '1') {
 				thejawnVoiceWidgetStartTimer = null;
@@ -5207,6 +5248,7 @@ function thejawnVoiceNativeWatch() {
 		var current = thejawnCompanionEl();
 		if (!current.length || current.attr('data-voice-native') !== '1') { return; }
 		$.get('/manager/sound/wake', function (w) {
+			thejawnCompanionAdoptSpec(w);
 			var now = thejawnCompanionEl();
 			if (!now.length || now.attr('data-voice-native') !== '1') { return; }
 			if (w && w.surface) {
@@ -5254,6 +5296,7 @@ $(function () {
 		return;
 	}
 	$.get('/manager/sound/wake', function (w) {
+		thejawnCompanionAdoptSpec(w);
 		if (w && w.widget_running) {
 			thejawnVoiceAdoptNative();
 			return;

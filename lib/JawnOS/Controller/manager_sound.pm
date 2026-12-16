@@ -568,14 +568,13 @@ sub companion_overlay_reading {
 	my $frame_inset = eval { &subs::guide_character_frame_inset($character) };
 	my $shuffle_minutes = eval { &subs::guide_character_shuffle_minutes() } || 720;
 
-	# The phone draws him one step down from the desktop: Medium is the old
-	# Small. These are CSS pixels (dp), the same units the manager page uses.
-	my %dims = (&subs::device_setter() eq 'mobile')
-		? (small => [44, 53], medium => [56, 67], large => [72, 86], xl => [96, 115],
-			gigantic => [128, 154], humungous => [160, 192])
-		: (small => [56, 67], medium => [72, 86], large => [96, 115], xl => [128, 154],
-			gigantic => [192, 230], humungous => [256, 307]);
-	my $dim = $dims{$size} || $dims{'medium'};
+	# The same six size boxes the page companion draws; the phone's are one
+	# step down from the desktop's. `Voice.pm` owns both tables, so the
+	# overlay and the page cannot disagree about how big Medium is.
+	my $mobile = (&subs::device_setter() eq 'mobile') ? 1 : 0;
+	my $sizes = eval { JawnOS::Domain::Voice::voice_companion_sizes($mobile ? 'mobile' : 'desktop') }
+		|| { small => [56,67], medium => [72,86], large => [96,115], xl => [128,154], gigantic => [192,230], humungous => [256,307] };
+	my $dim = $sizes->{$size} || $sizes->{'medium'};
 
 	return {
 		ok => 1,
@@ -590,6 +589,9 @@ sub companion_overlay_reading {
 		data => $data,
 		frame_inset => $frame_inset,
 		shuffle_minutes => $shuffle_minutes,
+		sizes => $sizes,
+		greetings => eval { JawnOS::Domain::Voice::voice_companion_greetings() } || {},
+		outfits => eval { JawnOS::Domain::Voice::voice_companion_outfits() } || [],
 	};
 }
 

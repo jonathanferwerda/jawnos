@@ -74,6 +74,15 @@ the painted character can stand right at a screen edge with the box and its
 listening ring hanging off the glass. Re-measure with ImageMagick
 (`identify -format '%wx%h %@'`) when repainting a character.
 
+The companion's words and wardrobe are server-owned too: `Voice.pm`
+`voice_companion_greetings`, `voice_companion_outfits` and
+`voice_companion_sizes` are the one spec the WebUI, the phone overlay and the
+GTK widget adopt from the wake readings (`/manager/sound/wake` and
+`/manager/sound/wake/companion?state=1`). Each client keeps a same-shaped
+pre-fetch fallback so a tap or a resize never waits on a fetch, and `t/1631`
+fails if a fallback drifts from the server's table. Android's native greeting
+copy lives in its own repository and adopts the same fields on its next build.
+
 `guide_character_data($id, $style)` and `guide_character_partial($id, $style)`
 take the style, defaulting to the house setting, so every surface that draws
 the Guide (Intelligence's pill portrait and stage face, the manager page companion,

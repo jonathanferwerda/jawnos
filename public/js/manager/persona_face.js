@@ -126,6 +126,22 @@ var THEJAWN_FACE_PRESETS = {
    beneath. */
 var THEJAWN_OUTFITS = ['plain', 'sweater', 'doctor', 'cap', 'scarf', 'suit', 'jeans', 'leather_jacket', 'top_hat', 'ballcap', 'toque', 'cowboy_hat', 'hoodie'];
 
+/* Adopt the server's wardrobe order (`Voice.pm` voice_companion_outfits), so
+   a change lands without editing this file. The list above is the pre-fetch
+   fallback; t/1631 fails if the two drift apart. */
+function thejawnFaceSetOutfits(list) {
+	if (!list || typeof list.length !== 'number' || !list.length) { return false; }
+	var clean = [];
+	for (var i = 0; i < list.length; i++) {
+		var name = String(list[i]).replace(/^\s+|\s+$/g, '');
+		if (name) { clean.push(name); }
+	}
+	if (!clean.length) { return false; }
+	if (clean.join('|') === THEJAWN_OUTFITS.join('|')) { return false; }
+	THEJAWN_OUTFITS = clean;
+	return true;
+}
+
 /* Accessories that belong to one outfit rather than every day. The apply step
    shows these until a caller passes an accessory list of its own. */
 var THEJAWN_OUTFIT_ACCESSORIES = {

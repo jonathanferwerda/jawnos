@@ -54,8 +54,10 @@ FACE_W = 104
 FACE_H = 125
 MARGIN = 18
 
-# The Intelligence Guide pill's sizes, in its words; the menu's Size rows and
-# the page companion read the same setting.
+# The Intelligence Guide pill's sizes, in its words; the menu rows and the
+# page companion read the same setting. The boxes themselves arrive on the
+# wake reading (`Voice.pm` voice_companion_sizes); SIZE_DIMS is the pre-fetch
+# copy and t/1631 keeps it in step.
 SIZE_LABELS = {
     "small": "Small",
     "medium": "Medium",
@@ -66,8 +68,9 @@ SIZE_LABELS = {
 }
 
 # The desktop box for each size, the companion reading's non-mobile table;
-# the widget re-renders his pixbufs at these dimensions when the size the
-# house holds changes (Guide pill, page menu or this menu).
+# the server owns it now (SIZE_DIMS is the pre-fetch copy, t/1631 keeps it in
+# step). The widget re-renders his pixbufs at these dimensions when the size
+# the house holds changes (Guide pill, page menu or this menu).
 SIZE_DIMS = {
     "small": (56, 67),
     "medium": (72, 86),
@@ -77,14 +80,16 @@ SIZE_DIMS = {
     "humungous": (256, 307),
 }
 
-# Same order as persona_face.js; one outfit a day, like the web companion.
+# Same order as persona_face.js and Voice.pm voice_companion_outfits; one
+# outfit a day, like the web companion. The wake reading replaces it, and
+# this is the pre-fetch fallback (t/1631 keeps the copies in step).
 OUTFITS = ["plain", "sweater", "doctor", "cap", "scarf", "suit", "jeans",
            "leather_jacket", "top_hat", "ballcap", "toque", "cowboy_hat",
            "hoodie"]
 
-# Canned openers for the chat bubble, by hour of day. Mirrors
-# THEJAWN_GREETINGS in public/js/manager/thejawn_companion.js and the
-# Android overlay's GREETINGS; keep the three in step.
+# Canned openers for the chat bubble, by hour of day. The server owns the
+# pools (Voice.pm voice_companion_greetings) and the wake reading replaces
+# these; this is the pre-fetch fallback (t/1631 keeps the copies in step).
 GREETINGS = {
     "tired": ["Hey.", "Hey. Quiet out.", "Hey. Still here."],
     "morning": ["Morning!", "Morning. Good to see you.",
@@ -213,13 +218,19 @@ def day_index():
                                  tzinfo=datetime.timezone.utc).timestamp() // 86400)
 
 
-def svg_outfits(svg):
-    """The wardrobe the face itself names; Jawn's template omits data-outfits."""
+def svg_outfits(svg, fallback=None):
+    """The wardrobe the face itself names; Jawn's template omits data-outfits.
+
+    ``fallback`` is the server's wardrobe order (the wake reading) when it has
+    landed; the module constant is the pre-fetch copy.
+    """
     match = re.search(r'<svg[^>]*\bdata-outfits="([^"]*)"', str(svg or ""))
     if match:
         names = [name.strip() for name in match.group(1).split(",") if name.strip()]
         if names:
             return names
+    if fallback:
+        return list(fallback)
     return OUTFITS
 
 
@@ -725,6 +736,12 @@ class FloatingJawn:
         self.displaced_from = None
         self.greeting_count = 0
         self.greeting_last = ""
+        # The shared companion spec arrives on the wake reading; until the
+        # first one lands these stay None and the module fallbacks below are
+        # used, so a tap or a redraw never waits on a fetch.
+        self.greetings = None
+        self.outfits = None
+        self.sizes = None
         self.avoid_timer = 0
         self.raise_timer = 0
         self.blocked_since = 0.0
@@ -1265,7 +1282,7 @@ class FloatingJawn:
         if not self.svg_text:
             return False
         try:
-            outfits = svg_outfits(self.svg_text)
+            outfits = svg_outfits(self.svg_text, self.outfits)
             if self.outfit not in outfits:
                 self.outfit = outfits[day_index() % len(outfits)]
             if face_cairo is not None:
@@ -1315,10 +1332,20 @@ class FloatingJawn:
     def _apply_size(self, size):
         """Draw him at the house size: re-render the poses at the new box,
         keep the spot, and clamp him back inside the glass."""
-        if size not in SIZE_DIMS:
+        # The wake reading carries the server's six boxes; SIZE_DIMS is the
+        # pre-fetch copy (t/1631 keeps the two in step).
+        dims = dict(SIZE_DIMS)
+        if isinstance(self.sizes, dict):
+            for key, value in self.sizes.items():
+                if isinstance(value, (list, tuple)) and len(value) >= 2:
+                    try:
+                        dims[str(key)] = (int(value[0]), int(value[1]))
+                    except (TypeError, ValueError):
+                        continue
+        if size not in dims:
             return
         self.size = size
-        width, height = SIZE_DIMS[size]
+        width, height = dims[size]
         if (width, height) == (self.face_w, self.face_h):
             return
         self.face_w, self.face_h = width, height
@@ -2531,20 +2558,19 @@ class FloatingJawn:
     def _greeting_line(self):
         """A canned opener for the chat bubble, chosen locally by the hour.
 
-        Opening the bubble never asks the model for these words: the pool
-        mirrors THEJAWN_GREETINGS in thejawn_companion.js and the Android
-        overlay's GREETINGS. Keep the three in step. No repeat back to back.
+        Opening the bubble never asks the model for these words. The server
+        owns the pools (Voice.pm voice_companion_greetings) and this uses the
+        last wake reading; GREETINGS is the pre-fetch fallback (t/1631 keeps
+        the two in step). No repeat back to back.
         """
         import datetime
         hour = datetime.datetime.now().hour
-        if hour < 5:
-            pool = GREETINGS["tired"]
-        elif hour < 12:
-            pool = GREETINGS["morning"]
-        elif hour < 18:
-            pool = GREETINGS["day"]
-        else:
-            pool = GREETINGS["evening"]
+        key = ("tired" if hour < 5 else "morning" if hour < 12
+               else "day" if hour < 18 else "evening")
+        pools = self.greetings if isinstance(self.greetings, dict) else {}
+        pool = pools.get(key)
+        if not isinstance(pool, list) or not pool:
+            pool = GREETINGS[key]
         self.greeting_count += 1
         text = pool[(hour + self.greeting_count) % len(pool)]
         if text == self.greeting_last and len(pool) > 1:
@@ -2588,7 +2614,7 @@ class FloatingJawn:
         return False
 
     def _next_outfit(self):
-        outfits = svg_outfits(self.svg_text) or OUTFITS
+        outfits = svg_outfits(self.svg_text, self.outfits) or OUTFITS
         if self.outfit in outfits:
             index = (outfits.index(self.outfit) + 1) % len(outfits)
         else:
@@ -3111,6 +3137,15 @@ class FloatingJawn:
     def _apply(self, data):
         if not isinstance(data, dict):
             return False
+        # The server owns the shared companion spec (greetings, wardrobe,
+        # size boxes); keep the last reading so a greeting or a resize never
+        # waits on a fetch. The module constants stay the pre-fetch fallback.
+        if isinstance(data.get("greetings"), dict):
+            self.greetings = data["greetings"]
+        if isinstance(data.get("outfits"), list) and data["outfits"]:
+            self.outfits = [str(n) for n in data["outfits"] if str(n)]
+        if isinstance(data.get("sizes"), dict):
+            self.sizes = data["sizes"]
         listening = bool(data.get("listening"))
         capturing = bool(data.get("capturing"))
         busy = bool(data.get("busy"))

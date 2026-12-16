@@ -506,6 +506,9 @@ function thejawnOverlayStateTick() {
 		.then(function (r) { return r.json(); })
 		.then(function (state) {
 			if (!state || typeof state !== 'object') { return; }
+			if (state.outfits && typeof thejawnFaceSetOutfits === 'function') {
+				thejawnFaceSetOutfits(state.outfits);
+			}
 			var key = [state.version || '', state.on ? 1 : 0, state.character, state.size, state.status, state.mood].join('|');
 			if (!thejawnOverlayStateKey) { thejawnOverlayStateKey = key; return; }
 			if (key === thejawnOverlayStateKey) { return; }
