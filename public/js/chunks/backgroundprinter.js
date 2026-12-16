@@ -86,9 +86,52 @@ function backgroundToneProbe(source, img) {
 	} catch (e) {}
 }
 
+/* The backdrop canvas belongs to the body, not to #everything (its
+   grandparent) and not to #browser: either container being hidden or
+   restyled must not take the wallpaper with it. Move it to the top level
+   once, ahead of #everything, on first paint. */
+function backgroundCanvasTopLevel(canvas) {
+	try {
+		if (!canvas || !document.body || canvas.parentNode === document.body) { return; }
+		if (typeof document.body.insertBefore === 'function') {
+			var host = document.getElementById('everything');
+			if (host && host.parentNode === document.body) {
+				document.body.insertBefore(canvas, host);
+				return;
+			}
+		}
+		if (typeof document.body.appendChild === 'function') { document.body.appendChild(canvas); }
+	} catch (e) {}
+}
+
+/* Self-healing: a poll can hide #background or clear its backing store
+   after the last repaint, and nothing would bring the picture back until
+   reload. While a picture is remembered, check every few seconds that the
+   canvas is shown, top-level and sized, and repaint it if not. */
+var backgroundWatchdogTimer = null;
+function backgroundWatchdog() {
+	try {
+		if (!backgroundLastPictureAppts) { return; }
+		var canvas = document.getElementById('background');
+		if (!canvas) { return; }
+		var lost = !canvas.width || !canvas.height;
+		if (typeof window !== 'undefined' && window.getComputedStyle && canvas.parentNode) {
+			var style = window.getComputedStyle(canvas);
+			if (style && (style.display === 'none' || style.visibility === 'hidden')) { lost = true; }
+		}
+		if (!lost && canvas.parentNode !== document.body) { lost = true; }
+		if (lost) { backgroundPrinterRefresh(); }
+	} catch (e) {}
+}
+function backgroundWatchdogStart() {
+	if (backgroundWatchdogTimer || typeof setInterval !== 'function') { return; }
+	backgroundWatchdogTimer = setInterval(backgroundWatchdog, 5000);
+}
+
 function backgroundPrinter(appts,respons) {
 	backgroundLastAppts = appts; backgroundLastRespons = respons;
 	canvas = document.getElementById('background');
+	backgroundCanvasTopLevel(canvas);
 	var ctx = canvas.getContext('2d');
 	var specs = appts['__specs'] || {};
 	// A press on a Display tile paints at once, but an appointment poll already
@@ -111,6 +154,7 @@ function backgroundPrinter(appts,respons) {
 	if (source && source.url) {
 		backgroundLastPictureAppts = appts;
 		backgroundLastPictureRespons = respons;
+		backgroundWatchdogStart();
 	}
 	// Publish the backdrop's light/dark tone before anything measures or draws, so
 	// the printers (which run before this file on a full pass) and the next pass
@@ -318,6 +362,7 @@ if (typeof jawnosChunkRegister === 'function') {
 				},
 				destroy: function () {
 					if (jawnosCanvasResizeTimer) { clearTimeout(jawnosCanvasResizeTimer); jawnosCanvasResizeTimer = 0; }
+					if (backgroundWatchdogTimer && typeof clearInterval === 'function') { clearInterval(backgroundWatchdogTimer); backgroundWatchdogTimer = null; }
 					jawnos_canvas_ctx = null;
 				}
 			};

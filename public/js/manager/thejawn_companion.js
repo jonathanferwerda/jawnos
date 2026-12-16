@@ -1299,6 +1299,10 @@ function thejawnCompanionKeepVisible(el) {
 	var pad = 8;
 	var safeTop = view.top + pad;
 	var safeBottom = view.top + view.h - pad;
+	/* The in-app dock does not shrink the visual viewport, so its top edge
+	   is a floor of its own: he never overlaps the keys. */
+	var dockTop = thejawnCompanionDockTop();
+	if (dockTop) { safeBottom = Math.min(safeBottom, dockTop - pad); }
 	/* Judge the visible figure, not the box: padding may hang off the band. */
 	var over = thejawnCompanionFrameOver(el.attr('data-frame-inset'), rect.width, rect.height);
 	var visTop = rect.top + over.top, visBottom = rect.bottom - over.bottom;
@@ -1345,11 +1349,33 @@ function thejawnCompanionTextInputFocused() {
 	return !(typeof $ !== 'undefined' && $(a).closest('#thejawn_companion').length);
 }
 
+/* The top edge of the in-app soft keyboard dock while it is up, or null.
+   The dock is page furniture, so the visual viewport does not shrink for
+   it: it has to be asked for directly. */
+function thejawnCompanionDockTop() {
+	try {
+		if (typeof document === 'undefined' || !document.querySelector) { return null; }
+		if (typeof window === 'undefined' || !window.getComputedStyle) { return null; }
+		var dock = document.querySelector('#jawn_soft_keyboard');
+		if (!dock || !dock.getBoundingClientRect) { return null; }
+		if (dock.hidden || dock.getAttribute && dock.getAttribute('aria-hidden') === 'true') { return null; }
+		var style = window.getComputedStyle(dock);
+		if (style && (style.display === 'none' || style.visibility === 'hidden')) { return null; }
+		var rect = dock.getBoundingClientRect();
+		if (!rect || rect.height <= 2 || rect.top <= 0) { return null; }
+		return rect.top;
+	} catch (err) { return null; }
+}
+
 function thejawnCompanionDodgeKeyboard() {
 	if (thejawnCompanionHeld()) { return false; }
-	if (thejawnCompanionCanHover()) { return false; }
+	var dockTop = thejawnCompanionDockTop();
+	/* Hover-capable devices (a laptop with the in-app dock) still dodge for
+	   a dock that is actually up; the hover exemption is only for a native
+	   keyboard no dock reports. */
+	if (!dockTop && thejawnCompanionCanHover()) { return false; }
 	if (thejawnCompanionHideState) { return false; }
-	if (!thejawnCompanionTextInputFocused()) { return false; }
+	if (!dockTop && !thejawnCompanionTextInputFocused()) { return false; }
 	if (thejawnCompanionDodgeFrom) { return false; }
 	var el = thejawnCompanionEl();
 	if (!el.length || !el[0] || el[0].style.display === 'none') { return false; }
@@ -1361,15 +1387,7 @@ function thejawnCompanionDodgeKeyboard() {
 	var elH = el.outerHeight() || 86;
 	var layoutH = (typeof window !== 'undefined' && window.innerHeight) ? window.innerHeight : view.h;
 	var parkTop = null;
-	var dock = (typeof document !== 'undefined' && document.querySelector) ? document.querySelector('#jawn_soft_keyboard') : null;
-	if (dock && dock.getBoundingClientRect && typeof window !== 'undefined' && window.getComputedStyle) {
-		var dockStyle = window.getComputedStyle(dock);
-		var dockRect = dock.getBoundingClientRect();
-		if (dockStyle && dockStyle.display !== 'none' && dockStyle.visibility !== 'hidden'
-			&& dockRect && dockRect.height > 2 && dockRect.top > 0) {
-			parkTop = dockRect.top - elH - 8;
-		}
-	}
+	if (dockTop) { parkTop = dockTop - elH - 8; }
 	if (parkTop === null && view.h < layoutH - 120) {
 		parkTop = view.top + view.h - elH - 8;
 	}
@@ -1393,12 +1411,10 @@ function thejawnCompanionUndodgeKeyboard() {
 	if (!thejawnCompanionDodgeFrom) { return false; }
 	if (thejawnCompanionHideState) { return false; }
 	if (thejawnCompanionTextInputFocused()) { return false; }
-	/* A browser that resizes the visual viewport for the keyboard still reports
-	   the short pane while it animates closed; keep the dodged spot until it is
-	   back. */
-	var view = thejawnCompanionVisualViewport();
-	var layoutH = (typeof window !== 'undefined' && window.innerHeight) ? window.innerHeight : view.h;
-	if (view.h < layoutH - 120) { return false; }
+	/* While the dock is up he stays dodged. A native keyboard shrinking the
+	   visual viewport does not block the return: the spot is chosen inside
+	   the glass (the visual viewport), so he lands clear of the keys. */
+	if (thejawnCompanionDockTop()) { return false; }
 	var el = thejawnCompanionEl();
 	if (!el.length || !el[0]) { return false; }
 	var from = thejawnCompanionDodgeFrom;
@@ -1431,17 +1447,37 @@ function thejawnCompanionUndodgeKeyboard() {
 	return true;
 }
 
+var thejawnCompanionDockWatcher = null;
+var thejawnCompanionDodgeTimer2 = null;
+function thejawnCompanionWatchDock() {
+	if (thejawnCompanionDockWatcher || typeof MutationObserver === 'undefined') { return; }
+	if (typeof document === 'undefined' || !document.querySelector) { return; }
+	var dock = document.querySelector('#jawn_soft_keyboard');
+	if (!dock) { return; }
+	thejawnCompanionDockWatcher = new MutationObserver(function () {
+		thejawnCompanionScheduleDodge();
+	});
+	thejawnCompanionDockWatcher.observe(dock, { attributes: true, attributeFilter: ['hidden', 'aria-hidden', 'class', 'style'] });
+}
+
 function thejawnCompanionScheduleDodge() {
+	thejawnCompanionWatchDock();
 	clearTimeout(thejawnCompanionDodgeTimer);
+	clearTimeout(thejawnCompanionDodgeTimer2);
 	/* The bubble's own input settles above the keyboard by itself; do not undo
 	   the dodge underneath it. */
 	var active = (typeof document !== 'undefined') ? document.activeElement : null;
 	if (active && typeof $ !== 'undefined' && $(active).closest('#thejawn_companion').length) { return; }
-	thejawnCompanionDodgeTimer = setTimeout(function () {
+	var attempt = function () {
 		thejawnCompanionDodgeTimer = null;
-		if (thejawnCompanionTextInputFocused()) { thejawnCompanionDodgeKeyboard(); }
+		thejawnCompanionDodgeTimer2 = null;
+		if (thejawnCompanionDockTop() || thejawnCompanionTextInputFocused()) { thejawnCompanionDodgeKeyboard(); }
 		else { thejawnCompanionUndodgeKeyboard(); }
-	}, 300);
+	};
+	/* The dock animates up after focus; a second attempt once it has landed
+	   catches the height the first beat measured mid-animation. */
+	thejawnCompanionDodgeTimer = setTimeout(attempt, 300);
+	thejawnCompanionDodgeTimer2 = setTimeout(attempt, 1000);
 }
 
 /* Mount the face rig once. persona_face.js is core now, so this is normally
@@ -2215,6 +2251,14 @@ function thejawnBubblePlace(el) {
 	var bubble = el.find('.thejawn_bubble');
 	if (!bubble.length || bubble.attr('hidden')) { return; }
 	var view = thejawnCompanionVisualViewport();
+	/* The in-app keyboard dock covers the foot of the glass without
+	   shrinking the visual viewport; the bubble (and its input) must be
+	   placed against the dock's top edge, not the viewport's foot. */
+	var dockTop = thejawnCompanionDockTop();
+	if (dockTop) {
+		view = { w: view.w, h: Math.max(80, Math.min(view.h, dockTop - view.top)),
+			top: view.top, left: view.left };
+	}
 	var rect = el[0].getBoundingClientRect();
 	var obstacles = (typeof thejawnCompanionObstacles == 'function') ? thejawnCompanionObstacles(thejawnCompanionSearchOpen()) : { controls: [] };
 	var controls = [];

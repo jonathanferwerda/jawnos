@@ -45,6 +45,9 @@ cmp_ok($result->{'refresh_after_poll_redraws'}, '>', 0,
 	'a wallpaper-less poll during the wait does not strand the picture: the repaint draws it again');
 is($result->{'last_src'}, '/held.jpg', 'and it repaints the last picture, not the empty poll payload');
 is($result->{'toggle_after_refresh'}, 'on', 'and the background_images toggle is restored so polls stop hiding the canvas');
+ok($result->{'moved_top'}, 'the backdrop canvas is moved to the top level, out of any container that can hide it');
+cmp_ok($result->{'watchdog_redraws'}, '>', 0,
+	'a lost backing store is repainted by the watchdog without waiting for a poll or a reload');
 is($result->{'tone'}, 'dark', 'a pick that names its tone publishes it for the printers');
 is($result->{'window_tone'}, 'dark', 'and on the window global canvas text reads');
 

@@ -26,7 +26,17 @@ function jq(sel) {
 	if (sel === windowRef) { return { height: () => 300 }; }
 	return { show() {}, width: () => 400, height: () => 300, css() {} };
 }
-const document = { getElementById() { return canvas; } };
+let watchdogFn = null;
+let movedTop = false;
+const bodyFake = {
+	insertBefore(c, h) { movedTop = true; c.parentNode = bodyFake; },
+	appendChild(c) { movedTop = true; c.parentNode = bodyFake; }
+};
+const everythingFake = { parentNode: bodyFake };
+const document = {
+	body: bodyFake,
+	getElementById(id) { return id === 'everything' ? everythingFake : canvas; }
+};
 let storedToggle = null;
 const localStorage = { getItem() { return '1'; }, setItem(k, v) { if (k === 'background_images') { storedToggle = v; } } };
 function ImageFake() {
@@ -42,6 +52,7 @@ function ImageFake() {
 const sandbox = {
 	window: windowRef, document, $: jq, localStorage, Image: ImageFake,
 	headerPrinter() {}, clotheslineHanger() {},
+	setInterval(fn, ms) { watchdogFn = fn; return 7; }, clearInterval() {},
 	console, Math, Date, isFinite, Number, String, Object, Array
 };
 vm.createContext(sandbox);
@@ -84,6 +95,12 @@ const d_after_poll = draws;
 const refreshed_after_poll = sandbox.backgroundPrinterRefresh();
 const refresh_after_poll_redraws = draws - d_after_poll;
 const last_src = sources.length ? sources[sources.length - 1] : null;
+// The backing store is lost again after the repaint (a later poll cleared
+// it): the watchdog must bring the picture back on its own.
+canvas.width = 0; canvas.height = 0;
+const d_before_watchdog = draws;
+if (watchdogFn) { watchdogFn(); }
+const watchdog_redraws = draws - d_before_watchdog;
 console.log(JSON.stringify({
 	c1, d1, c2, d2, c3: clears, d3: draws, held_src,
 	held_value: held_payload.__specs.wallpaper.value,
@@ -91,6 +108,7 @@ console.log(JSON.stringify({
 	css_height: canvas.style.height,
 	cleared_redraws, refreshed, refresh_redraws,
 	refreshed_after_poll, refresh_after_poll_redraws, last_src,
+	moved_top: movedTop, watchdog_redraws,
 	toggle_after_refresh: storedToggle,
 	tone: tone_before_poll,
 	window_tone: window_tone_before_poll
