@@ -253,7 +253,10 @@ function travelMapEngine(win) {
 		lon: saved.lon,
 		z: (typeof saved.z === 'number') ? saved.z : 16,
 		width: function() { return travelCanvas(w).parent().width() || 640; },
-		height: function() { return Math.max(240, Math.round($(window).height() * 0.6)); },
+		height: function() {
+			var wrap = travelPick(w, '#travel_map_wrap')[0] || null;
+			return Math.max(220, Math.round(wrap ? wrap.clientHeight : ($(window).height() * 0.6)));
+		},
 		// The house's own vector basemap shares this chunk's loader, style and
 		// archive-header reader rather than installing a second copy. The engine
 		// owns the view; MapLibre is only the ground underneath it.

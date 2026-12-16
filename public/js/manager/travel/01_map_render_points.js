@@ -1,3 +1,52 @@
+// The map's height is the window's, not the viewport's. A phone's Travel
+// window is shorter than 70vh, so the canvas ran past the visible bottom and
+// the zoom and scale controls sat where no finger could scroll to them. The
+// scroller is the window's own viewport: measure the map's offset inside it
+// and keep the map to the room that is actually left.
+function travelMapFitHeight(win) {
+	var w = travelWindowBind(win);
+	var scroller = travelPick(w, '#travel')[0] || null;
+	var wrap = travelPick(w, '#travel_map_wrap')[0] || null;
+	if (!scroller || !wrap) { return 0; }
+	var scrollerRect = scroller.getBoundingClientRect();
+	var wrapRect = wrap.getBoundingClientRect();
+	// the offset in the scroller's content, so scrolling does not change the fit
+	var top = wrapRect.top - scrollerRect.top + scroller.scrollTop;
+	var visible = Math.min(scroller.clientHeight, Math.max(0, window.innerHeight - scrollerRect.top));
+	return Math.max(220, Math.round(visible - top - 8));
+}
+
+function travelMapFit(win) {
+	var w = travelWindowBind(win);
+	var wrap = travelPick(w, '#travel_map_wrap')[0] || null;
+	var canvas = travelCanvas(w)[0] || null;
+	if (!wrap) { return 0; }
+	var height = travelMapFitHeight(w);
+	if (!(height > 0)) { return 0; }
+	if (wrap.getAttribute('data-fit') !== String(height)) {
+		wrap.setAttribute('data-fit', String(height));
+		wrap.style.height = height + 'px';
+	}
+	if (canvas) { canvas.style.height = '100%'; }
+	return height;
+}
+
+// The toolbar can fold and the nearby strip can appear after the map is drawn;
+// both move the map's top, and a window resize moves its bottom.
+function travelMapFitWatch(win) {
+	var w = travelWindowBind(win);
+	var st = travelState(w);
+	if (!st || st.fitObserver || typeof ResizeObserver != 'function') { return; }
+	var targets = [travelPick(w, '#travel')[0], travelPick(w, '#travel_toolbar')[0], travelPick(w, '#travel_near')[0]];
+	targets = $.grep(targets, function(el) { return !!el; });
+	if (!targets.length) { return; }
+	st.fitObserver = new ResizeObserver(function() {
+		travelMapFit(w);
+		if (st.map && typeof st.map.draw === 'function') { st.map.draw(); }
+	});
+	$.each(targets, function(i, el) { st.fitObserver.observe(el); });
+}
+
 function travelMapRender(response, win) {
 	if (!window.jawnosMap) { return; }
 	var w = travelWindowBind(win);
@@ -112,6 +161,8 @@ function travelMapRender(response, win) {
 		if ($('.wind[app="travel"]').length <= 1) { travelFramed = true; }
 	}
 	travelPlatesLoad(w);
+	travelMapFit(w);
+	travelMapFitWatch(w);
 	engine.draw();
 }
 
@@ -308,3 +359,16 @@ $(document).on('click', '.delete_location', function() {
 	}
 });
 
+// The fit observer watches the window it was opened in. The shell's app
+// teardown registry lets the chunk let go of it without the shell naming an
+// app symbol; a window still on the page keeps its observer.
+if (window.jawnosAppTeardown) {
+	jawnosAppTeardown.travel = function() {
+		$.each(travelWindows, function(id, st) {
+			if (!st || !st.fitObserver) { return; }
+			if (document.getElementById(id)) { return; }
+			try { st.fitObserver.disconnect(); } catch (e) {}
+			st.fitObserver = null;
+		});
+	};
+}

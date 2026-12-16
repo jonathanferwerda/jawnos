@@ -40,6 +40,15 @@ like($part, qr/heading_source === 'bridge'/, 'a bridge reading is kept apart fro
 like($part, qr/heading_source === 'relative' \? '~' : ''/, 'a relative heading is marked, not passed off as north');
 like($part, qr/travelCompassT\('No compass'\)/, 'an absent compass says so');
 like($part, qr/travelCompassT\('Tap for compass'\)/, 'and a press-gated one asks for the tap');
+like($part, qr/window\.JawnSensors/, 'the app bridge is the first choice');
+like($part, qr/JawnSensors\.available\(\)/, 'a machine without a rotation vector is asked');
+like($part, qr/JawnSensors\.start\(\)/, 'the native listener starts with the map');
+like($part, qr/JawnSensors\.stop\(\)/, 'and stops with it');
+like($part, qr/JawnSensors\.heading\(\)/, 'the frame reads the latest heading');
+like($part, qr/requestAnimationFrame\(travelCompassNativeFrame\)/, 'the native reading runs on the frame');
+like($part, qr/heading_source: 'native'/, 'a native reading names its source');
+like($part, qr/function travelCompassHide\(\)/, 'a missing compass has a hide');
+like($part, qr/this\.style\.display = 'none'/, 'which takes the rose off the map');
 like($part, qr/setInterval\(travelCompassTick, 150\)/, 'the bridge is asked several times a second');
 like($part, qr/find\('\.travel_compass_needle'\)\.css\('transform', 'rotate\('/, 'the needle turns to the heading');
 

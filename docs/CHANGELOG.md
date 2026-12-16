@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-16
 
+- v0.1.6270 - travel: native heading, a hidden missing compass, and a map that fits
 - v0.1.6269 - downloads: the app release names 0.118.492 (jawnos-app-1490-0.118.492.apk)
 - v0.1.6268 - watchdog: bound the health probe so a stalled TLS read cannot freeze the master
 - v0.1.6267 - downloads: the app release names 0.118.491 (jawnos-app-1489-0.118.491.apk)
