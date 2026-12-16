@@ -167,6 +167,10 @@ sub headless_navigation {
 			my $usable = $has_gps && $loc && $loc->{'latitude'}
 				&& ($loc->{'accuracy'} || 0) < 500;
 			if ($usable) {
+				# Tell the app's GPS service how long it may stay still and where the
+				# next plate is. Read-only hints: the manager still decides whether a
+				# fix is inside a plate.
+				&subs::navigation_hold_export({ loc => $loc, signatorial => $signatorial });
 				$returner->{'latitude'} = $loc->{'latitude'};
 				$returner->{'longitude'} = $loc->{'longitude'};
 				$returner->{'accuracy'} = sprintf("%.2F", ($loc->{'accuracy'} || 0));
@@ -220,6 +224,130 @@ sub headless_navigation {
 		}
 	}
 	return $note;
+}
+
+# Write one hint file atomically: a whole file appears or the old one stays.
+sub _navigation_hint_write {
+	my ($dir, $name, $payload) = @_;
+	return 0 unless defined $dir && length $dir && defined $name && length $name;
+	my $path = "$dir/$name";
+	my $tmp = "$path.tmp.$$";
+	my $json = eval { JSON::PP::encode_json($payload) };
+	return 0 unless defined $json;
+	open(my $fh, '>', $tmp) or return 0;
+	unless (print $fh $json) {
+		close $fh;
+		unlink $tmp;
+		return 0;
+	}
+	unless (close $fh) {
+		unlink $tmp;
+		return 0;
+	}
+	unless (rename $tmp, $path) {
+		unlink $tmp;
+		return 0;
+	}
+	return 1;
+}
+
+# Export the phone's navigation hold and plate wake hints for the app's GPS
+# service. `gps_hold` says how long the service may leave GPS off; `gps_geofences`
+# is only a wake hint (the manager still decides whether a fix is inside a
+# plate). The plate context is read exactly like navigation_automation: the
+# per-app/`me` home_plate settings and the home_plate_duties rows.
+#   $data->{'loc'}       the fix (or pass latitude/longitude/... directly)
+#   $data->{'signatorial'}, $data->{'dir'} (default ~/.president)
+# Returns { inside, nearest_m, until, circles }.
+sub navigation_hold_export {
+	my ($data) = @_;
+	$data ||= {};
+	my $loc = ref $data->{'loc'} eq 'HASH' ? $data->{'loc'} : $data;
+	my $signatorial = $data->{'signatorial'} || &subs::signatorial_designer();
+	my $now = &subs::rightNow();
+	my $pace_s = int(&subs::navigation_interval($signatorial) || 0);
+	$pace_s = 600 unless $pace_s > 0;
+	my $dir = (defined $data->{'dir'} && length $data->{'dir'}) ? $data->{'dir'} : &subs::home('~/.president');
+
+	my $lat = $loc->{'latitude'};
+	my $lon = $loc->{'longitude'};
+	my $has_fix = (defined $lat && defined $lon
+		&& $lat =~ /^-?\d+(?:\.\d+)?$/ && $lon =~ /^-?\d+(?:\.\d+)?$/) ? 1 : 0;
+	my $inside = 0;
+	my $nearest_m;
+	my @circles;
+	my %circle_seen;
+
+	my $hpds = &subs::db_query('select * from settings where setting=? and value is not null and value != ?', 'home_plate_duties', '[]')->hashes;
+	foreach my $hpder ( @{$hpds} ) {
+		my $app = $hpder->{'app'} || '';
+		next unless $app;
+		my $home_plate = eval { return decode_json &subs::setting_grabber({ app => $app, setting => 'home_plate' }) || &subs::setting_grabber({ app => 'me', setting => 'home_plate' }) } || {};
+		my $hpd = eval { return decode_json $hpder->{'value'} } || [];
+		# One hand-edited or foreign row must not hide every other app's plates.
+		$home_plate = {} unless ref $home_plate eq 'HASH';
+		$hpd = [] unless ref $hpd eq 'ARRAY';
+		next unless &subs::plate_has_ground($home_plate) || grep { ref $_ eq 'HASH' && &subs::plate_has_ground($_) } @{$hpd};
+		foreach my $hp ( @{$hpd} ) {
+			next unless ref $hp eq 'HASH';
+			my $plate_device = $hp->{'device'} || '';
+			next if $plate_device ne '' && $plate_device ne $signatorial;
+			my $ground = &subs::plate_ground_for($hp, $home_plate);
+			next unless &subs::plate_has_ground($ground);
+			my $reach = &subs::plate_reach_km($ground);
+			next unless $reach > 0;
+			if ($has_fix) {
+				$inside = 1 if &subs::plate_contains($ground, $lat, $lon);
+				my $m = &subs::plate_distance_km($ground, $lat, $lon) * 1000;
+				$nearest_m = $m if !defined $nearest_m || $m < $nearest_m;
+			}
+			my $anchor = &subs::plate_anchor($ground);
+			next unless $anchor && defined $anchor->{'lat'} && defined $anchor->{'lon'};
+			my $radius = int(2 * $reach * 1000 + 0.5);
+			$radius = 200 if $radius < 200;
+			$radius = 5000 if $radius > 5000;
+			my $circle_id = join(',', $anchor->{'lat'}, $anchor->{'lon'}, $radius);
+			next if $circle_seen{$circle_id}++;
+			my $key_app = lc($app);
+			$key_app =~ s/[^a-z0-9_]//g;
+			my $key_uuid = lc($hp->{'uuid'} || '');
+			$key_uuid =~ s/[^a-z0-9_]//g;
+			push @circles, {
+				key => $key_app . ':' . substr($key_uuid, 0, 8),
+				lat => 0 + $anchor->{'lat'},
+				lon => 0 + $anchor->{'lon'},
+				radius_m => $radius,
+			};
+		}
+	}
+	@circles = @circles[0 .. 99] if @circles > 100;
+
+	$nearest_m = 1_000_000 unless defined $nearest_m;
+	$nearest_m = 0 if $inside;
+	$nearest_m = int($nearest_m + 0.5);
+	my $reason = $inside ? 'plate' : 'travel';
+	my $hold_ms = $inside ? 900_000 : $nearest_m / 28.0 * 1000;
+	my $floor = $pace_s * 1000;
+	$hold_ms = $floor if $hold_ms < $floor;
+	$hold_ms = 1_800_000 if $hold_ms > 1_800_000;
+	$hold_ms = int($hold_ms + 0.5);
+	my $until = $now + $hold_ms;
+	my $fix_at = (($loc->{'time'} || '') =~ /^\d+$/) ? 0 + $loc->{'time'} : $now - int($loc->{'age_ms'} || 0);
+
+	&_navigation_hint_write($dir, 'gps_hold', {
+		at => $fix_at,
+		until => $until,
+		inside => $inside ? JSON::PP::true : JSON::PP::false,
+		nearest_m => $nearest_m,
+		reason => $reason,
+		pace_s => $pace_s,
+	});
+	&_navigation_hint_write($dir, 'gps_geofences', {
+		at => $now,
+		circles => \@circles,
+	});
+
+	return { inside => $inside, nearest_m => $nearest_m, until => $until, circles => \@circles };
 }
 
 sub navigation_information {

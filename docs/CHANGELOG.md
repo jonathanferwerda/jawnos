@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-16
 
+- v0.1.6236 - navigation: export the GPS hold and saved-place wake hints
 - v0.1.6235 - media: keep a thumbnail under the file's own name
 - v0.1.6233 - desktop: keep the XDG watcher entry as the systemd unit's fallback
 - v0.1.6231 - desktop: supervise app/site time with a systemd user unit
