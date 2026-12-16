@@ -1,0 +1,99 @@
+{
+  "accessories": {
+    "earrings": "<image href='/images/characters/madam_withdrawal/earrings.png' x='75.0' y='76.33' width='54.67' height='25.33'/>"
+  },
+  "clothes": {
+    "gown": "<image href='/images/characters/madam_withdrawal/gown.png' x='0' y='0' width='200' height='240'/>",
+    "plain": "<g/>",
+    "sash": "<image href='/images/characters/madam_withdrawal/sash.png' x='0' y='0' width='200' height='240'/>"
+  },
+  "decor": "<image href='/images/characters/madam_withdrawal/base.png' x='0' y='0' width='200' height='240'/>",
+  "default_outfit": "plain",
+  "face": {
+    "eyes": {
+      "left": {
+        "clip": [
+          91.0,
+          55.67,
+          4.67,
+          4.67
+        ],
+        "gaze": [
+          1.21,
+          1.49
+        ],
+        "iris": "<image href=\"/images/characters/madam_withdrawal/iris-left.png\" x=\"87.0\" y=\"50.67\" width=\"9.0\" height=\"9.33\"/>",
+        "iris_clip": [
+          91.0,
+          55.67,
+          4.2,
+          4.2
+        ],
+        "lid": "<image id=\"thejawn-lid-left\" data-lid-travel=\"10.33\" href=\"/images/characters/madam_withdrawal/lid-left.png\" x=\"85.67\" y=\"50.33\" width=\"10.33\" height=\"10.33\"/>"
+      },
+      "right": {
+        "clip": [
+          109.0,
+          55.67,
+          4.67,
+          4.67
+        ],
+        "gaze": [
+          1.21,
+          1.49
+        ],
+        "iris": "<image href=\"/images/characters/madam_withdrawal/iris-right.png\" x=\"104.0\" y=\"51.33\" width=\"9.0\" height=\"9.33\"/>",
+        "iris_clip": [
+          109.0,
+          55.67,
+          4.2,
+          4.2
+        ],
+        "lid": "<image id=\"thejawn-lid-right\" data-lid-travel=\"10.33\" href=\"/images/characters/madam_withdrawal/lid-right.png\" x=\"103.67\" y=\"50.33\" width=\"10.33\" height=\"10.33\"/>"
+      }
+    },
+    "mouth": {
+      "cx": 102.83,
+      "cy": 86.5,
+      "layer": "<image href='/images/characters/madam_withdrawal/mouth-open.png' x='86.67' y='70.33' width='32.33' height='32.33'/>",
+      "sx": 0.47,
+      "sy": 0.43
+    }
+  },
+  "frame_inset": [
+    0.2367,
+    0.0431,
+    0.1633,
+    0.0
+  ],
+  "id": "madam_withdrawal",
+  "name": "Madam Withdrawal",
+  "palette": {
+    "accent": "#3fae4a",
+    "body": "#e86aa8",
+    "ink": "#141414",
+    "sclera": "#ffffff",
+    "skin": "#e86aa8"
+  },
+  "role": "quiet corners, restful withdrawal, and leaving gracefully",
+  "style": "raster",
+  "voice": {
+    "axes": {
+      "directness": 0.45,
+      "formality": 0.55,
+      "humor": 0.35,
+      "initiative": 0.2,
+      "verbosity": 0.25,
+      "warmth": 0.5
+    },
+    "examples": [
+      {
+        "no": "I insist on staying in the middle of everything, loudly, all evening.",
+        "yes": "Of course. I shall withdraw and leave you the quiet."
+      }
+    ],
+    "name": "Madam Withdrawal",
+    "self_description": "I am Madam Withdrawal. I keep the quiet corners of the house, and I know when to leave a room gracefully.",
+    "temperament": "Soft, distant, and polite. Brief sentences, rarely raised. I do not chase anyone; I simply make room for quiet."
+  }
+}

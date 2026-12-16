@@ -47,14 +47,17 @@ hours they turn at 00:00 and 12:00 UTC.
 setting `health/guide_character_style` read by `guide_character_style()` in
 `GuideCharacters.pm` (unknown or missing values are `cartoon`):
 
-- `cartoon` (the default) is the hand-painted storybook set that ships in
-  `lib/JawnOS/Domain/Characters/<id>.json` (Jawn: `templates/persona/face.html.ep`).
-- `semi-realistic` is the second painted set. A cast character's
+- `cartoon` (the default) is the original flat vector set in
+  `lib/JawnOS/Domain/Characters/<id>.json` (Jawn: the vector
+  `templates/persona/face.html.ep`), drawn by the canvas and cairo vector
+  paths. These are the rigs the cast wore before the painted repaint.
+- `semi-realistic` is the painted raster set. A cast character's
   semi-realistic art is a data file in
-  `lib/JawnOS/Domain/Characters/semi-realistic/<id>.json` (same shape, its own
-  art layers under `public/images/characters/<id>/semi-realistic/` or wherever
-  its `href`s point). Jawn has no semi-realistic set: he is cartoon at all
-  times (see below).
+  `lib/JawnOS/Domain/Characters/semi-realistic/<id>.json` (its art layers
+  under `public/images/characters/<id>/semi-realistic/` for Strawbeery, or
+  the shared cast layers its `href`s point at); Jawn's is
+  `templates/persona/face_semi_realistic.html.ep`, the raster face that
+  shipped as his only face between the repaint and this restore.
 
 Each data file also carries `frame_inset`: [left, top, right, bottom], the
 transparent padding inside the 200x240 rig as fractions of width/height,
@@ -91,16 +94,20 @@ and lid layers are cut tight to the iris and the lens is scaled to the
 smaller mouth. Choosing Semi-realistic shows her in the new set and every
 other character keeps its cartoon art until its turn comes.
 
-Jawn is cartoon at all times. Semi-realistic repaints of his exact logo
-shape were attempted and rejected: generated repaints (from the cartoon,
-from the logo shapes, and described from the logo alone) kept drifting
-taller and stiffer, with a flat segment at the top of the loop before the
-stem, and even texture derived deterministically from the cartoon itself
-read as the same rigid shape beside the hand-painted original. The
-semi-realistic Jawn template and layers were removed rather than shipped
-beside a cartoon that plainly beats them; `guide_character_partial` and
-`guide_character_style_effective` return the cartoon face for Jawn in
-either style, so the style switch never blanks or swaps him.
+The two sets are the cast's before-and-after: the vector cartoon rigs
+were the production cast until the painted raster repaint replaced them
+in place, which left the style switch with nothing to switch to for
+anyone but Strawbeery. The vector files are restored as `cartoon` (with
+today's voice and role text kept, and a `frame_inset` measured from each
+body path), and the raster paintings moved under `semi-realistic/`
+unchanged, so Cartoon and Semi-realistic once again draw different
+paintings for the whole cast. Strawbeery is the exception that proves
+it: her cartoon file is her own raster painting, kept as it was. Jawn
+follows the same split - vector face for Cartoon, the raster face for
+Semi-realistic - after generated repaints of his exact logo shape were
+attempted and rejected for reading rigid beside the cartoon (their
+shading pooled a shadow crease at the stem base and broke the swoop
+into the nose lobe).
 
 ## One character, one JSON file
 

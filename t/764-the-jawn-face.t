@@ -1,4 +1,4 @@
-# tests-for: templates/persona/face.html.ep templates/persona/face_demo.html.ep public/js/manager/persona_face.js templates/apps/health.html.ep public/js/manager/health.js lib/JawnOS/Manager/Core1_tables_hooks.pm public/images/characters/jawn/
+# tests-for: templates/persona/face.html.ep templates/persona/face_semi_realistic.html.ep templates/persona/face_demo.html.ep public/js/manager/persona_face.js templates/apps/health.html.ep public/js/manager/health.js lib/JawnOS/Manager/Core1_tables_hooks.pm public/images/characters/jawn/
 # covers:    Jawn's face is a parametric SVG rig built from the logo, not an
 #            image: the template compiles and renders the J body, the masked
 #            mouth, the eyes and the doctor outfit in that order, plus the depth
@@ -23,13 +23,14 @@ use RepoSource qw(repo_root);
 
 my $root = repo_root();
 my $face_path = "$root/templates/persona/face.html.ep";
+my $semi_face_path = "$root/templates/persona/face_semi_realistic.html.ep";
 my $demo_path = "$root/templates/persona/face_demo.html.ep";
 my $js_path   = "$root/public/js/manager/persona_face.js";
 my $health_path = "$root/templates/apps/health.html.ep";
 my $health_js_path = "$root/public/js/manager/health.js";
 my $core_path = "$root/lib/JawnOS/Manager/Core1_tables_hooks.pm";
 
-ok(-f $_, "the file exists: $_") for $face_path, $demo_path, $js_path;
+ok(-f $_, "the file exists: $_") for $face_path, $semi_face_path, $demo_path, $js_path;
 
 my $face = read_file($face_path);
 my $demo = read_file($demo_path);
@@ -70,7 +71,7 @@ sub compiles {
 	return ($ok && !length($error), $error);
 }
 
-for my $pair ([ 'face', $face ], [ 'demo', $demo ]) {
+for my $pair ([ 'face', $face ], [ 'semi-face', read_file($semi_face_path) ], [ 'demo', $demo ]) {
 	my ($ok, $error) = compiles($pair->[1]);
 	ok($ok, "templates/persona/$pair->[0] compiles") or diag($error);
 }
@@ -83,6 +84,11 @@ like($rendered, qr/role="img"/, 'the SVG is an image to assistive tech');
 like($rendered, qr/aria-label="[^"]+"/, 'the SVG carries an aria-label');
 like($rendered, qr/data-mood="[a-z]+"/, 'the mood is a data-mood attribute');
 like($rendered, qr/data-outfit="doctor"/, 'the default outfit is the doctor');
+like($rendered, qr/id="thejawn-body-path"/, 'the cartoon face is the vector body-path rig');
+unlike($rendered, qr/data-style="raster"/, 'and carries no raster style mark');
+# The painted-layer contract below is the semi-realistic raster face.
+$face = read_file($semi_face_path);
+$rendered = Mojo::Template->new(autoescape => 1)->render($face);
 
 # --- the layer contract ------------------------------------------------------
 # Jawn is a painted raster rig, like the cast: a base painting, painted outfit

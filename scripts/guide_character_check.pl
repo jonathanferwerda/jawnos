@@ -43,7 +43,9 @@ $pose_act = '' unless defined $pose_act && $pose_act =~ /^[a-z]+$/;
 my $is_jawn = ($arg eq 'jawn') ? 1 : 0;
 my ($file, $data);
 if ($is_jawn) {
-	$data = { id => 'jawn', name => 'Jawn', style => 'raster', default_outfit => 'doctor' };
+	# Cartoon Jawn is the restored vector face; semi-realistic is the raster one.
+	my $jawn_style = (length($style_arg) && $style_arg ne 'cartoon') ? 'raster' : 'vector';
+	$data = { id => 'jawn', name => 'Jawn', style => $jawn_style, default_outfit => 'doctor' };
 }
 else {
 	$file = $arg =~ /\.json$/ ? $arg
@@ -133,6 +135,19 @@ if ($raster) {
 		push @required, 'id="thejawn-arm-' . $side . '"'
 			if ref $arms->{$side} eq 'HASH' && ($arms->{$side}{art} || '') =~ /\S/;
 	}
+}
+elsif ($is_jawn) {
+	# The vector Jawn face cuts its mouth through the body with a mask, so
+	# it has no mouth-fill or fill-clip layer for the engine to restyle.
+	push @required,
+		'id="thejawn-body-path"', 'id="thejawn-body"',
+		'id="thejawn-mouth-mask"', 'id="thejawn-mouth"', 'id="thejawn-mouth-rim"',
+		'id="thejawn-warm"', 'id="thejawn-cool"',
+		'id="thejawn-eyes"', 'id="thejawn-sclera-left"', 'id="thejawn-sclera-right"',
+		'id="thejawn-pupil-dot-left"', 'id="thejawn-pupil-dot-right"',
+		'id="thejawn-lid-left"', 'id="thejawn-lid-right"',
+		'id="thejawn-brow-left"', 'id="thejawn-brow-right"',
+		'id="thejawn-arms"', 'id="thejawn-arm-left"', 'id="thejawn-arm-right"';
 }
 else {
 	push @required,

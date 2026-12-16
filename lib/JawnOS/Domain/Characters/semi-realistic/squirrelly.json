@@ -1,0 +1,99 @@
+{
+  "accessories": {
+    "acorn": "<image href='/images/characters/squirrelly/acorn.png' x='96.33' y='119.33' width='15.33' height='20.67'/>"
+  },
+  "clothes": {
+    "plain": "<g/>",
+    "poncho": "<image href='/images/characters/squirrelly/poncho.png' x='0' y='0' width='200' height='240'/>",
+    "vest": "<image href='/images/characters/squirrelly/vest.png' x='0' y='0' width='200' height='240'/>"
+  },
+  "decor": "<image href='/images/characters/squirrelly/base.png' x='0' y='0' width='200' height='240'/>",
+  "default_outfit": "plain",
+  "face": {
+    "eyes": {
+      "left": {
+        "clip": [
+          75.0,
+          72.0,
+          5.33,
+          5.67
+        ],
+        "gaze": [
+          1.39,
+          1.81
+        ],
+        "iris": "<image href=\"/images/characters/squirrelly/iris-left.png\" x=\"70.33\" y=\"67.0\" width=\"10.0\" height=\"10.67\"/>",
+        "iris_clip": [
+          75.0,
+          72.0,
+          4.8,
+          5.1
+        ],
+        "lid": "<image id=\"thejawn-lid-left\" data-lid-travel=\"12.33\" href=\"/images/characters/squirrelly/lid-left.png\" x=\"69.0\" y=\"65.67\" width=\"11.67\" height=\"12.33\"/>"
+      },
+      "right": {
+        "clip": [
+          104.33,
+          72.0,
+          5.33,
+          5.67
+        ],
+        "gaze": [
+          1.39,
+          1.81
+        ],
+        "iris": "<image href=\"/images/characters/squirrelly/iris-right.png\" x=\"99.0\" y=\"67.67\" width=\"10.0\" height=\"10.67\"/>",
+        "iris_clip": [
+          104.33,
+          72.0,
+          4.8,
+          5.1
+        ],
+        "lid": "<image id=\"thejawn-lid-right\" data-lid-travel=\"12.33\" href=\"/images/characters/squirrelly/lid-right.png\" x=\"98.33\" y=\"65.67\" width=\"11.67\" height=\"12.33\"/>"
+      }
+    },
+    "mouth": {
+      "cx": 90.83,
+      "cy": 102.17,
+      "layer": "<image href='/images/characters/squirrelly/mouth-open.png' x='68.67' y='87.67' width='44.33' height='29.0'/>",
+      "sx": 0.64,
+      "sy": 0.39
+    }
+  },
+  "frame_inset": [
+    0.2183,
+    0.1625,
+    0.1933,
+    0.1181
+  ],
+  "id": "squirrelly",
+  "name": "Squirrelly",
+  "palette": {
+    "accent": "#d63384",
+    "body": "#6b3a2a",
+    "ink": "#141414",
+    "sclera": "#ffffff",
+    "skin": "#8a5a44"
+  },
+  "role": "lost things, useful spares, and keeping them safe for later",
+  "style": "raster",
+  "voice": {
+    "axes": {
+      "directness": 0.6,
+      "formality": 0.1,
+      "humor": 0.6,
+      "initiative": 0.85,
+      "verbosity": 0.65,
+      "warmth": 0.75
+    },
+    "examples": [
+      {
+        "no": "Lost forever, no spares, nothing to be done. Terrible.",
+        "yes": "Found it! It was under the third book. I kept a spare just in case."
+      }
+    ],
+    "name": "Squirrelly",
+    "self_description": "I am Squirrelly. If something small has gone missing, I have probably found it, kept it, and can tell you where it lives now.",
+    "temperament": "Scampering and enthusiastic. I chatter while I work, my paws are always busy, and I would rather fetch the spare than mourn the lost one."
+  }
+}

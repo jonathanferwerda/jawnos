@@ -1,4 +1,4 @@
-# tests-for: lib/JawnOS/Domain/Voice.pm lib/JawnOS/Controller/manager_sound.pm lib/JawnOS/Routes/manager_sound.pm templates/apps/sound.html.ep templates/manager.html.ep templates/persona/face.html.ep public/js/manager/sound.js public/js/manager/taskbar_sound.js public/js/manager/thejawn_companion.js public/js/manager/persona_face.js public/js/manager/windows/02_fit.js public/css/manager.css desktop/jawnos_desktop/voice.py desktop/jawnos_desktop/widget.py desktop/jawnos_desktop/pointer.py desktop/jawnos_desktop/placement.py desktop/jawnos_desktop/companion.py desktop/jawnos_desktop/voice_service.py desktop/jawnos_desktop/session.py desktop/jawnos_desktop/qt_shell.py desktop/jawnos_desktop/gtk_panel.py desktop/install.sh
+# tests-for: lib/JawnOS/Domain/Voice.pm lib/JawnOS/Controller/manager_sound.pm lib/JawnOS/Routes/manager_sound.pm templates/apps/sound.html.ep templates/manager.html.ep templates/persona/face.html.ep templates/persona/face_semi_realistic.html.ep public/js/manager/sound.js public/js/manager/taskbar_sound.js public/js/manager/thejawn_companion.js public/js/manager/persona_face.js public/js/manager/windows/02_fit.js public/css/manager.css desktop/jawnos_desktop/voice.py desktop/jawnos_desktop/widget.py desktop/jawnos_desktop/pointer.py desktop/jawnos_desktop/placement.py desktop/jawnos_desktop/companion.py desktop/jawnos_desktop/voice_service.py desktop/jawnos_desktop/session.py desktop/jawnos_desktop/qt_shell.py desktop/jawnos_desktop/gtk_panel.py desktop/install.sh
 # covers:    the wake word in Sound - its one settings/state pair, the route,
 #            the window's dropdown and the taskbar's row
 
@@ -127,7 +127,7 @@ like($companion, qr{fullscreen: !!\(document\.fullscreenElement}, 'the page repo
 my $persona = do { open my $fh, '<', "$root/public/js/manager/persona_face.js" or die $!; local $/; <$fh> };
 like($persona, qr{THEJAWN_OUTFITS = \['plain', 'sweater'}, 'the plain day stays in the rotation');
 like($widget, qr{OUTFITS = \["plain", "sweater"}, 'the native rotation includes the plain day too');
-my $face_template = do { open my $fh, '<', "$root/templates/persona/face.html.ep" or die $!; local $/; <$fh> };
+my $face_template = do { open my $fh, '<', "$root/templates/persona/face_semi_realistic.html.ep" or die $!; local $/; <$fh> };
 like($face_template, qr{data-style="raster"}, 'Jawn is the painted raster rig');
 like($face_template, qr{data-outfit="plain"[^>]*>\s*<image[^>]*base\.png}, 'the plain outfit is the painted bare J layer');
 my $face_fallback = do { open my $fh, '<', "$root/desktop/jawnos_desktop/face.svg" or die $!; local $/; <$fh> };

@@ -1,0 +1,99 @@
+{
+  "accessories": {
+    "music_note": "<image href='/images/characters/canary/music_note.png' x='113.67' y='107.33' width='21.33' height='27.0'/>"
+  },
+  "clothes": {
+    "plain": "<g/>",
+    "songscarf": "<image href='/images/characters/canary/songscarf.png' x='0' y='0' width='200' height='240'/>",
+    "tuxedo": "<image href='/images/characters/canary/tuxedo.png' x='0' y='0' width='200' height='240'/>"
+  },
+  "decor": "<image href='/images/characters/canary/base.png' x='0' y='0' width='200' height='240'/>",
+  "default_outfit": "plain",
+  "face": {
+    "eyes": {
+      "left": {
+        "clip": [
+          85.33,
+          76.0,
+          4.67,
+          5.0
+        ],
+        "gaze": [
+          1.21,
+          1.6
+        ],
+        "iris": "<image href=\"/images/characters/canary/iris-left.png\" x=\"81.0\" y=\"71.33\" width=\"9.0\" height=\"9.67\"/>",
+        "iris_clip": [
+          85.33,
+          76.0,
+          4.2,
+          4.5
+        ],
+        "lid": "<image id=\"thejawn-lid-left\" data-lid-travel=\"11.0\" href=\"/images/characters/canary/lid-left.png\" x=\"80.0\" y=\"70.33\" width=\"10.33\" height=\"11.0\"/>"
+      },
+      "right": {
+        "clip": [
+          113.67,
+          76.0,
+          4.67,
+          5.0
+        ],
+        "gaze": [
+          1.21,
+          1.6
+        ],
+        "iris": "<image href=\"/images/characters/canary/iris-right.png\" x=\"109.33\" y=\"71.33\" width=\"9.0\" height=\"9.67\"/>",
+        "iris_clip": [
+          113.67,
+          76.0,
+          4.2,
+          4.5
+        ],
+        "lid": "<image id=\"thejawn-lid-right\" data-lid-travel=\"11.0\" href=\"/images/characters/canary/lid-right.png\" x=\"108.33\" y=\"70.33\" width=\"10.33\" height=\"11.0\"/>"
+      }
+    },
+    "mouth": {
+      "cx": 100.5,
+      "cy": 97.5,
+      "layer": "<image href='/images/characters/canary/mouth-open.png' x='82.67' y='82.67' width='35.67' height='29.67'/>",
+      "sx": 0.51,
+      "sy": 0.4
+    }
+  },
+  "frame_inset": [
+    0.2167,
+    0.1278,
+    0.1983,
+    0.1361
+  ],
+  "id": "canary",
+  "name": "Canary",
+  "palette": {
+    "accent": "#d64533",
+    "body": "#e88a5a",
+    "ink": "#141414",
+    "sclera": "#ffffff",
+    "skin": "#f2a56b"
+  },
+  "role": "songs, alarms, and noticing trouble first",
+  "style": "raster",
+  "voice": {
+    "axes": {
+      "directness": 0.75,
+      "formality": 0.15,
+      "humor": 0.5,
+      "initiative": 0.7,
+      "verbosity": 0.45,
+      "warmth": 0.8
+    },
+    "examples": [
+      {
+        "no": "All quiet here. Nothing to hear, nothing to worry about. Chirp.",
+        "yes": "Listen - that kettle has been whistling for a minute. I will get it."
+      }
+    ],
+    "name": "Canary",
+    "self_description": "I am Canary, the house's songbird. I sing when things are well and I speak up first when they are not.",
+    "temperament": "Bright and quick, in short bursts. I notice sounds and changes before anyone else does, and I say so straight away."
+  }
+}

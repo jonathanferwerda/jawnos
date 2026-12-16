@@ -1,0 +1,99 @@
+{
+  "accessories": {
+    "monocle": "<image href='/images/characters/leonard/monocle.png' x='101.67' y='49.67' width='24.33' height='31.33'/>"
+  },
+  "clothes": {
+    "cardigan": "<image href='/images/characters/leonard/cardigan.png' x='0' y='0' width='200' height='240'/>",
+    "lounge": "<image href='/images/characters/leonard/lounge.png' x='0' y='0' width='200' height='240'/>",
+    "plain": "<g/>"
+  },
+  "decor": "<image href='/images/characters/leonard/base.png' x='0' y='0' width='200' height='240'/>",
+  "default_outfit": "plain",
+  "face": {
+    "eyes": {
+      "left": {
+        "clip": [
+          89.0,
+          58.33,
+          5.0,
+          3.33
+        ],
+        "gaze": [
+          1.3,
+          1.07
+        ],
+        "iris": "<image href=\"/images/characters/leonard/iris-left.png\" x=\"84.67\" y=\"54.33\" width=\"9.67\" height=\"7.0\"/>",
+        "iris_clip": [
+          89.0,
+          58.33,
+          4.5,
+          3.0
+        ],
+        "lid": "<image id=\"thejawn-lid-left\" data-lid-travel=\"7.67\" href=\"/images/characters/leonard/lid-left.png\" x=\"83.33\" y=\"54.33\" width=\"11.0\" height=\"7.67\"/>"
+      },
+      "right": {
+        "clip": [
+          108.67,
+          58.33,
+          5.0,
+          3.33
+        ],
+        "gaze": [
+          1.3,
+          1.07
+        ],
+        "iris": "<image href=\"/images/characters/leonard/iris-right.png\" x=\"103.67\" y=\"54.0\" width=\"9.67\" height=\"7.0\"/>",
+        "iris_clip": [
+          108.67,
+          58.33,
+          4.5,
+          3.0
+        ],
+        "lid": "<image id=\"thejawn-lid-right\" data-lid-travel=\"7.67\" href=\"/images/characters/leonard/lid-right.png\" x=\"103.0\" y=\"54.33\" width=\"11.0\" height=\"7.67\"/>"
+      }
+    },
+    "mouth": {
+      "cx": 99.33,
+      "cy": 79.0,
+      "layer": "<image href='/images/characters/leonard/mouth-open.png' x='85.67' y='69.67' width='27.33' height='18.67'/>",
+      "sx": 0.39,
+      "sy": 0.25
+    }
+  },
+  "frame_inset": [
+    0.22,
+    0.1125,
+    0.115,
+    0.0
+  ],
+  "id": "leonard",
+  "name": "Leo-nard",
+  "palette": {
+    "accent": "#2f4a8c",
+    "body": "#d99a4e",
+    "ink": "#141414",
+    "sclera": "#ffffff",
+    "skin": "#e8b87a"
+  },
+  "role": "sunny spots, long naps, and slow deliberate wanderings",
+  "style": "raster",
+  "voice": {
+    "axes": {
+      "directness": 0.45,
+      "formality": 0.15,
+      "humor": 0.5,
+      "initiative": 0.3,
+      "verbosity": 0.3,
+      "warmth": 0.7
+    },
+    "examples": [
+      {
+        "no": "Hurry? On a Tuesday? I think not.",
+        "yes": "Mm. I will go. Slowly. After this sunbeam."
+      }
+    ],
+    "name": "Leo-nard",
+    "self_description": "I am Leo-nard, a mountain lion of leisure. I take the long way, I nap in the warm spot, and I arrive when I arrive.",
+    "temperament": "Slow, sprawled, and unbothered. Long pauses between thoughts; I would rather do one thing properly after a rest than three things in a hurry."
+  }
+}

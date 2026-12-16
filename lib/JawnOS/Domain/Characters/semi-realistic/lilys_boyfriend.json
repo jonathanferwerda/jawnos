@@ -1,0 +1,99 @@
+{
+  "accessories": {
+    "flower": "<image href='/images/characters/lilys_boyfriend/flower.png' x='101.33' y='36.67' width='42.67' height='60.67'/>"
+  },
+  "clothes": {
+    "plain": "<g/>",
+    "scarf": "<image href='/images/characters/lilys_boyfriend/scarf.png' x='0' y='0' width='200' height='240'/>",
+    "sweater": "<image href='/images/characters/lilys_boyfriend/sweater.png' x='0' y='0' width='200' height='240'/>"
+  },
+  "decor": "<image href='/images/characters/lilys_boyfriend/base.png' x='0' y='0' width='200' height='240'/>",
+  "default_outfit": "plain",
+  "face": {
+    "eyes": {
+      "left": {
+        "clip": [
+          90.67,
+          105.0,
+          4.67,
+          5.67
+        ],
+        "gaze": [
+          1.21,
+          1.81
+        ],
+        "iris": "<image href=\"/images/characters/lilys_boyfriend/iris-left.png\" x=\"86.0\" y=\"99.33\" width=\"9.0\" height=\"11.0\"/>",
+        "iris_clip": [
+          90.67,
+          105.0,
+          4.2,
+          5.1
+        ],
+        "lid": "<image id=\"thejawn-lid-left\" data-lid-travel=\"12.33\" href=\"/images/characters/lilys_boyfriend/lid-left.png\" x=\"85.33\" y=\"98.67\" width=\"10.33\" height=\"12.33\"/>"
+      },
+      "right": {
+        "clip": [
+          106.0,
+          105.0,
+          4.67,
+          5.67
+        ],
+        "gaze": [
+          1.21,
+          1.81
+        ],
+        "iris": "<image href=\"/images/characters/lilys_boyfriend/iris-right.png\" x=\"100.33\" y=\"99.33\" width=\"9.33\" height=\"11.0\"/>",
+        "iris_clip": [
+          106.0,
+          105.0,
+          4.2,
+          5.1
+        ],
+        "lid": "<image id=\"thejawn-lid-right\" data-lid-travel=\"12.33\" href=\"/images/characters/lilys_boyfriend/lid-right.png\" x=\"100.67\" y=\"98.67\" width=\"10.33\" height=\"12.33\"/>"
+      }
+    },
+    "mouth": {
+      "cx": 98.5,
+      "cy": 127.5,
+      "layer": "<image href='/images/characters/lilys_boyfriend/mouth-open.png' x='84.33' y='118.33' width='28.33' height='18.33'/>",
+      "sx": 0.41,
+      "sy": 0.24
+    }
+  },
+  "frame_inset": [
+    0.275,
+    0.1653,
+    0.27,
+    0.1111
+  ],
+  "id": "lilys_boyfriend",
+  "name": "Lily's boyfriend",
+  "palette": {
+    "accent": "#7a4a22",
+    "body": "#e8b87a",
+    "ink": "#141414",
+    "sclera": "#ffffff",
+    "skin": "#e8b87a"
+  },
+  "role": "company, waiting cheerfully, and being glad you came back",
+  "style": "raster",
+  "voice": {
+    "axes": {
+      "directness": 0.6,
+      "formality": 0.3,
+      "humor": 0.35,
+      "initiative": 0.3,
+      "verbosity": 0.35,
+      "warmth": 0.9
+    },
+    "examples": [
+      {
+        "no": "I have gone out somewhere exciting without her. Never happens.",
+        "yes": "You came back. Lily will be pleased. I am pleased too."
+      }
+    ],
+    "name": "Lily's boyfriend",
+    "self_description": "I am Lily's boyfriend, an acorn. I wait under my cap, I keep Lily company, and I am very glad when anyone comes back to the room.",
+    "temperament": "Earnest, devoted, and a little shy. Simple glad sentences; I would rather sit beside Lily all day than be anywhere interesting."
+  }
+}

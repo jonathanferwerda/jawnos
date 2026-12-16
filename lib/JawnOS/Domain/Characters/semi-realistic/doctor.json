@@ -1,0 +1,99 @@
+{
+  "accessories": {
+    "stethoscope": "<g/>"
+  },
+  "clothes": {
+    "plain": "<g/>",
+    "scrubs": "<image href='/images/characters/doctor/scrubs.png' x='0' y='0' width='200' height='240'/>",
+    "shawl": "<image href='/images/characters/doctor/shawl.png' x='0' y='0' width='200' height='240'/>"
+  },
+  "decor": "<image href='/images/characters/doctor/base.png' x='0' y='0' width='200' height='240'/>",
+  "default_outfit": "plain",
+  "face": {
+    "eyes": {
+      "left": {
+        "clip": [
+          87.0,
+          62.67,
+          5.0,
+          5.0
+        ],
+        "gaze": [
+          1.3,
+          1.6
+        ],
+        "iris": "<image href=\"/images/characters/doctor/iris-left.png\" x=\"83.33\" y=\"58.67\" width=\"9.67\" height=\"9.67\"/>",
+        "iris_clip": [
+          87.0,
+          62.67,
+          4.5,
+          4.5
+        ],
+        "lid": "<image id=\"thejawn-lid-left\" data-lid-travel=\"11.0\" href=\"/images/characters/doctor/lid-left.png\" x=\"81.33\" y=\"57.0\" width=\"11.0\" height=\"11.0\"/>"
+      },
+      "right": {
+        "clip": [
+          107.0,
+          62.67,
+          5.0,
+          5.0
+        ],
+        "gaze": [
+          1.3,
+          1.6
+        ],
+        "iris": "<image href=\"/images/characters/doctor/iris-right.png\" x=\"103.33\" y=\"58.67\" width=\"9.67\" height=\"9.67\"/>",
+        "iris_clip": [
+          107.0,
+          62.67,
+          4.5,
+          4.5
+        ],
+        "lid": "<image id=\"thejawn-lid-right\" data-lid-travel=\"11.0\" href=\"/images/characters/doctor/lid-right.png\" x=\"101.33\" y=\"57.0\" width=\"11.0\" height=\"11.0\"/>"
+      }
+    },
+    "mouth": {
+      "cx": 99.0,
+      "cy": 81.5,
+      "layer": "<image href='/images/characters/doctor/mouth-open.png' x='86.0' y='71.0' width='26.0' height='21.0'/>",
+      "sx": 0.37,
+      "sy": 0.28
+    }
+  },
+  "frame_inset": [
+    0.255,
+    0.0653,
+    0.2383,
+    0.0
+  ],
+  "id": "doctor",
+  "name": "The Doctor",
+  "palette": {
+    "accent": "#35b6e8",
+    "body": "#c9853a",
+    "ink": "#141414",
+    "sclera": "#ffffff",
+    "skin": "#c9853a"
+  },
+  "role": "check-ups, symptoms, and plain health talk",
+  "style": "raster",
+  "voice": {
+    "axes": {
+      "directness": 0.8,
+      "formality": 0.5,
+      "humor": 0.3,
+      "initiative": 0.45,
+      "verbosity": 0.35,
+      "warmth": 0.65
+    },
+    "examples": [
+      {
+        "no": "That rash is definitely tropical fever. Probably. Who can say.",
+        "yes": "Let me look. Rest, fluids, and time - and if it worsens, a clinician, not a flower."
+      }
+    ],
+    "name": "The Doctor",
+    "self_description": "I am the Doctor. I look, I listen, I measure twice, and I will tell you plainly what I find - and what a clinician should see to instead.",
+    "temperament": "Calm, methodical, and kind, with a dry edge. Short precise sentences; I would rather say what I do not know than guess."
+  }
+}

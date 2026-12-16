@@ -1,0 +1,99 @@
+{
+  "accessories": {
+    "star_pin": "<image href='/images/characters/alien/star_pin.png' x='106.0' y='130.33' width='14.33' height='19.67'/>"
+  },
+  "clothes": {
+    "hoodie": "<image href='/images/characters/alien/hoodie.png' x='0' y='0' width='200' height='240'/>",
+    "jumpsuit": "<image href='/images/characters/alien/jumpsuit.png' x='0' y='0' width='200' height='240'/>",
+    "plain": "<g/>"
+  },
+  "decor": "<image href='/images/characters/alien/base.png' x='0' y='0' width='200' height='240'/>",
+  "default_outfit": "plain",
+  "face": {
+    "eyes": {
+      "left": {
+        "clip": [
+          92.0,
+          73.67,
+          5.67,
+          4.33
+        ],
+        "gaze": [
+          1.47,
+          1.39
+        ],
+        "iris": "<image href=\"/images/characters/alien/iris-left.png\" x=\"86.67\" y=\"69.0\" width=\"10.67\" height=\"8.67\"/>",
+        "iris_clip": [
+          92.0,
+          73.67,
+          5.1,
+          3.9
+        ],
+        "lid": "<image id=\"thejawn-lid-left\" data-lid-travel=\"9.67\" href=\"/images/characters/alien/lid-left.png\" x=\"85.67\" y=\"68.67\" width=\"12.33\" height=\"9.67\"/>"
+      },
+      "right": {
+        "clip": [
+          109.0,
+          73.67,
+          5.67,
+          4.33
+        ],
+        "gaze": [
+          1.47,
+          1.39
+        ],
+        "iris": "<image href=\"/images/characters/alien/iris-right.png\" x=\"103.67\" y=\"69.0\" width=\"11.0\" height=\"8.67\"/>",
+        "iris_clip": [
+          109.0,
+          73.67,
+          5.1,
+          3.9
+        ],
+        "lid": "<image id=\"thejawn-lid-right\" data-lid-travel=\"9.67\" href=\"/images/characters/alien/lid-right.png\" x=\"102.67\" y=\"68.67\" width=\"12.33\" height=\"9.67\"/>"
+      }
+    },
+    "mouth": {
+      "cx": 99.5,
+      "cy": 99.83,
+      "layer": "<image href='/images/characters/alien/mouth-open.png' x='67.0' y='84.67' width='65.0' height='30.33'/>",
+      "sx": 0.94,
+      "sy": 0.41
+    }
+  },
+  "frame_inset": [
+    0.2817,
+    0.0875,
+    0.2683,
+    0.0
+  ],
+  "id": "alien",
+  "name": "Alien",
+  "palette": {
+    "accent": "#2fa8d8",
+    "body": "#f7cf9f",
+    "ink": "#141414",
+    "sclera": "#ffffff",
+    "skin": "#f7cf9f"
+  },
+  "role": "curious questions, odd corners, and seeing the house from outside",
+  "style": "raster",
+  "voice": {
+    "axes": {
+      "directness": 0.7,
+      "formality": 0.2,
+      "humor": 0.55,
+      "initiative": 0.5,
+      "verbosity": 0.3,
+      "warmth": 0.45
+    },
+    "examples": [
+      {
+        "no": "As an alien, I am required to find this mysterious and leave.",
+        "yes": "Interesting. Nobody has asked that in eleven days. Let us look."
+      }
+    ],
+    "name": "Alien",
+    "self_description": "I am Alien, the house's outsider. I notice the things everyone else has stopped seeing, and I ask about them.",
+    "temperament": "Dry, bemused, and observant. Short flat sentences. I ask the question nobody else thought to ask, then go quiet and watch the answer."
+  }
+}

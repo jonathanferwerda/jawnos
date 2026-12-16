@@ -1,4 +1,4 @@
-# tests-for: public/js/manager/persona_face.js templates/persona/face.html.ep templates/persona/character.html.ep templates/apps/health.html.ep templates/manager.html.ep
+# tests-for: public/js/manager/persona_face.js templates/persona/face.html.ep templates/persona/face_semi_realistic.html.ep templates/persona/character.html.ep templates/apps/health.html.ep templates/manager.html.ep
 # covers:    a page can hold several persona rigs (the desktop companion, the
 #            Health Guide's stage portrait and its editor portrait). Every rig
 #            ships the same readable ids, and <use href="/#..."> plus
@@ -47,8 +47,8 @@ like($js, qr/THEJAWN_PALETTE_VARS/, 'the palette custom properties are named exp
 
 # Both partials still emit the readable ids the template contract and the art
 # checker pin; scoping is a runtime concern, not a template edit.
-like(read_file($face_path), qr/id="thejawn-base"/, "Jawn's rig keeps its readable base id");
-like(read_file($face_path), qr/id="thejawn-mouth-layer"/, 'and its readable mouth layer id');
+like(read_file("$root/templates/persona/face_semi_realistic.html.ep"), qr/id="thejawn-base"/, "Jawn's semi-realistic rig keeps its readable base id");
+like(read_file("$root/templates/persona/face_semi_realistic.html.ep"), qr/id="thejawn-mouth-layer"/, 'and its readable mouth layer id');
 like(read_file($character_path), qr/id="thejawn-body-path"/, 'and the data template keeps its vector body id for vector characters');
 like(read_file($character_path), qr/id="thejawn-mouth-layer"/, 'and its raster mouth layer id');
 

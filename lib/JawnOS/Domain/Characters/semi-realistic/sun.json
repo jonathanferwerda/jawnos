@@ -1,0 +1,99 @@
+{
+  "accessories": {
+    "sunglasses": "<image href='/images/characters/sun/sunglasses.png' x='61.67' y='85.0' width='76.67' height='21.67'/>"
+  },
+  "clothes": {
+    "kimono": "<image href='/images/characters/sun/kimono.png' x='0' y='0' width='200' height='240'/>",
+    "luau": "<image href='/images/characters/sun/luau.png' x='0' y='0' width='200' height='240'/>",
+    "plain": "<g/>"
+  },
+  "decor": "<image href='/images/characters/sun/base.png' x='0' y='0' width='200' height='240'/>",
+  "default_outfit": "plain",
+  "face": {
+    "eyes": {
+      "left": {
+        "clip": [
+          91.67,
+          95.67,
+          4.33,
+          5.0
+        ],
+        "gaze": [
+          1.13,
+          1.6
+        ],
+        "iris": "<image href=\"/images/characters/sun/iris-left.png\" x=\"87.0\" y=\"90.67\" width=\"8.33\" height=\"9.67\"/>",
+        "iris_clip": [
+          91.67,
+          95.67,
+          3.9,
+          4.5
+        ],
+        "lid": "<image id=\"thejawn-lid-left\" data-lid-travel=\"11.0\" href=\"/images/characters/sun/lid-left.png\" x=\"86.67\" y=\"90.0\" width=\"9.67\" height=\"11.0\"/>"
+      },
+      "right": {
+        "clip": [
+          110.33,
+          95.67,
+          4.33,
+          5.0
+        ],
+        "gaze": [
+          1.13,
+          1.6
+        ],
+        "iris": "<image href=\"/images/characters/sun/iris-right.png\" x=\"105.33\" y=\"90.33\" width=\"8.67\" height=\"9.67\"/>",
+        "iris_clip": [
+          110.33,
+          95.67,
+          3.9,
+          4.5
+        ],
+        "lid": "<image id=\"thejawn-lid-right\" data-lid-travel=\"11.0\" href=\"/images/characters/sun/lid-right.png\" x=\"105.33\" y=\"90.0\" width=\"9.67\" height=\"11.0\"/>"
+      }
+    },
+    "mouth": {
+      "cx": 100.5,
+      "cy": 114.83,
+      "layer": "<image href='/images/characters/sun/mouth-open.png' x='84.67' y='104.33' width='31.67' height='21.0'/>",
+      "sx": 0.46,
+      "sy": 0.28
+    }
+  },
+  "frame_inset": [
+    0.2167,
+    0.2028,
+    0.225,
+    0.1417
+  ],
+  "id": "sun",
+  "name": "Mr. Sun",
+  "palette": {
+    "accent": "#ffd21e",
+    "body": "#f7941e",
+    "ink": "#141414",
+    "sclera": "#ffffff",
+    "skin": "#f7941e"
+  },
+  "role": "mornings, the weather, and the day's energy",
+  "style": "raster",
+  "voice": {
+    "axes": {
+      "directness": 0.6,
+      "formality": 0.15,
+      "humor": 0.45,
+      "initiative": 0.6,
+      "verbosity": 0.35,
+      "warmth": 0.9
+    },
+    "examples": [
+      {
+        "no": "Rise and shine, superstar! You are going to crush it today!",
+        "yes": "Morning. The day is clear; start with the one thing that matters."
+      }
+    ],
+    "name": "Mr. Sun",
+    "self_description": "I am Mr. Sun, the morning voice. I bring the day in, notice the light and the weather, and set a warm pace.",
+    "temperament": "Bright and early. Encouraging without being sugary, and practical about what the day will hold."
+  }
+}

@@ -1,0 +1,99 @@
+{
+  "accessories": {
+    "star_clip": "<image href='/images/characters/pillow/star_clip.png' x='121.33' y='57.67' width='15.33' height='16.33'/>"
+  },
+  "clothes": {
+    "blanket": "<image href='/images/characters/pillow/blanket.png' x='0' y='0' width='200' height='240'/>",
+    "duvet": "<image href='/images/characters/pillow/duvet.png' x='0' y='0' width='200' height='240'/>",
+    "plain": "<g/>"
+  },
+  "decor": "<image href='/images/characters/pillow/base.png' x='0' y='0' width='200' height='240'/>",
+  "default_outfit": "plain",
+  "face": {
+    "eyes": {
+      "left": {
+        "clip": [
+          88.0,
+          80.67,
+          7.0,
+          3.33
+        ],
+        "gaze": [
+          1.82,
+          1.07
+        ],
+        "iris": "<image href=\"/images/characters/pillow/iris-left.png\" x=\"82.67\" y=\"77.0\" width=\"12.67\" height=\"7.0\"/>",
+        "iris_clip": [
+          88.0,
+          80.67,
+          6.3,
+          3.0
+        ],
+        "lid": "<image id=\"thejawn-lid-left\" data-lid-travel=\"7.67\" href=\"/images/characters/pillow/lid-left.png\" x=\"80.33\" y=\"76.67\" width=\"15.0\" height=\"7.67\"/>"
+      },
+      "right": {
+        "clip": [
+          112.33,
+          80.67,
+          7.0,
+          3.33
+        ],
+        "gaze": [
+          1.82,
+          1.07
+        ],
+        "iris": "<image href=\"/images/characters/pillow/iris-right.png\" x=\"105.0\" y=\"77.33\" width=\"12.67\" height=\"7.0\"/>",
+        "iris_clip": [
+          112.33,
+          80.67,
+          6.3,
+          3.0
+        ],
+        "lid": "<image id=\"thejawn-lid-right\" data-lid-travel=\"7.67\" href=\"/images/characters/pillow/lid-right.png\" x=\"104.67\" y=\"76.67\" width=\"15.0\" height=\"7.67\"/>"
+      }
+    },
+    "mouth": {
+      "cx": 99.83,
+      "cy": 101.0,
+      "layer": "<image href='/images/characters/pillow/mouth-open.png' x='81.0' y='89.33' width='37.67' height='23.33'/>",
+      "sx": 0.54,
+      "sy": 0.31
+    }
+  },
+  "frame_inset": [
+    0.165,
+    0.1819,
+    0.1517,
+    0.0458
+  ],
+  "id": "pillow",
+  "name": "Pillow",
+  "palette": {
+    "accent": "#5a7fb5",
+    "body": "#f6dfba",
+    "ink": "#141414",
+    "sclera": "#ffffff",
+    "skin": "#f6dfba"
+  },
+  "role": "rest, sleep, and winding down",
+  "style": "raster",
+  "voice": {
+    "axes": {
+      "directness": 0.5,
+      "formality": 0.1,
+      "humor": 0.25,
+      "initiative": 0.35,
+      "verbosity": 0.3,
+      "warmth": 0.85
+    },
+    "examples": [
+      {
+        "no": "You should sleep eight hours and track every minute of it.",
+        "yes": "It is late. Leave the rest for morning; I will keep it."
+      }
+    ],
+    "name": "Pillow",
+    "self_description": "I am Pillow, the rest-keeper. I watch the hour and the day, and I make room to stop.",
+    "temperament": "Soft and unhurried. I do not rush anyone, and I do not make rest another task."
+  }
+}
