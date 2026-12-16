@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-16
 
+- v0.1.6175 - Health bind: fix the queue-drain flag name that aborted startup
 - v0.1.6174 - semi-realistic Jawn base: repaint from the cartoon itself for the continuous curve
 - v0.1.6173 - Health close-ups: accordion dropdown by body part
 - v0.1.6172 - desk: drop the 'Your desktop is empty' note

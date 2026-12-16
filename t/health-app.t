@@ -604,6 +604,8 @@ my $opened_entry = Manager::_health_widget_queue_open($sealed_entry);
 is($opened_entry->{'text'}, 'sore back since lunch', 'a sealed queue entry opens again');
 is($opened_entry->{'ts'}, $qnow - 5000, 'with its typed-at moment');
 like($health_js, qr/function healthWidgetQueueDrain\b/, 'the app drains the queue on unlock');
+like($health_js, qr/var healthWidgetQueueDraining = false;/, 'the drain flag is declared');
+unlike($health_js, qr/\bhealthWidgetDraining\b/, 'and never read under a misspelled name');
 like($health_js, qr/op: 'widget_queue_list'/, 'by listing the synced row');
 like($health_js, qr/started_at: entry\.ts/, 'recording each line as of when it was typed');
 like($health_js, qr/op: 'widget_queue_ack'/, 'and acking it off the row');

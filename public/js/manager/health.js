@@ -372,6 +372,7 @@ function healthFetch(win) {
 }
 
 var healthWidgetQueueDraining = false;
+var healthWidgetQueueRun = 0;
 
 // Drain the sealed widget queue the next unlock sees: each entry posts
 // through the same feel route with its typed-at moment as started_at,
@@ -379,15 +380,20 @@ var healthWidgetQueueDraining = false;
 // questions stops the drain: it is acked off the queue and its words
 // land in the feeling box, so nothing records twice or gets lost.
 function healthWidgetQueueDrain(win) {
-	if (healthWidgetDraining) { return; }
-	healthWidgetDraining = true;
+	if (healthWidgetQueueDraining) { return; }
+	healthWidgetQueueDraining = true;
+	var run = ++healthWidgetQueueRun;
+	// A list request that never answers must not wedge the drain forever.
+	setTimeout(function() {
+		if (healthWidgetQueueRun === run) { healthWidgetQueueDraining = false; }
+	}, 20000);
 	var w = healthWind(win);
 	healthWellnessPost({ op: 'widget_queue_list' }, function(r) {
 		var entries = (r && $.isArray(r.entries)) ? r.entries : [];
 		var recorded = 0;
 		var i = 0;
 		var finish = function() {
-			healthWidgetDraining = false;
+			healthWidgetQueueDraining = false;
 			if (recorded > 0) { healthFetch(w); }
 		};
 		var step = function() {
