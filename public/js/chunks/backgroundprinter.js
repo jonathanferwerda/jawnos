@@ -18,6 +18,11 @@ var currentBackground;
 // repaint the identical picture (the circle-to-look search uses it to put
 // the wallpaper back if the wait hid or cleared the canvas).
 var backgroundLastAppts, backgroundLastRespons;
+// The last payload that actually carried a picture. A poll during a long
+// circle-to-look wait can land with no wallpaper in it and overwrite the
+// generic last payload; the refresh must still repaint the picture, so it
+// is remembered on its own.
+var backgroundLastPictureAppts, backgroundLastPictureRespons;
 
 // The tone of the picture on the backdrop: 'light' or 'dark'. Canvas text over a
 // picture cannot trust the theme's ink (a dark scheme's near-white ink vanishes
@@ -103,6 +108,10 @@ function backgroundPrinter(appts,respons) {
 		else { window.displayWallpaperHold = null; }
 	}
 	var source = backgroundSource(specs);
+	if (source && source.url) {
+		backgroundLastPictureAppts = appts;
+		backgroundLastPictureRespons = respons;
+	}
 	// Publish the backdrop's light/dark tone before anything measures or draws, so
 	// the printers (which run before this file on a full pass) and the next pass
 	// can take a face that reads on the picture.
@@ -115,6 +124,8 @@ function backgroundPrinter(appts,respons) {
 	// plain: clear the backdrop so the desk's own paint (under it) shows, and
 	// forget the last picture so a switch back to one draws fresh pixels
 	if (source && source.kind == 'plain') {
+		backgroundLastPictureAppts = null;
+		backgroundLastPictureRespons = null;
 		currentBackground = '';
 		backgroundCanvasSize(canvas, false);
 		ctx.clearRect(0, 0, canvas.width, canvas.height);
@@ -175,10 +186,18 @@ function backgroundPrinter(appts,respons) {
 // same-picture guard so the pixels are drawn again. False when nothing
 // has been painted yet.
 function backgroundPrinterRefresh() {
-	if (!backgroundLastAppts) { return false; }
+	var appts = backgroundLastPictureAppts || backgroundLastAppts;
+	if (!appts) { return false; }
 	currentBackground = '';
 	$('#background').show();
-	backgroundPrinter(backgroundLastAppts, backgroundLastRespons);
+	if (backgroundLastPictureAppts) {
+		// A poll that hid the canvas did so because the background_images
+		// toggle read off; restoring it keeps the next poll from hiding
+		// the picture again straight after this repaint.
+		try { localStorage.setItem('background_images', 'on'); } catch (e) {}
+	}
+	backgroundPrinter(appts, backgroundLastPictureAppts ? backgroundLastPictureRespons : backgroundLastRespons);
+	$('#background').show();
 	return true;
 }
 

@@ -776,11 +776,14 @@ function thejawnCompanionCircleAdd(state, x, y) {
 }
 
 /* What closed shape the trail drew: 'circle', 'ellipse', 'square' or
-   'rectangle', or null when the trail carries no closed shape yet. An ellipse
-   earns its name when its points sit near ((x-cx)/rx)^2+((y-cy)/ry)^2 = 1
-   (mean error small); a rectangle's perimeter runs far from that curve and
-   visits the bounding-box corners, so corner visits plus that error tell the
-   two apart. Pure, so t/777 drives it. */
+   'rectangle', or null when the trail carries no closed shape yet. Each
+   point's mean distance to the ideal rectangle perimeter (the box edges)
+   is set against its mean distance to the ideal ellipse through the box
+   centre, and the closer ideal wins: a hand-drawn rectangle wobbles off
+   its edges by a few percent and rounds its corners, yet still sits far
+   closer to the rectangle than to any ellipse, and a wobbly circle the
+   reverse. Aspect then splits circle/ellipse and square/rectangle.
+   Pure, so t/777 drives it. */
 function thejawnCompanionShapeClassify(points) {
 	var pts = points || [];
 	if (pts.length < 12) { return null; }
@@ -788,33 +791,43 @@ function thejawnCompanionShapeClassify(points) {
 	if (!box || box.w < 1 || box.h < 1) { return null; }
 	var cx = (box.left + box.right) / 2, cy = (box.top + box.bottom) / 2;
 	var rx = box.w / 2, ry = box.h / 2;
-	var err = 0;
+	var edges = [
+		[box.left, box.top, box.right, box.top],
+		[box.right, box.top, box.right, box.bottom],
+		[box.right, box.bottom, box.left, box.bottom],
+		[box.left, box.bottom, box.left, box.top]
+	];
+	var dRect = 0, dEllipse = 0;
 	for (var i = 0; i < pts.length; i++) {
-		var nx = (pts[i].x - cx) / rx, ny = (pts[i].y - cy) / ry;
-		err += Math.abs(nx * nx + ny * ny - 1);
-	}
-	err /= pts.length;
-	var tol = Math.max(15, Math.min(box.w, box.h) * 0.16);
-	var corners = [[box.left, box.top], [box.right, box.top],
-		[box.left, box.bottom], [box.right, box.bottom]];
-	var visited = 0;
-	for (var c = 0; c < corners.length; c++) {
-		for (var j = 0; j < pts.length; j++) {
-			var cdx = pts[j].x - corners[c][0], cdy = pts[j].y - corners[c][1];
-			if (Math.sqrt(cdx * cdx + cdy * cdy) <= tol) { visited++; break; }
+		var px = pts[i].x, py = pts[i].y;
+		var best = Infinity;
+		for (var e = 0; e < edges.length; e++) {
+			var ax = edges[e][0], ay = edges[e][1];
+			var bx = edges[e][2] - ax, by = edges[e][3] - ay;
+			var lenSq = bx * bx + by * by;
+			var t = lenSq > 0 ? ((px - ax) * bx + (py - ay) * by) / lenSq : 0;
+			t = Math.max(0, Math.min(1, t));
+			var ex = px - (ax + t * bx), ey = py - (ay + t * by);
+			var d = Math.sqrt(ex * ex + ey * ey);
+			if (d < best) { best = d; }
+		}
+		dRect += best;
+		var nx = (px - cx) / rx, ny = (py - cy) / ry;
+		var s = Math.sqrt(nx * nx + ny * ny);
+		if (s > 1e-9) {
+			var dx = px - cx, dy = py - cy;
+			var bx2 = cx + dx / s, by2 = cy + dy / s;
+			dEllipse += Math.sqrt((px - bx2) * (px - bx2) + (py - by2) * (py - by2));
 		}
 	}
+	dRect /= pts.length;
+	dEllipse /= pts.length;
 	var aspect = box.w / box.h;
-	if (err <= 0.22 && visited <= 1) {
-		return (aspect >= 0.82 && aspect <= 1.22) ? 'circle' : 'ellipse';
+	var squareish = (aspect >= 0.82 && aspect <= 1.22);
+	if (dRect <= dEllipse) {
+		return squareish ? 'square' : 'rectangle';
 	}
-	if (visited >= 3) {
-		return (aspect >= 0.87 && aspect <= 1.15) ? 'square' : 'rectangle';
-	}
-	if (err <= 0.32) {
-		return (aspect >= 0.82 && aspect <= 1.22) ? 'circle' : 'ellipse';
-	}
-	return (aspect >= 0.87 && aspect <= 1.15) ? 'square' : 'rectangle';
+	return squareish ? 'circle' : 'ellipse';
 }
 
 /* Algebraic (Kasa) circle fit over the trail points: centre and radius of
@@ -1664,24 +1677,31 @@ function thejawnCompanionCircleLook(el, state) {
 	if (poly.length >= 3) { data.poly = poly.join(';'); }
 	/* The search must never leave the wallpaper gone: a poll during the
 	   wait can hide or clear #background, and its same-picture guard then
-	   never repaints it. Show it and force the painter at both ends. */
+	   never repaints it. Do not repaint at the start (the async redraw is
+	   itself a disturbance a mid-wait poll can strand); repaint when the
+	   answer lands, and again twice more shortly after, so a poll that
+	   lands just after the answer cannot hide it last. */
 	var repaint = function () {
 		try {
 			if (typeof backgroundPrinterRefresh == 'function' && backgroundPrinterRefresh()) { return; }
 			$('#background').show();
 		} catch (err) {}
 	};
-	repaint();
+	var repaintSoon = function () {
+		repaint();
+		setTimeout(repaint, 800);
+		setTimeout(repaint, 2500);
+	};
 	if (typeof thejawnBubbleShowLocal == 'function') { thejawnBubbleShowLocal(jawnosT('Looking…'), false); }
 	$.ajax({
 		url: '/manager/sound/wake/look', type: 'POST', dataType: 'json', data: data,
 		success: function (r) {
-			repaint();
+			repaintSoon();
 			var text = (r && r.ok && r.text) ? r.text : ((r && r.error) || jawnosT('I could not look at that just now.'));
 			if (typeof thejawnBubbleShowLocal == 'function') { thejawnBubbleShowLocal(text, false); }
 		},
 		error: function () {
-			repaint();
+			repaintSoon();
 			if (typeof thejawnBubbleShowLocal == 'function') { thejawnBubbleShowLocal(jawnosT('I could not look at that just now.'), false); }
 		}
 	});
@@ -2194,9 +2214,11 @@ function thejawnBubblePlace(el) {
 	}
 }
 
-/* The keyboard animates in after focus; wait it out, then step him above it. */
+/* The keyboard animates in after focus; wait it out, then step him above it.
+   The animation outlasts a single beat on some phones, so settle again at
+   each beat until it has landed: he must never be left covering the keys. */
 function thejawnBubbleSettle() {
-	setTimeout(function () {
+	var settle = function () {
 		var el = thejawnCompanionEl();
 		if (el.length) {
 			thejawnCompanionKeepVisible(el);
@@ -2206,7 +2228,10 @@ function thejawnBubbleSettle() {
 			thejawnCompanionObstaclesCache = { at: 0, controls: [], soft: [] };
 			thejawnBubblePlace(el);
 		}
-	}, 280);
+	};
+	setTimeout(settle, 280);
+	setTimeout(settle, 650);
+	setTimeout(settle, 1200);
 }
 
 $(window).on('resize', function () {

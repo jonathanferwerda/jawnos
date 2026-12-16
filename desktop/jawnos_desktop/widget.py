@@ -490,9 +490,9 @@ def circle_new(step=CIRCLE_MIN_STEP):
 def circle_classify(points):
     """'circle', 'ellipse', 'square' or 'rectangle' for a closed trail, else None.
 
-    Mirrors thejawnCompanionShapeClassify in the WebUI companion: an ellipse's
-    points sit near ((x-cx)/rx)^2+((y-cy)/ry)^2 = 1, while a rectangle's
-    perimeter runs far from that curve and visits the bounding-box corners."""
+    Mirrors thejawnCompanionShapeClassify in the WebUI companion: mean
+    distance to the ideal rectangle perimeter versus the ideal ellipse,
+    closer ideal wins, so a wobbly hand-drawn rectangle still reads as one."""
     pts = [(float(pt[0]), float(pt[1])) for pt in (points or [])]
     if len(pts) < 12:
         return None
@@ -503,21 +503,31 @@ def circle_classify(points):
     if w < 1 or h < 1:
         return None
     cx, cy, rx, ry = (x0 + x1) / 2.0, (y0 + y1) / 2.0, w / 2.0, h / 2.0
-    err = sum(abs(((x - cx) / rx) ** 2 + ((y - cy) / ry) ** 2 - 1.0)
-              for x, y in pts) / len(pts)
-    tol = max(15.0, min(w, h) * 0.16)
-    visited = 0
-    for corner in ((x0, y0), (x1, y0), (x0, y1), (x1, y1)):
-        if any(math.hypot(x - corner[0], y - corner[1]) <= tol for x, y in pts):
-            visited += 1
-    aspect = w / h
-    if err <= 0.22 and visited <= 1:
-        return "circle" if 0.82 <= aspect <= 1.22 else "ellipse"
-    if visited >= 3:
-        return "square" if 0.87 <= aspect <= 1.15 else "rectangle"
-    if err <= 0.32:
-        return "circle" if 0.82 <= aspect <= 1.22 else "ellipse"
-    return "square" if 0.87 <= aspect <= 1.15 else "rectangle"
+    edges = ((x0, y0, x1, y0), (x1, y0, x1, y1),
+             (x1, y1, x0, y1), (x0, y1, x0, y0))
+
+    def seg_dist(px, py, ax, ay, bx, by):
+        vx, vy = bx - ax, by - ay
+        len_sq = vx * vx + vy * vy
+        t = 0.0 if len_sq == 0 else ((px - ax) * vx + (py - ay) * vy) / len_sq
+        t = max(0.0, min(1.0, t))
+        return math.hypot(px - (ax + t * vx), py - (ay + t * vy))
+
+    d_rect = 0.0
+    d_ellipse = 0.0
+    for px, py in pts:
+        d_rect += min(seg_dist(px, py, *edge) for edge in edges)
+        nx, ny = (px - cx) / rx, (py - cy) / ry
+        s = math.hypot(nx, ny)
+        if s > 1e-9:
+            d_ellipse += math.hypot(px - (cx + (px - cx) / s),
+                                    py - (cy + (py - cy) / s))
+    d_rect /= len(pts)
+    d_ellipse /= len(pts)
+    squareish = 0.82 <= w / h <= 1.22
+    if d_rect <= d_ellipse:
+        return "square" if squareish else "rectangle"
+    return "circle" if squareish else "ellipse"
 
 
 def circle_box(state):

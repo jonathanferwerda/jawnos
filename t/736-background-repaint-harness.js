@@ -27,7 +27,8 @@ function jq(sel) {
 	return { show() {}, width: () => 400, height: () => 300, css() {} };
 }
 const document = { getElementById() { return canvas; } };
-const localStorage = { getItem() { return '1'; }, setItem() {} };
+let storedToggle = null;
+const localStorage = { getItem() { return '1'; }, setItem(k, v) { if (k === 'background_images') { storedToggle = v; } } };
 function ImageFake() {
 	this.naturalWidth = 400;
 	this.naturalHeight = 300;
@@ -40,6 +41,7 @@ function ImageFake() {
 }
 const sandbox = {
 	window: windowRef, document, $: jq, localStorage, Image: ImageFake,
+	headerPrinter() {}, clotheslineHanger() {},
 	console, Math, Date, isFinite, Number, String, Object, Array
 };
 vm.createContext(sandbox);
@@ -71,12 +73,25 @@ const d_cleared = draws;
 // The forced repaint the circle-to-look search calls redraws it too.
 const refreshed = sandbox.backgroundPrinterRefresh();
 const refresh_redraws = draws - d_cleared;
+const tone_before_poll = sandbox.jawnosWallpaperTone;
+const window_tone_before_poll = windowRef.jawnosWallpaperTone;
+// A poll lands during the circle-to-look wait with no wallpaper in it (the
+// fallback path), then the search's forced repaint runs: it must repaint
+// the last picture, not the wallpaper-less payload, and restore the toggle
+// so the next poll does not hide the canvas again.
+sandbox.backgroundPrinter({ __specs: {} }, {});
+const d_after_poll = draws;
+const refreshed_after_poll = sandbox.backgroundPrinterRefresh();
+const refresh_after_poll_redraws = draws - d_after_poll;
+const last_src = sources.length ? sources[sources.length - 1] : null;
 console.log(JSON.stringify({
 	c1, d1, c2, d2, c3: clears, d3: draws, held_src,
 	held_value: held_payload.__specs.wallpaper.value,
 	backing: { width: canvas.width, height: canvas.height },
 	css_height: canvas.style.height,
 	cleared_redraws, refreshed, refresh_redraws,
-	tone: sandbox.jawnosWallpaperTone,
-	window_tone: windowRef.jawnosWallpaperTone
+	refreshed_after_poll, refresh_after_poll_redraws, last_src,
+	toggle_after_refresh: storedToggle,
+	tone: tone_before_poll,
+	window_tone: window_tone_before_poll
 }));

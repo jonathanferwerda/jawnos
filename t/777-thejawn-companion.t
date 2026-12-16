@@ -1,4 +1,4 @@
-# tests-for: public/js/manager/thejawn_companion.js templates/manager.html.ep lib/JawnOS/Manager/Core1_tables_hooks.pm templates/apps/health.html.ep public/js/manager/health.js lib/JawnOS/Controller/manager_health_app.pm lib/JawnOS/Controller/manager_misc13.pm lib/JawnOS/Domain/TheJawn.pm perl/help/topics_apps.pl perl/gb/01_state_and_defaults.pl
+# tests-for: public/js/manager/thejawn_companion.js templates/manager.html.ep templates/layouts/manager.html.ep lib/JawnOS/Manager/Core1_tables_hooks.pm templates/apps/health.html.ep public/js/manager/health.js lib/JawnOS/Controller/manager_health_app.pm lib/JawnOS/Controller/manager_misc13.pm lib/JawnOS/Domain/TheJawn.pm perl/help/topics_apps.pl perl/gb/01_state_and_defaults.pl
 # covers:    The draggable desktop Jawn (personality roadmap slice 6): the
 #            Health Guide pill's opt-in switch (per-machine health/
 #            thejawn_companion, off by default), the face mounted on the
@@ -627,6 +627,28 @@ var squareGesture = sandbox.thejawnCompanionCircleNew();
 for (var sg = 0; sg < squarePts.length; sg++) { sandbox.thejawnCompanionCircleAdd(squareGesture, squarePts[sg].x, squarePts[sg].y); }
 check(squareGesture.complete === true && squareGesture.shape === 'square',
 	'a drawn square completes the gesture as a square: shape=' + squareGesture.shape + ' sweep=' + squareGesture.sweep.toFixed(1));
+/* A hand-drawn rectangle wobbles and rounds its corners: it must still read
+   as a rectangle (and draw as one, not as the fitted circle). */
+var wobblyRect = rectPts.map(function (p, i) {
+	var s = 1 + 0.06 * Math.sin(i * 1.3);
+	return { x: 400 + (p.x - 400) * s, y: 300 + (p.y - 300) * s };
+});
+check(sandbox.thejawnCompanionShapeClassify(wobblyRect) === 'rectangle',
+	'a wobbly hand-drawn rectangle still classifies as a rectangle: ' + sandbox.thejawnCompanionShapeClassify(wobblyRect));
+var wobblySquare = squarePts.map(function (p, i) {
+	var s = 1 + 0.06 * Math.sin(i * 1.7 + 2);
+	return { x: 400 + (p.x - 400) * s, y: 300 + (p.y - 300) * s };
+});
+check(sandbox.thejawnCompanionShapeClassify(wobblySquare) === 'square',
+	'a wobbly hand-drawn square still classifies as a square: ' + sandbox.thejawnCompanionShapeClassify(wobblySquare));
+var roundedRect = [];
+for (var rri = 0; rri < 160; rri++) {
+	var rra = 2 * Math.PI * rri / 159;
+	roundedRect.push({ x: 400 + 200 * Math.sign(Math.cos(rra)) * Math.pow(Math.abs(Math.cos(rra)), 0.4),
+		y: 300 + 150 * Math.sign(Math.sin(rra)) * Math.pow(Math.abs(Math.sin(rra)), 0.4) });
+}
+check(sandbox.thejawnCompanionShapeClassify(roundedRect) === 'rectangle',
+	'a rounded-corner rectangle classifies as a rectangle, not a circle: ' + sandbox.thejawnCompanionShapeClassify(roundedRect));
 var circSmall = sandbox.thejawnCompanionCircleNew();
 var arcSmall = circleTrail(200, 200, 30, 360, 60);
 for (var cl = 0; cl < arcSmall.length; cl++) { sandbox.thejawnCompanionCircleAdd(circSmall, arcSmall[cl].x, arcSmall[cl].y); }
@@ -790,6 +812,9 @@ else {
 
 # ------------------------------------------------------------ the shell page
 like($manager_ep, qr/id="thejawn_companion"/, 'the manager shell ships the companion element');
+my $layout_ep = read_file("$root/templates/layouts/manager.html.ep");
+like($layout_ep, qr/interactive-widget=resizes-content/,
+	'the shell viewport resizes for the soft keyboard, so the visual viewport the companion keeps clear of actually shrinks');
 like($manager_ep, qr/include \$companion_part/, 'the companion wears the chosen character rig');
 like($manager_ep, qr/guide_character_partial/, 'the shell resolves the chosen character');
 like($manager_ep, qr/setting\s*=>\s*'thejawn_companion'/, 'the shell reads the companion setting');

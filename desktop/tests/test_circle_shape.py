@@ -73,6 +73,27 @@ class CircleShapeTests(unittest.TestCase):
     def test_square_perimeter_classifies_as_square(self):
         self.assertEqual(circle_classify(rect_pts(250, 150, 550, 450)), "square")
 
+    def test_wobbly_rectangle_still_classifies_as_rectangle(self):
+        def wobble(pts, phase):
+            out = []
+            for i, (x, y) in enumerate(pts):
+                s = 1 + 0.06 * math.sin(i * 1.3 + phase)
+                out.append((400 + (x - 400) * s, 300 + (y - 300) * s))
+            return out
+        self.assertEqual(circle_classify(wobble(rect_pts(200, 150, 600, 450), 0)),
+                         "rectangle")
+        self.assertEqual(circle_classify(wobble(rect_pts(250, 150, 550, 450), 2)),
+                         "square")
+
+    def test_rounded_rectangle_classifies_as_rectangle(self):
+        pts = []
+        for i in range(160):
+            a = 2 * math.pi * i / 159
+            c, s = math.cos(a), math.sin(a)
+            pts.append((400 + 200 * (1 if c >= 0 else -1) * abs(c) ** 0.4,
+                        300 + 150 * (1 if s >= 0 else -1) * abs(s) ** 0.4))
+        self.assertEqual(circle_classify(pts), "rectangle")
+
     def test_open_trail_does_not_classify(self):
         self.assertIsNone(circle_classify([(100, 300), (200, 300)]))
 

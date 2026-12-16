@@ -40,6 +40,11 @@ cmp_ok($result->{'cleared_redraws'}, '>', 0,
 	'a same picture whose backing store was lost is redrawn, not left blank');
 is($result->{'refreshed'}, 1, 'backgroundPrinterRefresh reports the repaint');
 cmp_ok($result->{'refresh_redraws'}, '>', 0, 'and the forced repaint draws the picture again');
+is($result->{'refreshed_after_poll'}, 1, 'a forced repaint after a wallpaper-less poll still reports');
+cmp_ok($result->{'refresh_after_poll_redraws'}, '>', 0,
+	'a wallpaper-less poll during the wait does not strand the picture: the repaint draws it again');
+is($result->{'last_src'}, '/held.jpg', 'and it repaints the last picture, not the empty poll payload');
+is($result->{'toggle_after_refresh'}, 'on', 'and the background_images toggle is restored so polls stop hiding the canvas');
 is($result->{'tone'}, 'dark', 'a pick that names its tone publishes it for the printers');
 is($result->{'window_tone'}, 'dark', 'and on the window global canvas text reads');
 
