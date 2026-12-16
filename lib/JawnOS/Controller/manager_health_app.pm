@@ -1001,18 +1001,92 @@ sub action_92312 {
 	return action_92331($c);
 }
 
+# The taskbar widget queue: feelings typed while Health is locked, sealed
+# with the house key (the JS1 envelope of secret_seal) together with the
+# moment they were typed, kept as one house setting (device 'all') so the
+# row syncs to every machine. The next unlock drains them through the
+# recorder with that timestamp, so a line typed on the phone while out is
+# recorded at home as of when it was typed.
+sub _health_widget_queue_ts {
+	my ($given, $now) = @_;
+	$now ||= &subs::rightNow();
+	my $ts = (defined $given && !ref $given && "$given" =~ /^\d{10,16}$/) ? 0 + $given : $now;
+	$ts = $now if $ts > $now + 60000;
+	my $oldest = $now - 30 * 24 * 60 * 60 * 1000;
+	$ts = $oldest if $ts < $oldest;
+	return $ts;
+}
+
+sub _health_widget_queue_read {
+	my $raw = eval { &subs::setting_grabber({ app => 'health', setting => 'widget_queue', device => 'all' }) };
+	return [] unless defined $raw && !ref $raw && length $raw;
+	my $list = eval { decode_json $raw };
+	return [] unless ref $list eq 'ARRAY';
+	return [ grep { ref $_ eq 'HASH' && $_->{'id'} && $_->{'text'} } @{$list} ];
+}
+
+sub _health_widget_queue_write {
+	my ($list) = @_;
+	$list = [ @{ $list || [] } ];
+	shift @{$list} while @{$list} > 100;
+	&subs::setting_setter({ app => 'health', setting => 'widget_queue', device => 'all', value => encode_json($list) });
+	return $list;
+}
+
+sub _health_widget_queue_seal {
+	my ($id, $ts, $text) = @_;
+	return { id => $id, ts => 0 + $ts, text => &subs::secret_seal($text) };
+}
+
+sub _health_widget_queue_open {
+	my ($entry) = @_;
+	return { id => $entry->{'id'}, ts => 0 + ($entry->{'ts'} || 0), text => &subs::secret_open($entry->{'text'}) };
+}
+
 # POST /manager/wellness/appointments
 # Create one when the search found nothing, place one on a body part (and start
 # the app's session), or take it off again (and stop that session).
 sub action_92331 {
 	my $c = shift;
 	my $op = $c->param('op') || '';
+	# The taskbar widget queues a feeling typed while Health is locked: the
+	# words are sealed with their typed-at moment into the synced queue row
+	# and recorded by the next unlock. This op needs no unlock grant (that
+	# is its whole point) but still rides the authed manager session.
+	if ($op eq 'widget_enqueue') {
+		my $text = _health_text($c->param('feeling') // '', 500);
+		$text = _health_text($c->param('notes') // '', 500) unless length $text;
+		unless (length $text) {
+			$c->render(json => { ok => 0, error => 'empty' });
+			return;
+		}
+		my $ts = _health_widget_queue_ts($c->param('ts'));
+		my $id = $ts . '-' . int(rand(1000000000));
+		my $list = _health_widget_queue_read();
+		push @{$list}, _health_widget_queue_seal($id, $ts, $text);
+		_health_widget_queue_write($list);
+		$c->render(json => { ok => 1, id => $id, ts => $ts });
+		return;
+	}
 	unless (media_unlock_open($c, 'health')) {
 		$c->render(json => { ok => 0, error => 'locked' });
 		return;
 	}
 	# The Mood panel's two switches. Both are settings, not appointments, so
 	# they are handled before the appointment branches below.
+	if ($op eq 'widget_queue_list') {
+		my $list = _health_widget_queue_read();
+		$c->render(json => { ok => 1, entries => [ map { _health_widget_queue_open($_) } @{$list} ] });
+		return;
+	}
+	if ($op eq 'widget_queue_ack') {
+		my $id = $c->param('id') // '';
+		my $list = _health_widget_queue_read();
+		my @keep = grep { ($_->{'id'} // '') ne $id } @{$list};
+		_health_widget_queue_write(\@keep);
+		$c->render(json => { ok => 1, remaining => scalar @keep });
+		return;
+	}
 	if ($op eq 'prosody_sources') {
 		my $given = eval { decode_json($c->param('sources') || '[]') } || [];
 		my $list = _health_prosody_sources_normalise($given);
@@ -1109,6 +1183,12 @@ sub action_92331 {
 	$op = 'feel' if !length $op && length($c->param('feeling') // '');
 	if ($op eq 'feel') {
 		my $text = _health_text($c->param('feeling'), 500);
+		# A queued widget line carries the moment it was typed; the recorder
+		# files it then (its own started_at), not at drain time.
+		my $started_at = 0;
+		if (($c->param('started_at') // '') =~ /^\d{10,16}$/) {
+			$started_at = _health_widget_queue_ts($c->param('started_at'));
+		}
 		# A follow-up answer arrives with the earlier description in `context`.
 		# The words the person actually said are the two together, with the answer
 		# not repeated when it is already part of the earlier description.
@@ -1159,8 +1239,10 @@ sub action_92331 {
 				}
 				my @written;
 				foreach my $f ( @{$clean} ) {
+					my %wf = %{$f};
+					$wf{started_at} = $started_at if $started_at && !$wf{started_at};
 					my $r = _health_feel_write($c, {
-						%{$f},
+						%wf,
 						person => $c->param('person'),
 						source => ($c->param('source') || 'self'),
 						notes => $notes,
@@ -1193,7 +1275,7 @@ sub action_92331 {
 			return;
 		}
 		my $r = _health_feel_write($c, {
-			feeling => $text, person => $c->param('person'),
+			feeling => $text, started_at => ($started_at || undef), person => $c->param('person'),
 			subtype => $c->param('subtype'), intensity => $c->param('intensity'),
 			polarity => $c->param('polarity'), source => $c->param('source'),
 			notes => (length $context ? $notes : $c->param('notes')), kind => $c->param('kind'),

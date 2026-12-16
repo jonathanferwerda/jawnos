@@ -371,6 +371,53 @@ function healthFetch(win) {
 	});
 }
 
+var healthWidgetQueueDraining = false;
+
+// Drain the sealed widget queue the next unlock sees: each entry posts
+// through the same feel route with its typed-at moment as started_at,
+// then is acked off the synced row. An entry the recorder still
+// questions stops the drain: it is acked off the queue and its words
+// land in the feeling box, so nothing records twice or gets lost.
+function healthWidgetQueueDrain(win) {
+	if (healthWidgetDraining) { return; }
+	healthWidgetDraining = true;
+	var w = healthWind(win);
+	healthWellnessPost({ op: 'widget_queue_list' }, function(r) {
+		var entries = (r && $.isArray(r.entries)) ? r.entries : [];
+		var recorded = 0;
+		var i = 0;
+		var finish = function() {
+			healthWidgetDraining = false;
+			if (recorded > 0) { healthFetch(w); }
+		};
+		var step = function() {
+			if (i >= entries.length) { finish(); return; }
+			var entry = entries[i++];
+			if (!entry || !entry.text) {
+				healthWellnessPost({ op: 'widget_queue_ack', id: entry && entry.id }, function() { step(); }, w);
+				return;
+			}
+			healthWellnessPost({
+				op: 'feel', feeling: entry.text, notes: entry.text, source: 'self',
+				person: healthSelect(w, '#health_subject').val() || '',
+				started_at: entry.ts
+			}, function(fr) {
+				if (fr && fr.ok && !fr.ask) {
+					recorded++;
+					healthWellnessPost({ op: 'widget_queue_ack', id: entry.id }, function() { step(); }, w);
+					return;
+				}
+				healthWellnessPost({ op: 'widget_queue_ack', id: entry.id }, function() {
+					var box = healthSelect(w, '#health_feel_text');
+					if (box.length && !(box.val() || '').replace(/^\s+|\s+$/g, '')) { box.val(entry.text); }
+					finish();
+				}, w);
+			}, w);
+		};
+		step();
+	}, w);
+}
+
 // Words the taskbar Health widget could not record itself (the app was
 // locked here, or a follow-up is waiting) are stashed in the browser's
 // storage by taskbar_health.js; on the next draw they land in this
@@ -398,6 +445,7 @@ function healthBind(win) {
 	healthSourcesInit(w);
 	healthSubjectInit(w);
 	healthWidgetPendingFill(w);
+	healthWidgetQueueDrain(w);
 	if (typeof healthWearInit === 'function') { healthWearInit(); }
 	if (typeof healthWardrobeInit === 'function') { healthWardrobeInit(); }
 	if (typeof healthAppointmentsInit === 'function') { healthAppointmentsInit(w); }

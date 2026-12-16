@@ -4,15 +4,16 @@
    the same wellness route the Health window's own prompt uses, and the
    widget itself never answers, asks or carries on a conversation - a short
    status note is all it shows. Health is fingerprint-gated, so when the
-   grant is not open here, or the record needs a follow-up only the app can
-   ask, the words are kept and handed to the app: healthBind prefills them
-   into its feeling box when the window next draws. The panel ends with
+   grant is not open here the line is sealed into the synced queue with
+   the moment it was typed and the next unlock records it then; when the
+   record needs a follow-up only the app can ask, healthBind prefills the
+   words into its feeling box. The panel ends with
    Open Health, which opens the full app. The widget is core, like the
    other taskbar widgets, and is added from Add items rather than rode by
    default. */
 
-// The words waiting for the Health app, kept in the browser's own storage
-// so they survive the panel closing on the way to the app.
+// Words the app still has to finish (a follow-up waiting), kept in this
+// browser's storage so they survive the panel closing on the way to it.
 var jawnosHealthWidgetPendingKey = 'jawnos_health_widget_pending';
 
 function jawnosHealthWidgetPendingStash(text) {
@@ -83,6 +84,7 @@ function jawnosHealthTaskbarRecord() {
 	var box = panel.find('#taskbar_health_feel_text');
 	var text = (box.val() || '').replace(/^\s+|\s+$/g, '');
 	if (!text) { return; }
+	var typedAt = Date.now();
 	var keep = function (note) {
 		jawnosHealthWidgetPendingStash(text);
 		jawnosHealthTaskbarNote(jawnosT(note));
@@ -102,13 +104,45 @@ function jawnosHealthTaskbarRecord() {
 				return;
 			}
 			if (r && r.error === 'locked') {
-				keep('Health is locked. Open Health to unlock.');
+				jawnosHealthTaskbarEnqueue(text, box, typedAt);
 				return;
 			}
 			keep('Open Health to finish this.');
 		},
 		error: function () {
 			keep('Not recorded. Open Health to try there.');
+		}
+	});
+}
+
+// Seal the line into the synced queue with its typed-at moment. The
+// server keeps the row house-wide, so an unlock on any machine records
+// it as of typedAt; only if the queue itself cannot be reached do the
+// words fall back to this browser's stash.
+function jawnosHealthTaskbarEnqueue(text, box, typedAt) {
+	$.ajax({
+		url: '/manager/wellness/appointments',
+		type: 'POST',
+		dataType: 'json',
+		data: {
+			op: 'widget_enqueue', feeling: text, notes: text, ts: typedAt,
+			device_uuid: (typeof jawnDeviceUuid === 'function') ? jawnDeviceUuid() : '',
+			browser_tab_id: (typeof jawnosMediaTab === 'function') ? jawnosMediaTab() : ''
+		},
+		success: function (r) {
+			if (r && r.ok) {
+				box.val('');
+				jawnosHealthTaskbarNote(jawnosT('Queued for Health.'));
+				return;
+			}
+			jawnosHealthWidgetPendingStash(text);
+			jawnosHealthTaskbarNote(jawnosT('Health is locked. Open Health to unlock.'));
+			box.focus();
+		},
+		error: function () {
+			jawnosHealthWidgetPendingStash(text);
+			jawnosHealthTaskbarNote(jawnosT('Not queued. Open Health to try there.'));
+			box.focus();
 		}
 	});
 }

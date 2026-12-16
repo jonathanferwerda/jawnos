@@ -575,4 +575,33 @@ like($js_source, qr/function healthRenderFeelThread/, 'the client renders the co
 like($js_source, qr/function healthWidgetPendingFill/, 'words stashed by the taskbar widget land in the feeling box');
 like($js_source, qr/jawnosHealthWidgetPendingTake/, 'and the stash is spent on transplant');
 
+
+# --- the sealed widget queue -------------------------------------------------
+like($controller, qr/sub _health_widget_queue_ts\b/, 'the queue stamps typed-at moments');
+like($controller, qr/sub _health_widget_queue_seal\b/, 'queue entries are sealed');
+like($controller, qr/secret_seal/, 'with the house envelope');
+like($controller, qr/setting => 'widget_queue', device => 'all'/, 'as one synced house row');
+like($controller, qr/op eq 'widget_enqueue'/, 'the widget can queue while locked');
+like($controller, qr/op eq 'widget_queue_list'/, 'an unlock can list the queue');
+like($controller, qr/op eq 'widget_queue_ack'/, 'and ack each entry off it');
+like($controller, qr/\$wf\{started_at\} = \$started_at/, 'drained lines keep their typed-at moment in the recorder');
+my $action_at = index($controller, 'sub action_92331');
+my $enqueue_at = index(substr($controller, $action_at), "op eq 'widget_enqueue'");
+my $gate_at = index(substr($controller, $action_at), "media_unlock_open(\$c, 'health')");
+ok($enqueue_at >= 0 && $gate_at >= 0 && $enqueue_at < $gate_at, 'enqueue is handled before the unlock gate');
+my $qnow = 1800000000000;
+is(Manager::_health_widget_queue_ts($qnow - 1000, $qnow), $qnow - 1000, 'a typed-at moment is kept');
+is(Manager::_health_widget_queue_ts($qnow + 10 * 86400000, $qnow), $qnow, 'a future stamp clamps to now');
+is(Manager::_health_widget_queue_ts($qnow - 60 * 86400000, $qnow), $qnow - 30 * 86400000, 'a stale stamp clamps to thirty days');
+is(Manager::_health_widget_queue_ts('not-a-time', $qnow), $qnow, 'a missing stamp is now');
+my $sealed_entry = Manager::_health_widget_queue_seal('q1', $qnow - 5000, 'sore back since lunch');
+my $opened_entry = Manager::_health_widget_queue_open($sealed_entry);
+is($opened_entry->{'text'}, 'sore back since lunch', 'a sealed queue entry opens again');
+is($opened_entry->{'ts'}, $qnow - 5000, 'with its typed-at moment');
+like($health_js, qr/function healthWidgetQueueDrain\b/, 'the app drains the queue on unlock');
+like($health_js, qr/op: 'widget_queue_list'/, 'by listing the synced row');
+like($health_js, qr/started_at: entry\.ts/, 'recording each line as of when it was typed');
+like($health_js, qr/op: 'widget_queue_ack'/, 'and acking it off the row');
+
 done_testing();
+
