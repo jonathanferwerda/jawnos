@@ -71,7 +71,10 @@ eq(sandbox.thejawnBubbleArrivedAfterLoad({id: 'new'}), true, 'a bubble arriving 
 eq(sandbox.thejawnBubbleArrivedAfterLoad(null), false, 'a poll with no bubble does not show');
 eq(sandbox.thejawnBubbleArrivedAfterLoad({id: 'new'}), true, 'the arrived bubble still counts after an empty poll');
 eq(typeof sandbox.thejawnBubblePollDisposition, 'function', 'the poll disposition helper loaded');
-eq(sandbox.thejawnBubblePollDisposition({id: 'old'}, false), 'speak', 'the at-load waiting line is spoken, just not shown');
+eq(sandbox.thejawnBubblePollDisposition({id: 'old'}, false), 'hold', 'the at-load waiting line is held, not spoken unasked');
+sandbox.thejawnBubbleHoldLine({id: 'old', kind: 'notice', text: 'waiting', ts: 1});
+eq(sandbox.thejawnPendingNotice && sandbox.thejawnPendingNotice.id, 'old', 'the held line waits for the next turn boundary');
+eq(sandbox.thejawnBubbleSpokenId, '', 'holding a line does not speak it');
 eq(sandbox.thejawnBubblePollDisposition({id: 'new'}, false), 'show', 'a line arriving after load is spoken and shown');
 eq(sandbox.thejawnBubblePollDisposition({id: 'new'}, true), '', 'an open chat takes no polled line');
 eq(sandbox.thejawnBubblePollDisposition(null, false), '', 'no line, no disposition');

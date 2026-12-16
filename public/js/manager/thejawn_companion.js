@@ -2653,14 +2653,33 @@ function thejawnBubbleArrivedAfterLoad(bubble) {
 	return !!id && id !== thejawnBubbleAtLoadId;
 }
 
+/* Hold a polled line for the next turn boundary instead of speaking it
+   now: the person initiates, then the waiting line gets its beat. A line
+   the house already voiced elsewhere is settled, not held. */
+function thejawnBubbleHoldLine(bubble) {
+	if (!bubble) { return; }
+	var kind = String(bubble.kind || '');
+	var id = String(bubble.id || '');
+	if (!id || id === thejawnBubbleSpokenId) { return; }
+	if ((kind === 'rest' || kind === 'agenda') && (bubble.voiced === 1 || bubble.voiced === '1')) {
+		thejawnBubbleSpokenId = id;
+		return;
+	}
+	thejawnBubbleHold({
+		id: id, text: String(bubble.text || ''), kind: kind,
+		ts: thejawnCompanionNum(bubble.ts, 0)
+	});
+}
+
 /* What a polled line may do here: 'show' (speak it and put the bubble up)
-   for one that arrived after load, 'speak' for the baseline line that was
-   already waiting -- he still says it, in a gap or at the next turn
-   boundary, he just does not pop the bubble up for a line that predates
-   the page -- and '' while a chat is open. Pure apart from the baseline. */
+   for one that arrived after load, 'hold' for the baseline line that was
+   already waiting -- delayed until the person next initiates a turn, when
+   the turn boundary flushes it, and never popped up for a line that
+   predates the page -- and '' while a chat is open. Pure apart from the
+   baseline. */
 function thejawnBubblePollDisposition(bubble, chatOpen) {
 	if (!bubble || chatOpen) { return ''; }
-	return thejawnBubbleArrivedAfterLoad(bubble) ? 'show' : 'speak';
+	return thejawnBubbleArrivedAfterLoad(bubble) ? 'show' : 'hold';
 }
 
 function thejawnBubblePoll() {
@@ -2671,9 +2690,12 @@ function thejawnBubblePoll() {
 		success: function (r) {
 			if (r && r.bubble && !thejawnBubbleCharacterStale(r.bubble, thejawnCompanionCharacterId())) {
 				var disposition = thejawnBubblePollDisposition(r.bubble, thejawnBubbleChatOpen);
-				if (disposition) {
+				if (disposition === 'show') {
 					thejawnBubbleMaybeSpeak(r.bubble);
-					if (disposition === 'show') { thejawnBubbleShow(r.bubble); }
+					thejawnBubbleShow(r.bubble);
+				}
+				else if (disposition === 'hold') {
+					thejawnBubbleHoldLine(r.bubble);
 				}
 			}
 			else {

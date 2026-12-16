@@ -107,8 +107,9 @@ like($companion, qr{thejawnBubbleShowLocal\(thejawnGreetingPick}, 'opening the b
 like($companion, qr{Opening shows a canned greeting at once}, 'opening the bubble fetches nothing');
 like($companion, qr{data-kind.{0,8}local}, 'the poll never hides a local canned greeting');
 like($companion, qr{function thejawnBubbleArrivedAfterLoad}, 'a bubble waiting at page load does not pop up');
-like($companion, qr{function thejawnBubblePollDisposition}, 'the poll chooses show vs speak-only per line');
-like($companion, qr{'speak' for the baseline line|the baseline line that was}, 'the waiting line is still spoken in a gap');
+like($companion, qr{function thejawnBubblePollDisposition}, 'the poll chooses show vs hold per line');
+like($companion, qr{function thejawnBubbleHoldLine}, 'the at-load waiting line is held for a turn the person starts');
+like($companion, qr{delayed until the person next initiates a turn}, 'the baseline line is not spoken unasked');
 like($companion, qr{function thejawnBubbleShowAgain}, 'reopening the bubble brings the last exchange back');
 like($companion, qr{THEJAWN_BUBBLE_LAST_KEY}, 'the last exchange is kept across a page reload');
 like($companion, qr{thejawnBubbleLastReplyText}, 'his last reply is kept beside the thread');
