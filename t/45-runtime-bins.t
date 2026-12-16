@@ -24,6 +24,12 @@ use Cwd qw(abs_path);
 # releases/native-bins/ into the APK's assets and pass -PjawnNativeBins=<dir>
 # to gradle. The Java reader (JawnRuntimeBins) runs on the device, so this pins
 # the build half and the format the reader is handed.
+#
+# It also refreshes the app's semantic index after staging. Landing the app is a
+# plain `git push fork jawnos` and no house coordinator follows it, so without
+# this the index sits on the previous tip (`--if-due` then rebuilds on the next
+# manual run). Best effort: the APK is already staged, so a missing script or a
+# failed embed must not fail the release.
 
 my $real_build = abs_path("$FindBin::Bin/../scripts/app_build.pl");
 
@@ -63,7 +69,25 @@ sub fake_tree {
 
 	copy($real_build, "$tree/scripts/app_build.pl")
 		or die "copy app_build.pl: $!";
-	spew("$tree/scripts/app_release.pl", "#!/usr/bin/perl\nprint \"staged\\n\"; exit 0;\n");
+	# Both steps append their name here, so the test can pin the order: the APK
+	# is staged before the index is touched.
+	my $steps = shq("$tmp/steps");
+	spew("$tree/scripts/app_release.pl",
+		"#!/usr/bin/perl\n"
+			. "print \"staged\\n\";\n"
+			. "open(my \$fh, '>>', $steps) or exit 1;\n"
+			. "print \$fh \"staged\\n\";\n"
+			. "exit 0;\n");
+	# The app's own index lives in the app repo, beside app/build.gradle.
+	if ($opt->{'index'}) {
+		my $exit = $opt->{'index'} eq 'fail' ? 3 : 0;
+		make_path("$app/scripts");
+		spew("$app/scripts/code_index.pl",
+			"#!/usr/bin/perl\n"
+				. "open(my \$fh, '>>', $steps) or exit 1;\n"
+				. "print \$fh 'index ' . join(' ', \@ARGV) . \"\\n\";\n"
+				. "exit $exit;\n");
+	}
 	spew("$app/app/build.gradle",
 		"android {\n    defaultConfig {\n        versionCode 7\n        versionName \"9.9.9\"\n    }\n}\n");
 	spew("$app/app/src/main/assets/runtime-bins.txt", "placeholder\n");
@@ -164,6 +188,26 @@ is(slurp($r->{asset}), $manifest,
 	'the manifest is copied verbatim over the checked-in placeholder');
 like($r->{args}, qr/^-PjawnNativeBins=\Q$bins_dir\E$/m,
 	"gradle is told where the native binaries live");
+
+# The app index follows the build. Landing the app is a plain `git push` with
+# no coordinator, so app_build.pl is the step that keeps
+# ~/jawnos-app/run/code_index.db on the tip the coding agents branch from.
+my $idx = fake_tree($manifest, 1, { index => 1 });
+is($idx->{code}, 0, 'a build with the app index script succeeds') or diag($idx->{output});
+is(slurp("$idx->{tmp}/steps"), "staged\nindex --build --if-due --quiet\n",
+	'the index is refreshed only after the APK is staged');
+
+# An app checkout without the locator scripts is a valid build too: say so, do
+# not fail.
+is($r->{code}, 0, 'a tree without the index script still builds');
+like($r->{output}, qr/code index was not refreshed/, 'and says the index was left alone');
+
+# A dead embedding endpoint or a broken index must not sink a staged release.
+my $badidx = fake_tree($manifest, 1, { index => 'fail' });
+is($badidx->{code}, 0, 'a failed index refresh does not fail the build')
+	or diag($badidx->{output});
+like($badidx->{output}, qr/code index refresh failed \(exit 3\)/, 'and the failure is named');
+like($badidx->{output}, qr/^next: commit/m, 'the release instructions still print');
 
 # Pin the format the Java reader depends on.
 my @lines = grep { length } split /\n/, $manifest;

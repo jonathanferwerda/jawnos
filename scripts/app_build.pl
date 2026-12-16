@@ -11,7 +11,10 @@
 #    keystore.properties, which names the tree's .secrets/jawnos-release.jks),
 #    or a debug APK with --debug,
 # 4. stages it with scripts/app_release.pl, replacing the old build so every
-#    peer's next app_release_sync carries it.
+#    peer's next app_release_sync carries it,
+# 5. refreshes the app's semantic index (scripts/code_index.pl --build --if-due)
+#    best effort: landing the app is a plain `git push fork jawnos` with no
+#    coordinator behind it, so this is the one step every APK change takes.
 #
 # The bump is what makes the in-app updater offer the build: it compares the
 # staged APK's versionCode against the installed one, so a rebuild must be
@@ -181,7 +184,34 @@ if ($release) {
 }
 system('perl', "$root/scripts/app_release.pl", $apk) == 0 or die "app: app_release.pl failed\n";
 
+# The app's semantic index follows the source that was just built. Landing the
+# app is a plain `git push fork jawnos`, so no house coordinator refreshes
+# ~/jawnos-app/run/code_index.db after it; without this step the index stays on
+# the previous tip until someone runs the build by hand (2026-12-16: it was one
+# commit behind at 883c051c). Best effort: the APK is already staged, so a
+# missing script or a failed embed is a note, never a failed release.
+refresh_app_index($dir);
+
 print "next: commit the bumped app/build.gradle, then run perl scripts/app_publish.pl\n";
+
+# Keep the app's own code index on the tip this build came from; one canonical
+# index serves every checkout and worktree (~/jawnos-app/run/code_index.db), so
+# this is a cheap delta, and --if-due makes a build with nothing new a no-op.
+sub refresh_app_index {
+	my ($repo) = @_;
+	my $script = "$repo/scripts/code_index.pl";
+	unless (-f $script) {
+		print "app: no $script; the code index was not refreshed\n";
+		return;
+	}
+	my $rc = system('perl', $script, '--build', '--if-due', '--quiet');
+	if ($rc == 0) {
+		print "app: code index checked\n";
+		return;
+	}
+	my $why = $rc == -1 ? "could not run $script: $!" : 'exit ' . ($rc >> 8);
+	print "app: code index refresh failed ($why); run perl scripts/code_index.pl --build --if-due by hand\n";
+}
 
 # The SDK tool of that name, newest build-tools first; undef when the SDK does
 # not have one.
