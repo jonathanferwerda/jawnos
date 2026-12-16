@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-16
 
+- v0.1.6277 - audio: a plan's input captures open only while the engine is used
 - v0.1.6276 - thejawn: one server-owned companion spec for greetings, wardrobe and sizes
 - v0.1.6275 - main_image: keep the row on its file; stop the reseal walk leaking plaintext
 - v0.1.6274 - downloads: the app release names 0.118.494 (jawnos-app-1492-0.118.494.apk)

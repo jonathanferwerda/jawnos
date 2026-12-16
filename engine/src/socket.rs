@@ -239,6 +239,20 @@ fn captures_wanted(wanted_until: u64, now: u64, idle_ms: u64) -> bool {
     idle_ms == 0 || now < wanted_until
 }
 
+/// Whether a command says it is only a liveness probe. The house's supervisor
+/// polls the engine every few seconds, and a poll that renewed the capture
+/// lease would hold a plan's inputs open for the engine's whole life - the one
+/// client that must never count as use. Read like every other flag on this
+/// wire, because Perl's `probe => 1` encodes as the number 1, not `true`.
+fn probe_flag(object: &Object) -> bool {
+    match get(object, "probe") {
+        Some(Value::Bool(value)) => *value,
+        Some(Value::Num(value)) => *value != 0.0,
+        Some(Value::Str(value)) => value == "1" || value.eq_ignore_ascii_case("true"),
+        _ => false,
+    }
+}
+
 /// The engine's shape for a take, plus where it listens.
 #[derive(Clone)]
 pub(crate) struct Config {
@@ -1965,12 +1979,8 @@ impl Server {
         // input captures stay open for `capture_idle_ms` after the last one.
         // A `patch` that starts a plan takes a fresh lease of its own.
         //
-        // A supervisor's liveness probe is not use: the house keeps one
-        // running and polls it every few seconds, so counting it would keep a
-        // capture open for as long as the engine lived (`probe: true` is what
-        // Audio.pl sends from its own health check).
-        let probe = matches!(get(&object, "probe"), Some(Value::Bool(true)));
-        if command != "quit" && !probe {
+        // A supervisor's liveness probe is not use (see `probe_flag`).
+        if command != "quit" && !probe_flag(&object) {
             if let Some(session) = self.patch.as_ref() {
                 session.captures_wanted_until.store(
                     lease_now_ms() + self.config.capture_idle_ms,
@@ -12302,6 +12312,19 @@ break"}"#).is_err());
             captures_wanted(0, 10_000_000, 0),
             "zero means never close, whatever the lease says"
         );
+    }
+
+    /// A supervisor's poll must not renew a capture lease, and Perl's
+    /// `probe => 1` is a number: a boolean-only check silently ignored it and
+    /// the house's own health check kept every input capture open.
+    #[test]
+    fn a_probe_flag_is_read_as_a_number_or_a_boolean() {
+        let probe = |json: &str| probe_flag(&parse_object(json).expect("a good object parses"));
+        assert!(probe(r#"{"cmd":"status","probe":1}"#), "Perl's probe => 1");
+        assert!(probe(r#"{"cmd":"status","probe":true}"#), "and a boolean");
+        assert!(probe(r#"{"cmd":"status","probe":"true"}"#), "and a string");
+        assert!(!probe(r#"{"cmd":"status","probe":0}"#), "zero is not a probe");
+        assert!(!probe(r#"{"cmd":"status"}"#), "no flag is not a probe");
     }
 
     fn socket_server() -> Server {
