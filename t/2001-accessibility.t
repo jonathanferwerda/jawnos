@@ -38,6 +38,7 @@ my $clean = subs::accessibility_config_normalize({
 	debounce_ms         => '99999',
 	max_nodes           => '0',
 	keep_snapshots      => 'nonsense',
+
 	apps                => [
 		{ package => ' ca.libro ', label => '', mode => 'ledger' },
 		{ package => 'ca.libro',   label => 'duplicate', mode => 'probe' },
@@ -50,8 +51,12 @@ is($clean->{'enabled'} ? 1 : 0, 0, 'a false switch reads back false');
 is($clean->{'capture_text'} ? 1 : 0, 0, 'a numeric false switch reads back false');
 is($clean->{'screenshot_fallback'} ? 1 : 0, 1, 'a string true switch reads back true');
 is($clean->{'debounce_ms'}, 10000, 'an out-of-range debounce is clamped');
-is($clean->{'max_nodes'}, 1, 'an out-of-range max_nodes is clamped');
+is($clean->{'max_nodes'}, 50, 'an out-of-range max_nodes is clamped to the Android floor');
 is($clean->{'keep_snapshots'}, 10, 'an unparsable keep_snapshots falls back to its default');
+my $clamped_high = subs::accessibility_config_normalize({ max_nodes => 99999, debounce_ms => 1, keep_snapshots => 0 });
+is($clamped_high->{'max_nodes'}, 2000, 'max_nodes is clamped to the Android ceiling');
+is($clamped_high->{'debounce_ms'}, 100, 'debounce_ms is clamped to the Android floor');
+is($clamped_high->{'keep_snapshots'}, 1, 'keep_snapshots is clamped to the Android floor');
 is(scalar @{ $clean->{'apps'} }, 2, 'blank and duplicate packages are dropped');
 is($clean->{'apps'}->[0]->{'package'}, 'ca.libro', 'the package is trimmed');
 is($clean->{'apps'}->[0]->{'label'}, 'ca.libro', 'a missing label defaults to the package');

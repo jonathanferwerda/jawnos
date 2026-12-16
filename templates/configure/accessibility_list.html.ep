@@ -135,7 +135,8 @@
 										<% if (defined $snap->{'package'}) { %><strong><%= &subs::html_text($snap->{'package'}) %></strong><% } %>
 										<% if (defined $snap->{'label'} && length $snap->{'label'}) { %> (<%= &subs::html_text($snap->{'label'}) %>)<% } %>
 										<% if (defined $snap->{'mode'}) { %> · <%= &subs::html_text($snap->{'mode'}) %><% } %>
-										<% if (defined $snap->{'lines'}) { %> · <%= &subs::html_text($snap->{'lines'}) %> <%= &subs::ui('lines') %><% } %>
+										<% my $snap_lines = defined $snap->{'line_count'} ? $snap->{'line_count'} : $snap->{'lines'}; %>
+										<% if (defined $snap_lines) { %> · <%= &subs::html_text($snap_lines) %> <%= &subs::ui('lines') %><% } %>
 										<% if (length $preview) { %> — <%= &subs::html_text($preview) %><% } %>
 									</li>
 								<% } %>
@@ -165,15 +166,15 @@
 			</div>
 			<div class="cfg-row">
 				<label for="accessibility_debounce_ms_<%= &subs::html_text($key) %>" hint="<%= &subs::html_text(&subs::ui('Wait this many milliseconds between screen reads')) %>"><%= &subs::ui('Debounce (ms)') %></label>
-				<input type="number" min="0" max="10000" step="50" class="accessibility_debounce_ms" id="accessibility_debounce_ms_<%= &subs::html_text($key) %>" hint="<%= &subs::html_text(&subs::ui('Wait this many milliseconds between screen reads')) %>" value="<%= &subs::html_text($config->{'debounce_ms'}) %>">
+				<input type="number" min="100" max="10000" step="50" class="accessibility_debounce_ms" id="accessibility_debounce_ms_<%= &subs::html_text($key) %>" hint="<%= &subs::html_text(&subs::ui('Wait this many milliseconds between screen reads')) %>" value="<%= &subs::html_text($config->{'debounce_ms'}) %>">
 			</div>
 			<div class="cfg-row">
 				<label for="accessibility_max_nodes_<%= &subs::html_text($key) %>" hint="<%= &subs::html_text(&subs::ui('Most nodes to keep from one screen tree')) %>"><%= &subs::ui('Max nodes') %></label>
-				<input type="number" min="1" max="5000" step="50" class="accessibility_max_nodes" id="accessibility_max_nodes_<%= &subs::html_text($key) %>" hint="<%= &subs::html_text(&subs::ui('Most nodes to keep from one screen tree')) %>" value="<%= &subs::html_text($config->{'max_nodes'}) %>">
+				<input type="number" min="50" max="2000" step="50" class="accessibility_max_nodes" id="accessibility_max_nodes_<%= &subs::html_text($key) %>" hint="<%= &subs::html_text(&subs::ui('Most nodes to keep from one screen tree')) %>" value="<%= &subs::html_text($config->{'max_nodes'}) %>">
 			</div>
 			<div class="cfg-row">
 				<label for="accessibility_keep_snapshots_<%= &subs::html_text($key) %>" hint="<%= &subs::html_text(&subs::ui('How many recent snapshots to keep')) %>"><%= &subs::ui('Keep snapshots') %></label>
-				<input type="number" min="0" max="100" step="1" class="accessibility_keep_snapshots" id="accessibility_keep_snapshots_<%= &subs::html_text($key) %>" hint="<%= &subs::html_text(&subs::ui('How many recent snapshots to keep')) %>" value="<%= &subs::html_text($config->{'keep_snapshots'}) %>">
+				<input type="number" min="1" max="100" step="1" class="accessibility_keep_snapshots" id="accessibility_keep_snapshots_<%= &subs::html_text($key) %>" hint="<%= &subs::html_text(&subs::ui('How many recent snapshots to keep')) %>" value="<%= &subs::html_text($config->{'keep_snapshots'}) %>">
 			</div>
 
 			<div class="accessibility_apps_block">
@@ -211,6 +212,10 @@
 				<div class="cfg-row">
 					<label for="accessibility_probe_package_<%= &subs::html_text($key) %>" hint="<%= &subs::html_text(&subs::ui('Only probe this Android package; leave blank for the focused app')) %>"><%= &subs::ui('Package (optional)') %></label>
 					<input type="text" class="accessibility_probe_package" id="accessibility_probe_package_<%= &subs::html_text($key) %>" placeholder="ca.libro / com.facebook.orca" hint="<%= &subs::html_text(&subs::ui('Only probe this Android package; leave blank for the focused app')) %>">
+				</div>
+				<div class="cfg-row">
+					<label for="accessibility_probe_screenshot_<%= &subs::html_text($key) %>" hint="<%= &subs::html_text(&subs::ui('Include a screenshot with the node tree')) %>"><%= &subs::ui('With screenshot') %></label>
+					<input type="checkbox" class="accessibility_probe_screenshot" id="accessibility_probe_screenshot_<%= &subs::html_text($key) %>" hint="<%= &subs::html_text(&subs::ui('Include a screenshot with the node tree')) %>">
 				</div>
 				<div class="cfg-actions">
 					<button type="button" class="accessibility_probe" hint="<%= &subs::html_text(&subs::ui('Probe the current screen')) %>"><%= &subs::ui('Probe current screen') %></button>

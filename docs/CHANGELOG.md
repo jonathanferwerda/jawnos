@@ -5,6 +5,8 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-16
 
+- v0.1.6201 - accessibility pill: align Android clamps, bridge timeout, screenshot probe option
+- configure: add Accessibility pill with per-machine settings and probe
 - v0.1.6200 - downloads: the app release names 0.118.471 (jawnos-app-1469-0.118.471.apk)
 - v0.1.6199 - downloads: the app release names 0.118.468 (jawnos-app-1466-0.118.468.apk)
 - v0.1.6198 - gtk bubble: Ask hears one-shot, typed asks supersede cleanly, watchdog ends stranded thinking

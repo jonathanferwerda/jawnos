@@ -175,6 +175,7 @@ $(document).on('click', '.accessibility_probe', function() {
 	var view = button.closest('.accessibility_device_view');
 	var device = view.attr('data-accessibility-device') || '';
 	var pkg = $.trim(view.find('.accessibility_probe_package').val() || '');
+	var screenshot = view.find('.accessibility_probe_screenshot').prop('checked') ? 1 : 0;
 	var out = view.find('.accessibility_probe_output');
 	out.prop('hidden', false).text(accessibilityT('Probing…'));
 	button.prop('disabled', true);
@@ -182,7 +183,7 @@ $(document).on('click', '.accessibility_probe', function() {
 		url: '/manager/configure/accessibility/probe',
 		type: 'POST',
 		dataType: 'json',
-		data: { device: device, package: pkg },
+		data: { device: device, package: pkg, screenshot: screenshot },
 		success: function(response) {
 			button.prop('disabled', false);
 			var text;

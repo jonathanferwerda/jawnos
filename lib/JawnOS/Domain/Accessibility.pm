@@ -94,9 +94,9 @@ sub accessibility_config_normalize($raw) {
 		enabled             => _accessibility_bool($data->{'enabled'}, 1),
 		capture_text        => _accessibility_bool($data->{'capture_text'}, 1),
 		screenshot_fallback => _accessibility_bool($data->{'screenshot_fallback'}, 0),
-		debounce_ms         => _accessibility_int($data->{'debounce_ms'}, 600, 0, 10000),
-		max_nodes           => _accessibility_int($data->{'max_nodes'}, 400, 1, 5000),
-		keep_snapshots      => _accessibility_int($data->{'keep_snapshots'}, 10, 0, 100),
+		debounce_ms         => _accessibility_int($data->{'debounce_ms'}, 600, 100, 10000),
+		max_nodes           => _accessibility_int($data->{'max_nodes'}, 400, 50, 2000),
+		keep_snapshots      => _accessibility_int($data->{'keep_snapshots'}, 10, 1, 100),
 		apps                => \@apps,
 	};
 }
@@ -144,10 +144,10 @@ sub accessibility_apply {
 # One device bridge call, wrapped so an old app, a missing socket or a bridge
 # error degrades to a note instead of crashing the Configure page. Returns
 # { ok => 1, result => {...} } or { ok => 0, error => 'Android bridge did not answer' }.
-sub accessibility_bridge_call($method, $args = undef) {
+sub accessibility_bridge_call($method, $args = undef, $wait = undef) {
 	return { ok => 0, error => 'Android bridge did not answer' }
 		unless defined $method && length $method;
-	my $result = eval { &subs::device_call($method, ref $args eq 'HASH' ? $args : {}) };
+	my $result = eval { &subs::device_call($method, ref $args eq 'HASH' ? $args : {}, $wait) };
 	return { ok => 0, error => 'Android bridge did not answer' } unless ref $result eq 'HASH';
 	return { ok => 1, result => $result };
 }

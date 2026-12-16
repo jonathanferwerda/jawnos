@@ -931,7 +931,7 @@ sub action_19444 {
 		my %args = ();
 		$args{'package'} = $package if length $package;
 		$args{'screenshot'} = 1 if $screenshot;
-		my $bridge = &subs::accessibility_bridge_call('accessibility.probe', \%args);
+		my $bridge = &subs::accessibility_bridge_call('accessibility.probe', \%args, 8);
 		unless ($bridge->{'ok'}) {
 			return $c->render(json => { ok => 0, error => $bridge->{'error'} });
 		}
