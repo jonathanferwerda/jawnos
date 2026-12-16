@@ -68,6 +68,10 @@
 				</svg>
 				<span class="travel_compass_text" style="display:block;font-size:11px;opacity:.85;">—</span>
 			</button>
+			<div id="travel_legend" hint="<%= &subs::ui('Scale') %>" title="<%= &subs::ui('Scale') %>" style="position:absolute;left:10px;bottom:14px;z-index:9;display:flex;align-items:flex-end;gap:6px;padding:3px 7px;border-radius:8px;border:1px solid var(--line);background:rgba(255,255,255,.82);color:#222;font-size:11px;line-height:1;pointer-events:none;box-shadow:0 2px 6px rgba(0,0,0,.18);">
+				<span class="travel_legend_bar" style="display:inline-block;width:80px;height:6px;border:2px solid currentColor;border-top:0;box-sizing:border-box;"></span>
+				<span class="travel_legend_text">—</span>
+			</div>
 		</div>
 		<div class="travel_map_hint" style="font-size:12px;opacity:.7;"><%= &subs::ui('Drag to move · tap for nearby pictures · long-press for street view, 3D, globe or the house street map') %></div>
 	<% } %>

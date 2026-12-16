@@ -72,7 +72,7 @@ Counts only: `perl scripts/agent_help.pl <app>` names every file, route, table, 
 - synth (topic synth): 5 file(s), 2 route(s)
 - tasks (topic tasks): 2 file(s), 3 route(s)
 - terminal (topic terminal): 4 file(s), 3 route(s)
-- travel (topic travel): 15 file(s), 15 route(s)
+- travel (topic travel): 16 file(s), 15 route(s)
 - twirl (topic twirl): 3 file(s), 1 route(s)
 - video (topic video): 2 file(s), 1 route(s)
 - warehouse (topic warehouse): 4 file(s), 8 route(s)

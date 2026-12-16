@@ -8,6 +8,7 @@
      06_world.js - the same ground as a walkable A-Frame world, with its pictures
      07_libs.js - installing a view's library from the note that names it
      08_compass.js - the compass rose in the map's corner
+     09_legend.js - the scale legend in the map's bottom left
    /js/manager/bundle.js concatenates the index and these parts.
    [[/js-split]] */
 // One window per copy. A Travel desk may hold several Travel windows; each owns
@@ -285,6 +286,9 @@ function travelMapEngine(win) {
 	map.onChange(jawnosMarkerListHide);
 	// plates are areas now, not only points: draw their ground under the pins
 	map.onDraw(function() { travelPlateAreasDraw(w); });
+	// the scale legend moves with the same view, in the map's bottom left
+	map.onDraw(function() { travelLegendDraw(w); });
+	travelLegendDraw(w);
 	// remember the pan and zoom (after the move settles) so the next open starts here
 	map.onChange(function() {
 		clearTimeout(st.viewSave);
