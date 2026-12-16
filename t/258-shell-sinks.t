@@ -199,8 +199,8 @@ like($backup, qr/&subs::shell_quote\(\$database\)/,
 	'the backup table probe shell-quotes its path');
 like($part04, qr/system\('mkdir', '-p', \$folder\)/,
 	'the thumbnail folder is made in list form');
-like($part04, qr/system\('shred', '-u', \$filename\)/,
-	'the thumbnail scratch is shredded in list form');
+like($part04, qr/system\('shred', '-n', '1', '-u', \$filename\)/,
+	'the thumbnail scratch is shredded in list form, one pass (btrfs reflinks the rest away)');
 like($part04, qr/&subs::shell_quote\(\$filename\)/,
 	'the video thumbnail shell-quotes its path');
 

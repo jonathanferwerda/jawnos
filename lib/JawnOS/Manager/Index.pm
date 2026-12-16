@@ -751,6 +751,7 @@ our %SUB = (
 	'text_editor_context_value'              => 'JawnOS/Manager/Part36.pm',
 	'text_editor_latest_document'            => 'JawnOS/Manager/Part36.pm',
 	'text_editor_variables'                  => 'JawnOS/Manager/Part36.pm',
+	'thumb_cache_path'                       => 'JawnOS/Manager/Part03.pm',
 	'thumb_generation_slot'                  => 'JawnOS/Manager/Part03.pm',
 	'thumb_placeholder'                      => 'JawnOS/Manager/Part03.pm',
 	'thumbnail_creator'                      => 'JawnOS/Manager/Part13.pm',

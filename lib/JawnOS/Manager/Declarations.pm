@@ -50,6 +50,7 @@ sub media_loudness_measure_path;
 sub media_loudness_key;
 sub media_loudness_cached;
 sub media_loudness_response;
+sub thumb_cache_path;
 sub thumb_generation_slot;
 sub thumb_placeholder;
 sub native_thumb_png;

@@ -129,6 +129,25 @@ sub thumb_generation_slot {
 	return $fh;
 }
 
+# The name a thumbnail is stored under, keyed by the file it was drawn from
+# rather than by an appointment row. A request that names only the path (an
+# app's main image, a cover, a card in a listing) has no row to read a thumb
+# from, so without this it decrypted the photo, drew a thumbnail, and had
+# nowhere to record it: the next redraw repeated the whole decode and the
+# three-pass shred. The sealed basename is unique inside its folder, so it is
+# a safe key, and the answer is found again by any later request for the file.
+sub thumb_cache_path {
+	my ($file) = @_;
+	return undef unless defined $file && length $file;
+	return undef unless $file =~ m{^(.*)/([^/]+)\.enc$}i;
+	my ($folder, $name) = ($1, $2);
+	return undef unless length $folder && length $name;
+	return undef if $name =~ /^\./;
+	# a thumb that is already a thumb has no cache of its own
+	return undef if $folder =~ m{/\.thumbs$};
+	return $folder . '/.thumbs/' . $name . '.png.enc';
+}
+
 sub thumb_placeholder {
 	my ($c) = @_;
 	# a 1x1 transparent PNG: a cheap answer while another request generates

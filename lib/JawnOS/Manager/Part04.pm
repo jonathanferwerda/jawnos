@@ -321,6 +321,22 @@ sub rock_and_roll($c) {
 				}
 			}
 		}
+		# A request that names the path (an app's main image, a cover, a card in a
+		# listing) may carry no stamp, so no row here matches it and no stored
+		# thumb is named. The thumb written beside the file is still its own:
+		# serve that instead of decrypting the photo again. Without this the
+		# decode, the seal and the three-pass shred repeated on every redraw,
+		# because the answer could not be recorded without a row.
+		my $thumb_cached = 0;
+		if ($wants_thumb && $thumbnail_size ne 'none' && !defined $hover_position
+			&& (!$file_data->{'thumb'} || !-e $file_data->{'thumb'} || (-s $file_data->{'thumb'}) <= 100)) {
+			my $cached = &thumb_cache_path($file);
+			if (defined $cached && -e $cached && (-s $cached) > 100) {
+				$file = $cached;
+				$c->param('thumb' => undef);
+				$thumb_cached = 1;
+			}
+		}
 		# A conditional request for an unchanged file stops here: no key walk, no
 		# decryption, no body. The duty path is an internal collection (mail, file
 		# information) and always wants the bytes, so it skips the revalidation.
@@ -347,8 +363,8 @@ sub rock_and_roll($c) {
 			&& $file =~ /\.(?:mp4|m4v|webm|mpg|mpeg|mov|mkv|avi|ts|m2ts|3gp|3g2|ogv|flv|wmv)\.enc$/i) ? 1 : 0;
 		my $thumb_slot;
 		if ($sealed_video_thumb
-			|| ($wants_thumb && $thumbnail_size ne 'none' && $file =~ /\.enc$/i
-				&& $file_data->{'uuid'} && (!$file_data->{'thumb'} || !-e $file_data->{'thumb'}))) {
+			|| ($wants_thumb && $thumbnail_size ne 'none' && !$thumb_cached && $file =~ /\.enc$/i
+				&& (!$file_data->{'thumb'} || !-e $file_data->{'thumb'} || (-s $file_data->{'thumb'}) <= 100))) {
 			$thumb_slot = &thumb_generation_slot();
 			unless ($thumb_slot) {
 				&thumb_placeholder($c);
@@ -578,7 +594,7 @@ sub rock_and_roll($c) {
 											# decrypted temp behind
 											&subs::subprocessor(sub {
 												Mojo::IOLoop->reset;
-												system('shred', '-u', $filename);
+												system('shred', '-n', '1', '-u', $filename);
 											}, { name => 'thumb shredder' });
 											close($thumb_slot) if $thumb_slot;
 											&thumb_placeholder($c);
@@ -594,6 +610,22 @@ sub rock_and_roll($c) {
 										$file_data->{'type'} = 'image';
 										$data = &native_thumb_png($filename, $thumbnail_size);
 										$data = &run_thumb_command($command2) unless defined $data && length $data;
+									}
+									# A path-only name (an app's main image, a cover, a card) has no
+									# appointment to record a thumb against. Write it under the name
+									# its own file gives it, so the next request for that path is a
+									# cache hit instead of another whole decode and three-pass shred.
+									if (!$file_data->{'uuid'} && $data && $thumbnail_size ne 'none' && !defined $hover_position) {
+										my $cache = &thumb_cache_path($file);
+										if (defined $cache) {
+											my @cf = split '/', $cache;
+											pop @cf;
+											system('mkdir', '-p', join('/', @cf));
+											my $ctmp = $tdir . '/' . &subs::random_string_creator(20) . '.png';
+											write_file($ctmp, $data);
+											&subs::seal_file($ctmp, $cache, $secret, $encryption_standard);
+											&subs::secure_unlink($ctmp);
+										}
 									}
 									if ($file_data->{'uuid'} && $data && $thumbnail_size ne 'none' && !defined $hover_position) {
 										pop @file_split;
@@ -621,7 +653,7 @@ sub rock_and_roll($c) {
 										$pr->{$appter->[0]->{'uuid'}}->{'worker'} = $worker_id;
 										my $jpr = encode_json $pr;
 										write_file($priority, $jpr);
-										my $path = $folder . '/' . &subs::random_string_creator(23) . '.png.enc';
+										my $path = &thumb_cache_path($file) // ($folder . '/' . &subs::random_string_creator(23) . '.png.enc');
 
 										$file_data->{'thumb'} = $path;
 										$file_data->{'server_time'} = &subs::rightNow();
@@ -632,7 +664,7 @@ sub rock_and_roll($c) {
 										my $appt = &subs::db_select('appointments', undef, { uuid => $appter->[0]->{'uuid'}, app => $appter->[0]->{'app'} })->hashes->[0];
 										$atf = eval { return decode_json $appt->{'file'} } || [];
 										my @natf = grep { $_->{'uuid'} eq $file_data->{'uuid'} } @{$atf};
-											if (-e $natf[0]->{'thumb'}) { my $natfthumb = $natf[0]->{'thumb'}; system('shred', '-u', $natfthumb); }
+											if ($natf[0]->{'thumb'} && $natf[0]->{'thumb'} ne $path && -e $natf[0]->{'thumb'}) { system('shred', '-u', $natf[0]->{'thumb'}); }
 										@{$atf} = grep { $_->{'uuid'} ne $file_data->{'uuid'} } @{$atf};
 
 										push @{$atf}, $file_data;
@@ -649,7 +681,10 @@ sub rock_and_roll($c) {
 									&subs::subprocessor(sub {
 								    Mojo::IOLoop->reset;
 
-											system('shred', '-u', $filename);
+											# The plaintext is a copy: the original stays sealed. On btrfs-over-LUKS
+											# a multi-pass overwrite is reflinked away and costs a real write per
+											# pass, so one pass and the unlink is the honest cleanup.
+											system('shred', '-n', '1', '-u', $filename);
 									}, { name => 'thumb shredder' });
 								}
 							}
