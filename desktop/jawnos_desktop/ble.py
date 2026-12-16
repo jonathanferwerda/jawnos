@@ -60,6 +60,7 @@ import time
 import zlib
 from collections import deque
 
+from .ble_scan import ScanState, event_fields, rssi_value
 from .core import BRIDGE_PORT
 from .core_paths import ble_pid_path, config_dir
 
@@ -414,9 +415,10 @@ class Bridge(object):
         self._error_suppressed = 0
 
         self.scanning = False
-        # address -> (name, uuids): the record last emitted, so a scan reports a
-        # device once and then only when its name or service uuids grow.
-        self.scan_seen = {}
+        # The scan window's bookkeeping: merged device views, the record last
+        # emitted, and the RSSI samples behind the summary. The rules live in a
+        # pure module so they are testable without D-Bus.
+        self.scan_state = ScanState()
 
         self.bus = None
         self.loop = None
@@ -495,6 +497,14 @@ class Bridge(object):
         self.bus.add_signal_receiver(
             self._on_interfaces_added, bus_name=BLUEZ,
             dbus_interface=OM_IFACE, signal_name="InterfacesAdded")
+        # A device BlueZ already knows is not announced again: only its
+        # PropertiesChanged updates carry the live RSSI. Without this receiver
+        # a scan seeded a cached view (often with no RSSI) and never heard the
+        # advertisement, so every repeat scan reported 0.
+        self._scan_signal = self.bus.add_signal_receiver(
+            self._on_properties_changed, bus_name=BLUEZ,
+            dbus_interface=DBUS_PROPS, signal_name="PropertiesChanged",
+            path_keyword="path")
         self.info("bluez ready")
 
     def _managed(self):
@@ -586,46 +596,59 @@ class Bridge(object):
 
     def _on_interfaces_added(self, path, interfaces):
         if self.scanning and DEVICE_IFACE in interfaces:
-            self._emit_scan(interfaces[DEVICE_IFACE])
+            props = interfaces[DEVICE_IFACE]
+            address = self.scan_state.remember_path(
+                path, props.get("Address"))
+            self._emit_scan(props, address=address)
 
-    def _emit_scan(self, props):
-        address = str(props.get("Address", "")).upper()
+    def _on_properties_changed(self, interface, changed, invalidated, path=None):
+        # BlueZ emits this for every object; the scan only wants a device's
+        # properties changing. It is the live RSSI path for a device BlueZ
+        # already knew before the scan started.
+        if not self.scanning or interface != DEVICE_IFACE:
+            return
+        address = self.scan_state.address_for(path)
+        if not address:
+            address = str((changed or {}).get("Address", "")).upper()
+        if not address:
+            try:
+                address = str(self._prop(path, "Address")).upper()
+            except Exception:
+                return
+            self.scan_state.remember_path(path, address)
+        self._emit_scan(changed or {}, address=address, live=True,
+                        invalidated=invalidated, path=path)
+
+    def _emit_scan(self, props, address=None, live=False, invalidated=(), path=None):
+        props = props or {}
+        address = (address or str(props.get("Address", ""))).upper()
         if not address:
             return
-        name = props.get("Alias") or props.get("Name")
-        # The service uuids a device advertises: a JawnOS board puts the Nordic
-        # UART service in its advertising packet, so this is how the tree tells
-        # one of its own from the rest of the room, without connecting.
-        uuids = sorted(str(u).lower() for u in (props.get("UUIDs") or []))
-        # Manufacturer-specific data is how a JawnOS device names itself without
-        # relying on the Nordic UART service: a board with a custom service (or a
-        # future one) still carries a "JW" payload with its chip id and purpose.
-        # BlueZ exposes it as {company_id: bytes}; the manager matches the magic.
-        manufacturer = {}
-        for company, payload in (props.get("ManufacturerData") or {}).items():
-            try:
-                raw = bytes(bytearray(int(b) & 0xFF for b in payload))
-            except (TypeError, ValueError):
-                continue
-            if raw:
-                manufacturer[str(int(company))] = raw.hex()
-        record = (str(name) if name else None, tuple(uuids),
-                  tuple(sorted(manufacturer.items())))
-        # Report on first sight, and again only if the name, uuids or
-        # manufacturer data grow: a device seen from its advertising packet alone
-        # may carry none yet, and BlueZ fills them in from the scan response a
-        # moment later.
-        if self.scan_seen.get(address) == record:
+        first = self.scan_state.observe(
+            address, props, live=live, invalidated=invalidated, path=path)
+        if not first:
             return
-        self.scan_seen[address] = record
-        self.emit({
+        # The first-sight event keeps the shape older callers know. A live
+        # update that only moved the RSSI is not emitted here: it is a sample,
+        # and _stop_scan reports the median once the window closes.
+        rssi = rssi_value(props)
+        if rssi is None:
+            rssi = rssi_value(self.scan_state.props.get(address, {}))
+        self._scan_event(address, self.scan_state.props[address], rssi)
+
+    def _scan_event(self, address, props, rssi, extra=None):
+        name, uuids, manufacturer = event_fields(props)
+        event = {
             "event": "scan",
             "mac": address,
-            "name": str(name) if name else None,
-            "rssi": int(props.get("RSSI", 0) or 0),
-            "uuids": list(uuids),
+            "name": name,
+            "rssi": int(rssi) if rssi is not None else 0,
+            "uuids": uuids,
             "manufacturer_data": manufacturer,
-        })
+        }
+        if extra:
+            event.update(extra)
+        self.emit(event)
 
     def _start_scan(self, seconds):
         if self.scanning:
@@ -633,11 +656,16 @@ class Bridge(object):
         if self._bluetooth_ready() is None:
             return
         self.scanning = True
-        self.scan_seen = {}
-        # Devices BlueZ already knows count too: discovery reports only new ones.
-        for _path, ifaces in self._managed().items():
+        self.scan_state.reset()
+        # Devices BlueZ already knows count too: discovery reports only new
+        # ones. Their cached view may have no RSSI; the live PropertiesChanged
+        # updates then fill the samples.
+        for path, ifaces in self._managed().items():
             if DEVICE_IFACE in ifaces:
-                self._emit_scan(ifaces[DEVICE_IFACE])
+                props = ifaces[DEVICE_IFACE]
+                address = self.scan_state.remember_path(
+                    path, props.get("Address"))
+                self._emit_scan(props, address=address)
         self._start_discovery("scan")
         GLib.timeout_add_seconds(max(1, seconds), self._stop_scan)
 
@@ -649,7 +677,18 @@ class Bridge(object):
         if self._any_waiting():
             # a pending connect still needs discovery; take it back over
             self._keep_discovering()
-        self.info("scan finished,", len(self.scan_seen), "device(s)")
+        # Report each device once more with the window's representative
+        # reading. This is what makes a repeat scan usable for proximity: the
+        # first-sight event may carry a cached or absent RSSI, while the
+        # summary is the median of this window's advertisements.
+        for item in self.scan_state.summary():
+            self._scan_event(item["address"], item["props"], item["rssi"], {
+                "rssi_min": item["rssi_min"],
+                "rssi_max": item["rssi_max"],
+                "samples": item["samples"],
+            })
+        self.info("scan finished,", len(self.scan_state.seen), "device(s)")
+        self.scan_state.reset()
         self.emit({"event": "scan_done"})
         return False
 

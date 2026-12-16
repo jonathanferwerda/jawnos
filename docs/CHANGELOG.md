@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-16
 
+- v0.1.6247 - ble scan: a repeat scan keeps the live RSSI
 - v0.1.6246 - power: idle pollers share one reading; a phone sheds the archive watch
 - v0.1.6245 - travel: a compass in the map's top right corner
 - v0.1.6244 - docs: the rotation rows are per machine
