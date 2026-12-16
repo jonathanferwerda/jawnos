@@ -143,6 +143,27 @@ $said = `$^X "$helper" --no-sd-chainload "$chain" 2>&1`;
 is($?, 0, 'a second run succeeds');
 is($said, "already\n", 'and does not touch it again');
 
+# A boot.ini that already carries the marker can still gain a chainload line
+# (the JawnOS image kept one at the top); the next pass must catch it.
+my $marked = "$dir/boot-marked.ini";
+write_file($marked, <<'INI');
+ODROIDGOU-UBOOT-CONFIG
+# JawnOS: no microSD chainload. A card in the slot is data; the eMMC boots.
+# if load mmc 0:1 0x1F000000 boot.ini; then source 0x1F000000; fi
+if load mmc 1:1 0x1F000000 boot.ini; then source 0x1F000000; fi
+
+setenv outputmode "panel"
+INI
+$said = `$^X "$helper" --no-sd-chainload "$marked" 2>&1`;
+is($?, 0, 'a marked boot.ini with a new chainload line still runs');
+is($said, "removed\n", 'and removes the new line');
+unlike(read_file($marked), qr/^if load mmc 1:1 0x1F000000 boot\.ini/m,
+    'so the card is never probed after the marker is written');
+like(read_file($marked), qr/^# if load mmc 1:1 0x1F000000 boot\.ini; then source 0x1F000000; fi$/m,
+    'and the line is kept as a comment');
+my @notes = (read_file($marked) =~ /JawnOS: no microSD chainload/g);
+is(scalar @notes, 1, 'the marker note is not duplicated');
+
 # The image builder rewrites mmc 1:1 to mmc 0:1 first; the line must still be
 # recognised after that.
 my $emmc = "$dir/boot-emmc.ini";

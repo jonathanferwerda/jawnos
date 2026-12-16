@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-16
 
+- v0.1.6264 - gou: a marked boot.ini still loses a new microSD chainload line
 - v0.1.6263 - app_build: refresh the app code index after staging
 - v0.1.6262 - companion menu: Character submenu with the whole cast and Shuffle
 - v0.1.6261 - Intelligence: restore its window on reload

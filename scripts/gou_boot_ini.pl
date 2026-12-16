@@ -38,18 +38,22 @@ sub disable_sd_chainload {
 	return { ok => 0, error => "no such boot.ini: $path" } unless -f $path;
 	my $text = _slurp($path);
 	return { ok => 0, error => "could not read $path" } unless defined $text;
-	return { ok => 1, state => 'already' } if index($text, $MARKER) >= 0;
-
 	# The address differs by build, so the device number and the file name are
 	# what the line is recognised by. The recovery entry loads RECOVERY, not a
 	# boot.ini, so it cannot match.
 	my $pattern = qr/^([ \t]*)(if load mmc [0-9]+:1 [^ \t]+ boot\.ini; then source [^ \t]+; fi)[ \t]*(\r?)$/m;
 	my $changed = 0;
+	# The marker is a note, not an already-done flag: a boot.ini can gain a
+	# chainload line after an earlier pass (the JawnOS image kept one at the
+	# top), and returning on the marker left that line to probe the card on
+	# every boot. Scan every time and add the note only when it is missing.
+	my $noted = index($text, $MARKER) >= 0 ? 1 : 0;
 	$text =~ s{$pattern}{
 		$changed = 1;
 		my $eol = defined $3 ? $3 : '';
-		"# $MARKER. A card in the slot is data; the eMMC boots.$eol\n"
-			. "$1# $2$eol"
+		my $note = $noted ? '' : "# $MARKER. A card in the slot is data; the eMMC boots.$eol\n";
+		$noted = 1;
+			$note . "$1# $2$eol"
 	}ge;
 	return { ok => 1, state => 'already' } unless $changed;
 	return { ok => 0, error => "could not write $path" } unless _write_file($path, $text);
