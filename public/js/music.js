@@ -15196,7 +15196,7 @@ var music_video_mse = {
 	// idles, replacing the stream until a resume (or the next reveal)
 	// puts the live picture back. `still_key` names the file/song it
 	// belongs to, so a teardown for a new track cannot inherit it.
-	still_el: null, still_key: '',
+	still_el: null, still_key: '', still_timer: null, still_tries: 0,
 	// Anchoring state: the picture and the sound are held at `start` until the
 	// first fragment is decoded, then released together. `awaiting` drops the
 	// previous run's bytes while a seek rebuilds the source.
@@ -15503,8 +15503,15 @@ function musicVideoMseReveal() {
 		}
 		m.revealed = true;
 		m.freeze = '';
-		// A real frame is on screen again: the pause still's job is done.
-		if (typeof musicVideoMsePauseStillClear == 'function') { musicVideoMsePauseStillClear(); }
+		// A real frame is on screen again: the pause still's job is done --
+		// unless this reveal is a paused restore, where the element may
+		// never paint its paused frame (WebKitGTK) and the still is the
+		// only picture. Then (re)show it from the frame just presented.
+		if (typeof music_video_want_play != 'undefined' && !music_video_want_play && !m.resume
+			&& typeof musicVideoMsePauseStillShow == 'function') {
+			musicVideoMsePauseStillShow();
+		}
+		else if (typeof musicVideoMsePauseStillClear == 'function') { musicVideoMsePauseStillClear(); }
 		try { m.overlay.removeAttribute('poster'); } catch (e) {}
 		// This is now the freshest frame on screen: remember it so the next seek
 		// still has a curtain to fall back to if its own capture comes back empty.
@@ -15573,6 +15580,22 @@ function musicVideoMseCaptureFrame() {
 		c.width = cw;
 		c.height = ch;
 		ctx.drawImage(o, 0, 0, cw, ch);
+		// A frame the compositor has not presented yet draws as pure black
+		// (WebKitGTK paused MSE after a reload). That grab is no still at
+		// all, so refuse it and let the caller retry or fall back; a canvas
+		// that cannot be sampled simply skips the check.
+		try {
+			if (typeof ctx.getImageData == 'function') {
+				var px = ctx.getImageData(0, 0, cw, ch).data;
+				var brightest = 0;
+				for (var pi = 0; pi < px.length; pi += 16) {
+					var lum = (px[pi] || 0) + (px[pi + 1] || 0) + (px[pi + 2] || 0);
+					if (lum > brightest) { brightest = lum; }
+					if (brightest >= 24) { break; }
+				}
+				if (brightest < 24) { return ''; }
+			}
+		} catch (e) {}
 		return (typeof c.toDataURL == 'function') ? c.toDataURL('image/jpeg', 0.7) : '';
 	} catch (e) { return ''; }
 }
@@ -15590,6 +15613,11 @@ function musicVideoMseStillDress() {
 		// The overlay's black background is its own cover; the still is the
 		// picture itself, so transparent is honest if layout ever hides it.
 		el.setAttribute('style', style);
+		try {
+			el.style.opacity = '1';
+			el.style.visibility = 'visible';
+			if (el.style.display == 'none') { el.style.display = ''; }
+		} catch (e2) {}
 	} catch (e) {}
 }
 
@@ -15599,13 +15627,21 @@ function musicVideoMseStillDress() {
 // frame the freeze curtain already captures, shown as an <img> so it survives
 // the overlay's own teardown. A native run has no DOM frame to capture (the
 // shell holds its pipeline still instead), so this is a no-op there.
-function musicVideoMsePauseStillShow() {
+function musicVideoMsePauseStillShow(frame_override) {
 	var m = music_video_mse;
 	if (!m || !m.active || !m.overlay || !m.original) { return false; }
-	if (typeof music_native_video != 'undefined' && music_native_video.showing) { return false; }
-	var frame = (m.overlay.readyState || 0) >= 2 ? musicVideoMseCaptureFrame() : '';
+	if (!frame_override && typeof music_native_video != 'undefined' && music_native_video.showing) { return false; }
+	var frame = frame_override || ((m.overlay.readyState || 0) >= 2 ? musicVideoMseCaptureFrame() : '');
 	if (!frame) { frame = m.last_frame || ''; }
-	if (!frame) { return false; }
+	if (!frame) {
+		// No drawable frame yet: a paused restore anchors before the first
+		// frame presents (and in WebKitGTK that grab is black). Retry while
+		// the pause lasts instead of giving up black, and fall back to the
+		// server's frame at this second when the budget runs out.
+		musicVideoMsePauseStillRetry();
+		return false;
+	}
+	musicVideoMsePauseStillCancel();
 	var el = m.still_el;
 	if (!el) {
 		el = (typeof musicScopedEl == 'function' ? musicScopedEl('music_video_still') : document.getElementById('music_video_still'));
@@ -15627,14 +15663,60 @@ function musicVideoMsePauseStillShow() {
 		}
 	} catch (e) { return false; }
 	m.still_el = el;
-	m.last_frame = frame;
+	if (frame && frame.indexOf('data:') == 0) { m.last_frame = frame; }
 	musicVideoMseStillDress();
 	return true;
+}
+
+// Retry the still capture while a pause lasts and no still is up yet. Bounded
+// (30 x 300 ms); each try re-reads the element, so a frame that presents late
+// is caught. A resume, a clear or a teardown cancels through the clear path.
+function musicVideoMsePauseStillRetry() {
+	var m = music_video_mse;
+	if (!m || !m.active || m.still_el || m.still_timer) { return; }
+	if (typeof music_video_want_play != 'undefined' && music_video_want_play) { return; }
+	if ((m.still_tries || 0) >= 30) {
+		m.still_tries = 0;
+		musicVideoMsePauseStillThumb();
+		return;
+	}
+	m.still_timer = setTimeout(function() {
+		m.still_timer = null;
+		if (!m.active || m.still_el) { return; }
+		if (typeof music_video_want_play != 'undefined' && music_video_want_play) { return; }
+		m.still_tries = (m.still_tries || 0) + 1;
+		musicVideoMsePauseStillShow();
+	}, 300);
+	if (m.still_timer && m.still_timer.unref) { try { m.still_timer.unref(); } catch (e) {} }
+}
+
+function musicVideoMsePauseStillCancel() {
+	var m = music_video_mse;
+	if (!m) { return; }
+	if (m.still_timer) { try { clearTimeout(m.still_timer); } catch (e) {} m.still_timer = null; }
+	m.still_tries = 0;
+}
+
+// The server's own frame at the paused second, for a run whose picture cannot
+// be captured from the page at all (a native paused restore: the shell window
+// is hidden and the parked #video has no frame). Same element and dress as
+// the captured still; the thumb decode is one ffmpeg frame, cached by the
+// route. Cleared by the ordinary resume paths.
+function musicVideoMsePauseStillThumb() {
+	var m = music_video_mse;
+	if (!m || !m.active || !m.file) { return false; }
+	var at = (m.playhead > 0) ? m.playhead : (m.start || 0);
+	if (tree && tree.sound && tree.sound.start_at > at) { at = tree.sound.start_at; }
+	if (!(at >= 0) || !isFinite(at)) { at = 0; }
+	var url = '/file_open?file=' + encodeURIComponent(m.file)
+		+ '&thumb=ya&position=' + encodeURIComponent(at.toFixed(3));
+	return musicVideoMsePauseStillShow(url);
 }
 
 function musicVideoMsePauseStillClear() {
 	var m = music_video_mse;
 	if (!m) { return; }
+	musicVideoMsePauseStillCancel();
 	var el = m.still_el;
 	m.still_el = null;
 	m.still_key = '';
@@ -16287,6 +16369,13 @@ function musicVideoMseLevel(now) {
 function musicVideoMseTransport(action, forced) {
 	var m = music_video_mse;
 	if (!m.active || !m.started) { return; }
+	// The still attempt comes before the guard below: a paused restore's own
+	// anchor pause arrives while the run is still awaiting its first frame,
+	// which is exactly when the still must be armed (it retries until the
+	// frame presents). The engine pause itself stays guarded.
+	if (action == 'pause' && !m.native && typeof musicVideoMsePauseStillShow == 'function') {
+		musicVideoMsePauseStillShow();
+	}
 	// A person's pause (forced) reaches a run that is rebuilding or has not drawn
 	// a frame; the anchor's own pause and the browser's do not, or the engine
 	// would idle before it can show the picture. A resume always reaches one.
@@ -16333,6 +16422,11 @@ function musicVideoMseTransport(action, forced) {
 					native.clock.at = Date.now();
 				}
 			}
+			// A thumb still from a paused restore yields to the live picture
+			// on a resume that is not rebuilding.
+			if (!m.awaiting && !m.reconnect_timer && typeof musicVideoMsePauseStillClear == 'function') {
+				musicVideoMsePauseStillClear();
+			}
 			// A held still resumes in place (pipeline PLAYING); a hidden or
 			// never-shown run goes through the ordinary show.
 			if (held && typeof musicNativeVideoHold == 'function' && musicNativeVideoHold(false)) {
@@ -16342,12 +16436,10 @@ function musicVideoMseTransport(action, forced) {
 		}
 		return;
 	}
-	// The still replaces the stream for the pause and yields on a resume that
-	// is not rebuilding: a rebuilding run keeps it until its reveal, exactly
-	// as the freeze poster does. Capture before the control/pause machinery
-	// can drop the element's frame.
-	if (action == 'pause' && typeof musicVideoMsePauseStillShow == 'function') { musicVideoMsePauseStillShow(); }
-	else if (action == 'resume' && !m.awaiting && !m.reconnect_timer && typeof musicVideoMsePauseStillClear == 'function') { musicVideoMsePauseStillClear(); }
+	// A resume that is not rebuilding yields the still to the live stream; a
+	// rebuilding run keeps it until its reveal, exactly as the freeze poster
+	// does. (The pause still itself is attempted above, before the guard.)
+	if (action == 'resume' && !m.awaiting && !m.reconnect_timer && typeof musicVideoMsePauseStillClear == 'function') { musicVideoMsePauseStillClear(); }
 	musicVideoMseControl(action, {
 		time: m.anchored ? ((m.overlay && m.overlay.currentTime) || 0) : (m.playhead || m.start || 0)
 	});
@@ -17285,10 +17377,12 @@ function musicVideoMseMessage(raw) {
 					musicNativeVideoShow();
 				}
 				else {
-					// A paused restore or a seek made while paused: the browser
-					// keeps the sound element parked there. No native picture
-					// belongs on screen until the person resumes.
+					// A paused restore or a seek made while paused: no native
+					// picture belongs on screen until the person resumes, but
+					// the page must not go black either -- show the server's
+					// frame at this second as a still until the resume.
 					musicNativeVideoHide();
+					if (typeof musicVideoMsePauseStillThumb == 'function') { musicVideoMsePauseStillThumb(); }
 				}
 				return;
 			}
@@ -17710,6 +17804,7 @@ function musicVideoMseStop() {
 	// extracts this block without the native helpers.
 	if (typeof musicNativeVideoReset == 'function') { musicNativeVideoReset(); }
 	musicVideoMseHoldCancel();
+	if (typeof musicVideoMsePauseStillCancel == 'function') { musicVideoMsePauseStillCancel(); }
 	if (m.start_wait) { try { clearTimeout(m.start_wait); } catch (e) {} m.start_wait = null; }
 	if (m.anchor_grace) { try { clearTimeout(m.anchor_grace); } catch (e) {} m.anchor_grace = null; }
 	musicVideoMseStartTimerCancel();

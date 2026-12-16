@@ -194,6 +194,15 @@ the shell holds instead: a `pause`/`resume` `video_native` op sets the GStreamer
 (`NativeVideoHost.set_paused`, `desktop/jawnos_desktop/video_native.py`) and the window stays mapped, so the sink's
 last frame is the still; a hidden run still shows/hides as before.
 
+**A paused reload shows its frame too.** A restore that loads paused used to come back black: the anchor's own pause
+arrived while the run was still `awaiting`, so the transport guard dropped it before the still was ever attempted;
+a capture at anchor time can also grab a not-yet-presented (all-black) frame, and the reveal then cleared any still.
+The transport now arms the still before the guard, the capture refuses an all-black grab, and the still retries every
+300 ms while the pause lasts (30 tries, then the server's own frame at that second via
+`/file_open?file=…&thumb=ya&position=…`), and a reveal while paused (re)shows instead of clearing. A native paused
+restore, whose shell window is hidden and whose page has no frame to capture, shows that same server thumb in the
+still element until the resume clears it (`musicVideoMsePauseStillThumb`, `public/js/music.js`).
+
 Seek keeps the existing control shape: `{type:control, action:seek, time}` to the route, which calls
 `video_engine_seek` and replies with a fresh `stream`/`start` the browser rebases on (`musicVideoMseSeek`
 L7664-7690; route L606-613). A sealed CBC file additionally pays a decrypt restart (§4).

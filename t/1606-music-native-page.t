@@ -52,14 +52,24 @@ like($js, qr/var held = !!\(native && native\.showing && native\.suspended\);[\s
 	'a held run resumes its paused pipeline in place');
 like($js, qr/else if \(action == 'resume'\) \{[\s\S]*?m\.resume = true;[\s\S]*?musicNativeVideoShow\(\);/,
 	'a run that was hidden shows again on resume');
-like($js, qr/function musicVideoMsePauseStillShow\(\) \{[\s\S]*?musicVideoMseCaptureFrame\(\)[\s\S]*?music_video_still/,
+like($js, qr/function musicVideoMsePauseStillShow\(frame_override\) \{[\s\S]*?musicVideoMseCaptureFrame\(\)[\s\S]*?music_video_still/,
 	'a pause captures the presented frame as a still over #video');
-like($js, qr/if \(action == 'pause' && typeof musicVideoMsePauseStillShow == 'function'\) \{ musicVideoMsePauseStillShow\(\); \}/,
-	'the MSE transport shows the still on pause');
-like($js, qr/else if \(action == 'resume' && !m\.awaiting && !m\.reconnect_timer && typeof musicVideoMsePauseStillClear == 'function'\) \{ musicVideoMsePauseStillClear\(\); \}/,
+like($js, qr/if \(action == 'pause' && !m\.native && typeof musicVideoMsePauseStillShow == 'function'\) \{\s*musicVideoMsePauseStillShow\(\);\s*\}[\s\S]*?if \(action == 'pause' && !forced && \(m\.awaiting \|\| !m\.anchored\)\) \{ return; \}/,
+	'the MSE transport arms the still on pause before the awaiting guard, so a paused restore is covered');
+like($js, qr/if \(action == 'resume' && !m\.awaiting && !m\.reconnect_timer && typeof musicVideoMsePauseStillClear == 'function'\) \{ musicVideoMsePauseStillClear\(\); \}/,
 	'and clears it on a resume that is not rebuilding');
 like($js, qr/function musicVideoMseReveal\(\) \{[\s\S]*?musicVideoMsePauseStillClear\(\);/,
 	'a revealed frame replaces the pause still');
+like($js, qr/if \(typeof music_video_want_play != 'undefined' && !music_video_want_play && !m\.resume[\s\S]*?musicVideoMsePauseStillShow\(\);/,
+	'a reveal while paused shows the still instead of clearing it');
+like($js, qr/function musicVideoMsePauseStillRetry\(\) \{[\s\S]*?still_tries[\s\S]*?musicVideoMsePauseStillThumb\(\);/,
+	'a still with no drawable frame retries, then falls back to the server frame');
+like($js, qr/if \(brightest < 24\) \{ return ''; \}/,
+	'an all-black grab is refused as a still (a not-yet-presented frame)');
+like($js, qr/function musicVideoMsePauseStillThumb\(\) \{[\s\S]*?'\/file_open\?file=' \+/,
+	'the thumb still asks the route for the frame at the paused second');
+like($js, qr/A paused restore or a seek made while paused: no native[\s\S]*?musicNativeVideoHide\(\);[\s\S]*?musicVideoMsePauseStillThumb\(\);/,
+	'a native paused restore shows the thumb still instead of a black #video');
 
 # --------------------------------------------------- 3. zero rect / failed post
 # A rectangle with no area, or a post the bridge did not take, must fall back
