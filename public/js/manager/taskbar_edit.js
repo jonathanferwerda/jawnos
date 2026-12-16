@@ -37,7 +37,7 @@ var jawnosTaskbarWidgets = {
 	notifications: { hint: 'Notifications', icon: '/icons/notifications.svg' },
 	desktop: { hint: 'Desktop', icon: '/icons/desktop.svg' },
 	workspaces: { hint: 'Workspaces', icon: '/icons/workspaces.svg' },
-	health: { hint: 'Health', icon: '/icons/health.svg' }
+	health: { hint: 'Health', icon: '/icons/health.svg', icon_name: 'heart' }
 };
 
 function jawnosTaskbarWidgetItem(w, mode) {
@@ -536,7 +536,7 @@ function jawnosTaskbarWidgetMake(item) {
 		setTimeout(function () { if (typeof jawnosDesktopTaskbarSync === 'function') { jawnosDesktopTaskbarSync(); } }, 0);
 	}
 	else if (w == 'health') {
-		var heart = (typeof jawnosIconSetPath === 'function') ? jawnosIconSetPath('health', '/icons/health.svg') : '/icons/health.svg';
+		var heart = (typeof jawnosIconSetPath === 'function') ? jawnosIconSetPath('heart', '/icons/health.svg') : '/icons/health.svg';
 		el.append('<span class="taskbar_health_glyph"><img src="' + heart + '" alt=""></span>');
 		el.append('<span class="taskbar_health_text taskbar_widget_text"></span>');
 		setTimeout(function () { if (typeof jawnosHealthTaskbarSync === 'function') { jawnosHealthTaskbarSync(); } }, 0);
@@ -732,7 +732,7 @@ function jawnosTaskbarContextBuild(bar) {
 			var spec = jawnosTaskbarWidgets[w];
 			var row = $('<div class="taskbar_context_app"></div>');
 			row.attr('pin_widget', w);
-			row.append($('<img>').attr('src', (typeof jawnosIconSetPath === 'function') ? jawnosIconSetPath(w, spec.icon) : spec.icon));
+			row.append($('<img>').attr('src', (typeof jawnosIconSetPath === 'function') ? jawnosIconSetPath(spec.icon_name || w, spec.icon) : spec.icon));
 			row.append($('<span></span>').text(jawnosT(spec.hint)));
 			row.append('<span class="taskbar_context_check">' + selected(jawnosTaskbarWidgetOn(w)) + '</span>');
 			list.append(row);

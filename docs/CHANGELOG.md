@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-16
 
+- v0.1.6166 - Health widget: use the active icon set's heart icon
 - v0.1.6165 - all padlocks: hide fingerprint being-read message on timeout; drop the private-only scoping from v0.1.6160 so every padlock (locker, gallery, music, folders, health, private) ends a timed-out read at once and clears its status line, and mirror the same in the locked screen's own reader copy
 - v0.1.6164 - desktop gpu: weak integrated Intel renders in software, real GPUs keep theirs
 - v0.1.6163 - Health widget queue: sealed, timestamped, synced across devices

@@ -29,7 +29,7 @@ like($edit, qr/notifications: \{ hint: 'Notifications'/, 'Notifications is a wid
 like($edit, qr/w == 'notifications'/, 'the notifications widget builds its bell');
 like($edit, qr/jawnosIconSetPath\('notifications', '\/icons\/notifications\.svg'\)/,
 	'the bell follows the desk\'s icon set');
-like($edit, qr/jawnosIconSetPath\(w, spec\.icon\)/,
+like($edit, qr/jawnosIconSetPath\(spec\.icon_name \|\| w, spec\.icon\)/,
 	'every widget in the add-items list wears the set\'s tile');
 like($edit, qr/jawnosTaskbarWidgetItem\('notifications', 'full'\)/, 'and rides the default bar');
 like($edit, qr/desktop: \{ hint: 'Desktop'/, 'Desktop is a widget');
@@ -38,7 +38,8 @@ like($edit, qr/workspaces: \{ hint: 'Workspaces'/, 'Workspaces is a widget');
 like($edit, qr/w == 'workspaces'/, 'and builds its slot glyph');
 like($edit, qr/health: \{ hint: 'Health'/, 'Health is a widget');
 like($edit, qr/w == 'health'/, 'and builds its heart glyph');
-like($edit, qr/jawnosIconSetPath\('health', '\/icons\/health\.svg'\)/, 'the heart follows the desk\'s icon set');
+like($edit, qr/jawnosIconSetPath\('heart', '\/icons\/health\.svg'\)/, 'the heart follows the desk\'s icon set');
+like($edit, qr/icon_name: 'heart'/, 'the health widget names the app\'s set icon by its basename');
 ok(-e "$root/public/icons/health.svg", 'the health icon exists');
 like($edit, qr/function jawnosTaskbarWidgetSet\(/, 'a widget mode can be written');
 like($edit, qr/function jawnosTaskbarWidgetToggle\(/, 'a widget can be turned on and off');
