@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-16
 
+- v0.1.6274 - downloads: the app release names 0.118.494 (jawnos-app-1492-0.118.494.apk)
 - v0.1.6273 - downloads: the app release names 0.118.493 (jawnos-app-1491-0.118.493.apk)
 - v0.1.6272 - companion menu: adopt the server's current character on each open
 - v0.1.6271 - companion menu: cap the Character submenu so it scrolls on a short screen
