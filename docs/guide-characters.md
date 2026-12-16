@@ -91,6 +91,18 @@ and lid layers are cut tight to the iris and the lens is scaled to the
 smaller mouth. Choosing Semi-realistic shows her in the new set and every
 other character keeps its cartoon art until its turn comes.
 
+Jawn's semi-realistic set is `templates/persona/face_semi_realistic.html.ep`
+over `public/images/characters/jawn/semi-realistic/`: the twelve outfit
+paintings are the earlier v2 outfit edits cut out and registered to the
+cartoon framing (trims within a pixel or two, so no per-outfit offsets);
+the plain base is a `wan2.7-image` repaint of the cartoon base with the
+logo shapes as flow references, registered to the cartoon trim, with eyes
+blanked and lid patches blended from it. His mouth keeps the cartoon's
+loop-hole placement: the lens centre sits low in the loop disc
+(measured disc centre 69.73/176.54, lens cy 179.54, sy 0.80) so the open
+mouth fills the lower loop instead of sitting as a small drawn mouth in
+the middle of the beige disc.
+
 ## One character, one JSON file
 
 `lib/JawnOS/Domain/Characters/<id>.json`. The id is lower case and is also the

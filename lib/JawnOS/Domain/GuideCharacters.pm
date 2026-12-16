@@ -129,7 +129,9 @@ sub _guide_character_read {
 
 sub _guide_character_template_file {
 	my ($name) = @_;
-	return File::Spec->catfile($CHARACTER_DIR, '..', '..', '..', 'templates', 'persona', "$name.html.ep");
+	# $CHARACTER_DIR is lib/JawnOS/Domain/Characters; the templates tree is
+	# four levels up, and $name already carries its persona/ prefix.
+	return File::Spec->catfile($CHARACTER_DIR, '..', '..', '..', '..', 'templates', "$name.html.ep");
 }
 
 # Which art style a character actually wears right now: the requested style
@@ -277,10 +279,21 @@ my %GUIDE_CHARACTER_JAWN_FRAME_INSET = (
 	left => 0.0550, top => 0.0167, right => 0.0233, bottom => 0.0208,
 );
 
+# Jawn's semi-realistic painting (templates/persona/face_semi_realistic.html.ep),
+# measured the same way over its base and outfit layers.
+my %GUIDE_CHARACTER_JAWN_SEMI_FRAME_INSET = (
+	left => 0.0550, top => 0.0167, right => 0.0250, bottom => 0.0194,
+);
+
 sub guide_character_frame_inset {
 	my ($id, $style) = @_;
 	$id = _guide_character_resolved($id);
-	if ($id eq 'jawn') { return { %GUIDE_CHARACTER_JAWN_FRAME_INSET }; }
+	if ($id eq 'jawn') {
+		my $wanted = defined $style ? guide_character_style_normalize($style) : guide_character_style();
+		return { %GUIDE_CHARACTER_JAWN_SEMI_FRAME_INSET }
+			if $wanted eq 'semi-realistic' && -f _guide_character_template_file('persona/face_semi_realistic');
+		return { %GUIDE_CHARACTER_JAWN_FRAME_INSET };
+	}
 	my $data = _guide_character_read($id, defined $style ? $style : guide_character_style());
 	return undef unless ref $data eq 'HASH' && ref $data->{frame_inset} eq 'ARRAY'
 		&& @{$data->{frame_inset}} == 4;

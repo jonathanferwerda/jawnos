@@ -1,0 +1,228 @@
+<%# Jawn's face, semi-realistic painting. The same looped yellow J as the
+    cartoon face (templates/persona/face.html.ep), repainted: the flowing
+    gouache base in public/images/characters/jawn/semi-realistic/base.png,
+    with painted raster layers for the eyes, lids, talking mouth, the whole
+    wardrobe and his accessories. The outfits are the earlier v2 outfit
+    paintings cut out and registered to the cartoon framing; the base was
+    repainted from the cartoon base with the logo shapes as references so
+    the silhouette keeps the cartoon's flow.
+
+    This partial is deliberately static: no stash reads and no helpers, so it
+    renders on its own and the demo can compile it without the manager. The
+    mood lives in data-mood and persona_face.js moves it; the initial value is
+    the calm preset. A caller that wants another starting mood passes it to
+    thejawnFaceMount, or calls thejawnFaceSetMood after the page is built.
+
+    It is the same raster contract as templates/persona/character.html.ep:
+    600x720 painted layers (3 px per viewBox unit) at web-root paths, eye
+    clips and gaze ranges in viewBox units, a lid travel per eye, and a mouth
+    lens (data-mouth-sx / data-mouth-sy) cut from the closed smile over the
+    painted mouth-open layer. The base painting has the irises painted out to
+    sclera so the iris and lid layers can move over it.
+
+    Layer order is part of the contract: base, outfit, accessories, mouth,
+    eyes, weather. The accessories sit under the mouth lens so a bow tie or
+    tie never covers the talking mouth; the eyes sit over everything but the
+    weather wardrobe. An outfit is one <g data-outfit="..."> group; the
+    doctor is the static default and the rig re-dresses him on mount.
+
+    The painted layers under public/images/characters/jawn/semi-realistic/ are:
+      base.png        the bare yellow J (plain day), irises painted to sclera
+      iris-left/right.png, lid-left/right.png   the moving eyes
+      mouth-open.png  the talking mouth interior, clipped to the lens
+      <outfit>.png    one full-body painting per wardrobe (12 outfits)
+      bowtie.png, tie.png, medal.png   the three accessory sprites
+
+    Outfits keep the names persona_face.js THEJAWN_OUTFITS rotates through:
+    plain, sweater, doctor, cap, scarf, suit, jeans, leather_jacket, top_hat,
+    ballcap, toque, cowboy_hat, hoodie. Accessories keep their names too:
+    bowtie, tie (worn on suit days) and medal, rotating by calendar day.
+    Jawn is the looped J of the logo: the long rounded top lobe sweeps right,
+    the short arm lobe sticks out right at eye level, and the bottom curls
+    into a closed loop whose oval hole is his mouth. The mouth anchors were
+    measured on this painting in the 600x720 layer frame: the cream disc in
+    the loop is centred 69.73/176.54, and the lens centre sits 3 units below
+    that centre (cx 69.73, cy 179.54, sx 0.76, sy 0.80) so the open mouth
+    fills the lower loop hole like the cartoon's, instead of a small drawn
+    mouth centred on the beige disc. The eyes are at 70.73/83.0 (left) and
+    93.36/81.86 (right), gaze 1.38 x 2.11 and 1.63 x 2.22, lid travel 14.33
+    and 15.33 (lid patches blended from this base). The lens path below is
+    the resting lens (aperture 0.18, curve 0.25) scaled by sx/sy; the engine
+    rewrites it every frame.
+
+    What the engine still animates on this rig, by id: the whole rig transform
+    (#thejawn-rig), each outfit group (#thejawn-outfit [data-outfit]) and each
+    accessory group (#thejawn-accessories [data-accessory]), the mouth lens
+    (#thejawn-mouth, #thejawn-mouth-fill-clip) and the open-mouth layer
+    (#thejawn-mouth-layer), the iris layers (#thejawn-pupil-left/right on
+    their data-gaze-range) and the lids (#thejawn-lid-left/right on their
+    data-lid-travel), the weather wardrobe (#thejawn-weather, nudged left by
+    data-weather-coat-nudge), and the palette custom properties on the root
+    svg. There is no vector body path, mouth mask, mouth rim, sclera, brow,
+    face-detail or arm group on this rig: the painting owns all of it.
+    The rig is static markup so it can render with no stash and no helpers.
+
+    Outfit layers are full paintings over the J, so they are drawn before the
+    eye and mouth layers; the base image underneath them is the plain day and
+    a fallback for any transparent area. Accessory sprites are feathered by
+    diffing each accessory edit against the base, so they only paint the
+    prop and its soft edge, not a rectangular patch of the J. The weather
+    layer stays an empty group here and is filled by persona_face.js when the
+    weather switch is on; it paints above the accessories and eyes. %>
+<svg id="thejawn-face" class="thejawn-face" viewBox="0 0 200 240"
+     role="img" aria-label="Jawn" data-mood="calm" data-frame-inset="0.0550,0.0167,0.0250,0.0194"
+     data-outfit="doctor" data-character="jawn" data-default-outfit="doctor"
+     data-style="raster"
+     preserveAspectRatio="xMidYMid meet"
+     xmlns="http://www.w3.org/2000/svg"
+     xmlns:xlink="http://www.w3.org/1999/xlink"
+     style="--thejawn-yellow:#fbea00;--thejawn-body:#fbea00;--thejawn-skin:#fbea00;--thejawn-ink:#141414;--thejawn-white:#ffffff;--accent:#2a7fa0">
+	<g id="thejawn-rig">
+		<%# The painted J body. The outfit layers are complete paintings over it,
+		    so the base shows on plain days and wherever a later layer is clear. %>
+		<image id="thejawn-base" href="/images/characters/jawn/semi-realistic/base.png" x="0" y="0" width="200" height="240"/>
+
+		<%# 1. The wardrobe, one outfit a day (persona_face.js THEJAWN_OUTFITS
+		    and thejawnOutfitForDay pick the day's). Plain is the bare J base;
+		    every other group is a full painted 600x720 layer. The doctor renders
+		    visible because he is the static default; the rig re-dresses him on
+		    mount. %>
+		<g id="thejawn-outfit">
+			<g data-outfit="plain" style="display:none">
+				<image href="/images/characters/jawn/semi-realistic/base.png"
+				       x="0" y="0" width="200" height="240"/>
+			</g>
+			<g data-outfit="sweater" style="display:none">
+				<image href="/images/characters/jawn/semi-realistic/sweater.png"
+				       x="0" y="0" width="200" height="240"/>
+			</g>
+			<g data-outfit="doctor">
+				<image href="/images/characters/jawn/semi-realistic/doctor.png"
+				       x="0" y="0" width="200" height="240"/>
+			</g>
+			<g data-outfit="cap" style="display:none">
+				<image href="/images/characters/jawn/semi-realistic/cap.png"
+				       x="0" y="0" width="200" height="240"/>
+			</g>
+			<g data-outfit="scarf" style="display:none">
+				<image href="/images/characters/jawn/semi-realistic/scarf.png"
+				       x="0" y="0" width="200" height="240"/>
+			</g>
+			<g data-outfit="suit" style="display:none">
+				<image href="/images/characters/jawn/semi-realistic/suit.png"
+				       x="0" y="0" width="200" height="240"/>
+			</g>
+			<g data-outfit="jeans" style="display:none">
+				<image href="/images/characters/jawn/semi-realistic/jeans.png"
+				       x="0" y="0" width="200" height="240"/>
+			</g>
+			<g data-outfit="leather_jacket" style="display:none">
+				<image href="/images/characters/jawn/semi-realistic/leather_jacket.png"
+				       x="0" y="0" width="200" height="240"/>
+			</g>
+			<g data-outfit="top_hat" style="display:none">
+				<image href="/images/characters/jawn/semi-realistic/top_hat.png"
+				       x="0" y="0" width="200" height="240"/>
+			</g>
+			<g data-outfit="ballcap" style="display:none">
+				<image href="/images/characters/jawn/semi-realistic/ballcap.png"
+				       x="0" y="0" width="200" height="240"/>
+			</g>
+			<g data-outfit="toque" style="display:none">
+				<image href="/images/characters/jawn/semi-realistic/toque.png"
+				       x="0" y="0" width="200" height="240"/>
+			</g>
+			<g data-outfit="cowboy_hat" style="display:none">
+				<image href="/images/characters/jawn/semi-realistic/cowboy_hat.png"
+				       x="0" y="0" width="200" height="240"/>
+			</g>
+			<g data-outfit="hoodie" style="display:none">
+				<image href="/images/characters/jawn/semi-realistic/hoodie.png"
+				       x="0" y="0" width="200" height="240"/>
+			</g>
+		</g>
+
+		<%# 2. Accessories, under the mouth lens so the talking mouth is never
+		    covered. Each is a feathered painted sprite positioned in the 200x240
+		    viewBox; all start hidden until the apply step picks the calendar
+		    day's accessory. %>
+		<g id="thejawn-accessories">
+			<g data-accessory="bowtie" style="display:none">
+				<image href="/images/characters/jawn/semi-realistic/bowtie.png"
+				       x="64.5" y="102" width="36" height="31.6"/>
+			</g>
+			<g data-accessory="tie" style="display:none">
+				<image href="/images/characters/jawn/semi-realistic/tie.png"
+				       x="72.5" y="100" width="20" height="51.85"/>
+			</g>
+			<g data-accessory="medal" style="display:none">
+				<image href="/images/characters/jawn/semi-realistic/medal.png"
+				       x="71.5" y="108" width="22" height="39.06"/>
+			</g>
+		</g>
+
+		<%# 3. The mouth lens. The painted open mouth is clipped to the animated
+		    lens (#thejawn-mouth-fill-clip); the engine rewrites the path and the
+		    clip every frame while he speaks. The eye clips and iris clips sit in
+		    the same defs block. %>
+		<defs>
+			<clipPath id="thejawn-eye-clip-left" clipPathUnits="userSpaceOnUse">
+				<ellipse cx="70.73" cy="83" rx="5.3" ry="6.6"/>
+			</clipPath>
+			<clipPath id="thejawn-eye-iris-clip-left" clipPathUnits="userSpaceOnUse">
+				<ellipse cx="70.73" cy="83" rx="4.77" ry="5.94"/>
+			</clipPath>
+			<clipPath id="thejawn-eye-clip-right" clipPathUnits="userSpaceOnUse">
+				<ellipse cx="93.36" cy="81.86" rx="6.27" ry="6.94"/>
+			</clipPath>
+			<clipPath id="thejawn-eye-iris-clip-right" clipPathUnits="userSpaceOnUse">
+				<ellipse cx="93.36" cy="81.86" rx="5.64" ry="6.25"/>
+			</clipPath>
+			<clipPath id="thejawn-mouth-teeth-clip" clipPathUnits="userSpaceOnUse">
+				<path id="thejawn-mouth-fill-clip" data-cx="69.73" data-cy="179.54" data-mouth-sx="0.76" data-mouth-sy="0.80" d="M 54.41 178.85 Q 69.73 170.93 85.05 178.85 Q 69.73 190.65 54.41 178.85 Z"/>
+			</clipPath>
+			<path id="thejawn-mouth" data-cx="69.73" data-cy="179.54" data-mouth-sx="0.76" data-mouth-sy="0.80" d="M 54.41 178.85 Q 69.73 170.93 85.05 178.85 Q 69.73 190.65 54.41 178.85 Z"/>
+		</defs>
+		<%# The open-mouth painting, cut by the lens above. %>
+		<g id="thejawn-mouth-layer" clip-path="url(#thejawn-mouth-teeth-clip)" pointer-events="none">
+			<image href="/images/characters/jawn/semi-realistic/mouth-open.png" x="41.73" y="155.54" width="56" height="48"/>
+		</g>
+
+		<%# 4. Eyes: per-eye iris layer on a gaze target over the sclera, then a
+		    skin-patch lid clipped to the eye that slides down to blink. %>
+		<g id="thejawn-eyes">
+			<g class="thejawn-eye" id="thejawn-eye-left">
+				<g clip-path="url(#thejawn-eye-iris-clip-left)">
+					<g id="thejawn-pupil-left" data-gaze-range="1.38 2.11">
+						<image href="/images/characters/jawn/semi-realistic/iris-left.png"
+						       x="65.43" y="77.1" width="10.6" height="11.8"/>
+					</g>
+				</g>
+				<g clip-path="url(#thejawn-eye-clip-left)">
+					<image id="thejawn-lid-left" data-lid-travel="14.33" href="/images/characters/jawn/semi-realistic/lid-left.png"
+					       x="64.67" y="75.67" width="12" height="14.33"/>
+				</g>
+			</g>
+			<g class="thejawn-eye" id="thejawn-eye-right">
+				<g clip-path="url(#thejawn-eye-iris-clip-right)">
+					<g id="thejawn-pupil-right" data-gaze-range="1.63 2.22">
+						<image href="/images/characters/jawn/semi-realistic/iris-right.png"
+						       x="87.36" y="75.06" width="12" height="13.6"/>
+					</g>
+				</g>
+				<g clip-path="url(#thejawn-eye-clip-right)">
+					<image id="thejawn-lid-right" data-lid-travel="15.33" href="/images/characters/jawn/semi-realistic/lid-right.png"
+					       x="86.33" y="74" width="14" height="15.33"/>
+				</g>
+			</g>
+		</g>
+
+		<%# 5. The weather wardrobe: persona_face.js fills it with the raincoat and
+		    umbrella, the parka, or the sun hat when Health's Guide pill has the
+		    weather switch on. The coat nudge keeps that shared coat on the J,
+		    whose torso sits left of the canvas centre the other characters use. %>
+		<g id="thejawn-weather" data-weather-coat-nudge="-8"
+		   data-weather-shades-tx="19.05" data-weather-shades-ty="-22.07" data-weather-shades-sx="0.63"
+		   style="display:none" aria-hidden="true"></g>
+	</g>
+</svg>
