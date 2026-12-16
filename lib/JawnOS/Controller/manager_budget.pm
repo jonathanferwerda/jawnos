@@ -749,7 +749,7 @@ sub action_22060 {
 	});
 }
 
-# POST /manager/budget/share_pending
+# GET /manager/budget/share_pending
 # The files Android's share target staged in ~/.jawn/share_inbox. The list is
 # bounded and only carries basenames; the import resolves one safely.
 sub action_40002 {
