@@ -18,6 +18,8 @@ sub routes {
 	[22123, 'post', '/manager/budget/watch/toggle', 'action_22123'],
 	[22124, 'post', '/manager/budget/watch/forget', 'action_22124'],
 	[22125, 'post', '/manager/budget/watch/mark', 'action_22125'],
+	[40002, 'get', '/manager/budget/share_pending', 'action_40002'],
+	[40003, 'post', '/manager/budget/share_import', 'action_40003'],
 	);
 }
 

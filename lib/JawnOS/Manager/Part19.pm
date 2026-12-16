@@ -238,6 +238,20 @@ sub notification_account {
 		($package) = $key =~ /\|([A-Za-z0-9_.]+)\|/;
 	}
 	my %known = ( 'ca.koho' => 'koho', 'com.koho' => 'koho' );
+	# A house can map any notification package to one of its own accounts in
+	# the notifications settings; the configured name wins over the built-in
+	# Koho pair, and an entry without a real account is refused below rather
+	# than silently booking against the built-in one.
+	my $configured = eval { &subs::setting_grabber({ app => 'notifications', setting => 'accounts', benign => 1 }) };
+	my $map = (defined $configured && length $configured) ? eval { decode_json $configured } : undef;
+	if (ref $map eq 'HASH') {
+		foreach my $pkg ( keys %{$map} ) {
+			next unless defined $pkg && length $pkg;
+			my $name = $map->{$pkg};
+			next unless defined $name && !ref $name && length $name;
+			$known{lc($pkg)} = $name;
+		}
+	}
 	my $account = $known{lc($package || '')};
 	if (!$account && ($n->{'message'} || '') =~ /spendable/i) { $account = 'koho'; }
 	return undef unless $account && length $account;

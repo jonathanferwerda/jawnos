@@ -188,6 +188,7 @@ function budgetInit(data, win, opts) {
 			if (settingsVisibility || st.settingsOpen) { budgetSelect(target, '#budget_settings').show(); }
 			budgetAccountCanvasWriter(response, target);
 			if (typeof budgetRunwayWriter === 'function') { budgetRunwayWriter(response); }
+			if (typeof budgetShareLoad === 'function') { budgetShareLoad(target); }
 			var newRoot = budgetRoot(target);
 			if (newRoot.length && scrollTop) { newRoot.scrollTop(scrollTop); }
 		}

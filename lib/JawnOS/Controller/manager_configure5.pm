@@ -830,6 +830,21 @@ sub action_41999 {
 	$c->render(text => $returner);
 }
 
+# GET /manager/configure/notification_check
+# The phone's notification listener asks the house to ingest and book any new
+# bank notice at once, the same pass the Alarm watcher runs. It answers JSON
+# instead of the notification list markup.
+sub action_40001 {
+	my $c = shift;
+	my $result = eval { &Manager::notification_grabber({ ingest => 1 }) };
+	$result = {} unless ref $result eq 'HASH';
+	$c->render(json => {
+		ok => 1,
+		fresh => ($result->{'fresh'} || 0) + 0,
+		booked => ($result->{'booked'} || 0) + 0,
+	});
+}
+
 # GET /manager/configure/adopt_app
 sub action_41659 {
 	my $c = shift;

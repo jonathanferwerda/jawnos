@@ -34,6 +34,81 @@ $(document).on('click', '#budget_display_delete', function() {
 
 });
 
+// --- Shared statements from the phone --------------------------------------
+// Android's share target stages a shared statement or recording in the
+// manager's inbox; the list waits here until the person imports it, and the
+// inbox file is removed only after Reconcile or Mark reviewed succeeds.
+function budgetShareSize(bytes) {
+	var n = Number(bytes) || 0;
+	if (n >= 1048576) { return (n / 1048576).toFixed(1).replace(/\.0$/, '') + ' MB'; }
+	if (n >= 1024) { return Math.round(n / 1024) + ' KB'; }
+	return n + ' B';
+}
+
+function budgetShareLoad() {
+	var area = $('#budget_share_area');
+	if (!area.length) { return; }
+	$.ajax({
+		url: '/manager/budget/share_pending',
+		type: 'GET',
+		success: function(response) {
+			if (!response || !response.ok) { return; }
+			area.empty();
+			var files = response.files || [];
+			if (!files.length) {
+				area.append($('<div class="budget_share_empty"></div>').text(jawnosT('No shared files are waiting.')));
+				return;
+			}
+			$.each(files, function(i, file) {
+				if (!file) { return; }
+				var row = $('<div class="budget_share_file"></div>');
+				row.attr('data-id', file.id || '');
+				row.attr('data-kind', file.kind || '');
+				row.append($('<span class="budget_share_name"></span>').text(file.name || file.id || ''));
+				row.append(document.createTextNode(' '));
+				row.append($('<span class="budget_share_size"></span>').text(budgetShareSize(file.size)));
+				row.append(document.createTextNode(' '));
+				var button = $('<button class="budget_share_import"></button>').text(jawnosT('Import'));
+				button.attr('data-id', file.id || '');
+				row.append(button);
+				area.append(row);
+			});
+		}
+	});
+}
+
+$(document).on('click', '.budget_share_import', function() {
+	var button = $(this);
+	var message = $('#budget_share_message');
+	var account = $('#budget_reconcile_account').val();
+	var id = button.attr('data-id') || '';
+	message.text('');
+	if (!account) { message.text(jawnosT('Choose an account first.')); return; }
+	if (!id) { return; }
+	button.attr('disabled', 'disabled');
+	$.ajax({
+		url: '/manager/budget/share_import',
+		type: 'POST',
+		data: { id: id, account: account, date_order: $('#budget_reconcile_date_order').val() },
+		success: function(response) {
+			button.removeAttr('disabled');
+			if (response && response.error) { message.text(response.error); return; }
+			message.text('');
+			$('#budget_reconcile_area').html(response.html);
+			appointment_chron();
+			budgetShareLoad();
+		},
+		error: function() {
+			button.removeAttr('disabled');
+			message.text(jawnosT('The shared file could not be imported.'));
+		}
+	});
+});
+
+$(document).ready(function() {
+	if ($('#budget_share_area').length) { budgetShareLoad(); }
+});
+
 // --- Bank statement import and reconciliation ------------------------------
 // A screen recording is read by the server's Vision model; the review screen is
 // the same one a CSV import uses.
@@ -188,19 +263,21 @@ $(document).on('input change', '#budget_reconcile_ending, #budget_reconcile_avai
 // A clean review with nothing to write can still say it was read.
 $(document).on('click', '#budget_reconcile_mark', function() {
 	var button = $(this);
-	var message = $('#budget_watch_message');
 	var watch_key = button.attr('watch_key') || '';
-	if (!watch_key) { return; }
+	var share_id = button.attr('share_id') || '';
+	var message = share_id ? $('#budget_share_message') : $('#budget_watch_message');
+	if (!watch_key && !share_id) { return; }
 	button.attr('disabled', 'disabled');
 	$.ajax({
 		url: '/manager/budget/watch/mark',
 		type: 'POST',
-		data: { watch_key: watch_key },
+		data: { watch_key: watch_key, share_id: share_id },
 		success: function(response) {
 			button.removeAttr('disabled');
 			if (response && response.error) { message.text(response.error); return; }
 			$('#budget_reconcile_area').empty();
 			message.text(jawnosT('Marked reviewed.'));
+			budgetShareLoad();
 		},
 		error: function() {
 			button.removeAttr('disabled');
@@ -221,6 +298,7 @@ $(document).on('click', '#budget_reconcile_apply', function() {
 	var account = button.attr('account');
 	var statement_end = button.attr('statement_end');
 	var watch_key = button.attr('watch_key') || '';
+	var share_id = button.attr('share_id') || '';
 	var ending = budgetReconcileEndingValue();
 	var lines = [];
 	$('.budget_reconcile_line').each(function() {
@@ -249,13 +327,14 @@ $(document).on('click', '#budget_reconcile_apply', function() {
 	$.ajax({
 		url: '/manager/budget/reconcile',
 		type: 'POST',
-		data: { account: account, statement_end: statement_end, ending_balance: ending, watch_key: watch_key, lines: JSON.stringify(lines) },
+		data: { account: account, statement_end: statement_end, ending_balance: ending, watch_key: watch_key, share_id: share_id, lines: JSON.stringify(lines) },
 		success: function(response) {
 			button.removeAttr('disabled');
 			var message = jawnosT('Reconciled.') + ' ' + jawnosT('Balance') + ': ' + numeral(response.balance).format('$0.00');
 			if ($('#alert').length) { jawnosAlert(message); }
 			else { $('#budget_reconcile_message').text(message); }
 			budgetInit();
+			budgetShareLoad();
 		},
 		error: function() {
 			button.removeAttr('disabled');

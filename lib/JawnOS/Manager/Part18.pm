@@ -726,6 +726,93 @@ sub budget_watch_scan_house {
 	return { files => \@files, errors => \@errors };
 }
 
+# --- Shared statements from the phone ---------------------------------------
+# Android's share target copies a shared statement or recording into
+# ~/.jawn/share_inbox as <epoch>[-<n>]-<safe name> and opens Budget. The inbox
+# is the manager's own home folder (the app's getFilesDir()/home is the same
+# tree on the phone), so the list and the import only ever resolve a basename
+# inside it.
+sub budget_share_dir {
+	return &subs::home('~/.jawn/share_inbox');
+}
+
+sub budget_share_name {
+	my $id = shift || '';
+	my $name = $id;
+	# the app prefixes the staging epoch (and, for a multi-file share, an
+	# index) to keep names apart; show the person the file's own name
+	$name =~ s/^\d{10,16}(?:-\d+)?-//;
+	return length $name ? $name : $id;
+}
+
+sub budget_share_kind {
+	my $name = shift || '';
+	return 'video' if &bank_video_extension($name) ne '';
+	my $ext = lc $name;
+	$ext =~ s/.*\.//;
+	return 'statement' if $ext =~ /^(?:pdf|csv|txt|qif|ofx|qfx|qbo)$/;
+	return undef;
+}
+
+sub budget_share_path {
+	my $id = shift;
+	return undef unless defined $id && length $id;
+	return undef if $id =~ m{/|\\|\.\.};
+	return undef if $id =~ /[\x00-\x1f]/;
+	return undef if $id =~ /^\./;
+	my $dir = &budget_share_dir();
+	return undef unless -d $dir;
+	my $path = $dir . '/' . $id;
+	return undef if -l $path;
+	return undef unless -f $path;
+	return undef unless &subs::path_is_within($path,$dir);
+	return $path;
+}
+
+sub budget_share_files {
+	my ($limit) = @_;
+	$limit = 50 unless defined $limit && $limit =~ /^\d+$/ && $limit > 0;
+	$limit = 50 if $limit > 50;
+	my $dir = &budget_share_dir();
+	return [] unless -d $dir;
+	opendir(my $dh,$dir) or return [];
+	my @names = grep { !/^\./ } readdir($dh);
+	closedir $dh;
+	my @files;
+	foreach my $id ( @names ) {
+		next if $id =~ m{/|\\|\.\.};
+		next if $id =~ /[\x00-\x1f]/;
+		my $kind = &budget_share_kind($id);
+		next unless $kind;
+		my $path = $dir . '/' . $id;
+		next if -l $path;
+		my @st = stat($path);
+		next unless @st && -f _;
+		push @files, {
+			id => $id,
+			name => &budget_share_name($id),
+			size => ($st[7] || 0) + 0,
+			mtime => ($st[9] || 0) * 1000,
+			kind => $kind,
+			_sort_mtime => ($st[9] || 0) + 0
+		};
+	}
+	@files = sort { $b->{'_sort_mtime'} <=> $a->{'_sort_mtime'} || $b->{'id'} cmp $a->{'id'} } @files;
+	splice @files, $limit if scalar @files > $limit;
+	delete $_->{'_sort_mtime'} for @files;
+	return \@files;
+}
+
+# Remove one staged file by its basename. Only a real file inside the inbox
+# resolves, so a failed import/mark never names anything else and a missing
+# file is simply gone.
+sub budget_share_delete {
+	my $id = shift;
+	my $path = &budget_share_path($id);
+	return 0 unless $path;
+	return unlink($path) ? 1 : 0;
+}
+
 # The money the ledger already holds for the account at the statement's end:
 # its last inventory anchor plus every transaction after it. Purchase rows are
 # breakdowns, not moves, so only type='transaction' is read.

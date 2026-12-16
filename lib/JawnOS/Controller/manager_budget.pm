@@ -664,7 +664,7 @@ sub action_22048 {
 # The review screen both an uploaded recording and a watch-folder recording
 # land on. A file that yielded no lines says why; nothing is written here.
 sub _budget_reconcile_render {
-	my ($c,$account,$filename,$read,$seen_key) = @_;
+	my ($c,$account,$filename,$read,$seen_key,$share_id) = @_;
 	if (ref $read eq 'HASH' && defined $read->{'error'} && length $read->{'error'}) {
 		$c->render(json => { error => $read->{'error'} });
 		return 0;
@@ -678,8 +678,9 @@ sub _budget_reconcile_render {
 	}
 	my $result = &bank_reconcile_result($account, $lines, $filename, $read->{'file_balance'}, $read->{'parse_error'}, $read->{'statement_end'});
 	$result->{'watch_key'} = $seen_key if defined $seen_key && length $seen_key;
+	$result->{'share_id'} = $share_id if defined $share_id && length $share_id;
 	my $html = $c->render_to_string(template => 'budget_reconcile', %{$result});
-	$c->render(json => {
+	my $json = {
 		html => $html,
 		account => $account,
 		lines => scalar @{$lines},
@@ -689,7 +690,9 @@ sub _budget_reconcile_render {
 		statement_balance => $result->{'statement_balance'},
 		delta => $result->{'delta'},
 		filename => $filename
-	});
+	};
+	$json->{'share_id'} = $share_id if defined $share_id && length $share_id;
+	$c->render(json => $json);
 	return 1;
 }
 
@@ -746,6 +749,57 @@ sub action_22060 {
 	});
 }
 
+# POST /manager/budget/share_pending
+# The files Android's share target staged in ~/.jawn/share_inbox. The list is
+# bounded and only carries basenames; the import resolves one safely.
+sub action_40002 {
+	my $c = shift;
+	my $files = &budget_share_files(50);
+	$c->render(json => { ok => 1, files => $files });
+}
+
+# POST /manager/budget/share_import
+# Import one staged file from the share inbox through the same parser and
+# review screen a file picker uses, carrying the staged file's id so Reconcile
+# or Mark reviewed removes it once the read is done.
+sub action_40003 {
+	my $c = shift;
+	my $id = $c->param('id') || '';
+	my $account = &subs::unformat_name($c->param('account'));
+	my $date_order = ($c->param('date_order') || '') eq 'dmy' ? 'dmy' : 'mdy';
+	unless ($account) { return $c->render(json => { error => &subs::ui('Choose an account first.') }); }
+	my $path = &budget_share_path($id);
+	unless ($path) { return $c->render(json => { error => &subs::ui('That shared file is no longer waiting.') }); }
+	my $kind = &budget_share_kind($id);
+	unless ($kind) { return $c->render(json => { error => &subs::ui('That shared file is not a statement or recording.') }); }
+	my $filename = &budget_share_name($id);
+	if (&bank_video_extension($filename) ne '') {
+		my $bytes = read_file($path);
+		unless (defined $bytes && length $bytes) {
+			return $c->render(json => { error => &subs::ui('The recording could not be read.') });
+		}
+		&subs::render_in_subprocess($c, sub {
+			my ($lines,$file_balance,$parse_error,$statement_end) = &bank_video_read($bytes,$filename);
+			return {
+				lines => $lines, file_balance => $file_balance,
+				parse_error => $parse_error, statement_end => $statement_end
+			};
+		}, sub {
+			my ($c,$read) = @_;
+			&_budget_reconcile_render($c,$account,$filename,$read,undef,$id);
+		});
+		return;
+	}
+	my $text = read_file($path);
+	$text = '' unless defined $text;
+	utf8::decode($text);
+	my ($lines,$file_balance,$parse_error,$statement_end) = &bank_statement_parse($filename, $text, $date_order);
+	&_budget_reconcile_render($c,$account,$filename,{
+		lines => $lines, file_balance => $file_balance,
+		parse_error => $parse_error, statement_end => $statement_end
+	},undef,$id);
+}
+
 # POST /manager/budget/reconcile
 sub action_22088 {
 	my $c = shift;
@@ -753,9 +807,11 @@ sub action_22088 {
 	my $statement_end = $c->param('statement_end');
 	my $ending = $c->param('ending_balance');
 	my $watch_key = $c->param('watch_key') || '';
+	my $share_id = $c->param('share_id') || '';
 	my $lines = eval { decode_json $c->param('lines') } || [];
 	my $result = &budget_reconcile_apply($account, $statement_end, $ending, $lines);
 	&budget_watch_seen_add($watch_key) if length $watch_key;
+	&budget_share_delete($share_id) if length $share_id && ref $result eq 'HASH' && !$result->{'error'};
 	$c->render(json => $result);
 }
 
@@ -773,8 +829,10 @@ sub action_22099 {
 sub action_22125 {
 	my $c = shift;
 	my $watch_key = $c->param('watch_key') || '';
-	unless (length $watch_key) { return $c->render(json => { error => &subs::ui('That recording is not known.') }); }
-	&budget_watch_seen_add($watch_key);
+	my $share_id = $c->param('share_id') || '';
+	unless (length $watch_key || length $share_id) { return $c->render(json => { error => &subs::ui('That recording is not known.') }); }
+	&budget_watch_seen_add($watch_key) if length $watch_key;
+	&budget_share_delete($share_id) if length $share_id;
 	$c->render(json => { ok => 1 });
 }
 

@@ -1,4 +1,4 @@
-# tests-for: lib/JawnOS/Manager/Part18.pm lib/JawnOS/Manager/Part19.pm lib/JawnOS/Manager/Part21.pm lib/JawnOS/Controller/manager_budget.pm templates/budget/statement.html.ep public/js/manager/budget/01_reconcile_payables.js perl/Alarm.pl
+# tests-for: lib/JawnOS/Manager/Part18.pm lib/JawnOS/Manager/Part19.pm lib/JawnOS/Manager/Part21.pm lib/JawnOS/Controller/manager_budget.pm lib/JawnOS/Controller/manager_configure5.pm lib/JawnOS/Routes/manager_configure5.pm templates/budget/statement.html.ep public/js/manager/budget/01_reconcile_payables.js perl/Alarm.pl
 # covers:    a screen recording becomes the same dated lines a statement does,
 #            the plan that samples it, and the de-duplication of rows that
 #            overlap between frames; a phone notification that carries only a
@@ -121,7 +121,29 @@ is($payment->{'account'}, 'koho', 'the payment leaves the account the notice cam
 is($payment->{'total'}, -29.38, 'and it is money out');
 is(Manager::notification_payable_autobook(), 0, 'a notification already booked is not booked again');
 
+# --- the package -> account map is configurable ----------------------------
+$db->query("insert into settings (app, setting, value, device) values ('libro_chequing', 'pos', 'account', 'tablet')");
+$db->query("insert into settings (app, setting, value, device) values ('notifications', 'accounts', ?, 'computer')",
+	'{"CA.KOHO":"libro_chequing","Com.Example.Bank":"libro_chequing"}');
+is(Manager::notification_account({ package => 'ca.koho', message => 'You spent $1.00 at X' }), 'libro_chequing',
+	'a configured package mapping wins over the built-in Koho rule');
+is(Manager::notification_account({ package => 'com.example.bank', message => 'You spent $2.00 at Y' }), 'libro_chequing',
+	'package names and configured keys match case-insensitively');
+$db->query("update settings set value=? where app='notifications' and setting='accounts'", '{"ca.koho":"no_such_account"}');
+is(Manager::notification_account({ package => 'ca.koho', message => 'You spent $1.00 at X' }), undef,
+	'a configured mapping to an unknown account is refused rather than falling back');
+$db->query("update settings set value=? where app='notifications' and setting='accounts'", '{"org.other":"libro_chequing"}');
+is(Manager::notification_account({ package => 'ca.koho', message => 'You spent $1.00 at X' }), 'koho',
+	'an unrelated configured map leaves the built-in fallback in place');
+is(Manager::notification_account({ package => 'org.other', message => 'You spent $3.00 at Z' }), 'libro_chequing',
+	'and the configured account still resolves');
+$db->query("delete from settings where app='notifications' and setting='accounts'");
+
 # --- the watcher and the upload are wired ----------------------------------
+like(source('lib/JawnOS/Routes/manager_configure5.pm'), qr{/manager/configure/notification_check},
+	'the instant notification check route exists');
+like(source('lib/JawnOS/Controller/manager_configure5.pm'), qr/Manager::notification_grabber\(\{ ingest => 1 \}\)/,
+	'the route ingests through the same notification pass as the watcher');
 like(source('perl/Alarm.pl'), qr/&Manager::notification_watcher\(\)/,
 	'the Alarm server calls the notification watcher');
 like(source('perl/Alarm.pl'), qr/recurring\(60\s*=>\s*sub/,
