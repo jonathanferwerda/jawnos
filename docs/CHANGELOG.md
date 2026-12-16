@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-16
 
+- v0.1.6171 - downloads: the app release names 0.118.457 (jawnos-app-1455-0.118.457.apk)
 - v0.1.6170 - Peer signing: canonical path+query so a space in the query verifies; System card Go button no longer adds a row
 - v0.1.6169 - semi-realistic Jawn: exact cartoon silhouette, transparent loop
 - v0.1.6168 - security door: hide fingerprint being-read toast on timeout; same treatment as every padlock - a timed-out read ends at once with no retry and no phone fallback, and a timed-out phone prompt clears the toast instead of blaming the finger
