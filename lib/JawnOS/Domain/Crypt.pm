@@ -906,6 +906,29 @@ sub peer_sign_message {
 	return join "\n", ($method // ''), ($path_query // ''), ($ts // ''), ($nonce // ''), ($body_sha // ''), ($audience // '');
 }
 
+# The path+query a v2 signature covers, in the one form both ends rebuild
+# identically. Mojo re-encodes a decoded space as '+' in path_query on the
+# client but as '%20' on the server, so signing the reconstructed string
+# refused every request whose query carries a space (the ticket mint's
+# name=Jon%20Ferwerda: the desk answered denied while the signed retry
+# looked fine). Canonical: the path as parsed, plus the decoded query
+# pairs sorted and url_escape()d the same way here and on the peer.
+# peer_verify also accepts the legacy raw path_query, so a peer still on
+# the old signing verifies until it updates.
+my $peer_canonical_path = sub {
+	my ($url) = @_;
+	return '' unless $url;
+	my $path = $url->path // '';
+	my $pairs = eval { $url->query->pairs } || [];
+	$pairs = [] unless ref $pairs eq 'ARRAY';
+	return $path unless @{$pairs};
+	my @canon;
+	for (my $i = 0; $i < @{$pairs}; $i += 2) {
+		push @canon, url_escape($pairs->[$i] // '') . '=' . url_escape($pairs->[$i + 1] // '');
+	}
+	return $path . '?' . join('&', sort @canon);
+};
+
 # Name this machine and sign the request it is about to make. Attached to a
 # peer user agent's start event, so every request on that rail is signed.
 # The signing dance writes throwaway files (a message, a signature, a public
@@ -942,7 +965,7 @@ sub peer_sign_request {
 	my $audience = $req->url->host // '';
 	my $msg_file = &peer_temp_file('sign_msg');
 	my $sig_file = &peer_temp_file('sign_sig');
-	write_file($msg_file, &peer_sign_message($req->method, $req->url->path_query, $ts, $nonce, $body_sha, $audience));
+	write_file($msg_file, &peer_sign_message($req->method, $peer_canonical_path->($req->url), $ts, $nonce, $body_sha, $audience));
 	my $sign_command = 'openssl pkeyutl -sign -inkey ' . &subs::shell_quote($key) . ' -rawin -in ' . &subs::shell_quote($msg_file) . ' -out ' . &subs::shell_quote($sig_file) . ' 2>/dev/null';
 	`$sign_command`;
 	my $sig = (-s $sig_file) ? read_file($sig_file) : '';
@@ -1064,10 +1087,22 @@ sub peer_verify {
 	# atomic step, so two workers handling a captured request cannot both pass.
 	my $claim = &db_query('insert or ignore into cache (uuid, context, app, server_time, timestamp) values (?,?,?,?,?)', $stamp, 'peer_nonce', '__president', &rightNow(), &rightNow());
 	return 0 unless $claim && $claim->rows;
+	my $canonical = $peer_canonical_path->($c->req->url);
 	my $ok = &peer_verify_signature(
 		$pubkey, $sig,
-		&peer_sign_message($c->req->method, $c->req->url->path_query, $ts, $nonce, $body_sha, $audience)
+		&peer_sign_message($c->req->method, $canonical, $ts, $nonce, $body_sha, $audience)
 	);
+	unless ($ok) {
+		# A peer still signing the raw reconstructed path_query verifies
+		# until it updates; the canonical form above is what new peers sign.
+		my $legacy = $c->req->url->path_query;
+		if ($legacy ne $canonical) {
+			$ok = &peer_verify_signature(
+				$pubkey, $sig,
+				&peer_sign_message($c->req->method, $legacy, $ts, $nonce, $body_sha, $audience)
+			);
+		}
+	}
 	unless ($ok) {
 		# a failed verification releases the claim; a replay is still one insert
 		&db_query('delete from cache where context = ? and uuid = ?', 'peer_nonce', $stamp);

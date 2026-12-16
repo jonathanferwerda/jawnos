@@ -2361,7 +2361,12 @@ body.full_app_mode .window_fullview_exit { display: none !important; }
 	cursor: var(--jawnos-cursor-pointer, pointer);
 }
 #htop_viewer .level_go:hover { background: rgba(0,0,0,.3); }
-#htop_viewer .level_tile:has(> .level_go) { padding-bottom: 24px; }
+/* Go sits over the tile's bottom right corner without adding a row: the
+   tile keeps the height it always had, and the lines at its foot (the
+   text on the left, still ending near the bottom) stop short of it. */
+#htop_viewer .level_tile:has(> .level_go) .level_meta,
+#htop_viewer .level_tile:has(> .level_go) .level_usage,
+#htop_viewer .level_tile:has(> .level_go) .level_eta { max-width: calc(100% - 56px); }
 #htop_viewer .level_you {
 	background: rgba(0,0,0,.14);
 	box-shadow: inset 3px 0 0 #1f9d63;

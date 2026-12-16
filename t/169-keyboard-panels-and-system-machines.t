@@ -106,6 +106,10 @@ like($htop, qr/length\(\$m->\{'uuid'\} \|\| ''\) && length\(\$m->\{'manager'\} \
 	'only a peer with a roster address gets a Go button');
 like($manager_css, qr/#htop_viewer \.level_go \{[^}]*position: absolute;[^}]*right: 6px;[^}]*bottom: 5px;/s,
 	'the Go button sits in the card\'s bottom right corner');
+unlike($manager_css, qr/level_tile:has\(> \.level_go\) \{ padding-bottom/,
+	'without adding a row: the tile keeps the height it always had');
+like($manager_css, qr/level_tile:has\(> \.level_go\) \.level_eta \{ max-width: calc\(100% - 56px\); \}/,
+	'and the text at the foot stops short of the button');
 like($menu, qr/closest\('\.level_go'\)\.length\) \{ return; \}/,
 	'a press on Go does not also open the card\'s Remote control panel');
 like($features_help, qr/Go button in its bottom right corner, which opens that machine\\'s own Manager/,

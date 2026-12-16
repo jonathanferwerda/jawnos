@@ -13,6 +13,7 @@ use lib "$FindBin::Bin/lib", "t/lib";
 use Test::More;
 use File::Temp ();
 use MIME::Base64 qw(encode_base64);
+use Mojo::Util qw(url_escape);
 use JawnOSTest;
 
 require "$FindBin::Bin/../lib/JawnOS/Domain/Crypt.pm";
@@ -32,6 +33,8 @@ plan skip_all => 'Crypt::PK::RSA is not installed'
 { package PeerURL;
 	sub new { my ($class, %o) = @_; return bless { %o }, $class }
 	sub path_query { return $_[0]{'path_query'} }
+	sub path { return $_[0]{'mojo'}->path }
+	sub query { return $_[0]{'mojo'}->query }
 	sub base { return bless { host => $_[0]{'host'} }, 'PeerBase' }
 }
 { package PeerReq;
@@ -99,14 +102,16 @@ close $sf;
 
 	sub make_ctx {
 	my (%o) = @_;
-	my $url = PeerURL->new(path_query => ($o{'path_query'} // $path_query), host => $audience);
+	my $pq = $o{'path_query'} // $path_query;
+	my $url = PeerURL->new(path_query => $pq, host => $audience,
+		mojo => ($o{'mojo'} || Mojo::URL->new("http://$audience$pq")));
 	my $req = PeerReq->new(method => $method, body => $o{'body'}, url => $url);
 	$req->headers->header('X-Peer-Timestamp' => $ts);
 	$req->headers->header('X-Peer-Nonce' => $nonce);
 	$req->headers->header('X-Peer-Sig-Version' => '2');
 	$req->headers->header('X-Peer-Body-Sha256' => subs::sha256_hex($o{'body'}));
 	$req->headers->header('X-Peer-Audience' => $audience);
-	$req->headers->header('X-Peer-Signature' => encode_base64($sig, ''));
+	$req->headers->header('X-Peer-Signature' => encode_base64($o{'sig'} || $sig, ''));
 	return PeerCtx->new($req);
 }
 
@@ -140,6 +145,59 @@ is(&subs::peer_verify_signature($pub, $sig, $msg . 'x'), 0,
 	is(&subs::peer_verify($bad, $rm), 0, 'a changed body is refused');
 	ok(scalar(grep { /^delete from cache/i } @queries),
 		'and the claimed nonce is released');
+}
+
+# A query value with a space (the ticket mint's name=Jon%20Ferwerda) is
+# re-encoded differently by client's and server's path_query ('+' here,
+# '%20' there), so neither raw form verifies on the other side. New peers
+# sign the canonical path (sorted, url_escape()d decoded pairs); a peer
+# still on the raw form verifies through the legacy fallback.
+{
+	my $sign = sub {
+		my ($m) = @_;
+		open(my $mf2, '>', "$dir/msg2") or die $!;
+		print $mf2 $m;
+		close $mf2;
+		system('openssl', 'pkeyutl', '-sign', '-inkey', $key, '-rawin',
+			'-in', "$dir/msg2", '-out', "$dir/sig2") == 0 or die 'sign2 failed';
+		open(my $sf2, '<', "$dir/sig2") or die $!;
+		binmode $sf2;
+		local $/;
+		my $s = <$sf2>;
+		close $sf2;
+		return $s;
+	};
+	my $canon = sub {
+		my ($u) = @_;
+		my $pairs = $u->query->pairs;
+		my @canon;
+		for (my $i = 0; $i < @{$pairs}; $i += 2) {
+			push @canon, url_escape($pairs->[$i]) . '=' . url_escape($pairs->[$i + 1] // '');
+		}
+		return $u->path . '?' . join('&', sort @canon);
+	};
+	my $mu = Mojo::URL->new("http://$audience/manager/qrcode_generator?name=Jon%20Ferwerda&x=1");
+	my $canon_msg = &subs::peer_sign_message($method, $canon->($mu), $ts, $nonce, $body_sha, $audience);
+	my $sig2 = $sign->($canon_msg);
+
+	no warnings 'redefine';
+	no warnings 'once';
+	local *subs::db_query = sub { return PeerClaim->new(1) };
+	local *subs::rightNow = sub { return $ts * 1000 };
+	local *subs::db_update = sub { return 1 };
+	local *subs::peer_temp_file = sub { die "peer verification fell back to files\n" };
+
+	my $rm = { signatorial => 'peer-sig', uuid => 'peer-uuid', pubkey => $pub };
+	# The server-side stub reports the '%20' reconstruction, as Mojolicious does.
+	my $c2 = make_ctx(body => $body, sig => $sig2, mojo => $mu,
+		path_query => '/manager/qrcode_generator?name=Jon%20Ferwerda&x=1');
+	is(&subs::peer_verify($c2, $rm), 1, 'a canonical signature over a space-bearing query verifies');
+
+	my $legacy_msg = &subs::peer_sign_message($method, '/manager/qrcode_generator?name=Jon+Ferwerda&x=1', $ts, $nonce, $body_sha, $audience);
+	my $sig3 = $sign->($legacy_msg);
+	my $c3 = make_ctx(body => $body, sig => $sig3, mojo => $mu,
+		path_query => '/manager/qrcode_generator?name=Jon+Ferwerda&x=1');
+	is(&subs::peer_verify($c3, $rm), 1, 'and the legacy raw path_query signature still verifies');
 }
 
 done_testing();
