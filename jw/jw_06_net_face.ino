@@ -85,6 +85,38 @@ static void radio_follow_receive(bool force) {
   }
 }
 
+// A real light sleep parks the modem. A packet cannot wake the chip - DIO1 is a
+// plain GPIO (LORA_IRQ) and the nap arms only PMU_INT and the timer - so a
+// listening SX1262 draws its receive current for the whole nap and hears
+// nothing the watch can act on. radio.sleep() is the low-current state;
+// standby() still draws milliamps.
+static bool radio_parked_for_nap = false;
+
+static void radio_park_for_nap() {
+  // A transmit in flight is left alone: radio.sleep() would abort the frame
+  // going out, and the transmit's own completion or timeout re-arms receive.
+  if (!hasRadio || !loraBegun || loraTxPending || radio_parked_for_nap) {
+    return;
+  }
+  radio.sleep();
+  radio_parked_for_nap = true;
+  Serial.println("[lora] radio asleep for the nap");
+}
+
+// The nap does not change the Receive setting, so `armed`/`known` below still
+// describe the state the radio was put in before it slept and the unforced
+// call would answer "already in that state" without touching the chip. The
+// force re-applies it, which is what a chip coming back from sleep() needs.
+// loraApply() would also wake it, but it re-runs begin() and drops a pending
+// retry, and this is a wake path, not a settings change.
+static void radio_rearm_after_nap() {
+  if (!radio_parked_for_nap) {
+    return;
+  }
+  radio_parked_for_nap = false;
+  radio_follow_receive(true);
+}
+
 // The Radio tab's status line, rebuilt from the live globals so it says what the
 // modem is on. A null label means the tab is not on screen, so the write is a
 // no-op rather than a write to a freed object.

@@ -609,6 +609,13 @@ void lowPowerEnergyHandler()
     watch.pmic.irq().clearStatus();
     crumb("ls irq");
 
+    // The modem goes to sleep for the nap loop below: it cannot wake this chip
+    // (DIO1 is a plain GPIO, and only PMU_INT and the timer are armed), so a
+    // listening SX1262 would draw its receive current through every nap and
+    // still be deaf. Parked once here rather than around each nap, which would
+    // pay the SPI wake/sleep pair ten times a second on a wrist-raise nap.
+    radio_park_for_nap();
+
     // Only the crown (EXT1) and the nap timer wake the chip. While the wrist
     // raise is on the naps stay short, so a stall in here is a bug, not a long
     // sleep: put the main task on the watchdog so a hang reboots the watch
@@ -770,6 +777,11 @@ void lowPowerEnergyHandler()
     if (wdt_here) {
       esp_task_wdt_delete(NULL);
     }
+    // Every way out of the nap loop lands here - the timer, the crown, a tap, a
+    // raise, a sleep the chip refused - so this is where the parked modem is
+    // armed again. It comes before anything below that can run the doze loop,
+    // whose readRadio() still has to hear packets.
+    radio_rearm_after_nap();
     wifi_wake_from_nap();
     Serial.println("right after sleep");
     crumb("ls exit");
