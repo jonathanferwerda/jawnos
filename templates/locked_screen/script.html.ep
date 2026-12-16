@@ -107,8 +107,8 @@
 			if (typeof jawnPadlockArtLocked === 'function') { jawnPadlockArtLocked(true, fp); }
 			if (note) {
 				var e = (res && res.error) || '';
-				note.textContent = (e === 'busy') ? t('A fingerprint is already being read.')
-					: (e === 'timeout') ? t('No fingerprint was read. Try again.')
+				note.textContent = (e === 'timeout') ? ''
+					: (e === 'busy') ? t('A fingerprint is already being read.')
 					: (e === 'local only') ? t('This reader only works on the computer it is attached to.')
 					: (e === 'no fingerprint') ? t('No fingerprint is enrolled on this computer.')
 					: (e === 'not signed in') ? t('Sign in again, then use the fingerprint.')
@@ -116,12 +116,14 @@
 			}
 		};
 		// Five more reads in a row after a refusal; the sixth re-enables the
-		// button so a later press starts another five. The house is never locked.
+		// button so a later press starts another five. A timeout is not a
+		// refusal: it ends the read at once and finish hides the line.
+		// The house is never locked.
 		var max_retries = 5;
 		var retryOrFinish = function (res, attempt) {
 			if (res && res.ok) { finish(res); return; }
 			var e = (res && res.error) || '';
-			if ((e === 'not accepted' || e === 'timeout') && attempt <= max_retries) {
+			if (e === 'not accepted' && attempt <= max_retries) {
 				setTimeout(function () { start(attempt + 1); }, 250);
 				return;
 			}
