@@ -109,4 +109,12 @@ is(&subs::day_key(undef), '', 'no moment has no day key');
 	like($sql[0], qr/coalesce\(type, ''\) <> 'measure'/, 'and leaves a daily measurement out');
 }
 
+# ------------------------------------------------------------- timespan_widener
+{
+	my @warned;
+	local $SIG{__WARN__} = sub { push @warned, q{@_} };
+	is(&subs::timespan_widener(undef), '', 'an undefined timespan widens to nothing');
+	is(scalar @warned, 0, 'and does not warn on the uninitialized value');
+}
+is(&subs::timespan_widener('2d'), 'day', 'a normal timespan still widens');
 done_testing();

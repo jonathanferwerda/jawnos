@@ -107,6 +107,7 @@ sub calendar_shift {
 
 sub timespan_widener {
 	my $fulltime = shift;
+	return '' unless defined $fulltime;
 	$fulltime =~ s/[0-9,.]//gi;
 	my $measure = $fulltime;
 	if ($fulltime eq 'y') {
