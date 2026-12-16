@@ -14392,6 +14392,19 @@ function musicNativeVideoShow() {
 	return sent;
 }
 
+// Hold the native picture still for a pause: the shell pauses its pipeline
+// in place (op 'pause') and the window stays mapped over #video, so the last
+// frame is the still. False when nothing is showing or the post cannot be
+// made; the caller then falls back to the old hide (an older shell has no
+// hold op and simply refuses it). The token stays pinned either way.
+function musicNativeVideoHold(paused) {
+	var nv = music_native_video;
+	if (!nv.showing || !nv.token) { return false; }
+	return musicNativeVideoPost({
+		action: 'video_native', op: paused ? 'pause' : 'resume', token: nv.token
+	});
+}
+
 function musicNativeVideoHide(keep_captions) {
 	var nv = music_native_video;
 	var was = nv.showing || nv.pending;
@@ -15179,6 +15192,11 @@ var music_video_mse = {
 	// instead of hiding the overlay and exposing the parked #video. Refreshed on
 	// every reveal and cleared with the run on a teardown.
 	last_frame: '',
+	// The pause still: a captured frame shown over #video while the engine
+	// idles, replacing the stream until a resume (or the next reveal)
+	// puts the live picture back. `still_key` names the file/song it
+	// belongs to, so a teardown for a new track cannot inherit it.
+	still_el: null, still_key: '',
 	// Anchoring state: the picture and the sound are held at `start` until the
 	// first fragment is decoded, then released together. `awaiting` drops the
 	// previous run's bytes while a seek rebuilds the source.
@@ -15385,6 +15403,7 @@ function musicVideoMseLayout() {
 	else { style += 'opacity:0;visibility:hidden;background:transparent;'; }
 	m.overlay.setAttribute('style', style);
 	musicVideoMseGeometry(style);
+	if (m.still_el && m.overlay) { musicVideoMseStillDress(); }
 }
 
 // The copied inline style usually lands the overlay on #video exactly, but a
@@ -15484,6 +15503,8 @@ function musicVideoMseReveal() {
 		}
 		m.revealed = true;
 		m.freeze = '';
+		// A real frame is on screen again: the pause still's job is done.
+		if (typeof musicVideoMsePauseStillClear == 'function') { musicVideoMsePauseStillClear(); }
 		try { m.overlay.removeAttribute('poster'); } catch (e) {}
 		// This is now the freshest frame on screen: remember it so the next seek
 		// still has a curtain to fall back to if its own capture comes back empty.
@@ -15554,6 +15575,74 @@ function musicVideoMseCaptureFrame() {
 		ctx.drawImage(o, 0, 0, cw, ch);
 		return (typeof c.toDataURL == 'function') ? c.toDataURL('image/jpeg', 0.7) : '';
 	} catch (e) { return ''; }
+}
+
+// The pause still wears the overlay's dress (class and pinned style), so it
+// lands on exactly the rectangle the live picture used, in the corner, the
+// theatre and fullscreen alike.
+function musicVideoMseStillDress() {
+	var m = music_video_mse;
+	var el = m.still_el;
+	if (!el || !m.overlay || !m.original) { return; }
+	try {
+		el.setAttribute('class', musicVideoMseClass(m.original));
+		var style = m.overlay.getAttribute('style') || '';
+		// The overlay's black background is its own cover; the still is the
+		// picture itself, so transparent is honest if layout ever hides it.
+		el.setAttribute('style', style);
+	} catch (e) {}
+}
+
+// Put the captured still over #video for the duration of a pause. The engine
+// idles on a pause (no new fragments), and a long pause can lose the element's
+// frame to a reset or a released run; the still is the same-origin canvas
+// frame the freeze curtain already captures, shown as an <img> so it survives
+// the overlay's own teardown. A native run has no DOM frame to capture (the
+// shell holds its pipeline still instead), so this is a no-op there.
+function musicVideoMsePauseStillShow() {
+	var m = music_video_mse;
+	if (!m || !m.active || !m.overlay || !m.original) { return false; }
+	if (typeof music_native_video != 'undefined' && music_native_video.showing) { return false; }
+	var frame = (m.overlay.readyState || 0) >= 2 ? musicVideoMseCaptureFrame() : '';
+	if (!frame) { frame = m.last_frame || ''; }
+	if (!frame) { return false; }
+	var el = m.still_el;
+	if (!el) {
+		el = (typeof musicScopedEl == 'function' ? musicScopedEl('music_video_still') : document.getElementById('music_video_still'));
+	}
+	if (!el) {
+		try { el = document.createElement('img'); } catch (e) { return false; }
+		el.id = 'music_video_still';
+		el.setAttribute('alt', '');
+		el.setAttribute('aria-hidden', 'true');
+	}
+	try {
+		el._music_still_key = String(m.file || '') + '|' + String(m.song || '');
+		m.still_key = el._music_still_key;
+		if (el.getAttribute('src') !== frame) { el.setAttribute('src', frame); }
+		var parent = m.overlay.parentNode || m.original.parentNode;
+		if (parent && el.parentNode !== parent) { parent.insertBefore(el, (m.overlay.nextSibling || null)); }
+		else if (parent && m.overlay.nextSibling && el !== m.overlay.nextSibling && el.previousSibling !== m.overlay) {
+			parent.insertBefore(el, m.overlay.nextSibling);
+		}
+	} catch (e) { return false; }
+	m.still_el = el;
+	m.last_frame = frame;
+	musicVideoMseStillDress();
+	return true;
+}
+
+function musicVideoMsePauseStillClear() {
+	var m = music_video_mse;
+	if (!m) { return; }
+	var el = m.still_el;
+	m.still_el = null;
+	m.still_key = '';
+	if (!el) {
+		el = (typeof musicScopedEl == 'function' ? musicScopedEl('music_video_still') : null)
+			|| (typeof document != 'undefined' ? document.getElementById('music_video_still') : null);
+	}
+	if (el && el.parentNode) { try { el.parentNode.removeChild(el); } catch (e) {} }
 }
 
 // The overlay is pinned to #video's box in pixels (musicVideoMseGeometry), so
@@ -16222,10 +16311,19 @@ function musicVideoMseTransport(action, forced) {
 					native.clock.at = Date.now();
 				}
 			}
-			if (typeof musicNativeVideoHide == 'function') { musicNativeVideoHide(true); }
+			// Keep the picture as a held still: pause the shell pipeline in
+			// place instead of hiding its window over the blank #video. Only
+			// a run that is showing can hold; anything else hides as before.
+			if (typeof musicNativeVideoHold == 'function' && native && native.showing && musicNativeVideoHold(true)) {
+				native.suspended = true;
+			}
+			else if (typeof musicNativeVideoHide == 'function') { musicNativeVideoHide(true); }
 		}
 		else if (action == 'resume') {
 			m.resume = true;
+			// Read the held state before it is cleared below: a showing,
+			// suspended run resumes its paused pipeline in place.
+			var held = !!(native && native.showing && native.suspended);
 			if (native) {
 				native.suspended = false;
 				if (native.audio_engine && native.clock) {
@@ -16235,10 +16333,21 @@ function musicVideoMseTransport(action, forced) {
 					native.clock.at = Date.now();
 				}
 			}
-			if (typeof musicNativeVideoShow == 'function') { musicNativeVideoShow(); }
+			// A held still resumes in place (pipeline PLAYING); a hidden or
+			// never-shown run goes through the ordinary show.
+			if (held && typeof musicNativeVideoHold == 'function' && musicNativeVideoHold(false)) {
+				native.suspended = false;
+			}
+			else if (typeof musicNativeVideoShow == 'function') { musicNativeVideoShow(); }
 		}
 		return;
 	}
+	// The still replaces the stream for the pause and yields on a resume that
+	// is not rebuilding: a rebuilding run keeps it until its reveal, exactly
+	// as the freeze poster does. Capture before the control/pause machinery
+	// can drop the element's frame.
+	if (action == 'pause' && typeof musicVideoMsePauseStillShow == 'function') { musicVideoMsePauseStillShow(); }
+	else if (action == 'resume' && !m.awaiting && !m.reconnect_timer && typeof musicVideoMsePauseStillClear == 'function') { musicVideoMsePauseStillClear(); }
 	musicVideoMseControl(action, {
 		time: m.anchored ? ((m.overlay && m.overlay.currentTime) || 0) : (m.playhead || m.start || 0)
 	});
@@ -17553,6 +17662,12 @@ function musicVideoMseStart(resume_at) {
 			resume_at = tree.sound.start_at;
 		}
 	}
+	// A pause still that survived a released run (a socket lost while paused)
+	// belongs to this file only if its key still matches; a new track must
+	// never inherit the last film's picture.
+	if (m.still_el && m.still_key && m.still_key !== String(file || '') + '|' + String(song_key || '')) {
+		musicVideoMsePauseStillClear();
+	}
 	musicVideoMseStop();
 	m.active = true;
 	m.reconnect_attempts = 0;
@@ -17791,6 +17906,7 @@ function musicVideoOpen(v, machines) {
 
 function musicVideoStop() {
 	musicVideoRemoteStop();
+	if (typeof musicVideoMsePauseStillClear == 'function') { musicVideoMsePauseStillClear(); }
 	musicVideoMseStop();
 	// A stop is a track change, a teardown or the engine taking over: forget
 	// the native child unless sync still finds a browser <video> picture.

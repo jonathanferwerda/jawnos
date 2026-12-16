@@ -349,7 +349,7 @@ def authorize_native_request(message: Dict[str, Any], state: Dict[str, Any],
     if not isinstance(message, dict):
         return None, {"ok": False, "error": "bad op"}
     op = message.get("op")
-    if op not in ("show", "rect", "behind", "hide", "caption"):
+    if op not in ("show", "rect", "behind", "hide", "caption", "pause", "resume"):
         return None, {"ok": False, "error": "bad op"}
     test_mode = bool(message.get("test"))
     if test_mode and not test_pattern_allowed(env):
@@ -1379,6 +1379,28 @@ class NativeVideoHost:
         if live:
             self._set_page_translucent(self.behind)
         self._stack()
+        return True
+
+    def set_paused(self, paused: bool) -> bool:
+        """Hold or release the last frame in place, without tearing down.
+
+        A person's pause idles the engine, but the picture must stay: the
+        pipeline goes to PAUSED (PLAYING on resume) and the window stays
+        mapped, so the sink's last frame -- the appsink window's painted
+        ``frame_image``, or an overlay sink's retained image -- remains the
+        still the page sees over the parked ``#video``. Refused when nothing
+        is showing, so a bare pause can never punch a hole or raise a window.
+        """
+        if not (self._shown and self.pipeline is not None and self.port):
+            return False
+        try:
+            state = self.pipeline.set_state(
+                _gst_state("PAUSED" if paused else "PLAYING"))
+        except Exception:
+            return False
+        if state == _gst_state_failure():
+            return False
+        self.playing = not paused
         return True
 
     def hide(self):

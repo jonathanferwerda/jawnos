@@ -2315,6 +2315,13 @@ def main(argv=None):
                 host.hide()
             video_native.unpin_native_state(state)
             return {"ok": True}
+        if op in ("pause", "resume"):
+            # Hold the last frame as a still instead of hiding: the pipeline
+            # pauses in place and the window stays up over #video. The token
+            # stays pinned, so the matching resume (or a later hide) owns it.
+            if host is None or not host.set_paused(op == "pause"):
+                return {"ok": False, "error": "not showing"}
+            return {"ok": True}
         if op == "caption":
             if host is None:
                 return {"ok": False, "error": "not showing"}

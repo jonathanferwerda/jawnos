@@ -44,10 +44,22 @@ like($js, qr/nv\.suspended = !m\.resume;[\s\S]*?if \(m\.resume\) \{[\s\S]*?music
 	'a paused restore hides the native picture instead of showing it');
 like($js, qr/if \(m && m\.native && !m\.resume\) \{\s*\n\s*musicNativeVideoHide\(\);\s*\n\s*return false;/,
 	'show refuses a native picture for a paused run');
-like($js, qr/if \(action == 'pause'\) \{[\s\S]*?m\.resume = false;[\s\S]*?musicNativeVideoHide\(\);/,
-	'pause stops and hides the native window');
+like($js, qr/if \(action == 'pause'\) \{[\s\S]*?m\.resume = false;[\s\S]*?musicNativeVideoHold\(true\)/,
+	'pause holds the native picture still in place instead of hiding it');
+like($js, qr/function musicNativeVideoHold\(paused\) \{[\s\S]*?op: paused \? 'pause' : 'resume', token: nv\.token/,
+	'the hold posts the shell pause/resume ops with the run token');
+like($js, qr/var held = !!\(native && native\.showing && native\.suspended\);[\s\S]*?musicNativeVideoHold\(false\)/,
+	'a held run resumes its paused pipeline in place');
 like($js, qr/else if \(action == 'resume'\) \{[\s\S]*?m\.resume = true;[\s\S]*?musicNativeVideoShow\(\);/,
-	'resume shows it again');
+	'a run that was hidden shows again on resume');
+like($js, qr/function musicVideoMsePauseStillShow\(\) \{[\s\S]*?musicVideoMseCaptureFrame\(\)[\s\S]*?music_video_still/,
+	'a pause captures the presented frame as a still over #video');
+like($js, qr/if \(action == 'pause' && typeof musicVideoMsePauseStillShow == 'function'\) \{ musicVideoMsePauseStillShow\(\); \}/,
+	'the MSE transport shows the still on pause');
+like($js, qr/else if \(action == 'resume' && !m\.awaiting && !m\.reconnect_timer && typeof musicVideoMsePauseStillClear == 'function'\) \{ musicVideoMsePauseStillClear\(\); \}/,
+	'and clears it on a resume that is not rebuilding');
+like($js, qr/function musicVideoMseReveal\(\) \{[\s\S]*?musicVideoMsePauseStillClear\(\);/,
+	'a revealed frame replaces the pause still');
 
 # --------------------------------------------------- 3. zero rect / failed post
 # A rectangle with no area, or a post the bridge did not take, must fall back

@@ -183,6 +183,17 @@ park cannot pause the engine. A person's pause is marked before the element paus
 that is still rebuilding or has not anchored, so the engine stops streaming instead of filling the MSE buffer to its 60 s
 reconnect; the matching resume always reaches such a run. The engine reports `status.paused`.
 
+**The pause still (this change).** Idling alone did not keep the picture: a long pause could lose the element's
+frame (a reset, a run released while paused), and the native path hid its shell window outright, exposing the blank
+parked `#video`. A pause now replaces the stream with a still of the frame on screen. On the MSE relay the transport
+captures that frame (`musicVideoMseCaptureFrame`, the freeze curtain's own grab) into a `#music_video_still` `<img>`
+wearing the overlay's dress over `#video`; it survives the overlay's teardown (tagged by file/song, cleared on a new
+track) and is removed on a resume that is not rebuilding, or when a fresh frame is revealed
+(`musicVideoMsePauseStillShow`/`Clear`, `public/js/music.js`). On the native path there is no DOM frame to capture, so
+the shell holds instead: a `pause`/`resume` `video_native` op sets the GStreamer pipeline to PAUSED/PLAYING in place
+(`NativeVideoHost.set_paused`, `desktop/jawnos_desktop/video_native.py`) and the window stays mapped, so the sink's
+last frame is the still; a hidden run still shows/hides as before.
+
 Seek keeps the existing control shape: `{type:control, action:seek, time}` to the route, which calls
 `video_engine_seek` and replies with a fresh `stream`/`start` the browser rebases on (`musicVideoMseSeek`
 L7664-7690; route L606-613). A sealed CBC file additionally pays a decrypt restart (§4).

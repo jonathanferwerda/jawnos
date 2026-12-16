@@ -1268,6 +1268,13 @@ my $host_at = index($qt, 'host = state.get("host")');
 my $show_at = index($qt, 'host.show(request["port"], rect');
 ok($auth_at >= 0 && $host_at > $auth_at && $show_at > $auth_at,
 	'authorization happens before any host is obtained or shown');
+like($native, qr/def set_paused\(self, paused: bool\)/,
+	'the host can hold its last frame by pausing the pipeline in place');
+like($native, qr/_gst_state\("PAUSED" if paused else "PLAYING"\)/,
+	'pause goes to PAUSED and resume back to PLAYING, window stays mapped');
+like($native, qr/"pause", "resume"/, 'the pure gate admits the hold ops');
+like($qt, qr/if op in \("pause", "resume"\):[\s\S]*?host\.set_paused\(op == "pause"\)/,
+	'the shell dispatches pause/resume to the hold');
 
 # The caption overlay: its own transparent top-level window, above the page and
 # the picture, click-through, wrapped and outlined. Empty text hides it, and a
@@ -1393,7 +1400,7 @@ like($qt, qr/def caption_screen_rect\(rect, dpr, bounds, zoom, origin\):/,
 like($qt, qr/if op == "caption":/, 'the video_native branch handles caption');
 like($qt, qr/host\.set_caption\(text, rect, font_px\)/,
 	'and hands it to the host with the validated text and size');
-like($native, qr/if op not in \("show", "rect", "behind", "hide", "caption"\):/,
+like($native, qr/if op not in \("show", "rect", "behind", "hide", "caption", "pause", "resume"\):/,
 	'caption is an allowlisted native op');
 like($native, qr/def set_caption\(self, text: str, rect: Tuple\[int, int, int, int\],/,
 	'the host owns the caption window');

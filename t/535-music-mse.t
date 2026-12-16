@@ -280,7 +280,7 @@ like($mse, qr/v\.readyState \|\| 0\) >= 1 \|\| \(isFinite\(v\.duration\)/,
 like($js, qr/musicVideoMseMaybeStart\(\);/, 'a metadata re-entry releases a pending start');
 like($js, qr/if \(!enabled\.length\) \{ musicVideoRemoteStop\(\)/,
 	'a start with no remote output tears down only the remote program');
-like($js, qr/function musicVideoStop\(\) \{\s*musicVideoRemoteStop\(\);\s*musicVideoMseStop\(\);.*?musicVideoEmbedSync\(\);\s*\}/s,
+like($js, qr/function musicVideoStop\(\) \{\s*musicVideoRemoteStop\(\);.*?musicVideoMseStop\(\);.*?musicVideoEmbedSync\(\);\s*\}/s,
 	'the full stop ends both programs and forgets the native child');
 like($js, qr{/manager/music/video\?browser=1}, 'the remote program route is unchanged');
 like($js, qr/function musicVideoOpen\(v, machines\)/, 'the remote open is unchanged');

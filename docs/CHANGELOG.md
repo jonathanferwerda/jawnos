@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-16
 
+- v0.1.6127 - Music video pause still: hold the frame over #video on pause
 - v0.1.6126 - desktop Jawn: the speech bubble Ask entry accepts typing
 - v0.1.6125 - desktop Jawn: the speech bubble Ask entry accepts typing (focusable only while typing is wanted)
 
