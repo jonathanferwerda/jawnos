@@ -251,6 +251,9 @@ static void loraService() {
   if (loraApplyRequested) {
     loraApply();
   }
+  // The long-chat transport runs even with the modem down: a message already
+  // reassembled still has to reach the house.
+  loraLongService();
   if (!hasRadio || !loraBegun) {
     if (loraSignalDirty) {
       loraSignalWriter();
@@ -283,37 +286,14 @@ static void loraService() {
   }
 }
 
-void readRadio() {
-  if (!hasRadio || !operationDone) {
-    return;
-  }
-  // A transmit's DIO1 looks exactly like a received packet's; loraService()
-  // finishes a pending transmit, so readRadio only ever files a receive.
-  if (loraTxPending) {
-    return;
-  }
-  operationDone = false;
-  String str;
-  int state = radio.readData(str);
-  if (state != RADIOLIB_ERR_NONE) {
-    // A spurious DIO1 (or a CRC-dropped frame) still has to put the radio back
-    // into receive, or the next packet is missed.
-    Serial.printf("[lora] readData failed (%d); re-arming receive\n", state);
-    radio.startReceive();
-    return;
-  }
-  // Read the figures before the radio is put back into receive: they describe
-  // the packet that just arrived, not whatever the next one will be.
-  lora_last_rssi = radio.getRSSI();
-  lora_last_snr = radio.getSNR();
-  lora_has_signal = true;
-  loraSignalDirty = true;
-  Serial.printf("[lora] rx %u bytes rssi %.1f dBm snr %.1f dB\n",
-                (unsigned)str.length(), lora_last_rssi, lora_last_snr);
-  loraBenchRx(str.length(), lora_last_rssi, lora_last_snr);
-  radio.startReceive();
-
+// Everything that happens to a complete packet, whether it arrived as one frame
+// or was rebuilt from the fragments of a long chat. The caller has already put
+// the radio back into receive, so this only parses and files.
+static void loraDispatchPacket(const String& str) {
   JSONVar js = JSON.parse(str);
+  // A long-chat fragment or an ack is transport, not a message: consume it here
+  // so the chat/ssid/telephone branches only ever see a whole payload.
+  if (loraLongHandle(js)) { return; }
   String string = JSON.stringify(js);
   Serial.println(str);
   String id = (const char *)js["i"];
@@ -380,6 +360,38 @@ void readRadio() {
     String rs = JSON.stringify(result);
     Serial.println(rs);
   }
+}
+
+void readRadio() {
+  if (!hasRadio || !operationDone) {
+    return;
+  }
+  // A transmit's DIO1 looks exactly like a received packet's; loraService()
+  // finishes a pending transmit, so readRadio only ever files a receive.
+  if (loraTxPending) {
+    return;
+  }
+  operationDone = false;
+  String str;
+  int state = radio.readData(str);
+  if (state != RADIOLIB_ERR_NONE) {
+    // A spurious DIO1 (or a CRC-dropped frame) still has to put the radio back
+    // into receive, or the next packet is missed.
+    Serial.printf("[lora] readData failed (%d); re-arming receive\n", state);
+    radio.startReceive();
+    return;
+  }
+  // Read the figures before the radio is put back into receive: they describe
+  // the packet that just arrived, not whatever the next one will be.
+  lora_last_rssi = radio.getRSSI();
+  lora_last_snr = radio.getSNR();
+  lora_has_signal = true;
+  loraSignalDirty = true;
+  Serial.printf("[lora] rx %u bytes rssi %.1f dBm snr %.1f dB\n",
+                (unsigned)str.length(), lora_last_rssi, lora_last_snr);
+  loraBenchRx(str.length(), lora_last_rssi, lora_last_snr);
+  radio.startReceive();
+  loraDispatchPacket(str);
 }
 // What this device is, advertised over mDNS so the Dev panel names it the moment
 // it joins (see the server's subs::mdns_devices): purpose, model and abilities, on

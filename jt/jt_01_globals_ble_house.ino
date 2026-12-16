@@ -60,6 +60,12 @@ static void diagDump();
 static void loraApply();
 static bool loraQueuePayload(const String& payload);
 static void loraService();
+// the long-chat transport (jt_19): a broadcast over the single-frame cap is
+// split here, and a reassembled message re-enters the packet handler in jt_06
+static bool loraLongSend(const String& payload);
+static bool loraLongHandle(JSONVar& js);
+static void loraLongService();
+static void loraDispatchPacket(const String& str);
 static void gpsApply();
 
 static const uint16_t screenWidth  = 320;

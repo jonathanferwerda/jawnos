@@ -46,7 +46,11 @@ unstaged build means an OTA sends the previous firmware.
   `lora_spreading_factor`, `lora_bandwidth` and `lora_tx_power`, and the GPS settings `gps_enabled`,
   `gps_constellation` and `gps_rate`, are `__specs` values pushed by Now Me and saved in the deck's
   `config.json`. The raw path runs a CAD listen-before-talk check before transmit, reports RSSI/SNR
-  for received packets in the deck's Radio tab, and re-arms receive after a send. The radio is
+  for received packets in the deck's Radio tab, and re-arms receive after a send. A chat over the
+  240-byte single-frame cap is split into numbered fragments and rebuilt on the far side
+  (`jt/jt_19_lora_long.ino`, `jw/jw_18_lora_long.ino`): the receiver acks a bitmap, the sender
+  re-sends only the gaps for a bounded number of passes, and the completed message takes the
+  ordinary chat path so the house files one row. The radio is
   band-specific (LilyGo 433/868/915 SKUs): the Chat → LoRa band dropdown is not a hardware
   selector, so the band must match the board.
 

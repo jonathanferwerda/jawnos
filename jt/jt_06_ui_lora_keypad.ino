@@ -19,6 +19,76 @@ static void loraRemember(const String& id) {
   lora_seen_head = (uint8_t)((lora_seen_head + 1) % 8);
 }
 
+// Everything that happens to a complete packet, whether it arrived as one frame
+// or was rebuilt from the fragments of a long chat. The caller has already put
+// the radio back into receive, so this only parses and files.
+static void loraDispatchPacket(const String& str) {
+  JSONVar js = JSON.parse(str);
+  // A long-chat fragment or an ack is transport, not a message: consume it here
+  // so the chat/ssid/telephone branches only ever see a whole payload.
+  if (loraLongHandle(js)) { return; }
+  Serial.println(str);
+  String msg_check = (const char *)js["msg"];
+  String ssid_check = (const char *)js["ap_ssid"];
+  String chat_check = (const char *)js["m"];
+  if (chat_check != "") {
+    String username = js["u"];
+    String message = js["m"];
+    String id = (const char *)js["i"];
+    long timestamp = rightNow();
+    if (id.length() && loraSeen(id)) {
+      // A duplicate of a message already filed here; the receiver was re-armed
+      // above, so there is nothing left to do.
+      deckLog("[lora] duplicate %s; not filing again", id.c_str());
+    }
+    else {
+      if (id.length()) { loraRemember(id); }
+      chat_text_writer(username, message, timestamp);
+
+      Serial.println(str);
+      if (authorization != "") {
+        String request = "https://" + homebaseIP + "/watch/chat_received?message=" + urlEncode(message) + "&username=" + urlEncode(username);
+        // The id makes the house's row idempotent, and contact/transport put a
+        // raw-mesh message on the LoRa thread instead of the computer thread.
+        if (id.length()) {
+          request += "&uuid=" + urlEncode(id) + "&contact=lora&transport=mesh";
+        }
+        String jawnnformation = https_request(request);
+        Serial.println(jawnnformation);
+      }
+    }
+  }
+  else if (ssid_check != "") {
+    Serial.println("Got an ssid " + ssid_check);
+    ssid = (const char *)js["ap_ssid"];
+    password = (const char *)js["ap_password"];
+
+    webserver_enabled = true;
+    wifi_server();
+    delay(1000);
+    // Serial.print("Transmitting...");
+
+    JSONVar returner;
+    returner["time"] = rtc.getLocalEpoch();
+    String returns = JSON.stringify(returner);
+    //   radio.startTransmit(returns);
+    //   Serial.println(returns);
+    //   delay(1000);
+  }
+  else if (msg_check != "") {
+    String app = (const char *)js["app"];
+    Serial.println(app);
+    Serial.println("Got a message: " + msg_check);
+    JSONVar result = JSON.parse(https_request(
+                                  "https://" + homebaseIP +
+                                  "/watch/telephone_msg?timestamp=" + rtc.getLocalEpoch() +
+                                  "&msg=" + msg_check + "&app=" + app
+                                ));
+    String rs = JSON.stringify(result);
+    Serial.println(rs);
+  }
+}
+
 void readRadio() {
   // A bare `operationDone` is also fired by the CAD a transmit starts with, so
   // the flag alone does not mean a packet arrived: loraTxPending tells the two
@@ -48,68 +118,7 @@ void readRadio() {
     deckLog("[lora] rx %u bytes rssi %.1f dBm snr %.1f dB",
             (unsigned)str.length(), lora_last_rssi, lora_last_snr);
     radio.startReceive();
-
-    JSONVar js = JSON.parse(str);
-    Serial.println(str);
-    String msg_check = (const char *)js["msg"];
-    String ssid_check = (const char *)js["ap_ssid"];
-    String chat_check = (const char *)js["m"];
-    if (chat_check != "") {
-      String username = js["u"];
-      String message = js["m"];
-      String id = (const char *)js["i"];
-      long timestamp = rightNow();
-      if (id.length() && loraSeen(id)) {
-        // A duplicate of a message already filed here; the receiver was re-armed
-        // above, so there is nothing left to do.
-        deckLog("[lora] duplicate %s; not filing again", id.c_str());
-      }
-      else {
-        if (id.length()) { loraRemember(id); }
-        chat_text_writer(username, message, timestamp);
-
-        Serial.println(str);
-        if (authorization != "") {
-          String request = "https://" + homebaseIP + "/watch/chat_received?message=" + urlEncode(message) + "&username=" + urlEncode(username);
-          // The id makes the house's row idempotent, and contact/transport put a
-          // raw-mesh message on the LoRa thread instead of the computer thread.
-          if (id.length()) {
-            request += "&uuid=" + urlEncode(id) + "&contact=lora&transport=mesh";
-          }
-          String jawnnformation = https_request(request);
-          Serial.println(jawnnformation);
-        }
-      }
-    }
-    else if (ssid_check != "") {
-      Serial.println("Got an ssid " + ssid_check);
-      ssid = (const char *)js["ap_ssid"];
-      password = (const char *)js["ap_password"];
-
-      webserver_enabled = true;
-      wifi_server();
-      delay(1000);
-      // Serial.print("Transmitting...");
-
-      JSONVar returner;
-      returner["time"] = rtc.getLocalEpoch();
-      String returns = JSON.stringify(returner);
-      //   radio.startTransmit(returns);
-      //   Serial.println(returns);
-      //   delay(1000);
-    }
-    else if (msg_check != "") {
-      String app = (const char *)js["app"];
-      Serial.println(app);
-      Serial.println("Got a message: " + msg_check);
-      JSONVar result = JSON.parse(https_request(
-                                    "https://" + homebaseIP +
-                                    "/watch/telephone_msg?timestamp=" + rtc.getLocalEpoch() +
-                                    "&msg=" + msg_check + "&app=" + app
-                                  ));
-      String rs = JSON.stringify(result);
-      Serial.println(rs);
-    }
+    loraDispatchPacket(str);
   }
   else {
     // A spurious DIO1 (or a CRC-dropped frame) still has to put the radio
@@ -562,7 +571,19 @@ void loraChatBroadcast(String computer_name, String body, long timestamp) {
 
     String returns = JSON.stringify(msg);
     Serial.println(returns);
-    loraQueuePayload(returns);
+    // A frame holds 240 bytes of JSON. Past that the message travels as
+    // fragments; the short path stays exactly as it was, and both ends accept
+    // either shape. The queue is idle-checked here because it has no second
+    // slot: sending over a fragment already in flight would abort it.
+    if (returns.length() > 240) {
+      loraLongSend(returns);
+    }
+    else if (!loraTxPending && !loraPendingPayload.length()) {
+      loraQueuePayload(returns);
+    }
+    else {
+      deckLog("[lora] chat lost: a frame is already in flight");
+    }
     Serial.println("queued");
     // delay(2000);
     //   radio.startReceive();

@@ -138,8 +138,9 @@ like( $jw_config, qr/radio_follow_receive\(\);\s*\n\}/,
 	'and so does a Restore, which overlays the saved preference' );
 like( $jw_doze, qr/loraSend\(public_announcement\);/,
 	'a credential send goes through the asynchronous sender' );
-like( $jw_loop, qr/msg\["i"\] = .*lora_msg_counter[\s\S]{0,300}?loraSend\(returns\);/,
-	'a chat broadcast stamps an id and uses the asynchronous sender' );
+like( $jw_loop, qr/msg\["i"\] = .*lora_msg_counter/, 'a chat broadcast stamps an id' );
+like( $jw_loop, qr/if \(returns\.length\(\) > 240\) \{\s*loraLongSend\(returns\);/, 'an over-cap chat is fragmented' );
+like( $jw_loop, qr/loraSend\(returns\);/, 'a short chat uses the asynchronous sender' );
 like( $jw_net, qr/if \(operationDone && loraTxPending\) \{[\s\S]{0,200}?radio\.finishTransmit\(\);/,
 	'a transmit finishes on its DIO1 instead of being aborted by a receive' );
 like( $jw_net, qr/millis\(\) - loraTxAt > 5000[\s\S]{0,120}?radio\.finishTransmit\(\);/,

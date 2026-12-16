@@ -486,6 +486,12 @@ static void loraService();
 static void loraSignalWriter();
 static bool loraSeen(const String &id);
 static void loraRemember(const String &id);
+// the long-chat transport (jw_18): a broadcast over the single-frame cap is
+// split here, and a reassembled message re-enters the packet handler in jw_06
+static bool loraLongSend(const String &payload);
+static bool loraLongHandle(JSONVar &js);
+static void loraLongService();
+static void loraDispatchPacket(const String &str);
 
 bool stepCounter = true;
 uint32_t steps;

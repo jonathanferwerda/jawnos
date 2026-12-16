@@ -93,15 +93,19 @@ like($jw_loop, qr/msg\["t"\] = timestamp;/, 'and the sender time');
 like($jw_loop, qr/loraSend\(returns\);/, 'and goes out through the helper');
 
 # --- receive: signal figures, one filing per id -----------------------------
+# The signal figures are read in readRadio(); the packet itself goes through
+# loraDispatchPacket, which a message rebuilt from fragments also enters.
 my ($read) = $jw_net =~ /(void readRadio\(\) \{.*?\n\}\n)/s;
+my ($dispatch) = $jw_net =~ /(static void loraDispatchPacket\(.*?\n\}\n)/s;
 ok($read, 'readRadio was found');
+ok($dispatch, 'loraDispatchPacket was found');
 like($read, qr/lora_last_rssi = radio\.getRSSI\(\);/, 'the receive captures RSSI');
 like($read, qr/lora_last_snr = radio\.getSNR\(\);/, 'and SNR');
-like($read, qr/lora_last_snr = radio\.getSNR\(\);[\s\S]{0,400}?radio\.startReceive\(\);/,
+like($read, qr/lora_last_snr = radio\.getSNR\(\);[\s\S]{0,400}?radio\.startReceive\(\);/, 
 	'before the radio is put back into receive');
-like($read, qr/if \(id\.length\(\) && loraSeen\(id\)\)/, 'a duplicate id is dropped');
-like($read, qr/loraRemember\(id\);/, 'a fresh id is remembered');
-like($read, qr/&contact=lora&transport=mesh/, 'a mesh chat names its transport');
+like($dispatch, qr/if \(id\.length\(\) && loraSeen\(id\)\)/, 'a duplicate id is dropped');
+like($dispatch, qr/loraRemember\(id\);/, 'a fresh id is remembered');
+like($dispatch, qr/&contact=lora&transport=mesh/, 'a mesh chat names its transport');
 like($read, qr/if \(loraTxPending\) \{/, 'a transmit DIO1 is not mistaken for a packet');
 like($jw_net, qr/static bool loraSeen\(const String &id\)/, 'the seen check is defined');
 like($jw_net, qr/static void loraRemember\(const String &id\)/, 'and the remember');

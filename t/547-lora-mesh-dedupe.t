@@ -35,8 +35,10 @@ like($jt_key, qr/static uint32_t lora_msg_counter = 0;/,
 	'a per-boot counter makes the id unique');
 
 # --- the deck dedupes a received chat and files it on the LoRa thread --------
-my ($readradio) = $jt_key =~ /(void readRadio\(\).*?\n\}\n)/s;
-ok($readradio, 'readRadio was found');
+# The packet handling (dedupe, filing) sits in loraDispatchPacket so a message
+# rebuilt from long-chat fragments takes the same path as a one-frame chat.
+my ($readradio) = $jt_key =~ /(static void loraDispatchPacket\(.*?\n\}\n)/s;
+ok($readradio, 'loraDispatchPacket was found');
 like($jt_key, qr/static String lora_seen_ids\[8\];/, 'an 8-slot ring of seen ids exists');
 like($jt_key, qr/static uint8_t lora_seen_head = 0;/, 'with a head');
 like($jt_key, qr/static bool loraSeen\(/, 'and a membership helper');

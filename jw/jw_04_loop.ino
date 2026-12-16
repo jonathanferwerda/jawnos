@@ -25,9 +25,17 @@ void loraChatBroadcast(String computer_name, String body, long timestamp) {
     msg["t"] = timestamp;
     String returns = JSON.stringify(msg);
     Serial.println(returns);
-    // loraSend() arms the asynchronous transmit; loraService() finishes it and
-    // re-arms receive, so this must not touch the radio state itself.
-    loraSend(returns);
+    // A frame holds 240 bytes of JSON. Past that the message travels as
+    // fragments; the short path stays exactly as it was, and both ends accept
+    // either shape.
+    if (returns.length() > 240) {
+      loraLongSend(returns);
+    }
+    else {
+      // loraSend() arms the asynchronous transmit; loraService() finishes it
+      // and re-arms receive, so this must not touch the radio state itself.
+      loraSend(returns);
+    }
   }
 }
 

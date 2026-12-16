@@ -466,6 +466,9 @@ static bool loraQueuePayload(const String& payload) {
 // on a transmit whose DIO1 never came (the radio must not sit in TX for ever).
 static void loraService() {
   if (loraSignalDirty) { loraSignalWriter(); }
+  // The long-chat transport runs even with the modem down: a message already
+  // reassembled still has to reach the house.
+  loraLongService();
   if (!hasRadio || lorawan_enabled) { return; }
   if (loraTxPending && millis() - loraTxAt > 5000) {
     loraTxPending = false;
