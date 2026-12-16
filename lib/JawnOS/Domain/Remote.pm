@@ -599,14 +599,28 @@ sub peer_retry_useragent {
 # Fetch a peer ticket. The stored peer session cookie can be stale (the peer
 # then answers its Gate's denial with 403), while the same request freshly
 # signed needs no cookie: the peer's ticket desk verifies the pinned key. Try
-# the stored session first, then retry once without it.
+# the stored session first, then retry once without it. The desk also answers
+# a refusal as a 200 {"error":"denied"} (a cookie session whose privilege is
+# not house, so the desk never verifies the signature): that is a failure to
+# retry on too, not a ticket - treating it as success silently reported
+# "that machine is not ready" while the cookie-less signed request mints.
 sub peer_ticket_fetch {
 	my ($url, $ua) = @_;
 	return undef unless $url && ref $ua;
+	my $ticket_ok = sub {
+		my ($res) = @_;
+		return 0 unless $res && $res->is_success;
+		my $data = eval { decode_json $res->body } || {};
+		return length($data->{'url'} || '') ? 1 : 0;
+	};
 	my $res = eval { $ua->inactivity_timeout(15)->get($url)->result };
-	return $res if $res && $res->is_success;
+	return $res if $ticket_ok->($res);
 	my $fresh = &peer_retry_useragent($ua);
-	return eval { $fresh->inactivity_timeout(15)->get($url)->result };
+	my $retry = eval { $fresh->inactivity_timeout(15)->get($url)->result };
+	return $retry if $ticket_ok->($retry);
+	# Neither ride minted: hand back the last answer so the caller can log
+	# the peer's own refusal instead of an empty ticket.
+	return $retry || $res;
 }
 
 # ---------------------------------------------------------------------------

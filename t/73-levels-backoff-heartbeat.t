@@ -109,6 +109,14 @@ like($ws_pm, qr/my %ws_lockdown_state;/, 'the worker remembers what it told each
 like($ws_pm, qr/my \$lockdown_key = \(\$browser_tab_id \|\| ''\) \. "\\x1f" \. \(\$uuid \|\| ''\);/,
 	'the memory is per connection, so a reloaded page is told again');
 
+# --- a peer row carries what the card's Go button needs ---------------------
+like($embedded, qr/uuid => \$rm->\{'uuid'\} \|\| '',/,
+	'a fresh levels row names the roster uuid');
+like($embedded, qr/manager => \$plain \|\| \$stored_manager \|\| '',/,
+	'and the live manager address');
+like($embedded, qr/\$m->\{'uuid'\} = \$row->\{'uuid'\} if !length\(\$m->\{'uuid'\} \|\| ''\);/,
+	'a cached snapshot row is filled from the roster by signatorial');
+
 # --- and everything still compiles ------------------------------------------
 
 my $perl = $^X;

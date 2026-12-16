@@ -665,8 +665,16 @@ sub remote_manager_ticket($c, $rm) {
 		# A stored peer session can be stale; the helper retries the same signed
 		# request without its cookie before the reauth below spends a round.
 		my $res = &subs::peer_ticket_fetch($url, $peer->{'ua'});
-		return '' unless $res && $res->is_success;
+		unless ($res && $res->is_success) {
+			eval { $log->info('remote_manager_ticket: no answer from ' . ($rm->{'hostname'} || '?') . ' at ' . $peer->{'manager'}) };
+			return '';
+		}
 		my $data = eval { decode_json $res->body } || {};
+		unless (length $data->{'url'} || '') {
+			my $why = $data->{'error'} || 'no ticket in the answer';
+			eval { $log->info('remote_manager_ticket: ' . ($rm->{'hostname'} || '?') . ' refused the ticket (' . $why . ')') };
+			return '';
+		}
 		my $ticket = $data->{'url'} || '';
 		return '' unless $ticket;
 		# The ticket door is on the port the peer's manager answers on, not its

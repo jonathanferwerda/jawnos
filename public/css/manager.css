@@ -2345,7 +2345,23 @@ body.full_app_mode .window_fullview_exit { display: none !important; }
 	padding: 6px 9px 5px;
 	margin-bottom: 5px;
 	box-sizing: border-box;
+	position: relative;
 }
+#htop_viewer .level_go {
+	position: absolute;
+	right: 6px;
+	bottom: 5px;
+	font-size: 11px;
+	line-height: 1.4;
+	padding: 1px 10px;
+	border-radius: 6px;
+	border: 1px solid rgba(255,255,255,.25);
+	background: rgba(0,0,0,.18);
+	color: inherit;
+	cursor: var(--jawnos-cursor-pointer, pointer);
+}
+#htop_viewer .level_go:hover { background: rgba(0,0,0,.3); }
+#htop_viewer .level_tile:has(> .level_go) { padding-bottom: 24px; }
 #htop_viewer .level_you {
 	background: rgba(0,0,0,.14);
 	box-shadow: inset 3px 0 0 #1f9d63;

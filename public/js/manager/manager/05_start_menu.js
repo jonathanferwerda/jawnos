@@ -197,7 +197,10 @@ $(document).on('click', '#stage_toggle, .stage_toggle', function() {
 // panel on that machine: the picker's value rides the render, and the setting
 // is saved so the panel opens on the same peer next time. The card names the
 // peer by its signatorial, which the panel resolves like a uuid or an ip.
-$(document).on('click', '.remote_control_open', function() {
+$(document).on('click', '.remote_control_open', function(e) {
+	// The card's Go button owns its press: it opens that machine's Manager,
+	// not this panel (its own handler runs jawnosRemoteManagerOpen).
+	if (e && e.target && $(e.target).closest('.level_go').length) { return; }
 	var machine = $(this).attr('machine') || '';
 	if (jawnosStartMenuOpen()) { startMenuToggle(); }
 	if (typeof appWindowOpener === 'function') { appWindowOpener('network', Date.now(), { visible: 'yes' }); }

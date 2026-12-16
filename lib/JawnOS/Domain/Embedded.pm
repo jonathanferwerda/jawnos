@@ -543,6 +543,10 @@ sub house_levels_sync {
 			if ref $peer_battery eq 'HASH' && !defined $peer_battery->{'eta_hours'};
 		push @machines, {
 			signatorial => $rsig,
+			# The System card's Go button rides the roster row: without its
+			# uuid and manager address the card could only open Remote control.
+			uuid => $rm->{'uuid'} || '',
+			manager => $plain || $stored_manager || '',
 			hostname => $pname,
 			ip => $p->{'ip'} || $rm->{'ip'} || '',
 			device => $h->{'device'} || $rm->{'device'} || '',
@@ -753,6 +757,19 @@ sub levels_snapshot {
 	$local->{'seen'} = &rightNow();
 	$local->{'local'} = 1;
 	delete $local->{'stale'};
+	# A cached snapshot (or a peer's pushed row) predates the card's Go
+	# button: fill uuid/manager from the roster row the card already names
+	# by signatorial, so the button appears without waiting for a fresh
+	# levels pass to rewrite the cache.
+	my $roster = eval { &db_select('remote_machines')->hashes } || [];
+	my %by_sig = map { ($_->{'signatorial'} || '') => $_ } grep { $_->{'signatorial'} } @{$roster};
+	foreach my $m ( @{ $snap->{'machines'} } ) {
+		next if $m->{'local'};
+		my $row = $by_sig{ $m->{'signatorial'} || '' };
+		next unless $row;
+		$m->{'uuid'} = $row->{'uuid'} if !length($m->{'uuid'} || '');
+		$m->{'manager'} = $row->{'manager'} if !length($m->{'manager'} || '');
+	}
 	return $snap;
 }
 

@@ -241,6 +241,10 @@ elsif ($sp->{'known'} && defined $sp->{'age'} && $sp->{'age'} < 300) {
 			<%== $usage_line->($m->{'usage'}) %>
 			<% my $eta = $eta_text->($b); %>
 			<% if ($eta ne '') { %><div class="level_eta"><%= $eta %></div><% } %>
+			<%# Go goes straight to that machine's own Manager (the roster
+			    row's uuid/manager), not the Remote control panel the card
+			    itself opens. Only a peer with a roster address gets one. %>
+			<% if (length($m->{'uuid'} || '') && length($m->{'manager'} || '')) { %><button type="button" class="level_go remote_manager_open" uuid="<%= $m->{'uuid'} %>" manager="<%= $m->{'manager'} %>" hint="<%= &subs::ui('Open this machine\'s Manager') %>"><%= &subs::lang('common.go') %></button><% } %>
 		</div>
 	<% } %>
 	<% if (@devices) { %>

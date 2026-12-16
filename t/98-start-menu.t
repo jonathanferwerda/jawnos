@@ -297,7 +297,7 @@ like($taskbar_js, qr/'height': '',/,
 # and that Help lives in the Apps list rather than at the foot.
 my ($start_menu_help) = $help_features =~ /\$topic\{'start_menu'\} = \{(.*?)\n\t\};/s;
 ok(defined $start_menu_help, 'the start_menu help topic is readable');
-like($start_menu_help, qr/2026-12-15/, 'the topic was verified against this rebuild');
+like($start_menu_help, qr/2026-12-16/, 'the topic was verified against this rebuild');
 like($start_menu_help, qr/Apps, Running, Upcoming, Expiring and System/,
 	'the guide names the labelled pages');
 like($start_menu_help, qr/search bar in the header/, 'the guide describes the app search');

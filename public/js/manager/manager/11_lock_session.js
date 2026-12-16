@@ -369,6 +369,7 @@ $(document).on('click', '.remote_manager_open', function (e) {
 	// a new tab is still a legitimate way to open it
 	if (e.ctrlKey || e.metaKey || e.shiftKey || e.which === 2) { return; }
 	e.preventDefault();
+	e.stopPropagation();
 	var b = $(this);
 	jawnosRemoteManagerOpen(b.attr('uuid'), b.attr('manager'));
 });

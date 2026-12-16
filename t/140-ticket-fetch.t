@@ -18,9 +18,14 @@ use JawnOSTest;
 # (the Dev machine's Go was denied on VM 103's house for exactly this). The
 # helper must try the stored session, then retry once without its cookie.
 
-# The stub answers 403 to the first request and a ticket body to the second, so
-# the only way to see 200 is that the retry happened.
+# The stub answers a refusal to the first request and a ticket body to the
+# second, so the only way to see the ticket is that the retry happened. The
+# refusal comes in both shapes the peer sends: its Gate's 403 for a stale
+# session, and the ticket desk's own 200 {"error":"denied"} for a session
+# whose privilege is not house (the laptop-to-table Go that used to report
+# "that machine is not ready" while the signed retry minted fine).
 sub start_stub {
+	my ($first_code, $first_body) = @_;
 	pipe(my $read, my $write) or die "pipe: $!";
 	my $pid = fork();
 	defined $pid or die "fork: $!";
@@ -40,7 +45,7 @@ sub start_stub {
 			next unless defined $request;
 			$n++;
 			my ($code, $body) = $n == 1
-				? ('403 Forbidden', 'denied')
+				? ($first_code, $first_body)
 				: ('200 OK', '{"url":"https:\/\/hub.example:45545\/box_office\/x?s=y"}');
 			print $conn "HTTP/1.1 $code\r\n"
 				. 'Content-Length: ' . length($body) . "\r\n"
@@ -57,7 +62,7 @@ sub start_stub {
 	return ($pid, $port);
 }
 
-my ($pid, $port) = start_stub();
+my ($pid, $port) = start_stub('403 Forbidden', 'denied');
 ok($port, 'the ticket stub is listening');
 
 # peer_sign_request needs this machine's key; the stub does not verify it.
@@ -71,6 +76,17 @@ ok($res, 'the helper returns a response');
 is($res->code, 200, 'a stale-session 403 is retried without the cookie');
 like($res->body, qr/box_office/, 'and the retry carries the ticket body');
 
+kill 'TERM', $pid;
+waitpid($pid, 0);
+
+my ($pid2, $port2) = start_stub('200 OK', '{"error":"denied"}');
+ok($port2, 'the denial stub is listening');
+my $res2 = subs::peer_ticket_fetch("http://127.0.0.1:$port2/manager/qrcode_generator?nic=hub.example", Mojo::UserAgent->new);
+ok($res2, 'the helper returns a response to a 200 denial');
+like($res2->body, qr/box_office/, 'a 200 {"error":"denied"} is retried without the cookie, not taken as the ticket');
+kill 'TERM', $pid2;
+waitpid($pid2, 0);
+
 # Retrying without the cookie must not also drop the certificate check. A caller
 # whose rail verifies against the house CA hands that CA to the fresh agent; a
 # rail with no CA keeps the old lenient call, so an unenrolled peer still mints.
@@ -83,9 +99,6 @@ is($secure->tls_options->{'SSL_ca_file'}, '/tmp/house-ca-for-test.pem', 'and car
 
 my $legacy = subs::peer_retry_useragent(Mojo::UserAgent->new);
 ok($legacy->insecure, 'a rail with no CA keeps the lenient retry');
-
-kill 'TERM', $pid;
-waitpid($pid, 0);
 
 # A peer row whose fqdn is a loopback (the dev machine advertised its config
 # domain 127.0.0.1) still has its public name in the house's device_hosts map.
