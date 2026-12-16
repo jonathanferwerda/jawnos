@@ -897,20 +897,38 @@ sub native_location {
 	return undef unless $loc->{'latitude'} =~ /^-?\d+(?:\.\d+)?$/ && abs($loc->{'latitude'}) <= 90;
 	return undef unless $loc->{'longitude'} =~ /^-?\d+(?:\.\d+)?$/ && abs($loc->{'longitude'}) <= 180;
 	my $now = &subs::rightNow();
+	my $still = $loc->{'still'} ? 1 : 0;
 	my $age;
+	my $fix_age;
 	if (($loc->{'time'} || '') =~ /^\d+$/) {
 		$age = $now - $loc->{'time'};
+		$fix_age = $age;
 	}
 	elsif (($loc->{'elapsedMs'} || '') =~ /^\d+$/) {
 		$age = $loc->{'elapsedMs'};
 		$age += ($now - $loc->{'sampled'}) if (($loc->{'sampled'} || '') =~ /^\d+$/);
+		$fix_age = $age;
 	}
 	else {
 		return undef;
 	}
 	$age = 0 if $age < 0;
+	$fix_age = 0 if $fix_age < 0;
 	$loc->{'age_ms'} = $age;
 	my $max = defined $opts->{'max_age_ms'} ? $opts->{'max_age_ms'} : (10 * 60 * 1000);
+	# A stationary phone writes a still heartbeat with the real (possibly old)
+	# GPS fix time and fix age instead of powering GPS again. Keep the place
+	# while the service's heartbeat is current; the age is still reported, and
+	# the original fix time is never replaced with the heartbeat time.
+	if ($still) {
+		if (($loc->{'fix_time'} || '') =~ /^\d+$/) {
+			$fix_age = $now - $loc->{'fix_time'};
+			$fix_age = 0 if $fix_age < 0;
+		}
+		$loc->{'fix_age_ms'} = $fix_age;
+		$loc->{'still'} = 1;
+		return $loc;
+	}
 	return undef if $age > $max;
 	return $loc;
 }
