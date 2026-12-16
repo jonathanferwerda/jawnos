@@ -582,18 +582,23 @@ function appWindowOpenerNow(i,timestamp,v) {
 					mail_contact: mail_contact
 				},
 				success: function(response) {
-					if (typeof response != 'object') {
+					// A route may answer with its window's own HTML or wrap it in a
+					// { window: ... } envelope (window_maker's JSON form). Unwrap the
+					// envelope here so the generic restore paints either shape; without
+					// this a built-in app added to a JSON route drew nothing on reload.
+					var html = (response && typeof response == 'object') ? (response.window || '') : response;
+					if (typeof html === 'string' && html) {
 						// Name the shell this restore painted (if it has
 						// landed yet) as the render's window: a route that
 						// mints its own stamp (Music) would otherwise miss
 						// the exact-id match and append a second window
 						// beside the shell, every reload.
 						var shell_win = $('#window_' + timestamp);
-						centreViewWriter(response, shell_win.length ? shell_win : null, v.new_window ? { new_window: true } : null);
+						centreViewWriter(html, shell_win.length ? shell_win : null, v.new_window ? { new_window: true } : null);
 					}
 
 
-					var id = $(response).attr('id');
+					var id = $(html).attr('id');
 					var window = $('#' + id);
 					if (window.length == 0) { window = $('.wind[app="' + i + '"]'); }
 

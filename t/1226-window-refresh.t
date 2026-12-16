@@ -192,7 +192,9 @@ like($centre_writer, qr/windowMaker\(response, windowResponseFragment\(response\
 	'and hands the window and options to windowMaker');
 like($storage_js, qr/var shell_win = \$\('#window_' \+ timestamp\);/,
 	'a restored generic window looks its painted shell up by the opener stamp');
-like($storage_js, qr/centreViewWriter\(response, shell_win\.length \? shell_win : null, v\.new_window \? \{ new_window: true \} : null\);/,
+like($storage_js, qr/var html = \(response && typeof response == 'object'\) \? \(response\.window \|\| ''\) : response;/,
+	'a generic restore unwraps a { window: ... } envelope as well as bare HTML');
+like($storage_js, qr/centreViewWriter\(html, shell_win\.length \? shell_win : null, v\.new_window \? \{ new_window: true \} : null\);/,
 	'and names it to the render, so the render lands in the shell instead of beside it');
 like($storage_js, qr/mailMaker\(null, i, restored_shell\.length \? restored_shell : null\);/,
 	'the mail family restore names its shell too (mailMaker mints its own stamp)');

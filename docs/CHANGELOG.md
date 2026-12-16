@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-16
 
+- v0.1.6266 - Windows: generic restore paints a { window: ... } envelope
 - v0.1.6265 - audio: a plan's input captures open only while the engine is used
 - v0.1.6264 - gou: a marked boot.ini still loses a new microSD chainload line
 - v0.1.6263 - app_build: refresh the app code index after staging

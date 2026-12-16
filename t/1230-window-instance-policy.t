@@ -71,7 +71,7 @@ like($centre_writer, qr/windowMaker\(response, windowResponseFragment\(response\
 
 # --- appWindowOpenerNow forwards v.new_window on both paths -----------------
 my $new_window_forwards = () = $storage_js =~
-	/centreViewWriter\(response, shell_win\.length \? shell_win : null, v\.new_window \? \{ new_window: true \} : null\);/g;
+	/centreViewWriter\((?:response|html), shell_win\.length \? shell_win : null, v\.new_window \? \{ new_window: true \} : null\);/g;
 is($new_window_forwards, 2,
 	'both appWindowOpenerNow paths forward v.new_window through centreViewWriter');
 
