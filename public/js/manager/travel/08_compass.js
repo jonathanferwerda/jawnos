@@ -118,19 +118,25 @@ function travelCompassBridgeRead(force) {
 
 function travelCompassTick() {
 	if (!travelCompassCards().length) { travelCompassStop(); return; }
+	// A page in the background has nobody looking at the rose; keep the
+	// bookkeeping so a closed window still stops, but do not poll the phone.
+	if (document.hidden) { return; }
 	var now = Date.now();
 	var reading = travelCompass.reading;
-	var stale = !reading || (now - travelCompass.lastAt) > 2500;
+	var stale = !reading || (now - travelCompass.lastAt) > 1200;
 	// A bridge reading is true north but needs refreshing; the browser's own
 	// absolute events replace it the moment one arrives.
-	var bridge = reading && reading.heading_source === 'bridge' && (now - travelCompass.lastAt) > 1800;
+	var bridge = reading && reading.heading_source === 'bridge' && (now - travelCompass.lastAt) > 120;
 	if (stale || bridge) { travelCompassBridgeRead(); }
 	travelCompassRender();
 }
 
 function travelCompassStart() {
 	if (!travelCompass.tick) {
-		travelCompass.tick = setInterval(travelCompassTick, 1000);
+		// A compass needs a fresh reading faster than the eye notices. The
+		// bridge answers in tens of milliseconds, so the tick asks it about six
+		// times a second while Travel is open and stops with the window.
+		travelCompass.tick = setInterval(travelCompassTick, 150);
 	}
 	if (!travelCompass.started) {
 		// iOS gates the sensor behind a press; the rose says so and the tap asks.

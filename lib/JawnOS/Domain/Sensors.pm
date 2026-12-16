@@ -71,7 +71,9 @@ sub sensor_rotation_heading($values) {
 	}
 	my ($x, $y, $z, $w) = map { $_ + 0 } @v[0 .. 3];
 	my $length = sqrt($x * $x + $y * $y + $z * $z + $w * $w);
-	return undef if $length < 1e-6;
+	# A reset event can report four near-zero values; that is not a
+	# quaternion and its direction is meaningless.
+	return undef if $length < 0.5;
 	($x, $y, $z, $w) = map { $_ / $length } ($x, $y, $z, $w);
 	my $east  = 2 * ($x * $y - $w * $z);
 	my $north = 1 - 2 * ($x * $x + $z * $z);

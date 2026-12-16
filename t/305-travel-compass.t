@@ -40,6 +40,7 @@ like($part, qr/heading_source === 'bridge'/, 'a bridge reading is kept apart fro
 like($part, qr/heading_source === 'relative' \? '~' : ''/, 'a relative heading is marked, not passed off as north');
 like($part, qr/travelCompassT\('No compass'\)/, 'an absent compass says so');
 like($part, qr/travelCompassT\('Tap for compass'\)/, 'and a press-gated one asks for the tap');
+like($part, qr/setInterval\(travelCompassTick, 150\)/, 'the bridge is asked several times a second');
 like($part, qr/find\('\.travel_compass_needle'\)\.css\('transform', 'rotate\('/, 'the needle turns to the heading');
 
 my $viewer = read_file("$root/public/js/manager/travel/01_map_render_points.js");
@@ -69,6 +70,7 @@ is(subs::sensor_rotation_heading([0, 0, -2, 2]), 90, 'an unnormalized quaternion
 is(subs::sensor_rotation_heading({ x => 0, y => 0, z => -0.70710678, w => 0.70710678 }), 90,
 	'a named hash of channels reads the same');
 is(subs::sensor_rotation_heading([0, 0, 0, 0]), undef, 'a zero quaternion has no direction');
+is(subs::sensor_rotation_heading([0, 0, 0, 0.1]), undef, 'a reset event is not a direction');
 is(subs::sensor_rotation_heading([0, 0, 0]), undef, 'three channels are not a quaternion');
 is(subs::sensor_rotation_heading(['x', 0, 0, 1]), undef, 'a non-number is refused');
 is(subs::sensor_rotation_heading(undef), undef, 'and no value is no heading');
@@ -101,6 +103,7 @@ is($refused->{'error'}, 'permission_denied', 'and its word is kept');
 my $help = read_file("$root/perl/help/topics_people.pl");
 like($help, qr/controls => \[[^\]]*\bCompass\b/, 'the topic names the Compass control');
 like($help, qr/08_compass\.js/, 'and lists the compass part');
+like($help, qr/several times a second/, 'the words promise the live reading');
 like($help, qr/The compass in the top right corner of the map turns with the phone/,
 	'the words say where it is and what it does');
 

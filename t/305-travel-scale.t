@@ -22,7 +22,8 @@ like($template, qr/id="travel_legend"/, 'the map carries a scale legend');
 like($template, qr/class="travel_legend_bar"/, 'with a bar');
 like($template, qr/class="travel_legend_text"/, 'and the distance beside it');
 like($template, qr/hint="<%= &subs::ui\('Scale'\) %>"/, 'the control names itself for the Labels overlay');
-like($template, qr/left:10px;bottom:14px/, 'and sits in the bottom left corner');
+like($template, qr/right:10px;bottom:14px/, 'and sits in the bottom right corner');
+like($template, qr/id="travel_zoom"[^>]*bottom:54px/, 'the zoom buttons sit above it');
 my $wrap = index($template, 'id="travel_map_wrap"');
 my $legend = index($template, 'id="travel_legend"');
 my $hint = index($template, 'class="travel_map_hint"');
@@ -48,7 +49,7 @@ like($travel, qr/09_legend\.js/, 'the split index names the part');
 my $help = read_file("$root/perl/help/topics_people.pl");
 like($help, qr/controls => \[[^\]]*\bScale\b/, 'the topic names the Scale control');
 like($help, qr/09_legend\.js/, 'and lists the legend part');
-like($help, qr/The scale legend in the bottom left corner names the ground the bar covers/,
+like($help, qr/The scale legend in the bottom right corner names the ground the bar covers/,
 	'the words say where it is and what it does');
 
 done_testing();
