@@ -39,12 +39,15 @@
     bowtie, tie (worn on suit days) and medal, rotating by calendar day.
     Jawn is the looped J of the logo: the long rounded top lobe sweeps right,
     the short arm lobe sticks out right at eye level, and the bottom curls
-    into a closed loop whose oval hole is his mouth. The mouth anchors were
-    measured on this painting in the 600x720 layer frame: the cream disc in
-    the loop is centred 69.73/176.54, and the lens centre sits 3 units below
-    that centre (cx 69.73, cy 179.54, sx 0.76, sy 0.80) so the open mouth
-    fills the lower loop hole like the cartoon's, instead of a small drawn
-    mouth centred on the beige disc. The eyes are at 70.73/83.0 (left) and
+    into a closed loop whose oval hole is his mouth. The shape is the
+    cartoon silhouette exactly (the painterly texture is clipped to the
+    cartoon layers' alpha, so no generation drift can change it), and the
+    loop hole is transparent - punched through base and outfits alike, no
+    beige disc. The mouth anchors were measured on this painting in the
+    600x720 layer frame: the hole is centred 69.73/176.54, and the lens
+    centre sits 3 units below that centre (cx 69.73, cy 179.54, sx 0.76,
+    sy 0.80) so the open mouth fills the lower loop hole like the
+    cartoon's. The eyes are at 70.73/83.0 (left) and
     93.36/81.86 (right), gaze 1.38 x 2.11 and 1.63 x 2.22, lid travel 14.33
     and 15.33 (lid patches blended from this base). The lens path below is
     the resting lens (aperture 0.18, curve 0.25) scaled by sx/sy; the engine

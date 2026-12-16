@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-16
 
+- v0.1.6169 - semi-realistic Jawn: exact cartoon silhouette, transparent loop
 - v0.1.6168 - security door: hide fingerprint being-read toast on timeout; same treatment as every padlock - a timed-out read ends at once with no retry and no phone fallback, and a timed-out phone prompt clears the toast instead of blaming the finger
 - v0.1.6167 - System card: Go button per peer, and retry a refused ticket mint without the stored cookie
 - v0.1.6166 - Health widget: use the active icon set's heart icon

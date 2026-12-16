@@ -125,6 +125,13 @@ for my $layer (qw(base sweater doctor cap scarf suit jeans leather_jacket top_ha
 is_deeply(subs::guide_character_frame_inset('jawn', 'semi-realistic'),
 	{ left => 0.0550, top => 0.0167, right => 0.0250, bottom => 0.0194 },
 	"Jawn's semi-realistic frame inset is his measured padding");
+SKIP: {
+	my $convert = `command -v convert 2>/dev/null`;
+	chomp $convert if defined $convert;
+	skip 'ImageMagick convert is not installed', 1 unless $convert && length $convert;
+	my $px = `convert "$root/public/images/characters/jawn/semi-realistic/base.png" -format '%[pixel:p{209,526}]' info: 2>/dev/null`;
+	like($px, qr/rgba\(0,0,0,0\)/, 'the semi-realistic loop hole is transparent, with no beige disc');
+}
 
 # --- frame_inset: the transparent padding the companions clamp by ----------
 for my $row (@{ subs::guide_characters_list() }) {

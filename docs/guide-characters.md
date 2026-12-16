@@ -97,11 +97,13 @@ paintings are the earlier v2 outfit edits cut out and registered to the
 cartoon framing (trims within a pixel or two, so no per-outfit offsets);
 the plain base is a `wan2.7-image` repaint of the cartoon base with the
 logo shapes as flow references, registered to the cartoon trim, with eyes
-blanked and lid patches blended from it. His mouth keeps the cartoon's
-loop-hole placement: the lens centre sits low in the loop disc
-(measured disc centre 69.73/176.54, lens cy 179.54, sy 0.80) so the open
-mouth fills the lower loop instead of sitting as a small drawn mouth in
-the middle of the beige disc.
+blanked and lid patches blended from it. Every layer's painterly texture
+is then clipped to the matching cartoon layer's alpha, so the silhouette
+is the cartoon/logo shape exactly and only the texture changes; the loop
+hole is punched transparent through base and outfits alike (no beige
+disc). His mouth keeps the cartoon's loop-hole placement: the lens centre
+sits low in the hole (measured hole centre 69.73/176.54, lens cy 179.54,
+sy 0.80) so the open mouth fills the lower loop.
 
 ## One character, one JSON file
 
