@@ -194,7 +194,7 @@ like($jt_loop, qr/while \(gps_enabled && gpsReady && SerialGPS\.available\(\)/,
 	'NMEA is only parsed for an enabled, ready module');
 like($jt_loop, qr/if \(gps_enabled\) \{ SerialGPS\.write\(ch\); \}/,
 	'host bytes only reach the GPS when it is enabled');
-like($jt_loop, qr/if \(gps_enabled && millis\(\) > 30000 && gps\.charsProcessed\(\) < 10\)/,
-	'the no-GPS warning is silenced when the GPS is off');
+unlike($jt_loop, qr/charsProcessed\(\) < 10/,
+	'the per-pass no-GPS warning is gone (it slept a second on every pass)');
 
 done_testing();

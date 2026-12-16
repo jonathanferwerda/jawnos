@@ -5,6 +5,8 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-16
 
+- v0.1.6256 - deck: the control-socket dial and a missing GPS no longer freeze the loop
+- firmware: fragmented, acknowledged long chats over the raw LoRa mesh
 - v0.1.6255 - ble beacon: answer the Properties GetAll/Get signatures
 - v0.1.6254 - gou: pin Tailscale 1.106.6 in the image
 - v0.1.6253 - ble beacon: fit the advertisement in 31 bytes

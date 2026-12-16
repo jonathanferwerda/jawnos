@@ -53,14 +53,26 @@ void jawn_loop() {
   // and a Now Me pair is held, instead of waiting for the next key press.
   {
     static uint32_t ws_retry_at = 0;
+    static uint32_t ws_backoff = 30000;
     if (tauth_remote_enabled == "on" && ws_connected == 0 && authorization != ""
         && twshomebaseIP.length() && WiFi.status() == WL_CONNECTED
-        && (tauth_connect_pending || millis() - ws_retry_at > 30000)) {
-      // One dial per half minute, not every ten seconds: each failed dial still
-      // blocks for up to the 2 s connect timeout, and that is a visible stutter.
+        && (tauth_connect_pending || (screenAsleep && millis() - ws_retry_at > ws_backoff))) {
+      // A failed dial spends the whole connect and TLS timeout (2 s + 3 s, see
+      // HouseCaDeckTcpClient), and it used to do that on the loop every half
+      // minute: a freeze of several seconds with the room on screen. A retry now
+      // waits for the panel to be dark - the rule the GPS probe already follows -
+      // and doubles its wait up to five minutes while the listener keeps
+      // refusing. A person switching remote input on still dials at once, and
+      // the socket is up again before they wake the screen.
       tauth_connect_pending = false;
       ws_retry_at = millis();
       tauth_connect();
+      if (ws_connected) {
+        ws_backoff = 30000;
+      }
+      else if (ws_backoff < 300000) {
+        ws_backoff *= 2;
+      }
     }
   }
 
@@ -906,10 +918,10 @@ void jawn_loop() {
         }
     }
 
-    if (gps_enabled && millis() > 30000 && gps.charsProcessed() < 10) {
-        Serial.println(F("No GPS detected: check wiring."));
-        delay(1000);
-    }
+    // A missing GPS used to warn here on EVERY pass, with a one-second delay:
+    // a deck whose module never answered ran at one frame per second for ever.
+    // The bounded bring-up above is the only thing that reports a missing module
+    // now (it logs "giving up" once), so there is nothing to do per pass.
   uint32_t tAfterGps = millis();
   // A spoken command needs the panel to itself: hold the idle timeout off while a
   // clip is being captured and sent, since a doze writes the config and changes
