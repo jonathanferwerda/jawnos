@@ -5,6 +5,8 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-16
 
+- v0.1.6159 - Health close-ups: join the disconnected parts
+- Taskbar Health widget + body-layer dropdown and collar fix
 - v0.1.6158 - workspaces: a parked window's record survives its close teardown
 - v0.1.6157 - desktop Jawn: More/Less and thumbs wired to the bubble ack
 - v0.1.6156 - downloads: the app release names 0.118.456 (jawnos-app-1454-0.118.456.apk)

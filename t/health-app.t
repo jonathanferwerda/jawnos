@@ -348,6 +348,10 @@ like($js_source, qr/^function healthSkeletonArt\b/m, 'the whole-body skeleton is
 unlike($js_source, qr/jawnos_health_layer/, 'the body layer is not remembered');
 like($js_source, qr/healthLayer: 'clothes'/, 'every open starts on the clothes layer');
 like($js_source, qr/function healthNervousArt\b/, 'the nervous system is drawn');
+like($js_source, qr/M 84 168 Q 82 222/, 'the head close-up neck meets the head');
+like($js_source, qr/cx="120" cy="166"/, 'the ear cochlea sits inside the ear');
+like($js_source, qr/M 38 86 Q 130 28 222 86/, 'the mouth upper lip overlaps the mouth');
+like($js_source, qr/viewBox: '0 0 200 356'/, 'the arm close-up ends in a hand');
 like($js_source, qr/^function healthSyncLayerPick\b/m, 'the layer dropdown stays in sync with the window');
 like($js_source, qr/healthFigure\(profile, st\.healthView, healthDrawnClothing\(\), undefined, st\.healthLayer\)/,
 	'the whole-body draw passes the layer through');

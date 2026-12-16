@@ -1174,7 +1174,7 @@ function healthDetailHeadArt(view, profile, gaze) {
 	var gx = healthClamp(+((gaze && gaze.x) || 0), -1, 1);
 	var gy = healthClamp(+((gaze && gaze.y) || 0), -1, 1);
 	var s = '';
-	s += '<path class="health_figure" d="M 84 196 Q 82 236 60 252 Q 110 268 160 252 Q 138 236 136 196 Z"></path>';
+	s += '<path class="health_figure" d="M 84 168 Q 82 222 60 252 Q 110 268 160 252 Q 138 222 136 168 Z"></path>';
 	s += '<ellipse class="health_figure" cx="46" cy="106" rx="11" ry="20"></ellipse>';
 	s += '<ellipse class="health_figure" cx="174" cy="106" rx="11" ry="20"></ellipse>';
 	s += '<ellipse class="health_figure" cx="110" cy="98" rx="62" ry="78"></ellipse>';
@@ -1264,7 +1264,8 @@ var healthDetailHead = {
 
 function healthTorsoFrontArt(profile) {
 	var sex = (profile && profile.sex) || 'neutral';
-	var s = '<path class="health_figure" d="M 48 40 Q 110 18 172 40 L 182 118 Q 172 168 166 210 Q 152 266 110 286 Q 68 266 54 210 Q 48 168 38 118 Z"></path>';
+	var s = '<rect class="health_figure" x="94" y="18" width="32" height="16" rx="7"></rect>'
+		+ '<path class="health_figure" d="M 48 40 Q 110 18 172 40 L 182 118 Q 172 168 166 210 Q 156 256 138 270 Q 110 280 82 270 Q 64 256 54 210 Q 48 168 38 118 Z"></path>';
 	s += '<path class="health_feature_line" d="M 62 58 Q 86 76 110 70 Q 134 76 158 58"></path>';
 	if (sex === 'female' || sex === 'neutral') {
 		var k = sex === 'female' ? 1 : 0.82;
@@ -1330,7 +1331,8 @@ var healthDetailTorsoBack = {
 	label: 'Back of torso',
 	viewBox: '0 0 220 300',
 	art: function() {
-		return '<path class="health_figure" d="M 48 40 Q 110 18 172 40 L 182 118 Q 172 168 166 210 Q 152 266 110 286 Q 68 266 54 210 Q 48 168 38 118 Z"></path>'
+		return '<rect class="health_figure" x="94" y="18" width="32" height="16" rx="7"></rect>'
+			+ '<path class="health_figure" d="M 48 40 Q 110 18 172 40 L 182 118 Q 172 168 166 210 Q 156 256 138 270 Q 110 280 82 270 Q 64 256 54 210 Q 48 168 38 118 Z"></path>'
 			+ '<path class="health_feature_line" d="M 110 52 L 110 270" stroke-dasharray="5 5"></path>'
 			+ '<path class="health_feature_line" d="M 68 96 Q 90 120 110 112 Q 130 120 152 96"></path>'
 			+ '<path class="health_feature_line" d="M 64 64 Q 80 80 88 110"></path>'
@@ -1347,7 +1349,8 @@ var healthDetailTorsoBack = {
 
 function healthPelvisArt(view, profile) {
 	var sex = (profile && profile.sex) || 'neutral';
-	var s = '<path class="health_figure" d="M 42 34 Q 110 14 178 34 L 176 118 Q 168 186 110 212 Q 52 186 44 118 Z"></path>';
+	var s = '<path class="health_figure" d="M 42 34 Q 110 14 178 34 L 176 118 Q 172 180 142 200 Q 110 212 78 200 Q 48 180 44 118 Z"></path>';
+	s += '<path class="health_feature_line" d="M 56 150 Q 70 178 88 196 M 164 150 Q 150 178 132 196"></path>';
 	if (view === 'back') {
 		s += '<path class="health_feature_line" d="M 110 56 L 110 184"></path>';
 		s += '<path class="health_feature_line" d="M 66 150 Q 110 178 154 150"></path>';
@@ -1404,26 +1407,29 @@ function healthDetailArm(side) {
 	return {
 		id: 'arm' + z,
 		label: word + ' arm',
-		viewBox: '0 0 200 340',
+		viewBox: '0 0 200 356',
 		art: function(view) {
-			var s = '<path class="health_figure" d="M 100 18 Q 132 28 134 68 L 128 160 Q 124 198 118 250 L 116 306 L 84 306 L 82 250 Q 76 198 72 160 L 66 68 Q 68 28 100 18 Z"></path>'
-				+ '<path class="health_feature_line" d="M 84 92 Q 100 104 116 92"></path>'
-				+ '<path class="health_feature_line" d="M 96 296 L 104 296"></path>';
+			var s = '<path class="health_figure" d="M 100 16 Q 136 26 138 70 L 132 158 Q 130 200 148 248 L 156 304 L 156 330 Q 156 350 136 350 Q 116 350 116 330 L 114 304 L 104 240 Q 96 200 84 162 L 64 70 Q 66 26 100 16 Z"></path>'
+				+ '<path class="health_feature_line" d="M 88 84 Q 76 122 88 158"></path>'
+				+ '<ellipse class="health_feature_line" cx="106" cy="178" rx="22" ry="11"></ellipse>'
+				+ '<path class="health_feature_line" d="M 118 210 Q 130 252 126 292"></path>'
+				+ '<path class="health_feature_line" d="M 120 288 Q 134 296 148 290 M 128 298 L 140 300"></path>'
+				+ '<circle class="health_figure" cx="114" cy="332" r="9"></circle>';
 			if (view === 'back') {
 				s += '<path class="health_feature_line" d="M 86 100 Q 100 114 114 100"></path>';
 				s += '<path class="health_feature_line" d="M 88 172 Q 100 164 112 172"></path>';
 			} else {
-				s += '<path class="health_feature_line" d="M 86 94 Q 100 82 114 94"></path>';
-				s += '<path class="health_feature_line" d="M 88 172 Q 100 182 112 172"></path>';
+				s += '<path class="health_feature_line" d="M 100 196 Q 112 232 118 268"></path>';
+				s += '<path class="health_feature_line" d="M 96 170 Q 108 180 120 170"></path>';
 			}
 			return s;
 		},
 		parts: [
 			healthDetailPart('shoulder', 'Shoulder', 'shoulder' + z, null, 100, 46, 38, 30),
 			healthDetailPart('upper_arm', 'Upper arm', 'upper_arm' + z, null, 100, 110, 28, 56),
-			healthDetailPart('forearm', 'Forearm', 'forearm' + z, null, 100, 240, 25, 54),
-			healthDetailPart('elbow', 'Elbow', 'elbow' + z, null, 100, 178, 25, 22),
-			healthDetailPart('wrist', 'Wrist', 'wrist' + z, null, 100, 300, 22, 16),
+			healthDetailPart('forearm', 'Forearm', 'forearm' + z, null, 122, 242, 25, 54),
+			healthDetailPart('elbow', 'Elbow', 'elbow' + z, null, 106, 178, 25, 22),
+			healthDetailPart('wrist', 'Wrist', 'wrist' + z, null, 134, 306, 22, 16),
 			healthDetailPart('deltoid', 'Deltoid', 'shoulder' + z, null, 100, 56, 30, 24),
 			healthDetailPart('biceps', 'Biceps', 'upper_arm' + z, ['front'], 100, 110, 18, 34),
 			healthDetailPart('triceps', 'Triceps', 'upper_arm' + z, ['back'], 100, 110, 18, 34),
@@ -1446,7 +1452,7 @@ function healthDetailHand(side) {
 		viewBox: '0 0 240 320',
 		art: function(view) {
 			var s = '';
-			s += '<ellipse class="health_figure" cx="120" cy="284" rx="36" ry="20"></ellipse>';
+			s += '<ellipse class="health_figure" cx="120" cy="270" rx="36" ry="20"></ellipse>';
 			s += '<rect class="health_figure" x="62" y="112" width="116" height="146" rx="34"></rect>';
 			s += healthLimb(76, 190, 44, 140, 28);
 			s += healthLimb(88, 118, 80, 44, 24);
@@ -1489,7 +1495,7 @@ function healthDetailHand(side) {
 			part('middle', 'Middle finger', fingerZone, null, 112, 73, 14, 44),
 			part('ring', 'Ring finger', fingerZone, null, 140, 80, 14, 38),
 			part('little', 'Little finger', fingerZone, null, 167, 98, 12, 30),
-			part('wrist', 'Wrist', wristZone, null, 120, 284, 34, 20),
+			part('wrist', 'Wrist', wristZone, null, 120, 272, 34, 20),
 			part('knuckle_thumb', 'Thumb knuckle', fingerZone, ['back'], 70, 182, 9, 9),
 			part('knuckle_index', 'Index knuckle', fingerZone, ['back'], 84, 116, 10, 9),
 			part('knuckle_middle', 'Middle knuckle', fingerZone, ['back'], 112, 114, 10, 9),
@@ -1525,6 +1531,7 @@ function healthDetailLeg(side) {
 				+ '<path class="health_feature_line" d="M 72 188 Q 100 204 128 188"></path>'
 				+ '<path class="health_feature_line" d="M 100 220 Q 94 268 100 318"></path>';
 			if (view === 'front') {
+				s += '<path class="health_feature_line" d="M 78 52 Q 70 120 82 182 M 122 52 Q 130 120 118 182"></path>';
 				s += '<ellipse class="health_feature_line" cx="100" cy="200" rx="16" ry="14"></ellipse>';
 				s += '<path class="health_feature_line" d="M 100 230 L 100 320"></path>';
 			} else {
@@ -1553,6 +1560,7 @@ function healthDetailFoot(side) {
 		viewBox: '0 0 240 270',
 		art: function(view) {
 			var s = '';
+			s += '<rect class="health_figure" x="98" y="28" width="44" height="36" rx="12"></rect>';
 			s += '<ellipse class="health_figure" cx="120" cy="38" rx="28" ry="22"></ellipse>';
 			s += '<path class="health_figure" d="M 84 56 Q 120 40 156 56 Q 184 120 186 196 Q 160 232 120 232 Q 80 232 54 196 Q 56 120 84 56 Z"></path>';
 			s += '<ellipse class="health_figure" cx="80" cy="228" rx="18" ry="20"></ellipse>';
@@ -1694,20 +1702,20 @@ function healthDetailMouth() {
 		viewBox: '0 0 260 220',
 		art: function() {
 			return '<ellipse cx="130" cy="120" rx="98" ry="78" style="fill:#7c2f3a"></ellipse>'
-				+ '<path style="fill:#d9737f;stroke:#a94f5b;stroke-width:2" d="M 34 40 Q 130 4 226 40 Q 130 72 34 40 Z"></path>'
-				+ '<path style="fill:#d9737f;stroke:#a94f5b;stroke-width:2" d="M 34 196 Q 130 236 226 196 Q 130 224 34 196 Z"></path>'
+				+ '<path style="fill:#d9737f;stroke:#a94f5b;stroke-width:2" d="M 38 86 Q 130 28 222 86 Q 130 66 38 86 Z"></path>'
+				+ '<path style="fill:#d9737f;stroke:#a94f5b;stroke-width:2" d="M 38 154 Q 130 212 222 154 Q 130 174 38 154 Z"></path>'
 				+ '<ellipse cx="130" cy="70" rx="70" ry="16" style="fill:#b05a66"></ellipse>'
 				+ '<path class="health_anatomy_line" data-part="adenoid" style="fill:#e79aa8;opacity:1" d="M 114 54 Q 130 46 146 54 Q 152 60 146 64 Q 130 58 114 64 Q 108 60 114 54 Z"></path>'
 				+ '<rect x="48" y="80" width="164" height="15" rx="7" style="fill:#e58f9a"></rect>'
 				+ '<rect x="48" y="149" width="164" height="15" rx="7" style="fill:#e58f9a"></rect>'
 				+ '<ellipse cx="130" cy="174" rx="52" ry="22" style="fill:#e88f9c;stroke:#c46f7c;stroke-width:1.5"></ellipse>'
+				+ '<ellipse class="health_anatomy_line" data-part="tonsil_left" cx="66" cy="122" rx="9" ry="13" style="fill:#e79aa8;opacity:1"></ellipse>'
+				+ '<ellipse class="health_anatomy_line" data-part="tonsil_right" cx="194" cy="122" rx="9" ry="13" style="fill:#e79aa8;opacity:1"></ellipse>'
+				+ '<circle cx="64" cy="118" r="1.3" style="fill:#b05a66"></circle>'
+				+ '<circle cx="68" cy="126" r="1.2" style="fill:#b05a66"></circle>'
+				+ '<circle cx="196" cy="118" r="1.3" style="fill:#b05a66"></circle>'
+				+ '<circle cx="192" cy="126" r="1.2" style="fill:#b05a66"></circle>'
 				+ teethArt
-				+ '<ellipse class="health_anatomy_line" data-part="tonsil_left" cx="104" cy="120" rx="9" ry="13" style="fill:#e79aa8;opacity:1"></ellipse>'
-				+ '<ellipse class="health_anatomy_line" data-part="tonsil_right" cx="156" cy="120" rx="9" ry="13" style="fill:#e79aa8;opacity:1"></ellipse>'
-				+ '<circle cx="102" cy="116" r="1.3" style="fill:#b05a66"></circle>'
-				+ '<circle cx="106" cy="124" r="1.2" style="fill:#b05a66"></circle>'
-				+ '<circle cx="158" cy="116" r="1.3" style="fill:#b05a66"></circle>'
-				+ '<circle cx="154" cy="124" r="1.2" style="fill:#b05a66"></circle>'
 				+ '<path style="fill:#c46f7c" d="M 130 80 Q 124 92 130 100 Q 136 92 130 80 Z"></path>';
 		},
 		parts: parts
@@ -1735,23 +1743,22 @@ function healthDetailEar(side) {
 				+ '<ellipse class="health_figure" cx="100" cy="218" rx="26" ry="18"></ellipse>'
 				// The cut-away inner ear sits medial to the canal: eardrum, middle
 				// ear cavity with ossicles, eustachian tube, cochlea and canals.
-				+ '<path class="health_anatomy_line" d="M 94 150 L 110 150"></path>'
-				+ '<path class="health_anatomy_cavity" d="M 114 136 Q 121 150 114 164 Q 108 150 114 136 Z"></path>'
-				+ '<ellipse class="health_anatomy_cavity" cx="139" cy="152" rx="17" ry="14"></ellipse>'
-				+ '<path class="health_anatomy_line" style="stroke-width:2.2" d="M 126 146 L 133 142 M 133 142 L 138 148 M 138 148 L 146 152 M 133 142 L 134 155"></path>'
-				+ '<circle class="health_feature" cx="126" cy="146" r="1.8"></circle>'
-				+ '<circle class="health_feature" cx="133" cy="142" r="1.8"></circle>'
-				+ '<circle class="health_feature" cx="138" cy="148" r="1.8"></circle>'
-				+ '<circle class="health_feature" cx="146" cy="152" r="1.8"></circle>'
-				+ '<path class="health_anatomy_cavity" d="M 128 165 Q 132 194 148 228 L 160 224 Q 145 191 142 163 Z"></path>'
-				+ '<path class="health_anatomy_line" style="stroke-width:2.4" d="M 156 152 L 159 150"></path>'
-				+ '<circle class="health_anatomy_soft" cx="168" cy="100" r="25"></circle>'
-				+ '<path class="health_anatomy_line" style="stroke-width:2.4" d="M 160 118 C 148 108 148 88 160 82 C 172 76 182 88 178 102"></path>'
-				+ '<path class="health_anatomy_line" style="stroke-width:2.4" d="M 162 118 C 160 102 166 86 178 86 C 190 86 192 102 182 112"></path>'
-				+ '<path class="health_anatomy_line" style="stroke-width:2.4" d="M 164 118 C 172 110 184 110 186 120 C 188 128 178 132 170 126"></path>'
-				+ '<path class="health_anatomy_line" style="stroke-width:2.4" d="M 169 132 L 168 120"></path>'
-				+ '<circle class="health_anatomy_cavity" cx="172" cy="148" r="16"></circle>'
-				+ '<path class="health_anatomy_line" style="stroke-width:2" d="M 173 148 C 178 144 182 150 178 155 C 172 161 162 158 161 149 C 160 138 170 131 180 136 C 190 142 190 156 181 162"></path>';
+				+ '<ellipse class="health_anatomy_cavity" cx="112" cy="148" rx="13" ry="11"></ellipse>'
+				+ '<path class="health_anatomy_line" d="M 94 150 L 106 149"></path>'
+				+ '<path class="health_anatomy_cavity" d="M 110 138 Q 116 149 110 160 Q 105 149 110 138 Z"></path>'
+				+ '<path class="health_anatomy_line" style="stroke-width:2.2" d="M 106 143 L 112 139 M 112 139 L 117 145 M 117 145 L 124 149 M 112 139 L 113 151"></path>'
+				+ '<circle class="health_feature" cx="106" cy="143" r="1.8"></circle>'
+				+ '<circle class="health_feature" cx="112" cy="139" r="1.8"></circle>'
+				+ '<circle class="health_feature" cx="117" cy="145" r="1.8"></circle>'
+				+ '<circle class="health_feature" cx="124" cy="149" r="1.8"></circle>'
+				+ '<circle class="health_anatomy_soft" cx="112" cy="116" r="19"></circle>'
+				+ '<path class="health_anatomy_line" style="stroke-width:2.4" d="M 104 126 C 96 116 98 100 108 96 C 118 92 124 102 120 112"></path>'
+				+ '<path class="health_anatomy_line" style="stroke-width:2.4" d="M 108 128 C 107 114 112 102 120 104 C 128 106 127 118 120 122"></path>'
+				+ '<path class="health_anatomy_line" style="stroke-width:2.4" d="M 104 128 C 112 122 122 124 122 132 C 122 138 114 140 109 134"></path>'
+				+ '<path class="health_anatomy_line" style="stroke-width:2.4" d="M 113 134 L 113 124"></path>'
+				+ '<circle class="health_anatomy_cavity" cx="120" cy="166" r="12"></circle>'
+				+ '<path class="health_anatomy_line" style="stroke-width:2" d="M 121 166 C 125 162 128 167 125 171 C 120 176 113 173 113 166 C 113 159 121 155 126 160 C 131 165 130 172 125 175"></path>'
+				+ '<path class="health_anatomy_cavity" d="M 110 178 Q 106 196 104 212 L 114 214 Q 117 196 118 180 Z"></path>';
 		},
 		parts: [
 			part('helix', 'Helix (outer rim)', 76, 110, 40, 82),
@@ -1761,11 +1768,11 @@ function healthDetailEar(side) {
 			part('tragus', 'Tragus', 66, 138, 13, 17),
 			part('ear_canal', 'Ear canal', 88, 150, 8, 10),
 			part('eardrum', 'Eardrum (tympanic membrane)', 113, 150, 9, 17),
-			part('middle_ear', 'Middle ear', 139, 152, 20, 16),
-			part('ossicles', 'Ossicles', 135, 149, 12, 9),
-			part('eustachian_tube', 'Eustachian tube', 145, 198, 18, 35),
-			part('cochlea', 'Cochlea', 172, 148, 18, 19),
-			part('semicircular_canals', 'Semicircular canals', 168, 101, 25, 25)
+			part('middle_ear', 'Middle ear', 112, 148, 15, 13),
+			part('ossicles', 'Ossicles', 113, 146, 12, 9),
+			part('eustachian_tube', 'Eustachian tube', 110, 196, 10, 22),
+			part('cochlea', 'Cochlea', 120, 166, 14, 14),
+			part('semicircular_canals', 'Semicircular canals', 112, 116, 21, 21)
 		]
 	};
 }
@@ -1827,7 +1834,7 @@ function healthDetailBrain() {
 		parent: 'head',
 		viewBox: '0 0 280 280',
 		art: function() {
-			return '<path class="health_figure" d="M 206 26 C 244 44 254 88 244 122 L 236 138 L 244 150 C 248 164 240 176 226 178 L 214 180 L 208 204 L 96 204 C 62 180 48 128 62 88 C 82 40 158 10 206 26 Z"></path>'
+			return '<path class="health_figure" d="M 206 26 C 244 44 254 88 244 122 L 236 138 L 244 150 C 248 164 240 176 226 178 L 214 180 L 208 204 L 158 204 L 158 242 L 122 242 L 122 204 L 96 204 C 62 180 48 128 62 88 C 82 40 158 10 206 26 Z"></path>'
 				+ '<path style="fill:#f4ead2;stroke:#b9a98a;stroke-width:2" d="M 206 40 C 236 56 244 92 234 120 L 224 136 L 210 142 L 96 142 C 72 122 66 88 78 68 C 96 38 158 26 206 40 Z"></path>'
 				+ '<circle cx="218" cy="108" r="5" style="fill:#2a3a33"></circle>'
 				+ '<path style="fill:none;stroke:#2a3a33;stroke-width:2;stroke-linecap:round" d="M 242 136 L 250 146 L 238 150"></path>'

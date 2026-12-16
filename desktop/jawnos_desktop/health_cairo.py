@@ -103,6 +103,10 @@ HEALTH_STYLE_MAP = {
         "fill:#fff3e4;stroke:#2a3a33;stroke-width:1.8;"
         "stroke-linejoin:round;stroke-linecap:round"
     ),
+    "health_anatomy_cavity": (
+        "fill:#f1e4cc;fill-opacity:0.55;stroke:#2a3a33;stroke-width:1.8;"
+        "opacity:0.85;stroke-linejoin:round;stroke-linecap:round"
+    ),
     "health_nerve_brain": (
         "fill:#f6df9f;stroke:#8a5f10;stroke-width:2;stroke-linejoin:round"
     ),
