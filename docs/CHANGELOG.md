@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-16
 
+- v0.1.6192 - downloads: the app release names 0.118.464 (jawnos-app-1462-0.118.464.apk)
 - v0.1.6191 - Strawbeery cartoon is her vector rig too
 - v0.1.6190 - Restore the vector cartoon cast as the Cartoon style
 - v0.1.6189 - downloads: the app release names 0.118.463 (jawnos-app-1461-0.118.463.apk)
