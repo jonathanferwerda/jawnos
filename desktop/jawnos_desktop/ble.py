@@ -417,8 +417,8 @@ if HAVE_BLUEZ:
             self.props = dict(props)
             dbus.service.Object.__init__(self, bus, self.PATH)
 
-        @dbus.service.method(DBUS_PROPS, in_signature="", out_signature="a{sv}")
-        def GetAll(self):
+        @dbus.service.method(DBUS_PROPS, in_signature="s", out_signature="a{sv}")
+        def GetAll(self, interface):
             return {
                 "Type": dbus.String(self.props["Type"]),
                 "LocalName": dbus.String(self.props["LocalName"]),
@@ -430,9 +430,9 @@ if HAVE_BLUEZ:
                 "Includes": dbus.Array(self.props["Includes"], signature="s"),
             }
 
-        @dbus.service.method(DBUS_PROPS, in_signature="s", out_signature="v")
-        def Get(self, name):
-            return self.GetAll().get(name)
+        @dbus.service.method(DBUS_PROPS, in_signature="ss", out_signature="v")
+        def Get(self, interface, name):
+            return self.GetAll(interface).get(name)
 
         @dbus.service.method(ADV_IFACE, in_signature="", out_signature="")
         def Release(self):
