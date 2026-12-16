@@ -7,6 +7,14 @@ Read this when a question is about the data model, the journal, maps or chat.
 `sync_cursors`, `sync_jobs`, `sync_snapshots`, `staged_appointments`. Guide turns: `guide_turn` (one row per answer, house-wide, with verdict and outcome). Evaluation reports: `evaluation_history` (one row per successful report or migrated headline; the body and the latest `evaluation_snapshot` setting are sealed with the house key). Every synced table carries `ost`
 and `server_time` or the rail skips it. Schema: `database/schema.sql`; deep notes: `docs/AGENTS-notes.md`.
 
+**Rotation rows are per machine.** `__president/rotation_pending`, `rotation_progress` and
+`rotation_last` are in `@house_local_settings` (`lib/JawnOS/Domain/Backup.pm`), so neither the
+durable sync digest nor the merge moves them: every machine re-seals its own sealed files. Do not
+put them back on a house row (`device = 'all'`). Sharing the marker let a peer hand a finished
+rotation back, and each boot restarted a walk over every sealed file (2026-12-16, table: 3528
+files decrypted and shredded to re-seal none). `rotation_marker_stale`, which compares an old
+marker with `rotation_last`, is the second guard.
+
 **Daily appointment rollup.** `appointments_daily` is one derived row per house-zone `day`
 (YYYY-MM-DD in `clock_zone_house`, not the box's UTC day), `app` and `type`: `count` counts every
 plausible appointment row that day, and `total_ms` sums `max(0, stop_timestamp - timestamp)` over

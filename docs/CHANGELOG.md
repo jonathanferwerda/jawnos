@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-16
 
+- v0.1.6244 - docs: the rotation rows are per machine
 - v0.1.6243 - LoRa bench: a run counts the frames it refused, not just the ones it sent
 - v0.1.6242 - downloads: the app release names 0.118.489 (jawnos-app-1487-0.118.489.apk)
 - v0.1.6241 - rotation: the marker, its cursor and its record are per machine
