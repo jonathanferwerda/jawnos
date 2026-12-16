@@ -81,8 +81,10 @@
 }
 #health .health_stage {
 	position: relative;
-	flex: 1 1 auto;
-	min-height: 180px;
+	/* The figure is the map, so it gets the height: the stage takes the
+	   largest share of the column and never shrinks under the top chips. */
+	flex: 5 1 0;
+	min-height: 300px;
 	overflow: hidden;
 	border-radius: 10px;
 }
@@ -182,15 +184,19 @@
 	position: relative;
 	z-index: 2;
 	display: block;
+	/* The view chips stay along the top of the stage; the figure starts
+	   below them, so they overlay the scene, never the head. The canvas
+	   below carries the same top offset, so paint and hit zones align. */
+	margin-top: 40px;
 	width: 100%;
-	height: 100%;
+	height: calc(100% - 40px);
 }
 /* The body figure is painted on a sibling canvas by health_canvas.js; the
    SVG stays the layout anchor and keeps only its transparent hit ellipses on
    top. With the canvas absent or failed the SVG art stays visible as before. */
 #health #health_body_canvas {
 	position: absolute;
-	inset: 0;
+	top: 40px; left: 0; right: 0; bottom: 0;
 	z-index: 1;
 	display: block;
 	width: 100%;
@@ -288,8 +294,8 @@
 	pointer-events: none;
 }
 #health .health_panel {
-	flex: 0 0 auto;
-	max-height: 38%;
+	flex: 0 1 auto;
+	max-height: 30%;
 	overflow-y: auto;
 	padding: 2px 4px 8px 4px;
 }
@@ -443,13 +449,20 @@
 #health .health_symptom_more .health_chip { font-size: 12px; padding: 2px 8px; }
 #health .health_symptom_more .health_chip_on { background: rgba(43,102,102,0.22); }
 #health .health_symptom_label { font-size: 11px; opacity: 0.7; margin: 5px 0 2px 0; }
-#health .health_feel_thread { margin: 2px 0 4px 0; display: flex; flex-direction: column; gap: 6px; flex: 0 1 auto; min-height: 132px; max-height: 46vh; overflow-y: auto; padding: 7px 9px; border: 1px solid var(--line, rgba(0,0,0,0.3)); border-radius: 10px; background: var(--panel-2); }
+#health .health_feel_thread { margin: 2px 0 4px 0; display: flex; flex-direction: column; gap: 6px; flex: 0 1 auto; min-height: 96px; max-height: 26vh; overflow-y: auto; padding: 7px 9px; border: 1px solid var(--line, rgba(0,0,0,0.3)); border-radius: 10px; background: var(--panel-2); }
 #health .health_feel_thread[hidden] { display: none; }
 #health .health_feel_tools { display: flex; flex-wrap: wrap; gap: 6px; }
 #health .health_feel_tools[hidden] { display: none; }
 #health .health_feel_turn { font-size: 13px; padding: 4px 8px; border-radius: 8px; background: rgba(43,102,102,0.10); }
 #health .health_feel_turn.health_feel_person { background: rgba(43,102,102,0.22); align-self: flex-end; }
 #health .health_feel_answers { display: flex; flex-wrap: wrap; gap: 4px; }
+/* The doctor conversation sits under the figure, in its own labelled
+   section, so talking never shrinks the body. The prompt stays at the top. */
+#health .health_doctor { flex: 0 1 auto; min-height: 0; display: flex; flex-direction: column; }
+#health .health_doctor_head { display: flex; align-items: center; gap: 6px; }
+#health .health_doctor_name { font-size: 13px; font-weight: 600; margin-right: auto; }
+#health .health_details > summary { cursor: var(--jawnos-cursor-pointer, pointer); font-size: 13px; font-weight: 600; padding: 4px 0; }
+#health .health_more_kinds[hidden] { display: none; }
 #health .health_profile { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; align-items: end; margin: 4px 0 2px 0; }
 #health .health_profile_field { display: flex; flex-direction: column; gap: 2px; font-size: 12px; }
 #health .health_profile_field span { opacity: 0.75; }
@@ -467,16 +480,10 @@
 	<div class="health_bar" role="tablist">
 		<button type="button" class="health_pill health_pill_on" data-pill="now" role="tab"><%= &subs::ui('Now') %></button>
 		<button type="button" class="health_pill" data-pill="history" role="tab"><%= &subs::ui('History') %></button>
-		<button type="button" class="health_pill" data-pill="designate" role="tab"><%= &subs::ui('Designate') %></button>
-		<button type="button" class="health_pill" data-pill="wardrobe" role="tab"><%= &subs::ui('Wardrobe') %></button>
-		<button type="button" class="health_pill" data-pill="appointments" role="tab"><%= &subs::ui('Appointments') %></button>
+		<button type="button" class="health_pill" data-pill="designate" role="tab"><%= &subs::ui('Add') %></button>
+		<button type="button" class="health_pill" data-pill="wardrobe" role="tab"><%= &subs::ui('Clothes') %></button>
+		<button type="button" class="health_pill" data-pill="appointments" role="tab"><%= &subs::ui('Plans') %></button>
 		<button type="button" class="health_pill" data-pill="mood" role="tab"><%= &subs::ui('Mood') %></button>
-	</div>
-	<div id="health_feel_thread" class="health_feel_thread" hidden></div>
-	<div class="health_note" id="health_feel_note" role="status" aria-live="polite"></div>
-	<div class="health_feel_tools" id="health_feel_tools" hidden>
-		<button type="button" class="health_chip" id="health_feel_hide"><%= &subs::ui('Hide conversation') %></button>
-		<button type="button" class="health_chip" id="health_feel_clear"><%= &subs::ui('Clear conversation') %></button>
 	</div>
 	<div class="health_bar health_subject_bar">
 		<label class="health_subject_label" for="health_subject"><%= &subs::ui('How are you feeling?') %></label>
@@ -513,10 +520,19 @@
 		<div class="health_zone_hint" id="health_zone_hint"></div>
 		<div id="health_symptom_picker" class="health_symptom_picker" hidden role="dialog" aria-label="<%= &subs::ui('What is it like?') %>"></div>
 	</div>
+	<div class="health_doctor">
+		<div class="health_doctor_head">
+			<span class="health_doctor_name"><%= &subs::ui('Doctor') %></span>
+			<div class="health_feel_tools" id="health_feel_tools" hidden>
+				<button type="button" class="health_chip" id="health_feel_hide"><%= &subs::ui('Hide conversation') %></button>
+				<button type="button" class="health_chip" id="health_feel_clear"><%= &subs::ui('Clear conversation') %></button>
+			</div>
+		</div>
+		<div id="health_feel_thread" class="health_feel_thread" hidden role="log" aria-label="<%= &subs::ui('Doctor conversation') %>"></div>
+		<div class="health_note" id="health_feel_note" role="status" aria-live="polite"></div>
+	</div>
 	<div id="health_now" class="health_panel">
-		<div class="health_note"><%= &subs::ui('Feeling now') %></div>
 		<div id="health_now_feelings" class="health_list"></div>
-		<div class="health_note"><%= &subs::ui('What you are feeling now.') %></div>
 		<div id="health_now_list" class="health_list"></div>
 		<div class="health_note"><%= &subs::ui('Wearing now') %></div>
 		<div id="health_now_worn" class="health_list"></div>
@@ -536,12 +552,11 @@
 	<div id="health_designate" class="health_panel" hidden>
 		<div class="health_note"><%= &subs::ui('Choose what it is, then tap where you feel it.') %></div>
 		<div class="health_chips" id="health_kinds"></div>
-		<div class="health_note"><%= &subs::ui('Appointment') %></div>
 		<input type="search" id="health_search" class="health_search" autocomplete="off"
 			placeholder="<%= &subs::ui('Search appointments, or type a new one and press Enter') %>">
 		<div id="health_search_results" class="health_search_results"></div>
-		<div class="health_note" id="health_search_hint"><%= &subs::ui('Search every app. Press Enter on a miss to create the appointment.') %></div>
-		<div class="health_note"><%= &subs::ui('Body') %></div>
+		<details class="health_details">
+		<summary><%= &subs::ui('Body size') %></summary>
 		<div class="health_profile" id="health_profile">
 			<div class="health_profile_source" id="health_profile_source"><%= $health_note %></div>
 			<label class="health_profile_field"><span><%= &subs::ui('Sex') %></span>
@@ -571,12 +586,15 @@
 			</label>
 			<button type="button" class="health_action" id="health_profile_save"><%= &subs::ui('Save body') %></button>
 		</div>
+		</details>
 		<div class="health_actions">
 			<button type="button" class="health_action" id="health_record"><%= &subs::ui('Record') %></button>
 		</div>
 	</div>
 	<div id="health_wardrobe" class="health_panel" hidden>
-		<div class="health_note"><%= &subs::ui('Each garment keeps how often it is worn and the days it was worn, so its lifespan is a count rather than a guess.') %></div>
+		<div class="health_note"><%= &subs::ui('Tap Wear to put a garment on the figure.') %></div>
+		<details class="health_details">
+		<summary><%= &subs::ui('Add a garment') %></summary>
 		<div class="health_wardrobe_new">
 			<label class="health_field"><span><%= &subs::ui('Name') %></span>
 				<input type="text" id="health_wardrobe_name" maxlength="80" placeholder="<%= &subs::ui('Grey sweater') %>">
@@ -608,10 +626,10 @@
 			</label>
 			<button type="button" class="health_action" id="health_wardrobe_add"><%= &subs::ui('Add garment') %></button>
 		</div>
+		</details>
 		<div id="health_wardrobe_list" class="health_list"></div>
 	</div>
 	<div id="health_appointments" class="health_panel" hidden>
-		<div class="health_note"><%= &subs::ui('Your appointments for the next ninety days. Private ones appear only while the private grant is live.') %></div>
 		<div class="health_note" id="health_assign_hint"></div>
 		<div id="health_appointments_list" class="health_list"></div>
 	</div>
@@ -630,7 +648,8 @@
 <% } %>
 		<div class="health_note" id="health_mood_summary" data-reading="health.mood"></div>
 		<div class="health_mood_chart" id="health_mood_chart"></div>
-		<div class="health_note"><%= &subs::ui('Your voice energy over the last week on a day axis, with a daily average. The words you logged say what you felt and how pleasant; the voice says only how loud and how quick.') %></div>
+		<details class="health_details">
+		<summary><%= &subs::ui('Mood settings') %></summary>
 		<div class="health_source_pick">
 			<label for="health_prosody_sources"><%= &subs::ui('Which sounds the Mood chart may keep') %></label>
 			<select multiple id="health_prosody_sources">
@@ -684,6 +703,7 @@
 				<option value="native"<%= (($dictate_mic || '') eq 'native') ? ' selected' : '' %>><%= &subs::ui('This device\'s own recorder') %></option>
 			</select>
 		</div>
+		</details>
 	</div>
 		<script type="application/json" id="health_experiences"><%== encode_json($experiences) %></script>
 		<script type="application/json" id="health_zone_symptoms"><%== encode_json($health_zone_symptoms || { zones => {}, parts => {} }) %></script>

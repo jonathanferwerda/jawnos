@@ -161,7 +161,7 @@ like($health_js, qr/healthFeelWeek/, 'from the Mood chart facts');
 # --- the page carries the stage and the list --------------------------------
 like($template, qr/--env-sky/, 'the scene reads the environment palette');
 like($template, qr/id="health_now_feelings"/, 'Now carries the feeling list');
-like($template, qr/Feeling now/, 'and names it');
+unlike($template, qr/>Feeling now</, 'the Now list needs no duplicate paragraph heading');
 like($template, qr/class="health_scene_art"/, 'the stage has a painted backdrop layer');
 like($template, qr/\.health_scene\[data-art="1"\]/, 'the synthetic scene parts hide when the painting is shown');
 like($template, qr/class="health_scene_prop health_scene_prop_left"/, 'the stage has an edge prop');

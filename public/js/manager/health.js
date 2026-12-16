@@ -20,6 +20,13 @@ $(document).on('click', '#health_toggle', function() {
 // kept in healthWindows under that window's `.wind` id.
 var healthExperiences = [];
 var healthClothing = [];
+// Plain everyday clothes the figure wears whenever no garment is worn, so
+// the self image is dressed by default. Drawing only: no wardrobe article
+// is marked worn and no wear is counted for them.
+var healthEverydayClothing = ['shirt', 'trousers', 'socks', 'shoes'];
+function healthDrawnClothing() {
+	return (healthClothing && healthClothing.length) ? healthClothing : healthEverydayClothing.slice();
+}
 var healthWardrobe = { articles: [], worn: [] };
 var healthAppointmentMarkers = [];
 var healthProsody = [];
@@ -2748,7 +2755,7 @@ function healthDrawFigure(win) {
 		var g = healthGeom(profile);
 		var anchors = healthZoneAnchors(g, st.healthView);
 		svg.attr('viewBox', '0 0 220 460');
-		svg.html(healthFigure(profile, st.healthView, healthClothing, undefined, st.healthLayer));
+		svg.html(healthFigure(profile, st.healthView, healthDrawnClothing(), undefined, st.healthLayer));
 		var art = svg.find('.health_art');
 		$.each(glow, function(i, e) {
 			var a = anchors[e.zone];
@@ -3006,7 +3013,7 @@ function healthRenderNow(win) {
 	if (!list.length) { return; }
 	var nowRows = $.grep(healthExperiences || [], function(e) { return !(e && e.historical); });
 	if (!nowRows.length) {
-		list.html('<div class="health_note">' + healthT('Nothing recorded. Use Designate to add what you feel.') + '</div>');
+		list.html('<div class="health_note">' + healthT('Nothing recorded yet. Tap the body, or type above.') + '</div>');
 	} else {
 		var html = '';
 		$.each(healthExperiences, function(i, e) {
@@ -3022,7 +3029,7 @@ function healthRenderNow(win) {
 			if (a && a.active) { acts.push(a); }
 		});
 		if (!acts.length) {
-			worn.html('<div class="health_note">' + healthT('Nothing worn. Use Wardrobe to put a garment on the outline.') + '</div>');
+			worn.html('<div class="health_note">' + healthT('Everyday clothes.') + '</div>');
 		} else {
 			var whtml = '';
 			$.each(acts, function(i, a) { whtml += healthWornRow(a); });
@@ -3293,6 +3300,8 @@ function healthRenderHistory(win) {
 	list.html(html);
 }
 
+var healthCommonKinds = ['pain', 'headache', 'sore_throat', 'cold', 'flu', 'fever', 'swelling', 'fatigue'];
+
 function healthRenderDesignate(win) {
 	if (win === undefined || win === null) {
 		var all = $('.wind[app="health"]');
@@ -3306,15 +3315,33 @@ function healthRenderDesignate(win) {
 	if (box.data('health_built')) {
 		box.find('.health_chip').removeClass('health_chip_on')
 			.filter('[data-kind="' + st.healthDraftKind + '"]').addClass('health_chip_on');
+		if ($.inArray(st.healthDraftKind, healthCommonKinds) < 0) {
+			box.find('.health_more_kinds').removeAttr('hidden');
+			box.find('[data-more-kinds]').attr('hidden', 'hidden');
+		}
 		return;
 	}
-	var html = '';
-	$.each(healthKindOrder, function(i, key) {
-		html += '<button type="button" class="health_chip' + (key === st.healthDraftKind ? ' health_chip_on' : '')
+	var chip = function(key) {
+		return '<button type="button" class="health_chip' + (key === st.healthDraftKind ? ' health_chip_on' : '')
 			+ '" data-kind="' + key + '">' + healthT(healthKind[key].label) + '</button>';
+	};
+	var html = '';
+	$.each(healthCommonKinds, function(i, key) { html += chip(key); });
+	html += '<button type="button" class="health_chip" data-more-kinds="1">' + healthT('More kinds') + '</button>';
+	html += '<span class="health_more_kinds" hidden>';
+	$.each(healthKindOrder, function(i, key) {
+		if ($.inArray(key, healthCommonKinds) >= 0) { return; }
+		html += chip(key);
 	});
+	html += '</span>';
 	box.html(html).data('health_built', 1);
 }
+
+$(document).on('click', '#health [data-more-kinds]', function() {
+	var box = $(this).closest('#health_kinds');
+	box.find('.health_more_kinds').removeAttr('hidden');
+	$(this).attr('hidden', 'hidden');
+});
 
 function healthSyncViewChips(win) {
 	var w = healthWind(win);

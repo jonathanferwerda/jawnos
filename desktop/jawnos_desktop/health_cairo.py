@@ -1237,7 +1237,7 @@ def render_surface(profile=None, state=None, width=VIEW_W, height=VIEW_H):
         if layer is None:
             layer = state.get("healthLayer", "skin")
         svg_text = figure_svg(
-            profile or {}, view=view, clothing=clothing or [],
+            profile or {}, view=view, clothing=clothing or ["shirt", "trousers", "socks", "shoes"],
             glow=state.get("glow"), markers=state.get("markers"),
             gaze=state.get("gaze") or state.get("look"), layer=layer)
     render_state = dict(state)

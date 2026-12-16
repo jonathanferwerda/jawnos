@@ -164,7 +164,7 @@ like($topics, qr/\$topic\{'health'\}\s*=/, 'the help topic exists');
 like($topics, qr/title => 'Health'/, 'the help topic is named Health');
 like($topics, qr/category => 'apps', app => 'health'/, 'the topic is filed as the Health app');
 like($topics, qr/Read my mood from[\s\S]*The Guide reads a feeling/, 'the topic names the Guide mood switch');
-like($topics, qr/'Wardrobe'/, 'the help names the Wardrobe pill');
+like($topics, qr/'Clothes'/, 'the help names the Clothes pill');
 ok(-e "$root/templates/apps/health.html.ep", 'the named template exists');
 
 # --- the feeling record and the person picker --------------------------------
@@ -348,7 +348,7 @@ like($js_source, qr/^function healthSkeletonArt\b/m, 'the whole-body skeleton is
 like($js_source, qr/healthRememberedChoice\('jawnos_health_layer'/, 'the body layer is read back from memory');
 like($js_source, qr/healthRememberChoice\('jawnos_health_layer'/, 'and saved under the health layer key');
 like($js_source, qr/^function healthSyncLayerChips\b/m, 'the layer chips stay in sync with the window');
-like($js_source, qr/healthFigure\(profile, st\.healthView, healthClothing, undefined, st\.healthLayer\)/,
+like($js_source, qr/healthFigure\(profile, st\.healthView, healthDrawnClothing\(\), undefined, st\.healthLayer\)/,
 	'the whole-body draw passes the layer through');
 like($template, qr/data-layer="skin"/, 'the body map offers a skin layer chip');
 like($template, qr/data-layer="skeleton"/, 'and a skeleton layer chip');
@@ -517,9 +517,25 @@ like($template, qr/id="health_checkin"/, 'the page embeds the check-in questions
 like($template, qr/id="health_feel_thread"/, 'the prompt has a conversation area');
 my $thread_at = index($template, 'id="health_feel_thread"');
 my $input_at = index($template, 'id="health_feel_text"');
-ok($thread_at >= 0 && $input_at > $thread_at, 'the input sits under the conversation');
+ok($thread_at >= 0 && $input_at >= 0 && $input_at < $thread_at, 'the prompt sits at the top and the doctor conversation under the figure');
+like($template, qr/id="health_feel_thread"[^>]*role="log"/, 'the doctor conversation is a labelled log');
+like($template, qr/health_doctor_name/, 'the conversation has its own Doctor heading');
+like($template, qr/\.health_stage \{[^}]*flex: 5 1 0/s, 'the stage takes the largest share so the figure is tall');
+like($template, qr/#health_body \{[^}]*margin-top: 40px/s, 'the figure starts below the top view chips');
+like($template, qr/#health_body_canvas \{[^}]*top: 40px/s, 'and the canvas carries the same offset');
+like($template, qr/<details class="health_details">/, 'secondary panels fold away behind details');
+like($template, qr/subs::ui\('Body size'\)/, 'the body measurements fold under Body size');
+like($template, qr/subs::ui\('Add a garment'\)/, 'the add-garment form folds away');
+like($template, qr/subs::ui\('Mood settings'\)/, 'the mood settings fold away');
+unlike($template, qr/What you are feeling now\./, 'the duplicate Now paragraph is gone');
+unlike($template, qr/Each garment keeps how often/, 'the long wardrobe paragraph is gone');
+like($js_source, qr/healthEverydayClothing = \['shirt', 'trousers', 'socks', 'shoes'\]/, 'the figure wears everyday clothes by default');
+like($js_source, qr/function healthDrawnClothing\b/, 'the drawn clothes fall back to everyday clothes');
+like($js_source, qr/healthFigure\(profile, st\.healthView, healthDrawnClothing\(\)/, 'the whole-body draw uses the dressed fallback');
+like($js_source, qr/healthCommonKinds/, 'only the common ailments show first');
+like($js_source, qr/data-more-kinds/, 'the rest sit behind More kinds');
 like($template, qr/id="health_feel_text"[^>]*enterkeyhint="done"/, 'the feeling input asks the keyboard for a done key');
-like($template, qr/\.health_feel_thread \{[^}]*min-height: 132px/s, 'the conversation keeps a visible floor');
+like($template, qr/\.health_feel_thread \{[^}]*min-height: 96px/s, 'the conversation keeps a visible floor');
 like($js_source, qr/\$\(document\)\.on\('keydown', '#health_feel_text'/, 'Enter is handled on the feeling input');
 like($js_source, qr/e\.key !== 'Enter' && e\.which !== 13/, 'only Enter records the line');
 like($template, qr/id="health_feel_hide"/, 'the conversation can fold');

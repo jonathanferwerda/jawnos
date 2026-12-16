@@ -59,6 +59,15 @@ class HealthCairoTest(unittest.TestCase):
         svg = health_cairo.figure_svg({"sex": "female", "age": 70})
         self.assertIn('fill="#b9b9b4"', svg)
 
+    def test_default_clothes(self):
+        # render_surface with nothing worn dresses the figure in everyday
+        # clothes, unlike the bare figure_svg level which stays bare.
+        dressed = health_cairo.render_surface(self.PROFILE, {"clothing": []}, 220, 460)
+        bare = health_cairo.render_surface(self.PROFILE, {"clothing": ["sweater", "trousers", "shoes", "glasses", "hat"]}, 220, 460)
+        self.assertNotEqual(pixels(dressed)[2], pixels(bare)[2])
+        svg = health_cairo.figure_svg(self.PROFILE, clothing=[])
+        self.assertNotIn("health_wear", svg)
+
     def test_clothing_draws(self):
         bare = health_cairo.render_surface(self.PROFILE, {"clothing": []}, 220, 460)
         dressed = health_cairo.render_surface(

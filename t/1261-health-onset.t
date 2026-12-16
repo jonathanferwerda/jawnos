@@ -172,7 +172,7 @@ my $js = read_file("$root/public/js/manager/health.js");
 my $appointments_js = read_file("$root/public/js/manager/health_appointments.js");
 my $thread_at = index($template, 'id="health_feel_thread"');
 my $input_at = index($template, 'id="health_feel_text"');
-ok($thread_at >= 0 && $input_at > $thread_at, 'the input sits under the conversation');
+ok($thread_at >= 0 && $input_at >= 0 && $input_at < $thread_at, 'the prompt sits at the top, the doctor conversation under the figure');
 like($template, qr/id="health_feel_hide"/, 'the page offers Hide conversation');
 like($template, qr/id="health_feel_clear"/, 'the page offers Clear conversation');
 like($js, qr/function healthEnsureViewForZone\b/, 'a new symptom turns the body to its side');

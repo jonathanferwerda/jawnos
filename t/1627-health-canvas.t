@@ -104,7 +104,7 @@ like($health, qr/^function healthDetailSkin\(\)/m, 'the skin cross-section close
 like($health, qr/^function healthFigureLayer\(layer\)/m, 'the whole-body figure has a skin/skeleton layer helper');
 like($health, qr/^function healthSkeletonArt\(g, view, gaze\)/m, 'and draws a whole-body skeleton');
 like($health, qr/healthRememberedChoice\('jawnos_health_layer'/, 'the layer choice is remembered');
-like($health, qr/healthFigure\(profile, st\.healthView, healthClothing, undefined, st\.healthLayer\)/,
+like($health, qr/healthFigure\(profile, st\.healthView, healthDrawnClothing\(\), undefined, st\.healthLayer\)/,
 	'the whole-body draw passes the layer through');
 
 like($page, qr/id="health_body_canvas"/, 'the template carries the sibling canvas');
