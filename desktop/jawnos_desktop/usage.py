@@ -26,6 +26,7 @@ The helpers at the top (``get_workspaces``, ``get_tree``, ``focused_container``,
 import argparse
 import collections
 import datetime
+import hashlib
 import http.cookiejar
 import json
 import logging
@@ -57,6 +58,7 @@ MAX_PENDING = 1000
 SITE_PROBE_TTL_MS = 60_000
 X11_POLL_SECONDS = 1.0
 X11_XPROP_TIMEOUT = 2.0
+RESTART_EXIT = 2
 
 # A browser's focused window is the only outside program whose current page can
 # be read reliably: its accessible tree carries the address bar. Keying on the
@@ -360,6 +362,39 @@ def resolve_source(requested="auto"):
     return ""
 
 
+def code_stamp(jawn_dir, files=None):
+    """A stamp for the files whose change should restart this watcher.
+
+    The watcher is a long-lived login process, so a pull or a peer sync that
+    replaces usage.py, sites.py, the Linux reader or VERSION would otherwise
+    leave the old code running until the next login. The contents are hashed,
+    not mtimes, so a pure touch or a same-size rewrite still moves the stamp.
+    """
+    if files is None:
+        here = os.path.dirname(os.path.abspath(__file__))
+        files = [
+            os.path.join(here, "usage.py"),
+            os.path.join(here, "sites.py"),
+            os.path.join(jawn_dir or "", "VERSION"),
+            os.path.join(jawn_dir or "", "scripts", "accessibility_linux.pl"),
+        ]
+    digest = hashlib.sha1()
+    for path in files:
+        digest.update(path.encode("utf-8", "replace"))
+        digest.update(b"\0")
+        try:
+            with open(path, "rb") as fh:
+                while True:
+                    chunk = fh.read(65536)
+                    if not chunk:
+                        break
+                    digest.update(chunk)
+        except OSError:
+            digest.update(b"missing")
+        digest.update(b"\0")
+    return "src-" + digest.hexdigest()
+
+
 def probe_active_site(jawn_dir, key, title, timeout=3.0, runner=None):
     """Read the focused browser's URL through the AT-SPI helper, or None.
 
@@ -648,7 +683,7 @@ class FocusWatcher:
 
     def __init__(self, client=None, flush_seconds=FLUSH_SECONDS, dry_run=False,
                  logger=None, site_probe=None, site_ttl_ms=SITE_PROBE_TTL_MS,
-                 source="sway"):
+                 source="sway", code_stamp=None):
         self.client = client
         self.flush_seconds = max(5, int(flush_seconds or FLUSH_SECONDS))
         self.dry_run = dry_run
@@ -656,6 +691,9 @@ class FocusWatcher:
         self.stop = threading.Event()
         self.source = "x11" if source == "x11" else "sway"
         self.source_name = "x11" if self.source == "x11" else SOURCE
+        self.code_stamp = code_stamp
+        self.restart_requested = False
+        self._start_stamp = self._read_code_stamp()
         self._lock = threading.RLock()
         self._queue = collections.deque()
         self._current = None
@@ -665,6 +703,30 @@ class FocusWatcher:
         self._probe_cache = {}
 
     # ---- state ----
+
+    def _read_code_stamp(self):
+        if not self.code_stamp:
+            return None
+        try:
+            return self.code_stamp()
+        except Exception as exc:
+            self.log.debug("could not read the watcher code stamp: %s", exc)
+            return None
+
+    def _check_restart(self):
+        """Ask for a re-exec when the watcher's own code or VERSION moved."""
+        if not self.code_stamp or self._start_stamp is None:
+            return False
+        if core.git_update_in_progress():
+            # The pull is still writing the tree; wait for the marker to clear.
+            return False
+        current = self._read_code_stamp()
+        if current is None or current == self._start_stamp:
+            return False
+        self.log.info("watcher source changed; restarting with the new tree")
+        self.restart_requested = True
+        self.stop.set()
+        return True
 
     def _slice_locked(self, emit, current, start, end):
         start = int(start)
@@ -921,6 +983,8 @@ class FocusWatcher:
                 if stamp - last_flush >= self.flush_seconds:
                     self.flush(roll=True)
                     last_flush = stamp
+                    if self._check_restart():
+                        break
                 if stamp - last_poll >= 5.0:
                     self.poll_state()
                     last_poll = stamp
@@ -928,7 +992,7 @@ class FocusWatcher:
             with self._lock:
                 self._close_locked()
             self.flush()
-        return 0
+        return RESTART_EXIT if self.restart_requested else 0
 
     def _run_x11(self):
         """Poll the X server's active window; X has no focus event we can hear."""
@@ -950,6 +1014,8 @@ class FocusWatcher:
                 if stamp - last_flush >= self.flush_seconds:
                     self.flush(roll=True)
                     last_flush = stamp
+                    if self._check_restart():
+                        break
                 if stamp - last_poll >= X11_POLL_SECONDS:
                     self.poll_state()
                     last_poll = stamp
@@ -957,7 +1023,7 @@ class FocusWatcher:
             with self._lock:
                 self._close_locked()
             self.flush()
-        return 0
+        return RESTART_EXIT if self.restart_requested else 0
 
 
 # --------------------------------------------------------------------------
@@ -1033,7 +1099,8 @@ def main(argv=None):
             jawn_dir, key, title, timeout=args.site_timeout)
     watcher = FocusWatcher(client, flush_seconds=args.flush_seconds,
                            dry_run=args.dry_run, site_probe=site_probe,
-                           source=source)
+                           source=source,
+                           code_stamp=lambda: code_stamp(jawn_dir))
 
     def _stop(signum=None, frame=None):
         watcher.stop.set()
@@ -1046,10 +1113,25 @@ def main(argv=None):
         pass
 
     try:
-        return watcher.run()
+        code = watcher.run()
     finally:
         if lock is not None:
             try:
                 lock.close()
             except OSError:
                 pass
+    if code == RESTART_EXIT:
+        # Re-exec after the old process has flushed and released its lock, so
+        # the new tree's code runs without waiting for the next login.
+        script = os.path.join(DESKTOP_DIR, "jawnos-usage")
+        argv = [sys.executable]
+        if os.path.exists(script):
+            argv.append(script)
+            argv.extend(sys.argv[1:])
+        else:
+            argv.extend(sys.argv)
+        try:
+            os.execv(sys.executable, argv)
+        except OSError as exc:
+            LOG.error("could not restart the watcher: %s", exc)
+    return code

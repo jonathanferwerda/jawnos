@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-16
 
+- v0.1.6228 - desktop: app/site time watcher restarts itself on a version change
 - v0.1.6226 - desktop: autostart the app/site time watcher on X11
 - v0.1.6225 - downloads: the app release names 0.118.487 (jawnos-app-1485-0.118.487.apk)
 - v0.1.6224 - tests: follow the registry to 179 app actions and 100 guide tools

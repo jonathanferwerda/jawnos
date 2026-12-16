@@ -55,6 +55,10 @@ like($usage, qr/WM_CLASS/, 'and the window class');
 like($usage, qr/xprop/, 'using xprop');
 like($usage, qr/^def resolve_source/m, 'it chooses Sway or X11');
 like($usage, qr/--source/, 'and the source can be forced');
+like($usage, qr/^def code_stamp/m, 'it stamps the files it runs');
+like($usage, qr/def _check_restart/, 'and checks the stamp after a flush');
+like($usage, qr/RESTART_EXIT/, 'asking main for a re-exec');
+like($usage, qr/os\.execv/, 'which main performs');
 
 # --- the helper --------------------------------------------------------------
 like($helper, qr/'active'\s*=>\s*\\\$opt_active/, 'the helper accepts --active');
@@ -72,5 +76,7 @@ like($contract, qr/_NET_ACTIVE_WINDOW/, 'the contract explains the X11 read');
 like($readme, qr/App and site time/, 'the desktop README has an app/site time section');
 like($readme, qr/jawnos-usage.*--source|--source auto/s, 'and documents the source choice');
 like($readme, qr/xprop/, 'and the X11 reader');
+like($readme, qr/re-execs itself/, 'and its self-restart on a new tree');
+like($contract, qr/re-execs itself/, 'the contract records the self-restart too');
 
 done_testing();

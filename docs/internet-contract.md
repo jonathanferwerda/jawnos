@@ -93,7 +93,10 @@ span per registrable domain, so moving page-to-page on the same site is one
 visit, exactly like the native Browse window. A private window, a paused or
 disabled accessibility config, a blocked package and a redacted field all
 produce no site row. The existing domain -> app map (section 7) then keeps the
-mapped appointment running; no new mapping path is introduced here.
+mapped appointment running; no new mapping path is introduced here. The watcher
+hashes its own source, the Linux reader and `VERSION` after each flush and
+re-execs itself when one moves, so a pull or version bump is picked up without a
+new login.
 
 ## 4. Measuring a live page
 

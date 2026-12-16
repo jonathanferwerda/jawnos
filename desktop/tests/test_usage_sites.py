@@ -12,6 +12,7 @@ import json
 import os
 import subprocess
 import sys
+import tempfile
 import unittest
 from unittest import mock
 
@@ -339,6 +340,52 @@ class X11WatcherTests(unittest.TestCase):
         app = [r for r in watcher._queue if r["kind"] == "app"]
         self.assertEqual(app[0]["source"], "x11")
         self.assertEqual(app[0]["title"], "Example - Firefox")
+
+
+class CodeStampTests(unittest.TestCase):
+    def test_stamp_moves_with_content(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "usage.py")
+            with open(path, "w", encoding="utf-8") as fh:
+                fh.write("one")
+            first = usage.code_stamp("/none", files=[path])
+            with open(path, "w", encoding="utf-8") as fh:
+                fh.write("two")
+            second = usage.code_stamp("/none", files=[path])
+        self.assertNotEqual(first, second)
+
+    def test_a_missing_file_is_stable(self):
+        missing = ["/no/such/watcher-file"]
+        self.assertEqual(usage.code_stamp("/none", files=missing),
+                         usage.code_stamp("/none", files=missing))
+
+
+class SelfRestartTests(unittest.TestCase):
+    def test_a_changed_stamp_asks_for_a_restart(self):
+        stamps = iter(["one", "one", "two"])
+        watcher = usage.FocusWatcher(dry_run=True,
+                                     code_stamp=lambda: next(stamps))
+        watcher.log = mock.Mock()
+        with mock.patch.object(usage.core, "git_update_in_progress",
+                               return_value=False):
+            self.assertFalse(watcher._check_restart())
+            self.assertTrue(watcher._check_restart())
+        self.assertTrue(watcher.restart_requested)
+        self.assertTrue(watcher.stop.is_set())
+
+    def test_a_pull_in_flight_waits(self):
+        stamps = iter(["one", "two"])
+        watcher = usage.FocusWatcher(dry_run=True,
+                                     code_stamp=lambda: next(stamps))
+        watcher.log = mock.Mock()
+        with mock.patch.object(usage.core, "git_update_in_progress",
+                               return_value=True):
+            self.assertFalse(watcher._check_restart())
+        self.assertFalse(watcher.restart_requested)
+
+    def test_without_a_stamp_it_never_restarts(self):
+        watcher = usage.FocusWatcher(dry_run=True)
+        self.assertFalse(watcher._check_restart())
 
 
 if __name__ == "__main__":

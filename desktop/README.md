@@ -709,7 +709,10 @@ writes an XDG autostart entry for it (the entry is skipped under Sway, where
 `sway.conf` already starts the watcher). Private windows, lock screens and a
 paused or blocked accessibility setting record nothing. The site URL comes from
 `scripts/accessibility_linux.pl --active`, the same AT-SPI reader the Configure
-pill uses.
+pill uses. After each flush the watcher hashes its own source, the Linux reader
+and the tree's `VERSION`; when any moves it flushes, releases its lock and
+re-execs itself, so a pull or version bump does not leave old code running
+until the next login.
 
 ## Windows
 
