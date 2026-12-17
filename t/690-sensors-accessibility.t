@@ -180,6 +180,7 @@ like($js, qr/Unknown/, 'an unknown orientation is not the raw -1');
 like($js, qr/max_range/, 'proximity far is read from the sensor range');
 like($js, qr/No reading arrived in time/, 'a continuous timeout says so');
 like($js, qr/Present .{1,6}waiting for a change/, 'a present sensor waiting for a change says so');
+like($js, qr/readings\[key\] === undefined/, 'a failed poll does not repaint a card that has a reading');
 like($js, qr/data-sensor-read/, 'featured cards can be read');
 like($js, qr/acc_read_sensor/, 'inventory rows can be read');
 like($js, qr/url:\s*'\/manager\/configure\/accessibility_wifi_scan'/, 'JS scans Wi-Fi');

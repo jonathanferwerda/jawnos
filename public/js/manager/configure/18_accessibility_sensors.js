@@ -551,14 +551,23 @@ function accessibilityBridgeUnavailable(r) {
 	accessibilitySetBridge(false, accessibilityT('not connected'));
 	$('#accessibility_sensors_status').text(msg);
 	$('#accessibility_step_permission_note').prop('hidden', true);
-	$('#accessibility_sensor_table').prop('hidden', true);
 	$('#accessibility_sensor_list_status').text(accessibilityT('Phone bridge unavailable'));
 	$('#accessibility_open_permissions_button').prop('hidden', true);
+	// A poll that fails does not erase what the phone already said. The status
+	// line and the bridge dot carry the news: a card keeps the reading it has,
+	// and only a card with none is marked "No reading". Painting the whole panel
+	// "Phone bridge unavailable" over a good snapshot is what made the sensors
+	// look dead while the app was answering.
+	var section = $('#accessibility_sensors_section');
+	var readings = section.data('accReadings') || {};
 	for (var i = 0; i < accessibilityCuratedKeys.length; i++) {
-		accessibilityPaintCard(accessibilityCuratedKeys[i], accessibilityT('Phone bridge unavailable'), '', 'error');
+		var key = accessibilityCuratedKeys[i];
+		if (readings[key] === undefined) {
+			accessibilityPaintCard(key, accessibilityT('No reading'), '', 'empty');
+		}
 	}
-	accessibilityRenderWifi(null);
-	accessibilityRenderDevice(null);
+	var inventory = section.data('accInventory') || [];
+	if (!inventory.length) { $('#accessibility_sensor_table').prop('hidden', true); }
 }
 
 var accessibilityAutoRefreshTimer = null;

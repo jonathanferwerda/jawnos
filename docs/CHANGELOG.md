@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-17
 
+- v0.1.6301 - configure: a failed sensor poll keeps the reading the card already has
 - v0.1.6300 - appointment: activity and Health Connect rules, NFC writer check, device Guide action
 - v0.1.6299 - bridge: a slow reply is not a dead bridge, and the sensor panel does not gate on the service state
 - v0.1.6298 - downloads: the app release names 0.118.502 (jawnos-app-1500-0.118.502.apk)
