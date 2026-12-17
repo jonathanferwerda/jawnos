@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-17
 
+- v0.1.6328 - auth gate: read mojo.rendered, not the finalizing rendered()
 - v0.1.6327 - agent index: regenerate for the five Domain::Desk subs
 - layout: build one cached desk bootstrap and cache the refresh probe read
 - v0.1.6326 - compression: register WebP negotiation last so it runs first

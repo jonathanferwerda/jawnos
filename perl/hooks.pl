@@ -347,7 +347,13 @@ Manager::app->hook(before_dispatch => sub {
 		else {
 			$verdict = &authentication_passer($c);
 		}
-		if (&JawnOS::AuthPolicy::gate_required($verdict, $c->rendered)) {
+		# `$c->rendered` is NOT a getter: it finishes the transaction (sets
+		# mojo.finished, emits after_dispatch, sends the response). Calling it here
+		# to ask whether a render happened therefore finalized an empty 200 on every
+		# approved request before the route could render - the authenticated Manager
+		# was a blank page (2026-12-17). `mojo.rendered` is the non-mutating flag the
+		# dispatcher itself checks after before_dispatch.
+		if (&JawnOS::AuthPolicy::gate_required($verdict, $c->stash('mojo.rendered'))) {
 			# authentication_passer normally renders the Gate (or a 401 for an
 			# XHR). If it returned a refusal without rendering, the route must not
 			# run: answer the caller here rather than serving a private page.

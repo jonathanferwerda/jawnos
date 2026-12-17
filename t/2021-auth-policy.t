@@ -349,8 +349,8 @@ ok(JawnOS::AuthPolicy::gate_required('revoked', 0), 'a refusal that rendered not
 ok(JawnOS::AuthPolicy::gate_required(undef, 0), 'a missing verdict is a refusal');
 ok(!JawnOS::AuthPolicy::gate_required('revoked', 1), 'a refusal that already rendered is left alone');
 ok(!JawnOS::AuthPolicy::gate_required('approved', 0), 'an approval needs no gate');
-like($hooks, qr/JawnOS::AuthPolicy::gate_required\(\$verdict, \$c->rendered\)/,
-	'hooks.pl acts on authentication_passer\'s verdict');
+like($hooks, qr/JawnOS::AuthPolicy::gate_required\(\$verdict, \$c->stash\('mojo\.rendered'\)\)/,
+	'hooks.pl acts on authentication_passer\'s verdict without finishing the response');
 
 # --- session writes ---------------------------------------------------------
 ok(JawnOS::AuthPolicy::session_stamp_due(undef, 10_000), 'no stamp is due');
@@ -435,5 +435,15 @@ like($hooks, qr/JawnOS::AuthPolicy::errors_append/, 'hooks.pl uses the batching 
 # --- the cookie name --------------------------------------------------------
 like($hooks, qr/\$c->app->sessions->cookie_name/, 'the static-asset cookie check asks the session');
 unlike($hooks, qr/\$ENV\{cookie_name\}/, 'not the environment');
+
+# --- the rendered flag ------------------------------------------------------
+# `$c->rendered` finalizes the transaction; it is not a getter. Passing it to
+# the verdict check finalized an empty 200 before the route could render, so an
+# approved Manager page was blank (2026-12-17). The non-mutating flag the
+# dispatcher checks after before_dispatch is `mojo.rendered`.
+like($hooks, qr/gate_required\([^;\n]*\$c->stash\('mojo\.rendered'\)/,
+	'the verdict check reads the non-mutating rendered flag');
+unlike($hooks, qr/gate_required\([^;\n]*\$c->rendered/,
+	'and never calls $c->rendered to ask whether a render happened');
 
 done_testing();
