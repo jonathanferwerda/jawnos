@@ -217,11 +217,12 @@ class EngineTests(unittest.TestCase):
         server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         server.bind(self.sock_path)
         server.listen(1)
+        self.seen = b""
 
         def work():
             try:
                 conn, _ = server.accept()
-                conn.recv(4096)
+                self.seen = conn.recv(4096)
                 conn.sendall(json.dumps(payload).encode() + b"\n")
                 conn.close()
             finally:
@@ -265,6 +266,17 @@ class EngineTests(unittest.TestCase):
         self.assertIsNone(voice.audio_engine_status(timeout=0.2))
         self.assertEqual(voice.engine_input_node(None), "")
         self.assertEqual(voice.resolve_input({"input": "engine"}), "")
+
+    def test_the_status_read_is_marked_a_probe(self):
+        """The widget's timer is not use of the audio engine.
+
+        The engine renews a plan's capture lease on every command, so a
+        background status poll that is not marked a probe keeps a `parec` open
+        for as long as the desktop runs.
+        """
+        self._serve({"ok": True})
+        voice.audio_engine_status()
+        self.assertIn(b'"probe":1', self.seen)
 
     def test_state_roundtrip(self):
         voice.write_state({"running": True, "last_heard": "hello"})

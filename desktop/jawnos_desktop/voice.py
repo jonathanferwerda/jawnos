@@ -148,7 +148,11 @@ def audio_engine_status(timeout=1.0):
         sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         sock.settimeout(timeout)
         sock.connect(path)
-        sock.sendall(b'{"cmd":"status"}\n')
+        # `probe` keeps this background read out of the engine's capture lease
+        # (engine/src/socket.rs): the widget asks on a timer, and a widget that
+        # counted as use would hold a plan's input `parec` open for as long as
+        # the desktop ran. Only a command that does audio work renews it.
+        sock.sendall(b'{"cmd":"status","probe":1}\n')
         raw = b""
         while b"\n" not in raw and len(raw) < 1048576:
             chunk = sock.recv(65536)
