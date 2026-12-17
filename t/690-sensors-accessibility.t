@@ -66,6 +66,8 @@ like(action_body('action_99819'), qr/accessibility_bridge_hash\('sensor\.snapsho
 like(action_body('action_99819'), qr/accessibility_bridge_hash\('sensor\.list'/, 'state reads the sensor inventory');
 like(action_body('action_99819'), qr/inventory\s*=>\s*\$inventory/, 'state returns the raw inventory');
 like(action_body('action_99819'), qr/sensors\s*=>\s*\$sensors/, 'state returns the inventory sensors array');
+like(action_body('action_99819'), qr/unless \(defined \$snapshot\)/, 'the snapshot is what the sensor panel cannot do without');
+unlike(action_body('action_99819'), qr/unless \(defined \$accessibility\)/, 'a slow accessibility read does not blank the sensor panel');
 like(action_body('action_99819'), qr/accessibility_bridge_hash\('wifi\.info'/, 'state reads wifi.info');
 like(action_body('action_99819'), qr/accessibility_bridge_hash\('device\.state'/, 'state reads device.state');
 

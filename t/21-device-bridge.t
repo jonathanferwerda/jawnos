@@ -59,6 +59,12 @@ if (!$pid) {
 				$reply{'ok'} = JSON::PP::true;
 				$reply{'result'} = { app => 'someone else' };
 			}
+			elsif (($req->{'method'} // '') eq 'slow.reply') {
+				# An app too busy to answer inside the caller's window.
+				select(undef, undef, undef, 1.5);
+				$reply{'ok'} = JSON::PP::true;
+				$reply{'result'} = { app => 'late' };
+			}
 			elsif (($req->{'method'} // '') eq 'legacy.reply') {
 				# An app old enough not to echo the request id.
 				delete $reply{'id'};
@@ -148,6 +154,11 @@ ok(ref subs::device_call('ping') eq 'HASH', 'the next call opens a fresh connect
 my $legacy = subs::device_call('legacy.reply');
 ok(ref $legacy eq 'HASH' && ($legacy->{'app'} // '') eq 'legacy',
 	'a reply without an id is still taken from an older app');
+
+# One slow call closes its connection but must not declare the bridge dead: the
+# cooldown is for a bridge that cannot be reached, not for an app that was busy.
+is(subs::device_call('slow.reply', {}, 1), undef, 'a reply that misses its window is not taken');
+ok(ref subs::device_call('ping', {}, 3) eq 'HASH', 'one slow call does not blank the bridge');
 
 # A forked worker inherits the socket, and two processes reading one stream take
 # each other's replies. The child must open its own: the fake app numbers its

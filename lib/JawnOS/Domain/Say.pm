@@ -2252,10 +2252,11 @@ sub device_call {
 		print {$sock} $request . "\n";
 	};
 	if (!$wrote) {
+		# The socket is gone, not the bridge: the next call reconnects. Only a
+		# bridge that cannot be reached buys the cooldown below.
 		close $sock;
 		$device_bridge_sock = undef;
 		$device_bridge_sock_pid = undef;
-		$device_bridge_memo = { until => $now + $cooldown };
 		return undef;
 	}
 
@@ -2265,10 +2266,13 @@ sub device_call {
 		$answer = <$sock>;
 	}
 	unless (defined $answer) {
+		# The connect and the write both worked, so the bridge is there and this
+		# one call was slow. Closing the socket is enough: the next call starts
+		# clean. Blanking every caller for the cooldown here is what made the
+		# configure panel say "phone bridge unavailable" after one slow read.
 		close $sock;
 		$device_bridge_sock = undef;
 		$device_bridge_sock_pid = undef;
-		$device_bridge_memo = { until => $now + $cooldown };
 		return undef;
 	}
 	$answer =~ s/\s+$//;

@@ -15,14 +15,16 @@ use RepoSource;
 #
 #   * device_call waits 2 seconds for the app's bridge, then declares a
 #     transport failure;
-#   * a transport failure memoises every call for 30 seconds, so the bridge is
+#   * a transport failure memoised every call for 30 seconds, so the bridge was
 #     not even asked again;
 #   * battery_sample memoises its answer for 10 seconds and, on a miss, reports
 #     source 'none' with no cache fallback.
 #
 # One slow reply therefore blanked the card for half a minute. This pins the
-# three parts of the fix: a five second wait, a five second cooldown, and the
-# last good reading served as stale instead of "none".
+# three parts of the fix: a five second wait, a cooldown that only an
+# unreachable bridge earns (a reply that misses its window just closes the
+# socket, so a busy app costs one call, not every caller for five seconds), and
+# the last good reading served as stale instead of "none".
 
 # device_call and battery_sample live in the core: subroutines.pl or the lazy
 # domain modules under lib/. Read both so a function moving between them does
@@ -31,12 +33,17 @@ my $pph = join "\n", map { read_file($_) }
 	("$FindBin::Bin/../perl/subroutines.pl", sort glob("$FindBin::Bin/../lib/JawnOS/Domain/*.pm"));
 my $say = $pph;
 
-# 1. the cooldown is short and used consistently
+# 1. the cooldown is short, and only a bridge that cannot be reached earns it:
+#    a reply that misses the window closes the socket and the next call starts
+#    clean. (Four failure paths used to memoise; two now do, and the configure
+#    panel stopped reading "phone bridge unavailable" after one slow read.)
 my ($device_call) = $say =~ /^sub device_call \{(.*?)\n\}/ms;
 ok(defined $device_call, 'device_call is found');
 like($device_call // '', qr/my \$cooldown = 5;/, 'the bridge cooldown is five seconds');
 my @cooldowns = ($device_call // '') =~ /\$device_bridge_memo = \{ until => \$now \+ \$cooldown \};/g;
-is(scalar @cooldowns, 4, 'all four transport failures use the short cooldown');
+is(scalar @cooldowns, 2, 'only the unreachable-bridge paths use the cooldown');
+like($device_call // '', qr/unless \(defined \$answer\) \{[^}]*?\n\t\}/,
+	'the missed-reply path still closes the socket');
 unlike($device_call // '', qr/\$device_bridge_memo = \{ until => \$now \+ 30 \};/,
 	'no transport failure keeps the old thirty second blackout');
 
