@@ -79,6 +79,23 @@ my $fallback = subs::main_icon_maker({ app => 'zz_no_such_custom_app', timestamp
 like( $fallback, qr{<img }, 'so its title bar wears an image, not nothing' );
 like( $fallback, qr/gear/, 'the same gear the start menu draws' );
 
+# --- the icon's press is a delegated action, not an inline handler ---------
+like( $fallback, qr/data-jw-action="window-restorer"/,
+	'the icon names the delegated action that opens the window' );
+like( $fallback, qr/data-jw-app="zz_no_such_custom_app"/,
+	'and carries the app the action opens' );
+unlike( $fallback, qr/\bonclick=/,
+	'no inline onclick attribute is written into the markup' );
+my $menu_icon = subs::main_icon_maker({ app => 'programming', timestamp => 7,
+	settings => { main_image => $local }, action => 'window-menu' });
+like( $menu_icon, qr/data-jw-action="window-menu"/,
+	'a caller can name another delegated action (the title bar menu)' );
+my $plain_icon = subs::main_icon_maker({ app => 'programming', timestamp => 7,
+	settings => { main_image => $local }, action => 'none' });
+unlike( $plain_icon, qr/data-jw-action/,
+	'action none leaves a decorative row with no press at all' );
+like( $plain_icon, qr/app="programming"/, 'the plain icon keeps its app attribute' );
+
 # --- a caller can ask for the bell when the app has no picture --------------
 my $bell_src = subs::main_icon_source({ app => 'zz_no_such_custom_app', settings => {},
 	fallback => '/images/decipherable/bell.png' });

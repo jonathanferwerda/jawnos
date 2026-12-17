@@ -28,8 +28,8 @@ my $help_apps = read_file("$root/perl/help/topics_apps.pl");
 my $help = help_source();
 
 # --- the icon opens the window menu ---------------------------------------
-like($maker, qr/onclick="return jawnosWindowMenuOpen\(this, event\)"/,
-	'the app icon opens the window menu');
+like($maker, qr/action => 'window-menu'/,
+	'the app icon asks the delegated handler to open the window menu');
 unlike($maker, qr/navbarReveal/,
 	'the old inline reveal is gone');
 like($fit, qr/function jawnosWindowMenuOpen\(el, ev\)/,

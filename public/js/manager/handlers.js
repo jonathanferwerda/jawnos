@@ -57,7 +57,7 @@
 		return args;
 	}
 
-	function clickAction(node) {
+	function clickAction(node, e) {
 		var action = node.getAttribute('data-jw-action');
 		var app = attr(node, 'data-jw-app');
 		var uuid = attr(node, 'data-jw-uuid');
@@ -167,6 +167,16 @@
 		case 'padlock-key':
 			window.location.href = '/manager/security/padlock_key';
 			break;
+		case 'window-restorer':
+			// A taskbar or start-menu icon opens (or toggles) the app's window.
+			call('windowRestorer', [window_id, app]);
+			break;
+		case 'window-menu':
+			// The title-bar icon opens the window's quiet controls; it needs the
+			// press itself to stop the drag and the second-press toggle. The
+			// function decides and calls preventDefault/stopPropagation.
+			call('jawnosWindowMenuOpen', [node, e]);
+			break;
 		}
 	}
 
@@ -194,7 +204,7 @@
 
 	document.addEventListener('click', function (e) {
 		var node = actionNode(e, 'data-jw-action');
-		if (node) { clickAction(node); }
+		if (node) { clickAction(node, e); }
 	});
 
 	document.addEventListener('change', function (e) {

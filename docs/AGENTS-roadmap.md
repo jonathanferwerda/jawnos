@@ -32,3 +32,20 @@ Moved out of `AGENTS.md` (a per-task reference, not an every-request map).
   relay, LiveKit SFU and nightly off-box backups are live; rate limiting remains. Its runbook is
   `docs/junderground-vps.md`. Phases, measured baseline and open questions:
   `docs/infrastructure-roadmap.md`.
+- **Web UI CSP hardening — phase 3 left**: the policy is a real one, not a placeholder
+  (`lib/JawnOS.pm` `content_security_policy`). Phase 1 moved the templates' inline `on*=`
+  handlers into `public/js/manager/handlers.js` (one delegated click/change/input/keydown, a
+  capture-phase `error`); phase 2 extended that to markup built outside `templates/` — the
+  server's window icon (`main_icon_maker`, now `data-jw-action` instead of `onclick`), the
+  store's customer name, and the selectors that used to look for `[onclick]`. The same change
+  strips `data-jw-*` from cloned icons (a taskbar tile must not toggle its window twice) and
+  from rendered Word documents (untrusted markup must not drive a delegated action).
+  `t/2022-inline-handlers.t` fails on a new inline handler in a template, a JS string or a
+  Perl helper, and `t/127` pins the icon's action. What remains is phase 3: a per-request
+  nonce for the ~79 inline `<script>` blocks and every JS-created script, then
+  `script-src 'self' 'nonce-…' 'strict-dynamic' blob:`. Ship it Report-Only first, collect
+  violations from mail, store, video and the workers, fix them, then enforce; the Qt WebEngine
+  pass is the gate. Out of scope: `style-src 'unsafe-inline'` (2,124 `style=` attributes, 111
+  `<style>` blocks) and `'unsafe-eval'` (Cesium). `'unsafe-inline'` stays in `script-src` until
+  phase 3 lands, so the migration is what makes its removal a no-op rather than a page losing
+  a button.

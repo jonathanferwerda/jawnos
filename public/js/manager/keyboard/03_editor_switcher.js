@@ -652,7 +652,7 @@ function appSwitcherBuild() {
 		var icon = $(win).find('.window_icon').first().clone();
 		if (!icon.length) { icon = $('<span class="app_switcher_icon"></span>').text((name || '?').charAt(0)); }
 		icon.removeClass('window_icon').addClass('app_switcher_icon');
-		icon.removeAttr('id onclick style');
+		icon.removeAttr('id onclick style data-jw-action data-jw-app data-jw-window');
 		var cell = $('<div class="app" role="option"></div>').attr('app', app).attr('formatted_name', name);
 		var shot = appSwitcherShot(win);
 		if (shot) { cell.append(shot); }

@@ -1322,7 +1322,7 @@ function customerGrabber(cx, win) {
 				customerList(cx_uuid, list, w);
 			}
 			storeSelect(w, '#customer_search').hide();
-			storeSelect(w, '.customer_name').text(response.formatted_name).attr('onclick', 'appointmentGrabber(\'' + response.settings.app + '\')');
+			storeSelect(w, '.customer_name').text(response.formatted_name).attr('data-jw-action', 'appointment-grabber').attr('data-jw-app', response.settings.app);
 		}
 	});
 }

@@ -622,7 +622,7 @@ sub clock_apps {
 			app => $row->{'value'},
 			timestamp => $now + $n,
 			size => 'little',
-			onclick => ' ',
+			action => 'none',
 			hint => $row->{'label'},
 			settings => { main_image => ($images->{$row->{'value'}} || '') },
 		});

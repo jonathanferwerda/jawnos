@@ -3433,7 +3433,7 @@ function thejawnCompanionWindows() {
    His own face and bubble are never obstacles. One 700 ms cache keeps the
    300 ms avoidance tick from reading every rect several times a second, and a
    focus change clears it so a field that is picked up is seen at once. */
-var thejawnCompanionClickSelector = 'button, a[href], [role="button"], [role="menuitem"], [role="link"], [role="tab"], [role="option"], [onclick], .jonathan, .desk_file, .folders_file, .start_menu_list, .start_menu_more_item, .manager_search_result, label, input[type="button"], input[type="submit"], input[type="reset"], input[type="checkbox"], input[type="radio"], input[type="file"], input[type="color"], input[type="range"], #search_entanglement, .taskbar_widget, #taskbar_clock, .window_toggle, .taskbar_pin';
+var thejawnCompanionClickSelector = 'button, a[href], [role="button"], [role="menuitem"], [role="link"], [role="tab"], [role="option"], [data-jw-action], [data-jw-change], [data-jw-input], [data-jw-keydown], .jonathan, .desk_file, .folders_file, .start_menu_list, .start_menu_more_item, .manager_search_result, label, input[type="button"], input[type="submit"], input[type="reset"], input[type="checkbox"], input[type="radio"], input[type="file"], input[type="color"], input[type="range"], #search_entanglement, .taskbar_widget, #taskbar_clock, .window_toggle, .taskbar_pin';
 var thejawnCompanionInputSelector = 'input, textarea, select, [contenteditable="true"], [role="textbox"]';
 var thejawnCompanionSoftSelector = 'p, h1, h2, h3, h4, h5, h6, img, picture, figure, canvas, video';
 var thejawnCompanionObstaclesCache = { at: 0, controls: [], soft: [] };

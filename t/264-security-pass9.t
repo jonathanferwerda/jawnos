@@ -98,8 +98,9 @@ like(source('lib/JawnOS/Domain/Git.pm'), qr/File::Temp::tempfile\('jawn_gh_XXXXX
 my $say = source('lib/JawnOS/Domain/Say.pm');
 like($say, qr/hint="' \. \$hint_attr \. '"/, 'the icon hint attribute is escaped');
 like($say, qr/app="' \. \$name_attr \. '"/, 'and its app name');
-like($say, qr/&subs::html_text\(encode_json\(\$unformatted_name\)\)/,
-	'and the onclick name is a JS string, HTML-escaped');
+like($say, qr/data-jw-app="' \. \$name_attr \. '"/,
+	'the icon action carries the app name as an escaped attribute');
+unlike($say, qr/\bonclick=/, 'and builds no inline onclick handler');
 my $part22 = source('lib/JawnOS/Manager/Part22.pm');
 like($part22, qr/m\{\\Ahttps\?:\/\/\}i/, 'an iframe source must be http(s)');
 like($part22, qr/&subs::html_text\(\$type->\{'iframe'\}\)/, 'and is escaped into its attribute');

@@ -27,7 +27,10 @@ var HELP_LABELS_SELECTOR = [
 	'[role="button"]',
 	'[role="link"]',
 	'[role="tab"]',
-	'[onclick]',
+	'[data-jw-action]',
+	'[data-jw-change]',
+	'[data-jw-input]',
+	'[data-jw-keydown]',
 	'[hint]',
 	'[contenteditable=""]',
 	'[contenteditable="true"]',
@@ -37,7 +40,7 @@ var HELP_LABELS_SELECTOR = [
 
 // An element that owns the press, so a label drawn on an icon inside it is the
 // same control said twice.
-var HELP_LABELS_ACTIONABLE = 'button, a, input, select, textarea, [role="button"], [role="link"], [onclick]';
+var HELP_LABELS_ACTIONABLE = 'button, a, input, select, textarea, [role="button"], [role="link"], [data-jw-action], [data-jw-change], [data-jw-input], [data-jw-keydown]';
 
 function helpLabelsClean(text) {
 	return $.trim(String(text == null ? '' : text)).replace(/\s+/g, ' ');

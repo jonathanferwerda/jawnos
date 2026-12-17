@@ -2044,14 +2044,12 @@ sub main_icon_maker {
 	my $timestamp = $data->{'timestamp'};
 	my $settings = $data->{'settings'};
 	my $size = $data->{'size'} || 'tiny';
-	# A caller that supplies its own onclick used to leave this undefined, and
-	# every icon built that way warned in the concatenation below.
-	my $onclick = $data->{'onclick'};
-	unless (defined $onclick && length $onclick) {
-		# The name is request- and settings-derived. encode_json makes it a JS
-		# string literal; html_text then keeps its quotes inside the attribute.
-		$onclick = 'onclick="windowRestorer(' . (0 + $timestamp) . ',' . &subs::html_text(encode_json($unformatted_name)) . ')"';
-	}
+	# The icon's press is a delegated action, never an inline handler: a strict
+	# CSP refuses the markup's own on*= attribute. The caller may name another
+	# action (the title bar's icon opens its quiet menu) or 'none' for a
+	# decorative row (the clock's app picker). The default opens the app.
+	my $action = $data->{'action'};
+	$action = 'window-restorer' unless defined $action && length $action;
 	$settings = &subs::settings_grabber({ app => $unformatted_name }) unless $settings;
 	# a window may wear a name that is not its key (the accounting app is still
 	# stored under 'budget'), so the caller can name the hint it shows
@@ -2064,9 +2062,15 @@ sub main_icon_maker {
 	my $hint_attr = &subs::html_text($hint);
 	my $class_attr = &subs::html_text($extra_class);
 	my $src_attr = &subs::html_text($src);
-	my $main_image = '<span id="window_icon_' . (0 + $timestamp) . '" style="display:none;" class="window_icon ' . $size . '_thumb' . $class_attr . '" app="' . $name_attr . '" hint="' . $hint_attr . '" ' . $onclick . '>' . &subs::initialize_name($hint) . '</span>';
+	my $action_attr = '';
+	if ($action ne 'none') {
+		$action_attr = ' data-jw-action="' . &subs::html_text($action) . '"'
+			. ' data-jw-app="' . $name_attr . '"'
+			. ' data-jw-window="' . (0 + $timestamp) . '"';
+	}
+	my $main_image = '<span id="window_icon_' . (0 + $timestamp) . '" style="display:none;" class="window_icon ' . $size . '_thumb' . $class_attr . '" app="' . $name_attr . '" hint="' . $hint_attr . '"' . $action_attr . '>' . &subs::initialize_name($hint) . '</span>';
 	if (length $src) {
-		$main_image = '<img id="window_icon_' . (0 + $timestamp) . '" class="window_icon ' . $size . '_thumb' . $class_attr . '" app="' . $name_attr . '" hint="' . $hint_attr . '" src="' . $src_attr . '" ' . $onclick . '>';
+		$main_image = '<img id="window_icon_' . (0 + $timestamp) . '" class="window_icon ' . $size . '_thumb' . $class_attr . '" app="' . $name_attr . '" hint="' . $hint_attr . '" src="' . $src_attr . '"' . $action_attr . '>';
 	}
 	return $main_image
 }

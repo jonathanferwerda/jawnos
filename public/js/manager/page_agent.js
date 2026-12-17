@@ -273,7 +273,7 @@ function pageAgentNorm(text) {
 // The closed catalogue of elements this file can act on. The model never names
 // a selector: these are the only shapes considered, and every match below is a
 // real element already in the window.
-var PAGE_AGENT_CONTROL_SELECTOR = 'button, input[type="button"], input[type="submit"], [role="button"], span.button, span.internet_tab, img[hint], span[hint], div[hint], a[hint], [onclick]';
+var PAGE_AGENT_CONTROL_SELECTOR = 'button, input[type="button"], input[type="submit"], [role="button"], span.button, span.internet_tab, img[hint], span[hint], div[hint], a[hint], [data-jw-action], [data-jw-change], [data-jw-input], [data-jw-keydown]';
 
 function pageAgentControlLabel(el) {
 	var $e = $(el);

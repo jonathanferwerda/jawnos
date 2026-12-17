@@ -36,7 +36,7 @@ like($labels, qr/'textarea'/, 'text areas are named');
 like($labels, qr/'select'/, 'selects are named');
 like($labels, qr/'\[hint\]'/, 'anything carrying a hint is named, icons included');
 like($labels, qr/'\[role="button"\]'/, 'role buttons are named');
-like($labels, qr/'\[onclick\]'/, 'legacy onclick controls are named');
+like($labels, qr/'\[data-jw-action\]'/, 'delegated-action controls are named');
 
 # What it says: the house's own hint first, then the field's label, placeholder,
 # name or id. How to name it: id, name or class.

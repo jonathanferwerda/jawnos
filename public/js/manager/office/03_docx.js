@@ -248,7 +248,15 @@ function officeDocxPreview(file, ext, win) {
 					officeWindowBind(w);
 					$(renderHolder).find('script, iframe, object, embed, link, meta, base, form').remove();
 					$(renderHolder).find('a').removeAttr('href');
-					$(renderHolder).find('*').removeAttr('onclick onload onerror onmouseover onfocus');
+					// A rendered document is untrusted markup. The manager's delegated
+					// handlers act on data-jw-*, so it must not smuggle one in; the on*
+					// sweep still catches an older browser's inline handler.
+					$(renderHolder).find('*').each(function() {
+						var attrs = this.attributes;
+						for (var i = attrs.length - 1; i >= 0; i--) {
+							if (/^on/i.test(attrs[i].name) || /^data-jw-/.test(attrs[i].name)) { this.removeAttribute(attrs[i].name); }
+						}
+					});
 					$(holder).empty().append(officeDocxFrame(renderHolder.innerHTML));
 					officeStatus('', false, w);
 				}).catch(function() {

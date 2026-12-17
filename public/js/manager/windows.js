@@ -435,10 +435,11 @@ function taskbarDisplayer(destination) {
 		if (!new_icon.attr('src')) {
 			new_icon.css({ 'font-size': '30px', 'height': '60px' });
 		}
-		// the icon's own press belongs to the window it was cloned from (it calls
-		// windowRestorer); in the bar the button's answer is the only one wanted,
-		// or a press on a background window raises it and then toggles it away
-		new_icon.removeAttr('onclick');
+		// the icon's own press belongs to the window it was cloned from (it names
+		// the title bar's window-menu action); in the bar the button's answer is
+		// the only one wanted, or a press on a background window raises it and
+		// then toggles it away
+		new_icon.removeAttr('onclick data-jw-action data-jw-app data-jw-window');
 		new_icon.removeClass('window_icon');
 		new_icon.addClass('window_toggle_icon little_thumb');
 

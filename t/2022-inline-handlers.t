@@ -1,5 +1,5 @@
-# tests-for: public/js/manager/handlers.js lib/JawnOS/Manager/Core1_tables_hooks.pm templates/
-# covers:    no template carries an inline on*= handler; the one core module binds them
+# tests-for: public/js/manager/handlers.js lib/JawnOS/Manager/Core1_tables_hooks.pm templates/ public/js/store.js public/js/manager/windows.js public/js/manager/keyboard/03_editor_switcher.js public/js/manager/office/03_docx.js public/js/manager/thejawn_companion.js public/js/manager/page_agent.js public/js/manager/help/05_labels.js lib/JawnOS/Domain/Say.pm lib/JawnOS/Domain/Clock.pm lib/JawnOS/Manager/Part22.pm
+# covers:    no template, JS string or Perl helper carries an inline on*= handler; the one core module binds them
 
 use strict;
 use warnings;
@@ -47,6 +47,54 @@ for my $file (sort @templates) {
 is_deeply(\@left, [], 'no inline on*= event handler remains in templates/')
 	or diag(join("\n", @left));
 
+# Phase 2: the same rule reaches the two places that build markup outside the
+# templates tree - the Perl helpers that render a window icon, and the JS that
+# fills a window after an ajax response. What the CSP refuses is an inline
+# attribute written into a string, or one set through .attr/.setAttribute; a
+# property assignment (el.onclick = fn) is allowed and is left alone.
+my $event = qr/(?:click|change|input|submit|load|error|keyup|keydown|mouseover|mouseout|focus|blur|dblclick|contextmenu)/i;
+my $blocked = qr{
+	(?:\.attr|\.setAttribute)\(\s*['"]on$event\b
+	|
+	['"]on$event\s*=\s*\\?['"]
+}x;
+
+my @sources;
+find(
+	{ no_chdir => 1, wanted => sub {
+		push @sources, $File::Find::name
+			if -f $_ && m{/(?:public/js|lib|perl)/} && /\.(?:js|pm|pl)\z/;
+	} },
+	"$root/public/js", "$root/lib", "$root/perl",
+);
+ok(scalar(@sources) > 200, 'the runtime source tree was read (' . scalar(@sources) . ' files)');
+
+my @blocked_hits;
+for my $file (sort @sources) {
+	(my $rel = $file) =~ s{^\Q$root/\E}{};
+	my $line = 0;
+	for my $row (split /\n/, read_file($file), -1) {
+		$line++;
+		push @blocked_hits, "$rel:$line: $row" if $row =~ $blocked;
+	}
+}
+is_deeply(\@blocked_hits, [], 'no inline on*= handler is built by JS or Perl')
+	or diag(join("\n", @blocked_hits));
+
+# The selectors that used to find "[onclick]" now name the delegated action.
+my @stale;
+for my $file (sort @sources) {
+	next unless $file =~ /\.js\z/;
+	(my $rel = $file) =~ s{^\Q$root/\E}{};
+	my $line = 0;
+	for my $row (split /\n/, read_file($file), -1) {
+		$line++;
+		push @stale, "$rel:$line: $row" if $row =~ /\[onclick\]/;
+	}
+}
+is_deeply(\@stale, [], 'no selector still looks for the removed onclick attribute')
+	or diag(join("\n", @stale));
+
 # One module, loaded by the core bundle, so every manager page binds the same
 # delegated handlers. The gate and store layouts load it directly because they
 # do not load the manager bundle.
@@ -62,6 +110,8 @@ like($js, qr/\.closest\(/, 'delegation resolves the data-jw-* element that carri
 like($js, qr/addEventListener\(\s*'error'[\s\S]*?true\s*\)/, 'the non-bubbling error is caught in the capture phase');
 unlike($js, qr/onclick\s*=/, 'the module sets no inline onclick attribute');
 unlike($js, qr/\beval\s*\(/, 'the module needs no eval to run a migrated action');
+like($js, qr/window-restorer/, 'the start-menu/taskbar icon action opens the app window');
+like($js, qr/window-menu/, 'the title-bar icon action opens the window menu');
 
 # Every action a template names must have a branch in the module; a typo would
 # otherwise leave a control silently dead.
