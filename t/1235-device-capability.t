@@ -29,4 +29,12 @@ for my $method (qw(media.nowplaying media.control ble.presence_status health.rea
 	like($controller, qr/\Q$method\E/, "the allowlist names $method");
 }
 
+
+for my $cue (qw(ble_presence_check activity_check uwb_check)) {
+	like($route, qr{/manager/configure/\Q$cue\E}, "the $cue cue route is registered");
+}
+like($controller, qr/sub action_99831\b/, 'the BLE presence cue action exists');
+like($controller, qr/sub action_99832\b/, 'the activity cue action exists');
+like($controller, qr/sub action_99833\b/, 'the UWB cue action exists');
+
 done_testing();

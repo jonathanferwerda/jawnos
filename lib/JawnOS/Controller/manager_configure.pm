@@ -1163,4 +1163,46 @@ sub action_99830 {
 	$c->render(json => { ok => 1, method => $method, result => $result });
 }
 
+# GET /manager/configure/ble_presence_check
+# The app's presence scanner cues the house when a filtered beacon or tag
+# appears. The sighting belongs to the app (ble.presence_status); this reads it
+# once and keeps the last answer for the Devices view. A phone with no BLE, or
+# a scan that has seen nothing, still answers ok.
+sub action_99831 {
+	my $c = shift;
+	my $result = &accessibility_bridge_hash('ble.presence_status', {}, 4);
+	unless (defined $result) {
+		return $c->render(json => { ok => 0, error => 'bridge_unavailable' });
+	}
+	&subs::cache_set({ app => '__president', context => 'ble_presence', subcontext => 'last', warranty => '1h' }, $result);
+	$c->render(json => { ok => 1, presence => $result });
+}
+
+# GET /manager/configure/activity_check
+# A walk/run/cycle/still/vehicle transition arrived. activity.status is the
+# app's own last transition; keep it for the House and Health views.
+sub action_99832 {
+	my $c = shift;
+	my $result = &accessibility_bridge_hash('activity.status', {}, 4);
+	unless (defined $result) {
+		return $c->render(json => { ok => 0, error => 'bridge_unavailable' });
+	}
+	&subs::cache_set({ app => '__president', context => 'activity', subcontext => 'last', warranty => '1h' }, $result);
+	$c->render(json => { ok => 1, activity => $result });
+}
+
+# GET /manager/configure/uwb_check
+# A UWB range result arrived. The app owns the session; this keeps the last
+# range for the Travel and Devices views. A phone without UWB answers
+# supported:false rather than failing.
+sub action_99833 {
+	my $c = shift;
+	my $result = &accessibility_bridge_hash('uwb.range_status', {}, 4);
+	unless (defined $result) {
+		return $c->render(json => { ok => 0, error => 'bridge_unavailable' });
+	}
+	&subs::cache_set({ app => '__president', context => 'uwb', subcontext => 'last', warranty => '1h' }, $result);
+	$c->render(json => { ok => 1, range => $result });
+}
+
 1;
