@@ -946,7 +946,7 @@ sub remote_public_address {
 
 sub remote_machine_tunnel_processor {
 	my $rm = shift;
-	if ($rm->{'tunnel'} eq 'yes' && !$rm->{'tuns'}) {
+	if (($rm->{'tunnel'} || '') eq 'yes' && !$rm->{'tuns'}) {
 		my $tun = &subs::tunnel_port_mapper({ ip => $rm->{'ip'}, signatorial => $rm->{'signatorial'}  });
 		$rm->{'tuns'} = $tun;
 

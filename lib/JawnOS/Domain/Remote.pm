@@ -456,6 +456,12 @@ sub remote_relay_request($c, $extra_params = {}) {
 							. (length $refused ? ' refused the request (' . $refused . ')' : ' failed: ' . $failure);
 						eval { &subs::log_writer($line) };
 						eval { $log->info($line) } if $log;
+						# A transport miss - including a TLS certificate failure - proves
+						# no route reached the peer. Hold it off like the manual path
+						# does, instead of re-dialling every drain (the hub's wildcard
+						# manager certificate failed verification on every pass).
+						&peer_retry_failed($rsig)
+							if length $rsig && ($failure =~ /^transport:/ || $failure eq 'no answer');
 						$priority_enqueue->($rm);
 					}
 					return $body if $remote_uuid;

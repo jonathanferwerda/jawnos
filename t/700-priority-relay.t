@@ -354,5 +354,8 @@ like(read_file(root() . '/lib/JawnOS/Controller/manager_security.pm'),
 	qr{url => '/manager/security/gate_peer'}, 'the gate actions relay the peer route');
 like(read_file(root() . '/lib/JawnOS/Controller/manager_phone.pm'),
 	qr{url => '/manager/phone/greeting_peer'}, 'the greeting action relays the peer route');
+like(read_file(root() . '/lib/JawnOS/Domain/Remote.pm'),
+	qr/my \$line = 'relay: ' \. \$peer \. ' ' \. \$path[\s\S]{0,800}peer_retry_failed\(\$rsig\)/,
+	'a relay that reaches no route holds the peer off');
 
 done_testing();

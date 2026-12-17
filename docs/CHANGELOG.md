@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-17
 
+- v0.1.6367 - relay: hold a peer that answers no route instead of retrying every drain
 - v0.1.6366 - landing queue: seed the summary sidecar on a cache hit
 - v0.1.6365 - landing queue: answer a summary from a small sidecar
 - v0.1.6364 - firmware: a USB bench tone and a 48 kHz capture for the chirp
