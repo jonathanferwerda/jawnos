@@ -328,6 +328,160 @@ static void deck_button_face(lv_obj_t *b, JSONVar face) {
   lv_obj_set_style_border_color(b, lv_color_make(255, 255, 0), LV_PART_MAIN);
 }
 
+// The parts of the page the eight faces do not cover and that a push cannot
+// update on its own: the authorization row (an entry count and which entry is
+// current), the mouse toggle, and the page and room count the faces belong to.
+// A push that moves any of these rebuilds; the title and the pending-action LED
+// are updated in place instead.
+static uint32_t room_meta_sig() {
+  String s;
+  s.reserve(64);
+  s += String(auth_count);
+  s += '|'; s += String(auth_watch);
+  s += '|'; s += mouse_move_relative;
+  s += '|'; s += String(room_count);
+  s += '|'; s += String(room);
+  return deck_hash(s);
+}
+
+// The screen no longer holds the room these point into: another room's widgets
+// were built over it, or it was wiped. The next push has to build, not repaint.
+static void room_drawn_forget() {
+  roomDrawnPage = 0;
+  roomDrawnCount = 0;
+  roomDrawnMeta = 0;
+  room_meta_led = nullptr;
+  room_meta_label = nullptr;
+}
+
+// The chrome around the eight faces: the computer name in the title, the LED and
+// its pending-action count. Both are set from state the push may have moved, and
+// neither needs new widgets.
+static void room_meta_update(JSONVar &result) {
+  const char *computer = (const char *)result["__specs"]["computer"];
+  if (computer) { computer_name = computer; }
+  int pending = (int)wigi.length();
+  if (room_meta_led) {
+    if (pending > 0) { lv_led_on(room_meta_led); } else { lv_led_off(room_meta_led); }
+  }
+  if (room_meta_label) {
+    if (pending > 0) {
+      char wil[4];
+      itoa(pending, wil, 10);
+      lv_label_set_text(room_meta_label, wil);
+    }
+    else {
+      lv_label_set_text(room_meta_label, "0");
+    }
+  }
+  presidents_title();
+}
+
+// A changed room push is usually the same page with different colours and rings
+// (a toggle somewhere in the house, a running appointment). Applying that to the
+// widgets already on screen costs the parse and eight face updates; rebuilding
+// costs ~40 widget creations plus a full-screen repaint (210-235 ms measured).
+// Anything the page cannot show in place - a turn of the roller, a renamed
+// button, a different count - says false and the caller builds the room.
+static bool room_apply_in_place(JSONVar &result) {
+  if (!roomDrawnCount || roomDrawnPage != room || roomDrawnCount != room_count) {
+    roomRefuse = "page";
+    return false;
+  }
+  if (room < 1 || room > room_count) {
+    roomRefuse = "page range";
+    return false;
+  }
+  if (roomDrawnMeta != room_meta_sig()) {
+    roomRefuse = "chrome";
+    return false;
+  }
+  // The page is paged by the global room_count, not by the payload's copy of
+  // it (the two disagree here: the payload says the house has more rooms than
+  // this deck's spec does), so the guard above is the only count that matters.
+  // The builder keeps slot 1 of the page at room_button_obj[base + 1], so the
+  // pointer for payload key "b<sb + i>" is room_button_obj[sb + i].
+  int sb = ((room - 1) * 8) + 1;
+  for (int i = 0; i < 8; i++) {
+    lv_obj_t *b = room_button_obj[sb + i];
+    if (!b) {
+      roomRefuse = "button";
+      return false;
+    }
+    lv_obj_t *l = lv_obj_get_child(b, 0);
+    const char *drawn = l ? lv_label_get_text(l) : nullptr;
+    const char *want = (const char *)result["b" + String(sb + i)]["shorthand_name"];
+    if (!drawn || !want || strcmp(drawn, want) != 0) {
+      roomRefuse = "labels";
+      return false;
+    }
+  }
+  for (int i = 0; i < 8; i++) {
+    deck_button_face(room_button_obj[sb + i], result["b" + String(sb + i)]);
+  }
+  room_meta_update(result);
+  roomRefuse = "";
+  return true;
+}
+
+// The payload on screen has just changed: apply it without new widgets when it
+// is the same page, else build the room. The parsed tree is scoped so a rebuild
+// does not hold two of them at once. Returns true when only faces moved.
+static bool room_redraw_for_push() {
+  bool inplace = false;
+  {
+    JSONVar next = JSON.parse(before_me);
+    inplace = room_apply_in_place(next);
+  }
+  if (!inplace) {
+    presidents_buttons();
+    remote_writer();
+    presidents_title();
+  }
+  return inplace;
+}
+
+// "JAWNROOM [key] [0|1]": flip a button's toggle in the payload on screen and
+// draw it the way a push would, so the faces path can be exercised from the
+// bench with no phone in the room. With no arguments it flips b1. With one it
+// flips that button; with two it sets the state it is given.
+static void serialRoomFlip(String args) {
+  if (!buttoned_before || before_me.length() < 2) {
+    Serial.println("JAWNROOM ERR no room on screen");
+    return;
+  }
+  args.trim();
+  int key = 1, tog = -1;
+  int sp = args.indexOf(' ');
+  if (sp > 0) {
+    key = args.substring(0, sp).toInt();
+    tog = args.substring(sp + 1).toInt();
+  }
+  else if (args.length()) {
+    key = args.toInt();
+  }
+  if (key < 1 || key >= ROOM_BUTTON_SLOTS) { Serial.println("JAWNROOM ERR key"); return; }
+  JSONVar bm = JSON.parse(before_me);
+  String k = "b" + String(key);
+  if (!bm.hasOwnProperty(k)) { Serial.println("JAWNROOM ERR no such button"); return; }
+  int cur = bm[k]["toggle"];
+  if (tog < 0) { tog = cur ? 0 : 1; }
+  bm[k]["toggle"] = tog;
+  before_me = JSON.stringify(bm);
+  // the payload now describes what the screen should show, so a later push of
+  // the old room is a change to draw, not one to dedupe
+  roomPayloadHash = deck_hash(before_me);
+  uint32_t t0 = micros();
+  bool inplace = room_redraw_for_push();
+  room_dirty = false;
+  if (inplace) {
+    Serial.printf("JAWNROOM b%d=%d faces %u us\n", key, tog, (unsigned)(micros() - t0));
+  }
+  else {
+    Serial.printf("JAWNROOM b%d=%d rebuild %u us (%s)\n", key, tog, (unsigned)(micros() - t0), roomRefuse);
+  }
+}
+
 static void deck_button_face_from_before(int key) {
   lv_obj_t *b = (key > 0 && key < ROOM_BUTTON_SLOTS) ? room_button_obj[key] : nullptr;
   if (!b) { return; }
@@ -400,6 +554,8 @@ static void button_flash_from_result(int key, JSONVar result) {
 
 void presidents_buttons() {
   JSONVar result;
+  // the eight faces about to be created belong to this page, not the last one
+  room_drawn_forget();
   // Every room and every toggle pushed by the bridge lands here. Throw the
   // previous set away first: without this each push stacked another ten widgets
   // on the screen, so the redraw grew with every button pressed elsewhere until
@@ -416,8 +572,11 @@ void presidents_buttons() {
   lv_led_set_color(led1, lv_palette_main(LV_PALETTE_RED));
   lv_obj_t * led2  = lv_label_create(lv_scr_act());
   lv_obj_set_pos(led2, 120, 160 );
-  lv_obj_set_style_text_color(led2, lv_palette_main(LV_PALETTE_GREEN), LV_PART_MAIN); 
+  lv_obj_set_style_text_color(led2, lv_palette_main(LV_PALETTE_GREEN), LV_PART_MAIN);
   lv_led_off(led1);
+  // a push that only moves the pending-action count updates these two
+  room_meta_led = led1;
+  room_meta_label = led2;
   if (!buttoned_before) {
     tft.drawString("Ne pas Presidente", 80, 80);
     lv_led_off(led1);
@@ -672,6 +831,11 @@ void presidents_buttons() {
   room_button_obj[base + 6] = b6; deck_button_face(b6, result["b" + String(base + 6)]);
   room_button_obj[base + 7] = b7; deck_button_face(b7, result["b" + String(base + 7)]);
   room_button_obj[base + 8] = b8; deck_button_face(b8, result["b" + String(base + 8)]);
+  // The page is on screen: a push that changes only faces can now be applied
+  // to these widgets instead of building the room again.
+  roomDrawnPage = room;
+  roomDrawnCount = room_count;
+  roomDrawnMeta = room_meta_sig();
   // No lv_task_handler() here: loop() renders right after, and end-of-frame
   // rendering from a click handler (when_i_get_in) re-entered LVGL, which is
   // not reentrant.
@@ -720,9 +884,14 @@ static void deck_room_payload_apply(const String &body, bool now_me) {
   if (jw_room == "room" && troom != "typewriter") {
     // The typewriter overlay shares the room; rebuilding would delete the
     // keyboard under the person's fingers, so the body waits for the next draw.
-    presidents_buttons();
-    remote_writer();
-    presidents_title();
+    // A Now Me has already rebuilt through authorization_pusher; a plain fetch
+    // (a roller turn, a missed push) is usually the same page again, so it goes
+    // through the faces path first.
+    if (now_me || !room_redraw_for_push()) {
+      presidents_buttons();
+      remote_writer();
+      presidents_title();
+    }
   }
 }
 void when_i_get_in(JSONVar wigi_item, String url) {

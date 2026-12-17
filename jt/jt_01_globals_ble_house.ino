@@ -38,6 +38,9 @@ extern i2s_chan_handle_t mic_rx_handle;
 // prints a file as base64 over the usb serial, for pulling a recording off the
 // deck without wifi (see the "JAWNDUMP" line handling in loop())
 static void serialDumpFile(String name);
+// the room bench (jt_08): "JAWNROOM [key] [0|1]" flips a face and redraws it the
+// way a push does, over the usb console
+static void serialRoomFlip(String args);
 // the LoRa bench (jt_18): readRadio() counts what it heard, and loop() drives a
 // ping run; both are defined after those callers in the concatenated sketch
 void loraBenchRx(unsigned len, float rssi, float snr);
@@ -105,6 +108,17 @@ static uint32_t deck_hash(const String &s) {
 static uint32_t roomPayloadHash = 0;
 // a push landed while the panel slept, so the wake has to build the room
 static bool room_dirty = false;
+// what the page on screen was built for: a push that changes only button faces
+// is applied to those widgets instead of rebuilding the room (jt_08)
+static int roomDrawnPage = 0;
+static int roomDrawnCount = 0;
+static uint32_t roomDrawnMeta = 0;
+// the page's pending-action LED and its count, so a push can move them without
+// rebuilding the room around them
+static lv_obj_t *room_meta_led = nullptr;
+static lv_obj_t *room_meta_label = nullptr;
+// why the last push could not be applied as faces (the bench prints it)
+static const char *roomRefuse = "";
 
 
 WebServer server(3000);

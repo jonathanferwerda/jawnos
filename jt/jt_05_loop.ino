@@ -321,6 +321,7 @@ void jawn_loop() {
                             specs["time"]["day"], specs["time"]["month"], year);
               }
             }
+            bool inplace = false;
             if (jw_room == "room") {
               if (same) {
                 // nothing on the panel moved; leave it alone
@@ -332,15 +333,18 @@ void jawn_loop() {
               }
               else {
                 uint32_t b0 = micros();
-                presidents_buttons();
-                remote_writer();
-                presidents_title();
+                // The page is usually the same page with different faces (a
+                // toggle somewhere, an appointment running). Try that first:
+                // it costs the parse and eight recolours, not 40 widgets and a
+                // whole screen of paint.
+                inplace = room_redraw_for_push();
                 roomBuildUs = micros() - b0;
                 room_dirty = false;
               }
             }
-            deckLog("[bt] room pushed (%u bytes %08x%s)", (unsigned)before_me.length(),
-                    (unsigned)h, same ? " same" : (screenAsleep ? " asleep" : ""));
+            deckLog("[bt] room pushed (%u bytes %08x %s)", (unsigned)before_me.length(),
+                    (unsigned)h, same ? "same" : (screenAsleep ? "asleep"
+                                                              : (inplace ? "faces" : "rebuild")));
           }
         }
         else if (mtype == "say") {
@@ -828,6 +832,9 @@ void jawn_loop() {
         if (ch == '\n') {
             if (hostLine.startsWith("JAWNDUMP ")) {
                 serialDumpFile(hostLine.substring(9));
+            }
+            else if (hostLine.startsWith("JAWNROOM")) {
+                serialRoomFlip(hostLine.substring(8));
             }
             else if (hostLine.startsWith("JAWNREC ")) {
                 serialRecordStart((uint32_t)hostLine.substring(8).toInt());

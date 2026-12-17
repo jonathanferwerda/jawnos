@@ -4,10 +4,15 @@
 #            widgets to the screen without deleting the last one, and the room's
 #            touch branch rebuilt its bottom row on every touch. The redraw grew
 #            with every press until the deck froze and crashed. A toggle push now
-#            repaints the one button whose app changed. And the bridge pushes the
-#            same room every few seconds: a byte-identical push, or one that
-#            lands on a dark panel, is not rebuilt (a rebuild was 220 ms: 42 ms of
-#            SPI, 65 ms of widgets, the rest LVGL's paint).
+#            repaints the one button whose app changed.
+#            The bridge pushes the same room every few seconds, so: a
+#            byte-identical push is not drawn at all, a push that arrives on a
+#            dark panel waits for the wake, and a changed push that is still the
+#            same page (its eight names, its page, its auth row) is applied to
+#            the widgets already on screen. Measured on the deck: a full rebuild
+#            is 210-235 ms (42-49 ms SPI, 48-65 ms widgets, the rest paint), the
+#            faces path is ~27 ms. `JAWNROOM [key] [0|1]` on the USB console
+#            replays a face change and says which path it took, for the bench.
 
 use strict;
 use warnings;
@@ -65,7 +70,7 @@ unlike($jt_face, qr/before_me = JSON\.stringify\(bm\);\s*presidents_buttons\(\);
 
 # --- a toggle push repaints its button, it does not rebuild the room ----------
 my $presidents_calls = () = $jt_loop =~ /presidents_buttons\(\);/g;
-is($presidents_calls, 2, 'the room is rebuilt on a changed push, and on the wake that owes one');
+is($presidents_calls, 1, 'the wake is the loop\'s own build; a push builds through room_redraw_for_push');
 like($jt_loop, qr/deck_button_face\(b, bm\["b" \+ String\(key\)\]\)/,
 	'a toggle push repaints the button whose app changed');
 like($jt_loop, qr/key < ROOM_BUTTON_SLOTS\s*&& !\(flashing && key == button_flash_key\)/,
@@ -82,6 +87,31 @@ like($jt_loop, qr/if \(room_dirty && jw_room == "room"\) \{\s*room_dirty = false
 	'the wake builds the room it was owed');
 like($jt_face, qr/roomPayloadHash = deck_hash\(body\);\s*\n\s*room_dirty = false;/,
 	'a room fetched over wifi is recorded as the drawn payload too');
+
+# --- a changed push repaints faces, and builds only when the page moved --------
+like($jt_loop, qr/inplace = room_redraw_for_push\(\);/, 'a changed push goes through the faces-first redraw');
+like($jt_face, qr/static bool room_redraw_for_push\(\) \{[\s\S]{0,220}?JSONVar next = JSON\.parse\(before_me\);\s*\n\s*inplace = room_apply_in_place\(next\);/,
+	'which parses the payload once and offers it to the face update');
+like($jt_face, qr/if \(!inplace\) \{\s*\n\s*presidents_buttons\(\);\s*\n\s*remote_writer\(\);\s*\n\s*presidents_title\(\);/,
+	'and rebuilds the room, its authorization row and title only when it cannot');
+like($jt_face, qr/static bool room_apply_in_place\(JSONVar &result\) \{/,
+	'the face-only update is its own helper');
+like($jt_face, qr/lv_label_get_text\(l\)/,
+	'it refuses a page whose buttons are not the ones named in the push');
+like($jt_face, qr/roomDrawnMeta != room_meta_sig\(\)/,
+	'and one whose authorization row, mouse toggle or page moved');
+like($jt_face, qr/static void room_meta_update\(JSONVar &result\) \{[\s\S]{0,600}?lv_led_on\(room_meta_led\)[\s\S]{0,400}?lv_label_set_text\(room_meta_label/,
+	'the title and the pending-action LED are moved without new widgets');
+like($jt_face, qr/roomDrawnPage = room;\s*\n\s*roomDrawnCount = room_count;\s*\n\s*roomDrawnMeta = room_meta_sig\(\);/,
+	'the builder records exactly what it drew');
+like($jt_key, qr/room_drawn_forget\(\);/, 'a screen wipe forgets that record');
+
+# --- the faces path can be exercised over usb --------------------------------
+like($jt_loop, qr/hostLine\.startsWith\("JAWNROOM"\)/, 'the bench replays a face change');
+like($jt_face, qr/Serial\.printf\("JAWNROOM b%d=%d faces %u us\\n"/,
+	'and reports a face-only redraw in microseconds');
+like($jt_face, qr/Serial\.printf\("JAWNROOM b%d=%d rebuild %u us \(%s\)\\n".*roomRefuse/,
+	'or names the reason the page had to be rebuilt');
 
 # --- the pass's cost is measured, not guessed ---------------------------------
 like($jt_face, qr/uint32_t t0 = micros\(\);[\s\S]{0,300}?dispFlushUs \+= micros\(\) - t0;/,
