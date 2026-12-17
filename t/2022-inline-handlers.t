@@ -113,6 +113,18 @@ unlike($js, qr/\beval\s*\(/, 'the module needs no eval to run a migrated action'
 like($js, qr/window-restorer/, 'the start-menu/taskbar icon action opens the app window');
 like($js, qr/window-menu/, 'the title-bar icon action opens the window menu');
 
+# A clone of the title-bar icon must not carry the action with it: the tile's
+# own button already answers the press. Rendered .docx markup is untrusted, so
+# it loses every data-jw-* attribute rather than only the on* ones.
+my $windows_js = read_file("$root/public/js/manager/windows.js");
+like($windows_js, qr/removeAttr\([^)]*data-jw-action/,
+	'a taskbar tile clone drops the icon action');
+my $switcher_js = read_file("$root/public/js/manager/keyboard/03_editor_switcher.js");
+like($switcher_js, qr/removeAttr\([^)]*data-jw-action/,
+	'an app-switcher icon clone drops it too');
+my $docx_js = read_file("$root/public/js/manager/office/03_docx.js");
+like($docx_js, qr/\^data-jw-/, 'rendered .docx markup drops every data-jw-* attribute');
+
 # Every action a template names must have a branch in the module; a typo would
 # otherwise leave a control silently dead.
 my %actions;

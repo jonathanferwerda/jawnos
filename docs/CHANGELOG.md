@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-17
 
+- v0.1.6331 - csp: pin the clone and .docx strips in t/2022
 - v0.1.6330 - t/23: name the bridge methods the tree has added since the list
 - csp: move JS- and helper-built inline handlers to delegated actions
 - v0.1.6329 - csp: move template inline on* handlers into one delegated module
