@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-17
 
+- v0.1.6356 - downloads: the app release names 0.118.509 (jawnos-app-1507-0.118.509.apk)
 - v0.1.6355 - activity: re-register transitions and add a probe
 - v0.1.6354 - chirp: hold one microphone through the engine or the default source
 - v0.1.6353 - tailnet: notice a switch on an IPv6-only network
