@@ -967,3 +967,52 @@ static void chirp_tone(float freq, uint32_t ms, uint32_t rate) {
   if (had_audio) { deck_audio_rebuild(); }
   Serial.printf("JAWNTONE %.0f Hz %u ms at %u Hz\n", freq, (unsigned)ms, (unsigned)rate);
 }
+
+// The chirp link's player: a raw PCM or WAV from the console, straight to the
+// voice I2S at 48 kHz. The music player's WAV path resamples and would shift
+// the tones off the chirp's bins; this is the same path chirp_tone uses.
+static void chirp_play_pcm(const char *path, uint32_t rate) {
+  if (isRecording || isPlaying || say_stream_active || say_i2s) {
+    Serial.println("JAWNPLAY busy");
+    return;
+  }
+  File f = store->open(path);
+  if (!f) {
+    Serial.println("JAWNPLAY no file");
+    return;
+  }
+  uint8_t hdr[44];
+  size_t h = f.read(hdr, sizeof(hdr));
+  if (!(h == sizeof(hdr) && memcmp(hdr, "RIFF", 4) == 0)) {
+    f.seek(0);
+  }
+  const bool had_audio = deck_audio_ready;
+  if (had_audio) { deck_audio_release(); }
+  if (!say_i2s_open(rate)) {
+    Serial.println("JAWNPLAY open failed");
+    f.close();
+    if (had_audio) { deck_audio_rebuild(); }
+    return;
+  }
+  isPlaying = true;
+  static int16_t in[512];
+  static int16_t out[512 * 2];
+  size_t frames = 0;
+  while (true) {
+    size_t got = f.read((uint8_t *)in, sizeof(in));
+    if (!got) { break; }
+    size_t n = got / 2;
+    for (size_t i = 0; i < n; i++) {
+      out[i * 2] = in[i];
+      out[i * 2 + 1] = in[i];
+    }
+    size_t written = 0;
+    i2s_channel_write(say_i2s, out, n * 4, &written, portMAX_DELAY);
+    frames += n;
+  }
+  f.close();
+  say_i2s_close();
+  isPlaying = false;
+  if (had_audio) { deck_audio_rebuild(); }
+  Serial.printf("JAWNPLAY %s done %u frames\n", path, (unsigned)frames);
+}

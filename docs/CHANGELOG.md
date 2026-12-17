@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-17
 
+- v0.1.6370 - firmware: play the chirp frame on the deck's 48 kHz voice I2S
 - v0.1.6369 - relay: retry a certificate failure on the signed rail
 - v0.1.6368 - firmware: upload and play a chirp WAV on the deck's console
 - v0.1.6367 - relay: hold a peer that answers no route instead of retrying every drain

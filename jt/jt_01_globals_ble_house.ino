@@ -45,6 +45,7 @@ static void chirpLoadStart(String path);
 static void chirpLoadWrite(String line);
 static void chirpLoadEnd();
 static void chirpPlay(String path);
+static void chirp_play_pcm(const char *path, uint32_t rate);
 // the room bench (jt_08): "JAWNROOM [key] [0|1]" flips a face and redraws it the
 // way a push does, over the usb console
 static void serialRoomFlip(String args);

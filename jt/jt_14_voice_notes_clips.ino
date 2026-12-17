@@ -126,18 +126,7 @@ static void chirpLoadWrite(String line) {
 
 static void chirpPlay(String path) {
   path.trim();
-  if (isRecording || say_stream_active || isPlaying || audio.isRunning()) {
-    Serial.println("JAWNPLAY busy");
-    return;
-  }
-  if (!store->exists(path.c_str())) {
-    Serial.println("JAWNPLAY no file");
-    return;
-  }
-  audio.setVolume(volumeLevel);
-  bool ok = audio.connecttoFS(*store, path.c_str());
-  audio.setVolume(volumeLevel);
-  Serial.printf("JAWNPLAY %s %d\n", path.c_str(), (int)ok);
+  chirp_play_pcm(path.c_str(), 48000);
 }
 
 // The mic array is an ES7210 wired for TDM; core 3.x dropped the old
