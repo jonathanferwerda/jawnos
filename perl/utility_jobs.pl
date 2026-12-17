@@ -633,20 +633,9 @@ sub utility_functions() {
 			}
 		};
 
-		$gb::timeouts->{'sms'}->{'subroutine'} = sub {
-			return 'sms: not a mobile' unless $device eq 'mobile';
-			my $r = eval { &subs::sms_list_check() };
-			my $n = 0;
-			$n++ while (defined $r && $r =~ /Phone: /g);
-			return $n ? "sms: filed $n new message(s)" : 'sms: ran, no new messages';
-		};
-		$gb::timeouts->{'mms'}->{'subroutine'} = sub {
-			return 'mms: not a mobile' unless $device eq 'mobile';
-			my $r = eval { &subs::mms_list_check() };
-			my $n = 0;
-			$n++ while (defined $r && $r =~ /MMS from /g);
-			return $n ? "mms: filed $n new message(s)" : 'mms: ran, no new messages';
-		};
+		# SMS and MMS have no scheduled subroutine: the app pushes the same
+		# checks on receipt (see the comment in %gb::timeouts). A poll would be a
+		# second, slower copy of a read that already happened.
 		$gb::timeouts->{'backups'}->{'subroutine'} = sub {
 			eval {
 				my ($db,$database,$sql) = &subs::database_grabber();

@@ -70,7 +70,7 @@ our $capabilities = {
 our @batch_order = qw/navigation fast slow daily/;
 our $batch_groups = {
 	'navigation' => { label => 'Navigation', seconds => 4 * 60, hint => 'GPS fixes (the house metronome)' },
-	'fast'       => { label => 'Fast',       seconds => 15 * 60, hint => 'presence, health, mail, tunnels' },
+	'fast'       => { label => 'Fast',       seconds => 15 * 60, hint => 'mail and tunnels' },
 	'slow'       => { label => 'Slow',       seconds => 60 * 60, hint => 'code sync, release, balances' },
 	'daily'      => { label => 'Daily',      seconds => 24 * 60 * 60, hint => 'backups, housekeeping, expiry' },
 };
@@ -95,11 +95,11 @@ our $timeouts = {
 	# It is not another copy; the pass still stamps its own last_run.
 	'sync_kick' => { interval => 5 * 60, toggle => 'on', timeout => 120, group => 'fast' },
 	'navigation' => { interval => 4 * 60, interval_divider => 10, last_run => &subs::rightNow(), toggle => 'off', timeout => 90, group => 'navigation' },
-	'sms' => { interval => 30 * 10, toggle => 'off', timeout => 90, group => 'fast' },
-	# The phone's own MMS store: the app downloads the picture and this reads it
-	# into Chat on the same five-minute beat as SMS. On by default because an
-	# inbound picture is otherwise lost until someone opens the phone's app.
-	'mms' => { interval => 30 * 10, toggle => 'on', timeout => 120, group => 'fast' },
+	# SMS and MMS are not scheduled any more. The app's own receivers call the
+	# same checks the moment a message lands (JawnPhoneBridge.notifyHouse ->
+	# sms_list_check / mms_list_check), so a second, slower poll only hid a
+	# missed push behind a duplicate read. The checks stay in Sync.pm for that
+	# push path.
 	'backups' => { interval => 1 * 60 * 60, toggle => 'on', timeout => 360, group => 'daily' },
 	'headless_browser' => { interval => 10 * 60, toggle => 'off', timeout => 370, group => 'fast' },
 	# The Weather app's automations need a condition even when nobody has the app

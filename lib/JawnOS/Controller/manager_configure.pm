@@ -1118,4 +1118,49 @@ sub action_99829 {
 	});
 }
 
+# POST /manager/configure/device_capability
+# One authenticated door for the native Android capabilities the app gained
+# besides sensors and accessibility: media session, BLE presence, Health
+# Connect, passkeys, NFC, USB, OCR, playback capture, displays, UWB, VoIP,
+# device owner and live updates. The method must be on the list below; args is
+# a JSON object. The manager session and the phone's bridge token are both
+# already required, and each phone verb keeps its own device-side gates.
+sub action_99830 {
+	my $c = shift;
+	my $method = $c->param('method') // '';
+	$method =~ s/^\s+|\s+$//g;
+	return $c->render(json => { ok => 0, error => 'method_required' })
+		unless length $method;
+	my %allowed = map { $_ => 1 } qw(
+		media.nowplaying media.control
+		ble.presence_start ble.presence_stop ble.presence_status ble.associate ble.associations
+		health.status health.permissions health.read health.request_permissions health.open_settings
+		auth.passkey_available auth.passkey_create auth.passkey_get auth.passkey_result auth.strongbox_available
+		nfc.hce_status nfc.card_get nfc.card_set nfc.card_clear nfc.reader_start nfc.reader_stop nfc.reader_status
+		usb.list usb.request_permission usb.open usb.bulk usb.control usb.close
+		image.ocr image.ocr_base64
+		audio.playback_capture audio.playback_capture_status
+		display.list display.present display.dream_status
+		uwb.status uwb.range_start uwb.range_stop uwb.range_status
+		voip.register voip.call voip.answer voip.end voip.status
+		device.owner_status device.owner_lock_task device.owner_grant device.owner_revoke
+		device.owner_install_ca device.owner_reboot device.owner_remove
+		notification.progress_start notification.progress_update notification.progress_end
+		notification.assistant_status notification.assistant_get notification.assistant_set
+		activity.start activity.stop activity.status
+	);
+	unless ($allowed{$method}) {
+		return $c->render(json => { ok => 0, error => 'method_not_allowed', method => $method });
+	}
+	my $args = eval { decode_json($c->param('args') // '{}') };
+	$args = {} unless ref $args eq 'HASH';
+	my $wait = $c->param('wait') // 8;
+	$wait = 8 unless defined $wait && $wait =~ /^\d+(?:\.\d+)?$/ && $wait >= 1 && $wait <= 30;
+	my $result = &accessibility_bridge_hash($method, $args, $wait);
+	unless (defined $result) {
+		return $c->render(json => { ok => 0, error => 'bridge_unavailable', method => $method });
+	}
+	$c->render(json => { ok => 1, method => $method, result => $result });
+}
+
 1;

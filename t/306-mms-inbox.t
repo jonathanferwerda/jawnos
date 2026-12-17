@@ -108,9 +108,12 @@ like $part31, qr/file_encrypter\(\{ app => \$app \}\)/, 'the part is sealed with
 like $part31, qr/encoding.*base64|decode_base64/, 'the bridge bytes are decoded';
 
 my $defaults = do { open(my $fh, '<', "$FindBin::Bin/../perl/gb/01_state_and_defaults.pl") or die $!; local $/; <$fh> };
-like $defaults, qr/'mms' => \{[^}]*toggle => 'on'/, 'the MMS poll is on by default';
+unlike $defaults, qr/'mms'\s*=>/, 'the scheduled MMS poll is gone: the app pushes the check on receipt';
 
 my $jobs = do { open(my $fh, '<', "$FindBin::Bin/../perl/utility_jobs.pl") or die $!; local $/; <$fh> };
-like $jobs, qr/mms_list_check/, 'the job calls the MMS check';
+unlike $jobs, qr/mms_list_check/, 'no scheduled job keeps a second MMS copy';
+
+my $sync = do { open(my $fh, '<', "$FindBin::Bin/../lib/JawnOS/Domain/Sync.pm") or die $!; local $/; <$fh> };
+like $sync, qr/sub mms_list_check/, 'the push path still files MMS';
 
 done_testing();
