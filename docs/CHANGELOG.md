@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-17
 
+- v0.1.6308 - desktop: the tray tick asks the health route on a ten-second beat
 - v0.1.6307 - guide bubble: a 20s request and a 45s watchdog
 - v0.1.6306 - webui: the frame monitor stops when the page is left alone
 - v0.1.6305 - appointment: saving an activity rule starts activity recognition

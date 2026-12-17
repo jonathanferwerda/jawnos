@@ -1917,6 +1917,18 @@ like($qt, qr/jawnos_desktop_app/, 'the desktop page is marked pill-only');
 like($qt, qr/version_mismatch/, 'and the version restart');
 like($qt, qr/core\.jawn_health\(jawn_dir, timeout=3\.0\)/,
 	'the supervisor asks the health route, not just the port');
+# The two-second tray tick asked for a fresh TLS health request every time: 43 ms
+# per call on `table` (2026-12-16), about 3% of a core to draw a dot. The cheap
+# listener check covers the ticks between; a manager that is not up is still
+# asked on every tick, so a starting tree is noticed at once.
+like($qt, qr/def health_due\(/, 'the deep health check has a cadence');
+like($qt, qr/_jawn_checked_at/, 'and the supervisor remembers when it last ran');
+like($qt, qr/core\.jawn_listening\(jawn_dir\)/,
+	'while the cheap listener check covers the ticks between');
+like($core, qr/def jawn_listening\(/, 'the listener check is port-only, not the health route');
+my $healthdue = `cd "$root" && PYTHONPATH=desktop python3 -c 'from jawnos_desktop.qt_shell import health_due as d; print(d(10,0), d(11,0), d(10.5,10), d(20,10), d(0,0))' 2>&1`;
+is($healthdue, "True True False True False\n",
+	'the health beat is ten seconds, and a manager that is not up is asked on every tick');
 like($qt, qr/restarted a manager that stopped answering/,
 	'and restarts a manager whose HTTP stopped answering');
 like($qt, qr/core\.game_running\(\)/, 'a game in progress is not read as a wedged manager');

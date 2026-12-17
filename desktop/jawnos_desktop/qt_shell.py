@@ -471,6 +471,18 @@ def gate_ticket_choice(attempts, candidates):
     return candidates[min(int(attempts), len(candidates) - 1)]
 
 
+# The Supervisor's deep health check is a fresh TLS request: 43 ms per call on
+# `table` (2026-12-16), and it ran on the two-second tray tick. The cheap
+# listener check covers the ticks between, and a manager that is not up is
+# still asked on every tick so a starting tree is noticed at once.
+HEALTH_EVERY = 10.0
+
+
+def health_due(now, last, ttl=HEALTH_EVERY):
+    """Whether the deep health request is due on this tick."""
+    return (now - last) >= ttl
+
+
 def profile_dir():
     return os.path.join(config_dir(), "qt-webengine")
 
@@ -3078,6 +3090,10 @@ def main(argv=None):
             self._update_pending = None
             self._update_at = 0.0
             self._unanswered = 0
+            self._jawn_checked_at = 0.0
+            self._jawn_up = False
+            self._ble_checked_at = 0.0
+            self._ble_up = False
             self._version = self._manager_version()
             self._timer = QTimer(self)
             self._timer.timeout.connect(self.tick)
@@ -3113,12 +3129,23 @@ def main(argv=None):
                         # The ticket/Manager load can have run before the port
                         # answered; load it again once the tree is up.
                         self.reload.emit()
-                jawn = core.jawn_up(jawn_dir)
+                now = time.monotonic()
+                if health_due(now, self._jawn_checked_at) or not self._jawn_up:
+                    self._jawn_checked_at = now
+                    jawn = core.jawn_up(jawn_dir)
+                elif not core.jawn_listening(jawn_dir):
+                    jawn = False
+                    self._jawn_checked_at = 0.0
+                else:
+                    jawn = True
+                self._jawn_up = jawn
                 if not jawn:
                     # A restart another process began was not marked here.
                     core.jawn_booting()
-                ble = core.ble_up()
-                self.status.emit(jawn, ble)
+                if health_due(now, self._ble_checked_at):
+                    self._ble_checked_at = now
+                    self._ble_up = core.ble_up()
+                self.status.emit(jawn, self._ble_up)
                 now = time.monotonic()
                 if now - self._check_at >= 60:
                     self._check_at = now
