@@ -422,8 +422,21 @@ sub audio_engine_unpatch {
 	return audio_engine_command({ cmd => 'unpatch' });
 }
 
+# A read is not use. The engine closes a plan's input captures after ten quiet
+# minutes and renews that lease on every command, so a status read marks itself
+# a probe unless the caller says otherwise: `audio_engine_status({ probe => 0 })`
+# is for a route a person is watching the patch through (the Studio's take
+# status, the Listen panel, the Sound app's plan view). Everything else - a
+# peer, a supervisor, the voice widget, a helper nobody remembers - is a read
+# and must not keep a `parec` open for the life of the engine. Found the hard
+# way on `table` (2026-12-16): the supervisor and the voice widget each held
+# the guitar's capture open on their own until each was taught to probe.
 sub audio_engine_status {
-	return audio_engine_command({ cmd => 'status' });
+	my ($options) = @_;
+	my $request = { cmd => 'status' };
+	my $watching = ref $options eq 'HASH' && exists $options->{'probe'} && !$options->{'probe'};
+	$request->{'probe'} = 1 unless $watching;
+	return audio_engine_command($request);
 }
 
 # The engine's transport: `{"cmd":"transport","action":"start",

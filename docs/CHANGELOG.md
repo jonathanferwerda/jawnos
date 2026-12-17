@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-17
 
+- v0.1.6287 - audio: a status read is a probe unless a window is watching the patch
 - v0.1.6286 - downloads: the app release names 0.118.499 (jawnos-app-1497-0.118.499.apk)
 - v0.1.6285 - audio: the voice widget's status read is a probe, so it stops renewing the captures
 - v0.1.6284 - downloads: the app release names 0.118.498 (jawnos-app-1496-0.118.498.apk)

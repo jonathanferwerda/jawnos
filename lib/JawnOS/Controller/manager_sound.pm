@@ -330,7 +330,9 @@ sub action_53037 {
 	my $action = $c->param('action');
 	$action = 'start' unless defined $action && length $action;
 	if ($action eq 'status') {
-		$c->render(json => &JawnOS::Audio::Engine::audio_engine_status());
+		# The Listen panel is on screen and someone is watching the inputs:
+		# this read renews the capture lease rather than probing it.
+		$c->render(json => &JawnOS::Audio::Engine::audio_engine_status({ probe => 0 }));
 		return;
 	}
 	if ($action eq 'stop') {

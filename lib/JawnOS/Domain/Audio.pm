@@ -533,8 +533,10 @@ sub audio_plan_status {
 		$latency{ $sink->{id} } = JawnOS::Audio::Plan::audio_plan_latency($plan, $sink->{id});
 	}
 	my $available = eval { JawnOS::Audio::Engine::audio_engine_available() } ? 1 : 0;
+	# The Sound app's plan view: a person is looking at the patch, so this read
+	# renews the engine's capture lease instead of probing.
 	my $engine = $available
-		? eval { JawnOS::Audio::Engine::audio_engine_status() }
+		? eval { JawnOS::Audio::Engine::audio_engine_status({ probe => 0 }) }
 		: undef;
 	return {
 		plan             => $plan,

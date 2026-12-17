@@ -1631,7 +1631,10 @@ sub action_44023 {
 	}
 
 	if ($action eq 'status') {
-		my $status = &JawnOS::Audio::Engine::audio_engine_status();
+		# The Studio polls this while its window is open, which is a person
+		# using the patch: it renews the engine's capture lease rather than
+		# probing it.
+		my $status = &JawnOS::Audio::Engine::audio_engine_status({ probe => 0 });
 		$status = {} unless ref $status eq 'HASH';
 		# A take that ends on its own reports `done` here. Re-arm the house
 		# patch the take suspended, but never while a take still records.
