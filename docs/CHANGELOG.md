@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-17
 
+- v0.1.6290 - configure: an armed trigger that has not fired says waiting for motion
 - v0.1.6289 - deck: an unchanged room is never repainted, and the radio quiets while it is lit
 - v0.1.6288 - bridge: match a reply to its request, and never read a forked socket
 - v0.1.6287 - audio: a status read is a probe unless a window is watching the patch

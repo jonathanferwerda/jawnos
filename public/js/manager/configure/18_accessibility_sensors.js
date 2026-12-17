@@ -233,7 +233,11 @@ function accessibilitySensorStatus(key, r, sensor) {
 	if (err === 'sensor_unavailable') {
 		return { text: accessibilityT('Not on this phone'), state: 'empty' };
 	}
-	if (err === 'trigger_unavailable') {
+	// trigger_unavailable: the arm failed. waiting: the arm took and the phone
+	// has not moved yet. Both are the same word for the person looking at it -
+	// the snapshot answers "waiting" for an armed one-shot trigger, and it used
+	// to fall through to "Unavailable: waiting".
+	if (err === 'trigger_unavailable' || err === 'waiting') {
 		return { text: accessibilityT('Waiting for motion'), state: 'warn' };
 	}
 	if (err === 'timeout') {

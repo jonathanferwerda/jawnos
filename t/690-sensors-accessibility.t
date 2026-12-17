@@ -172,6 +172,7 @@ like($js, qr/Not on this phone/, 'the missing-sensor status is distinct');
 like($js, qr/Needs activity permission/, 'the permission status is named');
 like($js, qr/Waiting for motion/, 'a trigger timeout is not a red error');
 like($js, qr/trigger_unavailable/, 'a trigger the phone already holds reads as waiting');
+like($js, qr/'trigger_unavailable' \|\| err === 'waiting'/, 'an armed one-shot trigger that has not fired says waiting for motion');
 like($js, qr/Waiting for a step/, 'the step detector says it is waiting for a step');
 like($js, qr/Unknown/, 'an unknown orientation is not the raw -1');
 like($js, qr/max_range/, 'proximity far is read from the sensor range');
