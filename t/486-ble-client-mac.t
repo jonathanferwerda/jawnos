@@ -36,6 +36,8 @@ sub fake_daemon {
 	if (!$pid) {
 		my $client = $srv->accept() or exit 1;
 		$client->autoflush(1);
+		my $hello = <$client>;   # the token handshake
+		print {$client} '{"event":"hello","ok":true}', "\n";
 		my $line = <$client>;   # the command
 		print {$client} JSON::PP->new->encode($reply) . "\n";
 		select(undef, undef, undef, 5);
@@ -48,6 +50,7 @@ sub fake_daemon {
 sub run_client {
 	my ($port, @args) = @_;
 	local $ENV{'JAWNOS_BT_PORT'} = $port;
+	local $ENV{'JAWNOS_BT_TOKEN'} = '0123456789abcdef0123456789abcdef';
 	my $start = Time::HiRes::time();
 	open(my $fh, '-|', $^X, root() . '/scripts/jawn-bt', @args)
 		or die "cannot run jawn-bt: $!";

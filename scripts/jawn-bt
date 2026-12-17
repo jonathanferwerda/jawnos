@@ -91,6 +91,45 @@ sub wake_app {
 	system('sh', '-c', am_path() . ' broadcast -a ' . $app_package . '.app.JAWN_WAKE -n ' . $app_package . '/.app.JawnWakeReceiver >/dev/null 2>&1');
 }
 
+# The bridge token: $HOME/.jawn/ble.token, or JAWNOS_BT_TOKEN for tests.
+sub bridge_token {
+	my $env = $ENV{'JAWNOS_BT_TOKEN'};
+	return $env if defined $env && $env =~ /^[0-9a-f]{32,128}$/;
+	my $home = $ENV{'HOME'};
+	return '' unless defined $home && length $home;
+	my $file = "$home/.jawn/ble.token";
+	open(my $fh, '<', $file) or return '';
+	my $line = <$fh>;
+	close $fh;
+	return '' unless defined $line;
+	$line =~ s/\s+$//;
+	return $line =~ /^[0-9a-f]{32,128}$/ ? $line : '';
+}
+
+# Every connection authenticates before any command or status is served. An
+# older app answers "unknown command: hello"; it has no token gate at all, so
+# continue in legacy mode with a warning (the app update is what closes it).
+sub handshake {
+	my ($sock) = @_;
+	$sock->autoflush(1);
+	print {$sock} JSON::PP->new->encode({ cmd => 'hello', token => bridge_token() }), "\n";
+	my $sel = IO::Select->new($sock);
+	unless ($sel->can_read(2)) {
+		die "jawn-bt: the BLE bridge did not answer the hello\n";
+	}
+	my $line = <$sock>;
+	my $o = defined $line ? eval { JSON::PP->new->decode($line) } : undef;
+	if (ref $o eq 'HASH' && ($o->{'event'} || '') eq 'hello' && $o->{'ok'}) {
+		return 1;
+	}
+	my $why = ref $o eq 'HASH' ? ($o->{'error'} || $o->{'message'} || '') : '';
+	if (ref $o eq 'HASH' && ($o->{'event'} || '') eq 'error' && $why =~ /unknown command/i) {
+		print STDERR "jawn-bt: this BLE bridge predates the token gate; update the app\n";
+		return 1;
+	}
+	die "jawn-bt: the BLE bridge refused the token (is \$HOME/.jawn/ble.token readable?)\n";
+}
+
 sub dial {
 	# Bounded: the daemon is either up or being started. The old 24 tries with a
 	# 2 s connect each could hunt for close to a minute, and the caller waiting on
@@ -99,7 +138,10 @@ sub dial {
 	my $started = 0;
 	for my $i (1 .. 16) {
 		$sock = IO::Socket::INET->new(PeerAddr => '127.0.0.1', PeerPort => $port, Proto => 'tcp', Timeout => 1);
-		return $sock if $sock;
+		if ($sock) {
+			handshake($sock);
+			return $sock;
+		}
 		unless ($started) { start_daemon(); $started = 1; }
 		# Nothing listening a few seconds after the direct start: take the road
 		# that is allowed from a background process.

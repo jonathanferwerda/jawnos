@@ -27,6 +27,15 @@ use JawnOS::Ble::Ring qw(event_note ring_note ring_tail);
 
 my $root = "$FindBin::Bin/..";
 
+# The client authenticates every connection; the fake bridges below answer the
+# hello before they stream or read commands.
+$ENV{'JAWNOS_BT_TOKEN'} = '0123456789abcdef0123456789abcdef';
+sub greet {
+	my ($c) = @_;
+	my $hello = <$c>;
+	print {$c} '{"event":"hello","ok":true}', "\n";
+}
+
 # ---- the shipped shape ------------------------------------------------------
 for my $file ("$root/scripts/jawn-bt", "$root/lib/JawnOS/Domain/Ble2.pm") {
 	open(my $fh, '<', $file) or die "$file: $!";
@@ -130,6 +139,7 @@ die "fork: $!" unless defined $server;
 if (!$server) {
 	my $c = $srv->accept or exit 0;
 	$c->autoflush(1);
+	greet($c);
 	print $c '{"event":"status","protocol":2,"connected":false,"mac":null,"mtu":23,"count":0,"links":[]}', "\n";
 	my $short = '{"event":"x","n":1}' . "\n";
 	print $c $short for 1 .. 100_000;
@@ -194,6 +204,7 @@ SKIP: {
 	if (!$server2) {
 		my $c = $srv2->accept or exit 0;
 		$c->autoflush(1);
+		greet($c);
 		print $c '{"event":"status","connected":false,"links":[]}', "\n";
 		my $blob = 'x' x 65536;
 		my $end = time + 2.4;
@@ -237,6 +248,7 @@ SKIP: {
 	if (!$server3) {
 		my $c = $srv3->accept or exit 0;
 		$c->autoflush(1);
+		greet($c);
 		my $buf = '';
 		my $end = time + 10;
 		while (time < $end && index($buf, "\n") < 0) {
