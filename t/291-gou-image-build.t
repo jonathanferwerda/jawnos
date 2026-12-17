@@ -182,4 +182,12 @@ is(read_file($plain), "setenv outputmode \"panel\"\n", 'byte for byte');
 $said = `$^X "$helper" --no-sd-chainload "$dir/nope.ini" 2>&1`;
 isnt($?, 0, 'a missing boot.ini is an error');
 
+# The archive lives on the eMMC as a loop image, so the board boots with no
+# card and the controller still sees another device as its archive.
+like($source, qr{/home/jawn/archive\.img /media/jawn/SD ext4 loop,nofail},
+    'the archive image is mounted at the card path');
+like($source, qr{mkfs\.ext4 -q -F -L \S+ "\$arch"}, 'the image is a fresh ext4');
+like($source, qr{chown 1001:1001 "\$amnt"}, 'whose root belongs to the service account');
+like($source, qr{archive_dir.*?= "/media/jawn/SD"}, 'and an existing config names the loop archive');
+
 done_testing();

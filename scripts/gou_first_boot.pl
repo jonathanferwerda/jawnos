@@ -1431,6 +1431,15 @@ unless ($opt{'no_card'}) {
 	}
 }
 
+# The image can carry its archive as a loop image on the eMMC, so a board
+# with no card still has one. The controller reads archive_dir from
+# config.json; name the loop at the card's path whether or not a card was
+# adopted, so a card that is not there cannot take the archive away.
+if (!$opt{'dry_run'} && -e '/home/jawn/archive.img') {
+	my $loop = &_config_archive_dir('/media/jawn/SD');
+	$report->{'archive_loop'} = $loop->{'ok'} ? 'named' : ($loop->{'error'} || 'failed');
+}
+
 if (!$opt{'no_join'} && !$token->{'absent'} && !$token->{'error'}) {
 	if ($opt{'dry_run'}) {
 		$report->{'join'} = 'would redeem at ' . ($token->{'house'}->{'manager'} || '');

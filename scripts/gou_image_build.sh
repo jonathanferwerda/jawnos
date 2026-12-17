@@ -380,8 +380,33 @@ NM
 	cat > "$root/etc/fstab" <<FSTAB
 UUID=$boot_uuid /boot/oem vfat umask=0077 0 1
 UUID=$root_uuid / ext4 rw,relatime,x-systemd.growfs 0 1
+/home/jawn/archive.img /media/jawn/SD ext4 loop,nofail 0 0
 FSTAB
 	chmod 644 "$root/etc/fstab"
+
+	# The archive without a microSD: a loop image on the eMMC. A controller
+	# counts its archive only while the root is another device (File.pm's
+	# archive_card_mounted), and a loop image is one; a card in the slot stays
+	# data, and the board boots with no card.
+	local arch="$root/home/jawn/archive.img"
+	install -d -o 1001 -g 1001 -m 755 "$root/media/jawn/SD"
+	truncate -s 1G "$arch"
+	mkfs.ext4 -q -F -L gou-archive "$arch"
+	local amnt="$WORK/archive-root"
+	mkdir -p "$amnt"
+	mount -o loop "$arch" "$amnt" || die "could not mount the archive image"
+	chown 1001:1001 "$amnt"
+	umount "$amnt"
+	chown 1001:1001 "$arch"
+	chmod 644 "$arch"
+
+	# The controller reads archive_dir from config.json. Point an existing
+	# config at the loop; a missing one is left for the first boot, whose pass
+	# writes the same path.
+	if [[ -f "$root/home/jawn/jawnos/config.json" ]]; then
+		perl -MJSON::PP -0777 -i -e 'my $raw = <>; my $c = eval { decode_json($raw) }; print(defined $c && ref $c eq "HASH" ? do { $c->{archive_dir} = "/media/jawn/SD"; JSON::PP->new->pretty->encode($c) } : $raw)' "$root/home/jawn/jawnos/config.json"
+		chown 1001:1001 "$root/home/jawn/jawnos/config.json"
+	fi
 
 	# The panel's rotation presenter. X can fail its first start while the
 	# display is coming up; the stock unit's Requires= then killed gou-rotate
@@ -527,7 +552,7 @@ do_repair() {
 	if [[ $DRY_RUN -eq 1 ]]; then log "dry run: nothing written"; return 0; fi
 
 	need_root
-	need_tools dd losetup mount umount mkfs.ext4 sfdisk blkid stat
+	need_tools dd losetup mount umount mkfs.ext4 sfdisk blkid stat truncate
 
 	WORK=$(mktemp -d)
 	local plain="$WORK/image.img"

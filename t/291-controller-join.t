@@ -293,6 +293,12 @@ like($provision, qr/_wants_link\(\$wants, 'gou-openssl-compat\.service'\)/, 'wit
 # soldered eMMC, so the removable flag cannot find the archive card. And a card
 # that arrives with a stray filesystem on a small partition must be formatted as
 # a card, not as that partition, or the archive is 64 MB.
+# The image's archive may be a loop image on the eMMC; with no card the pass
+# must still name it in config.json.
+like($first_boot, qr{-e '/home/jawn/archive\.img'}, 'the pass sees the image loop archive');
+like($first_boot, qr{_config_archive_dir\('/media/jawn/SD'\)},
+    'and names it as the archive when no card was adopted');
+
 like($first_boot, qr/sub _sd_card/, 'a card is recognised by what the device says it is');
 like($first_boot, qr{/sys/block/\$name/device/type}, 'asking sysfs, not the removable flag');
 like($first_boot, qr/_truthy\(\$disk->\{'rm'\}\) \|\| &_sd_card\(\$disk->\{'name'\}\)/,
