@@ -163,6 +163,39 @@ Put both on one channel first and turn the mesh flags on.
   never transmits is dozing — `lora` leaves the doze beat, so the command has to
   come first.
 
+## 8. The nap parks the modem, and the journal prices it
+
+The AXP2101 has no battery-current ADC, so a meter is the only way to read
+milliamps — and a USB meter keeps the watch out of the nap it is measuring. The
+watch keeps its own record instead (`jw/jw_19_nap_journal.ino`): a CSV row as
+the screen goes down and one as it comes back.
+
+```
+time,up_s,event,mv,pct,vbus,rx,naps
+2026-12-17T00:12:03,1834,sleep,4079,100,0,0,214
+2026-12-17T00:41:55,3626,wake,4061,99,0,0,391
+```
+
+1. Cable in, watch awake: `nap clear` (empty journal), then `nap` (reports
+   `journal 0 bytes, rx during nap off`).
+2. **Behavioural half, no cable needed:** with the watch asleep, send it a
+   two-fragment message from the deck (`JAWNLORA LONG B=250`). It goes
+   unacked — `gave up after 4 passes, 2 of 2 fragments unacked`. Wake it (crown
+   or a wrist raise) and send again: `[lora] rx … rssi … snr …` then
+   `acked, all 2 fragments`. The re-arm is live. If the asleep case answers,
+   the park is not happening.
+3. **Drain half:** unplug, leave the watch off the charger for the run (an
+   overnight is enough), plug it back in and `dump`. It prints the CSV.
+4. **Pass:** every `sleep` row is followed by a `wake` row, the mV/percent drop
+   matches the hours between them, and `naps` climbs across the run. Price the
+   park by running the same hours twice on the same watch: `nap rx=on` skips the
+   park (the modem listens through the naps) and `nap rx=off` restores it. The
+   difference between the two runs' mV drop is what the park saves; the SX1262's
+   receive current (about 4.6 mA) is what the datasheet predicts for the gap.
+5. **Record as a failure:** no `[nap]` lines at all (FFat not mounted), a `wake`
+   row with `vbus=1` in the middle of a run (it was charging), or a file that
+   stops growing across a whole day with the screen used.
+
 ## Results
 
 | # | Check | Watch | Deck | Notes |
@@ -175,6 +208,7 @@ Put both on one channel first and turn the mesh flags on.
 | 5 | Com stream header auth | | — | |
 | 6 | BLE 20 ms reassembly | | — | |
 | 7 | LoRa ping, both directions | | | |
+| 8 | Nap parks the modem; journal prices it | | — | |
 
 Record each failure with its serial line and timestamp. If a failure needs a
 code change, add or update the matching test in the same change — never edit the

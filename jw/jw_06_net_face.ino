@@ -93,6 +93,11 @@ static void radio_follow_receive(bool force) {
 static bool radio_parked_for_nap = false;
 
 static void radio_park_for_nap() {
+  // "nap rx=on" (jw_19) is the bench's counterfactual: leave the receiver
+  // listening so an overnight run can price what parking it saves.
+  if (nap_rx_during_nap) {
+    return;
+  }
   // A transmit in flight is left alone: radio.sleep() would abort the frame
   // going out, and the transmit's own completion or timeout re-arms receive.
   if (!hasRadio || !loraBegun || loraTxPending || radio_parked_for_nap) {

@@ -390,6 +390,20 @@ static RTC_NOINIT_ATTR uint8_t crumb_core[CRUMB_RING];
 // naps it survived.
 static RTC_NOINIT_ATTR uint8_t nap_phase;
 static RTC_NOINIT_ATTR uint32_t nap_count;
+// The nap journal (jw_19): one CSV row as the screen goes down and one as it
+// comes back, so an overnight run on battery yields the drain and the nap duty
+// cycle - the AXP2101 has no battery-current ADC to read instead, and the cable
+// that a meter needs keeps the watch out of the nap being measured.
+// "nap rx=on" leaves the modem listening through the nap for the counterfactual
+// run; RAM only, so a reboot restores the park.
+static bool nap_rx_during_nap = false;
+// a sleep row was written and its wake row is still owed (jw_13 writes it once
+// the screen is back, so a wrist raise never waits on a flash append)
+static bool nap_log_wake_pending = false;
+static void nap_log_write(const char *event);
+static void nap_log_report();
+static void nap_log_clear();
+static void nap_log_dump();
 
 static void crumb(const char *tag) {
   crumb_magic = CRUMB_MAGIC;

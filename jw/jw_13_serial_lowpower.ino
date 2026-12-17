@@ -416,6 +416,31 @@ static void tilt_serial_command(String line) {
     buttonMillis = millis();
     pmuIrq = true;
   }
+  else if (line == "nap" || line.startsWith("nap ")) {
+    // The nap journal (jw_19): "nap" reports, "nap clear" starts a run from an
+    // empty file, and "nap rx=on" leaves the modem listening through the naps so
+    // an overnight drain can be compared with the parked build.
+    String what = line.length() > 4 ? line.substring(4) : String("");
+    what.trim();
+    if (what == "clear") {
+      nap_log_clear();
+    }
+    else if (what == "rx=on") {
+      nap_rx_during_nap = true;
+      Serial.println("[nap] rx during nap on: the modem listens through the naps");
+    }
+    else if (what == "rx=off") {
+      nap_rx_during_nap = false;
+      Serial.println("[nap] rx during nap off: the modem parks");
+    }
+    else {
+      nap_log_report();
+    }
+  }
+  else if (line == "dump") {
+    // the CSV the overnight run wrote, for a bench read once the cable is back
+    nap_log_dump();
+  }
   else if (line == "irtest" || line.startsWith("irtest ")) {
     // A watch on USB can prove the emitter's carrier: `irtest` sends one known
     // NEC frame, `irtest burst`/`on` a 200 ms 38 kHz burst, and `irtest off`
@@ -563,6 +588,9 @@ void lowPowerEnergyHandler()
     dozing = true;
     Serial.println("right before sleep");
     crumb("ls enter");
+    // what the battery was as the screen went down: the wake row pairs with it
+    nap_log_write("sleep");
+    nap_log_wake_pending = true;
     // a latched PMU event keeps PMU_INT pulled low, and EXT1 would read that as
     // "the crown is being held" and bounce straight back out of the sleep
     watch.pmic.irq().readStatus();
@@ -800,6 +828,12 @@ void lowPowerEnergyHandler()
     // instant, like the sleep side: no fade to sit through on the way up
     watch.setBrightness(brightnessLevel);
     tilt_log_marker("ls wake br", watch.getBrightness());
+    // The other half of the journal pair, now that the screen is back: a flash
+    // append is not something to do while a wrist raise is still lighting up.
+    if (nap_log_wake_pending) {
+      nap_log_wake_pending = false;
+      nap_log_write("wake");
+    }
     if (temp_bt_enabled == true) {
       // off the wake's critical path: the screen is already back. A wrist glance
       // used to skip this, but a button pressed on a freshly woken watch then had

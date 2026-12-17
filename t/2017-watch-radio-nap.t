@@ -1,4 +1,4 @@
-# tests-for: jw/jw_06_net_face.ino jw/jw_13_serial_lowpower.ino jw/jw_01_globals.ino
+# tests-for: jw/jw_06_net_face.ino jw/jw_13_serial_lowpower.ino jw/jw_01_globals.ino jw/jw_03_setup.ino jw/jw_19_nap_journal.ino
 # covers:    The SX1262 used to listen through the whole light sleep. The nap
 #            arms only PMU_INT and the timer, so no packet can wake the chip
 #            (DIO1 is a plain GPIO and only gets a normal interrupt), yet the
@@ -9,6 +9,11 @@
 #            run the doze loop, whose readRadio() still has to hear packets. The
 #            Receive setting cannot change while the chip sleeps, so the cached
 #            follow state still matches and the wake has to force the re-arm.
+#            The AXP2101 has no battery-current ADC, so the saving is priced by
+#            the nap journal (jw_19): a CSV row as the screen goes down and one
+#            as it comes back (mV, percent, vbus, the rx experiment flag, naps),
+#            dumped over USB after an overnight run. "nap rx=on" skips the park
+#            for the counterfactual run on the same watch.
 
 use strict;
 use warnings;
@@ -24,6 +29,8 @@ my $jw_net   = read_file("$root/jw/jw_06_net_face.ino");
 my $jw_sleep = read_file("$root/jw/jw_13_serial_lowpower.ino");
 my $jw_doze  = read_file("$root/jw/jw_11_configure.ino");
 my $jw_bench = read_file("$root/jw/jw_17_lora_bench.ino");
+my $jw_jour  = read_file("$root/jw/jw_19_nap_journal.ino");
+my $jw_setup = read_file("$root/jw/jw_03_setup.ino");
 
 # --- the park uses RadioLib's low-current state, gated like every radio path --
 my ($park) = $jw_net =~ /(static void radio_park_for_nap\(\).*?\n\})/s;
@@ -102,5 +109,44 @@ unlike($jw_doze, qr/radio_park_for_nap|radio_rearm_after_nap/,
 unlike($jw_bench, qr/radio_park_for_nap|radio_rearm_after_nap/,
 	'the [lorabench] console harness never parks the radio');
 like($jw_bench, qr/\[lorabench\]/, 'and still reports under its own tag');
+
+# --- the nap journal prices the park on the watch itself ---------------------
+# A meter cannot measure the nap: the cable that would carry a reading is the
+# one that keeps the watch out of it. The journal brackets each sleep with the
+# PMU's own numbers, so an overnight run gives the drain and the duty cycle.
+like($jw_jour, qr/#define NAP_LOG_PATH "\/nap\.csv"/, 'the journal lives on FFat at /nap.csv');
+like($jw_jour, qr/"[^"]*%lu,%s,%d,%d,%d,%d,%lu\\n"/,
+	'each row is time, uptime, event, mV, percent, vbus, the rx flag and the nap count');
+like($jw_jour, qr/FFat\.open\(NAP_LOG_PATH, FILE_APPEND\)/, 'rows are appended, not rewritten');
+like($jw_jour, qr/FFat\.remove\(NAP_LOG_PATH\);\s*\n\s*f = FFat\.open\(NAP_LOG_PATH, FILE_APPEND\);/,
+	'and the file starts over at the cap instead of growing without bound');
+like($jw_jour, qr/nap_rx_during_nap \? 1 : 0/, 'the row says whether the modem listened through the nap');
+
+# One row as the screen goes down, one when it is back: not one per nap.
+my $sleep_rows = () = $jw_sleep =~ /nap_log_write\("sleep"\)/g;
+my $wake_rows  = () = $jw_sleep =~ /nap_log_write\("wake"\)/g;
+my $boot_rows  = () = $jw_setup =~ /nap_log_write\("boot"\)/g;
+is($sleep_rows, 1, 'one sleep row per sleep');
+is($wake_rows, 1, 'and one wake row');
+is($boot_rows, 1, 'a boot row from setup, after the PMU is up');
+
+my $sleep_row_at = index($jw_sleep, 'nap_log_write("sleep")');
+my $bright_at    = index($jw_sleep, 'watch.setBrightness(brightnessLevel);');
+my $wake_row_at  = index($jw_sleep, 'nap_log_write("wake")');
+ok($sleep_row_at >= 0 && $park_at > $sleep_row_at, 'the sleep row precedes the park');
+ok($wake_row_at > $bright_at, 'and the wake row follows the screen coming back, not the nap exit');
+like($jw_sleep, qr/if \(nap_log_wake_pending\) \{\s*\n\s*nap_log_wake_pending = false;\s*\n\s*nap_log_write\("wake"\);/,
+	'a wake that returns early leaves the row owed for the next one');
+like($jw_sleep, qr/nap_log_write\("sleep"\);\s*\n\s*nap_log_wake_pending = true;/, 'and the sleep row owes it');
+
+# --- the counterfactual run is a switch, not a build ------------------------
+like($jw_net, qr/if \(nap_rx_during_nap\) \{\s*\n\s*return;\s*\n\s*\}/,
+	'"nap rx=on" skips the park so one watch can run both ways');
+like($jw_sleep, qr/what == "rx=on"/, 'the console sets it');
+like($jw_sleep, qr/what == "rx=off"/, 'and clears it');
+like($jw_sleep, qr/nap_log_clear\(\);/, '"nap clear" starts a run from an empty journal');
+like($jw_sleep, qr/else if \(line == "dump"\) \{/, '"dump" prints the CSV over USB');
+like($jw_jour, qr/while \(\(n = f\.read\(\(uint8_t \*\)buf, sizeof\(buf\)\)\) > 0\)/,
+	'which copies the file in blocks rather than a byte per CDC write');
 
 done_testing();

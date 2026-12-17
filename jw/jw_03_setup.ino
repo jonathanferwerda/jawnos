@@ -226,6 +226,9 @@ void jawn_setup() {
   boot_progress(20);
 
   settingPMU();
+  // The journal's first row: a run that ends in a crash or a flat battery still
+  // shows what the watch started from (jw_19).
+  nap_log_write("boot");
   server.on("/", []() {
     String html = R"(
       <!DOCTYPE html>
