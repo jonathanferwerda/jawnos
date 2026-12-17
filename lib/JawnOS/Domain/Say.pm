@@ -1925,7 +1925,14 @@ sub main_image_src {
 	}
 	return '' unless length $file;
 	return '' if $require_real && !($allow_media ? &main_image_real_media($file) : &main_image_real_file($file));
-	my $src = '/file_open?file=' . &subs::url_escape_utf8($file)
+	my @st = stat($file);
+	# The file's own stamp is the version a browser cache needs: the same path
+	# can be replaced (a re-seal, a moved file) and the picture then changes
+	# without the URL changing. A blank response cached under the old URL - the
+	# phone's WebView kept one after a momentary refusal - is also left behind,
+	# because the first stamped URL is a different key.
+	my $stamp = (@st && defined $st[9]) ? ('&v=' . $st[9] . '-' . ($st[7] // 0)) : '';
+	my $src = '/file_open?file=' . &subs::url_escape_utf8($file) . $stamp
 		. ((defined $app && length $app) ? '&app=' . &subs::url_escape_utf8($app) : '');
 	# An icon is drawn at a few dozen pixels: the cached thumbnail is the right
 	# picture, and it is also the one /file_open can draw when the original is

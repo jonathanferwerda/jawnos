@@ -61,6 +61,7 @@ my $local = "$photos/programming/pic.jpg";
 my $src = subs::main_image_src($local, 'programming');
 like( $src, qr{\A/file_open\?file=}, 'a local path becomes a /file_open src' );
 like( $src, qr{pic\.jpg}, 'and names the picture' );
+like( $src, qr{&v=\d+-\d+}, 'the file stamp versions the icon URL, so a replaced picture is not read from cache' );
 like( $src, qr{&app=programming\z}, 'the app travels with the file so /file_open can gate it' );
 unlike( $src, qr{\Q$photos\E}, 'the filesystem path is percent-encoded, not raw' );
 like( subs::main_image_src($local, 'programming', 1), qr{&thumb=ya\z},

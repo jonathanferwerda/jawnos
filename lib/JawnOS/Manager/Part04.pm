@@ -117,6 +117,15 @@ $video_poster_off_request_path = sub {
 sub rock_and_roll($c) {
 	my $man = 'rejected';
 	my $file = $c->param('file');
+	# A refusal is not a picture. The 200 "no"/"none" this route answers while a
+	# session is momentarily unreadable is heuristically cacheable, so the phone's
+	# WebView kept the blank icon for the same /file_open URL after the session (or
+	# the file) came back. A refusal is never cached; a success path sets its own
+	# cache header (a thumb's private max-age, a track's no-cache).
+	my $refuse = sub {
+		$c->res->headers->cache_control('no-store, max-age=0');
+		$c->render(text => $_[0]);
+	};
 	# A pinned peer is a house machine: the archive rail already trusts one by
 	# signature, and a remote library's covers and tracks come through this same
 	# relay. Its stored session cookie dies with that machine's own tree, so a
@@ -134,7 +143,7 @@ sub rock_and_roll($c) {
 	if (length $private_owner && &subs::app_private_now($private_owner)) {
 		my $relay_trusted = $peer_signed && (($c->param('remoted') || '') eq 'yes' || ($c->param('subprocess') || '') eq 'yes');
 		if (!$relay_trusted && (!&subs::private_reachable_now() || !&media_grant_open($c))) {
-			$c->render(text => 'none');
+			$refuse->('none');
 			return;
 		}
 	}
@@ -150,7 +159,7 @@ sub rock_and_roll($c) {
 		# the same dead peer once per image, and each attempt held a worker for the
 		# connect timeout - exactly how a picture grid froze the whole manager.
 		if ($file_relay_down{$ru} && &subs::rightNow() - $file_relay_down{$ru} < 60) {
-			$c->render(text => 'none');
+			$refuse->('none');
 			return;
 		}
 		$c->param('subprocess' => 'yes');
@@ -167,7 +176,7 @@ sub rock_and_roll($c) {
 		}
 		else {
 			$file_relay_down{$ru} = &subs::rightNow() if $c->stash('remote_relay_error');
-			$c->render(text => 'none');
+			$refuse->('none');
 		}
 		return;
 	}
@@ -255,7 +264,7 @@ sub rock_and_roll($c) {
 		# A path named by the request is not a licence to read any file: the
 		# media this route serves lives in the house's own roots.
 		unless (&subs::media_path_allowed($file)) {
-			$c->render(text => 'not found');
+			$refuse->('not found');
 			return;
 		}
 	#	return 'no' unless -e &subs::terminal_name($file);
@@ -268,7 +277,7 @@ sub rock_and_roll($c) {
 		# the house's home - config, secrets, the database. A signed peer is the
 		# house's own machine and keeps the relay.
 		if ($c->param('as_is') && !$peer_signed && &subs::guest_browser_session($c->session('privilege'), $c->session('source'))) {
-			$c->render(text => 'not found');
+			$refuse->('not found');
 			return;
 		}
 		if ($c->param('as_is')) {
@@ -283,7 +292,7 @@ sub rock_and_roll($c) {
 				$data ? $c->render(data => $data) : $c->render(text => 'none');
 				return;
 			}
-			$c->render(text => 'not found');
+			$refuse->('not found');
 			return;
 		}
 		my $app = &subs::unformat_name($c->param('app'));
@@ -972,7 +981,7 @@ sub rock_and_roll($c) {
 		# cover could pin a worker that way, and a few of them pinned the pool.
 		unless ($c->res->body) {
 			$c->res->code(404);
-			$c->render(text => 'not found');
+			$refuse->('not found');
 		}
 		};
 		# A file kept on another machine is fetched on demand. The fetch (a
@@ -990,7 +999,7 @@ sub rock_and_roll($c) {
 				eval { $serve->(); 1 } or do {
 					my $why = $@ || 'the file could not be served';
 					eval { $log->error('files on demand: ' . ($why =~ s/\s+/ /gr)) } if $log;
-					eval { $c->render(text => 'not found') };
+					eval { $refuse->('not found') };
 				};
 				return;
 			};
@@ -1005,7 +1014,7 @@ sub rock_and_roll($c) {
 	else {
 		# the gate may already have answered (a locked request for a file is
 		# denied by the lock page); do not replace that answer with 'no'
-		$c->render('text' => 'no') unless $c->res->code && $c->res->code == 423;
+		$refuse->('no') unless $c->res->code && $c->res->code == 423;
 		return;
 	}
 }
