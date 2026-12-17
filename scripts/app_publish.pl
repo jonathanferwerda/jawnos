@@ -3,12 +3,15 @@
 # them from github.com as well as from a peer (see subs::app_release_sync).
 #
 #   perl scripts/app_publish.pl [--repo OWNER/NAME] [--tag TAG]
-#                               [--apk FILE] [--dry-run]
+#                               [--apk FILE] [--dry-run] [--channel stable|working]
 #
-# One product rides the release/tag:
-#   jawnos-app-<versionCode>-<versionName>.apk  + app_release.json
-# The retired API app (com.termux.api) is not published any more; a publish
-# also removes its old assets, so a release that carried them cleans itself up.
+# Two channels ride the one release/tag, each with its own APK and manifest:
+#   stable  jawnos-app-<versionCode>-<versionName>.apk      + app_release.json
+#   working jawnos-working-<versionCode>-<versionName>.apk  + app_release-working.json
+# A publish uploads and prunes only its own channel's assets, so publishing the
+# working build cannot replace or remove the stable one a phone installs. (The
+# retired API app (com.termux.api) is not published any more; a publish also
+# removes its old assets, so a release that carried them cleans itself up.)
 #
 # The APKs are gitignored blobs, so they ride GitHub *release assets*, not git
 # history. Requires the `gh` CLI, authenticated. The repo is public, so
@@ -26,7 +29,14 @@ require "$FindBin::Bin/publish_lib.pl";
 
 my $root = abs_path("$FindBin::Bin/..");
 my $dir  = "$root/releases";
-my ($repo, $tag, $apk, $dry_run) = ('jonathanferwerda/jawnos', 'releases', undef, 0);
+# The channel names the product and the file prefix. The stable product keeps
+# its historical name, "app", so every existing manifest and updater still
+# matches; working is a separate product of the same applicationId.
+my %CHANNEL = (
+	stable  => { product => 'app',     prefix => 'jawnos-app',     manifest => 'app_release.json' },
+	working => { product => 'working', prefix => 'jawnos-working', manifest => 'app_release-working.json' },
+);
+my ($repo, $tag, $apk, $dry_run, $channel) = ('jonathanferwerda/jawnos', 'releases', undef, 0, 'stable');
 my $app_repo = "$ENV{'HOME'}/jawnos-app/termux-app";
 my $runtime_mode = 'missing';   # missing | force | off
 
@@ -68,12 +78,17 @@ while ( defined(my $arg = shift @ARGV) ) {
 	if ($arg eq '--app-repo'){ $app_repo = shift @ARGV; next; }
 	if ($arg eq '--runtime') { $runtime_mode = 'force'; next; }
 	if ($arg eq '--no-runtime') { $runtime_mode = 'off'; next; }
+	if ($arg eq '--channel') { $channel = shift @ARGV; next; }
 	if ($arg eq '--dry-run') { $dry_run = 1; next; }
 	die "app_publish.pl: unknown option $arg\n";
 }
+$channel = 'stable' if $channel eq 'app';
 die "usage: app_publish.pl [--repo OWNER/NAME] [--tag TAG] [--apk FILE] [--dir DIR]\n"
 	. "                      [--app-repo DIR] [--runtime] [--no-runtime] [--dry-run]\n"
-	unless $repo =~ m{^[^/\s]+/[^/\s]+\z} && $tag && $tag =~ /^[0-9A-Za-z._-]+\z/;
+	. "                      [--channel stable|working]\n"
+	unless $repo =~ m{^[^/\s]+/[^/\s]+\z} && $tag && $tag =~ /^[0-9A-Za-z._-]+\z/
+		&& $CHANNEL{$channel};
+my ($product, $prefix) = ($CHANNEL{$channel}{'product'}, $CHANNEL{$channel}{'prefix'});
 
 # The app source a build came from. The APK is a GPL-3.0-only Termux fork, so the
 # release has to name the corresponding source: the commit is recorded in
@@ -96,22 +111,21 @@ sub app_source {
 
 my ($source_commit, $source_version, $source_dirty) = app_source();
 
-# The newest staged app, or the one --apk names.
+# The newest staged build of this channel, or the one --apk names.
 my @jobs;
 {
-	my $product = 'app';
 	my $file = $apk;
 	if (!$file) {
 		my @f = sort { ( ($b =~ /-(\d+)-/) )[0] <=> ( ($a =~ /-(\d+)-/) )[0] }
-			glob("$dir/jawnos-app-*.apk");
+			glob("$dir/$prefix-*.apk");
 		$file = $f[0];
 	}
 	unless ($file && -f $file) {
-		die "no staged app APK in $dir" . ($apk ? " ($apk)" : '') . "\n";
+		die "no staged $product APK in $dir" . ($apk ? " ($apk)" : '') . "\n";
 	}
 	my ($filename) = $file =~ m{([^/]+)\z};
-	my ($vc, $vn) = $filename =~ /^jawnos-app-(\d+)-(.+)\.apk\z/
-		or die "$file: not a jawnos-app-<versionCode>-<versionName>.apk\n";
+	my ($vc, $vn) = $filename =~ /^\Q$prefix\E-(\d+)-(.+)\.apk\z/
+		or die "$file: not a $prefix-<versionCode>-<versionName>.apk\n";
 	my $sha = sha256_hex(read_file($file));
 	my $size = -s $file;
 	my $manifest = encode_json({
@@ -141,7 +155,7 @@ my @jobs;
 		source_commit  => $source_commit,
 		source_version => $source_version,
 		source_dirty   => $source_dirty,
-		path     => "$dir/app_release.json",
+		path     => "$dir/" . $CHANNEL{$channel}{'manifest'},
 	};
 }
 die "app_publish.pl: no staged APKs to publish\n" unless @jobs;
@@ -353,19 +367,18 @@ foreach my $j (@jobs) {
 	update_downloads_json($j);
 }
 
-# Keep the release notes naming the builds that are actually on the release.
+# Keep the release notes naming every build that is actually on the release.
 # The notes used to be written only when the release was first created, so a
 # later publish left the body advertising an old versionCode while the assets
-# (and app_release.json) were current.
+# (and the manifests) were current. Both channels are read, so publishing one
+# never drops the other from the list.
 my @current;
-{
-	my $path = "$dir/app_release.json";
-	if (-f $path) {
-		my $text = read_file($path);
-		my $m = eval { decode_json($text) } || {};
-		push @current, "app $m->{'versionName'} (versionCode $m->{'versionCode'})"
-			if $m->{'product'} && $m->{'versionName'};
-	}
+foreach my $path ( map { "$dir/$_" } 'app_release.json', 'app_release-working.json' ) {
+	next unless -f $path;
+	my $text = read_file($path);
+	my $m = eval { decode_json($text) } || {};
+	push @current, "$m->{'product'} $m->{'versionName'} (versionCode $m->{'versionCode'})"
+		if $m->{'product'} && $m->{'versionName'};
 }
 if (@current) {
 	my $notes = release_notes(@current);

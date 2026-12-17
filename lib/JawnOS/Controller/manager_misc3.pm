@@ -258,10 +258,16 @@ sub action_10322 {
 	my $rm = ($signatorial && &subs::db_select('remote_machines', undef, { signatorial => $signatorial })->hashes->[0]);
 	unless ($rm && $rm->{'pubkey'} && &subs::peer_verify($c, $rm) && &subs::peer_allows($c, $rm, 'member')) { $c->rendered(403); return; }
 	my $product = $c->param('product') || 'app';
+	# The product names a channel, and a channel serves only the files that carry
+	# its own prefix: a request can never be answered with the other channel's
+	# APK (the stable phone would install a working build).
+	my $spec = &subs::app_release_product($product);
+	unless ($spec) { $c->rendered(404); return; }
 	my $want = $c->param('versionCode');
 	my $pick;
 	foreach my $r ( @{ &app_release_lister() } ) {
-		next unless $r->{'product'} eq $product;
+		next unless $r->{'product'} eq $spec->{'product'};
+		next unless $r->{'filename'} =~ /^\Q$spec->{'prefix'}\E-\d+-/;
 		next if defined $want && $want ne '' && $r->{'versionCode'} != $want;
 		$pick = $r if !$pick || $r->{'versionCode'} > $pick->{'versionCode'};
 	}

@@ -628,13 +628,28 @@ sub github_release_manifest {
 	return $man;
 }
 
-# Reconcile the staged app releases (the APKs under releases/) with the newest a
-# reachable peer holds: a device that is behind pulls the APK in, so every
-# device becomes a holder and a source. The APK is a blob (gitignored) carried
-# over http, not through git - a ~35 MB binary per version in git history would
-# be untenable. Pull, on the watcher's slow tick; the code watcher keeps the
-# Perl tree current. GitHub's release manifest is consulted too, so a device
-# with no reachable peer (or no valid peer cookie) still updates.
+# The two release channels of the app. The product name is what a manifest, a
+# peer request and a file name all carry; only the prefix and the manifest file
+# differ. Both are signed with the house release keystore and share the
+# applicationId, so a phone installs either over the other - the channel only
+# decides which build it is offered. The stable product keeps its historical
+# name, "app", so every existing manifest and updater still matches.
+our %APP_RELEASE_PRODUCT = (
+	app     => { product => 'app',     prefix => 'jawnos-app',     manifest => 'app_release.json' },
+	working => { product => 'working', prefix => 'jawnos-working', manifest => 'app_release-working.json' },
+);
+
+# A channel's names, by product ('app', 'working') or by the scripts' channel
+# word ('stable'). Undef for anything else, so a request cannot name a product
+# this machine does not serve. A copy: a caller never edits the map.
+sub app_release_product {
+	my ($name) = @_;
+	return undef unless defined $name && length $name;
+	$name = 'app' if $name eq 'stable';
+	my $spec = $APP_RELEASE_PRODUCT{$name} or return undef;
+	return { %{$spec} };
+}
+
 # Cache each reachable peer's Ollama model list, so Plat can offer models by the
 # machine they run on without waiting on the network. Runs on a slow tick; a
 # peer that goes quiet keeps its last list until it answers again.
@@ -660,21 +675,36 @@ sub ollama_models_sync {
 	}
 }
 
+# Reconcile the staged app releases (the APKs under releases/) with the newest a
+# reachable peer holds: a device that is behind pulls the APK in, so every
+# device becomes a holder and a source. The APK is a blob (gitignored) carried
+# over http, not through git - a ~35 MB binary per version in git history would
+# be untenable. Pull, on the watcher's slow tick; the code watcher keeps the
+# Perl tree current. GitHub's release manifest is consulted too, so a device
+# with no reachable peer (or no valid peer cookie) still updates. Each channel
+# is reconciled on its own product, so a working build never stands in for the
+# stable one.
 sub app_release_sync {
 	my $dir = &subs::releases_dir();
 	mkdir $dir unless -d $dir;
 	my $me = &subs::signatorial_designer();
 	my (%local, %best);
-	# One product: a leftover jawnos-api APK on some peer is not an update to
-	# carry (the API app is retired - its bridge lives in the main APK). Drop a
-	# copy this machine already staged, and say so once per pass.
+	# The retired API app is not a product: a leftover jawnos-api APK on some peer
+	# is not an update to carry (its bridge lives in the main APK). Drop a copy
+	# this machine already staged, and say so once per pass.
 	foreach my $stale ( glob("$dir/jawnos-api-*.apk") ) {
 		unlink $stale and &app_release_log('removed retired ' . ($stale =~ m{/([^/]+)$})[0]);
 	}
-	foreach my $f ( glob("$dir/jawnos-app-*.apk") ) {
-		my ($vc) = ( $f =~ m{/jawnos-app-(\d+)-} );
-		next unless $vc;
-		$local{'app'} = $vc if !$local{'app'} || $vc > $local{'app'};
+	# A version per product: the highest staged file of each channel, by that
+	# channel's own prefix.
+	my @products = sort keys %APP_RELEASE_PRODUCT;
+	foreach my $product (@products) {
+		my $prefix = $APP_RELEASE_PRODUCT{$product}{'prefix'};
+		foreach my $f ( glob("$dir/$prefix-*.apk") ) {
+			my ($vc) = ( $f =~ m{/\Q$prefix\E-(\d+)-} );
+			next unless $vc;
+			$local{$product} = $vc if !$local{$product} || $vc > $local{$product};
+		}
 	}
 	my $rms = &subs::db_select('remote_machines')->hashes || [];
 	foreach my $rm ( @{$rms} ) {
@@ -692,17 +722,18 @@ sub app_release_sync {
 		my $phost = $body->{'hostname'} || $rm->{'hostname'} || $rsig;
 		foreach my $rel ( @{ $body->{'releases'} || [] } ) {
 			my ($product, $vc) = ($rel->{'product'}, ($rel->{'versionCode'} || 0) + 0);
-			next unless $product && $product eq 'app' && $vc;
+			next unless $product && $APP_RELEASE_PRODUCT{$product} && $vc;
 			next if $local{$product} && $vc <= $local{$product};
 			next if $best{$product} && $vc <= $best{$product}->{'versionCode'};
 			$best{$product} = { %$rel, versionCode => $vc, manager => $p->{'manager'}, ua => $ua, host => $phost };
 		}
 	}
 	foreach my $product ( sort keys %best ) {
-		next unless $product eq 'app';
+		my $prefix = $APP_RELEASE_PRODUCT{$product}{'prefix'};
+		next unless $prefix;
 		my $b = $best{$product};
 		my $filename = $b->{'filename'};
-		next unless $filename && $filename =~ /^jawnos-\Q$product\E-\d+-[^\/]+\.apk$/;
+		next unless $filename && $filename =~ /^\Q$prefix\E-\d+-[^\/]+\.apk$/;
 		my $url = $b->{'manager'} . '/manager/app_download?product=' . $product . '&versionCode=' . $b->{'versionCode'} . '&signatorial=' . $me;
 		my $res = eval { $b->{'ua'}->inactivity_timeout(300)->get($url)->result };
 		next unless $res && $res->is_success && defined $res->body && length $res->body;
@@ -711,8 +742,11 @@ sub app_release_sync {
 		next if $b->{'sha256'} && $sha && $sha ne $b->{'sha256'};
 		my $dest = "$dir/$filename";
 		write_file("$dest.tmp", $blob);
-		unlink $_ for grep { $_ ne "$dest.tmp" } glob("$dir/jawnos-$product-*.apk");
+		unlink $_ for grep { $_ ne "$dest.tmp" } glob("$dir/$prefix-*.apk");
 		rename("$dest.tmp", $dest) or next;
+		# The file this pass landed is the local version, so the GitHub pass
+		# below does not fetch the same build a second time.
+		$local{$product} = $b->{'versionCode'};
 		&app_release_log('pulled ' . $product . ' v' . $b->{'versionCode'} . ' (' . length($blob) . ' bytes) from ' . $b->{'host'});
 	}
 	# GitHub last: a public source that needs no peer, so a device with no
@@ -720,34 +754,38 @@ sub app_release_sync {
 	# *after* the peer rail - a reachable peer on the LAN answers and serves in
 	# seconds, while the phone's path to the asset CDN can crawl at 24 KB/s, so
 	# a 37 MB APK takes ~25 minutes and held the peer fallback up behind it.
-	# The app manifest. A product a peer already supplied is skipped here
-	# ($local moved with it), and a peer that advertised a build it could not
-	# deliver still leaves $local behind for this pass to catch. The api
-	# manifest is gone with the API app; an older peer may still serve it, and
-	# the product filter above ignores it.
-	foreach my $manifest_file (qw(app_release.json)) {
+	# The two manifests. A product a peer already supplied is skipped here
+	# ($local moved with the pull), and a peer that advertised a build it could
+	# not deliver still leaves $local behind for this pass to catch. A manifest
+	# must describe the channel it is served under: a working APK named in
+	# app_release.json would be offered to every stable phone. The api manifest
+	# is gone with the API app; an older peer may still serve it, and the
+	# product filter above ignores it.
+	foreach my $product (@products) {
+		my $spec = $APP_RELEASE_PRODUCT{$product};
+		my $gprefix = $spec->{'prefix'};
 		my $gh = &github_release_manifest(
 			$config->{'github_repo'} || 'jonathanferwerda/jawnos',
 			$config->{'github_release_tag'} || 'releases',
-			$manifest_file);
+			$spec->{'manifest'});
 		next unless $gh && $gh->{'product'} && ($gh->{'versionCode'} || 0) > 0;
-		my $gp = $gh->{'product'};
+		next unless $gh->{'product'} eq $product;
 		my $gv = $gh->{'versionCode'} + 0;
 		my $gf = $gh->{'filename'};
-		next unless (!$local{$gp} || $gv > $local{$gp})
-			&& $gf && $gf =~ /^jawnos-\Q$gp\E-\d+-[^\/]+\.apk$/;
+		next unless (!$local{$product} || $gv > $local{$product})
+			&& $gf && $gf =~ /^\Q$gprefix\E-\d+-[^\/]+\.apk$/;
 		my $blob = &github_fetch($gh->{'base'} . '/' . $gf, 600);
 		unless (defined $blob && length $blob) {
-			&app_release_log('github ' . $gp . ' v' . $gv . ' did not download; no peer supplied it either');
+			&app_release_log('github ' . $product . ' v' . $gv . ' did not download; no peer supplied it either');
 		}
 		my $sha = (defined $blob && length $blob) ? eval { require Digest::SHA; Digest::SHA::sha256_hex($blob) } : undef;
 		if (defined $blob && length $blob && (!$gh->{'sha256'} || ($sha && $sha eq $gh->{'sha256'}))) {
 			my $dest = "$dir/$gf";
 			write_file("$dest.tmp", $blob);
-			unlink $_ for grep { $_ ne "$dest.tmp" } glob("$dir/jawnos-$gp-*.apk");
+			unlink $_ for grep { $_ ne "$dest.tmp" } glob("$dir/$gprefix-*.apk");
 			if (rename("$dest.tmp", $dest)) {
-				$local{$gp} = $gv;
-				&app_release_log('pulled ' . $gp . ' v' . $gv . ' (' . length($blob) . ' bytes) from github');
+				$local{$product} = $gv;
+				&app_release_log('pulled ' . $product . ' v' . $gv . ' (' . length($blob) . ' bytes) from github');
 			}
 		}
 	}

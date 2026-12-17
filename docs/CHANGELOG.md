@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-17
 
+- v0.1.6304 - app: publish and sync a separate working channel
 - v0.1.6303 - desktop: the floating bubble recovers a late Guide turn
 - v0.1.6302 - gate: the mark's glow is still, so a waiting gate costs nothing
 - v0.1.6301 - configure: a failed sensor poll keeps the reading the card already has

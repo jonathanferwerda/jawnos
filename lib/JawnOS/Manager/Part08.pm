@@ -1111,11 +1111,13 @@ sub app_release_lister {
 	my @out;
 	opendir(my $dh, $dir) or return \@out;
 	foreach my $f ( sort readdir($dh) ) {
-		# One product now: the retired API app's APK is neither staged nor served.
-		next unless my ($vc, $vn) = $f =~ /^jawnos-app-(\d+)-(.+)\.apk$/;
+		# Two channels of the same app: the stable APK (jawnos-app-*) and the
+		# working one (jawnos-working-*), with the product name each manifest and
+		# updater uses. The retired API app's APK is neither staged nor served.
+		next unless my ($product, $vc, $vn) = $f =~ /^jawnos-(app|working)-(\d+)-(.+)\.apk$/;
 		my $path = "$dir/$f";
 		push @out, {
-			product     => 'app',
+			product     => $product,
 			versionCode => $vc + 0,
 			versionName => $vn,
 			filename    => $f,

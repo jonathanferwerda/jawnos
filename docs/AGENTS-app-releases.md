@@ -10,10 +10,16 @@ Moved out of `AGENTS.md` (a per-task reference, not an every-request map).
 
 - Built JawnOS Android APKs live in **`releases/`** at the repo root (gitignored: a ~35 MB binary per
   version would bloat git history forever, so the file rides the mesh as a **blob, not through git**).
-  Names: `releases/jawnos-<product>-<versionCode>-<versionName>.apk` (`product` = `app` | `api`).
+  Names: `releases/jawnos-<product>-<versionCode>-<versionName>.apk`, and the two products are two
+  channels of the same app (same applicationId, same release keystore; only the build type differs):
+  `app` is the stable build (`jawnos-app-*`, manifest `app_release.json`) and `working` is the
+  debuggable build of the tree you are on (`jawnos-working-*`, manifest `app_release-working.json`).
+  The retired API app (`api`) is not a product any more.
 - **Stage a build:** `perl scripts/app_release.pl <apk>` reads its `versionCode`/`versionName` (via
-  `aapt`) and copies it in, replacing older builds of the same product. It prints a note when a build
-  does not out-number the staged one (devices would not see an update).
+  `aapt`) and copies it in, replacing older builds of the same product only — a working build never
+  removes the stable APK. `--product working` (or `--channel working`) stages the working channel; the
+  default is stable. It prints a note when a build does not out-number the staged one of its own
+  product (devices would not see an update).
 - **Build the next one:** `perl scripts/app_build.pl` bumps the app repo's versionCode and the
   versionName patch, builds the signed **release** APK and stages it — so the next release is always
   the current number + 1 (1294 staged; the next is 1295). The release variant is the default whenever
@@ -25,12 +31,20 @@ Moved out of `AGENTS.md` (a per-task reference, not an every-request map).
   --if-due`), best effort: landing the app is a plain `git push fork jawnos` with no coordinator, so
   this is the step that keeps `~/jawnos-app/run/code_index.db` on the tip the coding agents branch
   from.
+- **Build the working channel:** `perl scripts/app_build.pl --channel working` is the same release key
+  and versionCode bump, built as `:app:assembleWorking` and staged as `jawnos-working-*` (product
+  `working`). The signature and native-bin checks run exactly as for stable; it never stages a debug
+  APK — `--debug` remains the dev escape and is not a channel. Publish it with
+  `perl scripts/app_publish.pl --channel working`, which writes `app_release-working.json`; the stable
+  manifest and assets are never touched.
 - **On the handheld, build small.** The 1.8 GB handheld froze twice at `-j4`: use `-j2` (or
   `--max-workers=2`) and keep a memory watchdog running for the whole build. The table and laptop
   are not memory-bound; the shared box's `-j4`/`--max-workers=4` cap does not apply to the phone.
 - **Publish it (don't skip this):** `perl scripts/app_publish.pl` (needs an authenticated `gh`) uploads
   the newest staged APK **and** a matching `app_release.json` manifest to the GitHub `releases`
-  release, so a device can pull it from github.com as well as from a peer. **A build that is only
+  release, so a device can pull it from github.com as well as from a peer. `--channel working` does the
+  same for `jawnos-working-*` + `app_release-working.json`, uploading and pruning only that channel's
+  assets. **A build that is only
   staged never reaches GitHub** — peers carry it, but a device reading the GitHub manifest sees the old
   versionCode and stays "up to date". Always build **and** publish. The site's
   `server/downloads.json` is rewritten only when the build the trunk names
@@ -48,13 +62,17 @@ Moved out of `AGENTS.md` (a per-task reference, not an every-request map).
   holds the APK, those zips, and `native-bins` (the executables the app supplies as jniLibs).
 - **The app repo has its own guide:** `~/jawnos-app/termux-app/AGENTS.md` — every change to the APK
   bumps `versionCode` and is published. Keep this section and that file in step.
-- **Who serves it:** every jawn serves `GET /manager/app_release` (JSON: versions + sha256) and
-  `GET /manager/app_download?product=app` (the bytes), `signatorial`-gated like `self_deploy`.
+- **Who serves it:** every jawn serves `GET /manager/app_release` (JSON: versions + sha256 for both
+  products) and `GET /manager/app_download?product=app` (the bytes; `product=working` serves the
+  working APK, and each product only ever answers with its own prefix), `signatorial`-gated like
+  `self_deploy`.
 - **Who carries it:** `subs::app_release_sync()` (a 5-min loop in `President.pl`) reads local
-  `releases/`, asks each reachable peer, and pulls the newest APK in (temp → sha256 → rename). Every
-  device ends up holding the newest and can serve it.
+  `releases/`, asks each reachable peer and then GitHub's two manifests, and pulls the newest build of
+  each channel in (temp → sha256 → rename). Every device ends up holding the newest of both and can
+  serve them.
 - **Who installs it:** the Android app (`~/jawnos-app/termux-app`, branch `jawnos`, remote `fork`) reads
   the staged APK and offers a one-tap "Update app". Bump `versionCode` in `app/build.gradle` per release.
+  Its updater scans `jawnos-app-*` only, so a staged working APK never shows up as a stable update.
 - The whole path is "whoever has the newest is the authority" — no fixed server. The desktop app has no
   such store: it is a copy of `desktop/`, so it follows the code sync.
 - **table builds both artefacts itself** (2026-11-01): mkosi + a full jdk17-openjdk are installed there.

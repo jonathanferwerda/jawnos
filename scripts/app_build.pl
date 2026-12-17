@@ -2,6 +2,7 @@
 # Bump the JawnOS Android app and build+stage the next APK, in one step.
 #
 #   perl scripts/app_build.pl [--repo DIR] [--no-build] [--debug]
+#                            [--channel stable|working]
 #
 # It:
 # 1. bumps versionCode (+1) and the patch segment of versionName in
@@ -9,9 +10,12 @@
 # 2. makes sure local.properties points at an Android SDK,
 # 3. builds the signed release APK (the default whenever the app repo carries
 #    keystore.properties, which names the tree's .secrets/jawnos-release.jks),
-#    or a debug APK with --debug,
-# 4. stages it with scripts/app_release.pl, replacing the old build so every
-#    peer's next app_release_sync carries it,
+#    or a debug APK with --debug. --channel working builds the release-signed
+#    ":app:assembleWorking" variant instead, a second channel of the same
+#    applicationId for testing the tree you are on,
+# 4. stages it with scripts/app_release.pl on that channel's product, replacing
+#    the old build of that product so every peer's next app_release_sync
+#    carries it. The stable and working channels never replace each other,
 # 5. refreshes the app's semantic index (scripts/code_index.pl --build --if-due)
 #    best effort: landing the app is a plain `git push fork jawnos` with no
 #    coordinator behind it, so this is the one step every APK change takes.
@@ -32,6 +36,9 @@
 #
 # Only one app is built now. The retired API app (com.termux.api) is not a
 # product: its BLE bridge and permission screens moved into this APK in M1.
+# "Product" below means a release channel of this one app: stable (the default,
+# product "app") and working (product "working", its own staged file and
+# manifest).
 
 use strict;
 use warnings;
@@ -46,19 +53,35 @@ my $home = $ENV{'HOME'};
 my $dir = "$home/jawnos-app/termux-app";
 my $build = 1;
 my $release;    # undef means: decide from the key, below
+my $channel = 'stable';
 while ( defined(my $arg = shift @ARGV) ) {
 	if ($arg eq '--repo')     { $dir = shift @ARGV; next; }
 	if ($arg eq '--no-build') { $build = 0; next; }
 	if ($arg eq '--release')  { $release = 1; next; }
 	if ($arg eq '--debug')    { $release = 0; next; }
-	die "usage: app_build.pl [--repo DIR] [--no-build] [--debug]\n";
+	if ($arg eq '--channel')  { $channel = shift @ARGV; next; }
+	die "usage: app_build.pl [--repo DIR] [--no-build] [--debug] [--channel stable|working]\n";
 }
+$channel = 'stable' if $channel eq 'app';
+die "usage: app_build.pl: unknown --channel $channel (stable|working)\n"
+	unless $channel eq 'stable' || $channel eq 'working';
 die "$dir: no such directory\n" unless -d $dir;
 
 # The APK a phone installs is always the signed release build. Build it
 # whenever this tree holds the key; --debug is the deliberate dev escape, and
 # it says out loud what the artifact cannot do.
 $release = -f "$dir/keystore.properties" ? 1 : 0 unless defined $release;
+# The working channel is the same app signed with the same release key; only the
+# build type differs, so it is never the debug escape. --debug builds
+# assembleDebug and belongs to neither channel.
+if ($channel eq 'working') {
+	die "app: --debug is the dev build, not a channel; drop --channel working\n"
+		if defined $release && !$release;
+	die "$dir/keystore.properties is missing; the working channel is release-signed like stable\n"
+		unless -f "$dir/keystore.properties";
+	$release = 1;
+	print "app: building the working channel (release-signed, product working)\n";
+}
 if ($release && !-f "$dir/keystore.properties") {
 	die "$dir/keystore.properties is missing; the release build would be unsigned\n";
 }
@@ -148,8 +171,10 @@ local $ENV{'JAVA_HOME'} = $java;
 $ENV{'ANDROID_SDK_ROOT'} ||= (read_file($props) =~ /sdk\.dir\s*=\s*(\S+)/)[0];
 $ENV{'TERMUX_SPLIT_APKS_FOR_DEBUG_BUILDS'} = '0';
 $ENV{'TERMUX_SPLIT_APKS_FOR_RELEASE_BUILDS'} = '0';
-my $task = $release ? ':app:assembleRelease' : ':app:assembleDebug';
-my $flavour = $release ? 'release' : 'debug';
+my $task = $channel eq 'working' ? ':app:assembleWorking'
+	: $release ? ':app:assembleRelease' : ':app:assembleDebug';
+my $flavour = $channel eq 'working' ? 'working'
+	: $release ? 'release' : 'debug';
 my $rc = system("$dir/gradlew", "-p", $dir, @gradle_props, $task, "--no-daemon", "--max-workers=4");
 die "app: build failed (exit $rc)\n" if $rc != 0;
 
@@ -182,7 +207,7 @@ if ($release) {
 		if $apk_digest ne $key_digest;
 	print "app: signed with the release key (" . substr($apk_digest, 0, 16) . ")\n";
 }
-system('perl', "$root/scripts/app_release.pl", $apk) == 0 or die "app: app_release.pl failed\n";
+system('perl', "$root/scripts/app_release.pl", '--product', $channel, $apk) == 0 or die "app: app_release.pl failed\n";
 
 # The app's semantic index follows the source that was just built. Landing the
 # app is a plain `git push fork jawnos`, so no house coordinator refreshes
@@ -192,7 +217,8 @@ system('perl', "$root/scripts/app_release.pl", $apk) == 0 or die "app: app_relea
 # missing script or a failed embed is a note, never a failed release.
 refresh_app_index($dir);
 
-print "next: commit the bumped app/build.gradle, then run perl scripts/app_publish.pl\n";
+print "next: commit the bumped app/build.gradle, then run perl scripts/app_publish.pl"
+	. ($channel eq 'working' ? " --channel working" : '') . "\n";
 
 # Keep the app's own code index on the tip this build came from; one canonical
 # index serves every checkout and worktree (~/jawnos-app/run/code_index.db), so
