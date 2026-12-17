@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-17
 
+- v0.1.6334 - csp: one nonce per session, so a fragment matches its page
 - v0.1.6333 - csp: report-only nonce policy on every page
 - v0.1.6332 - voice: post the layout payload, not the change key
 - v0.1.6331 - csp: pin the clone and .docx strips in t/2022

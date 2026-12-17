@@ -22,11 +22,18 @@ our $uuid_generator;
 
 Manager::app->hook(before_dispatch => sub {
 	my ($c) = @_;
-	# The CSP nonce for this response. Minted here, named by every inline
-	# <script> through subs::csp_nonce(), and read by the after_dispatch CSP
-	# hook for the report-only header. The CSP hook clears it once the header
-	# is written, so a worker never carries one request's nonce into the next.
-	$subs::csp_nonce = JawnOS::csp_nonce_value();
+	# The CSP nonce for this page. It is one per session, not one per response:
+	# a window, the start menu and every other fragment is fetched as its own
+	# response, and its inline scripts run under the document's policy. A fresh
+	# value per response could never match the page that inserts the fragment;
+	# the session value is random and travels in the encrypted cookie, and a new
+	# session gets a new one. The CSP hook clears the global after use so a
+	# background render cannot inherit it.
+	$subs::csp_nonce = $c->session('csp_nonce') // '';
+	unless (length $subs::csp_nonce) {
+		$subs::csp_nonce = JawnOS::csp_nonce_value();
+		$c->session(csp_nonce => $subs::csp_nonce);
+	}
 	# a fresh settings memo for this request (see subroutines::setting_grabber)
 	%subs::setting_memo = ();
 	$subs::setting_memo_on = 1;

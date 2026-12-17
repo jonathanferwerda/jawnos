@@ -164,8 +164,12 @@ my $hooks = source('perl/hooks.pl');
 like($hooks,
 	qr/Manager::app->hook\(after_dispatch => sub \{\n\s+my \(\$c\) = \@_;\n\s+JawnOS::apply_csp\(\$c->res->headers, \$c->req->url->path->to_string \/\/ '', \$subs::csp_nonce\);/,
 	'the after_dispatch hook calls the one helper with the headers, path and response nonce');
+like($hooks, qr/\$subs::csp_nonce = \$c->session\('csp_nonce'\)/,
+	'the nonce is read from the session before dispatch');
+like($hooks, qr/\$c->session\(csp_nonce => \$subs::csp_nonce\);/,
+	'and minted into the session only when it is absent');
 like($hooks, qr/\$subs::csp_nonce = JawnOS::csp_nonce_value\(\);/,
-	'and the nonce is minted once before dispatch');
+	'from the OS-backed generator');
 like($hooks, qr/\$subs::csp_nonce = '';/,
 	'and cleared after the response names it');
 like($hooks, qr/JawnOS::apply_hsts\(\$c->res->headers, \$c->req->is_secure\);/,
