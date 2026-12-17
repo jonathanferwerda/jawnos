@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-17
 
+- v0.1.6349 - chirp: listen around house slots and chirp this machine's place
 - v0.1.6348 - appointments: every appointment can keep its own all-day day
 - v0.1.6347 - file_open: a refusal is never cached, and an icon URL carries its file stamp
 - v0.1.6346 - calendar: a one-off day becomes its own appointment

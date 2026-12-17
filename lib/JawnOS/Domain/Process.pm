@@ -89,6 +89,10 @@ our %WARRANTY = (
 	'lan presence beacon'            => 'forever',
 	'lan presence listener'          => 'forever',
 	'lan mesh wake'                  => 'forever',
+	# The ultrasonic mesh: the listener wakes around a house slot and the beacon
+	# speaks in its own, both for the life of the tree.
+	'chirp listener'                 => 'forever',
+	'chirp beacon'                   => 'forever',
 	'ble adopt scan'                 => 'forever',
 	'wake schedule'                  => 'forever',
 	'address directory'              => 'forever',

@@ -1,0 +1,556 @@
+package subs;
+
+# ChirpAudio: the live audio edge of the chirp mesh. The frame, the house clock
+# and the place lease live in Chirp.pm; the tones live in ChirpTransport.pm. This
+# file is the only part that touches a sound device: it opens the microphone
+# around a slot, finds a burst, hands the bytes to the router, writes the lease,
+# and plays a frame when this machine's own slot comes round.
+#
+# The microphone and the speaker are shared with everything else on the machine,
+# so a chirp yields rather than compete. A recording or playback stream that is
+# not ours means someone is on a call or listening to music: the slot is skipped
+# and the lease simply is not refreshed this time. A capture never runs longer
+# than a slot and a playback never runs longer than its burst, so neither can
+# hold the device for a whole minute.
+#
+# Nothing here knows about ESP-NOW or BLE. A future transport calls the same
+# chirp_frame_encode/route/lease helpers with its own bytes; only the microphone
+# and speaker code in this file is ultrasonic-only.
+
+use strict;
+use warnings;
+use utf8;
+use IO::Select ();
+use Time::HiRes ();
+use File::Spec ();
+
+our $CHIRP_AUDIO_RATE = 48000;
+our $CHIRP_AUDIO_STREAM = 'jawn-chirp';
+our $CHIRP_CAPTURE_LEAD_MS = 100;
+our $CHIRP_CAPTURE_TAIL_MS = 300;
+our $CHIRP_SCAN_MS = 400;
+our $CHIRP_SCAN_STEP_MS = 4;
+our $CHIRP_SEND_PERIOD = 4;    # eight seconds: a fifteen second lease survives one lost burst
+our $CHIRP_DISCOVER_SLOTS = 60;    # a four-slot listening pass every two minutes
+our $CHIRP_FIRST_LOOK_SLOTS = 8;    # before any peer is known, a look every sixteen seconds
+
+our $CHIRP_SEQ = 0;
+our %chirp_logged;
+our %chirp_announced;
+our $chirp_key_cache;
+
+sub chirp_next_seq {
+	$CHIRP_SEQ = ($CHIRP_SEQ + 1) & 0xFFFF;
+	return $CHIRP_SEQ;
+}
+
+# The two tools this machine would run, resolved to a path. A machine without a
+# recorder is a listener-less leaf (a server, a board with no PulseAudio); one
+# without a player can only hear. Both answers are undef rather than a bare name,
+# so a caller can tell "not installed" from "installed".
+sub chirp_audio_tools {
+	require JawnOS::Platform::Audio;
+	my $record = JawnOS::Platform::Audio::which('parec');
+	my $play   = JawnOS::Platform::Audio::which('pacat');
+	return {
+		record => (defined $record && length $record ? $record : undef),
+		play   => (defined $play   && length $play   ? $play   : undef),
+	};
+}
+
+# The argv for one capture or one playback. Kept separate from the fork so a test
+# can pin the rate, the mono channel and the stream name without a sound server.
+# The rate follows the profile: the ultrasonic link is 48 kHz, and the bench
+# profile is 8 kHz so the codec can be proved on an ordinary machine's speaker
+# and microphone.
+sub chirp_audio_argv {
+	my ($mode, $tool, $rate, $device) = @_;
+	$rate = $CHIRP_AUDIO_RATE unless defined $rate && $rate =~ /^\d+$/ && $rate > 0;
+	require JawnOS::Platform::Audio;
+	my %opt = (
+		client   => $CHIRP_AUDIO_STREAM,
+		stream   => $CHIRP_AUDIO_STREAM,
+		rate     => $rate,
+		channels => 1,
+		latency  => 20,
+	);
+	$opt{'device'} = $device if defined $device && length $device;
+	my @argv = ($mode // '') eq 'capture'
+		? JawnOS::Platform::Audio::record_argv(%opt)
+		: JawnOS::Platform::Audio::play_argv(%opt);
+	$argv[0] = $tool if defined $tool && length $tool;
+	return @argv;
+}
+
+# The lease key: the same house secret the rest of the mesh signs with, hashed
+# into the HMAC key the frame carries. A real key is cached for the life of the
+# process; an empty answer is not, so a listener that starts before the vault is
+# open tries again on its next pass instead of staying deaf until a restart.
+sub chirp_audio_key {
+	return $chirp_key_cache if defined $chirp_key_cache && length $chirp_key_cache;
+	my $suds = eval { &subs::suds_grabber() } || '';
+	return '' unless length $suds;
+	return $chirp_key_cache = &chirp_key_from_secret($suds);
+}
+
+sub chirp_setting_on {
+	my ($name) = @_;
+	my $value = eval { &subs::setting_grabber({ app => '__president', setting => $name }) };
+	return 1 unless defined $value && length $value;
+	return lc($value) =~ /^(?:off|no|0|false|disabled)$/ ? 0 : 1;
+}
+
+# Is another program on this direction? `stream_outputs` is the recording side
+# (source-outputs) and `stream_inputs` the playback side; the names are the
+# server's, not a direction a reader would guess. Our own streams are ignored:
+# the listener and the beacon are two jobs of the same house, and treating one as
+# a busy stranger would make each wait for the other forever.
+sub chirp_audio_stream_busy {
+	my ($rows, $tag) = @_;
+	$tag = $CHIRP_AUDIO_STREAM unless defined $tag && length $tag;
+	foreach my $row (@{ (ref $rows eq 'ARRAY' ? $rows : []) }) {
+		next unless ref $row eq 'HASH';
+		my $props = ref $row->{'properties'} eq 'HASH' ? $row->{'properties'} : {};
+		my @names = map { defined $props->{$_} ? $props->{$_} : '' }
+			qw(application.name media.name application.process.binary);
+		next if grep { index($_, $tag) == 0 } @names;
+		return 1;
+	}
+	return 0;
+}
+
+sub chirp_audio_busy {
+	my ($direction) = @_;
+	require JawnOS::Platform::Audio;
+	my $rows = ($direction // 'input') eq 'output'
+		? JawnOS::Platform::Audio::stream_inputs()
+		: JawnOS::Platform::Audio::stream_outputs();
+	return &chirp_audio_stream_busy($rows);
+}
+
+# Read a bounded amount from a recorder. The deadline is the capture length plus
+# a second: a recorder that never starts answers a short buffer, which the scan
+# reads as silence, rather than holding the job.
+sub chirp_audio_read_pcm {
+	my ($fh, $want, $timeout) = @_;
+	my $select = IO::Select->new($fh);
+	my $pcm = '';
+	my $deadline = Time::HiRes::time() + $timeout;
+	while (length($pcm) < $want) {
+		my $left = $deadline - Time::HiRes::time();
+		last if $left <= 0;
+		$select->can_read($left > 0.25 ? 0.25 : $left) or next;
+		my $got = sysread($fh, my $chunk, 16384);
+		last unless defined $got && $got > 0;
+		$pcm .= $chunk;
+	}
+	return $pcm;
+}
+
+sub chirp_audio_capture {
+	my ($ms, $args) = @_;
+	$args ||= {};
+	$ms = 1500 unless defined $ms && $ms =~ /^\d+$/ && $ms > 0;
+	my $rate = $args->{'rate'};
+	$rate = $CHIRP_AUDIO_RATE unless defined $rate && $rate =~ /^\d+$/ && $rate > 0;
+	my $tool = $args->{'record'};
+	$tool = &chirp_audio_tools()->{'record'} unless defined $tool && length $tool;
+	return undef unless defined $tool && length $tool;
+	my @argv = &chirp_audio_argv('capture', $tool, $rate, $args->{'device'});
+	pipe(my $out, my $in) or return undef;
+	my $pid = fork();
+	unless (defined $pid) {
+		close $out;
+		close $in;
+		return undef;
+	}
+	if (!$pid) {
+		close $out;
+		open(STDOUT, '>&', $in) or exit 127;
+		open(STDERR, '>', File::Spec->devnull());
+		exec { $argv[0] } @argv;
+		exit 127;
+	}
+	close $in;
+	binmode $out;
+	my $pcm = &chirp_audio_read_pcm($out, int($rate * $ms / 1000) * 2, ($ms / 1000) + 1);
+	kill 'TERM', $pid;
+	waitpid($pid, 0);
+	close $out;
+	return $pcm;
+}
+
+sub chirp_audio_play {
+	my ($pcm, $args) = @_;
+	$args ||= {};
+	return 0 unless defined $pcm && length $pcm;
+	my $rate = $args->{'rate'};
+	$rate = $CHIRP_AUDIO_RATE unless defined $rate && $rate =~ /^\d+$/ && $rate > 0;
+	my $tool = $args->{'play'};
+	$tool = &chirp_audio_tools()->{'play'} unless defined $tool && length $tool;
+	return 0 unless defined $tool && length $tool;
+	my @argv = &chirp_audio_argv('playback', $tool, $rate, $args->{'device'});
+	pipe(my $reader, my $writer) or return 0;
+	my $pid = fork();
+	unless (defined $pid) {
+		close $reader;
+		close $writer;
+		return 0;
+	}
+	if (!$pid) {
+		close $writer;
+		open(STDIN, '<&', $reader) or exit 127;
+		open(STDERR, '>', File::Spec->devnull());
+		exec { $argv[0] } @argv;
+		exit 127;
+	}
+	close $reader;
+	binmode $writer;
+	my $deadline = Time::HiRes::time() + (length($pcm) / ($rate * 2)) + 2;
+	while (length $pcm) {
+		last if Time::HiRes::time() > $deadline;
+		my $got = syswrite($writer, $pcm, length($pcm) > 32768 ? 32768 : length($pcm));
+		last unless defined $got && $got > 0;
+		substr($pcm, 0, $got, '');
+	}
+	close $writer;
+	waitpid($pid, 0);
+	my $status = $?;
+	return ($status == 0) ? 1 : 0;
+}
+
+# Hand one captured frame to the router and act on what it says: write the place
+# lease, move the house clock on a time frame, and encode a relay. The caller owns
+# the audio; this owns the meaning. Split from the capture so a test can feed it
+# the codec's own PCM and check the lease without a microphone.
+sub chirp_listen_bytes {
+	my ($router, $bytes, $args) = @_;
+	$args ||= {};
+	return { ok => 0, error => 'router' } unless ref $router eq 'HASH';
+	my $now_slot = $args->{'now_slot'};
+	$now_slot = &chirp_slot(&chirp_house_now()) unless defined $now_slot && $now_slot =~ /^\d+$/;
+	my $routed = &chirp_router_receive($router, $bytes, $now_slot);
+	return $routed unless $routed->{'ok'};
+	my $frame = $routed->{'frame'};
+	if (($frame->{'type'} // 0) == &chirp_type_id('time')
+		&& defined $args->{'transmit_wall_ms'} && $args->{'transmit_wall_ms'} =~ /^\d+$/) {
+		&chirp_house_learn($frame->{'slot'}, {
+			wall_ms => $args->{'transmit_wall_ms'},
+			path    => $args->{'clock_path'},
+		});
+	}
+	return $routed unless ($routed->{'action'} // '') eq 'deliver';
+	my $now_ms = $args->{'now_ms'};
+	$now_ms = int(Time::HiRes::time() * 1000) unless defined $now_ms && $now_ms =~ /^\d+$/;
+	my $lease = &chirp_lease_from_frame($frame, $now_ms);
+	if ($lease) {
+		$routed->{'lease'} = $lease;
+		$routed->{'lease_state'} = &chirp_lease_offer($lease, $args->{'path'}, $now_ms);
+	}
+	return $routed;
+}
+
+# The place this machine would lend: its own reading, with an unexpired chirp
+# lease already folded in, so a machine that borrowed a private place repeats it
+# rather than falling back to public. An unreadable place is not a public one;
+# the payload's confidence says how much the sender trusts it.
+sub chirp_send_payload {
+	my ($rating) = @_;
+	$rating = eval { &visibility_site_rating() } unless defined $rating && $rating =~ /^[123]$/;
+	$rating = 2 unless defined $rating && $rating =~ /^[123]$/;
+	return &chirp_presence_payload($rating, $rating == 2 ? 0 : 200);
+}
+
+sub chirp_presence_send {
+	my ($args) = @_;
+	$args ||= {};
+	my $key = $args->{'key'};
+	$key = &chirp_audio_key() unless defined $key;
+	return { ok => 0, error => 'key' } unless defined $key && length $key;
+	my $slot = $args->{'slot'};
+	$slot = &chirp_slot(&chirp_house_now()) unless defined $slot && $slot =~ /^\d+$/;
+	my $origin = $args->{'origin'};
+	$origin = &chirp_short_id(&signatorial_designer()) unless defined $origin && $origin =~ /^\d+$/;
+	my $payload = $args->{'payload'};
+	$payload = &chirp_send_payload($args->{'rating'}) unless defined $payload;
+	my $frame = &chirp_frame_new({
+		key         => $key,
+		flags       => &chirp_flag_mask('relay'),
+		type        => &chirp_type_id('presence'),
+		origin      => $origin,
+		destination => 0,
+		seq         => &chirp_next_seq(),
+		slot        => $slot,
+		payload     => $payload,
+	});
+	my $bytes = &chirp_frame_encode($frame);
+	return { ok => 0, error => 'encode' } unless defined $bytes;
+	my $profile = &chirp_transport_profile($args->{'profile'});
+	my $pcm = &chirp_transport_pcm($bytes, $profile);
+	my $played = &chirp_audio_play($pcm, { %{$args}, rate => $profile->{'rate'} });
+	return {
+		ok      => $played ? 1 : 0,
+		slot    => $slot,
+		seq     => $frame->{'seq'},
+		rating  => &chirp_presence_rating($payload),
+		bytes   => length $bytes,
+		burst_ms => &chirp_transport_burst_ms($bytes, $profile),
+	};
+}
+
+# A relay is the same frame one hop on, so it is just its bytes on the same
+# speaker. It waits for a free output line and gives up after one try; the origin
+# will speak again in a few slots and a lost hop is not worth holding the device.
+sub chirp_relay_send {
+	my ($frame, $args) = @_;
+	$args ||= {};
+	my $bytes = &chirp_frame_encode($frame);
+	return 0 unless defined $bytes;
+	return 0 if &chirp_audio_busy('output');
+	my $profile = &chirp_transport_profile($args->{'profile'});
+	return &chirp_audio_play(&chirp_transport_pcm($bytes, $profile), { %{$args}, rate => $profile->{'rate'} });
+}
+
+# One slot of listening: wait for the window, capture across it, scan, then route
+# what came back. The slot is the boundary the capture is aimed at, so a frame
+# sent at its start is fresh even though the capture ends a little after it.
+sub chirp_capture_slot {
+	my ($router, $args) = @_;
+	$args ||= {};
+	my $profile = &chirp_transport_profile($args->{'profile'});
+	my $slot = $args->{'slot'};
+	$slot = &chirp_slot(&chirp_house_now() + $CHIRP_CAPTURE_LEAD_MS)
+		unless defined $slot && $slot =~ /^\d+$/;
+	my $ms = $CHIRP_CAPTURE_LEAD_MS + &chirp_slot_ms() + $CHIRP_CAPTURE_TAIL_MS;
+	my $pcm = &chirp_audio_capture($ms, { %{$args}, rate => $profile->{'rate'} });
+	return { ok => 0, error => 'capture' } unless defined $pcm && length $pcm;
+	my $scan = &chirp_transport_scan($pcm, $profile, {
+		from_ms  => 0,
+		to_ms    => $args->{'scan_ms'} // $CHIRP_SCAN_MS,
+		step_ms  => $CHIRP_SCAN_STEP_MS,
+	});
+	unless ($scan->{'ok'}) {
+		# A miss is the common case on a quiet house, so the level is sampled
+		# rather than unpacked whole: silence and a masked chirp are told apart
+		# by the peak, and a sample every sixteenth is enough for that.
+		my $peak = 0;
+		for (my $i = 0; $i + 1 < length($pcm); $i += 32) {
+			my $sample = unpack('s<', substr($pcm, $i, 2));
+			my $abs = $sample < 0 ? -$sample : $sample;
+			$peak = $abs if $abs > $peak;
+		}
+		return { ok => 1, heard => 0, slot => $slot, peak => $peak,
+			capture_ms => int(length($pcm) / 2 / $profile->{'rate'} * 1000) };
+	}
+	my $capture_wall = int(Time::HiRes::time() * 1000) - int(length($pcm) / 2 / $profile->{'rate'} * 1000);
+	# A dominant preamble can still be a neighbour's window if the capture is
+	# noisy; the MAC is the authority, so try the next candidate rather than give
+	# up on the slot. A frame that fails verification leaves the router untouched.
+	my ($routed, $tries, $from) = (undef, 0, 0);
+	while ($tries++ < 16) {
+		$routed = &chirp_listen_bytes($router, $scan->{'bytes'}, {
+			now_slot         => $slot,
+			now_ms           => int(Time::HiRes::time() * 1000),
+			transmit_wall_ms => $capture_wall + $scan->{'offset_ms'},
+			path             => $args->{'path'},
+			clock_path       => $args->{'clock_path'},
+		});
+		last if $routed->{'ok'};
+		$from = $scan->{'offset_ms'} + $CHIRP_SCAN_STEP_MS;
+		$scan = &chirp_transport_scan($pcm, $profile, {
+			from_ms => $from, to_ms => $args->{'scan_ms'} // $CHIRP_SCAN_MS, step_ms => $CHIRP_SCAN_STEP_MS,
+		});
+		last unless $scan->{'ok'};
+	}
+	return { ok => 0, error => 'not found', slot => $slot } unless $routed && $routed->{'ok'};
+	$routed->{'heard'} = 1;
+	$routed->{'slot'} = $slot;
+	$routed->{'offset_ms'} = $scan->{'offset_ms'};
+	$routed->{'capture_ms'} = int(length($pcm) / 2 / $profile->{'rate'} * 1000);
+	if (($routed->{'action'} // '') eq 'relay' && ref $routed->{'frame'} eq 'HASH') {
+		$routed->{'relayed'} = &chirp_relay_send($routed->{'frame'}, $args);
+	}
+	&chirp_announce($routed);
+	return $routed;
+}
+
+# Tell the start menu the place moved, at most once a couple of seconds for a
+# given sender and rating, and leave one line in the log per sender a minute.
+sub chirp_announce {
+	my ($routed) = @_;
+	return unless ref $routed eq 'HASH' && $routed->{'heard'};
+	my $frame = $routed->{'frame'};
+	return unless ref $frame eq 'HASH';
+	my $sender = $frame->{'origin'} // 0;
+	my $rating = &chirp_presence_rating($frame->{'payload'});
+	return unless $rating;
+	my $now = time();
+	if (($routed->{'lease_state'} // '') eq 'written') {
+		my $seen = $chirp_announced{$sender} || 0;
+		my $changed = !defined $chirp_announced{"$sender:$rating"};
+		if ($changed || $now - $seen >= 2) {
+			$chirp_announced{$sender} = $now;
+			$chirp_announced{"$sender:$rating"} = $now;
+			eval { &Websocket::send('tab', { console => &Websocket::console_command('startMenuRefresh') }) };
+		}
+	}
+	my $last = $chirp_logged{$sender} || 0;
+	return if $last && $now - $last < 60;
+	$chirp_logged{$sender} = $now;
+	my $place = $rating == 1 ? 'private' : $rating == 3 ? 'dangerous' : 'public';
+	eval { &subs::log_writer(sprintf('chirp: heard %d say %s in slot %d', $sender, $place, $frame->{'slot'} // 0)) };
+	return;
+}
+
+# Sleep until the lead-in of the next slot boundary, keeping the supervisor's
+# lease. House time maps one-to-one onto wall time, so the wait is measured on
+# the wall clock that chirp_house_now reads.
+sub chirp_wait_slot {
+	my ($lead_ms) = @_;
+	$lead_ms = $CHIRP_CAPTURE_LEAD_MS unless defined $lead_ms && $lead_ms =~ /^\d+$/;
+	my $now = &chirp_house_now();
+	my $slot_ms = &chirp_slot_ms();
+	my $next = (int($now / $slot_ms) + 1) * $slot_ms;
+	my $wait_ms = $next - $lead_ms - $now;
+	$wait_ms += $slot_ms if $wait_ms < 0;
+	my $until = Time::HiRes::time() + ($wait_ms / 1000);
+	while (1) {
+		my $left = $until - Time::HiRes::time();
+		last if $left <= 0;
+		&subs::subprocessor_heartbeat();
+		select(undef, undef, undef, $left > 0.5 ? 0.5 : $left);
+	}
+	return;
+}
+
+# The listener job. A machine with no recorder, no house key, or the chirp_mesh
+# setting off sleeps instead of holding a device; the job wrapper calls again
+# after a pause, so turning the setting on needs no restart.
+sub chirp_listen_loop {
+	my $tools = &chirp_audio_tools();
+	unless (defined $tools->{'record'}) {
+		&chirp_idle(300);
+		return;
+	}
+	unless (&chirp_setting_on('chirp_mesh')) {
+		&chirp_idle(60);
+		return;
+	}
+	my $key = &chirp_audio_key();
+	unless (length $key) {
+		&chirp_idle(300);
+		return;
+	}
+	my $name = &signatorial_designer();
+	my $router = &chirp_router_new({
+		me  => &chirp_short_id($name),
+		key => $key,
+	});
+	my $phase = &chirp_send_phase($name, $CHIRP_SEND_PERIOD);
+	my %known;    # origin => phase, learned from a verified frame
+	my $busy_logged = 0;
+	my $next_setting = time() + 60;
+	while (1) {
+		&subs::subprocessor_heartbeat();
+		if (time() >= $next_setting) {
+			$next_setting = time() + 60;
+			# A setting turned off must stop the microphone without a restart.
+			return unless &chirp_setting_on('chirp_mesh');
+		}
+		&chirp_wait_slot();
+		my $slot = &chirp_slot(&chirp_house_now() + $CHIRP_CAPTURE_LEAD_MS);
+		# This machine speaks in its own slot; hearing itself would mask the
+		# neighbour it is beside, so the capture yields to the beacon there.
+		next if &chirp_send_slot($slot, $phase, $CHIRP_SEND_PERIOD);
+		# Once a peer has been heard its phase is known, so the microphone only
+		# opens in the slots it may speak in. A short full pass every two minutes
+		# is how a device that arrived since is found without a restart. Before
+		# the first peer is heard there is nothing to predict, so the look is one
+		# slot every sixteen seconds rather than a microphone held open all day.
+		my $discover = (($slot % $CHIRP_DISCOVER_SLOTS) < $CHIRP_SEND_PERIOD) ? 1 : 0;
+		my @phases = values %known;
+		my $wanted = @phases
+			? ($discover || &chirp_listen_slot_wanted($slot, $CHIRP_SEND_PERIOD, \@phases))
+			: ($discover || (($slot % $CHIRP_FIRST_LOOK_SLOTS) == 0));
+		next unless $wanted;
+		if (&chirp_audio_busy('input')) {
+			unless ($busy_logged++) {
+				eval { &subs::log_writer('chirp: the microphone is in use; listening paused') };
+			}
+			next;
+		}
+		$busy_logged = 0;
+		my $routed = eval { &chirp_capture_slot($router, { slot => $slot }) };
+		next unless ref $routed eq 'HASH';
+		if (($routed->{'action'} // '') eq 'deliver' || ($routed->{'action'} // '') eq 'relay') {
+			my $frame = $routed->{'frame'};
+			my $sender = ref $frame eq 'HASH' ? $frame->{'origin'} : undef;
+			$known{$sender} = $sender % $CHIRP_SEND_PERIOD
+				if defined $sender && $sender =~ /^\d+$/;
+		}
+	}
+}
+
+# The beacon job: speak this machine's place once every period, in the slot its
+# routing id owns. It never captures, so it cannot hear and repeat itself.
+sub chirp_beacon_loop {
+	my $tools = &chirp_audio_tools();
+	unless (defined $tools->{'play'}) {
+		&chirp_idle(300);
+		return;
+	}
+	unless (&chirp_setting_on('chirp_mesh') && &chirp_setting_on('chirp_send')) {
+		&chirp_idle(60);
+		return;
+	}
+	my $key = &chirp_audio_key();
+	unless (length $key) {
+		&chirp_idle(300);
+		return;
+	}
+	my $name = &signatorial_designer();
+	my $phase = &chirp_send_phase($name, $CHIRP_SEND_PERIOD);
+	my $sent;
+	my $busy_logged = 0;
+	my $next_setting = time() + 60;
+	while (1) {
+		&subs::subprocessor_heartbeat();
+		if (time() >= $next_setting) {
+			$next_setting = time() + 60;
+			return unless &chirp_setting_on('chirp_mesh') && &chirp_setting_on('chirp_send');
+		}
+		my $slot = &chirp_slot(&chirp_house_now());
+		if (!defined $sent || $sent != $slot) {
+			if (&chirp_send_slot($slot, $phase, $CHIRP_SEND_PERIOD)) {
+				$sent = $slot;
+				if (&chirp_audio_busy('output')) {
+					unless ($busy_logged++) {
+						eval { &subs::log_writer('chirp: the speaker is in use; this slot was skipped') };
+					}
+				}
+				else {
+					$busy_logged = 0;
+					eval { &chirp_presence_send({ slot => $slot }) };
+				}
+			}
+		}
+		select(undef, undef, undef, 0.4);
+	}
+}
+
+# Wait without holding a device, still beating. The job wrappers call this when
+# the machine cannot take part and then try again.
+sub chirp_idle {
+	my ($seconds) = @_;
+	$seconds = 60 unless defined $seconds && $seconds =~ /^\d+$/ && $seconds > 0;
+	my $until = Time::HiRes::time() + $seconds;
+	while (1) {
+		my $left = $until - Time::HiRes::time();
+		last if $left <= 0;
+		&subs::subprocessor_heartbeat();
+		select(undef, undef, undef, $left > 10 ? 10 : $left);
+	}
+	return;
+}
+
+1;

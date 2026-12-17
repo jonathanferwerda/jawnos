@@ -53,6 +53,8 @@ my @skipped = (
 	'slow loops',
 	'house levels',
 	'ble adopt scan',
+	'chirp listener',
+	'chirp beacon',
 	'ollama serve',
 	'Minion Worker',
 	'evaluation schedules',
@@ -71,7 +73,7 @@ ok(!gated_by_controller('whisper server'), 'the whisper server loop still runs o
 ok(!gated_by_controller('device mdns sync'), 'the mDNS loop still runs on every device');
 
 my $gates = () = $src =~ /unless \(\$device eq 'controller'\) \{/g;
-is($gates, 9, 'nine controller gates: eight loops plus the alarm pool');
+is($gates, 10, 'ten controller gates: nine loops plus the alarm pool');
 
 # --- a controller finishes a rotation without the Minion worker -------------
 # Its queue has no worker, so the re-seal jobs a rotation queues would sit. One

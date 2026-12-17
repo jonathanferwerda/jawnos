@@ -278,6 +278,32 @@ sub job_lan_presence_listener {
 	}
 }
 
+# The ultrasonic mesh. One job listens around each house slot for a chirped
+# frame; the other speaks this machine's place in the slot its routing id owns.
+# Both yield the microphone or speaker to a call or a track, and neither holds a
+# device between slots. The domain loop returns after idling when the machine has
+# no recorder or player, no house key, or the chirp_mesh setting is off, so the
+# job waits and tries again rather than holding a resident copy of the tree.
+sub job_chirp_listener {
+	my ($args) = @_;
+	sleep 9;
+	while (1) {
+		&subs::subprocessor_heartbeat();
+		eval { &subs::chirp_listen_loop(); };
+		sleep 5;
+	}
+}
+
+sub job_chirp_beacon {
+	my ($args) = @_;
+	sleep 11;
+	while (1) {
+		&subs::subprocessor_heartbeat();
+		eval { &subs::chirp_beacon_loop(); };
+		sleep 5;
+	}
+}
+
 # The listener only leaves a cache stamp; this loop runs the mesh sync in its
 # own process so the listener is never blocked behind a pull.
 sub job_lan_mesh_wake {
@@ -859,6 +885,8 @@ sub job_embed_supervisor {
 	'sshd watcher' => \&job_sshd_watcher,
 	'lan presence beacon' => \&job_lan_presence_beacon,
 	'lan presence listener' => \&job_lan_presence_listener,
+	'chirp listener' => \&job_chirp_listener,
+	'chirp beacon' => \&job_chirp_beacon,
 	'lan mesh wake' => \&job_lan_mesh_wake,
 	'ble adopt scan' => \&job_ble_adopt_scan,
 	'wake schedule' => \&job_wake_schedule,

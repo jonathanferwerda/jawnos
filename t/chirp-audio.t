@@ -1,0 +1,210 @@
+# tests-for: lib/JawnOS/Domain/ChirpAudio.pm lib/JawnOS/Domain/Chirp.pm lib/JawnOS/Domain/ChirpTransport.pm perl/jobs.pl perl/President.pl
+# covers:    The live edge of the ultrasonic mesh: the slot-paced tone profile, a
+#            capture scanner that finds a burst at an unknown offset, the house
+#            clock the slots are counted on, the send-slot phase, the merge that
+#            keeps a stronger live place lease, the busy-stream check that makes a
+#            chirp yield the microphone or speaker, and the two jobs that run it.
+
+use strict;
+use warnings;
+
+use FindBin;
+use lib "$FindBin::Bin/lib", "t/lib";
+use Test::More;
+use File::Temp qw(tempdir);
+use File::Slurp qw(read_file);
+use RepoSource;
+require JawnOS::Domain::Chirp;
+require JawnOS::Domain::ChirpTransport;
+require JawnOS::Domain::ChirpAudio;
+
+my $root = repo_root();
+my $dir  = tempdir(CLEANUP => 1);
+
+# --- the profile fits one slot ---------------------------------------------
+my $ultra = subs::chirp_transport_profile('ultrasonic');
+is($ultra->{'symbol_ms'}, 12, 'the ultrasonic symbol is twelve milliseconds');
+is($ultra->{'gap_ms'}, 8, 'the gap is eight milliseconds');
+is($ultra->{'rate'}, 48000, 'the ultrasonic rate is 48 kHz');
+
+my $key = 'chirp-audio-key';
+my $presence = subs::chirp_frame_new({
+	key => $key, type => subs::chirp_type_id('presence'),
+	origin => 0x3333, destination => 0, seq => 7, slot => 1234,
+	payload => subs::chirp_presence_payload(1, 200),
+});
+my $presence_bytes = subs::chirp_frame_encode($presence);
+my $presence_burst = subs::chirp_transport_burst_ms($presence_bytes, $ultra);
+cmp_ok($presence_burst, '<', subs::chirp_slot_ms(), 'a presence burst fits inside one slot');
+
+my $full = subs::chirp_frame_new({
+	key => $key, type => subs::chirp_type_id('fragment'),
+	origin => 0x3333, destination => 0, seq => 8, slot => 1234,
+	payload => 'x' x 16,
+});
+my $full_burst = subs::chirp_transport_burst_ms(subs::chirp_frame_encode($full), $ultra);
+cmp_ok($full_burst, '<=', 2 * subs::chirp_slot_ms(),
+	'a full payload spans at most two slots, so it must be fragmented');
+
+# --- the scanner finds a burst at an unknown offset ------------------------
+my $bench = subs::chirp_transport_profile('bench');
+my $bench_pcm = subs::chirp_transport_pcm($presence_bytes, $bench);
+my $padded = ("\0\0" x 600) . $bench_pcm . ("\0\0" x 600);    # 75 ms at 8 kHz
+my $scan = subs::chirp_transport_scan($padded, $bench, { from_ms => 0, to_ms => 200, step_ms => 2 });
+ok($scan->{'ok'}, 'the scanner finds a padded burst');
+is($scan->{'bytes'}, $presence_bytes, 'the scan returns the same frame bytes');
+cmp_ok(abs($scan->{'offset_ms'} - 75), '<=', 12, 'the scan names an offset at the start of the padded burst');
+my $none = subs::chirp_transport_scan("\0\0" x 8000, $bench, { from_ms => 0, to_ms => 100, step_ms => 4 });
+ok(!$none->{'ok'}, 'silence has no burst');
+is($none->{'error'}, 'not found', 'the miss is named');
+
+# --- the house clock -------------------------------------------------------
+my $clock_path = "$dir/clock.json";
+is(subs::chirp_house_skew($clock_path), 0, 'no clock file means no skew');
+is(subs::chirp_house_at(10_000_000, $clock_path), 10_000_000, 'house time is wall time at zero skew');
+ok(subs::chirp_house_clock_write({ skew_ms => 750, learned_at => 1 }, $clock_path), 'a skew is written');
+is(subs::chirp_house_skew($clock_path), 750, 'the skew reads back');
+is(subs::chirp_house_at(10_000_000, $clock_path), 10_000_750, 'house time carries the skew');
+is(([ stat($clock_path) ])->[2] & 07777, 0600, 'the clock file is private to the machine');
+ok(subs::chirp_house_clock_write({ skew_ms => 60_000 }, $clock_path), 'a wild skew is written to the file');
+is(subs::chirp_house_skew($clock_path), 0, 'a skew beyond ten seconds is refused');
+
+# A sender three seconds ahead transmits at house 10,003,000, which is slot
+# 5001 starting at 10,002,000. We hear it at wall 10,000,000.
+subs::chirp_house_clock_write({ skew_ms => 0 }, $clock_path);
+my $learned = subs::chirp_house_learn(5001, { wall_ms => 10_000_000, path => $clock_path });
+is($learned, 1000, 'a time frame moves the clock half-way toward the sender');
+is(subs::chirp_house_skew($clock_path), 1000, 'the learned skew is stored');
+my $again = subs::chirp_house_learn(5001, { wall_ms => 10_000_000, path => $clock_path });
+is($again, 1500, 'another look converges further toward the same target');
+subs::chirp_house_clock_write({ skew_ms => 100 }, $clock_path);
+is(subs::chirp_house_learn(5000, { wall_ms => 10_000_000, path => $clock_path }), 0,
+	'a skew inside a quarter slot is left alone');
+ok(!subs::chirp_house_learn(5000, {}), 'a frame with no transmit moment teaches nothing');
+
+# --- the send-slot phase ---------------------------------------------------
+my $phase = subs::chirp_send_phase('jawnos-watch', 4);
+cmp_ok($phase, '<', 4, 'the phase is inside the period');
+is(subs::chirp_send_phase('jawnos-watch', 4), $phase, 'the same name keeps its phase');
+ok(subs::chirp_send_slot($phase, $phase, 4), 'the phase itself is a send slot');
+ok(!subs::chirp_send_slot(($phase + 1) % 4, $phase, 4), 'the next slot is not');
+ok(subs::chirp_send_slot($phase + 4, $phase, 4), 'the slot four on is');
+ok(subs::chirp_send_slot(65535 + $phase - 65535, $phase, 4), 'the ring arithmetic keeps the phase');
+
+# --- the listening window ---------------------------------------------------
+ok(subs::chirp_listen_slot_wanted(7, 4, []), 'an empty table listens every slot');
+ok(subs::chirp_listen_slot_wanted(9, 4, [ 1 ]), 'a known phase opens the microphone in its slot');
+ok(subs::chirp_listen_slot_wanted(13, 4, [ 1 ]), 'and again four slots on');
+ok(!subs::chirp_listen_slot_wanted(10, 4, [ 1 ]), 'a slot no known peer uses keeps it shut');
+ok(subs::chirp_listen_slot_wanted(10, 4, [ 1, 2 ]), 'any known phase is enough');
+ok(subs::chirp_listen_slot_wanted(10, 4, [ 'x', undef ]), 'junk in the table leaves nothing learned, so the slot is listened to');
+
+# --- the place lease merges rather than overwrites -------------------------
+my $lease_path = "$dir/place.json";
+my $now = 5_000_000;
+my $private = { rating => 1, source => 'chirp', sender => 0x3333, slot => 1234, heard_at => $now, until => $now + 15_000 };
+my $public  = { %{$private}, rating => 2, sender => 0x4444 };
+my $danger  = { %{$private}, rating => 3, sender => 0x5555 };
+is(subs::chirp_lease_offer($private, $lease_path, $now), 'written', 'the first lease is written');
+is(subs::chirp_lease_offer($public, $lease_path, $now + 1000), 'kept', 'a public chirp does not erase a private lease');
+is(subs::chirp_lease_rating($now + 1000, $lease_path), 1, 'the private rating survives');
+is(subs::chirp_lease_offer($danger, $lease_path, $now + 2000), 'written', 'a dangerous chirp takes the lease');
+is(subs::chirp_lease_offer($private, $lease_path, $now + 3000), 'kept', 'a private chirp does not lower a dangerous lease');
+is(subs::chirp_lease_rating($now + 3000, $lease_path), 3, 'the dangerous rating survives');
+is(subs::chirp_lease_offer({ %{$private}, until => $now + 5000 }, $lease_path, $now + 18_000), '', 'a lease already expired is not written');
+my $fresh = { %{$private}, heard_at => $now + 18_000, until => $now + 33_000 };
+is(subs::chirp_lease_offer($fresh, $lease_path, $now + 18_000), 'written', 'an expired dangerous lease gives way');
+is(subs::chirp_lease_rating($now + 18_000, $lease_path), 1, 'the fresh private lease reads');
+
+# --- the listener's meaning path, without a microphone ---------------------
+subs::chirp_lease_clear($lease_path);
+my $router = subs::chirp_router_new({ me => 0x1111, key => $key });
+my $routed = subs::chirp_listen_bytes($router, $scan->{'bytes'}, {
+	now_slot => 1234, now_ms => $now, path => $lease_path,
+});
+is($routed->{'action'}, 'deliver', 'a scanned presence frame is delivered');
+is($routed->{'lease_state'}, 'written', 'the listener writes the place lease');
+is(subs::chirp_lease_rating($now, $lease_path), 1, 'the leased place is private');
+is($routed->{'lease'}->{'sender'}, 0x3333, 'the lease names the chirping device');
+my $duplicate = subs::chirp_listen_bytes($router, $scan->{'bytes'}, {
+	now_slot => 1234, now_ms => $now, path => $lease_path,
+});
+is($duplicate->{'error'}, 'duplicate', 'the same frame is not leased twice');
+
+# A frame for another machine is relayed rather than delivered.
+my $for_other = subs::chirp_frame_new({
+	key => $key, flags => subs::chirp_flag_mask('relay'),
+	type => subs::chirp_type_id('state'), origin => 0x3333,
+	destination => 0x9999, seq => 12, slot => 1240, payload => "\x01",
+});
+my $other_router = subs::chirp_router_new({ me => 0x1111, key => $key });
+my $relay = subs::chirp_listen_bytes($other_router, subs::chirp_frame_encode($for_other), {
+	now_slot => 1240, now_ms => $now, path => $lease_path,
+});
+is($relay->{'action'}, 'relay', 'a frame for another machine is relayed');
+ok(subs::chirp_frame_verify($key, $relay->{'frame'}), 'the relay frame keeps a valid origin tag');
+is($relay->{'frame'}->{'ttl'}, subs::chirp_frame_new({})->{'ttl'} - 1, 'the relay spends one hop');
+
+# A time frame moves the clock only when the transmit moment is known.
+subs::chirp_house_clock_write({ skew_ms => 0 }, $clock_path);
+my $time_frame = subs::chirp_frame_new({
+	key => $key, type => subs::chirp_type_id('time'), origin => 0x6666,
+	destination => 0, seq => 1, slot => 5001, payload => '',
+});
+my $time_router = subs::chirp_router_new({ me => 0x1111, key => $key });
+subs::chirp_listen_bytes($time_router, subs::chirp_frame_encode($time_frame), {
+	now_slot => 5001, now_ms => $now, clock_path => $clock_path, path => $lease_path,
+});
+is(subs::chirp_house_skew($clock_path), 0, 'a time frame without a transmit moment does not move the clock');
+my $timed_router = subs::chirp_router_new({ me => 0x1111, key => $key });
+subs::chirp_listen_bytes($timed_router, subs::chirp_frame_encode($time_frame), {
+	now_slot => 5001, now_ms => $now, clock_path => $clock_path,
+	transmit_wall_ms => 10_000_000, path => $lease_path,
+});
+is(subs::chirp_house_skew($clock_path), 1000, 'a time frame with its transmit moment moves the clock');
+
+# --- the busy-stream check -------------------------------------------------
+my $ours = { properties => { 'application.name' => 'jawn-chirp', 'media.name' => 'jawn-chirp' } };
+my $other = { properties => { 'application.name' => 'Firefox', 'media.name' => 'playback' } };
+my $call = { properties => { 'application.name' => 'jawn-sco-bridge' } };
+is(subs::chirp_audio_stream_busy([]), 0, 'no streams is not busy');
+is(subs::chirp_audio_stream_busy([$ours]), 0, 'our own listener is not a busy stranger');
+is(subs::chirp_audio_stream_busy([$ours, { properties => { 'media.name' => 'jawn-chirp-listen' } }]), 0,
+	'both chirp jobs are ours');
+is(subs::chirp_audio_stream_busy([$ours, $other]), 1, 'a track on the device makes a chirp yield');
+is(subs::chirp_audio_stream_busy([$call]), 1, 'a call on the device makes a chirp yield');
+is(subs::chirp_audio_stream_busy([{ properties => { 'application.process.binary' => 'parec' } }]), 1,
+	'a recorder with no name still counts');
+
+# --- the argv shapes -------------------------------------------------------
+my @capture = subs::chirp_audio_argv('capture', '/usr/bin/parec');
+is($capture[0], '/usr/bin/parec', 'the resolved recorder leads the capture argv');
+ok(grep { $_ eq '--rate=48000' } @capture, 'the capture is 48 kHz');
+ok(grep { $_ eq '--channels=1' } @capture, 'the capture is mono');
+ok(grep { $_ eq '--client-name=jawn-chirp' } @capture, 'the capture names its stream');
+ok(grep { $_ eq '--raw' } @capture, 'the capture is raw PCM');
+my @bench_argv = subs::chirp_audio_argv('capture', '/usr/bin/parec', 8000);
+ok(grep { $_ eq '--rate=8000' } @bench_argv, 'the bench profile captures at its own 8 kHz');
+my @mirror = subs::chirp_audio_argv('capture', '/usr/bin/parec', 48000, 'sink.monitor');
+ok(grep { $_ eq '--device=sink.monitor' } @mirror, 'a chosen device reaches the argv');
+my @playback = subs::chirp_audio_argv('playback', '/usr/bin/pacat');
+is($playback[0], '/usr/bin/pacat', 'the resolved player leads the playback argv');
+ok(grep { $_ eq '--playback' } @playback, 'the playback argv plays');
+ok(grep { $_ eq '--rate=48000' } @playback, 'the playback is 48 kHz');
+my $nokey = subs::chirp_presence_send({ key => '', rating => 1 });
+is($nokey->{'error'}, 'key', 'a send without a house key never opens the speaker');
+my $tools = subs::chirp_audio_tools();
+is(ref $tools, 'HASH', 'the tool probe answers a hash even with no sound server');
+ok(!defined $tools->{'record'} || -x $tools->{'record'}, 'a recorder answer is an executable path');
+
+# --- the jobs are wired ----------------------------------------------------
+my $jobs = read_file("$root/perl/jobs.pl");
+like($jobs, qr/sub job_chirp_listener/, 'the listener job exists');
+like($jobs, qr/sub job_chirp_beacon/, 'the beacon job exists');
+like($jobs, qr/'chirp listener' => \\&job_chirp_listener/, 'the listener job is named');
+like($jobs, qr/'chirp beacon' => \\&job_chirp_beacon/, 'the beacon job is named');
+my $president = read_file("$root/perl/President.pl");
+like($president, qr/jobs::job_chirp_listener/, 'President starts the listener');
+like($president, qr/jobs::job_chirp_beacon/, 'President starts the beacon');
+
+done_testing();

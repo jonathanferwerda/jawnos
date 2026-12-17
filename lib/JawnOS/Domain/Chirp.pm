@@ -21,6 +21,7 @@ use File::Path qw(make_path);
 use File::Slurp qw(read_file write_file);
 use Mojo::JSON qw(encode_json decode_json);
 use Mojo::Util qw(secure_compare);
+use Time::HiRes ();
 
 our $CHIRP_VERSION = 1;
 our $CHIRP_SLOT_MS = 2000;
@@ -331,6 +332,138 @@ sub chirp_router_reply {
 	});
 }
 
+# ---- the house clock ------------------------------------------------------
+# The slot is a rendezvous, so every device has to agree on when a slot begins.
+# Wall time is that agreement on a machine with NTP and a source of drift on one
+# without: a deck or a watch that boots offline can be seconds out. House time is
+# therefore wall time plus a skew this machine has learned from a peer that does
+# hold network time. The skew is a small local file, never synced, and the slot a
+# frame carries is still only sixteen bits; the listener's own high bits place
+# it in the right hour.
+sub chirp_house_clock_path {
+	my $env = $ENV{'JAWNOS_CHIRP_CLOCK'};
+	return $env if defined $env && length $env;
+	return eval { &home('~/.president/chirp_clock.json') } || '';
+}
+
+sub chirp_house_clock_read {
+	my ($path) = @_;
+	$path = &chirp_house_clock_path() unless defined $path && length $path;
+	return {} unless length $path && -e $path;
+	my $json = eval { read_file($path) };
+	return {} unless defined $json && length $json;
+	my $clock = eval { decode_json($json) };
+	return ref $clock eq 'HASH' ? $clock : {};
+}
+
+sub chirp_house_clock_write {
+	my ($clock, $path) = @_;
+	return 0 unless ref $clock eq 'HASH';
+	$path = &chirp_house_clock_path() unless defined $path && length $path;
+	return 0 unless length $path;
+	my $dir = dirname($path);
+	eval { make_path($dir) } unless -d $dir;
+	my $tmp = $path . '.tmp.' . $$;
+	my $json = eval { encode_json($clock) };
+	return 0 unless defined $json && length $json;
+	my $ok = eval {
+		write_file($tmp, $json);
+		chmod 0600, $tmp;
+		rename $tmp, $path;
+		1;
+	};
+	unlink $tmp unless $ok;
+	return $ok ? 1 : 0;
+}
+
+# A skew beyond ten seconds is a wrong hour, not drift; refuse it rather than
+# move this machine's rendezvous to a different time of day.
+sub chirp_house_skew {
+	my ($path) = @_;
+	my $clock = &chirp_house_clock_read($path);
+	my $skew = $clock->{'skew_ms'};
+	return 0 unless defined $skew && $skew =~ /^-?\d+$/;
+	return 0 if abs($skew) > 10000;
+	return $skew + 0;
+}
+
+sub chirp_house_at {
+	my ($wall_ms, $path) = @_;
+	$wall_ms = 0 unless defined $wall_ms && $wall_ms =~ /^\d+$/;
+	return $wall_ms + &chirp_house_skew($path);
+}
+
+sub chirp_house_now {
+	my ($path) = @_;
+	return &chirp_house_at(int(Time::HiRes::time() * 1000), $path);
+}
+
+# A time frame is the one frame allowed to move the clock. The sender transmits
+# at the start of its slot, so the implied skew is the slot's start less the
+# moment the burst actually reached the microphone. The caller knows that moment
+# from the capture offset; without it, learn nothing rather than guess. A skew
+# already within a quarter slot is left alone, and a large correction moves
+# half-way so one noisy frame cannot jump the house.
+sub chirp_house_learn {
+	my ($slot, $args) = @_;
+	$args ||= {};
+	my $wall = $args->{'wall_ms'};
+	return 0 unless defined $wall && $wall =~ /^\d+$/;
+	my $path = $args->{'path'};
+	my $skew = &chirp_house_skew($path);
+	my $house = $wall + $skew;
+	my $start = &chirp_slot_start_ms($slot, $house);
+	my $target = $start - $wall;
+	my $delta = $target - $skew;
+	return 0 if abs($delta) <= int($CHIRP_SLOT_MS / 8);
+	my $step = int($delta / 2);
+	$step = 1000 if $step > 1000;
+	$step = -1000 if $step < -1000;
+	my $clock = &chirp_house_clock_read($path);
+	my $next = $skew + $step;
+	$clock->{'skew_ms'} = $next;
+	$clock->{'learned_at'} = $wall;
+	$clock->{'samples'} = ($clock->{'samples'} || 0) + 1;
+	return &chirp_house_clock_write($clock, $path) ? $next : 0;
+}
+
+# Which slot a device may speak in. A period divides the slot ring into phases
+# and each machine takes one from its own routing id, so two devices beside each
+# other do not transmit into the same slot and talk over one another. The ring
+# is 65536 slots, and 65536 is a multiple of every power of two period, so the
+# phase holds across the counter's wrap.
+sub chirp_send_phase {
+	my ($name, $period) = @_;
+	$period = 4 unless defined $period && $period =~ /^\d+$/ && $period > 0 && $period <= 256;
+	return &chirp_short_id($name) % $period;
+}
+
+sub chirp_send_slot {
+	my ($slot, $phase, $period) = @_;
+	$period = 4 unless defined $period && $period =~ /^\d+$/ && $period > 0;
+	$phase = 0 unless defined $phase && $phase =~ /^\d+$/;
+	$slot = 0 unless defined $slot && $slot =~ /^\d+$/;
+	return (($slot - $phase) % $period) == 0 ? 1 : 0;
+}
+
+# Should the microphone open in this slot? Every peer's phase is its routing id
+# modulo the period, so a listener that has heard a peer can predict the slots
+# it may speak in and keep the microphone shut in the others. With nothing
+# learned yet the answer is always yes: a listener must hear the first frame
+# before it can predict anything.
+sub chirp_listen_slot_wanted {
+	my ($slot, $period, $phases) = @_;
+	$period = 4 unless defined $period && $period =~ /^\d+$/ && $period > 0;
+	$slot = 0 unless defined $slot && $slot =~ /^\d+$/;
+	my @known = grep { defined $_ && $_ =~ /^\d+$/ } @{ (ref $phases eq 'ARRAY' ? $phases : []) };
+	return 1 unless @known;
+	my $phase = $slot % $period;
+	foreach my $known (@known) {
+		return 1 if ($known % $period) == $phase;
+	}
+	return 0;
+}
+
 # ---- the place lease -------------------------------------------------------
 # A frame that says "I am here and my place is private" is evidence for a few
 # seconds, not a setting. The listener writes this small JSON file on the
@@ -379,6 +512,39 @@ sub chirp_lease_read {
 	my $until = $lease->{'until'};
 	return undef unless defined $until && $until =~ /^\d+$/ && $until > $now_ms;
 	return $lease;
+}
+
+# Two devices beside each other can disagree for a moment - one has a place of
+# its own, the other has only the lease it heard - so a chirp does not simply
+# overwrite the file. A live dangerous lease outranks a private one and a private
+# one outranks a public one; a weaker chirp is heard and dropped rather than
+# erasing a stronger place until its own expiry ends it. Nothing is written when
+# the weaker chirp arrives, so a public sender cannot make the room flip every
+# few seconds.
+sub chirp_lease_rank {
+	my ($rating) = @_;
+	return 0 unless defined $rating && $rating =~ /^[123]$/;
+	return 3 if $rating == 3;
+	return 2 if $rating == 1;
+	return 1;
+}
+
+sub chirp_lease_offer {
+	my ($lease, $path, $now_ms) = @_;
+	return '' unless ref $lease eq 'HASH';
+	my $rating = $lease->{'rating'};
+	return '' unless defined $rating && $rating =~ /^[123]$/;
+	unless (defined $now_ms && $now_ms =~ /^\d+$/) {
+		$now_ms = eval { &rightNow() };
+		$now_ms = $lease->{'heard_at'} unless defined $now_ms && $now_ms =~ /^\d+$/;
+	}
+	my $until = $lease->{'until'};
+	return '' unless defined $until && $until =~ /^\d+$/ && $until > $now_ms;
+	my $live = &chirp_lease_read($path, $now_ms);
+	if ($live && &chirp_lease_rank($live->{'rating'}) > &chirp_lease_rank($rating)) {
+		return 'kept';
+	}
+	return &chirp_lease_write($lease, $path) ? 'written' : '';
 }
 
 sub chirp_lease_rating {

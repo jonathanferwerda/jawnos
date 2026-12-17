@@ -11,12 +11,24 @@ use warnings;
 use utf8;
 use Math::Trig qw(pi);
 
+# The ultrasonic profile is paced to fit one two-second slot. A presence frame
+# is 19 bytes (13 header, 2 payload, 4 origin tag) and a full frame is 33; at a
+# twenty millisecond stride that is 1.7 s and 2.8 s. Presence fits with room for
+# the lead and tail the listener pads around it; a full sixteen-byte payload is
+# one slot too long, so a message that large uses the fragment type across two
+# slots. Twelve milliseconds is 576 samples at 48 kHz: the Goertzel bin is 83 Hz
+# wide and the tones are 500 Hz apart, with a two millisecond fade at each end.
+# The eight millisecond gap is the one the room needs: at these frequencies a
+# speaker and microphone keep ringing into the next symbol if the gap is a few
+# milliseconds, and the previous tone then beats the new one in the detector.
+# The bench profile keeps its older twenty-five millisecond stride, which is what
+# the fixtures pin.
 our %CHIRP_TRANSPORT = (
 	ultrasonic => {
 		rate      => 48000,
 		tones     => [ 18500, 19000, 19500, 20000 ],
-		symbol_ms => 20,
-		gap_ms    => 5,
+		symbol_ms => 12,
+		gap_ms    => 8,
 		preamble  => [ 0, 3, 0, 1 ],
 		amp       => 9000,
 	},
@@ -80,6 +92,16 @@ sub chirp_transport_pcm {
 	return $pcm;
 }
 
+# How long the burst for these bytes lasts, trailing gap included. A caller
+# compares it with the slot to decide whether a frame must be split.
+sub chirp_transport_burst_ms {
+	my ($bytes, $profile) = @_;
+	$profile ||= &chirp_transport_profile('ultrasonic');
+	return 0 unless ref $profile eq 'HASH' && defined $bytes;
+	my @symbols = &chirp_transport_symbols($bytes, $profile);
+	return scalar(@symbols) * ($profile->{'symbol_ms'} + $profile->{'gap_ms'});
+}
+
 sub chirp_transport_tone_power {
 	my ($samples, $rate, $freq) = @_;
 	my $n = ref $samples eq 'ARRAY' ? scalar @{$samples} : 0;
@@ -97,23 +119,58 @@ sub chirp_transport_tone_power {
 	return $s1 * $s1 + $s2 * $s2 - $c * $s1 * $s2;
 }
 
-sub chirp_transport_symbol_at {
+# The four tone powers of one window, or undef when the window runs past the
+# buffer. Kept private: the symbol picker and the scanner both walk windows.
+sub _chirp_symbol_powers {
 	my ($pcm, $profile, $offset) = @_;
-	return undef unless ref $profile eq 'HASH' && defined $pcm;
 	my $rate = $profile->{'rate'} + 0;
 	my $n = int($rate * $profile->{'symbol_ms'} / 1000);
 	return undef if $offset < 0 || length($pcm) < ($offset + $n) * 2;
 	my @samples = unpack('s<*', substr($pcm, $offset * 2, $n * 2));
-	my ($best, $best_i) = (-1, 0);
+	my @power;
 	my $tones = $profile->{'tones'};
 	for my $i (0 .. $#{$tones}) {
-		my $power = &chirp_transport_tone_power(\@samples, $rate, $tones->[$i]);
-		if ($power > $best) {
-			$best = $power;
-			$best_i = $i;
+		$power[$i] = &chirp_transport_tone_power(\@samples, $rate, $tones->[$i]);
+	}
+	return \@power;
+}
+
+# One symbol from a window. With $ratio, the winning tone must also beat the
+# runner-up by that factor, which is how the scanner tells a real preamble from a
+# window straddling two tones: a burst read half a symbol early may still pick the
+# right tone by a hair, and a byte decoded from there is the previous symbol.
+#
+# With $search_ms, the window is tried a millisecond either side of the predicted
+# start and the best contrast wins. A speaker and a microphone are separate
+# streams even on one card and drift apart by a few milliseconds across a
+# second-long frame; re-centring every symbol absorbs that instead of letting it
+# walk the window into the neighbouring tone by the end of the burst.
+sub chirp_transport_symbol_at {
+	my ($pcm, $profile, $offset, $ratio, $search_ms) = @_;
+	return undef unless ref $profile eq 'HASH' && defined $pcm;
+	my $rate = $profile->{'rate'} + 0;
+	my $search = (defined $search_ms && $search_ms > 0) ? int($rate * $search_ms / 1000) : 0;
+	my $step = $search ? int($rate / 1000) : 1;
+	my ($pick, $pick_contrast) = (undef, -2);
+	for (my $d = -$search; $d <= $search; $d += $step) {
+		my $power = &_chirp_symbol_powers($pcm, $profile, $offset + $d);
+		next unless $power;
+		my ($best, $best_i, $second) = (-1, 0, 0);
+		for my $i (0 .. $#{$power}) {
+			if ($power->[$i] > $best) { $second = $best; $best = $power->[$i]; $best_i = $i }
+			elsif ($power->[$i] > $second) { $second = $power->[$i] }
+		}
+		my $contrast = ($best - $second) / ($best + $second + 1);
+		if ($contrast > $pick_contrast) {
+			$pick_contrast = $contrast;
+			$pick = [ $best_i, $best, $second ];
 		}
 	}
-	return $best_i;
+	return undef unless $pick;
+	if (defined $ratio && $ratio > 1 && $pick->[1] < $pick->[2] * $ratio) {
+		return undef;
+	}
+	return $pick->[0];
 }
 
 sub chirp_transport_decode {
@@ -127,9 +184,12 @@ sub chirp_transport_decode {
 	return { ok => 0, error => 'stride' } unless $stride > 0;
 	my $start = $args->{'start'} // 0;
 	$start = 0 unless $start =~ /^\d+$/;
+	my $search_ms = $args->{'search_ms'};
+	$search_ms = int(($profile->{'gap_ms'} || 0) / 2)
+		unless defined $search_ms && $search_ms =~ /^\d+$/;
 	my $preamble = $profile->{'preamble'} || [];
 	for my $i (0 .. $#{$preamble}) {
-		my $symbol = &chirp_transport_symbol_at($pcm, $profile, $start + $i * $stride);
+		my $symbol = &chirp_transport_symbol_at($pcm, $profile, $start + $i * $stride, undef, $search_ms);
 		return { ok => 0, error => 'preamble' }
 			unless defined $symbol && $symbol == $preamble->[$i];
 	}
@@ -138,7 +198,7 @@ sub chirp_transport_decode {
 		my ($at) = @_;
 		my $value = 0;
 		for my $i (0 .. 3) {
-			my $symbol = &chirp_transport_symbol_at($pcm, $profile, $at + $i * $stride);
+			my $symbol = &chirp_transport_symbol_at($pcm, $profile, $at + $i * $stride, undef, $search_ms);
 			return undef unless defined $symbol;
 			$value = ($value << 2) | $symbol;
 		}
@@ -159,6 +219,57 @@ sub chirp_transport_decode {
 		length  => $len,
 		symbols => scalar(@{$preamble}) + 4 * (1 + $len),
 	};
+}
+
+# Find a burst inside a capture. A recorder starts a few milliseconds either
+# side of the slot it was asked for, so the listener cannot assume the preamble
+# is at offset zero; it walks the first fraction of a second at a coarse step,
+# matches a preamble whose four tones each dominate their neighbours, and then
+# decodes a whole frame from there. The step is well inside one symbol, so a
+# misalignment only trims the window, never skips a symbol. The dominance test is
+# what rejects a window over the tail of the previous symbol, which would otherwise
+# decode a plausible frame one symbol early.
+sub chirp_transport_scan {
+	my ($pcm, $profile, $args) = @_;
+	$profile ||= &chirp_transport_profile('ultrasonic');
+	$args ||= {};
+	return { ok => 0, error => 'profile' } unless ref $profile eq 'HASH';
+	return { ok => 0, error => 'short' } unless defined $pcm && length($pcm) >= 2;
+	my $rate = $profile->{'rate'} + 0;
+	my $from_ms = $args->{'from_ms'} // 0;
+	my $to_ms = $args->{'to_ms'} // 400;
+	my $step_ms = $args->{'step_ms'} // 4;
+	my $ratio = $args->{'ratio'} // 3;
+	my $search_ms = $args->{'search_ms'};
+	$search_ms = int(($profile->{'gap_ms'} || 0) / 2)
+		unless defined $search_ms && $search_ms =~ /^\d+$/;
+	$from_ms = 0 unless $from_ms =~ /^\d+$/;
+	$to_ms = $from_ms unless $to_ms =~ /^\d+$/ && $to_ms >= $from_ms;
+	$step_ms = 1 unless $step_ms =~ /^\d+$/ && $step_ms > 0;
+	my $stride = int($rate * (($profile->{'symbol_ms'} + $profile->{'gap_ms'}) / 1000));
+	return { ok => 0, error => 'stride' } unless $stride > 0;
+	my $preamble = $profile->{'preamble'} || [];
+	return { ok => 0, error => 'preamble' } unless @{$preamble};
+	# The samples a preamble needs; a capture shorter than this cannot hold one.
+	my $samples = int(length($pcm) / 2);
+	my $last = $samples - $stride * scalar(@{$preamble});
+	return { ok => 0, error => 'short' } if $last < 0;
+	for (my $ms = $from_ms; $ms <= $to_ms; $ms += $step_ms) {
+		my $offset = int($rate * $ms / 1000);
+		last if $offset > $last;
+		my $match = 1;
+		for my $i (0 .. $#{$preamble}) {
+			my $symbol = &chirp_transport_symbol_at($pcm, $profile, $offset + $i * $stride, $ratio, $search_ms);
+			if (!defined $symbol || $symbol != $preamble->[$i]) { $match = 0; last; }
+		}
+		next unless $match;
+		my $decoded = &chirp_transport_decode($pcm, $profile, { start => $offset });
+		if ($decoded->{'ok'}) {
+			$decoded->{'offset_ms'} = $ms;
+			return $decoded;
+		}
+	}
+	return { ok => 0, error => 'not found' };
 }
 
 1;

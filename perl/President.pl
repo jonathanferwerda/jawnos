@@ -643,6 +643,18 @@ sub manager_starter() {
 
 	&subs::subprocessor(\&jobs::job_lan_presence_listener, { name => 'lan presence listener', fork => 1 });
 
+	# The ultrasonic peer mesh. A laptop with no fix of its own and a phone beside
+	# it on a different network cannot meet over the LAN, but a speaker and a
+	# microphone do not need a subnet: the phone chirps its place in a house slot
+	# and the laptop hears it as a short lease. The listener holds the microphone
+	# only around a slot and gives it up for a call; the beacon asks for the
+	# speaker in its own slot. Both idle on a machine without the tools, and the
+	# chirp_mesh setting turns them off without a restart.
+	unless ($device eq 'controller') {
+		&subs::subprocessor(\&jobs::job_chirp_listener, { name => 'chirp listener', fork => 1 });
+		&subs::subprocessor(\&jobs::job_chirp_beacon, { name => 'chirp beacon', fork => 1 });
+	}
+
 	# The listener only leaves a cache stamp; this loop runs the mesh sync in its
 	# own process so the listener is never blocked behind a pull.
 	&subs::subprocessor(\&jobs::job_lan_mesh_wake, { name => 'lan mesh wake', fork => 1 });
