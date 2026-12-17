@@ -1322,8 +1322,17 @@ var jawnosPredictionPressQueue = {
 		var root = (el.closest && el.closest('.wind')) || el;
 		var control = jawnosPredictionPressFind(root, record.key);
 		if (!control) { return false; }
-		// a replay must never take the window's own install down with it
-		try { managerReset($(control), { ctrlKey: !!record.ctrlKey }, record); }
+		// a replay must never take the window's own install down with it. The
+		// calendar button still asks for its last day before the held press lands.
+		try {
+			var $control = $(control);
+			if (typeof jawnosAllDayDialog == 'function' && typeof jawnosPrompt == 'function' && $control.attr('type') == 'day') {
+				jawnosAllDayDialog($control, { ctrlKey: !!record.ctrlKey }, record);
+			}
+			else {
+				managerReset($control, { ctrlKey: !!record.ctrlKey }, record);
+			}
+		}
 		catch (e) { return false; }
 		return true;
 	}

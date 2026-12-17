@@ -262,7 +262,9 @@ function timelinePrinter(appts,sort,offset) {
 			// the dot's ink ring over the icon's edge so it caps the icon's own
 			// rim and leaves no light seam between the icon and the ring. It
 			// draws when the image loads, so the ring is redrawn with it.
-			var dotType = isDay ? (l['app'] || l['type']) : l['type'];
+			// The row's own type: a day row's dot wears the calendar glyph, and the
+			// other rows wear their start/stop/record pseudonym.
+			var dotType = l['type'];
 			pseudoGenerator(appts, dotType, x - (dotIcon / 2), rowY - (dotIcon / 2), dotIcon, dotIconClip, function(){
 				ctx.strokeStyle = ink;
 				ctx.lineWidth = dotRing;

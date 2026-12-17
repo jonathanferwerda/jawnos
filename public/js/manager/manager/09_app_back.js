@@ -173,8 +173,13 @@ $(document).on('click', '.save_appointment', function(e) {
 });
 
 var jawnosAllDayPress = null;
-function jawnosAllDayDialog(caller, e) {
-	jawnosAllDayPress = { caller: caller, event: e, at: Date.now() };
+function jawnosAllDayDialog(caller, e, base) {
+	jawnosAllDayPress = {
+		caller: caller,
+		event: e,
+		base: (base && typeof base == 'object') ? base : null,
+		at: (base && base.at) ? base.at : Date.now()
+	};
 	jawnosPrompt(
 		jawnosT('Through (leave blank for one day)'),
 		'',
@@ -182,10 +187,12 @@ function jawnosAllDayDialog(caller, e) {
 			var press = jawnosAllDayPress;
 			jawnosAllDayPress = null;
 			if (!press) { return; }
-			managerReset(press.caller, press.event, {
-				day_through: String(through === undefined || through === null ? '' : through),
-				at: press.at
-			});
+			// A press the prediction held is replayed with the values it captured;
+			// the dialog only adds the last day to that same press.
+			var retry = press.base ? $.extend({}, press.base) : {};
+			retry.day_through = String(through === undefined || through === null ? '' : through);
+			retry.at = press.at;
+			managerReset(press.caller, press.event, retry);
 		},
 		{ title: jawnosT('All day'), on_cancel: function() { jawnosAllDayPress = null; } }
 	);

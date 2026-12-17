@@ -1,4 +1,4 @@
-# tests-for: lib/JawnOS/Domain/Day.pm lib/JawnOS/Domain/Log.pm lib/JawnOS/Controller/manager_misc6.pm lib/JawnOS/Domain/Clock2.pm lib/JawnOS/Manager/Part05.pm lib/JawnOS/Manager/Part13.pm lib/JawnOS/Manager/Part14.pm public/js/manager/timelineprinter.js public/js/manager/calendarprinter.js public/js/manager/clockfaceprinter.js public/js/manager/manager/09_app_back.js templates/appointment_details.html.ep templates/appointment_wrapper.html.ep templates/start_menu/start_menu.html.ep
+# tests-for: lib/JawnOS/Domain/Day.pm lib/JawnOS/Domain/Log.pm lib/JawnOS/Controller/manager_misc6.pm lib/JawnOS/Domain/Clock2.pm lib/JawnOS/Manager/Part05.pm lib/JawnOS/Manager/Part12.pm lib/JawnOS/Manager/Part13.pm lib/JawnOS/Manager/Part14.pm public/js/manager/timelineprinter.js public/js/manager/calendarprinter.js public/js/manager/clockfaceprinter.js public/js/manager/windows/06_emerge.js public/js/manager/manager/09_app_back.js templates/appointment_details.html.ep templates/appointment_wrapper.html.ep templates/start_menu/start_menu.html.ep
 # covers:    an all-day row is a date, not a session: the local midnight and the
 #            midnight after its last day, stepped through the calendar (23 and 25
 #            hour days inside a multi-day span); birthdays and holidays grown one
@@ -126,6 +126,7 @@ is(&subs::db_query('select count(*) as n from appointments where uuid = ?', $gon
 my $timeline = read_file('public/js/manager/timelineprinter.js');
 like($timeline, qr/l\['type'\] === 'day'/, 'the timeline knows a day row');
 like($timeline, qr/formatted_item/, 'and labels it with its own item');
+like($timeline, qr/var dotType = l\['type'\];/, 'a day dot wears the day pseudonym');
 
 my $calendar = read_file('public/js/manager/calendarprinter.js');
 like($calendar, qr/day_spots/, 'the calendar collects day bars');
@@ -167,6 +168,12 @@ like($part05, qr/given_stop/, 'and keeps a supplied multi-day stop');
 
 my $part13 = read_file('lib/JawnOS/Manager/Part13.pm');
 like($part13, qr/day_days => \$day_days/, 'a schedule repeats the span it was given');
+
+my $part12 = read_file('lib/JawnOS/Manager/Part12.pm');
+like($part12, qr/name => "day", icon => "event"/, 'a day row wears the set\'s calendar glyph');
+
+my $emerge = read_file('public/js/manager/windows/06_emerge.js');
+like($emerge, qr/jawnosAllDayDialog/, 'a predicted calendar press asks for its last day too');
 
 my $start_menu = read_file('templates/start_menu/start_menu.html.ep');
 like($start_menu, qr/eq 'day'.*?\$app->\{'item'\}/s, 'Upcoming names a day by its item');

@@ -64,7 +64,7 @@ sub pseudonym_maker($context,$app) {
 	# A new entry in the list must appear on an install that already cached one:
 	# the version below retires the older list once, and the migration loops under
 	# the hit still run on whatever this key names.
-	my $set_key = $context . '.' . $icon_set . '.usual2';
+	my $set_key = $context . '.' . $icon_set . '.usual3';
 	if (my $ps = &subs::cache_get({ app => 'me', context => 'pseudonyms', subcontext => $set_key })) {
 		# the console panel is now called sessions - migrate older cached lists
 		my $renamed = 0;
@@ -128,6 +128,9 @@ sub pseudonym_maker($context,$app) {
 		{ status => 'off', name => "assign", icon => "assign" },
 		{ status => 'off', name => "reset", icon => "reset" },
 		{ status => 'off', name => "software", icon => "software" },
+		# An all-day row is named by the appointment it belongs to, which is not a
+		# pseudonym face: its dot wears the set's calendar glyph instead.
+		{ status => 'off', name => "day", icon => "event" },
 		{ status => 'button', name => 'record', icon => 'record', classmates => "medium_thumb save_appointment", colour => '', place => 'top' },
 		{ status => 'button', name => 'text', icon => 'love letter', colour => '', place => 'top' },
 		{ status => 'button', name => 'start', icon => 'play', classmates => "medium_thumb save_appointment", colour => '', place => 'top' },

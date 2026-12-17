@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-17
 
+- v0.1.6358 - appointments: a day row wears the calendar glyph, and a predicted calendar press asks for its last day
 - v0.1.6357 - appointments: the All day button asks for a last day, so a span can run for days and repeat
 - v0.1.6356 - downloads: the app release names 0.118.509 (jawnos-app-1507-0.118.509.apk)
 - v0.1.6355 - activity: re-register transitions and add a probe

@@ -1458,8 +1458,10 @@ like($index, qr/jawnosPredictionPressQueue\.replay\(wind_el\[0\]\)/,
 	'a matched render also hands a predicted press to the window');
 like($emerge, qr/var jawnosPredictionPressQueue = \{[\s\S]{0,1600}?queue: function \(app, press\)/,
 	'the queue has a queue helper');
-like($emerge, qr/replay: function \(win\)[\s\S]{0,900}?managerReset\(\$\(control\), \{ ctrlKey: !!record\.ctrlKey \}, record\)/,
+like($emerge, qr/replay: function \(win\)[\s\S]{0,1200}?managerReset\(\$control, \{ ctrlKey: !!record\.ctrlKey \}, record\)/,
 	'and a replay that hands the press to the real control');
+like($emerge, qr/jawnosAllDayDialog\(\$control, \{ ctrlKey: !!record\.ctrlKey \}, record\)/,
+	'the calendar control asks for its last day before the replay lands');
 like($emerge, qr/if \(typeof jawnosPredictionPressQueue != 'undefined' && jawnosPredictionPressQueue && typeof jawnosPredictionPressQueue\.replay == 'function'\) \{\s*jawnosPredictionPressQueue\.replay\(win\);/,
 	'the landing window replays it');
 like($emerge, qr/jawnosPredictionPressQueue\.drop\(app\)/, 'a dismissal drops a queued press');

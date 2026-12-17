@@ -33,8 +33,10 @@ like($part12, qr/name => 'usual', icon => 'usual_button', hint => &subs::ui\('Us
 	'the usual button carries its own hint');
 like($part12, qr/hint => &subs::ui\('Pre-usual: fill in the usual extras from now'\)/,
 	'the Pre-usual hint names what it does');
-like($part12, qr/my \$set_key = \$context \. '\.' \. \$icon_set \. '\.usual2';/,
+like($part12, qr/my \$set_key = \$context \. '\.' \. \$icon_set \. '\.usual3';/,
 	'the pseudonym cache key is versioned so a new button reaches an installed list');
+like($part12, qr/name => "day", icon => "event"/,
+	'an all-day row wears the set\'s calendar glyph');
 ok(-e "$root/public/images/decipherable/pre_usual_button.png",
 	'the Pre-usual icon is staged where the pseudonym lookup finds it');
 
