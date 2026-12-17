@@ -5,6 +5,8 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-17
 
+- v0.1.6327 - agent index: regenerate for the five Domain::Desk subs
+- layout: build one cached desk bootstrap and cache the refresh probe read
 - v0.1.6326 - compression: register WebP negotiation last so it runs first
 - v0.1.6325 - auth gate: one path table, a real CSRF decision, fewer hot-path writes
 - v0.1.6324 - downloads: the app release names 0.118.507 (jawnos-app-1505-0.118.507.apk)
