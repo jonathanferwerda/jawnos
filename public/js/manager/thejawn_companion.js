@@ -5119,6 +5119,9 @@ function thejawnVoiceLayoutReport() {
 		}
 	}
 	var signature = JSON.stringify(compare);
+	/* The consumers still want the whole report: `at` tells the widget and the
+	   bridge how old the layout is. Only the change key drops it. */
+	var key = JSON.stringify(payload);
 	var now = Date.now();
 	var changed = signature !== thejawnVoiceLayoutLast;
 	/* The manager and the floating window share one process on Android. Hand

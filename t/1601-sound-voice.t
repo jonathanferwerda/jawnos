@@ -239,6 +239,10 @@ like($domain, qr{widget_running =>}, 'the wake reading says whether the widget o
 like($companion, qr{widget_running}, 'the page watches the native widget through the wake reading');
 like($companion, qr{thejawnVoiceNativeWatch}, 'the page takes its companion back when the widget quits');
 like($companion, qr{thejawnVoiceLayoutReport}, 'the page reports the windows under the floating Jawn');
+like($companion, qr{var signature = JSON\.stringify\(compare\)},
+	'the change key ignores the report clock');
+like($companion, qr{var key = JSON\.stringify\(payload\)[\s\S]*?JawnOverlay\.layout\(key\)[\s\S]*?layout: key},
+	'the layout sent to the bridge and the manager is the defined payload');
 like($companion, qr{function thejawnVoiceLayoutPoke}, 'the page can poke the layout report');
 like($companion, qr{jawnos:windows-changed}, 'a moving window pokes the layout');
 like($companion, qr{addEventListener\('fullscreenchange', thejawnVoiceLayoutBroadcast\)}, 'a fullscreen change broadcasts it');
