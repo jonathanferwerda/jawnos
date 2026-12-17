@@ -58,6 +58,7 @@ sub routes {
 	[99832, 'get', '/manager/configure/activity_check', 'action_99832'],
 	[99833, 'get', '/manager/configure/uwb_check', 'action_99833'],
 	[99834, 'get', '/manager/configure/device_capability', 'action_99834'],
+	[99843, 'get', '/manager/configure/activity_probe', 'action_99843'],
 	);
 }
 

@@ -1151,7 +1151,7 @@ sub action_99830 {
 		device.owner_install_ca device.owner_reboot device.owner_remove
 		notification.progress_start notification.progress_update notification.progress_end
 		notification.assistant_status notification.assistant_get notification.assistant_set
-		activity.start activity.stop activity.status
+		activity.start activity.stop activity.status activity.probe
 	);
 	unless ($allowed{$method}) {
 		return $c->render(json => { ok => 0, error => 'method_not_allowed', method => $method });
@@ -1200,6 +1200,34 @@ sub action_99832 {
 	&subs::cache_set({ app => '__president', context => 'activity', subcontext => 'last', warranty => '1h' }, $result);
 	my $applied = eval { &subs::activity_appointments_apply($result) } || {};
 	$c->render(json => { ok => 1, activity => $result, applied => $applied });
+}
+
+# GET /manager/configure/activity_probe
+# A probe re-registers the phone's transitions and reports what the app really
+# holds: the Play Services Task result, the broadcast counter, the last
+# transition and the burst. It applies the burst it finds, so a drive that
+# arrived while the house was away is not lost, then answers with the applied
+# burst id and the recent activity rows.
+sub action_99843 {
+	my $c = shift;
+	my $probe = &accessibility_bridge_hash('activity.probe', {}, 8);
+	unless (defined $probe) {
+		return $c->render(json => { ok => 0, error => 'bridge_unavailable' });
+	}
+	&subs::cache_set({ app => '__president', context => 'activity', subcontext => 'last', warranty => '1h' }, $probe);
+	my $applied = eval { &subs::activity_appointments_apply($probe) } || {};
+	my $sig = &subs::signatorial_designer();
+	my $seen = '';
+	if (defined $sig && length $sig) {
+		$seen = eval { &subs::setting_grabber({ app => '__president', setting => 'activity_burst_id', device => $sig }) } // '';
+	}
+	my $recent = eval {
+		&subs::db_query(q{select app, type, datetime(cast(timestamp as integer)/1000,'unixepoch','localtime') as started, case when stop_timestamp is null or stop_timestamp='' then '' else datetime(cast(stop_timestamp as integer)/1000,'unixepoch','localtime') end as ended from appointments where subtype='activity' order by cast(timestamp as integer) desc limit 5})->hashes;
+	} || [];
+	$c->render(json => {
+		ok => 1, probe => $probe, applied => $applied,
+		applied_burst_id => $seen, recent => $recent, at => &subs::rightNow(),
+	});
 }
 
 # GET /manager/configure/uwb_check

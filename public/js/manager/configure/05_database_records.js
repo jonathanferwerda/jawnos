@@ -569,3 +569,47 @@ $(document).on('click', '.appt_activity_save', function() {
 		error: function() { status.text('Not saved.'); }
 	});
 });
+
+// The probe is the one button that asks the phone again instead of trusting
+// the saved pref: it re-registers the Play Services transitions, reports the
+// real Task result, and shows the last broadcast the phone holds.
+$(document).on('click', '.appt_activity_probe', function() {
+	var a = $(this);
+	var app = a.attr('app');
+	var box = a.closest('.appt_activity_config');
+	var status = box.find('.appt_activity_probe_status');
+	var t = function(text) { return (typeof jawnosT === 'function') ? jawnosT(text) : text; };
+	status.text(t('Probing activity...'));
+	$.ajax({
+		url: '/manager/configure/activity_probe',
+		type: 'GET',
+		dataType: 'json',
+		data: { app: app, timestamp: Date.now() },
+		success: function(response) {
+			if (!response || !response.ok) {
+				status.text(t('The phone did not answer.'));
+				return;
+			}
+			var p = response.probe || {};
+			var reg = p.registration || {};
+			var last = p.last || {};
+			var parts = [];
+			parts.push(t('Registered') + ': ' + (reg.ok ? t('yes') : (reg.error || p.error || t('no'))));
+			if (p.registered_at) {
+				parts.push(t('at') + ' ' + new Date(p.registered_at).toLocaleTimeString());
+			}
+			if (p.received) { parts.push(t('Received') + ': ' + p.received); }
+			if (last.type) {
+				parts.push(t('Last') + ': ' + last.type + ' ' + last.transition
+					+ ' ' + new Date(last.at).toLocaleTimeString());
+			}
+			if (p.burst_id) { parts.push(t('Burst') + ': ' + p.burst_id); }
+			if (response.applied && response.applied.applied) {
+				parts.push(t('Applied') + ': ' + response.applied.applied);
+			}
+			if (p.wanted && !reg.ok && reg.pending) { parts.push(t('Waiting for the phone')); }
+			status.text(parts.join(' · '));
+		},
+		error: function() { status.text(t('The phone did not answer.')); }
+	});
+});

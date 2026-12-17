@@ -33,4 +33,8 @@
 	</table>
 	<button type="button" class="appt_activity_save" app="<%= $a %>"><%= &subs::ui('Save activity rules') %></button>
 	<span class="appt_activity_status cfg-note" app="<%= $a %>"></span>
+	<div style="margin-top:6px;">
+		<button type="button" class="appt_activity_probe" app="<%= $a %>"><%= &subs::ui('Probe activity') %></button>
+		<span class="appt_activity_probe_status cfg-note" app="<%= $a %>"></span>
+	</div>
 </div>
