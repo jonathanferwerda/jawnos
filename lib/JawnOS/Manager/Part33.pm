@@ -63,6 +63,18 @@ our ($APP, $ws_live_window, $encoder, $decoder, $tuuid, $thread_uuid, $universal
 # minute per caller, so a quiet failure is visible without flooding the log.
 my %vault_kept_seen;
 
+# The session gate's positive answer, held per worker for at most five seconds.
+# A live tab asks the gate several times a second, and the answer - this person
+# and this device are active, no padlock row, the vault key matches - does not
+# change between two such requests. Keeping it turns the full pass into a memo
+# hit. The bound is the security cost, and it is deliberate: a lock, a
+# revocation or a vault change lands on the first request after the window
+# (never on an idle screen, which is past the session's own 5.1s freshness limit
+# and always takes the full pass). Only an admitted answer is stored, so a memo
+# can never keep someone out; it can only admit for up to five extra seconds.
+# Key: person, device, source, ticket and vault - a different trust misses it.
+our %session_gate_fast_memo;
+
 # The live snapshot gives every fiat pair and every coin in one read: a code's
 # rate is the reporting currency per one unit, so the pair is the ratio of the
 # two. While no snapshot exists yet, the old calculator's static formulas answer.
@@ -398,6 +410,13 @@ sub authentication_passer($c) {
 
 	my $person_uuid = $c->session('person_uuid') || '';
 	my $device_uuid = $c->session('device_uuid') || '';
+	# What the memo below answers for: this person, on this device, through this
+	# source, with this ticket and vault. A different trust is a different
+	# question and misses the memo.
+	my $gate_memo_key = join "\x1f", map { defined $_ ? $_ : '' } (
+		$person_uuid, $device_uuid,
+		($c->session('source') || ''), ($c->session('ticket_uuid') || ''), ($c->session('suds_id') || ''),
+	);
 	# The principal's two roster rows are read once: the fast path needs them to
 	# admit the request, and the full pass below would otherwise read the same
 	# two rows again to reach the same answer.
@@ -448,13 +467,26 @@ sub authentication_passer($c) {
 		$c->rendered;
 		return;
 	}
+
+	# The memo: a positive answer for this same trust inside the last five
+	# seconds needs no reads. The session must still be alive by its own clock
+	# (5.1s), so a screen that has gone quiet always takes the full pass below.
+	my $gate_fresh = ($authentication eq 'approved' && $c->session('server_time') > $server_time - 5100) ? 1 : 0;
+	if ($gate_fresh && &subs::session_gate_memo_fresh($session_gate_fast_memo{$gate_memo_key}, $server_time, 5000)) {
+		$c->session('server_time' => $server_time);
+		my $warranty_now = $c->session('warranty');
+		my $warranty_next = &subs::session_warranty_slide($warranty_now, $c->session('warranty_span'), $server_time);
+		$c->session('warranty' => $warranty_next)
+			if defined $warranty_next && (!defined $warranty_now || $warranty_next != $warranty_now);
+		return $authentication;
+	}
 	elsif ($authentication eq 'approved' && $c->session('server_time') > $server_time - 5100
 		&& ($principal_active = &subs::session_principal_active($person_uuid, $device_uuid))
 		&& !(($padlock_rows = &subs::db_query('select * from security where level = ?', 'padlock')->hashes)->[0])) {
-		# The fast path may skip the full auth pass, but never the padlock:
-		# every request refreshes session server_time, so a locked screen that
-		# kept a request in flight every few seconds returned here forever and
-		# was never gated ("I locked it and still have full access").
+		# This path still reads the padlock row; the memo above is the one place
+		# a padlock can be up to five seconds behind. It re-checks at least every
+		# five seconds, so a locked screen that keeps a request in flight is no
+		# longer let through forever ("I locked it and still have full access").
 		$c->session('server_time' => $server_time);
 		# A session in use earns a fresh warranty: the span it was minted with
 		# moves the deadline forward on every request, so an active tab never
@@ -660,6 +692,15 @@ sub authentication_passer($c) {
 			my $warranty_next = &subs::session_warranty_slide($warranty_now, $c->session('warranty_span'), $server_time);
 			$c->session('warranty' => $warranty_next)
 				if defined $warranty_next && (!defined $warranty_now || $warranty_next != $warranty_now);
+		}
+		# Every check above passed for this trust (a device session and a ticket
+		# session reach different branches): the next few seconds can take the
+		# same answer without the reads. A refusal or a locked request is never
+		# stored, so the memo cannot keep someone out; a lock, a revocation or a
+		# vault change is at most five seconds late.
+		if ($authentication eq 'approved' && !$locked_now) {
+			%session_gate_fast_memo = () if keys(%session_gate_fast_memo) > 256;
+			$session_gate_fast_memo{$gate_memo_key} = { at => $server_time };
 		}
 	}
 	# An unreadable vault keeps the session, so it never reaches the lapse log

@@ -933,6 +933,19 @@ sub session_warranty_slide {
 	return $now + $span;
 }
 
+# Is the session gate's positive memo still good? A live session's answer is
+# held in its worker for at most five seconds, so a lock, a revocation or a
+# vault change lands on the next request after that window instead of costing
+# every request a roster and padlock read. A clock stepped backwards (or a memo
+# stamped in the future) is stale, never fresh.
+sub session_gate_memo_fresh {
+	my ($memo, $now, $ttl) = @_;
+	return 0 unless ref $memo eq 'HASH' && defined $memo->{'at'};
+	$ttl = 5000 unless defined $ttl && $ttl =~ /^\d+$/;
+	my $age = ($now || 0) - $memo->{'at'};
+	return ($age >= 0 && $age <= $ttl) ? 1 : 0;
+}
+
 # The voices say_it can speak with. A friendly name carries the engine and what
 # that engine needs; the Speech setting in Configure picks one by name, so the
 # list here is the single source of truth for both the taker and the picker.
