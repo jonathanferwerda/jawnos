@@ -50,7 +50,7 @@
 	</table>
 </div>
 <%= include 'keyboard_music' %>
-<script>
+<script nonce="<%= &subs::csp_nonce() %>">
 	// The anchors are drawn when the tab is built. Ask for a beat once it is on
 	// screen so the neighbour columns, the anchors' detail and the Everything
 	// list are live at once instead of on the next scheduled beat.

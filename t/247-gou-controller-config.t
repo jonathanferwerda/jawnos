@@ -116,6 +116,11 @@ for my $page (qw(time retroarch config)) {
 	*subs::ui = sub { $_[0] };
 	*subs::icon_for = sub { $_[0] };
 	*subs::icon_path = sub { $_[1] };
+	# The Power wrapper asks for the version token the desk bundle carries. The
+	# harness compiles one file without the app, so it supplies a stand-in; the
+	# render stopped at this undefined sub on the trunk before the nonce work.
+	*subs::jawn_version = sub { 'test' };
+	*subs::csp_nonce = sub { '' };
 	# the real renderer supplies include; this harness compiles one file
 	*Mojo::Template::Sandbox::include = sub { '' };
 	# auto_escape matches the app's renderer: <%= escapes and <%== is raw. Without
@@ -124,6 +129,7 @@ for my $page (qw(time retroarch config)) {
 	my $mt = Mojo::Template->new({ vars => 1, auto_escape => 1 });
 	my $ra_out = eval {
 		$mt->render_file("$root/templates/controller/retroarch.html.ep", {
+			csp_nonce => '',
 			settings => {
 				ok => 1, path => '/tmp/retroarch.cfg', values => { audio_latency => '128' },
 				settings => [ { key => 'audio_latency', label => 'Audio latency', type => 'number', min => 0, max => 255, step => 1 } ],
@@ -134,14 +140,15 @@ for my $page (qw(time retroarch config)) {
 	ok(defined $ra_out && $ra_out =~ /data-ra-key=/, 'the RetroArch page renders');
 	my $time_out = eval {
 		$mt->render_file("$root/templates/controller/time.html.ep", {
+			csp_nonce => '',
 			zone => 'America/New_York', zones => [ 'America/New_York', 'UTC' ], system_zone => 'UTC', synchronized => 1,
 		});
 	};
 	ok(defined $time_out && $time_out =~ /controller_time_zone/, 'the Time page renders');
-	my $config_out = eval { $mt->render_file("$root/templates/controller/config.html.ep", {}) };
+	my $config_out = eval { $mt->render_file("$root/templates/controller/config.html.ep", { csp_nonce => '' }) };
 	ok(defined $config_out && $config_out =~ /controller_config_grid/, 'the config sublauncher renders');
 	my $power_out = eval {
-		$mt->render_file("$root/templates/controller/power.html.ep", { contents => '<div id="power"></div>' });
+		$mt->render_file("$root/templates/controller/power.html.ep", { csp_nonce => '', contents => '<div id="power"></div>' });
 	};
 	ok(defined $power_out && $power_out =~ /controller_power_back/, 'the Power wrapper renders with its way back');
 	ok(defined $power_out && $power_out =~ /id="power"/, 'and keeps the desk template it was given');

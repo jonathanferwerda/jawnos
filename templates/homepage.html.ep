@@ -24,8 +24,8 @@
 			<div id="mail_centre" style="float:right;">
 				<div id="mail" style="position:fixed;z-index:1000;right:5px;top:86px;height:50%;width:100%;display:none;background-color:var(--panel);border:solid;border-width:4px;border-radius:10px"></div>
 				<img src="<%= &subs::icon_for('/images/decipherable/envelope.png') %>" hint="Mailbox" class="little_thumb hover" id="mail_toggle">
-				<script>var mail_ws_url = '<%= $mail_ws_url %>';</script>
-				<script>var paperboy_url = '<%= $paperboy_url %>';</script>
+				<script nonce="<%= &subs::csp_nonce() %>">var mail_ws_url = '<%= $mail_ws_url %>';</script>
+				<script nonce="<%= &subs::csp_nonce() %>">var paperboy_url = '<%= $paperboy_url %>';</script>
 			</div>
 
 
@@ -61,7 +61,7 @@
 	<%= include 'gdpr_consent' %>
 </div>
 
-<script>
+<script nonce="<%= &subs::csp_nonce() %>">
 	$(document).ready(function() {
 		var category = $('#category_selected').attr('category');
 		$('.homepage_category[category="' + category + '"]').css({ 'font-size': '33px' });

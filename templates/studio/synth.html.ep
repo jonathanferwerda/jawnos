@@ -5,7 +5,7 @@
    too. The shared styles are scoped to #synth, so the panel body inherits them.
    The saved loop library is an app setting published as an array; the browser
    part is the integrator's script. %>
-<script>window.jawnos_studio_synth_loops = <%== Mojo::JSON::encode_json(eval { Mojo::JSON::decode_json($settings->{'synth_loops'} || '[]') } || []) %>;</script>
+<script nonce="<%= &subs::csp_nonce() %>">window.jawnos_studio_synth_loops = <%== Mojo::JSON::encode_json(eval { Mojo::JSON::decode_json($settings->{'synth_loops'} || '[]') } || []) %>;</script>
 <%= include 'synth_style' %>
 <div id="studio_synth" class="studio_panel">
 	<div class="studio_panel_bar">

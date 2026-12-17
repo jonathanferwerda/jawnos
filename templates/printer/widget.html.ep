@@ -35,7 +35,7 @@
 		#header, #clothesline, #taskbar, #taskbar_clock { display: none !important; }
 	</style>
 	<script src="/js/jquery.js"></script>
-	<script>
+	<script nonce="<%= &subs::csp_nonce() %>">
 		// The page is sized by the widget, not by the WebView's own viewport:
 		// the printers read $(window).height() and $('#background').width().
 		window.__jawnWidgetW = <%= $w %>;
@@ -125,7 +125,7 @@
 	<div id="clothesline"></div>
 	<span id="taskbar_clock"></span>
 
-	<script>
+	<script nonce="<%= &subs::csp_nonce() %>">
 	(function () {
 		var kind = <%== encode_json($kind) %>;
 		var scope = <%== encode_json($scope) %>;

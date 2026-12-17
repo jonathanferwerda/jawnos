@@ -17,7 +17,7 @@
 		</span>
 	<% } %>
 <% } %>
-<script>
+<script nonce="<%= &subs::csp_nonce() %>">
 	$('.server_neighbour').find('.remote_machine_specials').remove();
 	$('.server_neighbour').find('.remote_machine_since').remove();
 </script>

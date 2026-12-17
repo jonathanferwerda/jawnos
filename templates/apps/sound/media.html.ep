@@ -20,6 +20,6 @@
 	<div class="sound_devices" id="sound_media_list" data-reading="sound.media.devices"><p class="sound_empty"><%= &subs::ui('Reading the browser devices...') %></p></div>
 	<div class="sound_browser"><%= &subs::ui('One device of each kind is on; the recordings and calls that start from this browser use those picks.') %></div>
 </section>
-<script>
+<script nonce="<%= &subs::csp_nonce() %>">
 	if (typeof soundMediaRender === 'function') { soundMediaRender(); }
 </script>

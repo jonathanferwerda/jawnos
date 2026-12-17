@@ -12,7 +12,7 @@
 		<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1.0, user-scalable=0, interactive-widget=resizes-content">
 
 		<script src="/js/jquery.js"></script>
-		<script>
+		<script nonce="<%= &subs::csp_nonce() %>">
 			var bti = sessionStorage.getItem('browser_tab_id'); 
 			if (bti == null) { 
 				console.log('bti is null');
@@ -249,7 +249,7 @@
 		     the links below, so it is armed before any of them can fail; one
 		     retry, marked in the URL, re-fetches the same sheet and a second
 		     failure is left alone rather than looping. %>
-		<script>
+		<script nonce="<%= &subs::csp_nonce() %>">
 			document.addEventListener('error', function (event) {
 				var link = event.target;
 				if (!link || link.tagName !== 'LINK' || link.rel !== 'stylesheet') { return; }
@@ -266,7 +266,7 @@
 		     it hidden, the live-SVG fallback and the swap theatre set inline
 		     visibility:visible, which wins over this rule. The chat mini face is
 		     a static SVG and stays out. -->
-		<script>
+		<script nonce="<%= &subs::csp_nonce() %>">
 			(function () {
 				try {
 					var c = document.createElement('canvas');
@@ -359,7 +359,7 @@
 
 		</div>
 		<div style="display:none;" id="preload"><%= $website %></div>
-		<script>var preload = $('#preload').text(); var timestamp = Date.now(); $(document).ready(function() {
+		<script nonce="<%= &subs::csp_nonce() %>">var preload = $('#preload').text(); var timestamp = Date.now(); $(document).ready(function() {
 			if (jawnos_preload_app && typeof jawnosLoadApp === 'function') {
 				jawnosLoadApp(jawnos_preload_app, function () { windowMaker(preload,timestamp); });
 			}
@@ -396,7 +396,7 @@
 	   elsif (defined $probe_cookie && $probe_cookie eq '0') { $probe_on = 0; }
 	   else { $probe_on = ($probe_default || (defined $probe_cookie && $probe_cookie eq '1') || $probe_file_valid) ? 1 : 0; } %>
 	<% if ($probe_on) { %>
-		<script>
+		<script nonce="<%= &subs::csp_nonce() %>">
 			window.jawnos_probe_host = '<%= $desk->{'machine_hostname'} %>';
 			<% if (length $probe_file_endpoint) { %>
 			window.jawnos_probe_endpoint = '<%= $probe_file_endpoint %>';
@@ -405,7 +405,7 @@
 		</script>
 		<script src="/js/probe/refresh-probe.js?string=<%= $c->stash('asset_version') || $string %>"></script>
 	<% } elsif (defined $probe_param && $probe_param eq '0') { %>
-		<script>document.cookie = 'jawnos_probe=0; path=/; max-age=172800; SameSite=Lax';</script>
+		<script nonce="<%= &subs::csp_nonce() %>">document.cookie = 'jawnos_probe=0; path=/; max-age=172800; SameSite=Lax';</script>
 	<% } %>
 	<div id="printer_view" style="display:none;"></div>
 </html>

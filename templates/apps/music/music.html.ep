@@ -27,7 +27,7 @@
 	<div id="music_player_data" style="display:none;"></div>
 	<%# The shared audio effect contract (docs/studio-effects.md), shipped to the
 	    Music window so the Audio drawer can offer every pedal the engine plays. %>
-	<script>
+	<script nonce="<%= &subs::csp_nonce() %>">
 		window.jawnos_music_audio_effects = <%== encode_json(eval { $gb::studio->{'effects'} } || {}) %>;
 		window.jawnos_music_audio_palette = <%== encode_json(eval { $gb::studio->{'palette'} } || []) %>;
 	</script>

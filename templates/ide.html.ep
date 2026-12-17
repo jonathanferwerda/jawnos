@@ -237,7 +237,7 @@
 	<%= include 'apps/ide_agent' %>
 	<% } %>
 </div>
-<script>
+<script nonce="<%= &subs::csp_nonce() %>">
 	var ideMode = '<%= $ide_mode %>';
 	// The window this template is being parsed into. `document.currentScript`
 	// is the one reliable identity while two IDE windows are on the page.

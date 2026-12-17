@@ -138,6 +138,6 @@
 		<div id="notifications_app_reminders_note" class="notifications_app_note" data-reading="notifications.reminders.note"></div>
 	</div>
 </div>
-<script>
+<script nonce="<%= &subs::csp_nonce() %>">
 window.jawnos_notification_appt_by_name = <%== encode_json(\%appt_by_name) %>;
 </script>

@@ -42,7 +42,7 @@
 </head>
 <body<% if (length $body_class) { %> class="<%= $body_class %>"<% } %> style="background-color:<%= $manager_bg %>;<%= &subs::theme_panel_css($manager_bg) %>">
 <%= include 'soft_keyboard' %>
-<script>
+<script nonce="<%= &subs::csp_nonce() %>">
 	/* The manager's own labels and on-demand catalog, so the input method's bar
 	   and vault drawer speak the interface language too. */
 	window.jawnos_lang = <%== &subs::lang_js() %>;
@@ -50,7 +50,7 @@
 </script>
 <script src="/js/translate.js"></script>
 <script src="/js/jquery.js"></script>
-<script>
+<script nonce="<%= &subs::csp_nonce() %>">
 	/* Read by soft_keyboard.js at parse time; it then claims the dock for the
 	   input method instead of attaching to DOM fields. */
 	window.jawnSoftIme = true;
@@ -58,7 +58,7 @@
 <% for my $script (&subs::js_script_urls('public/js/manager/soft_keyboard.js')) { %>
 <script src="<%= $script %>"></script>
 <% } %>
-<script>
+<script nonce="<%= &subs::csp_nonce() %>">
 	(function () {
 		"use strict";
 		var dock = document.getElementById('jawn_soft_keyboard');

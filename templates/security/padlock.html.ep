@@ -83,7 +83,7 @@
 			</select>
 		</div>
 	</div>
-<script>
+<script nonce="<%= &subs::csp_nonce() %>">
 (function() {
 	function padlockStatePaint(s) {
 		if (!s || !s.ok) { return; }

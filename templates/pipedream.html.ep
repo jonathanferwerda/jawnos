@@ -145,6 +145,6 @@
 		<button type="button" class="pd_btn" id="pd_new" hint="<%= &subs::ui('Deal a new board; after a win it opens the next level') %>"><%= &subs::ui('New deal') %></button>
 	</div>
 </div>
-<script>
+<script nonce="<%= &subs::csp_nonce() %>">
 	pipedreamInit();
 </script>

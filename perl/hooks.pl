@@ -22,6 +22,11 @@ our $uuid_generator;
 
 Manager::app->hook(before_dispatch => sub {
 	my ($c) = @_;
+	# The CSP nonce for this response. Minted here, named by every inline
+	# <script> through subs::csp_nonce(), and read by the after_dispatch CSP
+	# hook for the report-only header. The CSP hook clears it once the header
+	# is written, so a worker never carries one request's nonce into the next.
+	$subs::csp_nonce = JawnOS::csp_nonce_value();
 	# a fresh settings memo for this request (see subroutines::setting_grabber)
 	%subs::setting_memo = ();
 	$subs::setting_memo_on = 1;
@@ -383,11 +388,14 @@ Manager::app->hook(before_dispatch => sub {
   # decides); JSON, assets and media are left alone. The policy text and the
   # reasoning live in lib/JawnOS.pm (content_security_policy), beside the gzip
   # helpers, because it is pure and testable without booting the app. The
-  # policy is enforced, not report-only: see its comment for what 'unsafe-inline'
-  # does and does not buy, and why a nonce is the next step.
+  # enforced value still carries 'unsafe-inline'; the report-only value beside
+  # it names this response's nonce, so a browser can say which inline script a
+  # future strict policy would refuse without refusing it today.
   Manager::app->hook(after_dispatch => sub {
 	my ($c) = @_;
-	JawnOS::apply_csp($c->res->headers, $c->req->url->path->to_string // '');
+	JawnOS::apply_csp($c->res->headers, $c->req->url->path->to_string // '', $subs::csp_nonce);
+	# The response has named it; the next request must not inherit it.
+	$subs::csp_nonce = '';
 	JawnOS::apply_hsts($c->res->headers, $c->req->is_secure);
   });
 

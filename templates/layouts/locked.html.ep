@@ -8,7 +8,7 @@
 		<!-- the tab stamps must exist before universal.js runs: its ajaxSetup
 		     reads them, and a ReferenceError there left every later handler
 		     (the phone's fingerprint button) unbound on this page -->
-		<script>
+		<script nonce="<%= &subs::csp_nonce() %>">
 			var bti = sessionStorage.getItem('browser_tab_id');
 			if (bti == null) {
 				bti = '<%= $browser_tab_id %>';

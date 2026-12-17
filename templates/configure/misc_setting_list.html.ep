@@ -694,7 +694,7 @@
 <% } %>
 </div>
 
-<script>
+<script nonce="<%= &subs::csp_nonce() %>">
 	var jawnos_colour_schemes = <%== encode_json \%schemes %>;
 	var jawnos_colour_keys = <%== encode_json \@gb::misc_settings %>;
 	(function () {

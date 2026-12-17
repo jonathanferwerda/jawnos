@@ -309,6 +309,17 @@ sub ui {
 	return &language::ui_translate(&language(), $string);
 }
 
+# The CSP nonce for this request. perl/hooks.pl mints one before dispatch and
+# the after_dispatch CSP hook reads it for the report-only header; a template
+# names it on an inline <script>. Outside a request (a renderer harness, a
+# background builder) it is empty on purpose: no page is served with a policy
+# there, and a stale value must never be trusted.
+our $csp_nonce = '';
+
+sub csp_nonce {
+	return $csp_nonce;
+}
+
 # A help note the person opens where it stands: an icon-only question mark from
 # the selected set, and the prose it names. Native <details>, so keyboard, focus
 # and touch come free; the text stays in the DOM already translated, so a value

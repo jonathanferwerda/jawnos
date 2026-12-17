@@ -2,7 +2,7 @@
 <div id="studio" uuid="<%= $last_song->{'uuid'} %>" name="<%= $last_song->{'name'} %>">
 	<%# The effect contract (names, labels, controls) is data, not markup, so the rack
 	   and the master rack build the same controls the palette offers. %>
-	<script>window.jawnos_studio_effects = <%== Mojo::JSON::encode_json($gb::studio->{'effects'}) %>;
+	<script nonce="<%= &subs::csp_nonce() %>">window.jawnos_studio_effects = <%== Mojo::JSON::encode_json($gb::studio->{'effects'}) %>;
 	window.jawnos_studio_master = <%== Mojo::JSON::encode_json($gb::studio->{'master'}) %>;
 	window.jawnos_studio_pedal_art = <%== Mojo::JSON::encode_json({ map { $_->{'name'} => &subs::icon_for('/images/studio/' . $_->{'image'} . '.png') } @{$gb::studio->{'pedals'}} }) %>;
 	window.jawnos_studio_palette_colour = <%== Mojo::JSON::encode_json($gb::studio->{'palette_colour'}) %>;

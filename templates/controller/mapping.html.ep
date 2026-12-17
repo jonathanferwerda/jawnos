@@ -209,7 +209,7 @@
 			</div>
 	</div>
 </div>
-<script>
+<script nonce="<%= &subs::csp_nonce() %>">
 (function () {
 	var body = document.getElementById('mapping_body');
 	if (!body) { return; }

@@ -1,7 +1,7 @@
-	<script>
+	<script nonce="<%= &subs::csp_nonce() %>">
 
 	</script>
-	<script>
+	<script nonce="<%= &subs::csp_nonce() %>">
 		var v = document.getElementById('<%= $id %>');
 		v.lastPositionPreview = 0;
 

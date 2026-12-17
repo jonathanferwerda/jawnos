@@ -15,7 +15,7 @@
 		return '/images/studio/button_' . $state . '_' . $colour . '.png';
 	};
 %>
-<script>window.jawnos_studio_button_icons = <%== encode_json \%jawnos_button_icons %>;</script>
+<script nonce="<%= &subs::csp_nonce() %>">window.jawnos_studio_button_icons = <%== encode_json \%jawnos_button_icons %>;</script>
 <%# The song's own channel count wins, then the app setting. A new song starts
    with one track; Add track raises it, up to the engine's 32. %>
 <% my $channel_count = $settings->{'channel_count'} || 1; %>

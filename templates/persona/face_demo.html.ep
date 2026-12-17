@@ -11,7 +11,7 @@
 	<!-- Keep the rig hidden from first paint when the canvas backend can run;
 	     persona_face.js keeps it hidden (canvas) or sets inline visibility to
 	     show the live-SVG fallback (see layouts/manager). -->
-	<script>
+	<script nonce="<%= &subs::csp_nonce() %>">
 		(function () {
 			try {
 				var c = document.createElement('canvas');
@@ -108,7 +108,7 @@
 	</main>
 	<script src="/js/manager/persona_canvas.js"></script>
 	<script src="/js/manager/persona_face.js"></script>
-	<script>
+	<script nonce="<%= &subs::csp_nonce() %>">
 		(function () {
 			var stage = document.getElementById('thejawn_demo_stage');
 			var svg = stage && stage.querySelector('svg');

@@ -36,9 +36,9 @@
     them too. A page that drew the controls without the chunk showed them empty
     and inert. %>
 <script src="/js/jquery.js"></script>
-<script>window.jawnosT = window.jawnosT || function (text) { return text; };</script>
+<script nonce="<%= &subs::csp_nonce() %>">window.jawnosT = window.jawnosT || function (text) { return text; };</script>
 <script src="/js/manager/power.js?string=<%= &subs::jawn_version() %>"></script>
-<script>
+<script nonce="<%= &subs::csp_nonce() %>">
 (function () {
 	if (typeof powerBind === 'function') { powerBind(); }
 	if (typeof powerLoad === 'function') { powerLoad(); }

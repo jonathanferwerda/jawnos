@@ -21,4 +21,4 @@
 	<%= include 'budget/settings' %>
 	<%= include 'budget/statement' %>
 </div>
-<script>appointment_chron()</script>
+<script nonce="<%= &subs::csp_nonce() %>">appointment_chron()</script>

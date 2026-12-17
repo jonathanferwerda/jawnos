@@ -14,7 +14,7 @@
    whole panel, so the control has no meaning here. */
 .window_fullview_exit, .fullview_button { display:none !important; }
 </style>
-<script>
+<script nonce="<%= &subs::csp_nonce() %>">
 (function () {
 	var cursor = '<%= &subs::cursor_set() %>';
 	if (document.body && cursor && !document.body.getAttribute('data-cursor-set')) {
@@ -39,7 +39,7 @@
 	});
 })();
 </script>
-<script>
+<script nonce="<%= &subs::csp_nonce() %>">
 /* The screen timeout, run from the pages that stay on the glass: the launcher
    and its own Configuration pages. The games shelf is left out - a game is the
    panel for as long as it runs. The backlight is blanked without stopping X or

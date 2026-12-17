@@ -4,7 +4,7 @@
 		<meta charset="utf-8">
 		<meta name="viewport" content="width=device-width, initial-scale=1.0">
 		<title><%= &subs::ui('JawnOS app required') %></title>
-		<script>
+		<script nonce="<%= &subs::csp_nonce() %>">
 			var bti = sessionStorage.getItem('browser_tab_id');
 			if (!bti) { bti = 'app-' + Math.random().toString(36).slice(2); sessionStorage.setItem('browser_tab_id', bti); }
 			var bt = localStorage.getItem('browser_tab');
@@ -44,7 +44,7 @@
 			<div id="app_required_actions"></div>
 			<p class="small"><%= &subs::ui('If this is the app, approve its key on a phone that is already signed in, then reload.') %></p>
 		</div>
-		<script>
+		<script nonce="<%= &subs::csp_nonce() %>">
 		(function () {
 			var polling = false;
 			function status(text) {

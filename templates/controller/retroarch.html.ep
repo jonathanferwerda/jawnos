@@ -110,7 +110,7 @@
 % }
 	</div>
 </div>
-<script>
+<script nonce="<%= &subs::csp_nonce() %>">
 (function () {
 	var note = document.getElementById('controller_ra_note');
 	if (!note) { return; }

@@ -66,7 +66,7 @@
 
 <br>
 <button id="admin_panel_button" style="display:none;" data-jw-action="jawn-admin-open">Admin Panel</button>
-<script>
+<script nonce="<%= &subs::csp_nonce() %>">
 	// The app's own view carries window.JawnAdmin (JawnWebViewActivity); a plain
 	// browser does not, so the button stays hidden there.
 	if (window.JawnAdmin && window.JawnAdmin.open) {
@@ -118,7 +118,7 @@
 	<button id="passkey_login" type="button">Sign in with a passkey</button>
 	<div id="passkey_login_status" style="min-height:22px;max-width:520px;margin:6px auto 0;font-size:14px;"></div>
 </div>
-<script>
+<script nonce="<%= &subs::csp_nonce() %>">
 (function () {
 	function b64uToBytes(s) {
 		s = String(s || '').replace(/-/g, '+').replace(/_/g, '/');

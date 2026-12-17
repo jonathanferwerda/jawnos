@@ -17,7 +17,7 @@
 	</div>
 	<span class="window_contents" style="overflow:scroll;"><%= $contents %></span>
 </div>
-<script>
+<script nonce="<%= &subs::csp_nonce() %>">
 	var w = $("#window_<%= $timestamp %>");
 	w.draggable();w.resizable();
 	$('#main_display').css({ 'display':'flex', 'height':'93%', 'width': '93%' });

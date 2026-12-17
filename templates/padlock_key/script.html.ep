@@ -1,4 +1,4 @@
-<script>
+<script nonce="<%= &subs::csp_nonce() %>">
 	var padlockKeyMode = 'locker';
 	var padlockKeyTarget = '';
 	// A whole-house unlock has no target screen: the phone signs the house name

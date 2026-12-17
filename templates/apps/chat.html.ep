@@ -126,7 +126,7 @@
 		<%= include 'mail/conversation', mail => $mail, incoming_data => $incoming_data, chat_ui => 1, sms_lines => $sms_lines %>
 	</div>
 </div>
-<script>
+<script nonce="<%= &subs::csp_nonce() %>">
 	last_mail_message = Date.now();
 	if (typeof chatRailApply === 'function') { chatRailApply(); }
 	if (typeof chatTransportOptions === 'function') { chatTransportOptions(); }

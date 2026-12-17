@@ -34,7 +34,7 @@
 			</div>
 		<% } %>
 	</div>
-	<script>
+	<script nonce="<%= &subs::csp_nonce() %>">
 		(function() {
 			function copyText(text, status) {
 				if (!text) { return; }

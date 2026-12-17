@@ -246,7 +246,7 @@
 				<% } %>
 			</div>
 
-			<script>
+			<script nonce="<%= &subs::csp_nonce() %>">
 				$(document).on('change', '.me_setting[device="<%= $device %>"][setting="advertise_watching"]', function() {
 					if ($(this).is(':checked')) {
 						advertise_watching = 'on';

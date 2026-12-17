@@ -219,5 +219,5 @@
 		<div id="ms_board" class="ms_board" role="group" aria-label="<%= &subs::ui('Minefield') %>"></div>
 	</div>
 	<div class="ms_note" id="ms_note" aria-live="polite"><%= &subs::ui('Clear the field without hitting a mine.') %></div>
-	<script>minesweeperInit();</script>
+	<script nonce="<%= &subs::csp_nonce() %>">minesweeperInit();</script>
 </div>

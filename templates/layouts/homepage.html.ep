@@ -2,7 +2,7 @@
 <html lang="<%= &subs::language() %>" dir="<%= &subs::language_dir() %>">
   <head>
 		<link rel='icon' type='image/png' href="/house/logo.png">
-		<script>
+		<script nonce="<%= &subs::csp_nonce() %>">
 			var bti = sessionStorage.getItem('browser_tab_id'); 
 			if (bti == null) { 
 				console.log('bti is null');

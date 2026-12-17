@@ -34,7 +34,7 @@
 		#jawnos_consent { flex-direction:column; align-items:stretch; }
 	}
 </style>
-<script>
+<script nonce="<%= &subs::csp_nonce() %>">
 (function () {
 	var key = 'jawnos_consent_v1';
 	var box = document.getElementById('jawnos_consent');

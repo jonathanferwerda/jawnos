@@ -19,7 +19,7 @@
   </head>
   <body<% if (&subs::theme_is_dark()) { %> class="dark_theme"<% } %>><%= content %></body>
 
-	<script>
+	<script nonce="<%= &subs::csp_nonce() %>">
 		var bti = sessionStorage.getItem('browser_tab_id'); 
 		if (bti == null) { 
 			console.log('bti is null');

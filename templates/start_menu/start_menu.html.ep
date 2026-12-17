@@ -211,7 +211,7 @@
 				<img class="jonathan warehouse_toggle" category="business" src="<%= &subs::icon_for('/icons/pos/manufacturer.png') %>" hint="Warehouse">
 					<img class="jonathan process_monitor_toggle" category="system" src="<%= &subs::icon_for($gb::known_appts->{'process_monitor'}->{'icon'}) %>" hint="Process Monitor">
 				<div class="nfc_read_status" style="width:100%;"></div>
-				<script>
+				<script nonce="<%= &subs::csp_nonce() %>">
 					var search = $('#search').val();
 					$('.take_on_me').each(function(i,v) {
 						console.log(v);

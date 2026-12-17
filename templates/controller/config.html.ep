@@ -80,7 +80,7 @@
 	</div>
 </div>
 
-<script>
+<script nonce="<%= &subs::csp_nonce() %>">
 /* The launcher's own idle watcher reads this block and blanks the panel; the
    Power page reads and writes the same row. Saving here means the timeout is
    set without opening the desk's power window at all. */

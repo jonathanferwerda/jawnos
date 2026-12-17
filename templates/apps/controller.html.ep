@@ -252,7 +252,7 @@
 	</div>
 </div>
 
-<script>
+<script nonce="<%= &subs::csp_nonce() %>">
 /* One panel at a time: three buttons share one corner of the glass, and a panel
    left open under another would sit on the tiles. */
 function closeControllerPanels(except) {

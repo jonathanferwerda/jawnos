@@ -161,7 +161,7 @@
 		</div>
 	<% } %>
 </div>
-<script>
+<script nonce="<%= &subs::csp_nonce() %>">
 	last_mail_message = Date.now();
 	try {
 		// The shared composer has no placeholder for the pen's non-chat render;

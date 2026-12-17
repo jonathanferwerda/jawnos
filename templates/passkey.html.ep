@@ -78,7 +78,7 @@
 	<p class="muted small">Bound to <b><%= length($house) ? $house : 'the house domain' %></b>, so it signs in on every machine under that name. A passkey proves who you are; what you may do still comes from the person.</p>
 </main>
 <% if ($valid) { %>
-<script>
+<script nonce="<%= &subs::csp_nonce() %>">
 (function () {
 	var btn = document.getElementById('make');
 	if (!btn) { return; }

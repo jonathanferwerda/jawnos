@@ -179,7 +179,7 @@
 		</div>
 	</div>
 </div>
-<script>
+<script nonce="<%= &subs::csp_nonce() %>">
 /* The install buttons start one helper and read its one status row; a card asks
    the launch route to run the game. The launch stops the kiosk, so that request
    is the last thing this page does. The filter owns which cards are shown, the

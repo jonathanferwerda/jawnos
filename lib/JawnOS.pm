@@ -132,20 +132,26 @@ sub asset_version_token {
 }
 
 # One Content-Security-Policy for the app's own HTML pages, installed by an
-# after_dispatch hook in perl/hooks.pl. It is deliberately conservative rather
-# than strict: `script-src` allows inline script and eval because the templates
-# carry inline handlers and eval'd fragments, and every window would break
-# under a nonce tomorrow. That honesty cuts both ways: 'unsafe-inline' also
-# leaves an injected inline script executable, so this policy blocks exfil
-# directions (object-src, base-uri, frame-ancestors) and external code, not
-# inline XSS. The follow-up is a nonce/`strict-dynamic` migration, template by
-# template, which is what would let 'unsafe-inline' go.
+# after_dispatch hook in perl/hooks.pl. The enforced value stays deliberately
+# conservative: `script-src` still allows inline script and eval, because the
+# templates carry inline script and eval'd fragments. That honesty cuts both
+# ways: 'unsafe-inline' also leaves an injected inline script executable, so
+# this policy blocks exfil directions (object-src, base-uri, frame-ancestors)
+# and external code, not inline XSS.
+#
+# The report-only value next to it is the migration target: the same directives
+# with a per-response nonce on `script-src` and no 'unsafe-inline'. It is sent
+# as Content-Security-Policy-Report-Only on every page we own, so a browser
+# names an inline script the nonce does not cover (or a script a route renders
+# from untrusted markup) without breaking a page. Once real pages are quiet,
+# the enforced value takes that line.
 #
 # The directives mirror the app's real needs: ws:/wss: for the manager socket,
 # https: for peer machines, remote media and the saved-web pages, data:/blob:
 # for generated images and recorded audio, and no object/embed at all.
-sub content_security_policy {
-	return join('; ',
+sub _csp_directives {
+	my ($script_src) = @_;
+	return (
 		"default-src 'self'",
 		# Cesium makes each worker from a blob: module that imports the same-origin
 		# Workers/<name>.js under CESIUM_BASE_URL, and the worker then loads its own
@@ -154,7 +160,7 @@ sub content_security_policy {
 		# with CSP violations in the console. A blob can only be made by a same-origin
 		# script, and anything the worker imports still obeys script-src 'self', so
 		# no third-party origin is admitted.
-		"script-src 'self' 'unsafe-inline' 'unsafe-eval' blob:",
+		$script_src,
 		"worker-src 'self' blob:",
 		"style-src 'self' 'unsafe-inline'",
 		"img-src 'self' data: blob: https:",
@@ -168,6 +174,48 @@ sub content_security_policy {
 		"frame-ancestors 'self'",
 	);
 }
+
+sub content_security_policy {
+	return join('; ', _csp_directives("script-src 'self' 'unsafe-inline' 'unsafe-eval' blob:"));
+}
+
+# The report-only value: the same list with the nonce on script-src. A page with
+# no inline script has no nonce on the request, and that is right: any inline
+# script on it is then a violation, which is the report we want. Hex is a
+# subset of the CSP base64-value grammar, so it needs no quoting in the header.
+sub content_security_policy_report_only {
+	my ($nonce) = @_;
+	my $script_src = "script-src 'self'";
+	if (defined $nonce && length $nonce) {
+		(my $token = $nonce) =~ s/[^A-Za-z0-9+\/_-]//g;
+		$script_src .= " 'nonce-$token'" if length $token;
+	}
+	$script_src .= " 'unsafe-eval' blob:";
+	return join('; ', _csp_directives($script_src));
+}
+
+# A fresh nonce for one response, from the OS where it exists. The fallback is
+# for a platform with no /dev/urandom: pid, clock and the PRNG stretched through
+# md5. It is weaker, and named as such, but still unique per response.
+sub csp_nonce_value {
+	my $bytes = '';
+	if (open my $fh, '<', '/dev/urandom') {
+		binmode $fh;
+		read($fh, $bytes, 18);
+		close $fh;
+	}
+	if (length($bytes) != 18) {
+		my $seed = join('|', $$, time, rand(), $$ ^ int(Time::HiRes::time() * 1_000_000));
+		$bytes = '';
+		$bytes .= md5_sum($seed . $bytes) for (1 .. 3);
+		$bytes = substr($bytes, 0, 18);
+	}
+	return unpack 'H*', $bytes;
+}
+
+# The one helper the templates use is subs::csp_nonce() (Domain/Format.pm); it
+# reads the request value perl/hooks.pl set before dispatch, so every inline
+# script and the report-only header name the same value.
 
 # Pure: whether this response is one of the app's own HTML pages and so wants
 # the policy. JSON, assets, PDFs and media do not. A route that set its own
@@ -188,14 +236,19 @@ sub csp_applies {
 
 # Set the policy on a response's headers when it belongs there. The hook calls
 # this and nothing else, so the rule can be exercised on a plain Mojo::Headers
-# without starting the tree. Returns 1 when it set the header.
+# without starting the tree. The enforced value is unchanged; the report-only
+# value names the response's nonce, when a template asked for one. A route that
+# set its own report-only value keeps it. Returns 1 when it set the header.
 sub apply_csp {
-	my ($headers, $path) = @_;
+	my ($headers, $path, $nonce) = @_;
 	return 0 unless $headers && $headers->can('content_type');
 	return 0 unless csp_applies(
 		$headers->content_type, $path, $headers->header('Content-Security-Policy')
 	);
 	$headers->header('Content-Security-Policy' => content_security_policy());
+	unless ($headers->header('Content-Security-Policy-Report-Only')) {
+		$headers->header('Content-Security-Policy-Report-Only' => content_security_policy_report_only($nonce));
+	}
 	return 1;
 }
 

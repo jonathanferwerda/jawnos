@@ -21,7 +21,7 @@
 	</div>
 
 	<!-- here, because these templates will be linked to user's keyboards which are encoded in their pictures -->
-	<script>
+	<script nonce="<%= &subs::csp_nonce() %>">
 		var ago_time;
 		$(document).on('change', '#time_machine', function() {
 			var time_machine = $(this).val();

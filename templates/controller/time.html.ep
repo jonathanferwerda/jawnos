@@ -60,7 +60,7 @@
 		</div>
 	</div>
 </div>
-<script>
+<script nonce="<%= &subs::csp_nonce() %>">
 (function () {
 	var now = document.getElementById('controller_time_now');
 	var day = document.getElementById('controller_time_day');

@@ -41,11 +41,16 @@ Moved out of `AGENTS.md` (a per-task reference, not an every-request map).
   strips `data-jw-*` from cloned icons (a taskbar tile must not toggle its window twice) and
   from rendered Word documents (untrusted markup must not drive a delegated action).
   `t/2022-inline-handlers.t` fails on a new inline handler in a template, a JS string or a
-  Perl helper, and `t/127` pins the icon's action. What remains is phase 3: a per-request
-  nonce for the ~79 inline `<script>` blocks and every JS-created script, then
-  `script-src 'self' 'nonce-…' 'strict-dynamic' blob:`. Ship it Report-Only first, collect
-  violations from mail, store, video and the workers, fix them, then enforce; the Qt WebEngine
-  pass is the gate. Out of scope: `style-src 'unsafe-inline'` (2,124 `style=` attributes, 111
-  `<style>` blocks) and `'unsafe-eval'` (Cesium). `'unsafe-inline'` stays in `script-src` until
-  phase 3 lands, so the migration is what makes its removal a no-op rather than a page losing
-  a button.
+  Perl helper, and `t/127` pins the icon's action. Phase 3 is in progress, Report-Only first:
+  `perl/hooks.pl` mints one nonce per response into `subs::csp_nonce`, all 79 executable
+  inline `<script>` blocks name it, and every HTML page now carries a
+  `Content-Security-Policy-Report-Only` value built by
+  `JawnOS::content_security_policy_report_only` — `script-src 'self' 'nonce-…'
+  'unsafe-eval' blob:`, no `'unsafe-inline'`. The enforced value is untouched, so nothing is
+  refused yet. `'strict-dynamic'` is deliberately not used: `'self'` still admits the
+  same-origin external scripts and the blob worker, only inline script needs the nonce, and a
+  route that renders untrusted HTML cannot inherit a nonce it did not ask for. What remains:
+  read the reports from real pages (mail, store, video, workers, fragments), fix what they
+  name, then move that line into the enforced policy; the Qt WebEngine pass is the gate. Out
+  of scope: `style-src 'unsafe-inline'` (2,124 `style=` attributes, 111 `<style>` blocks) and
+  `'unsafe-eval'` (Cesium).

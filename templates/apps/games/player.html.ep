@@ -26,7 +26,7 @@
 	<div id="dos_player" aria-label="<%= $game->{'title'} %>"></div>
 	<div id="games_dos_note" data-reading="games.player.status" aria-live="polite"></div>
 </div>
-<script>
+<script nonce="<%= &subs::csp_nonce() %>">
 (function () {
 	var root = document.getElementById('games_dos_player');
 	var target = document.getElementById('dos_player');

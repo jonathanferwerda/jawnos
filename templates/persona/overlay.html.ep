@@ -14,7 +14,7 @@
 	<!-- Keep the rig hidden from first paint when the canvas backend can run;
 	     persona_face.js keeps it hidden (canvas) or sets inline visibility to
 	     show the live-SVG fallback and swap theatre (see layouts/manager). -->
-	<script>
+	<script nonce="<%= &subs::csp_nonce() %>">
 		(function () {
 			try {
 				var c = document.createElement('canvas');

@@ -83,7 +83,7 @@
 	</div>
 </div>
 </div>
-<script>
+<script nonce="<%= &subs::csp_nonce() %>">
 	volumeChecker();
 	clearInterval(volumeInterval);
 	volumeInterval = setInterval(function() {

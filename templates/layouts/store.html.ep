@@ -8,7 +8,7 @@
 		<script src="/js/jquery-ui.js"></script>
 		<script src="/js/jquery.ui.touch-punch.min.js"></script>
 		<script src="/js/touch-threshold.js"></script>
-		<script>
+		<script nonce="<%= &subs::csp_nonce() %>">
 
 			var bti = sessionStorage.getItem('browser_tab_id'); 
 			if (bti == null) { 
