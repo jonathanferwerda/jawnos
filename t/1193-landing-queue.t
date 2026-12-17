@@ -135,9 +135,35 @@ write_ticket('00000071', state => 'landed', submitted_at => 3100, finished_at =>
 my $moved = &subs::land_queue_snapshot({ dir => $queue, cache => 1, cache_path => $cache });
 is($moved->{'counts'}{'landed'}, 62, 'a changed directory is read again');
 
+# A summary request must not decode the megabyte cache. The sidecar written
+# beside it carries the counts, live rows and recent rows only.
+my ($queue_mtime) = (stat($queue))[9];
+ok(-e "$cache.summary", 'a summary sidecar is written beside the cache');
+my $summary = &subs::land_queue_summary_cached($cache, $queue, $queue_mtime);
+ok(ref $summary eq 'HASH', 'the sidecar answers a summary');
+is($summary->{'counts'}{'landed'}, 62, 'with the snapshot counts');
+ok(!exists $summary->{'history'}, 'and no history');
+is($summary->{'source'}, 'local', 'labelled local');
+
+# Removing the full cache proves the summary path no longer depends on it.
+unlink $cache or die "unlink $cache: $!";
+my $without_cache = &subs::land_queue_summary_cached($cache, $queue, $queue_mtime);
+ok(ref $without_cache eq 'HASH', 'the sidecar still answers after the full cache is gone');
+is($without_cache->{'counts'}{'landed'}, 62, 'with the same counts');
+ok(!defined &subs::land_queue_summary_cached($cache, $queue, $queue_mtime + 1),
+	'a moved directory mtime misses');
+ok(!defined &subs::land_queue_summary_cached($cache, "$queue/other", $queue_mtime),
+	'a different queue misses');
+&subs::land_queue_summary_write({ %$moved, source => 'remote' }, $cache);
+ok(!defined &subs::land_queue_summary_cached($cache, $queue, $queue_mtime),
+	'a remote sidecar is not treated as a local summary');
+
 my $routes = read_file("$FindBin::Bin/../lib/JawnOS/Routes/manager_agent_tools.pm");
 like($routes, qr/\[86208,\s*'get',\s*'\/manager\/agent_tools\/landing_queue',\s*'action_86208'\]/,
 	'the landing queue route is registered');
+my $controller = read_file("$FindBin::Bin/../lib/JawnOS/Controller/manager_agent_tools.pm");
+like($controller, qr/land_queue_summary_cached/,
+	'the summary route reads the sidecar before the full cache');
 my $template = read_file("$FindBin::Bin/../templates/configure/landing_queue.html.ep");
 like($template, qr/id="landing_queue_live"/, 'the card has a live list');
 like($template, qr/id="landing_queue_history"/, 'the card has a history drawer');

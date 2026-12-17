@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-17
 
+- v0.1.6365 - landing queue: answer a summary from a small sidecar
 - v0.1.6364 - firmware: a USB bench tone and a 48 kHz capture for the chirp
 - v0.1.6363 - downloads: the app release names 0.118.510 (jawnos-app-1508-0.118.510.apk)
 - v0.1.6362 - alarm: seek the closed-session scan instead of walking every stop

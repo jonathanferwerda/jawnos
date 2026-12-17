@@ -410,6 +410,10 @@ sub action_86208 {
 	}
 
 	my $history = $c->param('history') ? 1 : 0;
+	# The card's thirty-second poll asks for `summary=1`; it needs counts, live
+	# rows and the last few finished tickets, not the megabyte of history. The
+	# sidecar written beside the cache answers it without decoding the cache.
+	my $summary_only = ($c->param('summary') && !$history) ? 1 : 0;
 	my $page = {
 		start  => $c->param('start'),
 		end    => $c->param('end'),
@@ -431,7 +435,13 @@ sub action_86208 {
 
 	my $snap;
 	if ($peer_ok || $authority->{'local'}) {
-		$snap = &subs::land_queue_snapshot({ cache => 1, history => 1 });
+		if ($summary_only) {
+			my $dir = &subs::land_queue_dir();
+			my $mtime = (defined $dir && length $dir) ? ((stat($dir))[9] // 0) : 0;
+			$snap = &subs::land_queue_summary_cached(undef, $dir, $mtime);
+		}
+		$snap = &subs::land_queue_snapshot({ cache => 1, history => 1 })
+			unless ref $snap eq 'HASH';
 	}
 	else {
 		my $cached = &subs::land_queue_cache_read();

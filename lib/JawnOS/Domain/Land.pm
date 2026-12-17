@@ -16,7 +16,9 @@ package subs;
 #     history in a thirty-second refresh.
 #   - Do not read the whole history on every tick. The directory's mtime is the
 #     cheap change signal: an unchanged directory reuses the cached snapshot,
-#     and a changed one is read once by the watcher, not by the request.
+#     and a changed one is read once by the watcher, not by the request. A
+#     summary request reads a small sidecar written beside the cache, so the
+#     card's thirty-second refresh never decodes the history either.
 #
 # The history is spliced: a single response is capped at 1,000 tickets and the
 # card pages 50 at a time, so a queue that grows for years stays bounded.
@@ -569,8 +571,64 @@ sub land_queue_cache_write {
 	print $fh $json;
 	close $fh;
 	my $ok = rename($tmp, $path) ? 1 : 0;
+	&land_queue_summary_write($snap, $path) if $ok;
 	&land_queue_stamp_write($snap, $signature, $path) if $ok;
 	return $ok;
+}
+
+# A summary request (the card's thirty-second refresh, or a peer asking the
+# same) needs the counts, the live rows and the last few finished ones - never
+# the megabyte of history. Reading the full cache still decodes every ticket,
+# so this sidecar is written beside it from the same snapshot. A summary then
+# stays a few kilobytes even when thousands of tickets have landed.
+# `land_queue_summary_cached` trusts it only for a local queue on the directory
+# mtime it was built from; anything else falls back to the full snapshot.
+sub land_queue_summary_path {
+	my ($path) = @_;
+	$path = &land_queue_cache_path($path);
+	return $path . '.summary';
+}
+
+sub land_queue_summary_read {
+	my ($path) = @_;
+	open(my $fh, '<:raw', &land_queue_summary_path($path)) or return undef;
+	local $/;
+	my $raw = <$fh>;
+	close $fh;
+	my $summary = eval { decode_json($raw) };
+	return ref $summary eq 'HASH' ? $summary : undef;
+}
+
+sub land_queue_summary_write {
+	my ($snap, $path) = @_;
+	return 0 unless ref $snap eq 'HASH';
+	my $summary = &land_queue_summary($snap);
+	$summary->{'fetched_at'} = ($snap->{'fetched_at'} || time);
+	$summary->{'authority'} = $snap->{'authority'}
+		if ref $snap->{'authority'} eq 'HASH';
+	my $json = eval { encode_json($summary) };
+	return 0 unless defined $json;
+	my $summary_path = &land_queue_summary_path($path);
+	my ($dir) = $summary_path =~ m{^(.*)/[^/]+$};
+	eval { make_path($dir) } if defined $dir && length $dir && !-d $dir;
+	my $tmp = "$summary_path.$$.tmp";
+	open(my $fh, '>:raw', $tmp) or return 0;
+	print $fh $json;
+	close $fh;
+	return rename($tmp, $summary_path) ? 1 : 0;
+}
+
+sub land_queue_summary_cached {
+	my ($path, $dir, $mtime) = @_;
+	my $summary = &land_queue_summary_read($path);
+	return undef unless ref $summary eq 'HASH';
+	return undef unless ($summary->{'source'} // '') eq 'local';
+	return undef unless defined $dir && length $dir && ($summary->{'dir'} // '') eq $dir;
+	return undef unless (($summary->{'dir_mtime'} // -1) == ($mtime // 0));
+	# The cached rows carry the pid liveness of the build; re-check it here like
+	# every other summary, or a coordinator that died mid-suite would read alive
+	# for as long as the queue directory stays still.
+	return &land_queue_summary($summary);
 }
 
 # The thirty-second watcher. On the QA machine it reads the local queue and
