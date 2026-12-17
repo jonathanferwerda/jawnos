@@ -710,6 +710,11 @@ sub utility_functions() {
 			return $@ ? 'astronomy: failed: ' . $@ : 'astronomy: moon and space weather updated';
 		};
 
+		$gb::timeouts->{'health_sleep'}->{'subroutine'} = sub {
+			my $line = eval { &subs::health_sleep_appointments() };
+			return $@ ? 'health sleep: failed: ' . $@ : $line;
+		};
+
 		$gb::timeouts->{'telephone_check'}->{'subroutine'} = sub {
 			return 'telephone: not a mobile' unless $device eq 'mobile';
 			my ($contacts, $calls, $lines) = (0, 0, 0);

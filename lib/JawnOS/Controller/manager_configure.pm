@@ -1167,6 +1167,12 @@ sub action_99830 {
 	$c->render(json => { ok => 1, method => $method, result => $result });
 }
 
+# GET sibling of action_99830: the Guide's read action is a GET, and a route id
+# must match the action it names.
+sub action_99834 {
+	return &action_99830(@_);
+}
+
 # GET /manager/configure/ble_presence_check
 # The app's presence scanner cues the house when a filtered beacon or tag
 # appears. The sighting belongs to the app (ble.presence_status); this reads it
@@ -1192,7 +1198,8 @@ sub action_99832 {
 		return $c->render(json => { ok => 0, error => 'bridge_unavailable' });
 	}
 	&subs::cache_set({ app => '__president', context => 'activity', subcontext => 'last', warranty => '1h' }, $result);
-	$c->render(json => { ok => 1, activity => $result });
+	my $applied = eval { &subs::activity_appointments_apply($result) } || {};
+	$c->render(json => { ok => 1, activity => $result, applied => $applied });
 }
 
 # GET /manager/configure/uwb_check

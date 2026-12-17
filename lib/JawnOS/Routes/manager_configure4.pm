@@ -10,6 +10,7 @@ sub routes {
 	[17880, 'post', '/manager/configure/packaging/delete', 'action_17880'],
 	[18883, 'post', '/manager/configure/colour_update', 'action_18883'],
 	[18904, 'get', '/manager/configure/appointment_list', 'action_18904'],
+	[18905, 'post', '/manager/configure/appointment_activity', 'action_18905'],
 	[18921, 'get', '/manager/configure/appointment_display', 'action_18921'],
 	[18970, 'post', '/manager/configure/permissions', 'action_18970'],
 	[19004, 'get', '/manager/configure', 'action_19004'],

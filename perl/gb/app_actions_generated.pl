@@ -97,6 +97,22 @@ our @app_actions_generated = (
 		speaks => 1,
 	},
 	{
+		app => 'configure',
+		do => 'device_capability',
+		kind => 'read',
+		method => 'get',
+		route => '/manager/configure/device_capability',
+		desc => 'read a native Android capability through the phone bridge',
+		params => {
+			'args' => 'a JSON object of the arguments the method reads, optional',
+			'method' => 'the device bridge method: media.nowplaying, ble.presence_status, health.read, auth.passkey_available, nfc.hce_status, usb.list, image.ocr, display.list, uwb.status, voip.status, device.owner_status or activity.status',
+		},
+		required => {
+			'method' => 'the device capability to read',
+		},
+		speaks => 1,
+	},
+	{
 		app => 'clock',
 		do => 'alarm',
 		kind => 'write',

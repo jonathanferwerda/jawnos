@@ -3173,4 +3173,140 @@ sub clothesline_sequence_anticipate {
 	return { list => \@out, current_wave => $current_wave };
 }
 
+
+# ---- activity and Health Connect appointments -------------------------
+
+our @ACTIVITY_APPT_KEYS = qw(walking running cycling driving still sleep);
+
+# The app's ActivityTransition names, and the config key they map to.
+sub activity_appointment_key($type) {
+	my $t = lc(defined $type ? $type : '');
+	$t =~ s/^\s+|\s+$//g;
+	return 'driving' if $t eq 'in_vehicle' || $t eq 'driving' || $t eq 'vehicle';
+	return 'cycling' if $t eq 'on_bicycle' || $t eq 'cycling' || $t eq 'bicycle' || $t eq 'bike';
+	return 'walking' if $t eq 'on_foot' || $t eq 'walking' || $t eq 'walk';
+	return 'running' if $t eq 'running' || $t eq 'run';
+	return 'still' if $t eq 'still' || $t eq 'stationary';
+	return 'sleep' if $t eq 'sleep' || $t eq 'sleeping';
+	return '';
+}
+
+# One per-app config: { walking => {control,min_minutes,source}, ... }.
+# Only the six keys are kept; a malformed entry is dropped rather than
+# guessed at, so a hand-edited settings row cannot start a wrong session.
+sub activity_appointment_normalize($raw = undef) {
+	my $in = $raw;
+	$in = eval { decode_json($raw // '') } if !ref $in;
+	$in = {} unless ref $in eq 'HASH';
+	my %out;
+	foreach my $key (@ACTIVITY_APPT_KEYS) {
+		my $rule = $in->{$key};
+		next unless ref $rule eq 'HASH';
+		my $control = lc($rule->{'control'} // '');
+		next unless $control =~ /^(?:start|record|stop)$/;
+		my $min = (defined $rule->{'min_minutes'} && $rule->{'min_minutes'} =~ /^\d+$/)
+			? $rule->{'min_minutes'} + 0 : 0;
+		$min = 1440 if $min > 1440;
+		my $source = lc($rule->{'source'} // 'activity');
+		$source = 'health' if $key eq 'sleep' && $source eq 'health';
+		$source = 'activity' unless $source eq 'health';
+		$out{$key} = { control => $control, min_minutes => $min, source => $source };
+	}
+	return \%out;
+}
+
+sub activity_appointment_config($app) {
+	return {} unless defined $app && length $app;
+	return &activity_appointment_normalize(&setting_grabber({ app => $app, setting => 'activity' }));
+}
+
+# The open session this automation started for one app (never a hand session).
+sub activity_appointment_open($app) {
+	return undef unless defined $app && length $app;
+	return &db_query(q{select * from appointments where app=? and subtype='activity' and type in ('start','record') and stop_seen is null order by timestamp desc limit 1}, $app)->hashes->[0];
+}
+
+# Apply the app's last transition to every appointment app that asked for it.
+# ENTER starts or records; EXIT stops the row this automation started. A
+# session shorter than min_minutes is removed rather than kept as a blip.
+# Sleep is left to the Health Connect import below.
+sub activity_appointments_apply($status = undef) {
+	my $last = (ref $status eq 'HASH' && ref $status->{'last'} eq 'HASH') ? $status->{'last'} : {};
+	my $key = &activity_appointment_key($last->{'type'});
+	return { applied => 0, reason => 'no_activity' } unless length $key;
+	my $transition = lc($last->{'transition'} // '');
+	return { applied => 0, reason => 'no_transition' } unless $transition eq 'enter' || $transition eq 'exit';
+	my $at = $last->{'at'};
+	$at = &rightNow() unless defined $at && $at =~ /^\d+$/ && $at > 0;
+	my $rows = &db_query(q{select app, value from settings where setting='activity' and value is not null and value != '' and value != '{}' and app not like '__%'})->hashes;
+	my $applied = 0;
+	foreach my $row (@{$rows}) {
+		my $app = $row->{'app'} // '';
+		next unless length $app;
+		my $rule = (&activity_appointment_normalize($row->{'value'}))->{$key};
+		next unless $rule;
+		my $open = &activity_appointment_open($app);
+		if ($transition eq 'exit') {
+			next unless $open;
+			my $elapsed = $at - (0 + ($open->{'timestamp'} || 0));
+			my $min_ms = ($rule->{'min_minutes'} || 0) * 60_000;
+			if ($min_ms > 0 && $elapsed >= 0 && $elapsed < $min_ms) {
+				&db_delete('appointments', { app => $app, uuid => $open->{'uuid'}, subtype => 'activity' });
+			}
+			else {
+				&Manager::appointment_writer(undef, {
+					app => $app, type => 'stop', timestamp => $at,
+					uuid => $open->{'uuid'}, subtype => 'activity', source => 'activity',
+				});
+			}
+			$applied++;
+			next;
+		}
+		next if $open;
+		next if $rule->{'control'} eq 'stop';
+		&Manager::appointment_writer(undef, {
+			app => $app, type => $rule->{'control'}, timestamp => $at,
+			subtype => 'activity', source => 'activity',
+		});
+		$applied++;
+	}
+	return { applied => $applied, key => $key, transition => $transition, at => $at };
+}
+
+# Health Connect sleep sessions become finished rows for every app whose
+# activity config names sleep.source=health. Deduped on the session stamps,
+# so a re-read never doubles a night.
+sub health_sleep_appointments() {
+	my $rows = &db_query(q{select app, value from settings where setting='activity' and value is not null and value != '' and value != '{}' and app not like '__%'})->hashes;
+	my @wanted;
+	foreach my $row (@{$rows}) {
+		my $cfg = &activity_appointment_normalize($row->{'value'});
+		push @wanted, { app => $row->{'app'}, rule => $cfg->{'sleep'} }
+			if $cfg->{'sleep'} && ($cfg->{'sleep'}->{'source'} // '') eq 'health' && length($row->{'app'} // '');
+	}
+	return undef unless @wanted;
+	my $health = &device_call('health.read', { type => 'sleep', days => 2, limit => 50 }, 20);
+	return 'health sleep: no bridge' unless ref $health eq 'HASH';
+	return 'health sleep: ' . ($health->{'error'} || 'no answer') if $health->{'error'};
+	my $sessions = (ref $health->{'records'} eq 'ARRAY') ? $health->{'records'} : [];
+	my $added = 0;
+	foreach my $session (@{$sessions}) {
+		next unless ref $session eq 'ARRAY' && scalar @{$session} >= 3;
+		my ($start, $end) = @{$session}[0, 1];
+		next unless defined $start && defined $end && $start =~ /^\d+$/ && $end =~ /^\d+$/ && $end > $start;
+		my $key = 'sleep:' . $start . ':' . $end;
+		foreach my $want (@wanted) {
+			my $seen = &db_query(q{select uuid from appointments where app=? and source_uuid=? limit 1}, $want->{'app'}, $key)->hashes->[0];
+			next if $seen;
+			&Manager::appointment_writer(undef, {
+				app => $want->{'app'}, type => 'stop', timestamp => $start,
+				stop_timestamp => $end, duration => $end - $start, stop_seen => 'yes',
+				completed_row => 1, subtype => 'health', source => 'health', source_uuid => $key,
+			});
+			$added++;
+		}
+	}
+	return 'health sleep: ' . $added . ' session(s)';
+}
+
 1;

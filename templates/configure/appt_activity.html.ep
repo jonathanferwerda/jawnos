@@ -1,0 +1,37 @@
+<% use Mojo::JSON qw(decode_json); %>
+<% no warnings 'uninitialized'; %>
+<% my $cfg = eval { decode_json($settings->{'activity'} // '') } || {}; %>
+<div class="appt_activity_config cfg-card" app="<%= $a %>" style="margin-top:10px;">
+	<h4 style="margin-top:0;"><%= &subs::ui('Activity and Health') %></h4>
+	<p class="cfg-note"><%= &subs::ui('Start or record this app when the phone detects the activity. Sleep can come from Health Connect instead.') %></p>
+	<table style="width:100%; border-collapse:collapse;">
+		<thead><tr>
+			<th style="text-align:left;"><%= &subs::ui('Activity') %></th>
+			<th><%= &subs::ui('When detected') %></th>
+			<th><%= &subs::ui('Minimum') %></th>
+			<th><%= &subs::ui('Source') %></th>
+		</tr></thead>
+		<tbody>
+		<% foreach my $key (qw(walking running cycling driving still sleep)) { my $r = ref $cfg->{$key} eq 'HASH' ? $cfg->{$key} : {}; %>
+			<tr>
+				<td><%= &subs::format_name($key) %></td>
+				<td><select class="appt_activity_control" activity="<%= $key %>">
+					<option value=""<%= !length($r->{'control'} // '') ? ' selected' : '' %>><%= &subs::ui('off') %></option>
+					<% foreach my $control (qw(start record stop)) { %>
+					<option value="<%= $control %>"<%= (($r->{'control'} // '') eq $control) ? ' selected' : '' %>><%= &subs::format_name($control) %></option>
+					<% } %>
+				</select></td>
+				<td><input class="appt_activity_min" activity="<%= $key %>" value="<%= $r->{'min_minutes'} || 0 %>" size="3" inputmode="numeric"> min</td>
+				<td><% if ($key eq 'sleep') { %>
+					<select class="appt_activity_source" activity="sleep">
+						<option value="activity"<%= (($r->{'source'} // 'activity') ne 'health') ? ' selected' : '' %>><%= &subs::ui('Activity') %></option>
+						<option value="health"<%= (($r->{'source'} // '') eq 'health') ? ' selected' : '' %>><%= &subs::ui('Health Connect') %></option>
+					</select>
+				<% } else { %><span class="cfg-note"><%= &subs::ui('Activity') %></span><% } %></td>
+			</tr>
+		<% } %>
+		</tbody>
+	</table>
+	<button type="button" class="appt_activity_save" app="<%= $a %>"><%= &subs::ui('Save activity rules') %></button>
+	<span class="appt_activity_status cfg-note" app="<%= $a %>"></span>
+</div>

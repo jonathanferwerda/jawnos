@@ -537,3 +537,33 @@ $(document).on('click', '.autofill_packaging', function() {
 	});
 });
 
+// Activity / Health Connect rules for one appointment app. The server's
+// normalizer is the gate; this only sends the six rows the card shows.
+$(document).on('click', '.appt_activity_save', function() {
+	var a = $(this);
+	var app = a.attr('app');
+	var box = a.closest('.appt_activity_config');
+	var activity = {};
+	box.find('.appt_activity_control').each(function() {
+		var key = $(this).attr('activity');
+		var control = $(this).val();
+		if (!control) { return; }
+		var min = parseInt(box.find('.appt_activity_min[activity="' + key + '"]').val(), 10);
+		if (!(min >= 0)) { min = 0; }
+		var source = (key === 'sleep')
+			? (box.find('.appt_activity_source[activity="sleep"]').val() || 'activity')
+			: 'activity';
+		activity[key] = { control: control, min_minutes: min, source: source };
+	});
+	var status = box.find('.appt_activity_status');
+	status.text('Saving...');
+	$.ajax({
+		url: '/manager/configure/appointment_activity',
+		type: 'POST',
+		data: { app: app, activity: JSON.stringify(activity) },
+		success: function(response) {
+			status.text(response && response.ok ? 'Saved.' : 'Not saved.');
+		},
+		error: function() { status.text('Not saved.'); }
+	});
+});

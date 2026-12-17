@@ -170,6 +170,12 @@
       },
       {
          "app" : "configure",
+         "do" : "device_capability",
+         "name" : "configure_device_capability",
+         "source" : "(define-capability (configure_device_capability)\n  (words \"read a native Android capability through the phone bridge\")\n  (desc \"read a native Android capability through the phone bridge\")\n  (effect :read)\n  (group :system)\n  (route \"/manager/configure/device_capability\")\n  (method \"get\")\n  (surfaces :voice :guide :associate :script)\n  (returns \"the route's JSON answer, spoken as a sentence\")\n  (answers \"can you read a native Android capability through the phone bridge?\" \"please read a native Android capability through the phone bridge\")\n  (cost :fast)\n  (scope :local)\n  (speech builtin)\n  (slots\n    (args string \"a JSON object of the arguments the method reads, optional\")\n    (method string \"the device bridge method: media.nowplaying, ble.presence_status, health.read, auth.passkey_available, nfc.hce_status, usb.list, image.ocr, display.list, uwb.status, voip.status, device.owner_status or activity.status\" required \"the device capability to read\")\n  )\n  (does (app \"configure\" \"device_capability\" (args $args) (method $method)))\n)\n"
+      },
+      {
+         "app" : "configure",
          "do" : "qa_report",
          "name" : "configure_qa_report",
          "source" : "(define-capability (configure_qa_report)\n  (words \"read the newest QA test report\")\n  (desc \"read the newest QA test report\")\n  (effect :read)\n  (group :system)\n  (route \"/manager/configure/qa_report_latest\")\n  (method \"get\")\n  (surfaces :voice :guide :associate :script)\n  (returns \"the route's JSON answer, spoken as a sentence\")\n  (answers \"can you read the newest QA test report?\" \"please read the newest QA test report\")\n  (cost :fast)\n  (scope :local)\n  (speech builtin)\n  (does (app \"configure\" \"qa_report\"))\n)\n"

@@ -439,6 +439,7 @@
 							</span>
 						<% } %>
 					</div>
+					<%= include 'configure/appt_activity', settings => $appts->{$a}->{'setting'}, a => $a %>
 					<% if (lc($appts->{$a}->{'setting'}->{'payment_type'} || '') eq 'crypto') { %>
 						<% my $wa = &subs::crypto_asset($appts->{$a}->{'setting'}->{'crypto_asset'}) || &subs::crypto_asset('BTC'); %>
 						<% my @wlist = @{ &subs::crypto_enabled_assets() }; push @wlist, $wa->{'code'} unless grep { $_ eq $wa->{'code'} } @wlist; %>

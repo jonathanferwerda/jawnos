@@ -560,3 +560,34 @@ our $coding_tools_source = 'fallback';
 		@coding_tools = @coding_tools_fallback;
 	}
 }
+
+# One Guide action for the native Android capabilities behind the authenticated
+# device-capability route. The model names the method; the route's allowlist is
+# the gate. Reads answer now; writes keep their own staged actions.
+push @app_actions_fallback, (
+	{
+		app => 'configure', do => 'device_capability', kind => 'read',
+		method => 'get', route => '/manager/configure/device_capability',
+		params => {
+			method => 'the device bridge method: media.nowplaying, ble.presence_status, health.read, auth.passkey_available, nfc.hce_status, usb.list, image.ocr, display.list, uwb.status, voip.status, device.owner_status or activity.status',
+			args => 'a JSON object of the arguments the method reads, optional',
+		},
+		required => { method => 'the device capability to read' },
+		desc => 'read a native Android capability through the phone bridge',
+		speech => sub {
+			my $d = (ref $_[0] eq 'HASH') ? $_[0] : {};
+			my $r = (ref $d->{'result'} eq 'HASH') ? $d->{'result'} : {};
+			my $err = $d->{'error'} || $r->{'error'} || '';
+			return 'The phone did not answer that capability.'
+				if $err eq 'bridge_unavailable' || $err eq 'method_not_allowed';
+			return 'The phone answered: ' . $err . '.' if length $err;
+			my $text = $r->{'text'};
+			return $text if defined $text && !ref $text && length $text;
+			my $n = (ref $r->{'records'} eq 'ARRAY') ? scalar @{$r->{'records'}} : undef;
+			return 'That capability returned ' . $n . ' record(s).' if defined $n;
+			return 'That capability is supported.' if $r->{'supported'};
+			return 'That capability answered.';
+		},
+	},
+);
+

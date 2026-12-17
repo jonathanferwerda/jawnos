@@ -181,6 +181,20 @@ sub action_18904 {
 	);
 }
 
+# POST /manager/configure/appointment_activity
+# Save one app's activity / Health Connect rules. The normalizer is the gate:
+# unknown keys and controls are dropped, minutes are clamped, and only sleep
+# may name Health Connect as its source.
+sub action_18905 {
+	my $c = shift;
+	my $app = &subs::unformat_name($c->param('app'));
+	return $c->render(json => { ok => 0, error => 'app required' })
+		unless defined $app && length $app;
+	my $cfg = &subs::activity_appointment_normalize($c->param('activity'));
+	&subs::setting_setter({ app => $app, setting => 'activity', value => encode_json($cfg) });
+	$c->render(json => { ok => 1, app => $app, activity => $cfg });
+}
+
 # GET /manager/configure/appointment_display
 sub action_18921 {
 	my $c = shift;

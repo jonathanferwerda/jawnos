@@ -113,6 +113,10 @@ our $timeouts = {
 	# The moon's arithmetic and the space weather are hourly: cheap, local, and
 	# one small row a day, so the evaluation has a history to correlate with.
 	'astronomy' => { interval => 60 * 60, toggle => 'on', timeout => 90, group => 'slow' },
+	# The Health Connect sleep import: for every appointment app whose activity
+	# config names sleep.source=health, read the last two days of sleep sessions
+	# and write each as a finished row (deduped by the session stamps).
+	'health_sleep' => { interval => 6 * 60 * 60, toggle => 'on', timeout => 120, group => 'daily' },
 	'telephone_check' => { interval => 1 * 60 * 5, toggle => 'off', timeout => 90, group => 'fast' },
 	'email_sender' => { interval => 1 * 30, toggle => 'off', timeout => 90, group => 'fast' },
 	'email_receiver' => { interval => 5 * 60, toggle => 'off', timeout => 390, group => 'fast' },

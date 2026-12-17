@@ -57,6 +57,7 @@ sub routes {
 	[99831, 'get', '/manager/configure/ble_presence_check', 'action_99831'],
 	[99832, 'get', '/manager/configure/activity_check', 'action_99832'],
 	[99833, 'get', '/manager/configure/uwb_check', 'action_99833'],
+	[99834, 'get', '/manager/configure/device_capability', 'action_99834'],
 	);
 }
 
