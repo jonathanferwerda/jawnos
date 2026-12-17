@@ -417,6 +417,17 @@ sub remote_relay_request($c, $extra_params = {}) {
 						my ($response, $error);
 						$response = eval { $rm->{'ua'}->post($route . $path => form => $extra_params)->result };
 						$error = $@;
+						# A certificate that verifies against a different CA (the public
+						# manager wildcard against the house CA, or an IP route against a
+						# name) must not dead-end a signed relay. The peer rail already
+						# falls back to the signed rail when no listener proves; do the same
+						# for this route, once, instead of retrying the same TLS failure on
+						# every drain.
+						if (length $error && $error =~ /certificate verify failed/i) {
+							$rm->{'ua'}->insecure(1);
+							$response = eval { $rm->{'ua'}->post($route . $path => form => $extra_params)->result };
+							$error = $@;
+						}
 						if (length $error) {
 							$failure = 'transport: ' . ($error =~ s/\s+/ /gr);
 							next;

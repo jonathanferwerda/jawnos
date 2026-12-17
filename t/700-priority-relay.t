@@ -357,5 +357,8 @@ like(read_file(root() . '/lib/JawnOS/Controller/manager_phone.pm'),
 like(read_file(root() . '/lib/JawnOS/Domain/Remote.pm'),
 	qr/my \$line = 'relay: ' \. \$peer \. ' ' \. \$path[\s\S]{0,800}peer_retry_failed\(\$rsig\)/,
 	'a relay that reaches no route holds the peer off');
+like(read_file(root() . '/lib/JawnOS/Domain/Remote.pm'),
+	qr/certificate verify failed[\s\S]{0,600}insecure\(1\)/,
+	'a certificate failure retries the route on the signed rail');
 
 done_testing();
