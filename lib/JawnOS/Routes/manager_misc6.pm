@@ -36,6 +36,8 @@ sub routes {
 	[92004, 'post', '/manager/notes_delete', 'action_92004'],
 	[58310, 'get', '/manager/notes/list', 'action_58310'],
 	[58311, 'get', '/manager/notes/categories', 'action_58311'],
+	[99836, 'get', '/manager/camera/ocr', 'action_99836'],
+	[99841, 'post', '/manager/notifications/progress', 'action_99841'],
 	);
 }
 

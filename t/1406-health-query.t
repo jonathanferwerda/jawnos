@@ -335,7 +335,7 @@ sub command {
 {
 	require './perl/gb/09_voice_actions_house.pl';
 	my @health_actions = grep { ($_->{'app'} // '') eq 'health' } @gb::app_actions;
-	is(scalar @health_actions, 2, 'exactly two health app actions are declared (search and feel)');
+	is(scalar @health_actions, 3, 'exactly three health app actions are declared (search, feel and the Health Connect read)');
 	my %by_do = map { ($_->{'do'} // '') => $_ } @health_actions;
 	ok($by_do{'search'}, 'the staged health search action is declared');
 	is($by_do{'search'}->{'kind'} // '', 'read', 'the search action is a read');
@@ -344,6 +344,12 @@ sub command {
 	ok($by_do{'feel'}, 'the staged health feel action is declared');
 	is($by_do{'feel'}->{'kind'} // '', 'write', 'the feel action is the logging write, owned by the Health window follow-up');
 	command('staged write feel (stays in the Health window)');
+	# The Health Connect read is the phone bridge's own capability, declared as a
+	# read row so the Guide can ask it; it invents no write for this tool.
+	ok($by_do{'health_connect'}, 'the Health Connect read action is declared');
+	is($by_do{'health_connect'}->{'kind'} // '', 'read', 'the Health Connect action is a read');
+	ok(!length($by_do{'health_connect'}->{'confirm'} // ''), 'the Health Connect action stages no write confirmation');
+	command('staged read health_connect');
 	foreach my $do (qw(log edit delete remove update checkin)) {
 		ok(!$by_do{$do}, "no staged health $do action exists to invent a write from");
 		command("no write action $do");

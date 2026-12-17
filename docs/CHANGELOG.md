@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-17
 
+- v0.1.6311 - device: per-app Guide rows for Health Connect, OCR, NFC badge, USB, UWB, VoIP, live updates and playback capture
 - v0.1.6310 - downloads: the app release names 0.118.504 (jawnos-app-1502-0.118.504.apk)
 - v0.1.6309 - watch: a nap journal, because the AXP2101 cannot report current and the cable cannot nap
 - v0.1.6308 - desktop: the tray tick asks the health route on a ten-second beat

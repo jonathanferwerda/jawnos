@@ -6075,4 +6075,25 @@ sub action_44044 {
 	$c->render(json => &studio_monitor_reply(1, 1, 'stream', ''));
 }
 
+# POST /manager/studio/playback_capture
+# Capture what the phone is playing into a file. The bridge method is fixed here
+# so the executor only has to reach the path. The duration is clamped to a short
+# span and the file name is the caller's own; neither is logged, and the answer
+# carries only what the bridge reported.
+sub action_99842 {
+	my $c = shift;
+	my %args;
+	my $ms = $c->param('duration_ms') // '';
+	$ms =~ s/^\s+|\s+$//g;
+	$args{'duration_ms'} = int($ms) if $ms =~ /^\d{1,6}$/ && $ms >= 100 && $ms <= 60000;
+	my $out = $c->param('out') // '';
+	$out =~ s/^\s+|\s+$//g;
+	$args{'out'} = $out if length $out && length($out) <= 500 && $out !~ /[\r\n]/;
+	my $result = eval { &subs::device_call('audio.playback_capture', \%args, 20) };
+	unless (ref $result eq 'HASH') {
+		return $c->render(json => { ok => 0, error => 'bridge_unavailable' });
+	}
+	$c->render(json => { ok => 1, result => $result });
+}
+
 1;

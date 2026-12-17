@@ -847,4 +847,17 @@ sub action_24765 {
 	$c->render(json => { ok => 1, ringtone => $ringtone });
 }
 
+# GET /manager/phone/voip_status
+# Whether the phone is registered as a house phone over the app's own VoIP
+# transport. The bridge method is fixed here so the executor only has to reach
+# the path; it reads the registration and places no call.
+sub action_99840 {
+	my $c = shift;
+	my $result = eval { &subs::device_call('voip.status', {}, 4) };
+	unless (ref $result eq 'HASH') {
+		return $c->render(json => { ok => 0, error => 'bridge_unavailable' });
+	}
+	$c->render(json => { ok => 1, result => $result });
+}
+
 1;

@@ -20,6 +20,7 @@ sub routes {
 	[24765, 'post', '/manager/phone/ringtone', 'action_24765'],
 	[24766, 'post', '/manager/phone/greeting_peer', 'action_24766'],
 	[91842, 'post', '/manager/phone/lines', 'action_91842'],
+	[99840, 'get', '/manager/phone/voip_status', 'action_99840'],
 	);
 }
 

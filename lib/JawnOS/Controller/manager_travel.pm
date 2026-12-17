@@ -886,4 +886,17 @@ sub action_54321 {
 	$c->render(json => $heading);
 }
 
+# GET /manager/travel/uwb
+# The phone's ultra-wideband radio, as the Travel view asks for it. The bridge
+# method is fixed here so the executor only has to reach the path; it reads the
+# radio's state and starts no ranging session.
+sub action_99839 {
+	my $c = shift;
+	my $result = eval { &subs::device_call('uwb.status', {}, 4) };
+	unless (ref $result eq 'HASH') {
+		return $c->render(json => { ok => 0, error => 'bridge_unavailable' });
+	}
+	$c->render(json => { ok => 1, result => $result });
+}
+
 1;

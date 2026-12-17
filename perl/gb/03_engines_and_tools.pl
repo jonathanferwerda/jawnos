@@ -591,3 +591,160 @@ push @app_actions_fallback, (
 	},
 );
 
+# The remaining per-app Guide rows for the same authenticated device-capability
+# door. Each names a fixed route on its own app, because the executor sets only
+# the request path: a fixed ?method= on the generic row would be dropped. The
+# route's action calls subs::device_call with the one bridge method, so the
+# model cannot invent one. Reads stay read-only; the two writes keep a confirm.
+# Speech reads only the route's JSON answer, as every row here does.
+push @app_actions_fallback, (
+{
+	app => 'health', do => 'health_connect', kind => 'read',
+	method => 'get', route => '/manager/health/connect',
+	params => {
+		type => 'steps, heart_rate, sleep, distance or calories',
+		days => 'how many days back to read (1-365), optional',
+		limit => 'the most records to return (1-500), optional',
+	},
+	desc => 'read steps, heart rate, sleep, distance or calories from Health Connect',
+	speech => sub {
+		my $d = (ref $_[0] eq 'HASH') ? $_[0] : {};
+		my $r = (ref $d->{'result'} eq 'HASH') ? $d->{'result'} : {};
+		my $err = $d->{'error'} || $r->{'error'} || '';
+		return 'The phone did not answer Health Connect.' if $err eq 'bridge_unavailable';
+		return 'Health Connect answered: ' . $err . '.' if length $err;
+		my $text = $r->{'text'};
+		return $text if defined $text && !ref $text && length $text;
+		my $n = (ref $r->{'records'} eq 'ARRAY') ? scalar @{$r->{'records'}} : undef;
+		if (defined $n) {
+			my $type = ($d->{'type'} // 'steps') eq 'heart_rate' ? 'heart rate' : ($d->{'type'} // 'steps');
+			return 'Health Connect returned ' . $n . ' ' . $type . ' record' . ($n == 1 ? '' : 's') . '.';
+		}
+		return 'Health Connect answered.';
+	},
+},
+{
+	app => 'camera', do => 'ocr', kind => 'read',
+	method => 'get', route => '/manager/camera/ocr',
+	params => { path => 'the picture on the phone to read, required' },
+	required => { path => 'the picture to read' },
+	desc => 'read the text in a picture on the phone',
+	speech => sub {
+		my $d = (ref $_[0] eq 'HASH') ? $_[0] : {};
+		my $r = (ref $d->{'result'} eq 'HASH') ? $d->{'result'} : {};
+		my $err = $d->{'error'} || $r->{'error'} || '';
+		return 'The phone did not answer the text read.' if $err eq 'bridge_unavailable';
+		return 'The text read answered: ' . $err . '.' if length $err;
+		my $text = $r->{'text'};
+		if (defined $text && !ref $text && length $text) {
+			$text = substr($text, 0, 300) . '...' if length($text) > 300;
+			return 'The picture says: ' . $text;
+		}
+		return 'I found no text in that picture.';
+	},
+},
+{
+	app => 'security', do => 'nfc_badge', kind => 'read',
+	method => 'get', route => '/manager/security/nfc_badge',
+	params => {},
+	desc => 'check whether the phone can present itself as an NFC badge',
+	speech => sub {
+		my $d = (ref $_[0] eq 'HASH') ? $_[0] : {};
+		my $r = (ref $d->{'result'} eq 'HASH') ? $d->{'result'} : {};
+		my $err = $d->{'error'} || $r->{'error'} || '';
+		return 'The phone did not answer the badge reader.' if $err eq 'bridge_unavailable';
+		return 'The badge reader answered: ' . $err . '.' if length $err;
+		return 'The phone can present itself as an NFC badge.'
+			if $r->{'enabled'} || $r->{'supported'};
+		return 'The phone cannot present itself as an NFC badge right now.';
+	},
+},
+{
+	app => 'configure', do => 'usb', kind => 'read',
+	method => 'get', route => '/manager/device/usb',
+	params => {},
+	desc => 'list the USB devices attached to the phone',
+	speech => sub {
+		my $d = (ref $_[0] eq 'HASH') ? $_[0] : {};
+		my $r = (ref $d->{'result'} eq 'HASH') ? $d->{'result'} : {};
+		my $err = $d->{'error'} || $r->{'error'} || '';
+		return 'The phone did not answer the USB list.' if $err eq 'bridge_unavailable';
+		return 'The USB list answered: ' . $err . '.' if length $err;
+		my $n = (ref $r->{'devices'} eq 'ARRAY') ? scalar @{$r->{'devices'}} : 0;
+		return 'The phone has no USB devices attached.' unless $n;
+		return 'The phone sees ' . $n . ' USB device' . ($n == 1 ? '' : 's') . '.';
+	},
+},
+{
+	app => 'travel', do => 'uwb', kind => 'read',
+	method => 'get', route => '/manager/travel/uwb',
+	params => {},
+	desc => 'check the phone\'s ultra-wideband radio',
+	speech => sub {
+		my $d = (ref $_[0] eq 'HASH') ? $_[0] : {};
+		my $r = (ref $d->{'result'} eq 'HASH') ? $d->{'result'} : {};
+		my $err = $d->{'error'} || $r->{'error'} || '';
+		return 'The phone did not answer the ultra-wideband read.' if $err eq 'bridge_unavailable';
+		return 'The ultra-wideband read answered: ' . $err . '.' if length $err;
+		return 'The phone\'s ultra-wideband radio is available.'
+			if $r->{'supported'} || $r->{'enabled'};
+		return 'The phone has no ultra-wideband radio available.';
+	},
+},
+{
+	app => 'phone', do => 'voip_status', kind => 'read',
+	method => 'get', route => '/manager/phone/voip_status',
+	params => {},
+	desc => 'check whether the phone is registered for house calls',
+	speech => sub {
+		my $d = (ref $_[0] eq 'HASH') ? $_[0] : {};
+		my $r = (ref $d->{'result'} eq 'HASH') ? $d->{'result'} : {};
+		my $err = $d->{'error'} || $r->{'error'} || '';
+		return 'The phone did not answer the call registration.' if $err eq 'bridge_unavailable';
+		return 'The call registration answered: ' . $err . '.' if length $err;
+		return 'The phone is registered for house calls.' if $r->{'registered'};
+		return 'The phone is not registered for house calls.';
+	},
+},
+{
+	app => 'notifications', do => 'live_update', kind => 'write',
+	method => 'post', route => '/manager/notifications/progress',
+	params => {
+		id => 'the live update to start, required',
+		title => 'the headline, optional',
+		text => 'the line under it, optional',
+		progress => 'how far along it is (0-100), optional',
+		max => 'the total progress counts to (1-100), optional',
+	},
+	required => { id => 'the live update to start' },
+	confirm => 'I can put a live update in the phone\'s notifications. Confirm it and I will.',
+	desc => 'start a live update in the phone\'s notification shade',
+	speech => sub {
+		my $d = (ref $_[0] eq 'HASH') ? $_[0] : {};
+		my $r = (ref $d->{'result'} eq 'HASH') ? $d->{'result'} : {};
+		my $err = $d->{'error'} || $r->{'error'} || '';
+		return 'The phone did not answer the live update.' if $err eq 'bridge_unavailable';
+		return 'The live update was refused: ' . $err . '.' if length $err;
+		return 'The live update is showing on the phone.';
+	},
+},
+{
+	app => 'studio', do => 'playback_capture', kind => 'write',
+	method => 'post', route => '/manager/studio/playback_capture',
+	params => {
+		duration_ms => 'how long to capture in milliseconds (100-60000), optional',
+		out => 'the file to write on the phone, optional',
+	},
+	confirm => 'I can capture what the phone is playing into a file. Confirm it and I will.',
+	desc => 'capture what the phone is playing into a file',
+	speech => sub {
+		my $d = (ref $_[0] eq 'HASH') ? $_[0] : {};
+		my $r = (ref $d->{'result'} eq 'HASH') ? $d->{'result'} : {};
+		my $err = $d->{'error'} || $r->{'error'} || '';
+		return 'The phone did not answer the capture.' if $err eq 'bridge_unavailable';
+		return 'The capture answered: ' . $err . '.' if length $err;
+		return 'The playback capture finished.';
+	},
+},
+);
+

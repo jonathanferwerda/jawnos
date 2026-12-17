@@ -19,6 +19,7 @@ sub routes {
 	[92323, 'post', '/manager/wellness/wardrobe', 'action_92323'],
 	[92327, 'get', '/manager/wellness/search', 'action_92327'],
 	[92331, 'post', '/manager/wellness/appointments', 'action_92331'],
+	[99835, 'get', '/manager/health/connect', 'action_99835'],
 	);
 }
 

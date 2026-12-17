@@ -56,9 +56,9 @@ ok(-f "$root/perl/gb/14_app_actions_registry.pl", 'the registry loader is presen
 is($gb::app_actions_source, 'generated', 'the runtime registry is built from the generated data');
 
 # ---- the pinned count -------------------------------------------------------
-is(scalar @live,      180, 'the runtime registry holds 180 rows');
-is(scalar @fallback,  180, 'the hand-written fallback holds 180 rows');
-is(scalar @generated, 180, 'the generated data holds 180 rows');
+is(scalar @live,      188, 'the runtime registry holds 188 rows');
+is(scalar @fallback,  188, 'the hand-written fallback holds 188 rows');
+is(scalar @generated, 188, 'the generated data holds 188 rows');
 
 # ---- the generated module is data only -------------------------------------
 ok(

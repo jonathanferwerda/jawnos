@@ -965,4 +965,17 @@ sub action_99759 {
 	$c->render(json => { ok => 1, %{$status} });
 }
 
+# GET /manager/security/nfc_badge
+# Whether the phone can present itself as an NFC badge. The bridge method is
+# fixed here so the executor only has to reach the path; it reads the host card
+# emulation state and changes nothing.
+sub action_99837 {
+	my $c = shift;
+	my $result = eval { &subs::device_call('nfc.hce_status', {}, 4) };
+	unless (ref $result eq 'HASH') {
+		return $c->render(json => { ok => 0, error => 'bridge_unavailable' });
+	}
+	$c->render(json => { ok => 1, result => $result });
+}
+
 1;

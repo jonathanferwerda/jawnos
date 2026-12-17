@@ -24,6 +24,7 @@ sub routes {
 	[99751, 'get', '/manager/device/keyboard_shortcuts', 'action_99751'],
 	[99752, 'post', '/manager/device/nfc_scan', 'action_99752'],
 	[99753, 'post', '/manager/device/dictate', 'action_99753'],
+	[99838, 'get', '/manager/device/usb', 'action_99838'],
 	);
 }
 

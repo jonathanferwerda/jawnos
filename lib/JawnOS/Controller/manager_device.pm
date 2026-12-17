@@ -932,6 +932,18 @@ sub action_99753 {
 	$c->render(json => { ok => 1, started => 1 });
 }
 
+# GET /manager/device/usb
+# The USB devices the phone's bridge can see. The bridge method is fixed here so
+# the executor only has to reach the path; this lists, it never opens a device.
+sub action_99838 {
+	my $c = shift;
+	my $result = eval { &subs::device_call('usb.list', {}, 4) };
+	unless (ref $result eq 'HASH') {
+		return $c->render(json => { ok => 0, error => 'bridge_unavailable' });
+	}
+	$c->render(json => { ok => 1, result => $result });
+}
+
 sub _join_pem {
 	my ($path) = @_;
 	return '' unless defined $path && -f $path;

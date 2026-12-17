@@ -2808,4 +2808,29 @@ sub _health_feel_resolve {
 	};
 }
 
+# GET /manager/health/connect
+# The Guide's read of Health Connect through the phone bridge. The bridge method
+# is fixed here so the executor only has to reach the path, which is what lets a
+# fixed route replace a query string. Readings are a closed set, and days/limit
+# are clamped rather than trusted. A phone with no bridge, or one whose Health
+# Connect is unreadable, answers plainly instead of failing.
+sub action_99835 {
+	my $c = shift;
+	my %args;
+	my $type = $c->param('type') // '';
+	$type =~ s/^\s+|\s+$//g;
+	$args{'type'} = $type if $type =~ /^(?:steps|heart_rate|sleep|distance|calories)$/;
+	my $days = $c->param('days') // '';
+	$days =~ s/^\s+|\s+$//g;
+	$args{'days'} = int($days) if $days =~ /^\d{1,3}$/ && $days >= 1 && $days <= 365;
+	my $limit = $c->param('limit') // '';
+	$limit =~ s/^\s+|\s+$//g;
+	$args{'limit'} = int($limit) if $limit =~ /^\d{1,4}$/ && $limit >= 1 && $limit <= 500;
+	my $result = eval { &subs::device_call('health.read', \%args, 20) };
+	unless (ref $result eq 'HASH') {
+		return $c->render(json => { ok => 0, error => 'bridge_unavailable' });
+	}
+	$c->render(json => { ok => 1, type => ($args{'type'} // 'steps'), result => $result });
+}
+
 1;

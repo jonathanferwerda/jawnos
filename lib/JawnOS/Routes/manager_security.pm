@@ -38,6 +38,7 @@ sub routes {
 	[39683, 'post', '/manager/security/media_lock', 'action_39683'],
 	[99756, 'get', '/manager/security/lock_state', 'action_99756'],
 	[99759, 'get', '/manager/security/rotation_status', 'action_99759'],
+	[99837, 'get', '/manager/security/nfc_badge', 'action_99837'],
 	);
 }
 

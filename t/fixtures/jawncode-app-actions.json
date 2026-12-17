@@ -98,6 +98,12 @@
       },
       {
          "app" : "camera",
+         "do" : "ocr",
+         "name" : "camera_ocr",
+         "source" : "(define-capability (camera_ocr)\n  (words \"read the text in a picture on the phone\")\n  (desc \"read the text in a picture on the phone\")\n  (effect :read)\n  (group :media)\n  (route \"/manager/camera/ocr\")\n  (method \"get\")\n  (surfaces :voice :guide :associate :script)\n  (returns \"the route's JSON answer, spoken as a sentence\")\n  (answers \"can you read the text in a picture on the phone?\" \"please read the text in a picture on the phone\")\n  (cost :fast)\n  (scope :local)\n  (speech builtin)\n  (slots\n    (path string \"the picture on the phone to read, required\" required \"the picture to read\")\n  )\n  (does (app \"camera\" \"ocr\" (path $path)))\n)\n"
+      },
+      {
+         "app" : "camera",
          "do" : "photo",
          "name" : "camera_photo",
          "source" : "(define-capability (camera_photo)\n  (words \"take a photo with the open Camera window\")\n  (desc \"take a photo with the open Camera window\")\n  (effect :write)\n  (group :media)\n  (route \"/manager/camera/photo\")\n  (method \"post\")\n  (surfaces :voice :guide :associate :script)\n  (returns \"the route's JSON result after it runs; never say the write happened before it does\")\n  (answers \"can you take a photo with the open Camera window?\" \"please take a photo with the open Camera window\")\n  (cost :fast)\n  (scope :local)\n  (confirm \"I can ask the Camera to take a photo. Confirm it and I will.\")\n  (speech builtin)\n  (does (app \"camera\" \"photo\"))\n)\n"
@@ -197,6 +203,12 @@
          "do" : "setting_write",
          "name" : "configure_setting_write",
          "source" : "(define-capability (configure_setting_write)\n  (words \"set any app setting by name\")\n  (desc \"set any app setting by name\")\n  (effect :write)\n  (group :system)\n  (route \"/manager/setting_setter\")\n  (method \"post\")\n  (surfaces :voice :guide :associate :script)\n  (returns \"the route's JSON result after it runs; never say the write happened before it does\")\n  (answers \"can you set any app setting by name?\" \"please set any app setting by name\")\n  (cost :fast)\n  (scope :local)\n  (confirm \"I can set that setting. Confirm it and I will.\")\n  (speech builtin)\n  (slots\n    (app string \"the app the setting belongs to (required)\" required \"the app the setting belongs to\")\n    (device string \"computer, server, mobile or all (required)\" required \"the machine kind (computer, server, mobile) or all\")\n    (setting string \"the setting name (required)\" required \"the setting name\")\n    (value string \"the value to set (required)\" required \"the value to set\")\n  )\n  (does (app \"configure\" \"setting_write\" (app $app) (device $device) (setting $setting) (value $value)))\n)\n"
+      },
+      {
+         "app" : "configure",
+         "do" : "usb",
+         "name" : "configure_usb",
+         "source" : "(define-capability (configure_usb)\n  (words \"list the USB devices attached to the phone\")\n  (desc \"list the USB devices attached to the phone\")\n  (effect :read)\n  (group :system)\n  (route \"/manager/device/usb\")\n  (method \"get\")\n  (surfaces :voice :guide :associate :script)\n  (returns \"the route's JSON answer, spoken as a sentence\")\n  (answers \"can you list the USB devices attached to the phone?\" \"please list the USB devices attached to the phone\")\n  (cost :fast)\n  (scope :local)\n  (speech builtin)\n  (does (app \"configure\" \"usb\"))\n)\n"
       },
       {
          "app" : "crypto",
@@ -347,6 +359,12 @@
          "do" : "feel",
          "name" : "health_feel",
          "source" : "(define-capability (health_feel)\n  (words \"record a feeling, a body symptom or an ailment the person describes, with its qualifiers\")\n  (desc \"record a feeling, a body symptom or an ailment the person describes, with its qualifiers\")\n  (effect :write)\n  (group :records)\n  (route \"/manager/wellness/appointments\")\n  (method \"post\")\n  (surfaces :voice :guide :associate :script)\n  (returns \"the route's JSON result after it runs; never say the write happened before it does\")\n  (answers \"can you record a feeling, a body symptom or an ailment the person describes, with its qualifiers?\" \"please record a feeling, a body symptom or an ailment the person describes, with its qualifiers\")\n  (cost :fast)\n  (scope :local)\n  (confirm \"I can record how you are feeling.\")\n  (speech builtin)\n  (slots\n    (care string \"none, check (wants it checked) or urgent\")\n    (certainty string \"stated, hedged or unknown\")\n    (custom string \"the person's own short words when the descriptor is not on the shelf\")\n    (evidence string \"sign (seen or felt from outside), sensation (only felt), worry or unknown\")\n    (feeling string \"the feeling, in a few words (required)\" required \"what you feel\")\n    (intensity string \"how strong, 0 to 100\")\n    (kind string \"the body kind: pain, headache, sore_throat, cold, flu, fever, swelling, numbness, stiffness, fatigue, anxiety, low_mood, joy, itch, rash, lesion, weakness, sensory, sick, breath or heart\")\n    (notes string \"the person's own words\")\n    (onset string \"now, today, days, weeks or longer\")\n    (part string \"a close-up part id such as tongue, knuckle, wrist, palm, nostril or eyelid\")\n    (pattern string \"constant, intermittent or once\")\n    (person string \"whose feeling, a person app; defaults to me\")\n    (polarity string \"how pleasant, 0 to 100\")\n    (subtype string \"physical, emotional or psychological\")\n    (symptom string \"the qualified descriptor: itch, rash, eczema, mole, lump, stinging, burning, popping, ringing, blocked, taste_loss, smell_loss, breathless, palpitations and the rest\")\n    (treatment string \"the cream, pill or other thing the person used\")\n    (treatment_response string \"better, same or worse\")\n    (trend string \"worse, same, better or cleared\")\n    (zone string \"the body zone id: head, neck, lower_back, knee_left and the rest; knuckles -> hand_left or hand_right\")\n    (zone_raw string \"the body word the person used when it is not on the zone list; leave zone empty instead of asking\")\n  )\n  (does (app \"health\" \"feel\" (care $care) (certainty $certainty) (custom $custom) (evidence $evidence) (feeling $feeling) (intensity $intensity) (kind $kind) (notes $notes) (onset $onset) (part $part) (pattern $pattern) (person $person) (polarity $polarity) (subtype $subtype) (symptom $symptom) (treatment $treatment) (treatment_response $treatment_response) (trend $trend) (zone $zone) (zone_raw $zone_raw)))\n)\n"
+      },
+      {
+         "app" : "health",
+         "do" : "health_connect",
+         "name" : "health_health_connect",
+         "source" : "(define-capability (health_health_connect)\n  (words \"read steps, heart rate, sleep, distance or calories from Health Connect\")\n  (desc \"read steps, heart rate, sleep, distance or calories from Health Connect\")\n  (effect :read)\n  (group :records)\n  (route \"/manager/health/connect\")\n  (method \"get\")\n  (surfaces :voice :guide :associate :script)\n  (returns \"the route's JSON answer, spoken as a sentence\")\n  (answers \"can you read steps, heart rate, sleep, distance or calories from Health Connect?\" \"please read steps, heart rate, sleep, distance or calories from Health Connect\")\n  (cost :fast)\n  (scope :local)\n  (speech builtin)\n  (slots\n    (days string \"how many days back to read (1-365), optional\")\n    (limit string \"the most records to return (1-500), optional\")\n    (type string \"steps, heart_rate, sleep, distance or calories\")\n  )\n  (does (app \"health\" \"health_connect\" (days $days) (limit $limit) (type $type)))\n)\n"
       },
       {
          "app" : "health",
@@ -716,6 +734,12 @@
       },
       {
          "app" : "notifications",
+         "do" : "live_update",
+         "name" : "notifications_live_update",
+         "source" : "(define-capability (notifications_live_update)\n  (words \"start a live update in the phone's notification shade\")\n  (desc \"start a live update in the phone's notification shade\")\n  (effect :write)\n  (group :house)\n  (route \"/manager/notifications/progress\")\n  (method \"post\")\n  (surfaces :voice :guide :associate :script)\n  (returns \"the route's JSON result after it runs; never say the write happened before it does\")\n  (answers \"can you start a live update in the phone's notification shade?\" \"please start a live update in the phone's notification shade\")\n  (cost :fast)\n  (scope :local)\n  (confirm \"I can put a live update in the phone's notifications. Confirm it and I will.\")\n  (speech builtin)\n  (slots\n    (id string \"the live update to start, required\" required \"the live update to start\")\n    (max string \"the total progress counts to (1-100), optional\")\n    (progress string \"how far along it is (0-100), optional\")\n    (text string \"the line under it, optional\")\n    (title string \"the headline, optional\")\n  )\n  (does (app \"notifications\" \"live_update\" (id $id) (max $max) (progress $progress) (text $text) (title $title)))\n)\n"
+      },
+      {
+         "app" : "notifications",
          "do" : "seen",
          "name" : "notifications_seen",
          "source" : "(define-capability (notifications_seen)\n  (words \"mark the house notices as read\")\n  (desc \"mark the house notices as read\")\n  (effect :write)\n  (group :house)\n  (route \"/manager/notifications/seen\")\n  (method \"post\")\n  (surfaces :voice :guide :associate :script)\n  (returns \"the route's JSON result after it runs; never say the write happened before it does\")\n  (answers \"can you mark the house notices as read?\" \"please mark the house notices as read\")\n  (cost :fast)\n  (scope :local)\n  (confirm \"I can mark the notices as seen. Confirm it and I will.\")\n  (speech builtin)\n  (slots\n    (seen string \"the moment the notices were read, in milliseconds\")\n  )\n  (does (app \"notifications\" \"seen\" (seen $seen)))\n)\n"
@@ -841,6 +865,12 @@
          "source" : "(define-capability (phone_voicemail)\n  (words \"read the latest voicemail and its transcript\")\n  (desc \"read the latest voicemail and its transcript\")\n  (effect :read)\n  (group :comms)\n  (route \"/manager/phone/voicemail\")\n  (method \"get\")\n  (surfaces :voice :guide :associate :script)\n  (returns \"the route's JSON answer, spoken as a sentence\")\n  (answers \"can you read the latest voicemail and its transcript?\" \"please read the latest voicemail and its transcript\")\n  (cost :fast)\n  (scope :local)\n  (speech builtin)\n  (does (app \"phone\" \"voicemail\"))\n)\n"
       },
       {
+         "app" : "phone",
+         "do" : "voip_status",
+         "name" : "phone_voip_status",
+         "source" : "(define-capability (phone_voip_status)\n  (words \"check whether the phone is registered for house calls\")\n  (desc \"check whether the phone is registered for house calls\")\n  (effect :read)\n  (group :comms)\n  (route \"/manager/phone/voip_status\")\n  (method \"get\")\n  (surfaces :voice :guide :associate :script)\n  (returns \"the route's JSON answer, spoken as a sentence\")\n  (answers \"can you check whether the phone is registered for house calls?\" \"please check whether the phone is registered for house calls\")\n  (cost :fast)\n  (scope :local)\n  (speech builtin)\n  (does (app \"phone\" \"voip_status\"))\n)\n"
+      },
+      {
          "app" : "power",
          "do" : "charge",
          "name" : "power_charge",
@@ -911,6 +941,12 @@
          "do" : "lock_state",
          "name" : "security_lock_state",
          "source" : "(define-capability (security_lock_state)\n  (words \"read whether the house is locked\")\n  (desc \"read whether the house is locked\")\n  (effect :read)\n  (group :system)\n  (route \"/manager/security/lock_state\")\n  (method \"get\")\n  (surfaces :voice :guide :associate :script)\n  (returns \"the route's JSON answer, spoken as a sentence\")\n  (answers \"can you read whether the house is locked?\" \"please read whether the house is locked\")\n  (cost :fast)\n  (scope :local)\n  (speech builtin)\n  (does (app \"security\" \"lock_state\"))\n)\n"
+      },
+      {
+         "app" : "security",
+         "do" : "nfc_badge",
+         "name" : "security_nfc_badge",
+         "source" : "(define-capability (security_nfc_badge)\n  (words \"check whether the phone can present itself as an NFC badge\")\n  (desc \"check whether the phone can present itself as an NFC badge\")\n  (effect :read)\n  (group :system)\n  (route \"/manager/security/nfc_badge\")\n  (method \"get\")\n  (surfaces :voice :guide :associate :script)\n  (returns \"the route's JSON answer, spoken as a sentence\")\n  (answers \"can you check whether the phone can present itself as an NFC badge?\" \"please check whether the phone can present itself as an NFC badge\")\n  (cost :fast)\n  (scope :local)\n  (speech builtin)\n  (does (app \"security\" \"nfc_badge\"))\n)\n"
       },
       {
          "app" : "security",
@@ -998,6 +1034,12 @@
       },
       {
          "app" : "studio",
+         "do" : "playback_capture",
+         "name" : "studio_playback_capture",
+         "source" : "(define-capability (studio_playback_capture)\n  (words \"capture what the phone is playing into a file\")\n  (desc \"capture what the phone is playing into a file\")\n  (effect :write)\n  (group :media)\n  (route \"/manager/studio/playback_capture\")\n  (method \"post\")\n  (surfaces :voice :guide :associate :script)\n  (returns \"the route's JSON result after it runs; never say the write happened before it does\")\n  (answers \"can you capture what the phone is playing into a file?\" \"please capture what the phone is playing into a file\")\n  (cost :fast)\n  (scope :local)\n  (confirm \"I can capture what the phone is playing into a file. Confirm it and I will.\")\n  (speech builtin)\n  (slots\n    (duration_ms string \"how long to capture in milliseconds (100-60000), optional\")\n    (out string \"the file to write on the phone, optional\")\n  )\n  (does (app \"studio\" \"playback_capture\" (duration_ms $duration_ms) (out $out)))\n)\n"
+      },
+      {
+         "app" : "studio",
          "do" : "transport",
          "name" : "studio_transport",
          "source" : "(define-capability (studio_transport)\n  (words \"read or change the Studio transport\")\n  (desc \"read or change the Studio transport\")\n  (effect :write)\n  (group :media)\n  (route \"/manager/studio/transport\")\n  (method \"post\")\n  (surfaces :voice :guide :associate :script)\n  (returns \"the route's JSON result after it runs; never say the write happened before it does\")\n  (answers \"can you read or change the Studio transport?\" \"please read or change the Studio transport\")\n  (cost :fast)\n  (scope :local)\n  (confirm \"I can change the Studio transport. Confirm it and I will.\")\n  (speech builtin)\n  (slots\n    (action string \"status, start, stop, seek or update\" required \"the transport action\")\n    (beats_per_bar string \"the time signature numerator, optional\")\n    (bpm string \"the tempo in beats per minute, optional\")\n    (gain string \"the transport gain, 0 to 1, optional\")\n    (position string \"seconds on the song timeline, for a seek\")\n  )\n  (does (app \"studio\" \"transport\" (action $action) (beats_per_bar $beats_per_bar) (bpm $bpm) (gain $gain) (position $position)))\n)\n"
@@ -1031,6 +1073,12 @@
          "do" : "leave_duty",
          "name" : "travel_leave_duty",
          "source" : "(define-capability (travel_leave_duty)\n  (words \"set a home-plate duty that runs when the person leaves or arrives\")\n  (desc \"set a home-plate duty that runs when the person leaves or arrives\")\n  (effect :write)\n  (group :records)\n  (route \"/manager/travel/plate\")\n  (method \"post\")\n  (surfaces :voice :guide :associate :script)\n  (returns \"the route's JSON result after it runs; never say the write happened before it does\")\n  (answers \"can you set a home-plate duty that runs when the person leaves or arrives?\" \"please set a home-plate duty that runs when the person leaves or arrives\")\n  (cost :fast)\n  (scope :local)\n  (confirm \"I can set that rule on the home plate. Confirm it and I will.\")\n  (speech builtin)\n  (slots\n    (action string \"start, stop or record (required)\" required \"what to do\")\n    (app string \"the app the duty triggers (required)\" required \"an app\")\n    (latitude string \"the plate's latitude\")\n    (longitude string \"the plate's longitude\")\n    (placement string \"outside to act on leaving, within to act on arriving\")\n    (radius string \"the plate radius in metres\")\n  )\n  (does (app \"travel\" \"leave_duty\" (action $action) (app $app) (latitude $latitude) (longitude $longitude) (placement $placement) (radius $radius)))\n)\n"
+      },
+      {
+         "app" : "travel",
+         "do" : "uwb",
+         "name" : "travel_uwb",
+         "source" : "(define-capability (travel_uwb)\n  (words \"check the phone's ultra-wideband radio\")\n  (desc \"check the phone's ultra-wideband radio\")\n  (effect :read)\n  (group :records)\n  (route \"/manager/travel/uwb\")\n  (method \"get\")\n  (surfaces :voice :guide :associate :script)\n  (returns \"the route's JSON answer, spoken as a sentence\")\n  (answers \"can you check the phone's ultra-wideband radio?\" \"please check the phone's ultra-wideband radio\")\n  (cost :fast)\n  (scope :local)\n  (speech builtin)\n  (does (app \"travel\" \"uwb\"))\n)\n"
       },
       {
          "app" : "warehouse",

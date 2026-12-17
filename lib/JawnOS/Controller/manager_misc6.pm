@@ -1105,4 +1105,60 @@ sub action_58311 {
 	$c->render(json => &subs::life_note_categories());
 }
 
+# GET /manager/camera/ocr
+# Read the text in one picture on the phone. The bridge method is fixed here so
+# the executor only has to reach the path. The picture path is the phone's own
+# file: it travels to the bridge and is never logged, and the answer carries the
+# text rather than the path back out.
+sub action_99836 {
+	my $c = shift;
+	my $path = $c->param('path') // '';
+	$path =~ s/^\s+|\s+$//g;
+	return $c->render(json => { ok => 0, error => 'path_required' })
+		unless length $path;
+	return $c->render(json => { ok => 0, error => 'path_too_long' })
+		if length($path) > 500 || $path =~ /[\r\n]/;
+	my $result = eval { &subs::device_call('image.ocr', { path => $path }, 20) };
+	unless (ref $result eq 'HASH') {
+		return $c->render(json => { ok => 0, error => 'bridge_unavailable' });
+	}
+	$c->render(json => { ok => 1, result => $result });
+}
+
+# POST /manager/notifications/progress
+# Start a live update in the phone's notification shade. The bridge method is
+# fixed here so the executor only has to reach the path. The id is a plain key
+# the later updates address, the words are clamped, and nothing is logged.
+sub action_99841 {
+	my $c = shift;
+	my $id = $c->param('id') // '';
+	$id =~ s/^\s+|\s+$//g;
+	return $c->render(json => { ok => 0, error => 'id_required' })
+		unless length $id;
+	return $c->render(json => { ok => 0, error => 'id_invalid' })
+		unless length($id) <= 64 && $id =~ /^[A-Za-z0-9_.:-]+$/;
+	my %args = (id => $id);
+	foreach my $key (qw(title text)) {
+		my $v = $c->param($key) // '';
+		$v =~ s/[\r\n\t]+/ /g;
+		$v =~ s/^\s+|\s+$//g;
+		$args{$key} = substr($v, 0, 200) if length $v;
+	}
+	# Progress is a share of a bounded total: an out-of-range total is the
+	# default, and a progress past it clamps to it rather than wrapping.
+	my $max = $c->param('max') // '';
+	$max = ($max =~ /^\d{1,3}$/ && $max >= 1 && $max <= 100) ? int($max) : 100;
+	my $progress = $c->param('progress') // '';
+	$progress = 0 unless $progress =~ /^\d{1,3}$/;
+	$progress = int($progress);
+	$progress = $max if $progress > $max;
+	$args{'max'} = $max;
+	$args{'progress'} = $progress;
+	my $result = eval { &subs::device_call('notification.progress_start', \%args, 8) };
+	unless (ref $result eq 'HASH') {
+		return $c->render(json => { ok => 0, error => 'bridge_unavailable' });
+	}
+	$c->render(json => { ok => 1, started => 1, result => $result });
+}
+
 1;
