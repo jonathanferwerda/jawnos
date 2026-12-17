@@ -270,7 +270,7 @@
 								<td><%== &subs::main_icon_maker({ app => $app->{'app'}, timestamp => &subs::rightNow(), size => 'little' }) %></td>
 								<td>
 									<span class="start_menu_list hover title_font" style="font-size:20px;" data-jw-action="appointment-grabber" data-jw-app="<%= $app->{'app'} %>" data-jw-timestamp="<%= &subs::rightNow() %>">
-										<%= &subs::format_name($app->{'app'}) %>
+										<%= &subs::format_name((($app->{'type'} // '') eq 'day' && ($app->{'item'} // '') =~ /\S/) ? $app->{'item'} : $app->{'app'}) %>
 									</span>
 								</td>
 								<td class="time" timestamp="<%= $menu eq 'exp' ? $app->{'warranty'} : $app->{'timestamp'} %>"></td>

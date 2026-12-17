@@ -68,11 +68,6 @@
 			<img app="<%= $a %>" class="app_act little_thumb inventory" src="<%= &subs::icon_path('spreadsheet', '/images/decipherable/spreadsheet.png') %>" hint="Inventory" />
 			<img app="<%= $a %>" class="app_act det little_thumb" src="<%= &subs::icon_path('list', '/images/decipherable/list.png') %>" hint="Details" />
 			<img app="<%= $a %>" class="app_act little_thumb register" src="<%= &subs::icon_path('register', '/images/decipherable/register.png') %>" hint="Register" />
-			<% if ($a eq 'calendar') { %>
-				<%# a one-off all-day day: the ago field names the date and the item
-				    field names the event; the row is anchored to that day's midnights %>
-				<img app="<%= $a %>" class="save_appointment little_thumb" type="day" src="<%= &subs::icon_path('calendar_button', '/icons/calendar_button.png') %>" hint="<%= &subs::ui('All day') %>">
-			<% } %>
 			<br>
 			<%# the appointment's own action buttons, tucked behind Media / Extra /
 			    Connect so the row under the record/play/stop/note buttons stays short %>
@@ -143,6 +138,14 @@
 					<% if ($appts->{$a}->{'setting'}->{'kill'}) { %>
 						<img app="<%= $a %>" type="kill" class="little_thumb app_act kill save_appointment shell" src="<%= &subs::icon_path('scraper', '/images/make believe/Scarapy.png') %>" hint="Kill" />
 					<% } %>
+					<% if ($a eq 'calendar') { %>
+						<%# the Calendar app is the maker: the event name below becomes its
+						    own appointment app, so the timeline and Upcoming say the name %>
+						<img app="<%= $a %>" class="save_appointment little_thumb" type="day" src="<%= &subs::icon_path('calendar_button', '/icons/calendar_button.png') %>" hint="<%= &subs::ui('All day') %>">
+						<div class="calendar_event_row" app="<%= $a %>">
+							<input type="text" class="item" app="<%= $a %>" text="item" placeholder="<%= &subs::ui('Event name') %>" />
+						</div>
+					<% } %>
 					<%# the line under the Extra group's buttons: what "the usual" fills in.
 					    It is asked when the group opens, and asked again after a press
 					    wrote one, so the words follow the press without a reload. %>
@@ -203,13 +206,6 @@
 					<span class="main_input_preview quantity_preview" app="<%= $a %>"></span>
 				</span>
 			</div>
-			<% if ($a eq 'calendar') { %>
-			<div class="main_inputs_row" app="<%= $a %>">
-				<span class="main_input_field">
-					<input type="text" class="item main_input" app="<%= $a %>" text="item" placeholder="<%= &subs::ui('Event name') %>" />
-				</span>
-			</div>
-			<% } %>
 			<div class="main_inputs_row" app="<%= $a %>">
 				<span class="main_input_field">
 					<input type="text" class="schedule main_input" app="<%= $a %>" text="schedule" placeholder="<%= &subs::ui('Schedule') %>" hint="Repeat in an interval or plain words: 1d for -2w is every day for two weeks; every third Saturday, the next 5 full moons." />

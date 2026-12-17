@@ -195,6 +195,31 @@ sub _day_holiday_rows {
 	return $made;
 }
 
+# The Calendar app is the maker, not the home of a day. A one-off day typed
+# there is moved to the app its event name makes ("Christmas Eve" ->
+# christmas_eve), so it appears as its own appointment in the timeline and the
+# start menu. The row's uuid, notes, links and span are kept; only its home and
+# the app_uuid that names the construct move.
+sub day_rows_rehome {
+	my $rows = eval {
+		&db_query("select uuid, item, timestamp from appointments where type = 'day' and app = 'calendar' and item is not null and item != ''")->hashes
+	} || [];
+	my $moved = 0;
+	foreach my $row ( @{$rows} ) {
+		my $item = $row->{'item'} // '';
+		next unless $item =~ /\S/;
+		my $app = &unformat_name($item);
+		next unless defined $app && length $app && $app ne 'calendar';
+		&_day_seed_app($app, $row->{'timestamp'});
+		my $app_uuid = eval { &construct_uuid($app) };
+		my %set = (app => $app, server_time => &rightNow());
+		$set{'app_uuid'} = $app_uuid if defined $app_uuid && length $app_uuid;
+		&db_update('appointments', \%set, { uuid => $row->{'uuid'}, app => 'calendar' });
+		$moved++;
+	}
+	return $moved;
+}
+
 # Grow the house calendars over the window a view is about to draw. Existing
 # rows are left alone (an edit or a deletion sticks), and a deleted row's
 # tombstone keeps it from coming back while the peers still know of it.
@@ -224,6 +249,7 @@ sub day_rows_ensure {
 		return 0;
 	}
 	my $made = 0;
+	$made += &day_rows_rehome();
 	$made += &_day_birthday_rows($span_start, $span_end);
 	$made += &_day_holiday_rows($span_start, $span_end);
 	# The one-off calendar has no source but the person, so make sure its app
