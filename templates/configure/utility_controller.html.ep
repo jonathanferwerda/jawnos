@@ -190,7 +190,7 @@
 				<p class="cfg-note"><%= &subs::ui('No peer has advertised yet. Each machine is asked every five minutes, and Advertise now asks at once.') %></p>
 			<% } %>
 			<p class="cfg-note">
-				<button type="button" class="crew_advertise" hint="Advertise now" onclick="var b=this;b.disabled=true;fetch('/manager/crew/advertise',{method:'POST'}).then(function(r){return r.json();}).then(function(){if(typeof utilityControllerReloader==='function'){utilityControllerReloader();}else{location.reload();}}).catch(function(){b.disabled=false;});"><%= &subs::ui('Advertise now') %></button>
+				<button type="button" class="crew_advertise" hint="Advertise now" data-jw-action="advertise-now"><%= &subs::ui('Advertise now') %></button>
 			</p>
 		</div>
 	</details>

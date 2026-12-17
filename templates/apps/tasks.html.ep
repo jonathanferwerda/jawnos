@@ -5,7 +5,7 @@
 			<input type="checkbox" <% if ($task->{'completed'} eq 'on') { %> checked<% } %> class="task_input task_checkbox" name="completed" style="float:left;vertical-align:top;">
 
 			<% if ($task->{'uuid'} ne 'new') { %>
-				<span class="hover" onclick="appointmentGrabber('<%= $task->{'task'} %>')" style="vertical-align:bottom;background-color:var(--panel-2);float:left;width:75%;font-size:20px;"><%= &subs::format_name(&subs::shorthand_name($task->{'task'},50)) %></span>
+				<span class="hover" data-jw-action="appointment-grabber" data-jw-app="<%= $task->{'task'} %>" style="vertical-align:bottom;background-color:var(--panel-2);float:left;width:75%;font-size:20px;"><%= &subs::format_name(&subs::shorthand_name($task->{'task'},50)) %></span>
 			<% } else { %>
 				<input class="task_text task_input" placeholder="Task" name="task" style="width:80%;vertical-align:top;" value="<%= &subs::format_name($task->{'task'}) %>">
 			<% } %>

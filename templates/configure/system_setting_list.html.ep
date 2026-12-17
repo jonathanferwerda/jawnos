@@ -594,7 +594,7 @@
 		<p class="cfg-note">Which copy of the settings list this browser reads.</p>
 		<div class="cfg-actions">
 			<% foreach my $b ( qw/none localstorage cache eval/ ) { %>
-				<button class="sys_setting_option" onclick="settingSetter({'app': '__president', 'setting': 'system_settings_list_view', 'value': '<%= $b %>' });" 
+				<button class="sys_setting_option" data-jw-action="setting-setter" data-jw-app="__president" data-jw-setting="system_settings_list_view" data-jw-value="<%= $b %>"
 					option="<%= $b %>" style="<% if ($b eq $settings->{$device}->{'system_settings_list_view'}) { %>background-color:yellow;<% } %>"><%= &subs::format_name($b) %></button>
 			<% } %>
 		</div>

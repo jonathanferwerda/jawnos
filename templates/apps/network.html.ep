@@ -406,7 +406,7 @@
 					</div>
 					<select id="remote_control_vpn_node" class="network_remote_vpn_node" aria-hidden="true" tabindex="-1" hidden></select>
 					<div id="remote_command_box" class="network_remote_control_row">
-						<input type="text" id="remote_command_text" placeholder="<%= &subs::ui('Tell that machine to...') %>" onkeydown="if(event.key==='Enter'){jawnosRemoteCommand();}">
+						<input type="text" id="remote_command_text" placeholder="<%= &subs::ui('Tell that machine to...') %>" data-jw-keydown="remote-command">
 						<button type="button" id="remote_command_send" class="network_button"><%= &subs::ui('Send') %></button>
 						<div id="remote_command_reply" style="flex:1 1 100%;font-size:12px;opacity:.85;"></div>
 					</div>

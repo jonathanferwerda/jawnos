@@ -65,7 +65,7 @@
 <img id="gate_mark" src="<%= &subs::icon_for('/images/jbuttons/logo1.png') %>" hint="Jawn" >
 
 <br>
-<button id="admin_panel_button" style="display:none;" onClick="if (window.JawnAdmin && window.JawnAdmin.open) { window.JawnAdmin.open(); }">Admin Panel</button>
+<button id="admin_panel_button" style="display:none;" data-jw-action="jawn-admin-open">Admin Panel</button>
 <script>
 	// The app's own view carries window.JawnAdmin (JawnWebViewActivity); a plain
 	// browser does not, so the button stays hidden there.
@@ -189,7 +189,7 @@
 			<% } %>
 		<% } %>
 
-		<button style="background-color:green;" type="button" onClick="var arr = $('#archive_restore_results'); arr.is(':visible') ? arr.hide() : arr.show()">Archive</button>
+		<button style="background-color:green;" type="button" data-jw-action="archive-toggle">Archive</button>
 		<div id="archive_restore_results" style="display:none;padding:30px;background-color:yellow;border:solid;border-radius:10px;z-index:1000;">
 			<% foreach my $b ( @{$restore_list} ) { %>
 				<% if ($b->{'archive'} eq 'archive') { %>

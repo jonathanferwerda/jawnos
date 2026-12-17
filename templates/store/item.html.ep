@@ -39,7 +39,7 @@
 		</span>
 	</div>
 	<div class="item_title_row">
-		<span class="hover item_title" onclick="appointmentGrabber('<%= $item->{'app'} %>',<%= &subs::rightNow() %>)"><%= &subs::format_name($item->{'app'}) %></span>
+		<span class="hover item_title" data-jw-action="appointment-grabber" data-jw-app="<%= $item->{'app'} %>" data-jw-timestamp="<%= &subs::rightNow() %>"><%= &subs::format_name($item->{'app'}) %></span>
 	</div>
 	<div class="item_meta">
 		<% my $item_type = $item->{'settings'}->{'pos'} || $item->{'settings'}->{'mab'} || 'product'; %>

@@ -16,7 +16,7 @@
 	<div id="watch_buttons">
 		<% for (my $n = 1; $n <= $room_max * $room_count; $n++) { %>
 			<span class="watch_button_container" numero="<%= $n %>">
-				<button id="watch_button<%= $n %>" onclick="appointmentGrabber('<%= $settings->{$n}->{'app'} %>)" numero="<%= $n %>" class="centre_view watch_button" app="<%= $settings->{$n}->{'app'} %>"><%= $settings->{$n}->{'formatted_name'} || $n %></button>
+				<button id="watch_button<%= $n %>" data-jw-action="appointment-grabber" data-jw-app="<%= $settings->{$n}->{'app'} %>" numero="<%= $n %>" class="centre_view watch_button" app="<%= $settings->{$n}->{'app'} %>"><%= $settings->{$n}->{'formatted_name'} || $n %></button>
 				<span id="watch_configure<%= $n %>" style="display:none;"><br>
 					<input id="watch_input<%= $n %>" type="text" app="" numero="<%= $n %>" class="watch_input" style="width:110px;">
 					<select id="watch_movement<%= $n %>" class="watch_movement" numero="<%= $n %>">

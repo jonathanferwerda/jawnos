@@ -37,7 +37,7 @@
 						<span class="neighbours" app="<%= $app %>" data-reading="network.socket.<%= $app %>.neighbours"></span>
 					</td>
 					<td>
-						<button type="button" class="network_button heartbeating" app="<%= $app %>" onClick="websocketStop('<%= $app %>');"><%= &subs::lang('stop') %></button>
+						<button type="button" class="network_button heartbeating" app="<%= $app %>" data-jw-action="websocket-stop" data-jw-app="<%= $app %>"><%= &subs::lang('stop') %></button>
 					</td>
 				</tr>
 			<% } %>

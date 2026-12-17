@@ -38,7 +38,7 @@
 				<div id="email_main_buttons">
 					<% foreach my $b ( qw/contacts inbox drafts outbox sent/ ) { %>
 						<button class="email_folder_button <% if ($settings->{'email_folder_selection'} eq $b) { %>selected<% } %>" button="<%= $b %>"
-							onclick="settingSetter({ 'app': 'mail', 'setting': 'email_folder_selection', 'value': '<%= $b %>' });setTimeout(function() { mailMaker(); },50);"><%= &subs::format_name($b) %></button>
+							data-jw-action="setting-setter" data-jw-app="mail" data-jw-setting="email_folder_selection" data-jw-value="<%= $b %>" data-jw-then="mail-maker"><%= &subs::format_name($b) %></button>
 					<% } %>
 				</div>
 				<% if (!$settings->{'email_folder_selection'} || $settings->{'email_folder_selection'} eq 'contacts') { %>

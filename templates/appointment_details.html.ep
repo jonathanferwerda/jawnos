@@ -41,7 +41,7 @@
 						<% if ($l->{'pseudonym'}->{'icon'}) { %>
 						<td>
 						<% if ($l->{'type'} eq 'studio') { %>
-							<img class="little_thumb hover" onclick="studioInit({ last_song: '<%= $l->{'uuid'} %>' })" hint="<%= $l->{'formatted_type'} %>" src="<%= $l->{'pseudonym'}->{'icon'} %>">
+							<img class="little_thumb hover" data-jw-action="studio-init" data-jw-last-song="<%= $l->{'uuid'} %>" hint="<%= $l->{'formatted_type'} %>" src="<%= $l->{'pseudonym'}->{'icon'} %>">
 						<% } elsif ($l->{'type'} eq 'email' && ref $l->{'data'} eq 'HASH' && $l->{'data'}->{'mail_uuid'}) { %>
 							<img class="little_thumb mail_open hover" mail_uuid="<%= $l->{'data'}->{'mail_uuid'} %>" email="<%= $l->{'data'}->{'email'} %>" hint="<%= $l->{'formatted_type'} %>" src="<%= $l->{'pseudonym'}->{'icon'} %>">
 						<% } else { %>
@@ -146,7 +146,7 @@
 					<tr>
 						<td><%= $l->{'formatted_project'}  %></td>
 						<% if ($l->{'subtype'}) { %><td><%= &subs::format_name($l->{'subtype'}) %></td><% } %>
-						<% if ($l->{'src'}) { %><td class="hover" onclick="appointmentGrabber('<%= $l->{'src'}->{'app'} %>')"><%= &subs::format_name($l->{'src'}->{'app'}) %></td><% } %>
+						<% if ($l->{'src'}) { %><td class="hover" data-jw-action="appointment-grabber" data-jw-app="<%= $l->{'src'}->{'app'} %>"><%= &subs::format_name($l->{'src'}->{'app'}) %></td><% } %>
 						<% if ($l->{'manufacturer'}) { %><td><%= &subs::format_name($l->{'manufacturer'}) %></td><% } %>
 						
 						<td class="appointment_pos"><%= &subs::format_name($l->{'pos'}) %></td>

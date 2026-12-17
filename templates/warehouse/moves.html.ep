@@ -18,7 +18,7 @@
 						<td><%= &subs::format_name($m->{'kind'}) %></td>
 						<td>
 							<% if ($m->{'item'}) { %>
-								<span class="hover" onclick="appointmentGrabber('<%= $m->{'item'} %>',<%= &subs::rightNow() %>)"><%= &subs::format_name($m->{'item'}) %></span>
+								<span class="hover" data-jw-action="appointment-grabber" data-jw-app="<%= $m->{'item'} %>" data-jw-timestamp="<%= &subs::rightNow() %>"><%= &subs::format_name($m->{'item'}) %></span>
 							<% } %>
 						</td>
 						<td><%= $m->{'place'} ? &subs::format_name($m->{'place'}) : '' %></td>
@@ -26,7 +26,7 @@
 						<td><%= &subs::format_name($m->{'reason'}) %></td>
 						<td>
 							<% if ($m->{'source'}) { %>
-								<span class="hover" onclick="appointmentGrabber('<%= $m->{'source'} %>',<%= &subs::rightNow() %>)"><%= &subs::format_name($m->{'source'}) %></span>
+								<span class="hover" data-jw-action="appointment-grabber" data-jw-app="<%= $m->{'source'} %>" data-jw-timestamp="<%= &subs::rightNow() %>"><%= &subs::format_name($m->{'source'}) %></span>
 							<% } %>
 						</td>
 					</tr>

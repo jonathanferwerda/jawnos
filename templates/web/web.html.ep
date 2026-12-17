@@ -20,7 +20,7 @@
 		<tbody>
 			<% foreach my $web ( @{$websites} ) { %>
 				<tr class="web_history">
-					<td class="hover"><span onclick="appointmentGrabber('<%= $web->{'app'} %>');"><%= &subs::format_name($web->{'app'}) %></span></td>
+					<td class="hover"><span data-jw-action="appointment-grabber" data-jw-app="<%= $web->{'app'} %>"><%= &subs::format_name($web->{'app'}) %></span></td>
 					<td class="hover web_address web" uuid="<%= $web->{'uuid'} %>" app="<%= $web->{'app'} %>" web="<%= $web->{'url'} %>"><%= $web->{'url'} %></td>
 					<td class="time" timestamp="<%= $web->{'timestamp'} %>"></td>
 					<td><img class="tiny_thumb web_delete hover" uuid="<%= $web->{'uuid'} %>" app="<%= $web->{'app'} %>" src="<%= &subs::icon_for('/icons/trash.png') %>" hint="Delete"></td>

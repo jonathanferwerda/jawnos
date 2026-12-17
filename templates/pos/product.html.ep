@@ -16,7 +16,7 @@
 			if (scalar @{$subcategories} > 0) {
 	%>
 
-				<select app="<%= $a %>" setting="subcategory<%= $count %>" class="configure_input" onchange="configurationReloader('<%= $a %>')">
+				<select app="<%= $a %>" setting="subcategory<%= $count %>" class="configure_input" data-jw-change="configuration-reloader" data-jw-app="<%= $a %>">
 					<option value="none" <% if ($selected_subcategory eq '') { %>selected<% } %>><%= &subs::format_name('none') %></option>
 					<% foreach my $sub ( @{$subcategories} ) { %>
 						<option <% if ($sub->{'name'} eq $selected_subcategory) { %>selected<% } %> value="<%= $sub->{'name'} %>"><%= &subs::format_name($sub->{'name'}) %></option>

@@ -20,7 +20,7 @@
 					<td><%= &subs::format_name($j->{'reason'} || $r->{'type'}) %></td>
 					<td>
 						<% if ($j->{'source'}) { %>
-							<span class="hover" onclick="appointmentGrabber('<%= $j->{'source'} %>',<%= &subs::rightNow() %>)"><%= &subs::format_name($j->{'source'}) %></span>
+							<span class="hover" data-jw-action="appointment-grabber" data-jw-app="<%= $j->{'source'} %>" data-jw-timestamp="<%= &subs::rightNow() %>"><%= &subs::format_name($j->{'source'}) %></span>
 						<% } %>
 					</td>
 				</tr>

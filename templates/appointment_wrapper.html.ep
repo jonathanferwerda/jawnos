@@ -50,7 +50,7 @@
 							    white glyphs on yellow until the cache is rebuilt %>
 							<% my $plate = $p->{'colour'} || ''; %>
 							<% $plate = '' if lc($plate) eq '#ffec1f'; %>
-							<img class="<%= $p->{'classmates'} %>"<% if (length $plate) { %> style="background-color:<%= $plate %>;"<% } %> onClick="<%= $p->{'click'} %>" name="<%= $p->{'name'} %>" hint="<%= $p->{'hint'} || &subs::format_name($p->{'name'}) %>" type="<%= $p->{'name'} %>" app="<%= $a %>" timestamp="<%= $appts->{$a}->{'timestamp'} %>" src="<%= $p->{'icon'} %>"
+							<img class="<%= $p->{'classmates'} %>"<% if (length $plate) { %> style="background-color:<%= $plate %>;"<% } %> name="<%= $p->{'name'} %>" hint="<%= $p->{'hint'} || &subs::format_name($p->{'name'}) %>" type="<%= $p->{'name'} %>" app="<%= $a %>" timestamp="<%= $appts->{$a}->{'timestamp'} %>" src="<%= $p->{'icon'} %>"
 							>
 						<% } %>
 
@@ -82,7 +82,7 @@
 					<span class="media_row">
 						<% foreach my $p ( @{$pseudonyms} ) { %>
 							<% if ($p->{'classmates'} && ($p->{'group'} || '') eq 'media') { %>
-								<img class="<%= $p->{'classmates'} %>" style="background-color:<%= $p->{'colour'} %>;" onClick="<%= $p->{'click'} %>" name="<%= $p->{'name'} %>" hint="<%= $p->{'hint'} || &subs::format_name($p->{'name'}) %>" type="<%= $p->{'name'} %>" <% if ($p->{'name'} =~ /^(?:video|audio|screen)$/) { %>media_group="record" <% } %>app="<%= $a %>" timestamp="<%= $appts->{$a}->{'timestamp'} %>" src="<%= $p->{'icon'} %>" />
+								<img class="<%= $p->{'classmates'} %>" style="background-color:<%= $p->{'colour'} %>;" name="<%= $p->{'name'} %>" hint="<%= $p->{'hint'} || &subs::format_name($p->{'name'}) %>" type="<%= $p->{'name'} %>" <% if ($p->{'name'} =~ /^(?:video|audio|screen)$/) { %>media_group="record" <% } %>app="<%= $a %>" timestamp="<%= $appts->{$a}->{'timestamp'} %>" src="<%= $p->{'icon'} %>" />
 							<% } %>
 						<% } %>
 						<%# video / audio / screen: which machine records (it runs jp there) %>
@@ -129,7 +129,7 @@
 				<div class="group_contents extra_group_contents" app="<%= $a %>" style="display:none;">
 					<% foreach my $p ( @{$pseudonyms} ) { %>
 						<% if ($p->{'classmates'} && ($p->{'group'} || '') eq 'extra') { %>
-							<img class="<%= $p->{'classmates'} %>" style="background-color:<%= $p->{'colour'} %>;" onClick="<%= $p->{'click'} %>" name="<%= $p->{'name'} %>" hint="<%= $p->{'hint'} || &subs::format_name($p->{'name'}) %>" type="<%= $p->{'name'} %>" app="<%= $a %>" timestamp="<%= $appts->{$a}->{'timestamp'} %>" src="<%= $p->{'icon'} %>" />
+							<img class="<%= $p->{'classmates'} %>" style="background-color:<%= $p->{'colour'} %>;" name="<%= $p->{'name'} %>" hint="<%= $p->{'hint'} || &subs::format_name($p->{'name'}) %>" type="<%= $p->{'name'} %>" app="<%= $a %>" timestamp="<%= $appts->{$a}->{'timestamp'} %>" src="<%= $p->{'icon'} %>" />
 						<% } %>
 					<% } %>
 					<% if ($appts->{$a}->{'setting'}->{'command'}) { %>
@@ -149,7 +149,7 @@
 						style="<% if (!$appts->{$a}->{'setting'}->{'web'}) { %>display:none;<% } %>"/>
 					<% foreach my $p ( @{$pseudonyms} ) { %>
 						<% if ($p->{'classmates'} && ($p->{'group'} || '') eq 'connect') { %>
-							<img class="<%= $p->{'classmates'} %>" style="background-color:<%= $p->{'colour'} %>;" onClick="<%= $p->{'click'} %>" name="<%= $p->{'name'} %>" hint="<%= $p->{'hint'} || &subs::format_name($p->{'name'}) %>" type="<%= $p->{'name'} %>" app="<%= $a %>" timestamp="<%= $appts->{$a}->{'timestamp'} %>" src="<%= $p->{'icon'} %>" />
+							<img class="<%= $p->{'classmates'} %>" style="background-color:<%= $p->{'colour'} %>;" name="<%= $p->{'name'} %>" hint="<%= $p->{'hint'} || &subs::format_name($p->{'name'}) %>" type="<%= $p->{'name'} %>" app="<%= $a %>" timestamp="<%= $appts->{$a}->{'timestamp'} %>" src="<%= $p->{'icon'} %>" />
 						<% } %>
 					<% } %>
 					<% if ($appts->{$a}->{'setting'}->{'phone'} || $ticket_uuid_by_name{lc($a)}) { %>

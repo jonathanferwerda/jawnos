@@ -3,7 +3,7 @@
 	my $categories = $q->hashes;
 	my $settings = &subs::settings_grabber({ app => $a });
 %>
-<select app="<%= $a %>" setting="category" class="configure_input" onchange="configurationReloader('<%= $a %>')">
+<select app="<%= $a %>" setting="category" class="configure_input" data-jw-change="configuration-reloader" data-jw-app="<%= $a %>">
 	<option value="none" <% if ($settings->{'category'} eq '') { %>selected<% } %>><%= &subs::format_name('none') %></option>
 	<% foreach my $cat ( @{$categories}) { %>
 		<option value="<%= $cat->{'app'} %>" <% if ($cat->{'app'} eq $settings->{'category'}) { %>selected<% } %>><%= &subs::format_name($cat->{'app'}) %></option>

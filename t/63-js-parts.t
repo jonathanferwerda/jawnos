@@ -436,8 +436,10 @@ like($padlock_view, qr/<button[^>]*id="padlock_key_show"/,
 	'the phone unlock page is a button');
 unlike($padlock_view, qr/<a[^>]*id="padlock_key_show"/,
 	'and no longer a link');
-like($padlock_view, qr/id="padlock_key_show"[^>]*onclick="[^"]*padlock_key/,
-	'the button navigates from the template, not only the cached app chunk');
+like($padlock_view, qr/id="padlock_key_show"[^>]*data-jw-action="padlock-key"/,
+	'the button names its action in the template, not only the cached app chunk');
+like(read_file("$root/public/js/manager/handlers.js"), qr/case 'padlock-key'[\s\S]{0,200}padlock_key/,
+	'and the core handler takes it to the key page');
 like($padlock_view, qr/id="padlock_house_state"/,
 	'the Padlock view shows the house lock state');
 like($padlock_view, qr#/manager/security/padlock_state#,

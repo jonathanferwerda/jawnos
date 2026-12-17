@@ -44,7 +44,7 @@
 		<% my $email_server = eval { return decode_json $settings->{'email_config'} } || [{}]; %>
 		<button id="email_receive">Receive</button>
 
-		<select onchange="settingSetter({ 'app': 'mailbox', 'setting': 'email_auto_receive', 'value': this.value })" value="<%= $settings->{'email_auto_receive'} %>">
+		<select data-jw-change="setting-setter" data-jw-app="mailbox" data-jw-setting="email_auto_receive" data-jw-value-from="self" value="<%= $settings->{'email_auto_receive'} %>">
 			<option value="" <% if (!$settings->{'email_auto_receive'} || $settings->{'email_auto_receive'} eq '') { %>selected<% } %>>None</option>
 			<% foreach my $d ( $signatorial, @gb::device_types  ) { %>
 

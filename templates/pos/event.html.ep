@@ -4,7 +4,7 @@
 	my $selected_category = &subs::setting_grabber({ app => $a, setting => 'category' });
 %>
 <div app="<%= $a %>"><br>
-	<select app="<%= $a %>" setting="category" class="configure_input" onchange="configurationReloader('<%= $a %>')">
+	<select app="<%= $a %>" setting="category" class="configure_input" data-jw-change="configuration-reloader" data-jw-app="<%= $a %>">
 		<% foreach my $cat ( @{$categories}) { %>
 			<option value="<%= $cat->{'app'} %>" <% if ($cat->{'app'} eq $selected_category) { %>selected<% } %>><%= &subs::format_name($cat->{'app'}) %></option>
 		<% } %>

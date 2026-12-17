@@ -121,6 +121,7 @@ app->hook(after_static => sub {
 # list only says where each app starts in the concatenation.
 our @manager_bundle_files = qw(
 	/js/universal.js
+	/js/manager/handlers.js
 	/js/manager/lazy.js
 	/js/manager/widget_host.js
 	/js/manager/printer_state.js

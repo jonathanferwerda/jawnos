@@ -42,6 +42,8 @@
 		<% for my $script (&subs::js_script_urls('public/js/universal.js')) { %>
 			<script src="<%= $script %>?string=<%= $c->stash('asset_version') || $string %>"></script>
 		<% } %>
+		<%# the public store does not load the manager bundle: bind its data-jw-* handlers here %>
+		<script src="/js/manager/handlers.js?string=<%= $c->stash('asset_version') || $string %>"></script>
 		<% if (&subs::language() ne 'en') { %>
 			<script src="/i18n/ui-<%= &subs::language() %>.js?string=<%= $c->stash('asset_version') || $string %>"></script>
 		<% } %>

@@ -5,7 +5,7 @@
 		<th>App</th>
 		<th>Count</th>
 		<th>
-			<select class="app_setting" attribute="m_account_sort" onChange="appointmentGrabber('<%= $a %>','','onchange');">
+			<select class="app_setting" attribute="m_account_sort" data-jw-change="appointment-grabber" data-jw-app="<%= $a %>" data-jw-timestamp="" data-jw-source="onchange">
 				<% foreach my $s ( qw/app ost server_time timestamp/ ) { %>
 					<option value="<%= $s %>" <% if ($s eq $appts->{$a}->{'setting'}->{'m_account_sort'}) { %> selected <% } %>><%= &subs::format_name($s) %></option>
 				<% } %>
@@ -17,7 +17,7 @@
 		<% foreach my $proj ( @{$accounts} ) { %>
 			<% my $p_appts = &subs::db_select('appointments', undef, { app => $proj->{'app'} })->hashes; %>
 			<tr>
-				<td onclick="appointmentGrabber('<%= $proj->{'app'} %>');"><b><%= &subs::format_name($proj->{'app'}) %></b></td>
+				<td data-jw-action="appointment-grabber" data-jw-app="<%= $proj->{'app'} %>"><b><%= &subs::format_name($proj->{'app'}) %></b></td>
 				<td data-reading="account.count.<%= $proj->{'app'} %>"><%= scalar @{$p_appts} %></td>
 				<td>
 					<select class="app_setting" attribute="t_account" style="max-width=50%;">

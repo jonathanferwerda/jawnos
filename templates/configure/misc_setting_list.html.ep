@@ -182,7 +182,7 @@
 		<label><b>Corner Radius <span id="<%= $corner_setting %>_value_<%= $dev %>"><%= $corner_value %></span>px</b></label>
 		<input type="range" class="misc_setting" data-reading="configure.misc.<%= &subs::html_name($dev) %>.<%= $corner_setting %>" setting="<%= $corner_setting %>" device="<%= $dev %>"
 			data-misc-corner="<%= $corner_misc %>"
-			min="0" max="28" step="1" value="<%= $corner_value %>" oninput="jawnosMiscRangeInput(this);">
+			min="0" max="28" step="1" value="<%= $corner_value %>" data-jw-input="misc-range">
 		<% if (length $active_theme) { %>
 			<button type="button" id="corner_follow_theme" device="<%= $dev %>" theme_corner="<%= $active_bundle->{'corner'} || '12px' %>"><%= &subs::lang('configure.follow_theme') %></button>
 		<% } %>
@@ -539,7 +539,7 @@
 						<b><%= $label %></b>
 						<input type="color" id="<%= $key %>" data-reading="configure.misc.<%= &subs::html_name($dt) %>.<%= $key %>" class="misc_setting" device="<%= $dt %>" setting="<%= $key %>"
 							value="<%= $value %>" style="width:110px;height:34px;"
-							oninput="jawnosMiscColourInput(this);">
+							data-jw-input="misc-colour">
 					</label>
 				<% } else { %>
 					<% my ($tag, $min, $max, $step, $def) = @{$g}[2 .. 6]; %>
@@ -550,7 +550,7 @@
 						<b><%= $label %> <span id="<%= $key %>_value_<%= $dt %>"><%= $value %></span>px</b>
 						<input type="range" id="<%= $key %>" data-reading="configure.misc.<%= &subs::html_name($dt) %>.<%= $key %>" class="misc_setting" device="<%= $dt %>" setting="<%= $key %>"
 							min="<%= $min %>" max="<%= $max %>" step="<%= $step %>" value="<%= $value %>"
-							oninput="jawnosMiscRangeInput(this);">
+							data-jw-input="misc-range">
 					</label>
 				<% } %>
 			<% } %>

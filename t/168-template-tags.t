@@ -204,7 +204,7 @@ for my $rel ( @self_contained ) {
 # The shapes that were wrong, pinned in the on-screen markup.
 my $configure = read_file("$root/templates/configure/appointment_list.html.ep");
 like( $configure, qr/^\s*<option value=""[^\n]*><\/option>/m, 'the blank Might Also Be option is complete' );
-like( $configure, qr/main_image_config.*?\.remove\(\)" \/>/s, 'the main-image delete button is a complete img' );
+like( $configure, qr/data-jw-action="setting-deleter"[^\n]*\/>/, 'the main-image delete button is a complete img' );
 
 my $inventory = read_file("$root/templates/apps/inventory.html.ep");
 my ($inventory_average) = $inventory =~ /(<% \} elsif \(\$rw eq 'average'.*?<% \} %>)/s;

@@ -39,14 +39,14 @@
 									<% foreach my $jsm ( @{$jsms} ) { %>
 										<% next if grep { $_ eq  $all_settings->{$jsm->{'app'}}->{'uuid'} } @{$seen_jsc}; %>
 										<% push @{$seen_jsc}, $all_settings->{$jsm->{'app'}}->{'uuid'}; %>
-										<span onclick="appointmentGrabber('<%= $jsm->{'app'} %>')" class="hover draggable bubble" uuid="<%= $all_settings->{$jsm->{'app'}}->{'uuid'} %>" construct="<%= $all_settings->{$jsm->{'app'}}->{'pos'} %>" id="<%= $all_settings->{$jsm->{'app'}}->{'uuid'} %>_bucket_contents" style="background-color:<%= $all_settings->{$jsm->{'app'}}->{'colour'} %>;" value="<%= $jsm->{'app'} %>"><%= &subs::format_name($jsm->{'app'}) %></span>
+										<span data-jw-action="appointment-grabber" data-jw-app="<%= $jsm->{'app'} %>" class="hover draggable bubble" uuid="<%= $all_settings->{$jsm->{'app'}}->{'uuid'} %>" construct="<%= $all_settings->{$jsm->{'app'}}->{'pos'} %>" id="<%= $all_settings->{$jsm->{'app'}}->{'uuid'} %>_bucket_contents" style="background-color:<%= $all_settings->{$jsm->{'app'}}->{'colour'} %>;" value="<%= $jsm->{'app'} %>"><%= &subs::format_name($jsm->{'app'}) %></span>
 									<% } %>
 								<% } else { %>
 									<% next if grep { $_ eq  $js } @{$seen_jsc}; %>
 									<% my $ts = &subs::settings_grabber({ uuid => $js }); $all_settings->{$ts->{'app'}} = $ts; %>
 									<% push @{$seen_jsc}, $all_settings->{$ts->{'uuid'}}->{'uuid'}; %>
 									<% if ($ts->{'app'}) { %>
-										<span onclick="appointmentGrabber('<%= $ts->{'app'} %>')" class="hover draggable bubble" uuid="<%= $ts->{'uuid'} %>" construct="<%= $ts->{'pos'} %>" id="<%= $all_settings->{$ts->{'app'}}->{'uuid'} %>_bucket_contents" style="background-color:<%= $all_settings->{$ts->{'app'}}->{'colour'} %>;" value="<%= $js %>"><%= &subs::format_name($ts->{'app'}) %></span>
+										<span data-jw-action="appointment-grabber" data-jw-app="<%= $ts->{'app'} %>" class="hover draggable bubble" uuid="<%= $ts->{'uuid'} %>" construct="<%= $ts->{'pos'} %>" id="<%= $all_settings->{$ts->{'app'}}->{'uuid'} %>_bucket_contents" style="background-color:<%= $all_settings->{$ts->{'app'}}->{'colour'} %>;" value="<%= $js %>"><%= &subs::format_name($ts->{'app'}) %></span>
 									<% } %>
 								<% } %>
 							<% } %>

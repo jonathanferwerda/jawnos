@@ -269,7 +269,7 @@
 							<tr>
 								<td><%== &subs::main_icon_maker({ app => $app->{'app'}, timestamp => &subs::rightNow(), size => 'little' }) %></td>
 								<td>
-									<span class="start_menu_list hover title_font" style="font-size:20px;" onClick="appointmentGrabber('<%= $app->{'app'} %>','<%= &subs::rightNow() %>')">
+									<span class="start_menu_list hover title_font" style="font-size:20px;" data-jw-action="appointment-grabber" data-jw-app="<%= $app->{'app'} %>" data-jw-timestamp="<%= &subs::rightNow() %>">
 										<%= &subs::format_name($app->{'app'}) %>
 									</span>
 								</td>
@@ -332,7 +332,7 @@
 			    no such place, so the icon stays hidden there (see manager.css). %>
 			<div class="start_menu_admin_item">
 				<button type="button" class="start_menu_more_item" role="menuitem" aria-label="<%= &subs::ui('Admin') %>">
-					<img id="admin_console_toggle" class="jonathan little_thumb start_menu_corner" hint="Admin console" src="<%= &subs::icon_for('/images/decipherable/gear.png') %>" onclick="window.jawnosAdminConsole && jawnosAdminConsole()" alt="">
+					<img id="admin_console_toggle" class="jonathan little_thumb start_menu_corner" hint="Admin console" src="<%= &subs::icon_for('/images/decipherable/gear.png') %>" data-jw-action="admin-console" alt="">
 					<span class="start_menu_more_label"><%= &subs::ui('Admin') %></span>
 				</button>
 			</div>

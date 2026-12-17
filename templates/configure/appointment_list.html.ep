@@ -51,7 +51,7 @@
 						    hit by accident in the day-to-day panel. %>
 						<img src="<%= &subs::icon_for('/icons/trash.png') %>" hint="Delete app" class="delete_whole_app medium_thumb" app="<%= $a %>">
 						<img src="<%= &subs::icon_for('/images/decipherable/adopt.png') %>" hint="Adopt" class="adopt_app medium_thumb" app="<%= $a %>">
-						<img src="<%= &subs::icon_for('/images/decipherable/home.png') %>" hint="Home" class="medium_thumb" onClick="appointmentGrabber('<%= $a %>','<%= $timestamp %>')">
+						<img src="<%= &subs::icon_for('/images/decipherable/home.png') %>" hint="Home" class="medium_thumb" data-jw-action="appointment-grabber" data-jw-app="<%= $a %>" data-jw-timestamp="<%= $timestamp %>">
 						<img src="<%= &subs::icon_for('/images/decipherable/clothesline.png') %>" hint="Clothesline" class="medium_thumb clothesline" app="<%= $a %>">
 					</span>
 				</div>
@@ -229,7 +229,7 @@
 							<% my $main_image = &subs::main_icon_maker({ app => $a, timestamp => $timestamp, settings => $appts->{$a}->{'setting'}, size => 'huge' }); %>
 							<br>
 							<%== $main_image %>
-							<img src="<%= &subs::icon_for('/icons/trash.png') %>" hint="Delete" class="little_thumb" onClick="settingDeleter({ 'app': '<%= $a %>', 'setting': 'main_image' });$('.main_image_config[app=<%= $a %>]').remove()" />
+							<img src="<%= &subs::icon_for('/icons/trash.png') %>" hint="Delete" class="little_thumb" data-jw-action="setting-deleter" data-jw-app="<%= $a %>" data-jw-setting="main_image" data-jw-remove="main-image-config" />
 						</span>
 					<% } %>
 					<div class="app_abilities">

@@ -9,7 +9,7 @@
 			<div class="warehouse_search_item" item="<%= $item %>">
 				<% my $expires = $warehouse->{'expires'}->{$item}; %>
 				<% my $expired = $expires && (&subs::rightNow() > &subs::ago_calc('-' . $expires, $warehouse->{'latest'}->{$item} || &subs::rightNow())); %>
-				<h3 class="warehouse_item hover<% if ($expired) { %> warehouse_expired<% } %>" item="<%= $item %>" onclick="appointmentGrabber('<%= $item %>',<%= &subs::rightNow() %>)"><%= &subs::format_name($item) %><% if ($expired) { %> (expired)<% } %></h3>
+				<h3 class="warehouse_item hover<% if ($expired) { %> warehouse_expired<% } %>" item="<%= $item %>" data-jw-action="appointment-grabber" data-jw-app="<%= $item %>" data-jw-timestamp="<%= &subs::rightNow() %>"><%= &subs::format_name($item) %><% if ($expired) { %> (expired)<% } %></h3>
 				<img class="warehouse_journal little_thumb hover" item="<%= $item %>" hint="Stock journal" src="<%= &subs::icon_for('/images/decipherable/list.png') %>">
 				<% foreach my $place ( sort keys %{$warehouse->{'items'}->{$item}} ) { %>
 					<span class="warehouse_search_place"><b><%= &subs::format_name($place) %>:</b>
@@ -33,7 +33,7 @@
 				<% foreach my $item ( sort keys %{$pitems} ) { %>
 					<% my $expires = $warehouse->{'expires'}->{$item}; %>
 					<% my $expired = $expires && (&subs::rightNow() > &subs::ago_calc('-' . $expires, $warehouse->{'latest'}->{$item} || &subs::rightNow())); %>
-					<span class="warehouse_item hover<% if ($expired) { %> warehouse_expired<% } %>" item="<%= $item %>" place="<%= $place %>" onclick="appointmentGrabber('<%= $item %>',<%= &subs::rightNow() %>)">
+					<span class="warehouse_item hover<% if ($expired) { %> warehouse_expired<% } %>" item="<%= $item %>" place="<%= $place %>" data-jw-action="appointment-grabber" data-jw-app="<%= $item %>" data-jw-timestamp="<%= &subs::rightNow() %>">
 						<b><%= &subs::format_name($item) %><% if ($expired) { %> (expired)<% } %></b>:
 						<% foreach my $unit ( sort keys %{$pitems->{$item}} ) { %>
 							<span class="warehouse_quantity"><%= &subs::numeric_formatter($pitems->{$item}->{$unit}) %><%= $unit %></span>
@@ -48,7 +48,7 @@
 		<h3>Accounts</h3>
 		<% if (scalar keys %{$warehouse->{'accounts'}} == 0) { %><i>(none)</i><br><% } %>
 		<% foreach my $acct ( sort keys %{$warehouse->{'accounts'}} ) { %>
-			<span class="warehouse_account hover" account="<%= $acct %>" onclick="appointmentGrabber('<%= $acct %>',<%= &subs::rightNow() %>)">
+			<span class="warehouse_account hover" account="<%= $acct %>" data-jw-action="appointment-grabber" data-jw-app="<%= $acct %>" data-jw-timestamp="<%= &subs::rightNow() %>">
 				<b><%= &subs::format_name($acct) %></b>:
 				<% foreach my $unit ( sort keys %{$warehouse->{'accounts'}->{$acct}} ) { %>
 					% my $amount = $warehouse->{'accounts'}->{$acct}->{$unit};

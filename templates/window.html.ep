@@ -3,16 +3,14 @@
 		app="<%= $type->{'app'} %>"><span class="appointment_name"><%= $formatted_name %>
 		<span style="float:right;">
 			<button id="window_<%= $timestamp %>_minify" 
-				onClick="$(\'#window_<%= $timestamp %>\').hide(); 
-					$(\'#little_window_<%= $timestamp %>\').show()">_
+				data-jw-action="window-minify" data-jw-window="<%= $timestamp %>">_
 			</button>
 			<button id="window_<%= $timestamp %>_maxify" 
-				onClick="$(\'#window_<%= $timestamp %>\').css({ \'position\':\'fixed\', \'height\': \'100%\', \'width\': \'100%\' });">
+				data-jw-action="window-maxify" data-jw-window="<%= $timestamp %>">
 					&#9634;
 			</button>
 			<button id="window_<%= $timestamp %>_close" 
-				onClick="$(\'#window_<%= $timestamp %>\').remove();
-					$(\'#little_window_<%= $timestamp %>\').remove()">X
+				data-jw-action="window-close" data-jw-window="<%= $timestamp %>">X
 			</button>
 		</span>
 			</span>
@@ -26,5 +24,5 @@
 	var wl = $("#little_window_<%= $timestamp %>");
 </script>
 <div class="little_window" style="display:none;" id="little_window_<%= $timestamp %>" 
-	onClick="$(\'#window_<%= $timestamp %>\').show(); $(\'#little_window_<%= $timestamp %>\').hide()"><%= $formatted_name %>
+	data-jw-action="window-restore" data-jw-window="<%= $timestamp %>"><%= $formatted_name %>
 </div>;

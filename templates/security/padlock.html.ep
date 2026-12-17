@@ -49,7 +49,7 @@
 				<span id="padlock_screen_state" style="opacity:.75;"></span>
 			</div>
 			<button type="button" id="padlock_key_show"
-				onclick="window.location.href='/manager/security/padlock_key'; return false;"
+				data-jw-action="padlock-key"
 				style="display:inline-block;margin-top:10px;font-size:15px;"><%= &subs::ui('Phone unlock page') %></button>
 			<% if (&subs::device_setter() eq 'mobile') { %>
 				<div id="padlock_biometric_enroll" style="margin-top:14px;">

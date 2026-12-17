@@ -78,7 +78,7 @@
 			</div>
 			<div class="cfg-row">
 				<label>Webhook URL</label>
-				<input type="text" readonly value="<%= &subs::pay_webhook_url($c, 'stripe') %>" onclick="this.select();" style="font-family:monospace;font-size:12px;">
+				<input type="text" readonly value="<%= &subs::pay_webhook_url($c, 'stripe') %>" data-jw-action="select-text" style="font-family:monospace;font-size:12px;">
 			</div>
 			<%== &subs::help_note(&subs::ui('In Stripe, add an endpoint for checkout.session.completed and checkout.session.async_payment_succeeded at that address. A webhook is only needed when this house is reachable from the internet; pressing the return page also asks Stripe directly, so a payment is still recorded without one.'), topic => 'configure') %>
 			<div class="cfg-actions">
@@ -121,7 +121,7 @@
 			</div>
 			<div class="cfg-row">
 				<label>Webhook URL</label>
-				<input type="text" readonly value="<%= &subs::pay_webhook_url($c, 'square') %>" onclick="this.select();" style="font-family:monospace;font-size:12px;">
+				<input type="text" readonly value="<%= &subs::pay_webhook_url($c, 'square') %>" data-jw-action="select-text" style="font-family:monospace;font-size:12px;">
 			</div>
 			<div class="cfg-row">
 				<label>Exact webhook URL</label>
@@ -172,7 +172,7 @@
 			</div>
 			<div class="cfg-row">
 				<label>Webhook URL</label>
-				<input type="text" readonly value="<%= &subs::pay_webhook_url($c, 'paypal') %>" onclick="this.select();" style="font-family:monospace;font-size:12px;">
+				<input type="text" readonly value="<%= &subs::pay_webhook_url($c, 'paypal') %>" data-jw-action="select-text" style="font-family:monospace;font-size:12px;">
 				<%== &subs::help_note(&subs::ui('Subscribe to CHECKOUT.ORDER.APPROVED and PAYMENT.CAPTURE.COMPLETED. Without the webhook, the return page still captures and records the payment.'), topic => 'configure') %>
 			</div>
 			<div class="cfg-row">
@@ -236,7 +236,7 @@
 		</div>
 		<div class="cfg-row">
 			<label>Forwarder URL</label>
-			<input type="text" readonly value="<%= $pay_base_url %>/pay/interac/hook?token=<%= &subs::pay_interac_token() %>" onclick="this.select();" style="font-family:monospace;font-size:12px;word-break:break-all;">
+			<input type="text" readonly value="<%= $pay_base_url %>/pay/interac/hook?token=<%= &subs::pay_interac_token() %>" data-jw-action="select-text" style="font-family:monospace;font-size:12px;word-break:break-all;">
 			<button type="button" id="pay_interac_token_new">New token</button>
 		</div>
 		<%== &subs::help_note(&subs::ui('A service that can see the notification can POST JSON with amount, currency, sender, reference, memo, deposited and (optionally) invoice to that address. The token is this house\'s own; treat the URL as a password.'), topic => 'configure') %>

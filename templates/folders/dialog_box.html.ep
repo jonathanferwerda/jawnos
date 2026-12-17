@@ -3,7 +3,7 @@
 <div class="dialog_box folders_dialog" command="<%= $box->{'command'} %>" job="<%= $box->{'job'} %>" folder="<%= $folders->{'folder'} %>" uuid="<%= $uuid %>" data-dialog-icon="<%= &subs::icon_for('/images/decipherable/folder.png') %>" style="height:<%= $box->{'height'} || 'auto' %>;width:<%= $box->{'width'} || 'min(520px, 94vw)' %>;">
 	<div class="header folders_dialog_header">
 		<span class="folders_dialog_title"><%= $box->{'name'} || &subs::ui('Dialog Box') %></span>
-		<button type="button" class="cancel folders_dialog_close" uuid="<%= $uuid %>" onclick="$('[uuid=\'<%= $uuid %>\']').remove()" hint="<%= &subs::ui('Close') %>" aria-label="<%= &subs::ui('Close') %>">✕</button>
+		<button type="button" class="cancel folders_dialog_close" uuid="<%= $uuid %>" data-jw-action="dialog-remove" data-jw-uuid="<%= $uuid %>" hint="<%= &subs::ui('Close') %>" aria-label="<%= &subs::ui('Close') %>">✕</button>
 	</div>
 	<div class="body folders_dialog_body">
 		<% if ($box->{'text'}) { %>
@@ -29,10 +29,10 @@
 			<button type="button" class="job_stop" job="<%= $box->{'job'} %>"><%= &subs::ui('Stop') %></button>
 		<% } %>
 		<% unless (($box->{'cancel'} || '') eq 'no') { %>
-			<button type="button" class="cancel" uuid="<%= $uuid %>" onclick="$('[uuid=\'<%= $uuid %>\']').remove()"><%= $box->{'cancel_label'} || &subs::ui('Cancel') %></button>
+			<button type="button" class="cancel" uuid="<%= $uuid %>" data-jw-action="dialog-remove" data-jw-uuid="<%= $uuid %>"><%= $box->{'cancel_label'} || &subs::ui('Cancel') %></button>
 		<% } %>
 		<% unless (($box->{'ok'} || '') eq 'no') { %>
-			<button type="button" class="ok" uuid="<%= $uuid %>" onclick="foldersCommandConfirm('<%= $uuid %>')"><%= $box->{'ok_label'} || &subs::ui('OK') %></button>
+			<button type="button" class="ok" uuid="<%= $uuid %>" data-jw-action="folders-command-confirm" data-jw-uuid="<%= $uuid %>"><%= $box->{'ok_label'} || &subs::ui('OK') %></button>
 		<% } %>
 	</div>
 </div>
