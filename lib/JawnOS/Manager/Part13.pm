@@ -455,6 +455,7 @@ sub schedule_maker($c,$schedule,$timestamp) {
 	$duration = $duration * -1 if $type eq 'start' || $type eq 'record';
 
 	my $base_uuid = $c->param('uuid');
+	my $day_days = $c->param('day_days');
 	my @written;
 	# The first occurrence is the appointment manager_reset writes itself, so
 	# every date here is one of the repeats after it.
@@ -469,7 +470,11 @@ sub schedule_maker($c,$schedule,$timestamp) {
 			type => $type,
 			project => $settings->{'project'},
 			duration => $duration,
-			stop_timestamp => $c->param('duration') =~ /[a-zA-Z0-9]/ ? $next + abs($duration) : undef,
+			# A day's span is a count of days, not the press's duration: the
+			# repeat steps that many days from its own midnight.
+			($type eq 'day'
+				? ((defined $day_days && $day_days =~ /^\s*\d+\s*$/ && $day_days > 0) ? (day_days => $day_days) : ())
+				: (stop_timestamp => $c->param('duration') =~ /[a-zA-Z0-9]/ ? $next + abs($duration) : undef)),
 			source_uuid => $base_uuid,
 			# a schedule's repeat is the schedule's, not a fresh step of its own
 			source => 'schedule',

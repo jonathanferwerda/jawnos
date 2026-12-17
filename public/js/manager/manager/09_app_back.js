@@ -162,8 +162,34 @@ $(document).on('click', '.appointment_locking_mechanism', function() {
 
 var former;
 $(document).on('click', '.save_appointment', function(e) {
-	managerReset($(this),e);
+	var caller = $(this);
+	// The calendar button asks for its last day first. The house dialog's blank
+	// answer keeps the default: one day, the midnight to the midnight after it.
+	if (caller.attr('type') == 'day' && typeof jawnosPrompt == 'function') {
+		jawnosAllDayDialog(caller, e);
+		return;
+	}
+	managerReset(caller, e);
 });
+
+var jawnosAllDayPress = null;
+function jawnosAllDayDialog(caller, e) {
+	jawnosAllDayPress = { caller: caller, event: e, at: Date.now() };
+	jawnosPrompt(
+		jawnosT('Through (leave blank for one day)'),
+		'',
+		function(through) {
+			var press = jawnosAllDayPress;
+			jawnosAllDayPress = null;
+			if (!press) { return; }
+			managerReset(press.caller, press.event, {
+				day_through: String(through === undefined || through === null ? '' : through),
+				at: press.at
+			});
+		},
+		{ title: jawnosT('All day'), on_cancel: function() { jawnosAllDayPress = null; } }
+	);
+}
 
 // A start and a stop are one story, and a person can press them faster than
 // the manager answers. Two requests in flight can be answered out of order, and
@@ -307,6 +333,7 @@ function managerReset(caller,e,press) {
 		: ((duration && typeof jawnosAppFieldGet === 'function'
 			&& jawnosAppFieldGet(app, 'duration_typed') === 'yes') ? 'yes' : 'no');
 	var schedule = (captured && captured.schedule !== undefined) ? captured.schedule : container.find('.schedule').val();
+	var day_through = (replay && replay.day_through !== undefined) ? String(replay.day_through) : '';
 	var quantity = (captured && captured.quantity !== undefined) ? captured.quantity : container.find('.main_input.quantity').val();
 	var notes = (captured && captured.notes !== undefined) ? captured.notes : container.find('.text_editor').html();
 	// The click's own moment, not the replay's: a start pressed against a slow
@@ -364,6 +391,7 @@ function managerReset(caller,e,press) {
 		screen_name: screen_source.name,
 		digits: digits,
 		schedule: schedule,
+		day_through: day_through,
 		movement: movement,
 		measure_is_open: measure_is_open,
 		quantity: quantity,

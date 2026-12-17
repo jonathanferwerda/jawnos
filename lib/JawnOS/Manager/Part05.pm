@@ -137,11 +137,18 @@ sub appointment_writer($c,$app) {
 	my $timestamp = $app->{'timestamp'};
 	my $server_time = $app->{'server_time'};
 	# A day is a date, not a session: anchor it to the house's local midnight
-	# and carry the midnight after it as its end. The duration is the same
-	# signed span a start/stop row wears, but no reader counts it as time spent
-	# because the kind is 'day'.
+	# and carry the midnight after its last day as its end. The duration is the
+	# same signed span a start/stop row wears, but no reader counts it as time
+	# spent because the kind is 'day'. A schedule names the span's day count so
+	# every repeat covers the same number of days.
+	my $day_days = delete $app->{'day_days'};
+	my $given_stop = $app->{'stop_timestamp'};
 	if (($app->{'type'} // '') eq 'day') {
-		my ($day_start, $day_end) = &subs::day_span($timestamp);
+		my ($day_start, $day_end) = &subs::day_span($timestamp, $day_days);
+		if (!(defined $day_days && $day_days =~ /^\s*\d+\s*$/ && $day_days > 0)
+			&& defined $given_stop && $given_stop =~ /^\s*\d+\s*$/ && $given_stop > $day_start) {
+			$day_end = $given_stop;
+		}
 		$timestamp = $day_start;
 		$app->{'timestamp'} = $day_start;
 		$app->{'stop_timestamp'} = $day_end;

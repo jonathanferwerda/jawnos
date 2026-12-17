@@ -1,10 +1,11 @@
-# tests-for: lib/JawnOS/Domain/Day.pm lib/JawnOS/Domain/Log.pm lib/JawnOS/Controller/manager_misc6.pm lib/JawnOS/Domain/Clock2.pm lib/JawnOS/Manager/Part14.pm public/js/manager/timelineprinter.js public/js/manager/calendarprinter.js public/js/manager/clockfaceprinter.js public/js/manager/manager/09_app_back.js templates/appointment_details.html.ep templates/appointment_wrapper.html.ep templates/start_menu/start_menu.html.ep
+# tests-for: lib/JawnOS/Domain/Day.pm lib/JawnOS/Domain/Log.pm lib/JawnOS/Controller/manager_misc6.pm lib/JawnOS/Domain/Clock2.pm lib/JawnOS/Manager/Part05.pm lib/JawnOS/Manager/Part13.pm lib/JawnOS/Manager/Part14.pm public/js/manager/timelineprinter.js public/js/manager/calendarprinter.js public/js/manager/clockfaceprinter.js public/js/manager/manager/09_app_back.js templates/appointment_details.html.ep templates/appointment_wrapper.html.ep templates/start_menu/start_menu.html.ep
 # covers:    an all-day row is a date, not a session: the local midnight and the
-#            midnight after it, stepped through the calendar (23 and 25 hours on
-#            the DST days); birthdays and holidays grown one row a year, with a
-#            29 February observing the 28th; idempotence, and a deleted row kept
-#            gone by its tombstone. The three views and the details row carry the
-#            day branch that draws it.
+#            midnight after its last day, stepped through the calendar (23 and 25
+#            hour days inside a multi-day span); birthdays and holidays grown one
+#            row a year, with a 29 February observing the 28th; idempotence, and a
+#            deleted row kept gone by its tombstone. The three views and the
+#            details row carry the day branch that draws it, and a schedule
+#            repeats the span's day count.
 
 use strict;
 use warnings;
@@ -33,6 +34,22 @@ use JawnOSTest;
 	is(($b - $a), 25 * 3600 * 1000, 'the fall-back day is twenty-five hours');
 	is(ymd($a), '2026-11-01', 'it still begins and ends on its own dates');
 	is(ymd($b), '2026-11-02', 'the next midnight is the next date');
+
+	($a, $b) = &subs::day_span(ts(2026, 6, 15, 12, 0, 0), 7);
+	is(ymd($a), '2026-06-15', 'a span begins on its own first date');
+	is(ymd($b), '2026-06-22', 'and ends after its last date');
+	is(($b - $a), 7 * 24 * 3600 * 1000, 'an ordinary seven-day span is seven days long');
+
+	($a, $b) = &subs::day_span(ts(2026, 3, 8, 12, 0, 0), 7);
+	is(ymd($b), '2026-03-15', 'a span across spring-forward ends on the seventh date');
+	is(($b - $a), (6 * 24 + 23) * 3600 * 1000, 'and keeps the twenty-three-hour day inside it');
+
+	($a, $b) = &subs::day_span(ts(2026, 11, 1, 12, 0, 0), 7);
+	is(ymd($b), '2026-11-08', 'a span across fall-back ends on the seventh date');
+	is(($b - $a), (6 * 24 + 25) * 3600 * 1000, 'and keeps the twenty-five-hour day inside it');
+
+	($a, $b) = &subs::day_span(ts(2026, 6, 15, 12, 0, 0), 0);
+	is(ymd($b), '2026-06-16', 'a span with no day count stays one day');
 }
 
 # --- the kind ---------------------------------------------------------------
@@ -141,11 +158,24 @@ unlike($wrapper, qr/all_day_item|calendar_event_row/, 'and no longer asks for an
 my $part14 = read_file('lib/JawnOS/Manager/Part14.pm');
 like($part14, qr/\$type eq 'day'.*?subtype => 'event'/s, 'a day stays in the appointment it was pressed in');
 unlike($part14, qr/item => \$c->param\('item'\)/, 'and carries no typed event name');
+like($part14, qr/day_through.*?day_days/s, 'a day press reads the through date and keeps its span');
+like($part14, qr/time_machine_resolve\(\$through, \$day_start\)/, 'the through date is read against the first midnight');
+
+my $part05 = read_file('lib/JawnOS/Manager/Part05.pm');
+like($part05, qr/day_span\(\$timestamp, \$day_days\)/, 'the writer anchors a repeat to its own day count');
+like($part05, qr/given_stop/, 'and keeps a supplied multi-day stop');
+
+my $part13 = read_file('lib/JawnOS/Manager/Part13.pm');
+like($part13, qr/day_days => \$day_days/, 'a schedule repeats the span it was given');
 
 my $start_menu = read_file('templates/start_menu/start_menu.html.ep');
 like($start_menu, qr/eq 'day'.*?\$app->\{'item'\}/s, 'Upcoming names a day by its item');
 
 my $app_back = read_file('public/js/manager/manager/09_app_back.js');
 like($app_back, qr/type == 'day'.*?item = ''/s, 'a day press carries no event name');
+like($app_back, qr/jawnosAllDayDialog/, 'the calendar button opens its own dialog');
+like($app_back, qr/jawnosPrompt\(/, 'and uses the house dialog shell');
+like($app_back, qr/day_through: day_through/, 'the dialog carries the last day with the press');
+unlike($app_back, qr/window\.prompt\(/, 'never the system prompt');
 
 done_testing();

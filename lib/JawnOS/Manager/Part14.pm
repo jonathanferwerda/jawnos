@@ -1420,13 +1420,31 @@ elsif ($type eq 'delay') {
 		if ($type eq 'video' || $type eq 'audio' || $type eq 'screen') { $seen = undef; }
 		my $stop_timestamp = $c->param('duration') =~ /[a-zA-Z0-9]/ ? $timestamp - ((abs $duration) * -1) : undef;
 		# A day is a date, not a session: anchor it to the house's local
-		# midnight and carry the midnight after it. The row keeps no item: its
-		# band is named by the appointment it was pressed in.
+		# midnight and carry the midnight after its last day. The row keeps no
+		# item: its band is named by the appointment it was pressed in.
 		if ($type eq 'day') {
 			my ($day_start, $day_end) = &subs::day_span($timestamp);
+			my $day_days = 1;
+			my $through = $c->param('day_through') // '';
+			if ($through =~ /\S/) {
+				my $through_ms = &time_machine_resolve($through, $day_start);
+				if (defined $through_ms && $through_ms =~ /^\s*\d+(?:\.\d+)?\s*$/ && $through_ms > $day_start) {
+					my (undef, $through_end) = &subs::day_span($through_ms);
+					if ($through_end > $day_end) {
+						$day_end = $through_end;
+						# The two ends are whole dates apart, so rounding the span to
+						# the nearest day stays exact across a 23- or 25-hour DST day.
+						$day_days = int(($day_end - $day_start) / 86400000 + 0.5);
+						$day_days = 1 if $day_days < 1;
+					}
+				}
+			}
 			$timestamp = $day_start;
 			$stop_timestamp = $day_end;
 			$duration = $day_start - $day_end;
+			# A schedule repeats the same span: each repeat is anchored to
+			# its own first midnight and steps the same count of days.
+			$c->param('day_days' => $day_days);
 		}
 
 		if ($type eq 'command' || $type eq 'kill') {

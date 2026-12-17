@@ -29,9 +29,11 @@ our $day_checked_at;
 # The two midnights a date spans, in the house's own zone. The end is stepped
 # through the calendar, never by 86400000: a daylight-saving day is 23 or 25
 # hours, and clock_zone_adopt is what makes both localtime and timelocal agree
-# on the date the person reads.
+# on the date the person reads. A span may name more than one day: a vacation or
+# conference is one row from its first midnight to the midnight after its last.
 sub day_span {
-	my ($ms) = @_;
+	my ($ms, $days) = @_;
+	$days = 1 unless defined $days && $days =~ /^\s*\d+\s*$/ && $days > 0;
 	$ms = &rightNow() unless defined $ms && $ms =~ /^\s*\d+(?:\.\d+)?\s*$/;
 	my $zone = eval { &clock_zone_house() };
 	$zone = 'America/New_York' unless defined $zone && length $zone;
@@ -42,7 +44,7 @@ sub day_span {
 		$start = int($ms / 1000) - (($lt[2] * 3600) + ($lt[1] * 60) + $lt[0]);
 	}
 	$start *= 1000;
-	my $end = &calendar_shift($start, 1, 'day');
+	my $end = &calendar_shift($start, $days + 0, 'day');
 	$restore->() if ref $restore eq 'CODE';
 	return ($start, $end);
 }
