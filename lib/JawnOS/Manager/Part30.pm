@@ -41,6 +41,8 @@ use SQL::Abstract;
 use Mojo::SQLite;
 use Mojo::IOLoop;
 
+use JawnOS::AuthPolicy ();
+
 use Mojolicious::Sessions;
 use Mojo::Server::Daemon;
 use Mojolicious::Renderer;
@@ -188,6 +190,9 @@ sub security_initializer($c) {
 		&subs::db_delete('settings', { app => '__president', setting => 'pl_time' });
 		&subs::db_delete('settings', { app => '__president', setting => 'padlock_pulls' });
 	}
+	# The gate caches the padlock row for a few seconds; this page can add or
+	# remove it, so let the next request read the truth at once.
+	&JawnOS::AuthPolicy::padlock_row_cache_clear();
 
 	return { html => $contents, signatorial => $config->{'signatorial'} };
 }
@@ -327,113 +332,12 @@ sub app_access_mode {
 	return (defined $house && $house eq 'enforce') ? 'enforce' : 'shadow';
 }
 
+# May this path skip the app gate? The table lives in JawnOS::AuthPolicy, in one
+# place beside the login gate's list; see its header for why the two gates do
+# not share an answer.
 sub app_public_path {
 	my ($path) = @_;
-	return 0 unless defined $path;
-	return 1 if $path eq '/' || $path eq '/homepage' || $path eq '/index.html';
-	# The house's mark is drawn on the public pages (homepage, store, the lock
-	# screen) before any session exists. It is a deliberately published image,
-	# not a door; the route itself only reads one settings row.
-	return 1 if $path eq '/house/logo.png';
-	return 1 if $path =~ m{^/store(?:/|$)};
-	# The launcher's JawnOS row is drawn before any session exists, and it carries
-	# only app names and built-in icons. /apps/icon redirects a person's own
-	# main image to /file_open, whose own gate still applies.
-	return 1 if $path eq '/apps/list';
-	return 1 if $path eq '/apps/icon';
-	return 1 if $path =~ m{^/(?:css|js|images|icons|sounds|fonts|public|i18n)/};
-	return 1 if $path =~ m{^/(?:favicon\.ico|manifest\.json|service_worker\.js|robots\.txt|privacy|mugshot|payment|play|file_open|denial)$};
-	# A batch of file_open pictures, authenticated by the route itself the same
-	# way /file_open is. Without this the app gate would answer a phone's image
-	# burst with the app-required page before any picture was read.
-	return 1 if $path eq '/manager/thumbs';
-	return 1 if $path =~ m{^/(?:manager/)?box_office(?:/|$)};
-	return 1 if $path =~ m{^/public_view(?:/|$)};
-	# the public invoice's pay buttons and a provider's webhook/return
-	return 1 if $path =~ m{^/pay(?:/|$)};
-	return 1 if $path eq '/sesh_check' || $path eq '/gate';
-	return 1 if $path eq '/manager/health';
-	# The customer's standalone agent has no JawnOS and no session: the launcher
-	# redeems a short one-time invite code here for the switch room and pass. The
-	# code is the whole credential, so the gate steps aside for the route to check
-	# it. Same reasoning as the box office and the passkey doors above.
-	return 1 if $path =~ m{^/invite(?:/|$)};
-	# A machine being introduced has no app key and no pinned peer key yet; the
-	# route records only a ten-minute pending request (or a forwarded one), and
-	# nothing is granted until a citizen accepts the code on this house.
-	return 1 if $path eq '/manager/configure/join_request';
-	# A peer pushes its own row here after a scheduled wake; health_allowed is
-	# the gate (loopback, an approved session, or a signed peer).
-	return 1 if $path eq '/manager/health_report';
-	return 1 if $path eq '/manager/available';
-	# The Clock's alarm rail: a peer pushes an edit and its confirmation here, and
-	# a machine whose shared-alarm row has not caught up yet must still ring. The
-	# route verifies the caller's session or its pinned signature itself (the
-	# signed request carries the signatorial). This has to sit in the app gate too:
-	# a peer answered with the app-required page never reaches that check.
-	return 1 if $path eq '/manager/clock/alarm';
-	# The address directory rides the same signed peer rail; each handler does its
-	# own peer_verify (or accepts a loopback caller).
-	return 1 if $path eq '/manager/address_report';
-	return 1 if $path eq '/manager/address_directory';
-	return 1 if $path eq '/manager/address_lookup';
-	return 1 if $path =~ m{^/passkey(?:/|$)};
-	return 1 if $path eq '/manager/ws' || $path eq '/manager/tunnel/ws';
-	# The remote keyboard/mouse rail authenticates each request with the peer's
-	# pinned signature itself (action_35907 and action_35942). Keep the signed
-	# socket here: without it the upgrade was answered with the app-required page
-	# (200) whenever the stored peer cookie did not travel with the handshake, so
-	# every input batch fell back to signed HTTP - the choppy pointer. The
-	# browser's /manager/remote_input/send is a session action and stays gated.
-	return 1 if $path eq '/manager/remote_input' || $path eq '/manager/remote_input/ws';
-	# The tunnel control calls authenticate themselves with the peer's pinned
-	# signature (tunnel_rail_allowed), and the liveness ping does the same. They
-	# are already session-gate exempt in hooks.pl; the tier carve-out has to
-	# agree, or a peer whose roster row carries a resident cookie - the same row
-	# the manager uses - is refused as a resident editing Configure and the
-	# tunnel never forms (the laptop, 2026-11-02). The browser's own toggle is
-	# not here: it is a Configure action and stays citizen.
-	return 1 if $path eq '/manager/tunnel/alive'
-		|| $path eq '/manager/configure/remote_machine/tunnel/request'
-		|| $path eq '/manager/configure/remote_machine/tunnel/confirm'
-		|| $path eq '/manager/configure/remote_machine/tunnel/close';
-	# The padlock is its own small protocol: a locked screen must still be able
-	# to ask another device for a print even when its app window has lapsed, and
-	# every one of these routes checks its own device key or pairing.
-	return 1 if $path =~ m{^/manager/security/(?:padlock_|fingerprint_unlock|biometric_)};
-	# The silence relay authenticates itself by peer signature, like the padlock.
-	return 1 if $path eq '/manager/silence/peer';
-	# The hub-hold, gate and greeting peer halves authenticate themselves by peer
-	# signature too; without this the app gate answers them with the app-required
-	# page at 200 and the peer never applies them.
-	return 1 if $path eq '/manager/relay/hold';
-	return 1 if $path eq '/manager/security/gate_peer';
-	return 1 if $path eq '/manager/phone/greeting_peer';
-	return 1 if $path =~ m{^/manager/device(?:/|$)};
-	return 1 if $path =~ m{^/manager/app_release(?:/|$)};
-	return 1 if $path =~ m{^/manager/app_download(?:/|$)};
-	# The Crew rides that same bare signed rail: a machine reads a peer's
-	# abilities and dispatches a job with no session on the receiver. Both routes
-	# verify the caller's pinned signature against the roster themselves, so the
-	# app gate must step aside - without these two entries it answered the advert
-	# sync with the app-required page at 200, which decodes as an ability advert
-	# that never came, and every machine logged "crew: advert sync answered for 0
-	# peer(s)". The browser's own Advertise Now button stays a session action.
-	return 1 if $path eq '/manager/crew/state' || $path eq '/manager/crew/job';
-	# A crest lookup is house to house: the caller presents its own crest and the
-	# reply is signed by this house's key, so no session or app key is involved.
-	return 1 if $path =~ m{^/crest(?:/|$)};
-	# A member machine hands over its crest cosignature on the same peer rail:
-	# the route requires and verifies the machine's signature itself.
-	return 1 if $path eq '/manager/crest/cosign';
-	# The embedded devices authenticate themselves with the rotated Now Me
-	# pair; they are not browsers and must keep their rail. /device/ws is the
-	# output bus the same boards hold open (its route runs embedded_authorizer,
-	# exactly like /watch); without it the app gate answered the socket with the
-	# app-required page, so the Pico saw a 200 instead of a 101 and never
-	# attached.
-	return 1 if $path =~ m{^/(?:watch|teletype|embedded|device)(?:/|$)};
-	return 0;
+	return JawnOS::AuthPolicy::app_public($path) ? 1 : 0;
 }
 
 sub app_session_ok {
@@ -480,6 +384,12 @@ sub app_peer_ok {
 	# peer looks unknown and every signed request is refused.
 	my $want = $pub;
 	$want =~ s/\s+//g;
+	# The common case is a stored key byte-identical to the offered one. Ask the
+	# indexed column first (app_schema_ensure adds the index); the normalized
+	# scan below remains the fallback for a key file and a row copied by an older
+	# sync that wrap the same PEM differently.
+	my $rm_direct = eval { &subs::db_query('select * from remote_machines where pubkey = ? limit 1', $pub)->hashes->[0] };
+	return &subs::peer_verify($c, $rm_direct) ? 1 : 0 if $rm_direct;
 	my $rows = eval { &subs::db_select('remote_machines')->hashes } || [];
 	# The key names the caller, so match it on the roster - including the
 	# machines a trusted peer's hub listed in its `mirrors` blob. A machine that
@@ -592,6 +502,10 @@ sub app_schema_ensure {
 		server_time VARCHAR(25),
 		ost VARCHAR(25))') };
 	eval { &subs::db_query('create index if not exists usage_sessions_started on usage_sessions(started_at)') };
+	# app_peer_ok matches an offered peer key against the roster on every signed
+	# request. The exact-key probe it makes first can use this index; the
+	# whitespace-normalized scan stays as the fallback for wrapped PEMs.
+	eval { &subs::db_query('create index if not exists idx_remote_machines_pubkey on remote_machines(pubkey)') };
 	# Pen's own message store. Created here as well as in schema.sql so an
 	# existing house gains it on the next start, and its old mailbox rows move
 	# over once; the copy is idempotent and the source is cleared only after

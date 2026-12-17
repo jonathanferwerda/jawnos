@@ -41,6 +41,8 @@ use SQL::Abstract;
 use Mojo::SQLite;
 use Mojo::IOLoop;
 
+use JawnOS::AuthPolicy ();
+
 use Mojolicious::Sessions;
 use Mojo::Server::Daemon;
 use Mojolicious::Renderer;
@@ -421,7 +423,9 @@ sub authentication_passer($c) {
 	# admit the request, and the full pass below would otherwise read the same
 	# two rows again to reach the same answer.
 	my $principal_active;
-	my $padlock_rows;
+	# The padlock settings the fast path may read; the full pass below reuses
+	# them rather than paying for the same two rows twice.
+	my $pres_settings;
 
 	# A session that was approved and is now refused is the one event worth a
 	# line: it is the lapse the refresh probe cannot see, because the Gate is a
@@ -473,21 +477,34 @@ sub authentication_passer($c) {
 	# (5.1s), so a screen that has gone quiet always takes the full pass below.
 	my $gate_fresh = ($authentication eq 'approved' && $c->session('server_time') > $server_time - 5100) ? 1 : 0;
 	if ($gate_fresh && &subs::session_gate_memo_fresh($session_gate_fast_memo{$gate_memo_key}, $server_time, 5000)) {
-		$c->session('server_time' => $server_time);
+		$c->session('server_time' => $server_time)
+			if &JawnOS::AuthPolicy::session_stamp_due($c->session('server_time'), $server_time);
 		my $warranty_now = $c->session('warranty');
 		my $warranty_next = &subs::session_warranty_slide($warranty_now, $c->session('warranty_span'), $server_time);
 		$c->session('warranty' => $warranty_next)
-			if defined $warranty_next && (!defined $warranty_now || $warranty_next != $warranty_now);
+			if defined $warranty_next && &JawnOS::AuthPolicy::session_value_changed($warranty_now, $warranty_next);
 		return $authentication;
 	}
 	elsif ($authentication eq 'approved' && $c->session('server_time') > $server_time - 5100
 		&& ($principal_active = &subs::session_principal_active($person_uuid, $device_uuid))
-		&& !(($padlock_rows = &subs::db_query('select * from security where level = ?', 'padlock')->hashes)->[0])) {
-		# This path still reads the padlock row; the memo above is the one place
-		# a padlock can be up to five seconds behind. It re-checks at least every
-		# five seconds, so a locked screen that keeps a request in flight is no
-		# longer let through forever ("I locked it and still have full access").
-		$c->session('server_time' => $server_time);
+		&& do {
+			# Read the padlock settings here, once: the full pass would read the
+			# same two rows. With no 'general' context no house lock can be up, so
+			# the security row need not be read at all.
+			$pres_settings = &subs::settings_grabber({ app => '__president', settings => [ 'padlock_contexts', 'pl_time' ], benign => 1 });
+			my $contexts = eval { decode_json $pres_settings->{'padlock_contexts'} } || [];
+			!(&JawnOS::AuthPolicy::padlock_contexts_general($contexts)
+				&& &JawnOS::AuthPolicy::padlock_row_cache_fetch($server_time, sub {
+					return &subs::db_query('select * from security where level = ?', 'padlock')->hashes->[0];
+				}))
+		}) {
+		# This path still consults the padlock row (through the worker's bounded
+		# cache); the memo above is the one place a padlock can be up to five
+		# seconds behind. It re-checks at least every five seconds, so a locked
+		# screen that keeps a request in flight is no longer let through forever
+		# ("I locked it and still have full access").
+		$c->session('server_time' => $server_time)
+			if &JawnOS::AuthPolicy::session_stamp_due($c->session('server_time'), $server_time);
 		# A session in use earns a fresh warranty: the span it was minted with
 		# moves the deadline forward on every request, so an active tab never
 		# lapses under the person. A session minted before spans were stored has
@@ -495,11 +512,12 @@ sub authentication_passer($c) {
 		my $warranty_now = $c->session('warranty');
 		my $warranty_next = &subs::session_warranty_slide($warranty_now, $c->session('warranty_span'), $server_time);
 		$c->session('warranty' => $warranty_next)
-			if defined $warranty_next && (!defined $warranty_now || $warranty_next != $warranty_now);
+			if defined $warranty_next && &JawnOS::AuthPolicy::session_value_changed($warranty_now, $warranty_next);
 		return $authentication;
 	}
 
-	$c->session('server_time' => $server_time);
+	$c->session('server_time' => $server_time)
+		if &JawnOS::AuthPolicy::session_stamp_due($c->session('server_time'), $server_time);
 	my $dob = $c->session('database');
 	my $name = $c->param('name');
 	my $warranty = $c->session('warranty');
@@ -582,15 +600,20 @@ sub authentication_passer($c) {
 		}
 		# benign: the two values are all this needs, and the uuid ensure that
 		# settings_grabber would otherwise run is a write check that also flushed
-		# the per-request setting memo on every request.
-		my $pres_settings = &subs::settings_grabber({ app => '__president', settings => [ 'padlock_contexts', 'pl_time' ], benign => 1 });
+		# the per-request setting memo on every request. The fast path above may
+		# already have read the same two rows; reuse that answer.
+		$pres_settings ||= &subs::settings_grabber({ app => '__president', settings => [ 'padlock_contexts', 'pl_time' ], benign => 1 });
 		my $padlock_sightings = eval { return decode_json $pres_settings->{'padlock_contexts'} } || [];
 		my $padlock = [];
 		my $padlock_time = $server_time;
 		my $padlock_state;
-		if ( grep { $_ eq 'general' } @{$padlock_sightings} ) {
-			# the fast path may already have read the row; reuse it when it did
-			$padlock = $padlock_rows // &subs::db_query('select * from security where level = ?', 'padlock')->hashes;
+		if ( &JawnOS::AuthPolicy::padlock_contexts_general($padlock_sightings) ) {
+			# the fast path may already have read the row into the worker cache;
+			# otherwise the bounded cache reads it once for this worker.
+			my $padlock_row = &JawnOS::AuthPolicy::padlock_row_cache_fetch($server_time, sub {
+				return &subs::db_query('select * from security where level = ?', 'padlock')->hashes->[0];
+			});
+			$padlock = $padlock_row ? [ $padlock_row ] : [];
 
 			my $activity_timeout = &subs::setting_grabber({ app => 'me', setting => 'activity_timeout' }) || '-2h';
 			$activity_timeout = &subs::time_abbrev_translator($activity_timeout);
@@ -627,7 +650,12 @@ sub authentication_passer($c) {
 				# page, did exactly that on every poll. Answer the gate; do not
 				# re-lock what is already locked.
 				my $already = ($until && $until > $server_time) ? 1 : (&padlock_locked_now($c, $dev, $padlock_state) ? 1 : 0);
-				$did_lock = &lock_session($c) unless $already;
+				unless ($already) {
+					# A lock write changes the state the cache describes; do not let
+					# the next request read a stale row.
+					&JawnOS::AuthPolicy::padlock_row_cache_clear();
+					$did_lock = &lock_session($c);
+				}
 			}
 			# The request that meets the expired timer is the one that locked:
 			# gate it now. lock_session stamps pl_time = now, so re-checking the
@@ -666,7 +694,8 @@ sub authentication_passer($c) {
 				$suds ||= eval { &subs::suds_grabber() };
 				&subs::vault_seed($suds) if $suds;
 				$c->session('suds_id' => &subs::suds_id($suds)) if $suds;
-				$c->session('server_time' => $server_time);
+				$c->session('server_time' => $server_time)
+					if &JawnOS::AuthPolicy::session_stamp_due($c->session('server_time'), $server_time);
 				$authentication = 'approved';
 			}
 			if ($ticket->{'warranty'} <= $server_time || $ticket->{'status'} ne 'active') {
@@ -676,7 +705,8 @@ sub authentication_passer($c) {
 					: 'ticket-warranty';
 			}
 			else {
-				$c->session('warranty' => $ticket->{'warranty'});
+				$c->session('warranty' => $ticket->{'warranty'})
+					if &JawnOS::AuthPolicy::session_value_changed($c->session('warranty'), $ticket->{'warranty'});
 			}
 
 		}
@@ -691,7 +721,7 @@ sub authentication_passer($c) {
 			my $warranty_now = $c->session('warranty');
 			my $warranty_next = &subs::session_warranty_slide($warranty_now, $c->session('warranty_span'), $server_time);
 			$c->session('warranty' => $warranty_next)
-				if defined $warranty_next && (!defined $warranty_now || $warranty_next != $warranty_now);
+				if defined $warranty_next && &JawnOS::AuthPolicy::session_value_changed($warranty_now, $warranty_next);
 		}
 		# Every check above passed for this trust (a device session and a ticket
 		# session reach different branches): the next few seconds can take the
@@ -752,7 +782,8 @@ sub authentication_passer($c) {
 		# surfaces it reaches, and an explicit denial below still refuses.
 		return 'approved' if $peer_call;
 		$c->session('authentication' => 'revoked');
-		$c->session('bti', $c->stash('browser_tab_id'));
+		$c->session('bti', $c->stash('browser_tab_id'))
+			if &JawnOS::AuthPolicy::session_value_changed($c->session('bti'), $c->stash('browser_tab_id'));
 		my $restore_list = [];
 		$c->session('database' => undef);
 		$c->session('suds_id' => undef);
@@ -787,6 +818,7 @@ sub authentication_passer($c) {
 				config => { 'gate' => {'background_colour' => $config->{'gate'}->{'background_colour'} } },
 			);
 		}
+		return $authentication;
 	}
 	return $authentication;
 }

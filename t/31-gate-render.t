@@ -105,18 +105,20 @@ my $hooks = "$FindBin::Bin/../perl/hooks.pl";
 open(my $hf, '<', $hooks) or die "$hooks: $!\n";
 my $hook = <$hf>;
 close $hf;
-like($hook, qr{\$path eq '/manager/configure/remote_upgrade'}, 'the pull-now lever is exempt from the app gate');
-like($hook, qr{\$path eq '/manager/self_deploy'}, 'the deploy lever is exempt from the app gate');
-like($hook, qr{\$path eq '/manager/president'}, 'the peer restart rail is exempt from the app gate');
+# The two lists are one table now; the peer levers are rows in it.
+$hook .= "\n" . read_file("$FindBin::Bin/../lib/JawnOS/AuthPolicy.pm");
+like($hook, qr{'/manager/configure/remote_upgrade'}, 'the pull-now lever is exempt from the app gate');
+like($hook, qr{'/manager/self_deploy'}, 'the deploy lever is exempt from the app gate');
+like($hook, qr{'/manager/president'}, 'the peer restart rail is exempt from the app gate');
 # A remote QA readiness, schedule or reports read carries no cookie on purpose,
 # so the signed rail is its only proof. Missing any of these entries made every
 # machine in the picker answer with the Gate page, which the JSON read reports as
 # "did not answer" even though the machine was up and holding the run.
-like($hook, qr{\$path eq '/manager/configure/qa_device_ready'},
+like($hook, qr{'/manager/configure/qa_device_ready'},
 	'the QA readiness read is exempt from the app gate');
-like($hook, qr{\$path eq '/manager/configure/qa_schedule'},
+like($hook, qr{'/manager/configure/qa_schedule'},
 	'the QA schedule read is exempt from the app gate');
-like($hook, qr{\$path eq '/manager/configure/qa_reports'},
+like($hook, qr{'/manager/configure/qa_reports'},
 	'the QA reports read is exempt from the app gate');
 like($text, qr{GET /manager/configure/qa_device_ready\nsub action_\d+ \{.*?peer_verify}ms,
 	'qa_device_ready peer_verifies the caller');
@@ -130,7 +132,7 @@ like($text, qr{GET /manager/configure/qa_reports.*?sub action_\d+ \{.*?peer_veri
 # or a pinned peer key), so this allowlist must let it reach that check. Missing
 # entries answered the Gate page, which the job reports as "the archive machine
 # answered 200" while the folder never synced (the phone, 2026-11-10).
-like($hook, qr!\$path =~ m\{\^/manager/folders/cloud/\(\?:space\|probe\|receive\|discard\|register\|unregister\|delete\)\$\}!,
+like($hook, qr!\^/manager/folders/cloud/\(\?:space\|probe\|receive\|discard\|register\|unregister\|delete\)\$!,
 	'the CloudSync peer routes are exempt from the login gate');
 like($hook, qr!/manager/folders/archive/\(\?:probe\|receive\|locate\|discard\|!,
 	'a peer archive discard is exempt from the login gate too');
@@ -143,7 +145,7 @@ for my $cloud (qw(space probe receive discard register unregister delete)) {
 # universal.js is an index plus public/js/universal/ parts; the gate and the
 # public layouts load them with no session, so the whole folder must pass the
 # allowlist or the login gate eats the script.
-like($hook, qr!\$path =~ m\{\^/js/universal/\}!,
+like($hook, qr!\^/js/universal/!,
 	'the universal.js parts are exempt from the app gate');
 
 # And the route really does verify the caller before it pulls and restarts.

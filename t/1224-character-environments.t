@@ -280,7 +280,7 @@ for my $layout (qw(templates/layouts/manager.html.ep templates/layouts/locked.ht
 	my $ss_at  = index($text, '/js/screensaver.js');
 	ok($env_at >= 0 && $ss_at > $env_at, "$layout loads the environments before the screensaver");
 }
-like(read_file("$root/perl/hooks.pl"), qr{path eq '/js/character_environments\.js'},
+like(read_file("$root/lib/JawnOS/AuthPolicy.pm"), qr{'/js/character_environments\.js'},
 	'the locked page may fetch the environments with no session, like the screensaver');
 
 # --- the help and the authoring doc say the same ------------------------------

@@ -9,10 +9,11 @@ use strict;
 use warnings;
 
 use FindBin;
-use lib "$FindBin::Bin/lib", "t/lib";
+use lib "$FindBin::Bin/lib", "t/lib", "$FindBin::Bin/../lib";
 use Test::More;
 use File::Slurp qw(read_file);
 use RepoSource;
+use JawnOS::AuthPolicy;
 
 my $root = repo_root();
 my $src  = scalar read_file("$root/lib/JawnOS/Manager/Part30.pm");
@@ -40,6 +41,6 @@ SKIP: {
 # --- the session gate has its own exemption list ---------------------------
 # app_public_path only turns off the APP gate; a second list in hooks.pl decides
 # whether authentication_passer (which renders the Gate page) runs at all.
-like($hooks, qr/\$path eq '\/device\/ws'/, 'the session gate exempts /device/ws');
+like(read_file("$root/lib/JawnOS/AuthPolicy.pm"), qr{'/device/ws'}, 'the session gate exempts /device/ws');
 
 done_testing();

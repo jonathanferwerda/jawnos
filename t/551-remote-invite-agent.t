@@ -128,11 +128,11 @@ like($remote_viewer, qr/R\.live = true;[\s\S]{0,400}revokePass\(\)/, 'the agent 
 
 
 # ------------------------------------------------------------- the two gates
-my $public = slurp('lib/JawnOS/Manager/Part30.pm');
-like($public, qr{return 1 if \$path =~ m\{\^/invite\(\?:/\|\$\)\}}, 'the app gate exempts /invite in app_public_path');
+my $public = slurp('lib/JawnOS/AuthPolicy.pm');
+like($public, qr{\^/invite\(\?:/\|\$\)}, 'the app gate exempts /invite in the shared table');
 
 my $hooks = slurp('perl/hooks.pl');
-like($hooks, qr{\$path =~ m\{\^/invite\(\?:/\|\$\)\} \|\|}, 'the login gate steps aside for /invite');
+like($public, qr{\^/invite\(\?:/\|\$\)}, 'the login gate steps aside for /invite');
 like($hooks, qr{\$path !~ m\{\^/invite\(\?:/\|\$\)\} &&}, 'the locker gate lets an invite through too');
 
 # ----------------------------------------------------------------- the viewer

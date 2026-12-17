@@ -22,7 +22,7 @@ my $dev    = $read->('lib/JawnOS/Domain/Devicews.pm');
 my $loader = $read->('lib/JawnOS/Domain/Loader.pm');
 my $routes = $read->('lib/JawnOS/Routes/manager_ws.pm');
 my $ctl    = $read->('lib/JawnOS/Controller/manager_ws.pm');
-my $hooks  = $read->('perl/hooks.pl');
+my $hooks  = $read->('perl/hooks.pl') . "\n" . $read->('lib/JawnOS/AuthPolicy.pm');
 
 # --- the relay itself -----------------------------------------------------
 like($dev, qr/sub device_ws_send_local \{/, 'the local socket write is its own helper');
@@ -40,7 +40,7 @@ like($ctl, qr/sub action_47101 \{.*?&app_peer_ok\(\$c\)/s,
 	'the route requires a signed peer');
 like($ctl, qr/&subs::device_ws_write_frame\(\$chip_id, \$frame\)/,
 	'the route writes through the worker that holds the socket');
-like($hooks, qr{\$path eq '/manager/device_ws'}, 'the session gate exempts the relay');
+like($hooks, qr{'/manager/device_ws'}, 'the session gate exempts the relay');
 
 # --- the lazy map names the new domain subs ------------------------------
 like($loader, qr/device_ws_send_local device_ws_peer_relay/,

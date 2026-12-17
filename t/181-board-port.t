@@ -64,7 +64,7 @@ unlike($say, qr/PeerPort => 3000/, 'the board port is no longer hardcoded');
 
 # --- the peer login dials the peer's own door --------------------------------
 
-like($hooks, qr/\$path eq '\/sesh_check'/, '/sesh_check is a public path on every listener');
+like(read_file("$root/lib/JawnOS/AuthPolicy.pm"), qr{'/sesh_check'}, '/sesh_check is a public path on every listener');
 like($app, qr/JawnOS::Routes->register\(\$self, \$r\)/,
 	'every listener registers the same route table');
 

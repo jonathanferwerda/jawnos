@@ -83,7 +83,9 @@ subs::preload($_) for qw(db_query);
 	like $subs, qr/sub session_open_near/, 'the open-near selector lives in the core';
 	like $subs, qr/sub session_twin_rows/, 'so does the twin selector';
 	my $hooks = $read->("$root/perl/hooks.pl");
-	like $hooks, qr{\$path eq '/manager/sync_tombstones'}, 'the deletion route is gate-exempt for a signed peer';
+	# the allowlist moved into one table beside the app gate
+	my $gate_policy = $hooks . $read->("$root/lib/JawnOS/AuthPolicy.pm");
+	like $gate_policy, qr{'/manager/sync_tombstones'}, 'the deletion route is gate-exempt for a signed peer';
 }
 
 done_testing();

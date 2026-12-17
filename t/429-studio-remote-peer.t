@@ -16,7 +16,7 @@ use File::Slurp qw(read_file);
 
 my $root       = "$FindBin::Bin/..";
 my $controller = read_file("$root/lib/JawnOS/Controller/manager_misc9.pm");
-my $hooks      = read_file("$root/perl/hooks.pl");
+my $hooks      = read_file("$root/perl/hooks.pl") . "\n" . read_file("$root/lib/JawnOS/AuthPolicy.pm");
 
 # --- the five relayed routes reach their own check --------------------------
 for my $path (qw(
@@ -26,7 +26,7 @@ for my $path (qw(
 	/manager/studio/remote_device
 	/manager/studio/monitor_stream
 )) {
-	like($hooks, qr/\$path eq '\Q$path\E'/,
+	like($hooks, qr{'\Q$path\E'},
 		"hooks.pl lets the login gate step aside for $path");
 }
 
@@ -55,11 +55,11 @@ for my $action (qw(action_44040 action_44041 action_44042 action_44043 action_44
 }
 
 # --- publish and the local picker are not exempt ----------------------------
-unlike($hooks, qr{\$path eq '/manager/studio/remote_publish'},
+unlike($hooks, qr{'/manager/studio/remote_publish'},
 	'a relayed publish is never exempt (the route refuses it anyway)');
-unlike($hooks, qr{\$path eq '/manager/studio/remote_machines'},
+unlike($hooks, qr{'/manager/studio/remote_machines'},
 	'the local machine picker is not on the peer rail');
-unlike($hooks, qr{\$path eq '/manager/studio/remote_target'},
+unlike($hooks, qr{'/manager/studio/remote_target'},
 	'nor is choosing a target');
 
 done_testing();

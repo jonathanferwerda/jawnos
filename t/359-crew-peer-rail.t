@@ -13,10 +13,11 @@ use strict;
 use warnings;
 
 use FindBin;
-use lib "$FindBin::Bin/lib", "t/lib";
+use lib "$FindBin::Bin/lib", "t/lib", "$FindBin::Bin/../lib";
 use Test::More;
 use File::Slurp qw(read_file);
 use RepoSource;
+use JawnOS::AuthPolicy;
 
 my $root = repo_root();
 my $src  = scalar read_file("$root/lib/JawnOS/Manager/Part30.pm");
@@ -46,9 +47,9 @@ SKIP: {
 # app_public_path only turns off the APP gate; the second list in hooks.pl
 # decides whether authentication_passer (which renders the Gate page) runs at
 # all. Both are required, or a peer carrying no cookie still gets the Gate page.
-like($hooks, qr/\$path eq '\/manager\/crew\/state'/, 'the session gate exempts the Crew state read');
-like($hooks, qr/\$path eq '\/manager\/crew\/job'/,   'the session gate exempts the Crew job dispatch');
-unlike($hooks, qr/\$path eq '\/manager\/crew\/advertise'/,
+like(read_file("$root/lib/JawnOS/AuthPolicy.pm"), qr{'/manager/crew/state'}, 'the session gate exempts the Crew state read');
+like(read_file("$root/lib/JawnOS/AuthPolicy.pm"), qr{'/manager/crew/job'},   'the session gate exempts the Crew job dispatch');
+unlike(read_file("$root/lib/JawnOS/AuthPolicy.pm"), qr{'/manager/crew/advertise'},
 	'the browser Advertise Now button is not exempt from the session gate');
 
 # --- the route proves the caller itself --------------------------------------

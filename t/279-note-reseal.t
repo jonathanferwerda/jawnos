@@ -333,7 +333,7 @@ like(read_file("$root/scripts/note_reseal.pl"), qr/--picture-file/,
 	'the script can rebuild the picture-plus-numerics key');
 like(read_file("$root/scripts/note_reseal.pl"), qr/--password-file/,
 	'from a password file, never argv');
-like(read_file("$root/perl/hooks.pl"), qr{/manager/legacy_keys},
+like(read_file("$root/lib/JawnOS/AuthPolicy.pm"), qr{/manager/legacy_keys},
 	'the peer key route is exempt from the session gate');
 
 # --- the rest of the note-shaped data --------------------------------------

@@ -191,8 +191,8 @@ like($games_domain, qr/sub game_house_merge/, 'and the merged answer in another'
 # The app gate answers a sessionless request with the Gate page. A peer reading
 # a shelf, or asking for one game, has no session on the machine that holds it,
 # and the catalogue read that page as a peer with no games.
-my $hooks = read_file("$root/perl/hooks.pl");
-like($hooks, qr{\$path eq '/manager/games/peer_library'}, 'the gate steps aside for the catalogue');
-like($hooks, qr{\$path eq '/manager/games/serve'}, 'and for one game');
+my $hooks = read_file("$root/perl/hooks.pl") . "\n" . read_file("$root/lib/JawnOS/AuthPolicy.pm");
+like($hooks, qr{'/manager/games/peer_library'}, 'the gate steps aside for the catalogue');
+like($hooks, qr{'/manager/games/serve'}, 'and for one game');
 
 done_testing();

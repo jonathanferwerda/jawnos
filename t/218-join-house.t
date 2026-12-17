@@ -71,9 +71,9 @@ like($js, qr{/manager/configure/join_request}, 'the panel posts the join request
 like($js, qr{/manager/configure/join_accept}, 'the panel posts the acceptance');
 like($help, qr/Join a house, at the top of the Dev panel/, 'the Guide explains the card');
 like($help, qr/templates\/configure\/device_lister\/join_house\.html\.ep/, 'the Guide claims the new partial');
-like(read_file("$root/lib/JawnOS/Manager/Part30.pm"), qr{return 1 if \$path eq '/manager/configure/join_request';},
+like(read_file("$root/lib/JawnOS/AuthPolicy.pm"), qr{'/manager/configure/join_request'},
 	'the stranger rail is carved out of the app gate for the pending request only');
-like(read_file("$root/perl/hooks.pl"), qr{\$path eq '/manager/configure/join_request'},
+like(read_file("$root/lib/JawnOS/AuthPolicy.pm"), qr{'/manager/configure/join_request'},
 	'the session gate steps aside so a machine with no session can hand over its request');
 
 done_testing();

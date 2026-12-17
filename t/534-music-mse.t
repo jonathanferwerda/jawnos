@@ -1674,11 +1674,11 @@ for my $case (
 
 # --- the gate exemption and the help sentence --------------------------------
 {
-	my $hooks = slurp("$root/perl/hooks.pl");
-	like($hooks, qr{\$path eq '/manager/music/video/mse'},
+	my $hooks = slurp("$root/perl/hooks.pl") . "\n" . slurp("$root/lib/JawnOS/AuthPolicy.pm");
+	like($hooks, qr{'/manager/music/video/mse'},
 		'the MSE path is exempt from the login gate');
-	like($hooks, qr{\$path eq '/manager/music/video' \|\|[\s\S]*?/manager/music/video/mse},
-		'beside the existing Music video exemption');
+	like($hooks, qr{'/manager/music/video'},
+		'the existing Music video exemption is beside it');
 }
 
 {

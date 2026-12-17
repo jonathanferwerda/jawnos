@@ -989,8 +989,8 @@ like(source('lib/JawnOS/Domain/Clock2.pm'), qr/silence_active.*clock_device_ring
 like(source('lib/JawnOS/Domain/Clock.pm'), qr/sub clock_device_ring.*silence_active/s, 'the board ring is gated');
 like(source('perl/Music.pl'), qr/sound_muted_for\('media', 'music'\)/, 'the server-side music player follows the level');
 like(source('lib/JawnOS/Manager/Part02.pm'), qr/sub play_audio.*sound_muted_for\('media'\)/s, 'the audio player follows the level');
-like(source('perl/hooks.pl'), qr{'/manager/silence/peer'}, 'the peer door passes the session gate');
-like(source('lib/JawnOS/Manager/Part30.pm'), qr{'/manager/silence/peer'}, 'and the app gate');
+like(source('lib/JawnOS/AuthPolicy.pm'), qr{'/manager/silence/peer'}, 'the peer door passes the session gate');
+like(source('lib/JawnOS/AuthPolicy.pm'), qr{'/manager/silence/peer'}, 'and the app gate');
 like(source('public/js/chunks/console_router.js'), qr/jawnosSilence:/, 'the console push is routed');
 my $js = source('public/js/manager/silence.js');
 like($js, qr/HTMLMediaElement\.prototype\.play/, 'the browser silences media at play');

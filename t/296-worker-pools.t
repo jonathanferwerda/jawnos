@@ -271,8 +271,8 @@ like( $ctl, qr/if \(length \$control \|\| length \$setting\) \{/, 'the door appl
 my $routes = read_file("$root/lib/JawnOS/Routes/manager_configure4.pm");
 like( $routes, qr{\[19422, 'post', '/manager/configure/utility_controller/peer', 'action_19422'\]}, 'the peer door has its route row' );
 
-my $gate_hooks = read_file("$root/perl/hooks.pl");
-like( $gate_hooks, qr{\$path eq '/manager/configure/utility_controller/peer'}, 'and the gate steps aside so a peer with no session reaches it' );
+my $gate_hooks = read_file("$root/perl/hooks.pl") . "\n" . read_file("$root/lib/JawnOS/AuthPolicy.pm");
+like( $gate_hooks, qr{'/manager/configure/utility_controller/peer'}, 'and the gate steps aside so a peer with no session reaches it' );
 
 # ---- storing one machine's pools -------------------------------------------
 # utility_pools_apply is the one path the editor and the peer door share, so a

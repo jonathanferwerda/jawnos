@@ -344,7 +344,7 @@ like(read_file(root() . '/lib/JawnOS/Routes/manager_phone.pm'), qr{/manager/phon
 	'the greeting peer route exists');
 like($list, qr{/manager/security/gate_peer}, 'the list names the gate peer');
 like($list, qr{/manager/phone/greeting_peer}, 'the list names the greeting peer');
-foreach my $file (qw(perl/hooks.pl lib/JawnOS/Manager/Part30.pm lib/JawnOS/Manager/Part31.pm)) {
+foreach my $file (qw(lib/JawnOS/AuthPolicy.pm lib/JawnOS/Manager/Part31.pm)) {
 	my $src = read_file(root() . '/' . $file);
 	like($src, qr{/manager/relay/hold}, "$file admits the hold route");
 	like($src, qr{/manager/security/gate_peer}, "$file admits the gate peer");
