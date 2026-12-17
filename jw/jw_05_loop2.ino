@@ -236,7 +236,7 @@ void loop2(void * pvParameters) {
             // The same reading /device_query answers with, so a watch whose WiFi
             // is asleep still appears in the levels view.
             int bp = (int)watch.getBatteryPercent();
-            int bmv = (int)(watch.getBattVoltage() * 1000);
+            int bmv = (int)watch.getBattVoltage();   // millivolts already
             JSONVar reply;
             reply["type"] = "battery";
             reply["chip_id"] = chip_id_maker();

@@ -29,7 +29,7 @@
 static void nap_log_write(const char *event) {
   struct tm t = {};
   watch.rtc.getDateTime(&t);
-  int mv = (int)(watch.getBattVoltage() * 1000.0f);
+  int mv = (int)watch.getBattVoltage();   // millivolts already, not volts
   int pct = (int)watch.getBatteryPercent();
   bool vbus = watch.isUsbIn();
   char line[96];

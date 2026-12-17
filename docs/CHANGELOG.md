@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-17
 
+- v0.1.6314 - watch: report battery_mv in millivolts, as the house reads it
 - v0.1.6313 - overlay: hand the greeting pools to the native window
 - v0.1.6312 - webui: the clock builds one Intl formatter per zone, not one per second
 - v0.1.6311 - device: per-app Guide rows for Health Connect, OCR, NFC badge, USB, UWB, VoIP, live updates and playback capture

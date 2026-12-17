@@ -390,7 +390,10 @@ void jawn_setup() {
     // house's levels view show the watch beside the machines, not just on it.
     int bp = (int)watch.getBatteryPercent();
     g["battery"] = bp;
-    g["battery_mv"] = (int)(watch.getBattVoltage() * 1000);
+    // getBattVoltage() already returns millivolts (XPowersLib reads the ADC into
+    // a uint16_t); the house divides this by 1000 for display, so multiplying it
+    // here reported 4,248,000 mV.
+    g["battery_mv"] = (int)watch.getBattVoltage();
     g["battery_status"] = watch.isCharging() ? (bp >= 100 ? "full" : "charging") : "discharging";
     // The radio and receiver settings, so the panel can show what the watch is
     // actually doing (a stale config.json is visible here, not just in the UI).

@@ -1,4 +1,4 @@
-# tests-for: jw/jw_06_net_face.ino jw/jw_13_serial_lowpower.ino jw/jw_01_globals.ino jw/jw_03_setup.ino jw/jw_19_nap_journal.ino
+# tests-for: jw/jw_06_net_face.ino jw/jw_13_serial_lowpower.ino jw/jw_01_globals.ino jw/jw_03_setup.ino jw/jw_05_loop2.ino jw/jw_19_nap_journal.ino
 # covers:    The SX1262 used to listen through the whole light sleep. The nap
 #            arms only PMU_INT and the timer, so no packet can wake the chip
 #            (DIO1 is a plain GPIO and only gets a normal interrupt), yet the
@@ -31,6 +31,7 @@ my $jw_doze  = read_file("$root/jw/jw_11_configure.ino");
 my $jw_bench = read_file("$root/jw/jw_17_lora_bench.ino");
 my $jw_jour  = read_file("$root/jw/jw_19_nap_journal.ino");
 my $jw_setup = read_file("$root/jw/jw_03_setup.ino");
+my $jw_loop2 = read_file("$root/jw/jw_05_loop2.ino");
 
 # --- the park uses RadioLib's low-current state, gated like every radio path --
 my ($park) = $jw_net =~ /(static void radio_park_for_nap\(\).*?\n\})/s;
@@ -148,5 +149,15 @@ like($jw_sleep, qr/nap_log_clear\(\);/, '"nap clear" starts a run from an empty 
 like($jw_sleep, qr/else if \(line == "dump"\) \{/, '"dump" prints the CSV over USB');
 like($jw_jour, qr/while \(\(n = f\.read\(\(uint8_t \*\)buf, sizeof\(buf\)\)\) > 0\)/,
 	'which copies the file in blocks rather than a byte per CDC write');
+
+# --- the battery figure is millivolts, not volts -----------------------------
+# getBattVoltage() already returns mV (XPowersLib reads the ADC into a uint16_t),
+# and the house divides the figure by 1000 to show it. Multiplying it here is
+# what made the embedded page read "4248.00 V" and what the journal must not
+# copy: the run's whole point is the millivolts.
+unlike($jw_setup, qr/getBattVoltage\(\) \* 1000/, 'the state reports the PMU value as it comes');
+unlike($jw_loop2, qr/getBattVoltage\(\) \* 1000/, 'the battery reply does too');
+unlike($jw_jour, qr/getBattVoltage\(\) \* 1000/, 'and the journal writes millivolts');
+like($jw_jour, qr/int mv = \(int\)watch\.getBattVoltage\(\);/, 'read once, unmultiplied');
 
 done_testing();
