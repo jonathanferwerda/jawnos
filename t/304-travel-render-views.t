@@ -208,7 +208,10 @@ like( $three_text, qr/THREE/, 'and defines the THREE global' );
 # ---- no third-party script origin is admitted for a bonus view -----------
 my $jawnos = read_file("$root/lib/JawnOS.pm");
 unlike( $jawnos, qr/cdn\.jsdelivr\.net/, 'the policy still names no third-party script or style origin' );
-like( $jawnos, qr/"script-src 'self' 'unsafe-inline' 'unsafe-eval' blob:"/, 'script-src admits Cesium\'s same-origin blob as well' );
+like( $jawnos, qr/"script-src 'self'"/, 'script-src is built from the same-origin base' );
+like( $jawnos, qr/'nonce-\$token'/, 'and admits the session nonce' );
+unlike( $jawnos, qr/script-src[^"\n]*unsafe-inline/, 'without admitting inline script' );
+like( $jawnos, qr/" 'unsafe-eval' blob:"/, 'while keeping Cesium\'s same-origin blob and eval' );
 # Cesium 1.120 builds every worker as a blob: module importing its same-origin
 # Workers/<name>.js, and the worker then loads its own code from a blob too. The
 # policy had neither directive, so script-src governed the blobs and refused

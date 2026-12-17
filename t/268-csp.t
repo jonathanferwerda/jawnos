@@ -1,10 +1,10 @@
 # tests-for: lib/JawnOS.pm perl/hooks.pl templates/
-# covers:    Every HTML page carries one conservative Content-Security-Policy,
-#           set centrally after dispatch, and a report-only sibling that names
-#           the response's nonce. The exact enforced directive list, that a page
-#           response gets it, that JSON and media do not, that a route's own
-#           policy is never overwritten. Every executable inline <script> in the
-#           templates asks for the per-response nonce; a data block does not.
+# covers:    Every HTML page carries one enforced Content-Security-Policy,
+#           set centrally after dispatch, whose script-src names the session
+#           nonce and no longer allows inline script. The exact directive list,
+#           that a page response gets it, that JSON and media do not, that a
+#           route's own policy is never overwritten. Every executable inline
+#           <script> in the templates asks for the nonce; a data block does not.
 #           Also worker-src and script-src: the blob module Cesium draws the
 #           globe's workers from, and the blob it then loads its own code from,
 #           are admitted while no third-party origin is. Also HSTS: one max-age
@@ -27,7 +27,7 @@ sub source { return read_file(root() . '/' . $_[0]) }
 
 my $EXPECTED = join('; ',
 	"default-src 'self'",
-	"script-src 'self' 'unsafe-inline' 'unsafe-eval' blob:",
+	"script-src 'self' 'nonce-abc' 'unsafe-eval' blob:",
 	"worker-src 'self' blob:",
 	"style-src 'self' 'unsafe-inline'",
 	"img-src 'self' data: blob: https:",
@@ -42,52 +42,54 @@ my $EXPECTED = join('; ',
 );
 
 # --- the policy is exactly the reviewed list --------------------------------
-is(JawnOS::content_security_policy(), $EXPECTED,
+is(JawnOS::content_security_policy('abc'), $EXPECTED,
 	'the policy is the reviewed directive list, in order');
-like(JawnOS::content_security_policy(), qr{(?:^|; )worker-src 'self' blob:(?:;|$)},
+like(JawnOS::content_security_policy('abc'), qr{(?:^|; )script-src 'self' 'nonce-abc' 'unsafe-eval' blob:(?:;|$)},
+	'script-src admits the nonce and nothing inline');
+unlike(JawnOS::content_security_policy('abc'), qr/script-src[^;]*'unsafe-inline'/,
+	'the enforced value no longer allows inline script');
+like(JawnOS::content_security_policy('abc'), qr{(?:^|; )worker-src 'self' blob:(?:;|$)},
 	'Cesium\'s same-origin blob worker is admitted');
-unlike(JawnOS::content_security_policy(), qr/worker-src[^;]*https?:/,
+unlike(JawnOS::content_security_policy('abc'), qr/worker-src[^;]*https?:/,
 	'and no third-party worker origin is');
-like(JawnOS::content_security_policy(), qr{(?:^|; )script-src [^;]*\bblob:(?:;|$)},
+like(JawnOS::content_security_policy('abc'), qr{(?:^|; )script-src [^;]*\bblob:(?:;|$)},
 	'and the blob its worker loads its own code from is owned by the same policy');
-unlike(JawnOS::content_security_policy(), qr/script-src[^;]*https?:/,
+unlike(JawnOS::content_security_policy('abc'), qr/script-src[^;]*https?:/,
 	'without admitting a third-party script origin');
-is(JawnOS::content_security_policy(), JawnOS::content_security_policy(),
-	'and does not change between calls');
+is(JawnOS::content_security_policy('abc'), JawnOS::content_security_policy('abc'),
+	'and does not change between calls with the same nonce');
+my $without = JawnOS::content_security_policy();
+unlike($without, qr/'nonce-/, 'no nonce source when the caller gives none');
+unlike($without, qr/script-src[^;]*'unsafe-inline'/, 'and still no inline script');
 
 # --- a page gets it, other responses do not ---------------------------------
 my $page = Mojo::Headers->new;
 $page->content_type('text/html;charset=UTF-8');
-is(JawnOS::apply_csp($page, '/manager'), 1, 'an HTML page response takes the policy');
+is(JawnOS::apply_csp($page, '/manager', 'abc'), 1, 'an HTML page response takes the policy');
 is($page->header('Content-Security-Policy'), $EXPECTED,
 	'and carries the exact header value');
-my $report_only = $page->header('Content-Security-Policy-Report-Only') // '';
-like($report_only, qr{(?:^|; )script-src 'self' 'unsafe-eval' blob:(?:;|$)},
-	'a page also carries the report-only value, without a nonce when none was asked for');
-unlike($report_only, qr/script-src[^;]*'unsafe-inline'/,
-	'and that value would refuse an inline script');
-unlike($report_only, qr/'nonce-/, 'with no nonce source when the response has none');
+is($page->header('Content-Security-Policy-Report-Only'), undef,
+	'and no report-only sibling is sent once the value is enforced');
 
-# --- the report-only value names this response's nonce ---------------------
+# --- the enforced value names the session nonce -----------------------------
 my $nonce = JawnOS::csp_nonce_value();
 like($nonce, qr/\A[0-9a-f]{36}\z/, 'a nonce is 18 bytes of hex');
 isnt($nonce, JawnOS::csp_nonce_value(), 'a fresh one is minted per call');
-my $strict = JawnOS::content_security_policy_report_only($nonce);
-like($strict, qr{(?:^|; )script-src 'self' 'nonce-\Q$nonce\E' 'unsafe-eval' blob:(?:;|$)},
-	'the report-only value names the nonce the templates use');
-unlike($strict, qr/script-src[^;]*'unsafe-inline'/, 'and drops unsafe-inline for script');
-unlike(JawnOS::content_security_policy(), qr/'nonce-/, 'the enforced value has no nonce yet');
-like($strict, qr{(?:^|; )style-src 'self' 'unsafe-inline'(?:;|$)},
+my $policy = JawnOS::content_security_policy($nonce);
+like($policy, qr{(?:^|; )script-src 'self' 'nonce-\Q$nonce\E' 'unsafe-eval' blob:(?:;|$)},
+	'the enforced value names the nonce the templates use');
+unlike($policy, qr/script-src[^;]*'unsafe-inline'/, 'and drops unsafe-inline for script');
+like($policy, qr{(?:^|; )style-src 'self' 'unsafe-inline'(?:;|$)},
 	'the style line stays as it is; it is out of scope');
 
 my $nonced = Mojo::Headers->new;
 $nonced->content_type('text/html;charset=UTF-8');
 is(JawnOS::apply_csp($nonced, '/manager', $nonce), 1,
-	'a page with a nonced inline script takes both headers');
-is($nonced->header('Content-Security-Policy'), $EXPECTED,
-	'the enforced value is still the conservative list');
-like($nonced->header('Content-Security-Policy-Report-Only'), qr/'nonce-\Q$nonce\E'/,
-	'and the report-only value names the response nonce');
+	'a page with a nonced inline script takes the policy');
+is($nonced->header('Content-Security-Policy'), $policy,
+	'and the header names the response nonce');
+is($nonced->header('Content-Security-Policy-Report-Only'), undef,
+	'with no report-only sibling');
 
 # --- the helper keeps one nonce per response --------------------------------
 # The value itself is the OS-backed one above; the request wiring is a package
@@ -137,6 +139,8 @@ is(JawnOS::apply_csp($own_report, '/manager', 'abc'), 1,
 	'a report-only value of a route does not block the enforced one');
 is($own_report->header('Content-Security-Policy-Report-Only'), "script-src 'none'",
 	'and the route value is unchanged');
+like($own_report->header('Content-Security-Policy'), qr/'nonce-abc'/,
+	'while the enforced value names the nonce');
 
 # --- HSTS: secure requests only ---------------------------------------------
 is(JawnOS::strict_transport_security(), 'max-age=31536000',
@@ -185,12 +189,11 @@ my @writers = grep {
 is(scalar @writers, 0, 'no route sets the header by hand');
 
 # --- the honesty the comment promises ---------------------------------------
-like($hooks, qr/unsafe-inline/, 'the hook comment names the inline weakness');
+like($hooks, qr/nonce/, 'the hook comment names the nonce');
 my $app = source('lib/JawnOS.pm');
-like($app, qr/'unsafe-inline' also leaves an injected inline script executable/,
-	'the policy comment says unsafe-inline still leaves injected script executable');
-like($app, qr/nonce/, 'and names the nonce migration');
-unlike(JawnOS::content_security_policy(), qr/'nonce-/, 'the enforced value has no nonce');
+like($app, qr/nonce/, 'and the policy comment does too');
+unlike(JawnOS::content_security_policy('abc'), qr/script-src[^;]*'unsafe-inline'/,
+	'no inline script is admitted by the enforced value');
 
 # --- every executable inline script asks for the nonce ---------------------
 # A data block (<script type="application/json">) is not script and needs no
@@ -221,7 +224,7 @@ for my $file (sort @inline) {
 }
 cmp_ok($executable, '>=', 70, 'the template tree has the inline scripts this pins')
 	or diag("found $executable");
-is_deeply(\@bare, [], 'every executable inline <script> asks for the per-response nonce')
+is_deeply(\@bare, [], 'every executable inline <script> asks for the session nonce')
 	or diag(join("\n", @bare[0 .. ($#bare > 9 ? 9 : $#bare)]));
 
 # The data blocks are deliberately not nonced; the count keeps this scan from

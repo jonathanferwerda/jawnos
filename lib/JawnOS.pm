@@ -131,20 +131,15 @@ sub asset_version_token {
 	return length $token ? $token : $fallback;
 }
 
-# One Content-Security-Policy for the app's own HTML pages, installed by an
-# after_dispatch hook in perl/hooks.pl. The enforced value stays deliberately
-# conservative: `script-src` still allows inline script and eval, because the
-# templates carry inline script and eval'd fragments. That honesty cuts both
-# ways: 'unsafe-inline' also leaves an injected inline script executable, so
-# this policy blocks exfil directions (object-src, base-uri, frame-ancestors)
-# and external code, not inline XSS.
-#
-# The report-only value next to it is the migration target: the same directives
-# with a per-response nonce on `script-src` and no 'unsafe-inline'. It is sent
-# as Content-Security-Policy-Report-Only on every page we own, so a browser
-# names an inline script the nonce does not cover (or a script a route renders
-# from untrusted markup) without breaking a page. Once real pages are quiet,
-# the enforced value takes that line.
+# One enforced Content-Security-Policy for the app's own HTML pages, installed
+# by an after_dispatch hook in perl/hooks.pl. `script-src` trusts the session
+# nonce and nothing else inline: an inline <script> or an on*= handler that does
+# not name the nonce is refused, so an injected script cannot run. Eval and
+# blob: stay for the app's own fragments and Cesium's workers; `style-src` still
+# allows inline style (out of scope). External script stays same-origin, and
+# 'strict-dynamic' is deliberately not used: 'self' admits the scripts the
+# bundle loads, only inline needs the nonce, and a route that renders untrusted
+# HTML cannot inherit a nonce it did not ask for.
 #
 # The directives mirror the app's real needs: ws:/wss: for the manager socket,
 # https: for peer machines, remote media and the saved-web pages, data:/blob:
@@ -176,14 +171,6 @@ sub _csp_directives {
 }
 
 sub content_security_policy {
-	return join('; ', _csp_directives("script-src 'self' 'unsafe-inline' 'unsafe-eval' blob:"));
-}
-
-# The report-only value: the same list with the nonce on script-src. A page with
-# no inline script has no nonce on the request, and that is right: any inline
-# script on it is then a violation, which is the report we want. Hex is a
-# subset of the CSP base64-value grammar, so it needs no quoting in the header.
-sub content_security_policy_report_only {
 	my ($nonce) = @_;
 	my $script_src = "script-src 'self'";
 	if (defined $nonce && length $nonce) {
@@ -194,9 +181,9 @@ sub content_security_policy_report_only {
 	return join('; ', _csp_directives($script_src));
 }
 
-# A fresh nonce for one response, from the OS where it exists. The fallback is
+# A fresh nonce for one session, from the OS where it exists. The fallback is
 # for a platform with no /dev/urandom: pid, clock and the PRNG stretched through
-# md5. It is weaker, and named as such, but still unique per response.
+# md5. It is weaker, and named as such, but still unique per session.
 sub csp_nonce_value {
 	my $bytes = '';
 	if (open my $fh, '<', '/dev/urandom') {
@@ -214,8 +201,8 @@ sub csp_nonce_value {
 }
 
 # The one helper the templates use is subs::csp_nonce() (Domain/Format.pm); it
-# reads the request value perl/hooks.pl set before dispatch, so every inline
-# script and the report-only header name the same value.
+# reads the session value perl/hooks.pl set before dispatch, so every inline
+# script and the enforced header name the same value.
 
 # Pure: whether this response is one of the app's own HTML pages and so wants
 # the policy. JSON, assets, PDFs and media do not. A route that set its own
@@ -236,19 +223,15 @@ sub csp_applies {
 
 # Set the policy on a response's headers when it belongs there. The hook calls
 # this and nothing else, so the rule can be exercised on a plain Mojo::Headers
-# without starting the tree. The enforced value is unchanged; the report-only
-# value names the response's nonce, when a template asked for one. A route that
-# set its own report-only value keeps it. Returns 1 when it set the header.
+# without starting the tree. The value names the session nonce; a route that
+# set its own policy keeps it. Returns 1 when it set the header.
 sub apply_csp {
 	my ($headers, $path, $nonce) = @_;
 	return 0 unless $headers && $headers->can('content_type');
 	return 0 unless csp_applies(
 		$headers->content_type, $path, $headers->header('Content-Security-Policy')
 	);
-	$headers->header('Content-Security-Policy' => content_security_policy());
-	unless ($headers->header('Content-Security-Policy-Report-Only')) {
-		$headers->header('Content-Security-Policy-Report-Only' => content_security_policy_report_only($nonce));
-	}
+	$headers->header('Content-Security-Policy' => content_security_policy($nonce));
 	return 1;
 }
 
