@@ -73,19 +73,8 @@ sub manager_reset($c) {
 	my $server_time = $c->param('server_time') || &subs::rightNow() || $timestamp;
 	$c->param('server_time' => $server_time);
 	my $type = $c->param('type');
-	# The Calendar app is the maker, not the home of the day. A one-off day typed
-	# there is its own appointment, named after the event, so the timeline and
-	# Upcoming say "Christmas Eve" instead of "Calendar".
-	if (($type // '') eq 'day' && $app eq 'calendar') {
-		my $event_name = $c->param('item') // '';
-		$event_name =~ s/^\s+|\s+$//g;
-		my $event_app = $event_name =~ /\S/ ? &subs::unformat_name($event_name) : '';
-		if (length $event_app) {
-			$app = $event_app;
-			$c->param('app' => $app);
-			$c->param('item' => $event_name);
-		}
-	}
+	# A day is written in the appointment it was pressed in: the Extra group's
+	# event name is the band's label, not a new app.
 	# A remote-helpdesk session is a regular start with subtype=desktop: it runs
 	# the whole start/stop logic (toggle, automation, defaults, stock, duration)
 	# and is told apart only by its subtype. Only the one subtype this build writes

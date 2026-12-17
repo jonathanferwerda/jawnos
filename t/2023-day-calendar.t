@@ -1,4 +1,4 @@
-# tests-for: lib/JawnOS/Domain/Day.pm lib/JawnOS/Domain/Log.pm lib/JawnOS/Controller/manager_misc6.pm lib/JawnOS/Domain/Clock2.pm lib/JawnOS/Manager/Part14.pm public/js/manager/timelineprinter.js public/js/manager/calendarprinter.js public/js/manager/clockfaceprinter.js templates/appointment_details.html.ep templates/appointment_wrapper.html.ep templates/start_menu/start_menu.html.ep
+# tests-for: lib/JawnOS/Domain/Day.pm lib/JawnOS/Domain/Log.pm lib/JawnOS/Controller/manager_misc6.pm lib/JawnOS/Domain/Clock2.pm lib/JawnOS/Manager/Part14.pm public/js/manager/timelineprinter.js public/js/manager/calendarprinter.js public/js/manager/clockfaceprinter.js public/js/manager/manager/09_app_back.js templates/appointment_details.html.ep templates/appointment_wrapper.html.ep templates/start_menu/start_menu.html.ep
 # covers:    an all-day row is a date, not a session: the local midnight and the
 #            midnight after it, stepped through the calendar (23 and 25 hours on
 #            the DST days); birthdays and holidays grown one row a year, with a
@@ -104,25 +104,6 @@ undef $subs::day_checked_at;
 is(&subs::db_query('select count(*) as n from appointments where uuid = ?', $gone->{'uuid'})->hashes->[0]->{'n'},
 	0, 'a deleted day stays deleted while its tombstone is known');
 
-# --- a saved day becomes its own appointment -------------------------------
-&subs::db_query("delete from appointments where uuid = ?", 'day-test-christmas-eve');
-&subs::db_query("delete from appointments where app = 'christmas_eve'");
-my ($christmas_start) = &subs::day_span(ts(2026, 12, 24, 0, 0, 0));
-my (undef, $christmas_end) = &subs::day_span(ts(2026, 12, 24, 0, 0, 0));
-&subs::db_insert('appointments', {
-	app => 'calendar', type => 'day', subtype => 'event',
-	timestamp => $christmas_start, stop_timestamp => $christmas_end,
-	duration => $christmas_start - $christmas_end,
-	item => 'Christmas Eve', uuid => 'day-test-christmas-eve',
-	server_time => $from, device => 'test',
-});
-is(&subs::day_rows_rehome(), 1, 'a saved Calendar day is rehomed');
-my $rehomed = &subs::db_query('select app, app_uuid, item from appointments where uuid = ?', 'day-test-christmas-eve')->hashes->[0];
-is($rehomed->{'app'}, 'christmas_eve', 'the event name is the new app');
-is($rehomed->{'item'}, 'Christmas Eve', 'and the display name is kept');
-ok(defined $rehomed->{'app_uuid'} && length $rehomed->{'app_uuid'}, 'the construct uuid follows');
-is(&subs::day_rows_rehome(), 0, 'a rehomed day is left alone');
-
 # --- the views carry the day branch ----------------------------------------
 
 my $timeline = read_file('public/js/manager/timelineprinter.js');
@@ -157,9 +138,12 @@ ok($extra_at >= 0 && $day_at > $extra_at, 'the All day button lives in Extra');
 like($wrapper, qr/calendar_event_row.*?Event name/ms, 'the event name sits below the buttons');
 
 my $part14 = read_file('lib/JawnOS/Manager/Part14.pm');
-like($part14, qr/its own appointment, named after the event/, 'the saved event becomes its own app');
+like($part14, qr/\$type eq 'day'.*?item => \$c->param\('item'\)/s, 'a day stays in the appointment it was pressed in');
 
 my $start_menu = read_file('templates/start_menu/start_menu.html.ep');
 like($start_menu, qr/eq 'day'.*?\$app->\{'item'\}/s, 'Upcoming names a day by its item');
+
+my $app_back = read_file('public/js/manager/manager/09_app_back.js');
+like($app_back, qr/type == 'day'.*?all_day_item/s, 'a day press reads the Extra event name');
 
 done_testing();

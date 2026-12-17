@@ -285,11 +285,19 @@ function managerReset(caller,e,press) {
 		? jpScreenSource(app) : { id: '', name: '' };
 	var remote_signatorial = media_machine.length ? (media_machine.find('option:selected').attr('data-signatorial') || '') : '';
 	var digits = details.attr('digits');
-	// the editor's item field wins; the appointment card carries one too (the
-	// Calendar app's Event name), so fall back to the card when the editor has none
-	var item_field = form.find('.item');
-	if (!item_field.length) { item_field = container.find('.item'); }
-	var item = item_field.val();
+	// A day press names its band from the Event name field in Extra. Every other
+	// press keeps the editor's item first, then the card's (an app with no editor
+	// item, such as a plain appointment).
+	var item;
+	if (type == 'day') {
+		var all_day_item = container.find('.all_day_item').first();
+		item = all_day_item.length ? all_day_item.val() : form.find('.item').val();
+	}
+	else {
+		var item_field = form.find('.item');
+		if (!item_field.length) { item_field = container.find('.item'); }
+		item = item_field.val();
+	}
 	var amount = form.find('.amount').val();
 	var ago = (captured && captured.ago !== undefined) ? captured.ago : ($('#ago').val() || container.find('.ago').val());
 	var duration = (captured && captured.duration !== undefined) ? captured.duration : container.find('.duration').val();
