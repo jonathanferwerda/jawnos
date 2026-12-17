@@ -1292,6 +1292,20 @@ server buffers seconds of a monitor and hands it over in bursts, which no modest
 ring spans about 85 ms (one chunk plus a cushion, never less than two chunks), so a steady pace drops
 nothing and a burst drops whole frames and counts them rather than splitting one.
 
+**The capture lease and the parked mix (2026-12-16):** a plan's routed inputs are `parec` streams
+whose only user is the engine, so each opens with a command and closes ten quiet minutes after the
+last one (`--capture-idle-ms`; `0` keeps the old never-close behaviour). Every command renews that
+lease except `quit` and a `probe`: a status read is not use, and the supervisor's poll counts as a
+probe unless a window is watching the patch. The `status` line carries `captures`
+(`live`/`idle`/`pending`/`off`) and `captures_in`, the whole seconds left on the lease. The machine's
+mix is different: `jawn_system` is the default output, so its `parec` follows the sink rather than
+the lease (`engine/src/socket.rs` `SystemWatch`). A `pactl subscribe` listener opens the capture on
+the first new playback stream and parks it five seconds after the sink stops running and no
+sink-input is routed to it, reporting `system: "idle"`; the supervisor keeps the sink and re-ensures
+it, and skips the loop check
+because nothing is capturing. An idle house therefore pays no monitor wakeups, and a video nobody
+sent the engine a command about is still heard.
+
 **Still owed:** delegation of a route to a peer machine's engine (P3), and a per-machine `manage`
 setting (the switch is house-wide today). The `default` picker choice was checked on `table`
 (2026-11-21): the supervisor resolves the mix's playback device before every spawn and the guard

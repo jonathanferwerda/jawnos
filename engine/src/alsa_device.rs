@@ -22,6 +22,21 @@ use crate::pipewire_guard::{
 };
 use crate::wav::to_i16;
 
+/// The machine's own mix, drained once per block. A caller hands the loop a
+/// `Consumer`; the trait is what lets a patch hand over a slot that may be
+/// empty while its `parec` is parked, without the loop learning a second
+/// shape. An empty slot is silence, exactly as a ring that has not filled yet
+/// is.
+pub trait SystemMix {
+    fn pop(&mut self, out: &mut [f32]);
+}
+
+impl SystemMix for Consumer {
+    fn pop(&mut self, out: &mut [f32]) {
+        Consumer::pop(self, out);
+    }
+}
+
 /// A patch-cable loopback is the interface's stereo pair: the click leaves one
 /// output and comes back on one input, so the measurement is stereo by nature
 /// rather than by an assumption the capture path makes.
@@ -631,7 +646,7 @@ pub fn run_listen_with_system<S: crate::listen::ListenSink>(
     total: Option<u64>,
     stop: &AtomicBool,
     mut sink: S,
-    mut system: Option<&mut Consumer>,
+    mut system: Option<&mut dyn SystemMix>,
     guard: Option<&PlaybackGuard>,
 ) -> Result<crate::listen::ListenRun, String> {
     if capture_channels == 0 {
@@ -764,10 +779,8 @@ pub fn run_listen_with_system<S: crate::listen::ListenSink>(
         }
 
         let system_len = got * 2;
-        match system.as_deref_mut() {
-            Some(consumer) => {
-                consumer.pop(&mut system_block[..system_len]);
-            }
+        match system.as_mut() {
+            Some(source) => source.pop(&mut system_block[..system_len]),
             None => system_block[..system_len].fill(0.0),
         }
         sink.block_with_system(
@@ -857,7 +870,7 @@ pub fn run_playback_with_system<S: crate::listen::ListenSink>(
     total: Option<u64>,
     stop: &AtomicBool,
     mut sink: S,
-    mut system: Option<&mut Consumer>,
+    mut system: Option<&mut dyn SystemMix>,
     guard: Option<&PlaybackGuard>,
 ) -> Result<crate::listen::ListenRun, String> {
     if input_channels == 0 {
@@ -910,10 +923,8 @@ pub fn run_playback_with_system<S: crate::listen::ListenSink>(
         };
 
         let stereo = want * 2;
-        match system.as_deref_mut() {
-            Some(consumer) => {
-                consumer.pop(&mut system_block[..stereo]);
-            }
+        match system.as_mut() {
+            Some(source) => source.pop(&mut system_block[..stereo]),
             None => system_block[..stereo].fill(0.0),
         }
         sink.block_with_system(

@@ -239,6 +239,17 @@ fn captures_wanted(wanted_until: u64, now: u64, idle_ms: u64) -> bool {
     idle_ms == 0 || now < wanted_until
 }
 
+/// Seconds until the captures close on their own, rounded up for the status
+/// line. Zero when there is nothing to close: no inputs, a lease that never
+/// expires (`idle_ms` of zero), or a deadline already reached.
+fn captures_countdown(until: u64, now: u64, idle_ms: u64, has_inputs: bool) -> u64 {
+    if !has_inputs || idle_ms == 0 || until <= now {
+        0
+    } else {
+        (until - now + 999) / 1000
+    }
+}
+
 /// Whether a command says it is only a liveness probe. The house's supervisor
 /// polls the engine every few seconds, and a poll that renewed the capture
 /// lease would hold a plan's inputs open for the engine's whole life - the one
@@ -1675,6 +1686,7 @@ impl Server {
                 "off".to_string()
             },
             captures: "pending".to_string(),
+            captures_in: 0,
             levels: PatchLevels::default(),
             error: String::new(),
         }));
@@ -10249,6 +10261,10 @@ struct PatchStatus {
     /// inputs stay silent until the next command), `pending` while one is
     /// still being opened, `off` when the plan routes no local input at all.
     captures: String,
+    /// Seconds until the input captures close on their own: the lease's
+    /// countdown. Zero when there is nothing that can close (no inputs, or a
+    /// lease that never lapses) and once the deadline has passed.
+    captures_in: u64,
     /// The peaks the patch rendered on its last block, per source, route,
     /// bus and sink. The worker rewrites them every block and `status`
     /// reports the latest, so a meter polling `status` sees real audio.
@@ -10348,13 +10364,14 @@ impl PatchSession {
 fn patch_line(status: &PatchStatus) -> String {
     let ok = status.state != State::Failed;
     format!(
-        "{{\"ok\":{},\"state\":\"{}\",\"frames\":{},\"xruns\":{},\"system\":\"{}\",\"captures\":\"{}\",{},{},\"error\":\"{}\"}}",
+        "{{\"ok\":{},\"state\":\"{}\",\"frames\":{},\"xruns\":{},\"system\":\"{}\",\"captures\":\"{}\",\"captures_in\":{},{},{},\"error\":\"{}\"}}",
         ok,
         status.state.name(),
         status.frames,
         status.xruns,
         jawn_audio::loopback::json_escape(&status.system),
         jawn_audio::loopback::json_escape(&status.captures),
+        status.captures_in,
         status.summary.json(),
         status.levels.json(),
         jawn_audio::loopback::json_escape(&status.error)
@@ -10444,6 +10461,382 @@ struct InputCapture {
     reported: bool,
 }
 
+/// One running system-mix capture and the ring the device loop drains.
+#[cfg(feature = "alsa")]
+struct LiveMix {
+    capture: crate::system_capture::SystemCapture,
+    consumer: Consumer,
+}
+
+/// The machine's mix as the block loop sees it: a slot the watcher fills while
+/// the sink is running and empties while it is quiet. The loop drains a block
+/// either way, so an empty slot is silence and the patch keeps its shape. Only
+/// the watcher opens and closes it, so the `parec` join never runs on the
+/// device loop's thread.
+#[cfg(feature = "alsa")]
+#[derive(Clone)]
+struct LiveSystemMix(Arc<Mutex<Option<LiveMix>>>);
+
+#[cfg(feature = "alsa")]
+impl LiveSystemMix {
+    fn new() -> Self {
+        Self(Arc::new(Mutex::new(None)))
+    }
+
+    fn is_live(&self) -> bool {
+        self.0
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .is_some()
+    }
+
+    /// Open the mix's `parec`. `Err` is the one failure a retry cannot fix: no
+    /// `parec` on this machine. A sink that is not there yet is the capture
+    /// thread's own retry, not an error here.
+    fn open(&self, source: &str, rate: u32) -> Result<(), String> {
+        if self.is_live() {
+            return Ok(());
+        }
+        let (capture, consumer) = crate::system_capture::SystemCapture::start(source, rate)?;
+        let mut slot = self
+            .0
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        *slot = Some(LiveMix { capture, consumer });
+        Ok(())
+    }
+
+    /// Park the capture: the sink stays the machine's output, and only `parec`
+    /// stops. The handle is taken under the lock and stopped outside it, so a
+    /// block draining the slot never waits for the join.
+    fn close(&self) {
+        let taken = self
+            .0
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .take();
+        if let Some(mut live) = taken {
+            live.capture.stop();
+        }
+    }
+}
+
+#[cfg(feature = "alsa")]
+impl jawn_audio::alsa_device::SystemMix for LiveSystemMix {
+    fn pop(&mut self, out: &mut [f32]) {
+        match self
+            .0
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .as_ref()
+        {
+            Some(live) => {
+                live.consumer.pop(out);
+            }
+            None => out.fill(0.0),
+        }
+    }
+}
+
+/// How long the mix capture outlives the sink's last running moment. A pause, a
+/// track boundary or a page that stops for a breath must not park and reopen
+/// `parec`; five quiet seconds is the line.
+#[cfg(feature = "alsa")]
+const SYSTEM_IDLE_HOLD_MS: u64 = 5_000;
+
+/// While the mix is open, ask the sink's state this often. A null sink does not
+/// reliably announce its own state changes (measured on `table`: a stream kept
+/// it RUNNING for twelve seconds without one `change on sink` event), so the
+/// poll is what notices a stream ending. Two seconds parks the capture a few
+/// seconds after the room goes quiet.
+#[cfg(feature = "alsa")]
+const SYSTEM_LIVE_POLL_MS: u64 = 2_000;
+
+/// While the mix is parked, the same question, rarely. A `new sink-input` event
+/// is the fast path back; this only catches one that was missed.
+#[cfg(feature = "alsa")]
+const SYSTEM_IDLE_POLL_MS: u64 = 15_000;
+
+/// The listener that parks the machine's mix. `pactl subscribe` blocks on its
+/// own socket for the life of the patch, so an idle house costs no wakeups: a
+/// new playback stream opens the capture before its first block, and a sink
+/// that has stopped running closes it after `SYSTEM_IDLE_HOLD_MS`.
+///
+/// The sink, not the command lease, is the signal. `jawn_system` is the
+/// machine's output, and a video nobody sent the engine a command about is
+/// still sound the person expects; parking that capture on the lease would cut
+/// the room off. The lease still governs the plan's own input captures, whose
+/// only user is the engine itself.
+#[cfg(feature = "alsa")]
+struct SystemWatch {
+    stop: Arc<AtomicBool>,
+    child: Arc<Mutex<Option<std::process::Child>>>,
+    handle: Option<JoinHandle<()>>,
+}
+
+#[cfg(feature = "alsa")]
+impl SystemWatch {
+    /// `None` when there is no `pactl` to listen with; the caller then keeps the
+    /// capture open, which is the behaviour before this watcher existed.
+    fn start(
+        sink: String,
+        source: String,
+        rate: u32,
+        mix: LiveSystemMix,
+        status: Arc<Mutex<PatchStatus>>,
+    ) -> Option<Self> {
+        if !jawn_audio::backends::command_exists("pactl") {
+            return None;
+        }
+        let stop = Arc::new(AtomicBool::new(false));
+        let child = Arc::new(Mutex::new(None));
+        let thread_stop = Arc::clone(&stop);
+        let thread_child = Arc::clone(&child);
+        let handle = thread::Builder::new()
+            .name("jawn-mix-watch".to_string())
+            .spawn(move || {
+                watch_sink(
+                    &thread_stop,
+                    &thread_child,
+                    &sink,
+                    &source,
+                    rate,
+                    &mix,
+                    &status,
+                )
+            })
+            .ok()?;
+        Some(Self {
+            stop,
+            child,
+            handle: Some(handle),
+        })
+    }
+}
+
+#[cfg(feature = "alsa")]
+impl Drop for SystemWatch {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::SeqCst);
+        // Killing the subscriber ends its stdout, which is what the watcher is
+        // blocked on; the join then returns at once instead of waiting out the
+        // poll. A child the watcher already reaped leaves `None` here.
+        let running = self
+            .child
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .take();
+        if let Some(mut running) = running {
+            let _ = running.kill();
+            let _ = running.wait();
+        }
+        if let Some(handle) = self.handle.take() {
+            let _ = handle.join();
+        }
+    }
+}
+
+#[cfg(feature = "alsa")]
+fn watch_sink(
+    stop: &AtomicBool,
+    child_slot: &Arc<Mutex<Option<std::process::Child>>>,
+    sink: &str,
+    source: &str,
+    rate: u32,
+    mix: &LiveSystemMix,
+    status: &Arc<Mutex<PatchStatus>>,
+) {
+    let origin = std::time::Instant::now();
+    let now_ms = || origin.elapsed().as_millis() as u64;
+    let mut last_running = 0u64;
+    while !stop.load(Ordering::SeqCst) {
+        let child = std::process::Command::new("pactl")
+            .arg("subscribe")
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::null())
+            .spawn();
+        let mut child = match child {
+            Ok(child) => child,
+            Err(_) => {
+                // No listener: keeping the capture open is the safe answer.
+                open_system_mix(source, rate, mix, status);
+                thread::sleep(Duration::from_secs(1));
+                continue;
+            }
+        };
+        let stdout = child.stdout.take();
+        *child_slot
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(child);
+        let (tx, rx) = std::sync::mpsc::channel::<String>();
+        let reader = stdout.and_then(|stdout| {
+            thread::Builder::new()
+                .name("jawn-audio-system-events".to_string())
+                .spawn(move || {
+                    use std::io::BufRead;
+                    for line in std::io::BufReader::new(stdout).lines() {
+                        let Ok(line) = line else { break };
+                        if tx.send(line).is_err() {
+                            break;
+                        }
+                    }
+                })
+                .ok()
+        });
+        // The state now, so a patch that starts while a video plays opens its
+        // capture without waiting for an event that already happened.
+        evaluate_sink(sink, source, rate, mix, status, &mut last_running, now_ms());
+        // The poll is a deadline, not a timeout reset by every event: the
+        // server's client chatter is constant, and a wait that restarted on it
+        // would never reach its timeout on a busy machine.
+        let mut next_poll = now_ms() + system_poll_ms(mix);
+        loop {
+            if stop.load(Ordering::SeqCst) {
+                break;
+            }
+            let wait = next_poll.saturating_sub(now_ms());
+            match rx.recv_timeout(Duration::from_millis(wait)) {
+                Ok(line) => {
+                    // A `pactl list` is also a client, and the server announces
+                    // it as `on client`; reacting to those would make the
+                    // watcher poll itself forever.
+                    if line.contains("on sink-input ") {
+                        // A stream's own churn (a browser changes it several
+                        // times a second) is not a state change to ask about:
+                        // the open is the one thing worth acting on, and the
+                        // live poll answers the rest without a spawn per event.
+                        if line.contains("'new'") {
+                            // The stream is about to render: open before its
+                            // first block, so `parec`'s own start is the only
+                            // latency.
+                            last_running = now_ms();
+                            open_system_mix(source, rate, mix, status);
+                            next_poll = now_ms() + system_poll_ms(mix);
+                        }
+                    } else if system_event_matters(&line) {
+                        evaluate_sink(sink, source, rate, mix, status, &mut last_running, now_ms());
+                        // The state may just have changed, and the interval
+                        // with it: poll at the pace of the state the event
+                        // left behind, not the one before it.
+                        next_poll = now_ms() + system_poll_ms(mix);
+                    }
+                }
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+            }
+            if now_ms() >= next_poll {
+                evaluate_sink(sink, source, rate, mix, status, &mut last_running, now_ms());
+                next_poll = now_ms() + system_poll_ms(mix);
+            }
+        }
+        // Reap the subscriber this pass started; `Drop` may have taken it.
+        let running = child_slot
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .take();
+        if let Some(mut running) = running {
+            let _ = running.kill();
+            let _ = running.wait();
+        }
+        if let Some(reader) = reader {
+            let _ = reader.join();
+        }
+        if !stop.load(Ordering::SeqCst) {
+            thread::sleep(Duration::from_secs(1));
+        }
+    }
+    mix.close();
+}
+
+/// Only these events can change whether the sink is running. `on client` is
+/// deliberately absent: every `pactl list` the watcher runs is a client, and
+/// answering those would be an endless loop of spawns.
+#[cfg(feature = "alsa")]
+fn system_event_matters(line: &str) -> bool {
+    ["on sink ", "on sink-input ", "on module ", "on server"]
+        .iter()
+        .any(|kind| line.contains(kind))
+}
+
+#[cfg(feature = "alsa")]
+fn evaluate_sink(
+    sink: &str,
+    source: &str,
+    rate: u32,
+    mix: &LiveSystemMix,
+    status: &Arc<Mutex<PatchStatus>>,
+    last_running: &mut u64,
+    now: u64,
+) {
+    match crate::system_capture::sink_busy(sink) {
+        Some(true) => {
+            *last_running = now;
+            open_system_mix(source, rate, mix, status);
+        }
+        Some(false) => {
+            if !mix.is_live() {
+                // Already parked. Say so instead of leaving the patch's first
+                // `pending` standing for the life of an idle engine.
+                set_system(status, "idle");
+            } else if now.saturating_sub(*last_running) >= SYSTEM_IDLE_HOLD_MS {
+                mix.close();
+                set_system(status, "idle");
+            }
+        }
+        // The server cannot answer, or does not list the sink: keep the capture
+        // open rather than guess silence into the machine's output.
+        None => open_system_mix(source, rate, mix, status),
+    }
+}
+
+#[cfg(feature = "alsa")]
+fn open_system_mix(
+    source: &str,
+    rate: u32,
+    mix: &LiveSystemMix,
+    status: &Arc<Mutex<PatchStatus>>,
+) {
+    if mix.is_live() {
+        set_system(status, "capturing");
+        return;
+    }
+    match mix.open(source, rate) {
+        Ok(()) => set_system(status, "capturing"),
+        Err(error) => {
+            let mut current = status
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            if current.system != "unavailable" {
+                eprintln!("jawn-audio: system mix: {error}");
+            }
+            current.system = "unavailable".to_string();
+        }
+    }
+}
+
+#[cfg(feature = "alsa")]
+fn set_system(status: &Arc<Mutex<PatchStatus>>, state: &str) {
+    let mut current = status
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if current.system != state {
+        current.system = state.to_string();
+    }
+}
+
+/// How long to wait before asking the sink's state again. Short while the mix is
+/// open (the answer parks it), long while it is parked (an event is the fast
+/// path back, and this is only the net).
+#[cfg(feature = "alsa")]
+fn system_poll_ms(mix: &LiveSystemMix) -> u64 {
+    if mix.is_live() {
+        SYSTEM_LIVE_POLL_MS
+    } else {
+        SYSTEM_IDLE_POLL_MS
+    }
+}
+
 #[cfg(feature = "alsa")]
 struct SocketPatchSink<'a> {
     patchbay: Patchbay,
@@ -10464,6 +10857,11 @@ struct SocketPatchSink<'a> {
     wanted_until: Arc<AtomicU64>,
     /// How long a capture outlives the last command. Zero never closes one.
     idle_ms: u64,
+    /// Parks and reopens the machine's own mix capture. Nothing reads it: it is
+    /// held for its `Drop`, which stops the listener and joins `parec` when the
+    /// device loop ends.
+    #[allow(dead_code)]
+    watch: Option<SystemWatch>,
 }
 
 #[cfg(feature = "alsa")]
@@ -10587,12 +10985,18 @@ impl SocketPatchSink<'_> {
         } else {
             "idle"
         };
+        let now = lease_now_ms();
+        let until = self.wanted_until.load(Ordering::Relaxed);
+        let captures_in = captures_countdown(until, now, self.idle_ms, !self.inputs.is_empty());
         let mut current = self
             .status
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         if current.captures != state {
             current.captures = state.to_string();
+        }
+        if current.captures_in != captures_in {
+            current.captures_in = captures_in;
         }
     }
 
@@ -10629,32 +11033,41 @@ fn patch_hardware(
     // PipeWire it is one `parec` per input, because one pipewire-alsa process
     // cannot play out the replaced node and capture the card at the same time.
     let streams = patchbay.stream_plan(config.backend);
-    let (mut capture, mut system) = match system_device.as_deref() {
-        Some(source) => match crate::system_capture::SystemCapture::start(source, config.rate) {
-            Ok((capture, consumer)) => (Some(capture), Some(consumer)),
-            Err(error) => {
-                eprintln!("jawn-audio: system mix: {error}");
-                (None, None)
+    // The machine's mix is silent most of the time, and a parked `parec` is the
+    // patch's largest idle cost. A watcher follows the sink itself, not the
+    // command lease: the sink is the machine's output, and a video nobody sent
+    // the engine a command about must still be heard. The slot is what the block
+    // loop drains, so an open and a parked capture have one shape.
+    let system_mix = LiveSystemMix::new();
+    let mut watch = None;
+    if let Some(source) = system_device.as_deref() {
+        if let Some(sink) = crate::system_capture::sink_of_source(source) {
+            watch = SystemWatch::start(
+                sink.to_string(),
+                source.to_string(),
+                config.rate,
+                system_mix.clone(),
+                Arc::clone(status),
+            );
+        }
+        if watch.is_none() {
+            // No listener to follow (no `pactl`, or a source that is not a
+            // sink's monitor): capture for the life of the patch, as before.
+            match system_mix.open(source, config.rate) {
+                Ok(()) => set_system(status, "capturing"),
+                Err(error) => {
+                    eprintln!("jawn-audio: system mix: {error}");
+                    set_system(status, "unavailable");
+                }
             }
-        },
-        None => (None, None),
-    };
+        }
+    }
+    // `system` is set by the watcher, or by the fallback open above; a patch
+    // that was not asked for a mix already reported `off`.
     // Every routed input's capture is opened by the block loop, not here. A
     // plan's input is a `parec` on its node, and one that runs while nobody is
     // playing is a wakeup every 20 ms for the life of the engine; the specs
     // travel into the sink below, which opens and closes them with the lease.
-    {
-        let mut current = status
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        current.system = if capture.is_some() {
-            "capturing".to_string()
-        } else if expected {
-            "unavailable".to_string()
-        } else {
-            "off".to_string()
-        };
-    }
     let mut sink = SocketPatchSink {
         patchbay,
         status,
@@ -10673,16 +11086,18 @@ fn patch_hardware(
             .collect(),
         wanted_until: Arc::clone(&captures_wanted_until),
         idle_ms: config.capture_idle_ms,
+        watch,
     };
     // Open what the lease asks for before the first block, so a take that
     // starts with the patch does not miss the opening second.
     sink.reconcile_captures();
     // A PipeWire playback that falls back to the default sink would play into
-    // the sink captured above. Build the guard before opening, and report a
-    // refusal as this pass's own verdict so the supervisor can hand the machine
-    // back instead of leaving a loop running.
-    let guard = match (&capture, config.backend) {
-        (Some(_), BackendKind::PipeWire) => match PlaybackGuard::new(
+    // the sink this patch captures, now or when the watcher reopens it. Build
+    // the guard before opening, and report a refusal as this pass's own verdict
+    // so the supervisor can hand the machine back instead of leaving a loop
+    // running.
+    let guard = match (expected, config.backend) {
+        (true, BackendKind::PipeWire) => match PlaybackGuard::new(
             config.target.as_deref(),
             system_device.as_deref().unwrap_or(""),
         ) {
@@ -10694,6 +11109,9 @@ fn patch_hardware(
         },
         _ => None,
     };
+    // The block loop drains the slot the watcher fills; an empty slot is
+    // silence, never a stalled loop.
+    let mut system_mix_handle = system_mix.clone();
     let run = if streams.card_capture {
         jawn_audio::alsa_device::run_listen_with_system(
             &config.device,
@@ -10704,7 +11122,7 @@ fn patch_hardware(
             None,
             stop,
             sink,
-            system.as_mut(),
+            Some(&mut system_mix_handle),
             None,
         )
     } else {
@@ -10717,7 +11135,7 @@ fn patch_hardware(
             None,
             stop,
             sink,
-            system.as_mut(),
+            Some(&mut system_mix_handle),
             guard.as_ref(),
         )
     };
@@ -10741,9 +11159,6 @@ fn patch_hardware(
             ));
         }
     };
-    if let Some(capture) = capture.as_mut() {
-        capture.stop();
-    }
     Ok((run.frames, run.xruns))
 }
 
@@ -10885,7 +11300,9 @@ fn listen_hardware(
         None,
         stop,
         sink,
-        system.as_mut(),
+        system
+            .as_mut()
+            .map(|mix| mix as &mut dyn jawn_audio::alsa_device::SystemMix),
         guard.as_ref(),
     );
     if let Some(capture) = capture.as_mut() {
@@ -12314,6 +12731,38 @@ break"}"#).is_err());
         );
     }
 
+    /// `captures_in` is the countdown the status line shows: whole seconds left
+    /// on the lease, zero when there is nothing that can close.
+    #[test]
+    fn the_lease_countdown_is_seconds_rounded_up() {
+        assert_eq!(captures_countdown(61_000, 1_000, 600_000, true), 60);
+        assert_eq!(captures_countdown(61_000, 60_001, 600_000, true), 1);
+        assert_eq!(captures_countdown(61_000, 61_000, 600_000, true), 0);
+        assert_eq!(
+            captures_countdown(61_000, 1_000, 0, true),
+            0,
+            "a capture that never closes has no deadline"
+        );
+        assert_eq!(
+            captures_countdown(61_000, 1_000, 600_000, false),
+            0,
+            "no inputs, nothing to count down"
+        );
+    }
+
+    /// The watcher answers only events that can change the sink's state, and
+    /// `on client` is the one that would make it poll itself forever.
+    #[test]
+    fn a_client_event_is_not_a_sink_event() {
+        assert!(system_event_matters("Event 'change' on sink #25001"));
+        assert!(system_event_matters("Event 'new' on sink-input #25020"));
+        assert!(system_event_matters("Event 'new' on module #42"));
+        assert!(system_event_matters("Event 'change' on server"));
+        assert!(!system_event_matters("Event 'new' on client #26238"));
+        assert!(!system_event_matters("Event 'remove' on client #26238"));
+        assert!(!system_event_matters("Event 'change' on source-output #3"));
+    }
+
     /// A supervisor's poll must not renew a capture lease, and Perl's
     /// `probe => 1` is a number: a boolean-only check silently ignored it and
     /// the house's own health check kept every input capture open.
@@ -13347,7 +13796,7 @@ break"}"#).is_err());
     /// virtual sink, and leave the machine silent behind a card it still held.
     #[test]
     fn a_patch_line_names_the_capture_state_and_the_route_separately() {
-        let known = ["pending", "capturing", "unavailable", "off"];
+        let known = ["pending", "capturing", "idle", "unavailable", "off"];
         for capture in known {
             for route in ["routed", "fallback"] {
                 let status = PatchStatus {
@@ -13373,6 +13822,7 @@ break"}"#).is_err());
                     },
                     system: capture.to_string(),
                     captures: "live".to_string(),
+                    captures_in: 90,
                     levels: PatchLevels::default(),
                     error: String::new(),
                 };
@@ -13397,6 +13847,14 @@ break"}"#).is_err());
                     systems[0]
                 );
                 assert_eq!(systems[0], capture, "the capture state survived: {line}");
+                let countdown = object
+                    .iter()
+                    .find(|(key, _)| key == "captures_in")
+                    .map(|(_, value)| value.clone());
+                assert!(
+                    matches!(countdown, Some(Value::Num(value)) if value == 90.0),
+                    "the lease countdown is seconds: {line}"
+                );
                 let routes: Vec<&str> = object
                     .iter()
                     .filter(|(key, _)| key == "system_route")

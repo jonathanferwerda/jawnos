@@ -1340,11 +1340,14 @@ sub sync_system_mix {
 				remove_system_mix() if $owns_sink;
 				return;
 			}
-			if ($system eq 'capturing') {
-				# A PipeWire engine that fell back to the default sink plays into
-				# the very sink it captures. Check the live graph before deciding
-				# anything about the mix; a loop is cut or ended either way.
-				check_playback_loop($token) if $engine_backend eq 'pipewire';
+			if ( $system eq 'capturing' || $system eq 'idle' ) {
+				# `idle` is the engine parking its own mix capture: it watches
+				# the sink, closes `parec` while nothing plays into it and opens
+				# it on the first stream. The sink is still the machine's output,
+				# so it is kept and re-ensured exactly like `capturing`; only the
+				# loop check is moot, because nothing is capturing.
+				check_playback_loop($token)
+					if $system eq 'capturing' && $engine_backend eq 'pipewire';
 				return unless $owns_sink;
 				# A mode flip rewrites the rule; the same mode costs nothing.
 				return if defined $active_system_device

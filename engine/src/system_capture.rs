@@ -131,7 +131,14 @@ impl SystemCapture {
         let device = device.to_string();
 
         let handle = thread::Builder::new()
-            .name("jawn-audio-system-mix".to_string())
+            // `comm` is 15 bytes, so the names are short enough to tell a mix
+            // reader from an input reader in `ps -L`: an audit needs to know
+            // which wakeups belong to the machine's own audio.
+            .name(if pick.is_some() {
+                "jawn-input-read".to_string()
+            } else {
+                "jawn-mix-read".to_string()
+            })
             .spawn(move || {
                 let mut complained = false;
                 while !thread_stop.load(Ordering::SeqCst) {
@@ -300,6 +307,81 @@ fn parse_default_sink(text: &str) -> Option<String> {
     }
 }
 
+/// The sink a monitor source belongs to: `jawn_system.monitor` names
+/// `jawn_system`. A name that is not a monitor names no sink, which the caller
+/// reads as "do not gate the capture on the sink's state".
+#[cfg_attr(not(feature = "alsa"), allow(dead_code))]
+pub fn sink_of_source(source: &str) -> Option<&str> {
+    source
+        .strip_suffix(".monitor")
+        .filter(|name| !name.is_empty())
+}
+
+/// Whether `sink` is carrying audio or has a stream waiting to: it is
+/// `RUNNING`, or a sink-input is routed to it. The second half matters because
+/// not every PipeWire release runs a null sink while a stream plays into it,
+/// and a capture parked under a playing stream would silence the machine.
+/// `None` when the server cannot be asked, which a caller reads as "keep the
+/// capture open".
+#[cfg_attr(not(feature = "alsa"), allow(dead_code))]
+pub fn sink_busy(sink: &str) -> Option<bool> {
+    let sinks = pactl_listing("sinks")?;
+    let index = parse_sink_index(&sinks, sink)?;
+    if parse_sink_running(&sinks, sink) == Some(true) {
+        return Some(true);
+    }
+    let inputs = pactl_listing("sink-inputs")?;
+    Some(lists_sink_input(&inputs, &index))
+}
+
+/// One `pactl list short <kind>` reply, or `None` when the question cannot be
+/// asked here (no `pactl`, or it failed).
+fn pactl_listing(kind: &str) -> Option<String> {
+    if !jawn_audio::backends::command_exists("pactl") {
+        return None;
+    }
+    let output = Command::new("pactl")
+        .args(["list", "short", kind])
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    Some(String::from_utf8_lossy(&output.stdout).into_owned())
+}
+
+/// The index `pactl list short sinks` gives `sink`: `index<TAB>name<TAB>…`.
+fn parse_sink_index(listing: &str, sink: &str) -> Option<String> {
+    for line in listing.lines() {
+        let fields: Vec<&str> = line.split_whitespace().collect();
+        if fields.len() >= 2 && fields[1] == sink {
+            return Some(fields[0].to_string());
+        }
+    }
+    None
+}
+
+/// `pactl list short sink-inputs` puts the sink's index in the second field.
+fn lists_sink_input(listing: &str, index: &str) -> bool {
+    listing.lines().any(|line| {
+        let fields: Vec<&str> = line.split_whitespace().collect();
+        fields.len() >= 2 && fields[1] == index
+    })
+}
+
+/// One `pactl list short sinks` line is `index<TAB>name<TAB>driver<TAB>sample
+/// spec<TAB>state`. The sample spec has spaces in it, so the state is the last
+/// word and the name is the second.
+fn parse_sink_running(listing: &str, sink: &str) -> Option<bool> {
+    for line in listing.lines() {
+        let fields: Vec<&str> = line.split_whitespace().collect();
+        if fields.len() >= 2 && fields[1] == sink {
+            return Some(fields.last() == Some(&"RUNNING"));
+        }
+    }
+    None
+}
+
 /// One `pactl list short sources` line is `index<TAB>name<TAB>driver<TAB>…`.
 fn lists_source(listing: &str, device: &str) -> bool {
     listing
@@ -416,6 +498,48 @@ mod tests {
         );
         assert_eq!(parse_default_sink(""), None);
         assert_eq!(parse_default_sink("\n"), None);
+    }
+
+    #[test]
+    fn a_sink_is_running_only_while_the_state_word_says_so() {
+        let listing = concat!(
+            "295\talsa_output.pci\tPipeWire\tfloat32le 2ch 48000Hz\tRUNNING\n",
+            "25001\tjawn_system\tPipeWire\tfloat32le 2ch 48000Hz\tIDLE\n"
+        );
+        assert_eq!(parse_sink_running(listing, "jawn_system"), Some(false));
+        assert_eq!(parse_sink_running(listing, "alsa_output.pci"), Some(true));
+        assert_eq!(
+            parse_sink_running(listing, "jawn_system.monitor"),
+            None,
+            "a source is not a sink"
+        );
+        assert_eq!(parse_sink_running("", "jawn_system"), None);
+    }
+
+    #[test]
+    fn a_sink_is_busy_with_a_stream_even_when_it_does_not_report_running() {
+        let sinks = concat!(
+            "295\talsa_output.pci\tPipeWire\tfloat32le 2ch 48000Hz\tIDLE\n",
+            "25001\tjawn_system\tPipeWire\tfloat32le 2ch 48000Hz\tIDLE\n"
+        );
+        assert_eq!(
+            parse_sink_index(sinks, "jawn_system"),
+            Some("25001".to_string())
+        );
+        assert_eq!(parse_sink_index(sinks, "jawn_system.monitor"), None);
+        let inputs = concat!(
+            "25020\t295\t25019\tPipeWire\ts16le 2ch 48000Hz\n",
+            "25030\t25001\t25029\tPipeWire\ts16le 2ch 48000Hz\n"
+        );
+        assert!(lists_sink_input(inputs, "25001"));
+        assert!(!lists_sink_input(inputs, "25002"));
+    }
+
+    #[test]
+    fn a_monitor_source_names_the_sink_it_belongs_to() {
+        assert_eq!(sink_of_source("jawn_system.monitor"), Some("jawn_system"));
+        assert_eq!(sink_of_source("jawn_system"), None, "not a monitor");
+        assert_eq!(sink_of_source(".monitor"), None, "an empty sink name");
     }
 
     #[test]

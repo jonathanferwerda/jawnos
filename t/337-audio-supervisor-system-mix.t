@@ -874,10 +874,11 @@ ENGINE
 }
 
 # --- the engine's `system` value decides the sink ----------------------------
-# Each of the engine's four capture states drives one action: `pending` and
-# `capturing` keep the mix, `off` removes it without ending the child, and
-# `unavailable` removes it and ends the child once. The respawn after that
-# carries no source, so a machine that cannot capture cannot loop.
+# Each of the engine's five capture states drives one action: `pending`,
+# `capturing` and `idle` keep the mix (`idle` is the engine parking its own
+# capture while nothing plays into the sink), `off` removes it without ending
+# the child, and `unavailable` removes it and ends the child once. The respawn
+# after that carries no source, so a machine that cannot capture cannot loop.
 {
 	my $dir  = tempdir(CLEANUP => 1);
 	my $home = "$dir/home";
@@ -1016,6 +1017,18 @@ ENGINE
 	sleep 2.2;
 	is(read_text($default), "jawn_system\n", 'capturing keeps the sink across a probe');
 	ok(-e "$dir/audio-system-mix.json", 'and its state survives');
+
+	# The engine parks its mix capture while nothing plays into the sink. That is
+	# not a failure and not a reason to take the output away: the sink is still
+	# the machine's default, and the state file is what a reopen lands on.
+	open(my $idle, '>', $system_file) or die "system: $!";
+	print {$idle} "idle\n";
+	close $idle;
+	sleep 2.2;
+	is(read_text($default), "jawn_system\n",
+		'idle keeps the mix the engine parks its capture for');
+	ok(-e "$dir/audio-system-mix.json", 'and its state, so a stream reopens on a live sink');
+	unlike(read_text($cmd_log), qr/^quit$/m, 'idle does not end the child');
 
 	open(my $pend, '>', $system_file) or die "system: $!";
 	print {$pend} "pending\n";

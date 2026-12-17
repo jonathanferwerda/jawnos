@@ -431,6 +431,13 @@ sub audio_engine_unpatch {
 # and must not keep a `parec` open for the life of the engine. Found the hard
 # way on `table` (2026-12-16): the supervisor and the voice widget each held
 # the guitar's capture open on their own until each was taught to probe.
+#
+# The system mix is the exception: its `parec` follows the sink, not the lease.
+# `jawn_system` is the machine's output, so a video nobody sent the engine a
+# command about must still be heard. The mix parks while the sink has carried
+# nothing for a few seconds and opens on the first stream
+# (engine/src/socket.rs `SystemWatch`), and `status` reports that as
+# `system: "idle"` - kept, not removed.
 sub audio_engine_status {
 	my ($options) = @_;
 	my $request = { cmd => 'status' };

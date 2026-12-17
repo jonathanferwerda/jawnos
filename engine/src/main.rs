@@ -2701,7 +2701,7 @@ fn listen_alsa(
     		total,
     		stop,
     		sink,
-    		system.as_mut(),
+    		system.as_mut().map(|mix| mix as &mut dyn jawn_audio::alsa_device::SystemMix),
     		guard.as_ref(),
     	);
     if let Some(capture) = capture.as_mut() {
@@ -2991,7 +2991,7 @@ fn patch_alsa(
             total,
             stop,
             patchbay,
-            system.as_mut(),
+            system.as_mut().map(|mix| mix as &mut dyn jawn_audio::alsa_device::SystemMix),
             None,
         )?
     } else {
@@ -3006,7 +3006,7 @@ fn patch_alsa(
             total,
             stop,
             patchbay,
-            system.as_mut(),
+            system.as_mut().map(|mix| mix as &mut dyn jawn_audio::alsa_device::SystemMix),
             guard.as_ref(),
         )?
     };
