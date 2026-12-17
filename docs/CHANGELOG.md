@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-17
 
+- v0.1.6326 - compression: register WebP negotiation last so it runs first
 - v0.1.6325 - auth gate: one path table, a real CSRF decision, fewer hot-path writes
 - v0.1.6324 - downloads: the app release names 0.118.507 (jawnos-app-1505-0.118.507.apk)
 - v0.1.6323 - ble: send the bridge token from jawn-bt

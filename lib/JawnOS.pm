@@ -13,8 +13,8 @@ use Time::HiRes ();
 # ~10 KB; before this only the JS bundle compressed, so every dynamic text
 # response is squeezed here instead of in each route.
 my %GZIP_TYPE = map { $_ => 1 } qw(
-	text/html text/plain text/css text/javascript
-	application/javascript application/json image/svg+xml
+	text/html text/plain text/css text/xml text/javascript
+	application/javascript application/json application/xml image/svg+xml
 );
 
 # Static files that may be compressed from a sidecar or in process. This is
@@ -90,7 +90,9 @@ sub gzip_body_for {
 	return undef if defined $existing_encoding && length $existing_encoding;
 	return undef unless gzip_accepted($accept_encoding);
 	return undef unless gzip_type_ok($content_type);
-	return undef if !defined $body || ref $body || length $body < 1024;
+	# 512 bytes matches the after_dispatch hook this replaced in perl/hooks.pl,
+	# so a response the old hook squeezed is not left raw here.
+	return undef if !defined $body || ref $body || length $body < 512;
 	my $bytes = $body;
 	# Mojo puts a body's internal bytes on the wire, so wide text is encoded
 	# the same way before it is compressed.
@@ -101,6 +103,8 @@ sub gzip_body_for {
 		IO::Compress::Gzip::gzip(\$bytes => \$out);
 	};
 	return undef unless $ok && length $out;
+	# Never trade bytes for a bigger body: the removed hook checked this too.
+	return undef unless length($out) < length($bytes);
 	return $out;
 }
 
@@ -387,12 +391,14 @@ sub negotiate_public_webp {
 	return 1;
 }
 
-# The image representation is chosen before compression: the gzip hook leaves
-# a PNG alone, and an icon-set SVG would otherwise be gzipped into a memory body
-# before this hook could see its file asset. Running first lets a PNG or SVG
-# swap to its WebP sidecar; the compression hook then sees image/webp and
-# leaves it alone (the gzip list is css/js/svg). A source with no sidecar still
-# falls through to gzip.
+# The image representation is chosen before compression. after_dispatch runs in
+# reverse registration order (Mojolicious::Controller emits it with
+# emit_hook_reverse), so this hook must be registered AFTER
+# install_response_compression to run first: an icon-set SVG would otherwise be
+# gzipped into a memory body before this hook could see its file asset. Running
+# first lets a PNG or SVG swap to its WebP sidecar; the compression hook then
+# sees image/webp and leaves it alone (the gzip list is css/js/svg). A source
+# with no sidecar still falls through to gzip.
 sub install_webp_negotiation {
 	my ($app) = @_;
 	$app->hook(after_dispatch => sub {
@@ -578,10 +584,13 @@ sub startup {
 	# after_dispatch sees the finished response exactly once, just before it is
 	# written, which is the only place every route's HTML, JSON, CSS and static
 	# file meets.
-	# The WebP sidecar is chosen first: an SVG must reach it as a file asset, not
-	# as the gzipped memory body the compression hook would make of it.
-	install_webp_negotiation($self);
+	# after_dispatch is emitted in reverse registration order, so the hook
+	# registered LAST runs FIRST (Mojolicious::Controller::emit_hook_reverse).
+	# Register compression first and WebP last: the WebP sidecar must run first
+	# so an icon-set SVG still reaches it as a file asset, not as the gzipped
+	# memory body the compression hook would make of it. Do not swap these lines.
 	install_response_compression($self);
+	install_webp_negotiation($self);
 
 	# around_dispatch is the only place with both ends of a request, so the
 	# slow-request line is timed here rather than in each route.

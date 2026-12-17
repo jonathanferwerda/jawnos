@@ -16,6 +16,8 @@ require JawnOS;
 
 my $html = '<html><body>' . ('word ' x 900) . '</body></html>';
 ok(length($html) >= 1024, 'the sample body is over the threshold');
+my $mid = 'x' x 600;
+ok(length($mid) >= 512 && length($mid) < 1024, 'the mid-size sample is between 512 and 1024 bytes');
 
 sub inflated {
 	my ($bytes) = @_;
@@ -44,6 +46,12 @@ ok(defined gz('gzip', 200, 'application/json; charset=utf-8', undef, $html),
 ok(defined gz('gzip', 200, 'image/svg+xml', undef, $html),
 	'image/svg+xml is compressed');
 ok(defined gz('gzip', 200, 'text/css', undef, $html), 'text/css is compressed');
+ok(defined gz('gzip', 200, 'text/xml; charset=utf-8', undef, $html),
+	'text/xml is compressed (the removed hook covered it)');
+ok(defined gz('gzip', 200, 'application/xml', undef, $html),
+	'application/xml is compressed');
+ok(defined gz('gzip', 200, 'text/html', undef, $mid),
+	'a body at 512 bytes or above is compressed, matching the removed hook');
 
 # --- what is refused ----------------------------------------------------------
 ok(!defined gz('gzip;q=0', 200, 'text/html', undef, $html),
@@ -57,7 +65,7 @@ ok(!defined gz(undef, 200, 'text/html', undef, $html),
 ok(!defined gz('br', 200, 'text/html', undef, $html),
 	'br alone is refused (no gzip token)');
 ok(!defined gz('gzip', 200, 'text/html', undef, 'too small'),
-	'a body under 1024 bytes is refused');
+	'a body under 512 bytes is refused');
 ok(!defined gz('gzip', 200, 'text/html', 'br', $html),
 	'a body already encoded as br is refused');
 ok(!defined gz('gzip', 200, 'image/png', undef, $html),
