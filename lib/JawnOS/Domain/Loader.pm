@@ -352,4 +352,5 @@ sub AUTOLOAD {
 	goto &$AUTOLOAD;
 }
 
+	$DOMAIN_MODULE{$_} = 'JawnOS::Domain::Chirp' for qw(chirp_slot_ms chirp_flag_mask chirp_type_id chirp_slot chirp_slot_add chirp_slot_diff chirp_slot_fresh chirp_slot_start_ms chirp_short_id chirp_key_from_secret chirp_frame_wire chirp_frame_canonical chirp_frame_tag chirp_link_tag chirp_frame_new chirp_frame_encode chirp_frame_decode chirp_frame_verify chirp_frame_relay chirp_frame_reply chirp_router_new chirp_router_receive chirp_router_reply);
 1;

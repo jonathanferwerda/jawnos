@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-17
 
+- v0.1.6342 - chirp: transport-agnostic frame and router for the peer mesh
 - v0.1.6341 - configure: sort Activities with the other abilities
 - v0.1.6340 - configure: split Accessibility into Sensors, Transcribe and Packages
 - v0.1.6339 - downloads: the app release names 0.118.508 (jawnos-app-1506-0.118.508.apk)
