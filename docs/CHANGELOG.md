@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-17
 
+- v0.1.6339 - downloads: the app release names 0.118.508 (jawnos-app-1506-0.118.508.apk)
 - v0.1.6338 - activity: start at the first recorded fix, close a lost EXIT, and give Activities its own tile
 - v0.1.6337 - csp: enforce the nonce policy; drop unsafe-inline
 - v0.1.6336 - docs: record the report-only CSP measurement
