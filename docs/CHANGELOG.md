@@ -5,11 +5,14 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-17
 
+- v0.1.6282 - LoRa bench: a LONG verb, so the fragment transport is testable on hardware
 - v0.1.6281 - downloads: the app release names 0.118.497 (jawnos-app-1495-0.118.497.apk)
 - v0.1.6280 - downloads: the app release names 0.118.496 (jawnos-app-1494-0.118.496.apk)
 
 ## 2026-12-16
 
+- firmware: the SX1262 sleeps through a light nap and is re-armed on wake
+- deck: move loop-blocking room/pen network work to a core-0 worker
 - v0.1.6279 - downloads: the app release names 0.118.495 (jawnos-app-1493-0.118.495.apk)
 - v0.1.6277 - audio: a plan's input captures open only while the engine is used
 - v0.1.6276 - thejawn: one server-owned companion spec for greetings, wardrobe and sizes

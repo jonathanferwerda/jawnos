@@ -24,6 +24,11 @@ static int      loraPingSent = 0;
 static int      loraPingRefused = 0;
 static unsigned loraPingSize = 48;
 static unsigned loraPingGap  = 1200;
+// The long-chat test body size. A ping frame has to fit one packet (240); a
+// fragment test is exactly the case where it does not, so B= sets both and only
+// this one may exceed a frame (16 fragments of 196 escaped bytes is the most the
+// transport holds).
+static unsigned loraBenchLong = 600;
 static uint32_t loraPingAt = 0;
 static uint32_t loraPingRunAt = 0;
 static uint32_t loraPingAir = 0;      // summed time-on-air of the run, ms
@@ -130,9 +135,10 @@ void loraBenchCommand(String rest) {
     return;
   }
 
-  bool cfg = false, ping = false;
+  bool cfg = false, ping = false, longmsg = false;
   if (verb == "CFG")       { cfg = true; }
   else if (verb == "PING") { ping = true; }
+  else if (verb == "LONG") { longmsg = true; }
   else { deckLog("[lorabench] unknown: %s", rest.c_str()); return; }
 
   while (args.length()) {
@@ -168,6 +174,7 @@ void loraBenchCommand(String rest) {
       // the modem's own frame limit is 255; the chat path caps at 240
       int n = v.toInt();
       loraPingSize = (n > 0 && n <= 240) ? (unsigned)n : 48;
+      if (n > 0 && n <= 3000) { loraBenchLong = (unsigned)n; }
     }
     else if (k == "GAP") {
       int n = v.toInt();
@@ -193,5 +200,17 @@ void loraBenchCommand(String rest) {
     loraPingRunAt = millis();
     loraPingAt = millis();
     deckLog("[lorabench] ping %d x %uB every %ums", loraPingLeft, loraPingSize, loraPingGap);
+  }
+  if (longmsg) {
+    // A chat long enough to need fragments, through the same broadcast entry a
+    // typed message uses, so the whole transport (split, ack, retry, refile) is
+    // exercised without a keyboard. B= sets the body size, as for a ping.
+    unsigned want = loraBenchLong;
+    String body = "LORATEST ";
+    while (body.length() + 8 < want) { body += "0123456789"; }
+    body += " END";
+    loraChatBroadcaster = true;   // the broadcast entry checks the flag
+    deckLog("[lorabench] long %u bytes", (unsigned)body.length());
+    loraChatBroadcast("lora-bench", body, rightNow());
   }
 }

@@ -156,6 +156,8 @@ static void loraLongData(uint32_t mid, uint8_t idx, uint8_t count, const String&
     for (uint8_t i = 0; i < count; i++) { ready += loraLongRx.parts[i]; }
     loraLongReady = ready;
     loraLongReadySet = true;
+    deckLog("[lora] long id %lu: reassembled %u bytes",
+            (unsigned long)mid, (unsigned)ready.length());
     loraLongRx.complete = true;
     loraLongRx.ackDue = true;
     loraLongRx.ackAt = millis();

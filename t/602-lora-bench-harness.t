@@ -71,6 +71,16 @@ like($jw_bench, qr/bool queued = loraSend\(body\);/, 'the watch takes the send h
 like($jt_bench, qr/if \(!queued\) \{ loraPingRefused\+\+; \}/, 'a refused frame is counted as refused');
 like($jw_bench, qr/if \(!queued\) \{ loraPingRefused\+\+; \}/, 'on both');
 like($jt_bench, qr/%u sent, %u refused/, 'and the summary reports both');
+
+# --- a long chat can be exercised without a keyboard -------------------------
+like($jt_bench, qr/verb == "LONG"/, 'the deck console takes a LONG verb');
+like($jw_bench, qr/verb == "LONG"/, 'and the watch does too');
+like($jt_bench, qr/loraChatBroadcast\("lora-bench"/, 'which goes through the real broadcast entry');
+like($jw_bench, qr/loraChatBroadcast\("lora-bench"/, 'on both');
+like($jt_bench, qr/loraChatBroadcaster = true;/, 'and turns the broadcaster on for the run');
+like($jt_bench, qr/static unsigned loraBenchLong = 600;/, 'the long body has its own size knob');
+like($jt_bench, qr/unsigned want = loraBenchLong;/, 'which the LONG verb uses');
+unlike($jt_bench, qr/unsigned want = loraPingSize;/, 'not the 240-capped ping size');
 like($jt_bench, qr/% of the window/, 'and reports it as a percentage of the run');
 like($jw_bench, qr/loraSend\(body\);/, 'the watch sends through the one helper');
 unlike($jw_bench, qr/radio\.startTransmit/, 'never by a second transmit call');
