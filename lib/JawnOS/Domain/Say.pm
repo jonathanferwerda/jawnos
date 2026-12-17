@@ -44,6 +44,9 @@ our $database;
 our $device;
 our $device_bridge_memo;
 our $device_bridge_seq;
+# The pid that opened the socket. A forked worker inherits the handle, and two
+# processes reading one stream take each other's replies.
+our $device_bridge_sock_pid;
 our $device_bridge_sock;
 our $gb;
 our $log;
@@ -2213,6 +2216,13 @@ sub device_call {
 	}
 
 	my $sock = $device_bridge_sock;
+	if ($sock && ($device_bridge_sock_pid || 0) != $$) {
+		# This worker inherited the parent's socket. Its replies are not ours
+		# to read, so drop the handle and open one of our own.
+		close $sock;
+		$sock = $device_bridge_sock = undef;
+		$device_bridge_sock_pid = undef;
+	}
 	unless ($sock) {
 		$sock = &device_bridge_connect();
 		unless ($sock) {
@@ -2221,9 +2231,12 @@ sub device_call {
 		}
 		$sock->autoflush(1);
 		$device_bridge_sock = $sock;
+		$device_bridge_sock_pid = $$;
 	}
 
-	my $id = ++$device_bridge_seq;
+	# The pid keeps two processes from ever naming the same request; the app
+	# answers with it and the reply is matched below.
+	my $id = $$ * 1000003 + ++$device_bridge_seq;
 	my $request = eval {
 		encode_json({
 			id     => $id,
@@ -2241,6 +2254,7 @@ sub device_call {
 	if (!$wrote) {
 		close $sock;
 		$device_bridge_sock = undef;
+		$device_bridge_sock_pid = undef;
 		$device_bridge_memo = { until => $now + $cooldown };
 		return undef;
 	}
@@ -2253,11 +2267,23 @@ sub device_call {
 	unless (defined $answer) {
 		close $sock;
 		$device_bridge_sock = undef;
+		$device_bridge_sock_pid = undef;
 		$device_bridge_memo = { until => $now + $cooldown };
 		return undef;
 	}
 	$answer =~ s/\s+$//;
 	my $reply = eval { decode_json($answer) };
+	# Every reply names the request it answers. One that names another request
+	# is a reply this call must not take as its own - a shared or stale stream -
+	# so the connection goes and the next call starts clean. A reply with no id
+	# at all is an older app and is trusted, as before.
+	if (ref $reply eq 'HASH'
+		&& defined $reply->{'id'} && $reply->{'id'} ne $id) {
+		close $sock;
+		$device_bridge_sock = undef;
+		$device_bridge_sock_pid = undef;
+		return undef;
+	}
 	unless (ref $reply eq 'HASH' && $reply->{'ok'} && ref $reply->{'result'} eq 'HASH') {
 		# A refusal or a malformed answer is not a transport failure: fall back
 		# to the termux command now, but leave the bridge enabled.

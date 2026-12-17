@@ -39,7 +39,9 @@ my $pid = fork();
 die "fork: $!" unless defined $pid;
 if (!$pid) {
 	$SIG{TERM} = sub { exit 0 };
+	my $conns = 0;
 	while (my $c = $listen->accept) {
+		$conns++;
 		my $line;
 		while (defined($line = <$c>)) {
 			my $req = eval { decode_json($line) } || {};
@@ -49,7 +51,19 @@ if (!$pid) {
 			}
 			elsif (($req->{'method'} // '') eq 'ping') {
 				$reply{'ok'} = JSON::PP::true;
-				$reply{'result'} = { app => 'fake', sdk => 36 };
+				$reply{'result'} = { app => 'fake', sdk => 36, conn => $conns };
+			}
+			elsif (($req->{'method'} // '') eq 'stale.reply') {
+				# Another request's answer, as a shared stream hands one back.
+				$reply{'id'} = ($req->{'id'} // 0) + 7;
+				$reply{'ok'} = JSON::PP::true;
+				$reply{'result'} = { app => 'someone else' };
+			}
+			elsif (($req->{'method'} // '') eq 'legacy.reply') {
+				# An app old enough not to echo the request id.
+				delete $reply{'id'};
+				$reply{'ok'} = JSON::PP::true;
+				$reply{'result'} = { app => 'legacy' };
 			}
 			elsif (($req->{'method'} // '') eq 'battery.status') {
 				$reply{'ok'} = JSON::PP::true;
@@ -124,6 +138,41 @@ close $right;
 ok(ref subs::device_call('ping') eq 'HASH', 'the bridge stays usable after a refusal');
 
 is(subs::device_call('no.such.method'), undef, 'an unknown method falls back');
+
+# A reply names the request it answers. A stream that hands back another
+# request's answer must not become this call's result: the configure panel once
+# drew the previous call's battery as "snapshot", and one sensor's reading under
+# another sensor's key, exactly because nothing compared the ids.
+is(subs::device_call('stale.reply'), undef, 'a reply for another request is refused');
+ok(ref subs::device_call('ping') eq 'HASH', 'the next call opens a fresh connection and answers');
+my $legacy = subs::device_call('legacy.reply');
+ok(ref $legacy eq 'HASH' && ($legacy->{'app'} // '') eq 'legacy',
+	'a reply without an id is still taken from an older app');
+
+# A forked worker inherits the socket, and two processes reading one stream take
+# each other's replies. The child must open its own: the fake app numbers its
+# connections, so a reused stream shows the same number.
+{
+	my $parent = subs::device_call('ping');
+	my $file = "$dir/child-conn";
+	my $cpid = fork();
+	die "fork: $!" unless defined $cpid;
+	if (!$cpid) {
+		my $r = subs::device_call('ping');
+		if (open(my $out, '>', $file)) {
+			print $out (defined $r ? ($r->{'conn'} // '?') : 'none'), "\n";
+			close $out;
+		}
+		exit 0;
+	}
+	waitpid($cpid, 0);
+	my $child = '';
+	if (open(my $in, '<', $file)) { $child = <$in> // ''; close $in; }
+	$child =~ s/\s+//g;
+	isnt($child, '', 'the forked child got an answer');
+	isnt($child, ($parent->{'conn'} // ''), 'a forked child opens its own connection');
+	unlink $file;
+}
 
 # No bridge at all: undef, quickly, and then without even trying for a while.
 kill 'TERM', $pid;
