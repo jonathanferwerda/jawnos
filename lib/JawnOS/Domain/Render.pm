@@ -1152,6 +1152,15 @@ sub utility_runtime_window {
 	return (\@window, $average);
 }
 
+# One tick's job costs, as the log names them: `name wall/cpums` for every job
+# that ran, sorted by name, separated by semicolons. Empty when nothing ran, so
+# a quiet tick adds no parentheses to the line.
+sub utility_cost_note {
+	my ($runs) = @_;
+	return '' unless ref $runs eq 'HASH' && scalar keys %{$runs};
+	return join '; ', map { $_ . ' ' . ($runs->{$_} // '0/0') . 'ms' } sort keys %{$runs};
+}
+
 # Does the runtime need to adopt the stored utility row? At boot, yes; after
 # that only when someone else stamped it (the Configure editor, a peer merge).
 # The controller writes its own row back with the same stamp it just stored

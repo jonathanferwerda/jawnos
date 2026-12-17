@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-17
 
+- v0.1.6320 - utility: every run names its wall and CPU milliseconds
 - v0.1.6319 - downloads: the app release names 0.118.506 (jawnos-app-1504-0.118.506.apk)
 - v0.1.6318 - companion: an unchanged desk posts its layout on the heartbeat, not every pass
 - v0.1.6317 - docs: the nap journal's drain read needs the crown before the cable

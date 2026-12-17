@@ -20,6 +20,7 @@ use File::Slurp qw(read_file write_file);
 use File::Path qw(make_path);
 use Fcntl qw(:flock F_GETFD F_SETFD FD_CLOEXEC);
 use Clone qw(clone);
+use Time::HiRes ();
 
 # The environment the bodies read. On Unix the call site fills these before the
 # fork and the child inherits them; in a worker the job fills them from
@@ -60,6 +61,27 @@ our $guide_learn_messages_running = 0;
 sub utility_master_pid {
 	my $master = $ENV{'JAWNOS_MASTER_PID'};
 	return (defined $master && $master =~ /^\d+$/) ? $master : '-';
+}
+
+# This process's own CPU time, in milliseconds. A job's wall time says how long
+# the tick was blocked; its CPU time says how much work it actually did, and it
+# is the number a power audit needs: a sync that waits on the network for two
+# seconds costs nothing, a model read of the same length costs a core. The
+# high-resolution process clock is exact on Linux (the desktop and the phone);
+# `times()` is the portable fallback and has a coarser tick. A job that forks a
+# subprocessor is charged only the parent's share here - the child's cost is its
+# own process's, and the tree total sees it.
+our $utility_cpu_clock_ok;
+sub utility_cpu_ms {
+	if (!defined $utility_cpu_clock_ok) {
+		$utility_cpu_clock_ok = eval { Time::HiRes::CLOCK_PROCESS_CPUTIME_ID() } ? 1 : 0;
+	}
+	if ($utility_cpu_clock_ok) {
+		my $now = eval { Time::HiRes::clock_gettime(Time::HiRes::CLOCK_PROCESS_CPUTIME_ID()) };
+		return $now * 1000 if defined $now;
+	}
+	my @cpu = times();
+	return ($cpu[0] + $cpu[1]) * 1000;
 }
 sub utility_runner() {
 	return if $gb::utility_functions_watcher == 0;
@@ -122,6 +144,9 @@ sub utility_runner() {
 	my $next_due;
 	my $started = 0;
 	my $pending = 0;
+	# Every job that ran on this tick, name => "wall/cpu" milliseconds, for the
+	# one line below. An idle tick starts nothing and writes nothing.
+	my %ran_jobs;
 	# Resolve the cap once: `$started >= undef` is true in Perl, so a
 	# missing or zero cap silently skipped every due job on every tick.
 	my $pass_cap = &subs::utility_pass_cap_value($utility_pass_cap);
@@ -220,6 +245,7 @@ sub utility_runner() {
 		my $success = 0;
 		my $effect;
 		my $run_started = &subs::rightNow();
+		my $cpu_started = &utility_cpu_ms();
 		eval {
 			alarm($u->{'timeout'} || 90);
 			$effect = $u->{'subroutine'}->();
@@ -231,10 +257,18 @@ sub utility_runner() {
 		# a throw are exactly the runs whose cost the controller needs to show.
 		my $run_error = $@;
 		my $run_elapsed = &subs::rightNow() - $run_started;
+		my $run_cpu = &utility_cpu_ms() - $cpu_started;
+		$run_cpu = 0 if $run_cpu < 0;
+		$run_cpu = int($run_cpu + 0.5);
 		$u->{'last_runtime'} = $run_elapsed >= 0 ? $run_elapsed : 0;
+		$u->{'last_cpu'} = $run_cpu;
+		$ran_jobs{$t} = $u->{'last_runtime'} . '/' . $run_cpu;
 		my ($runtime_window, $runtime_average) = &subs::utility_runtime_window($u->{'last_runtimes'}, $u->{'last_runtime'}, 10);
 		$u->{'last_runtimes'} = $runtime_window;
 		$u->{'runtime_avg'} = $runtime_average;
+		my ($cpu_window, $cpu_average) = &subs::utility_runtime_window($u->{'last_cpus'}, $run_cpu, 10);
+		$u->{'last_cpus'} = $cpu_window;
+		$u->{'cpu_avg'} = $cpu_average;
 		if ($run_error) {
 			if ($run_error eq "TIMEOUT_EXCEEDED\n") {
 				$log->error("Task '$t' took too long and was safely stopped.");
@@ -267,7 +301,14 @@ sub utility_runner() {
 		my $done = &subs::rightNow();
 		$slot->{'due'} = (int($done / $period) + 1) * $period;
 	}
-	$log->info('utility tick ' . $gb::utility_tick_n . ': ' . scalar(keys %{$gb::timeouts}) . ' slot(s), started ' . $started . ', ran ' . $ran) if $trace;
+	# A tick that ran anything names each job's wall/CPU milliseconds, even after
+	# the first twelve: that line is the attribution a power audit needs. A tick
+	# that started nothing stays silent after the twelfth, so an idle tree writes
+	# no line at all.
+	if ($trace || $ran) {
+		my $costs = &subs::utility_cost_note(\%ran_jobs);
+		$log->info('utility tick ' . $gb::utility_tick_n . ': ' . scalar(keys %{$gb::timeouts}) . ' slot(s), started ' . $started . ', ran ' . $ran . ($costs ? ' (' . $costs . ')' : ''));
+	}
 	# A new beat is also this machine's few seconds of availability. If the rows
 	# have moved since the last beat, tell the peers, so they can run their delta
 	# pull while we are up. The hold keeps utility_idle unwritten until they have
@@ -541,6 +582,9 @@ sub utility_functions() {
 					$controls->{$signatorial}->{$t}->{'last_runtime'} = $gb::timeouts->{$t}->{'last_runtime'};
 					$controls->{$signatorial}->{$t}->{'last_runtimes'} = $gb::timeouts->{$t}->{'last_runtimes'};
 					$controls->{$signatorial}->{$t}->{'runtime_avg'} = $gb::timeouts->{$t}->{'runtime_avg'};
+					$controls->{$signatorial}->{$t}->{'last_cpu'} = $gb::timeouts->{$t}->{'last_cpu'};
+					$controls->{$signatorial}->{$t}->{'last_cpus'} = $gb::timeouts->{$t}->{'last_cpus'};
+					$controls->{$signatorial}->{$t}->{'cpu_avg'} = $gb::timeouts->{$t}->{'cpu_avg'};
 					# `lasted_run` is the runtime's real-execution marker, and the signal
 					# the tunnels watchdog measures. It used to stay only in memory and
 					# adoption restored whatever the blob held, so the marker never aged
