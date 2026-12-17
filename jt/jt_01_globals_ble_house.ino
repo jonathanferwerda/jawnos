@@ -38,6 +38,13 @@ extern i2s_chan_handle_t mic_rx_handle;
 // prints a file as base64 over the usb serial, for pulling a recording off the
 // deck without wifi (see the "JAWNDUMP" line handling in loop())
 static void serialDumpFile(String name);
+// the chirp link (jt_14): a WAV the house generates is uploaded over the usb
+// console and played, so the deck can send a frame it did not record.
+static bool chirpLoadActive();
+static void chirpLoadStart(String path);
+static void chirpLoadWrite(String line);
+static void chirpLoadEnd();
+static void chirpPlay(String path);
 // the room bench (jt_08): "JAWNROOM [key] [0|1]" flips a face and redraws it the
 // way a push does, over the usb console
 static void serialRoomFlip(String args);

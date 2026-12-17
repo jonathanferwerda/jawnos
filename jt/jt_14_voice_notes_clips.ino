@@ -3,6 +3,8 @@
 // (watch it in loop()) is the one exception: the file comes back as base64
 // between BEGIN and END markers, so a recording can be pulled with nothing but
 // the usb cable.
+#include <mbedtls/base64.h>
+
 static void serialDumpFile(String name) {
   while (name.length() > 0 && (name.endsWith("\r") || name.endsWith(" "))) {
     name.remove(name.length() - 1);
@@ -50,6 +52,92 @@ static void serialDumpFile(String name) {
   }
   f.close();
   Serial.println("JAWNDUMP END");
+}
+
+// ---- the chirp link: upload a house-generated WAV and play it --------------
+// The house builds the chirp frame's PCM; the console uploads it as base64 and
+// plays it. With JAWNREC48/JAWNDUMP this makes the deck a full chirp node: it
+// can send a frame it did not record and record a frame it heard.
+static bool chirp_loading = false;
+static File chirp_load_file;
+static String chirp_load_path;
+
+static bool chirpLoadActive() {
+  return chirp_loading;
+}
+
+static void chirpLoadStart(String path) {
+  path.trim();
+  if (!path.startsWith("/") || path.indexOf("..") >= 0) {
+    Serial.println("JAWNLOAD bad name");
+    return;
+  }
+  if (chirp_loading) {
+    chirpLoadEnd();
+  }
+  if (!store->exists("/jawn")) {
+    createDir(*store, "/jawn");
+  }
+  chirp_load_file = store->open(path.c_str(), FILE_WRITE);
+  if (!chirp_load_file) {
+    Serial.println("JAWNLOAD open failed");
+    return;
+  }
+  chirp_load_path = path;
+  chirp_loading = true;
+  Serial.printf("JAWNLOAD BEGIN %s\n", path.c_str());
+}
+
+static void chirpLoadEnd() {
+  if (!chirp_loading) {
+    return;
+  }
+  chirp_loading = false;
+  chirp_load_file.close();
+  Serial.printf("JAWNLOAD OK %s\n", chirp_load_path.c_str());
+}
+
+static void chirpLoadWrite(String line) {
+  if (!chirp_loading) {
+    return;
+  }
+  line.trim();
+  if (line == "JAWNLOAD END") {
+    chirpLoadEnd();
+    return;
+  }
+  if (line.length() == 0) {
+    return;
+  }
+  size_t cap = (line.length() / 4 + 1) * 3;
+  uint8_t *buf = (uint8_t *)malloc(cap);
+  if (!buf) {
+    Serial.println("JAWNLOAD no mem");
+    return;
+  }
+  size_t got = 0;
+  int rc = mbedtls_base64_decode(buf, cap, &got,
+                                 (const unsigned char *)line.c_str(), line.length());
+  if (rc == 0 && got) {
+    chirp_load_file.write(buf, got);
+  }
+  free(buf);
+}
+
+static void chirpPlay(String path) {
+  path.trim();
+  if (isRecording || say_stream_active || isPlaying || audio.isRunning()) {
+    Serial.println("JAWNPLAY busy");
+    return;
+  }
+  if (!store->exists(path.c_str())) {
+    Serial.println("JAWNPLAY no file");
+    return;
+  }
+  audio.setVolume(volumeLevel);
+  bool ok = audio.connecttoFS(*store, path.c_str());
+  audio.setVolume(volumeLevel);
+  Serial.printf("JAWNPLAY %s %d\n", path.c_str(), (int)ok);
 }
 
 // The mic array is an ES7210 wired for TDM; core 3.x dropped the old

@@ -830,8 +830,17 @@ void jawn_loop() {
         char ch = Serial.read();
         if (gps_enabled) { SerialGPS.write(ch); }
         if (ch == '\n') {
-            if (hostLine.startsWith("JAWNDUMP ")) {
+            if (chirpLoadActive()) {
+                chirpLoadWrite(hostLine);
+            }
+            else if (hostLine.startsWith("JAWNDUMP ")) {
                 serialDumpFile(hostLine.substring(9));
+            }
+            else if (hostLine.startsWith("JAWNLOAD ")) {
+                chirpLoadStart(hostLine.substring(9));
+            }
+            else if (hostLine.startsWith("JAWNPLAY ")) {
+                chirpPlay(hostLine.substring(9));
             }
             else if (hostLine.startsWith("JAWNROOM")) {
                 serialRoomFlip(hostLine.substring(8));
