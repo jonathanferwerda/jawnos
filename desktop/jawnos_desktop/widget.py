@@ -2973,6 +2973,40 @@ class FloatingJawn:
             self._queue_canvas()
         return False
 
+    @staticmethod
+    def _guide_action_text(data):
+        """The words a /manager/help/act answer carries, or ''."""
+        if not isinstance(data, dict):
+            return ""
+        action = data.get("action") if isinstance(data.get("action"), dict) else {}
+        text = str(action.get("text") or data.get("text") or data.get("reply") or "")
+        if not text and data.get("error"):
+            text = str(data.get("error"))
+        verb = str(action.get("action") or "")
+        if not text and verb and verb not in ("say", "ask", "done"):
+            text = "I can do that in the Guide chat \u2014 tap \u2922 to open it."
+        return text
+
+    def _guide_followup(self, since, said, tries=4):
+        """Ask the turn ledger for a turn the request outlived."""
+        for attempt in range(tries):
+            if attempt:
+                time.sleep(2.5)
+            try:
+                data = self.client.post_form(
+                    "/manager/help/act",
+                    {"followup": 1, "since": str(since), "question": said,
+                     "conversation": "thejawn_desktop", "context": "{}"},
+                    timeout=10)
+            except Exception:
+                continue
+            if isinstance(data, dict):
+                action = data.get("action") if isinstance(data.get("action"), dict) else {}
+                text = str(action.get("text") or "")
+                if text:
+                    return text
+        return ""
+
     def _ask_guide(self, said):
         # A new question supersedes the thinking one: the generation makes
         # the old reply drop instead of painting over this question (and
@@ -2990,6 +3024,7 @@ class FloatingJawn:
             messages.append({"role": "user", "content": prev_you})
             messages.append({"role": "assistant", "content": prev_reply})
         messages.append({"role": "user", "content": said})
+        since = int(time.time() * 1000)
 
         def work():
             try:
@@ -2998,22 +3033,18 @@ class FloatingJawn:
                     {"question": said,
                      "transcript": json.dumps(messages),
                      "conversation": "thejawn_desktop",
-                     "context": "{}"},
+                     "context": "{}",
+                     "since": str(since)},
                     timeout=90)
             except Exception as exc:
                 self.last_error = str(exc)
                 data = None
-            text = ""
-            if isinstance(data, dict):
-                action = data.get("action") if isinstance(data.get("action"), dict) else {}
-                text = str(action.get("text") or data.get("text")
-                           or data.get("reply") or "")
-                if not text and data.get("error"):
-                    text = str(data.get("error"))
-                verb = str(action.get("action") or "")
-                if not text and verb and verb not in ("say", "ask", "done"):
-                    text = ("I can do that in the Guide chat \u2014 tap "
-                            "\u2922 to open it.")
+            text = self._guide_action_text(data)
+            if not text:
+                # The turn outlived the request (a manager restart, a slow
+                # model): ask the ledger what the house finished instead of
+                # reporting a turn that may have run as lost.
+                text = self._guide_followup(since, said)
             if not text:
                 text = "I could not answer that just now."
 
