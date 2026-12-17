@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-17
 
+- v0.1.6298 - downloads: the app release names 0.118.502 (jawnos-app-1500-0.118.502.apk)
 - v0.1.6297 - audio: the machine's mix parks its capture while the sink is idle
 - v0.1.6296 - security: refuse public_view uuid=all
 - v0.1.6295 - guide: the bubble recovers a late turn, and the thread keeps its character
