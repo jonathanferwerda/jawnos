@@ -127,6 +127,7 @@
 	<% my $stored_config = $config; %>
 	<% my $assist = &subs::accessibility_assist_for($key); %>
 	<% my ($bridge_ok, $bridge_failed, $bridge_result) = (0, 0, {}); %>
+	<% my $time_label = sub { my ($ms) = @_; return '' unless defined $ms && $ms =~ /^\d+$/; my @t = localtime($ms / 1000); return sprintf('%04d-%02d-%02d %02d:%02d', $t[5] + 1900, $t[4] + 1, $t[3], $t[2], $t[1]); }; %>
 	<% if ($is_self && $mtype eq 'mobile') { %>
 		<% my $got = &subs::accessibility_bridge_call('accessibility.get'); %>
 		<% if ($got->{'ok'}) { %>
@@ -179,18 +180,25 @@
 					<% if ($bridge_ok) { %>
 						<p class="cfg-note accessibility_bridge_status" role="status">
 							<%= &subs::ui('Android accessibility service:') %>
-							<strong><%= $as_bool->($bridge_result->{'service_connected'}) ? &subs::ui('connected') : &subs::ui('not connected') %></strong>
-							— <%= $as_bool->($bridge_result->{'service_enabled'}) ? &subs::ui('enabled') : &subs::ui('not enabled') %>.
-							<%= &subs::ui('enable it in Settings > Accessibility') %>
+							<strong id="accessibility_service_connected"><%= $as_bool->($bridge_result->{'service_connected'}) ? &subs::ui('connected') : &subs::ui('not connected') %></strong>
+							— <span id="accessibility_service_enabled"><%= $as_bool->($bridge_result->{'service_enabled'}) ? &subs::ui('enabled') : &subs::ui('not enabled') %></span>.
+							<span id="accessibility_service_hint"><% if (!$as_bool->($bridge_result->{'service_enabled'})) { %><%= &subs::ui('Enable it in Settings > Accessibility, then come back here.') %><% } elsif (!$as_bool->($bridge_result->{'service_connected'})) { %><%= &subs::ui('Android has not connected it yet.') %><% } %></span>
 						</p>
-						<% if (defined $bridge_result->{'status'} && (ref $bridge_result->{'status'} || length $bridge_result->{'status'})) { %>
-							<p class="cfg-note accessibility_last_status" hint="<%= &subs::html_text(&subs::ui('Last accessibility event')) %>">
+						<% my $st = ref $bridge_result->{'status'} eq 'HASH' ? $bridge_result->{'status'} : undef; %>
+						<% if ($st) { %>
+							<p class="cfg-note accessibility_last_status" id="accessibility_service_last" hint="<%= &subs::html_text(&subs::ui('Last accessibility event')) %>">
 								<%= &subs::ui('Last event:') %>
-								<% if (ref $bridge_result->{'status'}) { %>
-									<code><%= &subs::html_text(encode_json($bridge_result->{'status'})) %></code>
-								<% } else { %>
-									<span><%= &subs::html_text($bridge_result->{'status'}) %></span>
-								<% } %>
+								<% if (defined $st->{'last_at'}) { %><%= &subs::html_text($time_label->($st->{'last_at'})) %> · <% } %>
+								<% my $last_label = defined $st->{'last_label'} ? $st->{'last_label'} : ''; %>
+								<% my $last_pkg = defined $st->{'last_package'} ? $st->{'last_package'} : ''; %>
+								<% if (length $last_label || length $last_pkg) { %><strong><%= &subs::html_text(length $last_label ? $last_label : $last_pkg) %></strong><% if (length $last_label && length $last_pkg) { %> (<%= &subs::html_text($last_pkg) %>)<% } %><% } %>
+								<% if (defined $st->{'last_mode'} && length $st->{'last_mode'}) { %> · <%= &subs::html_text($st->{'last_mode'}) %><% } %>
+								<% if (defined $st->{'event_count'}) { %> · <%= &subs::html_text($st->{'event_count'}) %> <%= &subs::ui('events') %><% } %>
+								<% if (defined $st->{'last_error'} && length $st->{'last_error'}) { %> · <%= &subs::ui('last error:') %> <%= &subs::html_text($st->{'last_error'}) %><% } %>
+							</p>
+						<% } elsif (defined $bridge_result->{'status'} && !ref $bridge_result->{'status'} && length $bridge_result->{'status'}) { %>
+							<p class="cfg-note accessibility_last_status" id="accessibility_service_last" hint="<%= &subs::html_text(&subs::ui('Last accessibility event')) %>">
+								<%= &subs::ui('Last event:') %> <span><%= &subs::html_text($bridge_result->{'status'}) %></span>
 							</p>
 						<% } %>
 						<% my $snapshots = ref $bridge_result->{'snapshots'} eq 'ARRAY' ? $bridge_result->{'snapshots'} : []; %>
@@ -203,7 +211,7 @@
 										<% my $preview = defined $snap->{'preview'} ? $snap->{'preview'} : ''; %>
 										<% $preview = substr($preview, 0, 240) . '…' if length($preview) > 240; %>
 										<li>
-											<% if (defined $snap->{'at'}) { %><%= &subs::html_text($snap->{'at'}) %> · <% } %>
+											<% if (defined $snap->{'at'}) { %><%= &subs::html_text($time_label->($snap->{'at'})) %> · <% } %>
 											<% if (defined $snap->{'package'}) { %><strong><%= &subs::html_text($snap->{'package'}) %></strong><% } %>
 											<% if (defined $snap->{'label'} && length $snap->{'label'}) { %> (<%= &subs::html_text($snap->{'label'}) %>)<% } %>
 											<% if (defined $snap->{'mode'}) { %> · <%= &subs::html_text($snap->{'mode'}) %><% } %>
@@ -223,7 +231,7 @@
 									<% foreach my $entry ( @{$audit_log} ) { %>
 										<% next unless ref $entry eq 'HASH'; %>
 										<li>
-											<% if (defined $entry->{'at'}) { %><%= &subs::html_text($entry->{'at'}) %> · <% } %>
+											<% if (defined $entry->{'at'}) { %><%= &subs::html_text($time_label->($entry->{'at'})) %> · <% } %>
 											<% if (defined $entry->{'package'} && length $entry->{'package'}) { %><strong><%= &subs::html_text($entry->{'package'}) %></strong> · <% } %>
 											<% if (defined $entry->{'mode'} && length $entry->{'mode'}) { %><%= &subs::html_text($entry->{'mode'}) %> · <% } %>
 											<% if ($as_bool->($entry->{'ok'})) { %><%= &subs::ui('ok') %><% } else { %><%= &subs::ui('error') %><% if (defined $entry->{'error'} && length $entry->{'error'}) { %>: <%= &subs::html_text(substr($entry->{'error'}, 0, 200)) %><% } %><% } %>

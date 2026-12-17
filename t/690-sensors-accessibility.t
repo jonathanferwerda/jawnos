@@ -66,8 +66,9 @@ like(action_body('action_99819'), qr/accessibility_bridge_hash\('sensor\.snapsho
 like(action_body('action_99819'), qr/accessibility_bridge_hash\('sensor\.list'/, 'state reads the sensor inventory');
 like(action_body('action_99819'), qr/inventory\s*=>\s*\$inventory/, 'state returns the raw inventory');
 like(action_body('action_99819'), qr/sensors\s*=>\s*\$sensors/, 'state returns the inventory sensors array');
-like(action_body('action_99819'), qr/unless \(defined \$snapshot\)/, 'the snapshot is what the sensor panel cannot do without');
-unlike(action_body('action_99819'), qr/unless \(defined \$accessibility\)/, 'a slow accessibility read does not blank the sensor panel');
+like(action_body('action_99819'), qr/unless \(defined \$accessibility \|\| defined \$snapshot\)/, 'state fails only when neither read answers');
+unlike(action_body('action_99819'), qr/unless \(defined \$snapshot\)/, 'a failed sensor read does not blank the service status');
+like(action_body('action_99819'), qr/sensors_ok\s*=>/, 'state marks whether the sensor read answered');
 like(action_body('action_99819'), qr/accessibility_bridge_hash\('wifi\.info'/, 'state reads wifi.info');
 like(action_body('action_99819'), qr/accessibility_bridge_hash\('device\.state'/, 'state reads device.state');
 
@@ -147,6 +148,11 @@ like($template, qr/id="accessibility_open_permissions_status"/, 'the grant actio
 like($template, qr/id="accessibility_sensor_table"/, 'the full inventory table exists');
 like($template, qr/<th><%= &subs::ui\('Status'\) %><\/th>/, 'the inventory table carries a status column');
 like($template, qr/id="accessibility_sensors_section"/, 'the partial has its own sensor section wrapper');
+like($list_template, qr/id="accessibility_service_connected"/, 'the service status has a live connected marker');
+like($list_template, qr/id="accessibility_service_enabled"/, 'the service status has a live enabled marker');
+like($list_template, qr/Enable it in Settings > Accessibility, then come back here\./, 'the enable hint is explicit');
+like($list_template, qr/Android has not connected it yet\./, 'the enabled-but-unconnected state has its own words');
+unlike($list_template, qr/encode_json\(\$bridge_result->\{'status'\}\)/, 'the last event is not dumped as raw JSON');
 for my $field (qw(enabled paused capture_text screenshot_fallback redact_fields debounce_ms max_nodes
 		keep_snapshots retention_minutes audit_keep blocked_packages)) {
 	like($list_template, qr/class="accessibility_\Q$field\E/, "config field $field exists");
@@ -165,6 +171,8 @@ like($js, qr/url:\s*'\/manager\/configure\/accessibility_state'/, 'JS loads the 
 like($js, qr/function accessibilitySensorsOnShow\(/, 'sensor JS exposes the panel show hook');
 like($js_services, qr/accessibilitySensorsOnShow\(\)/, 'the existing Accessibility JS calls the sensor show hook');
 like($js, qr/url:\s*'\/manager\/configure\/accessibility_sensors'/, 'JS refreshes sensors from the lightweight route');
+like($js, qr/accessibilityRenderServiceState\(r\.accessibility\)/, 'JS redraws the service state from the combined read');
+like($js, qr/Sensors are unavailable right now\./, 'JS separates a failed sensor read from a dead bridge');
 like($js, qr/url:\s*'\/manager\/configure\/accessibility_sensor_list'/, 'JS loads the hardware sensor list');
 like($js, qr/url:\s*'\/manager\/configure\/accessibility_read_sensor'/, 'JS reads one sensor on demand');
 like($js, qr/url:\s*'\/manager\/configure\/accessibility_open_permissions'/, 'JS asks for the permission screen');
@@ -316,6 +324,27 @@ require "$root/lib/JawnOS/Controller/manager_configure.pm";
 	is(scalar @{ $c->{rendered}->{sensors} }, 1, 'state carries the inventory sensors array');
 	is($c->{rendered}->{inventory}->{sensors}->[0]->{name}, 'lsm6dso Light',
 		'state carries the raw inventory alongside the array');
+}
+
+{
+	my $c = AccessibilityTestController->new();
+	local *subs::device_call = sub {
+		my ($method) = @_;
+		return { service_connected => 1, service_enabled => 0 } if $method eq 'accessibility.get';
+		return undef;
+	};
+	Manager::action_99819($c);
+	is($c->{rendered}->{ok}, 1, 'state stays ok when only the sensor read fails');
+	is($c->{rendered}->{sensors_ok}, 0, 'state marks the sensor read as unavailable');
+	ok($c->{rendered}->{accessibility}->{service_connected}, 'state still carries the service status');
+}
+
+{
+	my $c = AccessibilityTestController->new();
+	local *subs::device_call = sub { return undef };
+	Manager::action_99819($c);
+	is($c->{rendered}->{ok}, 0, 'state degrades when the bridge answers neither read');
+	is($c->{rendered}->{error}, 'bridge_unavailable', 'state names bridge_unavailable');
 }
 
 {

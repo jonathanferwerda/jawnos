@@ -914,13 +914,13 @@ sub action_99818 {
 # sensor the phone reports without a second round trip.
 sub action_99819 {
 	my $c = shift;
-	# The accessibility service state travels with the answer but the panel does
-	# not draw it, so a slow or refused accessibility read must not blank the
-	# phone's sensors. The snapshot is the one read this panel cannot do without,
-	# and that is the gate.
+	# The service state and the sensor snapshot are independent: a slow or
+	# refused sensor read must not blank the accessibility status, and a missing
+	# service must not blank the phone's sensors. Only a bridge that answered
+	# neither is unavailable.
 	my $accessibility = &accessibility_bridge_hash('accessibility.get', {}, 2);
 	my $snapshot = &accessibility_bridge_hash('sensor.snapshot', { timeout_ms => 1500 }, 4);
-	unless (defined $snapshot) {
+	unless (defined $accessibility || defined $snapshot) {
 		return $c->render(json => { ok => 0, error => 'bridge_unavailable' });
 	}
 	my $inventory = &accessibility_bridge_hash('sensor.list', {}, 3);
@@ -931,6 +931,7 @@ sub action_99819 {
 		ok => 1,
 		accessibility => $accessibility,
 		snapshot => $snapshot,
+		sensors_ok => (defined $snapshot ? 1 : 0),
 		inventory => $inventory,
 		sensors => $sensors,
 		wifi => $wifi,

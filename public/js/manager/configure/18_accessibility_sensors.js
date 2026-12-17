@@ -589,6 +589,22 @@ function accessibilityStartAutoRefresh() {
 	}, 10000);
 }
 
+function accessibilityRenderServiceState(acc) {
+	if (!acc || typeof acc !== 'object') { return; }
+	var connected = !!acc.service_connected;
+	var enabled = !!acc.service_enabled;
+	var connected_el = $('#accessibility_service_connected');
+	if (connected_el.length) { connected_el.text(connected ? accessibilityT('connected') : accessibilityT('not connected')); }
+	var enabled_el = $('#accessibility_service_enabled');
+	if (enabled_el.length) { enabled_el.text(enabled ? accessibilityT('enabled') : accessibilityT('not enabled')); }
+	var hint = $('#accessibility_service_hint');
+	if (hint.length) {
+		if (!enabled) { hint.text(accessibilityT('Enable it in Settings > Accessibility, then come back here.')); }
+		else if (!connected) { hint.text(accessibilityT('Android has not connected it yet.')); }
+		else { hint.text(''); }
+	}
+}
+
 function accessibilityRefreshSensors(silent) {
 	var panel = $('#accessibility_sensors_section');
 	if (!panel.length || accessibilityRefreshInFlight) { return; }
@@ -642,6 +658,10 @@ function accessibilityLoadState() {
 				return;
 			}
 			accessibilitySetBridge(true, accessibilityT('connected'));
+			accessibilityRenderServiceState(r.accessibility);
+			if (r.sensors_ok === 0) {
+				$('#accessibility_sensors_status').text(accessibilityT('Sensors are unavailable right now.'));
+			}
 			if (r.inventory !== undefined || r.sensors !== undefined) {
 				accessibilityRenderInventory(Array.isArray(r.sensors) ? r.sensors : r.inventory);
 			}
