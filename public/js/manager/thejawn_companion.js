@@ -2013,6 +2013,10 @@ function thejawnBubbleGrowInput(input) {
 
 var thejawnBubbleChatOpen = false;
 var thejawnBubbleChatSeq = 0;
+/* The stamp the turn started at, so a client that outlived the request can ask
+   the ledger for this turn (the server's followup path) instead of re-running
+   it or reporting it lost. */
+var thejawnBubbleSince = '';
 /* The last exchange, kept so closing and reopening the bubble brings the
    same conversation back instead of a fresh greeting. The thread above
    carries the words to the Guide; this pair is what the bubble shows. */
@@ -2228,6 +2232,7 @@ function thejawnBubbleWindow() {
 }
 
 function thejawnBubbleAsk(said, seq) {
+	thejawnBubbleSince = String(Date.now());
 	thejawnBubbleThread.push({ role: 'user', content: String(said || '') });
 	thejawnBubbleThread.splice(0, Math.max(0, thejawnBubbleThread.length - 60));
 	// A confirmation is answered here, not by the model: the proposal is already
@@ -2274,16 +2279,23 @@ function thejawnBubbleStep(n, seq, run) {
 	   the house's selected model even when no Help window is mounted. */
 	if (!model) { model = window.jawnosCompanionGuideModel || ''; }
 	var context = (typeof helpContextNow === 'function') ? helpContextNow() : {};
+	/* The thread follows the character the person is talking to. Send the one
+	   on the glass so the key does not change when an app host (or a Shuffle
+	   slot) makes the server resolve a different avatar. */
+	var character = thejawnCompanionCharacterId();
+	if (context && typeof context === 'object' && character) { context.character = character; }
 	$.ajax({
 		url: '/manager/help/act',
 		type: 'POST',
 		dataType: 'json',
+		timeout: 45000,
 		data: {
 			transcript: JSON.stringify(thejawnBubbleWindow()),
 			context: JSON.stringify(context || {}),
 			topic: '',
 			conversation: 'thejawn_bubble',
 			model: model,
+			since: thejawnBubbleSince,
 			unlock: (context || {}).unlock || ''
 		},
 		success: function (r) {
@@ -2332,9 +2344,57 @@ function thejawnBubbleStep(n, seq, run) {
 		},
 		error: function () {
 			if (seq !== thejawnBubbleChatSeq) { return; }
-			thejawnBubbleChatReply(thejawnGreetingWord('I could not reach the Guide just now.'));
+			thejawnBubbleFollowup(seq, thejawnBubbleSince, thejawnBubbleLastUser(), 0);
 		}
 	});
+}
+
+/* The last user line of this turn, for the ledger's followup lookup. */
+function thejawnBubbleLastUser() {
+	for (var i = thejawnBubbleThread.length - 1; i >= 0; i--) {
+		var m = thejawnBubbleThread[i] || {};
+		if (m.role === 'user') { return String(m.content || ''); }
+	}
+	return '';
+}
+
+/* The request outlived the browser's patience: ask the turn ledger for the
+   answer the house finished, rather than reporting the turn lost. The panel
+   does the same (assistantFollowup); the bubble had only a dead-end line. */
+function thejawnBubbleFollowup(seq, since, question, tries) {
+	tries = tries || 0;
+	if (tries >= 4) {
+		thejawnBubbleChatReply(thejawnGreetingWord('I lost the Guide\'s answer. If that was a command, it may still have run.'));
+		return;
+	}
+	setTimeout(function () {
+		if (seq !== thejawnBubbleChatSeq) { return; }
+		var context = (typeof helpContextNow === 'function') ? helpContextNow() : {};
+		var character = thejawnCompanionCharacterId();
+		if (context && typeof context === 'object' && character) { context.character = character; }
+		$.ajax({
+			url: '/manager/help/act', type: 'POST', dataType: 'json',
+			data: {
+				followup: 1,
+				since: since,
+				question: question || '',
+				conversation: 'thejawn_bubble',
+				topic: '',
+				context: JSON.stringify(context || {})
+			},
+			success: function (r) {
+				if (seq !== thejawnBubbleChatSeq) { return; }
+				var a = (r && r.action) || {};
+				if (a.action === 'say' && a.text) {
+					thejawnBubbleThread.push({ role: 'assistant', content: a.text });
+					thejawnBubbleChatReply(a.text);
+					return;
+				}
+				thejawnBubbleFollowup(seq, since, question, tries + 1);
+			},
+			error: function () { thejawnBubbleFollowup(seq, since, question, tries + 1); }
+		});
+	}, tries === 0 ? 1500 : 2500);
 }
 
 function thejawnBubbleHide(force) {
@@ -3197,6 +3257,10 @@ function thejawnBubbleSend(text) {
 function thejawnBubbleHandoff(panel) {
 	if (!panel || !panel.length || typeof panel.data != 'function') { return panel; }
 	panel.data('greeted', 1);
+	/* Keep the conversation under the character the person was just talking to,
+	   even if the panel's app host wears another one. */
+	var character = thejawnCompanionCharacterId();
+	if (character) { panel.data('guide_character', character); }
 	if (thejawnBubbleStore['staged']) { panel.data('staged', thejawnBubbleStore['staged']); }
 	if (thejawnBubbleStore['staged_alarm']) { panel.data('staged_alarm', thejawnBubbleStore['staged_alarm']); }
 	if (thejawnBubbleStore['turn']) { panel.data('turn', thejawnBubbleStore['turn']); }

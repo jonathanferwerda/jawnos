@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-17
 
+- v0.1.6295 - guide: the bubble recovers a late turn, and the thread keeps its character
 - v0.1.6294 - deck: v0.1.2299
 - deck: a room push that only recolours buttons updates the faces, not the room
 - v0.1.6293 - utility: land the BLE presence, activity and UWB wake cues

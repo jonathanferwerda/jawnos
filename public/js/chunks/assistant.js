@@ -468,6 +468,11 @@ function assistantContext(panel) {
 	if (app && typeof helpSourceFrom === 'function') { ctx = helpSourceFrom(app) || { app: app }; }
 	else if (app) { ctx = { app: app }; }
 	else { ctx = (typeof helpContextNow === 'function') ? helpContextNow() : {}; }
+	/* The thread follows the character the person was talking to, even when the
+	   panel's app host wears another one (the bubble handed this panel its
+	   character). */
+	var guide_character = panel.data('guide_character');
+	if (guide_character) { ctx = $.extend({}, ctx); ctx.character = String(guide_character); }
 	// The window in front is the screen the person is on. A scoped panel keeps
 	// its own topic, but the Guide is told when another window is in front, so a
 	// window opened since the last turn is not invisible to it.

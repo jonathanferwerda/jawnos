@@ -742,6 +742,10 @@ sub action_34818 {
 	$conversation = &subs::guide_conversation_key({
 		base => $conversation, person => $person, device => $device,
 		app => $window_app,
+		# The client may name the character it is talking to (the bubble hands
+		# its panel the same one), so an app host or a Shuffle slot cannot move
+		# a live thread to a different key mid-conversation.
+		character => (ref $context eq 'HASH' ? $context->{'character'} : undef),
 	});
 	# A client that times out while the house is still working can ask for the
 	# turn it started instead of running it again. The ledger has the answer when
