@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-17
 
+- v0.1.6363 - downloads: the app release names 0.118.510 (jawnos-app-1508-0.118.510.apk)
 - v0.1.6362 - alarm: seek the closed-session scan instead of walking every stop
 - v0.1.6361 - accessibility: show the live service state and keep the last event readable
 - v0.1.6360 - desktop: name every manager POST an XHR so the CSRF gate accepts it
