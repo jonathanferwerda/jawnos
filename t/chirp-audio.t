@@ -163,6 +163,51 @@ subs::chirp_listen_bytes($timed_router, subs::chirp_frame_encode($time_frame), {
 });
 is(subs::chirp_house_skew($clock_path), 1000, 'a time frame with its transmit moment moves the clock');
 
+# --- a frame from another house is refused before it is recorded ------------
+# The router is built with this house's key, so a foreign origin tag fails
+# verification before freshness, lease or clock. A neighbour's House therefore
+# cannot make this one adopt its place or move its clock, even though it uses
+# the same frame format on the same tones.
+subs::chirp_lease_clear($lease_path);
+subs::chirp_house_clock_write({ skew_ms => 0 }, $clock_path);
+my $foreign_key = 'another-house-key';
+my $foreign_presence = subs::chirp_frame_new({
+	key => $foreign_key, type => subs::chirp_type_id('presence'),
+	origin => 0x7777, destination => 0, seq => 1, slot => 1234,
+	payload => subs::chirp_presence_payload(1, 200),
+});
+my $foreign = subs::chirp_listen_bytes(subs::chirp_router_new({ me => 0x1111, key => $key }),
+	subs::chirp_frame_encode($foreign_presence), {
+		now_slot => 1234, now_ms => $now, path => $lease_path, clock_path => $clock_path,
+	});
+is($foreign->{'error'}, 'origin_mac', 'a foreign presence frame fails the origin tag');
+ok(!defined $foreign->{'lease'}, 'a foreign presence frame reports no lease');
+ok(!subs::chirp_lease_read($lease_path, $now), 'a foreign presence frame writes no lease file');
+
+my $foreign_time = subs::chirp_frame_new({
+	key => $foreign_key, type => subs::chirp_type_id('time'),
+	origin => 0x7778, destination => 0, seq => 2, slot => 5001, payload => '',
+});
+my $foreign_clock = subs::chirp_listen_bytes(subs::chirp_router_new({ me => 0x1111, key => $key }),
+	subs::chirp_frame_encode($foreign_time), {
+		now_slot => 5001, now_ms => $now, clock_path => $clock_path,
+		transmit_wall_ms => 10_000_000, path => $lease_path,
+	});
+is($foreign_clock->{'error'}, 'origin_mac', 'a foreign time frame fails the origin tag');
+is(subs::chirp_house_skew($clock_path), 0, 'a foreign time frame does not move the clock');
+
+my $foreign_relay = subs::chirp_frame_new({
+	key => $foreign_key, flags => subs::chirp_flag_mask('relay'),
+	type => subs::chirp_type_id('state'), origin => 0x7779, destination => 0x9999,
+	seq => 3, slot => 1240, payload => "\x01",
+});
+my $foreign_hop = subs::chirp_listen_bytes(subs::chirp_router_new({ me => 0x1111, key => $key }),
+	subs::chirp_frame_encode($foreign_relay), {
+		now_slot => 1240, now_ms => $now, path => $lease_path,
+	});
+is($foreign_hop->{'error'}, 'origin_mac', 'a foreign frame for another machine is not relayed');
+ok(!defined $foreign_hop->{'frame'}, 'a foreign frame is never passed on');
+
 # --- the busy-stream check -------------------------------------------------
 my $ours = { properties => { 'application.name' => 'jawn-chirp', 'media.name' => 'jawn-chirp' } };
 my $other = { properties => { 'application.name' => 'Firefox', 'media.name' => 'playback' } };

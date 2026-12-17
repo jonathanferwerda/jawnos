@@ -232,6 +232,9 @@ sub chirp_listen_bytes {
 	my $routed = &chirp_router_receive($router, $bytes, $now_slot);
 	return $routed unless $routed->{'ok'};
 	my $frame = $routed->{'frame'};
+	# Decision: nothing sends a time frame yet, so a machine without NTP stays on
+	# wall time. The learner below is kept and tested so a future time beacon needs
+	# no listener change, but the mesh does not currently sync a house clock.
 	if (($frame->{'type'} // 0) == &chirp_type_id('time')
 		&& defined $args->{'transmit_wall_ms'} && $args->{'transmit_wall_ms'} =~ /^\d+$/) {
 		&chirp_house_learn($frame->{'slot'}, {
