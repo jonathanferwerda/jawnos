@@ -5,6 +5,8 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-17
 
+- v0.1.6330 - t/23: name the bridge methods the tree has added since the list
+- csp: move JS- and helper-built inline handlers to delegated actions
 - v0.1.6329 - csp: move template inline on* handlers into one delegated module
 - v0.1.6328 - auth gate: read mojo.rendered, not the finalizing rendered()
 - v0.1.6327 - agent index: regenerate for the five Domain::Desk subs

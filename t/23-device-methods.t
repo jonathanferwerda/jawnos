@@ -19,6 +19,7 @@ subs::preload('device_setter');
 # the termux command is deleted. This test is the list.
 
 my %known = map { $_ => 1 } qw(
+	activity.start
 	battery.status
 	network.interfaces
 	image.resize
@@ -30,13 +31,17 @@ my %known = map { $_ => 1 } qw(
 	image.gray
 	image.normalize
 	image.montage
+	image.ocr
 	notification.post
+	notification.progress_start
 	notification.remove
 	toast.show
 	clipboard.get
 	clipboard.set
 	audio.volume
+	audio.playback_capture
 	hardware.torch
+	health.read
 	power.wake_lock
 	power.wake_unlock
 	sms.send
@@ -61,6 +66,10 @@ my %known = map { $_ => 1 } qw(
 	media.record
 	camera.photo
 	auth.fingerprint
+	nfc.hce_status
+	usb.list
+	uwb.status
+	voip.status
 );
 
 my $root = "$FindBin::Bin/..";
