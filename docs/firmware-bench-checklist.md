@@ -184,8 +184,13 @@ time,up_s,event,mv,pct,vbus,rx,naps
    or a wrist raise) and send again: `[lora] rx … rssi … snr …` then
    `acked, all 2 fragments`. The re-arm is live. If the asleep case answers,
    the park is not happening.
-3. **Drain half:** unplug, leave the watch off the charger for the run (an
-   overnight is enough), plug it back in and `dump`. It prints the CSV.
+3. **Drain half:** unplug and leave the watch off the charger for the run (an
+   overnight is enough). Before the cable goes back in, **press the crown**: a
+   napping watch does not bring its USB up, so the crown is what brings the
+   console back — and it writes the wake row at the resting voltage. Plug the
+   cable in first and that row reads the charger instead (a 2 m 39 s check logged
+   4245 mV at sleep and 4340 mV at the plug-in wake, with 727 naps between, about
+   4.6 a second — the wrist-raise sampling rate). Then `dump`, which prints it.
 4. **Pass:** every `sleep` row is followed by a `wake` row, the mV/percent drop
    matches the hours between them, and `naps` climbs across the run. Price the
    park by running the same hours twice on the same watch: `nap rx=on` skips the
