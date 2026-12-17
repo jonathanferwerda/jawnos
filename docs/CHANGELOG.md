@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-17
 
+- v0.1.6336 - docs: record the report-only CSP measurement
 - v0.1.6335 - csp: nonce the window maker's inline script
 - v0.1.6334 - csp: one nonce per session, so a fragment matches its page
 - v0.1.6333 - csp: report-only nonce policy on every page

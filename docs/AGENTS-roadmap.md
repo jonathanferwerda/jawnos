@@ -42,15 +42,18 @@ Moved out of `AGENTS.md` (a per-task reference, not an every-request map).
   from rendered Word documents (untrusted markup must not drive a delegated action).
   `t/2022-inline-handlers.t` fails on a new inline handler in a template, a JS string or a
   Perl helper, and `t/127` pins the icon's action. Phase 3 is in progress, Report-Only first:
-  `perl/hooks.pl` mints one nonce per response into `subs::csp_nonce`, all 79 executable
-  inline `<script>` blocks name it, and every HTML page now carries a
+  `perl/hooks.pl` keeps one nonce per session in `subs::csp_nonce` (a fragment is its
+  own response and its scripts run under the page that inserts it, so a fresh value per
+  response could never match), all 79 executable inline `<script>` blocks and the window
+  maker's own script name it, and every HTML page carries a
   `Content-Security-Policy-Report-Only` value built by
   `JawnOS::content_security_policy_report_only` — `script-src 'self' 'nonce-…'
   'unsafe-eval' blob:`, no `'unsafe-inline'`. The enforced value is untouched, so nothing is
-  refused yet. `'strict-dynamic'` is deliberately not used: `'self'` still admits the
-  same-origin external scripts and the blob worker, only inline script needs the nonce, and a
-  route that renders untrusted HTML cannot inherit a nonce it did not ask for. What remains:
-  read the reports from real pages (mail, store, video, workers, fragments), fix what they
-  name, then move that line into the enforced policy; the Qt WebEngine pass is the gate. Out
-  of scope: `style-src 'unsafe-inline'` (2,124 `style=` attributes, 111 `<style>` blocks) and
-  `'unsafe-eval'` (Cesium).
+  refused. Measured 2026-12-17: the desk (Music window restored), the gate and the store
+  render with header and body nonces equal and zero report-only violations. `'strict-dynamic'`
+  is deliberately not used: `'self'` still admits the same-origin external scripts and the
+  blob worker, only inline script needs the nonce, and a route that renders untrusted HTML
+  cannot inherit a nonce it did not ask for. What remains: exercise mail, video, the workers
+  and the Table in Qt, fix what their reports name, then move that line into the enforced
+  policy. Out of scope: `style-src 'unsafe-inline'` (2,124 `style=` attributes, 111
+  `<style>` blocks) and `'unsafe-eval'` (Cesium).
