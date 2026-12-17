@@ -1,4 +1,10 @@
 static void micCaptureTask(void *pvParameters) {
+  // Snapshot the press's own choices: a later press must not retag or overwrite
+  // the clip this task is still finishing (the watch's rec_clip_* trio).
+  String clip_path = deck_capture_wav;
+  long clip_ts = deck_capture_ts;
+  bool note = deck_capture_note;
+  if (clip_path.length() == 0) { clip_path = WAV_FILE_PATH; }
   int16_t *buf = (int16_t *)ps_malloc(MIC_TDM_BUFFER_BYTES);
   if (!buf) { buf = (int16_t *)malloc(MIC_TDM_BUFFER_BYTES); }
   // The whole recording is held in PSRAM and written to the flash in one go at
@@ -22,6 +28,7 @@ static void micCaptureTask(void *pvParameters) {
       free(stage);
     }
     isRecording = false;
+    if (!note) { comRecording = false; }
     vTaskDelete(NULL);
     return;
   }
@@ -72,7 +79,7 @@ static void micCaptureTask(void *pvParameters) {
     }
     staged += frames;
   }
-  deckLog("[mic] recording %s from slot %d", WAV_FILE_PATH.c_str(), mono_slot);
+  deckLog("[mic] recording %s from slot %d", clip_path.c_str(), mono_slot);
 
   uint32_t started_ms = millis();
   uint32_t last_levels_ms = 0;
@@ -151,8 +158,8 @@ static void micCaptureTask(void *pvParameters) {
   uint32_t spent = millis() - started_ms;
   uint32_t written = 0;
   int out_ch = (mic_channels == MIC_TDM_SLOTS) ? MIC_TDM_SLOTS : 1;
-  if (create_wav_header_on_flash(WAV_FILE_PATH.c_str(), mic_capture_rate, MIC_I2S_BITS_PER_SAMPLE, out_ch)) {
-    File audio_file = store->open(WAV_FILE_PATH.c_str(), FILE_APPEND);
+  if (create_wav_header_on_flash(clip_path.c_str(), mic_capture_rate, MIC_I2S_BITS_PER_SAMPLE, out_ch)) {
+    File audio_file = store->open(clip_path.c_str(), FILE_APPEND);
     if (audio_file) {
       uint8_t *p = (uint8_t *)stage;
       uint32_t remaining = staged * 2;
@@ -166,14 +173,14 @@ static void micCaptureTask(void *pvParameters) {
       audio_file.close();
     }
   }
-  finalize_wav_sizes(WAV_FILE_PATH.c_str(), written, out_ch, mic_capture_rate);
+  finalize_wav_sizes(clip_path.c_str(), written, out_ch, mic_capture_rate);
   free(stage);
   free(buf);
   // size() on an append handle reports the size it had when it was opened, so
   // ask the file again now that it is closed
   uint32_t file_size = 0;
   {
-    File check = store->open(WAV_FILE_PATH.c_str());
+    File check = store->open(clip_path.c_str());
     if (check) {
       file_size = check.size();
       check.close();
@@ -189,7 +196,7 @@ static void micCaptureTask(void *pvParameters) {
   uint32_t gap_max = 0;
   uint32_t sample_idx = 0;
   {
-    File scan_file = store->open(WAV_FILE_PATH.c_str());
+    File scan_file = store->open(clip_path.c_str());
     if (scan_file) {
       scan_file.seek(44);
       static int16_t scan[2048];
@@ -239,42 +246,92 @@ static void micCaptureTask(void *pvParameters) {
           (unsigned)cliffs, (int)biggest, (unsigned)gap_min, (unsigned)gap_max);
   // hand the clip to the bridge the way the watch does, off this task so the
   // microphone is released at once. Compress it either way; the task sends only
-  // if the bridge is up (and logs the clip so it can be shipped later)
+  // if the bridge is up (and logs the clip so it can be shipped later). The
+  // mode rides with the clip: Rec is "note", Com is "command".
   if (written > 44 && mic_channels != MIC_TDM_SLOTS && mic_capture_rate == MIC_I2S_SAMPLE_RATE) {
-    deck_voice_wav = WAV_FILE_PATH;
+    if (!note) { comRecording = false; }
+    deck_voice_wav = clip_path;
+    deck_ship_ts = clip_ts;
+    deck_voice_note = note;
     xTaskCreatePinnedToCore(deckVoiceShipTask, "VoiceShip", 8192, NULL, 1, NULL, 0);
+  }
+  else if (!note) {
+    comRecording = false;
   }
   vTaskDelete(NULL);
 }
 
-static void micRecordToggle(lv_event_t *e) {
-  if (isPlaying || say_stream_active) { return; }
+// The watch's clock-row handler, carried to the deck's voice row: Rec and Com
+// record only while the button is held (LV_EVENT_PRESSED / RELEASED), and Play is
+// the tap callback next door. Rec is a memo for Notes; Com is push-to-talk and
+// ships as a command. Only one capture owns the microphone at a time, and the
+// capture task snapshots this press's mode and path so a later press cannot
+// retag a clip that is still finishing.
+static void audio_button(lv_event_t *e) {
+  lv_event_code_t code = lv_event_get_code(e);
   lv_obj_t *btn = lv_event_get_target_obj(e);
-  lv_obj_t *label = lv_obj_get_child(btn, 0);
-  if (isRecording) {
-    isRecording = false;      // the task closes the file and patches the sizes
-    lv_label_set_text(label, "Rec");
-    return;
+  lv_obj_t *btn_label = lv_obj_get_child(btn, 0);
+
+  if (btn == recbtn1) {
+    if (code == LV_EVENT_PRESSED) {
+      if (isPlaying || isRecording || say_stream_active) { return; }
+      if (audio.isRunning()) {
+        return;
+      }
+      // Same naming as the watch: /jawn/recordings/<epoch>.wav, so the manager -
+      // and whisper.cpp behind it - can tell when something was said.
+      if (!store->exists("/jawn/recordings")) {
+        createDir(*store, "/jawn/recordings");
+      }
+      // keep the newest dozen recordings and say how much room is left: a full
+      // filesystem turns every recording into an empty header
+      pruneRecordings(12);
+      deckLog("[mic] store free %u bytes before recording", (unsigned)store_free_bytes());
+      deck_capture_note = true;
+      deck_capture_ts = rightNow();
+      deck_capture_wav = "/jawn/recordings/" + String(deck_capture_ts) + ".wav";
+      WAV_FILE_PATH = deck_capture_wav;   // Play still plays the last memo
+      deckLog("[mic] recording %s mode=note", deck_capture_wav.c_str());
+      record_end_ms = 0;
+      isRecording = true;
+      lv_label_set_text(btn_label, "Recording...");
+      xTaskCreatePinnedToCore(micCaptureTask, "MicTask", 6144, NULL, 4, NULL, 1);
+    }
+    else if (code == LV_EVENT_RELEASED) {
+      if (isRecording && deck_capture_note) {
+        isRecording = false;      // the task closes the file and patches the sizes
+        lv_label_set_text(btn_label, "Rec");
+      }
+    }
   }
-  if (audio.isRunning()) {
-    return;
+  else if (btn == combtn) {
+    // push-to-talk: hold Com and speak; it records until release and ships the
+    // clip as "command", so the house runs a recognised movement and takes
+    // anything else to the Guide (the watch's COMMAND_MODE). Its clip is not a
+    // memo, so Play keeps playing the last Rec.
+    if (code == LV_EVENT_PRESSED) {
+      if (isPlaying || isRecording || say_stream_active) { return; }
+      if (audio.isRunning()) {
+        return;
+      }
+      deck_capture_note = false;
+      deck_capture_ts = rightNow();
+      deck_capture_wav = "/jawn/com.wav";
+      comRecording = true;                 // orange ring + keep the screen awake
+      deckLog("[mic] recording %s mode=command", deck_capture_wav.c_str());
+      record_end_ms = 0;
+      isRecording = true;
+      lv_label_set_text(btn_label, "Listening...");
+      xTaskCreatePinnedToCore(micCaptureTask, "MicTask", 6144, NULL, 4, NULL, 1);
+    }
+    else if (code == LV_EVENT_RELEASED) {
+      if (isRecording && !deck_capture_note) {
+        isRecording = false;
+        comRecording = false;
+        lv_label_set_text(btn_label, "Com");
+      }
+    }
   }
-  // Same naming as the watch: /jawn/recordings/<epoch>.wav, so the manager - and
-  // whisper.cpp behind it - can tell when something was said.
-  if (!store->exists("/jawn/recordings")) {
-    createDir(*store, "/jawn/recordings");
-  }
-  // keep the newest dozen recordings and say how much room is left: a full
-  // filesystem turns every recording into an empty header
-  pruneRecordings(12);
-  deckLog("[mic] store free %u bytes before recording", (unsigned)store_free_bytes());
-  deck_voice_ts = rightNow();
-  WAV_FILE_PATH = "/jawn/recordings/" + String(deck_voice_ts) + ".wav";
-  deckLog("[mic] recording %s", WAV_FILE_PATH.c_str());
-  record_end_ms = 0;
-  isRecording = true;
-  lv_label_set_text(label, "Stop");
-  xTaskCreatePinnedToCore(micCaptureTask, "MicTask", 6144, NULL, 4, NULL, 1);
 }
 
 // A timed recording, started from the host with "JAWNREC <seconds>". The point
@@ -313,8 +370,11 @@ static void serialRecordStart(uint32_t seconds, uint32_t rate) {
     createDir(*store, "/jawn/recordings");
   }
   pruneRecordings(12);
-  deck_voice_ts = rightNow();
-  WAV_FILE_PATH = "/jawn/recordings/" + String(deck_voice_ts) + ".wav";
+  deck_capture_note = true;
+  deck_capture_ts = rightNow();
+  deck_capture_wav = "/jawn/recordings/" + String(deck_capture_ts) + ".wav";
+  WAV_FILE_PATH = deck_capture_wav;
+  comRecording = false;
   record_end_ms = millis() + seconds * 1000;
   isRecording = true;
   xTaskCreatePinnedToCore(micCaptureTask, "MicTask", 6144, NULL, 4, NULL, 1);

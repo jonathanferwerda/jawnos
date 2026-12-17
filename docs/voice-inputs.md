@@ -97,8 +97,12 @@ now sends typed text to a chosen target.
   `__specs.pen.room_names` / `room_uuids` payload and sends the chosen
   `conversation_uuid`; with none, the house's default conversation takes the turn.
 
-The rest of the checklist — the microWakeWord listener, automatic capture, clip
-ship, acks and the serial tools — is still the deck's gap.
+The rest of the checklist has since landed: the microWakeWord listener, automatic
+capture, clip compaction and ship, acks and the capture ring live in `jt_15`,
+`jt_16` and `jt_14`. The manual row now mirrors the watch as well: hold Rec for a
+memo in Notes, hold Com for a command, and Play replays the last memo, with the
+same teal/orange ring. The remaining gap is the watch's serial tool names
+(`voicedbg`, `vtrig`, `voice`); the deck exposes `JAWNVOICE`.
 
 ## Always-on listening on the desktop app and the Termux fork
 

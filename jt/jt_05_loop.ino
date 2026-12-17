@@ -988,11 +988,14 @@ void jawn_loop() {
   uint32_t tAfterGps = millis();
   // A spoken command needs the panel to itself: hold the idle timeout off while a
   // clip is being captured and sent, since a doze writes the config and changes
-  // the panel, and both stall the microphone. Show the same orange ring the watch
-  // does while the listener has a clip, so it is clear it heard you. voiceHeard is
-  // set on the first frame the model reads, so the panel lights the moment the
-  // wake phrase lands - not after the capture commits.
-  if (voiceHeard || voiceRecording) { buttonMillis = millis(); }
+  // the panel, and both stall the microphone. Show the watch's capture ring while
+  // it is in flight - teal for a Rec memo, orange for the listener or Com - so it
+  // is clear what the words will become. voiceHeard is set on the first frame the
+  // model reads, so the panel lights the moment the wake phrase lands - not after
+  // the capture commits. note_capture is the Rec hold: the watch's
+  // isRecording && rec_is_note, carried here as deck_capture_note.
+  bool note_capture = isRecording && deck_capture_note;
+  if (voiceHeard || voiceRecording || comRecording || note_capture) { buttonMillis = millis(); }
   if (voiceAwaitingReply) {
     buttonMillis = millis();
     // a reply that never comes must not hold the panel on for ever; while it is
@@ -1004,10 +1007,14 @@ void jawn_loop() {
   }
   {
     static bool voice_border_on = false;
-    bool ring = voiceHeard || voiceRecording;
-    if (ring != voice_border_on) {
-      voice_border_on = ring;
-      voice_border_show(ring);
+    static bool voice_border_note = false;
+    bool want_border = voiceHeard || voiceRecording || comRecording || note_capture;
+    bool want_note = note_capture;
+    if (want_border != voice_border_on
+        || (want_border && want_note != voice_border_note)) {
+      voice_border_on = want_border;
+      voice_border_note = want_note;
+      voice_border_show(want_border, want_note);
     }
   }
   // the Guide's answer is a few seconds' notice, not a screen of its own
@@ -1038,7 +1045,7 @@ void jawn_loop() {
     // light sleep would stall the microphone and the network fetch.
     if (lightSleep) {
       bool busy = isPlaying || say_stream_active || isRecording || audio.isRunning() || sayFetchRunning ||
-                  voiceRecording || voiceAwaitingReply;
+                  voiceRecording || comRecording || voiceAwaitingReply;
       if (!busy) {
         deck_low_power_sleep();
         buttonMillis = millis();

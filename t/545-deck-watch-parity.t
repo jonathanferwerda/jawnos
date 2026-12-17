@@ -1,5 +1,5 @@
-# tests-for: jt/jt_01_globals_ble_house.ino jt/jt_03_setup.ino jt/jt_04_gps_wifi_helpers.ino jt/jt_05_loop.ino jt/jt_06_ui_lora_keypad.ino jt/jt_07_lorawan_house_net.ino jt/jt_09_mb_buttons_config.ino jt/jt_10_remote_auth.ino jt/jt_11_chat_ble_net.ino jt/jt_12_sleep_brightness.ino jt/jt_13_config_files.ino jt/jt_14_voice_notes_clips.ino jt/jt_15_voice_activation.ino
-# covers:    The deck catches up with the watch on four points. A now_me that
+# tests-for: jt/jt_01_globals_ble_house.ino jt/jt_03_setup.ino jt/jt_04_gps_wifi_helpers.ino jt/jt_05_loop.ino jt/jt_06_ui_lora_keypad.ino jt/jt_07_lorawan_house_net.ino jt/jt_09_mb_buttons_config.ino jt/jt_10_remote_auth.ino jt/jt_11_chat_ble_net.ino jt/jt_12_sleep_brightness.ino jt/jt_13_config_files.ino jt/jt_14_voice_notes_clips.ino jt/jt_15_voice_activation.ino jt/jt_16_voice_capture.ino
+# covers:    The deck catches up with the watch on five points. A now_me that
 #            arrives late cannot walk the deck's clock back, on either the BLE
 #            or the HTTP path. A pushed network joins from cold (mode set, old
 #            link dropped), is saved once it connects, and re-arms the bridge's
@@ -9,7 +9,9 @@
 #            persists why each boot happened, with a breadcrumb from the sleep
 #            path, to /diag.txt. The deck's clock is NOT re-synced: ESP32Time's
 #            setTime already calls settimeofday, and the stored value is local
-#            wall time, so subtracting the offset would shift it.
+#            wall time, so subtracting the offset would shift it. The room's
+#            voice row now mirrors the watch: hold Rec for a "note" memo, hold
+#            Com for a "command", with the teal/orange capture ring.
 
 use strict;
 use warnings;
@@ -35,6 +37,7 @@ my $jt_voice   = read_file("$root/jt/jt_14_voice_notes_clips.ino");
 my $jt_chat    = read_file("$root/jt/jt_11_chat_ble_net.ino");
 my $jt_keypad  = read_file("$root/jt/jt_06_ui_lora_keypad.ino");
 my $jt_say     = read_file("$root/jt/jt_15_voice_activation.ino");
+my $jt_capture = read_file("$root/jt/jt_16_voice_capture.ino");
 
 # --- 1. now_me may not walk the clock back (BLE and HTTP) --------------------
 for my $pair (
@@ -181,5 +184,86 @@ like($jt_say, qr/if \(!recording && !voice_ack_playing\(\)\) \{\s*if \(!voice_am
 # abort guard excludes voice_ack_playing), so the gate above is only the outer pass.
 like($jt_say, qr/audio\.isRunning\(\) && !voice_ack_playing\(\)\)\)/, 
 	'a capture in flight still reads through the beep');
+
+# --- 9. the room voice row mirrors the watch's Rec/Com/Play -----------------
+# The watch holds Rec for a memo and Com for a push-to-talk command; the deck
+# used to have a single tap-to-toggle Rec and no Com at all. The hold handler
+# snapshots the press's own mode, path and stamp so a later press cannot retag
+# a clip that is still finishing.
+like($jt_globals, qr/static volatile bool deck_capture_note = true;/,
+	'the deck tracks whether the hold is a memo or a command');
+like($jt_globals, qr/static volatile bool comRecording = false;/,
+	'and the Com capture flag that holds the screen and rings the border');
+like($jt_globals, qr/static volatile bool deck_voice_note = true;/,
+	'the finished clip carries its mode to the ship task');
+like($jt_globals, qr/static volatile long deck_ship_ts = 0;/,
+	'and its own stamp, separate from the listener clip');
+like($jt_globals, qr/static lv_obj_t \*recbtn1 = nullptr;/,
+	'the shared hold handler can identify Rec');
+like($jt_globals, qr/static lv_obj_t \*combtn = nullptr;/,
+	'and Com');
+like($jt_globals, qr/static void audio_button\(lv_event_t \*e\);/,
+	'one handler serves both holds');
+
+like($jt_house, qr/lv_obj_set_size\(room_input, 175, 36\);/,
+	'the text box yields room for the third button');
+like($jt_house, qr/lv_obj_add_event_cb\(rec, audio_button, LV_EVENT_ALL, NULL\);/,
+	'Rec is a hold, not a tap');
+like($jt_house, qr/lv_obj_set_style_bg_color\(rec, lv_color_hex\(0x5ec1ff\), LV_PART_MAIN\);/,
+	'Rec wears the watch\'s blue');
+like($jt_house, qr/lv_obj_set_pos\(com, 228, 158\);/,
+	'Com sits between Rec and Play');
+like($jt_house, qr/lv_obj_add_event_cb\(com, audio_button, LV_EVENT_ALL, NULL\);/,
+	'and is held the same way');
+like($jt_house, qr/lv_obj_set_style_bg_color\(com, lv_color_hex\(0xff8000\), LV_PART_MAIN\);/,
+	'Com wears the watch\'s orange');
+like($jt_house, qr/lv_obj_set_pos\(play, 272, 158\);/,
+	'Play keeps the right end of the row');
+
+like($jt_capture, qr/String clip_path = deck_capture_wav;/,
+	'the capture task snapshots the press\'s clip');
+like($jt_capture, qr/bool note = deck_capture_note;/,
+	'and its mode');
+like($jt_capture, qr/deck_capture_note = true;/,
+	'a Rec press asks for a note');
+like($jt_capture, qr/deck_capture_note = false;/,
+	'a Com press asks for a command');
+like($jt_capture, qr{deck_capture_wav = "/jawn/com\.wav";},
+	'Com writes its own clip, leaving Play on the last memo');
+like($jt_capture, qr{deck_capture_wav = "/jawn/recordings/" \+ String\(deck_capture_ts\) \+ "\.wav";},
+	'Rec keeps the watch\'s stamped recordings path');
+like($jt_capture, qr/lv_label_set_text\(btn_label, "Recording\.\.\."\);/,
+	'Rec says it is recording');
+like($jt_capture, qr/lv_label_set_text\(btn_label, "Listening\.\.\."\);/,
+	'Com says it is listening');
+like($jt_capture, qr/deck_ship_ts = clip_ts;/,
+	'and the ship task gets the clip\'s own stamp');
+like($jt_capture, qr/deck_voice_note = note;/,
+	'and its own mode');
+
+like($jt_voice, qr/bool note = deck_voice_note;/,
+	'the ship task reads the snapshot mode');
+like($jt_voice, qr/const char \*mode = note \? "note" : "command";/,
+	'a Rec clip ships as note and a Com clip as command');
+like($jt_voice, qr/deck_voice_ship_retried\(wav, ts, mode\)/,
+	'and the mode rides with the clip');
+like($jt_voice, qr/voiceAwaitingReply = true;/,
+	'a shipped Com command waits on the deck for its answer');
+
+like($jt_loop, qr/bool note_capture = isRecording && deck_capture_note;/,
+	'a Rec hold counts as a capture for the ring');
+like($jt_loop, qr/bool want_border = voiceHeard \|\| voiceRecording \|\| comRecording \|\| note_capture;/,
+	'the ring covers the listener, Com and a Rec hold');
+like($jt_loop, qr/voice_border_show\(want_border, want_note\);/,
+	'and is told a memo from a command');
+like($jt_loop, qr/voiceRecording \|\| comRecording \|\| voiceAwaitingReply/,
+	'the light-sleep guard knows about a Com capture');
+
+like($jt_say, qr/#define VOICE_BORDER_NOTE\s+0x00b3b3/,
+	'a Rec memo wears a teal ring');
+like($jt_say, qr/static void voice_border_show\(bool on, bool note\)/,
+	'the ring takes the note flag');
+like($jt_say, qr/lv_color_hex\(note \? VOICE_BORDER_NOTE : VOICE_BORDER_CAPTURE\)/,
+	'and recolors on every call');
 
  done_testing();

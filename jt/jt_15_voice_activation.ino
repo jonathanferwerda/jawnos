@@ -163,11 +163,15 @@ static void voice_ack(bool wake) {
   deckLog("%s", wake ? "[voice] wake chime" : "[voice] ack chime");
 }
 
-// The orange ring the watch draws while a capture is in flight: the answer that
+// The capture ring the watch draws while a capture is in flight: the answer that
 // the listener heard you, since the deck's own screen may be on another room.
+// Orange for the listener or a Com command; teal while the Rec button's memo is
+// the capture, so a glance says whether the words go to the Guide or to Notes.
 // Built on lv_layer_top() so a room rebuild never sweeps it away, and only ever
 // touched from loop() (LVGL is not thread-safe; the listener sets voiceRecording
 // and loop() draws).
+#define VOICE_BORDER_CAPTURE 0xff8000   // hey jawn or Com: a command
+#define VOICE_BORDER_NOTE    0x00b3b3   // Rec: a memo for Notes
 static lv_obj_t *voice_border = nullptr;
 static void voice_border_maker() {
   if (voice_border) { return; }
@@ -178,14 +182,19 @@ static void voice_border_maker() {
   lv_obj_set_pos(voice_border, 0, 0);
   lv_obj_set_style_bg_opa(voice_border, LV_OPA_TRANSP, LV_PART_MAIN);
   lv_obj_set_style_radius(voice_border, 0, LV_PART_MAIN);
-  lv_obj_set_style_border_color(voice_border, lv_color_hex(0xff8000), LV_PART_MAIN);
+  lv_obj_set_style_border_color(voice_border, lv_color_hex(VOICE_BORDER_CAPTURE), LV_PART_MAIN);
   lv_obj_set_style_border_width(voice_border, 6, LV_PART_MAIN);
   lv_obj_add_flag(voice_border, LV_OBJ_FLAG_HIDDEN);
 }
 
-static void voice_border_show(bool on) {
+// `note` recolors the ring teal for a Rec memo; the color is set on every call,
+// not only when the ring appears, so a Rec -> Com hand-off recolors a ring that
+// never went out between the two captures.
+static void voice_border_show(bool on, bool note) {
   voice_border_maker();
   if (!voice_border) { return; }
+  lv_obj_set_style_border_color(voice_border,
+      lv_color_hex(note ? VOICE_BORDER_NOTE : VOICE_BORDER_CAPTURE), LV_PART_MAIN);
   if (on) {
     lv_obj_remove_flag(voice_border, LV_OBJ_FLAG_HIDDEN);
     lv_obj_move_foreground(voice_border);

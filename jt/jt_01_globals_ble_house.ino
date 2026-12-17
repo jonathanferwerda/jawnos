@@ -264,6 +264,28 @@ static void deck_audio_release();
 // a manual recording is in flight (declared here because loop() reads it; the
 // recording code at the bottom owns it)
 static volatile bool isRecording = false;
+// The Rec hold and the Com push-to-talk, the watch's clock-row pair carried to the
+// deck's voice row. The capture task snapshots these at start, so a later press
+// cannot retag or overwrite a clip that is still finishing (the watch's
+// rec_clip_* trio): which button started it, the clip it writes, and its stamp.
+// comRecording is the watch's flag too: loop() holds the screen awake and wears
+// the orange ring while it is set. A Rec memo is a capture of its own, recognised
+// by isRecording && deck_capture_note, so the same ring can turn teal.
+static volatile bool deck_capture_note = true;
+static volatile long deck_capture_ts = 0;
+static String deck_capture_wav = "";
+static volatile bool comRecording = false;
+// Which mode the finished manual clip ships as: "note" for Rec, "command" for
+// Com. Set by the capture task (not read from the live button) so a later press
+// cannot change a clip that is already on its way. deck_ship_ts is the manual
+// clip's own stamp, separate from deck_voice_ts (the listener's) so a listener
+// capture that commits after Rec/Com is released cannot hand this ship task the
+// wrong timestamp.
+static volatile bool deck_voice_note = true;
+static volatile long deck_ship_ts = 0;
+// The room row's buttons, compared by the shared hold handler.
+static lv_obj_t *recbtn1 = nullptr;
+static lv_obj_t *combtn = nullptr;
 // the streamed reply's playback task owns the speaker (the watch's flag; loop()
 // and the listener stand aside for any playback)
 static volatile bool isPlaying = false;
@@ -798,8 +820,9 @@ void stop_ble_transfer();
 // panel has gone dark.
 static void deck_low_power_sleep();
 // voice notes: record to flash with the ES7210 mic array, play it back through
-// the speaker (buttons live next to the text box in the chat and pen rooms)
-static void micRecordToggle(lv_event_t *e);
+// the speaker (buttons live next to the text box in the chat and pen rooms).
+// audio_button is the watch's Rec/Com hold handler; Play stays a tap callback.
+static void audio_button(lv_event_t *e);
 static void recordingPlay(lv_event_t *e);
 // A Now Me push (BLE or the /now_me route) asks for the control socket without
 // dialing it on the loop; defined beside tauth_connect() in jt_10.
@@ -812,7 +835,7 @@ static void deck_turn_payload_apply(const String &tag, const String &body);
 // configRestore() and the /now_me route
 static void voice_trigger_apply();
 static void deckVoiceListenStart();
-static void voice_border_show(bool on);
+static void voice_border_show(bool on, bool note);
 static void say_label_show(const String &t);
 bool es7210Begin(uint32_t rate);
 static void speakerSelfTest();

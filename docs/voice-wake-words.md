@@ -79,7 +79,7 @@ initialised, more flash/PSRAM, and an SD card.
 Only the *mic feed* differs: the deck's ES7210 arrives as one TDM frame of four slots,
 so MIC1 (the first) is the mono track the front-end wants.
 
-**Checklist — each line is a watch behaviour the deck lacks today:**
+**Checklist — the watch behaviours the deck's parity work covers:**
 
 1. **microWakeWord listener.** Replace the deck's `esp_vad`-only capture with the
    model table (`voice_words[]`), one model at a time, tensor arena in PSRAM.
@@ -87,7 +87,8 @@ so MIC1 (the first) is the mono track the front-end wants.
    `voice_models_has()`, driven by the panel's `now_me` push (and the BLE path the
    watch already uses).
 3. **Automatic capture.** A task that captures on wake / any speech, ships, and keeps
-   listening. The deck records only via a **manual button** today.
+   listening. The deck's listener is `jt_15`; the room row's Rec/Com holds are the
+   manual path.
 4. **Clip compaction + ship.** IMA ADPCM WAV (~4:1, ffmpeg reads it as-is) over
    **WiFi-first, BLE fallback**, tagged with the *active* model (`voice_mode_name`),
    stamped at **utterance onset** (`onset_ts`). Inflate the deflate'd payload in a task
@@ -198,6 +199,6 @@ watch, deck, laptop, and Pico.
    (was 0.90 and hey jawn did not fire on a walk; lowered to 0.75 for both wake
    words. The hey jawn ROC file was lost, so 0.75 is still a guess - retrain for
    the curve, or lower further if it still misses).
-4. **Deck parity (`jt/`).** Bring the deck up to the watch — see **T-Deck parity**
-   above for the full checklist (it already has `esp_vad` and an ES7210 mic, so this
-   is the wiring, not new research).
+4. **Deck parity (`jt/`).** The listener, capture, compaction/ship and acks have
+   landed (`jt_14`–`jt_16`), and the manual Rec/Com row mirrors the watch. The serial
+   tool names are the remaining difference — see **T-Deck parity** above.
