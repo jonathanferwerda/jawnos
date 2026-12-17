@@ -283,7 +283,13 @@ sub land_queue_snapshot {
 			&& (($cached->{'source'} // '') eq 'local')
 			&& (($cached->{'dir'} // '') eq $dir)
 			&& (($cached->{'dir_mtime'} // -1) == $mtime)) {
-			return $cached->{'snapshot'};
+			my $snap = $cached->{'snapshot'};
+			# A cache written before the summary sidecar existed has none. Seed it
+			# here, or a quiet queue would keep paying for the full decode because
+			# no snapshot is being built to write a sidecar.
+			&land_queue_summary_write($snap, $path)
+				unless defined &land_queue_summary_cached($path, $dir, $mtime);
+			return $snap;
 		}
 	}
 	my $snap = &land_queue_build($dir);

@@ -146,6 +146,11 @@ ok(!exists $summary->{'history'}, 'and no history');
 is($summary->{'source'}, 'local', 'labelled local');
 
 # Removing the full cache proves the summary path no longer depends on it.
+unlink "$cache.summary" or die "unlink $cache.summary: $!";
+my $seeded = &subs::land_queue_snapshot({ dir => $queue, cache => 1, cache_path => $cache });
+is($seeded->{'counts'}{'landed'}, 62, 'the cached snapshot is still reused');
+ok(-e "$cache.summary", 'a cache hit seeds the missing summary sidecar');
+
 unlink $cache or die "unlink $cache: $!";
 my $without_cache = &subs::land_queue_summary_cached($cache, $queue, $queue_mtime);
 ok(ref $without_cache eq 'HASH', 'the sidecar still answers after the full cache is gone');
