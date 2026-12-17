@@ -409,6 +409,14 @@ CREATE INDEX idx9_appts on appointments (stop_timestamp,stop_seen);
 CREATE INDEX idx10_appts on appointments (duties,next_duty);
 CREATE INDEX idx11_appts on appointments (app,server_time,status);
 CREATE INDEX IF NOT EXISTS idx15_appts on appointments (account);
+-- The alarm's five-second silence reconciliation asks for closed sessions whose
+-- stop is at or after the oldest open start. stop_timestamp is text, so the query
+-- casts it; without an expression index SQLite walks every stop row (114k on the
+-- house box) and sorts, which was the alarm worker's whole resting CPU bill. The
+-- partial index holds only rows that have both fields and serves the range and
+-- the order in one seek. Silence.pm's lookup ranges on this expression.
+CREATE INDEX IF NOT EXISTS idx16_appts on appointments (cast(stop_timestamp as integer))
+	WHERE stop_seen is not null and stop_timestamp is not null;
 -- The daily appointment rollup: one row per house-zone day, app and type, so
 -- "how much time programming this week" or "what time do I usually start
 -- dinner" is a small indexed read instead of a scan of the whole log. total_ms

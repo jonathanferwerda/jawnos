@@ -261,11 +261,18 @@ sub sound_live_sessions {
 	return [] unless scalar @{$open};
 	my @starts = map { 0 + ($_->{'timestamp'} // 0) } grep { ref $_ eq 'HASH' } @{$open};
 	my $earliest = @starts ? (sort { $a <=> $b } @starts)[0] : $now;
+	# The alarm runs this while any session is open - once every five seconds.
+	# stop_timestamp is text, so the comparison casts it. The type is filtered in
+	# Perl rather than in SQL on purpose: with "type in (...)" the planner trusts
+	# idx12's statistics and walks every stop row (114k here) and sorts it, which
+	# was the alarm worker's whole resting CPU bill. Without that predicate the
+	# range and the order ride the partial expression index (idx16_appts), which
+	# seeks only the closed rows since the oldest open start. A database that has
+	# not run the migration yet still answers, just by scanning.
 	my $closed = eval {
 		&subs::db_query(
-			"select app, timestamp, stop_timestamp from appointments "
-			. "where type in ('stop','cancel') and stop_seen is not null "
-			. "and stop_timestamp is not null "
+			"select app, type, timestamp, stop_timestamp from appointments "
+			. "where stop_seen is not null and stop_timestamp is not null "
 			. "and cast(stop_timestamp as integer) >= ? "
 			. "order by cast(stop_timestamp as integer) desc",
 			$earliest
@@ -274,6 +281,8 @@ sub sound_live_sessions {
 	my %closed_session;
 	foreach my $row ( @{$closed} ) {
 		next unless ref $row eq 'HASH';
+		my $closed_type = $row->{'type'} // '';
+		next unless $closed_type eq 'stop' || $closed_type eq 'cancel';
 		my $app = $row->{'app'} // '';
 		next unless length $app;
 		my $start = 0 + ($row->{'timestamp'} // 0);

@@ -142,12 +142,16 @@ $main::SCRATCH = $scratch;
 		# The live-session scan reads two shapes: the open sessions, and the closed
 		# sessions of the same apps that can cover a stale start. Serve each shape
 		# exactly, instead of layering generic filters that can leak between them.
-		if ($sql =~ /type in \(\'stop\',\'cancel\'\)/) {
+		# The closed shape ranges on cast(stop_timestamp as integer); the type is
+		# filtered in the caller, so the fake applies the range here and leaves the
+		# type to the code under test.
+		if ($sql =~ /stop_seen is not null/ && $sql =~ /cast\(stop_timestamp as integer\) >= \?/) {
+			my $earliest = $args[-1];
 			@rows = grep {
 				ref $_ eq 'HASH'
-					&& (($_->{'type'} // '') eq 'stop' || ($_->{'type'} // '') eq 'cancel')
 					&& defined $_->{'stop_seen'} && length $_->{'stop_seen'}
 					&& defined $_->{'stop_timestamp'} && length $_->{'stop_timestamp'}
+					&& (0 + $_->{'stop_timestamp'}) >= $earliest
 			} @rows;
 			return FakeRows->new(\@rows);
 		}
