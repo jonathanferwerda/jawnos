@@ -988,7 +988,7 @@ sub window_maker($type,$timestamp) {
 			<div id="window_drawer_contents_' . $timestamp . '" class="window_drawer_contents" style="padding-top:20px;background-color:var(--window, var(--panel));">' . $drawer . '</div></div>
 			<div id="window_contents_' . $timestamp .'" class="window_contents" style="display:flex;background-color:var(--window, var(--panel));height:calc(100% - var(--navbar_h, 36px) + 2px);">' . $contents . '</div>
 
-		<script id="window_script_' . $timestamp .'">
+		<script nonce="' . &subs::html_text(&subs::csp_nonce()) . '" id="window_script_' . $timestamp .'">
 			jopen = \'' . $settings->{'jopen'} . '\';
 			jws = \'' . $jws . '\';
 			var w = $("#window_' . $timestamp . '");

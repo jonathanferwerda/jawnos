@@ -233,4 +233,10 @@ for my $file (@inline) {
 }
 cmp_ok($data_blocks, '>=', 20, 'and the JSON data blocks stay unnonced');
 
+# A window is built in Perl, not in a template: the maker's own inline script
+# must carry the same nonce, and no string-built script may miss it.
+like(source('lib/JawnOS/Manager/Part22.pm'),
+	qr{<script nonce="' \. &subs::html_text\(&subs::csp_nonce\(\)\) \. '" id="window_script_},
+	'the window maker nonces the script it builds');
+
 done_testing();
