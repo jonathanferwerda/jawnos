@@ -84,6 +84,12 @@ like($taskbar, qr/var stamp = jawnosClockAnchor\.timestamp \+ \(Date\.now\(\) - 
 	'a moving face advances from the anchored moment by the wall clock');
 like($taskbar, qr/\$\('#header'\)\.text\(fixedTimeString\(stamp\)\);/,
 	'the header face is redrawn from the same stamp');
+# A formatter built per tick is the expensive half of a one-second clock; the
+# taskbar now keeps one per zone and rebuilds only when the setting changes.
+like($taskbar, qr/function jawnosClockFormatFor\(zone\)/,
+	'the clock reuses one Intl formatter per zone');
+like($taskbar, qr/jawnosClockFormatCache\.zone === key/,
+	'and rebuilds it only when the zone setting changes');
 like($taskbar, qr/jawnos_tick_register\('taskbar_clock', jawnosClockFaceTick\)/,
 	'the once-a-second job is registered with the shared tick');
 like($taskbar, qr/typeof desk_visible != 'undefined' && desk_visible/,

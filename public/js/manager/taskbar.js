@@ -359,6 +359,26 @@ function jawnosClockInTaskbar() {
 // the year shortens to two figures, and the date sits over the time; a desk
 // keeps the one long line headerPrinter builds. The hour answers to the clock
 // format setting - 24 by default, 12 for a 2:45pm face.
+// One formatter per zone. `new Intl.DateTimeFormat` is the expensive half of a
+// clock tick and the taskbar redraws every second; the zone only changes when
+// the setting does, so the formatter is rebuilt then and reused between.
+var jawnosClockFormatCache = { zone: null, fmt: null };
+function jawnosClockFormatFor(zone) {
+	var key = String(zone == null ? '' : zone);
+	if (jawnosClockFormatCache.fmt && jawnosClockFormatCache.zone === key) {
+		return jawnosClockFormatCache.fmt;
+	}
+	var fmt = null;
+	try {
+		fmt = new Intl.DateTimeFormat('en-US', {
+			timeZone: zone, hour12: false,
+			weekday: 'short', year: 'numeric', month: '2-digit', day: '2-digit',
+			hour: '2-digit', minute: '2-digit', second: '2-digit'
+		});
+	} catch (e) { fmt = null; }
+	jawnosClockFormatCache = { zone: key, fmt: fmt };
+	return fmt;
+}
 function jawnosClockText(timestamp) {
 	var date = new Date(timestamp);
 	var pad = function (n) { return (n < 10 ? '0' : '') + n; };
@@ -368,13 +388,11 @@ function jawnosClockText(timestamp) {
 	var zone = (typeof jawnos_clock_timezone != 'undefined' && jawnos_clock_timezone && jawnos_clock_timezone != 'local') ? jawnos_clock_timezone : undefined;
 	var parts = null;
 	try {
-		var fmt = new Intl.DateTimeFormat('en-US', {
-			timeZone: zone, hour12: false,
-			weekday: 'short', year: 'numeric', month: '2-digit', day: '2-digit',
-			hour: '2-digit', minute: '2-digit', second: '2-digit'
-		});
-		parts = {};
-		fmt.formatToParts(date).forEach(function (p) { parts[p.type] = p.value; });
+		var fmt = jawnosClockFormatFor(zone);
+		if (fmt) {
+			parts = {};
+			fmt.formatToParts(date).forEach(function (p) { parts[p.type] = p.value; });
+		}
 	}
 	catch (e) { parts = null; }
 	// an engine without the named zone (or Intl at all) falls back to local
