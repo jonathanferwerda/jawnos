@@ -413,7 +413,7 @@ void configRestore() {
     btStartPending = true;
   }
   voice_trigger_apply();   // arm the listener for the restored voice setting
-  call_the_president();
+  call_the_president("restore");
   jw_room = (const char *)conf["jw_room"];
   // An older config has no target yet; the Pen conversation stays the default.
   if (conf.hasOwnProperty("pen_target")) {

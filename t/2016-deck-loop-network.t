@@ -51,7 +51,7 @@ like($jt_help, qr/deck_room_payload_apply\(res->body, res->now_me\);/,
 	'and a fresh room body is handed to the loop to apply');
 
 # --- the room's entry point only enqueues -------------------------------------
-my ($president) = $jt_face =~ /(void call_the_president\(\) \{.*?\n\}\n)/s;
+my ($president) = $jt_face =~ /(void call_the_president\([^)]*\) \{.*?\n\}\n)/s;
 ok($president, 'call_the_president() was found');
 like($president, qr/deck_net_room_fetch\(false\)/,
 	'the room fetch is handed to the worker');

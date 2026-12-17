@@ -215,7 +215,7 @@ static void authorization_deleter(lv_event_t *e) {
 static void authorization_change_trigger(lv_event_t *e) {
   authorization_changer("up");
 
-  call_the_president();
+  call_the_president("auth");
   display_exit();
 }
 

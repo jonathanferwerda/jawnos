@@ -32,10 +32,13 @@ static void disp_flush(lv_display_t *disp, const lv_area_t *area, uint8_t *px_ma
   uint32_t w = ( area->x2 - area->x1 + 1 );
   uint32_t h = ( area->y2 - area->y1 + 1 );
   if ( xSemaphoreTake( xSemaphore, portMAX_DELAY ) == pdTRUE ) {
+    uint32_t t0 = micros();
     tft.startWrite();
     tft.setAddrWindow( area->x1, area->y1, w, h );
     tft.pushColors( ( uint16_t * )px_map, w * h, false );
     tft.endWrite();
+    dispFlushUs += micros() - t0;
+    dispFlushPx += w * h;
     lv_display_flush_ready( disp );
     xSemaphoreGive( xSemaphore );
   }
@@ -264,7 +267,7 @@ void button_writer() {
   lv_obj_center(l6);
 }
 
-void call_the_president() {
+void call_the_president(const char *why) {
   //  Serial.println("dans presidente");
   //  Serial.println(before_me);
   //  Serial.println("copy");
@@ -281,7 +284,7 @@ void call_the_president() {
       req["edt"] = "teletype";
       req["room"] = room;
       ble_send(req);
-      deckLog("[bt] room requested");
+      deckLog("[bt] room requested (%s)", why);
     }
     else {
       // The room fetch is a TLS round trip - seconds on a slow or absent house -
@@ -688,11 +691,15 @@ static void touch_button1(lv_event_t *e) {
 
 void remote_room() {
   jw_room = "room";
+  uint32_t b0 = micros();
   display_exit();
-  call_the_president();
+  call_the_president("remote_room");
   presidents_buttons();
   remote_writer();
   presidents_title();
+  roomBuildUs = micros() - b0;
+  // this pass built the room from before_me: nothing is owed to the wake
+  room_dirty = false;
 }
 
 // A room the core-0 worker fetched has landed. Adopt the body and redraw only
@@ -701,6 +708,8 @@ void remote_room() {
 static void deck_room_payload_apply(const String &body, bool now_me) {
   before_me = body;
   buttoned_before = true;
+  roomPayloadHash = deck_hash(body);
+  room_dirty = false;
   deckLog("[room] fetched over wifi (%u bytes)", (unsigned)body.length());
   if (now_me) {
     // The /now_me route cannot do this itself: the payload is what names the

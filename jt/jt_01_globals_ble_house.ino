@@ -83,6 +83,28 @@ static const uint16_t screenHeight = 240;
 #define MIC_TDM_FRAMES              512      // frames per read
 #define MIC_TDM_BUFFER_BYTES        (MIC_TDM_FRAMES * MIC_TDM_SLOTS * 2)
 #define LVGL_BUFFER_SIZE            (TFT_HEIGHT * 40 * sizeof(lv_color_t))
+// The loop times itself (jt_05) and names the slow section; these carry the part
+// that is not visible from the loop: how much of the panel the passed flush
+// pushed, and how long the SPI transfer took. Zeroed at the top of every pass.
+static uint32_t dispFlushUs = 0;   // time inside disp_flush() this pass
+static uint32_t dispFlushPx = 0;   // pixels pushed to the panel this pass
+static uint32_t roomBuildUs = 0;   // time spent rebuilding the room's widgets this pass
+
+// A cheap FNV-1a over a payload: room pushes arrive every couple of seconds and
+// most of them say what the screen already shows, so the deck compares rather
+// than repaints. Not a checksum for anything but equality.
+static uint32_t deck_hash(const String &s) {
+  uint32_t h = 2166136261u;
+  for (size_t i = 0; i < s.length(); i++) {
+    h ^= (uint8_t)s[i];
+    h *= 16777619u;
+  }
+  return h;
+}
+// the payload the panel was last built from: an identical push is dropped
+static uint32_t roomPayloadHash = 0;
+// a push landed while the panel slept, so the wake has to build the room
+static bool room_dirty = false;
 
 
 WebServer server(3000);

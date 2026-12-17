@@ -2,6 +2,13 @@ void jawn_loop() {
   // The UI has been answering keystrokes and roller clicks late, so the loop
   // times itself and names the slow section instead of us guessing.
   uint32_t loopStart = millis();
+  dispFlushUs = 0;
+  dispFlushPx = 0;
+  roomBuildUs = 0;
+  // The ui half of the pass, split so the [perf] line can say which part of it
+  // costs the idle milliseconds: the network/queue front, the touch read, and
+  // LVGL's own pass.
+  uint32_t tUiPoll = 0, tUiTouch = 0, tUiGl = 0;
   // a press's relay outcome paints its button for two seconds
   button_feedback_tick();
   // Work finished on the core-0 network worker: adopt a room payload, draw a
@@ -13,6 +20,7 @@ void jawn_loop() {
   // Only poll a live socket: a stopped TLS client can block in its read path
   // and stall the whole UI.
   if (ws_connected == 1) { wsclient.poll(); }
+  tUiPoll = millis();
 
   // The House task found a live machine: move every address the deck dials onto
   // it (HTTP, teletype, wss) and reopen the control socket. The preferred
@@ -295,8 +303,15 @@ void jawn_loop() {
           if (raw_json_field_span(btmsg, "payload", payload_at, payload_len) && payload_len > 2) {
             btmsg.remove(0, payload_at);
             btmsg.remove(payload_len);
+            uint32_t h = deck_hash(btmsg);
+            // The bridge pushes the room every few seconds and almost always
+            // describes the panel that is already there. Rebuilding ~40 widgets
+            // and repainting for that was 220 ms per push, so compare first.
+            bool same = buttoned_before && btmsg.length() == before_me.length()
+                        && h == roomPayloadHash;
             before_me = std::move(btmsg);
             buttoned_before = true;
+            roomPayloadHash = h;
             String specs_str = raw_json_field(before_me, "__specs");
             if (specs_str.length() > 2) {
               JSONVar specs = JSON.parse(specs_str);
@@ -307,11 +322,25 @@ void jawn_loop() {
               }
             }
             if (jw_room == "room") {
-              presidents_buttons();
-              remote_writer();
-              presidents_title();
+              if (same) {
+                // nothing on the panel moved; leave it alone
+              }
+              else if (screenAsleep) {
+                // Nobody is looking: adopt the payload and let the wake build it
+                // rather than repaint a dark panel for 220 ms.
+                room_dirty = true;
+              }
+              else {
+                uint32_t b0 = micros();
+                presidents_buttons();
+                remote_writer();
+                presidents_title();
+                roomBuildUs = micros() - b0;
+                room_dirty = false;
+              }
             }
-            deckLog("[bt] room pushed");
+            deckLog("[bt] room pushed (%u bytes %08x%s)", (unsigned)before_me.length(),
+                    (unsigned)h, same ? " same" : (screenAsleep ? " asleep" : ""));
           }
         }
         else if (mtype == "say") {
@@ -479,7 +508,8 @@ void jawn_loop() {
       last_room_ask = millis();
       room_ask_tries++;
       if (deviceConnected && room_ask_tries < 3) {
-        call_the_president();          // over the bridge: a message, no wait
+        deckLog("[room] blank, asking the bridge (try %d)", room_ask_tries);
+        call_the_president("room_ask");          // over the bridge: a message, no wait
       }
       else if (homebaseIP.length() && WiFi.status() == WL_CONNECTED) {
         room_ask_tries = 0;
@@ -645,11 +675,13 @@ void jawn_loop() {
       touching = 0;
     }
   }
+  tUiTouch = millis();
   // One render pass per loop: this pair used to run twice whenever neither room
   // was the typewriter, and every pass walks and flushes the whole screen.
   if (troom != "typewriter" || jw_room != "typewriter") {
     lv_task_handler();
   }
+  tUiGl = millis();
   if (jw_room == "watch") {
     time_writer("loop");
   }
@@ -992,20 +1024,75 @@ void jawn_loop() {
     tft.writecommand(0x29);      // display on
     uint8_t target = brightnessLevel > 0 ? (uint8_t)brightnessLevel : (uint8_t)7;
     setBrightness(target);
+    // A room push that landed while the panel was dark is waiting: build it in
+    // the same pass that lights the screen, not from the push.
+    if (room_dirty && jw_room == "room") {
+      room_dirty = false;
+      uint32_t b0 = micros();
+      presidents_buttons();
+      remote_writer();
+      presidents_title();
+      roomBuildUs = micros() - b0;
+    }
     lv_task_handler();
   }
   uint32_t tAfterSleep = millis();
+  // The radio's power save follows the panel: quiet while the deck is lit, and
+  // back to modem sleep once it is dark (see deck_wifi_sleep).
+  deck_wifi_sleep(!screenAsleep);
+
+  // [perf]: what the passes since the last line cost, so the panel's share is
+  // visible without catching the moment it stalls on USB. The averages are over
+  // the window; a full 320x240 screen is 76800 px.
+  static uint32_t perfAt = 0, perfLoops = 0, perfLoopMs = 0, perfUiMs = 0,
+                  perfSrvMs = 0, perfFlushUs = 0, perfPx = 0, perfMaxMs = 0,
+                  perfFront = 0, perfTouch = 0, perfGl = 0, perfTail = 0;
+  {
+    uint32_t pass = millis() - loopStart;
+    perfLoops++;
+    perfLoopMs += pass;
+    perfUiMs += tBeforeServer - loopStart;
+    perfSrvMs += tAfterRadio - tBeforeServer;
+    perfFlushUs += dispFlushUs;
+    perfPx += dispFlushPx;
+    perfFront += tUiPoll - loopStart;
+    perfTouch += tUiTouch - tUiPoll;
+    perfGl += tUiGl - tUiTouch;
+    perfTail += tBeforeServer - tUiGl;
+    if (pass > perfMaxMs) { perfMaxMs = pass; }
+    uint32_t now = millis();
+    if (perfAt && now - perfAt >= 5000) {
+      uint32_t span = now - perfAt;
+      uint32_t pxps = (uint32_t)((uint64_t)perfPx * 1000 / span);
+      deckLog("[perf] %u loops %ums avg=%ums ui=%ums[front %u touch %u lvgl %u tail %u] srv=%ums flush=%ums px=%u ps=%d max=%ums",
+              (unsigned)perfLoops, (unsigned)span,
+              (unsigned)(perfLoopMs / perfLoops),
+              (unsigned)(perfUiMs / perfLoops),
+              (unsigned)(perfFront / perfLoops),
+              (unsigned)(perfTouch / perfLoops),
+              (unsigned)(perfGl / perfLoops),
+              (unsigned)(perfTail / perfLoops),
+              (unsigned)(perfSrvMs / perfLoops),
+              (unsigned)(perfFlushUs / 1000 / perfLoops),
+              (unsigned)pxps, (int)WiFi.getSleep(), (unsigned)perfMaxMs);
+      perfLoops = perfLoopMs = perfUiMs = perfSrvMs = perfFlushUs = perfPx = perfMaxMs = 0;
+      perfFront = perfTouch = perfGl = perfTail = 0;
+      perfAt = now;
+    }
+    else if (!perfAt) { perfAt = now; }
+  }
 
   // A quiet heartbeat. The USB CDC only talks while a host is listening, and a
   // periodic line makes "is the deck alive, and is the GPS up?" answerable
   // without having to catch the boot output.
   uint32_t loopEnd = millis();
   if (loopEnd - loopStart > 200) {
-    deckLog("[deck] slow loop %u ms (ui %u, server+radio %u, gps %u, sleep %u, rest %u) bright=%u last=%u lvl=%u idle=%u",
+    deckLog("[deck] slow loop %u ms (ui %u, server+radio %u, gps %u, sleep %u, rest %u) flush %u ms/%u px build %u ms bright=%u last=%u lvl=%u idle=%u",
             (unsigned)(loopEnd - loopStart), (unsigned)(tBeforeServer - loopStart),
             (unsigned)(tAfterRadio - tBeforeServer), (unsigned)(tAfterGps - tAfterRadio),
             (unsigned)(tAfterSleep - tAfterGps), (unsigned)(loopEnd - tAfterSleep),
-            (unsigned)currentBrightness, (unsigned)lastBrightness, (unsigned)brightnessLevel,
+            (unsigned)(dispFlushUs / 1000), (unsigned)dispFlushPx, (unsigned)(roomBuildUs / 1000),
+            (unsigned)(currentBrightness), (unsigned)lastBrightness, (unsigned)brightnessLevel,
             (unsigned)(millis() - buttonMillis));
   }
   static uint32_t lastBeat = 0;

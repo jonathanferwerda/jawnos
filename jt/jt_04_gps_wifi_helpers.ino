@@ -509,6 +509,21 @@ void wifi_server() {
   }
 }
 
+// The radio's power save follows the panel. Modem sleep is what makes the deck
+// answer a request 50-100 ms late when it is idle (ping measured on this deck:
+// 2 ms minimum, 55 ms average), and a light nap can eat the SYN for a 1 s and a
+// 3 s TCP retry. That delay is only felt while someone is using the deck - the
+// panel lit means taps, the house's room pushes and the wss socket are all
+// waiting on it - so the radio is quiet then and sleeps once the panel is dark.
+// The same trick the OTA upload uses, for the same reason.
+static bool wifi_ps_quiet = false;
+static void deck_wifi_sleep(bool quiet) {
+  if (quiet == wifi_ps_quiet) { return; }
+  if (WiFi.getMode() == WIFI_OFF) { return; }
+  wifi_ps_quiet = quiet;
+  WiFi.setSleep(quiet ? WIFI_PS_NONE : WIFI_PS_MIN_MODEM);
+}
+
 // Start (or resume) the station link without waiting for it. setup() and
 // configRestore() used to call wifi_server(), whose join loop holds the room off
 // the screen for up to ~4 s; loop() starts the web server and mDNS when the link
