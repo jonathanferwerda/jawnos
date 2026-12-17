@@ -73,8 +73,8 @@ sub manager_reset($c) {
 	my $server_time = $c->param('server_time') || &subs::rightNow() || $timestamp;
 	$c->param('server_time' => $server_time);
 	my $type = $c->param('type');
-	# A day is written in the appointment it was pressed in: the Extra group's
-	# event name is the band's label, not a new app.
+	# A day is written in the appointment it was pressed in: its band wears
+	# that appointment's name, not a separately typed event.
 	# A remote-helpdesk session is a regular start with subtype=desktop: it runs
 	# the whole start/stop logic (toggle, automation, defaults, stock, duration)
 	# and is told apart only by its subtype. Only the one subtype this build writes
@@ -1420,8 +1420,8 @@ elsif ($type eq 'delay') {
 		if ($type eq 'video' || $type eq 'audio' || $type eq 'screen') { $seen = undef; }
 		my $stop_timestamp = $c->param('duration') =~ /[a-zA-Z0-9]/ ? $timestamp - ((abs $duration) * -1) : undef;
 		# A day is a date, not a session: anchor it to the house's local
-		# midnight and carry the midnight after it. The row keeps the item (the
-		# event's name) the form typed.
+		# midnight and carry the midnight after it. The row keeps no item: its
+		# band is named by the appointment it was pressed in.
 		if ($type eq 'day') {
 			my ($day_start, $day_end) = &subs::day_span($timestamp);
 			$timestamp = $day_start;
@@ -1457,7 +1457,7 @@ elsif ($type eq 'delay') {
 				seen => $seen,
 				stop_timestamp => $stop_timestamp,
 				browser_tab_id => $browser_tab_id,
-				($type eq 'day' ? (item => $c->param('item'), subtype => 'event',
+				($type eq 'day' ? (subtype => 'event',
 					stop_seen => (($stop_timestamp || 0) <= $server_time ? 'yes' : undef)) : ())
 			};
 			&subs::db_insert('appointments', $db_data);

@@ -285,13 +285,12 @@ function managerReset(caller,e,press) {
 		? jpScreenSource(app) : { id: '', name: '' };
 	var remote_signatorial = media_machine.length ? (media_machine.find('option:selected').attr('data-signatorial') || '') : '';
 	var digits = details.attr('digits');
-	// A day press names its band from the Event name field in Extra. Every other
-	// press keeps the editor's item first, then the card's (an app with no editor
-	// item, such as a plain appointment).
+	// A day carries no event name: its band is named by the appointment it was
+	// pressed in. Every other press keeps the editor's item first, then the
+	// card's (an app with no editor item, such as a plain appointment).
 	var item;
 	if (type == 'day') {
-		var all_day_item = container.find('.all_day_item').first();
-		item = all_day_item.length ? all_day_item.val() : form.find('.item').val();
+		item = '';
 	}
 	else {
 		var item_field = form.find('.item');

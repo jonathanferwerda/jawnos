@@ -135,15 +135,17 @@ my $wrapper = read_file('templates/appointment_wrapper.html.ep');
 my $extra_at = index($wrapper, 'extra_group_contents');
 my $day_at = index($wrapper, 'type="day"');
 ok($extra_at >= 0 && $day_at > $extra_at, 'the All day button lives in Extra');
-like($wrapper, qr/calendar_event_row.*?Event name/ms, 'the event name sits below the buttons');
+like($wrapper, qr/icon_path\('event'/, 'the All day button wears the event icon from the set');
+unlike($wrapper, qr/all_day_item|calendar_event_row/, 'and no longer asks for an event name');
 
 my $part14 = read_file('lib/JawnOS/Manager/Part14.pm');
-like($part14, qr/\$type eq 'day'.*?item => \$c->param\('item'\)/s, 'a day stays in the appointment it was pressed in');
+like($part14, qr/\$type eq 'day'.*?subtype => 'event'/s, 'a day stays in the appointment it was pressed in');
+unlike($part14, qr/item => \$c->param\('item'\)/, 'and carries no typed event name');
 
 my $start_menu = read_file('templates/start_menu/start_menu.html.ep');
 like($start_menu, qr/eq 'day'.*?\$app->\{'item'\}/s, 'Upcoming names a day by its item');
 
 my $app_back = read_file('public/js/manager/manager/09_app_back.js');
-like($app_back, qr/type == 'day'.*?all_day_item/s, 'a day press reads the Extra event name');
+like($app_back, qr/type == 'day'.*?item = ''/s, 'a day press carries no event name');
 
 done_testing();

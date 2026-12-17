@@ -138,12 +138,9 @@
 					<% if ($appts->{$a}->{'setting'}->{'kill'}) { %>
 						<img app="<%= $a %>" type="kill" class="little_thumb app_act kill save_appointment shell" src="<%= &subs::icon_path('scraper', '/images/make believe/Scarapy.png') %>" hint="Kill" />
 					<% } %>
-					<%# every appointment can keep its own all-day day: the event name
-					    below it names the band, and the row stays in this appointment %>
-					<img app="<%= $a %>" class="save_appointment little_thumb" type="day" src="<%= &subs::icon_path('calendar_button', '/icons/calendar_button.png') %>" hint="<%= &subs::ui('All day') %>">
-					<div class="calendar_event_row" app="<%= $a %>">
-						<input type="text" class="item all_day_item" app="<%= $a %>" text="item" placeholder="<%= &subs::ui('Event name') %>" />
-					</div>
+					<%# every appointment can keep its own all-day day: the row stays in
+					    this appointment, so the band wears the appointment's own name %>
+					<img app="<%= $a %>" class="save_appointment little_thumb" type="day" src="<%= &subs::icon_path('event', '/icons/calendar_button.png') %>" hint="<%= &subs::ui('All day') %>">
 					<%# the line under the Extra group's buttons: what "the usual" fills in.
 					    It is asked when the group opens, and asked again after a press
 					    wrote one, so the words follow the press without a reload. %>
