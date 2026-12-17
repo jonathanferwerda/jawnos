@@ -509,6 +509,13 @@ function thejawnOverlayStateTick() {
 			if (state.outfits && typeof thejawnFaceSetOutfits === 'function') {
 				thejawnFaceSetOutfits(state.outfits);
 			}
+			/* The page has the session the native HTTP client may not have yet:
+			   hand the greeting pools to the window so the bubble's first tap
+			   uses them. */
+			var bridge = thejawnOverlayBridge();
+			if (state.greetings && bridge && typeof bridge.greetings === 'function') {
+				try { bridge.greetings(JSON.stringify(state.greetings)); } catch (e) { /* keep the face */ }
+			}
 			var key = [state.version || '', state.on ? 1 : 0, state.character, state.size, state.status, state.mood].join('|');
 			if (!thejawnOverlayStateKey) { thejawnOverlayStateKey = key; return; }
 			if (key === thejawnOverlayStateKey) { return; }
