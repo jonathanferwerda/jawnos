@@ -5,6 +5,8 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-17
 
+- v0.1.6294 - deck: v0.1.2299
+- deck: a room push that only recolours buttons updates the faces, not the room
 - v0.1.6293 - utility: land the BLE presence, activity and UWB wake cues
 - v0.1.6292 - utility: drop the SMS/MMS pollers; add one device capability bridge
 - v0.1.6291 - downloads: the app release names 0.118.501 (jawnos-app-1499-0.118.501.apk)
