@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-17
 
+- v0.1.6324 - downloads: the app release names 0.118.507 (jawnos-app-1505-0.118.507.apk)
 - v0.1.6323 - ble: send the bridge token from jawn-bt
 - v0.1.6322 - land queue: an unchanged queue is answered without decoding its history
 - v0.1.6321 - session gate: hold a positive answer for five seconds per worker
