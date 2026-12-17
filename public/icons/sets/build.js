@@ -433,6 +433,7 @@ const ICONS = {
 	'eat': 'eat',
 	'fill': 'fill',
 	'gps': 'pin',
+	'activity': 'pulse',
 	'search_button': 'magnifier',
 	'tunnel': 'tunnel',
 	'palette': 'palette',

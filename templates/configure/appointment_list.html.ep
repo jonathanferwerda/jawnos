@@ -438,8 +438,23 @@
 								</div>
 							</span>
 						<% } %>
+						<% my $activity_cfg = &subs::activity_appointment_normalize($appts->{$a}->{'setting'}->{'activity'}); %>
+						<% my @activity_on = sort grep {
+							ref $activity_cfg->{$_} eq 'HASH' && length($activity_cfg->{$_}->{'control'} // '')
+						} keys %{$activity_cfg}; %>
+						<% my $activity_summary = @activity_on
+							? join(', ', map { &subs::format_name($_) } @activity_on)
+							: &subs::ui('off'); %>
+						<span class="configuration_ability_container" setting="activity">
+							<button app="<%= $a %>" formatted_setting="<%= &subs::ui('Activities') %>" setting="activity" class="app_configure_toggle">
+								<img class="ability_icon" alt="" hint="<%= &subs::ui('Activities') %>" src="<%= &subs::icon_path('activity', '/images/decipherable/marker.png') %>">
+								<span class="ability_label"><b><%= &subs::ui('Activities') %>:</b> <%= $activity_summary %></span>
+							</button>
+							<div style="display:none;" class="app_configure_input" setting="activity" app="<%= $a %>">
+								<%= include 'configure/appt_activity', settings => $appts->{$a}->{'setting'}, a => $a %>
+							</div>
+						</span>
 					</div>
-					<%= include 'configure/appt_activity', settings => $appts->{$a}->{'setting'}, a => $a %>
 					<% if (lc($appts->{$a}->{'setting'}->{'payment_type'} || '') eq 'crypto') { %>
 						<% my $wa = &subs::crypto_asset($appts->{$a}->{'setting'}->{'crypto_asset'}) || &subs::crypto_asset('BTC'); %>
 						<% my @wlist = @{ &subs::crypto_enabled_assets() }; push @wlist, $wa->{'code'} unless grep { $_ eq $wa->{'code'} } @wlist; %>

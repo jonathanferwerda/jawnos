@@ -3226,51 +3226,237 @@ sub activity_appointment_open($app) {
 	return &db_query(q{select * from appointments where app=? and subtype='activity' and type in ('start','record') and stop_seen is null order by timestamp desc limit 1}, $app)->hashes->[0];
 }
 
-# Apply the app's last transition to every appointment app that asked for it.
-# ENTER starts or records; EXIT stops the row this automation started. A
-# session shorter than min_minutes is removed rather than kept as a blip.
-# Sleep is left to the Health Connect import below.
-sub activity_appointments_apply($status = undef) {
-	my $last = (ref $status eq 'HASH' && ref $status->{'last'} eq 'HASH') ? $status->{'last'} : {};
-	my $key = &activity_appointment_key($last->{'type'});
-	return { applied => 0, reason => 'no_activity' } unless length $key;
-	my $transition = lc($last->{'transition'} // '');
-	return { applied => 0, reason => 'no_transition' } unless $transition eq 'enter' || $transition eq 'exit';
-	my $at = $last->{'at'};
-	$at = &rightNow() unless defined $at && $at =~ /^\d+$/ && $at > 0;
-	my $rows = &db_query(q{select app, value from settings where setting='activity' and value is not null and value != '' and value != '{}' and app not like '__%'})->hashes;
+# The activity a session was started for, kept in the row's data JSON so a later
+# transition can tell whether it is the same activity or a different one. Rows
+# written before this key existed answer '' and are left to their own EXIT.
+sub activity_session_key($open) {
+	return '' unless ref $open eq 'HASH';
+	my $data = eval { decode_json($open->{'data'} // '') };
+	return '' unless ref $data eq 'HASH';
+	return $data->{'activity'} // '';
+}
+
+# Mark the row the writer just started. The writer sets data for a record row
+# (recorder/machine), so merge rather than replace it.
+sub activity_session_key_mark($written, $key) {
+	return 0 unless ref $written eq 'HASH'
+		&& defined $written->{'uuid'} && length $written->{'uuid'}
+		&& defined $key && length $key;
+	my $data = eval { decode_json($written->{'data'} // '') };
+	$data = {} unless ref $data eq 'HASH';
+	$data->{'activity'} = $key;
+	my $json = encode_json($data);
+	$written->{'data'} = $json;
+	&db_update('appointments', { data => $json }, { uuid => $written->{'uuid'}, app => $written->{'app'} });
+	return 1;
+}
+
+# Close the session this automation opened. A session shorter than the rule's
+# min_minutes is removed rather than kept as a blip; the rule is the one for the
+# activity the session actually carried, not the one arriving now.
+sub activity_close_session($app, $open, $rule, $at) {
+	return 0 unless defined $app && length $app && ref $open eq 'HASH';
+	my $elapsed = $at - (0 + ($open->{'timestamp'} || 0));
+	my $min_ms = (ref $rule eq 'HASH' ? ($rule->{'min_minutes'} || 0) : 0) * 60_000;
+	if ($min_ms > 0 && $elapsed >= 0 && $elapsed < $min_ms) {
+		&db_delete('appointments', { app => $app, uuid => $open->{'uuid'}, subtype => 'activity' });
+	}
+	else {
+		&Manager::appointment_writer(undef, {
+			app => $app, type => 'stop', timestamp => $at,
+			uuid => $open->{'uuid'}, subtype => 'activity', source => 'activity',
+		});
+	}
+	return 1;
+}
+
+# The current movement bout before an activity transition, read from this
+# machine's own GPS history. It walks back from the newest fix while the gaps
+# stay short and the pace is plausible for the activity, so the activity can
+# start at the first step rather than at the moment Play Services reported it.
+# Returns { start => ms, fixes => [ ... ] } or undef when the machine was not
+# moving or has no usable recent fix.
+sub activity_motion_bout($app, $until, $key = 'walking') {
+	$until = 0 + ($until || &rightNow());
+	my $navigation = eval { &setting_grabber({ app => $app, setting => 'navigation' }) } // '';
+	return undef if $navigation eq 'none';
+	my $sig = &signatorial_designer();
+	return undef unless defined $sig && length $sig;
+	my $since = $until - 3600_000;
+	my $rows = eval {
+		&db_query(q{select latitude, longitude, timestamp, accuracy, speed, altitude from continent where (type='temporary' or type='archived_temporary') and signatorial=? and cast(timestamp as integer) >= ? and cast(timestamp as integer) <= ? and latitude is not null and latitude != '' and longitude is not null and longitude != '' order by cast(timestamp as integer) asc}, $sig, $since, $until)->hashes;
+	} || [];
+	my @fixes;
+	foreach my $row (@{$rows}) {
+		next unless ref $row eq 'HASH';
+		my $t = $row->{'timestamp'};
+		next unless defined $t && $t =~ /^\d+$/;
+		next unless defined $row->{'latitude'} && $row->{'latitude'} =~ /^-?\d+(?:\.\d+)?$/
+			&& defined $row->{'longitude'} && $row->{'longitude'} =~ /^-?\d+(?:\.\d+)?$/;
+		push @fixes, $row;
+	}
+	return undef if scalar @fixes < 2;
+	my $newest = $fixes[-1];
+	return undef if $until - (0 + $newest->{'timestamp'}) > 1800_000;
+	my %max_kmh = (walking => 12, running => 30, cycling => 60, driving => 200, still => 2);
+	my $limit = $max_kmh{$key} || 12;
+	my $start = $#fixes;
+	my $moving = 0;
+	my $total_km = 0;
+	for (my $i = $#fixes - 1; $i >= 0; $i--) {
+		my $t1 = 0 + $fixes[$i]->{'timestamp'};
+		my $t2 = 0 + $fixes[$i + 1]->{'timestamp'};
+		my $dt = ($t2 - $t1) / 1000;
+		last if $dt <= 0 || $dt > 900;
+		my $km = &geodesic_offset($fixes[$i]->{'latitude'}, $fixes[$i]->{'longitude'}, $fixes[$i + 1]->{'latitude'}, $fixes[$i + 1]->{'longitude'})->{'metres'} / 1000;
+		my $kmh = ($km / $dt) * 3600;
+		last if $kmh > $limit;
+		# A long stationary gap between two fixes is a rest, not this walk.
+		last if $km < 0.02 && $dt > 600;
+		$moving = 1 if $km >= 0.05;
+		$total_km += $km;
+		$start = $i;
+	}
+	return undef unless $moving && $total_km >= 0.1;
+	my @bout = @fixes[$start .. $#fixes];
+	return { start => (0 + $bout[0]->{'timestamp'}), fixes => \@bout };
+}
+
+# File the bout's fixes under the appointment the automation just started, so
+# the Distance section and the distance answer include the minutes walked
+# before the phone reported the activity. The rows stay this machine's own
+# GPS; the one-device rule is not involved because the start has no track yet.
+sub activity_backfill_fixes($app, $written, $fixes) {
+	return 0 unless defined $app && length $app && ref $written eq 'HASH' && ref $fixes eq 'ARRAY';
+	my $uuid = $written->{'uuid'} // '';
+	return 0 unless length $uuid;
+	my $sig = &signatorial_designer();
+	return 0 unless defined $sig && length $sig;
+	my $now = &rightNow();
+	my $warranty = $written->{'warranty'} || &ago_calc('-1d', $now);
+	my $n = 0;
+	foreach my $fix (@{$fixes}) {
+		next unless ref $fix eq 'HASH';
+		my $t = $fix->{'timestamp'};
+		next unless defined $t && $t =~ /^\d+$/;
+		next unless defined $fix->{'latitude'} && length $fix->{'latitude'}
+			&& defined $fix->{'longitude'} && length $fix->{'longitude'};
+		my $row = {
+			latitude => $fix->{'latitude'},
+			longitude => $fix->{'longitude'},
+			timestamp => $t,
+			server_time => $now,
+			uuid => $uuid . '-' . &random_string_creator(9),
+			type => 'app',
+			app => $app,
+			warranty => $warranty,
+			signatorial => $sig,
+		};
+		$row->{'accuracy'} = $fix->{'accuracy'} if defined $fix->{'accuracy'} && length $fix->{'accuracy'};
+		$row->{'speed'} = $fix->{'speed'} if defined $fix->{'speed'} && length $fix->{'speed'};
+		$row->{'altitude'} = $fix->{'altitude'} if defined $fix->{'altitude'} && length $fix->{'altitude'};
+		&db_insert('continent', $row);
+		$n++;
+	}
+	return $n;
+}
+
+# One transition for every app that asked for this activity. ENTER starts or
+# records, and closes a session left open for a different activity (a burst the
+# phone reported only by its last event can otherwise leave a walk running).
+# EXIT stops the row this automation started. A session shorter than
+# min_minutes is removed rather than kept as a blip.
+sub activity_appointments_apply_event($rows, $key, $transition, $at) {
 	my $applied = 0;
 	foreach my $row (@{$rows}) {
 		my $app = $row->{'app'} // '';
 		next unless length $app;
-		my $rule = (&activity_appointment_normalize($row->{'value'}))->{$key};
-		next unless $rule;
+		my $cfg = &activity_appointment_normalize($row->{'value'});
+		my $rule = $cfg->{$key};
 		my $open = &activity_appointment_open($app);
-		if ($transition eq 'exit') {
-			next unless $open;
-			my $elapsed = $at - (0 + ($open->{'timestamp'} || 0));
-			my $min_ms = ($rule->{'min_minutes'} || 0) * 60_000;
-			if ($min_ms > 0 && $elapsed >= 0 && $elapsed < $min_ms) {
-				&db_delete('appointments', { app => $app, uuid => $open->{'uuid'}, subtype => 'activity' });
+
+		if ($transition eq 'enter') {
+			if ($open) {
+				my $open_key = &activity_session_key($open);
+				if (length $open_key && $open_key ne $key) {
+					$applied += &activity_close_session($app, $open, $cfg->{$open_key}, $at);
+					$open = undef;
+				}
 			}
-			else {
-				&Manager::appointment_writer(undef, {
-					app => $app, type => 'stop', timestamp => $at,
-					uuid => $open->{'uuid'}, subtype => 'activity', source => 'activity',
-				});
+			next unless $rule;
+			next if $rule->{'control'} eq 'stop';
+			next if $open;
+			my $start_at = $at;
+			my $bout;
+			if ($key =~ /^(?:walking|running|cycling|driving)$/) {
+				$bout = &activity_motion_bout($app, $at, $key);
+				$start_at = $bout->{'start'} if $bout;
 			}
+			my $uuid = &random_string_creator(90);
+			my $written = &Manager::appointment_writer(undef, {
+				app => $app, type => $rule->{'control'}, timestamp => $start_at,
+				uuid => $uuid, subtype => 'activity', source => 'activity',
+			});
+			&activity_session_key_mark($written, $key);
+			&activity_backfill_fixes($app, $written, $bout->{'fixes'}) if $bout;
 			$applied++;
 			next;
 		}
-		next if $open;
-		next if $rule->{'control'} eq 'stop';
-		&Manager::appointment_writer(undef, {
-			app => $app, type => $rule->{'control'}, timestamp => $at,
-			subtype => 'activity', source => 'activity',
-		});
-		$applied++;
+
+		# EXIT: close the session this automation started. A lost ENTER may leave
+		# an older row with no key; its own walking EXIT still closes it.
+		next unless $open;
+		my $open_key = &activity_session_key($open);
+		next if length $open_key && $open_key ne $key;
+		$applied += &activity_close_session($app, $open, $cfg->{$open_key || $key}, $at);
 	}
-	return { applied => $applied, key => $key, transition => $transition, at => $at };
+	return $applied;
+}
+
+# Apply the app's transitions. A new app sends its whole burst; an older app
+# sends only its last transition. The burst is applied once per burst_id, in
+# order, so a WALKING EXIT that arrived beside a STILL ENTER is not lost. Sleep
+# is left to the Health Connect import below.
+sub activity_appointments_apply($status = undef) {
+	my $status_hash = ref $status eq 'HASH' ? $status : {};
+	my ($burst_id, @events);
+	if (ref $status_hash->{'burst'} eq 'ARRAY' && scalar @{$status_hash->{'burst'}}) {
+		$burst_id = $status_hash->{'burst_id'} // '';
+		my $sig = &signatorial_designer();
+		if (length $burst_id && defined $sig && length $sig) {
+			my $seen = eval { &setting_grabber({ app => '__president', setting => 'activity_burst_id', device => $sig }) } // '';
+			return { applied => 0, reason => 'already_applied', burst_id => $burst_id } if $seen eq $burst_id;
+		}
+		@events = grep { ref $_ eq 'HASH' } @{$status_hash->{'burst'}};
+	}
+	elsif (ref $status_hash->{'last'} eq 'HASH') {
+		@events = ($status_hash->{'last'});
+	}
+	return { applied => 0, reason => 'no_activity' } unless @events;
+	my $rows = &db_query(q{select app, value from settings where setting='activity' and value is not null and value != '' and value != '{}' and app not like '__%'})->hashes;
+	my ($applied, $key, $transition, $at) = (0, '', '', 0);
+	foreach my $event (@events) {
+		my $event_key = &activity_appointment_key($event->{'type'});
+		next unless length $event_key;
+		my $event_transition = lc($event->{'transition'} // '');
+		next unless $event_transition eq 'enter' || $event_transition eq 'exit';
+		my $event_at = $event->{'at'};
+		$event_at = &rightNow() unless defined $event_at && $event_at =~ /^\d+$/ && $event_at > 0;
+		$key = $event_key;
+		$transition = $event_transition;
+		$at = $event_at;
+		$applied += &activity_appointments_apply_event($rows, $event_key, $event_transition, $event_at);
+	}
+	if (length $burst_id) {
+		my $sig = &signatorial_designer();
+		if (defined $sig && length $sig) {
+			eval { &setting_setter({ app => '__president', setting => 'activity_burst_id', device => $sig, value => $burst_id }) };
+		}
+	}
+	return {
+		applied => $applied, key => $key, transition => $transition, at => $at,
+		events => scalar @events, burst_id => $burst_id,
+	};
 }
 
 # Health Connect sleep sessions become finished rows for every app whose

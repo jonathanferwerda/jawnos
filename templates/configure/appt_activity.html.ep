@@ -1,14 +1,13 @@
 <% use Mojo::JSON qw(decode_json); %>
 <% no warnings 'uninitialized'; %>
 <% my $cfg = eval { decode_json($settings->{'activity'} // '') } || {}; %>
-<div class="appt_activity_config cfg-card" app="<%= $a %>" style="margin-top:10px;">
-	<h4 style="margin-top:0;"><%= &subs::ui('Activity and Health') %></h4>
-	<p class="cfg-note"><%= &subs::ui('Start or record this app when the phone detects the activity. Sleep can come from Health Connect instead.') %></p>
+<div class="appt_activity_config" app="<%= $a %>">
+	<p class="cfg-note"><%= &subs::ui('Start or record this app when the phone detects the activity. A start begins at the first GPS fix of the movement already recorded, and Minimum removes a session shorter than the minutes given. Sleep can come from Health Connect instead.') %></p>
 	<table style="width:100%; border-collapse:collapse;">
 		<thead><tr>
 			<th style="text-align:left;"><%= &subs::ui('Activity') %></th>
 			<th><%= &subs::ui('When detected') %></th>
-			<th><%= &subs::ui('Minimum') %></th>
+			<th title="<%= &subs::ui('A session shorter than this is removed.') %>"><%= &subs::ui('Minimum') %></th>
 			<th><%= &subs::ui('Source') %></th>
 		</tr></thead>
 		<tbody>
