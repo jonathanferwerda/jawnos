@@ -70,6 +70,18 @@ floating Jawn steps to a clear usual spot instead of covering the Music player.
 Only "Hey Jawn" fires: `jawn_do` is still the same model bytes. A turn whose action
 needs the browser (pressing a window control) is refused rather than run blind.
 
+**One microphone, two listeners.** The ultrasonic chirp mesh
+(`lib/JawnOS/Domain/ChirpAudio.pm`) follows the same `input: engine` rule: its
+capture broker opens the engine's bound input node when the engine is serving a
+plan and the system default when it is off, and it keeps that one capture open
+across slots instead of opening per slot, so the desktop's capture indicator does
+not blink. A stream whose name begins with `jawn-voice` (this listener) or
+`jawn-audio` (the engine) is a house stream the chirp may share; any other
+capture — a call, a track — makes the chirp yield the microphone and close the
+broker for the pause. The trade: while `chirp_mesh` is on the capture stays open,
+so the indicator is steady rather than absent; turning `chirp_mesh` off holds no
+device.
+
 ## T-Deck parity
 
 The deck's spoken checklist is kept in `docs/voice-wake-words.md` ("T-Deck parity").

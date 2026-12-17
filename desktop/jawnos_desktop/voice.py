@@ -402,7 +402,10 @@ def capture_commands(device=""):
     trusting `which` alone."""
     cmds = []
     if shutil.which("parec"):
-        cmd = ["parec", "--format=s16le", "--rate=%d" % RATE,
+        # Name the stream so the chirp mesh treats it as a house stream it may
+        # share rather than a stranger it yields to (ChirpAudio.pm's broker).
+        cmd = ["parec", "--client-name=jawn-voice", "--stream-name=jawn-voice",
+               "--format=s16le", "--rate=%d" % RATE,
                "--channels=1", "--latency-msec=100"]
         if device:
             cmd.append("--device=" + device)

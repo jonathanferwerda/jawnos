@@ -3,7 +3,8 @@
 #            capture scanner that finds a burst at an unknown offset, the house
 #            clock the slots are counted on, the send-slot phase, the merge that
 #            keeps a stronger live place lease, the busy-stream check that makes a
-#            chirp yield the microphone or speaker, and the two jobs that run it.
+#            chirp yield the microphone or speaker, the capture broker that follows
+#            the engine input and reads one open stream, and the two jobs that run it.
 
 use strict;
 use warnings;
@@ -220,6 +221,49 @@ is(subs::chirp_audio_stream_busy([$ours, $other]), 1, 'a track on the device mak
 is(subs::chirp_audio_stream_busy([$call]), 1, 'a call on the device makes a chirp yield');
 is(subs::chirp_audio_stream_busy([{ properties => { 'application.process.binary' => 'parec' } }]), 1,
 	'a recorder with no name still counts');
+
+# --- the capture broker -----------------------------------------------------
+# The device follows the engine's bound input, and the broker reads (or drains)
+# from one open stream so the desktop's indicator does not blink per slot.
+is(subs::chirp_audio_engine_device({ plan => { inputs => [
+	{ id => 'mic',    node => 'alsa_input.usb-Mic' },
+	{ id => 'guitar', node => 'alsa_input.usb-Guitar' },
+] } }), 'alsa_input.usb-Mic', 'the engine microphone node is the capture device');
+is(subs::chirp_audio_engine_device({ plan => { inputs => [
+	{ id => 'guitar', node => 'alsa_input.usb-Guitar' },
+] } }), 'alsa_input.usb-Guitar', 'with no named microphone the first bound input is used');
+is(subs::chirp_audio_engine_device({ plan => { inputs => [
+	{ id => 'mic', node => '@DEFAULT_SOURCE@' },
+] } }), '', 'the default-source alias falls through to the system default');
+is(subs::chirp_audio_engine_device({ ok => 0 }), '', 'an engine with no plan has no device');
+is(subs::chirp_audio_device({ device => 'alsa_input.usb-Explicit' }), 'alsa_input.usb-Explicit',
+	'an explicit device wins over the engine');
+is(subs::chirp_audio_stream_busy([{ properties => { 'application.name' => 'jawn-voice' } }]), 0,
+	'the wake listener is a house stream, not a busy stranger');
+is(subs::chirp_audio_stream_busy([{ properties => { 'application.process.binary' => 'jawn-wake' } }]), 0,
+	'the wake gate is ours too');
+is(subs::chirp_audio_stream_busy([{ properties => { 'application.name' => 'jawn-audio-monitor' } }]), 0,
+	'the audio engine capture is a house stream the chirp may share');
+
+pipe(my $broker_read, my $broker_write) or die "pipe: $!";
+my $broker = { pid => 0, fh => $broker_read, rate => 8000 };
+print {$broker_write} ("\0\0" x 800);    # 100 ms at 8 kHz mono s16le
+close $broker_write;
+is(length(subs::chirp_audio_broker_read($broker, 100, 1, 2)), 1600,
+	'the broker reads a slot of PCM from one open stream');
+is(subs::chirp_audio_broker_read({ %{$broker}, fh => undef }, 100, 1, 0.2), undef,
+	'a broker with no stream reads nothing');
+
+pipe(my $drain_read, my $drain_write) or die "pipe: $!";
+my $drain = { pid => 0, fh => $drain_read, rate => 8000 };
+print {$drain_write} ("\0\0" x 800);
+close $drain_write;
+is(subs::chirp_audio_broker_read($drain, 100, 0, 2), '', 'a drain reads and discards between slots');
+
+pipe(my $dead_read, my $dead_write) or die "pipe: $!";
+close $dead_write;
+is(subs::chirp_audio_broker_read({ pid => 0, fh => $dead_read, rate => 8000 }, 100, 1, 0.2), undef,
+	'a closed stream reads as a dead broker so the caller reopens');
 
 # --- the argv shapes -------------------------------------------------------
 my @capture = subs::chirp_audio_argv('capture', '/usr/bin/parec');

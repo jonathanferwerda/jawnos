@@ -26,6 +26,10 @@ use File::Spec ();
 
 our $CHIRP_AUDIO_RATE = 48000;
 our $CHIRP_AUDIO_STREAM = 'jawn-chirp';
+# Streams of the same house that may share the microphone: our own chirp
+# capture, the jawnos-audio engine and the desktop wake listener. A call or a
+# track by any other program is still a stranger, so a chirp yields to it.
+our @CHIRP_HOUSE_STREAMS = ($CHIRP_AUDIO_STREAM, 'jawn-audio', 'jawn-voice', 'jawn-wake');
 our $CHIRP_CAPTURE_LEAD_MS = 100;
 our $CHIRP_CAPTURE_TAIL_MS = 300;
 our $CHIRP_SCAN_MS = 400;
@@ -104,16 +108,26 @@ sub chirp_setting_on {
 # (source-outputs) and `stream_inputs` the playback side; the names are the
 # server's, not a direction a reader would guess. Our own streams are ignored:
 # the listener and the beacon are two jobs of the same house, and treating one as
-# a busy stranger would make each wait for the other forever.
+# a busy stranger would make each wait for the other forever. `$share` lists the
+# extra prefixes that are ours for this call: the microphone side shares the
+# engine and the wake listener, but the speaker side keeps the house silent.
 sub chirp_audio_stream_busy {
-	my ($rows, $tag) = @_;
+	my ($rows, $tag, $share) = @_;
 	$tag = $CHIRP_AUDIO_STREAM unless defined $tag && length $tag;
+	$share = \@CHIRP_HOUSE_STREAMS unless ref $share eq 'ARRAY';
 	foreach my $row (@{ (ref $rows eq 'ARRAY' ? $rows : []) }) {
 		next unless ref $row eq 'HASH';
 		my $props = ref $row->{'properties'} eq 'HASH' ? $row->{'properties'} : {};
 		my @names = map { defined $props->{$_} ? $props->{$_} : '' }
 			qw(application.name media.name application.process.binary);
-		next if grep { index($_, $tag) == 0 } @names;
+		my $house = 0;
+		for my $name (@names) {
+			for my $prefix ($tag, @{$share}) {
+				next unless defined $prefix && length $prefix;
+				$house = 1 if index($name, $prefix) == 0;
+			}
+		}
+		next if $house;
 		return 1;
 	}
 	return 0;
@@ -122,10 +136,13 @@ sub chirp_audio_stream_busy {
 sub chirp_audio_busy {
 	my ($direction) = @_;
 	require JawnOS::Platform::Audio;
-	my $rows = ($direction // 'input') eq 'output'
+	my $output = ($direction // 'input') eq 'output';
+	my $rows = $output
 		? JawnOS::Platform::Audio::stream_inputs()
 		: JawnOS::Platform::Audio::stream_outputs();
-	return &chirp_audio_stream_busy($rows);
+	# Only the microphone side shares house streams; the speaker still
+	# yields to the engine's music and to any other playback.
+	return &chirp_audio_stream_busy($rows, undef, $output ? [] : \@CHIRP_HOUSE_STREAMS);
 }
 
 # Read a bounded amount from a recorder. The deadline is the capture length plus
@@ -325,7 +342,13 @@ sub chirp_capture_slot {
 	$slot = &chirp_slot(&chirp_house_now() + $CHIRP_CAPTURE_LEAD_MS)
 		unless defined $slot && $slot =~ /^\d+$/;
 	my $ms = $CHIRP_CAPTURE_LEAD_MS + &chirp_slot_ms() + $CHIRP_CAPTURE_TAIL_MS;
-	my $pcm = &chirp_audio_capture($ms, { %{$args}, rate => $profile->{'rate'} });
+	my $pcm;
+	if (ref $args->{'broker'} eq 'HASH') {
+		$pcm = &chirp_audio_broker_read($args->{'broker'}, $ms, 1, ($ms / 1000) + 1);
+	}
+	else {
+		$pcm = &chirp_audio_capture($ms, { %{$args}, rate => $profile->{'rate'} });
+	}
 	return { ok => 0, error => 'capture' } unless defined $pcm && length $pcm;
 	my $scan = &chirp_transport_scan($pcm, $profile, {
 		from_ms  => 0,
@@ -409,7 +432,7 @@ sub chirp_announce {
 # lease. House time maps one-to-one onto wall time, so the wait is measured on
 # the wall clock that chirp_house_now reads.
 sub chirp_wait_slot {
-	my ($lead_ms) = @_;
+	my ($lead_ms, $broker) = @_;
 	$lead_ms = $CHIRP_CAPTURE_LEAD_MS unless defined $lead_ms && $lead_ms =~ /^\d+$/;
 	my $now = &chirp_house_now();
 	my $slot_ms = &chirp_slot_ms();
@@ -421,7 +444,17 @@ sub chirp_wait_slot {
 		my $left = $until - Time::HiRes::time();
 		last if $left <= 0;
 		&subs::subprocessor_heartbeat();
-		select(undef, undef, undef, $left > 0.5 ? 0.5 : $left);
+		if (ref $broker eq 'HASH') {
+			# Drain the open stream so the pipe never backs up. The slice is
+			# short near the boundary so the drain never runs past it.
+			my $slice = $left > 0.1 ? 100 : int($left * 1000);
+			$slice = 1 if $slice < 1;
+			my $timeout = $left > 0.1 ? 0.15 : $left;
+			&chirp_audio_broker_read($broker, $slice, 0, $timeout);
+		}
+		else {
+			select(undef, undef, undef, $left > 0.5 ? 0.5 : $left);
+		}
 	}
 	return;
 }
@@ -453,37 +486,54 @@ sub chirp_listen_loop {
 	my %known;    # origin => phase, learned from a verified frame
 	my $busy_logged = 0;
 	my $next_setting = time() + 60;
+	my $broker;
 	while (1) {
 		&subs::subprocessor_heartbeat();
 		if (time() >= $next_setting) {
 			$next_setting = time() + 60;
 			# A setting turned off must stop the microphone without a restart.
-			return unless &chirp_setting_on('chirp_mesh');
+			unless (&chirp_setting_on('chirp_mesh')) {
+				&chirp_audio_broker_close($broker);
+				return;
+			}
 		}
-		&chirp_wait_slot();
+		# One capture stays open across slots so the desktop's indicator does not
+		# blink; a stranger on the microphone closes it for the pause and the
+		# next free slot opens it again.
+		if (&chirp_audio_busy('input')) {
+			&chirp_audio_broker_close($broker);
+			$broker = undef;
+			unless ($busy_logged++) {
+				eval { &subs::log_writer('chirp: the microphone is in use; listening paused') };
+			}
+			&chirp_wait_slot();
+			next;
+		}
+		$busy_logged = 0;
+		$broker = eval { &chirp_audio_broker_open({}) } unless ref $broker eq 'HASH';
+		&chirp_wait_slot(undef, $broker);
 		my $slot = &chirp_slot(&chirp_house_now() + $CHIRP_CAPTURE_LEAD_MS);
 		# This machine speaks in its own slot; hearing itself would mask the
 		# neighbour it is beside, so the capture yields to the beacon there.
 		next if &chirp_send_slot($slot, $phase, $CHIRP_SEND_PERIOD);
-		# Once a peer has been heard its phase is known, so the microphone only
-		# opens in the slots it may speak in. A short full pass every two minutes
-		# is how a device that arrived since is found without a restart. Before
-		# the first peer is heard there is nothing to predict, so the look is one
-		# slot every sixteen seconds rather than a microphone held open all day.
+		# Once a peer has been heard its phase is known, so the broker is only
+		# read into a slot it may speak in. A short full pass every two minutes is
+		# how a device that arrived since is found without a restart. Before the
+		# first peer is heard there is nothing to predict, so a slot is read every
+		# sixteen seconds even though the capture itself stays open.
 		my $discover = (($slot % $CHIRP_DISCOVER_SLOTS) < $CHIRP_SEND_PERIOD) ? 1 : 0;
 		my @phases = values %known;
 		my $wanted = @phases
 			? ($discover || &chirp_listen_slot_wanted($slot, $CHIRP_SEND_PERIOD, \@phases))
 			: ($discover || (($slot % $CHIRP_FIRST_LOOK_SLOTS) == 0));
 		next unless $wanted;
-		if (&chirp_audio_busy('input')) {
-			unless ($busy_logged++) {
-				eval { &subs::log_writer('chirp: the microphone is in use; listening paused') };
-			}
+		my $routed = eval { &chirp_capture_slot($router, { slot => $slot, broker => $broker }) };
+		if (!ref $routed || (($routed->{'ok'} // 1) == 0 && ($routed->{'error'} // '') eq 'capture')) {
+			# A broker that died leaves the next slot to a fresh open.
+			&chirp_audio_broker_close($broker);
+			$broker = undef;
 			next;
 		}
-		$busy_logged = 0;
-		my $routed = eval { &chirp_capture_slot($router, { slot => $slot }) };
 		next unless ref $routed eq 'HASH';
 		if (($routed->{'action'} // '') eq 'deliver' || ($routed->{'action'} // '') eq 'relay') {
 			my $frame = $routed->{'frame'};
@@ -553,6 +603,116 @@ sub chirp_idle {
 		&subs::subprocessor_heartbeat();
 		select(undef, undef, undef, $left > 10 ? 10 : $left);
 	}
+	return;
+}
+
+# ---- the capture broker ----------------------------------------------------
+# Opening the microphone per slot is what makes the desktop's capture indicator
+# blink: every fork and close toggles it. The broker opens one recorder and keeps
+# it open across slots, draining between them so the pipe never backs up and each
+# slot is a window on the same stream. The device follows the jawnos-audio engine
+# when it is serving a patch (the engine already holds that node, so the broker
+# rides it) and falls back to the system default when the engine is off.
+
+# The engine's bound input node from a status answer, or '' when the engine is
+# not serving a plan. A plan may carry the guitar first; the room microphone is
+# the one the house names mic/voice/talk, and otherwise the first bound input.
+# `@DEFAULT_SOURCE@` is the engine's own alias, not a usable parec device.
+sub chirp_audio_engine_device {
+	my ($status) = @_;
+	return '' unless ref $status eq 'HASH';
+	my $plan = $status->{'plan'};
+	return '' unless ref $plan eq 'HASH';
+	my $rows = $plan->{'inputs'};
+	return '' unless ref $rows eq 'ARRAY';
+	my @usable;
+	for my $row (@{$rows}) {
+		next unless ref $row eq 'HASH';
+		my $node = defined $row->{'node'} ? $row->{'node'} : '';
+		next unless length $node;
+		next if $node eq '@DEFAULT_SOURCE@';
+		push @usable, [ defined $row->{'id'} ? $row->{'id'} : '', $node ];
+	}
+	for my $u (@usable) {
+		return $u->[1] if lc($u->[0]) =~ /mic|voice|talk/;
+	}
+	return @usable ? $usable[0][1] : '';
+}
+
+# The source one capture should open. An explicit device wins; otherwise follow
+# the engine's bound input; otherwise the system default (''). The engine query
+# is a short probe so a busy or wedged engine costs a second at most.
+sub chirp_audio_device {
+	my ($args) = @_;
+	$args ||= {};
+	my $explicit = $args->{'device'};
+	return $explicit if defined $explicit && length $explicit;
+	my $status = eval {
+		require JawnOS::Audio::Engine;
+		JawnOS::Audio::Engine::audio_engine_command({ cmd => 'status', probe => 1 }, 1);
+	};
+	return &chirp_audio_engine_device($status);
+}
+
+# One long-lived recorder. The handle carries its pid, pipe and rate; the caller
+# reads windows from it and closes it when the stream dies or a stranger takes
+# the microphone. Forked rather than shelled so the job can terminate it
+# cleanly; a recorder writing into a pipe whose reader is gone gets SIGPIPE.
+sub chirp_audio_broker_open {
+	my ($args) = @_;
+	$args ||= {};
+	my $rate = $args->{'rate'};
+	$rate = $CHIRP_AUDIO_RATE unless defined $rate && $rate =~ /^\d+$/ && $rate > 0;
+	my $tool = $args->{'record'};
+	$tool = &chirp_audio_tools()->{'record'} unless defined $tool && length $tool;
+	return undef unless defined $tool && length $tool;
+	my $device = exists $args->{'device'} ? $args->{'device'} : &chirp_audio_device($args);
+	my @argv = &chirp_audio_argv('capture', $tool, $rate, $device);
+	pipe(my $out, my $in) or return undef;
+	my $pid = fork();
+	unless (defined $pid) {
+		close $out;
+		close $in;
+		return undef;
+	}
+	if (!$pid) {
+		close $out;
+		open(STDOUT, '>&', $in) or exit 127;
+		open(STDERR, '>', File::Spec->devnull());
+		exec { $argv[0] } @argv;
+		exit 127;
+	}
+	close $in;
+	binmode $out;
+	return { pid => $pid, fh => $out, rate => $rate, device => $device };
+}
+
+# Read (or discard) the next $ms of PCM from the broker. A live recorder always
+# returns bytes -- silence is zeros -- so a short read means the process died and
+# the caller should reopen. A false $keep drains the stream between slots.
+sub chirp_audio_broker_read {
+	my ($broker, $ms, $keep, $timeout) = @_;
+	return undef unless ref $broker eq 'HASH' && $broker->{'fh'};
+	$ms = 200 unless defined $ms && $ms =~ /^\d+$/ && $ms > 0;
+	$timeout = ($ms / 1000) + 0.5
+		unless defined $timeout && $timeout =~ /^\d+(?:\.\d+)?$/ && $timeout > 0;
+	my $want = int($broker->{'rate'} * $ms / 1000) * 2;
+	return '' if $want <= 0;
+	my $pcm = &chirp_audio_read_pcm($broker->{'fh'}, $want, $timeout);
+	return undef unless defined $pcm && length $pcm;
+	return $keep ? $pcm : '';
+}
+
+sub chirp_audio_broker_close {
+	my ($broker) = @_;
+	return unless ref $broker eq 'HASH';
+	close $broker->{'fh'} if $broker->{'fh'};
+	if (($broker->{'pid'} // 0) > 0) {
+		kill 'TERM', $broker->{'pid'};
+		waitpid($broker->{'pid'}, 0);
+	}
+	$broker->{'fh'} = undef;
+	$broker->{'pid'} = 0;
 	return;
 }
 

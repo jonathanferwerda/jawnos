@@ -288,5 +288,18 @@ class EngineTests(unittest.TestCase):
         self.assertEqual(mode, "0o600")
 
 
+class CaptureCommandTests(unittest.TestCase):
+    def test_parec_is_named_a_house_stream(self):
+        """The chirp mesh only shares a microphone it can recognise as ours."""
+        def which(name):
+            return "/usr/bin/" + name if name == "parec" else None
+        with mock.patch.object(voice.shutil, "which", side_effect=which):
+            cmds = voice.capture_commands()
+        self.assertTrue(cmds)
+        self.assertEqual(cmds[0][0], "parec")
+        self.assertIn("--client-name=jawn-voice", cmds[0])
+        self.assertIn("--stream-name=jawn-voice", cmds[0])
+
+
 if __name__ == "__main__":
     unittest.main()
