@@ -18,7 +18,7 @@ from unittest import mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), os.pardir))
 
-from jawnos_desktop import voice  # noqa: E402
+from jawnos_desktop import usage, voice  # noqa: E402
 
 
 class PhraseTests(unittest.TestCase):
@@ -299,6 +299,42 @@ class CaptureCommandTests(unittest.TestCase):
         self.assertEqual(cmds[0][0], "parec")
         self.assertIn("--client-name=jawn-voice", cmds[0])
         self.assertIn("--stream-name=jawn-voice", cmds[0])
+
+
+class ManagerClientHeaderTests(unittest.TestCase):
+    def test_every_post_names_itself_an_xhr(self):
+        """The manager's CSRF gate recognises only X-Requested-With: XMLHttpRequest.
+
+        The listener is a cookie-authenticated client, not a browser page. The
+        header is the app's same-origin proof, and a cross-origin page cannot
+        set it without a preflight, so the gate can trust it.
+        """
+        client = usage.ManagerClient(jawn_dir=tempfile.mkdtemp())
+        client._base = "https://127.0.0.1:3001"
+
+        class Response:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                return False
+
+            def read(self, limit=None):
+                return b'{"ok": true}'
+
+        seen = []
+
+        class Opener:
+            def open(self, request, timeout=None):
+                seen.append(request)
+                return Response()
+
+        client._opener = Opener()
+        self.assertEqual(client.post_form("/manager/help/listen", {"q": "hi"}),
+                         {"ok": True})
+        headers = {key.lower(): value for key, value in seen[0].header_items()}
+        self.assertEqual(headers.get("x-requested-with"), "XMLHttpRequest")
+        self.assertNotIn("origin", headers)
 
 
 if __name__ == "__main__":

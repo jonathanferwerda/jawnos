@@ -576,7 +576,10 @@ class ManagerClient:
             base = self._base or ("https://127.0.0.1:%d"
                                   % core.jawn_working_port(self.jawn_dir))
             url = base + path
-            headers = {"X-Requested-With": "jawnos-usage"}
+            # The manager's CSRF gate recognises an XHR by this exact marker;
+            # a cross-origin page cannot set it without a preflight, so it is
+            # the app's proof that the POST came from the house's own client.
+            headers = {"X-Requested-With": "XMLHttpRequest"}
             if body is not None:
                 headers["Content-Type"] = content_type or "application/octet-stream"
             request = urllib.request.Request(url, data=body, headers=headers)
