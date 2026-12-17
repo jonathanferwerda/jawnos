@@ -100,7 +100,7 @@ my $prov_at = index($plat, 'foreach my $p ( @{$providers} )');
 ok($fav_at >= 0 && $prov_at > $fav_at, 'the favourites card sits at the top of the providers list');
 
 my $layout = read_file("$root/templates/layouts/manager.html.ep");
-like($layout, qr/var jawnos_model_favourites = <%== encode_json/, 'the page seeds the picker with the saved favourites');
+like($layout, qr/var jawnos_model_favourites = <%== \$desk->\{'ai_model_favourites_json'\}/, 'the page seeds the picker with the saved favourites');
 
 my $remote = read_file("$root/lib/JawnOS/Domain/Remote.pm");
 like($remote, qr/caps => \[/, 'the QA model choices carry capabilities too');

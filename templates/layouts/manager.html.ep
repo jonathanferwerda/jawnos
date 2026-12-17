@@ -1,6 +1,7 @@
 % use Mojo::JSON qw/decode_json encode_json/;
+% my $desk = &subs::desk_bootstrap();
 <!DOCTYPE html>
-<html lang="<%= &subs::language() %>" dir="<%= &subs::language_dir() %>" style="zoom: <%= &subs::misc_setting('ui_zoom') || 100 %>%;">
+<html lang="<%= $desk->{'language'} %>" dir="<%= $desk->{'language_dir'} %>" style="zoom: <%= $desk->{'ui_zoom'} %>%;">
   <head>
     <title><%= $title %></title>
 		<link rel="manifest" type="application/json" href="/manifest.json">
@@ -27,12 +28,12 @@
 			// Health's Guide pill: may the characters dress for the house's
 			// weather? The switch is house-wide; persona_face.js asks
 			// /manager/weather/guide for the garment when it is on.
-			<% my $guide_weather_value = eval { &subs::setting_grabber({ app => 'health', setting => 'guide_weather_clothes', device => 'all' }) }; %>
-			<% $guide_weather_value = eval { &subs::setting_grabber({ app => 'health', setting => 'guide_weather_clothes' }) } unless defined $guide_weather_value && !ref $guide_weather_value && length $guide_weather_value; %>
-			var jawnos_guide_weather = <%= (defined $guide_weather_value && !ref $guide_weather_value && $guide_weather_value eq 'on') ? 1 : 0 %>;
+			<% my $guide_weather_value = $desk->{'guide_weather'}; %>
+			<% my $guide_weather_on = $guide_weather_value ? 1 : 0; %>
+			var jawnos_guide_weather = <%= $guide_weather_on %>;
 			// LLMs the person has starred; every model picker draws a Favourites
 			// list first and toggles stars onto this house-wide setting.
-			var jawnos_model_favourites = <%== encode_json(eval { &subs::ai_model_favourites() } || []) %>;
+			var jawnos_model_favourites = <%== $desk->{'ai_model_favourites_json'} %>;
 			// The browser's window store is sealed per machine, person and build: a
 			// scope change (another house, another sign-in, an update) wipes it and
 			// mints a new key, so an old build's shell is never painted into this one.
@@ -43,9 +44,9 @@
 			// The parts this page was rendered with. A connected tab compares the
 			// socket's parts to these, not to a note it wrote before a reload: that
 			// is how a page that came back on an old worker knows it is old.
-			<% my $jawnos_page_revision = &subs::code_revision(); %>
-			var jawnos_page_parts = <%== encode_json($jawnos_page_revision->{'parts'} || {}) %>;
-			var jawnos_page_revision = '<%= $jawnos_page_revision->{'commit'} || $jawnos_page_revision->{'fingerprint'} || '' %>';
+			<% my $jawnos_page_revision = $desk->{'page_revision'}; %>
+			var jawnos_page_parts = <%== $desk->{'page_parts_json'} %>;
+			var jawnos_page_revision = '<%= $jawnos_page_revision %>';
 			// Windows-style display zoom. 100% is the size everything was designed
 			// at; the misc settings' slider runs 25%–200% in 5% steps. Applied on the
 			// root element so fixed-position windows and bars scale with the rest.
@@ -84,13 +85,13 @@
 			var ws_remote = <%== $ws_remote ? 'true' : 'false' %>;
 			var ws_remote_app = <%== encode_json($ws_remote_app || '') %>;
 			// one socket carries every app when config.json asks for it
-			var ws_multiplex = <%= (&subs::config_reader()->{'ws_multiplex'} ? 'true' : 'false') %>;
+			var ws_multiplex = <%= $desk->{'ws_multiplex'} %>;
 			var mail_ws_url = '<%= $mail_ws_url %>';
 			var my_name = '<%= $my_name %>';
 			var advertise_watching = '<%= $advertise_watching %>';
-			window.jawnos_lang = <%== &subs::lang_js() %>;
-			window.jawnos_lang_code = '<%= &subs::language() %>';
-			window.jawnos_lang_dir = '<%= &subs::language_dir() %>';
+			window.jawnos_lang = <%== $desk->{'lang_js'} %>;
+			window.jawnos_lang_code = '<%= $desk->{'language'} %>';
+			window.jawnos_lang_dir = '<%= $desk->{'language_dir'} %>';
 			var volumeInterval;
 			<% if ($c->session('ticket_uuid')) { %>
 					$.ajax({
@@ -112,73 +113,73 @@
 						}
 					});
 			<% } %>
-			<% my $tax = &subs::setting_grabber({ app => 'me', setting => 'tax' }); $tax = 1 unless defined $tax && $tax =~ /^\d+(?:\.\d+)?$/; %>
-			<% my $sales_tax = &subs::setting_grabber({ app => 'me', setting => 'sales_tax' }); $sales_tax = 1 unless defined $sales_tax && $sales_tax =~ /^\d+(?:\.\d+)?$/; %>
+			<% my $tax = $desk->{'tax'}; %>
+			<% my $sales_tax = $desk->{'sales_tax'}; %>
 			var me_tax = <%= $tax %>;
 			var sales_tax = <%= $sales_tax %>;
-			var jawnos_tax_catalog = <%== encode_json(&subs::tax_catalog()) %>;
-			var jawnos_store_tax = <%== encode_json(&subs::store_tax_settings()) %>;
-			var jawnos_cash_rounding = <%== encode_json(&subs::cash_rounding_setting()) %>;
+			var jawnos_tax_catalog = <%== $desk->{'tax_catalog_json'} %>;
+			var jawnos_store_tax = <%== $desk->{'store_tax_json'} %>;
+			var jawnos_cash_rounding = <%== $desk->{'cash_rounding_json'} %>;
 			// what the keyboard's config keeps per device: the damping the timeline
 			// and the clothesline read, seeded here so either is right before its
 			// keyboard is ever opened
 			var keyboard_sensitivity = {
-				trackpad: '<%= &subs::setting_grabber({ app => 'keyboard', setting => 'trackpad_sensitivity' }) || '.02' %>',
-				clothesline: '<%= &subs::setting_grabber({ app => 'keyboard', setting => 'clothesline_sensitivity' }) || '.4' %>'
+				trackpad: '<%= $desk->{'trackpad_sensitivity'} %>',
+				clothesline: '<%= $desk->{'clothesline_sensitivity'} %>'
 			};
 			<%# the desk's corner: the Misc slider's own value, and the active theme's
 			    effective corner (the theme's own, or the Misc override on top of it) %>
-			<% my $corner_misc = &subs::misc_setting('corner_radius'); %>
-			<% $corner_misc = 12 unless defined $corner_misc && $corner_misc =~ /^\d{1,2}$/; %>
-			<% $corner_misc = 28 if $corner_misc > 28; %>
-			<% my $theme_bundle = &subs::active_theme_bundle(); %>
-			<% my $corner_theme_now = length($theme_bundle->{'slug'}) ? &subs::corner_radius() . 'px' : ''; %>
-			<% my $window_effects_level = &subs::misc_setting('window_effects') || ''; %>
-			<% $window_effects_level = 'medium' if $window_effects_level eq '' || $window_effects_level eq 'on'; %>
-			<% $window_effects_level = 'medium' unless grep { $_ eq $window_effects_level } qw(off light medium maximum); %>
-			<% my $indexed_windows = &subs::misc_setting('indexed_windows') || ''; %>
-			<% $indexed_windows = 'open' unless grep { $_ eq $indexed_windows } qw(off open all); %>
+			<% my $corner_misc = $desk->{'corner_misc'}; %>
+			<% my $corner_misc_px = $corner_misc . 'px'; %>
+			<% my $theme_bundle = $desk->{'theme_bundle'}; %>
+			<% my $corner_theme_now = $desk->{'corner_theme_now'}; %>
+			<% my $window_effects_level = $desk->{'window_effects_level'}; %>
+			<% my $indexed_windows = $desk->{'indexed_windows'}; %>
+			<% my $bar = $desk->{'bar'}; %>
+			<% my $bar_window_effects = $bar->{'window_effects'}; %>
+			<% my $bar_indexed_windows = $bar->{'indexed_windows'}; %>
+			<% my $bar_house_workspace = $bar->{'house_workspace_json'}; %>
 			// where the dock and the taskbar live, which of the two the search rides
 			// in, which end of the bar the start button takes, and the clock's own
 			// face: the misc settings, seeded here so the bars are laid out right
 			// from the first paint
 			var jawnos_bar_settings = {
-				dock_position: '<%= &subs::misc_setting('dock_position') || 'bottom' %>',
-				taskbar_position: '<%= &subs::misc_setting('taskbar_position') || 'bottom' %>',
-				search_placement: '<%= &subs::misc_setting('search_placement') || 'dock' %>',
-				start_button_side: '<%= &subs::misc_setting('start_button_side') || 'right' %>',
-				dock_icons: '<%= &subs::misc_setting('dock_icons') || 'shown' %>',
-				dock_transparent: '<%= &subs::misc_setting('dock_transparent') || 'off' %>',
-				dock_windows: '<%= &subs::misc_setting('dock_windows') || 'on' %>',
-				taskbar_height: '<%= &subs::misc_setting('taskbar_height') || 44 %>',
-				navbar_height: '<%= &subs::misc_setting('navbar_height') || 36 %>',
+				dock_position: '<%= $bar->{'dock_position'} %>',
+				taskbar_position: '<%= $bar->{'taskbar_position'} %>',
+				search_placement: '<%= $bar->{'search_placement'} %>',
+				start_button_side: '<%= $bar->{'start_button_side'} %>',
+				dock_icons: '<%= $bar->{'dock_icons'} %>',
+				dock_transparent: '<%= $bar->{'dock_transparent'} %>',
+				dock_windows: '<%= $bar->{'dock_windows'} %>',
+				taskbar_height: '<%= $bar->{'taskbar_height'} %>',
+				navbar_height: '<%= $bar->{'navbar_height'} %>',
 				// the window motions: off, light, medium (the default) or maximum
-				window_effects: '<%= $window_effects_level %>',
+				window_effects: '<%= $bar_window_effects %>',
 				// what the browser keeps of a window: off, open (the default) or all
-				indexed_windows: '<%= $indexed_windows %>',
+				indexed_windows: '<%= $bar_indexed_windows %>',
 				// a border width whose 0 is meaningful: seed it empty when unset so the
 				// script's own default (3) applies, rather than turning 0 into 3
-				window_border: '<%= &subs::misc_setting('window_border') // '' %>',
+				window_border: '<%= $bar->{'window_border'} %>',
 				// the frame's colour, independent of the theme's --line; blank follows
 				// the theme (the ring's own fallback)
-				window_border_colour: '<%= &subs::misc_setting('window_border_colour') || '' %>',
+				window_border_colour: '<%= $bar->{'window_border_colour'} %>',
 				// the edge on the things you press - buttons, image buttons, icons and
 				// the canvas clothesline. 0 is meaningful (a bare control), so seed it
 				// empty when unset and let the script's own default (3) apply
-				button_border: '<%= &subs::misc_setting('button_border') // '' %>',
+				button_border: '<%= $bar->{'button_border'} %>',
 				// the colour of that edge, independent of the theme's --line; blank
 				// follows the theme (and the material's own rim on the canvas)
-				button_border_colour: '<%= &subs::misc_setting('button_border_colour') || '' %>',
-				clothesline_height: '<%= &subs::misc_setting('clothesline_height') || 40 %>',
+				button_border_colour: '<%= $bar->{'button_border_colour'} %>',
+				clothesline_height: '<%= $bar->{'clothesline_height'} %>',
 				// whether the rail is worn at all; unset means on, as it always was
-				clothesline_on: '<%= &subs::misc_setting('clothesline_on') || 'on' %>',
+				clothesline_on: '<%= $bar->{'clothesline_on'} %>',
 				// whether an appointment window's reverse/forward walkman carries the
 				// whole house to that moment; unset means it moves only that app
-				appt_walkman_global: '<%= &subs::setting_grabber({ app => 'keyboard', setting => 'appt_walkman_global' }) || 'unchecked' %>',
+				appt_walkman_global: '<%= $bar->{'appt_walkman_global'} %>',
 				// the desk's material: classic (Plain), round, soft, glass, paper,
 				// fabric, wood or metal; universal.css and the canvas clothesline both
 				// read it
-				texture: '<%= &subs::texture_name() %>',
+				texture: '<%= $desk->{'texture'} %>',
 				// the desk's roundedness: the Misc slider (corner_radius) is what a desk
 				// with no theme wears, while a theme carries its own corner in
 				// corner_theme; corner_follow is that theme's own value, for the
@@ -189,47 +190,47 @@
 				// the dock's own pins and widgets, apart from the taskbar's list; null
 				// means the setting was never written, so the dock copies the bar's
 				// current faces once and then keeps its own
-				dock_pins: <%== encode_json(eval { decode_json(&subs::misc_setting('dock_pins')) } || undef) %>,
+				dock_pins: <%== $bar->{'dock_pins_json'} %>,
 				// the workspaces and their bars: null lets the shell seed one
 				// workspace with the page's own taskbar and dock
-				shell_layout: <%== encode_json(eval { decode_json(&subs::misc_setting('shell_layout')) } || undef) %>,
+				shell_layout: <%== $bar->{'shell_layout_json'} %>,
 				// the house's desks and their bars: one house-wide setting row per
 				// desk (`workspace_desk_<id>`), assembled by the domain helper, so
 				// a desk written on one machine never clobbers another. The local
 				// shell_layout supplies the desk in front and the offline copy
-				house_workspace: <%== encode_json(&subs::workspace_house_read()) %>,
+				house_workspace: <%== $bar_house_workspace %>,
 				// this machine's name in the house record (a desk's host_name)
-				machine_hostname: <%== encode_json(&subs::machine_hostname()) %>,
+				machine_hostname: <%== $bar->{'machine_hostname_json'} %>,
 				// the bar's furniture and order ride as JSON so a quoted value does
 				// not come back HTML-escaped; a bad value falls back to null (default)
-				taskbar_order: <%== encode_json(eval { decode_json(&subs::misc_setting('taskbar_order')) } || undef) %>,
+				taskbar_order: <%== $bar->{'taskbar_order_json'} %>,
 				// the open windows' order: the keys the person dragged, kept as raw
 				// JSON; empty means the order they were opened in
-				taskbar_window_order: <%== encode_json(eval { decode_json(&subs::misc_setting('taskbar_window_order')) } || []) %>,
-				taskbar_autohide: '<%= &subs::misc_setting('taskbar_autohide') || 'off' %>'
+				taskbar_window_order: <%== $bar->{'taskbar_window_order_json'} %>,
+				taskbar_autohide: '<%= $bar->{'taskbar_autohide'} %>'
 			};
-			var jawnos_clock_format = '<%= &subs::misc_setting('clock_format') || '24' %>';
-			var jawnos_clock_timezone = '<%= &subs::misc_setting('clock_timezone') || '' %>';
-			var jawnos_clock_notifications = '<%= &subs::misc_setting('clock_notifications') || 'on' %>';
+			var jawnos_clock_format = '<%= $desk->{'clock_format'} %>';
+			var jawnos_clock_timezone = '<%= $desk->{'clock_timezone'} %>';
+			var jawnos_clock_notifications = '<%= $desk->{'clock_notifications'} %>';
 			// the built-in apps, from the server's own list (gb::known_appts), so the
 			// client keeps no copy of its own that can drift
-			var jawnos_builtin_apps = <%== encode_json({ map { $_ => 1 } sort keys %{$gb::known_appts} }) %>;
+			var jawnos_builtin_apps = <%== $desk->{'builtin_apps_json'} %>;
 			// Each app's saved window colour and the ink that reads on it, for the
 			// press-time window preview. The preview is drawn before the server
 			// renders the window, so without this it would have to guess the title
 			// bar's colour; windows/06_emerge.js applies this pair exactly. Built
 			// from the settings rows the real window reads (see app_colour_map).
-			var jawnos_app_colours = <%== encode_json(&subs::app_colour_map([ sort keys %{$gb::known_appts} ])) %>;
+			var jawnos_app_colours = <%== $desk->{'app_colours_json'} %>;
 			// Pinned window places, so the press-time preview can open at the saved
 			// box instead of the cascade slot. windows/06_emerge.js scales it the
 			// same way windowPlaceRestore does; an empty roster falls back to the
 			// cascade and the retarget still fixes the real rectangle.
-			var jawnos_app_places = <%== encode_json(&subs::app_window_places()) %>;
+			var jawnos_app_places = <%== $desk->{'app_places_json'} %>;
 			// the core bundle is only what every window needs; an app's scripts are
 			// loaded on first open (lazy.js asks /js/manager/app.js for these lists)
-			var jawnos_app_scripts = <%== encode_json(\%Manager::manager_app_scripts) %>;
-			var jawnos_app_entry = <%== encode_json(\%Manager::manager_app_entry) %>;
-			var jawnos_toggle_apps = <%== encode_json(\%Manager::manager_toggle_apps) %>;
+			var jawnos_app_scripts = <%== $desk->{'app_scripts_json'} %>;
+			var jawnos_app_entry = <%== $desk->{'app_entry_json'} %>;
+			var jawnos_toggle_apps = <%== $desk->{'toggle_apps_json'} %>;
 			// a centre view preloaded into #preload may belong to a lazy app. A page
 			// that preloads a window of its own names it in the stash; /manager's
 			// ?app= keeps its old meaning.
@@ -237,10 +238,10 @@
 			// each scheme's window surface, keyed by its manager colour: jawnosApplyInk
 			// reads this so a live scheme change picks the same curated window shade
 			// the server rendered
-			var jawnos_colour_windows = <%== encode_json({ map { lc($subs::colour_schemes{$_}->[2]) => $subs::colour_schemes{$_}->[3] } @subs::colour_scheme_order }) %>;
-			<% my $chrome_bundle = &subs::active_theme_bundle(); %>
-			<% my $chrome_values = $chrome_bundle->{'custom'} ? { map { $_ => $chrome_bundle->{$_} } qw/panel panel_2 window line ink ink_muted/ } : undef; %>
-			var jawnos_theme_chrome = <%== encode_json($chrome_values) %>;
+			var jawnos_colour_windows = <%== $desk->{'colour_windows_json'} %>;
+			<% my $chrome_bundle = $theme_bundle; %>
+			<% my $chrome_values = $desk->{'theme_chrome_json'}; %>
+			var jawnos_theme_chrome = <%== $chrome_values %>;
 		</script>
 		<%# A sheet that fails to load while a worker restarts used to leave the
 		     page with no CSS at all - icons at their intrinsic size and a dead
@@ -289,19 +290,19 @@
   </head>
 <%# a running start/record appointment with a theme owns the desktop; otherwise
     the Misc manager colour is the system theme %>
-<% my ($manager_bg, $manager_appt_theme) = &subs::active_manager_background(); %>
-<% my $theme_dark = &subs::theme_is_dark(); %>
+<% my ($manager_bg, $manager_appt_theme) = ($desk->{'manager_bg'}, $desk->{'manager_appt_theme'}); %>
+<% my $theme_dark = $desk->{'theme_dark'}; %>
   <%# Private mode is what stops the browser's window store: the page carries the
       place and the grant so the store can refuse every write while either is on %>
   <% my $private_place = &subs::private_reachable_now() ? 1 : 0; %>
   <% my $private_mode = &subs::private_revealed() ? 1 : 0; %>
   <% my $body_class = join ' ', grep { length } (($theme_dark ? 'dark_theme' : ''), ((&Manager::fingerprint_available() && &Manager::padlock_request_is_local($c)) ? '' : 'no_local_fingerprint')); %>
-  <% my $theme_sig = &subs::theme_signature(); %>
-  <% my $assist_layout = &subs::accessibility_assist_for(&subs::signatorial_designer()); %>
-  <body<% if (length $body_class) { %> class="<%= $body_class %>"<% } %> style="background-color:<%= $manager_bg %>;<%= &subs::theme_panel_css($manager_bg) %>" data-texture="<%= &subs::texture_name() %>" data-icon-set="<%= &subs::icon_set() %>" data-cursor-set="<%= &subs::cursor_set() %>" data-assist-text="<%= &subs::html_text($assist_layout->{'text_size'}) %>" data-assist-contrast="<%= &subs::html_text($assist_layout->{'contrast'}) %>" data-assist-motion="<%= &subs::html_text($assist_layout->{'reduced_motion'}) %>" data-theme-sig="<%= $theme_sig %>" data-theme-base-sig="<%= &subs::theme_base_signature($theme_sig) %>" data-window-effects="<%= $window_effects_level %>"<% if ($manager_appt_theme) { %> data-appt-theme="yes"<% } %><% if ($private_place) { %> data-private-place="yes"<% } %><% if ($private_mode) { %> data-private-mode="yes"<% } %>>
-  <% my $title_font = $theme_bundle->{'font'} || &subs::setting_grabber({ app => 'misc', setting => 'title_font' }) || 'system-ui, sans-serif'; %>
+  <% my $theme_sig = $desk->{'theme_sig'}; %>
+  <% my $assist_layout = $desk->{'assist'}; %>
+  <body<% if (length $body_class) { %> class="<%= $body_class %>"<% } %> style="background-color:<%= $manager_bg %>;<%= $desk->{'theme_panel_css'} %>" data-texture="<%= $desk->{'texture'} %>" data-icon-set="<%= $desk->{'icon_set'} %>" data-cursor-set="<%= $desk->{'cursor_set'} %>" data-assist-text="<%= &subs::html_text($assist_layout->{'text_size'}) %>" data-assist-contrast="<%= &subs::html_text($assist_layout->{'contrast'}) %>" data-assist-motion="<%= &subs::html_text($assist_layout->{'reduced_motion'}) %>" data-theme-sig="<%= $theme_sig %>" data-theme-base-sig="<%= $desk->{'theme_base_sig'} %>" data-window-effects="<%= $window_effects_level %>"<% if ($manager_appt_theme) { %> data-appt-theme="yes"<% } %><% if ($private_place) { %> data-private-place="yes"<% } %><% if ($private_mode) { %> data-private-mode="yes"<% } %>>
+  <% my $title_font = $desk->{'title_font'}; %>
   <style>
-    :root { --jawnos-font: <%= $title_font %>; --corner_radius: <%= $corner_misc %>px;<% if (length $corner_theme_now) { %> --jawnos-corner: <%= $corner_theme_now %>;<% } %><% if (length $theme_bundle->{'text_size'}) { %> --jawnos-font-size: <%= $theme_bundle->{'text_size'} %>px;<% } %><% if (length $theme_bundle->{'heading_size'}) { %> --jawnos-heading-size: <%= $theme_bundle->{'heading_size'} %>px;<% } %><% if (length $theme_bundle->{'small_size'}) { %> --jawnos-small-size: <%= $theme_bundle->{'small_size'} %>px;<% } %> }
+    :root { --jawnos-font: <%= $title_font %>; --corner_radius: <%= $corner_misc_px %>;<% if (length $corner_theme_now) { %> --jawnos-corner: <%= $corner_theme_now %>;<% } %><% if (length $theme_bundle->{'text_size'}) { %> --jawnos-font-size: <%= $theme_bundle->{'text_size'} %>px;<% } %><% if (length $theme_bundle->{'heading_size'}) { %> --jawnos-heading-size: <%= $theme_bundle->{'heading_size'} %>px;<% } %><% if (length $theme_bundle->{'small_size'}) { %> --jawnos-small-size: <%= $theme_bundle->{'small_size'} %>px;<% } %> }
     /* the Misc → Font choice is the program's face, not just a few titles:
        the shell and the controls inherit it, while surfaces that declare their
        own family (the terminal, the IDE, mailed text) keep it. A theme's type
@@ -317,7 +318,7 @@
   </style>
   <%# every cursor set's role map at the chosen size; the websocket push
       replaces this block when the size slider moves %>
-  <style id="jawnos_cursor_css"><%== &subs::cursor_css() %></style>
+  <style id="jawnos_cursor_css"><%== $desk->{'cursor_css'} %></style>
 		<div id="everything">
 			<%= content %>
 			<div id="red_dot" class="circular_thumb dot">
@@ -340,8 +341,8 @@
 		     one parse and one request instead of the fourteen the split indices
 		     used to take. An app's own scripts come from /js/manager/app.js on
 		     first open. -->
-		<% if (&subs::language() ne 'en') { %>
-			<script src="/i18n/ui-<%= &subs::language() %>.js?string=<%= $c->stash('asset_version') || $string %>"></script>
+		<% if ($desk->{'language'} ne 'en') { %>
+			<script src="/i18n/ui-<%= $desk->{'language'} %>.js?string=<%= $c->stash('asset_version') || $string %>"></script>
 		<% } %>
 		<script src="/js/translate.js?string=<%= $c->stash('asset_version') || $string %>"></script>
 		<script src="/js/manager/clickfx.js?string=<%= $c->stash('asset_version') || $string %>"></script>
@@ -378,12 +379,12 @@
 	     on every house device. The host name still makes each device's records
 	     distinguishable (the Android trees report "localhost", so the script
 	     falls back to its user-agent guess there). %>
-	<% my $probe_file = &subs::home('~/.president/refresh_probe'); %>
-	<% my $probe_file_text = ''; %>
-	<% if (-e $probe_file) { if (open(my $pf, '<', $probe_file)) { local $/; $probe_file_text = <$pf> // ''; close $pf; } } %>
-	<% my ($probe_file_endpoint, $probe_file_device) = split /\r?\n/, $probe_file_text; %>
+	<% my $probe_file = &subs::desk_refresh_probe(); %>
+	<% my $probe_file_endpoint = $probe_file->{'endpoint'}; %>
+	<% my $probe_file_device = $probe_file->{'device'}; %>
 	<% $probe_file_endpoint = '' unless defined $probe_file_endpoint && $probe_file_endpoint =~ m{^https?://[^\s'"]+$}; %>
 	<% $probe_file_device = '' unless defined $probe_file_device && $probe_file_device =~ /^[A-Za-z0-9_-]{1,40}$/; %>
+	<% my $probe_file_valid = length $probe_file_endpoint ? 1 : 0; %>
 	<% my $probe_param   = $c->param('probe'); %>
 	<% my $probe_cookie  = $c->cookie('jawnos_probe'); %>
 	<% my $probe_default = 0; %>
@@ -393,10 +394,10 @@
 	     page on 2026-11-14 with a syntax error near elsif. %>
 	<% if (defined $probe_param) { $probe_on = ($probe_param eq '0') ? 0 : 1; }
 	   elsif (defined $probe_cookie && $probe_cookie eq '0') { $probe_on = 0; }
-	   else { $probe_on = ($probe_default || (defined $probe_cookie && $probe_cookie eq '1') || length $probe_file_endpoint) ? 1 : 0; } %>
+	   else { $probe_on = ($probe_default || (defined $probe_cookie && $probe_cookie eq '1') || $probe_file_valid) ? 1 : 0; } %>
 	<% if ($probe_on) { %>
 		<script>
-			window.jawnos_probe_host = '<%= &subs::machine_hostname() %>';
+			window.jawnos_probe_host = '<%= $desk->{'machine_hostname'} %>';
 			<% if (length $probe_file_endpoint) { %>
 			window.jawnos_probe_endpoint = '<%= $probe_file_endpoint %>';
 			window.jawnos_probe_device = '<%= $probe_file_device %>';

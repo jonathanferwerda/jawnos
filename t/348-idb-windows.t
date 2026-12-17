@@ -131,7 +131,7 @@ like($store, qr/data-theme-base-sig/,
 	'and the shell reads the base the layout seeds');
 like($store, qr/jawnosWindowsThemeBase\(row\.theme\) === wanted/,
 	'the reap compares bases, so a running appointment does not delete the store');
-like($layout, qr/data-theme-base-sig="<%= &subs::theme_base_signature\(\$theme_sig\) %>"/,
+like($layout, qr/data-theme-base-sig="<%= \$desk->\{'theme_base_sig'\} %>"/,
 	'the page carries the stable base beside the live signature');
 like($emerge, qr/row\.preview/, 'the reload reads the preview from the shared record');
 unlike($emerge, qr/indexedDB\.open\(|jawn_emerge/, 'the old plaintext preview store is gone');

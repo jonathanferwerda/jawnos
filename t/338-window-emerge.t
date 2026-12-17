@@ -1,4 +1,4 @@
-# tests-for: public/js/manager/windows/06_emerge.js public/js/manager/windows/00_store.js public/js/manager/windows/02_fit.js public/js/manager/windows.js public/js/manager/leaderboardprinter.js public/js/chunks/printer_common.js public/js/manager/lazy.js public/js/manager/manager/09_app_back.js public/js/universal/05_theme_ink_icon_swap.js public/css/manager.css public/css/universal.css templates/layouts/manager.html.ep templates/apps/appointment_header.html.ep lib/JawnOS/Domain/Contrast.pm lib/JawnOS/Domain/Loader.pm
+# tests-for: public/js/manager/windows/06_emerge.js public/js/manager/windows/00_store.js public/js/manager/windows/02_fit.js public/js/manager/windows.js public/js/manager/leaderboardprinter.js public/js/chunks/printer_common.js public/js/manager/lazy.js public/js/manager/manager/09_app_back.js public/js/universal/05_theme_ink_icon_swap.js public/css/manager.css public/css/universal.css templates/layouts/manager.html.ep templates/apps/appointment_header.html.ep lib/JawnOS/Domain/Contrast.pm lib/JawnOS/Domain/Loader.pm lib/JawnOS/Domain/Desk.pm
 # covers:    a new window pours out of the control that opened it - the press
 #            records a viewport rectangle and richer app metadata, pointerdown
 #            draws the chrome preview at once, windowMaker hands the real
@@ -36,6 +36,7 @@ my $layout = read_file("$root/templates/layouts/manager.html.ep");
 my $header_tpl = read_file("$root/templates/apps/appointment_header.html.ep");
 my $contrast = read_file("$root/lib/JawnOS/Domain/Contrast.pm");
 my $loader = read_file("$root/lib/JawnOS/Domain/Loader.pm");
+my $desk = read_file("$root/lib/JawnOS/Domain/Desk.pm");
 
 # --- the part is named and reached -------------------------------------------
 like($index, qr/06_emerge\.js\s+-\s+a new window pouring/, 'windows.js names the emerge part');
@@ -150,12 +151,15 @@ like($emerge, qr/prefers-reduced-motion/, 'reduced motion is honoured');
 unlike($emerge, qr/\bgetContext\s*\(/, 'no canvas or WebGL context is created');
 unlike($emerge, qr/\.filter\s*=/, 'no filter animation');
 unlike($emerge, qr/hsla?\(/, 'no hash tint is used for the app colour');
-like($layout, qr/var jawnos_app_colours = .*app_colour_map\(\[ sort keys %\{\$gb::known_appts\} \]\)/,
-	'the layout seeds the app colour map from the known apps');
+like($layout, qr/var jawnos_app_colours = <%== \$desk->\{'app_colours_json'\} %>/,
+	'the layout seeds the app colour map from the bootstrap');
+like($desk, qr/app_colour_map\(\[ sort keys %\{\$apps\} \]\)/,
+	'the bootstrap builds the colour map from the known apps');
 like($contrast, qr/sub app_colour_map \{/, 'the domain builds the colour map in one read');
 like($contrast, qr/&contrast_ink\(\$light\)/, 'the map uses the real contrast ink');
 like($loader, qr/app_colour_map/, 'the domain map registers app_colour_map');
-like($layout, qr/var jawnos_app_places = .*app_window_places/, 'the layout seeds pinned window places');
+like($layout, qr/var jawnos_app_places = <%== \$desk->\{'app_places_json'\} %>/, 'the layout seeds pinned window places');
+like($desk, qr/&subs::app_window_places\(\)/, 'the bootstrap reads the pinned places once');
 like($emerge, qr/function jawnosWindowEmergeAppPlace\(/, 'the ghost reads a pinned place');
 like($emerge, qr/function jawnosWindowEmergePlaceRect\(/, 'and scales it like windowPlaceRestore');
 

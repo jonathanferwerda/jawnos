@@ -72,7 +72,7 @@ like($loader, qr/JawnOS::Domain::Misc' for qw\([^)]*\bworkspace_house_read\b/,
 	'and the loader maps it to Domain::Misc');
 
 # --- the page embeds the helper, not the legacy misc setting ----------------
-ok(has($layout, q!house_workspace: <%== encode_json(&subs::workspace_house_read()) %>!),
+ok(has($layout, q!house_workspace: <%== $bar_house_workspace %>!),
 	'the page embeds the house workspaces from the helper');
 ok(!has($layout, q!&subs::misc_setting('workspace_house')!),
 	'and no longer reads the legacy single-document row');

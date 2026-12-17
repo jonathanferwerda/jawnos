@@ -67,7 +67,7 @@ like($windows, qr/if \(ia === undefined\) \{ return 1; \}/,
 # --- the setting is seeded into the page ------------------------------------
 like($bar, qr/window_order: jawnosTaskbarWindowOrderSetting\(jawnos_bar_settings\['taskbar_window_order'\]\)/,
 	'taskbar.js parses the saved window order');
-like($layout, qr/taskbar_window_order: <%== encode_json\(/,
+like($layout, qr/taskbar_window_order: <%== \$bar->\{'taskbar_window_order_json'\}/,
 	'the layout embeds the order as raw JSON');
 
 # --- a pinned app's open window keeps the window's own menu ------------------

@@ -21,7 +21,7 @@ my $cfg  = read_file("$root/config.json.example");
 
 # --- opt-in, so the per-app sockets stay the default -------------------------
 like($cfg, qr/"ws_multiplex": false/, 'the shipped config leaves multiplexing off');
-like($tpl, qr/var ws_multiplex = <%= \(&subs::config_reader\(\)->\{'ws_multiplex'\} \? 'true' : 'false'\) %>;/,
+like($tpl, qr/var ws_multiplex = <%= \$desk->\{'ws_multiplex'\} %>;/,
 	'the page hands the flag to the client');
 
 # --- one bus, one registration per app --------------------------------------

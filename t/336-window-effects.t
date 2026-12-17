@@ -1,4 +1,4 @@
-# tests-for: public/js/manager/windows/05_effects.js public/js/manager/windows/02_fit.js public/js/manager/windows/03_stack.js public/js/manager/windows.js public/js/manager/taskbar_edit.js public/css/manager.css templates/configure/misc_setting_list.html.ep templates/layouts/manager.html.ep public/js/manager/taskbar/01_inputs.js public/js/manager/configure/03_platform_misc.js perl/help/topics_configure.pl
+# tests-for: public/js/manager/windows/05_effects.js public/js/manager/windows/02_fit.js public/js/manager/windows/03_stack.js public/js/manager/windows.js public/js/manager/taskbar_edit.js public/css/manager.css templates/configure/misc_setting_list.html.ep templates/layouts/manager.html.ep public/js/manager/taskbar/01_inputs.js public/js/manager/configure/03_platform_misc.js perl/help/topics_configure.pl lib/JawnOS/Domain/Desk.pm
 # covers:    the desk's window effects - a soft-sheet lean while dragging, a
 #            stretch into the half or the whole screen, a bounce out and back
 #            (into the window's own tile when it has one), a settle from the
@@ -26,6 +26,7 @@ my $index    = read_file("$root/public/js/manager/windows.js");
 my $css      = read_file("$root/public/css/manager.css");
 my $misc     = read_file("$root/templates/configure/misc_setting_list.html.ep");
 my $layout   = read_file("$root/templates/layouts/manager.html.ep");
+my $desk     = read_file("$root/lib/JawnOS/Domain/Desk.pm");
 my $inputs   = read_file("$root/public/js/manager/taskbar/01_inputs.js");
 my $misc_js  = read_file("$root/public/js/manager/configure/03_platform_misc.js");
 my $help     = read_file("$root/perl/help/topics_configure.pl");
@@ -36,7 +37,7 @@ like($misc, qr/setting="window_effects" device="<%= \$dev %>"/,
 like($misc, qr/value="off".*?value="light".*?value="medium".*?value="maximum"/s,
 	'the four levels are offered in order');
 unlike($misc, qr/\[ 'window_effects',/, 'the old Bars on/off entry is gone');
-like($layout, qr/window_effects: '<%= \$window_effects_level %>'/,
+like($layout, qr/window_effects: '<%= \$bar_window_effects %>'/,
 	'the manager seeds the normalised level for this device');
 like($layout, qr/data-window-effects="<%= \$window_effects_level %>"/,
 	'and stamps it on the body for the CSS amplitudes');
@@ -542,9 +543,9 @@ like($misc, qr/<option value="off"/, 'with Off');
 like($misc, qr/<option value="open"/, 'On open');
 like($misc, qr/<option value="all"/, 'and Everything');
 like($misc, qr/What the browser keeps of a window/, 'and a note saying what each keeps');
-like($layout, qr/\$indexed_windows = 'open' unless grep \{ \$_ eq \$indexed_windows \} qw\(off open all\);/,
-	'the layout falls back to On open for a missing or unknown value');
-like($layout, qr/indexed_windows: '<%= \$indexed_windows %>'/,
+like($desk, qr/\$indexed = 'open' unless grep \{ \$_ eq \$indexed \} qw\(off open all\);/,
+	'the bootstrap falls back to On open for a missing or unknown value');
+like($layout, qr/indexed_windows: '<%= \$bar_indexed_windows %>'/,
 	'and seeds the mode into jawnos_bar_settings');
 like($misc_js, qr/if \(v\.setting == 'indexed_windows' && dev == v\.device\)/,
 	'a change to the selector is noticed at once');

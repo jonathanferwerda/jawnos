@@ -110,9 +110,9 @@ like($css, qr/cursor:var\(--jawnos-cursor-default, auto\)/,
 
 # --- the layout seeds the marker and the mapping ----------------------------
 my $layout = read_file("$root/templates/layouts/manager.html.ep");
-like($layout, qr/data-cursor-set="<%= &subs::cursor_set\(\) %>"/,
+like($layout, qr/data-cursor-set="<%= \$desk->\{'cursor_set'\} %>"/,
 	'the layout writes the active set onto the body');
-like($layout, qr/<style id="jawnos_cursor_css"><%== &subs::cursor_css\(\) %>/,
+like($layout, qr/<style id="jawnos_cursor_css"><%== \$desk->\{'cursor_css'\} %>/,
 	'and writes every set\'s role map into a block the push can replace');
 
 # --- the sheets ask for the set, not for a hard-coded keyword ---------------

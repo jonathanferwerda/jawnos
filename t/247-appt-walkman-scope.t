@@ -1,4 +1,4 @@
-# tests-for: public/js/manager/manager.js public/js/manager/manager/10_appointment_edit.js public/js/manager/keyboard/02_music_and_handlers.js templates/apps/clock/machine.html.ep templates/layouts/manager.html.ep perl/help/topics_features.pl
+# tests-for: public/js/manager/manager.js public/js/manager/manager/10_appointment_edit.js public/js/manager/keyboard/02_music_and_handlers.js templates/apps/clock/machine.html.ep templates/layouts/manager.html.ep perl/help/topics_features.pl lib/JawnOS/Domain/Desk.pm
 # covers:    An appointment window's reverse/forward walkman walks only the app
 #            whose record it sits under: the app's details are read at that
 #            moment and the house's time machine is left where it stands. The
@@ -20,6 +20,7 @@ my $edit    = read_file("$root/public/js/manager/manager/10_appointment_edit.js"
 my $maker   = read_file("$root/public/js/manager/keyboard/02_music_and_handlers.js");
 my $config  = read_file("$root/templates/apps/clock/machine.html.ep");
 my $layout  = read_file("$root/templates/layouts/manager.html.ep");
+my $desk    = read_file("$root/lib/JawnOS/Domain/Desk.pm");
 my $help    = read_file("$root/perl/help/topics_features.pl");
 
 # --- the walkman's default is the app alone ---------------------------------
@@ -53,8 +54,10 @@ like($maker, qr/settingSetter\(\{ 'app': 'keyboard', 'setting': 'appt_walkman_gl
 	'it keeps the choice for this device');
 like($maker, qr/jawnos_bar_settings\['appt_walkman_global'\] = value;/,
 	'and the next press obeys before the panel is rebuilt');
-like($layout, qr/appt_walkman_global: '<%= &subs::setting_grabber\(\{ app => 'keyboard', setting => 'appt_walkman_global' \}\) \|\| 'unchecked' %>'/,
+like($layout, qr/appt_walkman_global: '<%= \$bar->\{'appt_walkman_global'\} %>'/,
 	'the page seeds the tick, unticked on a fresh install');
+like($desk, qr/appt_walkman_global => &subs::setting_grabber\(\{ app => 'keyboard', setting => 'appt_walkman_global' \}\) \|\| 'unchecked'/,
+	'and the bootstrap reads it from the keyboard setting');
 
 # --- the guide says so ------------------------------------------------------
 like($help, qr/walk that app alone: its details are read at the previous or next record while the house\\'s time machine stays where it is/,

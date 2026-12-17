@@ -49,7 +49,7 @@ like($shell, qr/layout\.workspaces\.length >= jawnosShellMaxWorkspaces/, 'the ca
 like($shell, qr/function jawnosShellWorkspaceRemove\(id\)/, 'a workspace beyond the first can be removed');
 like($shell, qr/act="shell_ws_remove"/, 'and the menu offers it');
 like($shell, qr/jawnosTaskbarSave\('shell_layout'/, 'the layout is written as shell_layout');
-like($layout, qr/shell_layout: <%== encode_json\(eval \{ decode_json\(&subs::misc_setting\('shell_layout'\)\) \} \|\| undef\) %>/,
+like($layout, qr/shell_layout: <%== \$bar->\{'shell_layout_json'\} %>/,
 	'and seeded into the page as JSON');
 
 # --- add a taskbar from the taskbar menu, add a dock from the dock menu -----
@@ -235,9 +235,9 @@ like($shell, qr/x = Math\.min\(Math\.max\(0, x\), Math\.max\(0, vw - w\)\)/,
 	'a floating bar is clamped to the viewport');
 like($edit, qr/function jawnosTaskbarSave\(setting, value, device_scope\)[\s\S]*?device: device_scope \|\|/,
 	'the save takes a device scope and writes to it');
-like($layout, qr/house_workspace: <%== encode_json\(&subs::workspace_house_read\(\)\) %>/,
+like($layout, qr/house_workspace: <%== \$bar_house_workspace %>/,
 	'the page embeds the house workspaces from the per-desk helper');
-like($layout, qr/machine_hostname: <%== encode_json\(&subs::machine_hostname\(\)\) %>/,
+like($layout, qr/machine_hostname: <%== \$bar->\{'machine_hostname_json'\} %>/,
 	'and this machine\'s name for a desk\'s host_name');
 
 # --- a desk's host owns its roster; a mirrored desk is another machine's ----

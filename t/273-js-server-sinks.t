@@ -1,4 +1,4 @@
-# tests-for: lib/JawnOS/Controller/manager_misc2.pm perl/Alarm.pl lib/JawnOS/Manager/Part11.pm public/js/manager/manager/03_box_office.js public/js/manager/people.js public/js/gate.js lib/JawnOS/Domain/Article.pm public/js/translate.js templates/layouts/manager.html.ep templates/layouts/store.html.ep lib/JawnOS/Controller/manager_people.pm
+# tests-for: lib/JawnOS/Controller/manager_misc2.pm perl/Alarm.pl lib/JawnOS/Manager/Part11.pm public/js/manager/manager/03_box_office.js public/js/manager/people.js public/js/gate.js lib/JawnOS/Domain/Article.pm public/js/translate.js templates/layouts/manager.html.ep templates/layouts/store.html.ep lib/JawnOS/Controller/manager_people.pm lib/JawnOS/Domain/Desk.pm
 # covers:    The server-side halves of the DOM sinks: a resident/peer magazine
 #           publish is cleaned before storage and again before it is drawn, the
 #           peer-supplied device buttons are escaped, a crest's home/store must
@@ -114,14 +114,22 @@ for my $selector (qw(#mail_body .email_message .mailbox_message_contents .chat_t
 }
 
 # --- 6. the layouts emit a numeric tax, never a setting's raw text ---------
-for my $layout (qw(templates/layouts/manager.html.ep templates/layouts/store.html.ep)) {
-	my $t = source($layout);
-	like($t, qr/\$tax = 1 unless defined \$tax && \$tax =~/, "$layout guards me_tax numerically");
-	like($t, qr/\$sales_tax = 1 unless defined \$sales_tax && \$sales_tax =~/, "$layout guards sales_tax numerically");
-	like($t, qr{\^\\d\+\(\?:\\\.\\d\+\)\?\$}, "$layout accepts only a plain decimal");
-	like($t, qr/var me_tax = <%= \$tax %>;/, "$layout writes me_tax as a number");
-	like($t, qr/var sales_tax = <%= \$sales_tax %>;/, "$layout writes sales_tax as a number");
-	unlike($t, qr/var me_tax = <%= &subs::setting_grabber/, "$layout no longer prints the raw setting");
-}
+my $desk_src = source('lib/JawnOS/Domain/Desk.pm');
+like($desk_src, qr/\$tax = 1 unless defined \$tax && \$tax =~/, 'Desk.pm guards me_tax numerically');
+like($desk_src, qr/\$sales_tax = 1 unless defined \$sales_tax && \$sales_tax =~/, 'Desk.pm guards sales_tax numerically');
+like($desk_src, qr{\^\\d\+\(\?:\\\.\\d\+\)\?\$}, 'Desk.pm accepts only a plain decimal');
+
+my $manager_layout = source('templates/layouts/manager.html.ep');
+like($manager_layout, qr/var me_tax = <%= \$tax %>;/, 'the manager layout writes me_tax as a number');
+like($manager_layout, qr/var sales_tax = <%= \$sales_tax %>;/, 'and sales_tax as a number');
+unlike($manager_layout, qr/var me_tax = <%= &subs::setting_grabber/, 'the manager layout no longer prints the raw setting');
+
+my $store_layout = source('templates/layouts/store.html.ep');
+like($store_layout, qr/\$tax = 1 unless defined \$tax && \$tax =~/, 'the store layout guards me_tax numerically');
+like($store_layout, qr/\$sales_tax = 1 unless defined \$sales_tax && \$sales_tax =~/, 'the store layout guards sales_tax numerically');
+like($store_layout, qr{\^\\d\+\(\?:\\\.\\d\+\)\?\$}, 'the store layout accepts only a plain decimal');
+like($store_layout, qr/var me_tax = <%= \$tax %>;/, 'the store layout writes me_tax as a number');
+like($store_layout, qr/var sales_tax = <%= \$sales_tax %>;/, 'the store layout writes sales_tax as a number');
+unlike($store_layout, qr/var me_tax = <%= &subs::setting_grabber/, 'the store layout no longer prints the raw setting');
 
 done_testing();

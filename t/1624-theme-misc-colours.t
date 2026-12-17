@@ -119,8 +119,10 @@ like($save_pm, qr/text => \$colour\{'text'\},/, 'with the custom text colour');
 like($save_pm, qr/my \$text_size = &subs::theme_safe_text_size\(/, 'and validates the base text size');
 like($save_pm, qr/my \$heading_size = &subs::theme_safe_heading_size\(/, 'and the heading size');
 like($save_pm, qr/my \$small_size = &subs::theme_safe_small_size\(/, 'and the small text size');
-like($manager_tpl, qr/var jawnos_theme_chrome = <%== encode_json\(\$chrome_values\) %>;/,
-	'the manager page seeds a custom theme chrome for the load-time ink pass');
+like($manager_tpl, qr/my \$chrome_values = \$desk->\{'theme_chrome_json'\};/,
+	'the manager page takes the custom theme chrome from the bootstrap');
+like($manager_tpl, qr/var jawnos_theme_chrome = <%== \$chrome_values %>;/,
+	'and seeds it for the load-time ink pass');
 like($theme_js, qr/function jawnosThemeChromeApply\(chrome\)/,
 	'the live repaint applies custom panel/window/line/ink values');
 like($theme_js, qr/if \(bundle\.custom\) \{ jawnosThemeChromeApply\(bundle\);/,
