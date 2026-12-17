@@ -1,5 +1,6 @@
 # tests-for: lib/JawnOS.pm lib/JawnOS/Controller/ lib/JawnOS/Manager.pm lib/JawnOS/Manager/ lib/JawnOS/Routes.pm lib/JawnOS/Routes/ perl/Manager.pl perl/hooks.pl public/js/device.js public/js/universal.js public/js/universal/ templates/app_required.html.ep templates/gate.html.ep templates/layouts/gate.html.ep
-# covers:    The gate template asks for $webauthn_available.
+# covers:    The gate template asks for $webauthn_available, and the gate's
+#            glow is static so a gate left up costs nothing.
 
 use strict;
 use warnings;
@@ -73,9 +74,11 @@ like($tpl, qr/\$webauthn_available/, 'gate.html.ep uses $webauthn_available');
 like($tpl, qr/background-color:\s*#000/i, 'the gate is painted black');
 like($tpl, qr/radial-gradient\(circle at 50% 24%/, 'a warm halo sits behind the mark');
 like($tpl, qr/#gate_mark \{[^}]*drop-shadow/, 'the Jawn mark carries a glow');
-like($tpl, qr/\@keyframes gate_glow/, 'and the glow breathes');
-like($tpl, qr/prefers-reduced-motion[^}]*#gate_mark \{ animation:none/,
-	'the glow stills for reduced motion');
+# The gate can wait for as long as nobody signs in, and a WebEngine with no GPU
+# compositing re-blurs an animated drop-shadow on every frame: the glow measured
+# ~12% of a core on `table` (2026-12-16). A lit mark is a still light.
+unlike($tpl, qr/animation\s*:[^;]*\binfinite\b/,
+	'the gate runs no infinite animation while it waits for a session');
 like($tpl, qr{<img id="gate_mark" src="<%= &subs::icon_for\('/images/jbuttons/logo1\.png'\) %>},
 	'the gate wears the Jawn mark');
 unlike($tpl, qr/WelcomeLogo/, 'the welcome art is gone from the gate');

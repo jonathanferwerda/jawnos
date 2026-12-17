@@ -15,19 +15,15 @@
 		background-repeat:no-repeat;
 		background-size:100% 100vh;
 	}
-	/* a soft gold halo under the mark and a gold shadow on it; the two breathe
-	   together so the mark reads as lit rather than pasted on */
+	/* a soft gold halo under the mark and a gold shadow on it, so the mark
+	   reads as lit rather than pasted on. The glow is still: an animated
+	   drop-shadow re-blurs two shadows on every frame, and with no GPU
+	   compositing it held ~12% of a core while the gate waited on `table`
+	   (2026-12-16). The gate can sit up for as long as nobody signs in, so it
+	   must cost nothing. */
 	#gate_mark {
 		height: 180px; top:1px; border-radius: 5px;
 		filter: drop-shadow(0 0 22px rgba(255, 220, 60, .48)) drop-shadow(0 0 52px rgba(255, 204, 0, .30));
-		animation: gate_glow 4.5s ease-in-out infinite;
-	}
-	@keyframes gate_glow {
-		0%, 100% { filter: drop-shadow(0 0 18px rgba(255, 220, 60, .36)) drop-shadow(0 0 44px rgba(255, 204, 0, .22)); }
-		50%      { filter: drop-shadow(0 0 28px rgba(255, 220, 60, .62)) drop-shadow(0 0 64px rgba(255, 204, 0, .42)); }
-	}
-	@media (prefers-reduced-motion: reduce) {
-		#gate_mark { animation:none; }
 	}
 	.destination { height: 50%; background-color:black;}
 	.heading { text-align:center; height:32px; font-size: 28px; }
