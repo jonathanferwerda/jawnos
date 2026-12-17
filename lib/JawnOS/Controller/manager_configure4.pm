@@ -192,7 +192,14 @@ sub action_18905 {
 		unless defined $app && length $app;
 	my $cfg = &subs::activity_appointment_normalize($c->param('activity'));
 	&subs::setting_setter({ app => $app, setting => 'activity', value => encode_json($cfg) });
-	$c->render(json => { ok => 1, app => $app, activity => $cfg });
+	# Asking for an activity is asking the phone to watch for it. The app's
+	# start reports the missing permission instead of pretending it is running.
+	my $activity_start;
+	if (grep { $cfg->{$_} } qw(walking running cycling driving still)) {
+		$activity_start = &subs::device_call('activity.start', {}, 4);
+	}
+	$c->render(json => { ok => 1, app => $app, activity => $cfg,
+		activity_start => $activity_start });
 }
 
 # GET /manager/configure/appointment_display

@@ -562,7 +562,9 @@ $(document).on('click', '.appt_activity_save', function() {
 		type: 'POST',
 		data: { app: app, activity: JSON.stringify(activity) },
 		success: function(response) {
-			status.text(response && response.ok ? 'Saved.' : 'Not saved.');
+			if (!response || !response.ok) { status.text('Not saved.'); return; }
+			var started = response.activity_start || {};
+			status.text(started.error ? ('Saved; activity: ' + started.error) : 'Saved.');
 		},
 		error: function() { status.text('Not saved.'); }
 	});

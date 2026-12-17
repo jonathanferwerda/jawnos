@@ -112,4 +112,7 @@ like($tmpl, qr{include 'configure/appt_activity'}, 'the appointment list carries
 my $defaults = do { open(my $fh, '<', "$FindBin::Bin/../perl/gb/01_state_and_defaults.pl") or die $!; local $/; <$fh> };
 like($defaults, qr/'health_sleep'\s*=>/, 'the sleep import is a scheduled job');
 
+my $ctl4 = do { open(my $fh, '<', "$FindBin::Bin/../lib/JawnOS/Controller/manager_configure4.pm") or die $!; local $/; <$fh> };
+like($ctl4, qr/activity\.start/, 'saving an activity rule starts the phone\'s activity recognition');
+
 done_testing();
