@@ -181,6 +181,11 @@ like($companion, qr/thejawnVoiceNativeWatch\(\);[\s\S]{0,90}?\}, 10000\);/,
 	'the native-widget watch asks on a slow beat');
 like($companion_widget, qr/elif self\.status == "calm":\s*\n\s+every, pause = 6, 2\.0/,
 	'a calm GTK companion asks the wake reading every two seconds');
+# The layout report's own clock (`at`) is not a fact about the desk: in the
+# key it made every pass a change and POSTed the same layout on every beat.
+like($companion, qr/field !== 'at'/, 'the layout key ignores the report clock');
+like($companion, qr/var changed = signature !== thejawnVoiceLayoutLast;/,
+	'so an unchanged desk posts on the heartbeat, not on every pass');
 like($companion, qr/querySelectorAll\('\.wind, \.assistant_view'\)/, 'the avoidance reads the shell windows and the Guide');
 like($companion, qr/^function thejawnCompanionAreasStored\s*\(/m, 'the stored usual spots are parsed');
 like($companion, qr/^function thejawnCompanionRememberArea\s*\(/m, 'a drop joins the three usual spots');

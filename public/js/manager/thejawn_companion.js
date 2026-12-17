@@ -5108,9 +5108,19 @@ function thejawnVoiceLayoutReport() {
 	}
 	var payload = thejawnVoiceLayoutPayload();
 	thejawnVoiceLayoutFrontSeen = String(payload.front || '');
-	var key = JSON.stringify(payload);
+	// `at` is the report's own clock, not a fact about the desk. In the key it
+	// made every pass read as a change, so a still desk POSTed on every 3-6 s
+	// pass instead of the five-second heartbeat (measured on `table`,
+	// 2026-12-16). The key compares only what the widget actually draws.
+	var compare = {};
+	for (var field in payload) {
+		if (Object.prototype.hasOwnProperty.call(payload, field) && field !== 'at') {
+			compare[field] = payload[field];
+		}
+	}
+	var signature = JSON.stringify(compare);
 	var now = Date.now();
-	var changed = key !== thejawnVoiceLayoutLast;
+	var changed = signature !== thejawnVoiceLayoutLast;
 	/* The manager and the floating window share one process on Android. Hand
 	   a changed report straight to the native bridge so the face moves on
 	   this frame, not on the overlay's next poll. An unchanged desk does not
@@ -5123,7 +5133,7 @@ function thejawnVoiceLayoutReport() {
 	/* The windows only move sometimes; a still desk needs a heartbeat, not a
 	   write every second. A change posts at once, an unchanged desk every 5s. */
 	if (changed || now - thejawnVoiceLayoutPostedAt >= 5000) {
-		thejawnVoiceLayoutLast = key;
+		thejawnVoiceLayoutLast = signature;
 		thejawnVoiceLayoutPostedAt = now;
 		$.post('/manager/sound/wake/layout', { layout: key }, null, 'json');
 	}

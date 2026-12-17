@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-17
 
+- v0.1.6318 - companion: an unchanged desk posts its layout on the heartbeat, not every pass
 - v0.1.6317 - docs: the nap journal's drain read needs the crown before the cable
 - v0.1.6316 - companion: the hand-over watches and the avoidance step walk, not run
 - v0.1.6315 - downloads: the app release names 0.118.505 (jawnos-app-1503-0.118.505.apk)
