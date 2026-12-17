@@ -230,6 +230,12 @@ like($tmpl, qr{setting="activity"[^>]*app_configure_toggle}, 'the activity rules
 like($tmpl, qr{app_configure_input[^>]*setting="activity"}, 'the activity rules expand like an ability');
 like($tmpl, qr/icon_path\('activity'/, 'the tile carries the activity icon');
 like($tmpl, qr{include 'configure/appt_activity'}, 'the appointment list carries the activity card');
+like($tmpl, qr{my %ability_rows = map \{ \$_ => 1 \} keys %\{\$abilities\}}, 'activity joins the ability keys');
+like($tmpl, qr{\$ability_rows\{'activity'\} = 1}, 'the activity tile is added to the same list');
+like($tmpl, qr{foreach my \$b \(sort keys %ability_rows\)}, 'the panel sorts one list, activities included');
+my $activity_at = index($tmpl, 'class="configuration_ability_container" setting="activity"');
+my $generic_at = index($tmpl, 'class="configuration_ability_container" setting="<%= $b %>"');
+ok($activity_at >= 0 && $generic_at > $activity_at, 'the activity tile is emitted inside the sorted ability loop, not after it');
 my $defaults = do { open(my $fh, '<', "$FindBin::Bin/../perl/gb/01_state_and_defaults.pl") or die $!; local $/; <$fh> };
 like($defaults, qr/'health_sleep'\s*=>/, 'the sleep import is a scheduled job');
 

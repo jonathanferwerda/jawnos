@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-17
 
+- v0.1.6341 - configure: sort Activities with the other abilities
 - v0.1.6340 - configure: split Accessibility into Sensors, Transcribe and Packages
 - v0.1.6339 - downloads: the app release names 0.118.508 (jawnos-app-1506-0.118.508.apk)
 - v0.1.6338 - activity: start at the first recorded fix, close a lost EXIT, and give Activities its own tile

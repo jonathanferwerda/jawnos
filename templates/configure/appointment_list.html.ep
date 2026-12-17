@@ -37,6 +37,12 @@
 	<% &subs::manufacturer_grabber(); %>
 	<% my $signatorial = &subs::signatorial_designer(); %>
 	<% my $app_themes = $app_themes || {}; %>
+	<%# Activities is one tile among the abilities, not an extra after them, so it
+	    takes the alphabetical place the owner reads the list in. Its value is a
+	    rules object rather than one scalar, so it is not in %{$abilities}; add
+	    the key here so the sort and the loop treat it the same. %>
+	<% my %ability_rows = map { $_ => 1 } keys %{$abilities}; %>
+	<% $ability_rows{'activity'} = 1; %>
 	<% foreach my $a (sort keys %{$appts}) { %>
 		<% if ($appts->{$a}->{'formatted_name'}) { %>
 			<div class="cfg-card app_block" app="<%= $a %>">
@@ -234,7 +240,7 @@
 					<% } %>
 					<div class="app_abilities">
 						<h4 class="app_abilities_title">Abilities</h4>
-						<% foreach my $b (sort keys %{$abilities}) { %>
+						<% foreach my $b (sort keys %ability_rows) { %>
 							<%# the singular phone row folds into Phones: one configuration that
 							    keeps the main line and every other line together, so the owner
 							    does not see two entries for the same thing. The row is still read
@@ -242,6 +248,25 @@
 							<% next if $b eq 'phone' && $abilities->{'phones'}; %>
 							<%# the tender type only means something on an account %>
 							<% next if $b eq 'payment_type' && !(($appts->{$a}->{'setting'}->{'pos'} || '') eq 'account' || ($appts->{$a}->{'setting'}->{'mab'} || '') eq 'account'); %>
+							<% if ($b eq 'activity') { %>
+								<% my $activity_cfg = &subs::activity_appointment_normalize($appts->{$a}->{'setting'}->{'activity'}); %>
+								<% my @activity_on = sort grep {
+									ref $activity_cfg->{$_} eq 'HASH' && length($activity_cfg->{$_}->{'control'} // '')
+								} keys %{$activity_cfg}; %>
+								<% my $activity_summary = @activity_on
+									? join(', ', map { &subs::format_name($_) } @activity_on)
+									: &subs::ui('off'); %>
+								<span class="configuration_ability_container" setting="activity">
+									<button app="<%= $a %>" formatted_setting="<%= &subs::ui('Activities') %>" setting="activity" class="app_configure_toggle">
+										<img class="ability_icon" alt="" hint="<%= &subs::ui('Activities') %>" src="<%= &subs::icon_path('activity', '/images/decipherable/marker.png') %>">
+										<span class="ability_label"><b><%= &subs::ui('Activities') %>:</b> <%= $activity_summary %></span>
+									</button>
+									<div style="display:none;" class="app_configure_input" setting="activity" app="<%= $a %>">
+										<%= include 'configure/appt_activity', settings => $appts->{$a}->{'setting'}, a => $a %>
+									</div>
+								</span>
+								<% next; %>
+							<% } %>
 							<span class="configuration_ability_container" setting="<%= $b %>">
 								<button app="<%= $a %>" formatted_setting="<%= &subs::format_name($b) %>" setting="<%= $b %>" class="app_configure_toggle"><img class="ability_icon" alt="" hint="<%= &subs::format_name($b) %>" src="<%= &subs::icon_path($ability_icon{$b} || $b, $b eq 'birthday' ? '/images/decipherable/cake.png' : '/images/decipherable/gear.png') %>"><span class="ability_label">
 									<% if ($b eq 'evaluation') { %>
@@ -438,22 +463,6 @@
 								</div>
 							</span>
 						<% } %>
-						<% my $activity_cfg = &subs::activity_appointment_normalize($appts->{$a}->{'setting'}->{'activity'}); %>
-						<% my @activity_on = sort grep {
-							ref $activity_cfg->{$_} eq 'HASH' && length($activity_cfg->{$_}->{'control'} // '')
-						} keys %{$activity_cfg}; %>
-						<% my $activity_summary = @activity_on
-							? join(', ', map { &subs::format_name($_) } @activity_on)
-							: &subs::ui('off'); %>
-						<span class="configuration_ability_container" setting="activity">
-							<button app="<%= $a %>" formatted_setting="<%= &subs::ui('Activities') %>" setting="activity" class="app_configure_toggle">
-								<img class="ability_icon" alt="" hint="<%= &subs::ui('Activities') %>" src="<%= &subs::icon_path('activity', '/images/decipherable/marker.png') %>">
-								<span class="ability_label"><b><%= &subs::ui('Activities') %>:</b> <%= $activity_summary %></span>
-							</button>
-							<div style="display:none;" class="app_configure_input" setting="activity" app="<%= $a %>">
-								<%= include 'configure/appt_activity', settings => $appts->{$a}->{'setting'}, a => $a %>
-							</div>
-						</span>
 					</div>
 					<% if (lc($appts->{$a}->{'setting'}->{'payment_type'} || '') eq 'crypto') { %>
 						<% my $wa = &subs::crypto_asset($appts->{$a}->{'setting'}->{'crypto_asset'}) || &subs::crypto_asset('BTC'); %>
