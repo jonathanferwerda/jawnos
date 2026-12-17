@@ -25,9 +25,9 @@ callers keep one import: ``core_paths`` (paths), ``core_process``
 """
 
 import hashlib
+import ipaddress
 import json
 import os
-import re
 import socket
 import ssl
 import subprocess
@@ -819,16 +819,59 @@ def tailnet_down():
     return _tailscale(["down"])
 
 
+def _ipv6_prefix(value):
+    """The network an IPv6 address belongs to.
+
+    Privacy extensions rotate the host bits and every temporary address shares
+    the /64, so the prefix is the network's identity; the rotating address is
+    not. A value the parser cannot read is kept as-is.
+    """
+    try:
+        return str(ipaddress.ip_interface(value).network)
+    except ValueError:
+        return value
+
+
+def _default_routes(family):
+    """The `(dev, gateway)` of each default route in one address family."""
+    args = ["ip", "-6", "route", "show", "default"] if family == 6 \
+        else ["ip", "route", "show", "default"]
+    try:
+        text = subprocess.run(
+            args, capture_output=True, text=True, timeout=2,
+        ).stdout
+    except Exception:
+        return []
+    routes = []
+    for line in text.splitlines():
+        fields = line.split()
+        if not fields or fields[0] != "default":
+            continue
+        dev = gateway = ""
+        for index, field in enumerate(fields[:-1]):
+            if field == "dev":
+                dev = fields[index + 1]
+            elif field == "via":
+                gateway = fields[index + 1]
+        if dev:
+            routes.append((dev, gateway))
+    return routes
+
+
 def physical_interfaces():
-    """The machine's non-tunnel IPv4 networks, as a stable tuple.
+    """The machine's non-tunnel networks, IPv4 and IPv6, as a stable tuple.
 
     A switch between two Wi-Fi networks often keeps the same interface name, so
-    the address (and the default gateway) is part of the signature; the tunnel's
-    own interface is left out so the VPN coming up does not look like a switch.
+    the address (or, for IPv6, the network prefix) and the default gateway are
+    part of the signature; the tunnel's own interface is left out so the VPN
+    coming up does not look like a switch. An IPv6-only network has no `inet`
+    row at all, so the family cannot be pinned to IPv4 - the laptop on an
+    IPv6-only router saw only an empty signature and never restarted its
+    tunnel (2026-12-17).
     """
     try:
         out = subprocess.run(
-            ["ip", "-o", "-4", "addr", "show", "up", "scope", "global"],
+            ["ip", "-o", "addr", "show", "up", "scope", "global"],
             capture_output=True, text=True, timeout=2,
         ).stdout
     except Exception:
@@ -841,17 +884,16 @@ def physical_interfaces():
         name = fields[1].split("@")[0]
         if any(name.startswith(prefix) for prefix in _NOT_PHYSICAL):
             continue
-        parts.add(name + "|" + fields[3])
-    try:
-        routes = subprocess.run(
-            ["ip", "route", "show", "default"],
-            capture_output=True, text=True, timeout=2,
-        ).stdout
-    except Exception:
-        routes = ""
-    match = re.search(r"default\s+via\s+(\S+)\s+dev\s+(\S+)", routes)
-    if match and not any(match.group(2).startswith(prefix) for prefix in _NOT_PHYSICAL):
-        parts.add("gateway|" + match.group(1))
+        family, address = fields[2], fields[3]
+        if family == "inet6":
+            parts.add(name + "|" + _ipv6_prefix(address))
+        elif family == "inet":
+            parts.add(name + "|" + address)
+    for family in (4, 6):
+        for dev, gateway in _default_routes(family):
+            if any(dev.startswith(prefix) for prefix in _NOT_PHYSICAL):
+                continue
+            parts.add("gateway|" + dev + ("|" + gateway if gateway else ""))
     return tuple(sorted(parts))
 
 

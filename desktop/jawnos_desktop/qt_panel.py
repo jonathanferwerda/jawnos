@@ -469,7 +469,10 @@ class ControlPanel(QDialog):
                 if want_tail:
                     self._tail_at = now
                     self._tail = core.tailnet_state()
-                data["tail"] = self._tail
+                # The GTK dashboard restarts a running tunnel after the
+                # physical network changes; the Qt panel is the default one
+                # and used to skip that rule (2026-12-17).
+                data["tail"] = core.tailnet_network_tick(self._tail)
                 try:
                     from . import secrets
                     data["ticket"] = secrets.describe()
