@@ -18,9 +18,12 @@
  *     registrations, Cache Storage names, cookie names and storage estimate;
  *   - resource timing (slowest/recent entries) and JS heap memory.
  *
- * It never throws into the page: every collector is wrapped. The permanent
- * monitor is one requestAnimationFrame callback plus one 1-second interval,
- * kept deliberately tiny so it does not itself cause jank.
+ * It never throws into the page: every collector is wrapped. The frame monitor
+ * is not permanent: a requestAnimationFrame callback keeps the whole frame
+ * pipeline turning even when it does nothing, which measured about a tenth of
+ * a core on `table` with no GPU compositing (2026-12-16). It runs from load and
+ * for four minutes after real input, so the rolling history still describes
+ * the session a person just had; a page left on the desk is a still picture.
  */
 (function () {
 	if (window.jawnosWebuiDiagLoaded) { return; }
@@ -86,7 +89,13 @@
 	} catch (e) { /* longtask not supported */ }
 
 	// ---- frame monitor -------------------------------------------------------
+	// Only while the page has a reason to be looked at: from load, and again for
+	// four minutes after real input. The on-demand window (measureWindow) never
+	// depends on this, so a diagnostic is never blind.
+	var MONITOR_IDLE_MS = 240000;
+	var monitorOn = false, monitorFrame = null, monitorBucket = null, monitorIdle = null;
 	function frameTick(ts) {
+		if (!monitorOn) { return; }
 		if (state.lastFrame) {
 			var gap = ts - state.lastFrame;
 			if (gap > 0 && gap < 5000) {
@@ -97,12 +106,42 @@
 			}
 		}
 		state.lastFrame = ts;
-		if (typeof requestAnimationFrame === 'function') { requestAnimationFrame(frameTick); }
+		if (typeof requestAnimationFrame === 'function') {
+			monitorFrame = requestAnimationFrame(frameTick);
+		}
 	}
-	if (typeof requestAnimationFrame === 'function') { requestAnimationFrame(frameTick); }
+	function monitorStop() {
+		monitorOn = false;
+		if (monitorFrame != null) { try { cancelAnimationFrame(monitorFrame); } catch (e) {} }
+		if (monitorBucket != null) { try { clearInterval(monitorBucket); } catch (e) {} }
+		if (monitorIdle != null) { try { clearTimeout(monitorIdle); } catch (e) {} }
+		monitorFrame = null; monitorBucket = null; monitorIdle = null;
+		state.lastFrame = 0;
+	}
+	function monitorStart() {
+		if (monitorIdle != null) { try { clearTimeout(monitorIdle); } catch (e) {} }
+		monitorIdle = setTimeout(monitorStop, MONITOR_IDLE_MS);
+		if (monitorOn) { return; }
+		monitorOn = true;
+		state.lastFrame = 0;
+		// Drop buckets from before the quiet spell: the history stays a rolling
+		// last-three-minutes, not a museum of the morning.
+		var cutoff = Date.now() / 1000 - HIST_MAX;
+		while (history.length && Number(history[0].t) < cutoff) { history.shift(); }
+		if (typeof requestAnimationFrame === 'function') {
+			monitorFrame = requestAnimationFrame(frameTick);
+		}
+		try { monitorBucket = setInterval(sampleBucket, 1000); } catch (e) {}
+	}
+	['pointerdown', 'keydown', 'wheel', 'touchstart'].forEach(function (ev) {
+		try { document.addEventListener(ev, monitorStart, { passive: true, capture: true }); } catch (e) {}
+	});
 	try {
-		document.addEventListener('visibilitychange', function () { state.lastFrame = 0; });
+		document.addEventListener('visibilitychange', function () {
+			if (document.hidden) { monitorStop(); } else { monitorStart(); }
+		});
 	} catch (e) { /* no document */ }
+	monitorStart();
 
 	// ---- videos --------------------------------------------------------------
 	function allVideos() {
@@ -216,7 +255,8 @@
 			state.windowMaxGap = 0;
 		} catch (e) { /* monitor must never throw */ }
 	}
-	try { setInterval(sampleBucket, 1000); } catch (e) {}
+	// The one-second sampler is started and stopped with the frame monitor
+	// (monitorStart/monitorStop); nothing here starts it unconditionally.
 
 	// ---- window measurement (fresh rAF sample over the requested seconds) ----
 	function measureWindow(seconds) {
