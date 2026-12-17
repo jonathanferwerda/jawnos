@@ -887,8 +887,8 @@ function navigationNowApply(response) {
 		icon.attr('src', response['site_icon']);
 	}
 	var source = response['site_source'];
-	if (source == 'manual' || source == 'lost') {
-		icon.css({ 'border-style': 'solid', 'border-color': (source == 'manual' ? 'red' : 'black'), 'border-width': '8px' });
+	if (source == 'manual' || source == 'lost' || source == 'chirp') {
+		icon.css({ 'border-style': (source == 'chirp' ? 'dotted' : 'solid'), 'border-color': (source == 'manual' ? 'red' : source == 'lost' ? 'black' : '#3b82f6'), 'border-width': (source == 'chirp' ? '6px' : '8px') });
 	}
 	else if (source) {
 		icon.css({ 'border-style': '', 'border-color': '', 'border-width': '' });

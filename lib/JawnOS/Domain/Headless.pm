@@ -818,8 +818,34 @@ sub lockdown_sweep {
 sub visibility_site_rating {
 	my $sig = &signatorial_designer();
 	my $nav = eval { &navigation_information({ signatorial => $sig, cache => 'yes' }) } || {};
-	my $rating = $nav->{$sig}->{'site_rating'};
+	my $entry = { %{ $nav->{$sig} || {} } };
+	&chirp_place_apply($entry);
+	my $rating = $entry->{'site_rating'};
 	return ($rating =~ /^\d+$/ && $rating > 0) ? $rating + 0 : 2;
+}
+
+# The chirp lease is evidence for a few seconds, not a setting: a trusted phone
+# beside this machine has heard its own place and lent it here. It never lowers
+# a manual place or a dangerous room; an expired lease leaves the entry alone.
+sub chirp_place_apply {
+	my ($entry, $now_ms) = @_;
+	return $entry unless ref $entry eq 'HASH';
+	return $entry if (($entry->{'site_source'} // '') eq 'manual');
+	my $chirp = eval { &chirp_lease_rating($now_ms) } || 0;
+	return $entry unless $chirp;
+	my $base = $entry->{'site_rating'};
+	$base = 2 unless defined $base && $base =~ /^\d+$/ && $base > 0;
+	if ($chirp >= 3) {
+		$entry->{'site_type'} = 'dangerous';
+		$entry->{'site_rating'} = 3;
+		$entry->{'site_source'} = 'chirp';
+	}
+	elsif ($chirp == 1 && $base > 1 && $base < 3) {
+		$entry->{'site_type'} = 'private';
+		$entry->{'site_rating'} = 1;
+		$entry->{'site_source'} = 'chirp';
+	}
+	return $entry;
 }
 
 sub visibility_exposure {

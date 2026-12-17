@@ -392,7 +392,8 @@ sub continent_record($c) {
 				$returner->{'site_type'} = $site_type;
 				$returner->{'site_rating'} = $nav->{$signatorial}->{'site_rating'};
 				$returner->{'site_source'} = $nav->{$signatorial}->{'site_source'};
-				$returner->{'site_icon'} = &subs::icon_for($gb::site_types->{$site_type}->{'icon'});
+				&subs::chirp_place_apply($returner);
+				$returner->{'site_icon'} = &subs::icon_for($gb::site_types->{$returner->{'site_type'}}->{'icon'});
 			}
 		}
 	}

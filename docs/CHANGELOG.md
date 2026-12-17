@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-17
 
+- v0.1.6345 - chirp: lend a private place and carry frames on 48 kHz tones
 - v0.1.6344 - appointments: a day does not create an automatic Clock alarm
 - v0.1.6343 - appointments: all-day days for birthdays, holidays and the calendar
 - v0.1.6342 - chirp: transport-agnostic frame and router for the peer mesh

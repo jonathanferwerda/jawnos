@@ -16,6 +16,10 @@ use strict;
 use warnings;
 use utf8;
 use Digest::SHA qw(hmac_sha256 sha256_hex);
+use File::Basename qw(dirname);
+use File::Path qw(make_path);
+use File::Slurp qw(read_file write_file);
+use Mojo::JSON qw(encode_json decode_json);
 use Mojo::Util qw(secure_compare);
 
 our $CHIRP_VERSION = 1;
@@ -27,6 +31,7 @@ our $CHIRP_MAX_PAYLOAD = 16;
 our $CHIRP_DIRECT_WINDOW = 2;
 our $CHIRP_RELAY_WINDOW = 150;    # five minutes at the two-second slot
 our $CHIRP_TTL = 4;
+our $CHIRP_LEASE_MS = 15000;
 
 our %CHIRP_FLAG = (reply => 1, relay => 2, ack => 4, relayed => 8);
 our %CHIRP_TYPE = (presence => 1, time => 2, ack => 3, state => 4, fragment => 5);
@@ -324,6 +329,107 @@ sub chirp_router_reply {
 		%{$args},
 		origin => $router->{'me'},
 	});
+}
+
+# ---- the place lease -------------------------------------------------------
+# A frame that says "I am here and my place is private" is evidence for a few
+# seconds, not a setting. The listener writes this small JSON file on the
+# machine that heard the chirp; the place reader treats it as one source with
+# an expiry, exactly the way the LAN presence lease is treated. The file is
+# local to this machine and is never synced.
+sub chirp_lease_path {
+	my $env = $ENV{'JAWNOS_CHIRP_LEASE'};
+	return $env if defined $env && length $env;
+	my $path = eval { &home('~/.president/chirp_place.json') } || '';
+	return $path;
+}
+
+sub chirp_lease_write {
+	my ($lease, $path) = @_;
+	return 0 unless ref $lease eq 'HASH';
+	$path = &chirp_lease_path() unless defined $path && length $path;
+	return 0 unless length $path;
+	my $dir = dirname($path);
+	eval { make_path($dir) } unless -d $dir;
+	my $tmp = $path . '.tmp.' . $$;
+	my $json = eval { encode_json($lease) };
+	return 0 unless defined $json && length $json;
+	my $ok = eval {
+		write_file($tmp, $json);
+		chmod 0600, $tmp;
+		rename $tmp, $path;
+		1;
+	};
+	unlink $tmp unless $ok;
+	return $ok ? 1 : 0;
+}
+
+sub chirp_lease_read {
+	my ($path, $now_ms) = @_;
+	$path = &chirp_lease_path() unless defined $path && length $path;
+	return undef unless length $path && -e $path;
+	my $json = eval { read_file($path) };
+	return undef unless defined $json && length $json;
+	my $lease = eval { decode_json($json) };
+	return undef unless ref $lease eq 'HASH';
+	unless (defined $now_ms && $now_ms =~ /^\d+$/) {
+		$now_ms = eval { &rightNow() };
+		return undef unless defined $now_ms && $now_ms =~ /^\d+$/;
+	}
+	my $until = $lease->{'until'};
+	return undef unless defined $until && $until =~ /^\d+$/ && $until > $now_ms;
+	return $lease;
+}
+
+sub chirp_lease_rating {
+	my ($now_ms, $path) = @_;
+	my $lease = &chirp_lease_read($path, $now_ms);
+	return 0 unless $lease;
+	my $rating = $lease->{'rating'};
+	return 0 unless defined $rating && $rating =~ /^[123]$/;
+	return $rating + 0;
+}
+
+sub chirp_lease_clear {
+	my ($path) = @_;
+	$path = &chirp_lease_path() unless defined $path && length $path;
+	return 0 unless length $path;
+	return unlink($path) ? 1 : 0;
+}
+
+sub chirp_presence_payload {
+	my ($rating, $confidence) = @_;
+	$rating = 2 unless defined $rating && $rating =~ /^[123]$/;
+	$confidence = 0 unless defined $confidence && $confidence =~ /^\d+$/;
+	return pack('C C', $rating, $confidence & 255);
+}
+
+sub chirp_presence_rating {
+	my ($payload) = @_;
+	return 0 unless defined $payload && length($payload) >= 1;
+	my $rating = ord(substr($payload, 0, 1));
+	return ($rating >= 1 && $rating <= 3) ? $rating : 0;
+}
+
+sub chirp_lease_from_frame {
+	my ($frame, $now_ms, $ttl_ms) = @_;
+	return undef unless ref $frame eq 'HASH';
+	return undef unless ($frame->{'type'} // 0) == $CHIRP_TYPE{'presence'};
+	my $rating = &chirp_presence_rating($frame->{'payload'});
+	return undef unless $rating;
+	unless (defined $now_ms && $now_ms =~ /^\d+$/) {
+		$now_ms = eval { &rightNow() };
+		return undef unless defined $now_ms && $now_ms =~ /^\d+$/;
+	}
+	$ttl_ms = $CHIRP_LEASE_MS unless defined $ttl_ms && $ttl_ms =~ /^\d+$/;
+	return {
+		rating    => $rating,
+		source    => 'chirp',
+		sender    => $frame->{'origin'} // 0,
+		slot      => $frame->{'slot'} // 0,
+		heard_at  => $now_ms,
+		until     => $now_ms + $ttl_ms,
+	};
 }
 
 1;
