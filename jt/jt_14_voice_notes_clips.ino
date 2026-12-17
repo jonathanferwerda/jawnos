@@ -56,7 +56,7 @@ static void serialDumpFile(String name) {
 // i2s_driver_install() API, so this is the same setup through i2s_tdm.
 i2s_chan_handle_t mic_rx_handle = NULL;
 
-void setupMicrophoneI2S(i2s_port_t  i2s_ch)
+void setupMicrophoneI2S(i2s_port_t  i2s_ch, uint32_t rate)
 {
   i2s_chan_config_t chan_cfg = I2S_CHANNEL_DEFAULT_CONFIG(i2s_ch, I2S_ROLE_MASTER);
   // 8 x 256 frames is 128 ms of audio sitting in the rx DMA. The capture task
@@ -72,7 +72,7 @@ void setupMicrophoneI2S(i2s_port_t  i2s_ch)
   }
 
   i2s_tdm_config_t tdm_cfg = {};
-  tdm_cfg.clk_cfg = I2S_TDM_CLK_DEFAULT_CONFIG(MIC_I2S_SAMPLE_RATE);
+  tdm_cfg.clk_cfg = I2S_TDM_CLK_DEFAULT_CONFIG(rate);
   tdm_cfg.slot_cfg = I2S_TDM_PHILIPS_SLOT_DEFAULT_CONFIG(I2S_DATA_BIT_WIDTH_16BIT,
                      I2S_SLOT_MODE_STEREO,
                      (i2s_tdm_slot_mask_t)(I2S_TDM_SLOT0 | I2S_TDM_SLOT1 | I2S_TDM_SLOT2 | I2S_TDM_SLOT3));
@@ -125,7 +125,7 @@ static void es7210WriteReg(uint8_t reg, uint8_t value) {
   Wire.endTransmission();
 }
 
-bool es7210Begin()
+bool es7210Begin(uint32_t rate)
 {
   Wire.beginTransmission(ES7210_ADDR);
   if (Wire.endTransmission() != 0) {
@@ -143,7 +143,7 @@ bool es7210Begin()
   // back inside the frame with a different sync, and the receiver then slices
   // them into near-Nyquist garbage - heard as the buzz that came and went.
   cfg.i2s_iface.fmt = AUDIO_HAL_I2S_NORMAL;
-  cfg.i2s_iface.samples = AUDIO_HAL_16K_SAMPLES;
+  cfg.i2s_iface.samples = (rate >= 48000) ? AUDIO_HAL_48K_SAMPLES : AUDIO_HAL_16K_SAMPLES;
   cfg.i2s_iface.bits = AUDIO_HAL_BIT_LENGTH_16BITS;
   es7210_adc_init(&Wire, &cfg);               // sets slave mode, clocks and mics
   // The vendored driver's high pass filter writes are commented out, and the
@@ -202,14 +202,14 @@ bool create_wav_header_on_flash(const char *song_name, const uint32_t sampling_r
 }
 
 // rewrites header placeholders with the exact byte sizes after recording stops
-void finalize_wav_sizes(const char *song_name, uint32_t raw_pcm_bytes, uint16_t channels) {
+void finalize_wav_sizes(const char *song_name, uint32_t raw_pcm_bytes, uint16_t channels, uint32_t rate) {
   File audio_file = store->open(song_name, "r+");
   if (!audio_file) {
     return;
   }
 
   uint32_t chunk_size = raw_pcm_bytes + 36;
-  uint32_t byte_rate = MIC_I2S_SAMPLE_RATE * channels * (MIC_I2S_BITS_PER_SAMPLE / 8);
+  uint32_t byte_rate = rate * channels * (MIC_I2S_BITS_PER_SAMPLE / 8);
 
   audio_file.seek(4);
   audio_file.write((uint8_t *)&chunk_size, 4);

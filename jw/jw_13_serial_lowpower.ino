@@ -465,6 +465,44 @@ static void tilt_serial_command(String line) {
     Serial.printf("[ir] irtest %s symbols=%d ok=%d error=%s\n",
                   what.c_str(), symbols, ok ? 1 : 0, error ? error : "-");
   }
+  else if (line == "TONE16") {
+    Serial.println("TONE16 cmd");
+    chirp_tone(1000, 200, 16000);
+  }
+  else if (line == "TONE19") {
+    Serial.println("TONE19 cmd");
+    chirp_tone(19000, 200, 48000);
+  }
+  else if (line.startsWith("TONE ")) {
+    int sp1 = line.indexOf(' ', 5);
+    int sp2 = (sp1 > 0) ? line.indexOf(' ', sp1 + 1) : -1;
+    String fs = line.substring(5, (sp1 > 0) ? sp1 : line.length());
+    String ms = (sp1 > 0) ? line.substring(sp1 + 1, (sp2 > 0) ? sp2 : line.length()) : String("");
+    float freq = fs.toFloat();
+    uint32_t dur = (uint32_t)ms.toInt();
+    uint32_t rate = (sp2 > 0) ? (uint32_t)line.substring(sp2 + 1).toInt() : 48000;
+    Serial.printf("TONE cmd %d %u %u\n", (int)freq, (unsigned)dur, (unsigned)rate);
+    if (freq >= 100 && dur >= 10) {
+      chirp_tone(freq, dur, rate);
+    }
+    else {
+      Serial.println("TONE ERR freq ms [rate]");
+    }
+  }
+  else if (line.startsWith("REC ")) {
+    unsigned long sec = 0, rate = 0;
+    int got = sscanf(line.c_str() + 4, "%lu %lu", &sec, &rate);
+    if (got >= 1) {
+      chirp_record((uint32_t)(sec ? sec : 2), (uint32_t)((got >= 2 && rate) ? rate : 48000));
+    }
+    else {
+      Serial.println("REC ERR seconds [rate]");
+    }
+  }
+  else if (line.startsWith("DUMP ")) {
+    chirp_dump(line.substring(5));
+  }
+
 }
 
 static void tilt_serial_poll() {

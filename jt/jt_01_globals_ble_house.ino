@@ -47,7 +47,7 @@ void loraBenchRx(unsigned len, float rssi, float snr);
 void loraBenchTick();
 // starts a recording from the host ("JAWNREC <seconds>") and writes one codec
 // register ("JAWNREG <reg> <value>", hex)
-static void serialRecordStart(uint32_t seconds);
+static void serialRecordStart(uint32_t seconds, uint32_t rate);
 static void serialRegWrite(String args);
 static void serialSlotSet(String args);
 // the live Studio uplink (jt_17): the capture task starts it before the
@@ -81,6 +81,9 @@ static const uint16_t screenHeight = 240;
 #define MIC_I2S_BITS_PER_SAMPLE     16
 #define MIC_I2S_PORT                I2S_NUM_1
 #define SPK_I2S_PORT                I2S_NUM_0
+// The capture task's rate. The production path is 16 kHz; a chirp test can
+// raise it to 48 kHz for one recording and restore it afterwards.
+uint32_t mic_capture_rate = MIC_I2S_SAMPLE_RATE;
 // the ES7210's four mics arrive as one TDM frame of four 16 bit slots
 #define MIC_TDM_SLOTS               4
 #define MIC_TDM_FRAMES              512      // frames per read
@@ -803,6 +806,7 @@ static void voice_trigger_apply();
 static void deckVoiceListenStart();
 static void voice_border_show(bool on);
 static void say_label_show(const String &t);
-bool es7210Begin();
+bool es7210Begin(uint32_t rate);
 static void speakerSelfTest();
+static void chirp_tone(float freq, uint32_t ms, uint32_t rate);
 static void pruneRecordings(int keep);

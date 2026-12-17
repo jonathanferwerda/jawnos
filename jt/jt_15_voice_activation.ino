@@ -132,7 +132,7 @@ static bool voice_ack_file(bool wake) {
     done += n;
   }
   f.close();
-  finalize_wav_sizes(path, written, 1);
+  finalize_wav_sizes(path, written, 1, MIC_I2S_SAMPLE_RATE);
   return written > 0;
 }
 
@@ -882,7 +882,7 @@ static void deckVoiceListenTask(void *pv) {
           remaining -= (uint32_t)chunk;
         }
         f.close();
-        finalize_wav_sizes(VOICE_CAPTURE_PATH, pcm_bytes, 1);
+        finalize_wav_sizes(VOICE_CAPTURE_PATH, pcm_bytes, 1, MIC_I2S_SAMPLE_RATE);
         // listening has finished: acknowledge with the high-then-low chime
         if (wake_mode) { voice_ack(false); }
         deckLog("[voice] clip %u bytes ts=%ld -> bridge", (unsigned)pcm_bytes, (long)deck_voice_ts);
@@ -924,3 +924,46 @@ static void deckVoiceListenTask(void *pv) {
   vTaskDelete(NULL);
 }
 
+// A bench tone for the chirp work: write a sine straight to the speaker's I2S
+// channel at any rate the codec will take, with no WAV and no SD card. It takes
+// the speaker away from the Audio object for the burst and puts it back after,
+// so the normal reply path is unchanged.
+static void chirp_tone(float freq, uint32_t ms, uint32_t rate) {
+  if (isRecording || isPlaying || say_stream_active || say_i2s) {
+    Serial.println("JAWNTONE busy");
+    return;
+  }
+  if (rate < 8000 || rate > 96000 || freq < 100.0f || freq > (float)rate / 2.0f - 100.0f) {
+    Serial.println("JAWNTONE bad freq/rate");
+    return;
+  }
+  const bool had_audio = deck_audio_ready;
+  if (had_audio) { deck_audio_release(); }
+  if (!say_i2s_open(rate)) {
+    Serial.println("JAWNTONE open failed");
+    if (had_audio) { deck_audio_rebuild(); }
+    return;
+  }
+  isPlaying = true;
+  int16_t buf[512 * 2];
+  const uint32_t total = (uint32_t)(((uint64_t)rate * ms) / 1000);
+  uint32_t done = 0;
+  const float amp = 9000.0f;
+  while (done < total) {
+    uint32_t n = total - done;
+    if (n > 512) { n = 512; }
+    for (uint32_t i = 0; i < n; i++) {
+      float t = (float)(done + i) / (float)rate;
+      int16_t s = (int16_t)(amp * sinf(2.0f * 3.14159265f * freq * t));
+      buf[i * 2] = s;
+      buf[i * 2 + 1] = s;
+    }
+    size_t written = 0;
+    i2s_channel_write(say_i2s, buf, n * 4, &written, portMAX_DELAY);
+    done += n;
+  }
+  say_i2s_close();
+  isPlaying = false;
+  if (had_audio) { deck_audio_rebuild(); }
+  Serial.printf("JAWNTONE %.0f Hz %u ms at %u Hz\n", freq, (unsigned)ms, (unsigned)rate);
+}

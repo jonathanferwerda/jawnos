@@ -34,6 +34,9 @@ static bool voice_ship_clip(const String &path, long ts, const char *mode);
 // The manual recorder takes the microphone from the listener (jw_09) and, for a
 // Com push-to-talk, streams its blocks to the house over WiFi (jw_08).
 static void voiceListenStopAndWait();
+static void chirp_tone(float freq, uint32_t ms, uint32_t rate);
+static void chirp_record(uint32_t seconds, uint32_t rate);
+static void chirp_dump(String path);
 static void com_stream_begin(long ts);
 static void com_stream_feed(const int16_t *s, int n);
 static bool com_stream_end();

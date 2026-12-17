@@ -836,8 +836,22 @@ void jawn_loop() {
             else if (hostLine.startsWith("JAWNROOM")) {
                 serialRoomFlip(hostLine.substring(8));
             }
+            else if (hostLine.startsWith("JAWNREC48 ")) {
+                serialRecordStart((uint32_t)hostLine.substring(10).toInt(), 48000);
+            }
             else if (hostLine.startsWith("JAWNREC ")) {
-                serialRecordStart((uint32_t)hostLine.substring(8).toInt());
+                serialRecordStart((uint32_t)hostLine.substring(8).toInt(), MIC_I2S_SAMPLE_RATE);
+            }
+            else if (hostLine.startsWith("JAWNTONE ")) {
+                float freq = 0;
+                unsigned long ms = 0, rate = 0;
+                int got = sscanf(hostLine.c_str() + 9, "%f %lu %lu", &freq, &ms, &rate);
+                if (got >= 2 && freq >= 100 && ms >= 10) {
+                    chirp_tone(freq, (uint32_t)ms, (uint32_t)((got >= 3 && rate) ? rate : 48000));
+                }
+                else {
+                    Serial.println("JAWNTONE ERR freq ms [rate]");
+                }
             }
             else if (hostLine.startsWith("JAWNREG ")) {
                 serialRegWrite(hostLine.substring(8));

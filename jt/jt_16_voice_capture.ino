@@ -10,7 +10,7 @@ static void micCaptureTask(void *pvParameters) {
   uint32_t max_frames = 0;
   int16_t *stage = NULL;
   for (int i = 0; i < 4 && stage == NULL; i++) {
-    max_frames = MIC_I2S_SAMPLE_RATE * caps_s[i];
+    max_frames = mic_capture_rate * caps_s[i];
     stage = (int16_t *)ps_malloc((size_t)max_frames * 2);
   }
   if (buf == NULL || stage == NULL) {
@@ -25,12 +25,12 @@ static void micCaptureTask(void *pvParameters) {
     vTaskDelete(NULL);
     return;
   }
-  deckLog("[mic] buffering up to %u s in psram", (unsigned)(max_frames / MIC_I2S_SAMPLE_RATE));
+  deckLog("[mic] buffering up to %u s in psram", (unsigned)(max_frames / mic_capture_rate));
 
   // The live uplink opens its session before the microphone is reset: the
   // handshake takes a moment, and the DMA overflow it causes is dropped by the
   // disable/enable below. A deck with no uplink configured returns at once.
-  bool uplink = audio_uplink_start();
+  bool uplink = (mic_capture_rate == MIC_I2S_SAMPLE_RATE) ? audio_uplink_start() : false;
 
   // the channel has been enabled since boot and nobody read it, so drop what
   // is sitting in the DMA and start from now
@@ -151,7 +151,7 @@ static void micCaptureTask(void *pvParameters) {
   uint32_t spent = millis() - started_ms;
   uint32_t written = 0;
   int out_ch = (mic_channels == MIC_TDM_SLOTS) ? MIC_TDM_SLOTS : 1;
-  if (create_wav_header_on_flash(WAV_FILE_PATH.c_str(), MIC_I2S_SAMPLE_RATE, MIC_I2S_BITS_PER_SAMPLE, out_ch)) {
+  if (create_wav_header_on_flash(WAV_FILE_PATH.c_str(), mic_capture_rate, MIC_I2S_BITS_PER_SAMPLE, out_ch)) {
     File audio_file = store->open(WAV_FILE_PATH.c_str(), FILE_APPEND);
     if (audio_file) {
       uint8_t *p = (uint8_t *)stage;
@@ -166,7 +166,7 @@ static void micCaptureTask(void *pvParameters) {
       audio_file.close();
     }
   }
-  finalize_wav_sizes(WAV_FILE_PATH.c_str(), written, out_ch);
+  finalize_wav_sizes(WAV_FILE_PATH.c_str(), written, out_ch, mic_capture_rate);
   free(stage);
   free(buf);
   // size() on an append handle reports the size it had when it was opened, so
@@ -240,7 +240,7 @@ static void micCaptureTask(void *pvParameters) {
   // hand the clip to the bridge the way the watch does, off this task so the
   // microphone is released at once. Compress it either way; the task sends only
   // if the bridge is up (and logs the clip so it can be shipped later)
-  if (written > 44 && mic_channels != MIC_TDM_SLOTS) {
+  if (written > 44 && mic_channels != MIC_TDM_SLOTS && mic_capture_rate == MIC_I2S_SAMPLE_RATE) {
     deck_voice_wav = WAV_FILE_PATH;
     xTaskCreatePinnedToCore(deckVoiceShipTask, "VoiceShip", 8192, NULL, 1, NULL, 0);
   }
@@ -280,7 +280,7 @@ static void micRecordToggle(lv_event_t *e) {
 // A timed recording, started from the host with "JAWNREC <seconds>". The point
 // is that a codec experiment can then be run from the serial port alone:
 // record, dump, listen - no screen tapping in between.
-static void serialRecordStart(uint32_t seconds) {
+static void serialRecordStart(uint32_t seconds, uint32_t rate) {
   if (isRecording) {
     Serial.println("JAWNREC already recording");
     return;
@@ -290,6 +290,24 @@ static void serialRecordStart(uint32_t seconds) {
   }
   if (seconds > 120) {
     seconds = 120;
+  }
+  // A chirp sweep needs 48 kHz; the normal voice path is 16 kHz. Rebuild the
+  // TDM channel and the codec only when the requested rate differs, so a
+  // plain JAWNREC costs nothing and the next plain one returns to 16 kHz.
+  if (rate != mic_capture_rate) {
+    if (voiceListening || voiceTaskAlive) {
+      voiceListening = false;
+      uint32_t t0 = millis();
+      while (voiceTaskAlive && millis() - t0 < 1000) { vTaskDelay(pdMS_TO_TICKS(20)); }
+    }
+    if (mic_rx_handle) {
+      i2s_channel_disable(mic_rx_handle);
+      i2s_del_channel(mic_rx_handle);
+      mic_rx_handle = NULL;
+    }
+    mic_capture_rate = rate;
+    setupMicrophoneI2S(MIC_I2S_PORT, mic_capture_rate);
+    es7210Begin(mic_capture_rate);
   }
   if (!store->exists("/jawn/recordings")) {
     createDir(*store, "/jawn/recordings");
@@ -506,7 +524,7 @@ static void speakerSelfTest() {
     done += n;
   }
   f.close();
-  finalize_wav_sizes("/jawn/tone.wav", written, 1);
+  finalize_wav_sizes("/jawn/tone.wav", written, 1, MIC_I2S_SAMPLE_RATE);
   // a zero byte tone means the write failed (a full filesystem); drop the file
   // so the test runs again on the next boot
   uint32_t actual = 0;

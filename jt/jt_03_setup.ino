@@ -670,8 +670,8 @@ void jawn_setup() {
     server.send(200, "text/plain", "homebase ip is now " + homebaseIP);
   });
   deckLog("[deck] mic i2s init");
-  setupMicrophoneI2S(MIC_I2S_PORT);
-  es7210Begin();
+  setupMicrophoneI2S(MIC_I2S_PORT, MIC_I2S_SAMPLE_RATE);
+  es7210Begin(MIC_I2S_SAMPLE_RATE);
   // How many frames does the codec really produce per second? The first 300 ms
   // are read and thrown away - the dma is already holding a buffer's worth of
   // audio from boot, and counting that in makes the number nonsense.
