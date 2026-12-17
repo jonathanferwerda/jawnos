@@ -3016,7 +3016,7 @@ class FloatingJawn:
         if self.bubble_watchdog:
             GLib.source_remove(self.bubble_watchdog)
         self.bubble_watchdog = GLib.timeout_add_seconds(
-            60, self._bubble_guide_watchdog, generation)
+            45, self._bubble_guide_watchdog, generation)
         messages = []
         prev_you = getattr(self, "bubble_last_you", "") or ""
         prev_reply = getattr(self, "bubble_last_reply", "") or ""
@@ -3035,7 +3035,7 @@ class FloatingJawn:
                      "conversation": "thejawn_desktop",
                      "context": "{}",
                      "since": str(since)},
-                    timeout=90)
+                    timeout=20)
             except Exception as exc:
                 self.last_error = str(exc)
                 data = None

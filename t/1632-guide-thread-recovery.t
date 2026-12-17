@@ -19,7 +19,7 @@ my $companion = read_file("$root/public/js/manager/thejawn_companion.js");
 like($companion, qr{function thejawnBubbleFollowup}, 'the bubble asks the ledger for a late turn');
 like($companion, qr{followup: 1}, 'the followup flag is sent');
 like($companion, qr{since: thejawnBubbleSince}, 'the turn stamp rides the first request');
-like($companion, qr{timeout: 45000}, 'the request gives up before the watchdog');
+like($companion, qr{timeout: 20000}, 'the request gives up before the watchdog');
 like($companion, qr{thejawnBubbleFollowup\(seq, thejawnBubbleSince, thejawnBubbleLastUser\(\), 0\)},
 	'an aborted request asks the ledger instead of reporting it lost');
 like($companion, qr{context\.character = character}, 'the bubble sends the character it wears');

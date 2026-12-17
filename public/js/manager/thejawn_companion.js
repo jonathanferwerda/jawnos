@@ -2288,7 +2288,7 @@ function thejawnBubbleStep(n, seq, run) {
 		url: '/manager/help/act',
 		type: 'POST',
 		dataType: 'json',
-		timeout: 45000,
+		timeout: 20000,
 		data: {
 			transcript: JSON.stringify(thejawnBubbleWindow()),
 			context: JSON.stringify(context || {}),
