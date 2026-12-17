@@ -475,6 +475,64 @@ sub land_queue_fetch {
 	return { ok => 0, error => 'the landing authority refused the request (is this machine paired with it?)' };
 }
 
+# The few bytes a thirty-second tick needs beside the snapshot: which queue
+# directory, its mtime, the signature and the counts. A tick on an unchanged
+# queue reads this instead of decoding the megabyte of history the card pages
+# through on demand - 3,800 tickets made that decode ~400 ms of CPU every
+# thirty seconds (measured 2026-12-17). The full cache is still read when the
+# directory moves and when a route actually asks for the history.
+sub land_queue_stamp_path {
+	my ($path) = @_;
+	$path = &land_queue_cache_path($path);
+	return $path . '.stamp';
+}
+
+sub land_queue_stamp_read {
+	my ($path) = @_;
+	open(my $fh, '<:raw', &land_queue_stamp_path($path)) or return undef;
+	local $/;
+	my $raw = <$fh>;
+	close $fh;
+	my $stamp = eval { decode_json($raw) };
+	return ref $stamp eq 'HASH' ? $stamp : undef;
+}
+
+sub land_queue_stamp_write {
+	my ($snap, $signature, $path) = @_;
+	return 0 unless ref $snap eq 'HASH';
+	my $stamp_path = &land_queue_stamp_path($path);
+	my $stamp = {
+		dir           => ($snap->{'dir'} || ''),
+		dir_mtime     => ($snap->{'dir_mtime'} || 0),
+		source        => ($snap->{'source'} || 'local'),
+		signature     => ($signature // &land_queue_signature($snap)),
+		fetched_at    => ($snap->{'fetched_at'} || time),
+		counts        => ($snap->{'counts'} || {}),
+		total         => ($snap->{'total'} || 0),
+		history_total => ($snap->{'history_total'} || 0),
+	};
+	my $json = eval { encode_json($stamp) };
+	return 0 unless defined $json;
+	my $parent = $stamp_path;
+	$parent =~ s{/[^/]+$}{};
+	eval { make_path($parent) } if length $parent && !-d $parent;
+	my $tmp = "$stamp_path.$$.tmp";
+	open(my $fh, '>:raw', $tmp) or return 0;
+	print $fh $json;
+	close $fh;
+	return rename($tmp, $stamp_path) ? 1 : 0;
+}
+
+# Does a stamp describe the queue as it is now? Only a local snapshot has a
+# meaningful directory mtime; a remote authority's answer is on its own clock.
+sub land_queue_stamp_matches {
+	my ($stamp, $dir, $mtime) = @_;
+	return 0 unless ref $stamp eq 'HASH';
+	return 0 unless ($stamp->{'source'} // '') eq 'local';
+	return 0 unless defined $dir && length $dir && ($stamp->{'dir'} // '') eq $dir;
+	return (($stamp->{'dir_mtime'} // -1) == ($mtime // 0)) ? 1 : 0;
+}
+
 sub land_queue_cache_read {
 	my ($path) = @_;
 	$path = &land_queue_cache_path($path);
@@ -493,8 +551,9 @@ sub land_queue_cache_write {
 	$path = &land_queue_cache_path($path);
 	my ($dir) = $path =~ m{^(.*)/[^/]+$};
 	eval { make_path($dir) } if defined $dir && length $dir && !-d $dir;
+	$signature = &land_queue_signature($snap) unless defined $signature && length $signature;
 	my $cache = {
-		signature   => ($signature // &land_queue_signature($snap)),
+		signature   => $signature,
 		generated_at => ($snap->{'generated_at'} || time),
 		fetched_at  => ($snap->{'fetched_at'} || time),
 		source      => ($snap->{'source'} || 'local'),
@@ -509,7 +568,9 @@ sub land_queue_cache_write {
 	open(my $fh, '>:raw', $tmp) or return 0;
 	print $fh $json;
 	close $fh;
-	return rename($tmp, $path) ? 1 : 0;
+	my $ok = rename($tmp, $path) ? 1 : 0;
+	&land_queue_stamp_write($snap, $signature, $path) if $ok;
+	return $ok;
 }
 
 # The thirty-second watcher. On the QA machine it reads the local queue and
@@ -525,6 +586,17 @@ sub land_queue_watch_tick {
 
 	my $snap;
 	if ($authority->{'local'}) {
+		# The directory's mtime is the change signal, and the stamp carries the
+		# signature it produced. When it matches, the card is current and the
+		# history need not be decoded just to say so.
+		my $dir = &land_queue_dir();
+		my $mtime = (defined $dir && length $dir) ? ((stat($dir))[9] // 0) : 0;
+		my $stamp = &land_queue_stamp_read();
+		if (&land_queue_stamp_matches($stamp, $dir, $mtime)) {
+			my $counts = $stamp->{'counts'} || {};
+			my $live = ($counts->{'queued'} // 0) + ($counts->{'running'} // 0);
+			return 'land queue: ' . $live . ' live, unchanged';
+		}
 		$snap = &land_queue_snapshot({ cache => 1, history => 1 });
 	}
 	else {
