@@ -137,6 +137,26 @@ sub accessibility_config_normalize($raw) {
 	};
 }
 
+# Merge the service's answer over the manager's stored copy. The service owns how
+# capture runs, but an older Android build may not know a field added later and
+# answers with an empty list, which would erase what the manager just saved. When
+# the service reports no apps or blocked packages, keep the stored list; when it
+# reports any, its answer wins. Read aloud stays the manager-side opt-in it always
+# was, because the service does not own it.
+sub accessibility_config_merge($stored, $service) {
+	my $stored_norm = accessibility_config_normalize($stored);
+	my $service_norm = accessibility_config_normalize($service);
+	$service_norm->{'read_aloud'} = $stored_norm->{'read_aloud'};
+	foreach my $field ( qw(apps blocked_packages) ) {
+		my $stored_list = $stored_norm->{$field};
+		next unless ref $stored_list eq 'ARRAY' && scalar @{$stored_list};
+		my $service_list = $service_norm->{$field};
+		$service_norm->{$field} = $stored_list
+			unless ref $service_list eq 'ARRAY' && scalar @{$service_list};
+	}
+	return $service_norm;
+}
+
 # --- assistive display preferences -------------------------------------------
 # These are Manager-UI preferences (not Android service config): a larger text
 # preset that rides the existing --jawnos-font-size/heading/small tokens, a high

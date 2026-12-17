@@ -106,8 +106,9 @@ like($configure_js, qr/accessibility_setting:\s*'accessibility_list'/, 'configur
 like($configure_js, qr/18_accessibility_sensors\.js/, 'configure.js names the new sensor part in its manifest');
 unlike($configure, qr/id="accessibility_lister"/, 'the tab is not duplicated beside the landed Accessibility pill');
 like($list_template, qr/include 'configure\/accessibility'/, 'the Accessibility panel includes the phone sensor partial');
-like($list_template, qr/if\s*\(\s*\$mtype\s+eq\s+'mobile'\s*\)\s*\{.*?include\s+'configure\/accessibility'/s,
-	'the phone sensor panel renders only on the phone');
+like($list_template, qr/if\s*\(\s*\$is_self\s*&&\s*\$mtype\s+eq\s+'mobile'\s*\)\s*\{.*?include\s+'configure\/accessibility'/s,
+	'the phone sensor panel renders only on the phone itself');
+like($list_template, qr/data-accessibility-section="sensors"/, 'the sensor partial sits in the Sensors section');
 like($template, qr/Sensors on this phone/, 'the phone panel carries its visible phone label');
 like($list_template, qr/class="accessibility_save"/, 'the Accessibility panel keeps its save control from the existing pill');
 like($list_template, qr/class="accessibility_open_settings"/, 'the Accessibility panel keeps its open-settings control');

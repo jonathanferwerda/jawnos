@@ -67,6 +67,33 @@ is($clean->{'apps'}->[1]->{'mode'}, 'ledger', 'an unknown mode falls back to led
 my $from_json = subs::accessibility_config_normalize('{"apps":[{"package":"ca.libro","mode":"probe"}]}');
 is($from_json->{'apps'}->[0]->{'mode'}, 'probe', 'JSON text is accepted and normalized');
 
+# --- the service answer is merged over the stored copy ----------------------
+# An older Android service drops keys it does not know, so an empty list from
+# the bridge must not erase the apps or blocked packages the manager just saved.
+my $stored_merge = subs::accessibility_config_normalize({
+	read_aloud      => 1,
+	apps            => [ { package => 'ca.libro', mode => 'ledger' } ],
+	blocked_packages => ['com.example.blocked'],
+});
+my $old_service = subs::accessibility_config_normalize({ enabled => 1, apps => [], blocked_packages => [] });
+my $merged = subs::accessibility_config_merge($stored_merge, $old_service);
+is(scalar @{ $merged->{'apps'} }, 1, 'an older service with no apps keeps the stored tracked app');
+is($merged->{'apps'}->[0]->{'package'}, 'ca.libro', 'the stored package survives the merge');
+is_deeply($merged->{'blocked_packages'}, ['com.example.blocked'], 'the stored blocked package survives the merge');
+is($merged->{'read_aloud'} ? 1 : 0, 1, 'the manager-side read aloud opt-in is kept');
+my $newer_service = subs::accessibility_config_normalize({
+	enabled => 0,
+	apps => [ { package => 'com.facebook.orca', label => 'Messenger', mode => 'probe' } ],
+	blocked_packages => ['ca.libro'],
+});
+my $service_wins = subs::accessibility_config_merge($stored_merge, $newer_service);
+is($service_wins->{'enabled'} ? 1 : 0, 0, 'the service answer owns the capture switches');
+is($service_wins->{'apps'}->[0]->{'package'}, 'com.facebook.orca', 'a service that reports apps wins');
+is_deeply($service_wins->{'blocked_packages'}, ['ca.libro'], 'a service that reports blocked packages wins');
+is($service_wins->{'read_aloud'} ? 1 : 0, 1, 'read aloud still follows the stored copy');
+my $both_empty = subs::accessibility_config_merge({}, {});
+is_deeply($both_empty->{'apps'}, [], 'two empty copies merge to an empty app list');
+
 # --- save/load per machine in the settings blob -----------------------------
 my %settings;
 my $now = 1_800_000_000_000;
@@ -320,19 +347,27 @@ ok((grep { $_ eq 'templates/configure/accessibility_list.html.ep' } @{ $topic->{
 	is_deeply($c->{'render_args'}->{'installed_apps'}, [
 		{ package => 'ca.libro.android', label => 'Libro' },
 		{ package => 'com.facebook.orca', label => 'Messenger' },
-	], 'the panel receives installed apps for the dropdown');
+	], 'the panel receives installed apps for the package suggestions');
 	is($calls[0], 'accessibility.apps', 'the panel asks the bridge for installed apps');
 }
 
 my $template = read_file("$root/templates/configure/accessibility_list.html.ep");
 like($template, qr/id="accessibility_device_bar"/, 'the template has the device chip bar');
-like($template, qr/select class="accessibility_app_package"/, 'the phone rows use an installed-app dropdown');
+like($template, qr/class="cfg_tab_toggle accessibility_section_toggle/, 'the panel has the Sensors / Transcribe / Packages section pills');
+like($template, qr/tab="accessibility_sensors"/, 'the Sensors section exists');
+like($template, qr/tab="accessibility_transcribe"/, 'the Transcribe section exists');
+like($template, qr/tab="accessibility_packages"/, 'the Packages section exists');
+like($template, qr/data-accessibility-section="packages"/, 'the Packages panel is a section panel');
+like($template, qr/class="accessibility_app_package".*?list="accessibility_installed_/s, 'the phone rows suggest installed apps for an editable package');
+like($template, qr/<datalist id="accessibility_installed_/, 'the panel carries the installed-app suggestions');
 like($template, qr/accessibility_app_row_template/, 'each view carries its own add-app template row');
 like($template, qr/class="accessibility_app_add"/, 'the template has Add app');
 like($template, qr/class="accessibility_save"/, 'the template has Save');
 like($template, qr/class="accessibility_probe"/, 'the template has Probe current screen');
 my $js = read_file("$root/public/js/manager/configure/17_accessibility.js");
 like($js, qr/#accessibility_setting/, 'the JS loads the panel from the Accessibility pill');
+like($js, qr/function accessibilitySectionShow/, 'the JS switches the section pills');
+like($js, qr/accessibility_tab/, 'the JS remembers the chosen section');
 like($js, qr#/manager/configure/accessibility/save#, 'the JS posts saves');
 like($js, qr#/manager/configure/accessibility/probe#, 'the JS posts probes');
 

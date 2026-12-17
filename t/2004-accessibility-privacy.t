@@ -111,6 +111,8 @@ is_deeply($not_array->{'blocked_packages'}, [], 'a non-array blocked_packages fa
 # --- template and JS presence ------------------------------------------------
 my $template = read_file("$root/templates/configure/accessibility_list.html.ep");
 like($template, qr/class="accessibility_paused"/, 'the template has the Pause capture checkbox');
+my @pause_controls = ($template =~ /class="accessibility_paused"/g);
+is(scalar @pause_controls, 1, 'only one Pause capture control is drawn, so the save cannot read a stale twin');
 like($template, qr/class="accessibility_redact_fields"/, 'the template has the Redact password fields checkbox');
 like($template, qr/class="accessibility_blocked_package"/, 'the template has blocked package inputs');
 like($template, qr/class="accessibility_blocked_add"/, 'the template has Add blocked package');
@@ -134,6 +136,7 @@ like($js, qr/\.accessibility_blocked_add/, 'the JS adds a blocked package row');
 like($js, qr/\.accessibility_blocked_remove/, 'the JS removes a blocked package row');
 like($js, qr/\.accessibility_retention_minutes/, 'the JS gathers retention_minutes');
 like($js, qr/\.accessibility_audit_keep/, 'the JS gathers audit_keep');
+like($js, qr/input\.accessibility_app_package/, 'the JS reads the editable tracked-app package field');
 like($js, qr/paused:\s*view\.find\('\.accessibility_paused'\)/, 'accessibilityGather sends paused');
 like($js, qr/blocked_packages:\s*\[\]/, 'accessibilityGather sends blocked_packages');
 like($js, qr/retention_minutes:/, 'accessibilityGather sends retention_minutes');

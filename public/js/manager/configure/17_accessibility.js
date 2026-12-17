@@ -14,6 +14,53 @@ function accessibilityDeviceKey() {
 	catch (e) { return ''; }
 }
 
+// The three section pills (Sensors / Transcribe / Packages) switch every
+// machine's panels together. The pick is kept in this browser for the reload
+// that follows a save, and written to the server so another browser reopens
+// the same section.
+function accessibilitySectionKey() {
+	try { return localStorage.getItem('jawnos_accessibility_section') || ''; }
+	catch (e) { return ''; }
+}
+
+function accessibilitySectionCurrent() {
+	var stored = accessibilitySectionKey();
+	if (stored) { return stored; }
+	var active = $('#accessibility_panel .accessibility_section_toggle.active').attr('tab') || '';
+	return active || 'accessibility_sensors';
+}
+
+function accessibilitySectionShow(tab, save) {
+	if (!tab) { tab = 'accessibility_sensors'; }
+	var root = $('#accessibility_panel');
+	if (!root.length) { return; }
+	var section = tab.replace(/^accessibility_/, '');
+	root.find('.accessibility_section_toggle').each(function() {
+		var on = ($(this).attr('tab') || '') === tab;
+		$(this).toggleClass('active', on).attr('aria-selected', on ? 'true' : 'false');
+	});
+	root.find('.accessibility_section_panel').each(function() {
+		var on = ($(this).attr('data-accessibility-section') || '') === section;
+		this.style.display = on ? '' : 'none';
+	});
+	if (tab !== 'accessibility_sensors') {
+		if (typeof accessibilityStopAutoRefresh === 'function') { accessibilityStopAutoRefresh(); }
+	}
+	else if (typeof accessibilitySensorsOnShow === 'function'
+		&& accessibilitySelectedView().find('#accessibility_sensors_section').length) {
+		accessibilitySensorsOnShow();
+	}
+	else if (typeof accessibilityStopAutoRefresh === 'function') {
+		accessibilityStopAutoRefresh();
+	}
+	if (save) {
+		try { localStorage.setItem('jawnos_accessibility_section', tab); } catch (e) {}
+		if (typeof settingSetter === 'function') {
+			settingSetter({ app: '__president', setting: 'accessibility_tab', value: tab });
+		}
+	}
+}
+
 function accessibilityDeviceApply() {
 	var root = $('#accessibility_panel');
 	if (!root.length) { return; }
@@ -30,7 +77,12 @@ function accessibilityDeviceApply() {
 		var on = ($(this).attr('data-accessibility-device') || '') === key;
 		$(this).attr('status', on ? 'active' : '');
 	});
-	if (typeof accessibilitySensorsOnShow === 'function') { accessibilitySensorsOnShow(); }
+	if (typeof accessibilitySectionShow === 'function') {
+		accessibilitySectionShow(accessibilitySectionCurrent(), false);
+	}
+	else if (typeof accessibilitySensorsOnShow === 'function') {
+		accessibilitySensorsOnShow();
+	}
 }
 
 function accessibilitySelectedView() {
@@ -68,6 +120,10 @@ $(document).on('click', '.accessibility_device_chip', function() {
 	accessibilityDeviceApply();
 });
 
+$(document).on('click', '#accessibility_panel .accessibility_section_toggle', function() {
+	accessibilitySectionShow($(this).attr('tab'), true);
+});
+
 $(document).on('click', '.accessibility_app_add', function() {
 	var view = $(this).closest('.accessibility_device_view');
 	var template = view.find('.accessibility_app_row_template').first();
@@ -78,18 +134,30 @@ $(document).on('click', '.accessibility_app_add', function() {
 		.removeAttr('hidden')
 		.removeAttr('id');
 	row.find('input').val('');
-	row.find('select.accessibility_app_package').prop('selectedIndex', 0);
 	row.find('select.accessibility_app_mode').val('ledger');
 	view.find('.accessibility_apps').append(row);
 	row.find('.accessibility_app_package').trigger('focus');
 });
 
-$(document).on('change', 'select.accessibility_app_package', function() {
-	var select = $(this);
-	var row = select.closest('.accessibility_app_row');
+// The package is an editable text field with the phone's installed apps as
+// suggestions, so a package that is not launchable (or no longer installed)
+// can still be tracked. Picking a suggestion fills a blank label.
+$(document).on('change input', 'input.accessibility_app_package', function() {
+	var input = $(this);
+	var row = input.closest('.accessibility_app_row');
 	var label = row.find('.accessibility_app_label');
-	var picked = $.trim(String(select.find('option:selected').attr('data-label') || ''));
-	if (picked && !$.trim(label.val() || '')) { label.val(picked); }
+	var pkg = $.trim(input.val() || '');
+	if (!pkg || $.trim(label.val() || '')) { return; }
+	var list = input.attr('list') || '';
+	if (!list) { return; }
+	var picked = '';
+	$('#' + list + ' option').each(function() {
+		if (($(this).attr('value') || '') === pkg) {
+			picked = $.trim(String($(this).attr('label') || $(this).text() || ''));
+			return false;
+		}
+	});
+	if (picked) { label.val(picked); }
 });
 
 $(document).on('click', '.accessibility_app_remove', function() {
