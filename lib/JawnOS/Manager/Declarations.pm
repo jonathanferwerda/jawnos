@@ -207,6 +207,8 @@ sub start_menu_maker;
 sub parking_lot_grabber;
 sub website_preloader;
 sub pseudonym_maker;
+sub public_view_type_ok;
+sub public_view_uuid_ok;
 sub ticket_desk_allowed;
 sub ticket_policy;
 sub ticket_policy_set;

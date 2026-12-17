@@ -69,6 +69,13 @@ sub action_6221 {
 	my $type = $c->stash('type');
 	my $cx_uuid = $c->stash('cx_uuid');
 
+	# A public link names one document. The whole-ledger 'all' listing, an empty
+	# uuid and a type that is not a paper belong to a manager, so a sessionless
+	# GET is refused before any appointment is read.
+	unless (&public_view_uuid_ok($uuid) && &public_view_type_ok($type)) {
+		return $c->render(text => 'Not found', status => 404);
+	}
+
 	my $printer = &store_printer({
 		uuid => $uuid,
 		type => $type,

@@ -62,11 +62,31 @@ use IO::Compress::Gzip qw(gzip $GzipError);
 
 our ($APP, $ws_live_window, $encoder, $decoder, $tuuid, $thread_uuid, $universal_splitter, $database, $sql, $remote_input_clipboard, $config_file, $config, $logfile, $log, $environment, $random_caching_string, $duty_file, $main_process, $device, $user_agent, %time_machine_guide_cache, @media_unlock_apps, %help_search_tables, %media_type_for_ext, %file_relay_down, @appointments, @results, %market_payment_family, @manager_bundle_files, @manager_core_files, %manager_app_scripts, %manager_app_entry, %manager_toggle_apps, $manager_bundle_cache, %manager_chunk_cache, %manager_gzip_cache, $js_minifier, $js_minifier_warned, %app_release_sha, %folders_desk_not_app, $jg_body, $remote_input_geometry_at, $remote_input_geometry_cache, %remote_input_ua, %remote_input_ws, %remote_input_rm, %remote_input_ws_failed, $public_ip_memo, $coding_protocols, $coding_protocols_mtime, $app_schema_done, $fingerprint_checked_at, $fingerprint_ok, %padlock_time_memo, %credential_browser_app, %app_gate_shadow_seen, $ws_server, %mailws_untrusted_rate);
 
+# The public_view route serves one document to anyone holding its link. A link
+# names a specific appointment uuid; the ledger-wide 'all' listing and an empty
+# uuid are manager-only, so they are refused before any appointment is read.
+sub public_view_uuid_ok($uuid) {
+	return 0 unless defined $uuid && length $uuid;
+	return 0 if $uuid eq 'all';
+	return 1;
+}
+
+# The public sheet draws only the papers the printer knows how to print. Any
+# other appointment type is not a public document.
+my %PUBLIC_VIEW_TYPE = map { $_ => 1 } qw(invoice quote sale receipt order);
+sub public_view_type_ok($type) {
+	return 0 unless defined $type && length $type;
+	return $PUBLIC_VIEW_TYPE{$type} ? 1 : 0;
+}
+
 sub store_printer($data) {
 	my $type = $data->{'type'};
 	my $cx_uuid = $data->{'cx_uuid'};
 	my $uuid = $data->{'uuid'};
 	my $visibility = $data->{'visibility'};
+	# Listing every document in an app is for an internal caller that asked for
+	# it. Without this flag 'all' reads nothing rather than the whole ledger.
+	my $allow_all = $data->{'allow_all'} ? 1 : 0;
 	# A walk-in sale has no customer uuid to look up: the caller names the app
 	# directly, and "Customer" is the house's anonymous account. An unknown or
 	# empty customer is still a paper that prints instead of a route that dies.
@@ -91,7 +111,9 @@ sub store_printer($data) {
 
 	my $registers;
 	if ( $uuid eq 'all' ) {
-		$registers = &subs::db_select('appointments', undef, { type => $type, app => $lookup_app })->hashes;
+		$registers = $allow_all
+			? &subs::db_select('appointments', undef, { type => $type, app => $lookup_app })->hashes
+			: [];
 	}
 	else {
 		$registers = &subs::db_select('appointments', undef, { type => $type, app => $lookup_app, uuid => $uuid })->hashes;
