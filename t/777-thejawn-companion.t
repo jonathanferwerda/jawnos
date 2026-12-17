@@ -1,4 +1,4 @@
-# tests-for: public/js/manager/thejawn_companion.js templates/manager.html.ep templates/layouts/manager.html.ep lib/JawnOS/Manager/Core1_tables_hooks.pm templates/apps/health.html.ep public/js/manager/health.js lib/JawnOS/Controller/manager_health_app.pm lib/JawnOS/Controller/manager_misc13.pm lib/JawnOS/Domain/TheJawn.pm perl/help/topics_apps.pl perl/gb/01_state_and_defaults.pl
+# tests-for: public/js/manager/thejawn_companion.js templates/manager.html.ep templates/layouts/manager.html.ep lib/JawnOS/Manager/Core1_tables_hooks.pm templates/apps/health.html.ep public/js/manager/health.js lib/JawnOS/Controller/manager_health_app.pm lib/JawnOS/Controller/manager_misc13.pm lib/JawnOS/Domain/TheJawn.pm desktop/jawnos_desktop/widget.py perl/help/topics_apps.pl perl/gb/01_state_and_defaults.pl
 # covers:    The draggable desktop Jawn (personality roadmap slice 6): the
 #            Health Guide pill's opt-in switch (per-machine health/
 #            thejawn_companion, off by default), the face mounted on the
@@ -68,6 +68,7 @@ ok(-f $_, "the file exists: $_") for
 	$companion_js_path, $manager_ep_path, $core_path, $controller_path, $misc_path, $defaults_path;
 
 my $companion = read_file($companion_js_path);
+my $companion_widget = read_file("$root/desktop/jawnos_desktop/widget.py");
 my $manager_ep = read_file($manager_ep_path);
 my $core = read_file($core_path);
 my $health_ep = read_file($health_ep_path);
@@ -172,6 +173,14 @@ like($companion, qr/^function thejawnCompanionSetFaceAct\s*\(/m, 'the companion 
 like($companion, qr/^function thejawnCompanionTrackPointer\s*\(/m, 'the pointer tracker is top-level');
 like($companion, qr/^function thejawnCompanionAvoid\s*\(/m, 'the avoidance step is top-level');
 like($companion, qr/thejawnCompanionAvoidStart\(\)/, 'the avoidance poll starts with him');
+# A companion that never moves must not ask anything three times a second: the
+# avoidance step and the hand-over watches are on a walking beat.
+like($companion, qr/setInterval\(thejawnCompanionAvoidTick, 1000\)/,
+	'the avoidance tick runs once a second, not three times');
+like($companion, qr/thejawnVoiceNativeWatch\(\);[\s\S]{0,90}?\}, 10000\);/,
+	'the native-widget watch asks on a slow beat');
+like($companion_widget, qr/elif self\.status == "calm":\s*\n\s+every, pause = 6, 2\.0/,
+	'a calm GTK companion asks the wake reading every two seconds');
 like($companion, qr/querySelectorAll\('\.wind, \.assistant_view'\)/, 'the avoidance reads the shell windows and the Guide');
 like($companion, qr/^function thejawnCompanionAreasStored\s*\(/m, 'the stored usual spots are parsed');
 like($companion, qr/^function thejawnCompanionRememberArea\s*\(/m, 'a drop joins the three usual spots');

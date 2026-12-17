@@ -3258,9 +3258,9 @@ class FloatingJawn:
             GLib.idle_add(self._apply, data)
             ticks += 1
             if self.status == "idle":
-                every, pause = 10, 1.5
+                every, pause = 10, 3.0
             elif self.status == "calm":
-                every, pause = 6, 1.0
+                every, pause = 6, 2.0
             else:
                 every, pause = 5, 1.0
             if ticks % every == 0:

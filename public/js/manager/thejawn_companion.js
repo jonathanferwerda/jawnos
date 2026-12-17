@@ -3718,7 +3718,7 @@ function thejawnCompanionAvoidTick() {
 
 function thejawnCompanionAvoidStart() {
 	if (thejawnCompanionAvoidTimer) { return; }
-	thejawnCompanionAvoidTimer = setInterval(thejawnCompanionAvoidTick, 300);
+	thejawnCompanionAvoidTimer = setInterval(thejawnCompanionAvoidTick, 1000);
 }
 
 function thejawnCompanionAvoidStop() {
@@ -5281,6 +5281,9 @@ function thejawnVoiceWidgetStartWatch() {
 		return;
 	}
 	clearTimeout(thejawnVoiceWidgetStartTimer);
+	// A hand-over is a rare event; the page must not spend a request every two
+	// seconds learning that nothing changed. The same goes for the native
+	// window's own watch below.
 	thejawnVoiceWidgetStartTimer = setTimeout(function () {
 		$.get('/manager/sound/wake', function (w) {
 			thejawnCompanionAdoptSpec(w);
@@ -5297,7 +5300,7 @@ function thejawnVoiceWidgetStartWatch() {
 		}, 'json').fail(function () {
 			thejawnVoiceWidgetStartWatch();
 		});
-	}, 2000);
+	}, 10000);
 }
 
 /* The native widget owns the floating Jawn, but it can be quit while this page
@@ -5341,7 +5344,7 @@ function thejawnVoiceNativeWatch() {
 			/* The manager is restarting; try again. */
 			thejawnVoiceNativeWatch();
 		});
-	}, 3000);
+	}, 10000);
 }
 
 $(function () {

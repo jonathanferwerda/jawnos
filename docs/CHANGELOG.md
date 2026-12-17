@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-17
 
+- v0.1.6316 - companion: the hand-over watches and the avoidance step walk, not run
 - v0.1.6315 - downloads: the app release names 0.118.505 (jawnos-app-1503-0.118.505.apk)
 - v0.1.6314 - watch: report battery_mv in millivolts, as the house reads it
 - v0.1.6313 - overlay: hand the greeting pools to the native window
