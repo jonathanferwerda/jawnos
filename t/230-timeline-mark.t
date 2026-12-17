@@ -78,7 +78,7 @@ like($src, qr/ctx\.arc\(x \+ \(size \/ 2\), y \+ \(size \/ 2\), roundRadius, 0, 
 	'the ink is clipped to the round radius before it is drawn');
 like($src, qr/if \(after\) \{ after\(\); \}/,
 	'the caller may lay a mark over the icon after it draws');
-like($src, qr/pseudoGenerator\(appts, l\['type'\], x - \(dotIcon \/ 2\), rowY - \(dotIcon \/ 2\), dotIcon, dotIconClip, function\(\)\{.*?ctx\.arc\(x, rowY, dotRadius, 0, \(Math\.PI \* 2\)\);\s*\n\s*ctx\.stroke\(\);.*?\}\);/s,
+like($src, qr/pseudoGenerator\(appts, dotType, x - \(dotIcon \/ 2\), rowY - \(dotIcon \/ 2\), dotIcon, dotIconClip, function\(\)\{.*?ctx\.arc\(x, rowY, dotRadius, 0, \(Math\.PI \* 2\)\);\s*\n\s*ctx\.stroke\(\);.*?\}\);/s,
 	'the icon is drawn, then the ink ring is stroked over its edge');
 
 # --- the ring glows, and the words stand clear of it ------------------------

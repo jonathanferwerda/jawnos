@@ -793,7 +793,9 @@ sub clock_appointment_sync {
 	my ($auto) = grep { ($_->{'source'} || '') eq 'appointment' && ($_->{'app'} || '') eq $app } @{$alarms};
 	my $next;
 	if ($want) {
-		$next = eval { &db_query('select uuid, timestamp from appointments where app = ? and timestamp > ? order by timestamp asc limit 1', $app, $now)->hash };
+		# A day row is a date, not a moment: a birthday or holiday must not
+		# become the app's midnight alarm. The app's next timed appointment is.
+		$next = eval { &db_query("select uuid, timestamp from appointments where app = ? and timestamp > ? and coalesce(type,'') != 'day' order by timestamp asc limit 1", $app, $now)->hash };
 	}
 	if (!$want || !$next || !($next->{'timestamp'} || 0)) {
 		if ($auto && ($auto->{'enabled'} || $auto->{'appt_uuid'})) {

@@ -43,16 +43,44 @@ function calendarPrinter(appts,sort) {
 		var dd = (n < 10 ? '0' : '') + n;
 		return year + '-' + mm + '-' + dd;
 	}
+	// All-day events are bars across the top of their day, not dots at a clock
+	// time. A row that spans several days is collected on every day it covers,
+	// with first/last saying which ends wear the rounded cap.
+	var day_spots = {};
 	$.each(appts, function(i,v) {
 		if ( i.match(/^__/) ) { return true; }
+		var colour = jawnosApptColour(v['setting']) || ink;
 		$.each(v['list'] || [], function(n,l) {
 			var t = numeral(l['timestamp']).value();
 			if (!isFinite(t) || t <= 0) { return true; }
+			if (l['type'] === 'day') {
+				var stop = numeral(l['stop_timestamp']).value();
+				var firstDate = new Date(t);
+				var lastDate = new Date(isFinite(stop) && stop > t ? stop - 1 : t);
+				var cur = new Date(firstDate.getFullYear(), firstDate.getMonth(), firstDate.getDate(), 12);
+				var endKey = lastDate.getFullYear() + '-' + lastDate.getMonth() + '-' + lastDate.getDate();
+				var label = l['formatted_item'] || l['formatted_name'] || '';
+				while (true) {
+					var curKey = cur.getFullYear() + '-' + cur.getMonth() + '-' + cur.getDate();
+					if (cur.getFullYear() == year && cur.getMonth() == month) {
+						var cday = cur.getDate();
+						if (!day_spots[cday]) { day_spots[cday] = []; }
+						day_spots[cday].push({
+							colour: colour,
+							name: label,
+							first: (curKey == firstDate.getFullYear() + '-' + firstDate.getMonth() + '-' + firstDate.getDate()),
+							last: (curKey == endKey)
+						});
+					}
+					if (curKey == endKey) { break; }
+					cur = new Date(cur.getFullYear(), cur.getMonth(), cur.getDate() + 1, 12);
+				}
+				return true;
+			}
 			var d = new Date(t);
 			if (d.getFullYear() != year || d.getMonth() != month) { return true; }
 			var day = d.getDate();
 			if (!spots[day]) { spots[day] = []; }
-			var colour = jawnosApptColour(v['setting']) || ink;
 			if (spots[day].indexOf(colour) == -1) { spots[day].push(colour); }
 		});
 		var ghost_colour = jawnosApptColour(v['setting']) || ink;
@@ -145,7 +173,42 @@ function calendarPrinter(appts,sort) {
 
 		jawnosPrinterText(ctx, day, cx + 8, cy + 14, { font: '400 17px Arial', colour: ink, halo: halo });
 
-		// a dot per app that has something on the day
+		// an all-day event is a bar across the top of the cell; a range joins its
+		// neighbours with no gap at the inner edges
+		var bars = day_spots[day] || [];
+		var barTop = cy + 20;
+		var barH = 8;
+		var barGap = 2;
+		$.each(bars.slice(0, 3), function(bi, bar) {
+			var top = barTop + bi * (barH + barGap);
+			if (top + barH > cy + rowHeight - 10) { return false; }
+			var left = cx + (bar.first ? 3 : 0);
+			var right = cx + cell - (bar.last ? 3 : 0);
+			ctx.save();
+			ctx.globalAlpha = 0.8;
+			ctx.fillStyle = bar.colour;
+			ctx.beginPath();
+			if (ctx.roundRect) { ctx.roundRect(left, top, right - left, barH, barH / 2); ctx.fill(); }
+			else { ctx.fillRect(left, top, right - left, barH); }
+			ctx.restore();
+			// the name rides the first day of the run (or the month's first day
+			// when the run began last month), clipped to the cell
+			if ((bar.first || day == 1) && bar.name) {
+				ctx.save();
+				ctx.beginPath();
+				ctx.rect(cx + 4, top, cell - 8, barH);
+				ctx.clip();
+				jawnosPrinterText(ctx, bar.name, cx + 6, top + barH - 1, { font: '600 9px Arial', align: 'left', colour: ink, halo: halo, alpha: 0.9 });
+				ctx.restore();
+			}
+		});
+		if (bars.length > 3) {
+			jawnosPrinterText(ctx, '+' + (bars.length - 3), cx + cell - 6,
+				barTop + 3 * (barH + barGap) - 1,
+				{ font: '600 9px Arial', align: 'right', colour: ink, halo: halo, alpha: 0.8 });
+		}
+
+		// a dot per app that has something timed on the day
 		var colours = spots[day] || [];
 		var dx = cx + 11;
 		var dy = cy + rowHeight - 10;

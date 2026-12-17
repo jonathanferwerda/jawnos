@@ -1417,6 +1417,15 @@ elsif ($type eq 'delay') {
 		}
 		if ($type eq 'video' || $type eq 'audio' || $type eq 'screen') { $seen = undef; }
 		my $stop_timestamp = $c->param('duration') =~ /[a-zA-Z0-9]/ ? $timestamp - ((abs $duration) * -1) : undef;
+		# A day is a date, not a session: anchor it to the house's local
+		# midnight and carry the midnight after it. The row keeps the item (the
+		# event's name) the form typed.
+		if ($type eq 'day') {
+			my ($day_start, $day_end) = &subs::day_span($timestamp);
+			$timestamp = $day_start;
+			$stop_timestamp = $day_end;
+			$duration = $day_start - $day_end;
+		}
 
 		if ($type eq 'command' || $type eq 'kill') {
 			my $settings = &subs::settings_grabber({ app => $app });
@@ -1438,14 +1447,16 @@ elsif ($type eq 'delay') {
 				start_notes => $notes,
 				server_time => $server_time,
 				file => $file,
-				duration => '5000',
+				duration => ($type eq 'day' ? $duration : '5000'),
 				'pos' => $pos,
 				warranty => $warranty,
 				source => $source,
 				uuid => $uuid,
 				seen => $seen,
 				stop_timestamp => $stop_timestamp,
-				browser_tab_id => $browser_tab_id
+				browser_tab_id => $browser_tab_id,
+				($type eq 'day' ? (item => $c->param('item'), subtype => 'event',
+					stop_seen => (($stop_timestamp || 0) <= $server_time ? 'yes' : undef)) : ())
 			};
 			&subs::db_insert('appointments', $db_data);
 		}

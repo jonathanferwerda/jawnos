@@ -141,6 +141,10 @@ sub log_reader {
 			# past the window's start -- a long movie begun before the scope must
 			# not vanish from its own view.
 			[ 'appointments indexed by idx12_appts', '(type in (?,?) and ' . $tint . ' <= ? and (stop_timestamp is null or stop_timestamp = \'\' or ' . $stopint . ' > ?))', [ 'start', 'record', $fetch_end, $t ] ],
+			# An all-day row is present from its first midnight to the one after.
+			# Its own timestamp is behind the view whenever the view sits inside
+			# the day, so a start-only test would drop it at fine zooms.
+			[ 'appointments indexed by idx12_appts', '(type = ? and ' . $tint . ' < ? and ' . $stopint . ' > ?)', [ 'day', $fetch_end, $t ] ],
 		);
 		my $stick_suffix = '';
 		my @stick_suffix_variables;

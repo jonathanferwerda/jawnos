@@ -285,7 +285,11 @@ function managerReset(caller,e,press) {
 		? jpScreenSource(app) : { id: '', name: '' };
 	var remote_signatorial = media_machine.length ? (media_machine.find('option:selected').attr('data-signatorial') || '') : '';
 	var digits = details.attr('digits');
-	var item = form.find('.item').val();
+	// the editor's item field wins; the appointment card carries one too (the
+	// Calendar app's Event name), so fall back to the card when the editor has none
+	var item_field = form.find('.item');
+	if (!item_field.length) { item_field = container.find('.item'); }
+	var item = item_field.val();
 	var amount = form.find('.amount').val();
 	var ago = (captured && captured.ago !== undefined) ? captured.ago : ($('#ago').val() || container.find('.ago').val());
 	var duration = (captured && captured.duration !== undefined) ? captured.duration : container.find('.duration').val();

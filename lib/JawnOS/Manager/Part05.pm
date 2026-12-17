@@ -136,6 +136,18 @@ sub appointment_writer($c,$app) {
 	$quiet_child = 1 if $mirror;
 	my $timestamp = $app->{'timestamp'};
 	my $server_time = $app->{'server_time'};
+	# A day is a date, not a session: anchor it to the house's local midnight
+	# and carry the midnight after it as its end. The duration is the same
+	# signed span a start/stop row wears, but no reader counts it as time spent
+	# because the kind is 'day'.
+	if (($app->{'type'} // '') eq 'day') {
+		my ($day_start, $day_end) = &subs::day_span($timestamp);
+		$timestamp = $day_start;
+		$app->{'timestamp'} = $day_start;
+		$app->{'stop_timestamp'} = $day_end;
+		$app->{'duration'} = $day_start - $day_end;
+		$app->{'subtype'} = 'event' unless defined $app->{'subtype'} && length $app->{'subtype'};
+	}
 	# A stop may name its own length. The stop branch below measures the session
 	# itself and overwrites the column either way, so remember whether a length
 	# arrived: only a measured one teaches the app's usual duration.

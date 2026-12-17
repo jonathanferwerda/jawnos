@@ -23,7 +23,10 @@ function appointmentEventMaker(appts,sort) {
 						'size': (v[val] || []).length,
 						'colour': v['setting'] ? jawnosApptColour(v['setting']) : undefined,
 						'name': v['name'] || v['formatted_name'],
-						'formatted_name': v['formatted_name']
+						'formatted_name': v['formatted_name'],
+						'formatted_item': value['formatted_item'],
+						'start_percent': value[scope + '_start_percent'],
+						'is_day': (value['type'] === 'day')
 					});
 				});
 			});
@@ -114,8 +117,42 @@ function clockfacePrinter(appts) {
 		});
 		$.each(events, function(ei,e) {
 			var pct = numeral(e['minute']).value() / 60;
-			var a = pct * Math.PI * 2;
 			var rr = ring.r + ((ei % 3) * 9);
+			if (e['is_day']) {
+				var dayEnd = parseFloat(e['start_percent']);
+				if (isFinite(dayEnd)) {
+					var lo = Math.min(pct, dayEnd);
+					var hi = Math.max(pct, dayEnd);
+					// the mark rides the now spoke (12 o'clock) while the view is
+					// inside the day, and the day's middle when it is not
+					pct = (lo <= 1 && 1 <= hi) ? 1 : ((lo + hi) / 2);
+					var aa = lo * Math.PI * 2;
+					var ab = hi * Math.PI * 2;
+					if (ab - aa > Math.PI * 2) { ab = aa + Math.PI * 2; }
+					ctx.save();
+					ctx.globalAlpha = 0.3;
+					ctx.lineWidth = 10;
+					ctx.lineCap = 'round';
+					ctx.strokeStyle = e['colour'] || ink;
+					ctx.beginPath();
+					ctx.arc(cx, cy, rr, aa, ab);
+					ctx.stroke();
+					ctx.restore();
+					// the two midnights are the arc's ends
+					$.each([aa, ab], function(ci, ca) {
+						var cpx = cx + Math.sin(ca) * rr;
+						var cpy = cy - Math.cos(ca) * rr;
+						if (typeof jawnosTextureFillCircle == 'function') { jawnosTextureFillCircle(ctx, cpx, cpy, 3, e['colour'] || ink, darkTheme); }
+						else { ctx.fillStyle = e['colour'] || ink; ctx.beginPath(); ctx.arc(cpx, cpy, 3, 0, (Math.PI * 2)); ctx.fill(); }
+						ctx.strokeStyle = ink;
+						ctx.lineWidth = 1;
+						ctx.beginPath();
+						ctx.arc(cpx, cpy, 3, 0, (Math.PI * 2));
+						ctx.stroke();
+					});
+				}
+			}
+			var a = pct * Math.PI * 2;
 			var dx = cx + Math.sin(a) * rr;
 			var dy = cy - Math.cos(a) * rr;
 
@@ -141,7 +178,7 @@ function clockfacePrinter(appts) {
 			appPosition.push(hit);
 
 			// the label radiates outward on the open side, if it fits alone
-			var text = e['formatted_name'] || e['name'];
+			var text = (e['is_day'] ? (e['formatted_item'] || e['formatted_name']) : (e['formatted_name'] || e['name'])) || e['name'];
 			if (!text) { return true; }
 			ctx.font = '400 13px Arial';
 			var tw = ctx.measureText(text).width;

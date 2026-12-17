@@ -711,6 +711,15 @@ sub action_25183 {
 	#	$timestamp = $timestamp - ($timeshift);
 	}
 	my $period = eval { &subs::time_span($scope, $timestamp) };
+	# All-day rows are grown over the window about to be drawn. Birthdays and
+	# holidays are the house's own calendars; the rows are the cache the view
+	# reads, and an edit or a deletion of one is left alone.
+	eval {
+		&subs::day_rows_ensure(
+			from => $period,
+			to   => (defined $period ? $timestamp + ($timestamp - $period) : undef),
+		);
+	} if defined $period;
 
 	my $appts = &log_reader({
 		appts => $chosen_appts,
@@ -767,12 +776,38 @@ sub action_25183 {
 		foreach my $type (qw/list/) {
 			last unless $appts->{$a}->{$type};
 			if (@{$appts->{$a}->{$type}} && scalar @{$appts->{$a}->{$type}} > 0) {
-				if (my @present = grep { $_->{'timestamp'} > $period && $_->{'timestamp'} < ($timestamp + ($timestamp - $period)) } @{$appts->{$a}->{$type}}) {
+				my $window_end = $timestamp + ($timestamp - $period);
+				if (my @present = grep {
+					if ((($_->{'type'} // '') eq 'day')) {
+						my $s = ($_->{'timestamp'} // 0) + 0;
+						my $e = (defined $_->{'stop_timestamp'} && $_->{'stop_timestamp'} =~ /^\d+$/)
+							? $_->{'stop_timestamp'} + 0
+							: (&subs::day_span($s))[1];
+						$s < $window_end && $e > $period;
+					}
+					else {
+						$_->{'timestamp'} > $period && $_->{'timestamp'} < $window_end;
+					}
+				} @{$appts->{$a}->{$type}}) {
 					$appts->{$a}->{$scope . '_occurrences'} = scalar @present;
 
 					foreach my $p (@present) {
 
 						$p->{'formatted_name'} = &subs::format_name($p->{'app'});
+						my $is_day = (($p->{'type'} // '') eq 'day') ? 1 : 0;
+						if ($is_day) {
+							$p->{'all_day'} = 1;
+							$p->{'formatted_item'} = &subs::day_label($p);
+							# A day written without its span (a hand-made row) still
+							# reads as midnight to the next midnight.
+							if (!defined $p->{'stop_timestamp'} || $p->{'stop_timestamp'} !~ /^\d+$/) {
+								my (undef, $day_end) = &subs::day_span(($p->{'timestamp'} // 0) + 0);
+								$p->{'stop_timestamp'} = $day_end;
+							}
+							if (!defined $p->{'duration'} || $p->{'duration'} eq '') {
+								$p->{'duration'} = ($p->{'timestamp'} // 0) - $p->{'stop_timestamp'};
+							}
+						}
 
 						my $point = $p->{'timestamp'} - $period;
 						my $total = $timestamp - $period;
@@ -791,44 +826,48 @@ sub action_25183 {
 						$p->{'start_notes'} = undef;
 						$p->{'end_notes'} = undef;
 
-						if ($p->{'type'} eq 'transaction') {
-							if ($p->{'amount'} && !$p->{'tax'} && $p->{'total'} > $p->{'amount'}) {
-								$appts->{$a}->{$scope . '_tax' } += sprintf("%.2f",($p->{'amount'} * 1.13) - $p->{'amount'});
+						# A day is not activity: it has no length, quantity or since,
+						# so the budget and pace block is for timed rows only.
+						unless ($is_day) {
+							if ($p->{'type'} eq 'transaction') {
+								if ($p->{'amount'} && !$p->{'tax'} && $p->{'total'} > $p->{'amount'}) {
+									$appts->{$a}->{$scope . '_tax' } += sprintf("%.2f",($p->{'amount'} * 1.13) - $p->{'amount'});
+								}
+								$appts->{$a}->{$scope . '_tax' } += sprintf("%.2f", ($p->{'tax'})) if $p->{'tax'};
+								$appts->{$a}->{$scope . '_total' } += unformat_number($p->{'total'} || $p->{'amount'}) if $p->{'total'} || $p->{'amount'};
+								$appts->{$a}->{$scope . '_amount' } += unformat_number($p->{'amount'}) if $p->{'amount'};
 							}
-							$appts->{$a}->{$scope . '_tax' } += sprintf("%.2f", ($p->{'tax'})) if $p->{'tax'};
-							$appts->{$a}->{$scope . '_total' } += unformat_number($p->{'total'} || $p->{'amount'}) if $p->{'total'} || $p->{'amount'};
-							$appts->{$a}->{$scope . '_amount' } += unformat_number($p->{'amount'}) if $p->{'amount'};
-						}
-						$appts->{$a}->{$scope . '_quantity' } += $p->{'quantity'} if $p->{'_occurrences'};
-						$appts->{$a}->{'since'} = ($timestamp - $p->{'timestamp'}) / 1000;
-						if ($p->{'type'} =~ 'start|pause|record' ) {
-							$appts->{$a}->{'setting'}->{'status'} = $p->{'type'};
-							$appts->{$a}->{$scope . '_duration'} += $timestamp - $p->{'timestamp'};
-							$appts->{$a}->{'formatted_since'} = &subs::duration_sayer(($timestamp - $p->{'timestamp'}) / 1000);
+							$appts->{$a}->{$scope . '_quantity' } += $p->{'quantity'} if $p->{'_occurrences'};
+							$appts->{$a}->{'since'} = ($timestamp - $p->{'timestamp'}) / 1000;
+							if ($p->{'type'} =~ 'start|pause|record' ) {
+								$appts->{$a}->{'setting'}->{'status'} = $p->{'type'};
+								$appts->{$a}->{$scope . '_duration'} += $timestamp - $p->{'timestamp'};
+								$appts->{$a}->{'formatted_since'} = &subs::duration_sayer(($timestamp - $p->{'timestamp'}) / 1000);
 
-						}
-						else {
-							$appts->{$a}->{$scope . '_duration'} += abs $p->{'duration'} || $appts->{$a}->{'setting'}->{$scope . '_duration'} if (abs $p->{'duration'} || $appts->{$a}->{'setting'}->{$scope . '_duration'});
-							$appts->{$a}->{'formatted_since'} = &subs::duration_sayer(($timestamp - $appts->{$a}->{'last_reset'}) / 1000) if $appts->{$a}->{'last_reset'};
-						}
-						$appts->{$a}->{'formatted_since'} = 'in ' . $appts->{$a}->{'formatted_since'} if ($timestamp - $p->{'timestamp'}) < 0;
-
-						$appts->{$a}->{$scope . '_timestamp'} = $p->{'timestamp'};
-
-						if ($sorts eq 'log') {
-							push @{$appts->{'__logwatch'}}, $p;
-						}
-						foreach my $ts ( &subs::time_span_list() ) {
-							if ($type eq 'list') {
-								$appts->{'__stash'}->{$ts . '_total_' . $sorts} += (unformat_number($p->{'total'} || $p->{'amount'})) if $p->{'total'} || $p->{'amount'};
 							}
 							else {
-								$appts->{'__stash'}->{$ts . '_total_' . $sorts} += -(unformat_number($p->{'total'} || $p->{'amount'})) if $p->{'total'} || $p->{'amount'};
+								$appts->{$a}->{$scope . '_duration'} += abs $p->{'duration'} || $appts->{$a}->{'setting'}->{$scope . '_duration'} if (abs $p->{'duration'} || $appts->{$a}->{'setting'}->{$scope . '_duration'});
+								$appts->{$a}->{'formatted_since'} = &subs::duration_sayer(($timestamp - $appts->{$a}->{'last_reset'}) / 1000) if $appts->{$a}->{'last_reset'};
 							}
+							$appts->{$a}->{'formatted_since'} = 'in ' . $appts->{$a}->{'formatted_since'} if ($timestamp - $p->{'timestamp'}) < 0;
 
+							$appts->{$a}->{$scope . '_timestamp'} = $p->{'timestamp'};
+
+							if ($sorts eq 'log') {
+								push @{$appts->{'__logwatch'}}, $p;
+							}
+							foreach my $ts ( &subs::time_span_list() ) {
+								if ($type eq 'list') {
+									$appts->{'__stash'}->{$ts . '_total_' . $sorts} += (unformat_number($p->{'total'} || $p->{'amount'})) if $p->{'total'} || $p->{'amount'};
+								}
+								else {
+									$appts->{'__stash'}->{$ts . '_total_' . $sorts} += -(unformat_number($p->{'total'} || $p->{'amount'})) if $p->{'total'} || $p->{'amount'};
+								}
+
+							}
+							$appts->{$a}->{$scope . '_duration_percent'} =  ($appts->{$a}->{$scope . '_duration'} / abs &subs::time_span($scope, 0)) * 100 if $appts->{$a}->{$scope . '_duration'};
+							$appts->{$a}->{$scope . '_duration_percent'} = sprintf("%.2f",$appts->{$a}->{$scope . '_duration_percent'}) . "%" if ($appts->{$a}->{$scope . '_duration_percent'} );
 						}
-						$appts->{$a}->{$scope . '_duration_percent'} =  ($appts->{$a}->{$scope . '_duration'} / abs &subs::time_span($scope, 0)) * 100 if $appts->{$a}->{$scope . '_duration'};
-						$appts->{$a}->{$scope . '_duration_percent'} = sprintf("%.2f",$appts->{$a}->{$scope . '_duration_percent'}) . "%" if ($appts->{$a}->{$scope . '_duration_percent'} );
 					}
 				}
 

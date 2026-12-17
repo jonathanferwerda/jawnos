@@ -179,31 +179,49 @@ function timelinePrinter(appts,sort,offset) {
 			}
 			if ( !isFinite(pct) ) { pct = 0; }
 			pct = Math.min(Math.max(pct, 0), 2);
-			var x = dotEdge + (column * pct / 2);
-			rowLeft = (rowLeft == undefined) ? (x - dotRadius) : Math.min(rowLeft, x - dotRadius);
-			rowRight = (rowRight == undefined) ? (x + dotRadius) : Math.max(rowRight, x + dotRadius);
-			magLeft = (magLeft == undefined) ? (x - dotEdge) : Math.min(magLeft, x - dotEdge);
-			magRight = (magRight == undefined) ? (x + dotEdge) : Math.max(magRight, x + dotEdge);
 
-			var startX;
+			var isDay = (l['type'] === 'day');
 			var startPct = parseFloat(l[scope + '_start_percent']);
 			if ( !isFinite(startPct) && l['duration'] && isFinite(l['timestamp']) ) {
 				startPct = (l['timestamp'] - l['duration'] - appts['__specs']['start']) / (appts['__specs']['timestamp'] - appts['__specs']['start']);
 			}
 			if ( isFinite(startPct) ) {
 				startPct = Math.min(Math.max(startPct, 0), 2);
+			}
+
+			// A day is a band between two midnights. Its mark rides the rail
+			// while the view is inside the day, and the day's own middle when it
+			// is not, so a future holiday stays on its date. Every other row
+			// keeps its mark at the moment it names.
+			var anchorPct = pct;
+			if (isDay) {
+				var edgeA = Math.min(pct, isFinite(startPct) ? startPct : pct);
+				var edgeB = Math.max(pct, isFinite(startPct) ? startPct : pct);
+				anchorPct = (edgeA <= 1 && 1 <= edgeB) ? 1 : ((edgeA + edgeB) / 2);
+				anchorPct = Math.min(Math.max(anchorPct, 0), 2);
+			}
+			var x = dotEdge + (column * anchorPct / 2);
+			rowLeft = (rowLeft == undefined) ? (x - dotRadius) : Math.min(rowLeft, x - dotRadius);
+			rowRight = (rowRight == undefined) ? (x + dotRadius) : Math.max(rowRight, x + dotRadius);
+			magLeft = (magLeft == undefined) ? (x - dotEdge) : Math.min(magLeft, x - dotEdge);
+			magRight = (magRight == undefined) ? (x + dotEdge) : Math.max(magRight, x + dotEdge);
+
+			var startX;
+			if ( isFinite(startPct) ) {
 				startX = dotEdge + (column * startPct / 2);
-				// the band is a bandHeight-wide stroke with round caps, so it reaches
-				// half that past each of its ends - back from the dot for an ordinary
-				// row, and ahead of it to the rail for one that is still running
-				rowLeft = Math.min(rowLeft, Math.min(startX, x) - (bandHeight / 2));
-				rowRight = Math.max(rowRight, Math.max(startX, x) + (bandHeight / 2));
+				// The band runs between the two ends of the span: the stop and
+				// the start for an ordinary row, the two midnights for a day.
+				var otherX = isDay ? (dotEdge + (column * pct / 2)) : x;
+				var bandLeft = Math.min(startX, otherX);
+				var bandRight = Math.max(startX, otherX);
+				rowLeft = Math.min(rowLeft, bandLeft - (bandHeight / 2));
+				rowRight = Math.max(rowRight, bandRight + (bandHeight / 2));
 				ctx.save();
 				ctx.globalAlpha = 0.3;
 				ctx.lineCap = 'round';
 				ctx.beginPath();
-				ctx.moveTo(startX, rowY);
-				ctx.lineTo(x, rowY);
+				ctx.moveTo(bandLeft, rowY);
+				ctx.lineTo(bandRight, rowY);
 				if (typeof jawnosTextureStroke == 'function') { jawnosTextureStroke(ctx, colour, darkTheme, bandHeight); }
 				else { ctx.lineWidth = bandHeight; ctx.strokeStyle = colour; ctx.stroke(); }
 				ctx.restore();
@@ -223,24 +241,29 @@ function timelinePrinter(appts,sort,offset) {
 			}
 			if (typeof jawnosTextureFillCircle == 'function') { jawnosTextureFillCircle(ctx, x, rowY, dotRadius, colour, darkTheme); }
 			else { ctx.fillStyle = colour; ctx.beginPath(); ctx.arc(x, rowY, dotRadius, 0, (Math.PI * 2)); ctx.fill(); }
-			if (startX != undefined) {
-				// the span's start wears the same small mark, so both ends of the
-				// band read as the timeline's own dots rather than two vocabularies
-				if (typeof jawnosTextureFillCircle == 'function') { jawnosTextureFillCircle(ctx, startX, rowY, 5, colour, darkTheme); }
-				else { ctx.fillStyle = colour; ctx.beginPath(); ctx.arc(startX, rowY, 5, 0, (Math.PI * 2)); ctx.fill(); }
+			// the span's ends wear the same small mark, so both ends of the band
+			// read as the timeline's own dots rather than two vocabularies. A day
+			// has two midnights to cap; an ordinary row has only its stop.
+			var capAt = function(capX) {
+				if (capX == undefined) { return; }
+				if (typeof jawnosTextureFillCircle == 'function') { jawnosTextureFillCircle(ctx, capX, rowY, 5, colour, darkTheme); }
+				else { ctx.fillStyle = colour; ctx.beginPath(); ctx.arc(capX, rowY, 5, 0, (Math.PI * 2)); ctx.fill(); }
 				ctx.strokeStyle = ink;
 				ctx.lineWidth = 1.5;
 				ctx.beginPath();
-				ctx.arc(startX, rowY, 5, 0, (Math.PI * 2));
+				ctx.arc(capX, rowY, 5, 0, (Math.PI * 2));
 				ctx.stroke();
-			}
+			};
+			if (startX != undefined) { capAt(startX); }
+			if (isDay && startX != undefined) { capAt(dotEdge + (column * pct / 2)); }
 			ctx.restore();
 
 			// the pseudonym's own icon, centred in the dot and filling it, then
 			// the dot's ink ring over the icon's edge so it caps the icon's own
 			// rim and leaves no light seam between the icon and the ring. It
 			// draws when the image loads, so the ring is redrawn with it.
-			pseudoGenerator(appts, l['type'], x - (dotIcon / 2), rowY - (dotIcon / 2), dotIcon, dotIconClip, function(){
+			var dotType = isDay ? (l['app'] || l['type']) : l['type'];
+			pseudoGenerator(appts, dotType, x - (dotIcon / 2), rowY - (dotIcon / 2), dotIcon, dotIconClip, function(){
 				ctx.strokeStyle = ink;
 				ctx.lineWidth = dotRing;
 				ctx.beginPath();
@@ -251,14 +274,25 @@ function timelinePrinter(appts,sort,offset) {
 			var labelX = x + dotEdge + 14;
 			var labelEnd = labelX;
 			var nameOnThisDot = false;
-			if (!named) {
+			if (isDay) {
+				// A day names itself: the birthday's person, the holiday, or the
+				// one-off event. The row still carries the app's colour and icon.
+				var dayText = l['formatted_item'] || l['formatted_name'] || '';
+				if (dayText) {
+					ctx.font = "400 16px Arial";
+					textPrinter.push({ text: dayText, x: labelX, y: rowY, font: "400 16px Arial" });
+					labelEnd = labelX + ctx.measureText('' + dayText).width;
+				}
+				named = true;
+			}
+			else if (!named) {
 				named = true;
 				nameOnThisDot = true;
 				ctx.font = "400 20px Arial";
 				textPrinter.push({ text: l['formatted_name'], x: labelX, y: rowY, font: "400 20px Arial" });
 				labelEnd = labelX + ctx.measureText('' + l['formatted_name']).width;
 			}
-			if (l['total'] || l['amount']) {
+			if (!isDay && (l['total'] || l['amount'])) {
 				var amount = '$' + (l['total'] ? l['total'] : l['amount']);
 				var amountX = nameOnThisDot ? labelEnd + 10 : labelX;
 				textPrinter.push({ text: amount, x: amountX, y: rowY + 2, font: "400 14px Arial" });
