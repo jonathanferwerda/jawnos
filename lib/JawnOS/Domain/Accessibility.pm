@@ -960,6 +960,141 @@ sub accessibility_selection_text($text) {
 	return $out;
 }
 
+# The clean lines of one viewport: the status clock, the battery, the navigation
+# labels and the tracked window's title are dropped, as are repeated lines. This
+# is the one filter both the diff and the merge use, so a line means the same
+# thing whichever one reads it.
+sub accessibility_transcript_lines($text, $arg = undef) {
+	$arg = {} unless ref $arg eq 'HASH';
+	my %chrome;
+	for my $key (qw(window_title label package)) {
+		my $v = $arg->{$key};
+		if (defined $v && !ref $v) {
+			$v =~ s/^\s+|\s+$//g;
+			$chrome{lc $v} = 1 if length $v;
+		}
+	}
+	my (@out, %seen);
+	foreach my $raw ( split /\n/, (defined $text ? "$text" : '') ) {
+		my $line = $raw;
+		$line =~ s/\r$//;
+		$line =~ s/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]//g;
+		$line =~ s/^\s+|\s+$//g;
+		$line =~ s/[ \t]+/ /g;
+		next unless length $line;
+		next if $line =~ /^\d{1,2}:\d{2}(?:\s*[APap]\.?M\.?)?$/;
+		next if $line =~ /^\d{1,3}\s*%$/;
+		next if $line =~ /^(?:Back|Home|Recents|Overview|Navigate up|Menu|Close|Search)$/i;
+		next if $chrome{lc $line};
+		next if $seen{$line}++;
+		push @out, $line;
+	}
+	return \@out;
+}
+
+# One viewport against the transcript so far. Scrolling up shows messages older
+# than the ones stored, scrolling down shows newer ones, and the two share a run
+# of lines: the longest run is the anchor, and only the lines on the far side of
+# it are added. Without an anchor the viewport is appended - the honest answer
+# when the person jumped and no overlap tells us where they landed.
+#
+# Line identity is the text. Identical rows (two "Ok"s in one thread) can make
+# the anchor ambiguous; the longest run wins, and a wrong anchor costs at most a
+# duplicate line, never a lost one. Per-line screen bounds would remove even
+# that, and the snapshot does not carry them today.
+sub accessibility_transcript_merge($transcript, $viewport, $arg = undef) {
+	$arg = {} unless ref $arg eq 'HASH';
+	my $max_lines = defined $arg->{'max_lines'} && $arg->{'max_lines'} =~ /^\d+$/ ? $arg->{'max_lines'} + 0 : 400;
+	my $max_chars = defined $arg->{'max_chars'} && $arg->{'max_chars'} =~ /^\d+$/ ? $arg->{'max_chars'} + 0 : 8000;
+	$max_lines = 400 if $max_lines < 1;
+	$max_chars = 8000 if $max_chars < 80;
+	my $window = defined $arg->{'anchor_window'} && $arg->{'anchor_window'} =~ /^\d+$/
+		? $arg->{'anchor_window'} + 0 : 120;
+	$window = 1 if $window < 1;
+	my @t = ref $transcript eq 'ARRAY' ? @{$transcript} : split /\n/, (defined $transcript ? "$transcript" : '');
+	my @v = ref $viewport eq 'ARRAY' ? @{$viewport} : split /\n/, (defined $viewport ? "$viewport" : '');
+	my %out = (transcript => '', added => [], older => 0, newer => 0, anchored => 0);
+	return \%out unless scalar @v;
+	my $from = scalar @t > $window ? $#t - $window + 1 : 0;
+	my ($best_t, $best_v, $best_len) = (-1, -1, 0);
+	for my $vi ( 0 .. $#v ) {
+		for my $ti ( $from .. $#t ) {
+			next unless ($t[$ti] // '') eq ($v[$vi] // '');
+			my $len = 0;
+			while ($ti + $len <= $#t && $vi + $len <= $#v
+				&& ($t[$ti + $len] // '') eq ($v[$vi + $len] // '')) {
+				$len++;
+			}
+			if ($len > $best_len) {
+				($best_t, $best_v, $best_len) = ($ti, $vi, $len);
+			}
+		}
+	}
+	my (@merged, @added);
+	if (!$best_len) {
+		# No overlap: only lines the transcript does not already hold are added,
+		# on the same multiset rule the diff uses.
+		my %have;
+		$have{$_}++ for @t;
+		foreach my $line ( @v ) {
+			if (($have{$line} || 0) > 0) { $have{$line}--; next; }
+			push @added, $line;
+		}
+		@merged = (@t, @added);
+	}
+	else {
+		my @before = $best_v > 0 ? @v[0 .. $best_v - 1] : ();
+		my @after = $best_v + $best_len <= $#v ? @v[$best_v + $best_len .. $#v] : ();
+		# a run already sitting immediately before the anchor is not older news
+		if (@before && $best_t >= scalar @before) {
+			my $n = scalar @before;
+			my $same = 1;
+			for my $i ( 0 .. $n - 1 ) {
+				if (($t[$best_t - $n + $i] // '') ne ($before[$i] // '')) { $same = 0; last; }
+			}
+			@before = () if $same;
+		}
+		if (@after && $best_t + $best_len + scalar(@after) - 1 <= $#t) {
+			my $n = scalar @after;
+			my $same = 1;
+			for my $i ( 0 .. $n - 1 ) {
+				if (($t[$best_t + $best_len + $i] // '') ne ($after[$i] // '')) { $same = 0; last; }
+			}
+			@after = () if $same;
+		}
+		my @tail = $best_t + $best_len <= $#t ? @t[$best_t + $best_len .. $#t] : ();
+		if (@after && @tail) {
+			# newer lines that the stored tail does not hold and cannot be placed
+			# between it: append them rather than reorder the history
+			@merged = (@t, @after);
+		}
+		else {
+			@merged = (
+				@t[0 .. $best_t - 1],
+				@before,
+				@t[$best_t .. $best_t + $best_len - 1],
+				@after,
+				@tail,
+			);
+		}
+		@added = (@before, @after);
+		$out{'anchored'} = 1;
+	}
+	$out{'older'} = scalar @added ? ( $best_v > 0 ? 1 : 0 ) : 0;
+	$out{'newer'} = scalar @added ? ( $best_v + $best_len <= $#v ? 1 : 0 ) : 0;
+	@merged = @merged[-$max_lines .. -1] if scalar @merged > $max_lines;
+	my $text = join "\n", @merged;
+	if (length($text) > $max_chars) {
+		$text = substr($text, -$max_chars);
+		$text =~ s/^[^\n]*\n// if $text =~ /\n/;
+		@merged = split /\n/, $text;
+	}
+	$out{'transcript'} = $text;
+	$out{'lines'} = scalar @merged;
+	$out{'added'} = \@added;
+	return \%out;
+}
+
 # Turn one changed snapshot into only the lines that were not already on the
 # previous snapshot: repeated lines and window chrome (status clock, battery,
 # navigation labels, the tracked window title) are dropped, and the result is
@@ -972,37 +1107,10 @@ sub accessibility_transcript_diff($previous, $current, $arg = undef) {
 	$max_lines = 1000 if $max_lines > 1000;
 	my $max_chars = defined $arg->{'max_chars'} && $arg->{'max_chars'} =~ /^\d+$/ ? $arg->{'max_chars'} + 0 : 8000;
 	$max_chars = 80 if $max_chars < 80;
-	my %chrome;
-	for my $key (qw(window_title label package)) {
-		my $v = $arg->{$key};
-		if (defined $v && !ref $v) {
-			$v =~ s/^\s+|\s+$//g;
-			$chrome{lc $v} = 1 if length $v;
-		}
-	}
-	my $clean = sub {
-		my ($text) = @_;
-		my (@out, %seen);
-		foreach my $raw ( split /\n/, (defined $text ? "$text" : '') ) {
-			my $line = $raw;
-			$line =~ s/\r$//;
-			$line =~ s/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]//g;
-			$line =~ s/^\s+|\s+$//g;
-			$line =~ s/[ \t]+/ /g;
-			next unless length $line;
-			next if $line =~ /^\d{1,2}:\d{2}(?:\s*[APap]\.?M\.?)?$/;
-			next if $line =~ /^\d{1,3}\s*%$/;
-			next if $line =~ /^(?:Back|Home|Recents|Overview|Navigate up|Menu|Close|Search)$/i;
-			next if $chrome{lc $line};
-			next if $seen{$line}++;
-			push @out, $line;
-		}
-		return \@out;
-	};
-	my @prev_lines = ref $previous eq 'ARRAY' ? @{$previous} : @{ $clean->($previous) };
+	my @prev_lines = ref $previous eq 'ARRAY' ? @{$previous} : @{ accessibility_transcript_lines($previous, $arg) };
 	my %prev_count;
 	for my $line (@prev_lines) { $prev_count{$line}++ if defined $line && length $line; }
-	my @current = @{ $clean->($current) };
+	my @current = @{ accessibility_transcript_lines($current, $arg) };
 	my (@new, $dropped);
 	for my $line (@current) {
 		if (($prev_count{$line} || 0) > 0) {

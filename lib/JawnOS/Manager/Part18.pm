@@ -1713,37 +1713,53 @@ sub accessibility_transcript_ingest {
 	return { ok => 0, error => 'No transcript app is tracked.' } unless length $package;
 	return { ok => 0, error => 'No screen text yet.' } unless length $text;
 	my $state_key = 'transcript_state_' . &subs::md5_sum($package);
-	my $raw = eval { &subs::setting_grabber({ app => 'accessibility', setting => $state_key }) };
-	my $state = {};
-	if (defined $raw && !ref $raw && length $raw) {
-		my $decoded = eval { decode_json($raw) };
-		$state = $decoded if ref $decoded eq 'HASH';
+	# A scroll arrives as several viewports in one tick. The caller can carry the
+	# state from one to the next and persist it once, instead of reading and
+	# rewriting the whole buffer per viewport.
+	my $state = ref $arg->{'state'} eq 'HASH' ? $arg->{'state'} : undef;
+	unless ($state) {
+		my $raw = eval { &subs::setting_grabber({ app => 'accessibility', setting => $state_key }) };
+		$state = {};
+		if (defined $raw && !ref $raw && length $raw) {
+			my $decoded = eval { decode_json($raw) };
+			$state = $decoded if ref $decoded eq 'HASH';
+		}
 	}
 	my $prev = (defined $state->{'last'} && !ref $state->{'last'}) ? $state->{'last'} : '';
 	my $transcript = (defined $state->{'transcript'} && !ref $state->{'transcript'}) ? $state->{'transcript'} : '';
 	my $entry = ref $arg->{'entry'} eq 'HASH' ? $arg->{'entry'} : {};
 	my $label = $arg->{'label'} || $entry->{'label'} || $entry->{'package'} || $package;
 	my $target = &subs::unformat_name($label);
-	my $diff = &subs::accessibility_transcript_diff($prev, $text, {
+	my $view = &subs::accessibility_transcript_lines($text, {
 		window_title => $arg->{'window_title'},
 		label        => $arg->{'label'} || $entry->{'label'},
 		package      => $package,
-		max_lines    => 200,
-		max_chars    => 8000,
 	});
-	my @new = @{ $diff->{'lines'} || [] };
+	# A viewport can be above, below or across what is stored. The merge finds
+	# the shared run and splices only the lines on the far side of it, so a
+	# scroll up lands older messages before the ones already held and a scroll
+	# down appends. Appending every unseen line (the old diff) put a scrolled-up
+	# message at the end, out of order, and again on the way back down.
+	# A save clears the buffer but keeps the last snapshot on purpose: the next
+	# viewport must start the buffer with the lines that arrived after that
+	# save, not with everything already on screen.
+	my $starting_fresh = !length $transcript;
+	my $base = $starting_fresh
+		? &subs::accessibility_transcript_lines($prev, {
+			window_title => $arg->{'window_title'},
+			label        => $arg->{'label'} || $entry->{'label'},
+			package      => $package,
+		})
+		: $transcript;
+	my $merged = &subs::accessibility_transcript_merge($base, $view, {
+		max_lines => 400,
+		max_chars => 8000,
+	});
+	$transcript = $starting_fresh
+		? join("\n", @{ $merged->{'added'} || [] })
+		: ($merged->{'transcript'} // $transcript);
+	my @new = @{ $merged->{'added'} || [] };
 	my $added = scalar @new;
-	if ($added) {
-		my $tail = join "\n", @new;
-		$transcript = length($transcript) ? ($transcript . "\n" . $tail) : $tail;
-		my @tlines = split /\n/, $transcript;
-		@tlines = @tlines[-400 .. -1] if scalar @tlines > 400;
-		$transcript = join "\n", @tlines;
-		if (length($transcript) > 8000) {
-			$transcript = substr($transcript, -8000);
-			$transcript =~ s/^[^\n]*\n// if $transcript =~ /\n/;
-		}
-	}
 	my $now = eval { &subs::rightNow() } || 0;
 	$state = {
 		last       => substr($text, 0, 20000),
@@ -1752,7 +1768,7 @@ sub accessibility_transcript_ingest {
 	};
 	my $json = eval { encode_json($state) };
 	eval { &subs::setting_setter({ app => 'accessibility', setting => $state_key, value => $json }) }
-		if defined $json;
+		if defined $json && !$arg->{'defer_write'};
 	my $suggestion;
 	if ($added && length $transcript) {
 		my $preview = join ' / ', @new[0 .. ($#new > 2 ? 2 : $#new)];
@@ -1775,13 +1791,18 @@ sub accessibility_transcript_ingest {
 			actions     => \@actions,
 		};
 	}
-	return {
+	my %out = (
 		ok         => 1,
 		added      => $added,
 		lines      => \@new,
 		transcript => $transcript,
 		suggestion => $suggestion,
-	};
+	);
+	if ($arg->{'defer_write'}) {
+		$out{'state'} = $state;
+		$out{'state_key'} = $state_key;
+	}
+	return \%out;
 }
 
 # Save the captured transcript (or supplied text) as a note, or as a note plus a

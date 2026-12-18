@@ -16,6 +16,20 @@ Read this before repairing appointments or restoring a database.
   source's stale rows, and review `tickets`, `backups` and `tunnels` for the source's paths. The
   missing-self-row scan bug is fixed in v0.1.1006; the identity repair is still manual.
 
+## Two people rows for one person
+
+- **A rename keeps the old app key.** `person_name_rename` writes `name_change` on the old app and
+  moves the settings it can merge, so the old key and the new one can both stay live constructs
+  under one `construct_uuid`; `people` is keyed by `app`, so one human held one row per key.
+  `people_link_sync` now collapses the apps sharing a `construct_uuid` to one owner and merges the
+  alias row's references, and `create unique index idx4_people_app` (partial, app keys only) is the
+  backstop against a second row for one app key. `perl scripts/people_dedupe.pl` is the dry run,
+  per app key and per name, with reference counts; `--apply` moves the references, marks the
+  duplicate rows `removed` (never deletes the audit trail) and creates the index. Add
+  `--into <uuid> --name "<name>"` to merge one human's aliases into one row. Rows made by the three
+  bulk sync passes before the app guard (2026-10-21, 2026-10-27) are unreferenced; rows made per
+  ticket login are not, and those references move before the row is removed.
+
 ## A backfill re-stamped server_time
 
 - **A sync band is a server_time range; one bad write can collapse it.** On 2026-11-21 the settings

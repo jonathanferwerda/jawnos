@@ -268,9 +268,12 @@ like($offer_sug->{'title'}, qr/Meet at noon/, 'the offer previews the picked tex
 	local *subs::setting_setter = sub { my ($a) = @_; $store{ ($a->{'app'} || '') . ':' . ($a->{'setting'} || '') } = $a->{'value'}; return 1 };
 	local *subs::accessibility_bridge_call = sub {
 		my ($method, $params) = @_;
-		push @asked, $params->{'package'};
-		my ($snap) = grep { $_->{result}->{snapshot}->{package} eq $params->{'package'} } @snaps;
-		return $snap || { ok => 0 };
+		push @asked, $params->{'package'} if $method eq 'accessibility.snapshots';
+		my @match = grep { $_->{result}->{snapshot}->{package} eq $params->{'package'} } @snaps;
+		return {
+			ok     => 1,
+			result => { found => scalar @match, snapshots => [ map { $_->{'result'}{'snapshot'} } @match ] },
+		};
 	};
 	local *subs::accessibility_suggestions_read = sub { return decode_json(encode_json($payload)) };
 	local *subs::accessibility_suggestions_write = sub { $payload = $_[0]; return 1 };

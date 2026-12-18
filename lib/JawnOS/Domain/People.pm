@@ -961,6 +961,117 @@ sub _self_row_value {
 	return ($row && defined $row->{'value'}) ? "$row->{'value'}" : '';
 }
 
+# --- one person per construct -------------------------------------------------
+# The people table keys a row by app, but a rename keeps the old app key and the
+# new one under the same construct_uuid (both still hold the construct's
+# settings). Keyed by app, that pair became two people for one human. These two
+# helpers are the pure half of the repair, so the sync and the command-line
+# audit agree on which row is the person and which app is an alias of it.
+
+# Canonical app per person construct. The app that already owns a people row
+# wins, so a rerun never moves the identity it just chose; otherwise the name
+# order keeps the choice stable across machines.
+sub people_construct_apps {
+	my ($index, $have) = @_;
+	$index = {} unless ref $index eq 'HASH';
+	$have  = {} unless ref $have eq 'HASH';
+	my @apps = @{ ref $index->{'person_apps'} eq 'ARRAY' ? $index->{'person_apps'} : [] };
+	my @ordered = sort {
+		($have->{$b} ? 1 : 0) <=> ($have->{$a} ? 1 : 0)
+			|| $a cmp $b
+	} grep { defined $_ && length $_ } @apps;
+	my (%canon, %alias);
+	foreach my $app ( @ordered ) {
+		my $uuid = $index->{'apps'}{$app}{'construct_uuid'} // '';
+		next unless length $uuid;
+		if (defined $canon{$uuid}) {
+			$alias{$app} = $canon{$uuid};
+			next;
+		}
+		$canon{$uuid} = $app;
+	}
+	return {
+		person_apps => [ grep { !exists $alias{$_} } @apps ],
+		alias       => \%alias,
+	};
+}
+
+# Duplicate groups a person row can be in: several rows for one app key, and
+# several names that denote one person. Active rows only; the oldest row is the
+# canonical one, the rule _self_identity_fresh already uses.
+sub people_duplicate_groups {
+	my ($rows) = @_;
+	my @active = grep { ref $_ eq 'HASH' && (($_->{'status'} // '') eq 'active') }
+		@{ ref $rows eq 'ARRAY' ? $rows : [] };
+	my (%by_app, %by_name);
+	foreach my $row ( @active ) {
+		my $app = $row->{'app'} // '';
+		push @{ $by_app{$app} }, $row if length $app;
+		my $name = _self_norm($row->{'name'});
+		push @{ $by_name{$name} }, $row if length $name;
+	}
+	my @app_groups;
+	foreach my $app ( sort keys %by_app ) {
+		my @group = sort {
+			(0 + ($a->{'created'} // 0)) <=> (0 + ($b->{'created'} // 0))
+				|| (($a->{'uuid'} // '') cmp ($b->{'uuid'} // ''))
+		} @{ $by_app{$app} };
+		next if scalar @group < 2;
+		push @app_groups, {
+			app        => $app,
+			canonical  => $group[0]->{'uuid'},
+			name       => $group[0]->{'name'},
+			duplicates => [ map { $_->{'uuid'} } @group[1 .. $#group] ],
+		};
+	}
+	my @name_groups;
+	foreach my $name ( sort keys %by_name ) {
+		my @group = @{ $by_name{$name} };
+		next if scalar @group < 2;
+		push @name_groups, {
+			name   => $name,
+			count  => scalar @group,
+			uuids  => [ map { $_->{'uuid'} } @group ],
+			apps   => [ sort grep { length } map { $_->{'app'} // '' } @group ],
+		};
+	}
+	return { app_groups => \@app_groups, name_groups => \@name_groups };
+}
+
+# Move every reference from one person row to another, then mark the first
+# removed rather than deleting it: a uuid that no longer points at an active
+# person is still an audit trail, and people_link_sync uses the same status.
+# Only columns that hold a person uuid are touched - mailbox.person and
+# pen_messages.person hold names, not ids.
+sub people_person_merge {
+	my ($from, $into, $opts) = @_;
+	$opts = {} unless ref $opts eq 'HASH';
+	$from = defined $from && !ref $from ? "$from" : '';
+	$into = defined $into && !ref $into ? "$into" : '';
+	return { ok => 0, error => 'missing_person' } unless length $from && length $into;
+	return { ok => 0, error => 'same_person' } if $from eq $into;
+	my $target = eval { &subs::db_select('people', ['uuid'], { uuid => $into })->hash };
+	return { ok => 0, error => 'no_target' } unless $target;
+	my @refs = (
+		[ 'mailbox',        'contact' ],
+		[ 'pen_messages',   'contact' ],
+		[ 'tickets',        'person_uuid' ],
+		[ 'paired_devices', 'person_uuid' ],
+		[ 'voice_profile',  'person_uuid' ],
+	);
+	my %moved;
+	foreach my $ref ( @refs ) {
+		my ($table, $column) = @{$ref};
+		my $rows = eval {
+			&subs::db_query("update $table set $column = ? where $column = ?", $into, $from)->rows;
+		};
+		$moved{$table} = $rows || 0;
+	}
+	my $now = $opts->{'now'} || &subs::rightNow();
+	eval { &subs::db_update('people', { status => 'removed', server_time => $now }, { uuid => $from }) };
+	return { ok => 1, from => $from, into => $into, moved => \%moved };
+}
+
 # One identity per request: the resolver scans every active people row, and a
 # caller that settles many rows (Health's subject list settles one per person)
 # used to pay that scan per row - over a second on a house with hundreds of

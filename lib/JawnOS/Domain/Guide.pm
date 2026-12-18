@@ -450,7 +450,7 @@ sub guide_resolve_vendor {
 # buckets, and this index is one small query over rows the window needs fresh.
 sub people_index {
 	my $rows = eval {
-		&subs::db_query("select app, device, setting, value, server_time from settings where setting in ('pos','mab','uuid','house_uuid','house_name','house_pubkey','peer_name','peer_construct','peer_profile','web','crest_uuid') or substr(setting,1,3) = 'sc_'")->hashes;
+		&subs::db_query("select app, device, setting, value, server_time from settings where setting in ('pos','mab','uuid','construct_uuid','house_uuid','house_name','house_pubkey','peer_name','peer_construct','peer_profile','web','crest_uuid') or substr(setting,1,3) = 'sc_'")->hashes;
 	} || [];
 	my $current = &subs::device_setter();
 	my %apps;
@@ -460,7 +460,7 @@ sub people_index {
 		my $app = $row->{'app'} // '';
 		next unless length $app;
 		my $setting = $row->{'setting'} // '';
-		$apps{$app} ||= { app => $app, uuids => {}, sc => {}, pos => '', mab => '', house_uuid => '', house_name => '', peer_name => '', web => '', crest_uuid => '' };
+		$apps{$app} ||= { app => $app, uuids => {}, sc => {}, pos => '', mab => '', construct_uuid => '', house_uuid => '', house_name => '', peer_name => '', web => '', crest_uuid => '' };
 		if ($setting eq 'uuid') {
 			my $uuid = $row->{'value'} // '';
 			next unless length $uuid;
@@ -481,6 +481,11 @@ sub people_index {
 			unless ($slot && $slot->{'server_time'} gt $stamp) {
 				$effective{$app}->{$setting}->{$device} = { value => $row->{'value'} // '', server_time => $stamp };
 			}
+		}
+		elsif ($setting eq 'construct_uuid') {
+			# The stable id a rename keeps: two app keys left behind by one
+			# rename share it, so the people table can keep one row for both.
+			$apps{$app}->{'construct_uuid'} = $row->{'value'} // '';
 		}
 		elsif ($setting eq 'house_uuid' || $setting eq 'house_name' || $setting eq 'peer_name' || $setting eq 'web' || $setting eq 'crest_uuid') {
 			# provenance of an imported construct; a local construct has none

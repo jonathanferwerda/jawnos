@@ -495,82 +495,131 @@ sub accessibility_watcher {
 	my $ledger_meta;
 	my $ledger_meta_package = '';
 	my $changed = 0;
+	my (%transcript_state, %transcript_state_key);
 	foreach my $entry ( @apps ) {
 		my $package = $entry->{'package'} || '';
 		my $mode = lc($entry->{'mode'} || 'ledger');
 		next unless $mode eq 'ledger' || $mode eq 'selection' || $mode eq 'transcript';
-		my $snap;
+		my @snaps;
 		if ($is_mobile) {
-			my $got = eval { &subs::accessibility_bridge_call('accessibility.snapshot', { package => $package, mode => $mode }, 5) };
-			next unless ref $got eq 'HASH' && $got->{'ok'} && ref $got->{'result'} eq 'HASH';
-			$snap = $got->{'result'}->{'snapshot'};
+			# A scroll is a sequence of viewports and the app's ring already holds
+			# them. Ask for the sequence; the one-snapshot call stays only as the
+			# fallback for a build that predates the fan-out.
+			my $many = eval {
+				&subs::accessibility_bridge_call('accessibility.snapshots',
+					{ package => $package, mode => $mode, limit => 20 }, 5);
+			};
+			if (ref $many eq 'HASH' && $many->{'ok'} && ref $many->{'result'} eq 'HASH'
+				&& ref $many->{'result'}->{'snapshots'} eq 'ARRAY') {
+				@snaps = grep { ref $_ eq 'HASH' && length($_->{'text'} || '') }
+					@{ $many->{'result'}->{'snapshots'} };
+			}
+			else {
+				my $got = eval { &subs::accessibility_bridge_call('accessibility.snapshot', { package => $package, mode => $mode }, 5) };
+				$snaps[0] = $got->{'result'}->{'snapshot'}
+					if ref $got eq 'HASH' && $got->{'ok'} && ref $got->{'result'} eq 'HASH';
+			}
 		}
 		else {
 			my %lopts = ( app_mode => $mode );
 			$lopts{'package'} = $package if length $package && $package ne 'ca.libro.android';
 			my $linux = eval { &subs::accessibility_linux_snapshot(\%lopts) };
-			next unless ref $linux eq 'HASH' && $linux->{'ok'} && length($linux->{'text'} || '');
-			$snap = {
+			$snaps[0] = {
 				text         => $linux->{'text'},
 				package      => $linux->{'package'} || $package,
 				at           => $linux->{'at'} || 0,
 				label        => $linux->{'label'},
 				window_title => $linux->{'window_title'},
-			};
+			} if ref $linux eq 'HASH' && $linux->{'ok'} && length($linux->{'text'} || '');
 		}
-		next unless ref $snap eq 'HASH' && length($snap->{'text'} || '');
-		my $at = ($snap->{'at'} || 0) + 0;
-		$package = $snap->{'package'} if defined $snap->{'package'} && length $snap->{'package'};
+		next unless @snaps;
+		$package = $snaps[-1]{'package'} if defined $snaps[-1]{'package'} && length $snaps[-1]{'package'};
 		my $last_key = 'last_snapshot_' . &subs::md5_sum($package . '|' . $mode);
 		my $last = eval { &subs::setting_grabber({ app => 'accessibility', setting => $last_key }) };
-		next if defined $last && !ref $last && "$last" eq "$at";
-		eval { &subs::setting_setter({ app => 'accessibility', setting => $last_key, value => $at }) };
-		$changed++;
-		my %base = (
-			package      => $package,
-			text         => $snap->{'text'},
-			snapshot_at  => $at,
-			entry        => $entry,
-			label        => $snap->{'label'},
-			window_title => $snap->{'window_title'},
-		);
-		if ($mode eq 'ledger') {
-			my $res = eval {
-				&accessibility_ledger_check({
-					package     => $package,
-					text        => $snap->{'text'},
-					snapshot_at => $at,
-					no_write    => 1,
-				});
-			};
-			if (ref $res eq 'HASH' && $res->{'ok'}) {
-				push @new_suggestions, @{ $res->{'suggestions'} || [] };
-				$refreshed_ledger{$package} = 1;
-				if (!$ledger_meta) {
-					$ledger_meta = $res;
-					$ledger_meta_package = $package;
+		my $since = (defined $last && !ref $last && $last =~ /^\d+$/) ? $last + 0 : -1;
+		# The ledger and the selection describe the screen as it is now, so they
+		# read the newest frame. The transcript is a sequence and is read oldest
+		# first, which is what makes the diff against the previous viewport line
+		# up with the scroll the person actually made.
+		@snaps = ( $snaps[-1] ) unless $mode eq 'transcript';
+		my $newest = -1;
+		foreach my $snap ( @snaps ) {
+			next unless ref $snap eq 'HASH' && length($snap->{'text'} || '');
+			my $at = ($snap->{'at'} || 0) + 0;
+			next if $at <= $since;
+			$newest = $at if $at > $newest;
+			my %base = (
+				package      => $package,
+				text         => $snap->{'text'},
+				snapshot_at  => $at,
+				entry        => $entry,
+				label        => $snap->{'label'},
+				window_title => $snap->{'window_title'},
+			);
+			if ($mode eq 'ledger') {
+				my $res = eval {
+					&accessibility_ledger_check({
+						package     => $package,
+						text        => $snap->{'text'},
+						snapshot_at => $at,
+						no_write    => 1,
+					});
+				};
+				if (ref $res eq 'HASH' && $res->{'ok'}) {
+					push @new_suggestions, @{ $res->{'suggestions'} || [] };
+					$refreshed_ledger{$package} = 1;
+					if (!$ledger_meta) {
+						$ledger_meta = $res;
+						$ledger_meta_package = $package;
+					}
+				}
+			}
+			elsif ($mode eq 'selection') {
+				my $res = eval { &accessibility_selection_offer(\%base) };
+				if (ref $res eq 'HASH' && $res->{'ok'} && ref $res->{'suggestion'} eq 'HASH') {
+					push @new_suggestions, $res->{'suggestion'};
+					push @replace_ids, $res->{'suggestion'}->{'id'};
+				}
+				elsif (ref $res eq 'HASH' && !$res->{'ok'}) {
+					# an empty selection clears the previous card for this app
+					push @replace_ids, 'sel:' . &subs::md5_sum($package);
+				}
+			}
+			elsif ($mode eq 'transcript') {
+				# carry the buffer across the viewports of one scroll and write it
+				# back once, after the loop
+				my %pass = %base;
+				$pass{'defer_write'} = 1;
+				$pass{'state'} = $transcript_state{$package} if ref $transcript_state{$package} eq 'HASH';
+				my $res = eval { &accessibility_transcript_ingest(\%pass) };
+				if (ref $res eq 'HASH' && $res->{'ok'}) {
+					$transcript_state{$package} = $res->{'state'} if ref $res->{'state'} eq 'HASH';
+					$transcript_state_key{$package} = $res->{'state_key'} if length($res->{'state_key'} || '');
+					if (ref $res->{'suggestion'} eq 'HASH') {
+						push @new_suggestions, $res->{'suggestion'};
+						push @replace_ids, $res->{'suggestion'}->{'id'};
+					}
 				}
 			}
 		}
-		elsif ($mode eq 'selection') {
-			my $res = eval { &accessibility_selection_offer(\%base) };
-			if (ref $res eq 'HASH' && $res->{'ok'} && ref $res->{'suggestion'} eq 'HASH') {
-				push @new_suggestions, $res->{'suggestion'};
-				push @replace_ids, $res->{'suggestion'}->{'id'};
-			}
-			elsif (ref $res eq 'HASH' && !$res->{'ok'}) {
-				# an empty selection clears the previous card for this app
-				push @replace_ids, 'sel:' . &subs::md5_sum($package);
-			}
+		next if $newest < 0;
+		if (ref $transcript_state{$package} eq 'HASH' && length($transcript_state_key{$package} || '')) {
+			my $encoded = eval { encode_json($transcript_state{$package}) };
+			eval { &subs::setting_setter({ app => 'accessibility', setting => $transcript_state_key{$package}, value => $encoded }) }
+				if defined $encoded;
 		}
-		elsif ($mode eq 'transcript') {
-			my $res = eval { &accessibility_transcript_ingest(\%base) };
-			if (ref $res eq 'HASH' && $res->{'ok'} && ref $res->{'suggestion'} eq 'HASH') {
-				push @new_suggestions, $res->{'suggestion'};
-				push @replace_ids, $res->{'suggestion'}->{'id'};
-			}
-		}
+		eval { &subs::setting_setter({ app => 'accessibility', setting => $last_key, value => $newest }) };
+		$changed++;
 	}
+	# One viewport of a scroll is not one card: keep the last card per id (its
+	# transcript is the most complete) in the position the first one took.
+	my (%card_at, @card_order);
+	foreach my $card ( @new_suggestions ) {
+		next unless ref $card eq 'HASH' && length($card->{'id'} || '');
+		push @card_order, $card->{'id'} unless exists $card_at{ $card->{'id'} };
+		$card_at{ $card->{'id'} } = $card;
+	}
+	@new_suggestions = map { $card_at{$_} } @card_order;
 	return 0 unless $changed;
 	my $payload = eval { &subs::accessibility_suggestions_read() } || {};
 	$payload = {} unless ref $payload eq 'HASH';

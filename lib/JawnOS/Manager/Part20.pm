@@ -401,30 +401,38 @@ sub people_citizen {
 # keeps its row, so a mistaken change does not cost the identity behind it.
 sub people_link_sync {
 	my $index = &people_index();
-	my %person = map { $_ => 1 } @{ $index->{'person_apps'} };
 	my %known = map { $_ => 1 } keys %{ $index->{'apps'} };
 	my $now = &subs::rightNow();
 	my $rows = eval { &subs::db_select('people', undef, {})->hashes } || [];
-	my %have;
-	foreach my $person ( @{$rows} ) {
-		my $app = $person->{'app'} // '';
+	my (%have, %app_uuid);
+	# The row each app key owns, oldest first. A sync before the app guard could
+	# leave several rows for one app key; the oldest is the established identity,
+	# the same rule _self_identity_fresh applies to the self.
+	foreach my $row ( sort {
+			(0 + ($a->{'created'} // 0)) <=> (0 + ($b->{'created'} // 0))
+				|| (($a->{'uuid'} // '') cmp ($b->{'uuid'} // ''))
+		} grep { ref $_ eq 'HASH' } @{$rows} ) {
+		my $app = $row->{'app'} // '';
 		next unless length $app;
 		$have{$app} = 1;
-		if ($person{$app}) {
-			unless (($person->{'status'} || '') eq 'active') {
-				&subs::db_update('people', { status => 'active', server_time => $now }, { uuid => $person->{'uuid'} });
-			}
-		}
-		elsif (!$known{$app}) {
-			# every settings row for that app is gone, so the construct was
-			# removed rather than reclassified
-			&subs::db_update('people', { status => 'removed', server_time => $now }, { uuid => $person->{'uuid'} });
-		}
+		next unless (($row->{'status'} || '') eq 'active');
+		$app_uuid{$app} ||= $row->{'uuid'};
 	}
-	foreach my $app ( keys %person ) {
+	# A rename leaves the old app key and the new one under one construct_uuid,
+	# and both still hold the construct's settings. Keyed by app, that pair was
+	# two people for one human; one key owns the construct and the rest are
+	# aliases whose rows merge into it.
+	my $constructs = &subs::people_construct_apps($index, \%have);
+	my @person_apps = @{ $constructs->{'person_apps'} || [] };
+	my %alias = %{ $constructs->{'alias'} || {} };
+	my %person = map { $_ => 1 } @person_apps;
+	# The owner's row is created before any alias is merged, so an alias never
+	# has to wait a cycle for somewhere to move its references.
+	foreach my $app ( @person_apps ) {
 		next if $have{$app};
-		&subs::db_insert('people', {
-			uuid => &subs::random_string_creator(25),
+		my $uuid = &subs::random_string_creator(25);
+		my $made = &subs::db_insert('people', {
+			uuid => $uuid,
 			app => $app,
 			name => &subs::format_name($app),
 			privilege => '',
@@ -432,6 +440,33 @@ sub people_link_sync {
 			created => $now,
 			server_time => $now,
 		});
+		$have{$app} = 1;
+		$app_uuid{$app} = $uuid if $made;
+	}
+	foreach my $row ( @{$rows} ) {
+		next unless ref $row eq 'HASH';
+		my $app = $row->{'app'} // '';
+		next unless length $app;
+		if ($person{$app}) {
+			unless (($row->{'status'} || '') eq 'active') {
+				&subs::db_update('people', { status => 'active', server_time => $now }, { uuid => $row->{'uuid'} });
+			}
+		}
+		elsif ($alias{$app}) {
+			# the construct is this human; its references belong to the owner's row
+			my $into = $app_uuid{ $alias{$app} } // '';
+			my $merged = length $into
+				? eval { &subs::people_person_merge($row->{'uuid'}, $into, { now => $now }) }
+				: undef;
+			next if ref $merged eq 'HASH' && $merged->{'ok'};
+			next unless !$known{$app};
+			&subs::db_update('people', { status => 'removed', server_time => $now }, { uuid => $row->{'uuid'} });
+		}
+		elsif (!$known{$app}) {
+			# every settings row for that app is gone, so the construct was
+			# removed rather than reclassified
+			&subs::db_update('people', { status => 'removed', server_time => $now }, { uuid => $row->{'uuid'} });
+		}
 	}
 	return $index;
 }
