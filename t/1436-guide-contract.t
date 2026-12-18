@@ -72,6 +72,19 @@ my $dir = tempdir(CLEANUP => 1);
 	is($a->{'do'}, 'add_item', 'with its do');
 	is($a->{'params'}{'text'}, 'milk', 'and its params');
 
+	$a = subs::guide_contract_normalize({ verb => 'act', app => 'configure', do => 'open' });
+	is($a->{'action'}, 'open_app', 'act open becomes open_app');
+	is($a->{'app'}, 'configure', 'for the named app');
+
+	$a = subs::guide_contract_normalize({ verb => 'act', app => 'music', do => 'close' });
+	is($a->{'action'}, 'close_app', 'act close becomes close_app');
+
+	$a = subs::guide_contract_normalize({
+		verb => 'act', app => 'music', do => 'play_music', params => { query => 'Friends' },
+	});
+	is($a->{'action'}, 'play_music', 'act play_music becomes the named-media tool');
+	is($a->{'query'}, 'Friends', 'with its query');
+
 	$a = subs::guide_contract_normalize({
 		verb => 'plan',
 		steps => [
@@ -83,6 +96,24 @@ my $dir = tempdir(CLEANUP => 1);
 	is(scalar @{ $a->{'steps'} }, 2, 'with both steps');
 	is($a->{'steps'}[0]{'action'}, 'app', 'and the first step normalized');
 	is($a->{'steps'}[1]{'action'}, 'say', 'and the second');
+
+	my $multi = subs::guide_contract_normalize({
+		verb => 'plan',
+		steps => [
+			{ verb => 'act', app => 'music', do => 'transport', params => { action => 'play' } },
+			{ verb => 'act', app => 'sound', do => 'set_target', params => { volume => '30' } },
+			{ verb => 'act', app => 'music', do => 'fullscreen', params => { value => '1' } },
+		],
+	});
+	is($multi->{'action'}, 'program', 'the play/volume/fullscreen plan becomes a program');
+	is(scalar @{ $multi->{'steps'} }, 3, 'with all three steps');
+	is($multi->{'steps'}[0]{'app'}, 'music', 'the play step keeps music');
+	is($multi->{'steps'}[0]{'do'}, 'transport', 'and its transport do');
+	is($multi->{'steps'}[1]{'app'}, 'sound', 'the volume step keeps sound');
+	is($multi->{'steps'}[1]{'do'}, 'set_target', 'and its set_target do');
+	is($multi->{'steps'}[1]{'params'}{'volume'}, '30', 'with the level');
+	is($multi->{'steps'}[2]{'do'}, 'fullscreen', 'the fullscreen step keeps its do');
+	is($multi->{'steps'}[2]{'params'}{'value'}, '1', 'with the required value');
 
 	my $legacy = { action => 'play_music', query => 'friends' };
 	is_deeply(subs::guide_contract_normalize($legacy), $legacy, 'a legacy action passes through untouched');

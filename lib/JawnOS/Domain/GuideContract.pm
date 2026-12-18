@@ -253,6 +253,23 @@ sub guide_contract_normalize {
 		return { action => 'find', query => $query };
 	}
 	if ($verb eq 'act') {
+		# The three general shapes are not app actions, so they are allowed even
+		# when the APP ACTIONS block does not list them: a window, named media and
+		# the transport are the house's own verbs.
+		if (length $app && $do eq 'open') {
+			return { action => 'open_app', app => $app };
+		}
+		if (length $app && $do eq 'close') {
+			return { action => 'close_app', app => $app };
+		}
+		if ($do eq 'play_music') {
+			my %pm = (action => 'play_music');
+			foreach my $k (qw(query shuffle add machine)) {
+				$pm{$k} = $params->{$k} if exists $params->{$k};
+			}
+			$pm{'query'} = $text if !exists $pm{'query'} && length $text;
+			return \%pm;
+		}
 		return { action => 'ask', text => 'Which action should I use?' }
 			unless length $app && length $do;
 		my %out = (action => 'app', app => $app, do => $do, params => { %{$params} });

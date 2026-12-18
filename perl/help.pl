@@ -7808,6 +7808,9 @@ sub guide_contract_prompt {
   {"verb":"read","kind":"note","text":"..."}    read one record kind: appointment, note, person, place, measure or evaluation
   {"verb":"read","table":"appointments","metric":"count"}  a counted, grouped, averaged or time-ranged question
   {"verb":"act","app":"market","do":"add_item","params":{"text":"milk"}}  change something
+  {"verb":"act","app":"configure","do":"open"}  open an app's window
+  {"verb":"act","app":"music","do":"play_music","params":{"query":"Friends"}}  play named media
+  {"verb":"act","app":"music","do":"close"}  close an app's window
   {"verb":"plan","steps":[ ... ]}                several things in one breath, in the person's order
 TXT
 	my $candidate_block = '';
@@ -7833,7 +7836,7 @@ TXT
 Rules:
 - Use search for a name, a record, a note, a file, an app or a thing you do not already know. It also searches by meaning when the exact words miss; say when it finds nothing.
 - Use read for a known app read action, one record by kind, or a counted, grouped, averaged or time-ranged question (the table/metric shape). Never invent a table or a column.
-- Use act for a change. Use only an app and do that appears in the APP ACTIONS block, and only the parameter names it lists. A write is only proposed until the person confirms it; never say it is done before the result says so.
+- Use act for a change. Use only an app and do that appears in the APP ACTIONS block, and only the parameter names it lists. The general open, close and play_music shapes above are always allowed. A write is only proposed until the person confirms it; never say it is done before the result says so.
 - Use plan when one sentence asks for several things. Each step is one of these objects, in the person's order; a plan with a write is proposed once for the whole list.
 - When a read or act returns an observation that finishes the request, answer with what happened and stop. Do not follow a success with a menu of what you could do.
 - Never invent an app, an action, a parameter, a person, a place or a value. If a required value is missing, ask for that one value.
