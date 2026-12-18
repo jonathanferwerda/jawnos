@@ -207,7 +207,12 @@ and `voice`, and off for the peer rail. A page-agent turn (the Guide attached
 to a form) keeps the old prompt and the old action block; the contract is not
 mixed into it. On voice the device's Voice controls still filter the contract
 shapes and app actions before the prompt is built, and the hard gate still
-checks the normalized action before it runs.
+checks the normalized action before it runs. The voice contract prompt also
+carries a short `VOICE LEGACY VERBS` block for the legacy verbs the contract has
+no shape for but the voice still runs (`remote`, `schedule`, `translate`,
+`translate_page`, `translate_languages`, `show_place`, `open_gallery`,
+`lookup`, `capabilities`, `remember_rule`, `forget_rule`, `close_windows`,
+`handoff`, `where_when`); the same allow-list hides any the device turns off.
 
 ## Retiring the legacy verbs
 
@@ -323,12 +328,15 @@ time. The model is nondeterministic, so a run may miss a row that another run
 gets; the 33-row full count is the one run recorded here, not a guarantee.
 
 The voice surface has its own 33-row replay (`--surface voice`, voice model
-`glm-5.3-flash` with the role primary as fallback): the contract scored **shape
-33/33, action 32/33, full 31/33** (app 22/22, do 17/18, plan 2/2, mean 1,476 ms)
-against the legacy voice prompt's **shape 32/33, action 19/33, full 19/33**
-(mean 2,535 ms). The voice default is on because of that replay; the two
-contract misses were `sound/set_target` instead of `set_volume` and `ask`
-instead of `answer`, both model choices rather than normalization misses.
+`glm-5.3-flash` with the role primary as fallback). Before the voice-only legacy
+block was added it scored **shape 33/33, action 32/33, full 31/33** (mean 1,476
+ms) against the legacy voice prompt's **full 19/33** (mean 2,535 ms); after the
+block, a repeat run scored **full 29/33** (mean 1,741 ms) against **17/33**
+(mean 2,776 ms). The model is nondeterministic, but the margin held in both
+runs; the voice default is on because of that replay. The contract misses were
+model choices (`sound/set_target` instead of `set_volume`, `ask` instead of
+`answer`, and one legacy `capabilities` reply after the block), not
+normalization misses.
 
 ```sh
 perl -Ilib qa/guide-replay/bench.pl --self-test

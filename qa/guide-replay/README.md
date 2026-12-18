@@ -223,7 +223,8 @@ For each row it builds:
 `--surface voice` builds the spoken pairs with the voice suffix both prompts
 carry in `voice_brain`, starts from `voice_assistant` (else the role fallback)
 with the role primary as fallback, and is the replay that put the voice on the
-contract (31/33 full against 19/33 legacy, mean 1,476 ms against 2,535 ms).
+contract (31/33 full against 19/33 legacy before the voice-only legacy block,
+29/33 against 17/33 after it; the model is nondeterministic).
 
 Both prompts carry the same app-action rows, so the difference measured is the
 contract shape against the legacy action list, not missing context. The reply

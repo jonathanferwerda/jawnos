@@ -87,7 +87,8 @@ sub guide_contract_verbs {
 
 # The typed Guide, its window associate and the voice now use the contract by
 # default (the 33-row voice replay scored it 31/33 against 19/33 for the old
-# list). The peer rail keeps its own list. `__president/guide_contract` may
+# list, and 29/33 against 17/33 after the voice-only legacy block). The peer
+# rail keeps its own list. `__president/guide_contract` may
 # force it off (or on) for the whole house; the value is one short word.
 sub guide_contract_enabled {
 	my ($surface) = @_;

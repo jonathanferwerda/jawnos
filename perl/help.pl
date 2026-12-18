@@ -7793,6 +7793,24 @@ sub macro_lines {
 # the help/app-action index, the lexical scope, the learned router and (for a
 # record-shaped question) the record-memory index. The controller appends the
 # APP ACTIONS block for the apps it offers after this returns.
+#
+# Legacy verbs the voice runs itself that the sixteen-verb contract does not
+# shape: remote control, pending schedules, translation, map/gallery, capability
+# lookup, rule/window housekeeping, handoff and where-when. The voice contract
+# prompt lists the ones the device's Voice controls allow in one short block;
+# the typed Guide keeps them out of its model's view.
+our @VOICE_LEGACY_EXTRA = qw(
+	remote schedule translate translate_page translate_languages
+	show_place open_gallery lookup capabilities
+	remember_rule forget_rule close_windows handoff where_when
+);
+my %VOICE_LEGACY_EXTRA_STATIC = (
+	remember_rule => [ '{"action":"remember_rule","match":["lights"],"rule":"turn them down"}',
+		'remember a rule for the person\'s words' ],
+	forget_rule => [ '{"action":"forget_rule","match":"lights"}', 'forget a remembered rule' ],
+	close_windows => [ '{"action":"close_windows","app":"music"}', 'close the named window, or all windows when no app is named' ],
+);
+
 sub guide_contract_prompt {
 	my ($surface, $app, $relation, $match_text, $with_bindings, $allowed) = @_;
 	$surface = 'guide' unless defined $surface && length $surface;
@@ -7971,7 +7989,35 @@ TXT
 			. "- create, update and delete only stage a proposal: tell the person what you staged and ask them to confirm. promote saves the staged appointment and discard drops it; never say an appointment is saved before promote returns. update and delete name the appointment by app; delete also takes which (upcoming or last) or when. undo reverses your last appointment change.\n";
 	$rules .= "- Only the verbs and shapes listed above exist on this turn; ignore any rule that names a verb or shape that is not listed.\n"
 		if $voice_filter;
-	my $prompt = $header . $verbs . "\n" . $plan_example . "\n" . $candidate_block . $rules;
+	my $voice_legacy_block = '';
+	if ($voice_filter) {
+		my %tool = map { ($_->{'name'} // '') => $_ }
+			grep { ref $_ eq 'HASH' && !$_->{'planned'} } @gb::guide_tools;
+		my @extra;
+		foreach my $name ( @VOICE_LEGACY_EXTRA ) {
+			next unless $can->($name);
+			my ($ex, $desc);
+			if ($VOICE_LEGACY_EXTRA_STATIC{$name}) {
+				($ex, $desc) = @{ $VOICE_LEGACY_EXTRA_STATIC{$name} };
+			}
+			elsif ($tool{$name}) {
+				$ex = $tool{$name}->{'example'} || ('{"action":"' . $name . '"}');
+				$desc = $tool{$name}->{'desc'};
+			}
+			next unless defined $ex && length $ex;
+			$desc = defined $desc ? "$desc" : '';
+			$desc =~ s/\s+/ /g;
+			$desc =~ s/^\s+|\s+$//g;
+			$desc = substr($desc, 0, 180) . '...' if length($desc) > 180;
+			my $gap = ' ' x (length($ex) < 46 ? (46 - length($ex)) : 2);
+			push @extra, '  ' . $ex . $gap . $desc;
+		}
+		if (@extra) {
+			$voice_legacy_block = "VOICE LEGACY VERBS - legacy action objects still supported on this device; use these exact shapes (a legacy object has an \"action\" field, not \"verb\"):\n"
+				. join("\n", @extra) . "\n";
+		}
+	}
+	my $prompt = $header . $verbs . "\n" . $plan_example . "\n" . $candidate_block . $voice_legacy_block . $rules;
 	$prompt .= "\n" . $abilities if length $abilities;
 	$prompt .= "\n" . $learned if length $learned;
 	$prompt .= "\n" . &prompt_rules($match_text);

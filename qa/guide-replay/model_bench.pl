@@ -615,7 +615,14 @@ sub build_prompts {
 		local *subs::data_query_prompt_facts = sub { return '' };
 
 		my $with_bindings = ($surface eq 'voice') ? 1 : 0;
-		$contract = help::guide_contract_prompt($surface, $expect_app, 'principal', $q, $with_bindings);
+		my $allowed;
+		if ($surface eq 'voice') {
+			$allowed = {};
+			my $live = eval { help::live_verb_names('voice') } || {};
+			$allowed->{$_} = 1 for grep { defined && length } keys %{$live};
+			$allowed->{$_} = 1 for qw(remember_rule forget_rule close_windows);
+		}
+		$contract = help::guide_contract_prompt($surface, $expect_app, 'principal', $q, $with_bindings, $allowed);
 		foreach my $app ( @{$apps} ) {
 			my $block = help::guide_contract_action_lines($app);
 			$contract .= "\n" . $block if length $block;

@@ -567,6 +567,17 @@ my $dir = tempdir(CLEANUP => 1);
 	unlike($voice_scoped, qr/\{"verb":"create"/, 'nor a record write');
 	unlike($voice_scoped, qr/\{"verb":"read","table"/, 'nor a data read the device does not allow');
 	like($voice_scoped, qr/\{"verb":"read","kind"/, 'while a record read is still offered');
+	my $voice_legacy = help::actions_prompt(
+		{ map { $_ => 1 } qw(say ask find app records remote schedule translate show_place open_gallery capabilities forget_rule close_windows) },
+		0, 'tell the table to play', 1, 'voice', '', 'full', '', 1);
+	like($voice_legacy, qr/VOICE LEGACY VERBS/, 'a voice contract prompt carries the small legacy block');
+	like($voice_legacy, qr/"action":"remote"/, 'naming remote control');
+	like($voice_legacy, qr/"action":"show_place"/, 'naming show_place');
+	like($voice_legacy, qr/"action":"forget_rule"/, 'naming forget_rule');
+	like($voice_legacy, qr/"action":"close_windows"/, 'naming close_windows');
+	unlike($voice_legacy, qr/"action":"generate"/, 'but not a legacy verb the device cannot run');
+	my $voice_nolegacy = help::actions_prompt({ say => 1, ask => 1 }, 0, '', 1, 'voice', '', 'full', '', 1);
+	unlike($voice_nolegacy, qr/VOICE LEGACY VERBS/, 'no legacy block appears when the device offers none of them');
 }
 
 # ---------------------------------------------------------------- the tick guard
