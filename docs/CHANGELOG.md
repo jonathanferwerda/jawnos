@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-18
 
+- v0.1.6411 - master: reload when the reaper module changes
 - v0.1.6410 - gate: isolate the hook tests from the train escapes and pin two accepted findings
 - v0.1.6409 - guide: keep the memory dimension when every vector is reused
 - v0.1.6408 - voice: let the listener's pause read be the turn, with prosody filed behind it

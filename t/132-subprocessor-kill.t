@@ -5,6 +5,8 @@
 #            and a resident job that leaves - or that the reaper has to kill -
 #            is reported to the master, whose only notice of it is that pass,
 #            with a lease that outlasts the slowest job the scheduler runs.
+#            The master's own reload stamp also watches the reaper module, so
+#            a change there reaches the running master.
 
 use strict;
 use warnings;
@@ -340,6 +342,17 @@ sub tracked_record {
 		'nor is the optional model server');
 	ok(!&subs::subprocessor_lost_resident(undef, $tree), 'and no record is no resident');
 	ok(!&subs::subprocessor_lost_resident($record->(), 0), 'with no tree pid nothing is recovered');
+}
+
+# The reaper runs in the master, not the tree, and the master reloads only when
+# its own stamp changes. The stamp used to name ./jawn alone, so a change to
+# the module that kills and reports residents never reached the running master.
+{
+	my $master = read_file(root() . '/jawn');
+	like($master, qr/my \$master_reaper_path = .*?Domain\/Process\.pm/s,
+		'the master names the reaper module it loads');
+	like($master, qr/sub master_stamp \{.*?stat\(\$master_reaper_path\).*?\n\}/s,
+		'and its reload stamp watches that module');
 }
 
 done_testing();

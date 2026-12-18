@@ -420,9 +420,19 @@ if (-l $0) {
 # terminal, so nothing has to supervise us.
 my $master_path = -f $0 ? $0 : './jawn';
 $master_path = abs_path($master_path) || $master_path;
+# The master runs the reaper from JawnOS::Domain::Process, required once when it
+# starts. The stamp used to name only ./jawn, so a change to the module that
+# kills and reports residents never reloaded the master that runs it. Include
+# the module's stat too: a reaper change now re-execs the master, and the new
+# incarnation re-requires the new module.
+my $master_reaper_path = $master_path =~ m{^(.*)/[^/]+$}
+	? $1 . '/lib/JawnOS/Domain/Process.pm'
+	: 'lib/JawnOS/Domain/Process.pm';
 sub master_stamp {
 	my @s = stat($master_path);
-	return @s ? ($s[9] . ':' . $s[7]) : '';
+	my $stamp = @s ? ($s[9] . ':' . $s[7]) : '';
+	my @r = stat($master_reaper_path);
+	return $stamp . ( @r ? (':reaper:' . $r[9] . ':' . $r[7]) : ':reaper:-' );
 }
 my $master_stamp = &master_stamp();
 # When a changed master last failed to verify. The stamp is deliberately NOT
