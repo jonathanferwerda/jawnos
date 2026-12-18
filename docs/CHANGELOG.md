@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-18
 
+- v0.1.6401 - utility: report a resident the reaper kills so the tree recovers
 - v0.1.6400 - keyboard: lay the special characters out like the stock phone pages
 - v0.1.6399 - windows: let a travel land before the visibility sweep judges the stack
 - v0.1.6398 - guide: default record memory to the hub's granite model

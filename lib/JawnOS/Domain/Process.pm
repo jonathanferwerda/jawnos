@@ -598,10 +598,10 @@ sub subprocessor_reap {
 		return kill($signal, $target);
 	};
 	my $on_expire = $opt{'on_expire'} || sub { };
-	# Told about every record this pass forgets because its process is gone. A
-	# child that left without a stop record is indistinguishable from one that
-	# crashed, and for a resident (the scheduler, a server) that is the only
-	# notice the master ever gets.
+	# Told about every record this pass forgets because its process is gone or
+	# because the reaper had to kill it. A child that left without a stop record
+	# is indistinguishable from one that crashed, and for a resident (the
+	# scheduler, a server) that is the only notice the master ever gets.
 	my $on_lost = $opt{'on_lost'} || sub { };
 
 	# The signal target: the wrapper's own group when it is the leader, else the
@@ -777,6 +777,12 @@ sub subprocessor_reap {
 		$report->{'killed'}++;
 		$on_expire->($record, 'grace over; sent KILL');
 		$kill->('KILL', $target_for->($record));
+		# This pass forgets the record. A resident TERMed here is a tree that has
+		# quietly lost a permanent part of itself, so the master must hear the same
+		# lost-resident report it gets for a crash; otherwise a scheduler whose
+		# lease ran out mid-job dies silently and the house loses sync, relay and
+		# alarms until a person restarts it.
+		$on_lost->($record);
 		my $parent = $record->{'parent'};
 		if (defined $parent && ref $tracked->{$parent} eq 'HASH'
 			&& ref $tracked->{$parent}->{'subprocesses'} eq 'HASH') {

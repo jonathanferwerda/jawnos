@@ -2,9 +2,9 @@
 # covers:    a run_p child killed before it reports is named as a killed process,
 #            not as a JSON error; the reaper starts a deferred job's warranty
 #            on the pass that first sees a live pid, not on the pass of the ask;
-#            and a resident job that leaves is reported to the master, whose
-#            only notice of it is that pass, with a lease that outlasts the
-#            slowest job the scheduler runs.
+#            and a resident job that leaves - or that the reaper has to kill -
+#            is reported to the master, whose only notice of it is that pass,
+#            with a lease that outlasts the slowest job the scheduler runs.
 
 use strict;
 use warnings;
@@ -265,6 +265,37 @@ sub tracked_record {
 		on_lost => sub { push @lost, $_[0] });
 	is(scalar @lost, 1, 'a lost one-shot is reported too, for the master to judge');
 	is(&subs::subprocessor_resident($lost[0]->{'name'}), 0, 'and it is not a resident');
+}
+
+# The reaper can also be the one that ends a resident: a lease that ran out
+# mid-job is TERMed, then KILLed. That pass forgets the record, so it has to
+# be the same lost-resident report as a crash; otherwise the scheduler's death
+# is silent and the tree never recovers.
+{
+	my @lost;
+	my @kills;
+	my $tracked = tracked_record(
+		name => 'utility functions', pid => 90030,
+		heartbeat_at => $NOW - 25 * 60 * 1000,
+		heartbeat_lease => 20 * 60 * 1000,
+		heartbeat_spec => '20m');
+	my $expire = &subs::subprocessor_reap($tracked,
+		now => $NOW, alive => sub { 1 }, kill => sub { push @kills, [@_] },
+		starttime => sub { '777' }, descendants => sub { [] },
+		on_lost => sub { push @lost, $_[0] });
+	is($expire->{'expired'}, 1, 'a resident whose lease ran out is expired');
+	is(scalar @lost, 0, 'and not yet forgotten');
+	is_deeply([ map { $_->[0] } @kills ], [ 'TERM' ], 'with one TERM');
+
+	my $forget = &subs::subprocessor_reap($tracked,
+		now => $NOW + 10_000, alive => sub { 1 }, kill => sub { push @kills, [@_] },
+		starttime => sub { '777' }, descendants => sub { [] },
+		on_lost => sub { push @lost, $_[0] });
+	is($forget->{'killed'}, 1, 'the grace passes and it is KILLed');
+	is_deeply([ map { $_->[0] } @kills ], [ 'TERM', 'KILL' ], 'TERM, then KILL');
+	is(scalar @lost, 1, 'and the master is told the resident is gone');
+	ok(&subs::subprocessor_resident($lost[0]->{'name'}), 'so it can recover the tree');
+	ok(&subs::subprocessor_lost_resident($lost[0], 100), 'the parent is this tree');
 }
 
 # The scheduler runs each job to completion on its own loop, so its lease has to
