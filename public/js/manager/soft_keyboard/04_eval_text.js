@@ -160,6 +160,7 @@ function softKbPress(b) {
 	if (b.attr('data-kb_action') == 'vault_save_commit') { softKbVaultSaveCommit(); return; }
 	if (b.attr('data-kb_vault_fill') != null) { softKbVaultFillOne(b.attr('data-kb_vault_fill')); return; }
 	if (b.attr('data-kb_vault_forget') != null) { softKbVaultForget(b.attr('data-kb_vault_forget'), b); return; }
+	if (b.attr('data-kb_action') == 'sym_page') { softKbSymPageToggle(); return; }
 	if (b.attr('data-kb_mode')) { softKbModeSet(b.attr('data-kb_mode')); return; }
 	if (b.attr('data-kb_layout')) { softKbLayoutSet(b.attr('data-kb_layout')); return; }
 	if (b.attr('data-kb_action') == 'layouts') { softKbLayoutsToggle(); return; }

@@ -10,7 +10,7 @@
 // The JawnOS on-screen keyboard.
 //
 // One dock serves every editable field in the manager: letters, a calculator for
-// number fields, and a page of special characters. It suppresses the platform
+// number fields, and two pages of special characters. It suppresses the platform
 // keyboard with inputmode="none", so the viewport never changes shape. On a phone
 // it is the default; a desk keeps its hardware keyboard, so the dock stays closed
 // there (a real key press proves the keyboard) and the unit conversions ride

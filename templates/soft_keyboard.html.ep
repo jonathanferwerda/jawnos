@@ -1,6 +1,6 @@
 <% use Mojo::JSON qw/encode_json/; %>
 <%# The JawnOS on-screen keyboard. One dock serves every editable field in the
-    house: letters, a calculator for numbers, and a page of special characters.
+    house: letters, a calculator for numbers, and two pages of special characters.
     It is placed by soft_keyboard.js - inside the Chat composer, inside the
     window being typed in, or fixed at the foot of the page - so the system
     keyboard never has to reshape the page. %>
@@ -59,18 +59,27 @@
 	my ($unit) = grep { exists $kb{$_} } @{ $kb_pref{$t} || [] };
 	push @kb_types, { key => $t, unit => $unit } if $unit;
 } %>
-<%# ordinary punctuation first: a phone keyboard's 123 layer is where a
-    comma and a full stop live, and they were missing from this page %>
-<% my @punctuation = (
-	',','.','?','!',"'",'"',':',';','-','_','@','#','&','*','+','/','\\',
-	'(',')','[',']','{','}','<','>','=','~','^','|','`',
+<%# The special characters are two pages, laid out the way the phone keyboards
+    people already know split them (Gboard, iOS, Samsung): page one is the
+    punctuation and the everyday symbols, page two the rest - currency, maths,
+    arrows, marks and fractions. Both pages carry six rows so the dock keeps its
+    height when the person flips between them, and nine keys a row so a finger
+    finds a character where that keyboard puts it. %>
+<% my @symbols_page1 = (
+	[ '[',']','{','}','#','%','^','*','+' ],
+	[ '=','_','\\','|','~','<','>','€','£' ],
+	[ '.',',','?','!',"'",'"','-',':',';' ],
+	[ '/','(',')','&','@','$','¥','•','°' ],
+	[ '§','¶','†','‡','«','»','“','”','‘' ],
+	[ '’','¡','¿','·','…','`','—','–' ],
 ); %>
-<% my @symbols = (
-	'€','£','¥','₹','₽','₿','¢','$',
-	'±','×','÷','−','≠','≈','≤','≥','∞','π','√','∑','∏','∆','∂','∫','°','%','‰',
-	'—','–','…','•','·','§','¶','†','‡','«','»','“','”','‘','’','¡','¿',
-	'←','→','↑','↓','↔','⇒','⇐','⇔',
-	'©','®','™','✓','✗','★','☆','♥','♦','♣','♠','♪','☀','☾','♀','♂','½','¼','¾','⅓','⅔',
+<% my @symbols_page2 = (
+	[ '±','×','÷','−','≠','≈','≤','≥','∞' ],
+	[ 'π','√','∑','∏','∆','∂','∫','‰','₹' ],
+	[ '₽','₿','¢','©','®','™','✓','✗','★' ],
+	[ '☆','♥','♦','♣','♠','♪','☀','☾','♀' ],
+	[ '♂','½','¼','¾','⅓','⅔','←','→' ],
+	[ '↑','↓','↔','⇒','⇐','⇔' ],
 ); %>
 <%# The service the keyboard's transcription role resolves to. The app's own
     recogniser is named android:oem; the page uses the concrete value (not the
@@ -189,14 +198,25 @@
 	</div>
 
 	<div class="soft_kb_panel" data-kb_panel="symbols" hidden>
-		<div class="soft_kb_symbols">
-			<% foreach my $c ( @punctuation ) { %><button type="button" class="soft_kb_sym" data-kb_char="<%= $c %>"><%= $c %></button><% } %>
-			<% foreach my $c ( @symbols ) { %><button type="button" class="soft_kb_sym" data-kb_char="<%= $c %>"><%= $c %></button><% } %>
-		</div>
+		<% my $symbols_page = sub {
+			my $rows = shift;
+			my $html = '';
+			foreach my $row ( @{ $rows } ) {
+				$html .= '<div class="soft_kb_row">'
+					. join( '', map { '<button type="button" class="soft_kb_sym" data-kb_char="' . &subs::xml_escape($_) . '">' . &subs::xml_escape($_) . '</button>' } @{ $row } )
+					. '</div>';
+			}
+			return $html;
+		}; %>
+		<div class="soft_kb_symbols" data-kb_sym_page="1"><%== $symbols_page->(\@symbols_page1) %></div>
+		<div class="soft_kb_symbols" data-kb_sym_page="2" hidden><%== $symbols_page->(\@symbols_page2) %></div>
 		<div class="soft_kb_row">
 			<button type="button" class="soft_kb_key soft_kb_mod" data-kb_mode="letters">abc</button>
 			<button type="button" class="soft_kb_key soft_kb_mod" data-kb_mode="calc">123</button>
-			<button type="button" class="soft_kb_key soft_kb_space" data-kb_action="close" aria-label="<%= &subs::ui('Hide keyboard') %>">⌄</button>
+			<button type="button" class="soft_kb_key soft_kb_sym_page_key" data-kb_action="sym_page" aria-label="<%= &subs::ui('More special characters') %>">1/2</button>
+			<button type="button" class="soft_kb_key soft_kb_space" data-kb_key="space" aria-label="<%= &subs::ui('Space') %>"><%= &subs::lang('chat.space') %></button>
+			<button type="button" class="soft_kb_key soft_kb_mod" data-kb_key="backspace" aria-label="<%= &subs::ui('Backspace') %>">⌫</button>
+			<button type="button" class="soft_kb_key soft_kb_mod" data-kb_action="close" aria-label="<%= &subs::ui('Hide keyboard') %>">⌄</button>
 		</div>
 	</div>
 </div>

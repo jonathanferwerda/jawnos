@@ -81,15 +81,43 @@ function softKbTitleUpdate() {
 	dock.find('.soft_kb_title').text(title);
 }
 
+// The special characters panel is two pages, split the way the phone keyboards
+// this dock follows do it (Gboard, iOS, Samsung): page one is punctuation and
+// the everyday symbols, page two the rest - currency, maths, arrows and marks.
+// The panel's 1/2 key flips them, and #+= always lands on page one, the page a
+// thumb knows by heart, rather than wherever the last visit left off.
+var jawnSoftSymPage = 1;
+
+function softKbSymPageShow(page) {
+	jawnSoftSymPage = (String(page) == '2') ? 2 : 1;
+	var dock = $('#jawn_soft_keyboard');
+	dock.find('.soft_kb_symbols').each(function () {
+		$(this).prop('hidden', String($(this).attr('data-kb_sym_page')) != String(jawnSoftSymPage));
+	});
+	// the key prints the page it is on, the way Samsung's does, and its label
+	// names where the next press goes
+	dock.find('.soft_kb_sym_page_key')
+		.text(jawnSoftSymPage == 2 ? '2/2' : '1/2')
+		.attr('aria-label', softKbLabel(jawnSoftSymPage == 2 ? 'First special characters' : 'More special characters'));
+}
+
+function softKbSymPageToggle() {
+	softKbMagnifyHide();
+	softKbSymPageShow(jawnSoftSymPage == 2 ? 1 : 2);
+	softKbReserve();
+}
+
 function softKbModeSet(mode) {
 	softKbMagnifyHide();
 	if (jawnSoftNumeric && mode == 'letters') { mode = 'calc'; }
+	if (mode == 'symbols' && jawnSoftMode != 'symbols') { jawnSoftSymPage = 1; }
 	jawnSoftMode = mode;
 	var dock = $('#jawn_soft_keyboard');
 	dock.toggleClass('soft_kb_calc', mode == 'calc');
 	dock.find('.soft_kb_mode').removeClass('active').filter('[data-kb_mode="' + mode + '"]').addClass('active');
 	dock.find('.soft_kb_panel').prop('hidden', true).filter('[data-kb_panel="' + mode + '"]').prop('hidden', false);
 	dock.find('.soft_kb_mode[data-kb_mode="letters"]').prop('hidden', jawnSoftNumeric);
+	if (mode == 'symbols') { softKbSymPageShow(jawnSoftSymPage); }
 	if (mode == 'letters') { softKbLayoutRender(); }
 	if (!jawnSoftListening) { softKbTitleUpdate(); }
 	if (mode == 'calc') { softKbCalcRender(); softKbHistoryRender(); }
