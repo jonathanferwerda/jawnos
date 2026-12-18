@@ -100,11 +100,17 @@ path, now keeping `voice_brain`, `intent`, `draft`, `cache`, `data`, `feel` and
 (the request timer's stage breakdown by front door and route), quality (verdict,
 outcome state including `asked`, `discarded`, `handoff` and a blank `missing`,
 and action_ok), `== COMPLETION` (the completion/loop audit folded from
-`guide_completion_audit.pl` on the same run), what people ask (topics, verbs,
+`guide_completion_audit.pl` on the same run), `== PERSONA` (the persona audit
+folded from `persona_audit.pl` on the same run: turns, rated, liked, rate,
+handoffs, persona name and active version, drift lines and dependency-phrase
+neediness), `== LEGACY` (the retired-verb audit folded from
+`guide_legacy_audit.pl`: retired verbs, total counted and any non-zero verb
+count), what people ask (topics, verbs,
 the per-app `apps` breakdown, repeats), the misses (`verify_miss` count
 too), `== MEMORY / RECALL` (bare pronoun misses, explicit recall success,
 choice rescues and their trend), the learned-signal rule candidates, and a
-`== RELATED AUDITS` list of companion read-only commands. It now tallies
+`== RELATED AUDITS` list of companion read-only commands (`guide_test.pl
+--strict`, `data_plan_audit.pl --days N`, `qa/guide-replay/bench.pl --ledger`). It now tallies
 `verified` and `unverified`
 outcomes beside the other outcome states, so a write the executor read back is
 visible even without a thumbs-up. Its cache line counts a turn that checked the

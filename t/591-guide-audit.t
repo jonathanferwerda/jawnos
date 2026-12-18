@@ -20,14 +20,20 @@
 #           when the caller passes its map, and the raw device when it does not.
 #           An injected completion fixture prints the folded == COMPLETION block
 #           (nine-flag summary and findings) and an unavailable one prints its
-#           error line. The taxonomy fixture covers the voice_brain/intent/draft/
+#           error line. Injected persona and legacy fixtures print the folded
+#           == PERSONA and == LEGACY blocks (rate, drift, neediness, persona
+#           name/active version, surface lines, retired verbs and non-zero
+#           counts, and the zero-count case) and unavailable ones print their
+#           error lines; the JSON carries both additively with no answer text.
+#           The taxonomy fixture covers the voice_brain/intent/draft/
 #           cache/data/feel paths, the embedded surface, blank outcomes as
 #           missing, asked/discarded/handoff outcomes, misses.verify_miss, the
 #           asks.apps breakdown with failures, and choice_rescue.total 0 instead
 #           of null. The human report also ends with the RELATED AUDITS commands,
-#           --help names the completion block and companion audits, and --db
-#           drives the CLI and its sibling completion audit against a throwaway
-#           SQLite store without touching the house database.
+#           --help names the completion, persona and legacy blocks and companion
+#           audits, and --db drives the CLI and its sibling completion, persona
+#           and legacy audits against a throwaway SQLite store without touching
+#           the house database.
 
 use strict;
 use warnings;
@@ -289,10 +295,10 @@ like($report_text, qr/^    error: no such command 'message'$/m,
 	'the miss list names the error under its question');
 like($report_text, qr/^== RELATED AUDITS$/m,
 	'the report ends with a related-audits section');
-like($report_text, qr/^\s+perl scripts\/persona_audit\.pl --days 7$/m,
-	'pointing at the persona audit with the same window');
-like($report_text, qr/^\s+perl scripts\/guide_legacy_audit\.pl$/m,
-	'and the legacy audit');
+unlike($report_text, qr/^\s+perl scripts\/persona_audit\.pl/m,
+	'the persona audit is a folded block, not a pointer');
+unlike($report_text, qr/^\s+perl scripts\/guide_legacy_audit\.pl/m,
+	'and the legacy audit is a folded block too');
 like($report_text, qr/^\s+perl scripts\/guide_test\.pl --strict$/m,
 	'and the verify-coverage audit');
 like($report_text, qr/^\s+perl scripts\/data_plan_audit\.pl --days 7$/m,
@@ -425,6 +431,96 @@ my $unavailable_text = '';
 like($unavailable_text,
 	qr/^completion audit unavailable: the completion audit could not start$/m,
 	'an unavailable completion audit prints its reason');
+
+# --------------------------------------------------------------- persona and legacy blocks
+my $persona_fixture = {
+	ok => 1, days => 7, turns => 4, rated => 3, liked => 2, rate => 67, handoffs => 1,
+	persona => { name => 'Jawn', active_version => 3 },
+	surfaces => [
+		{ surface => 'guide', turns => 3, landed => 2, rated => 3, liked => 2, rate => 67 },
+		{ surface => 'voice', turns => 1, landed => 1, rated => 0, liked => 0, rate => 0 },
+		{ surface => 'peer', turns => 1, landed => 0, rated => 0, liked => 0, rate => 0 },
+	],
+	drift => [ { surface => 'voice', rated => 4, rate => 25 } ],
+	neediness => {
+		hits => 2,
+		by_phrase => { 'i missed you' => 1, "please don't go" => 1 },
+		turns => [ { surface => 'voice', at => $at->(1), phrases => [ 'i missed you' ] } ],
+	},
+};
+my $legacy_fixture = {
+	ok => 1, device => 'computer',
+	retired => [ qw(say find app) ],
+	map => { say => 'answer', find => 'search', app => 'act' },
+	counts => { say => 3, find => 0, app => 2 },
+	total => 5,
+};
+my $with_blocks = guide_audit_report(\@rows, $now,
+	days => 7, limit => 10, persona => $persona_fixture, legacy => $legacy_fixture);
+my $blocks_json = decode_json(encode_json($with_blocks));
+ok(!exists $report->{'persona'}, 'a report with no persona supplied omits the key');
+ok(!exists $report->{'legacy'}, 'a report with no legacy supplied omits the key');
+is($blocks_json->{'persona'}{'ok'}, 1, 'an injected persona audit rides in JSON');
+is($blocks_json->{'persona'}{'rate'}, 67, 'with its rate');
+is($blocks_json->{'persona'}{'persona'}{'active_version'}, 3, 'active version');
+is($blocks_json->{'persona'}{'neediness'}{'hits'}, 2, 'neediness count');
+is($blocks_json->{'persona'}{'drift'}[0]{'surface'}, 'voice', 'and drift block');
+is($blocks_json->{'legacy'}{'ok'}, 1, 'an injected legacy audit rides in JSON');
+is($blocks_json->{'legacy'}{'total'}, 5, 'with its total counted');
+is($blocks_json->{'legacy'}{'counts'}{'say'}, 3, 'and its non-zero count');
+my $blocks_text = '';
+{
+	local *STDOUT;
+	open(STDOUT, '>', \$blocks_text) or die "capture stdout: $!";
+	guide_audit_print($with_blocks);
+}
+like($blocks_text, qr/^== PERSONA$/m, 'the human report has a persona block');
+like($blocks_text,
+	qr/^turns: 4\s+rated: 3\s+liked: 2\s+rate: 67%\s+handoffs: 1$/m,
+	'printing turns, rated, liked, rate and handoffs');
+like($blocks_text, qr/^persona: Jawn\s+active v3$/m, 'the persona name and active version');
+like($blocks_text, qr/^surface guide: turns 3, landed 2, rated 3, liked 2, 67%$/m,
+	'and a surface line');
+unlike($blocks_text, qr/^surface peer:/m, 'with the surface list kept compact to two lines');
+like($blocks_text, qr/^drift: voice 25% of 4 rated$/m, 'the drift line');
+like($blocks_text,
+	qr/^neediness: 2 turn\(s\) carry a dependency phrase \(i missed you x1, please don't go x1\)$/m,
+	'and the neediness hits with each phrase counted');
+like($blocks_text, qr/^== LEGACY$/m, 'the human report has a legacy block');
+like($blocks_text, qr/^retired verbs: 3\s+total counted: 5$/m,
+	'printing the retired verb count and total counted');
+like($blocks_text, qr/^  say -> answer: 3$/m, 'and each non-zero verb with its count');
+like($blocks_text, qr/^  app -> act: 2$/m, 'including the second non-zero verb');
+unlike($blocks_text, qr/^  find/m, 'leaving a zero-count verb out');
+my $zero_legacy = guide_audit_report(\@rows, $now, days => 7,
+	legacy => { ok => 1, device => 'computer', retired => [ qw(say find) ],
+		map => { say => 'answer', find => 'search' }, counts => {}, total => 0 });
+my $zero_legacy_text = '';
+{
+	local *STDOUT;
+	open(STDOUT, '>', \$zero_legacy_text) or die "capture stdout: $!";
+	guide_audit_print($zero_legacy);
+}
+like($zero_legacy_text, qr/^retired verbs: 2\s+total counted: 0$/m,
+	'a zero total prints the counts');
+like($zero_legacy_text, qr/^none counted$/m, 'and says none counted');
+my $unavailable_blocks = guide_audit_report(\@rows, $now, days => 7,
+	persona => { ok => 0, error => 'the persona audit could not start' },
+	legacy => { ok => 0, error => 'the legacy audit returned invalid JSON' });
+my $unavailable_blocks_text = '';
+{
+	local *STDOUT;
+	open(STDOUT, '>', \$unavailable_blocks_text) or die "capture stdout: $!";
+	guide_audit_print($unavailable_blocks);
+}
+like($unavailable_blocks_text,
+	qr/^persona audit unavailable: the persona audit could not start$/m,
+	'an unavailable persona audit prints its reason');
+like($unavailable_blocks_text,
+	qr/^legacy audit unavailable: the legacy audit returned invalid JSON$/m,
+	'an unavailable legacy audit prints its reason');
+unlike(encode_json($with_blocks), qr/SECRETANSWER/,
+	'no answer text reaches the persona or legacy blocks');
 
 # --------------------------------------------------------------- taxonomy and app cuts
 my @tax_rows = (
@@ -568,7 +664,7 @@ is($voice_report->{'volume'}{'cache_hit'}{'hits'}, 1, 'and the hit is the one hi
 # --------------------------------------------------------------- --db throwaway store
 SKIP: {
 	eval { require DBI; require DBD::SQLite; 1 }
-		or skip 'DBI/DBD::SQLite is not installed', 8;
+		or skip 'DBI/DBD::SQLite is not installed', 14;
 	my $dir = tempdir('guide-audit-db-XXXXXX', TMPDIR => 1, CLEANUP => 1);
 	my $db_path = "$dir/guide.db";
 	my $dbh = DBI->connect("dbi:SQLite:dbname=$db_path", '', '',
@@ -617,6 +713,12 @@ SKIP: {
 	is($decoded->{'completion'}{'ok'}, 1, 'carrying the sibling completion audit');
 	is($decoded->{'completion'}{'summary'}{'no_terminal'}, 1, 'with its summary folded in');
 	is($decoded->{'completion'}{'summary'}{'pronoun_failed'}, 1, 'including the pronoun flag');
+	is($decoded->{'persona'}{'ok'}, 1, 'carrying the sibling persona audit');
+	is($decoded->{'persona'}{'turns'}, 2, 'reading the same throwaway turn ledger');
+	is($decoded->{'persona'}{'persona'}{'name'}, 'Jawn', 'and keeping the default persona when the table is absent');
+	is($decoded->{'legacy'}{'ok'}, 1, 'carrying the sibling legacy audit');
+	is($decoded->{'legacy'}{'total'}, 0, 'reading the same throwaway counter');
+	ok(scalar @{ $decoded->{'legacy'}{'retired'} || [] } > 0, 'with its retired verb list');
 	my $app_entry = ($decoded->{'asks'}{'apps'} || [])->[0] || {};
 	is($app_entry->{'app'}, 'music', 'the app breakdown sees action_app');
 	is($app_entry->{'n'}, 2, 'and counts the two actions');
@@ -664,11 +766,11 @@ like($help, qr/--db PATH/, 'the help lists the database option');
 like($help, qr/--json/, 'the help lists the JSON option');
 like($help, qr/Pen/, 'the help names the Pen answer cache it also reads');
 like($help, qr/COMPLETION/, 'the help names the completion block');
+like($help, qr/PERSONA/, 'the help names the persona block');
+like($help, qr/LEGACY/, 'and the legacy block');
 like($help, qr/GUIDE TIMING/, 'and the guide-timing block');
 like($help, qr/MEMORY \/ RECALL/, 'and the memory/recall block');
 like($help, qr/RELATED AUDITS/, 'and the related-audits section');
-like($help, qr/persona_audit\.pl/, 'naming the persona audit');
-like($help, qr/guide_legacy_audit\.pl/, 'the legacy audit');
 like($help, qr/guide_test\.pl --strict/, 'the verify-coverage audit');
 like($help, qr/data_plan_audit\.pl/, 'the data-plan audit');
 like($help, qr/qa\/guide-replay\/bench\.pl --ledger/, 'and the replay bench');

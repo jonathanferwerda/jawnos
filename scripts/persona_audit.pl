@@ -1,7 +1,7 @@
 #!/usr/bin/perl
 # persona_audit.pl - how the House character is doing, from the existing ledger.
 #
-#   perl scripts/persona_audit.pl [--days N] [--json] [--help]
+#   perl scripts/persona_audit.pl [--days N] [--db PATH] [--json] [--help]
 #
 # Prints the persona's turn volume and quality by surface (landed, rated,
 # liked, latency, model), the version history with who wrote and promoted each
@@ -14,6 +14,8 @@
 use strict;
 use warnings;
 use FindBin;
+use lib "$FindBin::Bin/../lib";
+use File::Spec ();
 require Mojo::JSON;
 
 # A number from a stored text column, or undef.
@@ -264,22 +266,33 @@ sub _persona_audit_print {
 
 sub main {
 	my @argv = @_;
-	my $help = grep { $_ eq '--help' || $_ eq '-h' } @argv;
-	my $json = grep { $_ eq '--json' } @argv;
-	my ($days) = map { /^--days=(\d+)$/ ? $1 : () } @argv;
-	for my $i (0 .. $#argv) {
-		if ($argv[$i] eq '--days' && defined $argv[$i + 1] && $argv[$i + 1] =~ /^\d+$/) {
-			$days = $argv[$i + 1];
+	my ($help, $json, $days, $db_opt) = (0, 0, undef, '');
+	my ($days_eq) = map { /^--days=(\d+)$/ ? $1 : () } @argv;
+	$days = $days_eq if defined $days_eq;
+	for (my $i = 0; $i < @argv; $i++) {
+		my $arg = $argv[$i];
+		if ($arg eq '--days' && defined $argv[$i + 1] && $argv[$i + 1] =~ /^\d+$/) {
+			$days = $argv[++$i];
 		}
+		elsif ($arg eq '--db') {
+			unless (defined $argv[$i + 1] && length $argv[$i + 1]) {
+				print STDERR "persona audit: --db needs a path\n";
+				return 2;
+			}
+			$db_opt = $argv[++$i];
+		}
+		elsif ($arg eq '--json') { $json = 1 }
+		elsif ($arg eq '--help' || $arg eq '-h') { $help = 1 }
 	}
 	$days = 7 unless defined $days && $days > 0;
 	if ($help) {
 		print <<'USAGE';
 persona_audit.pl - how the House character is doing, read-only
 
-  perl scripts/persona_audit.pl [--days N] [--json]
+  perl scripts/persona_audit.pl [--days N] [--db PATH] [--json]
 
   --days N    how many days back to report (default 7)
+  --db PATH   database to read (default the house's own database)
   --json      print the same report as one JSON object
   --help      this text
 
@@ -292,10 +305,53 @@ USAGE
 		return 0;
 	}
 
+	# A --db path is resolved against the caller before the chdir, so a relative
+	# throwaway store names the file the caller meant.
+	my $db_override = length $db_opt ? File::Spec->rel2abs($db_opt) : '';
 	chdir "$FindBin::Bin/.." or die "cannot find the jawnos root: $!";
-	require './perl/subroutines.pl';
 
-	my $now = &subs::rightNow();
+	my $now;
+	if (length $db_override) {
+		unless (-e $db_override) {
+			print STDERR "persona audit: no database at $db_override - run this from the house's own tree\n";
+			return 2;
+		}
+		# A named --db is a throwaway or another tree's file: open it read-only
+		# and skip the house modules that need config.json. The domain modules
+		# are loaded once, before the grabber override, so a late AUTOLOAD cannot
+		# replace the read-only handle.
+		require Mojo::SQLite;
+		eval {
+			require JawnOS::Domain::Loader;
+			require JawnOS::Domain::TheJawn;
+			require JawnOS::Domain::Key;
+			require JawnOS::Domain::Name;
+			require JawnOS::Domain::Say;
+			1;
+		} or do {
+			my $error = $@ || 'unknown load error';
+			print STDERR "persona audit: could not load the app modules: $error\n";
+			return 2;
+		};
+		my $SQL = Mojo::SQLite->new('sqlite:' . $db_override);
+		my $DB = $SQL->db;
+		unless (eval { $DB->query('PRAGMA query_only = 1'); 1 }) {
+			print STDERR "persona audit: could not open $db_override read-only\n";
+			return 2;
+		}
+		{
+			no warnings 'once';
+			no warnings 'redefine';
+			*subs::database_grabber = sub { return ($DB, $db_override, $SQL) };
+			*subs::database_path = sub { return $db_override };
+		}
+		$now = int(time() * 1000);
+	}
+	else {
+		require './perl/subroutines.pl';
+		$now = &subs::rightNow();
+	}
+
 	my $since = $now - $days * 86400 * 1000;
 	my $rows = eval {
 		&subs::db_query(

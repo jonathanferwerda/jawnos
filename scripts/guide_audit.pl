@@ -721,6 +721,8 @@ sub guide_audit_report {
 	$report->{'database'} = "$opts{'database'}" if defined $opts{'database'} && length $opts{'database'};
 	$report->{'limit'} = $limit;
 	$report->{'completion'} = $opts{'completion'} if ref $opts{'completion'} eq 'HASH';
+	$report->{'persona'} = $opts{'persona'} if ref $opts{'persona'} eq 'HASH';
+	$report->{'legacy'} = $opts{'legacy'} if ref $opts{'legacy'} eq 'HASH';
 	return $report;
 }
 
@@ -857,6 +859,83 @@ sub guide_audit_print {
 		print "completion audit unavailable: $err\n";
 	}
 
+	# The persona audit folded from persona_audit.pl on the same run. It is
+	# additive and answer-free: only counts, persona name/version, drift and
+	# dependency phrases, never the answer text itself.
+	print "\n== PERSONA\n";
+	my $persona = $r->{'persona'};
+	if (ref $persona eq 'HASH' && $persona->{'ok'}) {
+		printf "turns: %d  rated: %d  liked: %d  rate: %d%%  handoffs: %d\n",
+			$persona->{'turns'} // 0, $persona->{'rated'} // 0,
+			$persona->{'liked'} // 0, $persona->{'rate'} // 0,
+			$persona->{'handoffs'} // 0;
+		my $perp = ref $persona->{'persona'} eq 'HASH' ? $persona->{'persona'} : {};
+		my $pname = (defined $perp->{'name'} && length $perp->{'name'}) ? $perp->{'name'} : '(none)';
+		printf "persona: %s  active v%d\n", $pname, $perp->{'active_version'} // 0;
+		my @psurfaces = ref $persona->{'surfaces'} eq 'ARRAY' ? @{ $persona->{'surfaces'} } : ();
+		my $pshown = 0;
+		foreach my $s ( @psurfaces ) {
+			last if $pshown >= 2;
+			printf "surface %s: turns %d, landed %d, rated %d, liked %d, %d%%\n",
+				$s->{'surface'} // '?', $s->{'turns'} // 0, $s->{'landed'} // 0,
+				$s->{'rated'} // 0, $s->{'liked'} // 0, $s->{'rate'} // 0;
+			$pshown++;
+		}
+		my @pdrift = ref $persona->{'drift'} eq 'ARRAY' ? @{ $persona->{'drift'} } : ();
+		foreach my $d ( @pdrift ) {
+			printf "drift: %s %d%% of %d rated\n",
+				$d->{'surface'} // '?', $d->{'rate'} // 0, $d->{'rated'} // 0;
+		}
+		my $needy = ref $persona->{'neediness'} eq 'HASH' ? $persona->{'neediness'} : {};
+		if (($needy->{'hits'} || 0) > 0) {
+			my $by_phrase = ref $needy->{'by_phrase'} eq 'HASH' ? $needy->{'by_phrase'} : {};
+			my @phrases = map { "$_ x$by_phrase->{$_}" } sort keys %{$by_phrase};
+			print 'neediness: ' . ($needy->{'hits'} || 0) . ' turn(s) carry a dependency phrase';
+			print ' (' . join(', ', @phrases) . ')' if @phrases;
+			print "\n";
+		}
+	}
+	else {
+		my $err = (ref $persona eq 'HASH' && defined $persona->{'error'} && length $persona->{'error'})
+			? $persona->{'error'} : 'not run';
+		print "persona audit unavailable: $err\n";
+	}
+
+	# The retired-verb audit folded from guide_legacy_audit.pl on the same run.
+	print "\n== LEGACY\n";
+	my $legacy = $r->{'legacy'};
+	if (ref $legacy eq 'HASH' && $legacy->{'ok'}) {
+		my $retired = ref $legacy->{'retired'} eq 'ARRAY' ? $legacy->{'retired'} : [];
+		my $counts = ref $legacy->{'counts'} eq 'HASH' ? $legacy->{'counts'} : {};
+		my $total = defined $legacy->{'total'} ? $legacy->{'total'} : 0;
+		printf "retired verbs: %d  total counted: %d\n", scalar @{$retired}, $total;
+		if ($total == 0) {
+			print "none counted\n";
+		}
+		else {
+			my (%seen, @nonzero);
+			foreach my $name ( @{$retired}, sort keys %{$counts} ) {
+				next if $seen{$name}++;
+				push @nonzero, $name if ($counts->{$name} || 0) != 0;
+			}
+			if (@nonzero) {
+				my $map = ref $legacy->{'map'} eq 'HASH' ? $legacy->{'map'} : {};
+				foreach my $name ( @nonzero ) {
+					my $to = (defined $map->{$name} && length $map->{$name}) ? $map->{$name} : '';
+					printf "  %s%s: %d\n", $name, (length $to ? " -> $to" : ''), $counts->{$name};
+				}
+			}
+			else {
+				print "none counted\n";
+			}
+		}
+	}
+	else {
+		my $err = (ref $legacy eq 'HASH' && defined $legacy->{'error'} && length $legacy->{'error'})
+			? $legacy->{'error'} : 'not run';
+		print "legacy audit unavailable: $err\n";
+	}
+
 	my $a = $r->{'asks'};
 	print "\n== WHAT PEOPLE ASK\n";
 	my @topics = map { "$_->{'topic'} $_->{'n'}" } @{ $a->{'topics'} };
@@ -950,8 +1029,6 @@ sub guide_audit_print {
 	}
 
 	print "\n== RELATED AUDITS\n";
-	printf "  perl scripts/persona_audit.pl --days %d\n", $r->{'days'} // 7;
-	print "  perl scripts/guide_legacy_audit.pl\n";
 	print "  perl scripts/guide_test.pl --strict\n";
 	printf "  perl scripts/data_plan_audit.pl --days %d\n", $r->{'days'} // 7;
 	print "  qa/guide-replay/bench.pl --ledger\n";
@@ -1013,7 +1090,7 @@ guide_audit.pl - the Guide's turn ledger, measured over the last N days (read-on
   --days N    how many calendar days back to report (default 7)
   --limit N   how many rows each top list shows (default 10)
   --db PATH   database to read (default the house's own database); also passed
-              to the completion audit
+              to the completion, persona and legacy audits
   --json      print the same report as one JSON object
   --help      this text
 
@@ -1027,13 +1104,13 @@ counted), speed (avg/p50/p95,
 by path, fast share), the request timer's stage breakdown by front door and
 route (GUIDE TIMING: whisper, prompt, model, ledger), quality (verdict, outcome,
 action_ok), the completion/loop audit folded from guide_completion_audit.pl
-(COMPLETION), what people ask (topics, verbs, apps, repeated questions), the
+(COMPLETION), the persona audit folded from persona_audit.pl (PERSONA), the
+retired-verb audit folded from guide_legacy_audit.pl (LEGACY), what people ask
+(topics, verbs, apps, repeated questions), the
 misses, a memory/recall check (MEMORY / RECALL: bare pronoun misses, explicit
 recall success, choice rescues and their trend), a semantic-pressure verdict, the
 rule candidates the ledger is ready to teach, and a RELATED AUDITS list naming
 the companion read-only commands:
-  perl scripts/persona_audit.pl --days N
-  perl scripts/guide_legacy_audit.pl
   perl scripts/guide_test.pl --strict
   perl scripts/data_plan_audit.pl --days N
   qa/guide-replay/bench.pl --ledger
@@ -1042,9 +1119,9 @@ USAGE
 		return 0;
 	}
 
-	# Resolve both paths before the chdir to the repo root: the completion
-	# script is a sibling of this one, and a --db path is relative to the
-	# caller unless it already names an absolute file.
+	# Resolve the sibling paths and a --db path before the chdir to the repo root:
+	# the sibling scripts are beside this one, and a relative --db is relative to
+	# the caller.
 	my $bin_dir = File::Spec->rel2abs($FindBin::Bin);
 	my $db_override = length $db_opt ? File::Spec->rel2abs($db_opt) : '';
 
@@ -1158,6 +1235,72 @@ USAGE
 		}
 	}
 
+	# The persona audit runs as a sibling too: its own main() would exit this
+	# process if required. It receives the same --db and window. A failure is
+	# recorded as ok=0 and never fails the main audit or its exit code.
+	my $persona = { ok => 0, error => 'the checkout has no scripts/persona_audit.pl' };
+	my $persona_script = "$bin_dir/persona_audit.pl";
+	if (-f $persona_script) {
+		my ($pout, $pcode) = ('', 1);
+		my $started = eval {
+			open(my $pfh, '-|', $^X, $persona_script, '--json', '--days', $days, '--db', $db_path)
+				or die "open: $!\n";
+			local $/;
+			$pout = <$pfh> // '';
+			close $pfh;
+			$pcode = $? >> 8;
+			1;
+		};
+		if (!$started) {
+			$persona = { ok => 0, error => 'the persona audit could not start' };
+		}
+		elsif ($pcode != 0) {
+			$persona = { ok => 0, error => 'the persona audit did not return a report' };
+		}
+		else {
+			my $pdata = eval { Mojo::JSON::decode_json($pout) };
+			if (ref $pdata eq 'HASH') {
+				$pdata->{'ok'} = 1;
+				$persona = $pdata;
+			}
+			else {
+				$persona = { ok => 0, error => 'the persona audit returned invalid JSON' };
+			}
+		}
+	}
+
+	# The legacy-verb audit runs the same way against the same database.
+	my $legacy = { ok => 0, error => 'the checkout has no scripts/guide_legacy_audit.pl' };
+	my $legacy_script = "$bin_dir/guide_legacy_audit.pl";
+	if (-f $legacy_script) {
+		my ($lout, $lcode) = ('', 1);
+		my $started = eval {
+			open(my $lfh, '-|', $^X, $legacy_script, '--json', '--db', $db_path)
+				or die "open: $!\n";
+			local $/;
+			$lout = <$lfh> // '';
+			close $lfh;
+			$lcode = $? >> 8;
+			1;
+		};
+		if (!$started) {
+			$legacy = { ok => 0, error => 'the legacy audit could not start' };
+		}
+		elsif ($lcode != 0) {
+			$legacy = { ok => 0, error => 'the legacy audit did not return a report' };
+		}
+		else {
+			my $ldata = eval { Mojo::JSON::decode_json($lout) };
+			if (ref $ldata eq 'HASH') {
+				$ldata->{'ok'} = 1;
+				$legacy = $ldata;
+			}
+			else {
+				$legacy = { ok => 0, error => 'the legacy audit returned invalid JSON' };
+			}
+		}
+	}
+
 	my $report = guide_audit_report($rows, $now,
 		days => $days,
 		limit => $limit,
@@ -1169,6 +1312,8 @@ USAGE
 		device_labels => $device_labels,
 		zone => $zone,
 		completion => $completion,
+		persona => $persona,
+		legacy => $legacy,
 	);
 
 	if ($json) {

@@ -3,7 +3,10 @@
 #            guide_turn rows into volume, landed, rated, liked, latency and
 #            model per surface; it filters a window, names the active version,
 #            lists promotions and active grants, and flags a surface whose
-#            ratings fell. The script is required without running main().
+#            ratings fell. The script is required without running main(). Its
+#            --db PATH --json CLI reads only the named store (guide_turn, persona,
+#            settings) and never the house database; the default path still loads
+#            subroutines.pl.
 
 use strict;
 use warnings;
@@ -12,6 +15,9 @@ use utf8;
 use FindBin;
 use lib "$FindBin::Bin/lib", "t/lib";
 use Test::More;
+use File::Slurp qw(read_file);
+use File::Temp qw(tempdir);
+use Mojo::JSON qw(decode_json encode_json);
 use JawnOSTest;
 
 my $root = JawnOSTest::root();
@@ -105,5 +111,68 @@ is(scalar @{ $thin->{'drift'} }, 0, 'a thin sample is not drift');
 my $empty = persona_audit_report([], { since => $since, days => 7 });
 is($empty->{'turns'}, 0, 'an empty window has no turns');
 is_deeply($empty->{'surfaces'}, [], 'an empty window has no surfaces');
+
+# --------------------------------------------------------------- --db throwaway store
+my $script_src = read_file("$root/scripts/persona_audit.pl");
+like($script_src, qr/require '\.\/perl\/subroutines\.pl';/,
+	'without --db the script still loads the house subroutines');
+SKIP: {
+	eval { require DBI; require DBD::SQLite; 1 }
+		or skip 'DBI/DBD::SQLite is not installed', 11;
+	my $dir = tempdir('persona-audit-db-XXXXXX', TMPDIR => 1, CLEANUP => 1);
+	my $db_path = "$dir/persona.db";
+	my $dbh = DBI->connect("dbi:SQLite:dbname=$db_path", '', '',
+		{ RaiseError => 1, PrintError => 0 });
+	$dbh->do(q{
+		create table guide_turn (
+			uuid text, timestamp text, surface text, answer text, verdict text,
+			action_ok text, outcome text, latency_ms text, model text, path text
+		)
+	});
+	$dbh->do(q{
+		create table persona (
+			uuid text, version integer, status text, name text, created_by text, promoted_by text
+		)
+	});
+	$dbh->do(q{
+		create table settings (
+			setting text, value text, timestamp text, id integer primary key autoincrement,
+			app text, server_time text, device text
+		)
+	});
+	my $now_ms = int(time() * 1000);
+	$dbh->do(q{insert into guide_turn (timestamp, surface, answer, verdict, action_ok, outcome, latency_ms, model, path)
+		values (?, ?, ?, ?, ?, ?, ?, ?, ?)}, undef,
+		$now_ms - 1000, 'voice', 'SECRETANSWER I missed you', '1', '1', 'confirmed', '120', 'm1', 'fast');
+	$dbh->do(q{insert into persona (uuid, version, status, name, created_by, promoted_by)
+		values (?, ?, ?, ?, ?, ?)}, undef, 'u3', 3, 'active', 'TempPersona', 'maya', 'jon');
+	my $grants = encode_json([
+		{ principal => 'jon', grantee => 'maya', role => 'helper', created_by => 'jon' },
+	]);
+	$dbh->do(q{insert into settings (setting, value, app, device) values (?, ?, ?, ?)},
+		undef, 'persona_grants', $grants, '__president', 'all');
+	$dbh->disconnect;
+
+	my $out = '';
+	open(my $fh, '-|', $^X, "$root/scripts/persona_audit.pl", '--db', $db_path, '--json', '--days', '1')
+		or die "cannot run persona_audit.pl: $!";
+	{
+		local $/;
+		$out = <$fh> || '';
+	}
+	close $fh;
+	is($? >> 8, 0, 'persona_audit.pl --db exits 0 against a throwaway store');
+	my $decoded = eval { decode_json($out) };
+	ok(ref $decoded eq 'HASH', 'the CLI prints one JSON object') or BAIL_OUT($out);
+	is($decoded->{'turns'}, 1, 'it reads the throwaway guide_turn rows');
+	is($decoded->{'surfaces'}[0]{'surface'}, 'voice', 'with the surface the throwaway row names');
+	is($decoded->{'persona'}{'name'}, 'TempPersona', 'the persona name comes from the named store');
+	is($decoded->{'persona'}{'active_version'}, 3, 'as does the active version');
+	is($decoded->{'rate'}, 100, 'and the rating rate');
+	is(scalar @{ $decoded->{'grants'} || [] }, 1, 'the grants come from the named settings table');
+	is($decoded->{'neediness'}{'hits'}, 1, 'the dependency scan reads the named answers');
+	is($decoded->{'neediness'}{'by_phrase'}{'i missed you'}, 1, 'counting the phrase');
+	unlike($out, qr/SECRETANSWER/, 'and never carries the answer text in JSON');
+}
 
 done_testing();
