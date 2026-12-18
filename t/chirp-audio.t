@@ -374,7 +374,7 @@ AM
 	is($phone_tools->{'play'}, 'android', 'and for playback');
 	is(subs::chirp_capture_lead_ms(), 800,
 		'the Android capture lead covers the settling warmup and the broadcast launch');
-	is(subs::chirp_send_lead_ms(), 160,
+	is(subs::chirp_send_lead_ms(), 310,
 		'the Android beacon wakes early enough for the broadcast launch');
 	my $captured = subs::chirp_audio_capture(40, { rate => 8000 });
 	is($captured, 'rawpcm!!', 'the host reads the PCM out of the WAV the app wrote');

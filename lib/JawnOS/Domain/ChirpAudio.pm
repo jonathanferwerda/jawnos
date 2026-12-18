@@ -49,10 +49,11 @@ our $CHIRP_FIRST_LOOK_SLOTS = 8;    # before any peer is known, a look every six
 # files and a JSON status through JAWN_CHIRP; the service discards 200 ms of ADC
 # settling before the take, so the listener wakes that much earlier to keep the
 # slot window aligned.
-our $CHIRP_SEND_LEAD_MS = 60;
-# The phone's am broadcast takes about 100 ms before AudioTrack starts, so the
-# beacon wakes that much earlier to put the burst at the slot boundary.
-our $CHIRP_ANDROID_SEND_LEAD_MS = 160;
+our $CHIRP_SEND_LEAD_MS = 160;
+# A frame is 1.92 s inside a 2 s slot, so it has to start just before the
+# boundary: both players take about 100 ms (desktop pacat) or 250 ms (phone am
+# plus message check and encode) before audio starts. Wake that much early.
+our $CHIRP_ANDROID_SEND_LEAD_MS = 310;
 our $CHIRP_ANDROID_WARMUP_MS = 200;
 # A capture broadcast has a variable launch before AudioRecord settles. Its
 # one-shot take reads a wider window than a desktop broker slot, starting one

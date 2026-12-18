@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-18
 
+- v0.1.6502 - chirp: wake the sender early enough that the frame fits the slot window
 - v0.1.6501 - chirp: detach am from the PTY, read the full frame, and keep peers out of one slot
 - v0.1.6500 - network: restore the remembered tab when a window opens
 - v0.1.6499 - voice: use the Guide role's primary model when no voice_assistant is set
