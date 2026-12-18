@@ -250,10 +250,13 @@
 		<div class="soft_kb_symbols" data-kb_sym_page="2" hidden><%== $symbols_page->(2, \@symbols_page2) %></div>
 		<div class="soft_kb_row">
 			<button type="button" class="soft_kb_key soft_kb_mod" data-kb_mode="letters">abc</button>
-			<button type="button" class="soft_kb_key soft_kb_mod" data-kb_mode="calc">123</button>
+			<button type="button" class="soft_kb_key soft_kb_mod soft_kb_plain_key" data-kb_mode="calc">123</button>
+			<button type="button" class="soft_kb_key soft_kb_url_key" data-kb_char="/" aria-label="<%= &subs::ui('Slash') %>" hidden>/</button>
 			<button type="button" class="soft_kb_key soft_kb_space" data-kb_key="space" aria-label="<%= &subs::ui('Space') %>"><%= &subs::lang('chat.space') %></button>
 			<button type="button" class="soft_kb_key"<%== $variants_attr->('.') %> data-kb_char="." aria-label="<%= &subs::ui('Full stop') %>">.</button>
-			<button type="button" class="soft_kb_key soft_kb_mod" data-kb_action="close" aria-label="<%= &subs::ui('Hide keyboard') %>">⌄</button>
+			<button type="button" class="soft_kb_key soft_kb_url_key" data-kb_char="www." aria-label="www." hidden>www.</button>
+			<button type="button" class="soft_kb_key soft_kb_mod soft_kb_url_key soft_kb_go" data-kb_key="enter" aria-label="<%= &subs::ui('Go') %>" hidden><%= &subs::ui('Go') %></button>
+			<button type="button" class="soft_kb_key soft_kb_mod soft_kb_plain_key" data-kb_action="close" aria-label="<%= &subs::ui('Hide keyboard') %>">⌄</button>
 		</div>
 	</div>
 </div>

@@ -31,6 +31,11 @@ var jawnSoftSticky = false;
 var jawnSoftMode = 'letters';
 var jawnSoftShift = false;
 var jawnSoftNumeric = false;
+// A URL field's bottom row: the address bar's slash, www. and Go, instead of
+// the calculator and the hide key. The field says so (an input of type url, an
+// inputmode of url, or a name that reads as a site or a link); the app's input
+// method adds the same fact from Android's URI variation.
+var jawnSoftUrl = false;
 var jawnSoftContext = '';
 var jawnSoftExpr = '';
 var jawnSoftSetting = false;
@@ -390,7 +395,9 @@ function softKbDockOpen(mode) {
 	$('body').addClass('soft_kb_open');
 	jawnSoftContext = '';
 	jawnSoftNumeric = false;
+	jawnSoftUrl = false;
 	softKbModeSet(want);
+	softKbUrlApply();
 	softKbReserve();
 	// the calculator needs no field: the dock itself holds the input from here
 	if (softKbDesk()) { softKbStickySet(true); }
@@ -496,6 +503,28 @@ function softKbNumeric(el) {
 	var type = (el.getAttribute('type') || '').toLowerCase();
 	var mode = (el.getAttribute('inputmode') || el.getAttribute('data-soft_inputmode') || '').toLowerCase();
 	return type == 'number' || mode == 'numeric' || mode == 'decimal';
+}
+
+// A field that asks for a URL: the address bar's own keys are a thumb away,
+// whether the field declares it (type=url, inputmode=url) or names itself one.
+function softKbUrlField(el) {
+	if (!el) { return false; }
+	var type = (el.getAttribute('type') || '').toLowerCase();
+	var mode = (el.getAttribute('inputmode') || el.getAttribute('data-soft_inputmode') || '').toLowerCase();
+	if (type == 'url' || mode == 'url') { return true; }
+	var raw = [
+		el.id,
+		el.getAttribute('name'),
+		el.getAttribute('placeholder')
+	].join(' ').toLowerCase();
+	return /(^|[^a-z])(url|uri|link|website|site)([^a-z]|$)/.test(raw);
+}
+
+// Swap the symbols page's bottom row to the address-bar row, and back.
+function softKbUrlApply() {
+	var dock = $('#jawn_soft_keyboard');
+	dock.find('.soft_kb_plain_key').prop('hidden', jawnSoftUrl);
+	dock.find('.soft_kb_url_key').prop('hidden', !jawnSoftUrl);
 }
 
 function softKbSuppress(el) {
@@ -631,6 +660,7 @@ function softKbShow(el) {
 	jawnSoftField = el;
 	if (softKbDesk()) { softKbStickySet(true); }
 	jawnSoftNumeric = softKbNumeric(el);
+	jawnSoftUrl = softKbUrlField(el);
 	jawnSoftContext = softKbContext(el);
 	if (changed) {
 		jawnSoftExpr = jawnSoftNumeric ? (el.value || '') : '';
@@ -650,6 +680,7 @@ function softKbShow(el) {
 	if (search_field) { $(el).closest('#search_entanglement').addClass('soft_kb_search_lifted'); }
 	$('body').addClass('soft_kb_open');
 	softKbModeSet(jawnSoftNumeric ? 'calc' : 'letters');
+	softKbUrlApply();
 	softKbSuggestSync();
 	softKbVaultSync();
 	softKbReserve();

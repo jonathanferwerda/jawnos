@@ -1,11 +1,13 @@
-# tests-for: templates/soft_keyboard.html.ep public/js/manager/soft_keyboard.js public/js/manager/soft_keyboard/01_scroll_dictate.js public/js/manager/soft_keyboard/04_eval_text.js public/js/manager/soft_keyboard/06_variants.js public/css/soft_keyboard.css perl/help/topics_mail.pl
+# tests-for: templates/soft_keyboard.html.ep public/js/manager/soft_keyboard.js public/js/manager/soft_keyboard/01_scroll_dictate.js public/js/manager/soft_keyboard/04_eval_text.js public/js/manager/soft_keyboard/05_vault_ime.js public/js/manager/soft_keyboard/06_variants.js public/css/soft_keyboard.css perl/help/topics_mail.pl
 # covers:    The two special-character pages are the stock phone keyboard's own
 #            four rows (digits on top, punctuation below, the 1/2 row with the
 #            backspace at its right). The house's remaining maths, arrows,
 #            currencies, marks and fractions ride on the keys as held variants,
 #            opened above the finger by a long press, so the pages stand at the
 #            stock keyboard's height and no character is lost. #+= opens on page
-#            one, and the 1/2 key flips and prints 2/2.
+#            one, and the 1/2 key flips and prints 2/2. A URL field swaps the
+#            bottom row for the address bar's (slash, www., Go); the input
+#            method gets that fact from the app's URI variation.
 
 use strict;
 use warnings;
@@ -169,6 +171,35 @@ like($js, qr/function softKbModeSet\(mode\) \{\s*softKbMagnifyHide\(\);\s*softKb
 	'and a page change does too');
 like($js, qr/06_variants\.js/, 'the index names the new part in its split manifest');
 
+# --- a URL field gets the address bar's row -------------------------------
+like($tpl, qr/class="soft_kb_key soft_kb_url_key" data-kb_char="\/" aria-label="<%= &subs::ui\('Slash'\) %>" hidden>/,
+	'the URL row holds a slash');
+like($tpl, qr/class="soft_kb_key soft_kb_url_key" data-kb_char="www\." aria-label="www\." hidden>www\./,
+	'and a www. key');
+like($tpl, qr/class="soft_kb_key soft_kb_mod soft_kb_url_key soft_kb_go" data-kb_key="enter"/,
+	'and a Go key that takes the enter action');
+like($tpl, qr/class="soft_kb_key soft_kb_mod soft_kb_plain_key" data-kb_mode="calc">123</,
+	'the calculator key stands aside in a URL field');
+like($tpl, qr/class="soft_kb_key soft_kb_mod soft_kb_plain_key" data-kb_action="close"/,
+	'and so does the bottom hide key');
+like($js, qr/var jawnSoftUrl = false;/, 'the dock remembers whether the field is a URL');
+like($js, qr/function softKbUrlField\(el\) \{/, 'one helper names a URL field');
+like($js, qr/function softKbUrlApply\(\) \{/, 'and one swaps its bottom row');
+like($js, qr/if \(type == 'url' \|\| mode == 'url'\) \{ return true; \}/,
+	'a type or inputmode of url is enough');
+like($js, qr/dock\.find\('\.soft_kb_plain_key'\)\.prop\('hidden', jawnSoftUrl\);/,
+	'the plain keys step aside');
+like($js, qr/dock\.find\('\.soft_kb_url_key'\)\.prop\('hidden', !jawnSoftUrl\);/,
+	'and the URL keys appear');
+like($js, qr/jawnSoftUrl = softKbUrlField\(el\);/, 'showing a field reads it');
+like($js, qr/softKbModeSet\(jawnSoftNumeric \? 'calc' : 'letters'\);\s*softKbUrlApply\(\);/,
+	'and its row is applied');
+like($js, qr/window\.imeConfigure = function[\s\S]{0,900}?jawnSoftUrl = false;/,
+	'a new editor starts without the URL row');
+like($js, qr/window\.imeField = function[\s\S]{0,500}?jawnSoftUrl = !!\(jawnImeMeta && jawnImeMeta\.url\);/,
+	'the app\'s URL fact shows it');
+like($css, qr/\.soft_kb_go \{[^}]*color: #4f8cff;/s, 'the Go key wears the operator colour');
+
 # --- a keyboard grid, not a wrapping scroll box ---------------------------
 like($css, qr/\.soft_kb_symbols \{[^}]*flex-direction: column/s,
 	'a page is a column of keyboard rows');
@@ -195,5 +226,7 @@ like($help, qr/A key with a small dot owns more marks: hold it until a row opens
 	'and teaches the hold that finds the rest');
 like($help, qr/answers on the release, so a hold can offer its other marks/,
 	'and says a held key answers on the release');
+like($help, qr/In a URL field the bottom row becomes the address bar\\'s row/,
+	'and names the address-bar row a URL field gets');
 
 done_testing();

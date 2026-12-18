@@ -410,6 +410,7 @@ window.imeConfigure = function (numeric, context, text) {
 	if (!jawnSoftIme) { return; }
 	if (jawnVault.open) { softKbVaultClose(); }
 	jawnSoftNumeric = !!numeric;
+	jawnSoftUrl = false;
 	jawnSoftContext = softKbContextKind(context);
 	jawnSoftField = null;
 	jawnSoftExpr = '';
@@ -419,6 +420,7 @@ window.imeConfigure = function (numeric, context, text) {
 	if (jawnSoftNumeric) { jawnSoftExpr = jawnImeText || ''; }
 	softKbShiftSet(false);
 	softKbModeSet(jawnSoftNumeric ? 'calc' : 'letters');
+	softKbUrlApply();
 	softKbTitleUpdate();
 	softKbConvertUpdate();
 	softKbSuggestSync();
@@ -434,6 +436,10 @@ window.imeConfigure = function (numeric, context, text) {
 window.imeField = function (meta) {
 	if (!jawnSoftIme) { return; }
 	jawnImeMeta = meta || null;
+	// the app reports a browser address bar's URI variation: the bottom row
+	// becomes the URL row (slash, www., Go) in place of the calculator and hide
+	jawnSoftUrl = !!(jawnImeMeta && jawnImeMeta.url);
+	softKbUrlApply();
 	if (jawnVault.open) { softKbVaultClose(); }
 	// The service's contextFor only knows the words it was taught, so a moment
 	// named in the app's own hint ("Ago") arrives with no kind at all. Read the
