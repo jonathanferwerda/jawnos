@@ -1,0 +1,188 @@
+# tests-for: lib/JawnOS/Domain/GuideContract.pm lib/JawnOS/Domain/Loader.pm lib/JawnOS/Domain/MemoryIndex.pm lib/JawnOS/Controller/manager_help.pm perl/help.pl perl/jobs.pl
+# covers:    the Guide's small contract: the six verbs, a contract object
+#           normalized to the legacy action the executor runs, a plan's steps
+#           normalized recursively, the semantic/lexical/learned/record
+#           candidates ranked and cached, the app list from the candidates, the
+#           typed Guide's prompt using the contract while a voice turn keeps the
+#           old list, and the memory tick staying off on a phone.
+
+use strict;
+use warnings;
+use utf8;
+no warnings 'once';
+
+use FindBin;
+use lib "$FindBin::Bin/lib", "t/lib", "$FindBin::Bin/../lib";
+use Test::More;
+use File::Temp qw(tempdir);
+use JawnOSTest;
+
+require './perl/gb/03_engines_and_tools.pl';
+require './perl/help.pl';
+require JawnOS::Domain::Loader;
+require JawnOS::Domain::Guide;
+require JawnOS::Domain::Semantic;
+require JawnOS::Domain::VoiceFunnel;
+
+my $dir = tempdir(CLEANUP => 1);
+
+# ---------------------------------------------------------------- the verbs
+{
+	my $verbs = subs::guide_contract_verbs();
+	is_deeply($verbs, [qw(answer ask search read act plan)], 'the contract is six verbs');
+}
+
+# ---------------------------------------------------------------- normalization
+{
+	my $a = subs::guide_contract_normalize({ verb => 'answer', text => 'It is Tuesday.' });
+	is($a->{'action'}, 'say', 'answer becomes say');
+	is($a->{'text'}, 'It is Tuesday.', 'with its text');
+
+	$a = subs::guide_contract_normalize({ verb => 'ask', text => 'Which Alex?' });
+	is($a->{'action'}, 'ask', 'ask stays ask');
+
+	$a = subs::guide_contract_normalize({ verb => 'search', query => 'the green tile' });
+	is($a->{'action'}, 'find', 'search becomes find');
+	is($a->{'query'}, 'the green tile', 'with its query');
+
+	$a = subs::guide_contract_normalize({
+		verb => 'read', app => 'budget', do => 'account_balance', params => { account => 'libro' },
+	});
+	is($a->{'action'}, 'app', 'a known app read becomes the app bridge');
+	is($a->{'do'}, 'account_balance', 'with its do');
+	is($a->{'params'}{'account'}, 'libro', 'and its params');
+
+	$a = subs::guide_contract_normalize({ verb => 'read', kind => 'note', text => 'kitchen' });
+	is($a->{'action'}, 'records', 'a record read becomes the records tool');
+	is($a->{'kind'}, 'note', 'with its kind');
+
+	$a = subs::guide_contract_normalize({
+		verb => 'read', table => 'appointments', metric => 'count',
+		filters => [ { column => 'app', op => '=', value => 'music' } ],
+	});
+	is($a->{'action'}, 'data', 'a table read becomes the data action');
+	is($a->{'metric'}, 'count', 'with its metric');
+	is(ref $a->{'filters'}, 'ARRAY', 'and its filters');
+
+	$a = subs::guide_contract_normalize({
+		verb => 'act', app => 'market', do => 'add_item', params => { text => 'milk' },
+	});
+	is($a->{'action'}, 'app', 'act becomes the app bridge');
+	is($a->{'do'}, 'add_item', 'with its do');
+	is($a->{'params'}{'text'}, 'milk', 'and its params');
+
+	$a = subs::guide_contract_normalize({
+		verb => 'plan',
+		steps => [
+			{ verb => 'act', app => 'market', do => 'add_item', params => { text => 'milk' } },
+			{ verb => 'answer', text => 'Added.' },
+		],
+	});
+	is($a->{'action'}, 'program', 'plan becomes a program');
+	is(scalar @{ $a->{'steps'} }, 2, 'with both steps');
+	is($a->{'steps'}[0]{'action'}, 'app', 'and the first step normalized');
+	is($a->{'steps'}[1]{'action'}, 'say', 'and the second');
+
+	my $legacy = { action => 'play_music', query => 'friends' };
+	is_deeply(subs::guide_contract_normalize($legacy), $legacy, 'a legacy action passes through untouched');
+}
+
+# ---------------------------------------------------------------- candidates
+{
+	no warnings 'redefine';
+	local *subs::voice_funnel_scope = sub { return {
+		ok => 1, app => 'music', action => 'play', score => 0.91, why => 'lexical' } };
+	local *subs::semantic_query = sub { return { ok => 1, matches => [
+		{ app => 'budget', action => 'record_spend', score => 0.88, kind => 'action' },
+		{ app => 'music', action => '', score => 0.71, kind => 'topic' },
+	] } };
+	local *subs::guide_turn_action_fast = sub { return { action => 'money', score => 0.75 } };
+	local *subs::memory_index_path = sub { return "$dir/candidates.db" };
+	local *subs::memory_index_query = sub { return { ok => 1, matches => [
+		{ app => 'notes', uuid => 'n1', title => 'Kitchen tile', when => 'December 01, 2026', score => 0.80 },
+	] } };
+	open(my $fh, '>', "$dir/candidates.db") or die $!;
+	close $fh;
+
+	my $route = subs::guide_contract_candidates('when did I last decide the kitchen tile', { limit => 6 });
+	ok($route->{'ok'}, 'the resolver finds candidates');
+	my @kind = map { $_->{'kind'} } @{ $route->{'candidates'} };
+	ok(grep({ $_ eq 'lexical' } @kind), 'the lexical scope is a candidate');
+	ok(grep({ $_ eq 'action' } @kind), 'the semantic action is a candidate');
+	ok(grep({ $_ eq 'learned' } @kind), 'the learned verb is a candidate');
+	ok(grep({ $_ eq 'record' } @kind), 'the record-memory hit is a candidate');
+
+	my $again = subs::guide_contract_candidates('when did I last decide the kitchen tile', { limit => 6 });
+	is(scalar @{ $again->{'candidates'} }, scalar @{ $route->{'candidates'} }, 'a repeat question is cached');
+
+	my $apps = subs::guide_contract_candidate_apps($route->{'candidates'}, 3);
+	ok(ref $apps eq 'ARRAY' && @{$apps}, 'the candidate apps are listed');
+	ok(!grep({ $_ eq 'notes' } @{$apps}), 'a record is not offered as an app');
+
+	my $no_memory = subs::guide_contract_candidates('when did I last decide the kitchen tile', {
+		limit => 6, memory => 0,
+	});
+	ok(!grep({ ($_->{'kind'} // '') eq 'record' } @{ $no_memory->{'candidates'} }),
+		'the memory candidates can be turned off');
+}
+
+# ---------------------------------------------------------------- the setting
+{
+	no warnings 'redefine';
+	local *subs::setting_grabber = sub { return 'off' };
+	is(subs::guide_contract_enabled('guide'), 0, 'an explicit off disables the typed Guide');
+	local *subs::setting_grabber = sub { return 'on' };
+	is(subs::guide_contract_enabled('voice'), 1, 'an explicit on enables any surface');
+	local *subs::setting_grabber = sub { return undef };
+	is(subs::guide_contract_enabled('guide'), 1, 'the typed Guide is on by default');
+	is(subs::guide_contract_enabled('associate'), 1, 'and so is its window associate');
+	is(subs::guide_contract_enabled('voice'), 0, 'the wrist keeps the old list');
+}
+
+# ---------------------------------------------------------------- the prompt
+{
+	no warnings 'redefine';
+	local *help::learned_tool_lines = sub { return '' };
+	local *help::prompt_rules = sub { return '' };
+	local *subs::guide_contract_candidates = sub { return { ok => 1, candidates => [
+		{ kind => 'action', app => 'music', do => 'transport', score => 0.9, why => 'semantic-action' },
+	] } };
+
+	my $prompt = help::guide_contract_prompt('guide', 'music', 'principal', 'pause the music', 0);
+	like($prompt, qr/Choose one verb: answer, ask, search, read, act, plan/, 'the prompt names the six verbs');
+	like($prompt, qr/\{"verb":"search"/, 'and the search shape');
+	like($prompt, qr/\{"verb":"act"/, 'and the act shape');
+	like($prompt, qr/CANDIDATES from the house/, 'and the candidate block');
+	like($prompt, qr/music\/transport/, 'naming the semantic candidate');
+
+	my $typed = help::actions_prompt(undef, 0, 'pause the music', undef, 'guide', 'music', 'principal', '', 1);
+	like($typed, qr/\{"verb":"answer"/, 'the typed Guide uses the contract');
+	my $lines = help::guide_contract_action_lines('market');
+	like($lines, qr/"add_item" \(act\)/, 'the contract action block names act for a write');
+	like($lines, qr/required: text/, 'and marks the required slot');
+	my $legacy_lines = help::app_action_lines('market');
+	like($legacy_lines, qr/"add_item" \(write\)/, 'the old block still names write');
+	my $system = '';
+	help::append_action_lines(\$system, ['market'], { contract => 1 });
+	like($system, qr/"add_item" \(act\)/, 'the turned-on block is contract-shaped');
+	unlike($system, qr/TIER 3 - OPERATOR CONTRACT/, 'and does not append the old tier-3 contract');
+	my $voice = help::actions_prompt(undef, 0, 'pause the music', undef, 'voice', 'music', 'principal', '', 0);
+	like($voice, qr/\{"action":"say"/, 'the voice keeps the legacy list');
+	unlike($voice, qr/\{"verb":"answer"/, 'and does not get the contract');
+}
+
+# ---------------------------------------------------------------- the tick guard
+{
+	no warnings 'redefine';
+	local *subs::setting_grabber = sub { return undef };
+	local *subs::device_setter = sub { return 'server' };
+	is(subs::memory_index_enabled(), 1, 'a server builds the memory index');
+	local *subs::device_setter = sub { return 'computer' };
+	is(subs::memory_index_enabled(), 1, 'and so does a computer');
+	local *subs::device_setter = sub { return 'mobile' };
+	is(subs::memory_index_enabled(), 0, 'a phone does not');
+	local *subs::setting_grabber = sub { return 'on' };
+	is(subs::memory_index_enabled(), 1, 'an explicit on overrides the device');
+}
+
+done_testing();

@@ -794,6 +794,7 @@ sub job_evaluation_dispatch {
 		eval { &subs::coding_tools_audit_tick(); };
 		eval { &subs::semantic_index_tick(); };
 		eval { &subs::code_index_tick(); };
+		eval { &subs::memory_index_tick(); };
 		eval { &subs::evaluation_index_tick(); };
 		eval { &subs::jawncode_tick_tick(); };
 		sleep 60;

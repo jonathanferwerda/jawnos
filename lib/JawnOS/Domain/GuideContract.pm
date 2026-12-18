@@ -1,0 +1,304 @@
+package subs;
+
+# GuideContract - the small, typed surface the Guide's model chooses from.
+#
+# The Guide grew a hundred verbs and nearly two hundred app actions. Most of
+# the model's mistakes are routing mistakes: which action to take, and with
+# which slots. This module is the narrow contract that replaces the top-level
+# verb list on the typed Guide:
+#
+#   answer, ask, search, read, act, plan
+#
+# The executor still accepts every legacy action, so the contract is a new
+# front door rather than a rewrite. A contract object normalizes to the legacy
+# action the executor already runs, and an old action passes through untouched.
+#
+# The candidate resolver is the other half: it asks the help/app-action index,
+# the lexical scope, the learned router and (for a record-shaped question) the
+# record-memory index for the few apps worth offering. The prompt gets those
+# candidates and their app-action lines, not the whole catalogue.
+#
+# Loaded on demand by lib/JawnOS/Domain/Loader.pm.
+
+use strict;
+use warnings;
+use utf8;
+
+our @GUIDE_CONTRACT_VERBS = qw(answer ask search read act plan);
+our $GUIDE_CONTRACT_CANDIDATE_MAX = 6;
+our $GUIDE_CONTRACT_CACHE_MAX = 32;
+my %GUIDE_CONTRACT_CACHE;
+my @GUIDE_CONTRACT_CACHE_ORDER;
+
+my %READ_RECORD_KIND = map { $_ => 1 } qw(appointment note person place measure evaluation);
+my %READ_DATA_KEY = map { $_ => 1 } qw(table metric filters group range order limit columns where);
+my %READ_RECORD_KEY = map { $_ => 1 } qw(kind app person place from to text aggregate sort limit);
+
+sub guide_contract_verbs {
+	return [ @GUIDE_CONTRACT_VERBS ];
+}
+
+# The typed Guide and its window associate use the contract by default. The
+# wrist and the peer rail keep the older list until their own replay says
+# otherwise. `__president/guide_contract` may force it off (or on) for the
+# whole house; the value is one short word.
+sub guide_contract_enabled {
+	my ($surface) = @_;
+	$surface = '' unless defined $surface && !ref $surface;
+	my $v = eval { &setting_grabber({ app => '__president', setting => 'guide_contract' }) };
+	if (defined $v && !ref $v && length $v) {
+		$v =~ s/^\s+|\s+$//g;
+		return 0 if $v =~ /^(?:off|0|no|false|disabled)$/i;
+		return 1 if $v =~ /^(?:on|1|yes|true|enabled)$/i;
+	}
+	return 0 unless $surface eq 'guide' || $surface eq 'associate';
+	return 1;
+}
+
+# The candidate list the prompt and action_apps_for share. A candidate is one
+# of:
+#   { kind => lexical|action|help|learned|record, app, do, score, why }
+# A record candidate also carries uuid, title and when. The list is a hint,
+# never an allow-list; the executor still gates what it runs.
+sub guide_contract_candidates {
+	my ($text, $opts) = @_;
+	$opts = {} unless ref $opts eq 'HASH';
+	$text = '' unless defined $text && !ref $text;
+	$text =~ s/^\s+|\s+$//g;
+	return { ok => 0, candidates => [], confidence => 0 } unless length $text;
+	my $memory = exists $opts->{'memory'} ? ($opts->{'memory'} ? 1 : 0) : 1;
+	my $limit = int($opts->{'limit'} // $GUIDE_CONTRACT_CANDIDATE_MAX);
+	$limit = 1 if $limit < 1;
+	$limit = 12 if $limit > 12;
+	my $key = $text . "\x1f" . $memory . "\x1f" . $limit . "\x1f" . int(time / 60);
+	return $GUIDE_CONTRACT_CACHE{$key} if exists $GUIDE_CONTRACT_CACHE{$key};
+
+	my (@out, %seen);
+	my $write_intent = eval { &_guide_write_intent($text) } ? 1 : 0;
+	my $push = sub {
+		my ($row) = @_;
+		return unless ref $row eq 'HASH';
+		my $kind = $row->{'kind'} // '';
+		my $app = defined $row->{'app'} && !ref $row->{'app'} ? $row->{'app'} : '';
+		my $do = defined $row->{'do'} && !ref $row->{'do'} ? $row->{'do'} : '';
+		my $uuid = defined $row->{'uuid'} && !ref $row->{'uuid'} ? $row->{'uuid'} : '';
+		my $id = join("\x1f", $kind, $app, $do, $uuid);
+		return if $seen{$id}++;
+		my $score = 0 + ($row->{'score'} // 0);
+		# The action document's own kind is the same read/write signal the
+		# semantic scope uses. A write action on a write phrase, or a read action
+		# on a read phrase, should lead a bare app topic with the same words.
+		my $action_kind = $row->{'action_kind'} // '';
+		if (length $do) {
+			$score *= 1.25 if $write_intent && $action_kind eq 'write';
+			$score *= 1.10 if !$write_intent && $action_kind eq 'read';
+		}
+		push @out, {
+			kind => $kind,
+			app => $app,
+			do => $do,
+			score => $score,
+			why => ($row->{'why'} // $kind),
+			(length $action_kind ? (action_kind => $action_kind) : ()),
+			(length $uuid ? (uuid => $uuid) : ()),
+			(defined $row->{'title'} && !ref $row->{'title'} ? (title => $row->{'title'}) : ()),
+			(defined $row->{'when'} && !ref $row->{'when'} ? (when => $row->{'when'}) : ()),
+		};
+	};
+
+	# The lexical scope is the cheap, exact match. It is a candidate even when
+	# the semantic index would rank something else: the person's own word is
+	# evidence.
+	my $lex = eval { &voice_funnel_scope($text) };
+	if (ref $lex eq 'HASH' && $lex->{'ok'}) {
+		$push->({
+			kind => 'lexical',
+			app => ($lex->{'app'} // ''),
+			do => ($lex->{'action'} // ''),
+			score => ($lex->{'score'} // ($lex->{'semantic'}{'score'} // 0)),
+			why => ($lex->{'why'} // 'lexical'),
+		});
+	}
+
+	# The help/app-action index. It already carries one document per declared
+	# action, with the write/read kind, so the same query can name an app and a
+	# do. A missing or stale index is silent.
+	my $sem = eval { &semantic_query($text, { limit => 8 }) };
+	if (ref $sem eq 'HASH' && $sem->{'ok'} && ref $sem->{'matches'} eq 'ARRAY') {
+		foreach my $row ( @{ $sem->{'matches'} } ) {
+			next unless ref $row eq 'HASH';
+			my $app = $row->{'app'} // '';
+			my $do = $row->{'action'} // '';
+			next unless length $app || length $do;
+			$push->({
+				kind => (length($do) ? 'action' : 'help'),
+				app => $app,
+				do => $do,
+				action_kind => ($row->{'action_kind'} // ''),
+				score => ($row->{'score'} // 0),
+				why => (length($do) ? 'semantic-action' : 'semantic-help'),
+			});
+			last if @out >= 8;
+		}
+	}
+
+	# The learned router names a verb that worked for similar words. It has no
+	# app, but it is strong evidence for an answer/action shape.
+	my $fast = eval { &guide_turn_action_fast({ question => $text }) };
+	if (ref $fast eq 'HASH' && ($fast->{'action'} // '') ne '') {
+		$push->({
+			kind => 'learned',
+			app => '',
+			do => $fast->{'action'},
+			score => ($fast->{'score'} // 0),
+			why => 'learned',
+		});
+	}
+
+	# A record-shaped question may be answered by a note or an appointment note
+	# even when the app is not the subject. Only ask the record index when the
+	# words look like a memory question; the help routing above is enough for a
+	# command. The index re-reads the live row, so a hidden or deleted record is
+	# never named.
+	if ($memory && $text =~ /\b(?:when|last|first|remember|decided?|talked?|said|note|meeting|receipt|bought|paid|where|who)\b/i) {
+		my $path = eval { &memory_index_path() };
+		if (defined $path && length $path && -f $path) {
+			my $mem = eval { &memory_index_query($text, { limit => 3 }) };
+			if (ref $mem eq 'HASH' && $mem->{'ok'} && ref $mem->{'matches'} eq 'ARRAY') {
+				foreach my $hit ( @{ $mem->{'matches'} } ) {
+					next unless ref $hit eq 'HASH';
+					$push->({
+						kind => 'record',
+						app => ($hit->{'app'} // ''),
+						do => '',
+						uuid => ($hit->{'uuid'} // ''),
+						title => ($hit->{'title'} // ''),
+						when => ($hit->{'when'} // ''),
+						score => ($hit->{'score'} // 0),
+						why => 'memory',
+					});
+					last if @out >= 10;
+				}
+			}
+		}
+	}
+
+	@out = sort {
+		($b->{'score'} // 0) <=> ($a->{'score'} // 0)
+			|| ($a->{'kind'} // '') cmp ($b->{'kind'} // '')
+			|| ($a->{'app'} // '') cmp ($b->{'app'} // '')
+			|| ($a->{'do'} // '') cmp ($b->{'do'} // '')
+	} @out;
+	@out = @out[0 .. $limit - 1] if @out > $limit;
+	my $confidence = 0;
+	if (@out) {
+		my $top = $out[0]{'score'} // 0;
+		my $second = @out > 1 ? ($out[1]{'score'} // 0) : 0;
+		$confidence = $top > 0 ? (($top - $second) / $top) : 0;
+	}
+	my $result = {
+		ok => @out ? 1 : 0,
+		candidates => \@out,
+		confidence => 0 + sprintf('%.3f', $confidence),
+	};
+	$GUIDE_CONTRACT_CACHE{$key} = $result;
+	push @GUIDE_CONTRACT_CACHE_ORDER, $key;
+	while (@GUIDE_CONTRACT_CACHE_ORDER > $GUIDE_CONTRACT_CACHE_MAX) {
+		my $old = shift @GUIDE_CONTRACT_CACHE_ORDER;
+		delete $GUIDE_CONTRACT_CACHE{$old};
+	}
+	return $result;
+}
+
+# The app names a turn may offer app actions for. Records are not apps and are
+# skipped; a learned verb has no app.
+sub guide_contract_candidate_apps {
+	my ($candidates, $limit) = @_;
+	$candidates = [] unless ref $candidates eq 'ARRAY';
+	$limit = 3 unless defined $limit && $limit =~ /^\d+$/ && $limit > 0;
+	my (@out, %seen);
+	foreach my $c ( @{$candidates} ) {
+		next unless ref $c eq 'HASH';
+		my $app = $c->{'app'} // '';
+		next unless length $app;
+		next if ($c->{'kind'} // '') eq 'record';
+		next if $seen{$app}++;
+		push @out, $app;
+		last if @out >= $limit;
+	}
+	return \@out;
+}
+
+# Turn a contract object into the legacy action the executor already runs. An
+# object with no `verb` is returned untouched, so an old action keeps working.
+sub guide_contract_normalize {
+	my ($action) = @_;
+	return $action unless ref $action eq 'HASH';
+	my $verb = lc($action->{'verb'} // '');
+	return $action unless length $verb;
+	$verb =~ s/[^a-z_]+//g;
+	my $text = (defined $action->{'text'} && !ref $action->{'text'}) ? $action->{'text'} : '';
+	my $app = (defined $action->{'app'} && !ref $action->{'app'}) ? $action->{'app'} : '';
+	my $do = (defined $action->{'do'} && !ref $action->{'do'}) ? lc($action->{'do'}) : '';
+	my $params = ref $action->{'params'} eq 'HASH' ? $action->{'params'} : {};
+
+	if ($verb eq 'answer' || $verb eq 'done') {
+		return { action => $verb eq 'done' ? 'done' : 'say', text => $text };
+	}
+	if ($verb eq 'ask') {
+		return { action => 'ask', text => $text };
+	}
+	if ($verb eq 'search') {
+		my $query = defined $action->{'query'} && !ref $action->{'query'} ? $action->{'query'} : $text;
+		return { action => 'find', query => $query };
+	}
+	if ($verb eq 'act') {
+		return { action => 'ask', text => 'Which action should I use?' }
+			unless length $app && length $do;
+		my %out = (action => 'app', app => $app, do => $do, params => { %{$params} });
+		$out{'confirmed'} = $action->{'confirmed'} if defined $action->{'confirmed'};
+		return \%out;
+	}
+	if ($verb eq 'plan') {
+		my $steps = ref $action->{'steps'} eq 'ARRAY' ? $action->{'steps'} : [];
+		my @normalized;
+		foreach my $step ( @{$steps} ) {
+			next unless ref $step eq 'HASH';
+			my $one = &guide_contract_normalize($step);
+			push @normalized, $one if ref $one eq 'HASH';
+		}
+		return { action => 'program', steps => \@normalized };
+	}
+	if ($verb eq 'read') {
+		# The general data read stays one verb; its table, metric and bounds are
+		# the typed engine's own vocabulary.
+		my %data;
+		foreach my $k ( sort keys %READ_DATA_KEY ) {
+			$data{$k} = $action->{$k} if exists $action->{$k};
+		}
+		return { action => 'data', %data }
+			if exists $data{'table'} || exists $data{'metric'};
+		# A records read (one appointment, note, person, place, measure or the
+		# Evaluation headline).
+		my $kind = lc($action->{'kind'} // '');
+		if (length $kind && $READ_RECORD_KIND{$kind}) {
+			my %rec = (action => 'records', kind => $kind);
+			foreach my $k ( sort keys %READ_RECORD_KEY ) {
+				next if $k eq 'kind';
+				$rec{$k} = $action->{$k} if exists $action->{$k};
+			}
+			return \%rec;
+		}
+		# A known app read action.
+		if (length $app && length $do) {
+			return { action => 'app', app => $app, do => $do, params => { %{$params} } };
+		}
+		# A name or word without a kind is a find.
+		my $query = defined $action->{'query'} && !ref $action->{'query'} ? $action->{'query'} : $text;
+		return { action => 'find', query => $query } if length $query;
+		return { action => 'ask', text => 'What should I read?' };
+	}
+	return $action;
+}
+
+1;

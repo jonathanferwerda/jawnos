@@ -95,7 +95,20 @@ vector. Private apps are excluded at build time and sealed notes (`:::---:::`, n
 skipped. The default embedder is `granite-embedding:278m` (768-d, the model the house embed hub already serves for code); `mail/memory_index_model` overrides it. `scripts/memory_index.pl --build|--if-due|--report|--query` is the ops entry, and
 `qa/memory-index/bench.pl` compares lexical, `all-minilm` and `granite-embedding:278m` on a
 synthetic fixture. `Manager::help_search` calls it only when the exact search found nothing, and
-`help_search_summary` appends a `by meaning:` line. Design: `docs/memory-index.md`.
+`help_search_summary` appends a `by meaning:` line. The slow loop calls `memory_index_tick`
+(`perl/jobs.pl`) on a server or computer only; `mail/memory_index_enabled` overrides that.
+Design: `docs/memory-index.md`.
+
+**Guide contract.** `Domain::GuideContract` (`lib/JawnOS/Domain/GuideContract.pm`) is the typed
+Guide's small surface: `answer, ask, search, read, act, plan`. `guide_contract_normalize` turns a
+contract object into the legacy action the executor already runs, so a stored action, a program
+step, a binding or a learned verb keeps working; the controller normalizes the model reply before
+the choice guard and the ledger row. `guide_contract_candidates` ranks the lexical scope, the
+help/app-action index, the learned perceptron and (for a record-shaped question) the memory index;
+the prompt shows those candidates and the app-action block, not the whole catalogue.
+`__president/guide_contract = off` is the rollback; the typed Guide and associate default on, the
+voice and peer rail off. Replay: `qa/guide-replay/bench.pl` (fixture and read-only ledger modes).
+Design: `docs/guide-contract.md`.
 
 **Maps are measured images** — `public/js/manager/mapengine.js` places a scan by a `home_plate` pixel +
 scale bar; `travel.js` is the picker; coordinates live in `continent`, no `maps` table.

@@ -1,0 +1,169 @@
+# Guide replay bench
+
+A read-only replay and scoring harness for the Guide's small contract,
+`lib/JawnOS/Domain/GuideContract.pm`. It answers two different questions:
+
+- **The fixture is the new contract.** Does the six-verb contract resolve
+  synthetic questions to the right app and action, and does every contract
+  object normalize to the legacy action the executor runs?
+- **The ledger is the current Guide.** On its own successful `guide_turn`
+  rows, does the new candidate resolver find the app the old Guide actually
+  used? How does it compare with the old lexical short path?
+
+Nothing here writes the database, settings, the memory index or the semantic
+index. The fixture mode writes one hashed semantic index to
+`/tmp/guide-replay-semantic.json`; the ledger mode opens the database with
+`mode=ro` and writes nothing at all.
+
+## Usage
+
+From the worktree root:
+
+```sh
+perl -Ilib -c qa/guide-replay/bench.pl
+perl -Ilib qa/guide-replay/bench.pl --self-test
+perl -Ilib qa/guide-replay/bench.pl --fixture
+perl -Ilib qa/guide-replay/bench.pl --ledger --db /path/to/jawnos.db
+```
+
+Options:
+
+| option | meaning |
+| --- | --- |
+| `--fixture` | score `fixture.json` through the new contract (the default) |
+| `--fixture-file FILE` | use another fixture |
+| `--ledger` | replay the last `--days` of `guide_turn`, read-only |
+| `--db PATH` | ledger database (default `./database/jawnos.db`) |
+| `--days N` | ledger window in days (default 7) |
+| `--limit N` | score at most N successful ledger turns (default all) |
+| `--memory-index PATH` | memory index the resolver may read |
+| `--semantic-index PATH` | semantic index the resolver may read |
+| `--embed` | allow the embedder for model-backed indexes (off by default) |
+| `--json` | one JSON object instead of the table |
+| `--self-test` | no database, no Ollama; validate the fixture and the contract |
+| `--root DIR` | checkout to load (default this worktree) |
+
+A worktree usually has no `database/jawnos.db` of its own. Point `--db` at the
+live database read-only; never copy a database between machines. The default
+memory and semantic index paths are nonexistent `/tmp` paths, so a plain
+`--ledger` run measures the lexical and learned sources only. Pass the live
+index paths with `--memory-index`/`--semantic-index` to include record and
+semantic candidates; they are opened read-only. `--embed` is deliberately off
+by default so a replay is deterministic and does not call an embedder. Without
+it, a model-backed memory index falls back to its lexical half and a
+model-backed semantic index simply reports unavailable.
+
+## The six-verb contract
+
+The typed Guide and its window associate choose from:
+
+```
+answer   say the answer in text
+ask      ask the person a question
+search   find something by words
+read     read a record or a table, or call an app's read action
+act      run one app action
+plan     run an ordered list of steps
+```
+
+A contract object carries `verb`. `subs::guide_contract_normalize` turns it
+into the legacy action the executor already runs (`say`, `ask`, `find`,
+`recall`, `data`, `app`, `program`). A legacy object with `action` passes
+through untouched, so the contract is a new front door rather than a rewrite.
+
+The candidate resolver, `subs::guide_contract_candidates`, returns a short
+ranked list of `{ kind, app, do, score, why }` rows. Kinds are `lexical`,
+`action`, `help`, `learned` and `record`. The list is a hint, not an
+allow-list.
+
+## What `--fixture` measures
+
+`fixture.json` holds 25 synthetic questions with no real personal data. Each
+row is:
+
+```json
+{
+  "q": "add milk to the shopping list",
+  "group": "direct",
+  "expect": { "verb": "act", "app": "market", "do": "add_item" },
+  "why": "market add_item writes the list"
+}
+```
+
+Groups cover direct commands, read commands, paraphrases, analytical
+questions, record/memory questions, a two-step plan, one `ask` and one
+`answer`. A plan row also carries `steps`, each step a nested `expect`.
+
+The fixture mode:
+
+1. loads the shipped contract and help catalogue without an application
+   instance;
+2. builds an offline **hashed** semantic index in `/tmp` from
+   `subs::semantic_documents` (no embedder, no database);
+3. runs `subs::guide_contract_candidates($q, { memory => 0 })` on every row
+   and scores coverage, top-1 app, any-rank app, top-1 do and any-rank do;
+4. runs `subs::guide_contract_normalize` on the contract object implied by
+   `expect` and asserts the legacy `action`, `app` and `do` (plus `kind`,
+   `table`, `query`, `text` or plan steps where they apply);
+5. reports the top candidate kind and the misses.
+
+`memory => 0` is deliberate: the fixture is offline, so record candidates are
+not requested and the record metric is expected to stay at zero. Record hits
+are measured in ledger mode instead.
+
+## What `--ledger` measures
+
+The ledger mode reads `guide_turn` from the named database for the last
+`--days` (default 7) through a read-only SQLite handle. It selects question,
+action, `action_ok`, `action_app`, outcome, verdict, conversation and rescue.
+It never selects or prints `action_args`.
+
+A successful turn is one with `action_ok` in (`ok`, `1`), or `outcome` in
+(`verified`, `confirmed`), or `verdict = 1`. (`1` is the value the live ledger
+stores next to `ok`, so both are accepted.)
+
+For each successful turn with a question, it runs the candidate resolver with
+`memory => 1` and measures, for the resolver and for the old lexical baseline
+`subs::voice_funnel_scope($q)` on the same rows:
+
+- **coverage** — turns with at least one candidate/app;
+- **top-1 app match** — the first candidate app equals the recorded
+  `action_app`;
+- **app hit** — any candidate app equals `action_app`;
+- **record hits** — candidates of kind `record`;
+- **rescue check** — on turns that were failed or repeated (the same
+  conversation/question appears more than once, an earlier attempt failed, or
+  the row carries a `rescue` value), whether the top candidate app differs
+  from the recorded `action_app`. That is a potential rescue.
+
+The table prints both columns so the new resolver and the old short path can
+be compared at a glance. `--json` carries the same numbers plus up to ten
+potential-rescue examples.
+
+## `--self-test`
+
+`--self-test` needs no database and no Ollama. It:
+
+- validates the fixture (20–25 rows, unique questions, a verb from the six,
+  the required groups and a two-step plan);
+- runs every normalization check;
+- checks the verb list, the legacy pass-through, `do` lower-casing,
+  `guide_contract_enabled` and `guide_contract_candidate_apps`;
+- exercises the candidate ranking with deterministic local stubs for
+  `subs::voice_funnel_scope`, `subs::semantic_query` and
+  `subs::guide_turn_action_fast`.
+
+It prints `self-test ok` and exits 0, or prints the failure and exits non-zero.
+
+## Read-only guarantees
+
+- The ledger database is opened with `dbi:SQLite:uri=file:...?mode=ro`, with
+  a `ReadOnly => 1` connection and `PRAGMA query_only=ON` as the fallback.
+- Resolver database reads go through a read-only wrapper over that same
+  handle; the shipped `database_grabber` is stubbed so a missed branch cannot
+  bootstrap or write a database.
+- Settings reads are stubbed to their defaults, and the machine-identity writer
+  is inert, so a visibility read cannot create `database/.jawnos_signatorial_id`.
+- The memory index is opened with `ReadOnly => 1`.
+- The only file the harness may create is the `/tmp/guide-replay-*.json`
+  hashed index (and its transient `*.tmp.<pid>` while renaming).

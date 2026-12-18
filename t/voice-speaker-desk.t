@@ -134,7 +134,7 @@ like($act, qr/\$speaker_person = \$speaker->\{'person_uuid'\}/,
 	'the hint may name a person');
 like($act, qr/\$rank\{\$speaker_relation\}/,
 	'but a higher relation is clamped');
-like($act, qr/help::actions_prompt\(\$only, \$page_available, \$rule_text, undef, \$surface, \$prompt_app, \$relation, \(\$context->\{'app'\} \/\/ ''\)\)/,
+like($act, qr/help::actions_prompt\(\$only, \$page_available, \$rule_text, undef, \$surface, \$prompt_app, \$relation, \(\$context->\{'app'\} \/\/ ''\), \$contract\)/,
 	'the tool list keeps the persona app in front');
 
 # --------------------------------------------------------- the client's forward

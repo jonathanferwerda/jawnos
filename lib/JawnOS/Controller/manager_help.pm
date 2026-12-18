@@ -1718,7 +1718,8 @@ sub action_34818 {
 			});
 		}
 	}
-	my $system = &help::actions_prompt($only, $page_available, $rule_text, undef, $surface, $prompt_app, $relation, ($context->{'app'} // '')) . "\n\n";
+	my $contract = eval { &subs::guide_contract_enabled($surface) } ? 1 : 0;
+	my $system = &help::actions_prompt($only, $page_available, $rule_text, undef, $surface, $prompt_app, $relation, ($context->{'app'} // ''), $contract) . "\n\n";
 	$system .= $screen_context_block if length $screen_context_block;
 	# A dropped element is one thing on the person's screen. If it is not a
 	# control the guide can name and operate, do not invent an edit: admit it
@@ -1808,12 +1809,14 @@ sub action_34818 {
 			app => $app_actions_for,
 			topic_app => ($t ? ($t->{'app'} // '') : ''),
 			context_app => ($context->{'app'} // ''),
+			semantic => $contract,
 		});
 		my $here = eval { &subs::device_setter() } || '';
 		my $allow = sub { &subs::target_device_applies($here, $_[0]{applies}) };
 		&help::append_action_lines(\$system, $action_apps, {
 			action_allow => $allow,
 			cap_allow => $allow,
+			contract => $contract,
 		});
 		# A ledger write needs the account names the house actually has; the
 		# model cannot invent the two required values (account and category).
@@ -2028,6 +2031,9 @@ sub action_34818 {
 			return;
 		}
 		my $action = &subs::json_from_model($text);
+		# The typed contract is a new front door; the executor still runs the legacy
+		# action it normalizes to. A legacy object has no `verb` and passes through.
+		$action = &subs::guide_contract_normalize($action) if $action && ref $action eq 'HASH';
 		# A selection the model answered in prose is still a selection. Replay
 		# the stored pending action rather than losing the turn to a say/ask.
 		my $rescue_reason;

@@ -62,6 +62,21 @@ sub memory_index_path {
 	return $dir . '/memory_index.db';
 }
 
+# Whether this machine builds the index on its own. A server or computer does;
+# a phone, tablet or controller asks the house rather than embedding every note
+# on its own battery. `mail/memory_index_enabled` forces it either way.
+sub memory_index_enabled {
+	my $v = eval { &setting_grabber({ app => 'mail', setting => 'memory_index_enabled' }) };
+	if (defined $v && !ref $v && length $v) {
+		$v =~ s/^\s+|\s+$//g;
+		return 0 if $v =~ /^(?:off|0|no|false|disabled)$/i;
+		return 1 if $v =~ /^(?:on|1|yes|true|enabled)$/i;
+	}
+	my $device = eval { &device_setter() } || '';
+	return 1 if $device eq 'server' || $device eq 'computer';
+	return 0;
+}
+
 # The embedder this house uses for record memory. The code index has its own
 # setting; keeping them separate lets the two corpora move at their own pace.
 sub memory_index_model {
@@ -735,6 +750,7 @@ sub memory_index_due {
 sub memory_index_tick {
 	my ($opts) = @_;
 	$opts = {} unless ref $opts eq 'HASH';
+	return 0 unless &memory_index_enabled();
 	return 0 unless &memory_index_due($opts);
 	my $path = $opts->{'path'} // &memory_index_path();
 	my $lock_path = dirname($path) . '/memory_index.lock';

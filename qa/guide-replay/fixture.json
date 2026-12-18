@@ -1,0 +1,169 @@
+{
+	"description": "Synthetic Guide questions for the six-verb contract. No real personal data: names, projects, stores and clinics are test fixtures.",
+	"verbs": ["answer", "ask", "search", "read", "act", "plan"],
+	"rows": [
+		{
+			"q": "set an alarm for seven tomorrow morning",
+			"group": "direct",
+			"expect": { "verb": "act", "app": "clock", "do": "alarm" },
+			"why": "clock owns the alarm write"
+		},
+		{
+			"q": "start a ten minute timer",
+			"group": "direct",
+			"expect": { "verb": "act", "app": "clock", "do": "timer" },
+			"why": "clock owns timers"
+		},
+		{
+			"q": "turn the volume down in the office",
+			"group": "direct",
+			"expect": { "verb": "act", "app": "sound", "do": "set_volume" },
+			"why": "sound owns the house volume"
+		},
+		{
+			"q": "play the next track",
+			"group": "direct",
+			"expect": { "verb": "act", "app": "music", "do": "transport" },
+			"why": "music transport moves the player"
+		},
+		{
+			"q": "add milk to the shopping list",
+			"group": "direct",
+			"expect": { "verb": "act", "app": "market", "do": "add_item" },
+			"why": "market add_item writes the list"
+		},
+		{
+			"q": "save a note that the test lamp is in the hall",
+			"group": "direct",
+			"expect": { "verb": "act", "app": "notes", "do": "save" },
+			"why": "notes save writes a note"
+		},
+		{
+			"q": "mark every email in the inbox as read",
+			"group": "direct",
+			"expect": { "verb": "act", "app": "email", "do": "mark_all_read" },
+			"why": "email mark_all_read is the fold write"
+		},
+
+		{
+			"q": "what is on the shopping list",
+			"group": "read",
+			"expect": { "verb": "read", "app": "market", "do": "list" },
+			"why": "market list reads the list"
+		},
+		{
+			"q": "read the newest email",
+			"group": "read",
+			"expect": { "verb": "read", "app": "email", "do": "read" },
+			"why": "email read reads one letter"
+		},
+		{
+			"q": "what is playing right now",
+			"group": "read",
+			"expect": { "verb": "read", "app": "music", "do": "now_playing" },
+			"why": "music now_playing reads the transport state"
+		},
+		{
+			"q": "list the open store orders",
+			"group": "read",
+			"expect": { "verb": "read", "app": "store", "do": "orders" },
+			"why": "store orders reads the open register orders"
+		},
+		{
+			"q": "how many emails are in the inbox",
+			"group": "read",
+			"expect": { "verb": "read", "app": "email", "do": "count" },
+			"why": "email count reads one folder's total"
+		},
+
+		{
+			"q": "how much is left in the test budget",
+			"group": "paraphrase",
+			"expect": { "verb": "read", "app": "budget", "do": "remaining" },
+			"why": "a paraphrase of the remaining budget"
+		},
+		{
+			"q": "how long will the test budget last",
+			"group": "paraphrase",
+			"expect": { "verb": "read", "app": "budget", "do": "runway" },
+			"why": "a runway question, not a spend write"
+		},
+		{
+			"q": "show me the birthdays coming up",
+			"group": "paraphrase",
+			"expect": { "verb": "read", "app": "people", "do": "birthdays" },
+			"why": "people birthdays reads the coming list"
+		},
+		{
+			"q": "find the letter about the test lamp",
+			"group": "paraphrase",
+			"expect": { "verb": "search", "app": "email", "do": "search" },
+			"why": "search is a find; email knows the letters"
+		},
+
+		{
+			"q": "how much did the test store sell today",
+			"group": "analytical",
+			"expect": { "verb": "read", "app": "store", "do": "sales_today" },
+			"why": "store sales_today reads a period total"
+		},
+		{
+			"q": "what did I spend at the test market this week",
+			"group": "analytical",
+			"expect": { "verb": "read", "app": "budget", "do": "spend_summary" },
+			"why": "budget spend_summary reads a period total"
+		},
+		{
+			"q": "what is the average of the test measure this month",
+			"group": "analytical",
+			"expect": { "verb": "read", "table": "measures" },
+			"why": "a table read becomes the data action"
+		},
+
+		{
+			"q": "when did I last talk to Riley about the test lamp",
+			"group": "memory",
+			"expect": { "verb": "read", "kind": "note" },
+			"why": "a record question reads a note"
+		},
+		{
+			"q": "what did we decide about the demo project",
+			"group": "memory",
+			"expect": { "verb": "read", "kind": "note" },
+			"why": "a decision is a note"
+		},
+		{
+			"q": "when is my next appointment with the test clinic",
+			"group": "memory",
+			"expect": { "verb": "read", "kind": "appointment" },
+			"why": "an appointment question reads the record"
+		},
+
+		{
+			"q": "add milk to the shopping list and then remind me to buy it tomorrow at nine",
+			"group": "plan",
+			"expect": {
+				"verb": "plan",
+				"app": "market",
+				"do": "add_item",
+				"steps": [
+					{ "verb": "act", "app": "market", "do": "add_item" },
+					{ "verb": "act", "app": "clock", "do": "repeat" }
+				]
+			},
+			"why": "a two-step plan: list then reminder"
+		},
+		{
+			"q": "which app should I use to track the test packages",
+			"group": "ask",
+			"expect": { "verb": "ask" },
+			"why": "the contract asks rather than guesses"
+		},
+		{
+			"q": "what can the test project do",
+			"group": "answer",
+			"expect": { "verb": "answer" },
+			"why": "a conversational answer"
+		}
+	]
+}

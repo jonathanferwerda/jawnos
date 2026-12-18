@@ -1809,6 +1809,35 @@ sub capability_contract {
 # The contract as prompt text for one app. Empty when no app is named, so a
 # scoped turn without a window never grows the general Guide prompt; the
 # cross-cutting rows are listed for every app that does name one.
+# The contract-shaped app-action block. It is the same registry as
+# app_action_lines, but every example uses the six-verb shape: a read action
+# names `read`, a write names `act`. The old block still serves the voice and
+# the peer rail.
+sub guide_contract_action_lines {
+	my ($app, $allow) = @_;
+	my $acts = &app_actions($app);
+	$acts = [ grep { !$allow || $allow->($_) } @{$acts} ] if ref $allow eq 'CODE';
+	return '' unless @{$acts};
+	my @lines;
+	push @lines, 'APP ACTIONS for ' . $app . ' - use {"verb":"read"|"act","app":"' . $app
+		. '","do":"...","params":{...}} and only these "do" values:';
+	foreach my $a ( @{$acts} ) {
+		my $verb = ($a->{'kind'} // 'read') eq 'read' ? 'read' : 'act';
+		my @p = sort keys %{ $a->{'params'} || {} };
+		my $params = @p
+			? ': params ' . join(', ', map { $_ . ' (' . ($a->{'params'}->{$_} // '') . ')' } @p)
+			: '';
+		my @required = sort keys %{ $a->{'required'} || {} };
+		$params .= '; required: ' . join(', ', @required) if @required;
+		push @lines, '  - "' . $a->{'do'} . '" (' . $verb . '): '
+			. ($a->{'desc'} // '') . $params
+			. (ref $a->{'applies'} eq 'ARRAY' && @{$a->{'applies'}}
+				? ' [runs on ' . join(', ', @{$a->{'applies'}}) . ']' : '');
+	}
+	push @lines, 'A read runs at once. An act is only proposed until the person confirms it; never say it is done before the result says so. Use only the listed "do" values and parameter names; a parameter marked required must be present.';
+	return join("\n", @lines) . "\n";
+}
+
 sub capability_lines {
 	my ($app, $allow) = @_;
 	return '' unless defined $app && length $app;
@@ -1865,6 +1894,16 @@ sub action_apps_for {
 	if (length $text) {
 		my $intent = eval { &subs::voice_funnel_scope($text) };
 		$add->($intent->{'app'}) if ref $intent eq 'HASH' && $intent->{'ok'};
+		# The typed Guide adds the semantic candidates to the app-action blocks.
+		# The voice keeps its own shorter list, so a wrist turn pays no embedding
+		# call for a surface that did not ask for one.
+		if ($opts->{'semantic'}) {
+			my $route = eval { &subs::guide_contract_candidates($text, { memory => 0, limit => 3 }) };
+			if (ref $route eq 'HASH' && $route->{'ok'}) {
+				my $apps = eval { &subs::guide_contract_candidate_apps($route->{'candidates'}, 3) } || [];
+				$add->($_) for @{$apps};
+			}
+		}
 		$add->('budget') if eval { &ledger_write_intent($text) };
 	}
 	return \@apps;
@@ -1880,18 +1919,25 @@ sub append_action_lines {
 	$opts = {} unless ref $opts eq 'HASH';
 	my $action_allow = $opts->{'action_allow'};
 	my $cap_allow = $opts->{'cap_allow'};
+	my $contract = $opts->{'contract'} ? 1 : 0;
 	my %seen;
 	my $offered = 0;
 	foreach my $app (@{ ref $apps eq 'ARRAY' ? $apps : [] }) {
 		next unless defined $app && length $app && !$seen{$app}++;
-		my $acts = &app_action_lines($app, $action_allow);
+		my $acts = $contract
+			? &guide_contract_action_lines($app, $action_allow)
+			: &app_action_lines($app, $action_allow);
 		next unless length $acts;
 		$$system .= $acts;
-		my $contract = &capability_lines($app, $cap_allow);
-		$$system .= $contract if length $contract;
+		if (!$contract) {
+			my $cap_lines = &capability_lines($app, $cap_allow);
+			$$system .= $cap_lines if length $cap_lines;
+		}
 		$offered = 1;
 	}
-	$$system .= "When an APP ACTIONS block is present, use only a listed \"do\" and its parameter names in \"params\". A read runs at once; a write is proposed first - call app again with \"confirmed\":1 only after the person agrees, and never say it is done before the result says so.\n" if $offered;
+	if ($offered && !$contract) {
+		$$system .= "When an APP ACTIONS block is present, use only a listed \"do\" and its parameter names in \"params\". A read runs at once; a write is proposed first - call app again with \"confirmed\":1 only after the person agrees, and never say it is done before the result says so.\n";
+	}
 	return $offered;
 }
 
@@ -7742,6 +7788,64 @@ sub macro_lines {
 	return $out;
 }
 
+# The small contract the typed Guide chooses from. The executor still accepts
+# every legacy action; this prompt is the new front door. Candidates come from
+# the help/app-action index, the lexical scope, the learned router and (for a
+# record-shaped question) the record-memory index. The controller appends the
+# APP ACTIONS block for the apps it offers after this returns.
+sub guide_contract_prompt {
+	my ($surface, $app, $relation, $match_text, $with_bindings) = @_;
+	$surface = 'guide' unless defined $surface && length $surface;
+	$app = '' unless defined $app;
+	my $header = "You are the JawnOS Guide. You can explain things and operate the screen\n"
+		. "for the person. Reply with EXACTLY ONE JSON object and nothing else - no prose\n"
+		. "around it. Choose one verb: answer, ask, search, read, act, plan.\n\n";
+	my $verbs = <<'TXT';
+  {"verb":"answer","text":"..."}                 a spoken or written answer; the value first, then stop
+  {"verb":"ask","text":"..."}                    one short question when a required value is missing
+  {"verb":"search","query":"..."}                find an app, a record, a note, a file or a thing by name or meaning
+  {"verb":"read","app":"budget","do":"account_balance"}  run a known app read action
+  {"verb":"read","kind":"note","text":"..."}    read one record kind: appointment, note, person, place, measure or evaluation
+  {"verb":"read","table":"appointments","metric":"count"}  a counted, grouped, averaged or time-ranged question
+  {"verb":"act","app":"market","do":"add_item","params":{"text":"milk"}}  change something
+  {"verb":"plan","steps":[ ... ]}                several things in one breath, in the person's order
+TXT
+	my $candidate_block = '';
+	if (defined $match_text && length $match_text) {
+		my $route = eval { &subs::guide_contract_candidates($match_text, { memory => 0, limit => 3 }) };
+		if (ref $route eq 'HASH' && $route->{'ok'} && ref $route->{'candidates'} eq 'ARRAY' && @{ $route->{'candidates'} }) {
+			my @lines;
+			foreach my $c ( @{ $route->{'candidates'} } ) {
+				next unless ref $c eq 'HASH';
+				my $what = length($c->{'app'} // '') ? $c->{'app'} : ($c->{'do'} // 'a learned verb');
+				$what .= '/' . $c->{'do'} if length($c->{'app'} // '') && length($c->{'do'} // '');
+				push @lines, '  - ' . $what . ' (' . ($c->{'why'} // $c->{'kind'} // 'candidate') . ')';
+			}
+			$candidate_block = "CANDIDATES from the house's own index (a hint, not a limit):\n"
+				. join("\n", @lines) . "\n\n";
+		}
+	}
+	my $abilities = '';
+	$abilities = &live_ability_lines($surface, $app, $match_text)
+		if $with_bindings && defined &live_ability_lines;
+	my $learned = &learned_tool_lines(1, $surface, $app, $match_text);
+	my $rules = <<'TXT';
+Rules:
+- Use search for a name, a record, a note, a file, an app or a thing you do not already know. It also searches by meaning when the exact words miss; say when it finds nothing.
+- Use read for a known app read action, one record by kind, or a counted, grouped, averaged or time-ranged question (the table/metric shape). Never invent a table or a column.
+- Use act for a change. Use only an app and do that appears in the APP ACTIONS block, and only the parameter names it lists. A write is only proposed until the person confirms it; never say it is done before the result says so.
+- Use plan when one sentence asks for several things. Each step is one of these objects, in the person's order; a plan with a write is proposed once for the whole list.
+- When a read or act returns an observation that finishes the request, answer with what happened and stop. Do not follow a success with a menu of what you could do.
+- Never invent an app, an action, a parameter, a person, a place or a value. If a required value is missing, ask for that one value.
+- The candidate list is a hint. The APP ACTIONS block, when present, is the action list for the app in front or the candidate app; use only a do it lists.
+TXT
+	my $prompt = $header . $verbs . "\n" . $candidate_block . $rules;
+	$prompt .= "\n" . $abilities if length $abilities;
+	$prompt .= "\n" . $learned if length $learned;
+	$prompt .= "\n" . &prompt_rules($match_text);
+	return $prompt;
+}
+
 sub actions_prompt {
 	# The action lines are generated from @gb::guide_tools (see gb.pl), so a tool is
 	# declared once and offered here automatically once it is live (not `planned`).
@@ -7761,10 +7865,16 @@ sub actions_prompt {
 	# so a more familiar voice cannot widen what the model may do.
 	# $persona_app names the app in front for the persona block, so an app host
 	# puts the right character's voice in the prompt; it never changes the rules.
-	my ($only, $with_page, $match_text, $with_bindings, $surface, $app, $relation, $persona_app) = @_;
+	my ($only, $with_page, $match_text, $with_bindings, $surface, $app, $relation, $persona_app, $contract) = @_;
 	$surface = 'guide' unless defined $surface && length $surface;
 	$app = '' unless defined $app;
 	$relation = 'unknown' unless defined $relation && length $relation;
+	# The typed Guide's small contract. The voice and the peer rail keep the old
+	# list until their own replay says otherwise; an explicit `off` setting is the
+	# rollback for the typed Guide too.
+	if ($contract && !$with_page && ($surface eq 'guide' || $surface eq 'associate')) {
+		return &guide_contract_prompt($surface, $app, $relation, $match_text, $with_bindings);
+	}
 	# The general data read: offered on every non-voice surface, or only when
 	# $only names it. Its catalog is the schema authority; the eval keeps this
 	# file landing before the typed engine exists, and the fallback still gives
