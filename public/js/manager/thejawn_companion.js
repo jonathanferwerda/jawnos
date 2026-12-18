@@ -1297,7 +1297,10 @@ function thejawnCompanionSave(el) {
 	if (!isFinite(left) || !isFinite(top)) { return; }
 	var g = thejawnCompanionGlass(el);
 	var payload = { left: Math.round(left), top: Math.round(top),
-		vw: Math.round(g.vw), vh: Math.round(g.vh), areas: thejawnCompanionAreas };
+		vw: Math.round(g.vw), vh: Math.round(g.vh), areas: thejawnCompanionAreas,
+		/* The stamp orders a page drop against the desktop overlay's report in
+		   adaptive: the newest position either surface has wins. */
+		at: Date.now() };
 	if (thejawnCompanionManualSpot) { payload.manual = thejawnCompanionManualSpot; }
 	jawnosPanelSpotSet('thejawn_companion', JSON.stringify(payload));
 }
@@ -5124,7 +5127,10 @@ function thejawnVoiceLayoutPayload() {
 					left: full.left, top: full.top,
 					manual: (full.manual && typeof full.manual === 'object')
 						? { left: full.manual.left, top: full.manual.top } : null,
-					areas: areas
+					areas: areas,
+					/* When the page last saved this spot. The widget orders it against
+					   its own last move, so the newest position wins across adaptive. */
+					at: Number(full.at) || 0
 				};
 			}
 		} catch (e) { spots = null; }
@@ -5351,6 +5357,78 @@ function thejawnVoiceAdaptivePageFront() {
 	return true;
 }
 
+/* The native overlay is the adaptive surface's other half, and the page keeps
+   its own spot in the browser. The manager holds the spot the overlay last
+   reported; adopting it keeps one position for the one Jawn, whichever half
+   is on the glass. The overlay reports screen pixels, the page stores viewport
+   pixels, so convert with the same screen/chrome offset the layout uses. */
+function thejawnVoiceAdoptWidgetSpot(spot) {
+	if (!spot || spot.ok === 0
+			|| String(spot.surface || 'adaptive') !== 'adaptive') { return false; }
+	var left = Number(spot.left), top = Number(spot.top), at = Number(spot.at) || 0;
+	if (!isFinite(left) || !isFinite(top) || !(at > 0)) { return false; }
+	var el = thejawnCompanionEl();
+	if (!el.length || typeof jawnosPanelSpotGet != 'function'
+			|| typeof jawnosPanelSpotSet != 'function') { return false; }
+	var data = {};
+	try {
+		var raw = jawnosPanelSpotGet('thejawn_companion');
+		data = raw ? (JSON.parse(raw) || {}) : {};
+	} catch (e) { data = {}; }
+	/* A page drop made after the overlay's report is the newer position. */
+	if (at <= (Number(data.at) || 0)) { return false; }
+	var chromeX = Math.max(0, (window.outerWidth || 0) - (window.innerWidth || 0));
+	var chromeY = Math.max(0, (window.outerHeight || 0) - (window.innerHeight || 0));
+	var g = thejawnCompanionGlass(el);
+	var gw = g.w, gh = g.h, over = g.over;
+	if (el.css('display') === 'none') {
+		/* A hidden element measures nothing; clamp with the size he will be
+		   drawn at, not the 72px fallback, or the store can sit past the edge. */
+		var px = thejawnCompanionSizePx(thejawnCompanionSizeNow(el),
+			el.attr('data-compact') === '1');
+		gw = px.w;
+		gh = px.h;
+		over = thejawnCompanionFrameOver(el.attr('data-frame-inset'), gw, gh);
+	}
+	var placed = thejawnCompanionClampPos({
+		left: left - (Number(window.screenX) || 0) - chromeX / 2,
+		top: top - (Number(window.screenY) || 0) - chromeY
+	}, gw, gh, g.vw, g.vh, g.limit, g.bar, over);
+	var payload = {
+		left: placed.left, top: placed.top,
+		vw: Math.round(g.vw), vh: Math.round(g.vh),
+		areas: Array.isArray(data.areas) ? data.areas : [],
+		manual: { left: placed.left, top: placed.top },
+		at: at
+	};
+	jawnosPanelSpotSet('thejawn_companion', JSON.stringify(payload));
+	thejawnCompanionManualSpot = payload.manual;
+	/* A hand-back restores from the store before showing him; if he is already
+	   on the glass, move him now unless the person is holding him. */
+	if (el.css('display') !== 'none' && !thejawnCompanionHeld(el)) {
+		thejawnCompanionPlace(el, payload.manual);
+	}
+	return true;
+}
+
+/* Ask the manager for the overlay's spot, then let the caller show the face.
+   One small request on a focus; the timeout keeps a slow manager from leaving
+   the desk without a Jawn. */
+function thejawnVoiceSpotAdopt(done) {
+	var shown = false;
+	var finish = function () {
+		if (shown) { return; }
+		shown = true;
+		if (typeof done === 'function') { done(); }
+	};
+	$.get('/manager/sound/wake', function (w) {
+		thejawnCompanionAdoptSpec(w);
+		if (w && w.widget_spot) { thejawnVoiceAdoptWidgetSpot(w.widget_spot); }
+		finish();
+	}, 'json').fail(finish);
+	setTimeout(finish, 800);
+}
+
 function thejawnVoiceAdaptiveApply() {
 	var el = thejawnCompanionEl();
 	if (!el.length || String(el.attr('data-voice-surface') || '') !== 'adaptive') { return; }
@@ -5366,7 +5444,10 @@ function thejawnVoiceAdaptiveApply() {
 	}
 	else if (front && el.attr('data-companion-on') === 'on'
 			&& el.css('display') === 'none') {
-		thejawnCompanionSet(true);
+		if (thejawnVoiceAdaptiveNativeUp) {
+			thejawnVoiceSpotAdopt(function () { thejawnCompanionSet(true); });
+		}
+		else { thejawnCompanionSet(true); }
 	}
 	thejawnVoiceLayoutReport();
 }
@@ -5467,6 +5548,11 @@ function thejawnVoiceWidgetStartWatch() {
 	thejawnVoiceWidgetStartTimer = setTimeout(function () {
 		$.get('/manager/sound/wake', function (w) {
 			thejawnCompanionAdoptSpec(w);
+			/* The overlay may have moved while the page was behind it; the
+			   same reading carries the spot it last reported. */
+			if (w && String(w.surface) === 'adaptive' && w.widget_spot) {
+				thejawnVoiceAdoptWidgetSpot(w.widget_spot);
+			}
 			var now = thejawnCompanionEl();
 			if (!now.length || now.attr('data-voice-native') === '1') {
 				thejawnVoiceWidgetStartTimer = null;
@@ -5509,6 +5595,9 @@ function thejawnVoiceNativeWatch() {
 		if (!current.length || current.attr('data-voice-native') !== '1') { return; }
 		$.get('/manager/sound/wake', function (w) {
 			thejawnCompanionAdoptSpec(w);
+			if (w && String(w.surface) === 'adaptive' && w.widget_spot) {
+				thejawnVoiceAdoptWidgetSpot(w.widget_spot);
+			}
 			var now = thejawnCompanionEl();
 			if (!now.length || now.attr('data-voice-native') !== '1') { return; }
 			if (w && w.surface) {
@@ -5568,6 +5657,9 @@ $(function () {
 		thejawnCompanionAdoptSpec(w);
 		if (w && String(w.surface) === 'adaptive') {
 			el.attr('data-voice-surface', 'adaptive');
+			/* A reload in adaptive opens at the overlay's last spot, not at
+			   the page's older drop. */
+			if (w.widget_spot) { thejawnVoiceAdoptWidgetSpot(w.widget_spot); }
 			thejawnVoiceAdaptiveStart(w.widget_running);
 		}
 		else if (w && w.widget_running) {

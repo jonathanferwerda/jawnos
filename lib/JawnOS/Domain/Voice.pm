@@ -232,6 +232,57 @@ sub voice_widget_layout_save {
 	return $renamed ? 1 : 0;
 }
 
+# Adaptive alternates the page companion and the native overlay. The page keeps
+# its own spot in the browser, so the overlay's report here is how a drag on the
+# desktop reaches the page the next time the page takes the face back. The
+# stamp is in milliseconds so the page can compare it with its own drops.
+sub voice_companion_spot_path {
+	return File::Spec->catfile(JawnOS::Platform::Paths::state_dir(), 'thejawn-companion-spot.json');
+}
+
+sub voice_companion_spot_read {
+	my $data = _read_json(voice_companion_spot_path());
+	return {} unless ref $data eq 'HASH';
+	my %spot;
+	foreach my $key (qw(left top at)) {
+		$spot{$key} = int($data->{$key})
+			if defined $data->{$key} && !ref $data->{$key}
+			&& "$data->{$key}" =~ /\A-?\d{1,16}\z/;
+	}
+	$spot{'surface'} = "$data->{'surface'}" if defined $data->{'surface'};
+	return \%spot;
+}
+
+sub voice_companion_spot_save {
+	my ($spot) = @_;
+	$spot = {} unless ref $spot eq 'HASH';
+	my ($left, $top) = @{$spot}{qw(left top)};
+	foreach my $value ($left, $top) {
+		return { ok => 0, error => 'the spot needs the face position' }
+			unless defined $value && !ref $value && "$value" =~ /\A-?\d{1,6}\z/;
+	}
+	my $surface = (defined $spot->{'surface'} && !ref $spot->{'surface'}
+		&& $spot->{'surface'} eq 'adaptive') ? 'adaptive' : 'desktop';
+	my $at = int(time() * 1000);
+	eval {
+		require Time::HiRes;
+		$at = int(Time::HiRes::time() * 1000);
+		1;
+	};
+	# A reporter that knows when it moved sends that stamp, so a restart's
+	# re-report does not read as a brand-new position to the page.
+	if (defined $spot->{'at'} && !ref $spot->{'at'}
+			&& "$spot->{'at'}" =~ /\A\d{1,16}\z/) {
+		$at = int($spot->{'at'});
+	}
+	return _write_json(voice_companion_spot_path(), {
+		left => int($left),
+		top => int($top),
+		at => $at,
+		surface => $surface,
+	});
+}
+
 # The native floating Jawn (XFCE/GTK) writes its pid. While it is alive the
 # manager page does not also show its in-page companion: one Jawn on the glass.
 sub voice_widget_running {
@@ -610,6 +661,9 @@ sub voice_status {
 		busy => $state->{'busy'} ? 1 : 0,
 		speaking => $state->{'speaking'} ? 1 : 0,
 		widget_running => voice_widget_running() ? 1 : 0,
+		# The last spot the floating widget reported. The page adopts it when
+		# adaptive hands the face back, so both surfaces keep one place.
+		widget_spot => voice_companion_spot_read(),
 		surface => voice_surface(),
 		built => (-x voice_helper_path()) ? 1 : 0,
 		helper => voice_helper_path(),

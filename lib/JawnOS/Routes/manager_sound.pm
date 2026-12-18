@@ -34,6 +34,7 @@ sub routes {
 		[53059, 'post', '/manager/sound/wake/surface','action_53059'],
 		[53060, 'post', '/manager/sound/wake/chat',   'action_53060'],
 		[53061, 'post', '/manager/sound/wake/look',   'action_53061'],
+		[53062, 'post', '/manager/sound/wake/spot',   'action_53062'],
 	);
 }
 

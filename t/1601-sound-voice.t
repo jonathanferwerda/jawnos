@@ -35,6 +35,23 @@ is($saved->{settings}{duck}, 0, 'the ducking choice is stored');
 my $mode = (stat(JawnOS::Domain::Voice::voice_settings_path()))[2] & 07777;
 is(sprintf('%o', $mode), '600', 'the settings file is private');
 
+# Adaptive hands the face between the page and the native overlay. The
+# overlay reports its spot here; the page reads it back on the wake reading
+# so the one Jawn keeps one place.
+my $spot_saved = JawnOS::Domain::Voice::voice_companion_spot_save({
+	left => 640, top => 520, surface => 'adaptive',
+});
+ok($spot_saved->{ok}, 'the widget can report the face spot');
+my $spot = JawnOS::Domain::Voice::voice_companion_spot_read();
+is($spot->{left}, 640, 'the reported left is kept');
+is($spot->{top}, 520, 'the reported top is kept');
+is($spot->{surface}, 'adaptive', 'the surface it was reported for is kept');
+ok(($spot->{at} || 0) > 1_700_000_000_000, 'the stamp is in milliseconds for the page to order');
+my $spot_bad = JawnOS::Domain::Voice::voice_companion_spot_save({ left => 'middle', top => 20 });
+ok(!$spot_bad->{ok}, 'a spot that is not a position is refused');
+my $spot_mode = (stat(JawnOS::Domain::Voice::voice_companion_spot_path()))[2] & 07777;
+is(sprintf('%o', $spot_mode), '600', 'the spot file is private');
+
 my $status = JawnOS::Domain::Voice::voice_status({
 	inputs => [ { id => 'mic0', name => 'Built-in Mic' } ],
 });
@@ -46,6 +63,14 @@ my @values = map { $_->{value} } @{ $status->{modes} };
 is_deeply(\@values, [qw(off hey_jawn jawn_do vad)], 'off, Hey Jawn, Jawn Do, any speech');
 my @inputs = map { $_->{value} } @{ $status->{inputs} };
 is_deeply(\@inputs, ['', 'engine', 'mic0'], 'default, engine input, then the devices');
+is_deeply($status->{widget_spot},
+	{ left => 640, top => 520, at => $spot->{at}, surface => 'adaptive' },
+	'the wake reading carries the overlay spot to the page');
+JawnOS::Domain::Voice::voice_companion_spot_save({
+	left => 10, top => 20, at => 1_800_000_000_123,
+});
+is(JawnOS::Domain::Voice::voice_companion_spot_read()->{at}, 1_800_000_000_123,
+	'a reporter that knows when it moved keeps its stamp');
 
 # The control path talks to the desktop's own CLI. A fake records the two
 # words instead of starting a listener or a service on the test box.
@@ -232,7 +257,18 @@ like($placement, qr{def choose_spot}, 'placement ranks a clear usual spot first'
 like($placement, qr{def remember_spot}, 'a person\'s drop is remembered as a usual spot');
 my $routes = do { open my $fh, '<', "$root/lib/JawnOS/Routes/manager_sound.pm" or die $!; local $/; <$fh> };
 like($routes, qr{/manager/sound/wake/layout}, 'the page can report its layout to the manager');
+like($routes, qr{/manager/sound/wake/spot}, 'the overlay can report the face spot it left');
 my $domain = do { open my $fh, '<', "$root/lib/JawnOS/Domain/Voice.pm" or die $!; local $/; <$fh> };
+like($domain, qr{sub voice_companion_spot_save}, 'the manager keeps the overlay spot');
+like($domain, qr{widget_spot =>}, 'the wake reading carries it to the page');
+like($widget, qr{def _publish_spot_at}, 'the widget publishes the spot of a drop, a pin and an avoidance step');
+like($widget, qr{/manager/sound/wake/spot}, 'through the spot route');
+like($widget, qr{def _layout_page_spot}, 'the widget reads the page spot it last reported');
+like($widget, qr{page_at > self\.spot_at}, 'and the newest position wins on a hand-over');
+like($companion, qr{function thejawnVoiceAdoptWidgetSpot}, 'the page adopts the overlay spot');
+like($companion, qr{function thejawnVoiceSpotAdopt}, 'a hand-back reads the overlay spot before showing the face');
+like($companion, qr{at: Number\(full\.at\)}, 'the layout report carries the page spot\'s stamp');
+like($companion, qr{at: Date\.now\(\)}, 'a page drop is stamped to order against the overlay report');
 like($domain, qr{sub voice_widget_running}, 'the manager can tell the widget is running');
 like($domain, qr{sub voice_widget_layout_save}, 'the manager keeps the reported page layout');
 like($domain, qr{widget_running =>}, 'the wake reading says whether the widget owns the desk');

@@ -227,7 +227,10 @@ carrying half the menu. The surface rows hand the character between the in-page
 companion and the native overlay; **Adaptive** keeps the page's Jawn while its
 window is in front and lets this overlay take the glass the moment it is not,
 so one Jawn is always there; the overlay comes back where it was left, not in
-the middle of the glass; the Open rows launch the UI itself. **Chat**
+the middle of the glass, and it reports that spot to the manager on every drop,
+pin and avoidance step, so the page companion takes the same place back on the
+next focus: a drag on either half is the spot the other keeps; the Open rows
+launch the UI itself. **Chat**
 opens the Guide chat on this machine only, and a quick fling of Jawn opens or
 closes it; the frame is aimed at the machine that flung him, not every page in the
 house. A fling is a gesture, not a move: he stays where the throw began.
@@ -244,6 +247,13 @@ another window). It then tries the person's spot first, then the ranked usual
 spots in order (the number 2 and number 3 positions), and finally the nearest
 clear cell. A drag records a new usual spot, so the next move is back to a place
 the person chose.
+
+The spot follows the face between the two halves of adaptive. A drop, a pin or
+an avoidance step posts the face's screen position to
+`/manager/sound/wake/spot`; the page reads it as `widget_spot` on the wake
+reading and adopts it, and its own layout report carries the page spot's
+millisecond stamp, so the surface that moved him most recently is the place
+both restore.
 
 A voice turn can speak a plain answer or a question. An action that needs the
 Help window's page (pressing an app control, reading a form) is refused with "I

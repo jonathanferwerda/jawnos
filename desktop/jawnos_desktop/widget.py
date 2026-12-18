@@ -486,6 +486,9 @@ def save_layout(left, top, spots=None, manual=False):
             "top": int(top),
             "spots": list(spots or []),
             "manual": bool(manual),
+            # When this spot was taken, so adaptive can order it against the
+            # page's own drop (the page stamps its copy in milliseconds too).
+            "at": int(time.time() * 1000),
         }
         with open(tmp, "w", encoding="utf-8") as fh:
             json.dump(payload, fh)
@@ -493,6 +496,16 @@ def save_layout(left, top, spots=None, manual=False):
         os.replace(tmp, position_path())
     except OSError:
         pass
+
+
+def read_layout_stamp():
+    """When the saved spot was taken, on the page's millisecond clock."""
+    try:
+        with open(position_path(), "r", encoding="utf-8") as fh:
+            data = json.load(fh)
+        return int(data.get("at") or 0)
+    except (OSError, ValueError, TypeError, AttributeError):
+        return 0
 
 
 # --- the circled-area gesture ---------------------------------------------
@@ -662,6 +675,15 @@ class FloatingJawn:
         self.desktop_grace = time.time() + 4.0
         self.client = usage.ManagerClient(logger=log)
         self.face_client = usage.ManagerClient(logger=log)
+        # The spot report has its own client and a lock: it is posted from a
+        # thread on a drag, and it must never queue behind (or delay) the poll
+        # loop's own requests.
+        self.spot_client = usage.ManagerClient(logger=log)
+        self.spot_lock = threading.Lock()
+        self.spot_sent = None
+        # When this window last took a new spot, on the same millisecond clock
+        # the page stamps its own drops with.
+        self.spot_at = 0
         self.window = None
         # The face's spot on the glass, remembered while the window is hidden.
         self.face_pos = None
@@ -1009,6 +1031,9 @@ class FloatingJawn:
 
         self.window = window
         left, top, self.spots, manual = read_layout()
+        # The saved spot's age: adaptive keeps whichever surface moved him
+        # most recently, and a restart must not make this one look brand new.
+        self.spot_at = read_layout_stamp()
         self.manual_spot = (left, top) if manual and left is not None else None
         self._place()
         window.show_all()
@@ -1218,10 +1243,23 @@ class FloatingJawn:
     def _show_window(self):
         """Show the window back at the spot it was hiding in.
 
+        Adaptive alternates the two surfaces, so the page may have moved his
+        face while this window was off the glass (its layout report carries
+        the spot and when it was saved). The newest position wins, the same
+        rule the page applies to the spot this window reports.
+
         The move is repeated on the next idle: the window manager places a
         newly mapped window on its own, and that placement lands after this
         callback.
         """
+        if self.surface == "adaptive":
+            spot, page_at, manual = self._layout_page_spot()
+            if spot is not None and page_at > self.spot_at:
+                self.face_pos = (int(round(spot[0])), int(round(spot[1])))
+                self.manual_spot = self.face_pos if manual else None
+                self.spot_at = page_at
+                save_layout(self.face_pos[0], self.face_pos[1],
+                            self.spots, manual=manual)
         try:
             self.window.show()
         except Exception:
@@ -1248,6 +1286,69 @@ class FloatingJawn:
         except Exception:
             pass
         return False
+
+    def _publish_spot(self):
+        """Report where his face stands so the page can take the same place.
+
+        Adaptive alternates the two surfaces, and the page keeps its own copy
+        of the spot in the browser. This file is how a drag on the desktop
+        reaches it: the page adopts the newest report when it takes the face
+        back. He may be hidden right now (the page has the glass), so fall
+        back to the spot remembered at the last hide, then the saved layout.
+        """
+        pos = None
+        if self.window and self.window.get_visible():
+            pos = self._face_screen_pos()
+        if pos is None:
+            pos = self.face_pos
+        if pos is None:
+            left, top, _spots, _manual = read_layout()
+            if left is not None and top is not None:
+                pos = (left, top)
+        if pos is not None:
+            # The saved stamp, not the clock: a restart re-reporting the spot
+            # has not moved him, so the page's own newer drop still wins.
+            self._publish_spot_at(pos[0], pos[1], advance=False)
+        return False
+
+    def _publish_spot_at(self, left, top, advance=True):
+        """Publish a known face spot, off the UI thread.
+
+        A real move takes a new stamp; a re-report of the saved spot keeps
+        the old one, so "most recently moved" survives a restart.
+        """
+        if self.surface != "adaptive":
+            return
+        try:
+            spot = (int(round(float(left))), int(round(float(top))))
+        except (TypeError, ValueError):
+            return
+        if spot == self.spot_sent:
+            return
+        self.spot_sent = spot
+        if advance:
+            self.spot_at = int(time.time() * 1000)
+        stamp = int(self.spot_at or 0)
+        surface = self.surface
+
+        def work():
+            try:
+                with self.spot_lock:
+                    # A newer move queued behind this one makes this report
+                    # stale; only the newest position is worth sending.
+                    if self.spot_sent != spot:
+                        return
+                    self.spot_client.post_form(
+                        "/manager/sound/wake/spot",
+                        {"left": spot[0], "top": spot[1],
+                         "surface": surface, "at": stamp},
+                        timeout=5)
+            except Exception:
+                # A manager restart must not cost the next move its report.
+                if self.spot_sent == spot:
+                    self.spot_sent = None
+
+        threading.Thread(target=work, daemon=True).start()
 
     def _load_face_async(self, character=""):
         character = str(character or "")
@@ -1790,6 +1891,7 @@ class FloatingJawn:
             # A deliberate drop is a new home: no return is pending.
             self.displaced_from = None
             save_layout(left, top, self.spots, manual=True)
+            self._publish_spot_at(left, top)
         elif self.drag:
             self._tap()
         self.drag = None
@@ -2411,6 +2513,7 @@ class FloatingJawn:
                          "last": time.time()})
         self.spots = spots[:3]
         save_layout(left, top, self.spots, manual=True)
+        self._publish_spot_at(left, top)
         self.show_bubble("This is the number 1 position.")
 
     def _toggle_listening(self):
@@ -3228,7 +3331,11 @@ class FloatingJawn:
             return False
         surface = str(data.get("surface") or "")
         if surface in ("webui", "desktop", "adaptive"):
+            became_adaptive = surface == "adaptive" and self.surface != "adaptive"
             self.surface = surface
+            if became_adaptive:
+                # The page needs a spot even if he has not moved this run.
+                GLib.idle_add(self._publish_spot)
         # The server owns the shared companion spec (greetings, wardrobe,
         # size boxes); keep the last reading so a greeting or a resize never
         # waits on a fetch. The module constants stay the pre-fetch fallback.
@@ -3493,6 +3600,44 @@ class FloatingJawn:
             })
         return sx, sy, obstacles
 
+    def _layout_page_spot(self):
+        """The page face's last spot (screen coords), its stamp, and its kind.
+
+        The layout report names the page's own drop in viewport pixels and
+        carries its stamp; the widget compares that stamp with its own last
+        move so the surface that moved him most recently keeps him. A stale
+        report is no spot at all.
+        """
+        with self.layout_lock:
+            layout = dict(self.layout)
+            at = self.layout_at
+        if not layout or time.time() - at > 8:
+            return None, 0, False
+        page = layout.get("spots") if isinstance(layout.get("spots"), dict) else {}
+        spot = page.get("manual") if isinstance(page.get("manual"), dict) else None
+        manual = bool(spot)
+        if not spot and page.get("left") is not None and page.get("top") is not None:
+            spot = page
+        if not isinstance(spot, dict):
+            return None, 0, False
+        try:
+            left = float(spot.get("left"))
+            top = float(spot.get("top"))
+            page_at = int(page.get("at") or 0)
+        except (TypeError, ValueError):
+            return None, 0, False
+        screen = layout.get("screen") or {}
+        try:
+            # Keep the offset in step with _layout_geometry: the page reports
+            # viewport pixels, this window lives in screen pixels.
+            sx = float(screen.get("x") or 0) + max(
+                0.0, float(screen.get("chrome_x") or 0)) / 2.0
+            sy = float(screen.get("y") or 0) + max(
+                0.0, float(screen.get("chrome_y") or 0))
+        except (TypeError, ValueError):
+            return None, 0, False
+        return (left + sx, top + sy), page_at, manual
+
     def _layout_spots(self, sx, sy, vw, vh, width, height):
         with self.layout_lock:
             layout = dict(self.layout)
@@ -3657,6 +3802,7 @@ class FloatingJawn:
                         save_layout(int(round(home["left"])),
                                     int(round(home["top"])),
                                     self.spots, manual=False)
+                        self._publish_spot_at(home["left"], home["top"])
             return True
         now = time.time()
         if force:
@@ -3707,6 +3853,7 @@ class FloatingJawn:
         # either side of him, and that must not move where he comes back.
         save_layout(int(round(plan["left"])), int(round(plan["top"])),
                     self.spots, manual=False)
+        self._publish_spot_at(plan["left"], plan["top"])
         return True
 
     def _watch_desktop(self):

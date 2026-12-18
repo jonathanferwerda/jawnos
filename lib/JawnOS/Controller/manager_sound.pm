@@ -507,6 +507,24 @@ sub action_53056 {
 	$c->render(json => { ok => $ok ? 1 : 0 });
 }
 
+# POST /manager/sound/wake/spot - the floating widget reports where his face
+# stands on the glass, so the page companion can take the same place back when
+# adaptive hands the face to it on focus. The newest stamp wins.
+sub action_53062 {
+	my $c = shift;
+	my $result = eval {
+		JawnOS::Domain::Voice::voice_companion_spot_save({
+			left => $c->param('left'),
+			top => $c->param('top'),
+			surface => $c->param('surface'),
+			at => $c->param('at'),
+		});
+	};
+	$result = { ok => 0, error => 'the spot could not be saved' }
+		unless ref $result eq 'HASH';
+	$c->render(json => $result);
+}
+
 # POST /manager/sound/wake/notice - the listener's card over the desk. The
 # desktop notification is the listener's own fallback; this frame is what the
 # open manager pages show even when the system notification daemon is quiet.
