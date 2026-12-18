@@ -1027,6 +1027,10 @@ function jawnosWindowVisualWake(win) {
 }
 
 function jawnosWindowVisibilitySweep() {
+	// A window in a travel is drawn at its old box. Judging it now can pause a
+	// window that is on its way to a visible slot, and the next sweep wakes it as
+	// a flash across the stack. Let the motion land before the sweep judges.
+	if (typeof document != 'undefined' && !document.hidden && $('.wind.jawnos_effect_travel').length) { return; }
 	$('.wind').each(function () {
 		jawnosWindowVisualSet(this, !jawnosWindowActuallyVisible(this));
 	});
