@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-18
 
+- v0.1.6417 - downloads: the app release names 0.118.514 (jawnos-app-1512-0.118.514.apk)
 - v0.1.6416 - windows: let a pile travel land before its class comes off
 - v0.1.6415 - sco: pick the nearby chirp IVR for the gateway
 - v0.1.6414 - keyboard: give a URL field the address bar's row
