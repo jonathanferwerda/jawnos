@@ -107,6 +107,24 @@ GET /relay?component=ir&pin=2&code=<comma-separated us>&authorization=<token>&ti
 The store's websocket frame (`component:"ir"`) is not the BLE shape above; `remote_send_http()` is the
 road that reaches the watch, with the BLE `"ir"` message as its fallback.
 
+### Chirp console link (deck)
+
+The house packs a chirp frame and picks a tone per symbol in
+`lib/JawnOS/Domain/ChirpTransport.pm`. The deck renders the tones itself:
+`JAWNSYMS [tone_ms gap_ms] <hex>`, one digit (0-3) per symbol on the 18.5-20 kHz
+table, written to the same 48 kHz voice I2S as `JAWNTONE`. A frame crosses the
+console as about ninety characters instead of the 161 KB of PCM that
+`JAWNLOAD`/`JAWNPLAY` would carry, and each endpoint keeps its own clock. The
+last symbols are still queued in the I2S DMA when the loop ends, so the renderer
+waits 40 ms before closing the channel; without that wait the tag byte is cut
+off.
+
+The console accumulates a host line to 1024 characters. The old 96-character
+cap cut every `JAWNLOAD` base64 chunk (512 characters) to 72 bytes and dropped
+the tail of a symbol line. Base64 being uploaded is not mirrored to the GPS:
+`SerialGPS.write()` blocks on a full UART, and a long upload would stall the
+loop mid-chunk.
+
 ## Bench verification
 
 After a voice or OTA firmware change, run `docs/firmware-bench-checklist.md` on

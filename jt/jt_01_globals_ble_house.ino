@@ -46,6 +46,9 @@ static void chirpLoadWrite(String line);
 static void chirpLoadEnd();
 static void chirpPlay(String path);
 static void chirp_play_pcm(const char *path, uint32_t rate);
+// the chirp sender (jt_15): the host packs the frame and sends one hex digit per
+// symbol, so a frame crosses the console as ~90 bytes, not a PCM file.
+static void chirpSymbols(uint32_t tone_ms, uint32_t gap_ms, const String &hex);
 // the room bench (jt_08): "JAWNROOM [key] [0|1]" flips a face and redraws it the
 // way a push does, over the usb console
 static void serialRoomFlip(String args);

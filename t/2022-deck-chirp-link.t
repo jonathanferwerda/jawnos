@@ -33,4 +33,13 @@ like($jt14, qr/chirp_play_pcm\(path\.c_str\(\), 48000\)/, 'JAWNPLAY uses the 48 
 like($jt05, qr/hostLine\.startsWith\("JAWNLOAD "\)/, 'the console starts an upload');
 like($jt05, qr/hostLine\.startsWith\("JAWNPLAY "\)/, 'the console plays an uploaded file');
 like($jt05, qr/chirpLoadActive\(\)/, 'later lines belong to the upload');
+like($jt05, qr/gps_enabled && !chirpLoadActive\(\)/, 'an upload is not mirrored to the GPS, whose full UART would stall the loop');
+like($jt01, qr/static void chirpSymbols\(uint32_t tone_ms, uint32_t gap_ms, const String &hex\);/, 'the symbol renderer is declared before the loop');
+like($jt05, qr/hostLine\.startsWith\("JAWNSYMS "\)/, 'the console renders a frame from symbol digits');
+like($jt15, qr/static void chirpSymbols\(uint32_t tone_ms, uint32_t gap_ms, const String &hex\)/, 'the renderer lives with the voice I2S');
+like($jt15, qr/18500\.0f, 19000\.0f, 19500\.0f, 20000\.0f/, 'the renderer plays the ultrasonic tone table');
+like($jt15, qr/hex\[k\] - '0'/, 'each digit indexes a tone');
+like($jt15, qr/had_audio\) \{ deck_audio_release/, 'the renderer takes the speaker from the music player');
+my ($cap) = $jt05 =~ /hostLine\.length\(\) < (\d+)/;
+ok($cap && $cap >= 512, 'the console line buffer holds a whole 512-character upload chunk');
 done_testing();

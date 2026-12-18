@@ -229,6 +229,31 @@ sub chirp_transport_decode {
 # misalignment only trims the window, never skips a symbol. The dominance test is
 # what rejects a window over the tail of the previous symbol, which would otherwise
 # decode a plausible frame one symbol early.
+#
+# Several offsets can satisfy the preamble, and a window a few milliseconds early
+# still decodes while keeping the previous symbol's ring in the runner-up. The
+# scan therefore decodes every match and keeps the one whose weakest symbol has
+# the cleanest winner, which is the window centred on the tones.
+sub _chirp_transport_frame_quality {
+	my ($pcm, $profile, $offset, $length) = @_;
+	my $rate = $profile->{'rate'} + 0;
+	my $stride = int($rate * (($profile->{'symbol_ms'} + $profile->{'gap_ms'}) / 1000));
+	return 0 unless $length && $stride > 0;
+	my $worst;
+	for my $i (0 .. 4 * (1 + $length) - 1) {
+		my $power = &_chirp_symbol_powers($pcm, $profile, $offset + $i * $stride);
+		next unless $power;
+		my ($best, $second) = (0, 0);
+		for my $p (@{$power}) {
+			if ($p > $best) { $second = $best; $best = $p }
+			elsif ($p > $second) { $second = $p }
+		}
+		my $ratio = $best / ($second + 1);
+		$worst = $ratio if !defined $worst || $ratio < $worst;
+	}
+	return defined $worst ? $worst : 0;
+}
+
 sub chirp_transport_scan {
 	my ($pcm, $profile, $args) = @_;
 	$profile ||= &chirp_transport_profile('ultrasonic');
@@ -254,6 +279,7 @@ sub chirp_transport_scan {
 	my $samples = int(length($pcm) / 2);
 	my $last = $samples - $stride * scalar(@{$preamble});
 	return { ok => 0, error => 'short' } if $last < 0;
+	my ($best, $best_quality);
 	for (my $ms = $from_ms; $ms <= $to_ms; $ms += $step_ms) {
 		my $offset = int($rate * $ms / 1000);
 		last if $offset > $last;
@@ -263,12 +289,17 @@ sub chirp_transport_scan {
 			if (!defined $symbol || $symbol != $preamble->[$i]) { $match = 0; last; }
 		}
 		next unless $match;
-		my $decoded = &chirp_transport_decode($pcm, $profile, { start => $offset });
-		if ($decoded->{'ok'}) {
+		my $decoded = &chirp_transport_decode($pcm, $profile, { start => $offset, search_ms => $search_ms });
+		next unless $decoded->{'ok'};
+		my $quality = &_chirp_transport_frame_quality($pcm, $profile, $offset, $decoded->{'length'});
+		if (!defined $best_quality || $quality > $best_quality) {
 			$decoded->{'offset_ms'} = $ms;
-			return $decoded;
+			$decoded->{'quality'} = $quality;
+			$best = $decoded;
+			$best_quality = $quality;
 		}
 	}
+	return $best if $best;
 	return { ok => 0, error => 'not found' };
 }
 

@@ -192,8 +192,8 @@ like($jt_loop, qr/if \(gps_enabled && !gpsReady && gpsAttempts < GPS_MAX_ATTEMPT
 	'the retry only runs when the GPS is enabled');
 like($jt_loop, qr/while \(gps_enabled && gpsReady && SerialGPS\.available\(\)/,
 	'NMEA is only parsed for an enabled, ready module');
-like($jt_loop, qr/if \(gps_enabled\) \{ SerialGPS\.write\(ch\); \}/,
-	'host bytes only reach the GPS when it is enabled');
+like($jt_loop, qr/if \(gps_enabled && !chirpLoadActive\(\)\) \{ SerialGPS\.write\(ch\); \}/,
+	'host bytes only reach the GPS when it is enabled and no upload is in flight');
 unlike($jt_loop, qr/charsProcessed\(\) < 10/,
 	'the per-pass no-GPS warning is gone (it slept a second on every pass)');
 

@@ -828,7 +828,11 @@ void jawn_loop() {
     static String hostLine;
     while (Serial.available()) {
         char ch = Serial.read();
-        if (gps_enabled) { SerialGPS.write(ch); }
+        // An upload is pure base64 bound for the SD card. SerialGPS.write()
+        // blocks when the module's UART is full, so mirroring hundreds of
+        // kilobytes of base64 to the GPS would stall the loop mid-frame. The
+        // command line itself still goes through, which is what a config tool sees.
+        if (gps_enabled && !chirpLoadActive()) { SerialGPS.write(ch); }
         if (ch == '\n') {
             if (chirpLoadActive()) {
                 chirpLoadWrite(hostLine);
@@ -841,6 +845,24 @@ void jawn_loop() {
             }
             else if (hostLine.startsWith("JAWNPLAY ")) {
                 chirpPlay(hostLine.substring(9));
+            }
+            else if (hostLine.startsWith("JAWNSYMS ")) {
+                // "JAWNSYMS [tone_ms gap_ms] <hex>": one symbol index per digit.
+                // The timing is the host profile's, so the deck holds no chirp
+                // timing of its own; absent numbers keep the ultrasonic defaults.
+                String args = hostLine.substring(9);
+                args.trim();
+                uint32_t tone_ms = 12, gap_ms = 8;
+                String hex = args;
+                int sp1 = args.indexOf(' ');
+                int sp2 = sp1 < 0 ? -1 : args.indexOf(' ', sp1 + 1);
+                if (sp2 > 0) {
+                    tone_ms = (uint32_t)args.substring(0, sp1).toInt();
+                    gap_ms = (uint32_t)args.substring(sp1 + 1, sp2).toInt();
+                    hex = args.substring(sp2 + 1);
+                    hex.trim();
+                }
+                chirpSymbols(tone_ms, gap_ms, hex);
             }
             else if (hostLine.startsWith("JAWNROOM")) {
                 serialRoomFlip(hostLine.substring(8));
@@ -962,7 +984,11 @@ void jawn_loop() {
             }
             hostLine = "";
         }
-        else if (ch != '\r' && hostLine.length() < 96) {
+        else if (ch != '\r' && hostLine.length() < 1024) {
+            // A JAWNLOAD chunk is 512 base64 characters and a symbol line is a
+            // little over ninety. The old 96-character cap silently cut every
+            // upload line to 72 bytes and dropped the tail of a frame, so the
+            // buffer is sized for the largest line the console accepts.
             hostLine += ch;
         }
     }

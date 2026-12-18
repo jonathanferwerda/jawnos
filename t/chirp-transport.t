@@ -58,6 +58,17 @@ my $silence = subs::chirp_transport_decode("\0\0" x 5000, $bench);
 ok(!$silence->{'ok'}, 'silence has no frame');
 is($silence->{'error'}, 'preamble', 'silence fails at the preamble');
 
+# --- the scan picks the centred window, not the first preamble match -------
+my $shift = int(8000 * 0.003);    # 3 ms, inside the preamble's +/- search
+my $shifted = ("\0\0" x $shift) . $pcm;
+my $scanned = subs::chirp_transport_scan($shifted, $bench, { to_ms => 30, step_ms => 1 });
+ok($scanned->{'ok'}, 'the scan finds a burst that starts a few milliseconds late');
+is($scanned->{'bytes'}, $bytes, 'the scan returns the frame');
+cmp_ok(abs($scanned->{'offset_ms'} - 3), '<=', 2, 'the scan lands within two milliseconds of the burst');
+cmp_ok($scanned->{'quality'}, '>', 1, 'a decoded frame carries the quality of its best symbol');
+my $nothing = subs::chirp_transport_scan("\0\0" x 40000, $bench, { to_ms => 100 });
+ok(!$nothing->{'ok'}, 'the scan reports nothing in silence');
+
 my $truncated = subs::chirp_transport_decode(substr($pcm, 0, 1000), $bench);
 ok(!$truncated->{'ok'}, 'a truncated capture does not decode');
 

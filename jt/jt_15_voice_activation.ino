@@ -1025,3 +1025,78 @@ static void chirp_play_pcm(const char *path, uint32_t rate) {
   if (had_audio) { deck_audio_rebuild(); }
   Serial.printf("JAWNPLAY %s done %u frames\n", path, (unsigned)frames);
 }
+
+// The chirp sender proper. The house packs the frame and picks a tone per
+// symbol (two bits each); all that crosses the console is one hex digit per
+// symbol. Rendering here keeps each endpoint on its own clock and avoids the
+// base64 upload, which the deck's tiny USB receive buffer truncates around a
+// kilobyte. Same 48 kHz voice path, same two millisecond fade as chirp_tone, so
+// the listener sees exactly the burst it would have decoded from the host PCM.
+static void chirpSymbols(uint32_t tone_ms, uint32_t gap_ms, const String &hex) {
+  if (isRecording || isPlaying || say_stream_active || say_i2s) {
+    Serial.println("JAWNSYMS busy");
+    return;
+  }
+  if (tone_ms < 4 || tone_ms > 100 || gap_ms > 100 || hex.length() == 0 || hex.length() > 512) {
+    Serial.println("JAWNSYMS ERR tone_ms gap_ms hex");
+    return;
+  }
+  for (size_t k = 0; k < hex.length(); k++) {
+    char c = hex[k];
+    if (c < '0' || c > '3') {
+      Serial.println("JAWNSYMS ERR symbol not 0-3");
+      return;
+    }
+  }
+  static const float tones[4] = { 18500.0f, 19000.0f, 19500.0f, 20000.0f };
+  const bool had_audio = deck_audio_ready;
+  if (had_audio) { deck_audio_release(); }
+  if (!say_i2s_open(48000)) {
+    Serial.println("JAWNSYMS open failed");
+    if (had_audio) { deck_audio_rebuild(); }
+    return;
+  }
+  isPlaying = true;
+  const uint32_t rate = 48000;
+  const uint32_t tone_n = rate * tone_ms / 1000;
+  const uint32_t gap_n = rate * gap_ms / 1000;
+  const uint32_t edge = rate / 500;  // 2 ms fade at each end
+  static int16_t buf[256 * 2];
+  static int16_t silence[256 * 2];
+  for (size_t k = 0; k < hex.length(); k++) {
+    uint32_t done = 0;
+    const float freq = tones[hex[k] - '0'];
+    while (done < tone_n) {
+      uint32_t n = tone_n - done;
+      if (n > 256) { n = 256; }
+      for (uint32_t i = 0; i < n; i++) {
+        uint32_t pos = done + i;
+        float env = 1.0f;
+        if (edge > 0 && pos < edge) { env = (float)pos / (float)edge; }
+        else if (edge > 0 && tone_n - 1 - pos < edge) { env = (float)(tone_n - 1 - pos) / (float)edge; }
+        int16_t s = (int16_t)(9000.0f * env * sinf(2.0f * 3.14159265f * freq * (float)pos / (float)rate));
+        buf[i * 2] = s;
+        buf[i * 2 + 1] = s;
+      }
+      size_t written = 0;
+      i2s_channel_write(say_i2s, buf, n * 4, &written, portMAX_DELAY);
+      done += n;
+    }
+    done = 0;
+    while (done < gap_n) {
+      uint32_t n = gap_n - done;
+      if (n > 256) { n = 256; }
+      size_t written = 0;
+      i2s_channel_write(say_i2s, silence, n * 4, &written, portMAX_DELAY);
+      done += n;
+    }
+  }
+  // The last symbols are still in the DMA when the loop ends. Disabling the
+  // channel now would eat the tail of the frame (the last byte, which carries
+  // the tag), so let the queue play out first: the descriptors hold ~32 ms.
+  delay(40);
+  say_i2s_close();
+  isPlaying = false;
+  if (had_audio) { deck_audio_rebuild(); }
+  Serial.printf("JAWNSYMS %u symbols done\n", (unsigned)hex.length());
+}
