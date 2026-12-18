@@ -3,9 +3,10 @@
 // size, a minimizing or returning window bounces, a window whose top was snapped
 // up to the clothesline settles down from that edge, a pinned one gives a small
 // kick, and a press that brings a back window forward shuffles it up out of the
-// pile. Every motion is a transform on .wind (see manager.css), so layout,
-// the saved geometry and the drag maths never see it. One Misc level - off,
-// light, medium or maximum - sets the amplitude of the whole set.
+// pile or, in a tiled pile, walks it from its old slot to the foot. Every motion
+// is a transform on .wind (see manager.css), so layout, the saved geometry and
+// the drag maths never see it. One Misc level - off, light, medium or maximum -
+// sets the amplitude of the whole set.
 
 function jawnosWindowEffectsLevel() {
 	var raw = '';
@@ -75,7 +76,7 @@ if (typeof document != 'undefined') {
 // The one-shot classes live in one place so a new effect cannot leave another
 // one behind when it starts. The wobble is not one of these: it writes its own
 // transform while the title bar is held.
-var jawnosWindowEffectClasses = 'jawnos_effect_stretch jawnos_effect_in jawnos_effect_out jawnos_effect_lock jawnos_effect_snap jawnos_effect_jiggle jawnos_effect_shuffle jawnos_effect_control';
+var jawnosWindowEffectClasses = 'jawnos_effect_stretch jawnos_effect_in jawnos_effect_out jawnos_effect_lock jawnos_effect_snap jawnos_effect_jiggle jawnos_effect_shuffle jawnos_effect_travel jawnos_effect_control';
 
 function jawnosWindowPhysicsCancel(win) {
 	var el = $(win)[0];
@@ -149,6 +150,38 @@ function jawnosWindowRaiseMotion(win) {
 	if (typeof windowIsFront == 'function' && windowIsFront(win)) { return false; }
 	jawnosWindowEffect(win, 'shuffle');
 	return true;
+}
+
+// A tiled press walks a window to the foot of its pile while the windows it
+// passed step up. The new layout is already in place, so each moving window is
+// played from the box it stood in to that new box: the inverse offset as the
+// first frame, then home with the level's timing. `before` holds the pile's own
+// CSS boxes, read before the walk, so a transform already playing cannot skew
+// the start. Only the transform moves; the saved geometry never sees it.
+function jawnosWindowTiledTravel(before) {
+	if (!before || !before.length || !jawnosWindowEffectsOn()) { return false; }
+	if (typeof windowTiledRect != 'function') { return false; }
+	var played = 0;
+	for (var i = 0; i < before.length; i++) {
+		var el = before[i].el;
+		var from = before[i].box;
+		if (!el || !from || !el.style || !el.style.setProperty) { continue; }
+		var to = windowTiledRect(el);
+		if (!to) { continue; }
+		var dx = from.left - to.left;
+		var dy = from.top - to.top;
+		var sx = (from.width > 0 && to.width > 0) ? from.width / to.width : 1;
+		var sy = (from.height > 0 && to.height > 0) ? from.height / to.height : 1;
+		if (Math.abs(dx) < 0.5 && Math.abs(dy) < 0.5
+			&& Math.abs(sx - 1) < 0.005 && Math.abs(sy - 1) < 0.005) { continue; }
+		el.style.setProperty('--je-raise-x', dx + 'px');
+		el.style.setProperty('--je-raise-y', dy + 'px');
+		el.style.setProperty('--je-raise-sx', String(sx));
+		el.style.setProperty('--je-raise-sy', String(sy));
+		jawnosWindowEffect($(el), 'travel');
+		played++;
+	}
+	return played > 0;
 }
 
 // ---- the soft-sheet drag ---------------------------------------------------

@@ -1664,6 +1664,17 @@ body[data-window-effects="maximum"] {
 	84% { transform: translateY(calc(-1px * var(--je-travel))) scale(calc(1 + .002 * var(--je-bounce))) rotate(calc(.03deg * var(--je-wobble))); }
 	100% { transform: translateY(0) scale(1) rotate(0deg); }
 }
+/* A tiled press walks a window from its old slot to the foot of the pile while
+   the windows it passed step up. windows/05_effects.js writes the old box as
+   --je-raise-* after the layout is final, so this first frame stands the window
+   back where it was; the level's bounce then carries it home and settles. The
+   travel is a transform only, so the saved geometry never moves. */
+@keyframes jawnos_window_travel {
+	0% { transform: translate(var(--je-raise-x, 0px), var(--je-raise-y, 0px)) scale(var(--je-raise-sx, 1), var(--je-raise-sy, 1)); }
+	64% { transform: translate(calc(var(--je-raise-x, 0px) * -.045 * var(--je-bounce)), calc(var(--je-raise-y, 0px) * -.045 * var(--je-bounce))) scale(calc(1 + .008 * var(--je-bounce)), calc(1 + .008 * var(--je-bounce))); }
+	84% { transform: translate(calc(var(--je-raise-x, 0px) * .012 * var(--je-bounce)), calc(var(--je-raise-y, 0px) * .012 * var(--je-bounce))) scale(calc(1 - .002 * var(--je-bounce)), calc(1 - .002 * var(--je-bounce))); }
+	100% { transform: translate(0px, 0px) scale(1, 1); }
+}
 /* The physics writes the drag transform inline; this only gives it the hanging
    point at the title bar and a compositing hint while it is in the hand. */
 .wind.jawnos_wobbling { transform-origin: 50% 0%; will-change: transform; }
@@ -1674,6 +1685,7 @@ body[data-window-effects="maximum"] {
 .wind.jawnos_effect_snap { animation: jawnos_window_snap calc(280ms * var(--je-time)) cubic-bezier(.2,.9,.25,1.2); transform-origin: 50% 0%; will-change: transform; }
 .wind.jawnos_effect_jiggle { animation: jawnos_window_jiggle calc(240ms * var(--je-time)) cubic-bezier(.2,.9,.25,1.1); transform-origin: 50% 50%; will-change: transform; }
 .wind.jawnos_effect_shuffle { animation: jawnos_window_shuffle calc(300ms * var(--je-time)) cubic-bezier(.2,.9,.25,1.12); transform-origin: 50% 50%; will-change: transform; }
+.wind.jawnos_effect_travel { animation: jawnos_window_travel calc(320ms * var(--je-time)) cubic-bezier(.2,.85,.3,1); transform-origin: 0 0; will-change: transform; }
 /* A window with a control (its taskbar tile, or the dock pin holding it) goes
    into that box and comes out of it. windows/05_effects.js measures the two
    rects when the motion starts and writes the offset and size below; travel
@@ -1788,6 +1800,7 @@ body[data-window-effects="maximum"] {
 	.wind.jawnos_effect_stretch, .wind.jawnos_effect_in,
 	.wind.jawnos_effect_out, .wind.jawnos_effect_lock, .wind.jawnos_effect_snap,
 	.wind.jawnos_effect_jiggle, .wind.jawnos_effect_shuffle,
+	.wind.jawnos_effect_travel,
 	.wind.jawnos_effect_close_fade, .wind.jawnos_effect_close_crumble,
 	.wind.jawnos_effect_close_burst,
 	.task_item.jawnos_effect_close_fade, .task_item.jawnos_effect_close_crumble,

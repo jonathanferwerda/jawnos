@@ -437,13 +437,9 @@ $(document).on('click', '.wind', function(e) {
 	var clicked = $(this);
 	// forward is the foot of the pile, so a press anywhere in a tiled window is
 	// the same walk a press on its title bar makes; the window already at the foot
-	// of the pile does not move. A window that is behind shuffles forward as it
-	// comes up, so the press names the card it moved.
-	if (typeof windowTiledPress === 'function') {
-		if (typeof jawnosWindowRaiseMotion === 'function') { jawnosWindowRaiseMotion(clicked); }
-		windowTiledPress(clicked);
-		return;
-	}
+	// of the pile does not move. A tiled walk travels from its old slot to the
+	// foot; a free window's shuffle is played by windowTiledPress.
+	if (typeof windowTiledPress === 'function') { windowTiledPress(clicked); return; }
 	if (typeof jawnosWindowRaiseMotion === 'function') { jawnosWindowRaiseMotion(clicked); }
 	topLevelNow(clicked);
 });
