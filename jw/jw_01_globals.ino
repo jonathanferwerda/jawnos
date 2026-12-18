@@ -35,6 +35,7 @@ static bool voice_ship_clip(const String &path, long ts, const char *mode);
 // Com push-to-talk, streams its blocks to the house over WiFi (jw_08).
 static void voiceListenStopAndWait();
 static void chirp_tone(float freq, uint32_t ms, uint32_t rate);
+static void chirp_symbols(uint32_t tone_ms, uint32_t gap_ms, const String &hex);
 static void chirp_record(uint32_t seconds, uint32_t rate);
 static void chirp_dump(String path);
 static void com_stream_begin(long ts);

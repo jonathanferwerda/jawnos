@@ -150,6 +150,16 @@ static void tilt_serial_command(String line) {
     }
     Serial.printf("[tilt] band %.1f..%.1f\n", wrist_look_zlow, wrist_look_zhigh);
   }
+  else if (line.startsWith("volset ")) {
+    // Bench control for the local codec volume. The Configure slider is the
+    // only other way to move it, and a chirp bench has no hand on the watch.
+    int v = line.substring(7).toInt();
+    if (v >= 0 && v <= 100) {
+      volumeLevel = v;
+      configSave();
+      Serial.printf("VOLUME %d\n", volumeLevel);
+    }
+  }
   else if (line == "vol+" || line == "vol up" || line == "vol-" || line == "vol down") {
     // The watch has no Vol+/- key of its own yet (the Configure slider is this
     // watch's speaker), so this is the hook a key or a face calls. It sends the
@@ -465,15 +475,15 @@ static void tilt_serial_command(String line) {
     Serial.printf("[ir] irtest %s symbols=%d ok=%d error=%s\n",
                   what.c_str(), symbols, ok ? 1 : 0, error ? error : "-");
   }
-  else if (line == "TONE16") {
+  else if (line == "tone16") {
     Serial.println("TONE16 cmd");
     chirp_tone(1000, 200, 16000);
   }
-  else if (line == "TONE19") {
+  else if (line == "tone19") {
     Serial.println("TONE19 cmd");
     chirp_tone(19000, 200, 48000);
   }
-  else if (line.startsWith("TONE ")) {
+  else if (line.startsWith("tone ")) {
     int sp1 = line.indexOf(' ', 5);
     int sp2 = (sp1 > 0) ? line.indexOf(' ', sp1 + 1) : -1;
     String fs = line.substring(5, (sp1 > 0) ? sp1 : line.length());
@@ -489,7 +499,7 @@ static void tilt_serial_command(String line) {
       Serial.println("TONE ERR freq ms [rate]");
     }
   }
-  else if (line.startsWith("REC ")) {
+  else if (line.startsWith("rec ")) {
     unsigned long sec = 0, rate = 0;
     int got = sscanf(line.c_str() + 4, "%lu %lu", &sec, &rate);
     if (got >= 1) {
@@ -499,8 +509,26 @@ static void tilt_serial_command(String line) {
       Serial.println("REC ERR seconds [rate]");
     }
   }
-  else if (line.startsWith("DUMP ")) {
+  else if (line.startsWith("dump ")) {
     chirp_dump(line.substring(5));
+  }
+  else if (line.startsWith("syms ")) {
+    // "SYMS [tone_ms gap_ms] <hex>": the house packs the frame, the watch plays
+    // one tone per digit. The ultrasonic tone table and the timing come from the
+    // host profile, so a frame is ninety characters and the watch needs no codec.
+    String args = line.substring(5);
+    args.trim();
+    uint32_t tone_ms = 12, gap_ms = 8;
+    String hex = args;
+    int sp1 = args.indexOf(' ');
+    int sp2 = sp1 < 0 ? -1 : args.indexOf(' ', sp1 + 1);
+    if (sp2 > 0) {
+      tone_ms = (uint32_t)args.substring(0, sp1).toInt();
+      gap_ms = (uint32_t)args.substring(sp1 + 1, sp2).toInt();
+      hex = args.substring(sp2 + 1);
+      hex.trim();
+    }
+    chirp_symbols(tone_ms, gap_ms, hex);
   }
 
 }
@@ -516,7 +544,9 @@ static void tilt_serial_poll() {
       tilt_serial_command(line);
       line = "";
     }
-    else if (line.length() < 48) {
+    else if (line.length() < 256) {
+      // A chirp symbol line is about ninety characters; the old 48-character
+      // cap cut it in half, so the watch played a truncated frame.
       line += (char)c;
     }
   }
