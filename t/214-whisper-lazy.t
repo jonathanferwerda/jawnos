@@ -108,8 +108,10 @@ like($loop, qr/sleep\(\$recent \? 5 : 30\);/,
 # and never stop it, so the 147 MB would stay for good.
 my ($orphans) = $ai =~ /(sub whisper_server_stop_orphans \{.*?\n\})/s;
 ok($orphans, 'Domain::Ai carries whisper_server_stop_orphans');
-like($orphans, qr/\$row->\{'ppid'\} eq '1'/,
-	'it takes a server with no parent (PPid 1) and leaves a hand-started one');
+like($orphans, qr/\$ppid eq '1'/,
+	'it takes a server with no parent (PPid 1)');
+like($orphans, qr/systemd/,
+	'and one reparented to systemd --user, while a shell-parented one is left alone');
 like($orphans, qr/whisper\[-_\]/,
 	'and matches whisper-server and the pip wrapper whisper_tool.py alike');
 like($orphans, qr/--port\\s\+\\Q\$port\\E/,

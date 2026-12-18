@@ -266,10 +266,25 @@ sub whisper_server_wanted {
 sub whisper_server_stop_orphans {
 	my $port = &whisper_server_port();
 	my $stopped = 0;
-	foreach my $row ( @{ JawnOS::Platform::Process::table() } ) {
+	my @rows = @{ JawnOS::Platform::Process::table() };
+	my %by_pid = map { $_->{'pid'} => $_ } @rows;
+	foreach my $row (@rows) {
 		my $pid = $row->{'pid'};
 		next if $pid == $$;
-		next unless defined $row->{'ppid'} && $row->{'ppid'} eq '1';
+		my $ppid = $row->{'ppid'};
+		next unless defined $ppid;
+		# Reparented to PID 1 in a plain session, or to systemd --user in a
+		# user session (the laptop). A server a person started still has a
+		# shell for a parent, and one another live tree owns has a perl parent;
+		# both are left alone.
+		my $parent = $by_pid{$ppid};
+		my $parent_cmd = $parent ? ($parent->{'cmdline'} // '') : '';
+		my $parent_comm = $parent ? ($parent->{'comm'} // '') : '';
+		my $orphan = $ppid eq '1'
+			|| !$parent
+			|| $parent_comm =~ /^(?:systemd|init)$/
+			|| $parent_cmd =~ m{(?:^|/)(?:systemd|init)(?:\s|$)};
+		next unless $orphan;
 		my $cmd = $row->{'cmdline'} || '';
 		next unless length $cmd;
 		# The compiled binary is whisper-server; the pip wrapper installs as

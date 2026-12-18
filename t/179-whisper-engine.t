@@ -595,6 +595,27 @@ ok(subs::transcription_service_is_client('android:oem'), 'the phone recogniser i
 ok(!subs::transcription_service_is_client('local:whisper.cpp'), 'the local engine is not');
 is((subs::ai_transcribe_test('android:oem'))[0], 1, 'its Test explains that it runs on the device');
 
+# ------------------------------------------------------------ orphan cleanup
+# A server left by the previous tree is reparented to PID 1 or, in a user
+# session (the laptop), to systemd --user. Both are orphans; a shell-parented
+# server was started by a person and a perl-parented one belongs to a live tree.
+{
+	my @rows = (
+		{ pid => 101, ppid => 1, cmdline => 'whisper-server --port 8178' },
+		{ pid => 102, ppid => 202, cmdline => 'whisper-server --port 8178' },
+		{ pid => 202, ppid => 1, cmdline => '/usr/lib/systemd/systemd --user', comm => 'systemd' },
+		{ pid => 103, ppid => 303, cmdline => 'whisper-server --port 8178' },
+		{ pid => 303, ppid => 1, cmdline => '-zsh', comm => 'zsh' },
+	);
+	my @killed;
+	no warnings 'redefine';
+	local *JawnOS::Platform::Process::table = sub { return \@rows };
+	local *JawnOS::Platform::Process::signal = sub { push @killed, $_[1] };
+	is(subs::whisper_server_stop_orphans(), 2,
+		'a PPid 1 server and a systemd-parented one are orphans');
+	is_deeply(\@killed, [101, 102], 'and a shell-parented server is left alone');
+}
+
 # ------------------------------------------------------------ the Plat rows
 like($plat, qr/transcription_keyboard/, 'the Plat page has a keyboard transcription row');
 like($plat, qr/transcription_guide/, 'and a Guide row');
