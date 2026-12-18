@@ -253,9 +253,36 @@ sub guide_contract_normalize {
 		return { action => 'find', query => $query };
 	}
 	if ($verb eq 'act') {
-		# The three general shapes are not app actions, so they are allowed even
-		# when the APP ACTIONS block does not list them: a window, named media and
-		# the transport are the house's own verbs.
+		# The general shapes are not app actions, so they are allowed even when
+		# the APP ACTIONS block does not list them: a window, named media, the
+		# transport and a reminder are the house's own verbs. A reminder is the
+		# purpose-built `remind` action, not a clock timer, alarm or repeat, and
+		# it needs no app. Its `when` stays the person's words; the executor
+		# resolves them, never the model's epoch.
+		if ($do eq 'remind') {
+			my $remind_text = (defined $action->{'text'} && !ref $action->{'text'}) ? "$action->{'text'}" : '';
+			$remind_text = "$params->{'text'}"
+				if !length $remind_text && defined $params->{'text'} && !ref $params->{'text'};
+			$remind_text = $text unless length $remind_text;
+			my $when = (defined $action->{'when'} && !ref $action->{'when'}) ? "$action->{'when'}" : '';
+			$when = "$params->{'when'}"
+				if !length $when && defined $params->{'when'} && !ref $params->{'when'};
+			# One missing value asks for that one value; for a reminder the
+			# time is the value the executor cannot resolve on its own.
+			return { action => 'ask', text => 'When should I remind you?' }
+				unless length $when;
+			my %remind = (action => 'remind', text => $remind_text, when => $when);
+			my $remind_app = (defined $action->{'app'} && !ref $action->{'app'} && length $action->{'app'})
+				? "$action->{'app'}"
+				: (defined $params->{'app'} && !ref $params->{'app'} && length $params->{'app'})
+					? "$params->{'app'}" : '';
+			$remind{'app'} = $remind_app if length $remind_app;
+			foreach my $k (qw(silent kind machines chime speak until)) {
+				my $v = exists $action->{$k} ? $action->{$k} : $params->{$k};
+				$remind{$k} = $v if defined $v && !ref $v;
+			}
+			return \%remind;
+		}
 		if (length $app && $do eq 'open') {
 			return { action => 'open_app', app => $app };
 		}

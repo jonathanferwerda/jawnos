@@ -298,6 +298,16 @@ sub contract_for_expect {
 		}, { action => 'find', query => $q });
 	}
 	if ($verb eq 'act') {
+		if (lc($do) eq 'remind') {
+			# A reminder is the general act shape with no app; it normalizes to
+			# the purpose-built legacy remind action.
+			return ({
+				verb => 'act', do => 'remind',
+				text => (length(_trim($e->{'text'})) ? $e->{'text'} : $q),
+				(length(_trim($e->{'when'})) ? (when => $e->{'when'}) : ()),
+				(length $app ? (app => $app) : ()),
+			}, { action => 'remind' });
+		}
 		return ({
 			verb => 'act', app => $app, do => $do, params => {},
 		}, { action => 'app', app => $app, do => lc($do) });

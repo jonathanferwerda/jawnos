@@ -1,9 +1,9 @@
 # tests-for: qa/guide-replay/model_bench.pl qa/guide-replay/fixture.json qa/guide-replay/README.md
 # covers:    the model-backed Guide replay: the fixture is valid, the Music
-#           volume/fullscreen plan row is present, --self-test exercises the
-#           prompt builders and normalizer with no database and no model, and
-#           model_bench.pl opens the live database only read-only and never
-#           calls a write path.
+#           volume/fullscreen plan and shopping-list reminder plan rows are
+#           present, --self-test exercises the prompt builders and normalizer
+#           with no database and no model, and model_bench.pl opens the live
+#           database only read-only and never calls a write path.
 
 use strict;
 use warnings;
@@ -56,11 +56,37 @@ is($steps->[0]{'app'} // '', 'music', 'the first step is Music');
 is($steps->[0]{'do'} // '', 'transport', 'the first step is a transport act');
 is($steps->[-1]{'do'} // '', 'fullscreen', 'the last step fills the screen');
 
+# The reminder plan uses the general act shape, not a Clock action: one act
+# adds to the market, the next asks for the purpose-built legacy reminder.
+my ($reminder) = grep {
+	ref $_ eq 'HASH'
+		&& ($_->{'q'} // '') eq 'add milk to the shopping list and then remind me to buy it tomorrow at nine'
+} @rows;
+ok($reminder, 'the fixture has the shopping-list reminder sentence');
+is($reminder->{'expect'}{'verb'} // '', 'plan', 'that row expects a plan');
+my $remind_steps = ref $reminder->{'expect'}{'steps'} eq 'ARRAY'
+	? $reminder->{'expect'}{'steps'} : [];
+is(scalar(@{$remind_steps}), 2, 'the reminder plan has two steps');
+is($remind_steps->[0]{'app'} // '', 'market', 'the first step adds to the market');
+is($remind_steps->[0]{'do'} // '', 'add_item', 'the first step is add_item');
+is($remind_steps->[1]{'verb'} // '', 'act', 'the second step is an act');
+is($remind_steps->[1]{'do'} // '', 'remind', 'the second step is the remind shape');
+ok(!exists $remind_steps->[1]{'app'}, 'a reminder needs no app');
+like($remind_steps->[1]{'when'} // '', qr/tomorrow at nine/,
+	'the when keeps the person\'s words');
+unlike(($remind_steps->[1]{'app'} // '') . '/' . ($remind_steps->[1]{'do'} // ''),
+	qr/^clock\//, 'the reminder is not a Clock timer, alarm or repeat');
+
 # The source must open the live database read-only and must never call a write
 # helper. The stub assignments (`*subs::db_insert = sub`) are not calls.
 my $src = read_file($script);
 like($src, qr/\bmode=ro\b/, 'the live database is opened with mode=ro');
 like($src, qr/PRAGMA query_only=ON/, 'the live database sets query_only');
+like($src, qr/my \$code_root = Cwd::abs_path\("\$FindBin::Bin\/\.\.\/\.\."\)/,
+	'the runtime names the script tree as the code root');
+like($src, qr/chdir \$code_root/, 'the code loads from the script tree');
+like($src, qr/unshift \@INC, "\$code_root\/lib"/,
+	'and --root is used for the live rows, not the code');
 for my $write (qw(db_insert db_update db_delete setting_setter setting_deleter ai_spend_note vault_seed)) {
 	unlike($src, qr/\b\Q$write\E\s*\(/,
 		"model_bench.pl never calls $write()");

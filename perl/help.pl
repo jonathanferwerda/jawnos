@@ -7811,6 +7811,7 @@ sub guide_contract_prompt {
   {"verb":"act","app":"configure","do":"open"}  open an app's window
   {"verb":"act","app":"music","do":"play_music","params":{"query":"Friends"}}  play named media
   {"verb":"act","app":"music","do":"close"}  close an app's window
+  {"verb":"act","do":"remind","text":"buy milk","when":"tomorrow at nine"}  a reminder; when is the person's words
   {"verb":"plan","steps":[ ... ]}                several things in one breath, in the person's order
 TXT
 	my $plan_example = <<'TXT';
@@ -7840,7 +7841,7 @@ TXT
 Rules:
 - Use search for a name, a record, a note, a file, an app or a thing you do not already know. It also searches by meaning when the exact words miss; say when it finds nothing.
 - Use read for a known app read action, one record by kind, or a counted, grouped, averaged or time-ranged question (the table/metric shape). Never invent a table or a column.
-- Use act for a change. Use only an app and do that appears in the APP ACTIONS block, and only the parameter names it lists. The general open, close and play_music shapes above are always allowed. A write is only proposed until the person confirms it; never say it is done before the result says so.
+- Use act for a change. Use only an app and do that appears in the APP ACTIONS block, and only the parameter names it lists. The general open, close, play_music and remind shapes above are always allowed. A reminder is act with do "remind", with text and when, and must not be a clock timer, alarm or repeat. A write is only proposed until the person confirms it; never say it is done before the result says so.
 - Use plan when one sentence asks for several things. Each step is one of these objects, in the person's order; a plan with a write is proposed once for the whole list. A plan must carry every part of the sentence, in the order the person said it; do not merge two changes into one step.
 - When a read or act returns an observation that finishes the request, answer with what happened and stop. Do not follow a success with a menu of what you could do.
 - Never invent an app, an action, a parameter, a person, a place or a value. If a required value is missing, ask for that one value.
@@ -7962,7 +7963,7 @@ sub actions_prompt {
 	$lines .= &learned_tool_lines(($only && ref $only eq 'HASH' && !$with_bindings) ? 0 : 1, $surface, $app, $match_text);
 	my $program_rule = ($only && ref $only eq 'HASH' && !$only->{'program'})
 		? ''
-		: "- When one sentence asks for several things (a light, an appointment, music, a reminder), reply with one program: {\"action\":\"program\",\"steps\":[ ... ]}. Each step is an action object exactly as you would reply on its own, in the person's order. A program with a write is proposed once for the whole list; after the person's yes every step runs in order and the program stops at the first step that fails. Never nest a program inside a program. Keep the person's order and keep each step's own app and words.";
+		: "- When one sentence asks for several things (a light, an appointment, music, a reminder), reply with one program: {\"action\":\"program\",\"steps\":[ ... ]}. Each step is an action object exactly as you would reply on its own, in the person's order. A program with a write is proposed once for the whole list; after the person's yes every step runs in order; a step that fails is named, and a failed read does not stop the steps after it. Never nest a program inside a program. Keep the person's order and keep each step's own app and words.";
 	my $create_rule = $auto_save
 		? "- To make an appointment, use create - the Confirmation Requirement is off, so it is saved the moment it is made. Do not ask the person to confirm and do not call promote; say briefly that it is saved."
 		: "- To make an appointment, use create - it only stages a proposal. Tell the person what you staged and ask them to confirm; call promote only once they agree, and never say it is saved before promote returns. Use discard if they decline.";

@@ -19,6 +19,10 @@
 # the shape, not missing context. The reply is parsed with json_from_model and
 # normalized with guide_contract_normalize, exactly as the controller does.
 #
+# The script's own checkout supplies the code; --root names the checkout whose
+# live settings and database the replay reads, so a worktree can measure the
+# prompt it is changing.
+#
 # Strictly read-only: no database write, no setting write, no index build. The
 # live settings are read through a read-only SQLite handle; the spend note,
 # vault seed and log writers are stubbed, and a missed write path still lands
@@ -184,7 +188,8 @@ contract prompt and the old action prompt, then score both replies (read-only)
   --contract-only    run only the six-verb contract prompt
   --old-only         run only the legacy action prompt
   --model NAME       use this model instead of mail/help_assistant
-  --root DIR         checkout holding the live settings and database
+  --root DIR         checkout whose live settings and database the replay reads;
+                     code always comes from this script's own checkout
                      (default this worktree; use --root ~/jawnos for live rows)
   --db PATH          database to read (default ROOT/database/jawnos.db)
   --json             print one JSON object instead of the table
@@ -232,8 +237,16 @@ sub read_json {
 # read-only and lets setting_grabber read the model name and the encrypted key.
 sub load_runtime {
 	my ($root, $live, $db_path) = @_;
-	chdir $root or die "model_bench: cannot chdir to $root: $!\n";
-	unshift @INC, "$root/lib";
+	# The script's own tree is the code; --root is the checkout that holds the
+	# live settings and database. Keeping them apart lets a worktree replay the
+	# live rows against the prompt it is changing.
+	my $code_root = Cwd::abs_path("$FindBin::Bin/../..") || "$FindBin::Bin/../..";
+	my $run_cwd = Cwd::getcwd();
+	$root = Cwd::abs_path($root) || $root if defined $root && length $root;
+	$db_path = "$run_cwd/$db_path"
+		if defined $db_path && length $db_path && $db_path !~ m{^/};
+	chdir $code_root or die "model_bench: cannot chdir to $code_root: $!\n";
+	unshift @INC, "$code_root/lib";
 
 	require './perl/gb/03_engines_and_tools.pl';
 	require './perl/gb/09_voice_actions_house.pl';
@@ -381,8 +394,11 @@ sub validate_fixture {
 		die "model_bench: the question '$q' has no expect object\n" unless ref $expect eq 'HASH';
 		my $v = _trim($expect->{'verb'});
 		die "model_bench: '$q' has verb '$v', not one of the six\n" unless $verb{$v};
+		my $act_do = lc(_trim($expect->{'do'}));
 		die "model_bench: '$q' is an act without app and do\n"
-			if $v eq 'act' && (!length(_trim($expect->{'app'})) || !length(_trim($expect->{'do'})));
+			if $v eq 'act'
+				&& (!length $act_do
+					|| ($act_do ne 'remind' && !length(_trim($expect->{'app'}))));
 		die "model_bench: '$q' is a plan without steps\n"
 			if $v eq 'plan' && (ref $expect->{'steps'} ne 'ARRAY' || !@{ $expect->{'steps'} });
 		if ($v eq 'plan') {
@@ -413,7 +429,11 @@ sub expected_action {
 	if ($verb eq 'ask') { return { action => 'ask' } }
 	if ($verb eq 'search') { return { action => 'find' } }
 	if ($verb eq 'act') {
-		return { action => 'app', app => _trim($expect->{'app'}), do => lc(_trim($expect->{'do'})) };
+		my $do = lc(_trim($expect->{'do'}));
+		# A reminder is the general act shape with no app; it normalizes to the
+		# purpose-built legacy remind action, not the app bridge.
+		return { action => 'remind' } if $do eq 'remind';
+		return { action => 'app', app => _trim($expect->{'app'}), do => $do };
 	}
 	if ($verb eq 'read') {
 		my $table = _trim($expect->{'table'});
@@ -857,6 +877,29 @@ sub run_self_test {
 	_assert((_trim($music->{'expect'}{'verb'}) eq 'plan'), 'that row expects a plan');
 	_assert(ref $music->{'expect'}{'steps'} eq 'ARRAY' && @{ $music->{'expect'}{'steps'} } >= 2,
 		'that plan has at least two steps');
+
+	my ($reminder) = grep {
+		_trim($_->{'q'}) eq 'add milk to the shopping list and then remind me to buy it tomorrow at nine'
+	} @{$rows};
+	_assert($reminder, 'the fixture has the shopping-list reminder plan row');
+	my $remind_step = ref $reminder->{'expect'}{'steps'} eq 'ARRAY'
+		? $reminder->{'expect'}{'steps'}[1] : undef;
+	_assert(ref $remind_step eq 'HASH' && _trim($remind_step->{'do'}) eq 'remind',
+		'the reminder plan names the remind act');
+	_assert((expected_action($remind_step)->{'action'} // '') eq 'remind',
+		'the remind expectation compares against the legacy remind action');
+	my $remind = eval {
+		subs::guide_contract_normalize({
+			verb => 'act', do => 'remind',
+			text => 'buy it', when => 'tomorrow at nine',
+		});
+	};
+	_assert(ref $remind eq 'HASH' && ($remind->{'action'} // '') eq 'remind',
+		'a remind contract object normalizes to the legacy remind action');
+	_assert(($remind->{'text'} // '') eq 'buy it' && ($remind->{'when'} // '') eq 'tomorrow at nine',
+		'and keeps the text and the person\'s when');
+	_assert(action_matches($remind, expected_action($remind_step)),
+		'the remind round-trip matches the fixture expectation');
 
 	my ($contract, $old, $apps) = build_prompts($music);
 	_assert(index($contract, 'Choose one verb: answer, ask, search, read, act, plan') >= 0,

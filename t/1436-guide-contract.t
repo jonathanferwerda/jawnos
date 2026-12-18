@@ -1,10 +1,11 @@
 # tests-for: lib/JawnOS/Domain/GuideContract.pm lib/JawnOS/Domain/Loader.pm lib/JawnOS/Domain/MemoryIndex.pm lib/JawnOS/Controller/manager_help.pm perl/help.pl perl/jobs.pl
 # covers:    the Guide's small contract: the six verbs, a contract object
-#           normalized to the legacy action the executor runs, a plan's steps
-#           normalized recursively, the semantic/lexical/learned/record
-#           candidates ranked and cached, the app list from the candidates, the
-#           typed Guide's prompt using the contract while a voice turn keeps the
-#           old list, and the memory tick staying off on a phone.
+#           normalized to the legacy action the executor runs (including the
+#           general reminder shape), a plan's steps normalized recursively, the
+#           semantic/lexical/learned/record candidates ranked and cached, the app
+#           list from the candidates, the typed Guide's prompt using the contract
+#           while a voice turn keeps the old list, and the memory tick staying off
+#           on a phone.
 
 use strict;
 use warnings;
@@ -84,6 +85,61 @@ my $dir = tempdir(CLEANUP => 1);
 	});
 	is($a->{'action'}, 'play_music', 'act play_music becomes the named-media tool');
 	is($a->{'query'}, 'Friends', 'with its query');
+
+	$a = subs::guide_contract_normalize({
+		verb => 'act', do => 'remind', text => 'buy milk', when => 'tomorrow at nine',
+	});
+	is($a->{'action'}, 'remind', 'act remind becomes the legacy remind action');
+	is($a->{'text'}, 'buy milk', 'with its text');
+	is($a->{'when'}, 'tomorrow at nine', 'and the when in the person\'s words');
+	ok(!exists $a->{'app'}, 'a reminder needs no app');
+
+	$a = subs::guide_contract_normalize({ verb => 'act', do => 'remind', text => 'buy milk' });
+	is($a->{'action'}, 'ask', 'a reminder without a when asks for the time');
+	like($a->{'text'}, qr/when/i, 'naming the missing time');
+
+	$a = subs::guide_contract_normalize({
+		verb => 'act', do => 'remind', text => 'take out the trash',
+		when => 'tomorrow at nine', app => 'garbage',
+	});
+	is($a->{'action'}, 'remind', 'a reminder may name an app at the top level');
+	is($a->{'app'}, 'garbage', 'and carries it');
+
+	$a = subs::guide_contract_normalize({
+		verb => 'act', do => 'remind', text => 'take out the trash',
+		when => 'tomorrow at nine', params => { app => 'garbage' },
+	});
+	is($a->{'action'}, 'remind', 'a reminder may name an app in params');
+	is($a->{'app'}, 'garbage', 'and carries it');
+
+	$a = subs::guide_contract_normalize({
+		verb => 'act', do => 'remind', text => 'take out the trash', when => 'tomorrow at nine',
+		params => { silent => 1, kind => 'notification', machines => 'all',
+			chime => 1, speak => 1, until => 'for the next 2 months' },
+	});
+	is($a->{'action'}, 'remind', 'a reminder carries the optional delivery fields');
+	is($a->{'silent'}, 1, 'with silent');
+	is($a->{'kind'}, 'notification', 'with kind');
+	is($a->{'machines'}, 'all', 'with machines');
+	is($a->{'chime'}, 1, 'with chime');
+	is($a->{'speak'}, 1, 'with speak');
+	is($a->{'until'}, 'for the next 2 months', 'with until');
+
+	# The reminder branch leaves the other general act shapes alone.
+	my @unchanged = (
+		[ { verb => 'act', app => 'configure', do => 'open' }, 'open_app', 'open' ],
+		[ { verb => 'act', app => 'music', do => 'close' }, 'close_app', 'close' ],
+		[ { verb => 'act', app => 'music', do => 'play_music', params => { query => 'Friends' } }, 'play_music', 'play_music' ],
+		[ { verb => 'act', app => 'market', do => 'add_item' }, 'app', 'the app bridge' ],
+	);
+	foreach my $case ( @unchanged ) {
+		is(subs::guide_contract_normalize($case->[0])->{'action'}, $case->[1],
+			"$case->[2] still normalizes as before");
+	}
+	is(subs::guide_contract_normalize({ verb => 'plan', steps => [
+		{ verb => 'act', app => 'market', do => 'add_item' },
+		{ verb => 'act', do => 'remind', text => 'buy it', when => 'tomorrow at nine' },
+	] })->{'steps'}[1]{'action'}, 'remind', 'a plan keeps the reminder step');
 
 	$a = subs::guide_contract_normalize({
 		verb => 'plan',

@@ -26,7 +26,12 @@ person's request.
 | `read` | `{"verb":"read","kind":"note","text":"..."}` | `records` over one record kind |
 | `read` | `{"verb":"read","table":"appointments","metric":"count",...}` | the typed data read |
 | `act` | `{"verb":"act","app":"market","do":"add_item","params":{...}}` | the app bridge; a write is staged |
+| `act` | `{"verb":"act","do":"remind","text":"buy milk","when":"tomorrow at nine"}` | `remind`; a reminder, not a clock timer, alarm or repeat |
 | `plan` | `{"verb":"plan","steps":[ ... ]}` | `program`, with each step normalized |
+
+`act` also has general shapes that need no app action: `open`, `close`,
+`play_music` and `remind`. A reminder's `when` is the person's own words, never
+an epoch.
 
 `guide_contract_normalize` turns the object into the legacy action the
 executor already runs. A legacy object has no `verb` and passes through

@@ -148,7 +148,7 @@
 				"do": "add_item",
 				"steps": [
 					{ "verb": "act", "app": "market", "do": "add_item" },
-					{ "verb": "act", "app": "clock", "do": "repeat" }
+					{ "verb": "act", "do": "remind", "text": "buy it", "when": "tomorrow at nine" }
 				]
 			},
 			"why": "a two-step plan: list then reminder"
