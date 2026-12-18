@@ -1,4 +1,4 @@
-# tests-for: perl/help.pl templates/apps/
+# tests-for: perl/help.pl perl/help/topics_apps.pl perl/help/topics_people.pl templates/apps/
 # suite: exclusive
 # covers:    The help registry (help.pl).
 
@@ -136,5 +136,22 @@ if ($newest_day) {
 	is(scalar(@boundary), 0, 'a topic vetted on the commit day is not stale');
 	delete $help::topic{'__boundary'};
 }
+
+# --- every control a topic names is still on screen ---------------------------
+# scripts/help_audit.pl fails a push when a topic's `controls` no longer match a
+# fixed label its files emit. Pin the same rule here so a renamed button or an
+# unbound template is a test failure, not just a push-time surprise: a control
+# is a fixed hint, translation-helper string, core label or jawnosT literal.
+my @unresolved_controls;
+for my $id (sort keys %topic) {
+	my $t = $topic{$id};
+	next unless $t->{controls};
+	my %fixed = map { $_ => 1 } help::fixed_labels(help::resolve_files($id));
+	for my $control (@{ $t->{controls} }) {
+		push @unresolved_controls, "$id: $control" unless $fixed{$control};
+	}
+}
+is_deeply(\@unresolved_controls, [], 'every control a topic names is a fixed on-screen label')
+	or diag(join("\n", @unresolved_controls));
 
 done_testing();

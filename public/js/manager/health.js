@@ -3455,7 +3455,7 @@ function healthRenderDesignate(win) {
 	};
 	var html = '';
 	$.each(healthCommonKinds, function(i, key) { html += chip(key); });
-	html += '<button type="button" class="health_chip" data-more-kinds="1">' + healthT('More kinds') + '</button>';
+	html += '<button type="button" class="health_chip" data-more-kinds="1">' + jawnosT('More kinds') + '</button>';
 	html += '<span class="health_more_kinds" hidden>';
 	$.each(healthKindOrder, function(i, key) {
 		if ($.inArray(key, healthCommonKinds) >= 0) { return; }

@@ -98,6 +98,7 @@ $topic{'notes'} = {
 	};
 $topic{'tasks'} = {
 		title => 'Tasks', category => 'apps', app => 'tasks',
+		templates => [ 'templates/apps/tasks/settings.html.ep' ],
 		controls => [ 'Configure', 'Delete' ],
 		summary => 'Nested checklists with colour, priority, renewal, budget and expiry.',
 		aliases => [ 'to-dos', 'chores' ],
