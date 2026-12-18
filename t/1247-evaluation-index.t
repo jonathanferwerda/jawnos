@@ -14,6 +14,7 @@ no warnings 'once';
 use FindBin;
 use lib "$FindBin::Bin/lib", "t/lib", "$FindBin::Bin/../lib";
 use Test::More;
+use File::Slurp qw(read_file);
 use File::Temp qw(tempfile tempdir);
 use DBI;
 use JawnOSTest;
@@ -175,5 +176,10 @@ like($first, qr/buy beans/, 'with no previous report the current task is the que
 	is($? >> 8, 0, 'the index CLI self-test exits zero');
 	like($out, qr/self-test OK/, 'the CLI reports the default argument shape');
 }
+
+# A long model build inside the evaluation loop renews the resident lease per batch.
+like(read_file("$FindBin::Bin/../lib/JawnOS/Domain/EvaluationIndex.pm"),
+	qr/for \(my \$i = 0;.*?subprocessor_keepalive\(\).*?&_semantic_embed.*?subprocessor_keepalive\(\)/s,
+	'the report index keeps its resident lease alive per embedding batch');
 
 done_testing();

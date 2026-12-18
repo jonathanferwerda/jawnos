@@ -467,6 +467,9 @@ sub memory_index_build {
 		$batch = 1 if $batch < 1;
 		$batch = 256 if $batch > 256;
 		for (my $i = 0; $i < @texts; $i += $batch) {
+			# A long embedding batch inside the evaluation loop must renew its
+			# resident lease; the master owns that lease, not this worker.
+			&subs::subprocessor_keepalive();
 			my $last = $i + $batch - 1 < $#texts ? $i + $batch - 1 : $#texts;
 			my @slice = @texts[$i .. $last];
 			my $emb = &_semantic_embed(\@slice, $model, {
@@ -487,6 +490,7 @@ sub memory_index_build {
 				$chunks->[$idx]{'dim'} = scalar @vec;
 				$dim ||= scalar @vec;
 			}
+			&subs::subprocessor_keepalive();
 		}
 	}
 

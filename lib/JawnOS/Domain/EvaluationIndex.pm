@@ -225,6 +225,8 @@ sub evaluation_index_build {
 		$batch = 1 if $batch < 1;
 		$batch = 256 if $batch > 256;
 		for (my $i = 0; $i < @texts; $i += $batch) {
+			# Keep the enclosing resident loop's lease fresh between batches.
+			&subs::subprocessor_keepalive();
 			my $last = $i + $batch - 1 < $#texts ? $i + $batch - 1 : $#texts;
 			my @slice = @texts[$i .. $last];
 			my $emb = &_semantic_embed(\@slice, $model, {
@@ -243,6 +245,7 @@ sub evaluation_index_build {
 				$reports->[$idx]->{'dim_for_index'} = scalar @vec;
 				$dim ||= scalar @vec;
 			}
+			&subs::subprocessor_keepalive();
 		}
 	}
 

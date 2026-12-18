@@ -174,6 +174,9 @@ sub job_slow_loops {
 			next if $now < $due{ $loop->{'name'} };
 			$due{ $loop->{'name'} } = $now + $loop->{'every'};
 			eval { $loop->{'run'}->(); };
+			# A slow pass (remote_machine_sync can wait a thousand seconds) must not
+			# let this resident's lease go stale while the next slot waits behind it.
+			&subs::subprocessor_heartbeat();
 		}
 		sleep 5;
 	}
@@ -786,17 +789,31 @@ sub job_evaluation_dispatch {
 	sleep 45;
 	while (1) {
 		&subs::subprocessor_heartbeat();
+		# Heartbeat between every tick: a full index build can run for minutes, and
+		# the old loop only renewed its lease once per minute before starting the
+		# next heavy tick. The builder itself also keeps the lease alive per batch.
 		eval { &subs::evaluation_dispatch_tick(); };
+		&subs::subprocessor_heartbeat();
 		eval { &subs::where_audit_tick(); };
+		&subs::subprocessor_heartbeat();
 		eval { &subs::guide_audit_tick(); };
+		&subs::subprocessor_heartbeat();
 		eval { &subs::persona_audit_tick(); };
+		&subs::subprocessor_heartbeat();
 		eval { &subs::refresh_rate_tick(); };
+		&subs::subprocessor_heartbeat();
 		eval { &subs::coding_tools_audit_tick(); };
+		&subs::subprocessor_heartbeat();
 		eval { &subs::semantic_index_tick(); };
+		&subs::subprocessor_heartbeat();
 		eval { &subs::code_index_tick(); };
+		&subs::subprocessor_heartbeat();
 		eval { &subs::memory_index_tick(); };
+		&subs::subprocessor_heartbeat();
 		eval { &subs::evaluation_index_tick(); };
+		&subs::subprocessor_heartbeat();
 		eval { &subs::jawncode_tick_tick(); };
+		&subs::subprocessor_heartbeat();
 		sleep 60;
 	}
 }

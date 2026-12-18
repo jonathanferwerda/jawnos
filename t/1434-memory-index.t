@@ -14,6 +14,7 @@ no warnings 'once';
 use FindBin;
 use lib "$FindBin::Bin/lib", "t/lib", "$FindBin::Bin/../lib";
 use Test::More;
+use File::Slurp qw(read_file);
 use File::Temp qw(tempdir);
 use JawnOSTest;
 
@@ -205,5 +206,10 @@ my @docs = (
 	like(Manager::help_search_summary($r), qr/by meaning: notes December 01, 2026 the green tile/,
 		'and the prompt summary names them');
 }
+
+# A long model build inside the evaluation loop renews the resident lease per batch.
+like(read_file("$FindBin::Bin/../lib/JawnOS/Domain/MemoryIndex.pm"),
+	qr/for \(my \$i = 0;.*?subprocessor_keepalive\(\).*?&_semantic_embed.*?subprocessor_keepalive\(\)/s,
+	'the memory index keeps its resident lease alive per embedding batch');
 
 done_testing();

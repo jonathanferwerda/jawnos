@@ -199,7 +199,8 @@ our %WARRANTY = (
 # own liveness machinery).
 our %HEARTBEAT = (
 	'app release sync'      => '30m',
-	'slow loops'            => '15m',
+	# remote_machine_sync's own timeout is 1000s, longer than the old 15m lease.
+	'slow loops'            => '25m',
 	'house levels'          => '10m',
 	'device mdns sync'      => '5m',
 	'adf receipt watch'     => '5m',
@@ -211,7 +212,10 @@ our %HEARTBEAT = (
 	'wake schedule'         => '10m',
 	'address directory'     => '10m',
 	'evaluation schedules'  => '20m',
-	'evaluation dispatch'   => '10m',
+	# Its ticks include full code and record index builds, which can run for many
+	# minutes (a build also calls subprocessor_keepalive per embedding batch); the
+	# old 10m lease expired mid-build and the master restarted the whole tree.
+	'evaluation dispatch'   => '30m',
 	# The scheduler gives each job its whole turn, so its loop is quiet for as
 	# long as that job runs - remote_machine_sync's own timeout is 1000s. A 5m
 	# lease therefore TERMed a scheduler that was merely mid-sync (the Nov 10,
@@ -375,6 +379,15 @@ sub subprocessor_heartbeat {
 		at     => $now,
 	});
 	return 1;
+}
+
+# Renew a resident loop's lease from inside a long stretch of work, such as an
+# embedding batch loop that runs for many minutes. Only a real subprocessor
+# child carries the record the master matches a heartbeat to, so a CLI run or a
+# plain worker with no record is left untouched.
+sub subprocessor_keepalive {
+	return 0 unless defined $gb::subprocessor_uuid && length $gb::subprocessor_uuid;
+	return &subprocessor_heartbeat();
 }
 
 # Run a command as a tracked child with its own warranty. The wrapper that calls

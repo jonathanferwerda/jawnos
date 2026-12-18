@@ -697,7 +697,9 @@ sub semantic_build {
 		my $dim;
 		my @rows;
 		if (@embed_idx) {
+			&subs::subprocessor_keepalive();
 			my $emb = &_semantic_embed(\@texts, $model, $embed_opts);
+			&subs::subprocessor_keepalive();
 			return $emb unless $emb->{'ok'};
 			$dim = $emb->{'dim'};
 			# The same backend/model name must not silently mix widths. If a
@@ -711,7 +713,9 @@ sub semantic_build {
 			if ($mismatch) {
 				%reuse = ();
 				my @all = map { &_semantic_embed_text($_) } @{$docs};
+				&subs::subprocessor_keepalive();
 				my $full = &_semantic_embed(\@all, $model, $embed_opts);
+				&subs::subprocessor_keepalive();
 				return $full unless $full->{'ok'};
 				$dim = $full->{'dim'};
 				$embedded = scalar @{$docs};

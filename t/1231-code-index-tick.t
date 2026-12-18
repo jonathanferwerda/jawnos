@@ -30,6 +30,12 @@ is_deeply(
 
 like(read_file("$root/perl/jobs.pl"), qr/&subs::code_index_tick\(\)/,
 	'the slow loop calls the code-index tick');
+like(read_file("$root/perl/jobs.pl"),
+	qr/evaluation_dispatch_tick\(\);.*?subprocessor_heartbeat\(\);.*?code_index_tick\(\);.*?subprocessor_heartbeat\(\);.*?jawncode_tick_tick\(\);.*?subprocessor_heartbeat\(\);/s,
+	'the evaluation loop renews its lease between ticks, not only once a minute');
+like(read_file("$root/lib/JawnOS/Domain/CodeIndex.pm"),
+	qr/for \(my \$i = 0;.*?subprocessor_keepalive\(\).*?&_semantic_embed.*?subprocessor_keepalive\(\)/s,
+	'a long code-index build keeps its resident lease alive per embedding batch');
 
 # --- the code index follows the working head --------------------------------
 {

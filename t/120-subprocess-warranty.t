@@ -20,6 +20,7 @@ use JawnOSTest;
 subs::preload('subprocessor_command');
 subs::preload('subprocessor_warranty_at');
 subs::preload('subprocessor_warranty_for');
+subs::preload('subprocessor_keepalive');
 subs::preload('subprocessor_reap');
 
 my $NOW = 1_700_000_000_000;
@@ -51,8 +52,25 @@ is(&subs::subprocessor_warranty_for('nothing anyone declared'), undef,
 	'an unlisted name has no seed value');
 
 is(&subs::subprocessor_heartbeat_for('house levels'), '10m', 'a resident loop has a lease');
+is(&subs::subprocessor_heartbeat_for('evaluation dispatch'), '30m',
+	'the evaluation loop covers a full index build');
+is(&subs::subprocessor_heartbeat_for('slow loops'), '25m',
+	'the slow loops cover the longest sync timeout');
 is(&subs::subprocessor_heartbeat_for('tunnel holder wss 4 ports'), undef,
 	'a holder with no heartbeat listed has no lease');
+
+# A long build renews its enclosing resident loop's lease, but only from inside
+# a real subprocessor child that has a record to match the heartbeat to.
+{
+	local $gb::subprocessor_uuid = '';
+	local *subs::subprocessor_heartbeat = sub { die 'a process without a record must not heartbeat' };
+	is(&subs::subprocessor_keepalive(), 0, 'a plain CLI process is not stamped');
+	my $calls = 0;
+	local $gb::subprocessor_uuid = 'u1';
+	local *subs::subprocessor_heartbeat = sub { $calls++; return 1 };
+	is(&subs::subprocessor_keepalive(), 1, 'a resident child renews its lease');
+	is($calls, 1, 'through the ordinary heartbeat');
+}
 
 # Every resident job President starts is in the map: a missing entry would still
 # be safe (forever), but it would be an inventory nobody can review.
@@ -406,6 +424,8 @@ like($calendar, qr/my \$forked = \$gb::subprocessed > 1 && !\$params->\{'fork'\}
 like($calendar, qr/setpgrp\(0, 0\)/, 'the wrapper owns its process group');
 my $job_source = read_file("$root/perl/jobs.pl");
 like($job_source, qr/subs::subprocessor_heartbeat\(\)/, 'a resident loop heartbeats');
+like($job_source, qr/eval \{ \$loop->\{'run'\}->\(\); \};.*?subs::subprocessor_heartbeat\(\);/s,
+	'the slow loops renew their lease after each turn');
 
 # A body that resets its own event loop must never run inline on a box without
 # fork: the reset takes the request worker's reply with it. Speech is the cold
@@ -448,6 +468,8 @@ like($loader, qr/JawnOS::Domain::Process' for qw\([^)]*subprocessor_reap[^)]*sub
 	'the loader maps the process helpers');
 like($loader, qr/JawnOS::Domain::Process' for qw\([^)]*subprocessor_heartbeat[^)]*subprocessor_heartbeat_for/,
 	'the loader maps the heartbeat helpers');
+like($loader, qr/JawnOS::Domain::Process' for qw\([^)]*subprocessor_keepalive/,
+	'the loader maps the keepalive helper');
 like($loader, qr/JawnOS::Domain::Process' for qw\([^)]*subprocessor_command/, 'the loader maps the command helper');
 
 my $render = read_file("$root/lib/JawnOS/Domain/Render.pm");

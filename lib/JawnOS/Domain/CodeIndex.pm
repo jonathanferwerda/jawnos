@@ -517,6 +517,9 @@ sub code_index_build {
 		$batch = 1 if $batch < 1;
 		$batch = 256 if $batch > 256;
 		for (my $i = 0; $i < @texts; $i += $batch) {
+			# A full rebuild embeds thousands of chunks; renew the resident loop's
+			# lease between batches so the master does not kill it mid-build.
+			&subs::subprocessor_keepalive();
 			my $last = $i + $batch - 1 < $#texts ? $i + $batch - 1 : $#texts;
 			my @slice = @texts[$i .. $last];
 			my $emb = &_semantic_embed(\@slice, $model, {
@@ -537,6 +540,7 @@ sub code_index_build {
 				$chunks->[$idx]{'dim'} = scalar @vec;
 				$dim ||= scalar @vec;
 			}
+			&subs::subprocessor_keepalive();
 		}
 	}
 

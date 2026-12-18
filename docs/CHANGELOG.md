@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-18
 
+- v0.1.6466 - power audit: add tree sampler and stop resident lease restarts
 - v0.1.6465 - guide/voice: cache before prompt, memoize semantic query and perceptron, bound model waits
 - v0.1.6464 - Guide audit: fold persona and legacy audits into real blocks
 - v0.1.6463 - Guide audit: fold completion audit, fix taxonomy, add pointers

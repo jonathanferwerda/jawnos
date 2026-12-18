@@ -291,4 +291,8 @@ my @docs = (
 	like($cli, qr/'build-timeout=i'/, 'and a build timeout');
 }
 
+like(read_file("$FindBin::Bin/../lib/JawnOS/Domain/Semantic.pm"),
+	qr/if \(\@embed_idx\) \{\s*&subs::subprocessor_keepalive\(\);\s*my \$emb = &_semantic_embed.*?subs::subprocessor_keepalive\(\);/s,
+	'the semantic build renews the resident lease around a model call');
+
 done_testing();
