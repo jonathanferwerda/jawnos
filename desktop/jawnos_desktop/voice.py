@@ -391,6 +391,31 @@ def rms(frame):
     return math.sqrt(total / count)
 
 
+def speech_rms(frame):
+    """RMS of sample-to-sample changes: steady hum and rumble vanish.
+
+    The laptop's internal microphone sits well above the plain RMS threshold
+    (a steady low-frequency noise around 1,200), so the capture never saw
+    silence and every turn ran to max_utterance_ms. Speech's consonants and
+    vowels change sharply from sample to sample; the hum does not.
+    """
+    if not frame:
+        return 0.0
+    sample_count = len(frame) // 2
+    if sample_count < 2:
+        return 0.0
+    prev = None
+    total = 0
+    count = 0
+    for (sample,) in struct.iter_unpack("<h", frame[:sample_count * 2]):
+        if prev is not None:
+            delta = sample - prev
+            total += delta * delta
+            count += 1
+        prev = sample
+    return math.sqrt(total / count) if count else 0.0
+
+
 def wav_bytes(pcm, rate=RATE):
     """A 44-byte mono s16 WAV header in front of raw PCM."""
     size = len(pcm)
@@ -887,7 +912,8 @@ class Daemon:
         self.client = usage.ManagerClient(logger=self.log)
         self.gate = None
         self.mic = None
-        self.floor = 50.0
+        self.floor = None
+        self.level_smooth = None
         self.pre_roll = []
         # Rolling provisional reads while a question is captured: the same
         # listen route the browser uses, marked provisional, so the words reach
@@ -1209,7 +1235,7 @@ class Daemon:
         if self.ducker is not None and time.monotonic() - self.duck_started > 25.0:
             self.log.warning("the capture overran; putting the volume back")
             self._unduck()
-        level = rms(frame)
+        level = self._audio_level(frame)
         self._learn_floor(level)
         self._remember(frame)
         if self.gate:
@@ -1246,17 +1272,31 @@ class Daemon:
         except (TypeError, ValueError):
             return 300
 
+    def _audio_level(self, frame):
+        """The high-pass level, smoothed over about 30 ms of frames."""
+        instant = speech_rms(frame)
+        if self.level_smooth is None:
+            self.level_smooth = instant
+        else:
+            self.level_smooth += (instant - self.level_smooth) * 0.3
+        return self.level_smooth
+
     def _learn_floor(self, level):
         if self.capture is not None or self.busy or self.speaking:
             return
-        if self.floor is None or level < self.floor:
+        if self.floor is None:
             self.floor = float(level)
+        elif level < self.floor:
+            # Follow a quieter room on a short lag, not one quiet frame: a
+            # single gap in media or a microphone dropout used to drop the
+            # threshold below the hum and keep every later capture to the max.
+            self.floor += (level - self.floor) * 0.05
         else:
-            self.floor += (level - self.floor) * 0.002
+            self.floor += (level - self.floor) * 0.005
 
     def _speech(self, level):
-        floor = self.floor if self.floor is not None else 50.0
-        return level > floor + max(200.0, floor * 0.8)
+        floor = self.floor if self.floor is not None else 0.0
+        return level > floor + max(900.0, floor * 1.5)
 
     def _remember(self, frame):
         # The gate fires on a five-window average, roughly half a second after

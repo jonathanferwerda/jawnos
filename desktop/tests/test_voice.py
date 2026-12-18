@@ -102,6 +102,12 @@ class AudioTests(unittest.TestCase):
         loud = struct.pack("<160h", *([1000] * 160))
         self.assertAlmostEqual(voice.rms(loud), 1000.0, places=3)
 
+    def test_speech_level_ignores_steady_hum(self):
+        hum = struct.pack("<160h", *([1000] * 160))
+        self.assertEqual(voice.speech_rms(hum), 0.0)
+        alternating = struct.pack("<160h", *([1000, -1000] * 80))
+        self.assertGreater(voice.speech_rms(alternating), 1000.0)
+
     def test_wav_header(self):
         wav = voice.wav_bytes(b"\x00\x01" * 100)
         self.assertEqual(len(wav), 44 + 200)
@@ -187,16 +193,45 @@ class EndpointTests(unittest.TestCase):
         self.tmp.cleanup()
 
     def test_speech_threshold_tracks_the_room(self):
-        self.daemon.floor = 100.0
-        self.assertTrue(self.daemon._speech(500))
-        self.assertFalse(self.daemon._speech(150))
+        self.daemon.floor = 450.0
+        self.assertTrue(self.daemon._speech(2000))
+        self.assertFalse(self.daemon._speech(900))
 
-    def test_the_floor_drops_at_once_and_climbs_slowly(self):
+    def test_the_floor_follows_down_and_climbs_slowly(self):
         self.daemon.floor = 300.0
         self.daemon._learn_floor(80)
-        self.assertEqual(self.daemon.floor, 80.0)
+        self.assertLess(self.daemon.floor, 300.0)
+        self.assertGreater(self.daemon.floor, 80.0)
+        for _ in range(60):
+            self.daemon._learn_floor(80)
+        self.assertLess(self.daemon.floor, 90.0)
         self.daemon._learn_floor(1000)
         self.assertLess(self.daemon.floor, 100.0)
+
+    def test_a_noisy_room_still_ends_the_capture_on_silence(self):
+        self.daemon.settings["notify"] = 0
+        self.daemon.settings["silence_ms"] = 200
+        self.daemon.settings["max_utterance_ms"] = 2000
+        self.daemon.floor = 450.0
+        now = [1000.0]
+        with mock.patch.object(voice.time, "monotonic", side_effect=lambda: now[0]), \
+                mock.patch.object(self.daemon, "_turn") as turn:
+            self.daemon._start_capture("wake")
+            now[0] = 1000.95
+            for _ in range(10):
+                now[0] += 0.01
+                self.daemon._capture_frame(b"\x00" * voice.FRAME_BYTES, 2000.0)
+            for _ in range(25):
+                if self.daemon.capture is None:
+                    break
+                now[0] += 0.01
+                self.daemon._capture_frame(b"\x00" * voice.FRAME_BYTES, 500.0)
+            for _ in range(50):
+                if turn.called:
+                    break
+                time.sleep(0.01)
+            turn.assert_called_once()
+        self.assertIsNone(self.daemon.capture)
 
     def test_capture_includes_the_pre_roll(self):
         self.daemon.settings["silence_ms"] = 800

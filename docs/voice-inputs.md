@@ -31,7 +31,10 @@ cut the opening words (or the phrase itself, which whisper once read as "Q"); a 
 "John, …" or "Jawn. …" left by a dropped "Hey" is stripped too, as is the sentence form
 whisper sometimes returns for the phrase ("You're John. …"), without touching a name
 followed by a word or a possessive. Every read is the same whisper model on the clip that
-was just captured, so there is no separate streaming model to drift from it.
+was just captured, so there is no separate streaming model to drift from it. Endpointing
+measures the sample-to-sample (high-pass) level over a short smoothed window and tracks a
+slow room floor, so a laptop's steady microphone hum or ducked media no longer keeps the
+capture open to the twelve-second maximum.
 
 The gate is off by default and is an explicit opt-in (`jawnosctl voice enable`), which is
 the privacy default this file asked for. When it is on, the desktop app owns its lifetime:
