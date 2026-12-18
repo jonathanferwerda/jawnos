@@ -62,10 +62,12 @@ perl scripts/memory_index.pl --query "what tile did we pick for the kitchen"
 perl scripts/memory_index.pl --build --backend lexical
 ```
 
-The default model is `all-minilm` (384-d). The setting
-`mail/memory_index_model` overrides it per house. The code index keeps
-`granite-embedding:278m`; the two corpora have different shapes and can move
-independently.
+The default model is `granite-embedding:278m` (768-d), the model the house's
+embed hub already serves for the code index. It tied `all-minilm` on the record
+fixture, and keeping one model warm is cheaper than loading a second. The
+setting `mail/memory_index_model` overrides it per house; on a machine with a
+local CPU, `all-minilm` builds and queries several times faster. The code index
+keeps the same granite model, so the hub loads one embedder for both.
 
 The query score is the same hybrid shape the code index uses: cosine, the
 query's own words, and BM25 when SQLite has FTS5. A model outage degrades to
@@ -109,10 +111,9 @@ perl -Ilib qa/memory-index/bench.pl --models all-minilm,granite-embedding:278m -
 The self-test uses the lexical backend and needs no Ollama. On the committed
 fixture (26 queries), lexical, `all-minilm` and `granite-embedding:278m` each
 ranked 24/26 at top-1 with MRR 0.962; `all-minilm` built and queried several
-times faster than granite. That is the reason record memory defaults to
-`all-minilm`: this corpus is short and grows one note at a time, so build and
-query speed matter more than the last point of rank. If a house's own notes
-show granite ahead on the shapes it cares about, set `memory_index_model`.
+times faster on a local CPU. The house default is granite because its embed
+hub already serves that model for code; the setting moves a machine to
+`all-minilm` when build speed matters more than keeping one model warm.
 
 ## The help index, separately
 

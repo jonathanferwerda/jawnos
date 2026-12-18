@@ -15,9 +15,10 @@ package subs;
 # not a private place. Sealed notes are skipped because their text is
 # ciphertext, not a note the person filed.
 #
-# The default embedder is all-minilm (384-d, the fast local model). The code
-# index keeps granite-embedding:278m for source; this corpus is shorter and
-# more numerous, so the speed matters more than the last point of rank.
+# The default embedder is granite-embedding:278m, the model the house embed
+# hub already serves for the code index. It tied all-minilm on the synthetic
+# record fixture, and keeping one model warm is cheaper than loading a second.
+# A local CPU can set memory_index_model to all-minilm for a faster build.
 #
 # Loaded on demand by lib/JawnOS/Domain/Loader.pm.
 
@@ -30,7 +31,7 @@ use File::Basename qw(dirname);
 use Fcntl qw(:flock);
 use Time::HiRes qw(time);
 
-our $MEMORY_INDEX_MODEL       = 'all-minilm';
+our $MEMORY_INDEX_MODEL       = 'granite-embedding:278m';
 our $MEMORY_INDEX_VERSION     = 1;
 our $MEMORY_INDEX_MAX_CHARS   = 1200;
 our $MEMORY_INDEX_OVERLAP     = 120;

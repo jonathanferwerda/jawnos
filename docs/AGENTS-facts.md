@@ -92,8 +92,7 @@ machine-local embedding index over `notes.text` and appointment notes, at `run/m
 It stores a pointer and a short excerpt, never a full second copy; a query re-reads the live row
 through the normal visibility rules, so a hidden or tombstoned record cannot be named by a stale
 vector. Private apps are excluded at build time and sealed notes (`:::---:::`, no whitespace) are
-skipped. The default embedder is `all-minilm` (`all-minilm`, 384-d); `mail/memory_index_model`
-overrides it. `scripts/memory_index.pl --build|--if-due|--report|--query` is the ops entry, and
+skipped. The default embedder is `granite-embedding:278m` (768-d, the model the house embed hub already serves for code); `mail/memory_index_model` overrides it. `scripts/memory_index.pl --build|--if-due|--report|--query` is the ops entry, and
 `qa/memory-index/bench.pl` compares lexical, `all-minilm` and `granite-embedding:278m` on a
 synthetic fixture. `Manager::help_search` calls it only when the exact search found nothing, and
 `help_search_summary` appends a `by meaning:` line. Design: `docs/memory-index.md`.

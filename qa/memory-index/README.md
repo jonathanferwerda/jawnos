@@ -13,24 +13,20 @@ builds a temporary SQLite index under `/tmp` from `fixture.json`, scores every
 query against its expected record uuid, and reports top-1, top-3, top-5 and
 MRR, overall and per query shape.
 
-## Why `all-minilm`
+## Why granite here, and `all-minilm` as the speed option
 
-Record memory defaults to **`all-minilm`**. The code index keeps
-**`granite-embedding:278m`** as its default, but the two corpora differ in
-shape: source chunks are long and comparatively few, while record memory is
-short and grows one note at a time. At build time the record index pays the
-embedding cost for every note and every appointment note, and at query time it
-embeds a person's short question before the UI can answer. Speed matters more
-there than the last point of rank.
+Record memory defaults to **`granite-embedding:278m`**, the model the house embed
+hub already serves for the code index. On the committed fixture the two models
+tie at top-1 (24/26) and MRR (0.962). `all-minilm` builds and queries several
+times faster on a local CPU, while granite avoids loading a second model on the
+hub. The setting `memory_index_model` moves a machine to `all-minilm` without a
+code change.
 
-`all-minilm` is therefore the speed choice for record memory. The benchmark
-exists to make the quality side of that tradeoff visible on a fixed fixture:
-run both models and read the table. The fixture is not tuned to favor either
-model. When the two tie on rank, the build and query milliseconds are the
-deciding evidence; when they differ, the per-shape rows show where the extra
-cost buys an answer. If a machine's notes show `granite-embedding:278m` clearly
-ahead on the shapes that matter, the setting `memory_index_model` can be
-changed without touching the code.
+The benchmark exists to make the quality side of that tradeoff visible on a
+fixed fixture: run both models and read the table. The fixture is not tuned to
+favor either model. When the two tie on rank, the build and query milliseconds
+are the deciding evidence; when they differ, the per-shape rows show where the
+extra cost buys an answer.
 
 ## What it reads and writes
 

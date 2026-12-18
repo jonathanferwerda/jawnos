@@ -13,9 +13,10 @@
 # time so a hidden or deleted record is never named by a stale vector.
 #
 # A build with no --model uses the house's memory_index_model setting, then
-# all-minilm. --backend lexical builds a words-only index for tests and for a
-# machine with no embedder; the query scores it lexically. Read-only except for
-# the index file: it never writes the house database or a setting.
+# granite-embedding:278m (the hub model the code index already keeps warm).
+# --backend lexical builds a words-only index for tests and for a machine with
+# no embedder; the query scores it lexically. Read-only except for the index
+# file: it never writes the house database or a setting.
 
 use strict;
 use warnings;
@@ -48,7 +49,7 @@ memory_index.pl - build and query the Guide's record-memory index
   --if-due           build only when a record is newer than the index
   --report           print the index metadata
   --query TEXT       rank the person's records for TEXT
-  --model NAME       embedding model (default: the setting, then all-minilm)
+  --model NAME       embedding model (default: the setting, then granite-embedding:278m)
   --backend NAME     ollama (default) or lexical; lexical needs no model
   --limit N          source rows to read on build, or matches to return
   --path FILE        a different index file (default run/memory_index.db)

@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-18
 
+- v0.1.6398 - guide: default record memory to the hub's granite model
 - v0.1.6397 - windows: travel the drag-out and restore, and stop the phone restore flashing over a walk
 - v0.1.6396 - chirp: give the deck its microphone and the wake word its session
 - v0.1.6395 - keyboard: split the special characters into two phone-style pages
