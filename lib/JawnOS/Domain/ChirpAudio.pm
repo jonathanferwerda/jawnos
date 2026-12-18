@@ -280,6 +280,38 @@ sub chirp_listen_bytes {
 		$routed->{'neighbour_state'} = &chirp_neighbour_offer(
 			$neighbour, $args->{'neighbour_path'}, $now_ms);
 	}
+	# A delivered message or fragment goes into the durable inbox; the ack the
+	# sender's outbox waits for comes back for the caller (the capture edge, or a
+	# test) to speak. An ack addressed to this machine marks the fragment sent and
+	# stops its retry. The router has already verified the origin tag, and the
+	# receiver checks it again because a future transport may hand it bytes from
+	# anywhere.
+	my $type = $frame->{'type'} // 0;
+	if ($type == &chirp_type_id('message') || $type == &chirp_type_id('fragment')) {
+		my $received = eval { &chirp_message_receive($frame, {
+			key          => $router->{'key'},
+			me           => $router->{'me'} // 0,
+			now_slot     => $now_slot,
+			now_ms       => $now_ms,
+			path         => $args->{'inbox_path'},
+			expire_slots => $args->{'expire_slots'},
+			ack_seq      => $args->{'ack_seq'},
+		}) };
+		if (ref $received eq 'HASH') {
+			$routed->{'message'} = $received;
+			$routed->{'ack'} = $received->{'ack'}
+				if ref $received->{'ack'} eq 'HASH';
+		}
+	}
+	elsif ($type == &chirp_type_id('ack')) {
+		my $read = &chirp_ack_read($frame->{'payload'});
+		if ($read) {
+			my $acked = eval { &chirp_message_ack($read->{'seq'}, {
+				path => $args->{'outbox_path'},
+			}) };
+			$routed->{'ack_state'} = $acked if ref $acked eq 'HASH';
+		}
+	}
 	return $routed;
 }
 
@@ -374,6 +406,20 @@ sub chirp_relay_send {
 	return &chirp_audio_play(&chirp_transport_pcm($bytes, $profile), { %{$args}, rate => $profile->{'rate'} });
 }
 
+# The acknowledgement to a message frame is an ordinary frame, so it leaves on
+# the same speaker path as a relay: yield to a call or a track, then play. The
+# capture that heard the request has just ended, which is the start of the reply
+# slot the sender reserved.
+sub chirp_ack_send {
+	my ($frame, $args) = @_;
+	$args ||= {};
+	my $bytes = &chirp_frame_encode($frame);
+	return 0 unless defined $bytes;
+	return 0 if &chirp_audio_busy('output');
+	my $profile = &chirp_transport_profile($args->{'profile'});
+	return &chirp_audio_play(&chirp_transport_pcm($bytes, $profile), { %{$args}, rate => $profile->{'rate'} });
+}
+
 # One slot of listening: wait for the window, capture across it, scan, then route
 # what came back. The slot is the boundary the capture is aimed at, so a frame
 # sent at its start is fresh even though the capture ends a little after it.
@@ -440,6 +486,11 @@ sub chirp_capture_slot {
 	$routed->{'capture_ms'} = int(length($pcm) / 2 / $profile->{'rate'} * 1000);
 	if (($routed->{'action'} // '') eq 'relay' && ref $routed->{'frame'} eq 'HASH') {
 		$routed->{'relayed'} = &chirp_relay_send($routed->{'frame'}, $args);
+	}
+	# The acknowledgement to a message frame is spoken here, while the capture that
+	# heard the request has just closed and the reserved reply slot has begun.
+	if (ref $routed->{'ack'} eq 'HASH') {
+		$routed->{'ack_sent'} = &chirp_ack_send($routed->{'ack'}, $args);
 	}
 	&chirp_announce($routed);
 	return $routed;
@@ -620,6 +671,7 @@ sub chirp_beacon_loop {
 	}
 	my $name = &signatorial_designer();
 	my $phase = &chirp_send_phase($name, $CHIRP_SEND_PERIOD);
+	my $origin = &chirp_short_id($name);
 	my $sent;
 	my $busy_logged = 0;
 	my $next_setting = time() + 60;
@@ -640,7 +692,19 @@ sub chirp_beacon_loop {
 				}
 				else {
 					$busy_logged = 0;
-					eval { &chirp_presence_send({ slot => $slot }) };
+					# The outbox has priority in this machine's own slot: one message
+					# frame replaces the presence, and the presence resumes as soon as
+					# nothing is pending. A message waiting for its retry slot or for an
+					# ack still leaves the presence to keep the place lease alive.
+					my $step = eval { &chirp_message_step($slot, {
+						key     => $key,
+						origin  => $origin,
+						audio   => 1,
+						play    => 1,
+					}) };
+					unless (ref $step eq 'HASH' && $step->{'sent'}) {
+						eval { &chirp_presence_send({ slot => $slot }) };
+					}
 				}
 			}
 		}

@@ -16,6 +16,7 @@ use strict;
 use warnings;
 use utf8;
 use Digest::SHA qw(hmac_sha256 sha256_hex);
+use Fcntl qw(:flock);
 use File::Basename qw(dirname);
 use File::Path qw(make_path);
 use File::Slurp qw(read_file write_file);
@@ -908,6 +909,582 @@ sub chirp_neighbour_clear {
 	$path = &chirp_neighbour_path() unless defined $path && length $path;
 	return 0 unless length $path;
 	return unlink($path) ? 1 : 0;
+}
+
+# ---- durable messages -----------------------------------------------------
+# The frame and router above carry one burst. A message that must survive a lost
+# burst, a restart or a walk out of earshot needs a small durable queue on each
+# side: an outbox on the sender and an inbox on the receiver. Both are local JSON
+# files, written atomically and private to the machine, exactly like the place
+# lease and the neighbour table. Nothing here knows about a speaker or a
+# microphone: the step functions return a signed frame (and PCM if asked), and
+# the audio edge in ChirpAudio.pm plays it.
+#
+# A body of up to fifteen bytes rides one `message` frame (a kind byte and the
+# body). A longer body is split into thirteen-byte chunks, each in a `fragment`
+# frame with a three-byte header (message id, index, total) and one frame per
+# slot. The id is eight bits, so a sender reuses it after a wrap; the receiver
+# scopes it to the origin. A frame the listener delivers is acknowledged with an
+# `ack` reply in the slot the sender reserved, which is what lets the sender
+# move on to the next chunk and stop retrying a chunk already in hand.
+our $CHIRP_MESSAGE_MAX = $CHIRP_MAX_PAYLOAD - 1;      # kind byte + fifteen body bytes
+our $CHIRP_FRAGMENT_MAX = $CHIRP_MAX_PAYLOAD - 3;    # payload less the fragment header
+our $CHIRP_MESSAGE_RETRY = 4;                        # slots before the same frame is sent again
+our $CHIRP_MESSAGE_ATTEMPTS = 6;                    # sends of one frame before the message is dropped
+our $CHIRP_INBOX_EXPIRE = 300;                      # ten minutes at the two-second slot
+our $CHIRP_INBOX_QUEUE = 64;                        # delivered messages kept for a reader
+our $CHIRP_MESSAGE_SEQ = 0;
+
+sub chirp_message_seq_next {
+	$CHIRP_MESSAGE_SEQ = ($CHIRP_MESSAGE_SEQ + 1) & 0xFFFF;
+	return $CHIRP_MESSAGE_SEQ;
+}
+
+sub chirp_outbox_path {
+	my $env = $ENV{'JAWNOS_CHIRP_OUTBOX'};
+	return $env if defined $env && length $env;
+	return eval { &home('~/.president/chirp_outbox.json') } || '';
+}
+
+sub chirp_inbox_path {
+	my $env = $ENV{'JAWNOS_CHIRP_INBOX'};
+	return $env if defined $env && length $env;
+	return eval { &home('~/.president/chirp_inbox.json') } || '';
+}
+
+# One read and one atomic write, shared by the two stores. The lock is a sidecar
+# file: the listener acknowledges a frame in the beacon's outbox while the beacon
+# is appending a new send, and a read-modify-write without a lock would lose one
+# of them. The JSON file itself is replaced by rename, so its inode changes and
+# cannot be the lock.
+sub _chirp_store_read {
+	my ($path, $default) = @_;
+	$default = {} unless ref $default eq 'HASH';
+	return { %{$default} } unless defined $path && length $path && -e $path;
+	my $json = eval { read_file($path) };
+	return { %{$default} } unless defined $json && length $json;
+	my $data = eval { decode_json($json) };
+	return { %{$default} } unless ref $data eq 'HASH';
+	return $data;
+}
+
+sub _chirp_store_write {
+	my ($path, $data) = @_;
+	return 0 unless defined $path && length $path && ref $data eq 'HASH';
+	my $dir = dirname($path);
+	eval { make_path($dir) } unless -d $dir;
+	my $tmp = $path . '.tmp.' . $$;
+	my $json = eval { encode_json($data) };
+	return 0 unless defined $json && length $json;
+	my $ok = eval {
+		write_file($tmp, $json);
+		chmod 0600, $tmp;
+		rename $tmp, $path;
+		1;
+	};
+	unlink $tmp unless $ok;
+	return $ok ? 1 : 0;
+}
+
+sub _chirp_store_edit {
+	my ($path, $default, $edit) = @_;
+	return { ok => 0, error => 'path' } unless defined $path && length $path;
+	my $dir = dirname($path);
+	eval { make_path($dir) } unless -d $dir;
+	my $lock;
+	my $locked = eval {
+		open($lock, '>>', $path . '.lock') or die;
+		chmod 0600, $path . '.lock';
+		flock($lock, LOCK_EX) or die;
+		1;
+	};
+	my $data = &_chirp_store_read($path, $default);
+	my $res = eval { $edit->($data) };
+	$res = { ok => 0, error => 'edit' } unless ref $res eq 'HASH';
+	&_chirp_store_write($path, $data) if $res->{'write'};
+	if ($locked) {
+		flock($lock, LOCK_UN);
+		close $lock;
+	}
+	return $res;
+}
+
+sub _chirp_inbox_normal {
+	my ($inbox) = @_;
+	$inbox->{'partials'} = {} unless ref $inbox->{'partials'} eq 'HASH';
+	$inbox->{'delivered'} = [] unless ref $inbox->{'delivered'} eq 'ARRAY';
+	$inbox->{'done'} = {} unless ref $inbox->{'done'} eq 'HASH';
+	$inbox->{'seen'} = {} unless ref $inbox->{'seen'} eq 'HASH';
+	for my $key (keys %{ $inbox->{'partials'} }) {
+		my $partial = $inbox->{'partials'}->{$key};
+		delete $inbox->{'partials'}->{$key}
+			unless ref $partial eq 'HASH' && ref $partial->{'chunks'} eq 'HASH';
+	}
+	return $inbox;
+}
+
+sub _chirp_inbox_trim {
+	my ($inbox) = @_;
+	my $queue = $inbox->{'delivered'};
+	return unless ref $queue eq 'ARRAY';
+	splice @{$queue}, 0, @{$queue} - $CHIRP_INBOX_QUEUE if @{$queue} > $CHIRP_INBOX_QUEUE;
+	return;
+}
+
+# Drop a partial, a completed id and a heard frame once the slot ring has moved
+# past the bound. A partial that never completed stops consuming the file and,
+# more importantly, never combines with a much later frame that happens to reuse
+# the same eight-bit id.
+sub _chirp_inbox_expire {
+	my ($inbox, $now_slot, $expire) = @_;
+	for my $key (keys %{ $inbox->{'partials'} }) {
+		my $partial = $inbox->{'partials'}->{$key};
+		my $last = $partial->{'last_slot'} // $partial->{'first_slot'} // $now_slot;
+		delete $inbox->{'partials'}->{$key}
+			if abs(&chirp_slot_diff($now_slot, $last)) > $expire;
+	}
+	for my $key (keys %{ $inbox->{'done'} }) {
+		my $done = $inbox->{'done'}->{$key};
+		my $at = ref $done eq 'HASH' ? ($done->{'slot'} // $now_slot) : $now_slot;
+		delete $inbox->{'done'}->{$key}
+			if abs(&chirp_slot_diff($now_slot, $at)) > $expire;
+	}
+	for my $key (keys %{ $inbox->{'seen'} }) {
+		my $at = $inbox->{'seen'}->{$key};
+		delete $inbox->{'seen'}->{$key}
+			if abs(&chirp_slot_diff($now_slot, $at)) > $CHIRP_RELAY_WINDOW;
+	}
+	return;
+}
+
+sub chirp_outbox_read {
+	my ($path) = @_;
+	$path = &chirp_outbox_path() unless defined $path && length $path;
+	my $outbox = &_chirp_store_read($path, { messages => [] });
+	$outbox->{'messages'} = [] unless ref $outbox->{'messages'} eq 'ARRAY';
+	$outbox->{'messages'} = [ grep { ref $_ eq 'HASH' } @{ $outbox->{'messages'} } ];
+	return $outbox;
+}
+
+sub chirp_inbox_read {
+	my ($path) = @_;
+	$path = &chirp_inbox_path() unless defined $path && length $path;
+	my $inbox = &_chirp_store_read($path,
+		{ partials => {}, delivered => [], done => {}, seen => {} });
+	return &_chirp_inbox_normal($inbox);
+}
+
+sub chirp_message_chunks {
+	my ($text) = @_;
+	$text = '' unless defined $text;
+	return [ $text ] if length($text) <= $CHIRP_MESSAGE_MAX;
+	my @chunks;
+	my $rest = $text;
+	while (length $rest) {
+		push @chunks, substr($rest, 0, $CHIRP_FRAGMENT_MAX, '');
+	}
+	return \@chunks;
+}
+
+# Pick an eight-bit id that no live message is using. A caller may name one, which
+# is how a test pins a fragment sequence; otherwise the smallest free id keeps the
+# file readable and the wrap predictable.
+sub _chirp_message_id_next {
+	my ($messages, $hint) = @_;
+	return ($hint & 0xFF) if defined $hint && $hint =~ /^\d+$/;
+	my %used = map { ($_->{'id'} // -1) => 1 } @{ (ref $messages eq 'ARRAY' ? $messages : []) };
+	for my $candidate (0 .. 255) {
+		return $candidate unless $used{$candidate};
+	}
+	return int(Time::HiRes::time() * 1000) & 0xFF;
+}
+
+# Queue a message. Nothing touches a device here: the outbox is the durable record
+# a later slot reads. `text` and `body` are the same field; `kind` is one byte and
+# `destination` zero means broadcast.
+sub chirp_message_send {
+	my ($args) = @_;
+	$args ||= {};
+	my $text = defined $args->{'text'} ? $args->{'text'} : ($args->{'body'} // '');
+	my $kind = $args->{'kind'};
+	$kind = 0 unless defined $kind && $kind =~ /^\d+$/;
+	my $destination = $args->{'destination'}
+		// $args->{'to'} // 0;
+	$destination = 0 unless defined $destination && $destination =~ /^\d+$/;
+	my $chunks = &chirp_message_chunks($text);
+	my $mode = length($text) <= $CHIRP_MESSAGE_MAX ? 'message' : 'fragment';
+	my $total = $mode eq 'message' ? 1 : scalar @{$chunks};
+	my $path = $args->{'path'} // &chirp_outbox_path();
+	my $created = $args->{'created'};
+	$created = int(Time::HiRes::time() * 1000)
+		unless defined $created && $created =~ /^\d+$/;
+	my $next_slot = $args->{'slot'};
+	$next_slot = 0 unless defined $next_slot && $next_slot =~ /^\d+$/;
+	return &_chirp_store_edit($path, { messages => [] }, sub {
+		my ($outbox) = @_;
+		$outbox->{'messages'} = [] unless ref $outbox->{'messages'} eq 'ARRAY';
+		my $id = &_chirp_message_id_next($outbox->{'messages'}, $args->{'id'});
+		my $message = {
+			id          => $id,
+			destination => $destination,
+			kind        => $kind,
+			text        => $text,
+			chunks      => $chunks,
+			mode        => $mode,
+			total       => $total,
+			attempts    => 0,
+			next_slot   => $next_slot,
+			sent        => [],
+			acked       => [],
+			created     => $created,
+		};
+		push @{ $outbox->{'messages'} }, $message;
+		return {
+			write => 1, ok => 1, id => $id, mode => $mode, total => $total,
+			destination => $destination, kind => $kind,
+		};
+	});
+}
+
+sub chirp_message_pending {
+	my ($args) = @_;
+	$args ||= {};
+	my $outbox = &chirp_outbox_read($args->{'path'});
+	my $pending = 0;
+	for my $message (@{ $outbox->{'messages'} }) {
+		my %acked = map { $_ => 1 } @{ (ref $message->{'acked'} eq 'ARRAY' ? $message->{'acked'} : []) };
+		my $total = $message->{'total'} // 1;
+		$pending++ if grep { !$acked{$_} } 0 .. $total - 1;
+	}
+	return $pending;
+}
+
+# The one frame a message would put on the wire at `index`. Kept apart from the
+# step so a test (or a future BLE transport) can build the same bytes without a
+# queue write.
+sub _chirp_message_frame {
+	my ($message, $index, $slot, $args) = @_;
+	$args ||= {};
+	my $mode = $message->{'mode'}
+		// (($message->{'total'} // 1) > 1 ? 'fragment' : 'message');
+	my $payload;
+	if ($mode eq 'message') {
+		$payload = &chirp_message_payload($message->{'kind'},
+			$message->{'chunks'}->[0] // '');
+	}
+	else {
+		$payload = &chirp_fragment_payload({
+			id    => $message->{'id'},
+			index => $index,
+			total => $message->{'total'},
+			chunk => $message->{'chunks'}->[$index] // '',
+		});
+	}
+	my $flags = $args->{'flags'};
+	$flags = &chirp_flag_mask('relay', 'reply')
+		unless defined $flags && $flags =~ /^\d+$/;
+	return &chirp_frame_new({
+		key         => $args->{'key'},
+		flags       => $flags,
+		type        => $mode eq 'message'
+			? &chirp_type_id('message') : &chirp_type_id('fragment'),
+		origin      => $args->{'origin'} // 0,
+		destination => $message->{'destination'} // 0,
+		seq         => $args->{'seq'} // &chirp_message_seq_next(),
+		slot        => $slot,
+		ttl         => $args->{'ttl'},
+		reply_delta => $args->{'reply_delta'} // 1,
+		payload     => $payload,
+	});
+}
+
+# Send the next frame the outbox has work for. Stop-and-wait: the lowest fragment
+# index not yet acknowledged is the one sent, and the next index waits for its
+# ack. A retry keeps the same seq, so a receiver that already delivered the frame
+# drops the retry instead of delivering it twice. With `audio` set the caller also
+# gets the PCM; with `play` set the frame is spoken here.
+sub chirp_message_step {
+	my ($slot, $args) = @_;
+	$args ||= {};
+	$slot = 0 unless defined $slot && $slot =~ /^\d+$/;
+	my $path = $args->{'path'} // &chirp_outbox_path();
+	my $retry = $args->{'retry_slots'};
+	$retry = $CHIRP_MESSAGE_RETRY
+		unless defined $retry && $retry =~ /^\d+$/;
+	my $max = $args->{'max_attempts'};
+	$max = $CHIRP_MESSAGE_ATTEMPTS
+		unless defined $max && $max =~ /^\d+$/ && $max > 0;
+	my $origin = $args->{'origin'};
+	$origin = 0 unless defined $origin && $origin =~ /^\d+$/;
+	my $res = &_chirp_store_edit($path, { messages => [] }, sub {
+		my ($outbox) = @_;
+		my $messages = $outbox->{'messages'};
+		$messages = $outbox->{'messages'} = [] unless ref $messages eq 'ARRAY';
+		for (my $i = 0; $i < @{$messages}; $i++) {
+			my $message = $messages->[$i];
+			my $total = $message->{'total'} // 1;
+			my %acked = map { $_ => 1 }
+				@{ (ref $message->{'acked'} eq 'ARRAY' ? $message->{'acked'} : []) };
+			my ($index) = grep { !$acked{$_} } 0 .. $total - 1;
+			unless (defined $index) {
+				splice @{$messages}, $i, 1;
+				$i--;
+				next;
+			}
+			next if ($message->{'next_slot'} // 0) > $slot;
+			my $attempts = $message->{'attempts'} // 0;
+			if ($attempts >= $max) {
+				splice @{$messages}, $i, 1;
+				$i--;
+				return { write => 1, ok => 1, sent => 0, failed => $message->{'id'} };
+			}
+			my ($prior) = grep { ($_->{'index'} // -1) == $index }
+				reverse @{ (ref $message->{'sent'} eq 'ARRAY' ? $message->{'sent'} : []) };
+			my $seq = $prior ? $prior->{'seq'} : &chirp_message_seq_next();
+			my $frame = &_chirp_message_frame($message, $index, $slot, {
+				key         => $args->{'key'},
+				origin      => $origin,
+				seq         => $seq,
+				ttl         => $args->{'ttl'},
+				reply_delta => $args->{'reply_delta'},
+				flags       => $args->{'flags'},
+			});
+			my $bytes = &chirp_frame_encode($frame);
+			unless (defined $bytes) {
+				return { write => 0, ok => 0, error => 'encode' };
+			}
+			$message->{'attempts'} = $attempts + 1;
+			$message->{'next_slot'} = &chirp_slot_add($slot, $retry);
+			push @{ $message->{'sent'} }, {
+				index => $index, seq => $seq, slot => $slot,
+			};
+			return {
+				write => 1, ok => 1, sent => 1, id => $message->{'id'},
+				index => $index, seq => $seq, total => $total,
+				destination => $message->{'destination'},
+				kind => $message->{'kind'}, mode => $message->{'mode'},
+				attempts => $message->{'attempts'},
+				frame => $frame, bytes => $bytes,
+			};
+		}
+		return { write => 0, ok => 1, sent => 0 };
+	});
+	if (ref $res eq 'HASH' && $res->{'sent'} && $args->{'audio'}) {
+		my $profile = &chirp_transport_profile($args->{'profile'});
+		my $pcm = &chirp_transport_pcm($res->{'bytes'}, $profile);
+		$res->{'pcm'} = $pcm;
+		$res->{'profile'} = $profile;
+		if ($args->{'play'}) {
+			$res->{'played'} = &chirp_audio_play($pcm,
+				{ %{$args}, rate => $profile->{'rate'} });
+		}
+	}
+	return $res;
+}
+
+# An acknowledgement from the receiving machine: mark the frame's fragment index
+# acked, reset the retry count and stop sending it. A message whose last fragment
+# is acknowledged leaves the outbox. An ack for a frame we did not send (a
+# duplicate, or another machine's seq) is heard and ignored.
+sub chirp_message_ack {
+	my ($seq, $args) = @_;
+	$args ||= {};
+	return { ok => 0, error => 'seq' }
+		unless defined $seq && $seq =~ /^\d+$/;
+	my $path = $args->{'path'} // &chirp_outbox_path();
+	return &_chirp_store_edit($path, { messages => [] }, sub {
+		my ($outbox) = @_;
+		my $messages = $outbox->{'messages'};
+		$messages = $outbox->{'messages'} = [] unless ref $messages eq 'ARRAY';
+		for (my $i = 0; $i < @{$messages}; $i++) {
+			my $message = $messages->[$i];
+			my $sent = ref $message->{'sent'} eq 'ARRAY' ? $message->{'sent'} : [];
+			my ($entry) = grep { ($_->{'seq'} // -1) == $seq } @{$sent};
+			next unless $entry;
+			my $index = $entry->{'index'};
+			my %acked = map { $_ => 1 }
+				@{ (ref $message->{'acked'} eq 'ARRAY' ? $message->{'acked'} : []) };
+			my $fresh = $acked{$index} ? 0 : 1;
+			push @{ $message->{'acked'} }, $index if $fresh;
+			$message->{'attempts'} = 0;
+			$message->{'sent'} = [ grep { ($_->{'index'} // -1) != $index } @{$sent} ];
+			my %have = map { $_ => 1 }
+				@{ (ref $message->{'acked'} eq 'ARRAY' ? $message->{'acked'} : []) };
+			my $total = $message->{'total'} // 1;
+			my $complete = !grep { !$have{$_} } 0 .. $total - 1;
+			my $id = $message->{'id'};
+			splice @{$messages}, $i, 1 if $complete;
+			return {
+				write => 1, ok => 1, acked => 1, id => $id,
+				index => $index, done => $complete ? 1 : 0,
+				duplicate => $fresh ? 0 : 1,
+			};
+		}
+		return { write => 0, ok => 1, acked => 0 };
+	});
+}
+
+# The reply an accepted message frame gets: an `ack` frame addressed back to the
+# origin, in the slot the sender reserved with reply_delta. The payload carries
+# code 1 and the acknowledged frame's seq, which is what the sender matches.
+sub _chirp_message_ack_frame {
+	my ($frame, $args) = @_;
+	$args ||= {};
+	my $key = $args->{'key'};
+	return undef unless defined $key && length $key;
+	my $me = $args->{'me'};
+	$me = 0 unless defined $me && $me =~ /^\d+$/;
+	my $seq = $args->{'ack_seq'};
+	$seq = &chirp_message_seq_next()
+		unless defined $seq && $seq =~ /^\d+$/;
+	return &chirp_frame_reply($key, $frame, {
+		origin  => $me,
+		seq     => $seq,
+		type    => &chirp_type_id('ack'),
+		payload => &chirp_ack_payload(1, $frame->{'seq'} // 0),
+	});
+}
+
+# Take one delivered frame into the inbox. A message frame is complete on its own;
+# fragments from one origin and id are joined in index order, out of order and
+# with duplicates dropped. A verified frame from another house never reaches this
+# point (the caller passes the house key and the tag is checked again), and a
+# relayed frame is accepted here exactly like a direct one: the message is
+# addressed, even though the hop is not evidence of proximity.
+sub chirp_message_receive {
+	my ($frame, $args) = @_;
+	$args ||= {};
+	return { ok => 0, error => 'frame' } unless ref $frame eq 'HASH';
+	my $type = $frame->{'type'} // 0;
+	my $is_message = $type == &chirp_type_id('message');
+	my $is_fragment = $type == &chirp_type_id('fragment');
+	return { ok => 0, error => 'type' } unless $is_message || $is_fragment;
+	my $key = $args->{'key'};
+	if (defined $key && length $key) {
+		return { ok => 0, error => 'origin_mac' }
+			unless &chirp_frame_verify($key, $frame);
+	}
+	my $now_slot = $args->{'now_slot'};
+	$now_slot = $frame->{'slot'} // 0
+		unless defined $now_slot && $now_slot =~ /^\d+$/;
+	my $now_ms = $args->{'now_ms'};
+	$now_ms = int(Time::HiRes::time() * 1000)
+		unless defined $now_ms && $now_ms =~ /^\d+$/;
+	my $path = $args->{'path'} // &chirp_inbox_path();
+	my $expire = $args->{'expire_slots'};
+	$expire = $CHIRP_INBOX_EXPIRE
+		unless defined $expire && $expire =~ /^\d+$/;
+	my $ack = &_chirp_message_ack_frame($frame, $args);
+	my $origin = $frame->{'origin'} // 0;
+	my $seq = $frame->{'seq'} // 0;
+	return &_chirp_store_edit($path,
+		{ partials => {}, delivered => [], done => {}, seen => {} }, sub {
+		my ($inbox) = @_;
+		&_chirp_inbox_normal($inbox);
+		&_chirp_inbox_expire($inbox, $now_slot, $expire);
+		if ($is_message) {
+			my $seen_key = "$origin:$seq";
+			if (defined $inbox->{'seen'}->{$seen_key}) {
+				return { write => 1, ok => 1, duplicate => 1, ack => $ack };
+			}
+			$inbox->{'seen'}->{$seen_key} = $now_slot;
+			my $read = &chirp_message_read($frame->{'payload'});
+			return { write => 0, ok => 0, error => 'message' } unless $read;
+			my $entry = {
+				origin       => $origin,
+				kind         => $read->{'kind'},
+				body         => $read->{'body'},
+				total        => 1,
+				slot         => $frame->{'slot'} // 0,
+				delivered_at => $now_ms,
+			};
+			push @{ $inbox->{'delivered'} }, $entry;
+			&_chirp_inbox_trim($inbox);
+			return { write => 1, ok => 1, delivered => $entry, ack => $ack };
+		}
+		my $fragment = &chirp_fragment_read($frame->{'payload'});
+		return { write => 0, ok => 0, error => 'fragment' } unless $fragment;
+		my $total = $fragment->{'total'};
+		my $index = $fragment->{'index'};
+		return { write => 0, ok => 0, error => 'fragment' }
+			unless $total >= 1 && $index < $total;
+		my $id = $fragment->{'id'};
+		my $partial_key = "$origin:$id";
+		if (defined $inbox->{'done'}->{$partial_key}) {
+			return { write => 1, ok => 1, duplicate => 1, ack => $ack };
+		}
+		my $partial = $inbox->{'partials'}->{$partial_key};
+		if (!$partial || ($partial->{'total'} // 0) != $total) {
+			$partial = $inbox->{'partials'}->{$partial_key} = {
+				origin     => $origin,
+				id         => $id,
+				total      => $total,
+				chunks     => {},
+				first_slot => $now_slot,
+				last_slot  => $now_slot,
+			};
+		}
+		$partial->{'last_slot'} = $now_slot;
+		if (defined $partial->{'chunks'}->{$index}) {
+			return {
+				write => 1, ok => 1, duplicate => 1, ack => $ack,
+				partial => { have => scalar keys %{ $partial->{'chunks'} }, total => $total },
+			};
+		}
+		$partial->{'chunks'}->{$index} = $fragment->{'chunk'};
+		my $have = scalar keys %{ $partial->{'chunks'} };
+		return {
+			write => 1, ok => 1, ack => $ack,
+			partial => { have => $have, total => $total },
+		} if $have < $total;
+		my $body = '';
+		for my $i (0 .. $total - 1) {
+			return {
+				write => 1, ok => 1, ack => $ack,
+				partial => { have => $have, total => $total },
+			} unless defined $partial->{'chunks'}->{$i};
+			$body .= $partial->{'chunks'}->{$i};
+		}
+		delete $inbox->{'partials'}->{$partial_key};
+		$inbox->{'done'}->{$partial_key} = { slot => $now_slot, total => $total };
+		my $entry = {
+			origin       => $origin,
+			id           => $id,
+			kind         => 0,
+			body         => $body,
+			total        => $total,
+			slot         => $frame->{'slot'} // 0,
+			delivered_at => $now_ms,
+		};
+		push @{ $inbox->{'delivered'} }, $entry;
+		&_chirp_inbox_trim($inbox);
+		return { write => 1, ok => 1, delivered => $entry, ack => $ack };
+	});
+}
+
+# The delivered queue, newest last. `take` drains it for a consumer that wants to
+# act once; `chirp_message_inbox` only reads.
+sub chirp_message_inbox {
+	my ($args) = @_;
+	$args ||= {};
+	my $inbox = &chirp_inbox_read($args->{'path'});
+	return [ @{ $inbox->{'delivered'} } ];
+}
+
+sub chirp_message_inbox_take {
+	my ($args) = @_;
+	$args ||= {};
+	my $path = $args->{'path'} // &chirp_inbox_path();
+	my $taken = [];
+	&_chirp_store_edit($path,
+		{ partials => {}, delivered => [], done => {}, seen => {} }, sub {
+		my ($inbox) = @_;
+		&_chirp_inbox_normal($inbox);
+		$taken = [ @{ $inbox->{'delivered'} } ];
+		$inbox->{'delivered'} = [];
+		return { write => 1, ok => 1, taken => $taken };
+	});
+	return $taken;
 }
 
 1;
