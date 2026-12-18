@@ -188,14 +188,22 @@ The retired list is curated, not "everything that is not a contract verb":
 | `program` | `plan` |
 | `records`, `recall`, `data`, `money`, `agenda`, `brief`, `where_when`, `measure`, `task`, `note`, `person`, `place`, `travel`, `media`, `weather` | `read` |
 
-`create`, `update`, `delete`, `undo`, `promote`, `discard` and `remind` are
-listed as well. For the first six the typed shape and the legacy action share a
-word, so the entry does not translate — it observes whether the model still
-reaches for the untyped name; `remind` is the exception, shaped as `act` with
-`do: "remind"` since v0.1.6429. `stop`, `schedule`, `generate`, `remote`,
-`request_tool`, `page`, `alias`, `unalias` and `accessibility_action` are
-deliberately **not** listed yet: they carry time or page semantics the contract
-does not shape.
+`create`, `update`, `delete`, `undo`, `promote`, `discard`, `stop`, `generate`
+and `remind` are listed as well. For eight of the nine the typed shape and the
+legacy action share a word, so the entry does not translate — it observes
+whether the model still reaches for the untyped name; `stop` acts at once
+rather than staging, but the counter is about the shape, not the timing.
+`remind` is the exception, shaped as `act` with `do: "remind"` since
+v0.1.6429.
+
+Seven names are **not** listed. Five are final, because the typed Guide will
+not offer them at all: `schedule` (recurring machinery, not a turn), `remote`
+(the peer rail speaks its own vocabulary), `request_tool` (authoring belongs to
+Coding), `page` (a page-agent turn keeps the old action block) and
+`accessibility_action` (the phone screen, shaped on the device).  `alias` and
+`unalias` are not final: teaching a word is a normal sentence and the contract
+has no shape for it, so there is nothing for the counter to prefer yet - "What
+stays outside the contract" above carries that list and the reasoning.
 
 ### Modes
 

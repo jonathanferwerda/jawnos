@@ -1,7 +1,8 @@
 # tests-for: lib/JawnOS/Domain/GuideLegacy.pm lib/JawnOS/Domain/Loader.pm lib/JawnOS/Controller/manager_help.pm scripts/guide_legacy_audit.pl
 # covers:    the first safe retirement layer for the Guide's overlapping legacy
 #            verbs: the curated list (the six contract verbs' old names plus the
-#            appointment and record verbs the contract now shapes), the legacy
+#            appointment and record verbs the contract now shapes, plus `stop`
+#            and `generate`), the legacy
 #            action -> contract verb mapping, a contract object / unlisted verb /
 #            learned verb never classified as legacy, the surface mode defaults and
 #            the explicit override, a machine-local counter that increments through
@@ -28,17 +29,18 @@ my @RETIRED = qw(
 	say done ask find lookup app play_music open_app close_app program
 	records recall data money agenda brief where_when measure task note
 	person place travel media weather
-	create update delete undo promote discard remind
+	create update delete undo promote discard stop generate remind
 );
 
-# The appointment and record verbs the contract now shapes as first-class verbs.
-my @NEW = qw(create update delete undo promote discard remind);
+# The appointment and record verbs the contract now shapes as first-class verbs,
+# plus the two the model and the contract name with the same word.
+my @NEW = qw(create update delete undo promote discard stop generate remind);
 
 # ---------------------------------------------------------------- the list
 {
 	my $verbs = subs::guide_legacy_verbs();
 	is_deeply($verbs, \@RETIRED, 'the retired list is the curated legacy verbs');
-	is(scalar @{$verbs}, 32, 'and it is thirty-two verbs');
+	is(scalar @{$verbs}, 34, 'and it is thirty-four verbs');
 	my %seen;
 	is(scalar(grep { $seen{$_}++ } @{$verbs}), 0, 'with no duplicates');
 }
@@ -57,6 +59,7 @@ my @NEW = qw(create update delete undo promote discard remind);
 		travel => 'read', media => 'read', weather => 'read',
 		create => 'create', update => 'update', delete => 'delete',
 		undo => 'undo', promote => 'promote', discard => 'discard',
+		stop => 'stop', generate => 'generate',
 		remind => 'act',
 	);
 	is_deeply([ sort keys %want ], [ sort @RETIRED ], 'every retired verb has a mapping');
@@ -73,7 +76,7 @@ my @NEW = qw(create update delete undo promote discard remind);
 	my $upper = subs::guide_legacy_shape({ action => 'SAY', text => 'x' });
 	is($upper->{'name'}, 'say', 'the name is normalized to lowercase');
 
-	# The typed shape and the untyped action share a word for six of the seven,
+	# The typed shape and the untyped action share a word for eight of the nine,
 	# so each pair is checked both ways: the object with `verb` is never legacy.
 	for my $name ( @NEW ) {
 		is(subs::guide_legacy_shape({ verb => $name, text => 'x' }), undef,
@@ -81,6 +84,14 @@ my @NEW = qw(create update delete undo promote discard remind);
 		is(subs::guide_legacy_shape({ action => $name, text => 'x' })->{'verb'},
 			$want{$name}, "but the untyped $name action is still watched");
 	}
+	is(subs::guide_legacy_shape({ verb => 'stop', text => 'x' }), undef,
+		'a typed stop object is not a legacy shape');
+	is(subs::guide_legacy_shape({ action => 'stop', text => 'x' })->{'verb'}, 'stop',
+		'but the legacy stop action is watched');
+	is(subs::guide_legacy_shape({ verb => 'generate', prompt => 'x' }), undef,
+		'a typed generate object is not a legacy shape');
+	is(subs::guide_legacy_shape({ action => 'generate', prompt => 'x' })->{'verb'}, 'generate',
+		'and the legacy generate action is watched');
 	is(subs::guide_legacy_shape({ verb => 'answer', text => 'x' }), undef,
 		'a contract object is not a legacy shape');
 	is(subs::guide_legacy_shape({ action => 'schedule', when => 'x' }), undef,
@@ -232,7 +243,7 @@ my @NEW = qw(create update delete undo promote discard remind);
 	my $report = eval { decode_json($out) };
 	is(ref $report, 'HASH', 'and prints one JSON object');
 	is($report->{'device'}, 'server', 'naming the device row it read');
-	is(scalar @{ $report->{'retired'} // [] }, 32, 'with the retired verb list');
+	is(scalar @{ $report->{'retired'} // [] }, 34, 'with the retired verb list');
 	is($report->{'map'}{'remind'}, 'act', 'and each retired name\'s contract verb');
 	is($report->{'counts'}{'say'}, 3, 'and the stored count');
 	is($report->{'counts'}{'find'}, 1, 'for each retired verb');
