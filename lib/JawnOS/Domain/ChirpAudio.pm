@@ -208,6 +208,17 @@ sub _chirp_android_temp {
 	return ($wav, $status);
 }
 
+our %CHIRP_ANDROID_LOGGED;
+
+sub _chirp_android_log {
+	my ($key, $text) = @_;
+	$key = '' unless defined $key;
+	return if ($CHIRP_ANDROID_LOGGED{$key} || 0) > time() - 60;
+	$CHIRP_ANDROID_LOGGED{$key} = time();
+	eval { &subs::log_writer('chirp: ' . $text) };
+	return;
+}
+
 sub _chirp_android_capture {
 	my ($ms, $rate, $args) = @_;
 	$args ||= {};
@@ -219,10 +230,12 @@ sub _chirp_android_capture {
 		'--es', 'status', $status,
 		'--ed', 'seconds', $seconds,
 	]);
-	unless ($sent) { unlink $wav, $status; return undef; }
+	unless ($sent) { &_chirp_android_log('capture-broadcast', 'Android capture broadcast failed'); unlink $wav, $status; return undef; }
 	my $answer = &_chirp_android_wait_status($status, $ms + 5000);
 	unlink $status;
 	unless (ref $answer eq 'HASH' && ($answer->{'ok'} // 0)) {
+		my $why = ref $answer eq 'HASH' ? ($answer->{'error'} // 'refused') : 'no status';
+		&_chirp_android_log('capture', 'Android capture failed (' . $why . ')');
 		unlink $wav;
 		return undef;
 	}
@@ -246,11 +259,16 @@ sub _chirp_android_play {
 		'--es', 'in', $wav,
 		'--es', 'status', $status,
 	]);
-	unless ($sent) { unlink $wav, $status; return 0; }
+	unless ($sent) { &_chirp_android_log('play-broadcast', 'Android playback broadcast failed'); unlink $wav, $status; return 0; }
 	my $timeout = int(length($pcm) / ($rate * 2) * 1000) + 4000;
 	my $answer = &_chirp_android_wait_status($status, $timeout);
 	unlink $wav, $status;
-	return (ref $answer eq 'HASH' && ($answer->{'ok'} // 0)) ? 1 : 0;
+	unless (ref $answer eq 'HASH' && ($answer->{'ok'} // 0)) {
+		my $why = ref $answer eq 'HASH' ? ($answer->{'error'} // 'refused') : 'no status';
+		&_chirp_android_log('play', 'Android playback failed (' . $why . ')');
+		return 0;
+	}
+	return 1;
 }
 
 # ---- the deck on the USB console -------------------------------------------
