@@ -27,6 +27,7 @@ use RepoSource;
 my $root  = repo_root();
 my $css   = read_file("$root/public/css/manager.css");
 my $tasks = read_file("$root/templates/apps/tasks.html.ep");
+my $task_settings = read_file("$root/templates/apps/tasks/settings.html.ep");
 my $js    = js_source('public/js/manager/tasks.js');
 my $ledger = read_file("$root/templates/budget/statement.html.ep");
 
@@ -37,7 +38,7 @@ unlike($tasks, qr/background-color:<%= \$task->\{'colour'\} %>/,
 	'no task row paints an inline background-color any more');
 like($tasks, qr/task_item_new/, 'the new-task row is told apart from a real task');
 like($tasks, qr/class="task_admin_table"/, 'the Sort/Filter table has a scoped class');
-like($tasks, qr/class="task_settings_table"/, 'the renewal/budget table has a scoped class');
+like($task_settings, qr/class="task_settings_table"/, 'the renewal/budget table has a scoped class');
 like($tasks, qr/background-color:var\(--panel-2\)/, 'the task name chip takes the theme surface');
 
 # --- tasks: the re-render path carries the theme, not inline styles --------

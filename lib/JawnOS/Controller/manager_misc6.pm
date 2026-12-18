@@ -1011,6 +1011,12 @@ sub action_25356 {
 	my $c = shift;
 	my $timestamp = $c->param('timestamp');
 	my $app = $c->param('app');
+	my $settings_uuid = $c->param('settings_uuid');
+	if (defined $settings_uuid && length $settings_uuid) {
+		my $html = &subs::task_settings_html($app, $settings_uuid);
+		$c->render(json => { ok => ($html ? 1 : 0), html => ($html // '') });
+		return;
+	}
 	my $tasks = &subs::task_grabber($app);
 	$c->render(json => $tasks);
 }
@@ -1067,7 +1073,7 @@ sub action_25364 {
 	# the row wears the same server_time every machine recorded the change under,
 	# so a later database merge compares like with like and cannot let one
 	# machine's older copy win a tie the clocks decided
-	&subs::setting_setter({ app => $app, setting => 'tasks', value => $tasks_json, server_time => $server_time });
+	&subs::setting_setter({ app => $app, setting => 'tasks', value => $tasks_json, server_time => $server_time, browser_tab_id => $c->param('browser_tab_id') });
 	flock($task_lock_fh, LOCK_UN) if $task_lock_fh;
 	close($task_lock_fh) if $task_lock_fh;
 	# task_checker already rendered this list when the write was recorded; reuse
@@ -1093,7 +1099,7 @@ sub action_25413 {
 	my $tasks =  decode_json $tasks_json;
 	@{$tasks} = grep { $_->{'uuid'} ne $uuid } @{$tasks};
 	$tasks_json = encode_json $tasks;
-	&subs::setting_setter({ app => $app, setting => 'tasks', value => $tasks_json });
+	&subs::setting_setter({ app => $app, setting => 'tasks', value => $tasks_json, browser_tab_id => $c->param('browser_tab_id') });
 	&subs::subprocessor(sub {
 		Mojo::IOLoop->reset;
 		eval { &subs::remote_relay_request($c, { dissemination => 'yes' }); };

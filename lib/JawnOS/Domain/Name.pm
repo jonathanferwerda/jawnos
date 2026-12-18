@@ -805,7 +805,7 @@ sub setting_setter {
 		&cache_delete({ app => $app, context => 'header' });
 	}
 	elsif ($setting eq 'tasks' && !$sync) {
-		&subs::task_checker($app);
+		&subs::task_checker($app, $browser_tab_id);
 	}
 	# these run after the new value is the one on record: the schedule is built
 	# from what the settings say, not from what they said

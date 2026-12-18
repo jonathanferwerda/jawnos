@@ -146,7 +146,7 @@ sub warehouse_low_stock {
 }
 
 sub task_checker {
-	my $one_app = shift;
+	my ($one_app, $browser_tab_id) = @_;
 	my $server_time = &subs::rightNow();
 	my $tasks = $one_app ? [{ app => &subs::unformat_name($one_app) }] : &subs::db_query('select app from settings where setting = ? and value is not null','tasks')->hashes;
 	my $rendered;
@@ -169,6 +169,14 @@ sub task_checker {
 				selector => '.re_tasks[app="' . $app . '"]',
 				content => $taskskis->{'html'}
 			};
+			# The tab that made this write already gets the same render in its
+			# response, which is the path that keeps its scroll and open panels.
+			# Other tabs need the push; this one must not receive the same 700 kB
+			# twice. websocket_sender honours not_me by skipping browser_tab_id.
+			if (defined $browser_tab_id && length $browser_tab_id) {
+				$msg->{'browser_tab_id'} = $browser_tab_id;
+				$msg->{'not_me'} = 1;
+			}
 			&Websocket::send('server', $msg);
 
 	#	}
@@ -421,6 +429,35 @@ sub task_grabber {
 		parent => $parent
 	);
 	return { html => $html, tasks => $tasks, totals => $totals };
+}
+
+# The lazy settings panel for one task: the gear asks for this instead of the
+# whole list carrying a hidden colour/priority/renew table for every row. The
+# fields are normalised the same way task_grabber does, so the panel shows the
+# duration and renewal a person saw in the list.
+sub task_settings_html {
+	my ($app, $uuid) = @_;
+	return '' unless defined $app && length $app && defined $uuid && length $uuid;
+	my $tasks_json = &subs::setting_grabber({ app => $app, setting => 'tasks' }) || '[]';
+	my $tasks = eval { decode_json $tasks_json } || [];
+	my ($task) = grep {
+		ref $_ eq 'HASH' && defined $_->{'uuid'} && $_->{'uuid'} eq $uuid
+	} @{$tasks};
+	return '' unless $task;
+	my $child = $task->{'task'};
+	if (defined $child && length $child) {
+		my $tsettings = &subs::settings_grabber({ app => &subs::unformat_name($child) });
+		$task->{'colour'} = $tsettings->{'colour'} if $tsettings->{'colour'};
+	}
+	foreach my $bm ( keys %{$gb::budget_modes} ) {
+		next unless $bm eq 'duration';
+		my $raw = $task->{'duration'} // 0;
+		$task->{'duration'} = &subs::duration_sayer(&subs::time_abbrev_translator($raw) / 1000);
+	}
+	my $renew_freq = $task->{'renew_freq'} // 0;
+	$task->{'renew_freq'} = &subs::duration_sayer($renew_freq / 1000);
+	my $c = &subs::controller_builder();
+	return $c->render_to_string(template => 'apps/tasks/settings', task => $task);
 }
 
 sub task_writer {

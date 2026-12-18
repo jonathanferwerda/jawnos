@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-18
 
+- v0.1.6374 - tasks: skip the duplicate push and fetch the settings panel on demand
 - v0.1.6373 - deck: v0.1.2303 for the Rec/Com buttons
 - v0.1.6372 - websocket: deliver a push from the ws worker directly
 - v0.1.6371 - tasks: read child settings in one query, not one per row

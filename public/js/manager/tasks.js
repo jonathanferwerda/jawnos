@@ -74,7 +74,7 @@ $(document).on('change', '.task_input', function(e) {
 	$.ajax({
 		url: '/manager/tasks',
 		type: 'POST',
-		data: { timestamp: timestamp, app: app, papp: papp, name: name, value: value, uuid: uuid, colour: colour, project: project, account: account, movement: movement },
+		data: { timestamp: timestamp, app: app, papp: papp, name: name, value: value, uuid: uuid, colour: colour, project: project, account: account, movement: movement, browser_tab_id: (sessionStorage.getItem('browser_tab_id') || '') },
 		success: function(response) {
 			var reopen = function() {
 				appointmentTaskReopener(container,response.html);
@@ -122,7 +122,7 @@ $(document).on('click', '.delete_task', function() {
 		$.ajax({
 			url: '/manager/tasks/delete',
 			type: 'POST',
-			data: { app: app, uuid: uuid, papp: papp },
+			data: { app: app, uuid: uuid, papp: papp, browser_tab_id: (sessionStorage.getItem('browser_tab_id') || '') },
 			success: function(response) {
 				appointmentTaskReopener(container,response.html);
 			}
@@ -213,16 +213,36 @@ function taskSettingsOpener(uuid, node) {
 	var settings = root.find('.task_settings[uuid="' + uuid + '"]');
 	if (!settings.length) { return; }
 	var r = taskWindowResolve(settings);
-	if (settings.is(':visible') ) {
-		settings.hide();
-		settings.closest('.task_item').css({ 'height': '45px' });
-		if (r) { delete r.state.open[uuid]; }
+	if (settings.children().length) {
+		if (settings.is(':visible') ) {
+			settings.hide();
+			settings.closest('.task_item').css({ 'height': '45px' });
+			if (r) { delete r.state.open[uuid]; }
+		}
+		else {
+			settings.show();
+			settings.closest('.task_item').css({ 'height': '280px' });
+			if (r) { r.state.open[uuid] = 1; }
+		}
+		return;
 	}
-	else {
-		settings.show();
-		settings.closest('.task_item').css({ 'height': '280px' });
-		if (r) { r.state.open[uuid] = 1; }
-	}
+	// The list render leaves this span empty: a 203-row list would otherwise
+	// carry a hidden colour/priority/renew table for every row. Fetch the one
+	// panel the person asked for, then show it like the old inline panel.
+	if (settings.data('lazy_loading')) { return; }
+	var app = settings.closest('.task_list').attr('app') || '';
+	if (!app || !uuid) { return; }
+	settings.data('lazy_loading', 1);
+	$.getJSON('/manager/tasks', { app: app, settings_uuid: uuid })
+		.done(function(response) {
+			if (!response || !response.html) { return; }
+			settings.html(response.html);
+			settings.show();
+			settings.closest('.task_item').css({ 'height': '280px' });
+			if (typeof appointment_chron === 'function') { appointment_chron(); }
+			if (r) { r.state.open[uuid] = 1; }
+		})
+		.always(function() { settings.removeData('lazy_loading'); });
 }
 
 $(document).on('click', '.task_settings_hider', function() {

@@ -1,0 +1,41 @@
+<% no warnings 'uninitialized'; %>
+<input class="task_text task_input" placeholder="Task" name="task" style="width:60%;vertical-align:top;" value="<%= &subs::format_name($task->{'task'}) %>">
+<span style="float:right;">
+	<% if ($task->{'last_completed'}) { %>
+		<span class="time" timestamp="<%= $task->{'last_completed'} %>"></span>
+	<% } %>
+	<span class="time" timestamp="<%= $task->{'timestamp'} %>"></span>
+</span>
+<br>
+<table style="width:90%;">
+	<thead>
+		<th>Colour</th><th>Priority</th><th>Appt</th><th>Delete</th>
+	</thead>
+	<tbody>
+		<td>
+			<input type="color" class="task_input task_colour" name="colour" value="<%= $task->{'colour'} %>" style="vertical-align:bottom;">
+		</td>
+		<td><input style="max-width: 50%" type="range" class="task_input" name="priority" step=1 max=20 min=-20 value="<%= $task->{'priority'} %>" /></td>
+		<td><input type="checkbox" <% if ($task->{'appt'} eq 'on') { %> checked <% } %> class="task_input" name="appt"></td>
+		<td>
+			<img src="<%= &subs::icon_for('/icons/trash.png') %>" hint="Delete" class="little_thumb delete_task">
+		</td>
+	</tbody>
+</table>
+<br>
+<table class="task_settings_table" style="width:99%;vertical-align:bottom;padding-right:10px;border:solid;border-width:3px;border-color:var(--line);border-radius:5px;">
+	<thead>
+		<th style="width:28%">Renew</th>
+		<% foreach my $bm ( grep { $_ ne 'total' } sort keys %{$gb::budget_modes} ) { %>
+			<th style="width:28%"><%= &subs::format_name($bm) %></th>
+		<% } %>
+	</thead>
+	<tbody>
+		<tr>
+			<td style="width:28%;"><input class="task_input" name="renew_freq" value="<%= $task->{'renew_freq'} %>" style="width:100%;"></td>
+			<% foreach my $bm ( grep { $_ ne 'total' } sort keys %{$gb::budget_modes} ) { %>
+				<td style="width:28%;"><input style="width:100%" type="text" value="<%= $task->{$bm} %>" name="<%= $bm %>" class="task_input task_budget"></td>
+			<% } %>
+		</tr>
+	</tbody>
+</table>

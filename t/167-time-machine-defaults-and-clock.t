@@ -40,7 +40,7 @@ my $viewer   = read_file("$root/lib/JawnOS/Controller/manager_misc6.pm");
 # A live write cannot precede the task's own timestamp.
 like($viewer, qr/\$server_time \+ 0 < \$task_ts \+ 0 - 60000/,
 	'a stale tasks server_time is taken as now');
-like($viewer, qr/setting_setter\(\{ app => \$app, setting => 'tasks', value => \$tasks_json, server_time => \$server_time \}\)/,
+like($viewer, qr/setting_setter\(\{ app => \$app, setting => 'tasks', value => \$tasks_json, server_time => \$server_time, browser_tab_id =>/,
 	'and the tasks row wears the clamped stamp');
 
 # --- the fresh-browser defaults ---------------------------------------------

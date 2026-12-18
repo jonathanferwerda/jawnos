@@ -54,7 +54,7 @@ like($read->('templates/embedded/body.html.ep'), qr/type="color"/,
 	'Embedded carries native colour inputs');
 like($read->('templates/marker.html.ep'), qr/type="color"/,
 	'Marker carries native colour inputs');
-like($read->('templates/apps/tasks.html.ep'), qr/type="color"/,
+like($read->('templates/apps/tasks/settings.html.ep'), qr/type="color"/,
 	'Tasks carries a native colour input');
 like($read->('templates/editor.html.ep'), qr/type="color"/,
 	'the editor carries native colour inputs');

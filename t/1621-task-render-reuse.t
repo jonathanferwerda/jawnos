@@ -45,19 +45,22 @@ require "$FindBin::Bin/../lib/JawnOS/Controller/manager_misc6.pm";
 
 	%subs::task_render_last = ();
 	$grab_calls = 0;
-	my $result = &subs::task_checker('shower');
+	my $result = &subs::task_checker('shower', 'tab-1');
 	is($grab_calls, 1, 'task_checker renders the named app once');
 	is(ref $result, 'HASH', 'and returns the render');
 	is($result->{'html'}, 'rendered:shower', 'with that app\'s html');
 	is($subs::task_render_last{'shower'}, $result, 'and records it for the route');
 	is(scalar @sent, 1, 'the render is still broadcast');
 	is($sent[0]{'selector'}, '.re_tasks[app="shower"]', 'to that app\'s panel');
+	is($sent[0]{'browser_tab_id'}, 'tab-1', 'the push names the tab that asked');
+	is($sent[0]{'not_me'}, 1, 'and asks the sender to skip it');
 }
 
 # ------------------------------- the route reuses a render from this request
 {
 	my $dir = File::Temp::tempdir(CLEANUP => 1);
 	my $grab_calls = 0;
+	my $received_tab = '';
 	no warnings 'redefine';
 	no warnings 'once';
 	local *subs::unformat_name = sub { return $_[0] };
@@ -68,6 +71,7 @@ require "$FindBin::Bin/../lib/JawnOS/Controller/manager_misc6.pm";
 	local *subs::task_writer = sub { %subs::task_render_last = (); return [] };
 	local *subs::setting_setter = sub {
 		my ($want) = @_;
+		$received_tab = $want->{'browser_tab_id'};
 		$subs::task_render_last{ $want->{'app'} } = {
 			html => 'cached:' . $want->{'app'}, tasks => [], totals => {},
 		};
@@ -78,10 +82,11 @@ require "$FindBin::Bin/../lib/JawnOS/Controller/manager_misc6.pm";
 		return { html => 'fresh:' . $_[0] };
 	};
 
-	my $c = RouteCtx->new(app => 'shower', papp => 'shower');
+	my $c = RouteCtx->new(app => 'shower', papp => 'shower', browser_tab_id => 'tab-1');
 	&Manager::action_25364($c);
 	is($grab_calls, 0, 'the route reuses the render setting_setter recorded');
 	is($c->{'rendered'}{'html'}, 'cached:shower', 'and answers with it');
+	is($received_tab, 'tab-1', 'the route hands the requesting tab to the settings write');
 
 	{
 		local *subs::setting_setter = sub { return 1 };
