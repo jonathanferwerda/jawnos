@@ -5,11 +5,13 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-18
 
+- v0.1.6373 - deck: v0.1.2303 for the Rec/Com buttons
 - v0.1.6372 - websocket: deliver a push from the ws worker directly
 - v0.1.6371 - tasks: read child settings in one query, not one per row
 
 ## 2026-12-17
 
+- deck: hold Rec for a memo and add Com push-to-talk
 - v0.1.6370 - firmware: play the chirp frame on the deck's 48 kHz voice I2S
 - v0.1.6369 - relay: retry a certificate failure on the signed rail
 - v0.1.6368 - firmware: upload and play a chirp WAV on the deck's console
