@@ -1,7 +1,7 @@
 # tests-for: lib/JawnOS/Manager/Part29.pm lib/JawnOS/Domain/Ai.pm lib/JawnOS/Controller/manager_help.pm perl/help.pl perl/gb/03_engines_and_tools.pl
 # covers:    A program is one request with ordered steps; each step keeps its
 #            own gate; a program with a write is held once as a whole; a resume
-#            runs the steps in order; a failed step stops the rest; a write step
+#            runs the steps in order; a failed write stops the rest; a write step
 #            is refused at the answers level; a nested program is refused; the
 #            prompt offers the program verb and its rule.
 

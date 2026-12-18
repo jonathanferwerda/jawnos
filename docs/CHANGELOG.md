@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-18
 
+- v0.1.6430 - guide: a failed read does not stop the steps after it
 - v0.1.6429 - guide: give the contract one reminder shape
 - v0.1.6428 - downloads: the app release names 0.118.519 (jawnos-app-1517-0.118.519.apk)
 - v0.1.6427 - windows: travel a pile with transform only, so the stack stops flashing

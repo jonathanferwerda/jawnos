@@ -180,3 +180,25 @@ perl -Ilib qa/guide-replay/model_bench.pl --limit 2 --contract-only --root ~/jaw
   setting store and survives a broken one, and the controller's guard ordering.
 - `t/91-domain-loader-qa.t` — the new `guide_contract_*`,
   `guide_legacy_*` and `memory_index_enabled` helpers are mapped in the loader.
+
+## A step that fails inside a program
+
+A program runs its steps in order after one confirmation. A step that fails is
+named, and a failed read does not stop the steps after it. A failed write still
+stops the program where it failed, exactly as before, keeping `failed_step`,
+`steps_done` and `results` for existing callers. A failed read that carries a
+`bind` stops too, because a later step may consume that value and the rest would
+only add cascading errors.
+
+The reason is that a read has no side effects, while a write may invalidate
+everything after it. A plan like "play music at 30% volume in fullscreen" is
+three steps; if fullscreen is refused, the person still wants the music at 30%.
+The one confirmation still covers the whole list, so a partial run is not a
+second proposal: it returns `ok` with `partial`, `failed` (the step index and
+error for each failure), `steps_done` and `results`. Nothing is staged again.
+
+The person hears the successes first, then one sentence per failure using the
+step name the confirmation card showed, for example: "I could not play music:
+that control is turned off for this device's voice." The speech never says the
+list was done. When every step failed, nothing succeeded, so the run returns
+`ok` false with the first error instead of a partial report.

@@ -2,11 +2,14 @@
 # covers:    The Guide's multi-intent `program` action. A plan of independent
 #           steps runs in the person's order; a program with a write is staged
 #           exactly once for the whole list and runs every step on resume; a
-#           program of only reads runs immediately; and a step that fails stops
-#           the rest and the result names it (failed_step / steps_done). The
-#           model bridge is exercised through voice_brain with a stubbed model
-#           reply, so no Ollama or network is needed. The per-step executors are
-#           stubbed and their call order is recorded.
+#           program of only reads runs immediately. A failed write stops the rest
+#           and names the step (failed_step / steps_done / results); a failed
+#           read does not stop the steps after it unless it carries a `bind`, and
+#           the partial result names every failure (partial / failed); a program
+#           whose every step failed returns ok 0 with the first error. The model
+#           bridge is exercised through voice_brain with a stubbed model reply,
+#           so no Ollama or network is needed. The per-step executors are stubbed
+#           and their call order is recorded.
 
 use strict;
 use warnings;
@@ -172,10 +175,44 @@ sub controller { return ProgramTestController->new }
 	is($r->{'ok'}, 1, 'a read-only program runs without confirmation');
 	is($r->{'confirm'}, undef, 'it never asks');
 	is(scalar @staged, 0, 'and nothing is staged');
+	is($r->{'partial'}, undef, 'an all-success run is not partial');
+	is($r->{'failed'}, undef, 'and names no failure');
 	is_deeply(\@order, [ 'read', 'read' ], 'both reads ran in order');
 }
 
-# ---- a failing step stops the rest and is named ----------------------------
+# ---- a failed write stops the rest and is named ----------------------------
+{
+	my @order;
+	local *subs::setting_grabber = sub { return 'on' };
+	local *help::app_action_find = sub {
+		my ($app, $do) = @_;
+		my $kind = $do eq 'add' ? 'write' : 'read';
+		return { app => $app, do => $do, kind => $kind, desc => "$do $app" };
+	};
+	local *Manager::app_action_execute = sub {
+		my ($c, $step) = @_;
+		push @order, ($step->{'do'} // '');
+		return { ok => 0, error => 'the shelf is full' } if ($step->{'do'} // '') eq 'add';
+		return { ok => 1, speech => 'did ' . ($step->{'do'} // '') };
+	};
+	my $r = Manager::_guide_program_execute(controller(), {
+		action => 'program',
+		steps => [
+			{ action => 'app', app => 'mail', do => 'read' },
+			{ action => 'app', app => 'notes', do => 'add' },
+			{ action => 'app', app => 'mail', do => 'read' },
+		],
+	}, {});
+	is($r->{'ok'}, 0, 'a failed write fails the program');
+	is($r->{'partial'}, undef, 'and is not reported as a partial success');
+	is($r->{'failed_step'}, 2, 'it names the write step');
+	like($r->{'error'} // '', qr/^Step 2 did not run/, 'the error names the step');
+	like($r->{'error'} // '', qr/the shelf is full/, 'and carries the reason');
+	is_deeply($r->{'steps_done'}, [ 'did read' ], 'the earlier step is reported done');
+	is_deeply(\@order, [ 'read', 'add' ], 'the later step never ran');
+}
+
+# ---- a failed unbound read continues and the speech names it ---------------
 {
 	my @order;
 	local *subs::setting_grabber = sub { return 'on' };
@@ -185,24 +222,84 @@ sub controller { return ProgramTestController->new }
 	};
 	local *Manager::app_action_execute = sub {
 		my ($c, $step) = @_;
-		push @order, ($step->{'do'} // '');
-		return { ok => 0, error => 'the shelf is empty' } if ($step->{'do'} // '') eq 'middle';
-		return { ok => 1, speech => 'did ' . ($step->{'do'} // '') };
+		push @order, ($step->{'app'} // '');
+		return { ok => 0, error => 'the clock is unplugged' } if ($step->{'app'} // '') eq 'clock';
+		return { ok => 1, speech => 'read ' . ($step->{'app'} // '') };
 	};
 	my $r = Manager::_guide_program_execute(controller(), {
 		action => 'program',
 		steps => [
-			{ action => 'app', app => 'mail', do => 'first' },
-			{ action => 'app', app => 'mail', do => 'middle' },
-			{ action => 'app', app => 'mail', do => 'last' },
+			{ action => 'app', app => 'mail', do => 'read' },
+			{ action => 'app', app => 'clock', do => 'read' },
+			{ action => 'app', app => 'power', do => 'read' },
 		],
 	}, {});
-	is($r->{'ok'}, 0, 'the program fails at the bad step');
-	is($r->{'failed_step'}, 2, 'and names step 2');
-	like($r->{'error'} // '', qr/^Step 2 did not run/, 'the error names the step');
-	like($r->{'error'} // '', qr/the shelf is empty/, 'and carries the reason');
-	is_deeply($r->{'steps_done'}, [ 'did first' ], 'the earlier step is reported done');
-	is_deeply(\@order, [ 'first', 'middle' ], 'the later step never ran');
+	is($r->{'ok'}, 1, 'a failed read does not fail the program');
+	is($r->{'partial'}, 1, 'the run is marked partial');
+	is_deeply($r->{'failed'}, [ { step => 2, error => 'the clock is unplugged' } ],
+		'the failure names the step and the reason');
+	is($r->{'failed_step'}, undef, 'a partial run has no single failed_step');
+	is_deeply($r->{'steps_done'}, [ 'read mail', 'read power' ], 'the successes are reported');
+	is_deeply(\@order, [ 'mail', 'clock', 'power' ], 'the steps after the failure still ran');
+	like($r->{'speech'} // '', qr/I could not read clock: the clock is unplugged\./,
+		'the speech names the failed step in the confirmation card\'s words');
+	like($r->{'speech'} // '', qr/read mail.*read power/, 'the successes come first');
+	unlike($r->{'speech'} // '', qr/\bDone\b/, 'and the speech never claims the whole list was done');
+}
+
+# ---- a failed read carrying a bind stops the steps after it ----------------
+{
+	my @order;
+	local *subs::setting_grabber = sub { return 'on' };
+	local *help::app_action_find = sub {
+		my ($app, $do) = @_;
+		return { app => $app, do => $do, kind => 'read', desc => "$do $app" };
+	};
+	local *Manager::app_action_execute = sub {
+		my ($c, $step) = @_;
+		push @order, ($step->{'app'} // '');
+		return { ok => 0, error => 'no such mailbox' } if ($step->{'app'} // '') eq 'mail';
+		return { ok => 1, speech => 'read ' . ($step->{'app'} // '') };
+	};
+	my $r = Manager::_guide_program_execute(controller(), {
+		action => 'program',
+		steps => [
+			{ action => 'app', app => 'mail', do => 'read', bind => 'inbox' },
+			{ action => 'app', app => 'clock', do => 'read' },
+		],
+	}, {});
+	is($r->{'ok'}, 0, 'a failed bound read fails the program');
+	is($r->{'failed_step'}, 1, 'and names the bound step');
+	like($r->{'error'} // '', qr/no such mailbox/, 'carrying its reason');
+	is_deeply(\@order, ['mail'], 'the step that would consume the value never ran');
+}
+
+# ---- every step failed: ok 0 with the first error --------------------------
+{
+	my @order;
+	local *subs::setting_grabber = sub { return 'on' };
+	local *help::app_action_find = sub {
+		my ($app, $do) = @_;
+		return { app => $app, do => $do, kind => 'read', desc => "$do $app" };
+	};
+	local *Manager::app_action_execute = sub {
+		my ($c, $step) = @_;
+		push @order, ($step->{'app'} // '');
+		return { ok => 0, error => ($step->{'app'} // '') . ' is unavailable' };
+	};
+	my $r = Manager::_guide_program_execute(controller(), {
+		action => 'program',
+		steps => [
+			{ action => 'app', app => 'mail', do => 'read' },
+			{ action => 'app', app => 'clock', do => 'read' },
+		],
+	}, {});
+	is($r->{'ok'}, 0, 'a program where nothing succeeded is not ok');
+	is($r->{'partial'}, undef, 'and is not called partial');
+	is($r->{'error'}, 'mail is unavailable', 'the first error is the answer');
+	is($r->{'failed_step'}, 1, 'the first failed step is named');
+	is_deeply($r->{'steps_done'}, [], 'nothing is reported done');
+	is_deeply(\@order, [ 'mail', 'clock' ], 'the later read still ran before the list was judged');
 }
 
 done_testing();

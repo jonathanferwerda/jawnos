@@ -3,9 +3,10 @@
 #            due once, the claim in __president/jawncode_last_run is written
 #            before execution and skips the next tick, a not-due item is
 #            skipped, a write runs with resume, a compute item needs the
-#            fingerprint, a failed step stops the list, a required slot with no
-#            argument is reported, a malformed schedule is never fired, and a
-#            program's schedule is read from the program record.
+#            fingerprint, a failed write stops the list, a required slot with no
+#            argument is reported, a malformed schedule is never fired, a
+#            program's schedule is read from the program record, and a failed
+#            read leaves a partial item fired with its claim retained.
 
 use strict;
 use warnings;
@@ -88,7 +89,10 @@ my $place_reads = 0;
 	local *Manager::app_action_execute = sub {
 		my ($c, $action, $opts) = @_;
 		push @calls, { %{ $action || {} } };
-		return { ok => 0, error => 'nope' } if $action && ($action->{'do'} // '') eq 'fail_step';
+		return { ok => 0, error => 'nope' }
+			if $action && ((($action->{'do'} // '') eq 'now')
+				|| (ref $action->{'params'} eq 'HASH'
+					&& ($action->{'params'}{'volume'} // '') eq 'fail'));
 		return { ok => 1, speech => 'did ' . (($action && $action->{'do'}) // 'it') };
 	};
 	local *Manager::app_action_pending_store = sub { return 'a' x 24 };
@@ -128,8 +132,15 @@ my $place_reads = 0;
 	my $fail = make_def('(define-capability (tick_fail)'
 		. ' (words "fail the tick") (desc "fail the tick") (surfaces :guide)'
 		. ' (every (day "09:00"))'
-		. ' (does (compute "1/0") (app "sound" "set_target" (volume "low"))))',
+		. ' (does (app "sound" "set_target" (volume "fail"))'
+		. ' (app "sound" "set_target" (volume "low"))))',
 		fingerprint => 1);
+
+	my $read_fail = make_def('(define-capability (tick_readfail)'
+		. ' (words "read then write") (desc "read then write") (surfaces :guide)'
+		. ' (every (day "09:00"))'
+		. ' (does (app "weather" "now")'
+		. ' (app "sound" "set_target" (volume "low"))))');
 
 	my $slot = make_def('(define-capability (tick_slot)'
 		. ' (words "count a folder") (desc "count a folder") (surfaces :guide)'
@@ -226,7 +237,7 @@ my $place_reads = 0;
 	ok($unlocked->{'fired'}[0]{'ok'}, 'the compute item runs with the fingerprint');
 	is($unlocked->{'fired'}[0]{'speech'}, '2', 'and its value is spoken');
 
-	# ---- a failed step stops the list ------------------------------------
+	# ---- a failed write stops the list -----------------------------------
 	@DEFS = ($fail);
 	$store = '';
 	@calls = ();
@@ -236,9 +247,26 @@ my $place_reads = 0;
 	ok(!$failed->{'ok'}, 'the failed tick reports an error');
 	ok(!$failed->{'fired'}[0]{'ok'}, 'the item did not run');
 	like($failed->{'fired'}[0]{'error'} // '', qr/Step 1/, 'the failure names the step');
-	is(scalar @calls, 0, 'the later step never ran');
+	is(scalar @calls, 1, 'the later step never ran (only the failed write did)');
 	my $failed_saved = eval { decode_json($store) } || {};
 	ok(!exists $failed_saved->{'tick_fail'}, 'a first-step failure releases the claim');
+
+	# ---- a failed read keeps the item and its claim ----------------------
+	@DEFS = ($read_fail);
+	$store = '';
+	@calls = ();
+	$reachable = 1;
+	$revealed  = 1;
+	my $partial = subs::jawncode_vm_tick(now => $LOCAL_0930, c => $c);
+	ok($partial->{'ok'}, 'a failed read leaves the tick clean');
+	ok($partial->{'fired'}[0]{'ok'}, 'the item is reported fired ok');
+	like($partial->{'fired'}[0]{'speech'} // '', qr/I could not/,
+		'its speech names the failed read');
+	like($partial->{'fired'}[0]{'speech'} // '', qr/did set_target/,
+		'and carries the later step\'s answer');
+	is(scalar @calls, 2, 'the later write step still ran');
+	my $partial_saved = eval { decode_json($store) } || {};
+	ok(($partial_saved->{'tick_readfail'} // 0) > 0, 'the partial run keeps its claim');
 
 	# ---- a required slot with no argument is reported --------------------
 	@DEFS = ($slot);

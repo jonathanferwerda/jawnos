@@ -564,7 +564,11 @@ sub _guide_read_route($c, $method, $path, $params) {
 # keeps its own voice/app/visibility gate. A program with any write is held once
 # as a whole (one pending row), because the pending store holds one proposal per
 # speaker; the confirmation covers the list and the steps run in order on resume.
-# A step that fails stops the rest and is named; a nested program is refused.
+# A step that fails is named; a failed read does not stop the steps after it
+# unless it carries a `bind` a later step would consume, while a failed write
+# stops the list because it may invalidate what follows. The one confirmation
+# covers the whole run, so a partial run reports every failure by name rather
+# than call the list done. A nested program is refused.
 my $guide_program_max_steps = 12;
 
 my %guide_program_read_verb = map { $_ => 1 } qw(
@@ -892,15 +896,40 @@ sub _guide_program_execute($c, $action, $opts) {
 	};
 	# Run in order. `resume` is set so a write step runs: the one confirmation was
 	# for the whole list. Each step still meets its own gate inside the executor.
-	my (@done, @results);
+	#
+	# A failed step does not always end the list. A read has no side effect, so the
+	# steps after it are still worth running: "play music at 30% in fullscreen"
+	# should still play the music when fullscreen is refused. A write may
+	# invalidate everything after it, so it stops exactly where it failed, as it
+	# always has. A failed read that carries a `bind` stops too: a later step may
+	# consume the value, and continuing would only add cascading errors. A wrapper
+	# speaks for itself here - `optional` swallows its failure and `fallback` /
+	# `retry` fail as a whole - so this asks the same question of the wrapper. The
+	# person gave one confirmation for the list, so a partial run names every
+	# failure instead of claiming success.
+	my (@done, @results, @failed, @missed);
 	$i = 0;
 	foreach my $s (@$steps) {
 		$i++;
 		my ($ok, $r, $e) = $run_step->($s);
 		if (!$ok) {
 			my $how = length($e // '') ? ': ' . $e : '.';
-			return { ok => 0, error => 'Step ' . $i . ' did not run' . $how,
-				failed_step => $i, steps_done => \@done, results => \@results };
+			my $bind = (ref $s eq 'HASH' && defined $s->{'bind'} && !ref $s->{'bind'}) ? $s->{'bind'} : '';
+			if (&_guide_program_step_writes($s) || length $bind) {
+				return { ok => 0, error => 'Step ' . $i . ' did not run' . $how,
+					failed_step => $i, steps_done => \@done, results => \@results };
+			}
+			my $error = length($e // '') ? $e : 'it did not run';
+			$error =~ s/\s+$//;
+			push @failed, { step => $i, error => $error };
+			# Name the step the way the confirmation card did, so the person can
+			# match the miss to what was proposed.
+			my $label = &_guide_program_label($s);
+			$label = 'do that part' unless length $label;
+			my $miss = 'I could not ' . $label . (length $error ? ': ' . $error : '');
+			$miss .= '.' unless $miss =~ /[.!?]$/;
+			push @missed, $miss;
+			next;
 		}
 		my $bind = (ref $s eq 'HASH' && defined $s->{'bind'} && !ref $s->{'bind'}) ? $s->{'bind'} : '';
 		$bound{$bind} = $r if length $bind && defined $r;
@@ -909,8 +938,22 @@ sub _guide_program_execute($c, $action, $opts) {
 		push @done, $say if length $say;
 		push @results, ref $r eq 'HASH' ? $r : { ok => 1, speech => (defined $r ? "$r" : '') };
 	}
+	# Every step failed: nothing succeeded, so a partial report would be a lie.
+	# The first error is the answer, exactly as a stopped run would give it.
+	if (@failed && @failed == @$steps) {
+		my $first = $failed[0];
+		return { ok => 0, error => $first->{'error'},
+			failed_step => $first->{'step'}, steps_done => [], results => [] };
+	}
 	my $speech = @done ? join(' ', @done) : 'Done.';
-	return { ok => 1, speech => $speech, steps => scalar @$steps, results => \@results };
+	my $result = { ok => 1, speech => $speech, steps => scalar @$steps, results => \@results };
+	if (@failed) {
+		$result->{'speech'} = join(' ', @done, @missed);
+		$result->{'partial'} = 1;
+		$result->{'failed'} = \@failed;
+		$result->{'steps_done'} = \@done;
+	}
+	return $result;
 }
 
 # Run one learned verb. Its row (help::learned_verbs) names a closed primitive
