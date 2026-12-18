@@ -15,6 +15,16 @@
 #   perl scripts/run_tests.pl --nice 15        run tests below the house
 #   perl scripts/run_tests.pl --dry-run        print the command, run nothing
 #
+# Before any suite run - every tier (gate, land, release, --nightly), the
+# pre-push path and an explicit test-file run - the runner first runs
+# `scripts/guide_test.pl --strict` against this tree. A write action in the
+# app registry with neither a verify clause nor an accepted reason fails the
+# gate before a test starts: the report is printed and a line names the
+# uncovered write(s) and scripts/guide_test.pl / scripts/guide_test_accepted.json.
+# A clean report is captured so the gate stays quiet. `--help` and `--dry-run`
+# skip the preflight, and a tree without scripts/guide_test.pl (a fixture or
+# partial checkout) carries on without it.
+#
 # A test whose first 40 lines carry `# suite: nightly` is not part of the
 # landing gate: a bare run and a directory target skip it, --nightly includes
 # it, and naming the file explicitly runs it either way. The nightly suite
@@ -55,7 +65,10 @@
 use strict;
 use warnings;
 
+use Cwd qw(abs_path);
 use FindBin ();
+use IPC::Open3 qw(open3);
+use Symbol qw(gensym);
 
 require "$FindBin::Bin/test_budget.pl";
 
@@ -171,6 +184,16 @@ if ($dry) {
 	exit 0;
 }
 
+# Guide write-verification gate: a write action with no verify clause and no
+# accepted reason in scripts/guide_test_accepted.json fails the landing gate
+# before a test starts. Run it in this script's own tree, not the caller's cwd;
+# guide_test.pl finds its registry and allowlist relative to its own path. It is
+# absent in a stripped or fixture tree, so that carries on.
+my $root = abs_path("$FindBin::Bin/..");
+if (my $guide_rc = guide_preflight($root)) {
+	exit $guide_rc;
+}
+
 # A linked worktree has no config.json and no database file - both are install
 # local and gitignored - and the app reads the config at load, so without them
 # every test file fails and the landing reads as a broken change. Seed them
@@ -182,6 +205,46 @@ if (-f "$FindBin::Bin/worktree_seed.pl") {
 
 exec @cmd;
 die "run_tests: cannot run @cmd: $!\n";
+
+sub guide_preflight {
+	my ($root) = @_;
+	my $guide = "$root/scripts/guide_test.pl";
+	return 0 unless -f $guide;
+	my $err = gensym;
+	my $pid = open3(my $in, my $out, $err, $^X, $guide, '--strict');
+	close $in;
+	local $/;
+	my $stdout = <$out>;
+	my $stderr = <$err>;
+	$stdout = '' unless defined $stdout;
+	$stderr = '' unless defined $stderr;
+	close $out;
+	close $err;
+	waitpid($pid, 0);
+	my $code = $? >> 8;
+	return 0 if $code == 0;
+	my $report = $stdout . $stderr;
+	print $report if length $report;
+	my (@uncovered, $in_section);
+	for my $line (split /\n/, $stdout) {
+		if ($line =~ /^Uncovered writes/) { $in_section = 1; next }
+		if ($in_section) {
+			if ($line =~ /^\s+(\S+)\s*$/) { push @uncovered, $1 }
+			elsif ($line =~ /^\S/) { $in_section = 0 }
+		}
+	}
+	if (@uncovered) {
+		print STDERR "run_tests: guide_test --strict failed: uncovered write(s) "
+			. join(', ', @uncovered)
+			. " - add a verify clause or an accepted reason in\n"
+			. "  scripts/guide_test_accepted.json (see scripts/guide_test.pl), then rerun.\n";
+	}
+	else {
+		print STDERR "run_tests: guide_test --strict failed (exit $code) - see scripts/guide_test.pl"
+			. " and scripts/guide_test_accepted.json, then rerun.\n";
+	}
+	return $code || 1;
+}
 
 sub print_usage {
 	print <<'USAGE';
@@ -197,8 +260,12 @@ Usage: perl scripts/run_tests.pl [options] [test files or prove switches...]
   --test-timeout N  kill a test past N seconds (default 600; 0 disables)
   --prove    use prove instead of the forking engine
   --nightly  include `# suite: nightly` tests (skipped by default)
-  --dry-run  print the command and exit
+  --dry-run  print the command and exit (skips the guide preflight)
   --help     show this message
+
+Before running tests (including an explicit test file), the runner runs
+scripts/guide_test.pl --strict: an uncovered or unaccepted app write fails the
+gate before any test starts. A missing guide_test.pl is tolerated.
 
 With no paths this runs the whole non-nightly suite with the box's test
 capacity of jobs (scripts/test_budget.pl: cores minus a slice for the house).

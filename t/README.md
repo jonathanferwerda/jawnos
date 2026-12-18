@@ -45,7 +45,9 @@ and no test runs at all - that is a provisioning gap, not a failure.
 
 ## The runner
 
-`scripts/run_tests.pl` uses `scripts/run_tests_fork.pl`, which boots
+`scripts/run_tests.pl` first runs `scripts/guide_test.pl --strict` against its own tree
+(an uncovered write action fails the landing gate before any test; a missing script is
+tolerated, and `--help`/`--dry-run` skip it), then uses `scripts/run_tests_fork.pl`, which boots
 `subroutines.pl` **once** and forks one child per test file. Under `prove`,
 every file starts a fresh Perl and re-loads the app (~0.5 s, ~50 s of CPU
 across the suite); the fork engine pays that once and the child inherits the

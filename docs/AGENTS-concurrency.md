@@ -133,8 +133,10 @@ bare-repo guard. The path is only how the script is found; it still works on the
    names the file.
 5. Run the suite **once** with `JAWNOS_TEST_ROLE=land` (and `--role land` on a runner that supports
    it), the lander's share of `scripts/test_budget.pl` (four jobs on 8 cores, eight on 16) and
-   `--nice 0`, so the gate gets the reserved slots and does not run below the iterating agents; export
-   `JAWNOS_SUITE_ALREADY_RUN=1`
+   `--nice 0`, so the gate gets the reserved slots and does not run below the iterating agents.
+   Before any test `scripts/run_tests.pl` runs `scripts/guide_test.pl --strict`, so a write action
+   with no verify clause and no accepted reason fails the gate (a missing script is tolerated, and
+   `--dry-run`/`--help` skip it); export `JAWNOS_SUITE_ALREADY_RUN=1`
    for the push, so the pre-push hook does not run it a second time. A failure refuses the landing;
    nothing is pushed. **A change no test observes — `docs/`, a `.md`, `LICENSE` — skips the suite**:
    `tests_for.pl` answers "nothing", and the queue's `--suite-scope auto` treats a prose-only wave the
