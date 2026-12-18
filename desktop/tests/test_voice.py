@@ -223,6 +223,28 @@ class EndpointTests(unittest.TestCase):
         self.assertEqual(self.daemon.partial_text, "")
         self.assertEqual(self.daemon.partial_done_at, 0.0)
 
+    def test_a_full_pause_read_is_the_turn_without_a_second_decode(self):
+        class Client:
+            def post_bytes(self, *args, **kwargs):
+                raise AssertionError("the final decode should be skipped")
+
+        self.daemon.client = Client()
+        self.daemon.capture_silence = 1.0
+        self.daemon.partial_text = "play the music"
+        self.daemon.partial_done_at = time.monotonic()
+        self.daemon.partial_audio_s = 2.0
+        with mock.patch.object(self.daemon, "_ask", return_value="") as ask, \
+                mock.patch.object(self.daemon, "_prosody_only") as prosody:
+            self.daemon._turn(b"\x00\x00" * (voice.RATE * 2))
+            ask.assert_called_once_with("play the music")
+            prosody.assert_called_once()
+
+    def test_a_read_that_stops_before_the_last_word_is_not_the_turn(self):
+        self.daemon.partial_text = "play the"
+        self.daemon.partial_done_at = time.monotonic()
+        self.daemon.partial_audio_s = 1.0
+        self.assertEqual(self.daemon._latest_live(2.5, speech_s=2.0), "")
+
     def test_a_finished_capture_starts_one_turn(self):
         self.daemon.capture = bytearray(
             struct.pack("<160h", *([900] * 160)) * 30)

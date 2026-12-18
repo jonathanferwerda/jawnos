@@ -41,6 +41,8 @@ like($wiring, qr/opts\.liveTranscript/, 'the recorder hands the final send the w
 like($recorder, qr/jawn_clip\.provisional = provisional/, 'the rolling words are kept on the clip');
 like($help_ctl, qr/\$provisional/, 'the listen route reads the provisional flag');
 like($help_ctl, qr/if \(!\$provisional\) \{/, 'a provisional read skips the prosody analysis');
+like($help_ctl, qr/\$prosody_only/, 'a pause read can send the clip for prosody alone');
+like($help_ctl, qr/if \(\$prosody_only\) \{/, 'a prosody-only clip is not transcribed again');
 like($help_ctl, qr/!\$provisional && ref \$r/, 'a provisional never files a prosody row');
 like($converse, qr/speaking_until/, 'the associate tracks the speaking window');
 like($converse, qr/barged_at/, 'barge-in is stamped on the panel');

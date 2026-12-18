@@ -1297,6 +1297,8 @@ class Daemon:
             else:
                 self.capture_silence += FRAME_MS / 1000.0
         now = time.monotonic()
+        silence = max(200, int(self.settings.get("silence_ms") or 1000)) / 1000.0
+        longest = max(2000, int(self.settings.get("max_utterance_ms") or 12000)) / 1000.0
         if self.capture_speech:
             if not self.partial_inflight and now >= self.partial_next_at:
                 self._partial_kick(self.capture)
@@ -1304,12 +1306,11 @@ class Daemon:
             # The pause that will end the turn is also the best moment to read
             # the whole thing: every word is in and the endpoint is still
             # waiting out its silence, so this read can stand as the turn's own
-            # text instead of paying a second full decode after the wait.
-            if self.capture_silence >= 0.30 and not self.partial_tail:
+            # text. It fires before the endpoint whatever the silence setting.
+            tail_at = min(0.30, max(0.10, silence * 0.35))
+            if self.capture_silence >= tail_at and not self.partial_tail:
                 self.partial_tail = True
                 self._partial_kick(self.capture, tail=True)
-        silence = max(200, int(self.settings.get("silence_ms") or 1000)) / 1000.0
-        longest = max(2000, int(self.settings.get("max_utterance_ms") or 12000)) / 1000.0
         if self.capture_speech and self.capture_silence >= silence:
             self._finish_capture()
         elif elapsed >= longest:
@@ -1400,8 +1401,10 @@ class Daemon:
 
     # ---- one turn --------------------------------------------------------
 
-    def _latest_live(self, total_s, wait=0.0):
-        """The newest rolling read that covers the clip, waiting for one if asked."""
+    def _latest_live(self, total_s, wait=0.0, speech_s=None):
+        """The newest rolling read that covers the words, waiting for one if asked."""
+        if speech_s is None:
+            speech_s = total_s
         if wait and self.partial_inflight:
             deadline = time.monotonic() + wait
             while time.monotonic() < deadline:
@@ -1414,46 +1417,68 @@ class Daemon:
             at = self.partial_done_at
             seconds = self.partial_audio_s
         if (live and at and time.monotonic() - at < 5.0
-                and seconds >= total_s - 1.0):
+                and seconds >= speech_s - 0.2):
             return live
         return ""
+
+    def _prosody_only(self, pcm):
+        """The clip's acoustic half, off the turn's critical path."""
+        try:
+            self._partial_client().post_bytes(
+                "/manager/help/listen?prosody=1", wav_bytes(pcm), timeout=60)
+        except Exception as exc:
+            self.log.debug("prosody read failed: %s", exc)
 
     def _turn(self, pcm):
         turn_started = time.monotonic()
         try:
-            wav = wav_bytes(pcm)
-            answer = self.client.post_bytes("/manager/help/listen", wav, timeout=90)
-            if answer is None:
-                # The manager restarted while the listener kept running, so the
-                # cached session cookie now answers with the gate page instead
-                # of JSON. Re-mint it from the stored ticket once, as _ask does,
-                # rather than drop the turn and leave "hey jawn" mute.
-                self.client.reset_session()
-                answer = self.client.post_bytes("/manager/help/listen", wav, timeout=90)
             total_s = len(pcm) / 2.0 / RATE
-            if not answer or not answer.get("text"):
-                # The rolling read is the same engine on nearly the same clip:
-                # a failed final read must not throw the person's sentence away.
-                fresh_live = self._latest_live(total_s, wait=1.2)
-                if fresh_live:
-                    self.log.info("listen failed; using the rolling read: %s", fresh_live)
-                else:
-                    error = (answer or {}).get("error") or "no transcript"
-                    self.log.info("listen: %s", error)
-                    self._publish(error=str(error))
-                    return
-            raw_text = str((answer or {}).get("text") or "")
-            final_text = clean_transcript(strip_wake_phrase(raw_text))
-            if final_text and not transcript_fragment(final_text):
-                fresh_live = self._latest_live(total_s)
+            # The silence that ended the clip is not speech; a read that
+            # reaches the last word is complete even if it stopped there.
+            speech_s = max(0.0, total_s - max(0.0, self.capture_silence))
+            # The pause read is whisper on the whole utterance. If it landed,
+            # it *is* the turn: the brain starts at the endpoint instead of
+            # waiting for a second full decode of the same audio.
+            text = self._latest_live(total_s, wait=0.9, speech_s=speech_s)
+            if text:
+                self.log.info("turn: listen %.0fms (pause read)",
+                              (time.monotonic() - turn_started) * 1000)
+                threading.Thread(target=self._prosody_only, args=(pcm,), daemon=True).start()
             else:
-                # Only a weak final read waits for the pause read: this is the
-                # "Q" case, and the wait keeps a good sentence already shown.
-                fresh_live = self._latest_live(total_s, wait=1.2)
-            text = better_transcript(final_text, fresh_live)
-            if text and text != final_text:
-                self.log.info("the final read was a fragment; keeping the rolling read")
-            self.log.info("turn: listen %.0fms", (time.monotonic() - turn_started) * 1000)
+                wav = wav_bytes(pcm)
+                answer = self.client.post_bytes("/manager/help/listen", wav, timeout=90)
+                if answer is None:
+                    # The manager restarted while the listener kept running, so the
+                    # cached session cookie now answers with the gate page instead
+                    # of JSON. Re-mint it from the stored ticket once, as _ask does,
+                    # rather than drop the turn and leave "hey jawn" mute.
+                    self.client.reset_session()
+                    answer = self.client.post_bytes("/manager/help/listen", wav, timeout=90)
+                if not answer or not answer.get("text"):
+                    # The rolling read is the same engine on nearly the same clip:
+                    # a failed final read must not throw the person's sentence away.
+                    text = self._latest_live(total_s, wait=1.2, speech_s=speech_s)
+                    if text:
+                        self.log.info("listen failed; using the rolling read: %s", text)
+                    else:
+                        error = (answer or {}).get("error") or "no transcript"
+                        self.log.info("listen: %s", error)
+                        self._publish(error=str(error))
+                        return
+                else:
+                    final_text = clean_transcript(strip_wake_phrase(
+                        str(answer.get("text") or "")))
+                    if final_text and not transcript_fragment(final_text):
+                        text = final_text
+                    else:
+                        # Only a weak final read waits for the pause read: this is
+                        # the "Q" case, and the wait keeps a sentence already shown.
+                        text = better_transcript(
+                            final_text,
+                            self._latest_live(total_s, wait=1.2, speech_s=speech_s))
+                        if text and text != final_text:
+                            self.log.info("the final read was a fragment; keeping the rolling read")
+                self.log.info("turn: listen %.0fms", (time.monotonic() - turn_started) * 1000)
             if not text:
                 # The phrase is the door, not the question. Keep the mic open
                 # for the command rather than making the person say it again.

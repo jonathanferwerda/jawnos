@@ -263,6 +263,9 @@ sub action_34775 {
 	# recording (variable endpointing): same transcript work, but it must
 	# never file a prosody row — the final clip files the turn's one reading.
 	my $provisional = ($c->param('provisional') || '') eq '1' ? 1 : 0;
+	# The desktop listener's pause read is the turn itself (it holds every word),
+	# so the clip comes back for the acoustic half alone: no second transcript.
+	my $prosody_only = ($c->param('prosody') || '') eq '1' ? 1 : 0;
 	my $raw = $c->req->body;
 	$raw = $raw->slurp if ref $raw;
 	unless (defined $raw && length $raw) {
@@ -285,7 +288,7 @@ sub action_34775 {
 	# child takes no database handle. A slow or failed conversion never costs
 	# the words or fails the listen request.
 	&subs::render_in_subprocess($c, sub {
-		my $text = &subs::whisper_transcribe($raw, undef, 'guide');
+		my $text = $prosody_only ? '' : &subs::whisper_transcribe($raw, undef, 'guide');
 		# Only analyze here; the forked child takes no database handle. The
 		# reading goes back to the parent callback, which files it under the lock.
 		# A provisional snapshot is never filed (see the callback), so it does
@@ -312,6 +315,10 @@ sub action_34775 {
 				ts => &subs::rightNow(), chip_id => ($r->{'chip'} // ''),
 				prosody_source => ($src eq 'keyboard' ? 'keyboard' : 'guide'),
 			}) };
+		}
+		if ($prosody_only) {
+			$c->render(json => { ok => 1 });
+			return;
 		}
 		if (!defined $text || !length $text) {
 			$c->render(json => { error => 'I could not make out any words.' });

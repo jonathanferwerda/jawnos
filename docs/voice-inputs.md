@@ -21,15 +21,16 @@ Guide sees it; a follow-up window mirrors the Help window's Converse mode.
 While the question is still being recorded the daemon sends rolling provisional reads to
 the same listen route (marked provisional, so they file no prosody), and the floating
 Jawn's bubble shows the words as they arrive instead of staying silent until the clip
-ends. The last of those reads, taken as the pause begins, is kept for the turn: a final
-read that comes back as a lone letter or one of whisper's stock silence lines ("Q",
-"Thank you.") no longer replaces a sentence the person actually said, and a failed final
-read falls back to the rolling words. The pre-roll is a little over a second, so the gate's
-half-second average does not cut the opening words (or the phrase itself, which whisper
-once read as "Q"); a bare "John, …" or "Jawn. …" left by a dropped "Hey" is stripped too,
-without touching a name followed by a word or a possessive. The clip is still read once
-by whisper at the end, so the transcript is the same engine and model as before - there is
-no separate streaming model to drift from it.
+ends. The last read, taken as the pause begins, holds every word: when it lands, the turn
+runs from it and no second full decode is paid, and the clip still goes back once for the
+prosody reading alone, off the critical path. A final read that comes back as a lone
+letter or one of whisper's stock silence lines ("Q", "Thank you.") never replaces a
+sentence the person actually said, and a failed final read falls back to the rolling
+words. The pre-roll is a little over a second, so the gate's half-second average does not
+cut the opening words (or the phrase itself, which whisper once read as "Q"); a bare
+"John, …" or "Jawn. …" left by a dropped "Hey" is stripped too, without touching a name
+followed by a word or a possessive. Every read is the same whisper model on the clip that
+was just captured, so there is no separate streaming model to drift from it.
 
 The gate is off by default and is an explicit opt-in (`jawnosctl voice enable`), which is
 the privacy default this file asked for. When it is on, the desktop app owns its lifetime:
