@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-18
 
+- v0.1.6485 - ai: default per-provider concurrency to unlimited
 - v0.1.6484 - deps: install base.en-q5_1 by default for English
 - v0.1.6483 - network: blip live P2P pings on the map with what was heard
 - v0.1.6482 - companion: adaptive keeps one spot and hands it both ways

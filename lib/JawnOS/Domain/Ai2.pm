@@ -1921,7 +1921,8 @@ sub _ai_apply_opt_timeout {
 # ollama_remote. A missing or malformed value keeps the built-in default, so a
 # typo cannot stop a call; 0 is a real value for both (pings off, no limit).
 our $ai_provider_ping_default = 120;
-our %ai_provider_concurrency_default = ( ollama => 1 );
+# Unlimited (0) until a person sets a cap; local Ollama is no exception.
+our %ai_provider_concurrency_default = ();
 
 sub _ai_provider_setting_value {
 	my ($name) = @_;

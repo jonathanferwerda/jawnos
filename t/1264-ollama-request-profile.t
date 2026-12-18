@@ -316,10 +316,13 @@ is( subs::ai_ollama_remote_payload('llama3.2', 's', \@budget_wire, { ping => 1 }
 	is( subs::ai_provider_concurrency('openai'), 3, 'a provider reads its own concurrency cap' );
 	is( subs::ai_provider_concurrency('ollama'), 2, 'a stored concurrency wins over the default' );
 	is( subs::ai_provider_concurrency('anthropic'), 0, 'an unset provider is unlimited' );
-	is( subs::ai_provider_default_concurrency('ollama'), 1,
-		'local Ollama defaults to one call at a time' );
+	is( subs::ai_provider_default_concurrency('ollama'), 0,
+		'local Ollama defaults to unlimited too' );
 	is( subs::ai_provider_default_concurrency('openai'), 0, 'a hosted provider defaults to no cap' );
 	is( subs::ai_provider_concurrency('unknown_provider'), 0, 'an unknown provider is ungated' );
+	foreach my $pid (qw(ollama ollama_cloud cloudflare openai anthropic google xai deepseek alibaba mistral cohere groq openrouter opencode ollama_remote)) {
+		is( subs::ai_provider_default_concurrency($pid), 0, "$pid defaults to unlimited" );
+	}
 	$cfg{'ai_google_ping_seconds'} = '99999';
 	$cfg{'ai_google_concurrency'} = '999';
 	is( subs::ai_provider_ping_seconds('google'), 3600, 'a huge ping interval is clamped' );
@@ -366,6 +369,12 @@ is( subs::ai_ollama_remote_payload('llama3.2', 's', \@budget_wire, { ping => 1 }
 	};
 	like( $src, qr/ai_provider_slot_acquire\(\$provider, \$opt\)/,
 		'ai_chat_raw takes a provider slot before the request' );
+	like( $src, qr/sub ai_chat_parts_role\b.*?ai_chat_parts\(/s,
+		'the Guide role path goes through the shared model call' );
+	like( $src, qr/sub ai_chat_parts_with_fallback\b.*?ai_chat_parts\(/s,
+		'the Coding fallback path goes through the shared model call' );
+	like( $src, qr/sub evaluation_model_call_with_fallback\b.*?ai_chat_with_fallback\(/s,
+		'the Evaluation path goes through the shared model call' );
 }
 
 done_testing();
