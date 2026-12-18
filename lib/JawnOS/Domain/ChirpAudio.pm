@@ -1005,7 +1005,7 @@ sub chirp_listen_loop {
 		my @phases = values %known;
 		my $wanted = @phases
 			? ($discover || &chirp_listen_slot_wanted($slot, $CHIRP_SEND_PERIOD, \@phases))
-			: ($discover || (($slot % $CHIRP_FIRST_LOOK_SLOTS) == 0));
+			: ($discover || (($slot % $CHIRP_FIRST_LOOK_SLOTS) < $CHIRP_SEND_PERIOD));
 		next unless $wanted;
 		my $routed = eval { &chirp_capture_slot($router, { slot => $slot, broker => $broker }) };
 		if (!ref $routed || (($routed->{'ok'} // 1) == 0 && ($routed->{'error'} // '') eq 'capture')) {

@@ -411,6 +411,11 @@ AM
 	is($sent->[0]{'place'}, 'private', 'and the place it sent');
 }
 
+# --- the first listen pass covers every send phase --------------------------
+like(scalar read_file("$root/lib/JawnOS/Domain/ChirpAudio.pm"),
+	qr/\(\$slot % \$CHIRP_FIRST_LOOK_SLOTS\) < \$CHIRP_SEND_PERIOD/,
+	'the pre-peer listen pass covers all four phases, not only slot 0');
+
 # --- a private place is what the presence payload leads with ----------------
 my $private_payload = subs::chirp_send_payload(1, { roles => subs::chirp_role_mask('phone') });
 is(subs::chirp_presence_rating($private_payload), 1, 'a private place leads its presence payload');
