@@ -350,6 +350,7 @@ like($companion, qr{thejawnCompanionUseDesktop}, 'and hand back to the overlay')
 like($companion, qr{function thejawnCompanionUseAdaptive}, 'and keep the page face while its window is in front');
 like($companion, qr{focused: .*document\.hasFocus|document\.hasFocus\(\)}, 'the layout report carries the page focus');
 like($companion, qr{thejawnVoiceAdaptivePageFront}, 'the page hands the face over on blur and takes it back on focus');
+like($companion, qr{String\(w\.surface\) === 'webui'}, 'a switch back to WebUI restores a face adaptive hid on blur');
 like($widget, qr{surface:adaptive}, 'the native fallback menu offers the adaptive surface');
 like($widget, qr{def _layout_focused}, 'the widget hides itself while the page window is focused');
 like($voice_domain, qr{voice_surface_mark.*adaptive}s, 'the surface marker keeps adaptive');

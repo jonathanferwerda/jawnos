@@ -5428,6 +5428,14 @@ function thejawnVoiceWidgetStartWatch() {
 			if (w && w.surface) {
 				now.attr('data-voice-surface', String(w.surface));
 			}
+			if (w && String(w.surface) === 'webui') {
+				/* Adaptive may have hidden the page face on blur; a switch back
+				   to WebUI on this machine means the page owns him again. */
+				var pageOn = now.attr('data-companion-on') === 'on';
+				now.attr('data-on', pageOn ? 'on' : 'off');
+				if (pageOn && now.css('display') === 'none') { thejawnCompanionSet(true); }
+				thejawnVoiceLayoutLast = '';
+			}
 			if (w && String(w.surface) === 'adaptive') {
 				thejawnVoiceAdaptiveStart(w.widget_running);
 				thejawnVoiceWidgetStartWatch();
