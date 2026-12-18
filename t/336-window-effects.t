@@ -131,6 +131,13 @@ like($stack, qr/function windowStacker\(app, raise, motion\)/,
 	'the phone walk takes a motion flag');
 like($stack, qr/function windowStacker\(app, raise, motion\) \{.*?var before = \[\];.*?windowTiledRect\(this\).*?jawnosWindowPileTravel\(before\)/s,
 	'and travels the re-parked cascade from the boxes it stood in');
+like($stack, qr/function jawnosWindowContentCovered\(win\)/,
+	'the phone can tell when a window content is covered');
+like($stack, qr/covered: jawnosWindowContentCovered\(this\)/,
+	'and records it before the walk');
+like($effects, qr/setProperty\('--je-cover'/, 'a covered window fades its reveal in');
+like($css, qr/\@keyframes jawnos_window_travel \{\s*0% \{ opacity: var\(--je-cover/, 'the travel starts a covered window translucent');
+like($css, qr/\.wind\.jawnos_effect_travel \{[^}]*will-change: transform, opacity/s, 'the travel composites the fade too');
 like($storage, qr/windowStacker\(undefined, undefined, true\)/,
 	'a restore travels the first phone cascade too');
 like($fit, qr/windowStacker\(win\.attr\('app'\), true, false\)/,

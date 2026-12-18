@@ -1667,13 +1667,17 @@ body[data-window-effects="maximum"] {
 /* A tiled press walks a window from its old slot to the foot of the pile while
    the windows it passed step up. windows/05_effects.js writes the old box as
    --je-raise-* after the layout is final, so this first frame stands the window
-   back where it was; the level's bounce then carries it home and settles. The
-   travel is a transform only, so the saved geometry never moves. */
+   back where it was; the level's bounce then carries it home and settles. A
+   window whose content was covered starts at 60% opacity (--je-cover) and is
+   solid by the first third, so raising it does not pop the hidden part into
+   view. The travel is transform and opacity only, so the saved geometry never
+   moves. */
 @keyframes jawnos_window_travel {
-	0% { transform: translate(var(--je-raise-x, 0px), var(--je-raise-y, 0px)) scale(var(--je-raise-sx, 1), var(--je-raise-sy, 1)); }
-	64% { transform: translate(calc(var(--je-raise-x, 0px) * -.045 * var(--je-bounce)), calc(var(--je-raise-y, 0px) * -.045 * var(--je-bounce))) scale(calc(1 + .008 * var(--je-bounce)), calc(1 + .008 * var(--je-bounce))); }
+	0% { opacity: var(--je-cover, 1); transform: translate(var(--je-raise-x, 0px), var(--je-raise-y, 0px)) scale(var(--je-raise-sx, 1), var(--je-raise-sy, 1)); }
+	36% { opacity: 1; }
+	64% { opacity: 1; transform: translate(calc(var(--je-raise-x, 0px) * -.045 * var(--je-bounce)), calc(var(--je-raise-y, 0px) * -.045 * var(--je-bounce))) scale(calc(1 + .008 * var(--je-bounce)), calc(1 + .008 * var(--je-bounce))); }
 	84% { transform: translate(calc(var(--je-raise-x, 0px) * .012 * var(--je-bounce)), calc(var(--je-raise-y, 0px) * .012 * var(--je-bounce))) scale(calc(1 - .002 * var(--je-bounce)), calc(1 - .002 * var(--je-bounce))); }
-	100% { transform: translate(0px, 0px) scale(1, 1); }
+	100% { opacity: 1; transform: translate(0px, 0px) scale(1, 1); }
 }
 /* The physics writes the drag transform inline; this only gives it the hanging
    point at the title bar and a compositing hint while it is in the hand. */
@@ -1685,7 +1689,7 @@ body[data-window-effects="maximum"] {
 .wind.jawnos_effect_snap { animation: jawnos_window_snap calc(280ms * var(--je-time)) cubic-bezier(.2,.9,.25,1.2); transform-origin: 50% 0%; will-change: transform; }
 .wind.jawnos_effect_jiggle { animation: jawnos_window_jiggle calc(240ms * var(--je-time)) cubic-bezier(.2,.9,.25,1.1); transform-origin: 50% 50%; will-change: transform; }
 .wind.jawnos_effect_shuffle { animation: jawnos_window_shuffle calc(300ms * var(--je-time)) cubic-bezier(.2,.9,.25,1.12); transform-origin: 50% 50%; will-change: transform; }
-.wind.jawnos_effect_travel { animation: jawnos_window_travel calc(320ms * var(--je-time)) cubic-bezier(.2,.85,.3,1); transform-origin: 0 0; will-change: transform; }
+.wind.jawnos_effect_travel { animation: jawnos_window_travel calc(320ms * var(--je-time)) cubic-bezier(.2,.85,.3,1); transform-origin: 0 0; will-change: transform, opacity; }
 /* A window with a control (its taskbar tile, or the dock pin holding it) goes
    into that box and comes out of it. windows/05_effects.js measures the two
    rects when the motion starts and writes the offset and size below; travel

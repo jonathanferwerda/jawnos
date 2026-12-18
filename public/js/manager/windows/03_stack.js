@@ -35,7 +35,7 @@ function windowStacker(app, raise, motion) {
 		&& (typeof windowTiledRect == 'function');
 	if (travel) {
 		visible.each(function() {
-			before.push({ el: this, box: windowTiledRect(this) });
+			before.push({ el: this, box: windowTiledRect(this), covered: jawnosWindowContentCovered(this) });
 		});
 	}
 
@@ -912,6 +912,25 @@ function jawnosWindowContentBox(win) {
 		rect = win.getBoundingClientRect ? win.getBoundingClientRect() : null;
 	}
 	return rect;
+}
+
+// Is the middle of a window's content behind another window or a panel? A walk
+// raises a covered window over what was in front of it, so the hidden part would
+// pop into view at its old slot. The travel fades that reveal in; a window whose
+// content is already on the glass stays solid.
+function jawnosWindowContentCovered(win) {
+	if (!win || !win.getBoundingClientRect) { return false; }
+	if (typeof window == 'undefined' || typeof document == 'undefined' || !document.elementFromPoint) { return false; }
+	var box = jawnosWindowContentBox(win);
+	if (!box || box.width < 2 || box.height < 2) { return false; }
+	var vw = window.innerWidth || (document.documentElement && document.documentElement.clientWidth) || 0;
+	var vh = window.innerHeight || (document.documentElement && document.documentElement.clientHeight) || 0;
+	if (!vw || !vh) { return false; }
+	var x = Math.min(Math.max(box.left + box.width / 2, 0), vw - 1);
+	var y = Math.min(Math.max(box.top + box.height / 2, 0), vh - 1);
+	var hit = document.elementFromPoint(x, y);
+	if (!hit) { return false; }
+	return !(hit === win || win.contains(hit) || (hit.closest && hit.closest('.wind') === win));
 }
 
 // The part of a window that is on the screen: the window's own box, frame and
