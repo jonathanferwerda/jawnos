@@ -49,6 +49,12 @@ cannot collide with an app action. When `__president/guide_confirm` is `off`,
 `discard`; a `delete` keeps its own Confirm tick (`guide_confirm_delete`) and
 still stages.
 
+A bare yes or no in the typed Guide answers a live appointment proposal
+without a model turn: yes promotes it through the same path the Staged card
+presses, and no discards it.  The `promote` and `discard` verbs remain for a
+yes that carries another instruction ("yes, and play music") or for the person
+who says "promote it"; a yes with a command on it is never read as a bare yes.
+
 `guide_contract_normalize` turns the object into the legacy action the
 executor already runs. A legacy object has no `verb` and passes through
 untouched, so a model that ignores the contract still works, and a stored

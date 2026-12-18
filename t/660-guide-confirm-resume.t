@@ -6,12 +6,15 @@
 #           outcome; the row is consumed so a second yes runs nothing, and a
 #           line that carries a new command is not treated as a confirmation.
 #           _guide_confirmation_line accepts bare yes forms and refuses a
-#           refusal or a command riding on a yes. The controller prompt appends
-#           a MUSIC NOW block only on a Music turn and only from the player
-#           state it read. The audit tallies the new 'confirm' path. The same
-#           write asked again while it is held keeps the row already waiting and
-#           is reported as a repeat, so a model that repeats itself cannot stack
-#           a second proposal.
+#           refusal or a command riding on a yes; _guide_decline_line accepts
+#           only a bare no. A staged appointment proposal is answered the same
+#           way: yes promotes it through guide_promote_staged once, no discards
+#           it, a failed save puts it back, and a yes with a command leaves it
+#           pending. The controller prompt appends a MUSIC NOW block only on a
+#           Music turn and only from the player state it read. The audit tallies
+#           the new 'confirm' path. The same write asked again while it is held
+#           keeps the row already waiting and is reported as a repeat, so a model
+#           that repeats itself cannot stack a second proposal.
 
 use strict;
 use warnings;
@@ -32,6 +35,7 @@ require 'JawnOS/Manager/Part29.pm';
 # calls them. The controller is a package Manager file like t/589's subject.
 subs::preload($_) for qw(
 	guide_turn_open guide_turn_result guide_turn_outcome update_database
+	db_insert db_select db_update
 );
 require(root() . '/lib/JawnOS/Controller/manager_help.pm');
 
@@ -81,6 +85,25 @@ my @refused = (
 );
 foreach my $phrase (@refused) {
 	ok(!Manager::_guide_confirmation_line($phrase), "refuses '$phrase'");
+}
+
+# ------------------------------------------------------------ the phrase reader, no
+# A bare no is the other half of the same question. It must be as strict as the
+# yes reader: a no with a choice or a command on it is a new instruction, and
+# "stop" belongs to the Music app, not to a proposal.
+my @declined = (
+	'no', 'nope', 'nah', 'no thanks', 'no thank you', 'never mind',
+	"don't", 'do not', 'cancel', 'not now', 'forget it', "please don't",
+);
+foreach my $phrase (@declined) {
+	ok(Manager::_guide_decline_line($phrase), "declines '$phrase'");
+}
+my @not_declined = (
+	'', 'yes', 'no, the other one', 'no, pause music', 'stop', 'wait',
+	'no I meant 3pm', 'no need to confirm', 'nothing',
+);
+foreach my $phrase (@not_declined) {
+	ok(!Manager::_guide_decline_line($phrase), "does not treat '$phrase' as a bare no");
 }
 
 # ------------------------------------------------------------ the MUSIC NOW block
@@ -248,6 +271,110 @@ my $seed_id;
 	is($taken->{'params'}{'action'}, 'play', 'and it replaces the held row');
 	my $left = Manager::app_action_pending_list(undef, 'computer');
 	is(scalar @{ $left || [] }, 0, 'the block leaves no held write behind');
+}
+
+# ------------------------------------------------------------ the staged proposal
+# A bare yes or no answers the appointment proposal this machine is holding,
+# through the Staged card's own promote path, without a model turn. The claim is
+# the row's status moving off pending, so a second yes finds nothing left to
+# apply; a decline drops the proposal the old prompt told the model to discard.
+{
+	my $dev = 'guide-staged-confirm';
+	local $subs::device = $dev;
+	local *subs::rightNow = sub { $clock };
+	local *subs::device_setter = sub { $dev };
+	local *subs::guide_turn_prune = sub { 0 };
+	local *Manager::help_app_visible = sub { 1 };
+	local *Manager::media_unlock_device = sub { $dev };
+	subs::db_query('delete from cache where app = ? and context = ?',
+		'__president', 'app_action_pending');
+	subs::db_query('delete from staged_appointments where device = ?', $dev);
+
+	my @promoted;
+	local *Manager::guide_promote_staged = sub {
+		my ($c, $uuid) = @_;
+		push @promoted, $uuid;
+		subs::db_update('staged_appointments', { status => 'promoted' }, { uuid => $uuid });
+		return { promoted => $uuid, uuid => 'real-' . $uuid, app => 'dentist' };
+	};
+
+	my $seed = sub {
+		my ($uuid) = @_;
+		subs::db_insert('staged_appointments', {
+			uuid => $uuid, staged_time => $clock, source => 'test',
+			app => 'dentist', type => 'start', timestamp => $clock + 3_600_000,
+			title => 'Dentist', notes => '', data => '', device => $dev,
+			status => 'pending',
+		});
+	};
+	my $ask = sub {
+		my ($line) = @_;
+		my $vc = GuideConfirmTestController->new(param => {
+			model => '', context => '{}', topic => '',
+			transcript => encode_json([ { role => 'user', content => $line } ]),
+		});
+		Manager::action_34818($vc);
+		return $vc->{'rendered'} || {};
+	};
+
+	# yes applies once
+	my $uuid = 'staged-yes-' . int(rand(1_000_000));
+	$seed->($uuid);
+	my $yes = $ask->('yes');
+	is_deeply(\@promoted, [$uuid], 'a bare yes promotes the staged proposal');
+	like($yes->{'action'}{'text'} // '', qr/^Saved "Dentist"\.$/,
+		'and says it is saved, naming what was saved');
+	my $turn = turn_by_uuid($yes->{'turn'});
+	is($turn->{'path'}, 'confirm', 'the turn path is confirm');
+	is($turn->{'model'}, 'pending', 'the model column says pending');
+	is($turn->{'action'}, 'promote', 'the action is recorded as promote');
+	is($turn->{'action_ok'}, '1', 'the save is recorded as ok');
+	is($turn->{'outcome'}, 'confirmed', 'and confirmed');
+	is($turn->{'action_app'}, 'dentist', 'the app is recorded');
+	is($turn->{'action_result_uuid'}, "real-$uuid", 'the written appointment is recorded');
+	my $row = subs::db_select('staged_appointments', undef, { uuid => $uuid })->hash || {};
+	is($row->{'status'}, 'promoted', 'the proposal is no longer pending');
+
+	# yes twice does not
+	my $again = $ask->('yes');
+	is(scalar @promoted, 1, 'a second yes does not promote it again');
+	like($again->{'error'} // '', qr/No model is selected/,
+		'and falls through to the no-model answer');
+
+	# no discards
+	my $uuid_no = 'staged-no-' . int(rand(1_000_000));
+	$seed->($uuid_no);
+	my $no = $ask->('no thanks');
+	my $dropped = subs::db_select('staged_appointments', undef, { uuid => $uuid_no })->hash || {};
+	is($dropped->{'status'}, 'discarded', 'a bare no discards the proposal');
+	is(scalar @promoted, 1, 'and promotes nothing');
+	is($no->{'action'}{'text'}, 'Dropped the staged appointment.', 'and says it was dropped');
+	my $turn_no = turn_by_uuid($no->{'turn'});
+	is($turn_no->{'path'}, 'confirm', 'the discard is on the confirm path');
+	is($turn_no->{'action'}, 'discard', 'the turn records the discard');
+	is($turn_no->{'outcome'}, 'discarded', 'with a discarded outcome');
+
+	# a yes carrying a command is not a bare yes
+	my $uuid_cmd = 'staged-cmd-' . int(rand(1_000_000));
+	$seed->($uuid_cmd);
+	$ask->('yes, play music');
+	my $still = subs::db_select('staged_appointments', undef, { uuid => $uuid_cmd })->hash || {};
+	is($still->{'status'}, 'pending', 'a yes with a command leaves the proposal pending');
+	is(scalar @promoted, 1, 'and promotes nothing');
+
+	# a save that failed is spoken, recorded, and put back on the card
+	my $uuid_bad = 'staged-bad-' . int(rand(1_000_000));
+	$seed->($uuid_bad);
+	{
+		local *Manager::guide_promote_staged = sub { return { error => 'that appointment is gone' } };
+		my $bad = $ask->('yes');
+		like($bad->{'action'}{'text'} // '', qr/^I could not save it: that appointment is gone\.$/,
+			'a save that failed says why');
+		my $back = subs::db_select('staged_appointments', undef, { uuid => $uuid_bad })->hash || {};
+		is($back->{'status'}, 'pending', 'and puts the proposal back for another try');
+		my $turn_bad = turn_by_uuid($bad->{'turn'});
+		is($turn_bad->{'outcome'}, 'failed', 'and records the failure');
+	}
 }
 
 # ------------------------------------------------------------ the audit path

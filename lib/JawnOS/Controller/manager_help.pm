@@ -886,7 +886,8 @@ sub action_34818 {
 	# reconstruct it. The row is deleted before it runs, so a double turn cannot
 	# run it twice. This sits before the model guard so a confirmation still
 	# works with no model selected.
-	if (length $question && &_guide_confirmation_line($question)) {
+	my $confirming = (length $question && &_guide_confirmation_line($question)) ? 1 : 0;
+	if ($confirming) {
 		# The pending helpers live in Manager's lazy parts. The eval keeps a
 		# narrow load of this controller (a test that drives the model path) from
 		# dying here; the real request's AUTOLOAD resolves them as usual.
@@ -941,6 +942,105 @@ sub action_34818 {
 				turn => $turn,
 			});
 			return;
+		}
+	}
+	# The appointment proposal staged by create, update or delete is the same
+	# second half: the Staged card's own promote saves it, and a decline drops
+	# it, so a person never pays a model turn to say yes. The app-write branch
+	# above keeps first claim on a yes. A line that carries a command ("yes,
+	# play music") was already refused by the yes reader and goes to the model
+	# with the proposal still waiting. The promote path re-reads the row by uuid,
+	# so the claim is its status moving off pending with a conditional update:
+	# of two requests that both read the row, exactly one moves it and applies;
+	# a promote that failed puts it back on the card rather than hiding it.
+	if (length $question && ($confirming || &_guide_decline_line($question))) {
+		my $q = &subs::db_query(
+			'select * from staged_appointments where status = ? and device = ?'
+				. ' order by staged_time desc limit 1',
+			'pending', $device,
+		);
+		my $staged = $q ? $q->hash : undef;
+		if (ref $staged eq 'HASH') {
+			my $uuid = $staged->{'uuid'} // '';
+			my ($ok, $verb, $outcome, $speech, $result_uuid);
+			if (!$confirming) {
+				# The decline is a claim too, so a repeated no writes once.
+				my $drop = &subs::db_update('staged_appointments', { status => 'discarded' },
+					{ uuid => $uuid, status => 'pending' });
+				if ($drop && $drop->rows) {
+					$ok = 1;
+					$verb = 'discard';
+					$outcome = 'discarded';
+					$speech = 'Dropped the staged appointment.';
+				}
+			}
+			else {
+				my $claim = &subs::db_update('staged_appointments', { status => 'promoting' },
+					{ uuid => $uuid, status => 'pending' });
+				if ($claim && $claim->rows) {
+					my $result = eval { &guide_promote_staged($c, $uuid) };
+					$result = { error => 'the save did not run' } unless ref $result eq 'HASH';
+					$verb = 'promote';
+					$ok = $result->{'error'} ? 0 : 1;
+					$outcome = $ok ? 'confirmed' : 'failed';
+					if ($ok) {
+						$result_uuid = $result->{'uuid'};
+						# The same words the browser's promote path shows: a save,
+						# a change that can be undone, or a delete.
+						my $kind = $result->{'kind'} // $staged->{'kind'} // '';
+						my $summary = $result->{'summary'} || $staged->{'title'} || '';
+						if ($kind eq 'update') {
+							$speech = 'Done - ' . ($summary || 'I made the change')
+								. '. Say "undo that" to put it back.';
+						}
+						elsif ($kind eq 'delete') {
+							$speech = 'Done - ' . ($summary || 'I deleted it') . '.';
+						}
+						else {
+							$speech = length $summary
+								? 'Saved "' . $summary . '".' : 'Saved the appointment.';
+						}
+						# A save moved the house, so no cached read may outlive it.
+						&subs::cache_delete({ app => $GUIDE_ANSWER_APP, context => $GUIDE_ANSWER_CONTEXT });
+					}
+					else {
+						&subs::db_update('staged_appointments', { status => 'pending' },
+							{ uuid => $uuid, status => 'promoting' });
+						$speech = 'I could not save it: '
+							. ($result->{'error'} || 'that did not work') . '.';
+					}
+				}
+			}
+			if (defined $ok) {
+				my %args = (uuid => $uuid);
+				$args{'kind'} = $staged->{'kind'} if length($staged->{'kind'} // '');
+				$args{'app'} = $staged->{'app'} if length($staged->{'app'} // '');
+				my $turn = &subs::guide_turn_open({
+					surface => 'act',
+					path => 'confirm',
+					device => $device,
+					person => $person,
+					conversation => $conversation,
+					topic => $topic,
+					window_app => $window_app,
+					question => $question,
+					answer => $speech,
+					model => 'pending',
+					latency_ms => &subs::rightNow() - $started,
+					action => $verb,
+					action_args => \%args,
+					action_ok => $ok,
+					action_app => $staged->{'app'},
+					action_result_uuid => $result_uuid,
+					outcome => $outcome,
+				});
+				&subs::guide_turn_prune() if int(rand(25)) == 0;
+				$c->render(json => {
+					action => { action => 'say', text => $speech },
+					turn => $turn,
+				});
+				return;
+			}
 		}
 	}
 	# A ledger write that named no account was held as a question, not a dead
@@ -4740,6 +4840,35 @@ sub _guide_confirmation_line {
 		return 0 unless $word{$w};
 	}
 	return 1;
+}
+
+# Is this line a bare no, and nothing else? The twin of the yes reader above:
+# "no, the other one" still names a choice and "stop" is the Music app's own
+# command, so only an unmistakable refusal with nothing riding on it counts.
+# "no thanks" is the same refusal with politeness on it.
+sub _guide_decline_line {
+	my ($text) = @_;
+	$text = '' unless defined $text;
+	my $s = lc "$text";
+	$s =~ tr/\x{2018}\x{2019}\x{02BC}/'''/;
+	$s =~ s/[^a-z0-9'\s]+/ /g;
+	$s =~ s/\s+/ /g;
+	$s =~ s/^\s+|\s+$//g;
+	return 0 unless length $s;
+	$s =~ s/(?<!\w)(?:thank you|thanks|please)(?!\w)/ /g;
+	$s =~ s/\s+/ /g;
+	$s =~ s/^\s+|\s+$//g;
+	my @w = split /\s+/, $s;
+	return 0 unless @w;
+	my %word = map { $_ => 1 } qw(no nope nah nevermind cancel don't dont);
+	return 1 if @w == 1 && $word{$w[0]};
+	return 1 if @w == 2 && $w[0] eq 'never' && $w[1] eq 'mind';
+	return 1 if @w == 2 && $w[0] eq 'do' && $w[1] eq 'not';
+	return 1 if @w == 2 && $w[0] eq 'not' && $w[1] eq 'now';
+	return 1 if @w == 2 && $w[0] eq 'forget' && $w[1] eq 'it';
+	return 1 if @w == 2 && ($w[1] eq "don't" || $w[1] eq 'dont')
+		&& ($w[0] eq 'no' || $w[0] eq 'please');
+	return 0;
 }
 
 # The MUSIC NOW block. The state reader lives in the Music app; the eval keeps a
