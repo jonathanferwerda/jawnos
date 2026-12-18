@@ -655,9 +655,34 @@ sub hang_to_dry {
 	# with an older view; the marker is only fresh for a little while.
 	my $head_meta = eval { decode_json(&clothesline_house_setting('__president', 'clothesline_meta') || '') } || {};
 	my $local_last = &clothesline_last_step($server_time);
-	my $reuse_stored = ($opt{'reuse_head'} || &clothesline_head_stale($head_meta, $local_last, $server_time)) ? 1 : 0;
+	my ($today) = &clothesline_house_day($server_time);
+	# The background refresh reuses the hung head while the person's step has
+	# not moved, it was hung today, and it is younger than the head's cadence.
+	# The utility wakes on its own slow beat (thirty minutes); without this it
+	# rebuilt the whole learned day on every wake because the ten-minute
+	# cross-machine marker had already gone stale. A press, a settings save, a
+	# new step or a new day still recomputes; only the utility's idle re-hang
+	# reads the head it already has, and the window lets the horizon move again
+	# within the hour.
+	my $reuse_fresh = 0;
+	if ($opt{'reuse_fresh'} && ref $head_meta eq 'HASH') {
+		my $meta_step = $head_meta->{'last_step'};
+		my $meta_at = $head_meta->{'at'};
+		my $meta_day = $head_meta->{'day'};
+		$reuse_fresh = 1
+			if defined $meta_step && $meta_step =~ /^\d+$/
+				&& defined $local_last && $local_last =~ /^\d+$/
+				&& $meta_step == $local_last
+				&& defined $meta_at && $meta_at =~ /^\d+$/
+				&& $server_time >= $meta_at
+				&& ($server_time - $meta_at) <= (45 * 60 * 1000)
+				&& defined $meta_day && $meta_day =~ /\S/
+				&& $meta_day eq $today;
+	}
+	my $reuse_stored = ($opt{'reuse_head'} || $reuse_fresh || &clothesline_head_stale($head_meta, $local_last, $server_time)) ? 1 : 0;
 	my $anticipated = [];
 	my ($daily, $reused);
+	my $head_rebuilt = 0;
 	my ($head_source, $head_wave) = ('learned', undef);
 	my $curated_day = 0;
 	$reused = 0;
@@ -677,6 +702,7 @@ sub hang_to_dry {
 		if (!@{$anticipated}) {
 			# The learned head, built by the same sub the forecast uses, so a
 			# future hour's head is the one the rail would really hang then.
+			$head_rebuilt = 1;
 			$daily = &clothesline_daily_hours();
 			my $build = &clothesline_head_build($daily, $server_time,
 				line => $returner, say => \%say, next_wave => $anticipatory->{'next_wave'});
@@ -728,7 +754,6 @@ sub hang_to_dry {
 		# already taken, keeps the wave limit, and leaves a hand-added pill in
 		# place, so a planned day does not freeze while the person takes it. A
 		# press told to reuse the head keeps the list already hung.
-		my ($today) = &clothesline_house_day($server_time);
 		my $day = $anticipatory->{'days'}{$today};
 		my ($day_apps, $day_sections) = (undef, {});
 		if (ref $day eq 'ARRAY') { $day_apps = $day; }
@@ -850,9 +875,12 @@ sub hang_to_dry {
 	# step or the routine moves to another wave, not on every poll.
 	my $meta_last = defined $local_last ? $local_last : 0;
 	my $meta_wave = defined $head_wave && $head_wave =~ /^\d+$/ ? 0 + $head_wave : 0;
+	my $meta_day = defined $today ? $today : '';
 	my $meta_moved = !defined $fresh_meta->{'last_step'}
 		|| $meta_last > ($fresh_meta->{'last_step'} || 0)
-		|| (($fresh_meta->{'current_wave'} // '') ne $meta_wave);
+		|| (($fresh_meta->{'current_wave'} // '') ne $meta_wave)
+		|| (($fresh_meta->{'day'} // '') ne $meta_day)
+		|| $head_rebuilt;
 	if ($meta_moved) {
 		&setting_setter({
 			app => '__president',
@@ -861,6 +889,7 @@ sub hang_to_dry {
 				last_step => $meta_last,
 				at => $server_time,
 				current_wave => $meta_wave,
+				day => $meta_day,
 				device => (defined $device ? $device : ''),
 			}),
 			device => 'all',

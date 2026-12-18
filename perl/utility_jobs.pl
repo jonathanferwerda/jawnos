@@ -452,6 +452,19 @@ sub utility_functions() {
 				$controls->{$signatorial}->{'__settings'}->{'last_change'} = &subs::rightNow();
 				$dirty = 1;
 			}
+			# The clothesline used to ride the Fast pool, whose fifteen minutes woke
+			# it four times an hour to rebuild the learned day. It keeps its own
+			# thirty-minute beat now; an untouched old default leaves the pool and
+			# takes the new pace, so an existing machine slows down without the
+			# person editing the pools. A row the person moved or paced is kept.
+			if ($controls->{$signatorial}->{'clothesline'}
+				&& ($controls->{$signatorial}->{'clothesline'}->{'group'} // '') eq 'fast'
+				&& (($controls->{$signatorial}->{'clothesline'}->{'interval'} || 0) == 300)) {
+				$controls->{$signatorial}->{'clothesline'}->{'group'} = '';
+				$controls->{$signatorial}->{'clothesline'}->{'interval'} = 30 * 60;
+				$controls->{$signatorial}->{'__settings'}->{'last_change'} = &subs::rightNow();
+				$dirty = 1;
+			}
 			# The navigation default moved from ten minutes to four when the app's
 			# GPS service began writing fixes on its own. A row still carrying the
 			# old default with the job switched off takes the new pace; a row the
@@ -699,9 +712,11 @@ sub utility_functions() {
 				if ($gb::clothesline_running == 0) {
 					$gb::clothesline_running = 1;
 					# The heavy 90-day transition model is banked here, once every
-					# six hours; a press only reads the cache.
+					# six hours; a press only reads the cache. The background hang
+					# reuses the stored head until the step or day moves or its
+					# cadence expires, so an idle wake does not rebuild the day.
 					&subs::clothesline_predictor_refresh();
-					&subs::hang_to_dry();
+					&subs::hang_to_dry(reuse_fresh => 1);
 					$gb::clothesline_running = 0;
 				}
 			};

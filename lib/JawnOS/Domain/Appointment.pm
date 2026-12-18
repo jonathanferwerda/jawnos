@@ -1756,15 +1756,43 @@ sub clothesline_place_history($now) {
 sub clothesline_last_step {
 	my ($now) = @_;
 	$now = &rightNow() unless defined $now && $now =~ /^\d+$/;
-	my $row = eval {
-		&db_query(q{select cast(timestamp as integer) as ts from appointments
-			where cast(timestamp as integer) <= ?
-			  and type in (?, ?, ?)
-			  and (lower(coalesce(source,'')) in ('press','nfc','manual')
-			       or (coalesce(source,'') = '' and coalesce(source_uuid,'') = ''))
-			  and coalesce(subtype,'') != 'navigation'
-			order by cast(timestamp as integer) desc limit 1}, $now, 'usual', 'stop', 'start')->hashes->[0];
-	};
+	# The timestamp column is text, so the index on it orders rows correctly only
+	# when the strings share a width. Read the newest rows through the index for
+	# the current epoch width and let the filter stop at the first match; this
+	# reads one index entry instead of scanning every appointment. The old
+	# expression query remains the fallback for an absent index or an older row.
+	my $row;
+	my $digits = length("$now");
+	if ($now > 0 && $digits >= 4) {
+		my $floor = '1' . ('0' x ($digits - 1));
+		my $ceiling = "" . ($now + 1);
+		if (length($ceiling) == $digits) {
+			my $fast;
+			$fast = eval {
+				my $res = &db_query(q{select cast(timestamp as integer) as ts from appointments indexed by idx7_appts
+					where timestamp >= ? and timestamp < ? and length(timestamp) >= length(?)
+					  and cast(timestamp as integer) <= ?
+					  and type in (?, ?, ?)
+					  and (lower(coalesce(source,'')) in ('press','nfc','manual')
+					       or (coalesce(source,'') = '' and coalesce(source_uuid,'') = ''))
+					  and coalesce(subtype,'') != 'navigation'
+					order by timestamp desc limit 1}, $floor, $ceiling, $floor, $now, 'usual', 'stop', 'start');
+				$res ? $res->hashes->[0] : undef;
+			};
+			$row = $fast if ref $fast eq 'HASH';
+		}
+	}
+	unless (ref $row eq 'HASH') {
+		$row = eval {
+			&db_query(q{select cast(timestamp as integer) as ts from appointments
+				where cast(timestamp as integer) <= ?
+				  and type in (?, ?, ?)
+				  and (lower(coalesce(source,'')) in ('press','nfc','manual')
+				       or (coalesce(source,'') = '' and coalesce(source_uuid,'') = ''))
+				  and coalesce(subtype,'') != 'navigation'
+				order by cast(timestamp as integer) desc limit 1}, $now, 'usual', 'stop', 'start')->hashes->[0];
+		};
+	}
 	return (ref $row eq 'HASH' && defined $row->{'ts'} && $row->{'ts'} =~ /^\d+$/) ? 0 + $row->{'ts'} : undef;
 }
 

@@ -1032,7 +1032,7 @@ like($appointment, qr/clothesline_canonical_sessions\(\\\@sessions/, 'the canoni
 my @history_manual = ($appointment =~ /coalesce\(source,''?\) in \('press','nfc','manual'\)/g);
 is(scalar @history_manual, 2, 'both history reads count a model or option picked by hand');
 my @history_nav = ($appointment =~ /coalesce\(subtype,''\) != 'navigation'/g);
-is(scalar @history_nav, 4, 'every day read leaves a navigation-automation session out');
+is(scalar @history_nav, 5, 'every day read and the last-step read leave a navigation-automation session out');
 my @origin_manual = ($appointment =~ /\$origin ne 'press' && \$origin ne 'nfc' && \$origin ne 'manual'/g);
 is(scalar @origin_manual, 3, 'the rests, the day and the scan all count it as the person\'s own');
 like($appointment, qr/\$opt\{'all_waves'\}/, 'the whole day can be asked for, not only the head');

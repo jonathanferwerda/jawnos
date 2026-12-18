@@ -63,7 +63,7 @@ our $capabilities = {
 };
 
 
-# The batch groups. Every utility names one; Configure -> Sys can set a group's
+# The batch groups. A utility may name one; Configure -> Sys can set a group's
 # pace once, which writes that interval to every job in it so they wake together
 # and the device gets one longer nap instead of several short ones. Seconds.
 # The order here is the order the default pools are listed in.
@@ -81,7 +81,10 @@ our $timeouts = {
 	'warehouse_expiry' => { interval => 6 * 60 * 60, toggle => 'on', timeout => 300, group => 'daily' },
 	'ai_models_refresh' => { interval => 24 * 60 * 60, toggle => 'on', timeout => 120, group => 'daily' },
 	'budget' => { interval => 60 * 20, toggle => 'off', timeout => 180, group => 'fast' },
-	'clothesline' => { interval => 5 * 60, toggle => 'off', timeout => 180, group => 'fast' },
+	# The clothesline's head is banked and only its horizon moves with the hour;
+	# its own thirty-minute beat is plenty, and it no longer rides the Fast pool
+	# whose fifteen minutes rebuilt the learned day four times an hour.
+	'clothesline' => { interval => 30 * 60, toggle => 'off', timeout => 180 },
 	'tasks' => { interval => 5 * 60, toggle => 'off', timeout => 180, group => 'fast' },
 	# On by default: a machine joins the house by syncing, and the LAN presence wake
 	# only fires where a peer's broadcast can reach it. A headless or remote box (a
