@@ -122,6 +122,27 @@ class PlacementTest(unittest.TestCase):
         self.assertNotEqual(signature,
                             placement.obstacle_signature([ide, moved]))
 
+    def test_origin_for_spot_keeps_a_remembered_face_on_the_glass(self):
+        # Adaptive restores the face by its spot, not the window's origin:
+        # an open bubble may have widened the window while he was hidden.
+        self.assertEqual(
+            placement.origin_for_spot(600, 500, 260, 0, 1920, 1080, 104, 125),
+            (340, 500))
+        self.assertEqual(
+            placement.origin_for_spot(600, 500, 0, 40, 1920, 1080, 104, 125),
+            (600, 460))
+
+    def test_origin_for_spot_clamps_by_the_visible_figure(self):
+        over = {"left": 8, "top": 10, "right": 8, "bottom": 10}
+        self.assertEqual(
+            placement.origin_for_spot(-40, -40, 6, 6, 800, 600, 100, 120,
+                                      over=over),
+            (-14, -16))
+        self.assertEqual(
+            placement.origin_for_spot(900, 700, 0, 0, 800, 600, 100, 120,
+                                      over=over),
+            (708, 490))
+
 
 if __name__ == "__main__":
     unittest.main()

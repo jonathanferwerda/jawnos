@@ -353,6 +353,13 @@ like($companion, qr{thejawnVoiceAdaptivePageFront}, 'the page hands the face ove
 like($companion, qr{String\(w\.surface\) === 'webui'}, 'a switch back to WebUI restores a face adaptive hid on blur');
 like($widget, qr{surface:adaptive}, 'the native fallback menu offers the adaptive surface');
 like($widget, qr{def _layout_focused}, 'the widget hides itself while the page window is focused');
+like($widget, qr{def _hide_window}, 'the widget remembers his spot before adaptive hides him');
+like($widget, qr{def _show_window}, 'and shows him back on that spot');
+like($widget,
+	qr{self\.adaptive_hidden = True\n\s+self\._stop_glide\(\)\n\s+self\._hide_bubble\(\)\n\s+self\._hide_window\(\)},
+	'adaptive hides through the remembering hide');
+like($widget, qr{self\.adaptive_hidden = False\n\s+self\._show_window\(\)},
+	'and the hand-back restores the spot instead of letting the WM centre him');
 like($companion, qr{nativeOverlay}, 'the phone overlay is a surface even without the GTK widget');
 like($companion, qr{thejawnVoiceAdaptiveNativeUp}, 'the page keeps drawing when no OS companion exists to take over');
 like($voice_domain, qr{voice_surface_mark.*adaptive}s, 'the surface marker keeps adaptive');

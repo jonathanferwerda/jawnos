@@ -226,7 +226,8 @@ the floating Jawn** are therefore present on both, instead of each surface
 carrying half the menu. The surface rows hand the character between the in-page
 companion and the native overlay; **Adaptive** keeps the page's Jawn while its
 window is in front and lets this overlay take the glass the moment it is not,
-so one Jawn is always there; the Open rows launch the UI itself. **Chat**
+so one Jawn is always there; the overlay comes back where it was left, not in
+the middle of the glass; the Open rows launch the UI itself. **Chat**
 opens the Guide chat on this machine only, and a quick fling of Jawn opens or
 closes it; the frame is aimed at the machine that flung him, not every page in the
 house. A fling is a gesture, not a move: he stays where the throw began.

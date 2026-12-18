@@ -80,6 +80,21 @@ def _over(over):
     }
 
 
+def origin_for_spot(left, top, alloc_x, alloc_y, vw, vh, width, height,
+                    over=None):
+    """The window origin that puts the face at (left, top) on the glass.
+
+    A remembered spot is a face position; the window adds the face's offset
+    inside it (the row puts the bubble beside the face). The transparent
+    padding may hang past an edge, so the clamp uses the visible figure.
+    """
+    o = _over(over)
+    left = clamp(left, -o["left"], max(0.0, vw - width + o["right"]))
+    top = clamp(top, -o["top"], max(0.0, vh - height + o["bottom"]))
+    return (int(round(left - float(alloc_x))),
+            int(round(top - float(alloc_y))))
+
+
 def default_spots(vw, vh, width, height, top=DEFAULT_TOP, bottom=DEFAULT_BOTTOM,
                   over=None):
     """The corners, in the order a fresh widget tries them."""

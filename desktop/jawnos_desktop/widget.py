@@ -663,6 +663,8 @@ class FloatingJawn:
         self.client = usage.ManagerClient(logger=log)
         self.face_client = usage.ManagerClient(logger=log)
         self.window = None
+        # The face's spot on the glass, remembered while the window is hidden.
+        self.face_pos = None
         self.face = None
         self.portrait = None
         self.bubble = None
@@ -1186,17 +1188,66 @@ class FloatingJawn:
             top = max(0, height - self.face_h - 90)
         else:
             left, top = saved, saved_top
-        over = self._frame_over()
-        left = max(-over["left"], min(left, max(0, width - self.face_w + over["right"])))
-        top = max(-over["top"], min(top, max(0, height - self.face_h + over["bottom"])))
         try:
             # Layouts are remembered as the face on the glass, so a bubble on
             # the left does not shift where he is restored to.
             alloc = self.portrait.get_allocation()
-            left, top = int(left - alloc.x), int(top - alloc.y)
+            ax, ay = alloc.x, alloc.y
+        except Exception:
+            ax, ay = 0, 0
+        left, top = placement.origin_for_spot(
+            left, top, ax, ay, width, height,
+            self.face_w, self.face_h, over=self._frame_over())
+        self.window.move(left, top)
+
+    def _hide_window(self):
+        """Hide the window, remembering where his face stood on the glass.
+
+        Adaptive hides him on every switch to the page; a withdrawn
+        notification window is placed anew by the window manager when it is
+        mapped, so the spot has to come from before the hide.
+        """
+        pos = self._face_screen_pos()
+        if pos is not None:
+            self.face_pos = (int(round(pos[0])), int(round(pos[1])))
+        try:
+            self.window.hide()
         except Exception:
             pass
-        self.window.move(left, top)
+
+    def _show_window(self):
+        """Show the window back at the spot it was hiding in.
+
+        The move is repeated on the next idle: the window manager places a
+        newly mapped window on its own, and that placement lands after this
+        callback.
+        """
+        try:
+            self.window.show()
+        except Exception:
+            return
+        self._restore_window_pos()
+        GLib.idle_add(self._restore_window_pos)
+        # A window manager may place the withdrawn window after the map event
+        # has been handled; one late move settles that placement too.
+        GLib.timeout_add(150, self._restore_window_pos)
+
+    def _restore_window_pos(self):
+        pos = self.face_pos
+        if (pos is None or self.drag or not self.window
+                or not self.window.get_visible()):
+            return False
+        try:
+            screen = self.window.get_screen()
+            alloc = self.portrait.get_allocation()
+            left, top = placement.origin_for_spot(
+                pos[0], pos[1], alloc.x, alloc.y,
+                screen.get_width(), screen.get_height(),
+                self.face_w, self.face_h, over=self._frame_over())
+            self.window.move(left, top)
+        except Exception:
+            pass
+        return False
 
     def _load_face_async(self, character=""):
         character = str(character or "")
@@ -1846,21 +1897,15 @@ class FloatingJawn:
         if box is None:
             return
         self.show_bubble("Looking\u2026", seconds=30)
-        try:
-            self.window.hide()
-        except Exception:
-            pass
+        self._hide_window()
         threading.Thread(target=self._circle_look_thread,
                          args=(box, list(state.get("points") or []),
                                state.get("shape") or circle_classify(state.get("points"))),
                          daemon=True).start()
 
     def _circle_reshow(self):
-        try:
-            if self.window and not self.stop_event.is_set():
-                self.window.show()
-        except Exception:
-            pass
+        if self.window and not self.stop_event.is_set():
+            self._show_window()
         return False
 
     def _circle_look_thread(self, box, points=None, shape=None):
@@ -3516,11 +3561,11 @@ class FloatingJawn:
                 self.adaptive_hidden = False
                 self._stop_glide()
                 self._hide_bubble()
-                self.window.hide()
+                self._hide_window()
             return True
         if self.fullscreen_hidden:
             self.fullscreen_hidden = False
-            self.window.show()
+            self._show_window()
         # Adaptive: the page face owns the glass while its window is in front.
         adaptive_hidden = self.surface == "adaptive" and self._layout_focused()
         if adaptive_hidden:
@@ -3528,11 +3573,15 @@ class FloatingJawn:
                 self.adaptive_hidden = True
                 self._stop_glide()
                 self._hide_bubble()
-                self.window.hide()
+                self._hide_window()
             return True
         if self.adaptive_hidden:
             self.adaptive_hidden = False
-            self.window.show()
+            self._show_window()
+            # The window manager places the re-mapped window on its own; the
+            # restore lands on the next idle, so let avoid step on the tick
+            # after that instead of reading the wrong spot as where he stands.
+            return True
         geometry = self._layout_geometry()
         if geometry is None:
             return True
