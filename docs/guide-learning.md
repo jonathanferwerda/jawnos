@@ -219,10 +219,11 @@ write that was staged anyway (`waived_but_staged`).
 
 ## When the Guide needs a tool
 
-The tool-request loop is not a learning loop; it is a request a person approves.
-Learning here reads the turn ledger and changes the prompt; a request that needs
-**code** cannot be taught, so it goes through the repo instead, and the Guide
-only starts it:
+The tool-request loop is not a learning loop; a no-code request the Guide files
+activates automatically, while a patch is a request a person approves. Learning
+here reads the turn ledger and changes the prompt; a request that needs **code**
+cannot be taught, so it goes through the repo instead, and the Guide only starts
+it:
 
 - **The Guide asks how first.** `consult_coding` is the fallback before a patch:
   when the Guide does not know how the house does something, it asks the Coding
@@ -232,11 +233,13 @@ only starts it:
   control/anchor or the code location. It writes nothing, files no row and
   refuses a batch that contains a write. The Guide then uses a control on the
   screen (a page action or a gesture) or, only when the answer shows the code
-  must change, files a patch. It is offered on the screen, not the watch.
+  must change, files a patch. It is offered to the Guide, its associate and the
+  voice, filtered by the device's Voice controls.
 - **The Guide asks.** Asked for an ability it does not have, the Guide files a
-  **proposal** - the words the person used, the app, the expected effect, the
-  parameters and why - and says it has asked the Coding agent. It never claims
-  the ability exists and never runs the request itself.
+  request - the words the person used, the app, the expected effect, the
+  parameters and why. A binding or a compiled no-code jawncode definition is
+  activated automatically; a patch is filed as a proposal the Coding agent
+  builds. It never claims a patch or ability exists before the result says so.
 - **A plan is data, not code.** When the gap is only a phrasing over known
   tables, columns and the read-only money action - a correction such as "no, I
   meant in the last year" - the Guide proposes a **plan rule**
@@ -260,11 +263,12 @@ only starts it:
   pulls it on the next sync; a binding - only words tied to an action the house
   already declares - is saved as house data with no restart.
 
-Nothing runs before both presses. The Guide and the Coding agent can take a
-proposal only as far as *tested*; neither can approve or merge. Code is never run
-from the table: a binding is read through a closed vocabulary, and a patch is
-inert text until the normal verified apply writes it. The contract and the guards
-are `docs/agent-tools.md`.
+A binding or validated no-code definition requested by the Guide activates at
+once; a patch runs nothing before both presses. The Guide and the Coding agent
+can take a patch only as far as *tested*; neither can approve or merge a patch.
+Code is never run from the table: a binding is read through a closed vocabulary,
+and a patch is inert text until the normal verified apply writes it. The
+contract and the guards are `docs/agent-tools.md`.
 
 ## Gestures: a control the Guide remembers
 

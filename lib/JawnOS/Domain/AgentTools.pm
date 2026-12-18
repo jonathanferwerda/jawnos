@@ -2927,12 +2927,20 @@ sub agent_tool_merge {
 	return { ok => 0, error => 'disabled' } if defined $off && $off eq 'on';
 	my $kind = $row->{'kind'} // '';
 	my $status = $row->{'status'} // '';
+	# A no-code ability the Guide requested (a binding or a compiled jawncode
+	# definition) is safe to activate without a second press: it is closed data,
+	# validated at creation, and the request_tool path passes auto => 1. A person
+	# proposal, a patch, a gesture or a plan still needs the approval step.
+	my $auto_no_code = $opts->{'auto'}
+		&& ($kind eq 'binding' || $kind eq 'definition')
+		&& ($row->{'requested_by'} // '') eq 'guide'
+		&& $status eq 'proposed' ? 1 : 0;
 	my $now = &subs::rightNow();
 	my $version = eval { &subs::jawn_version() } // '';
 	if ($kind eq 'binding') {
-		# A binding has no build or test step, but it still takes two presses:
-		# a person approves it from proposed, then merges it.
-		return { ok => 0, error => 'bad_status' } unless $status eq 'approved';
+		# A binding has no build or test step. A person approves it first; a
+		# Guide request_tool no-code binding is activated automatically.
+		return { ok => 0, error => 'bad_status' } unless $status eq 'approved' || $auto_no_code;
 		my $spec = $row->{'spec'};
 		return { ok => 0, error => 'spec_missing' } unless ref $spec eq 'HASH';
 		my $hash = &agent_tool_hash($spec);
@@ -2996,10 +3004,12 @@ sub agent_tool_merge {
 		return { ok => 1, version => $version, device => 'all' };
 	}
 	if ($kind eq 'definition') {
-		# Like a binding, a definition is data and takes two presses. Its own
-		# setting keeps it out of agent_bindings (the executor must not mistake it
-		# for a closed binding); it is a compact manifest now, not a bundle copy.
-		return { ok => 0, error => 'bad_status' } unless $status eq 'approved';
+		# Like a binding, a definition is data and takes two presses unless it
+		# is a Guide request_tool no-code definition, which activates automatically.
+		# Its own setting keeps it out of agent_bindings (the executor must not
+		# mistake it for a closed binding); it is a compact manifest now, not a
+		# bundle copy.
+		return { ok => 0, error => 'bad_status' } unless $status eq 'approved' || $auto_no_code;
 		my $spec = $row->{'spec'};
 		return { ok => 0, error => 'spec_missing' }
 			unless ref $spec eq 'HASH' && ref $spec->{'compiled'} eq 'HASH';

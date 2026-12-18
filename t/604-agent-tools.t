@@ -460,6 +460,22 @@ sub fake_rows {
 	ok( scalar( grep { ($_->{'name'} // '') eq 'volume_down' } @{$active} ), 'the active bindings carry the merged spec' );
 	is( $active->[-1]->{'name'}, 'volume_down', 'the canonical spec was appended' );
 
+	# A Guide-requested no-code binding activates automatically; a person-made
+	# one still needs approval even when auto is passed.
+	my $auto = subs::agent_tool_create({
+		requested_by => 'guide', kind => 'binding',
+		spec => { name => 'auto_binding', words => 'auto', primitive => 'say', params => { text => 'auto' } },
+	});
+	my $auto_merge = subs::agent_tool_merge($auto->{'uuid'}, { auto => 1 });
+	ok( $auto_merge->{'ok'}, 'a Guide no-code binding activates automatically' );
+	is( subs::agent_tool_get($auto->{'uuid'})->{'status'}, 'merged', 'and its row is merged' );
+	my $person = subs::agent_tool_create({
+		requested_by => 'person', kind => 'binding',
+		spec => { name => 'person_binding', words => 'mine', primitive => 'say', params => { text => 'mine' } },
+	});
+	my $person_early = subs::agent_tool_merge($person->{'uuid'}, { auto => 1 });
+	is( $person_early->{'error'}, 'bad_status', 'a person-made binding still waits for approval' );
+
 	my $off_merge = subs::agent_tool_create({
 		requested_by => 'guide', kind => 'binding',
 		spec => { name => 'off_binding', words => 'off', primitive => 'say', params => { text => 'off' } },

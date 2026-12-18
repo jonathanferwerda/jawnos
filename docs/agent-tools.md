@@ -35,8 +35,8 @@ when the Guide asks on a device running this code.
 
 | Kind | Stored as | Runs when | Scope |
 |---|---|---|---|
-| `binding` | closed JSON: one allowed primitive, or `app` + `do`, with declared args | a person approves; synced | house, or one device |
-| `definition` | the jawncode source plus its canonical compiled bundle and hash | a person approves and merges; synced as data, not run yet | house |
+| `binding` | closed JSON: one allowed primitive, or `app` + `do`, with declared args | a person approves, or a Guide no-code binding activates automatically; synced | house, or one device |
+| `definition` | the jawncode source plus its canonical compiled bundle and hash | a person approves and merges, or a Guide-requested compiled definition activates automatically; synced as data, not run yet | house |
 | `gesture` | closed JSON: one page action (`press`, `click`, `key`, `fill`, `type`, `select`, `focus`, `hover`, `scroll`), or an ordered `steps` list of 1..20 of them, with target, key/mods, scope, value, optional `slots` and expected state | a person approves, then merges; synced | house; runs on the screen it names, and a scoped turn lists only that app's gestures |
 | `plan` | closed JSON: a phrase `pattern`, a typed `data` plan or read-only `action`, a `format` and 1..5 examples | a person approves, then merges; synced | house; the planner reads it as the live rule list |
 | `patch` | whole files + a test, like `staged_fixes.files` | a person merges on a repo machine | trunk, then every device pulls |
@@ -104,9 +104,11 @@ rejected     -> terminal
   panel is the only caller of these routes.
 - A merged row is immutable (except a person's disable flag for bindings,
   definitions, gestures and plans).
-- A binding, definition, gesture or plan has no build or test step, but it still
-  takes two presses: a person approves it from `proposed`, then merges it. A
-  patch must reach `approved` through built and tested first.
+- A binding, definition, gesture or plan has no build or test step. A person
+  approves it from `proposed`, then merges it; a Guide-requested binding or
+  compiled definition is activated directly with `agent_tool_merge`'s
+  `auto => 1` (only for `requested_by => 'guide'` and `proposed`). A patch must
+  reach `approved` through built and tested first.
 
 ## Domain API (`lib/JawnOS/Domain/AgentTools.pm`, package `subs`)
 
@@ -543,10 +545,13 @@ proposed gesture row a `request_tool` gesture would.
 - Add a `request_tool` tool to `@gb::guide_tools` (`perl/gb/03_engines_and_tools.pl`)
   with args `words`, `app`, `effect`, `params`, `source`, `why`. It is a write.
 - Resolve it in `Manager::guide_verb_execute` (`lib/JawnOS/Manager/Part29.pm`):
-  call `subs::agent_tool_create({ requested_by => 'guide', ... })`; answer
+  call `subs::agent_tool_create({ requested_by => 'guide', ... })`. A binding or
+  compiled no-code definition is activated automatically (`agent_tool_merge`
+  with `auto => 1`) and the answer says it is active; a gesture or plan still
+  waits for approval. A patch answers
   "I tried a jawncode capability first, but it needs code the language does not
   have, so I asked the Coding agent to build it; it will be tested and shown to
-  you before anything changes." Never claim the ability exists.
+  you before anything changes." Never claim a patch or ability exists.
 - Add `request_tool` to the write-verb map in
   `lib/JawnOS/Controller/manager_help.pm` and a rule in `help::actions_prompt`
   (`perl/help.pl`): when a request names an ability the Guide does not have, ask
@@ -562,8 +567,11 @@ proposed gesture row a `request_tool` gesture would.
   `agent_tool_definition_validate` compiles it. A compiled candidate is a
   **definition** proposal; one that does not compile falls back to the patch path
   unchanged. A patch is also requested when the Guide says `kind=patch`. A
-  binding or definition needs no build and no connected machine; a person still
-  approves and merges it, and the answer never claims the ability exists.
+  binding or definition needs no build and no connected machine. A Guide
+  `request_tool` binding/definition is activated at once through
+  `agent_tool_merge($uuid, { auto => 1 })`, which accepts only a `guide`-requested
+  proposed binding or definition; a person-created proposal, a gesture, a plan
+  and every patch still wait for approval.
   The `request_tool` tool declares a `source` argument and names jawncode in its
   description, so the Guide can pass a multi-term form; a form that does not
   compile still falls back to the app/do, live-tool or patch path.

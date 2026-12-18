@@ -45,7 +45,8 @@ ok($tool->{'args'}{'why'}, 'it takes why');
 like($tool->{'desc'} // '', qr/Coding agent/i, 'its description names the Coding agent');
 like($tool->{'desc'} // '', qr/jawncode/i, 'and names jawncode');
 like($tool->{'desc'} // '', qr/only after the person agrees/i, 'and waits for agreement');
-like($tool->{'desc'} // '', qr/never grants the ability itself/i, 'and never grants the ability');
+like($tool->{'desc'} // '', qr/activated at once/i, 'and says a binding or no-code definition activates at once');
+like($tool->{'desc'} // '', qr/only proposed for approval/i, 'while a gesture or patch waits for approval');
 
 # ------------------------------------------------------------ the prompt rule
 my $prompt = help::actions_prompt(undef, 0, '');
@@ -66,7 +67,8 @@ my $contract = help::guide_contract_prompt('guide', '', 'principal', '', 0);
 like($contract, qr/FALLBACK VERBS/, 'the default contract prompt carries the escalation block');
 like($contract, qr/"action":"request_tool"/, 'and offers request_tool for a missing ability');
 like($contract, qr/Only after they agree, use request_tool/, 'only after the person agrees');
-like($contract, qr/never grants or runs the ability itself/, 'and never claims it grants the ability');
+like($contract, qr/activates at once/, 'and says a binding or no-code definition activates at once');
+like($contract, qr/A patch is only a proposal/, 'while a patch is only a proposal');
 like($contract, qr/use consult_coding to ask the Coding agent/, 'and routes an unknown value to the Coding agent');
 
 # ------------------------------------------------------------ the write map
@@ -81,10 +83,16 @@ sub new { bless {}, shift }
 package main;
 
 my @created;
+my @merged;
 local *subs::agent_tool_create = sub {
 	my ($req) = @_;
 	push @created, { %{ $req || {} } };
 	return { ok => 1, uuid => 'tool-1' };
+};
+local *subs::agent_tool_merge = sub {
+	my ($uuid, $opts) = @_;
+	push @merged, [ $uuid, $opts ];
+	return { ok => 1 };
 };
 
 {
@@ -113,12 +121,14 @@ local *subs::agent_tool_create = sub {
 	like($out, qr/nothing has changed/i, 'and that nothing has changed');
 	unlike($out, qr/it is done|now works|has been added|is live/i,
 		'and never claims the ability exists');
+	is(scalar @merged, 0, 'a patch is not auto-merged');
 }
 
 # A declared app action is the smallest change: the Guide asks for a binding,
 # not a patch, and names the action's own do and its declared argument.
 {
 	@created = ();
+	@merged = ();
 	my $out = Manager::guide_verb_execute(FakeGuideController->new, {
 		action => 'request_tool',
 		words  => 'turn up the volume to 25%',
@@ -137,17 +147,23 @@ local *subs::agent_tool_create = sub {
 	is($spec->{'args'}{'volume'}, '25', 'the declared argument rides in args');
 	ok(!exists $spec->{'args'}{'do'}, 'do is not repeated as an argument');
 	is($req->{'name'}, 'sound_set_target', 'the row is named for the action');
-	like($out, qr/nothing has changed/i, 'and nothing has changed yet');
+	is(scalar @created, 1, 'one request');
+	is(scalar @merged, 1, 'and the binding is activated automatically');
+	is($merged[0][0], 'tool-1', 'by its row uuid');
+	is($merged[0][1]{'auto'}, 1, 'with the auto flag');
+	like($out, qr/active now/i, 'and the answer says it is active');
 }
 
 {
 	@created = ();
+	@merged = ();
 	my $out = Manager::guide_verb_execute(FakeGuideController->new, {
 		action => 'request_tool', kind => 'binding',
 		words => 'turn down the volume', effect => 'lower the volume',
 	});
 	is($created[0]{'kind'}, 'binding', 'an explicit kind is kept');
-	like($out, qr/nothing has changed/i, 'a binding request also changes nothing yet');
+	is(scalar @merged, 1, 'an explicit binding is activated automatically');
+	like($out, qr/active now/i, 'and the answer says it is active');
 }
 
 {

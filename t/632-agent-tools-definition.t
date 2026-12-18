@@ -307,10 +307,12 @@ sub fake_rows {
 	my ($defrow) = grep { ($_->{'name'} // '') eq 'sound_nudge2' } @{ $TABLES{'agent_tools'} || [] };
 	ok($defrow, 'a compilable source is stored as a definition');
 	is($defrow->{'kind'}, 'definition', 'the row kind is definition');
+	is($defrow->{'status'}, 'merged', 'a Guide no-code definition is activated automatically');
 	like($out, qr/jawncode capability definition/i, 'the answer names a jawncode definition');
-	like($out, qr/nothing has changed/i, 'and says nothing changed');
-	unlike($out, qr/it is done|now works|has been added|is live/i,
-		'and never claims the ability exists');
+	like($out, qr/active now/i, 'and says it is active');
+	my ($active_def) = grep { ($_->{'name'} // '') eq 'sound_nudge2' }
+		@{ subs::agent_tool_active_definitions() };
+	ok($active_def, 'and the active definitions carry it');
 
 	my $out2 = Manager::guide_verb_execute(FakeGuideController->new, {
 		action => 'request_tool', words => 'do a new thing',
@@ -330,6 +332,8 @@ sub fake_rows {
 	my ($bindrow) = grep { ($_->{'name'} // '') eq 'sound_set_target' } @{ $TABLES{'agent_tools'} || [] };
 	ok($bindrow, 'a declared app action stays on the binding path');
 	is($bindrow->{'kind'}, 'binding', 'and its kind is binding');
+	is($bindrow->{'status'}, 'merged', 'a Guide binding is activated automatically');
+	like($out3, qr/active now/i, 'and the answer says it is active');
 
 	my $out4 = Manager::guide_verb_execute(FakeGuideController->new, {
 		action => 'request_tool', words => 'find my keys',
@@ -338,6 +342,7 @@ sub fake_rows {
 	my ($findrow) = grep { ($_->{'name'} // '') eq 'find_my_keys' } @{ $TABLES{'agent_tools'} || [] };
 	ok($findrow, 'a request naming a live tool becomes a definition');
 	is($findrow->{'kind'}, 'definition', 'without the Guide writing a source');
+	is($findrow->{'status'}, 'merged', 'and a no-code definition activates automatically');
 	like($out4, qr/definition/i, 'the answer names the definition');
 
 	# ---- macro instantiation and the new-macro gate ----------------------
@@ -370,6 +375,7 @@ sub fake_rows {
 	my ($macrow) = grep { ($_->{'name'} // '') eq 'mute_now' } @{ $TABLES{'agent_tools'} || [] };
 	ok($macrow, 'request_tool stores an instantiation as a definition');
 	is($macrow->{'kind'}, 'definition', 'and its kind is definition');
+	is($macrow->{'status'}, 'merged', 'and the compiled macro definition is active');
 	like($out5, qr/jawncode capability definition/i, 'the answer names the definition');
 }
 

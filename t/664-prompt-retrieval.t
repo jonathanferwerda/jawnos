@@ -4,7 +4,7 @@
 #           hands actions_prompt only the ones that carry it, plus the verbs
 #           every turn needs; a question with no content, or none that score,
 #           keeps the full prompt, page rides only when the turn has a page, a
-#           voice turn never sees consult_coding, and a read-only question does
+#           voice turn shares consult_coding, and a read-only question does
 #           not carry a write tool it did not name. A bounded process cache
 #           answers a repeated question. guide_turn_action_fast still needs the
 #           learned score and margin, and now takes safe defaults for records,
@@ -45,11 +45,11 @@ cmp_ok(length($narrow), '<', length($full) * 0.8, 'and materially so');
 like($narrow, qr/"action":"money"/, 'the scoped prompt offers money');
 unlike($narrow, qr/"action":"weather"/, 'and does not offer weather');
 
-# A voice turn keeps the always-on verbs but never consult_coding.
+# A voice turn keeps the always-on verbs, including the Coding consult.
 my $voice = help::prompt_tool_set('how much cash do i have', 'voice', '');
 ok($voice, 'a voice question still narrows');
 ok($voice->{'program'}, 'voice keeps program');
-ok(!$voice->{'consult_coding'}, 'voice never sees consult_coding');
+ok($voice->{'consult_coding'}, 'voice shares consult_coding too');
 
 # Music selects the media verb, not the ledger.
 my $music = help::prompt_tool_set('play music', 'guide', '');

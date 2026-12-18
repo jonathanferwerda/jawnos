@@ -199,10 +199,12 @@ compact `FALLBACK VERBS` block when the live registry and the device's Voice
 controls allow it: `capabilities` looks up a declared action, binding or learned
 verb before the Guide says it cannot; `consult_coding` asks the Coding agent
 (read-only) for the value, control or code location; and `request_tool` files a
-binding or no-code jawncode definition proposal, or a patch the Coding agent
-builds, only after the person agrees. The fallback block and rules are on the
-typed Guide, its associate and the voice; `request_tool` still only proposes and
-never runs the ability itself.
+binding or no-code jawncode definition, or a patch the Coding agent builds, only
+after the person agrees. A binding or validated no-code definition from the Guide
+is activated automatically; a patch, gesture or plan is still only a proposal.
+The fallback block and rules are on the typed Guide, its associate and the
+voice. The data catalog in the contract prompt is appended only when the turn's
+words are analytical (`_prompt_analytical`), so ordinary turns stay shorter.
 
 Everything else the executor still accepts is the old surface kept for stored
 actions, programs, bindings, gestures, learned verbs and the voice and peer

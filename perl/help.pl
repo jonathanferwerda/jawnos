@@ -7865,9 +7865,9 @@ my %CONTRACT_FALLBACK_STATIC = (
 	capabilities => [ '{"action":"capabilities","query":"turn down the volume"}',
 		'look up a declared action, binding or learned verb before saying you cannot; read-only' ],
 	consult_coding => [ '{"action":"consult_coding","question":"how does the music seek control work?"}',
-		'ask the Coding agent how the house does it; read-only; returns the value, control or code location' ],
+		'ask the Coding agent; read-only; returns the value, control or code location' ],
 	request_tool => [ '{"action":"request_tool","words":"...","app":"...","effect":"..."}',
-		'after the person agrees, ask for a missing ability: a binding or no-code definition, else a Coding-agent patch' ],
+		'after the person agrees, add a binding or no-code definition (active at once), else a Coding-agent patch' ],
 );
 
 sub guide_contract_prompt {
@@ -8053,21 +8053,29 @@ TXT
 		: "- The record verbs create, update, delete, undo, promote and discard are about an appointment only. To delete a note, a photo or anything else, use act with that app's own action - notes/delete is a note delete, never {\"verb\":\"delete\"}.\n"
 			. "- create, update and delete only stage a proposal: tell the person what you staged and ask them to confirm. promote saves the staged appointment and discard drops it; never say an appointment is saved before promote returns. update and delete name the appointment by app; delete also takes which (upcoming or last) or when. undo reverses your last appointment change.\n";
 	if (!$voice_filter || $can->('data')) {
-		my $fq = 'subs::' . 'data_query_prompt_facts';
-		my $data_facts = eval { no strict 'refs'; &{$fq}() };
-		$data_facts = '' unless defined $data_facts && !ref $data_facts && length "$data_facts";
-		$data_facts = 'count/sum/avg/min/max over a real table, with filters, group, range, order and limit'
-			unless length $data_facts;
-		$rules .= "- For a counted, grouped, averaged or time-ranged question about the person's own records, use the read table/metric shape with a real table and metric. Never invent a table or column - the catalog is the authority: $data_facts\n";
+		# The full catalog is ~2 KB; send it only when the question can actually
+		# need a table read, keeping ordinary turns shorter and faster.
+		my $want_facts = defined $match_text && length $match_text && _prompt_analytical($match_text);
+		if ($want_facts) {
+			my $fq = 'subs::' . 'data_query_prompt_facts';
+			my $data_facts = eval { no strict 'refs'; &{$fq}() };
+			$data_facts = '' unless defined $data_facts && !ref $data_facts && length "$data_facts";
+			$data_facts = 'count/sum/avg/min/max over a real table, with filters, group, range, order and limit'
+				unless length $data_facts;
+			$rules .= "- For a counted, grouped, averaged or time-ranged question about the person's own records, use the read table/metric shape with a real table and metric. Never invent a table or column - the catalog is the authority: $data_facts\n";
+		}
+		else {
+			$rules .= "- For a counted, grouped, averaged or time-ranged question about the person's own records, use the read table/metric shape with a real table and metric; never invent a table or column.\n";
+		}
 	}
 	if ($fallback_ok{'capabilities'}) {
-		$rules .= "- Before saying you cannot do something or do not know an ability, use capabilities with the person's own object words to look up a declared action, binding or learned verb. capabilities is a lookup for choosing an action, never the answer - never read its list back. If it lists an action, run it with read or act; if it lists a binding, call that binding by name.\n";
+		$rules .= "- Use capabilities with the person's object words before saying you cannot; capabilities is a lookup for choosing an action, never the answer. If it lists an action, run it; if a binding, call it by name.\n";
 	}
 	if ($fallback_ok{'consult_coding'}) {
-		$rules .= "- If no listed verb or app action can answer or do the request and you do not know the value, route or control, use consult_coding to ask the Coding agent how the house does it. It is read-only and returns the value, control, file, route or function; it never writes.\n";
+		$rules .= "- If no listed verb or action can answer or do the request and you do not know the value, route or control, use consult_coding to ask the Coding agent; it is read-only and returns the value, control or code location.\n";
 	}
 	if ($fallback_ok{'request_tool'}) {
-		$rules .= "- When the person asks for an ability none of the listed actions can do, say plainly that you cannot do it yet and offer to add it. Only after they agree, use request_tool: give the person's words, app, effect and why, and prefer a jawncode \"source\" (the compiler makes a no-code definition when it compiles, otherwise a patch the Coding agent builds) or a binding for a declared app action. It files a proposal for approval; it never grants or runs the ability itself.\n";
+		$rules .= "- For a missing ability, say you cannot do it yet and offer to add it. Only after they agree, use request_tool: give the person's words, app, effect and why, and prefer a jawncode \"source\" (a binding or valid definition activates at once; otherwise a patch the Coding agent builds) or a binding for a declared app action. A patch is only a proposal; never claim the ability exists before the result says so.\n";
 	}
 	$rules .= "- Only the verbs and shapes listed above exist on this turn; ignore any rule that names a verb or shape that is not listed.\n"
 		if $voice_filter;
@@ -8082,7 +8090,7 @@ TXT
 			push @extra, '  ' . $ex . $gap . $desc;
 		}
 		if (@extra) {
-			$fallback_block = "FALLBACK VERBS - legacy action objects for a missing ability or value; use these exact shapes (an \"action\" field, not \"verb\"):\n"
+			$fallback_block = "FALLBACK VERBS - use these exact shapes for a missing ability or value (an \"action\" field, not \"verb\"):\n"
 				. join("\n", @extra) . "\n";
 		}
 	}
@@ -8385,8 +8393,9 @@ $consult_rule
   define-capability form in "source": the compiler decides whether it is a
   definition or a patch, and a definition needs no build. Ask for
   "kind":"patch" only when no source compiles; the Coding agent then builds and
-  tests it. It only creates a proposal that is shown to them before anything
-  changes - never claim the ability exists or that it is done.
+  tests it. A binding or valid definition activates at once; a patch is only a
+  proposal shown to them before anything changes - never claim the ability exists
+  before the result says so or that it is done.
 $macro_rule
 - When an APP ACTIONS block lists an action that does what they asked, ask for a
   binding rather than a patch: use request_tool with "kind":"binding", that "app",

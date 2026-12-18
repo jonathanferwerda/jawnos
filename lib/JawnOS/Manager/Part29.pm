@@ -1764,10 +1764,20 @@ sub guide_verb_execute($c, $action, $opts = undef) {
 		my $r = eval { &subs::agent_tool_create(\%req) };
 		return 'I could not file that request; nothing has changed.'
 			unless ref $r eq 'HASH' && $r->{'ok'};
-		return 'I wrote that as a jawncode capability definition for you to approve; nothing has changed yet - it waits for your approval in Configure.'
-			if $kind eq 'definition';
-		return 'I filed that as a binding for you to approve; nothing has changed yet - it waits for your approval in Configure.'
-			if $kind eq 'binding';
+		if ($kind eq 'definition' || $kind eq 'binding') {
+			# A binding or a compiled jawncode definition is closed data: activate
+			# it at once instead of waiting for a person's approval press.
+			my $merged = eval { &subs::agent_tool_merge($r->{'uuid'}, { auto => 1 }) } || {};
+			if (ref $merged eq 'HASH' && $merged->{'ok'}) {
+				return 'I added that as a jawncode capability definition; it is active now.'
+					if $kind eq 'definition';
+				return 'I added that as a binding; it is active now.';
+			}
+			my $why = ref $merged eq 'HASH' ? ($merged->{'error'} // 'unknown') : 'unknown';
+			return "I wrote that as a jawncode capability definition but could not activate it ($why); nothing has changed yet."
+				if $kind eq 'definition';
+			return "I filed that as a binding but could not activate it ($why); nothing has changed yet.";
+		}
 		return 'I tried a jawncode capability first, but it needs code the language does not have, so I asked the Coding agent to build it; nothing has changed yet - it will be tested and shown to you before anything does.';
 	}
 	my $is_binding = 0;

@@ -796,8 +796,8 @@ that decides `binding` vs `patch`:
 1. The Guide proposes a `define-capability` form (or a `program`).
 2. The compiler expands it. If every term is an allowed primitive for the
    declared surface, the compiled record is a **definition-class** proposal (a
-   declared app action with no source is the special `binding` case): a person
-   approves it, no Coding agent, no repo.
+   declared app action with no source is the special `binding` case): a Guide
+   request activates it automatically, no Coding agent, no repo.
 3. If it needs a primitive the executor does not have, it is a **patch-class**
    proposal: today's `request_tool` path.
 
@@ -805,8 +805,9 @@ that decides `binding` vs `patch`:
 
 The `definition` kind now carries steps 1-2: `request_tool` builds a candidate
 source (or takes the Guide's own `source` argument), `agent_tool_definition_validate`
-compiles and checks it, and a person approves and merges it into
-`__president/agent_definitions`. A merged definition is listed only on the
+compiles and checks it, and a Guide-requested definition activates into
+`__president/agent_definitions` automatically (a person-written or person-
+proposed one still waits for approve and merge). A merged definition is listed only on the
 surfaces it declares, and its executor is landed: `guide_verb_execute`
 recompiles the source, refuses drift, binds the model's args to the definition's
 slots, maps the compiled terms to action objects, and runs them through
