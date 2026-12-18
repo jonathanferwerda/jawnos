@@ -297,6 +297,43 @@ sub say_action {
 	is($replied->[0] // '', 'Timer started.', 'and the executor speech is spoken');
 }
 
+# A turn the typed Guide settles with its deterministic intent chain runs the same
+# way by voice: the panel's plan reaches the executor and no model is called.
+{
+	my $executed;
+	local *Manager::app_action_execute = sub {
+		my ($c, $action, $opts) = @_;
+		$executed = $action;
+		return { ok => 1, speech => 'Playing.' };
+	};
+	local *subs::evaluation_model_call_role = sub { die 'the model must not be called for a deterministic plan' };
+	local *subs::evaluation_model_call_with_fallback = sub { die 'the model must not be called for a deterministic plan' };
+	local *subs::voice_funnel_scope = sub { return { ok => 0 } };
+	my $out = &subs::voice_brain('start music', { chip_id => 'watch-test', ts => 1766000000000 });
+	ok($out && $out->{'handled'}, 'a deterministic panel intent is claimed by the voice');
+	is($out->{'action'}, 'app', 'as the app action the panel planned');
+	is($executed->{'app'} // '', 'music', 'with the panel\'s app');
+	is($executed->{'do'} // '', 'transport', 'and its do');
+	is($executed->{'params'}{'action'} // '', 'play', 'and its params');
+}
+
+# A typed data read normalizes to the data action and runs the shared engine.
+{
+	my $got;
+	local *subs::data_action_execute = sub {
+		my ($action, %opts) = @_;
+		$got = $action;
+		return { ok => 1, observation => 'Read the appointments table: 1 row. count 1', outcome => 'ran', terminal => 1 };
+	};
+	my ($out, $replied) = say_action('{"verb":"read","table":"appointments","metric":"count"}');
+	ok($out && $out->{'handled'}, 'a contract data read is handled by the voice');
+	is($out->{'action'}, 'data', 'as the data action');
+	is($got->{'action'} // '', 'data', 'the shared engine receives the action');
+	is($got->{'table'} // '', 'appointments', 'with the table');
+	is($got->{'metric'} // '', 'count', 'and the metric');
+	like($replied->[0] // '', qr/Read the appointments table/, 'and the observation is spoken');
+}
+
 # The spoken model call carries a short timeout so a stalled provider falls back.
 {
 	my $ai = do {

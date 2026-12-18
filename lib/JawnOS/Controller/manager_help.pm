@@ -1340,31 +1340,7 @@ sub action_34818 {
 		}
 		my $intent = $delayed_answer
 			|| $ledger
-			|| &help::bill_intent_plan($question)
-			|| &help::market_intent_plan($question)
-			|| &help::store_intent_plan($question)
-			|| &help::office_intent_plan($question)
-			|| &help::mail_intent_plan($question)
-			|| &help::mail_intent_plan($question)
-			|| &help::media_intent_plan($question, app => $window_app)
-			|| &help::music_intent_plan($question)
-			|| &help::people_intent_plan($question)
-			|| &help::travel_intent_plan($question)
-			|| &help::studio_intent_plan($question)
-			|| &help::synth_intent_plan($question)
-			|| &help::phone_intent_plan($question)
-			|| &help::chat_intent_plan($question)
-			|| &help::embedded_intent_plan($question)
-			|| &help::network_intent_plan($question)
-			|| &help::sound_intent_plan($question)
-			|| &help::notifications_intent_plan($question)
-			|| &help::clock_intent_plan($question)
-			|| &help::stage_intent_plan($question)
-			|| &help::ide_intent_plan($question)
-			|| &help::power_intent_plan($question)
-			|| &help::delayed_intent_plan($question)
-			|| &help::start_intent_plan($question)
-			|| &help::quick_reply_plan($question);
+			|| &help::guide_intent_plan($question, app => $window_app);
 		if (ref $intent eq 'HASH' && length($intent->{'action'} // '')
 			&& $allowed->{ $intent->{'action'} }) {
 			my %out = %{$intent};

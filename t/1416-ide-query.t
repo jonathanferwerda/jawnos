@@ -246,7 +246,9 @@ sub qa {
 	my $controller = read_file('lib/JawnOS/Controller/manager_help.pm');
 	like($controller, qr/sub action_37753/, 'the controller carries action_37753');
 	like($controller, qr/ide_query/, 'the controller read-verb map names ide_query');
-	like($controller, qr/&help::ide_intent_plan\(\$question\)/, 'the controller intent chain asks the ide plan');
+	like($controller, qr/&help::ide_intent_plan\(\$question\)|help::guide_intent_plan\(/, 'the controller asks the shared intent chain');
+	my $help_pm = read_file('perl/help.pl');
+	like($help_pm, qr/&ide_intent_plan\(\$question\)/, 'the shared intent chain asks the ide plan');
 	my $js = read_file('public/js/manager/help.js');
 	like($js, qr/ide_query/, 'the browser branch names ide_query');
 	like($js, qr{/manager/help/ide_query}, 'the browser fetches the ide route');

@@ -308,7 +308,9 @@ like($part29, qr/synth_query => \{ path => '\/manager\/help\/synth_query'/, 'the
 like($part29, qr/guide_program_read_verb.*?synth_query/s, 'programs treat it as a read, no confirmation');
 
 my $controller_pm = read_file('lib/JawnOS/Controller/manager_help.pm');
-like($controller_pm, qr/help::synth_intent_plan/, 'the Guide screen consults synth_intent_plan');
+like($controller_pm, qr/help::guide_intent_plan\(/, 'the controller intent chain is shared');
+my $help_pm = read_file('perl/help.pl');
+like($help_pm, qr/help::synth_intent_plan|&synth_intent_plan\(\$question\)/, 'the shared intent chain consults synth_intent_plan');
 
 my $c_app = Mojolicious->new(quiet => 1);
 my @keep_tx;

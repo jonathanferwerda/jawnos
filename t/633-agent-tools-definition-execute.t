@@ -135,7 +135,7 @@ my $clock     = 1000;
 	like($prompt, qr/HOUSE MACROS/, 'the guide prompt lists the house macros');
 	like($prompt, qr/\(nudge-volume by\)/, 'with a macro call shape and parameter');
 	my $voice_prompt = help::actions_prompt(undef, 0, '', 1, 'voice');
-	unlike($voice_prompt, qr/HOUSE MACROS/, 'the wrist prompt does not carry the macro shelf');
+	like($voice_prompt, qr/HOUSE MACROS/, 'the voice prompt shares the guide macro shelf');
 	my $verbs = help::live_verb_names();
 	ok($verbs->{'mail_count'}, 'a definition is on the guide allow-list');
 	ok($verbs->{'both'}, 'a program definition is on the allow-list');
@@ -231,11 +231,11 @@ my $clock     = 1000;
 		. ' (words "guide only") (desc "guide only") (surfaces :guide)'
 		. ' (does (say "guide")))');
 	@DEFS = ($guide_only);
-	my $wrong_surface = Manager::guide_verb_execute($c,
+	my $voice_guide_only = Manager::guide_verb_execute($c,
 		{ action => 'guide_only' }, { voice => 1, voice_controls => { level => 'full', types => {} } });
-	ok(ref $wrong_surface eq 'HASH' && !$wrong_surface->{'ok'},
-		'a guide-only definition is refused on the voice surface');
-	like($wrong_surface->{'error'} // '', qr/available here/, 'and says it is not available here');
+	ok(ref $voice_guide_only eq 'HASH' && $voice_guide_only->{'ok'},
+		'a guide definition is available to the voice too');
+	like($voice_guide_only->{'speech'} // '', qr/guide/, 'and speaks its answer');
 
 	# ---- a program definition runs its steps in order --------------------
 	@DEFS = ($program_def);

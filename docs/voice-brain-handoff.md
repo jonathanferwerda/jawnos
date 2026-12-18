@@ -52,12 +52,14 @@ The fast lane (`start`/`stop <app>`) never reaches here.
   transcript stays a note.
 - **One action registry** — `help::actions_prompt($verbs, 0, $text, 1)` over the
   union of the funnel topic's hint set, `help::live_verb_names()` (every live Guide
-  verb) and `help::binding_verb_names()` (every approved binding). The topic's
+  verb, including the general `data` read and the Guide's definitions and
+  gestures) and `help::binding_verb_names()` (every approved binding). The topic's
   `voice_funnel_verbs` is a prompt hint, never a ceiling: it cannot hide a live
   verb or a binding. The device's voice controls then filter that union with
   `voice_verb_allowed`, and the app actions and capability rows with
-  `voice_action_allowed`. There is still no attached screen and no web-measure
-  executor, so `page` and `web_measure` leave every voice turn.
+  `voice_action_allowed`. A `page` action, or a learned reading returned as a page
+  gesture, is forwarded to the screen's page agent; the `web_measure` capability
+  rows have no voice executor and stay out.
 - **Name resolution** — `subs::guide_resolve_action` rewrites a clear app name to
   its canonical key; a tie becomes a spoken `ask`, never a guess.
 - **Writes** — `create` stages a proposal through
@@ -66,11 +68,15 @@ The fast lane (`start`/`stop <app>`) never reaches here.
   `appointment_writer` directly.
 - **The Guide's executor** — after its own cases, `_voice_brain_turn` calls
   `Manager::guide_verb_execute($c, $action, { voice => 1, voice_controls => $controls, ... })`
-  for any live verb or binding it does not special-case, and
-  `Manager::app_action_execute` for the `app` verb. Both re-check the device's
+  for any live verb or binding it does not special-case, `Manager::app_action_execute` for the `app` verb, and
+  `subs::data_action_execute` for the general `data` read. All three re-check the device's
   controls. A string is spoken; a hash carrying `confirm`/`staged` was already
   held through `Manager::app_action_pending_store`, so the wrist's next "yes" runs
   it exactly as a spoken app write is resumed.
+- **The panel's deterministic intents** — `help::guide_intent_plan` is shared by the
+  typed Guide and the voice, along with the data planner, birthday, speech-voice
+  and misc-setting plans, so a request the panel settles without a model is not
+  handed to the spoken model or the desktop's Guide-window fallback.
 - **The server reads** — `weather`, `history`, `person`, `place`, `media`, `note`,
   `task`, `travel`, `records` and `brief` call the same GET routes the browser uses
   (`Manager::_guide_read_route`), so the screen and the watch answer one way.

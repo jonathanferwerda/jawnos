@@ -5,8 +5,8 @@
 #           from a vars hash, let scoping and shadowing, if branches and a
 #           boolean condition, fuel/depth caps, its refusals and input cap), the
 #           fingerprint gate around a compute definition, and surface-filtered
-#           definition listing: a guide-only definition is not offered to the
-#           voice, a voice definition is, and a peer definition needs `:peer`.
+#           definition listing: the voice shares the Guide's definitions,
+#           including a guide-only one, and a peer definition needs `:peer`.
 
 use strict;
 use warnings;
@@ -309,9 +309,9 @@ my $name = sub {
 
 my $voice = $name->('voice');
 ok($voice->{'voice_note'}, 'a voice definition is listed to the voice');
-ok(!$voice->{'guide_only'}, 'a guide-only definition is not listed to the voice');
-ok(!$voice->{'peer_note'}, 'nor is a peer definition');
-ok(!$voice->{'assoc_note'}, 'nor an associate definition');
+ok($voice->{'guide_only'}, 'and so is a guide-only definition: the voice shares the Guide abilities');
+ok($voice->{'peer_note'}, 'a definition that also declares guide is listed to the voice');
+ok($voice->{'assoc_note'}, 'as is an associate definition that also declares guide');
 
 my $peer = $name->('peer');
 ok($peer->{'peer_note'}, 'a peer definition needs and has :peer');
@@ -334,20 +334,20 @@ ok($default->{'guide_only'}, 'the default surface is the guide');
 # The prompt blocks and the allow-list share the same filter.
 my $voice_lines = help::learned_tool_lines(1, 'voice');
 like($voice_lines, qr/voice_note/, 'the voice prompt lists the voice definition');
-unlike($voice_lines, qr/guide_only/, 'and not the guide-only one');
+like($voice_lines, qr/guide_only/, 'and the guide-only one too');
 ok(help::live_verb_names('voice')->{'voice_note'}, 'the voice allow-list carries it');
-ok(!help::live_verb_names('voice')->{'guide_only'}, 'and refuses the guide-only one');
+ok(help::live_verb_names('voice')->{'guide_only'}, 'and carries the guide-only one');
 ok(help::live_verb_names('guide')->{'guide_only'}, 'the guide allow-list carries its own');
 ok(help::live_verb_names('peer')->{'peer_note'}, 'the peer allow-list carries its own');
 ok(!help::live_verb_names('peer')->{'voice_note'}, 'and not the voice one');
 
 like(help::live_ability_lines('voice'), qr/voice_note/,
 	'the live abilities block is surface-filtered too');
-unlike(help::live_ability_lines('voice'), qr/guide_only/,
-	'and does not name the guide-only definition');
+like(help::live_ability_lines('voice'), qr/guide_only/,
+	'and lists the guide definition for the voice');
 
 my ($args, $desc) = help::definition_prompt_facts($guide_only, 'voice');
-is($desc, '', 'prompt facts for the wrong surface are empty');
+ok(length $desc, 'prompt facts for a guide definition are available to the voice');
 ($args, $desc) = help::definition_prompt_facts($guide_only, 'guide');
 ok(length $desc, 'and present on the definition\'s own surface');
 

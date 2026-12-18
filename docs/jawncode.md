@@ -883,7 +883,7 @@ only on the surfaces it declares.
   applies the surface and voice gates, holds a write list once, needs the
   fingerprint for compute/run-command (and evaluates compute once unlocked),
   refuses drift, and `request_tool` with a source creates a definition; the
-  guide prompt carries the HOUSE MACROS block and the wrist prompt does not.
+  guide and voice prompts share the HOUSE MACROS block.
 - `t/634-jawncode-vm.t` — `when`/`every` compile to declarative IR (including a
   program's clauses); a fixed clock checks every condition; every-day,
   every-weekday, interval and one-off next instants (including a Friday-to-Monday
@@ -895,8 +895,8 @@ only on the surfaces it declares.
   (both directions, including a skipped branch that still fails to parse),
   string concatenation, division/modulo by zero, identifier/call and type
   refusals, the input cap, the fingerprint gate around a compute definition,
-  and surface-filtered definition listing (a guide-only definition is not
-  offered to the voice; a peer definition needs `:peer`).
+  and surface-filtered definition listing (the voice shares the Guide's
+  definitions, including a guide-only one; a peer definition needs `:peer`).
 - `t/636-jawncode-tick.t` — the scheduler tick on a fixed house clock: a daily
   09:00 is local (not UTC), a due item fires once and the claim skips the next
   tick, a not-due item is skipped, a write runs with `resume`, a compute item

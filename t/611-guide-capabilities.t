@@ -233,6 +233,9 @@ my $binding = { name => 'volume_down', desc => 'lower the volume',
 	my @replied;
 	local *subs::agent_tool_active_bindings = sub { return [ $binding ] };
 	local *subs::watch_reply = sub { push @replied, $_[1]; return 1 };
+	# This case pins the binding path through the spoken model; the panel's
+	# deterministic intent chain has its own cases.
+	local *help::guide_intent_plan = sub { return undef };
 	local *subs::voice_funnel_scope = sub {
 		return { ok => 1, app => 'test', title => 'Test',
 			verbs => { map { $_ => 1 } qw/say ask done/ } };

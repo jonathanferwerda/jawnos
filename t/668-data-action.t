@@ -1,9 +1,9 @@
 # tests-for: perl/help.pl lib/JawnOS/Controller/manager_help.pm public/js/manager/help.js lib/JawnOS/Domain/DataQuery.pm
 # covers:    The Guide's general `data` action for counted, grouped and
 #           time-ranged questions. An analytical question earns the action in
-#           prompt_tool_set; a music question does not; the guide prompt carries
-#           the plan line and the "catalog is the authority" rule while a voice
-#           prompt never offers it. POST /manager/help/verb runs a data plan
+#           prompt_tool_set; a music question does not; the guide and voice
+#           prompts carry the plan line and the "catalog is the authority" rule.
+#           POST /manager/help/verb runs a data plan
 #           through subs::data_query_run and answers with a terminal observation
 #           naming the table and row count, recorded outcome verified (a
 #           terminal read is its own read-back); a failed plan is ok=0 with the
@@ -15,7 +15,9 @@
 #           counts and plain values stay raw. A bare period follow-up ("just this
 #           week's") reuses the immediately previous data turn's plan and moves
 #           only its range; after a non-data turn or a failed plan the model's
-#           plan stands. The typed engine is stubbed here.
+#           plan stands. The same formatter and plan normalizer are shared with
+#           the voice through subs::data_action_execute. The typed engine is
+#           stubbed here.
 
 use strict;
 use warnings;
@@ -304,14 +306,15 @@ sub run_data {
 		'a music set does not carry the data plan line');
 }
 
-# ---- the prompt line and rule are on guide, not voice ----------------------
+# ---- the prompt line and rule are on guide and voice ----------------------
 {
 	my $guide = help::actions_prompt(undef, 0, '', undef, 'guide');
 	like($guide, qr/"action":"data"/, 'the guide prompt carries the data plan line');
 	like($guide, qr/never invent a table or column/i, 'and says the catalog is the authority');
 
 	my $voice = help::actions_prompt(undef, 0, '', undef, 'voice');
-	unlike($voice, qr/"action":"data"/, 'the voice prompt does not offer data');
+	like($voice, qr/"action":"data"/, 'the voice prompt offers the same data read');
+	like($voice, qr/never invent a table or column/i, 'with the same catalog rule');
 }
 
 # ---- the client labels a data read ----------------------------------------
@@ -518,6 +521,29 @@ sub run_data {
 	is($plan->{'table'}, 'notes',
 		'a failed previous plan is not refined');
 	is(($plan->{'range'} || {})->{'from'}, 'model-a', 'and the model range is untouched');
+}
+
+# ---- the shared voice/Guide data executor -------------------------------
+{
+	local *subs::data_query_run = sub {
+		return { ok => 1, columns => ['count'], rows => [ { count => 2 } ],
+			row_count => 1, provenance => '' };
+	};
+	my $r = subs::data_action_execute({
+		action => 'data', table => 'appointments', metric => 'count',
+		filters => { column => 'app', op => '=', value => 'music' },
+	});
+	ok($r && $r->{'ok'}, 'the shared data executor runs a plan');
+	is($r->{'outcome'}, 'ran', 'and reports the read outcome');
+	is($r->{'terminal'}, 1, 'as a terminal read');
+	like($r->{'observation'}, qr/Read the appointments table: 1 row/, 'with the observation');
+	is(ref $r->{'plan'}{'filters'}, 'ARRAY', 'after normalizing a single filter to a list');
+
+	local *subs::data_query_run = sub { return { ok => 0, error => 'unknown column' } };
+	my $bad = subs::data_action_execute({ action => 'data', table => 'appointments', metric => 'count' });
+	ok($bad && !$bad->{'ok'}, 'a failed shared data plan is not ok');
+	is($bad->{'outcome'}, 'failed', 'and reports failed');
+	like($bad->{'error'}, qr/unknown column/, 'with the named error');
 }
 
 done_testing();

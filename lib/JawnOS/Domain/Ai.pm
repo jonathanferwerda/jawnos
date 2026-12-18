@@ -2106,7 +2106,7 @@ our %VOICE_VERB_GROUP = (
 	find => 'records', lookup => 'records', weather => 'records', history => 'records',
 	person => 'records', place => 'records', note => 'records', task => 'records',
 	measure => 'records', agenda => 'records', recall => 'records', travel => 'records',
-	media => 'records', money => 'records', records => 'records', brief => 'records', inventory_query => 'records', warehouse_query => 'records', budget_query => 'records', accounting_query => 'records', market_query => 'records', email_query => 'records', gallery_query => 'records', news_query => 'records', store_query => 'records', office_query => 'records', music_query => 'records', people_query => 'records', travel_query => 'records', appointments_query => 'records', studio_query => 'records', synth_query => 'records', phone_query => 'records', chat_query => 'records', embedded_query => 'records', folders_query => 'records', network_query => 'records', health_query => 'records', security_query => 'records', stage_query => 'records', sound_query => 'records', notifications_query => 'records', ide_query => 'records', power_query => 'records', clock_query => 'records',
+	media => 'records', money => 'records', records => 'records', data => 'records', brief => 'records', inventory_query => 'records', warehouse_query => 'records', budget_query => 'records', accounting_query => 'records', market_query => 'records', email_query => 'records', gallery_query => 'records', news_query => 'records', store_query => 'records', office_query => 'records', music_query => 'records', people_query => 'records', travel_query => 'records', appointments_query => 'records', studio_query => 'records', synth_query => 'records', phone_query => 'records', chat_query => 'records', embedded_query => 'records', folders_query => 'records', network_query => 'records', health_query => 'records', security_query => 'records', stage_query => 'records', sound_query => 'records', notifications_query => 'records', ide_query => 'records', power_query => 'records', clock_query => 'records',
 	capabilities => 'records', translate => 'records', translate_languages => 'records',
 	workspace_query => 'records',
 	create => 'records', remind => 'records', update => 'records', delete => 'records',
@@ -2136,7 +2136,7 @@ our %VOICE_VERB_GROUP = (
 
 our %VOICE_READ_VERB = map { $_ => 1 } qw(
 	find lookup weather history person place note task measure agenda recall
-	travel media money records brief capabilities translate translate_languages inventory_query warehouse_query budget_query accounting_query market_query email_query gallery_query news_query store_query office_query music_query people_query travel_query appointments_query studio_query synth_query phone_query chat_query embedded_query folders_query network_query health_query security_query sound_query notifications_query stage_query ide_query power_query clock_query workspace_query
+	travel media money records data brief capabilities translate translate_languages inventory_query warehouse_query budget_query accounting_query market_query email_query gallery_query news_query store_query office_query music_query people_query travel_query appointments_query studio_query synth_query phone_query chat_query embedded_query folders_query network_query health_query security_query sound_query notifications_query stage_query ide_query power_query clock_query workspace_query
 	jawn_house froggoli_quick shrobbes_stores pillow_rest president_record sun_day strawbeery_kitchen
 	leonard_wander appetite_wants alien_outside canary_alerts squirrelly_lost madam_quiet
 	doctor_check scarapy_route lilys_boyfriend_company disoriented_cat_gentle
@@ -2576,6 +2576,9 @@ sub voice_brain {
 					? ($app_action->{'verified'} ? 'verified' : 'unverified')
 					: 'ran')
 				: 'failed';
+		}
+		elsif (ref $result->{'data'} eq 'HASH' && length($result->{'data'}{'outcome'} // '')) {
+			$outcome = $result->{'data'}{'outcome'};
 		}
 		elsif ($ok) {
 			# No app result (undo/stop): keep the ledger's own word.
@@ -3133,17 +3136,145 @@ sub _voice_brain_turn {
 		$log->info('voice: brain asked which ledger account');
 		return { handled => 1, action => 'ask', said => $ask };
 	}
+	# The panel and the voice share one deterministic intent chain: a request the
+	# typed Guide can settle without a model (a music transport, an app write, a
+	# start, a quick reply) must not be left to the spoken model or the desktop's
+	# panel fallback. The device's Voice controls are still the only ceiling.
+	my $det_plan;
+	my $det_source = '';
+	unless (ref $ledger_plan eq 'HASH') {
+		eval { require './perl/help.pl' } unless defined &help::guide_intent_plan;
+		my $conv = $meta->{'conversation'} // '';
+		my $delayed_answer;
+		if (length $conv) {
+			my $pending = eval { &subs::guide_memory_pending_get($conv) };
+			if (ref $pending eq 'HASH' && &subs::voice_verb_allowed($controls, 'create')) {
+				$delayed_answer = eval { &help::delayed_intent_answer($text, $pending) };
+				eval { &subs::guide_memory_pending_clear($conv) } if ref $delayed_answer eq 'HASH';
+			}
+		}
+		my $intent = $delayed_answer || eval { &help::guide_intent_plan($text, app => '') };
+		if (ref $intent eq 'HASH' && length($intent->{'action'} // '')) {
+			my %out = %{$intent};
+			my $held_choice = delete $out{'pending_choice'};
+			if (ref $held_choice eq 'HASH' && length $conv
+				&& &subs::voice_verb_allowed($controls, 'create')) {
+				$held_choice->{'question'} = $text;
+				$held_choice->{'asked_at'} = &subs::rightNow();
+				eval { &subs::guide_memory_pending_set($conv, $held_choice) };
+			}
+			delete $out{'final'};
+			$det_plan = \%out;
+			$det_source = 'intent';
+		}
+	}
+	# Server-side setting writes and the birthday read run here, exactly as the
+	# typed Guide runs them. They are system changes, so the device's controls
+	# still gate them.
+	if (!$det_plan && &subs::voice_verb_allowed($controls, 'set_setting')) {
+		my $voice_plan = eval { &help::speech_voice_plan($text) };
+		if (ref $voice_plan eq 'HASH'
+			&& (($voice_plan->{'action'} // '') eq 'set_speech_voice'
+				|| ($voice_plan->{'action'} // '') eq 'set_speech_fallback')
+			&& length($voice_plan->{'value'} // '')) {
+			my $voice_setting = ($voice_plan->{'action'} // '') eq 'set_speech_fallback'
+				? 'say_voice_fallback' : 'say_voice';
+			my $voice_device = eval { &subs::signatorial_designer() } || '';
+			my $saved = eval { &subs::setting_setter({
+				app => 'misc', setting => $voice_setting, value => $voice_plan->{'value'},
+				($voice_device ? (device => $voice_device) : ()),
+			}) };
+			if ($saved) {
+				my $speech = ($voice_setting eq 'say_voice_fallback'
+					? 'Fallback voice set to ' . ($voice_plan->{'label'} // $voice_plan->{'value'})
+						. ' - used when the cloud voice cannot answer.'
+					: 'Speech voice set to ' . ($voice_plan->{'label'} // $voice_plan->{'value'}) . '.');
+				$reply->($speech);
+				$log->info('voice: brain speech voice "' . $speech . '"');
+				return { handled => 1, action => 'say', said => $speech };
+			}
+		}
+		elsif (ref $voice_plan eq 'HASH' && ($voice_plan->{'action'} // '') eq 'say'
+			&& length($voice_plan->{'text'} // '')) {
+			$det_plan = { action => 'say', text => $voice_plan->{'text'} };
+			$det_source = 'intent';
+		}
+	}
+	if (!$det_plan && &subs::voice_verb_allowed($controls, 'set_setting')) {
+		my $misc_plan = eval { &help::misc_setting_intent_plan($text) };
+		if (ref $misc_plan eq 'HASH' && ($misc_plan->{'action'} // '') eq 'set_misc_setting'
+			&& length($misc_plan->{'setting'} // '')
+			&& defined $misc_plan->{'value'} && !ref $misc_plan->{'value'}) {
+			my $misc_device = (($misc_plan->{'scope'} // '') eq 'all')
+				? 'all'
+				: ((eval { &subs::signatorial_designer() } || eval { &subs::device_setter() }) || '');
+			my $saved = eval { &subs::setting_setter({
+				app => 'misc', setting => $misc_plan->{'setting'}, value => $misc_plan->{'value'},
+				($misc_device ? (device => $misc_device) : ()),
+			}) };
+			if ($saved) {
+				my $value_label = $misc_plan->{'value'};
+				my $roster = eval { &subs::misc_setting_roster() };
+				if (ref $roster eq 'ARRAY') {
+					my ($mine) = grep { ref $_ eq 'HASH' && ($_->{'setting'} // '') eq $misc_plan->{'setting'} } @{$roster};
+					if (ref $mine eq 'HASH') {
+						my ($opt) = grep { ref $_ eq 'HASH' && defined $_->{'value'} && $_->{'value'} eq $misc_plan->{'value'} }
+							grep { ref $_ eq 'HASH' } @{ $mine->{'options'} || [] };
+						$value_label = $opt->{'label'}
+							if ref $opt eq 'HASH' && length($opt->{'label'} // '');
+					}
+				}
+				my $speech = ($misc_plan->{'label'} // $misc_plan->{'setting'}) . ' set to ' . $value_label . '.';
+				$reply->($speech);
+				$log->info('voice: brain misc setting "' . $speech . '"');
+				return { handled => 1, action => 'say', said => $speech };
+			}
+		}
+		elsif (ref $misc_plan eq 'HASH' && ($misc_plan->{'action'} // '') eq 'say'
+			&& length($misc_plan->{'text'} // '')) {
+			$det_plan = { action => 'say', text => $misc_plan->{'text'} };
+			$det_source = 'intent';
+		}
+	}
+	if (!$det_plan) {
+		my $bday = eval { &subs::guide_birthday_intent($text) };
+		if (ref $bday eq 'HASH' && ($bday->{'action'} // '') eq 'say'
+			&& length($bday->{'text'} // '')) {
+			$det_plan = { action => 'say', text => $bday->{'text'} };
+			$det_source = 'intent';
+		}
+	}
+	# The typed data planner: a high-confidence analytical question becomes the
+	# `data` action; a last-time, span or usual-time question returns its own
+	# spoken answer. The data verb is a read of the person's own records, so the
+	# records Voice control is its ceiling.
+	if (!$det_plan && &subs::voice_verb_allowed($controls, 'data')) {
+		my $data_plan = eval { &help::data_plan_question($text, app => '') };
+		if (ref $data_plan eq 'HASH') {
+			if (($data_plan->{'action'} // '') eq 'say' && length($data_plan->{'text'} // '')) {
+				$det_plan = { action => 'say', text => $data_plan->{'text'} };
+				$det_source = 'intent';
+			}
+			elsif (ref $data_plan->{'plan'} eq 'HASH') {
+				my $floor = eval { $help::DATA_PLAN_CONFIDENCE_MIN } || 0.75;
+				if ((0 + ($data_plan->{'confidence'} // 0)) >= $floor) {
+					$det_plan = { action => 'data', %{ $data_plan->{'plan'} } };
+					$det_source = 'data'; 
+				}
+			}
+		}
+	}
 	# The guide's own model (Configure -> Plat); without one the caller keeps the
 	# note fallback. A voice turn has to answer in seconds, and the guide's chat
 	# model can be a large cloud one (gemma4:cloud measured 147 s for one turn),
 	# so the role's fast fallback is tried first - or a voice_assistant model when
 	# one is set - with the guide's model as that call's own fallback.
 	my ($model, $fallback) = &subs::ai_role_models('help_assistant');
-	my $has_plan = ref $ledger_plan eq 'HASH' ? 1 : 0;
+	my $has_plan = (ref $ledger_plan eq 'HASH' || ref $det_plan eq 'HASH') ? 1 : 0;
 	return undef unless $model || $has_plan;
 	my $fast = &subs::setting_grabber({ app => 'mail', setting => 'voice_assistant' });
 	$fast = ($fallback && $fallback ne $model) ? $fallback : '' unless defined $fast && length $fast;
-	$meta->{'voice_model'} = $fast || $model || 'ledger';
+	$meta->{'voice_model'} = $det_plan ? 'intent' : ($fast || $model || 'ledger');
 	# The funnel gives the model one app's help topic instead of every app's. A
 	# clear word match is deterministic; only a weak or tied match asks the small
 	# router model to choose a topic. If neither can choose, the old unscoped
@@ -3231,6 +3362,9 @@ sub _voice_brain_turn {
 	# screen press. They are named here so the spoken turn can reach them, and
 	# the device's controls still narrow them below.
 	$verbs->{$_} = 1 for qw(remember_rule forget_rule close_windows);
+	# The general data read is a read of the person's own records, on the same
+	# surface as the typed Guide. The records Voice control is its ceiling.
+	$verbs->{'data'} = 1 if &subs::voice_verb_allowed($controls, 'data');
 	# The device's controls are the only ceiling now: every live verb has a
 	# voice branch, so the prompt and the hard gate below agree, and no verb is
 	# hidden from a device that is allowed to use it.
@@ -3297,6 +3431,12 @@ sub _voice_brain_turn {
 		$log->info('voice: ledger plan account=' . ($ledger_plan->{'params'}{'account'} // '')
 			. ' total=' . ($ledger_plan->{'params'}{'total'} // '')
 			. ' app=' . ($ledger_plan->{'params'}{'app'} // ''));
+	}
+	elsif (ref $det_plan eq 'HASH') {
+		$det_plan->{'det_intent'} = 1;
+		$out = encode_json($det_plan);
+		$log->info('voice: ' . $det_source . ' plan action=' . ($det_plan->{'action'} // '')
+			. ' app=' . ($det_plan->{'app'} // ''));
 	}
 	else {
 		my $voice_opt = { json => 1, connect_timeout => 5, inactivity_timeout => 12, request_timeout => 20 };
@@ -3809,6 +3949,19 @@ sub _voice_brain_turn {
 		$log->info('voice: brain feel "' . $speech . '"');
 		return { handled => 1, action => 'feel', said => $speech, feeling => $r };
 	}
+	# The general data read: the same typed plan engine the Guide's verb route
+	# runs, formatted for speech. The answer is a terminal read, so the wrapper
+	# caches it and the ledger records it like any other spoken read.
+	if ($a eq 'data') {
+		my $dev = eval { &subs::device_setter() } || $meta->{'chip_id'} || $meta->{'edt'} || '';
+		my $r = eval { &subs::data_action_execute($action, device => $dev) } || {};
+		my $speech = $r->{'observation'} || $r->{'error'} || '';
+		return undef unless length $speech;
+		$reply->($speech);
+		$log->info('voice: brain data ' . ($r->{'ok'} ? 'ran' : 'failed') . ' "' . $speech . '"');
+		return { handled => 1, action => 'data', said => $speech, data => $r,
+			(!$r->{'ok'} && $r->{'error'} ? (error => $r->{'error'}) : ()) };
+	}
 	# The app-action bridge: one declared action of the app this turn was scoped
 	# to. The executor holds the closed registry and the app's own route, checks
 	# visibility, and speaks a summary. A write is only proposed here: voice has
@@ -3830,9 +3983,10 @@ sub _voice_brain_turn {
 			# The held write is keyed to the watch that heard the proposal, so the
 			# staging turn must name the same chip the next turn will present.
 			chip_id => ($meta->{'chip_id'} // ''),
-			# A deterministic ledger plan names its own app (Accounting), so it
-			# is not narrowed to whatever topic the words happened to match.
-			scope_app => $action->{'det_ledger'} ? '' : (($scope && $scope->{'ok'}) ? ($scope->{'app'} // '') : ''),
+			# The scope is a prompt hint, never a ceiling: the same action the
+			# typed Guide would run must not be refused because the word matcher
+			# chose another topic. The action's own app is already carried here.
+			scope_app => '',
 		}) } || {};
 		my $speech = $r->{'speech'} || $r->{'error'} || '';
 		return undef unless length $speech;
@@ -3902,6 +4056,21 @@ sub _voice_brain_turn {
 		|| $a eq 'translate' || $a eq 'translate_languages'
 		|| $a eq 'lookup' || $a eq 'page' || $a eq 'translate_page') {
 		my $obs = eval { &Manager::remote_command_execute(&subs::controller_builder(), $action) };
+		if ((!defined $obs || !length $obs) && $a eq 'page') {
+			# A voice turn has no page form of its own, but the screen may be
+			# attached to a window's page agent. Send the page request there the
+			# way an approved gesture is sent.
+			my $p = { %{$action} };
+			my $target = eval { &subs::activity_most_recent('') } || '';
+			if (length $target) {
+				$p->{'device_uuid'} = $target;
+				eval { require Websocket; 1 };
+				my $sent = eval { &Websocket::send('server', {
+					console => &Websocket::console_command('pageAgentRun', $p),
+				}) };
+				$obs = 'Sent that to the screen.' if $sent;
+			}
+		}
 		return undef unless defined $obs && length $obs;
 		$reply->($obs);
 		$log->info('voice: brain ' . $a . ' (' . $obs . ')');
@@ -3919,9 +4088,23 @@ sub _voice_brain_turn {
 			voice => 1,
 			voice_controls => $controls,
 			chip_id => ($meta->{'chip_id'} // ''),
-			scope_app => ($scope && $scope->{'ok'}) ? ($scope->{'app'} // '') : '',
+			scope_app => '',
 		}) };
 		if (ref $r eq 'HASH') {
+			# A learned reading declared as a definition comes back as a page
+			# gesture for the browser. A voice turn has no browser loop, so send
+			# it to the screen the way an approved gesture is sent.
+			if (ref $r->{'gesture'} eq 'HASH') {
+				my $g = { %{ $r->{'gesture'} } };
+				my $target = eval { &subs::activity_most_recent('') } || '';
+				$g->{'device_uuid'} = $target if length $target;
+				eval { require Websocket; 1 };
+				eval { &Websocket::send('server', { console => &Websocket::console_command('pageAgentRun', $g) }) };
+				my $gspeech = $r->{'speech'} || 'I sent that to the screen.';
+				$reply->($gspeech);
+				$log->info('voice: brain ' . $a . ' gesture sent to the screen');
+				return { handled => 1, action => $a, said => $gspeech, gesture => 1 };
+			}
 			my $speech = $r->{'speech'} || $r->{'error'} || '';
 			return undef unless length $speech;
 			$reply->($speech);

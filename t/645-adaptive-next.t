@@ -196,8 +196,8 @@ my $slot_spec = {
 		'the Guide may choose consult_coding' );
 	like( help::actions_prompt(undef, 0, '', undef, 'guide'), qr/consult_coding/,
 		'the screen prompt offers the consult' );
-	unlike( help::actions_prompt(undef, 0, '', undef, 'voice'), qr/consult_coding/,
-		'the voice prompt does not' );
+	like( help::actions_prompt(undef, 0, '', undef, 'voice'), qr/consult_coding/,
+		'the voice prompt offers the consult too' );
 }
 
 # --------------------------------------------------------- the consult loop

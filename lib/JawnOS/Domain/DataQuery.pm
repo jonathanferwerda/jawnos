@@ -705,4 +705,145 @@ sub _data_query_error_text($error) {
 	return $text;
 }
 
+# ---- the Guide/voice data action --------------------------------------------
+# The one execution path for a `data` action, shared by the typed verb route and
+# the spoken brain. The model's common shape mistakes are normalized before the
+# engine validates; the engine's rows become the observation the Guide speaks,
+# with durations and money formatted for a person. A refusal keeps the named
+# error and the plan's keys, never its values, so the next report can say what
+# was wrong without carrying an app name or date.
+sub data_plan_normalize_action($action) {
+	return {} unless ref $action eq 'HASH';
+	my %plan = map { exists $action->{$_} ? ($_ => $action->{$_}) : () }
+		qw(table metric column filters range group order limit);
+	if (defined $plan{'metric'} && !ref $plan{'metric'} && lc($plan{'metric'}) eq 'duration') {
+		delete $plan{'column'};
+	}
+	$plan{'filters'} = [ $plan{'filters'} ] if ref $plan{'filters'} eq 'HASH';
+	$plan{'group'} = [ $plan{'group'} ]
+		if defined $plan{'group'} && !ref $plan{'group'} && length $plan{'group'};
+	return \%plan;
+}
+
+sub data_action_execute($action, %opts) {
+	my $normalized = &data_plan_normalize_action($action);
+	my %plan = %{ $normalized || {} };
+	my $resolved = eval { &subs::data_plan_resolve_bounds(\%plan) };
+	%plan = %{$resolved} if ref $resolved eq 'HASH';
+	my $device = defined $opts{'device'} ? "$opts{'device'}" : (eval { &subs::device_setter() } || '');
+	my $visible = $opts{'visible_app'};
+	if (ref $visible ne 'CODE') {
+		$visible = sub { eval { &Manager::help_app_visible($_[0], $device) } ? 1 : 0 };
+	}
+	my $r = eval { &subs::data_query_run(\%plan, { device => $device, visible_app => $visible }) };
+	my $died = $@;
+	unless (ref $r eq 'HASH' && $r->{'ok'}) {
+		my $named = (ref $r eq 'HASH' && defined $r->{'error'})
+			? "$r->{'error'}"
+			: (defined $died && length $died ? $died : 'the query did not run');
+		$named =~ s/\s+at\s+\S+\s+line\s+\d+\.?\s*$//;
+		return {
+			ok => 0,
+			plan => \%plan,
+			observation => 'Data query failed: ' . $named,
+			error => $named,
+			outcome => 'failed',
+			terminal => 0,
+		};
+	}
+	my $table = $plan{'table'} // '';
+	$table = 'records' unless length $table;
+	my $rows = ref $r->{'rows'} eq 'ARRAY' ? $r->{'rows'} : [];
+	my $rc = defined $r->{'row_count'} ? $r->{'row_count'} : scalar @{$rows};
+	my $obs = 'Read the ' . $table . ' table: ' . $rc . ' row' . ($rc == 1 ? '' : 's') . '.';
+	my $cols = ref $r->{'columns'} eq 'ARRAY' ? $r->{'columns'} : [];
+	$obs .= ' Columns: ' . join(', ', @{$cols}) . '.' if @{$cols};
+	my $range = ref $plan{'range'} eq 'HASH' ? $plan{'range'} : undef;
+	$obs .= ' From ' . $range->{'from'} . ' to ' . $range->{'to'} . '.'
+		if $range && length($range->{'from'} // '') && length($range->{'to'} // '');
+	my $prov = $r->{'provenance'};
+	$obs .= ' ' . $prov if defined $prov && !ref $prov && length "$prov";
+	my $kind = sub {
+		my ($col) = @_;
+		(my $base = defined $col ? "$col" : '') =~ s/^(?:count|sum|avg|min|max)_//;
+		$base = $col unless length $base;
+		my $spec = eval { &subs::data_catalog_column($table, $base) };
+		if (ref $spec eq 'HASH') {
+			return 'duration' if ($spec->{'unit'} // '') eq 'ms' || ($spec->{'time'} // '') eq 'duration';
+			return 'dollars' if ($spec->{'unit'} // '') eq 'dollars';
+		}
+		return 'duration' if $base =~ /_ms\z/ || ($col // '') =~ /_ms\z/;
+		return 'cents' if $base =~ /_cents\z/ || ($col // '') =~ /_cents\z/;
+		return 'raw';
+	};
+	my $number = sub {
+		my ($v) = @_;
+		return undef unless defined $v && !ref $v
+			&& $v =~ /\A[-+]?(?:\d+(?:\.\d*)?|\.\d+)\z/;
+		return 0 + $v;
+	};
+	my $cell = sub {
+		my ($col, $value, $row) = @_;
+		return '' unless defined $value;
+		my $name = defined $col ? "$col" : '';
+		return ($value ? 'estimated' : 'measured') if $name eq 'estimated';
+		my $type = $kind->($col);
+		my $text;
+		if ($type eq 'duration') {
+			my $n = $number->($value);
+			if (!defined $n) {
+				$text = "$value";
+			}
+			else {
+				my $sign = $n < 0 ? '-' : '';
+				my $secs = int(abs($n) / 1000);
+				my $h = int($secs / 3600);
+				my $m = int(($secs % 3600) / 60);
+				my $s = $secs % 60;
+				$text = $sign . $h . 'h ' . $m . 'm' if $h > 0;
+				$text = $sign . $m . 'm' if !defined $text && $m > 0;
+				$text = $sign . $s . 's' if !defined $text;
+			}
+		}
+		elsif ($type eq 'dollars' || $type eq 'cents') {
+			my $n = $number->($value);
+			if (!defined $n) {
+				$text = "$value";
+			}
+			else {
+				$n = $n / 100 if $type eq 'cents';
+				$text = sprintf('$%.2f', $n);
+			}
+		}
+		else {
+			$text = "$value";
+		}
+		if (ref $row eq 'HASH' && $row->{'estimated'} && $name =~ /(?:^|_)steps_best\z/) {
+			$text = '~' . $text;
+		}
+		return $text;
+	};
+	my @shown = @{$rows};
+	@shown = @shown[0 .. 9] if @shown > 10;
+	foreach my $row ( @shown ) {
+		if (ref $row eq 'HASH') {
+			$obs .= "\n" . join(' | ', map { $cell->($_, $row->{$_}, $row) } @{$cols});
+		}
+		elsif (ref $row eq 'ARRAY') {
+			$obs .= "\n" . join(' | ', map { $cell->($cols->[$_] // '', $row->[$_], undef) } 0 .. $#$row);
+		}
+	}
+	$obs .= "\n..." if @{$rows} > 10;
+	if ($table eq 'steps_per_session' && ($plan{'column'} // '') eq 'steps_best') {
+		$obs .= "\nA session with no step readings is estimated from that activity's measured rate; say about or estimated, not an exact count.";
+	}
+	return {
+		ok => 1,
+		plan => \%plan,
+		observation => $obs,
+		outcome => 'ran',
+		terminal => 1,
+	};
+}
+
 1;

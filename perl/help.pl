@@ -733,6 +733,18 @@ sub learned_verbs {
 # must carry the surface, or the executor would refuse it there. No compiled
 # surfaces at all is listed nowhere: a listing the executor immediately refuses
 # is worse than no listing.
+sub _guide_surface_matches {
+	my ($surfaces, $surface) = @_;
+	return 0 unless ref $surfaces eq 'ARRAY' && @$surfaces;
+	return 0 unless defined $surface && length $surface;
+	return 1 if grep { $_ eq $surface } @$surfaces;
+	# The voice shares the Guide's abilities: a definition or gesture declared
+	# for the screen is also offered to a voice turn, and only the device's own
+	# Voice controls can narrow it. The wrist is not a smaller catalogue.
+	return 1 if $surface eq 'voice' && grep { $_ eq 'guide' } @$surfaces;
+	return 0;
+}
+
 sub definition_visible_on {
 	my ($d, $surface) = @_;
 	return 0 unless defined $surface && length $surface;
@@ -744,7 +756,7 @@ sub definition_visible_on {
 	return 0 unless @caps;
 	foreach my $cap (@caps) {
 		my $surfaces = ref $cap->{'surfaces'} eq 'ARRAY' ? $cap->{'surfaces'} : [];
-		return 0 unless grep { $_ eq $surface } @$surfaces;
+		return 0 unless &_guide_surface_matches($surfaces, $surface);
 	}
 	return 1;
 }
@@ -1002,7 +1014,7 @@ sub _definition_row_visible_on {
 	return 0 unless defined $surface && length $surface && ref $row eq 'HASH';
 	my @s = &_definition_row_surfaces($row);
 	return 0 unless @s;
-	return (grep { $_ eq $surface } @s) ? 1 : 0;
+	return &_guide_surface_matches(\@s, $surface) ? 1 : 0;
 }
 
 sub _definition_row_app_matches {
@@ -1382,7 +1394,7 @@ sub gesture_visible_on {
 	my ($g, $surface) = @_;
 	$surface = 'guide' unless defined $surface && length $surface;
 	return 0 unless ref $g eq 'HASH' && ref $g->{'surfaces'} eq 'ARRAY';
-	return (grep { $_ eq $surface } @{ $g->{'surfaces'} }) ? 1 : 0;
+	return &_guide_surface_matches($g->{'surfaces'}, $surface) ? 1 : 0;
 }
 
 sub gesture_verb_names {
@@ -2393,10 +2405,10 @@ sub _prompt_tool_set_build {
 	my $tokens = _prompt_tool_words($question);
 	return undef unless @{$tokens};   # a question with no content keeps the full prompt
 	my %set = %PROMPT_TOOL_BASE;
-	$set{'consult_coding'} = 1 unless $surface eq 'voice';
+	$set{'consult_coding'} = 1;
 	# A counted, grouped, averaged or time-ranged question may need no single
-	# live tool: offer the general read too. Voice never runs it.
-	my $analytical = ($surface ne 'voice' && _prompt_analytical($question)) ? 1 : 0;
+	# live tool: offer the general read too.
+	my $analytical = _prompt_analytical($question) ? 1 : 0;
 	$set{'data'} = 1 if $analytical;
 	my $write_intent = 0;
 	{
@@ -2423,7 +2435,6 @@ sub _prompt_tool_set_build {
 		next unless length $name;
 		next if $PROMPT_TOOL_BASE{$name};
 		next if $name eq 'page' && !$page;
-		next if $name eq 'consult_coding' && $surface eq 'voice';
 		my $text = _prompt_tool_text($t);
 		my $ntext = $name;
 		$ntext =~ s/_/ /g;
@@ -7478,6 +7489,41 @@ sub quick_reply_plan {
 	return undef;
 }
 
+# The deterministic intents the typed Guide and the voice share. The order is
+# the order the screen has always used: a specific app's clear shape first,
+# then the softer start/delayed and acknowledgment shapes. The voice calls the
+# same chain, so a spoken request the panel can fulfil without a model is
+# claimed there too instead of falling back to the model or failing.
+sub guide_intent_plan {
+	my ($question, %opts) = @_;
+	return undef unless defined $question && length "$question";
+	my $app = defined $opts{'app'} ? "$opts{'app'}" : '';
+	return &bill_intent_plan($question)
+		|| &market_intent_plan($question)
+		|| &store_intent_plan($question)
+		|| &office_intent_plan($question)
+		|| &mail_intent_plan($question)
+		|| &media_intent_plan($question, app => $app)
+		|| &music_intent_plan($question)
+		|| &people_intent_plan($question)
+		|| &travel_intent_plan($question)
+		|| &studio_intent_plan($question)
+		|| &synth_intent_plan($question)
+		|| &phone_intent_plan($question)
+		|| &chat_intent_plan($question)
+		|| &embedded_intent_plan($question)
+		|| &network_intent_plan($question)
+		|| &sound_intent_plan($question)
+		|| &notifications_intent_plan($question)
+		|| &clock_intent_plan($question)
+		|| &stage_intent_plan($question)
+		|| &ide_intent_plan($question)
+		|| &power_intent_plan($question)
+		|| &delayed_intent_plan($question)
+		|| &start_intent_plan($question)
+		|| &quick_reply_plan($question);
+}
+
 # ---- learning a rule by asking ---------------------------------------------
 # "When I say X, Y", "make a rule to Y when I ask X" and "you don't need my
 # confirmation for <app>" are writes to the shared rule list, not client
@@ -7987,6 +8033,14 @@ TXT
 			. "- The Confirmation Requirement is off: create and update are saved at once, so do not ask for a yes and there is nothing to promote. delete keeps its own Confirm tick and still stages a proposal; tell the person what you staged. update and delete name the appointment by app; delete also takes which (upcoming or last) or when. undo reverses your last appointment change.\n"
 		: "- The record verbs create, update, delete, undo, promote and discard are about an appointment only. To delete a note, a photo or anything else, use act with that app's own action - notes/delete is a note delete, never {\"verb\":\"delete\"}.\n"
 			. "- create, update and delete only stage a proposal: tell the person what you staged and ask them to confirm. promote saves the staged appointment and discard drops it; never say an appointment is saved before promote returns. update and delete name the appointment by app; delete also takes which (upcoming or last) or when. undo reverses your last appointment change.\n";
+	if (!$voice_filter || $can->('data')) {
+		my $fq = 'subs::' . 'data_query_prompt_facts';
+		my $data_facts = eval { no strict 'refs'; &{$fq}() };
+		$data_facts = '' unless defined $data_facts && !ref $data_facts && length "$data_facts";
+		$data_facts = 'count/sum/avg/min/max over a real table, with filters, group, range, order and limit'
+			unless length $data_facts;
+		$rules .= "- For a counted, grouped, averaged or time-ranged question about the person's own records, use the read table/metric shape with a real table and metric. Never invent a table or column - the catalog is the authority: $data_facts\n";
+	}
 	$rules .= "- Only the verbs and shapes listed above exist on this turn; ignore any rule that names a verb or shape that is not listed.\n"
 		if $voice_filter;
 	my $voice_legacy_block = '';
@@ -8036,8 +8090,9 @@ sub actions_prompt {
 	# when $only narrows the tools: the voice now shares the local Guide's executor,
 	# so it can run a binding. The remote channel passes no flag and keeps its
 	# smaller list. $surface (guide by default) picks the definitions a caller may
-	# run: a voice turn never sees a guide-only definition, and the peer rail never
-	# sees one that does not declare `peer`.
+	# run; the voice shares the Guide's definitions and the device's Voice controls
+	# are its only ceiling, while the peer rail needs a definition that declares
+	# `peer`.
 	# $relation is who this turn is speaking with (principal, household, trusted,
 	# guest, unknown). It reaches only the persona block, never the action rules,
 	# so a more familiar voice cannot widen what the model may do.
@@ -8059,8 +8114,7 @@ sub actions_prompt {
 	# $only names it. Its catalog is the schema authority; the eval keeps this
 	# file landing before the typed engine exists, and the fallback still gives
 	# the plan shape and metric names.
-	my $data_offered = ($surface ne 'voice'
-		&& (!$only || ref $only ne 'HASH' || $only->{'data'})) ? 1 : 0;
+	my $data_offered = (!$only || ref $only ne 'HASH' || $only->{'data'}) ? 1 : 0;
 	my $data_facts = eval {
 		# The typed engine lands as its own change; build the name so t/49's
 		# static check does not read it as a call to a sub that is not here yet.
@@ -8093,7 +8147,6 @@ sub actions_prompt {
 	foreach my $t ( @gb::guide_tools ) {
 		next if $t->{'planned'};
 		next if $t->{'name'} eq 'page' && !$with_page;
-		next if $t->{'name'} eq 'consult_coding' && $surface eq 'voice';
 		next if $only && ref $only eq 'HASH' && !$only->{ $t->{'name'} };
 		next if $auto_save && ($t->{'name'} eq 'promote' || $t->{'name'} eq 'discard');
 		my $desc = $t->{'desc'};
@@ -8142,7 +8195,7 @@ sub actions_prompt {
 	my $update_rule = $auto_save
 		? "- To change an appointment that already exists (\"delay email test by 5 minutes\", \"make it last 10 minutes\", \"move it to tomorrow at 3pm\"), use update and name it by app. The Confirmation Requirement is off, so the change is saved the moment it is made - do not ask and do not call promote; say briefly what changed."
 		: "- To change an appointment that already exists (\"delay email test by 5 minutes\", \"make it last 10 minutes\", \"move it to tomorrow at 3pm\"), use update and name it by app. It only stages the change - tell the person what will change and call promote only once they agree; call discard if they decline. Never say it is changed before promote returns.";
-	my $consult_rule = $surface eq 'voice' ? '' : <<'CR';
+	my $consult_rule = <<'CR';
 - Ask capabilities only for "what can you do" or an ability you do not already
   know from the actions above, and give it the person's object words ("sausages",
   "the roof"), not the command verb. Never read its list back as the answer to a
@@ -8166,8 +8219,7 @@ DR
 	# Macros are authoring vocabulary for a definition source, so they ride beside
 	# the request_tool rule and only when that verb is offered. The wrist gets the
 	# rule, not the macro shelf.
-	my $macro_rule = ($surface ne 'voice'
-		&& (!$only || ref $only ne 'HASH' || $only->{'request_tool'}))
+	my $macro_rule = (!$only || ref $only ne 'HASH' || $only->{'request_tool'})
 		? &macro_lines() : '';
 	my $rules = <<"TXT";
 Rules:

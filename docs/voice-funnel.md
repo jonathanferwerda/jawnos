@@ -92,7 +92,7 @@ The router never executes anything. It only chooses the topic the final Guide tu
 - `voice_funnel_verbs(topic)` — seven common verbs plus only the app family's verbs;
 - `voice_funnel_identity_prompt()` — who “me” is.
 
-`voice_brain` passes that block to `help::actions_prompt($verbs, 0, $text, 1, 'voice', ..., $contract)`. The voice now uses the Guide's sixteen-verb contract by default (`__president/guide_contract = off` rolls it back): the topic's `voice_funnel_verbs` is a hint, while the contract prompt carries the allowed contract verbs, the device's filtered app actions and every `help::binding_verb_names()` binding. The device's voice controls are the ceiling on top: every verb `voice_verb_allowed` refuses is dropped before the prompt is built, and the contract shapes are filtered from the same allow-list; `voice_funnel_prompt_block($scope, $controls, $text, $contract)` filters the app actions and capability rows. A live verb or an approved binding therefore cannot be hidden by a topic that happens not to list it, but the device can turn one off; the topic still decides which allowed verbs are named first for its own question. The model's contract object is normalized with `guide_contract_normalize` before the voice branches run, exactly as the typed Guide does. A short `VOICE LEGACY VERBS` block after the contract shapes keeps the voice-only legacy verbs the contract does not shape (`remote`, `schedule`, translation, map/gallery, capability lookup, rule/window housekeeping, handoff, where-when) reachable; the same verb allow-list filters that block.
+`voice_brain` passes that block to `help::actions_prompt($verbs, 0, $text, 1, 'voice', ..., $contract)`. The voice uses the Guide's sixteen-verb contract by default (`__president/guide_contract = off` rolls it back): the topic's `voice_funnel_verbs` is a hint, while the contract prompt carries the allowed contract verbs, the device's filtered app actions and every `help::binding_verb_names()` binding. The voice shares the typed Guide's abilities: the general `data` read, the same definitions and gestures (a guide-declared definition or gesture is offered to voice too), the same macro shelf and `consult_coding`. The device's voice controls are the only ceiling on top: every verb `voice_verb_allowed` refuses is dropped before the prompt is built, and the contract shapes are filtered from the same allow-list; `voice_funnel_prompt_block($scope, $controls, $text, $contract)` filters the app actions and capability rows. A live verb, an approved binding or a definition therefore cannot be hidden by a topic that happens not to list it, and the funnel's topic scope is a prompt hint, never a refusal on an app action; only the device can turn one off. The model's contract object is normalized with `guide_contract_normalize` before the voice branches run, exactly as the typed Guide does. A short `VOICE LEGACY VERBS` block after the contract shapes keeps the voice-only legacy verbs the contract does not shape (`remote`, `schedule`, translation, map/gallery, capability lookup, rule/window housekeeping, handoff, where-when) reachable; the same verb allow-list filters that block.
 
 ## The voice controls
 
@@ -110,25 +110,31 @@ A device's spoken turn is bounded by its own controls, stored under
 `subs::voice_controls_for($edt, $chip_id)` reads the row on every turn, so a
 change in Embedded takes effect without a restart or a device push. Reads stay
 open at every level. A learned verb and an approved binding are system actions,
-so either needs `full` and `voice_type_system`.
+so either needs `full` and `voice_type_system`; the general `data` read is in
+the records family and stays a read.
 
 The controls are enforced twice. The prompt is built from allowed verbs and app
 actions only, so the model is never told about something it cannot run; and a
 model that invents one is refused by `voice_brain`, `app_action_execute` and
 `guide_verb_execute` through `voice_verb_allowed` / `voice_action_allowed`. A
-voice turn still has no attached window and no web-measure executor, so `page`
-and the `web_measure` capability rows are left out of every voice prompt.
+voice turn has no page form of its own, but a `page` action is forwarded to the
+screen's page agent (and a learned reading is sent as the same page action a
+gesture uses), so a screen that has one attached still runs it. The `web_measure`
+capability rows have no voice executor and stay out of the voice prompt.
 
 ## Turn order, cache and timeout
 
 `voice_brain` runs the deterministic intents first: a held write, the funnel fast
-answer, a rule, a feeling and the ledger plan. The answer cache is checked after
-those and before the prompt is built, so a repeated read answers without the
-registry reads, lesson queries, learned-hint training or a model call. A
-deterministic ledger plan runs with no configured model and skips the prompt as
-well. The spoken model call is bounded (20 s request, 12 s inactivity) and the
-router call shorter (12 s / 8 s), so a stalled provider falls back instead of
-holding the watch.
+answer, a rule, a feeling, the ledger plan and the same deterministic intent chain
+the typed Guide uses (`help::guide_intent_plan`, plus the data planner, birthday,
+speech-voice and misc-setting plans). A turn the panel can settle without a model
+therefore does not fall back to the spoken model or the desktop's panel fallback.
+The answer cache is checked after those and before the prompt is built, so a
+repeated read answers without the registry reads, lesson queries, learned-hint
+training or a model call. A deterministic plan runs with no configured model and
+skips the prompt as well. The spoken model call is bounded (20 s request, 12 s
+inactivity) and the router call shorter (12 s / 8 s), so a stalled provider falls
+back instead of holding the watch.
 
 ## A spoken conversation
 

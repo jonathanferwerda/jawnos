@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-18
 
+- v0.1.6476 - guide/voice: share panel intents, data read and definition surface
 - v0.1.6475 - whisper: stop orphaned servers reparented to systemd --user
 - v0.1.6474 - clothesline: reuse the hung head between slow background wakes
 - v0.1.6473 - sync: store seen baseline as Sereal to cut remote pass CPU

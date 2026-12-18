@@ -213,6 +213,10 @@ no shape for but the voice still runs (`remote`, `schedule`, `translate`,
 `translate_page`, `translate_languages`, `show_place`, `open_gallery`,
 `lookup`, `capabilities`, `remember_rule`, `forget_rule`, `close_windows`,
 `handoff`, `where_when`); the same allow-list hides any the device turns off.
+The voice also shares the typed Guide's deterministic intent chain
+(`help::guide_intent_plan`), data planner and definition/gesture visibility, so a
+turn the panel settles without a model is claimed by the voice too; only the
+device's Voice controls narrow it.
 
 ## Retiring the legacy verbs
 

@@ -76,6 +76,9 @@ ok(!subs::voice_verb_allowed($answers, 'close_windows'),
 	'closing windows is a write, refused at answers');
 ok(subs::voice_verb_allowed($act, 'close_windows'),
 	'and allowed at answers and app changes');
+ok(subs::voice_verb_allowed($answers, 'data'), 'the general data read is a read allowed at answers');
+ok(!subs::voice_verb_allowed({ level => 'full', types => { %all_on, records => 0 } }, 'data'),
+	'and the records Voice control is its ceiling');
 
 # ---- the prompt is honest --------------------------------------------------
 # A voice prompt must not name an action its device cannot run: the executor

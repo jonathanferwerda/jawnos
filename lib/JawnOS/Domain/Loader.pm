@@ -246,7 +246,7 @@ our %DOMAIN_MODULE;
 	# Time/unit values are coerced from the same hints and the app gate is applied
 	# as a row filter. The private helpers are mapped because AUTOLOAD is the only
 	# way a domain name is reached (t/91 pins both directions).
-	$DOMAIN_MODULE{$_} = 'JawnOS::Domain::DataQuery' for qw(data_query_run data_query_sql data_query_plan_refine data_query_prompt_facts _data_query_build _data_query_filter _data_query_column _data_query_value _data_query_epoch_ms _data_query_date_ok _data_query_numeric _data_query_alias _data_query_limit _data_query_quote _data_query_fail _data_query_result_error _data_query_error_text _data_query_brief_list _data_query_valid_tables _data_query_valid_columns _data_query_column_hint _data_query_unknown_table _data_query_unknown_column _data_query_unknown_metric _data_query_range_column);
+	$DOMAIN_MODULE{$_} = 'JawnOS::Domain::DataQuery' for qw(data_query_run data_query_sql data_query_plan_refine data_query_prompt_facts data_plan_normalize_action data_action_execute _data_query_build _data_query_filter _data_query_column _data_query_value _data_query_epoch_ms _data_query_date_ok _data_query_numeric _data_query_alias _data_query_limit _data_query_quote _data_query_fail _data_query_result_error _data_query_error_text _data_query_brief_list _data_query_valid_tables _data_query_valid_columns _data_query_column_hint _data_query_unknown_table _data_query_unknown_column _data_query_unknown_metric _data_query_range_column);
 
 		# The data-plan registry: an approved phrase -> typed plan rule as data. The
 		# validator and the live-list reader are the safety seam; the matcher, planner

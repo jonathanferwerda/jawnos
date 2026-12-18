@@ -193,8 +193,10 @@ my $music_gesture = {
 	local *Websocket::console_command = sub { return { cmd => $_[0], args => [ @_[1 .. $#_] ] } };
 
 	ok( help::gesture_visible_on($music_gesture, 'voice'), 'a gesture is offered on a surface it declares' );
-	ok( !help::gesture_visible_on({ %{$music_gesture}, surfaces => ['guide'] }, 'voice'),
-		'and not on one it does not' );
+	ok( help::gesture_visible_on({ %{$music_gesture}, surfaces => ['guide'] }, 'voice'),
+		'and a guide gesture is available to the voice' );
+	ok( !help::gesture_visible_on({ %{$music_gesture}, surfaces => ['peer'] }, 'voice'),
+		'while a surface the voice does not share stays out' );
 
 	my $names = help::live_verb_names('voice');
 	ok( $names->{'music_theatre'}, 'the gesture name is in the voice allow-list' );

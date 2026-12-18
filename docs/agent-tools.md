@@ -397,9 +397,10 @@ A merged definition is a named bundle, not a closed binding. The local Guide's
 prompt and the voice list `agent_tool_active_definitions` by name with their
 words/desc/slots (`help::definition_verb_names`, `help::definition_prompt_facts`,
 `help::learned_tool_lines`, `help::live_ability_lines`), filtered by the caller's
-surface (`guide`, `voice`, `associate` or `peer`): a guide-only definition is
-never offered to the voice, and a peer definition must declare `:peer`. A
-definition with no compiled surfaces is listed nowhere.
+surface (`guide`, `voice`, `associate` or `peer`): the voice shares the Guide's
+abilities, so a guide-declared definition is offered to the voice too; a peer
+definition must declare `:peer`. A definition with no compiled surfaces is listed
+nowhere.
 
 `guide_verb_execute` resolves the name (`_guide_definition_lookup`) and runs it
 (`_guide_definition_execute`):
@@ -407,7 +408,9 @@ definition with no compiled surfaces is listed nowhere.
 - **Surfaces**: the current surface (`guide` on screen, `voice` on the wrist,
   `associate`, or `peer` over the rail) must be in the compiled capability's
   `surfaces`; the compiler already requires `guide`, and adds neither `voice` nor
-  `peer` unless the source declares them.
+  `peer` unless the source declares them. A voice turn also accepts a
+  capability that declares `guide`, with the device's Voice controls as the
+  only extra ceiling.
 - **Drift**: the stored source is recompiled with
   `agent_tool_definition_validate`; a source that no longer compiles, or a hash
   that differs from the approved `compiled`/`spec_hash`, is refused.

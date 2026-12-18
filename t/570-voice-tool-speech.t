@@ -286,6 +286,7 @@ local *subs::voice_funnel_router = sub { return undef };
 		return { ok => 1, app => 'test', title => 'Test',
 			verbs => { map { $_ => 1 } qw/say ask done find open_app/ } };
 	};
+	local *subs::activity_most_recent = sub { return '' };
 	no warnings 'redefine';
 	local *subs::evaluation_model_call_role = sub { return ('{"action":"page","do":"read"}', undef) };
 	local *Manager::remote_command_execute = sub {

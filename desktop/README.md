@@ -255,9 +255,13 @@ reading and adopts it, and its own layout report carries the page spot's
 millisecond stamp, so the surface that moved him most recently is the place
 both restore.
 
-A voice turn can speak a plain answer or a question. An action that needs the
-Help window's page (pressing an app control, reading a form) is refused with "I
-can do that in the Guide window, but not by voice yet" rather than run blind.
+A voice turn shares the typed Guide's abilities: the deterministic intent chain,
+the general `data` read, definitions, gestures and app actions run through
+`voice_brain` with only the device's Voice controls as the ceiling. An action
+that needs the browser (opening or closing a window, playing media, a page press
+or a reading) is sent to the screen's console; a panel action the spoken brain
+still cannot claim is refused with "I can do that in the Guide window, but not by
+voice yet" rather than run blind.
 
 While the listener is enabled the microphone is held open (that is what an
 always-on gate is), so the desktop's own microphone indicator stays lit; `voice

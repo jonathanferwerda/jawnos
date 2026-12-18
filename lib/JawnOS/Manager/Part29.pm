@@ -2082,8 +2082,12 @@ sub _guide_definition_execute($c, $definition, $action, $opts) {
 		: ($opts->{'voice'} ? 'voice' : 'guide');
 	foreach my $cap (@caps) {
 		my $surfaces = ref $cap->{'surfaces'} eq 'ARRAY' ? $cap->{'surfaces'} : [];
+		my $visible = grep { $_ eq $surface } @$surfaces;
+		# The voice shares the typed Guide's abilities; only the device's Voice
+		# controls narrow a spoken definition.
+		$visible = 1 if !$visible && $surface eq 'voice' && grep { $_ eq 'guide' } @$surfaces;
 		return { ok => 0, error => 'That ability is not available here.' }
-			unless grep { $_ eq $surface } @$surfaces;
+			unless $visible;
 	}
 	# A compute or run-command term is the fingerprint path. The unlock is the
 	# same one the hidden apps use: a live grant on this screen, in a private
