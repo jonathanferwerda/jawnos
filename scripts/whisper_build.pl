@@ -24,10 +24,12 @@
 #   built_at  UTC ISO-8601 timestamp
 #   commit    source short commit, or the CMake version when it is not a git tree
 #
-# After a successful --bench the marker is rewritten atomically with a bench
-# object: { model, threads, cpu_seconds, vulkan_seconds, ratio, faster }. Every
-# number is that run's measured wall time; nothing is assumed. The runtime still
-# selects the marker's path; `faster` is informative only.
+# After a successful --bench the marker records the result twice: `bench` is the
+# latest run, and `benches` maps the model's file name to its own run
+# { model, threads, cpu_seconds, vulkan_seconds, ratio, faster }. A later build
+# of the same commit keeps the map, so measuring base and small leaves both
+# answers. The runtime prefers the Vulkan binary only where `faster` is vulkan
+# for the model it is about to load; $ENV{JAWNOS_WHISPER_CLI} still wins.
 #
 # See docs/whisper-vulkan.md for the laptop run, selection, fallback, iGPU and
 # measurement notes.
@@ -686,6 +688,56 @@ sub write_marker {
 	return (1, '');
 }
 
+# The map key is the model's file name: one installed file can be reached by
+# different absolute paths.
+sub bench_key {
+	my ($model) = @_;
+	return '' unless defined $model && !ref $model && length $model;
+	my $key = $model;
+	$key =~ s{.*/}{};
+	return $key;
+}
+
+sub read_marker {
+	my ($path) = @_;
+	return undef unless defined $path && length $path && -e $path;
+	open(my $fh, '<', $path) or return undef;
+	local $/;
+	my $body = <$fh> // '';
+	close $fh;
+	my $info = eval { JSON::PP->new->decode($body) };
+	return ref $info eq 'HASH' ? $info : undef;
+}
+
+sub record_bench {
+	my ($payload, $bench) = @_;
+	return unless ref $payload eq 'HASH' && ref $bench eq 'HASH';
+	my $key = bench_key($bench->{model});
+	return unless length $key;
+	$payload->{bench} = $bench;
+	$payload->{benches}{$key} = $bench;
+	return 1;
+}
+
+# A rebuild of the same source keeps what was measured; a different commit
+# starts clean, because the binary changed. A marker from before the map
+# existed carries one `bench`, which is folded into the map.
+sub carry_benches {
+	my ($payload, $old) = @_;
+	return unless ref $payload eq 'HASH' && ref $old eq 'HASH';
+	return unless ($old->{commit} // '') eq ($payload->{commit} // '');
+	if (ref $old->{benches} eq 'HASH') {
+		foreach my $key (keys %{ $old->{benches} }) {
+			next unless defined $key && length $key && ref $old->{benches}{$key} eq 'HASH';
+			$payload->{benches}{$key} = $old->{benches}{$key};
+		}
+	}
+	elsif (ref $old->{bench} eq 'HASH') {
+		record_bench($payload, $old->{bench});
+	}
+	return 1;
+}
+
 # --- build and verify --------------------------------------------------------
 
 sub run_build {
@@ -943,6 +995,7 @@ sub main {
 	}
 
 	my $marker  = marker_path();
+	my $old     = read_marker($marker);
 	my $payload = marker_payload(
 		path     => $bin,
 		device   => $device->{deviceName} // '',
@@ -950,6 +1003,7 @@ sub main {
 		built_at => iso8601_utc(time),
 		commit   => source_revision($src),
 	);
+	carry_benches($payload, $old);
 	my ($wrote, $write_error) = write_marker($payload, $marker);
 	unless ($wrote) {
 		print STDERR "$PROG: $write_error\n";
@@ -969,7 +1023,7 @@ sub main {
 			model   => $opt->{model},
 		);
 		if ($status == 0 && $bench) {
-			$payload->{bench} = $bench;
+			record_bench($payload, $bench);
 			my ($updated, $update_error) = write_marker($payload, $marker);
 			unless ($updated) {
 				print STDERR "$PROG: the bench ran, but the marker could not be updated: $update_error\n";

@@ -283,10 +283,11 @@ sub whisper_server_stop_orphans {
 	return $stopped;
 }
 
-# The desktop wheel's server decodes whatever it is handed; the native
-# whisper.cpp server (the phone's) reads WAV only. Convert once here so both
-# accept the same bytes. '' when ffmpeg is missing or refuses the clip; the
-# caller then posts the raw upload exactly as before.
+# The native whisper.cpp server reads WAV only, and both servers are started
+# without --convert because this pass already makes the exact 16 kHz mono WAV
+# they read (measured ~0.5 s per clip on the laptop). '' when ffmpeg is missing
+# or refuses the clip; the warm server is skipped and the CLI path falls back
+# to its own ffmpeg pass.
 sub whisper_server_wav {
 	my ($raw) = @_;
 	return '' unless defined $raw && length $raw;
@@ -351,10 +352,13 @@ sub whisper_server_transcribe {
 	my $wav = &whisper_server_wav($raw);
 	&subs::guide_timing_span($timing, 'whisper.convert', $convert_start,
 			converted => (length $wav ? 1 : 0)) if $timing;
+	# The server is started without --convert: whisper_server_wav has already
+	# made the 16 kHz mono WAV both servers read. A conversion failure is the
+	# caller's cue to fall back to the CLI, not to post bytes the server cannot
+	# decode.
+	return '' unless length $wav;
 	my $form = {
-		file => length $wav
-			? { content => $wav, filename => 'clip.wav', 'Content-Type' => 'audio/wav' }
-			: { content => $raw, filename => 'clip.webm', 'Content-Type' => 'audio/webm' },
+		file => { content => $wav, filename => 'clip.wav', 'Content-Type' => 'audio/wav' },
 		response_format => 'json'
 	};
 	# the keyboard's chosen layout names the language; whisper itself treats
@@ -382,15 +386,12 @@ sub whisper_cli_transcribe {
 	return '' unless $raw;
 	require IPC::Open3;
 	require Symbol;
-	my $bin   = &whisper_cli_bin();
-	# base is the default: on a house command it heard "kitchen lights" where tiny
-	# dropped a word ("Kirch and light"), and the roughly doubled time is the
-	# accuracy the house asked for. tiny is the fallback when base is not
-	# installed; a caller that knows its clip needs a named model still passes it.
-	my $model = ($wanted && -e $wanted) ? $wanted : &whisper_model_file('base');
-	if (!defined $wanted && (!length $model || !-e $model)) {
-		$model = &whisper_model_file('tiny');
-	}
+	# base is the default, small when its Vulkan win was measured, and tiny when
+	# neither is installed; a caller that knows its clip needs a named model still
+	# passes it. (On a house command base heard "kitchen lights" where tiny dropped
+	# a word, and the house chose accuracy over the extra time.)
+	my $model = ($wanted && -e $wanted) ? $wanted : &whisper_warm_model();
+	my $bin   = &whisper_cli_bin($model);
 	return '' unless $bin && length $model && -e $model;
 	my $timing = $subs::GUIDE_TIMING_CURRENT;
 	my $cli_start = &subs::guide_timing_clock() if $timing;
@@ -610,13 +611,72 @@ sub whisper_python {
 	return '';
 }
 
+# The Vulkan build records what it measured in the marker. A backend is only
+# preferred when that measurement says it is faster for the exact model this
+# call will load: base can be slower on an iGPU even when small wins. $kind is
+# 'cli' or 'server'; $model is the ggml file about to run ('' asks only whether
+# a Vulkan build exists, the caller's last-resort candidate).
+sub whisper_vulkan_bin {
+	my ($kind, $model) = @_;
+	$kind = 'cli' unless defined $kind && length $kind;
+	my $marker = &subs::home('~/.local/share/jawnos/whisper/whisper-vulkan.json');
+	return '' unless -e $marker;
+	my $info;
+	if (open(my $fh, '<', $marker)) {
+		local $/;
+		my $body = <$fh> // '';
+		close $fh;
+		$info = eval { JSON::PP->new->decode($body) };
+	}
+	return '' unless ref $info eq 'HASH';
+	my $path = $info->{'path'};
+	return '' unless defined $path && !ref $path && length $path;
+	my $bin = $path;
+	if ($kind eq 'server') {
+		$bin =~ s{/[^/]+$}{/whisper-server};
+	}
+	return '' unless -x $bin;
+	return $bin unless defined $model && length $model;
+	my $key = $model;
+	$key =~ s{.*/}{};
+	my $bench = ref $info->{'benches'} eq 'HASH' ? $info->{'benches'}{$key} : undef;
+	if (ref $bench ne 'HASH' && ref $info->{'bench'} eq 'HASH') {
+		my $measured = $info->{'bench'}{'model'} // '';
+		$bench = $info->{'bench'} if $measured =~ m{(?:^|/)\Q$key\E$};
+	}
+	return '' unless ref $bench eq 'HASH' && ($bench->{'faster'} // '') eq 'vulkan';
+	return $bin;
+}
+
+# The warm server holds one model. base is the default; when small.en-q5_1 is
+# installed and the marker measured it faster on Vulkan, use it instead: on
+# the Iris Xe laptop it cut command WER from 9.3% to 6.2% for 1.6-1.9 s warm
+# against base's 0.7-0.8 s, still far faster than base on the CPU or the wheel.
+# A machine without that measured Vulkan win keeps base.
+sub whisper_warm_model {
+	my $base = &whisper_model_file('base');
+	$base = &whisper_model_file('tiny') unless length $base && -e $base;
+	my $small = &whisper_model_file('small.en-q5_1');
+	if (length $small && -e $small
+		&& (length &whisper_vulkan_bin('cli', $small)
+			|| length &whisper_vulkan_bin('server', $small))) {
+		return $small;
+	}
+	return $base;
+}
+
 sub whisper_cli_bin {
+	my ($model) = @_;
 	my $bin = $ENV{'JAWNOS_WHISPER_CLI'};
 	return $bin if defined $bin && length $bin && -x $bin;
+	if (defined $model && length $model) {
+		my $vulkan = &whisper_vulkan_bin('cli', $model);
+		return $vulkan if length $vulkan;
+	}
 	foreach my $candidate (
+		&subs::home('~/whisper.cpp/build/bin/whisper-cli'),
 		&whisper_root() . '/whisper-cli',
 		&whisper_root() . '/venv/bin/whisper-cli',
-		&subs::home('~/whisper.cpp/build/bin/whisper-cli'),
 	) {
 		return $candidate if -x $candidate;
 	}
@@ -625,16 +685,25 @@ sub whisper_cli_bin {
 		my $path = "$dir/whisper-cli";
 		return $path if -x $path;
 	}
+	# A machine with only the Vulkan build still transcribes; it is measured
+	# only when --bench has recorded this model, which is why it is last.
+	my $fallback = &whisper_vulkan_bin('cli', undef);
+	return $fallback if length $fallback;
 	return '';
 }
 
 sub whisper_server_bin {
+	my ($model) = @_;
 	my $bin = $ENV{'JAWNOS_WHISPER_SERVER'};
 	return $bin if defined $bin && length $bin && -x $bin;
+	if (defined $model && length $model) {
+		my $vulkan = &whisper_vulkan_bin('server', $model);
+		return $vulkan if length $vulkan;
+	}
 	foreach my $candidate (
+		&subs::home('~/whisper.cpp/build/bin/whisper-server'),
 		&whisper_root() . '/whisper-server',
 		&whisper_root() . '/venv/bin/whisper-server',
-		&subs::home('~/whisper.cpp/build/bin/whisper-server'),
 	) {
 		return $candidate if -x $candidate;
 	}
@@ -643,6 +712,8 @@ sub whisper_server_bin {
 		my $path = "$dir/whisper-server";
 		return $path if -x $path;
 	}
+	my $fallback = &whisper_vulkan_bin('server', undef);
+	return $fallback if length $fallback;
 	return '';
 }
 

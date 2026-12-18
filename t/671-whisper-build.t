@@ -340,6 +340,38 @@ OUT
 	is_deeply( $decoded, $payload, 'and round-trips' );
 }
 
+# --- per-model bench records ------------------------------------------------
+{
+	is( WhisperBuild::bench_key('/models/ggml-base.bin'), 'ggml-base.bin',
+		'the bench key is the model file name' );
+	is( WhisperBuild::bench_key(''), '', 'no model, no key' );
+
+	my $payload = {};
+	WhisperBuild::record_bench( $payload, { model => '/models/ggml-base.bin', faster => 'vulkan' } );
+	is( $payload->{bench}{faster}, 'vulkan', 'the latest bench is kept' );
+	is( $payload->{benches}{'ggml-base.bin'}{faster}, 'vulkan', 'and filed under its model' );
+	WhisperBuild::record_bench( $payload, { model => '/other/ggml-small.en-q5_1.bin', faster => 'cpu' } );
+	is( scalar keys %{ $payload->{benches} }, 2, 'a second model keeps both answers' );
+	is( $payload->{bench}{faster}, 'cpu', 'while bench is the latest run' );
+
+	my $carried = { commit => 'abc' };
+	WhisperBuild::carry_benches( $carried,
+		{ commit => 'abc', benches => { 'ggml-base.bin' => { faster => 'vulkan' } } } );
+	is( $carried->{benches}{'ggml-base.bin'}{faster}, 'vulkan',
+		'a same-commit rebuild keeps the map' );
+
+	my $legacy = { commit => 'abc' };
+	WhisperBuild::carry_benches( $legacy,
+		{ commit => 'abc', bench => { model => '/models/ggml-base.bin', faster => 'vulkan' } } );
+	is( $legacy->{benches}{'ggml-base.bin'}{faster}, 'vulkan',
+		'a single legacy bench is folded into the map' );
+
+	my $changed = { commit => 'def' };
+	WhisperBuild::carry_benches( $changed,
+		{ commit => 'abc', benches => { 'ggml-base.bin' => { faster => 'vulkan' } } } );
+	ok( !$changed->{benches}, 'a different commit starts clean' );
+}
+
 # --- bench controls: threads and model reach the command --------------------
 {
 	my $dir = tempdir( CLEANUP => 1 );
@@ -544,6 +576,9 @@ BODY
 	like( $doc->{bench}{vulkan_seconds}, qr/^\d+(?:\.\d+)?$/, 'and measured Vulkan seconds' );
 	ok( defined $doc->{bench}{ratio}, 'and a measured ratio' );
 	like( $doc->{bench}{faster}, qr/^(?:cpu|vulkan)$/, 'and the faster backend' );
+	ok( $doc->{benches}, 'the marker carries a per-model bench map' );
+	is( $doc->{benches}{'ggml-small.en-q5_1.bin'}{faster}, $doc->{bench}{faster},
+		'keyed by the model file name' );
 }
 
 # --- a missing dependency fails before a build ------------------------------

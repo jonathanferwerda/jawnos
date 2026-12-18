@@ -12,6 +12,58 @@ half. The `engine/` workspace also builds `jawn-audio`, whose roadmap is
 
 ## Status: complete — 2026-11-27
 
+### 2026-12-18 — Moonshine measured; whisper stays, the iGPU is per model
+
+Moonshine (v1 tiny/base and v2 tiny/base, via the vendored sherpa-onnx v2.0.3)
+was measured on the same 170-clip shape: 50 real LibriSpeech test-clean
+utterances, 30 with white noise, 30 band-limited to 8 kHz, and 60 house commands
+synthesized with the piper `en_US-ljspeech-medium` voice (the original 60
+recordings were not in the tree, so this run uses a TTS proxy). whisper.cpp and
+Moonshine ran on the laptop (i5-1235U, Iris Xe), 4 threads, one process per clip.
+WER is after lowercase/punctuation normalization; wall time is the median cold
+one-shot call (model load included), in seconds.
+
+| engine | clean WER | noisy | 8 kHz | commands | cold wall s |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| whisper Vulkan small.en-q5_1 | 3.8 | 3.8 | 3.3 | 3.7 | 1.7–2.1 |
+| whisper CPU small.en-q5_1 | 3.8 | 3.8 | 3.3 | 3.7 | 6.2–7.3 |
+| whisper Vulkan base | 5.5 | 6.5 | 4.8 | 5.8 | 0.7–0.9 |
+| whisper CPU base | 5.5 | 6.9 | 4.8 | 6.1 | 1.8–2.2 |
+| whisper wheel base (today) | 6.5 | 6.7 | 4.8 | 8.1 | 2.2–2.3 |
+| Moonshine v1 tiny | 4.8 | 6.7 | 4.8 | 8.1 | 0.9–1.1 |
+| Moonshine v1 base | 5.0 | 5.3 | 4.3 | 7.1 | 1.3–1.6 |
+| Moonshine v2 tiny | 4.9 | 7.9 | 4.8 | 12.5 | 0.6–0.7 |
+| Moonshine v2 base | 5.1 | 5.0 | 4.1 | 6.4 | 1.0–1.2 |
+
+**Moonshine is not chosen.** It matches whisper-small on real clean speech and
+is faster cold, but it is worse on the house commands (v2 tiny 12.5%, v2 base
+6.4% against whisper-small 3.7%) and v1/v2 base are no faster than whisper
+Vulkan base while also missing the 16-language coverage. Whisper stays the
+engine; no role offers Moonshine.
+
+The iGPU was rebuilt (`~/whisper.cpp/build-vulkan`, whisper.cpp 1.9.4-dev,
+commit a664346e) and the marker now carries per-model bench results. On 60 s of
+the corpus at 4 threads: `base` CPU 12.71 s / Vulkan 6.35 s (2.00x),
+`small.en-q5_1` CPU 28.91 s / Vulkan 11.19 s (2.58x). The warm path was measured
+on a 60-clip subset (30 clean + 30 commands) with the server loaded: the old
+wheel base took 3.9 s per clip at 13.0% command WER, native Vulkan base
+0.73–0.82 s at 9.3%, and native Vulkan small 1.57–1.85 s at 6.2% (the old wheel
+small was 11.8–13.5 s). Dropping the server's redundant `--convert` (the
+manager already sends 16 kHz mono WAV) accounted for most of the base gain.
+
+The runtime now:
+- prefers `~/whisper.cpp/build/bin/whisper-*` over the pip wheel wrapper (native
+  1.9.4 measured lower WER and lower wall time than the wheel's libwhisper 1.8.5);
+- reads the marker in `whisper_vulkan_bin` and uses the Vulkan CLI/server only
+  for a model whose `benches` entry says `faster: vulkan` (`JAWNOS_WHISPER_*`
+  still wins; an unmeasured model stays on the CPU);
+- starts the warm server without `--convert` and skips a raw POST when the
+  manager's ffmpeg pass fails;
+- picks the warm model with `whisper_warm_model`: `small.en-q5_1` when it is
+  installed and its Vulkan win was measured, otherwise `base` (tiny fallback).
+
+The benchmark harness is `scripts/voice_bench.py` (`prepare`, `run`, `warm`).
+
 ### 2026-12-18 — the desktop listener streams words, not audio
 
 The always-on listener (`desktop/jawnos_desktop/voice.py`) now sends rolling provisional
@@ -74,7 +126,8 @@ What remains is operational, not transcription accuracy: R6–R8 below.
 
 - **Whisper is the engine.** The 20M streaming sherpa model is shelved on accuracy (see Status);
   the engine binary and its version/ABI gate stay for a future model, but no role offers it.
-  The other fifteen languages stay on whisper by design.
+  Moonshine v1/v2 was measured on 2026-12-18 and did not displace it (commands 6.4–12.5% WER
+  against whisper-small 3.7%), and the other fifteen languages stay on whisper by design.
 - **OEM is a live-microphone service only.** It can never take a file: the watch, deck and IVR
   roles must name a file engine.
 - **8 kHz live stream; 16 kHz file only when WiFi carries it.** The MTU was measured on

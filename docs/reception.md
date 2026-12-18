@@ -213,7 +213,7 @@ whisper.cpp must be installed on the gateway machine (Configure → Plat → AI 
 Transcription, `local:whisper.cpp`; `scripts/jawnos_deps.pl --extras-only
 --install` puts the pywhispercpp wheel, the base and tiny models and the
 `whisper-cli`/`whisper-server` wrappers under `~/.local/share/jawnos/whisper`).
-A hand-built whisper.cpp in `~/whisper.cpp` is still found. Without it the call
+A hand-built whisper.cpp in `~/whisper.cpp` is preferred when present (native 1.9.4 measured faster and more accurate than the wheel). Without it the call
 is unchanged and the pane says why there is no text. **Termux cannot run the
 glibc wheel**, so the phone does not transcribe its own screened call - the
 audio is on the gateway anyway.

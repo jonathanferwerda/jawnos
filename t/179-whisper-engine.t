@@ -18,6 +18,7 @@ use File::Path qw(make_path remove_tree);
 use File::Copy qw(copy);
 use File::Slurp qw(read_file write_file);
 use File::Temp qw(tempdir);
+use JSON::PP ();
 
 use JawnOSTest;
 
@@ -73,6 +74,86 @@ ok(subs::whisper_available(), 'streamer + model + interpreter + command is an in
 		'a command and a model are available without the IVR reader or Python');
 }
 $subs::whisper_probe = undef;
+
+# ------------------------------------------------------------ the Vulkan marker
+# The marker is not a blind switch: a model goes to the iGPU only when that
+# model's own bench says Vulkan was faster. The explicit override still wins.
+{
+	local $ENV{'JAWNOS_WHISPER_CLI'}    = '';
+	local $ENV{'JAWNOS_WHISPER_SERVER'} = '';
+	local $subs::home_dir = "$tmp/home";
+	make_path("$tmp/home/.local/share/jawnos/whisper", "$tmp/vk/bin");
+	my $vkcli = "$tmp/vk/bin/whisper-cli";
+	my $vksrv = "$tmp/vk/bin/whisper-server";
+	write_file($vkcli, "#!/bin/sh\nexit 0\n");
+	write_file($vksrv, "#!/bin/sh\nexit 0\n");
+	chmod 0755, $vkcli;
+	chmod 0755, $vksrv;
+	my $marker = "$tmp/home/.local/share/jawnos/whisper/whisper-vulkan.json";
+	my $base = "$root/models/ggml-base.bin";
+	my $tiny = "$root/models/ggml-tiny.bin";
+	my $small = "$root/models/ggml-small.en-q5_1.bin";
+
+	write_file($marker, JSON::PP->new->canonical->encode({
+		path => $vkcli,
+		benches => { 'ggml-base.bin' => { model => $base, faster => 'vulkan' } },
+	}));
+	is(subs::whisper_cli_bin($base), $vkcli,
+		'a measured Vulkan win sends that model to the iGPU');
+	is(subs::whisper_server_bin($base), $vksrv,
+		'and the warm server is the Vulkan sibling');
+	is(subs::whisper_cli_bin($tiny), "$root/whisper-cli",
+		'an unmeasured model stays on the CPU');
+	is(subs::whisper_cli_bin(), "$root/whisper-cli",
+		'a caller that names no model stays on the CPU');
+
+	write_file($marker, JSON::PP->new->canonical->encode({
+		path => $vkcli,
+		bench => { model => $base, faster => 'vulkan' },
+	}));
+	is(subs::whisper_cli_bin($base), $vkcli,
+		'a marker from before the map records one bench still works');
+
+	write_file($marker, JSON::PP->new->canonical->encode({
+		path => $vkcli,
+		benches => { 'ggml-base.bin' => { model => $base, faster => 'cpu' } },
+	}));
+	is(subs::whisper_cli_bin($base), "$root/whisper-cli",
+		'a measured CPU win keeps the CPU');
+	is(subs::whisper_server_bin($base), "$root/whisper-server",
+		'and keeps the CPU server');
+
+	unlink $vkcli;
+	is(subs::whisper_cli_bin($base), "$root/whisper-cli",
+		'a marker whose binary is gone falls back to the CPU');
+
+	write_file($small, 'small');
+	is(subs::whisper_warm_model(), $base,
+		'base is the warm model without a measured Vulkan small win');
+	write_file($marker, JSON::PP->new->canonical->encode({
+		path => $vkcli,
+		benches => { 'ggml-small.en-q5_1.bin' => { model => $small, faster => 'vulkan' } },
+	}));
+	is(subs::whisper_warm_model(), $small,
+		'a measured Vulkan small win makes small the warm model');
+	unlink $small;
+	is(subs::whisper_warm_model(), $base,
+		'and without the small file, base stays');
+
+	# A hand-built native whisper.cpp beats the pip wheel wrapper on the same
+	# model: native 1.9.4 measured lower WER and lower latency than libwhisper 1.8.5.
+	make_path("$tmp/home/whisper.cpp/build/bin");
+	my $native = "$tmp/home/whisper.cpp/build/bin/whisper-cli";
+	my $nativesrv = "$tmp/home/whisper.cpp/build/bin/whisper-server";
+	write_file($native, "#!/bin/sh\nexit 0\n");
+	write_file($nativesrv, "#!/bin/sh\nexit 0\n");
+	chmod 0755, $native;
+	chmod 0755, $nativesrv;
+	is(subs::whisper_cli_bin(), $native,
+		'a hand-built native CLI is preferred over the wheel wrapper');
+	is(subs::whisper_server_bin(), $nativesrv,
+		'and its server too');
+}
 
 # ------------------------------------------------------------ how a copied engine runs
 # Android's app runtime mounts the directory the app writes noexec: exec of a
@@ -370,16 +451,21 @@ unlike($deps, qr{sub install_vosk}, 'the Vosk installer is gone');
 # reaped. The fork detaches into its own session and gives it /dev/null stdin.
 {
 	my $jobs = read_file("$repo/perl/jobs.pl");
+	my $ai = read_file("$repo/lib/JawnOS/Domain/Ai.pm");
 	like($jobs, qr/POSIX::setsid\(\);/, 'the warm server forks into its own session');
 	like($jobs, qr{open\(STDIN, '<', '/dev/null'\)},
 		'and its stdin is /dev/null, not the manager\'s terminal');
-	ok(index($jobs, "whisper_model_file('base')") < index($jobs, "whisper_model_file('tiny')"),
+	like($jobs, qr/&subs::whisper_warm_model\(\)/, 'and it asks for the warm model');
+	my ($warm) = $ai =~ /(sub whisper_warm_model \{.*?\n\})/s;
+	ok($warm, 'Domain::Ai carries whisper_warm_model');
+	ok(defined $warm
+		&& index($warm, "whisper_model_file('base')") < index($warm, "whisper_model_file('tiny')"),
 		'and it loads base before tiny');
 }
 
 # ------------------------------------------------------------ the warm-server upload
-# The desktop wheel's server decodes webm; the native whisper.cpp server (the
-# phone's) reads WAV only. The manager converts the clip before the POST.
+# Both servers read WAV; the manager converts the clip before the POST and
+# starts the server without --convert, so the conversion is paid once.
 {
 	my $ffmpeg = `command -v ffmpeg 2>/dev/null`;
 	chomp $ffmpeg;

@@ -206,8 +206,8 @@ require(root() . '/lib/JawnOS/Domain/Ai.pm') unless defined &subs::whisper_serve
 		local *subs::whisper_server_wav = sub { $converted++; return '' };
 		local *IO::Socket::INET::new = sub { open(my $fh, '<', '/dev/null') or return; return $fh };
 		my $text = &subs::whisper_server_transcribe('raw-bytes', 'auto');
-		is($converted, 1, 'a listening server still gets the convert and the POST');
-		like($text // '', qr/\A.*\z/s, 'and the (refused) POST simply answers empty here');
+		is($converted, 1, 'a listening server still gets the convert attempt');
+		is($text, '', 'and a failed convert answers empty without a raw POST');
 	}
 }
 

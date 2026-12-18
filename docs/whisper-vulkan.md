@@ -99,30 +99,47 @@ with these fields:
 | `built_at` | UTC ISO-8601 timestamp |
 | `commit` | source short commit, or the CMake version when it is not a git tree |
 
-After a successful `--bench`, the marker is rewritten atomically with one more
-field:
+After a successful `--bench`, the marker records the run twice: `bench` is the
+latest run, and `benches` maps the model's file name to that model's own run.
+A later build of the same source commit keeps the map, so `base` and `small`
+can both be measured.
 
 ```json
-"bench": {
-   "model": "/home/<you>/.local/share/jawnos/whisper/models/ggml-small.en-q5_1.bin",
-   "threads": 4,
-   "cpu_seconds": 112.16,
-   "vulkan_seconds": 47.39,
-   "ratio": 2.37,
-   "faster": "vulkan"
+"bench": { "the latest run" },
+"benches": {
+   "ggml-small.en-q5_1.bin": {
+      "model": "/home/<you>/.local/share/jawnos/whisper/models/ggml-small.en-q5_1.bin",
+      "threads": 4,
+      "cpu_seconds": 112.16,
+      "vulkan_seconds": 47.39,
+      "ratio": 2.37,
+      "faster": "vulkan"
+   }
 }
 ```
 
 `cpu_seconds` and `vulkan_seconds` are the measured wall time of that run;
 `ratio` is CPU / Vulkan; `faster` names the backend with the lower measured
 time (a tie reads as `cpu`). Nothing is pre-filled: a failed benchmark writes
-no `bench` object. The runtime currently prefers the marker's `path`; `faster`
-is informative, not a backend switch.
+no bench object.
 
-Runtime integration is owned by the engine agent: it will add
-`~/whisper.cpp/build-vulkan/bin/whisper-cli` to the `whisper_cli_bin`
-candidates, and may read this marker. `JAWNOS_WHISPER_CLI` remains the explicit
-override and wins over both.
+## How the runtime chooses
+
+`whisper_cli_bin` and `whisper_server_bin` (`lib/JawnOS/Domain/Ai.pm`) read the
+marker and prefer the Vulkan binary only when the model that call is about to
+load has a `benches` entry with `"faster": "vulkan"`. An unmeasured model, a
+measured CPU win, or a marker whose binary is gone stays on the CPU. This is
+per model on purpose: the iGPU wins on `small` and can lose on `base`. An
+explicit `JAWNOS_WHISPER_CLI` or `JAWNOS_WHISPER_SERVER` still wins over both.
+A machine whose only build is Vulkan uses it as a last resort; a machine with
+a CPU wrapper or native binary does not. A hand-built
+`~/whisper.cpp/build/bin/whisper-*` is preferred over the pip wheel wrapper
+(native 1.9.4 measured lower WER and lower wall time than the wheel's
+libwhisper 1.8.5). `whisper_warm_model` picks `small.en-q5_1` for the warm and
+one-shot default when small is installed and its Vulkan win was measured;
+otherwise it keeps `base` (tiny fallback). The warm server is started without
+`--convert`: the manager's `whisper_server_wav` already sends 16 kHz mono WAV,
+and a conversion failure falls back to the CLI instead of posting raw bytes.
 
 ## Selecting it
 
@@ -130,18 +147,21 @@ Explicitly, for one process:
 
 ```
 export JAWNOS_WHISPER_CLI="$HOME/whisper.cpp/build-vulkan/bin/whisper-cli"
+export JAWNOS_WHISPER_SERVER="$HOME/whisper.cpp/build-vulkan/bin/whisper-server"
 ```
 
-Or leave it unset and let the runtime prefer the marker. The built path is also
-safe to pass on a command line. The CPU binary at
+Or leave them unset and let the runtime choose per model from the marker. The
+built path is also safe to pass on a command line. The CPU binary at
 `~/whisper.cpp/build/bin/whisper-cli` still exists and is unchanged.
 
 ## Falling back to the CPU
 
 Unset `JAWNOS_WHISPER_CLI`, or point it at
-`~/whisper.cpp/build/bin/whisper-cli`, to use the CPU again. Deleting the marker
-is enough if the runtime reads it. A machine with no usable Vulkan device stays
-on the CPU: the script reports that and exits without writing a marker.
+`~/whisper.cpp/build/bin/whisper-cli`, to use the CPU again. To make the
+runtime stop choosing Vulkan for one model, delete that model's entry from
+`benches` (or delete the marker to clear every choice). A machine with no
+usable Vulkan device stays on the CPU: the script reports that and exits
+without writing a marker.
 
 ## iGPU notes
 
@@ -156,7 +176,14 @@ on the CPU: the script reports that and exits without writing a marker.
   threads measured 112.16 s on the CPU and 47.39 s on Vulkan for 60 s of audio,
   a 2.37× Vulkan win. The iGPU can be slightly slower on `base`: the CPU is
   already fast there. Measure the model you will use before choosing a backend;
-  do not carry the larger-model result down to `base`.
+  do not carry the larger-model result down to `base`. A second 60 s run on
+  2026-12-18 measured `base` 12.71 s CPU / 6.35 s Vulkan (2.00×) and
+  `small.en-q5_1` 28.91 s / 11.19 s (2.58×); this laptop's base run did win.
+- **Warm server.** On a 60-clip subset (30 clean + 30 house commands) with the
+  server loaded, Vulkan `base` measured 0.73–0.82 s per clip and Vulkan `small`
+  1.57–1.85 s; the old wheel base server took 3.9 s. Dropping the server's
+  `--convert` saved about 0.5 s per base clip. Command WER on that subset was
+  9.3% for base and 6.2% for small (13.0% for the wheel base).
 - **One device is chosen.** The script prefers an integrated or discrete GPU
   over a CPU/software Vulkan device (llvmpipe). If only llvmpipe is present, it
   treats the machine as having no Vulkan device.
@@ -177,7 +204,7 @@ The command builds (incrementally) first, then:
 3. runs the existing CPU `build/bin/whisper-cli` and the new
    `build-vulkan/bin/whisper-cli` with the same model and `--threads`;
 4. prints the measured wall seconds for each and the measured ratio, then adds
-   the `bench` object to the marker.
+   the run to `bench` and to `benches` under the model's file name.
 
 It prints only what that one run measured. That is one sample on the current
 machine, not a benchmark suite, and the ratio moves with thermals, the running

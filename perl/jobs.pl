@@ -452,28 +452,26 @@ sub job_whisper_server {
 			PeerAddr => '127.0.0.1', PeerPort => $port, Proto => 'tcp', Timeout => 1);
 		my $up = $probe ? 1 : 0;
 		close $probe if $probe;
-		my $bin   = &subs::whisper_server_bin();
-		# base is the local default; tiny only stands in when base is not installed.
-		my $model = &subs::whisper_model_file('base');
-		$model = &subs::whisper_model_file('tiny') unless length $model && -e $model;
+		# base by default, or small when the marker measured it faster on the iGPU.
+		my $model = &subs::whisper_warm_model();
+		my $bin   = &subs::whisper_server_bin($model);
 		if (!$up && !$server_pid && $recent && -x $bin && -e $model) {
 			my $log = &subs::home('~/whisper-server.log');
 			my $log_fh;
 			open($log_fh, '>>', $log);
 			my $pid = fork();
 			if (defined $pid && $pid == 0) {
-				# A warm server converts an upload with `ffmpeg -i`, which reads stdin
-				# to watch for 'q'. Inheriting the manager's PTY made that a read of
-				# the controlling terminal; SIGTTIN stops the whole process group,
-				# and this job loop is in it, so it froze before it could reap or
-				# restart the server (seen on the phone/tablet). Its own session and
-				# /dev/null stdin leave no terminal to read.
+				# A server that inherits the manager's PTY can freeze the whole
+				# process group: a helper that reads stdin (the old `--convert`
+				# ffmpeg -i did) gets SIGTTIN, and this loop is in the group, so it
+				# stopped reaping or restarting the server (seen on the phone/tablet).
+				# Its own session and /dev/null stdin leave no terminal to read.
 				POSIX::setsid();
 				open(STDIN, '<', '/dev/null');
 				open(STDOUT, '>&', $log_fh) if $log_fh;
 				open(STDERR, '>&', $log_fh) if $log_fh;
 				my @argv = &subs::whisper_launch_argv($bin);
-				exec(@argv, '-m', $model, '--host', '127.0.0.1', '--port', $port, '--convert')
+				exec(@argv, '-m', $model, '--host', '127.0.0.1', '--port', $port)
 					or POSIX::_exit(1);
 			}
 			close($log_fh) if $log_fh;
