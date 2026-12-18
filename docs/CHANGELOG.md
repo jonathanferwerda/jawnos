@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-18
 
+- v0.1.6500 - network: restore the remembered tab when a window opens
 - v0.1.6499 - voice: use the Guide role's primary model when no voice_assistant is set
 - v0.1.6498 - voice: end the listener's capture on silence in a noisy room
 - v0.1.6497 - chirp: report why the listener or beacon loop stopped

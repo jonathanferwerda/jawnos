@@ -1,7 +1,10 @@
 // network/02_tabs_bluetooth_remote.js - the Network app's tabs and Bluetooth
-// tab. The tab choice is remembered per browser, and the Bluetooth lists are
-// filled from /manager/network/bluetooth/status. Remote Machines is rendered by
-// the template from the same remote_machine_lister the Controller keyboard uses.
+// tab. The tab choice is remembered per browser and restored when a window's
+// markup lands: the lazy app script runs before the server render, so the
+// document-ready pass alone never sees a freshly opened window. The Bluetooth
+// lists are filled from /manager/network/bluetooth/status. Remote Machines is
+// rendered by the template from the same remote_machine_lister the Controller
+// keyboard uses.
 
 var network_tab_storage = 'network_tab';
 
@@ -9,13 +12,22 @@ function networkTabValid(tab) {
 	return tab === 'network' || tab === 'p2p' || tab === 'bluetooth' || tab === 'remote' || tab === 'controller';
 }
 
-function networkTabShow(tab, remember) {
+function networkTabStored() {
+	var tab = 'network';
+	try { tab = localStorage.getItem(network_tab_storage) || 'network'; } catch (error) { tab = 'network'; }
+	return networkTabValid(tab) ? tab : 'network';
+}
+
+function networkTabShow(tab, remember, win) {
 	if (!networkTabValid(tab)) { tab = 'network'; }
-	$('.network_tab_panel').each(function() {
+	var w = networkResolveWindow(win);
+	if (w.length) { networkWindowBind(w); }
+	var root = w.length ? w : $(document);
+	root.find('.network_tab_panel').each(function() {
 		var is_tab = $(this).attr('data-network-panel') === tab;
 		$(this).prop('hidden', !is_tab);
 	});
-	$('.network_tab').each(function() {
+	root.find('.network_tab').each(function() {
 		var is_tab = $(this).attr('data-network-tab') === tab;
 		$(this).toggleClass('is-active', is_tab).attr('aria-selected', is_tab ? 'true' : 'false');
 	});
@@ -166,9 +178,55 @@ function networkBluetoothMaybeRefresh() {
 	networkBluetoothRefresh();
 }
 
+// The template draws the first tab. Apply the remembered one once per rendered
+// window, including a fresh open and a windowMaker re-render (both give a fresh
+// .network_app node, so the in-memory mark comes with it and is never stored in
+// a shell).
+function networkTabRestore(win) {
+	var w = networkResolveWindow(win);
+	var app = w.length ? w.find('.network_app').first() : $();
+	if (!app.length || app[0].networkTabReady) { return; }
+	app[0].networkTabReady = true;
+	networkTabShow(networkTabStored(), false, w);
+}
+
+function networkTabSeedNode(node) {
+	if (!node || node.nodeType !== 1) { return; }
+	var apps = [];
+	if (node.matches && node.matches('.network_app')) { apps.push(node); }
+	if (node.querySelectorAll) {
+		var found = node.querySelectorAll('.network_app');
+		for (var i = 0; i < found.length; i++) { apps.push(found[i]); }
+	}
+	for (var j = 0; j < apps.length; j++) {
+		networkTabRestore($(apps[j]).closest('.wind[app="network"]'));
+	}
+}
+
+function networkTabWatch() {
+	networkTabSeedNode(document.body);
+	if (network_tab_observer || typeof MutationObserver !== 'function' || !document.body) { return; }
+	network_tab_observer = new MutationObserver(function (records) {
+		for (var i = 0; i < records.length; i++) {
+			var added = records[i].addedNodes || [];
+			for (var j = 0; j < added.length; j++) {
+				var node = added[j];
+				if (!node || node.nodeType !== 1) { continue; }
+				if ((node.matches && node.matches('.network_app')) ||
+					(node.querySelector && node.querySelector('.network_app'))) {
+					networkTabSeedNode(node);
+				}
+			}
+		}
+	});
+	network_tab_observer.observe(document.body, { childList: true, subtree: true });
+}
+
+var network_tab_observer = null;
+
 $(document).on('click', '.network_tab', function() {
 	var tab = $(this).attr('data-network-tab') || 'network';
-	networkTabShow(tab, true);
+	networkTabShow(tab, true, networkWind(this));
 });
 
 $(document).on('click', '#network_bluetooth_power', function() {
@@ -272,10 +330,7 @@ $(document).on('click', '.network_remote_toggle', function (e) {
 });
 
 $(document).ready(function() {
-	if (!networkDom('#network_app').length) { return; }
-	var tab = 'network';
-	try { tab = localStorage.getItem(network_tab_storage) || 'network'; } catch (error) { tab = 'network'; }
-	networkTabShow(networkTabValid(tab) ? tab : 'network', false);
+	networkTabWatch();
 });
 
 setInterval(function() {
