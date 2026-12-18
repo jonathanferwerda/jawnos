@@ -474,6 +474,10 @@ sub task_writer {
 	my $name = $data->{'name'};
 	my $value = $data->{'value'};
 	my $colour = $data->{'colour'};
+	# The completion branch below shadows $data with the appointment row it
+	# writes; keep the request's own project and usual flag before that.
+	my $request_project = $data->{'project'};
+	my $record_defaults = $data->{'record_defaults'};
 	my $tasks = eval { return decode_json &subs::setting_grabber({ app => $app, setting => 'tasks' }) } || [];
 	$tasks = [] unless ref $tasks eq 'ARRAY';
 
@@ -545,6 +549,7 @@ sub task_writer {
 				completed_at => $data->{'completed_at'},
 				parent_uuid => $data->{'parent_uuid'},
 				quiet_child => $data->{'quiet_child'},
+				record_defaults => $record_defaults,
 				depth => $depth + 1,
 			});
 		}
@@ -614,6 +619,34 @@ sub task_writer {
 				my $app = &Manager::appointment_writer($c,$data);
 				$task->{'last_appt_uuid'} = $app->{'uuid'};
 				$task->{'last_server_time'} = $app->{'server_time'};
+				# A usual replay starts each task app closed, so its default
+				# models/options never had the open start that writes them. Run
+				# the maker against the row just written: it writes each default
+				# closed over this task's span and recurses into their own
+				# defaults, the same tree a live start leaves.
+				if ($record_defaults
+					&& defined $task->{'task'} && length $task->{'task'}
+					&& defined $app->{'uuid'} && length $app->{'uuid'}) {
+					my $task_app = &subs::unformat_name($task->{'task'});
+					my ($model, $options, $jmodel, $joptions) = &subs::usual_appointment_maker(
+						{
+							app => $task_app,
+							uuid => $app->{'uuid'},
+							timestamp => $timestamp,
+							duration => abs($duration),
+							type => 'stop',
+							project => $request_project,
+						},
+						{ project => $request_project },
+					);
+					if (defined $jmodel || defined $joptions) {
+						my %maker;
+						$maker{'model'} = $jmodel if defined $jmodel;
+						$maker{'options'} = $joptions if defined $joptions;
+						$maker{'server_time'} = &subs::rightNow();
+						&subs::db_update('appointments', \%maker, { uuid => $app->{'uuid'}, app => $task_app });
+					}
+				}
 
 			}
 

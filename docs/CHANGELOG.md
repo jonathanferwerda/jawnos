@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-18
 
+- v0.1.6454 - usual: record a task app's default models/options
 - v0.1.6453 - companion: adaptive puts the face back where it was left
 - v0.1.6452 - guide: add the evidence-only semantic read shadow
 - v0.1.6451 - embed hub: keep nomic and granite resident

@@ -28,6 +28,8 @@ use JawnOSTest;
 my %lists;
 my @appointments;
 my @deletes;
+my @maker_calls;
+my @updated;
 my $db_calls = 0;
 my $running;
 
@@ -52,6 +54,17 @@ my $running;
 		return { uuid => 'written-' . $row->{'app'}, server_time => $row->{'server_time'} };
 	};
 	local *Manager::delete_app = sub { push @deletes, [ @_ ] ; return 1 };
+	local *subs::usual_appointment_maker = sub {
+		my ($data, $settings) = @_;
+		push @maker_calls, { %{$data} };
+		return ({}, [], encode_json({ name => 'liquid_soap', uuid => 'model-soap' }),
+			encode_json([ { name => 'liquid_soap', uuid => 'model-soap' } ]));
+	};
+	local *subs::db_update = sub {
+		my ($table, $set, $where) = @_;
+		push @updated, { set => { %{$set} }, where => { %{$where} } };
+		return 1;
+	};
 
 	# ------------------------------------------------------------ completed on
 	$lists{'shower'} = [
@@ -178,6 +191,90 @@ my $running;
 	});
 	my ($entry) = grep { $_->{'uuid'} eq 'tw' } @{$undated};
 	is($entry->{'last_completed'}, 9_999_999_999, 'without a press time the checklist is marked now');
+
+	# ------------------------------------------------- task app defaults
+	# A usual replay marks the task app finished without ever starting it open,
+	# so its default models/options (wash hands -> liquid soap) have no start
+	# to hang from. The completion writer runs the maker against the row it
+	# just wrote, and the nested call carries the same flag down the chain.
+	@maker_calls = ();
+	@updated = ();
+	@appointments = ();
+	$lists{'pee'} = [
+		{ uuid => 'tw', task => 'wash_hands', appt => 'on', occurences => 1, duration => '35s',
+			colour => '#abc', completed => 'off' },
+	];
+	$lists{'wash_hands'} = [];
+	&subs::task_writer(ProvenanceCtx->new, {
+		papp => 'pee',
+		app => 'pee',
+		timestamp => 1_700_000_400_000,
+		uuid => 'tw',
+		name => 'completed',
+		value => 'on',
+		server_time => 1_700_000_400_000,
+		completed_at => 1_700_000_400_000,
+		quiet_child => 1,
+		record_defaults => 1,
+	});
+	is(scalar @maker_calls, 1, 'a usual task completion asks the task app for its defaults');
+	is($maker_calls[0]{'app'}, 'wash_hands', 'the maker runs under the task app, not the pressed app');
+	is($maker_calls[0]{'uuid'}, 'written-wash_hands', 'against the task row just written');
+	is($maker_calls[0]{'timestamp'}, 1_700_000_400_000, 'at the task row\'s own moment');
+	is($maker_calls[0]{'duration'}, 300_000, 'over the task row\'s own span');
+	is($maker_calls[0]{'type'}, 'stop', 'as a closed record');
+	is(scalar @updated, 1, 'the task row carries the defaults on its details list');
+	is($updated[0]{'where'}{'uuid'}, 'written-wash_hands', 'the update names the task row');
+	is($updated[0]{'where'}{'app'}, 'wash_hands', 'and its app');
+	like($updated[0]{'set'}{'model'}, qr/liquid_soap/, 'the task row names its default model');
+	like($updated[0]{'set'}{'options'}, qr/liquid_soap/, 'and its default option');
+
+	# A nested task carries the flag too: washing -> rinse_again.
+	@maker_calls = ();
+	@updated = ();
+	@appointments = ();
+	$lists{'shower'} = [
+		{ uuid => 'tw', task => 'washing', appt => 'on', occurences => 1, duration => '5m',
+			colour => '#abc', completed => 'off' },
+	];
+	$lists{'washing'} = [ { uuid => 'nr', task => 'rinse' } ];
+	$lists{'rinse'} = [
+		{ uuid => 'nr', task => 'rinse_again', appt => 'on', occurences => 1, duration => '5m',
+			colour => '#def', completed => 'off' },
+	];
+	&subs::task_writer(ProvenanceCtx->new, {
+		papp => 'shower',
+		app => 'shower',
+		timestamp => 1_700_000_500_000,
+		uuid => 'tw',
+		name => 'completed',
+		value => 'on',
+		server_time => 1_700_000_500_000,
+		completed_at => 1_700_000_500_000,
+		quiet_child => 1,
+		record_defaults => 1,
+	});
+	my @maker_apps = map { $_->{'app'} } @maker_calls;
+	is_deeply([ sort @maker_apps ], [qw(rinse_again washing)],
+		'a nested task completion asks its own app for defaults as well');
+
+	# Without the usual flag a live checkbox writes no default tree.
+	@maker_calls = ();
+	@updated = ();
+	@appointments = ();
+	&subs::task_writer(ProvenanceCtx->new, {
+		papp => 'pee',
+		app => 'pee',
+		timestamp => 1_700_000_600_000,
+		uuid => 'tw',
+		name => 'completed',
+		value => 'on',
+		server_time => 1_700_000_600_000,
+		completed_at => 1_700_000_600_000,
+		quiet_child => 1,
+	});
+	is(scalar @maker_calls, 0, 'a live completion leaves the defaults alone');
+	is(scalar @updated, 0, 'and writes no model/options update');
 }
 
 done_testing();
