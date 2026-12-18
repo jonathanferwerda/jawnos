@@ -323,7 +323,7 @@ function windowRetriever(saved) {
 				// pixel measurement the page zoom would stretch past the screen
 				if (s.w) { w.css('width', '100%'); }
 			});
-			if (typeof windowStacker == 'function') { windowStacker(); }
+			if (typeof windowStacker == 'function') { windowStacker(undefined, undefined, false); }
 		}, 1500);
 	}
 }

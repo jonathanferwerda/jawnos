@@ -16,10 +16,22 @@ function jawnosWindowStackTune(name, fallback) {
 	return (typeof jawnosWindowTune == 'function') ? jawnosWindowTune(name, fallback) : fallback;
 }
 
-function windowStacker(app, raise) {
+function windowStacker(app, raise, motion) {
 	if (!windowPhoneChecker()) { return; }
 	var visible = $('.wind').filter(':visible');
 	if (visible.length == 0) { return; }
+	// The boxes before the walk, so the windows this re-cascade moves can travel
+	// from where they stood. A restore or a drag end passes motion false: the
+	// restore's windows are still arriving with their own effects, and a drag's
+	// window already takes the lock kick.
+	var before = [];
+	var travel = (motion !== false) && (typeof jawnosWindowPileTravel == 'function')
+		&& (typeof windowTiledRect == 'function');
+	if (travel) {
+		visible.each(function() {
+			before.push({ el: this, box: windowTiledRect(this) });
+		});
+	}
 
 	// the pile by z-index - the back (lowest z) first, so the top of the pile
 	// (the front window, highest z) is last. z is the pile's own order: a window
@@ -129,6 +141,10 @@ function windowStacker(app, raise) {
 		var border = parseFloat(bar.css('border-top-width')) || 0;
 		y[d] = y[d] + (bar.outerHeight() || 40) - border;
 	});
+
+	// the walk is a transform over the old boxes; the z order above is already
+	// final, so the window the press moved arrives in front
+	if (travel && before.length) { jawnosWindowPileTravel(before); }
 
 	// raise the new front through topLevelNow so its frame ring and the taskbar
 	// pins follow the order

@@ -748,7 +748,7 @@ function windowDraggable(win) {
 				// a phone's pile is a cascade; a drag would leave the window over the
 				// others' bars and swallow their taps, so restack it - to the top of
 				// the pile - the moment the drag ends
-				if (windowPhoneChecker()) { windowStacker(win.attr('app'), true); }
+				if (windowPhoneChecker()) { windowStacker(win.attr('app'), true, false); }
 				dragFrom = null;
 				dragFromTile = null;
 				dragFromStack = null;

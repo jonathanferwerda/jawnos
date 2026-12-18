@@ -73,8 +73,8 @@ like($windows, qr/windowPlaceRestore\(\$\('#' \+ window_id\)\)/, 'the open path 
 # is what lets the stack act on the right windows either way.
 like($stack, qr/windowTiledGapClose\(win\)/, 'closing a window steps the tiled windows below it up');
 like($stack, qr/windowTiledCloseSlot\(win\)/, 'and it does so when the close is pressed, before the farewell plays');
-like($windows, qr/function windowTiledCloseSlot\(win\)[\s\S]{0,600}win\.removeAttr\('tile'\)[\s\S]{0,200}windowTiledStepUp\(slot, stack\)/,
-	'the press-time closer drops the slot and steps the pile up');
+like($windows, qr/function windowTiledCloseSlot\(win\)[\s\S]{0,1200}windowTiledRect\(this\)[\s\S]{0,400}win\.removeAttr\('tile'\)[\s\S]{0,200}windowTiledStepUp\(slot, stack\)[\s\S]{0,200}jawnosWindowPileTravel\(before\)/,
+	'the press-time closer measures, drops the slot, steps the pile up and travels the gap');
 like($windows, qr/function windowTiledGapClose\(win\) \{\n\tif \(windowPhoneChecker\(\)\) \{ return; \}/,
 	'the gap closer leaves a phone to its own pile');
 like($windows, qr/slot \* windowTileAcrossStep/, 'a window is placed with the tile across step');
@@ -119,7 +119,7 @@ like($storage, qr/if \(s\.w\) \{ w\.css\('width', '100%'\); \}/,
 	'and a delayed phone restore keeps its width a share of the glass');
 like($windows, qr/function windowTiledLeave\(win, float\)/, 'a window can leave the tile');
 like($stack, qr/function windowDeckOf\(win\)/, 'a phone window carries the deck it sits in');
-like($stack, qr/function windowStacker\(app, raise\)[\s\S]{0,1800}windowDeckOf\(el\) === deck/,
+like($stack, qr/function windowStacker\(app, raise, motion\)[\s\S]{0,2400}windowDeckOf\(el\) === deck/,
 	'a walk stays inside the deck it was made in, and brings it forward');
 like($stack, qr/decks\.forEach\(function \(d\) \{ y\[d\] = windowTopLimit\(\); \}\)/,
 	'and every deck cascades from the desk\'s top');

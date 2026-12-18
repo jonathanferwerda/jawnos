@@ -1,10 +1,11 @@
-# tests-for: public/js/manager/windows/05_effects.js public/js/manager/windows/02_fit.js public/js/manager/windows/03_stack.js public/js/manager/windows.js public/js/manager/manager/09_app_back.js public/js/manager/taskbar_edit.js public/css/manager.css templates/configure/misc_setting_list.html.ep templates/layouts/manager.html.ep public/js/manager/taskbar/01_inputs.js public/js/manager/configure/03_platform_misc.js perl/help/topics_configure.pl lib/JawnOS/Domain/Desk.pm
+# tests-for: public/js/manager/windows/05_effects.js public/js/manager/windows/02_fit.js public/js/manager/windows/03_stack.js public/js/manager/windows/01_storage.js public/js/manager/windows.js public/js/manager/manager/09_app_back.js public/js/manager/taskbar_edit.js public/css/manager.css templates/configure/misc_setting_list.html.ep templates/layouts/manager.html.ep public/js/manager/taskbar/01_inputs.js public/js/manager/configure/03_platform_misc.js perl/help/topics_configure.pl lib/JawnOS/Domain/Desk.pm
 # covers:    the desk's window effects - a soft-sheet lean while dragging, a
 #            stretch into the half or the whole screen, a bounce out and back
 #            (into the window's own tile when it has one), a settle from the
 #            top edge when the clothesline snaps a window, a kick on the pin,
-#            the travel of a tiled window from its old slot to the foot of the
-#            pile (the windows it passed step up) and the shuffle of a free
+#            the travel of a window from its old place to its new one - a tiled
+#            press walking to the foot of its pile, the windows left behind
+#            closing a gap, and a phone's pile walk - and the shuffle of a free
 #            one when a press brings it forward, and a close that fades,
 #            crumbles or bursts before the teardown - with one per-device level
 #            (off, light, medium, maximum) setting their amplitude.
@@ -23,6 +24,7 @@ my $root = repo_root();
 my $effects  = read_file("$root/public/js/manager/windows/05_effects.js");
 my $fit      = read_file("$root/public/js/manager/windows/02_fit.js");
 my $stack    = read_file("$root/public/js/manager/windows/03_stack.js");
+my $storage  = read_file("$root/public/js/manager/windows/01_storage.js");
 my $app_back = read_file("$root/public/js/manager/manager/09_app_back.js");
 my $edit_bar = read_file("$root/public/js/manager/taskbar_edit.js");
 my $index    = read_file("$root/public/js/manager/windows.js");
@@ -98,13 +100,15 @@ like($css, qr/\.wind\.jawnos_effect_shuffle \{[^}]*animation: jawnos_window_shuf
 like($css, qr/\@keyframes jawnos_window_shuffle \{[\s\S]*?var\(--je-travel\)[\s\S]*?var\(--je-stretch\)[\s\S]*?var\(--je-wobble\)/s,
 	'its lift, size and rock follow the level');
 like($effects, qr/jawnos_effect_shuffle/, 'the shuffle is cleaned up with the other one-shots');
-like($effects, qr/function jawnosWindowTiledTravel\(before\)/,
-	'the tiled pile has one travel entry point');
+like($effects, qr/function jawnosWindowPileTravel\(before\)/,
+	'one travel entry point for every pile change');
 like($effects, qr/setProperty\('--je-raise-x'.*?setProperty\('--je-raise-y'.*?setProperty\('--je-raise-sx'.*?setProperty\('--je-raise-sy'/s,
 	'each moving window starts at the box it stood in');
 like($effects, qr/jawnosWindowEffect\(\$\(el\), 'travel'\)/, 'and plays the travel one-shot');
-like($index, qr/function windowTiledBump\(win\) \{.*?var before = \[\];.*?windowTiledRect\(this\).*?jawnosWindowTiledTravel\(before\)/s,
+like($index, qr/function windowTiledBump\(win\) \{.*?var before = \[\];.*?windowTiledRect\(this\).*?jawnosWindowPileTravel\(before\)/s,
 	'the pile measures its boxes before the walk and travels after it');
+like($index, qr/function windowTiledCloseSlot\(win\) \{.*?var before = \[\];.*?windowTiledRect\(this\).*?windowTiledStepUp\(slot, stack\).*?jawnosWindowPileTravel\(before\)/s,
+	'a close measures the pile before it steps up and travels the gap shut');
 like($index, qr/function windowTiledPress\(win\) \{.*?jawnosWindowRaiseMotion\(\$\(win\)\)/s,
 	'a free or pinned window still gets the in-place shuffle');
 like($css, qr/\.wind\.jawnos_effect_travel \{[^}]*animation: jawnos_window_travel calc\([^)]*var\(--je-time\)/s,
@@ -118,6 +122,14 @@ like($stack, qr/jawnosWindowRaiseMotion\(win\)[\s\S]{0,80}topLevelNow\(win\)/,
 	'and a wheel that lifts a back window shuffles it too');
 like($app_back, qr/function pressWindow\(win\) \{[\s\S]{0,160}windowTiledPress\(win\); return;[\s\S]{0,200}jawnosWindowRaiseMotion\(win\)/s,
 	'a title-bar press walks the pile, with the free fallback shuffling');
+like($stack, qr/function windowStacker\(app, raise, motion\)/,
+	'the phone walk takes a motion flag');
+like($stack, qr/function windowStacker\(app, raise, motion\) \{.*?var before = \[\];.*?windowTiledRect\(this\).*?jawnosWindowPileTravel\(before\)/s,
+	'and travels the re-parked cascade from the boxes it stood in');
+like($storage, qr/windowStacker\(undefined, undefined, false\)/,
+	'a restore lays the phone pile without the travel');
+like($fit, qr/windowStacker\(win\.attr\('app'\), true, false\)/,
+	'a drag end re-parks the phone pile without a second travel');
 like($fit, qr/function windowRestore\(.*?jawnosWindowEffect\(win, 'in'\)/s, 'restore bounces in');
 like($fit, qr/function windowMinimizer.*?jawnosWindowMinimizeOut\(win\)/s, 'minimize bounces out');
 like($fit, qr/function windowRestorer.*?jawnosWindowRestoreIn\(win\)/s, 'the tile toggle bounces in');

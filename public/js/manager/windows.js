@@ -1663,8 +1663,18 @@ function windowTiledCloseSlot(win) {
 	var slot = windowTiledSlot(win);
 	if (slot < 0) { return; }
 	var stack = windowTiledStackId(win);
+	// Measure the windows that will close the gap before the step, so they can
+	// travel into their new slots while the closing window plays its farewell.
+	// The closing window keeps its place for that farewell, so its own delta is
+	// zero and the travel leaves it still.
+	var before = [];
+	windowTileMembers().each(function() {
+		if (windowTiledStackId(this) !== stack) { return; }
+		before.push({ el: this, box: windowTiledRect(this) });
+	});
 	win.removeAttr('tile').removeAttr('stack').removeAttr('stack_at');
 	windowTiledStepUp(slot, stack);
+	if (typeof jawnosWindowPileTravel === 'function') { jawnosWindowPileTravel(before); }
 }
 
 // A window dragged out of a stack leaves the tile: it floats where it was put,
@@ -1923,7 +1933,7 @@ function windowTiledBump(win) {
 	if (typeof windowSaver === 'function') { windowSaver(); }
 	// The pile is already in its new slots; the travel is only a transform, so
 	// the saved geometry and the drop maths never see it.
-	if (typeof jawnosWindowTiledTravel === 'function') { jawnosWindowTiledTravel(before); }
+	if (typeof jawnosWindowPileTravel === 'function') { jawnosWindowPileTravel(before); }
 	return true;
 }
 

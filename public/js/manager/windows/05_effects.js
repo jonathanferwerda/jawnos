@@ -2,11 +2,12 @@
 // and lags like a soft sheet, a half or maximized window stretches into its new
 // size, a minimizing or returning window bounces, a window whose top was snapped
 // up to the clothesline settles down from that edge, a pinned one gives a small
-// kick, and a press that brings a back window forward shuffles it up out of the
-// pile or, in a tiled pile, walks it from its old slot to the foot. Every motion
-// is a transform on .wind (see manager.css), so layout, the saved geometry and
-// the drag maths never see it. One Misc level - off, light, medium or maximum -
-// sets the amplitude of the whole set.
+// kick, a press that brings a back window forward shuffles a free one up out of
+// the pile or walks a tiled or phone pile to its new order, and a close lets the
+// windows behind travel into the gap. Every motion is a transform on .wind (see
+// manager.css), so layout, the saved geometry and the drag maths never see it.
+// One Misc level - off, light, medium or maximum - sets the amplitude of the
+// whole set.
 
 function jawnosWindowEffectsLevel() {
 	var raw = '';
@@ -152,13 +153,14 @@ function jawnosWindowRaiseMotion(win) {
 	return true;
 }
 
-// A tiled press walks a window to the foot of its pile while the windows it
-// passed step up. The new layout is already in place, so each moving window is
-// played from the box it stood in to that new box: the inverse offset as the
-// first frame, then home with the level's timing. `before` holds the pile's own
-// CSS boxes, read before the walk, so a transform already playing cannot skew
-// the start. Only the transform moves; the saved geometry never sees it.
-function jawnosWindowTiledTravel(before) {
+// A pile change - a tiled press walking a window to the foot, a close closing
+// the gap, or a phone re-parking its cascade - is already in its new layout when
+// this runs, so each moving window is played from the box it stood in to that new
+// box: the inverse offset as the first frame, then home with the level's timing.
+// `before` holds the pile's own CSS boxes, read before the change, so a transform
+// already playing cannot skew the start. Only the transform moves; the saved
+// geometry never sees it.
+function jawnosWindowPileTravel(before) {
 	if (!before || !before.length || !jawnosWindowEffectsOn()) { return false; }
 	if (typeof windowTiledRect != 'function') { return false; }
 	var played = 0;
