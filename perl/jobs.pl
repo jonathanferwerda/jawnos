@@ -292,9 +292,16 @@ sub job_lan_presence_listener {
 sub job_chirp_listener {
 	my ($args) = @_;
 	sleep 9;
+	my $last_log = 0;
 	while (1) {
 		&subs::subprocessor_heartbeat();
 		eval { &subs::chirp_listen_loop(); };
+		if ($@ && time() - $last_log >= 60) {
+			$last_log = time();
+			my $err = $@;
+			$err =~ s/\s+/ /g;
+			eval { &subs::log_writer('chirp listener stopped: ' . substr($err, 0, 240)) };
+		}
 		sleep 5;
 	}
 }
@@ -302,9 +309,16 @@ sub job_chirp_listener {
 sub job_chirp_beacon {
 	my ($args) = @_;
 	sleep 11;
+	my $last_log = 0;
 	while (1) {
 		&subs::subprocessor_heartbeat();
 		eval { &subs::chirp_beacon_loop(); };
+		if ($@ && time() - $last_log >= 60) {
+			$last_log = time();
+			my $err = $@;
+			$err =~ s/\s+/ /g;
+			eval { &subs::log_writer('chirp beacon stopped: ' . substr($err, 0, 240)) };
+		}
 		sleep 5;
 	}
 }

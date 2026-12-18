@@ -1135,6 +1135,7 @@ sub chirp_beacon_loop {
 		return;
 	}
 	unless (&chirp_setting_on('chirp_mesh') && &chirp_setting_on('chirp_send')) {
+		eval { &subs::log_writer('chirp: mesh or send is off; the beacon is idle') };
 		&chirp_idle(60);
 		return;
 	}

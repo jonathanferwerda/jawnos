@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-18
 
+- v0.1.6497 - chirp: report why the listener or beacon loop stopped
 - v0.1.6496 - chirp: read only the scan window so the listener advances every slot
 - v0.1.6495 - chirp: keep the broker on the slot clock and report broadcast errors
 - v0.1.6494 - chirp: name why Android playback or capture failed
