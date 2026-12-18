@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-18
 
+- v0.1.6378 - downloads: the app release names 0.118.512 (jawnos-app-1510-0.118.512.apk)
 - v0.1.6377 - people: the app guard covers active rows only
 - v0.1.6376 - deck: carry the Rec/Com row on the Clk face
 - v0.1.6375 - people: one row per construct, dedupe tool; accessibility: read the whole snapshot sequence
