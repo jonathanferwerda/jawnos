@@ -121,6 +121,57 @@ def origin_for_spot(left, top, alloc_x, alloc_y, vw, vh, width, height,
             int(round(top - float(alloc_y))))
 
 
+BUBBLE_GAP = 12
+BUBBLE_MARGIN = 16
+
+
+def bubble_side(face_x, face_w, bubble_w, screen_w, gap=BUBBLE_GAP,
+                 margin=BUBBLE_MARGIN):
+    """Which side of the face the bubble can open on without leaving the glass.
+
+    The row's margins are part of the window, so the right side needs
+    margin + face + gap + bubble + margin and the left side needs
+    margin + bubble + gap + face + margin. A face near the right edge flips
+    the bubble to its left; a screen too narrow for both keeps the face on
+    the glass by putting the bubble to the right of it.
+    """
+    face_x = float(face_x)
+    face_w = max(0.0, float(face_w or 0))
+    bubble_w = max(0.0, float(bubble_w or 0))
+    screen_w = float(screen_w or 0)
+    if screen_w <= 0:
+        return "right"
+    gap = max(0.0, float(gap))
+    margin = max(0.0, float(margin))
+    total = margin * 2 + face_w + gap + bubble_w
+    if screen_w < total:
+        return "right"
+    right_ok = face_x + face_w + gap + bubble_w + margin <= screen_w
+    left_ok = face_x - margin - gap - bubble_w >= 0
+    if right_ok and not left_ok:
+        return "right"
+    if left_ok and not right_ok:
+        return "left"
+    if right_ok and left_ok:
+        return "right"
+    right_room = screen_w - (face_x + face_w)
+    left_room = face_x
+    return "right" if right_room >= left_room else "left"
+
+
+def anchor_window_origin(face_x, face_y, alloc_x, alloc_y,
+                         window_w, window_h, screen_w, screen_h):
+    """Window origin that keeps the face under (face_x, face_y), clamped so
+    the whole bubble/face window stays on the glass whenever it can fit."""
+    left = int(round(float(face_x) - float(alloc_x)))
+    top = int(round(float(face_y) - float(alloc_y)))
+    if screen_w > 0 and window_w > 0:
+        left = max(0, min(left, max(0, int(screen_w) - int(window_w))))
+    if screen_h > 0 and window_h > 0:
+        top = max(0, min(top, max(0, int(screen_h) - int(window_h))))
+    return left, top
+
+
 def default_spots(vw, vh, width, height, top=DEFAULT_TOP, bottom=DEFAULT_BOTTOM,
                   over=None):
     """The corners, in the order a fresh widget tries them."""

@@ -122,6 +122,32 @@ class PlacementTest(unittest.TestCase):
         self.assertNotEqual(signature,
                             placement.obstacle_signature([ide, moved]))
 
+    def test_bubble_side_accounts_for_row_margins(self):
+        # 16px row margins + 72 face + 12 gap + 320 bubble = 420.
+        self.assertEqual(placement.bubble_side(800, 72, 320, 1280), "right")
+        # At 880 the right side would end at 1300, past the glass.
+        self.assertEqual(placement.bubble_side(880, 72, 320, 1280), "left")
+        self.assertEqual(placement.bubble_side(100, 72, 320, 1280), "right")
+        # A glass too narrow for both keeps the face visible with bubble right.
+        self.assertEqual(placement.bubble_side(20, 72, 320, 360), "right")
+
+    def test_anchor_window_origin_clamps_the_whole_window(self):
+        self.assertEqual(
+            placement.anchor_window_origin(1000, 300, 348, 16, 436, 130,
+                                           1280, 800),
+            (652, 284))
+        # Face at the right edge plus a left-side bubble would overhang 8px;
+        # the window is pulled left so the bubble stays on the glass.
+        self.assertEqual(
+            placement.anchor_window_origin(1250, 300, 348, 16, 436, 130,
+                                           1280, 800),
+            (844, 284))
+        # A tall bubble near the bottom is pulled up too.
+        self.assertEqual(
+            placement.anchor_window_origin(300, 780, 16, 16, 436, 240,
+                                           1280, 800),
+            (284, 560))
+
     def test_viewport_origin_prefers_the_measured_origin(self):
         # An embedded WebView can sit under the desktop shell's bars; the exact
         # pointer-measured viewport origin beats the outer-window estimate.

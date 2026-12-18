@@ -770,6 +770,8 @@ class FloatingJawn:
         self.spots = []
         self.manual_spot = None
         self.manual_obstacles = None
+        self.bubble_anchor = None
+        self.bubble_anchor_gen = 0
         # Face position (face coords) an escape pushed him off, or None when
         # he stands on a spot of his own choosing. The avoid pass checks it
         # on every layout: the first ranked spot (#1-#3) to clear is home.
@@ -1041,7 +1043,7 @@ class FloatingJawn:
         # The bubble sits beside the face, on whichever side has room; showing
         # it grows the window sideways and `_anchor_face` keeps him still.
         self.row.pack_start(self.bubble, False, False, 0)
-        self.row.connect("size-allocate", lambda *_: self._queue_canvas())
+        self.row.connect("size-allocate", self._on_row_allocate)
         self.bubble.connect("size-allocate", lambda *_: self._queue_canvas())
         window.connect("size-allocate", lambda *_: self._queue_canvas())
 
@@ -1792,6 +1794,8 @@ class FloatingJawn:
 
     def _on_face_press(self, _widget, event):
         self._bubble_interacted()
+        self.bubble_anchor = None
+        self.bubble_anchor_gen += 1
         if event.button == 3:
             self._menu(event)
             return True
@@ -1927,6 +1931,10 @@ class FloatingJawn:
             self._tap()
         self.drag = None
         self.circle = None
+        if self.bubble.get_visible():
+            face = self._face_screen_pos()
+            if face:
+                self._schedule_bubble_anchor(face)
         return True
 
     # ---- the circled-area look -------------------------------------------
@@ -2845,13 +2853,15 @@ class FloatingJawn:
         self._queue_canvas()
 
     def _bubble_fits(self, side, face_x, width):
-        """Does the bubble have room on this side of the face right now?"""
-        need = self.face_w + BUBBLE_W + 12
+        """Does the bubble have room on this side of the face right now?
+
+        The row's margins count: a side that fits only without them would put
+        the edge of the window on the glass but the bubble past it.
+        """
         if not width:
             return True
-        if side == "right":
-            return face_x + need <= width
-        return face_x - (need - self.face_w) >= 0
+        return placement.bubble_side(
+            face_x, self.face_w, BUBBLE_W, width) == side
 
     def _bubble_side(self):
         """Open the bubble on the side of the face that has room, preferring
@@ -2878,7 +2888,8 @@ class FloatingJawn:
         elif left:
             side = "left"
         elif width:
-            side = "right" if (width - (face_x + self.face_w)) >= face_x else "left"
+            side = placement.bubble_side(
+                face_x, self.face_w, BUBBLE_W, width)
         else:
             side = "right"
         try:
@@ -2895,7 +2906,7 @@ class FloatingJawn:
         if was_visible and was and was != side and pos and not self.drag:
             # Mid-drag the motion handler anchors the face itself; a second
             # correction here would move it twice, a bubble width off.
-            GLib.timeout_add(30, self._anchor_face, pos[0], pos[1])
+            self._schedule_bubble_anchor(pos)
         return side
 
     def _face_screen_pos(self):
@@ -2907,19 +2918,63 @@ class FloatingJawn:
             return None
         return wx + alloc.x, wy + alloc.y
 
+    def _on_row_allocate(self, *_args):
+        self._queue_canvas()
+        if self.bubble_anchor and not self.drag:
+            GLib.idle_add(self._anchor_bubble)
+        return False
+
+    def _schedule_bubble_anchor(self, face):
+        """Keep the face pinned through the bubble's reflow, then settle."""
+        self.bubble_anchor_gen += 1
+        gen = self.bubble_anchor_gen
+        self.bubble_anchor = face
+        if not face:
+            return
+        self._anchor_bubble()
+        GLib.idle_add(self._anchor_bubble_gen, gen)
+        GLib.timeout_add(30, self._anchor_bubble_gen, gen)
+        GLib.timeout_add(150, self._anchor_bubble_gen, gen)
+        if not self.bubble.get_visible():
+            GLib.timeout_add(220, self._clear_bubble_anchor, gen)
+
+    def _anchor_bubble_gen(self, gen):
+        if gen != self.bubble_anchor_gen:
+            return False
+        return self._anchor_bubble()
+
+    def _clear_bubble_anchor(self, gen):
+        if gen == self.bubble_anchor_gen and not self.bubble.get_visible():
+            self.bubble_anchor = None
+        return False
+
+    def _anchor_bubble(self):
+        pos = self.bubble_anchor
+        if not pos or self.drag or not self.window or self.stop_event.is_set():
+            return False
+        return self._anchor_face(pos[0], pos[1])
+
     def _anchor_face(self, face_x, face_y):
         """Move the window so the face stays where it was before a resize.
 
-        The bubble lives beside the face in a horizontal row. Showing or hiding
-        it changes the window width; the window's top-left is moved by the
-        bubble width instead, so the person sees only the bubble, never the face
-        jumping sideways.
+        The bubble lives beside the face in a horizontal row. Showing, hiding
+        or flipping it changes the window size; the window is moved so the
+        face stays put, and the whole window is clamped onto the screen so
+        neither the face nor the bubble can be pushed past an edge.
         """
         if not self.window or self.stop_event.is_set():
             return False
         try:
             alloc = self.portrait.get_allocation()
-            self.window.move(int(face_x - alloc.x), int(face_y - alloc.y))
+            screen = self.window.get_screen()
+            ww, wh = self.window.get_size()
+            left, top = placement.anchor_window_origin(
+                face_x, face_y, alloc.x, alloc.y, ww, wh,
+                screen.get_width(), screen.get_height())
+            current = self.window.get_position()
+            if abs(current[0] - left) < 1 and abs(current[1] - top) < 1:
+                return False
+            self.window.move(left, top)
         except Exception:
             pass
         return False
@@ -3028,8 +3083,8 @@ class FloatingJawn:
         # A status/reply line replacing the unsolicited one ends its verdicts.
         if text != getattr(self, "bubble_line_text", ""):
             self.bubble_verdict_id = ""
-        self._bubble_side()
         face = self._face_screen_pos()
+        self._bubble_side()
         self.bubble_voice = bool(voice)
         self.bubble_text.set_text(text)
         self.bubble_text.show()
@@ -3038,7 +3093,7 @@ class FloatingJawn:
         self.bubble.show()
         self._queue_canvas()
         if face:
-            GLib.timeout_add(30, self._anchor_face, face[0], face[1])
+            self._schedule_bubble_anchor(face)
         if self.bubble_timer:
             GLib.source_remove(self.bubble_timer)
             self.bubble_timer = 0
@@ -3061,8 +3116,8 @@ class FloatingJawn:
         if self.bubble_timer:
             GLib.source_remove(self.bubble_timer)
             self.bubble_timer = 0
-        self._bubble_side()
         face = self._face_screen_pos()
+        self._bubble_side()
         self.bubble_voice = False
         self.bubble_text.set_text("")
         self.bubble_text.hide()
@@ -3072,7 +3127,7 @@ class FloatingJawn:
         self.bubble.show()
         self._queue_canvas()
         if face:
-            GLib.timeout_add(30, self._anchor_face, face[0], face[1])
+            self._schedule_bubble_anchor(face)
         # A tap on the face is an explicit ask to type: become focusable
         # first (the ornament window otherwise refuses the caret), then grab.
         self._set_bubble_typing_focus(True)
@@ -3257,7 +3312,7 @@ class FloatingJawn:
                 if self.bubble.get_visible():
                     face = self._face_screen_pos()
                     if face:
-                        GLib.timeout_add(30, self._anchor_face, face[0], face[1])
+                        self._schedule_bubble_anchor(face)
                     self._queue_canvas()
                 return False
             GLib.idle_add(write)
@@ -3294,7 +3349,7 @@ class FloatingJawn:
         self.bubble.hide()
         self._queue_canvas()
         if face:
-            GLib.timeout_add(30, self._anchor_face, face[0], face[1])
+            self._schedule_bubble_anchor(face)
         return False
 
     def _bubble_verdict(self, op):
@@ -3565,6 +3620,10 @@ class FloatingJawn:
         """Walk the face to a new spot instead of teleporting there."""
         if not self.window or self.stop_event.is_set():
             return
+        # An automatic step is a new place for the face; a pending bubble
+        # reflow anchor must not pull it back to where it used to stand.
+        self.bubble_anchor = None
+        self.bubble_anchor_gen += 1
         try:
             current = self.window.get_position()
         except Exception:

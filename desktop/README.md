@@ -233,7 +233,7 @@ next focus: a drag on either half is the spot the other keeps; the Open rows
 launch the UI itself. **Chat**
 opens the Guide chat on this machine only, and a quick fling of Jawn opens or
 closes it; the frame is aimed at the machine that flung him, not every page in the
-house. A fling is a gesture, not a move: he stays where the throw began.
+house. A fling is a gesture, not a move: he stays where the throw began. The bubble reflows beside the face on whichever side fits the row margins, and the whole window is clamped on the glass, so showing or growing a bubble never pushes his face off the edge.
 
 While this process is running its pid file makes the manager hide the in-page
 companion on that machine, so there is one Jawn on the glass; a phone or tablet
