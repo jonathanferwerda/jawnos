@@ -35,6 +35,9 @@ and clean speech (11.5% / 6.8%), so it is not kept. On the 60-clip warm subset
 9.9% commands (base 0.82 s / 4.8% and 0.73 s / 9.3%; small 1.85 s / 3.3% and
 1.57 s / 6.2%). The 60 s bench: base.en CPU 8.99 s / Vulkan 5.14 s (1.75×).
 
+The installer (`scripts/jawnos_deps.pl`) now installs base.en-q5_1 by default
+alongside base and tiny, so new machines get it automatically.
+
 `ggml-small.en-q5_1.bin` and the test `ggml-tiny.en-q5_1.bin` were deleted from
 the laptop; the marker `benches` map now holds `base` and `base.en-q5_1`.
 Explicit non-English language codes (`fr`, `hi`, ...) skip the English-only

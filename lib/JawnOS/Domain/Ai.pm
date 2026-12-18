@@ -814,8 +814,7 @@ sub whisper_available {
 	# the reader says so when it tries.
 	my $now = time;
 	return $whisper_probe->{'ok'} if $whisper_probe && $now - $whisper_probe->{'at'} < 60;
-	my $model = &whisper_model_file('base');
-	$model = &whisper_model_file('tiny') unless length $model;
+	my $model = &whisper_warm_model();
 	my $ok = (length $model && (length &whisper_cli_bin() || length &whisper_server_bin())) ? 1 : 0;
 	$whisper_probe = { at => $now, ok => $ok };
 	return $ok;

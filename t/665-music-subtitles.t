@@ -120,7 +120,7 @@ like($whisper_tool, qr/print_progress=args\.print_progress/, 'the wrapper honour
 like($whisper_tool, qr/progress = %d%%/, 'and emits progress = N% for the reader');
 
 my $deps = read_file("$root/scripts/jawnos_deps.pl");
-like($deps, qr/qw\(base tiny\)/, 'the installer keeps base and tiny as the default models');
+like($deps, qr/qw\(base base\.en-q5_1 tiny\)/, 'the installer keeps base, base.en-q5_1 and tiny as the default models');
 like($deps, qr/whisper-model=s\@/, 'and accepts a chosen --whisper-model');
 like($deps, qr/refresh_whisper_tool/, 'while refreshing a stale installed wrapper');
 

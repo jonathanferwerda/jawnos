@@ -211,7 +211,7 @@ phone's websocket so the pane draws it as a bubble.
 
 whisper.cpp must be installed on the gateway machine (Configure → Plat → AI →
 Transcription, `local:whisper.cpp`; `scripts/jawnos_deps.pl --extras-only
---install` puts the pywhispercpp wheel, the base and tiny models and the
+--install` puts the pywhispercpp wheel, the base, base.en-q5_1 and tiny models and the
 `whisper-cli`/`whisper-server` wrappers under `~/.local/share/jawnos/whisper`).
 A hand-built whisper.cpp in `~/whisper.cpp` is preferred when present (native 1.9.4 measured faster and more accurate than the wheel), and `ggml-base.en-q5_1.bin` is preferred for English when installed. Without it the call
 is unchanged and the pane says why there is no text. **Termux cannot run the
@@ -357,9 +357,9 @@ so cross-device delivery over the peer rail is the next step).
   gateway on a different machine would need the transcript fetched over the
   peer rail before it can be filed.
 - **The streamer needs a local model.** The installer brings the multilingual
-  base and tiny ggml files under `~/.local/share/jawnos/whisper/models`; another
+  base, base.en-q5_1 and tiny ggml files under `~/.local/share/jawnos/whisper/models`; another
   model is a `ggml-*.bin` dropped there. The warm server uses whichever model it
-  was started with, and the streamer's CLI fallback takes base.
+  was started with, and the streamer's CLI fallback takes base.en-q5_1 when installed, else base.
 - A screened call is answered even if the gateway is not ready; the phone's
   watchdog closes it (40 s for a name, 120 s for a message) so the line is
   never left open.

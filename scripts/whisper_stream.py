@@ -107,7 +107,7 @@ def resolve_model(arg):
     """A model file, a model directory, or a bare name under the installed tree."""
     arg = arg or "base"
     if os.path.isdir(arg):
-        for name in ("ggml-base.bin", "ggml-tiny.bin"):
+        for name in ("ggml-base.en-q5_1.bin", "ggml-base.bin", "ggml-tiny.bin"):
             path = os.path.join(arg, name)
             if os.path.isfile(path):
                 return path

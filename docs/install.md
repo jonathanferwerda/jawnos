@@ -206,7 +206,7 @@ make
 bash ./models/download-ggml-model.sh base
 
 # Offline speech-to-text: whisper.cpp. On a desktop the installer puts the
-# pywhispercpp wheel, the base and tiny models, and the whisper-cli/
+# pywhispercpp wheel, the base, base.en-q5_1 and tiny models, and the whisper-cli/
 # whisper-server wrappers under ~/.local/share/jawnos/whisper with no cmake and
 # no sudo. On Termux it builds whisper.cpp natively (static, no OpenMP) and
 # installs the same wrappers and models. The phone/tablet app runtime has no
@@ -215,8 +215,8 @@ bash ./models/download-ggml-model.sh base
 # directory, so the engine is opened by /system/bin/linker64 there). Configure ->
 # Plat offers "whisper.cpp · this machine" for Transcription; a hand-built
 # whisper.cpp in ~/whisper.cpp is preferred when present, and
-# `--whisper-model=base.en-q5_1` adds the English-only model the runtime prefers
-# for English.
+# The installer includes the English-only base.en-q5_1 the runtime prefers for
+# English; `--whisper-model=small.en-q5_1` adds a larger one.
 perl scripts/jawnos_deps.pl --extras-only --install
 
 sudo cpanm --notest --force Mojolicious::Lite \

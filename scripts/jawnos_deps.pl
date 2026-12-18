@@ -584,7 +584,7 @@ sub install_piper_bundle {
 # no wheel: whisper.cpp is built natively, static and without OpenMP, and needs
 # only libc/libm/libdl. Both install the same two shapes under
 # ~/.local/share/jawnos/whisper. The models are the multilingual base and tiny
-# ggml files in both cases.
+# ggml files plus the English-only base.en-q5_1 in both cases.
 sub whisper_model_url {
 	my ($name) = @_;
 	return "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-$name.bin";
@@ -654,12 +654,14 @@ WRAP
 }
 
 sub download_whisper_models {
-	# The models are the big part; keep them between upgrades. base and tiny are
-	# the default install; --whisper-model adds a better one (base.en, small.en-q5_1
-	# and so on) when a machine has the room for it. The part file lives beside the
-	# model, not in /tmp: on a machine where /tmp is a tmpfs, rename() across
-	# filesystems fails and leaves the engine with no model.
-	my @wanted = qw(base tiny);
+	# The models are the big part; keep them between upgrades. base, base.en-q5_1
+	# and tiny are the default install; --whisper-model adds another one
+	# (small.en-q5_1 and so on) when a machine has the room for it. base.en-q5_1 is
+	# the English-only 60 MB model the runtime prefers; base remains the
+	# multilingual fallback. The part file lives beside the model, not in /tmp: on
+	# a machine where /tmp is a tmpfs, rename() across filesystems fails and leaves
+	# the engine with no model.
+	my @wanted = qw(base base.en-q5_1 tiny);
 	foreach my $extra (@whisper_models) {
 		my $name = whisper_model_name($extra);
 		next unless length $name;
@@ -677,7 +679,8 @@ sub download_whisper_models {
 			next;
 		}
 		rename $tmp, $path;
-		print "  whisper: installed the $name model beside base and tiny.\n" unless $name eq 'base' || $name eq 'tiny';
+		print "  whisper: installed the $name model beside base, base.en-q5_1 and tiny.\n"
+			unless $name eq 'base' || $name eq 'base.en-q5_1' || $name eq 'tiny';
 	}
 }
 
@@ -718,6 +721,7 @@ sub have_whisper {
 	# the live reader is the repo script, not a wrapper: whisper_available needs it
 	return 0 unless -f "$FindBin::Bin/whisper_stream.py";
 	return 0 unless -s whisper_models_dir() . '/ggml-base.bin'
+		|| -s whisper_models_dir() . '/ggml-base.en-q5_1.bin'
 		|| -s whisper_models_dir() . '/ggml-tiny.bin';
 	# The native build (Termux/Android) is self-contained: a real ELF server or
 	# CLI plus the model is the whole install. -B keeps shell wrappers out of

@@ -238,6 +238,10 @@ unlink "$root/models/ggml-base.bin";
 unlink "$root/models/ggml-tiny.bin";
 $subs::whisper_probe = undef;
 ok(!subs::whisper_available(), 'a tree with no model is not an install');
+write_file("$root/models/ggml-base.en-q5_1.bin", 'base-en');
+$subs::whisper_probe = undef;
+ok(subs::whisper_available(), 'an English-only model alone is an install');
+unlink "$root/models/ggml-base.en-q5_1.bin";
 write_file("$root/models/ggml-base.bin", 'base');
 $subs::whisper_probe = undef;
 ok(subs::whisper_available(), 'the installed engine is offered again');
@@ -363,7 +367,7 @@ my $deps = read_file("$repo/scripts/jawnos_deps.pl");
 like($deps, qr{id => 'whisper'}, 'the installer offers whisper.cpp as an optional application');
 like($deps, qr{sub install_whisper}, 'and has an installer for it');
 like($deps, qr{pywhispercpp}, 'from the wheel, with no cmake');
-like($deps, qr{qw\(base tiny\)}, 'which brings the base and tiny models');
+like($deps, qr{qw\(base base\.en-q5_1 tiny\)}, 'which brings base, base.en-q5_1 and tiny');
 like($deps, qr/WHISPER_BUILD_SERVER/, 'and builds the native CLI and server on Termux');
 like($deps, qr/whisper-cli-native/, 'staging the native CLI beside the wrapper');
 like($deps, qr/whisper_native_wrapper/, 'whose wrapper adapts the tree\'s --file - interface');
@@ -373,6 +377,8 @@ like($deps, qr{'pip', '--version'}, 'a venv with no pip is checked, not trusted'
 like($deps, qr{remove_tree\("\$whisper_dir/venv"\)}, 'and rebuilt rather than reused');
 
 unlike($deps, qr{sub install_vosk}, 'the Vosk installer is gone');
+like($deps, qr{ggml-base\.en-q5_1\.bin},
+	'and an English-only model alone counts as an install');
 
 # The installer's own probe must agree with whisper_available: a tree with the
 # interpreter, the command wrapper and a model is still not an install when the
@@ -438,6 +444,7 @@ unlike($deps, qr{sub install_vosk}, 'the Vosk installer is gone');
 	copy("$repo/scripts/jawnos_deps.pl", "$tree/scripts/jawnos_deps.pl");
 	copy("$repo/scripts/whisper_stream.py", "$tree/scripts/whisper_stream.py");
 	write_file("$wd/models/ggml-base.bin", 'base');
+	write_file("$wd/models/ggml-base.en-q5_1.bin", 'base-en');
 	write_file("$wd/models/ggml-tiny.bin", 'tiny');
 	foreach my $exe ("$fake/.local/share/jawnos/piper/piper",
 		"$fake/.local/share/jawnos/rtc/venv/bin/python3") {
@@ -477,6 +484,7 @@ unlike($deps, qr{sub install_vosk}, 'the Vosk installer is gone');
 	make_path("$wd/models", "$home/pfx/etc");
 	write_file("$home/pfx/etc/jawnos-runtime.json", '{"version":"test"}');
 	write_file("$wd/models/ggml-base.bin", 'base');
+	write_file("$wd/models/ggml-base.en-q5_1.bin", 'base-en');
 	write_file("$wd/models/ggml-tiny.bin", 'tiny');
 	SKIP: {
 		skip 'no native ELF to stand in for the prebuilt', 5 unless length $elf;
