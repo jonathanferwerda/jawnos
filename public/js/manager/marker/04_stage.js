@@ -602,7 +602,10 @@ function markerAppIconSave(app) {
 			value: markerAppIconImage(),
 			browser_tab_id: (typeof bti !== 'undefined') ? bti : ''
 		},
-		success: function() { say_it('saved the app icon!'); },
+		success: function() {
+			say_it('saved the app icon!');
+			if (typeof jawnosWindowIconUpdate == 'function') { jawnosWindowIconUpdate(app); }
+		},
 		error: function() { jawnosAlertText('That app could not take the drawing.'); }
 	});
 }

@@ -166,6 +166,9 @@ async function settingSetter(setter) {
 		type: 'POST',
 		data: { app: app, setting:setting, device: device, subsetting: setter['subsetting'], value:value, timestamp: timestamp},
 		success: function(response) {
+			// A new title bar picture is visible at once, not only after the
+			// window is re-rendered or restored.
+			if (setting === 'main_image' && typeof jawnosWindowIconUpdate == 'function') { jawnosWindowIconUpdate(app); }
 			return response;
 		}
 	});
@@ -242,6 +245,7 @@ function settingDeleter(setter) {
 		type: 'POST',
 		data: { app: app, device:device, setting: setting},
 		success: function(response) {
+			if (setting === 'main_image' && typeof jawnosWindowIconUpdate == 'function') { jawnosWindowIconUpdate(app); }
 			return response;
 		}
 	});

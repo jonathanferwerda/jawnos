@@ -1,4 +1,4 @@
-# tests-for: public/js/manager/windows/ public/js/manager/windows.js public/js/manager/websocket/01_message_handler.js public/js/universal/03_unlock_requests_media_locks.js lib/JawnOS/Manager/Part22.pm templates/layouts/manager.html.ep
+# tests-for: public/js/manager/windows/ public/js/manager/windows.js public/js/manager/websocket/01_message_handler.js public/js/universal/03_unlock_requests_media_locks.js public/js/universal/02_settings_ajax_hidden.js public/js/manager/marker/04_stage.js lib/JawnOS/Manager/Part22.pm templates/layouts/manager.html.ep
 # covers:    The window store is one encrypted IndexedDB database. A private place keeps public app windows; a private app, a live private grant and a media app with a fingerprint-unlocked album are refused. The build is not in the scope, a theme change reaps the shells, and the disk store is bounded by its fifty-megabyte ceiling.
 
 use strict;
@@ -25,6 +25,8 @@ my $prefetch = js_source('public/js/manager/windows/07_prefetch.js');
 my $windows = js_source('public/js/manager/windows.js');
 my $websocket = js_source('public/js/manager/websocket/01_message_handler.js');
 my $unlock = read_file("$root/public/js/universal/03_unlock_requests_media_locks.js");
+my $settings = read_file("$root/public/js/universal/02_settings_ajax_hidden.js");
+my $marker = read_file("$root/public/js/manager/marker/04_stage.js");
 my $manager = manager_source();
 my $layout = read_file("$root/templates/layouts/manager.html.ep");
 
@@ -103,6 +105,18 @@ like($store, qr{/\^window_icon_/}, 'only the title bar icon is replaced with the
 like($store, qr/restored\.find\('\.window_icon_holder img'\)\.first\(\)\.attr\('src', stored_icon\)/, 'a restore repairs the blank an older shell carried');
 like($emerge, qr/jawnosEmergePreviewSanitize\(node, app\)/, 'the press picture names the app whose icon it keeps');
 like($emerge, qr/jawnosEmergePreviewSanitize\(child, app\)/, 'and the recursive pass keeps the title bar icon as the route');
+
+# --- a set or a delete repaints the open title bars at once ------------------
+my $repaint = qr/if \(setting === 'main_image' && typeof jawnosWindowIconUpdate == 'function'\) \{ jawnosWindowIconUpdate\(app\); \}/;
+my $repaint_calls = () = $settings =~ /$repaint/g;
+is($repaint_calls, 2, 'the shared setter and deleter both ask for the repaint');
+like($settings, qr/url: '\/manager\/setting_setter'[\s\S]{0,500}jawnosWindowIconUpdate\(app\)/,
+	'the setter repaints after the write lands');
+like($marker, qr/say_it\('saved the app icon!'\);\s*if \(typeof jawnosWindowIconUpdate == 'function'\) \{ jawnosWindowIconUpdate\(app\); \}/,
+	'Marker repaints the app it drew an icon for');
+like($store, qr/function jawnosWindowIconUpdate\(app\)/, 'the window bundle owns the repaint');
+like($store, qr/src \+= '&v=' \+ Date\.now\(\);/, 'a fresh stamp beats the icon route cache');
+like($store, qr/find\('\.window_icon_holder img'\)\.first\(\)/, 'only the title bar picture changes');
 
 # --- a live update is written back ------------------------------------------
 
@@ -321,6 +335,32 @@ const wind = {
 ctx.jawnosWindowsShellSanitize(wind, 'programming');
 check('a snapshot title bar icon becomes the launcher route', title_icon.attrs.src === '/apps/icon?app=programming');
 check('a snapshot elsewhere in the window is still blanked', content_photo.attrs.src !== photo && content_photo.attrs.src.indexOf('R0lGOD') > 0);
+
+// Setting a main image repaints the open title bar at once, with a fresh stamp
+// so the icon route's one-minute cache cannot keep the old picture.
+const open_window = { app: 'programming', icon_src: '/apps/icon?app=programming' };
+const title_bar = {
+	length: 1,
+	attr: function (n, v) {
+		if (n === 'src' && v !== undefined) { open_window.icon_src = String(v); }
+		return n === 'src' ? open_window.icon_src : undefined;
+	}
+};
+sandbox.$ = function (sel) {
+	if (sel === '.wind') {
+		return { each: function (fn) { fn.call(open_window); } };
+	}
+	if (sel === open_window) {
+		return {
+			attr: function (n) { return n === 'app' ? open_window.app : undefined; },
+			find: function () { return { first: function () { return title_bar; } }; }
+		};
+	}
+	return jq(sel);
+};
+const repainted = ctx.jawnosWindowIconUpdate('programming');
+check('an image change repaints the open title bar', repainted === 1 && /^\/apps\/icon\?app=programming&v=\d+$/.test(open_window.icon_src));
+check('and a different app is untouched', ctx.jawnosWindowIconUpdate('other') === 0 && /^\/apps\/icon\?app=programming&v=/.test(open_window.icon_src));
 
 process.exit(failures ? 1 : 0);
 JS

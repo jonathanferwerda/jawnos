@@ -54,6 +54,31 @@ function jawnosWindowsIconSrc(app) {
 	return '/apps/icon?app=' + encodeURIComponent(app);
 }
 
+// Repaint every open window of an app when its main_image changes. A window
+// opened before the change keeps the old bytes (or the blank a restored shell
+// carried) until the server re-renders it, and that render replaces only the
+// contents, not the title bar. The stamp makes the browser ask again even
+// inside /apps/icon's one-minute cache.
+function jawnosWindowIconUpdate(app) {
+	app = String(app || '');
+	if (!app || app == 'Denied' || typeof $ != 'function') { return 0; }
+	var src = jawnosWindowsIconSrc(app);
+	if (!src) { return 0; }
+	src += '&v=' + Date.now();
+	var updated = 0;
+	$('.wind').each(function () {
+		if (String($(this).attr('app') || '') !== app) { return; }
+		var icon = $(this).find('.window_icon_holder img').first();
+		if (!icon.length) { return; }
+		icon.attr('src', src);
+		updated++;
+	});
+	if (!updated) { return 0; }
+	if (typeof taskbarDisplayer == 'function') { taskbarDisplayer(); }
+	if (typeof jawnosTaskbarPinsRefresh == 'function') { jawnosTaskbarPinsRefresh(); }
+	return updated;
+}
+
 var jawnosWindowsDb = null;
 var jawnosWindowsReadyPromise = null;
 var jawnosWindowsKeyCache = null;
