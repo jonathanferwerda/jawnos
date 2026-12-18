@@ -106,7 +106,9 @@ like($effects, qr/function jawnosWindowPileTravel\(before\)/,
 	'one travel entry point for every pile change');
 like($effects, qr/setProperty\('--je-raise-x'.*?setProperty\('--je-raise-y'.*?setProperty\('--je-raise-sx'.*?setProperty\('--je-raise-sy'/s,
 	'each moving window starts at the box it stood in');
-like($effects, qr/jawnosWindowEffect\(\$\(el\), 'travel'\)/, 'and plays the travel one-shot');
+like($effects, qr/jawnosWindowEffect\(\$\(m\.el\), 'travel'\)/, 'and plays the travel one-shot');
+like($effects, qr/var limit = phone \? 2 : movers\.length;/,
+	'a phone plays only the two cards that really travel, so the raster finishes in time');
 like($index, qr/function windowTiledBump\(win\) \{.*?var before = \[\];.*?windowTiledRect\(this\).*?jawnosWindowPileTravel\(before\)/s,
 	'the pile measures its boxes before the walk and travels after it');
 like($index, qr/function windowTiledCloseSlot\(win\) \{.*?var before = \[\];.*?windowTiledRect\(this\).*?windowTiledStepUp\(slot, stack\).*?jawnosWindowPileTravel\(before\)/s,

@@ -179,18 +179,24 @@ function jawnosWindowRaiseMotion(win) {
 
 // A pile change - a tiled press walking a window to the foot, a close closing
 // the gap, or a phone re-parking its cascade - is already in its new layout when
-// this runs, so each moving window is played from the box it stood in to that new
+// this runs, so a moving window is played from the box it stood in to that new
 // box: the inverse offset as the first frame, then home with the level's timing.
 // `before` holds the pile's own CSS boxes, read before the change, so a transform
 // already playing cannot skew the start. Only the transform moves; the saved
-// geometry never sees it. The travel deliberately does not animate opacity: a
-// fade gives each moving card its own render surface, and on a phone's stack of
-// tall cards those surfaces are what the eye reads as the page flashing a moment
-// after a press.
+// geometry never sees it, and the travel does not animate opacity (a fade gives
+// each moving card its own render surface).
+//
+// A phone only plays the cards that really travel: the one the press carried and
+// the one it displaced. Rasterizing six tall window layers in a single frame is
+// more than the compositor can finish, so the first frame arrives late and the
+// frame it lands on is torn - a bar clipped mid-title, one card's page drawn
+// across the screen - which the eye reads as the stack flashing. A card that
+// merely steps up one place takes its new place at once; the travelling card is
+// what the eye follows, so the step does not read as a jump.
 function jawnosWindowPileTravel(before) {
 	if (!before || !before.length || !jawnosWindowEffectsOn()) { return false; }
 	if (typeof windowTiledRect != 'function') { return false; }
-	var played = 0;
+	var movers = [];
 	for (var i = 0; i < before.length; i++) {
 		var el = before[i].el;
 		var from = before[i].box;
@@ -203,14 +209,24 @@ function jawnosWindowPileTravel(before) {
 		var sy = (from.height > 0 && to.height > 0) ? from.height / to.height : 1;
 		if (Math.abs(dx) < 0.5 && Math.abs(dy) < 0.5
 			&& Math.abs(sx - 1) < 0.005 && Math.abs(sy - 1) < 0.005) { continue; }
-		el.style.setProperty('--je-raise-x', dx + 'px');
-		el.style.setProperty('--je-raise-y', dy + 'px');
-		el.style.setProperty('--je-raise-sx', String(sx));
-		el.style.setProperty('--je-raise-sy', String(sy));
-		jawnosWindowEffect($(el), 'travel');
-		played++;
+		// the press's own card leads its wave even when a card it passes has as
+		// far to go
+		movers.push({ el: el, dx: dx, dy: dy, sx: sx, sy: sy,
+			far: Math.abs(dx) + Math.abs(dy) + (before[i].lead ? .5 : 0) });
 	}
-	return played > 0;
+	if (!movers.length) { return false; }
+	movers.sort(function (a, b) { return b.far - a.far; });
+	var phone = (typeof windowPhoneChecker == 'function' && windowPhoneChecker());
+	var limit = phone ? 2 : movers.length;
+	for (i = 0; i < movers.length && i < limit; i++) {
+		var m = movers[i];
+		m.el.style.setProperty('--je-raise-x', m.dx + 'px');
+		m.el.style.setProperty('--je-raise-y', m.dy + 'px');
+		m.el.style.setProperty('--je-raise-sx', String(m.sx));
+		m.el.style.setProperty('--je-raise-sy', String(m.sy));
+		jawnosWindowEffect($(m.el), 'travel');
+	}
+	return true;
 }
 
 // ---- the soft-sheet drag ---------------------------------------------------

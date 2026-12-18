@@ -50,8 +50,10 @@ function windowStacker(app, raise, motion) {
 		return (parseFloat($(a).css('top')) || 0) - (parseFloat($(b).css('top')) || 0);
 	}).toArray();
 
+	var lead = null;
 	if (app) {
 		var target = $('.wind[app="' + app + '"]').get(0);
+		lead = target || null;
 		// A press on a covered window's tab is the person bringing it back:
 		// restore its content now, so the raise paints the app, not a frame
 		// that the next sweep would keep paused while the cover is leaving.
@@ -150,7 +152,13 @@ function windowStacker(app, raise, motion) {
 
 	// the walk is a transform over the old boxes; the z order above is already
 	// final, so the window the press moved arrives in front
-	if (travel && before.length) { jawnosWindowPileTravel(before); }
+	if (travel && before.length) {
+		// the card the press carried leads the wave of travel
+		if (lead) {
+			for (var b = 0; b < before.length; b++) { if (before[b].el === lead) { before[b].lead = true; } }
+		}
+		jawnosWindowPileTravel(before);
+	}
 
 	// raise the new front through topLevelNow so its frame ring and the taskbar
 	// pins follow the order
