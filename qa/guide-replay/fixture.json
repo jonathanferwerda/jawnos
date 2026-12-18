@@ -110,8 +110,8 @@
 		{
 			"q": "find the letter about the test lamp",
 			"group": "paraphrase",
-			"expect": { "verb": "search", "app": "email", "do": "search" },
-			"why": "search is a find; email knows the letters"
+			"expect": { "verb": "read", "app": "email", "do": "search" },
+			"why": "email/search is the app read action that finds a letter by its words; a search result would return the letter, not the app's own reading of it"
 		},
 
 		{

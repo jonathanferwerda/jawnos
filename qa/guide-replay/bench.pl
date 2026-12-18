@@ -251,6 +251,12 @@ sub validate_fixture {
 		die "bench: '$q' has verb '$v', not one of the contract verbs\n" unless $verb{$v};
 		die "bench: '$q' is an act without app and do\n"
 			if $v eq 'act' && (!length(_trim($expect->{'app'})) || !length(_trim($expect->{'do'})));
+		# A search finds a thing; a named app action is a read. The normalizer's
+		# search branch carries no app or do, so a fixture that named them could
+		# never match and would score a correct reply as a miss.
+		die "bench: '$q' is a search with an app or do; a named app read action is read\n"
+			if $v eq 'search'
+				&& (length(_trim($expect->{'app'})) || length(_trim($expect->{'do'})));
 		die "bench: '$q' is a $v without an app\n"
 			if ($v eq 'create' || $v eq 'update' || $v eq 'delete')
 				&& !length(_trim($expect->{'app'}));

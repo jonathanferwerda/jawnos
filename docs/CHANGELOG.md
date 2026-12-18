@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-18
 
+- v0.1.6442 - guide: search finds a thing, a record question reads with a kind
 - v0.1.6441 - windows: travel two cards on a phone, not the whole pile
 - v0.1.6440 - coding prompt: offer a plain project's own locators first
 - v0.1.6439 - guide: the retirement layer watches the appointment verbs

@@ -7811,9 +7811,9 @@ sub guide_contract_prompt {
 	my $verbs = <<'TXT';
   {"verb":"answer","text":"..."}                 a spoken or written answer; the value first, then stop
   {"verb":"ask","text":"..."}                    one short question when a required value is missing
-  {"verb":"search","query":"..."}                find an app, a record, a note, a file or a thing by name or meaning
+  {"verb":"search","query":"..."}                find a thing by name or meaning - a letter, a note, a file, an app, a record - and return what it found
   {"verb":"read","app":"budget","do":"account_balance"}  run a known app read action
-  {"verb":"read","kind":"note","text":"..."}    read one record kind: appointment, note, person, place, measure or evaluation
+  {"verb":"read","kind":"note","text":"..."}    answer a question about one record; kind is appointment, note, person, place, measure or evaluation
   {"verb":"read","table":"appointments","metric":"count"}  a counted, grouped, averaged or time-ranged question
   {"verb":"act","app":"market","do":"add_item","params":{"text":"milk"}}  change something
   {"verb":"act","app":"configure","do":"open"}  open an app's window
@@ -7855,12 +7855,26 @@ Example plan shape (one sentence, three things, in the order said - this is a sh
 TXT
 	my $candidate_block = '';
 	if (defined $match_text && length $match_text) {
-		my $route = eval { &subs::guide_contract_candidates($match_text, { memory => 0, limit => 3 }) };
+		my $route = eval { &subs::guide_contract_candidates($match_text, { memory => 1, limit => 3 }) };
 		if (ref $route eq 'HASH' && $route->{'ok'} && ref $route->{'candidates'} eq 'ARRAY' && @{ $route->{'candidates'} }) {
 			my @lines;
 			foreach my $c ( @{ $route->{'candidates'} } ) {
 				next unless ref $c eq 'HASH';
 				my $what = length($c->{'app'} // '') ? $c->{'app'} : ($c->{'do'} // 'a learned verb');
+				if (($c->{'kind'} // '') eq 'record') {
+					# The record index found a note or an appointment for a
+					# memory-shaped question. Show the kind it can be read by and
+					# the record it found, so the model reads rather than searches
+					# and never has to guess the kind from the question's words.
+					my $rk = $c->{'record_kind'};
+					$rk = ((($c->{'source'} // '') eq 'appointment') ? 'appointment' : 'note')
+						unless defined $rk && length $rk;
+					$what = 'read kind=' . $rk;
+					$what .= ' "' . $c->{'title'} . '"' if length($c->{'title'} // '');
+					$what .= ' (' . $c->{'when'} . ')' if length($c->{'when'} // '');
+					push @lines, '  - ' . $what . ' (memory)';
+					next;
+				}
 				$what .= '/' . $c->{'do'} if length($c->{'app'} // '') && length($c->{'do'} // '');
 				push @lines, '  - ' . $what . ' (' . ($c->{'why'} // $c->{'kind'} // 'candidate') . ')';
 			}
@@ -7874,8 +7888,10 @@ TXT
 	my $learned = &learned_tool_lines(1, $surface, $app, $match_text);
 	my $rules = <<'TXT';
 Rules:
-- Use search for a name, a record, a note, a file, an app or a thing you do not already know. It also searches by meaning when the exact words miss; say when it finds nothing.
-- Use read for a known app read action, one record by kind, or a counted, grouped, averaged or time-ranged question (the table/metric shape). Never invent a table or a column.
+- Use search only to find a thing by name or meaning when you do not know which app holds it, or no listed app read action reads it. It returns what it found; say when it finds nothing. Do not use search for a question about what something is, what it can do, or which app to use.
+- Use read for a value you know how to read: a known app read action, or a question about one record by kind. Prefer a listed app read action when it plainly serves the words - email/search for a letter, market/list for the shopping list - over the general search. A question about a record - when did I last talk to someone, what did we decide, when is my next appointment - is read with kind, never search. kind is one of appointment, note, person, place, measure or evaluation, and it names what the record is, not a word in the question: a conversation or a decision is a note, an appointment is an appointment even when it names a clinic, and a place is a place. A counted, grouped, averaged or time-ranged question uses the table/metric shape; never invent a table or a column.
+- Use answer to explain what the house, an app or a project is or can do, how something works, or what you already know. When the person asks which app to use, name an app only when it appears in the candidate list or the APP ACTIONS block; if none plainly fits, use ask for what they mean instead of answering or searching.
+- Use ask only when a required value is missing, or when the person's words name a thing you cannot place. A clarifying question is ask, never answer or search.
 - Use act for a change. Use only an app and do that appears in the APP ACTIONS block, and only the parameter names it lists. The general open, close, play_music and remind shapes above are always allowed. A reminder is act with do "remind", with text and when, and must not be a clock timer, alarm or repeat. A write is only proposed until the person confirms it; never say it is done before the result says so.
 - Use plan when one sentence asks for several things. Each step is one of these objects, in the person's order; a plan with a write is proposed once for the whole list. A plan must carry every part of the sentence, in the order the person said it; do not merge two changes into one step.
 - When a read or act returns an observation that finishes the request, answer with what happened and stop. Do not follow a success with a menu of what you could do.

@@ -127,6 +127,11 @@ The fixture mode:
    `table`, `query`, `text` or plan steps where they apply);
 5. reports the top candidate kind and the misses.
 
+A `search` expectation names no `app` or `do`: the normalizer's search branch
+carries neither, so an app's own read action is `read` with that app and do.
+Both harnesses refuse the contradictory shape rather than score a correct reply
+as a miss.
+
 `memory => 0` is deliberate: the fixture is offline, so record candidates are
 not requested and the record metric is expected to stay at zero. Record hits
 are measured in ledger mode instead.

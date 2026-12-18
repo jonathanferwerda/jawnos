@@ -121,6 +121,8 @@ sub guide_contract_candidates {
 			(length $uuid ? (uuid => $uuid) : ()),
 			(defined $row->{'title'} && !ref $row->{'title'} ? (title => $row->{'title'}) : ()),
 			(defined $row->{'when'} && !ref $row->{'when'} ? (when => $row->{'when'}) : ()),
+			(defined $row->{'source'} && !ref $row->{'source'} ? (source => $row->{'source'}) : ()),
+			(defined $row->{'record_kind'} && !ref $row->{'record_kind'} ? (record_kind => $row->{'record_kind'}) : ()),
 		};
 	};
 
@@ -185,6 +187,11 @@ sub guide_contract_candidates {
 			if (ref $mem eq 'HASH' && $mem->{'ok'} && ref $mem->{'matches'} eq 'ARRAY') {
 				foreach my $hit ( @{ $mem->{'matches'} } ) {
 					next unless ref $hit eq 'HASH';
+					# The index names a note or an appointment; that source is the kind
+					# the prompt should offer, so the model never has to infer it from
+					# the question's words (a clinic in an appointment is still an
+					# appointment, not a place).
+					my $source = ($hit->{'source'} // '');
 					$push->({
 						kind => 'record',
 						app => ($hit->{'app'} // ''),
@@ -192,6 +199,8 @@ sub guide_contract_candidates {
 						uuid => ($hit->{'uuid'} // ''),
 						title => ($hit->{'title'} // ''),
 						when => ($hit->{'when'} // ''),
+						source => $source,
+						record_kind => ($source eq 'appointment' ? 'appointment' : 'note'),
 						score => ($hit->{'score'} // 0),
 						why => 'memory',
 					});

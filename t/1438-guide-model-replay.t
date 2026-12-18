@@ -1,6 +1,7 @@
 # tests-for: qa/guide-replay/model_bench.pl qa/guide-replay/fixture.json qa/guide-replay/README.md
-# covers:    the model-backed Guide replay: the fixture is valid, the Music
-#           volume/fullscreen plan and shopping-list reminder plan rows are
+# covers:    the model-backed Guide replay: the fixture is valid, a search
+#           expectation names no app or do, the Music volume/fullscreen plan and
+#           shopping-list reminder plan rows are
 #           present, the create/update/delete/undo appointment rows and their
 #           expected legacy actions are covered, --self-test exercises the prompt
 #           builders and normalizer with no database and no model, and
@@ -46,6 +47,21 @@ my @bad_plan = grep {
 		&& (ref $_->{'expect'}{'steps'} ne 'ARRAY' || @{ $_->{'expect'}{'steps'} } < 2)
 } @rows;
 is(scalar(@bad_plan), 0, 'every plan row has at least two steps');
+
+# The normalizer's search branch carries no app or do, so the fixture must not
+# name them on a search expectation; an app's own read action is read.
+my @bad_search = grep {
+	ref $_ eq 'HASH' && ($_->{'expect'}{'verb'} // '') eq 'search'
+		&& (length($_->{'expect'}{'app'} // '') || length($_->{'expect'}{'do'} // ''))
+} @rows;
+is(scalar(@bad_search), 0, 'no search expectation names an app or do');
+my ($letter) = grep {
+	ref $_ eq 'HASH' && ($_->{'q'} // '') eq 'find the letter about the test lamp'
+} @rows;
+ok($letter, 'the fixture has the letter-search row');
+is($letter->{'expect'}{'verb'} // '', 'read', 'that row is an app read action');
+is($letter->{'expect'}{'app'} // '', 'email', 'email holds the letters');
+is($letter->{'expect'}{'do'} // '', 'search', 'and email/search reads one by its words');
 
 my ($music) = grep {
 	ref $_ eq 'HASH' && ($_->{'q'} // '') eq 'Play music at 30% volume in fullscreen'
@@ -121,6 +137,7 @@ like($src, qr/my \$code_root = Cwd::abs_path\("\$FindBin::Bin\/\.\.\/\.\."\)/,
 like($src, qr/chdir \$code_root/, 'the code loads from the script tree');
 like($src, qr/unshift \@INC, "\$code_root\/lib"/,
 	'and --root is used for the live rows, not the code');
+like($src, qr/is a search with an app or do/, 'the fixture guard refuses a search with an app or do');
 for my $write (qw(db_insert db_update db_delete setting_setter setting_deleter ai_spend_note vault_seed)) {
 	unlike($src, qr/\b\Q$write\E\s*\(/,
 		"model_bench.pl never calls $write()");
@@ -158,6 +175,24 @@ is($rc, 0, 'model_bench --self-test exits 0');
 like($out, qr/self-test ok/, 'and reports self-test ok');
 unlike($out, qr/NoDB:/, 'and never opens a database');
 diag($out) unless $rc == 0;
+
+# A search expectation with an app or do cannot match, so the self-test refuses
+# it before any prompt or model call.
+{
+	my @copy = @rows;
+	$copy[0] = { %{ $copy[0] }, expect => { verb => 'search', app => 'email', do => 'search' } };
+	my $dir = tempdir(CLEANUP => 1);
+	my $bad = "$dir/fixture.json";
+	write_file($bad, JSON::PP->new->utf8->encode({ %{$data}, rows => \@copy }));
+	my ($bad_out, $bad_rc);
+	{
+		local $ENV{PERL5OPT} = "-I$guard_dir -MNoDB";
+		$bad_out = qx{$^X -I$root/lib $script --self-test --fixture $bad 2>&1};
+		$bad_rc = $? >> 8;
+	}
+	isnt($bad_rc, 0, 'the self-test refuses a search expectation with an app or do');
+	like($bad_out, qr/is a search with an app or do/, 'and names the contradictory shape');
+}
 
 # The live database may exist beside a primary checkout, not in this worktree.
 # If it does, a self-test run pointed at that root still must not open it.

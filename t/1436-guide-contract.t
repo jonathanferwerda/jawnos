@@ -271,7 +271,7 @@ my $dir = tempdir(CLEANUP => 1);
 	local *subs::guide_turn_action_fast = sub { return { action => 'money', score => 0.75 } };
 	local *subs::memory_index_path = sub { return "$dir/candidates.db" };
 	local *subs::memory_index_query = sub { return { ok => 1, matches => [
-		{ app => 'notes', uuid => 'n1', title => 'Kitchen tile', when => 'December 01, 2026', score => 0.80 },
+		{ app => 'notes', source => 'note', uuid => 'n1', title => 'Kitchen tile', when => 'December 01, 2026', score => 0.80 },
 	] } };
 	open(my $fh, '>', "$dir/candidates.db") or die $!;
 	close $fh;
@@ -283,6 +283,19 @@ my $dir = tempdir(CLEANUP => 1);
 	ok(grep({ $_ eq 'action' } @kind), 'the semantic action is a candidate');
 	ok(grep({ $_ eq 'learned' } @kind), 'the learned verb is a candidate');
 	ok(grep({ $_ eq 'record' } @kind), 'the record-memory hit is a candidate');
+	my ($record) = grep { ($_->{'kind'} // '') eq 'record' } @{ $route->{'candidates'} };
+	is($record->{'record_kind'} // '', 'note', 'a note record candidate carries its read kind');
+	is($record->{'source'} // '', 'note', 'and the index source');
+	is($record->{'title'} // '', 'Kitchen tile', 'with the record title');
+
+	{
+		local *subs::memory_index_query = sub { return { ok => 1, matches => [
+			{ app => 'health', source => 'appointment', uuid => 'a1', title => 'Clinic visit', when => 'December 02, 2026', score => 0.93 },
+		] } };
+		my $appt = subs::guide_contract_candidates('when is my next appointment with the test clinic', { limit => 3 });
+		my ($rec) = grep { ($_->{'kind'} // '') eq 'record' } @{ $appt->{'candidates'} };
+		is($rec->{'record_kind'} // '', 'appointment', 'an appointment record candidate reads as an appointment');
+	}
 
 	my $again = subs::guide_contract_candidates('when did I last decide the kitchen tile', { limit => 6 });
 	is(scalar @{ $again->{'candidates'} }, scalar @{ $route->{'candidates'} }, 'a repeat question is cached');
@@ -338,6 +351,37 @@ my $dir = tempdir(CLEANUP => 1);
 	like($prompt, qr/"volume","value":0.3/, 'with the level the person said');
 	like($prompt, qr/CANDIDATES from the house/, 'and the candidate block');
 	like($prompt, qr/music\/transport/, 'naming the semantic candidate');
+	like($prompt, qr/Use search only to find/, 'the search rule finds, it does not read a record');
+	like($prompt, qr/A question about a record[^\n]*is read with kind, never search/,
+		'a question about a record is read with kind');
+	like($prompt, qr/appointment, note, person, place, measure or evaluation/,
+		'and the prompt names every record kind');
+	like($prompt, qr/Use ask only when/, 'a clarifying question is ask');
+	like($prompt, qr/name an app only when it appears in the candidate list/,
+		'and a which-app question does not guess');
+
+	# The prompt asks the record index too, and a matched record is offered as a
+	# read by the kind the index found, never as a bare app.
+	my $mem_seen;
+	my $record_prompt;
+	{
+		local *subs::guide_contract_candidates = sub {
+			my ($text, $opts) = @_;
+			$mem_seen = ref $opts eq 'HASH' ? $opts->{'memory'} : undef;
+			return { ok => 1, candidates => [ {
+				kind => 'record', app => 'notes', do => '',
+				record_kind => 'note', source => 'note',
+				title => 'Kitchen tile', when => 'December 01, 2026',
+				score => 0.8, why => 'memory',
+			} ] };
+		};
+		$record_prompt = help::guide_contract_prompt('guide', '', 'principal',
+			'what did we decide about the kitchen tile', 0);
+	}
+	is($mem_seen, 1, 'the prompt asks the candidate resolver for records');
+	like($record_prompt, qr/read kind=note "Kitchen tile" \(December 01, 2026\) \(memory\)/,
+		'a matched record is offered as a read by its kind');
+	unlike($record_prompt, qr/notes\s+\(memory\)/, 'and never as a bare app');
 
 	{
 		local *subs::setting_grabber = sub { return 'off' };

@@ -401,6 +401,12 @@ sub validate_fixture {
 			if $v eq 'act'
 				&& (!length $act_do
 					|| ($act_do ne 'remind' && !length(_trim($expect->{'app'}))));
+		# A search finds a thing; a named app action is a read. The normalizer's
+		# search branch carries no app or do, so a fixture that named them could
+		# never match and would score a correct reply as a miss.
+		die "model_bench: '$q' is a search with an app or do; a named app read action is read\n"
+			if $v eq 'search'
+				&& (length(_trim($expect->{'app'})) || length $act_do);
 		die "model_bench: '$q' is a $v without an app\n"
 			if ($v eq 'create' || $v eq 'update' || $v eq 'delete')
 				&& !length(_trim($expect->{'app'}));

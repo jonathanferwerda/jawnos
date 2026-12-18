@@ -22,7 +22,7 @@ and six record verbs.
 |---|---|---|
 | `answer` | `{"verb":"answer","text":"..."}` | `say`; the value first, then stop |
 | `ask` | `{"verb":"ask","text":"..."}` | one clarifying question |
-| `search` | `{"verb":"search","query":"..."}` | `find`, including the record-memory fallback |
+| `search` | `{"verb":"search","query":"..."}` | `find`; a thing by name or meaning, returned as what it found |
 | `read` | `{"verb":"read","app":"budget","do":"account_balance"}` | a known app read action |
 | `read` | `{"verb":"read","kind":"note","text":"..."}` | `records` over one record kind |
 | `read` | `{"verb":"read","table":"appointments","metric":"count",...}` | the typed data read |
@@ -71,7 +71,10 @@ the few apps worth offering:
 3. **learned** — `guide_turn_action_fast`, the pure-Perl perceptron;
 4. **record** — the record-memory index, only for a record-shaped question
    ("when did I last...", "what did we decide..."), and only when the index is
-   built.
+   built. The prompt asks this index (`memory => 1`) and shows a matched record
+   as `read kind=note "title" (when)`, so a record question reads rather than
+   searches; the app-action selection still skips records because a record is
+   not an app.
 
 A read action on a read question and a write action on a write question get the
 same small bonus the semantic scope already uses, so a bare app topic does not
@@ -82,6 +85,25 @@ lookup.
 The prompt asks for the twelve verbs, then shows the candidates as a hint, then
 the app-action block for the apps the turn may use. It never shows the whole
 catalogue.
+
+### Search, read or answer
+
+`search` finds a thing by its name or meaning and returns what it found. It is
+not the way to read a record: a question *about* a record — "when did I last
+talk to someone", "what did we decide", "when is my next appointment" — is
+`read` with a `kind`. The kinds are the six in the table above; the kind is
+what the record is, not a word in the question, so an appointment with a clinic
+is still an appointment. A named app's own read action (`email/search`,
+`market/list`) is preferred over the general search when it plainly serves the
+words.
+
+`answer` explains what the house, an app or a project is or can do. `ask` is one
+clarifying question when a required value is missing or the person's words name
+something the house cannot place, including "which app should I use" when no
+candidate or listed app fits. The prompt and the normalizer agree:
+`guide_contract_normalize` drops `app` and `do` from a `search` object, so the
+replay fixture refuses a `search` expectation that names them rather than
+scoring a correct reply as a miss.
 
 ## The rollback
 
@@ -174,9 +196,15 @@ fixture and exercises the prompt builders and normalizer with no model call.
 On the live ledger at 2026-12-18 (7 days, 60 turns, 30 successful), the
 contract had **coverage 25/30** against the lexical baseline's **21/30**;
 top-1 app and app hit were **9/15** for both, and the record index supplied a
-candidate on 3 of the 3 record-shaped turns. The measured win so far is
-coverage, not a higher top-1 app; the model-backed replay above is the next
-measurement, not another prompt rewrite.
+candidate on 3 of the 3 record-shaped turns.
+
+On the 30-row model replay against the same live model, the contract scored
+**shape 30/30, action 30/30, full 29/30** (app 21/21, do 17/18, plan 2/2, mean
+857 ms); the legacy prompt scored **action 21/30, full 17/30** in the same run.
+The one contract miss was `turn the volume down in the office`, where the model
+chose `sound/set_target` instead of `sound/set_volume`. The model is
+nondeterministic: the same row passed in an earlier run, and a run may miss a
+row that a later run gets.
 
 ```sh
 perl -Ilib qa/guide-replay/bench.pl --self-test
@@ -192,9 +220,11 @@ perl -Ilib qa/guide-replay/model_bench.pl --limit 2 --contract-only --root ~/jaw
   steps and the six record verbs), candidate ranking/caching, the candidate app
   list, the setting, the typed prompt versus the voice prompt and its
   `guide_confirm`-off variant, and the memory tick's device gate.
-- `t/1437-guide-replay.t` — the replay fixture and both harness self-tests.
+- `t/1437-guide-replay.t` — the replay fixture (including a search expectation
+  that names no app or do), both harness self-tests, and the fixture guard.
 - `t/1438-guide-model-replay.t` — the model-backed replay's fixture, its
-  `--self-test` (no model call), and the read-only guarantees in `model_bench.pl`.
+  `--self-test` (no model call), the fixture guard against a search with an
+  app or do, and the read-only guarantees in `model_bench.pl`.
 - `t/1439-guide-legacy.t` — the retired list and its verb mapping, the shape
   guard (contract objects, unlisted verbs and learned verbs are not legacy),
   the mode defaults and overrides, a counter that increments through a local
