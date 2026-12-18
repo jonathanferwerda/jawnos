@@ -4384,7 +4384,11 @@ function thejawnCompanionUseWebUI() {
 function thejawnCompanionUseDesktop() {
 	thejawnCompanionSurfacePost('desktop', function (r) {
 		var el = thejawnCompanionEl();
-		if (!r || !r.widget_running) {
+		/* The phone's overlay is native, so the server's GTK widget reading is
+		   not the authority there: the bridge is. */
+		var nativeOverlay = (typeof window !== 'undefined' && window.JawnOverlay
+			&& typeof window.JawnOverlay.surface === 'function');
+		if (!r || (!r.widget_running && !nativeOverlay)) {
 			/* The manager could not put the overlay on the glass: it needs the
 			   desktop app running, or the widget binary under the tree. Leave
 			   the page companion where he is and keep the menu honest, so a
@@ -4401,7 +4405,9 @@ function thejawnCompanionUseDesktop() {
 		thejawnCompanionSet(false);
 		thejawnVoiceLayoutLast = '';
 		thejawnVoiceLayoutReport();
-		thejawnVoiceNativeWatch();
+		/* The native window watches its own pid on the desktop; the phone's
+		   overlay is kept alive by its activity. */
+		if (!nativeOverlay) { thejawnVoiceNativeWatch(); }
 	});
 }
 

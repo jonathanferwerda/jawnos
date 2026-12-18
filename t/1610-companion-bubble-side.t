@@ -69,7 +69,7 @@ cmp_ok($calls, '>=', 2,
 # once the manager says the widget is on the glass.
 like($js, qr{/manager/sound/wake/surface},
 	'the switch posts the surface to the manager');
-like($js, qr{if \(!r \|\| !r\.widget_running\)},
+like($js, qr{if \(!r \|\| \(!r\.widget_running && !nativeOverlay\)\)},
 	'the switch checks that the overlay actually came up');
 like($js, qr{el\.attr\('data-voice-surface', 'webui'\),?;},
 	'a switch that failed leaves the page companion in the WebUI');
