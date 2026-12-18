@@ -84,10 +84,11 @@ function softKbTitleUpdate() {
 // The special characters panel is two pages, laid out the way the phone
 // keyboards this dock follows do it (Samsung, Gboard, iOS): digits across the
 // top, then punctuation, then the 1/2 row with the backspace at its right. The
-// stock set fills the first four rows; the rows below carry the house's maths,
-// arrows, marks and fractions, which a phone keeps behind a long press. The
-// panel's 1/2 key flips the pages, and #+= always lands on page one, the page a
-// thumb knows by heart, rather than wherever the last visit left off.
+// four rows are the stock set; the house's maths, arrows, marks and fractions
+// are the marks each key offers on a hold (06_variants.js), the way a phone
+// keeps them. The panel's 1/2 key flips the pages, and #+= always lands on page
+// one, the page a thumb knows by heart, rather than wherever the last visit
+// left off.
 var jawnSoftSymPage = 1;
 
 function softKbSymPageShow(page) {
@@ -111,6 +112,7 @@ function softKbSymPageToggle() {
 
 function softKbModeSet(mode) {
 	softKbMagnifyHide();
+	softKbHoldCancel();
 	if (jawnSoftNumeric && mode == 'letters') { mode = 'calc'; }
 	if (mode == 'symbols' && jawnSoftMode != 'symbols') { jawnSoftSymPage = 1; }
 	jawnSoftMode = mode;

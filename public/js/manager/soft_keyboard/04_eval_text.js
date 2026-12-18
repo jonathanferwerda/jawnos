@@ -215,6 +215,8 @@ $(document).on('pointerdown', '#jawn_soft_keyboard button', function (e) {
 	if ($(this).attr('data-kb_key') == 'backspace') { softKbBackspaceDown(this); return; }
 	// any other key puts a hold on backspace away
 	softKbRepeatStop();
+	// a key that owns more marks waits for the hold; its tap types on release
+	if ($(this).attr('data-kb_variants') != null) { softKbHoldStart($(this), e); return; }
 	softKbPress($(this));
 });
 $(document).on('pointerup', '#jawn_soft_keyboard button', function (e) {

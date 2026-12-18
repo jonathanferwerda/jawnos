@@ -15,7 +15,7 @@ Counts only: `perl scripts/agent_help.pl <app>` names every file, route, table, 
 - budget (topic budget): 7 file(s), 29 route(s)
 - camera (topic camera): 2 file(s), 4 route(s)
 - cards (topic cards): 7 file(s), 1 route(s)
-- chat (topic chat): 17 file(s), 2 route(s)
+- chat (topic chat): 18 file(s), 2 route(s)
 - clock (topic clock): 6 file(s), 5 route(s)
 - clothesline (topic clothesline): 4 file(s), 6 route(s)
 - configure (topic configure): 40 file(s), 174 route(s)

@@ -707,7 +707,7 @@ body.soft_kb_open .dot_info {
 
 /* the special characters pages: two pages of keyboard rows, the shape the
    stock phone keyboard uses (digits on top, the 1/2 row with backspace below),
-   so a character sits where a thumb expects it. Both pages carry the same seven
+   so a character sits where a thumb expects it. Both pages carry the same four
    rows, so the dock keeps one height while the person flips. */
 .soft_kb_symbols {
 	display: flex;
@@ -735,7 +735,7 @@ body.soft_kb_open .dot_info {
 .soft_kb_sym {
 	flex: 1 1 0;
 	min-width: 0;
-	height: 32px;
+	height: 38px;
 	padding: 0;
 	border: 1px solid var(--line);
 	border-radius: 8px;
@@ -749,6 +749,82 @@ body.soft_kb_open .dot_info {
 
 .soft_kb_sym:active {
 	background: rgba(79, 140, 255, .18);
+}
+
+/* a key that owns more marks says so with a small dot; holding it opens the
+   row of variants above the finger */
+#jawn_soft_keyboard [data-kb_variants] {
+	position: relative;
+}
+
+#jawn_soft_keyboard [data-kb_variants]::after {
+	content: '';
+	position: absolute;
+	right: 4px;
+	top: 4px;
+	width: 4px;
+	height: 4px;
+	border-radius: 50%;
+	background: var(--ink-muted);
+	opacity: .55;
+	pointer-events: none;
+}
+
+/* the row a held key opens. It is fixed and lives on the body, so a window's
+   overflow can never clip it, and it rides above the magnified key. */
+.soft_kb_variants {
+	position: fixed;
+	left: 0;
+	top: 0;
+	z-index: 40006;
+	box-sizing: border-box;
+	display: flex;
+	flex-wrap: wrap;
+	justify-content: center;
+	gap: 4px;
+	max-width: 92vw;
+	padding: 6px;
+	border: 1px solid var(--line);
+	border-radius: 12px;
+	background: var(--panel);
+	box-shadow: 0 10px 26px rgba(0, 0, 0, .3), 0 2px 6px rgba(0, 0, 0, .18);
+	transform: scale(.85);
+	transform-origin: 50% 100%;
+	opacity: 0;
+	transition: opacity .1s ease, transform .1s ease;
+}
+
+.soft_kb_variants.on {
+	opacity: 1;
+	transform: scale(1);
+}
+
+.soft_kb_variants[hidden] {
+	display: none;
+}
+
+.soft_kb_variant {
+	width: 40px;
+	height: 44px;
+	padding: 0;
+	border: 1px solid var(--line);
+	border-radius: 8px;
+	background: var(--panel-2, var(--panel));
+	color: var(--ink);
+	font-size: 21px;
+	line-height: 1;
+	cursor: var(--jawnos-cursor-pointer, pointer);
+	touch-action: none;
+}
+
+.soft_kb_variant.active {
+	background: #4f8cff;
+	border-color: #4f8cff;
+	color: #fff;
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.soft_kb_variants { transition: none; }
 }
 
 /* the 1/2 key and the backspace at the ends of the fourth row are the wider

@@ -59,30 +59,55 @@
 	my ($unit) = grep { exists $kb{$_} } @{ $kb_pref{$t} || [] };
 	push @kb_types, { key => $t, unit => $unit } if $unit;
 } %>
-<%# The two special-character pages follow the stock phone keyboard people
-    already know (Samsung, Gboard, iOS): a row of digits across the top, then
-    punctuation, then the 1/2 row with backspace at its right. The stock set
-    fills the first four rows; three more rows under each carry the characters
-    a phone hides behind a long press (maths, arrows, marks, fractions) so
-    nothing the keyboard could type before is lost. Ten keys a row. %>
+<%# The two special-character pages are the stock phone keyboard's own two
+    pages (Samsung, Gboard, iOS): digits across the top, punctuation below, and
+    the 1/2 row with the backspace at its right. The marks a stock keyboard
+    keeps behind a long press are kept the same way here - each key that owns
+    some carries them in data-kb_variants, and holding it opens them above the
+    finger. The pages stand at the stock keyboard's height and every character
+    the dock could type is still one hold away. Ten keys a row. %>
 <% my @symbols_page1 = (
 	[ '1','2','3','4','5','6','7','8','9','0' ],
 	[ '+','×','÷','=','/','_','<','>','[',']' ],
 	[ '!','@','#','$','%','^','&','*','(',')' ],
 	[ '-',"'",'"',':',';',',','?' ],
-	[ '₹','₽','₿','¢','±','−','≠','≈','≤','≥' ],
-	[ '∞','π','√','∑','∏','∆','∂','∫','°','‰' ],
-	[ '—','–','…','·','§','¶','†','‡','“','”' ],
 ); %>
 <% my @symbols_page2 = (
 	[ '1','2','3','4','5','6','7','8','9','0' ],
 	[ '`','~','\\','|','{','}','€','£','¥','₩' ],
 	[ '◦','•','○','●','□','■','♠','♥','◇','♣' ],
 	[ '☆','▪','¤','ı','«','»','¿' ],
-	[ '.','‘','’','¡','©','®','™','✓','✗','★' ],
-	[ '♦','♪','☀','☾','♀','♂','½','¼','¾','⅓' ],
-	[ '⅔','←','→','↑','↓','↔','⇒','⇐','⇔' ],
 ); %>
+<%# What each held key offers. Related marks sit together (curly quotes on the
+    quote keys, the dash family on the hyphen, the arrows on the angle keys, the
+    fractions on the slash), so a hold is predictable. This is the house's set
+    that a phone hides behind a long press; without it the two pages stand at
+    exactly the stock keyboard's height. %>
+<% my %kb_variants = (
+	'+' => [ '±', '−' ],
+	'=' => [ '≠', '≈', '∞' ],
+	'<' => [ '≤', '←', '↑', '↔', '⇐' ],
+	'>' => [ '≥', '→', '↓', '⇒', '⇔' ],
+	'-' => [ '—', '–' ],
+	"'" => [ '‘', '’' ],
+	'"' => [ '“', '”' ],
+	'!' => [ '¡' ],
+	'%' => [ '‰', '°' ],
+	'$' => [ '₹', '₽', '₿', '¢' ],
+	'*' => [ '★', '✓', '✗', '©', '®', '™', '♦' ],
+	'#' => [ '§', '¶', '†', '‡' ],
+	'@' => [ '♪', '☀', '☾', '♀', '♂' ],
+	'&' => [ 'π', '√', '∑', '∏', '∆', '∂', '∫' ],
+	'/' => [ '½', '¼', '¾', '⅓', '⅔' ],
+	'.' => [ '…', '·' ],
+); %>
+<%# The escaped attribute a key wears when it has marks to hold. %>
+<% my $variants_attr = sub {
+	my $char = shift;
+	my $variants = $kb_variants{$char};
+	return '' unless $variants;
+	return ' data-kb_variants="' . &subs::xml_escape(join(' ', @$variants)) . '"';
+}; %>
 <%# The service the keyboard's transcription role resolves to. The app's own
     recogniser is named android:oem; the page uses the concrete value (not the
     role name) to decide whether window.JawnSpeech may answer the microphone.
@@ -215,7 +240,7 @@
 				$row_number++;
 				$html .= '<div class="soft_kb_row">';
 				$html .= $page_key if $row_number == 4;
-				$html .= join( '', map { '<button type="button" class="soft_kb_sym" data-kb_char="' . &subs::xml_escape($_) . '">' . &subs::xml_escape($_) . '</button>' } @{ $row } );
+				$html .= join( '', map { '<button type="button" class="soft_kb_sym"' . $variants_attr->($_) . ' data-kb_char="' . &subs::xml_escape($_) . '">' . &subs::xml_escape($_) . '</button>' } @{ $row } );
 				$html .= $backspace if $row_number == 4;
 				$html .= '</div>';
 			}
@@ -227,7 +252,7 @@
 			<button type="button" class="soft_kb_key soft_kb_mod" data-kb_mode="letters">abc</button>
 			<button type="button" class="soft_kb_key soft_kb_mod" data-kb_mode="calc">123</button>
 			<button type="button" class="soft_kb_key soft_kb_space" data-kb_key="space" aria-label="<%= &subs::ui('Space') %>"><%= &subs::lang('chat.space') %></button>
-			<button type="button" class="soft_kb_key" data-kb_char="." aria-label="<%= &subs::ui('Full stop') %>">.</button>
+			<button type="button" class="soft_kb_key"<%== $variants_attr->('.') %> data-kb_char="." aria-label="<%= &subs::ui('Full stop') %>">.</button>
 			<button type="button" class="soft_kb_key soft_kb_mod" data-kb_action="close" aria-label="<%= &subs::ui('Hide keyboard') %>">⌄</button>
 		</div>
 	</div>

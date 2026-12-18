@@ -5,6 +5,7 @@
      03_convert.js  - unit converter, measure picker and suggestions
      04_eval_text.js  - eval, magnify, key/char/press, sweep and text drag
      05_vault_ime.js  - vault, imeStart, window.ime* and init
+     06_variants.js  - the marks a held key offers and the row that picks them
    /js/manager/bundle.js concatenates the index and these parts.
    [[/js-split]] */
 // The JawnOS on-screen keyboard.
@@ -663,6 +664,7 @@ function softKbShow(el) {
 
 function softKbHide() {
 	softKbMagnifyHide();
+	softKbHoldCancel();
 	softKbRepeatStop();
 	softKbDictateStop();
 	softKbStickySet(false);
