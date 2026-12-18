@@ -30,7 +30,9 @@ Moved out of `AGENTS.md` (a per-task reference, not an every-request map).
   refreshes the app's semantic index (`~/jawnos-app/termux-app/scripts/code_index.pl --build
   --if-due`), best effort: landing the app is a plain `git push fork jawnos` with no coordinator, so
   this is the step that keeps `~/jawnos-app/run/code_index.db` on the tip the coding agents branch
-  from.
+  from. The app-side fingerprint covers only indexed source, so the version bump above does not make
+  it due (an unchanged tree is a ~0.2 s no-op), and the refresh streams its batches and says whether
+  it skipped or how much it embedded.
 - **Build the working channel:** `perl scripts/app_build.pl --channel working` is the same release key
   and versionCode bump, built as `:app:assembleWorking` and staged as `jawnos-working-*` (product
   `working`). The signature and native-bin checks run exactly as for stable; it never stages a debug

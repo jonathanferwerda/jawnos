@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-18
 
+- v0.1.6380 - app_build: stream the code index refresh and name a skip
 - v0.1.6379 - deck: keep Rec/Com on the Clk face only
 - v0.1.6378 - downloads: the app release names 0.118.512 (jawnos-app-1510-0.118.512.apk)
 - v0.1.6377 - people: the app guard covers active rows only

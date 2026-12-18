@@ -18,7 +18,9 @@
 #    carries it. The stable and working channels never replace each other,
 # 5. refreshes the app's semantic index (scripts/code_index.pl --build --if-due)
 #    best effort: landing the app is a plain `git push fork jawnos` with no
-#    coordinator behind it, so this is the one step every APK change takes.
+#    coordinator behind it, so this is the one step every APK change takes. Its
+#    progress streams, and an unchanged source tree is a no-op: the version bump
+#    above is not an indexed file, so it does not dirty the fingerprint.
 #
 # The bump is what makes the in-app updater offer the build: it compares the
 # staged APK's versionCode against the installed one, so a rebuild must be
@@ -47,6 +49,7 @@ use Cwd qw(abs_path);
 use File::Copy qw(copy);
 use File::Path qw(make_path);
 use File::Slurp qw(read_file write_file);
+use JSON::PP ();
 
 my $root = abs_path("$FindBin::Bin/..");
 my $home = $ENV{'HOME'};
@@ -230,9 +233,31 @@ sub refresh_app_index {
 		print "app: no $script; the code index was not refreshed\n";
 		return;
 	}
-	my $rc = system('perl', $script, '--build', '--if-due', '--quiet');
+	print "app: refreshing the code index (only changed source embeds)\n";
+	# The child's progress goes to stderr and streams here; its stdout stays the
+	# one JSON line, captured so the run can say skipped or how much it embedded.
+	my $out = '';
+	my $fh;
+	unless (open($fh, '-|', 'perl', $script, '--build', '--if-due')) {
+		print "app: could not run $script: $!\n";
+		return;
+	}
+	{ local $/; $out = <$fh> // ''; }
+	close $fh;
+	my $rc = $?;
 	if ($rc == 0) {
-		print "app: code index checked\n";
+		my ($line) = grep { /\S/ } reverse split /\n/, $out;
+		my $result = eval { JSON::PP->new->decode($line // '') };
+		if (ref $result eq 'HASH' && $result->{'skipped'}) {
+			print "app: code index is current; nothing was embedded\n";
+		}
+		elsif (ref $result eq 'HASH' && $result->{'ok'}) {
+			printf "app: code index refreshed (%d chunks, %d embedded, %ds)\n",
+				$result->{'count'} // 0, $result->{'embedded'} // 0, $result->{'seconds'} // 0;
+		}
+		else {
+			print "app: code index checked\n";
+		}
 		return;
 	}
 	my $why = $rc == -1 ? "could not run $script: $!" : 'exit ' . ($rc >> 8);

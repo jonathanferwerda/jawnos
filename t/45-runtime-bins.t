@@ -86,6 +86,7 @@ sub fake_tree {
 			"#!/usr/bin/perl\n"
 				. "open(my \$fh, '>>', $steps) or exit 1;\n"
 				. "print \$fh 'index ' . join(' ', \@ARGV) . \"\\n\";\n"
+				. ($opt->{'index'} eq 'skip' ? "print '{\"ok\":1,\"skipped\":1}' . \"\\n\";\n" : '')
 				. "exit $exit;\n");
 	}
 	spew("$app/app/build.gradle",
@@ -194,8 +195,9 @@ like($r->{args}, qr/^-PjawnNativeBins=\Q$bins_dir\E$/m,
 # ~/jawnos-app/run/code_index.db on the tip the coding agents branch from.
 my $idx = fake_tree($manifest, 1, { index => 1 });
 is($idx->{code}, 0, 'a build with the app index script succeeds') or diag($idx->{output});
-is(slurp("$idx->{tmp}/steps"), "staged\nindex --build --if-due --quiet\n",
+is(slurp("$idx->{tmp}/steps"), "staged\nindex --build --if-due\n",
 	'the index is refreshed only after the APK is staged');
+like($idx->{output}, qr/code index checked/, 'a silent refresh still says it was checked');
 
 # An app checkout without the locator scripts is a valid build too: say so, do
 # not fail.
@@ -208,6 +210,12 @@ is($badidx->{code}, 0, 'a failed index refresh does not fail the build')
 	or diag($badidx->{output});
 like($badidx->{output}, qr/code index refresh failed \(exit 3\)/, 'and the failure is named');
 like($badidx->{output}, qr/^next: commit/m, 'the release instructions still print');
+
+# A no-op refresh reports the skip instead of claiming a rebuild.
+my $skipidx = fake_tree($manifest, 1, { index => 'skip' });
+is($skipidx->{code}, 0, 'a skipped index refresh does not fail the build');
+like($skipidx->{output}, qr/code index is current; nothing was embedded/,
+	'and says the index was already current');
 
 # Pin the format the Java reader depends on.
 my @lines = grep { length } split /\n/, $manifest;
