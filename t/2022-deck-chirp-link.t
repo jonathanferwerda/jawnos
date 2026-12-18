@@ -1,4 +1,4 @@
-# tests-for: jt/jt_14_voice_notes_clips.ino jt/jt_05_loop.ino jt/jt_01_globals_ble_house.ino jt/jt_15_voice_activation.ino
+# tests-for: jt/jt_14_voice_notes_clips.ino jt/jt_05_loop.ino jt/jt_01_globals_ble_house.ino jt/jt_15_voice_activation.ino jt/jt_16_voice_capture.ino
 # covers:    the deck's usb chirp link: a house-generated WAV is uploaded as
 #            base64 (JAWNLOAD) and played (JAWNPLAY) beside JAWNREC48/JAWNDUMP,
 #            so the deck can send a frame it did not record.
@@ -16,6 +16,7 @@ my $jt01 = read_file("$root/jt/jt_01_globals_ble_house.ino");
 my $jt05 = read_file("$root/jt/jt_05_loop.ino");
 my $jt14 = read_file("$root/jt/jt_14_voice_notes_clips.ino");
 my $jt15 = read_file("$root/jt/jt_15_voice_activation.ino");
+my $jt16 = read_file("$root/jt/jt_16_voice_capture.ino");
 
 like($jt01, qr/static void chirpLoadStart\(String path\);/, 'the loader is declared before the loop');
 like($jt01, qr/static void chirpPlay\(String path\);/, 'the player is declared before the loop');
@@ -48,4 +49,10 @@ my ($desc) = ($say_open // '') =~ /dma_desc_num = (\d+)/;
 my ($frame) = ($say_open // '') =~ /dma_frame_num = (\d+)/;
 cmp_ok(($desc // 0) * ($frame // 0) / 48, '>=', 80,
 	'the speaker queue holds at least 80 ms of a burst, so a UI stall cannot skip a symbol');
+my ($record) = $jt16 =~ /(static void serialRecordStart\(.*?\n\})/s;
+ok($record, 'the timed recorder was found');
+my $stop = index($record // '', 'voiceListening = false;');
+my $rate_guard = index($record // '', 'if (rate != mic_capture_rate)');
+ok($stop >= 0 && ($rate_guard < 0 || $stop < $rate_guard),
+	'a timed record stops the voice listener even when the rate is unchanged');
 done_testing();

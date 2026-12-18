@@ -194,6 +194,28 @@ class EndpointTests(unittest.TestCase):
             turn.assert_called_once()
         self.assertTrue(self.daemon.busy)
 
+    def test_a_stale_session_is_reclaimed_before_the_turn_is_lost(self):
+        class Client:
+            def __init__(self):
+                self.posts = 0
+                self.resets = 0
+
+            def post_bytes(self, path, body, timeout=None):
+                self.posts += 1
+                # The first answer is the gate page: the client could not parse
+                # it as JSON and handed back None, as a restarted manager does.
+                return None if self.posts == 1 else {"text": "hey jawn"}
+
+            def reset_session(self):
+                self.resets += 1
+
+        client = Client()
+        self.daemon.client = client
+        self.daemon._turn(b"\x00\x00" * 800)
+        self.assertEqual(client.resets, 1)
+        self.assertEqual(client.posts, 2)
+        self.assertTrue(self.daemon.conversation_active)
+
 
 class EngineTests(unittest.TestCase):
     def setUp(self):

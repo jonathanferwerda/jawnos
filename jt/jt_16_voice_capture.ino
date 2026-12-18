@@ -394,15 +394,19 @@ static void serialRecordStart(uint32_t seconds, uint32_t rate) {
   if (seconds > 120) {
     seconds = 120;
   }
+  // The voice listener reads the same TDM channel, so a timed recording needs
+  // the microphone to itself even when the rate it asks for is the one the
+  // channel is already running at. Two readers split the DMA frames and each
+  // gets a gapped stream: the level meter shows a signal that comes and goes.
+  if (voiceListening || voiceTaskAlive) {
+    voiceListening = false;
+    uint32_t t0 = millis();
+    while (voiceTaskAlive && millis() - t0 < 1000) { vTaskDelay(pdMS_TO_TICKS(20)); }
+  }
   // A chirp sweep needs 48 kHz; the normal voice path is 16 kHz. Rebuild the
   // TDM channel and the codec only when the requested rate differs, so a
   // plain JAWNREC costs nothing and the next plain one returns to 16 kHz.
   if (rate != mic_capture_rate) {
-    if (voiceListening || voiceTaskAlive) {
-      voiceListening = false;
-      uint32_t t0 = millis();
-      while (voiceTaskAlive && millis() - t0 < 1000) { vTaskDelay(pdMS_TO_TICKS(20)); }
-    }
     if (mic_rx_handle) {
       i2s_channel_disable(mic_rx_handle);
       i2s_del_channel(mic_rx_handle);

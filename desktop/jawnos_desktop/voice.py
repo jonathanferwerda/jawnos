@@ -1260,6 +1260,13 @@ class Daemon:
         try:
             wav = wav_bytes(pcm)
             answer = self.client.post_bytes("/manager/help/listen", wav, timeout=90)
+            if answer is None:
+                # The manager restarted while the listener kept running, so the
+                # cached session cookie now answers with the gate page instead
+                # of JSON. Re-mint it from the stored ticket once, as _ask does,
+                # rather than drop the turn and leave "hey jawn" mute.
+                self.client.reset_session()
+                answer = self.client.post_bytes("/manager/help/listen", wav, timeout=90)
             if not answer or not answer.get("text"):
                 error = (answer or {}).get("error") or "no transcript"
                 self.log.info("listen: %s", error)
