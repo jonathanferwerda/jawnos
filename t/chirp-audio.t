@@ -271,6 +271,19 @@ pipe(my $dead_read, my $dead_write) or die "pipe: $!";
 close $dead_write;
 is(subs::chirp_audio_broker_read({ pid => 0, fh => $dead_read, rate => 8000 }, 100, 1, 0.2), undef,
 	'a closed stream reads as a dead broker so the caller reopens');
+SKIP: {
+	skip 'pipe capacity is a Linux fcntl', 1 unless $^O eq 'linux';
+	my $fake = "$dir/fake-recorder";
+	open(my $rf, '>', $fake) or die "cannot write $fake: $!";
+	print {$rf} "#!$^X\nsleep 5;\n";
+	close $rf;
+	chmod 0755, $fake;
+	my $opened = subs::chirp_audio_broker_open({ record => $fake, rate => 48000, device => 'test' });
+	my $cap = $opened ? (fcntl($opened->{'fh'}, 1032, 0) || 0) : 0;
+	cmp_ok($cap, '>=', 1048576,
+		'the broker widens its pipe so the recorder does not block while a frame is decoded');
+	subs::chirp_audio_broker_close($opened);
+}
 
 # --- the argv shapes -------------------------------------------------------
 my @capture = subs::chirp_audio_argv('capture', '/usr/bin/parec');
@@ -359,8 +372,10 @@ AM
 	my $phone_tools = subs::chirp_audio_tools();
 	is($phone_tools->{'record'}, 'android', 'Android uses the app for capture');
 	is($phone_tools->{'play'}, 'android', 'and for playback');
-	is(subs::chirp_capture_lead_ms(), 300,
-		'the Android capture lead keeps the 200 ms settling warmup inside the slot lead');
+	is(subs::chirp_capture_lead_ms(), 800,
+		'the Android capture lead covers the settling warmup and the broadcast launch');
+	is(subs::chirp_send_lead_ms(), 160,
+		'the Android beacon wakes early enough for the broadcast launch');
 	my $captured = subs::chirp_audio_capture(40, { rate => 8000 });
 	is($captured, 'rawpcm!!', 'the host reads the PCM out of the WAV the app wrote');
 	ok(subs::chirp_audio_play($captured, { rate => 8000 }), 'the host hands the app a WAV to play');
@@ -425,6 +440,25 @@ is(subs::chirp_deck_mac_matches('usb-Espressif_other_00:11:22:33:44:55-if00', '9
 	is($sent->[0]{'device'}, 'deck:13495436', 'with the deck device id');
 	is($sent->[0]{'place'}, 'private', 'and the place it sent');
 }
+{
+	package FakeRemoteMachines;
+	sub hashes { return $_[0]->{'rows'}; }
+	package main;
+	local $ENV{'JAWNOS_CHIRP_NEIGHBOURS'} = "$dir/beacon-neighbours.json";
+	local *subs::signatorial_designer = sub { 'de3f1c63ba2b3cfe3910ad2742c5a556' };
+	local *subs::db_select = sub {
+		return bless({ rows => [
+			{ signatorial => 'e397332d658f988006abc0dbc57e6f9b' },
+		] }, 'FakeRemoteMachines');
+	};
+	my $senders = subs::chirp_beacon_senders($key, 1, {
+		deck => { port => '/dev/null', chip_id => '13495436', name => 'Deck' },
+	});
+	my ($deck_sender) = grep { ($_->{'kind'} // '') eq 'deck' } @{$senders};
+	ok($deck_sender, 'the deck has its own sender');
+	is($deck_sender->{'phase'}, 0,
+		'the deck stays out of the host slot and the phone phase from the roster');
+}
 
 # --- the first listen pass covers every send phase --------------------------
 my $chirp_audio_src = scalar read_file("$root/lib/JawnOS/Domain/ChirpAudio.pm");
@@ -436,7 +470,9 @@ like($chirp_audio_src, qr/\$start_wall \+ 0\.15/,
 like($chirp_audio_src, qr/chirp_audio_broker_read\(\$broker, \$slice, 0, \$left\)/,
 	'the broker drains in real time instead of falling behind the slot clock');
 like($chirp_audio_src, qr/read_ms => \$read_ms, scan_ms => \$scan_ms/,
-	'the listener reads only the scan window so it can take the next slot');
+	'the listener reads the whole frame window, not only the scan window');
+like($chirp_audio_src, qr/open\(STDIN, '<', File::Spec->devnull\(\)\)/,
+	'the Android broadcast detaches stdin so a background PTY does not break am');
 
 # --- a private place is what the presence payload leads with ----------------
 my $private_payload = subs::chirp_send_payload(1, { roles => subs::chirp_role_mask('phone') });

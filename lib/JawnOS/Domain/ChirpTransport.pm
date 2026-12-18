@@ -102,17 +102,45 @@ sub chirp_transport_burst_ms {
 	return scalar(@symbols) * ($profile->{'symbol_ms'} + $profile->{'gap_ms'});
 }
 
+# The Hann window and the recurrence coefficient depend only on the window
+# length and the tone, not on the samples. A full frame asks for thousands of
+# windows over the same few tones, so caching them keeps a live scan inside the
+# slot instead of spending seconds recomputing cosines.
+our %CHIRP_HANN;
+our %CHIRP_GOERTZEL_COS;
+
+sub _chirp_transport_hann {
+	my ($n) = @_;
+	my $hann = $CHIRP_HANN{$n};
+	unless ($hann) {
+		$hann = [ map { 0.5 - 0.5 * cos(2 * pi * $_ / ($n - 1)) } 0 .. $n - 1 ];
+		$CHIRP_HANN{$n} = $hann if keys(%CHIRP_HANN) < 16;
+	}
+	return $hann;
+}
+
+sub _chirp_transport_goertzel_cos {
+	my ($n, $k) = @_;
+	my $key = $n . ':' . $k;
+	my $c = $CHIRP_GOERTZEL_COS{$key};
+	unless (defined $c) {
+		$c = 2 * cos(2 * pi * $k / $n);
+		$CHIRP_GOERTZEL_COS{$key} = $c if keys(%CHIRP_GOERTZEL_COS) < 128;
+	}
+	return $c;
+}
+
 sub chirp_transport_tone_power {
 	my ($samples, $rate, $freq) = @_;
 	my $n = ref $samples eq 'ARRAY' ? scalar @{$samples} : 0;
 	return 0 unless $n > 1 && $rate > 0;
 	my $k = int(0.5 + $n * $freq / $rate);
-	my $w = 2 * pi * $k / $n;
-	my $c = 2 * cos($w);
+	my $hann = &_chirp_transport_hann($n);
+	my $c = &_chirp_transport_goertzel_cos($n, $k);
 	my ($s1, $s2) = (0, 0);
-	for my $i (0 .. $n - 1) {
-		my $hann = 0.5 - 0.5 * cos(2 * pi * $i / ($n - 1));
-		my $s0 = $samples->[$i] * $hann + $c * $s1 - $s2;
+	my $i = 0;
+	foreach my $h (@{$hann}) {
+		my $s0 = $samples->[$i++] * $h + $c * $s1 - $s2;
 		$s2 = $s1;
 		$s1 = $s0;
 	}
@@ -127,10 +155,28 @@ sub _chirp_symbol_powers {
 	my $n = int($rate * $profile->{'symbol_ms'} / 1000);
 	return undef if $offset < 0 || length($pcm) < ($offset + $n) * 2;
 	my @samples = unpack('s<*', substr($pcm, $offset * 2, $n * 2));
-	my @power;
 	my $tones = $profile->{'tones'};
-	for my $i (0 .. $#{$tones}) {
-		$power[$i] = &chirp_transport_tone_power(\@samples, $rate, $tones->[$i]);
+	my $nt = scalar @{$tones};
+	my $hann = &_chirp_transport_hann($n);
+	# All four tones share one pass over the samples: the window and the
+	# sample indexing are paid once per symbol instead of once per tone.
+	my @cos = map {
+		my $freq = $tones->[$_];
+		&_chirp_transport_goertzel_cos($n, int(0.5 + $n * $freq / $rate));
+	} 0 .. $nt - 1;
+	my @s1 = (0) x $nt;
+	my @s2 = (0) x $nt;
+	for my $i (0 .. $n - 1) {
+		my $v = $samples[$i] * $hann->[$i];
+		for my $t (0 .. $nt - 1) {
+			my $s0 = $v + $cos[$t] * $s1[$t] - $s2[$t];
+			$s2[$t] = $s1[$t];
+			$s1[$t] = $s0;
+		}
+	}
+	my @power;
+	for my $t (0 .. $nt - 1) {
+		$power[$t] = $s1[$t] * $s1[$t] + $s2[$t] * $s2[$t] - $cos[$t] * $s1[$t] * $s2[$t];
 	}
 	return \@power;
 }
@@ -265,9 +311,14 @@ sub chirp_transport_scan {
 	my $to_ms = $args->{'to_ms'} // 400;
 	my $step_ms = $args->{'step_ms'} // 4;
 	my $ratio = $args->{'ratio'} // 3;
+	# The coarse scan already walks offsets at `step_ms`, so a search around
+	# every candidate repeats the same windows many times over. Match the
+	# preamble at the step itself, rank the matches with the four preamble
+	# symbols, then refine the winner to a millisecond and decode it once.
 	my $search_ms = $args->{'search_ms'};
-	$search_ms = int(($profile->{'gap_ms'} || 0) / 2)
-		unless defined $search_ms && $search_ms =~ /^\d+$/;
+	$search_ms = 0 unless defined $search_ms && $search_ms =~ /^\d+$/;
+	my $decode_search = $args->{'decode_search_ms'};
+	$decode_search = 1 unless defined $decode_search && $decode_search =~ /^\d+$/;
 	$from_ms = 0 unless $from_ms =~ /^\d+$/;
 	$to_ms = $from_ms unless $to_ms =~ /^\d+$/ && $to_ms >= $from_ms;
 	$step_ms = 1 unless $step_ms =~ /^\d+$/ && $step_ms > 0;
@@ -279,28 +330,64 @@ sub chirp_transport_scan {
 	my $samples = int(length($pcm) / 2);
 	my $last = $samples - $stride * scalar(@{$preamble});
 	return { ok => 0, error => 'short' } if $last < 0;
-	my ($best, $best_quality);
-	for (my $ms = $from_ms; $ms <= $to_ms; $ms += $step_ms) {
+	my $matches = sub {
+		my ($ms, $search) = @_;
 		my $offset = int($rate * $ms / 1000);
-		last if $offset > $last;
-		my $match = 1;
+		return undef if $offset < 0 || $offset > $last;
 		for my $i (0 .. $#{$preamble}) {
-			my $symbol = &chirp_transport_symbol_at($pcm, $profile, $offset + $i * $stride, $ratio, $search_ms);
-			if (!defined $symbol || $symbol != $preamble->[$i]) { $match = 0; last; }
+			my $symbol = &chirp_transport_symbol_at($pcm, $profile, $offset + $i * $stride, $ratio, $search);
+			return undef if !defined $symbol || $symbol != $preamble->[$i];
 		}
-		next unless $match;
-		my $decoded = &chirp_transport_decode($pcm, $profile, { start => $offset, search_ms => $search_ms });
-		next unless $decoded->{'ok'};
-		my $quality = &_chirp_transport_frame_quality($pcm, $profile, $offset, $decoded->{'length'});
-		if (!defined $best_quality || $quality > $best_quality) {
-			$decoded->{'offset_ms'} = $ms;
-			$decoded->{'quality'} = $quality;
-			$best = $decoded;
-			$best_quality = $quality;
+		return $offset;
+	};
+	# The strongest preamble wins: a window sitting a few milliseconds off the
+	# burst still sees the right tones, but with less energy, so summing the
+	# winning tone's power over the four preamble symbols centres it without
+	# decoding the whole frame for every candidate.
+	my $score = sub {
+		my ($offset) = @_;
+		my $total = 0;
+		for my $i (0 .. $#{$preamble}) {
+			my $power = &_chirp_symbol_powers($pcm, $profile, $offset + $i * $stride);
+			return 0 unless $power;
+			my $max = 0;
+			foreach my $v (@{$power}) { $max = $v if $v > $max; }
+			$total += $max;
+		}
+		return $total;
+	};
+	my @found;
+	for (my $ms = $from_ms; $ms <= $to_ms; $ms += $step_ms) {
+		my $offset = $matches->($ms, $search_ms);
+		push @found, [ $ms, $offset, $score->($offset) ] if defined $offset;
+		last if @found >= 32;
+	}
+	return { ok => 0, error => 'not found' } unless @found;
+	my $pick;
+	foreach my $cand (@found) {
+		if (!$pick || $cand->[2] > $pick->[2]) { $pick = $cand; }
+	}
+	# Refine the winner to 1 ms; a coarse 4 ms step can sit on either side of
+	# the true start, and the decoder re-centres each symbol from there.
+	if ($step_ms > 1) {
+		my $best_ms = $pick->[0];
+		for my $ms ($best_ms - $step_ms + 1 .. $best_ms + $step_ms - 1) {
+			next if $ms < $from_ms || $ms > $to_ms || $ms == $best_ms;
+			my $offset = $matches->($ms, 0);
+			next unless defined $offset;
+			my $power = $score->($offset);
+			if ($power > $pick->[2]) {
+				$pick = [ $ms, $offset, $power ];
+			}
 		}
 	}
-	return $best if $best;
-	return { ok => 0, error => 'not found' };
+	my $decoded = &chirp_transport_decode($pcm, $profile,
+		{ start => $pick->[1], search_ms => $decode_search });
+	return { ok => 0, error => 'not found' } unless $decoded->{'ok'};
+	my $quality = &_chirp_transport_frame_quality($pcm, $profile, $pick->[1], $decoded->{'length'});
+	$decoded->{'offset_ms'} = $pick->[0];
+	$decoded->{'quality'} = $quality;
+	return $decoded;
 }
 
 1;

@@ -50,7 +50,16 @@ our $CHIRP_FIRST_LOOK_SLOTS = 8;    # before any peer is known, a look every six
 # settling before the take, so the listener wakes that much earlier to keep the
 # slot window aligned.
 our $CHIRP_SEND_LEAD_MS = 60;
+# The phone's am broadcast takes about 100 ms before AudioTrack starts, so the
+# beacon wakes that much earlier to put the burst at the slot boundary.
+our $CHIRP_ANDROID_SEND_LEAD_MS = 160;
 our $CHIRP_ANDROID_WARMUP_MS = 200;
+# A capture broadcast has a variable launch before AudioRecord settles. Its
+# one-shot take reads a wider window than a desktop broker slot, starting one
+# scan window early so the launch jitter still lands inside the scan.
+our $CHIRP_ANDROID_LEAD_MS = 500;
+our $CHIRP_ANDROID_CAPTURE_MS = 2600;
+our $CHIRP_ANDROID_SCAN_MS = 500;
 our $CHIRP_ANDROID_TIMEOUT_MS = 6000;
 our $CHIRP_ANDROID_SEQ = 0;
 
@@ -130,6 +139,10 @@ sub _chirp_android_broadcast {
 		return 0;
 	}
 	if (!$pid) {
+		# Android's am fails with "Failed transaction (2147483646)" when its
+		# stdin is a terminal. The jobs inherit President's PTY, so detach
+		# stdin as well as the output files before running it.
+		open(STDIN, '<', File::Spec->devnull());
 		if (length $errfile) {
 			open(STDOUT, '>', $errfile);
 			open(STDERR, '>&', \*STDOUT);
@@ -840,13 +853,15 @@ sub chirp_ack_send {
 }
 
 # The lead-in before a slot boundary. The Android service discards 200 ms of
-# settling before it writes PCM, so the host wakes that much earlier and the
-# recorded window still begins at the slot's lead.
+# settling before it writes PCM and its broadcast has a launch delay, so the
+# host wakes with both already paid and the recorded window begins early
+# enough for the scan to absorb the remaining launch jitter.
 sub chirp_capture_lead_ms {
-	my $lead = $CHIRP_CAPTURE_LEAD_MS;
 	my $tools = eval { &chirp_audio_tools() } || {};
-	$lead += $CHIRP_ANDROID_WARMUP_MS if ($tools->{'record'} // '') eq 'android';
-	return $lead;
+	if (($tools->{'record'} // '') eq 'android') {
+		return $CHIRP_CAPTURE_LEAD_MS + $CHIRP_ANDROID_WARMUP_MS + $CHIRP_ANDROID_LEAD_MS;
+	}
+	return $CHIRP_CAPTURE_LEAD_MS;
 }
 
 # One slot of listening: wait for the window, capture across it, scan, then route
@@ -1023,16 +1038,40 @@ sub chirp_listen_loop {
 	});
 	my $phase = &chirp_send_phase($name, $CHIRP_SEND_PERIOD);
 	my %known;    # origin => phase, learned from a verified frame
+	my %last_attempt;    # phase => wall time it was last listened to
 	my $busy_logged = 0;
 	my $next_setting = time() + 60;
 	my $broker;
+	my $aligned = 0;
+	my $stream_slot = 0;
+	my $is_android = (($tools->{'record'} // '') eq 'android');
+	my $slot_ms = &chirp_slot_ms();
+	my $scan_ms = $is_android ? $CHIRP_ANDROID_SCAN_MS : $CHIRP_SCAN_MS;
+	my $read_ms = $is_android ? $CHIRP_ANDROID_CAPTURE_MS : $slot_ms;
+	my $slot_wanted = sub {
+		my ($slot, $phases) = @_;
+		my $discover = (($slot % $CHIRP_DISCOVER_SLOTS) < $CHIRP_SEND_PERIOD) ? 1 : 0;
+		return 1 if $discover;
+		return &chirp_listen_slot_wanted($slot, $CHIRP_SEND_PERIOD, $phases) if @{$phases};
+		return (($slot % $CHIRP_FIRST_LOOK_SLOTS) < $CHIRP_SEND_PERIOD) ? 1 : 0;
+	};
+	my $learn = sub {
+		my ($routed) = @_;
+		return unless ref $routed eq 'HASH';
+		if (($routed->{'action'} // '') eq 'deliver' || ($routed->{'action'} // '') eq 'relay') {
+			my $frame = $routed->{'frame'};
+			my $sender = ref $frame eq 'HASH' ? $frame->{'origin'} : undef;
+			$known{$sender} = $sender % $CHIRP_SEND_PERIOD
+				if defined $sender && $sender =~ /^\d+$/;
+		}
+	};
 	while (1) {
 		&subs::subprocessor_heartbeat();
 		if (time() >= $next_setting) {
 			$next_setting = time() + 60;
 			# A setting turned off must stop the microphone without a restart.
 			unless (&chirp_setting_on('chirp_mesh')) {
-				&chirp_audio_broker_close($broker);
+				&chirp_audio_broker_close($broker) if ref $broker eq 'HASH';
 				return;
 			}
 		}
@@ -1040,8 +1079,11 @@ sub chirp_listen_loop {
 		# blink; a stranger on the microphone closes it for the pause and the
 		# next free slot opens it again.
 		if (&chirp_audio_busy('input')) {
-			&chirp_audio_broker_close($broker);
-			$broker = undef;
+			if (ref $broker eq 'HASH') {
+				&chirp_audio_broker_close($broker);
+				$broker = undef;
+				$aligned = 0;
+			}
 			unless ($busy_logged++) {
 				eval { &subs::log_writer('chirp: the microphone is in use; listening paused') };
 			}
@@ -1049,44 +1091,102 @@ sub chirp_listen_loop {
 			next;
 		}
 		$busy_logged = 0;
-		$broker = eval { &chirp_audio_broker_open({}) } unless ref $broker eq 'HASH';
-		&chirp_wait_slot(undef, $broker);
-		my $slot = &chirp_slot(&chirp_house_now() + &chirp_capture_lead_ms());
-		# This machine speaks in its own slot; hearing itself would mask the
-		# neighbour it is beside, so the capture yields to the beacon there.
-		next if &chirp_send_slot($slot, $phase, $CHIRP_SEND_PERIOD);
-		# Once a peer has been heard its phase is known, so the broker is only
-		# read into a slot it may speak in. A short full pass every two minutes is
-		# how a device that arrived since is found without a restart. Before the
-		# first peer is heard there is nothing to predict, so a slot is read every
-		# sixteen seconds even though the capture itself stays open.
-		my $discover = (($slot % $CHIRP_DISCOVER_SLOTS) < $CHIRP_SEND_PERIOD) ? 1 : 0;
 		my @phases = values %known;
-		my $wanted = @phases
-			? ($discover || &chirp_listen_slot_wanted($slot, $CHIRP_SEND_PERIOD, \@phases))
-			: ($discover || (($slot % $CHIRP_FIRST_LOOK_SLOTS) < $CHIRP_SEND_PERIOD));
-		next unless $wanted;
-		# Read only the lead plus the scan window, not the whole slot: the scan
-		# looks at the first 400 ms, and a 2.4 s read plus scan pushed the loop
-		# past the next boundary so it stayed on one slot parity.
-		my $scan_ms = $CHIRP_SCAN_MS;
-		my $read_ms = &chirp_capture_lead_ms() + $scan_ms + 100;
-		my $routed = eval { &chirp_capture_slot($router, {
-			slot => $slot, broker => $broker, read_ms => $read_ms, scan_ms => $scan_ms,
-		}) };
-		if (!ref $routed || (($routed->{'ok'} // 1) == 0 && ($routed->{'error'} // '') eq 'capture')) {
-			# A broker that died leaves the next slot to a fresh open.
-			&chirp_audio_broker_close($broker);
-			$broker = undef;
+		if (!$is_android) {
+			$broker = eval { &chirp_audio_broker_open({}) } unless ref $broker eq 'HASH';
+			unless (ref $broker eq 'HASH') {
+				&chirp_wait_slot();
+				next;
+			}
+			unless ($aligned) {
+				&chirp_wait_slot(undef, $broker);
+				$stream_slot = &chirp_slot(&chirp_house_now() + &chirp_capture_lead_ms());
+				$aligned = 1;
+			}
+			my $slot = $stream_slot & 0xFFFF;
+			# This machine speaks in its own slot; hearing itself would mask the
+			# neighbour it is beside, so the capture yields to the beacon there.
+			my $wanted = &chirp_send_slot($slot, $phase, $CHIRP_SEND_PERIOD)
+				? 0 : $slot_wanted->($slot, \@phases);
+			if (!$wanted) {
+				# Drain the whole slot window, not the first few hundred ms: the
+				# broker stream has to advance one slot per iteration so the
+				# next read still starts at the slot's lead.
+				my $drained = eval { &chirp_audio_broker_read($broker, $slot_ms, 0, ($slot_ms / 1000) + 1) };
+				if (!defined $drained) {
+					&chirp_audio_broker_close($broker);
+					$broker = undef;
+					$aligned = 0;
+					next;
+				}
+				$stream_slot = ($stream_slot + 1) & 0xFFFF;
+				next;
+			}
+			# Read one full slot window: the scan only looks at the lead for the
+			# preamble, but the decoder needs the whole 1.92 s frame that follows
+			# it to verify the payload.
+			my $routed = eval { &chirp_capture_slot($router, {
+				slot => $slot, broker => $broker, read_ms => $read_ms, scan_ms => $scan_ms,
+			}) };
+			if (!ref $routed || (($routed->{'ok'} // 1) == 0 && ($routed->{'error'} // '') eq 'capture')) {
+				# A broker that died leaves the next slot to a fresh open.
+				&chirp_audio_broker_close($broker);
+				$broker = undef;
+				$aligned = 0;
+				next;
+			}
+			$learn->($routed);
+			$stream_slot = ($stream_slot + 1) & 0xFFFF;
 			next;
 		}
-		next unless ref $routed eq 'HASH';
-		if (($routed->{'action'} // '') eq 'deliver' || ($routed->{'action'} // '') eq 'relay') {
-			my $frame = $routed->{'frame'};
-			my $sender = ref $frame eq 'HASH' ? $frame->{'origin'} : undef;
-			$known{$sender} = $sender % $CHIRP_SEND_PERIOD
-				if defined $sender && $sender =~ /^\d+$/;
+		# Android captures are one broadcast each: the launch, the 200 ms
+		# settling warmup and the full frame take more than a slot, so the next
+		# reachable slot is picked by rotating through the due phases instead of
+		# getting stuck on one slot parity.
+		my $lead_ms = &chirp_capture_lead_ms();
+		my $house = &chirp_house_now();
+		my $wall = Time::HiRes::time();
+		my $abs = int($house / $slot_ms) + 1;
+		$abs++ while (($abs * $slot_ms - $lead_ms) < ($house + 50));
+		my ($pick_abs, $pick_phase, $pick_score);
+		for my $step (0 .. 2 * $CHIRP_SEND_PERIOD - 1) {
+			my $cand = $abs + $step;
+			my $slot = $cand & 0xFFFF;
+			next if &chirp_send_slot($slot, $phase, $CHIRP_SEND_PERIOD);
+			next unless $slot_wanted->($slot, \@phases);
+			my $p = $slot % $CHIRP_SEND_PERIOD;
+			my $score = defined $last_attempt{$p} ? $last_attempt{$p} : -1;
+			if (!defined $pick_abs || $score < $pick_score) {
+				($pick_abs, $pick_phase, $pick_score) = ($cand, $p, $score);
+			}
 		}
+		unless (defined $pick_abs) {
+			select(undef, undef, undef, 1.0);
+			next;
+		}
+		my $target_wall = $wall + (($pick_abs * $slot_ms - $lead_ms - $house) / 1000);
+		while (1) {
+			&subs::subprocessor_heartbeat();
+			if (time() >= $next_setting) {
+				$next_setting = time() + 60;
+				unless (&chirp_setting_on('chirp_mesh')) { return; }
+			}
+			my $left = $target_wall - Time::HiRes::time();
+			last if $left <= 0;
+			select(undef, undef, undef, $left > 0.5 ? 0.5 : $left);
+		}
+		my $slot = $pick_abs & 0xFFFF;
+		$last_attempt{$pick_phase} = time();
+		my $routed = eval { &chirp_capture_slot($router, {
+			slot => $slot, read_ms => $read_ms, scan_ms => $scan_ms,
+		}) };
+		if (!ref $routed || (($routed->{'ok'} // 1) == 0 && ($routed->{'error'} // '') eq 'capture')) {
+			# The service refused or died; pause so a missing permission or a
+			# busy device does not spin.
+			select(undef, undef, undef, 1.0);
+			next;
+		}
+		$learn->($routed);
 	}
 }
 
@@ -1095,6 +1195,8 @@ sub chirp_listen_loop {
 # the slot's lead. Starting just before the boundary puts the burst where the
 # listener looks instead of anywhere in the two-second slot.
 sub chirp_send_lead_ms {
+	my $tools = eval { &chirp_audio_tools() } || {};
+	return $CHIRP_ANDROID_SEND_LEAD_MS if ($tools->{'play'} // '') eq 'android';
 	return $CHIRP_SEND_LEAD_MS;
 }
 
@@ -1111,7 +1213,31 @@ sub chirp_beacon_senders {
 	});
 	my $deck = ref $args->{'deck'} eq 'HASH' ? $args->{'deck'} : &chirp_deck_device($args);
 	if (ref $deck eq 'HASH' && $deck->{'port'} && $deck->{'chip_id'}) {
-		my $deck_origin = &chirp_embedded_origin($deck->{'chip_id'}, $phase);
+		# Keep the deck out of the host's slot and out of the slots the house
+		# already uses. The phone and the first T-Deck candidate both hash to
+		# phase 3, so choosing a new deck origin every beacon would make the
+		# two garble each other in the same slot.
+		my @avoid = ($phase);
+		my $seen = eval { &chirp_neighbour_read() } || {};
+		foreach my $row (values %{$seen}) {
+			next unless ref $row eq 'HASH';
+			my $o = $row->{'origin'};
+			next unless defined $o && $o =~ /^\d+$/;
+			my $p = $o % $CHIRP_SEND_PERIOD;
+			push @avoid, $p unless grep { $_ == $p } @avoid;
+		}
+		my $rows = eval { &subs::db_select('remote_machines')->hashes } || [];
+		$rows = eval { [ @{$rows} ] } || [];
+		foreach my $rm (@{$rows}) {
+			next unless ref $rm eq 'HASH';
+			my $sig = $rm->{'signatorial'} // '';
+			next unless length $sig;
+			my $o = eval { &chirp_short_id($sig) } || 0;
+			next unless $o;
+			my $p = $o % $CHIRP_SEND_PERIOD;
+			push @avoid, $p unless grep { $_ == $p } @avoid;
+		}
+		my $deck_origin = &chirp_embedded_origin($deck->{'chip_id'}, \@avoid);
 		push @senders, {
 			kind   => 'deck',
 			deck   => $deck,
@@ -1343,6 +1469,12 @@ sub chirp_audio_broker_open {
 	}
 	close $in;
 	binmode $out;
+	# A frame takes half a second to decode; the default 64 KB pipe holds only
+	# 0.68 s at 48 kHz mono, so widen it and let the recorder run ahead while
+	# Perl scans instead of blocking and dropping the next slot.
+	if ($^O eq 'linux') {
+		eval { fcntl($out, 1031, 1048576) };    # F_SETPIPE_SZ
+	}
 	return { pid => $pid, fh => $out, rate => $rate, device => $device };
 }
 

@@ -739,18 +739,37 @@ sub chirp_place_type {
 
 # A board or deck has a chip id, not a JawnOS signatorial. Hash a prefixed chip
 # id into the same 16-bit origin space so the peer mesh can name it; the
-# optional avoid phase keeps a deck paired with this machine out of this
-# machine's own send slot.
+# optional avoid phase (one phase, a list, or a hash of phases) keeps a deck
+# out of the slots its house already uses.
 sub chirp_embedded_origin {
 	my ($chip_id, $avoid_phase) = @_;
 	return 0 unless defined $chip_id && length $chip_id;
-	my @bases = ('embedded:' . $chip_id, map { 'embedded' . $_ . ':' . $chip_id } 2 .. 9);
-	foreach my $base (@bases) {
-		my $origin = &chirp_short_id($base);
-		return $origin if !defined $avoid_phase || $avoid_phase !~ /^\d+$/
-			|| ($origin % 4) != $avoid_phase;
+	my @avoid_list;
+	if (ref $avoid_phase eq 'ARRAY') {
+		@avoid_list = grep { defined $_ && $_ =~ /^\d+$/ } @{$avoid_phase};
 	}
-	return &chirp_short_id($bases[0]);
+	elsif (ref $avoid_phase eq 'HASH') {
+		@avoid_list = grep { /^\d+$/ } keys %{$avoid_phase};
+	}
+	elsif (defined $avoid_phase && $avoid_phase =~ /^\d+$/) {
+		@avoid_list = ($avoid_phase + 0);
+	}
+	my %avoid = map { ($_ % 4) => 1 } @avoid_list;
+	my @bases = ('embedded:' . $chip_id, map { 'embedded' . $_ . ':' . $chip_id } 2 .. 9);
+	my @origins = map { &chirp_short_id($_) } @bases;
+	foreach my $origin (@origins) {
+		return $origin unless $avoid{$origin % 4};
+	}
+	# If the house already covers every phase, keep clear of the host's own
+	# slot first: two decks in one slot garble each other, a deck beside the
+	# host is still better than one in the host's slot.
+	if (@avoid_list) {
+		my $host = $avoid_list[0] % 4;
+		foreach my $origin (@origins) {
+			return $origin if ($origin % 4) != $host;
+		}
+	}
+	return $origins[0];
 }
 
 # ---- the local send ledger -------------------------------------------------

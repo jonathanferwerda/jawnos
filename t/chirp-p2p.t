@@ -165,6 +165,10 @@ my $deck_id = 'deck:13495436';
 my $deck_origin = subs::chirp_embedded_origin('13495436', 1);
 isnt($deck_origin % 4, 1, 'the deck origin avoids the host send slot');
 is(subs::chirp_embedded_origin('13495436', 1), $deck_origin, 'the deck origin is stable');
+is(subs::chirp_embedded_origin('13495436', [ 1, 3, 2 ]) % 4, 0,
+	'an avoided phase list keeps the deck out of the house slots');
+is(subs::chirp_embedded_origin('13495436', [ 1, 0, 3, 2 ]) % 4, 3,
+	'when every phase is taken the deck still stays out of the host slot');
 my $sent_map = subs::p2p_network_map({
 	now_ms => $now,
 	signatorial => $self_sig,
