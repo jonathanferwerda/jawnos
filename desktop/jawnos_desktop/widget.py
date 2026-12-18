@@ -674,6 +674,7 @@ class FloatingJawn:
         self.face_h = FACE_H
         self.surface = "desktop"
         self.fullscreen_hidden = False
+        self.adaptive_hidden = False
         self.mode_label = "Hey Jawn"
         self.last_heard = ""
         self.last_reply = ""
@@ -2086,6 +2087,8 @@ class FloatingJawn:
                      "kind": "radio"},
                     {"id": "surface:desktop", "label": "Desktop overlay",
                      "kind": "radio"},
+                    {"id": "surface:adaptive", "label": "Adaptive",
+                     "kind": "radio"},
                 ]},
                 {"head": "Position", "items": [
                     {"id": "position:pin",
@@ -2118,7 +2121,9 @@ class FloatingJawn:
         if row_id == "surface:webui":
             return self.surface == "webui"
         if row_id == "surface:desktop":
-            return self.surface != "webui"
+            return self.surface == "desktop"
+        if row_id == "surface:adaptive":
+            return self.surface == "adaptive"
         return False
 
     def _menu_add_items(self, menu, items):
@@ -2242,11 +2247,14 @@ class FloatingJawn:
         if row_id == "surface:desktop":
             self._set_surface("desktop")
             return
+        if row_id == "surface:adaptive":
+            self._set_surface("adaptive")
+            return
         if row_id == "quit:jawn":
             self._quit()
 
     def _set_surface(self, surface):
-        surface = "webui" if surface == "webui" else "desktop"
+        surface = surface if surface in ("webui", "desktop", "adaptive") else "desktop"
         self.surface = surface
         result = None
         try:
@@ -2259,6 +2267,11 @@ class FloatingJawn:
             # takes the companion over and the setting keeps it there.
             if self.window and not self.stop_event.is_set():
                 self._quit()
+            return
+        if surface == "adaptive":
+            # Stay alive: the page draws while it is in front and this window
+            # takes the glass back whenever the layout says it is not.
+            self.show_bubble("I will stay on the page while it is in front.")
             return
         if isinstance(result, dict) and result.get("widget_running"):
             self.show_bubble("I am on the desktop.")
@@ -2434,7 +2447,7 @@ class FloatingJawn:
         the ornament visible through those raises without pulling the caret
         out of the Guide.
         """
-        if not self.window or self.fullscreen_hidden:
+        if not self.window or self.fullscreen_hidden or self.adaptive_hidden:
             return True
         try:
             if self.window.get_visible():
@@ -3168,6 +3181,9 @@ class FloatingJawn:
     def _apply(self, data):
         if not isinstance(data, dict):
             return False
+        surface = str(data.get("surface") or "")
+        if surface in ("webui", "desktop", "adaptive"):
+            self.surface = surface
         # The server owns the shared companion spec (greetings, wardrobe,
         # size boxes); keep the last reading so a greeting or a resize never
         # waits on a fetch. The module constants stay the pre-fetch fallback.
@@ -3475,6 +3491,21 @@ class FloatingJawn:
             return False
         return bool(layout.get("fullscreen"))
 
+    def _layout_focused(self):
+        """True when the open manager page says its window is in front.
+
+        The report is a heartbeat; a stale one (the page closed or frozen)
+        means the page is not on the glass, so the overlay may take over.
+        """
+        with self.layout_lock:
+            layout = dict(self.layout)
+            at = self.layout_at
+        if not layout or time.time() - at > 8:
+            return False
+        if layout.get("visible") is False:
+            return False
+        return bool(layout.get("focused"))
+
     def _avoid_tick(self, force=False):
         if (self.stop_event.is_set() or self.drag or not self.portrait
                 or time.time() < self.fling_until):
@@ -3482,12 +3513,25 @@ class FloatingJawn:
         if self._layout_fullscreen():
             if not self.fullscreen_hidden:
                 self.fullscreen_hidden = True
+                self.adaptive_hidden = False
                 self._stop_glide()
                 self._hide_bubble()
                 self.window.hide()
             return True
         if self.fullscreen_hidden:
             self.fullscreen_hidden = False
+            self.window.show()
+        # Adaptive: the page face owns the glass while its window is in front.
+        adaptive_hidden = self.surface == "adaptive" and self._layout_focused()
+        if adaptive_hidden:
+            if not self.adaptive_hidden:
+                self.adaptive_hidden = True
+                self._stop_glide()
+                self._hide_bubble()
+                self.window.hide()
+            return True
+        if self.adaptive_hidden:
+            self.adaptive_hidden = False
             self.window.show()
         geometry = self._layout_geometry()
         if geometry is None:

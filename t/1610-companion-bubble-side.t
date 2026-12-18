@@ -82,6 +82,8 @@ like($js, qr{function thejawnVoiceNativeWatch},
 # One menu serves both Jawns.
 like($js, qr{id: 'surface:desktop', label: 'Desktop overlay'},
 	'both Jawns show the same Desktop overlay row');
+like($js, qr{id: 'surface:adaptive', label: 'Adaptive'},
+	'and the adaptive row that keeps the page face while it is in front');
 
 # The native widget posts the same surface route as the page.
 like($widget, qr{/manager/sound/wake/surface},

@@ -174,9 +174,14 @@
 	<% my $voice_label = eval { JawnOS::Domain::Voice::voice_status({ inputs => [] })->{'mode_label'} } || 'Hey Jawn'; %>
 	<% my $voice_native = eval { JawnOS::Domain::Voice::voice_widget_running() } || 0;
 	   my $companion_surface = &subs::setting_grabber({ app => 'health', setting => 'thejawn_companion_surface' });
-	   $companion_surface = (defined $companion_surface && !ref $companion_surface && $companion_surface eq 'webui') ? 'webui' : 'desktop';
+	   $companion_surface = (defined $companion_surface && !ref $companion_surface
+	       && ($companion_surface eq 'webui' || $companion_surface eq 'adaptive'))
+	       ? $companion_surface : 'desktop';
 	   my $companion_setting_on = $companion_on;
-	   $voice_native = 0 if $companion_surface eq 'webui';
+	   # Adaptive draws the page face while the window is in front and lets the
+	   # native overlay take over when it is not; the page's focus watcher owns
+	   # that hand-over, so the template never starts out native.
+	   $voice_native = 0 if $companion_surface ne 'desktop';
 	   if ($voice_native) { $voice_listening = 0; $companion_on = 0; } %>
 	<% my $companion_shuffle_minutes = eval { &subs::guide_character_shuffle_minutes() } || 720; %>
 	<% my $companion_style = eval { &subs::guide_character_style() } || 'cartoon'; %>

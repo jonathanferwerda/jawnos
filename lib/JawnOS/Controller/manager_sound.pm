@@ -592,6 +592,7 @@ sub companion_overlay_reading {
 		frame_inset => $frame_inset,
 		shuffle_minutes => $shuffle_minutes,
 		sizes => $sizes,
+		surface => eval { JawnOS::Domain::Voice::voice_surface() } || 'desktop',
 		greetings => eval { JawnOS::Domain::Voice::voice_companion_greetings() } || {},
 		outfits => eval { JawnOS::Domain::Voice::voice_companion_outfits() } || [],
 	};
@@ -617,6 +618,7 @@ sub action_53058 {
 			status => $reading->{'status'},
 			mood => $reading->{'mood'},
 			character => $reading->{'character'},
+			surface => $reading->{'surface'},
 			version => scalar(eval { &subs::jawn_version() } // ''),
 		});
 		return;
@@ -825,24 +827,28 @@ sub action_53061 {
 }
 
 # POST /manager/sound/wake/surface - choose where this machine shows Jawn:
-# the in-page WebUI companion or the native desktop overlay. The setting is
-# per-machine; the marker file is what the desktop app reads at launch.
+# the in-page WebUI companion, the native desktop overlay, or adaptive (the
+# page while its window is in front, the native overlay when it is not). The
+# setting is per-machine; the marker file is what the desktop app reads at
+# launch.
 sub action_53059 {
 	my $c = shift;
-	my $surface = (($c->param('surface') // '') eq 'webui') ? 'webui' : 'desktop';
+	my $requested = $c->param('surface') // '';
+	my $surface = ($requested eq 'webui' || $requested eq 'adaptive')
+		? $requested : 'desktop';
 	my $ok = eval {
 		&subs::setting_setter({
 			app => 'health',
 			setting => 'thejawn_companion_surface',
 			value => $surface,
 		});
-		# Choosing the WebUI surface must actually show the page companion,
-		# even if the Health pill had it off while the overlay was the surface.
+		# The page surface and adaptive both need the page companion on, even
+		# if the Health pill had it off while the overlay was the surface.
 		&subs::setting_setter({
 			app => 'health',
 			setting => 'thejawn_companion',
 			value => 'on',
-		}) if $surface eq 'webui';
+		}) if $surface ne 'desktop';
 		1;
 	};
 	JawnOS::Domain::Voice::voice_surface_mark($surface);
@@ -850,6 +856,8 @@ sub action_53059 {
 		eval { JawnOS::Domain::Voice::voice_widget_stop() };
 	}
 	else {
+		# Adaptive keeps the overlay alive so it can take the glass the moment
+		# the page loses focus.
 		eval { JawnOS::Domain::Voice::voice_widget_start() };
 	}
 	my $running = eval { JawnOS::Domain::Voice::voice_widget_running() } || 0;

@@ -4224,7 +4224,8 @@ var thejawnCompanionMenuFallbackSpec = {
 		] },
 		{ head: 'Jawn', items: [
 			{ id: 'surface:webui', label: 'WebUI Jawn', kind: 'radio' },
-			{ id: 'surface:desktop', label: 'Desktop overlay', kind: 'radio' }
+			{ id: 'surface:desktop', label: 'Desktop overlay', kind: 'radio' },
+			{ id: 'surface:adaptive', label: 'Adaptive', kind: 'radio' }
 		] },
 		{ head: 'Position', items: [
 			{ id: 'position:pin', label: 'Set as number 1 position', kind: 'radio' }
@@ -4247,8 +4248,9 @@ function thejawnCompanionMenuChecked(id, el) {
 		return id.slice(10) === String(el.attr('data-character-choice') || 'jawn');
 	}
 	if (id === 'position:pin') { return thejawnCompanionPinActive(el); }
-	if (id === 'surface:webui') { return String(el.attr('data-voice-surface') || '') !== 'desktop'; }
+	if (id === 'surface:webui') { return String(el.attr('data-voice-surface') || '') === 'webui'; }
 	if (id === 'surface:desktop') { return String(el.attr('data-voice-surface') || '') === 'desktop'; }
+	if (id === 'surface:adaptive') { return String(el.attr('data-voice-surface') || '') === 'adaptive'; }
 	return false;
 }
 
@@ -4341,6 +4343,7 @@ function thejawnCompanionMenuAct(id) {
 	if (id === 'open:desktop') { thejawnCompanionOpenDesktop(); return; }
 	if (id === 'surface:webui') { thejawnCompanionUseWebUI(); return; }
 	if (id === 'surface:desktop') { thejawnCompanionUseDesktop(); return; }
+	if (id === 'surface:adaptive') { thejawnCompanionUseAdaptive(); return; }
 	if (id === 'quit:jawn') { thejawnCompanionSet(false); return; }
 }
 
@@ -4353,10 +4356,21 @@ function thejawnCompanionSurfacePost(surface, done) {
 	});
 }
 
+/* Tell the phone's native overlay which surface this machine chose, when
+   that bridge exists. The desktop widget learns the same setting by polling
+   the wake reading, so this is a no-op in a plain browser. */
+function thejawnCompanionNoteSurface(surface) {
+	if (typeof window !== 'undefined' && window.JawnOverlay
+			&& typeof window.JawnOverlay.surface === 'function') {
+		try { window.JawnOverlay.surface(String(surface || '')); } catch (e) { }
+	}
+}
+
 /* Take the overlay off the glass and show the in-page companion. */
 function thejawnCompanionUseWebUI() {
 	thejawnCompanionSurfacePost('webui', function () {
 		var el = thejawnCompanionEl();
+		thejawnCompanionNoteSurface('webui');
 		el.attr('data-voice-surface', 'webui');
 		el.removeAttr('data-voice-native');
 		el.attr('data-on', 'on');
@@ -4380,6 +4394,7 @@ function thejawnCompanionUseDesktop() {
 			thejawnBubbleShowLocal('The desktop overlay is not available on this machine.', false);
 			return;
 		}
+		thejawnCompanionNoteSurface('desktop');
 		el.attr('data-voice-surface', 'desktop');
 		el.attr('data-voice-native', '1');
 		el.attr('data-on', 'off');
@@ -4387,6 +4402,23 @@ function thejawnCompanionUseDesktop() {
 		thejawnVoiceLayoutLast = '';
 		thejawnVoiceLayoutReport();
 		thejawnVoiceNativeWatch();
+	});
+}
+
+/* Keep the page face while this window is in front and hand the glass to the
+   native companion the moment it is not. The desktop widget and the Android
+   overlay read the same choice; the page reports focus on the layout beat so
+   the widget can step aside and come back without a reload. */
+function thejawnCompanionUseAdaptive() {
+	thejawnCompanionSurfacePost('adaptive', function (r) {
+		var el = thejawnCompanionEl();
+		thejawnCompanionNoteSurface('adaptive');
+		el.attr('data-voice-surface', 'adaptive');
+		el.removeAttr('data-voice-native');
+		el.attr('data-on', 'on');
+		el.css('display', '');
+		thejawnVoiceAdaptiveStart(r && r.widget_running);
+		thejawnBubbleShowLocal('Jawn stays on the page while it is in front and steps to the desktop when it is not.', false);
 	});
 }
 
@@ -4852,6 +4884,10 @@ function thejawnVoiceShow() {
 	if (!el.length) { return; }
 	/* The native XFCE widget owns the floating Jawn on this machine. */
 	if (el.attr('data-voice-native') === '1') { return; }
+	/* Adaptive has handed the face to the native companion while this window
+	   is away; the listening state will re-show him when it comes back. */
+	if (String(el.attr('data-voice-surface') || '') === 'adaptive'
+			&& !thejawnVoiceAdaptivePageFront()) { return; }
 	if (!thejawnVoiceActive) {
 		thejawnVoiceActive = true;
 		thejawnVoiceWasOn = el.attr('data-on') === 'on';
@@ -4884,6 +4920,8 @@ function thejawnVoiceState(data) {
 	var el = thejawnCompanionEl();
 	if (!el.length) { return; }
 	if (el.attr('data-voice-native') === '1') { return; }
+	if (String(el.attr('data-voice-surface') || '') === 'adaptive'
+			&& !thejawnVoiceAdaptivePageFront()) { return; }
 	thejawnVoiceShow();
 	var bubble = el.find('.thejawn_bubble');
 	if (state === 'reply') {
@@ -5091,21 +5129,35 @@ function thejawnVoiceLayoutPayload() {
 		status: el.length ? String(el.attr('data-status') || 'active') : 'active',
 		size: el.length ? thejawnCompanionSizeName(el.attr('data-size')) : 'medium',
 		fullscreen: !!(document.fullscreenElement || document.webkitFullscreenElement),
-		front: (typeof topWindow == 'function') ? String(topWindow() || '') : ''
+		front: (typeof topWindow == 'function') ? String(topWindow() || '') : '',
+		/* Whether this page window is actually on the glass. Adaptive uses it
+		   to hand the face to the native companion on blur and take it back on
+		   focus; the desktop widget hides while it is true. */
+		focused: (typeof document.hasFocus === 'function') ? !!document.hasFocus() : true,
+		visible: (typeof document.visibilityState !== 'undefined')
+			? document.visibilityState !== 'hidden' : true
 	};
 }
 
 var thejawnVoiceLayoutLast = "";
 var thejawnVoiceLayoutPostedAt = 0;
 
+/* The native window (desktop widget or phone overlay) needs the page's desk
+   report. Adaptive keeps the page face, but the widget still needs the same
+   report so it can hide while the page is in front and place itself when it
+   takes over. */
+function thejawnVoiceLayoutOwner(el) {
+	if (!el || !el.length) { return false; }
+	return el.attr('data-voice-native') === '1'
+		|| el.attr('data-voice-overlay') === '1'
+		|| String(el.attr('data-voice-surface') || '') === 'adaptive';
+}
+
 function thejawnVoiceLayoutReport() {
 	clearTimeout(thejawnVoiceLayoutTimer);
 	thejawnVoiceLayoutTimer = null;
 	var el = thejawnCompanionEl();
-	if (!el.length || (el.attr('data-voice-native') !== '1'
-			&& el.attr('data-voice-overlay') !== '1')) {
-		return;
-	}
+	if (!thejawnVoiceLayoutOwner(el)) { return; }
 	var payload = thejawnVoiceLayoutPayload();
 	thejawnVoiceLayoutFrontSeen = String(payload.front || '');
 	// `at` is the report's own clock, not a fact about the desk. In the key it
@@ -5170,8 +5222,7 @@ function thejawnVoiceLayoutBroadcast() {
 
 function thejawnVoiceLayoutPoke() {
 	var el = thejawnCompanionEl();
-	if (!el.length || (el.attr('data-voice-native') !== '1'
-			&& el.attr('data-voice-overlay') !== '1')) { return; }
+	if (!thejawnVoiceLayoutOwner(el)) { return; }
 	if (thejawnVoiceLayoutFrame !== null) { return; }
 	var run = function () {
 		thejawnVoiceLayoutFrame = null;
@@ -5212,8 +5263,7 @@ if (typeof MutationObserver !== 'undefined' && typeof document !== 'undefined'
 var thejawnVoiceLayoutFrontSeen = '';
 function thejawnVoiceLayoutFrontWatch() {
 	var el = thejawnCompanionEl();
-	if (!el.length || (el.attr('data-voice-native') !== '1'
-			&& el.attr('data-voice-overlay') !== '1')) { return; }
+	if (!thejawnVoiceLayoutOwner(el)) { return; }
 	var front = (typeof topWindow == 'function') ? String(topWindow() || '') : '';
 	if (front === thejawnVoiceLayoutFrontSeen) { return; }
 	thejawnVoiceLayoutFrontSeen = front;
@@ -5245,11 +5295,76 @@ var thejawnVoiceWidgetStartTimer = null;
 /* The native widget can come back while this page is already open. Take the
    page companion off the glass again and resume the layout report, without a
    reload and without moving the caret. */
+var thejawnVoiceAdaptiveBound = false;
+var thejawnVoiceAdaptiveWidgetTry = 0;
+
+/* Adaptive: the page draws while this window is visible and focused; when it
+   is hidden or loses focus the native companion takes the glass. The widget
+   reads the same fact from the layout report and hides itself while true. */
+function thejawnVoiceAdaptivePageFront() {
+	if (typeof document.visibilityState !== 'undefined'
+			&& document.visibilityState === 'hidden') { return false; }
+	if (typeof document.hasFocus === 'function') { return !!document.hasFocus(); }
+	return true;
+}
+
+function thejawnVoiceAdaptiveApply() {
+	var el = thejawnCompanionEl();
+	if (!el.length || String(el.attr('data-voice-surface') || '') !== 'adaptive') { return; }
+	if (el.attr('data-voice-native') === '1' || el.attr('data-voice-overlay') === '1') {
+		thejawnVoiceLayoutReport();
+		return;
+	}
+	var front = thejawnVoiceAdaptivePageFront();
+	if (!front) {
+		/* Leaving the window is not turning him off: keep data-on and the
+		   setting, and let the native companion take over until focus returns. */
+		thejawnCompanionSet(false);
+	}
+	else if (el.attr('data-companion-on') === 'on' && el.css('display') === 'none') {
+		thejawnCompanionSet(true);
+	}
+	thejawnVoiceLayoutReport();
+}
+
+function thejawnVoiceAdaptiveBind() {
+	if (thejawnVoiceAdaptiveBound) { return; }
+	thejawnVoiceAdaptiveBound = true;
+	$(window).on('focus', thejawnVoiceAdaptiveApply);
+	$(window).on('blur', thejawnVoiceAdaptiveApply);
+	$(document).on('visibilitychange', thejawnVoiceAdaptiveApply);
+}
+
+/* The desktop widget is the adaptive surface's other half. If it is not up
+   (the desktop app restarted, or adaptive was chosen elsewhere), ask the
+   manager to start it; on Android the native overlay already exists. */
+function thejawnVoiceAdaptiveEnsureWidget(widgetRunning) {
+	if (typeof window !== 'undefined' && window.JawnOverlay) { return; }
+	if (widgetRunning) { return; }
+	var now = Date.now();
+	if (now - thejawnVoiceAdaptiveWidgetTry < 30000) { return; }
+	thejawnVoiceAdaptiveWidgetTry = now;
+	$.post('/manager/sound/wake/surface', { surface: 'adaptive' }, null, 'json');
+}
+
+function thejawnVoiceAdaptiveStart(widgetRunning) {
+	var el = thejawnCompanionEl();
+	if (!el.length) { return; }
+	el.removeAttr('data-voice-native');
+	thejawnVoiceAdaptiveBind();
+	thejawnVoiceAdaptiveEnsureWidget(widgetRunning);
+	thejawnVoiceAdaptiveApply();
+}
+
 function thejawnVoiceAdoptNative() {
 	clearTimeout(thejawnVoiceWidgetStartTimer);
 	thejawnVoiceWidgetStartTimer = null;
 	var el = thejawnCompanionEl();
 	if (!el.length) { return; }
+	if (String(el.attr('data-voice-surface') || '') === 'adaptive') {
+		thejawnVoiceAdaptiveStart();
+		return;
+	}
 	el.attr('data-voice-native', '1');
 	el.attr('data-on', 'off');
 	el.removeClass('thejawn_companion_listening thejawn_companion_hearing');
@@ -5281,7 +5396,12 @@ function jawnosCompanionOverlay(on) {
 	thejawnVoiceLayoutTimer = null;
 	var wasOn = el.attr('data-companion-on') === 'on';
 	el.attr('data-on', wasOn ? 'on' : 'off');
-	if (wasOn) { thejawnCompanionSet(true); }
+	if (wasOn) {
+		if (String(el.attr('data-voice-surface') || '') === 'adaptive') {
+			thejawnVoiceAdaptiveApply();
+		}
+		else { thejawnCompanionSet(true); }
+	}
 }
 if (typeof window !== 'undefined') { window.jawnosCompanionOverlay = jawnosCompanionOverlay; }
 
@@ -5308,6 +5428,11 @@ function thejawnVoiceWidgetStartWatch() {
 			if (w && w.surface) {
 				now.attr('data-voice-surface', String(w.surface));
 			}
+			if (w && String(w.surface) === 'adaptive') {
+				thejawnVoiceAdaptiveStart(w.widget_running);
+				thejawnVoiceWidgetStartWatch();
+				return;
+			}
 			if (w && w.widget_running) { thejawnVoiceAdoptNative(); return; }
 			thejawnVoiceWidgetStartWatch();
 		}, 'json').fail(function () {
@@ -5333,6 +5458,12 @@ function thejawnVoiceNativeWatch() {
 			if (!now.length || now.attr('data-voice-native') !== '1') { return; }
 			if (w && w.surface) {
 				now.attr('data-voice-surface', String(w.surface));
+			}
+			if (w && String(w.surface) === 'adaptive') {
+				now.removeAttr('data-voice-native');
+				thejawnVoiceAdaptiveStart(w.widget_running);
+				thejawnVoiceWidgetStartWatch();
+				return;
 			}
 			if (w && w.widget_running) {
 				thejawnVoiceNativeWatch();
@@ -5367,6 +5498,9 @@ $(function () {
 		thejawnVoiceLayoutReport();
 		return;
 	}
+	if (String(el.attr('data-voice-surface') || '') === 'adaptive') {
+		thejawnVoiceAdaptiveStart();
+	}
 	thejawnVoiceWidgetStartWatch();
 	if (el.attr('data-voice-on') === '1') {
 		thejawnVoiceState({
@@ -5377,7 +5511,11 @@ $(function () {
 	}
 	$.get('/manager/sound/wake', function (w) {
 		thejawnCompanionAdoptSpec(w);
-		if (w && w.widget_running) {
+		if (w && String(w.surface) === 'adaptive') {
+			el.attr('data-voice-surface', 'adaptive');
+			thejawnVoiceAdaptiveStart(w.widget_running);
+		}
+		else if (w && w.widget_running) {
 			thejawnVoiceAdoptNative();
 			return;
 		}

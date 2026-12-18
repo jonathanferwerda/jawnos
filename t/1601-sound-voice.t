@@ -262,7 +262,7 @@ my $menu = JawnOS::Domain::Voice::voice_companion_menu();
 ok(ref $menu eq 'HASH' && ref $menu->{groups} eq 'ARRAY', 'the one companion menu exists');
 my @menu_ids = map { map { $_->{id} } @{ $_->{items} || [] } } @{ $menu->{groups} || [] };
 is_deeply(\@menu_ids,
-	[qw(status:active status:calm status:idle size:small size:medium size:large size:xl size:gigantic size:humungous character:jawn character:froggoli character:shrobbes character:pillow character:president character:sun character:strawbeery character:leonard character:appetite_advocate character:alien character:canary character:squirrelly character:madam_withdrawal character:doctor character:scarapy character:lilys_boyfriend character:disoriented_cat character:shuffle surface:webui surface:desktop position:pin chat:open outfit:next listen:toggle open:webui open:desktop quit:jawn)],
+	[qw(status:active status:calm status:idle size:small size:medium size:large size:xl size:gigantic size:humungous character:jawn character:froggoli character:shrobbes character:pillow character:president character:sun character:strawbeery character:leonard character:appetite_advocate character:alien character:canary character:squirrelly character:madam_withdrawal character:doctor character:scarapy character:lilys_boyfriend character:disoriented_cat character:shuffle surface:webui surface:desktop surface:adaptive position:pin chat:open outfit:next listen:toggle open:webui open:desktop quit:jawn)],
 	'activity, size, character, the Jawn surface, position, then the commands, all on both');
 my @menu_heads = map { $_->{head} } grep { $_->{submenu} } @{ $menu->{groups} || [] };
 is_deeply(\@menu_heads, ['Activity', 'Size', 'Character'], 'the submenus are Activity, Size and Character, in that order');
@@ -344,8 +344,15 @@ like($voice_domain, qr{sub voice_widget_stop\b}, 'it can take the overlay down')
 like($voice_domain, qr{sub voice_widget_start\b}, 'and put it back');
 like($companion, qr{surface:webui}, 'the page menu can choose the WebUI surface');
 like($companion, qr{surface:desktop}, 'and the desktop overlay');
+like($companion, qr{surface:adaptive}, 'and the adaptive surface');
 like($companion, qr{thejawnCompanionUseWebUI}, 'the page can switch to its own companion');
 like($companion, qr{thejawnCompanionUseDesktop}, 'and hand back to the overlay');
+like($companion, qr{function thejawnCompanionUseAdaptive}, 'and keep the page face while its window is in front');
+like($companion, qr{focused: .*document\.hasFocus|document\.hasFocus\(\)}, 'the layout report carries the page focus');
+like($companion, qr{thejawnVoiceAdaptivePageFront}, 'the page hands the face over on blur and takes it back on focus');
+like($widget, qr{surface:adaptive}, 'the native fallback menu offers the adaptive surface');
+like($widget, qr{def _layout_focused}, 'the widget hides itself while the page window is focused');
+like($voice_domain, qr{voice_surface_mark.*adaptive}s, 'the surface marker keeps adaptive');
 like($companion, qr{Change outfit}, 'the outfit command has a clearer title');
 like($companion, qr{thejawnCompanionMenuSubmenuShow}, 'the page can open a submenu');
 like($companion, qr{function thejawnCompanionSetSize}, 'the page menu can set the size');

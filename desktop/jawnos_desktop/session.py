@@ -24,13 +24,13 @@ def surface_path():
 
 
 def surface():
-    """Where this machine shows Jawn: the in-page companion or the overlay."""
+    """Where this machine shows Jawn: the page, the overlay, or adaptive."""
     try:
         with open(surface_path(), "r", encoding="utf-8") as fh:
             value = fh.read().strip().lower()
     except OSError:
         return "desktop"
-    return "webui" if value == "webui" else "desktop"
+    return value if value in ("webui", "adaptive") else "desktop"
 
 
 def set_surface(value):
@@ -39,7 +39,7 @@ def set_surface(value):
         os.makedirs(os.path.dirname(path), exist_ok=True)
         tmp = path + ".tmp"
         with open(tmp, "w", encoding="utf-8") as fh:
-            fh.write("webui\n" if value == "webui" else "desktop\n")
+            fh.write((value if value in ("webui", "adaptive") else "desktop") + "\n")
         os.chmod(tmp, 0o600)
         os.replace(tmp, path)
     except OSError:

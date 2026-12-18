@@ -81,19 +81,25 @@ sub voice_widget_pid {
 	return $pid > 0 ? $pid : 0;
 }
 
-# Where this machine shows Jawn: the in-page WebUI companion or the native
-# desktop overlay. The state file is what the desktop app reads before it
-# starts the overlay; the settings row is what the page and menu read.
+# Where this machine shows Jawn: the in-page WebUI companion, the native
+# desktop overlay, or adaptive - the page while its window is in front and
+# the native overlay whenever it is not. The state file is what the desktop
+# app reads before it starts the overlay; the settings row is what the page
+# and menu read.
 sub voice_surface {
 	my $value = eval {
 		&subs::setting_grabber({ app => 'health', setting => 'thejawn_companion_surface' });
 	};
-	return (defined $value && !ref $value && $value eq 'webui') ? 'webui' : 'desktop';
+	return $value if defined $value && !ref $value
+		&& ($value eq 'webui' || $value eq 'adaptive');
+	return 'desktop';
 }
 
 sub voice_surface_mark {
 	my ($surface) = @_;
-	my $value = (defined $surface && $surface eq 'webui') ? 'webui' : 'desktop';
+	my $value = 'desktop';
+	$value = $surface if defined $surface && !ref $surface
+		&& ($surface eq 'webui' || $surface eq 'adaptive');
 	my $path = voice_surface_path();
 	eval { make_path(dirname($path)); 1 };
 	my $tmp = $path . '.tmp';
@@ -487,8 +493,9 @@ sub voice_companion_menu {
 			{
 				head => 'Jawn',
 				items => [
-					{ id => 'surface:webui',   label => 'WebUI Jawn', kind => 'radio' },
-					{ id => 'surface:desktop', label => 'Desktop overlay', kind => 'radio' },
+					{ id => 'surface:webui',    label => 'WebUI Jawn', kind => 'radio' },
+					{ id => 'surface:desktop',  label => 'Desktop overlay', kind => 'radio' },
+					{ id => 'surface:adaptive', label => 'Adaptive', kind => 'radio' },
 				],
 			},
 			{

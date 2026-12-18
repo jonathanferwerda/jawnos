@@ -220,11 +220,13 @@ takes the indicator back over; **Stop listening** stops the listener itself
 The right-click menu is the same one the page companion shows: the manager
 serves the rows (`/manager/sound/wake/menu`), and both surfaces render them and
 map each row to their own action: an **Activity** submenu (Active, Calm, Idle), a **Size** submenu (the Guide pill's Small to Humungous; this widget redraws his face at the chosen size on its next poll, like the page), the Jawn surface
-(**WebUI Jawn** or **Desktop overlay**), **Set as number 1 position**, **Chat**, **Change
+(**WebUI Jawn**, **Desktop overlay** or **Adaptive**), **Set as number 1 position**, **Chat**, **Change
 outfit**, **Start/Stop listening**, **Open WebUI**, **Open Desktop** and **Quit
 the floating Jawn** are therefore present on both, instead of each surface
 carrying half the menu. The surface rows hand the character between the in-page
-companion and the native overlay; the Open rows launch the UI itself. **Chat**
+companion and the native overlay; **Adaptive** keeps the page's Jawn while its
+window is in front and lets this overlay take the glass the moment it is not,
+so one Jawn is always there; the Open rows launch the UI itself. **Chat**
 opens the Guide chat on this machine only, and a quick fling of Jawn opens or
 closes it; the frame is aimed at the machine that flung him, not every page in the
 house. A fling is a gesture, not a move: he stays where the throw began.

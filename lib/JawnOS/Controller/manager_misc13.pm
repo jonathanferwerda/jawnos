@@ -1245,7 +1245,8 @@ sub action_45199 {
 			? $value : 'medium';
 	}
 	if (($app // '') eq 'health' && ($setting // '') eq 'thejawn_companion_surface') {
-		$value = (defined $value && $value eq 'webui') ? 'webui' : 'desktop';
+		$value = (defined $value && ($value eq 'webui' || $value eq 'adaptive'))
+			? $value : 'desktop';
 	}
 	# A secret setting is sealed at rest, the same way the Platform panel
 	# seals its provider keys. The hub token is not the house key, but it
