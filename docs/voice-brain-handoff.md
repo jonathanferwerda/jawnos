@@ -46,8 +46,9 @@ The fast lane (`start`/`stop <app>`) never reaches here.
 ## What the brain actually calls
 
 - **The guide's model role** — `subs::ai_role_models('help_assistant')`, with the
-  optional `mail/voice_assistant` fast model tried first
-  (`evaluation_model_call_with_fallback`, else
+  optional `mail/voice_assistant` fast model tried first (falling back to the
+  role primary); without that setting the role's primary is called with the role
+  fallback behind it (`evaluation_model_call_with_fallback`, else
   `evaluation_model_call_role`). Without a guide model it returns `undef` and the
   transcript stays a note.
 - **One action registry** — `help::actions_prompt($verbs, 0, $text, 1)` over the

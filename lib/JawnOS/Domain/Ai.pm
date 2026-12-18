@@ -3295,14 +3295,17 @@ sub _voice_brain_turn {
 	}
 	# The guide's own model (Configure -> Plat); without one the caller keeps the
 	# note fallback. A voice turn has to answer in seconds, and the guide's chat
-	# model can be a large cloud one (gemma4:cloud measured 147 s for one turn),
-	# so the role's fast fallback is tried first - or a voice_assistant model when
-	# one is set - with the guide's model as that call's own fallback.
+	# model can be a large cloud one (gemma4:cloud measured 147 s for one turn), so
+	# an explicitly chosen voice_assistant model is tried first with the guide's
+	# model as its own fallback. Without one, the role's configured primary is the
+	# voice's primary with the role fallback behind it: silently using the fallback
+	# as the primary made every spoken turn pay that model's latency (for example
+	# glm-5.3-flash median 4.5 s against deepseek-v4.1-flash around 1 s).
 	my ($model, $fallback) = &subs::ai_role_models('help_assistant');
 	my $has_plan = (ref $ledger_plan eq 'HASH' || ref $det_plan eq 'HASH') ? 1 : 0;
 	return undef unless $model || $has_plan;
 	my $fast = &subs::setting_grabber({ app => 'mail', setting => 'voice_assistant' });
-	$fast = ($fallback && $fallback ne $model) ? $fallback : '' unless defined $fast && length $fast;
+	$fast = '' unless defined $fast && length $fast;
 	$meta->{'voice_model'} = $det_plan ? 'intent' : ($fast || $model || 'ledger');
 	# The funnel gives the model one app's help topic instead of every app's. A
 	# clear word match is deterministic; only a weak or tied match asks the small

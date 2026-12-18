@@ -334,6 +334,28 @@ sub say_action {
 	like($replied->[0] // '', qr/Read the appointments table/, 'and the observation is spoken');
 }
 
+# Without a voice_assistant override, the voice calls the help role's primary
+# model (and its own fallback), not the role fallback as the primary.
+{
+	my @which;
+	local *subs::ai_role_models = sub { return ('primary-model', 'backup-model') };
+	local *subs::setting_grabber = sub { return '' };
+	local *subs::evaluation_model_call_role = sub {
+		my ($role, $system, $user, $thinking, $opt) = @_;
+		push @which, 'role:' . $role;
+		return ('{"action":"say","text":"Hello."}', undef);
+	};
+	local *subs::evaluation_model_call_with_fallback = sub {
+		my ($primary, $fallback) = @_;
+		push @which, 'fallback-first:' . $primary . '->' . $fallback;
+		return ('{"action":"say","text":"Hello."}', undef);
+	};
+	my $out = &subs::voice_brain('do the thing', { chip_id => 'watch-test', ts => 1766000000000 });
+	ok($out && $out->{'handled'}, 'a general voice turn is handled');
+	is_deeply(\@which, ['role:help_assistant'],
+		'the voice uses the role primary instead of silently swapping in its fallback');
+}
+
 # The spoken model call carries a short timeout so a stalled provider falls back.
 {
 	my $ai = do {

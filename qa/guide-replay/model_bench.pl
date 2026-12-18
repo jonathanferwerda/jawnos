@@ -784,13 +784,18 @@ sub run_replay {
 	my $role_fallback = _trim(eval { subs::setting_grabber({ app => 'mail', setting => 'help_assistant_fallback' }) });
 	unless (length $model) {
 		if ($surface eq 'voice') {
-			# The spoken turn tries voice_assistant (or the role fallback) first, with
-			# the role's primary as its own fallback; replay the same pair.
+			# The spoken turn tries an explicit voice_assistant first, with the role's
+			# primary as its own fallback; otherwise it uses the role's primary with
+			# the role fallback, the same pair the typed Guide uses. Replay that pair.
 			my $voice_fast = _trim(eval { subs::setting_grabber({ app => 'mail', setting => 'voice_assistant' }) });
-			$voice_fast = ($role_fallback && $role_fallback ne $role_primary) ? $role_fallback : ''
-				unless length $voice_fast;
-			$model = $voice_fast || $role_primary;
-			$fallback = $role_primary;
+			if (length $voice_fast) {
+				$model = $voice_fast;
+				$fallback = $role_primary;
+			}
+			else {
+				$model = $role_primary;
+				$fallback = $role_fallback;
+			}
 		}
 		else {
 			$model = $role_primary;
