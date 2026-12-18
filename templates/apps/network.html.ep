@@ -36,6 +36,13 @@
 	.network_p2p_device_name { font-weight:700; }
 	.network_p2p_node_label { font-size:11px; fill:var(--ink); }
 	.network_p2p_node_sub { font-size:9px; fill:var(--ink); opacity:.65; }
+	.network_p2p_blip { animation: network_p2p_blip 1.3s ease-out forwards; pointer-events:none; }
+	@keyframes network_p2p_blip { 0% { r:10; opacity:.95; stroke-width:3; } 100% { r:46; opacity:0; stroke-width:1; } }
+	.network_p2p_callout { animation: network_p2p_callout 2.6s ease-out forwards; pointer-events:none; }
+	@keyframes network_p2p_callout { 0% { opacity:0; } 10% { opacity:1; } 70% { opacity:1; } 100% { opacity:0; } }
+	.network_p2p_pings { display:flex; flex-direction:column; gap:4px; margin-top:8px; max-height:160px; overflow-y:auto; }
+	.network_p2p_ping { display:flex; align-items:center; gap:8px; flex-wrap:wrap; border:1px solid var(--line); border-radius:calc(var(--jawnos-corner, 12px) * .35); padding:4px 8px; font-size:11px; background:var(--panel-2, var(--panel)); }
+	.network_p2p_ping_time { opacity:.65; min-width:58px; text-align:right; font-family:var(--mono-font, monospace); }
 	.network_tab_panel { display:flex; flex-direction:column; gap:10px; min-width:0; }
 	.network_tab_panel[hidden] { display:none !important; }
 	.network_section { border:1px solid var(--line); border-radius:calc(var(--jawnos-corner, 12px) * .55); background:var(--panel); padding:0; overflow:hidden; }
@@ -321,8 +328,9 @@
 				<div id="network_p2p_map" class="network_p2p_map">
 					<div class="network_p2p_map_empty"><%= &subs::ui('Open the P2P tab to map the peer mesh.') %></div>
 				</div>
+				<div id="network_p2p_pings" class="network_p2p_pings" aria-live="polite"></div>
 				<div id="network_p2p_devices" class="network_p2p_devices"></div>
-				<p class="network_dev_note"><%= &subs::ui('The map shows this machine at the centre and every house device around it. Ultrasonic chirps are solid green when the peer is beside you and dashed amber when relayed; Bluetooth devices are dotted blue; ESP-NOW is shown as planned until a board carries it.') %></p>
+				<p class="network_dev_note"><%= &subs::ui('The map shows this machine at the centre and every house device around it. Ultrasonic chirps are solid green when the peer is beside you and dashed amber when relayed; Bluetooth devices are dotted blue; ESP-NOW is shown as planned until a board carries it. Each verified chirp or BLE sighting makes a temporary blip on the node and adds a line with what was heard.') %></p>
 			</div>
 		</section>
 	</div>

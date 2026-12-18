@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-18
 
+- v0.1.6483 - network: blip live P2P pings on the map with what was heard
 - v0.1.6482 - companion: adaptive keeps one spot and hands it both ways
 - v0.1.6481 - ai: per-provider ping interval and model concurrency settings
 - v0.1.6480 - whisper: prefer English-only base.en-q5_1; drop small

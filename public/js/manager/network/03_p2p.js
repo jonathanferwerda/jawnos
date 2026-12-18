@@ -1,9 +1,15 @@
 // network/03_p2p.js - the P2P pill: this machine, the house devices, and the
 // transports the peer mesh carries them over. The server answers the map from
 // the chirp neighbour table, the BLE listing and the machine roster; this part
-// draws it as a small SVG and lists each device's links below it.
+// draws it as a small SVG, blips each new verified ping and lists what arrived.
 
 var network_p2p_last = null;
+var network_p2p_map_sig = '';
+var network_p2p_svg = null;
+var network_p2p_pos = {};
+var network_p2p_seen = {};
+var network_p2p_recent = [];
+var network_p2p_busy = false;
 
 function networkP2PTransportLabel(id) {
 	if (id === 'ultrasonic') { return networkT('Ultrasonic'); }
@@ -30,6 +36,15 @@ function networkP2PPlaceLabel(place) {
 	return String(place || '');
 }
 
+function networkP2PAgo(age_ms) {
+	if (!isFinite(age_ms) || age_ms < 0) { age_ms = 0; }
+	if (age_ms < 1500) { return networkT('just now'); }
+	var sec = Math.round(age_ms / 1000);
+	if (sec < 60) { return networkT('{0}s ago', sec); }
+	var min = Math.round(sec / 60);
+	return networkT('{0}m ago', min);
+}
+
 function networkP2PSvgEl(name, attrs) {
 	var el = document.createElementNS('http://www.w3.org/2000/svg', name);
 	for (var key in attrs) {
@@ -40,8 +55,43 @@ function networkP2PSvgEl(name, attrs) {
 	return el;
 }
 
+function networkP2PBlipColour(ping) {
+	if (ping.transport === 'ultrasonic') {
+		return (ping.state === 'near' && !ping.relayed) ? '#2f8f6d' : '#c58b00';
+	}
+	if (ping.transport === 'ble') { return '#3b82f6'; }
+	if (ping.transport === 'espnow') { return '#a33'; }
+	return '#888';
+}
+
+function networkP2PMapSignature(data, devices, links) {
+	var self = data.self || {};
+	var parts = [ 'self', self.name || '', self.place || '' ];
+	for (var i = 0; i < devices.length; i++) {
+		var d = devices[i] || {};
+		parts.push('d', d.id || '', d.name || '', d.kind || '', d.online ? 1 : 0, d.place || '');
+		var ts = d.transports || [];
+		for (var j = 0; j < ts.length; j++) {
+			var t = ts[j] || {};
+			parts.push('t', t.id || '', t.state || '', t.relayed ? 1 : 0);
+		}
+	}
+	for (var k = 0; k < links.length; k++) {
+		var l = links[k] || {};
+		parts.push('l', l.to || '', l.transport || '', l.state || '', l.relayed ? 1 : 0);
+	}
+	return parts.join('|');
+}
+
 function networkP2PRenderMap(map, data, devices, links) {
+	var sig = networkP2PMapSignature(data, devices, links);
+	if (sig === network_p2p_map_sig && network_p2p_svg && map.find('svg').length) {
+		return;
+	}
 	map.empty();
+	network_p2p_pos = {};
+	network_p2p_svg = null;
+	network_p2p_map_sig = sig;
 	if (!devices.length) {
 		map.append($('<div>').addClass('network_p2p_map_empty').text(networkT('No house devices found yet.')));
 		return;
@@ -119,6 +169,96 @@ function networkP2PRenderMap(map, data, devices, links) {
 	var holder = document.createElement('div');
 	holder.appendChild(svg);
 	map.append(holder);
+	network_p2p_pos = pos;
+	network_p2p_svg = svg;
+}
+
+function networkP2PCallout(svg, pos, ping, W, H) {
+	var text = (ping.name || networkT('Device')) + ' \u00b7 '
+		+ networkP2PTransportLabel(ping.transport) + ' ' + networkP2PStateLabel(ping.state)
+		+ (ping.place ? ' \u00b7 ' + networkP2PPlaceLabel(ping.place) : '');
+	var width = Math.min(260, Math.max(96, Math.round(text.length * 6.2 + 16)));
+	var bx = pos.x + 20;
+	if (bx + width > W - 8) { bx = pos.x - width - 20; }
+	if (bx < 8) { bx = 8; }
+	var by = pos.y - 34;
+	if (by < 8) { by = pos.y + 20; }
+	var group = networkP2PSvgEl('g', { 'class': 'network_p2p_callout', transform: 'translate(' + bx + ',' + by + ')' });
+	group.appendChild(networkP2PSvgEl('rect', { x: 0, y: 0, width: width, height: 20, rx: 6, ry: 6, fill: '#111111', 'fill-opacity': '0.82' }));
+	var label = networkP2PSvgEl('text', { x: 8, y: 14, fill: '#ffffff', 'font-size': '10', 'font-family': 'sans-serif' });
+	label.textContent = text;
+	group.appendChild(label);
+	svg.appendChild(group);
+	setTimeout(function () {
+		if (group.parentNode) { group.parentNode.removeChild(group); }
+	}, 2700);
+}
+
+function networkP2PBlip(ping) {
+	var svg = network_p2p_svg;
+	var pos = network_p2p_pos[ping.device];
+	if (!svg || !pos) { return; }
+	var ring = networkP2PSvgEl('circle', {
+		cx: pos.x, cy: pos.y, r: 10, fill: 'none',
+		stroke: networkP2PBlipColour(ping), 'stroke-width': 3,
+		'class': 'network_p2p_blip',
+	});
+	svg.appendChild(ring);
+	setTimeout(function () {
+		if (ring.parentNode) { ring.parentNode.removeChild(ring); }
+	}, 1400);
+	networkP2PCallout(svg, pos, ping, 640, 360);
+}
+
+function networkP2PProcessPings(data) {
+	var pings = data.pings || [];
+	var gen = Number(data.generated_at) || Date.now();
+	var count = 0;
+	for (var i = 0; i < pings.length; i++) {
+		var ping = pings[i] || {};
+		if (!ping.id || network_p2p_seen[ping.id]) { continue; }
+		network_p2p_seen[ping.id] = gen;
+		network_p2p_recent.unshift(ping);
+		if (network_p2p_recent.length > 12) { network_p2p_recent.length = 12; }
+		var age = gen - Number(ping.at || 0);
+		if (age >= -2000 && age <= 20000) { networkP2PBlip(ping); }
+		count++;
+	}
+	if (count && Object.keys(network_p2p_seen).length > 400) {
+		for (var id in network_p2p_seen) {
+			if (Object.prototype.hasOwnProperty.call(network_p2p_seen, id) && gen - network_p2p_seen[id] > 300000) {
+				delete network_p2p_seen[id];
+			}
+		}
+	}
+}
+
+function networkP2PRenderPingList(box, data) {
+	box.empty();
+	var gen = Number(data.generated_at) || 0;
+	if (!network_p2p_recent.length) {
+		box.append($('<div>').addClass('network_empty').text(
+			networkT('No pings yet. Chirps and Bluetooth sightings appear here as they arrive.')));
+		return;
+	}
+	for (var i = 0; i < network_p2p_recent.length; i++) {
+		var ping = network_p2p_recent[i] || {};
+		var row = $('<div>').addClass('network_p2p_ping');
+		row.append($('<span>').addClass('network_p2p_ping_time')
+			.text(networkP2PAgo(gen - Number(ping.at || 0))));
+		row.append($('<span>').addClass('network_p2p_device_name').text(ping.name || ping.device || networkT('Device')));
+		row.append($('<span>').addClass('network_pill').text(
+			networkP2PTransportLabel(ping.transport) + ': ' + networkP2PStateLabel(ping.state)));
+		if (ping.place) { row.append($('<span>').addClass('network_pill').text(networkP2PPlaceLabel(ping.place))); }
+		if (ping.relayed) { row.append($('<span>').addClass('network_pill').text(networkT('Relayed'))); }
+		else if (ping.transport === 'ultrasonic') { row.append($('<span>').addClass('network_pill network_up').text(networkT('Direct'))); }
+		if (Number(ping.quality) > 0) {
+			row.append($('<span>').addClass('network_status').text(networkT('quality {0}', Number(ping.quality).toFixed(1))));
+		}
+		var roles = ping.roles || [];
+		if (roles.length) { row.append($('<span>').addClass('network_status').text(roles.join(', '))); }
+		box.append(row);
+	}
 }
 
 function networkP2PRenderDevices(list, devices) {
@@ -154,11 +294,15 @@ function networkRenderP2P(data) {
 	var status = networkDom('#network_p2p_status');
 	var legend = networkDom('#network_p2p_legend').empty();
 	var map = networkDom('#network_p2p_map');
+	var pings = networkDom('#network_p2p_pings');
 	var list = networkDom('#network_p2p_devices');
 	if (!data.ok) {
 		status.text(data.error || networkT('The P2P map could not be read.'));
 		map.empty().append($('<div>').addClass('network_p2p_map_empty').text(data.error || networkT('The P2P map could not be read.')));
+		pings.empty();
 		list.empty();
+		network_p2p_map_sig = '';
+		network_p2p_svg = null;
 		return;
 	}
 	network_p2p_last = data;
@@ -182,12 +326,17 @@ function networkRenderP2P(data) {
 	var devices = data.devices || [];
 	var links = data.links || [];
 	networkP2PRenderMap(map, data, devices, links);
+	networkP2PProcessPings(data);
+	networkP2PRenderPingList(pings, data);
 	networkP2PRenderDevices(list, devices);
 }
 
 function networkP2PRefresh() {
 	if (!networkDom('#network_panel_p2p').length) { return; }
+	if (network_p2p_busy) { return; }
+	network_p2p_busy = true;
 	networkGet('p2p', {}, function (data) {
+		network_p2p_busy = false;
 		if (!networkDom('#network_panel_p2p').length) { return; }
 		networkRenderP2P(data);
 	});
@@ -203,6 +352,10 @@ $(document).on('click', '#network_p2p_refresh', function () {
 	networkP2PRefresh();
 });
 
+$(document).on('click', '#network_refresh', function () {
+	networkP2PMaybeRefresh();
+});
+
 setInterval(function () {
 	networkP2PMaybeRefresh();
-}, 15000);
+}, 2500);

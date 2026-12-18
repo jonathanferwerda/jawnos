@@ -1002,6 +1002,7 @@ sub p2p_network_map {
 
 	my %dev;
 	my @order;
+	my @pings;
 	my $ensure = sub {
 		my ($id, %base) = @_;
 		unless ($dev{$id}) {
@@ -1062,19 +1063,36 @@ sub p2p_network_map {
 		$row->{'place'} = $place if length $place;
 		my $relayed = $n->{'relayed'} ? 1 : 0;
 		my $near = (($n->{'direct_until'} // 0) > $now || (!$relayed && ($n->{'near'} // 0))) ? 1 : 0;
+		my $t_state = $near && !$relayed ? 'near' : ($relayed ? 'relayed' : 'heard');
+		my $role_names = [ &subs::chirp_role_names($n->{'roles'} // 0) ];
+		my $heard = $n->{'heard_at'} // 0;
+		my $slot = $n->{'slot'} // 0;
 		push @{$row->{'transports'}}, {
 			id           => 'ultrasonic',
-			state        => $near && !$relayed ? 'near' : ($relayed ? 'relayed' : 'heard'),
+			state        => $t_state,
 			direct       => $near && !$relayed ? 1 : 0,
 			relayed      => $relayed,
 			quality      => $n->{'quality'} // 0,
 			roles        => $n->{'roles'} // 0,
-			role_names   => [ &subs::chirp_role_names($n->{'roles'} // 0) ],
+			role_names   => $role_names,
 			device_state => &subs::chirp_state_name($n->{'state'} // 0),
-			slot         => $n->{'slot'} // 0,
-			heard_at     => $n->{'heard_at'} // 0,
+			slot         => $slot,
+			heard_at     => $heard,
 			until        => $n->{'until'} // 0,
 			place        => $place,
+		};
+		push @pings, {
+			id        => join(':', 'ultrasonic', $row->{'id'}, $heard, $slot),
+			transport => 'ultrasonic',
+			device    => $row->{'id'},
+			name      => $row->{'name'},
+			at        => $heard,
+			state     => $t_state,
+			place     => $place,
+			roles     => $role_names,
+			relayed   => $relayed,
+			quality   => $n->{'quality'} // 0,
+			slot      => $slot,
 		};
 		$row->{'online'} = 1 if $near;
 	}
@@ -1090,12 +1108,23 @@ sub p2p_network_map {
 			$row = $ensure->("ble:$bid",
 				name => $name, kind => 'device', online => 1, roster => 0);
 		}
+		my $seen_at = $b->{'ble_seen'} // 0;
 		push @{$row->{'transports'}}, {
 			id      => 'ble',
 			state   => 'seen',
 			address => $bid,
 			seen    => $b->{'seen_display'} // '',
-			seen_at => $b->{'ble_seen'} // 0,
+			seen_at => $seen_at,
+		};
+		push @pings, {
+			id        => join(':', 'ble', $bid, $seen_at),
+			transport => 'ble',
+			device    => $row->{'id'},
+			name      => $row->{'name'},
+			at        => $seen_at,
+			state     => 'seen',
+			place     => $row->{'place'} // '',
+			address   => $bid,
 		};
 		$row->{'online'} = 1;
 	}
@@ -1140,6 +1169,10 @@ sub p2p_network_map {
 		$ble_on = (defined $enabled ? $enabled : 1) ? 'on' : 'off';
 	}
 	my $espnow_state = $args->{'espnow_state'} // 'planned';
+	@pings = sort { ($b->{'at'} // 0) <=> ($a->{'at'} // 0) } grep {
+		ref $_ eq 'HASH' && ($_->{'at'} // 0) > 0
+	} @pings;
+	@pings = @pings[0 .. 39] if scalar(@pings) > 40;
 
 	return {
 		ok           => 1,
@@ -1152,6 +1185,7 @@ sub p2p_network_map {
 		],
 		devices => \@devices,
 		links   => \@links,
+		pings   => \@pings,
 	};
 }
 

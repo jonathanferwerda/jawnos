@@ -108,7 +108,7 @@ status, and the listener wakes 200 ms early for the service's ADC settling
 warmup so the slot window still lands where the peer scans. The Network app's
 P2P tab maps this mesh: devices around this machine with solid green ultrasonic
 links when nearby, dashed amber when relayed, dotted blue for BLE sightings,
-and ESP-NOW shown as planned.
+and ESP-NOW shown as planned. New verified chirps and Bluetooth sightings make a temporary blip on the map with a callout and a Recent pings line describing what was heard.
 
 ## T-Deck parity
 

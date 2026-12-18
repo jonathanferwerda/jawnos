@@ -106,6 +106,23 @@ ok(scalar(grep { $_->{'from'} eq 'self' && $_->{'to'} eq "machine:$phone_sig" &&
 ok(scalar(grep { $_->{'to'} eq $relayed_id && $_->{'state'} eq 'relayed' } @links),
 	'the relayed path is a link from the centre');
 
+my @pings = @{ $map->{'pings'} || [] };
+ok(scalar(@pings) >= 4, 'each neighbour and BLE sighting is a ping event');
+my ($phone_ping) = grep { $_->{'transport'} eq 'ultrasonic' && $_->{'device'} eq "machine:$phone_sig" } @pings;
+ok($phone_ping, 'the phone ultrasonic hearing is a ping');
+is($phone_ping->{'at'}, $now - 1000, 'the ping carries the heard time');
+is($phone_ping->{'state'}, 'near', 'and its near state');
+is($phone_ping->{'place'}, 'private', 'and the place type it lent');
+is_deeply($phone_ping->{'roles'}, [qw(homebase ivr phone)], 'and the roles it offered');
+is($phone_ping->{'quality'}, 6.5, 'and the signal quality');
+my ($relayed_ping) = grep { $_->{'device'} eq $relayed_id } @pings;
+ok($relayed_ping, 'the relayed hearing is a ping');
+is($relayed_ping->{'state'}, 'relayed', 'marked relayed');
+my ($ble_ping) = grep { $_->{'transport'} eq 'ble' && $_->{'address'} eq 'AA:BB:CC:DD:EE:01' } @pings;
+ok($ble_ping, 'a BLE sighting is a ping');
+is($ble_ping->{'device'}, "machine:$phone_sig", 'and joins the device it belongs to');
+is($pings[0]->{'at'} >= $pings[-1]->{'at'}, 1, 'the newest ping comes first');
+
 ok(subs::provides('p2p_network_map'), 'the P2P map helper is in the domain loader');
 ok(subs::provides('chirp_place_type'), 'the place-type helper is in the domain loader');
 
@@ -121,6 +138,9 @@ like($template, qr/id="network_panel_p2p"[^>]*data-network-panel="p2p"/, 'and it
 like($template, qr/id="network_p2p_map"/, 'the map box exists');
 like($template, qr/id="network_p2p_legend"/, 'the legend exists');
 like($template, qr/id="network_p2p_devices"/, 'the device list exists');
+like($template, qr/id="network_p2p_pings"/, 'the recent pings list exists');
+like($template, qr/\@keyframes network_p2p_blip/, 'the map has a blip animation');
+like($template, qr/\@keyframes network_p2p_callout/, 'and a callout fade');
 like(read_file("$root/public/js/manager/network.js"), qr/03_p2p\.js/, 'the Network index names the P2P part');
 my $tabs = read_file("$root/public/js/manager/network/02_tabs_bluetooth_remote.js");
 like($tabs, qr/tab === 'p2p'/, 'the P2P tab is a valid Network tab');
@@ -129,8 +149,13 @@ my $p2p_js = read_file("$root/public/js/manager/network/03_p2p.js");
 like($p2p_js, qr/function networkRenderP2P/, 'the P2P script renders the map');
 like($p2p_js, qr/createElementNS\(/, 'it draws the device map as SVG');
 like($p2p_js, qr/espnow/, 'and names the planned ESP-NOW transport');
+like($p2p_js, qr/function networkP2PBlip/, 'it blips new ping events on the map');
+like($p2p_js, qr/function networkP2PProcessPings/, 'and remembers what it has already shown');
+like($p2p_js, qr/network_p2p_callout/, 'and names the blip in a callout');
+like($p2p_js, qr/\}, 2500\);/, 'the map polls every few seconds while it is open');
 my $help = read_file("$root/perl/help/topics_web.pl");
 like($help, qr/five tabs: Network, P2P, Bluetooth/, 'the Help topic names the P2P tab');
 like($help, qr/P2P is the peer mesh map/, 'and explains the map');
+like($help, qr/Recent pings/, 'and the live ping list');
 
 done_testing();
