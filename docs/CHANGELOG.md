@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-18
 
+- v0.1.6480 - whisper: prefer English-only base.en-q5_1; drop small
 - v0.1.6479 - guide: hook the coding-agent escalation into the contract prompt
 - v0.1.6478 - chirp: carry the place type over Android audio and add the P2P map
 - v0.1.6477 - coding: keep the model context warm during long waits

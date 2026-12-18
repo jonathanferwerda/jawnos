@@ -92,7 +92,7 @@ $subs::whisper_probe = undef;
 	my $marker = "$tmp/home/.local/share/jawnos/whisper/whisper-vulkan.json";
 	my $base = "$root/models/ggml-base.bin";
 	my $tiny = "$root/models/ggml-tiny.bin";
-	my $small = "$root/models/ggml-small.en-q5_1.bin";
+	my $baseen = "$root/models/ggml-base.en-q5_1.bin";
 
 	write_file($marker, JSON::PP->new->canonical->encode({
 		path => $vkcli,
@@ -127,18 +127,12 @@ $subs::whisper_probe = undef;
 	is(subs::whisper_cli_bin($base), "$root/whisper-cli",
 		'a marker whose binary is gone falls back to the CPU');
 
-	write_file($small, 'small');
+	write_file($baseen, 'base-en');
+	is(subs::whisper_warm_model(), $baseen,
+		'base.en-q5_1 is the warm model when installed');
+	unlink $baseen;
 	is(subs::whisper_warm_model(), $base,
-		'base is the warm model without a measured Vulkan small win');
-	write_file($marker, JSON::PP->new->canonical->encode({
-		path => $vkcli,
-		benches => { 'ggml-small.en-q5_1.bin' => { model => $small, faster => 'vulkan' } },
-	}));
-	is(subs::whisper_warm_model(), $small,
-		'a measured Vulkan small win makes small the warm model');
-	unlink $small;
-	is(subs::whisper_warm_model(), $base,
-		'and without the small file, base stays');
+		'and base stays when base.en-q5_1 is not installed');
 
 	# A hand-built native whisper.cpp beats the pip wheel wrapper on the same
 	# model: native 1.9.4 measured lower WER and lower latency than libwhisper 1.8.5.
@@ -153,6 +147,64 @@ $subs::whisper_probe = undef;
 		'a hand-built native CLI is preferred over the wheel wrapper');
 	is(subs::whisper_server_bin(), $nativesrv,
 		'and its server too');
+}
+
+# ------------------------------------------------------------ English-only model
+{
+	ok(subs::whisper_lang_is_english('en'), 'en is English');
+	ok(subs::whisper_lang_is_english('auto'), 'auto is treated as English');
+	ok(subs::whisper_lang_is_english(undef), 'an unnamed language is English');
+	ok(!subs::whisper_lang_is_english('fr'), 'fr is not English');
+	ok(subs::whisper_lang_is_english('en-US'), 'en-US is English');
+	ok(subs::whisper_model_is_english('/x/ggml-base.en-q5_1.bin'), 'base.en-q5_1 is English-only');
+	ok(subs::whisper_model_is_english('/x/ggml-base.en.bin'), 'base.en is English-only');
+	ok(!subs::whisper_model_is_english('/x/ggml-base.bin'), 'base is multilingual');
+
+	my $warm = "$root/models/ggml-base.en-q5_1.bin";
+	my $server_called = 0;
+	my $cli_lang = '';
+	{
+		no warnings 'redefine';
+		local *subs::whisper_warm_model = sub { return $warm };
+		local *subs::whisper_server_transcribe = sub { $server_called++; return 'server text' };
+		local *subs::whisper_cli_transcribe = sub { $cli_lang = $_[1]; return 'cli text' };
+		local *subs::voice_silence_hallucination = sub { return 0 };
+		is(subs::whisper_local_transcribe('RIFF', 'fr'), 'cli text',
+			'a French clip skips the English-only warm server');
+		is($server_called, 0, 'and the server is not asked');
+		is($cli_lang, 'fr', 'the CLI is asked with the language');
+		is(subs::whisper_local_transcribe('RIFF', 'en'), 'server text',
+			'an English clip uses the warm server');
+		is($server_called, 1, 'the server answered');
+	}
+
+	my $ffmpeg = `command -v ffmpeg 2>/dev/null`;
+	chomp $ffmpeg;
+	SKIP: {
+		skip 'no ffmpeg on PATH', 4 unless length $ffmpeg;
+		my $dir = "$tmp/lang-probe";
+		make_path($dir);
+		my $args = "$dir/args";
+		my $fake = "$dir/whisper-cli";
+		write_file($fake, join("\n", '#!/bin/sh', 'printf "%s\n" "$@" > ' . $args,
+			'cat >/dev/null', 'echo probe') . "\n");
+		chmod 0755, $fake;
+		write_file("$root/models/ggml-base.bin", 'base');
+		write_file("$root/models/ggml-base.en-q5_1.bin", 'base-en');
+		local $ENV{'JAWNOS_WHISPER_CLI'} = $fake;
+		local $ENV{'JAWNOS_WHISPER_MODELS'} = "$root/models";
+		no warnings 'redefine';
+		local *subs::whisper_warm_model = sub { return "$root/models/ggml-base.en-q5_1.bin" };
+		is(subs::whisper_cli_transcribe('RIFF-probe', 'fr'), 'probe',
+			'a French clip still transcribes through the CLI');
+		like(read_file($args), qr{-m\s+\Q$root\E/models/ggml-base\.bin},
+			'with multilingual base');
+		is(subs::whisper_cli_transcribe('RIFF-probe', 'en'), 'probe',
+			'an English clip transcribes');
+		like(read_file($args), qr{-m\s+\Q$root\E/models/ggml-base\.en-q5_1\.bin},
+			'with the English-only base.en-q5_1');
+		unlink "$root/models/ggml-base.en-q5_1.bin";
+	}
 }
 
 # ------------------------------------------------------------ how a copied engine runs

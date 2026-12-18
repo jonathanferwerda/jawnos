@@ -86,10 +86,18 @@ sub with_roles {
 	is($note, '', 'and nothing needs explaining');
 }
 {
+	write_file("$whisper/models/ggml-base.en-q5_1.bin", 'base-en');
+	my ($model, $note) = with_roles({});
+	is($model, "$whisper/models/ggml-base.en-q5_1.bin",
+		'base.en-q5_1 is the live reader model when installed');
+	is($note, '', 'with no note');
+	unlink "$whisper/models/ggml-base.en-q5_1.bin";
+}
+{
 	my ($model, $note) = with_roles({ transcription_ivr => 'groq:whisper-large-v3-turbo' });
 	is($model, $base, 'a cloud model cannot read a live call, so the base model is used');
 	like($note, qr/groq:whisper-large-v3-turbo/, 'and the note names the role value');
-	like($note, qr/base model/, 'and says what was used instead');
+	like($note, qr/local model/, 'and says what was used instead');
 }
 {
 	my ($model, $note) = with_roles({ transcription_ivr => 'android:oem' });
@@ -161,7 +169,7 @@ our $run = 0;
 	my %arg;
 	for (my $i = 2; $i < @{$argv}; $i += 2) { $arg{ $argv->[$i] } = $argv->[ $i + 1 ]; }
 	is($arg{'--model'}, $base, 'it loads the base model instead of running nowhere');
-	like($gw->{'transcript_note'}, qr/groq:whisper-large-v3-turbo.*base model/,
+	like($gw->{'transcript_note'}, qr/groq:whisper-large-v3-turbo.*local model/,
 		'and the status carries the note the pane shows under the transcript');
 }
 

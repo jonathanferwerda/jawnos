@@ -401,11 +401,16 @@ sub whisper_cli_transcribe {
 	return '' unless $raw;
 	require IPC::Open3;
 	require Symbol;
-	# base is the default, small when its Vulkan win was measured, and tiny when
-	# neither is installed; a caller that knows its clip needs a named model still
-	# passes it. (On a house command base heard "kitchen lights" where tiny dropped
-	# a word, and the house chose accuracy over the extra time.)
+	# base.en-q5_1 for English when installed (60 MB, English-only), multilingual
+	# base otherwise; tiny is the last fallback. A caller that names a model still
+	# passes it. An explicit non-English language code never gets the English-only
+	# file.
 	my $model = ($wanted && -e $wanted) ? $wanted : &whisper_warm_model();
+	if (!defined $wanted && &whisper_model_is_english($model) && !&whisper_lang_is_english($lang)) {
+		my $multi = &whisper_model_file('base');
+		$multi = &whisper_model_file('tiny') unless length $multi && -e $multi;
+		$model = $multi if length $multi && -e $multi;
+	}
 	my $bin   = &whisper_cli_bin($model);
 	return '' unless $bin && length $model && -e $model;
 	my $timing = $subs::GUIDE_TIMING_CURRENT;
@@ -663,21 +668,40 @@ sub whisper_vulkan_bin {
 	return $bin;
 }
 
-# The warm server holds one model. base is the default; when small.en-q5_1 is
-# installed and the marker measured it faster on Vulkan, use it instead: on
-# the Iris Xe laptop it cut command WER from 9.3% to 6.2% for 1.6-1.9 s warm
-# against base's 0.7-0.8 s, still far faster than base on the CPU or the wheel.
-# A machine without that measured Vulkan win keeps base.
+# The warm server holds one model. base.en-q5_1 is the English sweet spot:
+# 60 MB against base's 148 MB (and small.en's 190 MB). On the Iris Xe laptop
+# over 170 clips it measured 3.9% clean / 6.4% command WER at 0.59-0.82 s cold
+# and 0.36-0.48 s warm, against multilingual base's 5.5% / 5.8% at 0.71-0.93 s
+# cold and 0.73-0.82 s warm. It is used when installed; a machine without it
+# keeps multilingual base (tiny when base is missing). Requests that name
+# another language skip an English-only model (whisper_lang_is_english).
 sub whisper_warm_model {
+	my $english = &whisper_model_file('base.en-q5_1');
+	return $english if length $english && -e $english;
 	my $base = &whisper_model_file('base');
 	$base = &whisper_model_file('tiny') unless length $base && -e $base;
-	my $small = &whisper_model_file('small.en-q5_1');
-	if (length $small && -e $small
-		&& (length &whisper_vulkan_bin('cli', $small)
-			|| length &whisper_vulkan_bin('server', $small))) {
-		return $small;
-	}
 	return $base;
+}
+
+# A language code of 'auto' or absent means the caller did not name one; the
+# English-only warm model is chosen for that case. An explicit code (fr, hi,
+# de, ...) must use the multilingual model instead.
+sub whisper_lang_is_english {
+	my ($lang) = @_;
+	return 1 unless defined $lang && length $lang;
+	$lang = lc $lang;
+	return 1 if $lang eq 'auto' || $lang eq 'en';
+	return $lang =~ /^en[-_]/ ? 1 : 0;
+}
+
+# ggml-base.en.bin and ggml-small.en-q5_1.bin are English-only; the multilingual
+# files have no .en in the name.
+sub whisper_model_is_english {
+	my ($path) = @_;
+	return 0 unless defined $path && length $path;
+	my $name = $path;
+	$name =~ s{.*/}{};
+	return $name =~ /\.en(?:[-.]|$)/ ? 1 : 0;
 }
 
 sub whisper_cli_bin {
@@ -882,9 +906,12 @@ sub rtc_bridge {
 
 sub whisper_local_transcribe {
 	# whisper.cpp alone: the warm server first (the model is already loaded),
-	# then the one-shot CLI. A stock silence line is not a transcript.
+	# then the one-shot CLI. A stock silence line is not a transcript. An
+	# English-only warm model is skipped for an explicit non-English language.
 	my ($raw, $lang) = @_;
-	my $text = &whisper_server_transcribe($raw, $lang);
+	my $warm = &whisper_warm_model();
+	my $skip_warm = &whisper_model_is_english($warm) && !&whisper_lang_is_english($lang);
+	my $text = $skip_warm ? '' : &whisper_server_transcribe($raw, $lang);
 	$text = &whisper_cli_transcribe($raw, $lang) unless length $text;
 	return '' unless length $text;
 	if (&subs::voice_silence_hallucination($text)) {
@@ -953,7 +980,7 @@ sub transcription_service_is_client {
 # The model a screened call's live reader loads. The gateway runs
 # scripts/whisper_stream.py, so only the local engine can answer a call here:
 # a role naming a cloud model or the phone's own recogniser is read as no role
-# at all (the base model, as before) and the note says why. The surface's own
+# at all (the local model, base.en-q5_1 when installed) and the note says why. The surface's own
 # row (transcription_ivr) wins once the Plat page or the Phone pane sets it;
 # until then the shared transcription_assistant row answers. A role that names
 # whisper.cpp gets the concrete installed file, so the streamer never has to
@@ -965,15 +992,16 @@ sub whisper_stream_model {
 	my $role = &transcription_role_for($consumer);
 	my ($primary, $fallback) = &ai_role_models($role);
 	my @named = grep { defined $_ && length $_ } ($primary, $fallback);
-	my $base = &whisper_model_file('base');
-	$base = &whisper_model_file('tiny') unless length $base;
+	my $base = &whisper_model_file('base.en-q5_1');
+	$base = &whisper_model_file('base') unless length $base && -e $base;
+	$base = &whisper_model_file('tiny') unless length $base && -e $base;
 	$base = &whisper_models_dir() unless length $base;
 	foreach my $value (@named) {
 		next unless &transcribe_local_engine($value);
 		return ($base, '');
 	}
 	return ($base, '') unless @named;
-	return ($base, $named[0] . ' cannot read a call on this gateway; using the base model');
+	return ($base, $named[0] . ' cannot read a call on this gateway; using the local model');
 }
 
 sub whisper_transcribe {
@@ -1043,7 +1071,9 @@ sub whisper_name_transcribe {
 	# because a surname over this link is often only close. '' when nobody spoke.
 	my ($raw, $lang) = @_;
 	return '' unless defined $raw && length $raw;
-	my $text = &whisper_server_transcribe($raw, $lang || 'auto');
+	my $text = &whisper_lang_is_english($lang)
+		? &whisper_server_transcribe($raw, $lang || 'auto')
+		: '';
 	$text = '' if defined $text && &voice_silence_hallucination($text);
 	if (!defined $text || !length $text) {
 		my $base = &whisper_model_file('base');

@@ -135,11 +135,12 @@ A machine whose only build is Vulkan uses it as a last resort; a machine with
 a CPU wrapper or native binary does not. A hand-built
 `~/whisper.cpp/build/bin/whisper-*` is preferred over the pip wheel wrapper
 (native 1.9.4 measured lower WER and lower wall time than the wheel's
-libwhisper 1.8.5). `whisper_warm_model` picks `small.en-q5_1` for the warm and
-one-shot default when small is installed and its Vulkan win was measured;
-otherwise it keeps `base` (tiny fallback). The warm server is started without
-`--convert`: the manager's `whisper_server_wav` already sends 16 kHz mono WAV,
-and a conversion failure falls back to the CLI instead of posting raw bytes.
+libwhisper 1.8.5). `whisper_warm_model` picks `base.en-q5_1` (60 MB, English-only)
+for the warm, one-shot and screened-call defaults when it is installed; an
+explicit non-English language code skips it and uses multilingual `base` (tiny
+fallback). The warm server is started without `--convert`: the manager's
+`whisper_server_wav` already sends 16 kHz mono WAV, and a conversion failure
+falls back to the CLI instead of posting raw bytes.
 
 ## Selecting it
 
@@ -178,12 +179,14 @@ without writing a marker.
   already fast there. Measure the model you will use before choosing a backend;
   do not carry the larger-model result down to `base`. A second 60 s run on
   2026-12-18 measured `base` 12.71 s CPU / 6.35 s Vulkan (2.00×) and
-  `small.en-q5_1` 28.91 s / 11.19 s (2.58×); this laptop's base run did win.
+  `base.en-q5_1` 8.99 s / 5.14 s (1.75×), `small.en-q5_1` 28.91 s / 11.19 s
+  (2.58×); this laptop's base run did win.
 - **Warm server.** On a 60-clip subset (30 clean + 30 house commands) with the
-  server loaded, Vulkan `base` measured 0.73–0.82 s per clip and Vulkan `small`
-  1.57–1.85 s; the old wheel base server took 3.9 s. Dropping the server's
-  `--convert` saved about 0.5 s per base clip. Command WER on that subset was
-  9.3% for base and 6.2% for small (13.0% for the wheel base).
+  server loaded, Vulkan `base` measured 0.73–0.82 s per clip, Vulkan
+  `base.en-q5_1` 0.36–0.48 s, and Vulkan `small` 1.57–1.85 s; the old wheel base
+  server took 3.9 s. Dropping the server's `--convert` saved about 0.5 s per
+  base clip. Command WER on that subset was 9.3% for base, 9.9% for base.en and
+  6.2% for small (13.0% for the wheel base).
 - **One device is chosen.** The script prefers an integrated or discrete GPU
   over a CPU/software Vulkan device (llvmpipe). If only llvmpipe is present, it
   treats the machine as having no Vulkan device.

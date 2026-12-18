@@ -12,6 +12,34 @@ half. The `engine/` workspace also builds `jawn-audio`, whose roadmap is
 
 ## Status: complete — 2026-11-27
 
+### 2026-12-18 — English-only base.en-q5_1 replaces small
+
+`ggml-base.en-q5_1.bin` (59.7 MB, English-only) is now the model for English:
+`whisper_warm_model`, the one-shot CLI and the screened-call reader use it when
+it is installed, falling back to multilingual base (148 MB) and then tiny
+(77 MB). On the same 170-clip corpus at 4 threads on the laptop:
+
+| model | size | clean | noisy | 8 kHz | commands | cold | warm |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| base.en-q5_1 Vulkan | 60 MB | 3.9% | 6.0% | 3.9% | 6.4% | 0.59–0.82 s | 0.36–0.48 s |
+| base (multilingual) Vulkan | 148 MB | 5.5% | 6.5% | 4.8% | 5.8% | 0.71–0.93 s | 0.73–0.82 s |
+| small.en-q5_1 Vulkan | 190 MB | 3.8% | 3.8% | 3.3% | 3.7% | 1.7–2.1 s | 1.57–1.85 s |
+| tiny.en-q5_1 Vulkan | 32 MB | 6.8% | 11.5% | 6.2% | 6.8% | 0.39–0.60 s | — |
+
+`base.en-q5_1` beats multilingual base on clean, noisy and 8 kHz speech, is
+faster, and is 88 MB smaller; commands are 0.6 points worse (6.4% vs 5.8%).
+It is about 2.5× faster and 3× smaller than `small.en-q5_1` for 2.7 points more
+command WER. `tiny.en-q5_1` is 32 MB and faster still but loses badly on noisy
+and clean speech (11.5% / 6.8%), so it is not kept. On the 60-clip warm subset
+(30 clean + 30 commands), base.en measured 0.48 s / 3.8% clean and 0.36 s /
+9.9% commands (base 0.82 s / 4.8% and 0.73 s / 9.3%; small 1.85 s / 3.3% and
+1.57 s / 6.2%). The 60 s bench: base.en CPU 8.99 s / Vulkan 5.14 s (1.75×).
+
+`ggml-small.en-q5_1.bin` and the test `ggml-tiny.en-q5_1.bin` were deleted from
+the laptop; the marker `benches` map now holds `base` and `base.en-q5_1`.
+Explicit non-English language codes (`fr`, `hi`, ...) skip the English-only
+model and use multilingual base; an absent or `auto` language uses English.
+
 ### 2026-12-18 — Moonshine measured; whisper stays, the iGPU is per model
 
 Moonshine (v1 tiny/base and v2 tiny/base, via the vendored sherpa-onnx v2.0.3)
@@ -59,8 +87,9 @@ The runtime now:
   still wins; an unmeasured model stays on the CPU);
 - starts the warm server without `--convert` and skips a raw POST when the
   manager's ffmpeg pass fails;
-- picks the warm model with `whisper_warm_model`: `small.en-q5_1` when it is
-  installed and its Vulkan win was measured, otherwise `base` (tiny fallback).
+- picks the warm model with `whisper_warm_model`: `base.en-q5_1` when installed,
+  otherwise `base` (tiny fallback); an explicit non-English language code stays
+  on multilingual base.
 
 The benchmark harness is `scripts/voice_bench.py` (`prepare`, `run`, `warm`).
 

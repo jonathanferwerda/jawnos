@@ -214,7 +214,9 @@ bash ./models/download-ggml-model.sh base
 # device transcribes on its own (the app runtime cannot exec its own data
 # directory, so the engine is opened by /system/bin/linker64 there). Configure ->
 # Plat offers "whisper.cpp · this machine" for Transcription; a hand-built
-# whisper.cpp in ~/whisper.cpp is preferred when present.
+# whisper.cpp in ~/whisper.cpp is preferred when present, and
+# `--whisper-model=base.en-q5_1` adds the English-only model the runtime prefers
+# for English.
 perl scripts/jawnos_deps.pl --extras-only --install
 
 sudo cpanm --notest --force Mojolicious::Lite \
