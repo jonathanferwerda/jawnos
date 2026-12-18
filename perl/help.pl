@@ -7813,6 +7813,10 @@ sub guide_contract_prompt {
   {"verb":"act","app":"music","do":"close"}  close an app's window
   {"verb":"plan","steps":[ ... ]}                several things in one breath, in the person's order
 TXT
+	my $plan_example = <<'TXT';
+Example plan (one sentence, three things, in the order said):
+{"verb":"plan","steps":[{"verb":"act","app":"music","do":"transport","params":{"action":"play"}},{"verb":"act","app":"music","do":"transport","params":{"action":"volume","value":0.3}},{"verb":"act","app":"music","do":"fullscreen","params":{"value":1}}]}
+TXT
 	my $candidate_block = '';
 	if (defined $match_text && length $match_text) {
 		my $route = eval { &subs::guide_contract_candidates($match_text, { memory => 0, limit => 3 }) };
@@ -7837,12 +7841,12 @@ Rules:
 - Use search for a name, a record, a note, a file, an app or a thing you do not already know. It also searches by meaning when the exact words miss; say when it finds nothing.
 - Use read for a known app read action, one record by kind, or a counted, grouped, averaged or time-ranged question (the table/metric shape). Never invent a table or a column.
 - Use act for a change. Use only an app and do that appears in the APP ACTIONS block, and only the parameter names it lists. The general open, close and play_music shapes above are always allowed. A write is only proposed until the person confirms it; never say it is done before the result says so.
-- Use plan when one sentence asks for several things. Each step is one of these objects, in the person's order; a plan with a write is proposed once for the whole list.
+- Use plan when one sentence asks for several things. Each step is one of these objects, in the person's order; a plan with a write is proposed once for the whole list. A plan must carry every part of the sentence, in the order the person said it; do not merge two changes into one step.
 - When a read or act returns an observation that finishes the request, answer with what happened and stop. Do not follow a success with a menu of what you could do.
 - Never invent an app, an action, a parameter, a person, a place or a value. If a required value is missing, ask for that one value.
 - The candidate list is a hint. The APP ACTIONS block, when present, is the action list for the app in front or the candidate app; use only a do it lists.
 TXT
-	my $prompt = $header . $verbs . "\n" . $candidate_block . $rules;
+	my $prompt = $header . $verbs . "\n" . $plan_example . "\n" . $candidate_block . $rules;
 	$prompt .= "\n" . $abilities if length $abilities;
 	$prompt .= "\n" . $learned if length $learned;
 	$prompt .= "\n" . &prompt_rules($match_text);

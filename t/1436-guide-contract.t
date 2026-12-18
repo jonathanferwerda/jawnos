@@ -184,6 +184,8 @@ my $dir = tempdir(CLEANUP => 1);
 	like($prompt, qr/Choose one verb: answer, ask, search, read, act, plan/, 'the prompt names the six verbs');
 	like($prompt, qr/\{"verb":"search"/, 'and the search shape');
 	like($prompt, qr/\{"verb":"act"/, 'and the act shape');
+	like($prompt, qr/Example plan \(one sentence, three things, in the order said\)/, 'and the plan example');
+	like($prompt, qr/"volume","value":0.3/, 'with the level the person said');
 	like($prompt, qr/CANDIDATES from the house/, 'and the candidate block');
 	like($prompt, qr/music\/transport/, 'naming the semantic candidate');
 
