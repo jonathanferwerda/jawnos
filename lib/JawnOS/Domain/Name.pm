@@ -383,6 +383,19 @@ sub studio_pedalboards_merge($left, $right) {
 	return [ sort { ($b->{'used'} <=> $a->{'used'}) || ($a->{'name'} cmp $b->{'name'}) } values %board ];
 }
 
+# The scheduled audit cadences and their master switches are one answer for
+# the whole house: the dispatcher is whichever machine is a server, so these
+# must ride the `all` row rather than the writer's device class. Keep this
+# list with the reads in Run.pm, GuideAudit.pm, PersonaAudit.pm, RefreshRate.pm
+# and CodingToolsAudit.pm, and with the audit_cadence_house_wide backfill.
+our %AUDIT_HOUSE_SETTING = map { $_ => 1 } qw(
+	where_audit_cadence where_audit_enabled
+	guide_audit_cadence guide_audit_enabled
+	persona_audit_cadence persona_audit_enabled
+	refresh_rate_cadence refresh_rate_enabled
+	coding_tools_audit_cadence coding_tools_audit_enabled
+);
+
 sub setting_setter {
 	%setting_memo = ();
 	my $settings = shift;
@@ -441,6 +454,13 @@ sub setting_setter {
 	# A peer replay keeps the device it arrived with, so an older build's
 	# per-device row cannot take the shared library over.
 	$dev = &warranty_device() if !$sync && &studio_shared_setting($app, $setting);
+	# The audit cadences are one answer for the whole house. The dispatcher is
+	# elected by device class (a server), so a cadence saved on a computer must
+	# land on the `all` row every machine reads rather than on the writer's own
+	# class row, or the dispatcher keeps its default.
+	$dev = &warranty_device() if !$sync
+		&& ($app // '') eq '__president'
+		&& $AUDIT_HOUSE_SETTING{ $setting // '' };
 	# The library is a set of boards, not one opaque value. Merge this write into
 	# the house row by board name and its own `used` stamp, so a stale page or an
 	# older peer cannot replace a board saved on another machine with the list it

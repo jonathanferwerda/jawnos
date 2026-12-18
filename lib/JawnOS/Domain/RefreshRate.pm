@@ -13,14 +13,14 @@ use utf8;
 use JSON::PP ();
 
 sub refresh_rate_enabled {
-	my $v = &subs::setting_grabber({ app => '__president', setting => 'refresh_rate_enabled' });
+	my $v = &subs::setting_grabber({ app => '__president', setting => 'refresh_rate_enabled', device => 'all' });
 	return 1 unless defined $v && length $v;
 	return 0 if $v =~ /^(?:0|off|no|false|disabled)$/i;
 	return 1;
 }
 
 sub refresh_rate_cadence {
-	my $c = &subs::setting_grabber({ app => '__president', setting => 'refresh_rate_cadence' });
+	my $c = &subs::setting_grabber({ app => '__president', setting => 'refresh_rate_cadence', device => 'all' });
 	return $c if defined $c && grep { $_ eq $c } qw/off daily weekly monthly/;
 	return 'weekly';
 }

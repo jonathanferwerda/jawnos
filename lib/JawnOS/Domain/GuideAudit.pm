@@ -19,14 +19,14 @@ use Mojo::JSON qw(encode_json);
 # pauses the butler without losing the frequency, and Run audit now still
 # works. The turn ledger keeps recording; this gates the audit only.
 sub guide_audit_enabled {
-	my $v = &subs::setting_grabber({ app => '__president', setting => 'guide_audit_enabled' });
+	my $v = &subs::setting_grabber({ app => '__president', setting => 'guide_audit_enabled', device => 'all' });
 	return 1 unless defined $v && length $v;
 	return 0 if $v =~ /^(?:0|off|no|false|disabled)$/i;
 	return 1;
 }
 
 sub guide_audit_cadence {
-	my $c = &subs::setting_grabber({ app => '__president', setting => 'guide_audit_cadence' });
+	my $c = &subs::setting_grabber({ app => '__president', setting => 'guide_audit_cadence', device => 'all' });
 	return $c if defined $c && grep { $_ eq $c } qw/off hourly daily weekly monthly yearly/;
 	return 'off';
 }

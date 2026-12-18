@@ -13,14 +13,14 @@ use utf8;
 use JSON::PP ();
 
 sub persona_audit_enabled {
-	my $v = &subs::setting_grabber({ app => '__president', setting => 'persona_audit_enabled' });
+	my $v = &subs::setting_grabber({ app => '__president', setting => 'persona_audit_enabled', device => 'all' });
 	return 1 unless defined $v && length $v;
 	return 0 if $v =~ /^(?:0|off|no|false|disabled)$/i;
 	return 1;
 }
 
 sub persona_audit_cadence {
-	my $c = &subs::setting_grabber({ app => '__president', setting => 'persona_audit_cadence' });
+	my $c = &subs::setting_grabber({ app => '__president', setting => 'persona_audit_cadence', device => 'all' });
 	return $c if defined $c && grep { $_ eq $c } qw/off daily weekly monthly/;
 	return 'daily';
 }

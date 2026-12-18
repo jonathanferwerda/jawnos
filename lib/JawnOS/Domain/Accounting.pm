@@ -1289,6 +1289,68 @@ sub purchase_source_uuid_parent {
 			&subs::say_it('backfill purchase_source_uuid_v1: linked ' . $linked . ' appointment(s) and ' . $ledger_linked . ' ledger row(s)');
 			return 1;
 		},
+		'audit_cadence_house_wide' => sub {
+			# The audit cadences are one answer for the whole house, but older
+			# builds wrote them onto the machine's device class. The dispatcher is
+			# elected by class (a server), so a computer's daily cadence never
+			# reached it. Copy the newest per-class value onto the `all` row; where
+			# no value exists, seed the three cadences the house wants running. The
+			# read path now asks `all`, so this is the row every dispatcher sees.
+			my @cadence = qw(where_audit_cadence guide_audit_cadence persona_audit_cadence refresh_rate_cadence coding_tools_audit_cadence);
+			my @enabled = qw(where_audit_enabled guide_audit_enabled persona_audit_enabled refresh_rate_enabled coding_tools_audit_enabled);
+			my %seed = (
+				where_audit_cadence => 'daily',
+				guide_audit_cadence => 'daily',
+				coding_tools_audit_cadence => 'daily',
+			);
+			my $made = 0;
+			foreach my $setting ( @cadence, @enabled ) {
+				my $house = &db_query(
+					'select 1 from settings where app = ? and setting = ? and device = ? limit 1',
+					'__president', $setting, &warranty_device()
+				)->hashes->[0];
+				next if $house;
+				my $winner = &db_query(
+					'select value from settings where app = ? and setting = ? and device != ? and value is not null and value != ? '
+					. 'order by cast(coalesce(server_time, timestamp, 0) as integer) desc, cast(coalesce(timestamp, 0) as integer) desc limit 1',
+					'__president', $setting, &warranty_device(), ''
+				)->hashes->[0];
+				my $value = ($winner && defined $winner->{'value'} && length $winner->{'value'})
+					? $winner->{'value'} : $seed{$setting};
+				next unless defined $value && length $value;
+				my $now = &rightNow();
+				&db_insert('settings', {
+					app => '__president',
+					setting => $setting,
+					value => $value,
+					device => &warranty_device(),
+					timestamp => $now,
+					server_time => $now,
+					uuid => &random_string_creator(20)
+				});
+				$made++;
+			}
+			&say_it('backfill audit_cadence_house_wide: wrote ' . $made . ' house audit setting(s)');
+			return 1;
+		},
+		'ai_house_dedupe_v1' => sub {
+			# The heartbeat creates ai_house with a unique machine key, but a table
+			# built before that constraint kept duplicate rows (two heartbeats for
+			# one signatorial). Collapse each machine to its newest row and add the
+			# index, so the dispatcher's roster and membership counts see one row
+			# each.
+			my $has = &db_query("select 1 from sqlite_master where type='table' and name='ai_house'")->hashes->[0];
+			return 0 unless $has;
+			&db_query(
+				'delete from ai_house where rowid not in ('
+				. 'select rowid from ai_house a where rowid = ('
+				. 'select rowid from ai_house b where b.machine = a.machine '
+				. 'order by cast(coalesce(seen, 0) as integer) desc, rowid desc limit 1))'
+			);
+			my $ok = eval { &db_query('create unique index if not exists idx_ai_house_machine on ai_house (machine)'); 1 };
+			&say_it('backfill ai_house_dedupe_v1: ' . ($ok ? 'one row per machine, unique index in place' : 'index could not be added'));
+			return $ok ? 1 : 0;
+		},
 	};
 }
 

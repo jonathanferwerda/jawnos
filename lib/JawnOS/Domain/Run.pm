@@ -682,6 +682,7 @@ sub ai_house_heartbeat {
 			'create table if not exists ai_jobs (uuid VARCHAR(255), job VARCHAR(255) unique, owner VARCHAR(255), at VARCHAR(25), state VARCHAR(25), ost VARCHAR(255), server_time VARCHAR(255))',
 			'create table if not exists ai_budget (uuid VARCHAR(255), machine VARCHAR(255), day VARCHAR(25), tokens INT, ost VARCHAR(255), server_time VARCHAR(255))',
 			'create unique index if not exists idx_ai_budget on ai_budget (machine, day)',
+			'create unique index if not exists idx_ai_house_machine on ai_house (machine)',
 			'alter table ai_house add column uuid VARCHAR(255)',
 			'alter table ai_house add column ost VARCHAR(255)',
 			'alter table ai_house add column eval_ready INT',
@@ -1371,14 +1372,14 @@ sub where_lookup_stats {
 # pauses the butler without losing the frequency, and the Run now button still
 # works. The per-lookup ledger keeps recording; this gates the audit only.
 sub where_audit_enabled {
-	my $v = &subs::setting_grabber({ app => '__president', setting => 'where_audit_enabled' });
+	my $v = &subs::setting_grabber({ app => '__president', setting => 'where_audit_enabled', device => 'all' });
 	return 1 unless defined $v && length $v;
 	return 0 if $v =~ /^(?:0|off|no|false|disabled)$/i;
 	return 1;
 }
 
 sub where_audit_cadence {
-	my $c = &subs::setting_grabber({ app => '__president', setting => 'where_audit_cadence' });
+	my $c = &subs::setting_grabber({ app => '__president', setting => 'where_audit_cadence', device => 'all' });
 	return $c if defined $c && grep { $_ eq $c } qw/off hourly daily weekly monthly yearly/;
 	return 'off';
 }
