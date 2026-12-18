@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-18
 
+- v0.1.6428 - downloads: the app release names 0.118.519 (jawnos-app-1517-0.118.519.apk)
 - v0.1.6427 - windows: travel a pile with transform only, so the stack stops flashing
 - v0.1.6425 - companion: the page menu can hand adaptive back to the phone overlay
 - v0.1.6424 - chirp: durable message outbox and inbox
