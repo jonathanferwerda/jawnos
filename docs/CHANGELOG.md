@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-18
 
+- v0.1.6432 - companion: adaptive keeps the page face when no OS companion is available
 - v0.1.6431 - downloads: the app release names 0.118.520 (jawnos-app-1518-0.118.520.apk)
 - v0.1.6430 - guide: a failed read does not stop the steps after it
 - v0.1.6429 - guide: give the contract one reminder shape

@@ -354,6 +354,7 @@ like($companion, qr{String\(w\.surface\) === 'webui'}, 'a switch back to WebUI r
 like($widget, qr{surface:adaptive}, 'the native fallback menu offers the adaptive surface');
 like($widget, qr{def _layout_focused}, 'the widget hides itself while the page window is focused');
 like($companion, qr{nativeOverlay}, 'the phone overlay is a surface even without the GTK widget');
+like($companion, qr{thejawnVoiceAdaptiveNativeUp}, 'the page keeps drawing when no OS companion exists to take over');
 like($voice_domain, qr{voice_surface_mark.*adaptive}s, 'the surface marker keeps adaptive');
 like($companion, qr{Change outfit}, 'the outfit command has a clearer title');
 like($companion, qr{thejawnCompanionMenuSubmenuShow}, 'the page can open a submenu');

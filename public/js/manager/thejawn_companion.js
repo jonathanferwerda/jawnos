@@ -5303,6 +5303,10 @@ var thejawnVoiceWidgetStartTimer = null;
    reload and without moving the caret. */
 var thejawnVoiceAdaptiveBound = false;
 var thejawnVoiceAdaptiveWidgetTry = 0;
+/* Whether this machine actually has an OS companion to hand the face to.
+   On a plain browser with no desktop widget the page keeps drawing instead
+   of vanishing on blur. */
+var thejawnVoiceAdaptiveNativeUp = false;
 
 /* Adaptive: the page draws while this window is visible and focused; when it
    is hidden or loses focus the native companion takes the glass. The widget
@@ -5322,12 +5326,13 @@ function thejawnVoiceAdaptiveApply() {
 		return;
 	}
 	var front = thejawnVoiceAdaptivePageFront();
-	if (!front) {
+	if (!front && thejawnVoiceAdaptiveNativeUp) {
 		/* Leaving the window is not turning him off: keep data-on and the
 		   setting, and let the native companion take over until focus returns. */
 		thejawnCompanionSet(false);
 	}
-	else if (el.attr('data-companion-on') === 'on' && el.css('display') === 'none') {
+	else if (front && el.attr('data-companion-on') === 'on'
+			&& el.css('display') === 'none') {
 		thejawnCompanionSet(true);
 	}
 	thejawnVoiceLayoutReport();
@@ -5356,6 +5361,9 @@ function thejawnVoiceAdaptiveEnsureWidget(widgetRunning) {
 function thejawnVoiceAdaptiveStart(widgetRunning) {
 	var el = thejawnCompanionEl();
 	if (!el.length) { return; }
+	var bridge = (typeof window !== 'undefined' && window.JawnOverlay
+		&& typeof window.JawnOverlay.surface === 'function');
+	thejawnVoiceAdaptiveNativeUp = !!(bridge || widgetRunning);
 	el.removeAttr('data-voice-native');
 	thejawnVoiceAdaptiveBind();
 	thejawnVoiceAdaptiveEnsureWidget(widgetRunning);
