@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-18
 
+- v0.1.6403 - chirp: carry roles and a neighbour table on the frame
 - v0.1.6402 - windows: fade a covered window in as it travels out of the pile
 - v0.1.6401 - utility: report a resident the reaper kills so the tree recovers
 - v0.1.6400 - keyboard: lay the special characters out like the stock phone pages

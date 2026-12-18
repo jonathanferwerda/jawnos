@@ -267,6 +267,19 @@ sub chirp_listen_bytes {
 		$routed->{'lease'} = $lease;
 		$routed->{'lease_state'} = &chirp_lease_offer($lease, $args->{'path'}, $now_ms);
 	}
+	# Any delivered frame is a neighbour: the place lease is about privacy, the
+	# neighbour row is about who is here and what they offer.
+	my $neighbour = &chirp_neighbour_from_frame($frame, {
+		key     => $router->{'key'},
+		now_ms  => $now_ms,
+		quality => $args->{'quality'},
+		name    => $args->{'name'},
+	});
+	if ($neighbour) {
+		$routed->{'neighbour'} = $neighbour;
+		$routed->{'neighbour_state'} = &chirp_neighbour_offer(
+			$neighbour, $args->{'neighbour_path'}, $now_ms);
+	}
 	return $routed;
 }
 
@@ -274,11 +287,41 @@ sub chirp_listen_bytes {
 # lease already folded in, so a machine that borrowed a private place repeats it
 # rather than falling back to public. An unreadable place is not a public one;
 # the payload's confidence says how much the sender trusts it.
+# The roles this machine advertises with every beacon. The house's own purpose
+# is the only local hint; a device's frame is built by the host that talks to
+# it, which passes that device's roles in. The watch has no microphone, so it
+# never claims one.
+sub chirp_roles_this_machine {
+	my $purpose = lc($ENV{'PURPOSE'} // $ENV{'JAWNOS_PURPOSE'} // '');
+	my $roles = &chirp_role_mask('relay');
+	if ($purpose =~ /watch/) {
+		$roles |= &chirp_role_mask(qw(watch speaker));
+	}
+	elsif ($purpose =~ /deck|teletype/) {
+		$roles |= &chirp_role_mask(qw(controller speaker microphone display));
+	}
+	elsif ($purpose =~ /mobile|phone/) {
+		$roles |= &chirp_role_mask(qw(phone homebase ivr speaker microphone display));
+	}
+	elsif ($purpose =~ /server/) {
+		$roles |= &chirp_role_mask(qw(server homebase ivr speaker microphone));
+	}
+	else {
+		$roles |= &chirp_role_mask(qw(computer homebase ivr speaker microphone display));
+	}
+	return $roles;
+}
+
 sub chirp_send_payload {
-	my ($rating) = @_;
+	my ($rating, $args) = @_;
+	$args ||= {};
 	$rating = eval { &visibility_site_rating() } unless defined $rating && $rating =~ /^[123]$/;
 	$rating = 2 unless defined $rating && $rating =~ /^[123]$/;
-	return &chirp_presence_payload($rating, $rating == 2 ? 0 : 200);
+	my $roles = $args->{'roles'};
+	$roles = &chirp_roles_this_machine() unless defined $roles && $roles =~ /^\d+$/;
+	my $state = $args->{'state'} // 0;
+	my $hello = &chirp_hello_payload({ roles => $roles, state => $state });
+	return &chirp_presence_payload($rating, $rating == 2 ? 0 : 200, $hello);
 }
 
 sub chirp_presence_send {
@@ -292,7 +335,7 @@ sub chirp_presence_send {
 	my $origin = $args->{'origin'};
 	$origin = &chirp_short_id(&signatorial_designer()) unless defined $origin && $origin =~ /^\d+$/;
 	my $payload = $args->{'payload'};
-	$payload = &chirp_send_payload($args->{'rating'}) unless defined $payload;
+	$payload = &chirp_send_payload($args->{'rating'}, $args) unless defined $payload;
 	my $frame = &chirp_frame_new({
 		key         => $key,
 		flags       => &chirp_flag_mask('relay'),
@@ -380,6 +423,8 @@ sub chirp_capture_slot {
 			transmit_wall_ms => $capture_wall + $scan->{'offset_ms'},
 			path             => $args->{'path'},
 			clock_path       => $args->{'clock_path'},
+			neighbour_path   => $args->{'neighbour_path'},
+			quality          => $scan->{'quality'},
 		});
 		last if $routed->{'ok'};
 		$from = $scan->{'offset_ms'} + $CHIRP_SCAN_STEP_MS;
@@ -408,8 +453,14 @@ sub chirp_announce {
 	my $frame = $routed->{'frame'};
 	return unless ref $frame eq 'HASH';
 	my $sender = $frame->{'origin'} // 0;
-	my $rating = &chirp_presence_rating($frame->{'payload'});
-	return unless $rating;
+	my $type = $frame->{'type'} // 0;
+	# Only a presence payload starts with a rating; a hello's first byte is the
+	# high half of its role mask and must not be mistaken for a place.
+	my $rating = $type == &chirp_type_id('presence')
+		? &chirp_presence_rating($frame->{'payload'}) : 0;
+	my $neighbour = ref $routed->{'neighbour'} eq 'HASH' ? $routed->{'neighbour'} : {};
+	my $roles = $neighbour->{'roles'} // 0;
+	return unless $rating || $roles;
 	my $now = time();
 	if (($routed->{'lease_state'} // '') eq 'written') {
 		my $seen = $chirp_announced{$sender} || 0;
@@ -423,8 +474,14 @@ sub chirp_announce {
 	my $last = $chirp_logged{$sender} || 0;
 	return if $last && $now - $last < 60;
 	$chirp_logged{$sender} = $now;
-	my $place = $rating == 1 ? 'private' : $rating == 3 ? 'dangerous' : 'public';
-	eval { &subs::log_writer(sprintf('chirp: heard %d say %s in slot %d', $sender, $place, $frame->{'slot'} // 0)) };
+	my $place = !$rating ? 'hello'
+		: $rating == 1 ? 'private' : $rating == 3 ? 'dangerous' : 'public';
+	my $names = join(',', &chirp_role_names($roles));
+	$names = 'member' unless length $names;
+	my $near = ($neighbour->{'direct_until'} // 0) > ($neighbour->{'heard_at'} // 0)
+		? 'near' : 'relayed';
+	eval { &subs::log_writer(sprintf('chirp: heard %d (%s, %s) say %s in slot %d',
+		$sender, $names, $near, $place, $frame->{'slot'} // 0)) };
 	return;
 }
 

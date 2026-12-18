@@ -35,7 +35,24 @@ our $CHIRP_TTL = 4;
 our $CHIRP_LEASE_MS = 15000;
 
 our %CHIRP_FLAG = (reply => 1, relay => 2, ack => 4, relayed => 8);
-our %CHIRP_TYPE = (presence => 1, time => 2, ack => 3, state => 4, fragment => 5);
+our %CHIRP_TYPE = (
+	presence => 1, time => 2, ack => 3, state => 4, fragment => 5,
+	hello => 6, offer => 7, claim => 8, message => 9,
+);
+# What a member can be. A role is a capability a peer may rely on: a machine
+# that says `ivr` can take a call, one that says `homebase` can host a device
+# whose own homebase is away. The mask travels in a hello payload, so a
+# receiver with no roster still knows what the sender is willing to do.
+our %CHIRP_ROLE = (
+	homebase => 0x0001, ivr => 0x0002, relay => 0x0004,
+	speaker => 0x0008, microphone => 0x0010, display => 0x0020,
+	watch => 0x0040, phone => 0x0080, computer => 0x0100,
+	server => 0x0200, controller => 0x0400,
+);
+our %CHIRP_STATE = (
+	none => 0, needs_homebase => 1, has_homebase => 2, leaving => 3,
+);
+our $CHIRP_NEIGHBOUR_MS = 15000;
 
 sub chirp_slot_ms { return $CHIRP_SLOT_MS; }
 
@@ -50,6 +67,33 @@ sub chirp_flag_mask {
 sub chirp_type_id {
 	my ($name) = @_;
 	return $CHIRP_TYPE{lc($name // '')} // 0;
+}
+
+sub chirp_role_mask {
+	my $mask = 0;
+	foreach my $name (@_) {
+		$mask |= $CHIRP_ROLE{lc($name // '')} // 0;
+	}
+	return $mask;
+}
+
+sub chirp_role_names {
+	my ($mask) = @_;
+	$mask = 0 unless defined $mask && $mask =~ /^\d+$/;
+	return grep { $mask & $CHIRP_ROLE{$_} }
+		sort { $CHIRP_ROLE{$a} <=> $CHIRP_ROLE{$b} } keys %CHIRP_ROLE;
+}
+
+sub chirp_state_id {
+	my ($name) = @_;
+	return $CHIRP_STATE{lc($name // '')} // 0;
+}
+
+sub chirp_state_name {
+	my ($id) = @_;
+	$id = 0 unless defined $id && $id =~ /^\d+$/;
+	my ($name) = grep { $CHIRP_STATE{$_} == $id } keys %CHIRP_STATE;
+	return $name // 'none';
 }
 
 # The low 16 bits of the house slot counter. The frame keeps only these bits;
@@ -563,11 +607,116 @@ sub chirp_lease_clear {
 	return unlink($path) ? 1 : 0;
 }
 
+# ---- payload codecs -------------------------------------------------------
+# Each type has a fixed prefix, and a reader that knows only the older prefix
+# ignores the tail. A hello is three bytes, so a presence with its roles still
+# fits the burst inside one two-second slot.
+sub chirp_hello_payload {
+	my ($args) = @_;
+	$args ||= {};
+	my $roles = $args->{'roles'};
+	$roles = &chirp_role_mask(@{ $args->{'role_names'} })
+		if ref $args->{'role_names'} eq 'ARRAY';
+	$roles = 0 unless defined $roles && $roles =~ /^\d+$/;
+	my $state = $args->{'state'};
+	$state = &chirp_state_id($state) unless defined $state && $state =~ /^\d+$/;
+	$state = 0 unless defined $state;
+	return pack('n C', $roles & 0xFFFF, $state & 0xFF);
+}
+
+sub chirp_hello_read {
+	my ($payload) = @_;
+	return undef unless defined $payload && length($payload) >= 3;
+	my ($roles, $state) = unpack('n C', substr($payload, 0, 3));
+	return { roles => $roles, state => $state };
+}
+
+sub chirp_offer_payload {
+	my ($role, $lease_slots) = @_;
+	my $mask = defined $role && $role =~ /^\d+$/ ? $role : &chirp_role_mask($role);
+	my $lease = $lease_slots // 8;
+	$lease = 8 unless $lease =~ /^\d+$/ && $lease <= 255;
+	return pack('n C', $mask & 0xFFFF, $lease & 0xFF);
+}
+
+sub chirp_offer_read {
+	my ($payload) = @_;
+	return undef unless defined $payload && length($payload) >= 3;
+	my ($role, $lease) = unpack('n C', substr($payload, 0, 3));
+	return { role => $role, lease_slots => $lease };
+}
+
+sub chirp_claim_payload {
+	my ($role) = @_;
+	my $mask = defined $role && $role =~ /^\d+$/ ? $role : &chirp_role_mask($role);
+	return pack('n', $mask & 0xFFFF);
+}
+
+sub chirp_claim_read {
+	my ($payload) = @_;
+	return undef unless defined $payload && length($payload) >= 2;
+	return { role => unpack('n', substr($payload, 0, 2)) };
+}
+
+sub chirp_ack_payload {
+	my ($code, $seq) = @_;
+	$code = 0 unless defined $code && $code =~ /^\d+$/;
+	$seq = 0 unless defined $seq && $seq =~ /^\d+$/;
+	return pack('C n', $code & 0xFF, $seq & 0xFFFF);
+}
+
+sub chirp_ack_read {
+	my ($payload) = @_;
+	return undef unless defined $payload && length($payload) >= 3;
+	my ($code, $seq) = unpack('C n', substr($payload, 0, 3));
+	return { code => $code, seq => $seq };
+}
+
+sub chirp_fragment_payload {
+	my ($args) = @_;
+	$args ||= {};
+	my $chunk = $args->{'chunk'} // '';
+	$chunk = substr($chunk, 0, $CHIRP_MAX_PAYLOAD - 3);
+	my $id = $args->{'id'} // 0;
+	my $index = $args->{'index'} // 0;
+	my $total = $args->{'total'} // 1;
+	return pack('C C C', $id & 0xFF, $index & 0xFF, $total & 0xFF) . $chunk;
+}
+
+sub chirp_fragment_read {
+	my ($payload) = @_;
+	return undef unless defined $payload && length($payload) >= 3;
+	my ($id, $index, $total) = unpack('C C C', substr($payload, 0, 3));
+	return { id => $id, index => $index, total => $total, chunk => substr($payload, 3) };
+}
+
+sub chirp_message_payload {
+	my ($kind, $body) = @_;
+	$kind = 0 unless defined $kind && $kind =~ /^\d+$/;
+	$body = $body // '';
+	$body = substr($body, 0, $CHIRP_MAX_PAYLOAD - 1);
+	return pack('C', $kind & 0xFF) . $body;
+}
+
+sub chirp_message_read {
+	my ($payload) = @_;
+	return undef unless defined $payload && length($payload) >= 1;
+	return { kind => ord(substr($payload, 0, 1)), body => substr($payload, 1) };
+}
+
 sub chirp_presence_payload {
-	my ($rating, $confidence) = @_;
+	my ($rating, $confidence, $hello) = @_;
 	$rating = 2 unless defined $rating && $rating =~ /^[123]$/;
 	$confidence = 0 unless defined $confidence && $confidence =~ /^\d+$/;
-	return pack('C C', $rating, $confidence & 255);
+	$hello = &chirp_hello_payload($hello) if ref $hello eq 'HASH';
+	$hello = '' unless defined $hello;
+	return pack('C C', $rating, $confidence & 255) . $hello;
+}
+
+sub chirp_presence_hello {
+	my ($payload) = @_;
+	return undef unless defined $payload && length($payload) >= 5;
+	return &chirp_hello_read(substr($payload, 2, 3));
 }
 
 sub chirp_presence_rating {
@@ -596,6 +745,169 @@ sub chirp_lease_from_frame {
 		heard_at  => $now_ms,
 		until     => $now_ms + $ttl_ms,
 	};
+}
+
+# ---- neighbours -----------------------------------------------------------
+# Every frame that verifies is evidence of a House member within earshot, so the
+# listener keeps one row per sender for a short lease. The place lease above is
+# about privacy; this table is about presence and what the peer can do. A direct
+# frame refreshes the proximity lease; a relayed frame proves membership but not
+# distance, so it refreshes only the heard lease and never makes a machine look
+# near. Only a frame whose origin tag verifies with this house's key reaches the
+# table, so a stranger's phone cannot appear in it at all.
+sub chirp_neighbour_path {
+	my $env = $ENV{'JAWNOS_CHIRP_NEIGHBOURS'};
+	return $env if defined $env && length $env;
+	my $path = eval { &home('~/.president/chirp_neighbours.json') } || '';
+	return $path;
+}
+
+sub chirp_neighbour_read {
+	my ($path) = @_;
+	$path = &chirp_neighbour_path() unless defined $path && length $path;
+	return {} unless length $path && -e $path;
+	my $json = eval { read_file($path) };
+	return {} unless defined $json && length $json;
+	my $table = eval { decode_json($json) };
+	return {} unless ref $table eq 'HASH';
+	return { map { $_ => $table->{$_} }
+		grep { ref $table->{$_} eq 'HASH' && ($table->{$_}{'origin'} // '') =~ /^\d+$/ }
+		keys %{$table} };
+}
+
+sub chirp_neighbour_write {
+	my ($table, $path) = @_;
+	return 0 unless ref $table eq 'HASH';
+	$path = &chirp_neighbour_path() unless defined $path && length $path;
+	return 0 unless length $path;
+	my $dir = dirname($path);
+	eval { make_path($dir) } unless -d $dir;
+	my $tmp = $path . '.tmp.' . $$;
+	my $json = eval { encode_json($table) };
+	return 0 unless defined $json && length $json;
+	my $ok = eval {
+		write_file($tmp, $json);
+		chmod 0600, $tmp;
+		rename $tmp, $path;
+		1;
+	};
+	unlink $tmp unless $ok;
+	return $ok ? 1 : 0;
+}
+
+# The row a verified frame would write. The caller has already routed it; this
+# verifies again so the helper is safe on its own (a test or a future transport
+# can hand it bytes from anywhere). `direct` is about this hop, not the origin:
+# a relayed frame is a member but not evidence that its origin is in the room.
+sub chirp_neighbour_from_frame {
+	my ($frame, $args) = @_;
+	$args ||= {};
+	return undef unless ref $frame eq 'HASH';
+	return undef unless &chirp_frame_verify($args->{'key'}, $frame);
+	my $payload = $frame->{'payload'} // '';
+	my $type = $frame->{'type'} // 0;
+	my ($roles, $state, $lease_slots) = (0, 0, 0);
+	if ($type == ($CHIRP_TYPE{'presence'} // 0)) {
+		my $hello = &chirp_presence_hello($payload);
+		($roles, $state) = @{$hello}{qw(roles state)} if $hello;
+	}
+	elsif ($type == ($CHIRP_TYPE{'hello'} // 0)) {
+		my $hello = &chirp_hello_read($payload);
+		($roles, $state) = @{$hello}{qw(roles state)} if $hello;
+	}
+	elsif ($type == ($CHIRP_TYPE{'offer'} // 0)) {
+		my $offer = &chirp_offer_read($payload);
+		($roles, $lease_slots) = @{$offer}{qw(role lease_slots)} if $offer;
+	}
+	elsif ($type == ($CHIRP_TYPE{'claim'} // 0)) {
+		my $claim = &chirp_claim_read($payload);
+		$roles = $claim->{'role'} if $claim;
+	}
+	my $now_ms = $args->{'now_ms'};
+	$now_ms = int(Time::HiRes::time() * 1000) unless defined $now_ms && $now_ms =~ /^\d+$/;
+	my $lease_ms = $args->{'lease_ms'};
+	$lease_ms = $CHIRP_NEIGHBOUR_MS unless defined $lease_ms && $lease_ms =~ /^\d+$/;
+	$lease_ms = $lease_slots * $CHIRP_SLOT_MS if $lease_slots;
+	my $relayed = (($frame->{'flags'} // 0) & $CHIRP_FLAG{'relayed'}) ? 1 : 0;
+	return {
+		origin       => $frame->{'origin'} // 0,
+		name         => $args->{'name'} // '',
+		roles        => $roles,
+		state        => $state,
+		slot         => $frame->{'slot'} // 0,
+		heard_at     => $now_ms,
+		until        => $now_ms + $lease_ms,
+		direct_until => $relayed ? 0 : $now_ms + $lease_ms,
+		relayed      => $relayed,
+		quality      => $args->{'quality'} // 0,
+	};
+}
+
+sub chirp_neighbour_offer {
+	my ($entry, $path, $now_ms) = @_;
+	return '' unless ref $entry eq 'HASH'
+		&& defined $entry->{'origin'} && $entry->{'origin'} =~ /^\d+$/;
+	$path = &chirp_neighbour_path() unless defined $path && length $path;
+	$now_ms = int(Time::HiRes::time() * 1000) unless defined $now_ms && $now_ms =~ /^\d+$/;
+	return '' unless ($entry->{'until'} // 0) > $now_ms;
+	my $table = &chirp_neighbour_read($path);
+	my $old = $table->{$entry->{'origin'}};
+	my %merged = $old ? %{$old} : ();
+	for my $key (keys %{$entry}) {
+		next if $key eq 'direct_until' || $key eq 'until';
+		$merged{$key} = $entry->{$key};
+	}
+	for my $key (qw(until direct_until)) {
+		my $new = $entry->{$key} // 0;
+		$merged{$key} = $new if $new > ($merged{$key} // 0);
+	}
+	$merged{'heard_at'} = $now_ms;
+	$merged{'near'} = ($merged{'direct_until'} // 0) > $now_ms ? 1 : 0;
+	$table->{$entry->{'origin'}} = \%merged;
+	for my $origin (keys %{$table}) {
+		delete $table->{$origin} if ($table->{$origin}{'until'} // 0) <= $now_ms;
+	}
+	return &chirp_neighbour_write($table, $path) ? 'written' : '';
+}
+
+# The live rows, newest first. `direct` filters to the ones heard on this hop,
+# which is the only evidence of closeness: a relayed row keeps the membership
+# and the roles but not the distance.
+sub chirp_neighbours {
+	my ($path, $now_ms, $args) = @_;
+	$args ||= {};
+	$path = &chirp_neighbour_path() unless defined $path && length $path;
+	$now_ms = int(Time::HiRes::time() * 1000) unless defined $now_ms && $now_ms =~ /^\d+$/;
+	my $table = &chirp_neighbour_read($path);
+	my @live = grep { ($_->{'until'} // 0) > $now_ms } values %{$table};
+	@live = grep { ($_->{'direct_until'} // 0) > $now_ms } @live if $args->{'direct'};
+	return [ sort {
+		($b->{'near'} // 0) <=> ($a->{'near'} // 0)
+			|| ($b->{'direct_until'} // 0) <=> ($a->{'direct_until'} // 0)
+			|| ($b->{'heard_at'} // 0) <=> ($a->{'heard_at'} // 0)
+			|| ($b->{'quality'} // 0) <=> ($a->{'quality'} // 0)
+	} @live ];
+}
+
+# The nearest direct member that offers every bit in `$role`: the phone asking
+# for `ivr`, a device asking for `homebase`. Undef when nobody near has it.
+sub chirp_neighbour_pick {
+	my ($role, $path, $now_ms, $args) = @_;
+	$args ||= {};
+	my $mask = defined $role && $role =~ /^\d+$/ ? $role : &chirp_role_mask($role);
+	return undef unless $mask;
+	my $live = &chirp_neighbours($path, $now_ms, { %{$args}, direct => 1 });
+	foreach my $entry (@{$live}) {
+		return $entry if (($entry->{'roles'} // 0) & $mask) == $mask;
+	}
+	return undef;
+}
+
+sub chirp_neighbour_clear {
+	my ($path) = @_;
+	$path = &chirp_neighbour_path() unless defined $path && length $path;
+	return 0 unless length $path;
+	return unlink($path) ? 1 : 0;
 }
 
 1;

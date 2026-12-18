@@ -29,6 +29,8 @@ is($ultra->{'gap_ms'}, 8, 'the gap is eight milliseconds');
 is($ultra->{'rate'}, 48000, 'the ultrasonic rate is 48 kHz');
 
 my $key = 'chirp-audio-key';
+local $ENV{'JAWNOS_CHIRP_NEIGHBOURS'} = "$dir/neighbours.json";
+my $neighbour_path = "$dir/neighbours.json";
 my $presence = subs::chirp_frame_new({
 	key => $key, type => subs::chirp_type_id('presence'),
 	origin => 0x3333, destination => 0, seq => 7, slot => 1234,
@@ -127,6 +129,8 @@ is($routed->{'action'}, 'deliver', 'a scanned presence frame is delivered');
 is($routed->{'lease_state'}, 'written', 'the listener writes the place lease');
 is(subs::chirp_lease_rating($now, $lease_path), 1, 'the leased place is private');
 is($routed->{'lease'}->{'sender'}, 0x3333, 'the lease names the chirping device');
+is($routed->{'neighbour_state'}, 'written', 'the listener writes the neighbour row');
+is(scalar @{ subs::chirp_neighbours($neighbour_path, $now) }, 1, 'the member is in the neighbour table');
 my $duplicate = subs::chirp_listen_bytes($router, $scan->{'bytes'}, {
 	now_slot => 1234, now_ms => $now, path => $lease_path,
 });
@@ -184,6 +188,9 @@ my $foreign = subs::chirp_listen_bytes(subs::chirp_router_new({ me => 0x1111, ke
 is($foreign->{'error'}, 'origin_mac', 'a foreign presence frame fails the origin tag');
 ok(!defined $foreign->{'lease'}, 'a foreign presence frame reports no lease');
 ok(!subs::chirp_lease_read($lease_path, $now), 'a foreign presence frame writes no lease file');
+my $after = subs::chirp_neighbours($neighbour_path, $now);
+ok(!scalar(grep { ($_->{'origin'} // 0) == 0x7777 } @{$after}),
+	'a foreign frame adds no neighbour row');
 
 my $foreign_time = subs::chirp_frame_new({
 	key => $foreign_key, type => subs::chirp_type_id('time'),
