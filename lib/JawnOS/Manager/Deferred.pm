@@ -41,15 +41,15 @@ our %FILE_PACKAGE = (
 );
 
 # file => PURPOSES that load it eagerly at boot. AddressDirectory is eager
-# on the websocket pool because Domain/House probes it with
-# `defined &AddressDirectory::relay_presence` on the peer-relay path that
-# pool serves; a probe cannot trigger AUTOLOAD, so gating it there would
+# on the peer and websocket pools because Domain/House probes it with
+# `defined &AddressDirectory::relay_presence` on the peer-relay path those
+# pools serve; a probe cannot trigger AUTOLOAD, so gating it there would
 # silently drop relay presence. webauthn is eager on the locker pool
 # because that is the ticket/auth desk.
 our %EAGER_PURPOSE = (
 	'./perl/help.pl'             => { 'main' => 1 },
 	'./perl/crew.pl'             => { 'main' => 1 },
-	'./perl/AddressDirectory.pl' => { 'main' => 1, 'websocket' => 1 },
+	'./perl/AddressDirectory.pl' => { 'main' => 1, 'websocket' => 1, 'peer' => 1 },
 	'./perl/tls.pl'              => { 'main' => 1 },
 	'./perl/webauthn.pl'         => { 'main' => 1, 'locker' => 1 },
 	'./perl/tunnel.pl'           => { 'main' => 1 },

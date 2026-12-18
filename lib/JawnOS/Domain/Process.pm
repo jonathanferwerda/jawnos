@@ -60,6 +60,7 @@ our %WARRANTY = (
 	'Dev Main Server'                => 'forever',
 	'Pro Locker Server'              => 'forever',
 	'Pro WS Server'                  => 'forever',
+	'Pro Peer Server'                => 'forever',
 	'Pro Main Server'                => 'forever',
 	'Pro Alarm Server'               => 'forever',
 	# Holds the Bluetooth SCO link for as long as a call lasts; a caller waiting

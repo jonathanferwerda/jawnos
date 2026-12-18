@@ -354,7 +354,12 @@ like($president, qr/JawnOS::Platform::Ports::port_for\('peer', base => \$port\)/
 like($president, qr/\$ENV\{PORT_PEER\} = \$peer_port/, 'and exports it for the advertisement');
 like($president, qr/peer-fullchain\.pem.*peer-privkey\.pem/s, 'the peer listener uses the house-CA leaf');
 like($president, qr/jobs::job_cloud_sync_sweep/, 'the tree starts the CloudSync sweeper beside the Minion worker');
-like($president, qr/push \@ws_listeners, 'https:\/\/\*:' \. \$peer_port/, 'the socket server carries the peer listener');
+like($president, qr/'https:\/\/\*:' \. \$peer_port \. \$peer_certs \],\s*purpose => 'peer', name => 'Pro Peer Server'/s,
+	'the peer listener has its own server');
+like($president, qr/purpose => 'peer', name => 'Pro Peer Server', single => 1/,
+	'kept in one process for the tunnel hub');
+unlike($president, qr/push \@ws_listeners, 'https:\/\/\*:' \. \$peer_port/,
+	'the page WebSocket worker no longer carries the peer listener');
 
 my $network = read_file("$root/lib/JawnOS/Domain/Network.pm");
 like($network, qr/'peer=' \. \$ENV\{PORT_PEER\}/, 'mDNS advertises the peer port');

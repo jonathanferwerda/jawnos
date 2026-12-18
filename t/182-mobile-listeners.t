@@ -40,7 +40,7 @@ like($src, qr/&server_process\('\.\/perl\/Manager\.pl', \[[^\]]*\],\s*purpose =>
 
 my $rest = $src;
 $rest =~ s/if \(\$device ne 'mobile'\) \{.*?\n\t\t\}\n//s;
-for my $keep ('Pro Locker Server', 'Pro WS Server', 'Pro Main Server', 'Pro Alarm Server', 'Watch Server') {
+for my $keep ('Pro Locker Server', 'Pro WS Server', 'Pro Peer Server', 'Pro Main Server', 'Pro Alarm Server', 'Watch Server') {
 	like($rest, qr/name => '\Q$keep\E'/, "$keep still starts on a phone");
 }
 

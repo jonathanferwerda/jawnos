@@ -27,6 +27,8 @@ for my $file (keys %JawnOS::Manager::Deferred::FILE_PACKAGE, './perl/jundergroun
 }
 ok(JawnOS::Manager::Deferred::eager_for('./perl/AddressDirectory.pl', 'websocket'),
 	'AddressDirectory is eager on websocket (the defined-& relay probe lives there)');
+ok(JawnOS::Manager::Deferred::eager_for('./perl/AddressDirectory.pl', 'peer'),
+	'AddressDirectory is eager on the peer server too');
 ok(!JawnOS::Manager::Deferred::eager_for('./perl/help.pl', 'websocket'), 'help is deferred on websocket');
 ok(!JawnOS::Manager::Deferred::eager_for('./perl/crew.pl', 'alarm'), 'crew is deferred on alarm');
 ok(JawnOS::Manager::Deferred::eager_for('./perl/webauthn.pl', 'locker'), 'webauthn is eager on locker');

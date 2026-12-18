@@ -372,8 +372,10 @@ sub worker_pool_options {
 
 # One place that starts an HTTP server, so portable mode can choose a
 # single-process Daemon instead of Prefork without repeating the decision at
-# every listener. Native behaviour is unchanged: the same prefork_tune, the
-# same worker count, the same autoscale.
+# every listener, and `single => 1` asks for that same Daemon on a native box:
+# the peer listener runs in one process because the tunnel hub keeps its
+# listener map there. Native pools keep the same prefork_tune, worker count and
+# autoscale as before.
 sub run_server {
 	my ($app, $listeners, %opt) = @_;
 	$ENV{'PURPOSE'} = $opt{'purpose'} if defined $opt{'purpose'};
@@ -386,7 +388,7 @@ sub run_server {
 	my $max = $opt{'autoscale_max'} || $min;
 	$ENV{'JAWNOS_WORKER_POOL'} = $pool;
 	$ENV{'JAWNOS_WORKER_AUTOSCALE'} = 0;
-	if (JawnOS::Platform::portable()) {
+	if (JawnOS::Platform::portable() || $opt{'single'}) {
 		my $daemon = Mojo::Server::Daemon->new(listen => $listeners);
 		$daemon->load_app($app);
 		$daemon->run;
@@ -773,14 +775,23 @@ sub manager_starter() {
 
 		print "Starting Pro WS Server on port " . $ws_port . "\n";
 		my @ws_listeners = ( 'https://*:' . $ws_port . $device_certs, 'http://127.0.0.1:' . $ws_plain_port );
-		# The peer listener lives on the socket server in production: it is
-		# the worker that already holds long-lived connections, and the same
-		# app answers the peer routes there.
-		push @ws_listeners, 'https://*:' . $peer_port . $peer_certs if $peer_certs ne '';
 		&server_process('./perl/Manager.pl', \@ws_listeners,
 			purpose => 'websocket', name => 'Pro WS Server',
 			&worker_pool_options('websocket'), keep_alive => 1);
 		$log->info('after ws server');
+
+		# The peer listener carries the house-CA leaf and answers the signed peer
+		# HTTP and WebSocket rail. It runs as one process of its own (single => 1):
+		# the tunnel hub keeps its listening map in process memory, so the peer
+		# sockets must share one worker, and keeping them off the page WebSocket
+		# worker stops peer sync traffic from bloating the worker that holds every
+		# page socket.
+		if ($peer_certs ne '') {
+			print "Starting Pro Peer Server on port " . $peer_port . "\n";
+			&server_process('./perl/Manager.pl', [ 'https://*:' . $peer_port . $peer_certs ],
+				purpose => 'peer', name => 'Pro Peer Server', single => 1);
+			$log->info('after peer server');
+		}
 
 		print "Starting Pro Prefork Main Server on port " . $port . "\n";
 		# A handheld runs this whole tree in a few hundred MB that Android's

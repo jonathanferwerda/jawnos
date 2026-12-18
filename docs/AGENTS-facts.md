@@ -64,7 +64,9 @@ planner can read the question, with a 30-day review date; a person still approve
 **Peers have two TLS listeners.** The main port keeps the public wildcard (a browser by name
 must not be asked to trust a private CA); the peer listener on **main port + 6** carries a leaf from
 the house CA (`scripts/house_ca.pl`), with every IP and name that machine may be dialled by in its
-SAN. Enrolled machines trust `server/house-ca.pem`; `subs::peer_secure_url` rewrites a peer URL to
+SAN. The peer listener runs in its own one-process `Pro Peer Server` (`purpose => 'peer'`, `single => 1`)
+so signed peer traffic stays off the page WebSocket worker and the tunnel hub keeps its listener map
+in one process. Enrolled machines trust `server/house-ca.pem`; `subs::peer_secure_url` rewrites a peer URL to
 that listener only when the peer answers there (a five-minute TCP probe) and otherwise leaves the
 old `insecure` rail, which the signed requests still authenticate. The repo root is the certificate
 root: `server/fullchain.pem` + `privkey.pem` (public), `server/peer-fullchain.pem` +
