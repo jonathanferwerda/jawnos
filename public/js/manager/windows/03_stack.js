@@ -16,8 +16,14 @@ function jawnosWindowStackTune(name, fallback) {
 	return (typeof jawnosWindowTune == 'function') ? jawnosWindowTune(name, fallback) : fallback;
 }
 
+// A phone's delayed restore (01_storage's settle) must stand down once the person
+// has taken the deck: the saved z and sizes are the picture from before the
+// reload, and putting them back over a walk, drag or close flashes the stack.
+var windowPhoneDeskTaken = false;
+
 function windowStacker(app, raise, motion) {
 	if (!windowPhoneChecker()) { return; }
+	if (app) { windowPhoneDeskTaken = true; }
 	var visible = $('.wind').filter(':visible');
 	if (visible.length == 0) { return; }
 	// The boxes before the walk, so the windows this re-cascade moves can travel
@@ -415,6 +421,7 @@ function jawnAppWindowsCloseAll(app) {
 // effects level; with it off (or reduced motion) nothing is delayed and the
 // window goes at once, exactly as before.
 function closeWindow(timestamp, done) {
+	if (windowPhoneChecker()) { windowPhoneDeskTaken = true; }
 	var win = $('#window_' + timestamp);
 	// a close already playing owns this window: a second request must not tear
 	// it down twice, so it waits for the first one to finish
@@ -1013,7 +1020,10 @@ function jawnosWindowVisualSet(win, paused) {
 function jawnosWindowVisualWake(win) {
 	if (!win) { return; }
 	jawnosWindowVisualSet(win, false);
-	setTimeout(jawnosWindowVisibilitySweep, 350);
+	// Let the raise motion land before judging which windows are covered: the
+	// travel runs for 320-384ms, and a sweep in the middle of it pauses and
+	// repaints the very windows the person is watching.
+	setTimeout(jawnosWindowVisibilitySweep, 700);
 }
 
 function jawnosWindowVisibilitySweep() {

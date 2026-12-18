@@ -312,6 +312,10 @@ function windowRetriever(saved) {
 			}
 		});
 		setTimeout(function() {
+			// A walk, drag or close since the restore is the person taking the deck.
+			// The saved z and sizes are the pre-reload picture; putting them back now
+			// would flash the stack over the arrangement the person just made.
+			if (typeof windowPhoneDeskTaken != 'undefined' && windowPhoneDeskTaken) { return; }
 			$.each(saved, function(key, s) {
 				var w = s.terminal_id ? $('.wind[data-terminal-id="' + s.terminal_id + '"]')
 					: s.window_id ? $('.wind[data-window-id="' + s.window_id + '"]')
@@ -323,7 +327,7 @@ function windowRetriever(saved) {
 				// pixel measurement the page zoom would stretch past the screen
 				if (s.w) { w.css('width', '100%'); }
 			});
-			if (typeof windowStacker == 'function') { windowStacker(undefined, undefined, false); }
+			if (typeof windowStacker == 'function') { windowStacker(undefined, undefined, true); }
 		}, 1500);
 	}
 }

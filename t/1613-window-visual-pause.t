@@ -35,6 +35,7 @@ like($js, qr/jawnos:window-visibility/, 'the app is told when its window is hidd
 like($js, qr/function jawnosWindowVisualWake\(/, 'bringing a window forward restores it before the next paint');
 like($js, qr/jawnosWindowVisualWake\(target\)/, 'the window stacker wakes the target it raises');
 like($js, qr/setInterval\(jawnosWindowVisibilitySweep, 1000\)/, 'a slow sweep catches a cover that does not move the stack');
+like($js, qr/setTimeout\(jawnosWindowVisibilitySweep, 700\)/, 'the wake sweep waits for the raise travel to land');
 like($js, qr/visibilitychange/, 'a hidden page pauses every window');
 like($js, qr/\.pause\(\)/, 'a playing video or audio clip is paused with the content');
 

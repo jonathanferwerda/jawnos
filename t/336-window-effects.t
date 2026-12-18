@@ -5,10 +5,12 @@
 #            top edge when the clothesline snaps a window, a kick on the pin,
 #            the travel of a window from its old place to its new one - a tiled
 #            press walking to the foot of its pile, the windows left behind
-#            closing a gap, and a phone's pile walk - and the shuffle of a free
-#            one when a press brings it forward, and a close that fades,
-#            crumbles or bursts before the teardown - with one per-device level
-#            (off, light, medium, maximum) setting their amplitude.
+#            closing a gap on a close or a drag out, and a phone's pile walk and
+#            first restore cascade (which stands down once the person takes the
+#            deck) - and the shuffle of a free one when a press brings it
+#            forward, and a close that fades, crumbles or bursts before the
+#            teardown - with one per-device level (off, light, medium, maximum)
+#            setting their amplitude.
 
 use strict;
 use warnings;
@@ -109,6 +111,8 @@ like($index, qr/function windowTiledBump\(win\) \{.*?var before = \[\];.*?window
 	'the pile measures its boxes before the walk and travels after it');
 like($index, qr/function windowTiledCloseSlot\(win\) \{.*?var before = \[\];.*?windowTiledRect\(this\).*?windowTiledStepUp\(slot, stack\).*?jawnosWindowPileTravel\(before\)/s,
 	'a close measures the pile before it steps up and travels the gap shut');
+like($index, qr/function windowTiledLeave\(win, float\) \{.*?var before = \[\];.*?windowTiledRect\(this\).*?windowTiledStepUp\(slot, stack\).*?jawnosWindowPileTravel\(before\)/s,
+	'a drag out of the pile measures the gap before it steps up and travels it shut');
 like($index, qr/function windowTiledPress\(win\) \{.*?jawnosWindowRaiseMotion\(\$\(win\)\)/s,
 	'a free or pinned window still gets the in-place shuffle');
 like($css, qr/\.wind\.jawnos_effect_travel \{[^}]*animation: jawnos_window_travel calc\([^)]*var\(--je-time\)/s,
@@ -116,6 +120,7 @@ like($css, qr/\.wind\.jawnos_effect_travel \{[^}]*animation: jawnos_window_trave
 like($css, qr/\@keyframes jawnos_window_travel \{[\s\S]*?var\(--je-raise-x[\s\S]*?var\(--je-raise-y[\s\S]*?var\(--je-raise-sx/s,
 	'and starts at the old box before carrying the window home');
 like($effects, qr/jawnos_effect_travel/, 'the travel is cleaned up with the other one-shots');
+like($effects, qr/var ceiling = \(name === 'travel'\) \? 450 : 900;/, 'the pile travel gives its layers back as soon as it lands');
 like($stack, qr/if \(typeof windowTiledPress === 'function'\) \{ windowTiledPress\(clicked\); return; \}[\s\S]{0,140}jawnosWindowRaiseMotion\(clicked\)/,
 	'a press walks a tiled pile and keeps the shuffle fallback');
 like($stack, qr/jawnosWindowRaiseMotion\(win\)[\s\S]{0,80}topLevelNow\(win\)/,
@@ -126,10 +131,18 @@ like($stack, qr/function windowStacker\(app, raise, motion\)/,
 	'the phone walk takes a motion flag');
 like($stack, qr/function windowStacker\(app, raise, motion\) \{.*?var before = \[\];.*?windowTiledRect\(this\).*?jawnosWindowPileTravel\(before\)/s,
 	'and travels the re-parked cascade from the boxes it stood in');
-like($storage, qr/windowStacker\(undefined, undefined, false\)/,
-	'a restore lays the phone pile without the travel');
+like($storage, qr/windowStacker\(undefined, undefined, true\)/,
+	'a restore travels the first phone cascade too');
 like($fit, qr/windowStacker\(win\.attr\('app'\), true, false\)/,
 	'a drag end re-parks the phone pile without a second travel');
+like($stack, qr/var windowPhoneDeskTaken = false;/,
+	'the phone remembers the person has taken the deck');
+like($stack, qr/if \(app\) \{ windowPhoneDeskTaken = true; \}/,
+	'a walk takes it');
+like($stack, qr/function closeWindow\(timestamp, done\) \{[\s\S]{0,400}windowPhoneDeskTaken = true/,
+	'and a close takes it');
+like($storage, qr/if \(typeof windowPhoneDeskTaken != 'undefined' && windowPhoneDeskTaken\) \{ return; \}/,
+	'the delayed restore stands down once it is taken');
 like($fit, qr/function windowRestore\(.*?jawnosWindowEffect\(win, 'in'\)/s, 'restore bounces in');
 like($fit, qr/function windowMinimizer.*?jawnosWindowMinimizeOut\(win\)/s, 'minimize bounces out');
 like($fit, qr/function windowRestorer.*?jawnosWindowRestoreIn\(win\)/s, 'the tile toggle bounces in');

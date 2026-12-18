@@ -3,11 +3,11 @@
 // size, a minimizing or returning window bounces, a window whose top was snapped
 // up to the clothesline settles down from that edge, a pinned one gives a small
 // kick, a press that brings a back window forward shuffles a free one up out of
-// the pile or walks a tiled or phone pile to its new order, and a close lets the
-// windows behind travel into the gap. Every motion is a transform on .wind (see
-// manager.css), so layout, the saved geometry and the drag maths never see it.
-// One Misc level - off, light, medium or maximum - sets the amplitude of the
-// whole set.
+// the pile or walks a tiled or phone pile to its new order, and a close or a drag
+// out of the pile lets the windows behind travel into the gap. Every motion is a
+// transform on .wind (see manager.css), so layout, the saved geometry and the
+// drag maths never see it. One Misc level - off, light, medium or maximum - sets
+// the amplitude of the whole set.
 
 function jawnosWindowEffectsLevel() {
 	var raw = '';
@@ -133,10 +133,14 @@ function jawnosWindowEffect(win, name) {
 	// pressing the pin twice in a row still kicks twice
 	void el.offsetWidth;
 	win.addClass('jawnos_effect_' + name);
+	// A travel can hold several windows as composited layers. Give them back as
+	// soon as the longest travel has landed (320ms * 1.2 = 384ms), not 900ms
+	// later, where dropping them all at once reads as a flash across the stack.
+	var ceiling = (name === 'travel') ? 450 : 900;
 	el.jawnosEffectTimer = setTimeout(function() {
 		el.jawnosEffectTimer = null;
 		win.removeClass('jawnos_effect_' + name);
-	}, 900);
+	}, ceiling);
 }
 
 // A press that brings a window forward from behind shuffles it up out of the

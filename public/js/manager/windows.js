@@ -1688,11 +1688,20 @@ function windowTiledLeave(win, float) {
 	var slot = windowTiledSlot(win);
 	if (slot < 0) { return; }
 	var stack = windowTiledStackId(win);
+	// Measure the pile before the window leaves it, so the windows that close the
+	// gap travel into their new slots. The leaving window keeps the place it was
+	// dropped at, so its own delta is zero and the travel leaves it still.
+	var before = [];
+	windowTileMembers().each(function() {
+		if (windowTiledStackId(this) !== stack) { return; }
+		before.push({ el: this, box: windowTiledRect(this) });
+	});
 	win.removeAttr('tile').removeAttr('stack').removeAttr('stack_at');
 	if (float) { win.attr('free', '1'); }
 	else { win.removeAttr('free'); }
 	windowTiledStepUp(slot, stack);
 	if (typeof windowSaver === 'function') { windowSaver(); }
+	if (typeof jawnosWindowPileTravel === 'function') { jawnosWindowPileTravel(before); }
 }
 
 // A window's box as its own style has it, so the ground the stack covers can be

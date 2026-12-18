@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-18
 
+- v0.1.6397 - windows: travel the drag-out and restore, and stop the phone restore flashing over a walk
 - v0.1.6396 - chirp: give the deck its microphone and the wake word its session
 - v0.1.6395 - keyboard: split the special characters into two phone-style pages
 - v0.1.6394 - music: restore the playing episode and its pause across a reload
