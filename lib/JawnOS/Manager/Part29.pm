@@ -4517,7 +4517,7 @@ sub coding_system_prompt {
 	if (scalar keys %{$project}) {
 		$system .= "\nProject: " . ($project->{'label'} || $project->{'name'} || '') . " at " . ($project->{'path'} || $folder)
 			. " (base " . ($project->{'base_ref'} || 'HEAD') . ").";
-		$system .= "\nUse this folder's scripts/where.pl and scripts/code_index.pl when they are present; they are this project's locator and semantic index."
+		$system .= "\nThis folder carries its own locators: `perl scripts/where.pl <name>` answers a named symbol, route, file or component in one line; `perl scripts/code_index.pl --query \"<the person's words>\"` ranks symbols by meaning when the name is unknown and prints the ranges to read. Ask them before grep; grep is for a literal the indexes do not know."
 			if $plain_project;
 	}
 	$system .= "\nWorking folder: $folder.";

@@ -761,6 +761,16 @@ subtest 'the run record and the emitted registry' => sub {
 	}
 };
 
+# --- the offer: a plain project is told to use its own locators --------------
+subtest 'a plain project is offered its own locators' => sub {
+	my $part = source('lib/JawnOS/Manager/Part29.pm');
+	like($part, qr/This folder carries its own locators/,
+		'the prompt names the folder as the owner of its locators');
+	like($part, qr{scripts/where\.pl <name>}, 'where.pl answers a named symbol');
+	like($part, qr{scripts/code_index\.pl --query}, "code_index.pl ranks the person's words");
+	like($part, qr/Ask them before grep/, 'and both come before grep');
+};
+
 # --- a plain project falls back instead of the house scripts -------------------
 subtest 'a plain project falls back instead of the house scripts' => sub {
 	my %settings;
