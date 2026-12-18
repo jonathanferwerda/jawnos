@@ -1,8 +1,10 @@
-# tests-for: lib/JawnOS/Domain/CapabilityLang.pm lib/JawnOS/Domain/Loader.pm perl/gb/03_engines_and_tools.pl perl/gb/09_voice_actions_house.pl perl/gb/10_voice_actions_comms.pl perl/gb/11_voice_actions_system.pl perl/gb/12_voice_actions_errand.pl perl/gb/13_voice_actions_media.pl perl/help.pl
+# tests-for: lib/JawnOS/Domain/CapabilityLang.pm lib/JawnOS/Domain/Loader.pm perl/gb/app_actions.jawncode perl/gb/app_actions_generated.pl perl/gb/03_engines_and_tools.pl perl/gb/09_voice_actions_house.pl perl/gb/10_voice_actions_comms.pl perl/gb/11_voice_actions_system.pl perl/gb/12_voice_actions_errand.pl perl/gb/13_voice_actions_media.pl perl/help.pl
 # covers:    The golden compile: every @gb::app_actions row and every
 #            @gb::guide_tools entry is emitted as jawncode, compiled, and
 #            compared with the live contract (name, effect/kind, slot/param
-#            names, and the write confirmation). This proves the language can
+#            names, and the write confirmation), including each write's
+#            verify clause: a plain spec and a per-parameter variant both
+#            survive the round trip. This proves the language can
 #            express the whole registry before it becomes the source of truth.
 
 use strict;
@@ -133,6 +135,25 @@ is_deeply($ir{'embedded_ota'}{applies}, [qw(computer server mobile)],
 	'the board firmware push runs on the manager, not the board');
 is_deeply($ir{'power_plan'}{applies}, [],
 	'a capability without an applies clause carries an empty list');
+
+# A write's read-back spec is a clause: plain, or selected by one parameter.
+my $sound_verify = $ir{'sound_set_volume'}{verify};
+is_deeply($sound_verify, {
+	do => 'volume', field => 'volume', equals => '$volume', needs => 'volume',
+	miss => 'the volume did not change',
+}, 'sound/set_volume carries its plain verify clause');
+my $music_verify = $ir{'music_transport'}{verify};
+is($music_verify->{'by'}, 'action', 'the music transport verify names its selector');
+is($music_verify->{'variants'}{'play'}{equals}, 1,
+	'play verifies the player is playing');
+is($music_verify->{'variants'}{'resume'}{miss}, 'the player did not resume',
+	'resume keeps its own miss sentence');
+is($music_verify->{'variants'}{'pause'}{equals}, 0,
+	'pause verifies the player is not playing');
+is($music_verify->{'variants'}{'stop'}{equals}, 0,
+	'stop verifies the player is not playing');
+ok(!$ir{'power_plan'}{verify}, 'a capability without a verify clause carries none');
+like($golden->{source}, qr/\(verify\n/, 'the emitted source carries the verify clause');
 
 # Every app-action row carries a speech coderef; the IR carries only its
 # presence, never the code. Guide tools have none.

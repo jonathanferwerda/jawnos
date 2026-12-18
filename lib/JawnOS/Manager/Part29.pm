@@ -2739,33 +2739,10 @@ sub app_action_pending_cancel($c, $id) {
 
 # ---- verifying a write by reading the app's own state back -----------------
 # A write route may answer ok before the browser or the volume relay has caught
-# up. These specs name the app's own read action and the field that proves the
-# write; app_action_execute runs the read after the write and reports what it
-# saw. A transport verb selects its spec by the write's "action" parameter.
-our %APP_ACTION_VERIFY = (
-	music => {
-		transport => {
-			_by => 'action',
-			play  => { do => 'now_playing', field => 'playing', equals => 1,
-				miss => 'the player did not start' },
-			# Resume is its own transport verb (the server's intent names it,
-			# not play), so the map needs its own proof: the same field, the
-			# same expected state, its own miss sentence.
-			resume => { do => 'now_playing', field => 'playing', equals => 1,
-				miss => 'the player did not resume' },
-			pause => { do => 'now_playing', field => 'playing', equals => 0,
-				miss => 'the player is still playing' },
-			stop  => { do => 'now_playing', field => 'playing', equals => 0,
-				miss => 'the player is still playing' },
-		},
-	},
-	sound => {
-		# A delta has no fixed expected level, so only an absolute volume is
-		# proved; _needs makes a delta-only write skip the read-back.
-		set_volume => { do => 'volume', field => 'volume', equals => '$volume',
-			_needs => 'volume', miss => 'the volume did not change' },
-	},
-);
+# up. Each registry row's jawncode `verify` clause names the app's own read
+# action and the field that proves the write; app_action_execute runs the read
+# after the write and reports what it saw. A transport verb selects its spec by
+# the write's "action" parameter (the clause's `by` and `variant` forms).
 
 # Substitute $name placeholders from the write's own parameters. A name the
 # write did not carry means there is nothing to prove, so the caller skips.
@@ -2834,34 +2811,50 @@ our $APP_EXPECT_MATCH = sub($spec, $data, $params = undef) {
 	return 1;
 };
 
-# The built-in spec for an app/do, or undef when this write has no read-back.
-our $APP_VERIFY_SPEC = sub($app, $do, $params) {
+# The registry row's verify spec, or undef when this write has no read-back.
+# The first argument may be the registry entry itself (app_action_execute
+# passes it) or an app name, in which case the entry is looked up by app/do.
+our $APP_VERIFY_SPEC = sub($target, $arg2 = undef, $arg3 = undef) {
+	my ($row, $app, $do, $params);
+	if (ref $target eq 'HASH') {
+		$row = $target;
+		$app = $row->{'app'} // '';
+		$do = $row->{'do'} // '';
+		$params = ref $arg2 eq 'HASH' ? $arg2 : $arg3;
+	}
+	else {
+		$app = $target // '';
+		$do = $arg2 // '';
+		$params = $arg3;
+		$row = &help::app_action_find($app, $do);
+	}
 	$params ||= {};
 	# A transport aimed at another machine is proved on that machine, not by
 	# this machine's player cache. The peer's own answer is the proof, and a
 	# local read here would report the wrong player's state.
 	if ($app eq 'music' && $do eq 'transport') {
-		my $target = (defined $params->{'machine'} && length $params->{'machine'})
+		my $machine = (defined $params->{'machine'} && length $params->{'machine'})
 			? $params->{'machine'}
 			: ($params->{'target'} // '');
-		$target =~ s/^\s+|\s+$//g if defined $target && !ref $target;
+		$machine =~ s/^\s+|\s+$//g if defined $machine && !ref $machine;
 		return undef
-			if defined $target && length $target
-			&& $target !~ /^(?:local|me|this|here)$/i;
+			if defined $machine && length $machine
+			&& $machine !~ /^(?:local|me|this|here)$/i;
 	}
-	my $by_app = $APP_ACTION_VERIFY{$app};
-	return undef unless ref $by_app eq 'HASH';
-	my $spec = $by_app->{$do};
+	return undef unless ref $row eq 'HASH';
+	my $spec = $row->{'verify'};
 	return undef unless ref $spec eq 'HASH';
-	if (defined $spec->{'_by'}) {
-		my $key = lc($params->{$spec->{'_by'}} // '');
-		$spec = $spec->{$key};
+	if (defined $spec->{'by'}) {
+		my $key = lc($params->{$spec->{'by'}} // '');
+		$spec = ref $spec->{'variants'} eq 'HASH' ? $spec->{'variants'}{$key} : undef;
 		return undef unless ref $spec eq 'HASH';
 	}
+	my $needs = exists $spec->{'needs'} ? $spec->{'needs'} : $spec->{'_needs'};
 	return undef
-		if $spec->{'_needs'} && (!defined $params->{$spec->{'_needs'}} || !length $params->{$spec->{'_needs'}});
+		if $needs && (!defined $params->{$needs} || !length $params->{$needs});
+	my $skip_if = exists $spec->{'skip_if'} ? $spec->{'skip_if'} : $spec->{'_skip_if'};
 	return undef
-		if $spec->{'_skip_if'} && defined $params->{$spec->{'_skip_if'}} && length $params->{$spec->{'_skip_if'}};
+		if $skip_if && defined $params->{$skip_if} && length $params->{$skip_if};
 	return { %$spec };
 };
 
@@ -3114,7 +3107,7 @@ sub app_action_execute($c, $action, $opts) {
 	if (($entry->{'kind'} // 'read') ne 'read' && !$opts->{'_verify'}) {
 		my $raw = (ref $action->{'expect'} eq 'HASH' && defined $action->{'expect'}->{'do'})
 			? $action->{'expect'}
-			: $APP_VERIFY_SPEC->($entry->{'app'}, $entry->{'do'}, \%vals);
+			: $APP_VERIFY_SPEC->($entry, \%vals);
 		my $spec = defined $raw ? $APP_VERIFY_PREPARE->($raw, \%vals) : undef;
 		if ($spec) {
 			my ($verified, $observed, $miss) = $APP_VERIFY_RUN->($c, $entry, $spec, $opts);

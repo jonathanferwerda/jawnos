@@ -336,6 +336,22 @@ push @gb::app_actions_fallback, (
 		required => { action => 'what the player should do' },
 		confirm => 'I can control the music. Confirm it and I will.',
 		desc => 'play, pause, skip, stop or seek within the current track, or move to the next or previous chapter',
+		verify => {
+			by => 'action',
+			variants => {
+				play => { do => 'now_playing', field => 'playing', equals => 1,
+					miss => 'the player did not start' },
+				# Resume is its own transport verb (the server's intent names it,
+				# not play), so it needs its own proof: the same field, the same
+				# expected state, its own miss sentence.
+				resume => { do => 'now_playing', field => 'playing', equals => 1,
+					miss => 'the player did not resume' },
+				pause => { do => 'now_playing', field => 'playing', equals => 0,
+					miss => 'the player is still playing' },
+				stop => { do => 'now_playing', field => 'playing', equals => 0,
+					miss => 'the player is still playing' },
+			},
+		},
 		speech => sub {
 			my ($d, $p) = @_;
 			$p = {} unless ref $p eq 'HASH';

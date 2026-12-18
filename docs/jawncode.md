@@ -120,6 +120,16 @@ Clauses:
   executor applies. The Guide prompt carries up to three examples beside the
   action and its schema, so the model sees a real input → args pair rather than
   only a placeholder.
+- `verify` — how a write is proved by reading the app's own state back:
+  `(verify (do "volume") (field "volume") (equals "$volume") (needs "volume")
+  (miss "the volume did not change"))`. The spec names the read action (`do`),
+  the field (`field` or `target`), the comparison (`equals`, `not_equals`,
+  `contains`, `exists`) and the `miss` sentence; `needs` skips the read-back
+  when its named write parameter is absent and `skip_if` skips it when present.
+  A write whose proof depends on one write parameter uses `(by "action")` and
+  one `(variant "play" ...)` per value. The app-action registry emits the clause
+  beside each capability, so verification coverage lives in the same form as
+  the action.
 - `does` — one or more terms.
 
 A capability may also be **atomic**: a `(route ...)` or `(function ...)` with no

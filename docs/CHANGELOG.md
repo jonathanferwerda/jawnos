@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-18
 
+- v0.1.6459 - Guide: move app-action verify specs into the capability registry
 - v0.1.6458 - guide: prove resume, keep the read-back miss, flag unproven claims
 - v0.1.6457 - music: accept resume and the chapter steps in the browser transport
 - v0.1.6456 - companion: adaptive shares one spot between page and overlay

@@ -1202,6 +1202,35 @@ our @app_actions_generated = (
 		},
 		confirm => 'I can control the music. Confirm it and I will.',
 		applies => [qw(computer server mobile)],
+		verify => {
+			'by' => 'action',
+			'variants' => {
+				'pause' => {
+					'do' => 'now_playing',
+					'equals' => 0,
+					'field' => 'playing',
+					'miss' => 'the player is still playing',
+				},
+				'play' => {
+					'do' => 'now_playing',
+					'equals' => 1,
+					'field' => 'playing',
+					'miss' => 'the player did not start',
+				},
+				'resume' => {
+					'do' => 'now_playing',
+					'equals' => 1,
+					'field' => 'playing',
+					'miss' => 'the player did not resume',
+				},
+				'stop' => {
+					'do' => 'now_playing',
+					'equals' => 0,
+					'field' => 'playing',
+					'miss' => 'the player is still playing',
+				},
+			},
+		},
 		speaks => 1,
 	},
 	{
@@ -2037,6 +2066,13 @@ our @app_actions_generated = (
 		},
 		confirm => 'I can set the house volume. Confirm it and I will.',
 		applies => [qw(computer server mobile)],
+		verify => {
+			'do' => 'volume',
+			'equals' => '$volume',
+			'field' => 'volume',
+			'miss' => 'the volume did not change',
+			'needs' => 'volume',
+		},
 		speaks => 1,
 	},
 	{

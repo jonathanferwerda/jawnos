@@ -665,6 +665,7 @@ sub _compiled_app_action_rows {
 		$row{required} = { %$required }
 			if ($fb && exists $fb->{required}) || keys %$required;
 		$row{confirm} = $cap->{confirm} // '' if length($cap->{confirm} // '');
+		$row{verify} = $cap->{verify} if ref $cap->{verify} eq 'HASH';
 		push @rows, \%row;
 	}
 	foreach my $key (sort keys %fallback_by_key) {
@@ -779,6 +780,9 @@ sub _module_row {
 	}
 	if (ref $row->{'applies'} eq 'ARRAY' && @{ $row->{'applies'} }) {
 		$out .= "\t\tapplies => [qw(" . join(' ', @{ $row->{'applies'} }) . ")],\n";
+	}
+	if (ref $row->{'verify'} eq 'HASH') {
+		$out .= "\t\tverify => " . _perl_value($row->{'verify'}, "\t\t") . ",\n";
 	}
 	my $speaks = exists $row->{'speaks'}
 		? ($row->{'speaks'} ? 1 : 0)

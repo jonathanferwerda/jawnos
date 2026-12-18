@@ -70,6 +70,8 @@ sub has_code {
 	return 0;
 }
 ok(!has_code(\@generated), 'the generated rows carry data, never code');
+ok(!(grep { exists $_->{'verify'} } @generated),
+	'coding-tool rows carry no app-action verify clause');
 
 # ---- the source is the input, the fallback is the bootstrap ----------------
 my ($out, $tmp) = tempfile(SUFFIX => '.jawncode', UNLINK => 1);

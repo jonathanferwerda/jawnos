@@ -20,6 +20,7 @@ use strict;
 use warnings;
 use utf8;
 
+use B ();
 use Digest::SHA qw(sha256_hex);
 use JSON::PP ();
 use Time::Local qw(timegm);
@@ -29,6 +30,12 @@ use Time::Local qw(timegm);
 # declaration.
 my @CAP_EFFECT_ORDER = qw(read effect write compute);
 my %CAP_EFFECT_RANK = map { $CAP_EFFECT_ORDER[$_] => $_ } 0 .. $#CAP_EFFECT_ORDER;
+
+# A write read-back spec, in source order. A plain verify has these clauses;
+# a per-parameter verify adds `by` and one `variant` per parameter value.
+my @CAP_VERIFY_KEYS = qw(do app field target equals not_equals contains exists needs skip_if miss);
+my %CAP_VERIFY_STR = map { $_ => 1 } qw(do app field target needs skip_if miss);
+my %CAP_VERIFY_SCALAR = map { $_ => 1 } qw(equals not_equals contains exists);
 
 # Each primitive's default effect. `app` is resolved per action below; an
 # unknown action is treated as a write, never a read.
@@ -831,6 +838,118 @@ sub _cap_lang_slots {
 	return \%slots;
 }
 
+# A verify spec as
+#   (verify (do "now_playing") (field "playing") (equals 1) (miss "..."))
+# or, for a write whose read-back depends on one parameter,
+#   (verify (by "action") (variant "play" (do ...) ...) (variant "resume" ...))
+# The runtime compares the fields equals/not_equals/contains/exists; `needs`
+# skips the read-back when the named write parameter is absent and `skip_if`
+# skips it when the parameter is present. `target` is an alias for `field`.
+sub _cap_lang_verify_clause {
+	my ($node, $spec, $errors, $diag) = @_;
+	my $h = &_cap_lang_head($node);
+	if (!length $h) {
+		push @$errors, 'bad_verify_clause';
+		$diag->($node, 'bad_verify_clause');
+		return;
+	}
+	if (!$CAP_VERIFY_STR{$h} && !$CAP_VERIFY_SCALAR{$h}) {
+		push @$errors, 'unknown_verify_clause:' . $h;
+		$diag->($node, 'unknown_verify_clause:' . $h,
+			&_cap_lang_suggest($h, @CAP_VERIFY_KEYS));
+		return;
+	}
+	if (exists $spec->{$h}) {
+		push @$errors, 'duplicate_verify_clause:' . $h;
+		$diag->($node, 'duplicate_verify_clause:' . $h);
+		return;
+	}
+	my @a = @{ $node->{v} }[ 1 .. $#{$node->{v}} ];
+	if (@a != 1) {
+		push @$errors, 'bad_verify_value:' . $h;
+		$diag->($node, 'bad_verify_value:' . $h);
+		return;
+	}
+	my $value = $CAP_VERIFY_STR{$h}
+		? &_cap_lang_value($a[0])
+		: &_cap_lang_atom($a[0]);
+	if (!defined $value || ref $value
+		|| ($CAP_VERIFY_STR{$h} && !length "$value")) {
+		push @$errors, 'bad_verify_value:' . $h;
+		$diag->($node, 'bad_verify_value:' . $h);
+		return;
+	}
+	$spec->{$h} = $h eq 'exists' ? ($value ? 1 : 0) : $value;
+	return;
+}
+
+sub _cap_lang_verify {
+	my ($nodes, $errors, $diag) = @_;
+	$diag ||= sub {};
+	my ($by, %variants, %plain);
+	my ($saw_variant, $saw_plain) = (0, 0);
+	foreach my $node (@$nodes) {
+		my $h = &_cap_lang_head($node);
+		my @a = ref $node eq 'HASH' && ref $node->{v} eq 'ARRAY'
+			? @{ $node->{v} }[ 1 .. $#{$node->{v}} ] : ();
+		if ($h eq 'by') {
+			my $v = @a == 1 ? &_cap_lang_value($a[0]) : undef;
+			if (!defined $v || ref $v || !length "$v") {
+				push @$errors, 'bad_verify_by';
+				$diag->($node, 'bad_verify_by');
+				next;
+			}
+			if (defined $by) {
+				push @$errors, 'duplicate_verify_by';
+				$diag->($node, 'duplicate_verify_by');
+				next;
+			}
+			$by = "$v";
+			next;
+		}
+		if ($h eq 'variant') {
+			$saw_variant = 1;
+			my $key = @a ? &_cap_lang_value($a[0]) : undef;
+			if (!defined $key || ref $key || !length "$key") {
+				push @$errors, 'bad_verify_variant';
+				$diag->($node, 'bad_verify_variant');
+				next;
+			}
+			$key = lc "$key";
+			if (exists $variants{$key}) {
+				push @$errors, 'duplicate_verify_variant:' . $key;
+				$diag->($node, 'duplicate_verify_variant:' . $key);
+				next;
+			}
+			my %sub;
+			foreach my $clause (@a[ 1 .. $#a ]) {
+				&_cap_lang_verify_clause($clause, \%sub, $errors, $diag);
+			}
+			push @$errors, 'verify_needs_do' unless length($sub{'do'} // '');
+			$variants{$key} = \%sub;
+			next;
+		}
+		$saw_plain = 1;
+		&_cap_lang_verify_clause($node, \%plain, $errors, $diag);
+	}
+	if ($saw_variant || defined $by) {
+		push @$errors, 'mixed_verify' if $saw_plain;
+		push @$errors, 'verify_variant_needs_by' unless defined $by;
+		push @$errors, 'verify_needs_variant' unless %variants;
+		return defined $by ? { by => $by, variants => \%variants } : undef;
+	}
+	if (!%plain) {
+		push @$errors, 'empty_verify';
+		$diag->($nodes && @$nodes ? $nodes->[0] : undef, 'empty_verify');
+		return undef;
+	}
+	if (!length($plain{'do'} // '')) {
+		push @$errors, 'verify_needs_do';
+		$diag->($nodes && @$nodes ? $nodes->[0] : undef, 'verify_needs_do');
+	}
+	return \%plain;
+}
+
 # Compile one expanded term to a closed primitive. Anything the executor does not
 # declare is refused here, before it can reach a prompt or a route.
 sub _cap_lang_term {
@@ -1017,6 +1136,7 @@ sub _cap_lang_compile_one {
 		scope       => '',
 		permission  => '',
 		speech      => '',
+		verify      => undef,
 		surfaces    => [qw(guide associate script)],
 		applies     => [],
 		slots       => {},
@@ -1142,6 +1262,15 @@ sub _cap_lang_compile_one {
 		elsif ($h eq 'slots') {
 			$ir{slots} = &_cap_lang_slots(\@a, \@errors, $opts, $diag);
 		}
+		elsif ($h eq 'verify') {
+			if (defined $ir{verify}) {
+				push @errors, 'duplicate_verify';
+				$diag->($c, 'duplicate_verify');
+				next;
+			}
+			my $v = &_cap_lang_verify(\@a, \@errors, $diag);
+			$ir{verify} = $v if defined $v;
+		}
 		elsif ($h eq 'does') {
 			foreach my $term (@a) {
 				my $x = &_cap_lang_expand($term, $macros, 0);
@@ -1209,7 +1338,7 @@ sub _cap_lang_compile_one {
 		else {
 			push @errors, 'unknown_clause:' . $h;
 			$diag->($c, 'unknown_clause:' . $h, &_cap_lang_suggest($h,
-				qw(words effect group confirm desc route method function returns answers cost scope permission speech surfaces applies slots does when every source example)));
+				qw(words effect group confirm desc route method function returns answers cost scope permission speech verify surfaces applies slots does when every source example)));
 		}
 	}
 	# The slot's prose is the contract's `params`/`required` data. Only slots
@@ -1787,6 +1916,51 @@ sub _cap_lang_quote {
 	return $s;
 }
 
+sub _cap_lang_emit_verify_value {
+	my ($value) = @_;
+	return '0' unless defined $value;
+	if (!ref $value) {
+		my $flags = B::svref_2object(\$value)->FLAGS;
+		return "$value" if $flags & (B::SVf_IOK() | B::SVf_NOK());
+	}
+	return '"' . &_cap_lang_quote($value) . '"';
+}
+
+# Emit the verify clause from a row's data, in the canonical key order.
+sub _cap_lang_emit_verify_spec {
+	my ($spec, $indent) = @_;
+	$indent = '' unless defined $indent;
+	my $src = '';
+	foreach my $key (@CAP_VERIFY_KEYS) {
+		next unless exists $spec->{$key};
+		$src .= $indent . '(' . $key . ' '
+			. &_cap_lang_emit_verify_value($spec->{$key}) . ")\n";
+	}
+	return $src;
+}
+
+sub _cap_lang_emit_verify {
+	my ($verify, $indent) = @_;
+	$indent = '' unless defined $indent;
+	return '' unless ref $verify eq 'HASH';
+	my $src = $indent . "(verify\n";
+	if (defined $verify->{'by'} && length "$verify->{'by'}") {
+		$src .= $indent . '  (by "' . &_cap_lang_quote($verify->{'by'}) . "\")\n";
+		my $variants = ref $verify->{'variants'} eq 'HASH' ? $verify->{'variants'} : {};
+		foreach my $key (sort keys %$variants) {
+			my $spec = ref $variants->{$key} eq 'HASH' ? $variants->{$key} : {};
+			$src .= $indent . '  (variant "' . &_cap_lang_quote($key) . "\"\n";
+			$src .= &_cap_lang_emit_verify_spec($spec, $indent . '    ');
+			$src .= $indent . "  )\n";
+		}
+	}
+	else {
+		$src .= &_cap_lang_emit_verify_spec($verify, $indent . '  ');
+	}
+	$src .= $indent . ")\n";
+	return $src;
+}
+
 # One @gb::app_actions row as a define-capability form. The action's declared
 # params become slots, and the body calls the same app/do with those slots.
 sub capability_lang_emit_app_action {
@@ -1842,6 +2016,7 @@ sub capability_lang_emit_app_action {
 		}
 		$src .= "  )\n";
 	}
+	$src .= &_cap_lang_emit_verify($row->{verify}, '  ') if ref $row->{verify} eq 'HASH';
 	$src .= '  (does (app "' . &_cap_lang_quote($app) . '" "' . &_cap_lang_quote($do) . '"';
 	foreach my $p (@params) {
 		my $sym = &_cap_lang_sym($p);

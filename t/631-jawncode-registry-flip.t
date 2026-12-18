@@ -1,9 +1,10 @@
-# tests-for: perl/gb/app_actions_generated.pl perl/gb/14_app_actions_registry.pl scripts/jawncode_emit_registry.pl perl/gb/03_engines_and_tools.pl perl/gb/09_voice_actions_house.pl perl/gb/10_voice_actions_comms.pl perl/gb/11_voice_actions_system.pl perl/gb/12_voice_actions_errand.pl perl/gb/13_voice_actions_media.pl
+# tests-for: lib/JawnOS/Domain/CapabilityLang.pm perl/gb/app_actions.jawncode perl/gb/app_actions_generated.pl perl/gb/14_app_actions_registry.pl scripts/jawncode_emit_registry.pl perl/gb/03_engines_and_tools.pl perl/gb/09_voice_actions_house.pl perl/gb/10_voice_actions_comms.pl perl/gb/11_voice_actions_system.pl perl/gb/12_voice_actions_errand.pl perl/gb/13_voice_actions_media.pl
 # covers:    The runtime flip: @gb::app_actions is built from the generated
 #            static data (perl/gb/app_actions_generated.pl) merged with the
 #            hand-written speech coderefs, and is identical to the fallback rows
-#            in count, order and every field. The emitter's --module-check is
-#            current, and a mutated module is refused.
+#            in count, order and every field, including the write verify
+#            clauses. The emitter's --module-check is current, and a mutated
+#            module is refused.
 
 use strict;
 use warnings;
@@ -97,6 +98,11 @@ sub row_mismatch {
 	my $a_applies = join(',', @{ ref $a->{'applies'} eq 'ARRAY' ? $a->{'applies'} : [] });
 	my $b_applies = join(',', @{ ref $b->{'applies'} eq 'ARRAY' ? $b->{'applies'} : [] });
 	return "$label: applies differs" if $a_applies ne $b_applies;
+	my $a_verify = exists $a->{'verify'};
+	my $b_verify = exists $b->{'verify'};
+	return "$label: verify presence differs" if $a_verify != $b_verify;
+	return "$label: verify differs"
+		if $a_verify && $JSON->encode($a->{'verify'}) ne $JSON->encode($b->{'verify'});
 	return '';
 }
 
@@ -122,6 +128,20 @@ for my $fb (@fallback) {
 
 is_deeply(\@mismatch, [], 'the runtime registry follows the generated data; every fallback row is present')
 	or diag join("\n", @mismatch[0 .. ($#mismatch > 9 ? 9 : $#mismatch)]);
+
+# The hand-written fallback rows carry the same verify clauses as the source.
+my $verify_mismatch = 0;
+for my $fb (@fallback) {
+	my $key = ($fb->{'app'} // '') . '/' . ($fb->{'do'} // '');
+	my $live = $live_by_key{$key};
+	next unless $live;
+	my $fb_in = exists $fb->{'verify'};
+	my $live_in = exists $live->{'verify'};
+	if ($fb_in != $live_in) { $verify_mismatch++; next; }
+	$verify_mismatch++
+		if $fb_in && $JSON->encode($fb->{'verify'}) ne $JSON->encode($live->{'verify'});
+}
+is($verify_mismatch, 0, 'the fallback rows keep the same verify clauses as the generated rows');
 
 # ---- the speech coderefs survive the merge ---------------------------------
 my $speech_mismatch = 0;

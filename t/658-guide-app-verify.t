@@ -1,8 +1,10 @@
-# tests-for: lib/JawnOS/Manager/Part29.pm perl/gb/03_engines_and_tools.pl perl/gb/guide_tools.jawncode perl/gb/guide_tools_generated.pl perl/help.pl
+# tests-for: lib/JawnOS/Manager/Part29.pm lib/JawnOS/Domain/CapabilityLang.pm perl/gb/app_actions.jawncode perl/gb/app_actions_generated.pl perl/gb/03_engines_and_tools.pl perl/gb/10_voice_actions_comms.pl perl/gb/11_voice_actions_system.pl perl/help.pl
 # covers:    A write is read back from the app's own state. The comparison
 #           helper handles equals/not_equals/contains/exists and numbers vs
-#           strings; the built-in map proves Music transport (play, resume,
-#           pause, stop) and Sound volume; app_action_execute carries
+#           strings; each capability's registry row carries its verify clause
+#           (the emitted rows too), proving Music transport (play, resume,
+#           pause, stop) and Sound volume; a capability without a verify clause
+#           runs unverified; app_action_execute carries
 #           verified/observed/verify_miss, keeps the
 #           write ok on a miss, and lets the model name its own expect. A miss
 #           also carries verify_seen - the value the read-back actually saw - so
@@ -63,20 +65,44 @@ is($match->({ field => 'volume', equals => '$volume' }, { volume => 25 }, { volu
 ok(!defined $match->({ field => 'volume', equals => '$volume' }, { volume => 25 }, {}),
 	'a missing placeholder means the expectation is skipped');
 
-# ------------------------------------------------------------ the built-in map
-my $map = \%Manager::APP_ACTION_VERIFY;
-is($map->{'music'}{'transport'}{'_by'}, 'action', 'the transport spec is chosen by its action');
-is($map->{'music'}{'transport'}{'play'}{'do'}, 'now_playing', 'play reads now_playing');
-is($map->{'music'}{'transport'}{'play'}{'equals'}, 1, 'play expects playing 1');
-is($map->{'music'}{'transport'}{'resume'}{'do'}, 'now_playing', 'resume reads now_playing');
-is($map->{'music'}{'transport'}{'resume'}{'equals'}, 1, 'resume expects playing 1');
-is($map->{'music'}{'transport'}{'resume'}{'miss'}, 'the player did not resume',
+# --------------------------------------------------- the registry verify rows
+my $music_row = help::app_action_find('music', 'transport');
+my $music_verify = ref $music_row eq 'HASH' ? $music_row->{'verify'} : undef;
+is(ref $music_verify eq 'HASH' ? ($music_verify->{'by'} // '') : '', 'action',
+	'the transport spec is chosen by its action');
+my $music_variants = ref $music_verify eq 'HASH' && ref $music_verify->{'variants'} eq 'HASH'
+	? $music_verify->{'variants'} : {};
+is($music_variants->{'play'}{'do'}, 'now_playing', 'play reads now_playing');
+is($music_variants->{'play'}{'equals'}, 1, 'play expects playing 1');
+is($music_variants->{'resume'}{'do'}, 'now_playing', 'resume reads now_playing');
+is($music_variants->{'resume'}{'equals'}, 1, 'resume expects playing 1');
+is($music_variants->{'resume'}{'miss'}, 'the player did not resume',
 	'resume has its own miss, not play\'s');
-is($map->{'music'}{'transport'}{'pause'}{'equals'}, 0, 'pause expects playing 0');
-is($map->{'music'}{'transport'}{'stop'}{'equals'}, 0, 'stop expects playing 0');
-is($map->{'sound'}{'set_volume'}{'do'}, 'volume', 'set_volume reads the volume');
-is($map->{'sound'}{'set_volume'}{'field'}, 'volume', 'set_volume checks the volume field');
-is($map->{'sound'}{'set_volume'}{'equals'}, '$volume', 'set_volume expects the supplied level');
+is($music_variants->{'pause'}{'equals'}, 0, 'pause expects playing 0');
+is($music_variants->{'stop'}{'equals'}, 0, 'stop expects playing 0');
+
+my $sound_row = help::app_action_find('sound', 'set_volume');
+my $sound_verify = ref $sound_row eq 'HASH' ? $sound_row->{'verify'} : undef;
+is(ref $sound_verify eq 'HASH' ? ($sound_verify->{'do'} // '') : '', 'volume',
+	'set_volume reads the volume');
+is(ref $sound_verify eq 'HASH' ? ($sound_verify->{'field'} // '') : '', 'volume',
+	'set_volume checks the volume field');
+is(ref $sound_verify eq 'HASH' ? ($sound_verify->{'equals'} // '') : '', '$volume',
+	'set_volume expects the supplied level');
+
+# The emitted registry data carries the same verify clauses.
+my ($gen_music) = grep {
+	($_->{'app'} // '') eq 'music' && ($_->{'do'} // '') eq 'transport'
+} @gb::app_actions_generated;
+is_deeply($gen_music && $gen_music->{'verify'}, $music_verify,
+	'the emitted music transport row carries its verify clause');
+my ($gen_sound) = grep {
+	($_->{'app'} // '') eq 'sound' && ($_->{'do'} // '') eq 'set_volume'
+} @gb::app_actions_generated;
+is_deeply($gen_sound && $gen_sound->{'verify'}, $sound_verify,
+	'the emitted sound set_volume row carries its verify clause');
+ok(!ref(help::app_action_find('camera', 'photo')->{'verify'}),
+	'a capability without a verify clause carries none');
 
 # ------------------------------------------------------------ the executor
 local *Manager::help_app_visible = sub { 1 };
@@ -111,6 +137,10 @@ my $read_fails = 0;
 		my $c = shift;
 		return $c->render(text => 'not a state') if $read_fails;
 		$c->render(json => { ok => 1, volume => $volume });
+	};
+	*main::Manager::action_92011 = sub {
+		my $c = shift;
+		$c->render(json => { ok => 1 });
 	};
 }
 
@@ -226,6 +256,16 @@ is(Manager::_app_verify_seen({ field => 'title' }, { title => "  Star\nTrek  " }
 	'title is Star Trek', 'a value is flattened to one line');
 is(Manager::_app_verify_seen({}, { a => 1, b => 2, c => 3, d => 4, e => 5 }),
 	'a is 1, b is 2, c is 3, d is 4', 'at most four facts ride along');
+
+# A capability without a verify clause runs the write and claims no read-back.
+my $photo = Manager::app_action_execute($c,
+	{ action => 'app', app => 'camera', do => 'photo', params => {}, confirmed => 1 },
+	{ %$fast });
+ok($photo->{'ok'}, 'a write without a verify clause runs');
+ok(!exists $photo->{'verified'}, 'and it is not marked verified');
+unlike($photo->{'speech'}, qr/Verified/, 'and the speech claims no verification');
+is($Manager::APP_VERIFY_SPEC->(help::app_action_find('camera', 'photo')), undef,
+	'the verify spec is undef for a capability without a verify clause');
 
 # The model may name its own read-back, with field or target.
 $playing = 0;

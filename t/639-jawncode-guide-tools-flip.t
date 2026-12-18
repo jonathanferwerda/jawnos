@@ -1,4 +1,4 @@
-# tests-for: perl/gb/guide_tools_generated.pl perl/gb/guide_tools.jawncode perl/gb/03_engines_and_tools.pl scripts/jawncode_emit_registry.pl
+# tests-for: lib/JawnOS/Domain/CapabilityLang.pm perl/gb/guide_tools_generated.pl perl/gb/guide_tools.jawncode perl/gb/03_engines_and_tools.pl scripts/jawncode_emit_registry.pl
 # covers:    The guide-tool flip: @gb::guide_tools is built from the generated
 #            data (perl/gb/guide_tools_generated.pl), and the generated data is
 #            compiled from the checked-in perl/gb/guide_tools.jawncode. An edit
@@ -90,6 +90,10 @@ ok(
 ok(
 	!(grep { has_code($_->{'args'}) } @generated),
 	'the generated module carries no coderef in args',
+);
+ok(
+	!(grep { exists $_->{'verify'} } @generated),
+	'guide-tool rows carry no app-action verify clause',
 );
 
 # ---- the runtime rows follow the generated source --------------------------

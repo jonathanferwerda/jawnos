@@ -662,6 +662,10 @@ push @gb::app_actions_fallback, (
 		},
 		confirm => 'I can set the house volume. Confirm it and I will.',
 		desc => 'set the house volume or turn it up or down',
+		# A delta has no fixed expected level, so only an absolute volume is
+		# proved; needs makes a delta-only write skip the read-back.
+		verify => { do => 'volume', field => 'volume', equals => '$volume',
+			needs => 'volume', miss => 'the volume did not change' },
 		speech => sub {
 			my ($d, $p) = @_;
 			$d = (ref $d eq 'HASH') ? $d : {};
