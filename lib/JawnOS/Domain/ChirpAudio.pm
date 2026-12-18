@@ -859,7 +859,9 @@ sub chirp_capture_slot {
 	my $slot = $args->{'slot'};
 	$slot = &chirp_slot(&chirp_house_now() + &chirp_capture_lead_ms())
 		unless defined $slot && $slot =~ /^\d+$/;
-	my $ms = $CHIRP_CAPTURE_LEAD_MS + &chirp_slot_ms() + $CHIRP_CAPTURE_TAIL_MS;
+	my $ms = $args->{'read_ms'};
+	$ms = $CHIRP_CAPTURE_LEAD_MS + &chirp_slot_ms() + $CHIRP_CAPTURE_TAIL_MS
+		unless defined $ms && $ms =~ /^\d+$/ && $ms > 0;
 	my $pcm;
 	if (ref $args->{'broker'} eq 'HASH') {
 		$pcm = &chirp_audio_broker_read($args->{'broker'}, $ms, 1, ($ms / 1000) + 1);
@@ -1064,7 +1066,14 @@ sub chirp_listen_loop {
 			? ($discover || &chirp_listen_slot_wanted($slot, $CHIRP_SEND_PERIOD, \@phases))
 			: ($discover || (($slot % $CHIRP_FIRST_LOOK_SLOTS) < $CHIRP_SEND_PERIOD));
 		next unless $wanted;
-		my $routed = eval { &chirp_capture_slot($router, { slot => $slot, broker => $broker }) };
+		# Read only the lead plus the scan window, not the whole slot: the scan
+		# looks at the first 400 ms, and a 2.4 s read plus scan pushed the loop
+		# past the next boundary so it stayed on one slot parity.
+		my $scan_ms = $CHIRP_SCAN_MS;
+		my $read_ms = &chirp_capture_lead_ms() + $scan_ms + 100;
+		my $routed = eval { &chirp_capture_slot($router, {
+			slot => $slot, broker => $broker, read_ms => $read_ms, scan_ms => $scan_ms,
+		}) };
 		if (!ref $routed || (($routed->{'ok'} // 1) == 0 && ($routed->{'error'} // '') eq 'capture')) {
 			# A broker that died leaves the next slot to a fresh open.
 			&chirp_audio_broker_close($broker);
