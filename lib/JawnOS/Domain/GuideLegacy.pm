@@ -36,19 +36,22 @@ our @GUIDE_LEGACY_VERBS = qw(
 	say done ask find lookup app play_music open_app close_app program
 	records recall data money agenda brief where_when measure task note
 	person place travel media weather
-	create update delete undo promote discard stop generate remind
+	create update delete undo promote discard stop generate
+	alias unalias remind
 );
 
 # The legacy action -> contract verb. The mapping is descriptive, not
 # executable: the raw action still runs unchanged in warn/allow mode.
 #
 # The trailing group is the appointment and record verbs the contract now
-# shapes too, plus `stop` and `generate`. A self-mapping entry
-# (`create => 'create'`) is not a translation: the typed shape and the legacy
-# action share a word, and the layer's job is to observe whether the model still
-# reaches for the untyped one. `stop` acts at once rather than staging, but the
-# counter is about the shape, not whether it stages. `remind` is the exception —
-# since v0.1.6429 its contract shape is `act` with `do: "remind"`.
+# shapes too, plus `stop`, `generate`, `alias` and `unalias`. A self-mapping
+# entry (`create => 'create'`) is not a translation: the typed shape and the
+# legacy action share a word, and the layer's job is to observe whether the
+# model still reaches for the untyped one. `stop` acts at once rather than
+# staging, and `alias`/`unalias` write before the executor sees them, but the
+# counter is about the shape, not the timing or the effect. `remind` is the
+# exception — since v0.1.6429 its contract shape is `act` with
+# `do: "remind"`.
 our %GUIDE_LEGACY_MAP = (
 	say => 'answer',
 	done => 'answer',
@@ -83,6 +86,8 @@ our %GUIDE_LEGACY_MAP = (
 	discard => 'discard',
 	stop => 'stop',
 	generate => 'generate',
+	alias => 'alias',
+	unalias => 'unalias',
 	remind => 'act',
 );
 
