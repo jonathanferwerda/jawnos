@@ -287,11 +287,20 @@ _WAKE_PHRASE = re.compile(
     r"|(?:jawn|john)\s+do)\b[\s,!.?:;\-]*",
     re.IGNORECASE)
 
+# Whisper drops the "Hey" often enough that the door arrives as a bare
+# "John, leave full screen." or "John. Play music.". A name with punctuation
+# after it is the wake word; a name followed by a word is a person ("John
+# Paul is playing"), and "John's birthday" is left alone, since an apostrophe
+# is not in the separator set.
+_BARE_WAKE = re.compile(
+    r"^\s*(?:jawn|john|jahn|jaunt)\s*[,.!?:;\-]+\s*", re.IGNORECASE)
+
 
 def strip_wake_phrase(text):
     """Drop the phrase that opened the mic; keep the question after it."""
     said = str(text or "").strip()
-    return _WAKE_PHRASE.sub("", said, count=1).strip()
+    said = _WAKE_PHRASE.sub("", said, count=1).strip()
+    return _BARE_WAKE.sub("", said, count=1).strip()
 
 
 def clean_transcript(text):
@@ -300,6 +309,36 @@ def clean_transcript(text):
     said = re.sub(r"^(?:on|and|uh|um|er|ah)[\s,.;:!\-]+", "", said,
                   flags=re.IGNORECASE)
     return said.strip()
+
+
+# A clip that held no words still comes back with something: a lone letter, a
+# breath, or one of whisper's stock silence lines. The desktop listener used to
+# keep these as the turn text, so a good rolling read ("turn on the lights")
+# could be replaced by "Q" at the end of the same utterance.
+_FRAGMENT_WORDS = {
+    "huh", "hugh", "uh", "um", "er", "ah", "queue", "cue", "q",
+    "thank you", "thanks", "thanks for watching", "you", "bye", "goodbye",
+}
+
+
+def transcript_fragment(text):
+    """True when a read holds no real words, only a letter or a stock silence."""
+    said = re.sub(r"[^a-z' ]+", " ", str(text or "").lower())
+    said = re.sub(r"\s+", " ", said).strip()
+    if not said:
+        return True
+    if len(said.replace(" ", "")) <= 1:
+        return True
+    return said in _FRAGMENT_WORDS
+
+
+def better_transcript(final, provisional):
+    """The final read, unless it is a fragment the live words already bettered."""
+    final = str(final or "").strip()
+    provisional = str(provisional or "").strip()
+    if provisional and (not final or transcript_fragment(final)):
+        return provisional
+    return final
 
 
 _WAKE_ANY = re.compile(r"\b(?:jawn|john|jahn|jaunt)\b", re.IGNORECASE)
@@ -838,6 +877,22 @@ class Daemon:
         self.mic = None
         self.floor = 50.0
         self.pre_roll = []
+        # Rolling provisional reads while a question is captured: the same
+        # listen route the browser uses, marked provisional, so the words reach
+        # the floating Jawn while the person is still talking instead of only
+        # after the clip ends.
+        self.partial_client = None
+        self.partial_lock = threading.Lock()
+        self.partial_inflight = False
+        self.partial_pending = None
+        self.partial_text = ""
+        self.partial_audio_s = 0.0
+        self.partial_done_at = 0.0
+        self.partial_next_at = 0.0
+        self.partial_tail = False
+        # A read belongs to the capture it was taken from; a slow answer must
+        # not paint words from one question into the next one's bubble.
+        self.capture_seq = 0
         self.speech_run = 0
         self.capture = None
         self.capture_started = 0.0
@@ -1192,11 +1247,14 @@ class Daemon:
         return level > floor + max(200.0, floor * 0.8)
 
     def _remember(self, frame):
-        # Half a second before the gate fires is enough to carry the phrase's
-        # tail (and a command said in the same breath) into the clip.
+        # The gate fires on a five-window average, roughly half a second after
+        # the phrase starts; half a second of pre-roll then cut the opening
+        # words (and the phrase itself, which whisper read as "Q"). A little
+        # over a second carries the whole "Hey Jawn" and a command said in the
+        # same breath, and the phrase is stripped after the read.
         self.pre_roll.append(frame)
-        if len(self.pre_roll) > 50:
-            del self.pre_roll[:-50]
+        if len(self.pre_roll) > 120:
+            del self.pre_roll[:-120]
 
     # ---- capture and endpointing ----------------------------------------
 
@@ -1210,6 +1268,14 @@ class Daemon:
         self.capture_phrase_until = self.capture_started + 0.9
         self.speech_run = 0
         self.follow_until = 0.0
+        with self.partial_lock:
+            self.partial_pending = None
+            self.partial_text = ""
+            self.partial_audio_s = 0.0
+            self.partial_done_at = 0.0
+            self.capture_seq += 1
+        self.partial_next_at = self.capture_started + 0.9
+        self.partial_tail = False
         self.log.info("capture started (%s)", reason)
         self._duck()
         self._notice("wake", "Listening…", persistent=True)
@@ -1225,8 +1291,23 @@ class Daemon:
             if self._speech(level):
                 self.capture_speech = True
                 self.capture_silence = 0.0
+                # A breath mid-sentence is not the pause that ends the turn:
+                # the next pause gets its own whole-clip read.
+                self.partial_tail = False
             else:
                 self.capture_silence += FRAME_MS / 1000.0
+        now = time.monotonic()
+        if self.capture_speech:
+            if not self.partial_inflight and now >= self.partial_next_at:
+                self._partial_kick(self.capture)
+                self.partial_next_at = now + 1.25
+            # The pause that will end the turn is also the best moment to read
+            # the whole thing: every word is in and the endpoint is still
+            # waiting out its silence, so this read can stand as the turn's own
+            # text instead of paying a second full decode after the wait.
+            if self.capture_silence >= 0.30 and not self.partial_tail:
+                self.partial_tail = True
+                self._partial_kick(self.capture, tail=True)
         silence = max(200, int(self.settings.get("silence_ms") or 1000)) / 1000.0
         longest = max(2000, int(self.settings.get("max_utterance_ms") or 12000)) / 1000.0
         if self.capture_speech and self.capture_silence >= silence:
@@ -1236,14 +1317,77 @@ class Daemon:
         elif not self.capture_speech and elapsed >= 2.5:
             self.log.info("no speech after the gate; dropping the capture")
             self.capture = None
+            with self.partial_lock:
+                self.partial_pending = None
             self._unduck()
             self._notice("listening", 'Listening for "%s".' % MODES.get(
                 self.settings.get("mode"), "the wake word"), persistent=True)
             self._publish()
 
+    def _partial_client(self):
+        # Its own client: the turn's listen request must not wait behind a
+        # rolling read (the manager client serializes requests on one lock).
+        if self.partial_client is None:
+            self.partial_client = usage.ManagerClient(logger=self.log)
+        return self.partial_client
+
+    def _partial_kick(self, pcm, tail=False):
+        if not self.capture_speech or len(pcm) < int(RATE * 0.8) * 2:
+            return
+        with self.partial_lock:
+            # Only the newest snapshot is worth sending; a tail read replaces a
+            # periodic one that has not started yet.
+            self.partial_pending = (bytes(pcm), bool(tail), self.capture_seq)
+            if self.partial_inflight:
+                return
+            self.partial_inflight = True
+            job = self.partial_pending
+            self.partial_pending = None
+        threading.Thread(target=self._partial_work, args=job, daemon=True).start()
+
+    def _partial_work(self, pcm, tail, seq):
+        text = ""
+        self.log.debug("rolling read (%s, %.1fs)", "tail" if tail else "live",
+                       len(pcm) / 2.0 / RATE)
+        try:
+            answer = self._partial_client().post_bytes(
+                "/manager/help/listen?provisional=1", wav_bytes(pcm), timeout=12)
+            if answer and answer.get("text"):
+                text = clean_transcript(strip_wake_phrase(str(answer.get("text") or "")))
+        except Exception as exc:
+            self.log.debug("partial read failed: %s", exc)
+        finally:
+            with self.partial_lock:
+                self.partial_inflight = False
+        keep = False
+        if text and not transcript_fragment(text):
+            with self.partial_lock:
+                keep = (seq == self.capture_seq
+                        and (self.capture is not None or self.busy))
+                if keep:
+                    self.partial_text = text
+                    self.partial_audio_s = len(pcm) / 2.0 / RATE
+                    self.partial_done_at = time.monotonic()
+        if keep and self.capture is not None:
+            # The bubble carries the words while the person is still talking;
+            # `partial` is a status line, not the turn's heard card. A read that
+            # lands after the turn began is kept for the fallback only, so it
+            # never paints over the turn's own heard line.
+            self._publish(last_heard=text)
+            self._notice("partial", text, persistent=False)
+        with self.partial_lock:
+            job = self.partial_pending if (self.capture is not None and not self.busy) else None
+            self.partial_pending = None
+            if job is not None:
+                self.partial_inflight = True
+        if job is not None:
+            threading.Thread(target=self._partial_work, args=job, daemon=True).start()
+
     def _finish_capture(self):
         pcm = bytes(self.capture or b"")
         self.capture = None
+        with self.partial_lock:
+            self.partial_pending = None
         self._unduck()
         if len(pcm) < RATE // 4 or not self.capture_speech:
             self.log.info("capture too short; nothing to send")
@@ -1256,7 +1400,26 @@ class Daemon:
 
     # ---- one turn --------------------------------------------------------
 
+    def _latest_live(self, total_s, wait=0.0):
+        """The newest rolling read that covers the clip, waiting for one if asked."""
+        if wait and self.partial_inflight:
+            deadline = time.monotonic() + wait
+            while time.monotonic() < deadline:
+                with self.partial_lock:
+                    if not self.partial_inflight:
+                        break
+                time.sleep(0.02)
+        with self.partial_lock:
+            live = self.partial_text
+            at = self.partial_done_at
+            seconds = self.partial_audio_s
+        if (live and at and time.monotonic() - at < 5.0
+                and seconds >= total_s - 1.0):
+            return live
+        return ""
+
     def _turn(self, pcm):
+        turn_started = time.monotonic()
         try:
             wav = wav_bytes(pcm)
             answer = self.client.post_bytes("/manager/help/listen", wav, timeout=90)
@@ -1267,13 +1430,30 @@ class Daemon:
                 # rather than drop the turn and leave "hey jawn" mute.
                 self.client.reset_session()
                 answer = self.client.post_bytes("/manager/help/listen", wav, timeout=90)
+            total_s = len(pcm) / 2.0 / RATE
             if not answer or not answer.get("text"):
-                error = (answer or {}).get("error") or "no transcript"
-                self.log.info("listen: %s", error)
-                self._publish(error=str(error))
-                return
-            raw_text = str(answer.get("text") or "")
-            text = clean_transcript(strip_wake_phrase(raw_text))
+                # The rolling read is the same engine on nearly the same clip:
+                # a failed final read must not throw the person's sentence away.
+                fresh_live = self._latest_live(total_s, wait=1.2)
+                if fresh_live:
+                    self.log.info("listen failed; using the rolling read: %s", fresh_live)
+                else:
+                    error = (answer or {}).get("error") or "no transcript"
+                    self.log.info("listen: %s", error)
+                    self._publish(error=str(error))
+                    return
+            raw_text = str((answer or {}).get("text") or "")
+            final_text = clean_transcript(strip_wake_phrase(raw_text))
+            if final_text and not transcript_fragment(final_text):
+                fresh_live = self._latest_live(total_s)
+            else:
+                # Only a weak final read waits for the pause read: this is the
+                # "Q" case, and the wait keeps a good sentence already shown.
+                fresh_live = self._latest_live(total_s, wait=1.2)
+            text = better_transcript(final_text, fresh_live)
+            if text and text != final_text:
+                self.log.info("the final read was a fragment; keeping the rolling read")
+            self.log.info("turn: listen %.0fms", (time.monotonic() - turn_started) * 1000)
             if not text:
                 # The phrase is the door, not the question. Keep the mic open
                 # for the command rather than making the person say it again.
@@ -1281,10 +1461,7 @@ class Daemon:
                 self.last_turn = time.monotonic()
                 self.log.info("heard only the wake phrase; listening for the command")
                 return
-            plain = re.sub(r"[^a-z' ]+", " ", text.lower())
-            plain = re.sub(r"\s+", " ", plain).strip()
-            if plain in {"huh", "hugh", "uh", "um", "queue", "q",
-                         "thank you", "thanks for watching"}:
+            if transcript_fragment(text):
                 self.log.info("ignored a fragment: %s", text)
                 return
             self.log.info("heard: %s", text)
@@ -1303,7 +1480,9 @@ class Daemon:
                 return
             self.conversation_active = True
             self.last_turn = time.monotonic()
+            ask_at = time.monotonic()
             reply = self._ask(text)
+            self.log.info("turn: brain %.0fms", (time.monotonic() - ask_at) * 1000)
             if reply:
                 self.last_reply = reply
                 # Tell the widget (and the Sound app) the moment the answer

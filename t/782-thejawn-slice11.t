@@ -35,7 +35,12 @@ like($wiring, qr/jawnos_help_held_words/, 'the Help converse holds mid-thought s
 like($wiring, qr/thejawnSpeechIncomplete\(joined\)/, 'the Help merge uses the same judge');
 like($wiring, qr/onProvisional: function/, 'the Help composer fills provisionally');
 like($converse, qr/onProvisional: function/, 'the associate composer fills provisionally');
+like($recorder, qr/function jawnBetterTranscript/, 'a fragmentary final read yields to the rolling words');
+like($wiring, qr/jawnBetterTranscript\(said, opts\.liveTranscript\)/, 'the final send keeps the rolling words when the read is a fragment');
+like($wiring, qr/opts\.liveTranscript/, 'the recorder hands the final send the words it already showed');
+like($recorder, qr/jawn_clip\.provisional = provisional/, 'the rolling words are kept on the clip');
 like($help_ctl, qr/\$provisional/, 'the listen route reads the provisional flag');
+like($help_ctl, qr/if \(!\$provisional\) \{/, 'a provisional read skips the prosody analysis');
 like($help_ctl, qr/!\$provisional && ref \$r/, 'a provisional never files a prosody row');
 like($converse, qr/speaking_until/, 'the associate tracks the speaking window');
 like($converse, qr/barged_at/, 'barge-in is stamped on the panel');
@@ -80,6 +85,15 @@ eq(conv.thejawnQuietLimitMs('turn on the lights and'), 2600, 'a still-going sent
 eq(conv.thejawnQuietLimitMs('turn on the kitchen lights'), 900, 'a finished sentence lets go promptly');
 eq(conv.thejawnQuietLimitMs('play some music,'), 2600, 'a trailing comma is still going');
 eq(conv.thejawnQuietLimitMs('pause.'), 900, 'a stopped sentence lets go promptly');
+eq(conv.jawnBetterTranscript('Q', 'turn on the kitchen lights'),
+	'turn on the kitchen lights', 'a lone letter does not replace the rolling words');
+eq(conv.jawnBetterTranscript('', 'turn on the kitchen lights'),
+	'turn on the kitchen lights', 'a failed final read keeps the rolling words');
+eq(conv.jawnBetterTranscript('Play music.', 'play music'),
+	'Play music.', 'a real final read is the turn');
+eq(conv.jawnTranscriptFragment('Q'), true, 'a lone letter is a fragment');
+eq(conv.jawnTranscriptFragment('Thanks for watching'), true, 'a stock silence line is a fragment');
+eq(conv.jawnTranscriptFragment('Pause.'), false, 'a one-word command is not a fragment');
 if (bad.length) { console.log(bad.join('\n')); process.exit(1); }
 console.log('ok');
 JS

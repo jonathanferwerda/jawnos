@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-18
 
+- v0.1.6405 - voice: stream the desktop listener's words and keep a fragment from replacing them
 - v0.1.6404 - keyboard: hide the extra marks behind a hold so the pages match the stock height
 - v0.1.6403 - chirp: carry roles and a neighbour table on the frame
 - v0.1.6402 - windows: fade a covered window in as it travels out of the pile

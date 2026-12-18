@@ -12,6 +12,20 @@ half. The `engine/` workspace also builds `jawn-audio`, whose roadmap is
 
 ## Status: complete — 2026-11-27
 
+### 2026-12-18 — the desktop listener streams words, not audio
+
+The always-on listener (`desktop/jawnos_desktop/voice.py`) now sends rolling provisional
+reads of the clip it is already capturing to the same `/manager/help/listen` route the
+browser uses (`?provisional=1`, which skips prosody), so the words appear in the floating
+Jawn's bubble while the person is still talking. The pause read is kept for the turn, and
+a final read that is a lone letter or a stock silence line can no longer replace real
+rolling words; the pre-roll also carries the whole wake phrase instead of cutting it. This
+is whisper on a small sliding buffer, not a second engine: the transcript is still the
+house's whisper model, so accuracy is unchanged. If a genuinely streaming engine is tried
+later, the shelved benchmark is only the 20M zipformer; a larger streaming zipformer (the
+2023-06-26 or kroko-class English models) was never measured, and the `jawn-asr` gate and
+the `local:sherpa` service shape are the way back in.
+
 The transcription engine is **whisper.cpp**: local on a laptop, tablet or phone
 (Termux builds it natively, so the phone is independent), or a house peer's through
 the `whisper.transcribe` Crew job as a last resort. The Guide and the soft keyboard

@@ -288,15 +288,20 @@ sub action_34775 {
 		my $text = &subs::whisper_transcribe($raw, undef, 'guide');
 		# Only analyze here; the forked child takes no database handle. The
 		# reading goes back to the parent callback, which files it under the lock.
+		# A provisional snapshot is never filed (see the callback), so it does
+		# not pay for the analysis at all: with a read every second or so while
+		# the person talks, that work would compete with the final clip.
 		my $prosody;
-		eval {
-			my $wav = &subs::voice_prosody_wav($raw);
-			if (defined $wav && length $wav) {
-				my $p = &subs::voice_prosody($wav);
-				$prosody = $p if ref $p eq 'HASH' && $p->{'ok'};
-			}
-			1;
-		};
+		if (!$provisional) {
+			eval {
+				my $wav = &subs::voice_prosody_wav($raw);
+				if (defined $wav && length $wav) {
+					my $p = &subs::voice_prosody($wav);
+					$prosody = $p if ref $p eq 'HASH' && $p->{'ok'};
+				}
+				1;
+			};
+		}
 		return { text => $text, prosody => $prosody, chip => $device };
 	}, sub {
 		my ($c, $r) = @_;

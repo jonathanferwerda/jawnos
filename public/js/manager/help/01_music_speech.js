@@ -167,7 +167,7 @@ function thejawnQuietLimitMs(provisional) {
 	return thejawnSpeechIncomplete(said) ? 2600 : 900;
 }
 
-var jawn_clip = { recorder: null, chunks: [], pcm: [], pcm_rate: 0, listening: false, cb: null, discard: false, meter: null, maxtimer: null, audioctx: null, owner: null };
+var jawn_clip = { recorder: null, chunks: [], pcm: [], pcm_rate: 0, listening: false, cb: null, discard: false, meter: null, maxtimer: null, audioctx: null, owner: null, provisional: '' };
 
 function jawnClipListening() { return jawn_clip.listening; }
 
@@ -226,6 +226,33 @@ function jawnClipWavBlob(pcm, rate) {
 	return new Blob([buf], { type: 'audio/wav' });
 }
 
+// A final read that is only a letter, a breath or one of whisper's stock
+// silence lines is not the turn: the rolling words already in the composer
+// are. The desktop listener carries the same guard (voice.py,
+// better_transcript); keep the two in step.
+function jawnTranscriptFragment(text) {
+	var said = String(text == null ? '' : text).toLowerCase()
+		.replace(/[\u2018\u2019]/g, "'")
+		.replace(/[^a-z' ]+/g, ' ')
+		.replace(/\s+/g, ' ')
+		.replace(/^\s+|\s+$/g, '');
+	if (!said) { return true; }
+	if (said.replace(/ /g, '').length <= 1) { return true; }
+	var stock = {
+		'huh': 1, 'hugh': 1, 'uh': 1, 'um': 1, 'er': 1, 'ah': 1,
+		'queue': 1, 'cue': 1, 'q': 1, 'you': 1, 'bye': 1, 'goodbye': 1,
+		'thank you': 1, 'thanks': 1, 'thanks for watching': 1
+	};
+	return !!stock[said];
+}
+
+function jawnBetterTranscript(final, provisional) {
+	final = String(final == null ? '' : final).replace(/^\s+|\s+$/g, '');
+	provisional = String(provisional == null ? '' : provisional).replace(/^\s+|\s+$/g, '');
+	if (provisional && (!final || jawnTranscriptFragment(final))) { return provisional; }
+	return final;
+}
+
 // end the clip now, or throw it away (the silence watch and the cap call this)
 function jawnClipStop(discard) {
 	if (discard) { jawn_clip.discard = true; }
@@ -277,6 +304,7 @@ function jawnClipListen(opts) {
 		jawn_clip.chunks = [];
 		jawn_clip.pcm = [];
 		jawn_clip.pcm_rate = 0;
+		jawn_clip.provisional = '';
 
 		// One audio graph serves both readers: an analyser for the room (with a
 		// fan's low rumble taken off) and a PCM tap that can stand in for the
@@ -355,6 +383,7 @@ function jawnClipListen(opts) {
 			stream.getTracks().forEach(function (t) { t.stop(); });
 			if (opts.onend) { opts.onend(); }
 			if (jawn_clip.discard) { jawn_clip.discard = false; return; }
+			opts.liveTranscript = jawn_clip.provisional || '';
 			jawnClipSend(blob, opts);
 		};
 		if (opts.talking) {
@@ -453,6 +482,7 @@ function jawnClipListen(opts) {
 								onFail: function () {},
 								onText: function (text) {
 									provisional = String(text || '');
+									jawn_clip.provisional = provisional;
 									if (opts.onProvisional) { try { opts.onProvisional(provisional); } catch (e) {} }
 								}
 							});

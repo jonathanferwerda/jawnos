@@ -42,13 +42,29 @@ function jawnClipSend(blob, opts) {
 		processData: false,
 		contentType: 'application/octet-stream',
 		success: function (r) {
-			if (!r || r.error || !r.text) { if (opts.status) { opts.status((r && r.error) || 'I could not make out any words.'); } if (opts.onFail) { opts.onFail('unreadable'); } return; }
-			if (opts.selfWords) {
-				var verdict = jawnEchoCheck(r.text, opts.selfWords);
-				if (verdict.echo) { if (opts.onEcho) { opts.onEcho(); } return; }
-				r = { text: verdict.text };
+			if (!r || r.error || !r.text) {
+				// A final request that failed after real rolling words were already
+				// read: keep those words rather than lose the turn. A provisional
+				// send has no fallback of its own.
+				var live = String(opts.liveTranscript || '').replace(/^\s+|\s+$/g, '');
+				if (!opts.provisional && live) {
+					if (opts.onText) { opts.onText(live); }
+					return;
+				}
+				if (opts.status) { opts.status((r && r.error) || 'I could not make out any words.'); }
+				if (opts.onFail) { opts.onFail('unreadable'); }
+				return;
 			}
-			if (opts.onText) { opts.onText(r.text); }
+			var said = r.text;
+			if (opts.selfWords) {
+				var verdict = jawnEchoCheck(said, opts.selfWords);
+				if (verdict.echo) { if (opts.onEcho) { opts.onEcho(); } return; }
+				said = verdict.text;
+			}
+			// The final read can be a fragment ("Q") where the rolling words were
+			// the person's sentence; the composer already showed them, so keep them.
+			if (typeof jawnBetterTranscript == 'function') { said = jawnBetterTranscript(said, opts.liveTranscript); }
+			if (opts.onText) { opts.onText(said); }
 		},
 		error: function () { if (opts.status) { opts.status('I could not transcribe that.'); } if (opts.onFail) { opts.onFail('network'); } }
 	});

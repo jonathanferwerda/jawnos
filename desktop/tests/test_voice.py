@@ -43,6 +43,19 @@ class PhraseTests(unittest.TestCase):
     def test_a_sentence_that_starts_with_jawn_is_kept(self):
         self.assertEqual(voice.strip_wake_phrase("Jawn's birthday is in May"),
                          "Jawn's birthday is in May")
+        # A bare name is the door only when punctuation follows it; without the
+        # separator it is a person (or a film title), not the wake phrase.
+        self.assertEqual(voice.strip_wake_phrase("John Paul is playing"),
+                         "John Paul is playing")
+
+    def test_a_bare_name_the_gate_left_behind_is_dropped(self):
+        # Whisper drops "Hey" often: the command then arrives as "John, ...".
+        self.assertEqual(voice.strip_wake_phrase("John, leave full screen."),
+                         "leave full screen.")
+        self.assertEqual(voice.strip_wake_phrase("John. Play music."),
+                         "Play music.")
+        self.assertEqual(voice.strip_wake_phrase("jawn: pause the music"),
+                         "pause the music")
 
     def test_bye_and_new_topic(self):
         self.assertTrue(voice.is_bye("bye jawn"))
@@ -51,6 +64,27 @@ class PhraseTests(unittest.TestCase):
         self.assertTrue(voice.is_new_topic("new topic"))
         self.assertTrue(voice.is_new_topic("hey jawn, start over"))
         self.assertFalse(voice.is_new_topic("forget that rule"))
+
+
+class TranscriptTests(unittest.TestCase):
+    def test_a_lone_letter_is_a_fragment(self):
+        for said in ("Q", "q.", "Q!", "", "Thank you.", "Thanks for watching",
+                     "cue", "uh"):
+            self.assertTrue(voice.transcript_fragment(said), said)
+        for said in ("Pause.", "Play music.", "Stop", "okay"):
+            self.assertFalse(voice.transcript_fragment(said), said)
+
+    def test_the_final_read_does_not_replace_real_rolling_words(self):
+        self.assertEqual(voice.better_transcript("Q", "turn on the kitchen lights"),
+                         "turn on the kitchen lights")
+        self.assertEqual(voice.better_transcript("", "turn on the kitchen lights"),
+                         "turn on the kitchen lights")
+        self.assertEqual(voice.better_transcript("Play music.", "play music"),
+                         "Play music.")
+        self.assertEqual(voice.better_transcript("Stop.", "stop the music"),
+                         "Stop.")
+        self.assertEqual(voice.better_transcript("Play music.", ""),
+                         "Play music.")
 
 
 class AudioTests(unittest.TestCase):
@@ -179,6 +213,15 @@ class EndpointTests(unittest.TestCase):
         frame = struct.pack("<160h", *([0] * 160))
         self.daemon._on_frame(frame)
         self.assertIsNotNone(self.daemon.capture)
+
+    def test_a_new_capture_clears_the_rolling_read(self):
+        self.daemon.partial_text = "stale words"
+        self.daemon.partial_done_at = 123.0
+        frame = struct.pack("<160h", *([0] * 160))
+        self.daemon._remember(frame)
+        self.daemon._start_capture("wake")
+        self.assertEqual(self.daemon.partial_text, "")
+        self.assertEqual(self.daemon.partial_done_at, 0.0)
 
     def test_a_finished_capture_starts_one_turn(self):
         self.daemon.capture = bytearray(
