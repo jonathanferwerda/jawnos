@@ -71,6 +71,62 @@ the old prompt and the old action block; the contract is not mixed into it. The 
 surfaces with the larger model and the person's full attention; the wrist has
 its own shorter list.
 
+## Retiring the legacy verbs
+
+Retiring the old surface is gradual: the executor keeps every legacy branch, and
+stored actions, programs, bindings, gestures and learned verbs must keep working.
+The first layer only **observes** the old top-level shapes the contract replaces.
+`lib/JawnOS/Domain/GuideLegacy.pm` classifies a raw model action before
+`guide_contract_normalize` runs:
+
+- a contract object carries `verb`, so it is never a legacy shape and is never
+  counted;
+- a legacy top-level action is a hash with an `action` and no `verb`;
+- an approved binding, definition, gesture or learned verb is also a top-level
+  `action`, but its name is not in the retired list, so it passes untouched.
+
+The retired list is curated, not "everything that is not one of the six":
+
+| Legacy actions | Contract verb |
+|---|---|
+| `say`, `done` | `answer` |
+| `ask` | `ask` |
+| `find`, `lookup` | `search` |
+| `app`, `play_music`, `open_app`, `close_app` | `act` |
+| `program` | `plan` |
+| `records`, `recall`, `data`, `money`, `agenda`, `brief`, `where_when`, `measure`, `task`, `note`, `person`, `place`, `travel`, `media`, `weather` | `read` |
+
+`create`, `update`, `delete`, `stop`, `remind`, `schedule`, `promote`,
+`discard`, `undo`, `generate`, `remote`, `request_tool`, `page` and
+`accessibility_action` are deliberately **not** listed: the contract does not
+fully replace them yet.
+
+### Modes
+
+`__president/guide_legacy = allow|warn|refuse` sets one mode for the house. With
+no value, the default is surface-specific:
+
+| Surface | Default |
+|---|---|
+| `guide`, `associate` | `warn` |
+| `voice`, `peer`, anything else | `allow` |
+
+- **`warn`** (the default on the typed Guide and its associate) accepts the
+  legacy action, increments a machine-local counter and logs one short line. The
+  turn proceeds normally, so compatibility is preserved while the remaining
+  legacy traffic is visible.
+- **`allow`** accepts the action silently.
+- **`refuse`** is a QA-only mode: it returns a short `say` and does not execute
+  the action. It is never the default and is not a replacement rollback.
+
+The counter is `__president/guide_legacy_counts`, a JSON object keyed by the
+legacy action name, on this machine's own device row (never `all`, and not an
+explicit sync write). It is bounded to the retired verbs and a ceiling, and a
+broken or unreadable store is an empty counter: counting never fails a turn.
+
+`scripts/guide_legacy_audit.pl` prints the retired list and the counter
+(read-only, `--json` for machine form).
+
 ## Replay
 
 `qa/guide-replay/bench.pl` scores the contract in two ways:
@@ -82,17 +138,27 @@ its own shorter list.
   turns, and counts the turns where a new top candidate would differ on a
   failed or repeated one. `action_args` is never read.
 
+`qa/guide-replay/model_bench.pl` is the model-backed replay. It asks the same
+question through the six-verb prompt and the legacy action prompt, gives both
+the same app-action block, and scores the raw shape, the normalized
+action/app/do, the terminal answer and latency. It reads the live settings and
+database with `--root DIR` (or `--db PATH`) through a read-only handle; the
+spend note, vault seed and log writers are stubbed. `--self-test` validates the
+fixture and exercises the prompt builders and normalizer with no model call.
+
 On the live ledger at 2026-12-18 (7 days, 60 turns, 30 successful), the
 contract had **coverage 25/30** against the lexical baseline's **21/30**;
 top-1 app and app hit were **9/15** for both, and the record index supplied a
 candidate on 3 of the 3 record-shaped turns. The measured win so far is
-coverage, not a higher top-1 app; the next step is a model-backed replay, not
-another prompt rewrite.
+coverage, not a higher top-1 app; the model-backed replay above is the next
+measurement, not another prompt rewrite.
 
 ```sh
 perl -Ilib qa/guide-replay/bench.pl --self-test
 perl -Ilib qa/guide-replay/bench.pl --fixture
 perl -Ilib qa/guide-replay/bench.pl --ledger --db /path/to/jawnos.db --days 7
+perl -Ilib qa/guide-replay/model_bench.pl --self-test
+perl -Ilib qa/guide-replay/model_bench.pl --limit 2 --contract-only --root ~/jawnos
 ```
 
 ## Tests
@@ -101,5 +167,11 @@ perl -Ilib qa/guide-replay/bench.pl --ledger --db /path/to/jawnos.db --days 7
   steps), candidate ranking/caching, the candidate app list, the setting,
   the typed prompt versus the voice prompt, and the memory tick's device gate.
 - `t/1437-guide-replay.t` — the replay fixture and both harness self-tests.
-- `t/91-domain-loader-qa.t` — the new `guide_contract_*` and
-  `memory_index_enabled` helpers are mapped in the loader.
+- `t/1438-guide-model-replay.t` — the model-backed replay's fixture, its
+  `--self-test` (no model call), and the read-only guarantees in `model_bench.pl`.
+- `t/1439-guide-legacy.t` — the retired list and its verb mapping, the shape
+  guard (contract objects, unlisted verbs and learned verbs are not legacy),
+  the mode defaults and overrides, a counter that increments through a local
+  setting store and survives a broken one, and the controller's guard ordering.
+- `t/91-domain-loader-qa.t` — the new `guide_contract_*`,
+  `guide_legacy_*` and `memory_index_enabled` helpers are mapped in the loader.

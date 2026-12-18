@@ -154,6 +154,21 @@
 			"why": "a two-step plan: list then reminder"
 		},
 		{
+			"q": "Play music at 30% volume in fullscreen",
+			"group": "plan",
+			"expect": {
+				"verb": "plan",
+				"app": "music",
+				"do": "transport",
+				"steps": [
+					{ "verb": "act", "app": "music", "do": "transport", "params": { "action": "play" } },
+					{ "verb": "act", "app": "music", "do": "transport", "params": { "action": "volume", "value": 0.3 } },
+					{ "verb": "act", "app": "music", "do": "fullscreen", "params": { "value": 1 } }
+				]
+			},
+			"why": "one sentence, three ordered acts: play, set the level, fill the screen"
+		},
+		{
 			"q": "which app should I use to track the test packages",
 			"group": "ask",
 			"expect": { "verb": "ask" },

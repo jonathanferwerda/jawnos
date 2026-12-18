@@ -2040,6 +2040,32 @@ sub action_34818 {
 			return;
 		}
 		my $action = &subs::json_from_model($text);
+		# Observe the raw action before the contract normalizes it: a legacy
+		# top-level action has an `action` and no `verb`, while a contract object
+		# carries `verb`. The executor still runs every legacy action, so `warn`
+		# accepts and counts it; `allow` passes it quietly; `refuse` is a QA-only
+		# mode and never runs the action. An approved binding, definition, gesture
+		# or learned verb is also a top-level action, but its name is not in the
+		# retired list, so guide_legacy_shape leaves it alone.
+		if ($contract && $action && ref $action eq 'HASH') {
+			my $legacy = eval { &subs::guide_legacy_shape($action) };
+			if (ref $legacy eq 'HASH') {
+				my $mode = eval { &subs::guide_legacy_mode($surface) };
+				$mode = 'allow' unless defined $mode && length $mode;
+				if ($mode eq 'refuse') {
+					my $name = $legacy->{'name'} // '';
+					my $text = 'The legacy '
+						. (length($name) ? $name : 'Guide')
+						. ' action is refused in QA (guide_legacy = refuse).';
+					$c->render(json => {
+						action => { action => 'say', text => $text },
+						final => 1,
+					});
+					return;
+				}
+				&subs::guide_legacy_note($legacy->{'name'}, $surface) if $mode eq 'warn';
+			}
+		}
 		# The typed contract is a new front door; the executor still runs the legacy
 		# action it normalizes to. A legacy object has no `verb` and passes through.
 		$action = &subs::guide_contract_normalize($action) if $action && ref $action eq 'HASH';

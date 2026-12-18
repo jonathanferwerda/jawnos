@@ -1,7 +1,7 @@
 # Guide replay bench
 
 A read-only replay and scoring harness for the Guide's small contract,
-`lib/JawnOS/Domain/GuideContract.pm`. It answers two different questions:
+`lib/JawnOS/Domain/GuideContract.pm`. It answers three different questions:
 
 - **The fixture is the new contract.** Does the six-verb contract resolve
   synthetic questions to the right app and action, and does every contract
@@ -9,6 +9,9 @@ A read-only replay and scoring harness for the Guide's small contract,
 - **The ledger is the current Guide.** On its own successful `guide_turn`
   rows, does the new candidate resolver find the app the old Guide actually
   used? How does it compare with the old lexical short path?
+- **The model is the shape.** `model_bench.pl` asks a live model the same
+  question through the six-verb prompt and the legacy prompt, with the same
+  app-action rows, and scores both replies.
 
 Nothing here writes the database, settings, the memory index or the semantic
 index. The fixture mode writes one hashed semantic index to
@@ -78,7 +81,7 @@ allow-list.
 
 ## What `--fixture` measures
 
-`fixture.json` holds 25 synthetic questions with no real personal data. Each
+`fixture.json` holds 26 synthetic questions with no real personal data. Each
 row is:
 
 ```json
@@ -91,8 +94,9 @@ row is:
 ```
 
 Groups cover direct commands, read commands, paraphrases, analytical
-questions, record/memory questions, a two-step plan, one `ask` and one
-`answer`. A plan row also carries `steps`, each step a nested `expect`.
+questions, record/memory questions, a two-step plan, a three-step Music plan,
+one `ask` and one `answer`. A plan row also carries `steps`, each step a nested
+`expect`.
 
 The fixture mode:
 
@@ -144,8 +148,8 @@ potential-rescue examples.
 
 `--self-test` needs no database and no Ollama. It:
 
-- validates the fixture (20–25 rows, unique questions, a verb from the six,
-  the required groups and a two-step plan);
+- validates the fixture (20–30 rows, unique questions, a verb from the six,
+  the required groups and a plan with at least two steps);
 - runs every normalization check;
 - checks the verb list, the legacy pass-through, `do` lower-casing,
   `guide_contract_enabled` and `guide_contract_candidate_apps`;
@@ -154,6 +158,83 @@ potential-rescue examples.
   `subs::guide_turn_action_fast`.
 
 It prints `self-test ok` and exits 0, or prints the failure and exits non-zero.
+
+## Model-backed replay
+
+`model_bench.pl` asks the live model the same question through both prompts and
+scores the replies. It is the follow-up the fixture and ledger runs point at:
+the fixture proves the contract can normalize and resolve, the ledger proves
+the resolver finds the app the old Guide used, and this bench asks whether the
+**shape** of the prompt changes what the model chooses.
+
+For each row it builds:
+
+- **contract** — `help::guide_contract_prompt('guide', $expect_app, 'principal',
+  $q, 0)`, then `help::guide_contract_action_lines` for the expected app and a
+  plan's step apps;
+- **old** — `help::actions_prompt(undef, 0, $q, undef, 'guide', $expect_app,
+  'principal', '', 0)`, then `help::app_action_lines` for the same apps.
+
+Both prompts carry the same app-action rows, so the difference measured is the
+six-verb shape against the legacy action list, not missing context. The reply
+is parsed with `subs::json_from_model` and normalized with
+`subs::guide_contract_normalize`, exactly as `lib/JawnOS/Controller/manager_help.pm`
+does. The bench scores:
+
+- the raw shape (`verb` for the contract, `action` for the legacy prompt);
+- the normalized action, app and do (a plan by step count and each step's
+  app/do);
+- the terminal answer (`say`/`ask`/`done`);
+- latency and the model used.
+
+```sh
+perl -Ilib qa/guide-replay/model_bench.pl --limit 2 --contract-only \
+  --root /home/jawn/jawnos
+perl -Ilib qa/guide-replay/model_bench.pl --json --limit 4
+perl -Ilib qa/guide-replay/model_bench.pl --self-test
+```
+
+Options:
+
+| option | meaning |
+| --- | --- |
+| `--limit N` | score at most N rows (default 8; keeps the model bill small) |
+| `--all` | score every row |
+| `--contract-only` | run only the six-verb prompt |
+| `--old-only` | run only the legacy prompt |
+| `--model NAME` | use this model instead of `mail/help_assistant` |
+| `--fixture FILE` | use another fixture |
+| `--root DIR` | checkout holding the live settings and database (the default is this worktree, which has no live database) |
+| `--db PATH` | database to read (default `ROOT/database/jawnos.db`) |
+| `--json` | one JSON object instead of the table |
+| `--report [FILE]` | write the JSON report to `FILE` (default `/tmp/guide-model-replay-<time>-<pid>.json`) |
+| `--self-test` | validate the fixture and exercise the prompt builders and normalizer with local stubs; no database, no model |
+
+Use `--root /home/jawn/jawnos` for the live rows. The default root is the
+worktree, which deliberately has no `database/jawnos.db`; a live run against it
+would have no model or settings to read. The live root is opened with
+`mode=ro` and `PRAGMA query_only=ON`, the spend note, vault seed and log writers
+are stubbed, and a missed write path still lands on the read-only handle. The
+only file the bench may create is the optional `--report` JSON (or the same
+JSON on stdout with `--json`). It never writes the database, a setting or an
+index.
+
+The live model's three-step plan for `Play music at 30% volume in fullscreen`
+is the realistic example behind the fixture row, not a hardcoded model answer:
+
+```json
+{"verb":"plan","steps":[
+  {"verb":"act","app":"music","do":"transport","params":{"action":"play"}},
+  {"verb":"act","app":"music","do":"transport","params":{"action":"volume","value":0.3}},
+  {"verb":"act","app":"music","do":"fullscreen","params":{"value":1}}
+]}
+```
+
+The fixture row for that sentence (`group: "plan"`) records the same three acts
+as the expected plan. The bench scores whatever the model returns against that
+expectation; it never replays the sample as a canned answer. `--self-test` only
+feeds the sample through the normalizer to prove the shape and makes no model
+call.
 
 ## Read-only guarantees
 
@@ -165,5 +246,9 @@ It prints `self-test ok` and exits 0, or prints the failure and exits non-zero.
 - Settings reads are stubbed to their defaults, and the machine-identity writer
   is inert, so a visibility read cannot create `database/.jawnos_signatorial_id`.
 - The memory index is opened with `ReadOnly => 1`.
-- The only file the harness may create is the `/tmp/guide-replay-*.json`
+- The deterministic bench may create only the `/tmp/guide-replay-*.json`
   hashed index (and its transient `*.tmp.<pid>` while renaming).
+- `model_bench.pl` writes only its optional `--report` JSON. It opens the live
+  database with `mode=ro` and `PRAGMA query_only=ON`, stubs the spend note,
+  vault seed, settings and log writers, and its `--self-test` opens no database
+  at all.

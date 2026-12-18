@@ -108,7 +108,11 @@ help/app-action index, the learned perceptron and (for a record-shaped question)
 the prompt shows those candidates and the app-action block, not the whole catalogue.
 `__president/guide_contract = off` is the rollback; the typed Guide and associate default on, the
 voice and peer rail off. Replay: `qa/guide-replay/bench.pl` (fixture and read-only ledger modes).
-Design: `docs/guide-contract.md`.
+The first retirement layer, `Domain::GuideLegacy`, observes the curated legacy verbs (`say`, `find`,
+`app`, `program`, `records`, ...) before normalization: `__president/guide_legacy = warn|allow|refuse`
+(warn is the Guide/associate default) counts them in the machine-local
+`__president/guide_legacy_counts`; `refuse` is QA-only. A contract object, a binding, a gesture and a
+learned verb are never retired. Design: `docs/guide-contract.md`.
 
 **Maps are measured images** — `public/js/manager/mapengine.js` places a scan by a `home_plate` pixel +
 scale bar; `travel.js` is the picker; coordinates live in `continent`, no `maps` table.

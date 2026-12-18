@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-18
 
+- v0.1.6419 - guide: model-backed replay and the legacy retirement layer
 - v0.1.6418 - companion: an Adaptive surface keeps the page Jawn in front and the OS overlay behind
 - v0.1.6417 - downloads: the app release names 0.118.514 (jawnos-app-1512-0.118.514.apk)
 - v0.1.6416 - windows: let a pile travel land before its class comes off

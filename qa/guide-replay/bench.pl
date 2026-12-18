@@ -231,8 +231,8 @@ sub validate_fixture {
 	my ($data, $rows, $path) = @_;
 	die "bench: $path must be { rows: [...] }\n"
 		unless ref $data eq 'HASH' && ref $rows eq 'ARRAY';
-	die "bench: the fixture needs 20-25 rows, saw " . scalar(@{$rows}) . "\n"
-		unless @{$rows} >= 20 && @{$rows} <= 25;
+	die "bench: the fixture needs 20-30 rows, saw " . scalar(@{$rows}) . "\n"
+		unless @{$rows} >= 20 && @{$rows} <= 30;
 	my %verb = map { $_ => 1 } @{ subs::guide_contract_verbs() };
 	my %seen_q;
 	my %groups;
@@ -254,7 +254,7 @@ sub validate_fixture {
 			if $v eq 'plan' && (ref $expect->{'steps'} ne 'ARRAY' || !@{ $expect->{'steps'} });
 		if ($v eq 'plan') {
 			my $steps = $expect->{'steps'};
-			die "bench: '$q' needs a two-step plan for this fixture\n" unless @{$steps} == 2;
+			die "bench: '$q' needs a plan with at least two steps\n" unless @{$steps} >= 2;
 			foreach my $step ( @{$steps} ) {
 				die "bench: '$q' has a plan step without a verb\n"
 					unless ref $step eq 'HASH' && $verb{ _trim($step->{'verb'}) };

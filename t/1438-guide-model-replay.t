@@ -1,0 +1,121 @@
+# tests-for: qa/guide-replay/model_bench.pl qa/guide-replay/fixture.json qa/guide-replay/README.md
+# covers:    the model-backed Guide replay: the fixture is valid, the Music
+#           volume/fullscreen plan row is present, --self-test exercises the
+#           prompt builders and normalizer with no database and no model, and
+#           model_bench.pl opens the live database only read-only and never
+#           calls a write path.
+
+use strict;
+use warnings;
+use utf8;
+
+use FindBin;
+use Test::More;
+use JSON::PP ();
+use File::Temp qw(tempdir);
+use File::Slurp qw(read_file write_file);
+
+my $root = "$FindBin::Bin/..";
+my $script = "$root/qa/guide-replay/model_bench.pl";
+my $fixture = "$root/qa/guide-replay/fixture.json";
+
+ok(-f $script, 'model_bench.pl is present');
+
+my $raw = read_file($fixture);
+my $data = eval { JSON::PP->new->utf8->decode($raw) };
+ok(ref $data eq 'HASH' && ref $data->{'rows'} eq 'ARRAY',
+	'the fixture is a JSON object with a rows array');
+my @rows = @{ ref $data->{'rows'} eq 'ARRAY' ? $data->{'rows'} : [] };
+ok(scalar(@rows) >= 20 && scalar(@rows) <= 30,
+	'the fixture has 20-30 questions (saw ' . scalar(@rows) . ')');
+
+my %verbs = map { $_ => 1 } qw(answer ask search read act plan);
+my @bad_verb = grep { ref $_ eq 'HASH' && !$verbs{ $_->{'expect'}{'verb'} // '' } } @rows;
+is(scalar(@bad_verb), 0, 'every expected verb is one of the six');
+
+my %seen;
+my @bad_q = grep {
+	ref $_ eq 'HASH' && $seen{ $_->{'q'} // '' }++
+} @rows;
+is(scalar(@bad_q), 0, 'every fixture question is unique');
+
+my @bad_plan = grep {
+	ref $_ eq 'HASH' && ($_->{'expect'}{'verb'} // '') eq 'plan'
+		&& (ref $_->{'expect'}{'steps'} ne 'ARRAY' || @{ $_->{'expect'}{'steps'} } < 2)
+} @rows;
+is(scalar(@bad_plan), 0, 'every plan row has at least two steps');
+
+my ($music) = grep {
+	ref $_ eq 'HASH' && ($_->{'q'} // '') eq 'Play music at 30% volume in fullscreen'
+} @rows;
+ok($music, 'the fixture has the Music volume/fullscreen sentence');
+is($music->{'expect'}{'verb'} // '', 'plan', 'that row expects a plan');
+my $steps = ref $music->{'expect'}{'steps'} eq 'ARRAY' ? $music->{'expect'}{'steps'} : [];
+is(scalar(@{$steps}), 3, 'the Music plan has three steps');
+is($steps->[0]{'app'} // '', 'music', 'the first step is Music');
+is($steps->[0]{'do'} // '', 'transport', 'the first step is a transport act');
+is($steps->[-1]{'do'} // '', 'fullscreen', 'the last step fills the screen');
+
+# The source must open the live database read-only and must never call a write
+# helper. The stub assignments (`*subs::db_insert = sub`) are not calls.
+my $src = read_file($script);
+like($src, qr/\bmode=ro\b/, 'the live database is opened with mode=ro');
+like($src, qr/PRAGMA query_only=ON/, 'the live database sets query_only');
+for my $write (qw(db_insert db_update db_delete setting_setter setting_deleter ai_spend_note vault_seed)) {
+	unlike($src, qr/\b\Q$write\E\s*\(/,
+		"model_bench.pl never calls $write()");
+}
+like($src, qr/load_runtime\(\$opt\{'root'\}, 0, ''\)/,
+	'the self-test loads the runtime in offline mode');
+like($src, qr/\*subs::setting_grabber = sub \{ return undef \} unless \$live/,
+	'the offline runtime stubs the settings reader');
+
+# Run the self-test under a DBI guard: if any code path opens a database, the
+# child dies instead of reaching the live file. No model is called.
+my $guard_dir = tempdir(CLEANUP => 1);
+write_file("$guard_dir/NoDB.pm", <<'MODULE');
+package NoDB;
+use strict;
+use warnings;
+BEGIN {
+	require DBI;
+	no warnings 'redefine';
+	*DBI::connect = sub {
+		die "NoDB: model_bench opened a database during --self-test\n";
+	};
+}
+1;
+MODULE
+
+my $out;
+my $rc;
+{
+	local $ENV{PERL5OPT} = "-I$guard_dir -MNoDB";
+	$out = qx{$^X -I$root/lib $script --self-test 2>&1};
+	$rc = $? >> 8;
+}
+is($rc, 0, 'model_bench --self-test exits 0');
+like($out, qr/self-test ok/, 'and reports self-test ok');
+unlike($out, qr/NoDB:/, 'and never opens a database');
+diag($out) unless $rc == 0;
+
+# The live database may exist beside a primary checkout, not in this worktree.
+# If it does, a self-test run pointed at that root still must not open it.
+my $live_db = '/home/jawn/jawnos/database/jawnos.db';
+SKIP: {
+	skip 'no live checkout database on this machine', 3 unless -e $live_db;
+	my $live_root = '/home/jawn/jawnos';
+	my ($live_out, $live_rc);
+	{
+		local $ENV{PERL5OPT} = "-I$guard_dir -MNoDB";
+		$live_out = qx{$^X -I$root/lib $script --self-test --root $live_root --fixture $fixture 2>&1};
+		$live_rc = $? >> 8;
+	}
+	is($live_rc, 0, 'self-test with the live root exits 0');
+	like($live_out, qr/self-test ok/, 'and reports self-test ok');
+	unlike($live_out, qr/NoDB:/,
+		'and the live-root self-test never opens the live database');
+	diag($live_out) unless $live_rc == 0;
+}
+
+done_testing();
