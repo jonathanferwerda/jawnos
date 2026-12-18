@@ -1912,6 +1912,117 @@ sub _ai_apply_opt_timeout {
 	return $ua;
 }
 
+# ---- per-provider pacing and concurrency ------------------------------------
+# The Coding agent's keep-warm ping interval and the number of model calls a
+# provider may answer at once are settings a person can tune per provider in
+# Configure -> Plat. A provider is the id ai_model_provider names: ollama (the
+# local daemon), ollama_cloud, cloudflare, openai, anthropic, google, xai,
+# deepseek, alibaba, mistral, cohere, groq, openrouter, opencode or
+# ollama_remote. A missing or malformed value keeps the built-in default, so a
+# typo cannot stop a call; 0 is a real value for both (pings off, no limit).
+our $ai_provider_ping_default = 120;
+our %ai_provider_concurrency_default = ( ollama => 1 );
+
+sub _ai_provider_setting_value {
+	my ($name) = @_;
+	return undef unless defined $name && length $name;
+	my $v = eval { &subs::setting_grabber({ app => 'mail', setting => $name }) };
+	if (!defined $v || (!ref $v && !length "$v")) {
+		my $house = eval { &subs::setting_grabber({ app => 'mail', setting => $name, device => 'all' }) };
+		$v = $house if defined $house;
+	}
+	return $v;
+}
+
+# Seconds of quiet before a keep-warm ping for one provider. 0 turns pings off.
+sub ai_provider_ping_seconds {
+	my ($provider) = @_;
+	$provider = '' unless defined $provider && !ref $provider;
+	$provider = lc $provider;
+	$provider =~ s/[^a-z0-9_]/_/g;
+	my $raw = length $provider ? &_ai_provider_setting_value('ai_' . $provider . '_ping_seconds') : undef;
+	if (defined $raw && !ref $raw && "$raw" =~ /^\d+$/) {
+		my $n = "$raw" + 0;
+		return 0 if $n <= 0;
+		return 3600 if $n > 3600;
+		return $n;
+	}
+	return $ai_provider_ping_default;
+}
+
+sub ai_model_ping_seconds {
+	my ($model) = @_;
+	my $provider = '';
+	$provider = eval { &subs::ai_model_provider($model) } if defined $model && !ref $model && length $model;
+	return &ai_provider_ping_seconds($provider);
+}
+
+sub ai_provider_default_concurrency {
+	my ($provider) = @_;
+	$provider = '' unless defined $provider && !ref $provider;
+	$provider = lc $provider;
+	return ($ai_provider_concurrency_default{$provider} // 0) + 0;
+}
+
+# The most model calls one provider may have in flight at once. 0 means no cap.
+sub ai_provider_concurrency {
+	my ($provider) = @_;
+	$provider = '' unless defined $provider && !ref $provider;
+	$provider = lc $provider;
+	$provider =~ s/[^a-z0-9_]/_/g;
+	my $raw = length $provider ? &_ai_provider_setting_value('ai_' . $provider . '_concurrency') : undef;
+	if (defined $raw && !ref $raw && "$raw" =~ /^\d+$/) {
+		my $n = "$raw" + 0;
+		return 0 if $n <= 0;
+		return 64 if $n > 64;
+		return $n;
+	}
+	return &ai_provider_default_concurrency($provider);
+}
+
+# How long a call waits for a slot before giving up. A ping asks for a much
+# shorter wait, so a busy provider never holds a terminal wait loop.
+our $ai_provider_slot_wait = 600;
+
+# Take one concurrency slot for a provider. The slots are flock-ed files under
+# ~/.president/ai-slots/<provider>/slot-N.lock, so the limit holds across
+# processes (forked subagents, coding workers, web workers) and a dead process
+# releases its slot when the kernel closes the handle. Returns (guard, '') when
+# acquired, (undef, '') when the provider has no limit or the slot directory
+# cannot be used (the call proceeds ungated), or (undef, 'busy') when the wait
+# ran out. The guard releases its lock when it leaves scope.
+sub ai_provider_slot_acquire {
+	my ($provider, $opt) = @_;
+	$opt = {} unless ref $opt eq 'HASH';
+	$provider = '' unless defined $provider && !ref $provider;
+	$provider =~ s/[^a-zA-Z0-9_]/_/g;
+	my $limit = &ai_provider_concurrency($provider);
+	return (undef, '') if $limit <= 0;
+	my $base = &subs::home('~/.president/ai-slots');
+	return (undef, '') unless defined $base && length $base;
+	my $dir = "$base/$provider";
+	if (!-d $dir) { eval { File::Path::make_path($dir) }; }
+	return (undef, '') unless -d $dir;
+	my $wait = (defined $opt->{'slot_wait'} && !ref $opt->{'slot_wait'}
+		&& "$opt->{'slot_wait'}" =~ /^\d+(?:\.\d+)?$/)
+		? $opt->{'slot_wait'} + 0 : $ai_provider_slot_wait;
+	$wait = 0 if $wait < 0;
+	my $deadline = time() + $wait;
+	while (1) {
+		foreach my $i ( 1 .. $limit ) {
+			my $path = "$dir/slot-$i.lock";
+			open(my $fh, '>>', $path) or next;
+			if (flock($fh, LOCK_EX | LOCK_NB)) {
+				my $guard = bless { fh => $fh, path => $path, provider => $provider, slot => $i }, 'subs::AiSlot';
+				return ($guard, '');
+			}
+			close $fh;
+		}
+		return (undef, 'busy') if time() >= $deadline;
+		select(undef, undef, undef, 0.1);
+	}
+}
+
 sub ai_chat_raw {
 	my ($model, $messages, $thinking, $role, $opt) = @_;
 	my @key_settings = &subs::ai_key_settings();
@@ -1984,6 +2095,9 @@ sub ai_chat_raw {
 		my $base = &subs::peer_manager_base($p->{'manager'});
 		$pua->inactivity_timeout(600);
 		&_ai_apply_opt_timeout($pua, $opt);
+		my ($slot_guard, $slot_err) = &ai_provider_slot_acquire($provider, $opt);
+		return (undef, 'the ' . $provider . ' provider is at its concurrency limit')
+			if defined $slot_err && length $slot_err;
 		my $rres = eval { $pua->post($base . '/manager/ollama_chat?signatorial=' . $me => json => $rp)->result };
 		return (undef, 'could not reach ' . $device . ': ' . ($@ || 'no answer')) unless $rres;
 		my $raw = defined $rres->body ? $rres->body : '';
@@ -2243,6 +2357,11 @@ sub ai_chat_raw {
 			else { $stream_raw .= $bytes }
 		});
 	}
+	# Hold one provider slot for the whole call (including its retries and a
+	# streamed body); leaving this sub releases it.
+	my ($slot_guard, $slot_err) = &ai_provider_slot_acquire($provider, $opt);
+	return (undef, 'the ' . $provider . ' provider is at its concurrency limit')
+		if defined $slot_err && length $slot_err;
 	$ua->start($tx);
 	if ($tx->error) {
 		my $why = $tx->error->{'message'} // 'no answer';
@@ -2965,5 +3084,21 @@ sub evaluation_period_span {
 	return 30 * 86400000 if ($period || '') eq 'month';
 	return 86400000;
 }
+
+package subs::AiSlot;
+
+# The flock guard returned by ai_provider_slot_acquire. Releasing the handle in
+# DESTROY covers every return path, including an error or a caller's die.
+sub DESTROY {
+	my ($self) = @_;
+	return unless ref $self eq 'HASH';
+	my $fh = $self->{'fh'};
+	return unless $fh;
+	eval { flock($fh, Fcntl::LOCK_UN()) };
+	eval { close $fh };
+	$self->{'fh'} = undef;
+}
+
+package subs;
 
 1;

@@ -528,6 +528,24 @@ like(source('lib/JawnOS/Domain/Coding.pm'), qr/num_predict => 16384/,
 	like($pings[0]{'messages'}[-1]{'content'} // '', qr/^ping$/, 'and ends with a tiny ping message');
 }
 
+# A provider whose ping interval is 0 has pings turned off, even after an
+# evicting tool.
+{
+	my @pings;
+	my $n = 0;
+	no warnings 'redefine';
+	local *subs::ai_model_ping_seconds = sub { 0 };
+	my ($state, $job, $calls) = run_fake_job(sub {
+		$n++;
+		return $n == 1
+			? ('{"action":"semantic","query":"needle"}', undef)
+			: ('{"action":"done","text":"quiet"}', undef);
+	}, undef, undef, undef, undef, undef, undef, undef, \@pings);
+	is($calls, 2, 'both scripted turns still run');
+	is(scalar @pings, 0, 'a zero ping interval turns pings off');
+	is($state->{'state'}, 'finished', 'and the run finishes');
+}
+
 # --- the model context is bounded, the store is not --------------------------
 {
 	my @turns = map { { role => 'user', content => "turn $_" } } 1 .. 50;

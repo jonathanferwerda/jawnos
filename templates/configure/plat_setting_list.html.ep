@@ -45,6 +45,13 @@
 	my $eval_machine = &subs::setting_grabber({ app => '__president', setting => 'evaluation_machine' }) || '';
 	my $providers = &subs::ai_providers();
 	my $key_values = &subs::settings_grabber({ app => 'mail', settings => [ &subs::ai_key_settings() ] });
+	# Per-provider pacing: the Coding keep-warm ping interval and the model-call
+	# concurrency cap. Ollama cloud shares the Ollama card but has its own
+	# provider id, so its settings sit beside local Ollama's.
+	my @provider_cfg_ids = map { $_->{'id'} } @{$providers};
+	push @provider_cfg_ids, 'ollama_cloud' if grep { $_ eq 'ollama' } @provider_cfg_ids;
+	my $provider_cfg = &subs::settings_grabber({ app => 'mail',
+		settings => [ map { ('ai_' . $_ . '_ping_seconds', 'ai_' . $_ . '_concurrency') } @provider_cfg_ids ] });
 	# provider id -> its balance row, read from the report the ai balance loop keeps
 	# fresh off the page (President.pl refreshes it every ten minutes), so a panel
 	# load only ever reads the cache and never waits on a provider.
@@ -63,6 +70,8 @@
 	# this build keeps the panel's old shape instead of dying on an unknown sub.
 	my $thinks_of = subs::provides('ai_model_thinks') ? sub { &subs::ai_model_thinks(@_) } : sub { 0 };
 	my $thinking_of = subs::provides('ai_role_thinking') ? sub { &subs::ai_role_thinking(@_) } : sub { '' };
+	my $conc_default_of = subs::provides('ai_provider_default_concurrency')
+		? sub { &subs::ai_provider_default_concurrency(@_) } : sub { 0 };
 	# This device's off switch (Configure -> Misc) silences a role here: its
 	# Thinking row is not shown at all, so nothing on this machine can ask for
 	# a level the call would drop.
@@ -498,6 +507,34 @@
 					<% } else { %>
 						<input type="text" class="configure_input" data-reading="configure.plat.<%= $name %>" app="mail" setting="<%= $name %>" value="<%= $val %>">
 					<% } %>
+				</div>
+			<% } %>
+			<% my @cfg_ids = ( $p->{'id'} || '' );
+			   push @cfg_ids, 'ollama_cloud' if ($p->{'id'} || '') eq 'ollama'; %>
+			<% foreach my $cfg_id ( grep { length } @cfg_ids ) {
+				my $ping_name = 'ai_' . $cfg_id . '_ping_seconds';
+				my $conc_name = 'ai_' . $cfg_id . '_concurrency';
+				my $ping_val = $provider_cfg->{$ping_name};
+				my $conc_val = $provider_cfg->{$conc_name};
+				my $def_conc = $conc_default_of->($cfg_id);
+				my $scope = @cfg_ids > 1
+					? ($cfg_id eq 'ollama_cloud' ? &subs::ui('Ollama cloud') : &subs::ui('Local Ollama')) : ''; %>
+				<% if (length $scope) { %><div class="cfg-note" style="margin:8px 0 2px;font-weight:600;"><%= $scope %></div><% } %>
+				<div class="cfg-row">
+					<label><%= &subs::ui('Ping interval (s)') %></label>
+					<input type="number" min="0" max="3600" class="configure_input"
+						data-reading="configure.plat.<%= $ping_name %>" app="mail" setting="<%= $ping_name %>"
+						value="<%= defined $ping_val ? $ping_val : '' %>"
+						placeholder="120 — <%= &subs::ui('0 turns pings off') %>"
+						hint="<%= &subs::ui('How long a quiet coding run waits before it pings this provider to keep its context cached; 0 turns pings off') %>">
+				</div>
+				<div class="cfg-row">
+					<label><%= &subs::ui('Model concurrency') %></label>
+					<input type="number" min="0" max="64" class="configure_input"
+						data-reading="configure.plat.<%= $conc_name %>" app="mail" setting="<%= $conc_name %>"
+						value="<%= defined $conc_val ? $conc_val : '' %>"
+						placeholder="<% if ($def_conc > 0) { %><%= $def_conc %> — <%= &subs::ui('default') %><% } else { %><%= &subs::ui('0 — no limit') %><% } %>"
+						hint="<%= &subs::ui('How many model calls may run at once to this provider; 0 means no limit') %>">
 				</div>
 			<% } %>
 			<% if (($p->{'id'} || '') eq 'ollama') { %>

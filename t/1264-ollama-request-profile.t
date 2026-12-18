@@ -292,4 +292,80 @@ is( subs::ai_ollama_remote_payload('llama3.2', 's', \@budget_wire, { ping => 1 }
 	'coding_assistant', 'high')->{'options'}{'num_predict'}, 1,
 	'and a peer body as well' );
 
+# ---- per-provider ping interval and concurrency ----------------------------
+
+{
+	no warnings 'redefine';
+	my %cfg = (
+		ai_openai_ping_seconds => '45',
+		ai_ollama_ping_seconds => '0',
+		ai_openai_concurrency  => '3',
+		ai_ollama_concurrency  => '2',
+	);
+	local *subs::setting_grabber = sub {
+		my ($ask) = @_;
+		my $name = ref $ask eq 'HASH' ? ($ask->{'setting'} // '') : '';
+		return exists $cfg{$name} ? $cfg{$name} : undef;
+	};
+	is( subs::ai_provider_ping_seconds('openai'), 45, 'a provider reads its own ping interval' );
+	is( subs::ai_provider_ping_seconds('ollama'), 0, '0 turns pings off for that provider' );
+	is( subs::ai_provider_ping_seconds('anthropic'), 120, 'an unset provider keeps the 120s default' );
+	is( subs::ai_model_ping_seconds('openai:gpt-4o'), 45, 'a model resolves its provider ping setting' );
+	is( subs::ai_model_ping_seconds('ollama_cloud:deepseek-v4.1-flash:1214'), 120,
+		'ollama cloud is its own provider id' );
+	is( subs::ai_provider_concurrency('openai'), 3, 'a provider reads its own concurrency cap' );
+	is( subs::ai_provider_concurrency('ollama'), 2, 'a stored concurrency wins over the default' );
+	is( subs::ai_provider_concurrency('anthropic'), 0, 'an unset provider is unlimited' );
+	is( subs::ai_provider_default_concurrency('ollama'), 1,
+		'local Ollama defaults to one call at a time' );
+	is( subs::ai_provider_default_concurrency('openai'), 0, 'a hosted provider defaults to no cap' );
+	is( subs::ai_provider_concurrency('unknown_provider'), 0, 'an unknown provider is ungated' );
+	$cfg{'ai_google_ping_seconds'} = '99999';
+	$cfg{'ai_google_concurrency'} = '999';
+	is( subs::ai_provider_ping_seconds('google'), 3600, 'a huge ping interval is clamped' );
+	is( subs::ai_provider_concurrency('google'), 64, 'a huge concurrency is clamped' );
+	$cfg{'ai_google_ping_seconds'} = 'bad';
+	$cfg{'ai_google_concurrency'} = 'bad';
+	is( subs::ai_provider_ping_seconds('google'), 120, 'a malformed ping interval falls back' );
+	is( subs::ai_provider_concurrency('google'), 0, 'a malformed concurrency falls back' );
+}
+
+# Concurrency slots are flock-ed files, so the cap holds across processes.
+{
+	require File::Temp;
+	my $tmp = File::Temp::tempdir(CLEANUP => 1);
+	my %cfg = ( ai_slotprov_concurrency => '1' );
+	no warnings 'redefine';
+	local *subs::setting_grabber = sub {
+		my ($ask) = @_;
+		my $name = ref $ask eq 'HASH' ? ($ask->{'setting'} // '') : '';
+		return $cfg{$name};
+	};
+	local *subs::home = sub { my $p = shift; $p = '' unless defined $p; $p =~ s{^~}{$tmp}; return $p };
+	my ($g1, $e1) = subs::ai_provider_slot_acquire('slotprov', { slot_wait => 0 });
+	ok( ref $g1, 'the first call takes the only slot' );
+	is( $e1, '', 'with no error' );
+	my ($g2, $e2) = subs::ai_provider_slot_acquire('slotprov', { slot_wait => 0 });
+	ok( !defined $g2, 'a second call is refused while the slot is held' );
+	is( $e2, 'busy', 'and says the provider is busy' );
+	undef $g1;
+	my ($g3, $e3) = subs::ai_provider_slot_acquire('slotprov', { slot_wait => 0 });
+	ok( ref $g3, 'leaving scope releases the slot' );
+	is( $e3, '', 'with no error' );
+	undef $g3;
+	$cfg{'ai_slotprov_concurrency'} = '0';
+	my ($g4, $e4) = subs::ai_provider_slot_acquire('slotprov', { slot_wait => 0 });
+	ok( !defined $g4, 'a zero concurrency takes no slot' );
+	is( $e4, '', 'and reports no error, so the call proceeds ungated' );
+}
+{
+	my $src = do {
+		local $/;
+		open my $fh, '<', "$FindBin::Bin/../lib/JawnOS/Domain/Ai2.pm" or die $!;
+		<$fh>;
+	};
+	like( $src, qr/ai_provider_slot_acquire\(\$provider, \$opt\)/,
+		'ai_chat_raw takes a provider slot before the request' );
+}
+
 done_testing();

@@ -541,6 +541,7 @@ ok(!subs::coding_action_evicts_cache('semantic'), 'a non-hash action is not evic
 	is($msgs->[2]{'content'}, 'ping', 'with only a tiny trailing message');
 	is($opt->{'ping'}, 1, 'the call is marked as a ping');
 	is($opt->{'num_predict'}, 1, 'and bounded to one output token');
+	is($opt->{'slot_wait'}, 3, 'and gives up rather than holding a tool wait on a busy provider');
 	is($opt->{'run'}, 12, 'the spend is filed against the run');
 	like($opt->{'cache_note'}, qr/keep-warm ping \(long terminal\)/, 'the note names why it pinged');
 	is(subs::coding_model_ping('openai:gpt-4o', 'SYS', 'HIST', 'high', {}), 1,
@@ -556,6 +557,10 @@ like($coding_src, qr/coding_await_terminal\(\$id, \$conversation, \$action, \$wh
 	'a review wait gets the run ping too');
 like($coding_src, qr/coding_model_ping\(\$model, \$keep_system, \$keep_history, \$keep_thinking/,
 	'the main loop pings with its own stable prefix');
+like($coding_src, qr/ai_model_ping_seconds\(\$model\)/,
+	'and reads the provider\'s own ping interval');
+like($coding_src, qr/return 0 if \$ping_seconds <= 0;/,
+	'where 0 turns pings off for that provider');
 like($coding_src, qr/ping => \$ping_run/,
 	'and hands the ping to the tool executor');
 

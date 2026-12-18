@@ -950,3 +950,19 @@ been exercised. Before this is called done, in the real JawnOS WebUI:
   cache-evicting tool returns, the run pings once to restore its prefix. Pings
   are best effort, silent, and never become steps. `t/1264`, `t/1364`, `t/120`
   and `t/1363` cover the ping budget, prefix, tick callback and wiring.
+
+- 2026-12-18 — Provider pacing and concurrency are per-provider settings
+  (worktree `provider-ping-concurrency`). Each provider card under Configure →
+  Plat → Provider access carries Ping interval (s) (`ai_<provider>_ping_seconds`,
+  default 120, 0 turns pings off) and Model concurrency
+  (`ai_<provider>_concurrency`, 0 means no limit; local Ollama defaults to 1).
+  Ollama cloud has its own row beside local Ollama. The coding run reads its
+  model's provider interval through `ai_model_ping_seconds`; a ping's call also
+  asks for only a short slot wait so a busy provider cannot hold a tool's wait
+  loop. Model calls take one slot per provider from flock-ed files under
+  `~/.president/ai-slots/<provider>/`, so the cap holds across forked subagents,
+  coding workers and web workers; a dead process releases its slot with the
+  handle. A call past the cap waits for a slot (pings give up quickly). `t/1264`
+  covers the helpers, clamping, defaults and slot release; `t/1364` and `t/100`
+  cover the coding wiring and the 0-off path; `t/126` covers the Plat and help
+  text.

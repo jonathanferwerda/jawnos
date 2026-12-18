@@ -3158,9 +3158,12 @@ sub coding_window_cap_for {
 # (system + history) plus a tiny trailing user message and a one-token output
 # cap: the cache stays warm and the next turn extends that same prefix.
 #
-# How long a quiet stretch may last before a ping. Two minutes leaves margin
-# under a typical five-minute prefix-cache TTL and a local daemon's 15-minute
-# keep_alive, and a five-minute terminal command pays at most two pings.
+# How long a quiet stretch may last before a ping. This is the fallback default;
+# Configure -> Plat carries a per-provider Ping interval setting (0 turns pings
+# off for that provider), read through ai_model_ping_seconds. Two minutes leaves
+# margin under a typical five-minute prefix-cache TTL and a local daemon's
+# 15-minute keep_alive, and a five-minute terminal command pays at most two
+# pings.
 our $coding_ping_seconds = 120;
 
 # Whether a quiet stretch is long enough to ping. Pure, so the gate is tested
@@ -3204,6 +3207,7 @@ sub coding_model_ping {
 		connect_timeout      => 3,
 		inactivity_timeout   => 15,
 		request_timeout      => 30,
+		slot_wait            => 3,
 	);
 	$ping_opt{'run'} = $opt->{'run'} if defined $opt->{'run'} && length "$opt->{'run'}";
 	my $ok = eval {
@@ -3886,12 +3890,17 @@ sub coding_run_subagent {
 			. $child_tail;
 		my @lines = ($prompt);
 		my ($child_keep_system, $child_keep_history, $child_keep_thinking) = ($system_full, '', '');
+		# The provider's own ping interval (0 disables pings for this provider).
+		my $child_ping_seconds = eval { &subs::ai_model_ping_seconds($opt->{'model'}) };
+		$child_ping_seconds = $coding_ping_seconds
+			unless defined $child_ping_seconds && $child_ping_seconds =~ /^\d+$/;
 		my $child_ping = sub {
 			my ($why, $force) = @_;
 			$why = defined $why && !ref $why ? "$why" : '';
+			return 0 if $child_ping_seconds <= 0;
 			return 0 unless length $child_keep_history || length $child_keep_system;
 			my $now = Time::HiRes::time();
-			return 0 if !$force && !&coding_ping_due($child_last_warm, $now, $coding_ping_seconds);
+			return 0 if !$force && !&coding_ping_due($child_last_warm, $now, $child_ping_seconds);
 			$child_last_warm = $now;
 			return &coding_model_ping($opt->{'model'}, $child_keep_system, $child_keep_history,
 				$child_keep_thinking, { run => $opt->{'run'}, why => $why });
@@ -5556,12 +5565,17 @@ sub coding_run_job {
 		# The ping replays that prefix with a tiny tail, throttled by last_warm.
 		my ($keep_system, $keep_history, $keep_thinking) = ($system_full, '', '');
 		my $last_warm = Time::HiRes::time();
+		# The provider's own ping interval (0 disables pings for this provider).
+		my $ping_seconds = eval { &subs::ai_model_ping_seconds($model) };
+		$ping_seconds = $coding_ping_seconds
+			unless defined $ping_seconds && $ping_seconds =~ /^\d+$/;
 		my $ping_run = sub {
 			my ($why, $force) = @_;
 			$why = defined $why && !ref $why ? "$why" : '';
+			return 0 if $ping_seconds <= 0;
 			return 0 unless length $keep_history || length $keep_system;
 			my $now = Time::HiRes::time();
-			return 0 if !$force && !&coding_ping_due($last_warm, $now, $coding_ping_seconds);
+			return 0 if !$force && !&coding_ping_due($last_warm, $now, $ping_seconds);
 			$last_warm = $now;
 			return &coding_model_ping($model, $keep_system, $keep_history, $keep_thinking,
 				{ run => $id, why => $why });
