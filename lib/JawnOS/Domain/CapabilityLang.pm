@@ -844,7 +844,10 @@ sub _cap_lang_slots {
 #   (verify (by "action") (variant "play" (do ...) ...) (variant "resume" ...))
 # The runtime compares the fields equals/not_equals/contains/exists; `needs`
 # skips the read-back when the named write parameter is absent and `skip_if`
-# skips it when the parameter is present. `target` is an alias for `field`.
+# skips it when the parameter is present. `target` is an alias for `field`;
+# a dotted field (`transaction.uuid`) reads a nested key in the read's answer.
+# `(read_param name "value")` passes an argument to the read action, and a
+# `$result.<key>` placeholder resolves from the write route's own JSON answer.
 sub _cap_lang_verify_clause {
 	my ($node, $spec, $errors, $diag) = @_;
 	my $h = &_cap_lang_head($node);
@@ -853,10 +856,30 @@ sub _cap_lang_verify_clause {
 		$diag->($node, 'bad_verify_clause');
 		return;
 	}
-	if (!$CAP_VERIFY_STR{$h} && !$CAP_VERIFY_SCALAR{$h}) {
+	if (!$CAP_VERIFY_STR{$h} && !$CAP_VERIFY_SCALAR{$h} && $h ne 'read_param') {
 		push @$errors, 'unknown_verify_clause:' . $h;
 		$diag->($node, 'unknown_verify_clause:' . $h,
-			&_cap_lang_suggest($h, @CAP_VERIFY_KEYS));
+			&_cap_lang_suggest($h, @CAP_VERIFY_KEYS, 'read_param'));
+		return;
+	}
+	my @a = @{ $node->{v} }[ 1 .. $#{$node->{v}} ];
+	if ($h eq 'read_param') {
+		my $name = @a == 2 ? &_cap_lang_value($a[0]) : undef;
+		my $val  = @a == 2 ? &_cap_lang_value($a[1]) : undef;
+		if (!defined $name || ref $name || $name !~ /^[a-z][a-z0-9_]*$/
+			|| !defined $val || ref $val || !length "$val") {
+			push @$errors, 'bad_verify_read_param';
+			$diag->($node, 'bad_verify_read_param');
+			return;
+		}
+		$name = "$name";
+		$spec->{'read_params'} = {} unless ref $spec->{'read_params'} eq 'HASH';
+		if (exists $spec->{'read_params'}{$name}) {
+			push @$errors, 'duplicate_verify_read_param:' . $name;
+			$diag->($node, 'duplicate_verify_read_param:' . $name);
+			return;
+		}
+		$spec->{'read_params'}{$name} = "$val";
 		return;
 	}
 	if (exists $spec->{$h}) {
@@ -864,7 +887,6 @@ sub _cap_lang_verify_clause {
 		$diag->($node, 'duplicate_verify_clause:' . $h);
 		return;
 	}
-	my @a = @{ $node->{v} }[ 1 .. $#{$node->{v}} ];
 	if (@a != 1) {
 		push @$errors, 'bad_verify_value:' . $h;
 		$diag->($node, 'bad_verify_value:' . $h);
@@ -1935,6 +1957,15 @@ sub _cap_lang_emit_verify_spec {
 		next unless exists $spec->{$key};
 		$src .= $indent . '(' . $key . ' '
 			. &_cap_lang_emit_verify_value($spec->{$key}) . ")\n";
+	}
+	if (ref $spec->{'read_params'} eq 'HASH') {
+		foreach my $name (sort keys %{ $spec->{'read_params'} }) {
+			next unless $name =~ /^[a-z][a-z0-9_]*$/;
+			my $value = $spec->{'read_params'}{$name};
+			next unless defined $value && !ref $value;
+			$src .= $indent . '(read_param ' . $name . ' "'
+				. &_cap_lang_quote("$value") . "\")\n";
+		}
 	}
 	return $src;
 }

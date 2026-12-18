@@ -459,6 +459,13 @@ push @gb::app_actions_fallback, (
 		},
 		confirm => 'I can record that transaction. Confirm it and I will.',
 		desc => 'record a ledger transaction in an account: income, a sale, an expense or a transfer, with the amount, vendor, item and tax',
+		verify => {
+			do => 'transaction_information',
+			field => 'transaction.uuid',
+			equals => '$result.uuid',
+			read_params => { uuid => '$result.uuid' },
+			miss => 'the transaction was not recorded',
+		},
 		speech => sub {
 			my ($d, $p) = @_;
 			$d = {} unless ref $d eq 'HASH';
@@ -468,6 +475,27 @@ push @gb::app_actions_fallback, (
 			my $vendor = ($p->{'vendor'} // '');
 			return 'I recorded the transaction for ' . $vendor . '.' if length $vendor;
 			return 'I recorded the transaction.';
+		},
+	},
+	{
+		app => 'budget', do => 'transaction_information', kind => 'read',
+		method => 'get', route => '/manager/transaction/information',
+		params => {
+			uuid => 'the transaction\'s uuid to read back (required)',
+		},
+		required => {
+			uuid => 'the transaction',
+		},
+		desc => 'read one transaction back by its uuid',
+		speech => sub {
+			my ($d, $p) = @_;
+			$d = {} unless ref $d eq 'HASH';
+			my $err = $d->{'error'} // '';
+			return 'I could not read the transaction: ' . $err if length $err;
+			my $tx = ref $d->{'transaction'} eq 'HASH' ? $d->{'transaction'} : {};
+			my $uuid = $tx->{'uuid'} // '';
+			return 'The transaction ' . $uuid . ' is recorded.' if length $uuid;
+			return 'That transaction was not found.';
 		},
 	},
 	{

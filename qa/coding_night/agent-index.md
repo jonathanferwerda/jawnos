@@ -164,12 +164,12 @@ One route: `perl scripts/where.pl /manager/pen`.
 
 ## capabilities
 
-188 app actions across 47 app(s), plus 5 cross-cutting (page, remote_control, web_measure).
+189 app actions across 47 app(s), plus 5 cross-cutting (page, remote_control, web_measure).
 One app: `perl scripts/agent_help.pl <app>` prints its full operator contract.
 
 ## helpers
 
-820 Manager helpers across 39 parts: `lib/JawnOS/Manager/Index.pm` (%SUB) is the name map, `t/54-manager-split.t` keeps it complete.
+821 Manager helpers across 39 parts: `lib/JawnOS/Manager/Index.pm` (%SUB) is the name map, `t/54-manager-split.t` keeps it complete.
 5845 domain subs in subs::, mapped by `lib/JawnOS/Domain/Loader.pm` (%DOMAIN_MODULE); `t/91-domain-loader-qa.t` keeps it complete.
 One helper: `perl scripts/where.pl app_release_sync`.
 

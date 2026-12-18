@@ -142,6 +142,23 @@ is_deeply($sound_verify, {
 	do => 'volume', field => 'volume', equals => '$volume', needs => 'volume',
 	miss => 'the volume did not change',
 }, 'sound/set_volume carries its plain verify clause');
+
+my $spend_verify = $ir{'budget_record_spend'}{verify};
+is_deeply($spend_verify, {
+	do => 'transaction_information',
+	field => 'transaction.uuid',
+	equals => '$result.uuid',
+	read_params => { uuid => '$result.uuid' },
+	miss => 'the transaction was not recorded',
+}, 'budget/record_spend reads its transaction back by the uuid the write returned');
+my $tx_info = $ir{'budget_transaction_information'};
+ok($tx_info, 'the budget transaction read-back capability compiled');
+is($tx_info->{effect}, 'read', 'the transaction read-back is a read');
+is($tx_info->{route}, '/manager/transaction/information',
+	'the transaction read-back names its route');
+is($tx_info->{method}, 'get', 'the transaction read-back is a GET');
+like($golden->{source}, qr/\(read_param uuid "\$result\.uuid"\)/,
+	'the emitted source carries the read-param clause');
 my $music_verify = $ir{'music_transport'}{verify};
 is($music_verify->{'by'}, 'action', 'the music transport verify names its selector');
 is($music_verify->{'variants'}{'play'}{equals}, 1,

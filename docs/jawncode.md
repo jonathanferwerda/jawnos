@@ -1,7 +1,7 @@
 # Jawncode — the capability language
 
 **Status:** the compiler, the IR, the **golden compile**, **programs**, the
-**runtime flip** and the **condition/schedule VM** have landed. All 178
+**runtime flip** and the **condition/schedule VM** have landed. All 189
 `@gb::app_actions` rows, all 99 `@gb::guide_tools` entries, the 21
 `@gb::coding_tools` verbs and the five hand-written policy rows are emitted as
 jawncode, compiled, and compared with the live contract
@@ -123,13 +123,22 @@ Clauses:
 - `verify` — how a write is proved by reading the app's own state back:
   `(verify (do "volume") (field "volume") (equals "$volume") (needs "volume")
   (miss "the volume did not change"))`. The spec names the read action (`do`),
-  the field (`field` or `target`), the comparison (`equals`, `not_equals`,
-  `contains`, `exists`) and the `miss` sentence; `needs` skips the read-back
-  when its named write parameter is absent and `skip_if` skips it when present.
-  A write whose proof depends on one write parameter uses `(by "action")` and
-  one `(variant "play" ...)` per value. The app-action registry emits the clause
-  beside each capability, so verification coverage lives in the same form as
-  the action.
+  the field (`field` or `target`; a dotted field such as `transaction.uuid`
+  reads a nested key), the comparison (`equals`, `not_equals`, `contains`,
+  `exists`) and the `miss` sentence; `needs` skips the read-back when its named
+  write parameter is absent and `skip_if` skips it when present. A placeholder
+  `$name` resolves from the write's parameters; `$result.<key>` (or a dotted
+  `$result.a.b`) resolves from the write route's own JSON answer, so a write
+  that returns a generated uuid can be read back by it:
+  `(verify (do "transaction_information") (field "transaction.uuid")
+  (equals "$result.uuid") (read_param uuid "$result.uuid")
+  (miss "the transaction was not recorded"))`. `(read_param name "value")`
+  passes one argument to the read action, with the same substitutions; a
+  missing placeholder skips the read-back rather than verifying falsely. A
+  write whose proof depends on one write parameter uses `(by "action")` and
+  one `(variant "play" ...)` per value. The app-action registry emits the
+  clause beside each capability, so verification coverage lives in the same
+  form as the action.
 - `does` — one or more terms.
 
 A capability may also be **atomic**: a `(route ...)` or `(function ...)` with no
@@ -661,7 +670,7 @@ the compilers are not.
 `t/628-jawncode-golden.t` emits every registry entry, compiles the whole source,
 and compares:
 
-- 178 `@gb::app_actions` rows — name, effect vs `kind`, slot names vs `params`,
+- 189 `@gb::app_actions` rows — name, effect vs `kind`, slot names vs `params`,
   **required** slots vs `required`, the parameter and required prose
   (`params`/`required` maps), write-confirm, `desc`, `route`, `method`,
   `returns`, `answers`, `cost`, `scope`, `permission`, the real voice
@@ -743,7 +752,7 @@ reference and the fallback when the generated file is absent. Speech is code, so
 it is never serialized; the coderefs stay in `perl/gb/03` and `09..13`, so a
 checkout that has not run the emitter still boots.
 `t/631-jawncode-registry-flip.t` compares the built registry to the fallback row
-by row, pins 178 rows, and refuses a stale or mutated module; a stale fixture or
+by row, pins 189 rows, and refuses a stale or mutated module; a stale fixture or
 module fails `--check`/`--module-check`.
 
 The guide tools and the policy use the same shape. `perl/gb/03` reads
@@ -758,7 +767,7 @@ its generated source, pin the counts (99 tools, five policy rows), and refuse a
 stale or mutated source or module.
 
 The app-action source is now the emitter's input. `perl/gb/app_actions.jawncode`
-carries all 178 forms with the real contract row, the real voice group, the
+carries all 189 forms with the real contract row, the real voice group, the
 parameter prose and the required-field prose, and the data module is compiled
 from it. `--source-out` still bootstraps from the fallback rows (a migration
 path); the hand-written rows remain the equivalence reference and the home of
@@ -855,7 +864,7 @@ only on the surfaces it declares.
   (`--check` exits 1).
 - `t/631-jawncode-registry-flip.t` — `@gb::app_actions` is built from the
   generated module, carries the hand-written speech coderefs, and is identical
-  to the fallback in count (178), order and every field; `--module-check` passes
+  to the fallback in count (189), order and every field; `--module-check` passes
   on the checked-in module and refuses a mutated copy.
 - `t/639-jawncode-guide-tools-flip.t` — `@gb::guide_tools` is built from
   `perl/gb/guide_tools_generated.pl` and is identical to

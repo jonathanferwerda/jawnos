@@ -499,6 +499,30 @@ our @app_actions_generated = (
 			'total' => 'the amount',
 		},
 		confirm => 'I can record that transaction. Confirm it and I will.',
+		verify => {
+			'do' => 'transaction_information',
+			'equals' => '$result.uuid',
+			'field' => 'transaction.uuid',
+			'miss' => 'the transaction was not recorded',
+			'read_params' => {
+				'uuid' => '$result.uuid',
+			},
+		},
+		speaks => 1,
+	},
+	{
+		app => 'budget',
+		do => 'transaction_information',
+		kind => 'read',
+		method => 'get',
+		route => '/manager/transaction/information',
+		desc => 'read one transaction back by its uuid',
+		params => {
+			'uuid' => 'the transaction\'s uuid to read back (required)',
+		},
+		required => {
+			'uuid' => 'the transaction',
+		},
 		speaks => 1,
 	},
 	{

@@ -2744,16 +2744,41 @@ sub app_action_pending_cancel($c, $id) {
 # after the write and reports what it saw. A transport verb selects its spec by
 # the write's "action" parameter (the clause's `by` and `variant` forms).
 
-# Substitute $name placeholders from the write's own parameters. A name the
-# write did not carry means there is nothing to prove, so the caller skips.
-our $APP_EXPECT_SUBST = sub($value, $params) {
+# One field from a JSON hash, allowing a dotted path (`transaction.uuid`) to
+# reach a nested key. Returns (present, value); a missing branch is absent.
+sub _app_expect_field($data, $field) {
+	return (0, undef) unless ref $data eq 'HASH'
+		&& defined $field && !ref $field && length $field;
+	my $cur = $data;
+	foreach my $part (split /\./, $field) {
+		return (0, undef) unless ref $cur eq 'HASH' && exists $cur->{$part};
+		$cur = $cur->{$part};
+	}
+	return (1, $cur);
+}
+
+# Substitute $name placeholders from the write's own parameters, and
+# $result.<key> (or a dotted $result.a.b) from the write route's JSON result. A
+# name the write did not carry means there is nothing to prove, so the caller
+# skips the read-back rather than guessing.
+our $APP_EXPECT_SUBST = sub($value, $params, $result = undef) {
 	return (1, $value) unless defined $value && !ref $value;
 	$params ||= {};
 	my $missing = 0;
 	my $out = $value;
-	$out =~ s/\$(\w+)/do {
-		my $name = $1;
-		if (exists $params->{$name} && defined $params->{$name} && !ref $params->{$name}) {
+	$out =~ s/\$result\.([A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*)|\$(\w+)/do {
+		my ($path, $name) = ($1, $2);
+		if (defined $path) {
+			my ($present, $found) = _app_expect_field($result, $path);
+			if ($present && defined $found && !ref $found) {
+				$found;
+			}
+			else {
+				$missing = 1;
+				'';
+			}
+		}
+		elsif (exists $params->{$name} && defined $params->{$name} && !ref $params->{$name}) {
 			$params->{$name};
 		}
 		else {
@@ -2768,7 +2793,7 @@ our $APP_EXPECT_SUBST = sub($value, $params) {
 # Compare the read's data against one expectation. A field is named by "field"
 # or "target"; equals/not_equals/contains/exists are checked when present. A
 # numeric-looking pair compares numerically, so 0 and "0" are the same answer.
-our $APP_EXPECT_MATCH = sub($spec, $data, $params = undef) {
+our $APP_EXPECT_MATCH = sub($spec, $data, $params = undef, $result = undef) {
 	return 0 unless ref $spec eq 'HASH' && ref $data eq 'HASH';
 	my $field = defined $spec->{'field'} ? $spec->{'field'} : $spec->{'target'};
 	return 0 unless defined $field && length $field;
@@ -2782,15 +2807,14 @@ our $APP_EXPECT_MATCH = sub($spec, $data, $params = undef) {
 			&& $ys =~ /^-?(?:\d+(?:\.\d*)?|\.\d+)$/;
 		return $xs eq $ys ? 1 : 0;
 	};
-	my $present = exists $data->{$field};
+	my ($present, $actual) = _app_expect_field($data, $field);
 	if (exists $spec->{'exists'}) {
 		my $want = $spec->{'exists'} ? 1 : 0;
 		return 0 if $want != ($present ? 1 : 0);
 	}
-	my $actual = $present ? $data->{$field} : undef;
 	foreach my $key (qw(equals not_equals contains)) {
 		next unless exists $spec->{$key};
-		my ($ok, $expected) = $APP_EXPECT_SUBST->($spec->{$key}, $params);
+		my ($ok, $expected) = $APP_EXPECT_SUBST->($spec->{$key}, $params, $result);
 		return undef unless $ok;
 		if ($key eq 'equals') {
 			return 0 unless $equal->($actual, $expected);
@@ -2858,16 +2882,27 @@ our $APP_VERIFY_SPEC = sub($target, $arg2 = undef, $arg3 = undef) {
 	return { %$spec };
 };
 
-# Fill in the placeholders once, before any read is attempted. A missing
-# placeholder returns undef so the write runs with no verification at all.
-our $APP_VERIFY_PREPARE = sub($spec, $params) {
+# Fill in the placeholders once, before any read is attempted. $params is the
+# write's own parameters and $result is the write route's JSON answer, so a
+# read-back can name the uuid the write returned. A missing placeholder returns
+# undef so the write runs with no verification at all.
+our $APP_VERIFY_PREPARE = sub($spec, $params, $result = undef) {
 	return undef unless ref $spec eq 'HASH';
 	my %out = %$spec;
 	foreach my $key (qw(equals not_equals contains)) {
 		next unless exists $spec->{$key};
-		my ($ok, $value) = $APP_EXPECT_SUBST->($spec->{$key}, $params);
+		my ($ok, $value) = $APP_EXPECT_SUBST->($spec->{$key}, $params, $result);
 		return undef unless $ok;
 		$out{$key} = $value;
+	}
+	if (ref $spec->{'read_params'} eq 'HASH') {
+		my %read;
+		foreach my $name (keys %{ $spec->{'read_params'} }) {
+			my ($ok, $value) = $APP_EXPECT_SUBST->($spec->{'read_params'}{$name}, $params, $result);
+			return undef unless $ok;
+			$read{$name} = $value;
+		}
+		$out{'read_params'} = \%read;
 	}
 	return \%out;
 };
@@ -2930,7 +2965,8 @@ sub _app_verify_seen($spec, $observed) {
 	my (@parts, %done);
 	if (defined $field && length $field) {
 		$done{$field} = 1;
-		my $v = $observed->{$field};
+		my ($present, $v) = _app_expect_field($observed, $field);
+		$v = undef unless $present;
 		push @parts, $field . ' is '
 			. ((defined $v && !ref $v && length "$v") ? $cell->($v) : 'missing');
 	}
@@ -3108,7 +3144,7 @@ sub app_action_execute($c, $action, $opts) {
 		my $raw = (ref $action->{'expect'} eq 'HASH' && defined $action->{'expect'}->{'do'})
 			? $action->{'expect'}
 			: $APP_VERIFY_SPEC->($entry, \%vals);
-		my $spec = defined $raw ? $APP_VERIFY_PREPARE->($raw, \%vals) : undef;
+		my $spec = defined $raw ? $APP_VERIFY_PREPARE->($raw, \%vals, $data) : undef;
 		if ($spec) {
 			my ($verified, $observed, $miss) = $APP_VERIFY_RUN->($c, $entry, $spec, $opts);
 			$result->{'verified'} = $verified ? 1 : 0;
@@ -3116,7 +3152,10 @@ sub app_action_execute($c, $action, $opts) {
 			if ($verified) {
 				my $field = defined $spec->{'field'} ? $spec->{'field'} : $spec->{'target'};
 				my $seen;
-				$seen = $observed->{$field} if defined $field && ref $observed eq 'HASH';
+				if (defined $field && ref $observed eq 'HASH') {
+					my ($present, $value) = _app_expect_field($observed, $field);
+					$seen = $value if $present;
+				}
 				$speech .= (defined $field && defined $seen && !ref $seen)
 					? ' Verified: ' . $field . ' is ' . $seen . '.'
 					: ' Verified.';

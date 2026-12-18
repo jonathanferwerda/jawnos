@@ -4,7 +4,6 @@
 	"box_office/decline": "the ticket request queue is live at the door; a later read has no stable request id to compare",
 	"budget/pay_bill": "payment posts through the ledger; the open-bill read has no stable id to compare",
 	"budget/record_payable": "a new payable's row id is not returned to the Guide for a read-back",
-	"budget/record_spend": "a ledger transaction's row id is not returned for a read-back comparison",
 	"camera/photo": "the capture returns a file, not a field on an app read",
 	"camera/video": "the recording returns a file, not a field on an app read",
 	"chat/read_aloud_rule": "a per-person read-aloud rule has no read action that reports its value",

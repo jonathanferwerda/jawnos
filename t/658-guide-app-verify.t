@@ -1,9 +1,11 @@
-# tests-for: lib/JawnOS/Manager/Part29.pm lib/JawnOS/Domain/CapabilityLang.pm perl/gb/app_actions.jawncode perl/gb/app_actions_generated.pl perl/gb/03_engines_and_tools.pl perl/gb/10_voice_actions_comms.pl perl/gb/11_voice_actions_system.pl perl/help.pl
+# tests-for: lib/JawnOS/Manager/Part29.pm lib/JawnOS/Domain/CapabilityLang.pm perl/gb/app_actions.jawncode perl/gb/app_actions_generated.pl perl/gb/03_engines_and_tools.pl perl/gb/09_voice_actions_house.pl perl/gb/10_voice_actions_comms.pl perl/gb/11_voice_actions_system.pl perl/help.pl
 # covers:    A write is read back from the app's own state. The comparison
 #           helper handles equals/not_equals/contains/exists and numbers vs
 #           strings; each capability's registry row carries its verify clause
 #           (the emitted rows too), proving Music transport (play, resume,
-#           pause, stop) and Sound volume; a capability without a verify clause
+#           pause, stop), Sound volume, and Budget record_spend by the
+#           transaction uuid the write returned ($result.<key> substituted into
+#           the read params and the match); a capability without a verify clause
 #           runs unverified; app_action_execute carries
 #           verified/observed/verify_miss, keeps the
 #           write ok on a miss, and lets the model name its own expect. A miss
@@ -64,6 +66,18 @@ is($match->({ field => 'volume', equals => '$volume' }, { volume => 25 }, { volu
 	'a $param placeholder is substituted from the write params');
 ok(!defined $match->({ field => 'volume', equals => '$volume' }, { volume => 25 }, {}),
 	'a missing placeholder means the expectation is skipped');
+is($match->({ field => 'volume', equals => '$volume' }, { volume => 25 }, { volume => '25' }), 1,
+	'a $param placeholder is substituted from the write params');
+is($match->({ field => 'transaction.uuid', equals => '$result.uuid' },
+	{ transaction => { uuid => 'tx-1' } }, {}, { uuid => 'tx-1' }), 1,
+	'a dotted field and $result.<key> compare the write\'s returned uuid');
+is($match->({ field => 'transaction.uuid', equals => '$result.uuid' },
+	{ transaction => { uuid => 'tx-other' } }, {}, { uuid => 'tx-1' }), 0,
+	'a different returned uuid does not match');
+is(($Manager::APP_EXPECT_SUBST->('$result.transaction.uuid', {}, { transaction => { uuid => 'tx-1' } }))[1],
+	'tx-1', '$result.<path> reads a nested key from the write result');
+ok(!($Manager::APP_EXPECT_SUBST->('$result.uuid', {}, {}))[0],
+	'a missing result key is flagged rather than substituted empty');
 
 # --------------------------------------------------- the registry verify rows
 my $music_row = help::app_action_find('music', 'transport');
@@ -89,6 +103,26 @@ is(ref $sound_verify eq 'HASH' ? ($sound_verify->{'field'} // '') : '', 'volume'
 	'set_volume checks the volume field');
 is(ref $sound_verify eq 'HASH' ? ($sound_verify->{'equals'} // '') : '', '$volume',
 	'set_volume expects the supplied level');
+
+my $spend_row = help::app_action_find('budget', 'record_spend');
+my $spend_verify = ref $spend_row eq 'HASH' ? $spend_row->{'verify'} : undef;
+is(ref $spend_verify eq 'HASH' ? ($spend_verify->{'do'} // '') : '',
+	'transaction_information', 'record_spend reads transaction_information back');
+is(ref $spend_verify eq 'HASH' ? ($spend_verify->{'field'} // '') : '',
+	'transaction.uuid', 'record_spend checks the nested transaction uuid');
+is(ref $spend_verify eq 'HASH' ? ($spend_verify->{'equals'} // '') : '',
+	'$result.uuid', 'record_spend expects the uuid the write returned');
+is_deeply(ref $spend_verify eq 'HASH' ? $spend_verify->{'read_params'} : undef,
+	{ uuid => '$result.uuid' },
+	'record_spend passes the returned uuid to the read action');
+my $tx_read_row = help::app_action_find('budget', 'transaction_information');
+is(ref $tx_read_row eq 'HASH' ? ($tx_read_row->{'kind'} // '') : '', 'read',
+	'the transaction read-back is a read action');
+is(ref $tx_read_row eq 'HASH' ? ($tx_read_row->{'route'} // '') : '',
+	'/manager/transaction/information', 'the transaction read-back names its route');
+ok(ref $tx_read_row eq 'HASH' && ref $tx_read_row->{'required'} eq 'HASH'
+	&& $tx_read_row->{'required'}{'uuid'},
+	'the transaction read-back requires the uuid');
 
 # The emitted registry data carries the same verify clauses.
 my ($gen_music) = grep {
@@ -116,8 +150,31 @@ local *subs::setting_grabber = sub {
 my $playing = 1;
 my $volume = 25;
 my $read_fails = 0;
+my $tx_write_uuid = 'tx-1';
+my $tx_write_has_uuid = 1;
+my $tx_read_uuid = 'tx-1';
+my $tx_read_has_uuid = 1;
+my $tx_read_broken = '';
+my $tx_read_seen_uuid = '';
+my $tx_read_calls = 0;
 {
 	no warnings 'redefine';
+	*main::Manager::action_16986 = sub {
+		my $c = shift;
+		my %out = (app => 'grocery', timestamp => 1, navigation => 'once');
+		$out{'uuid'} = $tx_write_uuid if $tx_write_has_uuid;
+		$c->render(json => \%out);
+	};
+	*main::Manager::action_16939 = sub {
+		my $c = shift;
+		$tx_read_calls++;
+		$tx_read_seen_uuid = $c->param('uuid') // '';
+		return $c->render(text => 'not a state') if $tx_read_broken eq 'text';
+		return $c->render(json => { error => 'not found' }) if $tx_read_broken eq 'error';
+		my %tx = (app => 'grocery');
+		$tx{'uuid'} = $tx_read_uuid if $tx_read_has_uuid;
+		$c->render(json => { autofillers => [], html => '', transaction => \%tx });
+	};
 	*main::Manager::action_99710 = sub {
 		my $c = shift;
 		$c->render(json => { ok => 1, action => ($c->param('action') // '') });
@@ -286,5 +343,84 @@ my $target = Manager::app_action_execute($c,
 	},
 	{ %$fast });
 is($target->{'verified'}, 1, 'expect accepts target as the data key');
+
+# A ledger write proves itself by reading the transaction back by the uuid the
+# write route returned.
+my $spend_params = {
+	account => 'cash', app => 'grocery', movement => 'expense', total => '12.50',
+};
+$tx_write_uuid = 'tx-1'; $tx_write_has_uuid = 1;
+$tx_read_uuid = 'tx-1'; $tx_read_has_uuid = 1;
+$tx_read_broken = ''; $tx_read_seen_uuid = ''; $tx_read_calls = 0;
+my $spend = Manager::app_action_execute($c,
+	{ action => 'app', app => 'budget', do => 'record_spend',
+	  params => $spend_params, confirmed => 1 },
+	{ %$fast });
+ok($spend->{'ok'}, 'the record_spend write runs');
+is($spend->{'verified'}, 1, 'the record_spend write is verified');
+is($tx_read_calls, 1, 'the transaction read-back ran once');
+is($tx_read_seen_uuid, 'tx-1', 'the read-back received the uuid from the write result');
+is($spend->{'observed'}{'transaction'}{'uuid'}, 'tx-1',
+	'the observed read-back carries the transaction uuid');
+like($spend->{'speech'}, qr/Verified: transaction\.uuid is tx-1\./,
+	'the speech says which transaction was verified');
+
+# A read-back that finds a different row is unverified, but the write stays ok.
+$tx_read_uuid = 'tx-other';
+my $spend_mismatch = Manager::app_action_execute($c,
+	{ action => 'app', app => 'budget', do => 'record_spend',
+	  params => $spend_params, confirmed => 1 },
+	{ %$fast });
+ok($spend_mismatch->{'ok'}, 'a mismatched read-back still leaves the write ok');
+is($spend_mismatch->{'verified'}, 0, 'a different uuid is unverified');
+is($spend_mismatch->{'verify_miss'}, 'the transaction was not recorded',
+	'the miss says the transaction was not recorded');
+like($spend_mismatch->{'speech'}, qr/But the transaction was not recorded\./,
+	'the speech carries the miss sentence');
+like($spend_mismatch->{'verify_seen'} // '', qr/transaction\.uuid is tx-other/,
+	'the miss names the uuid it actually saw');
+
+# A read-back with no transaction uuid is likewise unverified.
+$tx_read_uuid = 'tx-1'; $tx_read_has_uuid = 0;
+my $spend_missing = Manager::app_action_execute($c,
+	{ action => 'app', app => 'budget', do => 'record_spend',
+	  params => $spend_params, confirmed => 1 },
+	{ %$fast });
+ok($spend_missing->{'ok'}, 'a read-back with no uuid still leaves the write ok');
+is($spend_missing->{'verified'}, 0, 'a missing read-back uuid is unverified');
+is($spend_missing->{'verify_miss'}, 'the transaction was not recorded',
+	'the missing uuid uses the transaction miss');
+like($spend_missing->{'verify_seen'} // '', qr/transaction\.uuid is missing/,
+	'the miss says the uuid was missing');
+
+# A read route that fails or answers non-JSON is unverified, not a failed write.
+$tx_read_has_uuid = 1;
+for my $broken (qw(text error)) {
+	$tx_read_broken = $broken;
+	my $spend_blind = Manager::app_action_execute($c,
+		{ action => 'app', app => 'budget', do => 'record_spend',
+		  params => $spend_params, confirmed => 1 },
+		{ %$fast });
+	ok($spend_blind->{'ok'}, "the write stays ok when the read answers $broken");
+	is($spend_blind->{'verified'}, 0, "a $broken read answer is unverified");
+	is($spend_blind->{'verify_miss'}, 'I could not read the state back',
+		"a $broken read answer names the unreadable state");
+	like($spend_blind->{'speech'}, qr/But I could not read the state back\./,
+		"the speech says the $broken read could not be read");
+}
+$tx_read_broken = '';
+
+# A write route that returns no uuid skips the read-back rather than crashing or
+# claiming a proof.
+$tx_write_has_uuid = 0; $tx_read_calls = 0;
+my $spend_no_uuid = Manager::app_action_execute($c,
+	{ action => 'app', app => 'budget', do => 'record_spend',
+	  params => $spend_params, confirmed => 1 },
+	{ %$fast });
+ok($spend_no_uuid->{'ok'}, 'a write whose route returns no uuid still runs');
+ok(!exists $spend_no_uuid->{'verified'}, 'a write with no returned uuid is not verified');
+unlike($spend_no_uuid->{'speech'}, qr/Verified/, 'and the speech claims no verification');
+is($tx_read_calls, 0, 'no read-back runs when the write returned no uuid');
+$tx_write_has_uuid = 1;
 
 done_testing();
