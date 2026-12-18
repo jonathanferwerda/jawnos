@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-18
 
+- v0.1.6415 - sco: pick the nearby chirp IVR for the gateway
 - v0.1.6414 - keyboard: give a URL field the address bar's row
 - v0.1.6413 - music: keep the saved episode when a reload outruns the manager
 - v0.1.6412 - guide: allow open, close and play_music in the contract

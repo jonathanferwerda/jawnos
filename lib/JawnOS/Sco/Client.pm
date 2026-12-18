@@ -33,6 +33,10 @@ use Mojo::JSON qw(decode_json encode_json);
 # does, so a repaired gateway is tried by the next click.
 our %UNREACHABLE;
 
+# The last nearby machine said in the log, per role. A page builds a client on
+# every request, so the line is for a change of choice, not for every poll.
+our %NEARBY_LOGGED;
+
 # One value for the house. sco_port and sco_token belong to the gateway, not to
 # the device reading them, so a phone must read the device => 'all' row; a
 # per-device misc_setting would miss it and answer with the defaults forever.
@@ -74,6 +78,52 @@ sub _machine_row {
 		return $row if ref $row eq 'HASH' && length(&_usable_host($row->{'ip'}));
 	}
 	return undef;
+}
+
+# The nearest direct chirp neighbour that offers `$role`, mapped back to the
+# roster signatorial the rest of this file dials. The neighbour table is keyed
+# by the 16-bit origin a frame carries, not by a name, so each roster row's
+# signatorial is hashed the same way and compared. Empty when nobody near
+# offers the role or no roster row answers to that origin.
+sub _nearby_machine {
+	my ($role) = @_;
+	my $pick = eval { &subs::chirp_neighbour_pick($role) };
+	return '' unless ref $pick eq 'HASH';
+	my $origin = $pick->{'origin'} // 0;
+	return '' unless $origin =~ /^\d+$/ && $origin > 0;
+	my $rows = eval { &subs::db_select('remote_machines')->hashes } || [];
+	foreach my $row (@{$rows}) {
+		next unless ref $row eq 'HASH';
+		my $signatorial = $row->{'signatorial'} // '';
+		next unless length $signatorial;
+		return $signatorial if eval { &subs::chirp_short_id($signatorial) == $origin };
+	}
+	return '';
+}
+
+# Does `$machine` already name the machine `$signatorial`? A pane may key a
+# machine by its signatorial or by its ip, so resolve the roster row before
+# comparing the short ids the neighbour table uses.
+sub _same_machine {
+	my ($machine, $signatorial) = @_;
+	return 0 unless defined $machine && length $machine;
+	my $row = &_machine_row($machine);
+	my $stored = ref $row eq 'HASH' ? ($row->{'signatorial'} // '') : '';
+	$stored = $machine unless length $stored;
+	my $want = eval { &subs::chirp_short_id($signatorial) };
+	my $have = eval { &subs::chirp_short_id($stored) };
+	return (defined $want && defined $have && $want == $have) ? 1 : 0;
+}
+
+# One line when the nearby pick changes, keyed by role so a later role can say
+# its own. A worker that answers many requests logs once, not on every poll.
+sub _log_nearby {
+	my ($role, $machine) = @_;
+	return unless defined $machine && length $machine;
+	return if ($NEARBY_LOGGED{$role} // '') eq $machine;
+	$NEARBY_LOGGED{$role} = $machine;
+	eval { &subs::log_writer('chirp: the ' . uc($role) . ' is nearby, using ' . $machine) };
+	return;
 }
 
 sub new {
@@ -142,6 +192,14 @@ sub _resolve {
 		return;
 	}
 	my $machine = &_ivr_machine();
+	# A fresh direct neighbour that offers the IVR is the nearby gateway by
+	# presence, even before the Phone pane has named it. A pane that already
+	# names the same origin keeps its spelling, so the pick does not churn.
+	my $nearby = &_nearby_machine('ivr');
+	if (length $nearby && !&_same_machine($machine, $nearby)) {
+		$machine = $nearby;
+		&_log_nearby('ivr', $nearby);
+	}
 	return unless length $machine;
 	my $self_sig = eval { &subs::signatorial_designer() } || '';
 	# the machine in front of you is the local socket, with no secret
