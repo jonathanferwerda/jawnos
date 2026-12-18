@@ -127,8 +127,11 @@
 					<% } %>
 				</div>
 				<div class="group_contents extra_group_contents" app="<%= $a %>" style="display:none;">
+					<% my $extra_delay; %>
 					<% foreach my $p ( @{$pseudonyms} ) { %>
 						<% if ($p->{'classmates'} && ($p->{'group'} || '') eq 'extra') { %>
+							<%# delay is held back for the row's end, past the All day button %>
+							<% if (($p->{'name'} || '') eq 'delay') { $extra_delay = $p; next; } %>
 							<img class="<%= $p->{'classmates'} %>" style="background-color:<%= $p->{'colour'} %>;" name="<%= $p->{'name'} %>" hint="<%= $p->{'hint'} || &subs::format_name($p->{'name'}) %>" type="<%= $p->{'name'} %>" app="<%= $a %>" timestamp="<%= $appts->{$a}->{'timestamp'} %>" src="<%= $p->{'icon'} %>" />
 						<% } %>
 					<% } %>
@@ -141,6 +144,10 @@
 					<%# every appointment can keep its own all-day day: the row stays in
 					    this appointment, so the band wears the appointment's own name %>
 					<img app="<%= $a %>" class="save_appointment little_thumb" type="day" src="<%= &subs::icon_path('event', '/icons/calendar_button.png') %>" hint="<%= &subs::ui('All day') %>">
+					<%# delay follows the All day button so it is the Extra row's furthest right %>
+					<% if ($extra_delay) { %>
+						<img class="<%= $extra_delay->{'classmates'} %>" style="background-color:<%= $extra_delay->{'colour'} %>;" name="<%= $extra_delay->{'name'} %>" hint="<%= $extra_delay->{'hint'} || &subs::format_name($extra_delay->{'name'}) %>" type="<%= $extra_delay->{'name'} %>" app="<%= $a %>" timestamp="<%= $appts->{$a}->{'timestamp'} %>" src="<%= $extra_delay->{'icon'} %>" />
+					<% } %>
 					<%# the line under the Extra group's buttons: what "the usual" fills in.
 					    It is asked when the group opens, and asked again after a press
 					    wrote one, so the words follow the press without a reload. %>

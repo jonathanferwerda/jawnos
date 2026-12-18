@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-18
 
+- v0.1.6383 - appointments: delay is the farthest right in the Extra row
 - v0.1.6382 - firmware: the watch sends chirp frames as symbol digits
 - v0.1.6381 - firmware: render chirp frames from symbol digits on the deck
 - v0.1.6380 - app_build: stream the code index refresh and name a skip

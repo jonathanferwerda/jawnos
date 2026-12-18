@@ -45,6 +45,10 @@ my ($extra) = $template =~ /class="group_contents extra_group_contents"([\s\S]*?
 ok(defined $extra, 'the Extra group renders');
 like($extra, qr/<span class="usual_summary" app="<%= \$a %>"><\/span>/,
 	'the usual line sits inside the Extra group, after its buttons');
+my $day_at = index($extra, 'type="day"');
+my $delay_at = index($extra, q{extra_delay->{'name'}});
+ok($day_at >= 0 && $delay_at > $day_at,
+	'the delay button follows the all-day button, furthest right in the Extra row');
 like($template, qr/hint="<%= \$p->\{'hint'\} \|\| &subs::format_name\(\$p->\{'name'\}\) %>"/,
 	'a pseudonym hint falls back to its displayed name');
 my $hint_fallbacks = () = $template =~ /hint="<%= \$p->\{'hint'\} \|\| &subs::format_name\(\$p->\{'name'\}\) %>"/g;
