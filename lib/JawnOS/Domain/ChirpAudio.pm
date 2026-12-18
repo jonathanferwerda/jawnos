@@ -32,6 +32,10 @@ our $CHIRP_AUDIO_STREAM = 'jawn-chirp';
 # capture, the jawnos-audio engine and the desktop wake listener. A call or a
 # track by any other program is still a stranger, so a chirp yields to it.
 our @CHIRP_HOUSE_STREAMS = ($CHIRP_AUDIO_STREAM, 'jawn-audio', 'jawn-voice', 'jawn-wake');
+# The speaker side shares the house's own UI playback. A desktop browser or the
+# JawnOS webview keeps an audio stream open while a page has WebAudio; treating
+# that as a track made every beacon slot yield and no chirp left the laptop.
+our @CHIRP_OUTPUT_SHARE = ($CHIRP_AUDIO_STREAM, 'JawnOS', 'Chromium');
 our $CHIRP_CAPTURE_LEAD_MS = 100;
 our $CHIRP_CAPTURE_TAIL_MS = 300;
 our $CHIRP_SCAN_MS = 400;
@@ -115,7 +119,7 @@ sub _chirp_android_broadcast {
 	return 0 unless defined $am && length $am;
 	my $action = eval { &subs::app_action('JAWN_CHIRP') } || 'com.jawnos.app.JAWN_CHIRP';
 	my $component = eval { &subs::app_component('JawnWakeReceiver') } || 'com.jawnos/.app.JawnWakeReceiver';
-	my @argv = ($am, 'broadcast', '-a', $action, '-n', $component, '--es', 'op', $op);
+	my @argv = ($am, 'broadcast', '--user', '0', '-a', $action, '-n', $component, '--es', 'op', $op);
 	push @argv, @{ (ref $extras eq 'ARRAY' ? $extras : []) };
 	my $pid = fork();
 	return 0 unless defined $pid;
@@ -249,6 +253,158 @@ sub _chirp_android_play {
 	return (ref $answer eq 'HASH' && ($answer->{'ok'} // 0)) ? 1 : 0;
 }
 
+# ---- the deck on the USB console -------------------------------------------
+# A T-Deck plugged into this machine renders the frame itself from the symbol
+# digits the host sends over its console (JAWNSYMS); the deck has its own
+# speaker and clock, so the laptop does not have to play the frame for it. Its
+# chip id is hashed into the same 16-bit origin space as a JawnOS signatorial and
+# its send slot is kept out of the host's own.
+sub chirp_deck_mac_key {
+	my ($mac) = @_;
+	$mac = uc($mac // '');
+	$mac =~ s/[^0-9A-F]//g;
+	return $mac;
+}
+
+sub chirp_deck_devices {
+	my $rows = eval { &subs::db_select('devices')->hashes } || [];
+	my @decks;
+	foreach my $d (@{ (ref $rows eq 'ARRAY' ? $rows : []) }) {
+		next unless ref $d eq 'HASH' && $d->{'chip_ids'};
+		my $chips = eval { decode_json($d->{'chip_ids'}) } || [];
+		foreach my $c (@{ (ref $chips eq 'ARRAY' ? $chips : []) }) {
+			next unless ref $c eq 'HASH';
+			my $purpose = lc($c->{'purpose'} // '');
+			next unless $purpose eq 'teletype' || $purpose eq 'deck';
+			next unless defined $c->{'id'} && length $c->{'id'};
+			push @decks, {
+				chip_id   => $c->{'id'},
+				name      => $c->{'name'} || 'T-Deck',
+				bluetooth => $c->{'bluetooth'} || '',
+				ip        => $c->{'ip'} || '',
+				version   => $c->{'version'} || '',
+			};
+		}
+	}
+	return \@decks;
+}
+
+# The deck's USB serial port: match the MAC in /dev/serial/by-id against the
+# deck's stored Bluetooth address. A Pico on the same desk has a different
+# label, so the deck is picked without guessing.
+sub chirp_deck_port {
+	my ($args) = @_;
+	$args ||= {};
+	my $decks = ref $args->{'decks'} eq 'ARRAY' ? $args->{'decks'} : &chirp_deck_devices();
+	my $env = $ENV{'JAWNOS_CHIRP_DECK_PORT'};
+	if (defined $env && length $env) {
+		my $deck = ref $decks eq 'ARRAY' && @{$decks} ? $decks->[0] : {};
+		return { port => $env, %{ ref $deck eq 'HASH' ? $deck : {} } };
+	}
+	require JawnOS::Platform::Serial;
+	my $ports = JawnOS::Platform::Serial::devices();
+	return undef unless ref $ports eq 'ARRAY' && @{$ports};
+	my %mac;
+	foreach my $d (@{ (ref $decks eq 'ARRAY' ? $decks : []) }) {
+		next unless ref $d eq 'HASH';
+		my $key = &chirp_deck_mac_key($d->{'bluetooth'});
+		$mac{$key} = $d if length $key;
+	}
+	foreach my $link (sort glob('/dev/serial/by-id/*')) {
+		my $target = readlink($link);
+		next unless defined $target && length $target;
+		my $port = $target;
+		$port =~ s{.*/}{};
+		$port = "/dev/$port" if length $port && $port !~ m{^/};
+		next unless grep { $_ eq $port } @{$ports};
+		my $label = $link;
+		$label =~ s{.*/}{};
+		my $key = &chirp_deck_mac_key($label);
+		foreach my $m (sort keys %mac) {
+			return { port => $port, %{ $mac{$m} } } if index($key, $m) >= 0;
+		}
+	}
+	return undef;
+}
+
+sub chirp_deck_device {
+	my ($args) = @_;
+	$args ||= {};
+	my $decks = ref $args->{'decks'} eq 'ARRAY' ? $args->{'decks'} : &chirp_deck_devices();
+	my $found = &chirp_deck_port({ decks => $decks });
+	return undef unless ref $found eq 'HASH' && $found->{'port'} && $found->{'chip_id'};
+	return $found;
+}
+
+sub chirp_deck_send {
+	my ($args) = @_;
+	$args ||= {};
+	my $deck = ref $args->{'deck'} eq 'HASH' ? $args->{'deck'} : &chirp_deck_device($args);
+	return { ok => 0, error => 'deck' }
+		unless ref $deck eq 'HASH' && $deck->{'port'} && $deck->{'chip_id'};
+	my $key = $args->{'key'};
+	$key = &chirp_audio_key() unless defined $key && length $key;
+	return { ok => 0, error => 'key' } unless defined $key && length $key;
+	my $profile = &chirp_transport_profile($args->{'profile'});
+	$profile = &chirp_transport_profile('ultrasonic') unless ref $profile eq 'HASH';
+	my $slot = $args->{'slot'};
+	$slot = &chirp_slot(&chirp_house_now()) unless defined $slot && $slot =~ /^\d+$/;
+	my $origin = $args->{'origin'};
+	$origin = &chirp_embedded_origin($deck->{'chip_id'}, $args->{'avoid_phase'})
+		unless defined $origin && $origin =~ /^\d+$/;
+	my $roles = $args->{'roles'};
+	$roles = &chirp_role_mask(qw(relay controller speaker microphone display))
+		unless defined $roles && $roles =~ /^\d+$/;
+	my $rating = $args->{'rating'};
+	$rating = eval { &visibility_site_rating() } unless defined $rating && $rating =~ /^[123]$/;
+	$rating = 2 unless defined $rating && $rating =~ /^[123]$/;
+	my $hello = &chirp_hello_payload({
+		roles => $roles,
+		state => $args->{'state'} // &chirp_state_id('has_homebase'),
+	});
+	my $payload = &chirp_presence_payload($rating, $rating == 2 ? 0 : 200, $hello);
+	my $frame = &chirp_frame_new({
+		key         => $key,
+		flags       => &chirp_flag_mask('relay'),
+		type        => &chirp_type_id('presence'),
+		origin      => $origin,
+		destination => 0,
+		seq         => &chirp_next_seq(),
+		slot        => $slot,
+		payload     => $payload,
+	});
+	my $bytes = &chirp_frame_encode($frame);
+	return { ok => 0, error => 'encode' } unless defined $bytes;
+	my @symbols = &chirp_transport_symbols($bytes, $profile);
+	return { ok => 0, error => 'symbols' } unless @symbols;
+	my $hex = join('', @symbols);
+	require JawnOS::Platform::Serial;
+	JawnOS::Platform::Serial::prepare($deck->{'port'}) or return { ok => 0, error => 'port' };
+	my $fh = JawnOS::Platform::Serial::open_read($deck->{'port'}) or return { ok => 0, error => 'open' };
+	my $line = 'JAWNSYMS ' . $profile->{'symbol_ms'} . ' ' . $profile->{'gap_ms'} . ' ' . $hex . "\n";
+	my $sent_at = int(Time::HiRes::time() * 1000);
+	my $wrote = JawnOS::Platform::Serial::write_paced($fh, $line, 64, 4);
+	close $fh;
+	return { ok => 0, error => 'write' } unless $wrote;
+	&chirp_sent_record({
+		at         => $sent_at,
+		slot       => $slot,
+		seq        => $frame->{'seq'},
+		origin     => $origin,
+		rating     => $rating,
+		place      => &chirp_place_type($rating),
+		roles      => $roles,
+		role_names => [ &chirp_role_names($roles) ],
+		device     => 'deck:' . $deck->{'chip_id'},
+		chip_id    => $deck->{'chip_id'},
+		name       => $deck->{'name'} // 'T-Deck',
+	});
+	return {
+		ok => 1, slot => $slot, seq => $frame->{'seq'}, origin => $origin,
+		device => 'deck:' . $deck->{'chip_id'}, symbols => scalar(@symbols),
+	};
+}
+
 # The argv for one capture or one playback. Kept separate from the fork so a test
 # can pin the rate, the mono channel and the stream name without a sound server.
 # The rate follows the profile: the ultrasonic link is 48 kHz, and the bench
@@ -329,7 +485,7 @@ sub chirp_audio_busy {
 		: JawnOS::Platform::Audio::stream_outputs();
 	# Only the microphone side shares house streams; the speaker still
 	# yields to the engine's music and to any other playback.
-	return &chirp_audio_stream_busy($rows, undef, $output ? [] : \@CHIRP_HOUSE_STREAMS);
+	return &chirp_audio_stream_busy($rows, undef, $output ? \@CHIRP_OUTPUT_SHARE : \@CHIRP_HOUSE_STREAMS);
 }
 
 # Read a bounded amount from a recorder. The deadline is the capture length plus
@@ -571,12 +727,29 @@ sub chirp_presence_send {
 	return { ok => 0, error => 'encode' } unless defined $bytes;
 	my $profile = &chirp_transport_profile($args->{'profile'});
 	my $pcm = &chirp_transport_pcm($bytes, $profile);
+	my $sent_at = int(Time::HiRes::time() * 1000);
 	my $played = &chirp_audio_play($pcm, { %{$args}, rate => $profile->{'rate'} });
+	my $sent_rating = &chirp_presence_rating($payload);
+	if ($played) {
+		my $sent_roles = $args->{'roles'};
+		$sent_roles = &chirp_roles_this_machine() unless defined $sent_roles && $sent_roles =~ /^\d+$/;
+		&chirp_sent_record({
+			at         => $sent_at,
+			slot       => $slot,
+			seq        => $frame->{'seq'},
+			origin     => $origin,
+			rating     => $sent_rating,
+			place      => &chirp_place_type($sent_rating),
+			roles      => $sent_roles,
+			role_names => [ &chirp_role_names($sent_roles) ],
+			device     => 'self',
+		});
+	}
 	return {
 		ok      => $played ? 1 : 0,
 		slot    => $slot,
 		seq     => $frame->{'seq'},
-		rating  => &chirp_presence_rating($payload),
+		rating  => $sent_rating,
 		bytes   => length $bytes,
 		burst_ms => &chirp_transport_burst_ms($bytes, $profile),
 	};
@@ -859,8 +1032,35 @@ sub chirp_send_lead_ms {
 	return $CHIRP_SEND_LEAD_MS;
 }
 
+# Who this machine speaks for in a slot: itself and, when one is plugged into
+# its USB console, the T-Deck. The deck's chip id is hashed to an origin whose
+# send slot does not collide with the host's.
+sub chirp_beacon_senders {
+	my ($key, $phase, $args) = @_;
+	$args ||= {};
+	my $name = &signatorial_designer();
+	my $origin = &chirp_short_id($name);
+	my @senders = ({
+		kind => 'self', name => $name, origin => $origin, phase => $phase, device => 'self',
+	});
+	my $deck = ref $args->{'deck'} eq 'HASH' ? $args->{'deck'} : &chirp_deck_device($args);
+	if (ref $deck eq 'HASH' && $deck->{'port'} && $deck->{'chip_id'}) {
+		my $deck_origin = &chirp_embedded_origin($deck->{'chip_id'}, $phase);
+		push @senders, {
+			kind   => 'deck',
+			deck   => $deck,
+			origin => $deck_origin,
+			phase  => $deck_origin % $CHIRP_SEND_PERIOD,
+			device => 'deck:' . $deck->{'chip_id'},
+			name   => $deck->{'name'} // 'T-Deck',
+		};
+	}
+	return \@senders;
+}
+
 # The beacon job: speak this machine's place once every period, in the slot its
-# routing id owns. It never captures, so it cannot hear and repeat itself.
+# routing id owns, and do the same for a deck on its USB console in the deck's
+# own slot. It never captures, so it cannot hear and repeat itself.
 sub chirp_beacon_loop {
 	my $tools = &chirp_audio_tools();
 	unless (defined $tools->{'play'}) {
@@ -879,7 +1079,10 @@ sub chirp_beacon_loop {
 	my $name = &signatorial_designer();
 	my $phase = &chirp_send_phase($name, $CHIRP_SEND_PERIOD);
 	my $origin = &chirp_short_id($name);
+	my $senders = &chirp_beacon_senders($key, $phase, {});
+	my $next_refresh = time() + 60;
 	my $busy_logged = 0;
+	my $deck_logged_at = 0;
 	my $next_setting = time() + 60;
 	while (1) {
 		&subs::subprocessor_heartbeat();
@@ -887,19 +1090,30 @@ sub chirp_beacon_loop {
 			$next_setting = time() + 60;
 			return unless &chirp_setting_on('chirp_mesh') && &chirp_setting_on('chirp_send');
 		}
+		if (time() >= $next_refresh) {
+			$next_refresh = time() + 60;
+			$senders = &chirp_beacon_senders($key, $phase, {});
+		}
 		my $now_ms = &chirp_house_now();
 		my $now_wall = Time::HiRes::time();
 		my $slot_ms = &chirp_slot_ms();
 		my $cur = &chirp_slot($now_ms);
-		my $next = $cur + 1;
-		my $guard = 0;
-		while (!&chirp_send_slot($next, $phase, $CHIRP_SEND_PERIOD) && $guard++ < 512) {
-			$next++;
+		my ($pick, $pick_slot, $pick_start);
+		foreach my $sender (@{$senders}) {
+			my $next = $cur + 1;
+			my $guard = 0;
+			while (!&chirp_send_slot($next, $sender->{'phase'}, $CHIRP_SEND_PERIOD) && $guard++ < 512) {
+				$next++;
+			}
+			my $start_ms = &chirp_slot_start_ms($next, $now_ms + $slot_ms);
+			if (!$pick || $start_ms < $pick_start) {
+				($pick, $pick_slot, $pick_start) = ($sender, $next, $start_ms);
+			}
 		}
-		my $start_ms = &chirp_slot_start_ms($next, $now_ms + $slot_ms);
+		last unless $pick;
 		# House time may carry a learned skew; measure the wait from the same
 		# clock it names, then wait on the wall clock that ticks at the same rate.
-		my $start_wall = $now_wall + (($start_ms - $now_ms) / 1000);
+		my $start_wall = $now_wall + (($pick_start - $now_ms) / 1000);
 		my $wake_wall = $start_wall - (&chirp_send_lead_ms() / 1000);
 		while (1) {
 			&subs::subprocessor_heartbeat();
@@ -911,7 +1125,27 @@ sub chirp_beacon_loop {
 			last if $left <= 0;
 			select(undef, undef, undef, $left > 0.5 ? 0.5 : $left);
 		}
-		my $slot = $next & 0xFFFF;
+		my $slot = $pick_slot & 0xFFFF;
+		if ($pick->{'kind'} eq 'deck') {
+			my $res = eval { &chirp_deck_send({
+				deck        => $pick->{'deck'},
+				slot        => $slot,
+				origin      => $pick->{'origin'},
+				avoid_phase => $phase,
+				key         => $key,
+			}) };
+			unless (ref $res eq 'HASH' && $res->{'ok'}) {
+				if (time() - $deck_logged_at >= 60) {
+					$deck_logged_at = time();
+					my $why = ref $res eq 'HASH' ? ($res->{'error'} // 'refused') : 'failed';
+					eval { &subs::log_writer('chirp: the deck did not take the frame (' . $why . ')') };
+				}
+			}
+			else {
+				$deck_logged_at = 0;
+			}
+			next;
+		}
 		if (&chirp_audio_busy('output')) {
 			unless ($busy_logged++) {
 				eval { &subs::log_writer('chirp: the speaker is in use; this slot was skipped') };

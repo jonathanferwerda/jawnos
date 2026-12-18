@@ -737,6 +737,78 @@ sub chirp_place_type {
 	return 'public';
 }
 
+# A board or deck has a chip id, not a JawnOS signatorial. Hash a prefixed chip
+# id into the same 16-bit origin space so the peer mesh can name it; the
+# optional avoid phase keeps a deck paired with this machine out of this
+# machine's own send slot.
+sub chirp_embedded_origin {
+	my ($chip_id, $avoid_phase) = @_;
+	return 0 unless defined $chip_id && length $chip_id;
+	my @bases = ('embedded:' . $chip_id, map { 'embedded' . $_ . ':' . $chip_id } 2 .. 9);
+	foreach my $base (@bases) {
+		my $origin = &chirp_short_id($base);
+		return $origin if !defined $avoid_phase || $avoid_phase !~ /^\d+$/
+			|| ($origin % 4) != $avoid_phase;
+	}
+	return &chirp_short_id($bases[0]);
+}
+
+# ---- the local send ledger -------------------------------------------------
+# The P2P map blips this machine's own beacon and a deck it drives on the same
+# map as a heard peer. Each successful send appends one small event here; the
+# file is local to this machine and never synced.
+sub chirp_sent_path {
+	my $env = $ENV{'JAWNOS_CHIRP_SENT'};
+	return $env if defined $env && length $env;
+	my $path = eval { &home('~/.president/chirp_sent.json') } || '';
+	return $path;
+}
+
+sub chirp_sent_read {
+	my ($path) = @_;
+	$path = &chirp_sent_path() unless defined $path && length $path;
+	return [] unless length $path && -e $path;
+	my $json = eval { read_file($path) };
+	return [] unless defined $json && length $json;
+	my $data = eval { decode_json($json) };
+	if (ref $data eq 'ARRAY') {
+		return [ grep { ref $_ eq 'HASH' && ($_->{'at'} // '') =~ /^\d+$/ } @{$data} ];
+	}
+	if (ref $data eq 'HASH') {
+		return [ grep { ref $_ eq 'HASH' } @{$data->{'events'}} ]
+			if ref $data->{'events'} eq 'ARRAY';
+		return [ $data ] if ($data->{'at'} // '') =~ /^\d+$/;
+	}
+	return [];
+}
+
+sub chirp_sent_record {
+	my ($event, $path, $now_ms) = @_;
+	return 0 unless ref $event eq 'HASH';
+	$path = &chirp_sent_path() unless defined $path && length $path;
+	return 0 unless length $path;
+	unless (defined $now_ms && $now_ms =~ /^\d+$/) {
+		$now_ms = int(Time::HiRes::time() * 1000);
+	}
+	my $events = &chirp_sent_read($path);
+	@{$events} = ( $event, @{$events} );
+	@{$events} = grep { ($_->{'at'} // 0) >= $now_ms - 300_000 } @{$events};
+	splice @{$events}, 32 if scalar(@{$events}) > 32;
+	my $dir = dirname($path);
+	eval { make_path($dir) } unless -d $dir;
+	my $tmp = $path . '.tmp.' . $$;
+	my $json = eval { encode_json($events) };
+	return 0 unless defined $json && length $json;
+	my $ok = eval {
+		write_file($tmp, $json);
+		chmod 0600, $tmp;
+		rename $tmp, $path;
+		1;
+	};
+	unlink $tmp unless $ok;
+	return $ok ? 1 : 0;
+}
+
 sub chirp_lease_from_frame {
 	my ($frame, $now_ms, $ttl_ms) = @_;
 	return undef unless ref $frame eq 'HASH';

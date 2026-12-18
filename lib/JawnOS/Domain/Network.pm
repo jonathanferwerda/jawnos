@@ -973,6 +973,8 @@ sub p2p_network_map {
 	my $machines = ref $args->{'machines'} eq 'ARRAY' ? $args->{'machines'} : (eval { &subs::remote_machine_lister() } || []);
 	my $chirp = ref $args->{'chirp'} eq 'ARRAY' ? $args->{'chirp'} : (eval { &subs::chirp_neighbours(undef, $now) } || []);
 	my $ble = ref $args->{'ble'} eq 'ARRAY' ? $args->{'ble'} : (eval { &subs::ble_device_listing() } || []);
+	my $decks = ref $args->{'decks'} eq 'ARRAY' ? $args->{'decks'} : (eval { &subs::chirp_deck_devices() } || []);
+	my $sent_events = ref $args->{'sent'} eq 'ARRAY' ? $args->{'sent'} : (eval { &subs::chirp_sent_read() } || []);
 
 	my $self_rating = $args->{'place_rating'};
 	unless (defined $self_rating && $self_rating =~ /^[123]$/) {
@@ -1023,6 +1025,23 @@ sub p2p_network_map {
 	};
 
 	my (%by_origin, %by_host);
+	# A T-Deck in the house's embedded list has a chip id, not a signatorial. Give
+	# it a node and map every candidate origin the hash can pick to it, so a frame
+	# heard by the phone or the laptop names the same deck.
+	foreach my $deck (@{ (ref $decks eq 'ARRAY' ? $decks : []) }) {
+		next unless ref $deck eq 'HASH' && defined $deck->{'chip_id'} && length $deck->{'chip_id'};
+		my $id = 'deck:' . $deck->{'chip_id'};
+		my $name = $deck->{'name'} || 'T-Deck';
+		my $row = $ensure->($id,
+			name => $name, kind => 'teletype',
+			origin => &subs::chirp_embedded_origin($deck->{'chip_id'}, $self_origin % 4),
+			online => 0, roster => 0);
+		my @bases = ('embedded:' . $deck->{'chip_id'}, map { 'embedded' . $_ . ':' . $deck->{'chip_id'} } 2 .. 9);
+		foreach my $base (@bases) {
+			my $origin = &subs::chirp_short_id($base);
+			$by_origin{$origin} = $row if $origin;
+		}
+	}
 	foreach my $rm (@{ (ref $machines eq 'ARRAY' ? $machines : []) }) {
 		next unless ref $rm eq 'HASH';
 		my $msig = $rm->{'signatorial'} // '';
@@ -1127,6 +1146,45 @@ sub p2p_network_map {
 			address   => $bid,
 		};
 		$row->{'online'} = 1;
+	}
+
+	foreach my $ev (@{ (ref $sent_events eq 'ARRAY' ? $sent_events : []) }) {
+		next unless ref $ev eq 'HASH';
+		my $at = $ev->{'at'};
+		next unless defined $at && $at =~ /^\d+$/ && $at > 0;
+		next if $now - $at > 300_000;
+		my $device = $ev->{'device'} || 'self';
+		my $row = $device eq 'self' ? undef : $dev{$device};
+		my $target = $device eq 'self' ? 'self' : ($row ? $device : 'self');
+		my $name = $ev->{'name'} || ($target eq 'self' ? $self_name : ($row ? $row->{'name'} : $self_name));
+		my $place = defined $ev->{'place'} && length $ev->{'place'}
+			? $ev->{'place'} : &subs::chirp_place_type($ev->{'rating'} // 0);
+		my $role_names = ref $ev->{'role_names'} eq 'ARRAY'
+			? $ev->{'role_names'} : [ &subs::chirp_role_names($ev->{'roles'} // 0) ];
+		if ($row) {
+			$row->{'online'} = 1;
+			$row->{'place'} = $place if length $place && !length($row->{'place'} // '');
+			unless (grep { ($_->{'id'} // '') eq 'ultrasonic' } @{$row->{'transports'}}) {
+				push @{$row->{'transports'}}, {
+					id => 'ultrasonic', state => 'sent', direct => 0, relayed => 0,
+					quality => 0, roles => $ev->{'roles'} // 0, role_names => $role_names,
+					slot => $ev->{'slot'} // 0, heard_at => 0, until => 0, place => $place, sent => 1,
+				};
+			}
+		}
+		push @pings, {
+			id        => join(':', 'sent', $target, $at, $ev->{'slot'} // 0, $ev->{'seq'} // 0),
+			transport => 'ultrasonic',
+			device    => $target,
+			self      => $target eq 'self' ? 1 : 0,
+			name      => $name,
+			at        => $at,
+			state     => 'sent',
+			place     => $place,
+			roles     => $role_names,
+			quality   => 0,
+			slot      => $ev->{'slot'} // 0,
+		};
 	}
 
 	my @devices;

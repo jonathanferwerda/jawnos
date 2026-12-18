@@ -344,12 +344,18 @@ if (length $status) {
 	print {$s} '{"ok":1,"op":"' . $op . '"}';
 	close $s;
 }
+if ($ENV{'JAWNOS_CHIRP_AM_LOG'}) {
+	open(my $log, '>>', $ENV{'JAWNOS_CHIRP_AM_LOG'}) or die $!;
+	print {$log} join(' ', @ARGV), "\n";
+	close $log;
+}
 AM
 	close $am_fh;
 	chmod 0755, $am;
 	local $ENV{'JAWNOS_CHIRP_ANDROID'} = '1';
 	local $ENV{'JAWNOS_CHIRP_AM'} = $am;
 	local $ENV{'JAWNOS_CHIRP_DIR'} = "$dir/android";
+	local $ENV{'JAWNOS_CHIRP_AM_LOG'} = "$dir/am.log";
 	my $phone_tools = subs::chirp_audio_tools();
 	is($phone_tools->{'record'}, 'android', 'Android uses the app for capture');
 	is($phone_tools->{'play'}, 'android', 'and for playback');
@@ -362,6 +368,47 @@ AM
 	is(length $hdr, 44, 'the host writes a 44-byte PCM WAV header');
 	my $round = subs::_chirp_android_wav_parse("$dir/android.wav");
 	ok(!defined $round, 'a missing WAV parses as nothing');
+	like(scalar read_file("$dir/am.log"), qr/--user 0/, 'the Android broadcast targets user 0');
+}
+
+# --- a browser UI stream does not silence the speaker -----------------------
+{
+	local *JawnOS::Platform::Audio::stream_inputs = sub {
+		[ { properties => { 'application.name' => 'Chromium' } } ]
+	};
+	is(subs::chirp_audio_busy('output'), 0, 'a Chromium UI playback stream does not block the chirp');
+	local *JawnOS::Platform::Audio::stream_inputs = sub {
+		[ { properties => { 'application.name' => 'Spotify' } } ]
+	};
+	is(subs::chirp_audio_busy('output'), 1, 'a track still makes the speaker yield');
+}
+
+# --- the deck renders the frame over its USB console ------------------------
+{
+	my $port = "$dir/deck.tty";
+	open(my $pf, '>', $port) or die $!;
+	close $pf;
+	my $fakebin = "$dir/fakebin";
+	mkdir($fakebin) or die $!;
+	open(my $st, '>', "$fakebin/stty") or die $!;
+	print {$st} "#!/bin/sh\nexit 0\n";
+	close $st;
+	chmod 0755, "$fakebin/stty";
+	local $ENV{'PATH'} = "$fakebin:$ENV{'PATH'}";
+	local $ENV{'JAWNOS_CHIRP_SENT'} = "$dir/sent.json";
+	my $res = subs::chirp_deck_send({
+		deck => { port => $port, chip_id => '13495436', name => 'T-Deck' },
+		slot => 555, origin => 47883, key => $key, rating => 1,
+	});
+	ok($res->{'ok'}, 'the deck frame is written to the console');
+	my $line = scalar read_file($port);
+	like($line, qr/^JAWNSYMS 12 8 [0-3]+\n$/, 'the console line is a symbol frame');
+	my ($hex) = $line =~ /^JAWNSYMS 12 8 ([0-3]+)\n$/;
+	is(length($hex // ''), 96, 'the deck frame carries preamble, length and frame as 96 symbols');
+	my $sent = subs::chirp_sent_read();
+	is(scalar @{$sent}, 1, 'the deck send is recorded for the map');
+	is($sent->[0]{'device'}, 'deck:13495436', 'with the deck device id');
+	is($sent->[0]{'place'}, 'private', 'and the place it sent');
 }
 
 # --- a private place is what the presence payload leads with ----------------

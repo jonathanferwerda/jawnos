@@ -32,6 +32,8 @@ my $map = subs::p2p_network_map({
 	place_rating => 1,
 	ultrasonic_state => 'on',
 	ble_state => 'on',
+	decks => [],
+	sent => [],
 	machines => [
 		{ signatorial => $self_sig, hostname => 'Laptop', device => 'computer', connection => 'active' },
 		{ signatorial => $phone_sig, hostname => 'Phone', device => 'mobile', connection => 'active' },
@@ -157,5 +159,58 @@ my $help = read_file("$root/perl/help/topics_web.pl");
 like($help, qr/five tabs: Network, P2P, Bluetooth/, 'the Help topic names the P2P tab');
 like($help, qr/P2P is the peer mesh map/, 'and explains the map');
 like($help, qr/Recent pings/, 'and the live ping list');
+
+# --- outgoing beacon blips and the deck on the console ----------------------
+my $deck_id = 'deck:13495436';
+my $deck_origin = subs::chirp_embedded_origin('13495436', 1);
+isnt($deck_origin % 4, 1, 'the deck origin avoids the host send slot');
+is(subs::chirp_embedded_origin('13495436', 1), $deck_origin, 'the deck origin is stable');
+my $sent_map = subs::p2p_network_map({
+	now_ms => $now,
+	signatorial => $self_sig,
+	self_name => 'Laptop',
+	self_kind => 'computer',
+	place_rating => 1,
+	ultrasonic_state => 'on',
+	ble_state => 'on',
+	machines => [
+		{ signatorial => $self_sig, hostname => 'Laptop', device => 'computer', connection => 'active' },
+	],
+	chirp => [ {
+		origin => $deck_origin, roles => subs::chirp_role_mask(qw(controller speaker display)),
+		state => subs::chirp_state_id('has_homebase'), slot => 50,
+		heard_at => $now - 300, until => $now + 14_700, direct_until => $now + 14_700,
+		relayed => 0, quality => 5, rating => 1, place => 'private',
+	} ],
+	ble => [],
+	decks => [ { chip_id => '13495436', name => 'T-Deck', bluetooth => '98A316CDEC8D' } ],
+	sent => [
+		{ at => $now - 600, slot => 44, seq => 7, rating => 1, place => 'private',
+		  roles => subs::chirp_role_mask(qw(computer speaker)),
+		  role_names => [qw(speaker computer)], device => 'self' },
+		{ at => $now - 500, slot => 45, seq => 8, rating => 1, place => 'private',
+		  roles => subs::chirp_role_mask(qw(controller speaker display)),
+		  role_names => [qw(controller speaker display)], device => $deck_id,
+		  chip_id => '13495436', name => 'T-Deck' },
+	],
+});
+my %sdev = map { $_->{'id'} => $_ } @{ $sent_map->{'devices'} };
+my $deck = $sdev{$deck_id};
+ok($deck, 'the deck chip id makes a device node');
+is($deck->{'kind'}, 'teletype', 'marked as the deck');
+is($deck->{'name'}, 'T-Deck', 'with its name');
+my ($deck_ultra) = grep { $_->{'id'} eq 'ultrasonic' } @{ $deck->{'transports'} };
+ok($deck_ultra, 'the deck has an ultrasonic link');
+is($deck_ultra->{'state'}, 'near', 'a heard deck frame is near');
+my @spings = @{ $sent_map->{'pings'} };
+my ($self_sent) = grep { $_->{'state'} eq 'sent' && $_->{'device'} eq 'self' } @spings;
+ok($self_sent, 'the host outgoing beacon is a sent ping on the centre');
+is($self_sent->{'self'}, 1, 'marked as this machine');
+is($self_sent->{'place'}, 'private', 'with the place it sent');
+my ($deck_sent) = grep { $_->{'state'} eq 'sent' && $_->{'device'} eq $deck_id } @spings;
+ok($deck_sent, 'the deck outgoing frame is a sent ping on the deck node');
+is($deck_sent->{'name'}, 'T-Deck', 'named for the callout');
+ok(scalar(grep { $_->{'to'} eq $deck_id && $_->{'transport'} eq 'ultrasonic' } @{ $sent_map->{'links'} }),
+	'the deck has a link from the centre');
 
 done_testing();

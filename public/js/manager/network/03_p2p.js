@@ -26,6 +26,7 @@ function networkP2PStateLabel(state) {
 	if (state === 'relayed') { return networkT('Relayed'); }
 	if (state === 'heard') { return networkT('Heard'); }
 	if (state === 'seen') { return networkT('Seen'); }
+	if (state === 'sent') { return networkT('Sent'); }
 	return String(state || '');
 }
 
@@ -56,6 +57,7 @@ function networkP2PSvgEl(name, attrs) {
 }
 
 function networkP2PBlipColour(ping) {
+	if (ping.state === 'sent') { return '#7c3aed'; }
 	if (ping.transport === 'ultrasonic') {
 		return (ping.state === 'near' && !ping.relayed) ? '#2f8f6d' : '#c58b00';
 	}
@@ -99,6 +101,7 @@ function networkP2PRenderMap(map, data, devices, links) {
 	var W = 640, H = 360, cx = W / 2, cy = H / 2;
 	var svg = networkP2PSvgEl('svg', { viewBox: '0 0 ' + W + ' ' + H, role: 'img', 'aria-label': networkT('P2P network map') });
 	var pos = {};
+	pos['self'] = { x: cx, y: cy };
 	for (var i = 0; i < devices.length; i++) {
 		var d = devices[i] || {};
 		var x, y;
@@ -120,7 +123,8 @@ function networkP2PRenderMap(map, data, devices, links) {
 		var line = networkP2PSvgEl('line', { x1: cx, y1: cy, x2: p.x, y2: p.y });
 		var colour = '#8a8a8a', width = 2, dash = '';
 		if (link.transport === 'ultrasonic') {
-			if (link.state === 'near' && !link.relayed) { colour = '#2f8f6d'; width = 3; }
+			if (link.state === 'sent') { colour = '#7c3aed'; dash = '3 3'; }
+			else if (link.state === 'near' && !link.relayed) { colour = '#2f8f6d'; width = 3; }
 			else { colour = '#c58b00'; dash = '6 4'; }
 		}
 		else if (link.transport === 'ble') { colour = '#3b82f6'; dash = '2 4'; }
@@ -251,7 +255,7 @@ function networkP2PRenderPingList(box, data) {
 			networkP2PTransportLabel(ping.transport) + ': ' + networkP2PStateLabel(ping.state)));
 		if (ping.place) { row.append($('<span>').addClass('network_pill').text(networkP2PPlaceLabel(ping.place))); }
 		if (ping.relayed) { row.append($('<span>').addClass('network_pill').text(networkT('Relayed'))); }
-		else if (ping.transport === 'ultrasonic') { row.append($('<span>').addClass('network_pill network_up').text(networkT('Direct'))); }
+		else if (ping.transport === 'ultrasonic' && ping.state !== 'sent') { row.append($('<span>').addClass('network_pill network_up').text(networkT('Direct'))); }
 		if (Number(ping.quality) > 0) {
 			row.append($('<span>').addClass('network_status').text(networkT('quality {0}', Number(ping.quality).toFixed(1))));
 		}
