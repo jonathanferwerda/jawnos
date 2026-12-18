@@ -94,6 +94,10 @@ like($companion, qr{window\.JawnOverlay\.layout}, 'the page pushes the layout st
 like($companion, qr{app: 'keyboard'}, 'the layout report carries the soft keyboard as an obstacle window');
 like($companion, qr{visualViewport\.addEventListener\('resize', thejawnVoiceLayoutBroadcast\)}, 'a shrinking visual viewport reports at once');
 like($js, qr{thejawnOverlayLayoutObstacles}, 'the overlay reads the keyboard in the same obstacle list');
+like($js, qr{addBoxes\(layout\.controls, 4, 'control'\)}, 'the overlay avoids the page hard controls too');
+like($js, qr{addBoxes\(layout\.soft, 1, 'text'\)}, 'and steps off soft text when there is room');
+like($companion, qr{controls: thejawnVoiceLayoutBoxes\(pageObstacles\.controls\)}, 'the layout report carries the page controls');
+like($companion, qr{soft: thejawnVoiceLayoutBoxes\(pageObstacles\.soft\)}, 'and the page text boxes');
 like($js, qr{thejawnOverlayDisplacedFrom}, 'the overlay remembers the spot an escape pushed him from');
 like($js, qr{home\.source !== 'spot'}, 'the overlay only comes home to a ranked spot, never a grid cell');
 like($js, qr{thejawnOverlayLayoutSpots}, 'the page spots report is normalised to the ranked list');

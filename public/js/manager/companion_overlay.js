@@ -255,6 +255,24 @@ function thejawnOverlayLayoutObstacles(layout) {
 			active: !!app && app === String(layout.front || '')
 		});
 	}
+	function addBoxes(list, weight, kind) {
+		if (!Array.isArray(list)) { return; }
+		for (var j = 0; j < list.length; j++) {
+			var box = list[j] || {};
+			var l = thejawnOverlayNum(box.left, NaN);
+			var t = thejawnOverlayNum(box.top, NaN);
+			var r = thejawnOverlayNum(box.right, NaN);
+			var b = thejawnOverlayNum(box.bottom, NaN);
+			if (!isFinite(l) || !isFinite(t) || !isFinite(r) || !isFinite(b)) { continue; }
+			if (r - l < 4 || b - t < 4) { continue; }
+			out.push({
+				left: l, top: t, right: r, bottom: b,
+				weight: weight, active: false, kind: kind
+			});
+		}
+	}
+	addBoxes(layout.controls, 4, 'control');
+	addBoxes(layout.soft, 1, 'text');
 	return out;
 }
 

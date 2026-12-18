@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-18
 
+- v0.1.6488 - companion: avoid OS windows and desktop controls/text
 - v0.1.6487 - chirp: fix Android send user, share UI audio, and drive the T-Deck console
 - v0.1.6486 - guide: auto-activate no-code abilities and trim contract prompt
 - v0.1.6485 - ai: default per-provider concurrency to unlimited

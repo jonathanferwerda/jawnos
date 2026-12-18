@@ -241,12 +241,20 @@ without the widget keeps the page companion. The OS notification card is no
 longer used — the floating Jawn is the indicator.
 
 The floating Jawn also steps aside. The open manager page reports its in-app
-windows and the companion's ranked spots to `/manager/sound/wake/layout`; a
-poll of that layout tells the native widget when it covers the Music player (or
-another window). It then tries the person's spot first, then the ranked usual
-spots in order (the number 2 and number 3 positions), and finally the nearest
-clear cell. A drag records a new usual spot, so the next move is back to a place
-the person chose.
+windows, its hard controls and its soft text/picture boxes, and the companion's
+ranked spots to `/manager/sound/wake/layout`; a poll of that layout tells the
+native widget when it covers the Music player or another page window or control.
+On the desktop surface it also watches the OS directly on a background thread:
+X11 top-level windows (geometry, frame extents, hidden state and the active
+window, read through libX11) or Sway containers, plus visible accessible
+buttons and text boxes through AT-SPI2 when python3-gi/Atspi is installed,
+else through the existing `accessibility_linux.pl --obstacles` gdbus helper
+(geometry and role only, never names or text). A window moved under him wakes
+the avoidance pass immediately over the OS snapshot. It then tries the person's
+spot first, then the ranked usual spots in order (the number 2 and number 3
+positions), and finally the nearest clear cell. A drag records a new usual spot,
+so the next move is back to a place the person chose; a manual drop holds while
+clear and steps off when a window, button or text box covers it.
 
 The spot follows the face between the two halves of adaptive. A drop, a pin or
 an avoidance step posts the face's screen position to

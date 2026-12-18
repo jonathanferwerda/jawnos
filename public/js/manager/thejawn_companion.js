@@ -5175,6 +5175,20 @@ function thejawnVoiceLayoutWindows() {
 	return out;
 }
 
+function thejawnVoiceLayoutBoxes(list) {
+	var out = [];
+	if (!Array.isArray(list)) { return out; }
+	for (var i = 0; i < list.length && out.length < 160; i++) {
+		var box = list[i] || {};
+		var left = Number(box.left), top = Number(box.top);
+		var right = Number(box.right), bottom = Number(box.bottom);
+		if (!isFinite(left) || !isFinite(top) || !isFinite(right) || !isFinite(bottom)) { continue; }
+		if (right - left < 4 || bottom - top < 4) { continue; }
+		out.push({ left: left, top: top, right: right, bottom: bottom });
+	}
+	return out;
+}
+
 function thejawnVoiceLayoutPayload() {
 	var el = thejawnCompanionEl();
 	var raw = (typeof jawnosPanelSpotGet == 'function')
@@ -5202,6 +5216,8 @@ function thejawnVoiceLayoutPayload() {
 			}
 		} catch (e) { spots = null; }
 	}
+	var pageObstacles = (typeof thejawnCompanionObstacles == 'function')
+		? thejawnCompanionObstacles(false) : { controls: [], soft: [] };
 	return {
 		at: Date.now(),
 		screen: (function () {
@@ -5221,6 +5237,11 @@ function thejawnVoiceLayoutPayload() {
 		};
 	})(),
 		windows: thejawnVoiceLayoutWindows(),
+		/* The page's hard controls and soft text/pictures are obstacles too:
+		   the native overlay avoids them in the desktop surface just as the
+		   in-page companion does. */
+		controls: thejawnVoiceLayoutBoxes(pageObstacles.controls),
+		soft: thejawnVoiceLayoutBoxes(pageObstacles.soft),
 		spots: spots,
 		character: (function () {
 			var svg = el.length ? el.find('svg')[0] : null;

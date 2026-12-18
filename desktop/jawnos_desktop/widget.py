@@ -363,6 +363,16 @@ except ImportError:  # a copy of this file without the listener still runs
     PointerListener = None
     gaze_for = None
 
+try:  # OS-level windows and accessible controls/text under the overlay
+    try:
+        from .desktop_obstacles import DesktopElementReader, DesktopObstacleWatcher
+    except ImportError:
+        from jawnos_desktop.desktop_obstacles import (
+            DesktopElementReader, DesktopObstacleWatcher)
+except ImportError:  # a copy without the reader still runs
+    DesktopElementReader = None
+    DesktopObstacleWatcher = None
+
 
 def position_path():
     return os.path.join(core_paths.config_dir(), "voice-widget.json")
@@ -756,6 +766,7 @@ class FloatingJawn:
         self.layout = {}
         self.layout_at = 0.0
         self.layout_monitor = None
+        self.obstacle_watcher = None
         self.spots = []
         self.manual_spot = None
         self.manual_obstacles = None
@@ -763,6 +774,7 @@ class FloatingJawn:
         # he stands on a spot of his own choosing. The avoid pass checks it
         # on every layout: the first ranked spot (#1-#3) to clear is home.
         self.displaced_from = None
+        self.displaced_manual = False
         self.greeting_count = 0
         self.greeting_last = ""
         # The shared companion spec arrives on the wake reading; until the
@@ -1043,6 +1055,7 @@ class FloatingJawn:
         window.show_all()
         GLib.idle_add(self._place)
         self._watch_layout_file()
+        self._start_obstacle_watcher()
         self.bubble.hide()
         self._load_face_async()
         self.avoid_timer = GLib.timeout_add(500, self._avoid_tick)
@@ -1239,6 +1252,11 @@ class FloatingJawn:
         pos = self._face_screen_pos()
         if pos is not None:
             self.face_pos = (int(round(pos[0])), int(round(pos[1])))
+        if self.obstacle_watcher is not None:
+            try:
+                self.obstacle_watcher.set_paused(True)
+            except Exception:
+                pass
         try:
             self.window.hide()
         except Exception:
@@ -1258,6 +1276,11 @@ class FloatingJawn:
         """
         if self.surface == "adaptive":
             self._adopt_page_spot()
+        if self.obstacle_watcher is not None:
+            try:
+                self.obstacle_watcher.set_paused(False)
+            except Exception:
+                pass
         try:
             self.window.show()
         except Exception:
@@ -1897,6 +1920,7 @@ class FloatingJawn:
             self.manual_obstacles = self._current_obstacle_signature()
             # A deliberate drop is a new home: no return is pending.
             self.displaced_from = None
+            self.displaced_manual = False
             save_layout(left, top, self.spots, manual=True)
             self._publish_spot_at(left, top)
         elif self.drag:
@@ -2509,6 +2533,7 @@ class FloatingJawn:
         self.manual_spot = (left, top)
         self.manual_obstacles = self._current_obstacle_signature()
         self.displaced_from = None
+        self.displaced_manual = False
         spots = []
         for spot in self.spots:
             try:
@@ -3575,35 +3600,113 @@ class FloatingJawn:
             return False
         return True
 
+    def _start_obstacle_watcher(self):
+        """Read OS windows and desktop controls/text on a background thread."""
+        if DesktopObstacleWatcher is None or self.obstacle_watcher is not None:
+            return
+        try:
+            elements = None
+            if DesktopElementReader is not None:
+                jawn_dir = str(getattr(self.client, "jawn_dir", "") or "")
+                script = (os.path.join(jawn_dir, "scripts", "accessibility_linux.pl")
+                          if jawn_dir else "")
+                reader = DesktopElementReader(self.log, script=script)
+                if reader.available:
+                    elements = reader
+            own_xid = 0
+            try:
+                if self.window and self.window.get_window():
+                    own_xid = int(self.window.get_window().get_xid())
+            except Exception:
+                own_xid = 0
+            watcher = DesktopObstacleWatcher(
+                logger=self.log, own_pid=os.getpid(), own_xid=own_xid,
+                exclude_pids=(self.desktop_pid,),
+                elements=elements,
+                on_change=lambda: GLib.idle_add(self._apply_layout_change))
+            watcher.start()
+            self.obstacle_watcher = watcher
+        except Exception as exc:
+            self.log.warning("could not watch desktop windows: %s", exc)
+
     def _layout_geometry(self):
+        """Screen boxes to step off: page windows/controls/text plus OS ones.
+
+        The page report is optional now. A window moved on the desktop (or no
+        manager page open at all) still leaves the overlay with the real OS
+        obstacles from the background watcher, in screen pixels.
+        """
         with self.layout_lock:
             layout = dict(self.layout)
             at = self.layout_at
-        if not layout or time.time() - at > 8:
-            return None
-        screen = layout.get("screen") or {}
-        try:
-            sx, sy = placement.viewport_origin(screen)
-        except (TypeError, ValueError):
-            return None
+        fresh = bool(layout) and time.time() - at <= 8
+        sx, sy = 0.0, 0.0
         obstacles = []
-        front = str(layout.get("front") or "")
-        for window in layout.get("windows") or []:
+        if fresh:
+            screen = layout.get("screen") or {}
             try:
-                left = float(window.get("left")) + sx
-                top = float(window.get("top")) + sy
-                right = float(window.get("right")) + sx
-                bottom = float(window.get("bottom")) + sy
-            except (TypeError, ValueError, AttributeError):
-                continue
-            if right <= left or bottom <= top:
-                continue
-            app = str(window.get("app") or "")
-            obstacles.append({
-                "left": left, "top": top, "right": right, "bottom": bottom,
-                "weight": 2,
-                "active": bool(app) and app == front,
-            })
+                sx, sy = placement.viewport_origin(screen)
+            except (TypeError, ValueError):
+                fresh = False
+        if fresh:
+            front = str(layout.get("front") or "")
+            for window in layout.get("windows") or []:
+                try:
+                    left = float(window.get("left")) + sx
+                    top = float(window.get("top")) + sy
+                    right = float(window.get("right")) + sx
+                    bottom = float(window.get("bottom")) + sy
+                except (TypeError, ValueError, AttributeError):
+                    continue
+                if right <= left or bottom <= top:
+                    continue
+                app = str(window.get("app") or "")
+                obstacles.append({
+                    "left": left, "top": top, "right": right, "bottom": bottom,
+                    "weight": 2,
+                    "active": bool(app) and app == front,
+                    "app": app or "window",
+                    "kind": "window",
+                })
+            for field, weight, kind in (
+                    ("controls", 4, "control"), ("soft", 1, "text")):
+                for item in layout.get(field) or []:
+                    try:
+                        left = float(item.get("left")) + sx
+                        top = float(item.get("top")) + sy
+                        right = float(item.get("right")) + sx
+                        bottom = float(item.get("bottom")) + sy
+                    except (TypeError, ValueError, AttributeError):
+                        continue
+                    if right - left < 4 or bottom - top < 4:
+                        continue
+                    obstacles.append({
+                        "left": left, "top": top,
+                        "right": right, "bottom": bottom,
+                        "weight": weight, "active": False,
+                        "app": "page " + kind, "kind": kind,
+                    })
+        if self.obstacle_watcher is not None:
+            try:
+                os_obstacles, _at = self.obstacle_watcher.snapshot()
+                sw = sh = 0
+                try:
+                    screen = self.window.get_screen()
+                    sw, sh = screen.get_width(), screen.get_height()
+                except Exception:
+                    sw = sh = 0
+                for obstacle in os_obstacles:
+                    # A maximized/fullscreen app covers the desk itself; its
+                    # accessible controls/text and the page layout still keep
+                    # him off what matters, without making the whole desk one
+                    # obstacle and evicting a manual drop.
+                    if (sw > 0 and sh > 0 and obstacle.get("kind") == "window"
+                            and float(obstacle.get("right", 0)) - float(obstacle.get("left", 0)) >= sw * 0.92
+                            and float(obstacle.get("bottom", 0)) - float(obstacle.get("top", 0)) >= sh * 0.92):
+                        continue
+                    obstacles.append(obstacle)
+            except Exception:
+                pass
         return sx, sy, obstacles
 
     def _layout_page_spot(self):
@@ -3657,6 +3760,8 @@ class FloatingJawn:
             return False
         self.face_pos = (int(round(spot[0])), int(round(spot[1])))
         self.manual_spot = self.face_pos if manual else None
+        self.displaced_from = None
+        self.displaced_manual = False
         self.spot_at = page_at
         save_layout(self.face_pos[0], self.face_pos[1],
                     self.spots, manual=manual, at=page_at)
@@ -3669,6 +3774,9 @@ class FloatingJawn:
     def _layout_spots(self, sx, sy, vw, vh, width, height):
         with self.layout_lock:
             layout = dict(self.layout)
+            at = self.layout_at
+        if not layout or time.time() - at > 8:
+            layout = {}
         spots = []
         if self.manual_spot:
             spots.append({"left": self.manual_spot[0],
@@ -3760,6 +3868,7 @@ class FloatingJawn:
             # take the same spot on the same frame, then let the next tick
             # judge obstacles instead of reading the old position.
             self.displaced_from = None
+            self.displaced_manual = False
             self._stop_glide()
             self._restore_window_pos()
             return True
@@ -3768,23 +3877,9 @@ class FloatingJawn:
             return True
         sx, sy, obstacles = geometry
         signature = placement.obstacle_signature(obstacles)
-        if self.manual_spot:
-            # A deliberate drop is where the person put him: he stays there
-            # regardless of what covers it (a window, a button, an input),
-            # until the next deliberate drop or pin replaces the spot. The
-            # press itself is already excluded above (self.drag), so this
-            # only ever holds a released, manual placement.
-            try:
-                _alloc = self.portrait.get_allocation()
-                _wx, _wy = self.window.get_position()
-                _face = (int(round(_wx + _alloc.x)), int(round(_wy + _alloc.y)))
-            except Exception:
-                _face = None
-            if _face is not None and abs(_face[0] - self.manual_spot[0]) <= 2 \
-                    and abs(_face[1] - self.manual_spot[1]) <= 2:
-                self.blocked_since = 0.0
-                self.manual_obstacles = signature
-                return True
+        # A deliberate drop holds while it is clear; when a window, button or
+        # text covers it, the avoidance step below moves him off it and keeps
+        # that spot as displaced_from so he returns when the desk clears.
         alloc = self.portrait.get_allocation()
         wx, wy = self.window.get_position()
         current = {"left": wx + alloc.x, "top": wy + alloc.y}
@@ -3808,8 +3903,13 @@ class FloatingJawn:
             # the return lands on that same beat.
             if self.displaced_from:
                 spots = self._layout_spots(sx, sy, vw, vh, width, height)
-                spots.append({"left": self.displaced_from[0],
-                              "top": self.displaced_from[1], "count": 0})
+                entry = {"left": self.displaced_from[0],
+                         "top": self.displaced_from[1],
+                         "count": 999 if self.displaced_manual else 0}
+                if self.displaced_manual:
+                    spots.insert(0, entry)
+                else:
+                    spots.append(entry)
                 # _layout_spots already puts a live manual pin first; after
                 # an escape manual_spot is cleared below, so re-add the pin
                 # he was pushed off as the top-ranked home when displaced
@@ -3824,21 +3924,33 @@ class FloatingJawn:
                     target_top = max(-over["top"] - alloc.y,
                                      min(target_top, vh - self.face_h + over["bottom"] - alloc.y))
                     if abs(target_left - wx) < 4 and abs(target_top - wy) < 4:
+                        if self.displaced_manual:
+                            self.manual_spot = (int(round(home["left"])),
+                                                int(round(home["top"])))
                         self.displaced_from = None
+                        self.displaced_manual = False
                     elif time.time() - self.avoid_last_move >= 0.5:
                         self.log.info("home spot is clear; returning to %d,%d",
                                       target_left, target_top)
                         self._glide_to(target_left, target_top)
                         self.avoid_last_move = time.time()
+                        manual_home = bool(self.displaced_manual)
                         self.displaced_from = None
+                        self.displaced_manual = False
+                        if manual_home:
+                            self.manual_spot = (int(round(home["left"])),
+                                                int(round(home["top"])))
+                        else:
+                            self.manual_spot = None
                         # A pin he was pushed off is his again once home:
                         # remember_spot already ranks the displaced face
                         # position in self.spots via the drag that set it;
                         # the layout write keeps the face spot, not origin.
                         save_layout(int(round(home["left"])),
                                     int(round(home["top"])),
-                                    self.spots, manual=False)
-                        self._publish_spot_at(home["left"], home["top"])
+                                    self.spots, manual=manual_home)
+                        self._publish_spot_at(home["left"], home["top"],
+                                              manual=manual_home)
             return True
         now = time.time()
         if force:
@@ -3874,15 +3986,19 @@ class FloatingJawn:
         self._glide_to(target_left, target_top)
         self.avoid_last_move = now
         self.blocked_since = 0.0
-        # (A manual spot he is standing on never reaches this escape: the
-        # manual hold above returns first, whatever covers that spot.)
         # Remember where this escape pushed him from (face coords), once:
         # the unblocked pass above brings him home to the first ranked
         # spot that clears. A manual pin counts: it is appended to the
         # home candidates, and _layout_spots ranks a live manual first.
+        was_manual = bool(self.manual_spot
+                          and abs(self.manual_spot[0] - current["left"]) <= 2
+                          and abs(self.manual_spot[1] - current["top"]) <= 2)
         if not self.displaced_from:
             self.displaced_from = (int(round(current["left"])),
                                    int(round(current["top"])))
+            self.displaced_manual = was_manual
+        elif was_manual:
+            self.displaced_manual = True
         self.manual_spot = None
         self.manual_obstacles = None
         # Save the face spot, not the window origin: the bubble may be on
@@ -3933,6 +4049,12 @@ class FloatingJawn:
             except Exception:
                 pass
             self.layout_monitor = None
+        if self.obstacle_watcher is not None:
+            try:
+                self.obstacle_watcher.stop()
+            except Exception:
+                pass
+            self.obstacle_watcher = None
         self._stop_pulse()
         clear_pid()
         # A close from the face is a deliberate quit of the standalone widget.

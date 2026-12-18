@@ -195,6 +195,28 @@ my $browser_fixture = write_json_file('browser.json', {
 	ok($rc == 0 && $json && $json->{'paused'}, 'config JSON can be read from stdin');
 }
 
+# The desktop companion asks for control/text bounds (geometry and role only).
+{
+	my ($rc, $json) = run_script('--obstacles', '--config-json', '{"enabled":false}');
+	is($rc, 0, 'obstacles mode exits cleanly');
+	ok($json->{'ok'}, 'disabled obstacles reports ok');
+	is($json->{'disabled'}, 1, 'disabled obstacles says so');
+	is_deeply($json->{'obstacles'}, [], 'and returns no boxes');
+}
+{
+	my ($rc, $json) = run_script('--obstacles', '--config-json', '{"paused":true}');
+	is($rc, 0, 'paused obstacles exits cleanly');
+	ok($json->{'paused'}, 'paused obstacles says so');
+	is_deeply($json->{'obstacles'}, [], 'and returns no boxes');
+}
+{
+	my $helper = read_file($script);
+	like($helper, qr/--obstacles/, 'the helper documents the obstacle mode');
+	like($helper, qr/sub perform_obstacles/, 'with one obstacle reader entry point');
+	like($helper, qr/sub gdbus_obstacles/, 'and a gdbus fallback when the Atspi typelib is absent');
+	like($helper, qr/org\.a11y\.atspi\.Component\.GetExtents/, 'that asks only for element bounds');
+}
+
 # Missing tools/bus degrade to a clear JSON error instead of a crash.
 {
 	local $ENV{'PATH'} = '/nonexistent';

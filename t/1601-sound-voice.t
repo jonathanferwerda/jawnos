@@ -364,7 +364,17 @@ like($widget, qr{def _open_chat\(self, toggle=False}, 'the native chat can toggl
 like($widget, qr{_glide_to\(wx, wy\)}, 'a native fling boomerangs back to the face spot');
 like($widget, qr{self.drag_distance > 80 and duration < 0\.5}, 'a native fling is a throw under 500 ms');
 like($widget, qr{def _drag_target}, 'a native drop follows the pointer, not the cached window position');
-like($widget, qr{if self\.manual_spot:}, 'a deliberate drop holds regardless of what covers it');
+like($widget, qr{if self\.manual_spot:}, 'the manual drop is kept in the ranked spots');
+unlike($widget, qr{if self\.manual_spot:\n\s+self\.blocked_since = 0\.0\n\s+self\.manual_obstacles = signature\n\s+return True},
+	'a covered manual drop no longer returns before the obstacle check');
+like($widget, qr{self\._start_obstacle_watcher\(\)}, 'the widget starts the OS obstacle watcher');
+like($widget, qr{DesktopObstacleWatcher}, 'and reads desktop windows on a background thread');
+like($widget, qr{self\.obstacle_watcher\.snapshot\(\)}, 'merging the OS obstacles into every avoidance pass');
+like($widget, qr{\("controls", 4, "control"\), \("soft", 1, "text"\)}, 'and the page controls/text from the layout report');
+like($companion, qr{function thejawnVoiceLayoutBoxes}, 'the page sends its control and text boxes to the layout');
+like($companion, qr{controls: thejawnVoiceLayoutBoxes\(pageObstacles\.controls\)}, 'the layout report carries the hard controls');
+like($companion, qr{soft: thejawnVoiceLayoutBoxes\(pageObstacles\.soft\)}, 'and the soft text and pictures');
+like($placement, qr{def viewport_origin}, 'the placement module owns the shared viewport origin');
 like($widget, qr{def circle_add}, 'the GTK drag trail feeds the circle tracker');
 like($widget, qr{CIRCLE_START_DEG = 90}, 'GTK drawing starts at 90 degrees of sweep');
 like($widget, qr{CIRCLE_MIN_SPAN = 100}, 'GTK requires a 100px circle before it can complete');

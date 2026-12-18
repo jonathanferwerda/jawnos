@@ -43,12 +43,13 @@ chdir "$FindBin::Bin/.." or do {
 };
 
 my ($opt_probe, $opt_snapshot, $opt_status, $opt_selftest, $opt_help);
-my ($opt_active);
+my ($opt_active, $opt_obstacles);
 my ($opt_fixture, $opt_config, $opt_config_json, $opt_device, $opt_db);
 my ($opt_package, $opt_mode, $opt_max_nodes, $opt_max_depth, $opt_max_line, $opt_timeout);
 GetOptions(
 	'probe'                    => \$opt_probe,
 	'active'                   => \$opt_active,
+	'obstacles'                => \$opt_obstacles,
 	'snapshot'                 => \$opt_snapshot,
 	'status'                   => \$opt_status,
 	'selftest'                 => \$opt_selftest,
@@ -74,6 +75,7 @@ usage: perl scripts/accessibility_linux.pl [options]
 
   --probe              read the focused window (the default action)
   --active             read the focused app, title, and browser URL
+  --obstacles          list visible controls/text bounds (geometry and role only)
   --snapshot           read a tracked app from this machine's house settings
   --status             report whether the AT-SPI2 bus and helper are available
   --fixture PATH       read a JSON fixture tree instead of the live desktop
@@ -1106,6 +1108,233 @@ sub url_from_tree {
 	return '';
 }
 
+my $PYTHON_OBSTACLES = <<'PYSCRIPT';
+import sys, json
+try:
+    import gi
+    gi.require_version('Atspi', '2.0')
+    from gi.repository import Atspi
+except Exception as exc:
+    print(json.dumps({"dependency_missing": "gi/Atspi", "detail": str(exc)}))
+    sys.exit(42)
+
+max_nodes = int(sys.argv[1]) if len(sys.argv) > 1 else 400
+per_window = int(sys.argv[2]) if len(sys.argv) > 2 else 120
+CONTROL = set("button push button toggle button check box radio button link menu item check menu item radio menu item combo box list item tree item tab page tab entry text entry password text spin button slider scroll bar menu menu bar tool bar tool bar item check menu radio menu".split())
+TEXT = set("label text paragraph heading caption static status bar tool tip table cell tree cell list cell image icon".split())
+
+def clean_role(value):
+    return ' '.join(str(value or '').replace('_', ' ').replace('-', ' ').lower().split())
+
+def kind_for(role):
+    r = clean_role(role)
+    if r in CONTROL:
+        return 'control'
+    if r in TEXT:
+        return 'text'
+    return ''
+
+def showing(acc):
+    try:
+        ss = acc.get_state_set()
+        if ss is None:
+            return True
+        state = getattr(Atspi.StateType, 'SHOWING', None)
+        return True if state is None else bool(ss.contains(state))
+    except Exception:
+        return False
+
+def children(acc, limit=64):
+    out = []
+    try:
+        count = int(acc.get_child_count())
+    except Exception:
+        return out
+    for i in range(min(count, limit)):
+        try:
+            child = acc.get_child(i)
+        except Exception:
+            child = None
+        if child is not None:
+            out.append(child)
+    return out
+
+def extents(acc):
+    try:
+        rect = Atspi.Component.get_extents(acc, Atspi.CoordType.SCREEN)
+    except Exception:
+        try:
+            rect = acc.get_extents(Atspi.CoordType.SCREEN)
+        except Exception:
+            return None
+    try:
+        if isinstance(rect, (tuple, list)):
+            x, y, w, h = rect[:4]
+        else:
+            x = getattr(rect, 'x')
+            y = getattr(rect, 'y')
+            w = getattr(rect, 'width', getattr(rect, 'w', None))
+            h = getattr(rect, 'height', getattr(rect, 'h', None))
+        if w is None or h is None:
+            return None
+        return float(x), float(y), float(x) + float(w), float(y) + float(h)
+    except Exception:
+        return None
+
+out = []
+used = 0
+try:
+    desktop = Atspi.get_desktop(0)
+except Exception:
+    desktop = None
+if desktop is None:
+    print(json.dumps({"ok": 0, "service_connected": 0, "obstacles": [], "error": "AT-SPI2 accessibility bus is not available (no desktop)"}))
+    sys.exit(0)
+for app in children(desktop, 64):
+    try:
+        app_name = str(app.get_name() or '')
+    except Exception:
+        app_name = ''
+    if 'jawnos' in app_name.lower():
+        continue
+    for win in children(app, 32):
+        if used >= max_nodes:
+            break
+        if not showing(win):
+            continue
+        stack = [(win, 0)]
+        local = 0
+        while stack and local < per_window and used < max_nodes:
+            acc, depth = stack.pop()
+            used += 1
+            local += 1
+            try:
+                role = str(acc.get_role_name() or '')
+            except Exception:
+                role = ''
+            if kind_for(role) and showing(acc):
+                rect = extents(acc)
+                if rect and rect[2] - rect[0] >= 4 and rect[3] - rect[1] >= 4:
+                    out.append({"left": rect[0], "top": rect[1], "right": rect[2], "bottom": rect[3], "role": role, "app": app_name})
+            if depth < 20 and local < per_window and used < max_nodes:
+                for child in reversed(children(acc)):
+                    stack.append((child, depth + 1))
+print(json.dumps({"ok": 1, "service_connected": 1, "dependency": "python3-gi/Atspi", "obstacles": out}))
+PYSCRIPT
+
+sub gdbus_obstacles {
+	my ($address, $max_nodes, $timeout) = @_;
+	my $registry = 'org.a11y.atspi.Registry';
+	my $root_path = '/org/a11y/atspi/accessible/root';
+	my $apps = gdbus_children($address, $registry, $root_path, $timeout);
+	my @out;
+	my $used = 0;
+	my @control = qw(button link entry slider scroll bar menu item combo box list item tree item tab page tab check box radio button toggle button spin button);
+	my @text = qw(label text paragraph heading caption static status bar tool tip table cell tree cell list cell image icon);
+	my %control = map { $_ => 1 } @control;
+	my %text = map { $_ => 1 } @text;
+	my $kind_for = sub {
+		my $r = lc trim($_[0] // '');
+		$r =~ s/[_-]+/ /g;
+		$r =~ s/\s+/ /g;
+		return 'control' if $control{$r};
+		return 'text' if $text{$r};
+		return '';
+	};
+	foreach my $app ( @{$apps} ) {
+		last if $used >= $max_nodes;
+		my ($bus, $path) = @{$app};
+		my $dest = length($bus) ? $bus : $registry;
+		my $name = gdbus_field($address, $dest, $path, 'org.a11y.atspi.Accessible.GetName', $timeout);
+		next if lc($name) =~ /jawnos/;
+		my $wins = gdbus_children($address, $dest, $path, $timeout);
+		foreach my $win ( @{$wins} ) {
+			last if $used >= $max_nodes;
+			my ($wbus, $wpath) = @{$win};
+			my $wdest = length($wbus) ? $wbus : $dest;
+			my $wcap = gdbus_call($address, $wdest, $wpath, 'org.a11y.atspi.Accessible.GetState', $timeout);
+			my $wstate = ($wcap->{'ok'} && !$wcap->{'timed_out'}) ? gdbus_state($wcap->{'stdout'}) : {};
+			next unless !%{$wstate} || $wstate->{24} || $wstate->{1} || $wstate->{12};
+			my @stack = ([ $wdest, $wpath, 0 ]);
+			my $local = 0;
+			while (@stack && $local < 120 && $used < $max_nodes) {
+				my ($dest2, $path2, $depth) = @{ pop @stack };
+				$used++;
+				$local++;
+				my $role = gdbus_field($address, $dest2, $path2, 'org.a11y.atspi.Accessible.GetRoleName', $timeout);
+				my $kind = $kind_for->($role);
+				if (length $kind) {
+					my $scap = gdbus_call($address, $dest2, $path2, 'org.a11y.atspi.Accessible.GetState', $timeout);
+					my $state = ($scap->{'ok'} && !$scap->{'timed_out'}) ? gdbus_state($scap->{'stdout'}) : {};
+					if (!%{$state} || $state->{24} || $state->{1} || $state->{12}) {
+						my $ecap = gdbus_call($address, $dest2, $path2, 'org.a11y.atspi.Component.GetExtents', $timeout, '0');
+						if ($ecap->{'ok'} && !$ecap->{'timed_out'}) {
+							my @num = (($ecap->{'stdout'} // '') =~ /(-?\d+)/g);
+							if (@num >= 4) {
+								my ($x, $y, $w, $h) = @num[0..3];
+								if ($w >= 4 && $h >= 4) {
+									push @out, {
+										left => $x + 0, top => $y + 0,
+										right => $x + $w, bottom => $y + $h,
+										role => $role, app => $name,
+									};
+								}
+							}
+						}
+					}
+				}
+				if ($depth < 20 && $local < 120 && $used < $max_nodes) {
+					my $kids = gdbus_children($address, $dest2, $path2, $timeout);
+					foreach my $kid ( @{$kids} ) {
+						my ($kbus, $kpath) = @{$kid};
+						push @stack, [ length($kbus) ? $kbus : $dest2, $kpath, $depth + 1 ];
+					}
+				}
+			}
+		}
+	}
+	return \@out;
+}
+
+sub perform_obstacles {
+	my $device = signatorial_for_machine();
+	my $cfg = resolve_config($device);
+	my $at = int(time() * 1000);
+	my $timeout = defined $opt_timeout && $opt_timeout > 0 ? $opt_timeout : 3;
+	my $max_nodes = defined $opt_max_nodes && $opt_max_nodes > 0 ? $opt_max_nodes : 420;
+	if (!$cfg->{'enabled'}) {
+		return { ok => 1, service_connected => 0, obstacles => [], disabled => 1, at => $at };
+	}
+	if ($cfg->{'paused'}) {
+		return { ok => 1, service_connected => 0, obstacles => [], paused => 1, at => $at };
+	}
+	my $py = python_reader($PYTHON_OBSTACLES, $timeout, $max_nodes, 120);
+	if ($py->{'ok'} && ref $py->{'obstacles'} eq 'ARRAY') {
+		$py->{'at'} = $at;
+		return $py;
+	}
+	if (!$py->{'dependency_missing'}) {
+		return {
+			ok => 0, service_connected => $py->{'service_connected'} ? 1 : 0,
+			obstacles => [], at => $at,
+			error => $py->{'error'} || 'The AT-SPI2 accessibility tree could not be read.',
+		};
+	}
+	my ($address, $err) = gdbus_bus_address($timeout);
+	if (!defined $address) {
+		return {
+			ok => 0, service_connected => 0, obstacles => [], at => $at,
+			dependency => 'gdbus',
+			error => 'AT-SPI2 accessibility bus is not available: ' . trim($err // ''),
+		};
+	}
+	my $obstacles = gdbus_obstacles($address, $max_nodes, $timeout);
+	return {
+		ok => 1, service_connected => 1, dependency => 'gdbus',
+		obstacles => $obstacles, at => $at,
+	};
+}
+
 sub perform_active {
 	my $device = signatorial_for_machine();
 	my $cfg = resolve_config($device);
@@ -1266,6 +1495,16 @@ if ($opt_status) {
 	$status->{'service_connected'} = truthy($status->{'service_connected'}) ? 1 : 0;
 	$status->{'available'} = truthy($status->{'available'}) ? 1 : 0 if exists $status->{'available'};
 	say_json($status);
+	exit 0;
+}
+
+if ($opt_obstacles) {
+	my $obstacles = perform_obstacles();
+	$obstacles->{'ok'} = truthy($obstacles->{'ok'}) ? 1 : 0;
+	$obstacles->{'service_connected'} = truthy($obstacles->{'service_connected'}) ? 1 : 0
+		if exists $obstacles->{'service_connected'};
+	$obstacles->{'obstacles'} = [] unless ref $obstacles->{'obstacles'} eq 'ARRAY';
+	say_json($obstacles);
 	exit 0;
 }
 
