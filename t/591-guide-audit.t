@@ -18,6 +18,16 @@
 #           caller names it, printed as a by-machine line only when more than
 #           one device has counted. Each entry carries the house's machine label
 #           when the caller passes its map, and the raw device when it does not.
+#           An injected completion fixture prints the folded == COMPLETION block
+#           (nine-flag summary and findings) and an unavailable one prints its
+#           error line. The taxonomy fixture covers the voice_brain/intent/draft/
+#           cache/data/feel paths, the embedded surface, blank outcomes as
+#           missing, asked/discarded/handoff outcomes, misses.verify_miss, the
+#           asks.apps breakdown with failures, and choice_rescue.total 0 instead
+#           of null. The human report also ends with the RELATED AUDITS commands,
+#           --help names the completion block and companion audits, and --db
+#           drives the CLI and its sibling completion audit against a throwaway
+#           SQLite store without touching the house database.
 
 use strict;
 use warnings;
@@ -25,6 +35,7 @@ use warnings;
 use FindBin;
 use lib "$FindBin::Bin/lib", "t/lib";
 use Test::More;
+use File::Temp qw(tempdir);
 use Mojo::JSON qw(decode_json encode_json);
 
 my $root = "$FindBin::Bin/..";
@@ -276,6 +287,18 @@ like($report_text, qr/turns with a recorded error: 1/,
 like($report_text, qr/no such command 'message'/, 'and prints the error sentence');
 like($report_text, qr/^    error: no such command 'message'$/m,
 	'the miss list names the error under its question');
+like($report_text, qr/^== RELATED AUDITS$/m,
+	'the report ends with a related-audits section');
+like($report_text, qr/^\s+perl scripts\/persona_audit\.pl --days 7$/m,
+	'pointing at the persona audit with the same window');
+like($report_text, qr/^\s+perl scripts\/guide_legacy_audit\.pl$/m,
+	'and the legacy audit');
+like($report_text, qr/^\s+perl scripts\/guide_test\.pl --strict$/m,
+	'and the verify-coverage audit');
+like($report_text, qr/^\s+perl scripts\/data_plan_audit\.pl --days 7$/m,
+	'and the data-plan audit with the same window');
+like($report_text, qr/^\s+qa\/guide-replay\/bench\.pl --ledger$/m,
+	'and the replay bench over the ledger');
 
 # --------------------------------------------------------------- learned signal
 is(scalar @{ $report->{'candidates'} }, 2, 'both rule candidates pass through');
@@ -356,6 +379,109 @@ like($verified_text, qr/outcome unverified \(inconclusive\): 2/,
 	'the human report labels unverified on its own line');
 like($verified_text, qr/^    read-back: the player did not resume$/m,
 	'and names the state the read-back missed on under its question');
+
+# --------------------------------------------------------------- completion block
+my $completion_fixture = {
+	ok => 1, days => 7, since => $now - 7 * 86400 * 1000, device => '',
+	total => 8, runs => 4,
+	findings => [
+		{ conversation => 'c1', question => 'turn it up', started_at => $at->(1),
+		  actions => [], flags => ['cap', 'no_terminal'], terminal => undef },
+	],
+	summary => {
+		cap => 1, repeat_failed => 0, retry_after_success => 0, claimed_unverified => 0,
+		staged_loop => 0, no_terminal => 1, waived_but_staged => 0,
+		pronoun_failed => 0, recall_failed => 0,
+	},
+};
+my $with_completion = guide_audit_report(\@rows, $now,
+	days => 7, limit => 10, completion => $completion_fixture);
+my $completion_json = decode_json(encode_json($with_completion));
+ok(!exists $report->{'completion'}, 'a report with no completion supplied omits the key');
+is($completion_json->{'completion'}{'ok'}, 1, 'an injected completion audit rides in JSON');
+is($completion_json->{'completion'}{'summary'}{'cap'}, 1, 'with its nine-flag summary');
+is($completion_json->{'completion'}{'summary'}{'no_terminal'}, 1, 'and each count');
+is(scalar @{ $completion_json->{'completion'}{'findings'} || [] }, 1, 'and its findings');
+my $completion_text = '';
+{
+	local *STDOUT;
+	open(STDOUT, '>', \$completion_text) or die "capture stdout: $!";
+	guide_audit_print($with_completion);
+}
+like($completion_text, qr/^== COMPLETION$/m, 'the human report has a completion block');
+like($completion_text,
+	qr/^findings: 1 \(cap 1, repeat_failed 0, retry_after_success 0, claimed_unverified 0, staged_loop 0, no_terminal 1, waived_but_staged 0, pronoun_failed 0, recall_failed 0\)$/m,
+	'printing all nine summary counts and the finding count');
+like($completion_text, qr/^  \[cap,no_terminal\] turn it up - terminal: none$/m,
+	'and the finding with its flags and terminal answer');
+my $unavailable = guide_audit_report(\@rows, $now, days => 7,
+	completion => { ok => 0, error => 'the completion audit could not start' });
+my $unavailable_text = '';
+{
+	local *STDOUT;
+	open(STDOUT, '>', \$unavailable_text) or die "capture stdout: $!";
+	guide_audit_print($unavailable);
+}
+like($unavailable_text,
+	qr/^completion audit unavailable: the completion audit could not start$/m,
+	'an unavailable completion audit prints its reason');
+
+# --------------------------------------------------------------- taxonomy and app cuts
+my @tax_rows = (
+	{ timestamp => $at->(1), surface => 'embedded', path => 'voice_brain', device => 'machine-a',
+	  topic => 'music', question => 'turn up the volume', latency_ms => 50,
+	  action => 'volume', action_app => 'music', action_ok => '1', outcome => 'asked' },
+	{ timestamp => $at->(2), surface => 'ask', path => 'intent',
+	  topic => 'music', question => 'play the album', latency_ms => 60,
+	  action => 'app', action_app => 'music', action_ok => '0', outcome => 'failed',
+	  verify_miss => 'the album did not start' },
+	{ timestamp => $at->(3), surface => 'ask', path => 'draft',
+	  topic => 'mail', question => 'draft a note', latency_ms => 70,
+	  action => 'app', action_app => 'notes', action_ok => '1', outcome => 'handoff' },
+	{ timestamp => $at->(4), surface => 'act', path => 'cache',
+	  topic => 'music', question => 'play the album', latency_ms => 80,
+	  action => 'app', action_app => 'music', action_ok => '0', outcome => 'discarded' },
+	{ timestamp => $at->(5), surface => 'ask', path => 'data',
+	  topic => 'weather', question => 'show the data', latency_ms => 90, outcome => ' ' },
+	{ timestamp => $at->(6), surface => 'ask', path => 'feel',
+	  topic => 'weather', question => 'how are you', latency_ms => 100, outcome => 'verified' },
+);
+my $tax = guide_audit_report(\@tax_rows, $now, days => 7, limit => 10);
+foreach my $p ( qw(voice_brain intent draft cache data feel) ) {
+	is($tax->{'volume'}{'paths'}{$p}, 1, "the $p path lands in its own key");
+}
+is($tax->{'volume'}{'paths'}{'other'}, 0, 'no new path collapses into other');
+is($tax->{'volume'}{'surfaces'}{'embedded'}, 1, 'the embedded surface is counted');
+is($tax->{'quality'}{'outcome'}{'asked'}, 1, 'the asked outcome is counted');
+is($tax->{'quality'}{'outcome'}{'discarded'}, 1, 'the discarded outcome is counted');
+is($tax->{'quality'}{'outcome'}{'handoff'}, 1, 'the handoff outcome is counted');
+is($tax->{'quality'}{'outcome'}{'missing'}, 1, 'a blank outcome counts as missing');
+is($tax->{'misses'}{'verify_miss'}, 1, 'a turn with a verify_miss sentence is counted');
+my %apps = map { $_->{'app'} => $_ } @{ $tax->{'asks'}{'apps'} || [] };
+is($apps{'music'}{'n'}, 3, 'the app breakdown counts action_app rows');
+is($apps{'music'}{'failed'}, 2, 'and marks action_ok 0 or failed/undone as failed');
+is($apps{'notes'}{'n'}, 1, 'a second app gets its own row');
+is($apps{'notes'}{'failed'}, 0, 'with its own failure count');
+is($tax->{'memory'}{'choice_rescue'}{'total'}, 0, 'choice rescue total starts at 0, not null');
+is($tax->{'memory'}{'choice_rescue'}{'rate'}, 0, 'with a zero rate');
+is($tax->{'speed'}{'by_path'}{'voice_brain'}{'avg'}, 50, 'a new path keeps its own speed average');
+my $tax_text = '';
+{
+	local *STDOUT;
+	open(STDOUT, '>', \$tax_text) or die "capture stdout: $!";
+	guide_audit_print($tax);
+}
+like($tax_text, qr/^paths:\s+voice_brain 1, intent 1, draft 1, cache 1, data 1, feel 1$/m,
+	'the paths line prints the new path names');
+like($tax_text, qr/^surfaces: ask 4, act 1, embedded 1$/m,
+	'and the embedded surface');
+like($tax_text, qr/^outcome: verified 1, failed 1, asked 1, discarded 1, handoff 1, missing 1$/m,
+	'the outcome line prints the new states and missing');
+like($tax_text, qr/^verify_miss: 1 turn\(s\)$/m, 'the verify_miss count prints when > 0');
+like($tax_text, qr/^apps: music 3 \(2 failed\), notes 1 \(0 failed\)$/m,
+	'the asks block prints the per-app line');
+like($tax_text, qr/^choice rescue: 0 turn\(s\), 0% \(none\)$/m,
+	'the choice-rescue line prints 0% without a division warning');
 
 # --------------------------------------------------------------- the cache text
 my $cache_text = '';
@@ -439,6 +565,63 @@ is($voice_report->{'volume'}{'cache_hit'}{'known'}, 2,
 	'a voice miss and a voice hit both count in the denominator');
 is($voice_report->{'volume'}{'cache_hit'}{'hits'}, 1, 'and the hit is the one hit');
 
+# --------------------------------------------------------------- --db throwaway store
+SKIP: {
+	eval { require DBI; require DBD::SQLite; 1 }
+		or skip 'DBI/DBD::SQLite is not installed', 8;
+	my $dir = tempdir('guide-audit-db-XXXXXX', TMPDIR => 1, CLEANUP => 1);
+	my $db_path = "$dir/guide.db";
+	my $dbh = DBI->connect("dbi:SQLite:dbname=$db_path", '', '',
+		{ RaiseError => 1, PrintError => 0 });
+	$dbh->do(q{
+		create table guide_turn (
+			uuid text, timestamp text, conversation text, question text, answer text,
+			action text, action_args text, action_ok text, action_app text,
+			outcome text, path text, device text, verify_miss text
+		)
+	});
+	$dbh->do(q{
+		create table settings (
+			setting text, value text, timestamp text, id integer primary key autoincrement,
+			app text, server_time text, device text
+		)
+	});
+	my $now_ms = int(time() * 1000);
+	my @columns = qw(timestamp conversation question action action_args action_ok action_app outcome path);
+	my $insert = sub {
+		my (%row) = @_;
+		$dbh->do('insert into guide_turn (' . join(',', @columns) . ') values ('
+			. join(',', ('?') x @columns) . ')', undef, @row{@columns});
+	};
+	$insert->(timestamp => $now_ms - 2000, conversation => 'c1', question => 'turn it up',
+		action => 'volume', action_args => '{}', action_ok => '0', action_app => 'music',
+		outcome => 'failed', path => 'model');
+	$insert->(timestamp => $now_ms - 1000, conversation => 'c1', question => 'turn it up',
+		action => 'volume', action_args => '{}', action_ok => '0', action_app => 'music',
+		outcome => 'failed', path => 'model');
+	$dbh->disconnect;
+
+	my $out = '';
+	open(my $fh, '-|', $^X, "$root/scripts/guide_audit.pl", '--json', '--days', '1', '--db', $db_path)
+		or die "cannot run guide_audit.pl: $!";
+	{
+		local $/;
+		$out = <$fh> || '';
+	}
+	close $fh;
+	my $code = $? >> 8;
+	is($code, 0, 'guide_audit.pl --db exits 0 against a throwaway store');
+	my $decoded = eval { decode_json($out) };
+	ok(ref $decoded eq 'HASH', 'the CLI prints one JSON object') or BAIL_OUT($out);
+	is($decoded->{'database'}, $db_path, 'and names the throwaway database it read');
+	is($decoded->{'completion'}{'ok'}, 1, 'carrying the sibling completion audit');
+	is($decoded->{'completion'}{'summary'}{'no_terminal'}, 1, 'with its summary folded in');
+	is($decoded->{'completion'}{'summary'}{'pronoun_failed'}, 1, 'including the pronoun flag');
+	my $app_entry = ($decoded->{'asks'}{'apps'} || [])->[0] || {};
+	is($app_entry->{'app'}, 'music', 'the app breakdown sees action_app');
+	is($app_entry->{'n'}, 2, 'and counts the two actions');
+}
+
 # --------------------------------------------------------------- JSON shape
 my $json = encode_json($report);
 my $decoded = decode_json($json);
@@ -477,7 +660,17 @@ my $help = '';
 is($?, 0, '--help exits 0');
 like($help, qr/guide_audit\.pl/, 'the help names the script');
 like($help, qr/--days N/, 'the help lists the window option');
+like($help, qr/--db PATH/, 'the help lists the database option');
 like($help, qr/--json/, 'the help lists the JSON option');
 like($help, qr/Pen/, 'the help names the Pen answer cache it also reads');
+like($help, qr/COMPLETION/, 'the help names the completion block');
+like($help, qr/GUIDE TIMING/, 'and the guide-timing block');
+like($help, qr/MEMORY \/ RECALL/, 'and the memory/recall block');
+like($help, qr/RELATED AUDITS/, 'and the related-audits section');
+like($help, qr/persona_audit\.pl/, 'naming the persona audit');
+like($help, qr/guide_legacy_audit\.pl/, 'the legacy audit');
+like($help, qr/guide_test\.pl --strict/, 'the verify-coverage audit');
+like($help, qr/data_plan_audit\.pl/, 'the data-plan audit');
+like($help, qr/qa\/guide-replay\/bench\.pl --ledger/, 'and the replay bench');
 
 done_testing();

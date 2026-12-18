@@ -205,7 +205,10 @@
 					<%= &subs::ui('retry after success') %> <%= $csum->{'retry_after_success'} || 0 %> &middot;
 					<%= &subs::ui('staged loop') %> <%= $csum->{'staged_loop'} || 0 %> &middot;
 					<%= &subs::ui('no final answer') %> <%= $csum->{'no_terminal'} || 0 %> &middot;
-					<%= &subs::ui('staged despite a no-confirmation rule') %> <%= $csum->{'waived_but_staged'} || 0 %>
+					<%= &subs::ui('staged despite a no-confirmation rule') %> <%= $csum->{'waived_but_staged'} || 0 %> &middot;
+					<%= &subs::ui('unproven claim') %> <%= $csum->{'claimed_unverified'} || 0 %> &middot;
+					<%= &subs::ui('bare pronoun did not complete') %> <%= $csum->{'pronoun_failed'} || 0 %> &middot;
+					<%= &subs::ui('explicit recall did not complete') %> <%= $csum->{'recall_failed'} || 0 %>
 					</p>
 					<% if (@{$cfind}) { %>
 						<% my @shown = @{$cfind}; @shown = @shown[0 .. 4] if @shown > 5; %>

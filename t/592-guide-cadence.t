@@ -4,7 +4,9 @@
 #           banked report, the read/write round-trip of the report setting, the
 #           run's failure when the script is missing and its success path, the
 #           completion/loop audit riding on the same run (including a missing
-#           completion script), the Configure route's JSON answer, the machine
+#           completion script, and a completion report already folded into the
+#           guide audit JSON so the sibling script is not spawned), the Configure
+#           route's JSON answer, the machine
 #           label map the audit uses for cache devices, and the template, jobs,
 #           help and JS wiring.
 
@@ -185,6 +187,47 @@ FAKE
 	is($completion->{'ok'}, 1, 'the completion audit rides on the same run');
 	is(scalar @{ $completion->{'findings'} || [] }, 1, 'carrying its findings');
 	is($completion->{'summary'}{'no_terminal'}, 1, 'and its summary');
+}
+
+# ---- an embedded completion report skips the sibling script --------------
+{
+	no warnings 'redefine';
+	my $dir = tempdir(CLEANUP => 1);
+	make_path("$dir/scripts");
+	write_file("$dir/scripts/guide_audit.pl", <<'FAKE');
+print '{"days":7,"total":3,"speed":{"fast_share":100},"completion":{"ok":1,"days":7,"total":3,"runs":1,"findings":[{"conversation":"embedded","question":"play music","started_at":1000,"actions":[],"flags":["no_terminal"],"terminal":null}],"summary":{"cap":0,"repeat_failed":0,"retry_after_success":0,"claimed_unverified":0,"staged_loop":0,"no_terminal":1,"waived_but_staged":0,"pronoun_failed":0,"recall_failed":0}}}';
+FAKE
+	write_file("$dir/scripts/guide_completion_audit.pl",
+		"open(my \$fh, '>', '$dir/ran.txt') or die \$!;\nprint \$fh 'ran';\nclose \$fh;\nexit 1;\n");
+	my (%store, %settings);
+	{
+		package FakeMinion;
+		sub lock   { 1 }
+		sub unlock { 1 }
+	}
+	package main;
+	local *subs::home = sub { $dir };
+	local *subs::ai_house_me = sub { 'machine-a' };
+	local *subs::minion_grabber = sub { bless {}, 'FakeMinion' };
+	local *subs::rightNow = sub { 1_000_000_000_000 };
+	local *subs::setting_setter = sub {
+		my ($h) = @_;
+		$settings{ $h->{'setting'} } = $h;
+		$store{ $h->{'setting'} } = $h->{'value'};
+		return {};
+	};
+	local *subs::setting_grabber = sub { my ($h) = @_; return $store{ $h->{'setting'} } };
+
+	ok(&subs::guide_audit_run({ reason => 'test' }), 'a run with embedded completion banks');
+	my $report = &subs::guide_audit_report();
+	is($report->{'ok'}, 1, 'the report is marked ok');
+	my $completion = $report->{'completion'} || {};
+	is($completion->{'ok'}, 1, 'the embedded completion report is kept');
+	is(scalar @{ $completion->{'findings'} || [] }, 1, 'with its finding');
+	is($completion->{'findings'}[0]{'conversation'}, 'embedded',
+		'from the guide audit JSON rather than the sibling');
+	is($completion->{'summary'}{'no_terminal'}, 1, 'and its nine-flag summary');
+	ok(!-e "$dir/ran.txt", 'the sibling completion script was never spawned');
 }
 
 # ---- a missing completion script keeps the guide report ---------------------
@@ -562,6 +605,9 @@ like($tpl, qr/repeat_failed/, 'with the repeated-failure summary');
 like($tpl, qr/retry_after_success/, 'the retry-after-success summary');
 like($tpl, qr/staged_loop/, 'the staged-loop summary');
 like($tpl, qr/waived_but_staged/, 'and the no-confirmation-rule summary');
+like($tpl, qr/claimed_unverified/, 'the unproven-claim summary');
+like($tpl, qr/pronoun_failed/, 'the bare-pronoun summary');
+like($tpl, qr/recall_failed/, 'and the explicit-recall summary');
 like($tpl, qr/data-acc="sys-choice-rescue"/, 'the Sys panel has the choice rescue card');
 like($tpl, qr/choice_rescue/, 'the card reads the rescue report');
 like($tpl, qr/by_reason/, 'and its reasons');

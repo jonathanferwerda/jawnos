@@ -19,6 +19,8 @@ or `done` row is terminal and ends the run. Flags:
 | `staged_loop` | a `staged` write, a confirmation question, then the same action/app/do `staged` again with no `ran`/`verified` row between |
 | `no_terminal` | two or more action rows and no terminal `say`/`ask`/`done` |
 | `waived_but_staged` | a `staged` action whose app has a remembered no-confirmation rule (the per-app fix should make future ones run) |
+| `pronoun_failed` | a run that failed or did not complete asked a bare pronoun/ellipsis question |
+| `recall_failed` | a run that failed or did not complete asked an explicit recall question |
 
 The `claimed_unverified` finding is the "it said it did, but it did not" shape.
 A write's route can answer ok before the browser or the relay has acted; the
@@ -123,7 +125,9 @@ exit 2.
     "claimed_unverified": 1,
     "staged_loop": 1,
     "no_terminal": 0,
-    "waived_but_staged": 1
+    "waived_but_staged": 1,
+    "pronoun_failed": 0,
+    "recall_failed": 0
   }
 }
 ```
@@ -132,6 +136,11 @@ exit 2.
 shortens `findings`. `since` is the lower bound actually used, in epoch
 milliseconds (the `--since` value when given, otherwise `now - days`).
 `device` is the device filter, or an empty string when none is set.
+
+`guide_audit.pl --json` embeds this report under `completion` (with `ok: 1`) on
+the same run, and its text report prints it as `== COMPLETION`; if the sibling
+script is missing or fails, `guide_audit.pl` carries `ok: 0` and the error
+instead and never changes its own exit code.
 
 The human header prints `since <time>` (local zone) when `--since` was given
 and `last N day(s)` otherwise; it adds `device: NAME` when `--device` is set.

@@ -94,8 +94,18 @@ Three reads of the ledger are already wired into the Guide prompt:
 `help::actions_prompt` appends the action hint and then the lessons block
 (`perl/help.pl:1115-1125`), after the tool list and the rules, so neither can
 crowd out the vocabulary. The report over the same rows is
-`perl scripts/guide_audit.pl --days 7`: volume, speed, verdict/outcome, misses,
-repeats and the rule candidates. It now tallies `verified` and `unverified`
+`perl scripts/guide_audit.pl --days 7`: its sections are volume (surface and
+path, now keeping `voice_brain`, `intent`, `draft`, `cache`, `data`, `feel` and
+`embedded` apart instead of folding them into `other`), speed, `== GUIDE TIMING`
+(the request timer's stage breakdown by front door and route), quality (verdict,
+outcome state including `asked`, `discarded`, `handoff` and a blank `missing`,
+and action_ok), `== COMPLETION` (the completion/loop audit folded from
+`guide_completion_audit.pl` on the same run), what people ask (topics, verbs,
+the per-app `apps` breakdown, repeats), the misses (`verify_miss` count
+too), `== MEMORY / RECALL` (bare pronoun misses, explicit recall success,
+choice rescues and their trend), the learned-signal rule candidates, and a
+`== RELATED AUDITS` list of companion read-only commands. It now tallies
+`verified` and `unverified`
 outcomes beside the other outcome states, so a write the executor read back is
 visible even without a thumbs-up. Its cache line counts a turn that checked the
 short answer cache and missed as well as a hit, so the rate has a real
@@ -129,14 +139,19 @@ The ledger also answers the harder question: did the Guide finish?
 and loop audit. It flags a run that spent the six-action cap, repeated the same
 failed action shape, retried after a success, staged the same write again on
 the confirmation that should have run it, has no terminal `say`/`ask`/`done`,
-or staged a write for an app with a remembered no-confirmation rule. A
+or staged a write for an app with a remembered no-confirmation rule. It also
+flags a completed-with-problems run whose question leaned on a bare pronoun
+(`pronoun_failed`) or an explicit recall (`recall_failed`). A
 `verified` or `confirmed` action ends a run successfully, so the audit does not
 ask for a later `say`/`done`. `--json`
 is the machine form and `--strict` exits 1 when a finding is present. The
 flags, the JSON shape and the `action_args` redaction limit are
 `docs/guide-completion-audit.md`. Configure → System runs it with the Guide
 audit on the same cadence, and the Sys panel shows the summary counts and the
-newest findings beside the speed and quality report.
+newest findings beside the speed and quality report. `guide_audit.pl` runs the
+same completion audit as a sibling process and folds its report into its own
+JSON and its `== COMPLETION` text block; the Guide audit's banked report uses
+that embedded completion report instead of spawning the sibling a second time.
 
 ## The step budget
 

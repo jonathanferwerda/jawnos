@@ -236,32 +236,43 @@ sub guide_audit_run {
 	# audit: the speed/quality report still banks, and the panel shows the
 	# completion error beside it. The completion JSON already bounds every
 	# excerpt, so it is kept as the script prints it.
-	my $completion_script = "$repo/scripts/guide_completion_audit.pl";
-	my $completion = { ok => 0, error => 'the checkout has no scripts/guide_completion_audit.pl' };
-	if (-f $completion_script) {
-		my ($cout, $ccode) = ('', 1);
-		my $started = eval {
-			open(my $cfh, '-|', $^X, $completion_script, '--json', '--days', $days) or die "open: $!\n";
-			local $/;
-			$cout = <$cfh> // '';
-			close $cfh;
-			$ccode = $? >> 8;
-			1;
-		};
-		if (!$started) {
-			$completion = { ok => 0, error => 'the completion audit could not start' };
-		}
-		elsif ($ccode != 0) {
-			$completion = { ok => 0, error => 'the completion audit did not return a report' };
-		}
-		else {
-			my $cdata = eval { JSON::PP->new->utf8->decode($cout) };
-			if (ref $cdata eq 'HASH') {
-				$cdata->{'ok'} = 1;
-				$completion = $cdata;
+	#
+	# guide_audit.pl folds the completion audit into its own JSON, so that
+	# report is used directly and the sibling script is not spawned a second
+	# time. An older checkout whose guide_audit.pl has no completion field (or
+	# one whose folded audit failed) keeps the fallback subprocess.
+	my $completion;
+	if (ref $data->{'completion'} eq 'HASH' && $data->{'completion'}{'ok'}) {
+		$completion = $data->{'completion'};
+	}
+	else {
+		my $completion_script = "$repo/scripts/guide_completion_audit.pl";
+		$completion = { ok => 0, error => 'the checkout has no scripts/guide_completion_audit.pl' };
+		if (-f $completion_script) {
+			my ($cout, $ccode) = ('', 1);
+			my $started = eval {
+				open(my $cfh, '-|', $^X, $completion_script, '--json', '--days', $days) or die "open: $!\n";
+				local $/;
+				$cout = <$cfh> // '';
+				close $cfh;
+				$ccode = $? >> 8;
+				1;
+			};
+			if (!$started) {
+				$completion = { ok => 0, error => 'the completion audit could not start' };
+			}
+			elsif ($ccode != 0) {
+				$completion = { ok => 0, error => 'the completion audit did not return a report' };
 			}
 			else {
-				$completion = { ok => 0, error => 'the completion audit returned invalid JSON' };
+				my $cdata = eval { JSON::PP->new->utf8->decode($cout) };
+				if (ref $cdata eq 'HASH') {
+					$cdata->{'ok'} = 1;
+					$completion = $cdata;
+				}
+				else {
+					$completion = { ok => 0, error => 'the completion audit returned invalid JSON' };
+				}
 			}
 		}
 	}

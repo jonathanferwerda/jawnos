@@ -1,11 +1,12 @@
 #!/usr/bin/perl
 # guide_audit.pl - the Guide's turn ledger, measured over the last N days.
 #
-#   perl scripts/guide_audit.pl [--days N] [--limit N] [--json] [--help]
+#   perl scripts/guide_audit.pl [--days N] [--limit N] [--db PATH] [--json] [--help]
 #
 # Prints what the Guide has actually done: how many turns, on which surface and
 # path, how fast - including where each request's milliseconds went, by front
-# door and route - how the person rated them, what they asked, and where the
+# door and route - how the person rated them, the completion/loop audit (folded
+# from guide_completion_audit.pl on the same run), what they asked, and where the
 # answer missed - including the named error a failed turn kept, so the cause is
 # read from the ledger instead of reconstructed from action_args. The last block
 # is the learned signal - the repeated shapes guide_rule_candidates is ready to
@@ -20,6 +21,7 @@
 use strict;
 use warnings;
 use FindBin;
+use File::Spec ();
 use POSIX qw(strftime tzset);
 use Time::Local qw(timegm timelocal);
 require Mojo::JSON;
@@ -239,6 +241,8 @@ sub _guide_audit_memory_miss {
 #   database   the path the CLI read, echoed into the report (optional)
 #   local_device  this machine's guide_turn device, put first in the per-device
 #              cache cut so the report and the card lead with it (optional)
+#   completion the folded guide_completion_audit.pl JSON (optional; omitted when
+#              no caller supplied one)
 sub guide_audit_report {
 	my ($rows, $now, %opts) = @_;
 	$rows = [] unless ref $rows eq 'ARRAY';
@@ -251,12 +255,12 @@ sub guide_audit_report {
 	my $zone = (defined $opts{'zone'} && !ref $opts{'zone'} && length $opts{'zone'})
 		? "$opts{'zone'}" : ($ENV{'TZ'} || 'UTC');
 
-	my %by_surface = map { $_ => 0 } qw(ask act voice legacy remote other);
-	my %by_path = map { $_ => 0 } qw(fast funnel model confirm remote legacy other);
-	my %known_surface = map { $_ => 1 } qw(ask act voice legacy remote other);
-	my %known_path = map { $_ => 1 } qw(fast funnel model confirm remote legacy other);
-	my (%outcome, %topics, %verbs);
-	$outcome{$_} = 0 for qw(confirmed verified unverified undone failed repeated ignored staged ran worked);
+	my %by_surface = map { $_ => 0 } qw(ask act voice legacy remote embedded other);
+	my %by_path = map { $_ => 0 } qw(fast funnel model confirm remote legacy voice_brain intent draft cache data feel other);
+	my %known_surface = map { $_ => 1 } qw(ask act voice legacy remote embedded other);
+	my %known_path = map { $_ => 1 } qw(fast funnel model confirm remote legacy voice_brain intent draft cache data feel other);
+	my (%outcome, %topics, %verbs, %apps);
+	$outcome{$_} = 0 for qw(confirmed verified unverified undone failed repeated ignored staged ran worked asked discarded handoff missing);
 	my ($total, $cache_hits, $cache_known) = (0, 0, 0);
 	# The same window, cut by the device that checked the cache. A row with no
 	# device still counts in the house total; it just cannot name a machine.
@@ -270,8 +274,10 @@ sub guide_audit_report {
 	$memory_pronoun{$_} = 0 for qw(failed ignored unverified missing);
 	my (@memory_pronoun_items, @memory_recall_items);
 	my (%rescue, $rescue_total);
+	$rescue_total = 0;
 	my @rescue_points;
 	my @items;
+	my $verify_miss_turns = 0;
 	# A failed turn keeps the sentence that named the failure (guide_turn.error).
 	# Counted here so the report can say why verbs failed; earlier audits had to
 	# reconstruct a cause from action_args.
@@ -326,7 +332,8 @@ sub guide_audit_report {
 		else { $verdict_unrated++ }
 
 		my $outcome = defined $row->{'outcome'} ? lc "$row->{'outcome'}" : '';
-		$outcome{$outcome}++ if length $outcome;
+		$outcome =~ s/^\s+|\s+$//g;
+		$outcome{ length $outcome ? $outcome : 'missing' }++;
 
 		my $action_ok = defined $row->{'action_ok'} ? "$row->{'action_ok'}" : '';
 		if ($action_ok eq '1') { $action_yes++ }
@@ -372,6 +379,16 @@ sub guide_audit_report {
 			$entry->{'failed'}++ if $outcome eq 'failed' || $outcome eq 'undone' || $action_ok eq '0';
 		}
 
+		# The app an action targeted, for the per-app breakdown. A blank or
+		# whitespace-only action_app is omitted rather than counted as a fake app.
+		my $action_app = defined $row->{'action_app'} ? "$row->{'action_app'}" : '';
+		$action_app =~ s/^\s+|\s+$//g;
+		if (length $action_app) {
+			my $entry = ($apps{$action_app} ||= { n => 0, failed => 0 });
+			$entry->{'n'}++;
+			$entry->{'failed'}++ if $outcome eq 'failed' || $outcome eq 'undone' || $action_ok eq '0';
+		}
+
 		my $sig = _guide_audit_signature($row->{'question'});
 		if (length $sig) {
 			$sig_count{$sig}++;
@@ -387,6 +404,8 @@ sub guide_audit_report {
 			$errors{$error}++;
 		}
 
+		my $verify_miss = _guide_audit_excerpt($row->{'verify_miss'}, 200);
+		$verify_miss_turns++ if length $verify_miss;
 		push @items, {
 			ts => $ts,
 			surface => $surface,
@@ -397,7 +416,7 @@ sub guide_audit_report {
 			topic => $topic,
 			sig => $sig,
 			error => $error,
-			verify_miss => _guide_audit_excerpt($row->{'verify_miss'}, 200),
+			verify_miss => $verify_miss,
 			question => defined $row->{'question'} ? "$row->{'question'}" : '',
 		};
 	}
@@ -442,6 +461,14 @@ sub guide_audit_report {
 				|| $a cmp $b
 		} keys %verbs;
 	@top_verbs = @top_verbs[0 .. $limit - 1] if @top_verbs > $limit;
+
+	my @top_apps = map { { app => $_, n => $apps{$_}{'n'}, failed => $apps{$_}{'failed'} } }
+		sort {
+			$apps{$b}{'n'} <=> $apps{$a}{'n'}
+				|| $apps{$b}{'failed'} <=> $apps{$a}{'failed'}
+				|| $a cmp $b
+		} keys %apps;
+	@top_apps = @top_apps[0 .. $limit - 1] if @top_apps > $limit;
 
 	my @repeats = map { { signature => $_, count => $sig_count{$_}, question => _guide_audit_excerpt($sig_question{$_}) } }
 		sort { $sig_count{$b} <=> $sig_count{$a} || $a cmp $b }
@@ -635,6 +662,7 @@ sub guide_audit_report {
 		asks => {
 			topics => \@top_topics,
 			verbs => \@top_verbs,
+			apps => \@top_apps,
 			repeats => \@repeats,
 		},
 		misses => {
@@ -642,6 +670,7 @@ sub guide_audit_report {
 			verdict_bad => $miss_verdict,
 			outcome_bad => $miss_outcome,
 			unverified => $unverified,
+			verify_miss => $verify_miss_turns,
 			repeated => $miss_repeated,
 			repeated_signatures => scalar(grep { $sig_count{$_} >= 2 } keys %sig_count),
 			with_error => $miss_with_error,
@@ -690,6 +719,8 @@ sub guide_audit_report {
 			: { requests => 0, sources => [], slowest => [] }),
 	};
 	$report->{'database'} = "$opts{'database'}" if defined $opts{'database'} && length $opts{'database'};
+	$report->{'limit'} = $limit;
+	$report->{'completion'} = $opts{'completion'} if ref $opts{'completion'} eq 'HASH';
 	return $report;
 }
 
@@ -702,9 +733,9 @@ sub guide_audit_print {
 
 	my $v = $r->{'volume'};
 	my @surfaces = map { "$_ $v->{'surfaces'}{$_}" }
-		grep { $v->{'surfaces'}{$_} } qw(ask act voice legacy remote other);
+		grep { $v->{'surfaces'}{$_} } qw(ask act voice legacy remote embedded other);
 	my @paths = map { "$_ $v->{'paths'}{$_}" }
-		grep { $v->{'paths'}{$_} } qw(fast funnel model confirm remote legacy other);
+		grep { $v->{'paths'}{$_} } qw(fast funnel model confirm remote legacy voice_brain intent draft cache data feel other);
 	print "\n== VOLUME\n";
 	print 'surfaces: ', (@surfaces ? join(', ', @surfaces) : '(none)'), "\n";
 	print 'paths:    ', (@paths ? join(', ', @paths) : '(none)'), "\n";
@@ -757,7 +788,7 @@ sub guide_audit_print {
 			$sp->{'count'}, $sp->{'avg'}, $sp->{'p50'}, $sp->{'p95'};
 		my @by_path = map {
 			"$_ $sp->{'by_path'}{$_}{'avg'} ms ($sp->{'by_path'}{$_}{'count'})"
-		} grep { exists $sp->{'by_path'}{$_} } qw(fast funnel model confirm remote legacy other);
+		} grep { exists $sp->{'by_path'}{$_} } qw(fast funnel model confirm remote legacy voice_brain intent draft cache data feel other);
 		print 'by path: ', (@by_path ? join(', ', @by_path) : '(none)'), "\n";
 	}
 	else {
@@ -782,9 +813,9 @@ sub guide_audit_print {
 	print "\n== QUALITY\n";
 	printf "verdict: good %d, bad %d, unrated %d\n",
 		$q->{'verdict'}{'good'}, $q->{'verdict'}{'bad'}, $q->{'verdict'}{'unrated'};
-	my %known_outcome = map { $_ => 1 } qw(confirmed verified unverified undone failed repeated ignored staged ran worked);
+	my %known_outcome = map { $_ => 1 } qw(confirmed verified unverified undone failed repeated ignored staged ran worked asked discarded handoff missing);
 	my @outcomes = map { "$_ $q->{'outcome'}{$_}" }
-		grep { $q->{'outcome'}{$_} } qw(confirmed verified unverified undone failed repeated ignored staged ran worked);
+		grep { $q->{'outcome'}{$_} } qw(confirmed verified unverified undone failed repeated ignored staged ran worked asked discarded handoff missing);
 	my @extra = map { "$_ $q->{'outcome'}{$_}" }
 		grep { !$known_outcome{$_} && $q->{'outcome'}{$_} } sort keys %{ $q->{'outcome'} };
 	print 'outcome: ', (@outcomes || @extra ? join(', ', @outcomes, @extra) : '(none)'), "\n";
@@ -797,12 +828,43 @@ sub guide_audit_print {
 		printf "  %dx %s\n", $er->{'n'}, $er->{'error'};
 	}
 
+	# The completion/loop audit folded from guide_completion_audit.pl on the same
+	# run. It is additive: a report without it (or a failed sibling run) says so
+	# on one line and never hides the rest of the audit.
+	print "\n== COMPLETION\n";
+	my $comp = $r->{'completion'};
+	if (ref $comp eq 'HASH' && $comp->{'ok'}) {
+		my $csum = ref $comp->{'summary'} eq 'HASH' ? $comp->{'summary'} : {};
+		my $cfind = ref $comp->{'findings'} eq 'ARRAY' ? $comp->{'findings'} : [];
+		my $count = defined $comp->{'finding_count'} ? $comp->{'finding_count'} : scalar @{$cfind};
+		printf "findings: %d (cap %d, repeat_failed %d, retry_after_success %d, claimed_unverified %d, staged_loop %d, no_terminal %d, waived_but_staged %d, pronoun_failed %d, recall_failed %d)\n",
+			$count,
+			map { $csum->{$_} || 0 }
+			qw(cap repeat_failed retry_after_success claimed_unverified staged_loop no_terminal waived_but_staged pronoun_failed recall_failed);
+		my $climit = (defined $r->{'limit'} && $r->{'limit'} =~ /^\d+$/ && $r->{'limit'} > 0) ? $r->{'limit'} : 10;
+		my @shown = @{$cfind};
+		@shown = @shown[0 .. $climit - 1] if @shown > $climit;
+		foreach my $f ( @shown ) {
+			my $flags = join(',', @{ (ref $f->{'flags'} eq 'ARRAY' ? $f->{'flags'} : []) });
+			my $qtext = (defined $f->{'question'} && length $f->{'question'}) ? $f->{'question'} : '(none)';
+			my $terminal = (defined $f->{'terminal'} && length $f->{'terminal'}) ? $f->{'terminal'} : 'none';
+			printf "  [%s] %s - terminal: %s\n", $flags, $qtext, $terminal;
+		}
+	}
+	else {
+		my $err = (ref $comp eq 'HASH' && defined $comp->{'error'} && length $comp->{'error'})
+			? $comp->{'error'} : 'not run';
+		print "completion audit unavailable: $err\n";
+	}
+
 	my $a = $r->{'asks'};
 	print "\n== WHAT PEOPLE ASK\n";
 	my @topics = map { "$_->{'topic'} $_->{'n'}" } @{ $a->{'topics'} };
 	print 'topics: ', (@topics ? join(', ', @topics) : '(none)'), "\n";
 	my @verbs = map { "$_->{'verb'} $_->{'n'} ($_->{'failed'} failed)" } @{ $a->{'verbs'} };
 	print 'verbs: ', (@verbs ? join(', ', @verbs) : '(none)'), "\n";
+	my @apps = map { "$_->{'app'} $_->{'n'} ($_->{'failed'} failed)" } @{ $a->{'apps'} || [] };
+	print 'apps: ', (@apps ? join(', ', @apps) : '(none)'), "\n";
 	if (@{ $a->{'repeats'} }) {
 		print "repeated questions:\n";
 		foreach my $rr ( @{ $a->{'repeats'} } ) {
@@ -837,6 +899,8 @@ sub guide_audit_print {
 	# line rather than folding it into the failed/undone count above.
 	printf "outcome unverified (inconclusive): %d\n", $m->{'unverified'}
 		if $m->{'unverified'};
+	printf "verify_miss: %d turn(s)\n", $m->{'verify_miss'}
+		if $m->{'verify_miss'};
 	print 'semantic pressure: ', $m->{'semantic_pressure'}{'text'}, "\n";
 
 	my $mem = $r->{'memory'} || {};
@@ -884,12 +948,39 @@ sub guide_audit_print {
 	else {
 		print "  no repeated shape ready to teach yet\n";
 	}
+
+	print "\n== RELATED AUDITS\n";
+	printf "  perl scripts/persona_audit.pl --days %d\n", $r->{'days'} // 7;
+	print "  perl scripts/guide_legacy_audit.pl\n";
+	print "  perl scripts/guide_test.pl --strict\n";
+	printf "  perl scripts/data_plan_audit.pl --days %d\n", $r->{'days'} // 7;
+	print "  qa/guide-replay/bench.pl --ledger\n";
 	print "\ndone - nothing written.\n";
+}
+
+sub _guide_audit_db_rows {
+	my ($path, $sql, @bind) = @_;
+	require DBI;
+	my $dbh = eval {
+		DBI->connect("dbi:SQLite:uri=file:$path?mode=ro", '', '',
+			{ RaiseError => 1, PrintError => 0 });
+	};
+	$dbh ||= eval {
+		DBI->connect("dbi:SQLite:dbname=$path", '', '',
+			{ RaiseError => 1, PrintError => 0 });
+	};
+	return undef unless $dbh;
+	eval { $dbh->do('PRAGMA query_only=ON') };
+	my $rows = eval { $dbh->selectall_arrayref($sql, { Slice => {} }, @bind) };
+	my $err = $@;
+	eval { $dbh->disconnect };
+	die $err if $err;
+	return $rows;
 }
 
 sub main {
 	my (@argv) = @_;
-	my ($days, $limit, $json, $help) = (7, 10, 0, 0);
+	my ($days, $limit, $json, $help, $db_opt) = (7, 10, 0, 0, '');
 	for (my $i = 0; $i < @argv; $i++) {
 		my $arg = $argv[$i];
 		if ($arg eq '--days' && defined $argv[$i + 1] && $argv[$i + 1] =~ /^\d+$/) {
@@ -897,6 +988,13 @@ sub main {
 		}
 		elsif ($arg eq '--limit' && defined $argv[$i + 1] && $argv[$i + 1] =~ /^\d+$/) {
 			$limit = $argv[$i + 1];
+		}
+		elsif ($arg eq '--db') {
+			unless (defined $argv[$i + 1] && length $argv[$i + 1]) {
+				print STDERR "guide audit: --db needs a path\n";
+				return 2;
+			}
+			$db_opt = $argv[++$i];
 		}
 		elsif ($arg eq '--json') { $json = 1 }
 		elsif ($arg eq '--help' || $arg eq '-h') { $help = 1 }
@@ -910,10 +1008,12 @@ sub main {
 		print <<'USAGE';
 guide_audit.pl - the Guide's turn ledger, measured over the last N days (read-only)
 
-  perl scripts/guide_audit.pl [--days N] [--limit N] [--json]
+  perl scripts/guide_audit.pl [--days N] [--limit N] [--db PATH] [--json]
 
   --days N    how many calendar days back to report (default 7)
   --limit N   how many rows each top list shows (default 10)
+  --db PATH   database to read (default the house's own database); also passed
+              to the completion audit
   --json      print the same report as one JSON object
   --help      this text
 
@@ -925,20 +1025,42 @@ one - Pen's own answer-cache
 counter for this machine, with each machine listed when more than one has
 counted), speed (avg/p50/p95,
 by path, fast share), the request timer's stage breakdown by front door and
-route (whisper, prompt, model, ledger), quality (verdict, outcome, action_ok),
-what people ask
-(topics, verbs, repeated questions), the misses, a memory/recall check (bare
-pronoun misses, explicit recall success, choice rescues and their trend), a semantic-pressure
-verdict, and the rule candidates the ledger is ready to teach. Writes nothing.
+route (GUIDE TIMING: whisper, prompt, model, ledger), quality (verdict, outcome,
+action_ok), the completion/loop audit folded from guide_completion_audit.pl
+(COMPLETION), what people ask (topics, verbs, apps, repeated questions), the
+misses, a memory/recall check (MEMORY / RECALL: bare pronoun misses, explicit
+recall success, choice rescues and their trend), a semantic-pressure verdict, the
+rule candidates the ledger is ready to teach, and a RELATED AUDITS list naming
+the companion read-only commands:
+  perl scripts/persona_audit.pl --days N
+  perl scripts/guide_legacy_audit.pl
+  perl scripts/guide_test.pl --strict
+  perl scripts/data_plan_audit.pl --days N
+  qa/guide-replay/bench.pl --ledger
+Writes nothing.
 USAGE
 		return 0;
 	}
 
-	chdir "$FindBin::Bin/.." or die "cannot find the jawnos root: $!";
-	require './perl/subroutines.pl';
+	# Resolve both paths before the chdir to the repo root: the completion
+	# script is a sibling of this one, and a --db path is relative to the
+	# caller unless it already names an absolute file.
+	my $bin_dir = File::Spec->rel2abs($FindBin::Bin);
+	my $db_override = length $db_opt ? File::Spec->rel2abs($db_opt) : '';
 
-	my $now = &subs::rightNow();
-	my $db_path = (defined &subs::database_path) ? eval { &subs::database_path() } : '';
+	chdir "$FindBin::Bin/.." or die "cannot find the jawnos root: $!";
+
+	my $using_override = length $db_override ? 1 : 0;
+	my ($now, $db_path);
+	if ($using_override) {
+		$now = int(time() * 1000);
+		$db_path = $db_override;
+	}
+	else {
+		require './perl/subroutines.pl';
+		$now = &subs::rightNow();
+		$db_path = (defined &subs::database_path) ? eval { &subs::database_path() } : '';
+	}
 	$db_path = '' unless defined $db_path;
 	unless (length $db_path && -e $db_path) {
 		print STDERR 'guide audit: no database at ' . ($db_path || '(unknown path)')
@@ -947,41 +1069,94 @@ USAGE
 	}
 
 	my $since = $now - $days * 86400 * 1000;
-	my $rows = eval {
-		&subs::db_query(
-			q{select * from guide_turn where cast(timestamp as integer) >= ? and cast(timestamp as integer) <= ? and coalesce(path, '') <> 'semantic_shadow' order by cast(timestamp as integer) desc},
-			$since, $now)->hashes->to_array;
-	};
+	my $ledger_sql = q{select * from guide_turn where cast(timestamp as integer) >= ? and cast(timestamp as integer) <= ? and coalesce(path, '') <> 'semantic_shadow' order by cast(timestamp as integer) desc};
+	my $timing_sql = q{select * from guide_timing where cast(timestamp as integer) >= ? and cast(timestamp as integer) <= ? order by cast(timestamp as integer) desc};
+	my ($rows, $timing_rows, $candidates, $pen_answer_cache, $local_device, $device_labels, $zone);
+	if ($using_override) {
+		# A named --db is a throwaway or another tree's file: read it directly
+		# and read-only, and skip the domain helpers that open the house's own
+		# database (and the config they need). The report still computes every
+		# figure from these rows.
+		$rows = eval { _guide_audit_db_rows($db_path, $ledger_sql, $since, $now) };
+		$timing_rows = eval { _guide_audit_db_rows($db_path, $timing_sql, $since, $now) };
+		eval { require "$bin_dir/../lib/JawnOS/Domain/GuideTiming.pm"; 1 };
+		$candidates = [];
+		$pen_answer_cache = {};
+		$local_device = '';
+		$device_labels = {};
+		$zone = $ENV{'TZ'} || 'UTC';
+	}
+	else {
+		$rows = eval {
+			&subs::db_query($ledger_sql, $since, $now)->hashes->to_array;
+		};
+		# guide_rule_candidates is a read. A failure to compute it is an empty
+		# block, never a reason to fail the report over the turns themselves.
+		$candidates = eval { &subs::guide_rule_candidates() };
+		$candidates = [] unless ref $candidates eq 'ARRAY';
+
+		# Pen's own answer-cache counter, read beside the ledger. A failure to
+		# read it is an empty block, never a failed report over the Guide's
+		# turns.
+		$pen_answer_cache = eval { &subs::pen_answer_cache_stats() };
+		$pen_answer_cache = {} unless ref $pen_answer_cache eq 'HASH';
+
+		# The Guide's request timer, read beside the ledger. The table is
+		# machine-local and may not exist on a tree whose migration has not
+		# run; either way the audit still reports the turns, and the timing
+		# block says there are none rather than failing the whole report.
+		$timing_rows = eval {
+			&subs::db_query($timing_sql, $since, $now)->hashes->to_array;
+		};
+		$local_device = eval { &subs::device_setter() } || '';
+		$device_labels = eval { &subs::guide_audit_device_labels() } || {};
+		$zone = eval { &subs::clock_zone_house() } || 'UTC';
+	}
 	unless (defined $rows) {
 		print STDERR "guide audit: the turn ledger could not be read\n";
 		return 2;
 	}
 
-	# guide_rule_candidates is a read. A failure to compute it is an empty block,
-	# never a reason to fail the report over the turns themselves.
-	my $candidates = eval { &subs::guide_rule_candidates() };
-	$candidates = [] unless ref $candidates eq 'ARRAY';
-
-	# Pen's own answer-cache counter, read beside the ledger. A failure to read
-	# it is an empty block, never a failed report over the Guide's turns.
-	my $pen_answer_cache = eval { &subs::pen_answer_cache_stats() };
-	$pen_answer_cache = {} unless ref $pen_answer_cache eq 'HASH';
-
-	# The Guide's request timer, read beside the ledger. The table is
-	# machine-local and may not exist on a tree whose migration has not run;
-	# either way the audit still reports the turns, and the timing block says
-	# there are none rather than failing the whole report.
-	my $timing_rows = eval {
-		&subs::db_query(
-			q{select * from guide_timing where cast(timestamp as integer) >= ? and cast(timestamp as integer) <= ? order by cast(timestamp as integer) desc},
-			$since, $now)->hashes->to_array;
-	};
 	$timing_rows = [] unless defined $timing_rows;
 	my $timing = eval {
 		&subs::guide_timing_report($timing_rows, $now, days => $days, limit => $limit)
 	};
 	$timing = { requests => 0, sources => [], slowest => [] }
 		unless ref $timing eq 'HASH';
+
+	# The completion/loop audit runs as a sibling process - it defines its own
+	# main(), so it is never required into this one. A failure here is recorded
+	# as ok=0 with the reason and never fails the main audit or its exit code.
+	my $completion = { ok => 0, error => 'the checkout has no scripts/guide_completion_audit.pl' };
+	my $completion_script = "$bin_dir/guide_completion_audit.pl";
+	if (-f $completion_script) {
+		my ($cout, $ccode) = ('', 1);
+		my $started = eval {
+			open(my $cfh, '-|', $^X, $completion_script, '--json', '--days', $days, '--db', $db_path)
+				or die "open: $!\n";
+			local $/;
+			$cout = <$cfh> // '';
+			close $cfh;
+			$ccode = $? >> 8;
+			1;
+		};
+		if (!$started) {
+			$completion = { ok => 0, error => 'the completion audit could not start' };
+		}
+		elsif ($ccode != 0) {
+			$completion = { ok => 0, error => 'the completion audit did not return a report' };
+		}
+		else {
+			my $cdata = eval { Mojo::JSON::decode_json($cout) };
+			if (ref $cdata eq 'HASH') {
+				$cdata->{'ok'} = 1;
+				$completion = $cdata;
+			}
+			else {
+				$completion = { ok => 0, error => 'the completion audit returned invalid JSON' };
+			}
+		}
+	}
 
 	my $report = guide_audit_report($rows, $now,
 		days => $days,
@@ -990,9 +1165,10 @@ USAGE
 		pen_answer_cache => $pen_answer_cache,
 		timing => $timing,
 		database => $db_path,
-		local_device => (eval { &subs::device_setter() } || ''),
-		device_labels => (eval { &subs::guide_audit_device_labels() } || {}),
-		zone => (eval { &subs::clock_zone_house() } || 'UTC'),
+		local_device => $local_device,
+		device_labels => $device_labels,
+		zone => $zone,
+		completion => $completion,
 	);
 
 	if ($json) {

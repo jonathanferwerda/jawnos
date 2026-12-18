@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-18
 
+- v0.1.6463 - Guide audit: fold completion audit, fix taxonomy, add pointers
 - v0.1.6462 - Guide: verify record_spend by reading the transaction uuid back
 - v0.1.6461 - test: run guide_test --strict as a preflight in the landing gate
 - v0.1.6460 - Guide: add write-verification coverage report and gate
