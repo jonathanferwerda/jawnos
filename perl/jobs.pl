@@ -260,14 +260,16 @@ sub job_sshd_watcher {
 
 # A peer joining a network says so with a small signed broadcast on that LAN.
 # The listener refreshes the peer's address on every machine that hears it and
-# wakes the reconnector, so the mesh resumes within seconds.
+# wakes the reconnector, so the mesh resumes within seconds. The first notice
+# goes out promptly after start; steady-state notices wait fifteen seconds so a
+# quiet LAN (and every phone listening on it) is not woken every five seconds.
 sub job_lan_presence_beacon {
 	my ($args) = @_;
 	sleep 6;
 	while (1) {
 		&subs::subprocessor_heartbeat();
 		eval { &subs::lan_presence_send(); };
-		sleep 5;
+		sleep 15;
 	}
 }
 
