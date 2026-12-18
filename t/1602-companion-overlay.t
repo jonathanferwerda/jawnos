@@ -91,6 +91,9 @@ like($companion, qr{data-voice-overlay}, 'the page stops drawing its own face in
 like($companion, qr{window\.jawnosCompanionOverlay}, 'the app can find the page hook');
 like($companion, qr{thejawnVoiceLayoutReport}, 'the hidden page still reports where the windows are');
 like($companion, qr{window\.JawnOverlay\.layout}, 'the page pushes the layout straight to the native window');
+like($companion, qr{app: 'keyboard'}, 'the layout report carries the soft keyboard as an obstacle window');
+like($companion, qr{visualViewport\.addEventListener\('resize', thejawnVoiceLayoutBroadcast\)}, 'a shrinking visual viewport reports at once');
+like($js, qr{thejawnOverlayLayoutObstacles}, 'the overlay reads the keyboard in the same obstacle list');
 like($js, qr{thejawnOverlayDisplacedFrom}, 'the overlay remembers the spot an escape pushed him from');
 like($js, qr{home\.source !== 'spot'}, 'the overlay only comes home to a ranked spot, never a grid cell');
 like($js, qr{thejawnOverlayLayoutSpots}, 'the page spots report is normalised to the ranked list');

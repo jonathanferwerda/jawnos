@@ -5076,6 +5076,29 @@ function thejawnVoiceLayoutWindows() {
 			app: String(n.getAttribute('app') || '')
 		});
 	}
+	/* The soft keyboard is a window too: the in-app dock and a native
+	   keyboard that shrank the visual viewport both take the bottom of the
+	   glass. Sending it in this same report is what lets the native overlay
+	   and the desktop widget step clear on the frame the keys appear, instead
+	   of waiting for a poll that never knew about them. */
+	var innerW = (typeof window !== 'undefined' && window.innerWidth) ? window.innerWidth : 0;
+	var innerH = (typeof window !== 'undefined' && window.innerHeight) ? window.innerHeight : 0;
+	var keyboardTop = null;
+	try { keyboardTop = thejawnCompanionDockTop(); } catch (e) { keyboardTop = null; }
+	if (keyboardTop === null) {
+		var view = thejawnCompanionVisualViewport();
+		var bandBottom = thejawnCompanionNum(view.top, 0) + thejawnCompanionNum(view.h, 0);
+		if (innerH > 0 && bandBottom > 0 && innerH - bandBottom > 120) {
+			keyboardTop = bandBottom;
+		}
+	}
+	if (keyboardTop !== null && isFinite(keyboardTop) && keyboardTop > 0
+			&& innerW > 0 && innerH > keyboardTop) {
+		out.push({
+			left: 0, top: Math.round(keyboardTop),
+			right: innerW, bottom: innerH, app: 'keyboard'
+		});
+	}
 	return out;
 }
 
@@ -5285,6 +5308,13 @@ $(window).on('hashchange', thejawnVoiceLayoutFrontWatch);
 $(document).on('jawnos:windows-changed', thejawnVoiceLayoutBroadcast);
 $(document).on('pointerup', thejawnVoiceLayoutBroadcast);
 $(window).on('resize', thejawnVoiceLayoutBroadcast);
+/* A soft keyboard can shrink the visual viewport without a window resize
+   (mobile browsers and some WebViews). Report that band immediately too. */
+if (typeof window !== 'undefined' && window.visualViewport
+		&& window.visualViewport.addEventListener) {
+	window.visualViewport.addEventListener('resize', thejawnVoiceLayoutBroadcast);
+	window.visualViewport.addEventListener('scroll', thejawnVoiceLayoutBroadcast);
+}
 if (typeof document !== 'undefined' && document.addEventListener) {
 	document.addEventListener('fullscreenchange', thejawnVoiceLayoutBroadcast);
 	document.addEventListener('webkitfullscreenchange', thejawnVoiceLayoutBroadcast);

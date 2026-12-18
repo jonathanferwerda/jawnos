@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-18
 
+- v0.1.6435 - companion: the layout report carries the soft keyboard so the overlay steps clear at once
 - v0.1.6434 - app_build: start the index refresh in the background
 - v0.1.6432 - companion: adaptive keeps the page face when no OS companion is available
 - v0.1.6431 - downloads: the app release names 0.118.520 (jawnos-app-1518-0.118.520.apk)
