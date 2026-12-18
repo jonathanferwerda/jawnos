@@ -822,7 +822,10 @@ static void deck_low_power_sleep();
 // voice notes: record to flash with the ES7210 mic array, play it back through
 // the speaker (buttons live next to the text box in the chat and pen rooms).
 // audio_button is the watch's Rec/Com hold handler; Play stays a tap callback.
+// voice_row_build lays the same three buttons out on a screen (the chat/Pen
+// input row and the Clk room both use it).
 static void audio_button(lv_event_t *e);
+static void voice_row_build(int y, int x, int w, int h, int gap, bool group);
 static void recordingPlay(lv_event_t *e);
 // A Now Me push (BLE or the /now_me route) asks for the control socket without
 // dialing it on the loop; defined beside tauth_connect() in jt_10.

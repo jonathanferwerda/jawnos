@@ -9,9 +9,10 @@
 #            persists why each boot happened, with a breadcrumb from the sleep
 #            path, to /diag.txt. The deck's clock is NOT re-synced: ESP32Time's
 #            setTime already calls settimeofday, and the stored value is local
-#            wall time, so subtracting the offset would shift it. The room's
-#            voice row now mirrors the watch: hold Rec for a "note" memo, hold
-#            Com for a "command", with the teal/orange capture ring.
+#            wall time, so subtracting the offset would shift it. The Clk room
+#            and the chat/Pen row carry the watch's Rec/Com/Play through one
+#            builder: hold Rec for a "note" memo, hold Com for a "command",
+#            with the teal/orange capture ring.
 
 use strict;
 use warnings;
@@ -185,11 +186,12 @@ like($jt_say, qr/if \(!recording && !voice_ack_playing\(\)\) \{\s*if \(!voice_am
 like($jt_say, qr/audio\.isRunning\(\) && !voice_ack_playing\(\)\)\)/, 
 	'a capture in flight still reads through the beep');
 
-# --- 9. the room voice row mirrors the watch's Rec/Com/Play -----------------
+# --- 9. the Clk room and the chat/Pen row carry the watch's Rec/Com/Play -----
 # The watch holds Rec for a memo and Com for a push-to-talk command; the deck
 # used to have a single tap-to-toggle Rec and no Com at all. The hold handler
 # snapshots the press's own mode, path and stamp so a later press cannot retag
-# a clip that is still finishing.
+# a clip that is still finishing. Both screens build the row through
+# voice_row_build, so the Clk room and the chat/Pen row cannot drift apart.
 like($jt_globals, qr/static volatile bool deck_capture_note = true;/,
 	'the deck tracks whether the hold is a memo or a command');
 like($jt_globals, qr/static volatile bool comRecording = false;/,
@@ -204,21 +206,33 @@ like($jt_globals, qr/static lv_obj_t \*combtn = nullptr;/,
 	'and Com');
 like($jt_globals, qr/static void audio_button\(lv_event_t \*e\);/,
 	'one handler serves both holds');
+like($jt_globals, qr/static void voice_row_build\(int y, int x, int w, int h, int gap, bool group\);/,
+	'and one builder lays the row out for either screen');
 
 like($jt_house, qr/lv_obj_set_size\(room_input, 175, 36\);/,
-	'the text box yields room for the third button');
-like($jt_house, qr/lv_obj_add_event_cb\(rec, audio_button, LV_EVENT_ALL, NULL\);/,
+	'the chat/Pen text box yields room for the third button');
+like($jt_house, qr/voice_row_build\(158, 184, 40, 36, 4, true\);/,
+	'and builds the row through the shared helper');
+
+like($jt_conf_ui, qr/voice_row_build\(160, 10, 90, 36, 10, true\);/,
+	'the Clk room carries the same Rec/Com/Play row under the clock');
+
+like($jt_capture, qr/static void voice_row_build\(int y, int x, int w, int h, int gap, bool group\)/,
+	'the shared builder is defined with the voice code');
+like($jt_capture, qr/lv_obj_add_event_cb\(rec, audio_button, LV_EVENT_ALL, NULL\);/,
 	'Rec is a hold, not a tap');
-like($jt_house, qr/lv_obj_set_style_bg_color\(rec, lv_color_hex\(0x5ec1ff\), LV_PART_MAIN\);/,
+like($jt_capture, qr/lv_obj_set_style_bg_color\(rec, lv_color_hex\(0x5ec1ff\), LV_PART_MAIN\);/,
 	'Rec wears the watch\'s blue');
-like($jt_house, qr/lv_obj_set_pos\(com, 228, 158\);/,
+like($jt_capture, qr/lv_obj_set_pos\(com, x \+ w \+ gap, y\);/,
 	'Com sits between Rec and Play');
-like($jt_house, qr/lv_obj_add_event_cb\(com, audio_button, LV_EVENT_ALL, NULL\);/,
+like($jt_capture, qr/lv_obj_add_event_cb\(com, audio_button, LV_EVENT_ALL, NULL\);/,
 	'and is held the same way');
-like($jt_house, qr/lv_obj_set_style_bg_color\(com, lv_color_hex\(0xff8000\), LV_PART_MAIN\);/,
+like($jt_capture, qr/lv_obj_set_style_bg_color\(com, lv_color_hex\(0xff8000\), LV_PART_MAIN\);/,
 	'Com wears the watch\'s orange');
-like($jt_house, qr/lv_obj_set_pos\(play, 272, 158\);/,
-	'Play keeps the right end of the row');
+like($jt_capture, qr/lv_obj_set_pos\(play, x \+ 2 \* \(w \+ gap\), y\);/,
+	'Play ends the row');
+like($jt_capture, qr/if \(!lv_group_get_focused\(g\)\) \{ lv_group_focus_obj\(rec\); \}/,
+	'and the clock face focuses the first button when there is no text box');
 
 like($jt_capture, qr/String clip_path = deck_capture_wav;/,
 	'the capture task snapshots the press\'s clip');

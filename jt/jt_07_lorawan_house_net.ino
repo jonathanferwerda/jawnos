@@ -323,39 +323,8 @@ static void roomInputBuild(const char *placeholder, int logTop, int logHeight) {
   // The watch's clock row, carried into the room: Rec and Com are held to record
   // (LV_EVENT_ALL, so the release ends the capture) and Play is a tap. Rec is a
   // memo for Notes; Com is push-to-talk, shipped as a command.
-  lv_obj_t *rec = lv_btn_create(lv_scr_act());
-  lv_obj_set_pos(rec, 184, 158);
-  lv_obj_set_size(rec, 40, 36);
-  lv_obj_add_event_cb(rec, audio_button, LV_EVENT_ALL, NULL);
-  lv_obj_set_style_bg_color(rec, lv_color_hex(0x5ec1ff), LV_PART_MAIN);
-  lv_obj_t *rec_label = lv_label_create(rec);
-  lv_label_set_text(rec_label, "Rec");
-  lv_obj_center(rec_label);
-  recbtn1 = rec;
-
-  lv_obj_t *com = lv_btn_create(lv_scr_act());
-  lv_obj_set_pos(com, 228, 158);
-  lv_obj_set_size(com, 40, 36);
-  lv_obj_add_event_cb(com, audio_button, LV_EVENT_ALL, NULL);
-  lv_obj_set_style_bg_color(com, lv_color_hex(0xff8000), LV_PART_MAIN);
-  lv_obj_t *com_label = lv_label_create(com);
-  lv_label_set_text(com_label, "Com");
-  lv_obj_center(com_label);
-  combtn = com;
-
-  lv_obj_t *play = lv_btn_create(lv_scr_act());
-  lv_obj_set_pos(play, 272, 158);
-  lv_obj_set_size(play, 43, 36);
-  lv_obj_add_event_cb(play, recordingPlay, LV_EVENT_CLICKED, NULL);
-  lv_obj_set_style_bg_color(play, lv_color_hex(0x5df796), LV_PART_MAIN);
-  lv_obj_t *play_label = lv_label_create(play);
-  lv_label_set_text(play_label, "Play");
-  lv_obj_center(play_label);
-
+  voice_row_build(158, 184, 40, 36, 4, true);
   if (group) {
-    lv_group_add_obj(group, rec);
-    lv_group_add_obj(group, com);
-    lv_group_add_obj(group, play);
     lv_group_focus_obj(room_input);
   }
   buttonMillis = millis();

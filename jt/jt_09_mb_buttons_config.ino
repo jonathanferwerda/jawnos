@@ -393,6 +393,11 @@ void clock_writer() {
   // Serial.println("Display exited");
   delay(5);
   time_writer("now");
+  // The clock face carries the watch's Rec/Com/Play row too, in the strip
+  // between the clock text and the nav row. It is the same hold handler and the
+  // same capture ring as the chat/Pen row; the clock redraw is TFT-only and
+  // never touches this strip.
+  voice_row_build(160, 10, 90, 36, 10, true);
   // Serial.println("Done loop");
   delay(5);
   lastMillis = lastMillis - 1000;

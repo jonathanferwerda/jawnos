@@ -261,6 +261,52 @@ static void micCaptureTask(void *pvParameters) {
   vTaskDelete(NULL);
 }
 
+// Build the watch's Rec/Com/Play row on the current screen. The chat/Pen input
+// row and the Clk room both call this, so the buttons behave identically in
+// both places: Rec and Com hold, Play taps. `group` puts the three in the keypad
+// group; when the room has no text box (the clock face), the first button takes
+// the focus so the trackball/keys can reach it.
+static void voice_row_build(int y, int x, int w, int h, int gap, bool group) {
+  lv_obj_t *rec = lv_btn_create(lv_scr_act());
+  lv_obj_set_pos(rec, x, y);
+  lv_obj_set_size(rec, w, h);
+  lv_obj_add_event_cb(rec, audio_button, LV_EVENT_ALL, NULL);
+  lv_obj_set_style_bg_color(rec, lv_color_hex(0x5ec1ff), LV_PART_MAIN);
+  lv_obj_t *rec_label = lv_label_create(rec);
+  lv_label_set_text(rec_label, "Rec");
+  lv_obj_center(rec_label);
+  recbtn1 = rec;
+
+  lv_obj_t *com = lv_btn_create(lv_scr_act());
+  lv_obj_set_pos(com, x + w + gap, y);
+  lv_obj_set_size(com, w, h);
+  lv_obj_add_event_cb(com, audio_button, LV_EVENT_ALL, NULL);
+  lv_obj_set_style_bg_color(com, lv_color_hex(0xff8000), LV_PART_MAIN);
+  lv_obj_t *com_label = lv_label_create(com);
+  lv_label_set_text(com_label, "Com");
+  lv_obj_center(com_label);
+  combtn = com;
+
+  lv_obj_t *play = lv_btn_create(lv_scr_act());
+  lv_obj_set_pos(play, x + 2 * (w + gap), y);
+  lv_obj_set_size(play, w, h);
+  lv_obj_add_event_cb(play, recordingPlay, LV_EVENT_CLICKED, NULL);
+  lv_obj_set_style_bg_color(play, lv_color_hex(0x5df796), LV_PART_MAIN);
+  lv_obj_t *play_label = lv_label_create(play);
+  lv_label_set_text(play_label, "Play");
+  lv_obj_center(play_label);
+
+  if (group) {
+    lv_group_t *g = lv_group_get_default();
+    if (g) {
+      lv_group_add_obj(g, rec);
+      lv_group_add_obj(g, com);
+      lv_group_add_obj(g, play);
+      if (!lv_group_get_focused(g)) { lv_group_focus_obj(rec); }
+    }
+  }
+}
+
 // The watch's clock-row handler, carried to the deck's voice row: Rec and Com
 // record only while the button is held (LV_EVENT_PRESSED / RELEASED), and Play is
 // the tap callback next door. Rec is a memo for Notes; Com is push-to-talk and

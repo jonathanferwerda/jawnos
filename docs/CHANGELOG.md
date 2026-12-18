@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-18
 
+- v0.1.6376 - deck: carry the Rec/Com row on the Clk face
 - v0.1.6375 - people: one row per construct, dedupe tool; accessibility: read the whole snapshot sequence
 - v0.1.6374 - tasks: skip the duplicate push and fetch the settings panel on demand
 - v0.1.6373 - deck: v0.1.2303 for the Rec/Com buttons
