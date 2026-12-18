@@ -303,4 +303,73 @@ my $president = read_file("$root/perl/President.pl");
 like($president, qr/jobs::job_chirp_listener/, 'President starts the listener');
 like($president, qr/jobs::job_chirp_beacon/, 'President starts the beacon');
 
+
+# --- the phone's native audio edge ------------------------------------------
+# Android has no PulseAudio; the host hands JawnChirpService a WAV and a status
+# path through its exported receiver, and reads the JSON status back.
+{
+	my $am = "$dir/fake-am";
+	open(my $am_fh, '>', $am) or die "cannot write $am: $!";
+	print {$am_fh} "#!$^X\n";
+	print {$am_fh} <<'AM';
+use strict;
+use warnings;
+my %v;
+my $i = 0;
+while ($i < @ARGV) {
+	my $a = $ARGV[$i];
+	if ($a eq '--es' || $a eq '--ed') {
+		$v{$ARGV[$i + 1]} = $ARGV[$i + 2];
+		$i += 3;
+	}
+	else { $i++; }
+}
+my $op = $v{'op'} // '';
+my $pcm = 'rawpcm!!';
+my $wav = $v{'out'} // '';
+if ($op eq 'capture' && length $wav) {
+	open(my $w, '>:raw', $wav) or die $!;
+	my $rate = 8000;
+	my $frame = 2;
+	my $n = length $pcm;
+	my $hdr = 'RIFF' . pack('V', 36 + $n) . 'WAVE' . 'fmt ' . pack('V', 16)
+		. pack('v v V V v v', 1, 1, $rate, $rate * $frame, $frame, 16)
+		. 'data' . pack('V', $n);
+	print {$w} $hdr . $pcm;
+	close $w;
+}
+my $status = $v{'status'} // '';
+if (length $status) {
+	open(my $s, '>:raw', $status) or die $!;
+	print {$s} '{"ok":1,"op":"' . $op . '"}';
+	close $s;
+}
+AM
+	close $am_fh;
+	chmod 0755, $am;
+	local $ENV{'JAWNOS_CHIRP_ANDROID'} = '1';
+	local $ENV{'JAWNOS_CHIRP_AM'} = $am;
+	local $ENV{'JAWNOS_CHIRP_DIR'} = "$dir/android";
+	my $phone_tools = subs::chirp_audio_tools();
+	is($phone_tools->{'record'}, 'android', 'Android uses the app for capture');
+	is($phone_tools->{'play'}, 'android', 'and for playback');
+	is(subs::chirp_capture_lead_ms(), 300,
+		'the Android capture lead keeps the 200 ms settling warmup inside the slot lead');
+	my $captured = subs::chirp_audio_capture(40, { rate => 8000 });
+	is($captured, 'rawpcm!!', 'the host reads the PCM out of the WAV the app wrote');
+	ok(subs::chirp_audio_play($captured, { rate => 8000 }), 'the host hands the app a WAV to play');
+	my $hdr = subs::_chirp_android_wav_header(8000, 1, length $captured);
+	is(length $hdr, 44, 'the host writes a 44-byte PCM WAV header');
+	my $round = subs::_chirp_android_wav_parse("$dir/android.wav");
+	ok(!defined $round, 'a missing WAV parses as nothing');
+}
+
+# --- a private place is what the presence payload leads with ----------------
+my $private_payload = subs::chirp_send_payload(1, { roles => subs::chirp_role_mask('phone') });
+is(subs::chirp_presence_rating($private_payload), 1, 'a private place leads its presence payload');
+is(subs::chirp_place_type(1), 'private', 'rating 1 names the private place');
+is(subs::chirp_place_type(2), 'public', 'rating 2 names the public place');
+is(subs::chirp_place_type(3), 'dangerous', 'rating 3 names the dangerous place');
+is(subs::chirp_place_type(0), '', 'no rating names no place');
+
 done_testing();

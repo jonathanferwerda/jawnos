@@ -957,5 +957,202 @@ sub ble_yield {
 		else { system($^X, $client, 'disconnect', '--all'); }
 	}, { name => 'ble yield' });
 }
+# The P2P map: this machine, the house devices, and the links the peer mesh
+# carries them over. Ultrasonic neighbours come from the chirp table (the place
+# a peer lent and the roles it offers), BLE devices from the JawnOS BLE listing,
+# and ESP-NOW is shown as the planned transport until boards carry it. A roster
+# machine with no mesh link yet still appears, because the map is the house's
+# devices first and its transports second.
+sub p2p_network_map {
+	my ($args) = @_;
+	$args ||= {};
+	my $now = $args->{'now_ms'};
+	$now = &subs::rightNow() unless defined $now && $now =~ /^\d+$/;
+	my $sig = $args->{'signatorial'};
+	$sig = eval { &subs::signatorial_designer() } || '' unless defined $sig && length $sig;
+	my $machines = ref $args->{'machines'} eq 'ARRAY' ? $args->{'machines'} : (eval { &subs::remote_machine_lister() } || []);
+	my $chirp = ref $args->{'chirp'} eq 'ARRAY' ? $args->{'chirp'} : (eval { &subs::chirp_neighbours(undef, $now) } || []);
+	my $ble = ref $args->{'ble'} eq 'ARRAY' ? $args->{'ble'} : (eval { &subs::ble_device_listing() } || []);
+
+	my $self_rating = $args->{'place_rating'};
+	unless (defined $self_rating && $self_rating =~ /^[123]$/) {
+		$self_rating = eval { &subs::visibility_site_rating() };
+		$self_rating = 2 unless defined $self_rating && $self_rating =~ /^[123]$/;
+	}
+	my $self_place = &subs::chirp_place_type($self_rating);
+	my $self_name = $args->{'self_name'};
+	$self_name = eval { &subs::machine_hostname() } || '' unless defined $self_name && length $self_name;
+	$self_name = ($config && $config->{'name'}) || 'JawnOS' unless defined $self_name && length $self_name;
+	my $self_kind = $args->{'self_kind'};
+	$self_kind = eval { &subs::device_setter() } || ($config && $config->{'device'}) || 'computer'
+		unless defined $self_kind && length $self_kind;
+	my @self_roles = eval { &subs::chirp_role_names(&subs::chirp_roles_this_machine()) };
+	my $self_origin = eval { &subs::chirp_short_id($sig) } || 0;
+	my $self = {
+		id          => 'self',
+		name        => $self_name,
+		signatorial => $sig,
+		origin      => $self_origin,
+		kind        => $self_kind,
+		place       => $self_place,
+		place_rating => $self_rating + 0,
+		roles       => \@self_roles,
+		online      => 1,
+	};
+
+	my %dev;
+	my @order;
+	my $ensure = sub {
+		my ($id, %base) = @_;
+		unless ($dev{$id}) {
+			$dev{$id} = {
+				id         => $id,
+				name       => $base{'name'} // $id,
+				kind       => $base{'kind'} // 'device',
+				signatorial => $base{'signatorial'} // '',
+				origin     => $base{'origin'} // 0,
+				place      => $base{'place'} // '',
+				online     => $base{'online'} ? 1 : 0,
+				roster     => $base{'roster'} ? 1 : 0,
+				transports => [],
+			};
+			push @order, $id;
+		}
+		return $dev{$id};
+	};
+
+	my (%by_origin, %by_host);
+	foreach my $rm (@{ (ref $machines eq 'ARRAY' ? $machines : []) }) {
+		next unless ref $rm eq 'HASH';
+		my $msig = $rm->{'signatorial'} // '';
+		next if length $msig && $msig eq $sig;
+		my $origin = length $msig ? (eval { &subs::chirp_short_id($msig) } || 0) : 0;
+		my $host = $rm->{'hostname'} || $rm->{'fqdn'} || $rm->{'ip'} || $msig || 'machine';
+		my $id = length $msig ? "machine:$msig" : 'machine:' . lc $host;
+		my $row = $ensure->($id,
+			name => $host,
+			kind => ($rm->{'device'} || 'computer'),
+			signatorial => $msig,
+			origin => $origin,
+			online => (($rm->{'connection'} || '') eq 'active' ? 1 : 0),
+			roster => 1,
+		);
+		$by_origin{$origin} = $row if $origin;
+		foreach my $key (qw(hostname fqdn ip)) {
+			next unless defined $rm->{$key} && length $rm->{$key};
+			$by_host{lc $rm->{$key}} = $row;
+		}
+	}
+
+	foreach my $n (@{ (ref $chirp eq 'ARRAY' ? $chirp : []) }) {
+		next unless ref $n eq 'HASH';
+		my $origin = $n->{'origin'};
+		next unless defined $origin && $origin =~ /^\d+$/ && $origin > 0;
+		my $row = $by_origin{$origin};
+		unless ($row) {
+			my $name = defined $n->{'name'} && length $n->{'name'} ? $n->{'name'} : sprintf('Chirp %04X', $origin);
+			$row = $ensure->("chirp:$origin",
+				name => $name, kind => 'device', origin => $origin,
+				online => 1, roster => 0);
+			$by_origin{$origin} = $row;
+		}
+		my $rating = $n->{'rating'} // 0;
+		my $place = defined $n->{'place'} && length $n->{'place'}
+			? $n->{'place'} : &subs::chirp_place_type($rating);
+		$row->{'place'} = $place if length $place;
+		my $relayed = $n->{'relayed'} ? 1 : 0;
+		my $near = (($n->{'direct_until'} // 0) > $now || (!$relayed && ($n->{'near'} // 0))) ? 1 : 0;
+		push @{$row->{'transports'}}, {
+			id           => 'ultrasonic',
+			state        => $near && !$relayed ? 'near' : ($relayed ? 'relayed' : 'heard'),
+			direct       => $near && !$relayed ? 1 : 0,
+			relayed      => $relayed,
+			quality      => $n->{'quality'} // 0,
+			roles        => $n->{'roles'} // 0,
+			role_names   => [ &subs::chirp_role_names($n->{'roles'} // 0) ],
+			device_state => &subs::chirp_state_name($n->{'state'} // 0),
+			slot         => $n->{'slot'} // 0,
+			heard_at     => $n->{'heard_at'} // 0,
+			until        => $n->{'until'} // 0,
+			place        => $place,
+		};
+		$row->{'online'} = 1 if $near;
+	}
+
+	foreach my $b (@{ (ref $ble eq 'ARRAY' ? $ble : []) }) {
+		next unless ref $b eq 'HASH';
+		my $bid = $b->{'id'} || $b->{'address'} || '';
+		next unless length $bid;
+		my $host = $b->{'hostname'} || '';
+		my $row = length $host ? $by_host{lc $host} : undef;
+		unless ($row) {
+			my $name = $b->{'name'} || $host || $bid;
+			$row = $ensure->("ble:$bid",
+				name => $name, kind => 'device', online => 1, roster => 0);
+		}
+		push @{$row->{'transports'}}, {
+			id      => 'ble',
+			state   => 'seen',
+			address => $bid,
+			seen    => $b->{'seen_display'} // '',
+			seen_at => $b->{'ble_seen'} // 0,
+		};
+		$row->{'online'} = 1;
+	}
+
+	my @devices;
+	my %counts = (ultrasonic => 0, ble => 0);
+	foreach my $id (@order) {
+		my $d = $dev{$id};
+		my %seen_id;
+		$d->{'transports'} = [ grep { !$seen_id{$_->{'id'}}++ } @{$d->{'transports'}} ];
+		foreach my $t (@{$d->{'transports'}}) {
+			$counts{$t->{'id'}}++ if exists $counts{$t->{'id'}};
+		}
+		push @devices, $d;
+	}
+	@devices = sort {
+		my $an = (grep { $_->{'id'} eq 'ultrasonic' } @{$a->{'transports'}}) ? 1 : 0;
+		my $bn = (grep { $_->{'id'} eq 'ultrasonic' } @{$b->{'transports'}}) ? 1 : 0;
+		$bn <=> $an
+			|| ($b->{'online'} // 0) <=> ($a->{'online'} // 0)
+			|| lc($a->{'name'} // '') cmp lc($b->{'name'} // '')
+	} @devices;
+
+	my @links;
+	foreach my $d (@devices) {
+		foreach my $t (@{$d->{'transports'}}) {
+			push @links, {
+				from => 'self', to => $d->{'id'}, transport => $t->{'id'}, state => $t->{'state'},
+				direct => $t->{'direct'} // 0, relayed => $t->{'relayed'} // 0,
+			};
+		}
+	}
+
+	my $mesh_on = $args->{'ultrasonic_state'};
+	unless (defined $mesh_on && length $mesh_on) {
+		my $setting = eval { &subs::chirp_setting_on('chirp_mesh') };
+		$mesh_on = (defined $setting ? $setting : 1) ? 'on' : 'off';
+	}
+	my $ble_on = $args->{'ble_state'};
+	unless (defined $ble_on && length $ble_on) {
+		my $enabled = eval { &subs::ble_bridge_enabled() };
+		$ble_on = (defined $enabled ? $enabled : 1) ? 'on' : 'off';
+	}
+	my $espnow_state = $args->{'espnow_state'} // 'planned';
+
+	return {
+		ok           => 1,
+		generated_at => $now,
+		self         => $self,
+		transports   => [
+			{ id => 'ultrasonic', state => $mesh_on, peers => $counts{'ultrasonic'} },
+			{ id => 'espnow', state => $espnow_state, peers => 0 },
+			{ id => 'ble', state => $ble_on, peers => $counts{'ble'} },
+		],
+		devices => \@devices,
+		links   => \@links,
+	};
+}
 
 1;

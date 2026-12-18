@@ -727,6 +727,16 @@ sub chirp_presence_rating {
 	return ($rating >= 1 && $rating <= 3) ? $rating : 0;
 }
 
+# The site type a presence rating names. A frame carries the rating byte (the
+# same 1/2/3 the start menu uses), and every reader names it the same way.
+sub chirp_place_type {
+	my ($rating) = @_;
+	return '' unless defined $rating && $rating =~ /^[123]$/;
+	return 'private' if $rating == 1;
+	return 'dangerous' if $rating == 3;
+	return 'public';
+}
+
 sub chirp_lease_from_frame {
 	my ($frame, $now_ms, $ttl_ms) = @_;
 	return undef unless ref $frame eq 'HASH';
@@ -807,10 +817,11 @@ sub chirp_neighbour_from_frame {
 	return undef unless &chirp_frame_verify($args->{'key'}, $frame);
 	my $payload = $frame->{'payload'} // '';
 	my $type = $frame->{'type'} // 0;
-	my ($roles, $state, $lease_slots) = (0, 0, 0);
+	my ($roles, $state, $lease_slots, $rating) = (0, 0, 0, 0);
 	if ($type == ($CHIRP_TYPE{'presence'} // 0)) {
 		my $hello = &chirp_presence_hello($payload);
 		($roles, $state) = @{$hello}{qw(roles state)} if $hello;
+		$rating = &chirp_presence_rating($payload);
 	}
 	elsif ($type == ($CHIRP_TYPE{'hello'} // 0)) {
 		my $hello = &chirp_hello_read($payload);
@@ -835,6 +846,8 @@ sub chirp_neighbour_from_frame {
 		name         => $args->{'name'} // '',
 		roles        => $roles,
 		state        => $state,
+		rating       => $rating,
+		place        => &chirp_place_type($rating),
 		slot         => $frame->{'slot'} // 0,
 		heard_at     => $now_ms,
 		until        => $now_ms + $lease_ms,

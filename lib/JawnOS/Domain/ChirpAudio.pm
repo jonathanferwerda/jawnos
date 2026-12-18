@@ -23,6 +23,8 @@ use utf8;
 use IO::Select ();
 use Time::HiRes ();
 use File::Spec ();
+use File::Path qw(make_path);
+use Mojo::JSON qw(decode_json);
 
 our $CHIRP_AUDIO_RATE = 48000;
 our $CHIRP_AUDIO_STREAM = 'jawn-chirp';
@@ -37,6 +39,15 @@ our $CHIRP_SCAN_STEP_MS = 4;
 our $CHIRP_SEND_PERIOD = 4;    # eight seconds: a fifteen second lease survives one lost burst
 our $CHIRP_DISCOVER_SLOTS = 60;    # a four-slot listening pass every two minutes
 our $CHIRP_FIRST_LOOK_SLOTS = 8;    # before any peer is known, a look every sixteen seconds
+# The Android app's JawnChirpService records and plays 48 kHz PCM on the built-in
+# microphone and speaker. A phone has no PulseAudio, so the host hands it WAV
+# files and a JSON status through JAWN_CHIRP; the service discards 200 ms of ADC
+# settling before the take, so the listener wakes that much earlier to keep the
+# slot window aligned.
+our $CHIRP_SEND_LEAD_MS = 60;
+our $CHIRP_ANDROID_WARMUP_MS = 200;
+our $CHIRP_ANDROID_TIMEOUT_MS = 6000;
+our $CHIRP_ANDROID_SEQ = 0;
 
 our $CHIRP_SEQ = 0;
 our %chirp_logged;
@@ -56,10 +67,186 @@ sub chirp_audio_tools {
 	require JawnOS::Platform::Audio;
 	my $record = JawnOS::Platform::Audio::which('parec');
 	my $play   = JawnOS::Platform::Audio::which('pacat');
-	return {
+	my %tools = (
 		record => (defined $record && length $record ? $record : undef),
 		play   => (defined $play   && length $play   ? $play   : undef),
-	};
+	);
+	my $force_android = $ENV{'JAWNOS_CHIRP_ANDROID'} && $ENV{'JAWNOS_CHIRP_ANDROID'} =~ /^(?:1|on|yes|true)$/i;
+	if (&chirp_android_active() && ($force_android || !$tools{'record'} || !$tools{'play'})) {
+		$tools{'android'} = 1;
+		$tools{'record'} = 'android' if $force_android || !$tools{'record'};
+		$tools{'play'} = 'android' if $force_android || !$tools{'play'};
+	}
+	return \%tools;
+}
+
+# The phone's own audio edge. Android has no PulseAudio, so the host drives
+# JawnChirpService through the app's exported receiver and reads a status file;
+# the service reads and writes 48 kHz mono WAV. Only an Android app install has
+# both /system/bin/am and its data directory; JAWNOS_CHIRP_ANDROID/AM/DIR exist
+# for the tests and an unusual install.
+sub chirp_android_am_path {
+	my $env = $ENV{'JAWNOS_CHIRP_AM'};
+	return $env if defined $env && length $env;
+	return '/system/bin/am';
+}
+
+sub chirp_android_active {
+	my $flag = $ENV{'JAWNOS_CHIRP_ANDROID'};
+	return 1 if defined $flag && $flag =~ /^(?:1|on|yes|true)$/i;
+	return 0 if defined $flag && $flag =~ /^(?:0|off|no|false)$/i;
+	return 0 unless -x '/system/bin/am';
+	my $pkg = eval { &subs::app_package() } || '';
+	return 0 unless length $pkg;
+	return (-d "/data/data/$pkg") ? 1 : 0;
+}
+
+sub chirp_android_dir {
+	my $env = $ENV{'JAWNOS_CHIRP_DIR'};
+	return $env if defined $env && length $env;
+	my $home = eval { &subs::home('~/.president') } || '';
+	$home = ($ENV{'HOME'} // '') . '/.president' unless length $home;
+	return length $home ? "$home/chirp" : '';
+}
+
+sub _chirp_android_broadcast {
+	my ($op, $extras) = @_;
+	my $am = &chirp_android_am_path();
+	return 0 unless defined $am && length $am;
+	my $action = eval { &subs::app_action('JAWN_CHIRP') } || 'com.jawnos.app.JAWN_CHIRP';
+	my $component = eval { &subs::app_component('JawnWakeReceiver') } || 'com.jawnos/.app.JawnWakeReceiver';
+	my @argv = ($am, 'broadcast', '-a', $action, '-n', $component, '--es', 'op', $op);
+	push @argv, @{ (ref $extras eq 'ARRAY' ? $extras : []) };
+	my $pid = fork();
+	return 0 unless defined $pid;
+	if (!$pid) {
+		open(STDOUT, '>', File::Spec->devnull());
+		open(STDERR, '>&', \*STDOUT);
+		exec { $argv[0] } @argv;
+		exit 127;
+	}
+	waitpid($pid, 0);
+	return ($? >> 8) == 0 ? 1 : 0;
+}
+
+sub _chirp_android_wait_status {
+	my ($path, $timeout_ms) = @_;
+	$timeout_ms = $CHIRP_ANDROID_TIMEOUT_MS unless defined $timeout_ms && $timeout_ms =~ /^\d+$/;
+	my $deadline = Time::HiRes::time() + ($timeout_ms / 1000);
+	while (Time::HiRes::time() < $deadline) {
+		if (-f $path) {
+			open(my $fh, '<:raw', $path) or do { Time::HiRes::sleep(0.02); next; };
+			local $/;
+			my $json = <$fh>;
+			close $fh;
+			if (defined $json && length $json) {
+				my $status = eval { decode_json($json) };
+				return $status if ref $status eq 'HASH';
+			}
+		}
+		Time::HiRes::sleep(0.02);
+	}
+	return undef;
+}
+
+sub _chirp_android_wav_parse {
+	my ($path) = @_;
+	return undef unless defined $path && length $path && -f $path;
+	open(my $fh, '<:raw', $path) or return undef;
+	local $/;
+	my $bytes = <$fh>;
+	close $fh;
+	return undef unless defined $bytes && length($bytes) >= 44;
+	return undef unless substr($bytes, 0, 4) eq 'RIFF' && substr($bytes, 8, 4) eq 'WAVE';
+	my ($rate, $channels, $bits, $data) = (0, 0, 0, undef);
+	my $at = 12;
+	while ($at + 8 <= length $bytes) {
+		my $id = substr($bytes, $at, 4);
+		my $size = unpack('V', substr($bytes, $at + 4, 4));
+		my $body = $at + 8;
+		last if $body > length $bytes;
+		if ($id eq 'fmt ' && $size >= 16 && $body + 16 <= length $bytes) {
+			my ($tag, $ch, $sr, $byte_rate, $align, $b) = unpack('v v V V v v', substr($bytes, $body, 16));
+			return undef unless $tag == 1;
+			($channels, $rate, $bits) = ($ch, $sr, $b);
+		}
+		elsif ($id eq 'data') {
+			$size = length($bytes) - $body if $body + $size > length $bytes;
+			$data = substr($bytes, $body, $size);
+			last;
+		}
+		$at = $body + $size + ($size & 1);
+	}
+	return undef unless defined $data && length $data && $rate > 0 && $channels > 0 && $bits == 16;
+	return { pcm => $data, rate => $rate, channels => $channels, bits => $bits };
+}
+
+sub _chirp_android_wav_header {
+	my ($rate, $channels, $data_bytes) = @_;
+	$rate = $CHIRP_AUDIO_RATE unless defined $rate && $rate =~ /^\d+$/ && $rate > 0;
+	$channels = 1 unless defined $channels && $channels =~ /^\d+$/ && $channels > 0;
+	$data_bytes = 0 unless defined $data_bytes && $data_bytes =~ /^\d+$/;
+	my $frame = $channels * 2;
+	return 'RIFF' . pack('V', 36 + $data_bytes) . 'WAVE'
+		. 'fmt ' . pack('V', 16) . pack('v v V V v v', 1, $channels, $rate, $rate * $frame, $frame, 16)
+		. 'data' . pack('V', $data_bytes);
+}
+
+sub _chirp_android_temp {
+	my ($op) = @_;
+	my $dir = &chirp_android_dir();
+	return (undef, undef) unless length $dir;
+	eval { make_path($dir) } unless -d $dir;
+	my $base = 'chirp_' . ($op // 'x') . '_' . $$ . '_' . (++$CHIRP_ANDROID_SEQ);
+	my $wav = "$dir/$base.wav";
+	my $status = "$dir/$base.json";
+	unlink $wav, $status;
+	return ($wav, $status);
+}
+
+sub _chirp_android_capture {
+	my ($ms, $rate, $args) = @_;
+	$args ||= {};
+	my ($wav, $status) = &_chirp_android_temp('capture');
+	return undef unless defined $wav;
+	my $seconds = sprintf('%.3f', $ms / 1000);
+	my $sent = &_chirp_android_broadcast('capture', [
+		'--es', 'out', $wav,
+		'--es', 'status', $status,
+		'--ed', 'seconds', $seconds,
+	]);
+	unless ($sent) { unlink $wav, $status; return undef; }
+	my $answer = &_chirp_android_wait_status($status, $ms + 5000);
+	unlink $status;
+	unless (ref $answer eq 'HASH' && ($answer->{'ok'} // 0)) {
+		unlink $wav;
+		return undef;
+	}
+	my $parsed = &_chirp_android_wav_parse($wav);
+	unlink $wav;
+	return undef unless $parsed;
+	return $parsed->{'pcm'};
+}
+
+sub _chirp_android_play {
+	my ($pcm, $rate, $args) = @_;
+	$args ||= {};
+	my ($wav, $status) = &_chirp_android_temp('play');
+	return 0 unless defined $wav;
+	my $bytes = &_chirp_android_wav_header($rate, 1, length $pcm) . $pcm;
+	open(my $fh, '>:raw', $wav) or return 0;
+	my $ok = print {$fh} $bytes;
+	close $fh;
+	unless ($ok) { unlink $wav; return 0; }
+	my $sent = &_chirp_android_broadcast('play', [
+		'--es', 'in', $wav,
+		'--es', 'status', $status,
+	]);
+	unless ($sent) { unlink $wav, $status; return 0; }
+	my $timeout = int(length($pcm) / ($rate * 2) * 1000) + 4000;
+	my $answer = &_chirp_android_wait_status($status, $timeout);
+	unlink $wav, $status;
+	return (ref $answer eq 'HASH' && ($answer->{'ok'} // 0)) ? 1 : 0;
 }
 
 # The argv for one capture or one playback. Kept separate from the fork so a test
@@ -173,6 +360,7 @@ sub chirp_audio_capture {
 	my $tool = $args->{'record'};
 	$tool = &chirp_audio_tools()->{'record'} unless defined $tool && length $tool;
 	return undef unless defined $tool && length $tool;
+	return &_chirp_android_capture($ms, $rate, $args) if $tool eq 'android';
 	my @argv = &chirp_audio_argv('capture', $tool, $rate, $args->{'device'});
 	pipe(my $out, my $in) or return undef;
 	my $pid = fork();
@@ -206,6 +394,7 @@ sub chirp_audio_play {
 	my $tool = $args->{'play'};
 	$tool = &chirp_audio_tools()->{'play'} unless defined $tool && length $tool;
 	return 0 unless defined $tool && length $tool;
+	return &_chirp_android_play($pcm, $rate, $args) if $tool eq 'android';
 	my @argv = &chirp_audio_argv('playback', $tool, $rate, $args->{'device'});
 	pipe(my $reader, my $writer) or return 0;
 	my $pid = fork();
@@ -420,6 +609,16 @@ sub chirp_ack_send {
 	return &chirp_audio_play(&chirp_transport_pcm($bytes, $profile), { %{$args}, rate => $profile->{'rate'} });
 }
 
+# The lead-in before a slot boundary. The Android service discards 200 ms of
+# settling before it writes PCM, so the host wakes that much earlier and the
+# recorded window still begins at the slot's lead.
+sub chirp_capture_lead_ms {
+	my $lead = $CHIRP_CAPTURE_LEAD_MS;
+	my $tools = eval { &chirp_audio_tools() } || {};
+	$lead += $CHIRP_ANDROID_WARMUP_MS if ($tools->{'record'} // '') eq 'android';
+	return $lead;
+}
+
 # One slot of listening: wait for the window, capture across it, scan, then route
 # what came back. The slot is the boundary the capture is aimed at, so a frame
 # sent at its start is fresh even though the capture ends a little after it.
@@ -428,7 +627,7 @@ sub chirp_capture_slot {
 	$args ||= {};
 	my $profile = &chirp_transport_profile($args->{'profile'});
 	my $slot = $args->{'slot'};
-	$slot = &chirp_slot(&chirp_house_now() + $CHIRP_CAPTURE_LEAD_MS)
+	$slot = &chirp_slot(&chirp_house_now() + &chirp_capture_lead_ms())
 		unless defined $slot && $slot =~ /^\d+$/;
 	my $ms = $CHIRP_CAPTURE_LEAD_MS + &chirp_slot_ms() + $CHIRP_CAPTURE_TAIL_MS;
 	my $pcm;
@@ -525,8 +724,8 @@ sub chirp_announce {
 	my $last = $chirp_logged{$sender} || 0;
 	return if $last && $now - $last < 60;
 	$chirp_logged{$sender} = $now;
-	my $place = !$rating ? 'hello'
-		: $rating == 1 ? 'private' : $rating == 3 ? 'dangerous' : 'public';
+	my $place = !$rating ? 'hello' : &chirp_place_type($rating);
+	$place = 'hello' unless length $place;
 	my $names = join(',', &chirp_role_names($roles));
 	$names = 'member' unless length $names;
 	my $near = ($neighbour->{'direct_until'} // 0) > ($neighbour->{'heard_at'} // 0)
@@ -541,7 +740,7 @@ sub chirp_announce {
 # the wall clock that chirp_house_now reads.
 sub chirp_wait_slot {
 	my ($lead_ms, $broker) = @_;
-	$lead_ms = $CHIRP_CAPTURE_LEAD_MS unless defined $lead_ms && $lead_ms =~ /^\d+$/;
+	$lead_ms = &chirp_capture_lead_ms() unless defined $lead_ms && $lead_ms =~ /^\d+$/;
 	my $now = &chirp_house_now();
 	my $slot_ms = &chirp_slot_ms();
 	my $next = (int($now / $slot_ms) + 1) * $slot_ms;
@@ -620,7 +819,7 @@ sub chirp_listen_loop {
 		$busy_logged = 0;
 		$broker = eval { &chirp_audio_broker_open({}) } unless ref $broker eq 'HASH';
 		&chirp_wait_slot(undef, $broker);
-		my $slot = &chirp_slot(&chirp_house_now() + $CHIRP_CAPTURE_LEAD_MS);
+		my $slot = &chirp_slot(&chirp_house_now() + &chirp_capture_lead_ms());
 		# This machine speaks in its own slot; hearing itself would mask the
 		# neighbour it is beside, so the capture yields to the beacon there.
 		next if &chirp_send_slot($slot, $phase, $CHIRP_SEND_PERIOD);
@@ -652,6 +851,14 @@ sub chirp_listen_loop {
 	}
 }
 
+# How early the beacon opens the speaker: a desktop player and the phone's
+# foreground service both take a moment to start, and the listener scans from
+# the slot's lead. Starting just before the boundary puts the burst where the
+# listener looks instead of anywhere in the two-second slot.
+sub chirp_send_lead_ms {
+	return $CHIRP_SEND_LEAD_MS;
+}
+
 # The beacon job: speak this machine's place once every period, in the slot its
 # routing id owns. It never captures, so it cannot hear and repeat itself.
 sub chirp_beacon_loop {
@@ -672,7 +879,6 @@ sub chirp_beacon_loop {
 	my $name = &signatorial_designer();
 	my $phase = &chirp_send_phase($name, $CHIRP_SEND_PERIOD);
 	my $origin = &chirp_short_id($name);
-	my $sent;
 	my $busy_logged = 0;
 	my $next_setting = time() + 60;
 	while (1) {
@@ -681,34 +887,53 @@ sub chirp_beacon_loop {
 			$next_setting = time() + 60;
 			return unless &chirp_setting_on('chirp_mesh') && &chirp_setting_on('chirp_send');
 		}
-		my $slot = &chirp_slot(&chirp_house_now());
-		if (!defined $sent || $sent != $slot) {
-			if (&chirp_send_slot($slot, $phase, $CHIRP_SEND_PERIOD)) {
-				$sent = $slot;
-				if (&chirp_audio_busy('output')) {
-					unless ($busy_logged++) {
-						eval { &subs::log_writer('chirp: the speaker is in use; this slot was skipped') };
-					}
-				}
-				else {
-					$busy_logged = 0;
-					# The outbox has priority in this machine's own slot: one message
-					# frame replaces the presence, and the presence resumes as soon as
-					# nothing is pending. A message waiting for its retry slot or for an
-					# ack still leaves the presence to keep the place lease alive.
-					my $step = eval { &chirp_message_step($slot, {
-						key     => $key,
-						origin  => $origin,
-						audio   => 1,
-						play    => 1,
-					}) };
-					unless (ref $step eq 'HASH' && $step->{'sent'}) {
-						eval { &chirp_presence_send({ slot => $slot }) };
-					}
-				}
-			}
+		my $now_ms = &chirp_house_now();
+		my $now_wall = Time::HiRes::time();
+		my $slot_ms = &chirp_slot_ms();
+		my $cur = &chirp_slot($now_ms);
+		my $next = $cur + 1;
+		my $guard = 0;
+		while (!&chirp_send_slot($next, $phase, $CHIRP_SEND_PERIOD) && $guard++ < 512) {
+			$next++;
 		}
-		select(undef, undef, undef, 0.4);
+		my $start_ms = &chirp_slot_start_ms($next, $now_ms + $slot_ms);
+		# House time may carry a learned skew; measure the wait from the same
+		# clock it names, then wait on the wall clock that ticks at the same rate.
+		my $start_wall = $now_wall + (($start_ms - $now_ms) / 1000);
+		my $wake_wall = $start_wall - (&chirp_send_lead_ms() / 1000);
+		while (1) {
+			&subs::subprocessor_heartbeat();
+			if (time() >= $next_setting) {
+				$next_setting = time() + 60;
+				return unless &chirp_setting_on('chirp_mesh') && &chirp_setting_on('chirp_send');
+			}
+			my $left = $wake_wall - Time::HiRes::time();
+			last if $left <= 0;
+			select(undef, undef, undef, $left > 0.5 ? 0.5 : $left);
+		}
+		my $slot = $next & 0xFFFF;
+		if (&chirp_audio_busy('output')) {
+			unless ($busy_logged++) {
+				eval { &subs::log_writer('chirp: the speaker is in use; this slot was skipped') };
+			}
+			my $after = ($start_wall + 0.25) - Time::HiRes::time();
+			select(undef, undef, undef, $after > 0.5 ? 0.5 : ($after > 0 ? $after : 0.1));
+			next;
+		}
+		$busy_logged = 0;
+		# The outbox has priority in this machine's own slot: one message
+		# frame replaces the presence, and the presence resumes as soon as
+		# nothing is pending. A message waiting for its retry slot or for an
+		# ack still leaves the presence to keep the place lease alive.
+		my $step = eval { &chirp_message_step($slot, {
+			key     => $key,
+			origin  => $origin,
+			audio   => 1,
+			play    => 1,
+		}) };
+		unless (ref $step eq 'HASH' && $step->{'sent'}) {
+			eval { &chirp_presence_send({ slot => $slot }) };
+		}
 	}
 }
 
@@ -787,6 +1012,7 @@ sub chirp_audio_broker_open {
 	my $tool = $args->{'record'};
 	$tool = &chirp_audio_tools()->{'record'} unless defined $tool && length $tool;
 	return undef unless defined $tool && length $tool;
+	return undef if $tool eq 'android';
 	my $device = exists $args->{'device'} ? $args->{'device'} : &chirp_audio_device($args);
 	my @argv = &chirp_audio_argv('capture', $tool, $rate, $device);
 	pipe(my $out, my $in) or return undef;

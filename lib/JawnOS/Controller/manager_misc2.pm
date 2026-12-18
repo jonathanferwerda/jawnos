@@ -247,6 +247,14 @@ sub action_7846 {
 	$c->render(json => { beats => \%beats });
 }
 
+# GET /manager/network/p2p
+sub action_7847 {
+	my $c = shift;
+	my $map = eval { &subs::p2p_network_map() };
+	$map = { ok => 0, error => 'The P2P map could not be read.' } unless ref $map eq 'HASH';
+	$c->render(json => $map);
+}
+
 # GET /manager/network/bluetooth/status
 sub action_7849 {
 	my $c = shift;

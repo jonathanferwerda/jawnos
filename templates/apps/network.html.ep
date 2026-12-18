@@ -20,6 +20,22 @@
 	.network_tab { font:inherit; font-size:12px; padding:6px 12px; cursor:var(--jawnos-cursor-pointer, pointer); color:inherit; border:1px solid transparent; border-bottom:0; border-radius:calc(var(--jawnos-corner, 12px) * .4) calc(var(--jawnos-corner, 12px) * .4) 0 0; background:transparent; opacity:.7; }
 	.network_tab:hover { background:var(--panel); opacity:1; }
 	.network_tab.is-active { background:var(--panel); border-color:var(--line); opacity:1; font-weight:700; }
+	.network_p2p_legend { display:flex; flex-wrap:wrap; gap:8px; margin:0 0 8px; }
+	.network_p2p_legend_item { display:inline-flex; align-items:center; gap:5px; border:1px solid var(--line); border-radius:999px; padding:2px 9px; font-size:11px; background:var(--panel-2, var(--panel)); }
+	.network_p2p_legend_item[data-state="off"], .network_p2p_legend_item[data-state="planned"] { opacity:.6; }
+	.network_p2p_swatch { width:18px; height:0; border-top:3px solid currentColor; display:inline-block; }
+	.network_p2p_swatch[data-transport="ultrasonic"] { color:#2f8f6d; }
+	.network_p2p_swatch[data-transport="ultrasonic"][data-state="relayed"], .network_p2p_swatch[data-transport="ultrasonic"][data-state="heard"] { border-top-style:dashed; color:#c58b00; }
+	.network_p2p_swatch[data-transport="ble"] { color:#3b82f6; border-top-style:dotted; }
+	.network_p2p_swatch[data-transport="espnow"] { color:#a33; border-top-style:dashed; }
+	.network_p2p_map { position:relative; width:100%; min-height:280px; border:1px solid var(--line); border-radius:calc(var(--jawnos-corner, 12px) * .45); background:var(--panel); overflow:hidden; }
+	.network_p2p_map svg { display:block; width:100%; height:auto; max-height:420px; }
+	.network_p2p_map_empty { padding:28px 12px; text-align:center; opacity:.6; font-size:12px; }
+	.network_p2p_devices { display:flex; flex-direction:column; gap:6px; margin-top:8px; max-height:240px; overflow-y:auto; }
+	.network_p2p_device { display:flex; align-items:center; gap:8px; flex-wrap:wrap; border:1px solid var(--line); border-radius:calc(var(--jawnos-corner, 12px) * .4); padding:6px 9px; background:var(--panel); }
+	.network_p2p_device_name { font-weight:700; }
+	.network_p2p_node_label { font-size:11px; fill:var(--ink); }
+	.network_p2p_node_sub { font-size:9px; fill:var(--ink); opacity:.65; }
 	.network_tab_panel { display:flex; flex-direction:column; gap:10px; min-width:0; }
 	.network_tab_panel[hidden] { display:none !important; }
 	.network_section { border:1px solid var(--line); border-radius:calc(var(--jawnos-corner, 12px) * .55); background:var(--panel); padding:0; overflow:hidden; }
@@ -126,6 +142,7 @@
 
 	<div class="network_tabs" role="tablist">
 		<button type="button" class="network_tab is-active" id="network_tab_network" data-network-tab="network" role="tab" aria-selected="true"><%= $t->('network') %></button>
+		<button type="button" class="network_tab" id="network_tab_p2p" data-network-tab="p2p" role="tab" aria-selected="false"><%= &subs::ui('P2P') %></button>
 		<button type="button" class="network_tab" id="network_tab_bluetooth" data-network-tab="bluetooth" role="tab" aria-selected="false"><%= &subs::ui('Bluetooth') %></button>
 		<button type="button" class="network_tab" id="network_tab_remote" data-network-tab="remote" role="tab" aria-selected="false"><%= &subs::ui('Remote Machines') %></button>
 		<button type="button" class="network_tab" id="network_tab_controller" data-network-tab="controller" role="tab" aria-selected="false"><%= &subs::ui('Controller') %></button>
@@ -288,6 +305,24 @@
 					<button type="button" id="network_android_vpn_settings" class="network_button" data-label="<%= $t->('network.vpn_settings') %>"><%= $t->('network.vpn_settings') %></button>
 				</div>
 				<div id="network_android_networks" class="network_android_list"></div>
+			</div>
+		</section>
+	</div>
+
+	<div class="network_tab_panel" id="network_panel_p2p" data-network-panel="p2p" hidden>
+		<section class="network_section" id="network_p2p_section">
+			<div class="network_section_head">
+				<h3><%= &subs::ui('P2P network') %></h3>
+				<span id="network_p2p_status" class="network_status"></span>
+				<button type="button" id="network_p2p_refresh" class="network_button"><%= $t->('network.refresh') %></button>
+			</div>
+			<div class="network_section_body">
+				<div id="network_p2p_legend" class="network_p2p_legend"></div>
+				<div id="network_p2p_map" class="network_p2p_map">
+					<div class="network_p2p_map_empty"><%= &subs::ui('Open the P2P tab to map the peer mesh.') %></div>
+				</div>
+				<div id="network_p2p_devices" class="network_p2p_devices"></div>
+				<p class="network_dev_note"><%= &subs::ui('The map shows this machine at the centre and every house device around it. Ultrasonic chirps are solid green when the peer is beside you and dashed amber when relayed; Bluetooth devices are dotted blue; ESP-NOW is shown as planned until a board carries it.') %></p>
 			</div>
 		</section>
 	</div>

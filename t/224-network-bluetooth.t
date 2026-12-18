@@ -382,7 +382,8 @@ like($template, qr/data-connected=/, 'the app template carries the Connected lab
 	no warnings 'once';
 	require "$root/perl/help.pl";
 	my $body = join(' ', @{ $help::topic{'network'}->{'body'} });
-	like($body, qr/four tabs/, 'the topic names the tabs');
+	like($body, qr/five tabs/, 'the topic names the tabs');
+	like($body, qr/P2P/, 'the topic explains the P2P tab');
 	like($body, qr/Controller/, 'the topic explains the Controller tab');
 	like($body, qr/Bluetooth/, 'the topic explains Bluetooth');
 	like($body, qr/Remote Machines/, 'the topic explains Remote Machines');

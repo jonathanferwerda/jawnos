@@ -96,6 +96,20 @@ broker for the pause. The trade: while `chirp_mesh` is on the capture stays open
 so the indicator is steady rather than absent; turning `chirp_mesh` off holds no
 device.
 
+**The chirp carries the place type.** A presence frame's first byte is the
+sender's place rating: 1 private, 2 public, 3 dangerous. The beacon derives it
+from `visibility_site_rating()` (so a phone holding a GPS place inside the
+house's private plate sends 1), the listener writes it as a local place lease,
+and `chirp_place_apply` lends that private or dangerous place to a machine that
+only had a lost/public reading - a dotted border marks the chirp place. On
+Android the host has no PulseAudio: `chirp_audio_tools()` hands capture and
+playback to the app's `JawnChirpService` over `JAWN_CHIRP` WAV files and a JSON
+status, and the listener wakes 200 ms early for the service's ADC settling
+warmup so the slot window still lands where the peer scans. The Network app's
+P2P tab maps this mesh: devices around this machine with solid green ultrasonic
+links when nearby, dashed amber when relayed, dotted blue for BLE sightings,
+and ESP-NOW shown as planned.
+
 ## T-Deck parity
 
 The deck's spoken checklist is kept in `docs/voice-wake-words.md` ("T-Deck parity").

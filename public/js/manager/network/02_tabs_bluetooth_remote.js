@@ -6,7 +6,7 @@
 var network_tab_storage = 'network_tab';
 
 function networkTabValid(tab) {
-	return tab === 'network' || tab === 'bluetooth' || tab === 'remote' || tab === 'controller';
+	return tab === 'network' || tab === 'p2p' || tab === 'bluetooth' || tab === 'remote' || tab === 'controller';
 }
 
 function networkTabShow(tab, remember) {
@@ -22,6 +22,7 @@ function networkTabShow(tab, remember) {
 	if (remember) {
 		try { localStorage.setItem(network_tab_storage, tab); } catch (error) { /* private mode */ }
 	}
+	if (tab === 'p2p') { networkP2PRefresh(); }
 	if (tab === 'bluetooth') { networkBluetoothRefresh(); }
 	// The Controller's anchor detail is fed by the heartbeat. Paint the saved
 	// picture first, then keep it live while the tab is open; the global beat is
