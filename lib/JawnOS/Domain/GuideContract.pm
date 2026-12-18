@@ -36,6 +36,11 @@ use utf8;
 our @GUIDE_CONTRACT_VERBS = qw(answer ask search read act plan create update delete undo promote discard stop generate alias unalias);
 our $GUIDE_CONTRACT_CANDIDATE_MAX = 6;
 our $GUIDE_CONTRACT_CACHE_MAX = 32;
+# The evidence row's path. Every reader that builds a prompt, a lesson, an audit
+# metric or a replay corpus skips this path; it is written for measurement only
+# and is never the answer the person saw.
+our $GUIDE_SEMANTIC_SHADOW_PATH = 'semantic_shadow';
+our $GUIDE_SEMANTIC_SHADOW_SETTING = 'guide_semantic_shadow';
 
 # The candidate sources count in different units: the lexical matcher is a
 # word-overlap sum (tens), the semantic index a cosine (0-1), and the learned
@@ -321,6 +326,133 @@ sub guide_contract_candidates {
 		delete $GUIDE_CONTRACT_CACHE{$old};
 	}
 	return $result;
+}
+
+# The top contract candidate that is a runnable read: an action document with an
+# app and a do, a catalogue entry whose kind is read, and no required slot. This
+# is the selector the shadow and the replay measure share; it never executes
+# anything. A write-shaped question is not a read shape, so it returns nothing.
+sub guide_semantic_shadow_candidate {
+	my ($text, $opts) = @_;
+	$opts = {} unless ref $opts eq 'HASH';
+	$text = '' unless defined $text && !ref $text;
+	$text =~ s/^\s+|\s+$//g;
+	return { ok => 0, skipped => 'empty' } unless length $text;
+	return { ok => 0, skipped => 'write_intent' } if eval { &_guide_write_intent($text) };
+	return { ok => 0, skipped => 'no_catalogue' } unless defined &help::app_action_find;
+	my $route = eval { &guide_contract_candidates($text, { memory => 0, limit => 3 }) };
+	return { ok => 0, skipped => 'no_candidates' } unless ref $route eq 'HASH' && $route->{'ok'};
+	foreach my $c ( @{ $route->{'candidates'} || [] } ) {
+		next unless ref $c eq 'HASH';
+		next unless ($c->{'kind'} // '') eq 'action';
+		my $app = defined $c->{'app'} && !ref $c->{'app'} ? "$c->{'app'}" : '';
+		my $do = defined $c->{'do'} && !ref $c->{'do'} ? "$c->{'do'}" : '';
+		next unless length $app && length $do;
+		# A write action is never a shadow, even when the semantic row called it
+		# read; the catalogue is the executor's own vocabulary and wins.
+		next if ($c->{'action_kind'} // '') eq 'write';
+		my $entry = eval { &help::app_action_find(&subs::unformat_name($app), lc $do) };
+		$entry = eval { &help::app_action_find($app, lc $do) } unless ref $entry eq 'HASH';
+		next unless ref $entry eq 'HASH';
+		next unless ($entry->{'kind'} // 'read') eq 'read';
+		next if ref $entry->{'required'} eq 'HASH' && keys %{ $entry->{'required'} };
+		return {
+			ok => 1, app => $entry->{'app'}, do => $entry->{'do'},
+			score => 0 + ($c->{'score'} // 0), entry => $entry,
+		};
+	}
+	return { ok => 0, skipped => 'no_read_action' };
+}
+
+# The evidence-only read shadow. It runs after (or alongside) a Guide or voice
+# turn, never changes the reply, and never runs a write: the candidate must be a
+# read action with no required slot, the app must be visible here, and the
+# executor is called without a confirmation or a resume. The would-be answer and
+# the latency land in a separate guide_turn row whose path is semantic_shadow;
+# every prompt/lesson/audit reader skips that path. Any failure is a silent miss.
+#
+# The semantic query behind the candidate may embed the question when the index
+# has a model backend; that is retrieval, never a generative model call.
+sub guide_semantic_shadow {
+	my ($text, $opts) = @_;
+	$opts = {} unless ref $opts eq 'HASH';
+	my $surface = lc($opts->{'surface'} // '');
+	return { ok => 0, skipped => 'surface' } unless $surface eq 'guide' || $surface eq 'voice';
+	my $gate = eval { &setting_grabber({ app => '__president', setting => $GUIDE_SEMANTIC_SHADOW_SETTING }) };
+	return { ok => 0, skipped => 'off' }
+		if defined $gate && !ref $gate && $gate =~ /^(?:off|0|no|false|disabled)$/i;
+	my $cand = &guide_semantic_shadow_candidate($text, { memory => 0 });
+	return $cand unless $cand->{'ok'};
+	my $entry = $cand->{'entry'};
+	my $c = $opts->{'controller'};
+	return { ok => 0, skipped => 'no_controller' } unless $c;
+	return { ok => 0, skipped => 'no_executor' } unless defined &Manager::app_action_execute;
+	my $device = $opts->{'device'};
+	$device = eval { &Manager::media_unlock_device($c) } unless defined $device && length $device;
+	$device = '' unless defined $device && !ref $device;
+	# The app's padlock, privacy rule and lockdown are the same gate the executor
+	# applies; asking here keeps a locked app out before any route is built.
+	$device = eval { &Manager::media_unlock_device($c) } if !length $device;
+	return { ok => 0, skipped => 'locked' }
+		unless eval { &Manager::help_app_visible($entry->{'app'}, $device) };
+	if (ref $entry->{'applies'} eq 'ARRAY' && @{ $entry->{'applies'} }) {
+		my $here = eval { &subs::device_setter() } || '';
+		return { ok => 0, skipped => 'not_applicable' }
+			unless eval { &subs::target_device_applies($here, $entry->{'applies'}) };
+	}
+	my $started = &subs::rightNow();
+	# No resume, no confirmation, no scope: the action has already been proved a
+	# read with no required slot, and a read runs without either.
+	my $r = eval { &Manager::app_action_execute($c, {
+		action => 'app', app => $entry->{'app'}, do => $entry->{'do'}, params => {},
+	}, {}) };
+	my $latency = &subs::rightNow() - $started;
+	my $success = 0;
+	my $answer = '';
+	my $error = '';
+	if (ref $r eq 'HASH') {
+		$success = 1 if $r->{'ok'} && !$r->{'confirm'} && !defined $r->{'staged'};
+		$answer = defined $r->{'speech'} && !ref $r->{'speech'} ? "$r->{'speech'}" : '';
+		$error = $r->{'error'} if defined $r->{'error'} && !ref $r->{'error'};
+		$error = 'the shadow action tried to stage' if !$success && !length $error && ($r->{'confirm'} || defined $r->{'staged'});
+	}
+	else {
+		$error = 'the shadow action did not return a result';
+	}
+	$error = "$r" if !ref $r && defined $r && length $r && !length $error;
+	$error =~ s/\s+/ /g if length $error;
+	# A separate row, inserted directly: the real turn's row keeps what the person
+	# saw, and guide_turn_open's memory note and announce hooks never see this one.
+	my $args = eval { &encode_json({
+		app => $entry->{'app'}, do => $entry->{'do'},
+		shadow => 'semantic', score => 0 + ($cand->{'score'} // 0),
+		success => $success,
+	}) };
+	eval {
+		&db_insert('guide_turn', {
+			timestamp => &subs::rightNow(),
+			device => $device,
+			person => $opts->{'person'},
+			conversation => $opts->{'conversation'},
+			surface => ($surface eq 'voice' ? 'voice' : 'act'),
+			path => $GUIDE_SEMANTIC_SHADOW_PATH,
+			question => $text,
+			answer => $answer,
+			action => 'app',
+			action_args => $args,
+			action_ok => ($success ? 1 : 0),
+			action_app => $entry->{'app'},
+			latency_ms => $latency,
+			error => (length $error ? $error : undef),
+		});
+	};
+	return {
+		ok => 1, ran => 1, success => $success,
+		app => $entry->{'app'}, do => $entry->{'do'},
+		score => 0 + ($cand->{'score'} // 0),
+		answer => $answer, latency_ms => $latency,
+		(length $error ? (error => $error) : ()),
+	};
 }
 
 # The app names a turn may offer app actions for. Records are not apps and are

@@ -206,6 +206,15 @@ subtest 'the agent-ledger adapter reads the Guide and coding ledgers' => sub {
 	$seed_guide->('act',   'staged', '',   '',  'test-model',  1500, 3);
 	$seed_guide->('act',   '',       '',   '1', 'other-model', 1000, 4);
 	$seed_guide->('voice', 'ran',    '',   '1', 'other-model', 1300, 5);
+	# The evidence-only semantic shadow is not a turn the person had: it must not
+	# change the Guide's own counts, surfaces, models, latency or ratings.
+	subs::db_insert('guide_turn', {
+		uuid => 'seed-shadow',
+		timestamp => '' . $at->(1), device => 'house-facts-test',
+		surface => 'act', path => 'semantic_shadow', outcome => 'ran',
+		verdict => '1', action_ok => '1', model => 'test-model', latency_ms => '9',
+		question => 'SHADOW QUESTION', answer => 'SHADOW ANSWER',
+	});
 	my $seed_turn = sub {
 		my ($conversation, $role, $days_ago) = @_;
 		subs::db_insert('agent_turn', {

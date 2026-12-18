@@ -2502,6 +2502,19 @@ sub voice_brain {
 		};
 		eval { &subs::guide_turn_prune() } if int(rand(25)) == 0;
 	}
+	# The evidence-only semantic shadow for the voice surface. The answer has
+	# already been spoken, so this can change neither the words nor the
+	# action; a private, ephemeral or volatile turn never reaches it, and the
+	# helper writes only its own path=semantic_shadow row.
+	if (!$volatile && !$priv_needs && !$priv_eph) {
+		my $shadow_c = eval { &subs::controller_builder() };
+		eval { &subs::guide_semantic_shadow($text, {
+			surface => 'voice', controller => $shadow_c,
+			device => ($meta->{'chip_id'} || $meta->{'edt'} || ''),
+			conversation => $meta->{'conversation'},
+			person => (ref $meta->{'speaker'} eq 'HASH' ? $meta->{'speaker'}{'person_uuid'} : undef),
+		}) };
+	}
 	return $result;
 }
 

@@ -299,7 +299,7 @@ USAGE
 	my $since = $now - $days * 86400 * 1000;
 	my $rows = eval {
 		&subs::db_query(
-			q{select * from guide_turn where cast(timestamp as integer) >= ? and cast(timestamp as integer) <= ? order by cast(timestamp as integer) desc},
+			q{select * from guide_turn where cast(timestamp as integer) >= ? and cast(timestamp as integer) <= ? and coalesce(path, '') <> 'semantic_shadow' order by cast(timestamp as integer) desc},
 			$since, $now)->hashes->to_array;
 	};
 	unless (defined $rows) {

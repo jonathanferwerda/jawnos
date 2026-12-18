@@ -143,6 +143,38 @@ candidate or listed app fits. The prompt and the normalizer agree:
 replay fixture refuses a `search` expectation that names them rather than
 scoring a correct reply as a miss.
 
+### The read shadow (evidence only)
+
+`subs::guide_semantic_shadow` is a shadow, not a path the person sees. On the
+`guide` surface it is scheduled on the request's `finish` event, after the
+reply has gone out; the voice calls it after the spoken turn. It asks the same
+candidate resolver for the top candidate that is a **read action with no
+required slot** (the catalogue's `kind` wins over the semantic row's label), and
+runs that one action through `Manager::app_action_execute`. The call carries no
+`confirmed`, no `resume` and no `voice`, so a read runs and a write can never be
+made by this path; the write-shaped question is refused before the executor.
+
+It is silent on every miss: a non-read action, a required slot, a write-intent
+question, a hidden/private/locked or not-applicable app, a surface other than
+`guide` or `voice`, or any executor error all leave the normal reply and action
+exactly as they were. The would-be answer and latency are written as a separate
+`guide_turn` row with `path=semantic_shadow`, `action_app`, and an
+`action_args` JSON carrying the app, do, score and success. The row carries no
+outcome or verdict, and every prompt, lesson, learned-router, archive, audit and
+replay reader skips that path, so the shadow cannot teach the house or change
+the numbers the person's real turns produce.
+
+The switch is `__president/guide_semantic_shadow`; it is on by default so the
+slice collects evidence, and `off` stops it. The semantic query may embed the
+question when the index has a model backend - that is retrieval, not a
+generative model call.
+
+Measured on the 2026-12-18 live ledger (7 days, 83 successful turns, the real
+`nomic-embed-text` index): the shadow found a runnable read on **54/83 (65%)**
+of successful turns, and its app agreed with the app the turn actually used on
+**10/54 (19%)** of those. That is evidence against turning it on as the answer:
+the selector reaches a read often, but not the read the person's turn used.
+
 ## What stays outside the contract
 
 The executor still accepts these legacy verbs, but the typed Guide does not
@@ -317,6 +349,13 @@ perl -Ilib qa/guide-replay/model_bench.pl --limit 2 --contract-only --root ~/jaw
   guard (contract objects, unlisted verbs and learned verbs are not legacy),
   the mode defaults and overrides, a counter that increments through a local
   setting store and survives a broken one, and the controller's guard ordering.
+- `t/1440-guide-semantic-shadow.t` — the evidence-only read shadow: a read
+  action with no required slot runs and logs its would-be answer and latency
+  under `path=semantic_shadow`; a write action, a write-shaped question, a
+  locked app, a missing required slot and an unsupported surface skip without
+  executing or logging; the reply is unchanged; the evidence row carries no
+  outcome or verdict; the prompt archive and `guide_turn_recent` skip it; and
+  the Guide audit excludes its path.
 - `t/91-domain-loader-qa.t` — the new `guide_contract_*`,
   `guide_legacy_*` and `memory_index_enabled` helpers are mapped in the loader.
 

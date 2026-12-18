@@ -1423,7 +1423,7 @@ sub handbook_house_facts_agents {
 	my $turns = eval {
 		&subs::db_query(
 			'select surface,outcome,verdict,action_ok,model,latency_ms from guide_turn'
-				. ' where cast(timestamp as integer) >= ? and cast(timestamp as integer) < ? limit 5000',
+				. " where cast(timestamp as integer) >= ? and cast(timestamp as integer) < ? and coalesce(path, '') <> 'semantic_shadow' limit 5000",
 			$from, $until,
 		)->hashes;
 	} || [];

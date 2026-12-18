@@ -846,6 +846,16 @@ sub _ledger_loop {
 		$tot->{'errors'}++ if length $error;
 		$tot->{'record_turns'}++ if $record_hit;
 		$tot->{'record_hits'} += $record_hit;
+		# The evidence-only read shadow's own selector: the first action that is a
+		# catalogue read with no required slot. It runs nothing here; the count is
+		# how often the shadow would have a read to try, and how often its app is
+		# the app the successful turn actually used.
+		my $shadow = eval { subs::guide_semantic_shadow_candidate($q, { memory => 0 }) };
+		if (ref $shadow eq 'HASH' && $shadow->{'ok'}) {
+			$tot->{'shadow_candidate'}++;
+			$tot->{'shadow_app_match'}++
+				if length $app && ($shadow->{'app'} // '') eq $app;
+		}
 
 		if (length $app) {
 			$tot->{'n_app'}++;
@@ -912,7 +922,8 @@ sub run_ledger {
 	my $sql = 'select rowid as _rowid, uuid, timestamp, conversation, question,'
 		. ' action, action_ok, action_app, outcome, verdict, rescue, device'
 		. ' from guide_turn'
-		. ' where cast(timestamp as integer) >= ? and cast(timestamp as integer) <= ?'
+		. " where cast(timestamp as integer) >= ? and cast(timestamp as integer) <= ?"
+		. " and coalesce(path, '') <> 'semantic_shadow'"
 		. ' order by conversation asc, cast(timestamp as integer) asc, rowid asc';
 	my $rows = eval { $dbh->selectall_arrayref($sql, { Slice => {} }, $since, $now) };
 	unless (defined $rows) {
@@ -924,6 +935,7 @@ sub run_ledger {
 		turns => 0, success => 0, skipped_question => 0,
 		coverage => 0, n_app => 0, top1 => 0, app_hit => 0,
 		record_turns => 0, record_hits => 0, errors => 0,
+		shadow_candidate => 0, shadow_app_match => 0,
 	};
 	my $lex = { coverage => 0, n_app => 0, top1 => 0, app_hit => 0 };
 	my $rescue = { turns => 0, cand_differs => 0, lex_differs => 0, examples => [] };
@@ -962,12 +974,18 @@ sub run_ledger {
 			coverage_pct => _pct($tot->{'coverage'}, $tot->{'success'}),
 			top1_pct => _pct($tot->{'top1'}, $tot->{'n_app'}),
 			app_hit_pct => _pct($tot->{'app_hit'}, $tot->{'n_app'}),
+			shadow_pct => _pct($tot->{'shadow_candidate'}, $tot->{'success'}),
+			shadow_app_pct => _pct($tot->{'shadow_app_match'}, $tot->{'shadow_candidate'}),
 		},
 		candidate => {
 			coverage => $tot->{'coverage'}, n => $tot->{'success'},
 			n_app => $tot->{'n_app'}, top1 => $tot->{'top1'},
 			app_hit => $tot->{'app_hit'}, record_turns => $tot->{'record_turns'},
 			record_hits => $tot->{'record_hits'}, errors => $tot->{'errors'},
+		},
+		shadow => {
+			candidate => $tot->{'shadow_candidate'}, n => $tot->{'success'},
+			app_match => $tot->{'shadow_app_match'},
 		},
 		lexical => {
 			coverage => $lex->{'coverage'}, n => $tot->{'success'},
@@ -1000,6 +1018,9 @@ sub run_ledger {
 		$lex->{'top1'}, $lex->{'n_app'}, _pct($lex->{'top1'}, $lex->{'n_app'}),
 		$lex->{'app_hit'}, $lex->{'n_app'}, _pct($lex->{'app_hit'}, $lex->{'n_app'});
 	printf "Record candidates:   %d on %d turns\n", $tot->{'record_hits'}, $tot->{'record_turns'};
+	printf "Read shadow:         first read action %d/%d (%d%%)  app agrees %d/%d (%d%%)\n",
+		$tot->{'shadow_candidate'}, $tot->{'success'}, _pct($tot->{'shadow_candidate'}, $tot->{'success'}),
+		$tot->{'shadow_app_match'}, $tot->{'shadow_candidate'}, _pct($tot->{'shadow_app_match'}, $tot->{'shadow_candidate'});
 	printf "Rescue check (failed/repeated): %d turns; top candidate differs %d; lexical differs %d\n",
 		$rescue->{'turns'}, $rescue->{'cand_differs'}, $rescue->{'lex_differs'};
 	printf "Resolver errors: %d\n", $tot->{'errors'} if $tot->{'errors'};

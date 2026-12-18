@@ -405,6 +405,7 @@ sub semantic_learned_documents {
 		&subs::db_query(
 			'select uuid, question, action, action_args, action_app, window_app from guide_turn'
 			. " where action is not null and action <> '' and timestamp >= ?"
+			. " and coalesce(path, '') <> 'semantic_shadow'"
 			. ' and (verdict = ? or outcome in (?, ?))'
 			. ' and (verdict is null or verdict <> ?)'
 			. ' and (outcome is null or outcome not in (?, ?))'

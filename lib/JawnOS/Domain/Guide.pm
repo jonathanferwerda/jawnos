@@ -2984,13 +2984,38 @@ sub _guide_memory_refresh_summaries {
 # guide_help_archive_max_days: an old Help turn is left in place but is not
 # recalled or replayed into a prompt. A named or ambient conversation is read by
 # its key with no age bound.
+# Whether this database's guide_turn has the evidence-only shadow's path
+# column. The live schema does; a small test fixture may not, and a table that
+# cannot hold a shadow row needs no filter for one. The answer is cached per
+# process: a worker's schema does not change under it.
+my $GUIDE_TURN_HAS_PATH = 0;
+sub _guide_turn_has_path {
+	return 1 if $GUIDE_TURN_HAS_PATH;
+	my $cols = eval { &subs::db_query('pragma table_info(guide_turn)')->hashes };
+	if (ref $cols) {
+		foreach my $col ( @{$cols} ) {
+			next unless ref $col eq 'HASH';
+			next unless ($col->{'name'} // '') eq 'path';
+			$GUIDE_TURN_HAS_PATH = 1;
+			last;
+		}
+	}
+	return $GUIDE_TURN_HAS_PATH;
+}
+
 sub _guide_memory_archive_query {
 	my ($conversation, $device) = @_;
+	# The evidence-only semantic shadow shares the conversation key but is never
+	# part of the thread: its row would otherwise be replayed into the prompt as
+	# if the person had heard the shadow's would-be answer. A fixture whose
+	# guide_turn has no path column cannot hold a shadow row at all.
+	my $not_shadow = &_guide_turn_has_path()
+		? " and coalesce(path, '') <> 'semantic_shadow'" : '';
 	if (defined $conversation && length $conversation) {
-		return ('conversation = ?', [ $conversation ]);
+		return ('conversation = ?' . $not_shadow, [ $conversation ]);
 	}
 	return (
-		'conversation is null and surface = ? and device = ? and cast(timestamp as integer) >= ?',
+		'conversation is null and surface = ? and device = ? and cast(timestamp as integer) >= ?' . $not_shadow,
 		[ 'act', $device, $_guide_day_cutoff->(guide_help_archive_max_days()) ],
 	);
 }
@@ -3421,6 +3446,13 @@ sub guide_turn_recent {
 	if (defined $opts->{'outcome'} && length $opts->{'outcome'}) {
 		push @where, 'outcome = ?';
 		push @bind, "$opts->{'outcome'}";
+	}
+	# The semantic shadow is evidence, not a turn the person had: its row must
+	# never become a lesson, a learned-router example or a rule candidate. A
+	# fixture table with no path column cannot hold one.
+	unless ($opts->{'include_shadow'} || !&_guide_turn_has_path()) {
+		push @where, "coalesce(path, '') <> ?";
+		push @bind, 'semantic_shadow';
 	}
 	if (defined $opts->{'keywords'} && length $opts->{'keywords'}) {
 		my @words = grep { length } split /\s+/, "$opts->{'keywords'}";

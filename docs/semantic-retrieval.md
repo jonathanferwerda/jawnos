@@ -91,6 +91,31 @@ the lexical order. The re-rank is a preference for a paraphrase, never a
 dependency of the turn. It embeds directly; it does not need a built index, so
 it works on a machine that has an embedder but no `run/semantic_index.json`.
 
+## The read shadow (evidence only)
+
+`lib/JawnOS/Domain/GuideContract.pm` has one caller that runs an indexed read
+without showing it: `guide_semantic_shadow`. It takes the top contract candidate
+that is a catalogue read action with no required slot, checks the app's padlock,
+privacy and machine rules, and runs it through the existing app executor with
+no confirmation and no resume. It writes a separate `guide_turn` row with
+`path=semantic_shadow` carrying the app, do, score, latency, success and the
+would-be answer. The row is evidence only: `guide_turn_recent`, the conversation
+archive, the learned layer, `guide_audit`, the completion and persona audits and
+`qa/guide-replay/bench.pl` all exclude that path. The normal reply is never
+changed, and any miss (a write, a required slot, a write-shaped question, a
+locked app, another surface, an executor error) is silent.
+
+The switch is `__president/guide_semantic_shadow`, on by default for the `guide`
+and `voice` surfaces. The shadow's candidate query uses the same semantic index
+as the prompt, so a model-backed index embeds the question; that is retrieval,
+not a generative model call.
+
+On the 2026-12-18 live ledger (7 days, 83 successful turns, `nomic-embed-text`),
+the shadow had a runnable read on **54/83 (65%)** of successful turns; its app
+matched the app the turn actually used on **10/54 (19%)**. The bench prints this
+as `Read shadow: first read action ... app agrees ...` in `--ledger` mode. The
+low agreement is why this stays a shadow.
+
 ## Model embeddings
 
 The default backend is `hashed` (deterministic, offline, free). A model

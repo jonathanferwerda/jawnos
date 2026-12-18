@@ -553,7 +553,8 @@ sub guide_followup_answer {
 	# standing in for this request.
 	my $from = int($since) - 10000;
 	my $sql = 'select uuid, answer, error, outcome from guide_turn'
-		. ' where conversation = ? and cast(timestamp as integer) >= ?';
+		. " where conversation = ? and coalesce(path, '') <> 'semantic_shadow'"
+		. ' and cast(timestamp as integer) >= ?';
 	my @bind = ($conversation, $from);
 	if (defined $question && !ref $question && length $question) {
 		$sql .= ' and question = ?';
@@ -1141,6 +1142,22 @@ sub action_34818 {
 	my $screen_context_block = '';
 	if (length $question && $question =~ /\b(?:what\s+am\s+i\s+(?:looking\s+at|seeing)|what(?:['\x{2019}]s|\s+is)\s+(?:currently\s+)?(?:on\s+)?(?:my|the|this)\s+screen|(?:read|describe|explain|show)\s+(?:me\s+)?(?:my|the|this)\s+screen|what\s+does\s+(?:my|the|this)\s+screen\s+say|what(?:['\x{2019}]s|\s+is)\s+on\s+screen)\b/i) {
 		$screen_question = 1;
+	}
+	# The evidence-only semantic shadow, for the Guide surface only (the voice
+	# schedules its own after the spoken turn). It runs on the transaction's
+	# finish, after this reply has been sent, so it cannot change the action or
+	# the words, and a controller without an event loop (a test double) simply
+	# skips it. The helper writes a separate path=semantic_shadow row and is
+	# silent on every miss.
+	if (length $question && !$screen_question && $surface eq 'guide') {
+		eval {
+			$c->on(finish => sub {
+				eval { &subs::guide_semantic_shadow($question, {
+					surface => 'guide', controller => $c, device => $device,
+					person => $person, conversation => $conversation,
+				}) };
+			});
+		};
 	}
 	if ($screen_question) {
 		if (!$model) {

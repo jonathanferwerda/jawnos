@@ -718,7 +718,7 @@ USAGE
 	my $now = int(time() * 1000);
 	my $since = defined $opt{'since'} ? $opt{'since'} : $now - $opt{'days'} * 86400 * 1000;
 	my $sql = 'select rowid as _rowid, * from guide_turn'
-		. ' where cast(timestamp as integer) >= ? and cast(timestamp as integer) <= ?';
+		. " where cast(timestamp as integer) >= ? and cast(timestamp as integer) <= ? and coalesce(path, '') <> 'semantic_shadow'";
 	my @bind = ($since, $now);
 	if (length $opt{'conversation'}) {
 		$sql .= ' and conversation = ?';

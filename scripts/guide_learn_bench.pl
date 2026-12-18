@@ -950,12 +950,20 @@ sub guide_learn_load_live {
 	};
 	return { error => "cannot open $path read-only: $@", rows => [], volume => { total => 0, acting => 0, labelled => 0 } }
 		unless $dbh;
-	my $total = eval { $dbh->selectrow_array('select count(*) from guide_turn') } // 0;
-	my $acting = eval { $dbh->selectrow_array("select count(*) from guide_turn where action is not null and action <> ''") } // 0;
+	# A fixture table may predate the shadow path column; a table that cannot hold
+	# a shadow row needs no filter for one.
+	my $has_path = 0;
+	my $cols = eval { $dbh->selectall_arrayref('pragma table_info(guide_turn)', { Slice => {} }) };
+	if (ref $cols eq 'ARRAY') {
+		$has_path = (grep { ref $_ eq 'HASH' && ($_->{'name'} // '') eq 'path' } @{$cols}) ? 1 : 0;
+	}
+	my $not_shadow = $has_path ? "coalesce(path, '') <> 'semantic_shadow'" : '1 = 1';
+	my $total = eval { $dbh->selectrow_array("select count(*) from guide_turn where $not_shadow") } // 0;
+	my $acting = eval { $dbh->selectrow_array("select count(*) from guide_turn where action is not null and action <> '' and $not_shadow") } // 0;
 	my $success = "(verdict = '1' or outcome in ('confirmed', 'verified')) and (verdict is null or verdict <> '0') and (outcome is null or outcome not in ('failed', 'undone'))";
-	my $labelled = eval { $dbh->selectrow_array("select count(*) from guide_turn where action is not null and action <> '' and $success") } // 0;
+	my $labelled = eval { $dbh->selectrow_array("select count(*) from guide_turn where action is not null and action <> '' and $not_shadow and $success") } // 0;
 	my $sth = eval {
-		$dbh->prepare("select question, topic, window_app, action, timestamp from guide_turn where action is not null and action <> '' and $success order by cast(timestamp as integer) asc");
+		$dbh->prepare("select question, topic, window_app, action, timestamp from guide_turn where action is not null and action <> '' and $not_shadow and $success order by cast(timestamp as integer) asc");
 	};
 	my @rows;
 	if ($sth) {

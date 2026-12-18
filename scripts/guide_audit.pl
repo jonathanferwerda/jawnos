@@ -278,6 +278,9 @@ sub guide_audit_report {
 
 	foreach my $row ( @{$rows} ) {
 		next unless ref $row eq 'HASH';
+		# The evidence-only semantic shadow is never a turn the person saw, so it
+		# is outside the volume, success, failure, latency and memory metrics.
+		next if (($row->{'path'} // '') eq 'semantic_shadow');
 		my $ts = $row->{'timestamp'};
 		next unless defined $ts && "$ts" =~ /^\d+$/;
 		next if $ts < $window_start || $ts > $now;
@@ -920,7 +923,7 @@ USAGE
 	my $since = $now - $days * 86400 * 1000;
 	my $rows = eval {
 		&subs::db_query(
-			q{select * from guide_turn where cast(timestamp as integer) >= ? and cast(timestamp as integer) <= ? order by cast(timestamp as integer) desc},
+			q{select * from guide_turn where cast(timestamp as integer) >= ? and cast(timestamp as integer) <= ? and coalesce(path, '') <> 'semantic_shadow' order by cast(timestamp as integer) desc},
 			$since, $now)->hashes->to_array;
 	};
 	unless (defined $rows) {
