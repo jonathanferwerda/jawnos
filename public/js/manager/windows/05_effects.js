@@ -1,8 +1,9 @@
 // Window effects: the desk's own memory of a compositor. A dragged window leans
 // and lags like a soft sheet, a half or maximized window stretches into its new
 // size, a minimizing or returning window bounces, a window whose top was snapped
-// up to the clothesline settles down from that edge, and a pinned one gives a
-// small kick. Every motion is a transform on .wind (see manager.css), so layout,
+// up to the clothesline settles down from that edge, a pinned one gives a small
+// kick, and a press that brings a back window forward shuffles it up out of the
+// pile. Every motion is a transform on .wind (see manager.css), so layout,
 // the saved geometry and the drag maths never see it. One Misc level - off,
 // light, medium or maximum - sets the amplitude of the whole set.
 
@@ -74,7 +75,7 @@ if (typeof document != 'undefined') {
 // The one-shot classes live in one place so a new effect cannot leave another
 // one behind when it starts. The wobble is not one of these: it writes its own
 // transform while the title bar is held.
-var jawnosWindowEffectClasses = 'jawnos_effect_stretch jawnos_effect_in jawnos_effect_out jawnos_effect_lock jawnos_effect_snap jawnos_effect_jiggle jawnos_effect_control';
+var jawnosWindowEffectClasses = 'jawnos_effect_stretch jawnos_effect_in jawnos_effect_out jawnos_effect_lock jawnos_effect_snap jawnos_effect_jiggle jawnos_effect_shuffle jawnos_effect_control';
 
 function jawnosWindowPhysicsCancel(win) {
 	var el = $(win)[0];
@@ -134,6 +135,20 @@ function jawnosWindowEffect(win, name) {
 		el.jawnosEffectTimer = null;
 		win.removeClass('jawnos_effect_' + name);
 	}, 900);
+}
+
+// A press that brings a window forward from behind shuffles it up out of the
+// pile, so the eye can follow which card the press moved. A window already in
+// front is not moved: only a raise that really changes the order earns the
+// motion. A press can be answered twice - the title bar's own handler and the
+// window's - and the first raise makes the second see a front window, so one
+// press still wears one shuffle.
+function jawnosWindowRaiseMotion(win) {
+	win = $(win);
+	if (!win.length || !jawnosWindowEffectsOn()) { return false; }
+	if (typeof windowIsFront == 'function' && windowIsFront(win)) { return false; }
+	jawnosWindowEffect(win, 'shuffle');
+	return true;
 }
 
 // ---- the soft-sheet drag ---------------------------------------------------

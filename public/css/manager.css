@@ -1652,6 +1652,18 @@ body[data-window-effects="maximum"] {
 	76% { transform: rotate(calc(-.16deg * var(--je-wobble))) scale(calc(1 + .004 * var(--je-bounce))); }
 	100% { transform: rotate(0deg) scale(1); }
 }
+/* A press that brings a window forward from behind shuffles it up out of the
+   pile: it starts a touch low and small, lifts past its place with one small
+   rock, and settles on top. The level's travel, stretch, wobble and time set
+   how far and how long, so Light nudges, Medium lifts and Maximum deals the
+   card over the others. A window already in front is not moved. */
+@keyframes jawnos_window_shuffle {
+	0% { transform: translateY(calc(14px * var(--je-travel))) scale(calc(1 - .04 * var(--je-stretch))) rotate(calc(-.3deg * var(--je-wobble))); }
+	34% { transform: translateY(calc(-7px * var(--je-travel))) scale(calc(1 + .02 * var(--je-stretch))) rotate(calc(.24deg * var(--je-wobble))); }
+	62% { transform: translateY(calc(2px * var(--je-travel))) scale(calc(1 - .005 * var(--je-bounce))) rotate(calc(-.1deg * var(--je-wobble))); }
+	84% { transform: translateY(calc(-1px * var(--je-travel))) scale(calc(1 + .002 * var(--je-bounce))) rotate(calc(.03deg * var(--je-wobble))); }
+	100% { transform: translateY(0) scale(1) rotate(0deg); }
+}
 /* The physics writes the drag transform inline; this only gives it the hanging
    point at the title bar and a compositing hint while it is in the hand. */
 .wind.jawnos_wobbling { transform-origin: 50% 0%; will-change: transform; }
@@ -1661,6 +1673,7 @@ body[data-window-effects="maximum"] {
 .wind.jawnos_effect_lock { animation: jawnos_window_lock calc(260ms * var(--je-time)) ease-out; transform-origin: 50% 10%; will-change: transform; }
 .wind.jawnos_effect_snap { animation: jawnos_window_snap calc(280ms * var(--je-time)) cubic-bezier(.2,.9,.25,1.2); transform-origin: 50% 0%; will-change: transform; }
 .wind.jawnos_effect_jiggle { animation: jawnos_window_jiggle calc(240ms * var(--je-time)) cubic-bezier(.2,.9,.25,1.1); transform-origin: 50% 50%; will-change: transform; }
+.wind.jawnos_effect_shuffle { animation: jawnos_window_shuffle calc(300ms * var(--je-time)) cubic-bezier(.2,.9,.25,1.12); transform-origin: 50% 50%; will-change: transform; }
 /* A window with a control (its taskbar tile, or the dock pin holding it) goes
    into that box and comes out of it. windows/05_effects.js measures the two
    rects when the motion starts and writes the offset and size below; travel
@@ -1774,8 +1787,9 @@ body[data-window-effects="maximum"] {
 	   minimise; the drag physics is skipped in JS, not here */
 	.wind.jawnos_effect_stretch, .wind.jawnos_effect_in,
 	.wind.jawnos_effect_out, .wind.jawnos_effect_lock, .wind.jawnos_effect_snap,
-	.wind.jawnos_effect_jiggle, .wind.jawnos_effect_close_fade,
-	.wind.jawnos_effect_close_crumble, .wind.jawnos_effect_close_burst,
+	.wind.jawnos_effect_jiggle, .wind.jawnos_effect_shuffle,
+	.wind.jawnos_effect_close_fade, .wind.jawnos_effect_close_crumble,
+	.wind.jawnos_effect_close_burst,
 	.task_item.jawnos_effect_close_fade, .task_item.jawnos_effect_close_crumble,
 	.task_item.jawnos_effect_close_burst {
 		animation-duration: 1ms;

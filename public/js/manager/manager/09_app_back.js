@@ -8,8 +8,11 @@ function openApps() {
 
 // A press on a title bar brings that window forward. On the tile, forward is the
 // foot of the pile, so the tile walks it there; a free or pinned window rises in
-// place.
+// place. A window that was behind shuffles up as it comes forward; the window's
+// own click handler asks for the same, and the first raise makes the second see
+// a front window, so one press still plays one motion.
 function pressWindow(win) {
+	if (typeof jawnosWindowRaiseMotion === 'function') { jawnosWindowRaiseMotion(win); }
 	if (typeof windowTiledPress === 'function') { windowTiledPress(win); return; }
 	topLevelNow(win);
 }

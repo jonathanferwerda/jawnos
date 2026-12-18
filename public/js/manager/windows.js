@@ -5,7 +5,7 @@
      02_fit.js  - minimise/restore/move, draggable, viewport/fit, phone check
      03_stack.js  - stacker, close, z-order, everythingMoves, dimension setter, background, drawer
      04_act.js  - appActSync, the act panel open/close message the beat no longer carries
-     05_effects.js - wobble, stretch and bounce, on the Misc Window Effects switch
+     05_effects.js - wobble, stretch, bounce and the raise shuffle, on the Misc Window Effects switch
      06_emerge.js  - a new window pouring out of the control that opened it
      07_prefetch.js - an idle scan that keeps a picture of an appointment never opened
      08_zoom.js - per-window text zoom (Ctrl+Shift+ +/-), remembered per app
