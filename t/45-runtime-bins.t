@@ -11,6 +11,27 @@ use File::Temp qw(tempdir);
 use File::Path qw(make_path);
 use File::Copy qw(copy);
 use Cwd qw(abs_path);
+use IO::Socket::INET;
+
+# A loopback embedder that answers /api/version, so the release's daemon probe
+# is hermetic: the tests never need (or touch) the machine's real ollama.
+my $embed_listen = IO::Socket::INET->new(
+	LocalAddr => '127.0.0.1', LocalPort => 0, Proto => 'tcp',
+	Listen => 8, ReuseAddr => 1) or die "cannot listen for the embed probe: $!";
+my $embed_url = 'http://127.0.0.1:' . $embed_listen->sockport . '/api/embed';
+my $embed_pid = fork();
+die "cannot fork the embed stub: $!" unless defined $embed_pid;
+if (!$embed_pid) {
+	while (my $c = $embed_listen->accept) {
+		my $line = <$c>;
+		$line = <$c> while defined $line && $line !~ /^\r?\n$/;
+		print $c "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n"
+			. "Connection: close\r\n\r\n{\"version\":\"test\"}";
+		close $c;
+	}
+	exit 0;
+}
+END { kill 'TERM', $embed_pid if $embed_pid && $embed_pid > 0 }
 
 # M5 (docs/roadmap-handoff.md): targetSdk 36 stops the app exec'ing a file it
 # wrote into its own data dir, so the runtime's executables ship as native
@@ -25,11 +46,11 @@ use Cwd qw(abs_path);
 # to gradle. The Java reader (JawnRuntimeBins) runs on the device, so this pins
 # the build half and the format the reader is handed.
 #
-# It also refreshes the app's semantic index after staging. Landing the app is a
-# plain `git push fork jawnos` and no house coordinator follows it, so without
-# this the index sits on the previous tip (`--if-due` then rebuilds on the next
-# manual run). Best effort: the APK is already staged, so a missing script or a
-# failed embed must not fail the release.
+# It also starts the app's semantic index refresh after staging. Landing the app
+# is a plain `git push fork jawnos` and no house coordinator follows it, so
+# without this the index sits on the previous tip (`--if-due` then rebuilds on
+# the next manual run). Best effort: the APK is already staged, so a missing
+# script, a down embed daemon or a failed embed must not fail the release.
 
 my $real_build = abs_path("$FindBin::Bin/../scripts/app_build.pl");
 
@@ -177,6 +198,13 @@ sub fake_tree {
 	{
 		local $ENV{'JAVA_HOME'}        = $jdk;
 		local $ENV{'ANDROID_SDK_ROOT'} = $sdk;
+		# The index probe and the daemon start are pinned here: a live loopback
+		# stub by default, and a PATH whose sudo is the test's own.
+		local $ENV{'JAWNOS_OLLAMA_URL'} = $opt->{'embed_url'} // $embed_url;
+		local $ENV{'JAWNOS_EMBED_START_WAIT'} = $opt->{'embed_wait'}
+			if defined $opt->{'embed_wait'};
+		local $ENV{'PATH'} = $opt->{'path_prepend'} . ':' . $ENV{'PATH'}
+			if defined $opt->{'path_prepend'};
 		my @args = ('--repo', $app);
 		push @args, '--release' if $opt->{'release'};
 		push @args, '--debug'   if $opt->{'debug'};
@@ -208,6 +236,42 @@ is(slurp($r->{asset}), $manifest,
 	'the manifest is copied verbatim over the checked-in placeholder');
 like($r->{args}, qr/^-PjawnNativeBins=\Q$bins_dir\E$/m,
 	"gradle is told where the native binaries live");
+
+# The daemon check runs before the refresh starts: a loopback endpoint that is
+# down is started through ollama.service, a remote hub is the caller's, and the
+# release ends cleanly either way.
+my $stub = tempdir(CLEANUP => 1);
+my $sudo_log = "$stub/sudo.log";
+spew("$stub/bin/sudo", "#!/bin/sh\nprintf '%s\\n' \"\$*\" >> " . shq($sudo_log) . "\nexit 0\n");
+chmod 0755, "$stub/bin/sudo";
+
+my $dead = fake_tree($manifest, 1, {
+	index => 1, embed_url => 'http://127.0.0.1:9/api/embed', embed_wait => 0,
+	path_prepend => "$stub/bin" });
+is($dead->{code}, 0, 'a down embed daemon does not fail the release') or diag($dead->{output});
+like(slurp_or_empty($sudo_log), qr/systemctl start ollama/,
+	'and app_build starts the local daemon');
+like($dead->{output}, qr/did not answer/, 'a daemon that never answers is reported');
+like($dead->{output}, qr/code index was not refreshed/, 'and the refresh is skipped');
+is(slurp_or_empty("$dead->{tmp}/steps"), "staged\n", 'no index child was started');
+
+my $started = () = split /\n/, slurp_or_empty($sudo_log);
+my $remote = fake_tree($manifest, 1, {
+	index => 1, embed_url => 'http://192.0.2.1:11434/api/embed', embed_wait => 0,
+	path_prepend => "$stub/bin" });
+is($remote->{code}, 0, 'a down remote endpoint does not fail the release') or diag($remote->{output});
+like($remote->{output}, qr/is not one this machine starts/,
+	'and app_build does not start a daemon for a remote hub');
+my $after_remote = () = split /\n/, slurp_or_empty($sudo_log);
+is($after_remote, $started, 'no start attempt for the remote endpoint');
+
+# --index-only is the person asking for the index: no embedder is a failure.
+my $only_down = fake_tree($manifest, 1, {
+	index => 1, args => ['--index-only'], embed_url => 'http://127.0.0.1:9/api/embed',
+	embed_wait => 0, path_prepend => "$stub/bin" });
+isnt($only_down->{code}, 0, '--index-only fails when the embedder is down');
+like($only_down->{output}, qr/code index was not refreshed/, 'and says the index was left alone');
+is(slurp_or_empty("$only_down->{tmp}/steps"), '', 'and runs no index step');
 
 # The app index follows the build, but it must not hold the release: app_build
 # starts the refresh and returns, so the APK is staged while the index catches up.

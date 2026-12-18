@@ -34,7 +34,11 @@ Moved out of `AGENTS.md` (a per-task reference, not an every-request map).
   minutes on a shared machine and the APK is already staged; the run names the log
   (`termux-app/run/code_index.log`), and the child skips in about a second when the indexed source is
   unchanged (the version bump above is not indexed source). `--no-index` skips it; `--index-only`
-  runs it in the foreground without bumping or building, for a by-hand `gradlew` build.
+  runs it in the foreground without bumping or building, for a by-hand `gradlew` build. Before
+  either, it probes the embed endpoint (`JAWNOS_OLLAMA_URL`, then `JAWNOS_OLLAMA_EMBED_URL`, else the
+  local daemon): a loopback endpoint that is down is started with `sudo -n systemctl start ollama`,
+  and a remote hub is left to whoever runs it. A daemon that cannot be started is a note and the
+  refresh is skipped, never a failed release.
 - **Build the working channel:** `perl scripts/app_build.pl --channel working` is the same release key
   and versionCode bump, built as `:app:assembleWorking` and staged as `jawnos-working-*` (product
   `working`). The signature and native-bin checks run exactly as for stable; it never stages a debug

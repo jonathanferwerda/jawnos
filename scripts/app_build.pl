@@ -23,7 +23,8 @@
 #    can embed for minutes on a shared machine and the APK is already staged; a
 #    stale index only warns the next query. --no-index skips it; --index-only
 #    refreshes without building. An unchanged source tree is a one-second no-op:
-#    the version bump above is not an indexed file.
+#    the version bump above is not an indexed file. The refresh probes the embed
+#    endpoint first and starts the local ollama service when it is down.
 #
 # The bump is what makes the in-app updater offer the build: it compares the
 # staged APK's versionCode against the installed one, so a rebuild must be
@@ -53,6 +54,7 @@ use File::Copy qw(copy);
 use File::Basename qw(dirname);
 use File::Path qw(make_path);
 use File::Slurp qw(read_file write_file);
+use HTTP::Tiny ();
 
 my $root = abs_path("$FindBin::Bin/..");
 my $home = $ENV{'HOME'};
@@ -245,6 +247,54 @@ else {
 print "next: commit the bumped app/build.gradle, then run perl scripts/app_publish.pl"
 	. ($channel eq 'working' ? " --channel working" : '') . "\n";
 
+# The app index embeds through JAWNOS_OLLAMA_URL (then the house name
+# JAWNOS_OLLAMA_EMBED_URL), defaulting to the local daemon. A release that finds
+# it down starts ollama.service instead of leaving an index that cannot catch
+# up; a remote endpoint (the embed hub) is the caller's to run.
+sub embed_endpoint {
+	my $url = $ENV{'JAWNOS_OLLAMA_URL'} // $ENV{'JAWNOS_OLLAMA_EMBED_URL'}
+		// 'http://127.0.0.1:11434/api/embed';
+	my ($base) = $url =~ m{^(https?://[^/]+)};
+	return $base // '';
+}
+
+sub embed_awake {
+	my ($base) = @_;
+	return 0 unless length $base;
+	my $res = HTTP::Tiny->new(timeout => 2)->get("$base/api/version");
+	return ($res->{'success'} && (($res->{'content'} // '') =~ /version/)) ? 1 : 0;
+}
+
+# True when an embedder answers at the endpoint, starting the local one when it
+# is this machine's to start. Never dies: the caller skips the refresh and says
+# so. JAWNOS_EMBED_START_WAIT bounds the wait for a started daemon (15s).
+sub ensure_embed_daemon {
+	my $base = embed_endpoint();
+	return 1 unless length $base;
+	return 1 if embed_awake($base);
+	unless ($base =~ m{^https?://(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?$}) {
+		print "app: the embed endpoint $base is down; it is not one this machine starts\n";
+		return 0;
+	}
+	print "app: the embed daemon at $base is down; starting ollama\n";
+	my $rc = system('sudo', '-n', 'systemctl', 'start', 'ollama');
+	$rc = system('systemctl', 'start', 'ollama') if $rc != 0 && $> == 0;
+	unless ($rc == 0) {
+		print "app: could not start ollama (sudo -n systemctl start ollama failed)\n";
+		return 0;
+	}
+	my $wait = int($ENV{'JAWNOS_EMBED_START_WAIT'} // 15);
+	$wait = 0 if $wait < 0;
+	my $deadline = time + $wait;
+	while (1) {
+		return 1 if embed_awake($base);
+		last if time >= $deadline;
+		select(undef, undef, undef, 0.5);
+	}
+	print "app: ollama did not answer at $base after ${wait}s\n";
+	return 0;
+}
+
 # The app's own code index, on the tip this build came from: one canonical index
 # serves every checkout and worktree (~/jawnos-app/run/code_index.db). The child's
 # --if-due makes a build with nothing new a one-second no-op, and its own lock
@@ -262,6 +312,10 @@ sub run_app_index {
 		print "app: no $script; the code index was not refreshed\n";
 		return 0;
 	}
+	unless (ensure_embed_daemon()) {
+		print "app: the code index was not refreshed (no embed daemon)\n";
+		return 0;
+	}
 	print "app: refreshing the code index (only changed source embeds)\n";
 	return system('perl', $script, '--build', '--if-due') == 0;
 }
@@ -274,6 +328,10 @@ sub start_app_index {
 	my ($script, $log) = app_index_paths($repo);
 	unless (-f $script) {
 		print "app: no $script; the code index was not refreshed\n";
+		return;
+	}
+	unless (ensure_embed_daemon()) {
+		print "app: the code index was not refreshed (no embed daemon)\n";
 		return;
 	}
 	make_path(dirname($log)) unless -d dirname($log);
