@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-18
 
+- v0.1.6421 - downloads: the app release names 0.118.516 (jawnos-app-1514-0.118.516.apk)
 - v0.1.6420 - guide: show one full multi-intent plan in the contract prompt
 - v0.1.6419 - guide: model-backed replay and the legacy retirement layer
 - v0.1.6418 - companion: an Adaptive surface keeps the page Jawn in front and the OS overlay behind
