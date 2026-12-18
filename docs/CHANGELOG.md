@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-18
 
+- v0.1.6451 - embed hub: keep nomic and granite resident
 - v0.1.6450 - guide: retire alias and unalias in the legacy counter
 - v0.1.6449 - guide: teach the typed contract to alias and unalias
 - v0.1.6448 - guide: rank contract candidates in one score band

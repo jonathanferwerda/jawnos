@@ -111,9 +111,9 @@ services:
       - ollama:/root/.ollama
     environment:
       OLLAMA_HOST: "0.0.0.0:11434"
-      OLLAMA_MAX_LOADED_MODELS: "1"
+      OLLAMA_MAX_LOADED_MODELS: "2"
       OLLAMA_NUM_PARALLEL: "1"
-      OLLAMA_KEEP_ALIVE: "5m"
+      OLLAMA_KEEP_ALIVE: "24h"
     logging:
       driver: json-file
       options:
@@ -176,8 +176,11 @@ ssh ks5 'sudo -n pct exec 101 -- docker exec jawnos-embed ollama pull granite-em
 ```
 
 `nomic-embed-text` (274 MB, 768 dimensions) is the client's default. The
-optional `granite-embedding:278m` (562 MB) is installed for experiments; the
-client does not select it unless a caller asks for that model.
+`granite-embedding:278m` (562 MB) is the Coding agent's code-index model, so the
+two coexist rather than evicting each other. Both stay loaded: a cold load on
+the loaded hub measured 13-15 s, past the Guide's 10 s query timeout, while a
+warm embed is about 0.05 s. The two models cost roughly 1 GB of the 14 GiB
+guest.
 
 ### The token
 
@@ -285,14 +288,18 @@ hosted `https://ollama.com/api/embed` fallback.
 - **Failure cooldown.** `_semantic_embed` records a failure and answers
   immediately for the next `$SEMANTIC_EMBED_FAIL_TTL` seconds
   (`Semantic.pm:48,384-397`). The value in this tree is **60 seconds**, not
-  five minutes. The container's `OLLAMA_KEEP_ALIVE=5m` is a separate idle
-  unload of the model, not the failure cooldown. A down hub therefore costs
-  one failed call per minute per worker, not a timeout on every lexical miss.
+  five minutes. The container's `OLLAMA_KEEP_ALIVE=24h` is a separate idle
+  unload of the model, not the failure cooldown; the long keep-alive keeps the
+  first query after an idle period off the cold-load path, where the hub's
+  measured load (13-15 s) exceeds the 10 s query request timeout. A down hub
+  therefore costs one failed call per minute per worker, not a timeout on
+  every lexical miss.
 - **Bounded calls.** Connect timeout 4 s, request timeout 10 s, batch size 32
   (`Ai2.pm:1124-1137`).
-- **Capacity.** One loaded model and one parallel request keep the 14 GiB
-  guest within its existing JawnOS footprint. The guest had 3.3 GiB of RAM
-  available before either embed model loaded; both models are small.
+- **Capacity.** Two loaded models (nomic for the Guide, granite for the code
+  index) and one parallel request keep the 14 GiB guest within its existing
+  JawnOS footprint; the pair costs roughly 1 GB. One loaded model made the two
+  callers evict each other, and the next Guide query paid the cold load.
 
 ## Verification
 
