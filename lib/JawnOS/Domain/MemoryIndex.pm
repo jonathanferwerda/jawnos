@@ -435,6 +435,7 @@ sub memory_index_build {
 	}
 
 	my (@need, @texts);
+	my $dim = 0;
 	for my $i ( 0 .. $#$chunks ) {
 		my $c = $chunks->[$i];
 		my $old = $existing{ $c->{'id'} };
@@ -446,6 +447,7 @@ sub memory_index_build {
 		if ($old && ($old->{'text_hash'} // '') eq $c->{'hash'}) {
 			$c->{'vector'} = $old->{'vector'};
 			$c->{'dim'} = $old->{'dim'};
+			$dim ||= ($old->{'dim'} // 0);
 		}
 		else {
 			push @need, $i;
@@ -453,7 +455,6 @@ sub memory_index_build {
 		}
 	}
 
-	my $dim = 0;
 	if ($backend ne 'lexical' && @need) {
 		my $batch = int($opts->{'batch'} // 32);
 		$batch = 1 if $batch < 1;

@@ -123,7 +123,10 @@ my @docs = (
 	});
 	ok($second->{'ok'}, 'a second build succeeds');
 	is($second->{'embedded'}, 0, 'and reuses every unchanged vector');
+	is($second->{'dim'}, 3, 'and keeps the dimension from the reused vectors');
 	is($calls, 0, 'so the embedder is not called again');
+	my $reused_report = subs::memory_index_report({ path => $model_path });
+	is($reused_report->{'dim'}, 3, 'the report keeps the model dimension too');
 
 	my $q = subs::memory_index_query('which tile goes in the kitchen', {
 		path => $model_path, allow_index_text => 1,
