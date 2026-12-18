@@ -596,9 +596,12 @@ sub voice_funnel_router($text, $primary, $fallback = '') {
 		. "{\"id\":\"topic-id\",\"confidence\":0.0}.\n\nTOPICS:\n" . join("\n", @lines);
 	my $user = 'SPOKEN: ' . $text . "\n\nReply with the JSON object.";
 	my $thinking = &subs::ai_role_thinking_effective('help_assistant');
+	# The router picks one id from a short list; a stalled provider must not hold
+	# the spoken turn before the real model even starts.
+	my $router_opt = { json => 1, connect_timeout => 5, inactivity_timeout => 8, request_timeout => 12 };
 	my ($out) = $fallback && $fallback ne $primary
-		? &subs::evaluation_model_call_with_fallback($primary, $fallback, $system, $user, $thinking, 'help_assistant')
-		: &subs::evaluation_model_call_role('help_assistant', $system, $user, $thinking);
+		? &subs::evaluation_model_call_with_fallback($primary, $fallback, $system, $user, $thinking, 'help_assistant', $router_opt)
+		: &subs::evaluation_model_call_role('help_assistant', $system, $user, $thinking, $router_opt);
 	my $r = eval { &subs::json_from_model($out) } || {};
 	my $id = $r->{'id'} // '';
 	$id = &help::key($id) if length $id;

@@ -999,7 +999,7 @@ sub dictation_punctuate {
 		. 'Never add, remove, reorder or reword anything: keep every word, name, number and filler exactly as given. '
 		. 'Do not translate, do not explain, and do not wrap the answer in quotes. '
 		. 'If the text is already correct, return it unchanged.';
-	my ($out, $err) = &evaluation_model_call_with_fallback($primary, $fallback, $system, $text, &ai_role_thinking_effective('help_assistant'), 'help_assistant');
+	my ($out, $err) = &evaluation_model_call_with_fallback($primary, $fallback, $system, $text, &ai_role_thinking_effective('help_assistant'), 'help_assistant', { request_timeout => 45, inactivity_timeout => 25 });
 	return (undef, $err || 'no answer') if $err || !defined $out || !length $out;
 	$out =~ s/^\s+|\s+$//g;
 	$out =~ s/^["'`\x{201C}\x{201D}]+|["'`\x{201C}\x{201D}]+$//g;
@@ -3028,15 +3028,36 @@ sub _voice_brain_turn {
 		$log->info('voice: brain feel "' . $speech . '"');
 		return { handled => 1, action => 'feel', said => $speech, feeling => $feel_turn };
 	}
+	# A clear ledger write becomes the Accounting action here, with its account
+	# and category filled, before the model is asked and even with no model
+	# configured. The action branch below runs it through the same executor (and
+	# the same confirmation rule) as a model-chosen app action. With more than one
+	# account and none named, ask which it is and hold the draft for this watch's
+	# next utterance.
+	my $ledger_plan = &voice_ledger_plan($text, { ask_missing => 1 });
+	if (ref $ledger_plan eq 'HASH' && ($ledger_plan->{'action'} // '') eq 'ask') {
+		my $draft = ref $ledger_plan->{'draft'} eq 'HASH' ? { %{ $ledger_plan->{'draft'} } } : undef;
+		my $ask = $ledger_plan->{'text'} || 'Which account should I record that in?';
+		if ($draft) {
+			$draft->{'kind'} = 'ledger_draft';
+			$draft->{'text'} = $ask;
+			eval { &Manager::app_action_pending_store({ chip_id => ($meta->{'chip_id'} // '') }, $draft) };
+		}
+		$reply->($ask);
+		$log->info('voice: brain asked which ledger account');
+		return { handled => 1, action => 'ask', said => $ask };
+	}
 	# The guide's own model (Configure -> Plat); without one the caller keeps the
 	# note fallback. A voice turn has to answer in seconds, and the guide's chat
 	# model can be a large cloud one (gemma4:cloud measured 147 s for one turn),
 	# so the role's fast fallback is tried first - or a voice_assistant model when
 	# one is set - with the guide's model as that call's own fallback.
 	my ($model, $fallback) = &subs::ai_role_models('help_assistant');
-	return undef unless $model;
+	my $has_plan = ref $ledger_plan eq 'HASH' ? 1 : 0;
+	return undef unless $model || $has_plan;
 	my $fast = &subs::setting_grabber({ app => 'mail', setting => 'voice_assistant' });
 	$fast = ($fallback && $fallback ne $model) ? $fallback : '' unless defined $fast && length $fast;
+	$meta->{'voice_model'} = $fast || $model || 'ledger';
 	# The funnel gives the model one app's help topic instead of every app's. A
 	# clear word match is deterministic; only a weak or tied match asks the small
 	# router model to choose a topic. If neither can choose, the old unscoped
@@ -3045,23 +3066,51 @@ sub _voice_brain_turn {
 	# is scoped from the conversation memory before the word matcher: the focus is
 	# the authority for an ellipsis. A line that names a new subject is refused by
 	# voice_memory_scope, so the matcher and router still see it.
-	my $scope = $funnel_on
-		? eval { &subs::voice_memory_scope($text, $meta->{'conversation'}) }
-		: undef;
-	if ($funnel_on && !($scope && $scope->{'ok'})) {
-		$scope = eval { &subs::voice_funnel_scope($text) };
-	}
-	if ($funnel_on && !($scope && $scope->{'ok'})) {
-		my $routed = eval { &subs::voice_funnel_router($text, ($fast || $model), ($fast ? $model : '')) };
-		$scope = $routed if $routed && $routed->{'ok'};
+	my $scope;
+	if ($funnel_on && !$has_plan) {
+		$scope = eval { &subs::voice_memory_scope($text, $meta->{'conversation'}) };
+		if (!($scope && $scope->{'ok'})) {
+			$scope = eval { &subs::voice_funnel_scope($text) };
+		}
+		if (!($scope && $scope->{'ok'})) {
+			my $routed = eval { &subs::voice_funnel_router($text, ($fast || $model), ($fast ? $model : '')) };
+			$scope = $routed if $routed && $routed->{'ok'};
+		}
 	}
 	if ($scope && $scope->{'ok'}) {
 		$log->info('voice: funnel scope ' . $scope->{'id'} . ' by ' . $scope->{'why'} . ' (' . ($scope->{'score'} // 0) . ')');
 		$meta->{'topic'} = $scope->{'id'};
 		$meta->{'scope_app'} = $scope->{'app'};
 	}
-	else {
+	elsif (!$has_plan) {
 		$log->info('voice: funnel no scope');
+	}
+	# The House persona needs to know who is speaking: a voice match when one was
+	# taken, else the watch's own person (with their privilege), else unknown.
+	# The person id is also part of the answer-cache key, so it is resolved
+	# before the cache check rather than after the prompt is built.
+	my $jawn_person;
+	if (ref $meta->{'speaker'} eq 'HASH' && ($meta->{'speaker'}{'person_uuid'} // '') ne '') {
+		$jawn_person = eval { &subs::db_select('people', undef, { uuid => $meta->{'speaker'}{'person_uuid'}, status => 'active' })->hash };
+	}
+	$jawn_person = eval { &subs::person_for_device($meta->{'chip_id'}) }
+		unless ref $jawn_person eq 'HASH';
+	# A spoken question the Guide answered in the last 30 seconds is answered
+	# from its short cache without another model call. The check sits after every
+	# deterministic intent, so a held write, a funnel answer, a greeting or a
+	# ledger plan never looks here, and before the prompt is built so a hit never
+	# pays for the registry, lesson and learned-hint reads. A miss is recorded on
+	# the turn ledger so the audit's cache denominator includes the voice surface.
+	if (ref $ledger_plan ne 'HASH') {
+		my $speaker_person = (ref $jawn_person eq 'HASH' && defined $jawn_person->{'uuid'})
+			? $jawn_person->{'uuid'} : '';
+		my $cached = &subs::voice_answer_cache_check($text, $meta,
+			($scope && $scope->{'ok'}) ? ($scope->{'app'} // '') : '', $speaker_person);
+		if (defined $cached && length $cached) {
+			$reply->($cached);
+			$log->info('voice: answer cache hit "' . $cached . '"');
+			return { handled => 1, action => 'say', said => $cached, cache_hit => 1 };
+		}
 	}
 	# The topic's scoped set is a prompt hint, never a ceiling: the voice shares the
 	# local Guide's registry and executor, so a live verb or an approved binding is
@@ -3102,16 +3151,13 @@ sub _voice_brain_turn {
 	if (ref $controls eq 'HASH') {
 		$verbs = { map { $_ => 1 } grep { &subs::voice_verb_allowed($controls, $_) } keys %{$verbs} };
 	}
-	# The House persona needs to know who is speaking: a voice match when one was
-	# taken, else the watch's own person (with their privilege), else unknown.
-	my $jawn_person;
-	if (ref $meta->{'speaker'} eq 'HASH' && ($meta->{'speaker'}{'person_uuid'} // '') ne '') {
-		$jawn_person = eval { &subs::db_select('people', undef, { uuid => $meta->{'speaker'}{'person_uuid'}, status => 'active' })->hash };
-	}
-	$jawn_person = eval { &subs::person_for_device($meta->{'chip_id'}) }
-		unless ref $jawn_person eq 'HASH';
+	$verbs->{'app'} = 1 if $has_plan;
+	# A deterministic ledger plan runs its own action below and never asks the
+	# model, so it skips the prompt (registry, lessons and learned-hint reads).
+	my $system = '';
+	if (!$has_plan) {
 	my $jawn_relation = &subs::the_jawn_relation_for({ person => $jawn_person, privilege => ($jawn_person ? &subs::person_privilege($jawn_person) : '') });
-	my $system = &help::actions_prompt($verbs, 0, $text, 1, 'voice',
+	$system = &help::actions_prompt($verbs, 0, $text, 1, 'voice',
 		($scope && $scope->{'ok'}) ? ($scope->{'app'} // '') : '', $jawn_relation) . "\n\n";
 	$system .= "Only the actions listed above exist on this turn; ignore any rule that names an action not listed.\n";
 	$system .= "This is a spoken conversation to the person's watch or deck, transcribed on-device: "
@@ -3155,40 +3201,6 @@ sub _voice_brain_turn {
 		}
 	}
 	$meta->{'voice_model'} = $fast || $model;
-	# A clear ledger write becomes the Accounting action here, with its account
-	# and category filled, before the model is asked. The action branch below
-	# runs it through the same executor (and the same confirmation rule) as a
-	# model-chosen app action. With more than one account and none named, ask
-	# which it is and hold the draft for this watch's next utterance.
-	my $ledger_plan = &voice_ledger_plan($text, { ask_missing => 1 });
-	if (ref $ledger_plan eq 'HASH' && ($ledger_plan->{'action'} // '') eq 'ask') {
-		my $draft = ref $ledger_plan->{'draft'} eq 'HASH' ? { %{ $ledger_plan->{'draft'} } } : undef;
-		my $ask = $ledger_plan->{'text'} || 'Which account should I record that in?';
-		if ($draft) {
-			$draft->{'kind'} = 'ledger_draft';
-			$draft->{'text'} = $ask;
-			eval { &Manager::app_action_pending_store({ chip_id => ($meta->{'chip_id'} // '') }, $draft) };
-		}
-		$reply->($ask);
-		$log->info('voice: brain asked which ledger account');
-		return { handled => 1, action => 'ask', said => $ask };
-	}
-	$verbs->{'app'} = 1 if ref $ledger_plan eq 'HASH';
-	# A spoken question the Guide answered in the last 30 seconds is answered
-	# from its short cache without another model call. The check sits after every
-	# deterministic intent, so a held write, a funnel answer, a greeting or a
-	# ledger plan never looks here; a miss is recorded on the turn ledger so the
-	# audit's cache denominator includes the voice surface.
-	if (ref $ledger_plan ne 'HASH') {
-		my $speaker_person = (ref $jawn_person eq 'HASH' && defined $jawn_person->{'uuid'})
-			? $jawn_person->{'uuid'} : '';
-		my $cached = &subs::voice_answer_cache_check($text, $meta,
-			($scope && $scope->{'ok'}) ? ($scope->{'app'} // '') : '', $speaker_person);
-		if (defined $cached && length $cached) {
-			$reply->($cached);
-			$log->info('voice: answer cache hit "' . $cached . '"');
-			return { handled => 1, action => 'say', said => $cached, cache_hit => 1 };
-		}
 	}
 	my $brain_started = &subs::rightNow();
 	my $out;
@@ -3200,9 +3212,10 @@ sub _voice_brain_turn {
 			. ' app=' . ($ledger_plan->{'params'}{'app'} // ''));
 	}
 	else {
+		my $voice_opt = { json => 1, connect_timeout => 5, inactivity_timeout => 12, request_timeout => 20 };
 		($out) = $fast
-			? &subs::evaluation_model_call_with_fallback($fast, $model, $system, 'USER: ' . $text . "\n\nReply with the single JSON action.", &subs::ai_role_thinking_effective('help_assistant'), 'help_assistant', { json => 1 })
-			: &subs::evaluation_model_call_role('help_assistant', $system, 'USER: ' . $text . "\n\nReply with the single JSON action.", &subs::ai_role_thinking_effective('help_assistant'), { json => 1 });
+			? &subs::evaluation_model_call_with_fallback($fast, $model, $system, 'USER: ' . $text . "\n\nReply with the single JSON action.", &subs::ai_role_thinking_effective('help_assistant'), 'help_assistant', $voice_opt)
+			: &subs::evaluation_model_call_role('help_assistant', $system, 'USER: ' . $text . "\n\nReply with the single JSON action.", &subs::ai_role_thinking_effective('help_assistant'), $voice_opt);
 		$log->info('voice: brain call ' . (&subs::rightNow() - $brain_started) . 'ms on ' . ($fast || $model)
 			. ' raw ' . (defined $out ? substr($out, 0, 240) : 'undef'));
 	}

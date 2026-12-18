@@ -53,6 +53,22 @@ our $PDL_CHECKED = 0;
 our %SEMANTIC_CACHE;
 our $SEMANTIC_EMBED_FAIL_UNTIL = 0;
 our $SEMANTIC_EMBED_FAIL_TTL = 60;
+# A query's ranking is deterministic against one index file. A short per-process
+# memo lets the scope, the prompt hint and the semantic shadow in one turn share
+# one embedding and one ranking instead of asking the embedder three times.
+# Entries keep the full ranking (not the caller's limit), so a scope asking for
+# 24 rows and a candidate list asking for 8 pay for one query. Each caller gets
+# fresh row hashes, because semantic_scope adjusts scores in place.
+our %SEMANTIC_QUERY_CACHE;
+my @SEMANTIC_QUERY_CACHE_ORDER;
+our $SEMANTIC_QUERY_CACHE_MAX = 32;
+our $SEMANTIC_QUERY_CACHE_TTL = 60;
+
+sub _semantic_query_cache_clear {
+	%SEMANTIC_QUERY_CACHE = ();
+	@SEMANTIC_QUERY_CACHE_ORDER = ();
+	return 1;
+}
 
 # The everyday word a person says for a money action, mapped to the word the
 # Accounting topic uses. The catalogue's own synonym map is in VoiceFunnel.pm;
@@ -568,6 +584,7 @@ sub _semantic_write_index {
 		return { ok => 0, error => "cannot replace $path: $err" };
 	}
 	delete $SEMANTIC_CACHE{$path};
+	&_semantic_query_cache_clear();
 	return {
 		ok => 1,
 		path => $path,
@@ -816,11 +833,31 @@ sub semantic_load {
 sub semantic_query {
 	my ($text, $opts) = @_;
 	$opts = {} unless ref $opts eq 'HASH';
-	my $index = ref $opts->{'index'} eq 'HASH' ? $opts->{'index'} : &semantic_load($opts->{'path'});
+	my $explicit_index = ref $opts->{'index'} eq 'HASH';
+	my $index = $explicit_index ? $opts->{'index'} : &semantic_load($opts->{'path'});
 	return { ok => 0, error => 'no semantic index' } unless ref $index eq 'HASH';
 	my $dim = int($index->{'dim'} // 0);
 	return { ok => 0, error => 'the semantic index has no width' } unless $dim > 0;
 	my $want = lc($opts->{'backend'} // '');
+	my $cache_key = '';
+	if (!$explicit_index) {
+		my $file = &semantic_index_path($opts->{'path'});
+		my $mtime = (stat($file))[9] // 0;
+		my $query_text = defined $text ? "$text" : '';
+		$cache_key = join("\x1f", $file, $mtime,
+			($index->{'backend'} // 'hashed'), ($index->{'model'} // ''), $want,
+			sha256_hex($query_text));
+		my $hit = $SEMANTIC_QUERY_CACHE{$cache_key};
+		if (ref $hit eq 'HASH' && $hit->{'at'} > time() - $SEMANTIC_QUERY_CACHE_TTL) {
+			my $limit = int($opts->{'limit'} // 5);
+			$limit = 1 if $limit < 1;
+			my $all = $hit->{'rows'} || [];
+			my @rows = @$all > $limit ? @$all[0 .. $limit - 1] : @$all;
+			@rows = map { { %{$_} } } @rows;
+			return { ok => 1, backend => $hit->{'backend'}, dim => $hit->{'dim'}, matches => \@rows };
+		}
+		delete $SEMANTIC_QUERY_CACHE{$cache_key} if exists $SEMANTIC_QUERY_CACHE{$cache_key};
+	}
 	my $model_backend = ($index->{'backend'} // 'hashed') ne 'hashed';
 	my $backend = 'pure';
 	my @query;
@@ -903,9 +940,23 @@ sub semantic_query {
 		};
 	}
 	@rows = sort { $b->{'score'} <=> $a->{'score'} || $a->{'id'} cmp $b->{'id'} } @rows;
+	if (length $cache_key) {
+		$SEMANTIC_QUERY_CACHE{$cache_key} = {
+			at => time(),
+			backend => $backend,
+			dim => $dim,
+			rows => [ map { { %{$_} } } @rows ],
+		};
+		push @SEMANTIC_QUERY_CACHE_ORDER, $cache_key;
+		while (@SEMANTIC_QUERY_CACHE_ORDER > $SEMANTIC_QUERY_CACHE_MAX) {
+			my $old = shift @SEMANTIC_QUERY_CACHE_ORDER;
+			delete $SEMANTIC_QUERY_CACHE{$old};
+		}
+	}
 	my $limit = int($opts->{'limit'} // 5);
 	$limit = 1 if $limit < 1;
 	@rows = @rows[0 .. $limit - 1] if @rows > $limit;
+	@rows = map { { %{$_} } } @rows;
 	return { ok => 1, backend => $backend, dim => $dim, matches => \@rows };
 }
 

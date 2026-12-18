@@ -119,6 +119,17 @@ model that invents one is refused by `voice_brain`, `app_action_execute` and
 voice turn still has no attached window and no web-measure executor, so `page`
 and the `web_measure` capability rows are left out of every voice prompt.
 
+## Turn order, cache and timeout
+
+`voice_brain` runs the deterministic intents first: a held write, the funnel fast
+answer, a rule, a feeling and the ledger plan. The answer cache is checked after
+those and before the prompt is built, so a repeated read answers without the
+registry reads, lesson queries, learned-hint training or a model call. A
+deterministic ledger plan runs with no configured model and skips the prompt as
+well. The spoken model call is bounded (20 s request, 12 s inactivity) and the
+router call shorter (12 s / 8 s), so a stalled provider falls back instead of
+holding the watch.
+
 ## A spoken conversation
 
 A spoken turn is not one-shot. `subs::voice_conversation_for` keeps a five-minute

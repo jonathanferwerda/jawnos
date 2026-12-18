@@ -457,4 +457,50 @@ my @docs = (
 	is(subs::ai_embedding_key(), 'class-token', 'a class key wins over the all row');
 }
 
+# ---------------------------------------------------------------- the query cache
+{
+	my $cache_path = "$dir/query_cache_index.json";
+	my $calls = 0;
+	local $subs::SEMANTIC_EMBED_FAIL_UNTIL = 0;
+	local *subs::ai_embedding_texts = sub {
+		my ($texts, $model) = @_;
+		$calls += scalar @{ $texts || [] };
+		my @emb;
+		foreach my $t (@{ $texts || [] }) {
+			my @v = (0, 0, 0);
+			my $flat = lc $t;
+			$v[0] = 1 if $flat =~ /\b(?:sale|sold|paid)\b/;
+			$v[1] = 1 if $flat =~ /\bmusic\b/;
+			push @emb, \@v;
+		}
+		return { ok => 1, model => ($model // 'test-embed'), dim => 3, embeddings => \@emb };
+	};
+	my @docs = (
+		{ id => 'sale', kind => 'help', app => 'store', title => 'Sales', text => 'sale sold paid store' },
+		{ id => 'music', kind => 'help', app => 'music', title => 'Music', text => 'music play track' },
+	);
+	my $built = subs::semantic_build({ backend => 'ollama', model => 'cache-embed', documents => \@docs, path => $cache_path });
+	ok($built->{'ok'}, 'a model index builds for the query cache test');
+	$calls = 0;
+	my $q1 = subs::semantic_query('i sold a tablet and paid', { path => $cache_path, limit => 1 });
+	is($calls, 1, 'the first query embeds the question once');
+	my $q2 = subs::semantic_query('i sold a tablet and paid', { path => $cache_path, limit => 2 });
+	is($calls, 1, 'a second query with a different limit reuses the embedding and ranking');
+	is(scalar @{ $q2->{'matches'} }, 2, 'and slices to the new limit');
+	is($q1->{'matches'}[0]{'id'}, 'sale', 'the sale document leads for sold');
+	# A caller that adjusts a score in place must not corrupt the cached ranking.
+	$q2->{'matches'}[0]{'score'} = 0.001;
+	$q2->{'matches'}[0]{'id'} = 'tampered';
+	my $again = subs::semantic_query('i sold a tablet and paid', { path => $cache_path, limit => 2 });
+	is($again->{'matches'}[0]{'id'}, 'sale', 'the cached ranking is isolated from caller mutation');
+	is($calls, 1, 'and still needs no new embedding');
+	my $other = subs::semantic_query('play music', { path => $cache_path, limit => 1 });
+	is($calls, 2, 'a different question embeds once');
+	is($other->{'matches'}[0]{'id'}, 'music', 'and ranks the music document');
+	subs::semantic_build({ backend => 'ollama', model => 'cache-embed', documents => \@docs, path => $cache_path });
+	$calls = 0;
+	subs::semantic_query('i sold a tablet and paid', { path => $cache_path, limit => 1 });
+	is($calls, 1, 'writing the index clears the query cache');
+}
+
 done_testing();

@@ -3768,6 +3768,25 @@ sub _guide_learn_predict_perceptron {
 # earlier answer or any action_args, so a hint cannot leak a private value.
 # With eight or more labelled acting turns over at least two actions the
 # perceptron predicts; below that the bounded weighted memory is the fallback.
+# Training over the bounded ledger window is pure Perl and not cheap, and a
+# voice turn asks for the hint twice (the shared prompt and the voice lessons
+# block). Reuse the model while the rows it was trained on are unchanged.
+my ($GUIDE_LEARN_MODEL_SIG, $GUIDE_LEARN_MODEL);
+sub _guide_learn_model_cached {
+	my ($rows) = @_;
+	my $sig = join("\x1e", scalar(@{$rows || []}), map {
+		join("\x1f",
+			$_->{'uuid'} // '', $_->{'action'} // '', $_->{'timestamp'} // '',
+			$_->{'topic'} // '', $_->{'window_app'} // '', $_->{'question'} // '')
+	} @{$rows || []});
+	return $GUIDE_LEARN_MODEL
+		if defined $GUIDE_LEARN_MODEL_SIG && $GUIDE_LEARN_MODEL_SIG eq $sig;
+	my $model = &_guide_learn_train_perceptron($rows, dim => 4096, epochs => 8);
+	$GUIDE_LEARN_MODEL_SIG = $sig;
+	$GUIDE_LEARN_MODEL = $model;
+	return $model;
+}
+
 sub _guide_turn_action_hint_lexical {
 	my ($opts) = @_;
 	$opts = {} unless ref $opts eq 'HASH';
@@ -3776,7 +3795,7 @@ sub _guide_turn_action_hint_lexical {
 	my @acting = grep { ref $_ eq 'HASH' && length($_->{'action'} // '') } @{ $rows || [] };
 	my %class = map { $_->{'action'} => 1 } @acting;
 	if (@acting >= 8 && scalar(keys %class) >= 2) {
-		my $model = &_guide_learn_train_perceptron(\@acting, dim => 4096, epochs => 8);
+		my $model = &_guide_learn_model_cached(\@acting);
 		my $action = &_guide_learn_predict_perceptron($model, {
 			question => $opts->{'question'},
 			topic => $opts->{'topic'},

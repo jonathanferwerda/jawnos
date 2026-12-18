@@ -387,4 +387,29 @@ is_deeply(subs::guide_turn_action_fast({ question => 'the available balance' })-
 	{ mode => 'available' },
 	'the fast path reads the available balance as available');
 
+# The trained perceptron is reused while the rows it learned from are unchanged.
+{
+	reset_turns();
+	for my $i (1 .. 9) {
+		add_turn(
+			question => "question about thing $i",
+			action => ($i % 2 ? 'money' : 'weather'),
+			verdict => 1,
+			timestamp => 1800000000000 + $i,
+		);
+	}
+	my $orig = \&subs::_guide_learn_train_perceptron;
+	my $calls = 0;
+	no warnings 'redefine';
+	local *subs::_guide_learn_train_perceptron = sub { $calls++; return $orig->(@_); };
+	my $one = subs::guide_turn_action_hint({ question => 'question about thing 9' });
+	my $two = subs::guide_turn_action_hint({ question => 'question about thing 8' });
+	is($calls, 1, 'the perceptron trains once for the same ledger rows');
+	ok(length $one && length $two, 'and both hints answer');
+	add_turn(question => 'question about thing 10', action => 'money', verdict => 1, timestamp => 1800000000010);
+	subs::guide_turn_action_hint({ question => 'question about thing 10' });
+	is($calls, 2, 'a new successful row retrains');
+	reset_turns();
+}
+
 done_testing();

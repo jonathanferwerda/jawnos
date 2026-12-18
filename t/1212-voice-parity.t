@@ -209,4 +209,79 @@ sub say_action {
 	like($replied->[0] // '', qr/Closing the music window/i, 'and the person hears which window');
 }
 
+# ------------------------------------------------------------ fast voice paths
+# The answer cache is consulted before the prompt is built: a hit must not pay
+# for the registry, lessons or the model. A deterministic ledger plan runs even
+# with no model selected.
+{
+	my ($prompt_calls, $model_calls) = (0, 0);
+	local *subs::_voice_feel_turn = sub { return undef };
+	local *subs::voice_ledger_plan = sub { return undef };
+	local *subs::voice_answer_cache_check = sub { return 'Cached answer.' };
+	local *help::actions_prompt = sub { $prompt_calls++; return 'PROMPT'; };
+	local *subs::evaluation_model_call_role = sub { $model_calls++; return ('{}', undef) };
+	local *subs::evaluation_model_call_with_fallback = sub { $model_calls++; return ('{}', undef) };
+	local *subs::person_for_device = sub { return undef };
+	local *subs::the_jawn_relation_for = sub { return 'guest' };
+	local *subs::voice_conversation_for = sub { return 'conv-test' };
+	local *subs::voice_controls_for = sub { return { level => 'full', types => {} } };
+	local *subs::guide_turn_open = sub { return 'turn-test' };
+	local *subs::guide_turn_prune = sub { return 0 };
+	local *subs::guide_semantic_shadow = sub { return { ok => 0 } };
+	local *subs::voice_card_show = sub { return 1 };
+	local *subs::voice_last_reply_store = sub { return 1 };
+	my @replied;
+	local *subs::watch_reply = sub { push @replied, $_[1]; return 1 };
+	my $out = subs::voice_brain('what is the cached question', { chip_id => 'watch-test', ts => 1766000000000 });
+	ok($out && $out->{'handled'}, 'a cached spoken answer is handled');
+	is($out->{'said'}, 'Cached answer.', 'and returns the cached words');
+	is($replied[0] // '', 'Cached answer.', 'spoken once');
+	is($prompt_calls, 0, 'the prompt is never built on a cache hit');
+	is($model_calls, 0, 'and no model call is made');
+}
+
+{
+	my $executed = 0;
+	local *subs::_voice_feel_turn = sub { return undef };
+	local *subs::voice_ledger_plan = sub {
+		return { action => 'app', app => 'budget', do => 'record_spend',
+			params => { account => 'cash', total => -5, app => 'market' } };
+	};
+	local *subs::ai_role_models = sub { return () };
+	local *subs::voice_answer_cache_check = sub { die 'the cache is not consulted for a ledger plan' };
+	local *help::actions_prompt = sub { die 'the prompt is not built for a ledger plan' };
+	local *subs::guide_resolve_action = sub { return $_[0] };
+	local *subs::guide_notification_action = sub { return $_[0] };
+	local *subs::person_for_device = sub { return undef };
+	local *subs::voice_conversation_for = sub { return 'conv-test' };
+	local *subs::voice_controls_for = sub { return { level => 'full', types => {} } };
+	local *subs::guide_turn_open = sub { return 'turn-test' };
+	local *subs::guide_turn_prune = sub { return 0 };
+	local *subs::guide_semantic_shadow = sub { return { ok => 0 } };
+	local *subs::voice_card_show = sub { return 1 };
+	local *subs::voice_last_reply_store = sub { return 1 };
+	local *Manager::app_action_execute = sub {
+		my ($c, $action) = @_;
+		$executed++ if ($action->{'app'} // '') eq 'budget' && ($action->{'do'} // '') eq 'record_spend';
+		return { ok => 1, speech => 'Recorded.' };
+	};
+	local *subs::controller_builder = sub { return bless {}, 'TestController' };
+	my @replied;
+	local *subs::watch_reply = sub { push @replied, $_[1]; return 1 };
+	my $out = subs::voice_brain('I spent five dollars at the market', { chip_id => 'watch-test', ts => 1766000000000 });
+	ok($out && $out->{'handled'}, 'a ledger write runs with no model selected');
+	is($executed, 1, 'the planned Accounting action reached the executor');
+	is($replied[0] // '', 'Recorded.', 'and its words are spoken');
+}
+
+# The spoken model call carries a short timeout so a stalled provider falls back.
+{
+	my $ai = do {
+		local $/;
+		open my $fh, '<', "$FindBin::Bin/../lib/JawnOS/Domain/Ai.pm" or die $!;
+		<$fh>;
+	};
+	like($ai, qr/request_timeout\s*=>\s*20/, 'a voice model call is bounded to twenty seconds');
+}
+
 done_testing();

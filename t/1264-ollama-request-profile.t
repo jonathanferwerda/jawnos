@@ -244,4 +244,34 @@ is_deeply( subs::ai_ollama_timeout(undef),
 	{ connect => 5, inactivity => 120, request => 600 },
 	'an unnamed role gets the short stall ceiling' );
 
+
+# ---- caller-bounded model calls --------------------------------------------
+
+# A voice or Guide turn can tighten its wire timeout without widening the
+# provider default; invalid values are ignored.
+{
+	package TimeoutUA;
+	sub new { return bless { calls => {} }, shift }
+	sub connect_timeout { my ($s, $v) = @_; $s->{calls}{connect_timeout} = $v if @_ > 1; return $s }
+	sub inactivity_timeout { my ($s, $v) = @_; $s->{calls}{inactivity_timeout} = $v if @_ > 1; return $s }
+	sub request_timeout { my ($s, $v) = @_; $s->{calls}{request_timeout} = $v if @_ > 1; return $s }
+	package main;
+	my $ua = TimeoutUA->new;
+	subs::_ai_apply_opt_timeout($ua, {
+		connect_timeout => 5, inactivity_timeout => 12, request_timeout => 20,
+	});
+	is_deeply($ua->{calls}, { connect_timeout => 5, inactivity_timeout => 12, request_timeout => 20 },
+		'a caller can bound all three wire timeouts');
+	subs::_ai_apply_opt_timeout($ua, { request_timeout => 0, inactivity_timeout => 'bad' });
+	is_deeply($ua->{calls}, { connect_timeout => 5, inactivity_timeout => 12, request_timeout => 20 },
+		'zero and malformed bounds are ignored');
+	my $ai2 = do {
+		local $/;
+		open my $fh, '<', "$FindBin::Bin/../lib/JawnOS/Domain/Ai2.pm" or die $!;
+		<$fh>;
+	};
+	like($ai2, qr/\$role eq 'help_assistant'[\s\S]*?request_timeout\(60\)/,
+		'a Guide role call is bounded on a cloud provider as well as the local daemon');
+}
+
 done_testing();

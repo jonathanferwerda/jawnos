@@ -1892,6 +1892,20 @@ sub ai_peer_reply_error {
 	return $device . ' sent a reply with no words in it';
 }
 
+# A caller may bound one model call (a spoken turn must answer in seconds, a
+# typed turn can wait a little longer). Applied after the provider's default
+# so it can tighten but never widen the wire's own ceiling.
+sub _ai_apply_opt_timeout {
+	my ($ua, $opt) = @_;
+	return $ua unless ref $ua && ref $opt eq 'HASH';
+	foreach my $key (qw(connect_timeout inactivity_timeout request_timeout)) {
+		my $v = $opt->{$key};
+		next unless defined $v && !ref $v && $v =~ /^\d+(?:\.\d+)?$/ && $v > 0;
+		$ua->$key($v);
+	}
+	return $ua;
+}
+
 sub ai_chat_raw {
 	my ($model, $messages, $thinking, $role, $opt) = @_;
 	my @key_settings = &subs::ai_key_settings();
@@ -1962,7 +1976,9 @@ sub ai_chat_raw {
 		# own /manager/... to it asks for /manager/manager/..., which the peer answers
 		# with the Gate page at 200. Strip it first, the same way the pull routes do.
 		my $base = &subs::peer_manager_base($p->{'manager'});
-		my $rres = eval { $pua->inactivity_timeout(600)->post($base . '/manager/ollama_chat?signatorial=' . $me => json => $rp)->result };
+		$pua->inactivity_timeout(600);
+		&_ai_apply_opt_timeout($pua, $opt);
+		my $rres = eval { $pua->post($base . '/manager/ollama_chat?signatorial=' . $me => json => $rp)->result };
 		return (undef, 'could not reach ' . $device . ': ' . ($@ || 'no answer')) unless $rres;
 		my $raw = defined $rres->body ? $rres->body : '';
 		my $rbody = eval { $rres->json };
@@ -1974,7 +1990,7 @@ sub ai_chat_raw {
 			my $refused = (!$rres->is_success && ($rres->code || 0) == 400)
 				|| (ref $rbody eq 'HASH' && defined $rbody->{'error'});
 			if ($refused && (defined $why ? $why : '') =~ /reason|think|unknown|unrecognized|unsupported|invalid/i) {
-				my $rretry = eval { $pua->inactivity_timeout(600)->post($base . '/manager/ollama_chat?signatorial=' . $me => json => $rp_plain)->result };
+				my $rretry = eval { $pua->post($base . '/manager/ollama_chat?signatorial=' . $me => json => $rp_plain)->result };
 				if ($rretry) {
 					$rres = $rretry;
 					$raw = defined $rres->body ? $rres->body : '';
@@ -2003,6 +2019,13 @@ sub ai_chat_raw {
 	}
 
 	my $ua = Mojo::UserAgent->new(connect_timeout => 10, inactivity_timeout => 300, request_timeout => 600);
+	# The Guide's role answers one short sentence; a provider that stalls for
+	# minutes is a failure to fall back from, not a turn to keep waiting on. A
+	# caller can tighten this further for a spoken turn.
+	if (defined $role && $role eq 'help_assistant') {
+		$ua->connect_timeout(5)->inactivity_timeout(30)->request_timeout(60);
+	}
+	&_ai_apply_opt_timeout($ua, $opt);
 	my ($url, $headers, $payload);
 	# The one output budget, handed to whichever provider answers below. The
 	# thinking allowance is added per provider later, where the provider
@@ -2038,6 +2061,7 @@ sub ai_chat_raw {
 		$ua->connect_timeout($timeout->{'connect'})
 			->inactivity_timeout($timeout->{'inactivity'})
 			->request_timeout($timeout->{'request'});
+		&_ai_apply_opt_timeout($ua, $opt);
 		my $nproc = 4;
 		if (open(my $fh, "-|", "nproc")) { $nproc = <$fh>; chomp($nproc); close($fh); }
 		# A role's own setting is the middle rung: the caller's opt (which may

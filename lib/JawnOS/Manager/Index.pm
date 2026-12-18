@@ -14,6 +14,7 @@ our %SUB = (
 	'_app_action_pending_reload'             => 'JawnOS/Manager/Part29.pm',
 	'_app_action_pending_same'               => 'JawnOS/Manager/Part29.pm',
 	'_app_verify_seen'                       => 'JawnOS/Manager/Part29.pm',
+	'_app_expect_field'                     => 'JawnOS/Manager/Part29.pm',
 	'_guide_fill'                            => 'JawnOS/Manager/Part29.pm',
 	'_guide_read_route'                      => 'JawnOS/Manager/Part29.pm',
 	'_guide_read_route_result'               => 'JawnOS/Manager/Part29.pm',

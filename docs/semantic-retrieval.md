@@ -293,6 +293,18 @@ with the head twice before the body. The scope margin is 0.005 (was 0.01): a
 0.007 lead is a scope, a 0.004 lead is still ambiguous. The one simple miss is
 "make an image", which is the Guide's `generate` tool rather than an app topic.
 
+## Query memo and learned hint
+
+`semantic_query` keeps a short per-process memo of the full ranking, keyed by
+the index path, its mtime, the backend, the model and the query text. The
+caller's `limit` slices that ranking, every caller gets fresh row hashes (the
+scope adjusts scores in place), and writing the index clears the memo. Within
+one turn the lexical/semantic scope, the prompt action hint and the semantic
+shadow therefore share one embedding and one ranking instead of asking the
+embedder several times. The learned perceptron hint in `Guide.pm` is reused
+while the successful ledger rows it trained on are unchanged, so a voice turn
+that asks for the hint twice trains once.
+
 ## Current state
 
 The hashed backend, the model backend, the learned layer and the scheduled

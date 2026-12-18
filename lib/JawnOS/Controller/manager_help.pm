@@ -238,7 +238,7 @@ sub action_34687 {
 	&subs::render_in_subprocess($c, sub {
 		my $model_timing = &subs::guide_timing_start('model', { route => 'ask' });
 		my $call_start = &subs::guide_timing_clock();
-		my ($text, $err) = &subs::evaluation_model_call_with_fallback($model, $fallback, $system, $question, $thinking, 'help_assistant');
+		my ($text, $err) = &subs::evaluation_model_call_with_fallback($model, $fallback, $system, $question, $thinking, 'help_assistant', { request_timeout => 45, inactivity_timeout => 25 });
 		&subs::guide_timing_span($model_timing, 'call', $call_start,
 			ok => (($err || !defined $text || !length $text) ? 0 : 1));
 		return { text => $text, err => $err, timing => &subs::guide_timing_finish($model_timing) };
@@ -2194,7 +2194,7 @@ sub action_34818 {
 			$model, $fallback,
 			[ { role => 'system', content => $system },
 			  { role => 'user', content => $prompt_text } ],
-			$thinking, 'help_assistant', { json => 1 }
+			$thinking, 'help_assistant', { json => 1, request_timeout => 60, inactivity_timeout => 30 }
 		);
 		my $text = &subs::ai_parts_text($parts, 'text');
 		my $reason = &subs::ai_parts_text($parts, 'reasoning');
