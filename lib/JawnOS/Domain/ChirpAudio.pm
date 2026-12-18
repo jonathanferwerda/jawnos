@@ -1078,6 +1078,7 @@ sub chirp_beacon_senders {
 sub chirp_beacon_loop {
 	my $tools = &chirp_audio_tools();
 	unless (defined $tools->{'play'}) {
+		eval { &subs::log_writer('chirp: no player is available; the beacon is idle') };
 		&chirp_idle(60);
 		return;
 	}
@@ -1087,6 +1088,7 @@ sub chirp_beacon_loop {
 	}
 	my $key = &chirp_audio_key();
 	unless (length $key) {
+		eval { &subs::log_writer('chirp: no house key is available; the beacon is idle') };
 		&chirp_idle(15);
 		return;
 	}
@@ -1096,7 +1098,13 @@ sub chirp_beacon_loop {
 	my $senders = &chirp_beacon_senders($key, $phase, {});
 	my $next_refresh = time() + 60;
 	my $busy_logged = 0;
-	my $deck_logged_at = 0;
+	my %logged_at;
+	my $log_once = sub {
+		my ($key, $text) = @_;
+		return if ($logged_at{$key} || 0) > time() - 60;
+		$logged_at{$key} = time();
+		eval { &subs::log_writer($text) };
+	};
 	my $next_setting = time() + 60;
 	while (1) {
 		&subs::subprocessor_heartbeat();
@@ -1149,15 +1157,11 @@ sub chirp_beacon_loop {
 				key         => $key,
 			}) };
 			unless (ref $res eq 'HASH' && $res->{'ok'}) {
-				if (time() - $deck_logged_at >= 60) {
-					$deck_logged_at = time();
-					my $why = ref $res eq 'HASH' ? ($res->{'error'} // 'refused') : 'failed';
-					eval { &subs::log_writer('chirp: the deck did not take the frame (' . $why . ')') };
-				}
+				my $why = ref $res eq 'HASH' ? ($res->{'error'} // 'refused') : 'failed';
+				$log_once->('deck', 'chirp: the deck did not take the frame (' . $why . ')');
 			}
-			else {
-				$deck_logged_at = 0;
-			}
+			my $after = ($start_wall + 0.15) - Time::HiRes::time();
+			select(undef, undef, undef, $after) if $after > 0;
 			next;
 		}
 		if (&chirp_audio_busy('output')) {
@@ -1180,8 +1184,15 @@ sub chirp_beacon_loop {
 			play    => 1,
 		}) };
 		unless (ref $step eq 'HASH' && $step->{'sent'}) {
-			eval { &chirp_presence_send({ slot => $slot }) };
+			my $pres = eval { &chirp_presence_send({ slot => $slot }) };
+			unless (ref $pres eq 'HASH' && $pres->{'ok'}) {
+				my $why = ref $pres eq 'HASH' ? ($pres->{'error'} // 'refused')
+					: ($@ ? ($@ =~ s/\s+/ /gr) : 'failed');
+				$log_once->('send', 'chirp: the presence frame failed (' . $why . ')');
+			}
 		}
+		my $after = ($start_wall + 0.15) - Time::HiRes::time();
+		select(undef, undef, undef, $after) if $after > 0;
 	}
 }
 

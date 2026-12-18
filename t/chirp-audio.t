@@ -427,9 +427,12 @@ is(subs::chirp_deck_mac_matches('usb-Espressif_other_00:11:22:33:44:55-if00', '9
 }
 
 # --- the first listen pass covers every send phase --------------------------
-like(scalar read_file("$root/lib/JawnOS/Domain/ChirpAudio.pm"),
+my $chirp_audio_src = scalar read_file("$root/lib/JawnOS/Domain/ChirpAudio.pm");
+like($chirp_audio_src,
 	qr/\(\$slot % \$CHIRP_FIRST_LOOK_SLOTS\) < \$CHIRP_SEND_PERIOD/,
 	'the pre-peer listen pass covers all four phases, not only slot 0');
+like($chirp_audio_src, qr/\$start_wall \+ 0\.15/,
+	'the beacon waits past its slot boundary before the next send');
 
 # --- a private place is what the presence payload leads with ----------------
 my $private_payload = subs::chirp_send_payload(1, { roles => subs::chirp_role_mask('phone') });

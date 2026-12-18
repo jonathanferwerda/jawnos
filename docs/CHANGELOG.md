@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-18
 
+- v0.1.6492 - chirp: send once per slot, log beacon failures, fix deck discovery retry
 - v0.1.6491 - chirp: find the deck under the phone-style row and retry tools sooner
 - v0.1.6490 - chirp: cover all four send phases before the first peer is known
 - v0.1.6489 - companion: keep the face on screen when the bubble opens
