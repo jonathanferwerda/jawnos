@@ -114,6 +114,10 @@ like($mse, qr/function musicVideoMseEndArm\(\)/, 'a fallback is armed after a su
 like($mse, qr/function musicVideoMseFinished\(\)/, 'one guard advances the queue');
 like($mse, qr/if \(m\.end_advanced\) \{ return; \}/, 'and refuses a second advance');
 like($mse, qr/var MUSIC_MSE_END_FALLBACK_MS = 3000;/, 'the fallback waits a bounded three seconds');
+like($mse, qr/prior_file && prior_file === file/, 'Start reads a live clock only from the same file');
+like($mse, qr/if \(m\.file && m\.file !== song_file\)/, 'a reconnect across a track change starts the new row');
+like($mse, qr/m\.end_pending \|\| m\.end_advanced \|\| m\.end_timer != null/,
+	'a stalled tail does not race the armed end');
 like($mse, qr/new window\.MediaSource\(\)/, 'a MediaSource is created');
 like($mse, qr/addEventListener\('sourceopen'/, 'the source buffer waits for sourceopen');
 like($mse, qr/ms\.addSourceBuffer\(m\.mime\)/,
@@ -659,6 +663,16 @@ var URL = {
 var WebSocket = FakeWebSocket;
 var music_video = { fps: 30, quality: '1080p' };
 var music_video_want_play = 0;
+function musicVideoClockEl() {
+	return (music_video_mse.primary && music_video_mse.overlay)
+		? music_video_mse.overlay : tree.sound;
+}
+var mse_start_calls = 0;
+function musicVideoStart() {
+	mse_start_calls++;
+	musicVideoMseStop();
+	musicVideoMseStart();
+}
 function musicVideoEnhanceValues() {
 	return { contrast: 1.1, saturate: 1.2, brightness: 1, k: 0.1 };
 }
@@ -1387,12 +1401,125 @@ tail.currentTime = 21;
 fireEndTimer(music_video_mse);
 is(advances - before4, 1, 'a tail that has stalled advances once');
 
+// A run that started at the file's head and never presented a frame is a failed
+// start, not the end of the episode. The fallback rebuilds it instead of
+// spending the next queue row on an episode that never played.
+var failRun = mseBegin(0, 'failed-start');
+music_video_mse.primary = true;
+var beforeFail = advances;
+mseOpen(failRun);
+failRun.sock.message(new ArrayBuffer(4));
+failRun.sock.message(JSON.stringify({ type: 'end' }));
+failRun.ms.sb.updating = false;
+failRun.ms.sb.dispatch('updateend');
+music_video_mse.anchored = false;
+fireEndTimer(music_video_mse);
+fireEndTimer(music_video_mse);
+is(advances - beforeFail, 0, 'a failed start at the head does not advance the queue');
+ok(music_video_mse.reconnect_timer != null, 'it rebuilds the run instead');
+musicVideoMseStop();
+
 // A stop forgets the end state, so a new run cannot inherit a pending end.
 musicVideoMseStop();
 ok(!music_video_mse.end_pending && !music_video_mse.end_advanced && music_video_mse.end_timer == null,
 	'a stop clears the pending end, the advance guard and the fallback');
 setTimeout = realEndSetTimeout;
 clearTimeout = realEndClearTimeout;
+
+// --- a reconnect across a queue advance starts the new row at its head ------
+// A window that was not front when an episode ended skips its own Stop/Start,
+// so the queue moves to the next episode while the overlay still shows the
+// old one at its last second. A reconnect must not carry that second into the
+// new file: starting the new episode there gives it one 0.1 s fragment and the
+// queue advances again, skipping the episode. The reconnect sees a different
+// file at the head and starts it through the ordinary path, at second 0.
+musicVideoMseStop();
+tree.songs = [ { type: 'video', file: '/films/a.avi' }, { type: 'video', file: '/films/b.avi' } ];
+tree.sound = v;
+v.currentTime = 0;
+v.start_at = 0;
+v.paused = false;
+v.ended = false;
+music_video.local_engine = 'compat';
+music_video.local_audio = 'browser';
+music_video_want_play = 1;
+musicVideoMseStart();
+var staleRun = sockets[sockets.length - 1];
+staleRun.open();
+staleRun.message(JSON.stringify({
+	type: 'stream', stream: 'stale1', start: 0, format: 'fmp4', codec: 'avc1.42C01F'
+}));
+var staleMs = music_video_mse.ms;
+staleMs.readyState = 'open';
+staleMs.dispatch('sourceopen');
+music_video_mse.primary = true;
+staleRun.message(new ArrayBuffer(4));
+staleMs.sb.updating = false;
+staleMs.sb.dispatch('updateend');
+flushRAF();
+music_video_mse.anchored = true;
+document.getElementById('music_video_mse').currentTime = 200;
+// the queue advances without the MSE's own Stop (the inactive-window advance)
+tree.songs.shift();
+tree.sound.start_at = 0;
+v.currentTime = 0;
+mse_start_calls = 0;
+
+// The reconnect delay is a timer; run it at once so the hello is inspectable.
+var reconnectQueue = [];
+var realReconnectSetTimeout = setTimeout;
+var realReconnectClearTimeout = clearTimeout;
+setTimeout = function(fn, ms) { reconnectQueue.push(fn); return reconnectQueue.length; };
+clearTimeout = function(id) { if (id) { reconnectQueue[id - 1] = null; } };
+musicVideoMseReconnect();
+setTimeout = realReconnectSetTimeout;
+clearTimeout = realReconnectClearTimeout;
+for (var rq = 0; rq < reconnectQueue.length; rq++) {
+	if (reconnectQueue[rq]) { reconnectQueue[rq](); }
+}
+var nextRun = sockets[sockets.length - 1];
+nextRun.open();
+var nextHello = JSON.parse(nextRun.sent[0]);
+is(nextHello.file, '/films/b.avi', 'the reconnect names the episode now at the head of the queue');
+is(nextHello.time, 0, 'and starts it at its own head, not the old episode\'s last second');
+is(mse_start_calls, 1, 'the old run is torn down and the new row started the ordinary way');
+musicVideoMseStop();
+music_video_want_play = 0;
+
+// The same guard on a direct Start (a wake, a play, or a live replan): the
+// overlay still shows a.avi at 200 while the queue holds b.avi, so Start must
+// not read a.avi's clock as b.avi's playhead.
+musicVideoMseStop();
+tree.songs = [ { type: 'video', file: '/films/a.avi' }, { type: 'video', file: '/films/b.avi' } ];
+tree.sound = v;
+v.currentTime = 0;
+v.start_at = 0;
+v.paused = false;
+v.ended = false;
+music_video_want_play = 1;
+musicVideoMseStart();
+var directRun = sockets[sockets.length - 1];
+directRun.open();
+directRun.message(JSON.stringify({
+	type: 'stream', stream: 'direct1', start: 0, format: 'fmp4', codec: 'avc1.42C01F'
+}));
+var directMs = music_video_mse.ms;
+directMs.readyState = 'open';
+directMs.dispatch('sourceopen');
+music_video_mse.primary = true;
+music_video_mse.anchored = true;
+document.getElementById('music_video_mse').currentTime = 200;
+tree.songs.shift();
+tree.sound.start_at = 0;
+v.currentTime = 0;
+musicVideoMseStart();
+var directNext = sockets[sockets.length - 1];
+directNext.open();
+var directHello = JSON.parse(directNext.sent[0]);
+is(directHello.file, '/films/b.avi', 'a direct Start names the new row');
+is(directHello.time, 0, 'and does not read the old row\'s clock as its playhead');
+musicVideoMseStop();
+music_video_want_play = 0;
 
 // --- the engine's program handoff advances the queue, not the MSE ----------
 var progRun = mseStartAt(5);

@@ -138,4 +138,114 @@ SKIP: {
 		'musicViewWindow touches no DOM (no document exists under node)');
 }
 
+# --- the restore picks the saved row, not the list's first -------------------
+# A version-bump reload can rebuild the list as the default one, without the
+# episode that was playing. mediaMaker loads tree.songs[0], so the saved row is
+# put at the head; the cache's own labels describe it. playerCacheFile saves the
+# engine's file, not the first row of a list rebuilt under the player.
+my ($restore_entry) = $music =~ /(function musicRestoreEntry\(pd\)\s*\{.*?\n\})/s;
+my ($cache_file)    = $music =~ /(function playerCacheFile\(\)\s*\{.*?\n\})/s;
+my ($track_src)     = $music =~ /(function playerCacheTrackFromSrc\(src\)\s*\{.*?\n\})/s;
+my ($song_key)      = $music =~ /(function musicSongKey\(song\)\s*\{.*?\n\})/s;
+my ($entry_key)     = $music =~ /(function musicEntryByKey\(key\)\s*\{.*?\n\})/s;
+my ($entry_file)    = $music =~ /(function musicEntryByFile\(file\)\s*\{.*?\n\})/s;
+my ($current_entry) = $music =~ /(function musicCurrentEntry\(\)\s*\{.*?\n\})/s;
+my ($cache_choose)  = $music =~ /(function musicPlayerCacheChoose\(server, local\)\s*\{.*?\n\})/s;
+ok(defined $restore_entry, 'musicRestoreEntry is found');
+ok(defined $cache_file,    'playerCacheFile is found');
+ok(defined $cache_choose,  'musicPlayerCacheChoose is found');
+like($init // '', qr/musicPlayerCacheChoose\(pd, local_pd\)/,
+	'musicInit takes the newer of the server cache and the local backup');
+like($saver // '', qr/saved_at: timestamp,/, 'a save is stamped');
+like($saver // '', qr/localStorage\.setItem\('music_play_backup'/,
+	'and the same save is kept in this browser');
+like($init // '', qr/musicRestoreEntry\(pd\)/,
+	'musicInit restores the saved row through the helper');
+like($init // '', qr/var restored_state = \(pd\.state == null\) \? 0 :/,
+	'a cache with no saved state restores paused');
+like($init // '', qr/state: restored_state,/,
+	'and hands that state to mediaMaker');
+like($cache_file // '', qr/music_video_mse\.active && music_video_mse\.file/,
+	'the cache file follows the engine run, not the first row');
+like($music, qr/function playerCachePauseSave\(\)/, 'a pause can write the cache at once');
+like($music, qr/if \(active\) \{ playerCachePauseSave\(\); \}/,
+	'and the browser pause does');
+
+SKIP: {
+	skip 'node is not installed', 1 unless length $node;
+	skip 'the restore helpers were not found', 1
+		unless defined $restore_entry && defined $cache_file && defined $song_key
+			&& defined $entry_key && defined $entry_file && defined $current_entry
+			&& defined $track_src && defined $cache_choose;
+
+	my $code = "var tree = {}, music_video_mse = null;\n"
+		. join("\n", $track_src, $song_key, $entry_key, $entry_file, $current_entry, $restore_entry, $cache_file, $cache_choose)
+		. <<'JS';
+var e01 = { key: 'e01', file: '/films/e01.avi', type: 'video' };
+tree = { songs: [e01], all_songs: [e01], songs_by_key: { e01: e01 }, current_track: '', sound: { src: '' } };
+var stub = musicRestoreEntry({
+	key: 'e19', file: '/films/e19.avi', title: '19 - Coming of Age',
+	artist: 'Star Trek', album: 'Season 1', duration: 2609, type: 'video'
+});
+var out = {};
+out.missing = {
+	head: tree.songs[0].file, all: tree.all_songs[0].file,
+	bykey: (tree.songs_by_key.e19 || {}).file,
+	byfile: (tree.songs_by_key['/films/e19.avi'] || {}).file,
+	title: stub.display_track, artist: stub.display_artist, album: stub.display_album,
+	type: stub.type, len: tree.songs.length
+};
+var e19 = { key: 'e19', file: '/films/e19.avi', type: 'video' };
+tree = { songs: [e19], all_songs: [e19], songs_by_key: { e19: e19 }, current_track: '', sound: { src: '' } };
+var found = musicRestoreEntry({ key: 'e19', file: '/films/e19.avi' });
+out.found = { same: found === e19 ? 1 : 0, len: tree.songs.length, head: tree.songs[0].file };
+tree = { songs: [], all_songs: [], songs_by_key: {}, current_track: '', sound: { src: '' } };
+var empty = musicRestoreEntry({ file: '/films/e19.avi', type: 'video' });
+out.empty = { len: tree.songs.length, head: tree.songs[0].file, key: empty.key };
+tree = { songs: [e01], all_songs: [e01], songs_by_key: { e01: e01 }, current_track: '', sound: { src: '' } };
+music_video_mse = { active: true, file: '/films/e19.avi' };
+out.cacheActive = playerCacheFile();
+music_video_mse = { active: false, file: '' };
+var e19b = { key: 'k19', file: '/films/e19.avi' };
+tree.all_songs = [e01, e19b];
+tree.songs_by_key = { e01: e01, k19: e19b };
+tree.current_track = 'k19';
+out.cacheEntry = playerCacheFile();
+tree.current_track = '';
+out.cacheFirst = playerCacheFile();
+out.chooseServer = musicPlayerCacheChoose({ saved_at: 20, file: 'server' }, { saved_at: 10, file: 'local' }).file;
+out.chooseLocal = musicPlayerCacheChoose({ saved_at: 10, file: 'server' }, { saved_at: 20, file: 'local' }).file;
+out.chooseNoServer = musicPlayerCacheChoose(null, { saved_at: 20, file: 'local' }).file;
+out.chooseNoLocal = musicPlayerCacheChoose({ saved_at: 20, file: 'server' }, null).file;
+out.chooseEqual = musicPlayerCacheChoose({ saved_at: 20, file: 'server' }, { saved_at: 20, file: 'local' }).file;
+console.log(JSON.stringify(out));
+JS
+	my $dir = tempdir(CLEANUP => 1);
+	my $tmp = "$dir/music-restore-entry.js";
+	open(my $fh, '>', $tmp) or die "$tmp: $!";
+	print {$fh} $code;
+	close $fh;
+	my $raw = `$node "$tmp" 2>&1`;
+	my $got = eval { decode_json($raw) };
+	is_deeply($got, {
+		missing => {
+			head => '/films/e19.avi', all => '/films/e19.avi',
+			bykey => '/films/e19.avi', byfile => '/films/e19.avi',
+			title => '19 - Coming of Age', artist => 'Star Trek', album => 'Season 1',
+			type => 'video', len => 2,
+		},
+		found => { same => 1, len => 1, head => '/films/e19.avi' },
+		empty => { len => 1, head => '/films/e19.avi', key => '/films/e19.avi' },
+		cacheActive => '/films/e19.avi',
+		cacheEntry => '/films/e19.avi',
+		cacheFirst => '/films/e01.avi',
+		chooseServer => 'server',
+		chooseLocal => 'local',
+		chooseNoServer => 'local',
+		chooseNoLocal => 'server',
+		chooseEqual => 'server',
+	}, 'the saved row, not the list head, is restored and cached')
+		or diag("raw output: $raw");
+}
+
 done_testing();

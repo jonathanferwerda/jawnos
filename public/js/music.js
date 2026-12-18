@@ -3873,6 +3873,51 @@ function musicBarIntervalArm() {
 	if (typeof window.jawnosMusicBarInterval == 'function') { window.jawnosMusicBarInterval(); }
 }
 
+// The row a restore plays. The player cache names it by key first and file
+// second. A rebuilt list can be missing that row - a version-bump reload that
+// fell back to the default list, a search or a folder that excluded it - and
+// mediaMaker loads tree.songs[0] whatever file it is handed, so the missing row
+// used to restore the first episode in the list instead of the one playing.
+// Insert the saved row at the head of the queue and describe it from the
+// cache's own labels; the list after it is the one on screen.
+function musicRestoreEntry(pd) {
+	if (!pd || typeof pd != 'object') { return null; }
+	var saved = pd.key ? musicEntryByKey(pd.key) : null;
+	if (!saved && pd.file) { saved = musicEntryByFile(pd.file); }
+	if (saved) { return saved; }
+	if (!pd.file) { return null; }
+	var stub = {
+		key: pd.key || pd.file, file: pd.file, filename: pd.file,
+		type: pd.type || 'video', song: pd.title || pd.file,
+		display_track: pd.title || '', display_artist: pd.artist || '',
+		display_album: pd.album || '', artist: pd.artist || '', album: pd.album || '',
+		remote_uuid: pd.remote_uuid || '', duration: pd.duration || 0,
+		info: { duration: pd.duration || 0 }, chapters: [], thumbs: [], probed: 0
+	};
+	if (typeof tree != 'object' || !tree) { return stub; }
+	if (!Array.isArray(tree.songs)) { tree.songs = []; }
+	if (!Array.isArray(tree.all_songs)) { tree.all_songs = []; }
+	if (!tree.songs_by_key || typeof tree.songs_by_key != 'object') { tree.songs_by_key = {}; }
+	tree.songs.unshift(stub);
+	tree.all_songs.unshift(stub);
+	tree.songs_by_key[stub.key] = stub;
+	tree.songs_by_key[stub.file] = stub;
+	return stub;
+}
+
+// Prefer the newer of the server player cache and this browser's last local
+// backup. A version-bump restart can reload the page before a pause reaches the
+// server; the server then restores an older "playing" state. The local copy is
+// written by the same saver and carries `saved_at`, so a newer cache written on
+// another machine still wins here.
+function musicPlayerCacheChoose(server, local) {
+	if (!server || typeof server != 'object') { return (local && typeof local == 'object') ? local : null; }
+	if (!local || typeof local != 'object') { return server; }
+	var server_at = Number(server.saved_at) || 0;
+	var local_at = Number(local.saved_at) || 0;
+	return (local_at > server_at) ? local : server;
+}
+
 async function musicInit(method) {
 	// resolve this window and make its view state and player the working ones.
 	// The opener (musicToggle) names the window it just made; a generic opener or
@@ -3969,6 +4014,13 @@ async function musicInit(method) {
 	if (isJson(jpd) && method != 'search' && jpd.trim() != 'null') {
 
 		var pd = JSON.parse(jpd);
+		// A pause written while the manager was restarting may exist only in this
+		// browser. Take the newer of the server cache and that local copy, so a
+		// version-bump reload does not restore the older "playing" state.
+		var local_pd = null;
+		try { local_pd = JSON.parse(localStorage.getItem('music_play_backup') || 'null'); } catch (e) { local_pd = null; }
+		pd = musicPlayerCacheChoose(pd, local_pd) || pd;
+		musicPick('#music_player_data').text(JSON.stringify(pd));
 		// the level and mute the player was last left at; a cached near-zero is the
 		// old autoplay-handshake value, so it is ignored. With the bar wired to the
 		// system mixer the element itself stays at full gain - the system channel is
@@ -4022,29 +4074,12 @@ async function musicInit(method) {
 			// to be mounted: a track beyond the first window still resolves here.
 			//
 			// A rebuild can come back with no rows at all (a stale shelf selection,
-			// a folder that is not reachable yet, a search that matched nothing).
-			// The player cache still names the track that is playing, so describe
-			// that one row instead of restoring a track the tree cannot hold:
-			// mediaMaker reads tree.songs[0], and an empty queue used to throw
-			// before the window was initialized, leaving the list blank until the
-			// next reload.
-			if (typeof tree == 'object' && tree && Array.isArray(tree.all_songs)
-				&& !tree.all_songs.length && pd.file) {
-				var stub = {
-					key: pd.key || pd.file, file: pd.file, filename: pd.file,
-					type: pd.type || 'video', song: pd.file,
-					display_track: '', display_artist: '', display_album: '',
-					info: {}, chapters: [], thumbs: []
-				};
-				tree.all_songs.push(stub);
-				tree.songs.push(stub);
-				if (tree.songs_by_key) {
-					tree.songs_by_key[stub.key] = stub;
-					tree.songs_by_key[pd.file] = stub;
-				}
-			}
-			var saved_entry = pd.key ? musicEntryByKey(pd.key) : null;
-			if (!saved_entry && pd.file) { saved_entry = musicEntryByFile(pd.file); }
+			// a folder that is not reachable yet, a search that matched nothing) or
+			// with a default list that does not hold the saved row (a version-bump
+			// reload). The player cache still names the track that is playing, so
+			// musicRestoreEntry puts that one row at the head of the queue instead of
+			// restoring the list's first row: mediaMaker reads tree.songs[0].
+			var saved_entry = musicRestoreEntry(pd);
 			if (saved_entry) {
 				tree.current_track = musicSongKey(saved_entry);
 				thisTrack(saved_entry);
@@ -4064,6 +4099,10 @@ async function musicInit(method) {
 			}
 
 			var saved_file = saved_entry ? (saved_entry.file || '') : (pd.file || '');
+			// A restore never starts on its own when the cache does not say it was
+			// playing. A cache written before `state` existed, or one whose pause
+			// never reached the server, is restored paused rather than playing.
+			var restored_state = (pd.state == null) ? 0 : (Number(pd.state) ? 1 : 0);
 
 			// only a saved track is restored: a first-ever open (no player cache) must
 			// not start playing on its own
@@ -4072,23 +4111,23 @@ async function musicInit(method) {
 				// the choice is handed over before it runs; see
 				// musicFullscreenRestoreApply.
 				musicFullscreenRestorePending = !!pd.fullscreen;
-				mediaMaker({ file: saved_file, currentTime: pd.currentTime, method: 'restore', timestamp: Date.now(), state: pd.state, });
+				mediaMaker({ file: saved_file, currentTime: pd.currentTime, method: 'restore', timestamp: Date.now(), state: restored_state, });
 				if (method != 'search') {
 					tree.sound.currentTime = pd.currentTime;
 				}
-				tree.sound.state = pd.state;
+				tree.sound.state = restored_state;
 				// a restored track outside the first window has no cover or chapters
 				// yet; ask for the one row rather than trusting the DOM
 				musicTrackEnrich(tree.current_track);
 			}
 		}
-		musicPick('#music_player_data').text(jpd);
+		musicPick('#music_player_data').text(JSON.stringify(pd));
 
 
 		if (musicPick('#video').attr('type') == 'audio') {
 			musicPick('#video').hide();
 		}
-		if (pd.state == 0 && method != 'search' && method != 'files') {
+		if (restored_state == 0 && method != 'search' && method != 'files') {
 			tree.sound.pause();
 		}
 		if (pd.resizes && !musicPhoneLayout()) {
@@ -4199,7 +4238,26 @@ function playerCacheTrackFromSrc(src) {
 }
 function playerCacheFile() {
 	var playing = playerCacheTrackFromSrc(tree.sound ? tree.sound.src : '');
-	return playing || (tree.songs[0] ? tree.songs[0].file : '');
+	if (playing) { return playing; }
+	// An engine-primary run parks #video blank, so its src names nothing. The run's
+	// own file is the truth; falling back to tree.songs[0] wrote the first row of a
+	// list that was rebuilt under the playing picture (a search, a version bump),
+	// and the next restore then started that first episode.
+	if (typeof music_video_mse !== 'undefined' && music_video_mse
+		&& music_video_mse.active && music_video_mse.file) {
+		return String(music_video_mse.file);
+	}
+	var entry = (typeof musicCurrentEntry === 'function') ? musicCurrentEntry() : null;
+	if (entry && entry.file) { return entry.file; }
+	return tree.songs[0] ? tree.songs[0].file : '';
+}
+// A pause must reach the server cache before a version-bump restart reloads the
+// page. The once-a-second beat is too late when the manager is already down, and
+// the next restore then played what the older cache said: playing.
+function playerCachePauseSave() {
+	if (typeof tree != 'object' || !tree) { return; }
+	tree.cache_dirty = true;
+	try { playerCacheSaver(undefined, true); } catch (e) {}
 }
 function playerCacheSaver(type, force) {
 	// the server's one player cache follows the front window; each window's live
@@ -4270,6 +4328,7 @@ function playerCacheSaver(type, force) {
 		var current_entry = (typeof musicCurrentEntry == 'function') ? musicCurrentEntry() : null;
 		var playerData = { 
 			key: tree.current_track, 
+			saved_at: timestamp,
 			'currentTime': at, 
 			duration: duration,
 			file: playerCacheFile(), 
@@ -4326,6 +4385,11 @@ function playerCacheSaver(type, force) {
 			subtitle_mode: musicSubtitleMode()
 		};
 		jpd = JSON.stringify(playerData);
+		// The same save, kept in this browser: a version-bump restart can reload the
+		// page before the server write lands, and the server would restore the older
+		// state. Written before the network attempt so a failed request still leaves
+		// this copy; the restore takes whichever is newer (musicPlayerCacheChoose).
+		try { localStorage.setItem('music_play_backup', jpd); } catch (e) {}
 
 
 		if (type == 'ajax' || ws['music'].readyState != 1) {
@@ -8142,6 +8206,7 @@ function mediaMaker(data) {
 					if (active && tree.songs && tree.songs[0] && tree.songs[0].type == 'video') { music_video_want_play = 0; }
 					// the position the person stopped at is the one to come back to
 					tree.cache_dirty = true;
+					if (active) { playerCachePauseSave(); }
 					if (active) { musicVideoPause(); }
 					musicKeepalive(musicWindowAnyPlaying());
 					if (active) { musicStreamControl('pause'); }
@@ -10845,6 +10910,7 @@ function musicPlayToggleLocal() {
 			// No pause event fires on this path either, so the appointment
 			// stops here; the next play starts it again.
 			if (active) { musicPlaySessionStop(); }
+			if (active) { playerCachePauseSave(); }
 		}
 		// A play's liveness ask must not resume a picture the person has
 		// already paused again.
@@ -15943,6 +16009,7 @@ function musicVideoMseListen() {
 					musicVideoPlayGlyph(false);
 					if (typeof musicPlaySessionStop == 'function') { musicPlaySessionStop(); }
 					musicVideoMseTransport('pause', true);
+					if (typeof playerCachePauseSave == 'function') { playerCachePauseSave(); }
 				}
 				return;
 			}
@@ -15972,6 +16039,9 @@ function musicVideoMseListen() {
 			} else {
 				m.auto_paused = !!music_video_want_play;
 			}
+			// The pause is the last state before a version bump can reload the page;
+			// write it now instead of waiting for the five-second beat.
+			if (typeof playerCachePauseSave == 'function') { playerCachePauseSave(); }
 		};
 		oh.timeupdate = function() {
 			if (!musicVideoPrimary() || !m.overlay) { return; }
@@ -16742,6 +16812,11 @@ function musicVideoMseEndArm() {
 		if (!music_video_want_play) { return; }
 		var now = 0, ended = false;
 		try { now = m.overlay.currentTime || 0; ended = !!m.overlay.ended; } catch (e) {}
+		// A run that started at the head of the file and never presented a frame is
+		// a failed start, not the end of the episode. Rebuild it instead of spending
+		// the next queue row; a start at a nonzero seek may legitimately be a short
+		// tail and keeps the ordinary advance.
+		if (!ended && !m.anchored && !(m.start > 0.5)) { musicVideoMseReconnect(); return; }
 		// Still playing the tail: let it finish and check again.
 		if (!ended && now > (m.end_last || 0) + 0.05) {
 			m.end_last = now;
@@ -16935,6 +17010,10 @@ function musicVideoMseStallCheck(now) {
 		playing = !!(v && !v.paused && !v.ended);
 	}
 	if (!playing || !m.anchored) { m.stall_at = 0; m.last_ov = null; return; }
+	// The engine has already ended the file and the source is playing its tail
+	// out. A stalled tail is what the end fallback owns; reconnecting here would
+	// race it and restart a run at the tail's last second.
+	if (m.end_pending || m.end_advanced || m.end_timer != null) { m.stall_at = 0; m.last_ov = null; return; }
 	var ovt = 0;
 	try { ovt = m.overlay.currentTime || 0; } catch (e) {}
 	now = now || Date.now();
@@ -17506,6 +17585,21 @@ function musicVideoMseReconnect() {
 	if (!m.active || !song || song.type != 'video' || !v || v.ended
 		|| (music_video.local_engine || 'compat') == 'browser') { musicVideoMseStop(); return; }
 	if (v.paused && !music_video_want_play) { musicVideoMseStop(); return; }
+	// A reconnect for a row the queue no longer holds is a track change the MSE
+	// never saw torn down: the window was not front when the episode ended, so the
+	// advance skipped its own Stop/Start and the overlay still shows the old file.
+	// Carrying that overlay's last second into the new file starts it at its own
+	// end (one 0.1 s fragment) and the queue advances again, skipping the episode.
+	// Tear the old run down and start the new row the ordinary way, at its own
+	// requested second.
+	var song_file = String(song.file || '');
+	if (m.file && m.file !== song_file) {
+		var active_window = (typeof musicWindowIsActive == 'function')
+			? !!musicWindowIsActive(musicWindowCurrent) : true;
+		musicVideoMseStop();
+		if (active_window && typeof musicVideoStart == 'function') { musicVideoStart(); }
+		return;
+	}
 	m.reconnect_attempts = (m.reconnect_attempts || 0) + 1;
 	if (m.reconnect_attempts > 12) { musicVideoMseStop(); return; }
 	if (m.reconnect_timer) { return; }
@@ -17737,6 +17831,12 @@ function musicVideoMseStart(resume_at) {
 	// key is part of it too: a new queue row resets the source even when it
 	// happens to name the same file.
 	if (m.active && m.original === v && m.file === file && m.song === song_key && m.mode === mode && m.audio_master === audio_master) { musicVideoMseLayout(); return; }
+	// The run this Start is replacing, before Stop clears it. A new queue row must
+	// never inherit the old row's clock: at the end of an episode that clock is
+	// the old file's duration, and a hello that carried it into the next episode
+	// started that episode at its own end, produced one 0.1 s fragment, and made
+	// the player skip it.
+	var prior_file = String(m.file || '');
 	// A restart keeps the playhead the person was watching. Capture it before
 	// Stop tears the overlay down; an engine-only row parks #video blank, so the
 	// requested start is the fallback.
@@ -17750,7 +17850,10 @@ function musicVideoMseStart(resume_at) {
 		}
 		if (resume_at == null) {
 			var live = (typeof musicVideoClockEl == 'function') ? musicVideoClockEl() : null;
-			if (live && isFinite(live.currentTime) && live.currentTime > 0.5) { resume_at = live.currentTime; }
+			// Only the same run's clock belongs to this file. A queue advance can
+			// leave the old episode's overlay up (a window that was not front when
+			// it ended), and its last second is the new episode's own end.
+			if (prior_file && prior_file === file && live && isFinite(live.currentTime) && live.currentTime > 0.5) { resume_at = live.currentTime; }
 		}
 		if (resume_at == null && tree && tree.sound && tree.sound.start_at != null && tree.sound.start_at > 0.5) {
 			resume_at = tree.sound.start_at;

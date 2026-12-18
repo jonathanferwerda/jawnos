@@ -296,9 +296,13 @@ unlike($tree // '', qr/keys\.push\(musicKey\(this\)\)/,
 
 my ($restore) = $js =~ /(if \(method != 'files'\) \{.*?\n\t\t\})/s;
 ok(defined $restore, 'the restore block is found');
-like($restore // '', qr/musicEntryByKey\(pd\.key\)/,
+my ($restore_entry) = $js =~ /(function musicRestoreEntry\(pd\)\s*\{.*?\n\})/s;
+ok(defined $restore_entry, 'the restore-row helper is found');
+like($restore // '', qr/musicRestoreEntry\(pd\)/,
+	'restore asks the helper for the row that was playing');
+like($restore_entry // '', qr/musicEntryByKey\(pd\.key\)/,
 	'restore resolves the saved key from the queue manifest');
-like($restore // '', qr/musicEntryByFile\(pd\.file\)/,
+like($restore_entry // '', qr/musicEntryByFile\(pd\.file\)/,
 	'and the saved file only as a fallback');
 unlike($restore // '', qr/\$\(\x27\.playing\x27\)/,
 	'restore no longer reads the .playing row');
@@ -591,8 +595,10 @@ like($sync // '', qr/if \(s\.restoreView\)/,
 # An empty rebuild must not abort the rest of the window's init
 my ($hidden_init) = $js =~ /(async function musicInit\(method\)\s*\{.*?\n\})/s;
 ok(defined $hidden_init, 'musicInit is found');
-like($hidden_init // '', qr/!tree\.all_songs\.length && pd\.file/,
-	'an empty queue is described from the player cache');
+like($hidden_init // '', qr/musicRestoreEntry\(pd\)/,
+	'the restore asks the helper for the row that was playing');
+like($restore_entry // '', qr/tree\.songs\.unshift\(stub\)/,
+	'and a row missing from the rebuilt queue is inserted at its head');
 like($js, qr/var playing_row = tree\.songs\[0\] \|\| \{\};/,
 	'and mediaMaker no longer dereferences a missing row');
 

@@ -586,6 +586,18 @@ start takes the engine path.
   play now starts the engine again at the paused second instead of leaving the
   blank parked `#video` as the only media. (`public/js/music.js`)
 
+- **A restore picks the episode that was playing, not the list's first row.** A
+  version-bump reload can rebuild the list as the default one, without the saved
+  episode; `mediaMaker` loads `tree.songs[0]`, so the restore started the first
+  episode (Season 1 Episode 1) instead. `musicRestoreEntry` now inserts the saved
+  key/file row at the head of the queue, described from the cache's own labels,
+  when the rebuilt list does not hold it. `playerCacheFile` names the engine run's
+  file while `#video` is parked blank, so a list rebuilt under the playing picture
+  cannot overwrite the cache with its first row. A cache with no saved state is
+  restored paused, and a pause writes the cache at once instead of waiting for the
+  five-second beat; the browser also keeps the same stamped save locally and the
+  restore takes it only when it is newer than the server's. (`public/js/music.js`)
+
 - **A long pause keeps the chrome's clock and cannot stay black on play.** The
   elapsed/total readout in the Music chrome used to be painted only by the
   interval armed in the element's `playing` event, so a version-bump reload that
@@ -683,7 +695,11 @@ start takes the engine path.
   `eof`, or for a stopped run with no error as the fallback an older engine still needs, and sends
   `end`; the browser ends its source so the buffered tail plays out and the ordinary end advances
   the queue instead of reconnecting there. A relay that closes while the run still lives is still
-  a fault and reconnects.
+  a fault and reconnects. A reconnect never carries the old episode's clock (2026-12-18): if the
+  queue has advanced while the overlay still shows the old file (a window that was not front skipped
+  its own Stop/Start), it tears the old run down and starts the new row at its own requested second
+  instead of starting the new file at the old file's last second, which used to produce a 0.1 s
+  fragment and skip the episode.
 
 - **An episode can be handed to a queued program at its end.** The video engine's
   `switch` accepts `"when":"end"`, which holds the next source and cuts to it when the current program

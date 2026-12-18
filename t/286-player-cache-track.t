@@ -58,9 +58,13 @@ ok($unlock_guard >= 0 && $cache_set >= 0 && $unlock_guard < $cache_set,
 # restores just the same.
 my ($restore) = $music =~ /(if \(method != 'files'\) \{.*?\n\t\t\})/s;
 ok(defined $restore, 'the restore block is found');
-like($restore // '', qr/var saved_entry = pd\.key \? musicEntryByKey\(pd\.key\) : null;/,
+my ($restore_entry) = $music =~ /(function musicRestoreEntry\(pd\)\s*\{.*?\n\})/s;
+ok(defined $restore_entry, 'the restore-row helper is found');
+like($restore // '', qr/musicRestoreEntry\(pd\)/,
+	'the restore asks the helper for the row that was playing');
+like($restore_entry // '', qr/pd\.key \? musicEntryByKey\(pd\.key\) : null;/,
 	'the saved key is resolved through the queue manifest');
-like($restore // '', qr/if \(!saved_entry && pd\.file\) \{ saved_entry = musicEntryByFile\(pd\.file\); \}/,
+like($restore_entry // '', qr/if \(!saved && pd\.file\) \{ saved = musicEntryByFile\(pd\.file\); \}/,
 	'and the saved file is only the fallback');
 like($restore // '', qr/var saved_file = saved_entry \? \(saved_entry\.file \|\| ''\) : \(pd\.file \|\| ''\);/,
 	'the file played is the resolved entry\'s own');

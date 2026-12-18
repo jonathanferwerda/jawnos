@@ -1447,6 +1447,16 @@ closes without a byte is a failed start, not the end of the film (a wedged engin
 to the next episode). A relay that closes while the run still lives, or before it carried a fragment,
 keeps the error-and-reconnect path.
 
+**A reconnect never carries the old episode's clock (2026-12-18).** A queue advance can skip its
+own MSE Stop/Start when the Music window is not the front window, leaving the old episode's overlay
+(and its last second) up while `tree.songs[0]` already names the next episode. A socket close or
+stall then reconnected with the new file but the old clock: the hello started episode B at episode
+A's end, B produced one 0.1 s fragment and a clean `eof`, and the player advanced again, skipping B.
+A reconnect that finds a different file at the head now tears the old run down and starts the new
+row the ordinary way, at its own requested second. Start also reads a live clock only when it
+belongs to the same file, a stalled tail does not race the armed end fallback, and a run that starts
+at the head and never presents a frame is rebuilt instead of advancing the queue.
+
 ### Phase 2 — a queued next program (2026-12-07)
 
 `{"cmd":"video","action":"switch","when":"end","source":{...}}` builds the next source and holds it on
