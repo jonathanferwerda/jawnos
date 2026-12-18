@@ -136,6 +136,44 @@ my @docs = (
 	ok(!$q->{'degraded'}, 'and the model path did not degrade');
 }
 
+# A dense chunk keeps its tail in the lexical half. The index cap sits above a
+# bounded chunk; the query cap stays small. A long inventory or packing list is
+# the shape: the one findable phrase is the very last thing written.
+{
+	no warnings 'redefine';
+	local *subs::app_private_now = sub { return 0 };
+	local *subs::app_hidden_now = sub { return 0 };
+	local *subs::rightNow = sub { return 1_800_000_000_000 };
+	local *subs::clock_zone_house = sub { return 'UTC' };
+	local *subs::clock_zone_text = sub { return 'December 01, 2026' };
+	local *subs::memory_index_record_text = sub { return { ok => 0, hidden => 1 } };
+
+	my @filler = map { "item$_" } 1 .. 90;
+	my $dense = 'Inventory: ' . join(', ', @filler) . ', and the saffron jar.';
+	my @all = split /\s+/, subs::memory_index_words($dense);
+	my ($at) = grep { $all[$_] eq 'saffron' } 0 .. $#all;
+	ok(defined $at && $at >= 80, 'the lexical half keeps a phrase past the old 80-word ceiling');
+	my @capped = split /\s+/, subs::memory_index_words(join(' ', @filler), $subs::MEMORY_INDEX_QUERY_WORDS);
+	is(scalar(@capped), $subs::MEMORY_INDEX_QUERY_WORDS, 'a query is still held to its own cap');
+
+	my $dense_path = "$dir/dense.db";
+	my $dense_build = subs::memory_index_build({
+		documents => [
+			{ source => 'note', uuid => 'd1', app => 'notes', ts => 1_700_000_300_000,
+				text => 'A short note about the kettle and the mug.' },
+			{ source => 'note', uuid => 'd2', app => 'work', ts => 1_700_000_400_000,
+				text => $dense },
+		],
+		path => $dense_path, backend => 'lexical', model => 'all-minilm',
+		source_watermark => 1,
+	});
+	ok($dense_build->{'ok'}, 'a dense note builds into a lexical index');
+	my $dense_q = subs::memory_index_query('saffron', {
+		path => $dense_path, backend => 'lexical', allow_index_text => 1,
+	});
+	is($dense_q->{'matches'}[0]{'uuid'}, 'd2', 'and the phrase at the end still finds the record');
+}
+
 # help_search gains the by-meaning block only when the exact words miss.
 {
 	no warnings 'redefine';

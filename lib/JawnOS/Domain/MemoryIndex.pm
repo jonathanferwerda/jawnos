@@ -35,7 +35,13 @@ our $MEMORY_INDEX_MODEL       = 'granite-embedding:278m';
 our $MEMORY_INDEX_VERSION     = 1;
 our $MEMORY_INDEX_MAX_CHARS   = 1200;
 our $MEMORY_INDEX_OVERLAP     = 120;
-our $MEMORY_INDEX_WORDS_MAX   = 80;
+# A chunk is one bounded part plus its header, so it can never hold more than
+# about 500 unique words. The index cap sits above that and drops nothing; a
+# long, dense note keeps its last line in the lexical half and the FTS mirror.
+# A query is a question, not a document, so it keeps the old 80-word ceiling:
+# one long question must not turn the FTS OR into a wide scan.
+our $MEMORY_INDEX_WORDS_MAX   = 512;
+our $MEMORY_INDEX_QUERY_WORDS = 80;
 our $MEMORY_INDEX_LIMIT       = 8;
 our $MEMORY_INDEX_SOURCE_CAP  = 5000;
 our $MEMORY_INDEX_EXCERPT     = 300;
@@ -122,7 +128,8 @@ sub memory_index_stem {
 }
 
 sub memory_index_words {
-	my ($text) = @_;
+	my ($text, $max) = @_;
+	$max = $MEMORY_INDEX_WORDS_MAX unless defined $max && $max > 0;
 	my %seen;
 	my @out;
 	my $s = lc(defined $text ? "$text" : '');
@@ -134,7 +141,7 @@ sub memory_index_words {
 		next unless length $w;
 		next if $seen{$w}++;
 		push @out, $w;
-		last if @out >= $MEMORY_INDEX_WORDS_MAX;
+		last if @out >= $max;
 	}
 	return join(' ', @out);
 }
@@ -609,7 +616,7 @@ sub memory_index_query {
 	my $fts = &_memory_index_fts_present($dbh);
 	my %bm25;
 	if ($fts) {
-		my @terms = split /\s+/, &memory_index_words($text);
+		my @terms = split /\s+/, &memory_index_words($text, $MEMORY_INDEX_QUERY_WORDS);
 		my $match = &_memory_index_fts_match(\@terms);
 		if (length $match) {
 			my $frows = $dbh->selectall_arrayref(
@@ -637,7 +644,7 @@ sub memory_index_query {
 			$degraded = 1;
 		}
 	}
-	my @terms = grep { length } split /\s+/, &memory_index_words($text);
+	my @terms = grep { length } split /\s+/, &memory_index_words($text, $MEMORY_INDEX_QUERY_WORDS);
 	my %term = map { $_ => 1 } @terms;
 	my ($bm_min, $bm_max);
 	if (%bm25) {

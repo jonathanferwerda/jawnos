@@ -92,6 +92,13 @@
       "text": "The library books are due back on 30 May; renew the atlas and the bird guide if nobody has reserved them."
     },
     {
+      "source": "note",
+      "uuid": "n14",
+      "app": "work",
+      "ts": 1747612800000,
+      "text": "Workshop inventory: hammer, mallet, chisel, file, rasp, plane, saw, hacksaw, wrench, spanner, socket, ratchet, screwdriver, drill, auger, reamer, caliper, square, level, plumb, ruler, punch, awl, clamp, vise, anvil, forge, welder, helmet, apron, goggle, respirator, earplug, broom, brush, tray, magnet, tweezers, pliers, cutter, snip, shear, rivet, bolt, washer, screw, nail, tack, staple, anchor, dowel, wedge, shim, gasket, seal, bearing, bushing, spring, gear, pulley, sprocket, cable, wire, conduit, junction, switch, fuse, relay, terminal, crimp, solder, flux, epoxy, resin, hardener, primer, paint, thinner, varnish, lacquer, stain, wax, oil, grease, solvent, abrasive, sandpaper, stone, wheel, disc, mandrel, arbor, collet, chuck, quill, spindle, broach, countersink, taps, die, hone, lap, burnish, polish, buff, glaze, etch, weld, and the tungsten carbide burr."
+    },
+    {
       "source": "appointment",
       "uuid": "a01",
       "app": "calendar",
@@ -170,6 +177,7 @@
     { "q": "calf raises and wall sits routine", "expect": "n08", "group": "topic" },
     { "q": "annual booster for Biscuit the dog", "expect": "n04", "group": "topic" },
     { "q": "garden bed along the south fence", "expect": "n05", "group": "topic" },
-    { "q": "physio review appointment", "expect": "a05", "group": "topic" }
+    { "q": "physio review appointment", "expect": "a05", "group": "topic" },
+    { "q": "tungsten carbide burr", "expect": "n14", "group": "dense-list" }
   ]
 }

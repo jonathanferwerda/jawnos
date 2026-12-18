@@ -17,10 +17,9 @@ MRR, overall and per query shape.
 
 Record memory defaults to **`granite-embedding:278m`**, the model the house embed
 hub already serves for the code index. On the committed fixture the two models
-tie at top-1 (24/26) and MRR (0.962). `all-minilm` builds and queries several
-times faster on a local CPU, while granite avoids loading a second model on the
-hub. The setting `memory_index_model` moves a machine to `all-minilm` without a
-code change.
+tie at top-1 (25/27) and MRR (0.963). `all-minilm` builds and queries faster on
+a local CPU, while granite avoids loading a second model on the hub. The setting
+`memory_index_model` moves a machine to `all-minilm` without a code change.
 
 The benchmark exists to make the quality side of that tradeoff visible on a
 fixed fixture: run both models and read the table. The fixture is not tuned to
@@ -75,11 +74,12 @@ Options:
 
 The lexical backend builds a words-only index with no embedder. It is the
 self-test path and also a useful floor: a model should beat it on paraphrase
-and person shapes.
+and person shapes. It indexes every word of a bounded chunk, so a long, dense
+list keeps the phrase at its end; only a query is held to 80 words.
 
 ## Fixture shape
 
-`fixture.json` holds 19 synthetic personal records and 26 queries. Records are
+`fixture.json` holds 20 synthetic personal records and 27 queries. Records are
 Notes and appointment notes only; names, places and dates are invented.
 
 ```json
@@ -103,6 +103,7 @@ Notes and appointment notes only; names, places and dates are invented.
 Query shapes:
 
 - `direct` — words from the record.
+- `dense-list` — a long, dense list whose findable phrase is at the very end.
 - `paraphrase` — the same fact in different words.
 - `date` — a date, weekday or cadence.
 - `person` — a named person or role.

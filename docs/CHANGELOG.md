@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-18
 
+- v0.1.6444 - memory index: keep the whole chunk in the lexical half
 - v0.1.6443 - help: the four control errors name controls the apps still show
 - v0.1.6442 - guide: search finds a thing, a record question reads with a kind
 - v0.1.6441 - windows: travel two cards on a phone, not the whole pile

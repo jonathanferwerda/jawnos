@@ -32,7 +32,10 @@ It is the third index, beside:
 A chunk is one record, or one bounded part of a long record: paragraphs are
 kept whole when they fit, a long paragraph is cut on sentence boundaries, and
 the chunks overlap by about 120 characters. Each chunk carries a header with
-the source, app and date, so a fragment is self-describing.
+the source, app and date, so a fragment is self-describing. The lexical half
+stores every word of a bounded chunk, so a long, dense list keeps the phrase at
+its end for the words-only query and the FTS mirror; only a query is held to
+80 words.
 
 The index stores a **pointer and a short excerpt**, never a second full copy of
 the record. At query time the live row is read again through the same
@@ -109,11 +112,14 @@ perl -Ilib qa/memory-index/bench.pl --models all-minilm,granite-embedding:278m -
 ```
 
 The self-test uses the lexical backend and needs no Ollama. On the committed
-fixture (26 queries), lexical, `all-minilm` and `granite-embedding:278m` each
-ranked 24/26 at top-1 with MRR 0.962; `all-minilm` built and queried several
-times faster on a local CPU. The house default is granite because its embed
-hub already serves that model for code; the setting moves a machine to
-`all-minilm` when build speed matters more than keeping one model warm.
+fixture (27 queries), lexical, `all-minilm` and `granite-embedding:278m` each
+ranked 25/27 at top-1 with MRR 0.963. The two misses are the same topic filed
+twice (a note and an appointment), so the right topic is first either way. The
+`dense-list` query puts its phrase past the old 80-word lexical ceiling; the
+lexical half now indexes the whole bounded chunk and answers it. `all-minilm`
+built and queried faster on a local CPU. The house default is granite because
+its embed hub already serves that model for code; the setting moves a machine
+to `all-minilm` when build speed matters more than keeping one model warm.
 
 ## The help index, separately
 
