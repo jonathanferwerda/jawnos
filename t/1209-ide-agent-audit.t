@@ -92,7 +92,7 @@ like($agent_js, qr/ollama: 'Ollama \(local\)'/,
 	my $exec = sub_body($part29, 'coding_execute');
 	unlike($exec, qr/\b(?:bwrap|firejail|chroot|unshare|seccomp|nsjail)\b/,
 		'tool calls are not confined to an OS sandbox');
-	like($exec, qr/`cd "\$repo" && \$cmd 2>&1`/,
+	like($exec, qr/\$coding_tool_run->\(\[ '\/bin\/sh', '-c', \$cmd \], 0, \$repo, \$ping_tick->\('long run'\)\)/,
 		'a run reaches the machine in the run\'s worktree, as the user');
 	like($coding, qr/our \$coding_step_view_bytes = 1200/,
 		'the panel copy is bounded separately from what the model received');

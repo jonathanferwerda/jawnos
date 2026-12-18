@@ -303,7 +303,7 @@ like($job, qr/my \$system_full = &Manager::coding_system_prompt\(\$conversation,
 	'the full system prompt is built once for the run');
 like($job, qr/my \$system = \$system_full;/, 'and every call sends that same prompt');
 unlike($job, qr/system_digest|coding_protocols_call/, 'the head no longer swaps to a digest mid-run');
-like($job, qr/\{ role => 'user', content => \$window_now->\(\)->\{'text'\} \}/,
+like($job, qr/\{ role => 'user', content => \$call_win->\{'text'\} \}/,
 	'the history is its own message so it can be cached');
 like($job, qr/coding_model_window\(\\\@lines/, 'and it is the bounded window, not the whole stream');
 like($job, qr/Reply with one actions-batch of every independent read/, 'the instruction is the volatile tail');

@@ -407,6 +407,8 @@ sub subprocessor_keepalive {
 #   stderr      'stdout' (default), 'inherit', or a path
 #   stdin       data to write to the command; stdin_path names a file instead
 #   cwd, env    optional
+#   tick        optional coderef called on each wait pass (the Coding run's
+#               keep-warm ping while a long command is running)
 #   record      0 to skip the process-watch record and heartbeats (tests)
 # Returns { ok, status, exit, signal, timed_out, output, pid, error }.
 sub subprocessor_command {
@@ -508,6 +510,7 @@ sub subprocessor_command {
 	my $status;
 	my $timed_out = 0;
 	my $deadline = ($warranty < $forever) ? $warranty : 0;
+	my $tick = $params->{'tick'};
 	while (1) {
 		my $done = waitpid($pid, POSIX::WNOHANG);
 		if ($done == $pid) { $status = $?; last; }
@@ -531,6 +534,7 @@ sub subprocessor_command {
 			last;
 		}
 		&subs::subprocessor_heartbeat() if $record;
+		eval { $tick->() } if ref $tick eq 'CODE';
 		select(undef, undef, undef, 0.25);
 	}
 

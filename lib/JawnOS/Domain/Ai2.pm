@@ -1467,6 +1467,9 @@ sub ai_ollama_keep_alive {
 sub ai_ollama_predict_budget {
 	my ($model, $role, $opt, $thinking) = @_;
 	$opt = {} unless ref $opt eq 'HASH';
+	# A keep-warm ping asks for one token, even on a thinking rung: the rung keeps
+	# the provider's cache slot, but the ping must not spend a reasoning budget.
+	return 1 if $opt->{'ping'};
 	my $n = $opt->{'num_predict'};
 	$n = &ai_ollama_role_defaults($role)->{'num_predict'} unless defined $n && $n =~ /^\d+$/ && $n > 0;
 	$n = $ai_ollama_num_predict unless defined $n && $n =~ /^\d+$/ && $n > 0;
@@ -1524,6 +1527,9 @@ sub ai_ollama_options {
 		$want{$key} = $opt->{$key}
 			if defined $opt->{$key} && !ref $opt->{$key} && length $opt->{$key};
 	}
+	# Carry the ping flag through to the output budget so a thinking rung's floor
+	# does not turn a one-token keep-warm into a full reasoning turn.
+	$want{'ping'} = 1 if $opt->{'ping'};
 	# num_ctx is not seeded from the role default: the model's own window is the
 	# base, and only a caller or a stored role setting (already merged into $opt
 	# by the local path) asks for a different one.
@@ -2374,7 +2380,8 @@ sub ai_chat_raw {
 # gets the fallback.
 sub ai_chat_parts {
 	my ($model, $messages, $thinking, $role, $opt) = @_;
-	if (&ai_model_paid($model) && !&ai_bucket_available(&ai_model_bucket($model))) {
+	my $no_fallback = (ref $opt eq 'HASH' && $opt->{'ping'}) ? 1 : 0;
+	if (!$no_fallback && &ai_model_paid($model) && !&ai_bucket_available(&ai_model_bucket($model))) {
 		my $free = &ai_free_model();
 		if ($free) { &subs::say_it('AI: ' . $model . ' is stood down (no credit); using the free model ' . $free); $model = $free; }
 	}
@@ -2383,7 +2390,7 @@ sub ai_chat_parts {
 	# the error check, so a failed call left "last model" naming a model that
 	# never replied - one reason a device reported it had got an answer.
 	# a fresh credit failure (marked down inside the call) also falls back, once
-	if ($err && &ai_model_paid($model)) {
+	if ($err && !$no_fallback && &ai_model_paid($model)) {
 		my $free = &ai_free_model();
 		if ($free && $free ne $model) {
 			my ($body2, $err2) = &ai_chat_raw($free, $messages, $thinking, $role, $opt);

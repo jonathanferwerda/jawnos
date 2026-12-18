@@ -501,6 +501,64 @@ my $plain = do {
 is_deeply($plain->{'window_trim'}, { trims => 0, chars_elided => 0, tokens_saved => 0 },
 	'a run that never trimmed reads zeros');
 
+# ---- keeping the model context warm while the run waits --------------------
+
+is(subs::coding_ping_due(100, 219, 120), 0, 'a quiet stretch under the interval does not ping');
+is(subs::coding_ping_due(100, 220, 120), 1, 'the interval reached pings');
+is(subs::coding_ping_due(100, 400, 0), 0, 'a zero interval disables pings');
+is(subs::coding_ping_due(undef, 200), 1, 'an unknown last call is due once the interval has passed');
+
+ok(subs::coding_action_evicts_cache({ action => 'semantic', query => 'x' }),
+	'an embedding query can evict the local model cache');
+ok(subs::coding_action_evicts_cache({ action => 'screen' }), 'a vision call can too');
+ok(subs::coding_action_evicts_cache({ action => 'webui' }), 'and webui diagnostics');
+ok(subs::coding_action_evicts_cache({ action => 'agent', task => 'x' }),
+	'a subagent runs another context of the coding model');
+ok(subs::coding_action_evicts_cache({ actions => [
+	{ action => 'read', path => 'a' }, { action => 'webui', mode => 'errors' } ] }),
+	'a batch containing one of those is evicting too');
+ok(!subs::coding_action_evicts_cache({ action => 'read', path => 'a' }), 'a plain read does not');
+ok(!subs::coding_action_evicts_cache({ action => 'terminal', command => 'ls' }), 'a terminal is warmed by its tick instead');
+ok(!subs::coding_action_evicts_cache('semantic'), 'a non-hash action is not evicting');
+{
+	my @calls;
+	no warnings 'redefine';
+	local *subs::ai_model_provider = sub { $_[0] =~ /^ollama/ ? 'ollama_cloud' : 'openai' };
+	local *subs::ai_chat_parts_with_fallback = sub {
+		push @calls, [ @_ ];
+		return ([ { type => 'text', text => '.' } ], undef);
+	};
+	is(subs::coding_model_ping('ollama_cloud:deepseek-v4.1-flash:1214', 'SYS', 'HIST', 'high',
+		{ run => 12, why => 'long terminal' }), 1, 'the ping reports that it ran');
+	is(scalar @calls, 1, 'one model request is made');
+	my ($model, $fallback, $msgs, $slot, $role, $opt) = @{ $calls[0] };
+	is($model, 'ollama_cloud:deepseek-v4.1-flash:1214', 'to the same model');
+	is($fallback, '', 'with no fallback model, which would have a cold cache');
+	is($role, 'coding_assistant', 'under the coding role');
+	is($slot, 'high', 'in the same thinking slot the last call used');
+	is($msgs->[0]{'content'}, 'SYS', 'the system prompt is the shared prefix');
+	is($msgs->[1]{'content'}, 'HIST', 'the history is the shared prefix');
+	is($msgs->[2]{'content'}, 'ping', 'with only a tiny trailing message');
+	is($opt->{'ping'}, 1, 'the call is marked as a ping');
+	is($opt->{'num_predict'}, 1, 'and bounded to one output token');
+	is($opt->{'run'}, 12, 'the spend is filed against the run');
+	like($opt->{'cache_note'}, qr/keep-warm ping \(long terminal\)/, 'the note names why it pinged');
+	is(subs::coding_model_ping('openai:gpt-4o', 'SYS', 'HIST', 'high', {}), 1,
+		'a hosted prose model also pings');
+	is($calls[1][3], '', 'without a thinking level on a content-cached provider');
+	local *subs::ai_chat_parts_with_fallback = sub { return (undef, 'offline') };
+	is(subs::coding_model_ping('openai:gpt-4o', 'SYS', 'HIST', '', {}), 0,
+		'a failed ping is swallowed, not raised');
+}
+like($coding_src, qr/coding_action_evicts_cache\(\$action\)/,
+	'the run loop refreshes its prefix after a cache-evicting tool');
+like($coding_src, qr/coding_await_terminal\(\$id, \$conversation, \$action, \$why, undef, \$ping_run\)/,
+	'a review wait gets the run ping too');
+like($coding_src, qr/coding_model_ping\(\$model, \$keep_system, \$keep_history, \$keep_thinking/,
+	'the main loop pings with its own stable prefix');
+like($coding_src, qr/ping => \$ping_run/,
+	'and hands the ping to the tool executor');
+
 my $js = read_file("$root/public/js/manager/coding.js");
 like($js, qr/function codingChatWindowLine\(mount, run, trim\)/, 'the panel has a window summary line');
 like($js, qr/var trims = parseInt\(t\.trims, 10\) \|\| 0;\n\tif \(trims < 1\) \{ return; \}/,

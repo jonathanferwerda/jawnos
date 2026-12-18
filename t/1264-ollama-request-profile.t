@@ -274,4 +274,22 @@ is_deeply( subs::ai_ollama_timeout(undef),
 		'a Guide role call is bounded on a cloud provider as well as the local daemon');
 }
 
+
+# ---- a keep-warm ping keeps the slot but spends one token -----------------
+
+is( subs::ai_ollama_predict_budget('deepseek-v4.1-flash:1017', 'coding_assistant',
+	{ ping => 1, num_predict => 1 }, 'high'), 1,
+	'a keep-warm ping asks for one token even on a thinking rung' );
+is( subs::ai_ollama_options('llama3.2', 8, 64 * $GB, 'coding_assistant',
+	{ ping => 1, num_predict => 1 }, 'high')->{'num_predict'}, 1,
+	'a local ping body keeps its one-token budget beside the thinking slot' );
+is( subs::ai_chat_output_budget('llama3.2', 'coding_assistant', { ping => 1 }, 'high'), 1,
+	'a hosted ping body keeps one token as well' );
+is( subs::ai_ollama_cloud_payload('llama3.2', 's', \@budget_wire, { ping => 1 },
+	'coding_assistant', 'high')->{'options'}{'num_predict'}, 1,
+	'and the cloud body does too' );
+is( subs::ai_ollama_remote_payload('llama3.2', 's', \@budget_wire, { ping => 1 },
+	'coding_assistant', 'high')->{'options'}{'num_predict'}, 1,
+	'and a peer body as well' );
+
 done_testing();

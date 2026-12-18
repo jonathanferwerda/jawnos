@@ -740,7 +740,7 @@ subtest 'a tool that is not offered is refused hard, and a second refusal stops 
 subtest 'the run record and the emitted registry' => sub {
 	my $coding = source('lib/JawnOS/Domain/Coding.pm');
 	like($coding, qr/access\s+=> \$access,/, 'the run snapshot carries the mode');
-	like($coding, qr/coding_await_terminal\(\$id, \$conversation, \$action, \$why\)/,
+	like($coding, qr/coding_await_terminal\(\$id, \$conversation, \$action, \$why, undef, \$ping_run\)/,
 		'a destructive terminal step pauses the run');
 	like($coding, qr/\$step->\{'terminal'\}/, 'the step keeps its terminal audit');
 	like($coding, qr/command\s+=> &subs::coding_terminal_redact/, 'with the command masked');

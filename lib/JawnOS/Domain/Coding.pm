@@ -220,6 +220,22 @@ sub coding_action_progress {
 	return 0;
 }
 
+# A tool whose own model call can evict the run's KV/prefix cache: a subagent
+# runs another context of the coding model, `screen`/`webui` ask the vision
+# role, and `semantic` embeds through the same daemon. The run refreshes its
+# context after one of these returns so the next turn is served from the cache
+# rather than re-reading the conversation. Pure.
+our @CODING_CACHE_EVICT_VERBS = qw(agent semantic screen webui);
+sub coding_action_evicts_cache {
+	my ($action) = @_;
+	return 0 unless ref $action eq 'HASH';
+	my %evict = map { $_ => 1 } @CODING_CACHE_EVICT_VERBS;
+	if (ref $action->{'actions'} eq 'ARRAY') {
+		return 1 if grep { ref $_ eq 'HASH' && $evict{ $_->{'action'} // '' } } @{ $action->{'actions'} };
+	}
+	return $evict{ $action->{'action'} // '' } ? 1 : 0;
+}
+
 # The next survey streak after one turn. A progress turn resets it; a refused
 # turn leaves it alone (it never looked); a read-only turn advances it; any
 # other turn (a run, a test, a non-read terminal) is work of a kind, so it
@@ -3132,6 +3148,75 @@ sub coding_window_cap_for {
 	return &coding_window_budget($num_ctx, $system_chars, $output);
 }
 
+# ---- keeping the model context warm -----------------------------------------
+# A local Ollama daemon unloads a model (and its KV cache) when keep_alive runs
+# out, a hosted provider expires its prefix cache after a quiet stretch, and a
+# different model call can evict the cached prefix altogether. A coding run is
+# quiet for minutes while a terminal command, a test or a review wait runs, and
+# the next turn then re-reads the whole conversation at full price. While the
+# worker waits, the run pings its own model with the stable prefix it last sent
+# (system + history) plus a tiny trailing user message and a one-token output
+# cap: the cache stays warm and the next turn extends that same prefix.
+#
+# How long a quiet stretch may last before a ping. Two minutes leaves margin
+# under a typical five-minute prefix-cache TTL and a local daemon's 15-minute
+# keep_alive, and a five-minute terminal command pays at most two pings.
+our $coding_ping_seconds = 120;
+
+# Whether a quiet stretch is long enough to ping. Pure, so the gate is tested
+# without waiting or a model.
+sub coding_ping_due {
+	my ($last, $now, $interval) = @_;
+	$last = (defined $last && !ref $last && $last =~ /^\d+(?:\.\d+)?$/) ? $last + 0 : 0;
+	$now = (defined $now && !ref $now && $now =~ /^\d+(?:\.\d+)?$/) ? $now + 0 : 0;
+	$interval = $coding_ping_seconds
+		unless defined $interval && !ref $interval && $interval =~ /^\d+(?:\.\d+)?$/;
+	return 0 if $interval <= 0;
+	return ($now - $last >= $interval) ? 1 : 0;
+}
+
+# One best-effort keep-warm ping. The prefix is exactly the system prompt and
+# history the run's last turn sent; the trailing message is tiny and the reply
+# is ignored. On an Ollama provider the thinking level is kept too, because
+# Ollama keys its cache slot by it; other providers cache by content and get no
+# thinking spend. A failure is swallowed: a ping must never fail a run or become
+# a step in its record.
+sub coding_model_ping {
+	my ($model, $system, $history, $thinking, $opt) = @_;
+	$opt = {} unless ref $opt eq 'HASH';
+	return 0 unless defined $model && !ref $model && length $model;
+	$system = (defined $system && !ref $system) ? "$system" : '';
+	$history = (defined $history && !ref $history) ? "$history" : '';
+	my @messages;
+	push @messages, { role => 'system', content => $system } if length $system;
+	push @messages, { role => 'user', content => $history } if length $history;
+	push @messages, { role => 'user', content => 'ping' };
+	my $provider = eval { &subs::ai_model_provider($model) } // '';
+	my $slot = ($provider eq 'ollama' || $provider eq 'ollama_cloud' || $provider eq 'ollama_remote')
+		? $thinking : '';
+	$slot = (defined $slot && !ref $slot) ? "$slot" : '';
+	my $why = (defined $opt->{'why'} && !ref $opt->{'why'}) ? "$opt->{'why'}" : '';
+	my %ping_opt = (
+		ping                 => 1,
+		json                 => 1,
+		num_predict          => 1,
+		cache_note           => 'keep-warm ping' . (length $why ? ' (' . $why . ')' : ''),
+		connect_timeout      => 3,
+		inactivity_timeout   => 15,
+		request_timeout      => 30,
+	);
+	$ping_opt{'run'} = $opt->{'run'} if defined $opt->{'run'} && length "$opt->{'run'}";
+	my $ok = eval {
+		# A keep-warm ping is silent: a transient failure must not be spoken aloud.
+		no warnings 'once';
+		local *subs::say_it = sub { 1 };
+		my ($parts, $err) = &subs::ai_chat_parts_with_fallback(
+			$model, '', \@messages, $slot, 'coding_assistant', \%ping_opt);
+		$err ? 0 : 1;
+	};
+	return ($ok && !$@) ? 1 : 0;
+}
+
 # Add one turn's trim to the run's counters. Pure: it returns a new hash, so a
 # test can prove what a trim counts without running a job. `full_chars` is the
 # run stream that would have been sent and `sent_chars` what the window sent;
@@ -3764,10 +3849,12 @@ sub coding_run_subagent {
 	# tok/s counts the subagent calls that spent the run's tokens too (a forked
 	# child cannot write the parent's snapshot).
 	my $model_ms = 0;
+	my $child_last_warm = Time::HiRes::time();
 	eval {
 		my $timed_model = sub {
 			my $t0 = Time::HiRes::time();
 			my ($p, $e) = &subs::ai_chat_parts_with_fallback(@_);
+			$child_last_warm = Time::HiRes::time();
 			$model_ms += int((Time::HiRes::time() - $t0) * 1000);
 			return ($p, $e);
 		};
@@ -3798,6 +3885,17 @@ sub coding_run_subagent {
 			. 'ALLOWED PATHS: ' . (@paths ? join(', ', map { "$_" } @paths) : '(any in the repo; read only)')
 			. $child_tail;
 		my @lines = ($prompt);
+		my ($child_keep_system, $child_keep_history, $child_keep_thinking) = ($system_full, '', '');
+		my $child_ping = sub {
+			my ($why, $force) = @_;
+			$why = defined $why && !ref $why ? "$why" : '';
+			return 0 unless length $child_keep_history || length $child_keep_system;
+			my $now = Time::HiRes::time();
+			return 0 if !$force && !&coding_ping_due($child_last_warm, $now, $coding_ping_seconds);
+			$child_last_warm = $now;
+			return &coding_model_ping($opt->{'model'}, $child_keep_system, $child_keep_history,
+				$child_keep_thinking, { run => $opt->{'run'}, why => $why });
+		};
 		my $turns = 0;
 		my $child_parse_fail_streak = 0;
 		my $child_force_no_thinking = 0;
@@ -3835,10 +3933,14 @@ sub coding_run_subagent {
 				: (defined $child_last_thinking && $child_thinking ne $child_last_thinking
 					? 'subagent thinking slot change' : 'subagent next turn');
 			$child_last_thinking = $child_thinking;
+			my $child_call_win = $window_now->();
+			$child_keep_system = $system;
+			$child_keep_history = $child_call_win->{'text'};
+			$child_keep_thinking = $child_thinking;
 			my ($parts, $err) = $timed_model->(
 				$opt->{'model'}, $opt->{'fallback'},
 				[ { role => 'system', content => $system },
-				  { role => 'user', content => $window_now->()->{'text'} },
+				  { role => 'user', content => $child_call_win->{'text'} },
 				  { role => 'user', content => "Reply with one actions-batch of every independent read you need next (up to 6 read-only actions your tool list lets you batch). Send a single action only when exactly one read is needed, or when the action spawns an agent or ends the turn (say/done) - those always go alone. write, patch, test, run and terminal commands may batch: they run in order, each still checked (a destructive terminal still waits for its yes unless the thread auto-approves), and if any item is refused the batch's writes roll back.\n\n" . &coding_turn_note($turns, $coding_child_turns) . "\n" . &coding_time_line() } ],
 				$child_thinking, 'coding_assistant', { run => $opt->{'run'}, json => 1, cache_note => $child_cache_note }
 			);
@@ -3848,10 +3950,14 @@ sub coding_run_subagent {
 			if (($err || !defined $text || !length $text) && !$empty_retry) {
 				$empty_retry = 1;
 				push @lines, 'INSTRUCTION: The previous reply contained no JSON action. Reply with the single next JSON action object now, and nothing else.';
+				my $retry_win = $window_now->();
+				$child_keep_system = $system;
+				$child_keep_history = $retry_win->{'text'};
+				$child_keep_thinking = '';
 				($parts, $err) = $timed_model->(
 					$opt->{'model'}, $opt->{'fallback'},
 					[ { role => 'system', content => $system },
-					  { role => 'user', content => $window_now->()->{'text'} },
+					  { role => 'user', content => $retry_win->{'text'} },
 					  { role => 'user', content => "Reply with one actions-batch of every independent read you need next (up to 6 read-only actions your tool list lets you batch). Send a single action only when exactly one read is needed, or when the action spawns an agent or ends the turn (say/done) - those always go alone. write, patch, test, run and terminal commands may batch: they run in order, each still checked (a destructive terminal still waits for its yes unless the thread auto-approves), and if any item is refused the batch's writes roll back.\n\n" . &coding_turn_note($turns, $coding_child_turns) . "\n" . &coding_time_line() } ],
 					'', 'coding_assistant', { run => $opt->{'run'}, json => 1, num_predict => 16384, cache_note => 'subagent retry (thinking off, raised output)' }
 				);
@@ -3875,10 +3981,14 @@ sub coding_run_subagent {
 			if (!$act && !$parse_retry && &coding_looks_like_action($text)) {
 				$parse_retry = 1;
 				push @lines, 'INSTRUCTION: Your previous reply was not one complete JSON action object. Do not use XML or tool-call tags. Reply with exactly one complete action object (a batch of read-only actions counts as one), on one line, and nothing else.';
+				my $retry_win = $window_now->();
+				$child_keep_system = $system;
+				$child_keep_history = $retry_win->{'text'};
+				$child_keep_thinking = '';
 				($parts, $err) = $timed_model->(
 					$opt->{'model'}, $opt->{'fallback'},
 					[ { role => 'system', content => $system },
-					  { role => 'user', content => $window_now->()->{'text'} },
+					  { role => 'user', content => $retry_win->{'text'} },
 					  { role => 'user', content => "Reply with one actions-batch of every independent read you need next (up to 6 read-only actions your tool list lets you batch). Send a single action only when exactly one read is needed, or when the action spawns an agent or ends the turn (say/done) - those always go alone. write, patch, test, run and terminal commands may batch: they run in order, each still checked (a destructive terminal still waits for its yes unless the thread auto-approves), and if any item is refused the batch's writes roll back.\n\n" . &coding_turn_note($turns, $coding_child_turns) . "\n" . &coding_time_line() } ],
 					'', 'coding_assistant', { run => $opt->{'run'}, json => 1, num_predict => 16384, cache_note => 'subagent retry (thinking off, raised output)' }
 				);
@@ -3935,7 +4045,7 @@ sub coding_run_subagent {
 					my @items;
 					foreach my $batch_idx (0 .. $#{$batch_list}) {
 						my $sub = $batch_list->[$batch_idx];
-						my $sobs = &Manager::coding_execute(undef, $sub, \%touched);
+						my $sobs = &Manager::coding_execute(undef, $sub, \%touched, { ping => $child_ping });
 						push @items, { action => $sub, obs => (defined $sobs ? $sobs : '') };
 						# Labelled like the combined answer the model sees, so the
 						# stored step itself shows it rode in a batch - unlabelled,
@@ -3962,14 +4072,14 @@ sub coding_run_subagent {
 					$write_ok = 0 unless &coding_child_write_ok($p, \@paths);
 				}
 				$obs = $write_ok
-					? &Manager::coding_execute(undef, $act, \%touched)
+					? &Manager::coding_execute(undef, $act, \%touched, { ping => $child_ping })
 					: 'refused: that path is not one of this subagent\'s allowed paths';
 			}
 			elsif (&coding_child_allowed($verb)) {
 				if ($verb eq 'run' && !&coding_child_run_ok($act->{'command'})) {
 					$obs = 'refused: a subagent may not ship or restart the tree';
 				}
-				else { $obs = &Manager::coding_execute(undef, $act, \%touched); }
+				else { $obs = &Manager::coding_execute(undef, $act, \%touched, { ping => $child_ping }); }
 			}
 			else {
 				$obs = 'refused: a subagent may not ' . ($verb || 'do that')
@@ -4842,7 +4952,7 @@ sub coding_await_fail {
 # was shown). Only the first of those lets the commit run; every other answer
 # stops short, so an unshowable change is never quietly committed.
 sub coding_await_commit {
-	my ($id, $conversation, $files, $deadline) = @_;
+	my ($id, $conversation, $files, $deadline, $ping) = @_;
 	$files = [] unless ref $files eq 'ARRAY';
 	# Nothing was written. There is no change to show, and the commit itself says
 	# so; this is not a review that was skipped.
@@ -4903,6 +5013,7 @@ sub coding_await_commit {
 		if (&subs::rightNow() > $deadline) {
 			return 'timeout';
 		}
+		if (ref $ping eq 'CODE') { eval { $ping->('waiting for review') }; }
 	}
 }
 
@@ -4912,7 +5023,7 @@ sub coding_await_commit {
 # the exact command (masked where it carries a secret) and the reason, so the
 # person answers the thing they were shown.
 sub coding_await_terminal {
-	my ($id, $conversation, $action, $why, $deadline) = @_;
+	my ($id, $conversation, $action, $why, $deadline, $ping) = @_;
 	$action = {} unless ref $action eq 'HASH';
 	my $command = &coding_terminal_redact($action->{'command'} // '');
 	my $host = ($action->{'host'} // '') =~ /\S/ ? "$action->{'host'}" : 'local';
@@ -4952,6 +5063,7 @@ sub coding_await_terminal {
 		if (&subs::rightNow() > $deadline) {
 			return 'timeout';
 		}
+		if (ref $ping eq 'CODE') { eval { $ping->('waiting for approval') }; }
 	}
 }
 
@@ -5438,6 +5550,22 @@ sub coding_run_job {
 		my %think_state;
 		my $last_call_thinking;
 		my $last_window_elided = 0;
+		# Keep the run's stable prefix (system + the history the last call sent)
+		# beside the turn loop: a long command, a review wait, or a tool that runs
+		# another model can leave the KV/prefix cache cold before the next turn.
+		# The ping replays that prefix with a tiny tail, throttled by last_warm.
+		my ($keep_system, $keep_history, $keep_thinking) = ($system_full, '', '');
+		my $last_warm = Time::HiRes::time();
+		my $ping_run = sub {
+			my ($why, $force) = @_;
+			$why = defined $why && !ref $why ? "$why" : '';
+			return 0 unless length $keep_history || length $keep_system;
+			my $now = Time::HiRes::time();
+			return 0 if !$force && !&coding_ping_due($last_warm, $now, $coding_ping_seconds);
+			$last_warm = $now;
+			return &coding_model_ping($model, $keep_system, $keep_history, $keep_thinking,
+				{ run => $id, why => $why });
+		};
 		# The carried window also carries the level its last call ran at: start
 		# this pass in that slot, so its first request extends the predecessor in
 		# both bytes and options. One log line names the slot, so a boundary that
@@ -5566,6 +5694,7 @@ sub coding_run_job {
 			my $timed_model = sub {
 				my $t0 = Time::HiRes::time();
 				my ($p, $e) = &subs::ai_chat_parts_with_fallback(@_);
+				$last_warm = Time::HiRes::time();
 				$state->{'model_ms'} = ($state->{'model_ms'} || 0)
 					+ int((Time::HiRes::time() - $t0) * 1000);
 				return ($p, $e);
@@ -5609,6 +5738,9 @@ sub coding_run_job {
 			$turn_thinking = '' if $force_no_thinking;
 			$history_thinking = $turn_thinking;
 			my $call_win = $window_now->();
+			$keep_system = $system;
+			$keep_history = $call_win->{'text'};
+			$keep_thinking = $turn_thinking;
 			# Why this call is expected to hit or miss the prefix cache. It rides
 			# the call options and is only logged when the reported hit is poor,
 			# so a residual miss can be told from an eviction without another run.
@@ -5648,10 +5780,14 @@ sub coding_run_job {
 				push @lines, 'INSTRUCTION: The previous reply contained no JSON action. Reply with the single next JSON action object now, and nothing else.';
 				$history_thinking = '';
 				$last_call_thinking = '';
+				my $retry_win = $window_now->();
+				$keep_system = $system;
+				$keep_history = $retry_win->{'text'};
+				$keep_thinking = '';
 				($parts, $err) = $timed_model->(
 					$model, $fallback,
 					[ { role => 'system', content => $system },
-					  { role => 'user', content => $window_now->()->{'text'} },
+					  { role => 'user', content => $retry_win->{'text'} },
 					  { role => 'user', content => (length $survey_note ? $survey_note . "\n\n" : '') . "Reply with one actions-batch of every independent read you need next (up to 6 read-only actions your tool list lets you batch). Send a single action only when exactly one read is needed, or when the action spawns an agent or ends the turn (say/done) - those always go alone. write, patch, test, run and terminal commands may batch: they run in order, each still checked (a destructive terminal still waits for its yes unless the thread auto-approves), and if any item is refused the batch's writes roll back.\n\n" . &coding_turn_note($tries, $turn_max) . "\n" . &coding_time_line() } ],
 					'', 'coding_assistant', { on_delta => $sink, run => $id, json => 1, num_predict => 16384, cache_note => 'retry (thinking off, raised output)' }
 				);
@@ -5703,10 +5839,14 @@ sub coding_run_job {
 				push @lines, 'INSTRUCTION: Your previous reply was not one complete JSON action object. Do not use XML or tool-call tags. Reply with exactly one complete action object (a batch of read-only actions counts as one), on one line, and nothing else.';
 				$history_thinking = '';
 				$last_call_thinking = '';
+				my $retry_win = $window_now->();
+				$keep_system = $system;
+				$keep_history = $retry_win->{'text'};
+				$keep_thinking = '';
 				($parts, $err) = $timed_model->(
 					$model, $fallback,
 					[ { role => 'system', content => $system },
-					  { role => 'user', content => $window_now->()->{'text'} },
+					  { role => 'user', content => $retry_win->{'text'} },
 					  { role => 'user', content => (length $survey_note ? $survey_note . "\n\n" : '') . "Reply with one actions-batch of every independent read you need next (up to 6 read-only actions your tool list lets you batch). Send a single action only when exactly one read is needed, or when the action spawns an agent or ends the turn (say/done) - those always go alone. write, patch, test, run and terminal commands may batch: they run in order, each still checked (a destructive terminal still waits for its yes unless the thread auto-approves), and if any item is refused the batch's writes roll back.\n\n" . &coding_turn_note($tries, $turn_max) . "\n" . &coding_time_line() } ],
 					'', 'coding_assistant', { on_delta => $sink, run => $id, json => 1, num_predict => 16384, cache_note => 'retry (thinking off, raised output)' }
 				);
@@ -5938,13 +6078,13 @@ sub coding_run_job {
 							# unless the thread auto-approves, then run confirmed.
 							my $bwhy = &subs::coding_terminal_destructive($sub->{'command'} // '');
 							if (length $bwhy && &coding_conversation_auto_approve($conversation)) {
-								$sobs = &Manager::coding_execute(undef, $sub, \%touched, { access => $access, run => $id, confirmed => 1 });
+								$sobs = &Manager::coding_execute(undef, $sub, \%touched, { access => $access, run => $id, confirmed => 1, ping => $ping_run });
 							}
 							elsif (length $bwhy) {
 								$staged_turn{ $tries - 1 } = 1;
-								my $bverdict = &coding_await_terminal($id, $conversation, $sub, $bwhy);
+								my $bverdict = &coding_await_terminal($id, $conversation, $sub, $bwhy, undef, $ping_run);
 								if ($bverdict eq 'approved') {
-									$sobs = &Manager::coding_execute(undef, $sub, \%touched, { access => $access, run => $id, confirmed => 1 });
+									$sobs = &Manager::coding_execute(undef, $sub, \%touched, { access => $access, run => $id, confirmed => 1, ping => $ping_run });
 								}
 								elsif ($bverdict eq 'rejected') {
 									$sobs = 'refused: the person declined that command, so nothing ran.';
@@ -5955,11 +6095,11 @@ sub coding_run_job {
 								}
 							}
 							else {
-								$sobs = &Manager::coding_execute(undef, $sub, \%touched, { access => $access, run => $id, confirmed => $terminal_confirmed });
+								$sobs = &Manager::coding_execute(undef, $sub, \%touched, { access => $access, run => $id, confirmed => $terminal_confirmed, ping => $ping_run });
 							}
 						}
 						else {
-							$sobs = &Manager::coding_execute(undef, $sub, \%touched, { access => $access, run => $id, confirmed => $terminal_confirmed });
+							$sobs = &Manager::coding_execute(undef, $sub, \%touched, { access => $access, run => $id, confirmed => $terminal_confirmed, ping => $ping_run });
 							if (($sub->{'action'} // '') eq 'run' && defined $sobs && $sobs =~ /^refused:/) {
 								$sobs = &subs::coding_tool_run_refusal($sobs);
 								$refused_step_verb = 'run';
@@ -6016,7 +6156,7 @@ sub coding_run_job {
 					}
 					elsif (length $why) {
 						$staged_turn{ $tries - 1 } = 1;
-						my $verdict = &coding_await_terminal($id, $conversation, $action, $why);
+						my $verdict = &coding_await_terminal($id, $conversation, $action, $why, undef, $ping_run);
 						if ($verdict eq 'approved') { $terminal_confirmed = 1; }
 						elsif ($verdict eq 'rejected') {
 							$obs = 'refused: the person declined that command, so nothing ran. Say what you meant to do and ask, or choose a command that only reads.';
@@ -6049,7 +6189,7 @@ sub coding_run_job {
 					&& !&coding_conversation_auto_approve($conversation)) {
 					my @files = &coding_review_files(\%touched);
 					$staged_turn{ $tries - 1 } = 1;
-					my $verdict = &coding_await_commit($id, $conversation, \@files);
+					my $verdict = &coding_await_commit($id, $conversation, \@files, undef, $ping_run);
 					if ($verdict eq 'rejected') {
 						$final = 'Stopped: the commit was rejected. The changed files are still in the tree.';
 						last;
@@ -6082,7 +6222,7 @@ sub coding_run_job {
 						$lookup_state{'seen'} = 1;
 					}
 					$obs = &Manager::coding_execute(undef, $action, \%touched,
-						{ access => $access, run => $id, confirmed => $terminal_confirmed });
+						{ access => $access, run => $id, confirmed => $terminal_confirmed, ping => $ping_run });
 					# A run command that missed its whitelist is the same loop
 					# in another shape: harden it and count it like any other
 					# refused tool. The second one ends the run.
@@ -6211,6 +6351,15 @@ sub coding_run_job {
 			if (($action->{'action'} || '') eq 'done' || ($action->{'action'} || '') eq 'say') {
 				$final = $action->{'text'} // '';
 				last;
+			}
+			# A tool that ran another model (a subagent, the vision role, an
+			# embedding query) has left the cached context holding that call, not
+			# this run's prefix. Re-warm the run's prefix now so the next turn
+			# starts from it again.
+			if (&subs::coding_action_evicts_cache($action)) {
+				my $evwhy = ref $action->{'actions'} eq 'ARRAY' ? 'after tool batch'
+					: 'after ' . ($action->{'action'} // 'tool');
+				$ping_run->($evwhy, 1);
 			}
 		}
 		# Hand the next run in this thread the window this pass ended with. It is

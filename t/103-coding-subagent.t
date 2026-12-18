@@ -333,6 +333,10 @@ sub run_fake_job {
 		local *subs::ai_role_thinking_effective = sub { '' };
 		local *subs::ai_chat_parts_with_fallback = sub {
 			my ($model, $fallback, $messages, $thinking, $role, $opt) = @_;
+			# Keep-warm pings are not turns: answer silently without advancing the
+			# scripted conversation.
+			return ([ { type => 'text', text => '.' } ], undef)
+				if ref $opt eq 'HASH' && $opt->{'ping'};
 			$calls++;
 			if (ref $opt eq 'HASH' && ref $opt->{'on_delta'} eq 'CODE') {
 				$saw_sink = 1;
@@ -626,6 +630,9 @@ sub run_fake_job {
 		local *subs::agent_host_for = sub { q(local) };
 		local *subs::ai_chat_parts_with_fallback = sub {
 			my ($model, $fallback, $messages, $thinking, $role, $opt) = @_;
+			# A keep-warm ping is not a turn and must not advance the script.
+			return ([ { type => 'text', text => '.' } ], undef)
+				if ref $opt eq 'HASH' && $opt->{'ping'};
 			# The history and the instruction are two messages; a child is told
 			# apart by its task line in the history, which is the first one.
 			my $prompt = ref $messages eq 'ARRAY'
@@ -728,6 +735,9 @@ sub run_fake_job {
 		local *subs::agent_host_for = sub { q(local) };
 		local *subs::ai_role_thinking_effective = sub { '' };
 		local *subs::ai_chat_parts_with_fallback = sub {
+			my ($model, $fallback, $messages, $thinking, $role, $opt) = @_;
+			return ([ { type => 'text', text => '.' } ], undef)
+				if ref $opt eq 'HASH' && $opt->{'ping'};
 			$calls++;
 			my $text = $calls == 1
 				? '{"action":"agent","tasks":[{"task":"a","scope":"write","paths":["lib/JawnOS"]},{"task":"b","scope":"write","paths":["lib/JawnOS/Domain"]}]}'

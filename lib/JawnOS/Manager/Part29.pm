@@ -3202,7 +3202,7 @@ sub coding_rel($rel) {
 # working directory is left alone. Returns the merged text, whether it succeeded,
 # and whether the bound fired.
 our $coding_tool_run = sub {
-	my ($args, $timeout, $cwd) = @_;
+	my ($args, $timeout, $cwd, $tick) = @_;
 	require IPC::Open3;
 	require Symbol;
 	require IO::Select;
@@ -3243,6 +3243,7 @@ our $coding_tool_run = sub {
 			if (waitpid($pid, 1) == $pid) { $exited = 1; last; }
 			select(undef, undef, undef, 0.05);
 		}
+		if (!$timed_out && ref $tick eq 'CODE') { eval { $tick->() }; }
 		last if $timed_out;
 		if ($deadline && time() >= $deadline) { $timed_out = 1; last; }
 	}
@@ -3322,6 +3323,16 @@ our $coding_terminal_max_chars = 16384;
 # are the same ones help::coding_prompt offers (gb::coding_tools).
 sub coding_execute($c, $action, $touched, $opt = undef) {
 	my $a = $action->{'action'} // '';
+	# The run's keep-warm ping while a long command waits. The runner calls the
+	# tick from its wait loop; the closure throttles itself, so passing it to
+	# every wait adds no model call unless the tool stays quiet past the interval.
+	my $ping = (ref $opt eq 'HASH' && ref $opt->{'ping'} eq 'CODE') ? $opt->{'ping'} : undef;
+	my $ping_tick = sub {
+		my ($what) = @_;
+		return undef unless $ping;
+		my $why = defined $what && length $what ? "$what" : 'long tool';
+		return sub { $ping->($why) };
+	};
 	# The primary checkout is read-only for agents at every access level:
 	# a write there cannot be landed over and blocks other landings. The
 	# run's worktree is where writes belong; .shots/ scratch and gitignored
@@ -3589,13 +3600,14 @@ sub coding_execute($c, $action, $touched, $opt = undef) {
 			if ($plain) {
 				return '(no test command is registered for this project - add one in the project form, or run its tests with the run/terminal tools)'
 					unless length($proj->{'test_command'} // '');
-				my $out = `cd @{[&subs::coding_shell_quote($repo)]} && timeout 300 $proj->{'test_command'} 2>&1`;
+				my ($out) = $coding_tool_run->(
+					[ '/bin/sh', '-c', 'timeout 300 ' . $proj->{'test_command'} ], 0, $repo, $ping_tick->('long tests_for'));
 				$out = $coding_tool_cap->($out);
 				return $out =~ /\S/ ? $out : '(no output)';
 			}
 		}
 		my ($out) = $coding_tool_run->(
-			[ $^X, "$repo/scripts/tests_for.pl", @abs ], 120, $repo);
+			[ $^X, "$repo/scripts/tests_for.pl", @abs ], 120, $repo, $ping_tick->('long tests_for'));
 		$out = $coding_tool_cap->($out);
 		return $out =~ /\S/ ? $out : '(no test needs to run for this change)';
 	}
@@ -3614,7 +3626,8 @@ sub coding_execute($c, $action, $touched, $opt = undef) {
 			}
 			return '(no test command is registered for this project - add one in the project form, or run its tests with the run/terminal tools)'
 				unless length($proj->{'test_command'} // '');
-			my $out = `cd @{[&subs::coding_shell_quote($repo)]} && timeout 300 $proj->{'test_command'} 2>&1`;
+			my ($out) = $coding_tool_run->(
+				[ '/bin/sh', '-c', 'timeout 300 ' . $proj->{'test_command'} ], 0, $repo, $ping_tick->('long test'));
 			$out = $coding_tool_cap->($out);
 			return $out =~ /\S/ ? $out : '(no output)';
 		}
@@ -3632,7 +3645,7 @@ sub coding_execute($c, $action, $touched, $opt = undef) {
 			push @rel, $rel;
 		}
 		my ($out, $test_ok, $timed_out) = $coding_tool_run->(
-			[ $^X, "$repo/scripts/run_tests.pl", '--jobs', '2', @rel ], 300, $repo);
+			[ $^X, "$repo/scripts/run_tests.pl", '--jobs', '2', @rel ], 300, $repo, $ping_tick->('long test'));
 		$out = $coding_tool_cap->($out);
 		$out .= "\n... [timed out after 300s]" if $timed_out;
 		return $out =~ /\S/ ? $out : '(no output)';
@@ -4212,7 +4225,7 @@ sub coding_execute($c, $action, $touched, $opt = undef) {
 		# the run whitelist refuses the model adding the flag itself.
 		$cmd = &subs::coding_run_command($cmd);
 		my $repo = coding_repo();
-		my $out = `cd "$repo" && $cmd 2>&1`;
+		my ($out) = $coding_tool_run->([ '/bin/sh', '-c', $cmd ], 0, $repo, $ping_tick->('long run'));
 		$out = '' unless defined $out;
 		$out = &subs::coding_text_chars($out);
 		if (length $out > 8000) { $out = substr($out, 0, 8000) . "\n... [trimmed]"; }
@@ -4267,6 +4280,7 @@ sub coding_execute($c, $action, $touched, $opt = undef) {
 			my $out = $reply->{'output'} // '';
 			$out = &subs::coding_text_chars($out);
 			if (length $out > 8000) { $out = substr($out, 0, 8000) . "\n... [trimmed]"; }
+			$ping->('after remote terminal') if $ping;
 			return $out =~ /\S/ ? $out : '(no output)';
 		}
 		# No shell writes to the primary checkout either, at any access level:
@@ -4278,12 +4292,14 @@ sub coding_execute($c, $action, $touched, $opt = undef) {
 		# the frame the terminal console shows and, asked to capture, hands the
 		# output back to the agent. The worktree is the working folder.
 		my $out = eval {
-			&subs::run_command('terminal', $cmd, undef, {
+			my %run_opts = (
 				terminal => 1,
 				capture  => 1,
 				cwd      => (length $cwd ? $cwd : undef),
 				warranty => $timeout . 's',
-			});
+			);
+			$run_opts{'tick'} = $ping_tick->('long terminal') if $ping;
+			&subs::run_command('terminal', $cmd, undef, \%run_opts);
 		};
 		$out = '' unless defined $out;
 		$out = &subs::coding_text_chars($out);

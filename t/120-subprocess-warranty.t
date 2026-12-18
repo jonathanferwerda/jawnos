@@ -288,6 +288,15 @@ sub tracked_record {
 		{ name => 'test command', record => 0, warranty => '0.2s' });
 	ok($run->{'timed_out'}, 'a command past its warranty is stopped');
 	ok(!$run->{'ok'}, 'and reports failure');
+
+	# A long command's wait loop calls the tick callback, which is how the Coding
+	# run keeps its model context warm while a terminal command runs.
+	my $ticks = 0;
+	$run = &subs::subprocessor_command(
+		[$^X, '-e', 'for (1 .. 6) { print "."; select(undef, undef, undef, 0.05) }'],
+		{ name => 'test command', record => 0, warranty => '5s', tick => sub { $ticks++ } });
+	is($run->{'ok'}, 1, 'a long polling command still completes');
+	cmp_ok($ticks, '>=', 1, 'and its wait loop called the tick callback');
 }
 
 # An untracked descendant cannot extend an ancestor forever: past the cap the

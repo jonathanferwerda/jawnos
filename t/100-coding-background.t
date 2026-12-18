@@ -157,7 +157,7 @@ like($why, qr/…$/, 'the reasoning trim is marked');
 }
 
 sub run_fake_job {
-	my ($responder, $execute, $remembered, $turn_max, $note_uuid, $pen_uuid, $window_store, $capture) = @_;
+	my ($responder, $execute, $remembered, $turn_max, $note_uuid, $pen_uuid, $window_store, $capture, $ping_capture) = @_;
 	my $window = ref $window_store eq 'HASH' ? $window_store : {};
 	my %state;
 	my $calls = 0;
@@ -179,6 +179,15 @@ sub run_fake_job {
 		local *subs::ai_chat_parts_with_fallback = sub {
 			my (undef, undef, $messages) = @_;
 			my $opt = $_[5];
+			# A keep-warm ping is not a turn: record it if asked and answer
+			# silently, so the scripted conversation still sees only real turns.
+			if (ref $opt eq 'HASH' && $opt->{'ping'}) {
+				push @{$ping_capture}, {
+					messages => [ map { ref $_ eq 'HASH' ? { %{$_} } : $_ } @{ $messages || [] } ],
+					opt => { %{$opt} },
+				} if ref $ping_capture eq 'ARRAY';
+				return ([ { type => 'text', text => '.' } ], undef);
+			}
 			$run_seen = $opt->{'run'} if ref $opt eq 'HASH';
 			push @{$capture}, [ map { ref $_ eq 'HASH' ? { %{$_} } : $_ } @{$messages} ]
 				if ref $capture eq 'ARRAY' && ref $messages eq 'ARRAY';
@@ -496,6 +505,27 @@ like(source('lib/JawnOS/Domain/Coding.pm'), qr/num_predict => 16384/,
 	is($state->{'state'}, 'failed', 'a run that uses its whole turn budget fails loudly');
 	like($state->{'error'} // '', qr/turn budget/, 'and says the budget ran out');
 	is($calls, 1, 'it still took the turn it had');
+}
+
+# --- a cache-evicting tool makes the run re-warm its own prefix ---------------
+{
+	my @pings;
+	my $n = 0;
+	my ($state, $job, $calls) = run_fake_job(sub {
+		$n++;
+		return $n == 1
+			? ('{"action":"semantic","query":"needle"}', undef)
+			: ('{"action":"done","text":"warmed"}', undef);
+	}, undef, undef, undef, undef, undef, undef, undef, \@pings);
+	is($calls, 2, 'the semantic turn and the done are the two scripted calls');
+	is($state->{'state'}, 'finished', 'the run still finishes');
+	is(scalar @pings, 1, 'the evicting tool is followed by one keep-warm ping');
+	is($pings[0]{'opt'}{'ping'}, 1, 'marked as a ping');
+	is($pings[0]{'opt'}{'num_predict'}, 1, 'bounded to one token');
+	like($pings[0]{'opt'}{'cache_note'} // '', qr/after semantic/,
+		'the note names the tool that evicted the cache');
+	like($pings[0]{'messages'}[0]{'content'} // '', qr/^system/, 'the ping replays the system prompt');
+	like($pings[0]{'messages'}[-1]{'content'} // '', qr/^ping$/, 'and ends with a tiny ping message');
 }
 
 # --- the model context is bounded, the store is not --------------------------

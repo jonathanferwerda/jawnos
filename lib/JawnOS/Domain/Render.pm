@@ -811,6 +811,7 @@ sub run_command {
 		my %cparams = (name => 'run command', stderr => 'inherit');
 		$cparams{'warranty'} = $opts->{'warranty'} if defined $opts->{'warranty'} && length $opts->{'warranty'};
 		$cparams{'cwd'} = $opts->{'cwd'} if defined $opts->{'cwd'} && length $opts->{'cwd'};
+		$cparams{'tick'} = $opts->{'tick'} if ref $opts eq 'HASH' && ref $opts->{'tick'} eq 'CODE';
 		my $run = eval { &subs::subprocessor_command($command, \%cparams) };
 		$exec = ref $run eq 'HASH' ? ($run->{'error'} // $run->{'output'} // '') : '';
 		my $json = { type => 'command', whoami => $whoami, hostname => $hostname, uuid => &subs::random_string_creator(), command => $command, 'return' => $exec, timestamp => $timestamp };

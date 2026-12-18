@@ -937,3 +937,16 @@ been exercised. Before this is called done, in the real JawnOS WebUI:
   request byte for byte. Old text-only windows and windows without a hint still
   load unchanged. `t/1364` covers the store round-trip and legacy read, and
   `t/100` pins the byte-identical system prompt and carried history.
+
+- 2026-12-18 — A quiet coding run keeps its model context warm (worktree
+  `coding-kv-ping`). A long terminal/run/test command, a review wait, or a tool
+  that runs another model (subagent, `screen`/`webui` vision, `semantic`
+  embedding) left the provider's KV/prefix cache cold or evicted before the next
+  turn, which then re-read the whole conversation. While a tool waits, its wait
+  loop now ticks a throttled `coding_model_ping` (every 120 s): the run replays
+  the stable prefix it last sent (system + history) with a tiny trailing message
+  and a one-token output cap (`ping => 1` keeps the output budget at 1 even on a
+  thinking rung, and Ollama keeps the same thinking slot). After a
+  cache-evicting tool returns, the run pings once to restore its prefix. Pings
+  are best effort, silent, and never become steps. `t/1264`, `t/1364`, `t/120`
+  and `t/1363` cover the ping budget, prefix, tick callback and wiring.
