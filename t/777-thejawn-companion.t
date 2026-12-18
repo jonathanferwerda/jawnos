@@ -386,6 +386,20 @@ check(big.left === 0 && big.top === 0, 'an oversized box pins to the origin: ' +
 var junk = sandbox.thejawnCompanionClampPos({ left: 'x', top: null }, 'y', undefined, NaN, null, 'z', {});
 check(isFinite(junk.left) && isFinite(junk.top), 'non-numeric input still clamps to finite numbers');
 
+/* the viewport origin: a real pointer event tells the truth even when the
+   outer-window chrome estimate is wrong (an embedded WebView shell) */
+sandbox.screenX = 50; sandbox.screenY = 60;
+sandbox.outerWidth = 840; sandbox.innerWidth = 800;
+sandbox.outerHeight = 640; sandbox.innerHeight = 560;
+eq(sandbox.thejawnCompanionViewportOrigin(), { x: 70, y: 140 }, 'the fallback adds half the chrome');
+eq(sandbox.thejawnCompanionNoteOrigin({ screenX: 160, screenY: 190, clientX: 100, clientY: 50 }),
+	{ x: 60, y: 140 }, 'a pointer event gives the exact viewport origin');
+eq(sandbox.thejawnCompanionViewportOrigin(), { x: 60, y: 140 }, 'the measured origin beats the chrome estimate');
+sandbox.screenX = 80;
+eq(sandbox.thejawnCompanionViewportOrigin(), { x: 90, y: 140 }, 'moving the window shifts the measured origin');
+eq(sandbox.thejawnCompanionViewportSpot({ left: 390, top: 440 }, sandbox.thejawnCompanionViewportOrigin()),
+	{ left: 300, top: 300 }, 'screen pixels convert back to the page viewport');
+
 /* the visible-frame overshoot: the box may cross the glass edge by the rig's
    transparent padding, so the painted figure can touch the edge (and the
    listening ring hangs off-screen); no overshoot keeps the old box clamp */

@@ -81,6 +81,73 @@ function thejawnNumClamp(value, low, high) {
 	return value < low ? low : (value > high ? high : value);
 }
 
+/* The browser viewport's origin on the desk, in the same CSS pixels as an
+   element's fixed left/top. `screenX` is the outer window on a desktop browser,
+   so the fallback adds half the horizontal chrome and the whole vertical
+   chrome; an embedded WebView has its own shell above the page that those
+   numbers do not include. A real pointer event carries the truth:
+   screenX - clientX is the viewport's left edge on the screen. Remember it and
+   shift it when the window moves, so both adaptive surfaces convert through the
+   same origin and a hand-over never lands offset. */
+var thejawnCompanionPointerOrigin = null;
+var thejawnCompanionPointerOriginBase = null;
+
+function thejawnCompanionOriginFromEvent(e) {
+	if (!e) { return null; }
+	var sx = Number(e.screenX), sy = Number(e.screenY);
+	var cx = Number(e.clientX), cy = Number(e.clientY);
+	if (!isFinite(sx) || !isFinite(sy) || !isFinite(cx) || !isFinite(cy)) { return null; }
+	return { x: sx - cx, y: sy - cy };
+}
+
+function thejawnCompanionWindowOrigin() {
+	var winX = thejawnCompanionNum((typeof window !== 'undefined') ? window.screenX : 0, 0);
+	var winY = thejawnCompanionNum((typeof window !== 'undefined') ? window.screenY : 0, 0);
+	var chromeX = Math.max(0, thejawnCompanionNum(
+		((typeof window !== 'undefined') ? window.outerWidth : 0)
+		- ((typeof window !== 'undefined') ? window.innerWidth : 0), 0));
+	var chromeY = Math.max(0, thejawnCompanionNum(
+		((typeof window !== 'undefined') ? window.outerHeight : 0)
+		- ((typeof window !== 'undefined') ? window.innerHeight : 0), 0));
+	return {
+		x: winX + chromeX / 2,
+		y: winY + chromeY,
+		winX: winX, winY: winY, chromeX: chromeX, chromeY: chromeY
+	};
+}
+
+function thejawnCompanionNoteOrigin(e) {
+	var point = thejawnCompanionOriginFromEvent(e);
+	if (!point) { return null; }
+	thejawnCompanionPointerOrigin = point;
+	thejawnCompanionPointerOriginBase = thejawnCompanionWindowOrigin();
+	return point;
+}
+
+function thejawnCompanionViewportOrigin() {
+	var now = thejawnCompanionWindowOrigin();
+	var point = thejawnCompanionPointerOrigin;
+	var base = thejawnCompanionPointerOriginBase;
+	if (point && base) {
+		return {
+			x: point.x + (now.winX - base.winX) + (now.chromeX - base.chromeX) / 2,
+			y: point.y + (now.winY - base.winY) + (now.chromeY - base.chromeY)
+		};
+	}
+	return { x: now.x, y: now.y };
+}
+
+/* The page stores viewport pixels; the native overlay reports screen pixels.
+   One pure conversion keeps both directions inverse of each other. */
+function thejawnCompanionViewportSpot(spot, origin) {
+	spot = spot || {};
+	origin = origin || {};
+	return {
+		left: Math.round(Number(spot.left) - thejawnCompanionNum(origin.x, 0)),
+		top: Math.round(Number(spot.top) - thejawnCompanionNum(origin.y, 0))
+	};
+}
+
 /* Where he sits the first time: bottom-right, just above the taskbar. */
 function thejawnCompanionDefaultPos(w, h, vw, vh, limit, barHeight, over) {
 	var width = Math.max(0, thejawnCompanionNum(w, 72));
@@ -5137,14 +5204,22 @@ function thejawnVoiceLayoutPayload() {
 	}
 	return {
 		at: Date.now(),
-		screen: {
+		screen: (function () {
+		var origin = thejawnCompanionViewportOrigin();
+		return {
 			x: window.screenX || 0,
 			y: window.screenY || 0,
 			chrome_x: Math.max(0, (window.outerWidth || 0) - (window.innerWidth || 0)),
 			chrome_y: Math.max(0, (window.outerHeight || 0) - (window.innerHeight || 0)),
+			/* The exact viewport origin measured from a live pointer event,
+			   or the best browser fallback. The widget converts through this
+			   same origin, so embedded shells do not add their own offset. */
+			viewport_x: origin.x,
+			viewport_y: origin.y,
 			w: window.innerWidth || 0,
 			h: window.innerHeight || 0
-		},
+		};
+	})(),
 		windows: thejawnVoiceLayoutWindows(),
 		spots: spots,
 		character: (function () {
@@ -5281,6 +5356,9 @@ function thejawnVoiceLayoutPoke() {
    moves. The frame coalescing above keeps either source to one report per
    frame, and an unchanged desk never re-posts. */
 if (typeof document !== 'undefined' && document.addEventListener) {
+	document.addEventListener('pointerdown', thejawnCompanionNoteOrigin, true);
+	document.addEventListener('pointermove', thejawnCompanionNoteOrigin, true);
+	document.addEventListener('mousemove', thejawnCompanionNoteOrigin, true);
 	document.addEventListener('pointermove', function (e) {
 		if (e && e.buttons) { thejawnVoiceLayoutBroadcast(); }
 	});
@@ -5315,7 +5393,7 @@ $(window).on('hashchange', thejawnVoiceLayoutFrontWatch);
 /* Every one of these is a window-move listener feeding the one broadcaster:
    the report leaves on the next frame, not on the heartbeat. */
 $(document).on('jawnos:windows-changed', thejawnVoiceLayoutBroadcast);
-$(document).on('pointerup', thejawnVoiceLayoutBroadcast);
+$(document).on('pointerup pointercancel', thejawnVoiceLayoutBroadcast);
 $(window).on('resize', thejawnVoiceLayoutBroadcast);
 /* A soft keyboard can shrink the visual viewport without a window resize
    (mobile browsers and some WebViews). Report that band immediately too. */
@@ -5377,8 +5455,7 @@ function thejawnVoiceAdoptWidgetSpot(spot) {
 	} catch (e) { data = {}; }
 	/* A page drop made after the overlay's report is the newer position. */
 	if (at <= (Number(data.at) || 0)) { return false; }
-	var chromeX = Math.max(0, (window.outerWidth || 0) - (window.innerWidth || 0));
-	var chromeY = Math.max(0, (window.outerHeight || 0) - (window.innerHeight || 0));
+	var origin = thejawnCompanionViewportOrigin();
 	var g = thejawnCompanionGlass(el);
 	var gw = g.w, gh = g.h, over = g.over;
 	if (el.css('display') === 'none') {
@@ -5390,15 +5467,18 @@ function thejawnVoiceAdoptWidgetSpot(spot) {
 		gh = px.h;
 		over = thejawnCompanionFrameOver(el.attr('data-frame-inset'), gw, gh);
 	}
-	var placed = thejawnCompanionClampPos({
-		left: left - (Number(window.screenX) || 0) - chromeX / 2,
-		top: top - (Number(window.screenY) || 0) - chromeY
-	}, gw, gh, g.vw, g.vh, g.limit, g.bar, over);
+	var placed = thejawnCompanionClampPos(
+		thejawnCompanionViewportSpot({ left: left, top: top }, origin),
+		gw, gh, g.vw, g.vh, g.limit, g.bar, over);
+	/* A widget avoidance step is not the person's pin: only a real manual drop
+	   carries that flag, so the page's ranking can bring him home once clear. */
+	var manual = !(spot.manual === 0 || spot.manual === false
+		|| spot.manual === '0' || spot.manual === 'false');
 	var payload = {
 		left: placed.left, top: placed.top,
 		vw: Math.round(g.vw), vh: Math.round(g.vh),
 		areas: Array.isArray(data.areas) ? data.areas : [],
-		manual: { left: placed.left, top: placed.top },
+		manual: manual ? { left: placed.left, top: placed.top } : null,
 		at: at
 	};
 	jawnosPanelSpotSet('thejawn_companion', JSON.stringify(payload));
@@ -5406,7 +5486,7 @@ function thejawnVoiceAdoptWidgetSpot(spot) {
 	/* A hand-back restores from the store before showing him; if he is already
 	   on the glass, move him now unless the person is holding him. */
 	if (el.css('display') !== 'none' && !thejawnCompanionHeld(el)) {
-		thejawnCompanionPlace(el, payload.manual);
+		thejawnCompanionPlace(el, { left: payload.left, top: payload.top });
 	}
 	return true;
 }
@@ -5415,18 +5495,22 @@ function thejawnVoiceAdoptWidgetSpot(spot) {
    One small request on a focus; the timeout keeps a slow manager from leaving
    the desk without a Jawn. */
 function thejawnVoiceSpotAdopt(done) {
-	var shown = false;
+	var finished = false;
+	var timer = null;
 	var finish = function () {
-		if (shown) { return; }
-		shown = true;
+		if (finished) { return; }
+		finished = true;
+		if (timer) { clearTimeout(timer); timer = null; }
 		if (typeof done === 'function') { done(); }
 	};
 	$.get('/manager/sound/wake', function (w) {
 		thejawnCompanionAdoptSpec(w);
-		if (w && w.widget_spot) { thejawnVoiceAdoptWidgetSpot(w.widget_spot); }
+		/* A timed-out read must not pull a face that is already on the glass
+		   later, once the person is back at the page. */
+		if (!finished && w && w.widget_spot) { thejawnVoiceAdoptWidgetSpot(w.widget_spot); }
 		finish();
 	}, 'json').fail(finish);
-	setTimeout(finish, 800);
+	timer = setTimeout(finish, 800);
 }
 
 function thejawnVoiceAdaptiveApply() {

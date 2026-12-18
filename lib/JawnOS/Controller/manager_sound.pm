@@ -518,6 +518,7 @@ sub action_53062 {
 			top => $c->param('top'),
 			surface => $c->param('surface'),
 			at => $c->param('at'),
+			manual => $c->param('manual'),
 		});
 	};
 	$result = { ok => 0, error => 'the spot could not be saved' }

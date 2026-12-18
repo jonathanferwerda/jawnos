@@ -72,6 +72,30 @@ JawnOS::Domain::Voice::voice_companion_spot_save({
 is(JawnOS::Domain::Voice::voice_companion_spot_read()->{at}, 1_800_000_000_123,
 	'a reporter that knows when it moved keeps its stamp');
 
+# The newest report wins, and a manual drop keeps its kind so an avoidance
+# step never becomes the page's pin.
+JawnOS::Domain::Voice::voice_companion_spot_save({
+	left => 100, top => 200, surface => 'adaptive',
+	at => 1_800_000_000_200, manual => 1,
+});
+is(JawnOS::Domain::Voice::voice_companion_spot_read()->{manual}, 1,
+	'a manual drop is marked as such');
+JawnOS::Domain::Voice::voice_companion_spot_save({
+	left => 110, top => 210, surface => 'adaptive',
+	at => 1_800_000_000_100, manual => 0,
+});
+my $spot_kept = JawnOS::Domain::Voice::voice_companion_spot_read();
+is($spot_kept->{left}, 100, 'an older report does not roll the spot back');
+is($spot_kept->{manual}, 1, 'nor drop its manual kind');
+JawnOS::Domain::Voice::voice_companion_spot_save({
+	left => 120, top => 230, surface => 'adaptive',
+	at => 1_800_000_000_300, manual => 0,
+});
+is_deeply(JawnOS::Domain::Voice::voice_companion_spot_read(),
+	{ left => 120, top => 230, at => 1_800_000_000_300,
+	  surface => 'adaptive', manual => 0 },
+	'an avoidance step is stored as automatic');
+
 # The control path talks to the desktop's own CLI. A fake records the two
 # words instead of starting a listener or a service on the test box.
 my $cli_log = "$tmp/cli.log";
@@ -264,7 +288,19 @@ like($domain, qr{widget_spot =>}, 'the wake reading carries it to the page');
 like($widget, qr{def _publish_spot_at}, 'the widget publishes the spot of a drop, a pin and an avoidance step');
 like($widget, qr{/manager/sound/wake/spot}, 'through the spot route');
 like($widget, qr{def _layout_page_spot}, 'the widget reads the page spot it last reported');
-like($widget, qr{page_at > self\.spot_at}, 'and the newest position wins on a hand-over');
+like($widget, qr{page_at <= self\.spot_at}, 'and the newest position wins on a hand-over');
+like($widget, qr{def _adopt_page_spot}, 'the widget takes a newer page spot in either hand-over direction');
+like($widget, qr{save_layout\(self\.face_pos\[0\], self\.face_pos\[1\],[\s\S]{0,80}?at=page_at\)}, 'the adopted page spot keeps the page stamp');
+like($widget, qr{_publish_spot_at\(self\.face_pos\[0\], self\.face_pos\[1\],[\s\S]{0,80}?advance=False}, 'and echoes the adopted spot back to the manager');
+like($widget, qr{GLib\.idle_add\(self\._publish_spot\)}, 'choosing adaptive seeds the shared spot from the overlay');
+like($placement, qr{def viewport_origin}, 'the widget converts through the shared viewport origin');
+like($widget, qr{placement\.viewport_origin\(screen\)}, 'the layout geometry and page spot use that origin');
+like($companion, qr{function thejawnCompanionViewportOrigin}, 'the page measures its exact viewport origin');
+like($companion, qr{viewport_x: origin\.x}, 'and sends it with the layout report');
+like($companion, qr{function thejawnCompanionViewportSpot}, 'adopting the overlay spot uses the same origin');
+like($companion, qr{thejawnCompanionViewportSpot\(\{ left: left, top: top \}, origin\)}, 'so the two conversions are inverse');
+like($companion, qr{spot\.manual}, 'the adoption keeps whether the overlay spot was a manual drop');
+like($companion, qr{manual: manual \? \{ left: placed\.left, top: placed\.top \} : null}, 'an avoidance step does not become the page pin');
 like($companion, qr{function thejawnVoiceAdoptWidgetSpot}, 'the page adopts the overlay spot');
 like($companion, qr{function thejawnVoiceSpotAdopt}, 'a hand-back reads the overlay spot before showing the face');
 like($companion, qr{at: Number\(full\.at\)}, 'the layout report carries the page spot\'s stamp');

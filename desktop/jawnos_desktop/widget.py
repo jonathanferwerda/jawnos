@@ -477,10 +477,14 @@ def read_layout():
         return None, None, [], False
 
 
-def save_layout(left, top, spots=None, manual=False):
+def save_layout(left, top, spots=None, manual=False, at=None):
     try:
         os.makedirs(os.path.dirname(position_path()), exist_ok=True)
         tmp = position_path() + ".tmp"
+        try:
+            stamp = int(at) if at is not None else int(time.time() * 1000)
+        except (TypeError, ValueError):
+            stamp = int(time.time() * 1000)
         payload = {
             "left": int(left),
             "top": int(top),
@@ -488,7 +492,7 @@ def save_layout(left, top, spots=None, manual=False):
             "manual": bool(manual),
             # When this spot was taken, so adaptive can order it against the
             # page's own drop (the page stamps its copy in milliseconds too).
-            "at": int(time.time() * 1000),
+            "at": stamp,
         }
         with open(tmp, "w", encoding="utf-8") as fh:
             json.dump(payload, fh)
@@ -1253,13 +1257,7 @@ class FloatingJawn:
         callback.
         """
         if self.surface == "adaptive":
-            spot, page_at, manual = self._layout_page_spot()
-            if spot is not None and page_at > self.spot_at:
-                self.face_pos = (int(round(spot[0])), int(round(spot[1])))
-                self.manual_spot = self.face_pos if manual else None
-                self.spot_at = page_at
-                save_layout(self.face_pos[0], self.face_pos[1],
-                            self.spots, manual=manual)
+            self._adopt_page_spot()
         try:
             self.window.show()
         except Exception:
@@ -1311,11 +1309,12 @@ class FloatingJawn:
             self._publish_spot_at(pos[0], pos[1], advance=False)
         return False
 
-    def _publish_spot_at(self, left, top, advance=True):
+    def _publish_spot_at(self, left, top, advance=True, manual=None):
         """Publish a known face spot, off the UI thread.
 
         A real move takes a new stamp; a re-report of the saved spot keeps
-        the old one, so "most recently moved" survives a restart.
+        the old one, so "most recently moved" survives a restart. The manual
+        flag travels too: an avoidance step must not become the page's pin.
         """
         if self.surface != "adaptive":
             return
@@ -1323,12 +1322,19 @@ class FloatingJawn:
             spot = (int(round(float(left))), int(round(float(top))))
         except (TypeError, ValueError):
             return
-        if spot == self.spot_sent:
-            return
-        self.spot_sent = spot
         if advance:
-            self.spot_at = int(time.time() * 1000)
+            self.spot_at = max(int(time.time() * 1000),
+                               int(self.spot_at or 0) + 1)
         stamp = int(self.spot_at or 0)
+        if manual is None:
+            manual = 1 if (self.manual_spot
+                           and abs(self.manual_spot[0] - spot[0]) <= 2
+                           and abs(self.manual_spot[1] - spot[1]) <= 2) else 0
+        manual = 1 if manual else 0
+        key = (spot, stamp, manual)
+        if key == self.spot_sent:
+            return
+        self.spot_sent = key
         surface = self.surface
 
         def work():
@@ -1336,16 +1342,17 @@ class FloatingJawn:
                 with self.spot_lock:
                     # A newer move queued behind this one makes this report
                     # stale; only the newest position is worth sending.
-                    if self.spot_sent != spot:
+                    if self.spot_sent != key:
                         return
                     self.spot_client.post_form(
                         "/manager/sound/wake/spot",
                         {"left": spot[0], "top": spot[1],
-                         "surface": surface, "at": stamp},
+                         "surface": surface, "at": stamp,
+                         "manual": manual},
                         timeout=5)
             except Exception:
                 # A manager restart must not cost the next move its report.
-                if self.spot_sent == spot:
+                if self.spot_sent == key:
                     self.spot_sent = None
 
         threading.Thread(target=work, daemon=True).start()
@@ -2417,8 +2424,10 @@ class FloatingJawn:
             return
         if surface == "adaptive":
             # Stay alive: the page draws while it is in front and this window
-            # takes the glass back whenever the layout says it is not.
+            # takes the glass back whenever the layout says it is not. Seed the
+            # shared spot at once: _apply sees the surface already local.
             self.show_bubble("I will stay on the page while it is in front.")
+            GLib.idle_add(self._publish_spot)
             return
         if isinstance(result, dict) and result.get("widget_running"):
             self.show_bubble("I am on the desktop.")
@@ -3574,10 +3583,7 @@ class FloatingJawn:
             return None
         screen = layout.get("screen") or {}
         try:
-            sx = float(screen.get("x") or 0) + max(
-                0.0, float(screen.get("chrome_x") or 0)) / 2.0
-            sy = float(screen.get("y") or 0) + max(
-                0.0, float(screen.get("chrome_y") or 0))
+            sx, sy = placement.viewport_origin(screen)
         except (TypeError, ValueError):
             return None
         obstacles = []
@@ -3630,13 +3636,35 @@ class FloatingJawn:
         try:
             # Keep the offset in step with _layout_geometry: the page reports
             # viewport pixels, this window lives in screen pixels.
-            sx = float(screen.get("x") or 0) + max(
-                0.0, float(screen.get("chrome_x") or 0)) / 2.0
-            sy = float(screen.get("y") or 0) + max(
-                0.0, float(screen.get("chrome_y") or 0))
+            sx, sy = placement.viewport_origin(screen)
         except (TypeError, ValueError):
             return None, 0, False
         return (left + sx, top + sy), page_at, manual
+
+    def _adopt_page_spot(self):
+        """Take the page's newer spot and keep both sides on it.
+
+        The page is the other half of adaptive; when its layout report carries
+        a newer position (a drag, a pin or an avoidance step) this window takes
+        it, remembers it on the same stamp rather than inventing a fresh one,
+        and echoes it back to the manager so the page's hand-back and the
+        overlay's report agree.
+        """
+        if self.surface != "adaptive":
+            return False
+        spot, page_at, manual = self._layout_page_spot()
+        if spot is None or page_at <= self.spot_at:
+            return False
+        self.face_pos = (int(round(spot[0])), int(round(spot[1])))
+        self.manual_spot = self.face_pos if manual else None
+        self.spot_at = page_at
+        save_layout(self.face_pos[0], self.face_pos[1],
+                    self.spots, manual=manual, at=page_at)
+        self._publish_spot_at(self.face_pos[0], self.face_pos[1],
+                              advance=False, manual=manual)
+        self.log.info("taking the page's spot at %d,%d",
+                      self.face_pos[0], self.face_pos[1])
+        return True
 
     def _layout_spots(self, sx, sy, vw, vh, width, height):
         with self.layout_lock:
@@ -3726,6 +3754,14 @@ class FloatingJawn:
             # The window manager places the re-mapped window on its own; the
             # restore lands on the next idle, so let avoid step on the tick
             # after that instead of reading the wrong spot as where he stands.
+            return True
+        if self.surface == "adaptive" and self._adopt_page_spot():
+            # The page moved him while this window was already on the glass:
+            # take the same spot on the same frame, then let the next tick
+            # judge obstacles instead of reading the old position.
+            self.displaced_from = None
+            self._stop_glide()
+            self._restore_window_pos()
             return True
         geometry = self._layout_geometry()
         if geometry is None:

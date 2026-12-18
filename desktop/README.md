@@ -250,10 +250,16 @@ the person chose.
 
 The spot follows the face between the two halves of adaptive. A drop, a pin or
 an avoidance step posts the face's screen position to
-`/manager/sound/wake/spot`; the page reads it as `widget_spot` on the wake
-reading and adopts it, and its own layout report carries the page spot's
-millisecond stamp, so the surface that moved him most recently is the place
-both restore.
+`/manager/sound/wake/spot`, tagged with whether it was a manual drop and a
+millisecond stamp; the manager keeps the newest stamp so a late request cannot
+roll a drop back. The page reads it as `widget_spot` on the wake reading and
+adopts it before showing the face back, while its own layout report carries the
+page spot, its kind and stamp. The layout also carries the exact viewport origin
+measured from a live pointer event (the outer-window chrome estimate is only the
+fallback), so an embedded WebUI's own shell bars do not offset the conversion;
+the widget echoes an adopted page spot back on the same stamp. A drag on either
+half is the spot the other keeps, and an avoidance step never becomes the
+person's pin.
 
 A voice turn shares the typed Guide's abilities: the deterministic intent chain,
 the general `data` read, definitions, gestures and app actions run through

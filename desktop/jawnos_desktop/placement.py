@@ -80,6 +80,32 @@ def _over(over):
     }
 
 
+def viewport_origin(screen):
+    """The screen point where the browser viewport starts, in screen pixels.
+
+    The page reports both the outer window's screen position/chrome and the
+    exact viewport origin measured from a live pointer event. Prefer the exact
+    origin: an embedded WebView can sit under the shell's own bars, which the
+    outer window numbers do not include. Older reports fall back to the same
+    half-chrome/whole-chrome estimate the widget has always used.
+    """
+    screen = screen or {}
+    try:
+        if (screen.get("viewport_x") is not None
+                and screen.get("viewport_y") is not None):
+            x = float(screen.get("viewport_x"))
+            y = float(screen.get("viewport_y"))
+            if math.isfinite(x) and math.isfinite(y):
+                return x, y
+    except (TypeError, ValueError):
+        pass
+    x = (float(screen.get("x") or 0)
+         + max(0.0, float(screen.get("chrome_x") or 0)) / 2.0)
+    y = (float(screen.get("y") or 0)
+         + max(0.0, float(screen.get("chrome_y") or 0)))
+    return x, y
+
+
 def origin_for_spot(left, top, alloc_x, alloc_y, vw, vh, width, height,
                     over=None):
     """The window origin that puts the face at (left, top) on the glass.

@@ -122,6 +122,20 @@ class PlacementTest(unittest.TestCase):
         self.assertNotEqual(signature,
                             placement.obstacle_signature([ide, moved]))
 
+    def test_viewport_origin_prefers_the_measured_origin(self):
+        # An embedded WebView can sit under the desktop shell's bars; the exact
+        # pointer-measured viewport origin beats the outer-window estimate.
+        screen = {
+            "x": 100, "y": 200, "chrome_x": 80, "chrome_y": 120,
+            "viewport_x": 140, "viewport_y": 360,
+        }
+        self.assertEqual(placement.viewport_origin(screen), (140, 360))
+        self.assertEqual(
+            placement.viewport_origin(
+                {"x": 100, "y": 200, "chrome_x": 80, "chrome_y": 120}),
+            (140, 320))
+        self.assertEqual(placement.viewport_origin({}), (0, 0))
+
     def test_origin_for_spot_keeps_a_remembered_face_on_the_glass(self):
         # Adaptive restores the face by its spot, not the window's origin:
         # an open bubble may have widened the window while he was hidden.

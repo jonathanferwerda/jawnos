@@ -249,6 +249,10 @@ sub voice_companion_spot_read {
 			if defined $data->{$key} && !ref $data->{$key}
 			&& "$data->{$key}" =~ /\A-?\d{1,16}\z/;
 	}
+	if (defined $data->{'manual'} && !ref $data->{'manual'}
+			&& ("$data->{'manual'}" eq '0' || "$data->{'manual'}" eq '1')) {
+		$spot{'manual'} = int($data->{'manual'});
+	}
 	$spot{'surface'} = "$data->{'surface'}" if defined $data->{'surface'};
 	return \%spot;
 }
@@ -275,12 +279,23 @@ sub voice_companion_spot_save {
 			&& "$spot->{'at'}" =~ /\A\d{1,16}\z/) {
 		$at = int($spot->{'at'});
 	}
-	return _write_json(voice_companion_spot_path(), {
+	# Both surfaces report here now and then; only a newer position may replace
+	# the saved one, so a late request cannot roll a drop back.
+	my $current = voice_companion_spot_read();
+	if (defined $current->{'at'} && $at < $current->{'at'}) {
+		return { ok => 1, kept => 1 };
+	}
+	my %record = (
 		left => int($left),
 		top => int($top),
 		at => $at,
 		surface => $surface,
-	});
+	);
+	if (defined $spot->{'manual'} && !ref $spot->{'manual'}) {
+		$record{'manual'} = ("$spot->{'manual'}" eq '1'
+			|| "$spot->{'manual'}" eq 'true') ? 1 : 0;
+	}
+	return _write_json(voice_companion_spot_path(), \%record);
 }
 
 # The native floating Jawn (XFCE/GTK) writes its pid. While it is alive the
