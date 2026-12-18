@@ -1,4 +1,4 @@
-# tests-for: public/js/manager/help/01_music_speech.js public/js/manager/help.js
+# tests-for: public/js/manager/help/01_music_speech.js public/js/manager/help.js public/js/music.js perl/help.pl
 # covers:    A bare "play music" (or something/anything/more) while the Music
 #            window already holds a track is a resume, not a library search for
 #            the word. helpPlayMusic reads the player's own transport state,
@@ -20,6 +20,8 @@ use RepoSource qw(repo_root);
 my $root  = repo_root();
 my $music = read_file("$root/public/js/manager/help/01_music_speech.js");
 my $help  = read_file("$root/public/js/manager/help.js");
+my $player = read_file("$root/public/js/music.js");
+my $intent = read_file("$root/perl/help.pl");
 
 # ---------------------------------------------------------- the generic guard
 like( $music, qr/\^\(\?:the music/, 'the generic guard is anchored at the start' );
@@ -49,6 +51,22 @@ like( $music, qr/I asked the player to resume, but it is still paused\./,
 	'a resume that never proves playing is reported honestly' );
 like( $music, qr/I could not read the player\./, 'a failed state read is reported honestly' );
 like( $music, qr/I could not resume the music\./, 'a failed transport POST is reported honestly' );
+
+# ------------------------------------------------- the local transport accepts it
+# "Play music" is a transport `play`; "resume music" is a transport `resume`.
+# The server planner emits both, and musicTransportRun handles both, but the
+# local entry point's whitelist once omitted `resume` and returned before the
+# player ever saw it. The chapter steps had the same gap. Pin the list to the
+# actions the handler actually implements.
+like( $intent, qr/\(\?:resume\|unpause\)/, 'the server planner parses a resume' );
+like( $intent, qr/chapter_next/, 'the server planner names a chapter step' );
+like( $player, qr/pause\|resume\|toggle/,
+	'the player transport whitelist includes resume' );
+like( $player, qr/chapter_next\|chapter_prev/,
+	'the player transport whitelist includes the chapter steps' );
+like( $player, qr/action == 'resume'/, 'the player transport has a resume branch' );
+like( $player, qr/action == 'chapter_next' \|\| action == 'chapter_prev'/,
+	'the player transport has the chapter branches' );
 
 # ------------------------------------------------- named searches are intact
 like( $music,

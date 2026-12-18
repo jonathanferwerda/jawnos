@@ -2892,7 +2892,11 @@ function musicTransportLocal(action, opts) {
 		var front = musicWindowFrontId();
 		if (front) { musicWindowBind(front); }
 	}
-	if (!/^(?:play|pause|toggle|next|prev|stop|open|seek_percent|seek_time|play_files)$/.test(action)) { return false; }
+	// The server's transport planner (help.pl's _media_transport_intent and
+	// voice_music_extra's %local_known) can name resume and the chapter steps;
+	// musicTransportRun below already handles them. Keep this list in step with
+	// that handler, or the command dies here before it reaches the player.
+	if (!/^(?:play|pause|resume|toggle|next|prev|stop|open|seek_percent|seek_delta|seek_time|chapter_next|chapter_prev|play_files)$/.test(action)) { return false; }
 	if (action == 'play_files') { return musicPlayFiles(opts.files, opts.same_order, opts.key, opts.remote_uuid); }
 	if (!musicTransportReady()) {
 		music_transport_pending.push({ action: action, opts: opts });
