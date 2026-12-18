@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-18
 
+- v0.1.6410 - gate: isolate the hook tests from the train escapes and pin two accepted findings
 - v0.1.6409 - guide: keep the memory dimension when every vector is reused
 - v0.1.6408 - voice: let the listener's pause read be the turn, with prosody filed behind it
 - v0.1.6407 - guide: keep a page turn on the old prompt and action block

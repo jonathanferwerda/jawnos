@@ -148,6 +148,17 @@
 		"path": "perl/tunnel.pl",
 		"evidence": "$ua->insecure(1) if $ua;",
 		"reason": "Reviewed design: _hub_allow_self_signed is the peers-side fallback. A hub named by a public-looking domain uses the system store, and a loopback/LAN/tailnet name starts lenient because it may hold the generated self-signed certificate. A public-looking hub that nevertheless serves a self-signed certificate falls back here once, after the websocket callback reports a TLS failure."
+	},
+	{
+		"id": "perl.eval.string",
+		"path": "lib/JawnOS/Manager/Deferred.pm",
+		"evidence": "eval \"package $package; our",
+		"reason": "The lazy Manager dispatch compiles a package's AUTOLOAD so Perl's $AUTOLOAD names the right package. The eval body is fixed text; $package is a registry package from Manager/Index.pm and $file is the registry file, which install_autoload validates against ^[A-Za-z0-9_./-]+$ before the eval. No request text reaches either, and dispatch() requires the file and gotos a defined sub."
+	},
+	{
+		"id": "tls.insecure",
+		"path": "lib/JawnOS/Domain/Remote.pm",
+		"evidence": "$rm->{'ua'}->insecure(1);",
+		"reason": "remote_relay_request tries every proved route first. Only a certificate-verify failure on a signed relay sets the agent insecure for one retry, so a public manager wildcard or an IP route does not dead-end the drain; the request is still signed by the peer rail."
 	}
-
 ]

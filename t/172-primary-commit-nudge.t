@@ -76,6 +76,10 @@ sub git_with_env {
 	return ($? >> 8, $out);
 }
 
+# The train exports these escapes for its own checkout; this test must judge the
+# guards themselves, not inherit the escape.
+delete @ENV{qw(JAWNOS_ALLOW_PRIMARY_COMMIT JAWNOS_ALLOW_DIRTY_PRIMARY JAWNOS_ALLOW_FOREIGN_COMMIT)};
+
 my $repo = tempdir(CLEANUP => 1);
 my $hookdir = "$repo/.githooks";
 make_path($hookdir);

@@ -24,6 +24,8 @@ my $house_mail = 'jonathan.ferwerda@outlook.com';
 
 # t/172 owns the primary-checkout refusal. These throwaway repos are lone
 # checkouts, so take its escape to reach the identity check that is under test.
+# The train may export these escapes; this test must exercise the guards.
+delete @ENV{qw(JAWNOS_ALLOW_DIRTY_PRIMARY JAWNOS_ALLOW_FOREIGN_COMMIT)};
 $ENV{'JAWNOS_ALLOW_PRIMARY_COMMIT'} = '1';
 
 # --- the hook's shape --------------------------------------------------------
@@ -44,7 +46,7 @@ my $doc = read_file("$root/docs/AGENTS-concurrency.md");
 like($doc, qr/\Q$house_name <$house_mail>\E/, 'the worktree doc names the identity');
 like($doc, qr/git -c user\.name=Zed/, 'and the shape that reached the trunk');
 like($doc, qr/JAWNOS_ALLOW_FOREIGN_COMMIT=1/, 'and the escape');
-like(read_file("$root/AGENTS.md"), qr/commit identity/,
+like(read_file("$root/AGENTS.md"), qr/commit identity/i,
 	'the map points an agent at the identity rule');
 
 # --- run the real hook in a throwaway repo -----------------------------------
