@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-18
 
+- v0.1.6473 - sync: store seen baseline as Sereal to cut remote pass CPU
 - v0.1.6472 - lan: slow the presence beacon to fifteen seconds
 - v0.1.6471 - land queue watcher: build summary-only rows and skip full cache decode
 - v0.1.6470 - whisper: per-model Vulkan choice, native first, no server convert

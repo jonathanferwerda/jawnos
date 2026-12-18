@@ -30,6 +30,7 @@ use Mojo::JSON qw(decode_json encode_json);
 use Mojo::Util qw/md5_sum xml_escape html_unescape term_escape quote unquote secure_compare url_escape url_unescape network_contains punycode_decode punycode_encode b64_decode b64_encode/;
 use POSIX ();   # mktime: a local-time epoch that still predates 1970
 use Sereal::Decoder qw(decode_sereal);
+use Sereal::Encoder qw(encode_sereal);
 use Text::Unidecode;
 use Time::Duration;
 use Time::HiRes qw(gettimeofday time);
@@ -467,18 +468,41 @@ sub sync_progress {
 # successful pull turns "this table diverges" into "this exact picture has
 # already been read", so a peer that is merely behind us is not full-read every
 # tick while a peer that changed (the offline row) is read once more.
+# The seen picture carries a band map per big table (the hourly appointments and
+# settings maps run to thousands of buckets), so it is ~1 MB. The reconnector
+# decodes one per peer on every pass just to read the digest fields: JSON's
+# pure-Perl decoder cost ~0.36s per MB, which was ~1.4s CPU per pass. Sereal is
+# ~20x cheaper to decode (and ~10x to encode). Base64 wraps it so the cache text
+# has no NULs for an older DBD to truncate at. Rows written before the marker
+# are JSON (or raw Sereal from even older builds); both still read.
+my $SYNC_SEEN_PREFIX = 'S1:';
+my $sync_seen_encode = sub {
+	my ($map) = @_;
+	my $blob = eval { encode_sereal($map) };
+	return encode_json($map) unless defined $blob && length $blob;
+	return $SYNC_SEEN_PREFIX . encode_base64($blob, '');
+};
+my $sync_seen_decode = sub {
+	my ($text) = @_;
+	return undef unless defined $text && length $text;
+	if (index($text, $SYNC_SEEN_PREFIX) == 0) {
+		my $raw = eval { decode_base64(substr($text, length $SYNC_SEEN_PREFIX)) };
+		return undef unless defined $raw && length $raw;
+		my $d = eval { decode_sereal($raw) };
+		return ref $d eq 'HASH' ? $d : undef;
+	}
+	my $d = eval { decode_json($text) };
+	return $d if ref $d eq 'HASH';
+	my $old = eval { decode_sereal($text) };
+	return (ref $old eq 'HASH') ? $old : undef;
+};
+
 sub sync_seen_get {
 	my ($peer) = @_;
 	return {} unless $peer;
 	my $row = &db_query('select data from cache where context = ? and subcontext = ? order by cast(server_time as integer) desc limit 1', 'sync_seen', $peer)->hashes->[0];
 	return {} unless $row && $row->{'data'};
-	# New rows are JSON: it has no NULs, so an older DBD cannot truncate it at the
-	# first NUL the way it does a Sereal blob. Fall back to Sereal for rows written
-	# before this change (a newer DBD stored those whole).
-	my $d = eval { decode_json($row->{'data'}) };
-	return $d if ref $d eq 'HASH';
-	my $old = eval { decode_sereal($row->{'data'}) };
-	return (ref $old eq 'HASH') ? $old : {};
+	return $sync_seen_decode->($row->{'data'}) || {};
 }
 
 sub sync_seen_set {
@@ -496,15 +520,15 @@ sub sync_seen_set {
 		next unless ref $digest->{$t} eq 'HASH';
 		$merged{$t} = { %{ $digest->{$t} }, seen_at => $now };
 	}
-	# JSON, not Sereal: `cache_set` would encode a Sereal blob whose header has a
-	# NUL at byte 5, and the older DBD on this box binds that at the NUL - the map
-	# arrived as a 5-byte header and the planner lost its baseline every tick.
+	# Base64-wrapped Sereal, not raw Sereal (whose header NUL an older DBD binds at,
+	# truncating the map) and not JSON (which cost a third of a second to decode
+	# per peer per handshake). See $sync_seen_encode/$sync_seen_decode.
 	&db_query('delete from cache where app = ? and context = ? and subcontext = ? and device = ?', '__president', 'sync_seen', $peer, $dev);
 	&db_insert('cache', {
 		app => '__president',
 		context => 'sync_seen',
 		subcontext => $peer,
-		data => encode_json(\%merged),
+		data => $sync_seen_encode->(\%merged),
 		timestamp => $now,
 		server_time => $now,
 		warranty => &ago_calc('-10d', $now),
