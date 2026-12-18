@@ -24,6 +24,7 @@ use IO::Select ();
 use Time::HiRes ();
 use File::Spec ();
 use File::Path qw(make_path);
+use File::Slurp qw(read_file);
 use Mojo::JSON qw(decode_json);
 
 our $CHIRP_AUDIO_RATE = 48000;
@@ -121,16 +122,40 @@ sub _chirp_android_broadcast {
 	my $component = eval { &subs::app_component('JawnWakeReceiver') } || 'com.jawnos/.app.JawnWakeReceiver';
 	my @argv = ($am, 'broadcast', '--user', '0', '-a', $action, '-n', $component, '--es', 'op', $op);
 	push @argv, @{ (ref $extras eq 'ARRAY' ? $extras : []) };
+	my $dir = &chirp_android_dir();
+	my $errfile = length $dir ? "$dir/am_" . $$ . '_' . (++$CHIRP_ANDROID_SEQ) : '';
 	my $pid = fork();
-	return 0 unless defined $pid;
+	unless (defined $pid) {
+		&_chirp_android_log('broadcast', 'Android broadcast fork failed: ' . ($! // 'unknown'));
+		return 0;
+	}
 	if (!$pid) {
-		open(STDOUT, '>', File::Spec->devnull());
-		open(STDERR, '>&', \*STDOUT);
-		exec { $argv[0] } @argv;
+		if (length $errfile) {
+			open(STDOUT, '>', $errfile);
+			open(STDERR, '>&', \*STDOUT);
+		}
+		else {
+			open(STDOUT, '>', File::Spec->devnull());
+			open(STDERR, '>&', \*STDOUT);
+		}
+		{ no warnings 'exec'; exec { $argv[0] } @argv; }
+		print STDOUT "exec failed: $!\n";
 		exit 127;
 	}
 	waitpid($pid, 0);
-	return ($? >> 8) == 0 ? 1 : 0;
+	my $rc = $? >> 8;
+	my $err = '';
+	if (length $errfile && -f $errfile) {
+		$err = eval { scalar read_file($errfile) } || '';
+		unlink $errfile;
+	}
+	if ($rc != 0) {
+		$err =~ s/\s+/ /g;
+		$err = substr($err, 0, 160);
+		&_chirp_android_log('broadcast', 'Android broadcast failed (rc=' . $rc . '): ' . $err);
+		return 0;
+	}
+	return 1;
 }
 
 sub _chirp_android_wait_status {
@@ -957,12 +982,12 @@ sub chirp_wait_slot {
 		last if $left <= 0;
 		&subs::subprocessor_heartbeat();
 		if (ref $broker eq 'HASH') {
-			# Drain the open stream so the pipe never backs up. The slice is
-			# short near the boundary so the drain never runs past it.
+			# Drain the open stream in real time. Sleeping after a drain let
+			# the pipe fall seconds behind, so the capture a slot later was
+			# reading stale audio and missed the burst.
 			my $slice = $left > 0.1 ? 100 : int($left * 1000);
 			$slice = 1 if $slice < 1;
-			my $timeout = $left > 0.1 ? 0.15 : $left;
-			&chirp_audio_broker_read($broker, $slice, 0, $timeout);
+			&chirp_audio_broker_read($broker, $slice, 0, $left);
 		}
 		else {
 			select(undef, undef, undef, $left > 0.5 ? 0.5 : $left);

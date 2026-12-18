@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-18
 
+- v0.1.6495 - chirp: keep the broker on the slot clock and report broadcast errors
 - v0.1.6494 - chirp: name why Android playback or capture failed
 - v0.1.6493 - voice: stop the desktop listener saying -q, and strip whisper's 'You're John.' wake phrase
 - v0.1.6492 - chirp: send once per slot, log beacon failures, fix deck discovery retry

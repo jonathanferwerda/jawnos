@@ -433,6 +433,8 @@ like($chirp_audio_src,
 	'the pre-peer listen pass covers all four phases, not only slot 0');
 like($chirp_audio_src, qr/\$start_wall \+ 0\.15/,
 	'the beacon waits past its slot boundary before the next send');
+like($chirp_audio_src, qr/chirp_audio_broker_read\(\$broker, \$slice, 0, \$left\)/,
+	'the broker drains in real time instead of falling behind the slot clock');
 
 # --- a private place is what the presence payload leads with ----------------
 my $private_payload = subs::chirp_send_payload(1, { roles => subs::chirp_role_mask('phone') });
