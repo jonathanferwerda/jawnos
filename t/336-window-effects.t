@@ -136,13 +136,13 @@ like($stack, qr/function windowStacker\(app, raise, motion\)/,
 	'the phone walk takes a motion flag');
 like($stack, qr/function windowStacker\(app, raise, motion\) \{.*?var before = \[\];.*?windowTiledRect\(this\).*?jawnosWindowPileTravel\(before\)/s,
 	'and travels the re-parked cascade from the boxes it stood in');
-like($stack, qr/function jawnosWindowContentCovered\(win\)/,
-	'the phone can tell when a window content is covered');
-like($stack, qr/covered: jawnosWindowContentCovered\(this\)/,
-	'and records it before the walk');
-like($effects, qr/setProperty\('--je-cover'/, 'a covered window fades its reveal in');
-like($css, qr/\@keyframes jawnos_window_travel \{\s*0% \{ opacity: var\(--je-cover/, 'the travel starts a covered window translucent');
-like($css, qr/\.wind\.jawnos_effect_travel \{[^}]*will-change: transform, opacity/s, 'the travel composites the fade too');
+# The travel is transform-only. An animated opacity gives every moving card its
+# own render surface; on a phone's stack of tall cards those surfaces are what the
+# eye reads as the whole page flashing a moment after a press.
+unlike($css, qr/\@keyframes jawnos_window_travel \{[^}]*opacity/s, 'the travel does not animate opacity');
+like($css, qr/\.wind\.jawnos_effect_travel \{[^}]*will-change: transform;/, 'and asks for no opacity layer');
+unlike($effects, qr/--je-cover/, 'no covered-content fade is written');
+unlike($stack, qr/jawnosWindowContentCovered/, 'and the walk does not hit-test every card before it moves');
 like($storage, qr/windowStacker\(undefined, undefined, true\)/,
 	'a restore travels the first phone cascade too');
 like($fit, qr/windowStacker\(win\.attr\('app'\), true, false\)/,

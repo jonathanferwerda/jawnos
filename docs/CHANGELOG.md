@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-18
 
+- v0.1.6427 - windows: travel a pile with transform only, so the stack stops flashing
 - v0.1.6425 - companion: the page menu can hand adaptive back to the phone overlay
 - v0.1.6424 - chirp: durable message outbox and inbox
 - v0.1.6422 - companion: a switch back to WebUI restores the page face after adaptive

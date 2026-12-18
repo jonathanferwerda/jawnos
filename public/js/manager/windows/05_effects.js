@@ -182,10 +182,11 @@ function jawnosWindowRaiseMotion(win) {
 // this runs, so each moving window is played from the box it stood in to that new
 // box: the inverse offset as the first frame, then home with the level's timing.
 // `before` holds the pile's own CSS boxes, read before the change, so a transform
-// already playing cannot skew the start. A window whose content was covered also
-// fades in over the first third of the travel, so raising it does not pop the
-// hidden part into view at its old slot. Only the transform and that fade move;
-// the saved geometry never sees it.
+// already playing cannot skew the start. Only the transform moves; the saved
+// geometry never sees it. The travel deliberately does not animate opacity: a
+// fade gives each moving card its own render surface, and on a phone's stack of
+// tall cards those surfaces are what the eye reads as the page flashing a moment
+// after a press.
 function jawnosWindowPileTravel(before) {
 	if (!before || !before.length || !jawnosWindowEffectsOn()) { return false; }
 	if (typeof windowTiledRect != 'function') { return false; }
@@ -202,12 +203,10 @@ function jawnosWindowPileTravel(before) {
 		var sy = (from.height > 0 && to.height > 0) ? from.height / to.height : 1;
 		if (Math.abs(dx) < 0.5 && Math.abs(dy) < 0.5
 			&& Math.abs(sx - 1) < 0.005 && Math.abs(sy - 1) < 0.005) { continue; }
-		var covered = !!before[i].covered;
 		el.style.setProperty('--je-raise-x', dx + 'px');
 		el.style.setProperty('--je-raise-y', dy + 'px');
 		el.style.setProperty('--je-raise-sx', String(sx));
 		el.style.setProperty('--je-raise-sy', String(sy));
-		el.style.setProperty('--je-cover', covered ? '.6' : '1');
 		jawnosWindowEffect($(el), 'travel');
 		played++;
 	}
