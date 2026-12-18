@@ -3,6 +3,10 @@
 Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 (`v<version> - ...`) mark the points where `VERSION` was bumped.
 
+## 2026-12-18
+
+- v0.1.6371 - tasks: read child settings in one query, not one per row
+
 ## 2026-12-17
 
 - v0.1.6370 - firmware: play the chirp frame on the deck's 48 kHz voice I2S

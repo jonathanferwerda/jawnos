@@ -271,16 +271,71 @@ sub task_expiry_scan {
 sub task_grabber {
 	my $app = shift;
 	my $parent = shift || 0;
-	my $settings = &subs::settings_grabber({ app => $app });
+	my $settings = shift;
+	$settings = &subs::settings_grabber({ app => $app }) unless ref $settings eq 'HASH';
 	my $tasks_json = &subs::setting_grabber({ app => $app, setting => 'tasks' }) || '[]';
 	my $tasks = decode_json $tasks_json;
 	@{$tasks} = grep { $_->{'uuid'} } @{$tasks};
 	@{$tasks} = sort { $a->{'timestamp'} <=> $b->{'timestamp'} } @{$tasks};
 	&subs::task_expiry_scan($app, $tasks);
+
+	# A flat list can hold hundreds of rows, each naming a child app. Reading
+	# the settings table once per row made every task write scale with the list:
+	# the shopping list's 203 rows spent most of a POST on reads of child apps
+	# that hold only a uuid. Read the three keys this loop uses in one query per
+	# chunk, and ask settings_grabber only for a child that has a colour or a
+	# tasks row, is a machine app, or has no row at all (the uuid it is born
+	# with).
+	my (%child_seen, @child_apps);
+	foreach my $t ( @{$tasks} ) {
+		my $child = $t->{'task'};
+		next unless defined $child && length $child;
+		$child = &subs::unformat_name($child);
+		next unless defined $child && length $child;
+		push @child_apps, $child unless $child_seen{$child}++;
+	}
+	my (%child_settings, %child_known);
+	if (@child_apps) {
+		my $device = &subs::device_setter();
+		while (@child_apps) {
+			my @chunk = splice(@child_apps, 0, 300);
+			my $rows = &db_raw(
+				'select app, setting, value from settings where device=? and setting in (?,?,?) and app in ('
+					. join(',', ('?') x scalar @chunk) . ')',
+				$device, 'tasks', 'colour', 'uuid', @chunk
+			) || [];
+			foreach my $row ( @{$rows} ) {
+				my $child = $row->{'app'} // '';
+				next unless length $child;
+				$child_known{$child} = 1;
+				my $setting = $row->{'setting'} // '';
+				next unless $setting eq 'tasks' || $setting eq 'colour';
+				$child_settings{$child} //= {};
+				$child_settings{$child}{$setting} = $row->{'value'};
+			}
+		}
+		foreach my $child ( keys %child_known ) {
+			next unless ref $child_settings{$child} eq 'HASH'
+				|| &subs::setting_app_is_machine($child);
+			$child_settings{$child} = &subs::settings_grabber({ app => $child });
+		}
+	}
+	my $child_for = sub {
+		my ($child) = @_;
+		return {} unless defined $child && length $child;
+		return $child_settings{$child} if ref $child_settings{$child} eq 'HASH';
+		return {} if $child_known{$child};
+		# A child named for the first time keeps the uuid row the old per-row
+		# settings_grabber call created for it.
+		return $child_settings{$child} = &subs::settings_grabber({ app => $child });
+	};
+
 	my $totals = {};
 	my $task_now = &subs::rightNow();
 	foreach my $t ( @{$tasks} ) {
-		my $tsettings = &subs::settings_grabber({ app => &unformat_name($t->{'task'}) });
+		my $child = $t->{'task'};
+		my $child_app = (defined $child && length $child) ? &subs::unformat_name($child) : '';
+		my $tsettings = $child_for->($child_app);
 		$t->{'colour'} = $tsettings->{'colour'} if $tsettings->{'colour'};
 		foreach my $bm ( keys %{$gb::budget_modes} ) {
 			if ($bm eq 'duration') {
@@ -304,16 +359,16 @@ sub task_grabber {
 		$t->{'completed'} = 'expired' if $t->{'expired'};
 
 
-		if (my $jt = eval { return decode_json $tsettings->{'tasks'} }) {
-			if (scalar @{$jt} > 0) {
-
-				$t->{'subsidiaries'} = &task_grabber(&unformat_name($t->{'task'}), $parent + 1);
+		my $child_tasks_json = $tsettings->{'tasks'};
+		if (defined $child_tasks_json && length $child_tasks_json) {
+			my $jt = eval { decode_json $child_tasks_json };
+			if (ref $jt eq 'ARRAY' && scalar @{$jt} > 0) {
+				$t->{'subsidiaries'} = &task_grabber($child_app, $parent + 1, $tsettings);
 				if (scalar @{$t->{'subsidiaries'}->{'tasks'}} == 0) {
-					&subs::setting_deleter({ app => &subs::unformat_name($t->{'task'}), setting => 'tasks' });
+					&subs::setting_deleter({ app => $child_app, setting => 'tasks' });
 					$t->{'subsidiaries'} = undef;
 				}
 			}
-
 		}
 	}
 	$totals->{'duration'} = &subs::duration_sayer(($totals->{'duration'} || 0) / 1000);
