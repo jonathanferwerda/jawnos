@@ -44,6 +44,13 @@ like($saver // '', qr/music_video_mse\.playhead/,
 like($saver // '', qr/else if \(tree\.sound\.start_at != null\) \{ at = tree\.sound\.start_at; \}/,
 	'and only then the requested start');
 like($saver // '', qr/state: state,/, 'the play intent follows the overlay in primary');
+# A restored window that never ran its init has no track: the list's first row is
+# not a player state, and saving it poisoned the cache after a version-bump
+# reload that landed while the manager was restarting.
+like($saver // '', qr/if \(!tree\.current_track && !\(tree\.sound && tree\.sound\.src\)/,
+	'an uninitialised window writes no player cache');
+like($saver // '', qr/music_video_mse\.active\)\) \{ return; \}/,
+	'nor does an engine run that never anchored');
 
 # The view is tied to the queue it was taken from, not just its offset.
 like($view_of // '', qr/getElementById\('music_queue_data'\)/,
@@ -156,6 +163,10 @@ ok(defined $cache_file,    'playerCacheFile is found');
 ok(defined $cache_choose,  'musicPlayerCacheChoose is found');
 like($init // '', qr/musicPlayerCacheChoose\(pd, local_pd\)/,
 	'musicInit takes the newer of the server cache and the local backup');
+like($init // '', qr/var pd = \(method != 'search' && isJson\(jpd\)/,
+	'the cache is parsed independently of the live read succeeding');
+like($init // '', qr/pd = musicPlayerCacheChoose\(pd, local_pd\);\n\t\}\n\tif \(pd\) \{/,
+	'and a browser backup is restored when the server has no copy');
 like($saver // '', qr/saved_at: timestamp,/, 'a save is stamped');
 like($saver // '', qr/localStorage\.setItem\('music_play_backup'/,
 	'and the same save is kept in this browser');

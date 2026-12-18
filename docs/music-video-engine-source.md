@@ -598,6 +598,19 @@ start takes the engine path.
   five-second beat; the browser also keeps the same stamped save locally and the
   restore takes it only when it is newer than the server's. (`public/js/music.js`)
 
+- **A reload during the manager's restart restores from the browser's own save.**
+  The served window keeps `#music_player_data` empty on purpose (it is runtime
+  state), so the restore depends on the live `/manager/cache_get` answer. A
+  version-bump reload lands while the manager is still coming up, the read fails,
+  and the window then primed the first row of the default list at 0:00; that save
+  replaced the good cache, so the *next* reload restored Episode 1. The local
+  `music_play_backup` is now the cache when the server has none (it already won
+  when newer), and a window with no track at all writes nothing - neither an
+  uninitialised restored window nor an engine run that never anchored. The
+  laptop case is `~/manager.log` 2026-12-17 22:42:22 (restart) / 22:42:26 (page
+  back), then a `/music/search` init with no `cache_get`, and 23:24:50 restoring
+  the Episode 1 row that save had written. (`public/js/music.js`, `t/386`)
+
 - **A long pause keeps the chrome's clock and cannot stay black on play.** The
   elapsed/total readout in the Music chrome used to be painted only by the
   interval armed in the element's `playing` event, so a version-bump reload that

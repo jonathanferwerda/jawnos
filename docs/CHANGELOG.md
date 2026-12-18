@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-18
 
+- v0.1.6413 - music: keep the saved episode when a reload outruns the manager
 - v0.1.6412 - guide: allow open, close and play_music in the contract
 - v0.1.6411 - master: reload when the reaper module changes
 - v0.1.6410 - gate: isolate the hook tests from the train escapes and pin two accepted findings

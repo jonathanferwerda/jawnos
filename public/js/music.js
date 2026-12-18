@@ -3997,10 +3997,11 @@ async function musicInit(method) {
 		if (init_window) { musicWindowBind(init_window); }
 		musicSystemVolumeWatch();
 	}
-	// The window contents can be served from the server-side cache, which freezes
-	// the player snapshot that was inlined when it was written. Trusting that copy
-	// restored the first track at 0:00 after a refresh, so fetch the live player
-	// cache before restoring. (The old $().load() here was async, so the read on
+	// The served window leaves #music_player_data empty on purpose (it is runtime
+	// state; an older shell can still carry a frozen snapshot, and trusting that
+	// restored the first track at 0:00 after a refresh). Fetch the live player
+	// cache before restoring; a manager that cannot answer is covered by this
+	// browser's own copy below. (The old $().load() here was async, so the read on
 	// the next line always saw the frozen copy.)
 	var jpd = musicPick('#music_player_data').text();
 	if (method != 'search') {
@@ -4011,15 +4012,22 @@ async function musicInit(method) {
 		}
 		catch (e) { /* keep the inlined copy if the fetch fails */ if (init_window) { musicWindowBind(init_window); } }
 	}
-	if (isJson(jpd) && method != 'search' && jpd.trim() != 'null') {
-
-		var pd = JSON.parse(jpd);
+	// The live read can fail outright: a version-bump reload often lands while the
+	// manager is still coming up, and the served window leaves #music_player_data
+	// empty on purpose (musicContentCache strips it), so there is nothing inlined
+	// to fall back to. The restore was skipped, the window primed the first row of
+	// the rebuilt list at 0:00, and the next save wrote that over the good cache.
+	// This browser's own backup is then the only copy of what was playing.
+	var pd = (method != 'search' && isJson(jpd) && jpd.trim() != 'null') ? JSON.parse(jpd) : null;
+	if (method != 'search') {
 		// A pause written while the manager was restarting may exist only in this
 		// browser. Take the newer of the server cache and that local copy, so a
 		// version-bump reload does not restore the older "playing" state.
 		var local_pd = null;
 		try { local_pd = JSON.parse(localStorage.getItem('music_play_backup') || 'null'); } catch (e) { local_pd = null; }
-		pd = musicPlayerCacheChoose(pd, local_pd) || pd;
+		pd = musicPlayerCacheChoose(pd, local_pd);
+	}
+	if (pd) {
 		musicPick('#music_player_data').text(JSON.stringify(pd));
 		// the level and mute the player was last left at; a cached near-zero is the
 		// old autoplay-handshake value, so it is ignored. With the bar wired to the
@@ -4262,6 +4270,7 @@ function playerCachePauseSave() {
 function playerCacheSaver(type, force) {
 	// the server's one player cache follows the front window; each window's live
 	// position and queue stay in its own slot (and its own window shell)
+	if (typeof tree != 'object' || !tree) { return; }
 	if (typeof musicWindowIsActive == 'function' && !musicWindowIsActive(musicWindowCurrent)) { return; }
 	// Nothing is written until musicInit has restored the saved track. An early
 	// save (the once-a-second tick, pagehide, a close) would read the first row
@@ -4269,6 +4278,12 @@ function playerCacheSaver(type, force) {
 	// restores. The gate opens at the end of musicInit, so this one guard covers
 	// every caller; it runs before any computation or write.
 	if (music_player_loading) { return; }
+	// A window that never restored a player has no track at all: a version-bump
+	// reload can restore its markup without running its init, or run the init
+	// while the live read is unanswered. The list's first row is not a player
+	// state, and saving it is what turned the next open into episode one at 0:00.
+	if (!tree.current_track && !(tree.sound && tree.sound.src)
+		&& !(typeof music_video_mse != 'undefined' && music_video_mse && music_video_mse.active)) { return; }
 	var timestamp = Date.now();
 	var jpd;
 	// A track change, a pause or a page going away must not wait for the five
