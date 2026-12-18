@@ -53,11 +53,18 @@ like(read_file("$root/perl/jobs.pl"), qr/&subs::code_index_tick\(\)/,
 	is($built->{'indexed_commit'}, 'new', 'and the commit the tick followed');
 
 	# The recorded commit already matches: nothing to do.
-	$report = { ok => 1, model => 'm1', indexed_commit => 'new' };
+	$report = { ok => 1, model => 'm1', indexed_commit => 'new', chunker => $subs::CODE_INDEX_CHUNKER };
 	$builds = 0;
 	ok(!&subs::code_index_due({ repo => $tmp, path => $db }), 'a matching commit is not due');
 	is(&subs::code_index_tick({ repo => $tmp, path => $db }), 0, 'and the tick does nothing');
 	is($builds, 0, 'no build is started');
+
+	# A chunker change re-chunks once even on the indexed commit: the stored
+	# vectors are reused by their legacy hash, so it is not a re-embed.
+	$report = { ok => 1, model => 'm1', indexed_commit => 'new', chunker => '1' };
+	ok(&subs::code_index_due({ repo => $tmp, path => $db }), 'a chunker change is due');
+	is(&subs::code_index_tick({ repo => $tmp, path => $db }), 1, 'and the tick rebuilds it');
+	is($builds, 1, 'with one build');
 
 	# A model mismatch would discard every vector; the slow loop never does it.
 	$report = { ok => 1, model => 'old-model', indexed_commit => 'old' };
@@ -96,7 +103,8 @@ like(read_file("$root/perl/jobs.pl"), qr/&subs::code_index_tick\(\)/,
 		return 'mainhead';
 	};
 	local *subs::code_index_model = sub { return 'm1' };
-	my $report = { ok => 1, model => 'm1', indexed_commit => 'mainhead' };
+	my $report = { ok => 1, model => 'm1', indexed_commit => 'mainhead',
+		chunker => $subs::CODE_INDEX_CHUNKER };
 	local *subs::code_index_report = sub { return $report };
 
 	is(&subs::code_index_tracked_commit($repo), 'worktip',
@@ -104,7 +112,8 @@ like(read_file("$root/perl/jobs.pl"), qr/&subs::code_index_tick\(\)/,
 	ok(&subs::code_index_due({ repo => $repo }),
 		'a moved working tip is due even when the checkout did not move');
 
-	$report = { ok => 1, model => 'm1', indexed_commit => 'worktip' };
+	$report = { ok => 1, model => 'm1', indexed_commit => 'worktip',
+		chunker => $subs::CODE_INDEX_CHUNKER };
 	ok(!&subs::code_index_due({ repo => $repo }),
 		'an index on the working tip is not due');
 

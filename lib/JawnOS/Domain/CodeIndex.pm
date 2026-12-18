@@ -26,6 +26,10 @@ our $CODE_INDEX_MODEL = 'granite-embedding:278m';
 our $CODE_INDEX_MAX_CHARS = 1600;
 our $CODE_INDEX_WINDOW_CHARS = 1100;
 our $CODE_INDEX_WINDOWS_MAX = 7;
+# Bumped when the chunk text changes shape. code_index_due and the report compare
+# it, so a new chunker re-chunks once (reusing the vectors it already has) instead
+# of being skipped forever on an unchanged tree.
+our $CODE_INDEX_CHUNKER = 2;
 our $CODE_INDEX_LIMIT = 8;
 our $CODE_INDEX_WORDS_MAX = 80;
 
@@ -258,10 +262,17 @@ sub code_index_chunk_file {
 		# only, so it cannot rank on borrowed words.
 		my $comment_src = (@doc || length($body) < 400) ? \@doc : \@regional;
 		my $words = &_code_index_chunk_words($path, $name, $kind, $comment_src, $body);
-		my $full = join "\n",
-			("$path:" . ($i + 1) . '-' . ($end + 1) . " $kind $name"),
-			(length $words ? "words: $words" : ()),
-			@doc, $body;
+		my @parts = ((length $words ? "words: $words" : ()), @doc, $body);
+		# The header names the file, the kind and the symbol - never the line
+		# numbers. Those live in the row's columns and are served from there; in
+		# the embedded text they moved every chunk's hash whenever a line above
+		# it moved, so one inserted line re-embedded every symbol below it. The
+		# legacy hash keeps an index built under the old header usable: its
+		# vectors are reused, not re-embedded, on the first build after the
+		# change (code_index_build accepts it as the same text).
+		my $head = "$path $kind $name";
+		my $legacy_head = "$path:" . ($i + 1) . '-' . ($end + 1) . " $kind $name";
+		my $full = join "\n", $head, @parts;
 		my $chunk = substr($full, 0, $CODE_INDEX_MAX_CHARS);
 		my $base = "$path#$name";
 		my $id = $seen{$base}++ ? $base . ':' . ($i + 1) : $base;
@@ -274,6 +285,8 @@ sub code_index_chunk_file {
 			end   => $end + 1,
 			words => $words,
 			text  => $chunk,
+			legacy_hash => &code_index_text_hash(
+				substr(join("\n", $legacy_head, @parts), 0, $CODE_INDEX_MAX_CHARS)),
 		};
 		if (length $full > $CODE_INDEX_MAX_CHARS) {
 			# Window chunks over the body lines, ~$CODE_INDEX_WINDOW_CHARS
@@ -297,9 +310,9 @@ sub code_index_chunk_file {
 			foreach my $si (1 .. $#segs) {
 				last if $si > $CODE_INDEX_WINDOWS_MAX;
 				my ($s0, $s1, $stext) = @{ $segs[$si] };
-				my $whead = "$path:" . ($i + $s0 + 1) . '-' . ($i + $s1 + 1) . " $kind $name";
-				my $wtxt = join "\n",
-					($whead, (length $words ? "words: $words" : ()), @doc, $stext);
+				my @wparts = ((length $words ? "words: $words" : ()), @doc, $stext);
+				my $wtxt = join "\n", $head, @wparts;
+				my $wlegacy = "$path:" . ($i + $s0 + 1) . '-' . ($i + $s1 + 1) . " $kind $name";
 				push @out, {
 					id    => $id . '~' . ($si + 1),
 					path  => $path,
@@ -309,6 +322,8 @@ sub code_index_chunk_file {
 					end   => $i + $s1 + 1,
 					words => $words,
 					text  => substr($wtxt, 0, $CODE_INDEX_MAX_CHARS),
+					legacy_hash => &code_index_text_hash(
+						substr(join("\n", $wlegacy, @wparts), 0, $CODE_INDEX_MAX_CHARS)),
 				};
 			}
 		}
@@ -453,9 +468,13 @@ sub code_index_build {
 	return { ok => 0, error => 'could not open the index database' } unless $dbh;
 
 	my %existing;
+	my %by_hash;
 	my $rows = $dbh->selectall_arrayref('select id, text_hash, dim, vector from chunk', { Slice => {} });
 	foreach my $row ( @{ $rows || [] } ) {
-		$existing{ $row->{'id'} } = $row if defined $row->{'vector'} && length $row->{'vector'};
+		next unless defined $row->{'vector'} && length $row->{'vector'};
+		$existing{ $row->{'id'} } = $row;
+		$by_hash{ $row->{'text_hash'} } //= $row
+			if defined $row->{'text_hash'} && length $row->{'text_hash'};
 	}
 	# A stored vector is only reusable for the model that made it. Without this
 	# check a model swap silently kept old-model vectors; when the dimension
@@ -463,6 +482,7 @@ sub code_index_build {
 	my ($meta_model) = $dbh->selectrow_array('select v from meta where k = ?', undef, 'model');
 	if (defined $meta_model && length $meta_model && $meta_model ne $model) {
 		%existing = ();
+		%by_hash = ();
 	}
 
 	my (@need, @texts);
@@ -470,9 +490,19 @@ sub code_index_build {
 		my $hash = &code_index_text_hash($chunks->[$i]{'text'});
 		$chunks->[$i]{'hash'} = $hash;
 		my $old = $existing{ $chunks->[$i]{'id'} };
-		if ($old && ($old->{'text_hash'} // '') eq $hash) {
-			$chunks->[$i]{'vector'} = $old->{'vector'};
-			$chunks->[$i]{'dim'} = $old->{'dim'};
+		my $legacy = $chunks->[$i]{'legacy_hash'} // '';
+		# Same row with the same text is the usual case. The others are a row
+		# hashed under the old line-number header (an index built before the
+		# header changed shape) and a chunk of another id holding exactly this
+		# text (a duplicate-named sub whose line moved, which re-keys its id).
+		my $reuse;
+		if ($old && ($old->{'text_hash'} // '') eq $hash) { $reuse = $old }
+		elsif ($old && length $legacy && ($old->{'text_hash'} // '') eq $legacy) { $reuse = $old }
+		elsif (length $legacy && $by_hash{$legacy}) { $reuse = $by_hash{$legacy} }
+		else { $reuse = $by_hash{$hash} }
+		if ($reuse) {
+			$chunks->[$i]{'vector'} = $reuse->{'vector'};
+			$chunks->[$i]{'dim'} = $reuse->{'dim'};
 		}
 		else {
 			push @need, $i;
@@ -543,6 +573,7 @@ sub code_index_build {
 	my %meta = (
 		model => $model, count => $n, dim => $dim, repo => $repo,
 		indexed_commit => $commit, built_at => &rightNow(), fts => $fts,
+		chunker => $CODE_INDEX_CHUNKER,
 	);
 	foreach my $k ( sort keys %meta ) {
 		$dbh->do('insert or replace into meta (k,v) values (?,?)', undef, $k, $meta{$k});
@@ -596,6 +627,9 @@ sub code_index_due {
 	my $report = &code_index_report($opts);
 	return 0 unless ref $report eq 'HASH' && $report->{'ok'};
 	return 0 if (($report->{'model'} // '') ne &code_index_model());
+	# A chunker change re-chunks once. The stored vectors are still reusable by
+	# their legacy hash, so this is not a re-embed, and a slow-loop tick may do it.
+	return 1 if (($report->{'chunker'} // '') ne $CODE_INDEX_CHUNKER);
 	# A schema upgrade: rows were built before the FTS5 mirror existed, so the
 	# next tick can populate it from the reused vectors (embedded=0). A build on
 	# an engine without FTS5 records fts=0, so its absent mirror is expected and

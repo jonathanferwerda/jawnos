@@ -304,7 +304,9 @@ Guide's small per-device index keeps the hub.
    `.worktrees/`, `releases/`, `database/`).
 2. **Chunk at the symbol, not the file or a line window:** one chunk per Perl
    `sub`, JS `function`/method, template section, with its doc comment and a
-   header `path:start-end kind name`. Cap the body to the embedder's window:
+   header `path kind name` (the line range lives in the row's columns and never
+   in the embedded text, or a shift above a symbol would re-embed it). Cap the
+   body to the embedder's window:
    the shipped default `granite-embedding:278m` has a 512-token context, so the
    cap is **1,600 chars** (a larger cap is silently truncated by the model). A
    chunk also carries a deterministic **words line** (path + symbol + doc words

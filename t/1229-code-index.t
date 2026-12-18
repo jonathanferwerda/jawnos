@@ -41,6 +41,14 @@ is($chunks->[0]{'kind'}, 'sub', 'the kind is sub');
 like($chunks->[0]{'text'}, qr/Queue a run/, 'the doc comment is in the chunk');
 like($chunks->[0]{'text'}, qr/return 1/, 'and the body');
 is($chunks->[1]{'id'}, 'lib/Thing.pm#other', 'the second sub is its own chunk');
+unlike($chunks->[0]{'text'}, qr{\A[^\n]*:\d+-\d+ },
+	'the embedded text names the symbol without line numbers');
+{
+	my ($head, @rest) = split /\n/, $chunks->[0]{'text'};
+	my $legacy = join("\n", 'lib/Thing.pm:4-6 sub enqueue', @rest);
+	is($chunks->[0]{'legacy_hash'}, subs::code_index_text_hash($legacy),
+		'legacy_hash is the old line-number header, so a pre-fix index reuses it');
+}
 
 my $dup = "sub same {\n\t1;\n}\nsub same {\n\t2;\n}\n";
 my $dc = subs::code_index_chunk_file('lib/Dup.pm', $dup);
@@ -58,8 +66,8 @@ my $wc = subs::code_index_chunk_file('lib/JawnOS/CompanionMenu.pm',
 like($wc->[0]{'words'}, qr/\bcompanion\b/, 'the camelCase symbol expands to words');
 like($wc->[0]{'words'}, qr/\bmenu\b/, 'the path and doc words are there');
 like($wc->[0]{'words'}, qr/\bright\b/, 'a string literal from the body is included');
-like($wc->[0]{'text'}, qr/^lib\/JawnOS\/CompanionMenu\.pm:\d+-\d+ sub \S+\nwords: /m,
-	'the words line follows the header');
+like($wc->[0]{'text'}, qr/^lib\/JawnOS\/CompanionMenu\.pm sub \S+\nwords: /m,
+	'the words line follows the header, which carries no line numbers');
 is_deeply([subs::_code_index_words('thejawnCompanionMenuShow')],
 	['thejawn', 'companion', 'menu', 'show'], 'camelCase splits into its humps');
 
@@ -374,6 +382,52 @@ like(read_file("$root/scripts/code_index.pl"), qr/'build'/, 'the CLI can build t
 	my $rep = subs::code_index_report({ path => $db });
 	is($rep->{'indexed_commit'}, 'start',
 		'the stamp names the commit the corpus was read at, not the head at the end');
+}
+
+# --- a chunk's vector survives a line shift ----------------------------------
+{
+	no warnings 'once';
+	my $tmp = tempdir(CLEANUP => 1);
+	make_path("$tmp/lib");
+	my $file = "$tmp/lib/Shift.pm";
+	write_file($file, "package Shift;\n\nsub paint {\n\t1;\n}\n\nsub paint {\n\t2;\n}\n");
+	local *subs::rightNow = sub { 'now' };
+	local *subs::_semantic_normalize = sub { };
+	my $calls = 0;
+	local *subs::_semantic_embed = sub {
+		my ($texts) = @_;
+		$calls += scalar @$texts;
+		return { ok => 1, dim => 2, embeddings => [ map { [1, 0] } @$texts ] };
+	};
+	my $db = "$tmp/index.db";
+	my $first = subs::code_index_build({
+		repo => $tmp, model => 'stub', path => $db, paths => ['lib'], indexed_commit => 'abc' });
+	ok($first->{'ok'} && $first->{'embedded'} > 0, 'the first build embeds the source');
+
+	# A blank line above the symbols moves every line number and re-keys the
+	# duplicate `paint` id; neither touches a symbol's text.
+	write_file($file, "\n" . read_file($file));
+	$calls = 0;
+	my $shifted = subs::code_index_build({
+		repo => $tmp, model => 'stub', path => $db, paths => ['lib'], indexed_commit => 'abc' });
+	is($shifted->{'embedded'}, 0, 'a line inserted above the symbols embeds nothing');
+	is($calls, 0, 'and the embedder is not called');
+
+	# A pre-fix index stored the old header's hash. Simulate that and rebuild:
+	# every vector must still be reused.
+	{
+		my $chunks = subs::code_index_chunks($tmp, ['lib']);
+		my $dbh = subs::_code_index_db($db, 1);
+		my $upd = $dbh->prepare('update chunk set text_hash = ? where id = ?');
+		$upd->execute($_->{'legacy_hash'}, $_->{'id'}) for @{$chunks};
+		$upd->finish;
+		$dbh->disconnect;
+	}
+	$calls = 0;
+	my $migrated = subs::code_index_build({
+		repo => $tmp, model => 'stub', path => $db, paths => ['lib'], indexed_commit => 'abc' });
+	is($migrated->{'embedded'}, 0, 'a pre-fix index (line-number hashes) is reused, not re-embedded');
+	is($calls, 0, 'with no embedder call');
 }
 
 done_testing();

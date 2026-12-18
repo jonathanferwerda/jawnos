@@ -22,8 +22,10 @@ model, builds an index, and scores a gold set.
   `--paths` samples a subtree or file list and `--limit N` caps by whole files,
   keeping any file that holds a gold target.
 - **Chunk text:** the shipped `code_index_chunk_file` — one per top-level
-  `sub`/`function`: a header (`path:start-end kind name`), a **words** line, the
-  doc comment, then the body. The words line is the filtered body string
+  `sub`/`function`: a header (`path kind name`; the line range lives in the row's
+  columns, never in the embedded text, so a shift above a symbol does not
+  re-embed it), a **words** line, the doc comment, then the body. The words line
+  is the filtered body string
   literals, then the symbol words, then the path words, then comments — the
   adjacent doc, or, for a long (~400+ char) function with no adjacent doc, the
   regional comments from the preceding ~80 lines, so a short wrapper cannot
