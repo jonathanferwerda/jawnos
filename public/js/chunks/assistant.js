@@ -681,7 +681,10 @@ function assistantGuideStep(panel, n, run) {
 		conversation: assistantConversation(panel),
 		model: assistantModel(panel),
 		question: guide_user_line || '',
-		since: String(Date.now())
+		since: String(Date.now()),
+		// The Guide's request timer reads this: the associate is its own front
+		// door, apart from the Help window's typed and spoken turns.
+		source: 'associate'
 	};
 	// A dictation just measured the voice; the same hint rides the whole run.
 	if (speaker) { data.speaker = JSON.stringify(speaker); }

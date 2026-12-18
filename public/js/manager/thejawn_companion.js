@@ -2296,6 +2296,9 @@ function thejawnBubbleStep(n, seq, run) {
 			conversation: 'thejawn_bubble',
 			model: model,
 			since: thejawnBubbleSince,
+			// The Guide's request timer reads this: the bubble is its own front
+			// door, and its thread name alone does not say who is speaking.
+			source: 'companion',
 			unlock: (context || {}).unlock || ''
 		},
 		success: function (r) {

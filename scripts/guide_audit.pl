@@ -4,7 +4,8 @@
 #   perl scripts/guide_audit.pl [--days N] [--limit N] [--json] [--help]
 #
 # Prints what the Guide has actually done: how many turns, on which surface and
-# path, how fast, how the person rated them, what they asked, and where the
+# path, how fast - including where each request's milliseconds went, by front
+# door and route - how the person rated them, what they asked, and where the
 # answer missed - including the named error a failed turn kept, so the cause is
 # read from the ledger instead of reconstructed from action_args. The last block
 # is the learned signal - the repeated shapes guide_rule_candidates is ready to
@@ -12,10 +13,10 @@
 # path is enough or semantic retrieval (an embedding index, PDL) is warranted at
 # the volume they actually have.
 #
-# Strictly read-only: it reads guide_turn and Pen's small answer-cache counter,
-# prints, and writes nothing to the database, a setting or a file. The maths
-# lives in guide_audit_report() so a test can drive it with fixture rows and no
-# database; main() is the CLI.
+# Strictly read-only: it reads guide_turn, the machine-local guide_timing table
+# and Pen's small answer-cache counter, prints, and writes nothing to the
+# database, a setting or a file. The maths lives in guide_audit_report() so a
+# test can drive it with fixture rows and no database; main() is the CLI.
 use strict;
 use warnings;
 use FindBin;
@@ -679,6 +680,12 @@ sub guide_audit_report {
 			},
 		},
 		candidates => \@candidates,
+		# The request timer's own report, computed from guide_timing. It is
+		# a separate block because its rows are per request and front door, not
+		# per turn; a tree with no timer rows gets an empty block, never a guess.
+		timing => (ref $opts{'timing'} eq 'HASH'
+			? $opts{'timing'}
+			: { requests => 0, sources => [], slowest => [] }),
 	};
 	$report->{'database'} = "$opts{'database'}" if defined $opts{'database'} && length $opts{'database'};
 	return $report;
@@ -756,6 +763,18 @@ sub guide_audit_print {
 	}
 	printf "fast/funnel %d%% of turns; model/remote %d%%\n",
 		$sp->{'fast_share'}, $sp->{'model_share'};
+
+	# Where the milliseconds went, per front door and route. guide_timing is
+	# machine-local and may be empty on a fresh tree; the compact form is one
+	# speed line, the dearest stages and the two slowest requests.
+	my $timing = $r->{'timing'} || {};
+	print "\n== GUIDE TIMING\n";
+	if (!($timing->{'requests'} || 0)) {
+		print "no timed requests in this window\n";
+	}
+	else {
+		subs::guide_timing_print($timing, compact => 1);
+	}
 
 	my $q = $r->{'quality'};
 	print "\n== QUALITY\n";
@@ -894,13 +913,16 @@ guide_audit.pl - the Guide's turn ledger, measured over the last N days (read-on
   --json      print the same report as one JSON object
   --help      this text
 
-Reads guide_turn and prints volume (surface, path, the Guide's answer-cache hit
+Reads guide_turn and guide_timing, and prints volume (surface, path, the Guide's
+answer-cache hit
 rate with its misses - screen and voice turns alike - cut by device when more
 than one has counted, naming a device after its machine where the house knows
 one - Pen's own answer-cache
 counter for this machine, with each machine listed when more than one has
 counted), speed (avg/p50/p95,
-by path, fast share), quality (verdict, outcome, action_ok), what people ask
+by path, fast share), the request timer's stage breakdown by front door and
+route (whisper, prompt, model, ledger), quality (verdict, outcome, action_ok),
+what people ask
 (topics, verbs, repeated questions), the misses, a memory/recall check (bare
 pronoun misses, explicit recall success, choice rescues and their trend), a semantic-pressure
 verdict, and the rule candidates the ledger is ready to teach. Writes nothing.
@@ -941,11 +963,28 @@ USAGE
 	my $pen_answer_cache = eval { &subs::pen_answer_cache_stats() };
 	$pen_answer_cache = {} unless ref $pen_answer_cache eq 'HASH';
 
+	# The Guide's request timer, read beside the ledger. The table is
+	# machine-local and may not exist on a tree whose migration has not run;
+	# either way the audit still reports the turns, and the timing block says
+	# there are none rather than failing the whole report.
+	my $timing_rows = eval {
+		&subs::db_query(
+			q{select * from guide_timing where cast(timestamp as integer) >= ? and cast(timestamp as integer) <= ? order by cast(timestamp as integer) desc},
+			$since, $now)->hashes->to_array;
+	};
+	$timing_rows = [] unless defined $timing_rows;
+	my $timing = eval {
+		&subs::guide_timing_report($timing_rows, $now, days => $days, limit => $limit)
+	};
+	$timing = { requests => 0, sources => [], slowest => [] }
+		unless ref $timing eq 'HASH';
+
 	my $report = guide_audit_report($rows, $now,
 		days => $days,
 		limit => $limit,
 		candidates => $candidates,
 		pen_answer_cache => $pen_answer_cache,
+		timing => $timing,
 		database => $db_path,
 		local_device => (eval { &subs::device_setter() } || ''),
 		device_labels => (eval { &subs::guide_audit_device_labels() } || {}),

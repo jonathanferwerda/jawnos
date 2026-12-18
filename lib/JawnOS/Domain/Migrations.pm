@@ -1197,6 +1197,27 @@ FROM scored},
 		'CREATE INDEX IF NOT EXISTS idx3_guide_turn ON guide_turn (topic, timestamp)',
 		'CREATE INDEX IF NOT EXISTS idx4_guide_turn ON guide_turn (verdict, timestamp)',
 		'CREATE INDEX IF NOT EXISTS idx5_guide_turn ON guide_turn (conversation, timestamp)',
+		# The Guide's request timer: one row per front door and per whisper
+		# transcription, with the named stage breakdown as JSON. It is in gb's
+		# forbidden list, so it is this machine's own diagnostic and never rides
+		# the peer sync. No question or answer is stored here.
+		'CREATE TABLE IF NOT EXISTS guide_timing (
+			uuid VARCHAR(255) unique,
+			timestamp VARCHAR(25),
+			ost VARCHAR(25),
+			server_time VARCHAR(25),
+			device VARCHAR(255),
+			source VARCHAR(25),
+			route VARCHAR(25),
+			conversation VARCHAR(255),
+			turn VARCHAR(255),
+			model VARCHAR(255),
+			total_ms VARCHAR(25),
+			stages LONGTEXT,
+			note LONGTEXT
+		)',
+		'CREATE INDEX IF NOT EXISTS idx1_guide_timing ON guide_timing (timestamp)',
+		'CREATE INDEX IF NOT EXISTS idx2_guide_timing ON guide_timing (source, timestamp)',
 		# Every successful Evaluation report, sealed in the body and kept so the
 		# agent can see what it already said and require a relationship to persist
 		# before the house files or prunes it. server_time puts it on the peer sync;

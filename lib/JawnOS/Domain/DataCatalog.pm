@@ -80,7 +80,7 @@ my %DATA_CATALOG_SYNONYM = (
 # location fixes, mail and money; `public` is published catalogue content.
 my %DATA_CATALOG_PRIVATE_TABLE = map { $_ => 1 } qw(
 	ai_balance_reading cache continent credentials crypto_address
-	device_requests devices guide_turn house_key_share_releases
+	device_requests devices guide_turn guide_timing house_key_share_releases
 	house_key_share_requests house_key_shares mailbox neighbour_link
 	paired_devices people remote_machines routers security store_order
 	store_shift tickets websocket_messages websockets

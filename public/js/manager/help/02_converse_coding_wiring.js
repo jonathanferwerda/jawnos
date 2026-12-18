@@ -505,6 +505,9 @@ function helpAgentStep(n, run) {
 		model: helpWindowFor().find('#help_model').val(),
 		question: helpLastUserLine(),
 		since: String(Date.now()),
+		// The Guide's request timer reads this: a conversation turn is a spoken
+		// turn, everything else in this window is typed.
+		source: jawnos_help_talking ? 'converse' : 'text',
 		// The front window's own media unlock, so the server can apply the
 		// same padlock to a health turn. Empty when the page is locked.
 		unlock: (helpContextNow() || {}).unlock || ''

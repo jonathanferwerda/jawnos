@@ -14,6 +14,7 @@ no warnings 'once';
 
 use strict;
 use warnings ;#'uninitialized';
+no warnings 'once';
 use Mojo::Promise;
 use Mojo::UserAgent;
 use Time::Local;
@@ -134,6 +135,17 @@ sub action_34679 {
 # POST /manager/help/ask
 sub action_34687 {
 	my $c = shift;
+	# The finish hook is the one writer: every branch below - an early error,
+	# the model path, a failed model - lands a guide_timing row when the response
+	# is done, so the report sees the request the person actually made.
+	my $guide_timing = &subs::guide_timing_start('ask', { route => 'ask' });
+	eval {
+		$c->on(finish => sub {
+			eval { &subs::guide_timing_record($guide_timing) };
+			return;
+		});
+		1;
+	};
 	my $topic = $c->param('topic');
 	my $question = $c->param('question') || 'Walk me through this step by step.';
 	my $model = $c->param('model');
@@ -146,6 +158,10 @@ sub action_34687 {
 	my $window_app = defined $context->{'app'} ? $context->{'app'} : ($t ? ($t->{'app'} // '') : '');
 	my $device = &subs::device_setter();
 	my $started = &subs::rightNow();
+	&subs::guide_timing_label($guide_timing,
+		conversation => $c->param('conversation'), device => $device,
+		model => $model, topic => $topic);
+	&subs::guide_timing_mark($guide_timing, 'request.parse');
 	# The speaker: the session's person, else the person the paired device
 	# belongs to. Only the uuid is carried - never a name or a credential.
 	my $person = eval { $c->session('person_uuid') };
@@ -217,12 +233,22 @@ sub action_34687 {
 	# answering the rest of the UI while it waits; the answer is the same JSON.
 	my $fallback = &subs::setting_grabber({ app => 'mail', setting => 'help_assistant_fallback' });
 	my $thinking = &subs::ai_role_thinking_effective('help_assistant');
+	&subs::guide_timing_mark($guide_timing, 'prompt.build');
+	my $model_wall_start = &subs::guide_timing_clock();
 	&subs::render_in_subprocess($c, sub {
+		my $model_timing = &subs::guide_timing_start('model', { route => 'ask' });
+		my $call_start = &subs::guide_timing_clock();
 		my ($text, $err) = &subs::evaluation_model_call_with_fallback($model, $fallback, $system, $question, $thinking, 'help_assistant');
-		return { text => $text, err => $err };
+		&subs::guide_timing_span($model_timing, 'call', $call_start,
+			ok => (($err || !defined $text || !length $text) ? 0 : 1));
+		return { text => $text, err => $err, timing => &subs::guide_timing_finish($model_timing) };
 	}, sub {
 		my ($c, $r) = @_;
 		$r ||= {};
+		&subs::guide_timing_span($guide_timing, 'model.wall', $model_wall_start);
+		&subs::guide_timing_merge($guide_timing, $r->{'timing'}, prefix => 'model.')
+			if ref $r->{'timing'} eq 'HASH';
+		my $ledger_start = &subs::guide_timing_clock();
 		my $turn = &subs::guide_turn_open({
 			surface => 'ask',
 			path => 'model',
@@ -238,6 +264,8 @@ sub action_34687 {
 			fallback => $fallback,
 			latency_ms => &subs::rightNow() - $started,
 		});
+		&subs::guide_timing_span($guide_timing, 'ledger', $ledger_start);
+		&subs::guide_timing_label($guide_timing, turn => $turn);
 		# Opportunistic and bounded: a write is a cheap place to cull the ledger.
 		&subs::guide_turn_prune() if int(rand(25)) == 0;
 		if ($r->{'err'} || !$r->{'text'}) {
@@ -254,11 +282,16 @@ sub action_34687 {
 # POST /manager/help/listen
 sub action_34775 {
 	my $c = shift;
+	# A spoken turn is its own request, so its row is filed beside the acting
+	# turn it feeds: the report can say how much of the wait was transcription
+	# and how much was the Guide. The finish hook writes it whatever happens.
+	my $guide_timing = &subs::guide_timing_start('converse', { route => 'listen' });
 	# Which producer sent the clip: the phone's soft keyboard is tagged
 	# `keyboard`; every other caller of this route is the Guide (or its
 	# associate), so it is tagged `guide`. The tag is what the source selector
 	# gates the acoustic log on.
 	my $src = $c->param('source') || '';
+	&subs::guide_timing_label($guide_timing, source => ($src eq 'keyboard' ? 'keyboard' : 'converse'));
 	# A provisional read is a rolling snapshot taken while the clip is still
 	# recording (variable endpointing): same transcript work, but it must
 	# never file a prosody row — the final clip files the turn's one reading.
@@ -266,8 +299,17 @@ sub action_34775 {
 	# The desktop listener's pause read is the turn itself (it holds every word),
 	# so the clip comes back for the acoustic half alone: no second transcript.
 	my $prosody_only = ($c->param('prosody') || '') eq '1' ? 1 : 0;
+	eval {
+		$c->on(finish => sub {
+			my $note = $provisional ? 'provisional' : ($prosody_only ? 'prosody' : '');
+			eval { &subs::guide_timing_record($guide_timing, note => $note) };
+			return;
+		});
+		1;
+	};
 	my $raw = $c->req->body;
 	$raw = $raw->slurp if ref $raw;
+	&subs::guide_timing_mark($guide_timing, 'request.read');
 	unless (defined $raw && length $raw) {
 		$c->render(json => { error => 'I did not catch any audio.' });
 		return;
@@ -287,7 +329,11 @@ sub action_34775 {
 	# same child as the transcript; the parent files the reading, since a forked
 	# child takes no database handle. A slow or failed conversion never costs
 	# the words or fails the listen request.
+	&subs::guide_timing_label($guide_timing, conversation => $c->param('conversation'), device => $device);
+	my $listen_wall_start = &subs::guide_timing_clock();
 	&subs::render_in_subprocess($c, sub {
+		my $child_timing = &subs::guide_timing_start('listen', { route => 'listen' });
+		local $subs::GUIDE_TIMING_CURRENT = $child_timing;
 		my $text = $prosody_only ? '' : &subs::whisper_transcribe($raw, undef, 'guide');
 		# Only analyze here; the forked child takes no database handle. The
 		# reading goes back to the parent callback, which files it under the lock.
@@ -297,24 +343,36 @@ sub action_34775 {
 		my $prosody;
 		if (!$provisional) {
 			eval {
+				my $convert_start = &subs::guide_timing_clock();
 				my $wav = &subs::voice_prosody_wav($raw);
+				&subs::guide_timing_span($child_timing, 'prosody.convert', $convert_start,
+					have_wav => ((defined $wav && length $wav) ? 1 : 0));
 				if (defined $wav && length $wav) {
+					my $analyze_start = &subs::guide_timing_clock();
 					my $p = &subs::voice_prosody($wav);
+					&subs::guide_timing_span($child_timing, 'prosody.analyze', $analyze_start,
+						ok => ((ref $p eq 'HASH' && $p->{'ok'}) ? 1 : 0));
 					$prosody = $p if ref $p eq 'HASH' && $p->{'ok'};
 				}
 				1;
 			};
 		}
-		return { text => $text, prosody => $prosody, chip => $device };
+		return { text => $text, prosody => $prosody, chip => $device,
+			timing => &subs::guide_timing_finish($child_timing) };
 	}, sub {
 		my ($c, $r) = @_;
+		&subs::guide_timing_span($guide_timing, 'listen.wall', $listen_wall_start);
+		&subs::guide_timing_merge($guide_timing, $r->{'timing'}, prefix => 'listen.')
+			if ref $r eq 'HASH' && ref $r->{'timing'} eq 'HASH';
 		my $text = (ref $r eq 'HASH') ? $r->{'text'} : $r;
 		# The child did no database work; file the acoustic half here.
 		if (!$provisional && ref $r eq 'HASH' && ref $r->{'prosody'} eq 'HASH') {
+			my $log_start = &subs::guide_timing_clock();
 			eval { &subs::health_prosody_log($r->{'prosody'}, {
 				ts => &subs::rightNow(), chip_id => ($r->{'chip'} // ''),
 				prosody_source => ($src eq 'keyboard' ? 'keyboard' : 'guide'),
 			}) };
+			&subs::guide_timing_span($guide_timing, 'prosody.log', $log_start);
 		}
 		if ($prosody_only) {
 			$c->render(json => { ok => 1 });
@@ -712,6 +770,17 @@ sub _guide_memory_prompt {
 # POST /manager/help/act
 sub action_34818 {
 	my $c = shift;
+	# One timer for the whole acting turn. The finish hook writes its row for
+	# every branch - a yes to a held write, a deterministic intent, a cached
+	# read, the model - so the report shows the turn the person made.
+	my $guide_timing = &subs::guide_timing_start('text', { route => 'act' });
+	eval {
+		$c->on(finish => sub {
+			eval { &subs::guide_timing_record($guide_timing) };
+			return;
+		});
+		1;
+	};
 	eval { require './perl/help.pl' } unless defined &help::get;
 	my $model = $c->param('model');
 	my $topic = $c->param('topic');
@@ -760,6 +829,17 @@ sub action_34818 {
 		# a live thread to a different key mid-conversation.
 		character => (ref $context eq 'HASH' ? $context->{'character'} : undef),
 	});
+	# The source is what the person used to reach the Guide: a typed box, the
+	# Converse microphone, the companion bubble, or another window's associate.
+	# A client that sends nothing is a typed turn. The bubble's own thread name
+	# is the one source the server can know without the client saying so.
+	my $timing_source = $c->param('source') // '';
+	$timing_source = 'companion' if ($c->param('conversation') // '') eq 'thejawn_bubble';
+	$timing_source = 'text' unless length $timing_source;
+	&subs::guide_timing_label($guide_timing,
+		source => $timing_source, conversation => $conversation,
+		device => $device, model => $model, topic => $topic);
+	&subs::guide_timing_mark($guide_timing, 'request.parse');
 	# A client that times out while the house is still working can ask for the
 	# turn it started instead of running it again. The ledger has the answer when
 	# the turn lands; until then the client is told to ask again.
@@ -810,6 +890,7 @@ sub action_34818 {
 		});
 		unshift @{$transcript}, @{$archived} if ref $archived eq 'ARRAY' && @{$archived};
 	}
+	&subs::guide_timing_mark($guide_timing, 'memory.hydrate');
 	# The words this turn is about: the newest USER line plus the window and help
 	# topic in front of the person. help::actions_prompt uses them to pick out only
 	# the person's own rules that match, so the prompt never carries the whole list.
@@ -881,6 +962,7 @@ sub action_34818 {
 			return;
 		}
 	}
+	&subs::guide_timing_mark($guide_timing, 'feel');
 	# A bare yes when this machine is holding a proposal is the second half of
 	# the turn before it, not a new question: run the held action here, through
 	# the same executor the Staged card uses, instead of asking the model to
@@ -1044,6 +1126,7 @@ sub action_34818 {
 			}
 		}
 	}
+	&subs::guide_timing_mark($guide_timing, 'confirm');
 	# A ledger write that named no account was held as a question, not a dead
 	# end: the draft is keyed to this device, and the next line that names the
 	# account finishes it. Taking with the draft kind leaves a real staged write
@@ -1109,6 +1192,7 @@ sub action_34818 {
 			return;
 		}
 	}
+	&subs::guide_timing_mark($guide_timing, 'draft');
 	# The allow-list is the same registry the prompt is built from, plus the
 	# runtime (learned) verbs; the page verb is only offered on a turn that
 	# actually carries a page. The Help window itself is the `guide`; a `?` button
@@ -1612,6 +1696,7 @@ sub action_34818 {
 			}
 		}
 	}
+	&subs::guide_timing_mark($guide_timing, 'intent');
 	# A repeated read question answers from the short-TTL cache the verb route
 	# fills after a terminal read, so the same question does not pay a model turn
 	# again. Only a stored answer with a future expiry is used; the key binds the
@@ -1663,6 +1748,7 @@ sub action_34818 {
 			}
 		}
 	}
+	&subs::guide_timing_mark($guide_timing, 'cache');
 	# The learned fast path: when a question has clearly matched one read that
 	# worked before, answer it without the model. Only four reads with a safe
 	# default are eligible, a write-intent word cancels it, and the row is
@@ -1732,6 +1818,7 @@ sub action_34818 {
 			return;
 		}
 	}
+	&subs::guide_timing_mark($guide_timing, 'fast');
 	# The deterministic data planner: a high-confidence analytical question - a
 	# count, a total or a per-app breakdown over a named period - becomes the
 	# `data` action with a plan built from the live catalog, so it never costs a
@@ -1773,6 +1860,7 @@ sub action_34818 {
 			return;
 		}
 	}
+	&subs::guide_timing_mark($guide_timing, 'data');
 	# Only the model path needs a model; a learned read above answers without one.
 	if (!$model) {
 		$c->render(json => { error => 'No model is selected for the guide.' });
@@ -2063,6 +2151,7 @@ sub action_34818 {
 		$system .= "(no controls are visible on this page)\n" if !$seen;
 		$system .= "Use \"page\" with \"do\":\"press\" and \"target\" = the key or id; \"do\":\"key\" with key/mods/scope for the app's own shortcut; \"do\":\"read\" with target and attr to verify a state. Field values are not available unless the person attaches you to the form.\n";
 	}
+	&subs::guide_timing_mark($guide_timing, 'prompt.system');
 	# The prompt is the memory view: CURRENT FOCUS, LAST ACTION and a bounded
 	# RECENT window. The old flattening sent every line at equal weight, so a
 	# subject from many turns ago could win; the archive is still in guide_turn.
@@ -2088,12 +2177,16 @@ sub action_34818 {
 		push @lines, '', 'Answer only the newest USER line - the USER lines before it are history you already answered. Reply with the single next JSON action.';
 		$prompt_text = join("\n", @lines);
 	}
+	&subs::guide_timing_mark($guide_timing, 'prompt.memory');
 	# The model call can take a minute; the action it names is read here, after
 	# the child returns, so every write (an alias, a staged appointment) still
 	# happens in the request worker.
 	my $fallback = &subs::setting_grabber({ app => 'mail', setting => 'help_assistant_fallback' });
 	my $thinking = &subs::ai_role_thinking_effective('help_assistant');
+	my $model_wall_start = &subs::guide_timing_clock();
 	&subs::render_in_subprocess($c, sub {
+		my $model_timing = &subs::guide_timing_start('model', { route => 'act' });
+		my $call_start = &subs::guide_timing_clock();
 		# The reply arrives as parts so the model's reasoning is kept apart from its
 		# answer: the answer is what the action parser reads, the reasoning is shown
 		# beside it and never fed back into a later turn.
@@ -2106,10 +2199,16 @@ sub action_34818 {
 		my $text = &subs::ai_parts_text($parts, 'text');
 		my $reason = &subs::ai_parts_text($parts, 'reasoning');
 		$reason = substr($reason, 0, 4000) . '…' if length $reason > 4000;
-		return { text => $text, thinking => $reason, err => $err };
+		&subs::guide_timing_span($model_timing, 'call', $call_start,
+			ok => (($err || !defined $text || !length $text) ? 0 : 1));
+		return { text => $text, thinking => $reason, err => $err,
+			timing => &subs::guide_timing_finish($model_timing) };
 	}, sub {
 		my ($c, $r) = @_;
 		$r ||= {};
+		&subs::guide_timing_span($guide_timing, 'model.wall', $model_wall_start);
+		&subs::guide_timing_merge($guide_timing, $r->{'timing'}, prefix => 'model.')
+			if ref $r->{'timing'} eq 'HASH';
 		my ($text, $err) = ($r->{'text'}, $r->{'err'});
 		if ($err || !$text) {
 			my $message = $err || 'the guide returned nothing readable';
@@ -2233,6 +2332,7 @@ sub action_34818 {
 		# is the timer's own action, with its when resolved here (the browser
 		# cannot read the house zone). An explicit appointment keeps the old path.
 		$action = &subs::guide_notification_action($action, $question) if $action && ref $action eq 'HASH';
+		&subs::guide_timing_mark($guide_timing, 'action.parse');
 		my $reason = $r->{'thinking'} // '';
 		my $verb = ($action && ref $action eq 'HASH' && $action->{'action'}) ? $action->{'action'} : 'say';
 		# A read verb is run by the browser and has no result to record, so the turn
@@ -2306,6 +2406,7 @@ sub action_34818 {
 			});
 			return;
 		}
+		my $ledger_start = &subs::guide_timing_clock();
 		my $turn = &subs::guide_turn_open({
 			surface => 'act',
 			path => 'model',
@@ -2329,6 +2430,8 @@ sub action_34818 {
 			action_app => undef,
 			action_result_uuid => undef,
 		});
+		&subs::guide_timing_span($guide_timing, 'ledger', $ledger_start);
+		&subs::guide_timing_label($guide_timing, turn => $turn);
 		&subs::guide_turn_prune() if int(rand(25)) == 0;
 		if ($action && ($action->{'action'} // '') eq 'program') {
 			my $r = &Manager::guide_verb_execute($c, $action, { hold => 1 });

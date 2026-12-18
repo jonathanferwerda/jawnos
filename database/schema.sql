@@ -915,6 +915,29 @@ CREATE INDEX IF NOT EXISTS idx2_guide_turn ON guide_turn (device, timestamp);
 CREATE INDEX IF NOT EXISTS idx3_guide_turn ON guide_turn (topic, timestamp);
 CREATE INDEX IF NOT EXISTS idx4_guide_turn ON guide_turn (verdict, timestamp);
 CREATE INDEX IF NOT EXISTS idx5_guide_turn ON guide_turn (conversation, timestamp);
+-- The Guide's request timer: one row per front door (text, companion, converse,
+-- ask) and per whisper transcription, with every named stage in `stages` as
+-- JSON. It is machine-local - a wall-clock breakdown belongs to the box that
+-- ran it - so gb's forbidden list keeps it off the peer sync and a backup.
+-- No question or answer is stored here; the turn ledger (guide_turn) is the
+-- durable record of what was said.
+CREATE TABLE IF NOT EXISTS guide_timing (
+	uuid VARCHAR(255) unique,
+	timestamp VARCHAR(25),
+	ost VARCHAR(25),
+	server_time VARCHAR(25),
+	device VARCHAR(255),
+	source VARCHAR(25),
+	route VARCHAR(25),
+	conversation VARCHAR(255),
+	turn VARCHAR(255),
+	model VARCHAR(255),
+	total_ms VARCHAR(25),
+	stages LONGTEXT,
+	note LONGTEXT
+);
+CREATE INDEX IF NOT EXISTS idx1_guide_timing ON guide_timing (timestamp);
+CREATE INDEX IF NOT EXISTS idx2_guide_timing ON guide_timing (source, timestamp);
 CREATE TABLE IF NOT EXISTS evaluation_history (
 	uuid VARCHAR(255) unique,
 	app VARCHAR(255),

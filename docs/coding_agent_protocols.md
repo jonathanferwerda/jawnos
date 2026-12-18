@@ -103,7 +103,8 @@ sixteen, the rest translated **on demand**. Make text translatable in the same c
   The incident and the exact repair: `docs/AGENTS-records.md`.
 - **Audits are read-only** (`--json` for machine form); use before changing a model or loop:
   `clothesline_audit.pl --days 7` (learned day), `guide_audit.pl --days 7` +
-  `guide_completion_audit.pl --days 7` (Guide turns/loops), `persona_audit.pl --days 7` (House
+  `guide_completion_audit.pl --days 7` (Guide turns/loops), `guide_timing.pl --days 1` (where a
+  Guide request's milliseconds went: whisper, prompt, model, ledger), `persona_audit.pl --days 7` (House
   character), `refresh_rate.pl --count 1000` (refresh rate). Configure → System shows each cadence.
 - **Appointment mismatches** (open for hours, far longer than usual, cut short) are checked before
   editing: `perl scripts/records_audit.pl` (dry run; `--all` full history). Repair:

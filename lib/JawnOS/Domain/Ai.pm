@@ -330,9 +330,11 @@ sub whisper_server_wav {
 sub whisper_server_transcribe {
 	my ($raw, $lang) = @_;
 	return '' unless defined $raw && length $raw;
+	my $timing = $subs::GUIDE_TIMING_CURRENT;
 	# Ask for the warm server even though this request may fall back to the CLI
 	# while the model loads: the next clip is the one that finds it up.
 	&whisper_server_wanted(1);
+	&subs::guide_timing_mark($timing, 'whisper.want') if $timing;
 	# A cold machine (the first clip after ten quiet minutes) has no server
 	# listening yet, and the caller falls back to the one-shot CLI - which
 	# converts with its own ffmpeg. Converting here first only to fail the
@@ -341,10 +343,14 @@ sub whisper_server_transcribe {
 	# loading server still accepts, so this costs the warm path one connect.
 	require IO::Socket::INET;
 	my $probe = IO::Socket::INET->new(PeerAddr => '127.0.0.1', PeerPort => &whisper_server_port(), Proto => 'tcp', Timeout => 0.5);
+	&subs::guide_timing_mark($timing, 'whisper.probe', warm => ($probe ? 1 : 0)) if $timing;
 	return '' unless $probe;
 	close $probe;
 	my $ua = Mojo::UserAgent->new(connect_timeout => 2, inactivity_timeout => 30, request_timeout => 45);
+	my $convert_start = &subs::guide_timing_clock() if $timing;
 	my $wav = &whisper_server_wav($raw);
+	&subs::guide_timing_span($timing, 'whisper.convert', $convert_start,
+			converted => (length $wav ? 1 : 0)) if $timing;
 	my $form = {
 		file => length $wav
 			? { content => $wav, filename => 'clip.wav', 'Content-Type' => 'audio/wav' }
@@ -354,9 +360,12 @@ sub whisper_server_transcribe {
 	# the keyboard's chosen layout names the language; whisper itself treats
 	# 'auto' as detect
 	$form->{'language'} = $lang if defined $lang && $lang =~ /^[a-z]{2,3}$/ && $lang ne 'auto';
+	my $server_start = &subs::guide_timing_clock() if $timing;
 	my $tx = eval {
 		$ua->post('http://127.0.0.1:' . &whisper_server_port() . '/inference' => form => $form);
 	};
+	&subs::guide_timing_span($timing, 'whisper.server', $server_start,
+			ok => (($tx && !$tx->error && $tx->res->is_success) ? 1 : 0)) if $timing;
 	return '' unless $tx && !$tx->error && $tx->res->is_success;
 	my $d = eval { $tx->res->json } || {};
 	my $text = $d->{'text'} || '';
@@ -383,6 +392,8 @@ sub whisper_cli_transcribe {
 		$model = &whisper_model_file('tiny');
 	}
 	return '' unless $bin && length $model && -e $model;
+	my $timing = $subs::GUIDE_TIMING_CURRENT;
+	my $cli_start = &subs::guide_timing_clock() if $timing;
 	my $language = (defined $lang && $lang =~ /^[a-z]{2,3}$/ && $lang ne 'auto') ? ' -l ' . $lang : '';
 	# A screened call still has prompts to play while its name is read: base
 	# held ~3 of 4 ARM cores for 27 s and starved the Piper voice. Both stages
@@ -405,6 +416,8 @@ sub whisper_cli_transcribe {
 	close($out);
 	close($err);
 	waitpid($pid, 0);
+	&subs::guide_timing_span($timing, 'whisper.cli', $cli_start,
+			ok => (($? >> 8) == 0 ? 1 : 0)) if $timing;
 	$text =~ s/\r//g;
 	$text =~ s/^\s+|\s+$//g;
 	$text =~ s/\n+/ /g;
@@ -704,7 +717,9 @@ sub whisper_peer_transcribe {
 	# it on a peer that advertises the tool. The audio rides base64 on the wire.
 	# '' when no peer answers (the caller then tries its own fallback).
 	my ($raw, $lang) = @_;
+	my $timing = $subs::GUIDE_TIMING_CURRENT;
 	return '' if $whisper_no_peer;
+	my $peer_start = &subs::guide_timing_clock() if $timing;
 	eval { require './perl/crew.pl' } unless defined &crew::dispatch;
 	return '' unless defined &crew::dispatch;
 	my $out = eval {
@@ -713,6 +728,8 @@ sub whisper_peer_transcribe {
 			lang      => ($lang || 'auto'),
 		});
 	};
+	&subs::guide_timing_span($timing, 'whisper.peer', $peer_start,
+			ok => (($out && ref $out eq 'HASH' && $out->{'ok'}) ? 1 : 0)) if $timing;
 	return '' unless $out && ref $out eq 'HASH' && $out->{'ok'};
 	my $result = $out->{'result'};
 	return '' unless ref $result eq 'HASH';
@@ -886,8 +903,12 @@ sub whisper_transcribe {
 	# page has set one, otherwise the shared transcription role answers.
 	my ($raw, $lang, $consumer) = @_;
 	return '' unless $raw;
+	my $timing = $subs::GUIDE_TIMING_CURRENT;
+	my $total_start = &subs::guide_timing_clock() if $timing;
 	my $role = &transcription_role_for($consumer);
 	my ($primary, $fallback) = &ai_role_models($role);
+	&subs::guide_timing_mark($timing, 'whisper.role',
+			consumer => ($consumer // '')) if $timing;
 	my @order = grep { defined && length } ($primary, $fallback);
 	my %seen;
 	foreach my $m (@order) {
@@ -907,10 +928,20 @@ sub whisper_transcribe {
 			$text = &ai_transcribe_cloud($engine, $raw, $lang);
 		}
 		next if $text && &subs::voice_silence_hallucination($text);
-		return $text if $text;
+		if ($text) {
+			&subs::guide_timing_span($timing, 'whisper.total', $total_start,
+				ok => 1, engine => $engine) if $timing;
+			return $text;
+		}
 	}
-	return '' if grep { $_ eq 'local:whisper.cpp' || $_ eq 'local:vosk' } @order;
-	return &whisper_available() ? &whisper_local_transcribe($raw, $lang) : &whisper_peer_transcribe($raw, $lang);
+	if (grep { $_ eq 'local:whisper.cpp' || $_ eq 'local:vosk' } @order) {
+		&subs::guide_timing_span($timing, 'whisper.total', $total_start, ok => 0) if $timing;
+		return '';
+	}
+	my $text = &whisper_available() ? &whisper_local_transcribe($raw, $lang) : &whisper_peer_transcribe($raw, $lang);
+	&subs::guide_timing_span($timing, 'whisper.total', $total_start,
+		ok => (length $text ? 1 : 0)) if $timing;
+	return $text;
 }
 
 sub whisper_name_transcribe {
