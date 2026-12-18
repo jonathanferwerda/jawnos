@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-18
 
+- v0.1.6491 - chirp: find the deck under the phone-style row and retry tools sooner
 - v0.1.6490 - chirp: cover all four send phases before the first peer is known
 - v0.1.6489 - companion: keep the face on screen when the bubble opens
 - v0.1.6488 - companion: avoid OS windows and desktop controls/text

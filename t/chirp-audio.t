@@ -384,6 +384,21 @@ AM
 }
 
 # --- the deck renders the frame over its USB console ------------------------
+is(subs::chirp_deck_mac_matches('usb-Espressif_USB_JTAG_serial_debug_unit_98:A3:16:CD:EC:8C-if00', '98A316CDEC8D'), 1,
+	'the USB serial label matches the deck radio by 40-bit prefix');
+is(subs::chirp_deck_mac_matches('usb-Espressif_other_00:11:22:33:44:55-if00', '98A316CDEC8D'), 0,
+	'another board does not match the deck');
+{
+	package FakeDeviceQuery;
+	sub hashes {
+		return bless([ { chip_ids => '[{"id":"13495436","purpose":"teletype","name":"T-Deck","bluetooth":"98A316CDEC8D"}]' } ], 'FakeRows');
+	}
+	package main;
+	local *subs::db_select = sub { return bless({}, 'FakeDeviceQuery'); };
+	my $decks = subs::chirp_deck_devices();
+	is(scalar @{$decks}, 1, 'a blessed row collection still yields the deck');
+	is($decks->[0]{'chip_id'}, '13495436', 'with its chip id');
+}
 {
 	my $port = "$dir/deck.tty";
 	open(my $pf, '>', $port) or die $!;

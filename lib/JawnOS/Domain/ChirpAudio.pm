@@ -266,10 +266,24 @@ sub chirp_deck_mac_key {
 	return $mac;
 }
 
+sub chirp_deck_mac_matches {
+	my ($label, $mac) = @_;
+	my $key = &chirp_deck_mac_key($label);
+	my $m = &chirp_deck_mac_key($mac);
+	return 0 unless length $key && length $m;
+	return 1 if index($key, $m) >= 0;
+	# The USB serial number is the radio's neighbour MAC (the T-Deck's label
+	# ends EC:8C while its Bluetooth MAC ends EC:8D), so fall back to the
+	# 40-bit prefix when the whole 48-bit address is not present.
+	my $prefix = length($m) >= 10 ? substr($m, 0, 10) : '';
+	return (length $prefix && index($key, $prefix) >= 0) ? 1 : 0;
+}
+
 sub chirp_deck_devices {
 	my $rows = eval { &subs::db_select('devices')->hashes } || [];
+	my $list = eval { [ @{$rows} ] } || [];
 	my @decks;
-	foreach my $d (@{ (ref $rows eq 'ARRAY' ? $rows : []) }) {
+	foreach my $d (@{$list}) {
 		next unless ref $d eq 'HASH' && $d->{'chip_ids'};
 		my $chips = eval { decode_json($d->{'chip_ids'}) } || [];
 		foreach my $c (@{ (ref $chips eq 'ARRAY' ? $chips : []) }) {
@@ -319,9 +333,9 @@ sub chirp_deck_port {
 		next unless grep { $_ eq $port } @{$ports};
 		my $label = $link;
 		$label =~ s{.*/}{};
-		my $key = &chirp_deck_mac_key($label);
 		foreach my $m (sort keys %mac) {
-			return { port => $port, %{ $mac{$m} } } if index($key, $m) >= 0;
+			return { port => $port, %{ $mac{$m} } }
+				if &chirp_deck_mac_matches($label, $mac{$m}->{'bluetooth'} // '');
 		}
 	}
 	return undef;
@@ -945,7 +959,7 @@ sub chirp_wait_slot {
 sub chirp_listen_loop {
 	my $tools = &chirp_audio_tools();
 	unless (defined $tools->{'record'}) {
-		&chirp_idle(300);
+		&chirp_idle(60);
 		return;
 	}
 	unless (&chirp_setting_on('chirp_mesh')) {
@@ -1064,7 +1078,7 @@ sub chirp_beacon_senders {
 sub chirp_beacon_loop {
 	my $tools = &chirp_audio_tools();
 	unless (defined $tools->{'play'}) {
-		&chirp_idle(300);
+		&chirp_idle(60);
 		return;
 	}
 	unless (&chirp_setting_on('chirp_mesh') && &chirp_setting_on('chirp_send')) {
@@ -1073,7 +1087,7 @@ sub chirp_beacon_loop {
 	}
 	my $key = &chirp_audio_key();
 	unless (length $key) {
-		&chirp_idle(300);
+		&chirp_idle(15);
 		return;
 	}
 	my $name = &signatorial_designer();
