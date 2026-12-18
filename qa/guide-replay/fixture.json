@@ -1,6 +1,6 @@
 {
-	"description": "Synthetic Guide questions for the fourteen-verb contract (six core verbs, six record verbs, and the house verbs stop and generate). No real personal data: names, projects, stores and clinics are test fixtures.",
-	"verbs": ["answer", "ask", "search", "read", "act", "plan", "create", "update", "delete", "undo", "promote", "discard", "stop", "generate"],
+	"description": "Synthetic Guide questions for the sixteen-verb contract (six core verbs, six record verbs, the house verbs stop and generate, and the teaching verbs alias and unalias). No real personal data: names, projects, stores and clinics are test fixtures.",
+	"verbs": ["answer", "ask", "search", "read", "act", "plan", "create", "update", "delete", "undo", "promote", "discard", "stop", "generate", "alias", "unalias"],
 	"rows": [
 		{
 			"q": "set an alarm for seven tomorrow morning",
@@ -218,6 +218,12 @@
 			"group": "house",
 			"expect": { "verb": "generate", "kind": "image", "prompt": "a red barn at dawn" },
 			"why": "generate makes media; app is optional and this one leaves it out"
+		},
+		{
+			"q": "call the test lamp zzz",
+			"group": "house",
+			"expect": { "verb": "alias", "alias": "zzz", "target": "test lamp" },
+			"why": "alias teaches a word; target is the thing in the person's words"
 		}
 	]
 }

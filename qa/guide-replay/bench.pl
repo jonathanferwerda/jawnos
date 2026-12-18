@@ -9,7 +9,8 @@
 #
 # The contract (lib/JawnOS/Domain/GuideContract.pm) is six core verbs - answer,
 # ask, search, read, act, plan - six record verbs - create, update, delete,
-# undo, promote, discard - and the house verbs stop and generate, plus a
+# undo, promote, discard - the house verbs stop and generate, and the teaching
+# verbs alias and unalias, plus a
 # candidate resolver that offers a few apps and actions for one question. This
 # harness has two views of it:
 #
@@ -40,10 +41,11 @@ use Cwd ();
 use JSON::PP ();
 use Scalar::Util qw(refaddr);
 
-# The fixture ceiling. It was 30; the stop and generate rows take it to 32.
-# model_bench.pl declares the same ceiling and both README and the tests name
-# it, so the fixture, the harnesses and their checks cannot drift apart.
-our $FIXTURE_ROW_CEILING = 32;
+# The fixture ceiling. It was 30, then 32 when the stop and generate rows
+# landed; the alias row and room for its sibling take it to 34. model_bench.pl
+# declares the same ceiling and both README and the tests name it, so the
+# fixture, the harnesses and their checks cannot drift apart.
+our $FIXTURE_ROW_CEILING = 34;
 
 # A small result object so the shipped DB readers can use db_query without a
 # writable handle. Only the methods those readers use are implemented.
@@ -269,6 +271,13 @@ sub validate_fixture {
 		die "bench: '$q' is a generate without a kind and a prompt\n"
 			if $v eq 'generate'
 				&& (!length(_trim($expect->{'kind'})) || !length(_trim($expect->{'prompt'})));
+			# Teaching a word carries the word and, for alias, the thing it names.
+			# The controller's alias branch keys on both fields.
+			die "bench: '$q' is an alias without an alias and a target\n"
+				if $v eq 'alias'
+					&& (!length(_trim($expect->{'alias'})) || !length(_trim($expect->{'target'})));
+			die "bench: '$q' is an unalias without an alias\n"
+				if $v eq 'unalias' && !length(_trim($expect->{'alias'}));
 		die "bench: '$q' is a plan without steps\n"
 			if $v eq 'plan' && (ref $expect->{'steps'} ne 'ARRAY' || !@{ $expect->{'steps'} });
 		if ($v eq 'plan') {
@@ -359,6 +368,20 @@ sub contract_for_expect {
 		$want{'app'} = $app if length $app;
 		return (\%contract, \%want);
 	}
+	if ($verb eq 'alias') {
+		# The word and its target keep the person's spelling; the controller's
+		# alias branch keys on the legacy action name and these two fields.
+		return (
+			{ verb => 'alias', alias => _trim($e->{'alias'}), target => _trim($e->{'target'}) },
+			{ action => 'alias', alias => _trim($e->{'alias'}), target => _trim($e->{'target'}) },
+		);
+	}
+	if ($verb eq 'unalias') {
+		return (
+			{ verb => 'unalias', alias => _trim($e->{'alias'}) },
+			{ action => 'unalias', alias => _trim($e->{'alias'}) },
+		);
+	}
 	if ($verb eq 'plan') {
 		my (@contract_steps, @want_steps);
 		foreach my $step ( @{ $e->{'steps'} } ) {
@@ -399,7 +422,7 @@ sub contract_for_expect {
 sub legacy_matches {
 	my ($got, $want) = @_;
 	return 0 unless ref $got eq 'HASH' && ref $want eq 'HASH';
-	foreach my $key (qw(action app do kind table metric)) {
+	foreach my $key (qw(action app do kind table metric alias target)) {
 		next unless exists $want->{$key};
 		return 0 unless ((defined $got->{$key} ? $got->{$key} : '') eq (defined $want->{$key} ? $want->{$key} : ''));
 	}
@@ -444,9 +467,26 @@ sub run_normalize {
 sub contract_self_checks {
 	my @errors;
 	my $verbs = subs::guide_contract_verbs();
-	push @errors, 'guide_contract_verbs did not return the six core, six record and two house verbs'
+	push @errors, 'guide_contract_verbs did not return the six core, six record, two house and two teaching verbs'
 		unless ref $verbs eq 'ARRAY'
-			&& join(',', @{$verbs}) eq 'answer,ask,search,read,act,plan,create,update,delete,undo,promote,discard,stop,generate';
+			&& join(',', @{$verbs}) eq 'answer,ask,search,read,act,plan,create,update,delete,undo,promote,discard,stop,generate,alias,unalias';
+
+	my $alias = subs::guide_contract_normalize({ verb => 'alias', alias => 'Zzz', target => 'sleep' });
+	push @errors, 'alias did not normalize to the alias action with its word and target'
+		unless ref $alias eq 'HASH'
+			&& ($alias->{'action'} // '') eq 'alias'
+			&& ($alias->{'alias'} // '') eq 'Zzz'
+			&& ($alias->{'target'} // '') eq 'sleep';
+	my $unalias = subs::guide_contract_normalize({ verb => 'unalias', alias => 'zzz' });
+	push @errors, 'unalias did not normalize to the unalias action with its word'
+		unless ref $unalias eq 'HASH'
+			&& ($unalias->{'action'} // '') eq 'unalias'
+			&& ($unalias->{'alias'} // '') eq 'zzz';
+	my $alias_no_word = subs::guide_contract_normalize({ verb => 'alias', target => 'sleep' });
+	push @errors, 'alias with no word did not ask which word'
+		unless ref $alias_no_word eq 'HASH'
+			&& ($alias_no_word->{'action'} // '') eq 'ask'
+			&& ($alias_no_word->{'text'} // '') eq 'What should I call it?';
 
 	my $legacy = { action => 'say', text => 'hello' };
 	my $same = subs::guide_contract_normalize($legacy);

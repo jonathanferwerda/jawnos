@@ -7804,7 +7804,7 @@ sub guide_contract_prompt {
 	my $confirm_setting = eval { &subs::setting_grabber({ app => '__president', setting => 'guide_confirm', device => 'all' }) };
 	my $auto_save = (defined $confirm_setting && !ref $confirm_setting && $confirm_setting eq 'off');
 	my $verb_names = 'answer, ask, search, read, act, plan, create, update, delete, undo'
-		. ($auto_save ? '' : ', promote, discard') . ', stop, generate';
+		. ($auto_save ? '' : ', promote, discard') . ', stop, generate, alias, unalias';
 	my $header = "You are the JawnOS Guide. You can explain things and operate the screen\n"
 		. "for the person. Reply with EXACTLY ONE JSON object and nothing else - no prose\n"
 		. "around it. Choose one verb: $verb_names.\n\n";
@@ -7823,6 +7823,8 @@ sub guide_contract_prompt {
   {"verb":"plan","steps":[ ... ]}                several things in one breath, in the person's order
   {"verb":"stop","app":"email test","when":"in 10 minutes"}  stop what the app has running; when is optional, and it acts at once - never staged
   {"verb":"generate","kind":"image","prompt":"a red barn at dawn","app":"kitchen renovation"}  make an image, a sound or a video; prompt is self-contained, app is optional
+  {"verb":"alias","alias":"zzz","target":"sleep"}  remember a word the person uses for a thing; target is in their words
+  {"verb":"unalias","alias":"zzz"}            forget a word the person taught you
 TXT
 	# The six record verbs. They are top-level verbs, not act + do: notes/delete is
 	# a real app action, so an act do "delete" would shadow it and "delete my
@@ -7898,6 +7900,7 @@ Rules:
 - Use plan when one sentence asks for several things. Each step is one of these objects, in the person's order; a plan with a write is proposed once for the whole list. A plan must carry every part of the sentence, in the order the person said it; do not merge two changes into one step.
 - Use stop to stop what an app has running: give app, and when only if the person said a time ("in 10 minutes", "at 5pm"). It acts at once and is not staged; say briefly what you stopped, and ask which app when the words do not name one.
 - Use generate to make media: kind is image, audio or video, prompt is a full description in the person's words, and app is optional and names the appointment it belongs to. Without an app the media waits in the Camera pool. It is not staged.
+- Use alias to remember a word the person uses for a thing - "call it zzz", "zzz means sleep". alias is the word as they said it and target is the thing in their words; the target is resolved like any other name, and an ambiguous target is asked about, never guessed. Ask which word when they did not say one. Use unalias to forget a word they taught you. Teaching a word is not act.
 - When a read or act returns an observation that finishes the request, answer with what happened and stop. Do not follow a success with a menu of what you could do.
 - Never invent an app, an action, a parameter, a person, a place or a value. If a required value is missing, ask for that one value.
 - The candidate list is a hint. The APP ACTIONS block, when present, is the action list for the app in front or the candidate app; use only a do it lists.

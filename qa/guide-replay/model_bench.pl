@@ -1,7 +1,8 @@
 #!/usr/bin/perl
 
-# Model-backed replay for the Guide's fourteen-verb contract (six core, six
-# record and the house verbs stop and generate).
+# Model-backed replay for the Guide's sixteen-verb contract (six core, six
+# record, the house verbs stop and generate, and the teaching verbs alias and
+# unalias).
 #
 #   perl qa/guide-replay/model_bench.pl [--limit N] [--contract-only]
 #   perl qa/guide-replay/model_bench.pl --self-test
@@ -12,8 +13,9 @@
 # picks:
 #
 #   contract  help::guide_contract_prompt, the six core verbs, six record
-#             verbs and the house verbs stop and generate, plus the contract
-#             app-action block for the expected app (and a plan's step apps);
+#             verbs, the house verbs stop and generate and the teaching verbs
+#             alias and unalias, plus the contract app-action block for the
+#             expected app (and a plan's step apps);
 #   old       help::actions_prompt, the legacy action list, plus the legacy
 #             app-action block for the same apps.
 #
@@ -46,10 +48,11 @@ use Time::HiRes qw(time);
 # that expectation rather than replaying this string.
 our $SAMPLE_PLAN_JSON = '{"verb":"plan","steps":[{"verb":"act","app":"music","do":"transport","params":{"action":"play"}},{"verb":"act","app":"music","do":"transport","params":{"action":"volume","value":0.3}},{"verb":"act","app":"music","do":"fullscreen","params":{"value":1}}]}';
 
-# The fixture ceiling. It was 30; the stop and generate rows take it to 32.
-# bench.pl declares the same ceiling and both README and the tests name it, so
-# the fixture, the harnesses and their checks cannot drift apart.
-our $FIXTURE_ROW_CEILING = 32;
+# The fixture ceiling. It was 30, then 32 when the stop and generate rows
+# landed; the alias row and room for its sibling take it to 34. bench.pl
+# declares the same ceiling and both README and the tests name it, so the
+# fixture, the harnesses and their checks cannot drift apart.
+our $FIXTURE_ROW_CEILING = 34;
 
 # ---------------------------------------------------------------- result rows -
 package GuideModelBench::Rows;
@@ -418,6 +421,13 @@ sub validate_fixture {
 		die "model_bench: '$q' is a generate without a kind and a prompt\n"
 			if $v eq 'generate'
 				&& (!length(_trim($expect->{'kind'})) || !length(_trim($expect->{'prompt'})));
+		# Teaching a word carries the word and, for alias, the thing it names.
+		# The controller's alias branch keys on both fields.
+		die "model_bench: '$q' is an alias without an alias and a target\n"
+			if $v eq 'alias'
+				&& (!length(_trim($expect->{'alias'})) || !length(_trim($expect->{'target'})));
+		die "model_bench: '$q' is an unalias without an alias\n"
+			if $v eq 'unalias' && !length(_trim($expect->{'alias'}));
 		die "model_bench: '$q' is a plan without steps\n"
 			if $v eq 'plan' && (ref $expect->{'steps'} ne 'ARRAY' || !@{ $expect->{'steps'} });
 		if ($v eq 'plan') {
@@ -484,6 +494,18 @@ sub expected_action {
 		$want{'app'} = _trim($expect->{'app'}) if length(_trim($expect->{'app'}));
 		return \%want;
 	}
+	if ($verb eq 'alias') {
+		# The word and its target keep the person's spelling; the controller's
+		# alias branch keys on the legacy action name and these two fields.
+		return {
+			action => 'alias',
+			alias => _trim($expect->{'alias'}),
+			target => _trim($expect->{'target'}),
+		};
+	}
+	if ($verb eq 'unalias') {
+		return { action => 'unalias', alias => _trim($expect->{'alias'}) };
+	}
 	if ($verb eq 'plan') {
 		my $steps = ref $expect->{'steps'} eq 'ARRAY' ? $expect->{'steps'} : [];
 		return { action => 'program', steps => [ map { expected_action($_) } @{$steps} ] };
@@ -508,7 +530,7 @@ sub action_matches {
 		}
 		return 1;
 	}
-	foreach my $k (qw(app do kind table metric)) {
+	foreach my $k (qw(app do kind table metric alias target)) {
 		next unless exists $want->{$k};
 		my $g = defined $got->{$k} ? "$got->{$k}" : '';
 		my $w = defined $want->{$k} ? "$want->{$k}" : '';
@@ -935,13 +957,15 @@ sub run_self_test {
 		'the remind round-trip matches the fixture expectation');
 
 	my ($contract, $old, $apps) = build_prompts($music);
-	_assert(index($contract, 'answer, ask, search, read, act, plan, create, update, delete, undo, promote, discard, stop, generate') >= 0,
-		'the contract prompt names the fourteen verbs');
+	_assert(index($contract, 'answer, ask, search, read, act, plan, create, update, delete, undo, promote, discard, stop, generate, alias, unalias') >= 0,
+		'the contract prompt names the sixteen verbs');
 	_assert(index($contract, '{"verb":"act"') >= 0, 'the contract prompt shows the act shape');
 	_assert(index($contract, '{"verb":"create"') >= 0, 'the contract prompt shows the create shape');
 	_assert(index($contract, '{"verb":"undo"') >= 0, 'the contract prompt shows the undo shape');
 	_assert(index($contract, '{"verb":"stop"') >= 0, 'the contract prompt shows the stop shape');
 	_assert(index($contract, '{"verb":"generate"') >= 0, 'the contract prompt shows the generate shape');
+	_assert(index($contract, '{"verb":"alias"') >= 0, 'the contract prompt shows the alias shape');
+	_assert(index($contract, '{"verb":"unalias"') >= 0, 'the contract prompt shows the unalias shape');
 	_assert(index($old, '{"action":"say"') >= 0, 'the old prompt shows the legacy say shape');
 	_assert(grep { $_ eq 'music' } @{$apps}, 'the music app is in the shared app list');
 	my $contract_block = help::guide_contract_action_lines('music');
@@ -978,8 +1002,15 @@ sub run_self_test {
 	_assert(ref $same eq 'HASH' && ($same->{'action'} // '') eq 'say',
 		'a legacy action passes through the normalizer');
 
-	# The six record verbs and the two house verbs: each normalizes to the same
-	# legacy action and keeps only its own fields.
+	my ($alias_row) = grep { _trim($_->{'expect'}{'verb'}) eq 'alias' } @{$rows};
+	_assert($alias_row, 'the fixture has an alias row');
+	_assert((expected_action($alias_row->{'expect'})->{'action'} // '') eq 'alias',
+		'the alias expectation compares against the legacy alias action');
+	_assert((expected_action({ verb => 'unalias', alias => 'zzz' })->{'action'} // '') eq 'unalias',
+		'the unalias expectation compares against the legacy unalias action');
+
+	# The six record verbs, the two house verbs and the two teaching verbs: each
+	# normalizes to the same legacy action and keeps only its own fields.
 	my @record_cases = (
 		[ { verb => 'create', app => 'meditate', title => 'evening sit', when => 'in 3 hours', type => 'start', duration => '20 minutes' },
 			{ action => 'create', app => 'meditate', when => 'in 3 hours', type => 'start', duration => '20 minutes' } ],
@@ -994,6 +1025,10 @@ sub run_self_test {
 			{ action => 'stop', app => 'email test', when => 'in 10 minutes', title => 'email test' } ],
 		[ { verb => 'generate', kind => 'image', prompt => 'a red barn at dawn', app => 'kitchen renovation' },
 			{ action => 'generate', kind => 'image', prompt => 'a red barn at dawn', app => 'kitchen renovation' } ],
+		[ { verb => 'alias', alias => 'Zzz', target => 'sleep' },
+			{ action => 'alias', alias => 'Zzz', target => 'sleep' } ],
+		[ { verb => 'unalias', alias => 'zzz' },
+			{ action => 'unalias', alias => 'zzz' } ],
 	);
 	foreach my $case ( @record_cases ) {
 		my $got = eval { subs::guide_contract_normalize($case->[0]) };
@@ -1046,6 +1081,19 @@ sub run_self_test {
 		&& ($generate_params->{'prompt'} // '') eq 'rain on a tin roof'
 		&& !exists $generate_params->{'app'},
 		'generate reads params, lower-cases kind and leaves app optional');
+
+	my $alias_no_word = subs::guide_contract_normalize({ verb => 'alias', target => 'sleep' });
+	_assert(ref $alias_no_word eq 'HASH' && ($alias_no_word->{'action'} // '') eq 'ask'
+		&& ($alias_no_word->{'text'} // '') eq 'What should I call it?',
+		'alias with no word asks which word');
+	my $alias_no_target = subs::guide_contract_normalize({ verb => 'alias', alias => 'zzz' });
+	_assert(ref $alias_no_target eq 'HASH' && ($alias_no_target->{'action'} // '') eq 'ask'
+		&& ($alias_no_target->{'text'} // '') eq 'What does "zzz" mean?',
+		'alias with no target asks what the word means, never invents it');
+	my $unalias_no_word = subs::guide_contract_normalize({ verb => 'unalias' });
+	_assert(ref $unalias_no_word eq 'HASH' && ($unalias_no_word->{'action'} // '') eq 'ask'
+		&& ($unalias_no_word->{'text'} // '') eq 'Which word should I forget?',
+		'unalias with no word asks which word to forget');
 
 	print "self-test ok\n";
 	return 0;

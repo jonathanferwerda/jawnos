@@ -1,9 +1,11 @@
 # tests-for: qa/guide-replay/model_bench.pl qa/guide-replay/fixture.json qa/guide-replay/README.md
-# covers:    the model-backed Guide replay: the fixture is valid and fills the
-#           32-row ceiling, a search expectation names no app or do, the Music
+# covers:    the model-backed Guide replay: the fixture is valid and holds the
+#           33 rows under the 34-row ceiling, a search expectation names no app
+#           or do, the Music
 #           volume/fullscreen plan and shopping-list reminder plan rows are
-#           present, the create/update/delete/undo appointment rows and the stop
-#           and generate house rows map to their expected legacy actions, a
+#           present, the create/update/delete/undo appointment rows, the stop
+#           and generate house rows and the alias teaching row map to their
+#           expected legacy actions, a
 #           fixture over the ceiling is refused, --self-test exercises the prompt
 #           builders and normalizer with no database and no model, and
 #           model_bench.pl opens the live database only read-only and never
@@ -30,13 +32,13 @@ my $data = eval { JSON::PP->new->utf8->decode($raw) };
 ok(ref $data eq 'HASH' && ref $data->{'rows'} eq 'ARRAY',
 	'the fixture is a JSON object with a rows array');
 my @rows = @{ ref $data->{'rows'} eq 'ARRAY' ? $data->{'rows'} : [] };
-ok(scalar(@rows) >= 20 && scalar(@rows) <= 32,
-	'the fixture has 20-32 questions (saw ' . scalar(@rows) . ')');
-is(scalar(@rows), 32, 'the fixture fills the 32-row ceiling');
+ok(scalar(@rows) >= 20 && scalar(@rows) <= 34,
+	'the fixture has 20-34 questions (saw ' . scalar(@rows) . ')');
+is(scalar(@rows), 33, 'the fixture holds the 33 rows, one under the 34-row ceiling');
 
-my %verbs = map { $_ => 1 } qw(answer ask search read act plan create update delete undo promote discard stop generate);
+my %verbs = map { $_ => 1 } qw(answer ask search read act plan create update delete undo promote discard stop generate alias unalias);
 my @bad_verb = grep { ref $_ eq 'HASH' && !$verbs{ $_->{'expect'}{'verb'} // '' } } @rows;
-is(scalar(@bad_verb), 0, 'every expected verb is one of the fourteen');
+is(scalar(@bad_verb), 0, 'every expected verb is one of the sixteen');
 
 my %seen;
 my @bad_q = grep {
@@ -137,6 +139,14 @@ is($generate->{'expect'}{'kind'} // '', 'image', 'with its kind');
 like($generate->{'expect'}{'prompt'} // '', qr/red barn at dawn/, 'and a self-contained prompt');
 ok(!exists $generate->{'expect'}{'app'}, 'app is optional and this row leaves it out');
 
+# The alias row. unalias cannot be replayed without a taught word existing; the
+# self-test and the contract unit tests cover its shape.
+my $alias = $by_q{'call the test lamp zzz'};
+ok($alias, 'the fixture has an alias row');
+is($alias->{'expect'}{'verb'} // '', 'alias', 'that row expects alias');
+is($alias->{'expect'}{'alias'} // '', 'zzz', 'with the word to remember');
+is($alias->{'expect'}{'target'} // '', 'test lamp', 'and the thing it names');
+
 # The source must open the live database read-only and must never call a write
 # helper. The stub assignments (`*subs::db_insert = sub`) are not calls.
 my $src = read_file($script);
@@ -148,10 +158,18 @@ like($src, qr/if \(\$verb eq 'stop'\) \{\s*return \{ action => 'stop', app => _t
 	'expected_action maps stop to the app-named legacy action');
 like($src, qr/if \(\$verb eq 'generate'\) \{\s*my %want = \(action => 'generate', kind =>/,
 	'expected_action maps generate to its kind');
+like($src, qr/if \(\$verb eq 'alias'\) \{/,
+	'expected_action maps alias to the legacy alias action');
+like($src, qr/if \(\$verb eq 'unalias'\) \{\s*return \{ action => 'unalias', alias => _trim\(\$expect->\{'alias'\}\) \};/,
+	'expected_action maps unalias to the legacy unalias action');
 like($src, qr/\$v eq 'create' \|\| \$v eq 'update' \|\| \$v eq 'delete' \|\| \$v eq 'stop'/,
 	'validate_fixture requires an app for the record and stop verbs');
 like($src, qr/\$v eq 'generate'\s*&& \(!length\(_trim\(\$expect->\{'kind'\}\)\)/,
 	'validate_fixture requires a kind for generate');
+like($src, qr/is an alias without an alias and a target/,
+	'validate_fixture requires a word and a target for alias');
+like($src, qr/is an unalias without an alias/,
+	'validate_fixture requires a word for unalias');
 like($src, qr/\bmode=ro\b/, 'the live database is opened with mode=ro');
 like($src, qr/PRAGMA query_only=ON/, 'the live database sets query_only');
 like($src, qr/my \$code_root = Cwd::abs_path\("\$FindBin::Bin\/\.\.\/\.\."\)/,
@@ -216,11 +234,14 @@ diag($out) unless $rc == 0;
 	like($bad_out, qr/is a search with an app or do/, 'and names the contradictory shape');
 }
 
-# A fixture over the 32-row ceiling is refused before any prompt or model call.
+# A fixture over the 34-row ceiling is refused before any prompt or model call.
 {
 	my @copy = @rows;
-	push @copy, { q => 'a thirty-third question', group => 'direct',
-		expect => { verb => 'answer' }, why => 'over the ceiling' };
+	push @copy,
+		{ q => 'a thirty-fourth question', group => 'direct',
+			expect => { verb => 'answer' }, why => 'under the ceiling' },
+		{ q => 'a thirty-fifth question', group => 'direct',
+			expect => { verb => 'answer' }, why => 'over the ceiling' };
 	my $dir = tempdir(CLEANUP => 1);
 	my $bad = "$dir/fixture.json";
 	write_file($bad, JSON::PP->new->utf8->encode({ %{$data}, rows => \@copy }));
@@ -230,8 +251,8 @@ diag($out) unless $rc == 0;
 		$bad_out = qx{$^X -I$root/lib $script --self-test --fixture $bad 2>&1};
 		$bad_rc = $? >> 8;
 	}
-	isnt($bad_rc, 0, 'the self-test refuses a fixture over the 32-row ceiling');
-	like($bad_out, qr/20-32 rows/, 'and names the ceiling');
+	isnt($bad_rc, 0, 'the self-test refuses a fixture over the 34-row ceiling');
+	like($bad_out, qr/20-34 rows/, 'and names the ceiling');
 }
 
 # The live database may exist beside a primary checkout, not in this worktree.

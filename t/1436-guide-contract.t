@@ -1,14 +1,16 @@
 # tests-for: lib/JawnOS/Domain/GuideContract.pm lib/JawnOS/Domain/Loader.pm lib/JawnOS/Domain/MemoryIndex.pm lib/JawnOS/Controller/manager_help.pm perl/help.pl perl/jobs.pl
-# covers:    the Guide's small contract: the six core verbs, six record verbs
-#           and the house verbs stop and generate, a contract object normalized
-#           to the legacy action the executor runs (including the general
-#           reminder shape, the appointment lifecycle and media generation),
-#           a plan's steps normalized recursively, the semantic/lexical/learned/
+# covers:    the Guide's small contract: the six core verbs, six record verbs,
+#           the house verbs stop and generate, and the teaching verbs alias and
+#           unalias, a contract object normalized to the legacy action the
+#           executor runs (including the general reminder shape, the
+#           appointment lifecycle, media generation and teaching a word), a
+#           plan's steps normalized recursively, the semantic/lexical/learned/
 #           record candidates ranked and cached, the app list from the candidates,
 #           the one-band score mapping and the lifted top-app action, the
 #           typed Guide's prompt using the contract while a voice turn keeps
 #           the old list, its guide_confirm-off variant, the memory tick
-#           staying off on a phone, and the alias gap named as a TODO.
+#           staying off on a phone, and the teaching verbs asking for a missing
+#           word or target.
 
 use strict;
 use warnings;
@@ -34,17 +36,8 @@ my $dir = tempdir(CLEANUP => 1);
 # ---------------------------------------------------------------- the verbs
 {
 	my $verbs = subs::guide_contract_verbs();
-	is_deeply($verbs, [qw(answer ask search read act plan create update delete undo promote discard stop generate)],
-		'the contract is six core verbs, six record verbs and two house verbs');
-
-	# A known gap, not a silent omission: "call it zzz" is a normal sentence but
-	# the contract has no shape for teaching a word, so the executor's alias
-	# write cannot be reached through it. lib/JawnOS/Domain/GuideContract.pm:35
-	# is the verb list that would have to grow.
-	TODO: {
-		local $TODO = 'alias/unalias have no contract shape yet (lib/JawnOS/Domain/GuideContract.pm:35)';
-		ok(grep({ $_ eq 'alias' } @{$verbs}), 'the contract offers a verb for teaching a word');
-	}
+	is_deeply($verbs, [qw(answer ask search read act plan create update delete undo promote discard stop generate alias unalias)],
+		'the contract is six core verbs, six record verbs, two house verbs and two teaching verbs');
 }
 
 # ---------------------------------------------------------------- normalization
@@ -323,6 +316,46 @@ my $dir = tempdir(CLEANUP => 1);
 	ok(!exists $a->{'pending'} && !exists $a->{'staged'}, 'stop carries no staging fields');
 }
 
+# ---------------------------------------------------------------- teaching verbs
+{
+	my $a = subs::guide_contract_normalize({ verb => 'alias', alias => 'Zzz', target => 'sleep' });
+	is($a->{'action'}, 'alias', 'alias stays alias');
+	is($a->{'alias'}, 'Zzz', 'with the word exactly as the person said it');
+	is($a->{'target'}, 'sleep', 'and the thing it names');
+	is_deeply([ sort keys %{$a} ], [qw(action alias target)], 'and exactly the action and the two fields the controller reads');
+
+	$a = subs::guide_contract_normalize({
+		verb => 'alias', params => { alias => 'zzz', target => 'the test lamp' },
+	});
+	is($a->{'action'}, 'alias', 'alias reads params');
+	is($a->{'alias'}, 'zzz', 'with the word from params');
+	is($a->{'target'}, 'the test lamp', 'and the target from params');
+
+	$a = subs::guide_contract_normalize({ verb => 'unalias', alias => 'zzz' });
+	is($a->{'action'}, 'unalias', 'unalias stays unalias');
+	is($a->{'alias'}, 'zzz', 'with the word to forget');
+	is_deeply([ sort keys %{$a} ], [qw(action alias)], 'and only the action and its word');
+
+	# One missing value asks for that value; the contract never invents the word
+	# or the target. An ambiguous target is asked about downstream, never here.
+	$a = subs::guide_contract_normalize({ verb => 'alias', target => 'sleep' });
+	is($a->{'action'}, 'ask', 'alias without a word asks');
+	is($a->{'text'}, 'What should I call it?', 'with one short question');
+	$a = subs::guide_contract_normalize({ verb => 'alias', alias => 'zzz' });
+	is($a->{'action'}, 'ask', 'alias without a target asks');
+	is($a->{'text'}, 'What does "zzz" mean?', 'naming the word and never guessing the target');
+	$a = subs::guide_contract_normalize({ verb => 'unalias' });
+	is($a->{'action'}, 'ask', 'unalias without a word asks');
+	is($a->{'text'}, 'Which word should I forget?', 'which word to forget');
+
+	# Teaching a word is a machine-local write answered in words, not a staged
+	# appointment change.
+	$a = subs::guide_contract_normalize({ verb => 'alias', alias => 'zzz', target => 'sleep' });
+	ok(!exists $a->{'pending'} && !exists $a->{'staged'}, 'alias carries no staging fields');
+	$a = subs::guide_contract_normalize({ verb => 'unalias', alias => 'zzz' });
+	ok(!exists $a->{'pending'} && !exists $a->{'staged'}, 'unalias carries no staging fields');
+}
+
 # ---------------------------------------------------------------- candidates
 {
 	no warnings 'redefine';
@@ -438,8 +471,8 @@ my $dir = tempdir(CLEANUP => 1);
 	] } };
 
 	my $prompt = help::guide_contract_prompt('guide', 'music', 'principal', 'pause the music', 0);
-	like($prompt, qr/Choose one verb: answer, ask, search, read, act, plan, create, update, delete, undo, promote, discard, stop, generate/,
-		'the prompt names the fourteen verbs');
+	like($prompt, qr/Choose one verb: answer, ask, search, read, act, plan, create, update, delete, undo, promote, discard, stop, generate, alias, unalias/,
+		'the prompt names the sixteen verbs');
 	like($prompt, qr/\{"verb":"search"/, 'and the search shape');
 	like($prompt, qr/\{"verb":"act"/, 'and the act shape');
 	like($prompt, qr/\{"verb":"create","app":"meditate"/, 'and the create shape');
@@ -451,6 +484,10 @@ my $dir = tempdir(CLEANUP => 1);
 	like($prompt, qr/\{"verb":"stop","app":"email test","when":"in 10 minutes"\}/, 'and the stop shape');
 	like($prompt, qr/\{"verb":"generate","kind":"image","prompt":"a red barn at dawn","app":"kitchen renovation"\}/,
 		'and the generate shape');
+	like($prompt, qr/\{"verb":"alias","alias":"zzz","target":"sleep"\}/, 'and the alias shape');
+	like($prompt, qr/\{"verb":"unalias","alias":"zzz"\}/, 'and the unalias shape');
+	like($prompt, qr/Use alias to remember a word/, 'alias teaches a word');
+	like($prompt, qr/ambiguous target is asked about, never guessed/, 'and never guesses the target');
 	like($prompt, qr/It acts at once and is not staged/, 'stop is described as not staged');
 	like($prompt, qr/kind is image, audio or video/, 'generate names the three media kinds');
 	like($prompt, qr/notes\/delete/, 'and names the app-action collision');
@@ -500,7 +537,7 @@ my $dir = tempdir(CLEANUP => 1);
 		unlike($auto, qr/\{"verb":"promote"\}/, 'and does not offer promote');
 		unlike($auto, qr/\{"verb":"discard"\}/, 'and does not offer discard');
 		unlike($auto, qr/Choose one verb: [^\n]*promote/, 'nor name them in the header');
-		like($auto, qr/Choose one verb: [^\n]*stop, generate/, 'but the header still names stop and generate');
+		like($auto, qr/Choose one verb: [^\n]*stop, generate, alias, unalias/, 'but the header still names stop, generate, alias and unalias');
 	}
 
 	my $typed = help::actions_prompt(undef, 0, 'pause the music', undef, 'guide', 'music', 'principal', '', 1);

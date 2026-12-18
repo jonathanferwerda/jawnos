@@ -10,8 +10,9 @@ package subs;
 #   the six core verbs: answer, ask, search, read, act, plan
 #   the six record verbs: create, update, delete, undo, promote, discard
 #   the two house verbs: stop, generate
+#   the two teaching verbs: alias, unalias
 #
-# The record verbs and the house verbs are top-level verbs, not act + do,
+# The record, house and teaching verbs are top-level verbs, not act + do,
 # because the do namespace already belongs to app actions: notes/delete is a
 # real app action, so {"verb":"act","do":"delete"} would shadow it and "delete
 # my note" would become an appointment delete. A verb cannot collide with an
@@ -32,7 +33,7 @@ use strict;
 use warnings;
 use utf8;
 
-our @GUIDE_CONTRACT_VERBS = qw(answer ask search read act plan create update delete undo promote discard stop generate);
+our @GUIDE_CONTRACT_VERBS = qw(answer ask search read act plan create update delete undo promote discard stop generate alias unalias);
 our $GUIDE_CONTRACT_CANDIDATE_MAX = 6;
 our $GUIDE_CONTRACT_CACHE_MAX = 32;
 
@@ -68,6 +69,11 @@ my %CONTRACT_VERB_FIELDS = (
 	discard  => [],
 	stop     => [qw(app when title)],
 	generate => [qw(kind prompt app)],
+	# The controller's alias branch keys on the action name and these two
+	# fields; the target is resolved like any other name, so the word keeps the
+	# person's own spelling and case.
+	alias    => [qw(alias target)],
+	unalias  => [qw(alias)],
 );
 
 sub guide_contract_verbs {
@@ -484,6 +490,19 @@ sub guide_contract_normalize {
 			$out{'kind'} = $kind;
 			return { action => 'ask', text => 'What should I make?' }
 				unless length($out{'prompt'} // '');
+		}
+		# Teaching a word is a normal sentence, so the contract carries the two
+		# verbs the controller's alias branch already runs. A missing word or a
+		# missing target is one short question; the contract never invents the
+		# target, and an ambiguous one is asked about downstream by the resolver.
+		if ($verb eq 'alias') {
+			return { action => 'ask', text => 'What should I call it?' }
+				unless length($out{'alias'} // '');
+			return { action => 'ask', text => 'What does "' . $out{'alias'} . '" mean?' }
+				unless length($out{'target'} // '');
+		}
+		if ($verb eq 'unalias' && !length($out{'alias'} // '')) {
+			return { action => 'ask', text => 'Which word should I forget?' };
 		}
 		return \%out;
 	}

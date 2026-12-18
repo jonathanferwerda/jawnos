@@ -1,9 +1,11 @@
 # tests-for: qa/guide-replay/bench.pl qa/guide-replay/fixture.json qa/guide-replay/README.md
-# covers:    the Guide replay harness: the fixture is valid and fills the 32-row
-#           ceiling, every expected verb is one of the fourteen, every expected
+# covers:    the Guide replay harness: the fixture is valid and holds the 33 rows
+#           under the 34-row ceiling, every expected verb is one of the
+#           sixteen, every expected
 #           app/do is named, a search expectation names no app or do (a named app
 #           read action is read), stop and generate carry their required fields,
-#           a fixture over the ceiling is refused, and both the offline self-test
+#           the alias row carries its word and target, a fixture over the
+#           ceiling is refused, and both the offline self-test
 #           and the fixture replay pass without a database or a model.
 
 use strict;
@@ -24,13 +26,13 @@ ok(ref $data eq 'HASH', 'the replay fixture is a JSON object');
 
 my @rows = @{ ref $data->{'rows'} eq 'ARRAY' ? $data->{'rows'} : [] };
 ok(scalar(@rows) >= 20, 'the fixture has at least 20 questions');
-is(scalar(@rows), 32, 'the fixture fills the 32-row ceiling');
+is(scalar(@rows), 33, 'the fixture holds the 33 rows, one under the 34-row ceiling');
 
-my %verbs = map { $_ => 1 } qw(answer ask search read act plan create update delete undo promote discard stop generate);
+my %verbs = map { $_ => 1 } qw(answer ask search read act plan create update delete undo promote discard stop generate alias unalias);
 my @bad_verb = grep {
 	ref $_ eq 'HASH' && !$verbs{ $_->{'expect'}{'verb'} // '' }
 } @rows;
-is(scalar(@bad_verb), 0, 'every expected verb is one of the fourteen');
+is(scalar(@bad_verb), 0, 'every expected verb is one of the sixteen');
 
 my @bad_record = grep {
 	ref $_ eq 'HASH'
@@ -86,6 +88,22 @@ is($generate->{'expect'}{'kind'} // '', 'image', 'with its kind');
 like($generate->{'expect'}{'prompt'} // '', qr/red barn at dawn/, 'and a self-contained prompt');
 ok(!exists $generate->{'expect'}{'app'}, 'app is optional and this row leaves it out');
 
+# The alias row teaches a word: the word and the thing it names keep the
+# person's spelling. unalias cannot be replayed without a taught word existing,
+# so the unit tests cover it instead.
+my $alias = $by_q{'call the test lamp zzz'};
+ok($alias, 'the fixture has an alias row');
+is($alias->{'expect'}{'verb'} // '', 'alias', 'that row expects alias');
+is($alias->{'expect'}{'alias'} // '', 'zzz', 'with the word to remember');
+is($alias->{'expect'}{'target'} // '', 'test lamp', 'and the thing it names');
+my @bad_alias = grep {
+	ref $_ eq 'HASH'
+		&& (($_->{'expect'}{'verb'} // '') eq 'alias'
+			? (!length($_->{'expect'}{'alias'} // '') || !length($_->{'expect'}{'target'} // ''))
+			: ($_->{'expect'}{'verb'} // '') eq 'unalias' && !length($_->{'expect'}{'alias'} // ''))
+} @rows;
+is(scalar(@bad_alias), 0, 'alias names a word and a target, and unalias names a word');
+
 for my $mode (qw(--self-test --fixture)) {
 	my $out = qx{$^X -I$root/lib $root/qa/guide-replay/bench.pl $mode 2>&1};
 	my $rc = $? >> 8;
@@ -115,19 +133,22 @@ for my $mode (qw(--self-test --fixture)) {
 		like($out, qr/is a search with an app or do/, 'and names the contradictory shape');
 	}
 
-	# The ceiling is 32. A 33rd row is refused before any replay, so adding a row
+	# The ceiling is 34. A 35th row is refused before any replay, so adding a row
 	# means raising $FIXTURE_ROW_CEILING in both harnesses and the tests with it.
 	{
 		my @copy = @rows;
-		push @copy, { q => 'a thirty-third question', group => 'direct',
-			expect => { verb => 'answer' }, why => 'over the ceiling' };
+		push @copy,
+			{ q => 'a thirty-fourth question', group => 'direct',
+				expect => { verb => 'answer' }, why => 'under the ceiling' },
+			{ q => 'a thirty-fifth question', group => 'direct',
+				expect => { verb => 'answer' }, why => 'over the ceiling' };
 		my $tmp = File::Temp->new(SUFFIX => '.json');
 		print {$tmp} JSON::PP->new->utf8->encode({ %{$data}, rows => \@copy });
 		close $tmp;
 		my $out = qx{$^X -I$root/lib $root/qa/guide-replay/bench.pl --self-test --fixture-file $tmp 2>&1};
 		my $rc = $? >> 8;
-		isnt($rc, 0, 'bench refuses a fixture over the 32-row ceiling');
-		like($out, qr/20-32 rows/, 'and names the ceiling');
+		isnt($rc, 0, 'bench refuses a fixture over the 34-row ceiling');
+		like($out, qr/20-34 rows/, 'and names the ceiling');
 	}
 
 done_testing();

@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-18
 
+- v0.1.6449 - guide: teach the typed contract to alias and unalias
 - v0.1.6448 - guide: rank contract candidates in one score band
 - v0.1.6447 - guide: retire stop and generate in the legacy counter
 - v0.1.6446 - guide: teach the typed contract to stop and generate
