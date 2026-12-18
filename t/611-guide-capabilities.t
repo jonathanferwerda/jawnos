@@ -224,8 +224,8 @@ my $binding = { name => 'volume_down', desc => 'lower the volume',
 	local *Manager::guide_verb_execute = sub { return 'not reached' };
 	my $out = subs::voice_brain("what's the weather", { chip_id => 'watch-test', ts => 1766000000000 });
 	ok($out && $out->{'handled'}, 'the scoped turn still answers');
-	like($captured[0] // '', qr/"action":"money"/, 'the voice prompt offers a live verb the topic did not list');
-	like($captured[0] // '', qr/"action":"travel"/, 'and another live read');
+	like($captured[0] // '', qr/\{"verb":"read"/, 'the voice prompt offers the contract read shape for a live verb the topic did not list');
+	like($captured[0] // '', qr/\{"verb":"act"/, 'and the contract act shape');
 	like($captured[0] // '', qr/"action":"volume_down"/, 'and the approved binding by name');
 }
 

@@ -1079,7 +1079,8 @@ is($fast_replied[0] // '', 'It is 4 degrees.', 'the fast answer is spoken direct
 	};
 	my $plain = &subs::voice_brain("what's on today", { chip_id => 'watch-test', ts => &subs::rightNow() });
 	ok($plain && $plain->{'handled'}, 'an unscoped turn still answers');
-	like($captured[0] // '', qr/"action":"agenda"/, 'the unscoped fallback offers agenda');
+	like($captured[0] // '', qr/\{"verb":"read"/, 'the unscoped fallback offers the contract read shapes');
+	unlike($captured[0] // '', qr/\{"action":"agenda"/, 'and no longer the legacy verb list');
 }
 {
 	my @said;

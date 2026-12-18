@@ -507,8 +507,8 @@ sub contract_self_checks {
 			unless subs::guide_contract_enabled('guide') == 1;
 		push @errors, 'the window associate is not on by default'
 			unless subs::guide_contract_enabled('associate') == 1;
-		push @errors, 'the voice surface is not off by default'
-			unless subs::guide_contract_enabled('voice') == 0;
+		push @errors, 'the voice surface is not on by default'
+			unless subs::guide_contract_enabled('voice') == 1;
 		$test_setting = 'off';
 		push @errors, "__president/guide_contract = off did not disable the Guide"
 			unless subs::guide_contract_enabled('guide') == 0;

@@ -133,6 +133,7 @@ my %opt = (
 	model => '',
 	contract_only => 0,
 	old_only => 0,
+	surface => 'guide',
 	json => 0,
 	self_test => 0,
 	help => 0,
@@ -165,6 +166,13 @@ while (@args) {
 	}
 	if ($a eq '--all') { $opt{'all'} = 1; next; }
 	if ($a eq '--contract-only') { $opt{'contract_only'} = 1; next; }
+	if ($a eq '--surface') {
+		my $v = shift @args;
+		die "model_bench: --surface needs guide or voice\n"
+			unless defined $v && $v =~ /^(?:guide|voice)$/;
+		$opt{'surface'} = $v;
+		next;
+	}
 	if ($a eq '--old-only') { $opt{'old_only'} = 1; next; }
 	if ($a eq '--json') { $opt{'json'} = 1; next; }
 	if ($a eq '--self-test') { $opt{'self_test'} = 1; next; }
@@ -198,6 +206,8 @@ contract prompt and the old action prompt, then score both replies (read-only)
   --contract-only    run only the contract prompt
   --old-only         run only the legacy action prompt
   --model NAME       use this model instead of mail/help_assistant
+  --surface SURFACE  compare as `guide` (default) or `voice`; voice uses the
+                     spoken prompt shape and the voice model selection
   --root DIR         checkout whose live settings and database the replay reads;
                      code always comes from this script's own checkout
                      (default this worktree; use --root ~/jawnos for live rows)
@@ -567,7 +577,8 @@ sub app_list_for_row {
 # comparison is the shape of the action list, not a different house mood on
 # each call.
 sub build_prompts {
-	my ($row) = @_;
+	my ($row, $surface) = @_;
+	$surface = 'guide' unless defined $surface && length $surface;
 	my $q = _trim($row->{'q'});
 	my $expect = ref $row->{'expect'} eq 'HASH' ? $row->{'expect'} : {};
 	my $expect_app = _trim($expect->{'app'});
@@ -603,15 +614,22 @@ sub build_prompts {
 		local *subs::the_jawn_grounding_words = sub { return '' };
 		local *subs::data_query_prompt_facts = sub { return '' };
 
-		$contract = help::guide_contract_prompt('guide', $expect_app, 'principal', $q, 0);
+		my $with_bindings = ($surface eq 'voice') ? 1 : 0;
+		$contract = help::guide_contract_prompt($surface, $expect_app, 'principal', $q, $with_bindings);
 		foreach my $app ( @{$apps} ) {
 			my $block = help::guide_contract_action_lines($app);
 			$contract .= "\n" . $block if length $block;
 		}
-		$old = help::actions_prompt(undef, 0, $q, undef, 'guide', $expect_app, 'principal', '', 0);
+		$old = help::actions_prompt(undef, 0, $q, ($surface eq 'voice' ? 1 : undef), $surface, $expect_app, 'principal', '', 0);
 		foreach my $app ( @{$apps} ) {
 			my $block = help::app_action_lines($app);
 			$old .= "\n" . $block if length $block;
+		}
+		if ($surface eq 'voice') {
+			my $tail = "\nOnly the actions listed above exist on this turn; ignore any rule that names an action not listed.\n"
+				. "This is a spoken conversation to the person's watch or deck, transcribed on-device: words may be misheard. Use the conversation so far to resolve a follow-up or an answer to your own question; when the intent is clear, act or answer. Keep spoken answers to one or two short sentences.\n";
+			$contract .= $tail;
+			$old .= $tail;
 		}
 	}
 	return ($contract, $old, $apps);
@@ -751,13 +769,30 @@ sub run_replay {
 	my ($opt, $all_rows) = @_;
 	my $run_contract = !$opt->{'old_only'};
 	my $run_old = !$opt->{'contract_only'};
+	my $surface = $opt->{'surface'} || 'guide';
 
 	my $model = $opt->{'model'};
 	my $fallback = '';
+	my $role_primary = _trim(eval { subs::setting_grabber({ app => 'mail', setting => 'help_assistant' }) });
+	my $role_fallback = _trim(eval { subs::setting_grabber({ app => 'mail', setting => 'help_assistant_fallback' }) });
 	unless (length $model) {
-		$model = _trim(eval { subs::setting_grabber({ app => 'mail', setting => 'help_assistant' }) });
+		if ($surface eq 'voice') {
+			# The spoken turn tries voice_assistant (or the role fallback) first, with
+			# the role's primary as its own fallback; replay the same pair.
+			my $voice_fast = _trim(eval { subs::setting_grabber({ app => 'mail', setting => 'voice_assistant' }) });
+			$voice_fast = ($role_fallback && $role_fallback ne $role_primary) ? $role_fallback : ''
+				unless length $voice_fast;
+			$model = $voice_fast || $role_primary;
+			$fallback = $role_primary;
+		}
+		else {
+			$model = $role_primary;
+			$fallback = $role_fallback;
+		}
 	}
-	$fallback = _trim(eval { subs::setting_grabber({ app => 'mail', setting => 'help_assistant_fallback' }) });
+	else {
+		$fallback = $role_fallback;
+	}
 	die "model_bench: no help_assistant model is set (use --model NAME)\n"
 		unless length $model;
 	my $thinking = eval { subs::ai_role_thinking_effective('help_assistant') } || '';
@@ -781,7 +816,7 @@ sub run_replay {
 
 	my @details;
 	foreach my $row ( @rows ) {
-		my ($contract_system, $old_system, $apps) = build_prompts($row);
+		my ($contract_system, $old_system, $apps) = build_prompts($row, $surface);
 		my $entry = {
 			q => _trim($row->{'q'}),
 			group => _trim($row->{'group'}),
@@ -815,6 +850,7 @@ sub run_replay {
 		mode => 'model-replay',
 		fixture => $opt->{'fixture'},
 		root => $opt->{'root'},
+		surface => $surface,
 		model => $model,
 		fallback => $fallback,
 		thinking => ($thinking ? 1 : 0),
@@ -829,6 +865,7 @@ sub run_replay {
 		print JSON::PP->new->canonical->utf8->encode(\%out), "\n";
 	} else {
 		print "Guide model replay\n";
+		print "Surface: $surface\n";
 		print "Fixture: $opt->{'fixture'}\n";
 		print "Model: $model" . (length $fallback ? " (fallback $fallback)" : '') . "\n";
 		printf "Rows: %d of %d%s\n", scalar(@rows), $total,
@@ -967,6 +1004,15 @@ sub run_self_test {
 	_assert(index($contract, '{"verb":"alias"') >= 0, 'the contract prompt shows the alias shape');
 	_assert(index($contract, '{"verb":"unalias"') >= 0, 'the contract prompt shows the unalias shape');
 	_assert(index($old, '{"action":"say"') >= 0, 'the old prompt shows the legacy say shape');
+	my ($voice_contract, $voice_old, $voice_apps) = build_prompts($music, 'voice');
+	_assert(index($voice_contract, '{"verb":"act"') >= 0, 'the voice contract prompt shows the act shape');
+	_assert(index($voice_old, '{"action":"say"') >= 0, 'the voice old prompt shows the legacy say shape');
+	_assert(index($voice_contract, 'This is a spoken conversation') >= 0,
+		'the voice contract prompt carries the spoken suffix');
+	_assert(index($voice_old, 'This is a spoken conversation') >= 0,
+		'the voice old prompt carries the spoken suffix');
+	_assert(index($voice_old, '{"verb":"answer"') < 0,
+		'the voice old prompt does not carry the contract shape');
 	_assert(grep { $_ eq 'music' } @{$apps}, 'the music app is in the shared app list');
 	my $contract_block = help::guide_contract_action_lines('music');
 	my $old_block = help::app_action_lines('music');

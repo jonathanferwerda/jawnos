@@ -78,8 +78,8 @@ sub controller { return ProgramTestController->new }
 	local *subs::guide_resolve_action = sub { return $_[0] };
 	local *subs::evaluation_model_call_role = sub {
 		my (undef, $system, $user) = @_;
-		like($system, qr/one program when the person asks for several/i,
-			'the voice prompt tells the model to answer several things with one program');
+		like($system, qr/Use plan when one sentence asks for several things/i,
+			'the voice prompt tells the model to answer several things with one plan');
 		return (encode_json($program), undef);
 	};
 	local *help::app_action_find = sub {

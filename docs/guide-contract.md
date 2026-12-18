@@ -1,9 +1,9 @@
 # The Guide's small contract
 
-**Status:** built 2026-12-18. The typed Guide and its window associate use the
-contract by default; the wrist and the peer rail keep the older list until
-their own replay says otherwise. The executor still accepts every legacy
-action, so this is a new front door, not a rewrite.
+**Status:** built 2026-12-18. The typed Guide, its window associate and the
+voice use the contract by default; the peer rail keeps its own list. The
+executor still accepts every legacy action, so this is a new front door, not a
+rewrite.
 
 ## The problem
 
@@ -201,12 +201,13 @@ channels; it is not offered to the typed Guide's model.
 
 ## The rollback
 
-`__president/guide_contract = off` puts the typed Guide back on the old prompt
-with no code change. The default is on for `guide` and `associate`, and off for
-`voice` and the peer rail. A page-agent turn (the Guide attached to a form) keeps
-the old prompt and the old action block; the contract is not mixed into it. The Help window and an app's associate are the two
-surfaces with the larger model and the person's full attention; the wrist has
-its own shorter list.
+`__president/guide_contract = off` puts the typed Guide and the voice back on
+the old prompt with no code change. The default is on for `guide`, `associate`
+and `voice`, and off for the peer rail. A page-agent turn (the Guide attached
+to a form) keeps the old prompt and the old action block; the contract is not
+mixed into it. On voice the device's Voice controls still filter the contract
+shapes and app actions before the prompt is built, and the hard gate still
+checks the normalized action before it runs.
 
 ## Retiring the legacy verbs
 
@@ -307,11 +308,12 @@ The ledger command below needs the local embedder for a model-backed index; the
 live server reads the `mail/ollama_embed_url` setting, and the standalone harness
 honours `JAWNOS_OLLAMA_EMBED_URL`:
 
-On the 33-row model replay against the same live model, the contract scored
-**shape 33/33, action 33/33, full 33/33** (app 22/22, do 18/18, plan 2/2, mean
-846 ms); the legacy prompt scored **full 23/33** in the same run (shape 33/33,
-action 24/33, app 19/22, do 15/18, plan 1/2). The three house rows,
-`stop the email test in 10 minutes`, `make me an image of a red barn at dawn`
+On the 33-row typed model replay against the same live model, the contract
+scored **shape 33/33, action 33/33, full 33/33** (app 22/22, do 18/18, plan 2/2,
+mean 846 ms); the legacy prompt scored **full 23/33** in the same run (shape
+33/33, action 24/33, app 19/22, do 15/18, plan 1/2).
+
+The three house rows, `stop the email test in 10 minutes`, `make me an image of a red barn at dawn`
 and the new `call the test lamp zzz`, matched on both prompts; the teaching row
 answered `{"verb":"alias","alias":"zzz","target":"test lamp"}` through the
 contract prompt and the same shape with `action` through the legacy prompt. In
@@ -319,6 +321,14 @@ this run the contract had no miss: `turn the volume down in the office`, which
 missed in earlier runs with `sound/set_target`, chose `sound/set_volume` this
 time. The model is nondeterministic, so a run may miss a row that another run
 gets; the 33-row full count is the one run recorded here, not a guarantee.
+
+The voice surface has its own 33-row replay (`--surface voice`, voice model
+`glm-5.3-flash` with the role primary as fallback): the contract scored **shape
+33/33, action 32/33, full 31/33** (app 22/22, do 17/18, plan 2/2, mean 1,476 ms)
+against the legacy voice prompt's **shape 32/33, action 19/33, full 19/33**
+(mean 2,535 ms). The voice default is on because of that replay; the two
+contract misses were `sound/set_target` instead of `set_volume` and `ask`
+instead of `answer`, both model choices rather than normalization misses.
 
 ```sh
 perl -Ilib qa/guide-replay/bench.pl --self-test
@@ -328,6 +338,7 @@ JAWNOS_OLLAMA_EMBED_URL=http://127.0.0.1:11434/api/embed \
   --semantic-index ~/jawnos/run/semantic_index.json --embed
 perl -Ilib qa/guide-replay/model_bench.pl --self-test
 perl -Ilib qa/guide-replay/model_bench.pl --limit 2 --contract-only --root ~/jawnos
+perl -Ilib qa/guide-replay/model_bench.pl --surface voice --all --root ~/jawnos
 ```
 
 ## Tests
@@ -335,9 +346,9 @@ perl -Ilib qa/guide-replay/model_bench.pl --limit 2 --contract-only --root ~/jaw
 - `t/1436-guide-contract.t` — the sixteen verbs, normalization (including a
   plan's steps, the six record verbs, the two house verbs and the two teaching
   verbs, with each missing word or target asking one short question), candidate
-  ranking/caching, the candidate app list, the setting, the typed prompt versus
-  the voice prompt and its `guide_confirm`-off variant, and the memory tick's
-  device gate.
+  ranking/caching, the candidate app list, the setting, the typed and voice prompts versus the legacy
+  rollback, voice-control filtering of the contract shapes, its `guide_confirm`-off
+  variant, and the memory tick's device gate.
 - `t/1437-guide-replay.t` — the replay fixture (including a search expectation
   that names no app or do, the `stop` and `generate` rows, the `alias` row and
   the 34-row ceiling), both harness self-tests, and the fixture guard.

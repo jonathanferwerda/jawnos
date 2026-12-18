@@ -106,8 +106,9 @@ step, a binding or a learned verb keeps working; the controller normalizes the m
 the choice guard and the ledger row. `guide_contract_candidates` ranks the lexical scope, the
 help/app-action index, the learned perceptron and (for a record-shaped question) the memory index;
 the prompt shows those candidates and the app-action block, not the whole catalogue.
-`__president/guide_contract = off` is the rollback; the typed Guide and associate default on, the
-voice and peer rail off. Replay: `qa/guide-replay/bench.pl` (fixture and read-only ledger modes).
+`__president/guide_contract = off` is the rollback; the typed Guide, associate and voice default
+on, the peer rail off. Replay: `qa/guide-replay/bench.pl` (fixture and read-only ledger modes) and
+`qa/guide-replay/model_bench.pl --surface voice` (voice prompt shape).
 The first retirement layer, `Domain::GuideLegacy`, observes the curated legacy verbs (`say`, `find`,
 `app`, `program`, `records`, ...) before normalization: `__president/guide_legacy = warn|allow|refuse`
 (warn is the Guide/associate default) counts them in the machine-local

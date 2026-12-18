@@ -494,7 +494,8 @@ sub voice_funnel_verbs($t, $id = undef) {
 	return \%v;
 }
 
-sub voice_funnel_prompt_block($scope, $controls = undef, $text = '') {
+sub voice_funnel_prompt_block($scope, $controls = undef, $text = '', $contract = 0) {
+	$contract = $contract ? 1 : 0;
 	my $identity = &voice_funnel_identity_prompt();
 	my $scope_ok = ref $scope eq 'HASH' && $scope->{'ok'};
 	my @lines;
@@ -515,6 +516,7 @@ sub voice_funnel_prompt_block($scope, $controls = undef, $text = '') {
 	my $action_apps = &help::action_apps_for({
 		text => $text,
 		app => ($scope_ok ? ($scope->{'app'} // '') : ''),
+		($contract ? (semantic => 1) : ()),
 	});
 	my $allow_action = ref $controls eq 'HASH'
 		? sub { &voice_action_allowed($controls, $_[0]) }
@@ -543,6 +545,7 @@ sub voice_funnel_prompt_block($scope, $controls = undef, $text = '') {
 	&help::append_action_lines(\$action_block, $action_apps, {
 		action_allow => $allow_action,
 		cap_allow => $allow_cap,
+		contract => $contract,
 	});
 	push @lines, $action_block if length $action_block;
 	# A ledger write needs the account names the house actually has; the

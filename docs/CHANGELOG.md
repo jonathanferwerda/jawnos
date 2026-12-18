@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-18
 
+- v0.1.6467 - guide/voice: enable typed contract on voice after 31/33 replay; filter shapes by voice controls
 - v0.1.6466 - power audit: add tree sampler and stop resident lease restarts
 - v0.1.6465 - guide/voice: cache before prompt, memoize semantic query and perceptron, bound model waits
 - v0.1.6464 - Guide audit: fold persona and legacy audits into real blocks

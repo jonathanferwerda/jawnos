@@ -88,6 +88,10 @@ ok(subs::voice_verb_allowed($act, 'close_windows'),
 	unlike($answers_block, qr/"send" \(write\)/, 'a write action is not offered at Answers only');
 	my $full_block = subs::voice_funnel_prompt_block($scope, $full);
 	like($full_block, qr/"send" \(write\)/, 'and is offered at Everything');
+	my $contract_block = subs::voice_funnel_prompt_block($scope, $full, '', 1);
+	like($contract_block, qr/"count" \(read\)/, 'the contract voice block names a read action');
+	my $answers_contract = subs::voice_funnel_prompt_block($scope, $answers, '', 1);
+	unlike($answers_contract, qr/"send" \(act\)/, 'and the contract voice block hides a write at Answers only');
 }
 
 # ---- the two surfaces -----------------------------------------------------

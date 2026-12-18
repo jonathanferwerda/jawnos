@@ -85,10 +85,10 @@ sub guide_contract_verbs {
 	return [ @GUIDE_CONTRACT_VERBS ];
 }
 
-# The typed Guide and its window associate use the contract by default. The
-# wrist and the peer rail keep the older list until their own replay says
-# otherwise. `__president/guide_contract` may force it off (or on) for the
-# whole house; the value is one short word.
+# The typed Guide, its window associate and the voice now use the contract by
+# default (the 33-row voice replay scored it 31/33 against 19/33 for the old
+# list). The peer rail keeps its own list. `__president/guide_contract` may
+# force it off (or on) for the whole house; the value is one short word.
 sub guide_contract_enabled {
 	my ($surface) = @_;
 	$surface = '' unless defined $surface && !ref $surface;
@@ -98,7 +98,7 @@ sub guide_contract_enabled {
 		return 0 if $v =~ /^(?:off|0|no|false|disabled)$/i;
 		return 1 if $v =~ /^(?:on|1|yes|true|enabled)$/i;
 	}
-	return 0 unless $surface eq 'guide' || $surface eq 'associate';
+	return 0 unless $surface eq 'guide' || $surface eq 'associate' || $surface eq 'voice';
 	return 1;
 }
 

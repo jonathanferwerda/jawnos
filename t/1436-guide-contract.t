@@ -7,8 +7,9 @@
 #           plan's steps normalized recursively, the semantic/lexical/learned/
 #           record candidates ranked and cached, the app list from the candidates,
 #           the one-band score mapping and the lifted top-app action, the
-#           typed Guide's prompt using the contract while a voice turn keeps
-#           the old list, its guide_confirm-off variant, the memory tick
+#           typed Guide's and voice's prompt using the contract (and the legacy
+#           rollback), voice-control filtering of the contract shapes, its
+#           guide_confirm-off variant, the memory tick
 #           staying off on a phone, and the teaching verbs asking for a missing
 #           word or target.
 
@@ -457,7 +458,7 @@ my $dir = tempdir(CLEANUP => 1);
 	local *subs::setting_grabber = sub { return undef };
 	is(subs::guide_contract_enabled('guide'), 1, 'the typed Guide is on by default');
 	is(subs::guide_contract_enabled('associate'), 1, 'and so is its window associate');
-	is(subs::guide_contract_enabled('voice'), 0, 'the wrist keeps the old list');
+	is(subs::guide_contract_enabled('voice'), 1, 'the voice now uses the contract by default');
 }
 
 # ---------------------------------------------------------------- the prompt
@@ -551,9 +552,21 @@ my $dir = tempdir(CLEANUP => 1);
 	help::append_action_lines(\$system, ['market'], { contract => 1 });
 	like($system, qr/"add_item" \(act\)/, 'the turned-on block is contract-shaped');
 	unlike($system, qr/TIER 3 - OPERATOR CONTRACT/, 'and does not append the old tier-3 contract');
-	my $voice = help::actions_prompt(undef, 0, 'pause the music', undef, 'voice', 'music', 'principal', '', 0);
-	like($voice, qr/\{"action":"say"/, 'the voice keeps the legacy list');
-	unlike($voice, qr/\{"verb":"answer"/, 'and does not get the contract');
+	my $voice = help::actions_prompt(undef, 0, 'pause the music', undef, 'voice', 'music', 'principal', '', 1);
+	like($voice, qr/\{"verb":"answer"/, 'the voice uses the contract by default');
+	unlike($voice, qr/\{"action":"say"/, 'and not the legacy shape');
+	my $voice_old = help::actions_prompt(undef, 0, 'pause the music', undef, 'voice', 'music', 'principal', '', 0);
+	like($voice_old, qr/\{"action":"say"/, 'the rollback keeps the legacy list');
+	unlike($voice_old, qr/\{"verb":"answer"/, 'and does not get the contract');
+	my $voice_scoped = help::actions_prompt(
+		{ map { $_ => 1 } qw(say ask find app records) },
+		0, 'pause the music', 1, 'voice', 'music', 'principal', '', 1);
+	like($voice_scoped, qr/\{"verb":"answer"/, 'a filtered voice contract still offers the read/answer core');
+	unlike($voice_scoped, qr/\{"verb":"stop"/, 'and omits a verb the device cannot run');
+	unlike($voice_scoped, qr/\{"verb":"generate"/, 'nor generation');
+	unlike($voice_scoped, qr/\{"verb":"create"/, 'nor a record write');
+	unlike($voice_scoped, qr/\{"verb":"read","table"/, 'nor a data read the device does not allow');
+	like($voice_scoped, qr/\{"verb":"read","kind"/, 'while a record read is still offered');
 }
 
 # ---------------------------------------------------------------- the tick guard

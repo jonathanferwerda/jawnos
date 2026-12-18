@@ -213,11 +213,17 @@ the resolver finds the app the old Guide used, and this bench asks whether the
 
 For each row it builds:
 
-- **contract** — `help::guide_contract_prompt('guide', $expect_app, 'principal',
-  $q, 0)`, then `help::guide_contract_action_lines` for the expected app and a
-  plan's step apps;
-- **old** — `help::actions_prompt(undef, 0, $q, undef, 'guide', $expect_app,
-  'principal', '', 0)`, then `help::app_action_lines` for the same apps.
+- **contract** — `help::guide_contract_prompt($surface, $expect_app, 'principal',
+  $q, $with_bindings)`, then `help::guide_contract_action_lines` for the expected
+  app and a plan's step apps;
+- **old** — `help::actions_prompt(undef, 0, $q, $with_bindings, $surface,
+  $expect_app, 'principal', '', 0)`, then `help::app_action_lines` for the same
+  apps.
+
+`--surface voice` builds the spoken pairs with the voice suffix both prompts
+carry in `voice_brain`, starts from `voice_assistant` (else the role fallback)
+with the role primary as fallback, and is the replay that put the voice on the
+contract (31/33 full against 19/33 legacy, mean 1,476 ms against 2,535 ms).
 
 Both prompts carry the same app-action rows, so the difference measured is the
 contract shape against the legacy action list, not missing context. The reply
@@ -247,6 +253,7 @@ Options:
 | `--contract-only` | run only the contract prompt |
 | `--old-only` | run only the legacy prompt |
 | `--model NAME` | use this model instead of `mail/help_assistant` |
+| `--surface SURFACE` | compare as `guide` (default) or `voice`; voice uses the spoken prompt tail and the voice model selection |
 | `--fixture FILE` | use another fixture |
 | `--root DIR` | checkout holding the live settings and database (the default is this worktree, which has no live database) |
 | `--db PATH` | database to read (default `ROOT/database/jawnos.db`) |

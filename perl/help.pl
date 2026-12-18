@@ -7794,17 +7794,46 @@ sub macro_lines {
 # record-shaped question) the record-memory index. The controller appends the
 # APP ACTIONS block for the apps it offers after this returns.
 sub guide_contract_prompt {
-	my ($surface, $app, $relation, $match_text, $with_bindings) = @_;
+	my ($surface, $app, $relation, $match_text, $with_bindings, $allowed) = @_;
 	$surface = 'guide' unless defined $surface && length $surface;
 	$app = '' unless defined $app;
+	# A voice prompt is also bounded by the device's own voice controls. $allowed is
+	# the already-filtered legacy verb hash from actions_prompt; map it onto the
+	# contract verbs and show only the shapes and rules the device may run.
+	my $voice_filter = ref $allowed eq 'HASH' ? 1 : 0;
+	my $can = sub {
+		return 1 unless $voice_filter;
+		my ($legacy) = @_;
+		return $allowed->{$legacy} ? 1 : 0;
+	};
+	my %contract_ok = (
+		answer  => 1,
+		ask     => 1,
+		search  => $can->('find'),
+		read    => ($can->('app') || $can->('records') || $can->('data') || $can->('find')) ? 1 : 0,
+		act     => ($can->('app') || $can->('open_app') || $can->('close_app') || $can->('play_music') || $can->('remind')) ? 1 : 0,
+		plan    => $can->('program'),
+		create  => $can->('create'),
+		update  => $can->('update'),
+		delete  => $can->('delete'),
+		undo    => $can->('undo'),
+		promote => $can->('promote'),
+		discard => $can->('discard'),
+		stop    => $can->('stop'),
+		generate => $can->('generate'),
+		alias   => $can->('alias'),
+		unalias => $can->('unalias'),
+	);
 	# The Confirmation Requirement, read exactly as the old prompt reads it. With
 	# it off, create and update save the moment they are made, so the prompt does
 	# not offer promote or discard and does not ask for a yes. A delete keeps its
 	# own Confirmation tick (guide_confirm_delete), so it still stages.
 	my $confirm_setting = eval { &subs::setting_grabber({ app => '__president', setting => 'guide_confirm', device => 'all' }) };
 	my $auto_save = (defined $confirm_setting && !ref $confirm_setting && $confirm_setting eq 'off');
-	my $verb_names = 'answer, ask, search, read, act, plan, create, update, delete, undo'
-		. ($auto_save ? '' : ', promote, discard') . ', stop, generate, alias, unalias';
+	my @verb_names = grep { $contract_ok{$_} } qw(answer ask search read act plan create update delete undo);
+	push @verb_names, 'promote', 'discard' unless $auto_save;
+	push @verb_names, grep { $contract_ok{$_} } qw(stop generate alias unalias);
+	my $verb_names = join(', ', @verb_names);
 	my $header = "You are the JawnOS Guide. You can explain things and operate the screen\n"
 		. "for the person. Reply with EXACTLY ONE JSON object and nothing else - no prose\n"
 		. "around it. Choose one verb: $verb_names.\n\n";
@@ -7852,6 +7881,32 @@ TXT
 		unless $auto_save;
 	push @record, $record_line->('{"verb":"discard"}', 'drop the staged appointment proposal')
 		unless $auto_save;
+	if ($voice_filter) {
+		my @keep;
+		foreach my $line ( split /\n/, $verbs ) {
+			my ($v) = $line =~ /^\s*\{"verb":"([a-z]+)"/;
+			next unless defined $v && $contract_ok{$v};
+			my $ok = 1;
+			if ($v eq 'read') {
+				$ok = 0 if $line =~ /^\s*\{"verb":"read","app"/ && !$can->('app');
+				$ok = 0 if $line =~ /^\s*\{"verb":"read","kind"/ && !($can->('records') || $can->('find'));
+				$ok = 0 if $line =~ /^\s*\{"verb":"read","table"/ && !$can->('data');
+			}
+			elsif ($v eq 'act') {
+				$ok = 0 if $line =~ /"do":"remind"/ && !$can->('remind');
+				$ok = 0 if $line =~ /"do":"play_music"/ && !$can->('play_music');
+				$ok = 0 if $line =~ /"do":"open"/ && !$can->('open_app');
+				$ok = 0 if $line =~ /"do":"close"/ && !$can->('close_app');
+				$ok = 0 if $line =~ /^\s*\{"verb":"act","app":"market"/ && !$can->('app');
+			}
+			push @keep, $line if $ok;
+		}
+		$verbs = @keep ? join("\n", @keep) . "\n" : '';
+		@record = grep {
+			my ($v) = $_ =~ /\{"verb":"([a-z]+)"/;
+			defined $v && $contract_ok{$v} ? 1 : 0;
+		} @record;
+	}
 	$verbs .= join("\n", @record) . "\n";
 	my $plan_example = <<'TXT';
 Example plan shape (one sentence, three things, in the order said - this is a shape, never copy or repeat it in your reply):
@@ -7914,6 +7969,8 @@ TXT
 			. "- The Confirmation Requirement is off: create and update are saved at once, so do not ask for a yes and there is nothing to promote. delete keeps its own Confirm tick and still stages a proposal; tell the person what you staged. update and delete name the appointment by app; delete also takes which (upcoming or last) or when. undo reverses your last appointment change.\n"
 		: "- The record verbs create, update, delete, undo, promote and discard are about an appointment only. To delete a note, a photo or anything else, use act with that app's own action - notes/delete is a note delete, never {\"verb\":\"delete\"}.\n"
 			. "- create, update and delete only stage a proposal: tell the person what you staged and ask them to confirm. promote saves the staged appointment and discard drops it; never say an appointment is saved before promote returns. update and delete name the appointment by app; delete also takes which (upcoming or last) or when. undo reverses your last appointment change.\n";
+	$rules .= "- Only the verbs and shapes listed above exist on this turn; ignore any rule that names a verb or shape that is not listed.\n"
+		if $voice_filter;
 	my $prompt = $header . $verbs . "\n" . $plan_example . "\n" . $candidate_block . $rules;
 	$prompt .= "\n" . $abilities if length $abilities;
 	$prompt .= "\n" . $learned if length $learned;
@@ -7944,11 +8001,13 @@ sub actions_prompt {
 	$surface = 'guide' unless defined $surface && length $surface;
 	$app = '' unless defined $app;
 	$relation = 'unknown' unless defined $relation && length $relation;
-	# The typed Guide's small contract. The voice and the peer rail keep the old
-	# list until their own replay says otherwise; an explicit `off` setting is the
-	# rollback for the typed Guide too.
-	if ($contract && !$with_page && ($surface eq 'guide' || $surface eq 'associate')) {
-		return &guide_contract_prompt($surface, $app, $relation, $match_text, $with_bindings);
+	# The Guide, its associate and the voice use the small contract by default;
+	# the peer rail keeps its own list. An explicit `off` setting is the rollback
+	# for the typed Guide too. The voice passes its filtered verb hash as $only so
+	# the contract prompt cannot name a verb the device may not run.
+	if ($contract && !$with_page && ($surface eq 'guide' || $surface eq 'associate' || $surface eq 'voice')) {
+		return &guide_contract_prompt($surface, $app, $relation, $match_text, $with_bindings,
+			($surface eq 'voice' && ref $only eq 'HASH') ? $only : undef);
 	}
 	# The general data read: offered on every non-voice surface, or only when
 	# $only names it. Its catalog is the schema authority; the eval keeps this

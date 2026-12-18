@@ -3157,8 +3157,9 @@ sub _voice_brain_turn {
 	my $system = '';
 	if (!$has_plan) {
 	my $jawn_relation = &subs::the_jawn_relation_for({ person => $jawn_person, privilege => ($jawn_person ? &subs::person_privilege($jawn_person) : '') });
+	my $contract = eval { &subs::guide_contract_enabled('voice') } ? 1 : 0;
 	$system = &help::actions_prompt($verbs, 0, $text, 1, 'voice',
-		($scope && $scope->{'ok'}) ? ($scope->{'app'} // '') : '', $jawn_relation) . "\n\n";
+		($scope && $scope->{'ok'}) ? ($scope->{'app'} // '') : '', $jawn_relation, '', $contract) . "\n\n";
 	$system .= "Only the actions listed above exist on this turn; ignore any rule that names an action not listed.\n";
 	$system .= "This is a spoken conversation to the person's watch or deck, transcribed on-device: "
 		. "words may be misheard. Use the conversation so far to resolve a follow-up or an answer "
@@ -3170,7 +3171,7 @@ sub _voice_brain_turn {
 		&& ref $jawn_person eq 'HASH' && (($jawn_person->{'name'} // '') ne '')) {
 		$system .= 'You are speaking with ' . $jawn_person->{'name'} . ".\n";
 	}
-	$system .= &subs::voice_funnel_prompt_block($scope, $controls, $text);
+	$system .= &subs::voice_funnel_prompt_block($scope, $controls, $text, $contract);
 	$system .= &subs::voice_conversation_prompt($meta->{'conversation'}, $text);
 	$system .= &subs::voice_lessons_prompt($scope, $text);
 	# The house gate is the voice's door: while the house is locked (or the
@@ -3220,6 +3221,12 @@ sub _voice_brain_turn {
 			. ' raw ' . (defined $out ? substr($out, 0, 240) : 'undef'));
 	}
 	my $action = &json_from_model($out);
+	# A typed contract object ({verb:...}) becomes the legacy action the executor
+	# and the voice branches below already run; a legacy object passes untouched.
+	if ($action && ref $action eq 'HASH') {
+		my $normalized = eval { &subs::guide_contract_normalize($action) };
+		$action = $normalized if ref $normalized eq 'HASH';
+	}
 	if ($action && ref $action eq 'HASH' && $action->{'action'}) {
 		$log->info('voice: brain action ' . $action->{'action'});
 	}

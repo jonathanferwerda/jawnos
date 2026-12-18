@@ -274,6 +274,29 @@ sub say_action {
 	is($replied[0] // '', 'Recorded.', 'and its words are spoken');
 }
 
+# A typed contract reply from the spoken model is normalized to the legacy
+# action the voice branches execute.
+{
+	my ($out, $replied) = say_action('{"verb":"answer","text":"Hello there."}');
+	ok($out && $out->{'handled'}, 'a contract answer is handled by the voice');
+	is($out->{'action'}, 'say', 'and normalized to the legacy say action');
+	is($replied->[0] // '', 'Hello there.', 'and its words are spoken');
+}
+{
+	my $executed;
+	local *Manager::app_action_execute = sub {
+		my ($c, $action) = @_;
+		$executed = $action;
+		return { ok => 1, speech => 'Timer started.' };
+	};
+	my ($out, $replied) = say_action('{"verb":"act","app":"clock","do":"timer","params":{"action":"start","minutes":10}}');
+	ok($out && $out->{'handled'}, 'a contract act is handled by the voice');
+	is($executed->{'action'} // '', 'app', 'and normalized to the app bridge');
+	is($executed->{'app'} // '', 'clock', 'with its app');
+	is($executed->{'do'} // '', 'timer', 'and its do');
+	is($replied->[0] // '', 'Timer started.', 'and the executor speech is spoken');
+}
+
 # The spoken model call carries a short timeout so a stalled provider falls back.
 {
 	my $ai = do {

@@ -186,6 +186,10 @@ like($src, qr/load_runtime\(\$opt\{'root'\}, 0, ''\)/,
 	'the self-test loads the runtime in offline mode');
 like($src, qr/\*subs::setting_grabber = sub \{ return undef \} unless \$live/,
 	'the offline runtime stubs the settings reader');
+like($src, qr/--surface SURFACE/, 'the replay can compare the voice surface');
+like($src, qr/setting_grabber\(\{ app => 'mail', setting => 'voice_assistant' \}\)/,
+	'and picks the spoken fast model first for voice');
+like($src, qr/This is a spoken conversation/, 'the voice replay prompt carries the spoken suffix');
 
 # Run the self-test under a DBI guard: if any code path opens a database, the
 # child dies instead of reaching the live file. No model is called.
