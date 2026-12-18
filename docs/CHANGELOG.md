@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-18
 
+- v0.1.6400 - keyboard: lay the special characters out like the stock phone pages
 - v0.1.6399 - windows: let a travel land before the visibility sweep judges the stack
 - v0.1.6398 - guide: default record memory to the hub's granite model
 - v0.1.6397 - windows: travel the drag-out and restore, and stop the phone restore flashing over a walk

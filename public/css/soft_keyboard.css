@@ -705,9 +705,10 @@ body.soft_kb_open .dot_info {
 	font-weight: 700;
 }
 
-/* the special characters pages: two pages of keyboard rows, the shape a phone
-   keyboard uses, so a character sits where a thumb expects it. Both pages carry
-   the same six rows, so the dock keeps one height while the person flips. */
+/* the special characters pages: two pages of keyboard rows, the shape the
+   stock phone keyboard uses (digits on top, the 1/2 row with backspace below),
+   so a character sits where a thumb expects it. Both pages carry the same seven
+   rows, so the dock keeps one height while the person flips. */
 .soft_kb_symbols {
 	display: flex;
 	flex-direction: column;
@@ -734,7 +735,7 @@ body.soft_kb_open .dot_info {
 .soft_kb_sym {
 	flex: 1 1 0;
 	min-width: 0;
-	height: 36px;
+	height: 32px;
 	padding: 0;
 	border: 1px solid var(--line);
 	border-radius: 8px;
@@ -750,10 +751,16 @@ body.soft_kb_open .dot_info {
 	background: rgba(79, 140, 255, .18);
 }
 
-/* the 1/2 and 2/2 key that flips the two special-character pages */
+/* the 1/2 key and the backspace at the ends of the fourth row are the wider
+   keys the stock phone keyboards put there */
+.soft_kb_sym_mod {
+	flex: 0 0 52px;
+	background: var(--panel-2, var(--panel));
+	font-size: 14px;
+}
+
+/* the page key prints 1/2 or 2/2 */
 .soft_kb_sym_page_key {
-	flex: 1 1 0;
-	min-width: 0;
 	font-size: 13px;
 }
 

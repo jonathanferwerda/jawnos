@@ -59,27 +59,29 @@
 	my ($unit) = grep { exists $kb{$_} } @{ $kb_pref{$t} || [] };
 	push @kb_types, { key => $t, unit => $unit } if $unit;
 } %>
-<%# The special characters are two pages, laid out the way the phone keyboards
-    people already know split them (Gboard, iOS, Samsung): page one is the
-    punctuation and the everyday symbols, page two the rest - currency, maths,
-    arrows, marks and fractions. Both pages carry six rows so the dock keeps its
-    height when the person flips between them, and nine keys a row so a finger
-    finds a character where that keyboard puts it. %>
+<%# The two special-character pages follow the stock phone keyboard people
+    already know (Samsung, Gboard, iOS): a row of digits across the top, then
+    punctuation, then the 1/2 row with backspace at its right. The stock set
+    fills the first four rows; three more rows under each carry the characters
+    a phone hides behind a long press (maths, arrows, marks, fractions) so
+    nothing the keyboard could type before is lost. Ten keys a row. %>
 <% my @symbols_page1 = (
-	[ '[',']','{','}','#','%','^','*','+' ],
-	[ '=','_','\\','|','~','<','>','€','£' ],
-	[ '.',',','?','!',"'",'"','-',':',';' ],
-	[ '/','(',')','&','@','$','¥','•','°' ],
-	[ '§','¶','†','‡','«','»','“','”','‘' ],
-	[ '’','¡','¿','·','…','`','—','–' ],
+	[ '1','2','3','4','5','6','7','8','9','0' ],
+	[ '+','×','÷','=','/','_','<','>','[',']' ],
+	[ '!','@','#','$','%','^','&','*','(',')' ],
+	[ '-',"'",'"',':',';',',','?' ],
+	[ '₹','₽','₿','¢','±','−','≠','≈','≤','≥' ],
+	[ '∞','π','√','∑','∏','∆','∂','∫','°','‰' ],
+	[ '—','–','…','·','§','¶','†','‡','“','”' ],
 ); %>
 <% my @symbols_page2 = (
-	[ '±','×','÷','−','≠','≈','≤','≥','∞' ],
-	[ 'π','√','∑','∏','∆','∂','∫','‰','₹' ],
-	[ '₽','₿','¢','©','®','™','✓','✗','★' ],
-	[ '☆','♥','♦','♣','♠','♪','☀','☾','♀' ],
-	[ '♂','½','¼','¾','⅓','⅔','←','→' ],
-	[ '↑','↓','↔','⇒','⇐','⇔' ],
+	[ '1','2','3','4','5','6','7','8','9','0' ],
+	[ '`','~','\\','|','{','}','€','£','¥','₩' ],
+	[ '◦','•','○','●','□','■','♠','♥','◇','♣' ],
+	[ '☆','▪','¤','ı','«','»','¿' ],
+	[ '.','‘','’','¡','©','®','™','✓','✗','★' ],
+	[ '♦','♪','☀','☾','♀','♂','½','¼','¾','⅓' ],
+	[ '⅔','←','→','↑','↓','↔','⇒','⇐','⇔' ],
 ); %>
 <%# The service the keyboard's transcription role resolves to. The app's own
     recogniser is named android:oem; the page uses the concrete value (not the
@@ -199,23 +201,33 @@
 
 	<div class="soft_kb_panel" data-kb_panel="symbols" hidden>
 		<% my $symbols_page = sub {
-			my $rows = shift;
+			my ($page, $rows) = @_;
 			my $html = '';
+			my $row_number = 0;
+			# the stock keyboard's fourth row is where the page switch and the
+			# backspace sit, the two wider keys at its ends
+			my $page_key = '<button type="button" class="soft_kb_sym soft_kb_sym_mod soft_kb_sym_page_key" data-kb_action="sym_page" aria-label="'
+				. &subs::xml_escape(&subs::ui($page == 2 ? 'First special characters' : 'More special characters')) . '">'
+				. ($page == 2 ? '2/2' : '1/2') . '</button>';
+			my $backspace = '<button type="button" class="soft_kb_sym soft_kb_sym_mod" data-kb_key="backspace" aria-label="'
+				. &subs::xml_escape(&subs::ui('Backspace')) . '">⌫</button>';
 			foreach my $row ( @{ $rows } ) {
-				$html .= '<div class="soft_kb_row">'
-					. join( '', map { '<button type="button" class="soft_kb_sym" data-kb_char="' . &subs::xml_escape($_) . '">' . &subs::xml_escape($_) . '</button>' } @{ $row } )
-					. '</div>';
+				$row_number++;
+				$html .= '<div class="soft_kb_row">';
+				$html .= $page_key if $row_number == 4;
+				$html .= join( '', map { '<button type="button" class="soft_kb_sym" data-kb_char="' . &subs::xml_escape($_) . '">' . &subs::xml_escape($_) . '</button>' } @{ $row } );
+				$html .= $backspace if $row_number == 4;
+				$html .= '</div>';
 			}
 			return $html;
 		}; %>
-		<div class="soft_kb_symbols" data-kb_sym_page="1"><%== $symbols_page->(\@symbols_page1) %></div>
-		<div class="soft_kb_symbols" data-kb_sym_page="2" hidden><%== $symbols_page->(\@symbols_page2) %></div>
+		<div class="soft_kb_symbols" data-kb_sym_page="1"><%== $symbols_page->(1, \@symbols_page1) %></div>
+		<div class="soft_kb_symbols" data-kb_sym_page="2" hidden><%== $symbols_page->(2, \@symbols_page2) %></div>
 		<div class="soft_kb_row">
 			<button type="button" class="soft_kb_key soft_kb_mod" data-kb_mode="letters">abc</button>
 			<button type="button" class="soft_kb_key soft_kb_mod" data-kb_mode="calc">123</button>
-			<button type="button" class="soft_kb_key soft_kb_sym_page_key" data-kb_action="sym_page" aria-label="<%= &subs::ui('More special characters') %>">1/2</button>
 			<button type="button" class="soft_kb_key soft_kb_space" data-kb_key="space" aria-label="<%= &subs::ui('Space') %>"><%= &subs::lang('chat.space') %></button>
-			<button type="button" class="soft_kb_key soft_kb_mod" data-kb_key="backspace" aria-label="<%= &subs::ui('Backspace') %>">⌫</button>
+			<button type="button" class="soft_kb_key" data-kb_char="." aria-label="<%= &subs::ui('Full stop') %>">.</button>
 			<button type="button" class="soft_kb_key soft_kb_mod" data-kb_action="close" aria-label="<%= &subs::ui('Hide keyboard') %>">⌄</button>
 		</div>
 	</div>

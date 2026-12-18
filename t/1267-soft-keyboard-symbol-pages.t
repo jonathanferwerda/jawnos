@@ -1,10 +1,11 @@
 # tests-for: templates/soft_keyboard.html.ep public/js/manager/soft_keyboard/01_scroll_dictate.js public/js/manager/soft_keyboard/04_eval_text.js public/css/soft_keyboard.css perl/help/topics_mail.pl
-# covers:    The special characters are two pages, split the way the phone
-#            keyboards people already know do it (Gboard, iOS, Samsung): page
-#            one is punctuation and the everyday symbols, page two currency,
-#            maths, arrows, marks and fractions. Both pages carry six rows so
-#            the dock keeps its height, the panel's 1/2 key flips them and
-#            prints 2/2 on the second page, and #+= opens on page one again.
+# covers:    The special characters are two pages laid out like the stock phone
+#            keyboard (Samsung, Gboard, iOS): digits across the top, punctuation
+#            below, and a fourth row with the 1/2 page key and backspace at its
+#            ends. The stock set fills those four rows; three rows beneath each
+#            keep the house's maths, arrows, marks and fractions, so nothing the
+#            keyboard could type is lost. The 1/2 key flips the pages and prints
+#            2/2 on the second, and #+= opens on page one again.
 
 use strict;
 use warnings;
@@ -23,18 +24,27 @@ my $css = read_file(repo_root() . '/public/css/soft_keyboard.css');
 my $help = help_source();
 
 # --- the panels ------------------------------------------------------------
-like($tpl, qr{<div class="soft_kb_symbols" data-kb_sym_page="1"><%== \$symbols_page->\(\\\@symbols_page1\) %>},
+like($tpl, qr{<div class="soft_kb_symbols" data-kb_sym_page="1"><%== \$symbols_page->\(1, \\\@symbols_page1\) %>},
 	'the first special-character page draws its rows');
-like($tpl, qr{<div class="soft_kb_symbols" data-kb_sym_page="2" hidden><%== \$symbols_page->\(\\\@symbols_page2\) %>},
+like($tpl, qr{<div class="soft_kb_symbols" data-kb_sym_page="2" hidden><%== \$symbols_page->\(2, \\\@symbols_page2\) %>},
 	'the second page is in the panel, hidden');
-like($tpl, qr/data-kb_action="sym_page"[\s\S]{0,140}?>1\/2</,
-	'the bottom row carries the 1/2 page key');
-like($tpl, qr/my \$symbols_page = sub \{[\s\S]*?return \$html;[\s\S]*?\}; %>/,
-	'the renderer returns the rows it builds, so a page is not drawn empty');
-like($tpl, qr/class="soft_kb_key soft_kb_space" data-kb_key="space"/,
-	'the character pages keep a space bar');
-like($tpl, qr/class="soft_kb_key soft_kb_mod" data-kb_key="backspace"/,
-	'and a backspace key, as a phone keyboard does');
+like($tpl, qr/class="soft_kb_sym soft_kb_sym_mod soft_kb_sym_page_key" data-kb_action="sym_page"/,
+	'the fourth row carries the 1/2 page key as a wider end key');
+like($tpl, qr/class="soft_kb_sym soft_kb_sym_mod" data-kb_key="backspace"/,
+	'and the backspace as the other wider end key');
+like($tpl, qr/\$html \.= \$page_key if \$row_number == 4;/,
+	'the renderer puts the page key at the start of the fourth row');
+like($tpl, qr/\$html \.= \$backspace if \$row_number == 4;/,
+	'and the backspace at its end');
+
+# the bottom row keeps the space bar and the full stop, as a phone keyboard does
+my ($bottom) = $tpl =~ m{<div class="soft_kb_row">\s*<button[^>]*data-kb_mode="letters">abc</button>\s*<button[^>]*data-kb_mode="calc">123</button>([\s\S]*?)</div>}s;
+ok($bottom, 'the bottom row is found');
+like($bottom, qr/data-kb_key="space"/, 'the bottom row keeps a space bar');
+like($bottom, qr/data-kb_char="\." aria-label="<%= &subs::ui\('Full stop'\) %>">\.</,
+	'and a full stop, as the stock keyboard puts one there');
+unlike($bottom, qr/data-kb_action="sym_page"|data-kb_key="backspace"/,
+	'the page switch and backspace live in the character grid, not the bottom row');
 
 # --- pull the two pages and their rows apart -------------------------------
 sub page_rows {
@@ -60,31 +70,46 @@ sub page_rows {
 my @rows1 = page_rows('symbols_page1');
 my @rows2 = page_rows('symbols_page2');
 
-is(scalar(@rows1), 6, 'the first page is six rows');
-is(scalar(@rows2), 6, 'the second page is six rows, so the dock keeps one height');
-is_deeply($rows1[0], [ '[', ']', '{', '}', '#', '%', '^', '*', '+' ],
-	'the first page opens on brackets and everyday symbols, as Gboard and iOS lay it out');
-is_deeply($rows1[2], [ '.', ',', '?', '!', q{'}, '"', '-', ':', ';' ],
-	'the punctuation row a thumb knows is here');
-is_deeply($rows2[0], [ '±', '×', '÷', '−', '≠', '≈', '≤', '≥', '∞' ],
-	'the second page opens on the maths operators');
+is_deeply([ map { scalar @$_ } @rows1 ], [ 10, 10, 10, 7, 10, 10, 10 ],
+	'the first page is the stock seven rows, with the page row carrying seven characters');
+is_deeply([ map { scalar @$_ } @rows2 ], [ 10, 10, 10, 7, 10, 10, 9 ],
+	'the second page is the same seven rows, so the dock keeps one height');
 
-ok((grep { @$_ > 9 } (@rows1, @rows2)) == 0, 'no row is wider than nine keys');
+is_deeply($rows1[0], [ '1', '2', '3', '4', '5', '6', '7', '8', '9', '0' ],
+	'the first page opens on digits, as the stock keyboard does');
+is_deeply($rows1[1], [ '+', '×', '÷', '=', '/', '_', '<', '>', '[', ']' ],
+	'then the stock keyboard\'s operator row');
+is_deeply($rows1[2], [ '!', '@', '#', '$', '%', '^', '&', '*', '(', ')' ],
+	'then its punctuation row');
+is_deeply($rows1[3], [ '-', q{'}, '"', ':', ';', ',', '?' ],
+	'its fourth row carries the marks the page key sits beside');
+
+is_deeply($rows2[0], [ '1', '2', '3', '4', '5', '6', '7', '8', '9', '0' ],
+	'the second page opens on the same digits row');
+is_deeply($rows2[1], [ '`', '~', '\\', '|', '{', '}', '€', '£', '¥', '₩' ],
+	'then the stock keyboard\'s second operator row');
+is_deeply($rows2[2], [ '◦', '•', '○', '●', '□', '■', '♠', '♥', '◇', '♣' ],
+	'then its shape and suit row');
+is_deeply($rows2[3], [ '☆', '▪', '¤', 'ı', '«', '»', '¿' ],
+	'and the marks beside the 2/2 key');
+
+ok((grep { @$_ > 10 } (@rows1, @rows2)) == 0, 'no row is wider than ten keys');
 
 my @all = ( ( map { @$_ } @rows1 ), ( map { @$_ } @rows2 ) );
-is(scalar(@all), 103, 'every character the old single page held still has a key');
+is(scalar(@all), 133, 'the two pages carry every key, with the digit row on both');
 
 my %seen;
-my @dupes = grep { $seen{$_}++ } @all;
-is_deeply(\@dupes, [], 'no character is repeated across the two pages');
+my @dupes = sort grep { $seen{$_}++ } @all;
+is_deeply(\@dupes, [ '0', '1', '2', '3', '4', '5', '6', '7', '8', '9' ],
+	'only the digits repeat across the two pages');
 
-my %on1 = map { $_ => 1 } map { @$_ } @rows1;
-my %on2 = map { $_ => 1 } map { @$_ } @rows2;
-ok($on1{'.'} && $on1{','} && $on1{'?'} && $on1{'!'},
-	'punctuation and the full stop stay on the first page');
-ok($on2{'←'} && $on2{'→'} && $on2{'½'} && $on2{'©'},
-	'arrows, fractions and marks moved to the second page');
-ok(!$on1{'∞'} && !$on2{'.'}, 'the pages do not repeat each other');
+my %uniq = map { $_ => 1 } @all;
+is(scalar(keys %uniq), 123, 'every character the keyboard could type still has a key');
+ok($uniq{'₩'} && $uniq{'◦'} && $uniq{'○'} && $uniq{'●'} && $uniq{'□'} && $uniq{'■'}
+	&& $uniq{'◇'} && $uniq{'▪'} && $uniq{'¤'} && $uniq{'ı'},
+	'the stock keyboard\'s marks are there too');
+ok($uniq{'←'} && $uniq{'⅔'} && $uniq{'₹'} && $uniq{'—'} && $uniq{'™'},
+	'and the house\'s maths, arrows, currencies and marks are kept on the rows beneath');
 
 # --- the page key ----------------------------------------------------------
 like($js, qr/var jawnSoftSymPage = 1;/,
@@ -107,15 +132,17 @@ like($css, qr/\.soft_kb_symbols\[hidden\] \{\s*display: none;?\s*\}/s,
 	'a hidden page is not drawn');
 like($css, qr/\.soft_kb_sym \{[^}]*flex: 1 1 0;/s,
 	'keys share a row, so the grid lines up like a keyboard');
-like($css, qr/\.soft_kb_sym_page_key \{/,
-	'the 1/2 key has a face of its own');
+like($css, qr/\.soft_kb_sym \{[^}]*height: 32px;/s,
+	'the seven rows keep the dock to a phone keyboard\'s height');
+like($css, qr/\.soft_kb_sym_mod \{[^}]*flex: 0 0 52px;/s,
+	'the page key and backspace are the wider end keys');
 unlike($css, qr/\.soft_kb_symbols \{[^}]*max-height: 34vh/s,
 	'the old scrolling symbol box is gone');
 
-# --- the help says four pages ----------------------------------------------
-like($help, qr/It has four pages in all - letters, a calculator, and two pages of special characters/,
-	'the keyboard help names the four pages');
-like($help, qr/a 1\/2 key on the character pages flips to the other page/,
+# --- the help names the stock layout --------------------------------------
+like($help, qr/two pages of special characters laid out like the stock phone keyboard: digits across the top/,
+	'the keyboard help names the stock layout');
+like($help, qr/a 1\/2 key in the fourth row that flips to the other page/,
 	'and the key that flips them');
 unlike($help, qr/It has three pages - letters, a calculator and a page of special characters/,
 	'the old one-page sentence is gone');

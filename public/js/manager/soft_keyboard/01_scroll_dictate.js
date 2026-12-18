@@ -81,10 +81,12 @@ function softKbTitleUpdate() {
 	dock.find('.soft_kb_title').text(title);
 }
 
-// The special characters panel is two pages, split the way the phone keyboards
-// this dock follows do it (Gboard, iOS, Samsung): page one is punctuation and
-// the everyday symbols, page two the rest - currency, maths, arrows and marks.
-// The panel's 1/2 key flips them, and #+= always lands on page one, the page a
+// The special characters panel is two pages, laid out the way the phone
+// keyboards this dock follows do it (Samsung, Gboard, iOS): digits across the
+// top, then punctuation, then the 1/2 row with the backspace at its right. The
+// stock set fills the first four rows; the rows below carry the house's maths,
+// arrows, marks and fractions, which a phone keeps behind a long press. The
+// panel's 1/2 key flips the pages, and #+= always lands on page one, the page a
 // thumb knows by heart, rather than wherever the last visit left off.
 var jawnSoftSymPage = 1;
 
