@@ -27,12 +27,14 @@ Moved out of `AGENTS.md` (a per-task reference, not an every-request map).
   staging, the script compares the APK's certificate with that keystore and refuses anything else. A
   debug-signed APK is a valid APK and still cannot install over a release-signed app, so `--debug` is
   only for developing against the app and says so. `--no-build` stops after the bump. After staging it
-  refreshes the app's semantic index (`~/jawnos-app/termux-app/scripts/code_index.pl --build
-  --if-due`), best effort: landing the app is a plain `git push fork jawnos` with no coordinator, so
-  this is the step that keeps `~/jawnos-app/run/code_index.db` on the tip the coding agents branch
-  from. The app-side fingerprint covers only indexed source, so the version bump above does not make
-  it due (an unchanged tree is a ~0.2 s no-op), and the refresh streams its batches and says whether
-  it skipped or how much it embedded.
+  starts the app's semantic index refresh (`~/jawnos-app/termux-app/scripts/code_index.pl --build
+  --if-due`) **in the background**, best effort: landing the app is a plain `git push fork jawnos`
+  with no coordinator, so this is the step that keeps `~/jawnos-app/run/code_index.db` on the tip the
+  coding agents branch from. It is detached because a release that changed source can embed for
+  minutes on a shared machine and the APK is already staged; the run names the log
+  (`termux-app/run/code_index.log`), and the child skips in about a second when the indexed source is
+  unchanged (the version bump above is not indexed source). `--no-index` skips it; `--index-only`
+  runs it in the foreground without bumping or building, for a by-hand `gradlew` build.
 - **Build the working channel:** `perl scripts/app_build.pl --channel working` is the same release key
   and versionCode bump, built as `:app:assembleWorking` and staged as `jawnos-working-*` (product
   `working`). The signature and native-bin checks run exactly as for stable; it never stages a debug

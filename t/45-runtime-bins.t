@@ -56,6 +56,24 @@ sub shq {
 	return "'$text'";
 }
 
+sub slurp_or_empty {
+	my ($path) = @_;
+	return '' unless -f $path;
+	return slurp($path);
+}
+
+# The refresh is detached, so its line lands after app_build has returned.
+sub wait_for_steps {
+	my ($path, $re, $seconds) = @_;
+	my $deadline = time + $seconds;
+	while (time <= $deadline) {
+		my $text = slurp_or_empty($path);
+		return $text if $text =~ $re;
+		select(undef, undef, undef, 0.05);
+	}
+	return slurp_or_empty($path);
+}
+
 # A throwaway tree that looks enough like the repo for app_build.pl: the copied
 # script resolves $root from its own location, so releases/ and the fake
 # app_release.pl stay inside the temp dir (the real releases/ is never touched).
@@ -162,6 +180,7 @@ sub fake_tree {
 		my @args = ('--repo', $app);
 		push @args, '--release' if $opt->{'release'};
 		push @args, '--debug'   if $opt->{'debug'};
+		push @args, @{ $opt->{'args'} } if ref $opt->{'args'} eq 'ARRAY';
 		my $argv = join ' ', map { shq($_) } @args;
 		$out = qx{$^X '$tree/scripts/app_build.pl' $argv 2>&1};
 	}
@@ -190,32 +209,53 @@ is(slurp($r->{asset}), $manifest,
 like($r->{args}, qr/^-PjawnNativeBins=\Q$bins_dir\E$/m,
 	"gradle is told where the native binaries live");
 
-# The app index follows the build. Landing the app is a plain `git push` with
-# no coordinator, so app_build.pl is the step that keeps
-# ~/jawnos-app/run/code_index.db on the tip the coding agents branch from.
+# The app index follows the build, but it must not hold the release: app_build
+# starts the refresh and returns, so the APK is staged while the index catches up.
 my $idx = fake_tree($manifest, 1, { index => 1 });
 is($idx->{code}, 0, 'a build with the app index script succeeds') or diag($idx->{output});
-is(slurp("$idx->{tmp}/steps"), "staged\nindex --build --if-due\n",
-	'the index is refreshed only after the APK is staged');
-like($idx->{output}, qr/code index checked/, 'a silent refresh still says it was checked');
+my $steps = wait_for_steps("$idx->{tmp}/steps", qr/index --build --if-due/, 10);
+is($steps, "staged\nindex --build --if-due\n",
+	'the index is refreshed after the APK is staged, in the background');
+like($idx->{output}, qr/code index refresh started in the background/,
+	'says the refresh is detached');
+like($idx->{output}, qr{log: \Q$idx->{app}\E/run/code_index\.log},
+	'and names the log the refresh writes');
+
+# --no-index leaves the index alone (a release that is only a rebuild).
+my $skip = fake_tree($manifest, 1, { index => 1, args => ['--no-index'] });
+is($skip->{code}, 0, '--no-index still builds') or diag($skip->{output});
+is(slurp_or_empty("$skip->{tmp}/steps"), "staged\n", '--no-index starts no index refresh');
+like($skip->{output}, qr/--no-index: the code index was not refreshed/,
+	'and says the index was left alone');
+
+# --index-only refreshes without bumping or building: the one-liner for a
+# by-hand gradlew build, which app_build never sees.
+my $only = fake_tree($manifest, 1, { index => 1, args => ['--index-only'] });
+is($only->{code}, 0, '--index-only runs the index on its own') or diag($only->{output});
+is(slurp("$only->{tmp}/steps"), "index --build --if-due\n", 'only the index step ran');
+like(slurp("$only->{app}/app/build.gradle"), qr/versionCode 7\b/, '--index-only does not bump');
+like($only->{output}, qr/refreshing the code index/, 'and says it is refreshing');
 
 # An app checkout without the locator scripts is a valid build too: say so, do
 # not fail.
 is($r->{code}, 0, 'a tree without the index script still builds');
 like($r->{output}, qr/code index was not refreshed/, 'and says the index was left alone');
 
-# A dead embedding endpoint or a broken index must not sink a staged release.
+# A dead embedding endpoint or a broken index must not sink a staged release:
+# the failure belongs to the background child, never to the APK.
 my $badidx = fake_tree($manifest, 1, { index => 'fail' });
 is($badidx->{code}, 0, 'a failed index refresh does not fail the build')
 	or diag($badidx->{output});
-like($badidx->{output}, qr/code index refresh failed \(exit 3\)/, 'and the failure is named');
+like($badidx->{output}, qr/code index refresh started in the background/,
+	'it is the background child that fails, not the release');
 like($badidx->{output}, qr/^next: commit/m, 'the release instructions still print');
 
-# A no-op refresh reports the skip instead of claiming a rebuild.
+# A no-op refresh is the child's own --if-due skip; the release does not wait
+# for the answer, so it lands in the log the output names.
 my $skipidx = fake_tree($manifest, 1, { index => 'skip' });
 is($skipidx->{code}, 0, 'a skipped index refresh does not fail the build');
-like($skipidx->{output}, qr/code index is current; nothing was embedded/,
-	'and says the index was already current');
+my $skip_log = wait_for_steps("$skipidx->{app}/run/code_index.log", qr/"skipped":1/, 10);
+like($skip_log, qr/"skipped":1/, 'and the log says the index was already current');
 
 # Pin the format the Java reader depends on.
 my @lines = grep { length } split /\n/, $manifest;

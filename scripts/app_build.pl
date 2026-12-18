@@ -2,7 +2,7 @@
 # Bump the JawnOS Android app and build+stage the next APK, in one step.
 #
 #   perl scripts/app_build.pl [--repo DIR] [--no-build] [--debug]
-#                            [--channel stable|working]
+#                            [--channel stable|working] [--no-index | --index-only]
 #
 # It:
 # 1. bumps versionCode (+1) and the patch segment of versionName in
@@ -16,11 +16,14 @@
 # 4. stages it with scripts/app_release.pl on that channel's product, replacing
 #    the old build of that product so every peer's next app_release_sync
 #    carries it. The stable and working channels never replace each other,
-# 5. refreshes the app's semantic index (scripts/code_index.pl --build --if-due)
-#    best effort: landing the app is a plain `git push fork jawnos` with no
-#    coordinator behind it, so this is the one step every APK change takes. Its
-#    progress streams, and an unchanged source tree is a no-op: the version bump
-#    above is not an indexed file, so it does not dirty the fingerprint.
+# 5. starts the app's semantic index refresh (scripts/code_index.pl --build
+#    --if-due) in the background, best effort: landing the app is a plain
+#    `git push fork jawnos` with no coordinator behind it, so this is the one
+#    step every APK change takes. Detached because a release that changed source
+#    can embed for minutes on a shared machine and the APK is already staged; a
+#    stale index only warns the next query. --no-index skips it; --index-only
+#    refreshes without building. An unchanged source tree is a one-second no-op:
+#    the version bump above is not an indexed file.
 #
 # The bump is what makes the in-app updater offer the build: it compares the
 # staged APK's versionCode against the installed one, so a rebuild must be
@@ -47,14 +50,15 @@ use warnings;
 use FindBin;
 use Cwd qw(abs_path);
 use File::Copy qw(copy);
+use File::Basename qw(dirname);
 use File::Path qw(make_path);
 use File::Slurp qw(read_file write_file);
-use JSON::PP ();
 
 my $root = abs_path("$FindBin::Bin/..");
 my $home = $ENV{'HOME'};
 my $dir = "$home/jawnos-app/termux-app";
 my $build = 1;
+my ($no_index, $index_only);
 my $release;    # undef means: decide from the key, below
 my $channel = 'stable';
 while ( defined(my $arg = shift @ARGV) ) {
@@ -63,12 +67,23 @@ while ( defined(my $arg = shift @ARGV) ) {
 	if ($arg eq '--release')  { $release = 1; next; }
 	if ($arg eq '--debug')    { $release = 0; next; }
 	if ($arg eq '--channel')  { $channel = shift @ARGV; next; }
-	die "usage: app_build.pl [--repo DIR] [--no-build] [--debug] [--channel stable|working]\n";
+	if ($arg eq '--no-index') { $no_index = 1; next; }
+	if ($arg eq '--index-only') { $index_only = 1; next; }
+	die "usage: app_build.pl [--repo DIR] [--no-build] [--debug] [--channel stable|working] [--no-index | --index-only]\n";
 }
 $channel = 'stable' if $channel eq 'app';
 die "usage: app_build.pl: unknown --channel $channel (stable|working)\n"
 	unless $channel eq 'stable' || $channel eq 'working';
 die "$dir: no such directory\n" unless -d $dir;
+die "app: --no-index and --index-only are opposites\n" if $no_index && $index_only;
+
+# Refresh the app's semantic index and nothing else. A by-hand `gradlew` build
+# skips app_build's refresh, so this is the one-liner that puts the index back on
+# the tip the coding agent branches from; the release path runs the same helper
+# in the background.
+if ($index_only) {
+	exit(run_app_index($dir) ? 0 : 1);
+}
 
 # The APK a phone installs is always the signed release build. Build it
 # whenever this tree holds the key; --debug is the deliberate dev escape, and
@@ -216,52 +231,66 @@ system('perl', "$root/scripts/app_release.pl", '--product', $channel, $apk) == 0
 # app is a plain `git push fork jawnos`, so no house coordinator refreshes
 # ~/jawnos-app/run/code_index.db after it; without this step the index stays on
 # the previous tip until someone runs the build by hand (2026-12-16: it was one
-# commit behind at 883c051c). Best effort: the APK is already staged, so a
-# missing script or a failed embed is a note, never a failed release.
-refresh_app_index($dir);
+# commit behind at 883c051c). It starts in the background: the APK is already
+# staged, and a release that changed source can embed for minutes on a shared
+# machine. Best effort - a missing script or a failed embed is a note in the log,
+# never a failed release.
+if ($no_index) {
+	print "app: --no-index: the code index was not refreshed\n";
+}
+else {
+	start_app_index($dir);
+}
 
 print "next: commit the bumped app/build.gradle, then run perl scripts/app_publish.pl"
 	. ($channel eq 'working' ? " --channel working" : '') . "\n";
 
-# Keep the app's own code index on the tip this build came from; one canonical
-# index serves every checkout and worktree (~/jawnos-app/run/code_index.db), so
-# this is a cheap delta, and --if-due makes a build with nothing new a no-op.
-sub refresh_app_index {
+# The app's own code index, on the tip this build came from: one canonical index
+# serves every checkout and worktree (~/jawnos-app/run/code_index.db). The child's
+# --if-due makes a build with nothing new a one-second no-op, and its own lock
+# turns a second build into a skip instead of a second writer.
+sub app_index_paths {
 	my ($repo) = @_;
-	my $script = "$repo/scripts/code_index.pl";
+	return ("$repo/scripts/code_index.pl", "$repo/run/code_index.log");
+}
+
+# --index-only: run it here, streaming its progress and its one-line result.
+sub run_app_index {
+	my ($repo) = @_;
+	my ($script) = app_index_paths($repo);
+	unless (-f $script) {
+		print "app: no $script; the code index was not refreshed\n";
+		return 0;
+	}
+	print "app: refreshing the code index (only changed source embeds)\n";
+	return system('perl', $script, '--build', '--if-due') == 0;
+}
+
+# The release path: start it and return. The child takes the index's lock, does
+# the fingerprint check itself, and exits when the source is unchanged; its
+# progress and JSON result land in the log, never on this terminal.
+sub start_app_index {
+	my ($repo) = @_;
+	my ($script, $log) = app_index_paths($repo);
 	unless (-f $script) {
 		print "app: no $script; the code index was not refreshed\n";
 		return;
 	}
-	print "app: refreshing the code index (only changed source embeds)\n";
-	# The child's progress goes to stderr and streams here; its stdout stays the
-	# one JSON line, captured so the run can say skipped or how much it embedded.
-	my $out = '';
-	my $fh;
-	unless (open($fh, '-|', 'perl', $script, '--build', '--if-due')) {
-		print "app: could not run $script: $!\n";
+	make_path(dirname($log)) unless -d dirname($log);
+	my $cmd = '( cd ' . shq($repo) . ' && perl ' . shq($script)
+		. ' --build --if-due >> ' . shq($log) . ' 2>&1 < /dev/null & )';
+	unless (system('sh', '-c', $cmd) == 0) {
+		print "app: could not start the code index refresh; run perl $script --build --if-due by hand\n";
 		return;
 	}
-	{ local $/; $out = <$fh> // ''; }
-	close $fh;
-	my $rc = $?;
-	if ($rc == 0) {
-		my ($line) = grep { /\S/ } reverse split /\n/, $out;
-		my $result = eval { JSON::PP->new->decode($line // '') };
-		if (ref $result eq 'HASH' && $result->{'skipped'}) {
-			print "app: code index is current; nothing was embedded\n";
-		}
-		elsif (ref $result eq 'HASH' && $result->{'ok'}) {
-			printf "app: code index refreshed (%d chunks, %d embedded, %ds)\n",
-				$result->{'count'} // 0, $result->{'embedded'} // 0, $result->{'seconds'} // 0;
-		}
-		else {
-			print "app: code index checked\n";
-		}
-		return;
-	}
-	my $why = $rc == -1 ? "could not run $script: $!" : 'exit ' . ($rc >> 8);
-	print "app: code index refresh failed ($why); run perl scripts/code_index.pl --build --if-due by hand\n";
+	print "app: code index refresh started in the background (log: $log)\n";
+}
+
+sub shq {
+	my ($text) = @_;
+	$text = '' unless defined $text;
+	$text =~ s/'/'\\''/g;
+	return "'$text'";
 }
 
 # The SDK tool of that name, newest build-tools first; undef when the SDK does
