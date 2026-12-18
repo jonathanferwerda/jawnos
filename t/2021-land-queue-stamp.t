@@ -65,6 +65,8 @@ my $stamp_at = index($watcher, 'land_queue_stamp_matches');
 my $snap_at  = index($watcher, 'land_queue_snapshot');
 ok($stamp_at >= 0 && $snap_at > $stamp_at, 'the stamp is checked before the snapshot');
 like($watcher, qr/live, unchanged/, 'and an unchanged queue says so without a rebuild');
+like($watcher, qr/summary\s*=>\s*1/, 'and a changed queue asks only for summary rows');
+unlike($watcher, qr/land_queue_cache_read/, 'without decoding the full cache itself');
 like($land, qr/&land_queue_stamp_write\(\$snap, \$signature, \$path\) if \$ok/,
 	'every cache write maintains the stamp');
 

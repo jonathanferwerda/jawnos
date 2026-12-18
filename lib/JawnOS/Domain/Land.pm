@@ -97,9 +97,10 @@ sub land_queue_git {
 	return ($? >> 8, $stdout);
 }
 
-# One ticket per JSON file. JSON::PP rather than Mojo::JSON because a refusal
-# keeps raw suite bytes in result.excerpt; this view drops that field but the
-# file itself must still decode.
+# One ticket per JSON file. Mojo::JSON decodes the common valid-UTF-8 ticket
+# about four times faster than JSON::PP; a refusal can keep raw suite bytes in
+# result.excerpt, which Mojo::JSON rejects, so those files fall back to
+# JSON::PP. This view drops excerpt but the file itself must still decode.
 sub land_queue_tickets {
 	my ($dir) = @_;
 	opendir(my $dh, $dir) or return [];
@@ -111,7 +112,9 @@ sub land_queue_tickets {
 		local $/;
 		my $raw = <$fh>;
 		close $fh;
-		my $ticket = eval { JSON::PP->new->decode($raw) };
+		my $ticket = eval { decode_json($raw) };
+		$ticket = eval { JSON::PP->new->decode($raw) }
+			unless ref $ticket eq 'HASH';
 		push @tickets, $ticket if ref $ticket eq 'HASH';
 	}
 	return [ sort {
@@ -212,23 +215,55 @@ sub land_queue_ticket {
 	return \%row;
 }
 
-# Read the queue and shape it. This is the only full read; the watcher calls it
-# when the directory's mtime changed, and a route calls it once if no snapshot
-# exists yet.
+# Read the queue and shape it. This is the only full read; a route calls it
+# once if no snapshot exists yet. With summary => 1 it keeps only what a
+# thirty-second watcher or summary needs (counts, live, recent) and skips the
+# history rows and their sort; the watcher calls it when the directory's mtime
+# changed.
 sub land_queue_build {
-	my ($dir) = @_;
-	return { ok => 1, empty => 1, counts => { map { $_ => 0 } @STATES },
-		live => [], recent => [], history => [], total => 0, history_total => 0,
-		generated_at => time, source => 'local', dir => '' } unless defined $dir && -d $dir;
+	my ($dir, %opts) = @_;
+	my $summary_only = $opts{'summary'} ? 1 : 0;
+	unless (defined $dir && -d $dir) {
+		my $empty = {
+			ok => 1, empty => 1, counts => { map { $_ => 0 } @STATES },
+			live => [], recent => [], total => 0, history_total => 0,
+			generated_at => time, source => 'local', dir => '',
+		};
+		if ($summary_only) { $empty->{'summary_only'} = 1 }
+		else { $empty->{'history'} = [] }
+		return $empty;
+	}
 	my $tickets = &land_queue_tickets($dir);
 	return { ok => 0, error => 'the landing queue could not be read' }
 		unless ref $tickets eq 'ARRAY';
 
 	my %counts = map { $_ => 0 } @STATES;
-	my (@history, @live);
+	my (@history, @live, @recent_candidates);
+	my $total = 0;
 	foreach my $ticket ( @{$tickets} ) {
+		if ($summary_only) {
+			my $state = lc($ticket->{'state'} // 'queued');
+			$state = 'unknown' unless grep { $_ eq $state } @STATES;
+			if ($state eq 'queued' || $state eq 'running') {
+				my $row = &land_queue_ticket($ticket) or next;
+				push @live, $row;
+			}
+			else {
+				my $finished  = &land_queue_number($ticket->{'finished_at'});
+				my $started   = &land_queue_number($ticket->{'started_at'});
+				my $submitted = &land_queue_number($ticket->{'submitted_at'});
+				my $start = $started || $submitted;
+				my $time  = $finished || $start || 0;
+				push @recent_candidates,
+					[ $time, &land_queue_text($ticket->{'id'}), $ticket ];
+			}
+			$counts{ $state }++;
+			$total++;
+			next;
+		}
 		my $row = &land_queue_ticket($ticket) or next;
 		$counts{ $row->{'state'} }++;
+		$total++;
 		push @history, $row;
 		push @live, $row if $row->{'state'} eq 'queued' || $row->{'state'} eq 'running';
 	}
@@ -239,60 +274,88 @@ sub land_queue_build {
 	my $position = 0;
 	$_->{'position'} = ++$position for @live;
 
-	@history = sort {
-		my $at = $a->{'finished_at'} || $a->{'start_time'} || 0;
-		my $bt = $b->{'finished_at'} || $b->{'start_time'} || 0;
-		($bt <=> $at) || ($b->{'id'} cmp $a->{'id'})
-	} @history;
+	my @recent;
+	if ($summary_only) {
+		@recent_candidates = sort {
+			($b->[0] <=> $a->[0]) || ($b->[1] cmp $a->[1])
+		} @recent_candidates;
+		splice @recent_candidates, $RECENT_LIMIT if @recent_candidates > $RECENT_LIMIT;
+		@recent = map { &land_queue_ticket($_->[2]) } @recent_candidates;
+	}
+	else {
+		@history = sort {
+			my $at = $a->{'finished_at'} || $a->{'start_time'} || 0;
+			my $bt = $b->{'finished_at'} || $b->{'start_time'} || 0;
+			($bt <=> $at) || ($b->{'id'} cmp $a->{'id'})
+		} @history;
+		@recent = grep { $_->{'state'} ne 'queued' && $_->{'state'} ne 'running' } @history;
+		splice @recent, $RECENT_LIMIT if @recent > $RECENT_LIMIT;
+	}
 
-	my @recent = grep { $_->{'state'} ne 'queued' && $_->{'state'} ne 'running' } @history;
-	splice @recent, $RECENT_LIMIT if @recent > $RECENT_LIMIT;
-
-	return {
+	my $snap = {
 		ok            => 1,
 		counts        => \%counts,
 		live          => \@live,
 		recent        => \@recent,
-		history       => \@history,
-		total         => scalar(@history),
-		history_total => scalar(@history),
+		total         => $total,
+		history_total => $total,
 		generated_at  => time,
 		source        => 'local',
 		dir           => $dir,
 	};
+	if ($summary_only) { $snap->{'summary_only'} = 1 }
+	else { $snap->{'history'} = \@history }
+	return $snap;
 }
 
 # The snapshot, reused from the cache while the directory has not moved. The
 # cache's mtime check is what keeps a quiet queue free: an unchanged directory
-# never pays for decoding 2,000 tickets.
+# never pays for decoding 2,000 tickets. summary => 1 asks for a summary-only
+# snapshot (no history rows); refresh => 1 skips the cache-hit read because the
+# watcher already proved the mtime moved from its small stamp.
 sub land_queue_snapshot {
 	my %opts = ref $_[0] eq 'HASH' ? %{ $_[0] } : @_;
 	my $dir = defined $opts{'dir'} && length $opts{'dir'}
 		? $opts{'dir'} : &land_queue_dir();
 	my $now = time;
+	my $want_history = $opts{'summary'} ? 0 : 1;
 	unless (defined $dir && length $dir) {
 		return { ok => 1, empty => 1, counts => { map { $_ => 0 } @STATES },
-			live => [], recent => [], history => [], total => 0, history_total => 0,
+			live => [], recent => [], total => 0, history_total => 0,
+			($want_history ? (history => []) : (summary_only => 1)),
 			generated_at => $now, source => 'local', dir => '' };
 	}
 	my $mtime = (stat($dir))[9] // 0;
 	my $path  = $opts{'cache_path'};
-	if ($opts{'cache'}) {
-		my $cached = &land_queue_cache_read($path);
-		if (ref $cached eq 'HASH' && ref $cached->{'snapshot'} eq 'HASH'
-			&& (($cached->{'source'} // '') eq 'local')
-			&& (($cached->{'dir'} // '') eq $dir)
-			&& (($cached->{'dir_mtime'} // -1) == $mtime)) {
-			my $snap = $cached->{'snapshot'};
-			# A cache written before the summary sidecar existed has none. Seed it
-			# here, or a quiet queue would keep paying for the full decode because
-			# no snapshot is being built to write a sidecar.
-			&land_queue_summary_write($snap, $path)
-				unless defined &land_queue_summary_cached($path, $dir, $mtime);
-			return $snap;
+	if ($opts{'cache'} && !$opts{'refresh'}) {
+		if (!$want_history) {
+			my $summary = &land_queue_summary_cached($path, $dir, $mtime);
+			if (ref $summary eq 'HASH') {
+				$summary->{'summary_only'} = 1;
+				return $summary;
+			}
+		}
+		else {
+			my $cached = &land_queue_cache_read($path);
+			if (ref $cached eq 'HASH' && ref $cached->{'snapshot'} eq 'HASH'
+				&& (($cached->{'source'} // '') eq 'local')
+				&& (($cached->{'dir'} // '') eq $dir)
+				&& (($cached->{'dir_mtime'} // -1) == $mtime)) {
+				my $snap = $cached->{'snapshot'};
+				# A summary-only cache carries no history; a route asking for
+				# history must rebuild it instead of serving an empty drawer.
+				if (ref $snap->{'history'} eq 'ARRAY' && !$snap->{'summary_only'}) {
+					# A cache written before the summary sidecar existed has none. Seed it
+					# here, or a quiet queue would keep paying for the full decode because
+					# no snapshot is being built to write a sidecar.
+					&land_queue_summary_write($snap, $path)
+						unless defined &land_queue_summary_cached($path, $dir, $mtime);
+					return $snap;
+				}
+			}
 		}
 	}
-	my $snap = &land_queue_build($dir);
+	my $snap = &land_queue_build($dir, $want_history ? () : (summary => 1));
 	return $snap unless $snap->{'ok'};
 	$snap->{'dir'}       = $dir;
 	$snap->{'dir_mtime'} = $mtime;
@@ -648,6 +711,9 @@ sub land_queue_watch_tick {
 	my $authority = &land_queue_authority();
 	return 'land queue: ' . ($authority->{'error'} || 'no authority') unless $authority->{'ok'};
 
+	# The stamp is the small change record: previous signature, source and mtime
+	# without decoding the megabyte snapshot cache on either path.
+	my $stamp = &land_queue_stamp_read();
 	my $snap;
 	if ($authority->{'local'}) {
 		# The directory's mtime is the change signal, and the stamp carries the
@@ -655,13 +721,15 @@ sub land_queue_watch_tick {
 		# history need not be decoded just to say so.
 		my $dir = &land_queue_dir();
 		my $mtime = (defined $dir && length $dir) ? ((stat($dir))[9] // 0) : 0;
-		my $stamp = &land_queue_stamp_read();
 		if (&land_queue_stamp_matches($stamp, $dir, $mtime)) {
 			my $counts = $stamp->{'counts'} || {};
 			my $live = ($counts->{'queued'} // 0) + ($counts->{'running'} // 0);
 			return 'land queue: ' . $live . ' live, unchanged';
 		}
-		$snap = &land_queue_snapshot({ cache => 1, history => 1 });
+		# The stamp proved the queue moved. Build only the summary rows (counts,
+		# live, recent) and refresh the cache/stamp; the history is rebuilt on
+		# demand by a route that actually pages through it.
+		$snap = &land_queue_snapshot({ cache => 1, summary => 1, refresh => 1 });
 	}
 	else {
 		$snap = &land_queue_fetch({ target => $authority->{'target'}, summary => 1 });
@@ -673,12 +741,13 @@ sub land_queue_watch_tick {
 	$snap->{'source'} = $authority->{'local'} ? 'local' : 'remote';
 	$snap->{'fetched_at'} = time;
 	my $signature = &land_queue_signature($snap);
-	my $cached = &land_queue_cache_read();
-	my $changed = !$cached
-		|| (($cached->{'signature'} // '') ne $signature)
-		|| (($cached->{'source'} // '') ne $snap->{'source'});
+	my $previous = ref $stamp eq 'HASH' ? $stamp : undef;
+	my $previous_mtime = $previous ? ($previous->{'dir_mtime'} // -1) : -1;
+	my $changed = !$previous
+		|| (($previous->{'signature'} // '') ne $signature)
+		|| (($previous->{'source'} // '') ne $snap->{'source'});
 	my $needs_write = $changed
-		|| ($authority->{'local'} && (($cached->{'dir_mtime'} // -1) != ($snap->{'dir_mtime'} // -2)));
+		|| ($authority->{'local'} && ($previous_mtime != ($snap->{'dir_mtime'} // -2)));
 	&land_queue_cache_write($snap, $signature) if $needs_write;
 	eval { &Websocket::send('tab', { land_queue => 'changed' }) } if $changed;
 
