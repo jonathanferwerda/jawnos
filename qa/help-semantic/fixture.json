@@ -1,0 +1,160 @@
+{
+  "version": 1,
+  "notes": "Synthetic help topics for the Guide semantic-index embedder benchmark. No house data and no real personal details. 22 short topics, 39 queries in direct, paraphrase, typo and multi-word shapes; every query names one expected topic id.",
+  "documents": [
+    {
+      "id": "accounting",
+      "title": "Accounting",
+      "text": "Accounting: track money in and out. Record a sale, an expense, a vendor bill or a tax payment against an account. Each entry is a transaction in the ledger; attach a receipt, reconcile the month, and check the balance. Income and spending categories keep the budget honest."
+    },
+    {
+      "id": "appointments",
+      "title": "Appointments",
+      "text": "Appointments: book and manage time. Create an appointment with a date, start time and length, then reschedule, move or cancel it. Set a reminder before the visit and see today's calendar at a glance. Repeating slots cover a standing meeting."
+    },
+    {
+      "id": "music",
+      "title": "Music",
+      "text": "Music: play and control sound. Play, pause, resume or skip a track, pick an album or playlist, and set the volume. Speakers and headphones connect over Bluetooth. Shuffle the queue or repeat one song."
+    },
+    {
+      "id": "notes",
+      "title": "Notes",
+      "text": "Notes: write down a thought. Create a note for an idea, a list or a reminder, then search, tag, pin or delete it. Notes save as you type and sync to every device. A quick capture box takes a line before you forget it."
+    },
+    {
+      "id": "health",
+      "title": "Health",
+      "text": "Health: watch the body over time. Log weight, sleep, steps, mood and energy, or note a symptom and a medication dose. Charts show the trend across the week and the month, and an appointment can be made with a clinician."
+    },
+    {
+      "id": "network",
+      "title": "Network",
+      "text": "Network: get back online. Join a wifi network with its password, check the signal, or plug in an ethernet cable. When the connection drops, reconnect the router and test the internet. A weak signal shows as a slow or offline page."
+    },
+    {
+      "id": "backup",
+      "title": "Backup",
+      "text": "Backup: keep a spare copy. Back up files and photos to a drive or the cloud, take a snapshot before a change, and restore an earlier version if something is lost. Verify the archive and prune old copies so the disk does not fill."
+    },
+    {
+      "id": "photos",
+      "title": "Photos",
+      "text": "Photos: keep and share pictures. The camera saves an image to the gallery; open an album, mark a favourite, edit or delete a shot, and share a copy with the house. Search by date or place."
+    },
+    {
+      "id": "mail",
+      "title": "Mail",
+      "text": "Mail: read and send email. Open the inbox, compose a message, reply or forward, and attach a file. Move a message to a folder, mark it read, or report spam. Unread mail shows a count on the badge."
+    },
+    {
+      "id": "calendar",
+      "title": "Calendar",
+      "text": "Calendar: see the month and week. Every event sits on a date and time; switch between day, week and month views, add an appointment, or invite someone. Colours separate work, home and birthdays."
+    },
+    {
+      "id": "contacts",
+      "title": "Contacts",
+      "text": "Contacts: keep people's details. Save a name, phone number, email address and street address, then search or call from the list. A contact is shared across the house, and a recent caller can be saved in one tap."
+    },
+    {
+      "id": "tasks",
+      "title": "Tasks",
+      "text": "Tasks: finish what you started. Add a todo to a project, give it a due date and a deadline, assign it to someone, tick the checklist and mark it complete. Open work sorts to the top."
+    },
+    {
+      "id": "budget",
+      "title": "Budget",
+      "text": "Budget: plan the month. Set a spending limit for each category, compare it with actual expense and income, and watch the savings goal. The plan rolls over, and a warning appears when a category is close to its limit."
+    },
+    {
+      "id": "weather",
+      "title": "Weather",
+      "text": "Weather: what the sky will do. Check the temperature, rain chance, humidity and wind for the house's location, hour by hour and over the next few days. A storm warning arrives before the weather turns."
+    },
+    {
+      "id": "recipes",
+      "title": "Recipes",
+      "text": "Recipes: cook a meal. Browse a recipe, read the ingredients and steps, set a timer, and scale the amounts for more people. Save a favourite dinner and add missing items to the shopping list."
+    },
+    {
+      "id": "shopping",
+      "title": "Grocery list",
+      "text": "Grocery list: shop once. Add an item to the list, set a quantity and a price, tick it off in the store, and sort by aisle. The list is shared so anyone in the house can add milk or eggs."
+    },
+    {
+      "id": "devices",
+      "title": "Devices",
+      "text": "Devices: pair and sync. Find a phone, tablet or laptop on the house network, pair it over Bluetooth, check the battery, and sync files. Remove a device you no longer use."
+    },
+    {
+      "id": "security",
+      "title": "Security",
+      "text": "Security: keep the account safe. Change the password, turn on two-factor login, review the devices that are signed in, and manage privacy permissions. A lock screen and a passcode guard the phone."
+    },
+    {
+      "id": "updates",
+      "title": "Updates",
+      "text": "Updates: install the new version. Check for an update, download the release, install it and restart. The release notes list what changed; a failed update keeps the old version until it is retried."
+    },
+    {
+      "id": "printing",
+      "title": "Printing",
+      "text": "Printing: put ink on paper. Choose a printer, set the page size and copies, then print, scan or copy. Replace the ink cartridge and clear a paper jam when the job will not start."
+    },
+    {
+      "id": "travel",
+      "title": "Travel",
+      "text": "Travel: plan a trip. Book a flight, a hotel and a car, keep the itinerary on one page, and open the map or route. A confirmation number and a boarding time sit beside each leg."
+    },
+    {
+      "id": "home",
+      "title": "Home",
+      "text": "Home: control the rooms. Turn the lights on or off, dim a lamp, set the thermostat temperature, and run a scene for morning or night. Automation follows the schedule and the motion sensor."
+    }
+  ],
+  "queries": [
+    { "q": "record a sale and an expense", "target": "accounting", "group": "direct" },
+    { "q": "play a track", "target": "music", "group": "direct" },
+    { "q": "write a note", "target": "notes", "group": "direct" },
+    { "q": "join a wifi network", "target": "network", "group": "direct" },
+    { "q": "back up my files to a drive", "target": "backup", "group": "direct" },
+    { "q": "send an email with an attachment", "target": "mail", "group": "direct" },
+    { "q": "add an appointment", "target": "appointments", "group": "direct" },
+    { "q": "check the weather forecast", "target": "weather", "group": "direct" },
+    { "q": "add a task with a deadline", "target": "tasks", "group": "direct" },
+    { "q": "print a page", "target": "printing", "group": "direct" },
+    { "q": "save a phone number", "target": "contacts", "group": "direct" },
+    { "q": "install the latest update", "target": "updates", "group": "direct" },
+
+    { "q": "i sold a tablet and paid the tax on it", "target": "accounting", "group": "paraphrase" },
+    { "q": "make the sound stop for a minute", "target": "music", "group": "paraphrase" },
+    { "q": "jot down an idea before i forget", "target": "notes", "group": "paraphrase" },
+    { "q": "my phone won't join the house wifi", "target": "network", "group": "paraphrase" },
+    { "q": "keep a copy of everything in case the drive dies", "target": "backup", "group": "paraphrase" },
+    { "q": "how many steps did i take today", "target": "health", "group": "paraphrase" },
+    { "q": "remind me about the dentist next week", "target": "appointments", "group": "paraphrase" },
+    { "q": "put milk and eggs on the grocery list", "target": "shopping", "group": "paraphrase" },
+    { "q": "how warm will it be this afternoon", "target": "weather", "group": "paraphrase" },
+    { "q": "i want to cook dinner from what is in the fridge", "target": "recipes", "group": "paraphrase" },
+    { "q": "make sure nobody can get into my account", "target": "security", "group": "paraphrase" },
+    { "q": "set the living room lights to dim", "target": "home", "group": "paraphrase" },
+    { "q": "share the pictures from the party", "target": "photos", "group": "paraphrase" },
+    { "q": "set a monthly spending limit", "target": "budget", "group": "paraphrase" },
+
+    { "q": "recrod a sale", "target": "accounting", "group": "typo" },
+    { "q": "schedul an appointment", "target": "appointments", "group": "typo" },
+    { "q": "backp my files", "target": "backup", "group": "typo" },
+    { "q": "wiffi password", "target": "network", "group": "typo" },
+    { "q": "weahter forecast", "target": "weather", "group": "typo" },
+    { "q": "musci playlist", "target": "music", "group": "typo" },
+
+    { "q": "record the sale then pay the vendor tax", "target": "accounting", "group": "multi-word" },
+    { "q": "play some music and turn the volume down", "target": "music", "group": "multi-word" },
+    { "q": "add milk to the grocery shopping list", "target": "shopping", "group": "multi-word" },
+    { "q": "book a hotel for the trip next month", "target": "travel", "group": "multi-word" },
+    { "q": "put the meeting on the calendar and remind me", "target": "calendar", "group": "multi-word" },
+    { "q": "check the temperature and the chance of rain", "target": "weather", "group": "multi-word" },
+    { "q": "pair my phone over bluetooth and check the battery", "target": "devices", "group": "multi-word" }
+  ]
+}

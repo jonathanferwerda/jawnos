@@ -1,0 +1,175 @@
+{
+  "documents": [
+    {
+      "source": "note",
+      "uuid": "n01",
+      "app": "notes",
+      "ts": 1741046400000,
+      "text": "Marlowe's birthday is on 12 September. He would like a brass telescope and a dark blue bicycle bell."
+    },
+    {
+      "source": "note",
+      "uuid": "n02",
+      "app": "home",
+      "ts": 1739174400000,
+      "text": "Tobias the boiler engineer says the pressure valve on the Alder Street flat must be replaced before winter."
+    },
+    {
+      "source": "note",
+      "uuid": "n03",
+      "app": "home",
+      "ts": 1739836800000,
+      "text": "The kitchen tap drips at night. Plumber Nadia quoted one hundred and forty to replace the cartridge and the flexible hose."
+    },
+    {
+      "source": "note",
+      "uuid": "n04",
+      "app": "pets",
+      "ts": 1740441600000,
+      "text": "Biscuit the dog needs his annual booster before the end of the month, and his claws are getting long."
+    },
+    {
+      "source": "note",
+      "uuid": "n05",
+      "app": "garden",
+      "ts": 1741651200000,
+      "text": "Idea for the south fence: build a raised herb bed with rosemary, thyme and two lavender bushes."
+    },
+    {
+      "source": "note",
+      "uuid": "n06",
+      "app": "work",
+      "ts": 1742256000000,
+      "text": "Project Lantern retrospective moved to Thursday. Finish the migration checklist and the rollback plan first."
+    },
+    {
+      "source": "note",
+      "uuid": "n07",
+      "app": "notes",
+      "ts": 1742860800000,
+      "text": "Juniper takes oat milk in her coffee and keeps a spare umbrella in the hall cupboard."
+    },
+    {
+      "source": "note",
+      "uuid": "n08",
+      "app": "health",
+      "ts": 1743552000000,
+      "text": "Physio routine: calf raises, single-leg balance and wall sits, three sets every morning."
+    },
+    {
+      "source": "note",
+      "uuid": "n09",
+      "app": "music",
+      "ts": 1744156800000,
+      "text": "Piano lesson with Mr Ellery is every second Wednesday at half past six. Bring the Bach minuet book."
+    },
+    {
+      "source": "note",
+      "uuid": "n10",
+      "app": "home",
+      "ts": 1744761600000,
+      "text": "Clean the washing machine filter on the first Sunday of each month."
+    },
+    {
+      "source": "note",
+      "uuid": "n11",
+      "app": "notes",
+      "ts": 1745366400000,
+      "text": "Camping list: tent pegs, head torch, thermos, wool socks and the green groundsheet."
+    },
+    {
+      "source": "note",
+      "uuid": "n12",
+      "app": "work",
+      "ts": 1746489600000,
+      "text": "Client call with Harbourline about the invoice dispute is Monday at ten."
+    },
+    {
+      "source": "note",
+      "uuid": "n13",
+      "app": "notes",
+      "ts": 1747180800000,
+      "text": "The library books are due back on 30 May; renew the atlas and the bird guide if nobody has reserved them."
+    },
+    {
+      "source": "appointment",
+      "uuid": "a01",
+      "app": "calendar",
+      "ts": 1747785600000,
+      "title": "Dentist",
+      "text": "Dentist check-up for Marlowe, including a cleaning and a filling check."
+    },
+    {
+      "source": "appointment",
+      "uuid": "a02",
+      "app": "pets",
+      "ts": 1748390400000,
+      "title": "Vet visit",
+      "text": "Biscuit booster vaccination and nail trim."
+    },
+    {
+      "source": "appointment",
+      "uuid": "a03",
+      "app": "home",
+      "ts": 1748995200000,
+      "title": "Boiler service",
+      "text": "Boiler service with Tobias; replace the pressure valve."
+    },
+    {
+      "source": "appointment",
+      "uuid": "a04",
+      "app": "music",
+      "ts": 1749600000000,
+      "title": "Piano lesson",
+      "text": "Piano lesson with Mr Ellery; scales and the Bach minuet."
+    },
+    {
+      "source": "appointment",
+      "uuid": "a05",
+      "app": "health",
+      "ts": 1750204800000,
+      "title": "Physio review",
+      "text": "Physio review; check the calf raises and wall sits."
+    },
+    {
+      "source": "appointment",
+      "uuid": "a06",
+      "app": "work",
+      "ts": 1750809600000,
+      "title": "Invoice meeting",
+      "text": "Harbourline invoice meeting with Priya."
+    }
+  ],
+  "queries": [
+    { "q": "Biscuit booster vaccination and nail trim", "expect": "a02", "group": "direct" },
+    { "q": "boiler service with Tobias replace pressure valve", "expect": "a03", "group": "direct" },
+    { "q": "kitchen tap cartridge and flexible hose", "expect": "n03", "group": "direct" },
+    { "q": "raised herb bed rosemary thyme lavender", "expect": "n05", "group": "direct" },
+    { "q": "Bach minuet book for piano lesson", "expect": "n09", "group": "direct" },
+    { "q": "dentist cleaning and filling check for Marlowe", "expect": "a01", "group": "direct" },
+
+    { "q": "what is the name of the boiler engineer", "expect": "n02", "group": "paraphrase" },
+    { "q": "how often should the washing machine filter be cleaned", "expect": "n10", "group": "paraphrase" },
+    { "q": "which exercises strengthen the calf", "expect": "n08", "group": "paraphrase" },
+    { "q": "who keeps a spare umbrella in the hall cupboard", "expect": "n07", "group": "paraphrase" },
+    { "q": "what should I pack for the camping trip", "expect": "n11", "group": "paraphrase" },
+
+    { "q": "what is happening on 12 September", "expect": "n01", "group": "date" },
+    { "q": "when is the Harbourline invoice dispute call", "expect": "n12", "group": "date" },
+    { "q": "when are the library books due back", "expect": "n13", "group": "date" },
+    { "q": "what is scheduled every second Wednesday at half past six", "expect": "n09", "group": "date" },
+    { "q": "when is the Project Lantern retrospective", "expect": "n06", "group": "date" },
+
+    { "q": "what does Marlowe want for his birthday", "expect": "n01", "group": "person" },
+    { "q": "what does Juniper take in her coffee", "expect": "n07", "group": "person" },
+    { "q": "who quoted one hundred and forty for the tap", "expect": "n03", "group": "person" },
+    { "q": "who teaches the piano lessons", "expect": "n09", "group": "person" },
+    { "q": "who is the Harbourline invoice meeting with", "expect": "a06", "group": "person" },
+
+    { "q": "migration checklist and rollback plan", "expect": "n06", "group": "topic" },
+    { "q": "calf raises and wall sits routine", "expect": "n08", "group": "topic" },
+    { "q": "annual booster for Biscuit the dog", "expect": "n04", "group": "topic" },
+    { "q": "garden bed along the south fence", "expect": "n05", "group": "topic" },
+    { "q": "physio review appointment", "expect": "a05", "group": "topic" }
+  ]
+}

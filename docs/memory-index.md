@@ -1,0 +1,146 @@
+# Record memory: the Guide's index over Notes and appointment notes
+
+**Status:** built 2026-12-18, first slice. Notes and appointment notes only;
+mail, chat and transcripts are deliberately out of scope until this slice is
+measured on the house's own questions.
+
+The Guide's `find` tool already searches names and the words that appear in a
+record. It is silent when the person paraphrases: "what did we decide about the
+backsplash?" finds nothing unless "backsplash" survived in the text. This index
+is the missing fallback: a local embedding index over the person's own notes,
+queried only when the exact words find nothing.
+
+It is the third index, beside:
+
+| Index | Corpus | File | Read by |
+|---|---|---|---|
+| `Semantic.pm` | help topics and app-action documents | `run/semantic_index.json` | the Guide and the voice router |
+| `CodeIndex.pm` | source code | `run/code_index.db` | the Coding agent |
+| `MemoryIndex.pm` | Notes and appointment notes | `run/memory_index.db` | `find` and the CLI |
+
+## What is indexed
+
+- `notes.text` rows, newest first, skipping:
+  - drafts (`uuid` starts with `appdraft_`),
+  - tombstoned rows (`ost = 'deleting'`),
+  - sealed notes (a base64 container with no whitespace and a `:::---:::` marker),
+  - rows filed under a private app, and rows hidden by the current visibility
+    rule.
+- `appointments.notes`, `start_notes` and `end_notes`, newest first, with the
+  same private and tombstone rules. A record with no note text is not indexed.
+
+A chunk is one record, or one bounded part of a long record: paragraphs are
+kept whole when they fit, a long paragraph is cut on sentence boundaries, and
+the chunks overlap by about 120 characters. Each chunk carries a header with
+the source, app and date, so a fragment is self-describing.
+
+The index stores a **pointer and a short excerpt**, never a second full copy of
+the record. At query time the live row is read again through the same
+visibility rules the rest of the house uses; a record deleted or hidden after
+the build cannot be named by a stale vector.
+
+Private apps are excluded at build time even while a fingerprint grant is live.
+A plaintext index on disk is not a private place. A private note therefore does
+not answer a memory query; that is the correct trade, not an oversight.
+
+## Build and query
+
+```sh
+# incremental build; unchanged chunks keep their vectors
+perl scripts/memory_index.pl --build
+
+# build only when a record is newer than the index
+perl scripts/memory_index.pl --if-due
+
+# inspect
+perl scripts/memory_index.pl --report
+
+# ask by meaning
+perl scripts/memory_index.pl --query "what tile did we pick for the kitchen"
+
+# a machine with no embedder, or a test
+perl scripts/memory_index.pl --build --backend lexical
+```
+
+The default model is `all-minilm` (384-d). The setting
+`mail/memory_index_model` overrides it per house. The code index keeps
+`granite-embedding:278m`; the two corpora have different shapes and can move
+independently.
+
+The query score is the same hybrid shape the code index uses: cosine, the
+query's own words, and BM25 when SQLite has FTS5. A model outage degrades to
+the lexical half and sets `degraded => 1`; it does not fail the turn.
+
+## How the Guide uses it
+
+`Manager::help_search` (`lib/JawnOS/Manager/Part01.pm`) is the read behind the
+Guide's `find` action. After the exact search and the measure search, if the
+visible count is zero, it asks `subs::memory_index_query` for up to five
+matches. It adds their apps and dates to the same result and appends a
+`by meaning:` block to `help_search_summary`, the one-line report the model
+reads.
+
+This is deliberately a fallback. A lexical hit keeps its old answer, so the
+new index cannot change a search that already worked. A missing, stale or
+unreadable index is silent.
+
+Example:
+
+```text
+find: backsplash colour
+nothing found; by meaning: notes December 01, 2026 the green tile from the sample board
+```
+
+## Side-by-side benchmark
+
+`qa/memory-index/bench.pl` runs the shipped
+`memory_index_build -> memory_index_query` path over a synthetic fixture
+(`qa/memory-index/fixture.json`), builds a temporary index under `/tmp`, and
+reports top-1, top-3, top-5 and MRR per query shape. It compares the lexical
+baseline with `all-minilm` and `granite-embedding:278m`. It never reads or
+writes the live database or `run/memory_index.db`.
+
+```sh
+perl -Ilib qa/memory-index/bench.pl --self-test
+perl -Ilib qa/memory-index/bench.pl
+perl -Ilib qa/memory-index/bench.pl --models all-minilm,granite-embedding:278m --json
+```
+
+The self-test uses the lexical backend and needs no Ollama. On the committed
+fixture (26 queries), lexical, `all-minilm` and `granite-embedding:278m` each
+ranked 24/26 at top-1 with MRR 0.962; `all-minilm` built and queried several
+times faster than granite. That is the reason record memory defaults to
+`all-minilm`: this corpus is short and grows one note at a time, so build and
+query speed matter more than the last point of rank. If a house's own notes
+show granite ahead on the shapes it cares about, set `memory_index_model`.
+
+## The help index, separately
+
+The help index (`Semantic.pm`) still defaults to `nomic-embed-text`. The new
+`qa/help-semantic/bench.pl` compares `all-minilm`, `nomic-embed-text` and
+`granite-embedding:278m` over a synthetic help catalogue. On its 39-query
+fixture, `nomic-embed-text` ranked 36/39 at top-1, while `all-minilm` and
+`granite-embedding:278m` each ranked 34/39. That agrees with the older measured
+set in `docs/semantic-retrieval.md`, which rejected `all-minilm` at 16/24. The
+default is therefore left at `nomic-embed-text` until the house's own
+paraphrases say otherwise; the benchmark exists to make a change measurable
+rather than anecdotal.
+
+## Tests
+
+- `t/1434-memory-index.t` — the pure helpers, a lexical build and query, an
+  incremental model build with a deterministic stand-in embedder, the report,
+  and the `find` fallback summary.
+- `t/1435-qa-semantic-bench.t` — both fixtures are valid, every expected id is
+  in its corpus, and both benchmarks pass `--self-test` without Ollama.
+- `t/91-domain-loader-qa.t` — every new `memory_index_*` helper is mapped in
+  `lib/JawnOS/Domain/Loader.pm`.
+
+## Next
+
+- Measure the fallback on the house's own misses from `guide_audit.pl --days 7`
+  before adding mail or chat to the corpus.
+- A `recall`-shaped prompt block that cites the record by app and date, once
+  the model path is ready to choose between `find`, `records` and memory.
+- A scheduled `memory_index_tick` once the daily cost is measured on the server
+  and the phone; a phone should not build this index on its own.

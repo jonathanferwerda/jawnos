@@ -1623,12 +1623,14 @@ sub app_action_lines {
 		my $params = @p
 			? ': params ' . join(', ', map { $_ . ' (' . ($a->{'params'}->{$_} // '') . ')' } @p)
 			: '';
+		my @required = sort keys %{ $a->{'required'} || {} };
+		$params .= '; required: ' . join(', ', @required) if @required;
 		push @lines, '  - "' . $a->{'do'} . '" (' . ($a->{'kind'} // 'read') . '): '
 			. ($a->{'desc'} // '') . $params
 			. (ref $a->{'applies'} eq 'ARRAY' && @{$a->{'applies'}}
 				? ' [runs on ' . join(', ', @{$a->{'applies'}}) . ']' : '');
 	}
-	push @lines, 'A read runs at once. A write is only proposed until the person confirms it; never say it is done before the result says so. After a write, include "expect" when a read action can prove it - the executor reads the state back and reports verified or the miss. When the observation says verified, reply done; when it says unverified, it also names the value the state had - change the step to fit that instead of repeating the same action.';
+	push @lines, 'A read runs at once. A write is only proposed until the person confirms it; never say it is done before the result says so. After a write, include "expect" when a read action can prove it - the executor reads the state back and reports verified or the miss. When the observation says verified, reply done; when it says unverified, it also names the value the state had - change the step to fit that instead of repeating the same action. Use only the parameter names listed above; a parameter marked required must be present, and a key that is not listed is refused.';
 	return join("\n", @lines) . "\n";
 }
 

@@ -87,6 +87,17 @@ records reader (`Domain::Query` `_records_note`) and the Help notes search (`man
 nothing; both keep their own app/time/visibility/tombstone (`ost`) filters. Sealed mailbox and
 appointments notes are ciphertext, so they are deliberately out of scope.
 
+**Record memory index.** `Domain::MemoryIndex` (`lib/JawnOS/Domain/MemoryIndex.pm`) is the Guide's
+machine-local embedding index over `notes.text` and appointment notes, at `run/memory_index.db`.
+It stores a pointer and a short excerpt, never a full second copy; a query re-reads the live row
+through the normal visibility rules, so a hidden or tombstoned record cannot be named by a stale
+vector. Private apps are excluded at build time and sealed notes (`:::---:::`, no whitespace) are
+skipped. The default embedder is `all-minilm` (`all-minilm`, 384-d); `mail/memory_index_model`
+overrides it. `scripts/memory_index.pl --build|--if-due|--report|--query` is the ops entry, and
+`qa/memory-index/bench.pl` compares lexical, `all-minilm` and `granite-embedding:278m` on a
+synthetic fixture. `Manager::help_search` calls it only when the exact search found nothing, and
+`help_search_summary` appends a `by meaning:` line. Design: `docs/memory-index.md`.
+
 **Maps are measured images** — `public/js/manager/mapengine.js` places a scan by a `home_plate` pixel +
 scale bar; `travel.js` is the picker; coordinates live in `continent`, no `maps` table.
 **Chat is a set of roads** — `templates/apps/chat.html.ep` sections `sms, dial, list, tickets, rooms,

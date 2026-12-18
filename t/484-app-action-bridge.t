@@ -281,6 +281,8 @@ like(help::app_action_lines('market'), qr/APP ACTIONS for market/,
 	'the scoped prompt has an app-action block');
 like(help::app_action_lines('market'), qr/"add_item" \(write\)/,
 	'the block names the declared write');
+like(help::app_action_lines('market'), qr/required: text/,
+	'and marks the required slot');
 ok(subs::voice_funnel_verbs({ app => 'market', id => 'market' })->{'app'},
 	'a market scope is offered the app verb');
 # Terminal declares no actions; weather gained one in v0.1.4390, so it is no

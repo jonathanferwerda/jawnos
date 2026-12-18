@@ -547,6 +547,17 @@ sub help_search_summary {
 	push @bits, 'oldest match: ' . $f->{'first'}->{'when'} . ' (' . $f->{'first'}->{'app'} . ')' if $f->{'first'};
 	push @bits, 'newest match: ' . $f->{'last'}->{'when'} . ' (' . $f->{'last'}->{'app'} . ')' if $f->{'last'};
 	push @bits, 'next match from now: ' . $f->{'next'}->{'when'} . ' (' . $f->{'next'}->{'app'} . ')' if $f->{'next'};
+	if (ref $f->{'memory'} eq 'ARRAY' && @{ $f->{'memory'} }) {
+		my @show = @{ $f->{'memory'} };
+		splice @show, 4 if @show > 4;
+		push @bits, 'by meaning: ' . join(' | ', map {
+			my $app = ($_->{'app'} // '') ne '' ? $_->{'app'} : 'record';
+			my $when = ($_->{'when'} // '') ne '' ? $_->{'when'} . ' ' : '';
+			my $ex = $_->{'excerpt'} // '';
+			$ex = substr($ex, 0, 140) . '...' if length($ex) > 140;
+			$app . ' ' . $when . $ex;
+		} @show);
+	}
 	return @bits ? join('; ', @bits) : 'nothing found';
 }
 
@@ -680,7 +691,30 @@ sub help_search($q, $device = undef) {
 	@named = @named[0 .. 15] if @named > 16;
 	my ($measure_matches, $measure_locked) = &search_measure_matches($q, $device);
 	$private_locked += $measure_locked || 0;
-	return { query => $q, count => $visible_count, apps => \@apps, files => \@all, named => \@named, measures => $measure_matches, first => $first, last => $last, next => $next, private_locked => $private_locked, private_reachable => $private_reachable };
+	# When the exact words find nothing, ask the record-memory index for a
+	# paraphrase. This is a fallback, not a second search path: a lexical hit
+	# keeps its old answer, and a missing or stale index is simply silent.
+	my @memory;
+	if (length $q && $visible_count < 1) {
+		my $index = eval { subs::memory_index_path() };
+		if (defined $index && length $index && -f $index) {
+			my $sem = eval { subs::memory_index_query($q, { device => $device, limit => 5 }) };
+			if (ref $sem eq 'HASH' && $sem->{'ok'} && ref $sem->{'matches'} eq 'ARRAY') {
+				@memory = @{ $sem->{'matches'} };
+				foreach my $hit ( @memory ) {
+					my $app = $hit->{'app'} // '';
+					$apps{$app}++ if length $app;
+					my $ts = $hit->{'ts'} // 0;
+					next unless "$ts" =~ /^\d+$/ && $ts > 0;
+					my $h = { app => $app, ts => 0 + $ts, when => ($hit->{'when'} // '') };
+					$first = $h if !$first || $h->{'ts'} < $first->{'ts'};
+					$last  = $h if $h->{'ts'} <= $now && (!$last || $h->{'ts'} > $last->{'ts'});
+					$next  = $h if $h->{'ts'} >= $now && (!$next || $h->{'ts'} < $next->{'ts'});
+				}
+			}
+		}
+	}
+	return { query => $q, count => $visible_count, apps => \@apps, files => \@all, named => \@named, measures => $measure_matches, memory => \@memory, first => $first, last => $last, next => $next, private_locked => $private_locked, private_reachable => $private_reachable };
 }
 
 # The measured readings a person logged. app_measures names each reading's

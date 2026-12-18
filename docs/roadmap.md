@@ -93,6 +93,7 @@ below owns the decision; the other document links to it instead of restating or 
 |---|---|---|
 | `docs/platform-roadmap.md` | **active** | Windows/macOS native install (current work) |
 | `docs/roadmap-handoff.md` | **active** | the remaining feature plan and the multi-user/tenancy design (long; sections listed there) |
+| `docs/memory-index.md` | **built — first slice** | the Guide's machine-local index over Notes and appointment notes, its `find` fallback, and the `all-minilm` vs granite benchmark |
 | `docs/affect-roadmap.md` | **active** | the personable machine: feelings, voice prosody, the Prolog/logic question |
 | `docs/personality-roadmap.md` | **active** | the House persona: one character across Guide/associate/voice, its name and face, the Health tuning panel |
 | `docs/office-roadmap.md` | **under way** | Writer, Spreadsheet and Presentation: Phase 0 landed; Phase 1 previews DOCX/XLSX/PDF in the real Qt window and the live start-menu opener answers (PPTX is Phase 4); house-native documents with import/export are next |

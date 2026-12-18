@@ -279,3 +279,23 @@ mostly for multi-intent turns; the larger and smaller models did not pay. The
 incremental build already keeps the daily model cost to whatever text actually
 changed. The next levers are slang aliases, a typo/fuzzy layer and a proper
 program test; PDL only changes the arithmetic.
+
+## Side-by-side benchmark and the record index
+
+`qa/help-semantic/bench.pl` compares `all-minilm`, `nomic-embed-text` and
+`granite-embedding:278m` on a synthetic 22-topic, 39-query help fixture, using
+the shipped `semantic_build`/`semantic_query` path. On that fixture
+`nomic-embed-text` ranks 36/39 at top-1; `all-minilm` and
+`granite-embedding:278m` each rank 34/39. That agrees with the older measured
+set above, which rejected `all-minilm` at 16/24, so the default stays
+`nomic-embed-text`. The scheduled rebuild reads `__president/semantic_index_model`
+when the current index names no model, so a house that prefers the faster
+`all-minilm` can set it without a code change. Run
+`perl -Ilib qa/help-semantic/bench.pl --self-test` for
+the offline hashed baseline; the model comparison needs Ollama.
+
+The Guide's records have their own index now: `docs/memory-index.md` and
+`lib/JawnOS/Domain/MemoryIndex.pm` cover `notes` and appointment notes, with
+`qa/memory-index/bench.pl` for the `all-minilm` vs
+`granite-embedding:278m` comparison. `find` asks it only when the exact words
+find nothing.

@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-18
 
+- v0.1.6392 - guide: record-memory index and a by-meaning find fallback
 - v0.1.6391 - windows: travel the gap shut on close and the phone pile on a walk
 - v0.1.6390 - windows: travel a tiled window from its old slot to the front of the pile
 - v0.1.6389 - firmware: give the deck's chirp burst an 85 ms DMA queue

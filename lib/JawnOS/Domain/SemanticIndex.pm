@@ -100,6 +100,17 @@ sub semantic_index_timeout {
 	return $t;
 }
 
+# The embedder a model build uses when the current index does not name one.
+# nomic-embed-text is the measured help default; all-minilm is the faster
+# candidate and can be chosen here (qa/help-semantic/bench.pl compares them).
+sub semantic_index_model {
+	my $m = &subs::setting_grabber({ app => '__president', setting => 'semantic_index_model' });
+	$m = '' if !defined $m || ref $m;
+	$m =~ s/^\s+|\s+$//g;
+	return $m if length $m;
+	return 'nomic-embed-text';
+}
+
 # Read this machine's stored report. Settings carry the machine in `device`, so
 # a peer's report never replaces this machine's copy.
 sub semantic_index_report {
@@ -292,7 +303,7 @@ sub semantic_index_run {
 	my $current = &subs::semantic_load();
 	my $kind = $semantic_current_kind->();
 	my $backend = length($kind->{'backend'} // '') ? $kind->{'backend'} : 'hashed';
-	my $model = length($kind->{'model'} // '') ? $kind->{'model'} : 'nomic-embed-text';
+	my $model = length($kind->{'model'} // '') ? $kind->{'model'} : &semantic_index_model();
 	my $result = eval {
 		&subs::semantic_build({
 			backend => $backend,
