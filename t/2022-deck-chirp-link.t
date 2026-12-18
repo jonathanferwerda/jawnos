@@ -42,4 +42,10 @@ like($jt15, qr/hex\[k\] - '0'/, 'each digit indexes a tone');
 like($jt15, qr/had_audio\) \{ deck_audio_release/, 'the renderer takes the speaker from the music player');
 my ($cap) = $jt05 =~ /hostLine\.length\(\) < (\d+)/;
 ok($cap && $cap >= 512, 'the console line buffer holds a whole 512-character upload chunk');
+my ($say_open) = $jt15 =~ /(static bool say_i2s_open\(uint32_t rate\).*?\n\})/s;
+ok($say_open, 'the speaker opener was found');
+my ($desc) = ($say_open // '') =~ /dma_desc_num = (\d+)/;
+my ($frame) = ($say_open // '') =~ /dma_frame_num = (\d+)/;
+cmp_ok(($desc // 0) * ($frame // 0) / 48, '>=', 80,
+	'the speaker queue holds at least 80 ms of a burst, so a UI stall cannot skip a symbol');
 done_testing();

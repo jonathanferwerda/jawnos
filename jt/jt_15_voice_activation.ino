@@ -273,8 +273,14 @@ static i2s_chan_handle_t say_i2s = nullptr;
 
 static bool say_i2s_open(uint32_t rate) {
   i2s_chan_config_t chan_cfg = I2S_CHANNEL_DEFAULT_CONFIG(SPK_I2S_PORT, I2S_ROLE_MASTER);
-  chan_cfg.dma_desc_num = 6;
-  chan_cfg.dma_frame_num = 256;
+  // A chirp is a run of 12 ms symbols, and the renderer runs in loop() beside
+  // LVGL, WiFi and the BLE bridge. A stall longer than the DMA queue is heard
+  // as a skipped symbol, which shifts the rest of the frame by one: the old
+  // 6 x 256-frame queue (32 ms) dropped the same symbol every few bursts. Eight
+  // 512-frame descriptors hold 85 ms, so a UI flush or a radio pass no longer
+  // cuts the burst.
+  chan_cfg.dma_desc_num = 8;
+  chan_cfg.dma_frame_num = 512;
   if (i2s_new_channel(&chan_cfg, &say_i2s, NULL) != ESP_OK) { say_i2s = nullptr; return false; }
   i2s_std_config_t cfg = {};
   cfg.clk_cfg = I2S_STD_CLK_DEFAULT_CONFIG(rate);
@@ -1093,8 +1099,8 @@ static void chirpSymbols(uint32_t tone_ms, uint32_t gap_ms, const String &hex) {
   }
   // The last symbols are still in the DMA when the loop ends. Disabling the
   // channel now would eat the tail of the frame (the last byte, which carries
-  // the tag), so let the queue play out first: the descriptors hold ~32 ms.
-  delay(40);
+  // the tag), so let the queue play out first: the descriptors now hold 85 ms.
+  delay(120);
   say_i2s_close();
   isPlaying = false;
   if (had_audio) { deck_audio_rebuild(); }
