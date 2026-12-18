@@ -5,7 +5,8 @@
 #           reminder shape, the appointment lifecycle and media generation),
 #           a plan's steps normalized recursively, the semantic/lexical/learned/
 #           record candidates ranked and cached, the app list from the candidates,
-#           the typed Guide's prompt using the contract while a voice turn keeps
+#           the one-band score mapping and the lifted top-app action, the
+#           typed Guide's prompt using the contract while a voice turn keeps
 #           the old list, its guide_confirm-off variant, the memory tick
 #           staying off on a phone, and the alias gap named as a TODO.
 
@@ -372,6 +373,45 @@ my $dir = tempdir(CLEANUP => 1);
 	});
 	ok(!grep({ ($_->{'kind'} // '') eq 'record' } @{ $no_memory->{'candidates'} }),
 		'the memory candidates can be turned off');
+}
+
+# ---------------------------------------------------------------- the score band
+{
+	no warnings 'redefine';
+	# The lexical matcher counts words (tens); the semantic index returns a cosine
+	# (0-1). Before the band they shared one sort, so the bare lexical app led even
+	# when the app's own runnable action was the better hint.
+	local *subs::voice_funnel_scope = sub { return {
+		ok => 1, app => 'music', score => 99, why => 'match' } };
+	local *subs::semantic_query = sub { return { ok => 1, matches => [
+		{ app => 'music', action => 'transport', score => 0.62, kind => 'action' },
+		{ app => 'budget', action => '', score => 0.50, kind => 'topic' },
+	] } };
+	local *subs::guide_turn_action_fast = sub { return undef };
+	local *subs::memory_index_path = sub { return '' };
+	my $band = subs::guide_contract_candidates('the test hall plays the next track', { memory => 0, limit => 4 });
+	my @c = @{ $band->{'candidates'} };
+	is($c[0]{'kind'}, 'action', "the top app's action leads the list");
+	is($c[0]{'app'}, 'music', 'for the app the words named');
+	is($c[0]{'do'}, 'transport', 'and names the runnable action');
+	is(sprintf('%.2f', $c[0]{'score'}), '0.89', 'lifted just above the bare app hint');
+	is($c[1]{'kind'}, 'lexical', 'the bare app hint stays beside it');
+	is(sprintf('%.2f', $c[1]{'score'}), '0.88', 'and a crude word match is capped into the band');
+	cmp_ok($band->{'confidence'}, '>', 0.3, 'confidence compares the subjects, not the hint order');
+}
+
+{
+	no warnings 'redefine';
+	# The learned score is a sum over recent turns, so it is unbounded and must
+	# saturate rather than divide linearly into the band.
+	local *subs::voice_funnel_scope = sub { return { ok => 0 } };
+	local *subs::semantic_query = sub { return { ok => 0 } };
+	local *subs::guide_turn_action_fast = sub { return { action => 'money', score => 8.904 } };
+	local *subs::memory_index_path = sub { return '' };
+	my $learn = subs::guide_contract_candidates('a learned verb score test', { memory => 0, limit => 2 });
+	my ($c) = @{ $learn->{'candidates'} };
+	is($c->{'kind'}, 'learned', 'the learned verb is the only candidate');
+	cmp_ok($c->{'score'}, '<=', 0.88, 'its unbounded sum saturates into the band');
 }
 
 # ---------------------------------------------------------------- the setting

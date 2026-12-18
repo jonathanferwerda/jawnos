@@ -95,11 +95,17 @@ the few apps worth offering:
    searches; the app-action selection still skips records because a record is
    not an app.
 
-A read action on a read question and a write action on a write question get the
-same small bonus the semantic scope already uses, so a bare app topic does not
-outrank the action the person asked for. The list is cached for a minute per
-worker; two calls in one turn (the prompt and the app-action selection) pay one
-lookup.
+The four sources count in different units — a lexical word-overlap sum (tens),
+a semantic cosine (0–1), and the learned router's unbounded similarity sum — so
+each is mapped into one 0–1 band before the sort. A read action on a read
+question and a write action on a write question get the same small bonus the
+semantic scope already uses. When the words name an app and that app has a
+runnable action, the action is lifted just above the bare app hint: the top of a
+three-line hint should be something the executor can run, not only its topic.
+The bare hint stays just below, and `confidence` compares subjects (one score per
+app, one per app-less kind), not the presentation order inside a subject. The
+list is cached for a minute per worker; two calls in one turn (the prompt and the
+app-action selection) pay one lookup.
 
 The prompt asks for the fourteen verbs, then shows the candidates as a hint,
 then the app-action block for the apps the turn may use. It never shows the
@@ -250,10 +256,19 @@ database with `--root DIR` (or `--db PATH`) through a read-only handle; the
 spend note, vault seed and log writers are stubbed. `--self-test` validates the
 fixture and exercises the prompt builders and normalizer with no model call.
 
-On the live ledger at 2026-12-18 (7 days, 60 turns, 30 successful), the
-contract had **coverage 25/30** against the lexical baseline's **21/30**;
-top-1 app and app hit were **9/15** for both, and the record index supplied a
-candidate on 3 of the 3 record-shaped turns.
+On the live ledger at 2026-12-18 (7 days, 176 turns, 83 successful), with the
+real `nomic-embed-text` index, the contract had **coverage 83/83**, **top-1 app
+33/43 (77%)** and **app hit 37/43 (86%)**; the lexical baseline was **top-1 app
+32/43 (74%)**. Before the score band the same candidate resolver put the bare
+lexical app first on every turn whose words matched a topic, so it never led
+with a runnable action. The fixture scores **app top1 17/23, do top1 13/20**
+(from 16/23 and 2/20); three of its six app misses name `meditate` or
+`email test`, which are not in the catalogue and so cannot be ranked. The ledger
+harness does not read `action_args`, so it scores apps only.
+
+The ledger command below needs the local embedder for a model-backed index; the
+live server reads the `mail/ollama_embed_url` setting, and the standalone harness
+honours `JAWNOS_OLLAMA_EMBED_URL`:
 
 On the 32-row model replay against the same live model, the contract scored
 **shape 32/32, action 32/32, full 31/32** (app 22/22, do 17/18, plan 2/2, mean
@@ -268,7 +283,9 @@ gets.
 ```sh
 perl -Ilib qa/guide-replay/bench.pl --self-test
 perl -Ilib qa/guide-replay/bench.pl --fixture
-perl -Ilib qa/guide-replay/bench.pl --ledger --db /path/to/jawnos.db --days 7
+JAWNOS_OLLAMA_EMBED_URL=http://127.0.0.1:11434/api/embed \
+  perl -Ilib qa/guide-replay/bench.pl --ledger --db /path/to/jawnos.db --days 7 \
+  --semantic-index ~/jawnos/run/semantic_index.json --embed
 perl -Ilib qa/guide-replay/model_bench.pl --self-test
 perl -Ilib qa/guide-replay/model_bench.pl --limit 2 --contract-only --root ~/jawnos
 ```

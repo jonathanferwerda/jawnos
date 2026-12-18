@@ -35,6 +35,18 @@ use utf8;
 our @GUIDE_CONTRACT_VERBS = qw(answer ask search read act plan create update delete undo promote discard stop generate);
 our $GUIDE_CONTRACT_CANDIDATE_MAX = 6;
 our $GUIDE_CONTRACT_CACHE_MAX = 32;
+
+# The candidate sources count in different units: the lexical matcher is a
+# word-overlap sum (tens), the semantic index a cosine (0-1), and the learned
+# router a similarity sum over recent turns (unbounded). Comparing those in one
+# sort compares units, and the lexical app always led even when the semantic
+# action was the runnable one. Each source is mapped into this band before it
+# shares the list. The ceiling leaves room for the lift below.
+our $GUIDE_CONTRACT_SCORE_CEIL = 0.88;
+my $GUIDE_CONTRACT_LEX_BASE = 0.30;
+my $GUIDE_CONTRACT_LEX_UNIT = 90;      # a bare app-name match (~45) lands at 0.80
+my $GUIDE_CONTRACT_LEARNED_UNIT = 4;   # the router's 0.75 floor lands at 0.17
+my $GUIDE_CONTRACT_LIFT = 0.01;        # the action sits just above its app
 my %GUIDE_CONTRACT_CACHE;
 my @GUIDE_CONTRACT_CACHE_ORDER;
 
@@ -108,7 +120,20 @@ sub guide_contract_candidates {
 		my $uuid = defined $row->{'uuid'} && !ref $row->{'uuid'} ? $row->{'uuid'} : '';
 		my $id = join("\x1f", $kind, $app, $do, $uuid);
 		return if $seen{$id}++;
+		my $why = $row->{'why'} // $kind;
 		my $score = 0 + ($row->{'score'} // 0);
+		# One band before the sort. `match` is the lexical word-overlap sum;
+		# a lexical candidate carrying a semantic why is already a cosine. The
+		# learned score is a sum of per-row similarities, so it saturates rather
+		# than dividing linearly.
+		if ($why eq 'match') {
+			$score = $GUIDE_CONTRACT_LEX_BASE + $score / $GUIDE_CONTRACT_LEX_UNIT;
+			$score = $GUIDE_CONTRACT_SCORE_CEIL if $score > $GUIDE_CONTRACT_SCORE_CEIL;
+		}
+		elsif ($kind eq 'learned') {
+			$score = 1 - exp(-$score / $GUIDE_CONTRACT_LEARNED_UNIT);
+			$score = $GUIDE_CONTRACT_SCORE_CEIL if $score > $GUIDE_CONTRACT_SCORE_CEIL;
+		}
 		# The action document's own kind is the same read/write signal the
 		# semantic scope uses. A write action on a write phrase, or a read action
 		# on a read phrase, should lead a bare app topic with the same words.
@@ -122,7 +147,7 @@ sub guide_contract_candidates {
 			app => $app,
 			do => $do,
 			score => $score,
-			why => ($row->{'why'} // $kind),
+			why => $why,
 			(length $action_kind ? (action_kind => $action_kind) : ()),
 			(length $uuid ? (uuid => $uuid) : ()),
 			(defined $row->{'title'} && !ref $row->{'title'} ? (title => $row->{'title'}) : ()),
@@ -216,17 +241,66 @@ sub guide_contract_candidates {
 		}
 	}
 
-	@out = sort {
+	my $order = sub {
 		($b->{'score'} // 0) <=> ($a->{'score'} // 0)
 			|| ($a->{'kind'} // '') cmp ($b->{'kind'} // '')
 			|| ($a->{'app'} // '') cmp ($b->{'app'} // '')
 			|| ($a->{'do'} // '') cmp ($b->{'do'} // '')
-	} @out;
+	};
+	@out = sort $order @out;
+
+	# The top app and its action are one piece of evidence: the words named the
+	# app, and its action is the runnable form. Lift that action just above the
+	# bare app hint so the first of a three-line hint is something the executor
+	# can run, not just a topic. The bare hint stays below, and this is still an
+	# order, never a decision: the executor gates what it runs.
+	my $top_app = '';
+	foreach my $c (@out) {
+		next if ($c->{'kind'} // '') eq 'record';
+		next unless length($c->{'app'} // '');
+		$top_app = $c->{'app'};
+		last;
+	}
+	if (length $top_app) {
+		my $top_score = 0;
+		foreach my $c (@out) {
+			next if ($c->{'kind'} // '') eq 'record';
+			next unless ($c->{'app'} // '') eq $top_app;
+			$top_score = 0 + ($c->{'score'} // 0);
+			last;
+		}
+		my ($lift, $lift_score);
+		foreach my $c (@out) {
+			next unless ($c->{'kind'} // '') eq 'action';
+			next unless ($c->{'app'} // '') eq $top_app;
+			next unless length($c->{'do'} // '');
+			if (!defined $lift_score || ($c->{'score'} // 0) > $lift_score) {
+				$lift = $c;
+				$lift_score = 0 + ($c->{'score'} // 0);
+			}
+		}
+		if ($lift && $lift_score < $top_score) {
+			$lift->{'score'} = $top_score + $GUIDE_CONTRACT_LIFT;
+			@out = sort $order @out;
+		}
+	}
+
 	@out = @out[0 .. $limit - 1] if @out > $limit;
 	my $confidence = 0;
 	if (@out) {
-		my $top = $out[0]{'score'} // 0;
-		my $second = @out > 1 ? ($out[1]{'score'} // 0) : 0;
+		# The lifted action is not a second opinion about its own app, so the
+		# margin compares the best score of each subject (one per app, and one
+		# per app-less kind), not the presentation order inside a subject.
+		my (@subject, %seen_subject);
+		foreach my $c (@out) {
+			my $subject = length($c->{'app'} // '')
+				? 'app:' . $c->{'app'}
+				: 'kind:' . ($c->{'kind'} // '');
+			next if $seen_subject{$subject}++;
+			push @subject, 0 + ($c->{'score'} // 0);
+		}
+		my $top = $subject[0] // 0;
+		my $second = $subject[1] // 0;
 		$confidence = $top > 0 ? (($top - $second) / $top) : 0;
 	}
 	my $result = {
