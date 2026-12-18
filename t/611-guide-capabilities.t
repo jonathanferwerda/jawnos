@@ -59,6 +59,11 @@ ok($live->{'request_tool'}, 'request_tool is live');
 	like($prompt, qr/Keep a spoken answer to one or two sentences/, 'the default prompt asks for a brief answer');
 	like($prompt, qr/When a read returns an error or says it has no data/,
 		'and asks for the read error itself, not an explanation');
+	my $contract = help::guide_contract_prompt('guide', '', 'principal', '', 0);
+	like($contract, qr/"action":"capabilities"/, 'the contract prompt offers capabilities');
+	like($contract, qr/capabilities is a lookup for choosing an action, never the answer/,
+		'and says the lookup is never the answer');
+	like($contract, qr/"action":"consult_coding"/, 'and the Coding agent consult');
 
 	my $binding = { name => 'volume_down', desc => 'lower the volume',
 		words => 'turn the volume down', params => { app => 'sound', do => 'set_target' },

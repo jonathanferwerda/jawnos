@@ -62,6 +62,12 @@ like($prompt, qr/first try to express the\s+missing ability as a jawncode "sourc
 like($prompt, qr/Only after they agree, use\s+request_tool/s, 'and to use request_tool only after a yes');
 like($prompt, qr/never claim the ability exists/s, 'and never claim the ability exists');
 like($prompt, qr/ask for a\s+binding rather than a patch/i, 'the rules prefer a binding for a declared action');
+my $contract = help::guide_contract_prompt('guide', '', 'principal', '', 0);
+like($contract, qr/FALLBACK VERBS/, 'the default contract prompt carries the escalation block');
+like($contract, qr/"action":"request_tool"/, 'and offers request_tool for a missing ability');
+like($contract, qr/Only after they agree, use request_tool/, 'only after the person agrees');
+like($contract, qr/never grants or runs the ability itself/, 'and never claims it grants the ability');
+like($contract, qr/use consult_coding to ask the Coding agent/, 'and routes an unknown value to the Coding agent');
 
 # ------------------------------------------------------------ the write map
 my $ctl = do { local $/; open my $fh, '<', 'lib/JawnOS/Controller/manager_help.pm' or die $!; <$fh> };

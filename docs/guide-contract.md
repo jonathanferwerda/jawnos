@@ -178,8 +178,8 @@ the selector reaches a read often, but not the read the person's turn used.
 ## What stays outside the contract
 
 The executor still accepts these legacy verbs, but the typed Guide does not
-offer them and the contract has no shape for them. Five are final exclusions:
-`schedule`, `remote`, `request_tool`, `page` and `accessibility_action`. Each is
+offer them as contract verbs and the contract has no shape for them. Four are
+final exclusions: `schedule`, `remote`, `page` and `accessibility_action`. Each is
 outside for its own reason:
 
 - **`schedule`** is machinery. It finishes a clarification the model already
@@ -188,12 +188,21 @@ outside for its own reason:
 - **`remote`** is the peer rail. The typed Guide is not a remote-control
   surface; "tell the table to ..." belongs to the peer channel, which keeps
   its own prompt.
-- **`request_tool` and `page`** are not a person's command. A page-agent turn
-  keeps the old prompt by design, and authoring a tool is a capability request
-  the house handles itself, not something the person dictates as an action.
+- **`page`** is not a person's command. A page-agent turn keeps the old prompt by
+  design.
 - **`accessibility_action`** is the phone screen path. Acting on the phone's
   accessibility service is the phone's own surface, not the typed Guide's
   screen.
+
+The escalation path is not one of the sixteen verbs but is always offered in a
+compact `FALLBACK VERBS` block when the live registry and the device's Voice
+controls allow it: `capabilities` looks up a declared action, binding or learned
+verb before the Guide says it cannot; `consult_coding` asks the Coding agent
+(read-only) for the value, control or code location; and `request_tool` files a
+binding or no-code jawncode definition proposal, or a patch the Coding agent
+builds, only after the person agrees. The fallback block and rules are on the
+typed Guide, its associate and the voice; `request_tool` still only proposes and
+never runs the ability itself.
 
 Everything else the executor still accepts is the old surface kept for stored
 actions, programs, bindings, gestures, learned verbs and the voice and peer
@@ -206,12 +215,12 @@ the old prompt with no code change. The default is on for `guide`, `associate`
 and `voice`, and off for the peer rail. A page-agent turn (the Guide attached
 to a form) keeps the old prompt and the old action block; the contract is not
 mixed into it. On voice the device's Voice controls still filter the contract
-shapes and app actions before the prompt is built, and the hard gate still
-checks the normalized action before it runs. The voice contract prompt also
-carries a short `VOICE LEGACY VERBS` block for the legacy verbs the contract has
-no shape for but the voice still runs (`remote`, `schedule`, `translate`,
-`translate_page`, `translate_languages`, `show_place`, `open_gallery`,
-`lookup`, `capabilities`, `remember_rule`, `forget_rule`, `close_windows`,
+shapes, the fallback block and app actions before the prompt is built, and the
+hard gate still checks the normalized action before it runs. The voice contract
+prompt also carries a short `VOICE LEGACY VERBS` block for the legacy verbs the
+contract has no shape for but the voice still runs (`remote`, `schedule`,
+`translate`, `translate_page`, `translate_languages`, `show_place`,
+`open_gallery`, `lookup`, `remember_rule`, `forget_rule`, `close_windows`,
 `handoff`, `where_when`); the same allow-list hides any the device turns off.
 The voice also shares the typed Guide's deterministic intent chain
 (`help::guide_intent_plan`), data planner and definition/gesture visibility, so a
@@ -252,11 +261,13 @@ sees them, but the counter is about the shape, not the timing or the effect.
 `remind` is the exception, shaped as `act` with `do: "remind"` since
 v0.1.6429.
 
-Five names are **not** listed, and all five are final, because the typed Guide
-will not offer them at all: `schedule` (recurring machinery, not a turn), `remote`
-(the peer rail speaks its own vocabulary), `request_tool` (authoring belongs to
-Coding), `page` (a page-agent turn keeps the old action block) and
-`accessibility_action` (the phone screen, shaped on the device).
+Four names are **not** listed in that table, and all four are final, because the
+typed Guide will not offer them as contract choices: `schedule` (recurring
+machinery, not a turn), `remote` (the peer rail speaks its own vocabulary),
+`page` (a page-agent turn keeps the old action block) and
+`accessibility_action` (the phone screen, shaped on the device). `capabilities`,
+`consult_coding` and `request_tool` are the shared escalation path and appear in
+the contract's `FALLBACK VERBS` block, not in the legacy retirement table.
 
 ### Modes
 

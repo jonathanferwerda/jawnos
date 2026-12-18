@@ -505,6 +505,16 @@ my $dir = tempdir(CLEANUP => 1);
 	like($prompt, qr/Use ask only when/, 'a clarifying question is ask');
 	like($prompt, qr/name an app only when it appears in the candidate list/,
 		'and a which-app question does not guess');
+	like($prompt, qr/FALLBACK VERBS/, 'the contract prompt carries the escalation fallback block');
+	like($prompt, qr/"action":"capabilities"/, 'offering the capability lookup');
+	like($prompt, qr/"action":"consult_coding"/, 'the read-only Coding agent consult');
+	like($prompt, qr/"action":"request_tool"/, 'and the missing-ability request');
+	like($prompt, qr/capabilities is a lookup for choosing an action, never the answer/,
+		'and says the lookup is never the answer');
+	like($prompt, qr/use consult_coding to ask the Coding agent/,
+		'and routes an unknown value, route or control to the Coding agent');
+	like($prompt, qr/Only after they agree, use request_tool/,
+		'and waits for agreement before requesting an ability');
 
 	# The prompt asks the record index too, and a matched record is offered as a
 	# read by the kind the index found, never as a bare app.
@@ -567,6 +577,7 @@ my $dir = tempdir(CLEANUP => 1);
 	unlike($voice_scoped, qr/\{"verb":"create"/, 'nor a record write');
 	unlike($voice_scoped, qr/\{"verb":"read","table"/, 'nor a data read the device does not allow');
 	like($voice_scoped, qr/\{"verb":"read","kind"/, 'while a record read is still offered');
+	unlike($voice_scoped, qr/FALLBACK VERBS/, 'nor a fallback verb the device cannot run');
 	my $voice_legacy = help::actions_prompt(
 		{ map { $_ => 1 } qw(say ask find app records remote schedule translate show_place open_gallery capabilities forget_rule close_windows) },
 		0, 'tell the table to play', 1, 'voice', '', 'full', '', 1);
@@ -575,7 +586,15 @@ my $dir = tempdir(CLEANUP => 1);
 	like($voice_legacy, qr/"action":"show_place"/, 'naming show_place');
 	like($voice_legacy, qr/"action":"forget_rule"/, 'naming forget_rule');
 	like($voice_legacy, qr/"action":"close_windows"/, 'naming close_windows');
+	like($voice_legacy, qr/FALLBACK VERBS/, 'the capability lookup is in the shared fallback block');
+	unlike($voice_legacy, qr/"action":"consult_coding"/, 'and the consult stays out when the device does not offer it');
 	unlike($voice_legacy, qr/"action":"generate"/, 'but not a legacy verb the device cannot run');
+	my $voice_fallback = help::actions_prompt(
+		{ map { $_ => 1 } qw(say ask capabilities consult_coding request_tool) },
+		0, 'do the unknown thing', 1, 'voice', '', 'full', '', 1);
+	like($voice_fallback, qr/FALLBACK VERBS/, 'a device that offers the fallbacks gets the block');
+	like($voice_fallback, qr/"action":"consult_coding"/, 'including the Coding agent consult');
+	like($voice_fallback, qr/"action":"request_tool"/, 'and the ability request');
 	my $voice_nolegacy = help::actions_prompt({ say => 1, ask => 1 }, 0, '', 1, 'voice', '', 'full', '', 1);
 	unlike($voice_nolegacy, qr/VOICE LEGACY VERBS/, 'no legacy block appears when the device offers none of them');
 }

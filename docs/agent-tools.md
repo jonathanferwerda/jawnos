@@ -537,9 +537,9 @@ proposed gesture row a `request_tool` gesture would.
   writes no file, files no `agent_tools` row and stages nothing. The Guide then
   uses a control on the screen (a page action or a gesture), tries a jawncode
   source first, and files a patch only when the language cannot express the
-  change. It is offered on the screen
-  (`guide` and `associate`), not the watch; Pen's `@Coding` sense uses the same
-  bounded consult.
+  change. It is offered to the typed Guide, its associate and the voice in the
+  contract prompt's `FALLBACK VERBS` block, filtered by the device's Voice
+  controls on a spoken turn; Pen's `@Coding` sense uses the same bounded consult.
 - Add a `request_tool` tool to `@gb::guide_tools` (`perl/gb/03_engines_and_tools.pl`)
   with args `words`, `app`, `effect`, `params`, `source`, `why`. It is a write.
 - Resolve it in `Manager::guide_verb_execute` (`lib/JawnOS/Manager/Part29.pm`):
@@ -550,7 +550,9 @@ proposed gesture row a `request_tool` gesture would.
 - Add `request_tool` to the write-verb map in
   `lib/JawnOS/Controller/manager_help.pm` and a rule in `help::actions_prompt`
   (`perl/help.pl`): when a request names an ability the Guide does not have, ask
-  first, then use `request_tool` only after the person agrees.
+  first, then use `request_tool` only after the person agrees. The default
+  contract prompt carries the same escalation (capabilities lookup, read-only
+  `consult_coding`, then `request_tool`) in its `FALLBACK VERBS` block.
 
 - `request_tool` prefers a binding. When `app` + `params.do` name an action in
   `@gb::app_actions`, the resolver stores a binding (`primitive=app`,

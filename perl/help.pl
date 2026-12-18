@@ -7847,7 +7847,7 @@ sub macro_lines {
 # the typed Guide keeps them out of its model's view.
 our @VOICE_LEGACY_EXTRA = qw(
 	remote schedule translate translate_page translate_languages
-	show_place open_gallery lookup capabilities
+	show_place open_gallery lookup
 	remember_rule forget_rule close_windows handoff where_when
 );
 my %VOICE_LEGACY_EXTRA_STATIC = (
@@ -7855,6 +7855,19 @@ my %VOICE_LEGACY_EXTRA_STATIC = (
 		'remember a rule for the person\'s words' ],
 	forget_rule => [ '{"action":"forget_rule","match":"lights"}', 'forget a remembered rule' ],
 	close_windows => [ '{"action":"close_windows","app":"music"}', 'close the named window, or all windows when no app is named' ],
+);
+# The escalation path every contract surface shares: look up a live ability, ask
+# the Coding agent for the value or code location, then file a no-code binding or
+# definition proposal (or a patch) after the person agrees. The device's Voice
+# controls filter these along with every other verb.
+our @CONTRACT_FALLBACK_ORDER = qw(capabilities consult_coding request_tool);
+my %CONTRACT_FALLBACK_STATIC = (
+	capabilities => [ '{"action":"capabilities","query":"turn down the volume"}',
+		'look up a declared action, binding or learned verb before saying you cannot; read-only' ],
+	consult_coding => [ '{"action":"consult_coding","question":"how does the music seek control work?"}',
+		'ask the Coding agent how the house does it; read-only; returns the value, control or code location' ],
+	request_tool => [ '{"action":"request_tool","words":"...","app":"...","effect":"..."}',
+		'after the person agrees, ask for a missing ability: a binding or no-code definition, else a Coding-agent patch' ],
 );
 
 sub guide_contract_prompt {
@@ -8009,6 +8022,12 @@ TXT
 	$abilities = &live_ability_lines($surface, $app, $match_text)
 		if $with_bindings && defined &live_ability_lines;
 	my $learned = &learned_tool_lines(1, $surface, $app, $match_text);
+	my %tool = map { ($_->{'name'} // '') => $_ }
+		grep { ref $_ eq 'HASH' && !$_->{'planned'} } @gb::guide_tools;
+	my %fallback_ok;
+	foreach my $name ( @CONTRACT_FALLBACK_ORDER ) {
+		$fallback_ok{$name} = ($tool{$name} && (!$voice_filter || $can->($name))) ? 1 : 0;
+	}
 	my $rules = <<'TXT';
 Rules:
 - Use search only to find a thing by name or meaning when you do not know which app holds it, or no listed app read action reads it. It returns what it found; say when it finds nothing. Do not use search for a question about what something is, what it can do, or which app to use.
@@ -8041,12 +8060,34 @@ TXT
 			unless length $data_facts;
 		$rules .= "- For a counted, grouped, averaged or time-ranged question about the person's own records, use the read table/metric shape with a real table and metric. Never invent a table or column - the catalog is the authority: $data_facts\n";
 	}
+	if ($fallback_ok{'capabilities'}) {
+		$rules .= "- Before saying you cannot do something or do not know an ability, use capabilities with the person's own object words to look up a declared action, binding or learned verb. capabilities is a lookup for choosing an action, never the answer - never read its list back. If it lists an action, run it with read or act; if it lists a binding, call that binding by name.\n";
+	}
+	if ($fallback_ok{'consult_coding'}) {
+		$rules .= "- If no listed verb or app action can answer or do the request and you do not know the value, route or control, use consult_coding to ask the Coding agent how the house does it. It is read-only and returns the value, control, file, route or function; it never writes.\n";
+	}
+	if ($fallback_ok{'request_tool'}) {
+		$rules .= "- When the person asks for an ability none of the listed actions can do, say plainly that you cannot do it yet and offer to add it. Only after they agree, use request_tool: give the person's words, app, effect and why, and prefer a jawncode \"source\" (the compiler makes a no-code definition when it compiles, otherwise a patch the Coding agent builds) or a binding for a declared app action. It files a proposal for approval; it never grants or runs the ability itself.\n";
+	}
 	$rules .= "- Only the verbs and shapes listed above exist on this turn; ignore any rule that names a verb or shape that is not listed.\n"
 		if $voice_filter;
+	my $fallback_block = '';
+	{
+		my @extra;
+		foreach my $name ( @CONTRACT_FALLBACK_ORDER ) {
+			next unless $fallback_ok{$name};
+			my ($ex, $desc) = @{ $CONTRACT_FALLBACK_STATIC{$name} || [] };
+			next unless defined $ex && length $ex;
+			my $gap = ' ' x (length($ex) < 46 ? (46 - length($ex)) : 2);
+			push @extra, '  ' . $ex . $gap . $desc;
+		}
+		if (@extra) {
+			$fallback_block = "FALLBACK VERBS - legacy action objects for a missing ability or value; use these exact shapes (an \"action\" field, not \"verb\"):\n"
+				. join("\n", @extra) . "\n";
+		}
+	}
 	my $voice_legacy_block = '';
 	if ($voice_filter) {
-		my %tool = map { ($_->{'name'} // '') => $_ }
-			grep { ref $_ eq 'HASH' && !$_->{'planned'} } @gb::guide_tools;
 		my @extra;
 		foreach my $name ( @VOICE_LEGACY_EXTRA ) {
 			next unless $can->($name);
@@ -8071,7 +8112,7 @@ TXT
 				. join("\n", @extra) . "\n";
 		}
 	}
-	my $prompt = $header . $verbs . "\n" . $plan_example . "\n" . $candidate_block . $voice_legacy_block . $rules;
+	my $prompt = $header . $verbs . "\n" . $plan_example . "\n" . $candidate_block . $fallback_block . $voice_legacy_block . $rules;
 	$prompt .= "\n" . $abilities if length $abilities;
 	$prompt .= "\n" . $learned if length $learned;
 	$prompt .= "\n" . &prompt_rules($match_text);
