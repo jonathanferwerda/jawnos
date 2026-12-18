@@ -129,6 +129,25 @@ sub send() {
 			}
 		}
 
+		# The websocket worker holds the page sockets itself. Writing a frame to
+		# its own relay would land in a listener whose read handler cannot run
+		# until this request yields; a large push - the task list is ~700 kB -
+		# then waits on the socket buffer and the request that made it pays the
+		# wait. Deliver with the same sender the relay's read handler would call,
+		# and do not also write the socket: that would hand every page the frame
+		# twice. A pty frame belongs to a terminal session in this worker, and a
+		# papers frame goes to its own bus, so both keep the relay path.
+		if (($ENV{PURPOSE} || '') eq 'websocket'
+			&& !$original_msg->{'pty'}
+			&& !(defined $wsm->{'environment'} && $wsm->{'environment'} eq 'papers')) {
+			my $held = ref $gb::ws eq 'HASH' ? $gb::ws->{$app} : undef;
+			my $held_remote = ref $gb::remote_ws eq 'HASH' ? $gb::remote_ws->{$app} : undef;
+			if (($held && scalar keys %{$held}) || ($held_remote && scalar keys %{$held_remote})) {
+				eval { &Manager::websocket_sender($wsm) };
+			}
+			return 1;
+		}
+
 		my $file = &subs::ws_socket_path($app);
 		# Report whether the frame actually went. The worker can be between
 		# restarts, and a device command that treats a dropped frame as delivered
