@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-18
 
+- v0.1.6388 - windows: a new main image repaints every place the app's icon is shown
 - v0.1.6387 - windows: repaint an open title bar as soon as its main image is set
 - v0.1.6386 - windows: shuffle a back window forward when a press brings it to the front
 - v0.1.6385 - windows: a stored title bar icon asks for the app's current picture

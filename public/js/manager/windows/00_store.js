@@ -54,11 +54,11 @@ function jawnosWindowsIconSrc(app) {
 	return '/apps/icon?app=' + encodeURIComponent(app);
 }
 
-// Repaint every open window of an app when its main_image changes. A window
-// opened before the change keeps the old bytes (or the blank a restored shell
-// carried) until the server re-renders it, and that render replaces only the
-// contents, not the title bar. The stamp makes the browser ask again even
-// inside /apps/icon's one-minute cache.
+// Repaint every open surface that draws an app's main_image when the setting
+// changes. A window opened before the change keeps the old bytes (or the blank
+// a restored shell carried) until the server re-renders it, and that render
+// replaces only the contents, not the title bar. The stamp makes the browser
+// ask again even inside /apps/icon's one-minute cache.
 function jawnosWindowIconUpdate(app) {
 	app = String(app || '');
 	if (!app || app == 'Denied' || typeof $ != 'function') { return 0; }
@@ -66,12 +66,38 @@ function jawnosWindowIconUpdate(app) {
 	if (!src) { return 0; }
 	src += '&v=' + Date.now();
 	var updated = 0;
-	$('.wind').each(function () {
-		if (String($(this).attr('app') || '') !== app) { return; }
-		var icon = $(this).find('.window_icon_holder img').first();
-		if (!icon.length) { return; }
-		icon.attr('src', src);
+	var paint = function (img, owner) {
+		if (String(owner || '') !== app) { return; }
+		img.attr('src', src);
 		updated++;
+	};
+	// main_icon_maker's own picture: a title bar, a start-menu row, a
+	// notification, the clock's app picker, the Configure picture.
+	$('img.window_icon').each(function () {
+		paint($(this), $(this).attr('app'));
+	});
+	// The launcher's own pictures: search rows, taskbar tiles and pins, the
+	// desk's app shortcuts, the dock's window and app faces, the Alt+Tab cells.
+	$('.manager_search_result img.manager_search_icon').each(function () {
+		paint($(this), $(this).closest('.manager_search_result').attr('app'));
+	});
+	$('img.window_toggle_icon').each(function () {
+		paint($(this), $(this).attr('app') || $(this).closest('.window_toggle').attr('app'));
+	});
+	$('.taskbar_app_pin img.taskbar_app_pin_icon').each(function () {
+		paint($(this), $(this).closest('.taskbar_app_pin').attr('app'));
+	});
+	$('.desk_app img').each(function () {
+		paint($(this), $(this).closest('.desk_app').attr('app'));
+	});
+	$('img.dock_window').each(function () {
+		paint($(this), $(this).attr('dock_window_app'));
+	});
+	$('img.dock_app').each(function () {
+		paint($(this), $(this).attr('dock_app'));
+	});
+	$('.app img.app_switcher_icon').each(function () {
+		paint($(this), $(this).closest('.app').attr('app'));
 	});
 	if (!updated) { return 0; }
 	if (typeof taskbarDisplayer == 'function') { taskbarDisplayer(); }

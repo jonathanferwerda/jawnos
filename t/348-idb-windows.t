@@ -116,7 +116,14 @@ like($marker, qr/say_it\('saved the app icon!'\);\s*if \(typeof jawnosWindowIcon
 	'Marker repaints the app it drew an icon for');
 like($store, qr/function jawnosWindowIconUpdate\(app\)/, 'the window bundle owns the repaint');
 like($store, qr/src \+= '&v=' \+ Date\.now\(\);/, 'a fresh stamp beats the icon route cache');
-like($store, qr/find\('\.window_icon_holder img'\)\.first\(\)/, 'only the title bar picture changes');
+like($store, qr/img\.window_icon/, 'main_icon_maker pictures repaint too (title bar, menu rows, notices, clock)');
+like($store, qr/\.manager_search_result img\.manager_search_icon/, 'search rows repaint');
+like($store, qr/img\.window_toggle_icon/, 'taskbar tiles repaint');
+like($store, qr/\.taskbar_app_pin img\.taskbar_app_pin_icon/, 'and taskbar pins');
+like($store, qr/\.desk_app img/, 'desk shortcuts repaint');
+like($store, qr/img\.dock_window/, 'dock window faces repaint');
+like($store, qr/img\.dock_app/, 'and dock app faces');
+like($store, qr/app_switcher_icon/, 'the Alt+Tab cells repaint');
 
 # --- a live update is written back ------------------------------------------
 
@@ -336,31 +343,40 @@ ctx.jawnosWindowsShellSanitize(wind, 'programming');
 check('a snapshot title bar icon becomes the launcher route', title_icon.attrs.src === '/apps/icon?app=programming');
 check('a snapshot elsewhere in the window is still blanked', content_photo.attrs.src !== photo && content_photo.attrs.src.indexOf('R0lGOD') > 0);
 
-// Setting a main image repaints the open title bar at once, with a fresh stamp
-// so the icon route's one-minute cache cannot keep the old picture.
-const open_window = { app: 'programming', icon_src: '/apps/icon?app=programming' };
-const title_bar = {
-	length: 1,
-	attr: function (n, v) {
-		if (n === 'src' && v !== undefined) { open_window.icon_src = String(v); }
-		return n === 'src' ? open_window.icon_src : undefined;
-	}
-};
+// Setting a main image repaints every open surface at once, with a fresh stamp
+// so the icon route's one-minute cache cannot keep the old picture. The same
+// picture may be drawn by main_icon_maker (title bar, start menu, search) and by
+// the launcher's own rows (taskbar, desk, dock); each is keyed by its app.
+function fake_icon(owner, via_container) {
+	return {
+		src: 'old',
+		owner: owner,
+		attr: function (n, v) {
+			if (n === 'src' && v !== undefined) { this.src = String(v); return this; }
+			if (n === 'src') { return this.src; }
+			if (n === 'app' && !via_container) { return this.owner; }
+			return undefined;
+		},
+		closest: function () { return { attr: function (n) { return n === 'app' ? owner : undefined; } }; }
+	};
+}
+const title_img = fake_icon('programming', false);
+const search_icon = fake_icon('programming', true);
+const other_icon = fake_icon('other', false);
 sandbox.$ = function (sel) {
-	if (sel === '.wind') {
-		return { each: function (fn) { fn.call(open_window); } };
-	}
-	if (sel === open_window) {
-		return {
-			attr: function (n) { return n === 'app' ? open_window.app : undefined; },
-			find: function () { return { first: function () { return title_bar; } }; }
-		};
-	}
-	return jq(sel);
+	if (sel && sel.attr) { return sel; }
+	var list = [];
+	if (sel === 'img.window_icon') { list = [title_img, other_icon]; }
+	else if (sel === '.manager_search_result img.manager_search_icon') { list = [search_icon]; }
+	return { each: function (fn) { for (var i = 0; i < list.length; i++) { fn.call(list[i]); } } };
 };
 const repainted = ctx.jawnosWindowIconUpdate('programming');
-check('an image change repaints the open title bar', repainted === 1 && /^\/apps\/icon\?app=programming&v=\d+$/.test(open_window.icon_src));
-check('and a different app is untouched', ctx.jawnosWindowIconUpdate('other') === 0 && /^\/apps\/icon\?app=programming&v=/.test(open_window.icon_src));
+check('an image change repaints the title bar and the search row', repainted === 2
+	&& /^\/apps\/icon\?app=programming&v=\d+$/.test(title_img.src)
+	&& /^\/apps\/icon\?app=programming&v=\d+$/.test(search_icon.src));
+check('and a different app is untouched', ctx.jawnosWindowIconUpdate('other') === 1
+	&& other_icon.src !== 'old'
+	&& /^\/apps\/icon\?app=programming&v=/.test(title_img.src));
 
 process.exit(failures ? 1 : 0);
 JS
