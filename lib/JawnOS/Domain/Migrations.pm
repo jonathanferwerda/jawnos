@@ -126,7 +126,7 @@ sub update_database($data) {
 		# left three rows for whole app groups; scripts/people_dedupe.pl merges
 		# those, and this index is what keeps a later pass from making another.
 		# Partial, because a login and a paired device have no app key.
-		"create unique index if not exists idx4_people_app on people (app) where app is not null and app <> ''",
+		"create unique index if not exists idx4_people_app on people (app) where status = 'active' and app is not null and app <> ''",
 		'alter table tickets add column person_uuid VARCHAR(255)',
 		'alter table tickets add column peer_signatorial VARCHAR(255)',
 		# a request may carry the crest of the house asking; the desk reads it

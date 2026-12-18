@@ -81,7 +81,7 @@ is(subs::people_person_merge('x', 'x')->{'error'}, 'same_person', 'merging a row
 # --- the guard is in the schema and the migration ---------------------------
 
 my $schema = read_file("$root/database/schema.sql");
-like($schema, qr/create unique index if not exists idx4_people_app on people \(app\) where app is not null and app <> ''/i,
+like($schema, qr/create unique index if not exists idx4_people_app on people \(app\) where status = 'active' and app is not null and app <> ''/i,
 	'the schema pins one people row per app key');
 
 my $migrations = read_file("$root/lib/JawnOS/Domain/Migrations.pm");

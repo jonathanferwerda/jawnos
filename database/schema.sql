@@ -202,7 +202,7 @@ CREATE TABLE IF NOT EXISTS people (
 	till_token_at VARCHAR(25)
 );
 CREATE INDEX IF NOT EXISTS idx3_people on people (till_token_hash);
-CREATE UNIQUE INDEX IF NOT EXISTS idx4_people_app ON people (app) WHERE app IS NOT NULL AND app <> '';
+CREATE UNIQUE INDEX IF NOT EXISTS idx4_people_app ON people (app) WHERE status = 'active' AND app IS NOT NULL AND app <> '';
 CREATE TABLE IF NOT EXISTS voice_profile (
 	uuid VARCHAR(255) unique,
 	person_uuid VARCHAR(255),

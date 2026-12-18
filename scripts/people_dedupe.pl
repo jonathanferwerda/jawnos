@@ -182,7 +182,7 @@ foreach my $group ( @app_groups ) {
 my $indexed = 0;
 {
 	my $ok = eval {
-		subs::db_query("create unique index if not exists idx4_people_app on people (app) where app is not null and app <> ''");
+		subs::db_query("create unique index if not exists idx4_people_app on people (app) where status = 'active' and app is not null and app <> ''");
 		1;
 	};
 	my $present = eval {
