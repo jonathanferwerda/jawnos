@@ -3,14 +3,15 @@
 A read-only replay and scoring harness for the Guide's small contract,
 `lib/JawnOS/Domain/GuideContract.pm`. It answers three different questions:
 
-- **The fixture is the new contract.** Does the six-verb contract resolve
-  synthetic questions to the right app and action, and does every contract
-  object normalize to the legacy action the executor runs?
+- **The fixture is the new contract.** Does the twelve-verb contract (six core
+  and six record verbs) resolve synthetic questions to the right app and
+  action, and does every contract object normalize to the legacy action the
+  executor runs?
 - **The ledger is the current Guide.** On its own successful `guide_turn`
   rows, does the new candidate resolver find the app the old Guide actually
   used? How does it compare with the old lexical short path?
 - **The model is the shape.** `model_bench.pl` asks a live model the same
-  question through the six-verb prompt and the legacy prompt, with the same
+  question through the contract prompt and the legacy prompt, with the same
   app-action rows, and scores both replies.
 
 Nothing here writes the database, settings, the memory index or the semantic
@@ -56,9 +57,10 @@ by default so a replay is deterministic and does not call an embedder. Without
 it, a model-backed memory index falls back to its lexical half and a
 model-backed semantic index simply reports unavailable.
 
-## The six-verb contract
+## The twelve-verb contract
 
-The typed Guide and its window associate choose from:
+The typed Guide and its window associate choose from the six core verbs and
+the six record verbs:
 
 ```
 answer   say the answer in text
@@ -67,11 +69,23 @@ search   find something by words
 read     read a record or a table, or call an app's read action
 act      run one app action
 plan     run an ordered list of steps
+create   stage a new appointment
+update   stage a change to an existing appointment
+delete   stage a delete of one appointment
+undo     reverse the last appointment change
+promote  save the staged appointment proposal
+discard  drop the staged appointment proposal
 ```
+
+The record verbs are top-level verbs, not `act` + `do`, because the `do`
+namespace already belongs to app actions: `notes/delete` is a real app action,
+so `{"verb":"act","do":"delete"}` would shadow it and "delete my note" would
+become an appointment delete.
 
 A contract object carries `verb`. `subs::guide_contract_normalize` turns it
 into the legacy action the executor already runs (`say`, `ask`, `find`,
-`recall`, `data`, `app`, `program`). A legacy object with `action` passes
+`recall`, `data`, `app`, `program`, and the record verbs `create`, `update`,
+`delete`, `undo`, `promote`, `discard`). A legacy object with `action` passes
 through untouched, so the contract is a new front door rather than a rewrite.
 
 The candidate resolver, `subs::guide_contract_candidates`, returns a short
@@ -81,7 +95,7 @@ allow-list.
 
 ## What `--fixture` measures
 
-`fixture.json` holds 26 synthetic questions with no real personal data. Each
+`fixture.json` holds 30 synthetic questions with no real personal data. Each
 row is:
 
 ```json
@@ -96,7 +110,9 @@ row is:
 Groups cover direct commands, read commands, paraphrases, analytical
 questions, record/memory questions, a two-step plan, a three-step Music plan,
 one `ask` and one `answer`. A plan row also carries `steps`, each step a nested
-`expect`.
+`expect`. The four appointment rows cover `create`, `update`, `delete` and
+`undo`. `promote` and `discard` cannot be replayed without a staged proposal,
+so they are covered by the unit tests and `--self-test` instead.
 
 The fixture mode:
 
@@ -148,8 +164,8 @@ potential-rescue examples.
 
 `--self-test` needs no database and no Ollama. It:
 
-- validates the fixture (20–30 rows, unique questions, a verb from the six,
-  the required groups and a plan with at least two steps);
+- validates the fixture (20–30 rows, unique questions, a verb from the
+  contract, the required groups and a plan with at least two steps);
 - runs every normalization check;
 - checks the verb list, the legacy pass-through, `do` lower-casing,
   `guide_contract_enabled` and `guide_contract_candidate_apps`;
@@ -176,7 +192,7 @@ For each row it builds:
   'principal', '', 0)`, then `help::app_action_lines` for the same apps.
 
 Both prompts carry the same app-action rows, so the difference measured is the
-six-verb shape against the legacy action list, not missing context. The reply
+contract shape against the legacy action list, not missing context. The reply
 is parsed with `subs::json_from_model` and normalized with
 `subs::guide_contract_normalize`, exactly as `lib/JawnOS/Controller/manager_help.pm`
 does. The bench scores:
@@ -200,7 +216,7 @@ Options:
 | --- | --- |
 | `--limit N` | score at most N rows (default 8; keeps the model bill small) |
 | `--all` | score every row |
-| `--contract-only` | run only the six-verb prompt |
+| `--contract-only` | run only the contract prompt |
 | `--old-only` | run only the legacy prompt |
 | `--model NAME` | use this model instead of `mail/help_assistant` |
 | `--fixture FILE` | use another fixture |

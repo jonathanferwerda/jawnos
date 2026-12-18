@@ -7,7 +7,13 @@ package subs;
 # which slots. This module is the narrow contract that replaces the top-level
 # verb list on the typed Guide:
 #
-#   answer, ask, search, read, act, plan
+#   the six core verbs: answer, ask, search, read, act, plan
+#   the six record verbs: create, update, delete, undo, promote, discard
+#
+# The record verbs are top-level verbs, not act + do, because the do namespace
+# already belongs to app actions: notes/delete is a real app action, so
+# {"verb":"act","do":"delete"} would shadow it and "delete my note" would
+# become an appointment delete. A verb cannot collide with an app action.
 #
 # The executor still accepts every legacy action, so the contract is a new
 # front door rather than a rewrite. A contract object normalizes to the legacy
@@ -24,7 +30,7 @@ use strict;
 use warnings;
 use utf8;
 
-our @GUIDE_CONTRACT_VERBS = qw(answer ask search read act plan);
+our @GUIDE_CONTRACT_VERBS = qw(answer ask search read act plan create update delete undo promote discard);
 our $GUIDE_CONTRACT_CANDIDATE_MAX = 6;
 our $GUIDE_CONTRACT_CACHE_MAX = 32;
 my %GUIDE_CONTRACT_CACHE;
@@ -33,6 +39,18 @@ my @GUIDE_CONTRACT_CACHE_ORDER;
 my %READ_RECORD_KIND = map { $_ => 1 } qw(appointment note person place measure evaluation);
 my %READ_DATA_KEY = map { $_ => 1 } qw(table metric filters group range order limit columns where);
 my %READ_RECORD_KEY = map { $_ => 1 } qw(kind app person place from to text aggregate sort limit);
+
+# The legacy appointment verbs each read their own fields. A contract object
+# carries only those fields, from the top level or from params, and normalizes
+# to {"action" => the same word, ...} so the executor sees the shape it knows.
+my %RECORD_VERB_FIELDS = (
+	create  => [qw(app title when type duration app_uuid app_label)],
+	update  => [qw(app title delay when duration notes)],
+	delete  => [qw(app title when which)],
+	undo    => [],
+	promote => [],
+	discard => [],
+);
 
 sub guide_contract_verbs {
 	return [ @GUIDE_CONTRACT_VERBS ];
@@ -341,6 +359,27 @@ sub guide_contract_normalize {
 		my $query = defined $action->{'query'} && !ref $action->{'query'} ? $action->{'query'} : $text;
 		return { action => 'find', query => $query } if length $query;
 		return { action => 'ask', text => 'What should I read?' };
+	}
+	if (exists $RECORD_VERB_FIELDS{$verb}) {
+		my %out = (action => $verb);
+		foreach my $k ( @{ $RECORD_VERB_FIELDS{$verb} } ) {
+			my $v;
+			if (exists $action->{$k} && defined $action->{$k} && !ref $action->{$k}) {
+				$v = $action->{$k};
+			}
+			elsif (exists $params->{$k} && defined $params->{$k} && !ref $params->{$k}) {
+				$v = $params->{$k};
+			}
+			$out{$k} = $v if defined $v && length "$v";
+		}
+		# The executor and guide_resolve_target already ask about an ambiguous
+		# name and accept a brand-new app name; only a missing app is a question
+		# the contract can answer without guessing.
+		if (($verb eq 'create' || $verb eq 'update' || $verb eq 'delete')
+			&& !length($out{'app'} // '')) {
+			return { action => 'ask', text => 'Which appointment?' };
+		}
+		return \%out;
 	}
 	return $action;
 }

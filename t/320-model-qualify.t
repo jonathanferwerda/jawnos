@@ -1,9 +1,10 @@
-# tests-for: lib/JawnOS/Domain/Ai2.pm lib/JawnOS/Domain/Hang.pm lib/JawnOS/Controller/manager_configure.pm templates/configure/plat_setting_list.html.ep public/js/manager/configure/03_platform_misc.js
+# tests-for: lib/JawnOS/Domain/Ai2.pm lib/JawnOS/Domain/Ai.pm lib/JawnOS/Domain/Hang.pm lib/JawnOS/Controller/manager_configure.pm templates/configure/plat_setting_list.html.ep public/js/manager/configure/03_platform_misc.js
 # covers:    A model is not trusted before it is checked: the intelligence test
 #            sends one short turn and grades seven things an agent here has to
 #            do, and the Plat panel runs it when a language model is picked. A
 #            clothesline phrase in a language the house reader does not know is
-#            handed to the Guide whole, not half-read.
+#            handed to the Guide whole, not half-read, and the model reply reader
+#            still finds the first JSON object when a model appends an example.
 
 use strict;
 use warnings;
@@ -86,6 +87,30 @@ like($hang, qr/json_from_model\(\$out\)/,
 my $accented = subs::json_from_model('{"schedules":[{"text":"tous les jeudis \u00e0 15h","say":"chaque jeudi \u00e0 15h","hours":[15]}]}');
 ok(ref $accented eq 'HASH' && ($accented->{'schedules'}->[0]{'say'} // '') =~ /jeudi/,
 	'an accented answer is read, not thrown away');
+
+# A reply may append an example after its one object. The greedy brace span then
+# covers both and decodes neither, so the reader falls back to the first
+# balanced top-level object.
+my $then_example = '{"verb":"answer","text":"The test project is fine."} '
+	. 'Example: {"verb":"plan","steps":[{"verb":"act"}]}';
+my $answer_first = subs::json_from_model($then_example);
+ok(ref $answer_first eq 'HASH' && ($answer_first->{'verb'} // '') eq 'answer',
+	'an answer followed by an example reads the answer');
+
+my $example_then = 'Example: {"verb":"answer","text":"placeholder"} '
+	. 'Now: {"verb":"answer","text":"The test project has three parts."}';
+my $first_object = subs::json_from_model($example_then);
+ok(ref $first_object eq 'HASH' && ($first_object->{'text'} // '') eq 'placeholder',
+	'an example before the answer reads the first balanced object');
+
+my $braced = '{"verb":"answer","text":"Use {curly} braces"} '
+	. 'then: {"verb":"plan","steps":[{"verb":"act"}]}';
+my $with_braces = subs::json_from_model($braced);
+ok(ref $with_braces eq 'HASH' && ($with_braces->{'text'} // '') eq 'Use {curly} braces',
+	'a brace inside a string value does not unbalance the object');
+
+my $truncated = '{"verb":"search","query":"test project app"';
+is(subs::json_from_model($truncated), undef, 'a truncated reply is not read');
 
 my $configure = read_file(repo_root() . '/lib/JawnOS/Controller/manager_configure.pm');
 like($configure, qr/ai_model_qualify/, 'the Test route runs the intelligence test');

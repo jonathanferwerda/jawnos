@@ -1,11 +1,12 @@
 # tests-for: lib/JawnOS/Domain/GuideContract.pm lib/JawnOS/Domain/Loader.pm lib/JawnOS/Domain/MemoryIndex.pm lib/JawnOS/Controller/manager_help.pm perl/help.pl perl/jobs.pl
-# covers:    the Guide's small contract: the six verbs, a contract object
-#           normalized to the legacy action the executor runs (including the
-#           general reminder shape), a plan's steps normalized recursively, the
-#           semantic/lexical/learned/record candidates ranked and cached, the app
-#           list from the candidates, the typed Guide's prompt using the contract
-#           while a voice turn keeps the old list, and the memory tick staying off
-#           on a phone.
+# covers:    the Guide's small contract: the six core verbs and six record verbs,
+#           a contract object normalized to the legacy action the executor runs
+#           (including the general reminder shape and the appointment lifecycle),
+#           a plan's steps normalized recursively, the semantic/lexical/learned/
+#           record candidates ranked and cached, the app list from the candidates,
+#           the typed Guide's prompt using the contract while a voice turn keeps
+#           the old list, its guide_confirm-off variant, and the memory tick
+#           staying off on a phone.
 
 use strict;
 use warnings;
@@ -31,7 +32,8 @@ my $dir = tempdir(CLEANUP => 1);
 # ---------------------------------------------------------------- the verbs
 {
 	my $verbs = subs::guide_contract_verbs();
-	is_deeply($verbs, [qw(answer ask search read act plan)], 'the contract is six verbs');
+	is_deeply($verbs, [qw(answer ask search read act plan create update delete undo promote discard)],
+		'the contract is six core verbs and six record verbs');
 }
 
 # ---------------------------------------------------------------- normalization
@@ -175,6 +177,88 @@ my $dir = tempdir(CLEANUP => 1);
 	is_deeply(subs::guide_contract_normalize($legacy), $legacy, 'a legacy action passes through untouched');
 }
 
+# ---------------------------------------------------------------- record verbs
+{
+	my $a = subs::guide_contract_normalize({
+		verb => 'create', app => 'meditate', title => 'evening sit',
+		when => 'in 3 hours', type => 'start', duration => '20 minutes',
+	});
+	is($a->{'action'}, 'create', 'create stays create');
+	is($a->{'app'}, 'meditate', 'with its app');
+	is($a->{'title'}, 'evening sit', 'with its title');
+	is($a->{'when'}, 'in 3 hours', 'with the person\'s when');
+	is($a->{'type'}, 'start', 'with its type');
+	is($a->{'duration'}, '20 minutes', 'with its duration');
+	ok(!exists $a->{'params'}, 'and no params bag');
+
+	$a = subs::guide_contract_normalize({
+		verb => 'create', params => { app => 'meditate', when => 'in 3 hours' },
+	});
+	is($a->{'action'}, 'create', 'create reads params');
+	is($a->{'app'}, 'meditate', 'with the app from params');
+	is($a->{'when'}, 'in 3 hours', 'and the when from params');
+
+	$a = subs::guide_contract_normalize({
+		verb => 'update', app => 'email test', title => 'email test', delay => '5 minutes',
+		when => 'tomorrow at nine', duration => '10 minutes', notes => 'call first',
+	});
+	is($a->{'action'}, 'update', 'update stays update');
+	is($a->{'app'}, 'email test', 'named by app');
+	is($a->{'title'}, 'email test', 'with its title');
+	is($a->{'delay'}, '5 minutes', 'with its delay');
+	is($a->{'when'}, 'tomorrow at nine', 'or its when');
+	is($a->{'duration'}, '10 minutes', 'with its duration');
+	is($a->{'notes'}, 'call first', 'with its notes');
+
+	$a = subs::guide_contract_normalize({
+		verb => 'update', params => { app => 'email test', delay => '5 minutes' },
+	});
+	is($a->{'action'}, 'update', 'update reads params');
+	is($a->{'app'}, 'email test', 'with the app from params');
+	is($a->{'delay'}, '5 minutes', 'and the delay from params');
+
+	$a = subs::guide_contract_normalize({
+		verb => 'delete', app => 'email test', title => 'email test',
+		when => 'yesterday at 3:30pm', which => 'upcoming',
+	});
+	is($a->{'action'}, 'delete', 'delete stays delete');
+	is($a->{'app'}, 'email test', 'named by app');
+	is($a->{'which'}, 'upcoming', 'with which');
+	is($a->{'when'}, 'yesterday at 3:30pm', 'or when');
+	is($a->{'title'}, 'email test', 'and the title');
+
+	$a = subs::guide_contract_normalize({
+		verb => 'delete', params => { app => 'email test', which => 'last' },
+	});
+	is($a->{'action'}, 'delete', 'delete reads params');
+	is($a->{'app'}, 'email test', 'with the app from params');
+	is($a->{'which'}, 'last', 'and which from params');
+
+	foreach my $v (qw(undo promote discard)) {
+		$a = subs::guide_contract_normalize({ verb => $v });
+		is($a->{'action'}, $v, "$v stays $v");
+		is_deeply([ sort keys %{$a} ], ['action'], "$v carries no fields");
+	}
+
+	# A missing app asks; the executor and guide_resolve_target handle an
+	# ambiguous name and a brand-new one, so the contract does not validate
+	# further.
+	foreach my $v (qw(create update delete)) {
+		$a = subs::guide_contract_normalize({ verb => $v, title => 'something' });
+		is($a->{'action'}, 'ask', "$v without an app asks");
+		is($a->{'text'}, 'Which appointment?', 'with the short question');
+	}
+	$a = subs::guide_contract_normalize({ verb => 'create', app => 'a brand new app', when => 'tomorrow' });
+	is($a->{'action'}, 'create', 'create accepts a brand-new app name');
+	is($a->{'app'}, 'a brand new app', 'and carries it');
+
+	# The design exists because act + do already owns "delete".
+	$a = subs::guide_contract_normalize({ verb => 'act', app => 'notes', do => 'delete' });
+	is($a->{'action'}, 'app', 'an act do delete stays an app action');
+	is($a->{'app'}, 'notes', 'with the app');
+	is($a->{'do'}, 'delete', 'and the do');
+}
+
 # ---------------------------------------------------------------- candidates
 {
 	no warnings 'redefine';
@@ -232,18 +316,39 @@ my $dir = tempdir(CLEANUP => 1);
 	no warnings 'redefine';
 	local *help::learned_tool_lines = sub { return '' };
 	local *help::prompt_rules = sub { return '' };
+	local *subs::setting_grabber = sub { return undef };
 	local *subs::guide_contract_candidates = sub { return { ok => 1, candidates => [
 		{ kind => 'action', app => 'music', do => 'transport', score => 0.9, why => 'semantic-action' },
 	] } };
 
 	my $prompt = help::guide_contract_prompt('guide', 'music', 'principal', 'pause the music', 0);
-	like($prompt, qr/Choose one verb: answer, ask, search, read, act, plan/, 'the prompt names the six verbs');
+	like($prompt, qr/Choose one verb: answer, ask, search, read, act, plan, create, update, delete, undo, promote, discard/,
+		'the prompt names the twelve verbs');
 	like($prompt, qr/\{"verb":"search"/, 'and the search shape');
 	like($prompt, qr/\{"verb":"act"/, 'and the act shape');
-	like($prompt, qr/Example plan \(one sentence, three things, in the order said\)/, 'and the plan example');
+	like($prompt, qr/\{"verb":"create","app":"meditate"/, 'and the create shape');
+	like($prompt, qr/\{"verb":"update","app":"email test","delay":"5 minutes"\}/, 'and the update shape');
+	like($prompt, qr/\{"verb":"delete","app":"email test","which":"upcoming"\}/, 'and the delete shape');
+	like($prompt, qr/\{"verb":"undo"\}/, 'and the undo shape');
+	like($prompt, qr/\{"verb":"promote"\}/, 'and the promote shape');
+	like($prompt, qr/\{"verb":"discard"\}/, 'and the discard shape');
+	like($prompt, qr/notes\/delete/, 'and names the app-action collision');
+	like($prompt, qr/Example plan shape \(one sentence, three things, in the order said - this is a shape, never copy or repeat it in your reply\)/,
+		'and the plan example, labelled a shape never to repeat');
 	like($prompt, qr/"volume","value":0.3/, 'with the level the person said');
 	like($prompt, qr/CANDIDATES from the house/, 'and the candidate block');
 	like($prompt, qr/music\/transport/, 'naming the semantic candidate');
+
+	{
+		local *subs::setting_grabber = sub { return 'off' };
+		my $auto = help::guide_contract_prompt('guide', 'music', 'principal', '', 0);
+		like($auto, qr/save it at once/, 'guide_confirm off says create saves at once');
+		like($auto, qr/The Confirmation Requirement is off/, 'and says the requirement is off');
+		like($auto, qr/stages a proposal/, 'and keeps delete staged under its own tick');
+		unlike($auto, qr/\{"verb":"promote"\}/, 'and does not offer promote');
+		unlike($auto, qr/\{"verb":"discard"\}/, 'and does not offer discard');
+		unlike($auto, qr/Choose one verb: [^\n]*promote/, 'nor name them in the header');
+	}
 
 	my $typed = help::actions_prompt(undef, 0, 'pause the music', undef, 'guide', 'music', 'principal', '', 1);
 	like($typed, qr/\{"verb":"answer"/, 'the typed Guide uses the contract');

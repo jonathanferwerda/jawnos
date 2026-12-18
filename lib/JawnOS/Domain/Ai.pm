@@ -1827,6 +1827,44 @@ sub json_from_model {
 	};
 	my $parsed = $decode->($out);
 	$parsed = $decode->($1) if !$parsed && $out =~ /(\{.*\})/s;
+	# The greedy span above still fails when the model appends an example after
+	# its one object: the span covers both braces and decodes neither. The house
+	# promise is one JSON object, so scan for the first top-level balanced object
+	# - braces inside strings and their escapes do not count - and read that. An
+	# object that never closes is genuinely truncated and stays unread.
+	if (!$parsed) {
+		my $first_balanced = sub {
+			my ($s) = @_;
+			return undef unless defined $s && length $s;
+			my ($start, $depth, $in_string, $escaped) = (undef, 0, 0, 0);
+			for (my $i = 0; $i < length $s; $i++) {
+				my $ch = substr($s, $i, 1);
+				if ($in_string) {
+					if ($escaped) { $escaped = 0 }
+					elsif ($ch eq '\\') { $escaped = 1 }
+					elsif ($ch eq '"') { $in_string = 0 }
+					next;
+				}
+				if ($ch eq '"' && defined $start) { $in_string = 1; next }
+				if ($ch eq '{') {
+					if (defined $start) { $depth++ }
+					else { $start = $i; $depth = 1 }
+					next;
+				}
+				next unless defined $start;
+				if ($ch eq '}') {
+					$depth--;
+					next if $depth > 0;
+					my $candidate = substr($s, $start, $i - $start + 1);
+					$start = undef;
+					my $candidate_parsed = $decode->($candidate);
+					return $candidate_parsed if $candidate_parsed;
+				}
+			}
+			return undef;
+		};
+		$parsed = $first_balanced->($out);
+	}
 	# A model that answers with a single-quoted object is not JSON, but a
 	# conversational action still names the words to say. Pull them out rather
 	# than showing the object to the person.

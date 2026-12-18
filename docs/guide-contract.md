@@ -13,9 +13,10 @@ failures: which action to take, and with which slots. A model choosing one JSON
 object from that surface spends its attention on the menu instead of the
 person's request.
 
-## The six verbs
+## The twelve verbs
 
-`lib/JawnOS/Domain/GuideContract.pm` defines one small surface:
+`lib/JawnOS/Domain/GuideContract.pm` defines one small surface: six core verbs
+and six record verbs.
 
 | Verb | Shape | Runs |
 |---|---|---|
@@ -28,10 +29,25 @@ person's request.
 | `act` | `{"verb":"act","app":"market","do":"add_item","params":{...}}` | the app bridge; a write is staged |
 | `act` | `{"verb":"act","do":"remind","text":"buy milk","when":"tomorrow at nine"}` | `remind`; a reminder, not a clock timer, alarm or repeat |
 | `plan` | `{"verb":"plan","steps":[ ... ]}` | `program`, with each step normalized |
+| `create` | `{"verb":"create","app":"meditate","title":"evening sit","when":"in 3 hours","type":"start","duration":"20 minutes"}` | a staged new appointment |
+| `update` | `{"verb":"update","app":"email test","delay":"5 minutes"}` | a staged change to an existing appointment |
+| `delete` | `{"verb":"delete","app":"email test","which":"upcoming"}` | a staged delete, named by `which` or `when` |
+| `undo` | `{"verb":"undo"}` | reverses the last appointment change |
+| `promote` | `{"verb":"promote"}` | saves the staged appointment proposal |
+| `discard` | `{"verb":"discard"}` | drops the staged appointment proposal |
 
 `act` also has general shapes that need no app action: `open`, `close`,
 `play_music` and `remind`. A reminder's `when` is the person's own words, never
 an epoch.
+
+The record verbs are **top-level verbs, not `act` + `do`**, because the `do`
+namespace already belongs to app actions: `notes/delete` is a real app action
+(`perl/gb/app_actions.jawncode`), so `{"verb":"act","do":"delete"}` would
+shadow it and "delete my note" would become an appointment delete. A verb
+cannot collide with an app action. When `__president/guide_confirm` is `off`,
+`create` and `update` save at once, so the prompt does not offer `promote` or
+`discard`; a `delete` keeps its own Confirm tick (`guide_confirm_delete`) and
+still stages.
 
 `guide_contract_normalize` turns the object into the legacy action the
 executor already runs. A legacy object has no `verb` and passes through
@@ -63,7 +79,7 @@ outrank the action the person asked for. The list is cached for a minute per
 worker; two calls in one turn (the prompt and the app-action selection) pay one
 lookup.
 
-The prompt asks for the six verbs, then shows the candidates as a hint, then
+The prompt asks for the twelve verbs, then shows the candidates as a hint, then
 the app-action block for the apps the turn may use. It never shows the whole
 catalogue.
 
@@ -144,7 +160,7 @@ broken or unreadable store is an empty counter: counting never fails a turn.
   failed or repeated one. `action_args` is never read.
 
 `qa/guide-replay/model_bench.pl` is the model-backed replay. It asks the same
-question through the six-verb prompt and the legacy action prompt, gives both
+question through the contract prompt and the legacy action prompt, gives both
 the same app-action block, and scores the raw shape, the normalized
 action/app/do, the terminal answer and latency. It reads the live settings and
 database with `--root DIR` (or `--db PATH`) through a read-only handle; the
@@ -168,9 +184,10 @@ perl -Ilib qa/guide-replay/model_bench.pl --limit 2 --contract-only --root ~/jaw
 
 ## Tests
 
-- `t/1436-guide-contract.t` — the six verbs, normalization (including a plan's
-  steps), candidate ranking/caching, the candidate app list, the setting,
-  the typed prompt versus the voice prompt, and the memory tick's device gate.
+- `t/1436-guide-contract.t` — the twelve verbs, normalization (including a plan's
+  steps and the six record verbs), candidate ranking/caching, the candidate app
+  list, the setting, the typed prompt versus the voice prompt and its
+  `guide_confirm`-off variant, and the memory tick's device gate.
 - `t/1437-guide-replay.t` — the replay fixture and both harness self-tests.
 - `t/1438-guide-model-replay.t` — the model-backed replay's fixture, its
   `--self-test` (no model call), and the read-only guarantees in `model_bench.pl`.

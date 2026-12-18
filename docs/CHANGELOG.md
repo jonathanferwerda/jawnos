@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-18
 
+- v0.1.6438 - guide: the contract gains the six record verbs
 - v0.1.6437 - app_build: start the embed daemon when it is down
 - code index: chunk text carries no line numbers
 - v0.1.6435 - companion: the layout report carries the soft keyboard so the overlay steps clear at once

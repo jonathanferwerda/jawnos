@@ -1,6 +1,7 @@
 #!/usr/bin/perl
 
-# Model-backed replay for the Guide's six-verb contract.
+# Model-backed replay for the Guide's twelve-verb contract (six core and six
+# record verbs).
 #
 #   perl qa/guide-replay/model_bench.pl [--limit N] [--contract-only]
 #   perl qa/guide-replay/model_bench.pl --self-test
@@ -10,8 +11,9 @@
 # bench asks the same question through two prompts and compares what the model
 # picks:
 #
-#   contract  help::guide_contract_prompt, the six verbs, plus the contract
-#             app-action block for the expected app (and a plan's step apps);
+#   contract  help::guide_contract_prompt, the six core verbs and six record
+#             verbs, plus the contract app-action block for the expected app (and
+#             a plan's step apps);
 #   old       help::actions_prompt, the legacy action list, plus the legacy
 #             app-action block for the same apps.
 #
@@ -185,7 +187,7 @@ contract prompt and the old action prompt, then score both replies (read-only)
   --fixture FILE     fixture to replay (default qa/guide-replay/fixture.json)
   --limit N          score at most N rows (default 8; keeps the model bill small)
   --all              score every row
-  --contract-only    run only the six-verb contract prompt
+  --contract-only    run only the contract prompt
   --old-only         run only the legacy action prompt
   --model NAME       use this model instead of mail/help_assistant
   --root DIR         checkout whose live settings and database the replay reads;
@@ -393,12 +395,15 @@ sub validate_fixture {
 		my $expect = $row->{'expect'};
 		die "model_bench: the question '$q' has no expect object\n" unless ref $expect eq 'HASH';
 		my $v = _trim($expect->{'verb'});
-		die "model_bench: '$q' has verb '$v', not one of the six\n" unless $verb{$v};
+		die "model_bench: '$q' has verb '$v', not one of the contract verbs\n" unless $verb{$v};
 		my $act_do = lc(_trim($expect->{'do'}));
 		die "model_bench: '$q' is an act without app and do\n"
 			if $v eq 'act'
 				&& (!length $act_do
 					|| ($act_do ne 'remind' && !length(_trim($expect->{'app'}))));
+		die "model_bench: '$q' is a $v without an app\n"
+			if ($v eq 'create' || $v eq 'update' || $v eq 'delete')
+				&& !length(_trim($expect->{'app'}));
 		die "model_bench: '$q' is a plan without steps\n"
 			if $v eq 'plan' && (ref $expect->{'steps'} ne 'ARRAY' || !@{ $expect->{'steps'} });
 		if ($v eq 'plan') {
@@ -450,6 +455,12 @@ sub expected_action {
 		my $do = lc(_trim($expect->{'do'}));
 		return { action => 'app', app => $app, do => $do } if length $app && length $do;
 		return { action => 'find' };
+	}
+	if ($verb eq 'create' || $verb eq 'update' || $verb eq 'delete') {
+		return { action => $verb, app => _trim($expect->{'app'}) };
+	}
+	if ($verb eq 'undo' || $verb eq 'promote' || $verb eq 'discard') {
+		return { action => $verb };
 	}
 	if ($verb eq 'plan') {
 		my $steps = ref $expect->{'steps'} eq 'ARRAY' ? $expect->{'steps'} : [];
@@ -902,9 +913,11 @@ sub run_self_test {
 		'the remind round-trip matches the fixture expectation');
 
 	my ($contract, $old, $apps) = build_prompts($music);
-	_assert(index($contract, 'Choose one verb: answer, ask, search, read, act, plan') >= 0,
-		'the contract prompt names the six verbs');
+	_assert(index($contract, 'answer, ask, search, read, act, plan, create, update, delete, undo, promote, discard') >= 0,
+		'the contract prompt names the twelve verbs');
 	_assert(index($contract, '{"verb":"act"') >= 0, 'the contract prompt shows the act shape');
+	_assert(index($contract, '{"verb":"create"') >= 0, 'the contract prompt shows the create shape');
+	_assert(index($contract, '{"verb":"undo"') >= 0, 'the contract prompt shows the undo shape');
 	_assert(index($old, '{"action":"say"') >= 0, 'the old prompt shows the legacy say shape');
 	_assert(grep { $_ eq 'music' } @{$apps}, 'the music app is in the shared app list');
 	my $contract_block = help::guide_contract_action_lines('music');
@@ -940,6 +953,42 @@ sub run_self_test {
 	my $same = subs::guide_contract_normalize($legacy);
 	_assert(ref $same eq 'HASH' && ($same->{'action'} // '') eq 'say',
 		'a legacy action passes through the normalizer');
+
+	# The six record verbs: each normalizes to the same legacy action and keeps
+	# only its own fields.
+	my @record_cases = (
+		[ { verb => 'create', app => 'meditate', title => 'evening sit', when => 'in 3 hours', type => 'start', duration => '20 minutes' },
+			{ action => 'create', app => 'meditate', when => 'in 3 hours', type => 'start', duration => '20 minutes' } ],
+		[ { verb => 'update', app => 'email test', delay => '5 minutes' },
+			{ action => 'update', app => 'email test', delay => '5 minutes' } ],
+		[ { verb => 'delete', app => 'email test', which => 'upcoming' },
+			{ action => 'delete', app => 'email test', which => 'upcoming' } ],
+		[ { verb => 'undo' }, { action => 'undo' } ],
+		[ { verb => 'promote' }, { action => 'promote' } ],
+		[ { verb => 'discard' }, { action => 'discard' } ],
+	);
+	foreach my $case ( @record_cases ) {
+		my $got = eval { subs::guide_contract_normalize($case->[0]) };
+		_assert(ref $got eq 'HASH', "the $case->[0]{'verb'} shape did not normalize");
+		_assert(($got->{'action'} // '') eq $case->[1]{'action'},
+			"the $case->[0]{'verb'} shape did not normalize to $case->[1]{'action'}");
+		foreach my $k ( keys %{ $case->[1] } ) {
+			next if $k eq 'action';
+			_assert((defined $got->{$k} ? "$got->{$k}" : '') eq "$case->[1]{$k}",
+				"the $case->[0]{'verb'} shape lost $k");
+		}
+	}
+	my $from_params = subs::guide_contract_normalize({
+		verb => 'update', params => { app => 'email test', delay => '5 minutes' },
+	});
+	_assert(ref $from_params eq 'HASH' && ($from_params->{'action'} // '') eq 'update'
+		&& ($from_params->{'app'} // '') eq 'email test'
+		&& ($from_params->{'delay'} // '') eq '5 minutes',
+		'a record verb reads its fields from params');
+	my $missing = subs::guide_contract_normalize({ verb => 'create', title => 'evening sit' });
+	_assert(ref $missing eq 'HASH' && ($missing->{'action'} // '') eq 'ask'
+		&& ($missing->{'text'} // '') eq 'Which appointment?',
+		'a record verb with no app asks which appointment');
 
 	print "self-test ok\n";
 	return 0;

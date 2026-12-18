@@ -1,6 +1,6 @@
 {
-	"description": "Synthetic Guide questions for the six-verb contract. No real personal data: names, projects, stores and clinics are test fixtures.",
-	"verbs": ["answer", "ask", "search", "read", "act", "plan"],
+	"description": "Synthetic Guide questions for the twelve-verb contract (six core and six record). No real personal data: names, projects, stores and clinics are test fixtures.",
+	"verbs": ["answer", "ask", "search", "read", "act", "plan", "create", "update", "delete", "undo", "promote", "discard"],
 	"rows": [
 		{
 			"q": "set an alarm for seven tomorrow morning",
@@ -43,6 +43,19 @@
 			"group": "direct",
 			"expect": { "verb": "act", "app": "email", "do": "mark_all_read" },
 			"why": "email mark_all_read is the fold write"
+		},
+
+		{
+			"q": "schedule a twenty minute meditation session at seven tonight",
+			"group": "direct",
+			"expect": { "verb": "create", "app": "meditate", "title": "meditation session", "when": "seven tonight", "type": "start", "duration": "20 minutes" },
+			"why": "create stages a new appointment; meditate is the app"
+		},
+		{
+			"q": "delete the next email test appointment",
+			"group": "direct",
+			"expect": { "verb": "delete", "app": "email test", "which": "upcoming" },
+			"why": "delete stages a removal, named by app and which"
 		},
 
 		{
@@ -99,6 +112,19 @@
 			"group": "paraphrase",
 			"expect": { "verb": "search", "app": "email", "do": "search" },
 			"why": "search is a find; email knows the letters"
+		},
+
+		{
+			"q": "push the email test appointment back by five minutes",
+			"group": "paraphrase",
+			"expect": { "verb": "update", "app": "email test", "delay": "5 minutes" },
+			"why": "update stages a change to an existing appointment"
+		},
+		{
+			"q": "put back the last appointment change",
+			"group": "paraphrase",
+			"expect": { "verb": "undo" },
+			"why": "undo reverses the last appointment change"
 		},
 
 		{

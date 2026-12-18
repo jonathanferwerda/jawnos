@@ -1,9 +1,11 @@
 # tests-for: qa/guide-replay/model_bench.pl qa/guide-replay/fixture.json qa/guide-replay/README.md
 # covers:    the model-backed Guide replay: the fixture is valid, the Music
 #           volume/fullscreen plan and shopping-list reminder plan rows are
-#           present, --self-test exercises the prompt builders and normalizer
-#           with no database and no model, and model_bench.pl opens the live
-#           database only read-only and never calls a write path.
+#           present, the create/update/delete/undo appointment rows and their
+#           expected legacy actions are covered, --self-test exercises the prompt
+#           builders and normalizer with no database and no model, and
+#           model_bench.pl opens the live database only read-only and never
+#           calls a write path.
 
 use strict;
 use warnings;
@@ -29,9 +31,9 @@ my @rows = @{ ref $data->{'rows'} eq 'ARRAY' ? $data->{'rows'} : [] };
 ok(scalar(@rows) >= 20 && scalar(@rows) <= 30,
 	'the fixture has 20-30 questions (saw ' . scalar(@rows) . ')');
 
-my %verbs = map { $_ => 1 } qw(answer ask search read act plan);
+my %verbs = map { $_ => 1 } qw(answer ask search read act plan create update delete undo promote discard);
 my @bad_verb = grep { ref $_ eq 'HASH' && !$verbs{ $_->{'expect'}{'verb'} // '' } } @rows;
-is(scalar(@bad_verb), 0, 'every expected verb is one of the six');
+is(scalar(@bad_verb), 0, 'every expected verb is one of the twelve');
 
 my %seen;
 my @bad_q = grep {
@@ -77,9 +79,41 @@ like($remind_steps->[1]{'when'} // '', qr/tomorrow at nine/,
 unlike(($remind_steps->[1]{'app'} // '') . '/' . ($remind_steps->[1]{'do'} // ''),
 	qr/^clock\//, 'the reminder is not a Clock timer, alarm or repeat');
 
+# The four appointment rows. promote and discard cannot be replayed without a
+# staged proposal; model_bench --self-test covers their shapes.
+my %by_q = map { ($_->{'q'} // '') => $_ } @rows;
+my $create = $by_q{'schedule a twenty minute meditation session at seven tonight'};
+ok($create, 'the fixture has a create row');
+is($create->{'expect'}{'verb'} // '', 'create', 'that row expects create');
+is($create->{'expect'}{'app'} // '', 'meditate', 'named by app');
+like($create->{'why'} // '', qr/\S/, 'and says why');
+
+my $update = $by_q{'push the email test appointment back by five minutes'};
+ok($update, 'the fixture has an update row');
+is($update->{'expect'}{'verb'} // '', 'update', 'that row expects update');
+is($update->{'expect'}{'app'} // '', 'email test', 'named by app');
+is($update->{'expect'}{'delay'} // '', '5 minutes', 'with a delay');
+
+my $delete = $by_q{'delete the next email test appointment'};
+ok($delete, 'the fixture has a delete row');
+is($delete->{'expect'}{'verb'} // '', 'delete', 'that row expects delete');
+is($delete->{'expect'}{'app'} // '', 'email test', 'named by app');
+is($delete->{'expect'}{'which'} // '', 'upcoming', 'with which');
+
+my $undo = $by_q{'put back the last appointment change'};
+ok($undo, 'the fixture has an undo row');
+is($undo->{'expect'}{'verb'} // '', 'undo', 'that row expects undo');
+like($undo->{'why'} // '', qr/\S/, 'and says why');
+
 # The source must open the live database read-only and must never call a write
 # helper. The stub assignments (`*subs::db_insert = sub`) are not calls.
 my $src = read_file($script);
+like($src, qr/if \(\$verb eq 'create' \|\| \$verb eq 'update' \|\| \$verb eq 'delete'\) \{\s*return \{ action => \$verb, app => _trim\(\$expect->\{'app'\}\) \};/,
+	'expected_action maps create/update/delete to their app-named legacy action');
+like($src, qr/if \(\$verb eq 'undo' \|\| \$verb eq 'promote' \|\| \$verb eq 'discard'\) \{\s*return \{ action => \$verb \};/,
+	'expected_action maps undo/promote/discard to their legacy action');
+like($src, qr/\$v eq 'create' \|\| \$v eq 'update' \|\| \$v eq 'delete'/,
+	'validate_fixture requires an app for the record verbs');
 like($src, qr/\bmode=ro\b/, 'the live database is opened with mode=ro');
 like($src, qr/PRAGMA query_only=ON/, 'the live database sets query_only');
 like($src, qr/my \$code_root = Cwd::abs_path\("\$FindBin::Bin\/\.\.\/\.\."\)/,

@@ -7,8 +7,9 @@
 #   perl qa/guide-replay/bench.pl --self-test
 #   perl qa/guide-replay/bench.pl ... [--json] [--help]
 #
-# The contract (lib/JawnOS/Domain/GuideContract.pm) is six verbs - answer, ask,
-# search, read, act, plan - and a candidate resolver that offers a few apps and
+# The contract (lib/JawnOS/Domain/GuideContract.pm) is six core verbs - answer,
+# ask, search, read, act, plan - and six record verbs - create, update, delete,
+# undo, promote, discard - plus a candidate resolver that offers a few apps and
 # actions for one question. This harness has two views of it:
 #
 #   --fixture  the new contract against a synthetic question set. It builds a
@@ -122,7 +123,7 @@ $opt{'limit'} = 0 unless $opt{'limit'} >= 0;
 
 if ($opt{'help'}) {
 	print <<'USAGE';
-guide-replay bench - replay and score the Guide's six-verb contract (read-only)
+guide-replay bench - replay and score the Guide's contract (read-only)
 
   perl qa/guide-replay/bench.pl [--fixture] [--fixture-file FILE]
   perl qa/guide-replay/bench.pl --ledger [--db PATH] [--days N] [--limit N]
@@ -247,9 +248,12 @@ sub validate_fixture {
 		my $expect = $row->{'expect'};
 		die "bench: the question '$q' has no expect object\n" unless ref $expect eq 'HASH';
 		my $v = _trim($expect->{'verb'});
-		die "bench: '$q' has verb '$v', not one of the six\n" unless $verb{$v};
+		die "bench: '$q' has verb '$v', not one of the contract verbs\n" unless $verb{$v};
 		die "bench: '$q' is an act without app and do\n"
 			if $v eq 'act' && (!length(_trim($expect->{'app'})) || !length(_trim($expect->{'do'})));
+		die "bench: '$q' is a $v without an app\n"
+			if ($v eq 'create' || $v eq 'update' || $v eq 'delete')
+				&& !length(_trim($expect->{'app'}));
 		die "bench: '$q' is a plan without steps\n"
 			if $v eq 'plan' && (ref $expect->{'steps'} ne 'ARRAY' || !@{ $expect->{'steps'} });
 		if ($v eq 'plan') {
@@ -311,6 +315,16 @@ sub contract_for_expect {
 		return ({
 			verb => 'act', app => $app, do => $do, params => {},
 		}, { action => 'app', app => $app, do => lc($do) });
+	}
+	if ($verb eq 'create' || $verb eq 'update' || $verb eq 'delete') {
+		my %contract = (verb => $verb, app => $app);
+		foreach my $k (qw(title when type duration delay notes which)) {
+			$contract{$k} = _trim($e->{$k}) if length(_trim($e->{$k}));
+		}
+		return (\%contract, { action => $verb, app => $app });
+	}
+	if ($verb eq 'undo' || $verb eq 'promote' || $verb eq 'discard') {
+		return ({ verb => $verb }, { action => $verb });
 	}
 	if ($verb eq 'plan') {
 		my (@contract_steps, @want_steps);
@@ -397,8 +411,9 @@ sub run_normalize {
 sub contract_self_checks {
 	my @errors;
 	my $verbs = subs::guide_contract_verbs();
-	push @errors, 'guide_contract_verbs did not return the six verbs'
-		unless ref $verbs eq 'ARRAY' && join(',', @{$verbs}) eq 'answer,ask,search,read,act,plan';
+	push @errors, 'guide_contract_verbs did not return the six core and six record verbs'
+		unless ref $verbs eq 'ARRAY'
+			&& join(',', @{$verbs}) eq 'answer,ask,search,read,act,plan,create,update,delete,undo,promote,discard';
 
 	my $legacy = { action => 'say', text => 'hello' };
 	my $same = subs::guide_contract_normalize($legacy);

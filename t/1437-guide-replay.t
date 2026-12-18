@@ -1,6 +1,6 @@
 # tests-for: qa/guide-replay/bench.pl qa/guide-replay/fixture.json qa/guide-replay/README.md
 # covers:    the Guide replay harness: the fixture is valid, every expected verb
-#           is one of the six, every expected app/do is named, and both the
+#           is one of the twelve, every expected app/do is named, and both the
 #           offline self-test and the fixture replay pass without a database or
 #           a model.
 
@@ -22,11 +22,21 @@ ok(ref $data eq 'HASH', 'the replay fixture is a JSON object');
 my @rows = @{ ref $data->{'rows'} eq 'ARRAY' ? $data->{'rows'} : [] };
 ok(scalar(@rows) >= 20, 'the fixture has at least 20 questions');
 
-my %verbs = map { $_ => 1 } qw(answer ask search read act plan);
+my %verbs = map { $_ => 1 } qw(answer ask search read act plan create update delete undo promote discard);
 my @bad_verb = grep {
 	ref $_ eq 'HASH' && !$verbs{ $_->{'expect'}{'verb'} // '' }
 } @rows;
-is(scalar(@bad_verb), 0, 'every expected verb is one of the six');
+is(scalar(@bad_verb), 0, 'every expected verb is one of the twelve');
+
+my @bad_record = grep {
+	ref $_ eq 'HASH'
+		&& do {
+			my $ev = $_->{'expect'}{'verb'} // '';
+			($ev eq 'create' || $ev eq 'update' || $ev eq 'delete')
+				&& !length($_->{'expect'}{'app'} // '');
+		}
+} @rows;
+is(scalar(@bad_record), 0, 'every expected create/update/delete names an app');
 
 my @bad_shape = grep {
 	ref $_ eq 'HASH'

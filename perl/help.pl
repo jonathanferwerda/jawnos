@@ -7797,9 +7797,17 @@ sub guide_contract_prompt {
 	my ($surface, $app, $relation, $match_text, $with_bindings) = @_;
 	$surface = 'guide' unless defined $surface && length $surface;
 	$app = '' unless defined $app;
+	# The Confirmation Requirement, read exactly as the old prompt reads it. With
+	# it off, create and update save the moment they are made, so the prompt does
+	# not offer promote or discard and does not ask for a yes. A delete keeps its
+	# own Confirmation tick (guide_confirm_delete), so it still stages.
+	my $confirm_setting = eval { &subs::setting_grabber({ app => '__president', setting => 'guide_confirm', device => 'all' }) };
+	my $auto_save = (defined $confirm_setting && !ref $confirm_setting && $confirm_setting eq 'off');
+	my $verb_names = 'answer, ask, search, read, act, plan, create, update, delete, undo'
+		. ($auto_save ? '' : ', promote, discard');
 	my $header = "You are the JawnOS Guide. You can explain things and operate the screen\n"
 		. "for the person. Reply with EXACTLY ONE JSON object and nothing else - no prose\n"
-		. "around it. Choose one verb: answer, ask, search, read, act, plan.\n\n";
+		. "around it. Choose one verb: $verb_names.\n\n";
 	my $verbs = <<'TXT';
   {"verb":"answer","text":"..."}                 a spoken or written answer; the value first, then stop
   {"verb":"ask","text":"..."}                    one short question when a required value is missing
@@ -7814,8 +7822,35 @@ sub guide_contract_prompt {
   {"verb":"act","do":"remind","text":"buy milk","when":"tomorrow at nine"}  a reminder; when is the person's words
   {"verb":"plan","steps":[ ... ]}                several things in one breath, in the person's order
 TXT
+	# The six record verbs. They are top-level verbs, not act + do: notes/delete is
+	# a real app action, so an act do "delete" would shadow it and "delete my
+	# note" would become an appointment delete.
+	my $column = 48;
+	my $record_line = sub {
+		my ($ex, $desc) = @_;
+		my $gap = ' ' x ((length($ex) + 2) < $column ? ($column - length($ex) - 2) : 2);
+		return '  ' . $ex . $gap . $desc;
+	};
+	my @record = (
+		$record_line->('{"verb":"create","app":"meditate","title":"evening sit","when":"in 3 hours","type":"start","duration":"20 minutes"}',
+			$auto_save
+				? 'make a new appointment and save it at once; the Confirmation Requirement is off'
+				: 'stage a new appointment; promote saves it'),
+		$record_line->('{"verb":"update","app":"email test","delay":"5 minutes"}',
+			$auto_save
+				? 'change an existing appointment and save it at once; the Confirmation Requirement is off'
+				: 'stage a change to an existing appointment'),
+		$record_line->('{"verb":"delete","app":"email test","which":"upcoming"}',
+			'stage a delete of one appointment; which is upcoming or last, or give when'),
+		$record_line->('{"verb":"undo"}', 'reverse your last appointment change'),
+	);
+	push @record, $record_line->('{"verb":"promote"}', 'save the staged appointment proposal')
+		unless $auto_save;
+	push @record, $record_line->('{"verb":"discard"}', 'drop the staged appointment proposal')
+		unless $auto_save;
+	$verbs .= join("\n", @record) . "\n";
 	my $plan_example = <<'TXT';
-Example plan (one sentence, three things, in the order said):
+Example plan shape (one sentence, three things, in the order said - this is a shape, never copy or repeat it in your reply):
 {"verb":"plan","steps":[{"verb":"act","app":"music","do":"transport","params":{"action":"play"}},{"verb":"act","app":"music","do":"transport","params":{"action":"volume","value":0.3}},{"verb":"act","app":"music","do":"fullscreen","params":{"value":1}}]}
 TXT
 	my $candidate_block = '';
@@ -7847,6 +7882,15 @@ Rules:
 - Never invent an app, an action, a parameter, a person, a place or a value. If a required value is missing, ask for that one value.
 - The candidate list is a hint. The APP ACTIONS block, when present, is the action list for the app in front or the candidate app; use only a do it lists.
 TXT
+	# The record verbs and the staging loop. The app-action namespace already owns
+	# "delete" (notes/delete), so the appointment verbs are their own top-level
+	# verbs rather than act + do. A page-agent turn never reaches this prompt; it
+	# keeps the old list.
+	$rules .= $auto_save
+		? "- The record verbs create, update, delete and undo are about an appointment only. To delete a note, a photo or anything else, use act with that app's own action - notes/delete is a note delete, never {\"verb\":\"delete\"}.\n"
+			. "- The Confirmation Requirement is off: create and update are saved at once, so do not ask for a yes and there is nothing to promote. delete keeps its own Confirm tick and still stages a proposal; tell the person what you staged. update and delete name the appointment by app; delete also takes which (upcoming or last) or when. undo reverses your last appointment change.\n"
+		: "- The record verbs create, update, delete, undo, promote and discard are about an appointment only. To delete a note, a photo or anything else, use act with that app's own action - notes/delete is a note delete, never {\"verb\":\"delete\"}.\n"
+			. "- create, update and delete only stage a proposal: tell the person what you staged and ask them to confirm. promote saves the staged appointment and discard drops it; never say an appointment is saved before promote returns. update and delete name the appointment by app; delete also takes which (upcoming or last) or when. undo reverses your last appointment change.\n";
 	my $prompt = $header . $verbs . "\n" . $plan_example . "\n" . $candidate_block . $rules;
 	$prompt .= "\n" . $abilities if length $abilities;
 	$prompt .= "\n" . $learned if length $learned;
