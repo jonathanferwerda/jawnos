@@ -295,11 +295,19 @@ _WAKE_PHRASE = re.compile(
 _BARE_WAKE = re.compile(
     r"^\s*(?:jawn|john|jahn|jaunt)\s*[,.!?:;\-]+\s*", re.IGNORECASE)
 
+# Whisper also hears the phrase as a short sentence about who John is ("You're
+# John. Pause the music."). Only the punctuated form is the door, so "You're
+# John's friend" stays a sentence.
+_SENTENCE_WAKE = re.compile(
+    r"^\s*(?:you'?re|you are|your|ur)\s+(?:jawn|john|jon|jahn|jaunt)"
+    r"\s*[,.!?:;\-]+\s*", re.IGNORECASE)
+
 
 def strip_wake_phrase(text):
     """Drop the phrase that opened the mic; keep the question after it."""
     said = str(text or "").strip()
     said = _WAKE_PHRASE.sub("", said, count=1).strip()
+    said = _SENTENCE_WAKE.sub("", said, count=1).strip()
     return _BARE_WAKE.sub("", said, count=1).strip()
 
 
@@ -582,7 +590,11 @@ class Speaker:
         model = self._voice_model()
         if piper and model:
             rate = self._model_rate(model)
-            cmd = [piper, "--model", model, "--output_raw", "-q"]
+            # No -q: the pip wheel's CLI (piper1-gpl) takes unknown options as
+            # the text to speak, so -q made it ignore stdin and say "-q" ("Q").
+            # The 2023 bundle's only effect from -q was quieter stderr, which
+            # this already captures and discards.
+            cmd = [piper, "--model", model, "--output_raw"]
             try:
                 done = subprocess.run(cmd, input=said.encode("utf-8"),
                                       stdout=subprocess.PIPE,

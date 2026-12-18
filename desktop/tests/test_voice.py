@@ -56,6 +56,14 @@ class PhraseTests(unittest.TestCase):
                          "Play music.")
         self.assertEqual(voice.strip_wake_phrase("jawn: pause the music"),
                          "pause the music")
+        # Whisper can hear the phrase as a sentence about John; the punctuation
+        # marks it as the door, so the command after it still takes the fast path.
+        self.assertEqual(voice.strip_wake_phrase("You're John. Pause the music."),
+                         "Pause the music.")
+        self.assertEqual(voice.strip_wake_phrase("You are Jawn, play music"),
+                         "play music")
+        self.assertEqual(voice.strip_wake_phrase("You're John's friend"),
+                         "You're John's friend")
 
     def test_bye_and_new_topic(self):
         self.assertTrue(voice.is_bye("bye jawn"))
@@ -386,6 +394,37 @@ class CaptureCommandTests(unittest.TestCase):
         self.assertEqual(cmds[0][0], "parec")
         self.assertIn("--client-name=jawn-voice", cmds[0])
         self.assertIn("--stream-name=jawn-voice", cmds[0])
+
+
+class SpeakerTests(unittest.TestCase):
+    def test_piper_reads_the_reply_from_stdin_without_the_old_quiet_flag(self):
+        """The wheel's piper CLI speaks unknown options as text, so no -q.
+
+        piper1-gpl parses with parse_known_args(): an unknown -q becomes the
+        utterance, so the listener ignored the reply and said "-q" ("Q").
+        The 2023 bundle's -q only quieted stderr, which speak() already drops.
+        """
+        speaker = voice.Speaker({"voice": ""}, mock.Mock())
+        done = mock.Mock(returncode=0, stdout=b"PCM", stderr=b"")
+        seen = {}
+
+        def run(cmd, **kwargs):
+            seen["cmd"] = list(cmd)
+            seen["input"] = kwargs.get("input")
+            return done
+
+        with mock.patch.object(speaker, "_piper", return_value="/opt/piper/piper"), \
+                mock.patch.object(speaker, "_voice_model", return_value="/opt/voices/v.onnx"), \
+                mock.patch.object(speaker, "_model_rate", return_value=22050), \
+                mock.patch.object(voice.subprocess, "run", side_effect=run), \
+                mock.patch.object(voice, "play_bytes", return_value=True) as played:
+            self.assertTrue(speaker.speak("The volume is at 30 percent."))
+        self.assertEqual(seen["cmd"],
+                         ["/opt/piper/piper", "--model", "/opt/voices/v.onnx",
+                          "--output_raw"])
+        self.assertNotIn("-q", seen["cmd"])
+        self.assertEqual(seen["input"], b"The volume is at 30 percent.")
+        self.assertTrue(played.called)
 
 
 class ManagerClientHeaderTests(unittest.TestCase):

@@ -28,7 +28,8 @@ letter or one of whisper's stock silence lines ("Q", "Thank you.") never replace
 sentence the person actually said, and a failed final read falls back to the rolling
 words. The pre-roll is a little over a second, so the gate's half-second average does not
 cut the opening words (or the phrase itself, which whisper once read as "Q"); a bare
-"John, …" or "Jawn. …" left by a dropped "Hey" is stripped too, without touching a name
+"John, …" or "Jawn. …" left by a dropped "Hey" is stripped too, as is the sentence form
+whisper sometimes returns for the phrase ("You're John. …"), without touching a name
 followed by a word or a possessive. Every read is the same whisper model on the clip that
 was just captured, so there is no separate streaming model to drift from it.
 
