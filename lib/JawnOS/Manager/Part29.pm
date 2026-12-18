@@ -2748,6 +2748,11 @@ our %APP_ACTION_VERIFY = (
 			_by => 'action',
 			play  => { do => 'now_playing', field => 'playing', equals => 1,
 				miss => 'the player did not start' },
+			# Resume is its own transport verb (the server's intent names it,
+			# not play), so the map needs its own proof: the same field, the
+			# same expected state, its own miss sentence.
+			resume => { do => 'now_playing', field => 'playing', equals => 1,
+				miss => 'the player did not resume' },
 			pause => { do => 'now_playing', field => 'playing', equals => 0,
 				miss => 'the player is still playing' },
 			stop  => { do => 'now_playing', field => 'playing', equals => 0,

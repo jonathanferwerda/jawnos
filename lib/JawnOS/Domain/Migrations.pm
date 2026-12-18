@@ -1185,6 +1185,7 @@ FROM scored},
 			verdict_at VARCHAR(25),
 			outcome VARCHAR(25),
 			outcome_at VARCHAR(25),
+			verify_miss VARCHAR(255),
 			model VARCHAR(255),
 			fallback VARCHAR(255),
 			latency_ms VARCHAR(25),
@@ -1254,6 +1255,11 @@ FROM scored},
 		# Why a prose turn was replayed as the pending choice: 'choice' today.
 		# schema.sql carries it for a new database; an older one gets it here.
 		'alter table guide_turn add column rescue VARCHAR(25)',
+		# The sentence a read-back missed on, when a write ran but the app's own
+		# state still disagreed. schema.sql carries it for a new database; an
+		# older one gets it here. The audit names the state instead of only the
+		# unverified outcome.
+		'alter table guide_turn add column verify_miss VARCHAR(255)',
 		# The Guide's tool holding table: a requested binding (closed JSON that maps
 		# words to a declared action) or a patch (whole files and a test, built by
 		# the Coding agent and merged on a repo machine). It syncs like every other

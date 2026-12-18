@@ -3,7 +3,9 @@
 #           holds a clean run, a six-action cap, a success followed by failed
 #           retries, a staged write re-staged on its confirmation, a clean
 #           confirmation, and a staged write for an app whose remembered rule
-#           waives confirmation. The script is driven as a process (--db,
+#           waives confirmation. It also holds a write that answered ok but
+#           failed its read-back (claimed_unverified, with the miss sentence)
+#           and an unverified step followed by a verified proof, which is clean. The script is driven as a process (--db,
 #           --days 1, --json) and the JSON findings/flags are asserted; the
 #           clean runs and the clean confirmation are not flagged, --strict
 #           exits 1 on findings, --conversation narrows the read, --device
@@ -36,7 +38,7 @@ $dbh->do(q{
 	create table guide_turn (
 		uuid text, timestamp text, conversation text, question text, answer text,
 		action text, action_args text, action_ok text, action_app text,
-		outcome text, path text, device text
+		outcome text, path text, device text, verify_miss text
 	)
 });
 $dbh->do(q{
@@ -53,7 +55,7 @@ my $at = sub { $n++; return $base + $n * 1000 };
 # A millisecond bound between the cap rows and the later runs.
 my $since_ms = $base + 8500;
 
-my @columns = qw(timestamp conversation question answer action action_args action_ok action_app outcome path device);
+my @columns = qw(timestamp conversation question answer action action_args action_ok action_app outcome path device verify_miss);
 my $insert = sub {
 	my (%row) = @_;
 	$row{'device'} = 'laptop' unless defined $row{'device'};
@@ -120,6 +122,21 @@ $insert->(timestamp => $at->(), conversation => 'waived', question => 'pause the
 	action => 'app', action_args => $app_args, action_ok => '1',
 	action_app => 'music', outcome => 'staged');
 
+# 7. a write that answered ok but whose read-back disagreed: the app accepted
+#    the command and its state still says otherwise. One occurrence is enough.
+$insert->(timestamp => $at->(), conversation => 'claim', question => 'resume music',
+	action => 'app', action_args => $app_args, action_ok => '1',
+	action_app => 'music', outcome => 'unverified', verify_miss => 'the player did not resume');
+
+# 8. an unverified step followed by a verified proof in the same run: the
+#    person got the truth, so it is not a claim finding.
+$insert->(timestamp => $at->(), conversation => 'claim-ok', question => 'resume music',
+	action => 'app', action_args => $app_args, action_ok => '1',
+	action_app => 'music', outcome => 'unverified');
+$insert->(timestamp => $at->(), conversation => 'claim-ok', question => 'resume music',
+	action => 'app', action_args => $app_args, action_ok => '1',
+	action_app => 'music', outcome => 'verified');
+
 # The rule names the app only in its words (the older shape), so the audit has
 # to infer that "music" is the app it scopes to.
 $dbh->do('insert into settings (setting, value, app, device) values (?, ?, ?, ?)',
@@ -161,8 +178,8 @@ my $report = eval { decode_json($json_text) };
 ok(ref $report eq 'HASH', 'the audit prints one JSON object') or BAIL_OUT($json_text);
 
 is($report->{'days'}, 1, 'the report carries the window');
-is($report->{'total'}, 19, 'every seeded row is in the window');
-is($report->{'runs'}, 10, 'the rows group into ten runs');
+is($report->{'total'}, 22, 'every seeded row is in the window');
+is($report->{'runs'}, 12, 'the rows group into twelve runs');
 is(ref $report->{'findings'}, 'ARRAY', 'findings is an array');
 is(ref $report->{'summary'}, 'HASH', 'summary is an object');
 
@@ -194,6 +211,11 @@ ok(!defined $last->{'terminal'}, 'the failed retry has no terminal answer');
 ok($finding_with->('loop', 'staged_loop'), 'a staged write re-staged on its confirmation is a loop');
 ok($finding_with->('waived', 'waived_but_staged'),
 	'a staged write for an app with a no-confirmation rule is flagged');
+ok($finding_with->('claim', 'claimed_unverified'),
+	'a write that answered ok but failed its read-back is flagged');
+my $claim = $finding_with->('claim', 'claimed_unverified');
+is($claim->{'verify_miss'}, 'the player did not resume',
+	'and the finding names the state the read-back missed on');
 
 ok(!(grep { ($_->{'conversation'} // '') eq 'clean' } @findings),
 	'the clean run is not flagged');
@@ -201,6 +223,8 @@ ok(!(grep { ($_->{'conversation'} // '') eq 'confirm' } @findings),
 	'the clean confirmation is not flagged');
 ok(!(grep { ($_->{'conversation'} // '') eq 'resume' } @findings),
 	'an orphan step followed by a verified completion is not flagged');
+ok(!(grep { ($_->{'conversation'} // '') eq 'claim-ok' } @findings),
+	'an unverified step followed by a verified proof is not flagged');
 
 cmp_ok($report->{'summary'}{'cap'}, '>=', 1, 'the summary counts the cap');
 cmp_ok($report->{'summary'}{'repeat_failed'}, '>=', 1, 'the summary counts repeated failures');
@@ -208,6 +232,7 @@ cmp_ok($report->{'summary'}{'retry_after_success'}, '>=', 1, 'the summary counts
 cmp_ok($report->{'summary'}{'staged_loop'}, '>=', 1, 'the summary counts the staged loop');
 cmp_ok($report->{'summary'}{'no_terminal'}, '>=', 1, 'the summary counts runs with no terminal');
 cmp_ok($report->{'summary'}{'waived_but_staged'}, '>=', 1, 'the summary counts waived-but-staged');
+cmp_ok($report->{'summary'}{'claimed_unverified'}, '>=', 1, 'the summary counts the unproven claim');
 unlike($json_text, qr/\bparams\b/, 'action_args and their nested params never reach the report');
 
 # --------------------------------------------------------------- options
@@ -244,7 +269,7 @@ my ($since_text, $since_code) = run_script('--db', $db_path, '--json', '--since'
 is($since_code, 0, 'the since filter exits 0');
 my $since_report = decode_json($since_text);
 is($since_report->{'since'}, $since_ms, 'the report carries the since bound');
-is($since_report->{'total'}, 11, 'the since filter drops the early rows');
+is($since_report->{'total'}, 14, 'the since filter drops the early rows');
 my %since_conversations = map { ($_->{'conversation'} // '') => 1 } @{ $since_report->{'findings'} };
 ok(!exists $since_conversations{'clean'}, 'the clean run before the bound is excluded');
 ok(!exists $since_conversations{'cap'}, 'the cap run before the bound is excluded');

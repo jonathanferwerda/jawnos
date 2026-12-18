@@ -902,6 +902,7 @@ CREATE TABLE IF NOT EXISTS guide_turn (
 	verdict_at VARCHAR(25),
 	outcome VARCHAR(25),
 	outcome_at VARCHAR(25),
+	verify_miss VARCHAR(255),
 	model VARCHAR(255),
 	fallback VARCHAR(255),
 	latency_ms VARCHAR(25),

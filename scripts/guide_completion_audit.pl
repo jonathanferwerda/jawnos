@@ -21,7 +21,7 @@ use JSON::PP ();
 use Time::Local qw(timelocal);
 
 # The flag order is the order a report shows them and the JSON summary carries.
-my @FLAG_ORDER = qw(cap repeat_failed retry_after_success staged_loop no_terminal waived_but_staged pronoun_failed recall_failed);
+my @FLAG_ORDER = qw(cap repeat_failed retry_after_success claimed_unverified staged_loop no_terminal waived_but_staged pronoun_failed recall_failed);
 
 # A question or answer is clipped so a long spoken sentence cannot push the
 # report apart. Nothing from action_args is ever printed.
@@ -353,6 +353,19 @@ sub guide_completion_report {
 			}
 		}
 
+		# A write that answered ok but whose read-back disagreed is the "it said
+		# it did, but it did not" shape: the app accepted the command and its own
+		# state still says otherwise. One occurrence is enough - this is not the
+		# repeat flag - and a later verified/confirmed row in the same run is the
+		# proof the person actually got, so it is not a finding then.
+		my $claimed_unverified = grep {
+			_is_action($_) && lc($_->{'outcome'} // '') eq 'unverified'
+				&& defined $_->{'action_ok'} && "$_->{'action_ok'}" ne ''
+				&& "$_->{'action_ok'}" ne '0'
+		} @actions;
+		my $proved = grep { lc($_->{'outcome'} // '') =~ /^(?:verified|confirmed)\z/ } @actions;
+		$flags{'claimed_unverified'} = 1 if $claimed_unverified && !$proved;
+
 		foreach my $action ( @actions ) {
 			next unless _is_staged($action);
 			my $app = _row_app($action);
@@ -435,6 +448,16 @@ sub guide_completion_report {
 				question => _excerpt($action->{'question'}, 80),
 			};
 		}
+		# The state a claimed-but-unproven write missed on, so the finding says
+		# what the read-back saw rather than only that the claim was unproven.
+		my $verify_miss;
+		if ($flags->{'claimed_unverified'}) {
+			foreach my $action ( @{ $run->{'actions'} } ) {
+				next unless lc($action->{'outcome'} // '') eq 'unverified';
+				my $miss = _excerpt($action->{'verify_miss'} // '', 200);
+				if (length $miss) { $verify_miss = $miss; last; }
+			}
+		}
 		push @findings, {
 			conversation => $run->{'conversation'},
 			question => _excerpt($run->{'question'}, 120),
@@ -445,6 +468,7 @@ sub guide_completion_report {
 			terminal => defined $run->{'terminal_row'}
 				? _excerpt($run->{'terminal_row'}{'answer'} // $run->{'terminal_row'}{'outcome'} // $run->{'terminal_row'}{'action'}, 160)
 				: undef,
+			(defined $verify_miss ? (verify_miss => $verify_miss) : ()),
 		};
 	}
 
@@ -524,6 +548,7 @@ sub _cause {
 	push @cause, 'hit the six-action cap with no final answer' if $has{'cap'};
 	push @cause, 'the same action shape failed more than once' if $has{'repeat_failed'};
 	push @cause, 'a success was followed by a failed retry' if $has{'retry_after_success'};
+	push @cause, 'a write answered ok but its read-back disagreed' if $has{'claimed_unverified'};
 	push @cause, 'staged again after the confirmation' if $has{'staged_loop'};
 	push @cause, 'no terminal say/ask/done' if $has{'no_terminal'};
 	push @cause, 'the app has a no-confirmation rule but the write was staged' if $has{'waived_but_staged'};

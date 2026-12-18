@@ -8,7 +8,9 @@
 #           the named error each failed turn kept, the semantic-pressure verdict,
 #           and passes guide_rule_candidates()
 #           through. A verified outcome is counted and printed; an unverified one
-#           gets its own count and line but is not a failed/undone miss. The JSON shape carries the same report, and --help exits 0
+#           gets its own count and line but is not a failed/undone miss, and its
+#           read-back sentence is printed under the question when the turn is a
+#           miss for another reason. The JSON shape carries the same report, and --help exits 0
 #           without opening a database. The Pen answer-cache counter rides beside
 #           the Guide's windowed cache-hit block, printed as its own line. The
 #           Guide's cache-hit block is also cut by the device that checked the
@@ -320,18 +322,27 @@ my @verified_rows = (
 		topic => 'music', question => 'stop the jazz playlist',
 		action => 'stop', action_ok => '1', outcome => 'unverified',
 	},
+	{   # 3 - an unverified write the person also rated bad: a miss, and the
+		#     read-back sentence rides beside the question
+		timestamp => $at->(3), surface => 'act', path => 'model',
+		topic => 'music', question => 'resume music', verdict => '0',
+		action => 'app', action_ok => '1', outcome => 'unverified',
+		verify_miss => 'the player did not resume',
+	},
 );
 my $verified_report = guide_audit_report(\@verified_rows, $now, days => 7);
 is($verified_report->{'quality'}{'outcome'}{'verified'}, 1,
 	'a verified outcome is counted in the histogram');
-is($verified_report->{'quality'}{'outcome'}{'unverified'}, 1,
+is($verified_report->{'quality'}{'outcome'}{'unverified'}, 2,
 	'an unverified outcome is counted in the histogram');
 is($verified_report->{'misses'}{'outcome_bad'}, 0,
 	'neither verified nor unverified is a failed/undone miss');
-is($verified_report->{'misses'}{'unverified'}, 1,
+is($verified_report->{'misses'}{'unverified'}, 2,
 	'unverified has its own count in the report');
-is_deeply($verified_report->{'misses'}{'items'}, [],
-	'an inconclusive write is not listed as a miss');
+is(scalar @{ $verified_report->{'misses'}{'items'} }, 1,
+	'only the bad-verdict unverified turn is listed as a miss');
+is($verified_report->{'misses'}{'items'}[0]{'verify_miss'}, 'the player did not resume',
+	'the miss carries the read-back sentence');
 
 my $verified_text = '';
 {
@@ -339,10 +350,12 @@ my $verified_text = '';
 	open(STDOUT, '>', \$verified_text) or die "capture stdout: $!";
 	guide_audit_print($verified_report);
 }
-like($verified_text, qr/outcome:.*verified 1.*unverified 1/,
+like($verified_text, qr/outcome:.*verified 1.*unverified 2/,
 	'the human outcome line prints verified and unverified');
-like($verified_text, qr/outcome unverified \(inconclusive\): 1/,
+like($verified_text, qr/outcome unverified \(inconclusive\): 2/,
 	'the human report labels unverified on its own line');
+like($verified_text, qr/^    read-back: the player did not resume$/m,
+	'and names the state the read-back missed on under its question');
 
 # --------------------------------------------------------------- the cache text
 my $cache_text = '';

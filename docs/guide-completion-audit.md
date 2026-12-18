@@ -15,9 +15,16 @@ or `done` row is terminal and ends the run. Flags:
 | `cap` | six or more action rows with no terminal `say`/`ask`/`done` after them |
 | `repeat_failed` | the same action signature failed at least twice (`action_ok=0`, or outcome `failed`/`unverified`) |
 | `retry_after_success` | a completed success (`action_ok=1`, or `ran`/`verified`/`confirmed`; a `staged` proposal does not count) followed by a failed/unverified action in the same run, with no terminal answer |
+| `claimed_unverified` | a write answered ok (`action_ok=1`) but its read-back disagreed (`outcome=unverified`), with no verified/confirmed proof later in the same run. One occurrence is enough: the app accepted the command and its own state still says otherwise |
 | `staged_loop` | a `staged` write, a confirmation question, then the same action/app/do `staged` again with no `ran`/`verified` row between |
 | `no_terminal` | two or more action rows and no terminal `say`/`ask`/`done` |
 | `waived_but_staged` | a `staged` action whose app has a remembered no-confirmation rule (the per-app fix should make future ones run) |
+
+The `claimed_unverified` finding is the "it said it did, but it did not" shape.
+A write's route can answer ok before the browser or the relay has acted; the
+read-back is what proves it. `guide_turn.verify_miss` keeps the sentence the
+read-back missed on (bounded and redacted), and `guide_audit.pl` prints it as
+`read-back:` under the question when the turn is a miss for another reason.
 
 The no-confirmation rules come from the `__president/guide_rules` setting. A
 rule with a non-empty `app` scopes to that app; an empty `app` scopes to an app
@@ -95,12 +102,25 @@ exit 2.
       "flags": ["staged_loop", "waived_but_staged"],
       "last_success": null,
       "terminal": null
+    },
+    {
+      "conversation": "def456",
+      "question": "resume music",
+      "started_at": 1796581282000,
+      "actions": [
+        { "action": "app", "outcome": "unverified", "path": "model", "ok": 1, "question": "resume music" }
+      ],
+      "flags": ["claimed_unverified"],
+      "last_success": null,
+      "terminal": null,
+      "verify_miss": "the player did not resume"
     }
   ],
   "summary": {
     "cap": 0,
     "repeat_failed": 0,
     "retry_after_success": 0,
+    "claimed_unverified": 1,
     "staged_loop": 1,
     "no_terminal": 0,
     "waived_but_staged": 1

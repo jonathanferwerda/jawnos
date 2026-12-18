@@ -475,7 +475,7 @@ sub action_37715 {
 	my $ok = $c->param('ok') ? 1 : 0;
 	my $updated = &subs::guide_turn_result(
 		$turn, $ok, $c->param('app'), $c->param('result_uuid'), $c->param('outcome'),
-		$c->param('answer')
+		$c->param('answer'), "", $c->param('verify_miss')
 	);
 	# The browser ran a write, so any cached read answer about the house is stale.
 	&subs::cache_delete({ app => $GUIDE_ANSWER_APP, context => $GUIDE_ANSWER_CONTEXT })
@@ -3146,7 +3146,7 @@ sub action_36856 {
 	}
 	my $turn_error = (!$ok && defined $observation && !ref $observation && length $observation)
 		? $observation : undef;
-	&subs::guide_turn_result($turn, $ok, $app, $result_uuid, $outcome, undef, $turn_error)
+	&subs::guide_turn_result($turn, $ok, $app, $result_uuid, $outcome, undef, $turn_error, $verify_miss)
 		if defined $turn && length $turn;
 	# The turn's own question, surface, window, device, person and conversation
 	# name the cache key. It is computed once so a failed read can clear the entry

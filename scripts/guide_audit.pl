@@ -397,6 +397,7 @@ sub guide_audit_report {
 			topic => $topic,
 			sig => $sig,
 			error => $error,
+			verify_miss => _guide_audit_excerpt($row->{'verify_miss'}, 200),
 			question => defined $row->{'question'} ? "$row->{'question'}" : '',
 		};
 	}
@@ -470,6 +471,7 @@ sub guide_audit_report {
 			topic => $it->{'topic'},
 			path => $it->{'path'},
 			error => $it->{'error'},
+			verify_miss => $it->{'verify_miss'},
 			question => _guide_audit_excerpt($it->{'question'}),
 			priority => $priority,
 			ts => $it->{'ts'},
@@ -481,7 +483,7 @@ sub guide_audit_report {
 	@miss_shown = @miss_shown[0 .. $limit - 1] if @miss_shown > $limit;
 	my @miss_out = map {
 		{ kinds => $_->{'kinds'}, topic => $_->{'topic'}, path => $_->{'path'},
-		  error => $_->{'error'}, question => $_->{'question'} }
+		  error => $_->{'error'}, verify_miss => $_->{'verify_miss'}, question => $_->{'question'} }
 	} @miss_shown;
 	my $miss_with_error = scalar grep { defined $_->{'error'} && length $_->{'error'} } @miss;
 
@@ -827,6 +829,8 @@ sub guide_audit_print {
 				$it->{'question'};
 			printf "    error: %s\n", $it->{'error'}
 				if defined $it->{'error'} && length $it->{'error'};
+			printf "    read-back: %s\n", $it->{'verify_miss'}
+				if defined $it->{'verify_miss'} && length $it->{'verify_miss'};
 		}
 	}
 	# An unverified write is inconclusive, not a definite miss: show it on its own

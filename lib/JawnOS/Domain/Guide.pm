@@ -3350,8 +3350,19 @@ sub _guide_turn_error_text {
 	return length $text ? $text : undef;
 }
 
+# The verify miss shares the error's discipline but its own ceiling: it rides
+# beside the outcome on an otherwise successful write, and the column is
+# VARCHAR(255). Reusing the error reader keeps one redaction rule for both.
+sub _guide_turn_verify_text {
+	my ($text) = @_;
+	my $bounded = _guide_turn_error_text($text);
+	return undef unless defined $bounded;
+	$bounded = substr($bounded, 0, 252) . '...' if length($bounded) > 255;
+	return $bounded;
+}
+
 sub guide_turn_result {
-	my ($uuid, $ok, $app, $result_uuid, $outcome, $answer, $error) = @_;
+	my ($uuid, $ok, $app, $result_uuid, $outcome, $answer, $error, $verify_miss) = @_;
 	return 0 unless defined $uuid && length $uuid;
 	if (defined $outcome && length $outcome) {
 		$outcome = substr("$outcome", 0, 25);
@@ -3388,6 +3399,12 @@ sub guide_turn_result {
 	$set{'answer'} = substr("$answer", 0, 8000) if defined $answer && length $answer;
 	my $error_text = _guide_turn_error_text($error);
 	$set{'error'} = $error_text if defined $error_text;
+	# A read-back that missed keeps the sentence it missed on, so a later audit
+	# names the state instead of only the fact that the claim was unproven. It
+	# is bounded and redacted like the failure sentence: a verify miss is free
+	# text from an app's state reader, never a value the house trusts.
+	my $verify_text = _guide_turn_verify_text($verify_miss);
+	$set{'verify_miss'} = $verify_text if defined $verify_text;
 	my $res = &subs::db_update('guide_turn', \%set, { uuid => $uuid });
 	# The executor knows what the action touched; refine the conversation's LAST
 	# ACTION so the next prompt can say what just happened.

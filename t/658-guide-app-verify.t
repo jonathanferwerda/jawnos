@@ -1,8 +1,9 @@
 # tests-for: lib/JawnOS/Manager/Part29.pm perl/gb/03_engines_and_tools.pl perl/gb/guide_tools.jawncode perl/gb/guide_tools_generated.pl perl/help.pl
 # covers:    A write is read back from the app's own state. The comparison
 #           helper handles equals/not_equals/contains/exists and numbers vs
-#           strings; the built-in map proves Music transport and Sound volume;
-#           app_action_execute carries verified/observed/verify_miss, keeps the
+#           strings; the built-in map proves Music transport (play, resume,
+#           pause, stop) and Sound volume; app_action_execute carries
+#           verified/observed/verify_miss, keeps the
 #           write ok on a miss, and lets the model name its own expect. A miss
 #           also carries verify_seen - the value the read-back actually saw - so
 #           the next step knows what to change.
@@ -67,6 +68,10 @@ my $map = \%Manager::APP_ACTION_VERIFY;
 is($map->{'music'}{'transport'}{'_by'}, 'action', 'the transport spec is chosen by its action');
 is($map->{'music'}{'transport'}{'play'}{'do'}, 'now_playing', 'play reads now_playing');
 is($map->{'music'}{'transport'}{'play'}{'equals'}, 1, 'play expects playing 1');
+is($map->{'music'}{'transport'}{'resume'}{'do'}, 'now_playing', 'resume reads now_playing');
+is($map->{'music'}{'transport'}{'resume'}{'equals'}, 1, 'resume expects playing 1');
+is($map->{'music'}{'transport'}{'resume'}{'miss'}, 'the player did not resume',
+	'resume has its own miss, not play\'s');
 is($map->{'music'}{'transport'}{'pause'}{'equals'}, 0, 'pause expects playing 0');
 is($map->{'music'}{'transport'}{'stop'}{'equals'}, 0, 'stop expects playing 0');
 is($map->{'sound'}{'set_volume'}{'do'}, 'volume', 'set_volume reads the volume');
@@ -138,6 +143,25 @@ ok($play->{'ok'}, 'the play write runs');
 is($play->{'verified'}, 1, 'the play write is verified');
 is_deeply($play->{'observed'}, { ok => 1, playing => 1 }, 'the read-back is carried');
 like($play->{'speech'}, qr/Verified: playing is 1\./, 'the speech says what was verified');
+
+# A resume is the server's own transport verb (the intent names resume, not
+# play), so the map needs its own proof. Without it, a resume that did nothing
+# came back 'ran' and the person was told it worked.
+$playing = 1;
+my $resume = Manager::app_action_execute($c,
+	{ action => 'app', app => 'music', do => 'transport', params => { action => 'resume' }, confirmed => 1 },
+	{ %$fast });
+ok($resume->{'ok'}, 'the resume write runs');
+is($resume->{'verified'}, 1, 'the resume write is verified');
+like($resume->{'speech'}, qr/Verified: playing is 1\./, 'the resume speech names the state');
+
+$playing = 0;
+my $resume_miss = Manager::app_action_execute($c,
+	{ action => 'app', app => 'music', do => 'transport', params => { action => 'resume' }, confirmed => 1 },
+	{ %$fast });
+ok($resume_miss->{'ok'}, 'a resume that did not start still answers ok');
+is($resume_miss->{'verified'}, 0, 'but it is unverified');
+is($resume_miss->{'verify_miss'}, 'the player did not resume', 'and names its own miss');
 
 # A pause is proved by the player saying it is not playing.
 $playing = 0;

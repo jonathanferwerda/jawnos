@@ -6,7 +6,10 @@
 #           replaces a verified/confirmed success or a failed/undone turn. A
 #           failure may carry the named refusal it already spoke (bounded and
 #           credential-redacted) in guide_turn.error, and the kept failed
-#           outcome still wins over a later weak report. The
+#           outcome still wins over a later weak report. A missed read-back keeps
+#           its sentence in guide_turn.verify_miss (bounded and redacted too), so
+#           a later audit names the state instead of only the unverified outcome.
+#           The
 #           POST /manager/help/outcome route updates the named turn and answers
 #           ok:0 for an unknown one. The act controller marks a read verb ok at
 #           insert time and leaves a write verb null for the executor to fill.
@@ -132,6 +135,19 @@ subs::guide_turn_result($long_uuid, 0, undef, undef, 'failed', undef, 'x' x 900)
 $row = turn_by_uuid($long_uuid);
 cmp_ok(length($row->{'error'} // ''), '<=', 500, 'a long error is bounded');
 like($row->{'error'}, qr/\.\.\.\z/, 'and the cut is marked');
+
+# A verify miss is bounded to its own column and carries the same redaction.
+my $miss_uuid = open_write_turn();
+is(subs::guide_turn_result($miss_uuid, 1, 'music', undef, 'unverified', undef, undef,
+	'the player did not resume'), 1, 'an unverified write is recorded');
+$row = turn_by_uuid($miss_uuid);
+is($row->{'verify_miss'}, 'the player did not resume',
+	'the read-back miss lands in verify_miss');
+is($row->{'action_ok'}, '1', 'and the write itself stays ok');
+subs::guide_turn_result($miss_uuid, 1, 'music', undef, 'unverified', undef, undef, 'x' x 400);
+$row = turn_by_uuid($miss_uuid);
+cmp_ok(length($row->{'verify_miss'} // ''), '<=', 255, 'a long verify miss is bounded');
+like($row->{'verify_miss'}, qr/\.\.\.\z/, 'and the cut is marked');
 
 my $staged_uuid = open_write_turn();
 is(subs::guide_turn_result($staged_uuid, 1, 'market', 'st-1', 'staged'), 1,
@@ -366,6 +382,8 @@ is($no_outcome->{'rendered'}->{'ok'}, 0, 'an empty outcome is refused by the rou
 		'and still carries the plain miss');
 	$row = turn_by_uuid($miss_turn);
 	is($row->{'outcome'}, 'unverified', 'the turn records the unverified outcome');
+	is($row->{'verify_miss'}, 'the player is still playing',
+		'and keeps the sentence the read-back missed on for the audit');
 
 	my $learned_turn = open_write_turn({ action => 'learned_thing' });
 	local *Manager::guide_verb_execute = sub { return 'no such command: learned_thing' };
