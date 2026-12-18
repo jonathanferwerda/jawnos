@@ -1,7 +1,7 @@
 #!/usr/bin/perl
 
-# Model-backed replay for the Guide's twelve-verb contract (six core and six
-# record verbs).
+# Model-backed replay for the Guide's fourteen-verb contract (six core, six
+# record and the house verbs stop and generate).
 #
 #   perl qa/guide-replay/model_bench.pl [--limit N] [--contract-only]
 #   perl qa/guide-replay/model_bench.pl --self-test
@@ -11,9 +11,9 @@
 # bench asks the same question through two prompts and compares what the model
 # picks:
 #
-#   contract  help::guide_contract_prompt, the six core verbs and six record
-#             verbs, plus the contract app-action block for the expected app (and
-#             a plan's step apps);
+#   contract  help::guide_contract_prompt, the six core verbs, six record
+#             verbs and the house verbs stop and generate, plus the contract
+#             app-action block for the expected app (and a plan's step apps);
 #   old       help::actions_prompt, the legacy action list, plus the legacy
 #             app-action block for the same apps.
 #
@@ -45,6 +45,11 @@ use Time::HiRes qw(time);
 # as the expected plan, and the bench scores whatever the model returns against
 # that expectation rather than replaying this string.
 our $SAMPLE_PLAN_JSON = '{"verb":"plan","steps":[{"verb":"act","app":"music","do":"transport","params":{"action":"play"}},{"verb":"act","app":"music","do":"transport","params":{"action":"volume","value":0.3}},{"verb":"act","app":"music","do":"fullscreen","params":{"value":1}}]}';
+
+# The fixture ceiling. It was 30; the stop and generate rows take it to 32.
+# bench.pl declares the same ceiling and both README and the tests name it, so
+# the fixture, the harnesses and their checks cannot drift apart.
+our $FIXTURE_ROW_CEILING = 32;
 
 # ---------------------------------------------------------------- result rows -
 package GuideModelBench::Rows;
@@ -381,8 +386,8 @@ sub validate_fixture {
 	my ($data, $rows, $path) = @_;
 	die "model_bench: $path must be { rows: [...] }\n"
 		unless ref $data eq 'HASH' && ref $rows eq 'ARRAY';
-	die "model_bench: the fixture needs 20-30 rows, saw " . scalar(@{$rows}) . "\n"
-		unless @{$rows} >= 20 && @{$rows} <= 30;
+	die "model_bench: the fixture needs 20-$FIXTURE_ROW_CEILING rows, saw " . scalar(@{$rows}) . "\n"
+		unless @{$rows} >= 20 && @{$rows} <= $FIXTURE_ROW_CEILING;
 	my %verb = map { $_ => 1 } @{ subs::guide_contract_verbs() };
 	my (%seen_q, %groups, %verbs);
 	foreach my $row ( @{$rows} ) {
@@ -408,8 +413,11 @@ sub validate_fixture {
 			if $v eq 'search'
 				&& (length(_trim($expect->{'app'})) || length $act_do);
 		die "model_bench: '$q' is a $v without an app\n"
-			if ($v eq 'create' || $v eq 'update' || $v eq 'delete')
+			if ($v eq 'create' || $v eq 'update' || $v eq 'delete' || $v eq 'stop')
 				&& !length(_trim($expect->{'app'}));
+		die "model_bench: '$q' is a generate without a kind and a prompt\n"
+			if $v eq 'generate'
+				&& (!length(_trim($expect->{'kind'})) || !length(_trim($expect->{'prompt'})));
 		die "model_bench: '$q' is a plan without steps\n"
 			if $v eq 'plan' && (ref $expect->{'steps'} ne 'ARRAY' || !@{ $expect->{'steps'} });
 		if ($v eq 'plan') {
@@ -467,6 +475,14 @@ sub expected_action {
 	}
 	if ($verb eq 'undo' || $verb eq 'promote' || $verb eq 'discard') {
 		return { action => $verb };
+	}
+	if ($verb eq 'stop') {
+		return { action => 'stop', app => _trim($expect->{'app'}) };
+	}
+	if ($verb eq 'generate') {
+		my %want = (action => 'generate', kind => lc(_trim($expect->{'kind'})));
+		$want{'app'} = _trim($expect->{'app'}) if length(_trim($expect->{'app'}));
+		return \%want;
 	}
 	if ($verb eq 'plan') {
 		my $steps = ref $expect->{'steps'} eq 'ARRAY' ? $expect->{'steps'} : [];
@@ -919,11 +935,13 @@ sub run_self_test {
 		'the remind round-trip matches the fixture expectation');
 
 	my ($contract, $old, $apps) = build_prompts($music);
-	_assert(index($contract, 'answer, ask, search, read, act, plan, create, update, delete, undo, promote, discard') >= 0,
-		'the contract prompt names the twelve verbs');
+	_assert(index($contract, 'answer, ask, search, read, act, plan, create, update, delete, undo, promote, discard, stop, generate') >= 0,
+		'the contract prompt names the fourteen verbs');
 	_assert(index($contract, '{"verb":"act"') >= 0, 'the contract prompt shows the act shape');
 	_assert(index($contract, '{"verb":"create"') >= 0, 'the contract prompt shows the create shape');
 	_assert(index($contract, '{"verb":"undo"') >= 0, 'the contract prompt shows the undo shape');
+	_assert(index($contract, '{"verb":"stop"') >= 0, 'the contract prompt shows the stop shape');
+	_assert(index($contract, '{"verb":"generate"') >= 0, 'the contract prompt shows the generate shape');
 	_assert(index($old, '{"action":"say"') >= 0, 'the old prompt shows the legacy say shape');
 	_assert(grep { $_ eq 'music' } @{$apps}, 'the music app is in the shared app list');
 	my $contract_block = help::guide_contract_action_lines('music');
@@ -960,8 +978,8 @@ sub run_self_test {
 	_assert(ref $same eq 'HASH' && ($same->{'action'} // '') eq 'say',
 		'a legacy action passes through the normalizer');
 
-	# The six record verbs: each normalizes to the same legacy action and keeps
-	# only its own fields.
+	# The six record verbs and the two house verbs: each normalizes to the same
+	# legacy action and keeps only its own fields.
 	my @record_cases = (
 		[ { verb => 'create', app => 'meditate', title => 'evening sit', when => 'in 3 hours', type => 'start', duration => '20 minutes' },
 			{ action => 'create', app => 'meditate', when => 'in 3 hours', type => 'start', duration => '20 minutes' } ],
@@ -972,6 +990,10 @@ sub run_self_test {
 		[ { verb => 'undo' }, { action => 'undo' } ],
 		[ { verb => 'promote' }, { action => 'promote' } ],
 		[ { verb => 'discard' }, { action => 'discard' } ],
+		[ { verb => 'stop', app => 'email test', when => 'in 10 minutes', title => 'email test' },
+			{ action => 'stop', app => 'email test', when => 'in 10 minutes', title => 'email test' } ],
+		[ { verb => 'generate', kind => 'image', prompt => 'a red barn at dawn', app => 'kitchen renovation' },
+			{ action => 'generate', kind => 'image', prompt => 'a red barn at dawn', app => 'kitchen renovation' } ],
 	);
 	foreach my $case ( @record_cases ) {
 		my $got = eval { subs::guide_contract_normalize($case->[0]) };
@@ -995,6 +1017,35 @@ sub run_self_test {
 	_assert(ref $missing eq 'HASH' && ($missing->{'action'} // '') eq 'ask'
 		&& ($missing->{'text'} // '') eq 'Which appointment?',
 		'a record verb with no app asks which appointment');
+
+	my $stop_missing = subs::guide_contract_normalize({ verb => 'stop' });
+	_assert(ref $stop_missing eq 'HASH' && ($stop_missing->{'action'} // '') eq 'ask'
+		&& ($stop_missing->{'text'} // '') eq 'Which app?',
+		'stop with no app asks which app');
+	my $stop_params = subs::guide_contract_normalize({
+		verb => 'stop', params => { app => 'email test', when => 'in 10 minutes' },
+	});
+	_assert(ref $stop_params eq 'HASH' && ($stop_params->{'action'} // '') eq 'stop'
+		&& ($stop_params->{'app'} // '') eq 'email test'
+		&& ($stop_params->{'when'} // '') eq 'in 10 minutes',
+		'a stop reads its fields from params');
+
+	my $generate_no_kind = subs::guide_contract_normalize({ verb => 'generate', prompt => 'a red barn' });
+	_assert(ref $generate_no_kind eq 'HASH' && ($generate_no_kind->{'action'} // '') eq 'ask'
+		&& ($generate_no_kind->{'text'} // '') =~ /image, a sound or a video/,
+		'generate with no kind asks for one');
+	my $generate_no_prompt = subs::guide_contract_normalize({ verb => 'generate', kind => 'image' });
+	_assert(ref $generate_no_prompt eq 'HASH' && ($generate_no_prompt->{'action'} // '') eq 'ask'
+		&& ($generate_no_prompt->{'text'} // '') eq 'What should I make?',
+		'generate with no prompt asks what to make');
+	my $generate_params = subs::guide_contract_normalize({
+		verb => 'generate', params => { kind => 'Audio', prompt => 'rain on a tin roof' },
+	});
+	_assert(ref $generate_params eq 'HASH' && ($generate_params->{'action'} // '') eq 'generate'
+		&& ($generate_params->{'kind'} // '') eq 'audio'
+		&& ($generate_params->{'prompt'} // '') eq 'rain on a tin roof'
+		&& !exists $generate_params->{'app'},
+		'generate reads params, lower-cases kind and leaves app optional');
 
 	print "self-test ok\n";
 	return 0;

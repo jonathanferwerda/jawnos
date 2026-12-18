@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-18
 
+- v0.1.6446 - guide: teach the typed contract to stop and generate
 - v0.1.6445 - guide: a bare yes saves a staged appointment
 - v0.1.6444 - memory index: keep the whole chunk in the lexical half
 - v0.1.6443 - help: the four control errors name controls the apps still show

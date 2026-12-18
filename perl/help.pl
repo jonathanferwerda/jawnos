@@ -7804,7 +7804,7 @@ sub guide_contract_prompt {
 	my $confirm_setting = eval { &subs::setting_grabber({ app => '__president', setting => 'guide_confirm', device => 'all' }) };
 	my $auto_save = (defined $confirm_setting && !ref $confirm_setting && $confirm_setting eq 'off');
 	my $verb_names = 'answer, ask, search, read, act, plan, create, update, delete, undo'
-		. ($auto_save ? '' : ', promote, discard');
+		. ($auto_save ? '' : ', promote, discard') . ', stop, generate';
 	my $header = "You are the JawnOS Guide. You can explain things and operate the screen\n"
 		. "for the person. Reply with EXACTLY ONE JSON object and nothing else - no prose\n"
 		. "around it. Choose one verb: $verb_names.\n\n";
@@ -7821,6 +7821,8 @@ sub guide_contract_prompt {
   {"verb":"act","app":"music","do":"close"}  close an app's window
   {"verb":"act","do":"remind","text":"buy milk","when":"tomorrow at nine"}  a reminder; when is the person's words
   {"verb":"plan","steps":[ ... ]}                several things in one breath, in the person's order
+  {"verb":"stop","app":"email test","when":"in 10 minutes"}  stop what the app has running; when is optional, and it acts at once - never staged
+  {"verb":"generate","kind":"image","prompt":"a red barn at dawn","app":"kitchen renovation"}  make an image, a sound or a video; prompt is self-contained, app is optional
 TXT
 	# The six record verbs. They are top-level verbs, not act + do: notes/delete is
 	# a real app action, so an act do "delete" would shadow it and "delete my
@@ -7894,6 +7896,8 @@ Rules:
 - Use ask only when a required value is missing, or when the person's words name a thing you cannot place. A clarifying question is ask, never answer or search.
 - Use act for a change. Use only an app and do that appears in the APP ACTIONS block, and only the parameter names it lists. The general open, close, play_music and remind shapes above are always allowed. A reminder is act with do "remind", with text and when, and must not be a clock timer, alarm or repeat. A write is only proposed until the person confirms it; never say it is done before the result says so.
 - Use plan when one sentence asks for several things. Each step is one of these objects, in the person's order; a plan with a write is proposed once for the whole list. A plan must carry every part of the sentence, in the order the person said it; do not merge two changes into one step.
+- Use stop to stop what an app has running: give app, and when only if the person said a time ("in 10 minutes", "at 5pm"). It acts at once and is not staged; say briefly what you stopped, and ask which app when the words do not name one.
+- Use generate to make media: kind is image, audio or video, prompt is a full description in the person's words, and app is optional and names the appointment it belongs to. Without an app the media waits in the Camera pool. It is not staged.
 - When a read or act returns an observation that finishes the request, answer with what happened and stop. Do not follow a success with a menu of what you could do.
 - Never invent an app, an action, a parameter, a person, a place or a value. If a required value is missing, ask for that one value.
 - The candidate list is a hint. The APP ACTIONS block, when present, is the action list for the app in front or the candidate app; use only a do it lists.

@@ -13,10 +13,10 @@ failures: which action to take, and with which slots. A model choosing one JSON
 object from that surface spends its attention on the menu instead of the
 person's request.
 
-## The twelve verbs
+## The fourteen verbs
 
-`lib/JawnOS/Domain/GuideContract.pm` defines one small surface: six core verbs
-and six record verbs.
+`lib/JawnOS/Domain/GuideContract.pm` defines one small surface: six core verbs,
+six record verbs, and the house verbs `stop` and `generate`.
 
 | Verb | Shape | Runs |
 |---|---|---|
@@ -35,6 +35,8 @@ and six record verbs.
 | `undo` | `{"verb":"undo"}` | reverses the last appointment change |
 | `promote` | `{"verb":"promote"}` | saves the staged appointment proposal |
 | `discard` | `{"verb":"discard"}` | drops the staged appointment proposal |
+| `stop` | `{"verb":"stop","app":"email test","when":"in 10 minutes"}` | stops what the app has running; not staged |
+| `generate` | `{"verb":"generate","kind":"image","prompt":"a red barn at dawn","app":"kitchen renovation"}` | makes an image, a sound or a video; not staged |
 
 `act` also has general shapes that need no app action: `open`, `close`,
 `play_music` and `remind`. A reminder's `when` is the person's own words, never
@@ -48,6 +50,17 @@ cannot collide with an app action. When `__president/guide_confirm` is `off`,
 `create` and `update` save at once, so the prompt does not offer `promote` or
 `discard`; a `delete` keeps its own Confirm tick (`guide_confirm_delete`) and
 still stages.
+
+`stop` and `generate` are top-level for the same reason, and also because
+they are not app actions: `stop` ends the app's own running appointment and
+`generate` makes media through the matching agent. `stop` takes `app` (a
+missing app asks "Which app?"), and optional `when` (a length from now or a
+clock time) and `title`; it acts at once and is never staged. `generate` takes
+`kind` (`image`, `audio` or `video`) and a self-contained `prompt`, and an
+optional `app` naming the appointment it belongs to; without an app the media
+waits in the Camera pool. A missing kind or prompt asks for that one value;
+the model usually hears image, sound or video, so the question appears only
+when the words truly leave it out. Neither verb has a confirmation card.
 
 A bare yes or no in the typed Guide answers a live appointment proposal
 without a model turn: yes promotes it through the same path the Staged card
@@ -88,9 +101,9 @@ outrank the action the person asked for. The list is cached for a minute per
 worker; two calls in one turn (the prompt and the app-action selection) pay one
 lookup.
 
-The prompt asks for the twelve verbs, then shows the candidates as a hint, then
-the app-action block for the apps the turn may use. It never shows the whole
-catalogue.
+The prompt asks for the fourteen verbs, then shows the candidates as a hint,
+then the app-action block for the apps the turn may use. It never shows the
+whole catalogue.
 
 ### Search, read or answer
 
@@ -110,6 +123,36 @@ candidate or listed app fits. The prompt and the normalizer agree:
 `guide_contract_normalize` drops `app` and `do` from a `search` object, so the
 replay fixture refuses a `search` expectation that names them rather than
 scoring a correct reply as a miss.
+
+## What stays outside the contract
+
+The executor still accepts these legacy verbs, but the typed Guide does not
+offer them and the contract has no shape for them. Each is outside for its own
+reason:
+
+- **`schedule`** is machinery. It finishes a clarification the model already
+  asked for, carrying the token from the question and the person's clarified
+  words; the person never says it, so the prompt has nothing to offer.
+- **`remote`** is the peer rail. The typed Guide is not a remote-control
+  surface; "tell the table to ..." belongs to the peer channel, which keeps
+  its own prompt.
+- **`request_tool` and `page`** are not a person's command. A page-agent turn
+  keeps the old prompt by design, and authoring a tool is a capability request
+  the house handles itself, not something the person dictates as an action.
+- **`alias` and `unalias`** teach a word. This is a real write the controller
+  handles ("call it zzz", "zzz means sleep"), and the contract has no shape for
+  it. That is a **known gap for a normal sentence**, not a deliberate
+  exclusion: a person can say "call it zzz" to the typed Guide and the model
+  has to reach for a legacy action. `t/1436-guide-contract.t` records it as a
+  `TODO` naming `lib/JawnOS/Domain/GuideContract.pm:35`, the verb list that
+  would have to grow.
+- **`accessibility_action`** is the phone screen path. Acting on the phone's
+  accessibility service is the phone's own surface, not the typed Guide's
+  screen.
+
+Everything else the executor still accepts is the old surface kept for stored
+actions, programs, bindings, gestures, learned verbs and the voice and peer
+channels; it is not offered to the typed Guide's model.
 
 ## The rollback
 
@@ -204,13 +247,15 @@ contract had **coverage 25/30** against the lexical baseline's **21/30**;
 top-1 app and app hit were **9/15** for both, and the record index supplied a
 candidate on 3 of the 3 record-shaped turns.
 
-On the 30-row model replay against the same live model, the contract scored
-**shape 30/30, action 30/30, full 29/30** (app 21/21, do 17/18, plan 2/2, mean
-857 ms); the legacy prompt scored **action 21/30, full 17/30** in the same run.
-The one contract miss was `turn the volume down in the office`, where the model
-chose `sound/set_target` instead of `sound/set_volume`. The model is
-nondeterministic: the same row passed in an earlier run, and a run may miss a
-row that a later run gets.
+On the 32-row model replay against the same live model, the contract scored
+**shape 32/32, action 32/32, full 31/32** (app 22/22, do 17/18, plan 2/2, mean
+968 ms); the legacy prompt scored **full 21/32** in the same run. The two house
+rows, `stop the email test in 10 minutes` and `make me an image of a red barn
+at dawn`, both matched on both prompts. The one contract miss was `turn the
+volume down in the office`, where the model chose `sound/set_target` instead of
+`sound/set_volume`, as in the previous run. The model is nondeterministic: the
+same row passed in an earlier run, and a run may miss a row that a later run
+gets.
 
 ```sh
 perl -Ilib qa/guide-replay/bench.pl --self-test
@@ -222,15 +267,18 @@ perl -Ilib qa/guide-replay/model_bench.pl --limit 2 --contract-only --root ~/jaw
 
 ## Tests
 
-- `t/1436-guide-contract.t` — the twelve verbs, normalization (including a plan's
-  steps and the six record verbs), candidate ranking/caching, the candidate app
-  list, the setting, the typed prompt versus the voice prompt and its
-  `guide_confirm`-off variant, and the memory tick's device gate.
+- `t/1436-guide-contract.t` — the fourteen verbs, normalization (including a
+  plan's steps, the six record verbs and the two house verbs), candidate
+  ranking/caching, the candidate app list, the setting, the typed prompt versus
+  the voice prompt and its `guide_confirm`-off variant, the memory tick's device
+  gate, and the alias gap as a `TODO`.
 - `t/1437-guide-replay.t` — the replay fixture (including a search expectation
-  that names no app or do), both harness self-tests, and the fixture guard.
+  that names no app or do, the `stop` and `generate` rows and the 32-row
+  ceiling), both harness self-tests, and the fixture guard.
 - `t/1438-guide-model-replay.t` — the model-backed replay's fixture, its
   `--self-test` (no model call), the fixture guard against a search with an
-  app or do, and the read-only guarantees in `model_bench.pl`.
+  app or do and against a row over the ceiling, and the read-only guarantees in
+  `model_bench.pl`.
 - `t/1439-guide-legacy.t` — the retired list and its verb mapping, the shape
   guard (contract objects, unlisted verbs and learned verbs are not legacy),
   the mode defaults and overrides, a counter that increments through a local

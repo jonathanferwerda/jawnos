@@ -1,6 +1,6 @@
 {
-	"description": "Synthetic Guide questions for the twelve-verb contract (six core and six record). No real personal data: names, projects, stores and clinics are test fixtures.",
-	"verbs": ["answer", "ask", "search", "read", "act", "plan", "create", "update", "delete", "undo", "promote", "discard"],
+	"description": "Synthetic Guide questions for the fourteen-verb contract (six core verbs, six record verbs, and the house verbs stop and generate). No real personal data: names, projects, stores and clinics are test fixtures.",
+	"verbs": ["answer", "ask", "search", "read", "act", "plan", "create", "update", "delete", "undo", "promote", "discard", "stop", "generate"],
 	"rows": [
 		{
 			"q": "set an alarm for seven tomorrow morning",
@@ -205,6 +205,19 @@
 			"group": "answer",
 			"expect": { "verb": "answer" },
 			"why": "a conversational answer"
+		},
+
+		{
+			"q": "stop the email test in 10 minutes",
+			"group": "house",
+			"expect": { "verb": "stop", "app": "email test", "when": "in 10 minutes" },
+			"why": "stop ends the app's own running appointment; when is a length from now"
+		},
+		{
+			"q": "make me an image of a red barn at dawn",
+			"group": "house",
+			"expect": { "verb": "generate", "kind": "image", "prompt": "a red barn at dawn" },
+			"why": "generate makes media; app is optional and this one leaves it out"
 		}
 	]
 }

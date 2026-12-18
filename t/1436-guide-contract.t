@@ -1,12 +1,13 @@
 # tests-for: lib/JawnOS/Domain/GuideContract.pm lib/JawnOS/Domain/Loader.pm lib/JawnOS/Domain/MemoryIndex.pm lib/JawnOS/Controller/manager_help.pm perl/help.pl perl/jobs.pl
-# covers:    the Guide's small contract: the six core verbs and six record verbs,
-#           a contract object normalized to the legacy action the executor runs
-#           (including the general reminder shape and the appointment lifecycle),
+# covers:    the Guide's small contract: the six core verbs, six record verbs
+#           and the house verbs stop and generate, a contract object normalized
+#           to the legacy action the executor runs (including the general
+#           reminder shape, the appointment lifecycle and media generation),
 #           a plan's steps normalized recursively, the semantic/lexical/learned/
 #           record candidates ranked and cached, the app list from the candidates,
 #           the typed Guide's prompt using the contract while a voice turn keeps
-#           the old list, its guide_confirm-off variant, and the memory tick
-#           staying off on a phone.
+#           the old list, its guide_confirm-off variant, the memory tick
+#           staying off on a phone, and the alias gap named as a TODO.
 
 use strict;
 use warnings;
@@ -32,8 +33,17 @@ my $dir = tempdir(CLEANUP => 1);
 # ---------------------------------------------------------------- the verbs
 {
 	my $verbs = subs::guide_contract_verbs();
-	is_deeply($verbs, [qw(answer ask search read act plan create update delete undo promote discard)],
-		'the contract is six core verbs and six record verbs');
+	is_deeply($verbs, [qw(answer ask search read act plan create update delete undo promote discard stop generate)],
+		'the contract is six core verbs, six record verbs and two house verbs');
+
+	# A known gap, not a silent omission: "call it zzz" is a normal sentence but
+	# the contract has no shape for teaching a word, so the executor's alias
+	# write cannot be reached through it. lib/JawnOS/Domain/GuideContract.pm:35
+	# is the verb list that would have to grow.
+	TODO: {
+		local $TODO = 'alias/unalias have no contract shape yet (lib/JawnOS/Domain/GuideContract.pm:35)';
+		ok(grep({ $_ eq 'alias' } @{$verbs}), 'the contract offers a verb for teaching a word');
+	}
 }
 
 # ---------------------------------------------------------------- normalization
@@ -259,6 +269,59 @@ my $dir = tempdir(CLEANUP => 1);
 	is($a->{'do'}, 'delete', 'and the do');
 }
 
+# ---------------------------------------------------------------- house verbs
+{
+	my $a = subs::guide_contract_normalize({
+		verb => 'stop', app => 'email test', when => 'in 10 minutes', title => 'email test',
+	});
+	is($a->{'action'}, 'stop', 'stop stays stop');
+	is($a->{'app'}, 'email test', 'with the app it stops');
+	is($a->{'when'}, 'in 10 minutes', 'with the optional when');
+	is($a->{'title'}, 'email test', 'and the optional title');
+	ok(!exists $a->{'params'}, 'and no params bag');
+
+	$a = subs::guide_contract_normalize({
+		verb => 'stop', params => { app => 'email test', when => 'at 5pm' },
+	});
+	is($a->{'action'}, 'stop', 'stop reads params');
+	is($a->{'app'}, 'email test', 'with the app from params');
+	is($a->{'when'}, 'at 5pm', 'and the when from params');
+
+	$a = subs::guide_contract_normalize({ verb => 'stop' });
+	is($a->{'action'}, 'ask', 'stop without an app asks');
+	is($a->{'text'}, 'Which app?', 'with the short question');
+
+	$a = subs::guide_contract_normalize({
+		verb => 'generate', kind => 'image', prompt => 'a red barn at dawn',
+		app => 'kitchen renovation',
+	});
+	is($a->{'action'}, 'generate', 'generate stays generate');
+	is($a->{'kind'}, 'image', 'with its kind');
+	is($a->{'prompt'}, 'a red barn at dawn', 'with its self-contained prompt');
+	is($a->{'app'}, 'kitchen renovation', 'and the optional appointment it belongs to');
+	ok(!exists $a->{'params'}, 'with no params bag');
+
+	$a = subs::guide_contract_normalize({
+		verb => 'generate', params => { kind => 'Audio', prompt => 'rain on a tin roof' },
+	});
+	is($a->{'action'}, 'generate', 'generate reads params');
+	is($a->{'kind'}, 'audio', 'lower-cases its kind');
+	is($a->{'prompt'}, 'rain on a tin roof', 'with the prompt from params');
+	ok(!exists $a->{'app'}, 'app stays optional');
+
+	$a = subs::guide_contract_normalize({ verb => 'generate', prompt => 'a red barn' });
+	is($a->{'action'}, 'ask', 'generate without a kind asks');
+	like($a->{'text'}, qr/image, a sound or a video/, 'naming the three kinds');
+
+	$a = subs::guide_contract_normalize({ verb => 'generate', kind => 'image' });
+	is($a->{'action'}, 'ask', 'generate without a prompt asks');
+	is($a->{'text'}, 'What should I make?', 'what to make');
+
+	# Neither house verb is staged: the executor runs them at once.
+	$a = subs::guide_contract_normalize({ verb => 'stop', app => 'email test' });
+	ok(!exists $a->{'pending'} && !exists $a->{'staged'}, 'stop carries no staging fields');
+}
+
 # ---------------------------------------------------------------- candidates
 {
 	no warnings 'redefine';
@@ -335,8 +398,8 @@ my $dir = tempdir(CLEANUP => 1);
 	] } };
 
 	my $prompt = help::guide_contract_prompt('guide', 'music', 'principal', 'pause the music', 0);
-	like($prompt, qr/Choose one verb: answer, ask, search, read, act, plan, create, update, delete, undo, promote, discard/,
-		'the prompt names the twelve verbs');
+	like($prompt, qr/Choose one verb: answer, ask, search, read, act, plan, create, update, delete, undo, promote, discard, stop, generate/,
+		'the prompt names the fourteen verbs');
 	like($prompt, qr/\{"verb":"search"/, 'and the search shape');
 	like($prompt, qr/\{"verb":"act"/, 'and the act shape');
 	like($prompt, qr/\{"verb":"create","app":"meditate"/, 'and the create shape');
@@ -345,6 +408,11 @@ my $dir = tempdir(CLEANUP => 1);
 	like($prompt, qr/\{"verb":"undo"\}/, 'and the undo shape');
 	like($prompt, qr/\{"verb":"promote"\}/, 'and the promote shape');
 	like($prompt, qr/\{"verb":"discard"\}/, 'and the discard shape');
+	like($prompt, qr/\{"verb":"stop","app":"email test","when":"in 10 minutes"\}/, 'and the stop shape');
+	like($prompt, qr/\{"verb":"generate","kind":"image","prompt":"a red barn at dawn","app":"kitchen renovation"\}/,
+		'and the generate shape');
+	like($prompt, qr/It acts at once and is not staged/, 'stop is described as not staged');
+	like($prompt, qr/kind is image, audio or video/, 'generate names the three media kinds');
 	like($prompt, qr/notes\/delete/, 'and names the app-action collision');
 	like($prompt, qr/Example plan shape \(one sentence, three things, in the order said - this is a shape, never copy or repeat it in your reply\)/,
 		'and the plan example, labelled a shape never to repeat');
@@ -392,6 +460,7 @@ my $dir = tempdir(CLEANUP => 1);
 		unlike($auto, qr/\{"verb":"promote"\}/, 'and does not offer promote');
 		unlike($auto, qr/\{"verb":"discard"\}/, 'and does not offer discard');
 		unlike($auto, qr/Choose one verb: [^\n]*promote/, 'nor name them in the header');
+		like($auto, qr/Choose one verb: [^\n]*stop, generate/, 'but the header still names stop and generate');
 	}
 
 	my $typed = help::actions_prompt(undef, 0, 'pause the music', undef, 'guide', 'music', 'principal', '', 1);

@@ -8,9 +8,10 @@
 #   perl qa/guide-replay/bench.pl ... [--json] [--help]
 #
 # The contract (lib/JawnOS/Domain/GuideContract.pm) is six core verbs - answer,
-# ask, search, read, act, plan - and six record verbs - create, update, delete,
-# undo, promote, discard - plus a candidate resolver that offers a few apps and
-# actions for one question. This harness has two views of it:
+# ask, search, read, act, plan - six record verbs - create, update, delete,
+# undo, promote, discard - and the house verbs stop and generate, plus a
+# candidate resolver that offers a few apps and actions for one question. This
+# harness has two views of it:
 #
 #   --fixture  the new contract against a synthetic question set. It builds a
 #               temporary HASHED semantic index (no embedder, no database),
@@ -38,6 +39,11 @@ use FindBin;
 use Cwd ();
 use JSON::PP ();
 use Scalar::Util qw(refaddr);
+
+# The fixture ceiling. It was 30; the stop and generate rows take it to 32.
+# model_bench.pl declares the same ceiling and both README and the tests name
+# it, so the fixture, the harnesses and their checks cannot drift apart.
+our $FIXTURE_ROW_CEILING = 32;
 
 # A small result object so the shipped DB readers can use db_query without a
 # writable handle. Only the methods those readers use are implemented.
@@ -232,8 +238,8 @@ sub validate_fixture {
 	my ($data, $rows, $path) = @_;
 	die "bench: $path must be { rows: [...] }\n"
 		unless ref $data eq 'HASH' && ref $rows eq 'ARRAY';
-	die "bench: the fixture needs 20-30 rows, saw " . scalar(@{$rows}) . "\n"
-		unless @{$rows} >= 20 && @{$rows} <= 30;
+	die "bench: the fixture needs 20-$FIXTURE_ROW_CEILING rows, saw " . scalar(@{$rows}) . "\n"
+		unless @{$rows} >= 20 && @{$rows} <= $FIXTURE_ROW_CEILING;
 	my %verb = map { $_ => 1 } @{ subs::guide_contract_verbs() };
 	my %seen_q;
 	my %groups;
@@ -258,8 +264,11 @@ sub validate_fixture {
 			if $v eq 'search'
 				&& (length(_trim($expect->{'app'})) || length(_trim($expect->{'do'})));
 		die "bench: '$q' is a $v without an app\n"
-			if ($v eq 'create' || $v eq 'update' || $v eq 'delete')
+			if ($v eq 'create' || $v eq 'update' || $v eq 'delete' || $v eq 'stop')
 				&& !length(_trim($expect->{'app'}));
+		die "bench: '$q' is a generate without a kind and a prompt\n"
+			if $v eq 'generate'
+				&& (!length(_trim($expect->{'kind'})) || !length(_trim($expect->{'prompt'})));
 		die "bench: '$q' is a plan without steps\n"
 			if $v eq 'plan' && (ref $expect->{'steps'} ne 'ARRAY' || !@{ $expect->{'steps'} });
 		if ($v eq 'plan') {
@@ -331,6 +340,24 @@ sub contract_for_expect {
 	}
 	if ($verb eq 'undo' || $verb eq 'promote' || $verb eq 'discard') {
 		return ({ verb => $verb }, { action => $verb });
+	}
+	if ($verb eq 'stop') {
+		my %contract = (verb => 'stop');
+		foreach my $k (qw(app when title)) {
+			$contract{$k} = _trim($e->{$k}) if length(_trim($e->{$k}));
+		}
+		my %want = (action => 'stop');
+		$want{'app'} = $app if length $app;
+		return (\%contract, \%want);
+	}
+	if ($verb eq 'generate') {
+		my %contract = (verb => 'generate');
+		foreach my $k (qw(kind prompt app)) {
+			$contract{$k} = _trim($e->{$k}) if length(_trim($e->{$k}));
+		}
+		my %want = (action => 'generate', kind => lc(_trim($e->{'kind'})));
+		$want{'app'} = $app if length $app;
+		return (\%contract, \%want);
 	}
 	if ($verb eq 'plan') {
 		my (@contract_steps, @want_steps);
@@ -417,9 +444,9 @@ sub run_normalize {
 sub contract_self_checks {
 	my @errors;
 	my $verbs = subs::guide_contract_verbs();
-	push @errors, 'guide_contract_verbs did not return the six core and six record verbs'
+	push @errors, 'guide_contract_verbs did not return the six core, six record and two house verbs'
 		unless ref $verbs eq 'ARRAY'
-			&& join(',', @{$verbs}) eq 'answer,ask,search,read,act,plan,create,update,delete,undo,promote,discard';
+			&& join(',', @{$verbs}) eq 'answer,ask,search,read,act,plan,create,update,delete,undo,promote,discard,stop,generate';
 
 	my $legacy = { action => 'say', text => 'hello' };
 	my $same = subs::guide_contract_normalize($legacy);

@@ -1,9 +1,10 @@
 # tests-for: qa/guide-replay/model_bench.pl qa/guide-replay/fixture.json qa/guide-replay/README.md
-# covers:    the model-backed Guide replay: the fixture is valid, a search
-#           expectation names no app or do, the Music volume/fullscreen plan and
-#           shopping-list reminder plan rows are
-#           present, the create/update/delete/undo appointment rows and their
-#           expected legacy actions are covered, --self-test exercises the prompt
+# covers:    the model-backed Guide replay: the fixture is valid and fills the
+#           32-row ceiling, a search expectation names no app or do, the Music
+#           volume/fullscreen plan and shopping-list reminder plan rows are
+#           present, the create/update/delete/undo appointment rows and the stop
+#           and generate house rows map to their expected legacy actions, a
+#           fixture over the ceiling is refused, --self-test exercises the prompt
 #           builders and normalizer with no database and no model, and
 #           model_bench.pl opens the live database only read-only and never
 #           calls a write path.
@@ -29,12 +30,13 @@ my $data = eval { JSON::PP->new->utf8->decode($raw) };
 ok(ref $data eq 'HASH' && ref $data->{'rows'} eq 'ARRAY',
 	'the fixture is a JSON object with a rows array');
 my @rows = @{ ref $data->{'rows'} eq 'ARRAY' ? $data->{'rows'} : [] };
-ok(scalar(@rows) >= 20 && scalar(@rows) <= 30,
-	'the fixture has 20-30 questions (saw ' . scalar(@rows) . ')');
+ok(scalar(@rows) >= 20 && scalar(@rows) <= 32,
+	'the fixture has 20-32 questions (saw ' . scalar(@rows) . ')');
+is(scalar(@rows), 32, 'the fixture fills the 32-row ceiling');
 
-my %verbs = map { $_ => 1 } qw(answer ask search read act plan create update delete undo promote discard);
+my %verbs = map { $_ => 1 } qw(answer ask search read act plan create update delete undo promote discard stop generate);
 my @bad_verb = grep { ref $_ eq 'HASH' && !$verbs{ $_->{'expect'}{'verb'} // '' } } @rows;
-is(scalar(@bad_verb), 0, 'every expected verb is one of the twelve');
+is(scalar(@bad_verb), 0, 'every expected verb is one of the fourteen');
 
 my %seen;
 my @bad_q = grep {
@@ -121,6 +123,20 @@ ok($undo, 'the fixture has an undo row');
 is($undo->{'expect'}{'verb'} // '', 'undo', 'that row expects undo');
 like($undo->{'why'} // '', qr/\S/, 'and says why');
 
+# The two house rows. stop names the app it ends; generate names its kind and
+# prompt and, because app is optional, may leave the appointment out.
+my $stop = $by_q{'stop the email test in 10 minutes'};
+ok($stop, 'the fixture has a stop row');
+is($stop->{'expect'}{'verb'} // '', 'stop', 'that row expects stop');
+is($stop->{'expect'}{'app'} // '', 'email test', 'named by app');
+is($stop->{'expect'}{'when'} // '', 'in 10 minutes', 'with an optional when');
+my $generate = $by_q{'make me an image of a red barn at dawn'};
+ok($generate, 'the fixture has a generate row');
+is($generate->{'expect'}{'verb'} // '', 'generate', 'that row expects generate');
+is($generate->{'expect'}{'kind'} // '', 'image', 'with its kind');
+like($generate->{'expect'}{'prompt'} // '', qr/red barn at dawn/, 'and a self-contained prompt');
+ok(!exists $generate->{'expect'}{'app'}, 'app is optional and this row leaves it out');
+
 # The source must open the live database read-only and must never call a write
 # helper. The stub assignments (`*subs::db_insert = sub`) are not calls.
 my $src = read_file($script);
@@ -128,8 +144,14 @@ like($src, qr/if \(\$verb eq 'create' \|\| \$verb eq 'update' \|\| \$verb eq 'de
 	'expected_action maps create/update/delete to their app-named legacy action');
 like($src, qr/if \(\$verb eq 'undo' \|\| \$verb eq 'promote' \|\| \$verb eq 'discard'\) \{\s*return \{ action => \$verb \};/,
 	'expected_action maps undo/promote/discard to their legacy action');
-like($src, qr/\$v eq 'create' \|\| \$v eq 'update' \|\| \$v eq 'delete'/,
-	'validate_fixture requires an app for the record verbs');
+like($src, qr/if \(\$verb eq 'stop'\) \{\s*return \{ action => 'stop', app => _trim\(\$expect->\{'app'\}\) \};/,
+	'expected_action maps stop to the app-named legacy action');
+like($src, qr/if \(\$verb eq 'generate'\) \{\s*my %want = \(action => 'generate', kind =>/,
+	'expected_action maps generate to its kind');
+like($src, qr/\$v eq 'create' \|\| \$v eq 'update' \|\| \$v eq 'delete' \|\| \$v eq 'stop'/,
+	'validate_fixture requires an app for the record and stop verbs');
+like($src, qr/\$v eq 'generate'\s*&& \(!length\(_trim\(\$expect->\{'kind'\}\)\)/,
+	'validate_fixture requires a kind for generate');
 like($src, qr/\bmode=ro\b/, 'the live database is opened with mode=ro');
 like($src, qr/PRAGMA query_only=ON/, 'the live database sets query_only');
 like($src, qr/my \$code_root = Cwd::abs_path\("\$FindBin::Bin\/\.\.\/\.\."\)/,
@@ -192,6 +214,24 @@ diag($out) unless $rc == 0;
 	}
 	isnt($bad_rc, 0, 'the self-test refuses a search expectation with an app or do');
 	like($bad_out, qr/is a search with an app or do/, 'and names the contradictory shape');
+}
+
+# A fixture over the 32-row ceiling is refused before any prompt or model call.
+{
+	my @copy = @rows;
+	push @copy, { q => 'a thirty-third question', group => 'direct',
+		expect => { verb => 'answer' }, why => 'over the ceiling' };
+	my $dir = tempdir(CLEANUP => 1);
+	my $bad = "$dir/fixture.json";
+	write_file($bad, JSON::PP->new->utf8->encode({ %{$data}, rows => \@copy }));
+	my ($bad_out, $bad_rc);
+	{
+		local $ENV{PERL5OPT} = "-I$guard_dir -MNoDB";
+		$bad_out = qx{$^X -I$root/lib $script --self-test --fixture $bad 2>&1};
+		$bad_rc = $? >> 8;
+	}
+	isnt($bad_rc, 0, 'the self-test refuses a fixture over the 32-row ceiling');
+	like($bad_out, qr/20-32 rows/, 'and names the ceiling');
 }
 
 # The live database may exist beside a primary checkout, not in this worktree.

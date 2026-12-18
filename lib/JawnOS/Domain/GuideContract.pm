@@ -9,11 +9,13 @@ package subs;
 #
 #   the six core verbs: answer, ask, search, read, act, plan
 #   the six record verbs: create, update, delete, undo, promote, discard
+#   the two house verbs: stop, generate
 #
-# The record verbs are top-level verbs, not act + do, because the do namespace
-# already belongs to app actions: notes/delete is a real app action, so
-# {"verb":"act","do":"delete"} would shadow it and "delete my note" would
-# become an appointment delete. A verb cannot collide with an app action.
+# The record verbs and the house verbs are top-level verbs, not act + do,
+# because the do namespace already belongs to app actions: notes/delete is a
+# real app action, so {"verb":"act","do":"delete"} would shadow it and "delete
+# my note" would become an appointment delete. A verb cannot collide with an
+# app action.
 #
 # The executor still accepts every legacy action, so the contract is a new
 # front door rather than a rewrite. A contract object normalizes to the legacy
@@ -30,7 +32,7 @@ use strict;
 use warnings;
 use utf8;
 
-our @GUIDE_CONTRACT_VERBS = qw(answer ask search read act plan create update delete undo promote discard);
+our @GUIDE_CONTRACT_VERBS = qw(answer ask search read act plan create update delete undo promote discard stop generate);
 our $GUIDE_CONTRACT_CANDIDATE_MAX = 6;
 our $GUIDE_CONTRACT_CACHE_MAX = 32;
 my %GUIDE_CONTRACT_CACHE;
@@ -40,16 +42,20 @@ my %READ_RECORD_KIND = map { $_ => 1 } qw(appointment note person place measure 
 my %READ_DATA_KEY = map { $_ => 1 } qw(table metric filters group range order limit columns where);
 my %READ_RECORD_KEY = map { $_ => 1 } qw(kind app person place from to text aggregate sort limit);
 
-# The legacy appointment verbs each read their own fields. A contract object
-# carries only those fields, from the top level or from params, and normalizes
-# to {"action" => the same word, ...} so the executor sees the shape it knows.
-my %RECORD_VERB_FIELDS = (
-	create  => [qw(app title when type duration app_uuid app_label)],
-	update  => [qw(app title delay when duration notes)],
-	delete  => [qw(app title when which)],
-	undo    => [],
-	promote => [],
-	discard => [],
+# The legacy record and house verbs each read their own fields. A contract
+# object carries only those fields, from the top level or from params, and
+# normalizes to {"action" => the same word, ...} so the executor sees the shape
+# it knows. stop acts at once and is not staged; generate makes media and is
+# not staged either.
+my %CONTRACT_VERB_FIELDS = (
+	create   => [qw(app title when type duration app_uuid app_label)],
+	update   => [qw(app title delay when duration notes)],
+	delete   => [qw(app title when which)],
+	undo     => [],
+	promote  => [],
+	discard  => [],
+	stop     => [qw(app when title)],
+	generate => [qw(kind prompt app)],
 );
 
 sub guide_contract_verbs {
@@ -369,9 +375,9 @@ sub guide_contract_normalize {
 		return { action => 'find', query => $query } if length $query;
 		return { action => 'ask', text => 'What should I read?' };
 	}
-	if (exists $RECORD_VERB_FIELDS{$verb}) {
+	if (exists $CONTRACT_VERB_FIELDS{$verb}) {
 		my %out = (action => $verb);
-		foreach my $k ( @{ $RECORD_VERB_FIELDS{$verb} } ) {
+		foreach my $k ( @{ $CONTRACT_VERB_FIELDS{$verb} } ) {
 			my $v;
 			if (exists $action->{$k} && defined $action->{$k} && !ref $action->{$k}) {
 				$v = $action->{$k};
@@ -387,6 +393,23 @@ sub guide_contract_normalize {
 		if (($verb eq 'create' || $verb eq 'update' || $verb eq 'delete')
 			&& !length($out{'app'} // '')) {
 			return { action => 'ask', text => 'Which appointment?' };
+		}
+		# stop names the app whose running appointment ends; without it there is
+		# nothing to stop, and the one short question is the whole gap.
+		if ($verb eq 'stop' && !length($out{'app'} // '')) {
+			return { action => 'ask', text => 'Which app?' };
+		}
+		# generate needs a kind and words to make. Ask only when the value is
+		# truly absent: the executor defaults a missing kind to an image, but a
+		# person who did not say usually meant to, so the contract asks instead.
+		if ($verb eq 'generate') {
+			my $kind = lc($out{'kind'} // '');
+			$kind =~ s/^\s+|\s+$//g;
+			return { action => 'ask', text => 'Should I make an image, a sound or a video?' }
+				unless length $kind;
+			$out{'kind'} = $kind;
+			return { action => 'ask', text => 'What should I make?' }
+				unless length($out{'prompt'} // '');
 		}
 		return \%out;
 	}

@@ -3,10 +3,10 @@
 A read-only replay and scoring harness for the Guide's small contract,
 `lib/JawnOS/Domain/GuideContract.pm`. It answers three different questions:
 
-- **The fixture is the new contract.** Does the twelve-verb contract (six core
-  and six record verbs) resolve synthetic questions to the right app and
-  action, and does every contract object normalize to the legacy action the
-  executor runs?
+- **The fixture is the new contract.** Does the fourteen-verb contract (six
+  core verbs, six record verbs, and the house verbs `stop` and `generate`)
+  resolve synthetic questions to the right app and action, and does every
+  contract object normalize to the legacy action the executor runs?
 - **The ledger is the current Guide.** On its own successful `guide_turn`
   rows, does the new candidate resolver find the app the old Guide actually
   used? How does it compare with the old lexical short path?
@@ -57,10 +57,10 @@ by default so a replay is deterministic and does not call an embedder. Without
 it, a model-backed memory index falls back to its lexical half and a
 model-backed semantic index simply reports unavailable.
 
-## The twelve-verb contract
+## The fourteen-verb contract
 
-The typed Guide and its window associate choose from the six core verbs and
-the six record verbs:
+The typed Guide and its window associate choose from the six core verbs, the
+six record verbs and the two house verbs:
 
 ```
 answer   say the answer in text
@@ -75,18 +75,27 @@ delete   stage a delete of one appointment
 undo     reverse the last appointment change
 promote  save the staged appointment proposal
 discard  drop the staged appointment proposal
+stop     stop what an app has running, at once and not staged
+generate make an image, a sound or a video, not staged
 ```
 
-The record verbs are top-level verbs, not `act` + `do`, because the `do`
-namespace already belongs to app actions: `notes/delete` is a real app action,
-so `{"verb":"act","do":"delete"}` would shadow it and "delete my note" would
-become an appointment delete.
+The record verbs and the two house verbs are top-level verbs, not `act` + `do`,
+because the `do` namespace already belongs to app actions: `notes/delete` is a
+real app action, so `{"verb":"act","do":"delete"}` would shadow it and "delete
+my note" would become an appointment delete.
+
+`stop` names the app whose running appointment ends and may carry `when` (a
+length from now or a clock time) and `title`; a missing app asks "Which app?".
+`generate` carries `kind` (image, audio or video), a self-contained `prompt`
+and an optional `app` naming the appointment it belongs to; a missing kind or
+prompt asks for that one value. Neither is staged.
 
 A contract object carries `verb`. `subs::guide_contract_normalize` turns it
 into the legacy action the executor already runs (`say`, `ask`, `find`,
-`recall`, `data`, `app`, `program`, and the record verbs `create`, `update`,
-`delete`, `undo`, `promote`, `discard`). A legacy object with `action` passes
-through untouched, so the contract is a new front door rather than a rewrite.
+`recall`, `data`, `app`, `program`, `stop`, `generate`, and the record verbs
+`create`, `update`, `delete`, `undo`, `promote`, `discard`). A legacy object
+with `action` passes through untouched, so the contract is a new front door
+rather than a rewrite.
 
 The candidate resolver, `subs::guide_contract_candidates`, returns a short
 ranked list of `{ kind, app, do, score, why }` rows. Kinds are `lexical`,
@@ -95,7 +104,8 @@ allow-list.
 
 ## What `--fixture` measures
 
-`fixture.json` holds 30 synthetic questions with no real personal data. Each
+`fixture.json` holds 32 synthetic questions, the documented ceiling; the
+fixture used to hold 30 and the `stop` and `generate` rows took it to 32. Each
 row is:
 
 ```json
@@ -109,10 +119,11 @@ row is:
 
 Groups cover direct commands, read commands, paraphrases, analytical
 questions, record/memory questions, a two-step plan, a three-step Music plan,
-one `ask` and one `answer`. A plan row also carries `steps`, each step a nested
-`expect`. The four appointment rows cover `create`, `update`, `delete` and
-`undo`. `promote` and `discard` cannot be replayed without a staged proposal,
-so they are covered by the unit tests and `--self-test` instead.
+one `ask`, one `answer`, and the two `house` rows for `stop` and `generate`. A
+plan row also carries `steps`, each step a nested `expect`. The four appointment
+rows cover `create`, `update`, `delete` and `undo`. `promote` and `discard`
+cannot be replayed without a staged proposal, so they are covered by the unit
+tests and `--self-test` instead.
 
 The fixture mode:
 
@@ -169,7 +180,7 @@ potential-rescue examples.
 
 `--self-test` needs no database and no Ollama. It:
 
-- validates the fixture (20–30 rows, unique questions, a verb from the
+- validates the fixture (20–32 rows, unique questions, a verb from the
   contract, the required groups and a plan with at least two steps);
 - runs every normalization check;
 - checks the verb list, the legacy pass-through, `do` lower-casing,
