@@ -1750,7 +1750,7 @@ function jawnosEmergePreviewLoad() {
 
 // Nothing live belongs in a picture: no scripts, no handlers, no sound and no
 // second page loading behind the preview.
-function jawnosEmergePreviewSanitize(node) {
+function jawnosEmergePreviewSanitize(node, app) {
 	if (!node || node.nodeType !== 1) { return node; }
 	var children = node.children || [];
 	for (var i = children.length - 1; i >= 0; i--) {
@@ -1775,13 +1775,20 @@ function jawnosEmergePreviewSanitize(node) {
 		}
 		if (tag == 'IMG' && child.getAttribute && child.setAttribute) {
 			var src = child.getAttribute('src') || '';
+			var id = child.getAttribute('id') || '';
+			var icon_src = (app && /^window_icon_/.test(id) && typeof jawnosWindowsIconSrc == 'function') ? jawnosWindowsIconSrc(app) : '';
+			if (icon_src) {
+				// the title bar asks for the app's picture now, not the bytes it
+				// wore when this picture was captured
+				child.setAttribute('src', icon_src);
+			}
 			// an embedded photograph is most of a gallery's window and none of what
 			// the preview is for: a blank of the same size keeps the layout
-			if (src.length > JAWNOS_EMERGE_PREVIEW_IMAGE && /^data:/i.test(src)) {
+			else if (src.length > JAWNOS_EMERGE_PREVIEW_IMAGE && /^data:/i.test(src)) {
 				child.setAttribute('src', JAWNOS_EMERGE_PREVIEW_BLANK);
 			}
 		}
-		jawnosEmergePreviewSanitize(child);
+		jawnosEmergePreviewSanitize(child, app);
 	}
 	return node;
 }
@@ -1836,7 +1843,7 @@ function jawnosEmergePreviewCapture(win) {
 	var node = null;
 	try { node = win.cloneNode(true); } catch (e) { node = null; }
 	if (!node) { return false; }
-	jawnosEmergePreviewSanitize(node);
+	jawnosEmergePreviewSanitize(node, app);
 	// The same rule the shell keeps: an appointment that lost its header is a
 	// moment, not the app's next press. The picture the desk already holds (or
 	// the store's) stays, and the capture that follows a put-back header

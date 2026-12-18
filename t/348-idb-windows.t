@@ -86,9 +86,23 @@ like($store, qr/jawnosWindowsHasWindow\(identity\)/, 'a shell never replaces a w
 like($store, qr/\.split\(from\)\.join\(to\)/, 'the stored stamp is moved to the new window');
 like($store, qr/windowMaker\(jawnosWindowsShellMark\(jawnosWindowsRestamp/,
 	'the stored shell is marked and goes through windowMaker, so piles and slots still apply');
-like($store, qr/jawnosWindowsShellSanitize\(node\);/, 'a stored shell is stripped of live sources before it is kept');
+like($store, qr/jawnosWindowsShellSanitize\(node, app\)/, 'a stored shell is stripped of live sources before it is kept');
 like($store, qr/indexOf\('ui-'\) === 0/, 'a stored shell drops the jQuery UI runtime classes');
 like($store, qr/jawnosWindowsSave\(identity, \{ shell: html, ts: stamp, app: app/, 'the capture writes the shell, its stamp and its app');
+
+# --- the title bar asks for the app's picture, not the captured bytes --------
+# A shell is the whole window, the title bar icon included. A snapshot main_image
+# is a data URI too large for the shell, and a path's /file_open URL is stamped at
+# the moment the window was drawn. The sanitizer used to blank the first and keep
+# the second, so a restore could draw no picture (and then capture that blank
+# again) or the one from before the person changed it. Both captures keep the
+# launcher's small route instead, which answers with the current picture.
+like($store, qr/function jawnosWindowsIconSrc\(app\)/, 'a stored icon names the launcher route');
+like($store, qr/jawnosWindowsShellSanitize\(node, app\)/, 'the shell capture tells the sanitizer whose icon it keeps');
+like($store, qr{/\^window_icon_/}, 'only the title bar icon is replaced with the current picture');
+like($store, qr/restored\.find\('\.window_icon_holder img'\)\.first\(\)\.attr\('src', stored_icon\)/, 'a restore repairs the blank an older shell carried');
+like($emerge, qr/jawnosEmergePreviewSanitize\(node, app\)/, 'the press picture names the app whose icon it keeps');
+like($emerge, qr/jawnosEmergePreviewSanitize\(child, app\)/, 'and the recursive pass keeps the title bar icon as the route');
 
 # --- a live update is written back ------------------------------------------
 
@@ -267,6 +281,46 @@ check('two different people are still refused', ctx.jawnosWindowsScopeCompatible
 check('a different machine is still refused', ctx.jawnosWindowsScopeCompatible('a|', 'b|') === false);
 check('the same label is a match', ctx.jawnosWindowsScopeCompatible('machine|desktop', 'machine|desktop') === true);
 check('the build is not in the scope', scope().indexOf('0.1.9999') < 0);
+
+// The title bar icon in a kept shell is the app's main_image. A snapshot is a
+// data URI too large to keep, and the shell used to store it as a blank that
+// every later capture copied again. The launcher route is the stable URL.
+check('an app icon URL is the launcher route', ctx.jawnosWindowsIconSrc('my app') === '/apps/icon?app=my%20app');
+check('a denial has no icon URL', ctx.jawnosWindowsIconSrc('Denied') === '');
+
+function img(id, src) {
+	return {
+		nodeType: 1,
+		tagName: 'IMG',
+		id: id,
+		attrs: { id: id, src: src },
+		children: [],
+		getAttribute: function (n) {
+			return Object.prototype.hasOwnProperty.call(this.attrs, n) ? this.attrs[n] : null;
+		},
+		setAttribute: function (n, v) { this.attrs[n] = String(v); },
+		removeAttribute: function (n) { delete this.attrs[n]; }
+	};
+}
+const photo = 'data:image/png;base64,' + ('A'.repeat(9000));
+const title_icon = img('window_icon_1', photo);
+const content_photo = img('content_picture', photo);
+const wind = {
+	nodeType: 1,
+	tagName: 'DIV',
+	attrs: { app: 'programming' },
+	children: [title_icon, content_photo],
+	getAttribute: function (n) {
+		return Object.prototype.hasOwnProperty.call(this.attrs, n) ? this.attrs[n] : null;
+	},
+	removeChild: function (child) {
+		const at = this.children.indexOf(child);
+		if (at >= 0) { this.children.splice(at, 1); }
+	}
+};
+ctx.jawnosWindowsShellSanitize(wind, 'programming');
+check('a snapshot title bar icon becomes the launcher route', title_icon.attrs.src === '/apps/icon?app=programming');
+check('a snapshot elsewhere in the window is still blanked', content_photo.attrs.src !== photo && content_photo.attrs.src.indexOf('R0lGOD') > 0);
 
 process.exit(failures ? 1 : 0);
 JS

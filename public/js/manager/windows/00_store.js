@@ -41,6 +41,19 @@ var JAWNOS_WINDOWS_MAX_WINDOW_BYTES = 1500000;
 var JAWNOS_WINDOWS_IMAGE = 8000;
 var JAWNOS_WINDOWS_BLANK = 'data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==';
 
+// The title bar's picture is the app's main_image, and a window shell is kept
+// for the next reload. A snapshot main image is a data URI too large to keep,
+// and a path's /file_open URL is stamped when the window was drawn, so a stored
+// copy would either be blanked by the sanitizer (and stay blank when that blank
+// is captured again) or show the picture from before the person changed it.
+// The launcher's /apps/icon resolves the app's current picture every time it is
+// asked, answering with bytes or a redirect, so the shell keeps that small URL.
+function jawnosWindowsIconSrc(app) {
+	app = String(app || '');
+	if (!app || app == 'Denied') { return ''; }
+	return '/apps/icon?app=' + encodeURIComponent(app);
+}
+
 var jawnosWindowsDb = null;
 var jawnosWindowsReadyPromise = null;
 var jawnosWindowsKeyCache = null;
@@ -564,7 +577,7 @@ function jawnosWindowsReapTheme(theme) {
 // Nothing live belongs in a restorable shell: no scripts, no sound, no second
 // page loading behind it. The handlers stay - the shell is the real window - but
 // a stored video or iframe source would start over on the next reload.
-function jawnosWindowsShellSanitize(node) {
+function jawnosWindowsShellSanitize(node, app) {
 	if (!node || node.nodeType !== 1) { return node; }
 	// The Music player's restored full screen is painted from the player cache on
 	// the next open, not carried in the window's markup: a stored dress would
@@ -605,11 +618,18 @@ function jawnosWindowsShellSanitize(node) {
 		}
 		if (tag == 'IMG' && child.getAttribute && child.setAttribute) {
 			var src = child.getAttribute('src') || '';
-			if (src.length > JAWNOS_WINDOWS_IMAGE && /^data:/i.test(src)) {
+			var id = child.getAttribute('id') || '';
+			var icon_src = (app && /^window_icon_/.test(id)) ? jawnosWindowsIconSrc(app) : '';
+			if (icon_src) {
+				// the title bar asks for the app's picture now, not the bytes it
+				// wore when this shell was captured
+				child.setAttribute('src', icon_src);
+			}
+			else if (src.length > JAWNOS_WINDOWS_IMAGE && /^data:/i.test(src)) {
 				child.setAttribute('src', JAWNOS_WINDOWS_BLANK);
 			}
 		}
-		jawnosWindowsShellSanitize(child);
+		jawnosWindowsShellSanitize(child, app);
 	}
 	return node;
 }
@@ -713,7 +733,7 @@ function jawnosWindowsShellCapture(win) {
 	// a clone does not carry, so the drag repair reads this marker rather than
 	// trusting the `ui-draggable` class the clone still wears.
 	if (node.setAttribute) { node.setAttribute('data-stored-shell', '1'); }
-	jawnosWindowsShellSanitize(node);
+	jawnosWindowsShellSanitize(node, app);
 	var html = '';
 	try { html = node.outerHTML || ''; } catch (e) { return false; }
 	if (!html || html.length > JAWNOS_WINDOWS_MAX_WINDOW_BYTES) { return false; }
@@ -777,10 +797,15 @@ function jawnosWindowsShellRestore(app, timestamp, v) {
 		if (jawnosWindowsHasWindow(identity)) { return; }
 		if ($('#start_menu').hasClass('lockdown')) { return; }
 		windowMaker(jawnosWindowsShellMark(jawnosWindowsRestamp(row.shell, row.ts, timestamp)));
+		var restored = $('#window_' + timestamp);
+		// A shell kept by an older build can still wear the blank the sanitizer
+		// left on a snapshot main image. Ask the launcher's route for the app's
+		// current picture, so a restore never draws an empty title bar.
+		var stored_icon = jawnosWindowsIconSrc(row.app || app);
+		if (stored_icon) { restored.find('.window_icon_holder img').first().attr('src', stored_icon); }
 		// The last run's shell is painted before the server answers. An older
 		// shell may have no strip, or an empty one: reserve it inline so the
 		// transport row does not jump while the render is on its way.
-		var restored = $('#window_' + timestamp);
 		var restored_appointment = restored.find('.appointment').first();
 		if (restored_appointment.length) {
 			var restored_strip = restored_appointment.find('.appointment_header_background').first();
