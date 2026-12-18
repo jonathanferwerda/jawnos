@@ -120,7 +120,12 @@ like($css, qr/\.wind\.jawnos_effect_travel \{[^}]*animation: jawnos_window_trave
 like($css, qr/\@keyframes jawnos_window_travel \{[\s\S]*?var\(--je-raise-x[\s\S]*?var\(--je-raise-y[\s\S]*?var\(--je-raise-sx/s,
 	'and starts at the old box before carrying the window home');
 like($effects, qr/jawnos_effect_travel/, 'the travel is cleaned up with the other one-shots');
-like($effects, qr/var ceiling = \(name === 'travel'\) \? 450 : 900;/, 'the pile travel gives its layers back as soon as it lands');
+like($effects, qr/el\.addEventListener\('animationend', finish\)[\s\S]{0,200}var ceiling = \(name === 'travel'\) \? 1200 : 900;/,
+	'the pile travel gives its layers back when its own animation lands');
+like($effects, qr/function jawnosWindowEffectStop\(el\)[\s\S]{0,220}removeEventListener\('animationend'/,
+	'and a new motion takes the old landing listener with it');
+like($css, qr/\.wind\.jawnos_effect_travel \{[^}]*box-shadow: 0 6px 16px/,
+	'a moving card rasterizes a lighter shadow, so the walk starts on time');
 like($stack, qr/if \(typeof windowTiledPress === 'function'\) \{ windowTiledPress\(clicked\); return; \}[\s\S]{0,140}jawnosWindowRaiseMotion\(clicked\)/,
 	'a press walks a tiled pile and keeps the shuffle fallback');
 like($stack, qr/jawnosWindowRaiseMotion\(win\)[\s\S]{0,80}topLevelNow\(win\)/,

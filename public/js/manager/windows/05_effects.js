@@ -99,6 +99,20 @@ function jawnosWindowPhysicsCancel(win) {
 	$(el).removeClass('jawnos_wobbling');
 }
 
+// The listener and the ceiling a one-shot leaves on its element come off
+// together, so a motion that lands, one the next press cancels, and one whose
+// window is switched off all take the same path out.
+function jawnosWindowEffectStop(el) {
+	if (el.jawnosEffectLanding) {
+		el.removeEventListener('animationend', el.jawnosEffectLanding);
+		el.jawnosEffectLanding = null;
+	}
+	if (el.jawnosEffectTimer) {
+		clearTimeout(el.jawnosEffectTimer);
+		el.jawnosEffectTimer = null;
+	}
+}
+
 function jawnosWindowEffectCancel(win) {
 	var el = $(win)[0];
 	if (!el) { return; }
@@ -106,16 +120,18 @@ function jawnosWindowEffectCancel(win) {
 	// a window being dragged, maximized or switched off should not still be
 	// pouring out of the control that opened it
 	if (typeof jawnosWindowEmergeCancel == 'function') { jawnosWindowEmergeCancel(el); }
-	if (el.jawnosEffectTimer) {
-		clearTimeout(el.jawnosEffectTimer);
-		el.jawnosEffectTimer = null;
-	}
+	jawnosWindowEffectStop(el);
 	$(el).removeClass(jawnosWindowEffectClasses);
 }
 
-// One motion. The timer is only a ceiling: animationend is not guaranteed (a
-// hidden window, a throttled tab, reduced motion), and the class must not
-// outlive the motion.
+// One motion. The class comes off when the animation lands, not on a stopwatch.
+// A phone that has to rasterize four fresh window layers and their shadows on
+// the first frame starts the animation late; a wall-clock ceiling then tears the
+// class off in mid-flight, and every travelling card snaps to its new box in one
+// frame, which the eye reads as the stack flashing a moment after the press.
+// animationend is the landing. The timer is only a ceiling for a motion that
+// never runs (a hidden window, a throttled tab, reduced motion), so it is longer
+// than any motion the level can ask for.
 function jawnosWindowEffect(win, name) {
 	win = $(win);
 	if (!win.length || !jawnosWindowEffectsOn()) { return; }
@@ -133,14 +149,18 @@ function jawnosWindowEffect(win, name) {
 	// pressing the pin twice in a row still kicks twice
 	void el.offsetWidth;
 	win.addClass('jawnos_effect_' + name);
-	// A travel can hold several windows as composited layers. Give them back as
-	// soon as the longest travel has landed (320ms * 1.2 = 384ms), not 900ms
-	// later, where dropping them all at once reads as a flash across the stack.
-	var ceiling = (name === 'travel') ? 450 : 900;
-	el.jawnosEffectTimer = setTimeout(function() {
-		el.jawnosEffectTimer = null;
+	var finish = function(ev) {
+		// a child's own animation bubbles; only the window's own motion ends it
+		if (ev && ev.target !== el) { return; }
+		jawnosWindowEffectStop(el);
 		win.removeClass('jawnos_effect_' + name);
-	}, ceiling);
+	};
+	el.jawnosEffectLanding = finish;
+	el.addEventListener('animationend', finish);
+	// the travel at maximum runs 320ms * 1.2 = 384ms; a window whose animation
+	// never starts is still released well after the level's longest motion
+	var ceiling = (name === 'travel') ? 1200 : 900;
+	el.jawnosEffectTimer = setTimeout(finish, ceiling);
 }
 
 // A press that brings a window forward from behind shuffles it up out of the

@@ -1689,7 +1689,10 @@ body[data-window-effects="maximum"] {
 .wind.jawnos_effect_snap { animation: jawnos_window_snap calc(280ms * var(--je-time)) cubic-bezier(.2,.9,.25,1.2); transform-origin: 50% 0%; will-change: transform; }
 .wind.jawnos_effect_jiggle { animation: jawnos_window_jiggle calc(240ms * var(--je-time)) cubic-bezier(.2,.9,.25,1.1); transform-origin: 50% 50%; will-change: transform; }
 .wind.jawnos_effect_shuffle { animation: jawnos_window_shuffle calc(300ms * var(--je-time)) cubic-bezier(.2,.9,.25,1.12); transform-origin: 50% 50%; will-change: transform; }
-.wind.jawnos_effect_travel { animation: jawnos_window_travel calc(320ms * var(--je-time)) cubic-bezier(.2,.85,.3,1); transform-origin: 0 0; will-change: transform, opacity; }
+/* A card on its way takes a smaller shadow. Four cards promoted at once, each
+   rasterizing the resting 50px blur into a fresh layer, is what makes the first
+   frame of a phone walk late; the card lands with its own shadow back. */
+.wind.jawnos_effect_travel { animation: jawnos_window_travel calc(320ms * var(--je-time)) cubic-bezier(.2,.85,.3,1); transform-origin: 0 0; will-change: transform, opacity; box-shadow: 0 6px 16px rgba(0,0,0,.16); }
 /* A window with a control (its taskbar tile, or the dock pin holding it) goes
    into that box and comes out of it. windows/05_effects.js measures the two
    rects when the motion starts and writes the offset and size below; travel
