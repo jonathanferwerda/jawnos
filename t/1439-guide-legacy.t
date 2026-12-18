@@ -1,11 +1,12 @@
 # tests-for: lib/JawnOS/Domain/GuideLegacy.pm lib/JawnOS/Domain/Loader.pm lib/JawnOS/Controller/manager_help.pm scripts/guide_legacy_audit.pl
 # covers:    the first safe retirement layer for the Guide's overlapping legacy
-#            verbs: the curated list, the legacy action -> contract verb mapping,
-#            a contract object / unlisted verb / learned verb never classified as
-#            legacy, the surface mode defaults and the explicit override, a
-#            machine-local counter that increments through a setting store and
-#            survives a broken one, and the controller observing the raw action
-#            before guide_contract_normalize.
+#            verbs: the curated list (the six contract verbs' old names plus the
+#            appointment and record verbs the contract now shapes), the legacy
+#            action -> contract verb mapping, a contract object / unlisted verb /
+#            learned verb never classified as legacy, the surface mode defaults and
+#            the explicit override, a machine-local counter that increments through
+#            a setting store and survives a broken one, and the controller observing
+#            the raw action before guide_contract_normalize.
 
 use strict;
 use warnings;
@@ -27,13 +28,17 @@ my @RETIRED = qw(
 	say done ask find lookup app play_music open_app close_app program
 	records recall data money agenda brief where_when measure task note
 	person place travel media weather
+	create update delete undo promote discard remind
 );
+
+# The appointment and record verbs the contract now shapes as first-class verbs.
+my @NEW = qw(create update delete undo promote discard remind);
 
 # ---------------------------------------------------------------- the list
 {
 	my $verbs = subs::guide_legacy_verbs();
 	is_deeply($verbs, \@RETIRED, 'the retired list is the curated legacy verbs');
-	is(scalar @{$verbs}, 25, 'and it is twenty-five verbs');
+	is(scalar @{$verbs}, 32, 'and it is thirty-two verbs');
 	my %seen;
 	is(scalar(grep { $seen{$_}++ } @{$verbs}), 0, 'with no duplicates');
 }
@@ -50,6 +55,9 @@ my @RETIRED = qw(
 		agenda => 'read', brief => 'read', where_when => 'read', measure => 'read',
 		task => 'read', note => 'read', person => 'read', place => 'read',
 		travel => 'read', media => 'read', weather => 'read',
+		create => 'create', update => 'update', delete => 'delete',
+		undo => 'undo', promote => 'promote', discard => 'discard',
+		remind => 'act',
 	);
 	is_deeply([ sort keys %want ], [ sort @RETIRED ], 'every retired verb has a mapping');
 
@@ -65,10 +73,18 @@ my @RETIRED = qw(
 	my $upper = subs::guide_legacy_shape({ action => 'SAY', text => 'x' });
 	is($upper->{'name'}, 'say', 'the name is normalized to lowercase');
 
+	# The typed shape and the untyped action share a word for six of the seven,
+	# so each pair is checked both ways: the object with `verb` is never legacy.
+	for my $name ( @NEW ) {
+		is(subs::guide_legacy_shape({ verb => $name, text => 'x' }), undef,
+			"a contract $name object is not a legacy shape");
+		is(subs::guide_legacy_shape({ action => $name, text => 'x' })->{'verb'},
+			$want{$name}, "but the untyped $name action is still watched");
+	}
 	is(subs::guide_legacy_shape({ verb => 'answer', text => 'x' }), undef,
 		'a contract object is not a legacy shape');
-	is(subs::guide_legacy_shape({ action => 'create', app => 'note' }), undef,
-		'an unlisted write verb is not retired');
+	is(subs::guide_legacy_shape({ action => 'schedule', when => 'x' }), undef,
+		'a verb not yet retired is not retired');
 	is(subs::guide_legacy_shape({ action => 'my_learned_verb' }), undef,
 		'a learned verb is not retired');
 	is(subs::guide_legacy_shape({ action => 'opened_the_market' }), undef,
@@ -148,15 +164,15 @@ my @RETIRED = qw(
 
 	is_deeply(subs::guide_legacy_counts(), { say => 2, find => 1 }, 'the counter reads back');
 
-	$counts = subs::guide_legacy_note('create', 'guide');
-	ok(!exists $counts->{'create'}, 'a verb the contract does not replace is not counted');
+	$counts = subs::guide_legacy_note('schedule', 'guide');
+	ok(!exists $counts->{'schedule'}, 'a verb the contract does not replace is not counted');
 	is(scalar @writes, 3, 'and writes nothing');
 
 	# A stored value with an unknown key or a non-number is dropped, and the
 	# counter stays bounded to the retired verbs.
-	$store = '{"say":4,"create":9,"find":"nope","weather":-2}';
-	is_deeply(subs::guide_legacy_counts(), { say => 4 },
-		'a stale or foreign key does not enter the bounded counter');
+	$store = '{"say":4,"create":9,"find":"nope","weather":-2,"schedule":7}';
+	is_deeply(subs::guide_legacy_counts(), { say => 4, create => 9 },
+		'a foreign, unlisted or non-number key does not enter the bounded counter');
 }
 
 # ---------------------------------------------------------------- a bad store
@@ -205,7 +221,7 @@ my @RETIRED = qw(
 		$db->query('create table settings (setting text, value text, app text, device text)');
 		$db->query(
 			'insert into settings (app, setting, device, value) values (?,?,?,?)',
-			'__president', 'guide_legacy_counts', 'server', '{"say":3,"find":1,"create":9}',
+			'__president', 'guide_legacy_counts', 'server', '{"say":3,"find":1,"remind":2,"schedule":9}',
 		);
 	}
 	undef $sql;
@@ -216,11 +232,13 @@ my @RETIRED = qw(
 	my $report = eval { decode_json($out) };
 	is(ref $report, 'HASH', 'and prints one JSON object');
 	is($report->{'device'}, 'server', 'naming the device row it read');
-	is(scalar @{ $report->{'retired'} // [] }, 25, 'with the retired verb list');
+	is(scalar @{ $report->{'retired'} // [] }, 32, 'with the retired verb list');
+	is($report->{'map'}{'remind'}, 'act', 'and each retired name\'s contract verb');
 	is($report->{'counts'}{'say'}, 3, 'and the stored count');
 	is($report->{'counts'}{'find'}, 1, 'for each retired verb');
-	ok(!exists $report->{'counts'}{'create'}, 'while an unlisted verb stays out');
-	is($report->{'total'}, 4, 'with a bounded total');
+	is($report->{'counts'}{'remind'}, 2, 'including one the contract shapes as act');
+	ok(!exists $report->{'counts'}{'schedule'}, 'while an unlisted verb stays out');
+	is($report->{'total'}, 6, 'with a bounded total');
 }
 
 done_testing();

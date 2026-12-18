@@ -106,7 +106,7 @@ The first layer only **observes** the old top-level shapes the contract replaces
 - an approved binding, definition, gesture or learned verb is also a top-level
   `action`, but its name is not in the retired list, so it passes untouched.
 
-The retired list is curated, not "everything that is not one of the six":
+The retired list is curated, not "everything that is not a contract verb":
 
 | Legacy actions | Contract verb |
 |---|---|
@@ -117,10 +117,14 @@ The retired list is curated, not "everything that is not one of the six":
 | `program` | `plan` |
 | `records`, `recall`, `data`, `money`, `agenda`, `brief`, `where_when`, `measure`, `task`, `note`, `person`, `place`, `travel`, `media`, `weather` | `read` |
 
-`create`, `update`, `delete`, `stop`, `remind`, `schedule`, `promote`,
-`discard`, `undo`, `generate`, `remote`, `request_tool`, `page` and
-`accessibility_action` are deliberately **not** listed: the contract does not
-fully replace them yet.
+`create`, `update`, `delete`, `undo`, `promote`, `discard` and `remind` are
+listed as well. For the first six the typed shape and the legacy action share a
+word, so the entry does not translate — it observes whether the model still
+reaches for the untyped name; `remind` is the exception, shaped as `act` with
+`do: "remind"` since v0.1.6429. `stop`, `schedule`, `generate`, `remote`,
+`request_tool`, `page`, `alias`, `unalias` and `accessibility_action` are
+deliberately **not** listed yet: they carry time or page semantics the contract
+does not shape.
 
 ### Modes
 

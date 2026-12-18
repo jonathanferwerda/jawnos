@@ -2,10 +2,11 @@ package subs;
 
 # GuideLegacy - the first, safe retirement layer for the Guide's legacy verbs.
 #
-# The typed contract (GuideContract.pm) is the new front door: answer, ask,
-# search, read, act, plan. The executor still accepts every legacy action, and
-# stored actions, programs, bindings and learned verbs must keep working. This
-# module only observes the old top-level shapes the contract replaces.
+# The typed contract (GuideContract.pm) is the new front door: twelve verbs,
+# from `answer` to the appointment writes. The executor still accepts every
+# legacy action, and stored actions, programs, bindings and learned verbs must
+# keep working. This module only observes the old top-level shapes the contract
+# replaces, never a contract object: that carries `verb` and is never counted.
 #
 #   guide_legacy_shape($action)  -> a retired top-level action classified into
 #                                  one contract verb, or undef
@@ -35,10 +36,17 @@ our @GUIDE_LEGACY_VERBS = qw(
 	say done ask find lookup app play_music open_app close_app program
 	records recall data money agenda brief where_when measure task note
 	person place travel media weather
+	create update delete undo promote discard remind
 );
 
 # The legacy action -> contract verb. The mapping is descriptive, not
 # executable: the raw action still runs unchanged in warn/allow mode.
+#
+# The trailing group is the appointment and record verbs the contract now
+# shapes too. A self-mapping entry (`create => 'create'`) is not a translation:
+# the typed shape and the legacy action share a word, and the layer's job is to
+# observe whether the model still reaches for the untyped one. `remind` is the
+# exception — since v0.1.6429 its contract shape is `act` with `do: "remind"`.
 our %GUIDE_LEGACY_MAP = (
 	say => 'answer',
 	done => 'answer',
@@ -65,6 +73,13 @@ our %GUIDE_LEGACY_MAP = (
 	travel => 'read',
 	media => 'read',
 	weather => 'read',
+	create => 'create',
+	update => 'update',
+	delete => 'delete',
+	undo => 'undo',
+	promote => 'promote',
+	discard => 'discard',
+	remind => 'act',
 );
 
 # A bounded counter: only the retired verbs, and never past this ceiling. The
