@@ -66,7 +66,8 @@ catalogue.
 
 `__president/guide_contract = off` puts the typed Guide back on the old prompt
 with no code change. The default is on for `guide` and `associate`, and off for
-`voice` and the peer rail. The Help window and an app's associate are the two
+`voice` and the peer rail. A page-agent turn (the Guide attached to a form) keeps
+the old prompt and the old action block; the contract is not mixed into it. The Help window and an app's associate are the two
 surfaces with the larger model and the person's full attention; the wrist has
 its own shorter list.
 

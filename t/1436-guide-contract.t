@@ -16,6 +16,7 @@ use lib "$FindBin::Bin/lib", "t/lib", "$FindBin::Bin/../lib";
 use Test::More;
 use File::Temp qw(tempdir);
 use JawnOSTest;
+use File::Slurp qw(read_file);
 
 require './perl/gb/03_engines_and_tools.pl';
 require './perl/help.pl';
@@ -183,6 +184,13 @@ my $dir = tempdir(CLEANUP => 1);
 	is(subs::memory_index_enabled(), 0, 'a phone does not');
 	local *subs::setting_grabber = sub { return 'on' };
 	is(subs::memory_index_enabled(), 1, 'an explicit on overrides the device');
+}
+
+# A page-agent turn must not mix the old prompt with the contract action block.
+{
+	my $ctl = read_file("$FindBin::Bin/../lib/JawnOS/Controller/manager_help.pm");
+	like($ctl, qr/\$contract = 0 if \$page_available;/, 'a page turn turns the contract off');
+	like($ctl, qr/contract => \$contract/, 'and the action block follows the same flag');
 }
 
 done_testing();

@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-18
 
+- v0.1.6407 - guide: keep a page turn on the old prompt and action block
 - v0.1.6406 - guide: a six-verb contract, semantic candidates, and replay
 - v0.1.6405 - voice: stream the desktop listener's words and keep a fragment from replacing them
 - v0.1.6404 - keyboard: hide the extra marks behind a hold so the pages match the stock height

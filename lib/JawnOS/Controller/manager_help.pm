@@ -1719,6 +1719,8 @@ sub action_34818 {
 		}
 	}
 	my $contract = eval { &subs::guide_contract_enabled($surface) } ? 1 : 0;
+	# A page-agent turn keeps the old prompt, so it keeps the old action block too.
+	$contract = 0 if $page_available;
 	my $system = &help::actions_prompt($only, $page_available, $rule_text, undef, $surface, $prompt_app, $relation, ($context->{'app'} // ''), $contract) . "\n\n";
 	$system .= $screen_context_block if length $screen_context_block;
 	# A dropped element is one thing on the person's screen. If it is not a
