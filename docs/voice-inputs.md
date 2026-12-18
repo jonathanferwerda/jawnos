@@ -99,9 +99,8 @@ now sends typed text to a chosen target.
 
 The rest of the checklist has since landed: the microWakeWord listener, automatic
 capture, clip compaction and ship, acks and the capture ring live in `jt_15`,
-`jt_16` and `jt_14`. The Clk room and the chat/Pen row now carry the watch's row
-as well: hold Rec for a memo in Notes, hold Com for a command, and Play replays the
-last memo, with the same teal/orange ring. The remaining gap is the watch's serial tool names
+`jt_16` and `jt_14`. The Clk room now carries the watch's row: hold Rec for a memo in Notes, hold Com for a command, and Play replays the
+last memo, with the same teal/orange ring. The chat/Pen text box is text-only. The remaining gap is the watch's serial tool names
 (`voicedbg`, `vtrig`, `voice`); the deck exposes `JAWNVOICE`.
 
 ## Always-on listening on the desktop app and the Termux fork

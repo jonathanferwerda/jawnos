@@ -261,11 +261,11 @@ static void micCaptureTask(void *pvParameters) {
   vTaskDelete(NULL);
 }
 
-// Build the watch's Rec/Com/Play row on the current screen. The chat/Pen input
-// row and the Clk room both call this, so the buttons behave identically in
-// both places: Rec and Com hold, Play taps. `group` puts the three in the keypad
-// group; when the room has no text box (the clock face), the first button takes
-// the focus so the trackball/keys can reach it.
+// Build the watch's Rec/Com/Play row on the current screen. The Clk room calls
+// this so the clock face carries the same holds and taps as the watch; the
+// chat/Pen text box is text-only. `group` puts the three in the keypad group;
+// with no text box on the clock face, the first button takes the focus so the
+// trackball/keys can reach it.
 static void voice_row_build(int y, int x, int w, int h, int gap, bool group) {
   lv_obj_t *rec = lv_btn_create(lv_scr_act());
   lv_obj_set_pos(rec, x, y);

@@ -10,9 +10,9 @@
 #            path, to /diag.txt. The deck's clock is NOT re-synced: ESP32Time's
 #            setTime already calls settimeofday, and the stored value is local
 #            wall time, so subtracting the offset would shift it. The Clk room
-#            and the chat/Pen row carry the watch's Rec/Com/Play through one
-#            builder: hold Rec for a "note" memo, hold Com for a "command",
-#            with the teal/orange capture ring.
+#            carries the watch's Rec/Com/Play through a shared builder: hold Rec
+#            for a "note" memo, hold Com for a "command", with the teal/orange
+#            capture ring. The chat/Pen text box stays text-only.
 
 use strict;
 use warnings;
@@ -186,12 +186,12 @@ like($jt_say, qr/if \(!recording && !voice_ack_playing\(\)\) \{\s*if \(!voice_am
 like($jt_say, qr/audio\.isRunning\(\) && !voice_ack_playing\(\)\)\)/, 
 	'a capture in flight still reads through the beep');
 
-# --- 9. the Clk room and the chat/Pen row carry the watch's Rec/Com/Play -----
+# --- 9. the Clk room carries the watch's Rec/Com/Play ----------------------
 # The watch holds Rec for a memo and Com for a push-to-talk command; the deck
 # used to have a single tap-to-toggle Rec and no Com at all. The hold handler
 # snapshots the press's own mode, path and stamp so a later press cannot retag
-# a clip that is still finishing. Both screens build the row through
-# voice_row_build, so the Clk room and the chat/Pen row cannot drift apart.
+# a clip that is still finishing. The clock face builds the row through
+# voice_row_build; the chat/Pen text box is text-only, so there is one home.
 like($jt_globals, qr/static volatile bool deck_capture_note = true;/,
 	'the deck tracks whether the hold is a memo or a command');
 like($jt_globals, qr/static volatile bool comRecording = false;/,
@@ -207,15 +207,15 @@ like($jt_globals, qr/static lv_obj_t \*combtn = nullptr;/,
 like($jt_globals, qr/static void audio_button\(lv_event_t \*e\);/,
 	'one handler serves both holds');
 like($jt_globals, qr/static void voice_row_build\(int y, int x, int w, int h, int gap, bool group\);/,
-	'and one builder lays the row out for either screen');
+	'and one builder lays the row out on the clock face');
 
-like($jt_house, qr/lv_obj_set_size\(room_input, 175, 36\);/,
-	'the chat/Pen text box yields room for the third button');
-like($jt_house, qr/voice_row_build\(158, 184, 40, 36, 4, true\);/,
-	'and builds the row through the shared helper');
+like($jt_house, qr/lv_obj_set_size\(room_input, 232, 36\);/,
+	'the chat/Pen text box is back to full width');
+unlike($jt_house, qr/voice_row_build/,
+	'and the chat/Pen pages no longer build a duplicate voice row');
 
 like($jt_conf_ui, qr/voice_row_build\(160, 10, 90, 36, 10, true\);/,
-	'the Clk room carries the same Rec/Com/Play row under the clock');
+	'the Clk room carries the Rec/Com/Play row under the clock');
 
 like($jt_capture, qr/static void voice_row_build\(int y, int x, int w, int h, int gap, bool group\)/,
 	'the shared builder is defined with the voice code');

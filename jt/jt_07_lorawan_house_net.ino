@@ -310,21 +310,13 @@ static void roomInputBuild(const char *placeholder, int logTop, int logHeight) {
 
   room_input = lv_textarea_create(lv_scr_act());
   lv_obj_set_pos(room_input, 5, 158);
-  lv_obj_set_size(room_input, 175, 36);
+  lv_obj_set_size(room_input, 232, 36);
   lv_textarea_set_one_line(room_input, true);
   lv_textarea_set_placeholder_text(room_input, placeholder);
   lv_obj_add_event_cb(room_input, roomInputSend, LV_EVENT_READY, NULL);
   lv_group_t *group = lv_group_get_default();
   if (group) {
     lv_group_add_obj(group, room_input);
-    lv_group_focus_obj(room_input);
-  }
-
-  // The watch's clock row, carried into the room: Rec and Com are held to record
-  // (LV_EVENT_ALL, so the release ends the capture) and Play is a tap. Rec is a
-  // memo for Notes; Com is push-to-talk, shipped as a command.
-  voice_row_build(158, 184, 40, 36, 4, true);
-  if (group) {
     lv_group_focus_obj(room_input);
   }
   buttonMillis = millis();
