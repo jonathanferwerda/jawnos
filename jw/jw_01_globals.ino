@@ -706,6 +706,13 @@ volatile bool deviceConnected = false;
 // heap can tear under that.
 static char ble_peer_addr[18] = "";
 static char ble_peer_name[32] = "";
+// Connected-link RSSI: the watch queries NimBLE's live connection RSSI and
+// reports it as a ble_rssi message, so the house can range a connected board
+// that is no longer advertising.
+static volatile uint16_t ble_conn_handle = 0;
+static volatile bool ble_conn_handle_ok = false;
+static uint32_t ble_rssi_last_req = 0;
+#define BLE_RSSI_INTERVAL_MS 15000UL
 
 // The phone can only hear a notify once it has written the notification
 // descriptor (its CCCD). The bridge subscribes a beat after the link comes up,

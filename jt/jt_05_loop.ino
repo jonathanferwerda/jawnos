@@ -17,6 +17,7 @@ void jawn_loop() {
   deck_net_poll();
   // ESP-NOW peer mesh tick: early return until WiFi is up and init succeeded.
   espnow_loop();
+  ble_rssi_tick();
   static uint32_t lastKbProbe = 0;
   char keyValue = 0;
   // Only poll a live socket: a stopped TLS client can block in its read path

@@ -1423,7 +1423,17 @@ sub chirp_send_lead_ms {
 # origin whose send slot does not collide with the host's or the house's.
 sub _chirp_beacon_avoid_phases {
 	my ($phase, $chip_id, $extra) = @_;
+	# The host's slot is first, then any other embedded sender (the deck for
+	# the watch) so chirp_embedded_origin keeps the two boards in separate slots
+	# even when every phase is already claimed by peers.
 	my @avoid = ($phase);
+	if (ref $extra eq 'ARRAY') {
+		foreach my $p (@{$extra}) {
+			next unless defined $p && $p =~ /^\d+$/;
+			$p = $p % $CHIRP_SEND_PERIOD;
+			push @avoid, $p unless grep { $_ == $p } @avoid;
+		}
+	}
 	my %own_origin;
 	foreach my $base ('embedded:' . $chip_id,
 		map { 'embedded' . $_ . ':' . $chip_id } 2 .. 9) {
@@ -1451,13 +1461,6 @@ sub _chirp_beacon_avoid_phases {
 		next unless $o;
 		my $p = $o % $CHIRP_SEND_PERIOD;
 		push @avoid, $p unless grep { $_ == $p } @avoid;
-	}
-	if (ref $extra eq 'ARRAY') {
-		foreach my $p (@{$extra}) {
-			next unless defined $p && $p =~ /^\d+$/;
-			$p = $p % $CHIRP_SEND_PERIOD;
-			push @avoid, $p unless grep { $_ == $p } @avoid;
-		}
 	}
 	return \@avoid;
 }

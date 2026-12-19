@@ -770,9 +770,15 @@ sub chirp_embedded_origin {
 		return $origin unless $avoid{$origin % 4};
 	}
 	# If the house already covers every phase, keep clear of the host's own
-	# slot first: two decks in one slot garble each other, a deck beside the
-	# host is still better than one in the host's slot.
+	# slot first and of the second priority slot (the other embedded board) next:
+	# two boards in one slot garble each other, a board beside the host is still
+	# better than one in the host's slot.
 	if (@avoid_list) {
+		my $priority = $#avoid_list > 0 ? 1 : 0;
+		my %prefer = map { ($avoid_list[$_] % 4) => 1 } 0 .. $priority;
+		foreach my $origin (@origins) {
+			return $origin unless $prefer{$origin % 4};
+		}
 		my $host = $avoid_list[0] % 4;
 		foreach my $origin (@origins) {
 			return $origin if ($origin % 4) != $host;

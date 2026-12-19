@@ -273,6 +273,13 @@ static volatile bool ble_ping_requested = false;
 static async_when_pending_worker_t ble_ping_worker;
 static unsigned long ble_ping_last_ms = 0;
 #define BLE_PING_INTERVAL_MS 30000UL
+// Connected-link RSSI: BTstack's HCI Read RSSI on the live connection; the
+// loop reports it as a ble_rssi message so a connected Pico can be ranged.
+static volatile bool ble_rssi_ready = false;
+static volatile int8_t ble_rssi_value = 0;
+static unsigned long ble_rssi_last_req = 0;
+static btstack_packet_callback_registration_t ble_rssi_reg;
+#define BLE_RSSI_INTERVAL_MS 15000UL
 
 // Clear the outbound queue without racing a producer on the other core. Called
 // from the BLE event handler (connect/disconnect), which runs in the async

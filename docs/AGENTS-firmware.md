@@ -159,6 +159,18 @@ A USB `JAWNPING` / `JAWNPING?` command refreshes advertising and prints one
 `JAWNPING ...` status line. The manager's BLE listing keeps the RSSI and adds
 an estimated distance in metres.
 
+### Connected-link BLE RSSI
+
+A connected peripheral stops advertising, so the scan path cannot refresh its
+RSSI. The T-Watch (`jw/jw_02_ble.ino`), T-Deck (`jt/jt_01_globals_ble_house.ino`)
+and Pico (`jp/alarmclock/alarmclock_02_ble_handlers_wifi_setup.ino`) query their
+live link's RSSI every 15 s and send a small
+`{"type":"ble_rssi","chip_id":...,"rssi":...,"version":...}` message over
+the NUS bridge. The Pico uses BTstack's HCI Read RSSI command; the ESP32 boards
+use NimBLE's `ble_gap_conn_rssi()`. The manager's `ble_message_processor` stores
+the reading with `ble_rssi_record`, which refreshes the anchor's `rssi_seen` so
+the P2P map can range a connected board.
+
 ## Bench verification
 
 After a voice or OTA firmware change, run `docs/firmware-bench-checklist.md` on

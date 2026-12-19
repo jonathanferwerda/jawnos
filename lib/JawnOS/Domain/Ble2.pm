@@ -140,6 +140,23 @@ sub ble_message_processor {
 		});
 		return;
 	}
+	# A connected peripheral's own read of the link RSSI (Bluedroid on the watch
+	# and deck, BTstack on the Pico): store it as this anchor's fresh reading so
+	# the P2P map can range a board that is connected and therefore not
+	# advertising. Only an integer in -127..-1 is a measurement.
+	if ($type && $type eq 'ble_rssi') {
+		my $chip_id = $msg->{'chip_id'} || $seen_chip;
+		my $rssi = $msg->{'rssi'};
+		if ($chip_id && defined $rssi && !ref $rssi && $rssi =~ /^-?\d+$/) {
+			$rssi += 0;
+			&subs::ble_rssi_record({
+				chip_id => $chip_id,
+				rssi    => $rssi,
+				samples => 1,
+			}) if $rssi >= -127 && $rssi <= -1;
+		}
+		return;
+	}
 	# the newer bridge messages are dispatches, not url fetches
 	if ($type && $type eq 'relay') {
 		# A device addressing another device through the house. Route it by chip

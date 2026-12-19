@@ -156,11 +156,34 @@ static void ble_peer_grab(uint8_t *b) {
     Serial.printf("[bt] central attached: %s\n", ble_peer_addr);
 }
 
+// Connected-link RSSI: NimBLE exposes the most recently measured RSSI for a
+// live connection. A connected peripheral stops advertising, so this is the
+// only fresh reading the house can get for the bridge it is attached to.
+static void ble_rssi_tick() {
+    if (!ble_link_ready() || !ble_conn_handle_ok) { return; }
+    uint32_t now = millis();
+    if (ble_rssi_last_req && (now - ble_rssi_last_req) < BLE_RSSI_INTERVAL_MS) { return; }
+    ble_rssi_last_req = now;
+    int8_t rssi = 0;
+    int rc = ble_gap_conn_rssi((uint16_t)ble_conn_handle, &rssi);
+    if (rc != 0 || rssi < -127 || rssi >= 127) { return; }
+    JSONVar msg = JSON.parse("{}");
+    msg["type"] = "ble_rssi";
+    msg["chip_id"] = chip_id_maker();
+    msg["edt"] = "watch";
+    msg["rssi"] = (int)rssi;
+    msg["version"] = JAWN_FW_VERSION;
+    ble_send(msg);
+}
+
 class MyServerCallbacks: public BLEServerCallbacks {
     void onConnect(BLEServer* pServer) {
         deviceConnected = true;
         ble_notify_ready = false;   // until the central subscribes to the TX characteristic
         ble_connected_at = millis();
+        ble_conn_handle = (uint16_t)pServer->getConnId();
+        ble_conn_handle_ok = true;
+        ble_rssi_last_req = 0;
         // the address comes straight from the host: this callback always runs,
         // where the address-carrying overload of the pair sits behind a config
         // macro the sketch's compile unit does not reliably see
@@ -183,6 +206,8 @@ class MyServerCallbacks: public BLEServerCallbacks {
         ble_connected_at = 0;
         ble_peer_addr[0] = '\0';
         ble_peer_name[0] = '\0';
+        ble_conn_handle_ok = false;
+        ble_conn_handle = 0;
         // Bluedroid stops advertising when a central attaches and never
         // resumes it on its own: without this the phone cannot come back
         // after a drop until the watch is rebooted or the radio toggled

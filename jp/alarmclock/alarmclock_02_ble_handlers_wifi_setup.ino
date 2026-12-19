@@ -137,11 +137,47 @@ static void ble_ping_tick() {
     + " uptime=" + String(now));
 }
 
+// BTstack's HCI Read RSSI reply carries status, handle and signed rssi. Store
+// it without logging in the async context; ble_rssi_tick() sends the JSON.
+static void ble_rssi_handler(uint8_t packet_type, uint16_t channel, uint8_t *packet, uint16_t size) {
+  (void)channel;
+  if (packet_type != HCI_EVENT_PACKET || size < 9) { return; }
+  if (hci_event_packet_get_type(packet) != HCI_EVENT_COMMAND_COMPLETE) { return; }
+  if (hci_event_command_complete_get_command_opcode(packet) != HCI_OPCODE_HCI_READ_RSSI) { return; }
+  const uint8_t *rp = hci_event_command_complete_get_return_parameters(packet);
+  if (rp[0] != ERROR_CODE_SUCCESS) { return; }
+  int8_t rssi = (int8_t)rp[3];
+  if (rssi >= -127 && rssi < 127) {
+    ble_rssi_value = rssi;
+    ble_rssi_ready = true;
+  }
+}
+
+static void ble_rssi_tick() {
+  if (!ble_up || !ble_notify_enabled || ble_con_handle == HCI_CON_HANDLE_INVALID) { return; }
+  unsigned long now = millis();
+  if (ble_rssi_ready) {
+    ble_rssi_ready = false;
+    int v = (int)ble_rssi_value;
+    String chip = String(rp2040.getChipID());
+    String msg = "{\"type\":\"ble_rssi\",\"chip_id\":\"" + chip
+      + "\",\"edt\":\"microcontroller\",\"rssi\":" + String(v)
+      + ",\"version\":\"" + String(JAWN_FW_VERSION) + "\"}";
+    ble_send_json(msg);
+  }
+  if (ble_rssi_last_req == 0 || (now - ble_rssi_last_req) >= BLE_RSSI_INTERVAL_MS) {
+    ble_rssi_last_req = now;
+    BluetoothLock lock;
+    hci_send_cmd(&hci_read_rssi, ble_con_handle);
+  }
+}
+
 static void ble_loop() {
   if (ble_ping_requested && ble_started) {
     async_context_set_work_pending(cyw43_arch_async_context(), &ble_ping_worker);
   }
   ble_ping_tick();
+  ble_rssi_tick();
   // A can-send window that was lost (the central stopped draining) must not
   // leave ble_send_pending set forever. Age it out here, where nothing blocks,
   // and let the async-context worker ask again. This is also the bounded retry
@@ -398,6 +434,8 @@ static void ble_start() {
     ATT_SECURITY_NONE, ATT_SECURITY_NONE, nullptr, 0);
   att_server_init(att_db_util_get_address(), nullptr, nullptr);
   nordic_spp_service_server_init(&ble_nus_handler);
+  ble_rssi_reg.callback = &ble_rssi_handler;
+  hci_add_event_handler(&ble_rssi_reg);
   ble_build_advertising();
   bd_addr_t null_addr = {0};
   gap_advertisements_set_params(0x30, 0x30, 0, 0, null_addr, 0x07, 0x00);

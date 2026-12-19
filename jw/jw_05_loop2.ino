@@ -111,6 +111,7 @@ static int json_int(JSONVar v) {
 void loop2(void * pvParameters) {
   esp_task_wdt_add(NULL);   // feed it below; a stalled loop2 reboots the chip
   for(;;) {
+    ble_rssi_tick();
     String* incomingMsgPtr = nullptr;
         
     // Non-blocking check for a new string pointer from the queue

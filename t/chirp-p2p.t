@@ -298,6 +298,8 @@ like($voice_doc, qr/watch console can chirp too, send-only/, 'and the watch cons
 my $deck_id = 'deck:13495436';
 my $deck_origin = subs::chirp_embedded_origin('13495436', 1);
 isnt($deck_origin % 4, 1, 'the deck origin avoids the host send slot');
+is(subs::chirp_embedded_origin('4929592', [ 1, 0, 3, 2 ]) % 4, 2,
+	'a watch keeps clear of the deck slot when every phase is claimed');
 is(subs::chirp_embedded_origin('13495436', 1), $deck_origin, 'the deck origin is stable');
 is(subs::chirp_embedded_origin('13495436', [ 1, 3, 2 ]) % 4, 0,
 	'an avoided phase list keeps the deck out of the house slots');

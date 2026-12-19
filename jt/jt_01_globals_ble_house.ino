@@ -326,6 +326,13 @@ volatile uint32_t ble_connected_at = 0;
 // hello. The net room's BT line (ip_writer) shows one or the other.
 static char ble_peer_addr[18] = "";
 static char ble_peer_name[32] = "";
+// Connected-link RSSI: the deck queries NimBLE's live connection RSSI and
+// reports it as a ble_rssi message so a connected board can still be ranged.
+static volatile uint16_t ble_conn_handle = 0;
+static volatile bool ble_conn_handle_ok = false;
+static uint32_t ble_rssi_last_req = 0;
+#define BLE_RSSI_INTERVAL_MS 15000UL
+String chip_id_maker();
 
 // The bridge daemon frames a payload that does not fit one write as
 // "<i>/<n>:" + chunk (i is 0-based). A write with no such prefix is a whole
@@ -431,11 +438,31 @@ static void ble_peer_grab(uint8_t *b) {
   ble_peer_name[0] = '\0';     // until the daemon says hello
 }
 
+static void ble_rssi_tick() {
+  if (!ble_link_ready() || !ble_conn_handle_ok) { return; }
+  uint32_t now = millis();
+  if (ble_rssi_last_req && (now - ble_rssi_last_req) < BLE_RSSI_INTERVAL_MS) { return; }
+  ble_rssi_last_req = now;
+  int8_t rssi = 0;
+  int rc = ble_gap_conn_rssi((uint16_t)ble_conn_handle, &rssi);
+  if (rc != 0 || rssi < -127 || rssi >= 127) { return; }
+  JSONVar msg = JSON.parse("{}");
+  msg["type"] = "ble_rssi";
+  msg["chip_id"] = chip_id_maker();
+  msg["edt"] = "teletype";
+  msg["rssi"] = (int)rssi;
+  msg["version"] = JAWN_FW_VERSION;
+  ble_send(msg);
+}
+
 class MyServerCallbacks: public BLEServerCallbacks {
   void onConnect(BLEServer* pServer) {
     deviceConnected = true;
     ble_notify_ready = false;   // until the central subscribes to the TX characteristic
     ble_connected_at = millis();
+    ble_conn_handle = (uint16_t)pServer->getConnId();
+    ble_conn_handle_ok = true;
+    ble_rssi_last_req = 0;
     // the address comes straight from the host: this callback always runs, where
     // the address-carrying overload of the pair sits behind a config macro the
     // sketch's compile unit does not reliably see
@@ -459,6 +486,8 @@ class MyServerCallbacks: public BLEServerCallbacks {
     ble_connected_at = 0;
     ble_peer_addr[0] = '\0';
     ble_peer_name[0] = '\0';
+    ble_conn_handle_ok = false;
+    ble_conn_handle = 0;
     // Bluedroid stops advertising when a central attaches and never resumes
     // it on its own: without this the phone cannot come back after a drop
     // until the deck is rebooted or the radio toggled

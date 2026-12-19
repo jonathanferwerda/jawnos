@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-19
 
+- v0.1.6537 - ble: report connected-link RSSI from watch, deck and Pico; fix watch chirp slot
 - v0.1.6536 - messages: keep the sync rail fair and show MMS pictures everywhere
 - v0.1.6535 - downloads: the app release names 0.118.522 (jawnos-app-1520-0.118.522.apk)
 - v0.1.6534 - companion: keep the overlay off the soft tier so page text never walks him across the desk
