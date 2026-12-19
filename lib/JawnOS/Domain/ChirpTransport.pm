@@ -312,7 +312,7 @@ sub chirp_transport_scan {
 	my $step_ms = $args->{'step_ms'} // 4;
 	# Real room audio rarely gives a tone three times its runner-up; the
 	# preamble pattern plus the frame HMAC are what reject a false match.
-	my $ratio = $args->{'ratio'} // 1.5;
+	my $ratio = $args->{'ratio'} // 1.2;
 	# The coarse scan already walks offsets at `step_ms`, so a search around
 	# every candidate repeats the same windows many times over. Match the
 	# preamble at the step itself, rank the matches with the four preamble
