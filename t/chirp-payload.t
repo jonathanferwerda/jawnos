@@ -39,6 +39,11 @@ is(length($hello), 3, 'a hello is three bytes');
 my $hello_read = subs::chirp_hello_read($hello);
 is($hello_read->{'roles'}, $roles, 'the hello roles survive');
 is($hello_read->{'state'}, subs::chirp_state_id('needs_homebase'), 'the hello state survives');
+is($hello_read->{'volume'}, 0, 'a hello without a volume says so');
+my $loud = subs::chirp_hello_payload({ roles => $roles, state => 'has_homebase', volume => 25 });
+my $loud_read = subs::chirp_hello_read($loud);
+is($loud_read->{'roles'}, $roles, 'the volume does not disturb the roles');
+is($loud_read->{'volume'}, 25, 'the sender playback level rides the hello');
 ok(!defined subs::chirp_hello_read(''), 'a short hello is refused');
 
 my $presence = subs::chirp_presence_payload(1, 200, $hello);
@@ -73,13 +78,15 @@ cmp_ok(subs::chirp_transport_burst_ms($bytes, subs::chirp_transport_profile('ult
 	'a presence with its roles fits inside one two-second slot');
 
 # --- a verified direct frame is a neighbour ---------------------------------
-my $entry = subs::chirp_neighbour_from_frame($frame, { key => $key, now_ms => $now, quality => 7 });
+my $entry = subs::chirp_neighbour_from_frame($frame, { key => $key, now_ms => $now, quality => 7, level_peak => 12345, level_rms => 4321 });
 ok($entry, 'a verified presence makes a neighbour row');
 is($entry->{'origin'}, 0x4242, 'the row names the sender');
 is($entry->{'roles'}, $roles, 'the row keeps the sender roles');
 is($entry->{'state'}, subs::chirp_state_id('needs_homebase'), 'the row keeps the sender state');
 is($entry->{'rating'}, 1, 'the row keeps the sender place rating');
 is($entry->{'place'}, 'private', 'and names the place type');
+is($entry->{'level_peak'}, 12345, 'the row keeps the received signal level');
+is($entry->{'level_rms'}, 4321, 'and its RMS');
 is($entry->{'direct_until'}, $now + 25_000, 'a direct frame sets the proximity lease');
 is($entry->{'relayed'}, 0, 'a direct frame is not a relay');
 ok(!defined subs::chirp_neighbour_from_frame($frame, { key => 'another-house-key', now_ms => $now }),

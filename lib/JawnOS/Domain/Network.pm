@@ -963,6 +963,105 @@ sub ble_yield {
 # and ESP-NOW is shown as the planned transport until boards carry it. A roster
 # machine with no mesh link yet still appears, because the map is the house's
 # devices first and its transports second.
+# Read another machine's own P2P map while the Network P2P tab is open. Each
+# successful answer is cached briefly so the tab's poll does not hammer the
+# peers, and a peer failure is cached longer so a sleeping phone is asked once
+# per window instead of every few seconds. The peer route receives local=1 and
+# does not fan out again.
+sub _p2p_remote_zone_fetch {
+	my ($rm, $args) = @_;
+	$args ||= {};
+	my ($ua, $peer) = eval { &subs::peer_useragent($rm) };
+	return undef unless $ua && ref $peer eq 'HASH';
+	my $base = eval { &subs::peer_manager_base($peer->{'manager'} || '') } || '';
+	return undef unless length $base;
+	my $me = eval { &subs::signatorial_designer() } || '';
+	my $url = $base . '/manager/network/p2p?signatorial=' . $me . '&local=1';
+	eval {
+		$ua->connect_timeout($args->{'connect_timeout'} // 1);
+		$ua->inactivity_timeout($args->{'inactivity_timeout'} // 2);
+		$ua->request_timeout($args->{'request_timeout'} // 3);
+	};
+	my $res = eval { $ua->get($url)->result };
+	return undef unless $res && $res->is_success;
+	my $body = eval { decode_json($res->body) };
+	return (ref $body eq 'HASH' && ($body->{'ok'} // 0)) ? $body : undef;
+}
+
+# A rough distance from the received frame amplitude and the sender's reported
+# playback level (0..31). Speaker response and microphone gain vary, so this is
+# an estimate for the map, not a survey: amplitude falls roughly with 1/distance.
+sub _p2p_distance_m {
+	my ($peak, $volume) = @_;
+	return undef unless defined $peak && $peak =~ /^\d+$/ && $peak > 0;
+	my $level = (defined $volume && $volume =~ /^\d+$/ && $volume > 0) ? $volume : 16;
+	my $fraction = $level / 31;
+	$fraction = 0.05 if $fraction < 0.05;
+	my $reference = 9000 * $fraction;
+	my $metres = $reference / $peak;
+	$metres = 0.1 if $metres < 0.1;
+	$metres = 50 if $metres > 50;
+	return sprintf('%.1f', $metres) + 0;
+}
+
+sub p2p_network_zones {
+	my ($args) = @_;
+	$args ||= {};
+	my $now = $args->{'now_ms'};
+	$now = &subs::rightNow() unless defined $now && $now =~ /^\d+$/;
+	my $as_list = sub {
+		my ($value) = @_;
+		return [] unless ref $value;
+		my $list = eval { [ @{$value} ] };
+		return ref $list eq 'ARRAY' ? $list : [];
+	};
+	my $machines = ref $args->{'machines'} ? &$as_list($args->{'machines'})
+		: &$as_list(eval { &subs::remote_machine_lister() } || []);
+	my $me = $args->{'signatorial'};
+	$me = eval { &subs::signatorial_designer() } || '' unless defined $me && length $me;
+	my $fetch = ref $args->{'fetch'} eq 'CODE' ? $args->{'fetch'} : undef;
+	my $ok_ttl = $args->{'cache_ttl_ms'} // 4000;
+	my $fail_ttl = $args->{'failure_ttl_ms'} // 20000;
+	my (@zones, %seen);
+	foreach my $rm (@{$machines}) {
+		next unless ref $rm eq 'HASH';
+		my $rsig = $rm->{'signatorial'} // '';
+		next unless length $rsig;
+		next if length $me && $rsig eq $me;
+		next if $seen{$rsig}++;
+		my $active = (($rm->{'connection'} // '') eq 'active');
+		my $recent = (($rm->{'server_time'} // 0) + 15 * 60 * 1000) > $now;
+		next unless $fetch || $active || $recent;
+		next unless $fetch || length($rm->{'manager'} // '');
+		my $cache;
+		if (!$fetch && !$args->{'fresh'}) {
+			$cache = eval { &subs::cache_get({ app => '__president', context => 'p2p_zone', subcontext => $rsig }) };
+			if (ref $cache eq 'HASH' && ($cache->{'at'} // 0) > 0) {
+				my $ttl = $cache->{'ok'} ? $ok_ttl : $fail_ttl;
+				if (($cache->{'at'} + $ttl) > $now) {
+					push @zones, $cache->{'map'}
+						if $cache->{'ok'} && ref $cache->{'map'} eq 'HASH';
+					next;
+				}
+			}
+		}
+		my $map = $fetch ? eval { $fetch->($rm, $args) }
+			: &_p2p_remote_zone_fetch($rm, $args);
+		my $ok = ref $map eq 'HASH' && ($map->{'ok'} // 0) ? 1 : 0;
+		$map = undef unless $ok;
+		unless ($fetch) {
+			eval {
+				&subs::cache_set(
+					{ app => '__president', context => 'p2p_zone', subcontext => $rsig, warranty => '+1d' },
+					{ at => $now, ok => $ok, map => $map },
+				);
+			};
+		}
+		push @zones, $map if $ok;
+	}
+	return \@zones;
+}
+
 sub p2p_network_map {
 	my ($args) = @_;
 	$args ||= {};
@@ -970,11 +1069,20 @@ sub p2p_network_map {
 	$now = &subs::rightNow() unless defined $now && $now =~ /^\d+$/;
 	my $sig = $args->{'signatorial'};
 	$sig = eval { &subs::signatorial_designer() } || '' unless defined $sig && length $sig;
-	my $machines = ref $args->{'machines'} eq 'ARRAY' ? $args->{'machines'} : (eval { &subs::remote_machine_lister() } || []);
-	my $chirp = ref $args->{'chirp'} eq 'ARRAY' ? $args->{'chirp'} : (eval { &subs::chirp_neighbours(undef, $now) } || []);
-	my $ble = ref $args->{'ble'} eq 'ARRAY' ? $args->{'ble'} : (eval { &subs::ble_device_listing() } || []);
-	my $decks = ref $args->{'decks'} eq 'ARRAY' ? $args->{'decks'} : (eval { &subs::chirp_deck_devices() } || []);
-	my $sent_events = ref $args->{'sent'} eq 'ARRAY' ? $args->{'sent'} : (eval { &subs::chirp_sent_read() } || []);
+	# A roster comes back as a blessed collection on a live machine, not a plain
+	# ARRAY; dereference any list-like answer so the roster is never dropped.
+	my $as_list = sub {
+		my ($value) = @_;
+		return [] unless ref $value;
+		my $list = eval { [ @{$value} ] };
+		return ref $list eq 'ARRAY' ? $list : [];
+	};
+	my $machines = ref $args->{'machines'} ? &$as_list($args->{'machines'}) : &$as_list(eval { &subs::remote_machine_lister() } || []);
+	my $chirp = ref $args->{'chirp'} ? &$as_list($args->{'chirp'}) : &$as_list(eval { &subs::chirp_neighbours(undef, $now) } || []);
+	my $ble = ref $args->{'ble'} ? &$as_list($args->{'ble'}) : &$as_list(eval { &subs::ble_device_listing() } || []);
+	my $decks = ref $args->{'decks'} ? &$as_list($args->{'decks'}) : &$as_list(eval { &subs::chirp_deck_devices() } || []);
+	my $sent_events = ref $args->{'sent'} ? &$as_list($args->{'sent'}) : &$as_list(eval { &subs::chirp_sent_read() } || []);
+	my $zones_in = ref $args->{'zones'} ? &$as_list($args->{'zones'}) : [];
 
 	my $self_rating = $args->{'place_rating'};
 	unless (defined $self_rating && $self_rating =~ /^[123]$/) {
@@ -1086,6 +1194,10 @@ sub p2p_network_map {
 		my $role_names = [ &subs::chirp_role_names($n->{'roles'} // 0) ];
 		my $heard = $n->{'heard_at'} // 0;
 		my $slot = $n->{'slot'} // 0;
+		my $level_peak = $n->{'level_peak'} // 0;
+		my $level_rms = $n->{'level_rms'} // 0;
+		my $volume = $n->{'volume'} // 0;
+		my $distance_m = &_p2p_distance_m($level_peak, $volume);
 		push @{$row->{'transports'}}, {
 			id           => 'ultrasonic',
 			state        => $t_state,
@@ -1099,6 +1211,10 @@ sub p2p_network_map {
 			heard_at     => $heard,
 			until        => $n->{'until'} // 0,
 			place        => $place,
+			level_peak   => $level_peak,
+			level_rms    => $level_rms,
+			volume       => $volume,
+			distance_m   => $distance_m,
 		};
 		push @pings, {
 			id        => join(':', 'ultrasonic', $row->{'id'}, $heard, $slot),
@@ -1112,6 +1228,10 @@ sub p2p_network_map {
 			relayed   => $relayed,
 			quality   => $n->{'quality'} // 0,
 			slot      => $slot,
+			level_peak => $level_peak,
+			level_rms  => $level_rms,
+			volume     => $volume,
+			distance_m => $distance_m,
 		};
 		$row->{'online'} = 1 if $near;
 	}
@@ -1187,12 +1307,158 @@ sub p2p_network_map {
 		};
 	}
 
+	# Other machines' local readings. Each fetched zone is the map that machine
+	# sees on its own; merge its devices, links and pings into this map with the
+	# reporting machine named as the link's `from`, so a Watch beside the Phone
+	# and a T-Deck beside the Table all appear even when this machine hears none
+	# of them. The same pass carries BLE and future ESP-NOW links from a zone.
+	my @zones_out;
+	my @extra_links;
+	my %zone_seen;
+	my %sig_to_device;
+	$sig_to_device{$sig} = 'self' if length $sig;
+	my %origin_to_device;
+	foreach my $o (keys %by_origin) {
+		my $row = $by_origin{$o};
+		next unless ref $row eq 'HASH' && defined $row->{'id'};
+		$origin_to_device{$o} = $row->{'id'};
+	}
+	foreach my $did (keys %dev) {
+		my $row = $dev{$did};
+		next unless ref $row eq 'HASH';
+		my $ms = $row->{'signatorial'} // '';
+		$sig_to_device{$ms} = $did if length $ms && !exists $sig_to_device{$ms};
+		my $mo = $row->{'origin'} // 0;
+		$origin_to_device{$mo} = $did if $mo > 0 && !exists $origin_to_device{$mo};
+	}
+	foreach my $zone (@{$zones_in}) {
+		next unless ref $zone eq 'HASH' && ($zone->{'ok'} // 0);
+		my $zs = ref $zone->{'self'} eq 'HASH' ? $zone->{'self'} : {};
+		my $zsig = $zs->{'signatorial'} // '';
+		next if length $zsig && $zsig eq $sig;
+		my $zname = $zs->{'name'} // $zsig // 'Machine';
+		my $zid;
+		if (length $zsig && exists $sig_to_device{$zsig}) { $zid = $sig_to_device{$zsig}; }
+		elsif (length $zsig) { $zid = "machine:$zsig"; }
+		else { $zid = 'machine:' . lc $zname; }
+		next if $zid eq 'self' || $zone_seen{$zid}++;
+		my $zrow = $dev{$zid};
+		unless ($zrow) {
+			my $zorigin = length $zsig ? (eval { &subs::chirp_short_id($zsig) } || 0) : 0;
+			$zrow = $ensure->($zid,
+				name => $zname, kind => ($zs->{'kind'} || 'computer'),
+				signatorial => $zsig, origin => $zorigin,
+				online => 1, roster => 1);
+		}
+		$sig_to_device{$zsig} = $zid if length $zsig && !exists $sig_to_device{$zsig};
+		$zrow->{'online'} = 1 if ($zs->{'online'} // 1);
+		$zrow->{'place'} = $zs->{'place'}
+			if length($zs->{'place'} // '') && !length($zrow->{'place'} // '');
+		if (($zs->{'origin'} // 0) > 0 && !exists $origin_to_device{$zs->{'origin'}}) {
+			$origin_to_device{$zs->{'origin'}} = $zid;
+		}
+		my %zmap = ( self => $zid );
+		my %zone_device_ids;
+		foreach my $rd (@{ ref $zone->{'devices'} eq 'ARRAY' ? $zone->{'devices'} : [] }) {
+			next unless ref $rd eq 'HASH';
+			my $rid0 = defined $rd->{'id'} ? $rd->{'id'} : '';
+			next unless length $rid0;
+			my $rsig = $rd->{'signatorial'} // '';
+			my $cid;
+			if (length $rsig && $rsig eq $sig) { $cid = 'self'; }
+			elsif (length $rsig && exists $sig_to_device{$rsig}) { $cid = $sig_to_device{$rsig}; }
+			elsif (($rd->{'origin'} // 0) > 0 && exists $origin_to_device{$rd->{'origin'}}) { $cid = $origin_to_device{$rd->{'origin'}}; }
+			elsif ($rid0 eq 'self') { $cid = $zid; }
+			elsif (exists $dev{$rid0}) { $cid = $rid0; }
+			elsif (length $rsig) { $cid = "machine:$rsig"; }
+			else { $cid = $rid0; }
+			my $crow;
+			if ($cid ne 'self') {
+				$crow = $dev{$cid};
+				unless ($crow) {
+					my $rorigin = ($rd->{'origin'} // 0) > 0 ? $rd->{'origin'}
+						: (length $rsig ? (eval { &subs::chirp_short_id($rsig) } || 0) : 0);
+					$crow = $ensure->($cid,
+						name => ($rd->{'name'} // $cid), kind => ($rd->{'kind'} // 'device'),
+						signatorial => $rsig, origin => $rorigin,
+						online => ($rd->{'online'} ? 1 : 0),
+						roster => ($rd->{'roster'} ? 1 : 0));
+				}
+				$crow->{'online'} = 1 if ($rd->{'online'} // 0);
+				$crow->{'place'} = $rd->{'place'}
+					if length($rd->{'place'} // '') && !length($crow->{'place'} // '');
+				$sig_to_device{$rsig} = $cid if length $rsig && !exists $sig_to_device{$rsig};
+				$origin_to_device{$rd->{'origin'}} = $cid
+					if ($rd->{'origin'} // 0) > 0 && !exists $origin_to_device{$rd->{'origin'}};
+				$zone_device_ids{$cid} = 1 unless $cid eq $zid;
+			}
+			$zmap{$rid0} = $cid;
+			foreach my $t (@{ ref $rd->{'transports'} eq 'ARRAY' ? $rd->{'transports'} : [] }) {
+				next unless ref $t eq 'HASH' && defined $t->{'id'};
+				if ($cid eq 'self') {
+					push @extra_links, {
+						from => $zid, to => 'self', transport => $t->{'id'},
+						state => $t->{'state'}, direct => $t->{'direct'} // 0,
+						relayed => $t->{'relayed'} // 0, quality => $t->{'quality'} // 0,
+						place => $t->{'place'} // '', reporter => $zname,
+					};
+					next;
+				}
+				my %copy = %{$t};
+				$copy{'from'} = $zid;
+				$copy{'reporter'} = $zname;
+				$copy{'local'} = 0;
+				push @{$crow->{'transports'}}, \%copy;
+			}
+		}
+		foreach my $rp (@{ ref $zone->{'pings'} eq 'ARRAY' ? $zone->{'pings'} : [] }) {
+			next unless ref $rp eq 'HASH';
+			my $rpid = defined $rp->{'device'} ? $rp->{'device'} : '';
+			next unless length $rpid;
+			my $at = $rp->{'at'} // 0;
+			next unless $at =~ /^\d+$/ && $at > 0 && $now - $at <= 300_000;
+			my $cid = $zmap{$rpid};
+			unless (defined $cid) {
+				if ($rpid eq 'self') { $cid = $zid; }
+				elsif (length($rp->{'signatorial'} // '') && exists $sig_to_device{$rp->{'signatorial'}}) { $cid = $sig_to_device{$rp->{'signatorial'}}; }
+				elsif (($rp->{'origin'} // 0) > 0 && exists $origin_to_device{$rp->{'origin'}}) { $cid = $origin_to_device{$rp->{'origin'}}; }
+				elsif (exists $dev{$rpid}) { $cid = $rpid; }
+				else {
+					$cid = $rpid;
+					if ($cid ne 'self' && !$dev{$cid}) {
+						$ensure->($cid, name => ($rp->{'name'} // $cid), kind => 'device', online => 1, roster => 0);
+					}
+				}
+				$zmap{$rpid} = $cid;
+			}
+			my %ping = %{$rp};
+			$ping{'id'} = join(':', 'zone', (length $zsig ? $zsig : $zid), ($rp->{'id'} // ''), $at);
+			$ping{'device'} = $cid;
+			$ping{'reporter'} = $zid;
+			$ping{'reporter_name'} = $zname;
+			$ping{'self'} = 0;
+			push @pings, \%ping;
+		}
+		push @zones_out, {
+			id => $zid,
+			name => $zname,
+			signatorial => $zsig,
+			kind => ($zs->{'kind'} // 'computer'),
+			place => ($zs->{'place'} // $zrow->{'place'} // ''),
+			place_rating => ($zs->{'place_rating'} // 0),
+			online => 1,
+			local => 0,
+			devices => [ sort keys %zone_device_ids ],
+			generated_at => ($zone->{'generated_at'} // $now),
+		};
+	}
+
 	my @devices;
 	my %counts = (ultrasonic => 0, ble => 0);
 	foreach my $id (@order) {
 		my $d = $dev{$id};
 		my %seen_id;
-		$d->{'transports'} = [ grep { !$seen_id{$_->{'id'}}++ } @{$d->{'transports'}} ];
+		$d->{'transports'} = [ grep { !$seen_id{ ($_->{'from'} // 'self') . ':' . ($_->{'id'} // '') }++ } @{$d->{'transports'}} ];
 		foreach my $t (@{$d->{'transports'}}) {
 			$counts{$t->{'id'}}++ if exists $counts{$t->{'id'}};
 		}
@@ -1210,11 +1476,14 @@ sub p2p_network_map {
 	foreach my $d (@devices) {
 		foreach my $t (@{$d->{'transports'}}) {
 			push @links, {
-				from => 'self', to => $d->{'id'}, transport => $t->{'id'}, state => $t->{'state'},
+				from => ($t->{'from'} // 'self'), to => $d->{'id'}, transport => $t->{'id'}, state => $t->{'state'},
 				direct => $t->{'direct'} // 0, relayed => $t->{'relayed'} // 0,
+				quality => $t->{'quality'} // 0, place => $t->{'place'} // '',
+				reporter => $t->{'reporter'} // '',
 			};
 		}
 	}
+	push @links, @extra_links;
 
 	my $mesh_on = $args->{'ultrasonic_state'};
 	unless (defined $mesh_on && length $mesh_on) {
@@ -1227,6 +1496,22 @@ sub p2p_network_map {
 		$ble_on = (defined $enabled ? $enabled : 1) ? 'on' : 'off';
 	}
 	my $espnow_state = $args->{'espnow_state'} // 'planned';
+	my %local_seen;
+	foreach my $l (@links) {
+		$local_seen{$l->{'to'}} = 1 if ($l->{'from'} // 'self') eq 'self';
+	}
+	unshift @zones_out, {
+		id => 'self',
+		name => $self_name,
+		signatorial => $sig,
+		kind => $self_kind,
+		place => $self_place,
+		place_rating => $self_rating + 0,
+		online => 1,
+		local => 1,
+		devices => [ sort keys %local_seen ],
+		generated_at => $now,
+	};
 	@pings = sort { ($b->{'at'} // 0) <=> ($a->{'at'} // 0) } grep {
 		ref $_ eq 'HASH' && ($_->{'at'} // 0) > 0
 	} @pings;
@@ -1244,6 +1529,7 @@ sub p2p_network_map {
 		devices => \@devices,
 		links   => \@links,
 		pings   => \@pings,
+		zones   => \@zones_out,
 	};
 }
 

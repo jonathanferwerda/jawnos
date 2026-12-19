@@ -622,14 +622,23 @@ sub chirp_hello_payload {
 	my $state = $args->{'state'};
 	$state = &chirp_state_id($state) unless defined $state && $state =~ /^\d+$/;
 	$state = 0 unless defined $state;
-	return pack('n C', $roles & 0xFFFF, $state & 0xFF);
+	# The role mask uses eleven bits; the top five carry the sender's playback
+	# level (0..31, 0 = not advertised) so a listener can estimate distance from
+	# the microphone level without lengthening the frame.
+	my $volume = $args->{'volume'};
+	$volume = $args->{'volume_level'} unless defined $volume;
+	$volume = 0 unless defined $volume && $volume =~ /^\d+$/;
+	$volume = 0 if $volume < 0;
+	$volume = 31 if $volume > 31;
+	return pack('n C', ($roles & 0x7FF) | (($volume & 0x1F) << 11), $state & 0xFF);
 }
 
 sub chirp_hello_read {
 	my ($payload) = @_;
 	return undef unless defined $payload && length($payload) >= 3;
-	my ($roles, $state) = unpack('n C', substr($payload, 0, 3));
-	return { roles => $roles, state => $state };
+	my ($raw, $state) = unpack('n C', substr($payload, 0, 3));
+	my $volume = ($raw >> 11) & 0x1F;
+	return { roles => $raw & 0x7FF, state => $state, volume => $volume, volume_level => $volume };
 }
 
 sub chirp_offer_payload {
@@ -908,15 +917,15 @@ sub chirp_neighbour_from_frame {
 	return undef unless &chirp_frame_verify($args->{'key'}, $frame);
 	my $payload = $frame->{'payload'} // '';
 	my $type = $frame->{'type'} // 0;
-	my ($roles, $state, $lease_slots, $rating) = (0, 0, 0, 0);
+	my ($roles, $state, $lease_slots, $rating, $volume) = (0, 0, 0, 0, 0);
 	if ($type == ($CHIRP_TYPE{'presence'} // 0)) {
 		my $hello = &chirp_presence_hello($payload);
-		($roles, $state) = @{$hello}{qw(roles state)} if $hello;
+		($roles, $state, $volume) = @{$hello}{qw(roles state volume)} if $hello;
 		$rating = &chirp_presence_rating($payload);
 	}
 	elsif ($type == ($CHIRP_TYPE{'hello'} // 0)) {
 		my $hello = &chirp_hello_read($payload);
-		($roles, $state) = @{$hello}{qw(roles state)} if $hello;
+		($roles, $state, $volume) = @{$hello}{qw(roles state volume)} if $hello;
 	}
 	elsif ($type == ($CHIRP_TYPE{'offer'} // 0)) {
 		my $offer = &chirp_offer_read($payload);
@@ -945,6 +954,9 @@ sub chirp_neighbour_from_frame {
 		direct_until => $relayed ? 0 : $now_ms + $lease_ms,
 		relayed      => $relayed,
 		quality      => $args->{'quality'} // 0,
+		volume       => $volume + 0,
+		level_peak   => ($args->{'level_peak'} // 0) + 0,
+		level_rms    => ($args->{'level_rms'} // 0) + 0,
 	};
 }
 

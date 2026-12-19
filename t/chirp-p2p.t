@@ -45,6 +45,7 @@ my $map = subs::p2p_network_map({
 			state => subs::chirp_state_id('has_homebase'), slot => 42,
 			heard_at => $now - 1000, until => $now + 14_000, direct_until => $now + 14_000,
 			relayed => 0, quality => 6.5, rating => 1, place => 'private',
+			volume => 20, level_peak => 18000, level_rms => 5000,
 		},
 		{
 			origin => $relayed_origin, roles => subs::chirp_role_mask('relay'), state => 0,
@@ -83,6 +84,10 @@ ok($phone_ultra, 'the phone has an ultrasonic link');
 is($phone_ultra->{'state'}, 'near', 'a direct presence frame is near');
 is($phone_ultra->{'direct'}, 1, 'and marked direct');
 is($phone_ultra->{'place'}, 'private', 'the link carries the peer place type');
+is($phone_ultra->{'volume'}, 20, 'the link carries the sender playback level');
+is($phone_ultra->{'level_peak'}, 18000, 'and the received level');
+cmp_ok($phone_ultra->{'distance_m'}, '>', 0, 'and a distance estimate in metres');
+cmp_ok($phone_ultra->{'distance_m'}, '<', 5, 'that stays in the room range');
 is_deeply($phone_ultra->{'role_names'}, [qw(homebase ivr phone)], 'the link carries the peer roles');
 my ($phone_ble) = grep { $_->{'id'} eq 'ble' } @{ $phone->{'transports'} };
 ok($phone_ble, 'a BLE sighting on the phone\'s hostname joins the phone');
@@ -117,6 +122,8 @@ is($phone_ping->{'state'}, 'near', 'and its near state');
 is($phone_ping->{'place'}, 'private', 'and the place type it lent');
 is_deeply($phone_ping->{'roles'}, [qw(homebase ivr phone)], 'and the roles it offered');
 is($phone_ping->{'quality'}, 6.5, 'and the signal quality');
+is($phone_ping->{'volume'}, 20, 'and the sender volume level');
+cmp_ok($phone_ping->{'distance_m'}, '>', 0, 'and the distance estimate');
 my ($relayed_ping) = grep { $_->{'device'} eq $relayed_id } @pings;
 ok($relayed_ping, 'the relayed hearing is a ping');
 is($relayed_ping->{'state'}, 'relayed', 'marked relayed');
@@ -126,6 +133,7 @@ is($ble_ping->{'device'}, "machine:$phone_sig", 'and joins the device it belongs
 is($pings[0]->{'at'} >= $pings[-1]->{'at'}, 1, 'the newest ping comes first');
 
 ok(subs::provides('p2p_network_map'), 'the P2P map helper is in the domain loader');
+ok(subs::provides('p2p_network_zones'), 'the remote zone reader is in the domain loader');
 ok(subs::provides('chirp_place_type'), 'the place-type helper is in the domain loader');
 
 my $routes = read_file("$root/lib/JawnOS/Routes/manager_misc2.pm");
@@ -133,7 +141,9 @@ like($routes, qr/\[\s*7847\s*,\s*'get'\s*,\s*'\/manager\/network\/p2p'\s*,\s*'ac
 	'the P2P route is registered');
 my $controller = read_file("$root/lib/JawnOS/Controller/manager_misc2.pm");
 like($controller, qr/^sub action_7847\b/m, 'the P2P action exists');
-like($controller, qr/p2p_network_map\(\)/, 'and calls the P2P map helper');
+like($controller, qr/p2p_network_map\(\{\s*zones\s*=>/, 'and calls the P2P map helper with remote zones');
+like($controller, qr/p2p_network_zones/, 'the P2P tab reads the other machines');
+like($controller, qr/health_allowed/, 'and the route is gated like the other peer rails');
 my $template = read_file("$root/templates/apps/network.html.ep");
 like($template, qr/id="network_tab_p2p"[^>]*data-network-tab="p2p"/, 'the P2P tab exists');
 like($template, qr/id="network_panel_p2p"[^>]*data-network-panel="p2p"/, 'and its panel');
@@ -143,6 +153,7 @@ like($template, qr/id="network_p2p_devices"/, 'the device list exists');
 like($template, qr/id="network_p2p_pings"/, 'the recent pings list exists');
 like($template, qr/\@keyframes network_p2p_blip/, 'the map has a blip animation');
 like($template, qr/\@keyframes network_p2p_callout/, 'and a callout fade');
+like($template, qr/other house machines/, 'the note names the other machines\' readings');
 like(read_file("$root/public/js/manager/network.js"), qr/03_p2p\.js/, 'the Network index names the P2P part');
 my $tabs = read_file("$root/public/js/manager/network/02_tabs_bluetooth_remote.js");
 like($tabs, qr/tab === 'p2p'/, 'the P2P tab is a valid Network tab');
@@ -154,11 +165,15 @@ like($p2p_js, qr/espnow/, 'and names the planned ESP-NOW transport');
 like($p2p_js, qr/function networkP2PBlip/, 'it blips new ping events on the map');
 like($p2p_js, qr/function networkP2PProcessPings/, 'and remembers what it has already shown');
 like($p2p_js, qr/network_p2p_callout/, 'and names the blip in a callout');
+like($p2p_js, qr/link\.from \|\| 'self'/, 'and draws links from the machine that reported them');
+like($p2p_js, qr/networkT\('via \{0\}'/, 'naming the reporting zone in callouts and pills');
+like($p2p_js, qr/networkT\('~\{0\} m'/, 'showing the distance estimate in metres');
 like($p2p_js, qr/\}, 2500\);/, 'the map polls every few seconds while it is open');
 my $help = read_file("$root/perl/help/topics_web.pl");
 like($help, qr/five tabs: Network, P2P, Bluetooth/, 'the Help topic names the P2P tab');
 like($help, qr/P2P is the peer mesh map/, 'and explains the map');
 like($help, qr/Recent pings/, 'and the live ping list');
+like($help, qr/other house machines/, 'and the help names the other machines\' readings');
 
 # --- outgoing beacon blips and the deck on the console ----------------------
 my $deck_id = 'deck:13495436';
@@ -216,5 +231,118 @@ ok($deck_sent, 'the deck outgoing frame is a sent ping on the deck node');
 is($deck_sent->{'name'}, 'T-Deck', 'named for the callout');
 ok(scalar(grep { $_->{'to'} eq $deck_id && $_->{'transport'} eq 'ultrasonic' } @{ $sent_map->{'links'} }),
 	'the deck has a link from the centre');
+
+# --- a roster can be a blessed collection, and other machines' zones merge --
+{
+	my $blessed = bless [
+		{ signatorial => 'watch-sig', hostname => 'Watchbox', device => 'watch', connection => 'active' },
+	], 'FakeMachineRows';
+	my $bmap = subs::p2p_network_map({
+		now_ms => $now,
+		signatorial => $self_sig,
+		self_name => 'Laptop',
+		self_kind => 'computer',
+		place_rating => 1,
+		machines => $blessed,
+		chirp => [],
+		ble => [],
+		decks => [],
+		sent => [],
+	});
+	my %bd = map { $_->{'id'} => $_ } @{ $bmap->{'devices'} };
+	ok($bd{'machine:watch-sig'}, 'a blessed roster collection still lists its machines');
+	is($bd{'machine:watch-sig'}{'name'}, 'Watchbox', 'with the machine name, not a raw origin');
+}
+
+my $watch_id = 'ble:AA:BB:CC:DD:EE:99';
+my $phone_zone = {
+	ok => 1, generated_at => $now,
+	self => { name => 'Phone', signatorial => $phone_sig, kind => 'mobile', place => 'private', place_rating => 1, online => 1 },
+	devices => [
+		{ id => $watch_id, name => 'Watch', kind => 'watch', online => 1,
+		  transports => [ { id => 'ble', state => 'seen', address => 'AA:BB:CC:DD:EE:99', seen_at => $now - 400 } ] },
+	],
+	links => [],
+	pings => [
+		{ id => 'ble:watch:1', transport => 'ble', device => $watch_id, name => 'Watch',
+		  at => $now - 400, state => 'seen', address => 'AA:BB:CC:DD:EE:99', place => '' },
+	],
+};
+my $table_zone = {
+	ok => 1, generated_at => $now,
+	self => { name => 'Table', signatorial => 'table-sig', kind => 'computer', place => 'public', place_rating => 2, online => 1 },
+	devices => [
+		{ id => $deck_id, name => 'T-Deck', kind => 'teletype', online => 1,
+		  transports => [ { id => 'ultrasonic', state => 'near', direct => 1, relayed => 0, quality => 4,
+		                    roles => subs::chirp_role_mask('controller'), role_names => ['controller'], place => 'private' } ] },
+	],
+	links => [],
+	pings => [
+		{ id => 'ultra:deck:1', transport => 'ultrasonic', device => $deck_id, name => 'T-Deck',
+		  at => $now - 300, state => 'near', place => 'public', quality => 4, slot => 55 },
+	],
+};
+my $zmap = subs::p2p_network_map({
+	now_ms => $now,
+	signatorial => $self_sig,
+	self_name => 'Laptop',
+	self_kind => 'computer',
+	place_rating => 1,
+	machines => [
+		{ signatorial => $self_sig, hostname => 'Laptop', device => 'computer', connection => 'active' },
+		{ signatorial => $phone_sig, hostname => 'Phone', device => 'mobile', connection => 'active' },
+		{ signatorial => 'table-sig', hostname => 'Table', device => 'computer', connection => 'active' },
+	],
+	chirp => [], ble => [], decks => [], sent => [],
+	zones => [ $phone_zone, $table_zone ],
+});
+my %zd = map { $_->{'id'} => $_ } @{ $zmap->{'devices'} };
+ok($zd{$watch_id}, 'a device another machine sees appears even when this one cannot hear it');
+is($zd{$watch_id}{'name'}, 'Watch', 'with the name that machine gave it');
+my @zlinks = @{ $zmap->{'links'} };
+ok(scalar(grep { $_->{'from'} eq "machine:$phone_sig" && $_->{'to'} eq $watch_id && $_->{'transport'} eq 'ble' } @zlinks),
+	'the watch is linked from the phone zone');
+ok(scalar(grep { $_->{'from'} eq 'machine:table-sig' && $_->{'to'} eq $deck_id && $_->{'transport'} eq 'ultrasonic' } @zlinks),
+	'the deck is linked from the table zone');
+my @zones = @{ $zmap->{'zones'} || [] };
+is(scalar @zones, 3, 'the map carries this machine and both remote zones');
+my ($self_zone) = grep { $_->{'id'} eq 'self' } @zones;
+ok($self_zone && $self_zone->{'local'}, 'the local zone is marked local');
+my ($pzone) = grep { $_->{'id'} eq "machine:$phone_sig" } @zones;
+ok($pzone, 'the phone zone names the roster machine');
+is($pzone->{'name'}, 'Phone', 'with the phone name');
+ok(scalar(grep { $_ eq $watch_id } @{ $pzone->{'devices'} }), 'and carries the watch it reported');
+my ($tzone) = grep { $_->{'id'} eq 'machine:table-sig' } @zones;
+ok($tzone && scalar(grep { $_ eq $deck_id } @{ $tzone->{'devices'} }), 'the table zone carries the deck it reported');
+my ($watch_ping) = grep { ($_->{'device'} // '') eq $watch_id } @{ $zmap->{'pings'} };
+ok($watch_ping, 'a ping from another machine is merged');
+is($watch_ping->{'reporter'}, "machine:$phone_sig", 'and names the reporting zone');
+is($watch_ping->{'reporter_name'}, 'Phone', 'and its display name');
+like($watch_ping->{'id'}, qr/^zone:/, 'with an id that cannot collide with a local ping');
+my ($watch_transport) = grep { ($_->{'id'} // '') eq 'ble' && ($_->{'from'} // '') eq "machine:$phone_sig" }
+	@{ $zd{$watch_id}{'transports'} || [] };
+ok($watch_transport, 'the remote transport is kept with its reporting machine');
+is($watch_transport->{'reporter'}, 'Phone', 'and names that machine');
+
+my @zone_calls;
+my $zone_list = subs::p2p_network_zones({
+	now_ms => $now,
+	signatorial => $self_sig,
+	machines => [
+		{ signatorial => $self_sig, hostname => 'Laptop', connection => 'active', manager => 'https://laptop/manager' },
+		{ signatorial => $phone_sig, hostname => 'Phone', connection => 'active', manager => 'https://phone/manager' },
+		{ signatorial => 'table-sig', hostname => 'Table', connection => 'active', manager => 'https://table/manager' },
+		{ signatorial => 'down-sig', hostname => 'Down', connection => 'active', manager => 'https://down/manager' },
+	],
+	fetch => sub {
+		my ($rm) = @_;
+		push @zone_calls, $rm->{'signatorial'};
+		return $rm->{'signatorial'} eq $phone_sig ? $phone_zone
+			: ($rm->{'signatorial'} eq 'table-sig' ? $table_zone : undef);
+	},
+});
+is(scalar @{$zone_list}, 2, 'the zone reader keeps the machines that answered');
+is_deeply(\@zone_calls, [ $phone_sig, 'table-sig', 'down-sig' ], 'and asks each other machine once, never itself');
+is($zone_list->[0]->{'self'}{'name'}, 'Phone', 'returning the peer map it read');
 
 done_testing();

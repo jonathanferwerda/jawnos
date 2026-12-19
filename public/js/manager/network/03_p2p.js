@@ -80,7 +80,12 @@ function networkP2PMapSignature(data, devices, links) {
 	}
 	for (var k = 0; k < links.length; k++) {
 		var l = links[k] || {};
-		parts.push('l', l.to || '', l.transport || '', l.state || '', l.relayed ? 1 : 0);
+		parts.push('l', l.from || 'self', l.to || '', l.transport || '', l.state || '', l.relayed ? 1 : 0);
+	}
+	var zones = data.zones || [];
+	for (var z = 0; z < zones.length; z++) {
+		var zone = zones[z] || {};
+		parts.push('z', zone.id || '', zone.name || '', zone.online ? 1 : 0);
 	}
 	return parts.join('|');
 }
@@ -120,7 +125,9 @@ function networkP2PRenderMap(map, data, devices, links) {
 		var link = links[j] || {};
 		var p = pos[link.to];
 		if (!p) { continue; }
-		var line = networkP2PSvgEl('line', { x1: cx, y1: cy, x2: p.x, y2: p.y });
+		var from_id = link.from || 'self';
+		var fp = pos[from_id] || pos['self'] || { x: cx, y: cy };
+		var line = networkP2PSvgEl('line', { x1: fp.x, y1: fp.y, x2: p.x, y2: p.y });
 		var colour = '#8a8a8a', width = 2, dash = '';
 		if (link.transport === 'ultrasonic') {
 			if (link.state === 'sent') { colour = '#7c3aed'; dash = '3 3'; }
@@ -180,7 +187,9 @@ function networkP2PRenderMap(map, data, devices, links) {
 function networkP2PCallout(svg, pos, ping, W, H) {
 	var text = (ping.name || networkT('Device')) + ' \u00b7 '
 		+ networkP2PTransportLabel(ping.transport) + ' ' + networkP2PStateLabel(ping.state)
-		+ (ping.place ? ' \u00b7 ' + networkP2PPlaceLabel(ping.place) : '');
+		+ (ping.place ? ' \u00b7 ' + networkP2PPlaceLabel(ping.place) : '')
+		+ (Number(ping.distance_m) > 0 ? ' \u00b7 ' + networkT('~{0} m', Number(ping.distance_m).toFixed(1)) : '')
+		+ (ping.reporter_name ? ' \u00b7 ' + networkT('via {0}', ping.reporter_name) : '');
 	var width = Math.min(260, Math.max(96, Math.round(text.length * 6.2 + 16)));
 	var bx = pos.x + 20;
 	if (bx + width > W - 8) { bx = pos.x - width - 20; }
@@ -254,10 +263,14 @@ function networkP2PRenderPingList(box, data) {
 		row.append($('<span>').addClass('network_pill').text(
 			networkP2PTransportLabel(ping.transport) + ': ' + networkP2PStateLabel(ping.state)));
 		if (ping.place) { row.append($('<span>').addClass('network_pill').text(networkP2PPlaceLabel(ping.place))); }
+		if (ping.reporter_name) { row.append($('<span>').addClass('network_pill').text(networkT('via {0}', ping.reporter_name))); }
 		if (ping.relayed) { row.append($('<span>').addClass('network_pill').text(networkT('Relayed'))); }
 		else if (ping.transport === 'ultrasonic' && ping.state !== 'sent') { row.append($('<span>').addClass('network_pill network_up').text(networkT('Direct'))); }
 		if (Number(ping.quality) > 0) {
 			row.append($('<span>').addClass('network_status').text(networkT('quality {0}', Number(ping.quality).toFixed(1))));
+		}
+		if (Number(ping.distance_m) > 0) {
+			row.append($('<span>').addClass('network_status').text(networkT('~{0} m', Number(ping.distance_m).toFixed(1))));
 		}
 		var roles = ping.roles || [];
 		if (roles.length) { row.append($('<span>').addClass('network_status').text(roles.join(', '))); }
@@ -282,8 +295,12 @@ function networkP2PRenderDevices(list, devices) {
 		var roles = [];
 		$.each(d.transports || [], function (j, t) {
 			t = t || {};
-			row.append($('<span>').addClass('network_pill')
-				.text(networkP2PTransportLabel(t.id) + ': ' + networkP2PStateLabel(t.state)));
+			var label = networkP2PTransportLabel(t.id) + ': ' + networkP2PStateLabel(t.state);
+			if (t.from && t.from !== 'self' && t.reporter) { label += ' ' + networkT('via {0}', t.reporter); }
+			row.append($('<span>').addClass('network_pill').text(label));
+			if (Number(t.distance_m) > 0) {
+				row.append($('<span>').addClass('network_status').text(networkT('~{0} m', Number(t.distance_m).toFixed(1))));
+			}
 			$.each(t.role_names || [], function (k, role) {
 				if (role && roles.indexOf(role) < 0) { roles.push(role); }
 			});
@@ -316,6 +333,12 @@ function networkRenderP2P(data) {
 	if (self.place) {
 		legend.append($('<span>').addClass('network_p2p_legend_item')
 			.text(networkT('Place') + ': ' + networkP2PPlaceLabel(self.place)));
+	}
+	var zones = data.zones || [];
+	if (zones.length) {
+		legend.append($('<span>').addClass('network_p2p_legend_item')
+			.attr('data-state', 'on')
+			.text(networkT('Zones') + ': ' + zones.length));
 	}
 	$.each(data.transports || [], function (i, t) {
 		t = t || {};

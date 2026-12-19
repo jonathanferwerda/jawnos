@@ -66,6 +66,7 @@ ok($scanned->{'ok'}, 'the scan finds a burst that starts a few milliseconds late
 is($scanned->{'bytes'}, $bytes, 'the scan returns the frame');
 cmp_ok(abs($scanned->{'offset_ms'} - 3), '<=', 2, 'the scan lands within two milliseconds of the burst');
 cmp_ok($scanned->{'quality'}, '>', 1, 'a decoded frame carries the quality of its best symbol');
+cmp_ok($scanned->{'level_peak'}, '>', 0, 'a decoded frame carries the received peak level');
 my $nothing = subs::chirp_transport_scan("\0\0" x 40000, $bench, { to_ms => 100 });
 ok(!$nothing->{'ok'}, 'the scan reports nothing in silence');
 

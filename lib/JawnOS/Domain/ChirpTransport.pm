@@ -300,6 +300,29 @@ sub _chirp_transport_frame_quality {
 	return defined $worst ? $worst : 0;
 }
 
+# Peak and RMS of the frame's own samples, used with the sender's advertised
+# playback level to estimate how far the speaker is from this microphone.
+sub _chirp_transport_level {
+	my ($pcm, $profile, $offset, $symbols) = @_;
+	return { peak => 0, rms => 0 } unless defined $pcm && ref $profile eq 'HASH' && $symbols;
+	my $rate = $profile->{'rate'} + 0;
+	my $stride = int($rate * (($profile->{'symbol_ms'} + $profile->{'gap_ms'}) / 1000));
+	my $bytes = int($symbols) * $stride * 2;
+	my $start = int($offset) * 2;
+	return { peak => 0, rms => 0 } if $bytes <= 0 || $start < 0 || $start >= length($pcm);
+	my @samples = unpack('s<*', substr($pcm, $start, $bytes));
+	my ($peak, $sum) = (0, 0);
+	foreach my $sample (@samples) {
+		my $abs = $sample < 0 ? -$sample : $sample;
+		$peak = $abs if $abs > $peak;
+		$sum += $sample * $sample;
+	}
+	return {
+		peak => $peak,
+		rms  => scalar(@samples) ? int(sqrt($sum / scalar(@samples)) + 0.5) : 0,
+	};
+}
+
 sub chirp_transport_scan {
 	my ($pcm, $profile, $args) = @_;
 	$profile ||= &chirp_transport_profile('ultrasonic');
@@ -387,8 +410,11 @@ sub chirp_transport_scan {
 		{ start => $pick->[1], search_ms => $decode_search });
 	return { ok => 0, error => 'not found' } unless $decoded->{'ok'};
 	my $quality = &_chirp_transport_frame_quality($pcm, $profile, $pick->[1], $decoded->{'length'});
+	my $level = &_chirp_transport_level($pcm, $profile, $pick->[1], $decoded->{'symbols'});
 	$decoded->{'offset_ms'} = $pick->[0];
 	$decoded->{'quality'} = $quality;
+	$decoded->{'level_peak'} = $level->{'peak'};
+	$decoded->{'level_rms'} = $level->{'rms'};
 	return $decoded;
 }
 

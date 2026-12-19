@@ -75,6 +75,7 @@ our $CHIRP_SEQ = 0;
 our %chirp_logged;
 our %chirp_announced;
 our $chirp_key_cache;
+our $chirp_volume_memo;
 
 sub chirp_next_seq {
 	$CHIRP_SEQ = ($CHIRP_SEQ + 1) & 0xFFFF;
@@ -444,6 +445,8 @@ sub chirp_deck_send {
 	my $hello = &chirp_hello_payload({
 		roles => $roles,
 		state => $args->{'state'} // &chirp_state_id('has_homebase'),
+		volume => (defined $args->{'volume'} ? $args->{'volume'}
+			: (eval { &chirp_output_volume_level() } // 0)),
 	});
 	my $payload = &chirp_presence_payload($rating, $rating == 2 ? 0 : 200, $hello);
 	my $frame = &chirp_frame_new({
@@ -486,6 +489,45 @@ sub chirp_deck_send {
 		ok => 1, slot => $slot, seq => $frame->{'seq'}, origin => $origin,
 		device => 'deck:' . $deck->{'chip_id'}, symbols => scalar(@symbols),
 	};
+}
+
+# The speaker level the next frame should advertise: 0..31, 0 when unknown.
+# The desktop reads its default sink through the platform audio layer; Android
+# asks its media stream, cached for thirty seconds because the query forks cmd.
+sub chirp_output_volume_level {
+	my ($args) = @_;
+	$args ||= {};
+	my $now = time();
+	return $chirp_volume_memo->{'level'}
+		if $chirp_volume_memo && ($now - ($chirp_volume_memo->{'at'} // 0)) < 30
+		&& !$args->{'fresh'};
+	my $pct;
+	my $tools = eval { &chirp_audio_tools() } || {};
+	if (($tools->{'play'} // '') eq 'android') {
+		my $cmd = '/system/bin/cmd';
+		if (-x $cmd) {
+			my $fh;
+			if (open($fh, '-|', $cmd, 'media_session', 'volume', '--stream', '3', '--get')) {
+				local $/;
+				my $out = <$fh> // '';
+				close $fh;
+				if ($out =~ /volume is (\d+) in range \[0\.\.(\d+)\]/) {
+					my ($v, $max) = ($1 + 0, $2 + 0);
+					$pct = $max > 0 ? int($v * 100 / $max + 0.5) : undef;
+				}
+			}
+		}
+	}
+	else {
+		require JawnOS::Platform::Audio;
+		$pct = eval { JawnOS::Platform::Audio::get_volume('output') };
+	}
+	return 0 unless defined $pct && $pct =~ /^\d+$/;
+	my $level = int($pct * 31 / 100 + 0.5);
+	$level = 0 if $level < 0;
+	$level = 31 if $level > 31;
+	$chirp_volume_memo = { at => $now, level => $level };
+	return $level;
 }
 
 # The argv for one capture or one playback. Kept separate from the fork so a test
@@ -703,10 +745,12 @@ sub chirp_listen_bytes {
 	# Any delivered frame is a neighbour: the place lease is about privacy, the
 	# neighbour row is about who is here and what they offer.
 	my $neighbour = &chirp_neighbour_from_frame($frame, {
-		key     => $router->{'key'},
-		now_ms  => $now_ms,
-		quality => $args->{'quality'},
-		name    => $args->{'name'},
+		key        => $router->{'key'},
+		now_ms     => $now_ms,
+		quality    => $args->{'quality'},
+		level_peak => $args->{'level_peak'},
+		level_rms  => $args->{'level_rms'},
+		name       => $args->{'name'},
 	});
 	if ($neighbour) {
 		$routed->{'neighbour'} = $neighbour;
@@ -785,7 +829,10 @@ sub chirp_send_payload {
 	my $roles = $args->{'roles'};
 	$roles = &chirp_roles_this_machine() unless defined $roles && $roles =~ /^\d+$/;
 	my $state = $args->{'state'} // 0;
-	my $hello = &chirp_hello_payload({ roles => $roles, state => $state });
+	my $hello = &chirp_hello_payload({
+		roles => $roles, state => $state,
+		volume => ($args->{'volume'} // $args->{'volume_level'} // 0),
+	});
 	return &chirp_presence_payload($rating, $rating == 2 ? 0 : 200, $hello);
 }
 
@@ -800,7 +847,11 @@ sub chirp_presence_send {
 	my $origin = $args->{'origin'};
 	$origin = &chirp_short_id(&signatorial_designer()) unless defined $origin && $origin =~ /^\d+$/;
 	my $payload = $args->{'payload'};
-	$payload = &chirp_send_payload($args->{'rating'}, $args) unless defined $payload;
+	unless (defined $payload) {
+		my $volume = defined $args->{'volume'} ? $args->{'volume'}
+			: (eval { &chirp_output_volume_level() } // 0);
+		$payload = &chirp_send_payload($args->{'rating'}, { %{$args}, volume => $volume });
+	}
 	my $frame = &chirp_frame_new({
 		key         => $key,
 		flags       => &chirp_flag_mask('relay'),
@@ -935,6 +986,8 @@ sub chirp_capture_slot {
 			clock_path       => $args->{'clock_path'},
 			neighbour_path   => $args->{'neighbour_path'},
 			quality          => $scan->{'quality'},
+			level_peak       => $scan->{'level_peak'} // 0,
+			level_rms        => $scan->{'level_rms'} // 0,
 		});
 		last if $routed->{'ok'};
 		$from = $scan->{'offset_ms'} + $CHIRP_SCAN_STEP_MS;

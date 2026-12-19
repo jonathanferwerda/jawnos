@@ -250,7 +250,9 @@ sub action_7846 {
 # GET /manager/network/p2p
 sub action_7847 {
 	my $c = shift;
-	my $map = eval { &subs::p2p_network_map() };
+	unless (&health_allowed($c)) { $c->rendered(403); return; }
+	my $zones = $c->param('local') ? [] : (eval { &subs::p2p_network_zones() } || []);
+	my $map = eval { &subs::p2p_network_map({ zones => $zones }) };
 	$map = { ok => 0, error => 'The P2P map could not be read.' } unless ref $map eq 'HASH';
 	$c->render(json => $map);
 }
