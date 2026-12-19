@@ -253,8 +253,12 @@ class EndpointTests(unittest.TestCase):
 
         self.daemon.gate = Gate()
         self.daemon.floor = 10.0
+        self.daemon.settings["duck"] = 0
+        self.daemon.settings["notify"] = 0
         frame = struct.pack("<160h", *([0] * 160))
-        self.daemon._on_frame(frame)
+        with mock.patch.object(self.daemon, "_request_speech_mute") as muted:
+            self.daemon._on_frame(frame)
+            muted.assert_called_once()
         self.assertIsNotNone(self.daemon.capture)
 
     def test_a_new_capture_clears_the_rolling_read(self):
@@ -345,7 +349,9 @@ class EndpointTests(unittest.TestCase):
         cancel = threading.Event()
         self.daemon.speak_cancel = cancel
         frame = struct.pack("<160h", *([0] * 160))
-        self.daemon._on_frame(frame)
+        with mock.patch.object(self.daemon, "_request_speech_mute") as muted:
+            self.daemon._on_frame(frame)
+            muted.assert_called_once()
         self.assertIsNotNone(self.daemon.capture)
         self.assertFalse(self.daemon.busy)
         self.assertFalse(self.daemon.speaking)
@@ -385,6 +391,32 @@ class EndpointTests(unittest.TestCase):
         self.daemon.speech_kinds = dict(voice.SPEECH_DEFAULT_KINDS)
         say = self._turn_with_kind("answer", "It is sunny.")
         say.assert_called_once_with("It is sunny.", 0)
+
+    def test_mute_cancels_the_current_speaker_without_dropping_the_turn(self):
+        cancel = threading.Event()
+        self.daemon.speaking = True
+        self.daemon.speak_cancel = cancel
+        self.daemon.turn_seq = 7
+        with mock.patch.object(self.daemon, "_publish") as published:
+            self.daemon._mute_speech()
+            published.assert_called()
+        self.assertTrue(cancel.is_set())
+        self.assertFalse(self.daemon.speaking)
+        self.assertIsNone(self.daemon.speak_cancel)
+        self.assertEqual(self.daemon.turn_seq, 7)
+
+    def test_the_mute_token_stops_the_desktop_speaker(self):
+        os.makedirs(os.path.dirname(voice.mute_path()), exist_ok=True)
+        with open(voice.mute_path(), "w", encoding="utf-8") as fh:
+            fh.write("token-new\n")
+        self.daemon.mute_token = "token-old"
+        with mock.patch.object(self.daemon, "_mute_speech") as muted:
+            self.daemon._poll_mute_signal()
+            muted.assert_called_once()
+        self.assertEqual(self.daemon.mute_token, "token-new")
+        with mock.patch.object(self.daemon, "_mute_speech") as muted:
+            self.daemon._poll_mute_signal()
+            muted.assert_not_called()
 
     def test_the_response_type_table_is_read_from_the_server(self):
         class Client:

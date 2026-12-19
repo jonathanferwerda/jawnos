@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-19
 
+- v0.1.6516 - voice: mute a speaking reply and interrupt on wake word
 - v0.1.6515 - chirp: retry a transient Android am broadcast failure
 - v0.1.6514 - chirp: stop settling after two peers and accept weaker room preambles
 - v0.1.6513 - chirp: hold a neighbour row for 25 seconds and settle the phone across all phases

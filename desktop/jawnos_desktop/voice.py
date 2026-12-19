@@ -115,6 +115,19 @@ def duck_state_path():
     return os.path.join(core_paths.state_dir(), "voice-duck.json")
 
 
+def mute_path():
+    """The token file the manager writes to mute the reply now speaking."""
+    return os.path.join(core_paths.state_dir(), "voice-mute")
+
+
+def read_mute_token():
+    try:
+        with open(mute_path(), "r", encoding="utf-8") as fh:
+            return fh.read().strip()
+    except OSError:
+        return ""
+
+
 _STATE_LOCK = threading.Lock()
 
 
@@ -1029,6 +1042,9 @@ class Daemon:
         self.turn_seq = 0
         self.speak_cancel = None
         self.speech_kinds = dict(SPEECH_DEFAULT_KINDS)
+        self.mute_token = read_mute_token()
+        self.mute_checked = 0.0
+        self.mute_client = None
         self.follow_until = 0.0
         self.follow_not_before = 0.0
         self.conversation = "help"
@@ -1280,6 +1296,9 @@ class Daemon:
                 self.log.warning("the wake gate stopped; restarting it")
                 return
             now = time.monotonic()
+            if now - self.mute_checked >= 0.2:
+                self.mute_checked = now
+                self._poll_mute_signal()
             if now - self.state_at >= 5.0:
                 self.state_at = now
                 self._publish()
@@ -1336,7 +1355,9 @@ class Daemon:
                 if self.capture is None:
                     # A fresh wake word supersedes a turn still thinking or a
                     # reply already playing: stop it and listen for the new
-                    # command at once.
+                    # command at once. The mute request also stops a reply the
+                    # server or the page is speaking.
+                    self._request_speech_mute()
                     if self.busy or self.speaking:
                         self._interrupt_turn()
                     self._start_capture("wake")
@@ -1597,6 +1618,39 @@ class Daemon:
 
     def _speech_allowed(self, kind):
         return speech_kind_allowed(getattr(self, "speech_kinds", None), kind)
+
+    def _mute_client(self):
+        if self.mute_client is None:
+            self.mute_client = usage.ManagerClient(logger=self.log)
+        return self.mute_client
+
+    def _request_speech_mute(self):
+        """Ask the manager to stop the reply speaking now (server or page)."""
+        def work():
+            try:
+                self._mute_client().post_form("/manager/say/mute", {}, timeout=5)
+            except Exception as exc:
+                self.log.debug("mute request failed: %s", exc)
+        threading.Thread(target=work, daemon=True).start()
+
+    def _poll_mute_signal(self):
+        token = read_mute_token()
+        if not token or token == self.mute_token:
+            return
+        self.mute_token = token
+        self._mute_speech()
+
+    def _mute_speech(self):
+        """Stop the reply playing now without cancelling the turn itself."""
+        with self._lock:
+            cancel, self.speak_cancel = self.speak_cancel, None
+            was = self.speaking
+            if cancel is not None:
+                cancel.set()
+            self.speaking = False
+        if cancel is not None or was:
+            self.log.info("reply muted")
+            self._publish()
 
     def _turn(self, pcm, seq=None):
         if seq is None:

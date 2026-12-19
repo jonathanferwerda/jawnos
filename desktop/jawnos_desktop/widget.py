@@ -121,11 +121,14 @@ _CSS = """
 window { background-color: transparent; }
 #jawn_portrait { padding: 3px; border-radius: 52px; border: 3px solid transparent; }
 #jawn_bubble_text { color: #e9e6dc; font-size: 13px; }
-#jawn_bubble_open, #jawn_bubble_close {
+#jawn_bubble_open, #jawn_bubble_close, #jawn_bubble_mute {
     min-width: 22px; min-height: 22px; padding: 0;
     border-radius: 7px; border: 1px solid #3a3f47;
     background-color: #272a30; background-image: none; box-shadow: none;
     color: #e9e6dc; font-size: 14px;
+}
+#jawn_bubble_mute {
+    padding: 0 5px; font-size: 11px;
 }
 #jawn_bubble_input {
     background-color: #272a30; background-image: none; color: #e9e6dc;
@@ -908,12 +911,19 @@ class FloatingJawn:
         self.bubble_open.set_size_request(24, 24)
         self.bubble_open.set_tooltip_text("Open the Guide chat")
         self.bubble_open.connect("clicked", self._bubble_open)
+        self.bubble_mute = Gtk.Button(label="Mute")
+        self.bubble_mute.set_name("jawn_bubble_mute")
+        self.bubble_mute.set_relief(Gtk.ReliefStyle.NONE)
+        self.bubble_mute.set_size_request(24, 24)
+        self.bubble_mute.set_tooltip_text("Mute the reply that is speaking")
+        self.bubble_mute.connect("clicked", self._bubble_mute)
         self.bubble_close = Gtk.Button(label="\u00d7")
         self.bubble_close.set_name("jawn_bubble_close")
         self.bubble_close.set_relief(Gtk.ReliefStyle.NONE)
         self.bubble_close.set_size_request(24, 24)
         self.bubble_close.connect("clicked", self._bubble_close)
         self.bubble_top.pack_start(self.bubble_open, False, False, 0)
+        self.bubble_top.pack_start(self.bubble_mute, False, False, 0)
         self.bubble_top.pack_start(self.bubble_close, False, False, 0)
         content.pack_start(self.bubble_top, False, False, 0)
 
@@ -3049,6 +3059,7 @@ class FloatingJawn:
         """Show the same controls the WebUI bubble shows in this mode."""
         self.bubble_top.show()
         self.bubble_open.show()
+        self.bubble_mute.show()
         self.bubble_close.show()
         self.bubble_ask.show()
         # Verdicts (More/Less and thumbs) ride only a live unsolicited line
@@ -3322,6 +3333,16 @@ class FloatingJawn:
         """The open icon hands off to the Guide chat, like the WebUI's ⤢."""
         self._hide_bubble()
         self._open_chat()
+
+    def _bubble_mute(self, *_args):
+        """Mute the reply speaking now, through the manager's mute route."""
+        def work():
+            try:
+                self.client.post_form("/manager/say/mute", {}, timeout=5)
+            except Exception as exc:
+                self.log.warning("mute request failed: %s", exc)
+        threading.Thread(target=work, daemon=True).start()
+        self._set_speaking(False)
 
     def _bubble_close(self, *_args):
         """The cross stops a listening turn, else just puts the bubble away."""

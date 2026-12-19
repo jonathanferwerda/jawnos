@@ -61,11 +61,13 @@ function jawnVoiceCardShow(data) {
 	if (!card.length) {
 		card = $('<div id="jawn_voice_card" class="jawn_voice_card"></div>');
 		card.append($('<div class="jawn_voice_card_head"></div>')
+			.append($('<button class="jawn_voice_card_mute" hint="Mute the reply that is speaking" aria-label="Mute"></button>').attr('aria-label', jawnosT('Mute')).text(jawnosT('Mute')))
 			.append($('<button class="jawn_voice_card_close" hint="Hide" aria-label="Close"></button>').attr('aria-label', jawnosT('Close')).text(jawnosT('Hide'))));
 		card.append($('<div class="jawn_voice_card_question"></div>'));
 		card.append($('<div class="jawn_voice_card_reply"></div>'));
 		$('body').append(card);
 		card.on('click', '.jawn_voice_card_close', function () { jawnVoiceCardHide(); });
+		card.on('click', '.jawn_voice_card_mute', function () { jawnVoiceMute(); });
 	}
 	card.find('.jawn_voice_card_question').text(question);
 	card.find('.jawn_voice_card_reply').text(reply);
@@ -77,4 +79,16 @@ function jawnVoiceCardShow(data) {
 function jawnVoiceCardHide() {
 	if (jawnVoiceCardTimer) { clearTimeout(jawnVoiceCardTimer); jawnVoiceCardTimer = null; }
 	$('#jawn_voice_card').removeClass('on');
+}
+
+// Mute the reply that is speaking now, from the voice card or the speech
+// bubble. The server route stops a say_it child, tells every page to stop
+// browser speech, and signals the desktop wake listener's own playback; the
+// local stop makes this page quiet at once. It does not change the Speak the
+// replies setting, so the next answer still speaks.
+function jawnVoiceMute() {
+	if (typeof jawnosSpeechStop === 'function') { jawnosSpeechStop(); }
+	if (typeof thejawnFaceAnnounceSpeaking === 'function') { thejawnFaceAnnounceSpeaking(false, 0, ''); }
+	try { $('.assistant_view').removeData('speaking_until'); } catch (e) { }
+	return $.post('/manager/say/mute', {});
 }

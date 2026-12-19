@@ -40,7 +40,7 @@ function jawnosSpeechPlay(encoded, mime) {
 	var bytes = new Uint8Array(raw.length);
 	for (var i = 0; i < raw.length; i++) { bytes[i] = raw.charCodeAt(i); }
 	var blob = new Blob([bytes], { type: mime || 'audio/wav' });
-	if (jawnosSpeechChannel) { try { jawnosSpeechChannel.pause(); } catch (e) { } }
+	jawnosSpeechStop();
 	jawnosSpeechChannel = jawnosSoundPlay(URL.createObjectURL(blob), true);
 	return jawnosSpeechChannel;
 }
@@ -53,6 +53,25 @@ function jawnosSpeechPlay(encoded, mime) {
 // `speech` frame above stays for anything that cannot stream.
 var jawnosSpeechStream = null;
 var jawnosSpeechAudioCtx = null;
+var jawnosSpeechSources = [];
+
+// Mute one utterance: stop the whole-file clip, every scheduled stream buffer
+// and the open stream. The next speech_start starts fresh.
+function jawnosSpeechStop() {
+	if (jawnosSpeechChannel) {
+		try { jawnosSpeechChannel.pause(); } catch (e) { }
+		try { jawnosSpeechChannel.currentTime = 0; } catch (e) { }
+		jawnosSpeechChannel = null;
+	}
+	var list = jawnosSpeechSources;
+	jawnosSpeechSources = [];
+	for (var i = 0; i < list.length; i++) {
+		try { list[i].stop(0); } catch (e) { }
+		try { list[i].disconnect(); } catch (e) { }
+	}
+	jawnosSpeechStream = null;
+	return true;
+}
 
 function jawnosSpeechCtx() {
 	var Ctx = window.AudioContext || window.webkitAudioContext;
@@ -67,8 +86,7 @@ function jawnosSpeechCtx() {
 function jawnosSpeechStreamStart(rate) {
 	var ctx = jawnosSpeechCtx();
 	if (!ctx) { return false; }
-	jawnosSpeechStream = null;
-	if (jawnosSpeechChannel) { try { jawnosSpeechChannel.pause(); } catch (e) { } }
+	jawnosSpeechStop();
 	var r = Number(rate);
 	jawnosSpeechStream = { rate: (r > 4000 && r < 96000) ? r : 8000, at: 0 };
 	return true;
@@ -102,6 +120,11 @@ function jawnosSpeechStreamChunk(encoded) {
 	var src = ctx.createBufferSource();
 	src.buffer = buffer;
 	src.connect(ctx.destination);
+	jawnosSpeechSources.push(src);
+	src.onended = function () {
+		var at = jawnosSpeechSources.indexOf(src);
+		if (at >= 0) { jawnosSpeechSources.splice(at, 1); }
+	};
 	var now = ctx.currentTime;
 	if (!stream.at || stream.at < now + 0.02) { stream.at = now + 0.02; }
 	src.start(stream.at);
@@ -429,6 +452,10 @@ function wsMessageDispatch(raw) {
 		}
 		else if (data['type'] == 'speech_end') {
 			jawnosSpeechStreamEnd();
+		}
+		else if (data['type'] == 'speech_stop') {
+			jawnosSpeechStop();
+			try { document.dispatchEvent(new CustomEvent('jawnos:speech_stop')); } catch (e) { /* ignore */ }
 		}
 		else if (data['type'] == 'stayingAlive') {
 			// The Controller is the Network app's tab now; keep whatever the

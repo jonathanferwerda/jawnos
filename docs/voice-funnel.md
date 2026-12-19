@@ -347,8 +347,13 @@ every voice answer - fast resolver, Guide, held write, remote relay - is shown.
 
 The card hides itself after `voice_card_timeout` seconds - the
 `__president/voice_card_timeout` setting, twenty by default and clamped to
-3..300 - and its Hide button closes it at once. The Guide associate's
-configuration panel writes that setting.
+3..300 - and its Hide button closes it at once. Its Mute button next to Hide
+stops a reply that is already speaking: `/manager/say/mute` kills the current
+`say_it` child, sends `speech_stop` to every page, and writes the `voice-mute`
+token the desktop wake listener watches for its own Piper playback. Pressing it
+does not change the next answer's speech. The speech bubble's Mute button and
+the native desktop widget's Mute button use the same route. The Guide
+associate's configuration panel writes that setting.
 
 ### The spoken appointment loop
 

@@ -534,6 +534,16 @@ sub action_53062 {
 	$c->render(json => $result);
 }
 
+# POST /manager/say/mute - stop the reply that is speaking now. The voice card's
+# and speech bubble's Mute controls and the native widget call this: it kills
+# the current say_it child, asks every page to stop browser speech, and writes
+# the token the desktop wake listener watches to stop its own Piper playback.
+sub action_53063 {
+	my $c = shift;
+	my $stopped = eval { &subs::say_mute() } || 0;
+	$c->render(json => { ok => 1, stopped => $stopped });
+}
+
 # POST /manager/sound/wake/notice - the listener's card over the desk. The
 # desktop notification is the listener's own fallback; this frame is what the
 # open manager pages show even when the system notification daemon is quiet.

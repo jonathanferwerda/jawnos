@@ -5114,6 +5114,12 @@ function thejawnVoiceStop() {
 	}, 5000);
 }
 
+$(document).on('click', '.thejawn_bubble_mute', function (e) {
+	e.preventDefault();
+	e.stopPropagation();
+	if (typeof jawnVoiceMute == 'function') { jawnVoiceMute(); }
+});
+
 $(document).on('click', '.thejawn_bubble_close', function (e) {
 	if (!thejawnVoiceActive) { return; }
 	e.preventDefault();

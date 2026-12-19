@@ -81,6 +81,11 @@ replies carry a response kind — answer, action, question or error — and the 
 associate's Configure menu has a Response types dropdown of checkboxes shared with the
 desktop listener. Answers, questions and errors speak by default; action confirmations
 (music, window and screen changes, app writes) stay silent unless Actions is ticked.
+The voice card and the speech bubble (and its native desktop widget) each carry
+Mute next to Hide: pressing it stops the reply that is speaking now - a server
+`say_it` child, browser speech, or the listener's own Piper playback - without
+changing the next answer's speech. A wake word while a reply is playing
+interrupts it the same way, including a reply the server or page is speaking.
 On an X11 desktop the floating Jawn is the native widget the desktop app owns:
 `jawnos-desktop` starts it with its pid and stops it when the app quits, so
 closing the app does not leave him running. It is an always-on-top, draggable

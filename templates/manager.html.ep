@@ -369,6 +369,9 @@
 		border: 1px solid var(--line); background: var(--panel-2); color: inherit;
 		cursor: var(--jawnos-cursor-pointer, pointer);
 	}
+	#thejawn_companion .thejawn_bubble_top .thejawn_bubble_mute {
+		width: auto; padding: 0 6px; font-size: 11px;
+	}
 	#thejawn_companion .thejawn_bubble_text { font-size: 13px; line-height: 1.4; overflow-wrap: break-word; }
 	/* The in-place chat: one question and one answer at a time. */
 	#thejawn_companion .thejawn_bubble_chat {
@@ -504,6 +507,7 @@
 		<div class="thejawn_bubble" hidden>
 			<div class="thejawn_bubble_top">
 				<button type="button" class="thejawn_bubble_open" aria-label="<%= &subs::ui('Open the Guide chat') %>" hint="<%= &subs::ui('Open the Guide chat') %>">⤢</button>
+				<button type="button" class="thejawn_bubble_mute" aria-label="<%= &subs::ui('Mute the reply that is speaking') %>" hint="<%= &subs::ui('Mute the reply that is speaking') %>"><%= &subs::ui('Mute') %></button>
 				<button type="button" class="thejawn_bubble_close" aria-label="<%= &subs::ui('Dismiss') %>">×</button>
 			</div>
 			<div class="thejawn_bubble_text"></div>

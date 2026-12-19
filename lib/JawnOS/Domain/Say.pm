@@ -570,10 +570,88 @@ sub _speak_piper_to_browser {
 # because a request may speak and still have to answer (Leave says goodbye).
 # Run inline it would reset the request worker's event loop, and the reply in
 # flight would never leave.
+# The speech that is speaking now: one small marker file names the say_it
+# child (and its process group) so Mute can stop it without touching the rest
+# of the tree. A finished child leaves a stale marker; say_mute checks the pid
+# and start token and only unlinks it.
+sub say_current_path {
+	return File::Spec->catfile(JawnOS::Platform::Paths::state_dir(), 'say-current.json');
+}
+
+sub say_current_mark {
+	my $pid = $$;
+	my $start = '';
+	eval {
+		require JawnOS::Platform::Process;
+		$start = JawnOS::Platform::Process::start_time($pid) || '';
+	};
+	my $pgid = 0;
+	eval {
+		my $group = getpgrp();
+		$pgid = $group if defined $group && $group =~ /^\d+$/ && $group == $pid;
+	};
+	my $rec = {
+		pid => 0 + $pid,
+		pgid => 0 + $pgid,
+		start => "$start",
+		token => &subs::random_string_creator(12),
+		at => time(),
+	};
+	eval {
+		my $dir = JawnOS::Platform::Paths::state_dir();
+		File::Path::make_path($dir) unless -d $dir;
+		write_file(&say_current_path(), { binmode => ':raw' }, encode_json($rec));
+	};
+	return $rec->{'token'};
+}
+
+# Stop the reply speaking now, and tell every page (and the desktop wake
+# listener watching voice-mute) to stop too. The next reply still speaks: this
+# is a mute of one utterance, not a change to the Speak the replies setting.
+sub say_mute {
+	my $stopped = 0;
+	my $file = eval { &say_current_path() } || '';
+	if (length $file && -f $file) {
+		my $rec = eval { decode_json(read_file($file, binmode => ':raw') || '') };
+		if (ref $rec eq 'HASH' && ($rec->{'pid'} // '') =~ /^\d+$/) {
+			my $pid = 0 + $rec->{'pid'};
+			if ($pid > 1 && $pid != $$ && eval {
+				require JawnOS::Platform::Process;
+				JawnOS::Platform::Process::same_process($pid, $rec->{'start'} // '');
+			}) {
+				my $pgid = (($rec->{'pgid'} // '') =~ /^\d+$/ && $rec->{'pgid'} == $pid) ? 0 + $rec->{'pgid'} : 0;
+				my $sent = 0;
+				if ($pgid > 1 && $^O ne 'MSWin32') {
+					$sent = eval { JawnOS::Platform::Process::signal('TERM', -$pgid) } || 0;
+				}
+				else {
+					$sent = eval { JawnOS::Platform::Process::kill_tree($pid, 'TERM') } || 0;
+				}
+				$stopped = 1 if $sent;
+			}
+		}
+		unlink $file;
+	}
+	eval { &Websocket::send('server', { type => 'speech_stop' }) };
+	eval {
+		my $dir = JawnOS::Platform::Paths::state_dir();
+		File::Path::make_path($dir) unless -d $dir;
+		my $mute = File::Spec->catfile($dir, 'voice-mute');
+		my $tmp = $mute . '.tmp.' . $$;
+		if (open(my $fh, '>', $tmp)) {
+			print {$fh} time() . '-' . &subs::random_string_creator(10) . "\n";
+			close $fh;
+			rename $tmp, $mute;
+		}
+	};
+	return $stopped;
+}
+
 sub say_speak {
 	my ($text, $voice_override) = @_;
 	return unless defined $text && length $text;
 	return if eval { &subs::sound_muted_for('speech') };
+	&subs::say_current_mark();
 	my $pick = $voice_override || &subs::misc_setting('say_voice') || &subs::say_default_voice();
 	my $spec = &subs::say_voice_spec($pick) || &subs::say_voice_spec(&subs::say_default_voice());
 	# A cloud voice (Configure, Misc, Speech: the TTS options) synthesizes through

@@ -2704,6 +2704,9 @@ if (typeof document !== 'undefined' && document.addEventListener) {
 	document.addEventListener('jawnos:speaking', function (e) {
 		thejawnFaceBroadcastSpeaking((e && e.detail) || {});
 	});
+	document.addEventListener('jawnos:speech_stop', function () {
+		thejawnFaceAnnounceSpeaking(false, 0, '');
+	});
 }
 
 /* The weather switch is read from the manager shell's head (or set live by
