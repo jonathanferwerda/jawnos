@@ -1,7 +1,8 @@
 # tests-for: scripts/power_audit.pl
 # covers:    power_audit - the tree walk, CPU/memory/wakeup/I/O deltas grouped
 #            by job/pool, the utility-cost and resident-restart log summary,
-#            cutoff filtering, and the CLI help/unknown-option contract.
+#            cutoff filtering, the tree-root label, the argv[0] fallback name,
+#            and the CLI help/unknown-option contract.
 
 use strict;
 use warnings;
@@ -139,6 +140,13 @@ sub run_audit {
 my ($hrc, $hout) = run_audit('--help');
 is($hrc, 0, '--help exits 0');
 like($hout, qr/power_audit\.pl - sample the JawnOS tree/, 'and prints the usage');
+like($hout, qr/--root-name NAME/, 'and names the tree-root label option');
+
+# The fallback name for a process without a job file is its argv[0] basename,
+# not the last argument (a Chromium process named after its final flag).
+my $self_name = main::power_audit_read_name($$);
+ok(length $self_name, 'a process gets a fallback name');
+unlike($self_name, qr/^-/, 'and it is not a flag');
 
 my ($brc, $bout) = run_audit('--bogus');
 is($brc, 2, 'an unknown option exits 2');

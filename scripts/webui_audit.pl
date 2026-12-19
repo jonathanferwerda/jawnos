@@ -285,6 +285,9 @@ sub webui_audit_power {
 	my @cmd = ($^X, $script, '--json', '--interval', $interval);
 	push @cmd, '--no-log' if $opt->{'no_log'};
 	push @cmd, '--log-hours', $log_hours unless $opt->{'no_log'};
+	if (defined $opt->{'root_name'} && length $opt->{'root_name'}) {
+		push @cmd, '--root-name', $opt->{'root_name'};
+	}
 	if (defined $opt->{'pid'} && $opt->{'pid'} =~ /^\d+$/) {
 		push @cmd, '--pid', $opt->{'pid'};
 	}
@@ -402,6 +405,7 @@ sub webui_audit_clients {
 			power_interval => $interval,
 			no_log => 1,
 			pid => $pid,
+			root_name => $root->{'name'} // 'client',
 			power_run => $opt->{'power_run'},
 		});
 		push @clients, {

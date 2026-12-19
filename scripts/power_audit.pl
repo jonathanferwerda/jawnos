@@ -41,12 +41,15 @@ sub power_audit_usage {
 power_audit.pl - sample the JawnOS tree's power use and summarize its log
 
   perl scripts/power_audit.pl [--interval SEC] [--top N] [--log-hours N]
-                              [--pid PID] [--log FILE] [--json] [--no-log]
+                              [--pid PID] [--root-name NAME] [--log FILE]
+                              [--json] [--no-log]
 
   --interval SEC   seconds between the two /proc samples (default 5)
   --top N          rows in the human group/process tables (default 15)
   --log-hours N    manager.log window to summarize (default 24; 0 skips it)
   --pid PID        tree root to sample (default ~/.president/pid)
+  --root-name NAME label for the sampled tree's root process (default
+                   'President master'; webui_audit.pl names a client tree)
   --log FILE       manager log to read (default config.json logfile)
   --json           print one stable JSON object instead of the tables
   --no-log         skip the manager-log summary
@@ -437,6 +440,32 @@ sub power_audit_read_cmd {
 	return $cmd;
 }
 
+# The fallback name for a process that has no job file: its argv[0] basename
+# (QtWebEngineProcess, python3), or /proc/<pid>/comm when the cmdline is empty.
+# The last argv token used to be taken instead, which named a Chromium process
+# after its final flag (--variations-seed-version).
+sub power_audit_read_name {
+	my ($pid) = @_;
+	if (open(my $fh, '<:raw', "/proc/$pid/cmdline")) {
+		local $/;
+		my $raw = <$fh> // '';
+		close $fh;
+		my ($argv0) = split /\0/, $raw;
+		if (defined $argv0 && length $argv0) {
+			my ($base) = $argv0 =~ m{([^/]+)$};
+			$base = $argv0 unless defined $base && length $base;
+			return $base if length $base;
+		}
+	}
+	if (open(my $fh, '<', "/proc/$pid/comm")) {
+		my $comm = <$fh> // '';
+		close $fh;
+		$comm =~ s/\s+//g;
+		return $comm if length $comm;
+	}
+	return '';
+}
+
 sub power_audit_read_proc {
 	my ($pid) = @_;
 	open(my $stat, '<', "/proc/$pid/stat") or return undef;
@@ -500,7 +529,8 @@ sub power_audit_tree_snapshot {
 		$rec->{'ppid'} = $ppid{$pid} if exists $ppid{$pid};
 		my ($name, $group);
 		if ($pid == $root) {
-			($name, $group) = ('President master', 'President master');
+			my $root_name = (defined $opts->{'root_name'} && length $opts->{'root_name'}) ? $opts->{'root_name'} : 'President master';
+			($name, $group) = ($root_name, $root_name);
 		}
 		elsif (defined $names->{$pid} && length $names->{$pid}) {
 			($name, $group) = ($names->{$pid}, $names->{$pid});
@@ -526,8 +556,7 @@ sub power_audit_tree_snapshot {
 				}
 				else {
 					$group = 'other';
-					($name) = $cmdline =~ m{([^/\s]+)\s*$};
-					$name = $cmdline if !defined $name || !length $name;
+					$name = power_audit_read_name($pid);
 					$name = 'subprocess' unless length $name;
 				}
 			}
@@ -566,6 +595,7 @@ sub main {
 		log_hours => 24,
 		log => undef,
 		pid => undef,
+		root_name => 'President master',
 		json => 0,
 		no_log => 0,
 		help => 0,
@@ -585,6 +615,8 @@ sub main {
 		elsif ($a eq '--pid' && defined $argv[$i + 1]) { $opt{'pid'} = $argv[++$i]; }
 		elsif ($a =~ /^--log=(.+)$/) { $opt{'log'} = $1; }
 		elsif ($a eq '--log' && defined $argv[$i + 1]) { $opt{'log'} = $argv[++$i]; }
+		elsif ($a =~ /^--root-name=(.+)$/) { $opt{'root_name'} = $1; }
+		elsif ($a eq '--root-name' && defined $argv[$i + 1]) { $opt{'root_name'} = $argv[++$i]; }
 		elsif ($a eq '--') { last; }
 		else { print STDERR "power_audit: unknown option $a (try --help)\n"; return 2; }
 	}
@@ -614,13 +646,13 @@ sub main {
 		return 2;
 	}
 
-	my $before = power_audit_tree_snapshot($pid);
+	my $before = power_audit_tree_snapshot($pid, { root_name => $opt{'root_name'} });
 	if (!exists $before->{$pid}) {
 		print STDERR "power_audit: cannot read process $pid from /proc\n";
 		return 2;
 	}
 	sleep $interval;
-	my $after = power_audit_tree_snapshot($pid);
+	my $after = power_audit_tree_snapshot($pid, { root_name => $opt{'root_name'} });
 	my $cores = power_audit_ncpu();
 	my $clk = power_audit_clk();
 	my $report = power_audit_report($before, $after, {

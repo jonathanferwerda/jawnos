@@ -226,6 +226,7 @@ subtest 'each local client root is sampled with power_audit --pid and --no-log' 
 	is($calls[0][0], 2, 'with the power interval');
 	is($calls[0][2]{'pid'}, 4242, 'with the client pid');
 	ok($calls[0][2]{'no_log'}, 'and without the manager log');
+	is($calls[0][2]{'root_name'}, 'jawnos-desktop', 'labelling the root as the client, not President master');
 	is($clients->[0]{'name'}, 'jawnos-desktop', 'the client record keeps the name');
 	is($clients->[0]{'pid'}, 4242, 'and the pid');
 	is($clients->[0]{'sample'}{'totals'}{'cpu_pct'}, 42.1, 'and the sampled tree');
@@ -259,6 +260,7 @@ subtest 'the script and the page snapshot carry the contract' => sub {
 	like($src, qr/Websocket::send\('server'/, 'sends through the manager websocket');
 	like($src, qr/--no-clients/, 'can skip the local client sampling');
 	like($src, qr/webui_audit_client_roots/, 'finds the local client process trees');
+	like($src, qr/--root-name/, 'and labels the client tree root');
 	my $js = read_file("$root/public/js/universal/09_webui_diag.js");
 	like($js, qr/window\.setInterval = function/, 'the page counts live intervals');
 	like($js, qr/window\.requestAnimationFrame = function/, 'and live rAF callbacks');
