@@ -7211,24 +7211,61 @@ sub stop_intent_plan {
 	my ($question) = @_;
 	return undef unless defined $question && length "$question";
 	my $raw = lc "$question";
+	$raw =~ s/\x{2018}|\x{2019}/'/g;
+	$raw =~ s/\s+/ /g;
 	$raw =~ s/^\s+|\s+$//g;
-	$raw =~ s/^(?:please\s+|can\s+you\s+|could\s+you\s+|would\s+you\s+|will\s+you\s+)//;
-	return undef unless $raw =~ /^(?:stop|halt|end)(?:\s+(.*))?$/;
+	# A wake-word capture can arrive with a misheard greeting in front of the
+	# command ("Hey, drum. Stop, lay down."). The command is the last sentence
+	# or clause when the whole line does not open with the verb itself.
+	my $opens_with_verb = sub {
+		my ($s) = @_;
+		return 1 if $s =~ /^(?:please\s+|can\s+you\s+|could\s+you\s+|would\s+you\s+|will\s+you\s+)?(?:stop|halt|end)\b/;
+		return 0;
+	};
+	my $command = $raw;
+	unless ($opens_with_verb->($command)) {
+		foreach my $split (qr/[.!?]+\s*/, qr/\s*,\s*/) {
+			my @parts = grep { length } split $split, $raw;
+			next unless @parts > 1 && $opens_with_verb->($parts[-1]);
+			my $head = join(' ', @parts[0 .. $#parts - 1]);
+			next if length($head) > 40;
+			$command = $parts[-1];
+			last;
+		}
+	}
+	$command =~ s/^\s+|\s+$//g;
+	$command =~ s/^(?:please\s+|can\s+you\s+|could\s+you\s+|would\s+you\s+|will\s+you\s+)//;
+	return undef unless $command =~ /^(?:stop|halt|end)\b[\s,;:\-]*(.*)$/;
 	my $object = defined $1 ? $1 : '';
 	$object =~ s/\s+$//g;
-	$object =~ s/[?!.]+$//;
+	$object =~ s/[?!.,;:]+$//;
 	$object =~ s/^(?:a|an|the|my|our|your)\s+//;
 	$object =~ s/\s+(?:please|now|for\s+me)$//;
 	$object =~ s/^\s+|\s+$//g;
 	return { action => 'say', text => 'What would you like me to stop?', final => 1 }
 		unless length $object;
-	return undef if $STOP_NOT_APPOINTMENT{$object};
-	my $app = _data_plan_app_resolve($object);
-	$app = _data_plan_app_resolve_word($object) unless defined $app;
-	if (!defined $app && $object =~ /\s/
-		&& $object =~ s/\s+(?:appointment|appointments|session|activity|now|please|for\s+me)$//) {
-		$app = _data_plan_app_resolve($object);
-		$app = _data_plan_app_resolve_word($object) unless defined $app;
+	# Longest leading phrase that names a real appointment app: a trailing
+	# misheard word ("Stop the lay down point.") or a noun must not hide the app
+	# the person named. A reserved word stays with its own lane (music, timer).
+	my @tokens = split ' ', $object;
+	my $app;
+	for (my $n = scalar @tokens; $n >= 1; $n--) {
+		my $phrase = join ' ', @tokens[0 .. $n - 1];
+		my $rest = $n < scalar @tokens ? join(' ', @tokens[$n .. $#tokens]) : '';
+		# A second request or a conjunction after the name is a compound, not a
+		# trailing misheard word, and stays with the model.
+		next if length $rest
+			&& $rest =~ /\b(?:and|then|also|or|but|after|before|while|start|begin|stop|halt|end|open|close|play|pause|resume|set|turn|switch|toggle|create|delete|remove|add|make|schedule)\b/;
+		if ($STOP_NOT_APPOINTMENT{$phrase}) {
+			$app = undef;
+			last;
+		}
+		my $hit = _data_plan_app_resolve($phrase);
+		$hit = _data_plan_app_resolve_word($phrase) unless defined $hit;
+		if (defined $hit && length $hit) {
+			$app = $hit;
+			last;
+		}
 	}
 	return undef unless defined $app && length $app;
 	return { action => 'stop', app => $app, final => 1 };

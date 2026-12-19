@@ -152,6 +152,8 @@ foreach my $text (
 	'How is testing doing against its budget?',
 	'What is on my shopping list?',
 	'What are the latest headlines?',
+	'start email test',
+	'Stop email test.',
 ) {
 	my $r = eval { &subs::voice_funnel_email_answer($text, { chip_id => $device }) };
 	ok(!$r || !$r->{'handled'}, "email fast path declines: $text");
@@ -179,6 +181,8 @@ foreach my $text (
 	'How many unread emails do I have?',
 	'What are the latest headlines?',
 	'How much testing is on hand?',
+	'put video in fullscreen.',
+	'pause the music.',
 ) {
 	my $r = eval { &subs::voice_funnel_gallery_answer($text, { chip_id => $device }) };
 	ok(!$r || !$r->{'handled'}, "gallery fast path declines: $text");

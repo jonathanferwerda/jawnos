@@ -47,7 +47,7 @@ subs::update_database({});
 # ------------------------------------------------------------ stop plan
 {
 	subs::setting_setter({ app => 'me', setting => 'guide_undo', value => '[]' });
-	local *subs::appointment_names = sub { { testing => 1, sausages => 1, walk => 1, music => 1 } };
+	local *subs::appointment_names = sub { { testing => 1, sausages => 1, walk => 1, music => 1, laydown => 1 } };
 	local *subs::unformat_name = sub {
 		my $s = lc($_[0] // '');
 		$s =~ s/[^a-z0-9]+/_/g;
@@ -67,6 +67,13 @@ subs::update_database({});
 	ok($plan->{'final'}, 'and ends the turn');
 	$plan = help::stop_intent_plan('stop the testing appointment please');
 	is($plan->{'app'} // '', 'testing', 'a named appointment still names the app');
+	$plan = help::stop_intent_plan('Stop, lay down.');
+	is($plan->{'app'} // '', 'laydown', 'a comma after stop and the spaced app name still resolve');
+	$plan = help::stop_intent_plan('Stop the lay down point.');
+	is($plan->{'app'} // '', 'laydown', 'a trailing misheard word does not hide the app');
+	$plan = help::stop_intent_plan('Hey, drum. Stop, lay down.');
+	is($plan->{'app'} // '', 'laydown', 'a misheard wake greeting before the command is skipped');
+	ok(!help::stop_intent_plan("Don't stop lay down"), 'a negated stop does not stop');
 	$plan = help::stop_intent_plan('stop');
 	is($plan->{'action'} // '', 'say', 'a bare stop asks what to stop');
 	like($plan->{'text'} // '', qr/stop/, 'naming the missing app');

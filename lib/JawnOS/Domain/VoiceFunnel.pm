@@ -2802,6 +2802,11 @@ sub _voice_funnel_email_params {
 	$low =~ s/[\x{2018}\x{2019}]/'/g;
 	return undef if $low =~ /\bbudget\b/;
 	return undef if $low =~ /\b(?:shopping|wish)\s+list\b/;
+	# A command is never a mail read: "start email test" names the email test
+	# appointment, not the mailbox list.
+	return undef if $low =~ /^(?:please\s+|can\s+you\s+|could\s+you\s+|would\s+you\s+|will\s+you\s+)?(?:start|stop|begin|end|halt|launch|run|play|pause|resume|close|turn|switch|toggle|make|create|delete|remove|cancel|send|reply|forward|move|rename|archive|trash|mark|set|add)\b/;
+	return undef if $low =~ /^(?:please\s+)?open\b/
+		&& $low !~ /\bopen\s+(?:the\s+)?(?:latest|last|newest)\b/;
 	# The IDE panel's root, unfolded folders, open tabs and file counts are
 	# the ide lane's, not a mail folder list ("what folders are unfolded in
 	# the IDE?" was being read as the mailbox's folders).
@@ -2950,6 +2955,9 @@ sub _voice_funnel_gallery_params {
 	$low =~ s/[\x{2018}\x{2019}]/'/g;
 	return undef if $low =~ /\b(?:episode|song|track|queue|subtitles?)\b/;
 	return undef if $low =~ /\b(?:drawing|sketch|drew)\b/;
+	# A command is never a gallery list: "put video in fullscreen" is the Music
+	# window's fullscreen control, not a photo query.
+	return undef if $low =~ /^(?:please\s+|can\s+you\s+|could\s+you\s+|would\s+you\s+|will\s+you\s+)?(?:play|pause|resume|stop|start|begin|end|halt|open|close|put|set|make|turn|switch|toggle|go|enter|exit|leave|take|bring|create|delete|remove|rename|move|edit|save|share|send|upload|download)\b/;
 	my $trigger = $low =~ /\bphotos?\b|\bpictures?\b|\bimages?\b|\bvideos?\b|\brecordings?\b|\bgallery\b|\balbums?\b|\bcamera pool\b|\bunclaimed\b/;
 	return undef unless $trigger;
 
