@@ -1196,6 +1196,49 @@
 .chat_shell .chat_rail_group + .chat_rail_group { border-top: 1px solid var(--line); padding-top: 4px; }
 .chat_shell .chat_rail_group > .chat_rail_list { max-height: 34vh; overflow-y: auto; }
 
+/* While the rail is the menu drawer over the thread, the header carries the
+   menu's subsections as pills in place of the conversation's identity; the
+   contact or room name takes the header back once the thread is shown. */
+.chat_shell .chat_menu_pills {
+	display: none;
+	align-items: center;
+	gap: 6px;
+	flex: 1 1 auto;
+	min-width: 0;
+	overflow-x: auto;
+	overflow-y: hidden;
+	white-space: nowrap;
+	padding: 2px 0;
+	scrollbar-width: thin;
+	-webkit-overflow-scrolling: touch;
+}
+.chat_shell .chat_menu_pills::-webkit-scrollbar { height: 4px; }
+.chat_shell.chat_menu_mode .chat_identity { display: none; }
+.chat_shell.chat_menu_mode .chat_menu_pills { display: flex; }
+.chat_shell .chat_menu_pill {
+	flex: 0 0 auto;
+	min-height: 30px;
+	height: auto;
+	padding: 0 10px;
+	border: 1px solid var(--line);
+	border-radius: 999px;
+	background: var(--panel);
+	color: var(--ink);
+	font-size: 12px;
+	line-height: 28px;
+	white-space: nowrap;
+	cursor: var(--jawnos-cursor-pointer, pointer);
+}
+.chat_shell .chat_menu_pill:hover { border-color: var(--accent, #4f8cff); }
+.chat_shell .chat_menu_pill.active { background: #4f8cff; border-color: #4f8cff; color: #fff; }
+.chat_shell .chat_menu_pill[disabled] { opacity: .65; cursor: var(--jawnos-cursor-default, default); }
+.chat_shell .chat_menu_pill_count {
+	margin-left: 5px;
+	font-size: 10px;
+	opacity: .7;
+}
+.chat_shell .chat_menu_pill.active .chat_menu_pill_count { opacity: .9; }
+
 /* The header's search button expands a field over the identity, and the rail
    swaps to the grouped results while a query is active. */
 .chat_shell .chat_search {
@@ -1230,6 +1273,7 @@
 }
 
 .chat_shell.chat_search_open .chat_identity { display: none; }
+.chat_shell.chat_search_open .chat_menu_pills { display: none; }
 
 .chat_shell .chat_search_results {
 	display: flex;

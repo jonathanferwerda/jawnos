@@ -230,6 +230,7 @@ function chatOpenFriend(src) {
 			if (!fresh.length) { fresh = fresh_id ? $('#' + fresh_id) : fresh; }
 			var st = mailState(fresh);
 			if (st) { st.section = section; }
+			if (typeof chatRailApply === 'function') { chatRailApply(fresh); }
 			chatDressMessages(fresh);
 			if (typeof chatSearchReset === 'function') { chatSearchReset(fresh); }
 			// no ticket: the next message must travel by sms, or it would file on

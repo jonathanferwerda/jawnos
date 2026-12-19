@@ -237,6 +237,7 @@ function chatViewportChanged() {
 		var win = $(this);
 		var st = mailState(win);
 		if (!st) { return; }
+		if (typeof chatMenuModeApply === 'function') { chatMenuModeApply(win); }
 		clearTimeout(st.viewportTimer);
 		// after the window has taken its new size (windowFit is debounced)
 		st.viewportTimer = setTimeout(function () {
@@ -272,7 +273,21 @@ function chatRailApply(el) {
 	mailQuery(win, '#conversation').show();
 	mailQuery(win, '#mail_hamburger').attr('aria-expanded', open ? 'true' : 'false');
 	chatGroupsApply(win);
+	chatMenuModeApply(win);
 	if (open) { chatScrollRestore(win); }
+}
+
+// While the rail is a drawer over the thread, the header names the menu's
+// subsections instead of the room or contact behind it; the name returns as
+// soon as the thread is shown. On a wide two-pane window both stay visible,
+// so the identity still names the conversation.
+function chatMenuModeApply(el) {
+	var win = mailWindowFor(el);
+	var shell = mailQuery(win, '.chat_shell');
+	if (!shell.length) { return; }
+	var rail = mailQuery(win, '#mail_sidebar');
+	var menu = rail.length && rail.is(':visible') && chatRailNarrow(win);
+	shell.toggleClass('chat_menu_mode', !!menu);
 }
 
 // Picking a conversation on a phone puts the drawer away; picking a section
@@ -284,6 +299,8 @@ function chatRailAutoClose(el) {
 		var st = mailState(win);
 		if (st) { st.sidebar = false; }
 		localStorage.setItem(mailChoiceKey('mail_sidebar', win), 'off');
+		mailQuery(win, '#mail_sidebar').hide();
+		chatMenuModeApply(win);
 	}
 }
 
@@ -338,6 +355,39 @@ $(document).on('click', '.chat_shell .chat_rail_subhead', function () {
 	$(this).attr('aria-expanded', open ? 'true' : 'false');
 	localStorage.setItem(mailChoiceKey('chat_group_' + key, win), open ? 'on' : 'off');
 	if (open) { chatScrollRestore(win); }
+});
+
+// ---- menu pills: the rail's subsections in the header ----------------------
+// A pill for Recent or People opens that list and brings it into view in the
+// rail; a section pill switches the rail's active section and keeps the menu
+// open so the section's own list stays in hand.
+function chatMenuPillScroll(rail, body) {
+	var r = rail[0];
+	var b = body[0];
+	if (!r || !b) { return; }
+	var top = r.scrollTop + (b.getBoundingClientRect().top - r.getBoundingClientRect().top);
+	if (top < 0) { top = 0; }
+	if (typeof r.scrollTo === 'function') { r.scrollTo({ top: top, behavior: 'smooth' }); }
+	else { r.scrollTop = top; }
+}
+
+$(document).on('click', '.chat_shell .chat_menu_pill[data-chat-pill="recent"], .chat_shell .chat_menu_pill[data-chat-pill="people"]', function () {
+	var win = mailWindowFor(this);
+	var key = $(this).attr('data-chat-pill') || '';
+	var rail = mailQuery(win, '.chat_shell .chat_rail');
+	var body = mailQuery(win, '.chat_shell [data-chat_group_body="' + key + '"]');
+	if (!rail.length || !body.length) { return; }
+	if (body.prop('hidden')) {
+		mailQuery(win, '.chat_shell .chat_rail_subhead[data-chat_group="' + key + '"]').trigger('click');
+	}
+	chatMenuPillScroll(rail, body);
+});
+
+$(document).on('click', '.chat_shell .chat_menu_pill[data-chat-pill="section"]', function () {
+	var section = $(this).attr('data-section') || '';
+	if (!section) { return; }
+	if (typeof chatScrollSave === 'function') { chatScrollSave(this); }
+	mailMaker({ sidebar: 1, settings: [{ setting: 'subsection', value: section }] }, $(this).closest('.wind').attr('app'), this);
 });
 
 // scroll events do not bubble, so listen in the capture phase to catch the rail

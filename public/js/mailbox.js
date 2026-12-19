@@ -375,6 +375,7 @@ $(document).on('click', '#mail_hamburger', function() {
 		if (st) { st.sidebar = open; }
 		localStorage.setItem(mailChoiceKey('mail_sidebar', win), open ? 'on' : 'off');
 		root.find('#mail_hamburger').attr('aria-expanded', open ? 'true' : 'false');
+		if (typeof chatMenuModeApply === 'function') { chatMenuModeApply(win); }
 		if (open && typeof chatScrollRestore === 'function') { chatScrollRestore(win); }
 		mailScrollBottom('load', win);
 		return;
@@ -1955,6 +1956,8 @@ $(document).on('click', '.mail_subsection', function() {
 	}
 	var sidebar = 0;
 	if (section == 'pen') { sidebar = 1; }
+	// Chat's sections live in its rail, so a section press keeps the menu open.
+	if ($(this).closest('.chat_shell').length) { sidebar = 1; }
 	mailMaker({ 'sidebar': sidebar, settings: [{ 'setting': 'subsection', 'value': section }] }, $(this).closest('.wind').attr('app'), this);
 
 });
