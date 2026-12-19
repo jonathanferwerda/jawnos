@@ -51,6 +51,7 @@
 	.network_p2p_detail_k { opacity:.65; }
 	.network_p2p_detail_list { display:flex; flex-direction:column; gap:4px; margin-top:2px; }
 	.network_p2p_blip { animation: network_p2p_blip 1.3s ease-out forwards; pointer-events:none; }
+	.network_p2p_link, .network_p2p_pulse { pointer-events:none; }
 	@keyframes network_p2p_blip { 0% { r:10; opacity:.95; stroke-width:3; } 100% { r:46; opacity:0; stroke-width:1; } }
 	.network_p2p_callout { animation: network_p2p_callout 2.6s ease-out forwards; pointer-events:none; }
 	@keyframes network_p2p_callout { 0% { opacity:0; } 10% { opacity:1; } 70% { opacity:1; } 100% { opacity:0; } }
@@ -345,7 +346,7 @@
 				<div id="network_p2p_detail" class="network_p2p_detail" hidden></div>
 				<div id="network_p2p_pings" class="network_p2p_pings" aria-live="polite"></div>
 				<div id="network_p2p_devices" class="network_p2p_devices"></div>
-				<p class="network_dev_note"><%= &subs::ui('The map shows this machine at the centre and every house device around it. Ultrasonic chirps are solid green when the peer is beside you and dashed amber when relayed; Bluetooth devices are dotted blue; ESP-NOW is shown as planned until a board carries it. Click or press a dot to pin its details in the panel under the map, with its transports, reporter, Bluetooth signal and recent pings; Close or Escape dismisses it. Bluetooth sightings carry their RSSI and an estimated distance in metres when the RSSI reading is fresh. While the P2P tab is open, it also reads the other house machines\' own views, so devices in another room appear with a line from the machine that hears them, even when this machine cannot hear them directly. Each verified chirp or BLE sighting makes a temporary blip on the node and adds a line with what was heard.') %></p>
+				<p class="network_dev_note"><%= &subs::ui('The map shows this machine at the centre and every house device around it. Ultrasonic chirps are solid green when the peer is beside you and dashed amber when relayed; Bluetooth devices are dotted blue; ESP-NOW is shown as planned until a board carries it. Where two transports reach the same device their links run beside each other, and every sent or heard ping sends a pulse along its line. The ultrasonic beacon speaks once every half minute per device, so the microphone and speaker stay quiet between slots. Click or press a dot to pin its details in the panel under the map, with its transports, reporter, Bluetooth signal and recent pings; Close or Escape dismisses it. Bluetooth sightings carry their RSSI and an estimated distance in metres when the RSSI reading is fresh. While the P2P tab is open, it also reads the other house machines\' own views, so devices in another room appear with a line from the machine that hears them, even when this machine cannot hear them directly. Each verified chirp or BLE sighting makes a temporary blip on the node and adds a line with what was heard.') %></p>
 			</div>
 		</section>
 	</div>

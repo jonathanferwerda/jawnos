@@ -41,10 +41,10 @@ our $CHIRP_CAPTURE_LEAD_MS = 100;
 our $CHIRP_CAPTURE_TAIL_MS = 300;
 our $CHIRP_SCAN_MS = 400;
 our $CHIRP_SCAN_STEP_MS = 4;
-our $CHIRP_SEND_PERIOD = 4;    # eight seconds: a fifteen second lease survives one lost burst
-our $CHIRP_DISCOVER_SLOTS = 60;    # a four-slot listening pass every two minutes
-our $CHIRP_FIRST_LOOK_SLOTS = 8;    # before any peer is known, a look every sixteen seconds
-our $CHIRP_SETTLE_SECONDS = 60;     # keep the four-phase look while a new listener settles
+our $CHIRP_SEND_PERIOD = 16;    # thirty-two seconds: a seventy second lease survives one lost burst
+our $CHIRP_DISCOVER_SLOTS = 120;    # a sixteen-slot listening pass every four minutes
+our $CHIRP_FIRST_LOOK_SLOTS = 32;    # before any peer is known, a look every sixty-four seconds
+our $CHIRP_SETTLE_SECONDS = 60;     # keep every phase open while a new listener settles
 # The Android app's JawnChirpService records and plays 48 kHz PCM on the built-in
 # microphone and speaker. A phone has no PulseAudio, so the host hands it WAV
 # files and a JSON status through JAWN_CHIRP; the service discards 200 ms of ADC
@@ -83,6 +83,12 @@ our $chirp_volume_memo;
 sub chirp_next_seq {
 	$CHIRP_SEQ = ($CHIRP_SEQ + 1) & 0xFFFF;
 	return $CHIRP_SEQ;
+}
+
+# The phase period the live beacon and listener use. The map reads it so an
+# embedded board's phase on the drawing matches the slot the beacon asks for.
+sub chirp_send_period {
+	return $CHIRP_SEND_PERIOD;
 }
 
 # The two tools this machine would run, resolved to a path. A machine without a
@@ -516,7 +522,7 @@ sub _chirp_device_send {
 	my $slot = $args->{'slot'};
 	$slot = &chirp_slot(&chirp_house_now()) unless defined $slot && $slot =~ /^\d+$/;
 	my $origin = $args->{'origin'};
-	$origin = &chirp_embedded_origin($device->{'chip_id'}, $args->{'avoid_phase'})
+	$origin = &chirp_embedded_origin($device->{'chip_id'}, $args->{'avoid_phase'}, $CHIRP_SEND_PERIOD)
 		unless defined $origin && $origin =~ /^\d+$/;
 	my $roles = $args->{'roles'};
 	unless (defined $roles && $roles =~ /^\d+$/) {
@@ -1435,9 +1441,7 @@ sub _chirp_beacon_avoid_phases {
 		}
 	}
 	my %own_origin;
-	foreach my $base ('embedded:' . $chip_id,
-		map { 'embedded' . $_ . ':' . $chip_id } 2 .. 9) {
-		my $origin = &chirp_short_id($base);
+	foreach my $origin (&chirp_embedded_origins($chip_id)) {
 		$own_origin{$origin} = 1 if $origin;
 	}
 	my $seen = eval { &chirp_neighbour_read() } || {};
@@ -1481,7 +1485,7 @@ sub chirp_beacon_senders {
 		# phase 3, so choosing a new deck origin every beacon would make the
 		# two garble each other in the same slot.
 		my $avoid = &_chirp_beacon_avoid_phases($phase, $deck->{'chip_id'});
-		my $deck_origin = &chirp_embedded_origin($deck->{'chip_id'}, $avoid);
+		my $deck_origin = &chirp_embedded_origin($deck->{'chip_id'}, $avoid, $CHIRP_SEND_PERIOD);
 		$deck_phase = $deck_origin % $CHIRP_SEND_PERIOD;
 		push @senders, {
 			kind   => 'deck',
@@ -1498,7 +1502,7 @@ sub chirp_beacon_senders {
 		# plugged in, or the two garble each other.
 		my @extra = defined $deck_phase ? ($deck_phase) : ();
 		my $avoid = &_chirp_beacon_avoid_phases($phase, $watch->{'chip_id'}, \@extra);
-		my $watch_origin = &chirp_embedded_origin($watch->{'chip_id'}, $avoid);
+		my $watch_origin = &chirp_embedded_origin($watch->{'chip_id'}, $avoid, $CHIRP_SEND_PERIOD);
 		push @senders, {
 			kind   => 'watch',
 			watch  => $watch,

@@ -123,7 +123,7 @@ ok($cap && $cap >= 96, 'the console line buffer holds a whole symbol line');
 {
 	local $ENV{'JAWNOS_CHIRP_NEIGHBOURS'} = "$dir/beacon-neighbours.json";
 	open(my $nf, '>', "$dir/beacon-neighbours.json") or die $!;
-	print {$nf} '{"22424":{"origin":22424,"until":9999999999999}}';
+	print {$nf} '{"47883":{"origin":47883,"until":9999999999999}}';
 	close $nf;
 	local *subs::signatorial_designer = sub { 'de3f1c63ba2b3cfe3910ad2742c5a556' };
 	local *subs::db_select = sub {
@@ -138,15 +138,16 @@ ok($cap && $cap >= 96, 'the console line buffer holds a whole symbol line');
 	my ($deck_sender)  = grep { ($_->{'kind'} // '') eq 'deck' } @{$senders};
 	my ($watch_sender) = grep { ($_->{'kind'} // '') eq 'watch' } @{$senders};
 	ok($deck_sender, 'the deck has its own sender');
-	is($deck_sender->{'origin'}, 22424, 'the deck keeps its expected origin');
-	is($deck_sender->{'phase'}, 0, 'and stays in its expected phase');
+	is($deck_sender->{'origin'}, 47883, 'the deck keeps its expected origin');
+	is($deck_sender->{'phase'}, 11, 'and stays in its expected phase');
 	ok($watch_sender, 'the watch has its own sender');
 	is($watch_sender->{'device'}, 'watch:watch-77', 'the watch sender names its device');
 	is($watch_sender->{'name'}, 'T-Watch', 'the watch sender defaults to T-Watch');
 	isnt($watch_sender->{'phase'}, 1, 'the watch avoids the host phase');
 	isnt($watch_sender->{'phase'}, 3, 'the watch avoids the roster phone phase');
 	isnt($watch_sender->{'phase'}, $deck_sender->{'phase'}, 'the watch avoids the deck phase');
-	is($watch_sender->{'phase'}, $watch_sender->{'origin'} % 4, 'the watch phase follows its origin');
+	is($watch_sender->{'phase'}, $watch_sender->{'origin'} % subs::chirp_send_period(),
+		'the watch phase follows its origin');
 }
 
 # --- the domain loader exports the new names --------------------------------

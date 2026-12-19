@@ -125,6 +125,13 @@ the tail of a symbol line. Base64 being uploaded is not mirrored to the GPS:
 `SerialGPS.write()` blocks on a full UART, and a long upload would stall the
 loop mid-chunk.
 
+The beacon and listener share a sixteen-slot phase period: the phone, laptop,
+deck and watch each speak once every 32 s in a phase taken from their origin,
+and a neighbour or place lease lasts 70 s so one lost burst is harmless. A
+listener opens the microphone only on the phases it has heard plus a sixteen-slot
+discovery pass every four minutes, which keeps the audio device quiet between
+slots.
+
 ### Chirp console link (watch)
 
 The T-Watch S3 carries the same symbol renderer (`jw/jw_20_chirp.ino`) and is

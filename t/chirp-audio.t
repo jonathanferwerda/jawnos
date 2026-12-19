@@ -94,6 +94,18 @@ ok(!subs::chirp_send_slot(($phase + 1) % 4, $phase, 4), 'the next slot is not');
 ok(subs::chirp_send_slot($phase + 4, $phase, 4), 'the slot four on is');
 ok(subs::chirp_send_slot(65535 + $phase - 65535, $phase, 4), 'the ring arithmetic keeps the phase');
 
+# The live beacon speaks every 32 seconds: sixteen two-second slots per phase.
+is(subs::chirp_send_period(), 16, 'the live beacon period is sixteen two-second slots');
+my $slow_phase = subs::chirp_send_phase('jawnos-watch', subs::chirp_send_period());
+ok(subs::chirp_send_slot($slow_phase, $slow_phase, subs::chirp_send_period()),
+	'the slow phase is a send slot');
+ok(!subs::chirp_send_slot($slow_phase + 4, $slow_phase, subs::chirp_send_period()),
+	'a slot four on is kept shut');
+ok(subs::chirp_send_slot($slow_phase + 16, $slow_phase, subs::chirp_send_period()),
+	'and sixteen slots on speaks again');
+ok(!subs::chirp_listen_slot_wanted($slow_phase + 8, subs::chirp_send_period(), [ $slow_phase ]),
+	'a listener leaves the microphone shut on a slot no peer uses');
+
 # --- the listening window ---------------------------------------------------
 ok(subs::chirp_listen_slot_wanted(7, 4, []), 'an empty table listens every slot');
 ok(subs::chirp_listen_slot_wanted(9, 4, [ 1 ]), 'a known phase opens the microphone in its slot');
@@ -481,7 +493,7 @@ is(subs::chirp_deck_mac_matches('usb-Espressif_other_00:11:22:33:44:55-if00', '9
 	package main;
 	local $ENV{'JAWNOS_CHIRP_NEIGHBOURS'} = "$dir/beacon-neighbours.json";
 	open(my $nf, '>', "$dir/beacon-neighbours.json") or die $!;
-	print {$nf} '{"22424":{"origin":22424,"until":9999999999999}}';
+	print {$nf} '{"47883":{"origin":47883,"until":9999999999999}}';
 	close $nf;
 	local *subs::signatorial_designer = sub { 'de3f1c63ba2b3cfe3910ad2742c5a556' };
 	local *subs::db_select = sub {
@@ -494,9 +506,10 @@ is(subs::chirp_deck_mac_matches('usb-Espressif_other_00:11:22:33:44:55-if00', '9
 	});
 	my ($deck_sender) = grep { ($_->{'kind'} // '') eq 'deck' } @{$senders};
 	ok($deck_sender, 'the deck has its own sender');
-	is($deck_sender->{'phase'}, 0,
-		'the deck stays out of the host slot and the phone phase from the roster');
-	is($deck_sender->{'origin'}, 22424,
+	is($deck_sender->{'phase'}, $deck_sender->{'origin'} % subs::chirp_send_period(),
+		'the deck phase follows its origin and stays out of the host slot');
+	isnt($deck_sender->{'phase'}, 1, 'the deck stays out of the host slot');
+	is($deck_sender->{'origin'}, 47883,
 		'a deck heard on its own earlier origin does not move itself every minute');
 }
 

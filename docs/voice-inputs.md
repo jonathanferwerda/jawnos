@@ -131,7 +131,11 @@ warmup so the slot window still lands where the peer scans. The Network app's
 P2P tab maps this mesh: devices around this machine with solid green ultrasonic
 links when nearby, dashed amber when relayed, dotted blue for BLE sightings,
 and ESP-NOW shown as planned while the T-Deck and T-Watch firmware already
-exchange broadcast ESP-NOW pings. New verified chirps and Bluetooth sightings make a
+exchange broadcast ESP-NOW pings. Where two transports reach the same device
+their links run beside each other, and every sent or heard ping sends a pulse
+along its line; the ultrasonic beacon speaks once every half minute per device
+so the microphone and speaker stay quiet between slots. New verified chirps and
+Bluetooth sightings make a
 temporary blip on the map with a callout and a Recent pings line describing what
 was heard; Bluetooth sightings carry their RSSI and an estimated distance in
 metres when the reading is fresh. Clicking a dot pins its details in a panel under the map - transports,

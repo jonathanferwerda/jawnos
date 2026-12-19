@@ -1128,6 +1128,7 @@ sub p2p_network_map {
 		unless defined $self_kind && length $self_kind;
 	my @self_roles = eval { &subs::chirp_role_names(&subs::chirp_roles_this_machine()) };
 	my $self_origin = eval { &subs::chirp_short_id($sig) } || 0;
+	my $chirp_period = eval { &subs::chirp_send_period() } || 4;
 	my $self = {
 		id          => 'self',
 		name        => $self_name,
@@ -1175,12 +1176,12 @@ sub p2p_network_map {
 		my $name = $deck->{'name'} || ($is_watch ? 'T-Watch' : 'T-Deck');
 		my $row = $ensure->($id,
 			name => $name, kind => ($is_watch ? 'watch' : 'teletype'),
-			origin => &subs::chirp_embedded_origin($deck->{'chip_id'}, $self_origin % 4),
+			origin => &subs::chirp_embedded_origin($deck->{'chip_id'}, $self_origin % $chirp_period, $chirp_period),
 			online => 0, roster => 0);
 		$by_chip{$deck->{'chip_id'}} = $row;
-		my @bases = ('embedded:' . $deck->{'chip_id'}, map { 'embedded' . $_ . ':' . $deck->{'chip_id'} } 2 .. 9);
-		foreach my $base (@bases) {
-			my $origin = &subs::chirp_short_id($base);
+		my @origins;
+		eval { @origins = &subs::chirp_embedded_origins($deck->{'chip_id'}); };
+		foreach my $origin (@origins) {
 			$by_origin{$origin} = $row if $origin;
 		}
 	}

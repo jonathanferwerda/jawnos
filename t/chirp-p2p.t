@@ -152,6 +152,8 @@ is($pings[0]->{'at'} >= $pings[-1]->{'at'}, 1, 'the newest ping comes first');
 ok(subs::provides('p2p_network_map'), 'the P2P map helper is in the domain loader');
 ok(subs::provides('p2p_network_zones'), 'the remote zone reader is in the domain loader');
 ok(subs::provides('chirp_place_type'), 'the place-type helper is in the domain loader');
+ok(subs::provides('chirp_send_period'), 'the live send period helper is in the domain loader');
+ok(subs::provides('chirp_embedded_origins'), 'the embedded origin candidates helper is in the domain loader');
 
 # The BLE distance estimate is a log-distance path-loss estimate clamped for the
 # map; an RSSI outside -127..-1 has no answer.
@@ -250,6 +252,9 @@ like($template, qr/id="network_p2p_pings"/, 'the recent pings list exists');
 like($template, qr/\@keyframes network_p2p_blip/, 'the map has a blip animation');
 like($template, qr/\@keyframes network_p2p_callout/, 'and a callout fade');
 like($template, qr/other house machines/, 'the note names the other machines\' readings');
+like($template, qr/links run beside each other/, 'the note explains links beside each other');
+like($template, qr/pulse along its line/, 'and the pulse along a link');
+like($template, qr/\.network_p2p_pulse\b/, 'with a style for the pulse');
 like(read_file("$root/public/js/manager/network.js"), qr/03_p2p\.js/, 'the Network index names the P2P part');
 my $tabs = read_file("$root/public/js/manager/network/02_tabs_bluetooth_remote.js");
 like($tabs, qr/tab === 'p2p'/, 'the P2P tab is a valid Network tab');
@@ -280,6 +285,12 @@ like($p2p_js, qr/network_p2p_callout/, 'and names the blip in a callout');
 like($p2p_js, qr/link\.from \|\| 'self'/, 'and draws links from the machine that reported them');
 like($p2p_js, qr/networkT\('via \{0\}'/, 'naming the reporting zone in callouts and pills');
 like($p2p_js, qr/networkT\('~\{0\} m'/, 'showing the distance estimate in metres');
+like($p2p_js, qr/function networkP2PLinkStyle/, 'link colours are shared by the drawn line and its pulse');
+like($p2p_js, qr/var transportRank = \{ ultrasonic: 0, ble: 1, espnow: 2 \}/, 'links between the same pair are ordered by transport');
+like($p2p_js, qr/var spacing = 7/, 'and drawn beside each other');
+like($p2p_js, qr/function networkP2PPulse\b/, 'each ping sends a pulse along its link');
+like($p2p_js, qr/function networkP2PPulseTick/, 'the pulse travels across the map');
+like($p2p_js, qr/network_p2p_pulses/, 'and the running pulses are tracked');
 like($p2p_js, qr/\}, 2500\);/, 'the map polls every few seconds while it is open');
 my $help = read_file("$root/perl/help/topics_web.pl");
 like($help, qr/five tabs: Network, P2P, Bluetooth/, 'the Help topic names the P2P tab');
@@ -289,10 +300,15 @@ like($help, qr/other house machines/, 'and the help names the other machines\' r
 like($help, qr/pins its details in a panel under the map/, 'the Help topic explains the pinned detail panel');
 like($help, qr/RSSI and an estimated distance in metres/, 'and the Bluetooth distance estimate');
 like($help, qr/watch console can chirp too \(send-only\)/, 'and the watch console chirp');
+like($help, qr/links are drawn beside each other/, 'the Help topic explains parallel links');
+like($help, qr/pulse along its line/, 'and the ping pulse');
+like($help, qr/speaks once every half minute/, 'and the slower chirp cadence');
 my $voice_doc = read_file("$root/docs/voice-inputs.md");
 like($voice_doc, qr/pins its details in a panel/, 'the voice doc mentions the pinned detail panel');
 like($voice_doc, qr/RSSI and an estimated distance in\s+metres/, 'and the Bluetooth distance estimate');
 like($voice_doc, qr/watch console can chirp too, send-only/, 'and the watch console chirp');
+like($voice_doc, qr/links run beside each other/, 'the voice doc explains parallel links');
+like($voice_doc, qr/pulse\s+along its line/, 'and the ping pulse');
 
 # --- outgoing beacon blips and the deck on the console ----------------------
 my $deck_id = 'deck:13495436';

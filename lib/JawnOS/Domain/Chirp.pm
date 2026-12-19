@@ -33,7 +33,7 @@ our $CHIRP_MAX_PAYLOAD = 16;
 our $CHIRP_DIRECT_WINDOW = 2;
 our $CHIRP_RELAY_WINDOW = 150;    # five minutes at the two-second slot
 our $CHIRP_TTL = 4;
-our $CHIRP_LEASE_MS = 15000;
+our $CHIRP_LEASE_MS = 70000;    # two thirty-two second periods plus margin for one lost burst
 
 our %CHIRP_FLAG = (reply => 1, relay => 2, ack => 4, relayed => 8);
 our %CHIRP_TYPE = (
@@ -53,7 +53,7 @@ our %CHIRP_ROLE = (
 our %CHIRP_STATE = (
 	none => 0, needs_homebase => 1, has_homebase => 2, leaving => 3,
 );
-our $CHIRP_NEIGHBOUR_MS = 25000;
+our $CHIRP_NEIGHBOUR_MS = 70000;    # two thirty-two second periods plus margin for one lost burst
 
 sub chirp_slot_ms { return $CHIRP_SLOT_MS; }
 
@@ -746,13 +746,24 @@ sub chirp_place_type {
 	return 'public';
 }
 
+# The candidate origins a board or deck can hash to. Enough bases to fill the
+# phase period (at most sixteen live phases) without running out of candidates.
+sub chirp_embedded_origins {
+	my ($chip_id) = @_;
+	return () unless defined $chip_id && length $chip_id;
+	return map { &chirp_short_id($_) }
+		('embedded:' . $chip_id, map { 'embedded' . $_ . ':' . $chip_id } 2 .. 65);
+}
+
 # A board or deck has a chip id, not a JawnOS signatorial. Hash a prefixed chip
 # id into the same 16-bit origin space so the peer mesh can name it; the
 # optional avoid phase (one phase, a list, or a hash of phases) keeps a deck
-# out of the slots its house already uses.
+# out of the slots its house already uses. The period defaults to the old four
+# phases so callers that predate the slower beacon keep their answer.
 sub chirp_embedded_origin {
-	my ($chip_id, $avoid_phase) = @_;
+	my ($chip_id, $avoid_phase, $period) = @_;
 	return 0 unless defined $chip_id && length $chip_id;
+	$period = 4 unless defined $period && $period =~ /^\d+$/ && $period > 0 && $period <= 256;
 	my @avoid_list;
 	if (ref $avoid_phase eq 'ARRAY') {
 		@avoid_list = grep { defined $_ && $_ =~ /^\d+$/ } @{$avoid_phase};
@@ -763,11 +774,10 @@ sub chirp_embedded_origin {
 	elsif (defined $avoid_phase && $avoid_phase =~ /^\d+$/) {
 		@avoid_list = ($avoid_phase + 0);
 	}
-	my %avoid = map { ($_ % 4) => 1 } @avoid_list;
-	my @bases = ('embedded:' . $chip_id, map { 'embedded' . $_ . ':' . $chip_id } 2 .. 9);
-	my @origins = map { &chirp_short_id($_) } @bases;
+	my %avoid = map { ($_ % $period) => 1 } @avoid_list;
+	my @origins = &chirp_embedded_origins($chip_id);
 	foreach my $origin (@origins) {
-		return $origin unless $avoid{$origin % 4};
+		return $origin unless $avoid{$origin % $period};
 	}
 	# If the house already covers every phase, keep clear of the host's own
 	# slot first and of the second priority slot (the other embedded board) next:
@@ -775,13 +785,13 @@ sub chirp_embedded_origin {
 	# better than one in the host's slot.
 	if (@avoid_list) {
 		my $priority = $#avoid_list > 0 ? 1 : 0;
-		my %prefer = map { ($avoid_list[$_] % 4) => 1 } 0 .. $priority;
+		my %prefer = map { ($avoid_list[$_] % $period) => 1 } 0 .. $priority;
 		foreach my $origin (@origins) {
-			return $origin unless $prefer{$origin % 4};
+			return $origin unless $prefer{$origin % $period};
 		}
-		my $host = $avoid_list[0] % 4;
+		my $host = $avoid_list[0] % $period;
 		foreach my $origin (@origins) {
-			return $origin if ($origin % 4) != $host;
+			return $origin if ($origin % $period) != $host;
 		}
 	}
 	return $origins[0];

@@ -87,7 +87,7 @@ is($entry->{'rating'}, 1, 'the row keeps the sender place rating');
 is($entry->{'place'}, 'private', 'and names the place type');
 is($entry->{'level_peak'}, 12345, 'the row keeps the received signal level');
 is($entry->{'level_rms'}, 4321, 'and its RMS');
-is($entry->{'direct_until'}, $now + 25_000, 'a direct frame sets the proximity lease');
+is($entry->{'direct_until'}, $now + 70_000, 'a direct frame sets the proximity lease');
 is($entry->{'relayed'}, 0, 'a direct frame is not a relay');
 ok(!defined subs::chirp_neighbour_from_frame($frame, { key => 'another-house-key', now_ms => $now }),
 	'a frame from another house is not a neighbour');
@@ -126,7 +126,9 @@ is(subs::chirp_neighbour_pick('ivr', $path, $now + 1000)->{'origin'}, 0x4242,
 	'a relayed copy does not end a live direct lease');
 
 # --- the proximity lease expires; membership can be cleared ----------------
-ok(!defined subs::chirp_neighbour_pick('ivr', $path, $now + 30_000), 'the proximity lease expires');
+ok(defined subs::chirp_neighbour_pick('ivr', $path, $now + 60_000),
+	'the proximity lease survives one lost 32 second burst');
+ok(!defined subs::chirp_neighbour_pick('ivr', $path, $now + 75_000), 'the proximity lease expires');
 ok(subs::chirp_neighbour_clear($path), 'the table clears');
 ok(!-e $path, 'the table file is gone');
 

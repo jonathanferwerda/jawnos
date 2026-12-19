@@ -60,7 +60,7 @@ is(ref $from, 'HASH', 'a presence frame makes a lease');
 is($from->{'rating'}, 1, 'the lease carries the rating');
 is($from->{'sender'}, 0x2222, 'the lease names the sender');
 is($from->{'slot'}, 100, 'the lease keeps the slot');
-is($from->{'until'}, 20000, 'the lease lasts fifteen seconds');
+is($from->{'until'}, 75_000, 'the lease lasts seventy seconds');
 is($from->{'source'}, 'chirp', 'the source is the chirp');
 my $not_presence = subs::chirp_frame_new({ key => 'lease-key', type => 4, origin => 0x2222, slot => 100, payload => $payload });
 ok(!defined subs::chirp_lease_from_frame($not_presence, 5000), 'another type makes no place lease');
