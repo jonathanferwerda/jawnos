@@ -800,14 +800,14 @@ sub warehouse_stock_items_for {
 # none the rate is read from the last year's supply against the time the app
 # ran, so a fresh house still gets a sensible default.
 sub usage_rate_for {
-	my ($app, $now) = @_;
+	my ($app, $now, $force_auto) = @_;
 	$now = &rightNow() unless defined $now && $now > 0;
 	$app = &unformat_name($app) if defined $app;
 	return { value => 0, unit => 'each', source => 'none' } unless defined $app && length $app;
 	my $settings = &settings_grabber({ app => $app }) || {};
 	my $unit = $settings->{'unit'} || 'each';
 	my $raw = $settings->{'usage_rate'};
-	if (defined $raw && $raw =~ /^\s*([0-9]+(?:\.[0-9]+)?)\s*([A-Za-z]+)?/) {
+	if (!$force_auto && defined $raw && $raw =~ /^\s*([0-9]+(?:\.[0-9]+)?)\s*([A-Za-z]+)?/) {
 		my ($value, $named) = ($1 + 0, $2);
 		my $u = $unit;
 		if (defined $named && length $named) {
@@ -824,7 +824,7 @@ sub usage_rate_for {
 		my $q = &db_query(
 			"select coalesce(sum(cast(quantity as real)),0) as q from warehouse"
 			. " where kind='stock' and item in ($in) and unit=? and cast(quantity as real)>0"
-			. " and coalesce(type,'') != 'inventory' and coalesce(account,'') = ''"
+			. " and coalesce(type,'') != 'inventory'"
 			. " and cast(timestamp as integer) >= ?",
 			@{$items}, $unit, $since
 		);
@@ -912,7 +912,7 @@ sub warehouse_app_consume {
 	my $lots = &db_query(
 		"select item, place, min(cast(timestamp as integer)) as first_ts"
 		. " from warehouse where kind='stock' and cast(quantity as real) > 0"
-		. " and coalesce(type,'') != 'inventory' and coalesce(account,'') = ''"
+		. " and coalesce(type,'') != 'inventory'"
 		. " and item in ($in) and unit = ? and place is not null and place != ''"
 		. " group by item, place order by first_ts asc, item asc, place asc",
 		@{$items}, $unit
@@ -955,7 +955,7 @@ sub warehouse_on_hand_at {
 	my ($item, $unit, $place) = @_;
 	return 0 unless defined $item && length $item;
 	$unit = 'each' unless defined $unit && length $unit;
-	my $q = &db_query("select coalesce(sum(cast(quantity as real)),0) as q from warehouse where item=? and unit=? and place=? and coalesce(nullif(kind,''),'stock')='stock'", $item, $unit, $place);
+	my $q = &db_query("select coalesce(sum(cast(quantity as real)),0) as q from warehouse where item=? and unit=? and place=? and coalesce(nullif(kind,''),'stock')='stock' and (kind='stock' or coalesce(account,'')='')", $item, $unit, $place);
 	# hashes drains the result set, so read it once: asking twice made the second
 	# read empty and every consumption look like it had no stock to take
 	my $rows = $q ? $q->hashes : undef;
@@ -1053,7 +1053,8 @@ sub stock_days_for {
 		        sum(cast(quantity as real)) as level
 		   from warehouse
 		  where item = ? and coalesce(nullif(kind,''),'stock') = 'stock'
-		    and coalesce(type,'') != 'inventory' and coalesce(account,'') = ''
+		    and coalesce(type,'') != 'inventory'
+		    and (kind = 'stock' or coalesce(account,'') = '')
 		  group by unit order by unit",
 		$item)->hashes || [];
 	my $recent = &db_query(
@@ -1061,7 +1062,8 @@ sub stock_days_for {
 		        sum(case when cast(quantity as real) < 0 then -cast(quantity as real) else 0 end) as out_qty
 		   from warehouse
 		  where item = ? and coalesce(nullif(kind,''),'stock') = 'stock'
-		    and coalesce(type,'') != 'inventory' and coalesce(account,'') = ''
+		    and coalesce(type,'') != 'inventory'
+		    and (kind = 'stock' or coalesce(account,'') = '')
 		    and cast(timestamp as integer) >= ? and cast(timestamp as integer) <= ?
 		  group by unit",
 		$item, $now - 30 * 86400000, $now)->hashes || [];

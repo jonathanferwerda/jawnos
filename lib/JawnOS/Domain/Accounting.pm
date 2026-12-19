@@ -1544,7 +1544,7 @@ sub purchase_source_uuid_parent {
 				my $lot_rows = &db_query(
 					"select item, place, min(cast(timestamp as integer)) as first_ts from warehouse"
 					. " where kind='stock' and cast(quantity as real) > 0 and coalesce(type,'') != 'inventory'"
-					. " and coalesce(account,'') = '' and item in ($in) and unit = ?"
+					. " and item in ($in) and unit = ?"
 					. " and place is not null and place != '' group by item, place"
 					. " order by first_ts asc, item asc, place asc",
 					@item_list, $unit
@@ -1607,6 +1607,33 @@ sub purchase_source_uuid_parent {
 			&say_it('backfill vape_stock_usage_v1: ' . $stock_in . ' stock-in, rate '
 				. sprintf('%.3f', $value) . ' ' . $unit . '/h, ' . $consumed_n . ' shelf draw(s), '
 				. $usage_n . ' usage row(s)');
+			return 1;
+		},
+		'vape_usage_rate_recompute_v1' => sub {
+			# The first vape backfill read the historical stock-in before the
+			# filters learned that an explicit stock row may carry its payment
+			# account; recompute the auto rate unless a person has since set one.
+			my $app = 'vape';
+			my $now = &rightNow();
+			my $row = &db_query(
+				"select rowid as row_id, value, server_time from settings where app=? and setting='usage_rate' order by rowid desc limit 1",
+				$app
+			)->hashes->[0];
+			return 1 unless $row;
+			my $bf = &db_query("select server_time from backfills where name='vape_stock_usage_v1' limit 1")->hashes->[0];
+			if ($bf && $row->{'server_time'} && abs(($row->{'server_time'} // 0) - ($bf->{'server_time'} // 0)) > 600000) {
+				&say_it('backfill vape_usage_rate_recompute_v1: stored usage_rate was set by a person; left alone');
+				return 1;
+			}
+			my $rate = &subs::usage_rate_for($app, $now, 1);
+			my $value = $rate->{'value'} || 0;
+			if ($value > 0) {
+				my $text = sprintf('%.4f', $value) . ' ' . ($rate->{'unit'} || 'each');
+				if (($row->{'value'} // '') ne $text) {
+					&db_update('settings', { value => $text, server_time => $now }, { rowid => $row->{'row_id'} });
+				}
+				&say_it('backfill vape_usage_rate_recompute_v1: ' . $text);
+			}
 			return 1;
 		},
 		'ai_house_dedupe_v1' => sub {

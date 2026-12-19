@@ -68,9 +68,9 @@ sub setv {
 		$key, $value, $app, $device, "set-$app-$key-" . int(rand(1e9)), $now);
 }
 sub stock {
-	my ($item, $qty, $at, $uuid, $kind) = @_;
+	my ($item, $qty, $at, $uuid, $kind, $account) = @_;
 	$db->query('insert into warehouse (item, unit, quantity, kind, type, account, timestamp, place, app_uuid, uuid, server_time) values (?,?,?,?,?,?,?,?,?,?,?)',
-		$item, 'mL', $qty, ($kind || 'stock'), 'stock', '', $at, 'home', ($uuid || ''), ($uuid || ''), $now);
+		$item, 'mL', $qty, ($kind || 'stock'), 'stock', ($account || ''), $at, 'home', ($uuid || ''), ($uuid || ''), $now);
 }
 sub appt_row {
 	my ($app, $at, $ms, $type, $uuid, $movement, $qty, $data, $stop_at) = @_;
@@ -83,6 +83,7 @@ setv('vape', 'stock_items', encode_json([ 'stlth', 'geek_bar' ]));
 setv('vape', 'stock_movement', 'consume');
 stock('stlth', 30, ts(2026, 10, 28, 10), 'buy-1');
 stock('geek_bar', 20, ts(2026, 10, 29, 10), 'buy-2');
+stock('geek_bar', 10, ts(2026, 10, 30, 10), 'buy-3', 'stock', 'cash');
 stock('stlth', -10, ts(2026, 11, 7, 10), 'stop-today');
 appt_row('vape', ts(2026, 11, 7, 10), 7200000, 'stop', 'stop-today', undef, '', undef, ts(2026, 11, 7, 12));
 appt_row('vape', ts(2026, 11, 6, 10), 10800000, 'stop', 'stop-yest', undef, '', undef, ts(2026, 11, 6, 13));
@@ -90,9 +91,9 @@ appt_row('vape', ts(2026, 11, 6, 10), 10800000, 'stop', 'stop-yest', undef, '', 
 my $stats = &subs::appointment_statistics_for('vape', $now);
 is(scalar @{ $stats->{'inventory'}->{'units'} }, 1, 'the umbrella shelves merge into one unit reading');
 my $unit = $stats->{'inventory'}->{'units'}->[0];
-is($unit->{'in'}, 50, 'the umbrella counts the supply of both product shelves');
+is($unit->{'in'}, 60, 'the umbrella counts the supply of both shelves, including an account-tagged stock row');
 is($unit->{'out'}, 10, 'and the draw from either shelf');
-is($unit->{'on_hand'}, 40, 'leaving the combined level on hand');
+is($unit->{'on_hand'}, 50, 'leaving the combined level on hand');
 my %p = map { $_->{'key'} => $_ } @{ $stats->{'periods'} };
 my ($group) = @{ $stats->{'inventory'}->{'periods'} };
 my %ip = map { $_->{'key'} => $_ } @{ $group->{'rows'} };
@@ -103,7 +104,7 @@ cmp_ok(abs($ip{'week'}->{'rate'} - $ip{'week'}->{'out'} / 5), '<', 1e-9,
 	'a period with five hours and the same draw reads the rate over its own time');
 
 my $auto = &subs::usage_rate_for('vape', $now);
-cmp_ok(abs($auto->{'value'} - 10), '<', 1e-9, 'auto rate reads the last year of supply over session time');
+cmp_ok(abs($auto->{'value'} - 12), '<', 1e-9, 'auto rate reads the last year of supply over session time');
 setv('vape', 'usage_rate', '2.9 mL/h');
 my $stored = &subs::usage_rate_for('vape', $now);
 is($stored->{'source'}, 'setting', 'a stored usage rate wins over the auto reading');
@@ -185,6 +186,16 @@ is($drew{'geek_bar'}, -15, 'the next shelf covers the rest');
 		'the backfill turns vape consumption on');
 	like($db3->query("select value from settings where app='vape' and setting='stock_items'")->hash->{'value'},
 		qr/"stlth"/, 'and records the umbrella shelves');
+	# The recalibration backfill ignores the stored rate, counts an account-tagged
+	# stock row, and writes the corrected figure back.
+	$db3->query('create table backfills (name text, server_time text)');
+	my $tnow = ts(2026, 11, 7, 12);
+	$db3->query("update settings set value='1.0000 mL' where app='vape' and setting='usage_rate'");
+	$db3->query('insert into warehouse (item, unit, quantity, kind, type, account, timestamp, place, app_uuid, uuid, server_time, ost) values (?,?,?,?,?,?,?,?,?,?,?,?)',
+		'stlth', 'mL', '10', 'stock', 'stock', 'cash', $tnow, 'home', 'old-buy', 'old-buy', $tnow, $tnow);
+	&subs::backfills()->{'vape_usage_rate_recompute_v1'}->();
+	is($db3->query("select value from settings where app='vape' and setting='usage_rate'")->hash->{'value'},
+		'20.0000 mL', 'the recalibration backfill counts the account-tagged stock and stores the corrected rate');
 }
 
 # ------------------------------------------------------------- the help

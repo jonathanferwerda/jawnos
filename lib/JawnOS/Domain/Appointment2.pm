@@ -1334,7 +1334,8 @@ sub appointment_statistics_for {
 	my $moves = &subs::db_query(
 		"select timestamp, quantity, unit from warehouse
 		  where item in ($item_in) and coalesce(nullif(kind,''),'stock') = 'stock'
-		    and coalesce(type,'') != 'inventory' and coalesce(account,'') = ''
+		    and coalesce(type,'') != 'inventory'
+		    and (kind = 'stock' or coalesce(account,'') = '')
 		    and cast(timestamp as integer) >= ?",
 		@stock_items, $since)->hashes || [];
 	my %moved;
