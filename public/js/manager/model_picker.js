@@ -488,6 +488,35 @@
 		setFavourite(remove.getAttribute('data-model') || '', false);
 		refreshOpenPanel();
 	});
+	// The Blocked models box under Provider access hides its entries from every
+	// picker; the server reads the same house-wide setting and filters the list.
+	$(document).on('change', '.ai_blocked_input', function () {
+		var box = $(this);
+		var payload = {
+			app: box.attr('app') || 'mail',
+			setting: box.attr('setting') || 'ai_model_blocked',
+			value: box.val(),
+			device: box.attr('device') || 'all',
+			timestamp: Date.now()
+		};
+		var jq = window.jQuery || window.$;
+		if (jq && typeof jq.post === 'function') {
+			jq.post('/manager/setting_setter', payload);
+		}
+		else if (window.fetch) {
+			var body = [];
+			for (var k in payload) {
+				if (Object.prototype.hasOwnProperty.call(payload, k)) {
+					body.push(encodeURIComponent(k) + '=' + encodeURIComponent(payload[k]));
+				}
+			}
+			window.fetch('/manager/setting_setter', {
+				method: 'POST',
+				headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+				body: body.join('&')
+			});
+		}
+	});
 	window.addEventListener('storage', function (e) {
 		if (e.key !== STORAGE_KEY) { return; }
 		favourites = loadFavourites();

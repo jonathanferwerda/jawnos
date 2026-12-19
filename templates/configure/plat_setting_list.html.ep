@@ -482,6 +482,12 @@
 		</div>
 		<p class="cfg-note ai_fav_empty" style="margin:6px 0 0;<% if (@{$fav_ids}) { %>display:none;<% } %>"><%= &subs::ui('No favourite models yet — press a star beside any model in a list to add it here.') %></p>
 	</div>
+	<% my $blocked_ids = &subs::ai_model_blocked(); %>
+	<div class="cfg-card" id="ai_blocked_card">
+		<h4 style="margin-top:0;"><%= &subs::ui('Blocked models') %></h4>
+		<%== &subs::help_note(&subs::ui('Models named here are hidden from every model picker, so an expensive model cannot be chosen by accident. Put one model id per line: provider:model, the bare model name, or a prefix ending in *.'), topic => 'configure') %>
+		<textarea id="ai_blocked_models" class="ai_blocked_input" app="mail" setting="ai_model_blocked" device="all" style="width:97%;height:64px;" placeholder="alibaba:qwen4-max, openai:gpt-5.5-pro"><%= join("\n", @{$blocked_ids}) %></textarea>
+	</div>
 	<% foreach my $p ( @{$providers} ) { %>
 		<% my $set_up = scalar( grep { my $v = $key_values->{$_->[0]}; defined $v && length $v } @{ $p->{'keys'} } ); %>
 		<div class="cfg-card">

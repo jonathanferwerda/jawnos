@@ -142,6 +142,8 @@ sub ai_catalogue_signature {
 			join(',', @{ $p->{'trial_models'} || [] }),
 			join(',', @{ $p->{'free_models'} || [] }));
 	} @{ &subs::ai_providers() };
+	my $blocked = eval { &ai_model_blocked() };
+	$text .= '|blocked:' . join(',', @{$blocked}) if ref $blocked eq 'ARRAY' && @{$blocked};
 	return md5_sum($text);
 }
 
@@ -242,6 +244,81 @@ sub ai_model_favourites_set {
 		device => 'all',
 	});
 	return $names;
+}
+
+# Models hidden from every picker, so an expensive model cannot be chosen by
+# accident. House-wide on the `all` row like the favourites; each entry is a
+# model id (provider:model), a bare model name, or a prefix ending in `*`.
+sub ai_model_blocked {
+	my ($raw) = @_;
+	if (!defined $raw) {
+		$raw = eval { &subs::setting_grabber({ app => 'mail', setting => 'ai_model_blocked', device => 'all' }) };
+		if (!defined $raw || (!ref $raw && !length $raw)) {
+			my $local = eval { &subs::setting_grabber({ app => 'mail', setting => 'ai_model_blocked' }) };
+			$raw = $local if defined $local && length $local;
+		}
+	}
+	my @names;
+	if (ref $raw eq 'ARRAY') { @names = @{$raw} }
+	elsif (defined $raw && length $raw) {
+		my $list = eval { decode_json($raw) };
+		if (defined $list && !ref $list && $list =~ /^\s*\[/) {
+			my $again = eval { decode_json($list) };
+			$list = $again if ref $again eq 'ARRAY';
+		}
+		if (ref $list eq 'ARRAY') { @names = @{$list} }
+		elsif (defined $list && !ref $list) { @names = split /[\s,]+/, $list }
+		else { @names = split /[\s,]+/, $raw }
+	}
+	my (%seen, @out);
+	foreach my $n ( @names ) {
+		next if !defined $n || ref $n;
+		$n =~ s/^\s+|\s+$//g;
+		next unless $n =~ /^[A-Za-z0-9@][A-Za-z0-9._:+\/@*-]{0,159}$/;
+		next if $seen{lc $n}++;
+		push @out, $n;
+		last if @out >= 500;
+	}
+	return \@out;
+}
+
+sub ai_model_blocked_set {
+	my ($list) = @_;
+	my $names = &ai_model_blocked(ref $list eq 'ARRAY' ? $list : (defined $list ? $list : []));
+	&subs::setting_setter({
+		app => 'mail',
+		setting => 'ai_model_blocked',
+		value => encode_json($names),
+		device => 'all',
+	});
+	return $names;
+}
+
+# Whether one catalogue row (its value or bare name) matches a blocked entry.
+sub ai_model_blocked_match {
+	my ($value, $name, $blocked) = @_;
+	$blocked = &ai_model_blocked() unless ref $blocked eq 'ARRAY';
+	return 0 unless ref $blocked eq 'ARRAY' && scalar @{$blocked};
+	my @probe;
+	foreach my $p ( $value, $name ) {
+		next unless defined $p && !ref $p && length $p;
+		my $lc = lc $p;
+		push @probe, $lc unless grep { $_ eq $lc } @probe;
+	}
+	return 0 unless @probe;
+	foreach my $rule ( @{$blocked} ) {
+		next unless defined $rule && !ref $rule && length $rule;
+		my $r = lc $rule;
+		if ($r =~ /^(.*)\*\z/s) {
+			my $prefix = $1;
+			next unless length $prefix;
+			return 1 if grep { index($_, $prefix) == 0 } @probe;
+		}
+		else {
+			return 1 if grep { $_ eq $r } @probe;
+		}
+	}
+	return 0;
 }
 
 # Ollama's public cloud catalogue, as the rows a picker can offer. The endpoint
@@ -584,6 +661,15 @@ sub ai_model_catalogue {
 			}
 			push @out, { id => 'ollama_cloud', label => 'Ollama Cloud', models => \@cloud } if @cloud;
 		}
+	}
+	my $blocked = eval { &ai_model_blocked() };
+	if (ref $blocked eq 'ARRAY' && scalar @{$blocked}) {
+		foreach my $group ( @out ) {
+			my @keep = grep { !&ai_model_blocked_match($_->{'value'}, $_->{'name'}, $blocked) }
+				@{ $group->{'models'} };
+			$group->{'models'} = \@keep;
+		}
+		@out = grep { scalar @{ $_->{'models'} } } @out;
 	}
 	return \@out;
 }
@@ -2254,11 +2340,11 @@ sub ai_chat_raw {
 	# rejects the thinking knob is retried as the plain, non-streaming request.
 	$payload->{'stream'} = Mojo::JSON::true() if $wants_stream && $provider ne 'google';
 	# Ask the OpenAI-compatible providers that accept it to state the usage in one
-	# final chunk of the stream. Only the four known to take the field: it is a
+	# final chunk of the stream. Only the providers known to take the field: it is a
 	# streaming-only option, and an unknown one is a 400 that would cost the call.
 	# It is added after the snapshot too, for the same reason as the stream flag:
 	# the retry is one plain body, where ai_usage_tokens reads the usage.
-	if ($wants_stream && $provider =~ /\A(?:openai|deepseek|openrouter|opencode)\z/) {
+	if ($wants_stream && $provider =~ /\A(?:openai|deepseek|openrouter|opencode|alibaba)\z/) {
 		$payload->{'stream_options'} = { include_usage => Mojo::JSON::true() };
 	}
 	if (length $level) {
@@ -2815,7 +2901,7 @@ sub ai_model_thinks {
 		my $id = $p->{'id'};
 		if ($v =~ /^\Q$id\E:(.*)$/) { $v = $1; last; }
 	}
-	return 1 if $v =~ /(?:^|[-_.\/])(?:o1|o3|o4|gpt-5|qwq|qwen3|magistral|gpt-oss|deepseek-(?:r1|reasoner|v4-pro|v4(?:\.\d+)?-flash|flash)|reason|thinking)(?:$|[-_.:\/])/;
+	return 1 if $v =~ /(?:^|[-_.\/])(?:o1|o3|o4|gpt-5|qwq|qwen[34]|glm|kimi|minimax|magistral|gpt-oss|deepseek-(?:r1|reasoner|v4-pro|v4(?:\.\d+)?-flash|flash)|reason|thinking)(?:$|[-_.:\/])/;
 	return 1 if $v =~ /^claude/ && $v =~ /(?:3[.-]7|[4-9])/;
 	return 1 if $v =~ /^(?:gemini-(?:2\.5|3)|grok-(?:3|4))/;
 	return 0;

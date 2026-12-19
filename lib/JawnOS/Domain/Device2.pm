@@ -864,7 +864,10 @@ sub ai_providers {
 			# ai_model_trial reads it and the pickers say "free trial", so a
 			# model's price is never a guess. Each model has its own ~1M-token,
 			# 90-day quota, so an exhausted one is swapped for another, not topped up.
-			models => [ qw/qwen4-max qwen3.7-plus qwen3.8-flash qwen3.8-omni-flash/ ],
+			# deepseek-v4.1-flash is a paid third-party model on Model Studio (no
+			# trial quota), kept beside the trial Qwen ids so the Coding agent can
+			# reach the same DeepSeek family it already uses through Ollama Cloud.
+			models => [ qw/qwen4-max qwen3.7-plus qwen3.8-flash qwen3.8-omni-flash deepseek-v4.1-flash/ ],
 			trial_models => [ qw/qwen4-max qwen3.7-plus qwen3.8-flash qwen3.8-omni-flash/ ] },
 		{ id => 'mistral',    label => 'Mistral',               keys => [ [ 'mistral_key', 'API key' ] ],
 			models => [ qw/mistral-large-latest mistral-small-latest codestral-latest/ ] },

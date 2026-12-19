@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-19
 
+- v0.1.6546 - ai: block expensive models in pickers; add Alibaba DeepSeek and streaming usage
 - v0.1.6545 - network: draw parallel P2P links with ping pulses; slow ultrasonic beacon to 32 s
 - v0.1.6544 - messages: start the fetch for an appointment-identity source
 - v0.1.6543 - messages: fetch MMS pictures across per-device media paths

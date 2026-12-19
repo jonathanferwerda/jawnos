@@ -370,6 +370,10 @@ is( subs::ai_model_thinks('gemma4:cloud'), 0, 'a non-reasoning model stays off' 
 is( subs::ai_model_thinks('llama-3.3'), 0, 'llama is not a reasoning family' );
 is( subs::ai_model_thinks('deepseek-flash'), 1, 'the platform id still matches' );
 is( subs::ai_model_thinks('deepseek-v4-pro'), 1, 'the pro id still matches' );
+is( subs::ai_model_thinks('alibaba:qwen4-max'), 1, 'Alibaba Qwen4 is a reasoning model' );
+is( subs::ai_model_thinks('alibaba:glm-5.3'), 1, 'GLM on Alibaba is a reasoning model' );
+is( subs::ai_model_thinks('alibaba:kimi-k2.7-code'), 1, 'Kimi K2.7 Code on Alibaba is a reasoning model' );
+is( subs::ai_model_thinks('alibaba:minimax-m2.5'), 1, 'MiniMax on Alibaba is a reasoning model' );
 
 # The spoken agenda's event types are a house setting, read by VoiceFunnel from
 # __president/agenda_types on the all row. Misc offers it as a text field that

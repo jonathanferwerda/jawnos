@@ -192,7 +192,7 @@ my $root = root();
 		'and is forgotten when the thinking retry replaces the attempt';
 	like $ai2, qr/\{'stream_options'\} = \{ include_usage => Mojo::JSON::true\(\) \}/,
 		'the streaming request asks for usage';
-	like $ai2, qr/\$provider =~ \/\\A\(\?:openai\|deepseek\|openrouter\|opencode\)\\z\//,
+	like $ai2, qr/\$provider =~ \/\\A\(\?:openai\|deepseek\|openrouter\|opencode\|alibaba\)\\z\//,
 		'only the providers known to accept it are asked';
 	like $ai2, qr/ai_spend_note\(\$provider, \$in, \$out, \$real, \$role, \\%spend_opt\)/,
 		'the provider path banks the call under the caller opt and its cache counts';

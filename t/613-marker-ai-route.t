@@ -176,6 +176,7 @@ my $run_models = sub {
 # --- the model picker's list --------------------------------------------------
 # The picker catalogue is cached for hours; these tests must not read or write
 # the live cache. Individual blocks below override the key/read/write behaviour.
+subs::preload($_) for qw(cache_get cache_set ai_catalogue_signature ai_model_catalogue ai_catalogue_available ai_role_models ui rightNow setting_grabber);
 {
 	local *subs::cache_get = sub { return undef };
 	local *subs::cache_set = sub { return 1 };

@@ -42,15 +42,22 @@ ok($offered{'qwen4-max'}, 'the flagship trial model is offered');
 ok($offered{'qwen3.7-plus'}, 'the balanced trial model is offered');
 ok($offered{'qwen3.8-flash'}, 'the fast trial model is offered');
 ok($offered{'qwen3.8-omni-flash'}, 'the omni trial model is offered');
+ok($offered{'deepseek-v4.1-flash'}, 'DeepSeek V4.1 Flash is offered on Alibaba');
 ok(!$offered{'qwen-max'}, 'a model whose free quota was removed is no longer offered');
 ok(!$offered{'qwen3-max'}, 'nor the old flagship');
 ok(!$offered{'qwen-vl-max'}, 'nor the old vision model');
 
-# Every offered Alibaba model is a trial model, and nothing else is.
+# The Alibaba trial list names only the Qwen ids still on the new-user trial;
+# DeepSeek is a paid third-party model on Model Studio and must not be labelled
+# as free trial.
 my %trial = map { $_ => 1 } @{ $provider{'alibaba'}{'trial_models'} || [] };
-is_deeply([ sort keys %trial ], [ sort keys %offered ],
-	'the trial list is exactly the models offered');
+is_deeply([ sort keys %trial ],
+	[ sort grep { $_ ne 'deepseek-v4.1-flash' } keys %offered ],
+	'the trial list is exactly the offered models minus the paid DeepSeek id');
+ok(!$trial{'deepseek-v4.1-flash'}, 'DeepSeek on Alibaba is not on the trial list');
 is(subs::ai_model_trial('alibaba:qwen4-max'), 1, 'a Qwen model is on the free trial');
+is(subs::ai_model_trial('alibaba:deepseek-v4.1-flash'), 0, 'DeepSeek on Alibaba is paid, not trial');
+is(subs::ai_model_paid('alibaba:deepseek-v4.1-flash'), 1, 'and it is billed');
 is(subs::ai_model_trial('alibaba:qwen-max'), 0, 'a model whose quota was removed is not');
 is(subs::ai_model_trial('openai:gpt-4o'), 0, 'a model from another provider is not');
 
@@ -66,7 +73,13 @@ my $catalogue;
 my ($alibaba) = grep { ($_->{'id'} || '') eq 'alibaba' } @{ $catalogue };
 ok($alibaba, 'the Alibaba group is in the chat catalogue');
 for my $m ( @{ $alibaba->{'models'} || [] } ) {
-	is($m->{'trial'}, 1, $m->{'name'} . ' is marked as a free trial');
+	if (($m->{'name'} || '') eq 'deepseek-v4.1-flash') {
+		is($m->{'trial'}, 0, 'DeepSeek on Alibaba is not marked as a free trial');
+		is($m->{'paid'}, 1, 'and is marked paid');
+	}
+	else {
+		is($m->{'trial'}, 1, $m->{'name'} . ' is marked as a free trial');
+	}
 }
 my ($openai) = grep { ($_->{'id'} || '') eq 'openai' } @{ $catalogue };
 ok(!grep({ $_->{'trial'} } @{ $openai->{'models'} || [] }),
