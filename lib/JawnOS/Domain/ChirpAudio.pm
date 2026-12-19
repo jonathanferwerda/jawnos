@@ -140,43 +140,48 @@ sub _chirp_android_broadcast {
 	my @argv = ($am, 'broadcast', '--user', '0', '-a', $action, '-n', $component, '--es', 'op', $op);
 	push @argv, @{ (ref $extras eq 'ARRAY' ? $extras : []) };
 	my $dir = &chirp_android_dir();
-	my $errfile = length $dir ? "$dir/am_" . $$ . '_' . (++$CHIRP_ANDROID_SEQ) : '';
-	my $pid = fork();
-	unless (defined $pid) {
-		&_chirp_android_log('broadcast', 'Android broadcast fork failed: ' . ($! // 'unknown'));
-		return 0;
-	}
-	if (!$pid) {
-		# Android's am fails with "Failed transaction (2147483646)" when its
-		# stdin is a terminal. The jobs inherit President's PTY, so detach
-		# stdin as well as the output files before running it.
-		open(STDIN, '<', File::Spec->devnull());
-		if (length $errfile) {
-			open(STDOUT, '>', $errfile);
-			open(STDERR, '>&', \*STDOUT);
+	my $last_err = '';
+	my $attempts = 3;
+	for my $try (1 .. $attempts) {
+		my $errfile = length $dir ? "$dir/am_" . $$ . '_' . (++$CHIRP_ANDROID_SEQ) : '';
+		my $pid = fork();
+		unless (defined $pid) {
+			$last_err = 'fork failed: ' . ($! // 'unknown');
+			last;
 		}
-		else {
-			open(STDOUT, '>', File::Spec->devnull());
-			open(STDERR, '>&', \*STDOUT);
+		if (!$pid) {
+			# Android's am fails with "Failed transaction (2147483646)" when its
+			# stdin is a terminal. The jobs inherit President's PTY, so detach
+			# stdin as well as the output files before running it.
+			open(STDIN, '<', File::Spec->devnull());
+			if (length $errfile) {
+				open(STDOUT, '>', $errfile);
+				open(STDERR, '>&', \*STDOUT);
+			}
+			else {
+				open(STDOUT, '>', File::Spec->devnull());
+				open(STDERR, '>&', \*STDOUT);
+			}
+			{ no warnings 'exec'; exec { $argv[0] } @argv; }
+			print STDOUT "exec failed: $!\n";
+			exit 127;
 		}
-		{ no warnings 'exec'; exec { $argv[0] } @argv; }
-		print STDOUT "exec failed: $!\n";
-		exit 127;
-	}
-	waitpid($pid, 0);
-	my $rc = $? >> 8;
-	my $err = '';
-	if (length $errfile && -f $errfile) {
-		$err = eval { scalar read_file($errfile) } || '';
-		unlink $errfile;
-	}
-	if ($rc != 0) {
+		waitpid($pid, 0);
+		my $rc = $? >> 8;
+		my $err = '';
+		if (length $errfile && -f $errfile) {
+			$err = eval { scalar read_file($errfile) } || '';
+			unlink $errfile;
+		}
+		return 1 if $rc == 0;
 		$err =~ s/\s+/ /g;
-		$err = substr($err, 0, 160);
-		&_chirp_android_log('broadcast', 'Android broadcast failed (rc=' . $rc . '): ' . $err);
-		return 0;
+		$last_err = 'rc=' . $rc . ': ' . substr($err, 0, 160);
+		last if $try == $attempts;
+		# The binder call can fail transiently under load; try again shortly.
+		select(undef, undef, undef, $try == 1 ? 0.05 : 0.15);
 	}
-	return 1;
+	&_chirp_android_log('broadcast', 'Android broadcast failed (' . $last_err . ')');
+	return 0;
 }
 
 sub _chirp_android_wait_status {

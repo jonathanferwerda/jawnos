@@ -392,6 +392,33 @@ AM
 	my $round = subs::_chirp_android_wav_parse("$dir/android.wav");
 	ok(!defined $round, 'a missing WAV parses as nothing');
 	like(scalar read_file("$dir/am.log"), qr/--user 0/, 'the Android broadcast targets user 0');
+
+	# A loaded phone's binder call can fail once and succeed on a retry.
+	my $flaky = "$dir/flaky-am";
+	open(my $fl, '>', $flaky) or die "cannot write $flaky: $!";
+	print {$fl} "#!$^X\n";
+	print {$fl} <<'FLAKY';
+use strict;
+use warnings;
+my $cf = $ENV{'FLAKY_COUNT'} or exit 9;
+my $n = 0;
+if (-f $cf) { open(my $f, '<', $cf); $n = <$f> // 0; close $f; $n += 0; }
+++$n;
+open(my $o, '>', $cf); print {$o} $n; close $o;
+if ($n == 1) {
+	print STDERR "cmd: Failure calling service activity: Failed transaction (2147483646)\n";
+	exit 2;
+}
+exit 0;
+FLAKY
+	close $fl;
+	chmod 0755, $flaky;
+	local $ENV{'JAWNOS_CHIRP_AM'} = $flaky;
+	local $ENV{'JAWNOS_CHIRP_DIR'} = "$dir/flaky";
+	local $ENV{'FLAKY_COUNT'} = "$dir/flaky.count";
+	ok(subs::_chirp_android_broadcast('capture', []),
+		'a transient am broadcast failure is retried');
+	is(scalar read_file("$dir/flaky.count"), 2, 'and the retry reaches am');
 }
 
 # --- a browser UI stream does not silence the speaker -----------------------
