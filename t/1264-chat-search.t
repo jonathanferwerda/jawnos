@@ -94,6 +94,10 @@ $r = search_results('alice');
 ok((grep { ($_->{'name'} // '') =~ /Alice/i } @{ $r->{'people'} || [] }), 'a name search finds a ticket person');
 is((grep { ($_->{'section'} // '') eq 'tickets' } @{ $r->{'people'} || [] }) ? 1 : 0, 1, 'and opens by ticket');
 
+$r = search_results('hello 0');
+is(scalar @{ $r->{'messages'} || [] }, 0, 'a query is one phrase, not loose terms that match any phone digit');
+is(scalar @{ $r->{'people'} || [] }, 0, 'and people matches the phrase too');
+
 $r = search_results('zzzz-nothing');
 is(scalar @{ $r->{'messages'} || [] }, 0, 'no message match returns none');
 is(scalar @{ $r->{'people'} || [] }, 0, 'no person match returns none');

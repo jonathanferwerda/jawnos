@@ -361,16 +361,18 @@ sub action_31046 {
 	my $needle = lc $q;
 	my $digits = $q;
 	$digits =~ s/\D+//g;
-	my @terms = grep { length } split /\s+/, $needle;
+	# A phone-number query (digits and punctuation only) may match the number
+	# without its punctuation; words in an ordinary phrase never match phone
+	# digits just because the phrase contains a digit.
+	my $phone_query = (length($digits) >= 3 && $q =~ /^[0-9\s()+.\-]+$/) ? 1 : 0;
 	my $matches_text = sub {
 		my ($hay) = @_;
 		$hay = lc($hay // '');
-		foreach my $term ( @terms ) { return 0 if index($hay, $term) < 0; }
-		return 1;
+		return index($hay, $needle) >= 0 ? 1 : 0;
 	};
 	my $matches_digits = sub {
 		my ($value) = @_;
-		return 0 unless length $digits && defined $value && length $value;
+		return 0 unless $phone_query && defined $value && length $value;
 		my $v = $value;
 		$v =~ s/\D+//g;
 		return index($v, $digits) >= 0 ? 1 : 0;
