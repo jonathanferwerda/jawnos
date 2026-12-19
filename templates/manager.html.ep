@@ -265,6 +265,7 @@
 		width: 12px; height: 12px; border-radius: 50%;
 		background: #ffd400; border: 1px solid #141414;
 		box-shadow: 0 0 0 3px rgba(255,212,0,.22);
+		will-change: opacity, transform;
 		animation: thejawn_suggestions_pulse 2.2s ease-in-out infinite;
 		pointer-events: none;
 	}

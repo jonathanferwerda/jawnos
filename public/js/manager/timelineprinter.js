@@ -39,13 +39,57 @@ function jawnosTimelineRail(ctx, fromY, toY) {
 	ctx.restore();
 }
 
+// A compact signature of everything the timeline draw reads. A poll can land
+// with identical data (a stationary view, or a slide that did not move a row)
+// and redrawing the full-screen canvas then clears and paints the same pixels
+// for nothing. The values are the ones the printer and its header use: the
+// rows, ghosts and pseudonyms, the view's two ends, and the theme/texture that
+// colour them.
+function timelinePrintSignature(appts, scope) {
+	var parts = [];
+	var specs = (appts && appts['__specs']) || {};
+	parts.push(specs['start'], specs['timestamp']);
+	var pseudonyms = specs['pseudonyms'] || [];
+	for (var pi = 0; pi < pseudonyms.length; pi++) {
+		var pseudonym = pseudonyms[pi];
+		if (!pseudonym) { continue; }
+		parts.push(pseudonym['name'], pseudonym['icon']);
+	}
+	if (appts) {
+		for (var app in appts) {
+			if (!Object.prototype.hasOwnProperty.call(appts, app)) { continue; }
+			if (app.match(/^__/)) { continue; }
+			var v = appts[app];
+			if (!v || !v['list'] || !v['list'].length) { continue; }
+			var setting = v['setting'];
+			parts.push(app, setting ? (setting['colour'] || '') : '-', setting ? (setting['dark_colour'] || '') : '-');
+			for (var i = 0; i < v['list'].length; i++) {
+				var l = v['list'][i];
+				if (!l) { parts.push(''); continue; }
+				parts.push(l['type'], l['formatted_name'] || '', l['formatted_item'] || '',
+					l['total'] || '', l['amount'] || '', l['timestamp'] || '', l['duration'] || '',
+					l[scope + '_percent'] || '', l[scope + '_start_percent'] || '');
+			}
+			var ghosts = v['ghosts'] || [];
+			for (var g = 0; g < ghosts.length; g++) {
+				var ghost = ghosts[g];
+				if (!ghost) { continue; }
+				parts.push('g', ghost['timestamp'] || '', ghost['duration'] || '', ghost[scope + '_start_percent'] || '');
+			}
+			parts.push('|');
+		}
+	}
+	return parts.join('\u0001');
+}
+
+var timeline_paint_key = '';
+
 function timelinePrinter(appts,sort,offset) {
-	appPosition = [];
 	var scope = localStorage.getItem('scope');
 	var canvas = document.getElementById('timeline');
 
 	$('#timeline').show();
-	canvas.width = $('#background').width();
+	var canvasWidth = $('#background').width();
 
 	var rowHeight = 40;
 	// the span's band is tall enough for the appointment's own name (20px type)
@@ -78,18 +122,8 @@ function timelinePrinter(appts,sort,offset) {
 		rows++;
 	});
 	var needed = top + (rows * rowHeight) + pad;
-	if (needed > $(window).height()) {
-		$('#timeline').height(needed);
-		canvas.height = needed;
-	}
-	else {
-		canvas.height = $(window).height();
-		$('#timeline').height(canvas.height);
-	}
-	ctx = canvas.getContext('2d');
-	ctx.clearRect(0,clothesLineHeight,canvas.width,canvas.height);
-	ctx.beginPath();
-	headerPrinter(ctx,appts,'Timeline');
+	var windowHeight = $(window).height();
+	var canvasHeight = (needed > windowHeight) ? needed : windowHeight;
 
 	var ink = (typeof jawnosPrinterInk == 'function') ? jawnosPrinterInk() : jawnosInk();
 	var darkTheme = (typeof jawnosDeskDark == 'function') ? jawnosDeskDark() : ((typeof jawnosTextureDark == 'function') ? jawnosTextureDark() : false);
@@ -99,6 +133,36 @@ function timelinePrinter(appts,sort,offset) {
 	// dot without its edge
 	if (!halo && typeof jawnosInkHalo == 'function') { halo = jawnosInkHalo(ink); }
 	if (!halo) { halo = ink; }
+
+	// The same data, theme and box are left alone - and a lost backing store
+	// (released while hidden, or cleared by the browser) still repaints because
+	// the canvas no longer matches the target box. Width and height are only
+	// assigned when they actually move: assigning either clears the store.
+	var themeKey = [
+		canvasWidth, canvasHeight, scope, sort || '', offset || '',
+		headerHeight, clothesLineHeight,
+		ink, darkTheme ? 'dark' : 'light', halo || '',
+		(typeof jawnosPrinterLine == 'function') ? jawnosPrinterLine() : '',
+		dotRing,
+		(typeof jawnosTextureCurrent != 'undefined') ? jawnosTextureCurrent : '',
+		(typeof jawnos_clock_format != 'undefined') ? jawnos_clock_format : '',
+		(typeof jawnos_clock_timezone != 'undefined') ? jawnos_clock_timezone : '',
+		(typeof jawnosClockInTaskbar == 'function' && jawnosClockInTaskbar()) ? 'bar' : 'header'
+	].join('|');
+	var paint_key = themeKey + '|' + timelinePrintSignature(appts, scope);
+	if (paint_key === timeline_paint_key
+		&& canvas.width == canvasWidth && canvas.height == canvasHeight) { return; }
+	timeline_paint_key = paint_key;
+
+	appPosition = [];
+	if (canvas.width != canvasWidth) { canvas.width = canvasWidth; }
+	if (canvas.height != canvasHeight) { canvas.height = canvasHeight; }
+	if (canvas.style && canvas.style.height !== (canvasHeight + 'px')) { canvas.style.height = canvasHeight + 'px'; }
+
+	ctx = canvas.getContext('2d');
+	ctx.clearRect(0,clothesLineHeight,canvas.width,canvas.height);
+	ctx.beginPath();
+	headerPrinter(ctx,appts,'Timeline');
 
 	// the rail the rows are hung from runs from the top of the clothesline - the
 	// taskbar's own edge when one is worn at the top - down to the canvas's foot

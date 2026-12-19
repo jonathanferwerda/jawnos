@@ -11,6 +11,8 @@ use FindBin;
 use lib "$FindBin::Bin/lib", "t/lib";
 use Test::More;
 use File::Slurp qw(read_file);
+use File::Temp qw(tempfile);
+use JSON::PP qw(decode_json);
 use RepoSource;
 
 my $root = repo_root();
@@ -105,6 +107,126 @@ like($src, qr/function jawnosTimelineRail\b.*?ctx\.save\(\);\s*\n\s*ctx\.globalA
 # --- the band is untouched --------------------------------------------------
 like($src, qr/jawnosTextureStroke\(ctx, colour, darkTheme, bandHeight\)/,
 	'the span still wears the appointment colour as a textured band');
+
+# --- an unchanged repaint is skipped, and the canvas is not resized -------
+# The appointment poll can land with the same rows, theme and box; a full
+# clear/redraw and a width/height assignment (which clears the backing store)
+# are both wasted then. A lost store still repaints, and data, theme or size
+# changes are not skipped.
+like($src, qr/function timelinePrintSignature\(appts, scope\)/, 'the timeline has a signature over its drawn inputs');
+like($src, qr/if \(paint_key === timeline_paint_key\s*\n\s*&& canvas\.width == canvasWidth && canvas\.height == canvasHeight\) \{ return; \}/,
+	'an unchanged key with an intact backing store leaves the canvas alone');
+like($src, qr/if \(canvas\.width != canvasWidth\) \{ canvas\.width = canvasWidth; \}/,
+	'the backing width is assigned only when it moves');
+like($src, qr/if \(canvas\.height != canvasHeight\) \{ canvas\.height = canvasHeight; \}/,
+	'and the height only when it moves');
+
+my $node_bin = `command -v node 2>/dev/null`;
+chomp $node_bin if defined $node_bin;
+if ($node_bin && -x $node_bin) {
+	my ($fh, $harness) = tempfile(SUFFIX => '.js', UNLINK => 1);
+	print $fh <<'JS';
+const fs = require('fs'), vm = require('vm');
+const src = fs.readFileSync(process.argv[2], 'utf8');
+let clears = 0, resizes = 0, headers = 0;
+let viewW = 1000;
+let ink = '#000';
+let cw = 1000, ch = 800;
+const canvas = { style: { height: '800px' } };
+Object.defineProperty(canvas, 'width', { get() { return cw; }, set(v) { cw = v; resizes++; } });
+Object.defineProperty(canvas, 'height', { get() { return ch; }, set(v) { ch = v; resizes++; } });
+const ctx = {
+	save() {}, restore() {}, clearRect() { clears++; }, beginPath() {},
+	moveTo() {}, lineTo() {}, stroke() {}, arc() {}, fill() {},
+	createRadialGradient() { return { addColorStop() {} }; },
+	measureText() { return { width: 10 }; }
+};
+ctx.canvas = canvas;
+canvas.getContext = function () { return ctx; };
+const windowObj = { height: 800 };
+function each(o, fn) {
+	if (Array.isArray(o)) { for (let i = 0; i < o.length; i++) { if (fn(i, o[i]) === false) { break; } } }
+	else { for (const k in o) { if (Object.prototype.hasOwnProperty.call(o, k)) { if (fn(k, o[k]) === false) { break; } } } }
+}
+function jq(sel) {
+	if (sel === windowObj) { return { height: () => 800 }; }
+	if (sel === '#background') { return { width: () => viewW }; }
+	if (sel === '#timeline') { return { show() {}, height() {} }; }
+	return { show() {}, width() { return viewW; }, height() { return 800; }, css() {} };
+}
+jq.each = each;
+jq.grep = function (a, fn) { return (a || []).filter(fn); };
+const sandbox = {
+	window: windowObj,
+	document: { getElementById(id) { return id === 'timeline' ? canvas : null; } },
+	$: jq, jQuery: jq,
+	localStorage: { getItem(k) { return k === 'scope' ? 's' : ''; } },
+	headerHeight: 0, clothesLineHeight: 40, appPosition: [],
+	Math, parseFloat, parseInt, isFinite, Object, String, Number, Array, Date, console,
+	headerPrinter() { headers++; },
+	jawnosInk() { return '#000'; },
+	jawnosInkHalo() { return 'rgba(255,255,255,.6)'; },
+	jawnosPrinterInk() { return ink; },
+	jawnosDeskDark() { return false; },
+	jawnosPrinterLine() { return '#456'; },
+	jawnosPrinterHalo() { return undefined; },
+	jawnosButtonBorderWidth() { return 2; },
+	jawnosApptColour(s) { return s && s.colour; },
+	jawnosTextureStroke() {}, jawnosTextureFillCircle() {}, jawnosPrinterText() {},
+	jawnosTextureDark() { return false; }
+};
+vm.createContext(sandbox);
+vm.runInContext(src, sandbox);
+const appts = {
+	__specs: { start: 0, timestamp: 1000, pseudonyms: [] },
+	app1: { setting: { colour: '#123456' }, list: [
+		{ type: 'start', formatted_name: 'A', timestamp: 500, duration: 100, s_percent: 0.5, s_start_percent: 0.4 }
+	] }
+};
+const snap = () => ({ clears, resizes, headers, width: cw, height: ch });
+sandbox.timelinePrinter(appts);
+const s1 = snap();
+sandbox.timelinePrinter(appts);
+const s2 = snap();
+cw = 0; // a released/lost backing store must repaint
+const s2b = snap();
+sandbox.timelinePrinter(appts);
+const s3 = snap();
+appts.app1.list[0].formatted_name = 'B';
+sandbox.timelinePrinter(appts);
+const s4 = snap();
+ink = '#fff';
+sandbox.timelinePrinter(appts);
+const s5 = snap();
+viewW = 900;
+sandbox.timelinePrinter(appts);
+const s6 = snap();
+console.log(JSON.stringify({ s1, s2, s2b, s3, s4, s5, s6 }));
+JS
+	close $fh;
+	my $out = `$node_bin $harness "$root/public/js/manager/timelineprinter.js" 2>&1`;
+	my $run = eval { decode_json($out) };
+	ok(ref $run eq 'HASH', 'the timeline repaint harness answered JSON') or diag($out);
+	if (ref $run eq 'HASH') {
+		my $s1 = $run->{'s1'};
+		is($s1->{'clears'}, 1, 'the first paint clears once');
+		is($s1->{'headers'}, 1, 'and draws the header');
+		is($run->{'s2'}->{'clears'}, $s1->{'clears'}, 'the same data does not clear the timeline again');
+		is($run->{'s2'}->{'headers'}, $s1->{'headers'}, 'nor redraw its header');
+		is($run->{'s2'}->{'resizes'}, $s1->{'resizes'}, 'and assigns no canvas width or height');
+		cmp_ok($run->{'s3'}->{'clears'}, '>', $run->{'s2'}->{'clears'}, 'a lost backing store repaints');
+		cmp_ok($run->{'s3'}->{'headers'}, '>', $run->{'s2'}->{'headers'}, 'and draws its header again');
+		is($run->{'s3'}->{'width'}, 1000, 'restoring the width it lost');
+		cmp_ok($run->{'s4'}->{'clears'}, '>', $run->{'s3'}->{'clears'}, 'changed row data repaints');
+		cmp_ok($run->{'s5'}->{'clears'}, '>', $run->{'s4'}->{'clears'}, 'a theme ink change repaints');
+		cmp_ok($run->{'s6'}->{'clears'}, '>', $run->{'s5'}->{'clears'}, 'a resize repaints');
+		cmp_ok($run->{'s6'}->{'resizes'}, '>', $run->{'s5'}->{'resizes'}, 'and assigns the new width');
+		is($run->{'s6'}->{'width'}, 900, 'at the new box');
+	}
+}
+else {
+	diag('node is not installed; the timeline repaint harness is skipped');
+}
 
 # --- and the file parses ----------------------------------------------------
 my $node = `command -v node 2>/dev/null`;

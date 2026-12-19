@@ -725,19 +725,34 @@ body.dark_theme #taskbar { background-image: linear-gradient(rgba(255,255,255,.0
 }
 /* The clock's face is not the present: the time machine or a timeshift has
    carried the view off now, or the poll that advances it has stopped. The plate
-   then lights up like a lamp - a warm rim and a halo that breathes - until the
-   face reads the present again. The inset keeps the sunk-plate shadow. */
+   then lights up like a lamp - a warm rim and a static halo - while an inner
+   glow breathes over it. The breathing rides opacity/transform on a
+   pseudo-element so it stays on the compositor instead of repainting a
+   box-shadow every frame. The inset keeps the sunk-plate shadow. */
 #taskbar_clock[astray="yes"] {
+	position: relative;
 	border-color: #e0a400;
 	background-color: rgba(255, 205, 40, 0.22);
+	box-shadow: inset 0 2px 5px rgba(0, 0, 0, 0.35), 0 0 9px 3px rgba(255, 205, 40, 0.8);
+}
+#taskbar_clock[astray="yes"]::after {
+	content: "";
+	position: absolute;
+	left: 0; right: 0; top: 0; bottom: 0;
+	border-radius: inherit;
+	pointer-events: none;
+	box-shadow: inset 0 0 10px 3px rgba(255, 205, 40, 0.9);
+	opacity: .35;
+	will-change: opacity, transform;
 	animation: taskbar_clock_astray 1.5s ease-in-out infinite;
 }
 @keyframes taskbar_clock_astray {
-	0%, 100% { box-shadow: inset 0 2px 5px rgba(0, 0, 0, 0.35), 0 0 5px 1px rgba(255, 205, 40, 0.55); }
-	50% { box-shadow: inset 0 2px 5px rgba(0, 0, 0, 0.35), 0 0 14px 4px rgba(255, 205, 40, 0.95); }
+	0%, 100% { opacity: .35; transform: scale(.985); }
+	50% { opacity: 1; transform: scale(1.015); }
 }
 @media (prefers-reduced-motion: reduce) {
-	#taskbar_clock[astray="yes"] { animation: none; box-shadow: inset 0 2px 5px rgba(0, 0, 0, 0.35), 0 0 9px 3px rgba(255, 205, 40, 0.8); }
+	#taskbar_clock[astray="yes"] { animation: none; }
+	#taskbar_clock[astray="yes"]::after { animation: none; opacity: .75; transform: none; }
 }
 /* The clock becomes a field while a time is typed into it: the entry rides where
    the face did, on the plate, with no chrome of its own. */
@@ -2271,7 +2286,9 @@ body.full_app_mode .window_fullview_exit { display: none !important; }
 
 /* Mail the server accepted rings the envelope until the mailbox is opened: the
    icon wears a red border that pulses, so the ring needs no extra markup and
-   survives the menu being fetched anew. */
+   survives the menu being fetched anew. Opacity/transform keeps the pulse on the
+   compositor instead of repainting a glowing box-shadow, and it stops with the
+   menu's own display when the menu is closed. */
 #start_menu img[waiting="yes"],
 #mailbox_toggle[waiting="yes"], #ticketmaker[waiting="yes"] {
 	border-color: red;
@@ -2279,8 +2296,12 @@ body.full_app_mode .window_fullview_exit { display: none !important; }
 }
 
 @keyframes mail_dot_pulse {
-	0%, 100% { box-shadow: 0 0 4px 1px red; }
-	50% { box-shadow: 0 0 14px 5px red; }
+	0%, 100% { opacity: .68; transform: scale(.94); }
+	50% { opacity: 1; transform: scale(1.04); }
+}
+@media (prefers-reduced-motion: reduce) {
+	#start_menu img[waiting="yes"],
+	#mailbox_toggle[waiting="yes"], #ticketmaker[waiting="yes"] { animation: none; opacity: 1; transform: none; }
 }
 
 /* The body is the only part that gives: the header, the page row and the foot

@@ -46,6 +46,30 @@ like($css, qr/\.wind\.jawnos_visual_paused > \.window_contents\s*\{[^}]*content-
 like($css, qr/\.wind\.jawnos_visual_paused > \.window_contents[^{]*\{[^}]*animation-play-state:\s*paused/s,
 	'and its CSS animations stop');
 
+# --- idle infinite animations stay on the compositor ------------------------
+# The astray clock's breathing halo and the waiting-mail pulse were box-shadow
+# keyframes, repainting their element every frame. They now animate only opacity
+# and transform (the clock's glow is a pseudo-element); the sync turn stays
+# compositor-only.
+my ($clock_keyframes) = $css =~ /(\@keyframes taskbar_clock_astray\s*\{.*?\n\})/s;
+ok($clock_keyframes, 'the astray clock keyframes are present');
+like($clock_keyframes // '', qr/opacity:/, 'the astray clock breathes with opacity');
+like($clock_keyframes // '', qr/transform:/, 'and transform');
+unlike($clock_keyframes // '', qr/box-shadow|border-color|background-color/, 'and repaints no shadow or colour');
+like($css, qr/#taskbar_clock\[astray="yes"\]::after\s*\{[^}]*animation:\s*taskbar_clock_astray/s,
+	'the glow itself rides the animated pseudo-element');
+like($css, qr/#taskbar_clock\[astray="yes"\]\s*\{[^}]*box-shadow:[^;]*rgba\(255, 205, 40, 0\.8\)/s,
+	'with a static warm halo on the plate');
+my ($mail_keyframes) = $css =~ /(\@keyframes mail_dot_pulse\s*\{.*?\n\})/s;
+ok($mail_keyframes, 'the waiting-mail keyframes are present');
+like($mail_keyframes // '', qr/opacity:/, 'the mail pulse breathes with opacity');
+like($mail_keyframes // '', qr/transform:/, 'and transform');
+unlike($mail_keyframes // '', qr/box-shadow/, 'and repaints no shadow');
+like($css, qr/\@keyframes folders_sync_turn \{ to \{ transform: rotate\(360deg\); \} \}/,
+	'the sync turn stays a composited rotation');
+like($css, qr/prefers-reduced-motion: reduce\) \{\s*#start_menu img\[waiting="yes"\][\s\S]{0,200}animation: none/s,
+	'reduced motion stops the mail pulse');
+
 my $node = (grep { -x $_ } map { "$_/node" } split /:/, ($ENV{PATH} || ''))[0];
 SKIP: {
 	skip 'node is needed to play the visibility check', 4 unless $node;

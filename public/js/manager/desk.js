@@ -11,6 +11,32 @@ var desk_poll_timer = undefined;
 var desk_clock_timer = undefined;
 var desk_rail_timer = undefined;
 
+// A hidden full-screen canvas keeps a backing store only to sit unused. Drop it
+// and the printer that next shows that canvas sizes and paints it again.
+function deskReleaseCanvas(id) {
+	var canvas = document.getElementById(id);
+	if (!canvas) { return; }
+	if (canvas.width || canvas.height) {
+		canvas.width = 0;
+		canvas.height = 0;
+	}
+	if (canvas.style && canvas.style.height) { canvas.style.height = ''; }
+}
+
+// Hide the backdrop and forget the picture it held: a hidden canvas must not
+// leave the watchdog waking to repaint a picture nobody is looking at.
+function deskHideBackdrop() {
+	$('#background').hide();
+	if (typeof window !== 'undefined') {
+		window.backgroundLastPictureAppts = null;
+		window.backgroundLastPictureRespons = null;
+		window.backgroundLastAppts = null;
+		window.backgroundLastRespons = null;
+		window.currentBackground = '';
+	}
+	deskReleaseCanvas('background');
+}
+
 function deskRefreshIfVisible() {
 	if (!desk_visible) { return; }
 	deskLoad();
@@ -21,10 +47,11 @@ function deskShow() {
 	// the appointment poll that used to do this is skipped for the desk
 	$.each(['leaderboard', 'clockface', 'timeline', 'calendar', 'continent', 'narrator'], function (i, v) {
 		$('#' + v).hide();
+		if (v === 'timeline') { deskReleaseCanvas(v); }
 	});
 	$('#desk').show();
 	if (localStorage.getItem('background_images') == 'on') { $('#background').show(); }
-	else { $('#background').hide(); }
+	else { deskHideBackdrop(); }
 	$('#desk_layer').addClass('active');
 	deskPrinter();
 	// the wallpaper is repainted whole on a resize, which takes the rail with it;
@@ -113,7 +140,7 @@ function deskRailRefresh() {
 				}, response);
 			}
 			else if (was_backdrop) {
-				$('#background').hide();
+				deskHideBackdrop();
 				desk_paint_key = '';
 				deskPrinter();
 			}

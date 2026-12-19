@@ -145,6 +145,32 @@ function backgroundWatchdogStart() {
 	backgroundWatchdogTimer = setInterval(backgroundWatchdog, 5000);
 }
 
+// A compact key for the fallback paint (header clock and rail over no picture):
+// the moment, the clothes, the theme and the canvas box. An unchanged poll must
+// not clear or redraw the whole backdrop for the same pixels.
+function backgroundFallbackKey(appts, respons) {
+	var specs = (appts && appts['__specs']) || {};
+	var clothes = (respons && respons['clothesline']) || [];
+	var clothes_key = [];
+	for (var i = 0; i < clothes.length; i++) {
+		var c = clothes[i];
+		if (!c) { continue; }
+		clothes_key.push(c['formatted_name'] || '', c['app'] || '', c['colour'] || '',
+			c['dark_colour'] || '', c['head'] ? '1' : '0', c['wave'] == undefined ? '' : c['wave']);
+	}
+	return ['fallback', specs['timestamp'] || '', specs['time_machine_stationary'] || '',
+		$('#background').width(), $(window).height(),
+		typeof headerHeight != 'undefined' ? headerHeight : 0,
+		typeof clothesLineHeight != 'undefined' ? clothesLineHeight : 0,
+		typeof clotheslineEnabled != 'undefined' && clotheslineEnabled ? 1 : 0,
+		(typeof jawnosPrinterInk == 'function') ? jawnosPrinterInk() : '',
+		(typeof jawnosPrinterLine == 'function') ? jawnosPrinterLine() : '',
+		(typeof jawnosPrinterHalo == 'function') ? jawnosPrinterHalo() : '',
+		typeof jawnos_clock_format != 'undefined' ? jawnos_clock_format : '',
+		typeof jawnos_clock_timezone != 'undefined' ? jawnos_clock_timezone : '',
+		clothes_key.join('\u0001')].join('|');
+}
+
 function backgroundPrinter(appts,respons) {
 	backgroundLastAppts = appts; backgroundLastRespons = respons;
 	canvas = document.getElementById('background');
@@ -182,19 +208,27 @@ function backgroundPrinter(appts,respons) {
 	// canvas measures 0 wide, and a 0 wide canvas never shows the picture
 	$('#background').show();
 
-	// plain: clear the backdrop so the desk's own paint (under it) shows, and
-	// forget the last picture so a switch back to one draws fresh pixels
+	// plain: drop the backdrop's pixels so the desk's own paint (under it) shows,
+	// and forget the last picture so a switch back to one draws fresh pixels.
+	// A plain backdrop holds no pixels: release the full-screen backing store
+	// once instead of clearing it on every poll; a picture restores it.
 	if (source && source.kind == 'plain') {
 		backgroundLastPictureAppts = null;
 		backgroundLastPictureRespons = null;
-		currentBackground = '';
-		backgroundCanvasSize(canvas, false);
-		ctx.clearRect(0, 0, canvas.width, canvas.height);
+		if (currentBackground == 'plain' && !canvas.width && !canvas.height) { return; }
+		currentBackground = 'plain';
+		if (canvas.width || canvas.height) { canvas.width = 0; canvas.height = 0; }
+		if (canvas.style && canvas.style.height) { canvas.style.height = ''; }
 		return;
 	}
 
 	if (!(source && source.url)) {
-		currentBackground = '';
+		var fallback_key = backgroundFallbackKey(appts, respons);
+		var fallback_width = $('#background').width();
+		var fallback_height = $(window).height();
+		if (currentBackground == fallback_key
+			&& canvas.width == fallback_width && canvas.height == fallback_height) { return; }
+		currentBackground = fallback_key;
 		backgroundFallback(ctx, appts, respons, canvas);
 		return;
 	}

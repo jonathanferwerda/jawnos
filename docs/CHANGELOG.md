@@ -4,6 +4,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 (`v<version> - ...`) mark the points where `VERSION` was bumped.
 
 ## 2026-12-19
+- v0.1.6625 - ui: skip unchanged canvas repaints and keep idle animations composited
 - v0.1.6624 - sync ring: write progress only on change and drop infinite paint animation
 - v0.1.6623 - clock: write only changed text and state on the 1 Hz tick
 - v0.1.6622 - downloads: the app release names 0.118.534 (jawnos-app-1532-0.118.534.apk)

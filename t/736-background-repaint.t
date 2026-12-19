@@ -10,6 +10,7 @@ use FindBin;
 use lib "$FindBin::Bin/lib", "t/lib";
 use Test::More;
 use JSON::PP qw(decode_json);
+use File::Temp qw(tempfile);
 use JawnOSTest;
 
 my $repo = root();
@@ -52,5 +53,103 @@ cmp_ok($result->{'pixel_watchdog_redraws'}, '>', 0,
 	'blank pixels at full size are sampled and repainted by the watchdog');
 is($result->{'tone'}, 'dark', 'a pick that names its tone publishes it for the printers');
 is($result->{'window_tone'}, 'dark', 'and on the window global canvas text reads');
+
+# --- plain and fallback repaints are skipped too ----------------------------
+# A plain backdrop holds no pixels: the backing store is released once, not
+# cleared on every poll, and a picture restores it. The no-picture fallback
+# (header clock + rail) is keyed on its moment, clothes, theme and box; an
+# unchanged poll does not run it again, while a changed moment or a lost store
+# does.
+my ($fh, $harness2) = tempfile(SUFFIX => '.js', UNLINK => 1);
+print $fh <<'JS';
+const fs = require('fs'), vm = require('vm');
+const src = fs.readFileSync(process.argv[2], 'utf8');
+let clears = 0, draws = 0, resizes = 0, headers = 0, clothes = 0;
+let cw = 0, ch = 0;
+const canvas = { style: {} };
+Object.defineProperty(canvas, 'width', { get() { return cw; }, set(v) { cw = v; resizes++; } });
+Object.defineProperty(canvas, 'height', { get() { return ch; }, set(v) { ch = v; resizes++; } });
+const ctx = {
+	save() {}, restore() {},
+	clearRect() { clears++; },
+	drawImage() { draws++; },
+	getImageData() { return { data: [10, 20, 30, 255] }; }
+};
+canvas.getContext = function () { return ctx; };
+const body = { insertBefore() {}, appendChild() {} };
+canvas.parentNode = body;
+const windowRef = { devicePixelRatio: 1 };
+function jq(sel) {
+	if (sel === windowRef) { return { height: () => 300 }; }
+	return { show() {}, width: () => 400, height: () => 300, css() {} };
+}
+const document = {
+	body,
+	getElementById(id) { return id === 'background' ? canvas : null; }
+};
+const localStorage = { getItem() { return ''; }, setItem() {} };
+function ImageFake() {
+	this.naturalWidth = 400; this.naturalHeight = 300;
+	const self = this;
+	Object.defineProperty(this, 'src', { set(value) {
+		self._src = value;
+		if (self.onload) { self.onload(); }
+	} });
+}
+const sandbox = {
+	window: windowRef, document, $: jq, localStorage, Image: ImageFake,
+	headerPrinter() { headers++; },
+	clotheslineHanger() { clothes++; },
+	headerHeight: 0, clothesLineHeight: 0, clotheslineEnabled: true,
+	jawnosPrinterInk() { return '#000'; },
+	jawnosPrinterLine() { return '#456'; },
+	jawnosPrinterHalo() { return undefined; },
+	setInterval() { return 7; }, clearInterval() {},
+	console, Math, Date, isFinite, Number, String, Object, Array
+};
+vm.createContext(sandbox);
+vm.runInContext(src, sandbox);
+const snap = () => ({ clears, draws, resizes, headers, clothes, width: cw, height: ch });
+sandbox.backgroundPrinter({ __specs: { wallpaper: { kind: 'plain' } } }, {});
+const p1 = snap();
+sandbox.backgroundPrinter({ __specs: { wallpaper: { kind: 'plain' } } }, {});
+const p2 = snap();
+sandbox.backgroundPrinter({ __specs: { wallpaper: { kind: 'landscape', url: '/a.jpg', opacity: 1, tone: 'dark' } } }, {});
+const pic = snap();
+const fb_payload = { __specs: { timestamp: 100 } };
+const fb_response = { clothesline: [{ app: 'a', formatted_name: 'A' }] };
+sandbox.backgroundPrinter(fb_payload, fb_response);
+const f1 = snap();
+sandbox.backgroundPrinter(fb_payload, fb_response);
+const f2 = snap();
+sandbox.backgroundPrinter({ __specs: { timestamp: 101 } }, fb_response);
+const f3 = snap();
+sandbox.backgroundPrinter({ __specs: { timestamp: 101 } }, { clothesline: [{ app: 'a', formatted_name: 'B' }] });
+const f4 = snap();
+cw = 0;
+sandbox.backgroundPrinter({ __specs: { timestamp: 101 } }, { clothesline: [{ app: 'a', formatted_name: 'B' }] });
+const f5 = snap();
+console.log(JSON.stringify({ p1, p2, pic, f1, f2, f3, f4, f5 }));
+JS
+close $fh;
+my $out2 = `$node $harness2 $repo/public/js/chunks/backgroundprinter.js 2>&1`;
+my $r2 = eval { decode_json($out2) };
+ok(ref $r2 eq 'HASH', 'the plain/fallback harness answered JSON') or diag($out2);
+if (ref $r2 eq 'HASH') {
+	is($r2->{'p1'}->{'width'}, 0, 'a plain backdrop releases its backing store');
+	is($r2->{'p1'}->{'clears'}, 0, 'without clearing a canvas that holds no pixels');
+	is($r2->{'p2'}->{'resizes'}, $r2->{'p1'}->{'resizes'}, 'and a repeated plain poll touches nothing');
+	is($r2->{'pic'}->{'width'}, 400, 'a picture restores the backing store at its box');
+	is($r2->{'pic'}->{'height'}, 300, 'and its height');
+	is($r2->{'pic'}->{'draws'}, 1, 'and draws once');
+	is($r2->{'f1'}->{'headers'}, 1, 'the fallback paints the header once');
+	is($r2->{'f1'}->{'clothes'}, 1, 'and hangs the rail');
+	is($r2->{'f2'}->{'headers'}, $r2->{'f1'}->{'headers'}, 'an unchanged fallback poll paints no header again');
+	is($r2->{'f2'}->{'clothes'}, $r2->{'f1'}->{'clothes'}, 'and re-hangs no rail');
+	cmp_ok($r2->{'f3'}->{'headers'}, '>', $r2->{'f2'}->{'headers'}, 'a changed moment repaints the fallback');
+	cmp_ok($r2->{'f4'}->{'clothes'}, '>', $r2->{'f3'}->{'clothes'}, 'a changed rail repaints it');
+	cmp_ok($r2->{'f5'}->{'headers'}, '>', $r2->{'f4'}->{'headers'}, 'a lost backing store repaints it');
+	is($r2->{'f5'}->{'width'}, 400, 'and restores the box');
+}
 
 done_testing();

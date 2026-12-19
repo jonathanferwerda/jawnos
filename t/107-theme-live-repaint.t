@@ -108,6 +108,19 @@ like($js, qr/jawnosApplyInk\(\);\s*\n\s*jawnosThemeLayoutRepaint\(\);/,
 like($js, qr/window\.jawnos_theme_suppress_icon_reload\s*=\s*false;\s*\n(?:\s*\/\/[^\n]*\n)*\s*jawnosThemeLayoutRepaint\(\);/,
 	'a theme bundle push repaints the layout');
 
+# --- a hidden canvas does not keep a full-screen backing store --------------
+# The desk shows no timeline, so the layout's full-screen canvas is released
+# while hidden and sized again by the printer that next shows it. A hidden
+# backdrop forgets its picture for the same reason: the watchdog must not wake
+# to repaint what nobody sees.
+
+like($desk, qr/function deskReleaseCanvas\(id\) \{/, 'a hidden canvas can drop its backing store');
+like($desk, qr/if \(v === 'timeline'\) \{ deskReleaseCanvas\(v\); \}/,
+	'the desk releases the timeline canvas it hides');
+like($desk, qr/function deskHideBackdrop\(\) \{/, 'hiding the backdrop is one guarded step');
+like($desk, qr/window\.backgroundLastPictureAppts = null;/, 'the hidden backdrop forgets its picture');
+like($desk, qr/deskReleaseCanvas\('background'\)/, 'and releases its backing store');
+
 # --- the wallpaper reads the theme's values, not the light defaults --------
 like($desk, qr/getComputedStyle\(document\.body\)\.getPropertyValue/,
 	'the wallpaper reads its surfaces from the body, where a theme writes them');
