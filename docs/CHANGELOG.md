@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-19
 
+- v0.1.6535 - downloads: the app release names 0.118.522 (jawnos-app-1520-0.118.522.apk)
 - v0.1.6534 - companion: keep the overlay off the soft tier so page text never walks him across the desk
 - v0.1.6533 - chat: bound message-body search to the newest rows
 - v0.1.6532 - chat: resolve phones once in search and skip single-character queries
