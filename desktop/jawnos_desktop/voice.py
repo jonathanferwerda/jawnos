@@ -58,6 +58,7 @@ DEFAULTS = {
     "follow_up_seconds": 8,
     "duck": True,
     "duck_percent": 10,
+    "chime": True,
     "silence_ms": 1000,
     "max_utterance_ms": 12000,
     "conversation_minutes": 5,
@@ -475,6 +476,67 @@ def wav_bytes(pcm, rate=RATE):
         b"fmt ", struct.pack("<IHHIIHH", 16, 1, 1, rate, rate * 2, 2, 16),
         b"data", struct.pack("<I", size),
     )) + pcm
+
+
+# The watch's two-tone acknowledgment: A5 then E6 for the wake (listening)
+# chime, the pair reversed when the capture ends. The same frequencies and
+# lengths the deck and watch play, so the desk sounds like the rest of the
+# house when it hands the microphone back.
+CHIME_LOW_HZ = 880
+CHIME_HIGH_HZ = 1319
+CHIME_LOW_MS = 95
+CHIME_HIGH_MS = 65
+CHIME_GAP_MS = 12
+CHIME_AMP = 7000
+
+
+def chime_pcm(kind="wake", rate=RATE):
+    """Raw s16le mono PCM for the listening ('wake') or done chime."""
+    wake = str(kind) != "done"
+    seg1_ms = CHIME_LOW_MS if wake else CHIME_HIGH_MS
+    seg2_ms = CHIME_HIGH_MS if wake else CHIME_LOW_MS
+    f1 = CHIME_LOW_HZ if wake else CHIME_HIGH_HZ
+    f2 = CHIME_HIGH_HZ if wake else CHIME_LOW_HZ
+
+    def tone(freq, ms):
+        n = max(1, int(rate * ms / 1000.0))
+        edge = max(1, rate // 200)          # 5 ms fade, so it does not click
+        return [int(round(CHIME_AMP * min(1.0, i / edge, (n - 1 - i) / edge)
+                          * math.sin(2.0 * math.pi * freq * i / rate)))
+                for i in range(n)]
+
+    gap = [0] * int(rate * CHIME_GAP_MS / 1000.0)
+    samples = tone(f1, seg1_ms) + gap + tone(f2, seg2_ms)
+    return struct.pack("<%dh" % len(samples), *samples)
+
+
+def desktop_device_id():
+    """The name the arbiter and the ask route use for this listener."""
+    return "desktop-" + (socket.gethostname() or "local")
+
+
+def ui_focused():
+    """True when the manager page (or its companion) is the focused window.
+
+    The page reports this in the layout file the floating Jawn already reads;
+    a report older than two minutes is treated as absent so a closed page does
+    not keep claiming the room."""
+    path = os.path.join(core_paths.state_dir(), "voice-widget-layout.json")
+    try:
+        with open(path, "r", encoding="utf-8") as fh:
+            data = json.load(fh)
+    except (OSError, ValueError):
+        return False
+    if not isinstance(data, dict) or not data.get("focused"):
+        return False
+    at = data.get("at")
+    if isinstance(at, (int, float)) and at > 0:
+        try:
+            if abs(time.time() * 1000.0 - float(at)) > 120000.0:
+                return False
+        except (TypeError, ValueError, OverflowError):
+            pass
+    return True
 
 
 _MODEL_SELECT = re.compile(
@@ -1034,6 +1096,12 @@ class Daemon:
         self.capture_seq = 0
         self.speech_run = 0
         self.capture = None
+        self.capture_reason = ""
+        self.claim_client = None
+        self.claim_state = "idle"
+        self.claim_result = None
+        self.claim_gen = 0
+        self.claim_wait_finish = False
         self.capture_started = 0.0
         self.capture_speech = False
         self.capture_silence = 0.0
@@ -1131,6 +1199,7 @@ class Daemon:
                 self._close_audio()
                 if self.notified_on:
                     self.notified_on = False
+                    self._chime("done")
                     self._notice("off", "Jawn is not listening.", persistent=False)
                 self._publish(gate_ready=False, listening=False,
                               enabled=False, error="")
@@ -1162,6 +1231,7 @@ class Daemon:
         self._publish(running=False, listening=False, gate_ready=False)
         if self.notified_on:
             self.notified_on = False
+            self._chime("done")
             self._notice("off", "Jawn is not listening.", persistent=False)
         self.log.info("voice daemon stopped")
 
@@ -1341,6 +1411,13 @@ class Daemon:
             self._on_frame(frame)
 
     def _on_frame(self, frame):
+        # A claim that resolved in its worker thread is applied here, on the
+        # audio loop, so the capture state and the chime/duck stay single-threaded.
+        pending_claim = self.claim_result
+        if pending_claim is not None:
+            self.claim_result = None
+            decision, answer, gen = pending_claim
+            self._apply_claim(decision, answer, gen)
         # A capture or a turn that has wedged must not leave the show quiet.
         if self.ducker is not None and time.monotonic() - self.duck_started > 25.0:
             self.log.warning("the capture overran; putting the volume back")
@@ -1351,6 +1428,7 @@ class Daemon:
         if self.gate:
             self.gate.feed(frame)
             if self.gate.events:
+                probs = list(self.gate.events)
                 self.gate.events.clear()
                 if self.capture is None:
                     # A fresh wake word supersedes a turn still thinking or a
@@ -1360,7 +1438,8 @@ class Daemon:
                     self._request_speech_mute()
                     if self.busy or self.speaking:
                         self._interrupt_turn()
-                    self._start_capture("wake")
+                    peak = max(probs) if probs else self.gate.prob
+                    self._start_wake_capture(peak)
                     return
         if self.capture is not None:
             self._capture_frame(frame, level)
@@ -1426,10 +1505,98 @@ class Daemon:
 
     # ---- capture and endpointing ----------------------------------------
 
-    def _start_capture(self, reason):
+    def _claim_client(self):
+        # Its own client: a claim must not wait behind a slow turn or a rolling
+        # read (ManagerClient serializes on one lock).
+        if self.claim_client is None:
+            self.claim_client = usage.ManagerClient(logger=self.log)
+        return self.claim_client
+
+    def _chime(self, kind):
+        if self.settings.get("chime") is False:
+            return
+        data = chime_pcm(kind)
+
+        def play():
+            try:
+                play_bytes(data, rate=RATE, raw=True, log=self.log)
+            except Exception as exc:
+                self.log.debug("chime failed: %s", exc)
+
+        threading.Thread(target=play, daemon=True).start()
+
+    def _start_wake_capture(self, prob):
+        # Start recording at once (the pre-roll already holds the phrase and the
+        # first command word) while the claim runs in its own thread; the chime
+        # and duck wait for the grant so a yielding listener stays silent.
+        self._start_capture_buffer("wake")
+        self.claim_gen += 1
+        gen = self.claim_gen
+        self.claim_state = "pending"
+        self.claim_result = None
+        self.claim_wait_finish = False
+        level = self.level_smooth if self.level_smooth is not None else 0.0
+        floor = self.floor if self.floor is not None else 0.0
+        threading.Thread(target=self._claim_wake,
+                         args=(gen, prob, level, floor), daemon=True).start()
+
+    def _claim_wake(self, gen, prob, level, floor):
+        confidence = max(0.0, min(1.0, float(prob or 0) / 255.0))
+        snr = 0.0
+        try:
+            if floor and floor > 0:
+                snr = max(0.0, min(50.0, float(level) / float(floor)))
+        except (TypeError, ValueError, ZeroDivisionError):
+            snr = 0.0
+        form = {
+            "action": "claim",
+            "device": desktop_device_id(),
+            "kind": "desktop",
+            "group": "",
+            "onset_ms": str(int(time.time() * 1000)),
+            "confidence": "%.3f" % confidence,
+            "snr": "%.2f" % snr,
+            "ui_focused": "1" if ui_focused() else "0",
+            "transport": "http",
+        }
+        decision = "go"
+        answer = {}
+        try:
+            found = self._claim_client().post_form(
+                "/manager/sound/wake/claim", form, timeout=3)
+            if isinstance(found, dict):
+                answer = found
+                if str(found.get("decision") or "") == "yield":
+                    decision = "yield"
+        except Exception as exc:
+            self.log.debug("claim failed; proceeding locally: %s", exc)
+        self.claim_result = (decision, answer, gen)
+
+    def _apply_claim(self, decision, answer, gen):
+        if gen != self.claim_gen or self.capture is None:
+            return
+        if decision == "yield":
+            self.claim_state = "yielded"
+            self.log.info("wake yielded to %s",
+                          (answer or {}).get("holder") or "another listener")
+            self.capture = None
+            self.capture_reason = ""
+            self.claim_wait_finish = False
+            with self.partial_lock:
+                self.partial_pending = None
+            self._publish()
+            return
+        self.claim_state = "granted"
+        self._announce_capture("wake")
+        if self.claim_wait_finish:
+            self.claim_wait_finish = False
+            self._finish_capture()
+
+    def _start_capture_buffer(self, reason):
         self.capture = bytearray()
         for frame in self.pre_roll:
             self.capture.extend(frame)
+        self.capture_reason = reason
         self.capture_started = time.monotonic()
         self.capture_speech = False
         self.capture_silence = 0.0
@@ -1445,11 +1612,22 @@ class Daemon:
         self.partial_next_at = self.capture_started + 0.9
         self.partial_tail = False
         self.log.info("capture started (%s)", reason)
+
+    def _announce_capture(self, reason):
         self._duck()
         self._notice("wake", "Listening…", persistent=True)
         self._publish(last_wake=int(time.time()))
+        if reason == "wake":
+            self._chime("wake")
+
+    def _start_capture(self, reason):
+        self._start_capture_buffer(reason)
+        self.claim_state = "granted"
+        self._announce_capture(reason)
 
     def _capture_frame(self, frame, level):
+        if self.claim_wait_finish:
+            return
         self.capture.extend(frame)
         elapsed = time.monotonic() - self.capture_started
         # The wake phrase itself rides in the pre-roll. Give its tail a moment
@@ -1468,7 +1646,8 @@ class Daemon:
         silence = max(200, int(self.settings.get("silence_ms") or 1000)) / 1000.0
         longest = max(2000, int(self.settings.get("max_utterance_ms") or 12000)) / 1000.0
         if self.capture_speech:
-            if not self.partial_inflight and now >= self.partial_next_at:
+            if (self.claim_state == "granted" and not self.partial_inflight
+                    and now >= self.partial_next_at):
                 self._partial_kick(self.capture)
                 self.partial_next_at = now + 1.25
             # The pause that will end the turn is also the best moment to read
@@ -1476,7 +1655,8 @@ class Daemon:
             # waiting out its silence, so this read can stand as the turn's own
             # text. It fires before the endpoint whatever the silence setting.
             tail_at = min(0.30, max(0.10, silence * 0.35))
-            if self.capture_silence >= tail_at and not self.partial_tail:
+            if (self.claim_state == "granted"
+                    and self.capture_silence >= tail_at and not self.partial_tail):
                 self.partial_tail = True
                 self._partial_kick(self.capture, tail=True)
         if self.capture_speech and self.capture_silence >= silence:
@@ -1484,8 +1664,13 @@ class Daemon:
         elif elapsed >= longest:
             self._finish_capture()
         elif not self.capture_speech and elapsed >= 2.5:
+            if self.claim_state == "pending":
+                self.claim_wait_finish = True
+                return
             self.log.info("no speech after the gate; dropping the capture")
+            self._end_capture_chime()
             self.capture = None
+            self.capture_reason = ""
             with self.partial_lock:
                 self.partial_pending = None
             self._unduck()
@@ -1552,9 +1737,22 @@ class Daemon:
         if job is not None:
             threading.Thread(target=self._partial_work, args=job, daemon=True).start()
 
+    def _end_capture_chime(self):
+        if getattr(self, "capture_reason", "") == "wake":
+            self._chime("done")
+
     def _finish_capture(self):
+        if self.claim_state == "pending":
+            self.claim_wait_finish = True
+            return
+        if self.claim_state == "yielded":
+            self.capture = None
+            self.capture_reason = ""
+            return
         pcm = bytes(self.capture or b"")
+        self._end_capture_chime()
         self.capture = None
+        self.capture_reason = ""
         with self.partial_lock:
             self.partial_pending = None
         self._unduck()
@@ -1737,6 +1935,8 @@ class Daemon:
             ask_at = time.monotonic()
             result = self._ask(text)
             self.log.info("turn: brain %.0fms", (time.monotonic() - ask_at) * 1000)
+            if isinstance(result, dict) and result.get("yielded"):
+                return
             if self._turn_stale(seq):
                 self.log.info("turn superseded while the Guide was thinking")
                 return
@@ -1803,13 +2003,21 @@ class Daemon:
         # device. The Help window's act loop is the fallback for a question the
         # spoken brain does not claim.
         brain = self.client.post_form("/manager/sound/wake/ask",
-                                      {"text": text}, timeout=180)
+                                      {"text": text,
+                                       "device": desktop_device_id(),
+                                       "group": ""}, timeout=180)
         if brain is None:
             # The manager may have restarted while the listener kept running.
             self.client.reset_session()
             brain = self.client.post_form("/manager/sound/wake/ask",
-                                          {"text": text}, timeout=180)
+                                          {"text": text,
+                                           "device": desktop_device_id(),
+                                           "group": ""}, timeout=180)
         if brain:
+            if brain.get("yielded"):
+                self.log.info("turn yielded to another listener (%s)",
+                              brain.get("holder") or "")
+                return {"text": "", "kind": "answer", "yielded": True}
             kinds = brain.get("kinds")
             if isinstance(kinds, dict):
                 self.speech_kinds = speech_kinds_normalize(kinds)

@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-19
 
+- v0.1.6608 - voice: one listener owns the room, with a shared arbitration lease and listening chimes
 - v0.1.6607 - guide: open browser URLs and control desktop/phone screens
 - v0.1.6606 - downloads: the app release names 0.118.532 (jawnos-app-1530-0.118.532.apk)
 - v0.1.6605 - webui: stop the idle frame monitor, quiet the layout report, power-saver on battery

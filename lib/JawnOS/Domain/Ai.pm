@@ -4306,6 +4306,20 @@ sub voice_ingest {
 	# WiFi file after a BLE stream, or the reverse) would otherwise run the
 	# person's command twice. A memo is not claimed: its file still follows the
 	# deferred stream above and must be allowed through.
+	if ($mode ne $VOICE_NOTE_MODE) {
+		# Two devices that heard the same utterance but could not claim (no
+		# radio, a hub that was down) still must not both answer. The first clip
+		# in the group owns the room for a few seconds; the second is yielded
+		# before whisper and acknowledged so the device drops its copy.
+		my $guard = eval { &subs::voice_claim_ingest_guard($meta->{'chip_id'}, $meta->{'group'}, $meta->{'ts'}) };
+		if (ref $guard eq 'HASH' && $guard->{'yield'}) {
+			$log->info('voice: clip yielded to ' . ($guard->{'holder'} // '?')
+				. ' (chip=' . ($meta->{'chip_id'} // '-') . ' mode=' . $mode
+				. ' source=' . $source . ')') if $log;
+			&subs::voice_clip_ack($meta);
+			return { status => 'yielded', holder => ($guard->{'holder'} // '') };
+		}
+	}
 	if ($mode ne $VOICE_NOTE_MODE
 		&& !&subs::voice_clip_fresh($meta->{'chip_id'}, $meta->{'ts'})) {
 		$log->info('voice: duplicate clip dropped (chip=' . ($meta->{'chip_id'} // '-')

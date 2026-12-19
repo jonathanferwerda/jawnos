@@ -837,6 +837,20 @@ static void deckVoiceListenTask(void *pv) {
         // not the command after a pause - so stamp the first speech frame and keep it
         if (!have_onset) { have_onset = true; onset_ts = (uint32_t)rightNow(); voiceHeard = true; }
         if (++speech_run < VOICE_ONSET_FRAMES) { continue; }
+        // A wake word asks the house first: another listener that is closer or
+        // already focused gets the room and this one stays armed and silent.
+        if (wake_mode) {
+          float snr = (float)rms / (float)(voice_ambient_rms ? voice_ambient_rms : 1);
+          int claim = deck_voice_claim(rightNow(), voice_dbg_peak, snr);
+          if (claim == 0) {
+            deckLog("%s", "[voice] wake yielded to another listener");
+            speech_run = 0;
+            voiceHeard = false;
+            have_onset = false;
+            onset_ts = 0;
+            continue;
+          }
+        }
         if (!create_wav_header_on_flash(VOICE_CAPTURE_PATH, MIC_I2S_SAMPLE_RATE, MIC_I2S_BITS_PER_SAMPLE, 1)) { break; }
         recording = true;
         rec_ms = 0;

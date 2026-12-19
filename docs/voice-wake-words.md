@@ -186,6 +186,39 @@ watch, deck, laptop, and Pico.
   true; }`); a three-wake probe holds one int figure the whole way. The vendor tree
   is not a repo: `jw/patches/microfeatures-populate-once.patch`.
 
+## Multi-device arbitration ("I got this")
+
+When several listeners hear the same wake phrase, only one owns the room's
+microphone. The manager is the referee (`lib/JawnOS/Domain/VoiceClaim.pm`,
+`POST /manager/sound/wake/claim` and the board route
+`POST /watch/voice/claim`):
+
+- Each listener asks for a lease at wake onset, before its chime and capture.
+  The manager holds a short claim window (220 ms by default) so a slower link
+  still arrives, then ranks the claims: explicit action, focused page/companion,
+  acoustic closeness (wake confidence plus mic SNR above the learned room floor),
+  capability (desktop > deck/phone > watch), earliest onset, then device id.
+- The winner gets `decision: go`; the others get `decision: yield` and stay
+  armed without a chime, ring, record or upload. A lease lives 30 s and renews
+  with the holder's own claims, so a follow-up turn stays on the same device.
+  An explicit claim (the phone's tap to listen) takes the room from a passive
+  wake.
+- The claim state is a locked JSON file under the machine's state dir; when the
+  house has a `sync_hub`, a machine forwards the claim to the hub over the
+  signed peer rail so one arbiter sees every manager. If the hub is unreachable
+  the claim falls back locally.
+- A device that cannot claim proceeds optimistically; `voice_ingest`'s group
+  guard drops a second device's clip arriving within 5 s of the first and acks
+  it so the loser drops its copy. `/manager/sound/wake/ask` also refuses a
+  desktop turn when another device holds the room.
+- The desktop listener (`desktop/jawnos_desktop/voice.py`), the T-Deck
+  (`jt_14`/`jt_15`) and the watch (`jw_08`/`jw_09`) send the claim over WiFi; the
+  Android companion (`JawnCompanionOverlay` + `JawnChime`) claims when its
+  double-tap listen starts and releases on stop.
+- Listening chimes match the watch and deck: A5 (880 Hz, 95 ms) then E6
+  (1319 Hz, 65 ms) for the wake, the pair reversed for unlistening. The desktop,
+  the phone and the web page's clip listener play them; the boards already did.
+
 ## Next steps
 
 1. **Desktop wake word landed.** `desktop/jawnos-voice-daemon` compiles this file's

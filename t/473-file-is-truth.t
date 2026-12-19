@@ -32,6 +32,10 @@ use POSIX ();
 require(root() . '/lib/JawnOS/Domain/Ai.pm');
 require(root() . '/lib/JawnOS/Domain/Ble2.pm');
 
+# The voice-claim ingest guard keeps a small JSON file; give this test its own
+# directory so two runs never share a room's claim.
+local $ENV{'JAWNOS_VOICE_CLAIMS'} = tempdir('jawnos-voice-claims-XXXXXX', TMPDIR => 1, CLEANUP => 1);
+
 binmode Test::More->builder->output,         ':encoding(UTF-8)';
 binmode Test::More->builder->failure_output, ':encoding(UTF-8)';
 
@@ -315,7 +319,8 @@ like($watch, qr/t_arrival => \$t_arrival/, 'the WiFi route stamps when the clip 
 		$main::WHISPER = 'start email test';
 		&subs::voice_ingest('raw', {
 			voice => 'hey_jawn', source => 'file', chip_id => 'timing-chip',
-			ts => 1_700_002_000, t_arrival => &subs::rightNow() - 250,
+			group => 'timing', ts => 1_700_002_000,
+			t_arrival => &subs::rightNow() - 250,
 		});
 	}
 	ok(scalar(grep { /voice: timing stage=asr/ } @logged),
@@ -324,6 +329,30 @@ like($watch, qr/t_arrival => \$t_arrival/, 'the WiFi route stamps when the clip 
 		'the ingest logs when the command was applied');
 	ok(scalar(grep { /since_onset=\d+ms/ } @logged),
 		'and the line carries the person-side clock');
+}
+
+# ------------------------------------------------ the group guard for a skipped claim
+# Two devices that could not claim still must not both act: the first clip in the
+# group owns the room for a few seconds, the second is yielded before whisper and
+# acknowledged so the loser drops its copy.
+{
+	reset_observers();
+	$main::WHISPER = 'start email test';
+	my $first_dev = &subs::voice_ingest('raw', {
+		voice => 'hey_jawn', source => 'file', chip_id => 'deck-a',
+		group => 'arb', ts => 1_700_002_500,
+	});
+	is($first_dev->{'status'}, 'done', 'the first device in the group acts');
+	reset_observers();
+	$main::WHISPER = 'start email test';
+	my $second_dev = &subs::voice_ingest('raw', {
+		voice => 'hey_jawn', source => 'file', chip_id => 'desktop-b',
+		group => 'arb', ts => 1_700_002_501,
+	});
+	is($second_dev->{'status'}, 'yielded', 'a second device in the same group yields');
+	is($second_dev->{'holder'}, 'deck-a', 'and is told whose clip stood');
+	is(scalar(@whisper), 0, 'the yielded clip never reaches whisper');
+	is(scalar(@acked), 1, 'the yielded clip is acked so the device drops it');
 }
 
 done_testing();

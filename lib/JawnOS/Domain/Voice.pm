@@ -45,6 +45,7 @@ my %DEFAULTS = (
 	follow_up_seconds    => 8,
 	duck                 => 1,
 	duck_percent         => 10,
+	chime                => 1,
 	silence_ms           => 1000,
 	max_utterance_ms     => 12000,
 	conversation_minutes => 5,
@@ -438,7 +439,7 @@ sub voice_save {
 	if (exists $changes->{'enabled'}) {
 		$settings->{'enabled'} = $changes->{'enabled'} ? 1 : 0;
 	}
-	foreach my $flag (qw(speak follow_up notify duck)) {
+	foreach my $flag (qw(speak follow_up notify duck chime)) {
 		next unless exists $changes->{$flag};
 		$settings->{$flag} = $changes->{$flag} ? 1 : 0;
 	}
@@ -683,6 +684,7 @@ sub voice_status {
 		follow_up => $settings->{'follow_up'} ? 1 : 0,
 		duck => $settings->{'duck'} ? 1 : 0,
 		duck_percent => $settings->{'duck_percent'},
+		chime => $settings->{'chime'} ? 1 : 0,
 		gate_ready => $state->{'gate_ready'} ? 1 : 0,
 		capturing => $state->{'capturing'} ? 1 : 0,
 		busy => $state->{'busy'} ? 1 : 0,

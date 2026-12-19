@@ -165,10 +165,51 @@ static bool voice_post_clip(const String &path, long ts, const char *mode) {
     }
     if (!reached && !ok && f) { f.seek(0, SeekSet); }
   }
-  homebase_down_until = (ok || reached) ? 0 : millis() + 20000;
-  f.close();
-  return ok;
-}
+  	homebase_down_until = (ok || reached) ? 0 : millis() + 20000;
+  	f.close();
+  	return ok;
+  }
+
+  // Ask the house who owns the room's microphone for this wake, before the chime
+  // and the capture. 1 = go, 0 = yield, -1 = no answer (proceed optimistically;
+  // the server's ingest guard catches the duplicate). A WiFi-less watch returns
+  // at once and keeps the old behaviour.
+  static int voice_claim(const char *mode, long onset_s, uint8_t confidence_q, float snr) {
+    if (homebaseIP.length() == 0 || authorization.length() == 0) { return -1; }
+    if (WiFi.status() != WL_CONNECTED) { return -1; }
+    clock_sync_system();
+    char onset[24];
+    snprintf(onset, sizeof onset, "%lld", (long long)onset_s * 1000LL);
+    WiFiClientSecure client;
+    client.setCACert(HOUSE_CA_PEM);
+    String url = "https://" + homebaseIP + "/watch/voice/claim?edt=watch"
+      + "&chip_id=" + chip_id_maker()
+      + "&kind=watch"
+      + "&onset_ms=" + String(onset)
+      + "&confidence=" + String((unsigned)confidence_q)
+      + "&snr=" + String(snr, 2)
+      + "&transport=wifi";
+    HTTPClient https;
+    https.setTimeout(2500);
+    https.setConnectTimeout(2000);
+    int verdict = -1;
+    if (https.begin(client, url)) {
+      https.addHeader("X-Jawn-Authorization", authorization);
+      int code = https.POST((uint8_t *)"", 0);
+      if (code >= 200 && code < 300) {
+        String body = https.getString();
+        if (body.indexOf("\"decision\":\"yield\"") >= 0 || body.indexOf("\"decision\": \"yield\"") >= 0) {
+          verdict = 0;
+        }
+        else if (body.indexOf("\"decision\":\"go\"") >= 0 || body.indexOf("\"decision\": \"go\"") >= 0) {
+          verdict = 1;
+        }
+      }
+      https.end();
+    }
+    Serial.printf("[voice] claim %s -> %d (wifi=%d)\n", mode ? mode : "?", verdict, (int)WiFi.status());
+    return verdict;
+  }
 
 // Ship a finished clip over the BLE link. The bridge frames the daemon -> watch
 // direction on its own, but the watch must frame this one: "<i>/<n>:" + part,

@@ -182,6 +182,13 @@ class EndpointTests(unittest.TestCase):
         os.environ["XDG_CONFIG_HOME"] = os.path.join(self.tmp.name, "config")
         self.daemon = voice.Daemon()
         self.daemon.settings = dict(voice.DEFAULTS)
+        self.daemon.settings["chime"] = False
+
+        class ClaimClient:
+            def post_form(self, path, data=None, timeout=None):
+                return {"ok": 1, "decision": "go", "holder": data.get("device", "")}
+
+        self.daemon.claim_client = ClaimClient()
 
     def tearDown(self):
         for key, value in (("XDG_STATE_HOME", self.old_state),
@@ -357,6 +364,141 @@ class EndpointTests(unittest.TestCase):
         self.assertFalse(self.daemon.speaking)
         self.assertTrue(cancel.is_set())
         self.assertEqual(self.daemon.turn_seq, 4)
+
+
+class ClaimTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.old_state = os.environ.get("XDG_STATE_HOME")
+        self.old_config = os.environ.get("XDG_CONFIG_HOME")
+        os.environ["XDG_STATE_HOME"] = os.path.join(self.tmp.name, "state")
+        os.environ["XDG_CONFIG_HOME"] = os.path.join(self.tmp.name, "config")
+        self.daemon = voice.Daemon()
+        self.daemon.settings = dict(voice.DEFAULTS)
+        self.daemon.settings["chime"] = False
+        self.daemon.settings["notify"] = 0
+
+    def tearDown(self):
+        for key, value in (("XDG_STATE_HOME", self.old_state),
+                           ("XDG_CONFIG_HOME", self.old_config)):
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
+        self.tmp.cleanup()
+
+    def test_chime_pcm_matches_the_watch_pair(self):
+        wake = voice.chime_pcm("wake")
+        done = voice.chime_pcm("done")
+        wake_ms = voice.CHIME_LOW_MS + voice.CHIME_GAP_MS + voice.CHIME_HIGH_MS
+        done_ms = voice.CHIME_HIGH_MS + voice.CHIME_GAP_MS + voice.CHIME_LOW_MS
+        self.assertEqual(len(wake), int(voice.RATE * wake_ms / 1000) * 2)
+        self.assertEqual(len(done), int(voice.RATE * done_ms / 1000) * 2)
+        samples = struct.unpack("<%dh" % (len(wake) // 2), wake)
+        self.assertGreater(max(samples), 1000)
+        self.assertLess(max(samples), 8000)
+
+    def test_device_id_names_the_desktop(self):
+        self.assertTrue(voice.desktop_device_id().startswith("desktop-"))
+
+    def test_ui_focus_comes_from_the_page_layout(self):
+        path = os.path.join(os.environ["XDG_STATE_HOME"], "jawnos",
+                            "voice-widget-layout.json")
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8") as fh:
+            json.dump({"focused": True, "at": int(time.time() * 1000)}, fh)
+        self.assertTrue(voice.ui_focused())
+        with open(path, "w", encoding="utf-8") as fh:
+            json.dump({"focused": False, "at": int(time.time() * 1000)}, fh)
+        self.assertFalse(voice.ui_focused())
+        with open(path, "w", encoding="utf-8") as fh:
+            json.dump({"focused": True, "at": 1000}, fh)
+        self.assertFalse(voice.ui_focused(), "a stale layout is ignored")
+
+    def test_a_claim_sends_the_ranking_fields_and_reads_the_decision(self):
+        seen = {}
+
+        class ClaimClient:
+            def post_form(self, path, data=None, timeout=None):
+                seen.update(data or {})
+                return {"ok": 1, "decision": "yield", "holder": "deck-1"}
+
+        self.daemon.claim_client = ClaimClient()
+        self.daemon.claim_gen = 7
+        self.daemon.capture = bytearray()
+        with mock.patch.object(voice, "ui_focused", return_value=True):
+            self.daemon._claim_wake(7, 204, 800.0, 80.0)
+        self.assertEqual(seen.get("kind"), "desktop")
+        self.assertEqual(seen.get("device"), voice.desktop_device_id())
+        self.assertEqual(seen.get("ui_focused"), "1")
+        self.assertEqual(seen.get("confidence"), "0.800")
+        self.assertEqual(seen.get("snr"), "10.00")
+        decision, answer, gen = self.daemon.claim_result
+        self.assertEqual(decision, "yield")
+        self.assertEqual(answer.get("holder"), "deck-1")
+        self.assertEqual(gen, 7)
+
+    def test_a_yielded_claim_drops_the_capture_silently(self):
+        self.daemon._start_capture_buffer("wake")
+        self.daemon.claim_state = "pending"
+        self.daemon.claim_gen = 1
+        with mock.patch.object(self.daemon, "_duck") as duck, \
+                mock.patch.object(self.daemon, "_chime") as chime:
+            self.daemon._apply_claim("yield", {"holder": "deck-1"}, 1)
+            self.assertIsNone(self.daemon.capture)
+            duck.assert_not_called()
+            chime.assert_not_called()
+            self.assertEqual(self.daemon.claim_state, "yielded")
+
+    def test_a_granted_claim_announces_and_chimes(self):
+        self.daemon._start_capture_buffer("wake")
+        self.daemon.claim_state = "pending"
+        self.daemon.claim_gen = 1
+        with mock.patch.object(self.daemon, "_duck") as duck, \
+                mock.patch.object(self.daemon, "_chime") as chime, \
+                mock.patch.object(self.daemon, "_notice"):
+            self.daemon._apply_claim("go", {}, 1)
+            duck.assert_called_once()
+            chime.assert_called_once_with("wake")
+            self.assertEqual(self.daemon.claim_state, "granted")
+            self.assertIsNotNone(self.daemon.capture)
+
+    def test_a_pending_claim_holds_a_finished_capture_until_it_resolves(self):
+        self.daemon._start_capture_buffer("wake")
+        self.daemon.capture = bytearray(voice.wav_bytes(b"\x00\x01" * 5000))
+        self.daemon.capture_speech = True
+        self.daemon.claim_state = "pending"
+        self.daemon.claim_gen = 1
+        with mock.patch.object(self.daemon, "_turn") as turn:
+            self.daemon._finish_capture()
+            self.assertIsNotNone(self.daemon.capture)
+            self.assertTrue(self.daemon.claim_wait_finish)
+            turn.assert_not_called()
+            with mock.patch.object(self.daemon, "_duck"), \
+                    mock.patch.object(self.daemon, "_chime"), \
+                    mock.patch.object(self.daemon, "_notice"):
+                self.daemon._apply_claim("go", {}, 1)
+            for _ in range(50):
+                if turn.called:
+                    break
+                time.sleep(0.01)
+            turn.assert_called_once()
+
+    def test_the_ask_carries_the_device_and_stops_on_yield(self):
+        seen = {}
+
+        class Client:
+            def post_form(self, path, data=None, timeout=None):
+                seen.update(data or {})
+                return {"ok": 1, "yielded": 1, "holder": "deck-1"}
+
+        self.daemon.client = Client()
+        with mock.patch.object(self.daemon, "_ask_help") as help_ask:
+            result = self.daemon._ask("what time is it")
+            help_ask.assert_not_called()
+        self.assertTrue(result.get("yielded"))
+        self.assertEqual(seen.get("device"), voice.desktop_device_id())
+        self.assertIn("group", seen)
 
     def test_a_superseded_turn_is_silent(self):
         self.daemon.settings["speak"] = 1

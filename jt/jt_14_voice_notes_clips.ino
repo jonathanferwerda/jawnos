@@ -509,10 +509,52 @@ static bool deck_voice_post_clip(const String &path, long ts, const char *mode) 
       break;
     }
   }
-  f.close();
-  homebase_down_until = ok ? 0 : millis() + 20000;
-  return ok;
-}
+  	f.close();
+  	homebase_down_until = ok ? 0 : millis() + 20000;
+  	return ok;
+  }
+
+  // Ask the house who owns the room's microphone for this wake, before the chime
+  // and the capture. 1 = go, 0 = yield (another listener holds it), -1 = the
+  // house did not answer (proceed optimistically; the server's ingest guard
+  // catches the duplicate). The query is small and bounded; a WiFi-less deck
+  // returns at once and keeps the old behaviour.
+  static int deck_voice_claim(long onset_s, uint8_t confidence_q, float snr) {
+    if (homebaseIP.length() == 0 || authorization.length() == 0) { return -1; }
+    if (WiFi.status() != WL_CONNECTED) { return -1; }
+    if ((int32_t)(millis() - homebase_down_until) < 0) { return -1; }
+    char onset[24];
+    snprintf(onset, sizeof onset, "%lld", (long long)onset_s * 1000LL);
+    WiFiClientSecure client;
+    client.setCACert(HOUSE_CA_PEM);
+    String url = "https://" + homebaseIP + "/watch/voice/claim?edt=teletype"
+      + "&chip_id=" + chip_id_maker()
+      + "&kind=deck"
+      + "&onset_ms=" + String(onset)
+      + "&confidence=" + String((unsigned)confidence_q)
+      + "&snr=" + String(snr, 2)
+      + "&transport=wifi";
+    HTTPClient https;
+    https.setTimeout(2500);
+    https.setConnectTimeout(2000);
+    int verdict = -1;
+    if (https.begin(client, url)) {
+      https.addHeader("X-Jawn-Authorization", authorization);
+      int code = https.POST((uint8_t *)"", 0);
+      if (code >= 200 && code < 300) {
+        String body = https.getString();
+        if (body.indexOf("\"decision\":\"yield\"") >= 0 || body.indexOf("\"decision\": \"yield\"") >= 0) {
+          verdict = 0;
+        }
+        else if (body.indexOf("\"decision\":\"go\"") >= 0 || body.indexOf("\"decision\": \"go\"") >= 0) {
+          verdict = 1;
+        }
+      }
+      https.end();
+    }
+    deckLog("[voice] claim -> %d (code=%d)", verdict, (int)WiFi.status());
+    return verdict;
+  }
 
 // WiFi first, BLE when there is no link (or the POST failed): a WiFi POST
 // carries the whole clip in one request, while BLE has to send hundreds of

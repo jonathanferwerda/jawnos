@@ -358,6 +358,20 @@ static void voiceListenTask(void *pv) {
         // it, so a pause between "jawn do" and the command does not move it.
         if (!have_onset) { have_onset = true; onset_ts = timestamp_maker(); voiceWakeHoldUntil = millis() + 15000; }
         if (++speech_run < VOICE_ONSET_FRAMES) { continue; }
+        // A wake word asks the house first: another listener that is closer or
+        // already focused gets the room and this one stays armed and silent.
+        if (wake_mode) {
+          float snr = (float)rms / (float)(voice_ambient_rms ? voice_ambient_rms : 1);
+          int claim = voice_claim(voice_mode_name ? voice_mode_name : "hey_jawn",
+                                  (long)onset_ts, voice_dbg_peak, snr);
+          if (claim == 0) {
+            Serial.println("[voice] wake yielded to another listener");
+            speech_run = 0;
+            have_onset = false;
+            voiceWakeHoldUntil = 0;
+            continue;
+          }
+        }
         Serial.println("[voice] speech (vad)");
         // The whole-clip file keeps the microphone's 16 kHz when WiFi is up at
         // capture start (it will POST the file in one request); without WiFi it

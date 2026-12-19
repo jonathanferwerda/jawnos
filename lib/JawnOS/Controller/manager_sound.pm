@@ -446,10 +446,26 @@ sub action_53053 {
 	my $c = shift;
 	my $text = $c->param('text') // '';
 	$text =~ s/^\s+|\s+$//g;
+	my $device = $c->param('device') // '';
+	$device =~ s/^\s+|\s+$//g;
+	$device = 'desktop-' . (&subs::machine_hostname() || 'local') unless length $device;
+	my $group = $c->param('group') // '';
+	# A turn that lost the room's claim must not act or speak. The holder is
+	# the device the arbiter granted; an empty reading means no lease (an older
+	# desktop or an expired room), which keeps the ordinary path open.
+	my $holder = eval { &subs::voice_claim_holder($group) } || '';
+	if (length $holder && lc($holder) ne lc($device)) {
+		$c->render(json => {
+			ok => 1, handled => 0, said => '', action => '', kind => 'answer',
+			speak => 0, kinds => &subs::guide_speech_kinds(), error => '',
+			yielded => 1, holder => "$holder",
+		});
+		return;
+	}
 	my $reply = '';
 	my $meta = {
 		edt => 'desktop',
-		chip_id => 'desktop-' . (&subs::machine_hostname() || 'local'),
+		chip_id => $device,
 		ts => time(),
 		source => 'voice',
 		reply_sink => sub { $reply = $_[0] if defined $_[0] },
@@ -562,6 +578,47 @@ sub action_53052 {
 		timestamp => time(),
 	});
 	$c->render(json => { ok => 1 });
+}
+
+# POST /manager/sound/wake/claim - one listener owns the room's microphone.
+# A device asks for the lease when its wake word fires; the arbiter elects one
+# and the rest receive decision=yield. Boards may also use /watch/voice/claim;
+# the hub accepts this route over the signed peer rail for a machine that has
+# no local arbiter. Form fields and a JSON body are both read.
+sub action_53064 {
+	my $c = shift;
+	my $body = eval { $c->req->json };
+	my %args = ref $body eq 'HASH' ? %$body : ();
+	foreach my $key (qw(action device chip_id kind group place onset_ms onset
+		confidence snr ui_focused explicit transport lease_ms window_ms forward)) {
+		my $value = $c->param($key);
+		next unless defined $value;
+		$args{$key} = $value;
+	}
+	my $allowed = 0;
+	if (($c->session('authentication') // '') eq 'approved') {
+		$allowed = 1;
+	}
+	else {
+		my $sig = $c->param('signatorial') || '';
+		my $peer = $sig
+			? &subs::db_select('remote_machines', undef, { signatorial => $sig })->hash
+			: undef;
+		if ($peer && $peer->{'pubkey'} && &subs::peer_verify($c, $peer)) {
+			$allowed = 1;
+		}
+		elsif (eval { &subs::embedded_authorizer($c) }) {
+			$allowed = 1;
+		}
+	}
+	unless ($allowed) {
+		return $c->render(json => { ok => 0, error => 'not allowed' }, status => 403);
+	}
+	$args{'device'} = $args{'chip_id'}
+		if (!length($args{'device'} // '') && length($args{'chip_id'} // ''));
+	my $result = eval { &subs::voice_claim_request(\%args) };
+	$result = { ok => 0, error => 'the claim could not run' } unless ref $result eq 'HASH';
+	$c->render(json => $result);
 }
 
 # GET /manager/sound/wake/menu - the one context menu both Jawns show. The

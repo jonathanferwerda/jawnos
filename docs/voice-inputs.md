@@ -39,7 +39,11 @@ slow room floor, so a laptop's steady microphone hum or ducked media no longer k
 capture open to the twelve-second maximum.
 
 The gate is off by default and is an explicit opt-in (`jawnosctl voice enable`), which is
-the privacy default this file asked for. When it is on, the desktop app owns its lifetime:
+the privacy default this file asked for. A wake claims the room through the house arbiter
+(`docs/voice-wake-words.md`, "Multi-device arbitration"): the desktop records the
+pre-roll while the claim is in flight, plays the listening chime only on a grant, and
+plays the unlistening chime when the capture or listener stops. The phone's companion
+claims on its double-tap listen and plays the same two-tone chime. When it is on, the desktop app owns its lifetime:
 `jawnos-desktop` starts it with the session and stops it on quit; a crash is caught by the
 desktop-pid marker the daemon watches, so the microphone does not outlive the window. A
 `jawnosctl voice enable` on a machine with no app is a standalone run. Mic selection is the `input` setting in

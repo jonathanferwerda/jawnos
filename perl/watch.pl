@@ -178,6 +178,31 @@ get '/watch/telephone_msg' => sub($c) {
 	$c->render('json' => { 'msg' => $message });
 };
 
+post '/watch/voice/claim' => sub($c) {
+	# The board's claim, over the same embedded authorization the clip route
+	# uses. The decision is a plain go/yield; a board that cannot reach the
+	# house proceeds optimistically and the house's ingest guard catches the
+	# duplicate.
+	unless (&embeddedAuthorizer($c)) {
+		return $c->rendered(403);
+	}
+	my %args = (
+		action => $c->param('action') // 'claim',
+		device => $c->param('device') // $c->param('chip_id') // '',
+		kind => $c->param('kind') // 'deck',
+		group => $c->param('group') // $c->param('place') // '',
+		onset_ms => $c->param('onset_ms') // $c->param('onset') // 0,
+		confidence => $c->param('confidence') // 0,
+		snr => $c->param('snr') // 0,
+		ui_focused => $c->param('ui_focused') // 0,
+		explicit => $c->param('explicit') // 0,
+		transport => $c->param('transport') // 'wifi',
+	);
+	my $result = eval { &subs::voice_claim_request(\%args) };
+	$result = { ok => 0, error => 'the claim could not run' } unless ref $result eq 'HASH';
+	$c->render(json => $result);
+};
+
 post '/watch/voice' => sub($c) {
 	# A voice clip from the watch over WiFi (the Bluetooth route funnels into the
 	# same voice_ingest). The body is the raw WAV; the params carry the usual
