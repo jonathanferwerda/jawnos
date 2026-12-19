@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-19
 
+- v0.1.6553 - messages: trace peer fetch replies and rejections
 - v0.1.6552 - messages: use Mojo::UserAgent get_p for on-demand media fetches
 - v0.1.6551 - messages: log why a peer fetch was rejected
 - v0.1.6550 - messages: trace each peer asked for a missing picture
