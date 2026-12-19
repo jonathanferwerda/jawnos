@@ -1334,31 +1334,64 @@ sub remote_machine_by_words($machine) {
 	return $fuzzy ? ($fuzzy->{'uuid'} // '') : '';
 }
 
-# The local half: this machine sends a command to a peer.
+# The local half: this machine sends a command to a peer. The route plan is
+# walked (measured routes first, fallbacks after) and a peer that cannot be
+# reached directly is carried by another house machine through the relay hop.
 sub remote_command_send($data) {
 	my $uuid = $data->{'uuid'};
 	my $rm = &subs::remote_machine_lister({ uuid => $uuid, limit => 1 });
 	return { ok => 0, error => 'no such machine' } unless $rm && $rm->{'uuid'};
+	my $label = $rm->{'hostname'} || $rm->{'fqdn'} || $uuid;
 	$rm = &remote_useragent_maker({ signatorial => $rm->{'signatorial'}, rm => $rm });
 	return { ok => 0, error => 'that machine is not reachable' } unless $rm->{'ua'};
-	my $url = $rm->{'manager'} . '/manager/remote_command';
 	my $ua = $rm->{'ua'};
-	$ua->inactivity_timeout(defined $data->{'inactivity_timeout'} ? $data->{'inactivity_timeout'} : 30);
-	$ua->request_timeout($data->{'request_timeout'})
-		if defined $data->{'request_timeout'} && $data->{'request_timeout'} =~ /^\d+$/;
-	my $res = eval {
-		$ua->post($url => form => {
-			signatorial => &subs::signatorial_designer(),
-			text => $data->{'text'} || '',
-			verb => $data->{'verb'} || '',
-			args => (ref $data->{'args'} ? encode_json($data->{'args'}) : ($data->{'args'} || '')),
-			target => $data->{'target'} || ''
-		})->result;
-	};
-	return { ok => 0, error => 'no reply from ' . ($rm->{'hostname'} || $rm->{'fqdn'} || $uuid) } unless $res && $res->is_success;
+	my $inactive = defined $data->{'inactivity_timeout'} ? $data->{'inactivity_timeout'} : 30;
+	my $request_timeout = (defined $data->{'request_timeout'} && $data->{'request_timeout'} =~ /^\d+$/)
+		? $data->{'request_timeout'} : 30;
+	$ua->inactivity_timeout($inactive);
+	$ua->request_timeout($request_timeout);
+	my %form = (
+		signatorial => &subs::signatorial_designer(),
+		text => $data->{'text'} || '',
+		verb => $data->{'verb'} || '',
+		args => (ref $data->{'args'} ? encode_json($data->{'args'}) : ($data->{'args'} || '')),
+		target => $data->{'target'} || '',
+	);
+	my @routes = eval { &subs::remote_relay_routes($rm) };
+	@routes = ($rm->{'manager'}) unless grep { defined $_ && length $_ } @routes;
+	my ($res, $refused_res, $answered) = (undef, undef, '');
+	foreach my $route ( @routes ) {
+		next unless defined $route && length $route;
+		my $r = eval { $ua->post($route . '/manager/remote_command' => form => \%form)->result };
+		next unless $r && eval { $r->is_success };
+		my $refused = &subs::relay_refused($r);
+		if (length $refused) { $refused_res = $r; next; }
+		$res = $r;
+		$answered = $route;
+		last;
+	}
+	if (!defined $res) {
+		my ($hres, $hsig, $hbase, $hfail) = eval {
+			&subs::peer_hop_call($rm, {
+				method => 'POST',
+				path => '/manager/remote_command',
+				params => \%form,
+				timeout => $request_timeout,
+			}, { inactivity => $inactive, request => $request_timeout })
+		};
+		if (defined $hres && eval { $hres->is_success }) {
+			$res = $hres;
+			$rm->{'relay_hop'} = $hsig if defined $hsig && length $hsig;
+		}
+		elsif ($refused_res) { $res = $refused_res; }
+	}
+	if (length $answered && $answered ne ($rm->{'manager'} || '')) {
+		eval { &subs::peer_manager_remember($rm, $answered) };
+	}
+	return { ok => 0, error => 'no reply from ' . $label } unless $res && eval { $res->is_success };
 	my $parsed = eval { decode_json $res->body };
 	# a login gate coming back means the peer no longer trusts our session
-	return { ok => 0, error => ($rm->{'hostname'} || $rm->{'fqdn'} || $uuid) . ' did not accept the sign-in (a fresh ticket there would renew it)' } unless $parsed && ref $parsed eq 'HASH';
+	return { ok => 0, error => $label . ' did not accept the sign-in (a fresh ticket there would renew it)' } unless $parsed && ref $parsed eq 'HASH';
 	return $parsed;
 }
 

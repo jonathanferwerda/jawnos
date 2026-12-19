@@ -90,11 +90,17 @@ sub remote_upgrade_plan($c,$params) {
 	my $cut = ($watermark->{'server_time'} || 0) + 0;
 	my $digest = &subs::sync_digest_map();
 	my %cuts = map { $_ => ($digest->{$_}->{'max'} || 0) } keys %{$digest};
-	my $url = $manager . '/manager/remote_auth_test?signatorial=' . $me . '&auth_test=yes'
+	my $path_query = '/manager/remote_auth_test?signatorial=' . $me . '&auth_test=yes'
 		. '&since=' . int($cut)
 		. '&cuts=' . Mojo::Util::url_escape(&subs::sync_map_encode(\%cuts))
 		. '&tombstone_cursor=' . int($rm->{'sync_cursor'} || 0);
-	my $res = eval { $ua->inactivity_timeout(15)->request_timeout(20)->get($url)->result };
+	my $res = eval { $ua->inactivity_timeout(15)->request_timeout(20)->get($manager . $path_query)->result };
+	unless ($res && eval { $res->is_success }) {
+		my ($hres, $hsig, $hbase, $hfail) = eval {
+			&subs::peer_hop_call($rm, { method => 'GET', path => $path_query, timeout => 20 }, { inactivity => 15, request => 20 })
+		};
+		$res = $hres if defined $hres && eval { $hres->is_success };
+	}
 	return 0 unless $res && $res->is_success;
 	my $rj = eval { decode_json($res->body) } || {};
 	return 0 unless ($rj->{'signatorial'} || '') ne '' && (($rj->{'sync_version'} || 0) >= 3);

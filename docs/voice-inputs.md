@@ -132,7 +132,7 @@ P2P tab maps this mesh: devices around this machine with solid green ultrasonic
 links when nearby, dashed amber when relayed, dotted blue for BLE sightings,
 ESP-NOW links drawn when a board reports a direct radio peer over its
 /device_query (the T-Deck and T-Watch exchange broadcast ESP-NOW pings), solid
-cyan for LAN links and dashed violet for VPN links; clicking a transport in the legend hides or shows its layer. Go, the remote relays and remote sync use the same quickest-first house route list with fallbacks for every machine, reordered by latency and throughput measured at most once every ten minutes while pinging; when no direct route answers, another house machine relays the request. A GPS fix from a phone or a T-Deck is lent to
+cyan for LAN links and dashed violet for VPN links; clicking a transport in the legend hides or shows its layer. Go, the remote relays and remote sync use the same quickest-first house route list with fallbacks for every machine, reordered by latency and throughput measured at most once every ten minutes while pinging; when no direct route answers, another house machine relays the request. Guide remote commands, such as "on the phone, play Elliott Smith", use the same route plan and relay fallback. A GPS fix from a phone or a T-Deck is lent to
 a machine that shares its place with the source - the same physical LAN, or a
 direct ultrasonic, ESP-NOW or Bluetooth sighting - and is not echoed on by a
 machine that only borrowed it. Where two transports reach the same device

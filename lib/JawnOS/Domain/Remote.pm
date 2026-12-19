@@ -1269,24 +1269,24 @@ sub remote_useragent_maker($data) {
 	# was called offline on every tick and never logged in again (the hub,
 	# 2026-11-16).
 	if (($auth_test eq 'yes' || $data->{'chip_chyea'}) && $rm->{'ua'}) {
-		my $url = $rm->{'manager'} . '/manager/remote_auth_test?signatorial=' . &subs::signatorial_designer() . '&auth_test=' . $auth_test;
+		my $path_query = '/manager/remote_auth_test?signatorial=' . &subs::signatorial_designer() . '&auth_test=' . $auth_test;
 		if ($data->{'chip_chyea'}) {
 			$rm->{'ua'}->inactivity_timeout(2);
-			$url .= '&chip_chyea=' . $data->{'chip_chyea'};
+			$path_query .= '&chip_chyea=' . $data->{'chip_chyea'};
 		}
-		$url .= '&domain=' . $config->{'domain'};
+		$path_query .= '&domain=' . $config->{'domain'};
 		if ($auth_test eq 'yes' && defined $data->{'since'}) {
-			$url .= '&since=' . int($data->{'since'});
+			$path_query .= '&since=' . int($data->{'since'});
 		}
 		if ($auth_test eq 'yes' && ref $data->{'digest'} eq 'HASH') {
 			my %cuts = map { $_ => ($data->{'digest'}->{$_}->{'max'} || 0) } keys %{$data->{'digest'}};
-			$url .= '&cuts=' . Mojo::Util::url_escape(&subs::sync_map_encode(\%cuts));
+			$path_query .= '&cuts=' . Mojo::Util::url_escape(&subs::sync_map_encode(\%cuts));
 		}
-		$url .= '&tombstone_cursor=' . int($data->{'tombstone_cursor'} || 0) if $auth_test eq 'yes';
+		$path_query .= '&tombstone_cursor=' . int($data->{'tombstone_cursor'} || 0) if $auth_test eq 'yes';
 		# A hub that cannot be reached through the tunnel heartbeat still has
 		# the union roster; ask for it on the signed handshake when the stored
 		# blob is missing or a day old (see subs::remote_machine_mirrors_due).
-		$url .= '&want_mirrors=1' if $auth_test eq 'yes' && &subs::remote_machine_mirrors_due($rm);
+		$path_query .= '&want_mirrors=1' if $auth_test eq 'yes' && &subs::remote_machine_mirrors_due($rm);
 		# The handshake is a cheap route that must answer quickly. The UA's other
 		# timeout (3000s) exists so a snapshot pull can wait on a peer building a
 		# large export; inheriting it here meant one stuck peer froze the whole
@@ -1302,13 +1302,25 @@ sub remote_useragent_maker($data) {
 		my $held_jar = $rm->{'ua'}->cookie_jar;
 		$rm->{'ua'}->cookie_jar(Mojo::UserAgent::CookieJar->new);
 		$rm->{'ua'}->inactivity_timeout(15);
+		my $url = $rm->{'manager'} . $path_query;
 		my $res = eval { return $rm->{'ua'}->get($url => {Accept => '*/*'} => 'Content!')->result };
 		$rm->{'ua'}->cookie_jar($held_jar);
 		$rm->{'ua'}->inactivity_timeout($long_timeout);
 		if (eval { $res->is_success }) {
 			$rm->{'res'} = $res;
 		} else {
-			$rm->{'ua'} = undef;
+			# No direct route answered; another house machine that can reach
+			# the target may still perform the signed handshake for us.
+			my ($hres, $hsig, $hbase, $hfail) = eval {
+				&subs::peer_hop_call($rm, { method => 'GET', path => $path_query, timeout => 20 }, { inactivity => 15, request => 20 })
+			};
+			if (defined $hres && eval { $hres->is_success }) {
+				$rm->{'res'} = $hres;
+				$rm->{'relay_hop'} = $hsig if defined $hsig && length $hsig;
+			}
+			else {
+				$rm->{'ua'} = undef;
+			}
 		}
 	}
 	# A reconnector pass is a probe, not a pull: one silent peer must not hold

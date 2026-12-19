@@ -637,6 +637,17 @@ sub remote_machine_online($data) {
 		eval { &subs::peer_route_measure($rm) };
 		return 1;
 	}
+	# Direct routes did not answer. Another house machine that can reach the
+	# target may still prove it; mark the row for the hop handshake and sync
+	# without replacing the stored direct manager.
+	my ($hop_res, $hop_sig, $hop_base, $hop_fail) = eval {
+		&subs::peer_hop_call($rm, { method => 'GET', path => '/manager/health', timeout => 8 }, { inactivity => 8, request => 10 })
+	};
+	if (defined $hop_res) {
+		&subs::peer_retry_ok($remote_signatorial) if defined $remote_signatorial && length $remote_signatorial;
+		$rm->{'relay_hop'} = $hop_sig if defined $hop_sig && length $hop_sig;
+		return 1;
+	}
 	if (($rm->{'tunnel'} || '') eq 'yes') {
 
 		# tunnel work here
