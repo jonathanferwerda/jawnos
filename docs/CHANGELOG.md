@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-19
 
+- v0.1.6505 - chirp: align the deck and phone frames and accept real-room preambles
 - v0.1.6504 - guide: stop finds the running session by app name or stable id
 - v0.1.6503 - network: keep each window's remembered tab
 

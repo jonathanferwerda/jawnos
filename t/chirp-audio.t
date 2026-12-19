@@ -374,7 +374,7 @@ AM
 	is($phone_tools->{'play'}, 'android', 'and for playback');
 	is(subs::chirp_capture_lead_ms(), 800,
 		'the Android capture lead covers the settling warmup and the broadcast launch');
-	is(subs::chirp_send_lead_ms(), 310,
+	is(subs::chirp_send_lead_ms(), 410,
 		'the Android beacon wakes early enough for the broadcast launch');
 	my $captured = subs::chirp_audio_capture(40, { rate => 8000 });
 	is($captured, 'rawpcm!!', 'the host reads the PCM out of the WAV the app wrote');
@@ -467,6 +467,8 @@ like($chirp_audio_src,
 	'the pre-peer listen pass covers all four phases, not only slot 0');
 like($chirp_audio_src, qr/\$start_wall \+ 0\.15/,
 	'the beacon waits past its slot boundary before the next send');
+like($chirp_audio_src, qr/\$CHIRP_DECK_SEND_LEAD_MS/,
+	'the deck wakes with its own serial startup lead');
 like($chirp_audio_src, qr/chirp_audio_broker_read\(\$broker, \$slice, 0, \$left\)/,
 	'the broker drains in real time instead of falling behind the slot clock');
 like($chirp_audio_src, qr/read_ms => \$read_ms, scan_ms => \$scan_ms/,
