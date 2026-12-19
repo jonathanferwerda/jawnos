@@ -29,6 +29,7 @@ my $root    = repo_root();
 my $keyboard = read_file("$root/templates/apps/clock/machine.html.ep");
 my $maker    = read_file("$root/public/js/manager/keyboard/02_music_and_handlers.js");
 my $taskbar  = read_file("$root/public/js/manager/taskbar.js");
+my $universal = read_file("$root/public/js/universal.js");
 my $header   = read_file("$root/public/js/chunks/printer_common.js");
 my $board    = read_file("$root/public/js/manager/leaderboardprinter.js");
 my $timeline = read_file("$root/public/js/manager/clothesline/01_timeline.js");
@@ -82,8 +83,8 @@ like($taskbar, qr/if \(!jawnosClockAnchor \|\| !jawnosClockAnchor\.moving\) \{ r
 	'a stationary anchor leaves the face alone');
 like($taskbar, qr/var stamp = jawnosClockAnchor\.timestamp \+ \(Date\.now\(\) - jawnosClockAnchor\.at\);/,
 	'a moving face advances from the anchored moment by the wall clock');
-like($taskbar, qr/\$\('#header'\)\.text\(fixedTimeString\(stamp\)\);/,
-	'the header face is redrawn from the same stamp');
+like($taskbar, qr/if \(header\.text\(\) != header_text\) \{ header\.text\(header_text\); \}/,
+	'the header face is redrawn from the same stamp only when its text changed');
 # A formatter built per tick is the expensive half of a one-second clock; the
 # taskbar now keeps one per zone and rebuilds only when the setting changes.
 like($taskbar, qr/function jawnosClockFormatFor\(zone\)/,
@@ -94,6 +95,36 @@ like($taskbar, qr/jawnos_tick_register\('taskbar_clock', jawnosClockFaceTick\)/,
 	'the once-a-second job is registered with the shared tick');
 like($taskbar, qr/typeof desk_visible != 'undefined' && desk_visible/,
 	"the desk's own tick is left to own the face");
+# The 1 Hz tick still walks the same jobs, but an unchanged face, astray flag or
+# added bar clock is no longer rewritten (or its HTML rebuilt) every second.
+like($taskbar, qr/function jawnosClockPaint\(clock, text\)/,
+	'the clock face has a paint helper that touches only what changed');
+like($taskbar, qr/if \(el\.textContent != text\) \{ el\.textContent = text; \}/,
+	'the plain face writes its text only when the reading moved');
+like($taskbar, qr/nodes\[0\]\.nodeType === 3 && nodes\[1\]\.nodeType === 1 && nodes\[1\]\.nodeName === 'BR' && nodes\[2\]\.nodeType === 3/,
+	"the phone's two-line face updates its text nodes and keeps its <br>");
+unlike($taskbar, qr/\$\('#taskbar_clock'\)\.html\(jawnosClockText/,
+	'the taskbar clock no longer rebuilds its HTML every second');
+unlike($taskbar, qr/clock\.html\(primary_clock\.html\(\)\)/,
+	'an added taskbar clock is no longer re-copied from the primary every second');
+like($taskbar, qr/jawnosClockPaint\(primary_clock, text\);/,
+	'the primary face is painted from the formatted reading');
+like($taskbar, qr/jawnosClockPaint\(clock, text\);/,
+	'and each added taskbar clock is painted from the same reading');
+like($taskbar, qr/if \(clock\.attr\('astray'\) != flag\) \{ clock\.attr\('astray', flag\); \}/,
+	'copies write the astray flag only when it changed');
+like($taskbar, qr/function jawnosClockAstrayApply\(\) \{\s*\n\tvar clock = \$\('#taskbar_clock'\);\s*\n\tif \(!clock\.length\) \{ return; \}\s*\n\tvar flag = jawnosClockAstray\(\) \? 'yes' : 'no';\s*\n\tif \(clock\.attr\('astray'\) != flag\) \{ clock\.attr\('astray', flag\); \}/,
+	'the primary astray flag is written only on change');
+like($taskbar, qr/if \(jawnosClockEditing\(\)\) \{ jawnosClockAstrayApply\(\); return; \}/,
+	'editing still keeps the poll from clobbering the typed time');
+like($universal, qr/if \(mode != saved_mode\) \{\s*\n\s*mode = saved_mode;\s*\n\s*header\.attr\('mode', saved_mode\);/,
+	'the saved display mode is written only when the element wears another');
+like($universal, qr/if \(header\.attr\('mode'\) != 'dynamic'\) \{ header\.attr\('mode', 'dynamic'\); \}/,
+	'a dynamic clock leaves an unchanged mode attribute alone');
+like($universal, qr/if \(header\.attr\('mode'\) != mode\) \{ header\.attr\('mode', mode\); \}/,
+	'an hours/minutes clock leaves an unchanged mode attribute alone');
+like($universal, qr/if \(header\[0\] && header\[0\]\.style && header\[0\]\.style\.backgroundColor\) \{ header\.css\(\{'background-color': ''\}\); \}/,
+	'the background clear is skipped when no fixed colour is worn');
 
 like($header, qr/var clock_stationary = \(appts\['__specs'\]\['time_machine_stationary'\] == 1\);/,
 	'the printer reads the server\'s stationary flag');

@@ -440,7 +440,36 @@ function jawnosClockAstray() {
 // Light the clock's plate while the view is carried off the present - down the
 // time machine or under a timeshift - so its face cannot be read as the present.
 function jawnosClockAstrayApply() {
-	$('#taskbar_clock').attr('astray', jawnosClockAstray() ? 'yes' : 'no');
+	var clock = $('#taskbar_clock');
+	if (!clock.length) { return; }
+	var flag = jawnosClockAstray() ? 'yes' : 'no';
+	if (clock.attr('astray') != flag) { clock.attr('astray', flag); }
+}
+// Paint the face only when its reading moved, and as text rather than by
+// rebuilding the element's HTML every second. The phone's two-line face keeps
+// its <br> and updates just the text nodes that changed, so a tick never adds
+// an element node (which would dirty the shared .since/.time cache).
+function jawnosClockPaint(clock, text) {
+	if (!clock || !clock.length) { return; }
+	var el = clock[0];
+	if (!el) { return; }
+	var cut = text.indexOf('<br>');
+	if (cut === -1) {
+		if (el.textContent != text) { el.textContent = text; }
+		return;
+	}
+	var top = text.slice(0, cut);
+	var bottom = text.slice(cut + 4);
+	var nodes = el.childNodes;
+	if (nodes.length === 3 && nodes[0].nodeType === 3 && nodes[1].nodeType === 1 && nodes[1].nodeName === 'BR' && nodes[2].nodeType === 3) {
+		if (nodes[0].nodeValue != top) { nodes[0].nodeValue = top; }
+		if (nodes[2].nodeValue != bottom) { nodes[2].nodeValue = bottom; }
+		return;
+	}
+	el.textContent = '';
+	el.appendChild(document.createTextNode(top));
+	el.appendChild(document.createElement('br'));
+	el.appendChild(document.createTextNode(bottom));
 }
 // The clock is redrawn from the last timestamp it was given, so a change to its
 // format shows at once rather than at the next view refresh. The astray flag
@@ -451,15 +480,19 @@ function jawnosClockShow(timestamp) {
 	if (jawnosClockStamp === null) { return; }
 	// a poll must not clobber the time machine while it is being typed into
 	if (jawnosClockEditing()) { jawnosClockAstrayApply(); return; }
-	$('#taskbar_clock').html(jawnosClockText(jawnosClockStamp));
+	var text = jawnosClockText(jawnosClockStamp);
+	var primary_clock = $('#taskbar_clock');
+	jawnosClockPaint(primary_clock, text);
 	jawnosClockAstrayApply();
 	// every added taskbar carries the same face: keep its clock with the first
-	var primary_clock = $('#taskbar_clock');
+	var flag = primary_clock.attr('astray');
 	$('.jawnos_taskbar').not('#taskbar').children('[data-role="clock"]').each(function () {
 		var clock = $(this);
-		clock.html(primary_clock.html());
-		if (primary_clock.attr('astray')) { clock.attr('astray', primary_clock.attr('astray')); }
-		else { clock.removeAttr('astray'); }
+		jawnosClockPaint(clock, text);
+		if (flag) {
+			if (clock.attr('astray') != flag) { clock.attr('astray', flag); }
+		}
+		else if (clock.attr('astray') !== undefined) { clock.removeAttr('astray'); }
 	});
 }
 
@@ -481,7 +514,9 @@ function jawnosClockFaceTick() {
 	var stamp = jawnosClockAnchor.timestamp + (Date.now() - jawnosClockAnchor.at);
 	jawnosClockShow(stamp);
 	if (!jawnosClockInTaskbar() && typeof fixedTimeString == 'function') {
-		$('#header').text(fixedTimeString(stamp));
+		var header = $('#header');
+		var header_text = fixedTimeString(stamp);
+		if (header.text() != header_text) { header.text(header_text); }
 	}
 }
 if (typeof jawnos_tick_register == 'function') { jawnos_tick_register('taskbar_clock', jawnosClockFaceTick); }

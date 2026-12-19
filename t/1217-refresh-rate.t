@@ -63,6 +63,7 @@ package Manager;
 our @manager_bundle_files = qw(
 	/js/universal.js
 	/js/manager/manager.js
+	/js/manager/taskbar.js
 	/js/manager/keyboard.js
 	/js/manager/windows.js
 	/js/core_app.js
@@ -140,6 +141,10 @@ is(refresh_rate_bucket('public/js/manager/keyboard/02_music_and_handlers.js', $o
 	'a keyboard/ part other than the dock is app');
 is(refresh_rate_bucket('public/js/manager/keyboard/01_side_dock.js', $owners), 'shell_core_js',
 	'keyboard/01_side_dock.js stays shell');
+is(refresh_rate_bucket('public/js/manager/taskbar.js', $owners), 'shell_core_js',
+	'the taskbar clock index is shell, so a clock tick change is a floor file');
+is(refresh_rate_bucket('public/js/manager/taskbar/01_inputs.js', $owners), 'app_core_js',
+	'its split folder stays app, like the other shell index folders');
 is(refresh_rate_bucket('public/js/manager/windows/03_stack.js', $owners), 'shell_core_js',
 	'a windows/ part stays shell');
 is(refresh_rate_bucket('public/js/lazy_app.js', $owners), 'lazy_js', 'a lazy chunk is lazy_js');

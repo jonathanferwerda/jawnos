@@ -196,8 +196,10 @@ function appointment_chron() {
 			var display = nodes[n].app;
 			var saved_mode = timeDisplaySaved(display);
 			if (saved_mode == 'dynamic' || saved_mode == 'hours' || saved_mode == 'minutes' || saved_mode == 'fixed') {
-				mode = saved_mode;
-				header.attr('mode', saved_mode);
+				if (mode != saved_mode) {
+					mode = saved_mode;
+					header.attr('mode', saved_mode);
+				}
 			}
 
 			if (mode == 'fixed') {
@@ -216,7 +218,7 @@ function appointment_chron() {
 					header.css({'background-color': 'var(--time-fixed)'})
 				}
 				else {
-					header.text(header.attr('formatted_time'));
+					if (header.text() != header.attr('formatted_time')) { header.text(header.attr('formatted_time')); }
 				}
 				header.attr('next_check', now + 3600000);
 			}
@@ -224,27 +226,29 @@ function appointment_chron() {
 				// The same span read in one unit: 130h 10m, or 7810m 22s.
 				var unit_text = mode == 'hours' ? quality_inventory_hours(timestamp) : quality_inventory_minutes(timestamp);
 				if (header.is('input') && !header.hasClass('editing')) {
-					if (header.val() != unit_text) { header.val(unit_text).css({'background-color': ''}); }
+					if (header.val() != unit_text) { header.val(unit_text); }
+					if (header[0] && header[0].style && header[0].style.backgroundColor) { header.css({'background-color': ''}); }
 				}
 				else if (header.hasClass('editing')) {
-					header.css({'background-color': ''});
+					if (header[0] && header[0].style && header[0].style.backgroundColor) { header.css({'background-color': ''}); }
 					continue;
 				}
 				else {
 					if (header.text() != unit_text) { header.text(unit_text); }
 				}
-				header.attr('mode', mode);
+				if (header.attr('mode') != mode) { header.attr('mode', mode); }
 			}
 			else {
 				// Dynamic times read "in 3m 12s" or "3d 4h ago", so they are worked out
 				// every second -- the DOM is only touched when the text really changed.
 				if (header.is('input') && !header.hasClass('editing')) {
 					var value = quality_inventory(timestamp);
-					if (header.val() != value) { header.val(value).css({'background-color': ''}); }
+					if (header.val() != value) { header.val(value); }
+					if (header[0] && header[0].style && header[0].style.backgroundColor) { header.css({'background-color': ''}); }
 				}
 				else if (header.hasClass('editing')) {
-					header.css({'background-color': ''});
-					header.attr('mode', 'dynamic');
+					if (header[0] && header[0].style && header[0].style.backgroundColor) { header.css({'background-color': ''}); }
+					if (header.attr('mode') != 'dynamic') { header.attr('mode', 'dynamic'); }
 					// while typing, keep repainting so it settles as soon as they stop
 					continue;
 				}
@@ -252,7 +256,7 @@ function appointment_chron() {
 					var text = quality_inventory(timestamp);
 					if (header.text() != text) { header.text(text); }
 				}
-				header.attr('mode', 'dynamic');
+				if (header.attr('mode') != 'dynamic') { header.attr('mode', 'dynamic'); }
 			}
 
 		}
