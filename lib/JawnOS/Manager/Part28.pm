@@ -2303,6 +2303,12 @@ sub guide_stage_appointment($c, $params) {
 sub guide_promote_staged($c, $uuid) {
 	my $row = &subs::db_select('staged_appointments', undef, { uuid => $uuid })->hash;
 	return { error => 'no such staged appointment' } unless $row;
+	# A proposal can be promoted once. A repeated request (a double press, a
+	# retry, a second yes) must not write a second appointment or reapply the
+	# same change.
+	if (defined $row->{'status'} && length $row->{'status'} && $row->{'status'} ne 'pending') {
+		return { error => 'that appointment was already handled' };
+	}
 	# a staged change edits an appointment that already exists, a staged delete
 	# removes one, a staged create makes a new one - the row's kind tells them apart
 	return guide_promote_delete($c, $row) if (($row->{'kind'} || '') eq 'delete');
@@ -2314,15 +2320,19 @@ sub guide_promote_staged($c, $uuid) {
 	# where it wanted a hash; the writer works those out, fires the header, alarms
 	# and budget, and stamps the row. source 'guide' marks it as the Guide's own,
 	# so its auto-made appointments can be told apart from the person's.
+	my $type = (($row->{'type'} // '') eq '' || ($row->{'type'} // '') eq 'usual') ? 'stop' : $row->{'type'};
 	my $appt = {
 		uuid => $real_uuid,
 		app => $row->{'app'},
-		type => ((($row->{'type'} // '') eq '' || ($row->{'type'} // '') eq 'usual') ? 'stop' : $row->{'type'}),
+		type => $type,
 		timestamp => $row->{'timestamp'},
 		server_time => &subs::rightNow(),
 		notes => $notes,
 		source => 'guide',
 		device => $row->{'device'} || &subs::device_setter(),
+		# A create whose type is stop is a one-off log entry, not a press that
+		# closes an open session: the writer inserts a finished record for it.
+		($type eq 'stop' ? (completed_row => 1) : ()),
 	};
 	# only hand data on when it is real JSON; an empty string is not
 	$appt->{'data'} = $row->{'data'} if defined $row->{'data'} && $row->{'data'} =~ /^\s*[\[\{]/;

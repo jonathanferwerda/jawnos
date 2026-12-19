@@ -579,9 +579,10 @@ sub action_16761 {
 	my $c = shift;
 
 	my $timestamp = $c->param('timestamp');
+	$timestamp = &subs::rightNow() unless defined $timestamp && $timestamp =~ /^\s*\d+\s*$/;
 
 	my ($db,$database,$sql) = &subs::database_grabber();
-	my $ap = &subs::db_query('select * from appointments where type = ? or type = ? and timestamp <= ?', 'record','start',$timestamp);
+	my $ap = &subs::db_query('select * from appointments where (type = ? or type = ?) and stop_seen is null and timestamp <= ?', 'record','start',$timestamp);
 	my $appts = $ap->hashes;
 
 	foreach my $a ( @{$appts}) {
@@ -603,6 +604,8 @@ sub action_16761 {
 		&subs::db_update('appointments', {
 			type => 'stop',
 			duration => $duration,
+			stop_timestamp => $timestamp,
+			stop_seen => 'yes',
 			server_time => &subs::rightNow()
 		},{
 			app => $a->{'app'},

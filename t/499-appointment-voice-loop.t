@@ -421,4 +421,37 @@ $undo_result = { error => 'there is nothing to undo' };
 $v = turn('undo that');
 like($replied[0] // '', qr/I could not undo it: there is nothing to undo/, 'a failed undo speaks the reason');
 
+# ------------------------------------------------------------ stop
+{
+	local *subs::appointment_names = sub { {} };
+	my $applied;
+	{
+		local *subs::voice_command_apply = sub {
+			my ($app, $want, $meta) = @_;
+			push @{ $applied }, [ $app, $want ];
+			return { appointment_written => 1, state => 'off' };
+		};
+		$applied = [];
+		@replied = ();
+		$next_action = '{"action":"stop","app":"Dentist"}';
+		$v = turn('stop dentist');
+		ok($v && $v->{'handled'}, 'stop is claimed by the brain');
+		is($v->{'action'}, 'stop', 'as a stop action');
+		is_deeply($applied, [ [ 'dentist', 'off' ] ], 'and applies the stop to the app');
+		like($replied[0] // '', qr/^Stopped Dentist\.$/, 'and speaks that it stopped');
+	}
+	{
+		local *subs::voice_command_apply = sub {
+			my ($app, $want, $meta) = @_;
+			return { appointment_written => 0, state => 'off' };
+		};
+		@replied = ();
+		$next_action = '{"action":"stop","app":"Dentist"}';
+		$v = turn('stop dentist');
+		ok($v && $v->{'handled'}, 'stop with nothing running is still claimed');
+		like($replied[0] // '', qr/nothing running for Dentist to stop/, 'and says honestly that nothing was running');
+	}
+}
+
 done_testing();
+

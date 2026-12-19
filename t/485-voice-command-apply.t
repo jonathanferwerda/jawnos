@@ -101,4 +101,30 @@ sub run_apply {
 	is($reads, 1, 'and that is the only toggle read');
 }
 
+# --- the appointment write is reported, so a stop can tell whether anything ran
+{
+	my $writer_result;
+	my $out;
+	{
+		local *subs::rightNow = sub { return $NOW };
+		local *subs::settings_grabber = sub { return {} };
+		local *subs::setting_grabber = sub { return 'off' };
+		local *subs::setting_setter = sub { my $q = shift; return { %{$q}, device => 'laptop', refused => 0 } };
+		local *subs::controller_builder = sub { return bless {}, 'FakeController' };
+		local *subs::random_string_creator = sub { return 'uuid' };
+		local *subs::time_abbrev_translator = sub { return '30 minutes' };
+		local *subs::ago_calc = sub { return 'now' };
+		local *Manager::appointment_writer = sub { my ($c, $row) = @_; return $writer_result->($row) };
+		local *Websocket::send = sub { return 1 };
+		local *Websocket::console_command = sub { return '{}' };
+		$writer_result = sub { return {} };
+		$out = &subs::voice_command_apply('email test', 'off', { ts => $STALE });
+		is($out->{'appointment_written'}, 0, 'a stop that closed no open session says no appointment was written');
+		$writer_result = sub { my ($row) = @_; return { %{$row} } };
+		$out = &subs::voice_command_apply('email test', 'off', { ts => $STALE });
+		is($out->{'appointment_written'}, 1, 'a stop that closed a session says the appointment was written');
+	}
+}
+
 done_testing();
+

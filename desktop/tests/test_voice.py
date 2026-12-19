@@ -407,6 +407,51 @@ class EndpointTests(unittest.TestCase):
         self.assertTrue(voice.speech_kind_allowed(self.daemon.speech_kinds, "answer"))
 
 
+    def test_the_guide_fallback_asks_a_plain_question(self):
+        # The spoken brain did not claim the question: the fallback must ask the
+        # Guide's plain question route, not the acting loop whose actions this
+        # daemon cannot run (that left a guide_turn open with no outcome).
+        class Client:
+            def __init__(self):
+                self.calls = []
+
+            def post_form(self, path, form, timeout=None):
+                self.calls.append((path, form, timeout))
+                return {"answer": "It is five o'clock.", "turn": "t-1"}
+
+        client = Client()
+        self.daemon.client = client
+        with mock.patch.object(self.daemon, "_help_model", return_value="guide-model"):
+            said = self.daemon._ask_help("what time is it")
+        self.assertEqual(said, {"text": "It is five o'clock.", "kind": "answer"})
+        self.assertEqual(len(client.calls), 1)
+        path, form, timeout = client.calls[0]
+        self.assertEqual(path, "/manager/help/ask")
+        self.assertEqual(form.get("question"), "what time is it")
+        self.assertNotIn("transcript", form)
+        self.assertEqual(form.get("model"), "guide-model")
+        self.assertEqual(timeout, 120)
+
+    def test_the_guide_fallback_reports_an_error_and_empty_answer(self):
+        class Client:
+            def __init__(self, answer):
+                self.answer = answer
+                self.calls = 0
+
+            def post_form(self, path, form, timeout=None):
+                self.calls += 1
+                return self.answer
+
+        self.daemon.client = Client({"error": "no model"})
+        with mock.patch.object(self.daemon, "_help_model", return_value="m"):
+            self.assertEqual(self.daemon._ask_help("hello"),
+                             {"text": "no model", "kind": "error"})
+        self.daemon.client = Client({"answer": ""})
+        with mock.patch.object(self.daemon, "_help_model", return_value="m"):
+            self.assertEqual(self.daemon._ask_help("hello"),
+                             {"text": "", "kind": "answer"})
+
+
 class EngineTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()

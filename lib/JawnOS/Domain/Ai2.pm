@@ -2979,6 +2979,20 @@ sub ai_chat_parts_with_fallback {
 		$fallback = $place->($fallback) if defined $fallback && length $fallback;
 	}
 	my ($parts, $err) = &ai_chat_parts($primary, $messages, $thinking, $role, $opt);
+	if (!$err && $fallback && $fallback ne $primary) {
+		# A model can return an empty body without an error (a provider hiccup, or
+		# reasoning with no answer). That is not a usable answer either, so the
+		# fallback gets the same chance as it does on a transport error.
+		my $usable = grep {
+			ref $_ eq 'HASH' && (
+				(($_->{'type'} // '') eq 'text' && defined $_->{'text'} && length $_->{'text'})
+				|| (($_->{'type'} // '') =~ /^(?:image|audio|video)$/)
+			)
+		} @{$parts || []};
+		unless ($usable) {
+			$err = 'the model returned nothing readable';
+		}
+	}
 	return ($parts, undef) unless $err;
 	if ($fallback && $fallback ne $primary) {
 		&subs::say_it('AI: ' . $primary . ' failed (' . $err . '); trying the fallback ' . $fallback);

@@ -14,9 +14,11 @@ The Linux desktop now has the piece this file designed: `desktop/jawnos-voice-da
 PipeWire/PulseAudio/ALSA, gates on the **same** `hey_jawn` microWakeWord model and
 `micro_features` front-end the watch uses (`desktop/wakeword/` compiles them for the
 host from `~/jawnos-fw`), endpoints the question on the room's own floor, sends the clip
-to `/manager/help/listen`, runs the turn through `/manager/help/act` in the Help thread,
-and speaks the answer with the house Piper voice. The wake phrase is stripped before the
-Guide sees it; a follow-up window mirrors the Help window's Converse mode.
+to `/manager/help/listen`, runs the turn through the spoken brain
+(`/manager/sound/wake/ask`, which can act), falls back to the Guide's plain question
+route (`/manager/help/ask`) for a question the brain does not claim, and speaks the
+answer with the house Piper voice. The wake phrase is stripped before the Guide sees it;
+a follow-up window mirrors the Help window's Converse mode.
 
 While the question is still being recorded the daemon sends rolling provisional reads to
 the same listen route (marked provisional, so they file no prosody), and the floating

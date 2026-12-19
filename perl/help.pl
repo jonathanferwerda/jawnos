@@ -7198,6 +7198,42 @@ my %START_NOT_APPOINTMENT = map { $_ => 1 } qw(
 	game games screening screen vpn recording record notification alarm
 );
 
+# "stop <app>" names the app whose running session ends. The transport, Clock
+# timer, Studio and other app-action lanes run before this plan; a bare "stop"
+# asks, and a word the house does not know as an appointment app stays with the
+# model rather than guessing.
+my %STOP_NOT_APPOINTMENT = map { $_ => 1 } qw(
+	game games screening screen vpn recording record notification alarm
+	music song songs video player playback studio timer countdown
+);
+
+sub stop_intent_plan {
+	my ($question) = @_;
+	return undef unless defined $question && length "$question";
+	my $raw = lc "$question";
+	$raw =~ s/^\s+|\s+$//g;
+	$raw =~ s/^(?:please\s+|can\s+you\s+|could\s+you\s+|would\s+you\s+|will\s+you\s+)//;
+	return undef unless $raw =~ /^(?:stop|halt|end)(?:\s+(.*))?$/;
+	my $object = defined $1 ? $1 : '';
+	$object =~ s/\s+$//g;
+	$object =~ s/[?!.]+$//;
+	$object =~ s/^(?:a|an|the|my|our|your)\s+//;
+	$object =~ s/\s+(?:please|now|for\s+me)$//;
+	$object =~ s/^\s+|\s+$//g;
+	return { action => 'say', text => 'What would you like me to stop?', final => 1 }
+		unless length $object;
+	return undef if $STOP_NOT_APPOINTMENT{$object};
+	my $app = _data_plan_app_resolve($object);
+	$app = _data_plan_app_resolve_word($object) unless defined $app;
+	if (!defined $app && $object =~ /\s/
+		&& $object =~ s/\s+(?:appointment|appointments|session|activity|now|please|for\s+me)$//) {
+		$app = _data_plan_app_resolve($object);
+		$app = _data_plan_app_resolve_word($object) unless defined $app;
+	}
+	return undef unless defined $app && length $app;
+	return { action => 'stop', app => $app, final => 1 };
+}
+
 sub start_intent_plan {
 	my ($question) = @_;
 	return undef unless defined $question && length "$question";
@@ -7520,6 +7556,7 @@ sub guide_intent_plan {
 		|| &ide_intent_plan($question)
 		|| &power_intent_plan($question)
 		|| &delayed_intent_plan($question)
+		|| &stop_intent_plan($question)
 		|| &start_intent_plan($question)
 		|| &quick_reply_plan($question);
 }

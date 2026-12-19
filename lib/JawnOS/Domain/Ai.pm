@@ -1213,7 +1213,8 @@ sub voice_command_apply {
 		pos => $settings->{'pos'},
 		seen => 'yes'
 	};
-	&Manager::appointment_writer(&subs::controller_builder(), $db_data);
+	my $written_appt = &Manager::appointment_writer(&subs::controller_builder(), $db_data);
+	$db_data->{'appointment_written'} = (ref $written_appt eq 'HASH' && scalar keys %{$written_appt}) ? 1 : 0;
 	&Websocket::send('tab', { console => &Websocket::console_command('appointmentDetailGrabber', $app, $db_data->{'uuid'})});
 	# What the app now holds, read from the row this write landed on rather than
 	# assumed: a device-less read can answer with a peer's synced row (the phone's
@@ -4061,12 +4062,17 @@ sub _voice_brain_turn {
 	if ($a eq 'stop') {
 		my $app = &subs::unformat_name($action->{'app'} // '');
 		return undef unless length $app;
-		my $did = eval { &subs::voice_command_apply($app, 'off', $meta); 1 };
-		return undef unless $did;
-		my $speech = 'Stopped ' . &subs::format_name($app) . '.';
+		my $did = eval { &subs::voice_command_apply($app, 'off', $meta) };
+		return undef unless defined $did;
+		my $nothing = (ref $did eq 'HASH' && exists $did->{'appointment_written'}
+			&& !$did->{'appointment_written'} && !$did->{'refused'}) ? 1 : 0;
+		my $speech = $nothing
+			? ('There was nothing running for ' . &subs::format_name($app) . ' to stop.')
+			: ('Stopped ' . &subs::format_name($app) . '.');
 		$reply->($speech);
 		$log->info('voice: brain stop ' . $app);
-		return { handled => 1, action => 'stop', app => $app, said => $speech };
+		return { handled => 1, action => 'stop', app => $app, said => $speech,
+			($nothing ? (error => 'nothing running') : ()) };
 	}
 	# "tell the table to ..." - the named machine's own Guide reads the words
 	# there, over the peer rail. The name is resolved here, with the same helper

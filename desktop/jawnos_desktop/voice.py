@@ -7,7 +7,7 @@ desktop half of that design (docs/voice-inputs.md):
     mic (parec/arecord) -> jawnos-wakeword (the watch's model + front-end)
                         -> endpoint the question here
                         -> /manager/help/listen (whisper)
-                        -> /manager/help/act (the Guide)
+                        -> /manager/help/ask (the Guide, a plain answer)
                         -> piper, locally
 
 It is stdlib only: the audio comes from PipeWire/PulseAudio/ALSA command-line
@@ -1784,32 +1784,28 @@ class Daemon:
         return None
 
     def _ask_help(self, text):
+        # A question the spoken brain did not claim is a plain Guide answer, not
+        # an action. The acting loop cannot run here (there is no window to
+        # execute its actions), and asking it would leave a guide_turn open with
+        # no result and no outcome; /manager/help/ask records the answer and
+        # closes the turn.
         model = self._help_model()
         if not model:
             return "Choose a model in the Guide window first."
         form = {
-            "transcript": json.dumps([{"role": "user", "content": text}]),
+            "question": text,
             "context": "{}",
             "topic": "",
             "conversation": self.conversation,
             "model": model,
         }
-        answer = self.client.post_form("/manager/help/act", form, timeout=120)
+        answer = self.client.post_form("/manager/help/ask", form, timeout=120)
         if not answer:
             self.log.warning("the Guide did not answer (manager unreachable?)")
             return {"text": "", "kind": "answer"}
         if answer.get("error"):
             return {"text": str(answer.get("error")), "kind": "error"}
-        action = answer.get("action") or {}
-        kind = action.get("action") or ""
-        if kind in ("say", "ask", "done"):
-            kind = {"ask": "question", "done": "action"}.get(kind, "answer")
-            return {"text": str(action.get("text") or "").strip(), "kind": kind}
-        if kind:
-            self.log.info("guide action needs the window: %s", kind)
-            return {"text": "I can do that in the Guide window, but not by voice yet.",
-                    "kind": "action"}
-        return {"text": "", "kind": "answer"}
+        return {"text": str(answer.get("answer") or "").strip(), "kind": "answer"}
 
     def _say(self, text, seq=None):
         if not text or not self.settings.get("speak"):
