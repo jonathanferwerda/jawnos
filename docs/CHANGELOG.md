@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-19
 
+- v0.1.6595 - windows: slide a raised window to the top without a bounce
 - v0.1.6594 - webui: dom mode for the coding agent tool
 - v0.1.6593 - windows: a press raises a window to the top without the bounce
 - v0.1.6592 - network: order peer routes by measured speed; relay through a peer fallback

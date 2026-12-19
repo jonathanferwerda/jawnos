@@ -3,13 +3,13 @@
 #            stretch into the half or the whole screen, a bounce out and back
 #            (into the window's own tile when it has one), a settle from the
 #            top edge when the clothesline snaps a window, a kick on the pin,
-#            the travel of a window from its old place to its new one - the
-#            windows left behind closing a gap on a close or a drag out, and a
-#            phone's pile re-park and first restore cascade (which stands down
-#            once the person takes the deck) - a press that raises a window to
-#            the top snapping without a bounce, and a close that fades, crumbles
-#            or bursts before the teardown - with one per-device level (off,
-#            light, medium, maximum) setting their amplitude.
+#            the travel of a window from its old place to its new one - a pressed
+#            window walking to the top, the windows left behind closing a gap on
+#            a close or a drag out, and a phone's pile walk and first restore
+#            cascade (which stands down once the person takes the deck) - sliding
+#            without a bounce, and a close that fades, crumbles or bursts before
+#            the teardown - with one per-device level (off, light, medium,
+#            maximum) setting their amplitude.
 
 use strict;
 use warnings;
@@ -103,10 +103,10 @@ like($effects, qr/setProperty\('--je-raise-x'.*?setProperty\('--je-raise-y'.*?se
 like($effects, qr/jawnosWindowEffect\(\$\(m\.el\), 'travel'\)/, 'and plays the travel one-shot');
 like($effects, qr/var limit = phone \? 2 : movers\.length;/,
 	'a phone plays only the two cards that really travel, so the raster finishes in time');
-unlike($index, qr/function windowTiledBump\(win\) \{(?:(?!\n\}).)*?jawnosWindowPileTravel/s,
-	'a tiled press walks the pile without travel');
-like($index, qr/function windowTiledBump\(win\) \{.*?windowTiledStepUp\(slot, stack\)/s,
-	'but still closes the slot and joins the foot');
+like($index, qr/function windowTiledBump\(win\) \{.*?var before = \[\];.*?windowTiledRect\(this\).*?jawnosWindowPileTravel\(before\)/s,
+	'the pile measures its boxes before the walk and travels after it');
+unlike($css, qr/\@keyframes jawnos_window_travel \{(?:(?!\n\}).)*var\(--je-bounce\)/s,
+	'and the travel slides without a bounce');
 like($index, qr/function windowTiledCloseSlot\(win\) \{.*?var before = \[\];.*?windowTiledRect\(this\).*?windowTiledStepUp\(slot, stack\).*?jawnosWindowPileTravel\(before\)/s,
 	'a close measures the pile before it steps up and travels the gap shut');
 like($index, qr/function windowTiledLeave\(win, float\) \{.*?var before = \[\];.*?windowTiledRect\(this\).*?windowTiledStepUp\(slot, stack\).*?jawnosWindowPileTravel\(before\)/s,
@@ -124,11 +124,12 @@ like($effects, qr/function jawnosWindowEffectStop\(el\)[\s\S]{0,220}removeEventL
 	'and a new motion takes the old landing listener with it');
 like($css, qr/\.wind\.jawnos_effect_travel \{[^}]*box-shadow: 0 6px 16px/,
 	'a moving card rasterizes a lighter shadow, so the walk starts on time');
-unlike($stack, qr/jawnosWindowRaiseMotion/, 'a tap or wheel raises a window without a bounce');
-like($stack, qr/windowStacker\(app, true, false\)/, 'a phone body tap raises without travel');
-like($app_back, qr/windowStacker\(\$\(this\)\.attr\('app'\), false, false\)/,
-	'a phone title-bar tap walks without travel');
-unlike($app_back, qr/jawnosWindowRaiseMotion/, 'a title-bar press does not bounce');
+unlike($stack, qr/jawnosWindowRaiseMotion/, 'a tap or wheel raises a window without a shuffle');
+like($stack, qr/windowStacker\(app, true\)/, 'a phone body tap raises with the slide');
+unlike($stack, qr/windowStacker\(app, true, false\)/, 'and no extra motion flag turns it off');
+like($app_back, qr/windowStacker\(\$\(this\)\.attr\('app'\)\)/,
+	'a phone title-bar tap walks with the slide');
+unlike($app_back, qr/jawnosWindowRaiseMotion/, 'a title-bar press does not shuffle');
 like($stack, qr/function windowStacker\(app, raise, motion\)/,
 	'the phone walk takes a motion flag');
 like($stack, qr/function windowStacker\(app, raise, motion\) \{.*?var before = \[\];.*?windowTiledRect\(this\).*?jawnosWindowPileTravel\(before\)/s,

@@ -461,14 +461,14 @@ $(document).on('click', '.wind', function(e) {
 		}
 		// a press on a window's body lifts it to the top of the pile and restacks,
 		// so a window dragged over the others' bars cannot pin them and swallow
-		// their taps; the raise snaps without travel
-		windowStacker(app, true, false);
+		// their taps; the raise slides without a bounce
+		windowStacker(app, true);
 		return;
 	}
 	var clicked = $(this);
 	// forward is the foot of the pile, so a press anywhere in a tiled window is
 	// the same walk a press on its title bar makes; the window already at the foot
-	// of the pile does not move. The raise snaps without a bounce.
+	// of the pile does not move. The raise slides without a bounce.
 	if (typeof windowTiledPress === 'function') { windowTiledPress(clicked); return; }
 	topLevelNow(clicked);
 });

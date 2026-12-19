@@ -1652,18 +1652,16 @@ body[data-window-effects="maximum"] {
 	76% { transform: rotate(calc(-.16deg * var(--je-wobble))) scale(calc(1 + .004 * var(--je-bounce))); }
 	100% { transform: rotate(0deg) scale(1); }
 }
-/* A pile change - a close closing the gap, a drag out, or a phone re-parking
-   its cascade - moves a window from its old box to the new one. windows/05_effects.js
-   writes the old box as --je-raise-* after the layout is final, so this first
-   frame stands the window back where it was; the level's bounce then carries it
-   home and settles. Only the transform moves: an animated opacity gives every
-   moving card its own render surface, and a phone's stack of tall cards turns
-   those surfaces into a whole-page flash a moment after a press. The saved
-   geometry never moves. */
+/* A pile change - a press walking a window to the foot, a close closing the gap,
+   a drag out, or a phone re-parking its cascade - moves a window from its old
+   box to the new one. windows/05_effects.js writes the old box as --je-raise-*
+   after the layout is final, so this first frame stands the window back where
+   it was and the level's timing eases it home without a bounce. Only the
+   transform moves: an animated opacity gives every moving card its own render
+   surface, and a phone's stack of tall cards turns those surfaces into a
+   whole-page flash a moment after a press. The saved geometry never moves. */
 @keyframes jawnos_window_travel {
 	0% { transform: translate(var(--je-raise-x, 0px), var(--je-raise-y, 0px)) scale(var(--je-raise-sx, 1), var(--je-raise-sy, 1)); }
-	64% { transform: translate(calc(var(--je-raise-x, 0px) * -.045 * var(--je-bounce)), calc(var(--je-raise-y, 0px) * -.045 * var(--je-bounce))) scale(calc(1 + .008 * var(--je-bounce)), calc(1 + .008 * var(--je-bounce))); }
-	84% { transform: translate(calc(var(--je-raise-x, 0px) * .012 * var(--je-bounce)), calc(var(--je-raise-y, 0px) * .012 * var(--je-bounce))) scale(calc(1 - .002 * var(--je-bounce)), calc(1 - .002 * var(--je-bounce))); }
 	100% { transform: translate(0px, 0px) scale(1, 1); }
 }
 /* The physics writes the drag transform inline; this only gives it the hanging

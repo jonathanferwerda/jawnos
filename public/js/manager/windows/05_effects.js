@@ -3,8 +3,8 @@
 // size, a minimizing or returning window bounces, a window whose top was snapped
 // up to the clothesline settles down from that edge, a pinned one gives a small
 // kick, and a close or a drag out of the pile lets the windows behind travel
-// into the gap. A press that raises a window to the top does not bounce. Every
-// motion is a transform on .wind (see manager.css), so layout, the saved
+// into the gap. A press that raises a window to the top slides without a bounce.
+// Every motion is a transform on .wind (see manager.css), so layout, the saved
 // geometry and the drag maths never see it. One Misc level - off, light, medium
 // or maximum - sets the amplitude of the whole set.
 
@@ -162,10 +162,11 @@ function jawnosWindowEffect(win, name) {
 	el.jawnosEffectTimer = setTimeout(finish, ceiling);
 }
 
-// A pile change - a close closing the gap, a drag out, or a phone re-parking
-// its cascade - is already in its new layout when this runs, so a moving window
-// is played from the box it stood in to that new box: the inverse offset as the
-// first frame, then home with the level's timing.
+// A pile change - a press walking a tiled window to the foot, a close closing
+// the gap, a drag out, or a phone re-parking its cascade - is already in its new
+// layout when this runs, so a moving window is played from the box it stood in
+// to that new box: the inverse offset as the first frame, then home with the
+// level's timing.
 // `before` holds the pile's own CSS boxes, read before the change, so a transform
 // already playing cannot skew the start. Only the transform moves; the saved
 // geometry never sees it, and the travel does not animate opacity (a fade gives
