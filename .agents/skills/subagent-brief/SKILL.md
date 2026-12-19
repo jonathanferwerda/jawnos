@@ -1,0 +1,25 @@
+---
+name: subagent-brief
+description: How to brief a spawned subagent or a parallel batch: a subagent cannot see this thread, so give exact paths, constraints, a disjoint write set and the required output format. Use before calling spawn_agent.
+---
+
+# Briefing a subagent
+
+A subagent starts with none of this thread's history. A prompt that says "continue what we
+discussed" or "fix the thing" makes it re-search the codebase and spend the tokens the delegation
+was meant to save. Every spawn prompt must be self-contained:
+
+- **Goal** in one or two sentences, with the expected output format (for example "return findings
+  as `path:line — why`", or "return the changed files, `file:line` and the test result").
+- **Exact paths and symbols** already known: paste them. Name the locator (`where.pl`, `semantic`)
+  for anything else instead of asking it to grep the tree.
+- **Constraints**: the worktree path, read-only vs allowed writes, a disjoint write set (no two
+  parallel tasks touch the same file), the tests to run, and what not to touch.
+- **Verification**: the command it should run and what to report (the pass/fail line only, never
+  raw logs).
+- **No recursion**: never ask a subagent to spawn another subagent.
+
+When several tasks are independent, emit all `spawn_agent` calls in one message so they run in
+parallel; keep dependent tasks sequential in the main thread. Do not delegate work you can finish in
+one or two tool calls, and do not duplicate a subagent's read in the main thread. The main thread
+keeps the plan, the review and the commit.

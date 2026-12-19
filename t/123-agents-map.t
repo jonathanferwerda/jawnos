@@ -106,6 +106,8 @@ like($text, qr/Coding agent: `semantic`/, 'naming the semantic tool for a plain-
 like($text, qr/code_index\.pl --query/, 'and the local code index command');
 like($text, qr/^## Skills \(task-specific procedures\)$/m, 'the map indexes its task-specific skills');
 like($text, qr/\.agents\/skills\/<name>\/SKILL\.md/, 'and says where a skill lives');
+like($text, qr/small verified steps/, 'the map states the small-step working rule');
+like($text, qr/A subagent cannot see this thread/, 'and that a subagent brief must be self-contained');
 
 my ($skills_sec) = $text =~ /^## Skills \(task-specific procedures\)\n(.*?)(?=^## )/ms;
 my @skills;
@@ -120,6 +122,9 @@ for my $name (@skills) {
     like($body, qr/\A---\nname:\s*\Q$name\E\s*\ndescription:\s*\S/,
         "skill $name has frontmatter naming itself and a description");
 }
+my $agent_work = read_file("$root/docs/AGENTS-agent-work.md");
+like($agent_work, qr/A subagent starts with none of this thread's/, 'the delegation doc says a subagent has no thread context');
+like($agent_work, qr/skill `small-steps`/, 'and points at the small-steps skill');
 
 # --- the landing conditions and the handheld build note ---------------------
 like($text, qr/human owner/, 'the map makes hand-landing the human owner\'s path');

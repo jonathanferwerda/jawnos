@@ -74,6 +74,8 @@ agent reads the file. The map stays lean; the skill carries the steps and the de
 - `app-releases` — building and publishing the Android APK store (`docs/AGENTS-app-releases.md`).
 - `web-interface` — UI checks in the real Qt WebEngine, ticket login, labels (`docs/AGENTS-web.md`).
 - `phone-reception` — screened calls: setup, limits and code (`docs/reception.md`).
+- `small-steps` — how to execute a multi-step build request: one verified step at a time, keep going.
+- `subagent-brief` — the self-contained brief a subagent needs (paths, constraints, output format).
 
 
 ## Languages and translation

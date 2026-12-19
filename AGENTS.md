@@ -114,6 +114,8 @@ agent reads the file. The map stays lean; the skill carries the steps and the de
 - `app-releases` — building and publishing the Android APK store (`docs/AGENTS-app-releases.md`).
 - `web-interface` — UI checks in the real Qt WebEngine, ticket login, labels (`docs/AGENTS-web.md`).
 - `phone-reception` — screened calls: setup, limits and code (`docs/reception.md`).
+- `small-steps` — how to execute a multi-step build request: one verified step at a time, keep going.
+- `subagent-brief` — the self-contained brief a subagent needs (paths, constraints, output format).
 
 ## Languages and translation
 
@@ -247,6 +249,9 @@ Eastern; box/DB UTC.
 
 ## Token economy
 
-Ask for the hunk, keep the prefix stable, ask the locator: `docs/AGENTS-agent-work.md`. The four local
+Work in small verified steps and keep going without asking (skills `small-steps`, `subagent-brief`):
+one change → its scoped test → `file:line` + result → next. **A subagent cannot see this thread** —
+give it exact paths, constraints and the output format. Ask for the hunk, keep the prefix stable,
+ask the locator: `docs/AGENTS-agent-work.md`. The four local
 agents (Guide, Coding, Evaluation, Pen) and adding an app: `docs/AGENTS-agents.md`. A Guide tool
 request (propose, build, QA, merge): `docs/agent-tools.md`.
