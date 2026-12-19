@@ -201,10 +201,12 @@ only answer in prose.
 (XFCE first). It is a frameless, always-on-top, sticky GTK window: the same
 `persona/face` Jawn, a yellow listening ring with a small listening dot, and a speech bubble for what he
 heard and the answer. Drag him anywhere; the position is remembered in
-`~/.config/jawnos/voice-widget.json`. The bubble shows his status when clicked,
-puts every word under the face rather than above it, and hides itself after ten
-seconds without a hover, press or keystroke. When a video goes fullscreen he
-steps off the glass completely and returns when it leaves fullscreen.
+`~/.config/jawnos/voice-widget.json`. A tap toggles the bubble (a second tap
+puts it away); its cross settles an unsolicited line on every surface. The
+bubble puts every word under the face rather than above it, and hides itself
+after ten seconds without a hover, press or keystroke. When a video goes
+fullscreen he steps off the glass completely and returns when it leaves
+fullscreen.
 
 The desktop app owns him: `jawnos-desktop` starts the widget with its own pid
 and stops it on every way out (the window, the tray's **Quit**, or **Quit and

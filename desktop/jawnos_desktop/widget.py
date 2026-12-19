@@ -738,6 +738,9 @@ class FloatingJawn:
         # verdicts ride it, its text, the first-fetch baseline stamp, and the
         # id last closed by hand so a poll does not resurrect it.
         self.bubble_verdict_id = ""
+        # The server line id on show, verdict or notice: the cross settles it
+        # everywhere and a tap-close hides that id, not just verdict lines.
+        self.bubble_shown_id = ""
         self.bubble_line_text = ""
         self.bubble_line_kind = ""
         self.bubble_line_id = ""
@@ -2209,15 +2212,19 @@ class FloatingJawn:
         kind = str(getattr(self, "bubble_line_kind", "") or "")
         line_id = str(getattr(self, "bubble_line_id", "") or "")
         self.bubble_verdict_id = line_id if kind in ("rest", "agenda") else ""
+        self.bubble_shown_id = line_id
         self.show_bubble(text, sticky=True)
         self._set_bubble_typing_focus(True)
         GLib.idle_add(self._grab_bubble_input)
         return True
 
     def _single_tap(self):
-        # A single tap opens the bubble, like the webui's: the last thing
-        # said when there is one, else the chat.
+        # A tap toggles the bubble, like the webui's: a bubble already up is
+        # put away, else the last thing said when there is one, else the chat.
         self.tap_timer = 0
+        if self.bubble.get_visible():
+            self._hide_bubble()
+            return False
         if self._show_tapped_line():
             return False
         self.show_chat_bubble()
@@ -3052,7 +3059,12 @@ class FloatingJawn:
         """A pointer or press on the bubble resets its ten-second idle clock."""
         if self.bubble_timer and self.bubble.get_visible():
             GLib.source_remove(self.bubble_timer)
-            self.bubble_timer = GLib.timeout_add_seconds(10, self._hide_bubble)
+            self.bubble_timer = GLib.timeout_add_seconds(10, self._bubble_timeout)
+        return False
+
+    def _bubble_timeout(self):
+        self.bubble_timer = 0
+        self._hide_bubble()
         return False
 
     def _sync_bubble_parts(self):
@@ -3094,6 +3106,7 @@ class FloatingJawn:
         # A status/reply line replacing the unsolicited one ends its verdicts.
         if text != getattr(self, "bubble_line_text", ""):
             self.bubble_verdict_id = ""
+            self.bubble_shown_id = ""
         face = self._face_screen_pos()
         self._bubble_side()
         self.bubble_voice = bool(voice)
@@ -3112,7 +3125,7 @@ class FloatingJawn:
         # line times out after `seconds` like the WebUI.
         if not sticky:
             self.bubble_timer = GLib.timeout_add_seconds(
-                max(1, int(seconds or 10)), self._hide_bubble)
+                max(1, int(seconds or 10)), self._bubble_timeout)
 
     def show_chat_bubble(self):
         """Open the bubble in chat mode: last pair, the entry, actions, close.
@@ -3127,6 +3140,8 @@ class FloatingJawn:
         if self.bubble_timer:
             GLib.source_remove(self.bubble_timer)
             self.bubble_timer = 0
+        self.bubble_shown_id = ""
+        self.bubble_verdict_id = ""
         face = self._face_screen_pos()
         self._bubble_side()
         self.bubble_voice = False
@@ -3345,23 +3360,45 @@ class FloatingJawn:
         self._set_speaking(False)
 
     def _bubble_close(self, *_args):
-        """The cross stops a listening turn, else just puts the bubble away."""
+        """The cross stops a listening turn, else puts the bubble away and
+        settles a server line everywhere, like the WebUI cross."""
         if self.listening:
             self._toggle_listening()
             return
+        bid = str(getattr(self, "bubble_shown_id", "") or "")
         self._hide_bubble()
+        if bid:
+            self._bubble_seen(bid)
+
+    def _bubble_seen(self, bid):
+        """Settle the closed line house-wide, so another surface does not re-show it."""
+        def work():
+            try:
+                self.client.post_form(
+                    "/manager/thejawn/bubble/ack", {"op": "seen", "id": bid})
+            except Exception as exc:
+                self.log.warning("bubble seen failed: %s", exc)
+        threading.Thread(target=work, daemon=True).start()
 
     def _hide_bubble(self):
-        self.bubble_timer = 0
+        if self.bubble_timer:
+            try:
+                GLib.source_remove(self.bubble_timer)
+            except Exception:
+                pass
+            self.bubble_timer = 0
         # Closing the bubble ends a one-shot voice ask's claim on it; the
         # listener itself is stopped by the close button's toggle above.
         self.bubble_oneshot = False
         if getattr(self, "bubble_oneshot_timer", 0):
             GLib.source_remove(self.bubble_oneshot_timer)
             self.bubble_oneshot_timer = 0
-        # A line closed by hand (or timed out) is not resurrected by the poll.
-        if getattr(self, "bubble_verdict_id", ""):
-            self.bubble_dismissed_id = self.bubble_verdict_id
+        # The line closed by hand (or timed out) is not resurrected by the poll;
+        # a notice has no verdict id, so the shown id is what remembers it.
+        shown = getattr(self, "bubble_shown_id", "")
+        if shown:
+            self.bubble_dismissed_id = shown
+        self.bubble_shown_id = ""
         # Back to a no-focus ornament: the caret belongs to other windows now.
         self._set_bubble_typing_focus(False)
         if not self.bubble.get_visible():
@@ -3433,6 +3470,7 @@ class FloatingJawn:
         except (TypeError, ValueError):
             self.bubble_line_ts = 0
         self.bubble_verdict_id = bid if kind in ("rest", "agenda") else ""
+        self.bubble_shown_id = bid
         self.show_bubble(text, seconds=10, voice=False)
         return False
 
