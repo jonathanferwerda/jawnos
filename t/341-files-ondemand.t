@@ -322,6 +322,7 @@ like($fetch, qr/&synced_file_payload\(\$res->body, \$path\)/,
 like($fetch, qr/->get_p\(\$url\)/,
 	'the fetch uses the promise method Mojo::UserAgent actually has');
 unlike($fetch, qr/get_promise/, 'not a method that never existed on the agent');
+like($fetch, qr/my \$keep_ua = \$ua;/, 'the peer agent stays alive until the promise answers');
 like($fetch, qr/&files_cache_note\(\$path\);/, 'a fetched file is remembered for the sweep');
 
 # --- the sweep runs where the machine already ticks --------------------------
