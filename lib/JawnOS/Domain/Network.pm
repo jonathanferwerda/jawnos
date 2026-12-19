@@ -971,17 +971,22 @@ sub ble_yield {
 sub _p2p_remote_zone_fetch {
 	my ($rm, $args) = @_;
 	$args ||= {};
-	my ($ua, $peer) = eval { &subs::peer_useragent($rm) };
-	return undef unless $ua && ref $peer eq 'HASH';
-	my $base = eval { &subs::peer_manager_base($peer->{'manager'} || '') } || '';
+	# Build the agent here rather than through peer_useragent: that helper's
+	# route resolution can spend many seconds probing an absent LAN peer, and
+	# the P2P tab polls every few seconds. remote_machine_lister already picked
+	# the LAN/tailnet manager; a short timeout keeps a sleeping peer cheap.
+	require Mojo::UserAgent;
+	my $base = eval { &subs::peer_manager_base($rm->{'manager'} || '') } || '';
 	return undef unless length $base;
 	my $me = eval { &subs::signatorial_designer() } || '';
 	my $url = $base . '/manager/network/p2p?signatorial=' . $me . '&local=1';
-	eval {
-		$ua->connect_timeout($args->{'connect_timeout'} // 1);
-		$ua->inactivity_timeout($args->{'inactivity_timeout'} // 2);
-		$ua->request_timeout($args->{'request_timeout'} // 3);
-	};
+	my $ua = Mojo::UserAgent->new(
+		connect_timeout   => $args->{'connect_timeout'} // 1,
+		inactivity_timeout => $args->{'inactivity_timeout'} // 2,
+		request_timeout   => $args->{'request_timeout'} // 3,
+	);
+	$ua->insecure(1);
+	$ua->on(start => sub { my ($ua, $tx) = @_; eval { &subs::peer_sign_request($tx->req) }; });
 	my $res = eval { $ua->get($url)->result };
 	return undef unless $res && $res->is_success;
 	my $body = eval { decode_json($res->body) };
@@ -1030,8 +1035,7 @@ sub p2p_network_zones {
 		next if length $me && $rsig eq $me;
 		next if $seen{$rsig}++;
 		my $active = (($rm->{'connection'} // '') eq 'active');
-		my $recent = (($rm->{'server_time'} // 0) + 15 * 60 * 1000) > $now;
-		next unless $fetch || $active || $recent;
+		next unless $fetch || $active;
 		next unless $fetch || length($rm->{'manager'} // '');
 		my $cache;
 		if (!$fetch && !$args->{'fresh'}) {
