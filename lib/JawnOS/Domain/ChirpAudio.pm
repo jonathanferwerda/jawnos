@@ -1227,11 +1227,20 @@ sub chirp_beacon_senders {
 		# phase 3, so choosing a new deck origin every beacon would make the
 		# two garble each other in the same slot.
 		my @avoid = ($phase);
+		my %own_origin;
+		foreach my $base ('embedded:' . $deck->{'chip_id'},
+			map { 'embedded' . $_ . ':' . $deck->{'chip_id'} } 2 .. 9) {
+			my $origin = &chirp_short_id($base);
+			$own_origin{$origin} = 1 if $origin;
+		}
 		my $seen = eval { &chirp_neighbour_read() } || {};
 		foreach my $row (values %{$seen}) {
 			next unless ref $row eq 'HASH';
 			my $o = $row->{'origin'};
 			next unless defined $o && $o =~ /^\d+$/;
+			# A deck heard on its own earlier origin must not push itself to
+			# another candidate every minute.
+			next if $own_origin{$o};
 			my $p = $o % $CHIRP_SEND_PERIOD;
 			push @avoid, $p unless grep { $_ == $p } @avoid;
 		}

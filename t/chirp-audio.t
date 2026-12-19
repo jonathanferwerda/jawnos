@@ -445,6 +445,9 @@ is(subs::chirp_deck_mac_matches('usb-Espressif_other_00:11:22:33:44:55-if00', '9
 	sub hashes { return $_[0]->{'rows'}; }
 	package main;
 	local $ENV{'JAWNOS_CHIRP_NEIGHBOURS'} = "$dir/beacon-neighbours.json";
+	open(my $nf, '>', "$dir/beacon-neighbours.json") or die $!;
+	print {$nf} '{"22424":{"origin":22424,"until":9999999999999}}';
+	close $nf;
 	local *subs::signatorial_designer = sub { 'de3f1c63ba2b3cfe3910ad2742c5a556' };
 	local *subs::db_select = sub {
 		return bless({ rows => [
@@ -458,6 +461,8 @@ is(subs::chirp_deck_mac_matches('usb-Espressif_other_00:11:22:33:44:55-if00', '9
 	ok($deck_sender, 'the deck has its own sender');
 	is($deck_sender->{'phase'}, 0,
 		'the deck stays out of the host slot and the phone phase from the roster');
+	is($deck_sender->{'origin'}, 22424,
+		'a deck heard on its own earlier origin does not move itself every minute');
 }
 
 # --- the first listen pass covers every send phase --------------------------
