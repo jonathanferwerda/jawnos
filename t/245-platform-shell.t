@@ -224,8 +224,28 @@ is(scalar @calls, 0, 'and launches nothing');
 	is(scalar @calls, 0, 'and neither launches anything');
 
 	$clear->();
-	is(open_url_in('chromium', ''), 0, 'an empty URL opens nothing');
+	is(open_url_in('chromium', ''), 1, 'a named browser with no URL opens the browser itself');
+	is_deeply($last->()->{'argv'}, ['/usr/bin/chromium'], 'with no URL argument');
+
+	$clear->();
+	is(open_url_in('', ''), 0, 'an empty URL and no named browser opens nothing');
 	is(scalar @calls, 0, 'and launches nothing');
+}
+
+# A manager worker started from a tty service has no DISPLAY; the opener gets
+# the X11 display in its own environment instead of the house process mutating.
+{
+	local %ENV = (%ENV);
+	$ENV{'DISPLAY'} = ':9';
+	delete $ENV{'WAYLAND_DISPLAY'};
+	local $JawnOS::Platform::Shell::DISPLAY_ENV;
+	is_deeply(JawnOS::Platform::Shell::_display_env(), {},
+		'an inherited DISPLAY needs no child override');
+}
+{
+	local $JawnOS::Platform::Shell::DISPLAY_ENV = { DISPLAY => ':7' };
+	is_deeply(JawnOS::Platform::Shell::_display_env(), { DISPLAY => ':7' },
+		'a discovered display is passed to the child');
 }
 
 # ------------------------------------------------------------ notifications

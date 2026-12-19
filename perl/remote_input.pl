@@ -81,8 +81,11 @@ sub wayland_session() {
 # even though xdotool is installed. Read that once, before the backend list is
 # chosen, rather than on every pointer move.
 sub ensure_display() {
-	return if $display_checked++;
-	return if ($ENV{DISPLAY} || '') ne '' || ($ENV{WAYLAND_DISPLAY} || '') ne '';
+	return if $display_checked;
+	if (($ENV{DISPLAY} || '') ne '' || ($ENV{WAYLAND_DISPLAY} || '') ne '') {
+		$display_checked = 1;
+		return;
+	}
 	my $display = eval { &subs::setting_grabber({ app => 'teletype', setting => 'display' }) };
 	if (!defined $display || $display eq '') {
 		# A Manager worker started from a tty service has no session variables even
@@ -93,11 +96,13 @@ sub ensure_display() {
 		if (-S "$runtime/wayland-0") {
 			$ENV{XDG_RUNTIME_DIR} = $runtime;
 			$ENV{WAYLAND_DISPLAY} = 'wayland-0';
+			$display_checked = 1;
 			return;
 		}
 		$display = ':0' if -S '/tmp/.X11-unix/X0';
 	}
 	return unless defined $display && $display =~ /^:?\d+(?:\.\d+)?$/;
+	$display_checked = 1;
 	$ENV{DISPLAY} = $display =~ /^:/ ? $display : ":$display";
 	my $auth = eval { &subs::setting_grabber({ app => 'teletype', setting => 'xauthority' }) };
 	if ((!defined $auth || !length $auth || !-r $auth) && ($ENV{HOME} || '') ne '') {

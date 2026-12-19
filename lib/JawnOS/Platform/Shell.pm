@@ -45,6 +45,7 @@ our $TOOL_LOOKUP;
 our $RUN;
 our $SPAWN;
 our $OPEN_COMMAND;
+our $DISPLAY_ENV;
 
 # The terminal list, in preference order, with the flag that makes each one
 # run a command. This is _TERMINALS in core_shell.py.
@@ -103,6 +104,27 @@ sub _feed {
 	return 1;
 }
 
+# The desktop a GUI opener needs. A Manager worker started from a tty service
+# has no DISPLAY; discover the X0 or Wayland seat the same way remote_input.pl
+# does, and pass it only to the child so the house process itself stays clean.
+sub _display_env {
+	return $DISPLAY_ENV if $DISPLAY_ENV;
+	my %env;
+	return \%env if ($ENV{'DISPLAY'} // '') ne '' || ($ENV{'WAYLAND_DISPLAY'} // '') ne '';
+	my $runtime = '/run/user/' . $<;
+	if (-S "$runtime/wayland-0") {
+		$env{'XDG_RUNTIME_DIR'} = $runtime;
+		$env{'WAYLAND_DISPLAY'} = 'wayland-0';
+		return \%env;
+	}
+	if (-S '/tmp/.X11-unix/X0') {
+		$env{'DISPLAY'} = ':0';
+		my $home = $ENV{'HOME'} // '';
+		$env{'XAUTHORITY'} = "$home/.Xauthority" if length $home && -r "$home/.Xauthority";
+	}
+	return \%env;
+}
+
 # Fork the opener off and let it go. A double fork keeps the manager from
 # holding a zombie: the middle child exits at once (the parent reaps it) and
 # the grandchild, reparented to init, sets its own session, drops the
@@ -124,6 +146,8 @@ sub _spawn {
 		open(STDIN, '<', '/dev/null');
 		open(STDOUT, '>', '/dev/null');
 		open(STDERR, '>', '/dev/null');
+		my $env = _display_env();
+		foreach my $key ( keys %{$env} ) { $ENV{$key} = $env->{$key}; }
 		{ no warnings 'exec'; exec @argv; }
 	};
 	POSIX::_exit(127);
@@ -227,7 +251,7 @@ sub open_url {
 # and any other plain name is looked up on PATH.
 sub open_url_in {
 	my ($browser, $url) = @_;
-	return 0 unless defined $url && length $url;
+	$url = defined $url && !ref $url ? "$url" : '';
 	my $name = lc(defined $browser && !ref $browser ? "$browser" : '');
 	$name =~ s/^\s+|\s+$//g;
 	return open_url($url) unless length $name && $name !~ /^(?:default|system|browser)$/;
@@ -244,7 +268,8 @@ sub open_url_in {
 	my @candidates = @{ $family{$name} || [$name] };
 	foreach my $candidate ( @candidates ) {
 		my $path = _tool($candidate);
-		return _spawn($path, $url) if defined $path && length $path;
+		return (length $url ? _spawn($path, $url) : _spawn($path))
+			if defined $path && length $path;
 	}
 	return 0;
 }

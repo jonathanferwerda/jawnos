@@ -542,9 +542,6 @@ sub guide_contract_normalize {
 				}
 				last if length $url;
 			}
-			return { action => 'ask', text => 'Which address should I open?' }
-				unless length $url;
-			my %open = (action => 'open_url', url => $url);
 			my $browser = '';
 			foreach my $bag ($action, $params) {
 				next unless ref $bag eq 'HASH';
@@ -555,10 +552,12 @@ sub guide_contract_normalize {
 			if (!length $browser && length $app && $app !~ /^(?:default|system|browser|internet|web)$/i) {
 				$browser = $app;
 			}
-			if (length $browser) {
-				$browser =~ s/^\s+|\s+$//g;
-				$open{'browser'} = $browser if length $browser;
-			}
+			$browser =~ s/^\s+|\s+$//g;
+			return { action => 'ask', text => 'Which address should I open?' }
+				unless length $url || length $browser;
+			my %open = (action => 'open_url');
+			$open{'url'} = $url if length $url;
+			$open{'browser'} = $browser if length $browser;
 			$open{'confirmed'} = $action->{'confirmed'} if defined $action->{'confirmed'};
 			return \%open;
 		}

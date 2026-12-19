@@ -301,7 +301,7 @@ our @guide_tools_fallback = (
 	{ name => 'house_environment', args => {}, example => '{"action":"house_environment"}',
 	  desc => 'read the phone\'s own light, pressure, humidity and step sensors as the house keeps them, with any room the house has mapped. Answer a light, pressure, step or room-temperature question from this reading; never guess a reading or a room' },
 	{ name => 'open_url', args => { browser => 'chromium', url => 'https://facebook.com' }, example => '{"action":"open_url","url":"https://facebook.com","browser":"chromium"}',
-	  desc => 'open a web address in a browser on this machine or the phone. Give "url" as a full http or https address (a bare host like facebook.com is made https) and optionally "browser" as chromium, chrome, firefox or another browser name; leave "browser" out for the system browser. On the phone it opens with the phone\'s browser. Use it for "open chromium and go to facebook.com"; then say what happened' },
+	  desc => 'open a web address in a browser on this machine or the phone, or just open a named browser. Give "url" as a full http or https address (a bare host like facebook.com is made https) and optionally "browser" as chromium, chrome, firefox or another browser name; leave "browser" out for the system browser, and leave "url" out with a named browser to open the browser itself. On the phone it opens the URL with the phone\'s browser. Use it for "open chromium" or "open chromium and go to facebook.com"; then say what happened' },
 );
 
 # Build @guide_tools from the generated data module when it is present, keeping

@@ -51,6 +51,16 @@ subs::preload($_) for qw(
 	my $planned = help::guide_intent_plan('Open chromium and go to facebook');
 	is($planned->{'action'}, 'open_url', 'the full intent chain reaches the open_url plan');
 
+	$p = help::open_url_intent_plan('Open chromium');
+	ok(ref $p eq 'HASH', 'opening chromium alone becomes a deterministic plan');
+	is($p->{'action'}, 'open_url', 'as the open_url action');
+	is($p->{'browser'}, 'chromium', 'naming chromium');
+	ok(!exists $p->{'url'}, 'with no address');
+	ok($p->{'final'}, 'and the reply is final');
+	$planned = help::guide_intent_plan('open the chrome browser.');
+	is($planned->{'action'}, 'open_url', 'a bare browser sentence reaches the open_url plan');
+	is($planned->{'browser'}, 'chrome', 'and keeps the browser name');
+
 	$p = help::open_url_intent_plan('go to facebook.com');
 	is($p->{'url'}, 'https://facebook.com', 'a bare domain opens as https');
 	ok(!exists $p->{'browser'}, 'with no browser named, the system opener is used');
@@ -85,6 +95,12 @@ subs::preload($_) for qw(
 	is_deeply($spawned[-1], [ '/usr/bin/chromium', 'https://facebook.com' ],
 		'launching chromium with the URL as one argument');
 	like($r->{'speech'}, qr/Opened https:\/\/facebook\.com in chromium/, 'and says what it did');
+
+$r = subs::guide_device_open_url({ browser => 'chromium' });
+ok($r->{'ok'}, 'desktop open_url with only a browser opens the browser');
+is_deeply($spawned[-1], [ '/usr/bin/chromium' ],
+	'launching chromium with no URL argument');
+like($r->{'speech'}, qr/^Opened chromium\.$/, 'and says it opened chromium');
 
 	my $before = scalar @spawned;
 	$r = subs::guide_device_open_url({ url => 'https://example.com/path?q=1' });

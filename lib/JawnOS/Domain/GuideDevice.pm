@@ -67,8 +67,20 @@ my $normalize_url = sub {
 	return (lc($scheme) . '://' . $rest, '');
 };
 
+my $ensure_remote_input = sub {
+	return 1 if defined &remote_input::inject_batch;
+	my $ok = eval { require './perl/remote_input.pl'; 1 };
+	return $ok ? 1 : 0;
+};
+
+my $ensure_x11_display = sub {
+	$ensure_remote_input->();
+	eval { &remote_input::ensure_display() };
+};
+
 # Open a URL in chromium (or the named browser) on the desktop, or through the
-# phone's own open.url bridge on Android.
+# phone's own open.url bridge on Android. With a named browser and no address
+# it opens the browser itself.
 sub guide_device_open_url($args = undef) {
 	$args = {} unless ref $args eq 'HASH';
 	my $raw = defined $args->{'url'} && !ref $args->{'url'} ? "$args->{'url'}"
@@ -76,9 +88,16 @@ sub guide_device_open_url($args = undef) {
 		: defined $args->{'text'} && !ref $args->{'text'} ? "$args->{'text'}" : '';
 	my $browser = $clean->($args->{'browser'} // $args->{'app'}, 60);
 	$browser = '' if $browser =~ /^(?:default|system|browser|internet|web)$/i;
-	my ($url, $why) = $normalize_url->($raw);
-	unless (defined $url) {
-		my $msg = $why || 'Which address should I open?';
+	my ($url, $why) = ('', '');
+	if (length $raw) {
+		($url, $why) = $normalize_url->($raw);
+		unless (defined $url) {
+			my $msg = $why || 'Which address should I open?';
+			return { ok => 0, error => $msg, speech => $msg };
+		}
+	}
+	elsif (!length $browser || $is_mobile->()) {
+		my $msg = 'Which address should I open?';
 		return { ok => 0, error => $msg, speech => $msg };
 	}
 	if ($is_mobile->()) {
@@ -98,6 +117,7 @@ sub guide_device_open_url($args = undef) {
 		return { ok => 1, url => $url, target => 'phone',
 			speech => 'Opened ' . $url . ' on the phone.' };
 	}
+	$ensure_x11_display->();
 	my $ok = eval {
 		require JawnOS::Platform::Shell;
 		JawnOS::Platform::Shell::open_url_in($browser, $url);
@@ -108,6 +128,10 @@ sub guide_device_open_url($args = undef) {
 			? ('I could not open ' . $browser . ' on this machine; it may not be installed.')
 			: 'I could not open a browser on this machine.';
 		return { ok => 0, error => $msg, speech => $msg };
+	}
+	if (!length $url) {
+		return { ok => 1, browser => $browser, target => 'desktop',
+			speech => 'Opened ' . $browser . '.' };
 	}
 	my $where = length $browser ? (' in ' . $browser) : '';
 	return { ok => 1, url => $url, browser => $browser, target => 'desktop',
@@ -147,17 +171,6 @@ my $node_lines = sub {
 };
 
 my $x11_script = $ENV{'JAWNOS_DESKTOP_X11_SCRIPT'} || 'scripts/desktop_x11.pl';
-
-my $ensure_remote_input = sub {
-	return 1 if defined &remote_input::inject_batch;
-	my $ok = eval { require './perl/remote_input.pl'; 1 };
-	return $ok ? 1 : 0;
-};
-
-my $ensure_x11_display = sub {
-	$ensure_remote_input->();
-	eval { &remote_input::ensure_display() };
-};
 
 # Run desktop_x11.pl and decode its one JSON object. The script gets a timeout
 # and output cap; a fixture path in the options is passed through for tests.

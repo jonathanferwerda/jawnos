@@ -143,6 +143,11 @@ my $dir = tempdir(CLEANUP => 1);
 	is($a->{'action'}, 'ask', 'open_url without an address asks');
 	like($a->{'text'}, qr/address/i, 'naming the missing address');
 
+	$a = subs::guide_contract_normalize({ verb => 'act', do => 'open_url', browser => 'chromium' });
+	is($a->{'action'}, 'open_url', 'open_url with only a browser opens the browser');
+	is($a->{'browser'}, 'chromium', 'with the named browser');
+	ok(!exists $a->{'url'}, 'and no address');
+
 	$a = subs::guide_contract_normalize({ verb => 'act', do => 'screen', action => 'read' });
 	is($a->{'action'}, 'screen_context', 'act screen read becomes screen_context');
 
