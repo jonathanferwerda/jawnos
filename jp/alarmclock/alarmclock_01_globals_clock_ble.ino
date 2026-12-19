@@ -279,6 +279,7 @@ static volatile bool ble_rssi_ready = false;
 static volatile int8_t ble_rssi_value = 0;
 static unsigned long ble_rssi_last_req = 0;
 static btstack_packet_callback_registration_t ble_rssi_reg;
+static async_when_pending_worker_t ble_rssi_worker;
 #define BLE_RSSI_INTERVAL_MS 15000UL
 
 // Clear the outbound queue without racing a producer on the other core. Called

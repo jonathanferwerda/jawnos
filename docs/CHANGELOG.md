@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-19
 
+- v0.1.6549 - firmware: request Pico BLE RSSI from the async worker instead of blocking the main loop
 - v0.1.6548 - messages: log a missing-media fetch so an absent picture says why
 - v0.1.6547 - accessibility: parse Koho Spend Activity rows with Koho's unsigned debits
 - v0.1.6546 - ai: block expensive models in pickers; add Alibaba DeepSeek and streaming usage

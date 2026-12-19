@@ -153,8 +153,19 @@ static void ble_rssi_handler(uint8_t packet_type, uint16_t channel, uint8_t *pac
   }
 }
 
-static void ble_rssi_tick() {
+// The async-context worker asks the controller for the live link's RSSI.
+// hci_send_cmd must run under the BTstack async lock, and taking that lock on
+// core 0 (BluetoothLock) blocks the loop for as long as a central stalls a
+// notification, so the request is queued to the stack's own worker instead.
+static void ble_rssi_worker_fn(async_context_t *context, async_when_pending_worker_t *worker) {
+  (void)context;
+  (void)worker;
   if (!ble_up || !ble_notify_enabled || ble_con_handle == HCI_CON_HANDLE_INVALID) { return; }
+  hci_send_cmd(&hci_read_rssi, ble_con_handle);
+}
+
+static void ble_rssi_tick() {
+  if (!ble_started || !ble_up || !ble_notify_enabled || ble_con_handle == HCI_CON_HANDLE_INVALID) { return; }
   unsigned long now = millis();
   if (ble_rssi_ready) {
     ble_rssi_ready = false;
@@ -167,8 +178,7 @@ static void ble_rssi_tick() {
   }
   if (ble_rssi_last_req == 0 || (now - ble_rssi_last_req) >= BLE_RSSI_INTERVAL_MS) {
     ble_rssi_last_req = now;
-    BluetoothLock lock;
-    hci_send_cmd(&hci_read_rssi, ble_con_handle);
+    async_context_set_work_pending(cyw43_arch_async_context(), &ble_rssi_worker);
   }
 }
 
@@ -387,6 +397,8 @@ static void ble_nus_handler(uint8_t packet_type, uint16_t channel, uint8_t *pack
       ble_tx_clear();
       ble_rx_parts.clear();
       ble_rx_total = 0;
+      ble_rssi_ready = false;
+      ble_rssi_last_req = 0;
       Serial.println("[ble] connected");
       break;
     case GATTSERVICE_SUBEVENT_SPP_SERVICE_DISCONNECTED:
@@ -399,6 +411,8 @@ static void ble_nus_handler(uint8_t packet_type, uint16_t channel, uint8_t *pack
       ble_tx_clear();
       ble_rx_parts.clear();
       ble_rx_total = 0;
+      ble_rssi_ready = false;
+      ble_rssi_last_req = 0;
       // Come back discoverable as soon as the central drops the link.
       ble_ping_requested = true;
       async_context_set_work_pending(cyw43_arch_async_context(), &ble_ping_worker);
@@ -422,6 +436,9 @@ static void ble_start() {
   ble_ping_worker.do_work = &ble_ping_worker_fn;
   ble_ping_worker.user_data = nullptr;
   async_context_add_when_pending_worker(cyw43_arch_async_context(), &ble_ping_worker);
+  ble_rssi_worker.do_work = &ble_rssi_worker_fn;
+  ble_rssi_worker.user_data = nullptr;
+  async_context_add_when_pending_worker(cyw43_arch_async_context(), &ble_rssi_worker);
   l2cap_init();
   sm_init();
   att_db_util_init();

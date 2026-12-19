@@ -91,6 +91,20 @@ like($ble_loop, qr/ble_ping_tick\(\);/, 'ble_loop calls the ping tick');
 like($ble_loop, qr/async_context_set_work_pending\(cyw43_arch_async_context\(\),\s*&ble_ping_worker\)/,
   'a pending ping wakes the worker without taking the radio lock');
 
+# --- connected-link RSSI uses the async worker, never a blocking lock ------
+like($handlers, qr/static void ble_rssi_worker_fn\(async_context_t \*context, async_when_pending_worker_t \*worker\)/,
+  'the RSSI request runs in the async-context worker');
+my ($rssi_worker) = $handlers =~ /(static void ble_rssi_worker_fn\(.*?\n\})/s;
+like($rssi_worker, qr/hci_send_cmd\(&hci_read_rssi,\s*ble_con_handle\)/,
+  'the worker sends the HCI Read RSSI command under the stack lock');
+like($handlers, qr/static void ble_rssi_tick\(\)/, 'the periodic RSSI tick exists');
+my ($rssi_tick) = $handlers =~ /(static void ble_rssi_tick\(\) \{.*?\n\})/s;
+like($rssi_tick, qr/async_context_set_work_pending\(cyw43_arch_async_context\(\),\s*&ble_rssi_worker\)/,
+  'the tick wakes the worker without taking the radio lock');
+unlike($rssi_tick, qr/BluetoothLock/, 'the main-loop RSSI tick never takes the blocking BluetoothLock');
+like($ble_start, qr/async_context_add_when_pending_worker\(cyw43_arch_async_context\(\),\s*&ble_rssi_worker\)/,
+  'the RSSI worker is registered before power on');
+
 # --- JAWNPING console command ----------------------------------------------
 my ($usb) = $handlers =~ /(static void usb_config_loop\(\) \{.*?\n\})\s*\nstatic void ble_nus_handler/s;
 ok($usb, 'usb_config_loop is found');

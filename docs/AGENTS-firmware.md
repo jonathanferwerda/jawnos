@@ -173,8 +173,10 @@ RSSI. The T-Watch (`jw/jw_02_ble.ino`), T-Deck (`jt/jt_01_globals_ble_house.ino`
 and Pico (`jp/alarmclock/alarmclock_02_ble_handlers_wifi_setup.ino`) query their
 live link's RSSI every 15 s and send a small
 `{"type":"ble_rssi","chip_id":...,"rssi":...,"version":...}` message over
-the NUS bridge. The Pico uses BTstack's HCI Read RSSI command; the ESP32 boards
-use NimBLE's `ble_gap_conn_rssi()`. The manager's `ble_message_processor` stores
+the NUS bridge. The Pico uses BTstack's HCI Read RSSI command, queued to the
+BTstack async-context worker (never `BluetoothLock` on the main loop, which
+stalls the HTTP server); the ESP32 boards use NimBLE's `ble_gap_conn_rssi()`.
+The manager's `ble_message_processor` stores
 the reading with `ble_rssi_record`, which refreshes the anchor's `rssi_seen` so
 the P2P map can range a connected board.
 
