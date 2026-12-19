@@ -546,7 +546,18 @@ sub appointment_writer($c,$app) {
 			my %maker_fields = map { $_ => $app->{$_} } grep { defined $app->{$_} } qw/data model options unit quantity manufacturer seen/;
 			&subs::db_update('appointments', { %maker_fields, app => $app->{'app'}, server_time => &subs::rightNow() }, { app => $app->{'app'}, uuid => $app->{'uuid'} });
 		} else {
-			&subs::db_insert('appointments', $app);
+			my $step_row = (($app->{'type'} || '') eq 'measure' && ($app->{'subtype'} || '') eq 'steps') ? 1 : 0;
+			my $existing_step = $step_row
+				? &subs::db_select('appointments', undef, { uuid => $app->{'uuid'} })->hash
+				: undef;
+			if ($step_row && ref $existing_step eq 'HASH' && $existing_step->{'uuid'}) {
+				my ($fields, $changed) = &subs::step_appointment_union($existing_step, $app);
+				&subs::db_update('appointments', $fields, { uuid => $app->{'uuid'} }) if $changed;
+				$app->{$_} = $fields->{$_} for keys %{$fields};
+			}
+			else {
+				&subs::db_insert('appointments', $app);
+			}
 		}
 	}
 	# Tell the other machines about the row now, not only at the next sync. This

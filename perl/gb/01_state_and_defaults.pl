@@ -120,6 +120,10 @@ our $timeouts = {
 	# config names sleep.source=health, read the last two days of sleep sessions
 	# and write each as a finished row (deduped by the session stamps).
 	'health_sleep' => { interval => 6 * 60 * 60, toggle => 'on', timeout => 120, group => 'daily' },
+	# The phone's step counter is cumulative, so a few minutes between reads loses
+	# no steps; it feeds step_ingest alongside the watch, and the server folds both
+	# into one hourly step appointment per person.
+	'phone_steps' => { interval => 5 * 60, toggle => 'on', timeout => 30 },
 	'telephone_check' => { interval => 1 * 60 * 5, toggle => 'off', timeout => 90, group => 'fast' },
 	'email_sender' => { interval => 1 * 30, toggle => 'off', timeout => 90, group => 'fast' },
 	'email_receiver' => { interval => 5 * 60, toggle => 'off', timeout => 390, group => 'fast' },

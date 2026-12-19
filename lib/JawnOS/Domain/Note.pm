@@ -1147,49 +1147,412 @@ sub manufacturer_grabber {
 	$gb::abilities->{'manufacturer'}->{'options'} = $mans;
 }
 
-sub step_ingest {
-	# Turn a batch of the pedometer's cumulative samples into measure
-	# appointments - the shape the AP's /wigi collection has always produced.
-	# Each sample's `steps` is the watch's running count; what gets recorded is
-	# the difference from the sample before it, and `$base` is the cumulative
-	# value just before the batch. The AP path sends the whole array with base
-	# zero; a BLE push sends one small message carrying its own base, so both
-	# delta the same way. A count that went backwards means the pedometer was
-	# reset under us (the AP path does that): that sample then stands on its
-	# own rather than losing the steps.
-	my ($steps, $base) = @_;
-	return unless ref $steps eq 'ARRAY' && scalar @{$steps};
-	my $last_step = $base || 0;
-	my (@measures,$first_step);
-	foreach my $step ( @{$steps} ) {
-		next unless ref $step eq 'HASH' && defined $step->{'steps'};
-		my $ls = $step->{'steps'};
-		$step->{'steps'} = $step->{'steps'} - $last_step;
-		if ($step->{'steps'} < 0) {
-			$step->{'steps'} = $ls;
-		}
-		$last_step = $ls;
-		$step->{'timestamp'} = $step->{'timestamp'} * 1000;
-		if ($step->{'steps'} > 0 && !$first_step) {
-			$first_step = $step->{'timestamp'};
-		}
-		if ($step->{'timestamp'} && $step->{'steps'} > 0) {
-			$step->{'uuid'} = &subs::random_string_creator(19);
-			push @measures, $step;
+# ---- steps: one hourly appointment, watch and phone merged by timestamp ----
+#
+# A pedometer is a cumulative counter. Each sample says what the counter read and
+# when; the steps are the difference from the sample before it, covering the
+# interval between the two timestamps. The watch hands its counter over by BLE
+# (one sample with the counter just before it) or by its access point (the whole
+# stepped array); the phone's TYPE_STEP_COUNTER is polled by phone_steps_tick.
+# Both sources keep the raw spans they reported in the hourly appointment's data
+# JSON, so a machine that later sees the other source's spans - directly or
+# through sync - can recompute one merged set of measures.
+#
+# Overlapping spans from different devices are the same walking seen twice: every
+# connected group of overlapping spans counts the larger of the two devices'
+# totals for that stretch once, while a stretch only one device covered counts on
+# its own. That is what makes "watch only", "phone only" and "both worn" all add
+# up, and it uses the timestamps the devices reported.
+#
+# One appointment covers one hour, named by a uuid derived from the app and the
+# hour. Every sample in that hour updates the same row, so the timeline gets one
+# row an hour instead of one a minute, while the measures inside it are still
+# saved as they arrive (a crash loses at most the last sample).
+our $STEP_BUCKET_MS = 3600 * 1000;
+our $STEP_DEFAULT_SPAN_MS = 60 * 1000;
+our $STEP_MAX_SPAN_MS = 6 * 3600 * 1000;
+
+sub step_bucket_ms {
+	my ($ts) = @_;
+	$ts = (defined $ts && !ref $ts && "$ts" =~ /^-?\d+(?:\.\d+)?$/) ? $ts + 0 : 0;
+	if ($ts <= 0) {
+		$ts = eval { &subs::rightNow() } || time() * 1000;
+	}
+	return int($ts / $STEP_BUCKET_MS) * $STEP_BUCKET_MS;
+}
+
+sub step_appointment_uuid {
+	my ($app, $bucket) = @_;
+	$app = (defined $app && !ref $app) ? "$app" : '';
+	return 'steps-' . md5_sum($app . '|' . &step_bucket_ms($bucket));
+}
+
+sub step_spans_decode {
+	my ($raw) = @_;
+	my $doc = $raw;
+	if (!ref $doc && defined $doc && length $doc) {
+		$doc = eval { decode_json($doc) };
+	}
+	my $list;
+	if (ref $doc eq 'HASH' && ref $doc->{'step_spans'} eq 'ARRAY') {
+		$list = $doc->{'step_spans'};
+	}
+	elsif (ref $doc eq 'ARRAY') {
+		$list = $doc;
+	}
+	else {
+		return [];
+	}
+	my @spans;
+	foreach my $s ( @{$list} ) {
+		next unless ref $s eq 'HASH';
+		my $source = defined $s->{'source'} && !ref $s->{'source'} ? lc "$s->{'source'}" : 'watch';
+		$source =~ s/[^a-z0-9_-]+/_/g;
+		$source = 'watch' unless length $source;
+		my ($from, $to, $steps) = @{$s}{qw(from to steps)};
+		next unless defined $from && !ref $from && "$from" =~ /^\d+(?:\.\d+)?$/;
+		next unless defined $to && !ref $to && "$to" =~ /^\d+(?:\.\d+)?$/;
+		next unless defined $steps && !ref $steps && "$steps" =~ /^-?\d+(?:\.\d+)?$/;
+		($from, $to, $steps) = ($from + 0, $to + 0, $steps + 0);
+		next unless $to > $from && $steps > 0;
+		push @spans, { source => $source, from => $from, to => $to, steps => $steps };
+	}
+	return \@spans;
+}
+
+sub step_spans_key {
+	my ($span) = @_;
+	return '' unless ref $span eq 'HASH';
+	return join('|', ($span->{'source'} // 'watch'), sprintf('%.0f', $span->{'from'} // 0), sprintf('%.0f', $span->{'to'} // 0));
+}
+
+sub step_spans_merge {
+	my ($left, $right) = @_;
+	my %by_key;
+	foreach my $list ( $left, $right ) {
+		next unless ref $list eq 'ARRAY';
+		foreach my $s ( @{$list} ) {
+			next unless ref $s eq 'HASH';
+			my $key = &step_spans_key($s);
+			next unless length $key;
+			my $steps = defined $s->{'steps'} && !ref $s->{'steps'} ? $s->{'steps'} + 0 : 0;
+			next unless $steps > 0;
+			if (!$by_key{$key} || $steps > $by_key{$key}->{'steps'}) {
+				$by_key{$key} = {
+					source => ($s->{'source'} // 'watch'),
+					from => $s->{'from'} + 0,
+					to => $s->{'to'} + 0,
+					steps => $steps,
+				};
+			}
 		}
 	}
-	return unless scalar @measures > 0;
-	my $jstep = encode_json \@measures;
-	&Manager::appointment_writer(&subs::controller_builder(), {
-		app => &subs::self_app()
-			|| &subs::unformat_name(&subs::setting_grabber({ app => 'me', setting => 'my_name' }))
-			|| 'me',
-		type => 'measure',
-		measures => $jstep,
-		timestamp => &subs::rightNow(),
+	return [ sort {
+		$a->{'from'} <=> $b->{'from'} || $a->{'to'} <=> $b->{'to'} || $a->{'source'} cmp $b->{'source'}
+	} values %by_key ];
+}
+
+# The timed measure entries for one hourly bucket: overlapping device spans are
+# one stretch of walking seen twice, so a connected group of overlapping spans
+# counts the larger device total once; a span no other device overlaps counts on
+# its own. Each group's total is spread over its own time range in minute-sized
+# pieces so the session and daily views keep their usual timestamps.
+sub step_spans_measures {
+	my ($spans, $bucket) = @_;
+	$bucket = &step_bucket_ms($bucket);
+	my $end = $bucket + $STEP_BUCKET_MS;
+	my @clipped;
+	foreach my $s ( ref $spans eq 'ARRAY' ? @{$spans} : () ) {
+		next unless ref $s eq 'HASH';
+		my $from = defined $s->{'from'} && !ref $s->{'from'} ? $s->{'from'} + 0 : 0;
+		my $to   = defined $s->{'to'}   && !ref $s->{'to'}   ? $s->{'to'} + 0   : 0;
+		my $steps = defined $s->{'steps'} && !ref $s->{'steps'} ? $s->{'steps'} + 0 : 0;
+		next unless $to > $from && $steps > 0;
+		my $a = $from > $bucket ? $from : $bucket;
+		my $b = $to < $end ? $to : $end;
+		next unless $b > $a;
+		if ($from < $a || $to > $b) {
+			$steps = $steps * ($b - $a) / ($to - $from);
+		}
+		next unless $steps > 0;
+		push @clipped, {
+			source => ($s->{'source'} // 'watch'),
+			from => $a, to => $b, steps => $steps,
+		};
+	}
+	return [] unless @clipped;
+	my @parent = (0 .. $#clipped);
+	my $find;
+	$find = sub {
+		my ($i) = @_;
+		while ($parent[$i] != $i) {
+			$parent[$i] = $parent[ $parent[$i] ];
+			$i = $parent[$i];
+		}
+		return $i;
+	};
+	for my $i (0 .. $#clipped - 1) {
+		for my $j ($i + 1 .. $#clipped) {
+			next if $clipped[$i]->{'source'} eq $clipped[$j]->{'source'};
+			my $a = $clipped[$i]->{'from'} > $clipped[$j]->{'from'} ? $clipped[$i]->{'from'} : $clipped[$j]->{'from'};
+			my $b = $clipped[$i]->{'to'} < $clipped[$j]->{'to'} ? $clipped[$i]->{'to'} : $clipped[$j]->{'to'};
+			next unless $b > $a;
+			my ($ri, $rj) = ($find->($i), $find->($j));
+			$parent[$ri] = $rj if $ri != $rj;
+		}
+	}
+	my %group;
+	for my $i (0 .. $#clipped) {
+		my $root = $find->($i);
+		push @{ $group{$root} }, $clipped[$i];
+	}
+	my @components;
+	foreach my $rows ( values %group ) {
+		my (%by_source, $from, $to);
+		foreach my $s ( @{$rows} ) {
+			$by_source{ $s->{'source'} } += $s->{'steps'};
+			$from = $s->{'from'} if !defined $from || $s->{'from'} < $from;
+			$to = $s->{'to'} if !defined $to || $s->{'to'} > $to;
+		}
+		my $total = 0;
+		foreach my $v ( values %by_source ) { $total = $v if $v > $total; }
+		next unless $total > 0 && defined $from && defined $to && $to > $from;
+		push @components, { from => $from, to => $to, total => $total };
+	}
+	@components = sort {
+		$a->{'from'} <=> $b->{'from'} || $a->{'to'} <=> $b->{'to'}
+	} @components;
+	my (@measures, $carry, $seq);
+	$carry = 0;
+	$seq = 0;
+	foreach my $comp ( @components ) {
+		my $span = $comp->{'to'} - $comp->{'from'};
+		next unless $span > 0;
+		my $chunks = int($span / 60000);
+		$chunks++ if ($span - $chunks * 60000) > 0;
+		$chunks = 1 if $chunks < 1;
+		for my $c (0 .. $chunks - 1) {
+			my $ca = $comp->{'from'} + $span * $c / $chunks;
+			my $cb = $comp->{'from'} + $span * ($c + 1) / $chunks;
+			next unless $cb > $ca;
+			$carry += $comp->{'total'} * ($cb - $ca) / $span;
+			my $take = int($carry + 1e-9);
+			next unless $take > 0;
+			my $ts = int($cb + 0.5);
+			push @measures, {
+				timestamp => $ts,
+				steps => $take,
+				uuid => 'steps-' . $bucket . '-' . $seq,
+			};
+			$seq++;
+			$carry -= $take;
+		}
+	}
+	if ($carry >= 0.5 && @measures) { $measures[-1]->{'steps'} += 1; }
+	@measures = sort { $a->{'timestamp'} <=> $b->{'timestamp'} || $a->{'uuid'} cmp $b->{'uuid'} } @measures;
+	return \@measures;
+}
+
+sub step_source_state_read {
+	my ($source) = @_;
+	$source = 'watch' unless defined $source && !ref $source && length $source;
+	my $state = eval { &subs::cache_get({ app => '__president', context => 'step_source', subcontext => $source }) };
+	return ref $state eq 'HASH' ? { %{$state} } : {};
+}
+
+sub step_source_state_write {
+	my ($source, $state) = @_;
+	$source = 'watch' unless defined $source && !ref $source && length $source;
+	return {} unless ref $state eq 'HASH';
+	eval { &subs::cache_set({ app => '__president', context => 'step_source', subcontext => $source }, $state) };
+	return $state;
+}
+
+# Remember that a source was checked even when it had no reading yet (the phone
+# bridge times out while the phone is still), so the next real sample's span
+# starts at the last check instead of hours ago.
+sub step_source_touch {
+	my ($source, $ts) = @_;
+	$source = 'watch' unless defined $source && !ref $source && length $source;
+	$ts = (defined $ts && !ref $ts && "$ts" =~ /^\d+(?:\.\d+)?$/) ? $ts + 0 : 0;
+	return {} unless $ts > 0;
+	my $state = &step_source_state_read($source);
+	$state->{'ts'} = $ts if !defined $state->{'ts'} || $ts > $state->{'ts'};
+	return &step_source_state_write($source, $state);
+}
+
+# Merge two copies of one hourly step appointment into the fields to store.
+# Both copies carry their raw spans in data, so the union is the same regardless
+# of which machine wrote first or how sync delivered it. Returns ($fields, 1)
+# when the stored row changes; $fields always carries the settled row so a relay
+# can hand the whole picture on.
+sub step_appointment_union {
+	my ($existing, $incoming) = @_;
+	$existing = {} unless ref $existing eq 'HASH';
+	$incoming = {} unless ref $incoming eq 'HASH';
+	my $bucket = &step_bucket_ms($existing->{'timestamp'} // $incoming->{'timestamp'});
+	my $old = &step_spans_decode($existing->{'data'});
+	my $new = &step_spans_decode($incoming->{'data'});
+	my $merged = &step_spans_merge($old, $new);
+	my $canon = sub { return JSON::PP->new->canonical->encode($_[0]) };
+	my $measures = &step_spans_measures($merged, $bucket);
+	my $old_c = $canon->($old);
+	my $new_c = $canon->($merged);
+	my $old_measures = '';
+	if (defined $existing->{'measures'} && length $existing->{'measures'}) {
+		my $dec = eval { decode_json($existing->{'measures'}) };
+		$old_measures = ref $dec eq 'ARRAY' ? $canon->($dec) : '';
+	}
+	my $measures_c = $canon->($measures);
+	my $changed = ($old_c ne $new_c || $old_measures ne $measures_c) ? 1 : 0;
+	my $now = eval { &subs::rightNow() } || time() * 1000;
+	my ($earliest, $latest);
+	foreach my $s ( @{$merged} ) {
+		$earliest = $s->{'from'} if !defined $earliest || $s->{'from'} < $earliest;
+		$latest = $s->{'to'} if !defined $latest || $s->{'to'} > $latest;
+	}
+	my $duration = (defined $earliest && defined $latest) ? $latest - $earliest : 1;
+	$duration = 1 if $duration <= 0;
+	return ({
+		measures => encode_json($measures),
+		data => encode_json({ step_spans => $merged }),
+		duration => $duration,
+		server_time => $now,
 		seen => 'yes',
-		duration => $first_step ? &subs::rightNow() - $first_step : 1
+	}, $changed);
+}
+
+sub _step_split_into_buckets {
+	my ($bucket_spans, $source, $from, $to, $steps) = @_;
+	return unless ref $bucket_spans eq 'HASH';
+	return unless defined $from && defined $to && $to > $from && $steps > 0;
+	$from = int($from);
+	$to = int($to);
+	return unless $to > $from;
+	my $total = $to - $from;
+	my $first_bucket = int($from / $STEP_BUCKET_MS) * $STEP_BUCKET_MS;
+	my $last_bucket = int($to / $STEP_BUCKET_MS) * $STEP_BUCKET_MS;
+	my ($acc, $taken) = (0, 0);
+	for (my $bucket = $first_bucket; $bucket <= $last_bucket; $bucket += $STEP_BUCKET_MS) {
+		my $a = $from > $bucket ? $from : $bucket;
+		my $b = $to < $bucket + $STEP_BUCKET_MS ? $to : $bucket + $STEP_BUCKET_MS;
+		next unless $b > $a;
+		$acc += $steps * ($b - $a) / $total;
+		my $take = int($acc + 1e-9);
+		$acc -= $take;
+		next unless $take > 0;
+		push @{ $bucket_spans->{$bucket} }, {
+			source => $source,
+			from => $a,
+			to => $b,
+			steps => $take,
+		};
+		$taken += $take;
+	}
+	if ($taken < $steps) {
+		my $bucket = $last_bucket;
+		push @{ $bucket_spans->{$bucket} }, {
+			source => $source,
+			from => $from > $bucket ? $from : $bucket,
+			to => $to,
+			steps => $steps - $taken,
+		};
+	}
+	return 1;
+}
+
+sub step_ingest {
+	# Turn a batch of cumulative pedometer samples into step spans and fold them
+	# into the hourly appointment for the person. `$base` is the cumulative value
+	# just before the batch (0 for a whole AP batch); a count that went backwards
+	# means the pedometer reset, so that sample stands on its own rather than
+	# losing the steps. `$opts->{source}` names the device class ('watch' or
+	# 'phone') so the two pedometers are deduped by their timestamps.
+	my ($steps, $base, $opts) = @_;
+	return unless ref $steps eq 'ARRAY' && scalar @{$steps};
+	$opts = {} unless ref $opts eq 'HASH';
+	my $source = defined $opts->{'source'} && !ref $opts->{'source'} ? lc "$opts->{'source'}" : 'watch';
+	$source =~ s/[^a-z0-9_-]+/_/g;
+	$source = 'watch' unless length $source;
+	my $state = &step_source_state_read($source);
+	my $last_counter = (defined $state->{'counter'} && !ref $state->{'counter'} && "$state->{'counter'}" =~ /^-?\d+(?:\.\d+)?$/)
+		? $state->{'counter'} + 0 : undef;
+	my $last_ts = (defined $state->{'ts'} && !ref $state->{'ts'} && "$state->{'ts'}" =~ /^\d+(?:\.\d+)?$/)
+		? $state->{'ts'} + 0 : undef;
+	my $prev = (defined $base && !ref $base && "$base" =~ /^-?\d+(?:\.\d+)?$/) ? $base + 0 : 0;
+	my $prev_ts = $last_ts;
+	my $now_ms = eval { &subs::rightNow() } || time() * 1000;
+	my $app = &subs::self_app()
+		|| &subs::unformat_name(&subs::setting_grabber({ app => 'me', setting => 'my_name' }))
+		|| 'me';
+	my (%bucket_spans, $first_in_batch, $last_sample_ts, $last_raw, $sample_count);
+	$first_in_batch = 1;
+	foreach my $step ( @{$steps} ) {
+		next unless ref $step eq 'HASH' && defined $step->{'steps'} && !ref $step->{'steps'};
+		next unless "$step->{'steps'}" =~ /^-?\d+(?:\.\d+)?$/;
+		my $raw = $step->{'steps'} + 0;
+		my $sec = $step->{'timestamp'};
+		my $to = (defined $sec && !ref $sec && "$sec" =~ /^\d+(?:\.\d+)?$/ && $sec > 0)
+			? int($sec * 1000 + 0.5) : $now_ms;
+		my $reset = $raw < $prev ? 1 : 0;
+		my $delta = $reset ? $raw : ($raw - $prev);
+		my $from;
+		if (!$first_in_batch && defined $last_sample_ts) {
+			$from = $last_sample_ts;
+		}
+		elsif ($reset) {
+			$from = $to - $STEP_DEFAULT_SPAN_MS;
+		}
+		elsif (defined $prev_ts && $prev_ts > 0 && $prev_ts <= $to) {
+			$from = $prev_ts;
+		}
+		else {
+			$from = $to - $STEP_DEFAULT_SPAN_MS;
+		}
+		$from = $to - $STEP_DEFAULT_SPAN_MS if !defined $from || $from >= $to;
+		if ($to - $from > $STEP_MAX_SPAN_MS) { $from = $to - $STEP_MAX_SPAN_MS; }
+		if ($delta > 0) {
+			&_step_split_into_buckets(\%bucket_spans, $source, $from, $to, $delta);
+		}
+		$prev = $raw;
+		$prev_ts = $to;
+		$last_sample_ts = $to;
+		$last_raw = $raw;
+		$first_in_batch = 0;
+		$sample_count++;
+	}
+	return unless $sample_count;
+	&step_source_state_write($source, {
+		counter => (defined $last_raw ? $last_raw : $last_counter),
+		ts => $last_sample_ts,
 	});
+	foreach my $bucket ( sort { $a <=> $b } keys %bucket_spans ) {
+		my $spans = &step_spans_merge([], $bucket_spans{$bucket});
+		next unless ref $spans eq 'ARRAY' && scalar @{$spans};
+		my $measures = &step_spans_measures($spans, $bucket);
+		next unless ref $measures eq 'ARRAY' && scalar @{$measures};
+		my ($first_from, $last_to);
+		foreach my $s ( @{$spans} ) {
+			$first_from = $s->{'from'} if !defined $first_from || $s->{'from'} < $first_from;
+			$last_to = $s->{'to'} if !defined $last_to || $s->{'to'} > $last_to;
+		}
+		my $duration = (defined $first_from && defined $last_to) ? $last_to - $first_from : 1;
+		$duration = 1 if $duration <= 0;
+		&Manager::appointment_writer(&subs::controller_builder(), {
+			app => $app,
+			type => 'measure',
+			subtype => 'steps',
+			uuid => &step_appointment_uuid($app, $bucket),
+			timestamp => $bucket,
+			measures => encode_json($measures),
+			data => encode_json({ step_spans => $spans }),
+			duration => $duration,
+			seen => 'yes',
+			server_time => $now_ms,
+			quiet_child => 1,
+		});
+	}
+	return 1;
 }
 
 1;

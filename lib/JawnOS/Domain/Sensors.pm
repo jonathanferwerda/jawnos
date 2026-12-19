@@ -423,4 +423,31 @@ sub sensor_house_sample_if_stale($max_age_seconds = 60) {
 	return $doc;
 }
 
+# The phone's step counter feeds the same hourly step appointment as the watch.
+# TYPE_STEP_COUNTER is cumulative since boot and only emits when a step moves
+# it, so a poll while the phone is still times out: that is normal and loses
+# nothing. The bridge is re-read often enough that the next reading catches up
+# every step since the last one, and step_source_touch keeps the next span
+# starting at the last check instead of hours back when the phone was still.
+sub phone_steps_tick() {
+	return { ok => 0, skipped => 'not_mobile' }
+		unless &subs::device_setter() eq 'mobile';
+	my $now_ms = eval { &subs::rightNow() } || time() * 1000;
+	my $result = &sensor_phone_read('step_counter', 800);
+	my $error = &_sensor_error($result);
+	my $number = length $error ? undef : &_sensor_number($result);
+	if (!defined $number) {
+		&subs::step_source_touch('phone', $now_ms);
+		return { ok => 0, skipped => (length $error ? $error : 'no_value') };
+	}
+	my $state = &subs::step_source_state_read('phone');
+	my $base = (defined $state->{'counter'} && !ref $state->{'counter'}
+		&& "$state->{'counter'}" =~ /^-?\d+(?:\.\d+)?$/)
+		? $state->{'counter'} + 0 : 0;
+	&subs::step_ingest([
+		{ timestamp => int($now_ms / 1000), steps => $number }
+	], $base, { source => 'phone' });
+	return { ok => 1, steps => $number };
+}
+
 1;

@@ -240,6 +240,19 @@ sub merge_table_rows {
 								next ROW;
 							}
 							next ROW if $tombstone_single{$r->{'uuid'} // ''};
+							# A step appointment is one hourly row shared by the watch and the
+							# phone, with both sources' raw spans in data. Union the spans from
+							# the peer with ours and rebuild the measures, so neither device's
+							# steps are lost to a newer-wins overwrite.
+							if ($q eq 'appointments' && ($r->{'subtype'} // '') eq 'steps'
+								&& ref $h eq 'HASH' && ($h->{'subtype'} // '') eq 'steps') {
+								my ($fields, $changed) = &subs::step_appointment_union($h, $r);
+								if ($changed) {
+									&subs::db_update('appointments', $fields, { uuid => $h->{'uuid'} });
+									$rows_updated++;
+								}
+								next ROW;
+							}
 							# A v3 row stream has no snapshot size (`$results_size` is 0), so
 							# the map's expected count (or the first batch's total) is the
 							# only honest denominator. Leaving the percentage at zero also

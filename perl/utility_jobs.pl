@@ -774,6 +774,11 @@ sub utility_functions() {
 			return $@ ? 'health sleep: failed: ' . $@ : $line;
 		};
 
+		$gb::timeouts->{'phone_steps'}->{'subroutine'} = sub {
+			eval { &subs::phone_steps_tick(); };
+			return undef;
+		};
+
 		$gb::timeouts->{'telephone_check'}->{'subroutine'} = sub {
 			return 'telephone: not a mobile' unless $device eq 'mobile';
 			my ($contacts, $calls, $lines) = (0, 0, 0);
