@@ -80,7 +80,7 @@ like($js, qr/function musicPictureElement\(\)/, 'the picture watcher names the e
 like($js, qr/var v = musicPictureElement\(\);/, 'the lag measurement follows the element on screen');
 like($js, qr/musicVisual\.overlaySource && musicVisual\.overlayEl === el/,
 	'a captured overlay is the local graph source for the Me delay');
-like($js, qr/mse_pick\('#total_progress'\)\.text\(numeral\(total\)\.format\('00:00:00'\)\)/,
+like($js, qr/musicTextIfChanged\(mse_pick\('#total_progress'\), numeral\(total\)\.format\('00:00:00'\)\)/,
 	'the top readout paints through the shared helper');
 like($js, qr/if \(!\(total > 0\) && typeof musicVideoDuration == 'function'\) \{ total = musicVideoDuration\(\); \}/,
 	'and takes the probe duration for a live MSE stream');

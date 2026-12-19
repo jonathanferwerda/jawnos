@@ -152,7 +152,9 @@
 					var bar_dur = (typeof musicVideoDuration == 'function') ? musicVideoDuration() : (bar_clock.duration || 0);
 					if (!bar_scrubbing && !bar_holds) {
 						if (!bar_focused) { $('#' + bar_miss + '_position').val(bar_dur ? bar_clock.currentTime / bar_dur * 100 : 0); }
-						$('#<%= $id %>_time_display').text(numeral(bar_clock.currentTime).format('00:00:00'));
+						var video_time_text = numeral(bar_clock.currentTime).format('00:00:00');
+						var video_time_el = $('#<%= $id %>_time_display');
+						if (video_time_el.text() !== video_time_text) { video_time_el.text(video_time_text); }
 					}
 					// The chrome's own clock is painted by the same tick that places the
 					// seek bar, so a paused restore cannot leave it blank while the bar
@@ -173,7 +175,10 @@
 						if (played_entry) { played_title = played_entry.display_track || played_entry.song || ''; }
 					}
 					if (typeof musicTitleSet === 'function') { musicTitleSet(played_title); }
-					else { $('#<%= $id %>_full_title').text(played_title); }
+					else {
+						var video_title_el = $('#<%= $id %>_full_title');
+						if (video_title_el.text() !== played_title) { video_title_el.text(played_title); }
+					}
 					// the introduction window follows the same clock the bar shows
 					if (typeof musicIntroRefresh === 'function') { musicIntroRefresh(bar_clock.currentTime); }
 					<% } %>

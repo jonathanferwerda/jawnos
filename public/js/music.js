@@ -3374,6 +3374,24 @@ function musicRemoteFullscreenPaint() {
 }
 // Paint the peer's clock from the last answer plus the time since it arrived.
 // The poll re-anchors it, so a slow host save never freezes the bar.
+// Write only when the value really changed. The Music bar repaints its clock
+// and the intro/subtitle hints on a one-second tick; rewriting identical text
+// or attributes woke every MutationObserver on the page (the companion layout
+// report, the soft-keyboard and multiselect sweeps among them) and drove
+// continuous layout work and garbage collection while a paused player was
+// completely still.
+function musicTextIfChanged(node, text) {
+	if (!node || !node.length) { return; }
+	var want = String(text);
+	if (node.text() === want) { return; }
+	node.text(want);
+}
+function musicAttrIfChanged(node, name, value) {
+	if (!node || !node.length) { return; }
+	var want = String(value);
+	if (node.attr(name) === want) { return; }
+	node.attr(name, want);
+}
 function musicRemoteProgressPaint() {
 	var state = music_remote_state;
 	var duration = parseFloat(state.duration) || 0;
@@ -3396,9 +3414,9 @@ function musicRemoteProgressPaint() {
 	}
 	var clock = function(v) { return (typeof numeral === 'function') ? numeral(v).format('00:00:00') : ''; };
 	if (!scrubbing) {
-		musicPick('#elapsed_progress').text(clock(now));
-		musicPick('#total_progress').text(clock(duration));
-		musicPick('#video_time_display').text(clock(now));
+		musicTextIfChanged(musicPick('#elapsed_progress'), clock(now));
+		musicTextIfChanged(musicPick('#total_progress'), clock(duration));
+		musicTextIfChanged(musicPick('#video_time_display'), clock(now));
 	}
 	musicRemoteWatchPaint();
 }
@@ -6291,7 +6309,8 @@ function musicSubtitleSeasonPaint(entry) {
 		var replaceHint = scope === 'episode'
 			? T('Transcribe this episode again, replacing existing subtitles')
 			: T('Transcribe this season again, replacing existing subtitles');
-		replace.attr('hint', replaceHint).attr('title', replaceHint);
+		musicAttrIfChanged(replace, 'hint', replaceHint);
+		musicAttrIfChanged(replace, 'title', replaceHint);
 	}
 	if (musicSubtitle.scan[key] || musicSubtitle.pending[key]) {
 		button.prop('disabled', true);
@@ -6337,7 +6356,8 @@ function musicSubtitleSeasonPaint(entry) {
 		}
 	}
 	if (button.text() !== text) { button.text(text); }
-	button.attr('hint', hint).attr('title', hint);
+	musicAttrIfChanged(button, 'hint', hint);
+	musicAttrIfChanged(button, 'title', hint);
 }
 
 // One read-only status ask per playing row, repeated after half a minute so a
@@ -7970,9 +7990,9 @@ function mediaMaker(data) {
 				var active = musicWindowIsActive(win_id);
 				if (active && tree.songs && tree.songs[0] && tree.songs[0].type == 'video') { music_video_want_play = 1; }
 				musicVideoResume();
-				// The context is left running through a pause (see onpause), but a
-				// backgrounded tab or an interrupted context still needs resuming
-				// before the element's sound is expected.
+				// The context may have been parked while the player was idle; wake it
+				// before the element's sound is expected, and mark the graph busy.
+				musicAudioIdleReset();
 				musicAudioResume();
 				// the picture's own lag drives the Me delay and the remote lead
 				if (active) { musicPictureWatch(); }
@@ -7991,7 +8011,20 @@ function mediaMaker(data) {
 					&& typeof musicAudioGraph == 'function') { try { musicAudioGraph(); } catch (e) {} }
 				// A resume in zero mode restarts the decoded buffer at the element's
 				// frozen position; a fresh promotion already has its source playing.
-				if (typeof musicZero != 'undefined') { musicZeroResume(); }
+				// If an idle-parked context is still resuming, wait for it so the
+				// buffer starts at the frozen second rather than being refused.
+				if (typeof musicZero != 'undefined') {
+					var zero_resume_fn = function () { if (typeof musicZero != 'undefined') { musicZeroResume(); } };
+					if (musicVisual && musicVisual.ctx && (musicVisual.ctx.state == 'suspended' || musicVisual.ctx.state == 'interrupted')
+						&& musicVisual.resumePending && musicVisual.resumePending.then) {
+						var zero_resume_win = win_id;
+						musicVisual.resumePending.then(function () {
+							if (zero_resume_win && typeof musicWindowBind == 'function') { musicWindowBind(zero_resume_win); }
+							if (musicVisual && musicVisual.ctx && musicVisual.ctx.state == 'running') { zero_resume_fn(); }
+						}).catch(function () {});
+					}
+					else { zero_resume_fn(); }
+				}
 				// a stream left at a remembered low/muted level by Pulse is put right
 				// once the browser has actually created this start's sink input
 				if (active) { musicStreamHealthPing(); }
@@ -8177,14 +8210,14 @@ function mediaMaker(data) {
 								musicVideoControl('seek', { time: cursor });
 							}
 						}
-						musicPick('#progress_bar').attr('value', file_cursor);
+						musicAttrIfChanged(musicPick('#progress_bar'), 'value', file_cursor);
 						// A live MSE stream's own duration is Infinity until it ends, so the
 						// engine-primary overlay must use the probe's length, not clock.duration;
 						// formatting Infinity produced the "Infinity:NaN:NaN" readout.
 						var display_duration = musicWindowIsActive(win_id) && (typeof musicVideoDuration == 'function') ? musicVideoDuration() : 0;
 						if (!display_duration) { display_duration = (tree.sound && isFinite(tree.sound.duration) && tree.sound.duration) ? tree.sound.duration : 0; }
-						if (display_duration > 0) { musicPick('#progress_bar').attr('max', display_duration); }
-						musicPick('#cursor').text(file_cursor);
+						if (display_duration > 0) { musicAttrIfChanged(musicPick('#progress_bar'), 'max', display_duration); }
+						musicTextIfChanged(musicPick('#cursor'), file_cursor);
 						// The same paint the bar's own tick runs, so a paused restore or a
 						// second between intervals never leaves the chrome's clock blank.
 						musicProgressReadoutPaint(clock, display_duration);
@@ -8236,11 +8269,11 @@ function mediaMaker(data) {
 						try { musicVisual.localGain.gain.setTargetAtTime(0, musicVisual.ctx.currentTime, 0.02); }
 						catch (e) { try { musicVisual.localGain.gain.value = 0; } catch (e2) {} }
 					}
-					// The context is deliberately left running. Suspending it and resuming
-					// it on the next play made every resume behave a little differently
-					// (the graph's own queue and its delay line do not restart alike);
-					// a running context fed silence for the pause resumes identically
-					// to the first play.
+					// The context is left running through a short pause so a pause and
+					// resume behave identically; a window left paused for a while parks
+					// it in musicContextRecover(), which stops the audio worker burning a
+					// core while nothing is playing.
+					musicAudioIdleReset();
 					musicPick('#play_logo').attr('src', jawnosPlayIcon());
 
 				});
@@ -9228,16 +9261,18 @@ function musicIntroRefresh(now) {
 	if (button.length) {
 		wanted = !!(mode === 'prompt' && big && intro && (intro.end - intro.start) > 6 &&
 			now >= intro.start - 3 && now < intro.end);
-		if (wanted) { button.attr('data-end', intro.end); }
-		button.toggleClass('shown', wanted).attr('aria-hidden', wanted ? 'false' : 'true');
+		if (wanted) { musicAttrIfChanged(button, 'data-end', intro.end); }
+		if (button.hasClass('shown') !== wanted) { button.toggleClass('shown', wanted); }
+		musicAttrIfChanged(button, 'aria-hidden', wanted ? 'false' : 'true');
 	}
 	var credits_wanted = false;
 	var credits_button = musicCreditsButton();
 	if (credits_button.length) {
 		credits_wanted = !!(mode === 'prompt' && big && credits && (credits.end - credits.start) > 6 &&
 			now >= credits.start - 3 && now < credits.end);
-		if (credits_wanted) { credits_button.attr('data-end', credits.end); }
-		credits_button.toggleClass('shown', credits_wanted).attr('aria-hidden', credits_wanted ? 'false' : 'true');
+		if (credits_wanted) { musicAttrIfChanged(credits_button, 'data-end', credits.end); }
+		if (credits_button.hasClass('shown') !== credits_wanted) { credits_button.toggleClass('shown', credits_wanted); }
+		musicAttrIfChanged(credits_button, 'aria-hidden', credits_wanted ? 'false' : 'true');
 	}
 	// Either pill needs the strip's corner, not just the introduction's.
 	if (typeof musicChapterStrip == 'function') {
@@ -9415,7 +9450,8 @@ function musicIntroSeasonPaint(entry) {
 		hint = T("Learn this season's introductions and end credits");
 	}
 	if (button.text() !== text) { button.text(text); }
-	button.attr('hint', hint).attr('title', hint);
+	musicAttrIfChanged(button, 'hint', hint);
+	musicAttrIfChanged(button, 'title', hint);
 }
 
 // One read-only status ask per entry, unless a scan changes what it can answer.
@@ -15209,9 +15245,9 @@ function musicProgressReadoutPaint(clock, duration) {
 	if (!(total > 0)) { total = 0; }
 	var node = (typeof musicScopedEl == 'function' ? musicScopedEl('video_position') : document.getElementById('video_position'));
 	if (!(node && node.jawnosScrubbing)) {
-		mse_pick('#elapsed_progress').text(numeral(cursor).format('00:00:00'));
+		musicTextIfChanged(mse_pick('#elapsed_progress'), numeral(cursor).format('00:00:00'));
 	}
-	mse_pick('#total_progress').text(numeral(total).format('00:00:00'));
+	musicTextIfChanged(mse_pick('#total_progress'), numeral(total).format('00:00:00'));
 }
 
 var music_video_mse = {
@@ -19116,8 +19152,53 @@ function musicAudioDetach() {
 // Closing the window or leaving the page closes the AudioContext, which is what
 // releases its Pulse stream. (The streams that accumulated were the unused
 // contexts treeMaker used to make on every re-render; see treeMaker.)
+// A context left running with its only element paused still renders its whole
+// graph: this engine's FakeAudioWorker fires a callback every ~10 ms, a steady
+// few percent of a core for a window that is doing nothing. Park it once
+// nothing has played for a while, and wake it on the next play. A short pause
+// keeps the context running, so an ordinary pause/resume behaves as before.
+var musicAudioIdleMs = 15000;
+var musicAudioIdleAt = 0;
+function musicAudioBusy() {
+	if (typeof musicPlaybackAlive == 'function' && musicPlaybackAlive()) { return true; }
+	if (typeof musicWindowAnyPlaying == 'function' && musicWindowAnyPlaying()) { return true; }
+	if (typeof musicStream != 'undefined' && musicStream && musicStream.active) { return true; }
+	if (typeof musicStreamTap != 'undefined' && musicStreamTap && musicStreamTap.node) { return true; }
+	if (typeof musicAhead != 'undefined' && musicAhead && musicAhead.el
+		&& !musicAhead.el.paused && !musicAhead.el.ended) { return true; }
+	if (typeof musicGapless != 'undefined' && musicGapless
+		&& ((musicGapless.el && !musicGapless.el.paused && !musicGapless.el.ended)
+			|| (musicGapless.retiring && !musicGapless.retiring.paused))) { return true; }
+	if (typeof musicBufferCross != 'undefined' && musicBufferCross && musicBufferCross.el
+		&& !musicBufferCross.el.paused && !musicBufferCross.el.ended) { return true; }
+	if (typeof musicZero != 'undefined' && musicZero
+		&& (musicZero.source || musicZero.pendingSource || musicZero.armed)) { return true; }
+	if (typeof music_video_mse != 'undefined' && music_video_mse && music_video_mse.overlay
+		&& !music_video_mse.overlay.paused && !music_video_mse.overlay.ended) { return true; }
+	return false;
+}
+function musicAudioIdleSuspend() {
+	var ctx = musicVisual && musicVisual.ctx;
+	if (!ctx || ctx.state != 'running' || musicAudioBusy()) { return; }
+	try {
+		var p = ctx.suspend();
+		if (p && p.catch) { p.catch(function () {}); }
+	} catch (e) {}
+}
+function musicAudioIdleTick() {
+	var ctx = musicVisual && musicVisual.ctx;
+	if (!ctx || ctx.state != 'running') { musicAudioIdleAt = 0; return; }
+	if (musicAudioBusy()) { musicAudioIdleAt = 0; return; }
+	var now = Date.now();
+	if (!musicAudioIdleAt) { musicAudioIdleAt = now; return; }
+	if (now - musicAudioIdleAt >= musicAudioIdleMs) { musicAudioIdleSuspend(); }
+}
+function musicAudioIdleReset() {
+	musicAudioIdleAt = 0;
+}
 function musicAudioClose() {
 	if (typeof musicVisual == 'undefined' || !musicVisual || !musicVisual.ctx) { return; }
+	musicAudioIdleReset();
 	musicStreamStop();
 	musicAudioDetach();
 	musicAheadForget();
@@ -19153,7 +19234,9 @@ function musicAudioResume() {
 			try { p = ctx.resume(); } catch (e) { return ctx.state; }
 			// the capture waits for a running context; finish it once resume lands
 			if (p && p.then) {
+				musicVisual.resumePending = p;
 				p.then(function () {
+					if (musicVisual.resumePending === p) { musicVisual.resumePending = null; }
 					if (musicVisual.ctx && musicVisual.ctx.state == 'running') {
 						musicAudioGraph();
 						musicBaselineApply();
@@ -19680,7 +19763,7 @@ function musicNormalizeApply() {
 // reaches the window puts the graph in place and resumes it, so a restored track
 // is not left silent by a context that could not start on its own.
 $(document).on('pointerdown touchstart keydown', function() {
-	if (musicGraphWanted()) { musicAudioGraph(); }
+	if (musicGraphWanted() && musicPlaybackAlive()) { musicAudioGraph(); }
 	// a stream left muted by an older build or a failed autoplay is put right
 	// on the first gesture, when WebKit accepts the change
 	if (musicPick('#music').length && tree && tree.sound) { musicVolumeApply(); }
@@ -19691,7 +19774,7 @@ $(document).on('visibilitychange', function() {
 		// the launcher's channel may have moved in another window
 		musicChannelRefresh();
 		if (musicGraphWanted() && musicPick('#music').length) {
-			musicAudioGraph();
+			if (musicPlaybackAlive()) { musicAudioGraph(); }
 			musicVolumeApply();
 		}
 	}
@@ -19705,14 +19788,14 @@ $(document).on('visibilitychange', function() {
 // context back - no reload, no restart, and never a resume for a pause the
 // person made. Coming back to the window does the same at once.
 function musicContextRecover() {
-	if (!tree || !tree.sound || tree.sound.paused) { return; }
+	if (!tree || !tree.sound || tree.sound.paused) { musicAudioIdleTick(); return; }
 	var ctx = musicVisual.ctx;
 	if (!ctx || (ctx.state != 'suspended' && ctx.state != 'interrupted')) { return; }
 	musicAudioResume();
 }
 $(window).on('focus pageshow', function() {
 	if (!musicVisual || !musicVisual.ctx) { return; }
-	musicAudioResume();
+	if (musicAudioBusy()) { musicAudioResume(); }
 	musicVolumeApply();
 });
 setInterval(musicContextRecover, 5000);
@@ -19720,6 +19803,9 @@ setInterval(musicContextRecover, 5000);
 // The visualiser's tap. It shares the normaliser's graph so the drawing follows
 // the sound after normalisation, and so neither can capture the element twice.
 function musicVisualAnalyser() {
+	// A parked context holds no new sound; reading its analyser would only wake
+	// the graph again. The drawing falls back to its idle breath instead.
+	if (musicVisual && musicVisual.ctx && musicVisual.ctx.state != 'running') { return null; }
 	var g = musicAudioGraph();
 	return g ? g.analyser : null;
 }

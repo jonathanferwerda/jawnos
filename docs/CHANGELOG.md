@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-19
 
+- v0.1.6610 - music: stop paused-player DOM churn and idle the audio graph
 - v0.1.6609 - widget: cut idle power cost (calm pulse, in-process raise, slower poll)
 - v0.1.6608 - voice: one listener owns the room, with a shared arbitration lease and listening chimes
 - v0.1.6607 - guide: open browser URLs and control desktop/phone screens

@@ -81,4 +81,54 @@ like($video, qr/var bar_miss = \$\('#<%= \$id %>'\)\.attr\('miss'\) \|\| '<%= \$
 like($video_script, qr/typeof musicCurrentEntry == 'function'[\s\S]*?display_track \|\| played_entry\.song/,
 	'the tick falls back to the manifest when the playing row is not mounted');
 
+# --- a still paused player makes no DOM mutations ---------------------------
+# Rewriting identical text and attributes every second woke every
+# MutationObserver on the page (the companion layout report among them) and
+# drove steady layout and GC work while a paused player was still.
+like($music, qr/function musicTextIfChanged\(node, text\) \{[\s\S]{0,300}?if \(node\.text\(\) === want\) \{ return; \}/,
+	'text is only written when it changes');
+like($music, qr/function musicAttrIfChanged\(node, name, value\) \{[\s\S]{0,300}?if \(node\.attr\(name\) === want\) \{ return; \}/,
+	'attributes are only written when they change');
+like($music, qr/musicTextIfChanged\(mse_pick\('#elapsed_progress'\), numeral\(cursor\)\.format\('00:00:00'\)\);/,
+	'the elapsed readout is idempotent');
+like($music, qr/musicTextIfChanged\(mse_pick\('#total_progress'\), numeral\(total\)\.format\('00:00:00'\)\);/,
+	'and so is the total');
+like($music, qr/musicTextIfChanged\(musicPick\('#video_time_display'\), clock\(now\)\);/,
+	'the hidden controls clock is idempotent');
+like($music, qr/musicAttrIfChanged\(button, 'aria-hidden', wanted \? 'false' : 'true'\);/,
+	'the Skip Intro button is not rewritten every tick');
+like($music, qr/musicAttrIfChanged\(credits_button, 'aria-hidden', credits_wanted \? 'false' : 'true'\);/,
+	'nor Skip Credits');
+like($music, qr/musicAttrIfChanged\(button, 'hint', hint\);\n\tmusicAttrIfChanged\(button, 'title', hint\);/,
+	'the season hints are only rewritten when they change');
+like($music, qr/musicAttrIfChanged\(replace, 'hint', replaceHint\);\n\t\tmusicAttrIfChanged\(replace, 'title', replaceHint\);/,
+	'and so are the subtitle hints');
+like($music, qr/musicAttrIfChanged\(musicPick\('#progress_bar'\), 'value', file_cursor\);/,
+	'the playing interval skips unchanged progress writes too');
+like($video_script,
+	qr/var video_time_text = numeral\(bar_clock\.currentTime\)\.format\('00:00:00'\);\s*\n\s*var video_time_el = \$\('#<%= \$id %>_time_display'\);\s*\n\s*if \(video_time_el\.text\(\) !== video_time_text\) \{ video_time_el\.text\(video_time_text\); \}/,
+	'the player bar tick writes its time only when it changes');
+
+# --- an idle, paused audio graph parks instead of rendering silence ---------
+# A running AudioContext renders its graph even while its element is paused;
+# on the laptop that was a FakeAudioWorker callback every ~10 ms.
+like($music, qr/function musicAudioBusy\(\) \{/, 'the audio graph knows when anything is playing');
+like($music, qr/function musicAudioIdleSuspend\(\) \{[\s\S]{0,300}?ctx\.suspend\(\)/,
+	'a long-idle context is suspended');
+like($music, qr/function musicAudioIdleTick\(\) \{/, 'an idle observer runs from the existing watch');
+like($music, qr/if \(!tree \|\| !tree\.sound \|\| tree\.sound\.paused\) \{ musicAudioIdleTick\(\); return; \}/,
+	'the five-second context watch also parks a paused player');
+like($music, qr/function musicVisualAnalyser\(\) \{[\s\S]{0,300}?musicVisual\.ctx\.state != 'running'\) \{ return null; \}/,
+	'the visualiser does not wake a parked context');
+like($music, qr/musicAudioIdleReset\(\);\n\t\t\t\tmusicAudioResume\(\);/,
+	'play cancels the idle park and wakes the context');
+
+# --- the playing interval's DOM writes are idempotent ------------------------
+like($music, qr/musicAttrIfChanged\(musicPick\('#progress_bar'\), 'max', display_duration\);/,
+	'the progress maximum is only written when it changes');
+like($music, qr/musicTextIfChanged\(musicPick\('#cursor'\), file_cursor\);/,
+	'and the hidden cursor text too');
+like($music, qr/musicTextIfChanged\(musicPick\('#elapsed_progress'\), clock\(now\)\);/,
+	'the peer progress paint is idempotent');
+
 done_testing();
