@@ -5484,5 +5484,75 @@ sub action_37765 {
 	$c->render(json => { ok => 1, turns => $turns, conversation => 'thejawn_bubble' });
 }
 
+# POST /manager/help/page_action
+# A native Guide panel (GTK or Android) has no DOM of its own for a browser
+# page action. Hand the action to the open WebUI page through the console
+# channel; the page runs helpDoAction/pageAgentDo and posts the result back to
+# POST /manager/help/page_result under the same request id.
+sub action_37766 {
+	my $c = shift;
+	my $action = eval { decode_json($c->param('action') // '') } || {};
+	unless (ref $action eq 'HASH' && ($action->{'action'} // '')) {
+		$c->render(json => { ok => 0, error => 'no command given' });
+		return;
+	}
+	my $id = &subs::random_string_creator(18);
+	my %spec = %{$action};
+	$spec{'jawnos_request_id'} = $id;
+	my $device = $c->param('device_uuid') || eval { $c->session('device_uuid') } || '';
+	if ($device !~ /^[A-Za-z0-9]{8,64}$/) { $device = ''; }
+	$spec{'device_uuid'} = $device if length $device && !length($spec{'device_uuid'} // '');
+	eval { require Websocket; 1 };
+	eval {
+		&Websocket::send('server', {
+			console => &Websocket::console_command('pageAgentRun', \%spec),
+		});
+	};
+	$c->render(json => { ok => 1, id => $id });
+}
+
+# POST /manager/help/page_result
+# The WebUI page answers one page_action request. Stored in the shared cache
+# (across prefork workers) for a few minutes; the native panel polls GET below.
+sub action_37767 {
+	my $c = shift;
+	my $id = $c->param('id') // '';
+	unless ($id =~ /^[A-Za-z0-9_-]{6,80}$/) {
+		$c->render(json => { ok => 0, error => 'bad request id' });
+		return;
+	}
+	my $result = eval { decode_json($c->param('result') // '{}') } || {};
+	$result = {} unless ref $result eq 'HASH';
+	&subs::cache_set({
+		app => '__president', context => 'guide_page_result', subcontext => $id, warranty => '-5m',
+	}, {
+		observation => ($c->param('observation') // ''),
+		friendly => ($c->param('friendly') // ''),
+		result => $result,
+	});
+	$c->render(json => { ok => 1 });
+}
+
+# GET /manager/help/page_result
+sub action_37768 {
+	my $c = shift;
+	my $id = $c->param('id') // '';
+	unless ($id =~ /^[A-Za-z0-9_-]{6,80}$/) {
+		$c->render(json => { ok => 0, error => 'bad request id' });
+		return;
+	}
+	my $r = &subs::cache_get({ app => '__president', context => 'guide_page_result', subcontext => $id });
+	if (ref $r eq 'HASH') {
+		$c->render(json => {
+			ok => 1, done => 1,
+			observation => ($r->{'observation'} // ''),
+			friendly => ($r->{'friendly'} // ''),
+			result => (ref $r->{'result'} eq 'HASH' ? $r->{'result'} : {}),
+		});
+		return;
+	}
+	$c->render(json => { ok => 1, done => 0 });
+}
+
 1;
 

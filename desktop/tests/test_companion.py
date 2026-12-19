@@ -7,6 +7,7 @@ and the display/systemd seams.
 
 import ast
 import base64
+import json
 import os
 import sys
 import tempfile
@@ -139,9 +140,9 @@ class ThejawnExtensionWidgetTests(unittest.TestCase):
         with open(cls.source_path, "r", encoding="utf-8") as fh:
             cls.source = fh.read()
         cls.tree = ast.parse(cls.source)
-        ns = {"base64": base64}
+        ns = {"base64": base64, "json": json}
         keep = {"capture_form", "image_bytes", "context_payload",
-                "thread_exchanges", "panel_turns"}
+                "thread_exchanges", "panel_turns", "panel_action_sig"}
         for node in cls.tree.body:
             if (isinstance(node, ast.FunctionDef) and node.name in keep) or (
                     isinstance(node, ast.Assign) and node.targets
@@ -233,7 +234,25 @@ class ThejawnExtensionWidgetTests(unittest.TestCase):
         send = self.function_source("_panel_send")
         self.assertIn("/manager/help/act", send)
         self.assertIn('"conversation": "thejawn_bubble"', send)
-        self.assertIn("_panel_action_reply", send)
+        self.assertIn("for step in range(6)", send)
+        self.assertIn("panel_action_sig(action)", send)
+        self.assertIn("_panel_run_action(action", send)
+        run = self.function_source("_panel_run_action")
+        self.assertIn("_panel_page_action(action)", run)
+        self.assertIn("_panel_verb_action(action, turn)", run)
+        page = self.function_source("_panel_page_action")
+        self.assertIn("/manager/help/page_action", page)
+        self.assertIn("/manager/help/page_result?id=", page)
+        verb = self.function_source("_panel_verb_action")
+        self.assertIn("/manager/help/verb", verb)
+        self.assertIn('"staged"', verb)
+
+    def test_panel_action_signature_ignores_advice_and_key_order(self):
+        sig = self.ns["panel_action_sig"]
+        a = {"action": "app", "app": "budget", "do": "pay", "expect": {"x": 1}}
+        b = {"do": "pay", "app": "budget", "action": "app", "expect": {"x": 2}}
+        self.assertEqual(sig(a), sig(b))
+        self.assertNotEqual(sig(a), sig({"action": "app", "app": "budget", "do": "stop"}))
 
     def test_panel_turns_clean_json_answers_and_bound_history(self):
         turns = self.ns["panel_turns"]

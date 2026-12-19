@@ -793,6 +793,25 @@ def thread_exchanges(turns, limit=2):
     return pairs
 
 
+def panel_action_sig(action):
+    """A stable signature of a proposed action for the loop repeat guard."""
+    if not isinstance(action, dict):
+        return ""
+    skip = {"expect", "thinking", "model", "final", "raw"}
+
+    def clean(value):
+        if isinstance(value, dict):
+            return {k: clean(v) for k, v in sorted(value.items()) if k not in skip}
+        if isinstance(value, list):
+            return [clean(v) for v in value]
+        return value
+
+    try:
+        return json.dumps(clean(action), sort_keys=True, separators=(",", ":"))
+    except Exception:
+        return str(action.get("action") or "")
+
+
 def panel_turns(turns, limit=24):
     """The floating chat panel's clean conversation turns, oldest first."""
     out = []
@@ -3866,33 +3885,93 @@ class FloatingJawn:
         else:
             self.panel_status.hide()
 
-    def _panel_action_reply(self, data):
-        text = self._guide_action_text(data)
-        action = data.get("action") if isinstance(data, dict) else None
-        action = action if isinstance(action, dict) else {}
-        verb = str(action.get("action") or "")
-        if not action or verb in ("say", "ask", "done"):
-            return text
+    def _panel_page_action(self, action):
+        """Run one Guide action in the open WebUI page, via the page bridge."""
+        form = {"action": json.dumps(action)}
         try:
-            r = self.client.post_form(
-                "/manager/help/verb",
-                {
-                    "action": json.dumps(action),
-                    "turn": str(data.get("turn") or ""),
-                    "app": str(action.get("app") or ""),
-                },
-                timeout=30,
-            )
+            device = self._device_uuid() or ""
+        except Exception:
+            device = ""
+        if device:
+            form["device_uuid"] = device
+        try:
+            sent = self.client.post_form("/manager/help/page_action", form, timeout=10)
+        except Exception as exc:
+            self.log.warning("panel page_action failed: %s", exc)
+            sent = None
+        rid = str(sent.get("id") or "") if isinstance(sent, dict) else ""
+        if not rid:
+            return None
+        deadline = time.time() + 8.0
+        while time.time() < deadline:
+            try:
+                raw = self.client.get_text(
+                    "/manager/help/page_result?id=" + urllib.parse.quote(rid),
+                    timeout=5,
+                )
+                data = json.loads(raw) if raw else None
+            except Exception:
+                data = None
+            if isinstance(data, dict) and data.get("done"):
+                result = data.get("result") if isinstance(data.get("result"), dict) else {}
+                return {
+                    "observation": str(data.get("observation") or ""),
+                    "friendly": str(data.get("friendly") or ""),
+                    "result": result,
+                }
+            time.sleep(0.25)
+        return None
+
+    def _panel_verb_action(self, action, turn):
+        form = {
+            "action": json.dumps(action),
+            "turn": str(turn or ""),
+            "app": str(action.get("app") or ""),
+        }
+        try:
+            r = self.client.post_form("/manager/help/verb", form, timeout=30)
         except Exception as exc:
             self.log.warning("panel action failed: %s", exc)
             r = None
-        if isinstance(r, dict):
-            if r.get("ok") == 0 or r.get("error"):
-                return str(r.get("error") or "That command did not run.")
-            obs = str(r.get("observation") or r.get("speech") or "").strip()
-            if obs:
-                return obs
-        return text or "I could not finish that."
+        if not isinstance(r, dict):
+            return {
+                "observation": "The Guide could not run that action.",
+                "friendly": "",
+                "result": {"ok": False, "outcome": "failed"},
+            }
+        obs = str(r.get("observation") or r.get("speech") or r.get("error") or "").strip()
+        ok = not (r.get("ok") == 0 or r.get("error")
+                  or obs.lower().startswith("no such command")
+                  or obs == "That action did not run.")
+        outcome = str(r.get("outcome") or ("ran" if ok else "failed"))
+        result = {
+            "ok": ok,
+            "outcome": outcome,
+            "verified": bool(r.get("verified")),
+            "staged": bool(r.get("staged") or outcome == "staged" or r.get("confirm")),
+            "terminal": bool(r.get("terminal")),
+            "ephemeral": bool(r.get("ephemeral")),
+            "needs_fingerprint": bool(r.get("needs_fingerprint")),
+        }
+        if r.get("verified"):
+            result["changed"] = True
+        return {
+            "observation": obs or ("done" if ok else "That action did not run."),
+            "friendly": "",
+            "result": result,
+        }
+
+    def _panel_run_action(self, action, turn):
+        # A running WebUI page owns the DOM, window and page actions: delegate
+        # there first, then fall back to the server-side verb route.
+        bridged = self._panel_page_action(action)
+        if bridged is not None:
+            res = bridged.get("result") if isinstance(bridged.get("result"), dict) else {}
+            if not res:
+                res = {"ok": bool(bridged.get("observation") or bridged.get("friendly"))}
+            bridged["result"] = res
+            return bridged
+        return self._panel_verb_action(action, turn)
 
     def _panel_send(self, _button):
         if self.panel_entry is None:
@@ -3915,29 +3994,79 @@ class FloatingJawn:
         ]
         character = self._panel_character()
         context = {"character": character} if character else {}
-        since = int(time.time() * 1000)
 
         def work():
-            try:
-                data = self.client.post_form(
-                    "/manager/help/act",
-                    {
-                        "question": said,
-                        "transcript": json.dumps(messages),
-                        "conversation": "thejawn_bubble",
-                        "context": json.dumps(context),
-                        "topic": "",
-                        "source": "companion",
-                        "since": str(since),
-                    },
-                    timeout=35,
-                )
-            except Exception as exc:
-                self.log.warning("panel ask failed: %s", exc)
-                data = None
-            reply = self._panel_action_reply(data) if isinstance(data, dict) else ""
-            if not reply:
-                reply = self._guide_followup(since, said)
+            seen = {}
+            last_ok = None
+            obs = ""
+            reply = ""
+            for step in range(6):
+                since = int(time.time() * 1000)
+                try:
+                    data = self.client.post_form(
+                        "/manager/help/act",
+                        {
+                            "question": said,
+                            "transcript": json.dumps(messages),
+                            "conversation": "thejawn_bubble",
+                            "context": json.dumps(context),
+                            "topic": "",
+                            "source": "companion",
+                            "since": str(since),
+                        },
+                        timeout=35,
+                    )
+                except Exception as exc:
+                    self.log.warning("panel ask failed: %s", exc)
+                    data = None
+                if not isinstance(data, dict):
+                    reply = self._guide_followup(since, said)
+                    if not reply:
+                        reply = "I could not answer that just now."
+                    break
+                if data.get("error"):
+                    reply = str(data.get("error"))
+                    break
+                action = data.get("action") if isinstance(data.get("action"), dict) else {}
+                verb = str(action.get("action") or "")
+                if not action or verb in ("say", "ask", "done"):
+                    reply = str(action.get("text") or data.get("text")
+                                or data.get("error") or "").strip()
+                    if not reply:
+                        reply = "I could not answer that just now."
+                    break
+                sig = panel_action_sig(action)
+                if sig in seen:
+                    won = last_ok
+                    reply = str((won or {}).get("obs") or obs or "I already tried that.")
+                    break
+                seen[sig] = 1
+                step_out = self._panel_run_action(action, data.get("turn") or "")
+                obs = str(step_out.get("observation") or "").strip()
+                friendly = str(step_out.get("friendly") or "").strip()
+                result = step_out.get("result") if isinstance(step_out.get("result"), dict) else {"ok": False}
+                messages.append({"role": "assistant", "content": json.dumps(action)})
+                messages.append({"role": "tool", "content": obs})
+                if friendly:
+                    reply = friendly
+                    break
+                if (result.get("staged") or result.get("verified")
+                        or (verb == "page" and action.get("expect")
+                            and result.get("ok") and result.get("changed") is not False)):
+                    reply = obs or friendly or "Done."
+                    break
+                if result.get("terminal") and result.get("ok"):
+                    reply = obs or "Done."
+                    break
+                if data.get("final") and result.get("ok"):
+                    reply = obs or "Done."
+                    break
+                if result.get("ok") and result.get("outcome") != "unverified" and obs:
+                    last_ok = {"obs": obs}
+                if step == 5:
+                    reply = str((last_ok or {}).get("obs") or obs
+                                or "I did not finish that in a few steps.")
+                    break
             if not reply:
                 reply = "I could not answer that just now."
 

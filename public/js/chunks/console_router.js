@@ -364,7 +364,6 @@ var jawnosConsoleCommands = {
 		}, 150);
 	},
 	pageAgentRun: function (a) {
-		if (typeof pageAgentDo !== 'function') { return 'no page agent'; }
 		var spec = a[0];
 		if (typeof spec === 'string') { try { spec = JSON.parse(spec); } catch (e) { return 'bad spec'; } }
 		if (!spec || typeof spec !== 'object') { return 'bad spec'; }
@@ -372,7 +371,26 @@ var jawnosConsoleCommands = {
 		var own = '';
 		try { own = (typeof jawnDeviceUuid === 'function') ? jawnDeviceUuid() : ''; } catch (e) { own = ''; }
 		if (target && target !== own) { return 'not this device'; }
-		if (document.visibilityState === 'hidden') { return 'hidden'; }
+		var request_id = String(spec.jawnos_request_id || '');
+		if (!request_id && document.visibilityState === 'hidden') { return 'hidden'; }
+		if (request_id) {
+			delete spec.jawnos_request_id;
+			var finish = function (obs, friendly, result) {
+				try {
+					$.post('/manager/help/page_result', {
+						id: request_id,
+						observation: (obs == null) ? '' : String(obs),
+						friendly: (friendly == null) ? '' : String(friendly),
+						result: JSON.stringify(result || {})
+					});
+				} catch (e) { }
+			};
+			if (typeof helpDoAction === 'function') { helpDoAction(spec, finish, '', null); return 'sent'; }
+			if (typeof pageAgentDo === 'function') { pageAgentDo(spec, finish, null); return 'sent'; }
+			finish('The page agent is not loaded in this window.', '', { ok: false });
+			return 'no page agent';
+		}
+		if (typeof pageAgentDo !== 'function') { return 'no page agent'; }
 		pageAgentDo(spec, function () {}, null);
 		return 'sent';
 	},

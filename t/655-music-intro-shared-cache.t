@@ -93,8 +93,9 @@ is($deletes[-1]{'device'}, 'computer', 'another context deletes only this device
 # --- the source contract ----------------------------------------------------
 my $file = read_file("$root/lib/JawnOS/Domain/File.pm");
 like($file, qr/sub cache_context_shared/, 'the shared-context helper exists');
-like($file, qr/\^\(\?:intro\(\?:_job\)\?\|subtitle_job\|window_share\|clothesline_predictor\)\$/, 'it names the intro, subtitle job, shared-window and clothesline predictor contexts');
+like($file, qr/\^\(\?:intro\(\?:_job\)\?\|subtitle_job\|window_share\|clothesline_predictor\|guide_page_result\)\$/, 'it names the intro, subtitle job, shared-window, clothesline predictor and panel result contexts');
 ok(&subs::cache_context_shared('clothesline_predictor'), 'the clothesline predictor cache is shared across the machine');
+ok(&subs::cache_context_shared('guide_page_result'), 'the panel page result cache is shared across the machine');
 my $loader = read_file("$root/lib/JawnOS/Domain/Loader.pm");
 like($loader, qr/cache_context_shared/, 'and the helper is in the domain map');
 

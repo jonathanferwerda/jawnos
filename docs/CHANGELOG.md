@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-19
 
+- v0.1.6601 - companion: native Guide panels run page actions and multi-step loops
 - v0.1.6600 - downloads: the app release names 0.118.530 (jawnos-app-1528-0.118.530.apk)
 - v0.1.6599 - thejawn: listening ring only; bubble cross keeps listening
 - v0.1.6598 - downloads: the app release names 0.118.529 (jawnos-app-1527-0.118.529.apk)
