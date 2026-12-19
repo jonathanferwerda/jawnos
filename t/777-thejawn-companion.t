@@ -129,6 +129,17 @@ my ($companion_listen) = $companion =~ /(function thejawnCompanionListen\(.*?\n\
 ok(defined $companion_listen, 'the listen helper is readable');
 like($companion_listen, qr/thejawnVoiceStop\(\)/, 'a double tap while listening stops it');
 like($companion_listen, qr/thejawnVoiceStart\(\)/, 'a double tap while idle starts it');
+like($companion, qr/thejawnBubbleStop\(true\)/, 'starting the listener keeps any open bubble but stops the initiative poll');
+my ($voice_show) = $companion =~ /(function thejawnVoiceShow\(\).*?\n\})/s;
+ok(defined $voice_show, 'the voice show helper is readable');
+unlike($voice_show, qr/thejawnBubbleShowLocal/, 'showing the listener opens no speech bubble');
+my ($voice_state) = $companion =~ /(function thejawnVoiceState\(data\).*?\n\})/s;
+ok(defined $voice_state, 'the voice state handler is readable');
+unlike($voice_state, qr/Listening for/, 'a listening frame opens no status bubble');
+unlike($voice_state, qr/Listening…/, 'a wake frame opens no listening bubble');
+unlike($voice_state, qr/thejawn_bubble_close/, 'the reply frame leaves the cross as a plain dismiss');
+my @bubble_close = $companion =~ /\$\(document\)\.on\('click', '\.thejawn_bubble_close'/g;
+is(scalar @bubble_close, 1, 'the bubble cross has one handler');
 unlike($companion_click, qr/thejawnCompanionConverse\(\)/, 'the second tap no longer opens the Guide');
 like($companion, qr/function thejawnBubbleToggle/, 'a single click toggles the bubble');
 like($companion, qr/thejawnCompanionClickAt/, 'a second tap inside the beat starts listening');

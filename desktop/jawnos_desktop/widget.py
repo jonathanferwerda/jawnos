@@ -3074,7 +3074,10 @@ class FloatingJawn:
 
     def _listen_from_tap(self):
         # The double tap is a listening toggle, as on the page companion: the
-        # first one arms the listener, a second one puts it down again.
+        # first one arms the listener, a second one puts it down again. The
+        # ring carries the state; any speech bubble is put away so only the
+        # ring stays on the glass.
+        self._hide_bubble()
         self._toggle_listening()
 
     def _status_bubble(self):
@@ -3437,12 +3440,8 @@ class FloatingJawn:
                     listening = bool(wake.get("listening"))
                     self.set_state(listening, bool(wake.get("capturing")),
                                    bool(wake.get("busy")))
-                    if listening:
-                        self.show_bubble('Listening for \u201c%s\u201d.' % self.mode_label,
-                                         voice=True)
-                    else:
+                    if not listening:
                         self.bubble_oneshot = False
-                        self.show_bubble("I am not listening.")
                 else:
                     self.bubble_oneshot = False
                     self.show_bubble(str(result.get("error")
@@ -4514,11 +4513,9 @@ class FloatingJawn:
         self._set_speaking(False)
 
     def _bubble_close(self, *_args):
-        """The cross stops a listening turn, else puts the bubble away and
-        settles a server line everywhere, like the WebUI cross."""
-        if self.listening:
-            self._toggle_listening()
-            return
+        """The cross puts the bubble away and settles a server line. It never
+        stops the listener: the ring stays on and the microphone keeps
+        listening while the bubble is closed."""
         bid = str(getattr(self, "bubble_shown_id", "") or "")
         self._hide_bubble()
         if bid:
@@ -4542,7 +4539,7 @@ class FloatingJawn:
                 pass
             self.bubble_timer = 0
         # Closing the bubble ends a one-shot voice ask's claim on it; the
-        # listener itself is stopped by the close button's toggle above.
+        # listener itself keeps running, since the cross is only a dismiss.
         self.bubble_oneshot = False
         if getattr(self, "bubble_oneshot_timer", 0):
             GLib.source_remove(self.bubble_oneshot_timer)
@@ -4658,17 +4655,10 @@ class FloatingJawn:
             self._set_speaking(bool(data.get("speaking")))
         self.mode_label = str(data.get("mode_label") or self.mode_label or "Hey Jawn")
         self.set_state(listening, capturing, busy)
-        # The first reading after (re)start only establishes the edges: no
-        # bubble pops up unasked on reopen, like the WebUI's page load.
-        first = not self.state_loaded
-        if listening and not self.was_listening and not self.bubble.get_visible() and not first:
-            self.show_bubble('Listening for \u201c%s\u201d.' % self.mode_label, 10,
-                             voice=True)
+        # Listening and capturing are carried by the ring; no status bubble
+        # pops up on their own. A heard line or reply still lands in the
+        # bubble below.
         self.was_listening = listening
-        if capturing and not self.was_capturing and not first:
-            self.show_bubble("I heard you\u2026", voice=True)
-        elif busy and not self.was_busy and not capturing and not first:
-            self.show_bubble("Thinking\u2026", voice=bool(listening))
         self.was_capturing = capturing
         self.was_busy = busy
         heard = str(data.get("last_heard") or "")

@@ -63,6 +63,7 @@ my ($close) = $widget =~ /(def _bubble_close\(self, \*_args\).*?\n(?=    def ))/
 ok(defined $close, 'the native bubble close handler is readable');
 like($close, qr/self\._hide_bubble\(\)\n\s+if bid:\n\s+self\._bubble_seen\(bid\)/,
 	'the cross hides at once and acks seen for a server line');
+unlike($close, qr/_toggle_listening/, 'the cross leaves the listener running');
 like($widget, qr/\{"op": "seen", "id": bid\}/,
 	'the GTK cross uses the seen ack like the WebUI');
 my ($single) = $widget =~ /(def _single_tap\(self\).*?\n(?=    def ))/s;

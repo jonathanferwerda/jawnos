@@ -212,6 +212,21 @@ my ($native_listen) = $widget =~ /(def _listen_from_tap\(self\).*?\n(?=    def )
 ok(defined $native_listen, 'the native double-tap handler is readable');
 like($native_listen, qr/self\._toggle_listening\(\)/, 'a second double tap stops the native listener');
 unlike($native_listen, qr/if self\.listening:/, 'the native double tap no longer just repeats the bubble');
+like($native_listen, qr/self\._hide_bubble\(\)/, 'the native double tap puts any bubble away');
+unlike($native_listen, qr/show_bubble/, 'the native double tap opens no speech bubble');
+my ($native_toggle) = $widget =~ /(def _toggle_listening\(self\).*?\n(?=    def ))/s;
+ok(defined $native_toggle, 'the native listener toggle is readable');
+unlike($native_toggle, qr/show_bubble\(['"](?:Listening for|I am not listening)/,
+	'toggling the listener opens no status bubble');
+my @toggle_bubbles = $native_toggle =~ /show_bubble\(/g;
+is(scalar @toggle_bubbles, 1, 'only the listener error still uses a bubble');
+my ($native_apply) = $widget =~ /(def _apply\(self, data\).*?\n(?=    def ))/s;
+ok(defined $native_apply, 'the native state apply is readable');
+unlike($native_apply, qr/show_bubble\(['"]Listening for/, 'the native widget opens no listening status bubble');
+unlike($native_apply, qr/I heard you|Thinking/, 'capturing and thinking are carried by the ring, not a bubble');
+my ($native_close) = $widget =~ /(def _bubble_close\(self, \*_args\).*?\n(?=    def ))/s;
+ok(defined $native_close, 'the native bubble close is readable');
+unlike($native_close, qr/_toggle_listening/, 'closing the bubble leaves the listener alone');
 like($widget, qr{def show_chat_bubble}, 'a single tap opens the native bubble as a chat');
 like($widget, qr{def _bubble_ask}, 'the native bubble carries an Ask button');
 like($widget, qr{jawn_bubble_ask}, 'the Ask button has its own name for styling');
@@ -227,7 +242,6 @@ like($widget, qr{def _apply_server_bubble}, 'the GTK widget polls the unsolicite
 unlike($widget, qr{show_bubble\("Say}, 'no greeting bubble pops up when the face (re)renders');
 like($widget, qr{bubble_baseline_id}, 'the at-load baseline line stays down until tapped');
 like($widget, qr{def _show_tapped_line}, 'a tap reveals the waiting line');
-like($widget, qr{first = not self\.state_loaded}, 'the first wake reading after a restart shows no bubble');
 like($widget, qr{/manager/thejawn/bubble"}, 'the GTK poll reads the current bubble line');
 like($widget, qr{jawn_bubble_down}, 'and a thumbs down');
 like($widget, qr{bubble_you_prev}, 'the native bubble shows the exchange before the last');

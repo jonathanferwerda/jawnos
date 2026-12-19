@@ -4088,13 +4088,13 @@ function thejawnBubbleStart() {
 	thejawnBubblePollLoop();
 }
 
-function thejawnBubbleStop() {
+function thejawnBubbleStop(keepVisible) {
 	if (thejawnBubbleTimer) { clearTimeout(thejawnBubbleTimer); thejawnBubbleTimer = null; }
 	if (thejawnPresenceOn) {
 		thejawnPresenceOn = false;
 		$.ajax({ url: '/manager/thejawn/presence', type: 'POST', dataType: 'json', data: { on: '0' } });
 	}
-	thejawnBubbleHide(true);
+	if (!keepVisible) { thejawnBubbleHide(true); }
 }
 
 function thejawnBubbleAck(op) {
@@ -5845,10 +5845,10 @@ if (typeof jawnosWindowStackAddLayer == 'function' && !window.thejawnCompanionSt
 /* ---- the voice listener on the desk ---------------------------------------
    The desktop wake listener publishes its state over the manager socket
    (`type: voice`, from POST /manager/sound/wake/notice). While it is on, Jawn
-   is shown even if the companion setting is off; his face wears a listening
-   ring and a close button, and his speech bubble carries what he heard and the
-   answer. The × in the bubble and the close badge on his shoulder stop the
-   listener, so it is not necessary to say "bye jawn". */
+   is shown even if the companion setting is off and his face wears the
+   listening ring and dot. Listening itself opens no speech bubble: the bubble
+   is for what he heard, answers and notices, and its × only puts the bubble
+   away, leaving the listener running. */
 var thejawnVoiceActive = false;
 var thejawnVoiceWasOn = false;
 var thejawnVoiceReplyAt = 0;
@@ -5882,15 +5882,9 @@ function thejawnVoiceShow() {
 		el.attr('data-voice-armed', '1');
 	}
 	/* The initiative poll speaks for the character too; while the voice has
-	   the floor, it must not replace the listening bubble. */
-	thejawnBubbleStop();
+	   the floor, it must not replace the bubble the person already opened. */
+	thejawnBubbleStop(true);
 	el.addClass('thejawn_companion_listening');
-	/* No label or close glyph hangs above the face: the words are in the
-	   bubble, and the context menu stops the listener or quits him. */
-	var bubble = el.find('.thejawn_bubble');
-	if (!bubble.attr('data-voice')) {
-		thejawnBubbleShowLocal('Listening for "' + (el.attr('data-voice-label') || 'Hey Jawn') + '".', false);
-	}
 	thejawnCompanionRefreshAttentive();
 }
 
@@ -5914,8 +5908,6 @@ function thejawnVoiceState(data) {
 		el.removeClass('thejawn_companion_hearing');
 		bubble.attr('data-voice', 'reply');
 		thejawnBubbleShowLocal(text || '', false);
-		el.find('.thejawn_bubble_close').attr('title', 'Stop listening')
-			.attr('aria-label', 'Stop listening');
 		if (text && typeof thejawnFaceAnnounceSpeaking === 'function') {
 			thejawnFaceAnnounceSpeaking(true, thejawnVoiceSpeakSeconds(text), text);
 		}
@@ -5927,32 +5919,33 @@ function thejawnVoiceState(data) {
 		thejawnBubbleShowLocal(text || 'I could not listen.', false);
 		return;
 	}
-	if (state === 'wake' || state === 'heard') {
+	if (state === 'wake') {
 		el.addClass('thejawn_companion_hearing');
-		bubble.attr('data-voice', state);
-		thejawnBubbleShowLocal(text || (state === 'wake' ? 'Listening…' : 'I heard you.'), false);
-		thejawnBubblePlace(el);
-		if (state === 'heard') {
-			clearTimeout(thejawnVoiceCloseTimer);
-			thejawnVoiceCloseTimer = setTimeout(function () {
-				el.removeClass('thejawn_companion_hearing');
-			}, 8000);
-		}
 		return;
 	}
-	/* listening: the ring and badge carry it; a fresh answer stays readable
-	   for a few seconds before the bubble settles back to the face. */
+	if (state === 'heard') {
+		el.addClass('thejawn_companion_hearing');
+		bubble.attr('data-voice', state);
+		thejawnBubbleShowLocal(text || 'I heard you.', false);
+		thejawnBubblePlace(el);
+		clearTimeout(thejawnVoiceCloseTimer);
+		thejawnVoiceCloseTimer = setTimeout(function () {
+			el.removeClass('thejawn_companion_hearing');
+		}, 8000);
+		return;
+	}
+	/* listening: the ring and dot carry it; no status bubble opens. A fresh
+	   answer stays readable for a few seconds before its own idle clock
+	   settles it back to the face. */
 	el.removeClass('thejawn_companion_hearing');
 	if (thejawnVoiceReplyAt && Date.now() - thejawnVoiceReplyAt < 8000
 			&& bubble.attr('data-voice') === 'reply') {
 		return;
 	}
+	if (state === 'listening') { return; }
 	if (text) {
-		bubble.attr('data-voice', 'listening');
+		bubble.attr('data-voice', state || 'partial');
 		thejawnBubbleShowLocal(text, false);
-	}
-	else {
-		thejawnBubbleHide(true);
 	}
 }
 
@@ -6024,13 +6017,6 @@ $(document).on('click', '.thejawn_bubble_mute', function (e) {
 	e.preventDefault();
 	e.stopPropagation();
 	if (typeof jawnVoiceMute == 'function') { jawnVoiceMute(); }
-});
-
-$(document).on('click', '.thejawn_bubble_close', function (e) {
-	if (!thejawnVoiceActive) { return; }
-	e.preventDefault();
-	e.stopPropagation();
-	thejawnVoiceStop();
 });
 
 /* A fresh page while the listener is already armed still shows him: the

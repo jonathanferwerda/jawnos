@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-19
 
+- v0.1.6599 - thejawn: listening ring only; bubble cross keeps listening
 - v0.1.6598 - downloads: the app release names 0.118.529 (jawnos-app-1527-0.118.529.apk)
 - v0.1.6597 - companion: share the Guide panel and bubble thread; native floating Guide panel in GTK and Android
 - v0.1.6596 - network: carry ping, handshake and Guide remote commands over the peer hop
