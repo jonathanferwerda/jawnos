@@ -476,6 +476,8 @@ like($chirp_audio_src, qr/\$CHIRP_DECK_SEND_LEAD_MS/,
 	'the deck wakes with its own serial startup lead');
 like($chirp_audio_src, qr/\$settling = \(time\(\) - \$started_at\) < \$CHIRP_SETTLE_SECONDS/,
 	'a new listener keeps looking at every phase while it settles');
+like($chirp_audio_src, qr/\$CHIRP_LISTEN_WINDOW_MS = 2400/,
+	'the desktop listener reads a wider window so timing jitter still fits the frame');
 like($chirp_audio_src, qr/chirp_audio_broker_read\(\$broker, \$slice, 0, \$left\)/,
 	'the broker drains in real time instead of falling behind the slot clock');
 like($chirp_audio_src, qr/read_ms => \$read_ms, scan_ms => \$scan_ms/,

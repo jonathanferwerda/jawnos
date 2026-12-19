@@ -64,6 +64,10 @@ our $CHIRP_ANDROID_WARMUP_MS = 200;
 our $CHIRP_ANDROID_LEAD_MS = 500;
 our $CHIRP_ANDROID_CAPTURE_MS = 2600;
 our $CHIRP_ANDROID_SCAN_MS = 600;
+# The desktop listener widens its slot window so a frame that starts a little
+# early or late still fits; the stream clock jumps to the next wanted slot.
+our $CHIRP_LISTEN_LEAD_MS = 250;
+our $CHIRP_LISTEN_WINDOW_MS = 2400;
 our $CHIRP_ANDROID_TIMEOUT_MS = 6000;
 our $CHIRP_ANDROID_SEQ = 0;
 
@@ -1048,11 +1052,11 @@ sub chirp_listen_loop {
 	my $next_setting = time() + 60;
 	my $broker;
 	my $aligned = 0;
-	my $stream_slot = 0;
+	my $stream_house_ms = 0;
 	my $is_android = (($tools->{'record'} // '') eq 'android');
 	my $slot_ms = &chirp_slot_ms();
 	my $scan_ms = $is_android ? $CHIRP_ANDROID_SCAN_MS : $CHIRP_SCAN_MS;
-	my $read_ms = $is_android ? $CHIRP_ANDROID_CAPTURE_MS : $slot_ms;
+	my $read_ms = $is_android ? $CHIRP_ANDROID_CAPTURE_MS : $CHIRP_LISTEN_WINDOW_MS;
 	my $slot_wanted = sub {
 		my ($slot, $phases) = @_;
 		my $discover = (($slot % $CHIRP_DISCOVER_SLOTS) < $CHIRP_SEND_PERIOD) ? 1 : 0;
@@ -1108,32 +1112,73 @@ sub chirp_listen_loop {
 				next;
 			}
 			unless ($aligned) {
-				&chirp_wait_slot(undef, $broker);
-				$stream_slot = &chirp_slot(&chirp_house_now() + &chirp_capture_lead_ms());
+				&chirp_wait_slot($CHIRP_LISTEN_LEAD_MS, $broker);
+				$stream_house_ms = &chirp_house_now();
 				$aligned = 1;
 			}
-			my $slot = $stream_slot & 0xFFFF;
-			# This machine speaks in its own slot; hearing itself would mask the
-			# neighbour it is beside, so the capture yields to the beacon there.
-			my $wanted = &chirp_send_slot($slot, $phase, $CHIRP_SEND_PERIOD)
-				? 0 : $slot_wanted->($slot, \@phases);
-			if (!$wanted) {
-				# Drain the whole slot window, not the first few hundred ms: the
-				# broker stream has to advance one slot per iteration so the
-				# next read still starts at the slot's lead.
-				my $drained = eval { &chirp_audio_broker_read($broker, $slot_ms, 0, ($slot_ms / 1000) + 1) };
-				if (!defined $drained) {
-					&chirp_audio_broker_close($broker);
-					$broker = undef;
-					$aligned = 0;
-					next;
+			my $base = int(($stream_house_ms + $CHIRP_LISTEN_LEAD_MS + $slot_ms - 1) / $slot_ms);
+			$base++ while ($base * $slot_ms - $CHIRP_LISTEN_LEAD_MS) < $stream_house_ms;
+			my ($pick_abs, $pick_phase, $pick_score);
+			for my $step (0 .. 2 * $CHIRP_SEND_PERIOD - 1) {
+				my $cand = $base + $step;
+				my $slot = $cand & 0xFFFF;
+				# This machine speaks in its own slot; hearing itself would mask
+				# the neighbour it is beside, so the capture yields to the beacon.
+				next if &chirp_send_slot($slot, $phase, $CHIRP_SEND_PERIOD);
+				next unless $slot_wanted->($slot, \@phases);
+				my $p = $slot % $CHIRP_SEND_PERIOD;
+				my $score = defined $last_attempt{$p} ? $last_attempt{$p} : -1;
+				if (!defined $pick_abs || $score < $pick_score) {
+					($pick_abs, $pick_phase, $pick_score) = ($cand, $p, $score);
 				}
-				$stream_slot = ($stream_slot + 1) & 0xFFFF;
+			}
+			unless (defined $pick_abs) {
+				# Nothing due in this window; drain one slot so the stream clock
+				# moves on, then look again.
+				my $gap = $slot_ms;
+				while ($gap > 0) {
+					&subs::subprocessor_heartbeat();
+					my $chunk = $gap > 500 ? 500 : $gap;
+					my $drained = eval { &chirp_audio_broker_read($broker, $chunk, 0, ($chunk / 1000) + 2) };
+					if (!defined $drained) {
+						&chirp_audio_broker_close($broker);
+						$broker = undef;
+						$aligned = 0;
+						last;
+					}
+					$stream_house_ms += $chunk;
+					$gap -= $chunk;
+				}
 				next;
 			}
-			# Read one full slot window: the scan only looks at the lead for the
-			# preamble, but the decoder needs the whole 1.92 s frame that follows
-			# it to verify the payload.
+			my $win_start = $pick_abs * $slot_ms - $CHIRP_LISTEN_LEAD_MS;
+			my $gap = $win_start - $stream_house_ms;
+			my $drain_ok = 1;
+			while ($gap > 0 && $drain_ok) {
+				&subs::subprocessor_heartbeat();
+				if (time() >= $next_setting) {
+					$next_setting = time() + 60;
+					unless (&chirp_setting_on('chirp_mesh')) {
+						&chirp_audio_broker_close($broker);
+						return;
+					}
+				}
+				my $chunk = $gap > 500 ? 500 : $gap;
+				my $drained = eval { &chirp_audio_broker_read($broker, $chunk, 0, ($chunk / 1000) + 2) };
+				if (!defined $drained) { $drain_ok = 0; last; }
+				$stream_house_ms += $chunk;
+				$gap -= $chunk;
+			}
+			unless ($drain_ok) {
+				&chirp_audio_broker_close($broker);
+				$broker = undef;
+				$aligned = 0;
+				next;
+			}
+			my $slot = $pick_abs & 0xFFFF;
+			$last_attempt{$pick_phase} = time();
+			# Read the wider window: the scan looks at its first 400 ms for the
+			# preamble, and the decoder needs the whole 1.92 s frame that follows.
 			my $routed = eval { &chirp_capture_slot($router, {
 				slot => $slot, broker => $broker, read_ms => $read_ms, scan_ms => $scan_ms,
 			}) };
@@ -1144,8 +1189,8 @@ sub chirp_listen_loop {
 				$aligned = 0;
 				next;
 			}
+			$stream_house_ms += $read_ms;
 			$learn->($routed);
-			$stream_slot = ($stream_slot + 1) & 0xFFFF;
 			next;
 		}
 		# Android captures are one broadcast each: the launch, the 200 ms
