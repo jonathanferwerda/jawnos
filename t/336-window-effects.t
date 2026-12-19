@@ -3,14 +3,13 @@
 #            stretch into the half or the whole screen, a bounce out and back
 #            (into the window's own tile when it has one), a settle from the
 #            top edge when the clothesline snaps a window, a kick on the pin,
-#            the travel of a window from its old place to its new one - a tiled
-#            press walking to the foot of its pile, the windows left behind
-#            closing a gap on a close or a drag out, and a phone's pile walk and
-#            first restore cascade (which stands down once the person takes the
-#            deck) - and the shuffle of a free one when a press brings it
-#            forward, and a close that fades, crumbles or bursts before the
-#            teardown - with one per-device level (off, light, medium, maximum)
-#            setting their amplitude.
+#            the travel of a window from its old place to its new one - the
+#            windows left behind closing a gap on a close or a drag out, and a
+#            phone's pile re-park and first restore cascade (which stands down
+#            once the person takes the deck) - a press that raises a window to
+#            the top snapping without a bounce, and a close that fades, crumbles
+#            or bursts before the teardown - with one per-device level (off,
+#            light, medium, maximum) setting their amplitude.
 
 use strict;
 use warnings;
@@ -63,10 +62,10 @@ like($effects, qr/function jawnosWindowMotionAllowed\(\)/, 'the physics asks red
 like($effects, qr/jawnosWindowEmergeCancel\(el\)/, 'a one-shot motion cancels an emerge sheet too');
 
 # --- the motions are transform-only classes ---------------------------------
-foreach my $name (qw(stretch bounce_in bounce_out lock snap jiggle shuffle travel)) {
+foreach my $name (qw(stretch bounce_in bounce_out lock snap jiggle travel)) {
 	like($css, qr/\@keyframes jawnos_window_$name \{/, "manager.css defines $name");
 }
-foreach my $class (qw(stretch in out lock snap jiggle shuffle travel)) {
+foreach my $class (qw(stretch in out lock snap jiggle travel)) {
 	like($css, qr/\.wind\.jawnos_effect_$class \{ animation:/, "the $class class plays a keyframe");
 }
 like($css, qr/\.wind\.jawnos_wobbling \{ transform-origin: 50% 0%/, 'the drag hangs from the title bar');
@@ -89,19 +88,14 @@ like($fit, qr/function windowHalfski.*?jawnosWindowEffect\(win, 'stretch'\)/s, '
 like($index, qr/if \(open\) \{\s*\/\/[^\n]*\n(?:\s*\/\/[^\n]*\n)*\s*if \(typeof jawnosWindowEffect === 'function'\) \{ jawnosWindowEffect\(open, 'jiggle'\); \}[\s\S]{0,200}windowTiledPress\(open\)/,
 	'an opener asked for an app already on the desk jiggles the window it raises');
 unlike($index, qr/function windowTiledPress\(win\) \{[^}]*jawnosWindowEffect/s,
-	'but the shared raise stays free of the control jiggle (the press shuffle is the caller\'s)');
+	'but the shared raise stays free of the control jiggle (a press raise does not bounce)');
 like($css, qr/\.wind\.jawnos_effect_jiggle \{[^}]*animation: jawnos_window_jiggle calc\([^)]*var\(--je-time\)/s,
 	'and the jiggle is a level-timed one-shot');
 like($effects, qr/jawnos_effect_jiggle/, 'the jiggle is cleaned up with the other one-shots');
-like($effects, qr/function jawnosWindowRaiseMotion\(win\)/,
-	'one guard for a press that brings a window forward');
-like($effects, qr/if \(!win\.length \|\| !jawnosWindowEffectsOn\(\)\) \{ return false; \}[\s\S]{0,160}windowIsFront\(win\)[\s\S]{0,120}jawnosWindowEffect\(win, 'shuffle'\)/,
-	'a back window shuffles forward and a front one is left still');
-like($css, qr/\.wind\.jawnos_effect_shuffle \{[^}]*animation: jawnos_window_shuffle calc\([^)]*var\(--je-time\)/s,
-	'the raise shuffle is a level-timed one-shot');
-like($css, qr/\@keyframes jawnos_window_shuffle \{[\s\S]*?var\(--je-travel\)[\s\S]*?var\(--je-stretch\)[\s\S]*?var\(--je-wobble\)/s,
-	'its lift, size and rock follow the level');
-like($effects, qr/jawnos_effect_shuffle/, 'the shuffle is cleaned up with the other one-shots');
+unlike($effects, qr/jawnosWindowRaiseMotion|jawnos_effect_shuffle/,
+	'a press that raises a window to the top has no shuffle helper');
+unlike($css, qr/jawnos_window_shuffle|jawnos_effect_shuffle/,
+	'and no shuffle keyframes or class');
 like($effects, qr/function jawnosWindowPileTravel\(before\)/,
 	'one travel entry point for every pile change');
 like($effects, qr/setProperty\('--je-raise-x'.*?setProperty\('--je-raise-y'.*?setProperty\('--je-raise-sx'.*?setProperty\('--je-raise-sy'/s,
@@ -109,14 +103,16 @@ like($effects, qr/setProperty\('--je-raise-x'.*?setProperty\('--je-raise-y'.*?se
 like($effects, qr/jawnosWindowEffect\(\$\(m\.el\), 'travel'\)/, 'and plays the travel one-shot');
 like($effects, qr/var limit = phone \? 2 : movers\.length;/,
 	'a phone plays only the two cards that really travel, so the raster finishes in time');
-like($index, qr/function windowTiledBump\(win\) \{.*?var before = \[\];.*?windowTiledRect\(this\).*?jawnosWindowPileTravel\(before\)/s,
-	'the pile measures its boxes before the walk and travels after it');
+unlike($index, qr/function windowTiledBump\(win\) \{(?:(?!\n\}).)*?jawnosWindowPileTravel/s,
+	'a tiled press walks the pile without travel');
+like($index, qr/function windowTiledBump\(win\) \{.*?windowTiledStepUp\(slot, stack\)/s,
+	'but still closes the slot and joins the foot');
 like($index, qr/function windowTiledCloseSlot\(win\) \{.*?var before = \[\];.*?windowTiledRect\(this\).*?windowTiledStepUp\(slot, stack\).*?jawnosWindowPileTravel\(before\)/s,
 	'a close measures the pile before it steps up and travels the gap shut');
 like($index, qr/function windowTiledLeave\(win, float\) \{.*?var before = \[\];.*?windowTiledRect\(this\).*?windowTiledStepUp\(slot, stack\).*?jawnosWindowPileTravel\(before\)/s,
 	'a drag out of the pile measures the gap before it steps up and travels it shut');
-like($index, qr/function windowTiledPress\(win\) \{.*?jawnosWindowRaiseMotion\(\$\(win\)\)/s,
-	'a free or pinned window still gets the in-place shuffle');
+unlike($index, qr/jawnosWindowRaiseMotion/,
+	'a free or pinned window raises without an in-place shuffle');
 like($css, qr/\.wind\.jawnos_effect_travel \{[^}]*animation: jawnos_window_travel calc\([^)]*var\(--je-time\)/s,
 	'the pile travel is a level-timed one-shot');
 like($css, qr/\@keyframes jawnos_window_travel \{[\s\S]*?var\(--je-raise-x[\s\S]*?var\(--je-raise-y[\s\S]*?var\(--je-raise-sx/s,
@@ -128,12 +124,11 @@ like($effects, qr/function jawnosWindowEffectStop\(el\)[\s\S]{0,220}removeEventL
 	'and a new motion takes the old landing listener with it');
 like($css, qr/\.wind\.jawnos_effect_travel \{[^}]*box-shadow: 0 6px 16px/,
 	'a moving card rasterizes a lighter shadow, so the walk starts on time');
-like($stack, qr/if \(typeof windowTiledPress === 'function'\) \{ windowTiledPress\(clicked\); return; \}[\s\S]{0,140}jawnosWindowRaiseMotion\(clicked\)/,
-	'a press walks a tiled pile and keeps the shuffle fallback');
-like($stack, qr/jawnosWindowRaiseMotion\(win\)[\s\S]{0,80}topLevelNow\(win\)/,
-	'and a wheel that lifts a back window shuffles it too');
-like($app_back, qr/function pressWindow\(win\) \{[\s\S]{0,160}windowTiledPress\(win\); return;[\s\S]{0,200}jawnosWindowRaiseMotion\(win\)/s,
-	'a title-bar press walks the pile, with the free fallback shuffling');
+unlike($stack, qr/jawnosWindowRaiseMotion/, 'a tap or wheel raises a window without a bounce');
+like($stack, qr/windowStacker\(app, true, false\)/, 'a phone body tap raises without travel');
+like($app_back, qr/windowStacker\(\$\(this\)\.attr\('app'\), false, false\)/,
+	'a phone title-bar tap walks without travel');
+unlike($app_back, qr/jawnosWindowRaiseMotion/, 'a title-bar press does not bounce');
 like($stack, qr/function windowStacker\(app, raise, motion\)/,
 	'the phone walk takes a motion flag');
 like($stack, qr/function windowStacker\(app, raise, motion\) \{.*?var before = \[\];.*?windowTiledRect\(this\).*?jawnosWindowPileTravel\(before\)/s,

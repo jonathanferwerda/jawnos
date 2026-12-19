@@ -5,7 +5,7 @@
      02_fit.js  - minimise/restore/move, draggable, viewport/fit, phone check
      03_stack.js  - stacker, close, z-order, everythingMoves, dimension setter, background, drawer
      04_act.js  - appActSync, the act panel open/close message the beat no longer carries
-     05_effects.js - wobble, stretch, bounce, the raise shuffle and the pile travel, on the Misc Window Effects switch
+     05_effects.js - wobble, stretch, bounce and the pile travel, on the Misc Window Effects switch
      06_emerge.js  - a new window pouring out of the control that opened it
      07_prefetch.js - an idle scan that keeps a picture of an appointment never opened
      08_zoom.js - per-window text zoom (Ctrl+Shift+ +/-), remembered per app
@@ -1950,34 +1950,21 @@ function windowTiledBump(win) {
 		if (windowTiledSlot(this) > slot) { last = false; return false; }
 	});
 	if (last) { windowTiledStackRaise(stack); return true; }
-	// The boxes before the walk, so the windows this press moves can travel from
-	// where they stood to where the pile puts them. These are the pile's own CSS
-	// left/top/width/height, not transformed screen rects, so a motion still
-	// playing cannot skew the start.
-	var before = [];
-	windowTileMembers().each(function() {
-		if (windowTiledStackId(this) !== stack) { return; }
-		before.push({ el: this, box: windowTiledRect(this) });
-	});
 	win.removeAttr('tile');
 	windowTiledStepUp(slot, stack);
 	windowTiledInsertAt(win, windowNextTileSlot(stack), stack);
 	windowTiledStackRaise(stack);
 	if (typeof windowDimensionSetter === 'function' && win.attr('data-tile-kind') !== 'assistant') { windowDimensionSetter(win); }
 	if (typeof windowSaver === 'function') { windowSaver(); }
-	// The pile is already in its new slots; the travel is only a transform, so
-	// the saved geometry and the drop maths never see it.
-	if (typeof jawnosWindowPileTravel === 'function') { jawnosWindowPileTravel(before); }
 	return true;
 }
 
 function windowTiledPress(win) {
 	// A press only raises here; the control's own jiggle is applied by its caller
 	// (windowTiledReserve and 06_emerge's jawnosWindowEmergeRaise). A tiled window
-	// walks its pile and windowTiledBump plays the travel; a free or pinned one
-	// keeps its place and gets the in-place shuffle.
+	// walks its pile; a free or pinned one keeps its place. The raise does not
+	// bounce.
 	if (typeof windowTiledBump === 'function' && windowTiledBump(win)) { return; }
-	if (typeof jawnosWindowRaiseMotion === 'function') { jawnosWindowRaiseMotion($(win)); }
 	topLevelNow($(win));
 }
 

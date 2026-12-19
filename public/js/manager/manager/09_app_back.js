@@ -7,13 +7,10 @@ function openApps() {
 }
 
 // A press on a title bar brings that window forward. On the tile, forward is the
-// foot of the pile, so the tile walks it there and the windows it passes travel
-// from their old slots; a free or pinned window keeps its place and gets the
-// in-place shuffle. windowTiledPress asks for both motions, so a press answered
-// twice still plays one.
+// foot of the pile, so the tile walks it there; a free or pinned window keeps
+// its place. The raise snaps without a bounce.
 function pressWindow(win) {
 	if (typeof windowTiledPress === 'function') { windowTiledPress(win); return; }
-	if (typeof jawnosWindowRaiseMotion === 'function') { jawnosWindowRaiseMotion(win); }
 	topLevelNow(win);
 }
 
@@ -66,12 +63,13 @@ $(document).on('click', '.top_navbar, .neighbour_window, .room_appt', function(e
 
 // A phone's title-bar tap walks the pile. It is taken on touchend, not click,
 // because a window that was just dragged has its click swallowed by jQuery UI's
-// drag state - the touch itself always fires, so the walk hangs off that.
+// drag state - the touch itself always fires, so the walk hangs off that. The
+// walk snaps without travel.
 $(document).on('touchend', '.wind > .top_navbar', function(e) {
 	if (typeof windowPhoneChecker != 'function' || !windowPhoneChecker()) { return; }
 	if ($(e.target).closest('.navbar_buttons, .navbar_quiet, .window_icon_holder').length) { return; }
 	if (typeof windowStacker != 'function') { return; }
-	windowStacker($(this).attr('app'));
+	windowStacker($(this).attr('app'), false, false);
 });
 
 // ---------------------------------------------------------------- app sections

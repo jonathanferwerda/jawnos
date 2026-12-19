@@ -2,12 +2,11 @@
 // and lags like a soft sheet, a half or maximized window stretches into its new
 // size, a minimizing or returning window bounces, a window whose top was snapped
 // up to the clothesline settles down from that edge, a pinned one gives a small
-// kick, a press that brings a back window forward shuffles a free one up out of
-// the pile or walks a tiled or phone pile to its new order, and a close or a drag
-// out of the pile lets the windows behind travel into the gap. Every motion is a
-// transform on .wind (see manager.css), so layout, the saved geometry and the
-// drag maths never see it. One Misc level - off, light, medium or maximum - sets
-// the amplitude of the whole set.
+// kick, and a close or a drag out of the pile lets the windows behind travel
+// into the gap. A press that raises a window to the top does not bounce. Every
+// motion is a transform on .wind (see manager.css), so layout, the saved
+// geometry and the drag maths never see it. One Misc level - off, light, medium
+// or maximum - sets the amplitude of the whole set.
 
 function jawnosWindowEffectsLevel() {
 	var raw = '';
@@ -77,7 +76,7 @@ if (typeof document != 'undefined') {
 // The one-shot classes live in one place so a new effect cannot leave another
 // one behind when it starts. The wobble is not one of these: it writes its own
 // transform while the title bar is held.
-var jawnosWindowEffectClasses = 'jawnos_effect_stretch jawnos_effect_in jawnos_effect_out jawnos_effect_lock jawnos_effect_snap jawnos_effect_jiggle jawnos_effect_shuffle jawnos_effect_travel jawnos_effect_control';
+var jawnosWindowEffectClasses = 'jawnos_effect_stretch jawnos_effect_in jawnos_effect_out jawnos_effect_lock jawnos_effect_snap jawnos_effect_jiggle jawnos_effect_travel jawnos_effect_control';
 
 function jawnosWindowPhysicsCancel(win) {
 	var el = $(win)[0];
@@ -163,24 +162,10 @@ function jawnosWindowEffect(win, name) {
 	el.jawnosEffectTimer = setTimeout(finish, ceiling);
 }
 
-// A press that brings a window forward from behind shuffles it up out of the
-// pile, so the eye can follow which card the press moved. A window already in
-// front is not moved: only a raise that really changes the order earns the
-// motion. A press can be answered twice - the title bar's own handler and the
-// window's - and the first raise makes the second see a front window, so one
-// press still wears one shuffle.
-function jawnosWindowRaiseMotion(win) {
-	win = $(win);
-	if (!win.length || !jawnosWindowEffectsOn()) { return false; }
-	if (typeof windowIsFront == 'function' && windowIsFront(win)) { return false; }
-	jawnosWindowEffect(win, 'shuffle');
-	return true;
-}
-
-// A pile change - a tiled press walking a window to the foot, a close closing
-// the gap, or a phone re-parking its cascade - is already in its new layout when
-// this runs, so a moving window is played from the box it stood in to that new
-// box: the inverse offset as the first frame, then home with the level's timing.
+// A pile change - a close closing the gap, a drag out, or a phone re-parking
+// its cascade - is already in its new layout when this runs, so a moving window
+// is played from the box it stood in to that new box: the inverse offset as the
+// first frame, then home with the level's timing.
 // `before` holds the pile's own CSS boxes, read before the change, so a transform
 // already playing cannot skew the start. Only the transform moves; the saved
 // geometry never sees it, and the travel does not animate opacity (a fade gives

@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-19
 
+- v0.1.6593 - windows: a press raises a window to the top without the bounce
 - v0.1.6592 - network: order peer routes by measured speed; relay through a peer fallback
 - v0.1.6591 - power audit: name flattened Chromium cmdlines from the first token
 - v0.1.6590 - voice/guide: noisy-prefix commands skip gallery/mail lists; bound every reply

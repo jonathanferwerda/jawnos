@@ -461,17 +461,15 @@ $(document).on('click', '.wind', function(e) {
 		}
 		// a press on a window's body lifts it to the top of the pile and restacks,
 		// so a window dragged over the others' bars cannot pin them and swallow
-		// their taps
-		windowStacker(app, true);
+		// their taps; the raise snaps without travel
+		windowStacker(app, true, false);
 		return;
 	}
 	var clicked = $(this);
 	// forward is the foot of the pile, so a press anywhere in a tiled window is
 	// the same walk a press on its title bar makes; the window already at the foot
-	// of the pile does not move. A tiled walk travels from its old slot to the
-	// foot; a free window's shuffle is played by windowTiledPress.
+	// of the pile does not move. The raise snaps without a bounce.
 	if (typeof windowTiledPress === 'function') { windowTiledPress(clicked); return; }
-	if (typeof jawnosWindowRaiseMotion === 'function') { jawnosWindowRaiseMotion(clicked); }
 	topLevelNow(clicked);
 });
 
@@ -486,7 +484,6 @@ $(document).on('wheel', '.wind', function() {
 	if (windowIsFront(win)) { return; }
 	// the tile's depth is its slot order; a wheel does not restack a tiled window
 	if (typeof windowTiledSlot === 'function' && windowTiledSlot(win) >= 0) { return; }
-	if (typeof jawnosWindowRaiseMotion === 'function') { jawnosWindowRaiseMotion(win); }
 	topLevelNow(win);
 });
 
