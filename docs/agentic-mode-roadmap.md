@@ -967,3 +967,16 @@ been exercised. Before this is called done, in the real JawnOS WebUI:
   slot (pings give up quickly). `t/1264` covers the helpers, clamping, unlimited
   defaults and slot release; `t/1364` and `t/100` cover the coding wiring and the
   0-off path; `t/126` covers the Plat and help text.
+
+- 2026-12-19 — Desktop WebUI diagnostics without screenshots. The new
+  `desktop-webui-diagnostics` skill orders the access paths for the running
+  jawnos-desktop (Qt WebEngine) page: `webui` mode `live` (the existing
+  `webuiDiag` snapshot), then a Qt WebEngine DevTools port over CDP via
+  `scripts/desktop_webui_probe.js` (enabled with
+  `QTWEBENGINE_REMOTE_DEBUGGING=<port>` in `~/.config/jawnos/qt.env`;
+  `gpu.prepare_env` copies every key), then `qa/ui/webkit_probe.py`, then the
+  headless Chromium probe, with `screen`/Vision as the last resort. The probe
+  attaches read-only, takes no screenshot unless `--screenshot FILE` is passed,
+  reports the page's structured facts (title/URL/nodes/start menu/Qt engine,
+  console ring, storage, videos) and evaluates `--expr` in the page. Verified
+  end-to-end against a real PySide6 Qt WebEngine page under Xvfb (`t/2062`).

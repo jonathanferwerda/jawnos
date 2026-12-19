@@ -11,3 +11,5 @@ description: Verify JawnOS web UI changes in the real desktop view (Qt WebEngine
   `president` and redirects to `/manager` on `working_port` (`config.json`). curl `-k`.
 - **Alt+Shift+L** (Help → Labels) names every control; a label opens its Help topic while the page
   works underneath. `docs/KEYBOARD-SHORTCUTS.md`.
+- Diagnosing the running desktop page with structured facts (webui live snapshot, Qt WebEngine
+  DevTools port, Qt probe) instead of screenshots: `desktop-webui-diagnostics`.

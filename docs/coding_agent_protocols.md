@@ -73,6 +73,7 @@ agent reads the file. The map stays lean; the skill carries the steps and the de
 - `firmware-ota` — building, bumping and staging firmware/OTA before commit (`docs/AGENTS-firmware.md`).
 - `app-releases` — building and publishing the Android APK store (`docs/AGENTS-app-releases.md`).
 - `web-interface` — UI checks in the real Qt WebEngine, ticket login, labels (`docs/AGENTS-web.md`).
+- `desktop-webui-diagnostics` — structured diagnostics of the running jawnos-desktop page: live snapshot, Qt DevTools port, Qt probe; no screenshots (`docs/AGENTS-web.md`, `scripts/desktop_webui_probe.js`).
 - `phone-reception` — screened calls: setup, limits and code (`docs/reception.md`).
 - `small-steps` — how to execute a multi-step build request: one verified step at a time, keep going.
 - `subagent-brief` — the self-contained brief a subagent needs (paths, constraints, output format).

@@ -36,3 +36,15 @@ Read this when a change is visible in the WebUI.
   signed agent-host rail (`/manager/agent/host/screen`, `/webui`); `terminal` takes `"host"` too
   (`/exec`). Guard still stages a destructive remote command for the person's yes; Sandbox refuses all
   three.
+- **Real desktop page, no screenshot.** For structured facts from the running Qt WebEngine page
+  itself (not a fresh profile, not headless Chromium), Qt exposes DevTools when
+  `QTWEBENGINE_REMOTE_DEBUGGING=<port>` is in the environment; the desktop shell copies every key
+  from `~/.config/jawnos/qt.env` before Qt WebEngine starts (`desktop/jawnos_desktop/gpu.py`), so
+  `QTWEBENGINE_REMOTE_DEBUGGING=9222` there (then restart the desktop app) makes
+  `http://127.0.0.1:9222/json/list` list the live Manager page. `scripts/desktop_webui_probe.js
+  <port>` attaches read-only over CDP and prints the page's title/URL/readyState, node count,
+  start menu, `window.JawnDesktop`/bridge markers, visible text, the page's `webuiDiag` console
+  ring, storage summary and videos (`--expr` for one JS question, `--screenshot FILE` opt-in);
+  no picture is taken unless asked. The `desktop-webui-diagnostics` skill orders the access
+  paths: live snapshot, Qt DevTools port, the Qt probe (`qa/ui/webkit_probe.py`), headless
+  Chromium probe, and `screen` as the last resort.
