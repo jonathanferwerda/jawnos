@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-19
 
+- v0.1.6555 - thejawn: circle capture actions, context-aware tap and shared bubble thread
 - v0.1.6554 - messages: keep the peer agent alive until the picture fetch answers
 - v0.1.6553 - messages: trace peer fetch replies and rejections
 - v0.1.6552 - messages: use Mojo::UserAgent get_p for on-demand media fetches

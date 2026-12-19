@@ -1860,4 +1860,349 @@ sub accessibility_transcript_save {
 	return { ok => 1, %{$res}, package => $package, transcript => $text };
 }
 
+# --- thejawn screen capture save -------------------------------------------
+# Save the masked circle crop as an image appointment. A named app files on
+# that app's folder/appointment after refusing a hidden or private app; an
+# unnamed capture goes to Camera's unclaimed pool with the same seven-day
+# warranty a Camera snap gets, so /manager/unclaimed lists it and the claim box
+# can file it later. ImageMagick normalizes non-PNG pictures to PNG when it is
+# installed; a proper extension/mime is kept when it is not.
+sub thejawn_capture_save {
+	my ($c, $arg) = @_;
+	$arg = {} unless ref $arg eq 'HASH';
+	my $raw_image = (defined $arg->{'image'} && !ref $arg->{'image'}) ? $arg->{'image'} . '' : '';
+	return { ok => 0, error => 'that snapshot was not readable' } unless $raw_image =~ /\S/;
+	my $mime_hint = '';
+	if ($raw_image =~ s{^data:(image/[A-Za-z0-9.+-]+);base64,}{}i) {
+		$mime_hint = lc $1;
+	}
+	$raw_image =~ s/\s+//g;
+	require MIME::Base64;
+	my $bytes = eval { MIME::Base64::decode_base64($raw_image) };
+	return { ok => 0, error => 'that snapshot was not readable' }
+		unless defined $bytes && length($bytes) >= 100;
+	return { ok => 0, error => 'that snapshot is too large' } if length($bytes) > 8 * 1024 * 1024;
+	if (length $mime_hint && $mime_hint !~ /^image\/(?:png|jpe?g|webp|gif)$/) {
+		return { ok => 0, error => 'that snapshot was not readable' };
+	}
+	my $fmt = '';
+	if ($bytes =~ /^\x89PNG\r\n\x1a\n/s) { $fmt = 'png'; }
+	elsif ($bytes =~ /^\xFF\xD8\xFF/s) { $fmt = 'jpeg'; }
+	elsif ($bytes =~ /^GIF8[79]a/s) { $fmt = 'gif'; }
+	elsif ($bytes =~ /^RIFF.{4}WEBP/s) { $fmt = 'webp'; }
+	return { ok => 0, error => 'that snapshot was not readable' } unless length $fmt;
+
+	my $raw_app = (defined $arg->{'app'} && !ref $arg->{'app'}) ? $arg->{'app'} . '' : '';
+	$raw_app =~ s/^\s+|\s+$//g;
+	my $unnamed = length($raw_app) ? 0 : 1;
+	my $app;
+	if ($unnamed) {
+		$app = 'camera';
+	}
+	else {
+		$app = &subs::unformat_name($raw_app);
+		return { ok => 0, error => &subs::ui('That app is not available.') } unless length $app;
+		if (&subs::app_hidden_now($app) || &subs::app_private_now($app)) {
+			return { ok => 0, error => &subs::ui('That app is not available.') };
+		}
+	}
+
+	my $out_bytes = $bytes;
+	my $out_ext = $fmt eq 'jpeg' ? 'jpg' : $fmt;
+	# Only non-PNG pictures need normalizing; PNG is already the house form.
+	if ($fmt ne 'png') {
+		my $conv = '';
+		my $found = `command -v magick 2>/dev/null`;
+		$conv = 'magick' if defined $found && $found =~ /\S/;
+		unless (length $conv) {
+			my $found2 = `command -v convert 2>/dev/null`;
+			$conv = 'convert' if defined $found2 && $found2 =~ /\S/;
+		}
+		if (length $conv) {
+			my $dir = tempdir('jawnos-capture-XXXXXX', TMPDIR => 1, CLEANUP => 1);
+			if ($dir && -d $dir) {
+				my $src = "$dir/in.$out_ext";
+				my $png = "$dir/out.png";
+				if (open(my $fh, '>:raw', $src)) {
+					print $fh $bytes;
+					close $fh;
+					my $run = eval {
+						&subs::subprocessor_command([ $conv, $src, $png ], {
+							name => 'capture normalize', stdout => 'capture', stderr => 'stdout', warranty => '20s',
+						});
+					};
+					unless (-s $png || defined $run) { eval { system($conv, $src, $png) }; }
+					if (-s $png && open(my $pfh, '<:raw', $png)) {
+						local $/;
+						my $png_bytes = <$pfh> // '';
+						close $pfh;
+						if (length $png_bytes) {
+							$out_bytes = $png_bytes;
+							$out_ext = 'png';
+						}
+					}
+				}
+			}
+		}
+	}
+
+	my $device = &subs::device_setter();
+	my $folder = &subs::setting_grabber({ app => 'misc', setting => 'photo_location', device => $device });
+	$folder = 'Pictures' unless defined $folder && !ref $folder && length $folder;
+	my $dir = &subs::home($folder) . '/' . &subs::path_name($app);
+	eval { require File::Path; File::Path::make_path($dir) } unless -d $dir;
+	return { ok => 0, error => &subs::ui('The capture could not be saved.') } unless -d $dir;
+	my $app_path = &subs::path_name($app);
+	my $timestamp = &subs::rightNow();
+	my $base = $dir . '/' . $app_path . '_' . $timestamp;
+	my $filename = $base . '.' . $out_ext;
+	my $suffix = 1;
+	while (-e $filename && $suffix < 1000) {
+		$filename = $base . '_' . $suffix . '.' . $out_ext;
+		$suffix++;
+	}
+	my $out_fh;
+	if (!open($out_fh, '>:raw', $filename)) {
+		return { ok => 0, error => &subs::ui('The capture could not be saved.') };
+	}
+	print $out_fh $out_bytes;
+	close $out_fh;
+	unless (-s $filename) {
+		unlink $filename;
+		return { ok => 0, error => &subs::ui('The capture could not be saved.') };
+	}
+
+	my $server_time = &subs::rightNow();
+	my $uuid = &subs::random_string_creator(20);
+	my $file_uuid = &subs::random_string_creator(9);
+	my $file_row = {
+		server_time => $server_time,
+		f           => $filename,
+		uuid        => $file_uuid,
+		type        => 'image',
+	};
+	my $write = {
+		app         => $app,
+		type        => 'image',
+		timestamp   => $timestamp,
+		server_time => $server_time,
+		uuid        => $uuid,
+		duration    => '1',
+		file        => encode_json([ $file_row ]),
+	};
+	if ($unnamed) {
+		$write->{'source'} = 'unclaimed';
+		$write->{'warranty'} = &subs::rightNow() + (7 * 24 * 60 * 60 * 1000);
+	}
+	my $written = eval { &Manager::appointment_writer($c, $write); 1 };
+	unless ($written) {
+		unlink $filename;
+		return { ok => 0, error => &subs::ui('The capture could not be saved.') };
+	}
+	eval {
+		&subs::file_encrypter({
+			app       => $app,
+			timestamp => $timestamp,
+			suds      => &subs::session_suds($c),
+		});
+	};
+	return {
+		ok                 => 1,
+		app                => $app,
+		app_name           => &subs::format_name($app),
+		uuid               => $uuid,
+		appointment_uuid   => $uuid,
+		file               => $filename,
+		unclaimed          => $unnamed ? 1 : 0,
+	};
+}
+
+# Build the context-aware tap card for the companion: label, detail and up to
+# four action chips from the tracked accessibility app, website, and selection
+# providers. Private/hidden apps and accounts are never offered, and the
+# selection words are never echoed in label or detail.
+sub thejawn_context_for {
+	my ($ctx) = @_;
+	$ctx = {} unless ref $ctx eq 'HASH';
+	my $clean = sub {
+		my ($v, $max) = @_;
+		return '' unless defined $v && !ref $v;
+		my $s = "$v";
+		$s =~ s/\r\n?/\n/g;
+		$s =~ s/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]//g;
+		$s =~ s/^\s+|\s+$//g;
+		$s = substr($s, 0, $max) if defined $max && $max > 0 && length($s) > $max;
+		return $s;
+	};
+	my $ctx_package = $clean->($ctx->{'package'}, 200);
+	my $ctx_label = $clean->($ctx->{'label'}, 200);
+	my $ctx_app = $clean->($ctx->{'app'}, 200);
+	my $ctx_title = $clean->($ctx->{'title'}, 300);
+	my $ctx_view = $clean->($ctx->{'view'}, 200);
+	my $ctx_url = $clean->($ctx->{'url'}, 2000);
+	my $ctx_selection = $clean->($ctx->{'selection'}, 8000);
+	my $ctx_text = $clean->($ctx->{'text'}, 8000);
+
+	my $cfg = eval { &subs::accessibility_for(&subs::signatorial_designer()) } || {};
+	my @apps = grep { ref $_ eq 'HASH' && length($_->{'package'} || '') }
+		@{ ref $cfg->{'apps'} eq 'ARRAY' ? $cfg->{'apps'} : [] };
+	my $match_entry = sub {
+		my ($pkg, $label, $app) = @_;
+		my $lp = lc($pkg // '');
+		my $ll = lc($label // '');
+		my $la = lc($app // '');
+		my $la_slug = length $la ? lc(&subs::unformat_name($la)) : '';
+		foreach my $e ( @apps ) {
+			my $ep = lc($e->{'package'} || '');
+			my $el = lc(&subs::unformat_name($e->{'label'} || ''));
+			return $e if length($lp) && $ep eq $lp;
+			return $e if length($ll) && lc($e->{'label'} || '') eq $ll;
+			return $e if length($la) && ($ep eq $la || (length($el) && ($el eq $la || $el eq $la_slug)));
+		}
+		return undef;
+	};
+	my $entry = $match_entry->($ctx_package, $ctx_label, $ctx_app);
+	# With no package or label in hand, the newest accessibility snapshot can
+	# name the app. Best effort and short: a context tap must stay instant.
+	if (!$entry && !length($ctx_package) && !length($ctx_label) && @apps
+		&& lc($ctx_app) ne 'web' && !length($ctx_url)) {
+		my $latest = eval {
+			&subs::accessibility_bridge_call('accessibility.snapshots', { limit => 1 }, 1)
+		};
+		my $snap_pkg = '';
+		if (ref $latest eq 'HASH' && $latest->{'ok'} && ref $latest->{'result'} eq 'HASH') {
+			my $snaps = $latest->{'result'}->{'snapshots'};
+			if (ref $snaps eq 'ARRAY' && @{$snaps} && ref $snaps->[-1] eq 'HASH') {
+				$snap_pkg = $snaps->[-1]->{'package'} || '';
+			}
+			elsif (ref $latest->{'result'}->{'snapshot'} eq 'HASH') {
+				$snap_pkg = $latest->{'result'}->{'snapshot'}->{'package'} || '';
+			}
+		}
+		$snap_pkg = $clean->($snap_pkg, 200);
+		if (length $snap_pkg) {
+			$entry = $match_entry->($snap_pkg, '', '');
+			$ctx_package = $snap_pkg unless length $ctx_package;
+		}
+	}
+	if ($entry) {
+		my $entry_label = $clean->($entry->{'label'}, 200);
+		$entry_label = $clean->($entry->{'package'}, 200) unless length $entry_label;
+		my $entry_pkg = $clean->($entry->{'package'}, 200);
+		my $entry_slug = lc(&subs::unformat_name($entry_label));
+		my $private = 0;
+		$private = 1 if length($entry_pkg) && (&subs::app_hidden_now($entry_pkg) || &subs::app_private_now($entry_pkg));
+		$private = 1 if length($entry_slug) && (&subs::app_hidden_now($entry_slug) || &subs::app_private_now($entry_slug));
+		if ($private) {
+			$entry = undef;
+			$ctx_package = '';
+			$ctx_label = '';
+			$ctx_app = '';
+		}
+	}
+
+	my (@actions, $label, $detail);
+	my $out_app = $ctx_app;
+	my $out_package = $ctx_package;
+	my $mode = '';
+	my $app_slug = '';
+	if ($entry) {
+		my $entry_label = $clean->($entry->{'label'}, 200);
+		$entry_label = $clean->($entry->{'package'}, 200) unless length $entry_label;
+		my $entry_pkg = $clean->($entry->{'package'}, 200);
+		$mode = lc($entry->{'mode'} || 'ledger');
+		$mode = 'ledger' unless $mode =~ /^(?:ledger|transcript|selection|probe)$/;
+		$app_slug = lc(&subs::unformat_name($entry_label));
+		if (length($app_slug) && (&subs::app_hidden_now($app_slug) || &subs::app_private_now($app_slug))) {
+			$app_slug = '';
+		}
+		$out_package = $entry_pkg if length $entry_pkg;
+		if (!length $out_app || lc($out_app) eq lc($entry_label) || lc($out_app) eq lc($entry_pkg)) {
+			$out_app = $app_slug if length $app_slug;
+		}
+		if ($mode eq 'ledger') {
+			my $account = $clean->(eval { &subs::accessibility_account_for($entry) }, 200);
+			if (length($account) && (&subs::app_hidden_now($account) || &subs::app_private_now($account))) {
+				$account = '';
+			}
+			$label = $entry_label;
+			$label .= ' · ' . $account if length $account;
+			my $act_label = &subs::ui('Reconcile');
+			$act_label .= ' · ' . $account if length $account;
+			push @actions, {
+				id      => 'reconcile',
+				label   => $act_label,
+				op      => 'reconcile',
+				package => $entry_pkg,
+				account => $account,
+				app     => $app_slug,
+			};
+			$detail = &subs::ui('Tracked ledger app');
+		}
+		elsif ($mode eq 'transcript') {
+			$label = $entry_label;
+			push @actions, {
+				id      => 'save_conversation',
+				label   => &subs::ui('Save this conversation'),
+				op      => 'save_transcript',
+				package => $entry_pkg,
+				app     => $app_slug,
+			};
+			$detail = &subs::ui('Tracked conversation');
+		}
+		elsif ($mode eq 'selection') {
+			$label = $entry_label;
+			$detail = &subs::ui('Tracked selection app');
+		}
+		else {
+			$label = $entry_label;
+		}
+	}
+
+	if (lc($ctx_app) eq 'web' || length $ctx_url) {
+		my $web_label = length $ctx_title ? $ctx_title : $ctx_url;
+		$label = $web_label if !length $label && length $web_label;
+		$out_app = 'web' unless length $out_app;
+		push @actions,
+			{ id => 'web_measure', label => &subs::ui('Use data as a measure…'), op => 'web_measure', url => $ctx_url },
+			{ id => 'web_save', label => &subs::ui('Save this data…'), op => 'web_save', url => $ctx_url };
+		$detail = $ctx_url if !length $detail && length $ctx_url;
+	}
+
+	my $selection_text = $ctx_selection;
+	if (!length $selection_text && $entry && $mode eq 'selection') { $selection_text = $ctx_text; }
+	if (length $selection_text) {
+		my $sel = substr($selection_text, 0, 8000);
+		my @sel_actions = (
+			{ id => 'save_selection', label => &subs::ui('Save selection…'), op => 'save_selection', text => $sel },
+			{ id => 'translate_selection', label => &subs::ui('Translate'), op => 'translate_selection', text => $sel },
+			{ id => 'read_selection', label => &subs::ui('Read aloud'), op => 'read_selection', text => $sel },
+		);
+		foreach my $act ( @sel_actions ) {
+			$act->{'package'} = $out_package if length $out_package;
+			$act->{'app'} = $out_app if length $out_app;
+		}
+		push @actions, @sel_actions;
+	}
+	@actions = @actions[0 .. 3] if scalar @actions > 4;
+
+	if (!length $label) {
+		$label = $ctx_label if length $ctx_label;
+		$label = $ctx_title if !length $label && length $ctx_title;
+		$label = $ctx_app if !length $label && length $ctx_app;
+	}
+	if (!length $detail) {
+		$detail = $ctx_title if length($ctx_title) && $ctx_title ne $label;
+		$detail = $ctx_view if !length $detail && length $ctx_view;
+	}
+	return {
+		ok      => 1,
+		label   => $label,
+		detail  => $detail,
+		app     => $out_app,
+		package => $out_package,
+		actions => \@actions,
+	};
+}
+
 1;

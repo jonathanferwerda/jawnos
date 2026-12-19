@@ -1830,6 +1830,7 @@ function thejawnCompanionCircleLook(el, state) {
 		return Math.max(0, Math.min(1, n));
 	};
 	var data = {
+		op: 'capture',
 		x: frac(box.left - view.left, view.w), y: frac(box.top - view.top, view.h),
 		w: frac(box.w, view.w), h: frac(box.h, view.h),
 		shape: state.shape || thejawnCompanionShapeClassify(state.points) || 'circle'
@@ -1862,17 +1863,50 @@ function thejawnCompanionCircleLook(el, state) {
 		setTimeout(repaint, 800);
 		setTimeout(repaint, 2500);
 	};
-	if (typeof thejawnBubbleShowLocal == 'function') { thejawnBubbleShowLocal(jawnosT('Looking…'), false); }
+	/* Capture only: no model call. The masked crop and its text stay in
+	   memory until the person chooses Read, Copy, Screenshot, Translate or
+	   Detect in the bubble. A capture is not a conversation turn and never
+	   touches the bubble thread or localStorage. */
+	thejawnBubbleCapture = null;
+	thejawnBubbleLoading = true;
+	thejawnBubbleOrigin = 'circle';
+	var looking = (typeof thejawnBubbleT == 'function') ? thejawnBubbleT('Looking…') : 'Looking…';
+	if (typeof thejawnBubbleShowLocal == 'function') { thejawnBubbleShowLocal(looking, false, true, true); }
 	$.ajax({
 		url: '/manager/sound/wake/look', type: 'POST', dataType: 'json', data: data,
 		success: function (r) {
 			repaintSoon();
-			var text = (r && r.ok && r.text) ? r.text : ((r && r.error) || jawnosT('I could not look at that just now.'));
-			if (typeof thejawnBubbleShowLocal == 'function') { thejawnBubbleShowLocal(text, false); }
+			thejawnBubbleLoading = false;
+			if (!r || !r.ok) {
+				thejawnBubbleCapture = null;
+				thejawnBubbleOrigin = '';
+				var err = (r && r.error) || ((typeof thejawnBubbleT == 'function') ? thejawnBubbleT('I could not look at that just now.') : 'I could not look at that just now.');
+				if (typeof thejawnBubbleShowLocal == 'function') { thejawnBubbleShowLocal(err, false); }
+				return;
+			}
+			var kind = (r.kind === 'text') ? 'text' : ((r.kind === 'image' || (r.image && r.image.data)) ? 'image' : 'text');
+			var capture = {
+				kind: kind,
+				text: String(r.text || ''),
+				image: (kind === 'image' && r.image) ? r.image : null,
+				shape: r.shape || data.shape || 'circle',
+				origin: 'circle',
+				speak: r.speak
+			};
+			thejawnBubbleCapture = capture;
+			thejawnBubbleOrigin = 'circle';
+			if (typeof thejawnBubbleShowCapture == 'function') { thejawnBubbleShowCapture(capture); }
+			else if (typeof thejawnBubbleShowLocal == 'function') {
+				thejawnBubbleShowLocal((typeof thejawnBubbleT == 'function') ? thejawnBubbleT('Captured') : 'Captured', false, true, true);
+			}
 		},
 		error: function () {
 			repaintSoon();
-			if (typeof thejawnBubbleShowLocal == 'function') { thejawnBubbleShowLocal(jawnosT('I could not look at that just now.'), false); }
+			thejawnBubbleLoading = false;
+			thejawnBubbleCapture = null;
+			thejawnBubbleOrigin = '';
+			var err = (typeof thejawnBubbleT == 'function') ? thejawnBubbleT('I could not look at that just now.') : 'I could not look at that just now.';
+			if (typeof thejawnBubbleShowLocal == 'function') { thejawnBubbleShowLocal(err, false); }
 		}
 	});
 	return true;
@@ -2079,6 +2113,693 @@ function thejawnBubbleGrowInput(input) {
 	var before = box.outerHeight();
 	assistantGrowInput(box);
 	if (box.outerHeight() !== before) { thejawnBubblePlace(thejawnCompanionEl()); }
+}
+
+/* --- circle capture, context-aware tap and the shared thread ---------------
+   A circle is captured first and kept in memory; the bubble offers Read,
+   Copy, Screenshot, Translate and Detect without calling a model on capture.
+   A tap asks the server what the front window is and offers its actions.
+   Neither a circle nor an unsolicited line is a conversation turn. */
+var thejawnBubbleCapture = null;
+var thejawnBubbleLoading = false;
+var thejawnBubbleOrigin = '';
+var thejawnBubbleContext = null;
+var thejawnBubbleContextSent = null;
+var thejawnBubbleContextSeq = 0;
+var thejawnBubbleThreadSeq = 0;
+var thejawnBubbleSuggestTimer = null;
+var thejawnBubbleSuggestSeq = 0;
+
+function thejawnBubbleT(text) {
+	return (typeof jawnosT === 'function') ? jawnosT(String(text || '')) : String(text || '');
+}
+
+function thejawnBubbleCaptureActive() {
+	return thejawnBubbleOrigin === 'circle' && (!!thejawnBubbleCapture || thejawnBubbleLoading);
+}
+
+function thejawnBubbleStatus(text) {
+	var bubble = thejawnBubbleEl();
+	if (!bubble.length) { return; }
+	bubble.find('.thejawn_bubble_status').text(String(text || ''));
+}
+
+/* Put the bubble back into its ordinary chat shape: no capture, context or
+   screenshot chooser rows. The capture state in memory is the caller's. */
+function thejawnBubbleResetPanels(bubble) {
+	bubble = bubble || thejawnBubbleEl();
+	if (!bubble.length) { return; }
+	thejawnBubbleContext = null;
+	thejawnBubbleContextSent = null;
+	thejawnBubbleContextSeq++;
+	bubble.removeAttr('data-mode');
+	bubble.find('.thejawn_bubble_capture, .thejawn_bubble_context, .thejawn_bubble_screenshot, .thejawn_screenshot_suggestions')
+		.attr('hidden', 'hidden');
+	bubble.find('.thejawn_bubble_row, .thejawn_bubble_actions').removeAttr('hidden');
+	bubble.find('.thejawn_bubble_context_label, .thejawn_bubble_context_detail, .thejawn_bubble_context_actions, .thejawn_screenshot_suggestions').empty();
+	bubble.find('.thejawn_bubble_status').text('');
+}
+
+/* The house voice, the same path the bubble and associate use. */
+function thejawnBubbleSpeak(text, kind) {
+	text = $.trim(String(text == null ? '' : text));
+	if (!text) { return; }
+	kind = String(kind || 'answer');
+	if (typeof assistantSpeak === 'function') { assistantSpeak(text, kind); return; }
+	$.post('/manager/assistant/say', { text: text.slice(0, 800), kind: kind });
+}
+
+/* The capture request body for detect/read/translate: text when there is text,
+   otherwise the captured image (already a data URI or raw base64). Pure so a
+   test can drive it. */
+function thejawnBubbleCapturePayload(op) {
+	var capture = thejawnBubbleCapture || {};
+	var data = { op: String(op || '') };
+	if (capture.shape) { data.shape = String(capture.shape); }
+	if (capture.kind === 'text' && capture.text) {
+		data.text = String(capture.text);
+	}
+	else if (capture.image && capture.image.data) {
+		var mime = String(capture.image.mime || 'image/png');
+		data.image = 'data:' + mime + ';base64,' + String(capture.image.data);
+	}
+	return data;
+}
+
+function thejawnBubbleShowCapture(capture, statusText) {
+	capture = capture || thejawnBubbleCapture;
+	if (!capture) { return false; }
+	var el = thejawnBubbleEl();
+	if (!el.length) { return false; }
+	thejawnBubbleOrigin = 'circle';
+	thejawnBubbleLoading = false;
+	thejawnBubbleShownId = '';
+	thejawnBubbleHiddenId = '';
+	thejawnBubbleChatClear(el);
+	thejawnBubbleResetPanels(el);
+	el.attr('data-mode', 'capture');
+	el.find('.thejawn_bubble_capture').removeAttr('hidden');
+	el.find('.thejawn_bubble_row, .thejawn_bubble_actions').attr('hidden', 'hidden');
+	el.attr('data-kind', 'capture');
+	el.attr('data-bubble-id', '');
+	el.attr('data-character', '');
+	el.find('.thejawn_bubble_more, .thejawn_bubble_less, .thejawn_bubble_up, .thejawn_bubble_down').css('display', 'none');
+	var preview = statusText || thejawnBubbleT('Captured');
+	if (!statusText && capture.kind === 'text' && capture.text) {
+		var words = String(capture.text).replace(/\s+/g, ' ').replace(/^\s+|\s+$/g, '');
+		if (words.length > 160) { words = words.slice(0, 160) + '…'; }
+		if (words) { preview = thejawnBubbleT('Captured') + ': ' + words; }
+	}
+	el.find('.thejawn_bubble_text').text(preview);
+	el.removeAttr('hidden');
+	thejawnBubbleGrowInput(el.find('.thejawn_bubble_input').first());
+	thejawnBubblePlace(thejawnCompanionEl());
+	thejawnCompanionRefreshAttentive();
+	thejawnBubbleIdleClear();
+	return true;
+}
+
+function thejawnBubbleCopied(ok) {
+	thejawnBubbleStatus(thejawnBubbleT(ok ? 'Copied.' : 'I could not copy that.'));
+}
+
+function thejawnBubbleExecCopy(text) {
+	try {
+		if (typeof document == 'undefined' || !document.body || !document.execCommand) { return false; }
+		var ta = document.createElement('textarea');
+		ta.value = String(text || '');
+		ta.setAttribute('readonly', '');
+		ta.style.position = 'fixed';
+		ta.style.left = '-9999px';
+		ta.style.top = '0';
+		document.body.appendChild(ta);
+		ta.select();
+		var ok = false;
+		try { ok = document.execCommand('copy'); } catch (e) { ok = false; }
+		document.body.removeChild(ta);
+		return !!ok;
+	} catch (e) { return false; }
+}
+
+function thejawnBubbleCopyText(text) {
+	text = String(text == null ? '' : text);
+	if (!text) { return; }
+	var clip = (typeof navigator != 'undefined' && navigator.clipboard && navigator.clipboard.writeText) ? navigator.clipboard : null;
+	if (clip) {
+		try {
+			var p = clip.writeText(text);
+			if (p && typeof p.then === 'function') {
+				p.then(function () { thejawnBubbleCopied(true); }, function () {
+					if (thejawnBubbleExecCopy(text)) { thejawnBubbleCopied(true); }
+					else { thejawnBubbleCopied(false); }
+				});
+			}
+			else { thejawnBubbleCopied(true); }
+			return;
+		} catch (e) { /* fall through to execCommand */ }
+	}
+	if (thejawnBubbleExecCopy(text)) { thejawnBubbleCopied(true); }
+	else { thejawnBubbleCopied(false); }
+}
+
+function thejawnBubbleCopyImage(image) {
+	if (!image || !image.data) { return; }
+	var mime = String(image.mime || 'image/png');
+	var data = String(image.data);
+	var finish = function (blob) {
+		if (!blob) { thejawnBubbleCopied(false); return; }
+		try {
+			if (typeof ClipboardItem == 'undefined' || typeof navigator == 'undefined'
+				|| !navigator.clipboard || !navigator.clipboard.write) {
+				thejawnBubbleCopied(false);
+				return;
+			}
+			var item = new ClipboardItem({ 'image/png': blob });
+			var p = navigator.clipboard.write([item]);
+			if (p && typeof p.then === 'function') {
+				p.then(function () { thejawnBubbleCopied(true); }, function () { thejawnBubbleCopied(false); });
+			}
+			else { thejawnBubbleCopied(true); }
+		} catch (e) { thejawnBubbleCopied(false); }
+	};
+	try {
+		var img = new Image();
+		img.onload = function () {
+			try {
+				var canvas = document.createElement('canvas');
+				var w = img.naturalWidth || img.width || image.width || 1;
+				var h = img.naturalHeight || img.height || image.height || 1;
+				canvas.width = w;
+				canvas.height = h;
+				var ctx = canvas.getContext('2d');
+				if (!ctx) { finish(null); return; }
+				ctx.drawImage(img, 0, 0, w, h);
+				if (canvas.toBlob) { canvas.toBlob(finish, 'image/png'); }
+				else { finish(null); }
+			} catch (e) { finish(null); }
+		};
+		img.onerror = function () { finish(null); };
+		img.src = 'data:' + mime + ';base64,' + data;
+	} catch (e) { finish(null); }
+}
+
+function thejawnBubbleCopyCapture(capture) {
+	capture = capture || thejawnBubbleCapture;
+	if (!capture) { return; }
+	if (capture.kind === 'text') {
+		if (capture.text) { thejawnBubbleCopyText(capture.text); }
+		return;
+	}
+	if (capture.image && capture.image.data) { thejawnBubbleCopyImage(capture.image); return; }
+	if (capture.text) { thejawnBubbleCopyText(capture.text); }
+}
+
+function thejawnBubbleScreenshotShow(capture) {
+	capture = capture || thejawnBubbleCapture;
+	if (!capture) { return; }
+	if (!capture.image || !capture.image.data) {
+		thejawnBubbleStatus(thejawnBubbleT('No picture to save.'));
+		return;
+	}
+	var el = thejawnBubbleEl();
+	if (!el.length) { return; }
+	var row = el.find('.thejawn_bubble_screenshot').first();
+	if (!row.length) { return; }
+	row.find('.thejawn_screenshot_suggestions').attr('hidden', 'hidden').empty();
+	row.find('.thejawn_screenshot_app').val('').removeAttr('data-app');
+	row.removeAttr('hidden');
+	thejawnBubbleStatus('');
+	row.find('.thejawn_screenshot_app').first().focus();
+}
+
+function thejawnBubbleSuggestFetch(q) {
+	var el = thejawnBubbleEl();
+	if (!el.length) { return; }
+	var box = el.find('.thejawn_screenshot_suggestions').first();
+	if (!box.length) { return; }
+	var seq = ++thejawnBubbleSuggestSeq;
+	$.ajax({
+		url: '/manager/thejawn/apps/suggest', type: 'GET', dataType: 'json',
+		data: { q: String(q || ''), limit: 6 },
+		success: function (r) {
+			if (seq !== thejawnBubbleSuggestSeq) { return; }
+			var apps = (r && r.ok && r.apps && Object.prototype.toString.call(r.apps) === '[object Array]') ? r.apps : [];
+			thejawnBubbleSuggestRender(box, apps);
+		}
+	});
+}
+
+function thejawnBubbleSuggestRender(box, apps) {
+	if (!box || !box.length) { return; }
+	box.empty();
+	if (!apps || !apps.length) { box.attr('hidden', 'hidden'); return; }
+	for (var i = 0; i < apps.length; i++) {
+		var row = apps[i] || {};
+		var app = String(row.app || '');
+		if (!app) { continue; }
+		var title = String(row.title || app);
+		var btn = $('<button type="button" class="thejawn_screenshot_suggestion"></button>')
+			.attr('data-app', app).attr('data-title', title)
+			.attr('aria-label', title).attr('hint', title).text(title);
+		box.append(btn);
+	}
+	if (box.children().length) { box.removeAttr('hidden'); }
+	else { box.attr('hidden', 'hidden'); }
+}
+
+function thejawnBubbleScreenshotSave() {
+	var el = thejawnBubbleEl();
+	var capture = thejawnBubbleCapture;
+	if (!el.length || !capture) { return; }
+	if (!capture.image || !capture.image.data) {
+		thejawnBubbleStatus(thejawnBubbleT('No picture to save.'));
+		return;
+	}
+	var row = el.find('.thejawn_bubble_screenshot').first();
+	var input = row.find('.thejawn_screenshot_app').first();
+	var chosen = String(input.attr('data-app') || '');
+	var typed = $.trim(String(input.val() || ''));
+	var app = chosen || typed;
+	var data = {
+		image: 'data:' + String(capture.image.mime || 'image/png') + ';base64,' + String(capture.image.data),
+		shape: capture.shape || 'circle'
+	};
+	if (app) { data.app = app; }
+	var btn = row.find('.thejawn_screenshot_save').first();
+	btn.prop('disabled', true);
+	thejawnBubbleStatus(thejawnBubbleT('Saving…'));
+	$.ajax({
+		url: '/manager/thejawn/capture/save', type: 'POST', dataType: 'json', data: data,
+		success: function (r) {
+			btn.prop('disabled', false);
+			if (!r || !r.ok) {
+				thejawnBubbleStatus((r && r.error) || thejawnBubbleT('I could not save that.'));
+				return;
+			}
+			row.attr('hidden', 'hidden');
+			row.find('.thejawn_screenshot_suggestions').attr('hidden', 'hidden').empty();
+			var name = String(r.app_name || r.app || '');
+			if (!name || r.unclaimed || name.toLowerCase() === 'camera') { name = thejawnBubbleT('Camera'); }
+			thejawnBubbleStatus(thejawnBubbleT('Saved to') + ' ' + name);
+		},
+		error: function () {
+			btn.prop('disabled', false);
+			thejawnBubbleStatus(thejawnBubbleT('I could not save that.'));
+		}
+	});
+}
+
+function thejawnBubbleCaptureAction(op) {
+	var capture = thejawnBubbleCapture;
+	if (!capture) { return; }
+	op = String(op || '');
+	if (op === 'copy') { thejawnBubbleCopyCapture(capture); return; }
+	if (op === 'screenshot') { thejawnBubbleScreenshotShow(capture); return; }
+	if (op !== 'detect' && op !== 'read' && op !== 'translate') { return; }
+	var data = thejawnBubbleCapturePayload(op);
+	if (!data.text && !data.image) {
+		thejawnBubbleStatus(thejawnBubbleT('Nothing to look at.'));
+		return;
+	}
+	thejawnBubbleStatus(thejawnBubbleT('Working…'));
+	$.ajax({
+		url: '/manager/sound/wake/look', type: 'POST', dataType: 'json', data: data,
+		success: function (r) {
+			if (thejawnBubbleCapture !== capture) { return; }
+			if (!r || !r.ok) {
+				thejawnBubbleStatus((r && r.error) || thejawnBubbleT('I could not look at that just now.'));
+				return;
+			}
+			var out = (op === 'translate') ? String(r.translation || r.text || '') : String(r.text || '');
+			if (!out) { thejawnBubbleStatus(thejawnBubbleT('Nothing came back.')); return; }
+			thejawnBubbleStatus('');
+			var el = thejawnBubbleEl();
+			el.find('.thejawn_bubble_text').text(out);
+			thejawnBubblePlace(thejawnCompanionEl());
+			if (op === 'read' && r.speak) { thejawnBubbleSpeak(out, 'answer'); }
+		},
+		error: function () {
+			if (thejawnBubbleCapture === capture) {
+				thejawnBubbleStatus(thejawnBubbleT('I could not look at that just now.'));
+			}
+		}
+	});
+}
+
+/* The front web window, when one is open: its title and iframe address ride
+   the context so the server can offer the website actions. */
+function thejawnBubbleWebUrl() {
+	var url = '';
+	try {
+		var wt = $('#web_title').first();
+		if (wt.length) { url = $.trim(String(wt.val() || wt.text() || '')); }
+		if (!url && typeof document !== 'undefined' && document.querySelector) {
+			var ifr = document.querySelector('.web_browser_iframe');
+			if (ifr && ifr.src) { url = String(ifr.src); }
+		}
+		if (!url && typeof document !== 'undefined' && document.querySelector) {
+			var b = document.querySelector('[id^="browser_"]');
+			if (b && b.src) { url = String(b.src); }
+		}
+		if (!url) {
+			var web = $('.web_browser_iframe').first();
+			if (web.length && web.attr('src')) { url = String(web.attr('src')); }
+		}
+	} catch (e) { url = ''; }
+	return url;
+}
+
+/* Text selected inside the front web window: the site is served from the
+   same origin through /manager/browser, so its iframe selection can be read
+   here when the person picked words on the page. Falls back to this page's
+   own selection. */
+function thejawnBubbleWebSelection() {
+	var out = '';
+	try {
+		var frames = document.querySelectorAll('.web_browser_iframe, [id^="browser_"]');
+		for (var i = 0; i < frames.length && !out; i++) {
+			try {
+				var win = frames[i].contentWindow;
+				if (win && win.getSelection) { out = String(win.getSelection().toString() || ''); }
+			} catch (e) { /* cross-origin or detached frame */ }
+		}
+	} catch (e) { out = ''; }
+	if (!out) {
+		try { out = (typeof window !== 'undefined' && window.getSelection) ? String(window.getSelection().toString() || '') : ''; } catch (e) { out = ''; }
+	}
+	return $.trim(out);
+}
+
+function thejawnBubbleContextNow() {
+	var ctx = {};
+	try { if (typeof helpContextNow === 'function') { ctx = helpContextNow() || {}; } } catch (e) { ctx = {}; }
+	try { ctx = $.extend({}, ctx); } catch (e) { ctx = (ctx && typeof ctx === 'object') ? ctx : {}; }
+	var url = thejawnBubbleWebUrl();
+	if (url) {
+		ctx.url = url;
+		if (!ctx.app) { ctx.app = 'web'; }
+	}
+	var site = $('#website_title').first();
+	if (site.length) {
+		var site_title = $.trim(String(site.text() || ''));
+		if (site_title && (!ctx.title || String(ctx.app || '') === 'web')) { ctx.title = site_title; }
+	}
+	var selection = thejawnBubbleWebSelection();
+	if (selection.length > 1000) { selection = selection.slice(0, 1000); }
+	if (selection) { ctx.selection = selection; }
+	var character = (typeof thejawnCompanionCharacterId === 'function') ? thejawnCompanionCharacterId() : '';
+	if (character) { ctx.character = character; }
+	return ctx;
+}
+
+function thejawnBubbleContextFetch() {
+	var bubble = thejawnBubbleEl();
+	if (!bubble.length || thejawnBubbleCaptureActive() || thejawnBubbleOrigin === 'circle') { return; }
+	var ctx = thejawnBubbleContextNow();
+	var seq = ++thejawnBubbleContextSeq;
+	$.ajax({
+		url: '/manager/thejawn/context', type: 'POST', dataType: 'json',
+		data: { context: JSON.stringify(ctx) },
+		success: function (r) {
+			if (seq !== thejawnBubbleContextSeq) { return; }
+			if (!r || !r.ok) { return; }
+			if (thejawnBubbleCaptureActive() || thejawnBubbleOrigin === 'circle') { return; }
+			var el = thejawnBubbleEl();
+			if (!el.length || el.attr('hidden')) { return; }
+			thejawnBubbleContext = r;
+			thejawnBubbleContextSent = ctx;
+			thejawnBubbleRenderContext(r, ctx);
+		}
+	});
+}
+
+function thejawnBubbleRenderContext(r, sent) {
+	var el = thejawnBubbleEl();
+	if (!el.length) { return; }
+	var row = el.find('.thejawn_bubble_context').first();
+	if (!row.length) { return; }
+	var label = String((r && r.label) || '');
+	var detail = String((r && r.detail) || '');
+	var actions = (r && r.actions && Object.prototype.toString.call(r.actions) === '[object Array]') ? r.actions : [];
+	row.find('.thejawn_bubble_context_label').text(label ? thejawnBubbleT(label) : '');
+	row.find('.thejawn_bubble_context_detail').text(detail ? thejawnBubbleT(detail) : '');
+	var box = row.find('.thejawn_bubble_context_actions').empty();
+	for (var i = 0; i < actions.length; i++) {
+		var action = actions[i] || {};
+		if (!action.id && !action.op) { continue; }
+		var text = thejawnBubbleT(String(action.label || action.id || action.op || ''));
+		var btn = $('<button type="button" class="thejawn_bubble_context_act"></button>')
+			.attr('data-context-op', String(action.op || action.id || ''))
+			.attr('aria-label', text).attr('hint', text).text(text)
+			.data('thejawnAction', action);
+		box.append(btn);
+	}
+	if (!label && !detail && !box.children().length) {
+		row.attr('hidden', 'hidden');
+		return;
+	}
+	row.removeAttr('hidden');
+	thejawnBubblePlace(thejawnCompanionEl());
+}
+
+function thejawnBubbleWebMeasure() {
+	var toggle = $('#web_measure_toggle');
+	if (toggle.length) {
+		if (toggle.attr('toggle') !== 'on') { toggle.trigger('click'); }
+		thejawnBubbleStatus(thejawnBubbleT('Choose the value to measure on the page.'));
+		return;
+	}
+	thejawnBubbleStatus(thejawnBubbleT('Open a website in Web to use its data as a measure.'));
+}
+
+function thejawnBubbleWebSave(action, ctx) {
+	action = action || {};
+	ctx = ctx || {};
+	var text = String(action.text || ctx.selection || '');
+	if (!text) { text = thejawnBubbleWebSelection(); }
+	text = $.trim(text);
+	if (!text) {
+		thejawnBubbleStatus(thejawnBubbleT('Select the text you want to save first.'));
+		return;
+	}
+	thejawnBubbleStatus(thejawnBubbleT('Saving…'));
+	$.ajax({
+		url: '/manager/note_save', type: 'POST', dataType: 'json',
+		data: { text: text, category: '', timestamp: Date.now() },
+		success: function (r) {
+			if (r && (r.ok === 0 || r.error)) {
+				thejawnBubbleStatus((r && r.error) || thejawnBubbleT('I could not save that.'));
+				return;
+			}
+			thejawnBubbleStatus(thejawnBubbleT('Saved to Notes.'));
+		},
+		error: function () { thejawnBubbleStatus(thejawnBubbleT('I could not save that.')); }
+	});
+}
+
+function thejawnBubbleContextAct(action, button) {
+	action = action || {};
+	var op = String(action.op || action.id || '');
+	if (!op) { return; }
+	var ctx = thejawnBubbleContextSent || {};
+	if (op === 'web_measure') { thejawnBubbleWebMeasure(); return; }
+	if (op === 'web_save') { thejawnBubbleWebSave(action, ctx); return; }
+	if (op !== 'reconcile' && op !== 'save_transcript' && op !== 'save_selection'
+		&& op !== 'translate_selection' && op !== 'read_selection') {
+		thejawnBubbleStatus(thejawnBubbleT('I do not know how to do that.'));
+		return;
+	}
+	var data = { op: op };
+	var pack = String(action.package || ctx.package || '');
+	var app = String(action.app || ctx.app || '');
+	var text = String(action.text || ctx.selection || ctx.text || '');
+	var to = String(action.to || '');
+	if (pack) { data.package = pack; }
+	if (app) { data.app = app; }
+	if (text) { data.text = text; }
+	if (to) { data.to = to; }
+	if (action.account) { data.account = String(action.account); }
+	var btn = (button && button.jquery) ? button : $();
+	if (btn.length) { btn.prop('disabled', true); }
+	thejawnBubbleStatus(thejawnBubbleT('Working…'));
+	$.ajax({
+		url: '/manager/thejawn/context/act', type: 'POST', dataType: 'json', data: data,
+		success: function (r) {
+			if (btn.length) { btn.prop('disabled', false); }
+			if (!r || r.ok === 0 || r.error) {
+				thejawnBubbleStatus((r && r.error) || thejawnBubbleT('That action could not be completed.'));
+				return;
+			}
+			if (r.suggestions) { thejawnSuggestionsApply(r.suggestions); }
+			var msg = '';
+			if (op === 'translate_selection') { msg = String(r.translation || r.text || thejawnBubbleT('Translated.')); }
+			else if (op === 'read_selection') {
+				msg = String(r.text || '');
+				if (r.speak) { thejawnBubbleSpeak(msg || text, 'answer'); }
+			}
+			else if (r.text) { msg = String(r.text); }
+			else if (op === 'reconcile') { msg = thejawnBubbleT('Checked.'); }
+			else { msg = thejawnBubbleT('Saved.'); }
+			thejawnBubbleStatus(msg);
+		},
+		error: function () {
+			if (btn.length) { btn.prop('disabled', false); }
+			thejawnBubbleStatus(thejawnBubbleT('That action could not be completed.'));
+		}
+	});
+}
+
+/* The bubble and the Guide panel share the thejawn_bubble thread with the
+   other devices. Merge the archive's last turns with what this page already
+   holds without replacing a longer local thread with an older archived one. */
+function thejawnBubbleTurnSame(a, b) {
+	if (!a || !b) { return false; }
+	return String(a.role || '') === String(b.role || '')
+		&& String(a.content || '') === String(b.content || '');
+}
+
+function thejawnBubbleThreadMerge(local, remote) {
+	var clean = function (rows) {
+		var out = [];
+		rows = (rows && Object.prototype.toString.call(rows) === '[object Array]') ? rows : [];
+		for (var i = 0; i < rows.length; i++) {
+			var m = rows[i] || {};
+			out.push({ role: String(m.role || ''), content: String(m.content || '') });
+		}
+		return out;
+	};
+	var l = clean(local);
+	var r = clean(remote);
+	if (!r.length) { return l; }
+	if (!l.length) { return r; }
+	var lLast = l[l.length - 1];
+	var rLast = r[r.length - 1];
+	if (thejawnBubbleTurnSame(lLast, rLast)) {
+		if (r.length > l.length) {
+			var match = true;
+			for (var k = 0; k < l.length; k++) {
+				if (!thejawnBubbleTurnSame(l[k], r[r.length - l.length + k])) { match = false; break; }
+			}
+			if (match) { return r; }
+		}
+		return l;
+	}
+	for (var i = r.length - 1; i >= 0; i--) {
+		if (thejawnBubbleTurnSame(r[i], lLast)) { return r; }
+	}
+	for (var j = l.length - 1; j >= 0; j--) {
+		if (thejawnBubbleTurnSame(l[j], rLast)) { return l; }
+	}
+	return r;
+}
+
+function thejawnBubbleThreadLoad() {
+	if (thejawnBubbleCaptureActive() || thejawnBubbleOrigin === 'circle') { return; }
+	var character = (typeof thejawnCompanionCharacterId === 'function') ? thejawnCompanionCharacterId() : '';
+	var seq = ++thejawnBubbleThreadSeq;
+	var data = { limit: 6 };
+	if (character) { data.character = character; }
+	$.ajax({
+		url: '/manager/thejawn/thread', type: 'GET', dataType: 'json', data: data,
+		success: function (r) {
+			if (seq !== thejawnBubbleThreadSeq) { return; }
+			if (thejawnBubbleCaptureActive() || thejawnBubbleOrigin === 'circle') { return; }
+			if (!r || !r.ok) { return; }
+			var turns = (r.turns && Object.prototype.toString.call(r.turns) === '[object Array]') ? r.turns : [];
+			if (!turns.length) { return; }
+			thejawnBubbleThreadApply(turns);
+		}
+	});
+}
+
+function thejawnBubbleThreadPanelSync() {
+	if (typeof assistantThread !== 'function' || typeof assistantOpenThread !== 'function') { return; }
+	var panel = $('.assistant_view').filter(function () {
+		return (String($(this).attr('conversation') || '') === 'thejawn_bubble');
+	}).first();
+	if (!panel.length) { return; }
+	var held = assistantThread(panel) || [];
+	if (thejawnBubbleThread.length <= held.length) { return; }
+	var draft = panel.find('.assistant_question').val();
+	assistantOpenThread('thejawn_bubble', '', thejawnBubbleThread);
+	if (draft) { panel.find('.assistant_question').val(draft); }
+}
+
+function thejawnBubbleThreadApply(turns) {
+	if (thejawnBubbleCaptureActive() || thejawnBubbleOrigin === 'circle') { return false; }
+	if (!turns || !turns.length) { return false; }
+	var merged = thejawnBubbleThreadMerge(thejawnBubbleThread, turns);
+	if (!merged.length) { return false; }
+	thejawnBubbleThread = merged.slice(-60);
+	var pairs = thejawnBubblePairs();
+	var last = pairs.length ? pairs[pairs.length - 1] : null;
+	if (last) {
+		if (last.reply) { thejawnBubbleLastReplyText = last.reply; }
+		if (!thejawnBubbleLastExchangeAt) { thejawnBubbleLastExchangeAt = Date.now(); }
+		thejawnBubbleRememberLast();
+	}
+	thejawnBubbleThreadPanelSync();
+	var bubble = thejawnBubbleEl();
+	if (!bubble.length || bubble.attr('hidden') || thejawnBubbleCaptureActive()) { return true; }
+	if (thejawnBubbleChatOpen) { thejawnBubbleRenderTurns(); return true; }
+	if (String(bubble.attr('data-kind') || '') === 'local') {
+		thejawnBubbleChatShow(bubble);
+		thejawnBubblePlace(thejawnCompanionEl());
+	}
+	return true;
+}
+
+/* The panel's Back to bubble returns the last couple exchanges from its live
+   thread, unless the bubble was showing a circle capture, which it restores
+   instead. The circle capture never enters the conversation thread. */
+function thejawnBubbleFromPanel(thread) {
+	var el = thejawnBubbleEl();
+	if (!el.length) { return false; }
+	if (thejawnBubbleOrigin === 'circle' && (thejawnBubbleCapture || thejawnBubbleLoading)) {
+		if (thejawnBubbleCapture) { return thejawnBubbleShowCapture(thejawnBubbleCapture); }
+		thejawnBubbleShowLocal(thejawnBubbleT('Looking…'), false, true, true);
+		return true;
+	}
+	var clean = [];
+	var list = (thread && Object.prototype.toString.call(thread) === '[object Array]') ? thread : [];
+	for (var i = 0; i < list.length; i++) {
+		var m = list[i] || {};
+		var role = String(m.role || '');
+		var content = String(m.content || '');
+		if (!content) { continue; }
+		if (role === 'user') { clean.push({ role: 'user', content: content }); }
+		else if (role === 'assistant' && content.charAt(0) !== '{') { clean.push({ role: 'assistant', content: content }); }
+	}
+	if (clean.length) {
+		thejawnBubbleThread = clean.slice(-60);
+		var pairs = thejawnBubblePairs();
+		var last = pairs.length ? pairs[pairs.length - 1] : null;
+		if (last && last.reply) { thejawnBubbleLastReplyText = last.reply; }
+		thejawnBubbleLastExchangeAt = Date.now();
+		thejawnBubbleRememberLast();
+	}
+	thejawnBubbleCapture = null;
+	thejawnBubbleOrigin = '';
+	thejawnBubbleLoading = false;
+	thejawnBubbleShownId = '';
+	thejawnBubbleHiddenId = '';
+	if (!clean.length) { thejawnBubbleRestoreLast(); }
+	thejawnBubbleResetPanels(el);
+	el.attr('data-kind', 'local').attr('data-bubble-id', '').attr('data-character', '');
+	el.find('.thejawn_bubble_more, .thejawn_bubble_less, .thejawn_bubble_up, .thejawn_bubble_down').css('display', 'none');
+	if (thejawnBubblePairs().length) {
+		thejawnBubbleChatShow(el);
+	}
+	else {
+		el.find('.thejawn_bubble_text').text(thejawnGreetingPick(thejawnCompanionPersonaState()));
+	}
+	el.removeAttr('hidden');
+	thejawnBubbleGrowInput(el.find('.thejawn_bubble_input').first());
+	thejawnBubblePlace(thejawnCompanionEl());
+	thejawnCompanionRefreshAttentive();
+	thejawnBubbleIdleClear();
+	el.find('.thejawn_bubble_input').first().focus();
+	return true;
 }
 
 var thejawnBubbleChatOpen = false;
@@ -2592,6 +3313,7 @@ $(document).on('mouseenter mousemove pointerdown keydown focusin',
 
 function thejawnBubbleShow(bubble, focusInput) {
 	if (!thejawnBubbleFresh(bubble, Date.now())) { return; }
+	if (thejawnBubbleCaptureActive()) { return; }
 	if (thejawnBubbleCharacterStale(bubble, thejawnCompanionCharacterId())) {
 		thejawnBubbleHide(true);
 		return;
@@ -2599,6 +3321,9 @@ function thejawnBubbleShow(bubble, focusInput) {
 	if (thejawnBubbleChatOpen) { return; }
 	var el = thejawnBubbleEl();
 	if (!el.length) { return; }
+	thejawnBubbleCapture = null;
+	thejawnBubbleOrigin = '';
+	thejawnBubbleLoading = false;
 	var id = String(bubble.id || '');
 	if (!id) { return; }
 	if (thejawnBubbleHiddenId === id) { return; }
@@ -2606,6 +3331,7 @@ function thejawnBubbleShow(bubble, focusInput) {
 	thejawnBubbleShownId = id;
 	thejawnBubbleRememberLine(bubble);
 	thejawnBubbleChatClear(el);
+	thejawnBubbleResetPanels(el);
 	var kind = String(bubble.kind || 'agenda');
 	el.find('.thejawn_bubble_text').text(String(bubble.text || ''));
 	el.attr('data-bubble-id', id);
@@ -2632,12 +3358,18 @@ function thejawnBubbleShow(bubble, focusInput) {
    buttons stay hidden and Tell me more simply opens the conversation. */
 /* sticky: opened by tapping him, so it stays until he is tapped or closed
    again -- the idle timeout is only for unsolicited lines. */
-function thejawnBubbleShowLocal(text, focusInput, sticky) {
+function thejawnBubbleShowLocal(text, focusInput, sticky, keepCapture) {
 	var el = thejawnBubbleEl();
 	if (!el.length) { return; }
+	if (!keepCapture) {
+		thejawnBubbleCapture = null;
+		thejawnBubbleOrigin = '';
+		thejawnBubbleLoading = false;
+	}
 	thejawnBubbleShownId = '';
 	thejawnBubbleHiddenId = '';
 	thejawnBubbleChatClear(el);
+	thejawnBubbleResetPanels(el);
 	el.find('.thejawn_bubble_text').text(String(text || ''));
 	el.attr('data-bubble-id', '');
 	el.attr('data-kind', 'local');
@@ -2832,10 +3564,14 @@ function thejawnCompanionAdoptCharacter(data) {
 function thejawnBubbleShowAgain(focusInput) {
 	var el = thejawnBubbleEl();
 	if (!el.length) { return false; }
+	thejawnBubbleCapture = null;
+	thejawnBubbleOrigin = '';
+	thejawnBubbleLoading = false;
 	thejawnBubbleRestoreLast();
 	if (!thejawnBubbleLastSaid() && !thejawnBubbleLastReplyText) { return false; }
 	thejawnBubbleShownId = '';
 	thejawnBubbleHiddenId = '';
+	thejawnBubbleResetPanels(el);
 	el.attr('data-kind', 'local');
 	el.attr('data-bubble-id', '');
 	thejawnBubbleChatShow(el);
@@ -2856,6 +3592,9 @@ function thejawnBubbleShowAgain(focusInput) {
 function thejawnBubbleShowLastLine(focusInput) {
 	var el = thejawnBubbleEl();
 	if (!el.length || !thejawnBubbleTapLine()) { return false; }
+	thejawnBubbleCapture = null;
+	thejawnBubbleOrigin = '';
+	thejawnBubbleLoading = false;
 	thejawnBubbleShownId = thejawnBubbleLastLineId;
 	thejawnBubbleHiddenId = '';
 	thejawnBubbleLineTappedId = thejawnBubbleLastLineId;
@@ -2863,6 +3602,7 @@ function thejawnBubbleShowLastLine(focusInput) {
 		thejawnPendingNotice = null;
 	}
 	thejawnBubbleChatClear(el);
+	thejawnBubbleResetPanels(el);
 	var kind = thejawnBubbleLastLineKind || 'agenda';
 	el.find('.thejawn_bubble_text').text(thejawnBubbleLastLineText);
 	el.attr('data-bubble-id', thejawnBubbleLastLineId);
@@ -3045,9 +3785,22 @@ function thejawnBubbleToggle() {
 		thejawnBubbleHide(true);
 		return;
 	}
-	if (thejawnBubbleShowLastLine(true)) { return; }
-	if (thejawnBubbleShowAgain(true)) { return; }
-	thejawnBubbleShowLocal(thejawnGreetingPick(thejawnCompanionPersonaState()), true, true);
+	if (thejawnBubbleOrigin === 'circle' && (thejawnBubbleCapture || thejawnBubbleLoading)) {
+		if (thejawnBubbleCapture) { thejawnBubbleShowCapture(thejawnBubbleCapture); }
+		else { thejawnBubbleShowLocal(thejawnBubbleT('Looking…'), true, true, true); }
+		return;
+	}
+	thejawnBubbleThreadLoad();
+	var opened = false;
+	if (thejawnBubbleShowLastLine(true)) { opened = true; }
+	else if (thejawnBubbleShowAgain(true)) { opened = true; }
+	else {
+		thejawnBubbleShowLocal(thejawnGreetingPick(thejawnCompanionPersonaState()), true, true);
+		opened = true;
+	}
+	/* A tap while in an app still asks what the app is: the context row sits
+	   above the chat or last line, never replaces it. */
+	if (opened) { thejawnBubbleContextFetch(); }
 }
 
 /* Poll cadence: a conversation in progress (or a bubble already up) gets a
@@ -3232,6 +3985,8 @@ function thejawnBubblePoll() {
 				/* While a suggestion is waiting, keep the speech bubble out of
 				   the way; his corner dot carries the news until he is tapped. */
 				if (thejawnSuggestionsCount() && disposition === 'show') { disposition = 'hold'; }
+				/* A circle capture owns the bubble until its options are done. */
+				if (thejawnBubbleCaptureActive()) { disposition = 'hold'; }
 				if (disposition === 'show') {
 					thejawnBubbleMaybeSpeak(r.bubble);
 					thejawnBubbleShow(r.bubble);
@@ -3245,9 +4000,10 @@ function thejawnBubblePoll() {
 				   baseline, so the next line to arrive can show. */
 				thejawnBubbleArrivedAfterLoad(null);
 				/* No server line pending: settle nothing, and never hide a
-				   locally shown canned greeting for that. */
+				   locally shown canned greeting or capture for that. */
 				var el = thejawnBubbleEl();
-				if (el.length && el.attr('data-kind') !== 'local') {
+				var shown_kind = el.length ? String(el.attr('data-kind') || '') : '';
+				if (el.length && shown_kind !== 'local' && shown_kind !== 'capture' && !thejawnBubbleCaptureActive()) {
 					thejawnBubbleHide(); thejawnBubbleShownId = '';
 				}
 			}
@@ -3347,6 +4103,9 @@ function thejawnBubbleOpen() {
 	thejawnBubbleAck('seen');
 	thejawnBubbleHide(true);
 	thejawnBubbleShownId = '';
+	/* An open icon on a circle capture still opens the shared Guide thread;
+	   the capture itself is not part of the conversation. */
+	if (!thejawnBubbleCaptureActive() && thejawnBubbleOrigin !== 'circle') { thejawnBubbleThreadLoad(); }
 	var panel = null;
 	if (typeof assistantOpenThread == 'function') {
 		panel = assistantOpenThread('thejawn_bubble', '', thejawnBubbleThread);
@@ -3405,6 +4164,60 @@ $(document).on('click', '.thejawn_bubble_send', function (e) {
 	var bubble = thejawnBubbleEl();
 	var input = bubble.find('.thejawn_bubble_input').first();
 	thejawnBubbleSend(input.length ? input.val() : '');
+});
+
+$(document).on('click', '.thejawn_capture_read', function (e) {
+	e.preventDefault(); e.stopPropagation();
+	thejawnBubbleCaptureAction('read');
+});
+$(document).on('click', '.thejawn_capture_copy', function (e) {
+	e.preventDefault(); e.stopPropagation();
+	thejawnBubbleCaptureAction('copy');
+});
+$(document).on('click', '.thejawn_capture_screenshot', function (e) {
+	e.preventDefault(); e.stopPropagation();
+	thejawnBubbleCaptureAction('screenshot');
+});
+$(document).on('click', '.thejawn_capture_translate', function (e) {
+	e.preventDefault(); e.stopPropagation();
+	thejawnBubbleCaptureAction('translate');
+});
+$(document).on('click', '.thejawn_capture_detect', function (e) {
+	e.preventDefault(); e.stopPropagation();
+	thejawnBubbleCaptureAction('detect');
+});
+$(document).on('input', '.thejawn_screenshot_app', function () {
+	var input = $(this);
+	input.removeAttr('data-app');
+	clearTimeout(thejawnBubbleSuggestTimer);
+	var q = $.trim(String(input.val() || ''));
+	thejawnBubbleSuggestTimer = setTimeout(function () { thejawnBubbleSuggestFetch(q); }, 180);
+});
+$(document).on('click', '.thejawn_screenshot_suggestion', function (e) {
+	e.preventDefault(); e.stopPropagation();
+	var btn = $(this);
+	var row = btn.closest('.thejawn_bubble_screenshot');
+	var input = row.find('.thejawn_screenshot_app').first();
+	input.val(String(btn.attr('data-title') || btn.attr('data-app') || ''));
+	input.attr('data-app', String(btn.attr('data-app') || ''));
+	row.find('.thejawn_screenshot_suggestions').attr('hidden', 'hidden').empty();
+	thejawnBubbleSuggestSeq++;
+});
+$(document).on('click', '.thejawn_screenshot_save', function (e) {
+	e.preventDefault(); e.stopPropagation();
+	thejawnBubbleScreenshotSave();
+});
+$(document).on('click', '.thejawn_screenshot_cancel', function (e) {
+	e.preventDefault(); e.stopPropagation();
+	var row = $(this).closest('.thejawn_bubble_screenshot');
+	row.attr('hidden', 'hidden');
+	row.find('.thejawn_screenshot_suggestions').attr('hidden', 'hidden').empty();
+	thejawnBubbleSuggestSeq++;
+});
+$(document).on('click', '.thejawn_bubble_context_act', function (e) {
+	e.preventDefault(); e.stopPropagation();
+	var btn = $(this);
+	thejawnBubbleContextAct(btn.data('thejawnAction') || {}, btn);
 });
 
 $(document).on('click', '.thejawn_bubble_more', function (e) {

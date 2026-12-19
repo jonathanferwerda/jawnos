@@ -184,6 +184,16 @@ function assistantPanel(el) {
 	return $('.assistant_view').first();
 }
 function assistantConversation(panel) { return panel.attr('conversation') || 'assistant'; }
+// The Back to bubble control belongs to the shared bubble conversation only:
+// other associates open their own threads and have nowhere to bubble back to.
+function assistantToBubbleSync(panel) {
+	panel = (panel && panel.jquery) ? panel : $(panel);
+	if (!panel || !panel.length) { return; }
+	var btn = panel.find('.assistant_to_bubble').first();
+	if (!btn.length) { return; }
+	if (String(panel.attr('conversation') || '') === 'thejawn_bubble') { btn.show(); }
+	else { btn.hide(); }
+}
 function assistantThread(panel) {
 	if (!panel.data('thread')) { panel.data('thread', []); }
 	return panel.data('thread');
@@ -442,6 +452,7 @@ function assistantOpenPanel(panel) {
 		if (typeof pageAgentRenew == 'function') { pageAgentRenew(panel); }
 	}
 	jawnos_assistant_last = panel;
+	if (typeof assistantToBubbleSync == 'function') { assistantToBubbleSync(panel); }
 	return panel;
 }
 
@@ -861,6 +872,24 @@ function assistantMinimizeClick(e) {
 	if (typeof jawnosAgentOpenForget === 'function') { jawnosAgentOpenForget('guide:' + (panel.attr('conversation') || 'assistant')); }
 }
 
+// Back to bubble: a panel opened from the speech bubble returns to it with the
+// last couple statements from this live thread, saved for the shared archive.
+// The companion restores a circle capture instead when that is what the bubble
+// was showing; a capture is never a conversation turn.
+function assistantToBubbleClick(e) {
+	if (e) { e.stopPropagation(); e.preventDefault(); }
+	var panel = $(this).closest('.assistant_view');
+	if (!panel.length) { return; }
+	var thread = (typeof assistantThread == 'function') ? assistantThread(panel).slice() : [];
+	if (typeof assistantThreadSave == 'function') { assistantThreadSave(panel); }
+	panel.find('.assistant_config_menu').hide();
+	panel.hide();
+	if (typeof jawnosAgentOpenForget === 'function') {
+		jawnosAgentOpenForget('guide:' + (panel.attr('conversation') || 'assistant'));
+	}
+	if (typeof thejawnBubbleFromPanel === 'function') { thejawnBubbleFromPanel(thread); }
+}
+
 // The configure button in the panel's navbar opens the small configuration menu
 // (today just the Confirmation Requirement); anywhere else closes it.
 function assistantConfigClick(e) {
@@ -1069,7 +1098,7 @@ function assistantPanelBarClick(e) {
 	var panel = $(this);
 	if (typeof windowTiledSlot != 'function' || windowTiledSlot(panel) < 0) { return; }
 	if (!$(e.target).closest('.assistant_header').length) { return; }
-	if ($(e.target).closest('.assistant_anchor, .assistant_new, .assistant_panels, .assistant_close, .assistant_minimize, .assistant_config').length) { return; }
+	if ($(e.target).closest('.assistant_anchor, .assistant_new, .assistant_panels, .assistant_close, .assistant_minimize, .assistant_config, .assistant_to_bubble').length) { return; }
 	if (typeof windowTiledBump == 'function') { windowTiledBump(panel); }
 	if (typeof assistantRaise == 'function') { assistantRaise(panel); }
 }
@@ -1099,9 +1128,10 @@ function assistantWatchTaskbarOrder() {
 
 function assistantBindHandlers(ctx) {
 	// a press that began a drag on the header would swallow the control's click
-	ctx.on(document, 'mousedown pointerdown touchstart', '.assistant_header .assistant_close, .assistant_header .assistant_minimize, .assistant_header .assistant_config, .assistant_header .assistant_new, .assistant_header .assistant_panels, .assistant_header .assistant_anchor', assistantHeaderPressGuard);
+	ctx.on(document, 'mousedown pointerdown touchstart', '.assistant_header .assistant_close, .assistant_header .assistant_minimize, .assistant_header .assistant_config, .assistant_header .assistant_new, .assistant_header .assistant_panels, .assistant_header .assistant_anchor, .assistant_header .assistant_to_bubble', assistantHeaderPressGuard);
 	ctx.on(document, 'click', '.assistant_close', assistantCloseClick);
 	ctx.on(document, 'click', '.assistant_minimize', assistantMinimizeClick);
+	ctx.on(document, 'click', '.assistant_to_bubble', assistantToBubbleClick);
 	ctx.on(document, 'click', '.assistant_config', assistantConfigClick);
 	ctx.on(document, 'click', null, assistantConfigDismiss);
 	ctx.on(document, 'change', '.assistant_confirm', assistantConfirmChange);

@@ -59,6 +59,7 @@ function assistantConversationStartFresh(panel) {
 	var seed = panel.attr('data-window-id') || panel.attr('timestamp') || panel.attr('id') || 'assistant';
 	jawnos_assistant_conversation_epoch++;
 	panel.attr('conversation', 'assistant_' + seed + '_r' + jawnos_assistant_conversation_epoch);
+	if (typeof assistantToBubbleSync == 'function') { assistantToBubbleSync(panel); }
 	var log = assistantLog(panel);
 	if (log.length) { log.empty(); }
 	assistantChatAdd(panel, 'guide', (typeof jawnosT === 'function') ? jawnosT('Okay, a fresh conversation.') : 'Okay, a fresh conversation.');
@@ -674,7 +675,7 @@ function assistantInitializer() {
 			// a few pixels of travel before a drag begins (with the touch threshold in
 			// touch-threshold.js), so a tap never moves the panel
 			distance: 8,
-			cancel: '.assistant_anchor, .assistant_new, .assistant_panels, .assistant_close, .assistant_minimize, .assistant_config, .assistant_confirm, .assistant_confirm_delete, .assistant_staged_open, input, button, label, textarea',
+			cancel: '.assistant_anchor, .assistant_new, .assistant_panels, .assistant_close, .assistant_minimize, .assistant_config, .assistant_confirm, .assistant_confirm_delete, .assistant_staged_open, .assistant_to_bubble, input, button, label, textarea',
 			start: function (e, ui) {
 				var p = $(this);
 				dragFrom = { x: e.pageX, y: e.pageY };

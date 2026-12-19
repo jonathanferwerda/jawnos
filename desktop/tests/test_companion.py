@@ -5,6 +5,8 @@ shell depends on: pid-file reading, a real start/stop of a stand-in process,
 and the display/systemd seams.
 """
 
+import ast
+import base64
 import os
 import sys
 import tempfile
@@ -125,6 +127,150 @@ class CompanionTests(unittest.TestCase):
     def test_systemd_is_skipped_when_asked(self):
         os.environ["JAWNOS_NO_SYSTEMD"] = "1"
         self.assertFalse(companion._systemctl("stop"))
+
+
+class ThejawnExtensionWidgetTests(unittest.TestCase):
+    """The native bubble's circle actions, tap context and shared thread."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.source_path = os.path.join(
+            os.path.dirname(__file__), os.pardir, "jawnos_desktop", "widget.py")
+        with open(cls.source_path, "r", encoding="utf-8") as fh:
+            cls.source = fh.read()
+        cls.tree = ast.parse(cls.source)
+        ns = {"base64": base64}
+        keep = {"capture_form", "image_bytes", "context_payload",
+                "thread_exchanges"}
+        for node in cls.tree.body:
+            if (isinstance(node, ast.FunctionDef) and node.name in keep) or (
+                    isinstance(node, ast.Assign) and node.targets
+                    and isinstance(node.targets[0], ast.Name)
+                    and node.targets[0].id in keep):
+                exec(compile(ast.Module(body=[node], type_ignores=[]),
+                             cls.source_path, "exec"), ns)
+        cls.ns = ns
+
+    def function_source(self, name):
+        for node in ast.walk(self.tree):
+            if isinstance(node, ast.FunctionDef) and node.name == name:
+                return ast.get_source_segment(self.source, node) or ""
+        self.fail("widget.py has no function %s" % name)
+
+    def test_circle_captures_then_offers_actions_without_auto_vision(self):
+        src = self.function_source("_circle_look_thread")
+        self.assertIn('"/manager/sound/wake/look"', src)
+        self.assertIn('"op": "capture"', src)
+        self.assertNotIn('"op": "detect"', src)
+        ready = self.function_source("_circle_capture_ready")
+        self.assertIn("self.capture = capture", ready)
+        self.assertIn("Captured.", ready)
+        build = self.function_source("build")
+        for label in ("Read", "Copy", "Screenshot", "Translate", "Detect"):
+            self.assertIn('"%s"' % label, build)
+        self.assertIn("FlowBox", build)
+
+    def test_circle_actions_use_the_look_ops_and_clipboard(self):
+        action = self.function_source("_capture_action")
+        self.assertIn("/manager/sound/wake/look", action)
+        self.assertIn("capture_form(capture, action)", action)
+        done = self.function_source("_capture_action_done")
+        self.assertIn('action == "read"', done)
+        self.assertIn('action == "translate"', done)
+        self.assertIn('action == "detect"', done)
+        self.assertIn('answer.get("speak")', done)
+        self.assertIn("/manager/assistant/say",
+                      self.function_source("_speak_answer"))
+        copy = self.function_source("_capture_copy")
+        self.assertIn("Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD)", copy)
+        self.assertIn("PixbufLoader", copy)
+        self.assertIn("clipboard.set_image", copy)
+
+    def test_screenshot_suggestions_and_save(self):
+        fire = self.function_source("_capture_suggest_fire")
+        self.assertIn("/manager/thejawn/apps/suggest?q=", fire)
+        save = self.function_source("_capture_save_app")
+        self.assertIn("/manager/thejawn/capture/save", save)
+        self.assertIn('if app:', save)
+        self.assertIn('form["app"] = app', save)
+        done = self.function_source("_capture_save_done")
+        self.assertIn('"Saved to "', done)
+        self.assertIn('"Camera"', done)
+
+    def test_context_tap_posts_layout_context_and_runs_actions(self):
+        tap = self.function_source("_single_tap")
+        self.assertIn("_tap_open_extras", tap)
+        extras = self.function_source("_tap_open_extras")
+        self.assertIn("_load_bubble_context", extras)
+        self.assertIn("_load_bubble_thread", extras)
+        load = self.function_source("_load_bubble_context")
+        self.assertIn("/manager/thejawn/context", load)
+        self.assertIn("context_payload(", load)
+        self.assertIn("self.front_app", load)
+        act = self.function_source("_context_action")
+        self.assertIn("/manager/thejawn/context/act", act)
+        self.assertIn('"web_measure"', act)
+        self.assertIn('"web_save"', act)
+
+    def test_bubble_conversation_is_shared_and_loads_the_thread(self):
+        self.assertNotIn("thejawn_desktop", self.source)
+        self.assertIn('"conversation": "thejawn_bubble"',
+                      self.function_source("_guide_followup"))
+        self.assertIn('"conversation": "thejawn_bubble"',
+                      self.function_source("_ask_guide"))
+        load = self.function_source("_load_bubble_thread")
+        self.assertIn("/manager/thejawn/thread?limit=6", load)
+        apply = self.function_source("_apply_bubble_thread")
+        self.assertIn("thread_exchanges(turns, limit=2)", apply)
+
+    def test_capture_form_picks_text_or_image_and_shape(self):
+        capture_form = self.ns["capture_form"]
+        self.assertEqual(
+            capture_form({"kind": "text", "text": " hi ",
+                          "image": "ignored", "shape": "circle"}, "read"),
+            {"op": "read", "text": "hi"})
+        self.assertEqual(
+            capture_form({"kind": "image", "image": "QUJD",
+                          "shape": "ellipse"}, "detect"),
+            {"op": "detect", "image": "QUJD", "shape": "ellipse"})
+
+    def test_image_bytes_strips_data_uri(self):
+        image_bytes = self.ns["image_bytes"]
+        self.assertEqual(image_bytes("data:image/png;base64,QUJD"), b"ABC")
+        self.assertEqual(image_bytes("QUJD"), b"ABC")
+        self.assertEqual(image_bytes("not base64!"), b"")
+
+    def test_context_payload_uses_front_app_and_layout_details(self):
+        payload = self.ns["context_payload"]
+        self.assertEqual(
+            payload("web", {"title": "Bank", "url": "https://bank.test",
+                            "windows": []}, "jawn", "dev1"),
+            {"app": "web", "title": "Bank",
+             "url": "https://bank.test", "character": "jawn",
+             "device_uuid": "dev1"})
+        self.assertEqual(
+            payload("libro", {"windows": [
+                {"app": "libro", "title": "Libro",
+                 "url": "https://libro.test"}]}),
+            {"app": "libro", "title": "Libro",
+             "url": "https://libro.test"})
+
+    def test_thread_exchanges_pairs_last_two_and_drops_blank(self):
+        exchanges = self.ns["thread_exchanges"]
+        turns = [
+            {"role": "user", "content": "one"},
+            {"role": "assistant", "content": "first"},
+            {"role": "user", "content": "two"},
+            {"role": "assistant", "content": "second"},
+            {"role": "user", "content": "three"},
+            {"role": "assistant", "content": "third"},
+        ]
+        self.assertEqual(exchanges(turns), [("two", "second"),
+                                            ("three", "third")])
+        self.assertEqual(exchanges([]), [])
+        self.assertEqual(
+            exchanges([{"role": "user", "content": "lonely"}]),
+            [("lonely", "")])
 
 
 if __name__ == "__main__":

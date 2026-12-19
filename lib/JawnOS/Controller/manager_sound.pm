@@ -768,17 +768,194 @@ sub action_53061 {
 	my $shape = (defined $c->param('shape') && !ref $c->param('shape')) ? $c->param('shape') . '' : '';
 	$shape = 'circle' unless $shape =~ /^(circle|ellipse|square|rectangle)$/;
 	my $shape_words = $shape eq 'ellipse' ? 'an oval (ellipse)' : "a $shape";
-	# Accessibility text visible inside the circled shape, sent by clients that
-	# have it. Any non-empty text wins over an image/region capture: the Guide
-	# text role answers from it, and a text-model failure is reported rather
-	# than grabbing the screen.
-	my $circle_text = (defined $c->param('text') && !ref $c->param('text')) ? $c->param('text') . '' : '';
-	$circle_text =~ s/^\s+|\s+$//g;
-	if (length $circle_text) {
-		if (length($circle_text) > 10000) {
-			$circle_text = substr($circle_text, 0, 10000);
-			$circle_text =~ s/\s+$//;
+	my $trim = sub {
+		my ($v, $max) = @_;
+		return '' unless defined $v && !ref $v;
+		my $s = "$v";
+		$s =~ s/^\s+|\s+$//g;
+		if (defined $max && $max > 0 && length($s) > $max) {
+			$s = substr($s, 0, $max);
+			$s =~ s/\s+$//;
 		}
+		return $s;
+	};
+	# Accessibility text visible inside the circled shape, sent by clients that
+	# have it. Any non-empty text wins over an image/region capture.
+	my $raw_text = $trim->($c->param('text'), 0);
+	my $circle_text = $trim->($raw_text, 10000);
+	my $op = $trim->($c->param('op'), 30);
+	$op = lc $op;
+	$op = 'detect' unless length $op;
+
+	my $num = sub {
+		my ($v, $d) = @_;
+		my $n = defined $v ? $v + 0 : $d;
+		$n = $d unless $n == $n;    # NaN guard without a module
+		return $n < 0 ? 0 : ($n > 1 ? 1 : $n);
+	};
+	# Capture the image/region without calling a model. Returns the source and
+	# the base64 image; errors use the same wording the detect route has always
+	# used. `$keep_mime` keeps a data-URI mime for op=capture/read/translate; the
+	# old detect route has always handed Vision image/png.
+	my $capture_image = sub {
+		my ($keep_mime) = @_;
+		my $image = $c->param('image') // '';
+		if (defined $image && !ref $image && $image =~ /\S/) {
+			my $mime = 'image/png';
+			if ($image =~ s{^data:(image/[^;]+);base64,}{}) {
+				$mime = lc $1;
+			}
+			require MIME::Base64;
+			my $raw = eval { MIME::Base64::decode_base64($image) } // '';
+			return { error => 'that snapshot was not readable' } unless length($raw) >= 100;
+			return { error => 'that snapshot is too large' } if length($raw) > 8 * 1024 * 1024;
+			return {
+				source => 'image',
+				mime   => $keep_mime ? $mime : 'image/png',
+				data   => MIME::Base64::encode_base64($raw, ''),
+			};
+		}
+		my $fx = $num->($c->param('x'), 0);
+		my $fy = $num->($c->param('y'), 0);
+		my $fw = $num->($c->param('w'), 0);
+		my $fh = $num->($c->param('h'), 0);
+		return { error => 'circle that area again - I did not get a region to look at' }
+			unless $fw > 0.01 && $fh > 0.01;
+		my $grab = eval { &subs::coding_screen_grab({}) } || { ok => 0, error => 'screen capture failed' };
+		return { error => ($grab->{'error'} // 'screen capture failed on this machine') }
+			unless ref $grab eq 'HASH' && $grab->{'ok'};
+		my %opts = (shape => $shape);
+		my $poly_raw = (defined $c->param('poly') && !ref $c->param('poly')) ? "$c->param('poly')" : '';
+		my @poly;
+		for my $pair (split /;/, $poly_raw) {
+			if ($pair =~ /^\s*([0-9]*\.?[0-9]+)\s*,\s*([0-9]*\.?[0-9]+)\s*$/) {
+				push @poly, [$1 + 0, $2 + 0];
+			}
+		}
+		$opts{'poly'} = \@poly if @poly >= 3;
+		$opts{'cx'} = $num->($c->param('cx'), -1);
+		$opts{'cy'} = $num->($c->param('cy'), -1);
+		$opts{'rx'} = $num->($c->param('rx'), 0);
+		$opts{'ry'} = $num->($c->param('ry'), 0);
+		my $cropped = companion_look_crop($grab, $fx, $fy, $fw, $fh, \%opts);
+		return { error => 'I could not crop to that shape just now - draw it again' }
+			unless ref $cropped eq 'HASH' && $cropped->{'ok'} && length($cropped->{'data'} // '');
+		return {
+			source => 'region',
+			mime   => ($cropped->{'mime'} || 'image/webp'),
+			data   => $cropped->{'data'},
+			width  => $cropped->{'width'},
+			height => $cropped->{'height'},
+		};
+	};
+	my $speak_allowed = sub {
+		return eval { &subs::guide_speech_allowed('answer') } ? 1 : 0;
+	};
+	# Transcribe the visible text inside the crop with the Vision role, for
+	# op=read and as the first step of op=translate on a picture. A transcript is
+	# text only - no description - and capped at 4000 characters.
+	my $transcribe = sub {
+		my ($cap) = @_;
+		my ($reply, $err);
+		eval {
+			($reply, $err) = &subs::ai_chat_role(
+				'visual_assistant',
+				[ { role => 'system', content => 'You transcribe all visible text inside an area the person circled on a computer screen. Output only the text exactly as it appears; do not describe the picture.' },
+				  { role => 'user', content => "The person drew $shape_words around part of their screen. Everything outside the shape is blacked out. Transcribe all visible text inside that shape exactly, in reading order. Do not describe anything; output only the text.",
+				    images => [ { data => $cap->{'data'}, mime => ($cap->{'mime'} || 'image/png') } ] } ],
+				&subs::ai_role_thinking_effective('visual_assistant')
+			);
+			1;
+		} or do { $err = "$@" unless length($err // ''); };
+		$reply = defined $reply ? "$reply" : '';
+		$reply =~ s/^\s+|\s+$//g;
+		if (length($reply) > 4000) {
+			$reply = substr($reply, 0, 4000);
+			$reply =~ s/\s+$//;
+		}
+		return (undef, (length($err // '') ? $err : 'the vision model returned nothing')) unless length $reply;
+		return ($reply, undef);
+	};
+
+	if ($op eq 'capture') {
+		my $speak = $speak_allowed->();
+		if (length $circle_text) {
+			$c->render(json => {
+				ok => 1, kind => 'text', text => $circle_text,
+				source => 'text', shape => $shape, speak => $speak,
+			});
+			return;
+		}
+		my $cap = $capture_image->(1);
+		return $fail->($cap->{'error'}) if $cap->{'error'};
+		my $image = { mime => $cap->{'mime'}, data => $cap->{'data'} };
+		$image->{'width'} = $cap->{'width'} + 0 if defined $cap->{'width'};
+		$image->{'height'} = $cap->{'height'} + 0 if defined $cap->{'height'};
+		$c->render(json => {
+			ok => 1, kind => 'image', image => $image,
+			source => $cap->{'source'}, shape => $shape, speak => $speak,
+		});
+		return;
+	}
+
+	if ($op eq 'read') {
+		my $speak = $speak_allowed->();
+		my $text;
+		if (length $raw_text) {
+			$text = $raw_text;
+		}
+		else {
+			my $cap = $capture_image->(1);
+			return $fail->($cap->{'error'}) if $cap->{'error'};
+			my ($reply, $err) = $transcribe->($cap);
+			return $fail->($err) unless length $reply;
+			$text = $reply;
+		}
+		$c->render(json => { ok => 1, text => $text, kind => 'read', speak => $speak });
+		return;
+	}
+
+	if ($op eq 'translate') {
+		my $source_text;
+		if (length $raw_text) {
+			$source_text = $raw_text;
+		}
+		else {
+			my $cap = $capture_image->(1);
+			return $fail->($cap->{'error'}) if $cap->{'error'};
+			my ($reply, $err) = $transcribe->($cap);
+			return $fail->($err) unless length $reply;
+			$source_text = $reply;
+		}
+		my $to = $trim->($c->param('to'), 0);
+		unless (length $to) {
+			$to = eval { &subs::language() };
+			$to = 'en' unless defined $to && !ref $to && length $to;
+		}
+		my $res = eval { &subs::translate_engine({ to => $to, text => $source_text }) } || {};
+		return $fail->(ref $res eq 'HASH' && $res->{'error'} ? $res->{'error'} : 'I could not translate that.')
+			unless ref $res eq 'HASH' && $res->{'ok'};
+		my $out = $res->{'translation'};
+		$out = $res->{'translations'}->{$source_text}
+			if (!defined $out || !length $out) && ref $res->{'translations'} eq 'HASH';
+		$out = '' unless defined $out;
+		return $fail->('I could not translate that.') unless length $out;
+		my $to_name = $res->{'to'};
+		$to_name = (ref $to_name eq 'HASH') ? ($to_name->{'name'} || $to_name->{'code'} || $to) : $to_name;
+		$to_name = $to unless defined $to_name && !ref $to_name && length $to_name;
+		$c->render(json => {
+			ok => 1, text => $out, translation => $out,
+			source_text => $source_text, to => $to_name, kind => 'translate',
+		});
+		return;
+	}
+
+	if ($op ne 'detect') {
+		$fail->('I could not look at that area.');
+		return;
+	}
+
+	if (length $circle_text) {
 		my $ask = "The person drew $shape_words around part of their screen. This is the text visible inside that shape:\n\n"
 			. $circle_text
 			. "\n\nName the window, app or page from that text, describe what it shows concisely, and transcribe its key visible words exactly. Be factual; do not invent any text that is not in the text above.";
@@ -799,48 +976,9 @@ sub action_53061 {
 		$c->render(json => { ok => 1, text => $reply });
 		return;
 	}
-	my $image = $c->param('image') // '';
-	my $grab;
-	if ($image =~ /\S/) {
-		$image =~ s{^data:image/[^;]+;base64,}{};
-		require MIME::Base64;
-		my $raw = eval { MIME::Base64::decode_base64($image) } // '';
-		return $fail->('that snapshot was not readable') unless length($raw) >= 100;
-		return $fail->('that snapshot is too large') if length($raw) > 8 * 1024 * 1024;
-		$grab = { ok => 1, mime => 'image/png', data => MIME::Base64::encode_base64($raw, '') };
-	}
-	else {
-		my $num = sub {
-			my ($v, $d) = @_;
-			my $n = defined $v ? $v + 0 : $d;
-			$n = $d unless $n == $n;    # NaN guard without a module
-			return $n < 0 ? 0 : ($n > 1 ? 1 : $n);
-		};
-		my $fx = $num->($c->param('x'), 0);
-		my $fy = $num->($c->param('y'), 0);
-		my $fw = $num->($c->param('w'), 0);
-		my $fh = $num->($c->param('h'), 0);
-		return $fail->('circle that area again - I did not get a region to look at') unless $fw > 0.01 && $fh > 0.01;
-		$grab = eval { &subs::coding_screen_grab({}) } || { ok => 0, error => 'screen capture failed' };
-		return $fail->($grab->{'error'} // 'screen capture failed on this machine')
-			unless ref $grab eq 'HASH' && $grab->{'ok'};
-		my %opts = (shape => $shape);
-		my $poly_raw = (defined $c->param('poly') && !ref $c->param('poly')) ? "$c->param('poly')" : '';
-		my @poly;
-		for my $pair (split /;/, $poly_raw) {
-			if ($pair =~ /^\s*([0-9]*\.?[0-9]+)\s*,\s*([0-9]*\.?[0-9]+)\s*$/) {
-				push @poly, [$1 + 0, $2 + 0];
-			}
-		}
-		$opts{'poly'} = \@poly if @poly >= 3;
-		$opts{'cx'} = $num->($c->param('cx'), -1);
-		$opts{'cy'} = $num->($c->param('cy'), -1);
-		$opts{'rx'} = $num->($c->param('rx'), 0);
-		$opts{'ry'} = $num->($c->param('ry'), 0);
-		$grab = companion_look_crop($grab, $fx, $fy, $fw, $fh, \%opts);
-		return $fail->('I could not crop to that shape just now - draw it again')
-			unless ref $grab eq 'HASH' && $grab->{'ok'} && length($grab->{'data'} // '');
-	}
+	my $cap = $capture_image->(0);
+	return $fail->($cap->{'error'}) if $cap->{'error'};
+	my $grab = { ok => 1, mime => $cap->{'mime'}, data => $cap->{'data'} };
 	my $question = (defined $c->param('question') && !ref $c->param('question')) ? $c->param('question') . '' : '';
 	$question =~ s/^\s+|\s+$//g;
 	$question = "The person drew $shape_words around part of their screen. Everything outside the shape is blacked out. Say only what is inside the shape: name the window, app or page, describe what it shows, and transcribe the key visible words exactly. Be concise and factual; do not guess text you cannot read."

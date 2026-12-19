@@ -5180,5 +5180,248 @@ sub action_37725 {
 	$c->render(json => { ok => $wrote, on => $on });
 }
 
+# GET /manager/thejawn/apps/suggest
+# Non-private app suggestions for the circle-capture screenshot chooser. The
+# catalog's visibility rule picks the candidate set; private is excluded even
+# when a live fingerprint unlock would reveal it, because a suggestion is never
+# a way to surface a private app.
+sub action_37761 {
+	my $c = shift;
+	my $q = (defined $c->param('q') && !ref $c->param('q')) ? $c->param('q') . '' : '';
+	$q =~ s/^\s+|\s+$//g;
+	my $limit = $c->param('limit');
+	$limit = (defined $limit && !ref $limit && $limit =~ /^\s*-?\d+(?:\.\d+)?\s*$/) ? int($limit + 0) : 6;
+	$limit = 1 if $limit < 1;
+	$limit = 8 if $limit > 8;
+	my $catalog = eval { &Manager::internet_app_catalog({ visible_only => 1 }) } || [];
+	my (%seen, @apps);
+	foreach my $row ( @{ ref $catalog eq 'ARRAY' ? $catalog : [] } ) {
+		next unless ref $row eq 'HASH';
+		my $app = (defined $row->{'app'} && !ref $row->{'app'}) ? $row->{'app'} . '' : '';
+		$app =~ s/^\s+|\s+$//g;
+		next unless length $app;
+		next if $seen{$app}++;
+		next if eval { &subs::app_private_now($app) };
+		my $title = (defined $row->{'title'} && !ref $row->{'title'}) ? $row->{'title'} . '' : '';
+		$title = &subs::format_name($app) unless length $title;
+		next unless length $title;
+		push @apps, { app => $app, title => $title };
+	}
+	my @out;
+	if (!length $q) {
+		@out = @apps;
+		splice @out, $limit;
+	}
+	else {
+		my $ql = lc $q;
+		my $word_prefix = sub {
+			my ($s) = @_;
+			return $s =~ /(?:^|[^a-z0-9])\Q$ql\E/ ? 1 : 0;
+		};
+		my @ranked;
+		foreach my $row ( @apps ) {
+			my $slug = lc $row->{'app'};
+			my $title = lc $row->{'title'};
+			my $rank;
+			if (index($slug, $ql) == 0 || index($title, $ql) == 0) { $rank = 0; }
+			elsif ($word_prefix->($slug) || $word_prefix->($title)) { $rank = 1; }
+			elsif (index($slug, $ql) >= 0 || index($title, $ql) >= 0) { $rank = 2; }
+			else { next; }
+			push @ranked, { %{$row}, rank => $rank };
+		}
+		@ranked = sort {
+			$a->{'rank'} <=> $b->{'rank'}
+				|| lc($a->{'app'}) cmp lc($b->{'app'})
+				|| $a->{'app'} cmp $b->{'app'}
+				|| $a->{'title'} cmp $b->{'title'}
+		} @ranked;
+		@out = map { { app => $_->{'app'}, title => $_->{'title'} } } @ranked;
+		splice @out, $limit;
+	}
+	$c->render(json => { ok => 1, apps => \@out });
+}
+
+# POST /manager/thejawn/capture/save
+# Save a circled screenshot crop as an image appointment, or into Camera's
+# unclaimed pool when no app was named.
+sub action_37762 {
+	my $c = shift;
+	my $arg = {
+		image => $c->param('image'),
+		app   => $c->param('app'),
+		shape => $c->param('shape'),
+	};
+	my $result = eval { &Manager::thejawn_capture_save($c, $arg) };
+	$result = { ok => 0, error => ($@ || 'the capture could not be saved') } unless ref $result eq 'HASH';
+	$c->render(json => $result);
+}
+
+# POST /manager/thejawn/context
+# Context-aware tap providers: tracked accessibility app, website, selection.
+# `context` may be a JSON object; individual fields fill or override it.
+sub action_37763 {
+	my $c = shift;
+	my $ctx = {};
+	my $context_json = $c->param('context');
+	if (defined $context_json && !ref $context_json && length $context_json) {
+		utf8::encode($context_json) if utf8::is_utf8($context_json);
+		my $decoded = eval { decode_json $context_json };
+		$ctx = $decoded if ref $decoded eq 'HASH';
+	}
+	foreach my $key (qw(app title view appointment url selection package label text character device_uuid)) {
+		my $v = $c->param($key);
+		$ctx->{$key} = $v if defined $v && !ref $v && length $v;
+	}
+	my $result = eval { &Manager::thejawn_context_for($ctx) };
+	$result = { ok => 0, error => ($@ || 'the context could not be read') } unless ref $result eq 'HASH';
+	$c->render(json => $result);
+}
+
+# POST /manager/thejawn/context/act
+# Execute one context action chip: ledger reconcile, transcript save, selection
+# save/translate/read.
+sub action_37764 {
+	my $c = shift;
+	my $op = (defined $c->param('op') && !ref $c->param('op')) ? $c->param('op') . '' : '';
+	$op =~ s/^\s+|\s+$//g;
+	$op = lc $op;
+	my $package = (defined $c->param('package') && !ref $c->param('package')) ? $c->param('package') . '' : '';
+	my $app = (defined $c->param('app') && !ref $c->param('app')) ? $c->param('app') . '' : '';
+	my $text = $c->param('text');
+	$text = undef if ref $text;
+	my $to = (defined $c->param('to') && !ref $c->param('to')) ? $c->param('to') . '' : '';
+	my $result;
+	if ($op eq 'reconcile') {
+		$result = eval { &Manager::accessibility_ledger_check({}) };
+		$result = { ok => 0, error => ($@ || 'the ledger check failed') } unless ref $result eq 'HASH';
+		if ($result->{'ok'}) {
+			my $sugs = ref $result->{'suggestions'} eq 'ARRAY' ? $result->{'suggestions'} : [];
+			my $n = scalar @{$sugs};
+			if ($n) {
+				my @titles = map {
+					my $title = ref $_ eq 'HASH' && defined $_->{'title'} && !ref $_->{'title'} ? $_->{'title'} . '' : '';
+					$title =~ s/\s+/ /g;
+					$title =~ s/^\s+|\s+$//g;
+					$title = substr($title, 0, 80);
+					$title;
+				} @{$sugs}[0 .. ($n > 2 ? 2 : $n - 1)];
+				@titles = grep { length } @titles;
+				$result->{'text'} = @titles
+					? sprintf(&subs::ui('Found %d suggestions: %s'), $n, join('; ', @titles))
+					: sprintf(&subs::ui('Found %d suggestions.'), $n);
+			}
+			else {
+				$result->{'text'} = &subs::ui('The ledger matches the screen.');
+			}
+		}
+	}
+	elsif ($op eq 'save_transcript') {
+		$result = eval {
+			&Manager::accessibility_transcript_save({
+				package => $package, app => $app, text => $text,
+			});
+		};
+		$result = { ok => 0, error => ($@ || 'the transcript could not be saved') } unless ref $result eq 'HASH';
+	}
+	elsif ($op eq 'save_selection') {
+		my $sel_op = length($app) ? 'save_app' : 'note';
+		$result = eval {
+			&Manager::accessibility_selection_act($sel_op, {
+				text => $text, package => $package, app => $app,
+			});
+		};
+		$result = { ok => 0, error => ($@ || 'the selection action failed') } unless ref $result eq 'HASH';
+	}
+	elsif ($op eq 'translate_selection') {
+		$result = eval {
+			&Manager::accessibility_selection_act('translate', {
+				text => $text, package => $package, to => $to,
+			});
+		};
+		$result = { ok => 0, error => ($@ || 'the selection action failed') } unless ref $result eq 'HASH';
+	}
+	elsif ($op eq 'read_selection') {
+		$result = eval {
+			&Manager::accessibility_selection_act('speak', {
+				text => $text, package => $package,
+			});
+		};
+		$result = { ok => 0, error => ($@ || 'the selection action failed') } unless ref $result eq 'HASH';
+		if ($result->{'ok'}) {
+			my $said = (defined $result->{'selection'} && !ref $result->{'selection'} && length $result->{'selection'})
+				? $result->{'selection'} : (defined $text ? $text : '');
+			$result->{'text'} = "$said";
+		}
+	}
+	else {
+		$result = { ok => 0, error => &subs::ui('Unknown action.') };
+	}
+	$c->render(json => $result);
+}
+
+# GET /manager/thejawn/thread
+# The last turns of the ambient companion conversation from the synced
+# guide_turn archive (shared by browser, desktop and phone), oldest first.
+sub action_37765 {
+	my $c = shift;
+	my $limit = $c->param('limit');
+	$limit = (defined $limit && !ref $limit && $limit =~ /^\s*-?\d+(?:\.\d+)?\s*$/) ? int($limit + 0) : 6;
+	$limit = 1 if $limit < 1;
+	$limit = 20 if $limit > 20;
+	my $person = eval { $c->session('person_uuid') };
+	$person = undef if !defined $person || ref $person || !length $person;
+	unless (defined $person) {
+		my $paired = eval { $c->session('app_device') || $c->session('device_uuid') };
+		if (defined $paired && !ref $paired && length $paired) {
+			my $row = eval { &subs::person_for_device($paired) };
+			$person = $row->{'uuid'}
+				if ref $row eq 'HASH' && defined $row->{'uuid'} && !ref $row->{'uuid'} && length $row->{'uuid'};
+		}
+	}
+	my $device = &subs::device_setter();
+	my $character = $c->param('character');
+	$character = (defined $character && !ref $character) ? $character . '' : '';
+	$character =~ s/^\s+|\s+$//g;
+	$character = &subs::guide_active_character({}) unless length $character;
+	my $key = &subs::guide_conversation_key({
+		base      => 'thejawn_bubble',
+		person    => $person,
+		device    => $device,
+		character => $character,
+	});
+	my $clean_turns = sub {
+		my ($rows, $max) = @_;
+		my @out;
+		foreach my $m ( @{ ref $rows eq 'ARRAY' ? $rows : [] } ) {
+			next unless ref $m eq 'HASH';
+			my $role = (defined $m->{'role'} && !ref $m->{'role'}) ? lc($m->{'role'} . '') : '';
+			my $content = (defined $m->{'content'} && !ref $m->{'content'}) ? $m->{'content'} . '' : '';
+			next unless $role eq 'user' || $role eq 'assistant';
+			my $trimmed = $content;
+			$trimmed =~ s/^\s+|\s+$//g;
+			next unless length $trimmed;
+			if ($role eq 'assistant') {
+				if ($trimmed =~ /^[\[{]/ && $trimmed =~ /[\]}]\s*$/s) {
+					my $decoded = eval { decode_json($trimmed) };
+					next if ref $decoded eq 'HASH' || ref $decoded eq 'ARRAY';
+				}
+				next if $trimmed =~ /"action"\s*:/;
+			}
+			push @out, { role => $role, content => $content };
+		}
+		if ($max > 0 && scalar @out > $max) {
+			@out = @out[ -$max .. -1 ];
+		}
+		return \@out;
+	};
+	my $archived = eval { &subs::guide_transcript_from_archive($key, { limit => $limit }) };
+	my $turns = $clean_turns->($archived, $limit);
+	if (!@{ $turns }) {
+		my $local = eval { &Manager::guide_conversation_load('thejawn_bubble') };
+		$turns = $clean_turns->($local, $limit);
+	}
+	$c->render(json => { ok => 1, turns => $turns, conversation => 'thejawn_bubble' });
+}
+
 1;
 

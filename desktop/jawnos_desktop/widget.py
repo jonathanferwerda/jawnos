@@ -681,6 +681,97 @@ def circle_fit(points):
     return (cx, cy, math.sqrt(rad_sq))
 
 
+def capture_form(capture, op):
+    """The look route fields for one action on a held capture."""
+    capture = capture if isinstance(capture, dict) else {}
+    form = {"op": op}
+    kind = str(capture.get("kind") or "")
+    text = str(capture.get("text") or "").strip()
+    if kind == "text" and text:
+        form["text"] = text
+        return form
+    image = str(capture.get("image") or "")
+    if image:
+        form["image"] = image
+    shape = str(capture.get("shape") or "")
+    if shape in ("circle", "ellipse", "square", "rectangle"):
+        form["shape"] = shape
+    return form
+
+
+def image_bytes(image):
+    """Decode a base64 picture, with or without a data: URI prefix."""
+    text = str(image or "")
+    if text.startswith("data:") and "," in text:
+        text = text.split(",", 1)[1]
+    try:
+        return base64.b64decode(text)
+    except Exception:
+        return b""
+
+
+def context_payload(front_app, layout, character="", device_uuid=""):
+    """The tap context for /manager/thejawn/context from the layout push."""
+    layout = layout if isinstance(layout, dict) else {}
+    app = str(front_app or layout.get("front") or "").strip()
+    title = str(layout.get("title") or "").strip()
+    url = str(layout.get("url") or "").strip()
+    if not title or not url:
+        for window in layout.get("windows") or []:
+            if not isinstance(window, dict):
+                continue
+            key = str(window.get("app") or window.get("key")
+                      or window.get("id") or "")
+            if app and key and key != app:
+                continue
+            if not title:
+                title = str(window.get("title") or "").strip()
+            if not url:
+                url = str(window.get("url") or window.get("src") or "").strip()
+            if title or url:
+                break
+    payload = {}
+    if app:
+        payload["app"] = app
+    if title:
+        payload["title"] = title
+    if url:
+        payload["url"] = url
+    if character:
+        payload["character"] = str(character)
+    if device_uuid:
+        payload["device_uuid"] = str(device_uuid)
+    return payload
+
+
+def thread_exchanges(turns, limit=2):
+    """Pair a thread's oldest->newest turns into (you, reply) exchanges."""
+    pairs = []
+    pending = None
+    for turn in turns if isinstance(turns, list) else []:
+        if not isinstance(turn, dict):
+            continue
+        role = str(turn.get("role") or "")
+        content = str(turn.get("content") or "").strip()
+        if not content:
+            continue
+        if role == "user":
+            if pending is not None:
+                pairs.append((pending, ""))
+            pending = content
+        elif role in ("assistant", "guide"):
+            if pending is not None:
+                pairs.append((pending, content))
+                pending = None
+            else:
+                pairs.append(("", content))
+    if pending is not None:
+        pairs.append((pending, ""))
+    if limit and len(pairs) > limit:
+        pairs = pairs[-limit:]
+    return pairs
+
+
 
 class FloatingJawn:
     def __init__(self, log, desktop_pid=0):
@@ -734,6 +825,23 @@ class FloatingJawn:
         self.bubble_last_reply = ""
         self.bubble_oneshot = False
         self.bubble_oneshot_timer = 0
+        # The held circle capture (masked PNG kept locally) and the bubble's
+        # action rows: capture actions, screenshot app chooser, context chips.
+        self.capture = None
+        self.bubble_capture = None
+        self.capture_actions = None
+        self.capture_buttons = {}
+        self.capture_shot = None
+        self.capture_shot_entry = None
+        self.capture_suggest_box = None
+        self.capture_suggest_timer = 0
+        self.capture_suggest_gen = 0
+        self.bubble_context_data = None
+        self.bubble_context = None
+        self.bubble_context_label = None
+        self.bubble_context_actions = None
+        self.bubble_context_gen = 0
+        self.bubble_thread_gen = 0
         # The unsolicited server line on show, for verdict acks: its id while
         # verdicts ride it, its text, the first-fetch baseline stamp, and the
         # id last closed by hand so a poll does not resurrect it.
@@ -937,6 +1045,64 @@ class FloatingJawn:
         self.bubble_text.set_xalign(0)
         content.pack_start(self.bubble_text, False, False, 0)
 
+        # Circle capture actions (Read / Copy / Screenshot / Translate / Detect)
+        # and the Screenshot app chooser. Hidden until a capture is held.
+        self.bubble_capture = Gtk.Box(
+            orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        self.bubble_capture.set_name("jawn_bubble_capture")
+        self.bubble_capture.set_margin_top(6)
+        self.capture_actions = Gtk.FlowBox()
+        self.capture_actions.set_name("jawn_bubble_capture_actions")
+        self.capture_actions.set_selection_mode(Gtk.SelectionMode.NONE)
+        self.capture_actions.set_max_children_per_line(3)
+        self.capture_actions.set_column_spacing(4)
+        self.capture_actions.set_row_spacing(4)
+        for action, label in (
+                ("read", "Read"), ("copy", "Copy"),
+                ("screenshot", "Screenshot"), ("translate", "Translate"),
+                ("detect", "Detect")):
+            button = Gtk.Button(label=label)
+            button.set_name("jawn_bubble_capture_" + action)
+            button.set_relief(Gtk.ReliefStyle.NONE)
+            button.connect("clicked",
+                           lambda _b, op=action: self._capture_action(op))
+            self.capture_buttons[action] = button
+            self.capture_actions.add(button)
+        self.bubble_capture.pack_start(
+            self.capture_actions, False, False, 0)
+        self.capture_shot = Gtk.Box(
+            orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        self.capture_shot.set_name("jawn_bubble_capture_shot")
+        self.capture_shot_entry = Gtk.Entry()
+        self.capture_shot_entry.set_name("jawn_bubble_capture_app")
+        self.capture_shot_entry.set_placeholder_text(
+            "App name (leave empty for Camera)")
+        self.capture_shot_entry.connect("changed", self._capture_suggest_changed)
+        self.capture_shot_entry.connect(
+            "activate", lambda _e: self._capture_save_app())
+        self.capture_suggest_box = Gtk.Box(
+            orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        self.capture_suggest_box.set_name("jawn_bubble_capture_suggest")
+        shot_buttons = Gtk.Box(
+            orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
+        shot_save = Gtk.Button(label="Save")
+        shot_save.set_name("jawn_bubble_capture_save")
+        shot_save.set_relief(Gtk.ReliefStyle.NONE)
+        shot_save.connect("clicked", lambda *_a: self._capture_save_app())
+        shot_cancel = Gtk.Button(label="Cancel")
+        shot_cancel.set_name("jawn_bubble_capture_cancel")
+        shot_cancel.set_relief(Gtk.ReliefStyle.NONE)
+        shot_cancel.connect("clicked", lambda *_a: self._capture_shot_close())
+        shot_buttons.pack_start(shot_save, False, False, 0)
+        shot_buttons.pack_start(shot_cancel, False, False, 0)
+        self.capture_shot.pack_start(
+            self.capture_shot_entry, False, False, 0)
+        self.capture_shot.pack_start(
+            self.capture_suggest_box, False, False, 0)
+        self.capture_shot.pack_start(shot_buttons, False, False, 0)
+        self.bubble_capture.pack_start(self.capture_shot, False, False, 0)
+        content.pack_start(self.bubble_capture, False, False, 0)
+
         self.bubble_chat = Gtk.Box(
             orientation=Gtk.Orientation.VERTICAL, spacing=4)
         self.bubble_chat.set_margin_bottom(6)
@@ -970,6 +1136,31 @@ class FloatingJawn:
         self.bubble_chat.pack_start(self.bubble_you, False, False, 0)
         self.bubble_chat.pack_start(self.bubble_reply, False, False, 0)
         content.pack_start(self.bubble_chat, False, False, 0)
+
+        # Tap context: the server's label/detail and action chips, only on a
+        # tap-opened bubble.
+        self.bubble_context = Gtk.Box(
+            orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        self.bubble_context.set_name("jawn_bubble_context")
+        self.bubble_context.set_margin_top(6)
+        self.bubble_context.set_margin_bottom(4)
+        self.bubble_context_label = Gtk.Label()
+        self.bubble_context_label.set_name("jawn_bubble_context_label")
+        self.bubble_context_label.set_line_wrap(True)
+        self.bubble_context_label.set_max_width_chars(34)
+        self.bubble_context_label.set_xalign(0)
+        self.bubble_context_label.set_halign(Gtk.Align.START)
+        self.bubble_context_actions = Gtk.FlowBox()
+        self.bubble_context_actions.set_name("jawn_bubble_context_actions")
+        self.bubble_context_actions.set_selection_mode(Gtk.SelectionMode.NONE)
+        self.bubble_context_actions.set_max_children_per_line(2)
+        self.bubble_context_actions.set_column_spacing(4)
+        self.bubble_context_actions.set_row_spacing(4)
+        self.bubble_context.pack_start(
+            self.bubble_context_label, False, False, 0)
+        self.bubble_context.pack_start(
+            self.bubble_context_actions, False, False, 0)
+        content.pack_start(self.bubble_context, False, False, 0)
 
         self.bubble_input = Gtk.Entry()
         self.bubble_input.set_name("jawn_bubble_input")
@@ -1026,6 +1217,9 @@ class FloatingJawn:
 
         content.show_all()
         self.bubble_chat.hide()
+        self.bubble_capture.hide()
+        self.capture_shot.hide()
+        self.bubble_context.hide()
         self.bubble_more.hide()
         self.bubble_less.hide()
         self.bubble_up.hide()
@@ -2041,15 +2235,17 @@ class FloatingJawn:
         return False
 
     def _circle_look(self, state):
-        """A completed circle: snapshot its box and ask vision, off-thread.
+        """A completed circle: snapshot its box and capture it, off-thread.
 
         The drawing and the face window hide only for the grab itself, so
-        neither is in the picture and neither stays hidden while vision
-        thinks; the face is back before the answer is even posted."""
+        neither is in the picture and neither stays hidden while the capture
+        lands; the face is back before the capture envelope is posted."""
         self._circle_hide()
         box = circle_box(state)
         if box is None:
             return
+        self._clear_context()
+        self.capture = None
         self.show_bubble("Looking\u2026", seconds=30)
         self._hide_window()
         threading.Thread(target=self._circle_look_thread,
@@ -2064,23 +2260,53 @@ class FloatingJawn:
 
     def _circle_look_thread(self, box, points=None, shape=None):
         text = "I could not look at that just now."
+        capture = None
         try:
             image = self._circle_capture(box, points, shape)
             GLib.idle_add(self._circle_reshow)
             if image:
-                form = {"image": image}
+                form = {"op": "capture", "image": image}
                 if shape in ("circle", "ellipse", "square", "rectangle"):
                     form["shape"] = shape
                 answer = self.client.post_form(
                     "/manager/sound/wake/look", form, timeout=90)
-                if isinstance(answer, dict):
-                    text = str(answer.get("text") or answer.get("error") or text)
+                if isinstance(answer, dict) and not answer.get("error"):
+                    kind = str(answer.get("kind") or "")
+                    if answer.get("ok") and kind in ("image", "text"):
+                        capture = {
+                            "kind": kind,
+                            "image": image,
+                            "shape": str(answer.get("shape") or shape or ""),
+                            "speak": bool(answer.get("speak")),
+                        }
+                        if kind == "text":
+                            capture["text"] = str(answer.get("text") or "")
+                        elif isinstance(answer.get("image"), dict):
+                            # Keep the local masked PNG for Copy/Screenshot;
+                            # the envelope only names its mime type.
+                            capture["mime"] = str(
+                                answer["image"].get("mime") or "image/png")
+                    elif answer.get("text"):
+                        text = str(answer.get("text"))
+                elif isinstance(answer, dict) and answer.get("error"):
+                    text = str(answer.get("error"))
         except Exception:
             self.log.exception("circle look failed")
-        GLib.idle_add(self._circle_answer, text)
+        if capture is not None:
+            GLib.idle_add(self._circle_capture_ready, capture)
+        else:
+            GLib.idle_add(self._circle_answer, text)
+
+    def _circle_capture_ready(self, capture):
+        self._circle_reshow()
+        self.capture = capture
+        self._clear_context()
+        self.show_bubble("Captured.", seconds=60)
+        return False
 
     def _circle_answer(self, text):
         self._circle_reshow()
+        self.capture = None
         self.show_bubble(text, seconds=60)
         return False
 
@@ -2180,6 +2406,248 @@ class FloatingJawn:
         except OSError:
             return None
 
+    # ---- circle capture actions -----------------------------------------
+
+    def _capture_action(self, action):
+        """Run one bubble action on the held circle capture."""
+        if action == "copy":
+            self._capture_copy()
+            return
+        if action == "screenshot":
+            self._capture_shot_open()
+            return
+        capture = self.capture if isinstance(self.capture, dict) else None
+        if not capture or action not in ("read", "translate", "detect"):
+            return
+        fields = capture_form(capture, action)
+        self.show_bubble("Working\u2026", seconds=60)
+
+        def work():
+            try:
+                answer = self.client.post_form(
+                    "/manager/sound/wake/look", fields, timeout=90)
+            except Exception:
+                self.log.exception("capture %s failed", action)
+                answer = None
+            GLib.idle_add(self._capture_action_done, action, answer)
+        threading.Thread(target=work, daemon=True).start()
+
+    def _capture_action_done(self, action, answer):
+        text = ""
+        if isinstance(answer, dict):
+            if answer.get("error"):
+                text = str(answer.get("error"))
+            elif action == "read":
+                text = str(answer.get("text") or "")
+                if answer.get("speak") and text:
+                    self._speak_answer(text)
+            elif action == "translate":
+                text = str(answer.get("translation") or answer.get("text") or "")
+            elif action == "detect":
+                text = str(answer.get("text") or "")
+        if not text:
+            text = "I could not do that just now."
+        self.show_bubble(text, seconds=60)
+        return False
+
+    def _speak_answer(self, text):
+        """Speak through the house voice route the page uses."""
+        said = str(text or "").strip()
+        if not said:
+            return
+
+        def work():
+            try:
+                self.client.post_form(
+                    "/manager/assistant/say",
+                    {"text": said[:800], "kind": "answer"}, timeout=20)
+            except Exception as exc:
+                self.log.warning("speak request failed: %s", exc)
+        threading.Thread(target=work, daemon=True).start()
+
+    def _capture_copy(self):
+        capture = self.capture if isinstance(self.capture, dict) else None
+        if not capture:
+            return
+        text = str(capture.get("text") or "").strip()
+        image = str(capture.get("image") or "")
+        try:
+            clipboard = Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD)
+            if text:
+                clipboard.set_text(text, -1)
+                clipboard.store()
+                self.show_bubble("Copied.", seconds=20)
+                return
+            if image:
+                data = image_bytes(image)
+                if not data:
+                    raise ValueError("empty image")
+                loader = GdkPixbuf.PixbufLoader()
+                loader.write(data)
+                loader.close()
+                pixbuf = loader.get_pixbuf()
+                if pixbuf is None:
+                    raise ValueError("unreadable picture")
+                clipboard.set_image(pixbuf)
+                clipboard.store()
+                self.show_bubble("Copied.", seconds=20)
+                return
+        except Exception as exc:
+            self.log.warning("copy failed: %s", exc)
+            self.show_bubble("I could not copy that.", seconds=20)
+            return
+        self.show_bubble("Nothing to copy.", seconds=20)
+
+    def _capture_shot_open(self):
+        if not isinstance(self.capture, dict):
+            return
+        if not self.capture.get("image"):
+            self.show_bubble("No picture to save.", seconds=20)
+            return
+        self.capture_shot_entry.set_text("")
+        self._capture_suggest_clear()
+        self.capture_shot.show()
+        self._sync_bubble_parts()
+        self.bubble_capture.show()
+        self._set_bubble_typing_focus(True)
+        GLib.idle_add(self._grab_capture_entry)
+
+    def _grab_capture_entry(self):
+        if self.stop_event.is_set() or not self.window:
+            return False
+        try:
+            if self.capture_shot_entry.get_visible():
+                self.window.present()
+                self.capture_shot_entry.grab_focus()
+        except Exception:
+            pass
+        return False
+
+    def _capture_shot_close(self):
+        if self.capture_suggest_timer:
+            GLib.source_remove(self.capture_suggest_timer)
+            self.capture_suggest_timer = 0
+        self.capture_suggest_gen += 1
+        if getattr(self, "capture_shot", None) is not None:
+            self.capture_shot.hide()
+            self._capture_suggest_clear()
+        return False
+
+    def _capture_suggest_clear(self):
+        try:
+            for child in self.capture_suggest_box.get_children():
+                child.destroy()
+        except Exception:
+            pass
+
+    def _capture_suggest_changed(self, *_args):
+        if self.capture_suggest_timer:
+            GLib.source_remove(self.capture_suggest_timer)
+        self.capture_suggest_timer = GLib.timeout_add(
+            250, self._capture_suggest_fire)
+        return False
+
+    def _capture_suggest_fire(self):
+        self.capture_suggest_timer = 0
+        try:
+            query = str(self.capture_shot_entry.get_text() or "").strip()
+        except Exception:
+            query = ""
+        self.capture_suggest_gen += 1
+        gen = self.capture_suggest_gen
+
+        def work():
+            try:
+                path = ("/manager/thejawn/apps/suggest?q="
+                        + urllib.parse.quote(query))
+                raw = self.client.get_text(path, timeout=6)
+                data = json.loads(raw) if raw else None
+            except Exception:
+                data = None
+            apps = data.get("apps") if isinstance(data, dict) else None
+            GLib.idle_add(self._capture_suggest_show, gen, query, apps)
+        threading.Thread(target=work, daemon=True).start()
+        return False
+
+    def _capture_suggest_show(self, gen, query, apps):
+        if gen != self.capture_suggest_gen or not isinstance(apps, list):
+            return False
+        if not self.capture_shot.get_visible():
+            return False
+        try:
+            current = str(self.capture_shot_entry.get_text() or "").strip()
+        except Exception:
+            current = ""
+        if current != query:
+            return False
+        self._capture_suggest_clear()
+        for entry in apps[:6]:
+            if not isinstance(entry, dict):
+                continue
+            app = str(entry.get("app") or "").strip()
+            if not app:
+                continue
+            title = str(entry.get("title") or app).strip()
+            label = (title if title and title.lower() != app.lower()
+                     else app.replace("_", " ").title())
+            button = Gtk.Button(label=label)
+            safe = re.sub(r"[^A-Za-z0-9_-]", "-", app)
+            button.set_name("jawn_bubble_capture_app_" + safe)
+            button.set_relief(Gtk.ReliefStyle.NONE)
+            button.connect("clicked",
+                           lambda _b, value=app: self._capture_suggest_pick(value))
+            button.show()
+            self.capture_suggest_box.pack_start(button, False, False, 0)
+        if self.capture_suggest_box.get_children():
+            self.capture_suggest_box.show_all()
+        return False
+
+    def _capture_suggest_pick(self, app):
+        try:
+            self.capture_shot_entry.set_text(str(app or ""))
+        except Exception:
+            pass
+        self._capture_suggest_clear()
+        return False
+
+    def _capture_save_app(self):
+        capture = self.capture if isinstance(self.capture, dict) else None
+        if not capture or not capture.get("image"):
+            self.show_bubble("No picture to save.", seconds=20)
+            return
+        try:
+            app = str(self.capture_shot_entry.get_text() or "").strip()
+        except Exception:
+            app = ""
+        form = {"image": str(capture.get("image") or "")}
+        if app:
+            form["app"] = app
+        shape = str(capture.get("shape") or "")
+        if shape in ("circle", "ellipse", "square", "rectangle"):
+            form["shape"] = shape
+        self._capture_shot_close()
+        self.show_bubble("Saving\u2026", seconds=60)
+
+        def work():
+            try:
+                answer = self.client.post_form(
+                    "/manager/thejawn/capture/save", form, timeout=30)
+            except Exception:
+                self.log.exception("capture save failed")
+                answer = None
+            GLib.idle_add(self._capture_save_done, answer)
+        threading.Thread(target=work, daemon=True).start()
+
+    def _capture_save_done(self, answer):
+        if isinstance(answer, dict) and answer.get("ok"):
+            app_name = str(answer.get("app_name") or answer.get("app") or "Camera")
+            self.show_bubble("Saved to " + app_name, seconds=30)
+        elif isinstance(answer, dict) and answer.get("error"):
+            self.show_bubble(str(answer.get("error")), seconds=30)
+        else:
+            self.show_bubble("I could not save that picture.", seconds=30)
+        return False
+
     def _tap(self):
         """A single tap shows the status; a second inside the beat listens.
 
@@ -2226,8 +2694,216 @@ class FloatingJawn:
             self._hide_bubble()
             return False
         if self._show_tapped_line():
+            self._tap_open_extras()
             return False
         self.show_chat_bubble()
+        self._tap_open_extras()
+        return False
+
+    def _tap_open_extras(self):
+        """A tap-opened bubble: shared thread and context-aware actions."""
+        self.capture = None
+        self._clear_context()
+        self._sync_bubble_parts()
+        self._load_bubble_context()
+        self._load_bubble_thread()
+
+    def _clear_context(self):
+        self.bubble_context_gen += 1
+        self.bubble_context_data = None
+        if getattr(self, "bubble_context", None) is not None:
+            self._context_actions_clear()
+            self.bubble_context.hide()
+        return False
+
+    def _context_actions_clear(self):
+        try:
+            self.bubble_context_label.set_text("")
+            for child in self.bubble_context_actions.get_children():
+                child.destroy()
+        except Exception:
+            pass
+
+    def _load_bubble_context(self):
+        self.bubble_context_gen += 1
+        gen = self.bubble_context_gen
+        payload = context_payload(
+            self.front_app, self.layout, self.face_character,
+            self._device_uuid())
+        form = {"context": json.dumps(payload)}
+        for key, value in payload.items():
+            form[key] = str(value)
+
+        def work():
+            try:
+                answer = self.client.post_form(
+                    "/manager/thejawn/context", form, timeout=10)
+            except Exception:
+                answer = None
+            GLib.idle_add(self._apply_bubble_context, gen, answer)
+        threading.Thread(target=work, daemon=True).start()
+
+    def _apply_bubble_context(self, gen, answer):
+        if gen != self.bubble_context_gen:
+            return False
+        if not isinstance(answer, dict) or not answer.get("ok"):
+            return False
+        if (not self.bubble.get_visible() or self.bubble_voice
+                or self.capture is not None):
+            return False
+        actions = [item for item in (answer.get("actions") or [])
+                   if isinstance(item, dict)][:4]
+        label = str(answer.get("label") or "").strip()
+        detail = str(answer.get("detail") or "").strip()
+        if not label and not detail and not actions:
+            return False
+        self.bubble_context_data = {
+            "label": label,
+            "detail": detail,
+            "actions": actions,
+            "app": str(answer.get("app") or ""),
+            "package": str(answer.get("package") or ""),
+        }
+        self._render_context()
+        self._sync_bubble_parts()
+        if self.bubble.get_visible():
+            face = self._face_screen_pos()
+            if face:
+                self._schedule_bubble_anchor(face)
+            self._queue_canvas()
+        return False
+
+    def _render_context(self):
+        ctx = (self.bubble_context_data
+               if isinstance(self.bubble_context_data, dict) else {})
+        label = str(ctx.get("label") or "").strip()
+        detail = str(ctx.get("detail") or "").strip()
+        text = label
+        if detail and detail != label:
+            text = (label + " \u2014 " + detail) if label else detail
+        self.bubble_context_label.set_text(text)
+        self.bubble_context_label.set_visible(bool(text))
+        self._context_actions_clear()
+        for action in ctx.get("actions") or []:
+            if not isinstance(action, dict):
+                continue
+            title = str(action.get("label") or action.get("id")
+                        or action.get("op") or "").strip()
+            if not title:
+                continue
+            button = Gtk.Button(label=title)
+            ident = str(action.get("id") or action.get("op") or "act")
+            button.set_name("jawn_bubble_context_"
+                            + re.sub(r"[^A-Za-z0-9_-]", "-", ident))
+            button.set_relief(Gtk.ReliefStyle.NONE)
+            button.connect("clicked",
+                           lambda _b, payload=dict(action):
+                           self._context_action(payload))
+            button.show()
+            self.bubble_context_actions.pack_start(button, False, False, 0)
+        if self.bubble_context_actions.get_children():
+            self.bubble_context_actions.show_all()
+
+    def _context_action(self, action):
+        if not isinstance(action, dict):
+            return
+        op = str(action.get("op") or "").strip()
+        if not op:
+            return
+        if op == "web_measure":
+            self.show_bubble(
+                "Bring the web window forward and use its measure tool.",
+                seconds=30)
+            self._open_desktop()
+            return
+        if op == "web_save":
+            self.show_bubble(
+                "Select the text on the page, then tap Jawn to save it.",
+                seconds=30)
+            return
+        form = {"op": op}
+        for key in ("package", "app", "text", "to", "account"):
+            value = action.get(key)
+            if value is not None and str(value) != "":
+                form[key] = str(value)
+
+        def work():
+            try:
+                answer = self.client.post_form(
+                    "/manager/thejawn/context/act", form, timeout=20)
+            except Exception:
+                self.log.exception("context action %s failed", op)
+                answer = None
+            GLib.idle_add(self._context_action_done, op, answer)
+        threading.Thread(target=work, daemon=True).start()
+
+    def _context_action_done(self, op, answer):
+        text = ""
+        if isinstance(answer, dict):
+            if answer.get("error") and not answer.get("ok"):
+                text = str(answer.get("error"))
+            else:
+                text = str(answer.get("text") or "")
+                if not text:
+                    if op == "reconcile":
+                        text = "The ledger is reconciled."
+                    elif op == "save_transcript":
+                        text = "Saved the conversation."
+                    elif op == "save_selection":
+                        text = "Saved the selection."
+                    elif op == "translate_selection":
+                        text = str(answer.get("translation") or "")
+                    elif op == "read_selection":
+                        text = str(answer.get("selection") or "")
+                    if not text and answer.get("error"):
+                        text = str(answer.get("error"))
+        if not text:
+            text = "I could not do that just now."
+        self.show_bubble(text, seconds=30)
+        return False
+
+    def _load_bubble_thread(self):
+        self.bubble_thread_gen += 1
+        gen = self.bubble_thread_gen
+        character = str(self.face_character or self.character_choice or "").strip()
+        path = "/manager/thejawn/thread?limit=6"
+        if character:
+            path += "&character=" + urllib.parse.quote(character)
+
+        def work():
+            try:
+                raw = self.client.get_text(path, timeout=6)
+                data = json.loads(raw) if raw else None
+            except Exception:
+                data = None
+            turns = data.get("turns") if isinstance(data, dict) else None
+            if isinstance(turns, list):
+                GLib.idle_add(self._apply_bubble_thread, gen, turns)
+        threading.Thread(target=work, daemon=True).start()
+
+    def _apply_bubble_thread(self, gen, turns):
+        if gen != self.bubble_thread_gen:
+            return False
+        if not self.bubble.get_visible() or self.capture is not None:
+            return False
+        if getattr(self, "bubble_watchdog", 0):
+            return False
+        if str(self.bubble_you.get_text() or "").strip() == "Thinking\u2026":
+            return False
+        pairs = thread_exchanges(turns, limit=2)
+        if not pairs:
+            return False
+        last = pairs[-1]
+        prev = pairs[-2] if len(pairs) >= 2 else ("", "")
+        self.bubble_you_prev.set_text(str(prev[0] or "").strip())
+        self.bubble_reply_prev.set_text(str(prev[1] or "").strip())
+        self.bubble_you.set_text(str(last[0] or "").strip())
+        self.bubble_reply.set_text(str(last[1] or "").strip())
+        if last[0] and last[1]:
+            self.bubble_last_you = str(last[0]).strip()
+            self.bubble_last_reply = str(last[1]).strip()
+        self._sync_chat_labels()
+        self._queue_canvas()
         return False
 
     def _listen_from_tap(self):
@@ -3091,6 +3767,20 @@ class FloatingJawn:
         else:
             self.bubble_input_row.show()
             self.bubble_actions.show()
+        capture = self.capture if isinstance(self.capture, dict) else None
+        show_capture = bool(capture and not self.bubble_voice
+                            and self.bubble_text.get_visible())
+        if show_capture:
+            self.bubble_capture.show()
+        else:
+            self.bubble_capture.hide()
+            self.capture_shot.hide()
+        context = (self.bubble_context_data
+                   if isinstance(self.bubble_context_data, dict) else None)
+        if context and not self.bubble_voice and not show_capture:
+            self.bubble_context.show()
+        else:
+            self.bubble_context.hide()
 
     def _sync_chat_labels(self):
         self.bubble_you_prev.set_visible(bool(self.bubble_you_prev.get_text().strip()))
@@ -3272,7 +3962,7 @@ class FloatingJawn:
                 data = self.client.post_form(
                     "/manager/help/act",
                     {"followup": 1, "since": str(since), "question": said,
-                     "conversation": "thejawn_desktop", "context": "{}"},
+                     "conversation": "thejawn_bubble", "context": "{}"},
                     timeout=10)
             except Exception:
                 continue
@@ -3308,7 +3998,7 @@ class FloatingJawn:
                     "/manager/help/act",
                     {"question": said,
                      "transcript": json.dumps(messages),
-                     "conversation": "thejawn_desktop",
+                     "conversation": "thejawn_bubble",
                      "context": "{}",
                      "since": str(since)},
                     timeout=20)
@@ -3393,6 +4083,9 @@ class FloatingJawn:
         if getattr(self, "bubble_oneshot_timer", 0):
             GLib.source_remove(self.bubble_oneshot_timer)
             self.bubble_oneshot_timer = 0
+        self.capture = None
+        self._capture_shot_close()
+        self._clear_context()
         # The line closed by hand (or timed out) is not resurrected by the poll;
         # a notice has no verdict id, so the shown id is what remembers it.
         shown = getattr(self, "bubble_shown_id", "")
@@ -3471,6 +4164,7 @@ class FloatingJawn:
             self.bubble_line_ts = 0
         self.bubble_verdict_id = bid if kind in ("rest", "agenda") else ""
         self.bubble_shown_id = bid
+        self._clear_context()
         self.show_bubble(text, seconds=10, voice=False)
         return False
 
@@ -3543,6 +4237,7 @@ class FloatingJawn:
                 self._toggle_listening()
             text = ""
         if text and not capturing and self.state_loaded:
+            self._clear_context()
             self.show_bubble(text, voice=bool(listening))
         self.last_heard = heard
         self.last_reply = reply

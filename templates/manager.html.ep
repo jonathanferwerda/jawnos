@@ -86,6 +86,7 @@
 			<span class="assistant_page_badge" style="display:none;font-size:11px;opacity:.75;border:1px solid var(--line);border-radius:10px;padding:1px 6px;white-space:nowrap;" hint="<%= &subs::ui('This associate can read and fill the window in front of you') %>"><%= &subs::lang('page_agent') %></span>
 			<% my $guide_confirm = &subs::setting_grabber({ app => '__president', setting => 'guide_confirm', device => 'all' }); %>
 			<span class="assistant_new hover" hint="Open another associate, with its own thread" style="cursor:var(--jawnos-cursor-pointer, pointer);font-size:16px;font-weight:bold;line-height:1;opacity:.6;padding:0 3px;">+</span>
+			<button type="button" class="assistant_to_bubble window_action" hint="<%= &subs::ui('Back to bubble') %>" aria-label="<%= &subs::ui('Back to bubble') %>" style="display:none;width:auto;padding:0 7px;font-size:11px;line-height:normal;"><%= &subs::ui('Bubble') %></button>
 			<img class="assistant_config little_thumb hover" hint="Configure the Guide's associate" src="<%= &subs::icon_for('/images/make believe/set_button.png') %>" jawnos_icon="/images/make believe/set_button.png">
 			<span class="navbar_buttons">
 				<button type="button" class="assistant_minimize window_action" hint="Minimize"><% if ($assistant_min_icon ne '') { %><img class="window_control_icon" src="<%= $assistant_min_icon %>"><% } else { %>_<% } %></button>
@@ -393,6 +394,42 @@
 		border: 1px solid var(--line); background: var(--panel-2); color: inherit;
 		cursor: var(--jawnos-cursor-pointer, pointer);
 	}
+	#thejawn_companion .thejawn_bubble_row[hidden],
+	#thejawn_companion .thejawn_bubble_actions[hidden],
+	#thejawn_companion .thejawn_bubble_capture[hidden],
+	#thejawn_companion .thejawn_bubble_context[hidden],
+	#thejawn_companion .thejawn_bubble_screenshot[hidden],
+	#thejawn_companion .thejawn_screenshot_suggestions[hidden] { display: none; }
+	#thejawn_companion .thejawn_bubble_context { margin-bottom: 6px; }
+	#thejawn_companion .thejawn_bubble_context_label { font-size: 12px; font-weight: 600; line-height: 1.3; }
+	#thejawn_companion .thejawn_bubble_context_detail { font-size: 11px; opacity: .78; line-height: 1.3; overflow-wrap: break-word; }
+	#thejawn_companion .thejawn_bubble_context_actions,
+	#thejawn_companion .thejawn_bubble_capture_actions { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
+	#thejawn_companion .thejawn_bubble_context_actions button,
+	#thejawn_companion .thejawn_bubble_capture_actions button,
+	#thejawn_companion .thejawn_bubble_screenshot button {
+		font: inherit; font-size: 12px; padding: 3px 9px; border-radius: 999px;
+		border: 1px solid var(--line); background: var(--panel-2); color: inherit;
+		cursor: var(--jawnos-cursor-pointer, pointer);
+	}
+	#thejawn_companion .thejawn_bubble_screenshot {
+		display: flex; flex-wrap: wrap; gap: 4px; align-items: center; margin-top: 6px;
+	}
+	#thejawn_companion .thejawn_bubble_screenshot input {
+		flex: 1 1 110px; min-width: 0; font: inherit; font-size: 12px; padding: 3px 7px;
+		border-radius: 7px; border: 1px solid var(--line); background: var(--panel-2); color: inherit;
+	}
+	#thejawn_companion .thejawn_screenshot_suggestions {
+		flex-basis: 100%; display: flex; flex-direction: column; gap: 2px;
+	}
+	#thejawn_companion .thejawn_screenshot_suggestion {
+		text-align: left; border-radius: 7px !important; font-size: 11.5px !important;
+	}
+	#thejawn_companion .thejawn_bubble_status {
+		font-size: 11.5px; opacity: .85; margin-top: 5px; min-height: 1.1em; line-height: 1.3;
+		overflow-wrap: break-word;
+	}
+	#thejawn_companion .thejawn_bubble_status:empty { display: none; }
 
 	/* The voice listener on the desk: a small dot and a ring while it is
 	   armed, a faster ring/dot while the question is recorded. All words
@@ -511,6 +548,27 @@
 				<button type="button" class="thejawn_bubble_close" aria-label="<%= &subs::ui('Dismiss') %>">×</button>
 			</div>
 			<div class="thejawn_bubble_text"></div>
+			<div class="thejawn_bubble_context" hidden>
+				<div class="thejawn_bubble_context_label"></div>
+				<div class="thejawn_bubble_context_detail"></div>
+				<div class="thejawn_bubble_context_actions"></div>
+			</div>
+			<div class="thejawn_bubble_capture" hidden>
+				<div class="thejawn_bubble_capture_actions">
+					<button type="button" class="thejawn_capture_read" aria-label="<%= &subs::ui('Read') %>" hint="<%= &subs::ui('Read') %>"><%= &subs::ui('Read') %></button>
+					<button type="button" class="thejawn_capture_copy" aria-label="<%= &subs::ui('Copy') %>" hint="<%= &subs::ui('Copy') %>"><%= &subs::ui('Copy') %></button>
+					<button type="button" class="thejawn_capture_screenshot" aria-label="<%= &subs::ui('Screenshot') %>" hint="<%= &subs::ui('Screenshot') %>"><%= &subs::ui('Screenshot') %></button>
+					<button type="button" class="thejawn_capture_translate" aria-label="<%= &subs::ui('Translate') %>" hint="<%= &subs::ui('Translate') %>"><%= &subs::ui('Translate') %></button>
+					<button type="button" class="thejawn_capture_detect" aria-label="<%= &subs::ui('Detect') %>" hint="<%= &subs::ui('Detect') %>"><%= &subs::ui('Detect') %></button>
+				</div>
+				<div class="thejawn_bubble_screenshot" hidden>
+					<input type="text" class="thejawn_screenshot_app" placeholder="<%= &subs::ui('App name (blank for Camera)') %>" aria-label="<%= &subs::ui('App name (blank for Camera)') %>">
+					<button type="button" class="thejawn_screenshot_save"><%= &subs::ui('Save') %></button>
+					<button type="button" class="thejawn_screenshot_cancel"><%= &subs::ui('Cancel') %></button>
+					<div class="thejawn_screenshot_suggestions" hidden></div>
+				</div>
+			</div>
+			<div class="thejawn_bubble_status" role="status" aria-live="polite"></div>
 			<div class="thejawn_bubble_chat" hidden>
 				<div class="thejawn_bubble_you thejawn_bubble_prev"></div>
 				<div class="thejawn_bubble_reply thejawn_bubble_prev"></div>

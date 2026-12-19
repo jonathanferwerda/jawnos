@@ -389,6 +389,8 @@ sub accessibility_selection_act;
 sub accessibility_selection_offer;
 sub accessibility_transcript_ingest;
 sub accessibility_transcript_save;
+sub thejawn_capture_save;
+sub thejawn_context_for;
 sub travel_speed_calculator;
 sub centre_view_grabber;
 sub search_index_setting;
