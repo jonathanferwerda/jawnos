@@ -1080,6 +1080,103 @@ sub _p2p_ble_distance_m {
 	return sprintf('%.1f', $metres) + 0;
 }
 
+# The network map a roster row advertises for itself, decoded from the JSON
+# column (or taken as-is from a mirror that arrived already decoded).
+sub _p2p_machine_network {
+	my ($rm) = @_;
+	return {} unless ref $rm eq 'HASH';
+	my $net = $rm->{'network'};
+	return $net if ref $net eq 'HASH';
+	return {} unless defined $net && !ref $net && length $net;
+	my $decoded = eval { decode_json($net) };
+	return ref $decoded eq 'HASH' ? $decoded : {};
+}
+
+# The tailnet's CGNAT range is the VPN path between machines.
+sub _p2p_vpn_address {
+	my ($ip) = @_;
+	return 0 unless defined $ip && !ref $ip && length $ip;
+	return $ip =~ /^100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./ ? 1 : 0;
+}
+
+# A private address on a LAN the house can share: not loopback, link-local,
+# the tailnet (that is the VPN path) or the USB gadget cable (192.168.7/24).
+sub _p2p_lan_address {
+	my ($ip) = @_;
+	return 0 unless defined $ip && !ref $ip && $ip =~ /^\d{1,3}(?:\.\d{1,3}){3}$/;
+	return 0 if &_p2p_vpn_address($ip);
+	return 0 if $ip =~ /^(?:0\.|127\.|169\.254\.|192\.168\.7\.)/;
+	return 1 if $ip =~ /^(?:10\.|192\.168\.|172\.(?:1[6-9]|2\d|3[01])\.)/;
+	return 0;
+}
+
+# A VPN interface by name: Tailscale and the usual tun/wg/vpn names carry a
+# private address that must not be mistaken for the house LAN.
+sub _p2p_vpn_nic {
+	my ($nic) = @_;
+	return defined $nic && $nic =~ /^(?:tailscale|wg|tun|utun|vpn|ppp)/i ? 1 : 0;
+}
+
+# Every LAN and VPN address a roster row knows for itself: its direct columns,
+# the interfaces its own network map advertised, and a literal manager host.
+sub _p2p_machine_addresses {
+	my ($rm) = @_;
+	my (%lan, %vpn);
+	return (\%lan, \%vpn) unless ref $rm eq 'HASH';
+	my $add = sub {
+		my ($ip, $vpn_nic) = @_;
+		return unless defined $ip && !ref $ip && length $ip;
+		if (&_p2p_vpn_address($ip) || $vpn_nic) { $vpn{$ip} = 1; return; }
+		$lan{$ip} = 1 if &_p2p_lan_address($ip);
+	};
+	$add->($rm->{'lan_ip'});
+	$add->($rm->{'ip'});
+	$add->($rm->{'tailnet_ip'}, 1) if defined $rm->{'tailnet_ip'} && length $rm->{'tailnet_ip'};
+	if (defined $rm->{'manager'} && $rm->{'manager'} =~ m{^https?://(\[[^\]]+\]|[^/:]+)}) {
+		my $host = $1;
+		$host =~ s/^\[|\]$//g;
+		$add->($host) if $host =~ /^\d{1,3}(?:\.\d{1,3}){3}$/;
+	}
+	my $net = &_p2p_machine_network($rm);
+	foreach my $nic (sort keys %{$net}) {
+		next if $nic eq 'public_address';
+		my $entry = $net->{$nic};
+		next unless ref $entry eq 'HASH';
+		$add->($entry->{'ip'}, &_p2p_vpn_nic($nic));
+	}
+	return (\%lan, \%vpn);
+}
+
+# This machine's own LAN and VPN addresses from the interface report. Only a
+# peer on one of our LAN subnets is a LAN route; a tailnet address is a VPN
+# route when this machine has a VPN interface of its own.
+sub _p2p_self_addresses {
+	my ($interfaces) = @_;
+	my (%lan, %vpn);
+	$interfaces = {} unless ref $interfaces eq 'HASH';
+	foreach my $nic (keys %{$interfaces}) {
+		my $entry = $interfaces->{$nic};
+		next unless ref $entry eq 'HASH';
+		my $ip = $entry->{'ip'};
+		next unless defined $ip && !ref $ip && length $ip;
+		if (&_p2p_vpn_address($ip) || &_p2p_vpn_nic($nic)) { $vpn{$ip} = 1; next; }
+		$lan{$ip} = 1 if &_p2p_lan_address($ip);
+	}
+	return (\%lan, \%vpn);
+}
+
+# The codebase's same-network test: the first three IPv4 octets. Kept local so
+# the P2P map does not need another Loader export for a one-line comparison.
+sub _p2p_share_lan {
+	my ($ip, $self_lan) = @_;
+	return 0 unless defined $ip && $ip =~ /^(\d{1,3}\.\d{1,3}\.\d{1,3})\.\d{1,3}$/;
+	my $net = $1;
+	foreach my $me (keys %{ ref $self_lan eq 'HASH' ? $self_lan : {} }) {
+		return 1 if $me =~ /^(\d{1,3}\.\d{1,3}\.\d{1,3})\.\d{1,3}$/ && $1 eq $net;
+	}
+	return 0;
+}
+
 sub p2p_network_zones {
 	my ($args) = @_;
 	$args ||= {};
@@ -1175,6 +1272,13 @@ sub p2p_network_map {
 	my $embedded_status = ref $args->{'embedded'} eq 'ARRAY' ? &$as_list($args->{'embedded'})
 		: &$as_list(eval { &subs::embedded_levels_cached() } || []);
 	my $zones_in = ref $args->{'zones'} ? &$as_list($args->{'zones'}) : [];
+	my ($self_lan, $self_vpn);
+	my $ensure_self_addresses = sub {
+		return if defined $self_lan;
+		my $interfaces = exists $args->{'interfaces'} ? $args->{'interfaces'}
+			: (eval { &subs::network_interface_reporter() } || {});
+		($self_lan, $self_vpn) = &_p2p_self_addresses($interfaces);
+	};
 
 	my $self_rating = $args->{'place_rating'};
 	unless (defined $self_rating && $self_rating =~ /^[123]$/) {
@@ -1225,7 +1329,7 @@ sub p2p_network_map {
 		return $dev{$id};
 	};
 
-	my (%by_origin, %by_host, %by_chip);
+	my (%by_origin, %by_host, %by_chip, %machine_lan, %machine_active);
 	# A T-Deck or T-Watch in the house's embedded list has a chip id, not a
 	# signatorial. Give it a node and map every candidate origin the hash can pick
 	# to it, so a frame heard by the phone or the laptop names the same device.
@@ -1266,6 +1370,32 @@ sub p2p_network_map {
 		foreach my $key (qw(hostname fqdn ip)) {
 			next unless defined $rm->{$key} && length $rm->{$key};
 			$by_host{lc $rm->{$key}} = $row;
+		}
+		# The machine's LAN and VPN routes from here. The link is drawn from
+		# the centre to the peer, and the peer's own zone carries the links it
+		# sees between itself and the other machines.
+		my ($peer_lan, $peer_vpn) = &_p2p_machine_addresses($rm);
+		if (keys %{$peer_lan}) {
+			$machine_lan{$id} = [ sort keys %{$peer_lan} ];
+			$machine_active{$id} = (($rm->{'connection'} // '') eq 'active') ? 1 : 0;
+		}
+		if (%{$peer_lan} || %{$peer_vpn}) {
+			$ensure_self_addresses->();
+			my $t_state = (($rm->{'connection'} // '') eq 'active') ? 'connected' : 'known';
+			my ($lan_ip) = grep { &_p2p_share_lan($_, $self_lan) } sort keys %{$peer_lan};
+			my ($vpn_ip) = sort keys %{$peer_vpn};
+			if (defined $lan_ip) {
+				push @{$row->{'transports'}}, {
+					id => 'lan', state => $t_state, ip => $lan_ip,
+					direct => ($t_state eq 'connected' ? 1 : 0),
+				};
+			}
+			if (defined $vpn_ip && keys %{$self_vpn}) {
+				push @{$row->{'transports'}}, {
+					id => 'vpn', state => $t_state, ip => $vpn_ip,
+					direct => ($t_state eq 'connected' ? 1 : 0),
+				};
+			}
 		}
 	}
 
@@ -1439,6 +1569,29 @@ sub p2p_network_map {
 	# of them. The same pass carries BLE and ESP-NOW links from a zone.
 	my @zones_out;
 	my @extra_links;
+	# Two roster machines advertising an address on the same private LAN can
+	# reach each other directly, even when this machine reaches them over VPN.
+	my @lan_ids = sort grep { ref $machine_lan{$_} eq 'ARRAY' && @{$machine_lan{$_}} } keys %machine_lan;
+	for my $i (0 .. $#lan_ids) {
+		for my $j ($i + 1 .. $#lan_ids) {
+			my ($a, $b) = ($lan_ids[$i], $lan_ids[$j]);
+			my ($a_ip, $b_ip);
+			PAIR: for my $x (@{$machine_lan{$a}}) {
+				for my $y (@{$machine_lan{$b}}) {
+					if (&_p2p_share_lan($x, { $y => 1 })) {
+						($a_ip, $b_ip) = ($x, $y);
+						last PAIR;
+					}
+				}
+			}
+			next unless defined $a_ip;
+			push @extra_links, {
+				from => $a, to => $b, transport => 'lan',
+				state => (($machine_active{$a} && $machine_active{$b}) ? 'connected' : 'known'),
+				ip => $b_ip,
+			};
+		}
+	}
 	my %zone_seen;
 	my %sig_to_device;
 	$sig_to_device{$sig} = 'self' if length $sig;
@@ -1530,6 +1683,7 @@ sub p2p_network_map {
 						place => $t->{'place'} // '', reporter => $zname,
 						(defined $t->{'rssi'} ? (rssi => $t->{'rssi'}) : ()),
 						(defined $t->{'distance_m'} ? (distance_m => $t->{'distance_m'}) : ()),
+						(defined $t->{'ip'} ? (ip => $t->{'ip'}) : ()),
 					};
 					next;
 				}
@@ -1646,7 +1800,7 @@ sub p2p_network_map {
 	}
 
 	my @devices;
-	my %counts = (ultrasonic => 0, ble => 0, espnow => 0);
+	my %counts = (ultrasonic => 0, ble => 0, espnow => 0, lan => 0, vpn => 0);
 	foreach my $id (@order) {
 		my $d = $dev{$id};
 		my %seen_id;
@@ -1674,10 +1828,24 @@ sub p2p_network_map {
 				reporter => $t->{'reporter'} // '',
 				(defined $t->{'rssi'} ? (rssi => $t->{'rssi'}) : ()),
 				(defined $t->{'distance_m'} ? (distance_m => $t->{'distance_m'}) : ()),
+				(defined $t->{'ip'} ? (ip => $t->{'ip'}) : ()),
 			};
 		}
 	}
 	push @links, @extra_links;
+	# LAN and VPN are symmetric: both ends can report the same route, and a
+	# peer's zone can echo the link this machine already drew. Keep the first
+	# (this machine's own view) so one connection does not draw twice.
+	my %route_seen;
+	@links = grep {
+		my $t = $_->{'transport'} // '';
+		if ($t eq 'lan' || $t eq 'vpn') {
+			my ($a, $b) = ($_->{'from'} // 'self', $_->{'to'} // '');
+			($a, $b) = sort ($a, $b);
+			!$route_seen{join('|', $a, $b, $t)}++;
+		}
+		else { 1 }
+	} @links;
 
 	my $mesh_on = $args->{'ultrasonic_state'};
 	unless (defined $mesh_on && length $mesh_on) {
@@ -1733,6 +1901,8 @@ sub p2p_network_map {
 			{ id => 'ultrasonic', state => $mesh_on, peers => $counts{'ultrasonic'} },
 			{ id => 'espnow', state => $espnow_state, peers => $counts{'espnow'} },
 			{ id => 'ble', state => $ble_on, peers => $counts{'ble'} },
+			{ id => 'lan', state => ((defined $self_lan && keys %{$self_lan}) ? 'on' : 'off'), peers => $counts{'lan'} },
+			{ id => 'vpn', state => ((defined $self_vpn && keys %{$self_vpn}) ? 'on' : 'off'), peers => $counts{'vpn'} },
 		],
 		devices => \@devices,
 		links   => \@links,

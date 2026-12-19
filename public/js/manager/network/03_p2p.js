@@ -20,6 +20,8 @@ function networkP2PTransportLabel(id) {
 	if (id === 'ultrasonic') { return networkT('Ultrasonic'); }
 	if (id === 'ble') { return networkT('Bluetooth'); }
 	if (id === 'espnow') { return networkT('ESP-NOW'); }
+	if (id === 'lan') { return networkT('LAN'); }
+	if (id === 'vpn') { return networkT('VPN'); }
 	return String(id || '');
 }
 
@@ -32,6 +34,8 @@ function networkP2PStateLabel(state) {
 	if (state === 'heard') { return networkT('Heard'); }
 	if (state === 'seen') { return networkT('Seen'); }
 	if (state === 'sent') { return networkT('Sent'); }
+	if (state === 'connected') { return networkT('Connected'); }
+	if (state === 'known') { return networkT('Known'); }
 	return String(state || '');
 }
 
@@ -68,6 +72,8 @@ function networkP2PBlipColour(ping) {
 	}
 	if (ping.transport === 'ble') { return '#3b82f6'; }
 	if (ping.transport === 'espnow') { return '#a33'; }
+	if (ping.transport === 'lan') { return '#0ea5e9'; }
+	if (ping.transport === 'vpn') { return '#8b5cf6'; }
 	return '#888';
 }
 
@@ -80,7 +86,7 @@ function networkP2PMapSignature(data, devices, links) {
 		var ts = d.transports || [];
 		for (var j = 0; j < ts.length; j++) {
 			var t = ts[j] || {};
-			parts.push('t', t.id || '', t.state || '', t.relayed ? 1 : 0);
+			parts.push('t', t.id || '', t.state || '', t.relayed ? 1 : 0, t.ip || '');
 		}
 	}
 	for (var k = 0; k < links.length; k++) {
@@ -164,6 +170,8 @@ function networkP2PLinkStyle(link) {
 	}
 	else if (link.transport === 'ble') { colour = '#3b82f6'; dash = '2 4'; }
 	else if (link.transport === 'espnow') { colour = '#a33'; dash = '8 4'; }
+	else if (link.transport === 'lan') { colour = '#0ea5e9'; if (link.state !== 'connected') { dash = '10 4'; } }
+	else if (link.transport === 'vpn') { colour = '#8b5cf6'; dash = '10 4'; }
 	return { colour: colour, width: width, dash: dash };
 }
 
@@ -198,7 +206,7 @@ function networkP2PRenderMap(map, data, devices, links) {
 		if (!linkGroups[gkey]) { linkGroups[gkey] = []; }
 		linkGroups[gkey].push({ link: link, from: from_id, to: link.to });
 	}
-	var transportRank = { ultrasonic: 0, ble: 1, espnow: 2 };
+	var transportRank = { ultrasonic: 0, lan: 1, vpn: 2, ble: 3, espnow: 4 };
 	var spacing = 7;
 	for (var gkey in linkGroups) {
 		if (!Object.prototype.hasOwnProperty.call(linkGroups, gkey)) { continue; }
@@ -546,6 +554,7 @@ function networkP2PDetailLine(panel, label, value) {
 
 function networkP2PDetailTransportText(t) {
 	var text = networkP2PTransportLabel(t.id) + ': ' + networkP2PStateLabel(t.state);
+	if ((t.id === 'lan' || t.id === 'vpn') && t.ip) { text += ' \u00b7 ' + t.ip; }
 	if (t.from && t.from !== 'self') { text += ' \u00b7 ' + networkT('via {0}', t.reporter || t.from); }
 	if (t.place) { text += ' \u00b7 ' + networkP2PPlaceLabel(t.place); }
 	if (t.relayed) { text += ' \u00b7 ' + networkT('Relayed'); }
@@ -733,7 +742,7 @@ function networkRenderP2P(data) {
 		item.append($('<span>').addClass('network_p2p_swatch')
 			.attr('data-transport', t.id || '').attr('data-state', t.state || ''));
 		var text = networkP2PTransportLabel(t.id) + ' \u2014 ' + networkP2PStateLabel(t.state);
-		if (t.id === 'ultrasonic' || t.id === 'ble') { text += ' (' + (Number(t.peers) || 0) + ')'; }
+		if (t.id === 'ultrasonic' || t.id === 'ble' || t.id === 'lan' || t.id === 'vpn') { text += ' (' + (Number(t.peers) || 0) + ')'; }
 		item.append(document.createTextNode(text));
 		legend.append(item);
 	});

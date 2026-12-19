@@ -114,6 +114,23 @@ ok(!subs::chirp_listen_slot_wanted(10, 4, [ 1 ]), 'a slot no known peer uses kee
 ok(subs::chirp_listen_slot_wanted(10, 4, [ 1, 2 ]), 'any known phase is enough');
 ok(subs::chirp_listen_slot_wanted(10, 4, [ 'x', undef ]), 'junk in the table leaves nothing learned, so the slot is listened to');
 
+# A learned phase expires with the neighbour lease. An adjacent stale phase
+# otherwise overlaps a live peer's capture every other period, so the live
+# peer is only heard every 64 s and its 70 s lease lapses between visits.
+is_deeply([ subs::chirp_listen_phases({
+	a => { phase => 9, at => 1000 },
+	b => { phase => 8, at => 900 },
+	c => { phase => 9, at => 1010 },
+}, 1000, 70) ], [ 9 ], 'a phase heard only outside the lease leaves the listen rotation');
+is_deeply([ subs::chirp_listen_phases({
+	a => { phase => 9, at => 1000 },
+	b => { phase => 8, at => 995 },
+}, 1000, 70) ], [ 8, 9 ], 'fresh phases stay in the rotation');
+is_deeply([ subs::chirp_listen_phases({}, 1000, 70) ], [], 'no learned peers leaves the rotation empty');
+like(scalar read_file("$root/lib/JawnOS/Domain/ChirpAudio.pm"),
+	qr/\$settling \? \(\) : &chirp_listen_phases\(/,
+	'the listener uses only the live learned phases');
+
 # --- the place lease merges rather than overwrites -------------------------
 my $lease_path = "$dir/place.json";
 my $now = 5_000_000;

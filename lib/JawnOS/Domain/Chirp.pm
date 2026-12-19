@@ -509,6 +509,28 @@ sub chirp_listen_slot_wanted {
 	return 0;
 }
 
+# The phases a listener should open the microphone for: every sender heard
+# within the neighbour lease. A sender that has gone quiet (a board unplugged, a
+# phone that left) must drop out of the rotation; an adjacent stale phase makes
+# the capture overlap a live peer's slot every other period, so the live peer
+# is only heard every sixty-four seconds and its seventy-second lease lapses
+# between visits.
+sub chirp_listen_phases {
+	my ($known, $now, $ttl) = @_;
+	$now = time() unless defined $now && $now =~ /^\d+$/;
+	$ttl = $CHIRP_NEIGHBOUR_MS / 1000 unless defined $ttl && $ttl =~ /^\d+$/ && $ttl > 0;
+	my (%seen, @phases);
+	foreach my $sender (sort keys %{ ref $known eq 'HASH' ? $known : {} }) {
+		my $entry = $known->{$sender};
+		next unless ref $entry eq 'HASH'
+			&& defined $entry->{'phase'} && $entry->{'phase'} =~ /^\d+$/;
+		next if ($entry->{'at'} // 0) < $now - $ttl;
+		next if $seen{$entry->{'phase'}}++;
+		push @phases, $entry->{'phase'};
+	}
+	return sort { $a <=> $b } @phases;
+}
+
 # ---- the place lease -------------------------------------------------------
 # A frame that says "I am here and my place is private" is evidence for a few
 # seconds, not a setting. The listener writes this small JSON file on the

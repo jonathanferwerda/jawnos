@@ -153,6 +153,7 @@ ok(subs::provides('p2p_network_map'), 'the P2P map helper is in the domain loade
 ok(subs::provides('p2p_network_zones'), 'the remote zone reader is in the domain loader');
 ok(subs::provides('chirp_place_type'), 'the place-type helper is in the domain loader');
 ok(subs::provides('chirp_send_period'), 'the live send period helper is in the domain loader');
+ok(subs::provides('chirp_listen_phases'), 'the live-phase helper is in the domain loader');
 ok(subs::provides('chirp_embedded_origins'), 'the embedded origin candidates helper is in the domain loader');
 
 # The BLE distance estimate is a log-distance path-loss estimate clamped for the
@@ -286,7 +287,13 @@ like($p2p_js, qr/link\.from \|\| 'self'/, 'and draws links from the machine that
 like($p2p_js, qr/networkT\('via \{0\}'/, 'naming the reporting zone in callouts and pills');
 like($p2p_js, qr/networkT\('~\{0\} m'/, 'showing the distance estimate in metres');
 like($p2p_js, qr/function networkP2PLinkStyle/, 'link colours are shared by the drawn line and its pulse');
-like($p2p_js, qr/var transportRank = \{ ultrasonic: 0, ble: 1, espnow: 2 \}/, 'links between the same pair are ordered by transport');
+like($p2p_js, qr/var transportRank = \{ ultrasonic: 0, lan: 1, vpn: 2, ble: 3, espnow: 4 \}/, 'links between the same pair are ordered by transport');
+like($p2p_js, qr/id === 'lan'/, 'the map labels LAN routes');
+like($p2p_js, qr/id === 'vpn'/, 'and VPN routes');
+like($p2p_js, qr/link\.state !== 'connected'/, 'a known LAN route draws dashed');
+like($p2p_js, qr/\(t\.id === 'lan' \|\| t\.id === 'vpn'\) && t\.ip/, 'the detail panel names a route address');
+like($template, qr/\.network_p2p_swatch\[data-transport="lan"\]/, 'the legend swatch styles a LAN link');
+like($template, qr/\.network_p2p_swatch\[data-transport="vpn"\]/, 'and a VPN link');
 like($p2p_js, qr/var spacing = 7/, 'and drawn beside each other');
 like($p2p_js, qr/function networkP2PPulse\b/, 'each ping sends a pulse along its link');
 like($p2p_js, qr/function networkP2PPulseTick/, 'the pulse travels across the map');
@@ -303,12 +310,16 @@ like($help, qr/watch console can chirp too \(send-only\)/, 'and the watch consol
 like($help, qr/links are drawn beside each other/, 'the Help topic explains parallel links');
 like($help, qr/pulse along its line/, 'and the ping pulse');
 like($help, qr/speaks once every half minute/, 'and the slower chirp cadence');
+like($help, qr/LAN links draw solid cyan/, 'the Help topic explains LAN links');
+like($help, qr/VPN links draw dashed violet/, 'and VPN links');
 my $voice_doc = read_file("$root/docs/voice-inputs.md");
 like($voice_doc, qr/pins its details in a panel/, 'the voice doc mentions the pinned detail panel');
 like($voice_doc, qr/RSSI and an estimated distance in\s+metres/, 'and the Bluetooth distance estimate');
 like($voice_doc, qr/watch console can chirp too, send-only/, 'and the watch console chirp');
 like($voice_doc, qr/links run beside each other/, 'the voice doc explains parallel links');
 like($voice_doc, qr/pulse\s+along its line/, 'and the ping pulse');
+like($voice_doc, qr/solid\s+cyan for LAN links/, 'the voice doc explains LAN links');
+like($voice_doc, qr/dashed violet for VPN links/, 'and VPN links');
 
 # --- outgoing beacon blips and the deck on the console ----------------------
 my $deck_id = 'deck:13495436';
@@ -550,5 +561,58 @@ my $zone_list = subs::p2p_network_zones({
 is(scalar @{$zone_list}, 2, 'the zone reader keeps the machines that answered');
 is_deeply(\@zone_calls, [ $phone_sig, 'table-sig', 'down-sig' ], 'and asks each other machine once, never itself');
 is($zone_list->[0]->{'self'}{'name'}, 'localhost', 'returning the peer map it read');
+
+# --- LAN and VPN routes on the map ------------------------------------------
+my $route_map = subs::p2p_network_map({
+	now_ms => $now,
+	signatorial => $self_sig,
+	self_name => 'Laptop',
+	self_kind => 'computer',
+	place_rating => 1,
+	ultrasonic_state => 'on',
+	ble_state => 'on',
+	interfaces => {
+		eth0 => { ip => '192.168.1.10' },
+		tailscale0 => { ip => '100.64.0.10' },
+	},
+	machines => [
+		{ signatorial => $self_sig, hostname => 'Laptop', connection => 'active' },
+		{ signatorial => 'lan-sig', hostname => 'Table', connection => 'active',
+		  network => JSON::PP::encode_json({ eth0 => { ip => '192.168.1.20' }, tailscale0 => { ip => '100.64.0.20' } }) },
+		{ signatorial => 'lan2-sig', hostname => 'Tablet', connection => 'active',
+		  network => JSON::PP::encode_json({ eth0 => { ip => '192.168.1.21' }, tailscale0 => { ip => '100.64.0.21' } }) },
+		{ signatorial => 'vpn-sig', hostname => 'Phone', connection => 'inactive',
+		  ip => '100.64.0.30', tailnet_ip => '100.64.0.30' },
+		{ signatorial => 'away-sig', hostname => 'Away', connection => 'active',
+		  network => JSON::PP::encode_json({ wlan0 => { ip => '172.20.0.5' } }) },
+	],
+	chirp => [], ble => [], decks => [], sent => [],
+});
+my %rd = map { $_->{'id'} => $_ } @{ $route_map->{'devices'} };
+my ($table_lan) = grep { $_->{'id'} eq 'lan' } @{ $rd{'machine:lan-sig'}{'transports'} };
+ok($table_lan, 'a machine on this LAN gets a LAN link');
+is($table_lan->{'ip'}, '192.168.1.20', 'with its LAN address');
+is($table_lan->{'state'}, 'connected', 'connected while the roster row is active');
+my ($table_vpn) = grep { $_->{'id'} eq 'vpn' } @{ $rd{'machine:lan-sig'}{'transports'} };
+ok($table_vpn, 'and a VPN link when it also advertises a tailnet address');
+is($table_vpn->{'ip'}, '100.64.0.20', 'with its tailnet address');
+my ($phone_vpn) = grep { $_->{'id'} eq 'vpn' } @{ $rd{'machine:vpn-sig'}{'transports'} };
+ok($phone_vpn, 'a peer on another LAN still gets a VPN link');
+is($phone_vpn->{'state'}, 'known', 'marked known while the roster row is inactive');
+ok(!grep({ $_->{'id'} eq 'lan' } @{ $rd{'machine:vpn-sig'}{'transports'} }), 'and no LAN link');
+ok(!grep({ $_->{'id'} eq 'lan' || $_->{'id'} eq 'vpn' } @{ $rd{'machine:away-sig'}{'transports'} }),
+	'a peer whose private subnet is not ours gets no LAN link');
+my @rlinks = @{ $route_map->{'links'} };
+ok(scalar(grep { $_->{'from'} eq 'self' && $_->{'to'} eq 'machine:lan-sig' && $_->{'transport'} eq 'lan' && ($_->{'ip'} // '') eq '192.168.1.20' } @rlinks),
+	'the LAN route is a link from the centre with its address');
+ok(scalar(grep { $_->{'to'} eq 'machine:vpn-sig' && $_->{'transport'} eq 'vpn' && ($_->{'ip'} // '') eq '100.64.0.30' } @rlinks),
+	'the VPN route is a link from the centre');
+ok(scalar(grep { $_->{'from'} eq 'machine:lan-sig' && $_->{'to'} eq 'machine:lan2-sig' && $_->{'transport'} eq 'lan' && ($_->{'ip'} // '') eq '192.168.1.21' } @rlinks),
+	'two machines sharing a LAN are linked to each other with their address');
+my %rt = map { $_->{'id'} => $_ } @{ $route_map->{'transports'} };
+is($rt{'lan'}->{'state'}, 'on', 'LAN is listed as on when this machine has a LAN address');
+is($rt{'lan'}->{'peers'}, 2, 'with its link count');
+is($rt{'vpn'}->{'state'}, 'on', 'VPN is listed as on when this machine has a VPN interface');
+is($rt{'vpn'}->{'peers'}, 3, 'with its link count');
 
 done_testing();

@@ -1214,7 +1214,7 @@ sub chirp_listen_loop {
 	});
 	my $phase = &chirp_send_phase($name, $CHIRP_SEND_PERIOD);
 	my $started_at = time();
-	my %known;    # origin => phase, learned from a verified frame
+	my %known;    # origin => { phase => int, at => wall time heard }
 	my %last_attempt;    # phase => wall time it was last listened to
 	my $busy_logged = 0;
 	my $next_setting = time() + 60;
@@ -1239,7 +1239,7 @@ sub chirp_listen_loop {
 		if (($routed->{'action'} // '') eq 'deliver' || ($routed->{'action'} // '') eq 'relay') {
 			my $frame = $routed->{'frame'};
 			my $sender = ref $frame eq 'HASH' ? $frame->{'origin'} : undef;
-			$known{$sender} = $sender % $CHIRP_SEND_PERIOD
+			$known{$sender} = { phase => $sender % $CHIRP_SEND_PERIOD, at => time() }
 				if defined $sender && $sender =~ /^\d+$/;
 		}
 	};
@@ -1274,7 +1274,7 @@ sub chirp_listen_loop {
 		# phase 0 would otherwise hide the phone on phase 3 for two minutes.
 		my $settling = (time() - $started_at) < $CHIRP_SETTLE_SECONDS
 			&& scalar(keys %known) < 2;
-		my @phases = $settling ? () : values %known;
+		my @phases = $settling ? () : &chirp_listen_phases(\%known, time());
 		if (!$is_android) {
 			$broker = eval { &chirp_audio_broker_open({}) } unless ref $broker eq 'HASH';
 			unless (ref $broker eq 'HASH') {
