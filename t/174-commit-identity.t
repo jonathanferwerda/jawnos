@@ -1,4 +1,4 @@
-# tests-for: .githooks/pre-commit docs/AGENTS-concurrency.md
+# tests-for: .githooks/pre-commit docs/AGENTS-concurrency.md AGENTS.md
 # covers:    A commit whose author or committer would not be the house identity
 #            is refused in the house tree - whether the name came from
 #            -c user.name, --author, or GIT_AUTHOR_*/GIT_COMMITTER_* - with the

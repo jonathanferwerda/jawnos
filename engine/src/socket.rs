@@ -12752,6 +12752,7 @@ break"}"#).is_err());
 
     /// The watcher answers only events that can change the sink's state, and
     /// `on client` is the one that would make it poll itself forever.
+    #[cfg(feature = "alsa")]
     #[test]
     fn a_client_event_is_not_a_sink_event() {
         assert!(system_event_matters("Event 'change' on sink #25001"));

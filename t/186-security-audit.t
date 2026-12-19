@@ -86,7 +86,10 @@ write_file("$hostdir/ss.txt", join "\n",
 	'tcp   LISTEN 0      100    *:8022             *:*',
 	'udp   UNCONN 0      0      0.0.0.0:41641      0.0.0.0:*',
 	'');
-my $host_json = `perl "$root/scripts/security_audit.pl" --host --json --root "$root" --authorized-keys-file "$hostdir/authorized_keys" --ss-file "$hostdir/ss.txt" 2>/dev/null`;
+# --no-host-packages skips dpkg -V: on a hosted runner the package check
+# hashes the whole image and takes ~8 minutes under load, crossing the
+# suite's per-test timeout. The host fixtures here are keys and listeners.
+my $host_json = `perl "$root/scripts/security_audit.pl" --host --no-host-packages --json --root "$root" --authorized-keys-file "$hostdir/authorized_keys" --ss-file "$hostdir/ss.txt" 2>/dev/null`;
 my $host_report = eval { JSON::PP->new->decode($host_json) } || {};
 my @host_findings = @{ $host_report->{'findings'} || [] };
 my @keys = grep { $_->{'id'} eq 'host.ssh.key' } @host_findings;
@@ -118,26 +121,26 @@ ok(!(grep { ($_->{'path'} // '') =~ m{(?:^|/)vendor/|\.min\.js\z} } @js),
 
 # The accepted-by-design TLS fallbacks are evidence-pinned too: the entry names
 # the source line, so a reflow cannot break the trunk and a new insecure call
-# cannot inherit the accepted one. Twenty-two entries cover twenty-four
+# cannot inherit the accepted one. Twenty-three entries cover twenty-five
 # findings because Remote's helper line appears in two branches under one entry
 # and Lan's identical line appears in nearby_position and operator_door_push
 # under another.
 my @tls_entries = grep { $_->{'id'} eq 'tls.insecure' } @{$allow};
-is(scalar @tls_entries, 22, 'the accepted insecure-TLS sites are listed');
+is(scalar @tls_entries, 23, 'the accepted insecure-TLS sites are listed');
 ok(!(grep { !defined $_->{'evidence'} || !length $_->{'evidence'} } @tls_entries),
 	'each accepted insecure-TLS site is pinned by evidence');
 ok(!(grep { defined $_->{'line'} } @tls_entries), 'none is pinned by line');
 my %tls_pin = map { (($_->{'path'} // '') . "\0" . $_->{'evidence'}) => 1 } @tls_entries;
 is(scalar keys %tls_pin, scalar @tls_entries, 'no two accepted insecure-TLS sites share a path and pin');
-is(scalar @{$allow}, 27, 'the allowlist carries twenty-seven evidence-pinned entries');
-is($report->{'summary'}{'known'}, 29, 'twenty-nine findings are known by evidence');
+is(scalar @{$allow}, 28, 'the allowlist carries twenty-eight evidence-pinned entries');
+is($report->{'summary'}{'known'}, 30, 'thirty findings are known by evidence');
 
-# The run marks those twenty-four known (two entries each cover two findings).
+# The run marks those twenty-five known (two entries each cover two findings).
 # The firmware no longer disables verification: each board pins the house CA
 # (firmware/house_ca.h, t/282), so the thirteen firmware calls are gone and
 # every insecure-TLS finding left is an evidence-pinned design site.
 my @tls_known = grep { $_->{'known'} } @tls;
-is(scalar @tls_known, 24, 'the accepted insecure-TLS findings are known');
+is(scalar @tls_known, 25, 'the accepted insecure-TLS findings are known');
 my $design_path = qr{^(?:lib/JawnOS/Domain/(?:Tunnel|Lan)\.pm|lib/JawnOS/Domain/Device\.pm|lib/JawnOS/Controller/manager_configure2\.pm|perl/tunnel\.pl)$};
 my $firmware_path = qr{^(?:jp|jt|jw)/};
 my @design = grep { $_->{'path'} =~ $design_path } @tls;

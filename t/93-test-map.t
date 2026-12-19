@@ -374,4 +374,21 @@ subtest 'a run defaults to the gate tier, and --no-gate restores claiming' => su
 	like($out, qr/"gate":0/, 'a plain listing does not default to the gate');
 };
 
+subtest 'a claimed markdown file keeps its test; an unclaimed one is ignored' => sub {
+	my ($out, $rc) = run_tests_for('--files', 'AGENTS.md', '--json');
+	is($rc, 0, 'the picker runs');
+	like($out, qr/"tests":\[[^\]]*"t\/123-agents-map\.t"/,
+		'AGENTS.md selects the map test that names it');
+	like($out, qr/"tests":\[[^\]]*"t\/94-agent-context\.t"/,
+		'and the coding-context test');
+	unlike($out, qr/"full":1/, 'without forcing the full suite');
+	like($out, qr/"unmapped":\[\]/, 'and is not reported unmapped');
+
+	my $ghost = join('', 'unclaimed-map-note', '.md');
+	($out, $rc) = run_tests_for('--files', $ghost, '--json');
+	is($rc, 0, 'an unclaimed markdown file still runs');
+	like($out, qr/"tests":\[\]/, 'and selects no test');
+	unlike($out, qr/"full":1/, 'nor the full suite');
+};
+
 done_testing();

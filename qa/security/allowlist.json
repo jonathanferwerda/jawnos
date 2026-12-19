@@ -43,6 +43,12 @@
 	},
 	{
 		"id": "tls.insecure",
+		"path": "lib/JawnOS/Domain/Network.pm",
+		"evidence": "if ($verified) { &subs::peer_tls_verify($ua) } else { $ua->insecure(1) }",
+		"reason": "The bounded P2P zone fetch takes the peer rail's transport decision: peer_secure_url names the house-CA listener when the peer proves it, and only an unproven peer keeps the signed insecure fallback. The request carries the peer signature."
+	},
+	{
+		"id": "tls.insecure",
 		"path": "lib/JawnOS/Domain/House.pm",
 		"evidence": "if ($ask_verified) { &subs::peer_tls_verify($ua) } else { $ua->insecure(1) }",
 		"reason": "The reachability probe uses the transport each base's own listener proved: the verified house-CA listener is verified, and the plain manager port keeps the signed insecure fallback. The probe carries the signed claim."

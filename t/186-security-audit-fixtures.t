@@ -93,4 +93,25 @@ ok($pinned && $pinned->{'known'}, 'a shifted finding matching the evidence stays
 ok($loose && !$loose->{'known'}, 'a different eval at a new line in the same file is new')
 	or diag($al_json);
 
+# --no-host-packages skips the slow dpkg -V; the default host pass runs it.
+{
+	my $bin = tempdir(CLEANUP => 1);
+	my $marker = "$bin/dpkg-ran";
+	write_file("$bin/dpkg", "#!/bin/sh\ntouch \"$marker\"\nexit 0\n");
+	chmod 0755, "$bin/dpkg";
+	my $keys = "$bin/authorized_keys";
+	write_file($keys, '');
+	my $ss = "$bin/ss.txt";
+	write_file($ss, '');
+	local $ENV{'PATH'} = "$bin:$ENV{'PATH'}";
+	my $skipped = `$^X "$root/scripts/security_audit.pl" --host --no-host-packages --json --root "$fx" --authorized-keys-file "$keys" --ss-file "$ss" 2>/dev/null`;
+	my $rep = eval { JSON::PP->new->decode($skipped) };
+	ok(ref $rep eq 'HASH', 'the audit reports with host packages off');
+	ok(!-e $marker, 'and skips dpkg -V');
+	my $ran = `$^X "$root/scripts/security_audit.pl" --host --json --root "$fx" --authorized-keys-file "$keys" --ss-file "$ss" 2>/dev/null`;
+	$rep = eval { JSON::PP->new->decode($ran) };
+	ok(ref $rep eq 'HASH', 'the default host audit still reports');
+	ok(-e $marker, 'and invokes dpkg -V');
+}
+
 done_testing();

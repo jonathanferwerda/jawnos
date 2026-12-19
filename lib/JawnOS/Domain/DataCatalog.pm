@@ -296,7 +296,10 @@ sub data_catalog_search($text) {
 			my $synonyms = $DATA_CATALOG_SYNONYM{$word} || [];
 			for my $rank ( 0 .. $#$synonyms ) {
 				next unless lc($synonyms->[$rank]) eq $tname;
-				&_data_catalog_hit(\%hits, $table, undef, 85 - 2 * $rank, 'synonym');
+				# The explicit house synonym outranks a table whose name merely
+				# carries the word as a token (appointment_log, device_requests):
+				# the synonym map names the table the house means.
+				&_data_catalog_hit(\%hits, $table, undef, 92 - 2 * $rank, 'synonym');
 			}
 		}
 		for my $column ( @{ &_data_catalog_columns($table) } ) {

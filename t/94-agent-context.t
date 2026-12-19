@@ -1,4 +1,4 @@
-# tests-for: qa/coding_night/lib/CodingContext.pm qa/coding_night/lib/CodingEdit.pm qa/coding_night/agent.pl qa/coding_night/run.pl
+# tests-for: qa/coding_night/lib/CodingContext.pm qa/coding_night/lib/CodingEdit.pm qa/coding_night/agent.pl qa/coding_night/run.pl AGENTS.md docs/coding_agent_protocols.md
 # covers:    The 06:00 agent's context assembly: section retrieval for the deep
 #           notes, the fixed prompt order, the generated repository index, the
 #           reply cap and the token accounting.
@@ -369,7 +369,9 @@ like($run_src, qr/\$run->\{'context_sections'\}/, 'the run report records the pe
 	is($agents->{'truncated'}, 0, 'the document is no longer cut short');
 	like($real->{'system'}, qr/^\[DROPPED: sections about commands this agent cannot run:/m,
 		'the drop is declared');
-	cmp_ok(scalar @{ $agents->{'dropped'} || [] }, '>=', 4, 'and the sections are named');
+	# The APK/firmware/web/phone sections moved to .agents/skills, so the map
+	# carries only the two remaining shell-only headings.
+	cmp_ok(scalar @{ $agents->{'dropped'} || [] }, '>=', 2, 'and the remaining shell-only sections are named');
 }
 
 done_testing();

@@ -42,7 +42,7 @@ subs::preload($_) for qw(
 	remote_machine_tunnel_processor remote_machine_lister
 	signatorial_designer rightNow ble_chip_record ble_may_serve
 	db_select config_reader peer_manager_base peer_manager_host
-	nearby_position operator_door_push
+	nearby_position operator_door_push _p2p_remote_zone_fetch
 );
 
 # A user agent that records the TLS decision it was given. Nothing here opens a
@@ -587,7 +587,59 @@ my %stubs = (
 		'and still asks the origin the crest named');
 }
 
-# The five sources: a conditional fallback is allowed, an unconditional one is not.
+# _p2p_remote_zone_fetch: the bounded P2P zone agent keeps the canonical TLS
+# decision. The verified listener gets the house CA; only an unproven peer
+# falls back to the signed insecure rail.
+{
+	my @made;
+	my $ok;
+	{
+		no warnings 'redefine';
+		local *Mojo::UserAgent::new = sub {
+			my $u = FakeUA->new;
+			$u->{'get_result'} = FakeRes->new('{"ok":1}');
+			push @made, $u;
+			return $u;
+		};
+		local *subs::peer_secure_url = sub { return ('https://10.0.0.5:45551', 1) };
+		local *subs::peer_tls_verify = sub { $_[0]->tls_options({ SSL_ca_file => '/fixture/house-ca.pem' }); return 1 };
+		local *subs::signatorial_designer = sub { 'self-sig' };
+		local *subs::peer_sign_request = sub { };
+		$ok = subs::_p2p_remote_zone_fetch({ manager => 'https://10.0.0.5:45545', ip => '10.0.0.5' });
+	}
+	ok($ok, 'the zone fetch reads the answer');
+	is($made[0]->{'insecure'}, 0, 'the zone fetch keeps verification on for a verified peer');
+	is($made[0]->{'tls'}{'SSL_ca_file'} // '', '/fixture/house-ca.pem', 'and applies the house CA');
+	is($made[0]->{'gets'}->[0] // '',
+		'https://10.0.0.5:45551/manager/network/p2p?signatorial=self-sig&local=1',
+		'and asks the verified listener');
+}
+{
+	my @made;
+	my $ok;
+	{
+		no warnings 'redefine';
+		local *Mojo::UserAgent::new = sub {
+			my $u = FakeUA->new;
+			$u->{'get_result'} = FakeRes->new('{"ok":1}');
+			push @made, $u;
+			return $u;
+		};
+		local *subs::peer_secure_url = sub { return ($_[1], 0) };
+		local *subs::peer_tls_verify = sub { return 1 };
+		local *subs::signatorial_designer = sub { 'self-sig' };
+		local *subs::peer_sign_request = sub { };
+		$ok = subs::_p2p_remote_zone_fetch({ manager => 'https://10.0.0.5:45545', ip => '10.0.0.5' });
+	}
+	ok($ok, 'an unverified peer still answers the zone fetch');
+	is($made[0]->{'insecure'}, 1, 'and that route is the only one that turns verification off');
+	is($made[0]->{'gets'}->[0] // '',
+		'https://10.0.0.5:45545/manager/network/p2p?signatorial=self-sig&local=1',
+		'using the stored manager');
+}
+
+# The standalone sources: a conditional fallback is allowed, an unconditional
+# one is not.
 # The remote input socket is exempt: it dials the manager port the signed HTTP
 # route already reaches and relies on the peer signature, not TLS, so its
 # insecure(1) is deliberate (see the block above it).
@@ -595,6 +647,7 @@ for my $rel (qw(
 	lib/JawnOS/Domain/Key.pm
 	lib/JawnOS/Domain/Devicews.pm
 	lib/JawnOS/Domain/Ble2.pm
+	lib/JawnOS/Domain/Network.pm
 	lib/JawnOS/Controller/manager_people.pm
 )) {
 	my $source = slurp_file(root() . '/' . $rel);

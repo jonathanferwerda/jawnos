@@ -62,6 +62,13 @@ ok( $calendar{'appointments'}, '"calendar" finds appointments through the synony
 my %money = map { $_->{'table'} => 1 } @{ &subs::data_catalog_search('money') };
 ok( $money{'appointments'}, '"money" finds appointments' );
 
+my $appointment = &subs::data_catalog_search('appointment');
+is( $appointment->[0]->{'table'}, 'appointments',
+	'"appointment" ranks the house table over appointment_log' );
+my $device = &subs::data_catalog_search('device');
+is( $device->[0]->{'table'}, 'devices',
+	'"device" ranks devices over device_requests' );
+
 my $ranked = &subs::data_catalog_search('timestamp');
 is( ref $ranked, 'ARRAY', 'a column search returns rows' );
 is_deeply( [ map { $_->{'score'} } @$ranked ],

@@ -1032,7 +1032,9 @@ sub _p2p_remote_zone_fetch {
 	# the P2P tab polls every few seconds. remote_machine_lister already picked
 	# the LAN/tailnet manager; a short timeout keeps a sleeping peer cheap.
 	require Mojo::UserAgent;
-	my $base = eval { &subs::peer_manager_base($rm->{'manager'} || '') } || '';
+	my ($secure_manager, $verified) = eval { &subs::peer_secure_url($rm, $rm->{'manager'} || '') };
+	my $manager = $verified ? $secure_manager : ($rm->{'manager'} || '');
+	my $base = eval { &subs::peer_manager_base($manager) } || '';
 	return undef unless length $base;
 	my $me = eval { &subs::signatorial_designer() } || '';
 	my $url = $base . '/manager/network/p2p?signatorial=' . $me . '&local=1';
@@ -1041,7 +1043,7 @@ sub _p2p_remote_zone_fetch {
 		inactivity_timeout => $args->{'inactivity_timeout'} // 2,
 		request_timeout   => $args->{'request_timeout'} // 3,
 	);
-	$ua->insecure(1);
+	if ($verified) { &subs::peer_tls_verify($ua) } else { $ua->insecure(1) }
 	$ua->on(start => sub { my ($ua, $tx) = @_; eval { &subs::peer_sign_request($tx->req) }; });
 	my $res = eval { $ua->get($url)->result };
 	return undef unless $res && $res->is_success;

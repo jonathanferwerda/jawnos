@@ -460,6 +460,16 @@ for my $path (@changed) {
 		next;
 	}
 	if (not_tested($path)) {
+		# A doc/markdown file is ignored by default, but a test whose
+		# `tests-for:` header names it pins its content (AGENTS.md, the baked
+		# protocols). Honor that explicit header claim; the body-mention tier
+		# stays off so a stray filename in prose cannot widen a docs change.
+		my @claimed = ($path =~ /\.md$/) ? header_tests_for_path($path) : ();
+		if (@claimed) {
+			$selected{$_} = 1 for @claimed;
+			$path_tests{$path} = \@claimed;
+			next;
+		}
 		push @ignored, $path;
 		$path_tests{$path} = '(not tested)';
 		next;

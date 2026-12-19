@@ -3,6 +3,7 @@
 #
 #   perl scripts/security_audit.pl                 # tree + host
 #   perl scripts/security_audit.pl --check         # tree only (fast, no host probes)
+#   perl scripts/security_audit.pl --no-host-packages # host probes without dpkg -V
 #   perl scripts/security_audit.pl --json          # machine-readable report
 #   perl scripts/security_audit.pl --write-report  # also writes a report the QA panel reads
 #
@@ -32,8 +33,8 @@ use JSON::PP;
 use POSIX qw(strftime);
 use Getopt::Long;
 
-my %opt = (check => 0, json => 0, host => 1, 'write-report' => 0, 'fail-on' => 'high', root => '');
-GetOptions(\%opt, 'check', 'json', 'host!', 'write-report', 'fail-on=s', 'root=s', 'ss-file=s', 'authorized-keys-file=s') or die "usage: $0 [--check] [--json] [--no-host] [--write-report] [--fail-on high|medium|low] [--root DIR] [--ss-file FILE] [--authorized-keys-file FILE]\n";
+my %opt = (check => 0, json => 0, host => 1, 'host-packages' => 1, 'write-report' => 0, 'fail-on' => 'high', root => '');
+GetOptions(\%opt, 'check', 'json', 'host!', 'host-packages!', 'write-report', 'fail-on=s', 'root=s', 'ss-file=s', 'authorized-keys-file=s') or die "usage: $0 [--check] [--json] [--no-host] [--no-host-packages] [--write-report] [--fail-on high|medium|low] [--root DIR] [--ss-file FILE] [--authorized-keys-file FILE]\n";
 $opt{host} = 0 if $opt{check};
 
 my $root = $opt{root} ? abs_path($opt{root}) : abs_path(File::Spec->catdir(dirname(abs_path($0)), '..'));
@@ -478,11 +479,13 @@ if ($opt{host}) {
 		}
 	}
 
-	my ($dr, $dpkg) = capture('dpkg', '-V');
-	if ($dr == 0) {
-		my @changed = grep { /^\?\?5/ } split /\n/, $dpkg;
-		for my $line (@changed[ 0 .. ($#changed > 9 ? 9 : $#changed) ]) {
-			finding('low', 'host.package.changed', 'integrity', 'a package file differs from its manifest', evidence => redact($line), fix => 'review the file; reinstall the package if unexpected');
+	if ($opt{'host-packages'}) {
+		my ($dr, $dpkg) = capture('dpkg', '-V');
+		if ($dr == 0) {
+			my @changed = grep { /^\?\?5/ } split /\n/, $dpkg;
+			for my $line (@changed[ 0 .. ($#changed > 9 ? 9 : $#changed) ]) {
+				finding('low', 'host.package.changed', 'integrity', 'a package file differs from its manifest', evidence => redact($line), fix => 'review the file; reinstall the package if unexpected');
+			}
 		}
 	}
 

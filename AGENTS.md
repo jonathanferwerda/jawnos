@@ -82,7 +82,7 @@ for the exact file/folder/name. A wrong guess costs far more tokens than a quest
   `--dry-run` skips it), so an app write with no verify clause and no accepted reason fails
   before tests; it skips `# suite: nightly` (name one file to run it anyway), which
   `perl qa/run.pl --profile full` runs with `$HOME/.cargo/bin` on PATH. Never bare `prove -l t`.
-  `docs/`, `.md` and `LICENSE` observe nothing.
+  `docs/`, `.md` and `LICENSE` observe nothing (a test's `tests-for:` header can still claim one).
 - Engines and staged builds, master plumbing, verify manifest, restart record, sockets, Docker,
   installers: `docs/AGENTS-restart.md`, `docs/docker.md`, `docs/install-updates.md`. Engine builds:
   `scripts/build_engine.pl --if-stale`, `scripts/build_video.pl --if-stale`.
