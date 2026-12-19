@@ -1416,6 +1416,182 @@ sub purchase_source_uuid_parent {
 				. $data_only . ' data-only, ' . $stock_fixed . ' stock row(s)');
 			return 1;
 		},
+		'vape_merge_slth_v1' => sub {
+			# Fold the historical spelling `slth` into the real Stlth shelf:
+			# warehouse rows, transaction/appointment items and the umbrella list.
+			my $now = &rightNow();
+			my ($warehouse_n, $appt_n, $setting_n) = (0, 0, 0);
+			my $fix_item;
+			$fix_item = sub {
+				my ($node, $changed) = @_;
+				return unless ref $node;
+				if (ref $node eq 'HASH') {
+					foreach my $k ( keys %{$node} ) {
+						my $v = $node->{$k};
+						if (lc($k) eq 'item' && defined $v && !ref $v && $v =~ /^\s*slth\s*$/i) {
+							$node->{$k} = 'Stlth';
+							$$changed++;
+						}
+						elsif (ref $v) { $fix_item->($v, $changed); }
+					}
+				}
+				elsif (ref $node eq 'ARRAY') {
+					foreach my $v ( @{$node} ) { $fix_item->($v, $changed) if ref $v; }
+				}
+			};
+			my $wrows = &db_query("select rowid as row_id from warehouse where lower(item)='slth'")->hashes || [];
+			foreach my $r ( @{$wrows} ) {
+				&db_update('warehouse', { item => 'stlth', server_time => $now }, { rowid => $r->{'row_id'} });
+				$warehouse_n++;
+			}
+			my $arows = &db_query(
+				"select uuid, app, item, data from appointments where lower(item)='slth' or lower(app)='slth' or lower(data) like '%slth%'"
+			)->hashes || [];
+			foreach my $r ( @{$arows} ) {
+				my %set;
+				$set{'app'} = 'stlth' if defined $r->{'app'} && lc($r->{'app'}) eq 'slth';
+				$set{'item'} = 'stlth' if defined $r->{'item'} && $r->{'item'} =~ /^\s*slth\s*$/i;
+				my $doc = eval { decode_json($r->{'data'} || '') };
+				my $dchanged = 0;
+				if (ref $doc eq 'HASH') { $fix_item->($doc, \$dchanged); }
+				$set{'data'} = encode_json($doc) if $dchanged;
+				next unless keys %set;
+				$set{'server_time'} = $now;
+				&db_update('appointments', \%set, { uuid => $r->{'uuid'} });
+				$appt_n++;
+			}
+			my $srows = &db_query(
+				"select rowid as row_id, setting, value from settings where (app='vape' and setting='stock_items')"
+				. " or (setting in ('stock_item','stock_place') and lower(value)='slth')"
+			)->hashes || [];
+			foreach my $r ( @{$srows} ) {
+				my $new;
+				if ($r->{'setting'} eq 'stock_items') {
+					my $list = eval { decode_json($r->{'value'} || '') };
+					my @names = ref $list eq 'ARRAY' ? @{$list} : split /[\s,]+/, ($r->{'value'} // '');
+					my (@out, %seen);
+					foreach my $n ( @names ) {
+						my $x = (defined $n && lc($n) eq 'slth') ? 'stlth' : $n;
+						push @out, $x unless $seen{lc($x // '')}++;
+					}
+					$new = encode_json(\@out);
+				}
+				else { $new = 'stlth'; }
+				next unless defined $new && $new ne ($r->{'value'} // '');
+				&db_update('settings', { value => $new, server_time => $now }, { rowid => $r->{'row_id'} });
+				$setting_n++;
+			}
+			&say_it('backfill vape_merge_slth_v1: ' . $warehouse_n . ' warehouse row(s), '
+				. $appt_n . ' appointment(s), ' . $setting_n . ' setting(s)');
+			return 1;
+		},
+		'vape_quantity_one_repair_v1' => sub {
+			# Repair the vape purchases recorded as quantity 1: copy the real line
+			# quantity where the line already holds it, otherwise turn the 1 into
+			# the 20 or 30 mL bottle its price names (the $11.30 row -> 20 mL).
+			my $app = 'vape';
+			my $now = &rightNow();
+			my ($fixed, $stock_fixed, $stock_added, $child_fixed) = (0, 0, 0, 0);
+			my $valid_unit = sub {
+				my ($u) = @_;
+				return $u if defined $u && length $u && $gb::measures->{$u};
+				return '';
+			};
+			my $fallback_place = '';
+			my $rows = &db_query(
+				"select uuid, timestamp, quantity, unit, total, item, data from appointments where app=? and type='transaction' and movement='expense' order by cast(timestamp as integer)",
+				$app
+			)->hashes || [];
+			foreach my $row ( @{$rows} ) {
+				my $old_qty = &subs::numeric_formatter($row->{'quantity'} // '') + 0;
+				my $doc = eval { decode_json($row->{'data'} || '') };
+				my $bucket = (ref $doc eq 'HASH' && ref $doc->{'expense'} eq 'HASH') ? $doc->{'expense'} : undef;
+				next unless $bucket;
+				my @line_keys = grep { $_ ne 'totals' && $_ ne 'crypto' && ref $bucket->{$_} eq 'HASH' } keys %{$bucket};
+				next unless @line_keys;
+				my $line = $bucket->{$line_keys[0]};
+				my $line_qty = &subs::numeric_formatter($line->{'quantity'} // '') + 0;
+				next unless $old_qty == 1 || $line_qty == 1;
+				my $top_unit = $row->{'unit'} // '';
+				my $line_unit = $line->{'unit'} // '';
+				my $unit = $valid_unit->($line_unit) || $valid_unit->($top_unit) || 'mL';
+				my $new_qty = $old_qty;
+				if ($old_qty == 1 && $line_qty != 1 && $line_qty > 0) {
+					$new_qty = $line_qty;
+				}
+				elsif ($line_qty == 1) {
+					$new_qty = abs(($row->{'total'} || 0) + 0) >= 45 ? 30 : 20;
+				}
+				elsif ($old_qty == 1 && $line_qty <= 0) {
+					$new_qty = abs(($row->{'total'} || 0) + 0) >= 45 ? 30 : 20;
+				}
+				my $changed = $new_qty != $old_qty;
+				if (!&$valid_unit($line_unit)) { $line->{'unit'} = $unit; $changed = 1; }
+				if (!&$valid_unit($top_unit)) { $top_unit = $unit; $changed = 1; }
+				if ($line_qty == 1 && $new_qty != 1) { $line->{'quantity'} = "$new_qty"; $changed = 1; }
+				if (!$changed) { next; }
+				if (ref $bucket->{'totals'} eq 'HASH') {
+					$bucket->{'totals'}->{'quantity'} = "$new_qty" if exists $bucket->{'totals'}->{'quantity'};
+					$bucket->{'totals'}->{'unit'} = $top_unit if exists $bucket->{'totals'}->{'unit'};
+				}
+				my $new_data = encode_json($doc);
+				my %set = (quantity => "$new_qty", unit => $top_unit, server_time => $now);
+				$set{'data'} = $new_data if $new_data ne ($row->{'data'} // '');
+				&db_update('appointments', \%set, { uuid => $row->{'uuid'} });
+				$fixed++;
+				my $money = &db_query(
+					"select rowid as row_id, quantity from warehouse where kind='money' and uuid=? limit 1", $row->{'uuid'}
+				)->hashes->[0];
+				if ($money) {
+					my %mset = (quantity => "$new_qty", server_time => $now);
+					$mset{'data'} = $new_data if defined $set{'data'};
+					&db_update('warehouse', \%mset, { rowid => $money->{'row_id'} });
+				}
+				my $children = &db_query(
+					"select uuid, quantity, unit from appointments where source_uuid=? and type in ('purchase','sale')",
+					$row->{'uuid'}
+				)->hashes || [];
+				foreach my $ch ( @{$children} ) {
+					my $cq = &subs::numeric_formatter($ch->{'quantity'} // '') + 0;
+					next unless $cq == 1 || !&$valid_unit($ch->{'unit'});
+					&db_update('appointments', { quantity => "$new_qty", unit => $unit, server_time => $now }, { uuid => $ch->{'uuid'} });
+					$child_fixed++;
+				}
+				my $item = $line->{'item'};
+				$item = $row->{'item'} unless defined $item && $item =~ /\S/;
+				$item = &subs::unformat_name($item) if defined $item && length $item;
+				my $srows = &db_query(
+					"select rowid as row_id, item, quantity from warehouse where kind='stock' and app_uuid=? and lower(coalesce(data,'')) like '%\"reason\":\"expense\"%'",
+					$row->{'uuid'}
+				)->hashes || [];
+				$srows = &db_query(
+					"select rowid as row_id, item, quantity from warehouse where kind='stock' and app_uuid=?",
+					$row->{'uuid'}
+				)->hashes || [] unless @{$srows};
+				if (@{$srows}) {
+					foreach my $sr ( @{$srows} ) {
+						my $sq = &subs::numeric_formatter($sr->{'quantity'} // '') + 0;
+						next if $sq == $new_qty;
+						&db_update('warehouse', { quantity => $new_qty, unit => $unit, server_time => $now }, { rowid => $sr->{'row_id'} });
+						$stock_fixed++;
+					}
+				}
+				elsif (defined $item && length $item && $new_qty > 0) {
+					$fallback_place ||= &subs::warehouse_place_for($app, $item) || &subs::current_place() || '';
+					if (length $fallback_place) {
+						&subs::warehouse_movement({
+							item => $item, quantity => $new_qty, unit => $unit, place => $fallback_place,
+							timestamp => $row->{'timestamp'}, app_uuid => $row->{'uuid'}, type => 'stock',
+							reason => 'expense', source => $app, source_uuid => $row->{'uuid'},
+						});
+						$stock_added++;
+					}
+				}
+			}
+			&say_it('backfill vape_quantity_one_repair_v1: ' . $fixed . ' transaction(s), '
+				. $child_fixed . ' child row(s), ' . $stock_fixed . ' stock fixed, ' . $stock_added . ' stock added');
+			return 1;
+		},
 		'vape_stock_usage_v1' => sub {
 			# Vape is the umbrella; Stlth, Geek Bar and the rest are the shelves
 			# that hold stock. Seed the purchases that never reached the shelf,

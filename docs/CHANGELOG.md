@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-19
 
+- v0.1.6567 - budget: merge slth into stlth and repair vape 1 mL quantities
 - v0.1.6566 - chat: menu subsections as header pills in menu mode
 - v0.1.6565 - guide: app-agnostic batch plan validation and preview for program steps
 - v0.1.6564 - budget: count account-tagged stock rows on the shelf and recalibrate vape rate

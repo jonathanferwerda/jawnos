@@ -198,6 +198,104 @@ is($drew{'geek_bar'}, -15, 'the next shelf covers the rest');
 		'20.0000 mL', 'the recalibration backfill counts the account-tagged stock and stores the corrected rate');
 }
 
+# ------------------------------------------ slth merge and 1 -> 20/30 repair
+{
+	my ($fh4, $dbfile4) = tempfile('jawnos-vape-repair-XXXXXX', TMPDIR => 1, UNLINK => 1);
+	close $fh4;
+	my $sql4 = Mojo::SQLite->new('sqlite:' . $dbfile4);
+	my $db4 = $sql4->db;
+	$db4->query('create table appointments (app text, timestamp text, stop_timestamp text, type text, duration text, total text, measures text, server_time text, uuid text, movement text, quantity text, data text, item text, unit text, refund_direction text, refund_of text, source_uuid text)');
+	$db4->query('create table warehouse (item text, unit text, quantity text, kind text, type text, account text, timestamp text, server_time text, uuid text, place text, app_uuid text, data text, model text, options text, project text, warranty text, ost text)');
+	$db4->query('create table settings (setting text, value text, timestamp text, id integer primary key autoincrement, app text, server_time text, device text, browser_tab_id text, uuid text, ost text, subsetting text)');
+	my @st4 = stat($dbfile4);
+	$gb::database_holder = {
+		server_time => &subs::rightNow(), database => $dbfile4, db => $db4, dbh => $db4->dbh,
+		sql => $sql4, pid => $$, dev => $st4[0], ino => $st4[1],
+	};
+	my $tx = sub {
+		my ($uuid, $qty, $unit, $total, $item, $doc, $source) = @_;
+		$db4->query('insert into appointments (app, timestamp, type, movement, quantity, unit, total, item, data, uuid, source_uuid, server_time) values (?,?,?,?,?,?,?,?,?,?,?,?)',
+			'vape', $now, 'transaction', 'expense', $qty, $unit, $total, $item, $doc, $uuid, $source, $now);
+	};
+	my $line = sub {
+		my ($it, $q, $u) = @_;
+		return encode_json({ expense => { totals => {}, l1 => { item => $it, quantity => $q, unit => $u } } });
+	};
+	$db4->query('insert into settings (app, setting, value, device, uuid, server_time) values (?,?,?,?,?,?)',
+		'vape', 'stock_items', encode_json([ 'slth', 'stlth', 'geek_bar' ]), $device, 'set-stock-items', $now);
+	$tx->('tx-top', '1', 'mL', -40.67, '', $line->('oxbar', '20', 'mL'), '');
+	$tx->('tx-slth', '1', 'mL', -49.72, '', $line->('Slth', '1', 'mL'), '');
+	$tx->('tx-blank', '1', 'mL', -11.3, '', encode_json({ expense => { totals => {}, l1 => { quantity => '1', unit => 'mL' } } }), '');
+	$tx->('tx-geek', '1', 'mL', -56, '', $line->('Geek Bar', '1', 'mL'), '');
+	$tx->('tx-titan', '1', 'mL', -52, '', $line->('Stlth Titan', '1', 'stlth_titan'), '');
+	$tx->('tx-old', '30', 'mL', -50, 'slth', encode_json({ expense => { totals => {}, l1 => { item => 'Slth', quantity => '30', unit => 'mL' } } }), '');
+	$db4->query('insert into appointments (app, timestamp, type, quantity, unit, source_uuid, uuid, server_time) values (?,?,?,?,?,?,?,?)',
+		'slth', $now, 'purchase', '1', 'mL', 'tx-slth', 'child-slth', $now);
+	my $stock4 = sub {
+		my ($item, $qty, $uuid, $data) = @_;
+		$db4->query('insert into warehouse (item, unit, quantity, kind, type, account, timestamp, server_time, uuid, place, app_uuid, data, ost) values (?,?,?,?,?,?,?,?,?,?,?,?,?)',
+			$item, 'mL', $qty, 'stock', 'stock', '', $now, $now, "s-$uuid", 'home', $uuid, $data, $now);
+	};
+	my $money4 = sub {
+		my ($uuid, $qty, $doc) = @_;
+		$db4->query('insert into warehouse (item, unit, quantity, kind, type, timestamp, server_time, uuid, app_uuid, data) values (?,?,?,?,?,?,?,?,?,?)',
+			'', 'mL', $qty, 'money', 'transaction', $now, $now, $uuid, $uuid, $doc);
+	};
+	$stock4->('slth', '1', 'tx-slth', '{"reason":"expense"}');
+	$stock4->('geek_bar', '1', 'tx-geek', '{"reason":"expense"}');
+	$stock4->('oxbar', '20', 'tx-top', '{"reason":"expense"}');
+	$money4->($_->[0], $_->[1], $_->[2]) for (
+		[ 'tx-top', '1', '' ],
+		[ 'tx-slth', '1', $line->('Slth', '1', 'mL') ],
+		[ 'tx-geek', '1', $line->('Geek Bar', '1', 'mL') ],
+		[ 'tx-titan', '1', $line->('Stlth Titan', '1', 'stlth_titan') ],
+	);
+	local *subs::warehouse_place_for = sub { return 'home' };
+	local *subs::current_place = sub { return 'home' };
+	local *subs::warranty_device = sub { return $device };
+	&subs::backfills()->{'vape_merge_slth_v1'}->();
+	is($db4->query("select count(*) c from warehouse where lower(item)='slth'")->hash->{'c'}, 0,
+		'the merge moves every slth warehouse row to stlth');
+	is($db4->query("select count(*) c from warehouse where item='stlth'")->hash->{'c'}, 1,
+		'and leaves one stlth shelf row instead of two spellings');
+	is(decode_json($db4->query("select data from appointments where uuid='tx-slth'")->hash->{'data'})->{'expense'}->{'l1'}->{'item'}, 'Stlth',
+		'the transaction line item is renamed Stlth');
+	is($db4->query("select item from appointments where uuid='tx-old'")->hash->{'item'}, 'stlth',
+		'a top-level slth item is renamed stlth');
+	is($db4->query("select app from appointments where uuid='child-slth'")->hash->{'app'}, 'stlth',
+		'the child purchase row follows the merge');
+	my $items = decode_json($db4->query("select value from settings where app='vape' and setting='stock_items'")->hash->{'value'});
+	is_deeply($items, [ 'stlth', 'geek_bar' ], 'the umbrella list is deduped to one stlth');
+
+	&subs::backfills()->{'vape_quantity_one_repair_v1'}->();
+	is($db4->query("select quantity from appointments where uuid='tx-top'")->hash->{'quantity'}, '20',
+		'a top-level 1 takes the real 20 from its line');
+	is($db4->query("select quantity from appointments where uuid='tx-slth'")->hash->{'quantity'}, '30',
+		'the Slth 1 mL purchase becomes 30 mL');
+	is(decode_json($db4->query("select data from appointments where uuid='tx-slth'")->hash->{'data'})->{'expense'}->{'l1'}->{'quantity'}, '30',
+		'and its line follows');
+	is($db4->query("select quantity from appointments where uuid='tx-blank'")->hash->{'quantity'}, '20',
+		'the cheap blank 1 mL purchase becomes 20 mL');
+	is($db4->query("select quantity from appointments where uuid='tx-geek'")->hash->{'quantity'}, '30',
+		'a Geek Bar 1 mL purchase becomes 30 mL');
+	is($db4->query("select quantity from appointments where uuid='tx-titan'")->hash->{'quantity'}, '30',
+		'a Stlth Titan 1 mL purchase becomes 30 mL');
+	is($db4->query("select unit from appointments where uuid='tx-titan'")->hash->{'unit'}, 'mL',
+		'and its junk unit is fixed to mL');
+	is(decode_json($db4->query("select data from appointments where uuid='tx-titan'")->hash->{'data'})->{'expense'}->{'l1'}->{'unit'}, 'mL',
+		'including the line unit');
+	is($db4->query("select quantity from warehouse where item='stlth' and kind='stock'")->hash->{'quantity'} + 0, 30,
+		'the slth shelf row now holds 30 mL');
+	is($db4->query("select quantity from warehouse where item='geek_bar' and kind='stock'")->hash->{'quantity'} + 0, 30,
+		'the geek_bar shelf row now holds 30 mL');
+	is($db4->query("select quantity from warehouse where item='stlth_titan' and kind='stock'")->hash->{'quantity'} + 0, 30,
+		'a shelf row is created for the repaired Stlth Titan purchase');
+	is($db4->query("select quantity from warehouse where kind='money' and uuid='tx-top'")->hash->{'quantity'}, '20',
+		'the money mirror carries the repaired quantity');
+	is($db4->query("select quantity from appointments where uuid='child-slth'")->hash->{'quantity'}, '30',
+		'the child purchase quantity is repaired too');
+}
+
 # ------------------------------------------------------------- the help
 my $help_business = read_file("$root/perl/help/topics_business.pl");
 my $help_functions = read_file("$root/perl/help/topics_functions.pl");
