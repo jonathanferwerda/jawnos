@@ -845,6 +845,8 @@ sub coding_webui_live_report {
 		$n++;
 		push @out, '--- page ' . $n . ': ' . ($p->{'href'} // '?') . ' | ' . ($p->{'title'} // '') . ' ---';
 		my @meta;
+		push @meta, 'surface ' . $p->{'surface'}
+			if defined $p->{'surface'} && !ref $p->{'surface'} && length $p->{'surface'};
 		push @meta, 'visibility ' . ($p->{'visibility'} // '?');
 		push @meta, 'hidden' if $p->{'hidden'};
 		push @meta, 'fullscreen' if $p->{'fullscreen'};
@@ -855,6 +857,28 @@ sub coding_webui_live_report {
 			if ref $p->{'screen'} eq 'HASH';
 		push @out, 'Page: ' . join(' | ', @meta) if @meta;
 		push @out, 'Client: ' . substr(($p->{'userAgent'} // ''), 0, 160) if length($p->{'userAgent'} // '');
+		if (ref $p->{'hardware'} eq 'HASH') {
+			my @hw;
+			push @hw, ($p->{'hardware'}{'cores'} // 0) . ' cores' if defined $p->{'hardware'}{'cores'};
+			push @hw, $p->{'hardware'}{'deviceMemoryGb'} . ' GB memory' if defined $p->{'hardware'}{'deviceMemoryGb'};
+			push @out, 'Hardware: ' . join(', ', @hw) if @hw;
+		}
+		if (ref $p->{'windows'} eq 'HASH') {
+			my $w = $p->{'windows'};
+			my $apps = ref $w->{'apps'} eq 'ARRAY' ? $w->{'apps'} : [];
+			my @an = map { ($_->{'app'} // '') . '(' . ($_->{'count'} // 0) . ')' } grep { ref $_ eq 'HASH' } @{$apps};
+			push @out, 'Windows: ' . ($w->{'total'} // 0) . ' total, ' . ($w->{'open'} // 0) . ' open, '
+				. ($w->{'minimized'} // 0) . ' minimized, ' . ($w->{'hidden'} // 0) . ' hidden'
+				. (@an ? ' | apps: ' . join(', ', @an) : '');
+		}
+		if (ref $p->{'timers'} eq 'HASH') {
+			my $tm = $p->{'timers'};
+			my $secs = defined $tm->{'windowSeconds'} ? $tm->{'windowSeconds'} : ($p->{'sampleSeconds'} // '?');
+			push @out, 'Timers: ' . ($tm->{'intervals'} // 0) . ' intervals live, ' . ($tm->{'timeouts'} // 0)
+				. ' timeouts pending, ' . ($tm->{'rafs'} // 0) . ' rAF pending | in ' . $secs . 's: '
+				. ($tm->{'intervalRuns'} // 0) . ' interval callbacks, ' . ($tm->{'timeoutRuns'} // 0)
+				. ' timeout callbacks, ' . ($tm->{'rafRuns'} // 0) . ' rAF callbacks';
+		}
 		if (ref $p->{'connection'} eq 'HASH' && ($p->{'connection'}{'effectiveType'} // '') ne '') {
 			push @out, 'Connection: ' . $p->{'connection'}{'effectiveType'}
 				. (defined $p->{'connection'}{'downlinkMbps'} ? ', ~' . $p->{'connection'}{'downlinkMbps'} . ' Mbps' : '')
@@ -963,11 +987,186 @@ sub coding_webui_live_report {
 		}
 		my $mem = ref $p->{'memory'} eq 'HASH' ? $p->{'memory'} : undef;
 		push @out, 'JS heap: used ' . ($mem->{'usedBytes'} // 0) . 'B of ' . ($mem->{'limitBytes'} // 0) . 'B' if $mem;
+		push @out, 'DOM nodes: ' . ($p->{'domNodes'} // 0) if defined $p->{'domNodes'};
 		push @out, &subs::coding_webui_storage_lines($p->{'storage'}) if ref $p->{'storage'} eq 'HASH' && %{$p->{'storage'}};
 	}
 	my $text = join("\n", @out);
 	$text = substr($text, 0, 8000) . "\n... [trimmed]" if length($text) > 8000;
 	return { ok => 1, text => $text };
+}
+
+# Ask the real pages connected to this machine's manager for a DOM snapshot
+# via the `webuiDom` console command (public/js/universal/10_webui_dom.js),
+# wait for their answers in ~/.president/webui_diag, and report compact text:
+# page shape (surface, readyState, viewport, landmarks, windows, element counts,
+# console, visible text), plus one literal CSS selector query and one visible-
+# text search. No sample window, no JavaScript evaluation, no screenshot.
+# Never dies.
+sub coding_webui_dom_report {
+	my ($opt) = @_;
+	$opt = {} unless ref $opt eq 'HASH';
+	my $selector = (defined $opt->{'selector'} && !ref $opt->{'selector'}) ? "$opt->{'selector'}" : '';
+	$selector =~ s/[\x00-\x1f\x7f]+/ /g;
+	$selector =~ s/^\s+|\s+$//g;
+	$selector = substr($selector, 0, 200);
+	my $needle = (defined $opt->{'text'} && !ref $opt->{'text'}) ? "$opt->{'text'}" : '';
+	$needle =~ s/[\x00-\x1f\x7f]+/ /g;
+	$needle =~ s/^\s+|\s+$//g;
+	$needle = substr($needle, 0, 200);
+	my $wait = (defined $opt->{'wait'} && "$opt->{'wait'}" =~ /^\d+(?:\.\d+)?$/) ? $opt->{'wait'} + 0 : 5;
+	$wait = 1 if $wait < 1;
+	$wait = 30 if $wait > 30;
+	my $host = eval { &subs::machine_hostname() } // '';
+	my $sig = eval { &subs::agent_host_sig() } // '';
+	my $dir = &subs::home('~/.president/webui_diag');
+	eval { File::Path::make_path($dir) } unless -d $dir;
+	my $rid = 'q' . int(Time::HiRes::time() * 1000) . '_' . sprintf('%08x', int(rand(0xffffffff)));
+	my ($sent, $send_err) = (0, '');
+	eval {
+		my $cmd = &Websocket::console_command('webuiDom', $rid, $selector, $needle);
+		&Websocket::send('server', { console => $cmd });
+		$sent = 1;
+		1;
+	} or do { $send_err = "$@"; $send_err =~ s/\s+/ /g; };
+	my (@payloads, %seen);
+	my $started = Time::HiRes::time();
+	my $deadline = $started + $wait;
+	while (Time::HiRes::time() < $deadline) {
+		foreach my $file ( glob("$dir/${rid}_*.json") ) {
+			next if $seen{$file}++;
+			my $raw = '';
+			if (open(my $fh, '<:raw', $file)) { local $/; $raw = <$fh> // ''; close $fh; }
+			my $doc = length $raw ? eval { decode_json($raw) } : undef;
+			push @payloads, $doc if ref $doc eq 'HASH' && ref $doc->{'snapshot'} eq 'HASH';
+			unlink $file;
+		}
+		last if @payloads && Time::HiRes::time() >= $started + 0.5;
+		select(undef, undef, undef, 0.2);
+	}
+	unlink glob("$dir/${rid}_*.json");
+	my @out;
+	push @out, 'DOM snapshot on ' . (length $host ? $host : 'this machine') . (length $sig ? " ($sig)" : '');
+	if (!@payloads) {
+		if (!$sent) {
+			push @out, 'Could not ask the connected pages: ' . (length $send_err ? $send_err : 'the websocket send failed') . '. Is the manager websocket worker running?';
+		}
+		else {
+			push @out, 'No connected live page answered within ' . $wait . 's. Open the JawnOS WebUI (the desktop app or a browser tab) on this machine and ask again; a page that is asleep or whose websocket is down cannot answer.';
+		}
+		return { ok => 1, text => join("\n", @out) };
+	}
+	my $n = 0;
+	foreach my $doc ( @payloads ) {
+		my $p = $doc->{'snapshot'};
+		$n++;
+		push @out, '--- page ' . $n . ': ' . ($p->{'href'} // '?') . ' | ' . ($p->{'title'} // '') . ' ---';
+		my @meta;
+		push @meta, 'surface ' . ($p->{'surface'} // '?');
+		push @meta, 'ready ' . ($p->{'readyState'} // '?');
+		push @meta, 'visibility ' . ($p->{'visibility'} // '?');
+		push @meta, 'hidden' if $p->{'hidden'};
+		push @meta, 'fullscreen' if $p->{'fullscreen'};
+		push @meta, 'viewport ' . ($p->{'viewport'}{'width'} // '?') . 'x' . ($p->{'viewport'}{'height'} // '?') . '@' . ($p->{'viewport'}{'dpr'} // 1)
+			if ref $p->{'viewport'} eq 'HASH';
+		push @out, 'Page: ' . join(' | ', @meta);
+		my @client;
+		push @client, substr($p->{'userAgent'}, 0, 160) if length($p->{'userAgent'} // '');
+		push @client, $p->{'platform'} if length($p->{'platform'} // '');
+		if (ref $p->{'hardware'} eq 'HASH') {
+			push @client, ($p->{'hardware'}{'cores'} // 0) . ' cores' if defined $p->{'hardware'}{'cores'};
+			push @client, $p->{'hardware'}{'deviceMemoryGb'} . ' GB memory' if defined $p->{'hardware'}{'deviceMemoryGb'};
+		}
+		push @out, 'Client: ' . join(' | ', @client) if @client;
+		my $lm = ref $p->{'landmarks'} eq 'HASH' ? $p->{'landmarks'} : {};
+		if (%{$lm}) {
+			my @l;
+			push @l, 'start menu ' . ($lm->{'startMenu'} ? 'yes' : 'no');
+			push @l, 'taskbar ' . ($lm->{'taskbar'} ? 'yes' : 'no');
+			push @l, 'desktop app ' . ($lm->{'desktop'} ? 'yes' : 'no');
+			push @l, 'bridge ' . ($lm->{'bridge'} ? 'yes' : 'no');
+			push @out, 'Landmarks: ' . join(' | ', @l);
+		}
+		if (ref $p->{'windows'} eq 'HASH') {
+			my $w = $p->{'windows'};
+			my $apps = ref $w->{'apps'} eq 'ARRAY' ? $w->{'apps'} : [];
+			my @an = map { ($_->{'app'} // '') . '(' . ($_->{'count'} // 0) . ')' } grep { ref $_ eq 'HASH' } @{$apps};
+			push @out, 'Windows: ' . ($w->{'total'} // 0) . ' total, ' . ($w->{'open'} // 0) . ' open, '
+				. ($w->{'minimized'} // 0) . ' minimized, ' . ($w->{'hidden'} // 0) . ' hidden'
+				. (@an ? ' | apps: ' . join(', ', @an) : '');
+		}
+		my $cnt = ref $p->{'counts'} eq 'HASH' ? $p->{'counts'} : {};
+		if (%{$cnt}) {
+			my @bits;
+			for my $k (qw(buttons links inputs dialogs images videos canvases headings)) {
+				push @bits, "$k " . ($cnt->{$k} // 0);
+			}
+			push @out, 'Elements: ' . join(', ', @bits) . ' | DOM nodes: ' . ($p->{'domNodes'} // 0);
+		}
+		elsif (defined $p->{'domNodes'}) {
+			push @out, 'DOM nodes: ' . $p->{'domNodes'};
+		}
+		my $con = ref $p->{'console'} eq 'HASH' ? $p->{'console'} : {};
+		if (%{$con}) {
+			push @out, 'Console: ' . ($con->{'errors'} // 0) . ' errors, ' . ($con->{'warnings'} // 0)
+				. ' warnings, ' . ($con->{'logs'} // 0) . ' logs';
+			my $re = ref $con->{'recentErrors'} eq 'ARRAY' ? $con->{'recentErrors'} : [];
+			if (@{$re}) {
+				push @out, '  recent errors:';
+				my $cap = @{$re} > 6 ? 5 : $#{$re};
+				push @out, map { '  - ' . substr("$_", 0, 300) } @{$re}[0 .. $cap];
+			}
+			my $rw = ref $con->{'recentWarnings'} eq 'ARRAY' ? $con->{'recentWarnings'} : [];
+			push @out, '  recent warnings: ' . join(' | ', map { substr("$_", 0, 160) } @{$rw}) if @{$rw};
+		}
+		my $vt = $p->{'visibleText'} // '';
+		$vt = substr($vt, 0, 700) . '...' if length($vt) > 700;
+		push @out, 'Visible text: ' . $vt if length $vt;
+		if (ref $p->{'selector'} eq 'HASH') {
+			my $q = $p->{'selector'};
+			if (defined $q->{'error'} && length $q->{'error'}) {
+				push @out, 'Selector "' . ($q->{'selector'} // '') . '": ERROR: ' . $q->{'error'};
+			}
+			else {
+				push @out, 'Selector "' . ($q->{'selector'} // '') . '": ' . ($q->{'count'} // 0) . ' match(es)';
+				my $matches = ref $q->{'matches'} eq 'ARRAY' ? $q->{'matches'} : [];
+				foreach my $m ( @{$matches} ) {
+					next unless ref $m eq 'HASH';
+					my $line = '  - ' . ($m->{'tag'} // '?');
+					$line .= '#' . $m->{'id'} if defined $m->{'id'} && length $m->{'id'};
+					$line .= '.' . join('.', split /\s+/, $m->{'className'}) if defined $m->{'className'} && length $m->{'className'};
+					$line .= ' [' . ($m->{'visible'} ? 'visible' : 'hidden') . ']';
+					if (ref $m->{'rect'} eq 'HASH') {
+						$line .= ' ' . $m->{'rect'}{'width'} . 'x' . $m->{'rect'}{'height'}
+							. ' at ' . $m->{'rect'}{'x'} . ',' . $m->{'rect'}{'y'};
+					}
+					my @attrs;
+					for my $k (qw(role type name ariaLabel title placeholder alt href)) {
+						next unless defined $m->{$k} && !ref $m->{$k} && length $m->{$k};
+						push @attrs, $k . '=' . $m->{$k};
+					}
+					for my $k (qw(disabled checked open expanded)) {
+						push @attrs, $k if $m->{$k};
+					}
+					$line .= ' ' . join(' ', @attrs) if @attrs;
+					$line .= ' "' . substr($m->{'text'} // '', 0, 160) . '"' if length($m->{'text'} // '');
+					push @out, $line;
+				}
+			}
+		}
+		if (ref $p->{'textSearch'} eq 'HASH') {
+			my $ts = $p->{'textSearch'};
+			if ($ts->{'found'}) {
+				push @out, 'Text "' . ($ts->{'text'} // '') . '": found (' . ($ts->{'count'} // 0) . ' occurrence(s))'
+					. (length($ts->{'context'} // '') ? ' - "' . $ts->{'context'} . '"' : '');
+			}
+			else {
+				push @out, 'Text "' . ($ts->{'text'} // '') . '": not found in visible text';
+			}
+		}
+	}
+	my $out_text = join("\n", @out);
+	$out_text = substr($out_text, 0, 8000) . "\n... [trimmed]" if length($out_text) > 8000;
+	return { ok => 1, text => $out_text };
 }
 
 # One diagnostic report about the JawnOS WebUI on this machine:
@@ -978,17 +1177,23 @@ sub coding_webui_live_report {
 #   logs             - tail of manager.log and pty.log, optional "lines"/"grep";
 #   probe            - live headless Chromium load of the WebUI (path default
 #                      the ticket landing, usually /manager) with console
-#                      errors, exceptions, failed/bad requests and a screenshot.
+#                      errors, exceptions, failed/bad requests and a screenshot;
+#   dom              - DOM snapshot of the real connected page(s) with an
+#                      optional literal CSS selector query and visible-text
+#                      search (no sample window, no JS eval, no screenshot).
 # Returns { ok, text, image? } or { ok => 0, error }. Never dies.
 sub coding_webui_report {
 	my ($opt) = @_;
 	$opt = {} unless ref $opt eq 'HASH';
 	my $mode = lc((defined $opt->{'mode'} && !ref $opt->{'mode'}) ? "$opt->{'mode'}" : 'errors');
-	$mode = 'errors' unless $mode =~ /^(?:errors|logs|probe|live)$/;
+	$mode = 'errors' unless $mode =~ /^(?:errors|logs|probe|live|dom)$/;
 	my $host = eval { &subs::machine_hostname() } // '';
 	my $sig = eval { &subs::agent_host_sig() } // '';
 	if ($mode eq 'live') {
 		return &coding_webui_live_report($opt);
+	}
+	if ($mode eq 'dom') {
+		return &coding_webui_dom_report($opt);
 	}
 	if ($mode eq 'probe') {
 		my $p = &coding_webui_probe($opt);

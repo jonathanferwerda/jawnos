@@ -980,3 +980,17 @@ been exercised. Before this is called done, in the real JawnOS WebUI:
   reports the page's structured facts (title/URL/nodes/start menu/Qt engine,
   console ring, storage, videos) and evaluates `--expr` in the page. Verified
   end-to-end against a real PySide6 Qt WebEngine page under Xvfb (`t/2062`).
+
+- 2026-12-19 — `webui` mode `dom` and webui-audit integration. The Coding agent's `webui` tool
+  gains a fast DOM mode: `mode: "dom"` sends the new `webuiDom` console command
+  (`public/js/universal/10_webui_dom.js`, routed in `public/js/chunks/console_router.js`) and
+  posts a snapshot to the existing `POST /manager/webui_diag` route; the answer reports the
+  real page's surface, readyState, viewport, landmarks (start menu, taskbar, desktop app,
+  bridge), open windows and apps, element counts, DOM nodes, recent console errors/warnings and
+  visible text, plus an optional literal CSS `selector` query and visible-text `text` search.
+  It does not evaluate JavaScript, sample a window or take a screenshot. The existing `live`
+  report now prints the `surface`, `hardware`, `windows`, `timers` and `domNodes` fields the
+  landed webui-audit snapshot adds, so both diagnostics read the same page numbers. `selector`
+  and `text` ride through `/manager/agent/host/webui` for remote pages. `t/1364` covers the
+  mode, the page collector and the shared snapshot fields.
+

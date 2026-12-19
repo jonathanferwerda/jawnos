@@ -36,6 +36,14 @@ var jawnosConsoleCommands = {
 			window.jawnosWebuiDiagReport(String(a[0] || ''), Number(a[1] || 4));
 		}
 	},
+	// The Coding agent's DOM snapshot (universal/10_webui_dom.js): read this
+	// real page's shape and one literal selector/text query, and POST the
+	// snapshot back to /manager/webui_diag with the request id the agent polls.
+	webuiDom: function (a) {
+		if (typeof window.jawnosWebuiDomReport === 'function') {
+			window.jawnosWebuiDomReport(String(a[0] || ''), String(a[1] || ''), String(a[2] || ''));
+		}
+	},
 	appointmentDetailGrabber: function (a) {
 		if (typeof appointmentDetailGrabber === 'function') { appointmentDetailGrabber(String(a[0]), String(a[1])); }
 	},

@@ -458,8 +458,10 @@ sub action_41218 {
 
 # POST /manager/agent/host/webui
 # This host's JawnOS WebUI diagnostics: browser JS fatals and log tails
-# (mode=errors|logs) or a live headless Chromium probe (mode=probe), including a
-# screenshot grab for the caller's Vision role. Read-only.
+# (mode=errors|logs), a live headless Chromium probe (mode=probe), a fast DOM
+# snapshot with optional selector/text (mode=dom) or the real page snapshot
+# (mode=live), including a screenshot grab for the caller's Vision role when a
+# probe takes one. Read-only.
 sub action_41219 {
 	my $c = shift;
 	my $signatorial = $c->param('signatorial');
@@ -472,6 +474,8 @@ sub action_41219 {
 			grep    => scalar($c->param('grep') // ''),
 			path    => scalar($c->param('path') // ''),
 			seconds => scalar($c->param('seconds') // ''),
+			selector => scalar($c->param('selector') // ''),
+			text    => scalar($c->param('text') // ''),
 		})
 	};
 	$report = { ok => 0, error => 'webui diagnostics failed on the peer' } unless ref $report eq 'HASH';

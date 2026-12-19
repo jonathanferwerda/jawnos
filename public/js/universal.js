@@ -8,6 +8,7 @@
      07_hints_long_press_multiselect.js - hover/touch hints, long press menus, multi-selects
      08_device_shares_shadow_mode.js - device shares and the shadow-mode page
      09_webui_diag.js - live page diagnostics the Coding agent's webui live mode asks for
+     10_webui_dom.js - structured DOM answers the Coding agent's webui dom mode asks for
    Every page loads these through subs::js_script_urls('public/js/universal.js');
    the gate, homepage, public_view, store, music, manager, locked and
    app_required layouts all expand it, and perl/hooks.pl whitelists the whole

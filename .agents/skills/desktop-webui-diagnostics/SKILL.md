@@ -9,17 +9,24 @@ Use this when the question is why the **jawnos-desktop** WebUI (Qt WebEngine: th
 Browse and the session bar) is doing something. Get facts from the real page first; a
 screenshot and Vision are the last resort.
 
-## 1. Real live page, structured snapshot (no setup)
+## 1. Real live page, structured facts (no setup)
 
-- Coding agent, Guard/Off: `webui` with `"mode":"live"` sends the `webuiDiag` console command to
-  the connected pages; `public/js/universal/09_webui_diag.js` samples the page and POSTs to
-  `/manager/webui_diag`; the answer is read from `~/.president/webui_diag`.
-- Returns data from the person's actual profile and current session: frame pacing (window and
+- Coding agent, Guard/Off: `webui` with `"mode":"dom"` sends the `webuiDom` console command to
+  the connected pages (`public/js/universal/10_webui_dom.js`); it answers fast with the page's
+  shape (title, URL, readyState, surface, landmarks, open windows/apps, element counts, DOM
+  nodes, console errors, visible text) plus optional one literal CSS `"selector"` query and
+  one visible-text `"text"` search. No sample window, no JavaScript evaluation, no screenshot.
+- `webui` with `"mode":"live"` sends the `webuiDiag` console command to the connected pages
+  (`public/js/universal/09_webui_diag.js`); the answer is read from
+  `~/.president/webui_diag`.
+- Live returns data from the person's actual profile and current session: surface, hardware,
+  open windows and their apps, live/pending timers and callbacks, frame pacing (window and
   rolling 3-minute history), every `<video>` (buffer ahead, dropped/corrupted frames, drift,
-  stalls), console ring, resources, JS heap, localStorage/sessionStorage, IndexedDB, Service
-  Workers, Cache Storage, cookie names and storage estimate.
-- Use it for jitter/playback, frame pacing, console errors already in the ring, and storage
-  symptoms. It is a fixed collector: it does not answer arbitrary DOM questions.
+  stalls), console ring, resources, JS heap, DOM nodes, localStorage/sessionStorage, IndexedDB,
+  Service Workers, Cache Storage, cookie names and storage estimate.
+- Use `dom` for "is X on the page / which window is open / what does it say / does it contain
+  Y"; use `live` for jitter/playback, frame pacing, timer and storage symptoms. Neither
+  evaluates arbitrary JavaScript; the DevTools path below is for that.
 - Limits: needs a connected page (desktop app or browser tab); Guard/Off only.
 - Reference: `docs/AGENTS-web.md` ("Coding-agent diagnostics").
 

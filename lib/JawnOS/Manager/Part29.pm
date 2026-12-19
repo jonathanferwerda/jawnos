@@ -4586,6 +4586,8 @@ sub coding_execute($c, $action, $touched, $opt = undef) {
 			grep    => (defined $action->{'grep'} && !ref $action->{'grep'}) ? "$action->{'grep'}" : '',
 			path    => (defined $action->{'path'} && !ref $action->{'path'}) ? "$action->{'path'}" : '',
 			seconds => (defined $action->{'seconds'} && !ref $action->{'seconds'}) ? "$action->{'seconds'}" : '',
+			selector => (defined $action->{'selector'} && !ref $action->{'selector'}) ? "$action->{'selector'}" : '',
+			text    => (defined $action->{'text'} && !ref $action->{'text'}) ? "$action->{'text'}" : '',
 		);
 		my $report;
 		if ($target ne 'local') {

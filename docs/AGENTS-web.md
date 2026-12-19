@@ -43,7 +43,15 @@ Read this when a change is visible in the WebUI.
   with `power_audit.pl --pid --no-log`, so a Qt WebEngine renderer burning CPU is visible beside
   the server tree (`--no-clients` to skip, `--client-pid N` to sample a named pid).
   The snapshot's `windows`, `timers`, `domNodes` and `surface` fields are the page's own counts;
-  a page that did not answer is reported, not treated as zero. `screen` captures the desktop display (`import`/`scrot`/`grim`,
+  a page that did not answer is reported, not treated as zero, and `webui` mode `live` prints
+  them too. `webui` mode `dom` sends the `webuiDom` console command
+  (`public/js/universal/10_webui_dom.js`) for a fast DOM snapshot of the real page — title,
+  URL, readyState, surface, landmarks (start menu, taskbar, desktop app, bridge), open windows
+  and apps, element counts, DOM nodes, recent console errors/warnings and visible text — with
+  an optional literal CSS `selector` query (count and first matches' tag/id/class/text/
+  visibility/rect/aria-label/title/placeholder/alt/role/type/name/href/disabled/checked) and a
+  visible-text `text` search; no sample window, no JavaScript evaluation, no screenshot. Both
+  modes post to `/manager/webui_diag` and take `"host"`. `screen` captures the desktop display (`import`/`scrot`/`grim`,
   WebP ≤1024px) and asks the Vision role. Both take `"host"` to run on a known remote machine over the
   signed agent-host rail (`/manager/agent/host/screen`, `/webui`); `terminal` takes `"host"` too
   (`/exec`). Guard still stages a destructive remote command for the person's yes; Sandbox refuses all
@@ -58,5 +66,5 @@ Read this when a change is visible in the WebUI.
   start menu, `window.JawnDesktop`/bridge markers, visible text, the page's `webuiDiag` console
   ring, storage summary and videos (`--expr` for one JS question, `--screenshot FILE` opt-in);
   no picture is taken unless asked. The `desktop-webui-diagnostics` skill orders the access
-  paths: live snapshot, Qt DevTools port, the Qt probe (`qa/ui/webkit_probe.py`), headless
-  Chromium probe, and `screen` as the last resort.
+  paths: `webui` mode `dom`/`live` snapshot, Qt DevTools port, the Qt probe
+  (`qa/ui/webkit_probe.py`), headless Chromium probe, and `screen` as the last resort.

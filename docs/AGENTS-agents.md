@@ -125,7 +125,12 @@ working tree vs HEAD; the pre-push hook still runs the full suite.
   history, every `<video>` (buffer ahead, total/dropped/corrupted frames, media advance vs wall
   time, drift, stalls), console ring, resource timing, JS heap, real localStorage/sessionStorage,
   IndexedDB, Service Workers, Cache Storage and cookie names. Use it for "the show is jittery" to
-  tell dropped video frames or buffer starvation apart from JS/render jank. `terminal`, `screen` and
+  tell dropped video frames or buffer starvation apart from JS/render jank; the live snapshot also
+  prints the page's surface, hardware, open windows/apps, live timers/callbacks and DOM nodes
+  when the page sends them. `mode` dom sends the `webuiDom` console command
+  (`public/js/universal/10_webui_dom.js`) for a fast DOM snapshot of the real page plus optional
+  literal `selector` and visible-text `text` queries (no sample window, no JavaScript evaluation,
+  no screenshot). `terminal`, `screen` and
   `webui` all accept `"host"` naming a known remote machine; a peer command forwards over the
   signed agent-host rail to `/manager/agent/host/{exec,screen,webui}`, carrying the same access
   mode and Guard confirmation, so the remote machine's own shell, database, logs and display are

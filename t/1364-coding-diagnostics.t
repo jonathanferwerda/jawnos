@@ -1,4 +1,4 @@
-# tests-for: lib/JawnOS/Domain/Coding.pm lib/JawnOS/Manager/Part29.pm lib/JawnOS/Controller/manager_agent_host.pm lib/JawnOS/Routes/manager_agent_host.pm lib/JawnOS/Domain/Loader.pm lib/JawnOS/Controller/manager_misc11.pm lib/JawnOS/Routes/manager_misc11.pm perl/hooks.pl perl/gb/03_engines_and_tools.pl perl/gb/coding_tools.jawncode perl/gb/coding_tools_generated.pl perl/help.pl perl/help/topics_apps.pl scripts/webui_probe.js public/js/universal/09_webui_diag.js public/js/universal.js public/js/chunks/console_router.js docs/AGENTS-agents.md docs/AGENTS-web.md docs/jawncode.md docs/agentic-mode-roadmap.md t/1193-agent-host.t t/1259-jawncode-coding-tools-flip.t t/1363-coding-access.t
+# tests-for: lib/JawnOS/Domain/Coding.pm lib/JawnOS/Manager/Part29.pm lib/JawnOS/Controller/manager_agent_host.pm lib/JawnOS/Routes/manager_agent_host.pm lib/JawnOS/Domain/Loader.pm lib/JawnOS/Controller/manager_misc11.pm lib/JawnOS/Routes/manager_misc11.pm perl/hooks.pl perl/gb/03_engines_and_tools.pl perl/gb/coding_tools.jawncode perl/gb/coding_tools_generated.pl perl/help.pl perl/help/topics_apps.pl scripts/webui_probe.js public/js/universal/09_webui_diag.js public/js/universal/10_webui_dom.js public/js/universal.js public/js/chunks/console_router.js docs/AGENTS-agents.md docs/AGENTS-web.md docs/jawncode.md docs/agentic-mode-roadmap.md t/1193-agent-host.t t/1259-jawncode-coding-tools-flip.t t/1363-coding-access.t
 # covers:    The Coding agent's diagnostic verbs and the peer half of remote
 #            console access. screen captures the display (local or a named peer)
 #            and answers a question about it with the Vision role plus OCR;
@@ -405,6 +405,10 @@ subtest 'webui reports errors, logs, and a live probe on local or peer' => sub {
 		my $out = act({ action => 'webui' }, { access => 'off' });
 		is($calls[0]{'mode'}, 'errors', 'errors is the default mode');
 		is($out, 'Error watch: off', 'the local report is returned');
+		act({ action => 'webui', mode => 'dom', selector => '.wind', text => 'clock' }, { access => 'off' });
+		is($calls[1]{'mode'}, 'dom', 'dom mode reaches the report');
+		is($calls[1]{'selector'}, '.wind', 'with the selector');
+		is($calls[1]{'text'}, 'clock', 'and the text search');
 	}
 	{
 		my @fwd;
@@ -423,12 +427,14 @@ subtest 'webui reports errors, logs, and a live probe on local or peer' => sub {
 			my ($g, $o) = @_;
 			return 'The page shows the Notes window with an empty list.';
 		};
-		my $out = act({ action => 'webui', mode => 'probe', path => '/manager/notes', question => 'is the list empty?', host => 'peer-one' },
+		my $out = act({ action => 'webui', mode => 'probe', path => '/manager/notes', question => 'is the list empty?', selector => '.wind', text => 'clock', host => 'peer-one' },
 			{ access => 'off' });
 		is($fwd[0][0], 'peer-one', 'webui asks the named peer');
 		is($fwd[0][1], '/manager/agent/host/webui', 'on the webui route');
 		is($fwd[0][2]{'mode'}, 'probe', 'with the mode');
 		is($fwd[0][2]{'path'}, '/manager/notes', 'and the path');
+		is($fwd[0][2]{'selector'}, '.wind', 'and the selector');
+		is($fwd[0][2]{'text'}, 'clock', 'and the text search');
 		like($out, qr/^Host: peer-one\n/, 'the peer is named');
 		like($out, qr/Title: Dev/, 'the probe report is included');
 		like($out, qr/WebUI page screenshot:\nThe page shows the Notes window/, 'and the screenshot is described');
@@ -611,6 +617,8 @@ subtest 'webui_probe.js parses with node when node is installed' => sub {
 	is($rc, 0, 'scripts/webui_probe.js passes node --check');
 	my $rc2 = system($node, '--check', "$root/public/js/universal/09_webui_diag.js");
 	is($rc2, 0, 'public/js/universal/09_webui_diag.js passes node --check');
+	my $rc3 = system($node, '--check', "$root/public/js/universal/10_webui_dom.js");
+	is($rc3, 0, 'public/js/universal/10_webui_dom.js passes node --check');
 };
 
 # --- live page diagnostics: the real open page, answered by the manager ------
@@ -635,7 +643,14 @@ subtest 'webui mode live asks the real pages and reports the snapshot' => sub {
 			viewport => { width => 1440, height => 900, dpr => 1 },
 			screen => { width => 1920, height => 1080 },
 			userAgent => 'Mozilla/5.0 QtWebEngine/6.8', platform => 'Linux x86_64',
+			surface => 'desktop-qt',
+			hardware => { cores => 8, deviceMemoryGb => 8 },
 			online => 1, connection => { effectiveType => '4g', downlinkMbps => 9.5, rttMs => 40 },
+			windows => { total => 4, open => 3, minimized => 1, hidden => 0,
+				apps => [ { app => 'clock', count => 2 }, { app => 'notes', count => 1 } ] },
+			timers => { intervals => 9, timeouts => 2, rafs => 1,
+				intervalRuns => 36, timeoutRuns => 0, rafRuns => 240, windowSeconds => 4 },
+			domNodes => 4821,
 			memory => { usedBytes => 55500000, totalBytes => 80000000, limitBytes => 400000000 },
 			sampleSeconds => 4,
 			jank => { frames => 180, fps => 45, avgFrameMs => 22.2, p95FrameMs => 48, maxGapMs => 130, jankyFrames => 18, longFrames => 4, hiddenDuring => 0 },
@@ -679,6 +694,10 @@ subtest 'webui mode live asks the real pages and reports the snapshot' => sub {
 	my $t = $report->{'text'};
 	like($t, qr/Live page diagnostics on test-box \(sig-test\)/, 'names the machine');
 	like($t, qr/--- page 1: https:\/\/127\.0\.0\.1:3001\/manager \| Dev ---/, 'names the page');
+	like($t, qr/Page: surface desktop-qt \| visibility visible \| fullscreen \| online=yes \| viewport 1440x900\@1 \| screen 1920x1080/, 'reports the page shape and surface');
+	like($t, qr/Hardware: 8 cores, 8 GB memory/, 'reports hardware from the audit snapshot');
+	like($t, qr/Windows: 4 total, 3 open, 1 minimized, 0 hidden \| apps: clock\(2\), notes\(1\)/, 'reports open windows and apps');
+	like($t, qr/Timers: 9 intervals live, 2 timeouts pending, 1 rAF pending \| in 4s: 36 interval callbacks, 0 timeout callbacks, 240 rAF callbacks/, 'reports live timers and callback counts');
 	like($t, qr/Frame pacing \(4s window\): 180 frames, 45 fps avg, .*max gap 130ms, 18 janky \(>50ms\), 4 long \(>100ms\)/, 'reports frame pacing');
 	like($t, qr/Long tasks in window: 2 \(180ms total, worst 110ms\)/, 'reports long tasks');
 	like($t, qr/Last 3s history: 2 janky second\(s\), worst fps 31, video dropped \+9, stalls 2 in 2 s/, 'summarises the rolling history');
@@ -693,10 +712,90 @@ subtest 'webui mode live asks the real pages and reports the snapshot' => sub {
 	like($t, qr/Recent console logs: websocket rebuilt/, 'reports recent console logs');
 	like($t, qr/Resources: 42 entries, 900000 bytes transfer; slowest:\n  - 850ms 400000B .*show\.mp4/, 'reports resources');
 	like($t, qr/JS heap: used 55500000B of 400000000B/, 'reports JS heap');
+	like($t, qr/DOM nodes: 4821/, 'reports DOM nodes from the audit snapshot');
 	like($t, qr/localStorage: 2 item\(s\)\n  - jawnos_layout = desk\n  - auth_token = \*\*\*/, 'reports the real profile localStorage');
 	like($t, qr/IndexedDB: 1 database\(s\)\n  - jawnos_windows v1: windows\(2\) keys: w1/, 'reports the real profile IndexedDB');
 	like($t, qr/Service workers: 1\n  - scope https:\/\/127\.0\.0\.1:3001\/ active=https:\/\/127\.0\.0\.1:3001\/service_worker\.js/, 'reports Service Workers');
 	like($t, qr/Storage estimate: used 2048B of quota 1048576B/, 'reports the storage estimate');
+};
+
+subtest 'webui mode dom asks the real pages, queries a selector and searches visible text' => sub {
+	my $tmp = tempdir(CLEANUP => 1);
+	my @sent_cmds;
+	no warnings 'redefine';
+	local *subs::home = sub { my ($p) = @_; $p =~ s{^~}{$tmp}; return $p; };
+	local *subs::machine_hostname = sub { 'test-box' };
+	local *subs::agent_host_sig = sub { 'sig-test' };
+	local *Websocket::console_command = sub { my ($cmd, @args) = @_; return { cmd => $cmd, args => \@args }; };
+	local *Websocket::send = sub {
+		my ($app, $msg) = @_;
+		push @sent_cmds, [ $app, $msg ];
+		my $cmd = $msg->{'console'};
+		my $rid = $cmd->{'args'}[0];
+		my $dir = "$tmp/.president/webui_diag";
+		make_path($dir);
+		my $snapshot = {
+			kind => 'dom', at => time() * 1000,
+			href => 'https://127.0.0.1:3001/manager', title => 'Dev',
+			readyState => 'complete', surface => 'desktop-qt',
+			visibility => 'visible', hidden => 0, fullscreen => 0,
+			viewport => { width => 1440, height => 900, dpr => 1 },
+			screen => { width => 1920, height => 1080 },
+			userAgent => 'Mozilla/5.0 QtWebEngine/6.8', platform => 'Linux x86_64',
+			hardware => { cores => 8, deviceMemoryGb => 8 },
+			online => 1,
+			landmarks => { startMenu => 1, taskbar => 1, desktop => 1, bridge => 1 },
+			counts => { buttons => 12, links => 4, inputs => 3, dialogs => 1, images => 2, videos => 0, canvases => 1, headings => 5 },
+			windows => { total => 2, open => 1, minimized => 1, hidden => 0,
+				apps => [ { app => 'clock', count => 1 }, { app => 'notes', count => 1 } ] },
+			domNodes => 678,
+			console => { errors => 1, warnings => 1, logs => 2,
+				recentErrors => ['TypeError: boom'], recentWarnings => ['careful'] },
+			visibleText => 'JawnOS desk with Clock and Notes',
+			selector => { selector => '.wind', count => 2, matches => [
+				{ tag => 'div', id => 'w1', className => 'wind open', visible => 1,
+					rect => { x => 10, y => 20, width => 320, height => 200 }, text => 'Clock',
+					role => 'dialog', ariaLabel => 'Clock window' },
+				{ tag => 'div', className => 'wind', visible => 0, text => 'Notes' },
+			] },
+			textSearch => { text => 'clock', found => 1, count => 2, context => 'JawnOS desk with Clock and Notes' },
+		};
+		write_file("$dir/${rid}_abcd1234.json", encode_json({ rid => $rid, snapshot => $snapshot }));
+		return 1;
+	};
+	my $report = &subs::coding_webui_dom_report({ selector => '.wind', text => 'clock', wait => 1 });
+	ok($report->{'ok'}, 'dom report ok');
+	is($sent_cmds[0][0], 'server', 'the command goes to the manager pages');
+	is($sent_cmds[0][1]{'console'}{'cmd'}, 'webuiDom', 'as the webuiDom console command');
+	is($sent_cmds[0][1]{'console'}{'args'}[1], '.wind', 'carrying the selector');
+	is($sent_cmds[0][1]{'console'}{'args'}[2], 'clock', 'and the text search');
+	my $t = $report->{'text'};
+	like($t, qr/DOM snapshot on test-box \(sig-test\)/, 'names the machine');
+	like($t, qr/--- page 1: https:\/\/127\.0\.0\.1:3001\/manager \| Dev ---/, 'names the page');
+	like($t, qr/Page: surface desktop-qt \| ready complete \| visibility visible \| viewport 1440x900\@1/, 'reports the page shape');
+	like($t, qr/Client: .* \| Linux x86_64 \| 8 cores \| 8 GB memory/, 'reports the client and hardware');
+	like($t, qr/Landmarks: start menu yes \| taskbar yes \| desktop app yes \| bridge yes/, 'reports the landmarks');
+	like($t, qr/Windows: 2 total, 1 open, 1 minimized, 0 hidden \| apps: clock\(1\), notes\(1\)/, 'reports open windows and apps');
+	like($t, qr/Elements: buttons 12, links 4, inputs 3, dialogs 1, images 2, videos 0, canvases 1, headings 5 \| DOM nodes: 678/, 'reports element counts');
+	like($t, qr/Console: 1 errors, 1 warnings, 2 logs\n  recent errors:\n  - TypeError: boom/, 'reports console errors');
+	like($t, qr/Visible text: JawnOS desk with Clock and Notes/, 'reports visible text');
+	like($t, qr/Selector "\.wind": 2 match\(es\)/, 'reports the selector count');
+	like($t, qr/  - div#w1\.wind\.open \[visible\] 320x200 at 10,20 role=dialog ariaLabel=Clock window "Clock"/, 'names a matching element');
+	like($t, qr/  - div\.wind \[hidden\] "Notes"/, 'and a hidden one');
+	like($t, qr/Text "clock": found \(2 occurrence\(s\)\) - "JawnOS desk with Clock and Notes"/, 'reports the text search');
+};
+
+subtest 'webui mode dom with no answering page says so' => sub {
+	my $tmp = tempdir(CLEANUP => 1);
+	no warnings 'redefine';
+	local *subs::home = sub { my ($p) = @_; $p =~ s{^~}{$tmp}; return $p; };
+	local *subs::machine_hostname = sub { 'test-box' };
+	local *subs::agent_host_sig = sub { 'sig-test' };
+	local *Websocket::console_command = sub { my ($cmd, @args) = @_; return { cmd => $cmd, args => \@args }; };
+	local *Websocket::send = sub { return 0 };
+	my $report = &subs::coding_webui_dom_report({ wait => 1 });
+	ok($report->{'ok'}, 'a missing page is still a normal answer');
+	like($report->{'text'}, qr/No connected live page answered within \d+s/, 'and says no page answered');
 };
 
 subtest 'webui mode live with no answering page says so' => sub {
@@ -723,6 +822,8 @@ subtest 'the live page path is wired: route, CSRF marker, router and collector' 
 	my $router = read_file("$root/public/js/chunks/console_router.js");
 	like($router, qr/\bwebuiDiag:\s*function\s*\(a\)/, 'the console router knows webuiDiag');
 	like($router, qr/jawnosWebuiDiagReport/, 'and calls the page collector');
+	like($router, qr/\bwebuiDom:\s*function\s*\(a\)/, 'the console router knows webuiDom');
+	like($router, qr/jawnosWebuiDomReport/, 'and calls the DOM collector');
 	my $js = read_file("$root/public/js/universal/09_webui_diag.js");
 	like($js, qr/window\.jawnosWebuiDiagReport\s*=/, 'the collector defines jawnosWebuiDiagReport');
 	like($js, qr/droppedVideoFrames/, 'and reports video dropped frames');
@@ -737,9 +838,23 @@ subtest 'the live page path is wired: route, CSRF marker, router and collector' 
 	like($js, qr/'pointerdown', 'keydown', 'wheel', 'touchstart'/, 'and wakes on real input');
 	unlike($js, qr/^\s*try \{ setInterval\(sampleBucket, 1000\); \} catch \(e\) \{\}/m,
 		'nothing starts the one-second sampler unconditionally');
-	like(read_file("$root/public/js/universal.js"), qr/09_webui_diag\.js/, 'the universal index names the new part');
+	my $domjs = read_file("$root/public/js/universal/10_webui_dom.js");
+	like($domjs, qr/window\.jawnosWebuiDomReport\s*=/, 'the DOM collector defines jawnosWebuiDomReport');
+	like($domjs, qr/document\.querySelectorAll/, 'and queries the DOM literally');
+	like($domjs, qr/textSearch/, 'and searches visible text');
+	like($domjs, qr!/manager/webui_diag!, 'and posts to the answer route');
+	like($domjs, qr/'X-Requested-With':\s*'XMLHttpRequest'/, 'with the CSRF header');
+	unlike($domjs, qr/\beval\s*\(|\bnew Function\b/, 'and never evaluates JavaScript');
+	like(read_file("$root/public/js/universal.js"), qr/09_webui_diag\.js/, 'the universal index names the live part');
+	like(read_file("$root/public/js/universal.js"), qr/10_webui_dom\.js/, 'and the DOM part');
 	like(read_file("$root/perl/help/topics_apps.pl"), qr/live snapshot of the actual open page/, 'the help topic mentions the live snapshot');
+	like(read_file("$root/perl/help/topics_apps.pl"), qr/DOM snapshot of the actual open page/, 'and the DOM snapshot');
 	like(read_file("$root/perl/help.pl"), qr/mode live asks the REAL connected page/, 'the coding prompt explains live mode');
+	like(read_file("$root/perl/help.pl"), qr/mode dom asks the/, 'and dom mode');
+	like(read_file("$root/docs/AGENTS-web.md"), qr/`webui` mode `dom`/, 'the web doc explains dom mode');
+	my $hostctrl = read_file("$root/lib/JawnOS/Controller/manager_agent_host.pm");
+	like($hostctrl, qr/selector => scalar\(\$c->param\('selector'\)/, 'the peer webui route forwards the selector');
+	like($hostctrl, qr/text\s+=> scalar\(\$c->param\('text'\)/, 'and the text search');
 };
 
 done_testing();
