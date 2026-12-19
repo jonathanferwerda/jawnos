@@ -653,13 +653,14 @@ sub media_render_args($file, $verdict) {
 
 # Android's /sdcard is a FUSE mount. Mojolicious's render_file(filepath => ...)
 # hands the path to Mojo::Asset::File, whose sendfile/seek path never returns on
-# that mount: the request is left open with no headers, so the phone's <video>
-# sits at readyState 0 and the music player runs through the whole queue. A
-# plain read/seek on the same path works (the /play as_is path proves it), so
-# stream the bytes here instead - with the one Range a media element sends.
+# that mount (and its -r probe refuses a FUSE file owned by the media uid even
+# though the app can read it): an <img> or <video> is left with nothing, and the
+# music player runs through the whole queue. A plain read/seek on the same path
+# works (the /play as_is path proves it), so stream audio, video and images
+# here instead - with the one Range a media element sends.
 sub stream_fuse_media($c, $file, $plan = undef) {
 	my $type = &media_content_type($file, undef);
-	return 0 unless defined $type && $type =~ m{^(?:audio|video)/};
+	return 0 unless defined $type && $type =~ m{^(?:audio|video|image)/};
 	my $size = -s $file;
 	return 0 unless defined $size && $size > 0;
 	my ($start, $end, $code) = (0, $size - 1, 200);

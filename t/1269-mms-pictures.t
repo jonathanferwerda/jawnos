@@ -1,4 +1,4 @@
-# tests-for: lib/JawnOS/Domain/Warehouse.pm lib/JawnOS/Domain/Log.pm lib/JawnOS/Manager/Part31.pm templates/apps/app_file.html.ep templates/mail/message.html.ep
+# tests-for: lib/JawnOS/Domain/Warehouse.pm lib/JawnOS/Domain/Log.pm lib/JawnOS/Manager/Part31.pm lib/JawnOS/Manager/Part02.pm lib/JawnOS/Manager/Part04.pm templates/apps/app_file.html.ep templates/mail/message.html.ep
 # covers:    an MMS picture is visible on another machine: the appointment's file
 #           entry keeps its thumb/remote source through log_reader, the Chat
 #           bubble resolves the appointment filing to a local or remote file,
@@ -63,5 +63,12 @@ my $message = source('templates/mail/message.html.ep');
 like($message, qr/Manager::attachment_resolve\(\$att\)/, 'the chat bubble resolves the attachment filing');
 like($message, qr/&remote_uuid=/, 'and asks for the remote copy when the bytes are elsewhere');
 like($message, qr/my \$local_thumb = .*-e \$athumb/s, 'preferring a local thumb when this machine has it');
+
+my $part02 = source('lib/JawnOS/Manager/Part02.pm');
+like($part02, qr/return 0 unless defined \$type && \$type =~ m\{\^\(\?:audio\|video\|image\)\/\}/,
+	'the FUSE streamer serves images as well as audio and video');
+my $part04 = source('lib/JawnOS/Manager/Part04.pm');
+my $fuse_calls = () = $part04 =~ /if \(\$file && \$file =~ m\{\^\/\(\?:sdcard\|storage\)\/\} && &stream_fuse_media\(\$c, \$file, \$play_range\)\) \{ return; \}/g;
+cmp_ok($fuse_calls, '>=', 2, 'plain and sealed file paths both stream FUSE media instead of render_file');
 
 done_testing();

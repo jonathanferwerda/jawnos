@@ -965,6 +965,7 @@ sub rock_and_roll($c) {
 						else { $c->render(text => 'none'); }
 						return;
 					}
+					if ($file && $file =~ m{^/(?:sdcard|storage)/} && &stream_fuse_media($c, $file, $play_range)) { return; }
 					$file ? $c->render_file('filepath' => $file, &media_render_args($file, undef)) : $c->render(text => 'none');
 					return;
 				}
