@@ -128,6 +128,8 @@ unlike($merge, qr/unless \(-e \$dest && !&subs::file_sentinel_stub\(\$dest\)\) \
 my $open = read_file("$root/lib/JawnOS/Manager/Part04.pm");
 like($open, qr/&subs::media_fetch_on_demand_p\(\$file, \$source\)/,
 	'opening a file that is not here asks the house without blocking');
+like($open, qr/\$source->\{'appt_uuid'\} && \$source->\{'file_uuid'\} && \$source->\{'app'\}/,
+	'and a source named only by its appointment identity still starts the fetch');
 like($open, qr/\$c->render_later/, 'the answer is deferred while the peer responds');
 like($open, qr/&subs::request_busy_release\(\$c\)/,
 	'and the busy slot is released meanwhile');

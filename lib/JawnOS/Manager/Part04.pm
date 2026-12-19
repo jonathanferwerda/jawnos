@@ -1006,7 +1006,10 @@ sub rock_and_roll($c) {
 		# connect and a body read) blocks, so it runs in a child; the parent is
 		# free to answer the rest of the page. The serve closure runs when the
 		# child returns, whether it wrote the file or not.
-		if (ref $source eq 'HASH' && defined $source->{'remote_f'} && length $source->{'remote_f'}) {
+		my $source_named = ref $source eq 'HASH'
+			&& ((defined $source->{'remote_f'} && length $source->{'remote_f'})
+				|| ($source->{'appt_uuid'} && $source->{'file_uuid'} && $source->{'app'}));
+		if ($source_named) {
 			# Ask the house without blocking this worker: the event loop keeps
 			# serving while the peer answers. The promise resolves 1 (written) or
 			# 0 (absent/throttled); either way the serve closure finishes the

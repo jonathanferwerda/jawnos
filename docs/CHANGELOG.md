@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-19
 
+- v0.1.6544 - messages: start the fetch for an appointment-identity source
 - v0.1.6543 - messages: fetch MMS pictures across per-device media paths
 - v0.1.6541 - icons: retry a blank thumbnail placeholder on window and taskbar pictures; keep a local thumb through sync
 - v0.1.6540 - relay: resolve a file's remote peer by uuid or signatorial
