@@ -1006,29 +1006,77 @@ sub peer_literal_addresses {
 	return \@out;
 }
 
-# The literal addresses first, then the names (the peer's fqdn and any name in
-# its stored manager). A name that does not resolve is skipped by the probe.
-sub peer_probe_candidates {
+# The route plan for one peer: every address a row can be dialled at, ordered
+# quickest first by the house's long-standing rule (the tailnet/VPN first, then
+# a LAN on this network, other literals, then names) and tagged with how it
+# travels (vpn, lan, private, public, tunnel or name) plus its manager URL.
+# Go, the remote relays and sync all read this list, so one machine's fallbacks
+# are the same wherever it is dialled from. peer_probe_candidates is the same
+# list with the probe fields.
+sub peer_route_plan {
 	my ($rm, $port) = @_;
 	$rm ||= {};
-	my @out = @{ &peer_literal_addresses($rm) };
-	my %seen = map { ($_->{'host'} . ':' . $_->{'port'}) => 1 } @out;
+	my $scheme = 'https';
+	($scheme) = ($rm->{'manager'} || '') =~ m{^(https?)://};
+	$scheme ||= 'https';
+	my $transport_of = sub {
+		my ($host, $literal) = @_;
+		return 'name' unless $literal;
+		return 'tunnel' if &peer_host_is_loopback($host);
+		return 'vpn' if $host =~ /^100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./;
+		return 'vpn' if ($rm->{'tailnet_ip'} // '') eq $host;
+		my $net = ref $rm->{'network'} eq 'HASH' ? $rm->{'network'}
+			: (eval { decode_json($rm->{'network'} || '{}') } || {});
+		if (ref $net eq 'HASH') {
+			foreach my $nic (keys %{$net}) {
+				next unless ref $net->{$nic} eq 'HASH';
+				next unless ($net->{$nic}->{'ip'} // '') eq $host;
+				return 'vpn' if $nic =~ /^(?:tailscale|wg|tun|utun|vpn|ppp)/i;
+			}
+		}
+		return 'lan' if &peer_on_our_lan($host) && $host !~ /^192\.168\.7\./;
+		return 'private' if &peer_address_rank($host) == 0;
+		return 'public';
+	};
+	my @out;
+	foreach my $c ( @{ &peer_literal_addresses($rm) } ) {
+		next unless ref $c eq 'HASH';
+		my %entry = %{$c};
+		$entry{'transport'} = $transport_of->($entry{'host'} // '', 1);
+		$entry{'url'} = eval { &peer_manager_url($rm, $entry{'host'}, $entry{'port'}) } || '';
+		push @out, \%entry;
+	}
+	# Names last: the peer's fqdn and any name in its stored manager need the
+	# resolver. A name that does not resolve is skipped by the probe.
+	my %seen = map { (($_->{'host'} // '') . ':' . ($_->{'port'} // '')) => 1 } @out;
 	$port = $rm->{'port'} if (!defined $port || $port !~ /^[0-9]+$/);
 	$port = $1 if ((!defined $port || $port !~ /^[0-9]+$/) && (($rm->{'manager'} || '') =~ m{:([0-9]{1,5})/?$}));
 	$port ||= 45545;
-	my $add = sub {
+	my $add_name = sub {
 		my ($host, $why) = @_;
 		return unless defined $host && length $host;
 		return if &peer_host_is_literal($host);
 		return if $host =~ /^(?:localhost|::1)$/i;
 		my $key = $host . ':' . $port;
 		return if $seen{$key}++;
-		push @out, { host => $host, port => $port + 0, why => ($why || ''), literal => 0 };
+		push @out, {
+			host => $host, port => $port + 0, why => ($why || ''), literal => 0,
+			transport => 'name',
+			url => (eval { &peer_manager_url($rm, $host, $port) } || ($scheme . '://' . $host . ':' . $port)),
+		};
 	};
-	&$add($rm->{'fqdn'}, 'fqdn');
+	&$add_name($rm->{'fqdn'}, 'fqdn');
 	my ($mhost) = &peer_manager_host($rm);
-	&$add($mhost, 'manager name');
+	&$add_name($mhost, 'manager name');
 	return \@out;
+}
+
+# The literal addresses first, then the names (the peer's fqdn and any name in
+# its stored manager). This is the route plan itself; the probe fields are kept
+# for every caller that only knows about host, port, why and literal.
+sub peer_probe_candidates {
+	my ($rm, $port) = @_;
+	return &peer_route_plan($rm, $port);
 }
 
 # The one address a row carries without needing DNS, as a manager url. Used

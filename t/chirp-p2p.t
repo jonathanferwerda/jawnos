@@ -294,6 +294,13 @@ like($p2p_js, qr/link\.state !== 'connected'/, 'a known LAN route draws dashed')
 like($p2p_js, qr/\(t\.id === 'lan' \|\| t\.id === 'vpn'\) && t\.ip/, 'the detail panel names a route address');
 like($template, qr/\.network_p2p_swatch\[data-transport="lan"\]/, 'the legend swatch styles a LAN link');
 like($template, qr/\.network_p2p_swatch\[data-transport="vpn"\]/, 'and a VPN link');
+like($template, qr/\.network_p2p_legend_item\.is-off/, 'a hidden transport layer is styled off');
+like($template, qr/Click a transport in the legend to hide or show its links/, 'the note says the legend toggles a layer');
+like($p2p_js, qr/function networkP2PLegendToggle|function networkP2PToggleTransport/, 'the legend can toggle a transport layer');
+like($p2p_js, qr/network_p2p_hidden_storage/, 'the hidden layers are remembered in the browser');
+like($p2p_js, qr/networkP2PTransportShown\(link\.transport\)/, 'a hidden transport is left off the map');
+like($p2p_js, qr/<button type="button">.*network_p2p_legend_item/s, 'the legend items are buttons');
+like($p2p_js, qr/aria-pressed/, 'with their pressed state exposed');
 like($p2p_js, qr/var spacing = 7/, 'and drawn beside each other');
 like($p2p_js, qr/function networkP2PPulse\b/, 'each ping sends a pulse along its link');
 like($p2p_js, qr/function networkP2PPulseTick/, 'the pulse travels across the map');
@@ -312,6 +319,8 @@ like($help, qr/pulse along its line/, 'and the ping pulse');
 like($help, qr/speaks once every half minute/, 'and the slower chirp cadence');
 like($help, qr/LAN links draw solid cyan/, 'the Help topic explains LAN links');
 like($help, qr/VPN links draw dashed violet/, 'and VPN links');
+like($help, qr/Click a transport in the legend to hide or show its links/, 'the Help topic explains toggling a transport layer');
+like($help, qr/Go, the remote relays and remote sync all choose from the same quickest-first route list/, 'and the shared route plan');
 my $voice_doc = read_file("$root/docs/voice-inputs.md");
 like($voice_doc, qr/pins its details in a panel/, 'the voice doc mentions the pinned detail panel');
 like($voice_doc, qr/RSSI and an estimated distance in\s+metres/, 'and the Bluetooth distance estimate');
@@ -320,6 +329,8 @@ like($voice_doc, qr/links run beside each other/, 'the voice doc explains parall
 like($voice_doc, qr/pulse\s+along its line/, 'and the ping pulse');
 like($voice_doc, qr/solid\s+cyan for LAN links/, 'the voice doc explains LAN links');
 like($voice_doc, qr/dashed violet for VPN links/, 'and VPN links');
+like($voice_doc, qr/clicking a transport in the legend hides or shows its layer/, 'the voice doc explains toggling a transport layer');
+like($voice_doc, qr/same quickest-first house route list with fallbacks/, 'and the shared route plan');
 
 # --- outgoing beacon blips and the deck on the console ----------------------
 my $deck_id = 'deck:13495436';

@@ -15,6 +15,45 @@ var network_p2p_busy = false;
 var network_p2p_links = [];
 var network_p2p_pulses = [];
 var network_p2p_pulse_running = false;
+var network_p2p_hidden = null;
+var network_p2p_hidden_storage = 'network_p2p_hidden';
+
+// The transports the legend has switched off. Remembered in this browser so a
+// window opened later keeps the same layer choice; an unreadable or private
+// store simply starts with every layer on.
+function networkP2PHiddenSet() {
+	if (network_p2p_hidden) { return network_p2p_hidden; }
+	network_p2p_hidden = {};
+	try {
+		var raw = localStorage.getItem(network_p2p_hidden_storage) || '';
+		var list = raw ? JSON.parse(raw) : [];
+		if (list && list.length) {
+			for (var i = 0; i < list.length; i++) {
+				if (list[i]) { network_p2p_hidden[String(list[i])] = true; }
+			}
+		}
+	}
+	catch (error) { network_p2p_hidden = {}; }
+	return network_p2p_hidden;
+}
+
+function networkP2PTransportShown(id) {
+	return !networkP2PHiddenSet()[String(id || '')];
+}
+
+function networkP2PToggleTransport(id, win) {
+	id = String(id || '');
+	if (!id) { return; }
+	if (win !== undefined) { networkWindowBind(win); }
+	var hidden = networkP2PHiddenSet();
+	if (hidden[id]) { delete hidden[id]; }
+	else { hidden[id] = true; }
+	try { localStorage.setItem(network_p2p_hidden_storage, JSON.stringify(Object.keys(hidden))); }
+	catch (error) { /* private mode */ }
+	network_p2p_map_sig = '';
+	network_p2p_svg = null;
+	if (network_p2p_last && network_p2p_last.ok) { networkRenderP2P(network_p2p_last); }
+}
 
 function networkP2PTransportLabel(id) {
 	if (id === 'ultrasonic') { return networkT('Ultrasonic'); }
@@ -196,6 +235,7 @@ function networkP2PRenderMap(map, data, devices, links) {
 	var linkGroups = {};
 	for (var j = 0; j < links.length; j++) {
 		var link = links[j] || {};
+		if (!networkP2PTransportShown(link.transport)) { continue; }
 		var p = pos[link.to];
 		if (!p) { continue; }
 		var from_id = link.from || 'self';
@@ -271,8 +311,8 @@ function networkP2PRenderMap(map, data, devices, links) {
 		var near = false, ble = false;
 		for (var t = 0; t < (dev.transports || []).length; t++) {
 			var tr = dev.transports[t] || {};
-			if (tr.id === 'ultrasonic' && tr.state === 'near') { near = true; }
-			if (tr.id === 'ble') { ble = true; }
+			if (networkP2PTransportShown('ultrasonic') && tr.id === 'ultrasonic' && tr.state === 'near') { near = true; }
+			if (networkP2PTransportShown('ble') && tr.id === 'ble') { ble = true; }
 		}
 		var fill = near ? '#2f8f6d' : (ble ? '#3b82f6' : (dev.online ? '#6b7b8c' : '#4a4a4a'));
 		var node = networkP2PSvgEl('circle', {
@@ -433,7 +473,7 @@ function networkP2PProcessPings(data) {
 		network_p2p_recent.unshift(ping);
 		if (network_p2p_recent.length > 12) { network_p2p_recent.length = 12; }
 		var age = gen - Number(ping.at || 0);
-		if (age >= -2000 && age <= 20000) {
+		if (age >= -2000 && age <= 20000 && networkP2PTransportShown(ping.transport)) {
 			networkP2PBlip(ping);
 			networkP2PPulse(ping);
 		}
@@ -738,7 +778,13 @@ function networkRenderP2P(data) {
 	}
 	$.each(data.transports || [], function (i, t) {
 		t = t || {};
-		var item = $('<span>').addClass('network_p2p_legend_item').attr('data-state', t.state || '');
+		var shown = networkP2PTransportShown(t.id);
+		var item = $('<button type="button">').addClass('network_p2p_legend_item')
+			.attr('data-transport', t.id || '')
+			.attr('data-state', t.state || '')
+			.attr('aria-pressed', shown ? 'true' : 'false')
+			.attr('title', networkT('Show or hide these links'))
+			.toggleClass('is-off', !shown);
 		item.append($('<span>').addClass('network_p2p_swatch')
 			.attr('data-transport', t.id || '').attr('data-state', t.state || ''));
 		var text = networkP2PTransportLabel(t.id) + ' \u2014 ' + networkP2PStateLabel(t.state);
@@ -773,6 +819,11 @@ function networkP2PMaybeRefresh() {
 
 $(document).on('click', '#network_p2p_refresh', function () {
 	networkP2PRefresh();
+});
+
+$(document).on('click', '.network_p2p_legend_item[data-transport]', function (e) {
+	e.preventDefault();
+	networkP2PToggleTransport($(this).attr('data-transport') || '', networkWind(this));
 });
 
 $(document).on('click', '#network_p2p_map .network_p2p_node', function (e) {

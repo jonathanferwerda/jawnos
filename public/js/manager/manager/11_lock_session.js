@@ -105,9 +105,20 @@ function jawnosRemoteHint(text) {
 	if (typeof jawnosUpdateNote === 'function') { jawnosUpdateNote(text); }
 }
 
-function jawnosRemoteManagerWindow(url, uuid, name, device, manager) {
+function jawnosRemoteManagerWindow(url, uuid, name, device, manager, fallbacks) {
 	if (!url) { return; }
-	url = jawnosRemoteUrl(url, manager);
+	var list = [url];
+	if (fallbacks && fallbacks.length) {
+		for (var i = 0; i < fallbacks.length; i++) { if (fallbacks[i]) { list.push(fallbacks[i]); } }
+	}
+	var seen = {};
+	list = list.map(function (one) { return jawnosRemoteUrl(one, manager); }).filter(function (one) {
+		if (!one || seen[one]) { return false; }
+		seen[one] = 1;
+		return true;
+	});
+	if (!list.length) { return; }
+	url = list[0];
 	var device_uuid = device || '';
 	if (!device_uuid) {
 		try { device_uuid = localStorage.getItem('device_uuid') || ''; } catch (e) { device_uuid = ''; }
@@ -123,17 +134,30 @@ function jawnosRemoteManagerWindow(url, uuid, name, device, manager) {
 	// real window through its own bridge.
 	if (surface == 'mobile') {
 		if (window.JawnRemote && typeof window.JawnRemote.open === 'function') {
-			try { window.JawnRemote.open(url); return; } catch (e) {}
+			for (var m = 0; m < list.length; m++) {
+				url = list[m];
+				try { window.JawnRemote.open(url); return; } catch (e) {}
+			}
 		}
+		url = list[0];
 		window.location.assign(url);
 		return;
 	}
-	jawnosDesktopCall('open_manager', { url: url, manager: manager || url, device_uuid: device_uuid, name: name || '' }).catch(function (err) {
-		// The desktop app owns this window. Never fall back to window.open:
-		// WebKit hands that to the default browser, which produced a second
-		// tab (often the local Gate) beside the JawnOS window.
-		jawnosRemoteHint((typeof jawnosT === 'function') ? jawnosT('The JawnOS window could not be opened') : 'The JawnOS window could not be opened');
-	});
+	var tryNext = function (idx) {
+		if (idx >= list.length) {
+			jawnosRemoteHint((typeof jawnosT === 'function') ? jawnosT('The JawnOS window could not be opened') : 'The JawnOS window could not be opened');
+			return;
+		}
+		jawnosDesktopCall('open_manager', { url: list[idx], manager: manager || list[idx], device_uuid: device_uuid, name: name || '' }).catch(function (err) {
+			// The desktop app owns this window. Never fall back to window.open:
+			// WebKit hands that to the default browser, which produced a second
+			// tab (often the local Gate) beside the JawnOS window. Try the next
+			// route in the plan before giving up.
+			if (idx + 1 < list.length) { tryNext(idx + 1); return; }
+			jawnosRemoteHint((typeof jawnosT === 'function') ? jawnosT('The JawnOS window could not be opened') : 'The JawnOS window could not be opened');
+		});
+	};
+	tryNext(0);
 }
 
 // Which installed app surface is showing this page: the desktop bridge gets a
@@ -178,8 +202,28 @@ function jawnosRemoteManagerOpen(uuid, manager) {
 				return;
 			}
 			if (r.manager) {
-				var target = jawnosRemoteUrl(r.ticket_url || r.manager, r.manager || manager);
-				jawnosRemoteManagerWindow(target, r.uuid || uuid, r.name, r.device_uuid, r.manager);
+				var base = r.manager || manager;
+				var primary = jawnosRemoteUrl(r.ticket_url || r.manager, base);
+				var routes = [];
+				var raw_routes = (r.routes && r.routes.length) ? r.routes : [ r.manager ];
+				for (var ri = 0; ri < raw_routes.length; ri++) {
+					if (!raw_routes[ri]) { continue; }
+					var target = '';
+					if (r.ticket_url) {
+						// The peer ticket belongs to this machine; carry its path and
+						// query onto each fallback origin so the fallback still signs in.
+						try {
+							var tu = new URL(jawnosRemoteUrl(r.ticket_url, base));
+							var fu = new URL(jawnosRemoteUrl(raw_routes[ri], base));
+							target = fu.origin + tu.pathname + tu.search;
+						} catch (e) { target = jawnosRemoteUrl(raw_routes[ri], base); }
+					}
+					else { target = jawnosRemoteUrl(raw_routes[ri], base); }
+					if (target && routes.indexOf(target) < 0) { routes.push(target); }
+				}
+				if (!routes.length) { routes.push(primary); }
+				else if (routes[0] !== primary) { routes.unshift(primary); }
+				jawnosRemoteManagerWindow(routes[0], r.uuid || uuid, r.name, r.device_uuid, r.manager, routes.slice(1));
 			}
 		},
 		fail: function (xhr) {

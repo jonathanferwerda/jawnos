@@ -935,10 +935,14 @@ sub remote_relay_routes {
 	return () unless ref $rm eq 'HASH';
 	my @routes = ($rm->{'manager'});
 	my %seen = map { (defined $_ ? $_ : '') => 1 } @routes;
-	my $candidates = eval { &subs::peer_probe_candidates($rm) } || [];
-	foreach my $candidate ( @{$candidates} ) {
-		next unless ref $candidate eq 'HASH';
-		my $url = eval { &subs::peer_manager_url($rm, $candidate->{'host'}, $candidate->{'port'}) };
+	# The shared route plan ranks the tailnet/VPN, same-LAN and literal routes
+	# first and the names last, and each entry already carries its manager URL.
+	my $plan = eval { &subs::peer_route_plan($rm) } || [];
+	foreach my $route ( @{$plan} ) {
+		next unless ref $route eq 'HASH';
+		my $url = $route->{'url'};
+		$url = eval { &subs::peer_manager_url($rm, $route->{'host'}, $route->{'port'}) }
+			unless defined $url && length $url;
 		next unless defined $url && length $url && !$seen{$url}++;
 		push @routes, $url;
 	}
@@ -969,9 +973,9 @@ sub remote_relay_routes {
 	# no listener fails this route harmlessly and the loop moves on, so it is
 	# appended last and only when the row carries a literal address at all.
 	my $listener_host = '';
-	foreach my $candidate ( @{$candidates} ) {
-		next unless ref $candidate eq 'HASH';
-		my $h = $candidate->{'host'} // '';
+	foreach my $route ( @{$plan} ) {
+		next unless ref $route eq 'HASH';
+		my $h = $route->{'host'} // '';
 		next unless $h =~ /^\d{1,3}(?:\.\d{1,3}){3}$/ && $h !~ /^127\./;
 		$listener_host = $h;
 		last;

@@ -1092,6 +1092,30 @@ sub action_11740 {
 			return $c->render(text => 'no address for that machine', status => 404);
 		}
 	}
+	# The route plan is the house's quickest-first list for this peer. Return the
+	# rest of it beside the chosen manager so an app whose first address does not
+	# answer can try the others (tailnet/VPN, same LAN, literals, names, listener)
+	# instead of showing a blank window.
+	my @fallback_routes = ($url);
+	my %route_seen = ($url => 1);
+	my $add_fallback = sub {
+		my ($base) = @_;
+		return unless defined $base && $base =~ m{^https?://[^\s"'<>]+$}i;
+		$base =~ s{/manager/?$}{}i;
+		$base =~ s{/+$}{};
+		my $full = $base . '/manager';
+		return if $full =~ m{^https?://(?:127\.0\.0\.1|localhost|\[?::1\]?)(?::|/|$)}i;
+		push @fallback_routes, $full unless $route_seen{$full}++;
+	};
+	my $plan = eval { &subs::peer_route_plan({ %{$rm} }) } || [];
+	foreach my $route ( @{$plan} ) {
+		next unless ref $route eq 'HASH';
+		$add_fallback->($route->{'url'});
+	}
+	my @relay_routes = eval { &subs::remote_relay_routes($rm) };
+	foreach my $route ( @relay_routes ) {
+		$add_fallback->($route);
+	}
 	# app_device is set only by app_login, which is the installed app proving
 	# its device key. A remote manager window opened by the app can instead be a
 	# ticket session, but it still carries the app's own desktop/bridge flags;
@@ -1120,6 +1144,7 @@ sub action_11740 {
 	$log->info('remote_manager: uuid=' . (defined $uuid ? $uuid : '-') . ' manager=' . ($manager || '-') . ' -> ' . $url . ' ticket=' . ($ticket_url ? 1 : 0) . ' approval=' . $need_approval . ' desktop=' . ($c->param('desktop') || '?') . ' bridge=' . ($c->param('bridge') || '?') . ' ticket_failed=' . $ticket_failed . ' in_app=' . $in_app . ' app_until=' . ($c->session('app_until') || 0) . ' app_device=' . (($c->session('app_device') || '') ne '' ? 1 : 0) . ' auth=' . ($c->session('authentication') || '-') . ' host=' . ($c->req->url->host || '-'));
 	$c->render(json => {
 		manager => $url,
+		routes => \@fallback_routes,
 		ticket_url => $ticket_url,
 		ticket_failed => $ticket_failed,
 		need_approval => $need_approval,
