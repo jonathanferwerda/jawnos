@@ -1161,7 +1161,7 @@ sub p2p_network_map {
 		return $dev{$id};
 	};
 
-	my (%by_origin, %by_host);
+	my (%by_origin, %by_host, %by_chip);
 	# A T-Deck or T-Watch in the house's embedded list has a chip id, not a
 	# signatorial. Give it a node and map every candidate origin the hash can pick
 	# to it, so a frame heard by the phone or the laptop names the same device.
@@ -1176,6 +1176,7 @@ sub p2p_network_map {
 			name => $name, kind => ($is_watch ? 'watch' : 'teletype'),
 			origin => &subs::chirp_embedded_origin($deck->{'chip_id'}, $self_origin % 4),
 			online => 0, roster => 0);
+		$by_chip{$deck->{'chip_id'}} = $row;
 		my @bases = ('embedded:' . $deck->{'chip_id'}, map { 'embedded' . $_ . ':' . $deck->{'chip_id'} } 2 .. 9);
 		foreach my $base (@bases) {
 			my $origin = &subs::chirp_short_id($base);
@@ -1273,7 +1274,10 @@ sub p2p_network_map {
 		my $bid = $b->{'id'} || $b->{'address'} || '';
 		next unless length $bid;
 		my $host = $b->{'hostname'} || '';
-		my $row = length $host ? $by_host{lc $host} : undef;
+		# A BLE radio belonging to a known embedded deck/watch joins that node
+		# by chip id instead of becoming a second ble:<chip> node on the map.
+		my $row = $by_chip{$bid};
+		$row ||= length $host ? $by_host{lc $host} : undef;
 		unless ($row) {
 			my $name = $b->{'name'} || $host || $bid;
 			$row = $ensure->("ble:$bid",
@@ -1421,6 +1425,7 @@ sub p2p_network_map {
 			elsif (($rd->{'origin'} // 0) > 0 && exists $origin_to_device{$rd->{'origin'}}) { $cid = $origin_to_device{$rd->{'origin'}}; }
 			elsif ($rid0 eq 'self') { $cid = $zid; }
 			elsif (exists $dev{$rid0}) { $cid = $rid0; }
+			elsif ($rid0 =~ /^ble:(.+)$/ && $by_chip{$1}) { $cid = $by_chip{$1}->{'id'}; }
 			elsif (length $rsig) { $cid = "machine:$rsig"; }
 			else { $cid = $rid0; }
 			my $crow;

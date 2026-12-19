@@ -328,7 +328,9 @@ my $watch_map = subs::p2p_network_map({
 		{ signatorial => $self_sig, hostname => 'Laptop', device => 'computer', connection => 'active' },
 	],
 	chirp => [],
-	ble => [],
+	ble => [
+		{ id => $watch_chip, name => 'T-Watch', hostname => 'Laptop', ble_seen => $now - 100, seen_display => 'now', rssi => -60 },
+	],
 	embedded => [ { chip_id => $watch_chip, kind => 'watch', bluetooth => 'AA:BB:CC:DD:EE:77' } ],
 	sent => [
 		{ at => $now - 400, slot => 46, seq => 9, rating => 1, place => 'private',
@@ -346,6 +348,39 @@ ok($watch_ultra, 'the watch has an ultrasonic transport');
 is($watch_ultra->{'state'}, 'sent', 'and the sent frame matches the watch node');
 ok(scalar(grep { $_->{'to'} eq $emb_watch_id && $_->{'transport'} eq 'ultrasonic' } @{ $watch_map->{'links'} }),
 	'the watch has a link from the centre');
+ok(!$wdev{'ble:' . $watch_chip}, 'the watch BLE sighting joins the embedded watch node');
+my ($watch_ble) = grep { $_->{'id'} eq 'ble' } @{ $watch->{'transports'} };
+ok($watch_ble, 'the watch has a BLE transport on its own node');
+is($watch_ble->{'rssi'}, -60, 'carrying the RSSI');
+cmp_ok($watch_ble->{'distance_m'}, '>', 0, 'and a distance estimate');
+my $watch_zone_map = subs::p2p_network_map({
+	now_ms => $now,
+	signatorial => $self_sig,
+	self_name => 'Laptop',
+	self_kind => 'computer',
+	place_rating => 1,
+	ultrasonic_state => 'on',
+	ble_state => 'on',
+	machines => [ { signatorial => $self_sig, hostname => 'Laptop', device => 'computer', connection => 'active' } ],
+	chirp => [],
+	ble => [],
+	embedded => [ { chip_id => $watch_chip, kind => 'watch' } ],
+	zones => [ {
+		ok => 1, generated_at => $now,
+		self => { name => 'Phone', signatorial => $phone_sig, kind => 'mobile', online => 1 },
+		devices => [
+			{ id => 'ble:' . $watch_chip, name => 'T-Watch', kind => 'watch', online => 1,
+			  transports => [ { id => 'ble', state => 'seen', rssi => -62, seen_at => $now - 200 } ] },
+		],
+		links => [], pings => [],
+	} ],
+	sent => [],
+});
+my %wzdev = map { $_->{'id'} => $_ } @{ $watch_zone_map->{'devices'} };
+ok($wzdev{$emb_watch_id}, 'a remote zone reporting the watch by BLE chip id still maps to the watch node');
+ok(!$wzdev{'ble:' . $watch_chip}, 'and does not create a duplicate BLE node');
+ok(scalar(grep { $_->{'to'} eq $emb_watch_id && $_->{'transport'} eq 'ble' && $_->{'from'} eq "machine:$phone_sig" } @{ $watch_zone_map->{'links'} }),
+	'and links the watch from the reporting zone');
 
 # --- a roster can be a blessed collection, and other machines' zones merge --
 {
