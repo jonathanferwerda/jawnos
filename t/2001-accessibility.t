@@ -361,11 +361,14 @@ like($template, qr/data-accessibility-section="packages"/, 'the Packages panel i
 like($template, qr/class="accessibility_app_package".*?list="accessibility_installed_/s, 'the phone rows suggest installed apps for an editable package');
 like($template, qr/<datalist id="accessibility_installed_/, 'the panel carries the installed-app suggestions');
 like($template, qr/accessibility_app_row_template/, 'each view carries its own add-app template row');
+like($template, qr/#accessibility_panel \.accessibility_app_row_template\[hidden\],[^}]*\{[^}]*display\s*:\s*none/s, 'the add-app template row stays hidden despite the row flex rule');
+like($template, qr/#accessibility_panel \.accessibility_blocked_row_template,\s*#accessibility_panel \.accessibility_blocked_row_template\[hidden\][^}]*\{[^}]*display\s*:\s*none/s, 'the blocked-package template row stays hidden despite the row flex rule');
 like($template, qr/class="accessibility_app_add"/, 'the template has Add app');
 like($template, qr/class="accessibility_save"/, 'the template has Save');
 like($template, qr/class="accessibility_probe"/, 'the template has Probe current screen');
 my $js = read_file("$root/public/js/manager/configure/17_accessibility.js");
 like($js, qr/#accessibility_setting/, 'the JS loads the panel from the Accessibility pill');
+like($js, qr/removeClass\('accessibility_app_row_template'\)/, 'Add app reveals the cloned row by removing the template class');
 like($js, qr/function accessibilitySectionShow/, 'the JS switches the section pills');
 like($js, qr/accessibility_tab/, 'the JS remembers the chosen section');
 like($js, qr#/manager/configure/accessibility/save#, 'the JS posts saves');
