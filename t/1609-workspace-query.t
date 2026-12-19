@@ -104,7 +104,8 @@ setting('misc', 'workspace_roster_desk-lab_' . $laptop, encode_json({
 setting('misc', 'workspace_roster_desk-quiet_' . $phone, encode_json({
 	desk => 'desk-quiet', signatorial => $phone, host_name => 'phone',
 	updated => $now - 5 * 60 * 1000,
-	windows => [ { app => 'music', title => 'Now playing', visible => 'yes', size => 'normal' } ],
+	windows => [ { app => 'music', title => 'Now playing', visible => 'yes', size => 'normal',
+		share_url => 'https://example.test/live/abc' } ],
 }));
 
 # ------------------------------------------------------------ the machines
@@ -204,7 +205,7 @@ sub answer {
 	my $r = answer({});
 	ok($r->{'ok'}, 'status answers');
 	like($r->{'speech'}, qr/3 desks/, 'the house desk count is spoken');
-	like($r->{'speech'}, qr/5 windows reported across the house rosters/, 'the roster window count is spoken');
+	like($r->{'speech'}, qr/4 windows reported across the house rosters/, 'the roster window count is spoken');
 	like($r->{'speech'}, qr/2 saved rooms/, 'the saved room count is spoken');
 	like($r->{'speech'}, qr/desk in front is local/, 'status without local declines the desk in front');
 }
@@ -257,16 +258,17 @@ sub answer {
 {
 	my $r = answer({ mode => 'windows' });
 	ok($r->{'ok'}, 'house windows answer without local');
-	like($r->{'speech'}, qr/Open windows: 5/, 'the whole house roster is listed');
+	like($r->{'speech'}, qr/Open windows: 4/, 'the whole house roster is listed');
 	$r = answer(qa({ mode => 'windows' }));
 	like($r->{'speech'}, qr/Open windows: 2/, 'with local the screen shows only its own windows');
 	like($r->{'speech'}, qr/Email \(Inbox\)/, 'the local window is spoken');
 	unlike($r->{'speech'}, qr/Private Ledger/, 'a private local window is skipped');
 	$r = answer(qa({ mode => 'windows', machine => 'laptop' }));
-	like($r->{'speech'}, qr/Windows on laptop: 1/, 'a machine uses its own roster');
-	like($r->{'speech'}, qr/Terminal \(Build\)/, 'and names that roster window');
+	like($r->{'speech'}, qr/laptop reports no open windows/, 'a stale machine roster is left out of the open windows');
+	unlike($r->{'speech'}, qr/Terminal \(Build\)/, 'and its stale window is not named');
 	$r = answer({ mode => 'windows', desk => 'lab' });
-	like($r->{'speech'}, qr/Windows on desk lab: 2/, 'a desk pools its machine rosters');
+	like($r->{'speech'}, qr/Windows on desk lab: 1/, 'a desk pools its fresh machine rosters');
+	like($r->{'speech'}, qr/Notes \(Lab notes\)/, 'and leaves the stale roster out');
 }
 
 {
@@ -275,7 +277,9 @@ sub answer {
 	like($r->{'speech'}, qr/Code \(Scratchpad\)/, 'by its title');
 	like($r->{'speech'}, qr/minimized/, 'and its visible state is spoken');
 	$r = answer(qa({ mode => 'window', q => 'Build' }));
-	like($r->{'speech'}, qr/sharing a live picture at https:\/\/example\.test\/live\/abc/, 'a share link is spoken');
+	like($r->{'speech'}, qr/No open window matches Build/, 'a stale roster window is not an open window');
+	$r = answer(qa({ mode => 'window', q => 'Now playing' }));
+	like($r->{'speech'}, qr/sharing a live picture at https:\/\/example\.test\/live\/abc/, 'a fresh share link is spoken');
 	$r = answer(qa({ mode => 'window', q => 'Private' }));
 	ok($r->{'ok'}, 'a private title does not match');
 	like($r->{'speech'}, qr/No open window matches Private/, 'and is not invented');
@@ -298,7 +302,7 @@ sub answer {
 	like($r->{'speech'}, qr/40% battery/, 'its battery is spoken');
 	like($r->{'speech'}, qr/load 6 over 4 cores/, 'its advertised load is spoken');
 	like($r->{'speech'}, qr/hosts desk lab/, 'the desk it hosts is spoken');
-	like($r->{'speech'}, qr/1 window reported/, 'its window roster count is spoken');
+	like($r->{'speech'}, qr/0 windows reported/, 'its window roster count is spoken');
 	like($r->{'speech'}, qr/CPU counts only JawnOS processes/, 'the CPU scope is named');
 	$r = answer({ mode => 'machine', machine => 'tablet' });
 	like($r->{'speech'}, qr/offline/, 'the tablet is offline');
@@ -324,9 +328,9 @@ sub answer {
 	ok($r->{'ok'}, 'remote answers');
 	like($r->{'speech'}, qr/I cannot see their active desk or exact window rectangles/, 'remote limits are spoken');
 	like($r->{'speech'}, qr/a remote live picture is available only through a share link/, 'the live picture is limited to the share link');
-	$r = answer({ mode => 'remote', machine => 'laptop' });
+	$r = answer({ mode => 'remote', machine => 'phone' });
 	like($r->{'speech'}, qr/shares a live picture at https:\/\/example\.test\/live\/abc/, 'a supplied share link is spoken');
-	like($r->{'speech'}, qr/I cannot see laptop's active desk/, 'the active desk still declines');
+	like($r->{'speech'}, qr/I cannot see phone's active desk/, 'the active desk still declines');
 	$r = answer({ mode => 'rectangles' });
 	ok(!$r->{'ok'} && $r->{'error'} =~ /exact window rectangles/, 'rectangles decline');
 	$r = answer({ mode => 'picture' });
@@ -364,7 +368,7 @@ sub answer {
 {
 	my $r = answer(qa({ mode => 'counts' }));
 	ok($r->{'ok'}, 'counts answer');
-	like($r->{'speech'}, qr/3 desks, 5 windows reported across the house rosters, 2 open on this screen, 4 machines, and 2 saved rooms/, 'all four counts are spoken');
+	like($r->{'speech'}, qr/3 desks, 4 windows reported across the house rosters, 2 open on this screen, 4 machines, and 2 saved rooms/, 'all four counts are spoken');
 }
 
 {

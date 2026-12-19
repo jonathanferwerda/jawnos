@@ -4,6 +4,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 (`v<version> - ...`) mark the points where `VERSION` was bumped.
 
 ## 2026-12-19
+- v0.1.6630 - sync: index uuid on large synced tables; workspaces: hide stale rosters
 - v0.1.6628 - voice: softer, shorter watch/deck chime; the phone drops the listening chime
 - v0.1.6627 - downloads: the app release names 0.118.535 (jawnos-app-1533-0.118.535.apk)
 - v0.1.6626 - webui: guard idle pollers while the page is hidden

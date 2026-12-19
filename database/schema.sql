@@ -400,6 +400,9 @@ CREATE TABLE warehouse (
 			batch_uuid VARCHAR(255),
 			app_uuid VARCHAR(255)
 		, place VARCHAR(500), type VARCHAR(25), project VARCHAR(255), account VARCHAR(255), warranty VARCHAR(25));
+-- Peer sync merges a row by its uuid; warehouse grows to tens of thousands
+-- of rows, so without this index every merged row scans the whole table.
+CREATE INDEX idx7_warehouse on warehouse (uuid);
 CREATE INDEX idx1_tunnels on tunnels (signatorial);
 CREATE INDEX idx3_settings on settings (setting,value);
 CREATE INDEX idx4_settings on settings (setting,device,value);

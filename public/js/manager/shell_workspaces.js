@@ -294,9 +294,20 @@ function jawnosWorkspaceWindowShow(win, id, on) {
 
 var jawnosWorkspaceRosterTimer = null;
 var jawnosWorkspaceRosterSent = {};
+var jawnosWorkspaceRosterSentAt = {};
+// A live page re-states an unchanged roster this often, so a machine that is
+// still open never ages into a stale roster.
+var jawnosWorkspaceRosterRefreshMs = 5 * 60 * 1000;
 // How long a cached roster is trusted. Past it the row is shown stale, not
 // dropped: a page still shows the last it knew, best effort.
 var jawnosWorkspaceRosterTTL = 15 * 60 * 1000;
+// A roster not reported within the TTL is stale: its machine may be asleep or
+// its page gone, so its windows are not counted as open. The Remote tab still
+// shows the row, marked stale.
+function jawnosWorkspaceRosterStale(roster) {
+	var at = Number(roster && roster.updated) || 0;
+	return !!(at > 0 && (Date.now() - at) > jawnosWorkspaceRosterTTL);
+}
 // When the stale cache last asked for a background house read, so an offline
 // machine does not trigger one on every panel build.
 var jawnosWorkspaceStaleRefreshAt = 0;
@@ -467,8 +478,12 @@ function jawnosWorkspaceRosterPush() {
 		var desk_id = ws.id;
 		var windows = JSON.stringify(jawnosWorkspaceRoster(desk_id));
 		var key = windows + '|' + name;
-		if (jawnosWorkspaceRosterSent[desk_id] === key) { return; }
+		var now = Date.now();
+		if (jawnosWorkspaceRosterSent[desk_id] === key
+			&& jawnosWorkspaceRosterSentAt[desk_id]
+			&& (now - jawnosWorkspaceRosterSentAt[desk_id]) < jawnosWorkspaceRosterRefreshMs) { return; }
 		jawnosWorkspaceRosterSent[desk_id] = key;
+		jawnosWorkspaceRosterSentAt[desk_id] = now;
 		$.post('/manager/shell/workspace_roster', {
 			desk: desk_id,
 			signatorial: sig,
@@ -477,6 +492,7 @@ function jawnosWorkspaceRosterPush() {
 		}).fail(function () {
 			// The next roster change retries; a lost write is not a claim.
 			delete jawnosWorkspaceRosterSent[desk_id];
+			delete jawnosWorkspaceRosterSentAt[desk_id];
 		});
 	});
 }
@@ -533,7 +549,9 @@ function jawnosWorkspaceOwnRosterWindows(ws) {
 	var sig = jawnosWorkspaceSignatorial();
 	var found = null;
 	$.each(ws.rosters || [], function (i, r) {
-		if (r && sig && String(r.signatorial || '') == sig) { found = r.windows || []; }
+		if (r && sig && String(r.signatorial || '') == sig) {
+			found = jawnosWorkspaceRosterStale(r) ? [] : (r.windows || []);
+		}
 	});
 	if (found) { return found; }
 	if ((ws.host || '') == sig) { return $.isArray(ws.windows) ? ws.windows : []; }
@@ -546,9 +564,11 @@ function jawnosWorkspaceHostRosterWindows(ws) {
 	var host = ws.host || '';
 	var found = null;
 	$.each(ws.rosters || [], function (i, r) {
-		if (r && host && String(r.signatorial || '') == host) { found = r.windows || []; }
+		if (r && host && String(r.signatorial || '') == host) {
+			found = jawnosWorkspaceRosterStale(r) ? [] : (r.windows || []);
+		}
 	});
-	if (found && found.length) { return found; }
+	if (found !== null) { return found; }
 	return $.isArray(ws.windows) ? ws.windows : [];
 }
 
@@ -1035,6 +1055,8 @@ function jawnosWorkspaceRemotePool() {
 				var rsig = r.signatorial || '';
 				if (rsig) { fresh[String(rsig)] = true; }
 				var machine = rsig ? jawnosWorkspaceMachine(rsig) : null;
+				var row_stale = jawnosWorkspaceRosterStale(r);
+				if (row_stale) { stale = true; }
 				rosters.push({
 					signatorial: rsig,
 					name: r.name || (machine && machine.hostname) || '',
@@ -1042,8 +1064,8 @@ function jawnosWorkspaceRemotePool() {
 					online: rsig ? jawnosWorkspaceHostOnline(rsig) : false,
 					machine: machine,
 					cached: false,
-					stale: false,
-					at: 0
+					stale: row_stale,
+					at: Number(r.updated) || 0
 				});
 			});
 		}
@@ -1436,6 +1458,7 @@ function jawnosWorkspaceDeskWindowList(desk) {
 	var list = [];
 	if (rosters.length) {
 		$.each(rosters, function (i, roster) {
+			if (jawnosWorkspaceRosterStale(roster)) { return; }
 			$.each((roster && roster.windows) || [], function (j, w) { if (w) { list.push(w); } });
 		});
 	}
@@ -1471,6 +1494,7 @@ function jawnosWorkspaceDeskSummary(desk) {
 	var list = [];
 	if (rosters.length) {
 		$.each(rosters, function (i, roster) {
+			if (jawnosWorkspaceRosterStale(roster)) { return; }
 			$.each((roster && roster.windows) || [], function (j, w) { if (w) { list.push(w); } });
 		});
 	}
@@ -1503,10 +1527,12 @@ function jawnosWorkspaceMiniMap(desk, opts) {
 		|| (desk.kind != 'room' && typeof jawnosWorkspaceDeskRemote == 'function' && jawnosWorkspaceDeskRemote(desk));
 	if (remote) {
 		var entries = [];
+		var had_rosters = (desk.rosters || []).length > 0;
 		$.each(desk.rosters || [], function (i, roster) {
+			if (jawnosWorkspaceRosterStale(roster)) { return; }
 			$.each((roster && roster.windows) || [], function (j, w) { if (w && w.app) { entries.push(w); } });
 		});
-		if (!entries.length) {
+		if (!entries.length && !had_rosters) {
 			$.each(desk.windows || [], function (i, w) { if (w && w.app) { entries.push(w); } });
 		}
 		if (!entries.length && desk.kind == 'peer') {

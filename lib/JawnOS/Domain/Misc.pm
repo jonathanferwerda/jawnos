@@ -735,9 +735,12 @@ sub workspace_status_read {
 			$total += scalar @{$list};
 		};
 		my $rosters = ref $desk->{'rosters'} eq 'ARRAY' ? $desk->{'rosters'} : [];
+		my $stale_cut = $now - 15 * 60 * 1000;
 		if (!@{$rosters}) { $add->($desk->{'windows'}); }
 		foreach my $roster ( @{$rosters} ) {
 			next unless ref $roster eq 'HASH';
+			my $updated = $roster->{'updated'};
+			next if defined $updated && !ref $updated && $updated =~ /^\d+$/ && $updated > 0 && $updated < $stale_cut;
 			$add->($roster->{'windows'});
 		}
 		return $total;

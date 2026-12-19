@@ -165,7 +165,7 @@ A page keeps the last roster it saw from every machine in `localStorage` under
 refresh merges the fresh rosters into it, stamping `at`. The switcher's Remote windows pool reads the
 cache straight away, so a page load shows a machine's windows before its row arrives.
 
-A fresh roster always wins. A machine the fresh house no longer names is still shown from the cache,
+A roster older than fifteen minutes is stale: its windows are left out of the desk counts and the Guide's open-window answers, while the Remote tab still shows the row marked stale. A live page re-states its unchanged roster every five minutes so it does not age out while a window is still open. A fresh roster always wins. A machine the fresh house no longer names is still shown from the cache,
 marked **stale** when `Date.now() - at` is past `jawnosWorkspaceRosterTTL` (15 minutes) or **cached**
 when it is younger; either way its row still renders and a press is a best effort. A stale cache asks
 for one background `jawnosWorkspaceHouseRefresh`, at most once a minute, so a machine that has come

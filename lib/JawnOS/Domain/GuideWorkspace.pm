@@ -150,6 +150,22 @@ sub _guide_workspace_windows {
 	return ref $roster->{'windows'} eq 'ARRAY' ? $roster->{'windows'} : [];
 }
 
+# A roster not reported within fifteen minutes is stale: its machine may be
+# asleep or its page gone, so its windows are not open windows now. It remains
+# readable as a roster and is named by the stale mode.
+sub _guide_workspace_roster_stale {
+	my ($roster) = @_;
+	return 0 unless ref $roster eq 'HASH';
+	my $updated = _guide_workspace_num($roster->{'updated'});
+	return 0 unless defined $updated && $updated > 0;
+	return ((&subs::rightNow() - $updated) > 15 * 60 * 1000) ? 1 : 0;
+}
+
+sub _guide_workspace_live_rosters {
+	my ($desk) = @_;
+	return [ grep { ref $_ eq 'HASH' && !_guide_workspace_roster_stale($_) } @{ _guide_workspace_rosters($desk) } ];
+}
+
 sub _guide_workspace_private {
 	my ($window) = @_;
 	return 0 unless ref $window eq 'HASH';
@@ -488,7 +504,7 @@ sub _guide_workspace_all_windows {
 		next unless ref $desk eq 'HASH';
 		my $desk_id = _guide_workspace_desk_id($desk);
 		my $desk_name = _guide_workspace_desk_name($desk);
-		foreach my $roster (@{ _guide_workspace_rosters($desk) }) {
+		foreach my $roster (@{ _guide_workspace_live_rosters($desk) }) {
 			next unless ref $roster eq 'HASH';
 			my $roster_sig = lc _guide_workspace_clean($roster->{'signatorial'} // '');
 			next if length $sig && $roster_sig ne $sig;
@@ -764,7 +780,7 @@ sub guide_workspace_answer {
 			my $host = _guide_workspace_clean($desk->{'host'} // '');
 			push @bits, 'host ' . _guide_workspace_clean($desk->{'host_name'} || $host) if length $host || length _guide_workspace_clean($desk->{'host_name'} // '');
 			push @bits, 'unclaimed' unless length $host;
-			my @rosters = @{ _guide_workspace_rosters($desk) };
+			my @rosters = @{ _guide_workspace_live_rosters($desk) };
 			my $windows = 0;
 			$windows += scalar @{ _guide_workspace_windows($_) } foreach @rosters;
 			push @bits, $windows . ' window' . ($windows == 1 ? '' : 's') . ' reported';
@@ -818,7 +834,7 @@ sub guide_workspace_answer {
 			push @parts, 'unclaimed';
 		}
 		my @windows;
-		foreach my $roster (@{ _guide_workspace_rosters($desk) }) {
+		foreach my $roster (@{ _guide_workspace_live_rosters($desk) }) {
 			next unless ref $roster eq 'HASH';
 			my $machine = _guide_workspace_clean($roster->{'name'} // '');
 			foreach my $window (@{ _guide_workspace_windows($roster) }) {
@@ -872,7 +888,7 @@ sub guide_workspace_answer {
 			return { ok => 0, error => 'More than one desk matches ' . $desk_word . '.' } if @hits > 1;
 			my $desk = $hits[0];
 			return { ok => 0, error => 'No desk matches ' . $desk_word . '.' } unless $desk;
-			foreach my $roster (@{ _guide_workspace_rosters($desk) }) {
+			foreach my $roster (@{ _guide_workspace_live_rosters($desk) }) {
 				next unless ref $roster eq 'HASH';
 				my $machine = _guide_workspace_clean($roster->{'name'} // '');
 				foreach my $window (@{ _guide_workspace_windows($roster) }) {

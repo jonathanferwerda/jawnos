@@ -1588,7 +1588,24 @@ FROM scored},
 			server_time VARCHAR(255),
 			ost VARCHAR(25)
 		)',
-		'create index if not exists idx1_voice_profile on voice_profile (person_uuid)'
+		'create index if not exists idx1_voice_profile on voice_profile (person_uuid)',
+		# Peer sync merges each row by its uuid (Manager/Part17 merge_table_rows).
+		# A synced table with no uuid index turns that lookup into a full scan per
+		# row: merging 20k warehouse rows read ~150GB and burned a phone/laptop
+		# core for minutes. Index the uuid on the synced tables that lacked one.
+		'CREATE INDEX IF NOT EXISTS idx7_warehouse on warehouse (uuid)',
+		'create index if not exists idx_where_calls_uuid on where_calls (uuid)',
+		'create index if not exists idx_where_feedback_uuid on where_feedback (uuid)',
+		'create index if not exists idx_ai_spend_uuid on ai_spend (uuid)',
+		'create index if not exists idx_ai_jobs_uuid on ai_jobs (uuid)',
+		'create index if not exists idx_ai_house_uuid on ai_house (uuid)',
+		'create index if not exists idx_ai_budget_uuid on ai_budget (uuid)',
+		'create index if not exists idx_ai_balance_reading_uuid on ai_balance_reading (uuid)',
+		'create index if not exists idx_agent_run_uuid on agent_run (uuid)',
+		'create index if not exists idx_scan_house_uuid on scan_house (uuid)',
+		'create index if not exists idx_scan_jobs_uuid on scan_jobs (uuid)',
+		'create index if not exists idx_jawncode_index_uuid on jawncode_index (uuid)',
+		'create index if not exists idx_tunnels_uuid on tunnels (uuid)'
 	];
 	foreach my $t ( qw/model option option_category subcategory/) {
 		foreach my $h ( qw/month day hour wday/ ) {

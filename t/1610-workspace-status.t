@@ -70,6 +70,8 @@ ok(has($helper, q!return if grep { $_ == $list } @seen_list;!),
 ok(has($helper, q{if (!@{$rosters}) { $add->($desk->{'windows'}); }}),
 	'the legacy windows are counted only when no machine roster exists');
 ok(has($helper, q!$add->($desk->{'windows'});!), 'the legacy windows are counted');
+ok(has($helper, q!my $stale_cut = $now - 15 * 60 * 1000;!), 'a stale roster cutoff is set');
+ok(has($helper, q!$updated < $stale_cut!), 'and a stale roster is left out of the window count');
 ok(has($helper, q!$add->($roster->{'windows'});!), 'and every machine roster is counted');
 
 # --- the machine row merges the health fields --------------------------------

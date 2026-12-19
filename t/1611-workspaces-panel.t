@@ -58,6 +58,12 @@ like($space, qr/taskbar_desk_windows/, 'the desk row shows the window names');
 like($space, qr/\.attr\('title', label\)/, 'with the full list in its title');
 like($css, qr/\.taskbar_desk_windows\s*\{[^}]*font-size: 10px/s, 'the window names are a compact line');
 like($help, qr/windows by name/, 'the help topic names the window list');
+like($space, qr/function jawnosWorkspaceRosterStale\(roster\)/, 'a roster ages into stale');
+like($space, qr/jawnosWorkspaceRosterRefreshMs = 5 \* 60 \* 1000/, 'a live page refreshes its roster every five minutes');
+like($space, qr/jawnosWorkspaceRosterSentAt\[desk_id\]/, 'the push remembers when it last wrote');
+like($space, qr/if \(jawnosWorkspaceRosterStale\(roster\)\) \{ return; \}/, 'a stale roster is skipped in the desk summary and mini-map');
+like($space, qr/var row_stale = jawnosWorkspaceRosterStale\(r\);/, 'the Remote pool marks a stale roster stale');
+like($help, qr/A machine roster that has not been reported for fifteen minutes is stale/, 'the help topic explains stale rosters');
 like($space, qr/function jawnosWorkspaceHealthText\(/, 'the host has a health line');
 like($space, qr/jawnosT\('CPU'\)[\s\S]{0,200}jawnosT\('RAM'\)[\s\S]{0,200}jawnosT\('battery'\)/,
 	'with CPU, RAM and battery in that order');
