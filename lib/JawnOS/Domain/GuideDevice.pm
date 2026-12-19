@@ -495,7 +495,7 @@ my $resolve_desktop_point = sub {
 sub guide_device_screen_action($args = undef) {
 	$args = {} unless ref $args eq 'HASH';
 	my $act = lc($clean->($args->{'action'}, 40));
-	my %window_act = map { $_ => 1 } qw(minimize restore activate close_window);
+	my %window_act = map { $_ => 1 } qw(minimize maximize unmaximize restore activate close_window);
 	if ($is_mobile->()) {
 		return { ok => 0, error => 'Window control is available on the desktop only.' }
 			if $window_act{$act};
@@ -518,6 +518,7 @@ sub guide_device_screen_action($args = undef) {
 	}
 	return { ok => 0, error => 'unsupported_action' }
 		unless $act =~ /^(?:click|set_text|scroll_forward|scroll_backward)$/;
+	$ensure_x11_display->();
 	my $geo = $screen_geometry->();
 	my ($batch, $matched);
 	if ($act eq 'scroll_forward' || $act eq 'scroll_backward') {

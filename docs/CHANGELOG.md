@@ -4,6 +4,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 (`v<version> - ...`) mark the points where `VERSION` was bumped.
 
 ## 2026-12-19
+- v0.1.6632 - guide: maximize X11 windows and scroll the screen by deterministic intent
 - v0.1.6631 - guide: open chromium alone and pass the X display to launched browsers
 - v0.1.6630 - sync: index uuid on large synced tables; workspaces: hide stale rosters
 - v0.1.6628 - voice: softer, shorter watch/deck chime; the phone drops the listening chime

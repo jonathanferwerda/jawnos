@@ -588,7 +588,7 @@ sub accessibility_linux_sensors($opts) {
 # accessibility.context bridge args: { package?, screenshot? }
 # accessibility.action  bridge args: { action, text?, resource_id?, direction? }
 
-my @accessibility_actions = qw(click set_text scroll_forward scroll_backward back home recents minimize restore activate close_window);
+my @accessibility_actions = qw(click set_text scroll_forward scroll_backward back home recents minimize maximize unmaximize restore activate close_window);
 
 sub accessibility_action_names {
 	return @accessibility_actions;
@@ -744,6 +744,23 @@ sub accessibility_action_validate($args = undef) {
 	my %allowed = map { $_ => 1 } @accessibility_actions;
 	my $act = defined $args->{'action'} && !ref $args->{'action'} ? lc("$args->{'action'}") : '';
 	$act =~ s/^\s+|\s+$//g;
+	$act =~ s/[\s-]+/_/g;
+	my %alias = (
+		down => 'scroll_forward', scroll_down => 'scroll_forward', forward => 'scroll_forward', scroll => 'scroll_forward',
+		up => 'scroll_backward', scroll_up => 'scroll_backward', backward => 'scroll_backward', back_scroll => 'scroll_backward',
+		minimise => 'minimize', hide_window => 'minimize', minimize_window => 'minimize',
+		maximise => 'maximize', maximize_window => 'maximize', max => 'maximize',
+		unmaximise => 'unmaximize', unmaximize_window => 'unmaximize', demaximize => 'unmaximize',
+		unminimize => 'restore', restore_window => 'restore', unhide => 'restore',
+		focus => 'activate', bring_to_front => 'activate', raise => 'activate',
+		close => 'close_window', closewindow => 'close_window',
+	);
+	$act = $alias{$act} if exists $alias{$act};
+	if ($act eq 'scroll_forward' || $act eq 'scroll_backward') {
+		my $dir = defined $args->{'direction'} && !ref $args->{'direction'} ? lc("$args->{'direction'}") : '';
+		$dir =~ s/^\s+|\s+$//g;
+		$act = 'scroll_backward' if $dir =~ /^(?:up|backward|back)$/;
+	}
 	return { ok => 0, error => 'unsupported_action' } unless $allowed{$act};
 	my %call = (action => $act);
 	foreach my $k (qw(resource_id direction)) {

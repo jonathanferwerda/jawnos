@@ -598,11 +598,13 @@ sub guide_contract_normalize {
 				else { $sub = 'scroll_forward'; }
 			}
 			$sub = 'minimize' if $sub =~ /^(?:minimise|minimize_window|hide_window)$/;
+			$sub = 'maximize' if $sub =~ /^(?:maximise|maximize_window|max)$/;
+			$sub = 'unmaximize' if $sub =~ /^(?:unmaximise|unmaximize_window|demaximize)$/;
 			$sub = 'restore' if $sub =~ /^(?:unminimize|restore_window|unhide)$/;
 			$sub = 'activate' if $sub =~ /^(?:focus|bring_to_front|raise|front)$/;
 			$sub = 'close_window' if $sub =~ /^(?:close|closewindow)$/;
-			my %ok = map { $_ => 1 } qw(click set_text scroll_forward scroll_backward back home recents minimize restore activate close_window);
-			return { action => 'ask', text => 'I do not know that screen action. Say read, scroll down, scroll up, click, type or minimize a window.' }
+			my %ok = map { $_ => 1 } qw(click set_text scroll_forward scroll_backward back home recents minimize maximize unmaximize restore activate close_window);
+			return { action => 'ask', text => 'I do not know that screen action. Say read, scroll down, scroll up, click, type, maximize or minimize a window.' }
 				unless $ok{$sub};
 			my %screen = (action => 'accessibility_action', do => $sub);
 			my $target = '';
@@ -626,7 +628,7 @@ sub guide_contract_normalize {
 				}
 				last if defined $type_text;
 			}
-			my %window_act = map { $_ => 1 } qw(minimize restore activate close_window);
+			my %window_act = map { $_ => 1 } qw(minimize maximize unmaximize restore activate close_window);
 			if ($window_act{$sub} && !length $target && defined $type_text) {
 				$target = $type_text;
 				$target =~ s/^\s+|\s+$//g;

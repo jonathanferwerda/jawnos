@@ -988,12 +988,12 @@ our @guide_tools_generated = (
 	},
 	{
 		name => 'accessibility_action',
-		desc => 'act on the active screen on the desktop or the phone. Set "do" to click (needs resource_id from screen_context, or on the desktop a short description like "the picture from Joe"), set_text (needs text, optionally resource_id), scroll_forward, scroll_backward, back, home, recents, minimize, restore, activate or close_window. On the phone this runs through the Android accessibility service. On an X11 desktop, click uses the OCR node box, OCR text match, or the Vision role on a screenshot when the target is only described; scroll uses the X11 window centre; typing uses remote input; minimize/restore/activate/close_window match an X11 window by app name, class, title or id (resource_id, or that/this/it for the active window), and back, home and recents are phone-only. Every action is proposed for the person\'s confirmation before it runs, and says so when the service, bridge or target is unavailable',
+		desc => 'act on the active screen on the desktop or the phone. Set "do" to click (needs resource_id from screen_context, or on the desktop a short description like "the picture from Joe"), set_text (needs text, optionally resource_id), scroll_forward, scroll_backward, back, home, recents, minimize, maximize, unmaximize, restore, activate or close_window. On the phone this runs through the Android accessibility service. On an X11 desktop, click uses the OCR node box, OCR text match, or the Vision role on a screenshot when the target is only described; scroll uses the X11 window centre; typing uses remote input; minimize/maximize/unmaximize/restore/activate/close_window match an X11 window by app name, class, title or id (resource_id, or that/this/it for the active window), and back, home and recents are phone-only. Every action is proposed for the person\'s confirmation before it runs, and says so when the service, bridge or target is unavailable',
 		example => '{"action":"accessibility_action","do":"click","resource_id":"n12"}',
 		args => {
 			'direction' => 'scroll direction, optional',
-			'do' => 'click, set_text, scroll_forward, scroll_backward, back, home, recents, minimize, restore, activate or close_window',
-			'resource_id' => 'the screen node id from screen_context, on the desktop a short description, or a window target (app, title or id) for minimize/restore/activate/close_window',
+			'do' => 'click, set_text, scroll_forward, scroll_backward, back, home, recents, minimize, maximize, unmaximize, restore, activate or close_window',
+			'resource_id' => 'the screen node id from screen_context, on the desktop a short description, or a window target (app, title or id) for minimize/maximize/unmaximize/restore/activate/close_window',
 			'text' => 'the text to type',
 		},
 	},

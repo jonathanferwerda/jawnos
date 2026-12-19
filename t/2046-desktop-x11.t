@@ -1,4 +1,4 @@
-# tests-for: scripts/desktop_x11.pl lib/JawnOS/Domain/GuideDevice.pm lib/JawnOS/Domain/Loader.pm lib/JawnOS/Manager/Part29.pm t/2046-desktop-x11.t
+# tests-for: scripts/desktop_x11.pl scripts/x11_wm_state.py lib/JawnOS/Domain/GuideDevice.pm lib/JawnOS/Domain/Loader.pm lib/JawnOS/Manager/Part29.pm t/2046-desktop-x11.t
 # covers:    The OS-level X11 desktop reader and its Guide integration:
 #            xdotool/xprop geometry and property parsing, tesseract TSV lines
 #            with screen coordinates, fixture and selftest modes, and
@@ -52,6 +52,21 @@ sub write_json_file {
 	ok(ref $json eq 'HASH' && $json->{'ok'}, 'the selftest reports ok');
 	is_deeply($json->{'failed'} || [], [], 'no selftest checks failed');
 	ok(($json->{'checks'} || 0) >= 8, 'the selftest ran its parser checks');
+}
+
+# The EWMH helper is a separate Python process; its argument checks need no X display.
+{
+	my $py = '';
+	for my $dir ( split /:/, ($ENV{'PATH'} // '') ) {
+		if (-x "$dir/python3") { $py = "$dir/python3"; last; }
+	}
+	SKIP: {
+		skip 'python3 is not installed', 2 unless length $py;
+		my $out = `"$py" scripts/x11_wm_state.py 2>&1`;
+		is($? >> 8, 2, 'the window-state helper refuses a missing action');
+		$out = `"$py" scripts/x11_wm_state.py 10 bogus 2>&1`;
+		is($? >> 8, 2, 'and an unknown window action');
+	}
 }
 
 my $tsv = join("\n",
@@ -130,6 +145,19 @@ my $wins_fixture = write_json_file('desktop_windows.json', {
 
 	($rc, $json) = run_script('--act', 'minimize', '--target', 'that', '--fixture', $wins_fixture);
 	is($json->{'window'}{'id'}, 20, 'minimize that picks the active window');
+	($rc, $json) = run_script('--act', 'maximize', '--target', 'chromium', '--fixture', $wins_fixture);
+	is($rc, 0, 'fixture maximize exits cleanly');
+	ok($json->{'ok'}, 'maximize resolves in fixture mode');
+	is($json->{'action'}, 'maximize', 'naming the maximize action');
+	is($json->{'window'}{'id'}, 10, 'and matches the Chromium window');
+	like(join(' ', @{ $json->{'commands'}[0] }), qr/x11_wm_state\.py 10 maximize/,
+		'using the EWMH window-state helper');
+	($rc, $json) = run_script('--act', 'maximize', '--target', 'that', '--fixture', $wins_fixture);
+	is($json->{'window'}{'id'}, 20, 'maximize that picks the active window');
+	($rc, $json) = run_script('--act', 'unmaximize', '--target', 'chromium', '--fixture', $wins_fixture);
+	is($json->{'action'}, 'unmaximize', 'unmaximize is a named window action');
+	like(join(' ', @{ $json->{'commands'}[0] }), qr/x11_wm_state\.py 10 unmaximize/,
+		'through the same EWMH helper');
 	($rc, $json) = run_script('--act', 'activate', '--target', 'chromium', '--fixture', $wins_fixture);
 	is($json->{'window'}{'id'}, 10, 'activate matches a window by app name');
 	is_deeply($json->{'commands'}[0], [ 'xdotool', 'windowraise', 10 ], 'raising it first');
@@ -289,8 +317,10 @@ my $x11_window = {
 		my ($argv) = @_;
 		my $cmd = join(' ', @{ ref $argv eq 'ARRAY' ? $argv : [] });
 		push @captured, $cmd;
+		my ($action) = $cmd =~ /--act (\S+)/;
+		$action ||= 'minimize';
 		return { ok => 1, stdout => JSON::PP->new->utf8->canonical->encode({
-			ok => 1, backend => 'x11', action => 'minimize', target => 'zed',
+			ok => 1, backend => 'x11', action => $action, target => 'zed',
 			window => { id => 20, app => 'Zed', class => 'zed', title => 'jawnos - Zed' },
 			commands => [ [ 'xdotool', 'windowminimize', 20 ] ], ran => 1,
 		}), status => 0 };
@@ -300,6 +330,10 @@ my $x11_window = {
 	is($r->{'action'}, 'minimize', 'naming the action');
 	is($r->{'matched'}, 20, 'and the matched window id');
 	like($captured[-1], qr/desktop_x11\.pl --act minimize .*--target zed/, 'passing the action and target');
+	$r = subs::guide_device_screen_action({ action => 'maximize', resource_id => 'zed' });
+	ok($r->{'ok'}, 'GuideDevice maximizes a window through the X11 script');
+	is($r->{'action'}, 'maximize', 'naming maximize');
+	like($captured[-1], qr/desktop_x11\.pl --act maximize .*--target zed/, 'passing the maximize action');
 
 	local *subs::device_setter = sub { 'mobile' };
 	$r = subs::guide_device_screen_action({ action => 'minimize', resource_id => 'zed' });
@@ -319,6 +353,21 @@ my $x11_window = {
 
 	$p = help::window_intent_plan('minimize zed');
 	is($p->{'resource_id'}, 'zed', 'minimize zed keeps the window name');
+	$p = help::window_intent_plan('maximize that.');
+	ok(ref $p eq 'HASH', 'maximize that becomes a deterministic plan');
+	is($p->{'do'}, 'maximize', 'with maximize');
+	is($p->{'resource_id'}, 'that', 'and the active-window word');
+	$p = help::window_intent_plan('maximize chromium');
+	is($p->{'resource_id'}, 'chromium', 'maximize chromium keeps the window name');
+	$p = help::screen_intent_plan('scroll down');
+	ok(ref $p eq 'HASH', 'scroll down becomes a deterministic plan');
+	is($p->{'action'}, 'accessibility_action', 'as the screen action');
+	is($p->{'do'}, 'scroll_forward', 'scrolling forward');
+	ok($p->{'final'}, 'with a final reply');
+	is(help::guide_intent_plan('scroll down please.')->{'do'}, 'scroll_forward',
+		'the full intent chain reaches scroll down');
+	is(help::screen_intent_plan('scroll up')->{'do'}, 'scroll_backward', 'scroll up goes backward');
+	ok(!defined help::screen_intent_plan('scroll the page title'), 'an unrelated scroll sentence is not a screen plan');
 	$p = help::window_intent_plan('activate chromium');
 	is($p->{'do'}, 'activate', 'activate names the action');
 	is($p->{'resource_id'}, 'chromium', 'and the window target');
@@ -336,8 +385,18 @@ my $x11_window = {
 	ok(!exists $a->{'resource_id'}, 'leaving the active window as the target');
 	$a = subs::guide_contract_normalize({ verb => 'act', do => 'screen', action => 'close', target => 'zed' });
 	is($a->{'do'}, 'close_window', 'screen close maps to close_window');
+	$a = subs::guide_contract_normalize({ verb => 'act', do => 'screen', action => 'maximize', target => 'zed' });
+	is($a->{'do'}, 'maximize', 'screen maximize normalizes');
+	is($a->{'resource_id'}, 'zed', 'with the window target');
+	$a = subs::guide_contract_normalize({ verb => 'act', do => 'screen', action => 'scroll down' });
+	is($a->{'do'}, 'scroll_forward', 'screen scroll down maps to scroll_forward');
 	ok(subs::accessibility_action_validate({ action => 'minimize' })->{'ok'}, 'minimize validates with no node id');
 	ok(subs::accessibility_action_validate({ action => 'close_window' })->{'ok'}, 'close_window validates with no node id');
+	ok(subs::accessibility_action_validate({ action => 'maximize' })->{'ok'}, 'maximize validates with no node id');
+	is(subs::accessibility_action_validate({ action => 'scroll_down' })->{'args'}{'action'}, 'scroll_forward',
+		'scroll_down validates as scroll_forward');
+	is(subs::accessibility_action_validate({ action => 'maximise' })->{'args'}{'action'}, 'maximize',
+		'maximise is accepted as maximize');
 }
 
 done_testing();

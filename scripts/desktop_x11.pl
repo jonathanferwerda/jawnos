@@ -68,7 +68,7 @@ usage: perl scripts/desktop_x11.pl [options]
   --window          read the active window's identity and geometry
   --windows         list the X11 client windows (identity, title, bounds, active, minimized)
   --read            read the active window plus OCR text and node boxes (default)
-  --act ACTION      minimize, restore, activate or close_window a window (with --target)
+  --act ACTION      minimize, maximize, unmaximize, restore, activate or close_window a window (with --target)
   --target TEXT     an app name, class, title or window id; empty or that/this/it means the active window
   --fixture PATH    read a JSON fixture instead of the live X11 display
   --timeout SEC     timeout for each helper command (default 10)
@@ -533,13 +533,35 @@ sub do_windows {
 	return live_windows();
 }
 
+sub wm_state_plans {
+	my ($act, $wid) = @_;
+	my @plans;
+	my $helper = 'scripts/x11_wm_state.py';
+	my $py = which('python3');
+	if (length $py && -f $helper) {
+		push @plans, [ [ 'python3', $helper, $wid, $act ] ];
+	}
+	if ($act eq 'maximize') {
+		# Fallback when the EWMH helper or Python is unavailable: fill the X
+		# screen and raise, which every window manager accepts.
+		push @plans, [
+			[ 'xdotool', 'windowsize', '--sync', $wid, '100%', '100%' ],
+			[ 'xdotool', 'windowmove', '--sync', $wid, '0', '0' ],
+			[ 'xdotool', 'windowraise', $wid ],
+		];
+	}
+	return @plans;
+}
+
 sub do_act {
 	my $act = lc trim($opt_act // '');
 	$act = 'minimize' if $act eq 'minimise';
+	$act = 'maximize' if $act =~ /^(?:maximise|maximize_window|max)$/;
+	$act = 'unmaximize' if $act =~ /^(?:unmaximise|unmaximize_window|demaximize|remove_maximized)$/;
 	$act = 'restore' if $act =~ /^(?:unminimize|restore_window|unhide)$/;
 	$act = 'activate' if $act =~ /^(?:focus|bring_to_front|raise)$/;
 	$act = 'close_window' if $act =~ /^(?:close|closewindow)$/;
-	my %allowed = map { $_ => 1 } qw(minimize restore activate close_window);
+	my %allowed = map { $_ => 1 } qw(minimize maximize unmaximize restore activate close_window);
 	return { ok => 0, backend => 'x11', error => 'I do not know that window action.' } unless $allowed{$act};
 	my ($list, $active_id, $fixture_mode);
 	if (defined $opt_fixture && length $opt_fixture) {
@@ -566,6 +588,35 @@ sub do_act {
 	}
 	my $win = $picked->{'window'};
 	my $wid = int($win->{'id'});
+	my $timeout = defined $opt_timeout && $opt_timeout > 0 ? $opt_timeout : $DEFAULT_TIMEOUT;
+	if ($act eq 'maximize' || $act eq 'unmaximize') {
+		my @plans = wm_state_plans($act, $wid);
+		return { ok => 0, backend => 'x11', action => $act, target => $target, window => $win,
+			error => 'No EWMH window-state helper is available to ' . $act . ' a window.' }
+			unless @plans;
+		if ($fixture_mode) {
+			return { ok => 1, backend => 'x11', fixture => 1, action => $act, target => $target,
+				window => $win, commands => $plans[0] };
+		}
+		my $why = '';
+		foreach my $plan ( @plans ) {
+			my $ok = 1;
+			foreach my $cmd ( @{$plan} ) {
+				my $run = run_capture($timeout, @{$cmd});
+				if (!$run->{'ok'} || $run->{'timed_out'} || ($run->{'status'} || 0) != 0) {
+					$ok = 0;
+					$why = trim($run->{'stderr'} || $run->{'error'} || 'the helper failed');
+					last;
+				}
+			}
+			if ($ok) {
+				return { ok => 1, backend => 'x11', action => $act, target => $target, window => $win,
+					commands => $plan, ran => 1 };
+			}
+		}
+		return { ok => 0, backend => 'x11', action => $act, target => $target, window => $win,
+			error => 'The window action failed: ' . $why };
+	}
 	my @steps;
 	if ($act eq 'minimize') { @steps = ( [ 'windowminimize', $wid ] ); }
 	elsif ($act eq 'restore') { @steps = ( [ 'windowmap', $wid ], [ 'windowraise', $wid ], [ 'windowactivate', $wid ] ); }
@@ -578,7 +629,6 @@ sub do_act {
 			window => $win, commands => \@commands };
 	}
 	return { ok => 0, backend => 'x11', error => 'xdotool is not installed.' } unless length $xdotool;
-	my $timeout = defined $opt_timeout && $opt_timeout > 0 ? $opt_timeout : $DEFAULT_TIMEOUT;
 	foreach my $step ( @steps ) {
 		my @argv = ( $xdotool, @{$step} );
 		my $run = run_capture($timeout, @argv);

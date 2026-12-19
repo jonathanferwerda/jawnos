@@ -7554,6 +7554,12 @@ sub window_intent_plan {
 	if ($raw =~ /^(?:minimize|minimise)(?:\s+(.*))?$/) {
 		($verb, $target) = ('minimize', defined $1 ? $1 : '');
 	}
+	elsif ($raw =~ /^(?:maximize|maximise|max)(?:\s+(.*))?$/) {
+		($verb, $target) = ('maximize', defined $1 ? $1 : '');
+	}
+	elsif ($raw =~ /^(?:unmaximize|unmaximise|demaximize)(?:\s+(.*))?$/) {
+		($verb, $target) = ('unmaximize', defined $1 ? $1 : '');
+	}
 	elsif ($raw =~ /^(?:restore|unminimize)(?:\s+(.*))?$/) {
 		($verb, $target) = ('restore', defined $1 ? $1 : '');
 	}
@@ -7584,6 +7590,29 @@ sub window_intent_plan {
 		action => 'accessibility_action', do => $verb,
 		resource_id => $target, final => 1,
 	};
+}
+
+# ---- scrolling the screen ------------------------------------------------
+# "Scroll down" and "scroll up" are simple screen commands, not model
+# questions. The action stays the same screen write the typed and spoken Guide
+# already confirm; this only names the direction without a model guess.
+sub screen_intent_plan {
+	my ($question) = @_;
+	return undef unless defined $question && length "$question";
+	my $raw = lc "$question";
+	$raw =~ s/\x{2018}|\x{2019}/'/g;
+	$raw =~ s/^\s+|\s+$//g;
+	$raw =~ s/[.!?]+\s*$//;
+	$raw =~ s/^(?:please\s+|can\s+you\s+|could\s+you\s+|would\s+you\s+|will\s+you\s+)//;
+	$raw =~ s/^\s+|\s+$//g;
+	my $tail = qr/(?:\s+(?:a\s+bit|a\s+little|more|a\s+page|again|please|now))*\z/;
+	if ($raw =~ /^(?:scroll|page)\s+(?:down|forward)$tail/) {
+		return { action => 'accessibility_action', do => 'scroll_forward', final => 1 };
+	}
+	if ($raw =~ /^(?:scroll|page)\s+(?:up|backward|back)$tail/) {
+		return { action => 'accessibility_action', do => 'scroll_backward', final => 1 };
+	}
+	return undef;
 }
 
 sub start_intent_plan {
@@ -7908,6 +7937,7 @@ sub guide_intent_plan {
 		|| &ide_intent_plan($question)
 		|| &power_intent_plan($question)
 		|| &open_url_intent_plan($question)
+		|| &screen_intent_plan($question)
 		|| &window_intent_plan($question)
 		|| &delayed_intent_plan($question)
 		|| &stop_intent_plan($question)
@@ -8321,7 +8351,7 @@ sub guide_contract_prompt {
   {"verb":"act","do":"screen","action":"read"}  read the screen's visible text and node ids (desktop or phone)
   {"verb":"act","do":"screen","action":"scroll_forward"}  scroll the screen; scroll_backward goes up
   {"verb":"act","do":"screen","action":"click","target":"n12"}  act on a screen node from the read, or on the desktop a described element found by Vision; action may also be set_text (with text), back, home or recents
-  {"verb":"act","do":"screen","action":"minimize","target":"zed"}  minimize, restore, activate or close_window an X11 desktop window by app or title; target that/this/it means the active window
+  {"verb":"act","do":"screen","action":"minimize","target":"zed"}  minimize, maximize, unmaximize, restore, activate or close_window an X11 desktop window by app or title; target that/this/it means the active window
   {"verb":"plan","steps":[ ... ]}                several things in one breath, in the person's order
   {"verb":"stop","app":"email test","when":"in 10 minutes"}  stop what the app has running; when is optional, and it acts at once - never staged
   {"verb":"generate","kind":"image","prompt":"a red barn at dawn","app":"kitchen renovation"}  make an image, a sound or a video; prompt is self-contained, app is optional
