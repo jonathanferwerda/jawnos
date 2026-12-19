@@ -170,6 +170,7 @@ subs::preload($_) for qw(
 		],
 	};
 	local *subs::device_setter = sub { 'computer' };
+	local *subs::accessibility_linux_capture = sub { return { ok => 0, error => 'No X11 display is available on this machine.' }; };
 	local *subs::accessibility_linux_probe = sub { return $probe };
 
 	my $r = subs::guide_device_screen_read({});
@@ -188,7 +189,7 @@ subs::preload($_) for qw(
 	};
 	$r = subs::guide_device_screen_read({});
 	ok(!$r->{'ok'}, 'an unavailable desktop reader is a failure');
-	like($r->{'error'}, qr/accessibility bus is not available/, 'with its error');
+	like($r->{'error'}, qr/No X11 display|accessibility bus is not available/i, 'with its error');
 }
 
 # ------------------------------------------------------------ desktop actions
@@ -206,6 +207,7 @@ subs::preload($_) for qw(
 	};
 	my (@batches, @backends);
 	local *subs::device_setter = sub { 'computer' };
+	local *subs::accessibility_linux_capture = sub { return { ok => 0, error => 'No X11 display is available on this machine.' }; };
 	local *subs::accessibility_linux_probe = sub { return $probe };
 	local *remote_input::backend = sub { 'xdotool' };
 	local *remote_input::screen_geometry = sub { [ 1280, 800 ] };
@@ -241,7 +243,7 @@ subs::preload($_) for qw(
 		'focusing the named node first');
 	is_deeply($batches[-1][3], [ 'type', 'hello' ], 'then typing the text');
 
-	$r = subs::guide_device_screen_action({ action => 'click', resource_id => 'gone' });
+	$r = subs::guide_device_screen_action({ action => 'click', resource_id => 'd99999999' });
 	ok(!$r->{'ok'}, 'a stale node id fails closed');
 	like($r->{'error'}, qr/no longer on the desktop/, 'naming the stale node');
 
@@ -249,9 +251,9 @@ subs::preload($_) for qw(
 	ok(!$r->{'ok'}, 'a phone-only action is refused on the desktop');
 
 	$probe = { ok => 0, service_connected => 0, error => 'AT-SPI2 accessibility bus is not available' };
-	$r = subs::guide_device_screen_action({ action => 'click', resource_id => 'd1' });
+	$r = subs::guide_device_screen_action({ action => 'click', resource_id => 'd12345678' });
 	ok(!$r->{'ok'}, 'a click without the desktop reader fails');
-	like($r->{'error'}, qr/desktop accessibility service is not available|accessibility bus is not available/i,
+	like($r->{'error'}, qr/desktop accessibility service is not available|screen reader is not available|No X11 display|accessibility bus is not available/i,
 		'with a clear reader error');
 
 	# The phone path delegates to the Android bridge action.

@@ -2,10 +2,13 @@ package subs;
 
 # GuideDevice: the Guide's screen and browser commands on the desktop and the
 # phone. The phone talks to the Android accessibility bridge and the Android
-# open.url bridge; the desktop reads the focused window through
-# scripts/accessibility_linux.pl (AT-SPI2) and injects pointer or keyboard
-# actions through perl/remote_input.pl (xdotool on X11, dotool/ydotool/wtype on
-# Wayland). Screen text and node lists are volatile context: nothing here
+# open.url bridge; the desktop reads the focused window at the OS level through
+# scripts/desktop_x11.pl (X11 window identity, ImageMagick capture and tesseract
+# OCR) and falls back to the AT-SPI2 reader when no X11 reader is available or
+# its capture fails. Pointer and keyboard actions go through perl/remote_input.pl
+# (xdotool on X11, dotool/ydotool/wtype on Wayland). A described desktop target
+# with no OCR text is located by the Vision role on a screenshot and clicked at
+# its coordinates. Screen text and node lists are volatile context: nothing here
 # stores a snapshot, a node list or an address in a setting or a log.
 #
 # Loaded on demand by lib/JawnOS/Domain/Loader.pm.
@@ -17,6 +20,8 @@ use feature 'signatures';
 no warnings 'experimental::signatures';
 no warnings 'experimental::args_array_with_signatures';
 no warnings 'uninitialized';
+
+use JSON::PP ();
 
 my $clean = sub {
 	my ($v, $max) = @_;
@@ -141,11 +146,86 @@ my $node_lines = sub {
 	return \@lines;
 };
 
+my $x11_script = $ENV{'JAWNOS_DESKTOP_X11_SCRIPT'} || 'scripts/desktop_x11.pl';
+
+my $ensure_remote_input = sub {
+	return 1 if defined &remote_input::inject_batch;
+	my $ok = eval { require './perl/remote_input.pl'; 1 };
+	return $ok ? 1 : 0;
+};
+
+my $ensure_x11_display = sub {
+	$ensure_remote_input->();
+	eval { &remote_input::ensure_display() };
+};
+
+# Run desktop_x11.pl and decode its one JSON object. The script gets a timeout
+# and output cap; a fixture path in the options is passed through for tests.
+my $run_x11 = sub {
+	my ($args, $timeout, $fixture) = @_;
+	$timeout ||= 12;
+	$ensure_x11_display->();
+	my @argv = ( $^X, $x11_script, @{ ref $args eq 'ARRAY' ? $args : [] } );
+	push @argv, '--fixture', $fixture if defined $fixture && length $fixture;
+	my $capture = eval { &subs::accessibility_linux_capture(\@argv, $timeout, 262144) };
+	$capture = { ok => 0, error => 'The X11 reader did not answer.' } unless ref $capture eq 'HASH';
+	if (!$capture->{'ok'}) {
+		my $msg = $clean->($capture->{'error'}, 300) || 'The X11 reader did not start.';
+		return { ok => 0, backend => 'x11', error => $msg };
+	}
+	return { ok => 0, backend => 'x11', error => 'The X11 reader timed out.' } if $capture->{'timed_out'};
+	return { ok => 0, backend => 'x11', error => 'The X11 reader returned too much output.' } if $capture->{'truncated'};
+	my $data = eval { JSON::PP->new->utf8->decode($capture->{'stdout'} // '') };
+	return { ok => 0, backend => 'x11', error => 'The X11 reader returned invalid JSON.' }
+		unless ref $data eq 'HASH';
+	return $data;
+};
+
+my $x11_probe = sub {
+	my ($args) = @_;
+	$args ||= {};
+	my $fixture = (ref $args eq 'HASH' && defined $args->{'fixture'} && !ref $args->{'fixture'})
+		? "$args->{'fixture'}" : undef;
+	return $run_x11->([ '--read', '--timeout', '8' ], 18, $fixture);
+};
+
+my $x11_window = sub {
+	my ($args) = @_;
+	$args ||= {};
+	my $fixture = (ref $args eq 'HASH' && defined $args->{'fixture'} && !ref $args->{'fixture'})
+		? "$args->{'fixture'}" : undef;
+	return $run_x11->([ '--window', '--timeout', '4' ], 8, $fixture);
+};
+
 my $desktop_probe = sub {
+	my ($args) = @_;
+	$args = {} unless ref $args eq 'HASH';
+	my $x11 = $x11_probe->($args);
+	if (ref $x11 eq 'HASH' && $x11->{'ok'}) {
+		$x11->{'service_connected'} = 1 unless exists $x11->{'service_connected'};
+		$x11->{'backend'} ||= 'x11';
+		return $x11;
+	}
+	my $atspi = eval { &subs::accessibility_linux_probe({}) };
+	$atspi = { ok => 0, error => 'The desktop accessibility reader did not answer.' }
+		unless ref $atspi eq 'HASH';
+	if ($atspi->{'ok'} && $atspi->{'service_connected'}) {
+		$atspi->{'backend'} = 'atspi';
+		return $atspi;
+	}
+	my $msg = $clean->($x11->{'error'}, 300) || $clean->($atspi->{'error'}, 300)
+		|| 'The desktop screen reader is not available.';
+	return { ok => 0, error => $msg, x11 => $x11, atspi => $atspi };
+};
+
+my $desktop_bounds = sub {
+	my $win = $x11_window->();
+	if (ref $win eq 'HASH' && $win->{'ok'} && ref $win->{'window_bounds'} eq 'ARRAY') {
+		return $win->{'window_bounds'};
+	}
 	my $probe = eval { &subs::accessibility_linux_probe({}) };
-	$probe = { ok => 0, error => 'The desktop accessibility reader did not answer.' }
-		unless ref $probe eq 'HASH';
-	return $probe;
+	return $probe->{'window_bounds'} if ref $probe eq 'HASH' && ref $probe->{'window_bounds'} eq 'ARRAY';
+	return undef;
 };
 
 my $desktop_summary = sub {
@@ -174,8 +254,9 @@ my $desktop_summary = sub {
 
 # Read the active window's visible text and node ids. The phone returns its
 # context with node ids from the Android accessibility service; the desktop
-# runs scripts/accessibility_linux.pl, whose probe includes the focused
-# window's nodes with bounds. Volatile: callers keep the summary for one
+# runs scripts/desktop_x11.pl at the OS level (X11 window identity, screenshot,
+# OCR node boxes) and falls back to scripts/accessibility_linux.pl (AT-SPI2)
+# when no X11 reader is available. Volatile: callers keep the summary for one
 # answer only.
 sub guide_device_screen_read($args = undef) {
 	$args = {} unless ref $args eq 'HASH';
@@ -192,7 +273,7 @@ sub guide_device_screen_read($args = undef) {
 		return { ok => 1, target => 'phone', context => $r->{'context'},
 			speech => $summary, summary => $summary, volatile => 1 };
 	}
-	my $probe = $desktop_probe->();
+	my $probe = $desktop_probe->($args);
 	if (!$probe->{'ok'} || !$probe->{'service_connected'}) {
 		my $msg = $clean->($probe->{'error'}, 300);
 		$msg = 'The desktop accessibility service is not available.' unless length $msg;
@@ -205,6 +286,7 @@ sub guide_device_screen_read($args = undef) {
 		line_count => $probe->{'line_count'},
 		text => $probe->{'text'} // '',
 		nodes => ref $probe->{'nodes'} eq 'ARRAY' ? $probe->{'nodes'} : [],
+		(defined $probe->{'backend'} && length $probe->{'backend'} ? (backend => $probe->{'backend'}) : ()),
 		(ref $probe->{'window_bounds'} eq 'ARRAY' ? (window_bounds => $probe->{'window_bounds'}) : ()),
 	};
 	my $summary = $desktop_summary->($ctx);
@@ -267,6 +349,131 @@ my $node_center = sub {
 	return ($cx, $cy);
 };
 
+my $node_is_id = sub {
+	my ($value) = @_;
+	$value = $clean->($value, 100);
+	return $value =~ /^(?:[dx][0-9a-f]{8}|n\d+)$/ ? 1 : 0;
+};
+
+my $match_node_by_text = sub {
+	my ($nodes, $target) = @_;
+	my $want = lc($clean->($target, 200));
+	return undef unless length $want;
+	my %stop = map { $_ => 1 } qw(the a an this that these those from in on at to of for with my your our their me it);
+	my @want_tokens = grep { length $_ >= 2 && !$stop{$_} } ($want =~ /[a-z0-9]+/g);
+	my @cand;
+	foreach my $n ( ref $nodes eq 'ARRAY' ? @{$nodes} : () ) {
+		next unless ref $n eq 'HASH';
+		my $label = lc($clean->($node_label->($n), 200));
+		next unless length $label;
+		my $score = 0;
+		if ($label eq $want) { $score = 100; }
+		elsif (index($label, $want) >= 0 || index($want, $label) >= 0) { $score = 80 + length($label); }
+		elsif (@want_tokens) {
+			my $hits = 0;
+			foreach my $t (@want_tokens) { $hits++ if index($label, $t) >= 0; }
+			if ($hits) {
+				$score = 50 * $hits / scalar(@want_tokens);
+				$score += 5 if $hits == scalar(@want_tokens);
+			}
+		}
+		push @cand, [ $score, $n ] if $score >= 45;
+	}
+	return undef unless @cand;
+	@cand = sort { $b->[0] <=> $a->[0] } @cand;
+	return $cand[0]->[1];
+};
+
+# Locate a described element that no OCR/text node matched. The screenshot is
+# the OS-level screen; the Vision role answers with a normalised centre point,
+# which is mapped back to X screen pixels and injected through remote_input.
+my $vision_locate = sub {
+	my ($target, $geo) = @_;
+	my $desc = $clean->($target, 200);
+	return { ok => 0, error => 'Which screen item should I click?' } unless length $desc;
+	my $grab = eval { &subs::coding_screen_grab({}) };
+	if (ref $grab ne 'HASH' || !$grab->{'ok'}) {
+		my $why = ref $grab eq 'HASH' ? $clean->($grab->{'error'}, 200) : '';
+		my $msg = 'I could not capture the screen to find that' . (length $why ? ': ' . $why : '.');
+		return { ok => 0, error => $msg };
+	}
+	my $prompt = 'Locate this element in the screenshot: "' . $desc . '". '
+		. 'Reply with JSON only: {"found":true,"x":0.0,"y":0.0,"confidence":0.0} '
+		. 'where x and y are the centre of that element as fractions of the full image width and height '
+		. '(0 is the left or top edge, 1 is the right or bottom edge). '
+		. 'If it is not visible, reply {"found":false,"reason":"..."}.';
+	my ($text, $err) = ('', '');
+	eval {
+		my ($reply, $rerr) = &subs::ai_chat_role('visual_assistant', [
+			{ role => 'system', content => 'You locate one visible UI element in a desktop screenshot and answer with one JSON object only. Never guess when the element is not visible.' },
+			{ role => 'user', content => $prompt, images => [ { data => $grab->{'data'}, mime => ($grab->{'mime'} || 'image/webp') } ] },
+		], &subs::ai_role_thinking_effective('visual_assistant'));
+		$text = defined $reply ? "$reply" : '';
+		$err = defined $rerr ? "$rerr" : '';
+		1;
+	} or do { $err = "$@" unless length $err; };
+	if (!length $text) {
+		my $msg = length $err ? ('The Vision model could not look at the screen: ' . $clean->($err, 200))
+			: 'No Vision model is configured to locate that on the screen.';
+		return { ok => 0, error => $msg };
+	}
+	my ($obj) = $text =~ /(\{.*\})/s;
+	my $data = $obj ? eval { JSON::PP->new->decode($obj) } : undef;
+	return { ok => 0, error => 'The Vision model did not return a location I can read.' }
+		unless ref $data eq 'HASH';
+	my $found = $data->{'found'};
+	my $yes = 0;
+	if (JSON::PP::is_bool($found)) { $yes = $found ? 1 : 0; }
+	elsif (defined $found && !ref $found) { $yes = $found =~ /^(?:0|false|no)$/i ? 0 : 1; }
+	my $x = $data->{'x'};
+	my $y = $data->{'y'};
+	unless ($yes && defined $x && !ref $x && defined $y && !ref $y
+		&& $x =~ /^-?\d+(?:\.\d+)?$/ && $y =~ /^-?\d+(?:\.\d+)?$/) {
+		return { ok => 0, error => 'I could not find "' . $desc . '" on the screen.' };
+	}
+	my ($fx, $fy) = ($x + 0, $y + 0);
+	if ($fx < 0 || $fx > 1 || $fy < 0 || $fy > 1) {
+		return { ok => 0, error => 'The Vision model returned a point outside the screen.' };
+	}
+	my ($w, $h) = @{$geo};
+	my $cx = int($fx * $w);
+	my $cy = int($fy * $h);
+	$cx = $w - 1 if $cx >= $w;
+	$cy = $h - 1 if $cy >= $h;
+	$cx = 0 if $cx < 0;
+	$cy = 0 if $cy < 0;
+	return { ok => 1, x => $cx, y => $cy, target => $desc, how => 'vision' };
+};
+
+my $resolve_desktop_point = sub {
+	my ($target, $geo, $allow_vision) = @_;
+	my $t = $clean->($target, 200);
+	return { ok => 0, error => 'Which screen item should I click?' } unless length $t;
+	my $probe = $desktop_probe->();
+	if (ref $probe eq 'HASH' && $probe->{'ok'}) {
+		my $node = $find_desktop_node->($probe, $t);
+		if ($node) {
+			my ($cx, $cy) = $node_center->($node, $geo);
+			return { ok => 1, x => $cx, y => $cy, matched => $t, how => 'node' } if defined $cx;
+		}
+		if (!$node_is_id->($t)) {
+			my $by_text = $match_node_by_text->($probe->{'nodes'}, $t);
+			if ($by_text) {
+				my ($cx, $cy) = $node_center->($by_text, $geo);
+				return { ok => 1, x => $cx, y => $cy, matched => $by_text->{'id'}, how => 'text' } if defined $cx;
+			}
+		}
+		return { ok => 0, error => 'That screen node is no longer on the desktop.' }
+			if $node_is_id->($t);
+	}
+	elsif ($node_is_id->($t)) {
+		return { ok => 0, error => 'The desktop screen reader is not available.' };
+	}
+	return { ok => 0, error => 'That screen node is no longer on the desktop.' }
+		unless $allow_vision;
+	return $vision_locate->($t, $geo);
+};
+
 # Act on the screen after validation and the confirmation hold. On the phone
 # this is the Android accessibility action; on the desktop it injects the
 # pointer or keyboard through remote_input (scroll at the focused window's
@@ -285,54 +492,36 @@ sub guide_device_screen_action($args = undef) {
 	my $geo = $screen_geometry->();
 	my ($batch, $matched);
 	if ($act eq 'scroll_forward' || $act eq 'scroll_backward') {
-		my $probe = $desktop_probe->();
 		my ($cx, $cy) = (int($geo->[0] / 2), int($geo->[1] / 2));
-		if ($probe->{'ok'} && ref $probe->{'window_bounds'} eq 'ARRAY') {
-			my $wb = $probe->{'window_bounds'};
-			if (@{$wb} >= 4 && $wb->[2] > $wb->[0] && $wb->[3] > $wb->[1]) {
-				$cx = int(($wb->[0] + $wb->[2]) / 2);
-				$cy = int(($wb->[1] + $wb->[3]) / 2);
-			}
+		my $wb = $desktop_bounds->();
+		if (ref $wb eq 'ARRAY' && @{$wb} >= 4 && $wb->[2] > $wb->[0] && $wb->[3] > $wb->[1]) {
+			$cx = int(($wb->[0] + $wb->[2]) / 2);
+			$cy = int(($wb->[1] + $wb->[3]) / 2);
 		}
 		my $dy = $act eq 'scroll_forward' ? 3 : -3;
 		$batch = [ [ 'move', $cx, $cy, $geo->[0], $geo->[1] ], [ 'wheel', $dy, 0 ] ];
 	}
 	elsif ($act eq 'click') {
-		my $id = $clean->($args->{'resource_id'}, 80);
+		my $id = $clean->($args->{'resource_id'}, 200);
 		return { ok => 0, error => 'missing_resource_id' } unless length $id;
-		my $probe = $desktop_probe->();
-		unless ($probe->{'ok'} && $probe->{'service_connected'}) {
-			my $msg = $clean->($probe->{'error'}, 300) || 'The desktop accessibility service is not available.';
-			$msg = 'The desktop accessibility service is not available.' unless $msg =~ /\s/;
-			return { ok => 0, error => $msg };
-		}
-		my $node = $find_desktop_node->($probe, $id);
-		return { ok => 0, error => 'That screen node is no longer on the desktop.' } unless $node;
-		my ($cx, $cy) = $node_center->($node, $geo);
-		return { ok => 0, error => 'That screen node has no clickable bounds.' } unless defined $cx;
-		$matched = $id;
+		my $pt = $resolve_desktop_point->($id, $geo, 1);
+		return { ok => 0, error => $pt->{'error'} || 'That screen node has no clickable bounds.' } unless $pt->{'ok'};
+		$matched = $pt->{'matched'} || $id;
 		$batch = [
-			[ 'move', $cx, $cy, $geo->[0], $geo->[1] ],
+			[ 'move', $pt->{'x'}, $pt->{'y'}, $geo->[0], $geo->[1] ],
 			[ 'mousedown', 'left' ], [ 'mouseup', 'left' ],
 		];
 	}
 	elsif ($act eq 'set_text') {
 		my $text = defined $args->{'text'} && !ref $args->{'text'} ? "$args->{'text'}" : '';
 		my @b;
-		my $id = $clean->($args->{'resource_id'}, 80);
+		my $id = $clean->($args->{'resource_id'}, 200);
 		if (length $id) {
-			my $probe = $desktop_probe->();
-			if ($probe->{'ok'} && $probe->{'service_connected'}) {
-				my $node = $find_desktop_node->($probe, $id);
-				if ($node) {
-					my ($cx, $cy) = $node_center->($node, $geo);
-					if (defined $cx) {
-						push @b, [ 'move', $cx, $cy, $geo->[0], $geo->[1] ],
-							[ 'mousedown', 'left' ], [ 'mouseup', 'left' ];
-						$matched = $id;
-					}
-				}
-			}
+			my $pt = $resolve_desktop_point->($id, $geo, 1);
+			return { ok => 0, error => $pt->{'error'} || 'That screen node has no clickable bounds.' } unless $pt->{'ok'};
+			$matched = $pt->{'matched'} || $id;
+			push @b, [ 'move', $pt->{'x'}, $pt->{'y'}, $geo->[0], $geo->[1] ],
+				[ 'mousedown', 'left' ], [ 'mouseup', 'left' ];
 		}
 		push @b, [ 'type', $text ];
 		$batch = \@b;

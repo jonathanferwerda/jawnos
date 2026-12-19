@@ -48,13 +48,19 @@ person's own words, never an epoch.
 `open_url` opens `url` (an http or https address; a bare host with a dot is made
 https) in `browser` when named, or the system browser, on the desktop, and
 through the phone's `open.url` bridge on Android. `screen` with `action: "read"`
-returns the active screen's visible text and node ids; the desktop reads the
-focused window through `scripts/accessibility_linux.pl` and the phone through
-the Android accessibility service. `screen` with `action: "click"` (target is a
-node id from the read), `set_text` (with `text`), `scroll_forward`,
-`scroll_backward`, `back`, `home` or `recents` acts on that screen. A screen
-action is a write and is proposed for confirmation; desktop input is injected
-through `perl/remote_input.pl` (xdotool on X11, dotool/ydotool on Wayland).
+returns the active screen's visible text and node ids. On the phone it uses the
+Android accessibility service; on an X11 desktop it runs at the OS level through
+`scripts/desktop_x11.pl` (xdotool/xprop window identity and geometry, ImageMagick
+capture and tesseract OCR lines with node boxes) and falls back to
+`scripts/accessibility_linux.pl` (AT-SPI2) when X11 is unavailable. `screen` with
+`action: "click"` (target is a node id from the read, or on the desktop a short
+description such as "the picture from Joe"), `set_text` (with `text`),
+`scroll_forward`, `scroll_backward`, `back`, `home` or `recents` acts on that
+screen. A desktop click uses the OCR node box, an OCR text match, or the Vision
+role on a screenshot when the target is only described; scroll uses the X11
+window centre and typing/clicking are injected through `perl/remote_input.pl`
+(xdotool on X11, dotool/ydotool on Wayland). A screen action is a write and is
+proposed for confirmation.
 
 The record verbs are **top-level verbs, not `act` + `do`**, because the `do`
 namespace already belongs to app actions: `notes/delete` is a real app action

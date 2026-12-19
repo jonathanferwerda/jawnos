@@ -980,7 +980,7 @@ our @guide_tools_generated = (
 	},
 	{
 		name => 'screen_context',
-		desc => 'read the active screen\'s visible text and node ids on the desktop or the phone, read on demand for this answer only and never saved to the turn record, notes or logs. On the phone it reads through the Android accessibility service (package, window title, text and node ids); on the desktop it reads the focused window through the AT-SPI2 accessibility service (app, window title, text, node ids and bounds). Use it for "what am I looking at?" or "what\'s on my screen?"; if the service is unavailable, or the app is blocked, say so plainly',
+		desc => 'read the active screen\'s visible text and node ids on the desktop or the phone, read on demand for this answer only and never saved to the turn record, notes or logs. On the phone it reads through the Android accessibility service (package, window title, text and node ids). On an X11 desktop it reads the focused window at the OS level: xdotool/xprop identity and geometry, a screenshot, and tesseract OCR lines with node ids and bounds, falling back to the AT-SPI2 reader when X11 is unavailable. Use it for "what am I looking at?" or "what\'s on my screen?"; if the service is unavailable, or the app is blocked, say so plainly',
 		example => '{"action":"screen_context"}',
 		args => {
 			'package' => 'the app package, optional on the phone',
@@ -988,12 +988,12 @@ our @guide_tools_generated = (
 	},
 	{
 		name => 'accessibility_action',
-		desc => 'act on the active screen on the desktop or the phone. Set "do" to click (needs resource_id from screen_context), set_text (needs text, optionally resource_id), scroll_forward, scroll_backward, back, home or recents. On the phone this runs through the Android accessibility service; on the desktop, click uses the AT-SPI2 node bounds and typing and scrolling go through remote input, while back, home and recents are phone-only. Every action is proposed for the person\'s confirmation before it runs, and says so when the service, bridge or target is unavailable',
+		desc => 'act on the active screen on the desktop or the phone. Set "do" to click (needs resource_id from screen_context, or on the desktop a short description like "the picture from Joe"), set_text (needs text, optionally resource_id), scroll_forward, scroll_backward, back, home or recents. On the phone this runs through the Android accessibility service. On an X11 desktop, click uses the OCR node box, OCR text match, or the Vision role on a screenshot when the target is only described; scroll uses the X11 window centre; typing uses remote input; back, home and recents are phone-only. Every action is proposed for the person\'s confirmation before it runs, and says so when the service, bridge or target is unavailable',
 		example => '{"action":"accessibility_action","do":"click","resource_id":"n12"}',
 		args => {
 			'direction' => 'scroll direction, optional',
 			'do' => 'click, set_text, scroll_forward, scroll_backward, back, home or recents',
-			'resource_id' => 'the screen node id from screen_context',
+			'resource_id' => 'the screen node id from screen_context, or on the desktop a short description',
 			'text' => 'the text to type',
 		},
 	},
