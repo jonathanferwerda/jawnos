@@ -135,4 +135,11 @@ else {
 	diag('node is not installed; the exact-name checks are skipped');
 }
 
+# The dropdown's two-second poll must not touch the DOM while the page is
+# hidden; returning to the tab still checks the index.
+like($js, qr/setInterval\(function \(\) \{\s*if \(document\.hidden\) \{ return; \}\s*if \(\$\('#search_results'\)\.is\(':visible'\)/,
+	'the search poller exits before DOM work while hidden');
+like($js, qr/document\.addEventListener\('visibilitychange', function \(\) \{\s*if \(!document\.hidden\) \{ jawnosSearchCheck\(\); \}/,
+	'returning to the tab still checks the search index');
+
 done_testing();

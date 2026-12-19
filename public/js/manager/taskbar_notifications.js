@@ -91,8 +91,8 @@ function jawnosNotificationsTaskbarPaint() {
 }
 
 function jawnosNotificationsTaskbarLoad() {
-	if (!$('#taskbar_notifications').length) { return; }
 	if (typeof document !== 'undefined' && document.hidden) { return; }
+	if (!$('#taskbar_notifications').length) { return; }
 	$.ajax({
 		url: '/manager/notifications/status',
 		type: 'GET',
@@ -185,4 +185,9 @@ $(document).on('click', '#taskbar_notifications_panel .taskbar_notifications_row
 $(function() {
 	setTimeout(jawnosNotificationsTaskbarLoad, 2200);
 	setInterval(jawnosNotificationsTaskbarLoad, 60000);
+	if (typeof document !== 'undefined' && document.addEventListener) {
+		document.addEventListener('visibilitychange', function() {
+			if (!document.hidden) { jawnosNotificationsTaskbarLoad(); }
+		});
+	}
 });

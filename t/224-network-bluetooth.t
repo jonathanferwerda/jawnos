@@ -560,4 +560,9 @@ like($manage_js, qr/network_profile_options/, 'an open editor survives the statu
 	like($body, qr/systemd-creds/, 'and the encrypted credential path');
 }
 
+like($tabs, qr/function networkBluetoothMaybeRefresh\(\) \{\s*if \(typeof document !== 'undefined' && document\.hidden\) \{ return; \}/,
+	'the Bluetooth poll skips hidden pages before DOM work');
+like($tabs, qr/document\.addEventListener\('visibilitychange', function\(\) \{\s*if \(!document\.hidden\) \{ networkBluetoothMaybeRefresh\(\); \}/,
+	'returning to the tab still refreshes Bluetooth');
+
 done_testing();

@@ -181,8 +181,8 @@ function jawnosNetworkTaskbarBluetooth(bluetooth) {
 }
 
 function jawnosNetworkTaskbarLoad(done) {
-	if (!$('#taskbar_network').length) { return; }
 	if (typeof document !== 'undefined' && document.hidden) { return; }
+	if (!$('#taskbar_network').length) { return; }
 	$.ajax({
 		url: '/manager/network/status',
 		type: 'GET',
@@ -878,4 +878,9 @@ $(document).on('click', '.taskbar_network_panel_vpn_unit', function() {
 $(function() {
 	setTimeout(jawnosNetworkTaskbarLoad, 1800);
 	setInterval(jawnosNetworkTaskbarLoad, 60000);
+	if (typeof document !== 'undefined' && document.addEventListener) {
+		document.addEventListener('visibilitychange', function() {
+			if (!document.hidden) { jawnosNetworkTaskbarLoad(); }
+		});
+	}
 });

@@ -313,4 +313,13 @@ sub helper_status {
 	is($link->{'rssi'}, -55, 'the signal still comes from iw');
 }
 
+like($network, qr/function jawnosNetworkTaskbarLoad\(done\) \{\s*if \(typeof document !== 'undefined' && document\.hidden\) \{ return; \}\s*if \(!\$\('#taskbar_network'\)\.length\)/,
+	'the network loader exits before DOM or HTTP work while hidden');
+like($network, qr/document\.addEventListener\('visibilitychange', function\(\) \{\s*if \(!document\.hidden\) \{ jawnosNetworkTaskbarLoad\(\); \}/,
+	'returning to the tab still refreshes the network widget');
+like($bell, qr/function jawnosNotificationsTaskbarLoad\(\) \{\s*if \(typeof document !== 'undefined' && document\.hidden\) \{ return; \}\s*if \(!\$\('#taskbar_notifications'\)\.length\)/,
+	'the notifications loader exits before DOM or HTTP work while hidden');
+like($bell, qr/document\.addEventListener\('visibilitychange', function\(\) \{\s*if \(!document\.hidden\) \{ jawnosNotificationsTaskbarLoad\(\); \}/,
+	'returning to the tab still refreshes the bell');
+
 done_testing();

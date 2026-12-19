@@ -626,4 +626,9 @@ is($rt{'lan'}->{'peers'}, 2, 'with its link count');
 is($rt{'vpn'}->{'state'}, 'on', 'VPN is listed as on when this machine has a VPN interface');
 is($rt{'vpn'}->{'peers'}, 3, 'with its link count');
 
+like($p2p_js, qr/function networkP2PMaybeRefresh\(\) \{\s*if \(typeof document !== 'undefined' && document\.hidden\) \{ return; \}/,
+	'the P2P poll skips hidden pages before DOM work');
+like($p2p_js, qr/document\.addEventListener\('visibilitychange', function \(\) \{\s*if \(!document\.hidden\) \{ networkP2PMaybeRefresh\(\); \}/,
+	'returning to the tab still refreshes the P2P map');
+
 done_testing();

@@ -80,6 +80,7 @@ function jawnosSilenceApply(state) {
 }
 
 function jawnosSilenceFetch() {
+	if (typeof document !== 'undefined' && document.hidden) { return; }
 	$.ajax({
 		url: '/manager/silence',
 		type: 'GET',

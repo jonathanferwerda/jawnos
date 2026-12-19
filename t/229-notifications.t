@@ -228,4 +228,9 @@ like($app_js, qr/data-notifications-view/, 'the tabs switch a view');
 like($app_js, qr/setting: 'notification'/, 'the add input switches an appointment on');
 like($app_js, qr/jawnos_notification_appt_by_name/, 'and resolves the typed name to its app');
 
+like($widget, qr/function jawnosNotificationsTaskbarLoad\(\) \{\s*if \(typeof document !== 'undefined' && document\.hidden\) \{ return; \}\s*if \(!\$\('#taskbar_notifications'\)\.length\)/,
+	'the notifications loader exits before DOM or HTTP work while hidden');
+like($widget, qr/document\.addEventListener\('visibilitychange', function\(\) \{\s*if \(!document\.hidden\) \{ jawnosNotificationsTaskbarLoad\(\); \}/,
+	'returning to the tab still refreshes the bell');
+
 done_testing();

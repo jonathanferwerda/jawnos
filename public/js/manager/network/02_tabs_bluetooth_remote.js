@@ -193,6 +193,7 @@ function networkBluetoothRefresh() {
 }
 
 function networkBluetoothMaybeRefresh() {
+	if (typeof document !== 'undefined' && document.hidden) { return; }
 	if (!networkDom('#network_app').length || !networkDom('#network_panel_bluetooth').length) { return; }
 	if (networkDom('#network_panel_bluetooth').prop('hidden')) { return; }
 	networkBluetoothRefresh();
@@ -356,3 +357,9 @@ $(document).ready(function() {
 setInterval(function() {
 	networkBluetoothMaybeRefresh();
 }, 15000);
+
+if (typeof document !== 'undefined' && document.addEventListener) {
+	document.addEventListener('visibilitychange', function() {
+		if (!document.hidden) { networkBluetoothMaybeRefresh(); }
+	});
+}

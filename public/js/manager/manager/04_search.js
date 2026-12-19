@@ -129,6 +129,7 @@ $(function () {
 		});
 	}
 	setInterval(function () {
+		if (document.hidden) { return; }
 		if ($('#search_results').is(':visible') && $('#search').val()) { jawnosSearchCheck(); }
 	}, 2000);
 });

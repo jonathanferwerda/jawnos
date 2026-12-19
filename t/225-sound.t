@@ -730,4 +730,12 @@ write_file($log, '');
 like(read_file("$root/templates/apps/sound/media.html.ep"), qr/id="sound_media_list"/, 'Sound lists the browser media devices');
 like(read_file("$root/public/js/manager/sound.js"), qr/function soundMediaRender\(/, 'and renders them as the media pickers');
 
+my $sound_widget = read_file("$root/public/js/manager/taskbar_sound.js");
+like($sound_widget, qr/function jawnosSoundTaskbarLoad\(\) \{\s*if \(typeof document !== 'undefined' && document\.hidden\) \{ return; \}\s*if \(!\$\('#taskbar_sound'\)\.length\)/,
+	'the sound loader exits before DOM or HTTP work while hidden');
+like($sound_widget, qr/setInterval\(function\(\) \{\s*if \(typeof document !== 'undefined' && document\.hidden\) \{ return; \}/,
+	'the sound panel-state poll skips hidden pages');
+like($sound_widget, qr/document\.addEventListener\('visibilitychange', function\(\) \{\s*if \(document\.hidden\) \{ return; \}\s*jawnosSoundTaskbarLoad\(\);/,
+	'returning to the tab still refreshes the sound widget');
+
 done_testing();

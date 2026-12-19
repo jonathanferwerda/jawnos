@@ -1108,4 +1108,9 @@ like(source('jawn'), qr/silence_files_migrate[\s\S]*?remove_tree/,
 		'an explicit path never pulls a real file into a test');
 }
 
+like($js, qr/function jawnosSilenceFetch\(\) \{\s*if \(typeof document !== 'undefined' && document\.hidden\) \{ return; \}/,
+	'the silence poll skips HTTP while the page is hidden');
+like($js, qr/document\.addEventListener\('visibilitychange', function \(\) \{\s*if \(!document\.hidden\) \{ jawnosSilenceFetch\(\); \}/,
+	'returning to the tab still fetches the silence state');
+
 done_testing();

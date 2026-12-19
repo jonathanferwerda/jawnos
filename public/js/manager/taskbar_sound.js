@@ -153,8 +153,8 @@ function jawnosSoundTaskbarRender(status) {
 }
 
 function jawnosSoundTaskbarLoad() {
-	if (!$('#taskbar_sound').length) { return; }
 	if (typeof document !== 'undefined' && document.hidden) { return; }
+	if (!$('#taskbar_sound').length) { return; }
 	$.ajax({
 		url: '/manager/sound_status',
 		type: 'GET',
@@ -1125,9 +1125,20 @@ $(function() {
 	setTimeout(jawnosSoundTaskbarMusicLoad, 1900);
 	// Only a panel that is on screen pays for the remote player's state.
 	setInterval(function() {
+		if (typeof document !== 'undefined' && document.hidden) { return; }
 		if ((typeof jawnosTaskbarPanelIsOpen === 'function' && jawnosTaskbarPanelIsOpen('taskbar_sound_panel'))
 			|| $('#sound_section_remote.is-active').length) {
 			jawnosSoundTaskbarMusicStateLoad();
 		}
 	}, 5000);
+	if (typeof document !== 'undefined' && document.addEventListener) {
+		document.addEventListener('visibilitychange', function() {
+			if (document.hidden) { return; }
+			jawnosSoundTaskbarLoad();
+			if ((typeof jawnosTaskbarPanelIsOpen === 'function' && jawnosTaskbarPanelIsOpen('taskbar_sound_panel'))
+				|| $('#sound_section_remote.is-active').length) {
+				jawnosSoundTaskbarMusicStateLoad();
+			}
+		});
+	}
 });

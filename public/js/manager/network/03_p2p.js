@@ -812,6 +812,7 @@ function networkP2PRefresh() {
 }
 
 function networkP2PMaybeRefresh() {
+	if (typeof document !== 'undefined' && document.hidden) { return; }
 	if (!networkDom('#network_panel_p2p').length) { return; }
 	if (networkDom('#network_panel_p2p').prop('hidden')) { return; }
 	networkP2PRefresh();
@@ -874,3 +875,9 @@ $(document).on('click', '#network_refresh', function () {
 setInterval(function () {
 	networkP2PMaybeRefresh();
 }, 2500);
+
+if (typeof document !== 'undefined' && document.addEventListener) {
+	document.addEventListener('visibilitychange', function () {
+		if (!document.hidden) { networkP2PMaybeRefresh(); }
+	});
+}

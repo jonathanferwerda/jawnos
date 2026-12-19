@@ -84,4 +84,7 @@ my @shared = ($dock =~ /jawnosSearchResultsPlace\(\)/g);
 is(scalar @shared, 3,
 	'the three dock show/tuck paths all ask the shared, keyboard-aware placement');
 
+like($search, qr/setInterval\(function \(\) \{\s*if \(document\.hidden\) \{ return; \}\s*if \(\$\('#search_results'\)\.is\(':visible'\)/,
+	'the search dropdown poller exits before DOM work while hidden');
+
 done_testing();
