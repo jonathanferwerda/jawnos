@@ -87,6 +87,123 @@ sub _batch_plan_money($amount) {
 	return sprintf('$%.2f', abs($value + 0));
 }
 
+# Canonical key for comparing an account or app name (case, spaces, dashes and
+# underscores all fold together).
+sub _batch_plan_name_key($raw) {
+	my $s = defined $raw && !ref $raw ? lc "$raw" : '';
+	$s =~ s/^\s+|\s+$//g;
+	$s =~ s/[^a-z0-9]+/_/g;
+	$s =~ s/^_+|_+$//g;
+	return $s;
+}
+
+# The house's own account keys, from the same pos/mab settings the transaction
+# form uses. Empty when the database cannot be read.
+sub _batch_plan_house_accounts() {
+	my $rows = eval {
+		&subs::db_query("select distinct(app) as app from settings where setting in ('pos','mab') and value='account' order by app")->hashes;
+	} || [];
+	my (@out, %seen);
+	foreach my $row ( @{$rows} ) {
+		next unless ref $row eq 'HASH';
+		my $app = defined $row->{'app'} ? "$row->{'app'}" : '';
+		next unless length $app && !$seen{$app}++;
+		push @out, $app;
+	}
+	return \@out;
+}
+
+# The house's known app keys (categories), used to refuse a misspelt or invented
+# app before a write is staged.
+sub _batch_plan_house_apps() {
+	my $rows = eval {
+		&subs::db_query("select distinct app from settings where app is not null and app != '' order by app")->hashes;
+	} || [];
+	my (@out, %seen);
+	foreach my $row ( @{$rows} ) {
+		next unless ref $row eq 'HASH';
+		my $app = defined $row->{'app'} ? "$row->{'app'}" : '';
+		next unless length $app && !$seen{$app}++;
+		push @out, $app;
+	}
+	return \@out;
+}
+
+sub _batch_plan_canonical_account($raw, $accounts = undef) {
+	$raw = defined $raw && !ref $raw ? "$raw" : '';
+	$raw =~ s/^\s+|\s+$//g;
+	return { ok => 0, error => 'Choose an account.' } unless length $raw;
+	my $list = ref $accounts eq 'ARRAY' ? $accounts : _batch_plan_house_accounts();
+	my $key = _batch_plan_name_key($raw);
+	if (!@{$list}) {
+		return length $key
+			? { ok => 1, value => $key }
+			: { ok => 0, error => 'Choose an account.' };
+	}
+	my %map;
+	foreach my $acct ( @{$list} ) {
+		next unless defined $acct && length $acct;
+		$map{ _batch_plan_name_key($acct) } = $acct;
+		my $formatted = eval { &subs::format_name($acct) } || '';
+		$map{ _batch_plan_name_key($formatted) } = $acct if length $formatted;
+	}
+	return { ok => 1, value => $map{$key} } if defined $map{$key};
+	(my $alt = $key) =~ s/checking/chequing/g;
+	return { ok => 1, value => $map{$alt} } if defined $map{$alt};
+	return { ok => 0, error => "Unknown account '$raw'." };
+}
+
+# The app aliases a person or model uses for the house's accounting categories.
+# Only targets that exist in the house app list are accepted when it is known.
+my %BATCH_PLAN_APP_ALIAS = (
+	transfer => 'e_transfer',
+	transfers => 'e_transfer',
+	etransfer => 'e_transfer',
+	e_transfer => 'e_transfer',
+	paylater => 'pay_later',
+	pay_later => 'pay_later',
+);
+
+sub _batch_plan_canonical_app($raw, $apps = undef) {
+	$raw = defined $raw && !ref $raw ? "$raw" : '';
+	$raw =~ s/^\s+|\s+$//g;
+	return { ok => 0, error => 'Choose an app for the transaction.' } unless length $raw;
+	my $list = ref $apps eq 'ARRAY' ? $apps : _batch_plan_house_apps();
+	my $key = _batch_plan_name_key($raw);
+	my $styled = sub {
+		my ($name) = @_;
+		return 'e-transfer' if $name eq 'e_transfer';
+		return 'pay_later' if $name eq 'pay_later';
+		return $name;
+	};
+	if (!@{$list}) {
+		my $target = $BATCH_PLAN_APP_ALIAS{$key} // $key;
+		$target = $styled->($target);
+		return length $target
+			? { ok => 1, value => $target }
+			: { ok => 0, error => 'Choose an app for the transaction.' };
+	}
+	my %map;
+	foreach my $app ( @{$list} ) {
+		next unless defined $app && length $app;
+		$map{ _batch_plan_name_key($app) } = $app;
+	}
+	# Prefer the house's e-transfer category for the word transfer even when a
+	# separate 'transfer' app exists (the idea/transfer app is not a ledger fee
+	# or e-transfer category).
+	if ($key eq 'transfer' && defined $map{'e_transfer'}) {
+		return { ok => 1, value => $map{'e_transfer'} };
+	}
+	if (defined $map{$key}) {
+		return { ok => 1, value => $map{$key} };
+	}
+	my $target = $BATCH_PLAN_APP_ALIAS{$key};
+	if (defined $target && defined $map{$target}) {
+		return { ok => 1, value => $map{$target} };
+	}
+	return { ok => 0, error => "Unknown app '$raw'." };
+}
+
 sub _batch_plan_budget_record_spend_normalize($params, $entry) {
 	$params = {} unless ref $params eq 'HASH';
 	_batch_plan_trim_params($params);
@@ -98,9 +215,16 @@ sub _batch_plan_budget_record_spend_normalize($params, $entry) {
 
 	my $account = $params->{'account'} // '';
 	return { ok => 0, error => 'Choose an account.' } unless length $account;
+	my $acct = _batch_plan_canonical_account($account);
+	return { ok => 0, error => $acct->{'error'} } unless $acct->{'ok'};
+	$account = $acct->{'value'};
+	$params->{'account'} = $account;
 
 	my $app = $params->{'app'} // '';
 	return { ok => 0, error => 'Choose an app for the transaction.' } unless length $app;
+	my $app_pick = _batch_plan_canonical_app($app);
+	return { ok => 0, error => $app_pick->{'error'} } unless $app_pick->{'ok'};
+	$params->{'app'} = $app_pick->{'value'};
 
 	if ($movement eq 'transfer') {
 		my $raw;
@@ -116,8 +240,12 @@ sub _batch_plan_budget_record_spend_normalize($params, $entry) {
 		my $to_account = $params->{'to_account'} // '';
 		return { ok => 0, error => 'Choose a different account to receive the transfer.' }
 			unless length $to_account;
+		my $to_pick = _batch_plan_canonical_account($to_account);
+		return { ok => 0, error => $to_pick->{'error'} } unless $to_pick->{'ok'};
+		$to_account = $to_pick->{'value'};
 		return { ok => 0, error => 'Choose a different account to receive the transfer.' }
 			if $to_account eq $account;
+		$params->{'to_account'} = $to_account;
 		$params->{'transfer_amount'} = $amount;
 		# The app action requires total even though the route ignores it for a
 		# transfer; keep it equal to the one transfer figure.
@@ -162,6 +290,9 @@ sub _batch_plan_budget_pay_bill_normalize($params, $entry) {
 
 	my $account = $params->{'account'} // '';
 	return { ok => 0, error => 'Choose an account to pay from.' } unless length $account;
+	my $acct = _batch_plan_canonical_account($account);
+	return { ok => 0, error => $acct->{'error'} } unless $acct->{'ok'};
+	$params->{'account'} = $acct->{'value'};
 
 	my $uuid = $params->{'uuid'} // '';
 	my $vendor = $params->{'vendor'} // '';
@@ -196,7 +327,12 @@ sub _batch_plan_budget_record_payable_normalize($params, $entry) {
 	return { ok => 0, error => 'Enter the amount owed.' }
 		unless defined $total && $total > 0;
 	$params->{'total'} = $total;
-	# app, item, tax, date and currency are preserved as given.
+	if (defined $params->{'app'} && !ref $params->{'app'} && length $params->{'app'}) {
+		my $app_pick = _batch_plan_canonical_app($params->{'app'});
+		return { ok => 0, error => $app_pick->{'error'} } unless $app_pick->{'ok'};
+		$params->{'app'} = $app_pick->{'value'};
+	}
+	# item, tax, date and currency are preserved as given.
 	return { ok => 1, params => $params };
 }
 

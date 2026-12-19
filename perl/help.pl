@@ -5091,6 +5091,174 @@ sub ledger_draft_answer {
 # bare weekday or yearless date names. With `ask_missing`, a write that names no
 # account in a house with more than one returns an ask with the draft beside it,
 # so the next line can finish it instead of defaulting to cash.
+# Deterministic multi-entry ledger narrative planner. A person often describes
+# several moves in one breath (cash fronted and repaid by e-transfer, a transfer
+# between accounts, its service charge, and a Pay Later fee). The single-entry
+# planner below deliberately declines transfers; this one recognises the clear
+# multi-entry shapes and returns one program of record_spend steps so the Guide
+# validates and previews the whole batch instead of letting a model pick one
+# line and stopping. It returns undef when fewer than two entries are recognised,
+# so ordinary single writes keep their existing path.
+sub _ledger_batch_account_key {
+	my ($phrase, $accounts) = @_;
+	return undef unless defined $phrase && length $phrase;
+	$phrase =~ s/^\s+|\s+$//g;
+	my $acct = &_ledger_named_account($phrase, $accounts);
+	return $acct if defined $acct && length $acct;
+	$acct = &_ledger_named_account("from $phrase", $accounts);
+	return $acct if defined $acct && length $acct;
+	my $stripped = $phrase;
+	$stripped =~ s/\s+(?:account|acct)s?\s*$//i;
+	return &_ledger_named_account("from $stripped", $accounts);
+}
+
+sub _ledger_batch_account_mentions {
+	my ($flat, $accounts) = @_;
+	my @hits;
+	foreach my $acct ( @{ ref $accounts eq 'ARRAY' ? $accounts : [] } ) {
+		next unless defined $acct && length $acct;
+		my $words = $acct =~ s/_/ /gr;
+		my $re = join('\\s+', map {
+			$_ eq 'chequing' ? '(?:chequing|checking|cheque)' : quotemeta($_)
+		} split /\s+/, lc $words);
+		while ($flat =~ /(?<![a-z0-9])$re(?![a-z0-9])/g) {
+			push @hits, { account => $acct, pos => $-[0] };
+		}
+	}
+	return \@hits;
+}
+
+sub _ledger_batch_account_near {
+	my ($hits, $pos) = @_;
+	return undef unless ref $hits eq 'ARRAY' && @{$hits};
+	my ($best, $dist);
+	foreach my $hit ( @{$hits} ) {
+		my $d = abs(($hit->{'pos'} || 0) - $pos);
+		next if defined $dist && $d >= $dist;
+		$best = $hit->{'account'};
+		$dist = $d;
+	}
+	return $best;
+}
+
+sub ledger_batch_intent_plan {
+	my ($question, $opts) = @_;
+	$opts = {} unless ref $opts eq 'HASH';
+	return undef unless defined $question && length "$question";
+	my $flat = lc "$question";
+	$flat =~ s/[\x{2018}\x{2019}]/'/g;
+	$flat =~ s/\s+/ /g;
+	$flat =~ s/^\s+|\s+$//g;
+	return undef if $flat =~ /\b(?:how\s+much|how\s+many|what\s+did|what\s+was|show|list|read|balance|total\s+spent|spent\s+(?:this|today|yesterday))\b/;
+	my $accounts = ref $opts->{'accounts'} eq 'ARRAY' ? $opts->{'accounts'} : &ledger_accounts();
+	return undef unless ref $accounts eq 'ARRAY' && @{$accounts};
+	my $mentions = &_ledger_batch_account_mentions($flat, $accounts);
+	my (@events, %seen_sig);
+	my $add = sub {
+		my ($pos, $params, $sig) = @_;
+		return if defined $sig && $seen_sig{$sig}++;
+		push @events, { pos => $pos, params => $params };
+	};
+	my $money = sub {
+		my ($raw) = @_;
+		$raw =~ s/[^0-9.\-]//g;
+		return $raw =~ /^\d+(?:\.\d+)?$/ ? sprintf('%.2f', 0 + $raw) : undef;
+	};
+
+	# "gave mom 200 in cash, so she would e-transfer me 200 to my libro
+	# chequing account": one transfer from cash to the named account, not a
+	# gift expense plus income.
+	while ($flat =~ /(?:gave|give|handed|loaned|lent)\s+(?:my\s+|the\s+)?([a-z][a-z0-9'\-]*)\s+\$?\s*(\d{1,9}(?:\.\d{1,2})?)\s+in\s+cash[^.]{0,180}?(?:e-?transfer(?:red)?|transfer(?:red)?|send|sent)\s+(?:me\s+)?\$?\s*(\d{1,9}(?:\.\d{1,2})?)\s+to\s+(?:my\s+|the\s+|a\s+)?([a-z][a-z0-9 '\-_]*?)(?=\s*(?:[,.;]|$|\s+(?:and|which|so)\b))/g) {
+		my ($pos, $person, $amt1, $amt2, $acct_phrase) = ($-[0], $1, $2, $3, $4);
+		next unless defined $amt1 && defined $amt2 && abs($amt1 - $amt2) < 0.005;
+		my $acct = &_ledger_batch_account_key($acct_phrase, $accounts);
+		next unless defined $acct && length $acct;
+		my $cash = (grep { $_ eq 'cash' } @{$accounts})[0] // 'cash';
+		my $fig = $money->($amt1);
+		next unless defined $fig;
+		$add->($pos, {
+			movement => 'transfer', account => $cash, to_account => $acct,
+			transfer_amount => $fig, total => $fig, app => 'e-transfer',
+			notes => "cash to $person repaid by e-transfer",
+		}, "transfer|cash|$acct|$fig");
+	}
+
+	# "sent $215 from libro chequing to koho" (and transfer/moved/e-transferred).
+	while ($flat =~ /(?:sent|send|sends|transferred|transfer(?:red|s)?|moved|moves)\s+\$?\s*(\d{1,9}(?:\.\d{1,2})?)\s+from\s+(?:my\s+|the\s+)?([a-z][a-z0-9 '\-_]*?)\s+to\s+(?:my\s+|the\s+)?([a-z][a-z0-9 '\-_]*?)(?=\s*(?:[,.;]|$|\s+(?:which|and|so)\b|\s+account\b))/g) {
+		my ($pos, $amt, $from_phrase, $to_phrase) = ($-[0], $1, $2, $3);
+		my $from = &_ledger_batch_account_key($from_phrase, $accounts);
+		my $to = &_ledger_batch_account_key($to_phrase, $accounts);
+		next unless defined $from && defined $to && $from ne $to;
+		my $fig = $money->($amt);
+		next unless defined $fig;
+		$add->($pos, {
+			movement => 'transfer', account => $from, to_account => $to,
+			transfer_amount => $fig, total => $fig, app => 'e-transfer',
+			notes => "e-transfer from $from to $to",
+		}, "transfer|$from|$to|$fig");
+	}
+
+	# "$1.50 e-transfer fee from libro" and "cost me a $1.50 e-transfer fee from libro".
+	while ($flat =~ /(?:cost(?:\s+me)?\s+(?:a\s+)?|charged(?:\s+me)?\s+(?:a\s+)?|paid\s+(?:a\s+)?|fee\s+of\s+|(?:a|an)\s+)?\$?\s*(\d{1,9}(?:\.\d{1,2})?)\s+(?:e-?transfer|etransfer)\s+(?:fee|charge)(?:\s+(?:from|by)\s+(?:my\s+|the\s+)?([a-z][a-z0-9 '\-_]*?))?(?=\s*(?:[,.;]|$|\s+(?:and|which|from|on)\b))/g) {
+		my ($pos, $amt, $from_phrase) = ($-[0], $1, $2);
+		my $acct;
+		if (defined $from_phrase && length $from_phrase) {
+			$acct = &_ledger_batch_account_key($from_phrase, $accounts);
+		}
+		$acct = &_ledger_batch_account_near($mentions, $pos) unless defined $acct && length $acct;
+		next unless defined $acct && length $acct;
+		my $fig = $money->($amt);
+		next unless defined $fig;
+		my $neg = sprintf('%.2f', -(0 + $fig));
+		my $vendor = $acct =~ /^libro/ ? 'libro' : $acct;
+		$add->($pos, {
+			movement => 'expense', account => $acct, app => 'e-transfer',
+			vendor => $vendor, total => $neg, amount => $neg,
+		}, "expense|e-transfer|$acct|$neg");
+	}
+
+	# A Koho Pay Later fee ("with Koho's pay later and a fee of $15").
+	if ($flat =~ /\b(?:pay\s+later|pay_later|paylater)\b/) {
+		my $scan_fee = sub {
+			my ($pos, $amt) = @_;
+			my $start = $pos > 100 ? $pos - 100 : 0;
+			my $window = substr($flat, $start, 200);
+			return if $window =~ /e-?transfer\s+(?:fee|charge)/i;
+			return unless $window =~ /\b(?:pay\s+later|pay_later|paylater)\b/;
+			my $acct = &_ledger_batch_account_near($mentions, $pos);
+			return unless defined $acct && length $acct;
+			my $fig = $money->($amt);
+			return unless defined $fig;
+			my $neg = sprintf('%.2f', -(0 + $fig));
+			$add->($pos, {
+				movement => 'expense', account => $acct, app => 'pay_later',
+				vendor => $acct, item => 'pay_later_fee', total => $neg, amount => $neg,
+			}, "expense|pay_later_fee|$acct|$neg");
+		};
+		while ($flat =~ /\bfee\s+(?:of\s+)?\$?\s*(\d{1,9}(?:\.\d{1,2})?)\b/g) {
+			$scan_fee->($-[0], $1);
+		}
+		while ($flat =~ /(?:a|an)\s+\$?\s*(\d{1,9}(?:\.\d{1,2})?)\s+fee\b/g) {
+			$scan_fee->($-[0], $1);
+		}
+		while ($flat =~ /\$?\s*(\d{1,9}(?:\.\d{1,2})?)\s+(?:dollars?\s+)?(?:pay\s+later|pay_later|paylater)\s+fee\b/g) {
+			$scan_fee->($-[0], $1);
+		}
+	}
+
+	return undef if scalar @events < 2;
+	@events = sort { ($a->{'pos'} || 0) <=> ($b->{'pos'} || 0) } @events;
+	my @steps;
+	foreach my $ev ( @events ) {
+		my %params = %{ $ev->{'params'} };
+		# record_spend's transfer branch writes only notes; vendor/item are
+		# not part of a move between accounts.
+		delete @params{qw(vendor item)} if ($params{'movement'} // '') eq 'transfer';
+		push @steps, { action => 'app', app => 'budget', do => 'record_spend', params => \%params };
+	}
+	return { action => 'program', steps => \@steps };
+}
+
 sub ledger_intent_plan {
 	my ($question, $opts) = @_;
 	$opts = {} unless ref $opts eq 'HASH';

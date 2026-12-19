@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-19
 
+- v0.1.6573 - guide: deterministic multi-entry ledger plans and house canonicalization
 - v0.1.6572 - chat: menu pills work from the menu button on wide windows
 - v0.1.6571 - thejawn: open site for measure; widen look; share context site app
 - v0.1.6570 - companion: tickle means not here, sticky manual drops, better clickables

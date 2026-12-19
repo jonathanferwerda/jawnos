@@ -1288,7 +1288,8 @@ sub action_34818 {
 	# start time. Each is a narrow, deterministic shape, so answer it here without a
 	# model turn and mark the reply final so the browser stops after the action.
 	if (length $question && !$screen_question) {
-		my $ledger = &help::ledger_intent_plan($question, { ask_missing => 1 });
+		my $ledger = &help::ledger_batch_intent_plan($question, { ask_missing => 1 })
+			|| &help::ledger_intent_plan($question, { ask_missing => 1 });
 		# The account is the one value a clear write may not be able to name.
 		# Ask which it is, hold the partial draft for this device, and let the
 		# next line finish it; a single-account house and a named account both
@@ -1341,6 +1342,61 @@ sub action_34818 {
 		my $intent = $delayed_answer
 			|| $ledger
 			|| &help::guide_intent_plan($question, app => $window_app);
+		# A deterministic multi-entry ledger narrative becomes one program. Run
+		# it here rather than handing it to the browser: /manager/help/verb has no
+		# hold flag, so a program posted there would skip the one confirmation.
+		if (ref $intent eq 'HASH' && ($intent->{'action'} // '') eq 'program'
+			&& ref $intent->{'steps'} eq 'ARRAY' && $allowed->{'program'}) {
+			my $steps = $intent->{'steps'};
+			my $r = &Manager::guide_verb_execute($c, { action => 'program', steps => $steps }, { hold => 1 });
+			my $speech = ref $r eq 'HASH' ? ($r->{'speech'} // $r->{'error'} // '')
+				: (defined $r ? "$r" : '');
+			my ($p_ok, $p_outcome, $p_uuid);
+			if (ref $r eq 'HASH' && (($r->{'confirm'} // 0) || defined $r->{'staged'})) {
+				$p_ok = 1;
+				$p_outcome = 'staged';
+				$p_uuid = $r->{'staged'};
+			}
+			else {
+				$p_ok = (ref $r eq 'HASH' && defined $r->{'ok'})
+					? ($r->{'ok'} ? 1 : 0)
+					: (($speech =~ /^(?:no such command|no app named)/i
+						|| $speech eq 'That action did not run.') ? 0 : 1);
+				$p_outcome = $p_ok ? 'ran' : 'failed';
+				$p_uuid = $r->{'uuid'} if ref $r eq 'HASH' && defined $r->{'uuid'};
+			}
+			if ($p_ok && _guide_observation_failed($speech)) {
+				$p_ok = 0;
+				$p_outcome = 'failed';
+			}
+			my $turn = &subs::guide_turn_open({
+				surface => 'act',
+				path => 'intent',
+				device => $device,
+				person => $person,
+				conversation => $conversation,
+				topic => $topic,
+				window_app => $window_app,
+				question => $question,
+				answer => ($p_outcome eq 'staged' ? $speech : ''),
+				model => 'intent',
+				latency_ms => &subs::rightNow() - $started,
+				action => 'program',
+				action_args => { steps => scalar @{$steps} },
+				action_ok => $p_ok,
+				action_app => 'budget',
+				action_result_uuid => $p_uuid,
+				outcome => $p_outcome,
+				($p_ok ? () : (error => $speech)),
+			});
+			&subs::guide_turn_prune() if int(rand(25)) == 0;
+			$c->render(json => {
+				action => { action => 'say', text => $speech },
+				turn => $turn,
+				final => 1,
+			});
+			return;
+		}
 		if (ref $intent eq 'HASH' && length($intent->{'action'} // '')
 			&& $allowed->{ $intent->{'action'} }) {
 			my %out = %{$intent};

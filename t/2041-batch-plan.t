@@ -282,4 +282,65 @@ is($toy->{'entries'}->[0]->{'params'}->{'value'}, 'two', 'prepare uses the repla
 is_deeply([ subs::batch_plan_kinds('toy') ], [ { app => 'toy', do => 'step' } ],
 	'a replaced handler is listed once');
 
+# --- house account and app canonicalization/validation ----------------------
+{
+	package BatchPlanFakeRows;
+	sub hashes { return $_[0]->{'rows'} }
+	package main;
+	local *subs::db_query = sub {
+		my ($sql) = @_;
+		if (($sql // '') =~ /value\s*=\s*'account'/) {
+			return bless { rows => [ map { { app => $_ } } qw(cash libro_chequing koho) ] }, 'BatchPlanFakeRows';
+		}
+		if (($sql // '') =~ /select\s+distinct\s+app\s+from\s+settings/i) {
+			return bless { rows => [ map { { app => $_ } } qw(cash libro_chequing koho e-transfer pay_later transfer gift utilities budget) ] }, 'BatchPlanFakeRows';
+		}
+		return bless { rows => [] }, 'BatchPlanFakeRows';
+	};
+
+	my $canon_transfer = $spend->{'normalize'}->({
+		movement => 'transfer', account => 'Cash', to_account => 'Koho',
+		app => 'transfer', total => '$215',
+	}, {});
+	ok($canon_transfer->{'ok'}, 'a house transfer normalizes with canonical names');
+	is($canon_transfer->{'params'}->{'account'}, 'cash', 'Cash resolves to the cash account');
+	is($canon_transfer->{'params'}->{'to_account'}, 'koho', 'Koho resolves to the koho account');
+	is($canon_transfer->{'params'}->{'app'}, 'e-transfer', 'transfer resolves to the e-transfer app');
+	is($spend->{'label'}->($canon_transfer->{'params'}, {}),
+		'transfer $215.00 from cash to koho', 'the label uses the canonical accounts');
+
+	my $canon_expense = $spend->{'normalize'}->({
+		movement => 'expense', account => 'Libro Chequing', app => 'Pay Later', total => '15',
+	}, {});
+	ok($canon_expense->{'ok'}, 'a capitalized expense account and app normalize');
+	is($canon_expense->{'params'}->{'account'}, 'libro_chequing', 'Libro Chequing resolves to libro_chequing');
+	is($canon_expense->{'params'}->{'app'}, 'pay_later', 'Pay Later resolves to pay_later');
+
+	my $bad_account = $spend->{'normalize'}->({
+		movement => 'expense', account => 'wallet', app => 'gift', total => '5',
+	}, {});
+	ok(!$bad_account->{'ok'}, 'an unknown account is refused');
+	like($bad_account->{'error'} // '', qr/Unknown account 'wallet'/i, 'the error names the unknown account');
+
+	my $bad_app = $spend->{'normalize'}->({
+		movement => 'expense', account => 'cash', app => 'mystery', total => '5',
+	}, {});
+	ok(!$bad_app->{'ok'}, 'an unknown app is refused');
+	like($bad_app->{'error'} // '', qr/Unknown app 'mystery'/i, 'the error names the unknown app');
+
+	my $pay_canon = $pay_bill->{'normalize'}->({ account => 'Koho', vendor => 'pay later', amount => '84.74' }, {});
+	ok($pay_canon->{'ok'}, 'pay_bill normalizes a capitalized account');
+	is($pay_canon->{'params'}->{'account'}, 'koho', 'pay_bill resolves Koho to koho');
+
+	my $pay_bad = $pay_bill->{'normalize'}->({ account => 'wallet', vendor => 'pay later' }, {});
+	ok(!$pay_bad->{'ok'}, 'pay_bill refuses an unknown account');
+
+	my $bill_canon = $payable->{'normalize'}->({ vendor => 'hydro', total => '50', app => 'Pay Later' }, {});
+	ok($bill_canon->{'ok'}, 'record_payable normalizes a capitalized app');
+	is($bill_canon->{'params'}->{'app'}, 'pay_later', 'record_payable resolves Pay Later to pay_later');
+
+	my $bill_bad = $payable->{'normalize'}->({ vendor => 'hydro', total => '50', app => 'mystery' }, {});
+	ok(!$bill_bad->{'ok'}, 'record_payable refuses an unknown app');
+}
+
 done_testing();
