@@ -368,6 +368,61 @@ my $node_is_id = sub {
 	return $value =~ /^(?:[dx][0-9a-f]{8}|n\d+)$/ ? 1 : 0;
 };
 
+# When an OCR node carries word boxes, the matched words inside the line are
+# the click target: the centre of a long line can land between a link title and
+# the rest of the row, while the matched phrase box lands on the link itself.
+my $match_word_span = sub {
+	my ($node, $target) = @_;
+	my $words = ref $node->{'words'} eq 'ARRAY' ? $node->{'words'} : [];
+	return undef unless @{$words};
+	my $want = lc($clean->($target, 200));
+	return undef unless length $want;
+	my %stop = map { $_ => 1 } qw(the a an this that these those from in on at to of for with my your our their me it);
+	my @want_tokens = grep { length $_ >= 2 && !$stop{$_} } ($want =~ /[a-z0-9]+/g);
+	return undef unless @want_tokens;
+	my @tokens = map { lc($clean->($_->{'text'}, 100)) } @{$words};
+	return undef unless @tokens == @{$words};
+	my $bounds = sub {
+		my ($i, $j) = @_;
+		my ($l, $t, $r, $b);
+		foreach my $w ( @{$words}[$i .. $j] ) {
+			return undef unless ref $w eq 'HASH';
+			foreach my $k (qw(left top right bottom)) {
+				return undef unless defined $w->{$k} && !ref $w->{$k} && "$w->{$k}" =~ /^-?\d+(?:\.\d+)?$/;
+			}
+			$l = $w->{'left'} if !defined $l || $w->{'left'} < $l;
+			$t = $w->{'top'} if !defined $t || $w->{'top'} < $t;
+			$r = $w->{'right'} if !defined $r || $w->{'right'} > $r;
+			$b = $w->{'bottom'} if !defined $b || $w->{'bottom'} > $b;
+		}
+		return undef unless defined $l && defined $t && defined $r && defined $b && $r > $l && $b > $t;
+		return { left => $l, top => $t, right => $r, bottom => $b };
+	};
+	for my $i ( 0 .. $#tokens ) {
+		my $acc = '';
+		for my $j ( $i .. $#tokens ) {
+			$acc .= (length $acc ? ' ' : '') . $tokens[$j];
+			return $bounds->($i, $j) if index($acc, $want) >= 0;
+			last if length $acc > length($want) + 60;
+		}
+	}
+	for my $i ( 0 .. $#tokens ) {
+		my ($k, $start, $end) = (0, undef, undef);
+		for my $j ( $i .. $#tokens ) {
+			my $tok = $tokens[$j];
+			next if !length $tok || $stop{$tok};
+			if ($tok eq $want_tokens[$k] || index($tok, $want_tokens[$k]) >= 0) {
+				$start = $j unless defined $start;
+				$end = $j;
+				$k++;
+				return $bounds->($start, $end) if $k >= @want_tokens;
+			}
+			else { last; }
+		}
+	}
+	return undef;
+};
+
 my $match_node_by_text = sub {
 	my ($nodes, $target) = @_;
 	my $want = lc($clean->($target, 200));
@@ -394,7 +449,9 @@ my $match_node_by_text = sub {
 	}
 	return undef unless @cand;
 	@cand = sort { $b->[0] <=> $a->[0] } @cand;
-	return $cand[0]->[1];
+	my $best = $cand[0]->[1];
+	my $span = $match_word_span->($best, $target);
+	return $span ? { %$best, %$span } : $best;
 };
 
 # Locate a described element that no OCR/text node matched. The screenshot is
@@ -528,7 +585,14 @@ sub guide_device_screen_action($args = undef) {
 			$cx = int(($wb->[0] + $wb->[2]) / 2);
 			$cy = int(($wb->[1] + $wb->[3]) / 2);
 		}
-		my $dy = $act eq 'scroll_forward' ? 3 : -3;
+		my $dy = $act eq 'scroll_forward' ? 1 : -1;
+		my $steps = 3;
+		if (defined $args->{'amount'} && !ref $args->{'amount'} && "$args->{'amount'}" =~ /^\d{1,3}$/) {
+			$steps = int($args->{'amount'});
+			$steps = 1 if $steps < 1;
+			$steps = 60 if $steps > 60;
+		}
+		$dy *= $steps;
 		$batch = [ [ 'move', $cx, $cy, $geo->[0], $geo->[1] ], [ 'wheel', $dy, 0 ] ];
 	}
 	elsif ($act eq 'click') {

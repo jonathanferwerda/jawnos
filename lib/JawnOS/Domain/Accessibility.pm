@@ -586,7 +586,7 @@ sub accessibility_linux_sensors($opts) {
 # screen (or runs the action) and the caller keeps the text ephemeral.
 #
 # accessibility.context bridge args: { package?, screenshot? }
-# accessibility.action  bridge args: { action, text?, resource_id?, direction? }
+# accessibility.action  bridge args: { action, text?, resource_id?, direction?, amount? }
 
 my @accessibility_actions = qw(click set_text scroll_forward scroll_backward back home recents minimize maximize unmaximize restore activate close_window);
 
@@ -613,6 +613,8 @@ sub accessibility_error_message($code) {
 		if $raw eq 'missing_resource_id';
 	return 'I need the text to type.'
 		if $raw eq 'missing_text';
+	return 'I need a scroll amount between 1 and 60.'
+		if $raw eq 'invalid_amount';
 	return 'That screen node is no longer on the phone\'s screen.'
 		if $raw eq 'node_not_found' || $raw eq 'node_missing';
 	# A bridge failure that already reads like a sentence is passed through;
@@ -763,6 +765,31 @@ sub accessibility_action_validate($args = undef) {
 	}
 	return { ok => 0, error => 'unsupported_action' } unless $allowed{$act};
 	my %call = (action => $act);
+	if ($act eq 'scroll_forward' || $act eq 'scroll_backward') {
+		my $raw;
+		foreach my $k (qw(amount count steps percent)) {
+			next unless exists $args->{$k} && defined $args->{$k}
+				&& !ref $args->{$k} && length "$args->{$k}";
+			$raw = "$args->{$k}";
+			last;
+		}
+		if (defined $raw) {
+			$raw =~ s/^\s+|\s+$//g;
+			my $steps;
+			if ($raw =~ /^(\d{1,3})\s*(?:%|percent)$/) {
+				$steps = int(3 * $1 / 100 + 0.5);
+			}
+			elsif ($raw =~ /^(\d{1,3})$/) {
+				$steps = int($1);
+			}
+			else {
+				return { ok => 0, error => 'invalid_amount' };
+			}
+			$steps = 1 if $steps < 1;
+			$steps = 60 if $steps > 60;
+			$call{'amount'} = $steps;
+		}
+	}
 	foreach my $k (qw(resource_id direction)) {
 		next unless exists $args->{$k} && defined $args->{$k};
 		return { ok => 0, error => 'invalid_' . $k } if ref $args->{$k};

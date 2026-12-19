@@ -104,7 +104,10 @@ interrupts it the same way, including a reply the server or page is speaking. Th
 Mute controls stop one utterance only; the spoken commands "Please don't say
 anything" and "Mute yourself ongoing" set the global `assistant_speech_muted`
 switch (synced, checked before every reply on the panel, desktop listener, watch
-and local `say_it` path), and "Speak your replies again" clears it.
+and local `say_it` path), and "Speak your replies again" clears it. Say
+"stop the wake word" to keep the listener on without requiring "Hey Jawn" (the
+any-speech mode), and "start the wake word" or "resume the wake word" to
+require the phrase again; "stop listening" turns the listener off.
 On an X11 desktop the floating Jawn is the native widget the desktop app owns:
 `jawnos-desktop` starts it with its pid and stops it when the app quits, so
 closing the app does not leave him running. It is an always-on-top, draggable

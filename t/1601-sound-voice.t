@@ -1,4 +1,4 @@
-# tests-for: lib/JawnOS/Domain/Voice.pm lib/JawnOS/Controller/manager_sound.pm lib/JawnOS/Routes/manager_sound.pm templates/apps/sound.html.ep templates/manager.html.ep templates/persona/face.html.ep templates/persona/face_semi_realistic.html.ep public/js/manager/sound.js public/js/manager/taskbar_sound.js public/js/manager/thejawn_companion.js public/js/manager/persona_face.js public/js/manager/windows/02_fit.js public/css/manager.css desktop/jawnos_desktop/voice.py desktop/jawnos_desktop/widget.py desktop/jawnos_desktop/pointer.py desktop/jawnos_desktop/placement.py desktop/jawnos_desktop/companion.py desktop/jawnos_desktop/voice_service.py desktop/jawnos_desktop/session.py desktop/jawnos_desktop/qt_shell.py desktop/jawnos_desktop/gtk_panel.py desktop/install.sh
+# tests-for: lib/JawnOS/Domain/Voice.pm lib/JawnOS/Domain/Ai.pm lib/JawnOS/Controller/manager_sound.pm lib/JawnOS/Controller/manager_help.pm lib/JawnOS/Routes/manager_sound.pm perl/help.pl perl/help/topics_features.pl docs/voice-inputs.md templates/apps/sound.html.ep templates/manager.html.ep templates/persona/face.html.ep templates/persona/face_semi_realistic.html.ep public/js/manager/sound.js public/js/manager/taskbar_sound.js public/js/manager/thejawn_companion.js public/js/manager/persona_face.js public/js/manager/windows/02_fit.js public/css/manager.css desktop/jawnos_desktop/voice.py desktop/jawnos_desktop/widget.py desktop/jawnos_desktop/pointer.py desktop/jawnos_desktop/placement.py desktop/jawnos_desktop/companion.py desktop/jawnos_desktop/voice_service.py desktop/jawnos_desktop/session.py desktop/jawnos_desktop/qt_shell.py desktop/jawnos_desktop/gtk_panel.py desktop/install.sh desktop/README.md
 # covers:    the wake word in Sound - its one settings/state pair, the route,
 #            the window's dropdown and the taskbar's row
 
@@ -20,6 +20,7 @@ local $ENV{XDG_STATE_HOME} = "$tmp/state";
 local $ENV{JAWNOS_WAKEWORD} = "$tmp/jawnos-wakeword";
 
 require JawnOS::Domain::Voice;
+require './perl/help.pl';
 
 my $saved = JawnOS::Domain::Voice::voice_save({
 	mode => 'vad',
@@ -138,6 +139,36 @@ ok(!JawnOS::Domain::Voice::voice_settings()->{enabled}, 'and leaves it off');
 my $logged = do { open my $fh, '<', $cli_log or die $!; local $/; <$fh> };
 like($logged, qr/voice enable/, 'the CLI was asked to enable');
 like($logged, qr/voice disable/, 'the CLI was asked to disable');
+
+# "Stop the wake word" keeps listening without the phrase; "start/resume the
+# wake word" requires it again, and "stop listening" turns the listener off.
+my $vad = JawnOS::Domain::Voice::voice_control('enable', { mode => 'vad' });
+ok($vad->{ok}, 'the any-speech mode is saved and started');
+is(JawnOS::Domain::Voice::voice_settings()->{mode}, 'vad', 'stored as any speech');
+my $wake_again = JawnOS::Domain::Voice::voice_control('enable', { mode => 'hey_jawn' });
+ok($wake_again->{ok}, 'resuming the wake word saves');
+is(JawnOS::Domain::Voice::voice_settings()->{mode}, 'hey_jawn', 'and requires the phrase again');
+for my $q ('stop the wake word', 'turn off the wake word', 'stop saying hey jawn',
+		'no wake word', 'stop requiring the wake phrase') {
+	my $plan = help::wake_word_plan($q);
+	is(ref $plan, 'HASH', "plan for stop wake word: $q");
+	is($plan && $plan->{mode}, 'vad', "it switches to any speech: $q");
+}
+for my $q ('start the wake word', 'resume the wake word', 'turn the wake word back on',
+		'enable the wake phrase', 'start listening for hey jawn') {
+	my $plan = help::wake_word_plan($q);
+	is(ref $plan, 'HASH', "plan for start wake word: $q");
+	is($plan && $plan->{mode}, 'hey_jawn', "it requires the phrase again: $q");
+}
+for my $q ('stop listening', 'turn off the wake listener', 'turn listening off') {
+	my $plan = help::wake_word_plan($q);
+	is(ref $plan, 'HASH', "plan for stop listening: $q");
+	is($plan && $plan->{mode}, 'off', "it turns the listener off: $q");
+}
+ok(!defined help::wake_word_plan("what's the weather?"), 'an ordinary question is not a wake plan');
+ok(!defined help::wake_word_plan('stop the music'), 'stopping the music is not a wake plan');
+ok(!defined help::guide_intent_plan('stop the wake word', app => ''),
+	'the generic intent chain leaves wake control to its own handler');
 
 # The state file the listener writes is what the window reads back.
 my $state_path = JawnOS::Domain::Voice::voice_state_path();
@@ -556,6 +587,8 @@ like($voice_py, qr{def _watch_desktop\(}, 'the listener watches the desktop app'
 like($voice_py, qr{"preference": str\(self\.settings\.get\("preference"\) or "auto"\)}, 'the desktop listener sends its preference');
 like($voice_py, qr{"preference": "auto"}, 'the desktop listener keeps the preference setting');
 like($voice_py, qr{session\.app_left\(\)}, 'and stops when its app is gone');
+like($voice_py, qr{str\(self\.settings\.get\("mode"\) or ""\) == "vad" and self\.speaking},
+	'any-speech mode ignores its own reply instead of interrupting it');
 my $qt = do { open my $fh, '<', "$root/desktop/jawnos_desktop/qt_shell.py" or die $!; local $/; <$fh> };
 like($qt, qr{companion\.session_start\(os\.getpid\(\)\)}, 'the Qt shell starts the session');
 like($qt, qr{def moveEvent}, 'the Qt shell notices its own window move');
@@ -626,5 +659,17 @@ my $phone_off = JawnOS::Domain::Voice::voice_status({ inputs => [] });
 ok(!$phone_off->{listening}, 'the phone reading is no longer listening');
 my $phone_test = JawnOS::Domain::Voice::voice_control('test', {});
 ok(!$phone_test->{ok}, 'the microphone test is a computer-only control');
+
+my $ai_src = do { open my $fh, '<', "$root/lib/JawnOS/Domain/Ai.pm" or die $!; local $/; <$fh> };
+like($ai_src, qr/help::wake_word_plan\(\$text\)/, 'the voice brain handles the spoken wake-word phrases');
+like($ai_src, qr/voice_control\('enable', \{ mode => \$wmode \}\)/, 'and switches the listener mode through voice_control');
+my $ctrl_src = do { open my $fh, '<', "$root/lib/JawnOS/Controller/manager_help.pm" or die $!; local $/; <$fh> };
+like($ctrl_src, qr/help::wake_word_plan\(\$question\)/, 'the typed Guide handles the same wake-word phrases');
+my $features_src = do { open my $fh, '<', "$root/perl/help/topics_features.pl" or die $!; local $/; <$fh> };
+like($features_src, qr/stop the wake word/, 'the help topic names the wake-word command');
+my $inputs_src = do { open my $fh, '<', "$root/docs/voice-inputs.md" or die $!; local $/; <$fh> };
+like($inputs_src, qr/stop the wake word/, 'the voice doc names it too');
+my $readme_src = do { open my $fh, '<', "$root/desktop/README.md" or die $!; local $/; <$fh> };
+like($readme_src, qr/stop the wake word/, 'the desktop README names it');
 
 done_testing();

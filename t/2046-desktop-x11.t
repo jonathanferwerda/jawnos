@@ -1,4 +1,4 @@
-# tests-for: scripts/desktop_x11.pl scripts/x11_wm_state.py lib/JawnOS/Domain/GuideDevice.pm lib/JawnOS/Domain/Loader.pm lib/JawnOS/Manager/Part29.pm t/2046-desktop-x11.t
+# tests-for: scripts/desktop_x11.pl scripts/x11_wm_state.py lib/JawnOS/Domain/GuideDevice.pm lib/JawnOS/Domain/Accessibility.pm lib/JawnOS/Domain/GuideContract.pm lib/JawnOS/Domain/Loader.pm lib/JawnOS/Manager/Part29.pm perl/help.pl perl/gb/guide_tools.jawncode perl/gb/03_engines_and_tools.pl t/2046-desktop-x11.t
 # covers:    The OS-level X11 desktop reader and its Guide integration:
 #            xdotool/xprop geometry and property parsing, tesseract TSV lines
 #            with screen coordinates, fixture and selftest modes, and
@@ -111,6 +111,10 @@ my $fixture = write_json_file('desktop_x11.json', {
 	is($nodes->[0]{'right'}, 205, 'and the right edge');
 	is($nodes->[0]{'bottom'}, 90, 'and the bottom edge');
 	like($nodes->[0]{'id'}, qr/^x[0-9a-f]{8}$/, 'with a stable X11 node id');
+	is_deeply($nodes->[0]{'words'}, [
+		{ text => 'Sign', left => 110, top => 70, right => 170, bottom => 90 },
+		{ text => 'in', left => 175, top => 70, right => 205, bottom => 90 },
+	], 'each OCR word keeps its own screen box');
 	unlike($json->{'text'}, qr/noise/, 'a low-confidence OCR word is dropped');
 	my ($rc2, $json2) = run_script('--read', '--fixture', $fixture);
 	is($json2->{'nodes'}[0]{'id'}, $nodes->[0]{'id'}, 'the same screen gives the same node id');
@@ -191,7 +195,12 @@ my $x11_read = {
 	screen => { width => 1280, height => 800 },
 	nodes => [
 		{ id => 'xabcdef12', role => 'text', name => 'Sign in', text => 'Sign in',
-		  left => 100, top => 200, right => 300, bottom => 400, source => 'ocr' },
+		  left => 100, top => 200, right => 300, bottom => 400,
+		  words => [
+			{ text => 'Sign', left => 100, top => 200, right => 140, bottom => 220 },
+			{ text => 'in', left => 150, top => 200, right => 170, bottom => 220 },
+		  ],
+		  source => 'ocr' },
 		{ id => 'x12345678', role => 'text', name => 'Feed', text => 'Feed',
 		  left => 10, top => 10, right => 90, bottom => 40, source => 'ocr' },
 	],
@@ -254,6 +263,17 @@ my $x11_window = {
 	is($r->{'matched'}, 'x12345678', 'reporting the OCR node it matched');
 	is_deeply($batches[-1][0], [ 'move', 50, 25, 1280, 800 ],
 		'at that line centre');
+
+	$r = subs::guide_device_screen_action({ action => 'click', resource_id => 'Sign in' });
+	ok($r->{'ok'}, 'a matched phrase inside an OCR line clicks');
+	is_deeply($batches[-1][0], [ 'move', 135, 210, 1280, 800 ],
+		'at the matched word span, not the whole line centre');
+
+	$r = subs::guide_device_screen_action({ action => 'scroll_forward', amount => 6 });
+	ok($r->{'ok'}, 'a scroll amount runs');
+	is_deeply($batches[-1][1], [ 'wheel', 6, 0 ], 'scrolling the asked number of wheel clicks');
+	$r = subs::guide_device_screen_action({ action => 'scroll_backward', amount => 1 });
+	is_deeply($batches[-1][1], [ 'wheel', -1, 0 ], 'and backward by the same amount');
 
 	$r = subs::guide_device_screen_action({ action => 'set_text', resource_id => 'xabcdef12', text => 'hello' });
 	ok($r->{'ok'}, 'set_text focuses the OCR node and types');
@@ -367,6 +387,21 @@ my $x11_window = {
 	is(help::guide_intent_plan('scroll down please.')->{'do'}, 'scroll_forward',
 		'the full intent chain reaches scroll down');
 	is(help::screen_intent_plan('scroll up')->{'do'}, 'scroll_backward', 'scroll up goes backward');
+	is(help::screen_intent_plan('scroll down 200%.')->{'amount'}, 6, '200% doubles the default scroll');
+	is(help::screen_intent_plan('scroll down to 200%')->{'amount'}, 6, 'and accepts the word to');
+	is(help::screen_intent_plan('scroll down two pages')->{'amount'}, 12, 'two pages is twelve wheel clicks');
+	is(help::screen_intent_plan('scroll down a bit')->{'amount'}, 1, 'a bit is one click');
+	is(help::screen_intent_plan('scroll up 50%')->{'amount'}, 2, '50% of three clicks rounds to two');
+	ok(!exists help::screen_intent_plan('scroll down')->{'amount'}, 'the default amount stays implicit');
+	$p = help::screen_intent_plan('click on the "what do you think will be the next big industry"');
+	is($p->{'do'}, 'click', 'click on a quoted title becomes a click plan');
+	is($p->{'resource_id'}, 'what do you think will be the next big industry', 'with the quotes stripped');
+	$p = help::screen_intent_plan('click on the picture from Joe');
+	is($p->{'resource_id'}, 'picture from joe', 'click on a described thing keeps its words');
+	$p = help::screen_intent_plan('open the link from Joe');
+	is($p->{'do'}, 'click', 'open the link ... becomes a click');
+	is($p->{'resource_id'}, 'link from joe', 'and keeps the link description');
+	is(help::screen_intent_plan('open the link')->{'action'}, 'say', 'an unnamed link asks which one');
 	ok(!defined help::screen_intent_plan('scroll the page title'), 'an unrelated scroll sentence is not a screen plan');
 	$p = help::window_intent_plan('activate chromium');
 	is($p->{'do'}, 'activate', 'activate names the action');
@@ -395,6 +430,21 @@ my $x11_window = {
 	ok(subs::accessibility_action_validate({ action => 'maximize' })->{'ok'}, 'maximize validates with no node id');
 	is(subs::accessibility_action_validate({ action => 'scroll_down' })->{'args'}{'action'}, 'scroll_forward',
 		'scroll_down validates as scroll_forward');
+	is(subs::accessibility_action_validate({ action => 'scroll_forward', amount => '200%' })->{'args'}{'amount'}, 6,
+		'a 200% scroll amount validates as six wheel clicks');
+	is(subs::accessibility_action_validate({ action => 'scroll_forward', amount => 4 })->{'args'}{'amount'}, 4,
+		'a numeric scroll amount validates');
+	is(subs::accessibility_action_validate({ action => 'scroll_forward', amount => 'lots' })->{'error'}, 'invalid_amount',
+		'an unreadable scroll amount is refused');
+	$a = subs::guide_contract_normalize({ verb => 'act', do => 'screen', action => 'scroll down', amount => '200%' });
+	is($a->{'amount'}, '200%', 'the screen contract carries the scroll amount');
+	{
+		local *subs::device_setter = sub { 'computer' };
+		local *subs::guide_device_screen_action = sub { my ($a) = @_; return { ok => 1, action => $a->{'action'}, amount => $a->{'amount'} } };
+		my $r = Manager::guide_verb_execute({}, { action => 'accessibility_action', do => 'scroll_forward', amount => '200%' }, { resume => 1 });
+		is($r->{'speech'}, 'Done: scroll forward 6 steps on the screen.',
+			'the executor validates the amount and names it in the reply');
+	}
 	is(subs::accessibility_action_validate({ action => 'maximise' })->{'args'}{'action'}, 'maximize',
 		'maximise is accepted as maximize');
 }

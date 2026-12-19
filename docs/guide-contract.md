@@ -55,14 +55,17 @@ capture and tesseract OCR lines with node boxes) and falls back to
 `scripts/accessibility_linux.pl` (AT-SPI2) when X11 is unavailable. `screen` with
 `action: "click"` (target is a node id from the read, or on the desktop a short
 description such as "the picture from Joe"), `set_text` (with `text`),
-`scroll_forward`, `scroll_backward`, `back`, `home` or `recents` acts on that
-screen. A desktop click uses the OCR node box, an OCR text match, or the Vision
-role on a screenshot when the target is only described; scroll uses the X11
-window centre and typing/clicking are injected through `perl/remote_input.pl`
-(xdotool on X11, dotool/ydotool on Wayland). On the X11 desktop `action` may
-also be `minimize`, `restore`, `activate` or `close_window`: the target is an
-app name, class, window title or id, and `that`/`this`/`it` means the active
-window. A screen action is a write and is proposed for confirmation.
+`scroll_forward`, `scroll_backward` (with an optional `amount` in wheel clicks;
+default 3, and a percentage such as `200%` is accepted), `back`, `home` or
+`recents` acts on that screen. A desktop click uses the OCR node box, the
+matched OCR word/phrase box inside the line, or the Vision role on a screenshot
+when the target is only described; scroll uses the X11 window centre and
+`amount` wheel clicks, and typing/clicking are injected through
+`perl/remote_input.pl` (xdotool on X11, dotool/ydotool on Wayland). On the X11
+desktop `action` may also be `minimize`, `restore`, `activate` or
+`close_window`: the target is an app name, class, window title or id, and
+`that`/`this`/`it` means the active window. A screen action is a write and is
+proposed for confirmation.
 
 The record verbs are **top-level verbs, not `act` + `do`**, because the `do`
 namespace already belongs to app actions: `notes/delete` is a real app action

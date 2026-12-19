@@ -304,7 +304,7 @@ sub parse_ocr_tsv {
 			words => [],
 			left => $x, top => $y, right => $x + $w, bottom => $y + $h,
 		};
-		push @{ $slot->{'words'} }, [ $word, $text_text ];
+		push @{ $slot->{'words'} }, [ $word, $text_text, $x, $y, $w, $h ];
 		$slot->{'left'} = $x if $x < $slot->{'left'};
 		$slot->{'top'} = $y if $y < $slot->{'top'};
 		$slot->{'right'} = $x + $w if $x + $w > $slot->{'right'};
@@ -332,9 +332,19 @@ sub parse_ocr_tsv {
 		next if $seen{$id}++;
 		push @text_lines, $label;
 		if (@nodes < $max_nodes) {
+			my @word_boxes = map {
+				{
+					text => $_->[1],
+					left => $_->[2] + $left_offset,
+					top => $_->[3] + $top_offset,
+					right => $_->[2] + $_->[4] + $left_offset,
+					bottom => $_->[3] + $_->[5] + $top_offset,
+				}
+			} @$words;
 			push @nodes, {
 				id => $id, role => 'text', name => $label, text => $label,
 				left => $left, top => $top, right => $right, bottom => $bottom,
+				words => \@word_boxes,
 				source => 'ocr',
 			};
 		}

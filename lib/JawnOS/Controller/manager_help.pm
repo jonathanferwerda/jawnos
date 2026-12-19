@@ -1567,6 +1567,51 @@ sub action_34818 {
 			});
 			return;
 		}
+		# The wake word on/off: "stop the wake word" keeps the listener on but
+		# stops requiring the phrase (any speech), and "start/resume the wake
+		# word" requires it again. "Stop listening" turns the listener off. The
+		# house voice_control drives the desktop daemon and the phone alike.
+		my $wake_plan = eval { &help::wake_word_plan($question) };
+		if (ref $wake_plan eq 'HASH' && defined $wake_plan->{'mode'}) {
+			my $wmode = $wake_plan->{'mode'};
+			my $wake = eval {
+				require JawnOS::Domain::Voice;
+				$wmode eq 'off'
+					? JawnOS::Domain::Voice::voice_control('disable', {})
+					: JawnOS::Domain::Voice::voice_control('enable', { mode => $wmode })
+			} || {};
+			my $wok = $wake->{'ok'} ? 1 : 0;
+			my $text = $wok
+				? ($wmode eq 'vad' ? 'Okay. I am listening for any speech without the wake word.'
+					: $wmode eq 'off' ? 'Okay. I stopped listening.'
+					: 'Okay. I am listening for the wake word again.')
+				: ('I could not change the wake word: ' . ($wake->{'error'} || 'unknown error') . '.');
+			my $turn = &subs::guide_turn_open({
+				surface => 'act',
+				path => 'intent',
+				device => $device,
+				person => $person,
+				conversation => $conversation,
+				topic => $topic,
+				window_app => $window_app,
+				question => $question,
+				answer => $text,
+				model => 'intent',
+				latency_ms => &subs::rightNow() - $started,
+				action => 'wake_word',
+				action_args => { mode => $wmode },
+				action_ok => $wok,
+				outcome => ($wok ? 'ran' : 'failed'),
+				($wok ? () : (error => $text)),
+			});
+			&subs::guide_turn_prune() if int(rand(25)) == 0;
+			$c->render(json => {
+				action => { action => 'say', text => $text },
+				turn => $turn,
+				final => 1,
+			});
+			return;
+		}
 		# A speech voice change is a setting write on this machine, not a
 		# browser action: save it here and answer in words, so a model turn
 		# cannot claim there is no switch (or claim one it did not flip).

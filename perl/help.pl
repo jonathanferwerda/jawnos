@@ -3936,6 +3936,46 @@ sub speech_mute_plan {
 	return undef;
 }
 
+# ---- the wake word on and off ---------------------------------------------
+# "Stop the wake word" keeps the listener on but stops requiring "Hey Jawn",
+# switching to the any-speech mode; "start/resume the wake word" requires the
+# phrase again. "Stop listening" is the separate listener-off command. The
+# planner only names the mode; the controller and voice brain call the house
+# voice_control, which already drives both the desktop daemon and the phone.
+sub wake_word_plan {
+	my ($question) = @_;
+	return undef unless defined $question && length "$question";
+	my $norm = _data_plan_normal($question);
+	return undef unless length $norm;
+	my $tail = qr/(?:\s+(?:please|now|again|for\s+now|for\s+me|ongoing))*\z/;
+	my $wake = qr/(?:hey\s+jawn|wake\s+(?:word|phrase))/;
+	if ($norm =~ /\A(?:please\s+)?(?:stop|turn\s+off|disable|shut\s+off)\s+(?:the\s+)?wake\s+listener$tail/
+		|| $norm =~ /\A(?:please\s+)?(?:stop|turn\s+off|disable)\s+listening$tail/
+		|| $norm =~ /\A(?:please\s+)?(?:turn\s+)?listening\s+off$tail/) {
+		return { action => 'wake_word', mode => 'off', final => 1 };
+	}
+	if ($norm =~ /\A(?:please\s+)?(?:start|turn\s+on|enable)\s+(?:the\s+)?wake\s+listener$tail/
+		|| $norm =~ /\A(?:please\s+)?(?:start|turn\s+on|enable)\s+listening$tail/
+		|| $norm =~ /\A(?:please\s+)?(?:turn\s+)?listening\s+on$tail/) {
+		return { action => 'wake_word', mode => 'hey_jawn', final => 1 };
+	}
+	if ($norm =~ /\A(?:please\s+)?(?:stop|turn\s+off|disable|shut\s+off|drop)\s+(?:the\s+|saying\s+)?$wake$tail/
+		|| $norm =~ /\A(?:please\s+)?(?:turn\s+)?(?:the\s+)?$wake\s+off$tail/
+		|| $norm =~ /\A(?:please\s+)?(?:no|without)\s+(?:the\s+)?wake\s+(?:word|phrase)$tail/
+		|| $norm =~ /\A(?:please\s+)?(?:do\s+not|don\s*t)\s+(?:require|need|use|say)\s+(?:the\s+)?$wake$tail/
+		|| $norm =~ /\A(?:please\s+)?stop\s+requiring\s+(?:the\s+)?$wake$tail/
+		|| $norm =~ /\A(?:please\s+)?stop\s+listening\s+for\s+(?:the\s+)?$wake$tail/) {
+		return { action => 'wake_word', mode => 'vad', final => 1 };
+	}
+	if ($norm =~ /\A(?:please\s+)?(?:start|resume|restart|enable|require|bring\s+back|turn\s+on)\s+(?:requiring\s+)?(?:the\s+)?$wake(?:\s+(?:back|again|on))?$tail/
+		|| $norm =~ /\A(?:please\s+)?(?:turn\s+)?(?:the\s+)?$wake\s+(?:back\s+)?on$tail/
+		|| $norm =~ /\A(?:please\s+)?use\s+(?:the\s+)?$wake\s+again$tail/
+		|| $norm =~ /\A(?:please\s+)?start\s+listening\s+for\s+(?:the\s+)?$wake$tail/) {
+		return { action => 'wake_word', mode => 'hey_jawn', final => 1 };
+	}
+	return undef;
+}
+
 sub speech_voice_plan {
 	my ($question) = @_;
 	return undef unless defined $question && length "$question";
@@ -7592,10 +7632,65 @@ sub window_intent_plan {
 	};
 }
 
-# ---- scrolling the screen ------------------------------------------------
+# ---- scrolling and clicking the screen ------------------------------------
 # "Scroll down" and "scroll up" are simple screen commands, not model
 # questions. The action stays the same screen write the typed and spoken Guide
-# already confirm; this only names the direction without a model guess.
+# already confirm; this only names the direction and the amount without a model
+# guess. A wheel click scrolls three lines; the default is three clicks, and
+# "200%" is twice that, "a page" is six clicks, and "a bit" is one.
+sub _screen_number {
+	my ($word) = @_;
+	$word = lc(defined $word ? "$word" : '');
+	return 0 + $1 if $word =~ /^(\d{1,3})$/;
+	my %n = (zero => 0, a => 1, an => 1, one => 1, two => 2, three => 3,
+		four => 4, five => 5, six => 6, seven => 7, eight => 8, nine => 9, ten => 10);
+	return $n{$word} if exists $n{$word};
+	return undef;
+}
+
+# Read what follows the direction ("200%", "to 50%", "two pages", "five
+# lines", "twice", "a bit", "more"). Returns the number of wheel clicks and
+# whether the words were an amount this planner understands.
+sub _screen_scroll_amount {
+	my ($rest) = @_;
+	$rest = lc(defined $rest ? "$rest" : '');
+	$rest =~ s/^\s+|\s+$//g;
+	$rest =~ s/^(?:please|now)(?:\s+|$)//;
+	$rest =~ s/\s+(?:please|now|thanks|for\s+me)\b//g;
+	$rest =~ s/^\s+|\s+$//g;
+	$rest =~ s/^(?:to|by)\s+//;
+	return (3, 1) unless length $rest;
+	my $clamp = sub {
+		my ($n) = @_;
+		$n = int($n + 0.5);
+		$n = 1 if $n < 1;
+		$n = 60 if $n > 60;
+		return $n;
+	};
+	if ($rest =~ /^(\d{1,3})\s*(?:%|percent)$/) {
+		return ($clamp->(3 * $1 / 100), 1);
+	}
+	if ($rest =~ /^(?:(\S+)\s+)?(?:pages?|screens?)$/) {
+		my $n = defined $1 ? _screen_number($1) : 1;
+		return (0, 0) unless defined $n;
+		return ($clamp->(6 * $n), 1);
+	}
+	if ($rest =~ /^(\S+)\s+lines?$/) {
+		my $n = _screen_number($1);
+		return (0, 0) unless defined $n;
+		return ($clamp->($n / 3), 1);
+	}
+	if ($rest =~ /^(\d{1,3})\s+times$/) {
+		return ($clamp->(3 * $1), 1);
+	}
+	return (6, 1) if $rest =~ /^(?:twice|two\s+times)$/;
+	return (3, 1) if $rest =~ /^(?:once|again)$/;
+	return (1, 1) if $rest =~ /^(?:a\s+bit|a\s+little|little|slightly|tiny\s+bit)$/;
+	return (2, 1) if $rest =~ /^(?:a\s+(?:bit|little)\s+more)$/;
+	return (6, 1) if $rest =~ /^(?:more|a\s+lot|a\s+bunch|lots|way\s+more|the\s+page|a\s+page|page)$/;
+	return (0, 0);
+}
+
 sub screen_intent_plan {
 	my ($question) = @_;
 	return undef unless defined $question && length "$question";
@@ -7605,12 +7700,42 @@ sub screen_intent_plan {
 	$raw =~ s/[.!?]+\s*$//;
 	$raw =~ s/^(?:please\s+|can\s+you\s+|could\s+you\s+|would\s+you\s+|will\s+you\s+)//;
 	$raw =~ s/^\s+|\s+$//g;
-	my $tail = qr/(?:\s+(?:a\s+bit|a\s+little|more|a\s+page|again|please|now))*\z/;
-	if ($raw =~ /^(?:scroll|page)\s+(?:down|forward)$tail/) {
-		return { action => 'accessibility_action', do => 'scroll_forward', final => 1 };
+	if ($raw =~ /^(?:scroll|page)(?:\s+(?:the\s+)?(?:page|screen))?\s+(down|forward|up|backward|back)\b(?:\s+(.*))?$/) {
+		my ($dir, $rest) = ($1, defined $2 ? $2 : '');
+		my ($amount, $ok) = _screen_scroll_amount($rest);
+		return undef unless $ok;
+		my $act = ($dir eq 'up' || $dir eq 'backward' || $dir eq 'back') ? 'scroll_backward' : 'scroll_forward';
+		my %plan = (action => 'accessibility_action', do => $act, final => 1);
+		$plan{'amount'} = $amount if $amount != 3;
+		return \%plan;
 	}
-	if ($raw =~ /^(?:scroll|page)\s+(?:up|backward|back)$tail/) {
-		return { action => 'accessibility_action', do => 'scroll_backward', final => 1 };
+	my $click_target = sub {
+		my ($target) = @_;
+		$target = defined $target ? "$target" : '';
+		$target =~ s/^\s+|\s+$//g;
+		$target =~ s/[.!?,;:]+$//;
+		$target =~ s/^(?:the|that|this|a|an)\s+//;
+		$target =~ s/^["']+//;
+		$target =~ s/["']+$//;
+		$target =~ s/^\s+|\s+$//g;
+		return undef unless length $target;
+		return { action => 'accessibility_action', do => 'click', resource_id => $target, final => 1 };
+	};
+	if ($raw =~ /^(?:click|tap)\s+(?:on\s+)?(.+)$/) {
+		my $plan = $click_target->($1);
+		return $plan if $plan;
+	}
+	if ($raw =~ /^(?:open|click|follow)\s+(?:the\s+|that\s+|this\s+|a\s+)?link\b(?:\s+(.*))?$/) {
+		my $rest = defined $1 ? $1 : '';
+		$rest =~ s/\s+(?:please|now)$//;
+		$rest =~ s/^\s+|\s+$//g;
+		return { action => 'say', text => 'Which link should I open? Tell me its words or describe it.', final => 1 }
+			unless length $rest;
+		my $target = $rest;
+		if ($rest =~ /^from\s+(.+)$/) { $target = 'link from ' . $1; }
+		elsif ($rest =~ /^(?:to|for|called|named|that\s+says?)\s+(.+)$/) { $target = $1; }
+		my $plan = $click_target->($target);
+		return $plan if $plan;
 	}
 	return undef;
 }
@@ -8349,7 +8474,7 @@ sub guide_contract_prompt {
   {"verb":"act","do":"remind","text":"buy milk","when":"tomorrow at nine"}  a reminder; when is the person's words
   {"verb":"act","do":"open_url","url":"https://facebook.com","browser":"chromium"}  open a web address in a browser; browser is optional (chromium, chrome, firefox), omitted for the system browser; leave url out with browser to open the browser alone
   {"verb":"act","do":"screen","action":"read"}  read the screen's visible text and node ids (desktop or phone)
-  {"verb":"act","do":"screen","action":"scroll_forward"}  scroll the screen; scroll_backward goes up
+  {"verb":"act","do":"screen","action":"scroll_forward"}  scroll the screen; scroll_backward goes up; amount is wheel clicks (default 3; a percentage such as 200% is accepted)
   {"verb":"act","do":"screen","action":"click","target":"n12"}  act on a screen node from the read, or on the desktop a described element found by Vision; action may also be set_text (with text), back, home or recents
   {"verb":"act","do":"screen","action":"minimize","target":"zed"}  minimize, maximize, unmaximize, restore, activate or close_window an X11 desktop window by app or title; target that/this/it means the active window
   {"verb":"plan","steps":[ ... ]}                several things in one breath, in the person's order

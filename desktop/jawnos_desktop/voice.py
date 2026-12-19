@@ -1396,7 +1396,11 @@ class Daemon:
             if self.gate.events:
                 probs = list(self.gate.events)
                 self.gate.events.clear()
-                if self.capture is None:
+                if str(self.settings.get("mode") or "") == "vad" and self.speaking:
+                    # Any-speech mode would hear its own reply; wait until the
+                    # words finish instead of interrupting itself.
+                    pass
+                elif self.capture is None:
                     # A fresh wake word supersedes a turn still thinking or a
                     # reply already playing: stop it and listen for the new
                     # command at once. The mute request also stops a reply the

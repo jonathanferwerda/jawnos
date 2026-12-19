@@ -640,6 +640,22 @@ sub guide_contract_normalize {
 				if $sub eq 'set_text' && !defined $type_text;
 			$screen{'resource_id'} = $target if length $target;
 			$screen{'text'} = $type_text if defined $type_text && !$window_act{$sub};
+			my $amount;
+			foreach my $bag ($action, $params) {
+				next unless ref $bag eq 'HASH';
+				foreach my $k (qw(amount percent count steps)) {
+					my $v = $bag->{$k};
+					next unless defined $v && !ref $v && length "$v";
+					$amount = "$v";
+					$amount .= '%' if $k eq 'percent' && $amount =~ /^\d{1,3}$/;
+					last;
+				}
+				last if defined $amount;
+			}
+			if (defined $amount) {
+				$amount =~ s/^\s+|\s+$//g;
+				$screen{'amount'} = $amount if length $amount && $sub =~ /^scroll_/;
+			}
 			$screen{'confirmed'} = $action->{'confirmed'} if defined $action->{'confirmed'};
 			return \%screen;
 		}

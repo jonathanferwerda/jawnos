@@ -1613,7 +1613,7 @@ sub guide_verb_execute($c, $action, $opts = undef) {
 		my $do = $action->{'do'} // $action->{'op'} // '';
 		$do = '' if ref $do;
 		my %want = (action => $do);
-		foreach my $k (qw(text resource_id direction)) {
+		foreach my $k (qw(text resource_id direction amount)) {
 			$want{$k} = $action->{$k} if exists $action->{$k};
 		}
 		my $valid = eval { &subs::accessibility_action_validate(\%want) };
@@ -1632,17 +1632,22 @@ sub guide_verb_execute($c, $action, $opts = undef) {
 		}
 		if (!$auto && !$confirmed && !$opts->{'resume'}) {
 			my %args = (do => lc($valid->{'args'}{'action'}));
-			foreach my $k (qw(text resource_id direction)) {
+			foreach my $k (qw(text resource_id direction amount)) {
 				my $v = $action->{$k};
 				next unless defined $v && !ref $v;
 				next unless length($v) || ($k eq 'text' && $args{'do'} eq 'set_text');
 				$args{$k} = $v;
+			}
+			if (defined $valid->{'args'}{'amount'} && !exists $args{'amount'}) {
+				$args{'amount'} = $valid->{'args'}{'amount'};
 			}
 			my $phrase = $args{'do'};
 			$phrase .= ' ' . $args{'resource_id'} if $args{'do'} eq 'click' && length($args{'resource_id'} // '');
 			$phrase .= ' ' . $args{'resource_id'}
 				if $args{'do'} =~ /^(?:minimize|maximize|unmaximize|restore|activate|close_window)$/ && length($args{'resource_id'} // '');
 			$phrase .= ' "' . $args{'text'} . '"' if $args{'do'} eq 'set_text' && defined $args{'text'};
+			$phrase .= ' ' . $args{'amount'} . ' steps'
+				if $args{'do'} =~ /^scroll_/ && defined $args{'amount'} && $args{'amount'} != 3;
 			$phrase =~ s/_/ /g;
 			$phrase =~ s/\s+/ /g;
 			$phrase =~ s/^\s+|\s+$//g;
@@ -1665,6 +1670,9 @@ sub guide_verb_execute($c, $action, $opts = undef) {
 		}
 		my $label = $valid->{'args'}{'action'};
 		$label =~ s/_/ /g;
+		$label .= ' ' . $valid->{'args'}{'amount'} . ' steps'
+			if $label =~ /^scroll (?:forward|backward)$/ && defined $valid->{'args'}{'amount'}
+				&& $valid->{'args'}{'amount'} != 3;
 		my $target = $valid->{'args'}{'resource_id'} // '';
 		$label .= ' ' . $target
 			if $label =~ /^(?:minimize|maximize|unmaximize|restore|activate|close window)$/ && length $target && $target ne 'that';

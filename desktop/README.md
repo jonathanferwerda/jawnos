@@ -160,6 +160,10 @@ asks the Guide in the Help thread, and speaks the answer with the house Piper
 voice. It keeps the microphone open for a follow-up for a few seconds (the same
 `Converse` behaviour), until "bye jawn" or the quiet window ends it.
 
+Say "stop the wake word" to keep listening without the phrase (the any-speech
+mode), and "start the wake word" or "resume the wake word" to require it again;
+"stop listening" turns the listener off.
+
 **The gate is the watch's model, not a second one.** `desktop/wakeword/` compiles
 the `hey_jawn` (or `vad`/`jawn_do`) model from `jw/*_model.h` with the same
 `micro_features` front-end the firmware uses, so the phrase and the cutoff are

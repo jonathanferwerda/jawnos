@@ -3210,6 +3210,26 @@ sub _voice_brain_turn {
 			$log->info('voice: brain speech mute ' . ($mute_on ? 'on' : 'off'));
 			return { handled => 1, action => 'speech_mute', muted => $mute_on, said => $speech };
 		}
+		my $wake_plan = eval { &help::wake_word_plan($text) };
+		if (ref $wake_plan eq 'HASH' && defined $wake_plan->{'mode'}) {
+			my $wmode = $wake_plan->{'mode'};
+			my $wake = eval {
+				require JawnOS::Domain::Voice;
+				$wmode eq 'off'
+					? JawnOS::Domain::Voice::voice_control('disable', {})
+					: JawnOS::Domain::Voice::voice_control('enable', { mode => $wmode })
+			} || {};
+			my $wok = $wake->{'ok'} ? 1 : 0;
+			my $speech = $wok
+				? ($wmode eq 'vad' ? 'Okay. I am listening for any speech without the wake word.'
+					: $wmode eq 'off' ? 'Okay. I stopped listening.'
+					: 'Okay. I am listening for the wake word again.')
+				: ('I could not change the wake word: ' . ($wake->{'error'} || 'unknown error') . '.');
+			$reply->($speech, $wok ? 'answer' : 'error');
+			$log->info('voice: brain wake word ' . $wmode . ' ' . ($wok ? 'ok' : 'failed'));
+			return { handled => 1, action => 'wake_word', mode => $wmode, said => $speech,
+				($wok ? () : (error => ($wake->{'error'} || 'failed'))) };
+		}
 		my $delayed_answer;
 		if (length $conv) {
 			my $pending = eval { &subs::guide_memory_pending_get($conv) };
