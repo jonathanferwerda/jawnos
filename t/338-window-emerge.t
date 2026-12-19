@@ -400,6 +400,22 @@ function $(x) {
 	return { length: 0 };
 }
 
+const mutationObservers = [];
+function FakeMutationObserver(cb) {
+	this.cb = cb;
+	this.target = null;
+	this.records = 0;
+	mutationObservers.push(this);
+}
+FakeMutationObserver.prototype.observe = function (target) { this.target = target; };
+FakeMutationObserver.prototype.takeRecords = function () { this.records = 0; return []; };
+FakeMutationObserver.prototype.disconnect = function () {};
+function fireMutation(el, record) {
+	mutationObservers.forEach(function (o) {
+		if (o.target === el) { o.cb([record || { target: el }], o); }
+	});
+}
+
 let effects_on = true;
 let reduced = false;
 let level = 'medium';
@@ -411,6 +427,7 @@ const cssVars = { '--navbar_h': '36px', '--window_border': '3px', '--window_radi
 
 const sandbox = {
 	$, setTimeout: fakeSetTimeout, clearTimeout: fakeClearTimeout, console,
+	MutationObserver: FakeMutationObserver,
 	document: sandboxDocument,
 	window: {
 		matchMedia: function () { return { matches: reduced }; },
@@ -1288,9 +1305,35 @@ check('the sweep takes a picture of the oldest open window',
 	sandbox.jawnosEmergePreviewSweep() === true && !!sandbox.jawnosEmergePreviews.notes);
 check('and leaves the newer one for its turn',
 	sandbox.jawnosEmergePreviews.weather.at === sweep_weather_at);
-check('the next sweep takes the other one',
+check('a still window with a fresh picture is not re-captured every sweep',
+	sandbox.jawnosEmergePreviewSweep() === false
+	&& sandbox.jawnosEmergePreviews.weather.at === sweep_weather_at);
+sweep_weather.setAttribute('data-bound', 'yes');
+fireMutation(sweep_weather, { type: 'attributes', attributeName: 'data-bound', oldValue: 'yes', target: sweep_weather });
+check('rewriting an attribute to the same value does not dirty the picture',
+	sandbox.jawnosEmergePreviewSweep() === false
+	&& sandbox.jawnosEmergePreviews.weather.at === sweep_weather_at);
+const hidden_data = makeElement('DIV');
+hidden_data.getClientRects = function () { return []; };
+sweep_weather.appendChild(hidden_data);
+fireMutation(sweep_weather, { type: 'childList', target: hidden_data });
+check('a change inside a hidden data blob does not dirty the picture',
+	sandbox.jawnosEmergePreviewSweep() === false
+	&& sandbox.jawnosEmergePreviews.weather.at === sweep_weather_at);
+fireMutation(sweep_weather);
+check('a window whose DOM changed is captured by the next sweep',
 	sandbox.jawnosEmergePreviewSweep() === true
-	&& sandbox.jawnosEmergePreviews.weather.at > sweep_weather_at);
+	&& sandbox.jawnosEmergePreviews.weather.at !== sweep_weather_at);
+const sweep_weather_old = Date.now() - sandbox.JAWNOS_EMERGE_PREVIEW_REFRESH - 1;
+sandbox.jawnosEmergePreviews.weather.at = sweep_weather_old;
+check('and a picture older than the fallback age is refreshed',
+	sandbox.jawnosEmergePreviewSweep() === true
+	&& sandbox.jawnosEmergePreviews.weather.at !== sweep_weather_old);
+const direct_future = Date.now() + 12345;
+sandbox.jawnosEmergePreviews.weather.at = direct_future;
+check('a direct capture (the close path) still writes a fresh picture',
+	sandbox.jawnosEmergePreviewCapture(sweep_weather) === true
+	&& sandbox.jawnosEmergePreviews.weather.at < direct_future);
 sandboxDocument.querySelectorAll = sweep_saved_qsa;
 sandbox.jawnosEmergePreviews = {};
 
@@ -1397,6 +1440,10 @@ like($emerge, qr/jawnosEmergePreviewSanitize/, 'while nothing live is carried in
 like($emerge, qr/function jawnosEmergePreviewSweep\(\)/,
 	'an open window is re-pictured by the idle sweep');
 like($emerge, qr/JAWNOS_EMERGE_PREVIEW_SWEEP = 20000/, 'once every twenty seconds, one window at a time');
+like($emerge, qr/JAWNOS_EMERGE_PREVIEW_REFRESH = 300000/,
+	'a still window is only re-pictured after a fallback age');
+like($emerge, qr/if \(preview && !changed && \(now - at\) < JAWNOS_EMERGE_PREVIEW_REFRESH\) \{ continue; \}/,
+	'unless its DOM changed since the picture was taken');
 like($emerge, qr/requestIdleCallback\(jawnosEmergePreviewSweep, \{ timeout: 4000 \}\)/,
 	'as idle work, so it never competes with a press');
 like($emerge, qr/document\.body\.getAttributeNames/, 'the body\'s live state attributes ride the preview');

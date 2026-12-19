@@ -1841,6 +1841,7 @@ function jawnosEmergePreviewCapture(win) {
 		jawnosWindowsRosterForget(app);
 		return false;
 	}
+	jawnosEmergePreviewWatch(win);
 	var node = null;
 	try { node = win.cloneNode(true); } catch (e) { node = null; }
 	if (!node) { return false; }
@@ -1863,6 +1864,7 @@ function jawnosEmergePreviewCapture(win) {
 	var theme = jawnosEmergeThemeNow();
 	var header = jawnosEmergePreviewHeaderHtml(node);
 	jawnosEmergePreviewKeep(app, node, html, theme, at, header);
+	jawnosEmergePreviewClean(win);
 	// the live window has just said what the app looks like now; a stale mark
 	// from a header that raced its append has nothing left to ask for
 	if (typeof jawnosWindowsPrefetchStale != 'undefined' && jawnosWindowsPrefetchStale) { delete jawnosWindowsPrefetchStale[app]; }
@@ -2169,8 +2171,69 @@ function jawnosEmergePreviewBuild(origin, host) {
 // a rearranged list. Closing the window is the moment that matters most: that is
 // the view the person last saw, so closeWindow takes the copy before the
 // farewell starts. One open window is also refreshed per idle sweep, for the
-// windows that go away some other way (a reload, the server's own close).
+// windows that go away some other way (a reload, the server's own close), but
+// only when its picture is older than the fallback age or its DOM changed since
+// it was taken: a paused Music window is the same picture every sweep, and
+// re-cloning and saving it every twenty seconds is a burst of work for nothing.
 var JAWNOS_EMERGE_PREVIEW_SWEEP = 20000;
+var JAWNOS_EMERGE_PREVIEW_REFRESH = 300000;
+
+var jawnosEmergePreviewDirty = (typeof WeakSet == 'function') ? new WeakSet() : null;
+var jawnosEmergePreviewWatched = (typeof WeakMap == 'function') ? new WeakMap() : null;
+
+// Watch an open window so a real change marks it for the next sweep. The watch
+// costs nothing per frame; the clone and the store write only happen when the
+// sweep finds the mark, the picture is old, or a close captures directly. A
+// script rewriting an attribute to the value it already has, or refreshing a
+// hidden data blob, is not a change to the picture.
+function jawnosEmergePreviewWatch(win) {
+	if (!win || typeof win != 'object') { return false; }
+	if (!jawnosEmergePreviewDirty || !jawnosEmergePreviewWatched) { return false; }
+	if (jawnosEmergePreviewWatched.has(win)) { return false; }
+	if (typeof MutationObserver != 'function') { return false; }
+	var touched = function (records) {
+		for (var i = 0; i < records.length; i++) {
+			var r = records[i];
+			if (!r) { continue; }
+			if (r.type == 'attributes') {
+				if (r.oldValue !== undefined && r.oldValue !== null && r.target && r.target.getAttribute
+					&& r.target.getAttribute(r.attributeName) === r.oldValue) { continue; }
+				jawnosEmergePreviewDirty.add(win);
+				return;
+			}
+			if (r.type == 'characterData') {
+				if (r.oldValue !== undefined && r.oldValue !== null && r.target
+					&& typeof r.target.data == 'string' && r.target.data === r.oldValue) { continue; }
+			}
+			var target = r.target || null;
+			var el = (target && target.nodeType === 1) ? target
+				: (target && target.parentElement) ? target.parentElement
+				: (target && target.parentNode) || null;
+			if (el && typeof el.getClientRects == 'function' && !el.getClientRects().length) { continue; }
+			jawnosEmergePreviewDirty.add(win);
+			return;
+		}
+	};
+	var observer = null;
+	try {
+		observer = new MutationObserver(touched);
+		observer.observe(win, {
+			childList: true, subtree: true,
+			characterData: true, characterDataOldValue: true,
+			attributes: true, attributeOldValue: true
+		});
+	}
+	catch (e) { return false; }
+	jawnosEmergePreviewWatched.set(win, observer);
+	return true;
+}
+
+function jawnosEmergePreviewClean(win) {
+	if (!win || !jawnosEmergePreviewDirty) { return; }
+	var observer = jawnosEmergePreviewWatched ? jawnosEmergePreviewWatched.get(win) : null;
+	if (observer && observer.takeRecords) { try { observer.takeRecords(); } catch (e) {} }
+	jawnosEmergePreviewDirty.delete(win);
+}
 
 function jawnosEmergePreviewSweep() {
 	if (typeof jawnosWindowsIndexOn == 'function' && !jawnosWindowsIndexOn()) { return false; }
@@ -2179,6 +2242,7 @@ function jawnosEmergePreviewSweep() {
 	var winds = document.querySelectorAll('.wind');
 	if (!winds || !winds.length) { return false; }
 	// the oldest picture first, so every open app is reached in turn
+	var now = Date.now();
 	var pick = null;
 	var oldest = 0;
 	for (var i = 0; i < winds.length; i++) {
@@ -2188,7 +2252,11 @@ function jawnosEmergePreviewSweep() {
 		if (!app) { continue; }
 		if (typeof jawnosWindowsPublicNow == 'function' && !jawnosWindowsPublicNow(win, { allow_private_place: true })) { continue; }
 		if (win.getClientRects && !win.getClientRects().length) { continue; }
-		var at = jawnosEmergePreviews[app] ? (jawnosEmergePreviews[app].at || 0) : 0;
+		jawnosEmergePreviewWatch(win);
+		var preview = jawnosEmergePreviews[app];
+		var at = preview ? (preview.at || 0) : 0;
+		var changed = !jawnosEmergePreviewDirty || jawnosEmergePreviewDirty.has(win);
+		if (preview && !changed && (now - at) < JAWNOS_EMERGE_PREVIEW_REFRESH) { continue; }
 		if (!pick || at < oldest) { pick = win; oldest = at; }
 	}
 	return pick ? jawnosEmergePreviewCapture(pick) : false;
