@@ -717,8 +717,7 @@ been exercised. Before this is called done, in the real JawnOS WebUI:
   snapshot through the new `webuiDiag` console command; the page-side collector
   (`public/js/universal/09_webui_diag.js`) posts it to `POST /manager/webui_diag`
   (marked `X-Requested-With: XMLHttpRequest` for the CSRF guard, answer files under `~/.president/webui_diag`) and the agent
-  polls it. The snapshot covers frame pacing over `seconds` plus a rolling
-  3-minute history, every `<video>` (play state, buffer ahead, total/dropped/
+  polls it. The snapshot covers frame pacing over `seconds`, every `<video>` (play state, buffer ahead, total/dropped/
   corrupted frames, media advance vs wall time, drift, stall events), a
   console ring, resource timing, JS heap and the real browser profile's
   localStorage/sessionStorage/IndexedDB/Service Workers/Cache Storage/cookies.

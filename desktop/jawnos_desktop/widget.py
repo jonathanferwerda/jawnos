@@ -425,6 +425,19 @@ def face_cache_path(character=""):
                         "voice-widget-face-%s.svg" % face_slug(character))
 
 
+def layout_content(layout):
+    """The layout facts the widget draws, without the report's own `at` clock.
+
+    A heartbeat that only bumps `at` must not wake the widget or move it, so
+    both the manager's write guard and the inotify handler compare this.
+    """
+    if not isinstance(layout, dict):
+        return None
+    content = dict(layout)
+    content.pop("at", None)
+    return content
+
+
 def read_text(path):
     try:
         with open(path, "r", encoding="utf-8") as fh:
@@ -4935,6 +4948,8 @@ class FloatingJawn:
         if not isinstance(layout, dict):
             return
         with self.layout_lock:
+            if layout_content(self.layout) == layout_content(layout):
+                return
             self.layout = layout
             self.layout_at = time.time()
         GLib.idle_add(self._apply_status,

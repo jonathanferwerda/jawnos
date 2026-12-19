@@ -216,6 +216,18 @@ sub voice_widget_layout_save {
 	my ($data) = @_;
 	return 0 unless ref $data eq 'HASH';
 	my $path = voice_widget_layout_path();
+	# An unchanged layout is not rewritten: the native widget watches this file
+	# with inotify, so a heartbeat that only bumps the report clock would wake
+	# it for nothing. Compare everything the widget draws except that top-level
+	# `at` clock; a spot's own `at` is a real position stamp and stays in.
+	my $prev = voice_widget_layout_read();
+	if (ref $prev eq 'HASH' && keys %$prev) {
+		my $canon = JSON::PP->new->utf8->canonical;
+		my %old = %$prev; delete $old{'at'};
+		my %new = %$data; delete $new{'at'};
+		my ($a, $b) = eval { ($canon->encode(\%old), $canon->encode(\%new)) };
+		return 1 if defined $a && defined $b && $a eq $b;
+	}
 	eval { make_path(dirname($path)); 1 } or return 0;
 	my $text = eval { JSON::PP::encode_json($data) };
 	return 0 unless defined $text;

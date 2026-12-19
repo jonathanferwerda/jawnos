@@ -6171,6 +6171,7 @@ function thejawnVoiceLayoutPayload() {
 	};
 }
 
+var THEJAWN_VOICE_LAYOUT_BEAT_MS = 30000;
 var thejawnVoiceLayoutLast = "";
 var thejawnVoiceLayoutPostedAt = 0;
 
@@ -6218,15 +6219,16 @@ function thejawnVoiceLayoutReport() {
 		try { window.JawnOverlay.layout(key); } catch (e) { }
 	}
 	/* The windows only move sometimes; a still desk needs a heartbeat, not a
-	   write every second. A change posts at once, an unchanged desk every 5s. */
-	if (changed || now - thejawnVoiceLayoutPostedAt >= 5000) {
+	   write every second. A change posts at once; the unchanged heartbeat is
+	   slow (30s) so a still page neither scans its DOM nor rewrites the file
+	   the widget watches. Status, size and character changes arrive through
+	   the observer below. */
+	if (changed || now - thejawnVoiceLayoutPostedAt >= THEJAWN_VOICE_LAYOUT_BEAT_MS) {
 		thejawnVoiceLayoutLast = signature;
 		thejawnVoiceLayoutPostedAt = now;
 		$.post('/manager/sound/wake/layout', { layout: key }, null, 'json');
 	}
-	var status = String(el.attr('data-status') || 'active');
-	var delay = status === 'idle' ? 6000 : (status === 'calm' ? 4000 : 3000);
-	thejawnVoiceLayoutTimer = setTimeout(thejawnVoiceLayoutReport, delay);
+	thejawnVoiceLayoutTimer = setTimeout(thejawnVoiceLayoutReport, THEJAWN_VOICE_LAYOUT_BEAT_MS);
 }
 
 /* The window-move broadcaster. Every listener that knows a window moved
@@ -6235,7 +6237,7 @@ function thejawnVoiceLayoutReport() {
    goes out on the next frame - requestAnimationFrame coalesces a burst of
    moves into one report without the old 150ms settle delay. The native
    overlays act on that same frame: Android through its bridge, the desktop
-   widget through the layout file it already watches. The 3s heartbeat in
+   widget through the layout file it already watches. The 30s heartbeat in
    thejawnVoiceLayoutReport stays only as a stale-desk fallback. */
 var thejawnVoiceLayoutFrame = null;
 var thejawnVoiceLayoutListeners = [];
@@ -6273,7 +6275,28 @@ function thejawnVoiceLayoutPoke() {
    all. Poke on both: pointermove only while a button is held, so an idle
    pointer costs nothing, and a MutationObserver over the desk for scripted
    moves. The frame coalescing above keeps either source to one report per
-   frame, and an unchanged desk never re-posts. */
+   frame, and an unchanged desk posts only the slow heartbeat.
+
+   The clock, the sync dot and the second-by-second duration readouts rewrite
+   their text or class while the desk is still; they are not window moves, so
+   their records are dropped before the broadcast. Without that, the 1 Hz
+   clock woke the full report every second (measured on the laptop,
+   2026-12-19). */
+var thejawnVoiceLayoutQuietSelector = '#taskbar_clock, #yellow_dot, .dot_info, .sync_ring, .sync_mark, .since, .time';
+function thejawnVoiceLayoutQuiet(node) {
+	try {
+		var el = (node && node.nodeType === 1) ? node : (node && node.parentElement);
+		if (!el || !el.closest) { return false; }
+		return !!el.closest(thejawnVoiceLayoutQuietSelector);
+	} catch (e) { return false; }
+}
+function thejawnVoiceLayoutRelevant(records) {
+	var list = records || [];
+	for (var i = 0; i < list.length; i++) {
+		if (list[i] && !thejawnVoiceLayoutQuiet(list[i].target)) { return true; }
+	}
+	return false;
+}
 if (typeof document !== 'undefined' && document.addEventListener) {
 	document.addEventListener('pointerdown', thejawnCompanionNoteOrigin, true);
 	document.addEventListener('pointermove', thejawnCompanionNoteOrigin, true);
@@ -6284,17 +6307,22 @@ if (typeof document !== 'undefined' && document.addEventListener) {
 }
 if (typeof MutationObserver !== 'undefined' && typeof document !== 'undefined'
 		&& document.documentElement) {
-	new MutationObserver(function () { thejawnVoiceLayoutBroadcast(); })
+	new MutationObserver(function (records) {
+		if (thejawnVoiceLayoutRelevant(records)) { thejawnVoiceLayoutBroadcast(); }
+	})
 		.observe(document.documentElement, {
 			childList: true, subtree: true,
-			attributes: true, attributeFilter: ['style', 'class', 'hidden']
+			attributes: true,
+			attributeFilter: ['style', 'class', 'hidden', 'data-status', 'data-size',
+				'data-character-choice', 'data-face-choice', 'data-frame-inset',
+				'data-companion-on', 'data-voice-surface', 'data-voice-native', 'data-voice-overlay']
 		});
 }
 
 /* The app in front can change without a drag: a dock click, a hash route, the
    Guide opening over the page. The report already names the front window, so
    watch the moments the page knows it moved and report the new front at once -
-   the character follows the app, not the 5s heartbeat. */
+   the character follows the app, not the 30s heartbeat. */
 var thejawnVoiceLayoutFrontSeen = '';
 function thejawnVoiceLayoutFrontWatch() {
 	var el = thejawnCompanionEl();

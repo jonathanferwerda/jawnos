@@ -96,6 +96,26 @@ is_deeply(JawnOS::Domain::Voice::voice_companion_spot_read(),
 	  surface => 'adaptive', manual => 0 },
 	'an avoidance step is stored as automatic');
 
+# An unchanged layout is not rewritten: the widget watches the file with
+# inotify, so a heartbeat that only bumps the report clock must not wake it.
+my $layout_path = JawnOS::Domain::Voice::voice_widget_layout_path();
+ok(JawnOS::Domain::Voice::voice_widget_layout_save({
+	at => 1000, status => 'calm', controls => [], spots => { at => 5 },
+}), 'the page layout saves');
+utime(1000000000, 1000000000, $layout_path) or die "utime: $!";
+ok(JawnOS::Domain::Voice::voice_widget_layout_save({
+	at => 2000, status => 'calm', controls => [], spots => { at => 5 },
+}), 'an unchanged layout reports saved');
+is((stat($layout_path))[9], 1000000000,
+	'an unchanged layout is not rewritten (the widget watches the file)');
+ok(JawnOS::Domain::Voice::voice_widget_layout_save({
+	at => 2000, status => 'calm', controls => [], spots => { at => 6 },
+}), 'a new page spot stamp saves');
+isnt((stat($layout_path))[9], 1000000000,
+	'a changed nested stamp is rewritten for the widget');
+is(JawnOS::Domain::Voice::voice_widget_layout_read()->{spots}{at}, 6,
+	'and the new spot stamp is kept');
+
 # The control path talks to the desktop's own CLI. A fake records the two
 # words instead of starting a listener or a service on the test box.
 my $cli_log = "$tmp/cli.log";
@@ -274,6 +294,9 @@ like($widget, qr{PointerListener}, 'and starts the global pointer listener when 
 like($widget, qr{step=GAZE}, 'the listener speaks the units of the gaze cells the face renders');
 like($widget, qr{character = str\(layout\.get\("character"\) or ""\)}, 'the pushed character is the only authority for the face');
 like($widget, qr{def _apply_layout_character}, 'the page pushes the character it already chose');
+like($widget, qr{def layout_content\(}, 'the widget ignores a heartbeat that only bumps the report clock');
+like($widget, qr{if layout_content\(self\.layout\) == layout_content\(layout\):},
+	'so an unchanged layout file does not wake the face');
 like($widget, qr{def face_slug}, 'each character keeps its own cached face');
 my $pointer = do { open my $fh, '<', "$root/desktop/jawnos_desktop/pointer.py" or die $!; local $/; <$fh> };
 like($pointer, qr{class PointerListener}, 'an X11 record listener delivers pointer motion as an event');
@@ -324,6 +347,7 @@ like($companion, qr{at: Number\(full\.at\)}, 'the layout report carries the page
 like($companion, qr{at: Date\.now\(\)}, 'a page drop is stamped to order against the overlay report');
 like($domain, qr{sub voice_widget_running}, 'the manager can tell the widget is running');
 like($domain, qr{sub voice_widget_layout_save}, 'the manager keeps the reported page layout');
+like($domain, qr/canonical/, 'and skips rewriting an unchanged layout so the widget stays asleep');
 like($domain, qr{widget_running =>}, 'the wake reading says whether the widget owns the desk');
 like($companion, qr{widget_running}, 'the page watches the native widget through the wake reading');
 like($companion, qr{thejawnVoiceNativeWatch}, 'the page takes its companion back when the widget quits');

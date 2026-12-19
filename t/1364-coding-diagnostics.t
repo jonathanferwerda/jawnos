@@ -831,13 +831,12 @@ subtest 'the live page path is wired: route, CSRF marker, router and collector' 
 	like($js, qr/serviceWorker\.getRegistrations/, 'and Service Worker registrations');
 	like($js, qr!/manager/webui_diag!, 'and posts to the answer route');
 	like($js, qr/'X-Requested-With':\s*'XMLHttpRequest'/, 'as an XHR-marked same-origin request that passes the CSRF guard');
-	# A permanent frame callback keeps the whole pipeline turning even when it
-	# counts nothing; on `table` that was ~a tenth of a core with no GPU
-	# compositing (2026-12-16). It must stop when the page is left alone.
-	like($js, qr/MONITOR_IDLE_MS/, 'the frame monitor stops when the page is left alone');
-	like($js, qr/'pointerdown', 'keydown', 'wheel', 'touchstart'/, 'and wakes on real input');
-	unlike($js, qr/^\s*try \{ setInterval\(sampleBucket, 1000\); \} catch \(e\) \{\}/m,
-		'nothing starts the one-second sampler unconditionally');
+	# A frame callback keeps the whole pipeline turning even when it counts
+	# nothing; on `table` that was ~a tenth of a core with no GPU compositing
+	# (2026-12-16). The page runs none of that at idle: pacing is measured only
+	# inside the requested window.
+	unlike($js, qr/MONITOR_IDLE_MS|monitorStart\(\)|sampleBucket\(/, 'no background frame monitor or one-second sampler runs on the page');
+	like($js, qr/function measureWindow\(seconds\)/, 'frame pacing is measured on demand');
 	my $domjs = read_file("$root/public/js/universal/10_webui_dom.js");
 	like($domjs, qr/window\.jawnosWebuiDomReport\s*=/, 'the DOM collector defines jawnosWebuiDomReport');
 	like($domjs, qr/document\.querySelectorAll/, 'and queries the DOM literally');

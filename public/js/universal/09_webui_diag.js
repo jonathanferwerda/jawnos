@@ -7,8 +7,8 @@
  * id, and the agent polls the answer back on the machine that asked.
  *
  * What it reports is measured in this real page, in this real browser profile:
- *   - frame pacing over the requested window and a rolling last-3-minutes
- *     history (fps, max frame gap, janky/long frames, long tasks);
+ *   - frame pacing over the requested window (fps, max frame gap, janky/long
+ *     frames, long tasks);
  *   - every <video>: play state, size, playback rate, buffer ahead, total /
  *     dropped / corrupted frame counters and, for the window, media advance vs
  *     wall time, drift, dropped-frame delta and stall events;
@@ -18,26 +18,21 @@
  *     registrations, Cache Storage names, cookie names and storage estimate;
  *   - resource timing (slowest/recent entries) and JS heap memory.
  *
- * It never throws into the page: every collector is wrapped. The frame monitor
- * is not permanent: a requestAnimationFrame callback keeps the whole frame
- * pipeline turning even when it does nothing, which measured about a tenth of
- * a core on `table` with no GPU compositing (2026-12-16). It runs from load and
- * for four minutes after real input, so the rolling history still describes
- * the session a person just had; a page left on the desk is a still picture.
+ * It never throws into the page: every collector is wrapped. Frame pacing is
+ * measured only inside the requested window (measureWindow): a background
+ * requestAnimationFrame callback keeps the whole frame pipeline turning even
+ * when it does nothing, which measured about a tenth of a core on `table` with
+ * no GPU compositing (2026-12-16). Nothing here runs a frame callback at idle,
+ * so a page left on the desk is a still picture.
  */
 (function () {
 	if (window.jawnosWebuiDiagLoaded) { return; }
 	window.jawnosWebuiDiagLoaded = true;
-	var HIST_MAX = 180;
 	var LOG_MAX = 80;
 	var history = [];
 	var consoleRing = [];
 	var longTasks = { count: 0, totalMs: 0, maxMs: 0 };
 	var videoStates = (typeof WeakMap === 'function') ? new WeakMap() : null;
-	var state = {
-		lastFrame: 0, frames: 0, janky: 0, long: 0,
-		windowMaxGap: 0, sampleAt: 0, prevFrames: 0, prevJanky: 0, prevLong: 0
-	};
 	window.__jawnosWebuiDiag = { history: history, console: consoleRing, longTasks: longTasks };
 
 	// ---- live scheduler accounting ------------------------------------------
@@ -172,61 +167,6 @@
 		}
 	} catch (e) { /* longtask not supported */ }
 
-	// ---- frame monitor -------------------------------------------------------
-	// Only while the page has a reason to be looked at: from load, and again for
-	// four minutes after real input. The on-demand window (measureWindow) never
-	// depends on this, so a diagnostic is never blind.
-	var MONITOR_IDLE_MS = 240000;
-	var monitorOn = false, monitorFrame = null, monitorBucket = null, monitorIdle = null;
-	function frameTick(ts) {
-		if (!monitorOn) { return; }
-		if (state.lastFrame) {
-			var gap = ts - state.lastFrame;
-			if (gap > 0 && gap < 5000) {
-				state.frames++;
-				if (gap > 50) { state.janky++; }
-				if (gap > 100) { state.long++; }
-				if (gap > state.windowMaxGap) { state.windowMaxGap = gap; }
-			}
-		}
-		state.lastFrame = ts;
-		if (nativeRaf) {
-			monitorFrame = nativeRaf(frameTick);
-		}
-	}
-	function monitorStop() {
-		monitorOn = false;
-		if (monitorFrame != null && nativeCancelRaf) { try { nativeCancelRaf(monitorFrame); } catch (e) {} }
-		if (monitorBucket != null && nativeClearInterval) { try { nativeClearInterval(monitorBucket); } catch (e) {} }
-		if (monitorIdle != null && nativeClearTimeout) { try { nativeClearTimeout(monitorIdle); } catch (e) {} }
-		monitorFrame = null; monitorBucket = null; monitorIdle = null;
-		state.lastFrame = 0;
-	}
-	function monitorStart() {
-		if (monitorIdle != null && nativeClearTimeout) { try { nativeClearTimeout(monitorIdle); } catch (e) {} }
-		if (nativeSetTimeout) { monitorIdle = nativeSetTimeout(monitorStop, MONITOR_IDLE_MS); }
-		if (monitorOn) { return; }
-		monitorOn = true;
-		state.lastFrame = 0;
-		// Drop buckets from before the quiet spell: the history stays a rolling
-		// last-three-minutes, not a museum of the morning.
-		var cutoff = Date.now() / 1000 - HIST_MAX;
-		while (history.length && Number(history[0].t) < cutoff) { history.shift(); }
-		if (nativeRaf) {
-			monitorFrame = nativeRaf(frameTick);
-		}
-		try { if (nativeSetInterval) { monitorBucket = nativeSetInterval(sampleBucket, 1000); } } catch (e) {}
-	}
-	['pointerdown', 'keydown', 'wheel', 'touchstart'].forEach(function (ev) {
-		try { document.addEventListener(ev, monitorStart, { passive: true, capture: true }); } catch (e) {}
-	});
-	try {
-		document.addEventListener('visibilitychange', function () {
-			if (document.hidden) { monitorStop(); } else { monitorStart(); }
-		});
-	} catch (e) { /* no document */ }
-	monitorStart();
-
 	// ---- videos --------------------------------------------------------------
 	function allVideos() {
 		try { return Array.prototype.slice.call(document.querySelectorAll('video')); }
@@ -280,67 +220,6 @@
 			stalls: st ? st.stalls : 0
 		};
 	}
-
-	// ---- rolling one-second history -----------------------------------------
-	function sampleBucket() {
-		try {
-			var now = Date.now();
-			if (document.hidden) {
-				history.push({ t: Math.round(now / 1000), hidden: true });
-				if (history.length > HIST_MAX) { history.shift(); }
-				state.sampleAt = 0; state.prevFrames = 0; state.prevJanky = 0; state.prevLong = 0;
-				state.windowMaxGap = 0; state.lastFrame = 0;
-				return;
-			}
-			if (!state.sampleAt) {
-				state.sampleAt = now;
-				state.prevFrames = state.frames; state.prevJanky = state.janky;
-				state.prevLong = state.long; state.windowMaxGap = 0;
-				return;
-			}
-			var dt = (now - state.sampleAt) / 1000;
-			if (dt <= 0) { return; }
-			var frames = state.frames - state.prevFrames;
-			var janky = state.janky - state.prevJanky;
-			var long = state.long - state.prevLong;
-			var bucket = {
-				t: Math.round(now / 1000),
-				fps: Math.round((frames / dt) * 10) / 10,
-				maxGapMs: Math.round(state.windowMaxGap),
-				jankyFrames: janky, longFrames: long
-			};
-			var vids = allVideos();
-			var video = vids.length ? vids[0] : null;
-			if (video) {
-				var snap = videoSnap(video);
-				var st = videoState(video);
-				if (st.prev) {
-					var wall = (now - st.prev.t) / 1000;
-					bucket.video = {
-						playing: !snap.paused && !snap.ended,
-						readyState: snap.readyState, bufferAhead: snap.bufferedAhead,
-						wallSeconds: Math.round(wall * 100) / 100,
-						mediaAdvance: Math.round((snap.currentTime - st.prev.currentTime) * 100) / 100,
-						driftSeconds: Math.round(((snap.currentTime - st.prev.currentTime) - wall * snap.playbackRate) * 100) / 100,
-						droppedDelta: (snap.droppedFrames != null && st.prev.droppedFrames != null) ? snap.droppedFrames - st.prev.droppedFrames : null,
-						totalDelta: (snap.totalFrames != null && st.prev.totalFrames != null) ? snap.totalFrames - st.prev.totalFrames : null,
-						stallsDelta: snap.stalls - st.prev.stalls
-					};
-				}
-				st.prev = {
-					t: now, currentTime: snap.currentTime, droppedFrames: snap.droppedFrames,
-					totalFrames: snap.totalFrames, stalls: snap.stalls
-				};
-			}
-			history.push(bucket);
-			if (history.length > HIST_MAX) { history.shift(); }
-			state.sampleAt = now;
-			state.prevFrames = state.frames; state.prevJanky = state.janky; state.prevLong = state.long;
-			state.windowMaxGap = 0;
-		} catch (e) { /* monitor must never throw */ }
-	}
-	// The one-second sampler is started and stopped with the frame monitor
-	// (monitorStart/monitorStop); nothing here starts it unconditionally.
 
 	// ---- window measurement (fresh rAF sample over the requested seconds) ----
 	function measureWindow(seconds) {

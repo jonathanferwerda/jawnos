@@ -206,6 +206,11 @@ like($companion_widget, qr/elif self\.status == "calm":\s*\n\s+every, pause = 6,
 like($companion, qr/field !== 'at'/, 'the layout key ignores the report clock');
 like($companion, qr/var changed = signature !== thejawnVoiceLayoutLast;/,
 	'so an unchanged desk posts on the heartbeat, not on every pass');
+like($companion, qr/var THEJAWN_VOICE_LAYOUT_BEAT_MS = 30000;/, 'the unchanged layout heartbeat is slow');
+like($companion, qr/function thejawnVoiceLayoutQuiet\(/, 'the layout observer drops the clock and sync dot churn');
+like($companion, qr/thejawnVoiceLayoutQuietSelector = '#taskbar_clock, #yellow_dot/, 'the quiet list names the clock and the sync dot');
+like($companion, qr/if \(thejawnVoiceLayoutRelevant\(records\)\)/, 'an irrelevant mutation does not broadcast a report');
+like($companion, qr/'data-status', 'data-size'/, 'status and size changes are watched directly');
 like($companion, qr/querySelectorAll\('\.wind, \.assistant_view'\)/, 'the avoidance reads the shell windows and the Guide');
 like($companion, qr/^function thejawnCompanionAreasStored\s*\(/m, 'the stored usual spots are parsed');
 like($companion, qr/^function thejawnCompanionRememberArea\s*\(/m, 'a drop joins the three usual spots');
@@ -862,6 +867,15 @@ sandbox.$ = function (sel) {
 sandbox.assistantOpen = function () { toggledOpen++; return { length: 1 }; };
 sandbox.thejawnCompanionToggle();
 check(toggledClosed === 1 && toggledOpen === 1, 'a fling with no Guide opens it');
+
+/* the layout observer ignores clock/sync churn but a moving window reports */
+var quietEl = { nodeType: 1, closest: function (sel) { return sel === sandbox.thejawnVoiceLayoutQuietSelector; } };
+var movingEl = { nodeType: 1, closest: function () { return null; } };
+check(sandbox.thejawnVoiceLayoutQuiet(quietEl) === true, 'the clock and sync dot are quiet');
+check(sandbox.thejawnVoiceLayoutQuiet(movingEl) === false, 'a moving window is not quiet');
+check(sandbox.thejawnVoiceLayoutRelevant([ { target: quietEl } ]) === false, 'a quiet record does not broadcast');
+check(sandbox.thejawnVoiceLayoutRelevant([ { target: quietEl }, { target: movingEl } ]) === true, 'one real move broadcasts');
+check(sandbox.thejawnVoiceLayoutRelevant([]) === false, 'no records do nothing');
 
 if (bad.length) {
 	console.log(bad.join('\n'));

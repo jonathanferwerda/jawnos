@@ -10,6 +10,10 @@ Two engines, both hosted by this entry point (see
     ./jawnos-desktop --engine webkit  # WebKitGTK (GTK shell; RTC is probed)
     ./jawnos-desktop --power-saver    # let Chromium throttle a hidden view
 
+The battery takes the power-saver path by default: a laptop that is discharging
+omits the no-throttle switches, and `JAWNOS_DESKTOP_POWER=0` keeps the hidden
+view live on battery too.
+
 Precedence: the ``--engine`` flag, then ``JAWNOS_DESKTOP_ENGINE``, then the
 ``engine`` setting both control panels save, then auto. Ladybird is refused
 by name for now: it cannot be embedded yet (see engine.py).
@@ -30,9 +34,11 @@ ENGINES = ("auto", "qt", "webkit")
 # and sockets running while another window is in front. A user's own value wins.
 #
 # --power-saver (or JAWNOS_DESKTOP_POWER=1) opts out of these switches so a
-# hidden view may be throttled. The Manager page already wakes its own sockets
-# on visibilitychange (public/js/manager/websocket.js), so the default stays
-# live and the opt-in spends less of the battery.
+# hidden view may be throttled. A laptop on battery takes that path by default
+# (see _on_battery); JAWNOS_DESKTOP_POWER=0 forces the live path on battery too.
+# The Manager page already wakes its own sockets on visibilitychange
+# (public/js/manager/websocket.js), so the live path is kept for a mains
+# desktop and the battery spends less of its charge.
 _CHROMIUM_FLAGS = (
     "--disable-background-timer-throttling "
     "--disable-backgrounding-occluded-windows "
@@ -62,14 +68,43 @@ def _saved_engine():
         return ""
 
 
+def _on_battery(root="/sys/class/power_supply"):
+    """True when a battery under `root` is discharging (the laptop is off mains)."""
+    try:
+        import glob
+        for base in glob.glob(os.path.join(root, "*")):
+            try:
+                with open(os.path.join(base, "type"), encoding="ascii") as fh:
+                    if fh.read().strip().lower() != "battery":
+                        continue
+                with open(os.path.join(base, "status"), encoding="ascii") as fh:
+                    if fh.read().strip().lower() == "discharging":
+                        return True
+            except OSError:
+                continue
+    except Exception:
+        return False
+    return False
+
+
 def _power_saver(argv):
-    """Whether this run lets Chromium throttle, and argv with the flag removed."""
-    enabled = (os.environ.get("JAWNOS_DESKTOP_POWER") or "").strip().lower() in (
-        "1", "true", "yes", "on")
+    """Whether this run lets Chromium throttle, and argv with the flag removed.
+
+    An explicit flag or environment value wins; otherwise a laptop on battery
+    opts in so a hidden view does not spend the battery like a mains desktop.
+    """
+    raw = (os.environ.get("JAWNOS_DESKTOP_POWER") or "").strip().lower()
+    enabled = None
+    if raw in ("1", "true", "yes", "on"):
+        enabled = True
+    elif raw in ("0", "false", "no", "off"):
+        enabled = False
     args = list(argv)
     if "--power-saver" in args:
         args.remove("--power-saver")
         enabled = True
+    if enabled is None:
+        enabled = _on_battery()
     return enabled, args
 
 

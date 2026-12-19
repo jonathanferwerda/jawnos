@@ -270,6 +270,8 @@ subtest 'the script and the page snapshot carry the contract' => sub {
 	like($js, qr/domNodes: domNodeCount\(\)/, 'and the DOM node count');
 	like($js, qr/intervalRuns: timersAfter\.intervalRuns - timersBefore\.intervalRuns/, 'and the callbacks run in the window');
 	unlike($js, qr/monitorBucket = setInterval\(/, 'the diagnostic uses the native scheduler for its own timers');
+	unlike($js, qr/monitorStart\(\)|sampleBucket\(/, 'and runs no background frame monitor between requests');
+	like($js, qr/function measureWindow\(seconds\)/, 'frame pacing is measured for the requested window');
 };
 
 subtest 'the page script parses with node when installed' => sub {

@@ -26,8 +26,8 @@ Read this when a change is visible in the WebUI.
   and the Vision role describes the picture. The probe is a fresh headless profile: its browser
   storage is what the page creates in that run, not the running desktop app's existing profile.
   For the **actual open page's** state, `webui` mode `live` sends the `webuiDiag` console command
-  to connected pages; `public/js/universal/09_webui_diag.js` samples frame pacing (window + rolling
-  3-minute history), every `<video>` (dropped/corrupted frames, buffer ahead, stalls, drift),
+  to connected pages; `public/js/universal/09_webui_diag.js` samples frame pacing over the
+  requested window (no background frame monitor), every `<video>` (dropped/corrupted frames, buffer ahead, stalls, drift),
   console ring, resources, JS heap and the real profile's storage/IndexedDB/Service Workers, then
   POSTs to `/manager/webui_diag` (marked `X-Requested-With: XMLHttpRequest` for the CSRF guard; answer files in `~/.president/webui_diag`). Use it
   for playback jitter on a machine (local or `"host"`): it separates video decoder/network stalls

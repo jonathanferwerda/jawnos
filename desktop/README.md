@@ -634,16 +634,18 @@ cannot exist. Measure any machine before choosing:
     ./desktop/jawnos-qt --probe       # WebRTC, media and bridge support
     ./jawnos-desktop --engine webkit --probe   # the same facts for WebKitGTK
 
-By default the shell keeps a hidden or occluded window fully live: it sets
+On mains the shell keeps a hidden or occluded window fully live: it sets
 `--disable-background-timer-throttling`, `--disable-backgrounding-occluded-windows`,
 `--disable-renderer-backgrounding` and
 `--disable-features=IntensiveWakeUpThrottling,CalculateNativeWinOcclusion`, so the
 Manager's socket beats and revision handling keep running while another window is
 in front. That is intentional - a backlog used to fire all at once on return.
-`--power-saver` (or `JAWNOS_DESKTOP_POWER=1`) omits those switches and lets
-Chromium throttle the hidden view, spending less of the battery; the page's own
-visibility handling (`public/js/manager/websocket.js`) rebuilds the socket and
-re-syncs when the window comes back. The default is unchanged.
+On battery (or with `--power-saver` / `JAWNOS_DESKTOP_POWER=1`) it omits those
+switches and lets Chromium throttle the hidden view, spending less of the
+battery; the page's own visibility handling (`public/js/manager/websocket.js`)
+rebuilds the socket and re-syncs when the window comes back. A battery is
+detected as any `/sys/class/power_supply/*` with type `Battery` and status
+`Discharging`; `JAWNOS_DESKTOP_POWER=0` keeps the live path on battery too.
 
 A renderer is a separate Chromium process: under memory pressure earlyoom can
 `SIGTERM` it, and Blink can trap it with `int3` (SIGTRAP). The window and the
