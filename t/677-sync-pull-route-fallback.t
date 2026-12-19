@@ -36,6 +36,7 @@ sub new { my ($class, %arg) = @_; return bless { %arg }, $class }
 sub result {
 	my ($self) = @_;
 	die "connect timed out\n" if $self->{'die'};
+	die "SSL connect attempt failed error:0A000086:SSL routines::certificate verify failed at Part08.pm line 1182.\n" if $self->{'cert_fail'};
 	return undef if $self->{'no_answer'};
 	return FakeRes->new(%{ $self->{'res'} || {} });
 }
@@ -51,6 +52,11 @@ sub get {
 	push @{ $self->{'urls'} }, $url;
 	my $answer = shift @{ $self->{'plan'} };
 	return FakeTx->new(%{ $answer || { no_answer => 1 } });
+}
+sub insecure {
+	my ($self, $value) = @_;
+	$self->{'insecure'} = $value if defined $value;
+	return $self;
 }
 
 package FakeSync;
@@ -95,11 +101,12 @@ sub run_fetch {
 			push @notes, $_[1]->{'note'} if ref $_[1] eq 'HASH' && defined $_[1]->{'note'};
 			return 1;
 		};
+		local *subs::log_writer = sub { return $_[0] };
 		my ($res, $route, $failure) = Manager::sync_peer_fetch($remote, '/manager/sync_rows?table=appointments');
 		return {
 			res => $res, route => $route, failure => $failure,
 			urls => $ua->{'urls'}, remembered => \@remembered, notes => \@notes,
-			hop_calls => \@hop_calls, remote => $remote,
+			hop_calls => \@hop_calls, remote => $remote, insecure => $ua->{'insecure'},
 		};
 	}
 }
@@ -118,6 +125,17 @@ my $sealed = { res => { content_type => 'application/octet-stream', body => 'sea
 		'the job note names the LAN host, not the dead tailnet');
 	is($got->{'remote'}->{'manager'}, $lan, 'the in-memory manager moves to the route that answered');
 	is($got->{'failure'}, '', 'a route that answered is not a failure');
+}
+
+# ------------------------------ a certificate failure retries on the signed rail
+{
+	my $got = run_fetch(plan => [ { cert_fail => 1 }, $sealed ]);
+	is($got->{'route'}, $tailnet, 'a route whose leaf fails the house CA still answers on the signed rail');
+	is_deeply($got->{'urls'},
+		[ "$tailnet/manager/sync_rows?table=appointments", "$tailnet/manager/sync_rows?table=appointments" ],
+		'the same route is retried once, not skipped');
+	is($got->{'failure'}, '', 'the signed retry is not a failure');
+	ok($got->{'insecure'}, 'the agent falls back to the signed rail after the certificate failure');
 }
 
 # ------------------------------------- direct routes dead, a relay peer answers

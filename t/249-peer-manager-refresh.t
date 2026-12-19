@@ -99,7 +99,27 @@ is($live, 'https://100.64.0.3:45545',
 		'and the peer hostname is a fallback too');
 	ok(scalar(grep { $_ eq 'https://100.64.0.3:45551' } @routes),
 		'and the peer listener (working port + 6) is offered, where the house-CA leaf lives');
+	ok(scalar(grep { $_ eq 'https://192.168.1.123:45551' } @routes),
+		'and the listener is offered on every advertised literal, not only the first');
 });
+
+# A container bridge is the peer's own plumbing, not a route another machine
+# can use: the hub advertised docker0 and br-xxxx, and every walk waited out
+# two dead connects.
+{
+	my $hub = {
+		ip => '100.64.0.2', tailnet_ip => '100.64.0.2', port => 45545,
+		manager => 'https://100.64.0.2:45545',
+		network => '{"docker0":{"ip":"172.17.0.1","port":"45545"},"br-ba05a81028d0":{"ip":"172.18.0.1","port":"45545"},"eth0":{"ip":"10.20.0.20","port":"45545"},"veth1234":{"port":"45545"}}',
+	};
+	my $addrs;
+	&as_machine_at('10.20.0.10', sub { $addrs = subs::peer_literal_addresses($hub) });
+	my @hosts = map { $_->{'host'} } @{$addrs};
+	ok(!grep({ $_ eq '172.17.0.1' || $_ eq '172.18.0.1' } @hosts),
+		'a container bridge address is not offered as a peer route');
+	ok(scalar(grep { $_ eq '10.20.0.20' } @hosts),
+		'while the real interface is still a route');
+}
 
 # A tunnel row's loopback is only the fallback: the tailnet is first class and
 # is kept while the hub still holds its port. Seed the active tunnel row.
@@ -179,6 +199,30 @@ my @writes;
 	ok(!subs::peer_manager_remember({ %{$laptop}, tunnel => 'yes' }, 'https://127.0.0.1:56138'),
 		'a tunnel row is never rewritten to a loopback');
 	is(scalar @writes, 0, 'so the retired tunnel manager cannot heal itself back');
+
+	# The answering route can be the house-CA listener (base + 6). The manager
+	# URL may keep that port, but the row's `port` is the base: writing the
+	# listener port there made peer_port_for add the offset a second time and
+	# sent every later listener probe at a dead port (2026-12-19).
+	@writes = ();
+	ok(subs::peer_manager_remember($laptop, 'https://100.64.0.3:45551'),
+		'the verified listener route is remembered');
+	is($writes[0]->[1]->{'manager'}, 'https://100.64.0.3:45551',
+		'with the listener URL that answered');
+	is($writes[0]->[1]->{'port'}, 45545,
+		'but the row port stays the manager base, not the listener port');
+
+	# A row whose port was already corrupted to the listener port heals from its
+	# advertised network map when a route is remembered.
+	@writes = ();
+	my $corrupt = {
+		%{$laptop}, port => 45551,
+		network => '{"tailscale0":{"ip":"100.64.0.3","port":"45545"},"eth0":{"ip":"192.168.1.123","port":"45545"}}',
+	};
+	ok(subs::peer_manager_remember($corrupt, 'https://100.64.0.3:45551'),
+		'a corrupted row port still accepts the route');
+	is($writes[0]->[1]->{'port'}, 45545,
+		'and the stored port is repaired to the advertised base');
 });
 
 # --- the callers use it ------------------------------------------------------

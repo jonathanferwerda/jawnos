@@ -1021,20 +1021,24 @@ sub remote_relay_routes {
 	# is named by its public host on the working port (hub.example:45545), and a
 	# relay verifying that against the house CA answered "certificate verify
 	# failed" on every pass (the hub, 2026-12-10). The listener's own leaf names
-	# the machine's literal addresses, so dialling the first reachable literal on
-	# that port (the tailnet, which the probe picked above) verifies. A peer with
-	# no listener fails this route harmlessly and the loop moves on, so it is
-	# appended last and only when the row carries a literal address at all.
-	my $listener_host = '';
+	# the machine's literal addresses, so dialling the literal on that port
+	# verifies. One listener route per literal, not just the first: the plan's
+	# first literal can be an address this machine cannot reach (a LAN the row
+	# still lists, a container bridge) while another literal's listener is the
+	# one that answers. A peer with no listener fails these routes harmlessly
+	# and the loop moves on, so they are appended last and only when the row
+	# carries a literal address at all.
+	my (@listener_hosts, %listener_seen);
 	foreach my $route ( @{$plan} ) {
 		next unless ref $route eq 'HASH';
 		my $h = $route->{'host'} // '';
 		next unless $h =~ /^\d{1,3}(?:\.\d{1,3}){3}$/ && $h !~ /^127\./;
-		$listener_host = $h;
-		last;
+		next if $listener_seen{$h}++;
+		push @listener_hosts, $h;
 	}
-	if (length $listener_host) {
-		my $listener = 'https://' . $listener_host . ':' . &peer_port_for($rm);
+	my $listener_port = &peer_port_for($rm);
+	foreach my $listener_host (@listener_hosts) {
+		my $listener = 'https://' . $listener_host . ':' . $listener_port;
 		push @routes, $listener unless $seen{$listener}++;
 	}
 	return @routes;

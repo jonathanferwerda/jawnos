@@ -1174,6 +1174,7 @@ sub sync_peer_fetch {
 	my $inactivity = defined $opts->{'inactivity'} ? $opts->{'inactivity'} : 10;
 	my $request = defined $opts->{'request'} ? $opts->{'request'} : 180;
 	my ($failure, $attempt, $response, $answered, $answered_relay) = ('no route', 0, undef, '', '');
+	my @walk;
 	foreach my $route (@routes) {
 		next unless defined $route && length $route;
 		$attempt++;
@@ -1186,8 +1187,21 @@ sub sync_peer_fetch {
 				->get($route . $path)->result;
 		};
 		$error = $@;
+		# A leaf that fails against the house CA (the public wildcard on the
+		# manager port, or a listener route derived from a stale port) must not
+		# dead-end the row stream: the request is signed by the peer key and the
+		# batch is sealed, so the same route retried on the signed rail is still
+		# authenticated. The manual relay does this (2026-12-10); the sync walk
+		# did not, so one wrong listener port failed every batch with
+		# 'certificate verify failed' although a signed answer was one retry away.
+		if (length $error && $error =~ /certificate verify failed/i) {
+			$remote->{'ua'}->insecure(1);
+			$response = eval { $remote->{'ua'}->get($route . $path)->result };
+			$error = $@;
+		}
 		if (length $error) {
 			$failure = 'transport: ' . ($error =~ s/\s+/ /gr);
+			push @walk, $route . ' -> ' . $failure;
 			next;
 		}
 		if (!$response) {
@@ -1224,6 +1238,10 @@ sub sync_peer_fetch {
 	}
 	unless (length $answered || length $answered_relay) {
 		$failure .= ' (all ' . $attempt . ' routes)' if $attempt > 1;
+		if ($attempt > 1 && @walk) {
+			my $who = substr(($remote->{'signatorial'} || ''), 0, 8) || 'peer';
+			eval { &subs::log_writer('sync route walk ' . $who . ': ' . join(' | ', @walk)) };
+		}
 		return (undef, '', $failure);
 	}
 	# The route that answered is where the peer is now. Remember it *before*

@@ -957,6 +957,11 @@ sub peer_literal_addresses {
 		my $you = ref $rm->{'network'} eq 'HASH' ? $rm->{'network'} : (eval { decode_json $rm->{'network'} } || {});
 		foreach my $nic ( sort keys %{$you} ) {
 			next if $nic eq 'public_address' || ref $you->{$nic} ne 'HASH';
+			# A container bridge or veth is the peer's own plumbing, not an
+			# address another machine can reach: the hub advertised docker0
+			# (172.17.0.1) and br-<id> (172.18.0.1) as routes, so every walk
+			# waited out two dead connects (2026-12-19).
+			next if $nic =~ /^(?:docker\d*|br-[0-9a-z]+|veth[0-9a-z]*|virbr\d*|cni\d*|flannel\.|calico|kube-|podman\d*|lxcbr\d*|lxdbr\d*)$/i;
 			my $entry = $you->{$nic} || {};
 			&$add($entry->{'ip'}, $entry->{'port'} || $default_port, 'advertised ' . $nic);
 		}
@@ -1432,7 +1437,34 @@ sub peer_manager_remember {
 	return 0 if ($rm->{'manager'} || '') eq $manager;
 	my $update = { manager => $manager };
 	my ($port) = $manager =~ m{:([0-9]{1,5})/?$};
-	$update->{'port'} = $port + 0 if defined $port && $port =~ /^[0-9]+$/;
+	if (defined $port && $port =~ /^[0-9]+$/) {
+		# A row stores the manager base port, never the peer listener's (base +
+		# the peer offset). Remembering the listener URL is right, but its port
+		# in `port` made peer_port_for add the offset a second time: the next
+		# listener route pointed at a dead port, every other route carried a
+		# wildcard certificate, and the row stream failed every batch with
+		# "certificate verify failed" (2026-12-19).
+		my $offset = eval { &peer_port_offset() } || 0;
+		my $base = 0;
+		if ($offset) {
+			my @known;
+			my $row_port = $rm->{'port'} // '';
+			push @known, $row_port + 0 if $row_port =~ /^[0-9]+$/;
+			my $net = $rm->{'network'};
+			$net = eval { decode_json($net) } if defined $net && !ref $net;
+			if (ref $net eq 'HASH') {
+				foreach my $nic ( values %{$net} ) {
+					next unless ref $nic eq 'HASH';
+					my $p = $nic->{'port'} // '';
+					push @known, $p + 0 if $p =~ /^[0-9]+$/;
+				}
+			}
+			foreach my $candidate (@known) {
+				if ($candidate > 0 && $candidate + $offset == $port + 0) { $base = $candidate; last; }
+			}
+		}
+		$update->{'port'} = $base ? $base : $port + 0;
+	}
 	&subs::db_update('remote_machines', $update, { uuid => $uuid });
 	return 1;
 }

@@ -68,7 +68,11 @@ SAN. The peer listener runs in its own one-process `Pro Peer Server` (`purpose =
 so signed peer traffic stays off the page WebSocket worker and the tunnel hub keeps its listener map
 in one process. Enrolled machines trust `server/house-ca.pem`; `subs::peer_secure_url` rewrites a peer URL to
 that listener only when the peer answers there (a five-minute TCP probe) and otherwise leaves the
-old `insecure` rail, which the signed requests still authenticate. The repo root is the certificate
+old `insecure` rail, which the signed requests still authenticate. A row's `port` is always the
+manager base (never the listener port, so `peer_port_for` adds +6 once); `remote_relay_routes` offers
+the listener on every advertised literal (container bridges such as docker0/br-* are skipped), and a
+row-stream route that fails the house CA retries once on the signed rail like the manual relay. The
+repo root is the certificate
 root: `server/fullchain.pem` + `privkey.pem` (public), `server/peer-fullchain.pem` +
 `peer-privkey.pem` (house CA), `server/house-ca.pem` (public CA cert; the `.key` stays on the house).
 **Never copy `server/privkey.pem` to another machine**: a wildcard key on every box lets any one of them
