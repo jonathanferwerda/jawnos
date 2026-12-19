@@ -256,7 +256,11 @@ the avoidance pass immediately over the OS snapshot. It then tries the person's
 spot first, then the ranked usual spots in order (the number 2 and number 3
 positions), and finally the nearest clear cell. A drag records a new usual spot,
 so the next move is back to a place the person chose; a manual drop holds while
-clear and steps off when a window, button or text box covers it.
+clear and steps off when a window or clickable control covers it. Text and
+pictures are the soft tier: a spot only soft-covered is still a valid fallback,
+and he steps off text or a picture only when a fully clear usual spot or cell
+exists, so a full-screen page background or text box never sends him hunting
+from corner to corner when the layout heartbeat refreshes.
 
 The spot follows the face between the two halves of adaptive. A drop, a pin or
 an avoidance step posts the face's screen position to

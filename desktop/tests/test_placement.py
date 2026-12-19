@@ -96,6 +96,63 @@ class PlacementTest(unittest.TestCase):
         home = placement.first_free_spot(spots, [], 800, 800, 100, 100)
         self.assertEqual((home["left"], home["top"]), (600.0, 600.0))
 
+    def test_text_obstacles_are_soft_not_hard(self):
+        self.assertTrue(placement.is_soft({"kind": "text"}))
+        self.assertFalse(placement.is_soft({"kind": "window"}))
+        self.assertFalse(placement.is_soft({"kind": "control"}))
+        self.assertFalse(placement.is_soft({}))
+
+    def test_first_free_spot_treats_text_as_soft_fallback(self):
+        # A full-screen text/picture box is the soft tier: it must not make
+        # every ranked home look permanently covered.
+        soft = dict(placement.box(0, 0, 800, 800), kind="text", weight=1)
+        spots = [{"left": 600, "top": 600, "count": 9}]
+        home = placement.first_free_spot(spots, [soft], 800, 800, 100, 100)
+        self.assertIsNotNone(home)
+        self.assertEqual((home["left"], home["top"]), (600.0, 600.0))
+
+    def test_first_free_spot_prefers_clear_over_soft(self):
+        soft = dict(placement.box(500, 500, 200, 200), kind="text", weight=1)
+        spots = [{"left": 600, "top": 600, "count": 9},
+                 {"left": 20, "top": 700, "count": 4}]
+        home = placement.first_free_spot(spots, [soft], 800, 800, 100, 100)
+        # 700 clamps to the lowest standable top (800 - 100 - 8).
+        self.assertEqual(home, {"left": 20.0, "top": 692.0})
+
+    def test_choose_spot_keeps_home_under_full_screen_text(self):
+        # The page's full-screen soft box used to pick the far left edge by
+        # minimizing overlap area, jumping him across the desk.
+        soft = dict(placement.box(0, 0, 1920, 1015), kind="text", weight=1)
+        spots = [{"left": 1854, "top": 994, "count": 1000}]
+        plan = placement.choose_spot(
+            {"left": 1848, "top": 980}, spots, [soft], 1920, 1080, 78, 92,
+            over={"left": 6, "right": 6})
+        self.assertFalse(plan["free"])
+        self.assertTrue(plan["soft"])
+        self.assertEqual(plan["source"], "spot")
+        self.assertGreater(plan["left"], 1500)
+
+    def test_choose_spot_picks_the_nearest_soft_cell(self):
+        soft = dict(placement.box(0, 0, 1920, 1015), kind="text", weight=1)
+        plan = placement.choose_spot(
+            {"left": 1848, "top": 976}, [], [soft], 1920, 1080, 78, 92,
+            over={"left": 6, "right": 6})
+        self.assertFalse(plan["free"])
+        self.assertTrue(plan["soft"])
+        self.assertEqual(plan["source"], "grid")
+        self.assertGreater(plan["left"], 1500)
+
+    def test_choose_spot_prefers_a_clear_cell_over_soft_home(self):
+        soft = dict(placement.box(500, 500, 200, 200), kind="text", weight=1)
+        spots = [{"left": 600, "top": 600, "count": 9}]
+        plan = placement.choose_spot(
+            {"left": 600, "top": 600}, spots, [soft], 800, 800, 100, 100,
+            top=0, bottom=0, step=20)
+        self.assertTrue(plan["free"])
+        self.assertEqual(plan["source"], "grid")
+        self.assertFalse(placement.overlaps(
+            placement.box(plan["left"], plan["top"], 100, 100), soft))
+
     def test_displaced_spot_is_a_home_candidate(self):
         # The spot an escape pushed him from, appended last, still wins
         # over staying on the escape's grid cell when it is the only

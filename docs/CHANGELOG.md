@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-19
 
+- v0.1.6534 - companion: keep the overlay off the soft tier so page text never walks him across the desk
 - v0.1.6533 - chat: bound message-body search to the newest rows
 - v0.1.6532 - chat: resolve phones once in search and skip single-character queries
 - v0.1.6531 - network: calibrate BLE distance, gate stale RSSI, stabilise P2P map positions

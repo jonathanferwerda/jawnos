@@ -3995,9 +3995,10 @@ class FloatingJawn:
             return True
         sx, sy, obstacles = geometry
         signature = placement.obstacle_signature(obstacles)
-        # A deliberate drop holds while it is clear; when a window, button or
-        # text covers it, the avoidance step below moves him off it and keeps
-        # that spot as displaced_from so he returns when the desk clears.
+        # A deliberate drop holds while it is clear; when a window or control
+        # covers it (text and pictures are the soft tier, not blockers), the
+        # avoidance step below moves him off it and keeps that spot as
+        # displaced_from so he returns when the desk clears.
         alloc = self.portrait.get_allocation()
         wx, wy = self.window.get_position()
         current = {"left": wx + alloc.x, "top": wy + alloc.y}
@@ -4007,7 +4008,9 @@ class FloatingJawn:
         vw, vh = screen.get_width(), screen.get_height()
         over = self._frame_over()
         box = placement.box(current["left"], current["top"], width, height)
-        if not any(placement.overlaps(box, obstacle, 2) for obstacle in obstacles):
+        if not any(placement.overlaps(box, obstacle, 2)
+                   for obstacle in obstacles
+                   if not placement.is_soft(obstacle)):
             self.blocked_since = 0.0
             if self.manual_spot:
                 self.manual_obstacles = signature
@@ -4069,6 +4072,38 @@ class FloatingJawn:
                                     self.spots, manual=manual_home)
                         self._publish_spot_at(home["left"], home["top"],
                                               manual=manual_home)
+            # Text and pictures are soft: he steps off them only when a usual
+            # spot or a cell clear of windows, controls and text exists. A
+            # full-screen page background is soft too, so it leaves him where
+            # he stands (or takes him to his ranked home) instead of walking
+            # the screen corners every time the page heartbeat refreshes.
+            soft_covered = any(placement.overlaps(box, obstacle, 2)
+                               for obstacle in obstacles
+                               if placement.is_soft(obstacle))
+            if (soft_covered and not self.manual_spot
+                    and time.time() - self.avoid_last_move >= 0.5):
+                plan = placement.choose_spot(
+                    current, self._layout_spots(sx, sy, vw, vh, width, height),
+                    obstacles, vw, vh, width, height,
+                    top=placement.DEFAULT_TOP, bottom=placement.DEFAULT_BOTTOM,
+                    step=placement.DEFAULT_STEP, margin=placement.DEFAULT_MARGIN,
+                    over=over)
+                if plan:
+                    target_left = int(round(plan["left"] - alloc.x))
+                    target_top = int(round(plan["top"] - alloc.y))
+                    target_left = max(-over["left"] - alloc.x,
+                                      min(target_left, vw - self.face_w + over["right"] - alloc.x))
+                    target_top = max(-over["top"] - alloc.y,
+                                     min(target_top, vh - self.face_h + over["bottom"] - alloc.y))
+                    if abs(target_left - wx) >= 4 or abs(target_top - wy) >= 4:
+                        self.log.info("stepping off text to %d,%d",
+                                      target_left, target_top)
+                        self._glide_to(target_left, target_top)
+                        self.avoid_last_move = time.time()
+                        save_layout(int(round(plan["left"])),
+                                    int(round(plan["top"])),
+                                    self.spots, manual=False)
+                        self._publish_spot_at(plan["left"], plan["top"])
             return True
         now = time.time()
         if force:
