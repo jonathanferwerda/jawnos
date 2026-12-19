@@ -102,11 +102,11 @@ like($guide, qr/\(host\.length \? host : \$\(document\.body\)\)\.append\(clone\)
 like($manager, qr/if \(typeof top_level_now != 'undefined'\) \{[\s\S]*?top_level_now = \(Number\(top_level_now\) \|\| 100\) \+ 1;[\s\S]*?panel\.css\('z-index', top_level_now\);/, 'a free associate shares the window z order');
 
 # --- a reload brings the associate back like a window -----------------------
-like($manager, qr/jawnosAgentOpenRemember\('guide:' \+ \(panel\.attr\('conversation'\) \|\| 'assistant'\)\)/,
+like($manager, qr/jawnosAgentOpenRemember\('guide:' \+ \(panel\.attr\('conversation'\) \|\| 'thejawn_bubble'\)\)/,
 	'showing an associate remembers it open');
-like($manager, qr/jawnosAgentOpenForget\('guide:' \+ \(panel\.attr\('conversation'\) \|\| 'assistant'\)\)/,
+like($manager, qr/jawnosAgentOpenForget\('guide:' \+ \(panel\.attr\('conversation'\) \|\| 'thejawn_bubble'\)\)/,
 	'closing it forgets it, so it stays closed');
-like($manager, qr/jawnosPanelPosSave\('guide:' \+ \(panel\.attr\('conversation'\) \|\| 'assistant'\), panel\)/,
+like($manager, qr/jawnosPanelPosSave\('guide:' \+ \(panel\.attr\('conversation'\) \|\| 'thejawn_bubble'\), panel\)/,
 	'its opening place is saved with the conversation');
 like($guide, qr/function assistantRestoreConversation\b/, 'a panel the layout already ships is restored, not skipped');
 like($guide, qr/function assistantThreadReplay\b/, 'its remembered turns are fetched and replayed');
@@ -131,7 +131,7 @@ like($manager, qr/panel\.css\(\{ left: rect\.left \+ 'px', top: rect\.top \+ 'px
 	'and keep their visual spot');
 
 # --- every chat/agent panel is armed ----------------------------------------
-like($manager, qr/jawnosPanelResizable\(panel, function \(p\) \{ return 'guide:' \+ \(p\.attr\('conversation'\) \|\| 'assistant'\)/,
+like($manager, qr/jawnosPanelResizable\(panel, function \(p\) \{ return 'guide:' \+ \(p\.attr\('conversation'\) \|\| 'thejawn_bubble'\)/,
 	'the Guide associate is resizable, keyed by its conversation');
 like($coding, qr/jawnosPanelResizable\(panel, function \(p\) \{ return 'coding:' \+ \(p\.attr\('conversation'\) \|\| p\.attr\('mount'\)\)/,
 	'a Coding agent is resizable, keyed by its conversation');

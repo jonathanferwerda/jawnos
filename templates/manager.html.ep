@@ -72,7 +72,7 @@
 	<% my $assistant_persona_name = (ref $assistant_persona eq 'HASH' && defined $assistant_persona->{'name'} && length $assistant_persona->{'name'}) ? $assistant_persona->{'name'} : 'Jawn'; %>
 	<% my $assistant_persona_self = (ref $assistant_persona eq 'HASH' && defined $assistant_persona->{'self_description'} && !ref $assistant_persona->{'self_description'}) ? $assistant_persona->{'self_description'} : ''; %>
 	<% my $assistant_persona_agenda = (ref $assistant_persona eq 'HASH' && ref $assistant_persona->{'agenda'} eq 'ARRAY') ? encode_json($assistant_persona->{'agenda'}) : '[]'; $assistant_persona_agenda =~ s{<}{\\u003c}g; %>
-	<div id="assistant_view" class="assistant_view" data-tile-kind="assistant" conversation="assistant" style="position:fixed;display:none;background-color:var(--panel);border:solid;border-radius:8px;box-shadow:0 8px 26px rgba(0,0,0,.35);overflow:hidden;">
+	<div id="assistant_view" class="assistant_view" data-tile-kind="assistant" conversation="thejawn_bubble" style="position:fixed;display:none;background-color:var(--panel);border:solid;border-radius:8px;box-shadow:0 8px 26px rgba(0,0,0,.35);overflow:hidden;">
 		<div class="assistant_header top_navbar" data-appt-tint="yes" hint="Drag here to move this associate" style="position:absolute;top:0;left:0;right:0;display:flex;align-items:center;gap:6px;padding:0 6px;box-sizing:border-box;border-bottom:1px solid var(--line);border-radius:8px 8px 0 0;background-color:var(--window, var(--panel));color:var(--ink);--appt-dark:var(--window);--appt-dark-ink:var(--ink);">
 			<%# Minimize and close wear the window's own controls: the same icon set
 			    and the same .window_action tile, so an associate's bar reads with the

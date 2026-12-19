@@ -141,7 +141,7 @@ class ThejawnExtensionWidgetTests(unittest.TestCase):
         cls.tree = ast.parse(cls.source)
         ns = {"base64": base64}
         keep = {"capture_form", "image_bytes", "context_payload",
-                "thread_exchanges"}
+                "thread_exchanges", "panel_turns"}
         for node in cls.tree.body:
             if (isinstance(node, ast.FunctionDef) and node.name in keep) or (
                     isinstance(node, ast.Assign) and node.targets
@@ -222,6 +222,33 @@ class ThejawnExtensionWidgetTests(unittest.TestCase):
         self.assertIn("/manager/thejawn/thread?limit=6", load)
         apply = self.function_source("_apply_bubble_thread")
         self.assertIn("thread_exchanges(turns, limit=2)", apply)
+
+    def test_native_panel_toggles_on_the_shared_thread(self):
+        open_chat = self.function_source("_open_chat")
+        self.assertIn("_show_panel()", open_chat)
+        self.assertIn("_hide_panel()", open_chat)
+        self.assertNotIn("/manager/sound/wake/chat", open_chat)
+        load = self.function_source("_load_panel_thread")
+        self.assertIn("/manager/thejawn/thread?limit=20", load)
+        send = self.function_source("_panel_send")
+        self.assertIn("/manager/help/act", send)
+        self.assertIn('"conversation": "thejawn_bubble"', send)
+        self.assertIn("_panel_action_reply", send)
+
+    def test_panel_turns_clean_json_answers_and_bound_history(self):
+        turns = self.ns["panel_turns"]
+        self.assertEqual(
+            turns([
+                {"role": "user", "content": " one "},
+                {"role": "assistant", "content": "{\"action\":\"say\"}"},
+                {"role": "assistant", "content": " two "},
+                {"role": "tool", "content": "ignored"},
+            ]),
+            [{"role": "user", "content": "one"},
+             {"role": "assistant", "content": "two"}])
+        many = [{"role": "user", "content": str(i)} for i in range(30)]
+        self.assertEqual(len(turns(many, limit=4)), 4)
+        self.assertEqual(turns(many, limit=4)[-1]["content"], "29")
 
     def test_capture_form_picks_text_or_image_and_shape(self):
         capture_form = self.ns["capture_form"]

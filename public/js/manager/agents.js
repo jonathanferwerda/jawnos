@@ -281,7 +281,7 @@ function jawnosAgentsDelete(panel, a) {
 function jawnosAgentsTakeAway(kind, name) {
 	jawnosAgentOpenForget(kind + ':' + name);
 	if (kind === 'guide') {
-		$('.assistant_view').filter(function () { return ($(this).attr('conversation') || 'assistant') === name; }).each(function () {
+		$('.assistant_view').filter(function () { return ($(this).attr('conversation') || 'thejawn_bubble') === name; }).each(function () {
 			var panel = $(this);
 			if (typeof pageAgentForget == 'function') { pageAgentForget(panel); }
 			if (panel.attr('spawned')) { panel.remove(); return; }

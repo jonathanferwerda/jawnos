@@ -774,7 +774,7 @@ function assistantInitializer() {
 				if (typeof windowTiledPreview == 'function') { windowTiledPreview(p, null, null, dragFromStack, []); }
 				// a tiled panel's place is the pile's; a free one keeps its own spot
 				if (typeof windowTiledSlot != 'function' || windowTiledSlot(p) < 0) {
-					jawnosPanelPosSave('guide:' + (p.attr('conversation') || 'assistant'), p);
+					jawnosPanelPosSave('guide:' + (p.attr('conversation') || 'thejawn_bubble'), p);
 					if (typeof assistantRaise == 'function') { assistantRaise(p); }
 				}
 				p.find('.assistant_question').each(function () { if (typeof assistantGrowInput == 'function') { assistantGrowInput(this); } });
@@ -785,7 +785,7 @@ function assistantInitializer() {
 			}
 		});
 		if (typeof jawnosPanelResizable == 'function') {
-			jawnosPanelResizable(panel, function (p) { return 'guide:' + (p.attr('conversation') || 'assistant'); });
+			jawnosPanelResizable(panel, function (p) { return 'guide:' + (p.attr('conversation') || 'thejawn_bubble'); });
 		}
 	});
 

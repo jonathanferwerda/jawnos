@@ -2519,7 +2519,7 @@ my $GUIDE_MEMORY_MAX_KEY = 80;
 
 # The conversations that are the ambient Guide chat rather than a thread the
 # person named and opened. Only these are keyed by who the person is talking to.
-my $GUIDE_AMBIENT_CONVERSATIONS = { '' => 1, thejawn_bubble => 1, help => 1 };
+my $GUIDE_AMBIENT_CONVERSATIONS = { '' => 1, thejawn_bubble => 1, help => 1, assistant => 1 };
 
 # The character the Guide is wearing right now. The stored choice is a
 # house-wide setting; Shuffle resolves to this slot's avatar so a thread follows
@@ -2596,6 +2596,7 @@ sub guide_conversation_key {
 # can move the clock; a malformed or non-positive value falls back to the
 # constant.
 my $GUIDE_LEGACY_AMBIENT  = 'thejawn_bubble';
+my $GUIDE_LEGACY_ASSISTANT = 'assistant';
 my $GUIDE_LEGACY_MAX_DAYS = 365;
 my $GUIDE_DAY_MS          = 86_400_000;
 
@@ -2605,6 +2606,18 @@ sub guide_legacy_conversation_key {
 	$key =~ s/^\s+|\s+$//g;
 	return $GUIDE_LEGACY_AMBIENT if $key =~ /^character:/;
 	return $key;
+}
+
+# Both old ambient names are behind a character key: the bubble used
+# thejawn_bubble and the base Guide panel used assistant before they shared one
+# thread. Readers merge the panel's old turns into the ambient history so a
+# person who talked to the panel keeps that conversation.
+sub guide_legacy_conversation_keys {
+	my ($conversation) = @_;
+	my $key = defined $conversation ? "$conversation" : '';
+	$key =~ s/^\s+|\s+$//g;
+	return ($GUIDE_LEGACY_AMBIENT, $GUIDE_LEGACY_ASSISTANT) if $key =~ /^character:/;
+	return ($key);
 }
 
 sub guide_legacy_max_days {
@@ -2728,15 +2741,22 @@ sub guide_memory_load {
 	if (ref $memory ne 'HASH') {
 		my $legacy = guide_legacy_conversation_key($key);
 		if ($legacy ne $key) {
-			my $old_raw = eval {
-				&subs::setting_grabber({ app => '__president', setting => $GUIDE_MEMORY_PREFIX . $legacy })
-			};
-			my $old = (defined $old_raw && length $old_raw) ? eval { decode_json $old_raw } : undef;
-			if (ref $old eq 'HASH' && $_guide_legacy_memory_fresh->($old)) {
-				$old = &subs::memory_normalize($old);
-				$old->{'conversation'} = $key;
-				&guide_memory_save($key, $old);
-				$memory = $old;
+			my ($best, $best_at);
+			foreach my $name ( guide_legacy_conversation_keys($key) ) {
+				next if $name eq $key;
+				my $old_raw = eval {
+					&subs::setting_grabber({ app => '__president', setting => $GUIDE_MEMORY_PREFIX . $name })
+				};
+				my $old = (defined $old_raw && length $old_raw) ? eval { decode_json $old_raw } : undef;
+				next unless ref $old eq 'HASH' && $_guide_legacy_memory_fresh->($old);
+				my $stamp = 0 + ($old->{'updated'} || 0);
+				if (!$best || $stamp > $best_at) { $best = $old; $best_at = $stamp; }
+			}
+			if ($best) {
+				$best = &subs::memory_normalize($best);
+				$best->{'conversation'} = $key;
+				&guide_memory_save($key, $best);
+				$memory = $best;
 			}
 		}
 	}
@@ -2947,21 +2967,7 @@ sub guide_memory_hydrate {
 	# continues the focus the old bubble thread had instead of building a fresh
 	# one from a bounded window. It is a no-op once the new key has its own row.
 	guide_memory_load($key);
-	my $rows = _guide_memory_archive_rows($key, { %{$opts}, rows_limit => 40 });
-	unless (ref $rows eq 'ARRAY' && @{$rows}) {
-		# An ambient key minted by the upgrade has no archive of its own yet;
-		# the turns before it are the old bubble's. Read those with the same
-		# bound, and only when the new key is empty and that thread is still
-		# inside the carry-over limit, so a thread that has begun never gains
-		# another's turns and a year-old one is not resurrected. A named
-		# conversation's legacy key is itself, so it reads nothing extra and
-		# never merges the old thread.
-		my $legacy = guide_legacy_conversation_key($key);
-		if ($legacy ne $key) {
-			my $old_rows = _guide_memory_archive_rows($legacy, { %{$opts}, rows_limit => 40 });
-			$rows = $old_rows if $_guide_legacy_rows_fresh->($old_rows);
-		}
-	}
+	my $rows = _guide_archive_rows_merged($key, { %{$opts}, rows_limit => 40 });
 	return 0 unless ref $rows eq 'ARRAY' && @{$rows};
 	my $lock = $_guide_memory_lock->($key);
 	my $saved = eval {
@@ -3202,6 +3208,62 @@ sub _guide_memory_archive_rows {
 	return [ reverse @rows ];
 }
 
+sub _guide_archive_rows_merged {
+	my ($conversation, $archive) = @_;
+	$archive ||= {};
+	my $key = defined $conversation ? "$conversation" : '';
+	$key =~ s/^\s+|\s+$//g;
+	my $limit = int($archive->{'rows_limit'} || 500);
+	$limit = 1 if $limit < 1;
+	$limit = 500 if $limit > 500;
+	my $rows = _guide_memory_archive_rows($conversation, $archive);
+	$rows = [] unless ref $rows eq 'ARRAY';
+	# The base Guide panel used the literal assistant name before it shared the
+	# bubble thread. Merge those older turns into the ambient key so the panel's
+	# history is not lost when both surfaces become one conversation.
+	if ($key =~ /^character:/) {
+		my $old = _guide_memory_archive_rows($GUIDE_LEGACY_ASSISTANT, $archive);
+		if (ref $old eq 'ARRAY' && @{$old} && $_guide_legacy_rows_fresh->($old)) {
+			my %seen;
+			foreach my $row ( @{$rows} ) {
+				next unless ref $row eq 'HASH';
+				my $uuid = defined $row->{'uuid'} ? "$row->{'uuid'}" : '';
+				$seen{$uuid} = 1 if length $uuid;
+			}
+			my @extra;
+			foreach my $row ( @{$old} ) {
+				next unless ref $row eq 'HASH';
+				my $uuid = defined $row->{'uuid'} ? "$row->{'uuid'}" : '';
+				next if length $uuid && $seen{$uuid}++;
+				push @extra, $row;
+			}
+			if (@extra) {
+				my @all = sort {
+					(0 + ($a->{'timestamp'} || 0)) <=> (0 + ($b->{'timestamp'} || 0))
+						|| (($a->{'uuid'} // '') cmp ($b->{'uuid'} // ''))
+				} (@extra, @{$rows});
+				@all = @all[-$limit .. -1] if @all > $limit;
+				$rows = \@all;
+			}
+		}
+	}
+	unless (@{$rows}) {
+		# After the per-character upgrade an ambient key starts with no turns
+		# of its own; the thread behind it is the old bubble's. Read that one
+		# with the same budget, and only when the new key is empty and that
+		# thread is still inside the carry-over limit, so a thread that has
+		# begun never gains another's turns and a year-old one is not replayed
+		# as if it were today's. A named conversation is its own legacy key, so
+		# it reads once and never merges the old thread.
+		my $legacy = guide_legacy_conversation_key($conversation);
+		if ($legacy ne $key) {
+			my $old_rows = _guide_memory_archive_rows($legacy, $archive);
+			$rows = $old_rows if $_guide_legacy_rows_fresh->($old_rows);
+		}
+	}
+	return $rows;
+}
+
 # The conversation so far, as the role/content messages a prompt window reads.
 # The rows come from the synced guide_turn archive, so a phone and a laptop share
 # one thread and the browser never has to re-send it. Bounded by limit.
@@ -3212,21 +3274,7 @@ sub guide_transcript_from_archive {
 	# `rows_limit` is a different budget, so translate rather than overload it.
 	my %archive = %{$opts};
 	$archive{'rows_limit'} = delete $archive{'limit'} if exists $archive{'limit'};
-	my $rows = _guide_memory_archive_rows($conversation, \%archive);
-	unless (ref $rows eq 'ARRAY' && @{$rows}) {
-		# After the per-character upgrade an ambient key starts with no turns
-		# of its own; the thread behind it is the old bubble's. Read that one
-		# with the same budget, and only when the new key is empty and that
-		# thread is still inside the carry-over limit, so a thread that has
-		# begun never gains another's turns and a year-old one is not replayed
-		# as if it were today's. A named conversation is its own legacy key, so
-		# it reads once and never merges the old thread.
-		my $legacy = guide_legacy_conversation_key($conversation);
-		if ($legacy ne (defined $conversation ? "$conversation" : '')) {
-			my $old_rows = _guide_memory_archive_rows($legacy, \%archive);
-			$rows = $old_rows if $_guide_legacy_rows_fresh->($old_rows);
-		}
-	}
+	my $rows = _guide_archive_rows_merged($conversation, \%archive);
 	my @out;
 	foreach my $row ( @{$rows} ) {
 		next unless ref $row eq 'HASH';

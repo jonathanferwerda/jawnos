@@ -92,8 +92,8 @@ unlike( $wiring, qr/\Qconversation: 'help'\E/,
 # The taskbar shell is the base conversation; each spawned associate gets
 # assistant_N, and an app-scoped associate gets app_<app>. Those already give
 # each panel its own thread, so they are asserted as present rather than changed.
-like( $shell, qr/\Qconversation="assistant"\E/,
-	'the taskbar associate shell still uses the assistant conversation' );
+like( $shell, qr/\Qconversation="thejawn_bubble"\E/,
+	'the taskbar associate shell uses the shared bubble conversation' );
 like( $assoc, qr/\Qconversation = 'assistant_' + jawnos_assistant_extra;\E/,
 	'each spawned associate still gets assistant_N' );
 like( $assoc, qr/\Q.attr('conversation', conversation)\E/,

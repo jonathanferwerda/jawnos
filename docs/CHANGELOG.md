@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-19
 
+- v0.1.6597 - companion: share the Guide panel and bubble thread; native floating Guide panel in GTK and Android
 - v0.1.6596 - network: carry ping, handshake and Guide remote commands over the peer hop
 - v0.1.6595 - windows: slide a raised window to the top without a bounce
 - v0.1.6594 - webui: dom mode for the coding agent tool

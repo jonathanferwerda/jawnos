@@ -32,7 +32,7 @@ var jawnos_page_agent_panel = null;
 var JAWNOS_PAGE_AGENTS_KEY = 'jawnos_page_agents';
 
 function pageAgentConversation(panel) {
-	return (panel && panel.length) ? (panel.attr('conversation') || 'assistant') : 'assistant';
+	return (panel && panel.length) ? (panel.attr('conversation') || 'thejawn_bubble') : 'assistant';
 }
 
 function pageAgentAttachedList() {

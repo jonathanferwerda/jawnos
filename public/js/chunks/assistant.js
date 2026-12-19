@@ -183,7 +183,7 @@ function assistantPanel(el) {
 	if (jawnos_assistant_last && jawnos_assistant_last.length && document.documentElement.contains(jawnos_assistant_last[0])) { return jawnos_assistant_last; }
 	return $('.assistant_view').first();
 }
-function assistantConversation(panel) { return panel.attr('conversation') || 'assistant'; }
+function assistantConversation(panel) { return panel.attr('conversation') || 'thejawn_bubble'; }
 // The Back to bubble control belongs to the shared bubble conversation only:
 // other associates open their own threads and have nowhere to bubble back to.
 function assistantToBubbleSync(panel) {
@@ -367,11 +367,11 @@ function assistantRaise(panel) {
 		panel.css('z-index', top_level_now);
 		// a press that only raises (no drag or resize after it) still leaves
 		// the new layer in the panel's saved place, so a reload keeps it
-		if (typeof jawnosPanelPosSave == 'function') { jawnosPanelPosSave('guide:' + (panel.attr('conversation') || 'assistant'), panel); }
+		if (typeof jawnosPanelPosSave == 'function') { jawnosPanelPosSave('guide:' + (panel.attr('conversation') || 'thejawn_bubble'), panel); }
 		return;
 	}
 	panel.css('z-index', ++jawnos_assistant_top);
-	if (typeof jawnosPanelPosSave == 'function') { jawnosPanelPosSave('guide:' + (panel.attr('conversation') || 'assistant'), panel); }
+	if (typeof jawnosPanelPosSave == 'function') { jawnosPanelPosSave('guide:' + (panel.attr('conversation') || 'thejawn_bubble'), panel); }
 }
 
 function assistantOpenPanel(panel) {
@@ -414,7 +414,7 @@ function assistantOpenPanel(panel) {
 		var limit = (typeof panelTopLimit == 'function') ? panelTopLimit() : 0;
 		panel.css('max-height', Math.max(180, $(window).height() - limit - bar - 16) + 'px');
 		var tiled = (typeof windowTiledSlot == 'function' && windowTiledSlot(panel) >= 0);
-		if (!tiled && !jawnosPanelPosRestore('guide:' + (panel.attr('conversation') || 'assistant'), panel)) {
+		if (!tiled && !jawnosPanelPosRestore('guide:' + (panel.attr('conversation') || 'thejawn_bubble'), panel)) {
 			var w = panel.outerWidth(), h = panel.outerHeight();
 			var left = Math.max(0, Math.min($(window).width() - w - 16, $(window).width() - w - 16));
 			var top = Math.max(limit, Math.min($(window).height() - h - 70, Math.max(limit, $(window).height() - h - bar - 6)));
@@ -427,7 +427,7 @@ function assistantOpenPanel(panel) {
 		if (tiled && typeof windowTiledRelayout == 'function') { windowTiledRelayout(windowTiledStackId(panel)); }
 		// save the place it opened at: a reload that remembers this conversation
 		// open puts it back here, not wherever the opener would choose today
-		if (!tiled && typeof jawnosPanelPosSave == 'function') { jawnosPanelPosSave('guide:' + (panel.attr('conversation') || 'assistant'), panel); }
+		if (!tiled && typeof jawnosPanelPosSave == 'function') { jawnosPanelPosSave('guide:' + (panel.attr('conversation') || 'thejawn_bubble'), panel); }
 	}
 	panel.find('.assistant_question').each(function () { assistantGrowInput(this); });
 	// A reload opening (jawnos_assistant_restoring) keeps the layer it was
@@ -443,7 +443,7 @@ function assistantOpenPanel(panel) {
 	// showing an associate is what the browser remembers: a reload brings this
 	// conversation back, wherever it was opened from (the taskbar, a window's
 	// question mark, a spawned panel). Closing it forgets it again.
-	if (typeof jawnosAgentOpenRemember === 'function') { jawnosAgentOpenRemember('guide:' + (panel.attr('conversation') || 'assistant')); }
+	if (typeof jawnosAgentOpenRemember === 'function') { jawnosAgentOpenRemember('guide:' + (panel.attr('conversation') || 'thejawn_bubble')); }
 	// A page agent that was attached when the page was left comes back attached;
 	// its app and window are renewed to the window in front, which may be a window
 	// opened since the last turn.
@@ -855,7 +855,7 @@ function assistantCloseClick() {
 	else {
 		panel.hide();
 		// a closed panel is not one a reload should bring back
-		if (typeof jawnosAgentOpenForget === 'function') { jawnosAgentOpenForget('guide:' + (panel.attr('conversation') || 'assistant')); }
+		if (typeof jawnosAgentOpenForget === 'function') { jawnosAgentOpenForget('guide:' + (panel.attr('conversation') || 'thejawn_bubble')); }
 	}
 }
 
@@ -869,7 +869,7 @@ function assistantMinimizeClick(e) {
 	var panel = $(this).closest('.assistant_view');
 	panel.find('.assistant_config_menu').hide();
 	panel.hide();
-	if (typeof jawnosAgentOpenForget === 'function') { jawnosAgentOpenForget('guide:' + (panel.attr('conversation') || 'assistant')); }
+	if (typeof jawnosAgentOpenForget === 'function') { jawnosAgentOpenForget('guide:' + (panel.attr('conversation') || 'thejawn_bubble')); }
 }
 
 // Back to bubble: a panel opened from the speech bubble returns to it with the
@@ -885,7 +885,7 @@ function assistantToBubbleClick(e) {
 	panel.find('.assistant_config_menu').hide();
 	panel.hide();
 	if (typeof jawnosAgentOpenForget === 'function') {
-		jawnosAgentOpenForget('guide:' + (panel.attr('conversation') || 'assistant'));
+		jawnosAgentOpenForget('guide:' + (panel.attr('conversation') || 'thejawn_bubble'));
 	}
 	if (typeof thejawnBubbleFromPanel === 'function') { thejawnBubbleFromPanel(thread); }
 }

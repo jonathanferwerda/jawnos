@@ -1792,7 +1792,7 @@ function thejawnCompanionClose() {
 	if (close.length) { close.trigger('click'); return true; }
 	panel.hide();
 	if (typeof jawnosAgentOpenForget == 'function') {
-		jawnosAgentOpenForget('guide:' + (panel.attr('conversation') || 'assistant'));
+		jawnosAgentOpenForget('guide:' + (panel.attr('conversation') || 'thejawn_bubble'));
 	}
 	return true;
 }

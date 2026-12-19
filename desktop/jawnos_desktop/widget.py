@@ -146,7 +146,28 @@ window { background-color: transparent; }
     color: #e9e6dc; font-size: 13px;
 }
 #jawn_bubble_you, #jawn_bubble_you_prev { background-color: #2b4a33; }
-#jawn_bubble_reply, #jawn_bubble_reply_prev { background-color: #24394f; }
+#jawn_panel_window { background-color: #1b1d21; }
+#jawn_panel_header { background-color: #272a30; }
+#jawn_panel_title { color: #e9e6dc; font-weight: bold; font-size: 14px; }
+#jawn_panel_close, #jawn_panel_send {
+    min-width: 24px; min-height: 24px; padding: 0 7px;
+    border-radius: 7px; border: 1px solid #3a3f47;
+    background-color: #272a30; background-image: none; box-shadow: none;
+    color: #e9e6dc; font-size: 13px;
+}
+#jawn_panel_chat { background-color: #1b1d21; }
+#jawn_panel_you, #jawn_panel_reply {
+    padding: 6px 9px; border-radius: 9px; border: 1px solid #3a3f47;
+    color: #e9e6dc; font-size: 13px;
+}
+#jawn_panel_you { background-color: #2b4a33; }
+#jawn_panel_reply { background-color: #24394f; }
+#jawn_panel_input {
+    background-color: #272a30; background-image: none; color: #e9e6dc;
+    border: 1px solid #3a3f47; border-radius: 8px;
+    padding: 4px 8px; font-size: 13px; min-height: 20px; box-shadow: none;
+}
+#jawn_panel_status { color: #8a94a6; font-size: 12px; }
 """
 
 
@@ -772,6 +793,24 @@ def thread_exchanges(turns, limit=2):
     return pairs
 
 
+def panel_turns(turns, limit=24):
+    """The floating chat panel's clean conversation turns, oldest first."""
+    out = []
+    for turn in turns if isinstance(turns, list) else []:
+        if not isinstance(turn, dict):
+            continue
+        role = str(turn.get("role") or "")
+        content = str(turn.get("content") or "").strip()
+        if role not in ("user", "assistant") or not content:
+            continue
+        if role == "assistant" and content[:1] in ("{", "["):
+            continue
+        out.append({"role": role, "content": content})
+    if limit and len(out) > limit:
+        out = out[-limit:]
+    return out
+
+
 
 class FloatingJawn:
     def __init__(self, log, desktop_pid=0):
@@ -842,6 +881,15 @@ class FloatingJawn:
         self.bubble_context_actions = None
         self.bubble_context_gen = 0
         self.bubble_thread_gen = 0
+        self.panel_window = None
+        self.panel_list = None
+        self.panel_scroll = None
+        self.panel_entry = None
+        self.panel_status = None
+        self.panel_turns = []
+        self.panel_generation = 0
+        self.panel_thread_gen = 0
+        self.panel_loading = False
         # The unsolicited server line on show, for verdict acks: its id while
         # verdicts ride it, its text, the first-fetch baseline stamp, and the
         # id last closed by hand so a poll does not resurrect it.
@@ -3597,29 +3645,320 @@ class FloatingJawn:
         self.show_bubble(self._greeting_line())
 
     def _open_chat(self, toggle=False, bubble_delay=0):
-        # The page owns the Guide panel; the manager forwards one generic chat
-        # frame to it, and this brings the desktop window forward to show it.
-        # The frame names this machine when its identity is known, so a fling
-        # on this desktop does not open the chat on another device. A fling
-        # asks the page to toggle (a second throw closes the panel); the Chat
-        # menu row still opens it.
-        form = {"open": 1}
-        if toggle:
-            form["action"] = "toggle"
-        device = self._device_uuid()
-        if device:
-            form["device_uuid"] = device
+        # The floating Jawn's own panel, not a trip to the WebUI: the fling,
+        # bubble open icon and Chat menu row all toggle one native window on
+        # the shared thejawn_bubble conversation.
+        if self.panel_window is not None and self.panel_window.get_visible() and toggle:
+            self._hide_panel()
+            return
+        self._hide_bubble()
+        self._show_panel()
+
+    def _panel_character(self):
+        return str(self.face_character or self.character_choice or "").strip()
+
+    def _build_panel(self):
+        if self.panel_window is not None:
+            return self.panel_window
+        win = Gtk.Window(type=Gtk.WindowType.TOPLEVEL)
+        win.set_name("jawn_panel_window")
+        win.set_title("Jawn \u2014 Guide")
+        win.set_decorated(False)
+        win.set_resizable(True)
+        win.set_keep_above(True)
+        win.set_skip_taskbar_hint(True)
+        win.set_skip_pager_hint(True)
+        win.set_default_size(390, 520)
+        win.connect("delete-event", self._panel_delete_event)
+        win.connect("key-press-event", self._panel_key)
+
+        outer = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+        header = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        header.set_name("jawn_panel_header")
+        header.set_margin_start(10)
+        header.set_margin_end(10)
+        header.set_margin_top(8)
+        header.set_margin_bottom(8)
+        title = Gtk.Label(label="Guide")
+        title.set_name("jawn_panel_title")
+        title.set_xalign(0)
+        close = Gtk.Button(label="\u00d7")
+        close.set_name("jawn_panel_close")
+        close.set_relief(Gtk.ReliefStyle.NONE)
+        close.set_size_request(24, 24)
+        close.set_tooltip_text("Close the Guide panel")
+        close.connect("clicked", lambda *_: self._hide_panel())
+        header.pack_start(title, True, True, 0)
+        header.pack_end(close, False, False, 0)
+        outer.pack_start(header, False, False, 0)
+
+        scroller = Gtk.ScrolledWindow()
+        scroller.set_name("jawn_panel_scroll")
+        scroller.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        scroller.set_vexpand(True)
+        chat = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        chat.set_name("jawn_panel_chat")
+        chat.set_margin_start(10)
+        chat.set_margin_end(10)
+        chat.set_margin_top(8)
+        chat.set_margin_bottom(8)
+        chat.set_valign(Gtk.Align.START)
+        scroller.add(chat)
+        outer.pack_start(scroller, True, True, 0)
+
+        status = Gtk.Label()
+        status.set_name("jawn_panel_status")
+        status.set_xalign(0)
+        status.set_margin_start(10)
+        status.set_margin_end(10)
+        status.set_no_show_all(True)
+        outer.pack_start(status, False, False, 0)
+
+        composer = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=5)
+        composer.set_margin_start(10)
+        composer.set_margin_end(10)
+        composer.set_margin_top(6)
+        composer.set_margin_bottom(10)
+        entry = Gtk.Entry()
+        entry.set_name("jawn_panel_input")
+        entry.set_placeholder_text("Ask Jawn\u2026")
+        entry.connect("activate", lambda _e: self._panel_send(None))
+        send = Gtk.Button(label="Send")
+        send.set_name("jawn_panel_send")
+        send.set_relief(Gtk.ReliefStyle.NONE)
+        send.connect("clicked", self._panel_send)
+        composer.pack_start(entry, True, True, 0)
+        composer.pack_start(send, False, False, 0)
+        outer.pack_start(composer, False, False, 0)
+
+        win.add(outer)
+        self.panel_window = win
+        self.panel_list = chat
+        self.panel_scroll = scroller
+        self.panel_entry = entry
+        self.panel_status = status
+        win.show_all()
+        status.hide()
+        win.hide()
+        return win
+
+    def _panel_delete_event(self, *_args):
+        self._hide_panel()
+        return True
+
+    def _panel_key(self, _widget, event):
         try:
-            self.client.post_form("/manager/sound/wake/chat", form)
+            if event.keyval == Gdk.KEY_Escape:
+                self._hide_panel()
+                return True
         except Exception:
             pass
-        self._open_desktop()
-        if bubble_delay:
-            # Wait out the boomerang glide: showing the bubble immediately
-            # anchors the face at the throw endpoint and undoes the return.
-            GLib.timeout_add(int(bubble_delay), self._chat_bubble, toggle)
+        return False
+
+    def _show_panel(self):
+        win = self._build_panel()
+        win.show_all()
+        if self.panel_status is not None and not self.panel_status.get_text().strip():
+            self.panel_status.hide()
+        try:
+            width, height = win.get_size()
+            face = self._face_screen_pos()
+            screen = win.get_screen()
+            sw, sh = screen.get_width(), screen.get_height()
+            if face:
+                x = min(face[0], max(0, sw - width - 12))
+                y = min(face[1], max(0, sh - height - 12))
+            else:
+                x = max(0, (sw - width) // 2)
+                y = max(0, (sh - height) // 2)
+            win.move(int(x), int(y))
+        except Exception:
+            pass
+        win.present()
+        if self.panel_entry is not None:
+            self.panel_entry.grab_focus()
+        self._load_panel_thread()
+
+    def _hide_panel(self):
+        if self.panel_window is not None:
+            try:
+                self.panel_window.hide()
+            except Exception:
+                pass
+
+    def _load_panel_thread(self):
+        self.panel_thread_gen += 1
+        gen = self.panel_thread_gen
+        character = self._panel_character()
+        path = "/manager/thejawn/thread?limit=20"
+        if character:
+            path += "&character=" + urllib.parse.quote(character)
+
+        def work():
+            try:
+                raw = self.client.get_text(path, timeout=8)
+                data = json.loads(raw) if raw else None
+            except Exception:
+                data = None
+            turns = data.get("turns") if isinstance(data, dict) else None
+            if isinstance(turns, list):
+                GLib.idle_add(self._apply_panel_thread, gen, turns)
+        threading.Thread(target=work, daemon=True).start()
+
+    def _apply_panel_thread(self, gen, turns):
+        if gen != self.panel_thread_gen or self.panel_window is None:
+            return False
+        if self.panel_loading:
+            return False
+        self.panel_turns = panel_turns(turns, limit=40)
+        self._render_panel_turns()
+        return False
+
+    def _panel_add_line(self, role, text):
+        if self.panel_list is None:
+            return None
+        label = Gtk.Label()
+        label.set_line_wrap(True)
+        label.set_max_width_chars(44)
+        label.set_selectable(True)
+        label.set_text(str(text or "").strip())
+        if role == "user":
+            label.set_name("jawn_panel_you")
+            label.set_xalign(1)
+            label.set_halign(Gtk.Align.END)
         else:
-            self._chat_bubble(toggle)
+            label.set_name("jawn_panel_reply")
+            label.set_xalign(0)
+            label.set_halign(Gtk.Align.START)
+        self.panel_list.pack_start(label, False, False, 0)
+        label.show()
+        return label
+
+    def _panel_scroll_bottom(self):
+        if self.panel_scroll is None:
+            return False
+        try:
+            adj = self.panel_scroll.get_vadjustment()
+            if adj is not None:
+                adj.set_value(adj.get_upper())
+        except Exception:
+            pass
+        return False
+
+    def _render_panel_turns(self):
+        if self.panel_list is None:
+            return
+        for child in list(self.panel_list.get_children()):
+            self.panel_list.remove(child)
+        if not self.panel_turns:
+            self._panel_add_line("assistant", "Hi \u2014 ask me anything.")
+        else:
+            for turn in self.panel_turns:
+                self._panel_add_line(turn.get("role"), turn.get("content"))
+        GLib.idle_add(self._panel_scroll_bottom)
+
+    def _panel_status_set(self, text):
+        if self.panel_status is None:
+            return
+        text = str(text or "").strip()
+        self.panel_status.set_text(text)
+        if text:
+            self.panel_status.show()
+        else:
+            self.panel_status.hide()
+
+    def _panel_action_reply(self, data):
+        text = self._guide_action_text(data)
+        action = data.get("action") if isinstance(data, dict) else None
+        action = action if isinstance(action, dict) else {}
+        verb = str(action.get("action") or "")
+        if not action or verb in ("say", "ask", "done"):
+            return text
+        try:
+            r = self.client.post_form(
+                "/manager/help/verb",
+                {
+                    "action": json.dumps(action),
+                    "turn": str(data.get("turn") or ""),
+                    "app": str(action.get("app") or ""),
+                },
+                timeout=30,
+            )
+        except Exception as exc:
+            self.log.warning("panel action failed: %s", exc)
+            r = None
+        if isinstance(r, dict):
+            if r.get("ok") == 0 or r.get("error"):
+                return str(r.get("error") or "That command did not run.")
+            obs = str(r.get("observation") or r.get("speech") or "").strip()
+            if obs:
+                return obs
+        return text or "I could not finish that."
+
+    def _panel_send(self, _button):
+        if self.panel_entry is None:
+            return
+        said = str(self.panel_entry.get_text() or "").strip()
+        if not said:
+            return
+        self.panel_entry.set_text("")
+        self.panel_loading = True
+        self.panel_generation += 1
+        gen = self.panel_generation
+        self.panel_turns.append({"role": "user", "content": said})
+        self._panel_add_line("user", said)
+        pending = self._panel_add_line("assistant", "Thinking\u2026")
+        self._panel_status_set("Thinking\u2026")
+        GLib.idle_add(self._panel_scroll_bottom)
+        previous = [dict(t) for t in self.panel_turns[:-1]]
+        messages = panel_turns(previous, limit=12) + [
+            {"role": "user", "content": said}
+        ]
+        character = self._panel_character()
+        context = {"character": character} if character else {}
+        since = int(time.time() * 1000)
+
+        def work():
+            try:
+                data = self.client.post_form(
+                    "/manager/help/act",
+                    {
+                        "question": said,
+                        "transcript": json.dumps(messages),
+                        "conversation": "thejawn_bubble",
+                        "context": json.dumps(context),
+                        "topic": "",
+                        "source": "companion",
+                        "since": str(since),
+                    },
+                    timeout=35,
+                )
+            except Exception as exc:
+                self.log.warning("panel ask failed: %s", exc)
+                data = None
+            reply = self._panel_action_reply(data) if isinstance(data, dict) else ""
+            if not reply:
+                reply = self._guide_followup(since, said)
+            if not reply:
+                reply = "I could not answer that just now."
+
+            def write():
+                if gen != self.panel_generation:
+                    return False
+                self.panel_loading = False
+                if pending is not None:
+                    pending.set_text(reply)
+                elif self.panel_list is not None:
+                    self._panel_add_line("assistant", reply)
+                self.panel_turns.append({"role": "assistant", "content": reply})
+                self.last_reply = reply
+                self._panel_status_set("")
+                GLib.idle_add(self._panel_scroll_bottom)
+                if self.panel_entry is not None:
+                    self.panel_entry.grab_focus()
+                return False
+            GLib.idle_add(write)
+        threading.Thread(target=work, daemon=True).start()
 
     def _on_window_press(self, _widget, event):
         self._bubble_interacted()
@@ -3645,6 +3984,12 @@ class FloatingJawn:
     def _quit(self):
         self.quitting = True
         self._stop_glide()
+        if self.panel_window is not None:
+            try:
+                self.panel_window.destroy()
+            except Exception:
+                pass
+            self.panel_window = None
         self.window.destroy()
 
     # ---- state -----------------------------------------------------------

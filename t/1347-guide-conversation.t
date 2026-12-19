@@ -84,6 +84,14 @@ subtest 'a named conversation keeps its own name' => sub {
 	);
 };
 
+subtest 'the base Guide panel shares the ambient bubble thread' => sub {
+	is(
+		subs::guide_conversation_key({ base => 'assistant', character => 'jawn', person => 'p-1111' }),
+		'character:jawn:person:p-1111',
+		'the old default panel name resolves to the same ambient key as the bubble',
+	);
+};
+
 subtest 'no person falls back to the device, and the key is sanitized' => sub {
 	is(
 		subs::guide_conversation_key({ base => 'thejawn_bubble', character => 'jawn', device => 'phone-1' }),
@@ -272,6 +280,23 @@ subtest 'a fresh ambient key with no old turns stays empty' => sub {
 	is($memory->{'conversation'}, $fresh, 'a plain fresh memory names its own key');
 	is_deeply($memory->{'recent'}, [], 'and carries nothing from the old thread');
 	ok(!length($memory->{'archive'}{'last_uuid'} // ''), 'with no archive turn behind it');
+};
+
+subtest 'old base panel turns merge into the ambient thread' => sub {
+	my $panel_key = 'character:jawn:person:p-panel-merge';
+	subs::db_query('delete from guide_turn where conversation in (?, ?, ?)',
+		'__merge_panel', $panel_key, 'assistant');
+	subs::db_query('insert into guide_turn (uuid, timestamp, surface, conversation, question, answer, device) values (?,?,?,?,?,?,?)',
+		'merge-a1', $NOW - 30_000, 'act', 'assistant', 'panel old question', 'panel old answer', 'guide-conversation-test');
+	subs::db_query('insert into guide_turn (uuid, timestamp, surface, conversation, question, answer, device) values (?,?,?,?,?,?,?)',
+		'merge-a2', $NOW - 20_000, 'act', 'assistant', 'panel newer question', 'panel newer answer', 'guide-conversation-test');
+	subs::db_query('insert into guide_turn (uuid, timestamp, surface, conversation, question, answer, device) values (?,?,?,?,?,?,?)',
+		'merge-a3', $NOW - 10_000, 'act', $panel_key, 'ambient question', 'ambient answer', 'guide-conversation-test');
+	my $tr = subs::guide_transcript_from_archive($panel_key, { limit => 10, device => 'guide-conversation-test' });
+	is(scalar @{$tr}, 6, 'the old panel turns and the ambient turn form one transcript');
+	is($tr->[0]{'content'}, 'panel old question', 'the oldest panel turn comes first');
+	is($tr->[-1]{'content'}, 'ambient answer', 'and the newest ambient answer comes last');
+	subs::db_query('delete from guide_turn where uuid in (?,?,?)', 'merge-a1', 'merge-a2', 'merge-a3');
 };
 
 # ------------------------------------- the carry-over expires on its own
