@@ -1063,7 +1063,8 @@ sub chirp_listen_loop {
 	my $scan_ms = $is_android ? $CHIRP_ANDROID_SCAN_MS : $CHIRP_SCAN_MS;
 	my $read_ms = $is_android ? $CHIRP_ANDROID_CAPTURE_MS : $CHIRP_LISTEN_WINDOW_MS;
 	my $slot_wanted = sub {
-		my ($slot, $phases) = @_;
+		my ($slot, $phases, $open) = @_;
+		return 1 if $open;
 		my $discover = (($slot % $CHIRP_DISCOVER_SLOTS) < $CHIRP_SEND_PERIOD) ? 1 : 0;
 		return 1 if $discover;
 		return &chirp_listen_slot_wanted($slot, $CHIRP_SEND_PERIOD, $phases) if @{$phases};
@@ -1130,7 +1131,7 @@ sub chirp_listen_loop {
 				# This machine speaks in its own slot; hearing itself would mask
 				# the neighbour it is beside, so the capture yields to the beacon.
 				next if &chirp_send_slot($slot, $phase, $CHIRP_SEND_PERIOD);
-				next unless $slot_wanted->($slot, \@phases);
+				next unless $slot_wanted->($slot, \@phases, $settling && !$is_android);
 				my $p = $slot % $CHIRP_SEND_PERIOD;
 				my $score = defined $last_attempt{$p} ? $last_attempt{$p} : -1;
 				if (!defined $pick_abs || $score < $pick_score) {
@@ -1212,7 +1213,7 @@ sub chirp_listen_loop {
 			my $cand = $abs + $step;
 			my $slot = $cand & 0xFFFF;
 			next if &chirp_send_slot($slot, $phase, $CHIRP_SEND_PERIOD);
-			next unless $slot_wanted->($slot, \@phases);
+			next unless $slot_wanted->($slot, \@phases, 0);
 			my $p = $slot % $CHIRP_SEND_PERIOD;
 			my $score = defined $last_attempt{$p} ? $last_attempt{$p} : -1;
 			if (!defined $pick_abs || $score < $pick_score) {

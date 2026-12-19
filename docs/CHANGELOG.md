@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-19
 
+- v0.1.6511 - chirp: keep the desktop listener open to every phase while settling
 - v0.1.6510 - voice: response-type speech switches and Hey Jawn barge-in
 - v0.1.6509 - chirp: read only the bytes a capture window still needs
 - v0.1.6508 - chirp: widen the desktop listener window and schedule it on the stream clock
