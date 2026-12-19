@@ -142,7 +142,8 @@ class ThejawnExtensionWidgetTests(unittest.TestCase):
         cls.tree = ast.parse(cls.source)
         ns = {"base64": base64, "json": json}
         keep = {"capture_form", "image_bytes", "context_payload",
-                "thread_exchanges", "panel_turns", "panel_action_sig"}
+                "thread_exchanges", "panel_turns", "panel_action_sig",
+                "PULSE_IDLE_MS", "PULSE_ACTIVE_MS"}
         for node in cls.tree.body:
             if (isinstance(node, ast.FunctionDef) and node.name in keep) or (
                     isinstance(node, ast.Assign) and node.targets
@@ -285,6 +286,46 @@ class ThejawnExtensionWidgetTests(unittest.TestCase):
         self.assertEqual(image_bytes("data:image/png;base64,QUJD"), b"ABC")
         self.assertEqual(image_bytes("QUJD"), b"ABC")
         self.assertEqual(image_bytes("not base64!"), b"")
+
+    def test_listening_pulse_is_calm_and_skips_a_hidden_window(self):
+        pulse = self.function_source("_pulse")
+        self.assertIn("_pulse_visible", pulse)
+        self.assertNotIn("timeout_add(33", pulse)
+        self.assertIn("self.capturing or self.speaking",
+                      self.function_source("_pulse_interval_ms"))
+        visible = self.function_source("_pulse_visible")
+        for guard in ("adaptive_hidden", "fullscreen_hidden", "get_visible"):
+            self.assertIn(guard, visible)
+        self.assertGreaterEqual(self.ns["PULSE_IDLE_MS"], 100,
+                                "the calm listening ring is at most 10 fps")
+        self.assertGreaterEqual(self.ns["PULSE_ACTIVE_MS"], 66,
+                                "hearing is at most 15 fps")
+        self.assertIn("_cancel_pulse", self.function_source("_hide_window"))
+        self.assertIn("_start_pulse", self.function_source("_show_window"))
+
+    def test_keep_above_restacks_in_process_without_xdotool(self):
+        raise_above = self.function_source("_raise_above")
+        self.assertIn("set_keep_above(True)", raise_above)
+        self.assertIn(".raise_()", raise_above)
+        self.assertNotIn("xdotool", raise_above)
+        self.assertNotIn("subprocess", raise_above)
+        keep = self.function_source("_keep_above")
+        self.assertIn("_raise_above()", keep)
+        self.assertIn("adaptive_hidden", keep)
+        self.assertIn("fullscreen_hidden", keep)
+        self.assertIn("timeout_add", self.function_source("_raise_above_soon"))
+        self.assertIn("xdotool", self.function_source("_desktop_windows"))
+        self.assertIn("_raise_above_soon()", self.function_source("_open_desktop"))
+
+    def test_poll_loop_is_slower_and_skips_unchanged_layout(self):
+        poll = self.function_source("_poll_loop")
+        self.assertIn("every, pause = 3, 2.0", poll)
+        self.assertIn("every, pause = 6, 3.0", poll)
+        self.assertIn("every, pause = 10, 5.0", poll)
+        self.assertIn("layout_content(self.layout)", poll)
+        self.assertIn("if changed:", poll)
+        self.assertIn("ticks % (every * 2) == 0", poll)
+        self.assertIn("_watch_layout_file()", self.source)
 
     def test_context_payload_uses_front_app_and_layout_details(self):
         payload = self.ns["context_payload"]

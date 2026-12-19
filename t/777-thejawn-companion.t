@@ -199,8 +199,8 @@ like($companion, qr/setInterval\(thejawnCompanionAvoidTick, 1000\)/,
 	'the avoidance tick runs once a second, not three times');
 like($companion, qr/thejawnVoiceNativeWatch\(\);[\s\S]{0,90}?\}, 10000\);/,
 	'the native-widget watch asks on a slow beat');
-like($companion_widget, qr/elif self\.status == "calm":\s*\n\s+every, pause = 6, 2\.0/,
-	'a calm GTK companion asks the wake reading every two seconds');
+like($companion_widget, qr/elif self\.status == "calm":\s*\n\s+every, pause = 6, 3\.0/,
+	'a calm GTK companion asks the wake reading every three seconds');
 # The layout report's own clock (`at`) is not a fact about the desk: in the
 # key it made every pass a change and POSTed the same layout on every beat.
 like($companion, qr/field !== 'at'/, 'the layout key ignores the report clock');

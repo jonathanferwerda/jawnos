@@ -116,6 +116,12 @@ BUBBLE_W = 320
 BUBBLE_R = 12
 VOICE_YELLOW = (255, 212, 0)
 VOICE_ORANGE = (255, 140, 0)
+# The listening ring's pulse is 1.8 s (0.55 s while hearing): redrawing at
+# 30 fps cost a measurable idle core while the face sat still. 10 fps for the
+# calm ring and 15 fps while capturing/speaking is smooth enough; a hidden
+# window does not animate at all.
+PULSE_IDLE_MS = 100
+PULSE_ACTIVE_MS = 70
 
 _CSS = """
 window { background-color: transparent; }
@@ -1553,6 +1559,7 @@ class FloatingJawn:
                 self.obstacle_watcher.set_paused(True)
             except Exception:
                 pass
+        self._cancel_pulse()
         try:
             self.window.hide()
         except Exception:
@@ -1581,6 +1588,8 @@ class FloatingJawn:
             self.window.show()
         except Exception:
             return
+        if self.listening:
+            self._start_pulse()
         self._restore_window_pos()
         GLib.idle_add(self._restore_window_pos)
         # A window manager may place the withdrawn window after the map event
@@ -2148,26 +2157,47 @@ class FloatingJawn:
             self._apply_face()
         return False
 
+    def _pulse_visible(self):
+        if not self.window or self.adaptive_hidden or self.fullscreen_hidden:
+            return False
+        try:
+            return bool(self.window.get_visible())
+        except Exception:
+            return False
+
+    def _pulse_interval_ms(self):
+        return (PULSE_ACTIVE_MS if (self.capturing or self.speaking)
+                else PULSE_IDLE_MS)
+
     def _pulse(self):
-        if not self.listening or not self.window:
-            self.pulse_timer = 0
-            self._queue_canvas()
+        self.pulse_timer = 0
+        if (not self.listening or self.stop_event.is_set()
+                or not self._pulse_visible()):
             return False
         self._queue_canvas()
-        return True
+        self.pulse_timer = GLib.timeout_add(self._pulse_interval_ms(),
+                                            self._pulse)
+        return False
 
     def _start_pulse(self):
+        if not self.window:
+            return
         if not self.pulse_timer:
             if not self.voice_started:
                 self.voice_started = time.monotonic()
-            self.pulse_timer = GLib.timeout_add(33, self._pulse)
+            if self._pulse_visible():
+                self.pulse_timer = GLib.timeout_add(
+                    self._pulse_interval_ms(), self._pulse)
         self._queue_canvas()
 
-    def _stop_pulse(self):
+    def _cancel_pulse(self):
         if self.pulse_timer:
             GLib.source_remove(self.pulse_timer)
             self.pulse_timer = 0
         self.pulse_on = False
+
+    def _stop_pulse(self):
+        self._cancel_pulse()
         self._queue_canvas()
 
     # ---- drag and clicks -------------------------------------------------
@@ -3497,9 +3527,10 @@ class FloatingJawn:
 
         A maximized desktop page can be activated over an always-on-top utility
         window even though it asks for ABOVE. Re-assert the layer after the
-        window manager has finished the activation. `xdotool windowraise` is
-        the same X raise the desktop app's own launcher uses, and it restacks
-        without taking keyboard focus, so the Guide's composer keeps the caret.
+        window manager has finished the activation. GDK's raise_ is the same
+        restack request in-process: the old per-tick helper fork was an idle
+        process spawn every 1.5 s, and neither form takes keyboard focus, so
+        the Guide's composer keeps the caret.
         """
         if not self.window:
             return False
@@ -3508,14 +3539,6 @@ class FloatingJawn:
             gdk_window = self.window.get_window()
             if gdk_window:
                 gdk_window.raise_()
-                # GDK's raise can land before the WM finishes activating the
-                # app, so repeat the plain X raise that wins in practice.
-                xid = gdk_window.get_xid()
-                if xid:
-                    subprocess.Popen(
-                        ["xdotool", "windowraise", str(xid)],
-                        stdout=subprocess.DEVNULL,
-                        stderr=subprocess.DEVNULL)
         except Exception:
             pass
         return False
@@ -4865,11 +4888,11 @@ class FloatingJawn:
             GLib.idle_add(self._apply, data)
             ticks += 1
             if self.status == "idle":
-                every, pause = 10, 3.0
+                every, pause = 10, 5.0
             elif self.status == "calm":
-                every, pause = 6, 2.0
+                every, pause = 6, 3.0
             else:
-                every, pause = 5, 1.0
+                every, pause = 3, 2.0
             if ticks % every == 0:
                 try:
                     raw = self.client.get_text("/manager/sound/wake/layout",
@@ -4879,35 +4902,39 @@ class FloatingJawn:
                     layout = None
                 if isinstance(layout, dict):
                     with self.layout_lock:
+                        changed = (layout_content(self.layout)
+                                   != layout_content(layout))
                         self.layout = layout
                         self.layout_at = time.time()
-                    GLib.idle_add(
-                        self._apply_status,
-                        str(layout.get("status") or "active"))
-                    # The house size rides the same slow beat as the status:
-                    # a Guide-pill or page-menu change redraws him here too.
-                    reading = self._companion_reading()
-                    if reading is not None and reading.get("size"):
-                        GLib.idle_add(self._apply_size, str(reading.get("size")))
-                    elif layout.get("size"):
-                        GLib.idle_add(self._apply_size, str(layout.get("size")))
-                    # The page resolves app -> character and pushes it here; a
-                    # second lookup of /manager/wellness disagreed mid-swap and
-                    # the two writers swapped the face back and forth.
-                    self._apply_layout_character(layout)
+                    if changed:
+                        GLib.idle_add(
+                            self._apply_status,
+                            str(layout.get("status") or "active"))
+                        # The house size rides the same slow beat as the status:
+                        # a Guide-pill or page-menu change redraws him here too.
+                        reading = self._companion_reading()
+                        if reading is not None and reading.get("size"):
+                            GLib.idle_add(self._apply_size, str(reading.get("size")))
+                        elif layout.get("size"):
+                            GLib.idle_add(self._apply_size, str(layout.get("size")))
+                        # The page resolves app -> character and pushes it here;
+                        # a second lookup of /manager/wellness disagreed mid-swap
+                        # and the two writers swapped the face back and forth.
+                        self._apply_layout_character(layout)
                 # The unsolicited bubble row, for verdict acks (see
-                # _apply_server_bubble); fetched on the slow cadence only.
-                try:
-                    raw = self.client.get_text("/manager/thejawn/bubble",
-                                               timeout=5, limit=200000)
-                    fetched = json.loads(raw) if raw else None
-                    server_bubble = fetched.get("bubble") if isinstance(fetched, dict) else None
-                except Exception:
-                    server_bubble = None
-                    fetched = None
-                # Only a successful fetch may clear the showing line.
-                if fetched is not None:
-                    GLib.idle_add(self._apply_server_bubble, server_bubble)
+                # _apply_server_bubble); every other layout beat, only after a
+                # successful fetch can clear the showing line.
+                if ticks % (every * 2) == 0:
+                    try:
+                        raw = self.client.get_text("/manager/thejawn/bubble",
+                                                   timeout=5, limit=200000)
+                        fetched = json.loads(raw) if raw else None
+                        server_bubble = fetched.get("bubble") if isinstance(fetched, dict) else None
+                    except Exception:
+                        server_bubble = None
+                        fetched = None
+                    if fetched is not None:
+                        GLib.idle_add(self._apply_server_bubble, server_bubble)
             time.sleep(pause)
 
     def _layout_file_path(self):
