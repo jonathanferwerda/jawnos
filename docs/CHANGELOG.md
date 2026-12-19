@@ -3,6 +3,10 @@
 Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 (`v<version> - ...`) mark the points where `VERSION` was bumped.
 
+## 2026-12-19
+
+- v0.1.6503 - network: keep each window's remembered tab
+
 ## 2026-12-18
 
 - v0.1.6502 - chirp: wake the sender early enough that the frame fits the slot window

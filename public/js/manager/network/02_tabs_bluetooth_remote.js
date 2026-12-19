@@ -1,10 +1,11 @@
 // network/02_tabs_bluetooth_remote.js - the Network app's tabs and Bluetooth
 // tab. The tab choice is remembered per browser and restored when a window's
 // markup lands: the lazy app script runs before the server render, so the
-// document-ready pass alone never sees a freshly opened window. The Bluetooth
-// lists are filled from /manager/network/bluetooth/status. Remote Machines is
-// rendered by the template from the same remote_machine_lister the Controller
-// keyboard uses.
+// document-ready pass alone never sees a freshly opened window. One page-wide
+// key while a single Network is open; one key per window once a second is open,
+// so two views do not overwrite each other's pill. The Bluetooth lists are
+// filled from /manager/network/bluetooth/status. Remote Machines is rendered by
+// the template from the same remote_machine_lister the Controller keyboard uses.
 
 var network_tab_storage = 'network_tab';
 
@@ -12,9 +13,26 @@ function networkTabValid(tab) {
 	return tab === 'network' || tab === 'p2p' || tab === 'bluetooth' || tab === 'remote' || tab === 'controller';
 }
 
-function networkTabStored() {
-	var tab = 'network';
-	try { tab = localStorage.getItem(network_tab_storage) || 'network'; } catch (error) { tab = 'network'; }
+// One page-wide key while a single Network is open; one key per window once a
+// second is open, matching the scroll key and the other per-window apps.
+function networkTabStorageKey(win) {
+	var id = networkWindowId(win);
+	return ($('.wind[app="network"]').length > 1 && id) ? (network_tab_storage + '_' + id) : network_tab_storage;
+}
+
+function networkTabStored(win) {
+	var w = networkResolveWindow(win);
+	var key = networkTabStorageKey(w);
+	var tab = '';
+	try { tab = localStorage.getItem(key) || ''; } catch (error) { tab = ''; }
+	if (!networkTabValid(tab) && key !== network_tab_storage) {
+		// A window opened before a second copy (or never clicked while two were
+		// open) keeps its own live pill, else the browser's last pill, rather
+		// than dropping to the first tab.
+		var st = w.length ? networkWindowFor(w) : null;
+		if (st && networkTabValid(st.tab)) { tab = st.tab; }
+		else { try { tab = localStorage.getItem(network_tab_storage) || ''; } catch (error) { tab = ''; } }
+	}
 	return networkTabValid(tab) ? tab : 'network';
 }
 
@@ -22,6 +40,8 @@ function networkTabShow(tab, remember, win) {
 	if (!networkTabValid(tab)) { tab = 'network'; }
 	var w = networkResolveWindow(win);
 	if (w.length) { networkWindowBind(w); }
+	var st = w.length ? networkWindowFor(w) : null;
+	if (st) { st.tab = tab; }
 	var root = w.length ? w : $(document);
 	root.find('.network_tab_panel').each(function() {
 		var is_tab = $(this).attr('data-network-panel') === tab;
@@ -32,7 +52,7 @@ function networkTabShow(tab, remember, win) {
 		$(this).toggleClass('is-active', is_tab).attr('aria-selected', is_tab ? 'true' : 'false');
 	});
 	if (remember) {
-		try { localStorage.setItem(network_tab_storage, tab); } catch (error) { /* private mode */ }
+		try { localStorage.setItem(networkTabStorageKey(w), tab); } catch (error) { /* private mode */ }
 	}
 	if (tab === 'p2p') { networkP2PRefresh(); }
 	if (tab === 'bluetooth') { networkBluetoothRefresh(); }
@@ -187,7 +207,7 @@ function networkTabRestore(win) {
 	var app = w.length ? w.find('.network_app').first() : $();
 	if (!app.length || app[0].networkTabReady) { return; }
 	app[0].networkTabReady = true;
-	networkTabShow(networkTabStored(), false, w);
+	networkTabShow(networkTabStored(w), false, w);
 }
 
 function networkTabSeedNode(node) {

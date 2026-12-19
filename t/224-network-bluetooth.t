@@ -315,10 +315,13 @@ like($template, qr/remote_machine_lister/, 'Remote Machines uses the same lister
 
 my $tabs = source('public/js/manager/network/02_tabs_bluetooth_remote.js');
 like($tabs, qr/localStorage\.getItem\(network_tab_storage\)/, 'the last tab is read from localStorage');
-like($tabs, qr/localStorage\.setItem\(network_tab_storage/, 'and written back');
+like($tabs, qr/localStorage\.setItem\(networkTabStorageKey\(w\), tab\)/, 'and written back through the window key');
+like($tabs, qr/function networkTabStorageKey/, 'a second Network window gets its own tab key');
+like($tabs, qr/\.wind\[app="network"\]'\)\.length > 1/, 'the extra key appears only when a second window is open');
+like($tabs, qr/st\.tab = tab/, 'the live window remembers its pill in its slot');
 like($tabs, qr/function networkTabRestore/, 'the remembered tab is restored when a window render lands');
 like($tabs, qr/MutationObserver/, 'a late server render is watched for after the lazy script runs');
-like($tabs, qr/networkTabShow\(networkTabStored\(\), false, w\)/, 'the restore paints that window only');
+like($tabs, qr/networkTabShow\(networkTabStored\(w\), false, w\)/, 'the restore paints that window only');
 like($tabs, qr/root\.find\('\.network_tab_panel'\)/, 'tab switching is scoped to its own window');
 like($tabs, qr/networkTabShow\(tab, true, networkWind\(this\)\)/, 'a tab click remembers and scopes to the clicked window');
 like($tabs, qr/bluetooth\/status/, 'the tab reads the Bluetooth status route');
