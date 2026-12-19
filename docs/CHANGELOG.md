@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-19
 
+- v0.1.6591 - power audit: name flattened Chromium cmdlines from the first token
 - v0.1.6590 - voice/guide: noisy-prefix commands skip gallery/mail lists; bound every reply
 - v0.1.6589 - power audit: root-name label and argv[0] fallback names for client trees
 - v0.1.6588 - webui audit: sample local jawnos-desktop process trees with power_audit

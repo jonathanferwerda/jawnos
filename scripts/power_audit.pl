@@ -440,22 +440,29 @@ sub power_audit_read_cmd {
 	return $cmd;
 }
 
-# The fallback name for a process that has no job file: its argv[0] basename
-# (QtWebEngineProcess, python3), or /proc/<pid>/comm when the cmdline is empty.
-# The last argv token used to be taken instead, which named a Chromium process
-# after its final flag (--variations-seed-version).
+# The fallback name for a process that has no job file: the executable's basename
+# from its cmdline. Chromium rewrites its cmdline as one space-separated string
+# rather than NUL-separated arguments, so the first whitespace-delimited token
+# is taken; taking the segment after the last slash named the renderer after a
+# path inside its own flags ('resources --disable-...').
+sub power_audit_name_from_cmdline {
+	my ($raw) = @_;
+	return '' unless defined $raw && length $raw;
+	my ($first) = $raw =~ /^\s*([^\0\s]+)/;
+	return '' unless defined $first && length $first;
+	my ($base) = $first =~ m{([^/]+)$};
+	$base = $first unless defined $base && length $base;
+	return $base // '';
+}
+
 sub power_audit_read_name {
 	my ($pid) = @_;
 	if (open(my $fh, '<:raw', "/proc/$pid/cmdline")) {
 		local $/;
 		my $raw = <$fh> // '';
 		close $fh;
-		my ($argv0) = split /\0/, $raw;
-		if (defined $argv0 && length $argv0) {
-			my ($base) = $argv0 =~ m{([^/]+)$};
-			$base = $argv0 unless defined $base && length $base;
-			return $base if length $base;
-		}
+		my $name = power_audit_name_from_cmdline($raw);
+		return $name if length $name;
 	}
 	if (open(my $fh, '<', "/proc/$pid/comm")) {
 		my $comm = <$fh> // '';

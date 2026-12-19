@@ -147,6 +147,9 @@ like($hout, qr/--root-name NAME/, 'and names the tree-root label option');
 my $self_name = main::power_audit_read_name($$);
 ok(length $self_name, 'a process gets a fallback name');
 unlike($self_name, qr/^-/, 'and it is not a flag');
+is(main::power_audit_name_from_cmdline("/usr/bin/python3\0/home/x/app.py\0"), 'python3', 'a NUL-separated cmdline names the executable');
+is(main::power_audit_name_from_cmdline('/usr/lib/qt6/QtWebEngineProcess --type=renderer --variations-seed-version'), 'QtWebEngineProcess', 'a Chromium space-flattened cmdline names the executable, not a flag');
+is(main::power_audit_name_from_cmdline(''), '', 'an empty cmdline has no name');
 
 my ($brc, $bout) = run_audit('--bogus');
 is($brc, 2, 'an unknown option exits 2');
