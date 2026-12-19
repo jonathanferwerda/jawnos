@@ -554,6 +554,7 @@ like($session, qr{desktop-app\.pid}, 'the marker has one path');
 my $voice_py = do { open my $fh, '<', "$root/desktop/jawnos_desktop/voice.py" or die $!; local $/; <$fh> };
 like($voice_py, qr{def _watch_desktop\(}, 'the listener watches the desktop app');
 like($voice_py, qr{"preference": str\(self\.settings\.get\("preference"\) or "auto"\)}, 'the desktop listener sends its preference');
+like($voice_py, qr{"preference": "auto"}, 'the desktop listener keeps the preference setting');
 like($voice_py, qr{session\.app_left\(\)}, 'and stops when its app is gone');
 my $qt = do { open my $fh, '<', "$root/desktop/jawnos_desktop/qt_shell.py" or die $!; local $/; <$fh> };
 like($qt, qr{companion\.session_start\(os\.getpid\(\)\)}, 'the Qt shell starts the session');

@@ -58,6 +58,7 @@ DEFAULTS = {
     "follow_up_seconds": 8,
     "duck": True,
     "duck_percent": 10,
+    "preference": "auto",      # auto / prefer / avoid in the house's room arbiter
     "silence_ms": 1000,
     "max_utterance_ms": 12000,
     "conversation_minutes": 5,

@@ -388,6 +388,11 @@ class ClaimTests(unittest.TestCase):
     def test_device_id_names_the_desktop(self):
         self.assertTrue(voice.desktop_device_id().startswith("desktop-"))
 
+    def test_a_stored_preference_survives_load_settings(self):
+        voice.save_settings({"preference": "avoid"})
+        self.assertEqual(voice.load_settings().get("preference"), "avoid")
+        self.assertEqual(voice.DEFAULTS.get("preference"), "auto")
+
     def test_ui_focus_comes_from_the_page_layout(self):
         path = os.path.join(os.environ["XDG_STATE_HOME"], "jawnos",
                             "voice-widget-layout.json")
@@ -413,6 +418,7 @@ class ClaimTests(unittest.TestCase):
         self.daemon.claim_client = ClaimClient()
         self.daemon.claim_gen = 7
         self.daemon.capture = bytearray()
+        self.daemon.settings["preference"] = "prefer"
         with mock.patch.object(voice, "ui_focused", return_value=True):
             self.daemon._claim_wake(7, 204, 800.0, 80.0)
         self.assertEqual(seen.get("kind"), "desktop")
@@ -420,6 +426,7 @@ class ClaimTests(unittest.TestCase):
         self.assertEqual(seen.get("ui_focused"), "1")
         self.assertEqual(seen.get("confidence"), "0.800")
         self.assertEqual(seen.get("snr"), "10.00")
+        self.assertEqual(seen.get("preference"), "prefer")
         decision, answer, gen = self.daemon.claim_result
         self.assertEqual(decision, "yield")
         self.assertEqual(answer.get("holder"), "deck-1")
