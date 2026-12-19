@@ -785,6 +785,66 @@ sub accessibility_libro_lines($text) {
 	return (\@lines, $file_balance);
 }
 
+# --- Koho accessibility snapshot -> bank lines --------------------------------
+# The Koho Spend Activity screen prints a dated heading ("December 18, 2026")
+# above rows shaped "<description> <time> pm • <category> <amount>", with an
+# optional trailing "Pay Later" tag on a purchase. Koho prints a credit with a
+# leading "+" and prints ordinary spending bare, without a minus, so a bare
+# amount is money out. The description is the text before the time/category
+# separator; the amount is the trailing currency token.
+sub accessibility_koho_lines($text) {
+	require Time::Local;
+	my %month = (
+		jan => 1, feb => 2, mar => 3, apr => 4, may => 5, jun => 6,
+		jul => 7, aug => 8, sep => 9, oct => 10, nov => 11, dec => 12,
+	);
+	my ($date_ts, @lines);
+	foreach my $raw ( split /\n/, (defined $text ? $text : '') ) {
+		my $line = $raw;
+		$line =~ s/\r$//;
+		$line =~ s/^\s+|\s+$//g;
+		next unless length $line;
+		if ($line =~ /^([A-Za-z]{3,9})\.?\s+(\d{1,2}),?\s+(\d{4})$/) {
+			my $m = $month{lc(substr($1, 0, 3))};
+			my $day = $2 + 0;
+			my $year = $3 + 0;
+			next unless $m && $day >= 1 && $day <= 31 && $year >= 1970;
+			my $ts = eval { Time::Local::timelocal(0, 0, 12, $day, $m - 1, $year) };
+			$date_ts = defined $ts ? $ts * 1000 : undef;
+			next;
+		}
+		next unless defined $date_ts;
+		my $body = $line;
+		$body =~ s/\s+Pay\s+Later\s*$//i;
+		next unless $body =~ /([+-]?)\s*\$\s*([0-9][0-9,]*\.[0-9]{2})\s*$/;
+		my ($sign, $digits) = ($1 // '', $2);
+		my $amount_start = $-[0];
+		$digits =~ s/,//g;
+		my $amount = $digits + 0;
+		# Credits carry "+"; bare amounts are spending and leave the account.
+		$amount = -$amount if $sign eq '' || $sign eq '-';
+		$body = substr($body, 0, $amount_start);
+		$body =~ s/\s+$//g;
+		my $description = $body;
+		if ($description =~ /^(.*)\s+\d{1,2}:\d{2}\s*(?:[AaPp]\.?[Mm]\.?)?\s+.*$/) {
+			$description = $1;
+		}
+		elsif ($description =~ /^(.*?)\s*[•·]\s*.*$/) {
+			$description = $1;
+		}
+		$description =~ s/^\s+|\s+$//g;
+		next unless length $description;
+		push @lines, {
+			timestamp   => $date_ts,
+			amount      => $amount,
+			description => $description,
+			type        => ($description =~ /\be[\s-]?transfer\b|\btransfer\b/i ? 'Transfer' : ''),
+		};
+	}
+	@lines = sort { $a->{'timestamp'} <=> $b->{'timestamp'} || $a->{'description'} cmp $b->{'description'} } @lines;
+	return (\@lines, undef);
+}
+
 # Resolve the ledger account an accessibility tracked app belongs to: the
 # entry's own `account`, else a house account setting whose app name shares a
 # word with the package or label (Libro -> libro_chequing).

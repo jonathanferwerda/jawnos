@@ -1150,21 +1150,27 @@ sub accessibility_ledger_check {
 		}
 	}
 	my $use_libro = ($package =~ /^ca\.libro(?:\.|$)/i) ? 1 : 0;
+	my $use_koho = ($package =~ /^ca\.koho(?:\.|$)/i) ? 1 : 0;
 	my $cfg = &subs::accessibility_for(&subs::signatorial_designer());
 	my ($entry) = grep { ref $_ eq 'HASH' && ($_->{'package'} || '') eq $package } @{ $cfg->{'apps'} || [] };
-	$entry ||= { package => $package, label => ($use_libro ? 'Libro' : $package), mode => 'ledger' };
+	$entry ||= { package => $package, label => ($use_libro ? 'Libro' : ($use_koho ? 'Koho' : $package)), mode => 'ledger' };
 	my ($lines, $file_balance) = $use_libro
 		? &subs::accessibility_libro_lines($text)
-		: &subs::accessibility_generic_lines($text);
+		: $use_koho
+			? &subs::accessibility_koho_lines($text)
+			: &subs::accessibility_generic_lines($text);
 	unless (ref $lines eq 'ARRAY' && scalar @{$lines}) {
 		return { ok => 0, error => ($use_libro
 			? 'No dated transaction lines were found on the Libro screen.'
-			: 'No dated transaction lines were found on the screen.') };
+			: $use_koho
+				? 'No dated transaction lines were found on the Koho screen.'
+				: 'No dated transaction lines were found on the screen.') };
 	}
 	my $account = $arg->{'account'} || &subs::accessibility_account_for($entry);
 	return { ok => 0, error => 'No ledger account matches this app.' } unless defined $account && length $account;
-	my $screen_name = $use_libro ? 'Libro' : ($entry->{'label'} || $entry->{'package'} || 'screen');
-	my $result = &bank_reconcile_result($account, $lines, ($use_libro ? 'libro-screen' : 'screen'), $file_balance, undef, undef);
+	my $screen_name = $use_libro ? 'Libro' : ($use_koho ? ($entry->{'label'} || 'Koho') : ($entry->{'label'} || $entry->{'package'} || 'screen'));
+	my $source_label = $use_libro ? 'libro-screen' : ($use_koho ? 'koho-screen' : 'screen');
+	my $result = &bank_reconcile_result($account, $lines, $source_label, $file_balance, undef, undef);
 	my $now = &subs::rightNow();
 	my @suggestions;
 	foreach my $line ( @{ $result->{'lines'} || [] } ) {
@@ -1235,7 +1241,7 @@ sub accessibility_ledger_check {
 		checked_at        => $arg->{'checked_at'} || $now,
 		package           => $package,
 		account           => $account,
-		source            => $arg->{'source'} || 'screen',
+		source            => $arg->{'source'} || $source_label,
 		snapshot_at       => defined $snapshot_at ? $snapshot_at + 0 : 0,
 		lines_count       => scalar @{$lines},
 		matched_count     => $result->{'matched_count'} || 0,

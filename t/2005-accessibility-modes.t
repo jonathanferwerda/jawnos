@@ -56,6 +56,39 @@ is($transfer->{'type'}, 'Transfer', 'a transfer description carries the transfer
 my ($empty_generic) = subs::accessibility_generic_lines("not a statement\n");
 is(scalar @{$empty_generic}, 0, 'a screen with no dated rows parses to nothing');
 
+# --- Koho Spend Activity parser ----------------------------------------------
+my $koho = <<'TXT';
+Spend Activity
+December 18, 2026
+Pay Later Fee Payment 12:40 pm • Other $15.00
+Pay Later Principal Payment 12:40 pm • Other $84.74
+E-Transfer From: Jonathan Ferwerda 12:40 pm • Other +$215.00
+December 09, 2026
+Pay Later Principal Payment 4:15 am • Other $15.39
+Cover Funds Used 4:15 am • Other +$5.31
+Pay Later Fee Payment 4:15 am • Other $5.31
+Cover Funds Used 4:15 am • Other +$15.39
+November 30, 2026
+Ollama 4:43 pm • Retail $148.63 Pay Later
+Foreign_Txn : Foreign Transaction Fee 7:44 pm • Bills and Services $1.14
+Cover Bundle Fee (refund) 2:29 pm • Other +$13.33
+TXT
+my ($klines, $kbal) = subs::accessibility_koho_lines($koho);
+is(scalar @{$klines}, 10, 'the Koho parser reads every dated Spend Activity row');
+ok(!defined $kbal, 'Koho Spend Activity rows carry no running balance');
+is($klines->[0]->{'description'}, 'Cover Bundle Fee (refund)', 'Koho rows are oldest-first with the time and category stripped');
+my ($kfee) = grep { $_->{'description'} eq 'Pay Later Fee Payment' && $_->{'amount'} == -15 } @{$klines};
+ok($kfee, 'a bare Koho amount is money out');
+my ($ketransfer) = grep { $_->{'description'} eq 'E-Transfer From: Jonathan Ferwerda' } @{$klines};
+is($ketransfer->{'amount'}, 215, 'a leading + on the Koho screen is money in');
+is($ketransfer->{'type'}, 'Transfer', 'a Koho e-transfer row carries the transfer type');
+my ($kollama) = grep { $_->{'description'} eq 'Ollama' } @{$klines};
+is($kollama->{'amount'}, -148.63, 'a trailing Pay Later tag is not part of the description or amount');
+my ($kcover) = grep { $_->{'description'} eq 'Cover Funds Used' && $_->{'amount'} == 15.39 } @{$klines};
+ok($kcover, 'Koho Cover Funds Used rows keep their positive sign');
+my ($kempty) = subs::accessibility_koho_lines("not a statement\n");
+is(scalar @{$kempty}, 0, 'a Koho screen with no dated rows parses to nothing');
+
 # --- transcript diffing, dedupe, chrome and cap -------------------------------
 my $prev_screen = <<'TXT';
 9:41
@@ -296,11 +329,12 @@ like($offer_sug->{'title'}, qr/Meet at noon/, 'the offer previews the picked tex
 
 # --- ledger check picks the parser by package ---------------------------------
 {
-	my ($parser_for, $suggestions_written);
+	my ($parser_for, $suggestions_written, $captured);
 	no warnings 'redefine';
 	local *subs::accessibility_for = sub { return { apps => [
 		{ package => 'com.example.bank', label => 'Bank', mode => 'ledger', account => 'bank_acct' },
 		{ package => 'ca.libro.android', label => 'Libro', mode => 'ledger', account => 'libro_chequing' },
+		{ package => 'ca.koho', label => 'Koho', mode => 'ledger', account => 'koho' },
 	] } };
 	local *subs::signatorial_designer = sub { return 'a' x 32 };
 	local *subs::rightNow = sub { return 1_800_000_000_000 };
@@ -310,6 +344,7 @@ like($offer_sug->{'title'}, qr/Meet at noon/, 'the offer previews the picked tex
 	local *Manager::bank_reconcile_result = sub {
 		my ($account, $lines, $filename, $bal) = @_;
 		$parser_for = $filename;
+		$captured = [ map { +{ %{$_} } } @{$lines} ] if $filename eq 'koho-screen';
 		return { lines => $lines, outstanding => [], matched_count => scalar(@{$lines}), unmatched_count => 0,
 			covered_count => 0, delta_defined => 1, delta => 0, statement_balance => $bal, ledger_balance => $bal };
 	};
@@ -322,6 +357,16 @@ like($offer_sug->{'title'}, qr/Meet at noon/, 'the offer previews the picked tex
 	is($libro_res->{'ok'}, 1, 'the Libro check still runs');
 	is($parser_for, 'libro-screen', 'ca.libro keeps the Libro parser');
 	is($libro_res->{'account'}, 'libro_chequing', 'Libro resolves its own account');
+	my $koho_res = Manager::accessibility_ledger_check({ package => 'ca.koho', text => "December 18, 2026\nPay Later Fee Payment 12:40 pm • Other \$15.00\nE-Transfer From: Jonathan Ferwerda 12:40 pm • Other +\$215.00\n" });
+	is($koho_res->{'ok'}, 1, 'the Koho check runs');
+	is($parser_for, 'koho-screen', 'ca.koho uses the Koho parser');
+	is($koho_res->{'lines_count'}, 2, 'both Koho rows feed the matcher');
+	is($koho_res->{'source'}, 'koho-screen', 'the Koho check records its parser source');
+	is($koho_res->{'account'}, 'koho', 'Koho resolves its own account');
+	my ($kf) = grep { $_->{'description'} eq 'Pay Later Fee Payment' } @{$captured || []};
+	is($kf->{'amount'}, -15, 'the ledger check sees a Koho bare fee as money out');
+	my ($ke) = grep { $_->{'description'} eq 'E-Transfer From: Jonathan Ferwerda' } @{$captured || []};
+	is($ke->{'amount'}, 215, 'the ledger check sees a Koho + amount as money in');
 	ok($suggestions_written, 'a direct ledger check still writes the suggestion payload');
 }
 
@@ -383,6 +428,7 @@ my $body = join ' ', @{ $topic->{'body'} || [] };
 like($body, qr/Selection mode treats the latest snapshot/, 'the Configure help explains Selection mode');
 like($body, qr/Transcript mode turns successive changed snapshots/, 'the Configure help explains Transcript mode');
 like($body, qr/generic screen parser/, 'the Configure help explains the generalized ledger parser');
+like($body, qr/Koho Spend Activity parser/, 'the Configure help explains the Koho parser');
 like($body, qr/Selection and transcript card/, 'the Configure help names the pill card');
 
 done_testing();
