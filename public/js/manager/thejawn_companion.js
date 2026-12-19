@@ -2563,6 +2563,18 @@ function thejawnBubbleRenderContext(r, sent) {
 }
 
 function thejawnBubbleWebMeasure() {
+	/* The manager page owns the Web window: this restores and raises it and
+	   starts its own measure toggle, whether the window was behind another,
+	   minimised, or the page had been away. */
+	if (typeof window.jawnosWebMeasureOpen === 'function') {
+		var status = String(window.jawnosWebMeasureOpen() || '');
+		if (status === 'clicked' || status === 'already') {
+			thejawnBubbleStatus(thejawnBubbleT('Choose the value to measure on the page.'));
+			return;
+		}
+		thejawnBubbleStatus(thejawnBubbleT('Open a website in Web to use its data as a measure.'));
+		return;
+	}
 	var toggle = $('#web_measure_toggle');
 	if (toggle.length) {
 		if (toggle.attr('toggle') !== 'on') { toggle.trigger('click'); }

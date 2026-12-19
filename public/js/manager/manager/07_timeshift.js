@@ -741,3 +741,43 @@ $(document).on('click', '#web_measure_toggle', function() {
 	t.attr('toggle', tog);
 });
 
+// Open the Web window's own measure picker from outside the page window: a
+// phone's native bubble (or the page companion) calls this on the manager
+// WebView after it has been brought to the front. A hidden or minimised Web
+// window is restored and raised first, then its measure toggle is started; the
+// picker itself still belongs to the web window's toggle and iframe. Returns
+// 'clicked', 'already', 'no_web', 'no_site' or 'error'.
+function jawnosWebMeasureWindow() {
+	var wins = $('.wind[app="web"]');
+	if (!wins.length) { return $(); }
+	var visible = wins.filter(':visible');
+	return visible.length ? visible.last() : wins.last();
+}
+
+function jawnosWebMeasureOpen() {
+	try {
+		var win = jawnosWebMeasureWindow();
+		if (!win.length) { return 'no_web'; }
+		if (!win.is(':visible')) {
+			if (typeof windowRestorer == 'function') { windowRestorer(win.attr('timestamp'), 'web'); }
+			else { win.show(); }
+		}
+		if (typeof pressWindow == 'function') { pressWindow(win); }
+		else if (typeof topLevelNow == 'function') { topLevelNow(win); }
+		if (typeof windowPhoneChecker == 'function' && windowPhoneChecker()
+				&& typeof windowStacker == 'function') {
+			windowStacker('web', true);
+		}
+		var toggle = win.find('#web_measure_toggle').first();
+		if (!toggle.length) { toggle = $('#web_measure_toggle').first(); }
+		if (!toggle.length || !toggle.attr('uuid') || !toggle.attr('app')) { return 'no_site'; }
+		if (toggle.attr('toggle') === 'on') { return 'already'; }
+		toggle.trigger('click');
+		return 'clicked';
+	} catch (e) {
+		return 'error';
+	}
+}
+
+window.jawnosWebMeasureOpen = jawnosWebMeasureOpen;
+

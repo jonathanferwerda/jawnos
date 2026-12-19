@@ -1,4 +1,4 @@
-# tests-for: public/js/manager/thejawn_companion.js public/js/chunks/assistant.js public/js/chunks/assistant/01_conversation.js templates/manager.html.ep perl/help/topics_apps.pl
+# tests-for: public/js/manager/thejawn_companion.js public/js/manager/manager/07_timeshift.js public/js/chunks/assistant.js public/js/chunks/assistant/01_conversation.js templates/manager.html.ep perl/help/topics_apps.pl
 # covers:    the WebUI side of the thejawn extension: circle capture with
 #            Read/Copy/Screenshot/Translate/Detect chips (no model call on
 #            capture), context-aware tap actions, the shared thejawn_bubble
@@ -19,6 +19,7 @@ use JawnOSTest;
 
 my $root = JawnOSTest::root();
 my $companion = read_file("$root/public/js/manager/thejawn_companion.js");
+my $timeshift = read_file("$root/public/js/manager/manager/07_timeshift.js");
 my $assistant = read_file("$root/public/js/chunks/assistant.js");
 my $converse  = read_file("$root/public/js/chunks/assistant/01_conversation.js");
 my $manager_ep = read_file("$root/templates/manager.html.ep");
@@ -69,6 +70,13 @@ like($companion, qr/op === 'web_measure'/, 'web_measure is a context action');
 like($companion, qr/op === 'web_save'/, 'web_save is a context action');
 like($companion, qr/#web_measure_toggle/, 'web_measure triggers the existing measure picker');
 like($companion, qr{url: '/manager/note_save'}, 'web_save saves selected text to Notes');
+like($companion, qr/window\.jawnosWebMeasureOpen\(\)/, 'the bubble asks the manager page to open the web measure picker');
+like($timeshift, qr/function jawnosWebMeasureOpen\s*\(/, 'the manager page declares the web measure opener');
+like($timeshift, qr/window\.jawnosWebMeasureOpen = jawnosWebMeasureOpen/, 'the measure opener is exposed to the native WebView');
+like($timeshift, qr/windowRestorer\(win\.attr\('timestamp'\), 'web'\)/, 'a hidden web window is restored before measuring');
+like($timeshift, qr/pressWindow\(win\)/, 'the web window is raised to the front');
+like($timeshift, qr/if \(!toggle\.length \|\| !toggle\.attr\('uuid'\) \|\| !toggle\.attr\('app'\)\) \{ return 'no_site'; \}/, 'a missing website reports no_site');
+like($timeshift, qr/toggle\.trigger\('click'\);\s*return 'clicked';/, 'the real measure toggle is clicked');
 like($companion, qr/thejawnSuggestionsApply\(r\.suggestions\)/, 'reconcile suggestions join the companion suggestions');
 like($companion, qr/function thejawnBubbleThreadMerge\s*\(/, 'the shared thread merge helper exists');
 like($companion, qr/function thejawnBubbleThreadLoad\s*\(/, 'the bubble loads the shared thread');
