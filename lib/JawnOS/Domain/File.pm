@@ -416,7 +416,6 @@ sub media_fetch_on_demand_p {
 	# Server first, then the machine the row came from, then the rest: one order
 	# for the whole house, shared with the games library (peer_candidates).
 	my @candidates = @{ &subs::peer_candidates($remembered) };
-	eval { $Manager::log->info('fod: path=' . $path . ' want=' . ($has_want ? $want : '-') . ' id=' . ($has_identity ? $entry->{'appt_uuid'} . '/' . $entry->{'file_uuid'} : '-') . ' candidates=' . join(',', map { ($_->{'hostname'} // '?') . ':' . ($_->{'uuid'} // '?') } @candidates)) } if $Manager::log;
 	return $promise->resolve(0) unless @candidates;
 	my $dir = $path;
 	$dir =~ s{/[^/]+$}{};
@@ -447,7 +446,6 @@ sub media_fetch_on_demand_p {
 			my $seen = 0 + ($row->{'server_time'} // $row->{'timestamp'} // 0);
 			next if $seen && $now - $seen > 120000;
 			my $agent = eval { &subs::remote_agent_for($row->{'uuid'}) } || {};
-			eval { $Manager::log->info('fod: try ' . ($row->{'hostname'} // '?') . ' err=' . ($agent->{'error'} // '') . ' manager=' . ($agent->{'manager'} // '')) } if $Manager::log;
 			next if $agent->{'error'} || !$agent->{'manager'};
 			my $url = $agent->{'manager'} . '/file_open?as_is=yes&remoted=yes&subprocess=yes';
 			$url .= '&file=' . &subs::url_escape($want) if $has_want;
@@ -458,19 +456,14 @@ sub media_fetch_on_demand_p {
 			}
 			my $chain = eval {
 				$agent->{'ua'}->inactivity_timeout(6)->request_timeout(20)->connect_timeout(4)
-					->get_promise($url)
+					->get_p($url)
 			};
-			unless ($chain) {
-				eval { $Manager::log->info('fod: chain failed ' . ($row->{'hostname'} // '?') . ' ' . ($@ || 'undef')) } if $Manager::log;
-				next;
-			}
+			next unless $chain;
 			$chain->then(sub {
 				my ($tx) = @_;
 				my $res = $tx ? $tx->res : undef;
-				eval { $Manager::log->info('fod: reply ' . ($row->{'hostname'} // '?') . ' url=' . $url . ' code=' . ($res ? ($res->code // '?') : 'none') . ' len=' . ($res ? length($res->body // '') : 0) . ' head=' . substr(($res ? $res->body : '') // '', 0, 24)) } if $Manager::log;
 				unless ($res && $res->is_success) { $next->(); return; }
 				my $bytes = &synced_file_payload($res->body, $path);
-				eval { $Manager::log->info('fod: payload ' . ($row->{'hostname'} // '?') . ' bytes=' . (defined $bytes ? length($bytes) : 'undef')) } if $Manager::log;
 				unless (defined $bytes && length $bytes) { $next->(); return; }
 				my $temp = $path . '.part.' . $$ . '.' . int(rand(1_000_000));
 				my $wrote = eval { &write_file($temp, $bytes); 1 };
@@ -483,8 +476,6 @@ sub media_fetch_on_demand_p {
 				}
 				$finish->(1);
 			})->catch(sub {
-				my ($err) = @_;
-				eval { $Manager::log->info('fod: reject ' . ($row->{'hostname'} // '?') . ' ' . ($err // 'unknown')) } if $Manager::log;
 				$next->();
 			});
 			return;

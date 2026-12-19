@@ -251,7 +251,7 @@ like($fetch, qr/\@\{ &subs::peer_candidates\(\$remembered\) \}/,
 	sub inactivity_timeout { $_[0] }
 	sub request_timeout { $_[0] }
 	sub connect_timeout { $_[0] }
-	sub get_promise {
+	sub get_p {
 		my ($self, $url) = @_;
 		$last_url = $url;
 		my $res = bless { body => $self->{body} }, 'FakeRes';
@@ -319,6 +319,9 @@ like($fetch, qr/\@\{ &subs::peer_candidates\(\$remembered\) \}/,
 like($fetch, qr/remoted=yes/, 'a peer answers the read instead of handing it on again');
 like($fetch, qr/&synced_file_payload\(\$res->body, \$path\)/,
 	'and the body goes through the sentinel-aware check');
+like($fetch, qr/->get_p\(\$url\)/,
+	'the fetch uses the promise method Mojo::UserAgent actually has');
+unlike($fetch, qr/get_promise/, 'not a method that never existed on the agent');
 like($fetch, qr/&files_cache_note\(\$path\);/, 'a fetched file is remembered for the sweep');
 
 # --- the sweep runs where the machine already ticks --------------------------
