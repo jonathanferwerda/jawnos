@@ -47,13 +47,32 @@ require "$root/lib/JawnOS/Manager/Part31.pm";
 	local *subs::db_query = sub {
 		return FakeApptRows->new([ { file => encode_json([ {
 			f => '/sdcard/x.jpg', thumb => '/sdcard/.thumbs/x.png', uuid => 'u1',
-			remote_uuid => 'peeruuid', remote_peer => 'peeruuid',
-		} ]), encryption_standard => '' } ]);
+			remote_uuid => 'peeruuid', remote_peer => 'peeruuid', remote_f => '/other-device/x.jpg',
+		} ]), encryption_standard => '', uuid => 'appt-uuid', app => 'colin_urbaniak' } ]);
 	};
-	my ($f, $thumb, $std, $remote) = Manager::attachment_resolve({ uuid => 'u1', f => '/missing/x.jpg' });
+	my ($f, $thumb, $std, $remote, $remote_peer, $remote_f, $appt_uuid, $app) =
+		Manager::attachment_resolve({ uuid => 'u1', f => '/missing/x.jpg' });
 	is($f, '/sdcard/x.jpg', 'the appointment filing resolves the missing attachment path');
 	is($thumb, '/sdcard/.thumbs/x.png', 'and its thumb');
 	is($remote, 'peeruuid', 'and its remote source');
+	is($remote_f, '/other-device/x.jpg', 'and the path on the machine that holds it');
+	is($appt_uuid, 'appt-uuid', 'and the appointment that owns the file');
+	is($app, 'colin_urbaniak', 'and its app');
+}
+{
+	local *subs::db_query = sub {
+		return FakeApptRows->new([ { file => encode_json([ {
+			f => '/home/jawn/Pictures/2268400391/a.jpg.enc', thumb => '/home/jawn/Pictures/2268400391/.thumbs/a.png.enc',
+			uuid => 'u2', type => 'image' } ]), encryption_standard => '',
+			uuid => 'appt-old', app => '2268400391' } ]);
+	};
+	my ($f, undef, undef, $remote, undef, $remote_f, $appt_uuid, $app) =
+		Manager::attachment_resolve({ uuid => 'u2', f => '/missing/a.jpg.enc' });
+	is($f, '/home/jawn/Pictures/2268400391/a.jpg.enc', 'an old MMS filing resolves its local path');
+	is($remote, undef, 'with no recorded remote source');
+	is($remote_f, undef, 'and no remote path');
+	is($appt_uuid, 'appt-old', 'but the appointment identity is carried to fetch it');
+	is($app, '2268400391', 'and the app');
 }
 
 my $app_file = source('templates/apps/app_file.html.ep');
@@ -63,6 +82,14 @@ my $message = source('templates/mail/message.html.ep');
 like($message, qr/Manager::attachment_resolve\(\$att\)/, 'the chat bubble resolves the attachment filing');
 like($message, qr/&remote_uuid=/, 'and asks for the remote copy when the bytes are elsewhere');
 like($message, qr/my \$local_thumb = .*-e \$athumb/s, 'preferring a local thumb when this machine has it');
+like($message, qr/&appt_uuid=/, 'an old attachment with no remote source names its appointment file');
+like($message, qr/\$aremote_f \|\| \$att->\{'remote_f'\}/, 'and relays the path the other machine knows');
+
+like($app_file, qr/\$display_file = .*\$f->\{'remote_f'\}/,
+	'the appointment file block relays the peer path when the local one is elsewhere');
+like($app_file, qr/&appt_uuid=/, 'and names the appointment file when neither machine recorded a path');
+like($app_file, qr/\$f->\{'uuid'\} && \$l->\{'uuid'\}/,
+	'so a synced row with no local bytes is not skipped entirely');
 
 my $part02 = source('lib/JawnOS/Manager/Part02.pm');
 like($part02, qr/return 0 unless defined \$type && \$type =~ m\{\^\(\?:audio\|video\|image\)\/\}/,

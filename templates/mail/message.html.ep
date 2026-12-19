@@ -60,17 +60,23 @@
 		<% if (scalar @{$chat_atts} > 0) { %><span class="mail_message_attachments" style="display:block;clear:both;"><% foreach my $att (@{$chat_atts}) {
 	# The attachment's stored path is the phone's; the appointment filing names
 	# where the sealed copy lives on this machine and which peer still holds it.
-	my ($af, $athumb, undef, $aremote) = &Manager::attachment_resolve($att);
+	my ($af, $athumb, undef, $aremote, undef, $aremote_f, $aappt, $aapp) = &Manager::attachment_resolve($att);
 	my $local_thumb = ($athumb && -e $athumb) ? $athumb : (($att->{'thumb'} && -e $att->{'thumb'}) ? $att->{'thumb'} : '');
 	my $remote = $aremote || $att->{'remote_uuid'} || '';
+	my $remote_file = $aremote_f || $att->{'remote_f'} || $af || $att->{'f'} || $att->{'thumb'} || '';
+	my $identity = ($aappt && $att->{'uuid'})
+		? '&appt_uuid=' . $aappt . '&file_uuid=' . $att->{'uuid'}
+			. (length($aapp || '') ? '&app=' . &subs::url_escape_utf8($aapp) : '')
+		: '';
+	my $app_q = length($aapp || '') ? '&app=' . &subs::url_escape_utf8($aapp) : '';
 	my $src;
-	if (length $local_thumb) { $src = '/file_open?thumb=1&file=' . $local_thumb; }
-	elsif ($af && -e $af) { $src = '/file_open?thumb=1&file=' . $af; }
+	if (length $local_thumb) { $src = '/file_open?thumb=1&file=' . $local_thumb . $app_q; }
+	elsif ($af && -e $af) { $src = '/file_open?thumb=1&file=' . $af . $app_q; }
 	elsif (length $remote) {
-		my $rf = $af || $att->{'f'} || $att->{'thumb'} || '';
-		$src = '/file_open?thumb=1&file=' . $rf . '&remote_uuid=' . $remote;
+		$src = '/file_open?thumb=1&file=' . $remote_file . '&remote_uuid=' . $remote . $identity . $app_q;
 	}
-	elsif ($af || $att->{'f'} || $att->{'thumb'}) { $src = '/file_open?thumb=1&file=' . ($af || $att->{'f'} || $att->{'thumb'}); }
+	elsif (length $identity) { $src = '/file_open?thumb=1&file=' . ($af || $att->{'f'} || $att->{'thumb'} || '') . $identity; }
+	elsif ($af || $att->{'f'} || $att->{'thumb'}) { $src = '/file_open?thumb=1&file=' . ($af || $att->{'f'} || $att->{'thumb'}) . $app_q; }
 	else { $src = $att->{'src'} || '/images/decipherable/file.png'; }
 	%><img class="little_thumb" src="<%= $src %>" hint="<%= $att->{'name'} || 'Attachment' %>"><% } %></span><% } %>
 		<% if (!$chat) { %><br><% } %>

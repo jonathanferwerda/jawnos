@@ -145,7 +145,9 @@ SH
 # --- the details view draws the preview, downloads the original --------------
 like( $app_file, qr/my \$display = \(\$f->\{'preview'\} && -e \$f->\{'preview'\}\)/,
 	'app_file picks the preview when it exists' );
-like( $app_file, qr/src="\/file_open\?app=<%= \$l->\{'app'\} %>&file=<%= \$display %>/,
+like( $app_file, qr/my \$display_file = .* : \$display;/,
+	'the detail image uses the preview when it exists and the relay path otherwise' );
+like( $app_file, qr/src="\/file_open\?app=<%= \$l->\{'app'\} %>&file=<%= \$display_file %>/,
 	'the detail image opens the preview' );
 like( $app_file, qr/file="<%= \$f->\{'file'\} %>"/,
 	'the original stays the file attribute (download) while the preview is drawn' );

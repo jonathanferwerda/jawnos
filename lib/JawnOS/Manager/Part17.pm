@@ -733,7 +733,9 @@ sub merge_table_rows {
 												$fi->{'remote_f'} = $file if $file_type eq 'f';
 												$fi->{'remote_peer'} = $peer_sig;
 												$fi->{'remote_at'} = &subs::rightNow();
-												$fi->{$file_type} = $file;
+												# Keep the local path this machine expects; the peer's path
+												# stays in remote_f so a relay asks for the right file.
+												$fi->{$file_type} = $dest;
 												next;
 											}
 											$file = length $kept_path ? $kept_path : $dest;

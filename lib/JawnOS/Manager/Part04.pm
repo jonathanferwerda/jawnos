@@ -220,15 +220,19 @@ sub rock_and_roll($c) {
 		# (100%20.mp3 -> 100 .mp3), which is exactly how a track failed to open.
 		$file = $c->param('track') unless $file;
 		my $on_demand_entry;
-		if (!$file) {
-			if ($c->param('appt_uuid') && $c->param('file_uuid') && $c->param('app')) {
-				my $appt = &subs::db_select('appointments', undef, { uuid => $c->param('appt_uuid'), app => $c->param('app') })->hashes->[0];
-				my $files = eval { return decode_json $appt->{'file'} } || [];
-				foreach my $f ( @{$files} ) {
-					if ($f->{'uuid'} eq $c->param('file_uuid')) {
-						$file = $f->{'f'};
-						$on_demand_entry = $f;
-					}
+		my $appt_identity;
+		if ($c->param('appt_uuid') && $c->param('file_uuid') && $c->param('app')) {
+			my $appt = &subs::db_select('appointments', undef, { uuid => $c->param('appt_uuid'), app => $c->param('app') })->hashes->[0];
+			my $files = eval { return decode_json $appt->{'file'} } || [];
+			foreach my $f ( @{$files} ) {
+				if (($f->{'uuid'} || '') eq $c->param('file_uuid')) {
+					$file = $f->{'f'} if !$file || !-e $file;
+					$on_demand_entry = $f;
+					$appt_identity = {
+						appt_uuid => $c->param('appt_uuid'),
+						file_uuid => $c->param('file_uuid'),
+						app => $c->param('app'),
+					};
 				}
 			}
 		}
@@ -238,18 +242,24 @@ sub rock_and_roll($c) {
 		# names only the path (the Gallery, the music shelf) reads it back from the
 		# cache row the merge wrote. media_fetch_on_demand asks the server first,
 		# then the machine the row came from, then the other peers, and gives up
-		# quietly.
+		# quietly. A row whose path differs on each machine (an MMS picture kept
+		# under /sdcard/DCIM on the phone and ~/Pictures on the laptop) also carries
+		# its appointment and file uuid, so the peer resolves its own path.
 		my $source;
 		if (length $file && !-e $file) {
 			$source = ref $on_demand_entry eq 'HASH' ? $on_demand_entry : &subs::files_cache_source($file);
-			# A row that names a path but no source - a picture taken or generated
-			# on another machine, whose bytes did not travel with the sync - still
-			# has a copy somewhere in the house. Ask the peers for that same path.
-			# Only the media roots are broadcast, so a missing arbitrary path is
-			# not turned into a house-wide search.
-			if (!(ref $source eq 'HASH' && defined $source->{'remote_f'} && length $source->{'remote_f'})
-				&& &subs::media_path_allowed($file, 1)) {
+			my $found_source = ref $source eq 'HASH' && defined $source->{'remote_f'} && length $source->{'remote_f'};
+			if (!$found_source && $appt_identity) {
+				$source = { %{ ref $source eq 'HASH' ? $source : {} }, %{$appt_identity} };
+			}
+			elsif (!$found_source && &subs::media_path_allowed($file, 1)) {
 				$source = { %{ ref $source eq 'HASH' ? $source : {} }, remote_f => $file };
+			}
+			# The appointment identity and the stored remote path are both useful:
+			# the peer uses the path when it matches and its own appointment row
+			# when it does not.
+			if (ref $source eq 'HASH' && $appt_identity) {
+				$source = { %{$source}, %{$appt_identity} };
 			}
 		}
 		# Everything below serves the file. It is a closure because a file this
@@ -285,6 +295,13 @@ sub rock_and_roll($c) {
 			my $within = 0;
 			for my $root (@roots) {
 				$within = 1 if &subs::path_is_within($file, $root);
+			}
+			# A signed peer asking for the raw sealed bytes of a photo also passes
+			# the media roots (the phone's shared store is not inside its home), so
+			# a picture filed under a different path on each machine can be copied
+			# to the machine that does not keep every file locally.
+			if (!$within && $peer_signed && ($c->param('remoted') || '') eq 'yes') {
+				$within = &subs::media_path_allowed($file) ? 1 : 0;
 			}
 			if ($within && -f $file) {
 				my $data = read_file($file);

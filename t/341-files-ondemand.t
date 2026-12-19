@@ -148,9 +148,27 @@ like($open, qr/\$on_demand_entry = \$f;/, 'the appointment entry goes with the r
 		'asking the house for the same path the row names');
 	like($source_block, qr/&subs::media_path_allowed\(\$file, 1\)/,
 		'and only inside the media roots, checked for a path that is not here yet');
-	like($source_block, qr/!\(ref \$source eq 'HASH' && defined \$source->\{'remote_f'\}/,
+	like($source_block, qr/my \$found_source = ref \$source eq 'HASH' && defined \$source->\{'remote_f'\}/,
 		'without overriding a source the row or cache already names');
+	like($source_block, qr/if \(!\$found_source && \$appt_identity\)/,
+		'the appointment identity fills in when the row named no source');
+	like($open, qr/\$file = \$f->\{'f'\} if !\$file \|\| !-e \$file;/,
+		'an appointment request resolves its own local path even when the caller named another');
+	like($source_block, qr/\$source = \{ %\{\$source\}, %\{\$appt_identity\} \};/,
+		'and keeps both the stored remote path and the identity');
 }
+# A signed peer fetching the raw bytes of an MMS photo passes the media roots,
+# because the phone's shared store is not inside its home directory.
+like($open, qr/\$peer_signed && \(\$c->param\('remoted'\) \|\| ''\) eq 'yes'/,
+	'the raw-byte relay admits a signed peer for the media roots');
+like($open, qr/\$within = &subs::media_path_allowed\(\$file\) \? 1 : 0;/,
+	'and checks the path is a house media file');
+
+my $part17 = read_file("$root/lib/JawnOS/Manager/Part17.pm");
+like($part17, qr/\$fi->\{\$file_type\} = \$dest;/,
+	'a failed eager copy keeps this machine\'s own media path');
+like($part17, qr/\$fi->\{'remote_f'\} = \$file if \$file_type eq 'f';/,
+	'and names the peer\'s path for the relay');
 
 my $file_pm = read_file("$root/lib/JawnOS/Domain/File.pm");
 my ($fetch) = $file_pm =~ /(sub media_fetch_on_demand_p\b.*?\n\})/s;
@@ -226,12 +244,14 @@ like($fetch, qr/\@\{ &subs::peer_candidates\(\$remembered\) \}/,
 # chain media_fetch_on_demand_p builds; the body is base64, as as_is returns it.
 {
 	package FakeUA;
+	our $last_url = '';
 	sub new { bless { body => $_[1] }, $_[0] }
 	sub inactivity_timeout { $_[0] }
 	sub request_timeout { $_[0] }
 	sub connect_timeout { $_[0] }
 	sub get_promise {
-		my ($self) = @_;
+		my ($self, $url) = @_;
+		$last_url = $url;
 		my $res = bless { body => $self->{body} }, 'FakeRes';
 		return Mojo::Promise->resolve(bless { res => $res }, 'FakeTx');
 	}
@@ -262,10 +282,36 @@ like($fetch, qr/\@\{ &subs::peer_candidates\(\$remembered\) \}/,
 	is(subs::media_fetch_on_demand($path, { remote_f => '/house/ok.bin', remote_peer => 'sig-ok' }), 1,
 		'a peer with the bytes completes the fetch');
 	is(read_file($path), 'hello', 'and the file lands where the appointment expects it');
+	like($FakeUA::last_url, qr{/file_open\?as_is=yes&remoted=yes&subprocess=yes&file=%2Fhouse%2Fok\.bin},
+		'a peer is asked for the path the row names');
 	my $source = subs::files_cache_source($path);
 	is($source->{'remote_f'}, '/house/ok.bin', 'the source is remembered for a path-only open');
 	ok(!exists $subs::media_fetch_down{$path}, 'and a success clears the failure note');
 	unlink $path;
+	# A row whose path exists only on the other machine (phone /sdcard/DCIM,
+	# laptop ~/Pictures) is fetched by appointment and file uuid instead.
+	my $idpath = "$scratch/ondemand-id.bin";
+	is(subs::media_fetch_on_demand($idpath, {
+		appt_uuid => 'appt-uuid', file_uuid => 'file-uuid', app => 'colin_urbaniak',
+		remote_peer => 'sig-ok',
+	}), 1, 'a file named only by its appointment identity is fetched');
+	like($FakeUA::last_url, qr{&appt_uuid=appt-uuid&file_uuid=file-uuid&app=colin_urbaniak},
+		'and the peer resolves its own path for that appointment file');
+	unlike($FakeUA::last_url, qr{&file=}, 'no local path leaks into the identity request');
+	is(read_file($idpath), 'hello', 'the bytes land at the local path');
+	unlink $idpath;
+	# When both are known the peer gets the path and the identity, using the
+	# path if it matches and its own appointment row if it does not.
+	my $bothpath = "$scratch/ondemand-both.bin";
+	is(subs::media_fetch_on_demand($bothpath, {
+		remote_f => '/sdcard/DCIM/colin_urbaniak/x.jpg',
+		appt_uuid => 'appt-uuid', file_uuid => 'file-uuid', app => 'colin_urbaniak',
+		remote_peer => 'sig-ok',
+	}), 1, 'a file with both a remote path and an identity fetches');
+	like($FakeUA::last_url, qr{&file=%2Fsdcard%2FDCIM%2Fcolin_urbaniak%2Fx\.jpg}, 'with the stored path');
+	like($FakeUA::last_url, qr{&appt_uuid=appt-uuid&file_uuid=file-uuid&app=colin_urbaniak},
+		'and the identity fallback alongside it');
+	unlink $bothpath;
 	subs::db_query('delete from remote_machines');
 }
 like($fetch, qr/remoted=yes/, 'a peer answers the read instead of handing it on again');

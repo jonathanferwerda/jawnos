@@ -4,8 +4,17 @@
 	<%# a local preview is served here even when the original is on the archive: %>
 	<%# only the archived original needs the relay %>
 	<% my $display_remote = $preview_local ? '' : ($f->{'remote_uuid'} || ''); %>
+	<%# a peer's path differs per machine (phone /sdcard/DCIM, laptop ~/Pictures): %>
+	<%# relay the path the peer knows, and name the appointment when it has none. %>
+	<% my $display_file = (!$preview_local && length($f->{'remote_uuid'} || '') && length($f->{'remote_f'} || '')) ? $f->{'remote_f'} : $display; %>
+	<% my $source_file = (!-e $f->{'file'} && length($f->{'remote_uuid'} || '') && length($f->{'remote_f'} || '')) ? $f->{'remote_f'} : $f->{'file'}; %>
+	<% my $identity = ($f->{'uuid'} && $l->{'uuid'})
+		? '&appt_uuid=' . $l->{'uuid'} . '&file_uuid=' . $f->{'uuid'}
+			. (length($l->{'app'} || '') ? '&app=' . &subs::url_escape_utf8($l->{'app'}) : '')
+		: ''; %>
+	<% my $fetch_q = (!$preview_local && !-e $f->{'file'} && !$display_remote) ? $identity : ''; %>
 
-	<% unless ( -e $f->{'file'} || $f->{'remote_uuid'} || $l->{'type'} eq 'snapshot' ) {
+	<% unless ( -e $f->{'file'} || $f->{'remote_uuid'} || ($f->{'uuid'} && $l->{'uuid'}) || $l->{'type'} eq 'snapshot' ) {
 		next;
 	} %>
 	<%# One wrapper per file, carrying both ids, so the Delete handler can remove
@@ -25,7 +34,7 @@
 			</span>
 		<!--	<button class="file_toggle" timestamp="<%= $l->{'timestamp'} %>" file="<%= $l->{'file'} %>?action=start"><%= $l->{'type'} %> <%= $f->{'file_type'} %></button><br> -->
 			<br><%= $f->{'file'} %><br>
-			<audio controls src="/file_open?app=<%= $l->{'app'} %>&file=<%= $f->{'file'} %>&timestamp=<%= $l->{'server_time'} %><% if ($f->{'remote_uuid'}) { %>&remote_uuid=<%= $f->{'remote_uuid'} %><% } %>"></audio>
+			<audio controls src="/file_open?app=<%= $l->{'app'} %>&file=<%= $source_file %>&timestamp=<%= $l->{'server_time'} %><% if ($f->{'remote_uuid'}) { %>&remote_uuid=<%= $f->{'remote_uuid'} %><% } %><%= $identity %>"></audio>
 		<% }  elsif ($f->{'file_type'} eq 'img') { %>
 				<select class="image_function_selection" data-reading="file.<%= lc($f->{'uuid'}) %>.function" uuid="<%= $f->{'uuid'} %>" app="<%= $l->{'app'} %>" app_uuid="<%= $l->{'uuid'} %>" value="<%= $f->{'function'} %>" style="vertical-align:top;">
 					<% foreach my $func ( qw/image background diagram map receipt signatorial floorplan/ ) { %>
@@ -73,18 +82,18 @@
 					src="<%= $l->{'file'} %>" type="snapshot"
 				<% } else { %>
 					file="<%= $f->{'file'} %>"
-					src="/file_open?app=<%= $l->{'app'} %>&file=<%= $display %>&timestamp=<%= $l->{'server_time'} %><% if ($display_remote) { %>&remote_uuid=<%= $display_remote %><% } %>"
+					src="/file_open?app=<%= $l->{'app'} %>&file=<%= $display_file %>&timestamp=<%= $l->{'server_time'} %><% if ($display_remote) { %>&remote_uuid=<%= $display_remote %><% } %><%= $fetch_q %>"
 				<% } %> timestamp="<%= $l->{'server_time'} %>" 
 				style="height:90%;width:95%" app_uuid="<%= $l->{'uuid'} %>" file_uuid="<%= $f->{'uuid'} %>" id="<%= $l->{'uuid'} %>_<%= $f->{'uuid'} %>"
 					
 			/>
 	<% } elsif ($f->{'file_type'} eq 'vid') { %>
 		</span>
-		<video controls loop src="/file_open?app=<%= $l->{'app'} %>&file=<%= $f->{'file'} %>&timestamp=<%= $l->{'server_time'} %><% if ($f->{'remote_uuid'}) { %>&remote_uuid=<%= $f->{'remote_uuid'} %><% } %>" style="height:90%;width:95%;"></video>
+		<video controls loop src="/file_open?app=<%= $l->{'app'} %>&file=<%= $source_file %>&timestamp=<%= $l->{'server_time'} %><% if ($f->{'remote_uuid'}) { %>&remote_uuid=<%= $f->{'remote_uuid'} %><% } %><%= $identity %>" style="height:90%;width:95%;"></video>
 	<% } elsif ($f->{'file_type'} eq 'pdf') { %>
 		</span>
 		<% my $embed_string = &subs::random_string_creator(25); %>
-		<iframe class="resizable" type="application/pdf" src="/file_open?app=<%= $l->{'app'} %>&file=<%= $f->{'file'} %>&timestamp=<%= $l->{'server_time'} %><% if ($f->{'remote_uuid'}) { %>&remote_uuid=<%= $f->{'remote_uuid'} %><% } %>" style="height:500px;width:95%;" id="<%= $embed_string %>">
+		<iframe class="resizable" type="application/pdf" src="/file_open?app=<%= $l->{'app'} %>&file=<%= $source_file %>&timestamp=<%= $l->{'server_time'} %><% if ($f->{'remote_uuid'}) { %>&remote_uuid=<%= $f->{'remote_uuid'} %><% } %><%= $identity %>" style="height:500px;width:95%;" id="<%= $embed_string %>">
 
 		</iframe>
 	<% } %>

@@ -717,22 +717,27 @@ sub sms_message_send($digits,$message) {
 # The house encrypts files at rest, renaming them to random .enc paths; an
 # attachment carried on a message names its file by uuid, so the current paths
 # are read from the filing the upload made, not from the snapshot the page sent.
-# Returns (f, thumb, encryption_standard) - f is the current path, possibly .enc.
+# Returns (f, thumb, encryption_standard, remote_uuid, remote_peer, remote_f,
+# appt_uuid, app) - f is the current path, possibly .enc, and the appointment
+# identity lets another machine resolve its own copy of a path that differs
+# here (the phone's /sdcard/DCIM against the laptop's ~/Pictures).
 sub attachment_resolve($att) {
 	my $fu = $att->{'uuid'} || '';
 	my $f = $att->{'f'} || '';
 	if ($f && -e $f) {
-		return ($f, $att->{'thumb'}, undef, $att->{'remote_uuid'}, $att->{'remote_peer'});
+		return ($f, $att->{'thumb'}, undef, $att->{'remote_uuid'}, $att->{'remote_peer'},
+			$att->{'remote_f'}, undef, undef);
 	}
-	return (undef, undef, undef, undef, undef) unless $fu;
+	return (undef) x 8 unless $fu;
 	my $row = &subs::db_query('select * from appointments where file like ? limit 1', '%' . $fu . '%')->hashes->[0];
-	return (undef, undef, undef, undef, undef) unless $row;
+	return (undef) x 8 unless $row;
 	my $files = eval { return decode_json $row->{'file'} } || [];
 	$files = [ $files ] if eval { $files->{'f'} };
 	my ($entry) = grep { ($_->{'uuid'} || '') eq $fu } @{$files};
-	return (undef, undef, undef, undef, undef) unless $entry;
+	return (undef) x 8 unless $entry;
 	return ($entry->{'f'}, $entry->{'thumb'}, $row->{'encryption_standard'},
-		$entry->{'remote_uuid'}, $entry->{'remote_peer'});
+		$entry->{'remote_uuid'}, $entry->{'remote_peer'}, $entry->{'remote_f'},
+		$row->{'uuid'}, $row->{'app'});
 }
 
 # An attachment's file as plain bytes on disk: encrypted at rest, so a copy is

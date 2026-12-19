@@ -389,7 +389,10 @@ sub files_pressure_sweep {
 # A refusal ("no", "none", "not found"), a stub or an error is not an answer:
 # the next peer is asked, and when none has it the caller reports it absent.
 # The request carries `remoted=yes`, so the peer answers this read instead of
-# handing it on again.
+# handing it on again. A file named by its appointment and file uuid can be
+# asked for without a path: each machine resolves its own media root (a phone
+# keeps /sdcard/DCIM, a laptop ~/Pictures), so a row synced from elsewhere
+# finds the bytes even when the stored path does not exist on this host.
 # The promise form: a request worker keeps serving while the house is asked.
 # The caller renders later and runs its serve path when this resolves (1 when
 # the bytes were written, 0 when no peer has them or the path is throttled).
@@ -399,7 +402,11 @@ sub media_fetch_on_demand_p {
 	return $promise->resolve(0) unless defined $path && length $path;
 	$entry = {} unless ref $entry eq 'HASH';
 	my $want = $entry->{'remote_f'};
-	return $promise->resolve(0) unless defined $want && length $want;
+	my $has_want = (defined $want && length $want) ? 1 : 0;
+	my $has_identity = (defined $entry->{'appt_uuid'} && length $entry->{'appt_uuid'}
+		&& defined $entry->{'file_uuid'} && length $entry->{'file_uuid'}
+		&& defined $entry->{'app'} && length $entry->{'app'}) ? 1 : 0;
+	return $promise->resolve(0) unless $has_want || $has_identity;
 	my $remembered = $entry->{'remote_peer'} // '';
 	my $now = &subs::rightNow();
 	# A gallery asks the same missing picture on every redraw. Remember a failed
@@ -440,7 +447,13 @@ sub media_fetch_on_demand_p {
 			next if $seen && $now - $seen > 120000;
 			my $agent = eval { &subs::remote_agent_for($row->{'uuid'}) } || {};
 			next if $agent->{'error'} || !$agent->{'manager'};
-			my $url = $agent->{'manager'} . '/file_open?as_is=yes&remoted=yes&subprocess=yes&file=' . &subs::url_escape($want);
+			my $url = $agent->{'manager'} . '/file_open?as_is=yes&remoted=yes&subprocess=yes';
+			$url .= '&file=' . &subs::url_escape($want) if $has_want;
+			if ($has_identity) {
+				$url .= '&appt_uuid=' . &subs::url_escape($entry->{'appt_uuid'})
+					. '&file_uuid=' . &subs::url_escape($entry->{'file_uuid'})
+					. '&app=' . &subs::url_escape($entry->{'app'});
+			}
 			my $chain = eval {
 				$agent->{'ua'}->inactivity_timeout(6)->request_timeout(20)->connect_timeout(4)
 					->get_promise($url)
@@ -455,7 +468,12 @@ sub media_fetch_on_demand_p {
 				my $temp = $path . '.part.' . $$ . '.' . int(rand(1_000_000));
 				my $wrote = eval { &write_file($temp, $bytes); 1 };
 				unless ($wrote && rename($temp, $path)) { unlink $temp; $next->(); return; }
-				&files_cache_note($path);
+				if ($has_want) {
+					&files_cache_note($path, $want, $row->{'signatorial'} || $remembered);
+				}
+				else {
+					&files_cache_note($path);
+				}
 				$finish->(1);
 			})->catch(sub {
 				$next->();
