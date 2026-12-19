@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-19
 
+- v0.1.6615 - downloads: the app release names 0.118.533 (jawnos-app-1531-0.118.533.apk)
 - v0.1.6614 - workspaces: name each desk's windows in the Desks row
 - v0.1.6613 - voice: drop the desktop and page listening chimes and announce the desktop ring at wake
 - v0.1.6612 - guide: OS-level X11 desktop screen read and Vision fallback
