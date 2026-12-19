@@ -477,6 +477,11 @@ sub action_31046 {
 		   and ((phone is not null and phone != '') or (contact is not null and contact != ''))
 		 order by rowid desc"
 	)->hashes || [];
+	# A sealed body costs a PBKDF2 open: over a long chat history decrypting
+	# every row to look for a word took ~40 s on the phone. Read the newest rows
+	# for a body match, while a number or name match still scans every row's
+	# metadata; the budget keeps even a metadata-heavy query bounded.
+	my $decrypt_budget = length($q) >= 3 ? 150 : 0;
 	my @messages;
 	foreach my $m ( @{$rows} ) {
 		my $contact = $m->{'contact'} || '';
@@ -521,9 +526,14 @@ sub action_31046 {
 			}
 		}
 		else { next; }
-		my $body = &Manager::mail_text_chars(&subs::note_decrypter($suds, $m->{'body'} || '', $m->{'ost'}));
-		my $hay = join ' ', $body, $phone, $name, $app, ($m->{'cc'} || ''), ($m->{'manager_file'} || '');
-		next unless &$matches_text($hay) || &$matches_digits($phone) || &$matches_digits($m->{'cc'} || '');
+		my $meta_hay = join ' ', $phone, $name, $app, ($m->{'cc'} || ''), ($m->{'manager_file'} || '');
+		my $meta_hit = &$matches_text($meta_hay) || &$matches_digits($phone) || &$matches_digits($m->{'cc'} || '');
+		my $body = '';
+		if ($meta_hit || $decrypt_budget > 0) {
+			$decrypt_budget-- if $decrypt_budget > 0;
+			$body = &Manager::mail_text_chars(&subs::note_decrypter($suds, $m->{'body'} || '', $m->{'ost'}));
+		}
+		next unless $meta_hit || &$matches_text($body);
 		my $incoming = &subs::mail_message_incoming($m, $me);
 		my $snippet = $body;
 		$snippet =~ s/<br\s*\/?>/ /gi;
