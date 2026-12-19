@@ -2337,11 +2337,37 @@ sub guide_response_kind {
 	return 'answer';
 }
 
+# The global Guide speech mute ("Please don't say anything", "Mute yourself
+# ongoing", "Speak your replies again"). It lives in the synced __president
+# settings beside the response types, so a spoken mute holds on every surface
+# and every machine until the person asks for replies again.
+sub guide_speech_muted {
+	my $value = eval {
+		&subs::setting_grabber({ app => '__president', setting => 'assistant_speech_muted', device => 'all' })
+	};
+	return (defined $value && !ref $value && $value =~ /^(?:on|1|yes|true)$/i) ? 1 : 0;
+}
+
+sub guide_speech_mute_set {
+	my ($on) = @_;
+	$on = $on ? 1 : 0;
+	my $saved = eval {
+		&subs::setting_setter({
+			app => '__president', setting => 'assistant_speech_muted',
+			device => 'all', value => $on ? 'on' : 'off',
+		})
+	};
+	# Turning the global mute on stops the reply that is speaking now too.
+	eval { &subs::say_mute() } if $on;
+	return $saved ? 1 : 0;
+}
+
 # Whether the associate's response-type switch speaks this kind. An unset
 # switch uses the defaults above, so an upgrade leaves action confirmations
 # silent without touching the house's saved settings.
 sub guide_speech_allowed {
 	my ($kind) = @_;
+	return 0 if &guide_speech_muted();
 	$kind = lc(defined $kind ? "$kind" : '');
 	$kind = 'answer' unless exists $GUIDE_SPEECH_DEFAULT_KIND{$kind};
 	my $value = eval {

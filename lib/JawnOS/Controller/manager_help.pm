@@ -1477,6 +1477,39 @@ sub action_34818 {
 			});
 			return;
 		}
+		# The global Guide speech mute: save the synced setting here and answer
+		# in words, so a model turn cannot forget it or speak against it.
+		my $mute_plan = eval { &help::speech_mute_plan($question) };
+		if (ref $mute_plan eq 'HASH' && defined $mute_plan->{'mute'}) {
+			my $mute_on = $mute_plan->{'mute'} ? 1 : 0;
+			&subs::guide_speech_mute_set($mute_on);
+			my $text = $mute_on
+				? 'Okay. I will not speak my replies until you ask me to speak again.'
+				: 'Okay. I will speak my replies again.';
+			my $turn = &subs::guide_turn_open({
+				surface => 'act',
+				path => 'intent',
+				device => $device,
+				person => $person,
+				conversation => $conversation,
+				topic => $topic,
+				window_app => $window_app,
+				question => $question,
+				answer => $text,
+				model => 'intent',
+				latency_ms => &subs::rightNow() - $started,
+				action => 'say',
+				action_ok => 1,
+				outcome => 'ran',
+			});
+			&subs::guide_turn_prune() if int(rand(25)) == 0;
+			$c->render(json => {
+				action => { action => 'say', text => $text },
+				turn => $turn,
+				final => 1,
+			});
+			return;
+		}
 		# A speech voice change is a setting write on this machine, not a
 		# browser action: save it here and answer in words, so a model turn
 		# cannot claim there is no switch (or claim one it did not flip).

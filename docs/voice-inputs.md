@@ -85,7 +85,11 @@ The voice card and the speech bubble (and its native desktop widget) each carry
 Mute next to Hide: pressing it stops the reply that is speaking now - a server
 `say_it` child, browser speech, or the listener's own Piper playback - without
 changing the next answer's speech. A wake word while a reply is playing
-interrupts it the same way, including a reply the server or page is speaking.
+interrupts it the same way, including a reply the server or page is speaking. Those
+Mute controls stop one utterance only; the spoken commands "Please don't say
+anything" and "Mute yourself ongoing" set the global `assistant_speech_muted`
+switch (synced, checked before every reply on the panel, desktop listener, watch
+and local `say_it` path), and "Speak your replies again" clears it.
 On an X11 desktop the floating Jawn is the native widget the desktop app owns:
 `jawnos-desktop` starts it with its pid and stops it when the app quits, so
 closing the app does not leave him running. It is an always-on-top, draggable

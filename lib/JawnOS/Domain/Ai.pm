@@ -2789,6 +2789,7 @@ sub _voice_brain_turn {
 			return;
 		}
 		if (($meta->{'chip_id'} || '') ne '') {
+			return if &subs::guide_speech_muted();
 			&subs::watch_reply($meta, $speech);
 		}
 		else {
@@ -3189,6 +3190,17 @@ sub _voice_brain_turn {
 	unless (ref $ledger_plan eq 'HASH') {
 		eval { require './perl/help.pl' } unless defined &help::guide_intent_plan;
 		my $conv = $meta->{'conversation'} // '';
+		my $mute_plan = eval { &help::speech_mute_plan($text) };
+		if (ref $mute_plan eq 'HASH' && defined $mute_plan->{'mute'}) {
+			my $mute_on = $mute_plan->{'mute'} ? 1 : 0;
+			&subs::guide_speech_mute_set($mute_on);
+			my $speech = $mute_on
+				? 'Okay. I will not speak my replies until you ask me to speak again.'
+				: 'Okay. I will speak my replies again.';
+			$reply->($speech, 'answer');
+			$log->info('voice: brain speech mute ' . ($mute_on ? 'on' : 'off'));
+			return { handled => 1, action => 'speech_mute', muted => $mute_on, said => $speech };
+		}
 		my $delayed_answer;
 		if (length $conv) {
 			my $pending = eval { &subs::guide_memory_pending_get($conv) };
@@ -4384,8 +4396,10 @@ sub voice_ingest {
 				: 'I could not ' . ($cmd->{'want'} eq 'on' ? 'start ' : 'stop ') . &subs::format_name($app) . '.';
 			my $who = $meta->{'chip_id'} // '';
 			eval { &subs::voice_last_reply_store($meta, $speech) };
-			if (length $who) { &subs::watch_reply($meta, $speech); }
-			else { &subs::say_it($speech); }
+			unless (&subs::guide_speech_muted()) {
+				if (length $who) { &subs::watch_reply($meta, $speech); }
+				else { &subs::say_it($speech); }
+			}
 			# The command consumed the clip: tell the watch to drop its copy. The
 			# arrival receipt (voice_recv) stops the retry, but only voice_done
 			# deletes the file - a command used to leave every clip on disk.

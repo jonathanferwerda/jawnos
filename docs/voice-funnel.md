@@ -353,7 +353,11 @@ stops a reply that is already speaking: `/manager/say/mute` kills the current
 token the desktop wake listener watches for its own Piper playback. Pressing it
 does not change the next answer's speech. The speech bubble's Mute button and
 the native desktop widget's Mute button use the same route. The Guide
-associate's configuration panel writes that setting.
+associate's configuration panel writes that setting. The voice phrases
+"Please don't say anything" and "Mute yourself ongoing" set the synced
+`__president/assistant_speech_muted` switch instead: the speech gate returns
+silent for every kind until "Speak your replies again" clears it, so the one-shot
+Mute buttons and the global spoken mute stay distinct.
 
 ### The spoken appointment loop
 

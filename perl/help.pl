@@ -3909,6 +3909,33 @@ sub _volume_intent_plan {
 # naming the voices there are - rather than silence or a guessed set. The
 # write itself is the controller's, like the birthday save; this plan only
 # names the voice.
+# "Please don't say anything", "Mute yourself ongoing", "Speak your replies
+# again": the global Guide speech mute, distinct from the one-utterance Mute
+# button. The setting is synced and the speech gate reads it before every reply,
+# so the silence holds until the person asks for replies again.
+sub speech_mute_plan {
+	my ($question) = @_;
+	return undef unless defined $question && length "$question";
+	my $norm = _data_plan_normal($question);
+	return undef unless length $norm;
+	my $tail = qr/(?:\s+(?:please|now|ongoing|from\s+now\s+on|for\s+now|anymore|any\s+more|again))*\z/;
+	if ($norm =~ /\A\s*(?:please\s+)?(?:do\s+not|don\s*t)\s+(?:say|speak|talk)\s+anything(?:\s+else)?$tail/
+		|| $norm =~ /\A\s*(?:please\s+)?(?:do\s+not|don\s*t)\s+(?:say|speak|talk)\s+(?:anything\s+)?anymore$tail/
+		|| $norm =~ /\A\s*(?:please\s+)?mute\s+(?:yourself|your\s+(?:voice|replies|speech))(?:\s+ongoing)?$tail/
+		|| $norm =~ /\A\s*(?:please\s+)?(?:stop|quit)\s+(?:speaking|talking)\s+(?:ongoing|from\s+now\s+on|for\s+now|anymore)$tail/) {
+		return { action => 'speech_mute', mute => 1, final => 1 };
+	}
+	if ($norm =~ /\A\s*(?:please\s+)?speak\s+(?:your\s+)?(?:replies\s+)?again$tail/
+		|| $norm =~ /\A\s*(?:please\s+)?speak\s+your\s+replies$tail/
+		|| $norm =~ /\A\s*(?:please\s+)?(?:you\s+can\s+)?(?:speak|talk)\s+again$tail/
+		|| $norm =~ /\A\s*(?:please\s+)?(?:unmute|un\s+mute)\s+yourself$tail/
+		|| $norm =~ /\A\s*(?:please\s+)?(?:turn\s+)?your\s+(?:voice|replies|speech)\s+back\s+on$tail/
+		|| $norm =~ /\A\s*(?:please\s+)?(?:start|resume)\s+(?:speaking|talking|your\s+replies)$tail/) {
+		return { action => 'speech_mute', mute => 0, final => 1 };
+	}
+	return undef;
+}
+
 sub speech_voice_plan {
 	my ($question) = @_;
 	return undef unless defined $question && length "$question";

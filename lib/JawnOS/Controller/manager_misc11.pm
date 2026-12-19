@@ -582,6 +582,9 @@ sub action_37270 {
 	if ((&subs::setting_grabber({ app => '__president', setting => 'assistant_speech', device => 'all' }) // '') ne 'on') {
 		return $c->render(json => { ok => 0, note => 'speech is off' });
 	}
+	if (&subs::guide_speech_muted()) {
+		return $c->render(json => { ok => 0, note => 'speech is muted' });
+	}
 	my $kind = lc($c->param('kind') // 'answer');
 	$kind = 'answer' unless $kind =~ /^(?:answer|action|question|error)$/;
 	unless (&subs::guide_speech_allowed($kind)) {
