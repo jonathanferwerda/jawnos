@@ -207,6 +207,7 @@ sub run_save {
 	is($c->{'json'}{'to'}, 'Spanish', 'translate returns the target language name');
 	is($seen->{'to'}, 'es', 'the requested target language reaches translate_engine');
 	is($seen->{'text'}, 'Hello', 'the source text reaches translate_engine');
+	is($seen->{'any_source'}, 1, 'the circle translate asks the engine to detect the source language');
 }
 {
 	my $seen;

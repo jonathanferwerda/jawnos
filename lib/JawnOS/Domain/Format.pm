@@ -371,6 +371,7 @@ sub translation_language {
 #
 #   &translate_engine({ to => 'French', text => 'Save' })
 #   &translate_engine({ to => 'fr', strings => [ 'Save', 'Cancel' ] })
+#   &translate_engine({ to => 'en', text => 'Hola', any_source => 1 })
 #
 # Returns { ok => 1, to => {...}, translations => {...}, cached => N,
 # translated => N, model => ... } or { ok => 0, error => '...' }.
@@ -410,8 +411,12 @@ sub translate_engine {
 	$chars += length($_) for @items;
 	return { ok => 0, error => 'that is too much to translate at once' } if $chars > 40000 || @items > 400;
 
-	# English is the source language; translating it into itself is a no-op.
-	if ( $target->{'code'} eq 'en' || ( $from && $from->{'code'} eq $target->{'code'} ) ) {
+	# English is the source language for the UI strings; translating it into
+	# itself is a no-op. Arbitrary content (a circled screen, a selection) may be
+	# in any language, so `any_source` asks the model to detect it and translate
+	# into English too.
+	my $any_source = $params->{'any_source'} ? 1 : 0;
+	if ( !$any_source && ( $target->{'code'} eq 'en' || ( $from && $from->{'code'} eq $target->{'code'} ) ) ) {
 		my %same = map { $_ => $_ } @items;
 		my $res = {
 			ok => 1, to => $target, from => ( $from || $target ), model => $model,

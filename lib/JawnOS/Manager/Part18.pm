@@ -1640,7 +1640,7 @@ sub accessibility_selection_act {
 	if ($op eq 'translate') {
 		my $to = $arg->{'to'};
 		$to = &subs::language() unless defined $to && !ref $to && length $to;
-		my $res = eval { &subs::translate_engine({ to => $to, text => $text }) } || {};
+		my $res = eval { &subs::translate_engine({ to => $to, text => $text, any_source => 1 }) } || {};
 		return { ok => 0, error => (ref $res eq 'HASH' && $res->{'error'}) ? $res->{'error'} : 'I could not translate that.' }
 			unless ref $res eq 'HASH' && $res->{'ok'};
 		my $out = $res->{'translation'};

@@ -932,7 +932,7 @@ sub action_53061 {
 			$to = eval { &subs::language() };
 			$to = 'en' unless defined $to && !ref $to && length $to;
 		}
-		my $res = eval { &subs::translate_engine({ to => $to, text => $source_text }) } || {};
+		my $res = eval { &subs::translate_engine({ to => $to, text => $source_text, any_source => 1 }) } || {};
 		return $fail->(ref $res eq 'HASH' && $res->{'error'} ? $res->{'error'} : 'I could not translate that.')
 			unless ref $res eq 'HASH' && $res->{'ok'};
 		my $out = $res->{'translation'};
