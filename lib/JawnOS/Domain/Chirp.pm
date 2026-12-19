@@ -53,7 +53,7 @@ our %CHIRP_ROLE = (
 our %CHIRP_STATE = (
 	none => 0, needs_homebase => 1, has_homebase => 2, leaving => 3,
 );
-our $CHIRP_NEIGHBOUR_MS = 15000;
+our $CHIRP_NEIGHBOUR_MS = 25000;
 
 sub chirp_slot_ms { return $CHIRP_SLOT_MS; }
 

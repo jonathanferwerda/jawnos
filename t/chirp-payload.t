@@ -80,7 +80,7 @@ is($entry->{'roles'}, $roles, 'the row keeps the sender roles');
 is($entry->{'state'}, subs::chirp_state_id('needs_homebase'), 'the row keeps the sender state');
 is($entry->{'rating'}, 1, 'the row keeps the sender place rating');
 is($entry->{'place'}, 'private', 'and names the place type');
-is($entry->{'direct_until'}, $now + 15_000, 'a direct frame sets the proximity lease');
+is($entry->{'direct_until'}, $now + 25_000, 'a direct frame sets the proximity lease');
 is($entry->{'relayed'}, 0, 'a direct frame is not a relay');
 ok(!defined subs::chirp_neighbour_from_frame($frame, { key => 'another-house-key', now_ms => $now }),
 	'a frame from another house is not a neighbour');
@@ -119,7 +119,7 @@ is(subs::chirp_neighbour_pick('ivr', $path, $now + 1000)->{'origin'}, 0x4242,
 	'a relayed copy does not end a live direct lease');
 
 # --- the proximity lease expires; membership can be cleared ----------------
-ok(!defined subs::chirp_neighbour_pick('ivr', $path, $now + 20_000), 'the proximity lease expires');
+ok(!defined subs::chirp_neighbour_pick('ivr', $path, $now + 30_000), 'the proximity lease expires');
 ok(subs::chirp_neighbour_clear($path), 'the table clears');
 ok(!-e $path, 'the table file is gone');
 
