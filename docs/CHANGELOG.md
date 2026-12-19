@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-19
 
+- v0.1.6524 - downloads: the app release names 0.118.521 (jawnos-app-1519-0.118.521.apk)
 - v0.1.6523 - network: name a remote zone by its roster machine name
 - v0.1.6522 - network: bound the peer zone fetch so a sleeping peer cannot stall the map
 - v0.1.6521 - steps: one hourly appointment, watch and phone deduped by timestamp
