@@ -136,8 +136,24 @@ like($help, qr/The open windows sit in the order they were opened/,
 	'the taskbar topic explains the open order');
 like($help, qr/Drag a tile along the window list/,
 	'the taskbar topic explains the drag');
+like($help, qr/swipe left or right on a trackpad/,
+	'the taskbar topic explains scrolling a full window list');
 like($help, qr/title bars are greyed/, 'the windows topic explains the focus cue');
 like($help, qr/While it is up on a desk the dock keeps the input/,
 	'the keyboard topic explains the sticky dock');
+
+# --- a full window list scrolls sideways with a trackpad --------------------
+like($windows, qr/function jawnosTaskbarWindowsWheel\(e\)/,
+	'a full window list has its own horizontal wheel handler');
+like($windows, qr/list = node\.closest\('\.taskbar_windows'\)/,
+	'it claims every taskbar\'s window list');
+like($windows, qr/list\.scrollWidth <= list\.clientWidth/,
+	'it leaves an unoverflowed or vertical list alone');
+like($windows, qr/var delta = \(Math\.abs\(dx\) >= Math\.abs\(dy\) && dx\) \? dx : \(e\.shiftKey \? dy : 0\)/,
+	'a trackpad\'s sideways delta, or Shift and the wheel, moves the list');
+like($windows, qr/e\.preventDefault\(\);\s*list\.scrollLeft \+= delta;/,
+	'it scrolls the tile list and keeps the page still');
+like($windows, qr/document\.addEventListener\('wheel', jawnosTaskbarWindowsWheel, \{ passive: false \}\)/,
+	'the wheel listener may cancel the browser\'s own gesture');
 
 done_testing();

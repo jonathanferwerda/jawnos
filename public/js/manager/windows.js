@@ -619,6 +619,29 @@ $(document).on('click', '.window_toggle', function() {
 
 });
 
+// A full taskbar window list scrolls sideways. A trackpad's left/right swipe
+// arrives as a horizontal wheel, and a mouse wheel with Shift held as a
+// vertical one; either walks the window tiles along the bar. A plain vertical
+// wheel is left alone, and a side taskbar (which scrolls vertically) is not
+// claimed because its list does not overflow sideways.
+function jawnosTaskbarWindowsWheel(e) {
+	var node = e.target;
+	if (!node || !node.closest) { return; }
+	var list = node.closest('.taskbar_windows');
+	if (!list || list.scrollWidth <= list.clientWidth) { return; }
+	var dx = Number(e.deltaX) || 0;
+	var dy = Number(e.deltaY) || 0;
+	if (e.deltaMode === 1) { dx *= 16; dy *= 16; }
+	else if (e.deltaMode === 2) { dx *= list.clientWidth; dy *= list.clientWidth; }
+	var delta = (Math.abs(dx) >= Math.abs(dy) && dx) ? dx : (e.shiftKey ? dy : 0);
+	if (!delta) { return; }
+	e.preventDefault();
+	list.scrollLeft += delta;
+}
+if ('onwheel' in document) {
+	document.addEventListener('wheel', jawnosTaskbarWindowsWheel, { passive: false });
+}
+
 // A real tap/click/keypress marks intent. windowMaker brings an existing
 // window to the top only when one happened a moment ago, so the background
 // re-renders that refresh windows don't steal the top spot from what the

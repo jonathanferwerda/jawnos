@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-19
 
+- v0.1.6563 - taskbar: scroll a full window list with a trackpad swipe
 - v0.1.6562 - budget: signed transaction quantities, umbrella stock use and per-period rate
 - v0.1.6561 - downloads: the app release names 0.118.525 (jawnos-app-1523-0.118.525.apk)
 - v0.1.6560 - thejawn: open the web measure picker from the page helper
