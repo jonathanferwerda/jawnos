@@ -156,6 +156,10 @@ sub world {
 	like($cursors{'mms_read_cursor'}, qr/"id":\s*4/, 'and its id');
 }
 
+my $sync_src = do { open(my $fh, '<', "$FindBin::Bin/../lib/JawnOS/Domain/Sync.pm") or die $!; local $/; <$fh> };
+like($sync_src, qr/phone_store_read\.lock/, 'the read takes one cross-worker lock so racing triggers cannot duplicate a row');
+like($sync_src, qr/flock\(\$fh, LOCK_EX\)/, 'the lock waits for the other read to finish');
+
 sub reset_state {
 	%cursors = (); %seen_mail = (); %seen_mms = ();
 	@mail_inserts = (); @mms_inserts = (); @calls = ();

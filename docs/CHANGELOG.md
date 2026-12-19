@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-19
 
+- v0.1.6528 - messages: serialise the phone store read so racing triggers keep one row
 - v0.1.6527 - network: merge BLE deck/watch sightings onto their embedded P2P nodes
 - v0.1.6526 - mesh: watch chirp, BLE distance, ESP-NOW ping/pong, P2P detail panel
 - v0.1.6525 - messages: catch up missed SMS/MMS from a store cursor; add Chat search

@@ -1056,9 +1056,25 @@ my $phone_store_cursor_of = sub {
 my $phone_store_sms_seed_where = "coalesce(message_id, '') = '' and coalesce(email, '') = '' and phone is not null and phone != ''";
 my $phone_store_mms_seed_where = "message_id like 'mms:%'";
 
+# The app fires more than one trigger for one message (SMS_RECEIVED and the
+# store observer, or the catch-up beside them), so two workers can enter a read
+# together. Without one lock both see the mailbox empty and file the same row
+# twice. The lock lives beside the run sockets, shared by every worker of this
+# install, and is held for the whole read so the cursor and the dedupe see the
+# other run's writes. The handle is local: leaving the function releases it.
+my $phone_store_lock = sub {
+	my $dir = eval { &subs::runtime_dir() } || '';
+	return undef unless defined $dir && length $dir;
+	my $path = "$dir/phone_store_read.lock";
+	open(my $fh, '>>', $path) or return undef;
+	eval { flock($fh, LOCK_EX) };
+	return $fh;
+};
+
 sub sms_list_check {
 my $returner = '';
 	if ($device eq 'mobile') {
+		my $lock_fh = $phone_store_lock->();
 		my $timestamp = &subs::rightNow();
 		my $c = &subs::controller_builder();
 		my $suds = &suds_grabber();
@@ -1179,6 +1195,7 @@ my $returner = '';
 			$cursor = { t => int($timestamp), id => 0 };
 			$phone_store_cursor_write->($setting, $cursor);
 		}
+		if ($lock_fh) { eval { flock($lock_fh, LOCK_UN) }; close $lock_fh; }
 	}
 	return $returner;
 }
@@ -1195,6 +1212,7 @@ my $returner = '';
 sub mms_list_check {
 my $returner = '';
 	if ($device eq 'mobile') {
+		my $lock_fh = $phone_store_lock->();
 		my $timestamp = &subs::rightNow();
 		my $c = &subs::controller_builder();
 		my $suds = &suds_grabber();
@@ -1331,6 +1349,7 @@ my $returner = '';
 			$cursor = { t => int($timestamp), id => 0 };
 			$phone_store_cursor_write->($setting, $cursor);
 		}
+		if ($lock_fh) { eval { flock($lock_fh, LOCK_UN) }; close $lock_fh; }
 	}
 	return $returner;
 }
