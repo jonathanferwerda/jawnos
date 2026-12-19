@@ -8,6 +8,7 @@ sub routes {
 	[25444, 'get', '/manager/appointment_details', 'action_25444'],
 	[25646, 'post', '/manager/delete_duty', 'action_25646'],
 	[25674, 'post', '/manager/appointment/autostop', 'action_25674'],
+	[99978, 'post', '/manager/appointment_log/undo', 'action_99978'],
 	[25772, 'post', '/manager/palette', 'action_25772'],
 	[25890, 'get', '/manager/share', 'action_25890'],
 	[25901, 'get', '/manager/note_retriever', 'action_25901'],

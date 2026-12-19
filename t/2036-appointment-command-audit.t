@@ -34,7 +34,7 @@ subs::preload($_) for qw(
 	format_name unformat_name guide_duration_ms guide_when_ms guide_stop_when
 	guide_open_target guide_find_target guide_stage_appointment guide_stage_update
 	guide_stage_delete guide_stop_appointment guide_promote_staged
-	guide_undo_appointment guide_undo_push guide_undo_pop
+	guide_undo_appointment
 	guide_request_app guide_resolve_action appt_toggle_checker appt_alarm_setter
 );
 
@@ -150,6 +150,7 @@ subs::update_database({});
 	my $app = 'audit_app';
 	subs::db_query('delete from appointments where app = ?', $app);
 	subs::db_query('delete from staged_appointments where app = ?', $app);
+	subs::db_query('delete from appointment_log where app = ?', $app);
 	subs::setting_setter({ app => 'me', setting => 'guide_undo', value => '[]' });
 
 	subs::db_insert('appointments', {

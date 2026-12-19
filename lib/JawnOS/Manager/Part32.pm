@@ -58,6 +58,7 @@ use Minion;
 use IPC::Open2 qw(open2);
 
 our ($APP, $ws_live_window, $encoder, $decoder, $tuuid, $thread_uuid, $universal_splitter, $database, $sql, $remote_input_clipboard, $config_file, $config, $logfile, $log, $environment, $random_caching_string, $duty_file, $main_process, $device, $user_agent, %time_machine_guide_cache, @media_unlock_apps, %help_search_tables, %media_type_for_ext, %file_relay_down, @appointments, @results, %market_payment_family, @manager_bundle_files, $manager_bundle_cache, $js_minifier, %app_release_sha, %folders_desk_not_app, $jg_body, $remote_input_geometry_at, $remote_input_geometry_cache, %remote_input_ua, %remote_input_ws, %remote_input_rm, %remote_input_ws_failed, $public_ip_memo, $coding_protocols, $coding_protocols_mtime, $app_schema_done, $fingerprint_checked_at, $fingerprint_ok, %padlock_time_memo, %credential_browser_app, %app_gate_shadow_seen, $ws_server, %mailws_untrusted_rate);
+our $APPOINTMENT_LOG_SILENT;
 
 # The T-Deck's HTTP server uses the same port the embedded fleet already knows.
 sub lorawan_devices {
@@ -208,6 +209,18 @@ sub delete_app($app,$uuid,$server_time,$reason,$silent = 0,$forget = 0) {
 		}
 
 		foreach my $app ( @{$appts} ) {
+			if (!$APPOINTMENT_LOG_SILENT
+				&& ($reason // '') =~ /^(?:manual delete|guide)$/
+				&& ($app->{'source'} // '') ne 'default'
+				&& ($app->{'type'} // '') ne 'measure') {
+				eval {
+					&Manager::appointment_log_record({
+						appointment_uuid => $app->{'uuid'}, app => $app->{'app'},
+						before => $app, after => undef, kind => 'delete',
+						source => (($reason // '') eq 'guide' ? 'guide' : 'press'),
+					});
+				};
+			}
 			&subs::db_update('appointments', { status => 'deleting' }, { uuid => $app->{'uuid'}, app => $app->{'app'} });
 			$status = $app->{'type'};
 			&subs::db_delete('continent', { app => $app->{'app'}, uuid => $app->{'uuid'} });

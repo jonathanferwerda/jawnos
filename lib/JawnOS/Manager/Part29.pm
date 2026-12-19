@@ -58,7 +58,12 @@ use Sereal::Decoder qw(decode_sereal);
 use Minion;
 use IPC::Open2 qw(open2);
 
-our ($APP, $ws_live_window, $encoder, $decoder, $tuuid, $thread_uuid, $universal_splitter, $database, $sql, $remote_input_clipboard, $config_file, $config, $logfile, $log, $environment, $random_caching_string, $duty_file, $main_process, $device, $user_agent, %time_machine_guide_cache, @media_unlock_apps, %help_search_tables, %media_type_for_ext, %file_relay_down, @appointments, @results, %market_payment_family, @manager_bundle_files, $manager_bundle_cache, $js_minifier, %app_release_sha, %folders_desk_not_app, $jg_body, $remote_input_geometry_at, %remote_input_geometry_cache, %remote_input_ua, %remote_input_ws, %remote_input_rm, %remote_input_ws_failed, $public_ip_memo, $coding_protocols, $coding_protocols_mtime, $app_schema_done, $fingerprint_checked_at, $fingerprint_ok, %padlock_time_memo, %credential_browser_app, %app_gate_shadow_seen, $ws_server, %mailws_untrusted_rate);
+our ($APP, $ws_live_window, $encoder, $decoder, $tuuid, $thread_uuid, $universal_splitter, $database, $sql, $remote_input_clipboard, $config_file, $config, $logfile, $log, $environment, $random_caching_string, $duty_file, $main_process, $device, $user_agent, %time_machine_guide_cache, @media_unlock_apps, %help_search_tables, %media_type_for_ext, %file_relay_down, @appointments, @results, %market_payment_family, @manager_bundle_files, $manager_bundle_cache, $js_minifier, %app_release_sha, %folders_desk_not_app, $jg_body, $remote_input_geometry_at, $remote_input_geometry_cache, %remote_input_ua, %remote_input_ws, %remote_input_rm, %remote_input_ws_failed, $public_ip_memo, $coding_protocols, $coding_protocols_mtime, $app_schema_done, $fingerprint_checked_at, $fingerprint_ok, %padlock_time_memo, %credential_browser_app, %app_gate_shadow_seen, $ws_server, %mailws_untrusted_rate);
+
+# The appointment's own change log: set while an undo is deleting a row so the
+# cascading delete_app does not write a second log entry for the same action.
+our $APPOINTMENT_LOG_SILENT = 0;
+my @APPOINTMENT_LOG_SKIP = qw(uuid server_time ost browser_tab_id);
 
 # A bounded compile cache for active definitions. The executor recompiles a
 # definition's source before it runs so an edited source is refused, and the
@@ -266,30 +271,32 @@ sub guide_stop_when($when) {
 }
 
 # Stop the running appointment. Not staged: a stop is a control the person wants at
-# once, and it is on the undo stack. Stopping now goes the way the stop button does
-# (the writer stops the open start/record, finalises any recording and redraws the
-# header); a stop at a named moment is a scheduled stop - a stop_timestamp the alarm
-# clock fires when it comes.
+# once, and the appointment log can put it back. Stopping now goes the way the stop
+# button does (the writer stops the open start/record, finalises any recording and
+# redraws the header); a stop at a named moment is a scheduled stop - a
+# stop_timestamp the alarm clock fires when it comes.
 sub guide_stop_appointment($c, $params) {
 	my $app = $params->{'app'} || '';
 	my $target = &guide_open_target($app, $params->{'app_uuid'});
 	return { error => 'nothing of "' . (&subs::format_name(&subs::unformat_name($app)) || $app) . '" is running to stop' } unless $target;
 	my $ts = &guide_stop_when($params->{'when'});
-	&guide_undo_push({
-		app => $target->{'app'}, uuid => $target->{'uuid'}, title => 'stop "' . &subs::format_name($target->{'app'}) . '"',
-		timestamp => $target->{'timestamp'}, duration => $target->{'duration'}, notes => $target->{'notes'},
-		seen => $target->{'seen'}, stop_seen => $target->{'stop_seen'},
-		type => $target->{'type'}, stop_timestamp => $target->{'stop_timestamp'},
-	});
 	if ($ts <= &subs::rightNow() + 1000) {
 		# name the session so the writer closes exactly it - the same hard match the
 		# stop button uses - and not whichever session a stale copy might fall back to
-		&Manager::appointment_writer($c, { app => $target->{'app'}, uuid => $target->{'uuid'}, type => 'stop', timestamp => &subs::rightNow(), server_time => &subs::rightNow() });
+		&Manager::appointment_writer($c, { app => $target->{'app'}, uuid => $target->{'uuid'}, type => 'stop', timestamp => &subs::rightNow(), server_time => &subs::rightNow(), log_source => 'guide' });
 	}
 	else {
 		&subs::db_update('appointments', { stop_timestamp => $ts, stop_seen => undef, server_time => &subs::rightNow() }, { uuid => $target->{'uuid'}, app => $target->{'app'} });
 		my $fresh = &subs::db_select('appointments', undef, { uuid => $target->{'uuid'} })->hash;
-		&subs::appt_alarm_setter($fresh) if $fresh;
+		if ($fresh) {
+			&subs::appt_alarm_setter($fresh);
+			&appointment_log_record({
+				appointment_uuid => $target->{'uuid'}, app => $target->{'app'},
+				before => $target, after => $fresh, kind => 'update', source => 'guide',
+				title => 'arm the stop on "' . (&subs::format_name($target->{'app'}) || $target->{'app'}) . '" for '
+					. localtime($ts / 1000)->strftime('%b %e, %I:%M%p'),
+			});
+		}
 	}
 	&subs::appt_toggle_checker($target->{'app'});
 	&guide_refresh_app($target->{'app'}, $target->{'uuid'});
@@ -317,53 +324,241 @@ sub guide_stage_delete($c, $params) {
 	return { staged => $uuid, app => $target->{'app'}, kind => 'delete', summary => $summary, timestamp => $target->{'timestamp'} };
 }
 
-# The undo stack: one record per applied change, the appointment's fields as they
-# were before it, newest last. One setting, capped, so it syncs but cannot grow.
-sub guide_undo_push($rec) {
-	my $stack = eval { decode_json(&subs::setting_grabber({ app => 'me', setting => 'guide_undo' }) || '[]') } || [];
-	$stack = [] unless ref $stack eq 'ARRAY';
-	push @{$stack}, $rec;
-	splice @{$stack}, 0, scalar(@{$stack}) - 10 if scalar @{$stack} > 10;
-	&subs::setting_setter({ app => 'me', setting => 'guide_undo', value => encode_json $stack });
-}
-
-sub guide_undo_pop() {
-	my $stack = eval { decode_json(&subs::setting_grabber({ app => 'me', setting => 'guide_undo' }) || '[]') } || [];
-	$stack = [] unless ref $stack eq 'ARRAY';
-	my $rec = pop @{$stack};
-	&subs::setting_setter({ app => 'me', setting => 'guide_undo', value => encode_json $stack });
-	return $rec;
-}
-
-# Undo the newest applied change: an undone delete puts the whole saved row back;
-# an undone change restores the fields it moved. Shared by the Guide's undo route
-# and the spoken "undo that", so both repair the screen the same way.
-sub guide_undo_appointment($c) {
-	my $rec = &guide_undo_pop();
-	return { error => 'there is nothing to undo' } unless $rec && $rec->{'uuid'};
-	if (($rec->{'kind'} || '') eq 'delete') {
-		my $row = $rec->{'row'};
-		return { error => 'there is nothing to put back' } unless ref $row eq 'HASH' && scalar keys %{$row};
-		my %insert = %{$row};
-		$insert{'server_time'} = &subs::rightNow();
-		&subs::db_insert('appointments', \%insert);
-		&subs::appt_toggle_checker($rec->{'app'});
-		&guide_refresh_app($rec->{'app'}, $rec->{'uuid'});
-		return { ok => 1, app => $rec->{'app'}, summary => 'put back the "' . &subs::format_name($rec->{'app'}) . '" appointment' };
+# One appointment's fields as they are kept in the log. Bookkeeping columns are
+# left out; a null column is kept as null so restoring can clear it again.
+sub appointment_log_state($row) {
+	return undef unless ref $row eq 'HASH';
+	my %skip = map { $_ => 1 } @APPOINTMENT_LOG_SKIP;
+	my %state;
+	foreach my $key ( keys %{$row} ) {
+		next if $key eq 'id' || $skip{$key};
+		$state{$key} = $row->{$key};
 	}
-	my $target = &subs::db_select('appointments', undef, { uuid => $rec->{'uuid'} })->hash;
-	return { error => 'that appointment is gone' } unless $target;
-	my %set = ( timestamp => $rec->{'timestamp'}, server_time => &subs::rightNow() );
-	$set{'duration'} = $rec->{'duration'} if exists $rec->{'duration'};
-	$set{'notes'} = $rec->{'notes'} if exists $rec->{'notes'};
-	$set{'seen'} = $rec->{'seen'} if exists $rec->{'seen'};
-	$set{'stop_seen'} = $rec->{'stop_seen'} if exists $rec->{'stop_seen'};
-	$set{'type'} = $rec->{'type'} if exists $rec->{'type'};
-	$set{'stop_timestamp'} = $rec->{'stop_timestamp'} if exists $rec->{'stop_timestamp'};
-	&subs::db_update('appointments', \%set, { uuid => $target->{'uuid'}, app => $target->{'app'} });
-	&subs::appt_toggle_checker($target->{'app'});
-	&guide_refresh_app($target->{'app'}, $target->{'uuid'});
-	return { ok => 1, app => $target->{'app'}, summary => ($rec->{'title'} || 'the last change was undone') };
+	return \%state;
+}
+
+# The fields that differ between two snapshots, each as [ before, after ].
+sub appointment_log_diff($before,$after) {
+	my %diff;
+	my %keys;
+	$keys{$_} = 1 for ref $before eq 'HASH' ? keys %{$before} : ();
+	$keys{$_} = 1 for ref $after eq 'HASH' ? keys %{$after} : ();
+	foreach my $k ( sort keys %keys ) {
+		my $a = ref $before eq 'HASH' ? $before->{$k} : undef;
+		my $b = ref $after eq 'HASH' ? $after->{$k} : undef;
+		next if !defined $a && !defined $b;
+		next if defined $a && defined $b && "$a" eq "$b";
+		$diff{$k} = [ $a, $b ];
+	}
+	return \%diff;
+}
+
+# Plain words for one log row: what moved, in the house's own reading.
+sub appointment_log_summary($before,$after,$kind,$title) {
+	my $base = ref $after eq 'HASH' ? $after : (ref $before eq 'HASH' ? $before : {});
+	my $app = $base->{'app'} // '';
+	my $who = &subs::format_name($app) || $app || 'appointment';
+	return $title if defined $title && length $title;
+	return 'create the "' . $who . '" appointment' unless ref $before eq 'HASH';
+	return 'delete the "' . $who . '" appointment' unless ref $after eq 'HASH';
+	my $diff = &appointment_log_diff($before,$after);
+	my @parts;
+	if (exists $diff->{'app'}) {
+		my $old = &subs::format_name($diff->{'app'}->[0]) || $diff->{'app'}->[0] || '';
+		my $new = &subs::format_name($diff->{'app'}->[1]) || $diff->{'app'}->[1] || '';
+		push @parts, 'rename "' . $old . '" to "' . $new . '"';
+	}
+	if (exists $diff->{'timestamp'}) {
+		my $ts = $diff->{'timestamp'}->[1];
+		my $when = (defined $ts && $ts =~ /^\d+$/) ? localtime($ts / 1000)->strftime('%b %e, %I:%M%p') : 'its time';
+		push @parts, 'move "' . $who . '" to ' . $when;
+	}
+	if (exists $diff->{'type'}) {
+		my $old = $diff->{'type'}->[0] // '';
+		my $new = $diff->{'type'}->[1] // '';
+		if (($old eq 'start' || $old eq 'record') && $new eq 'stop') {
+			push @parts, 'stop the "' . $who . '" appointment';
+		}
+		else {
+			push @parts, 'set "' . $who . '" type to ' . ($new ne '' ? $new : 'blank');
+		}
+	}
+	if (exists $diff->{'stop_timestamp'} && !exists $diff->{'type'}) {
+		my $ts = $diff->{'stop_timestamp'}->[1];
+		push @parts, (defined $ts && $ts =~ /^\d+$/
+			? 'set the stop on "' . $who . '" to ' . localtime($ts / 1000)->strftime('%b %e, %I:%M%p')
+			: 'clear the stop on "' . $who . '"');
+	}
+	if (exists $diff->{'duration'} && !(grep { /^stop the / } @parts)) {
+		my $d = $diff->{'duration'}->[1];
+		push @parts, (defined $d && $d =~ /^-?\d+$/ && $d != 0
+			? 'set the length of "' . $who . '" to ' . &guide_length_words($d)
+			: 'clear the length of "' . $who . '"');
+	}
+	if (grep { exists $diff->{$_} } qw(notes start_notes end_notes)) {
+		push @parts, 'change the note on "' . $who . '"';
+	}
+	my %handled = map { $_ => 1 } qw(app timestamp type duration stop_timestamp seen stop_seen notes start_notes end_notes);
+	my @other = sort grep { !$handled{$_} } keys %{$diff};
+	if (@other) {
+		@other = @other[0 .. 4] if @other > 5;
+		push @parts, 'change ' . join(', ', @other) . ' on "' . $who . '"';
+	}
+	push @parts, 'change the "' . $who . '" appointment' unless @parts;
+	return join('; ', @parts);
+}
+
+# One row of the appointment's log. before/after are the appointment's fields at
+# the two sides of the change: null before is a create, null after a delete. The
+# log table carries server_time, so it rides the ordinary peer sync.
+sub appointment_log_record($params) {
+	$params = {} unless ref $params eq 'HASH';
+	my $uuid = $params->{'appointment_uuid'} // '';
+	return undef unless defined $uuid && length $uuid;
+	my $before = ref $params->{'before'} eq 'HASH' ? &appointment_log_state($params->{'before'}) : undef;
+	my $after  = ref $params->{'after'}  eq 'HASH' ? &appointment_log_state($params->{'after'})  : undef;
+	if ($before && !scalar keys %{$before}) { $before = undef; }
+	if ($after  && !scalar keys %{$after})  { $after  = undef; }
+	return undef unless $before || $after;
+	return undef if $before && $after && !scalar keys %{ &appointment_log_diff($before,$after) };
+	my $base = $after || $before || {};
+	my $app = $base->{'app'} // $params->{'app'} // '';
+	my $kind = $params->{'kind'} || ($before ? ($after ? 'update' : 'delete') : 'create');
+	my $summary = &appointment_log_summary($before,$after,$kind,$params->{'title'} // $params->{'summary'});
+	my $now = &subs::rightNow();
+	my $entry = &subs::random_string_creator(40);
+	my %row = (
+		uuid => $entry,
+		appointment_uuid => $uuid,
+		app => $app,
+		timestamp => $params->{'timestamp'} || $now,
+		server_time => $now,
+		device => &subs::device_setter(),
+		source => $params->{'source'} || 'press',
+		kind => $kind,
+		summary => substr($summary, 0, 500),
+		before => (defined $before ? encode_json($before) : undef),
+		after => (defined $after ? encode_json($after) : undef),
+		undo_of => $params->{'undo_of'},
+	);
+	eval { &subs::db_insert('appointment_log', \%row); };
+	# Keep each appointment's log bounded; the oldest entries fall away first.
+	eval {
+		my $old = &subs::db_query('select uuid from appointment_log where appointment_uuid = ? order by rowid desc limit -1 offset 100', $uuid)->hashes || [];
+		foreach my $o ( @{$old} ) {
+			&subs::db_delete('appointment_log', { uuid => $o->{'uuid'} }) if $o && ($o->{'uuid'} // '') ne '';
+		}
+	};
+	return $entry;
+}
+
+# The log lines shown in appointment_details, newest first.
+sub appointment_log_rows($uuid,$limit) {
+	return [] unless defined $uuid && length $uuid;
+	$limit = 50 unless defined $limit && $limit =~ /^\d+$/ && $limit > 0 && $limit <= 200;
+	my $rows = eval {
+		&subs::db_query('select uuid, appointment_uuid, app, timestamp, source, kind, summary, undo_of from appointment_log where appointment_uuid = ? order by cast(timestamp as integer) desc, rowid desc limit ' . $limit, $uuid)->hashes;
+	} || [];
+	return ref $rows eq 'ARRAY' ? $rows : [];
+}
+
+sub appointment_log_latest() {
+	my $row = eval {
+		&subs::db_query('select * from appointment_log order by cast(timestamp as integer) desc, rowid desc limit 1')->hashes->[0];
+	};
+	return ref $row eq 'HASH' ? $row : undef;
+}
+
+# Apply one log row's before state back onto its appointment. If the before side
+# is null the appointment is removed; if the appointment was gone the saved row is
+# put back. Every application is logged as its own entry, so an undo can itself be
+# restored later.
+sub appointment_log_apply($entry,$opts) {
+	$opts = {} unless ref $opts eq 'HASH';
+	return { error => 'no such log entry' } unless ref $entry eq 'HASH' && ($entry->{'uuid'} // '') ne '';
+	my $uuid = $entry->{'appointment_uuid'} // '';
+	return { error => 'no such log entry' } unless length $uuid;
+	my $target = eval { decode_json($entry->{'before'} // 'null') };
+	$target = undef unless ref $target eq 'HASH' && scalar keys %{$target};
+	my $current = &subs::db_select('appointments', undef, { uuid => $uuid })->hash;
+	$current = undef unless $current && defined $current->{'uuid'};
+	my $current_state = $current ? &appointment_log_state($current) : undef;
+	my $target_state = $target ? &appointment_log_state({ %{$target}, uuid => $uuid }) : undef;
+	my $app = ($target_state || $current_state || {})->{'app'} // $entry->{'app'} // '';
+	if ($target_state) {
+		if (!$current) {
+			my %insert = %{$target_state};
+			$insert{'uuid'} = $uuid;
+			$insert{'server_time'} = &subs::rightNow();
+			&subs::db_insert('appointments', \%insert);
+		}
+		else {
+			my $diff = &appointment_log_diff($current_state,$target_state);
+			my %set;
+			foreach my $k ( keys %{$diff} ) {
+				$set{$k} = $target_state->{$k};
+			}
+			if (scalar keys %set) {
+				$set{'server_time'} = &subs::rightNow();
+				&subs::db_update('appointments', \%set, { uuid => $uuid });
+			}
+		}
+	}
+	elsif ($current) {
+		local $APPOINTMENT_LOG_SILENT = 1;
+		&Manager::delete_app($current->{'app'}, $uuid, &subs::rightNow(), 'appointment log undo');
+	}
+	else {
+		return { error => 'that appointment is gone' };
+	}
+	my $label = &subs::format_name($app) || $app || 'appointment';
+	my $summary = $target_state
+		? ('put back the "' . $label . '" appointment')
+		: ('remove the "' . $label . '" appointment');
+	my $new_entry;
+	unless ($opts->{'no_log'}) {
+		$new_entry = &appointment_log_record({
+			appointment_uuid => $uuid, app => $app,
+			before => $current_state, after => $target_state,
+			kind => $opts->{'kind'} || 'undo', source => $opts->{'source'} || 'log',
+			summary => $summary, undo_of => $entry->{'uuid'},
+		});
+	}
+	&subs::appt_toggle_checker($app) if length $app;
+	&guide_refresh_app($app, $uuid) if length $app;
+	return {
+		ok => 1, uuid => $uuid, app => $app, summary => $summary,
+		removed => ($target_state ? 0 : 1), entry => $new_entry,
+	};
+}
+
+# Undo one log entry (the newest when none is named), or restore an undo by
+# undoing that entry too.
+sub appointment_log_undo($entry_uuid,$opts) {
+	$opts = {} unless ref $opts eq 'HASH';
+	my $entry;
+	if (defined $entry_uuid && length $entry_uuid) {
+		$entry = &subs::db_select('appointment_log', undef, { uuid => $entry_uuid })->hash;
+	}
+	else {
+		$entry = &appointment_log_latest();
+	}
+	return { error => 'there is nothing to undo' } unless $entry && ($entry->{'uuid'} // '') ne '';
+	if (($opts->{'app_uuid'} // '') ne '' && $opts->{'app_uuid'} ne ($entry->{'appointment_uuid'} // '')) {
+		return { error => 'that change belongs to another appointment' };
+	}
+	return &appointment_log_apply($entry, {
+		source => $opts->{'source'} || 'log',
+		kind => $opts->{'kind'} || 'undo',
+		no_log => $opts->{'no_log'},
+	});
+}
+
+# Undo the newest appointment change from anywhere (the Guide's route and the
+# spoken "undo that" share this). The appointment log is the one record of what
+# changed, so a create is undone just as a move, stop or delete is.
+sub guide_undo_appointment($c) {
+	return &appointment_log_undo('', { source => 'guide', kind => 'undo' });
 }
 
 # Make media for the Guide: an image, a sound or a video through the matching
@@ -404,18 +599,13 @@ sub guide_refresh_app($app, $uuid) {
 	&Websocket::send('server', { console => $js });
 }
 
-# Apply a staged change in place, remembering how to undo it, then redraw it.
+# Apply a staged change in place, logging the appointment's fields before and after
+# so the change can be undone, then redraw it.
 sub guide_promote_update($c, $row) {
 	my $changes = eval { decode_json($row->{'changes'} || '{}') } || {};
 	return { error => 'nothing to change' } unless ref $changes eq 'HASH' && scalar keys %{$changes};
 	my $target = &subs::db_select('appointments', undef, { uuid => $row->{'target_uuid'} })->hash;
 	return { error => 'that appointment is gone' } unless $target;
-	&guide_undo_push({
-		app => $target->{'app'}, uuid => $target->{'uuid'}, title => $row->{'title'},
-		timestamp => $target->{'timestamp'}, duration => $target->{'duration'}, notes => $target->{'notes'},
-		seen => $target->{'seen'}, stop_seen => $target->{'stop_seen'},
-		type => $target->{'type'}, stop_timestamp => $target->{'stop_timestamp'},
-	});
 	my %set = %{$changes};
 	$set{'server_time'} = &subs::rightNow();
 	# a change that moves the moment of an appointment that has already happened has
@@ -426,6 +616,12 @@ sub guide_promote_update($c, $row) {
 		$set{'stop_seen'} = undef;
 	}
 	&subs::db_update('appointments', \%set, { uuid => $target->{'uuid'}, app => $target->{'app'} });
+	my $after = { %{$target}, %set };
+	&appointment_log_record({
+		appointment_uuid => $target->{'uuid'}, app => $after->{'app'},
+		before => $target, after => $after, kind => 'update', source => 'guide',
+		title => $row->{'title'},
+	});
 	# the app's toggle tracks whether a start/record is open, so it is read again now
 	# the moment moved
 	&subs::appt_toggle_checker($target->{'app'});
@@ -440,11 +636,7 @@ sub guide_promote_update($c, $row) {
 sub guide_promote_delete($c, $row) {
 	my $target = &subs::db_select('appointments', undef, { uuid => $row->{'target_uuid'} })->hash;
 	return { error => 'that appointment is gone' } unless $target;
-	# keep the whole row, so "undo that" can put the appointment back
-	&guide_undo_push({
-		kind => 'delete', app => $target->{'app'}, uuid => $target->{'uuid'},
-		title => $row->{'title'}, row => $target,
-	});
+	# delete_app logs the row it removes, so "undo that" can put the appointment back
 	&Manager::delete_app($target->{'app'}, $target->{'uuid'}, ($target->{'server_time'} || &subs::rightNow()), 'guide');
 	&subs::appt_toggle_checker($target->{'app'});
 	&guide_refresh_app($target->{'app'}, $target->{'uuid'});

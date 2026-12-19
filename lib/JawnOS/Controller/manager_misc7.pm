@@ -118,11 +118,11 @@ sub action_25444 {
 		push @{$map_keys}, { provider => $provider, value => &subs::secret_open($mkr->{'value'}) };
 	}
 	# Each app remembers its own appointment-details layout: the Dist view and
-	# whether the Dist, Measures and Duties sections were left open. The answer is
-	# shared by the house's machines; a __president row from the first build is
+	# whether the Dist, Measures, Duties and Log sections were left open. The answer
+	# is shared by the house's machines; a __president row from the first build is
 	# the fallback until that app is changed.
 	my %detail_setting;
-	foreach my $name (qw(dist_view distance_open measures_open duties_open)) {
+	foreach my $name (qw(dist_view distance_open measures_open duties_open log_open)) {
 		my $value = &subs::setting_grabber({ app => $app, setting => 'appointment_' . $name, device => 'all' });
 		if (!defined $value || !length $value) {
 			$value = &subs::setting_grabber({ app => '__president', setting => 'appointment_' . $name, device => 'all' });
@@ -133,6 +133,7 @@ sub action_25444 {
 	my $distance_open = ($detail_setting{'distance_open'} || '') eq 'on' ? 1 : 0;
 	my $measures_open = ($detail_setting{'measures_open'} || '') eq 'on' ? 1 : 0;
 	my $duties_open = ($detail_setting{'duties_open'} || '') eq 'on' ? 1 : 0;
+	my $log_open = ($detail_setting{'log_open'} || '') eq 'on' ? 1 : 0;
 	foreach my $mo ( @{$models}, @{$options} ) {
 		$mo->{'characteristics'} = eval { return decode_json $mo->{'characteristics'} } || [];
 		if (my @oc = grep { $_->{'name'} eq 'option_category' } @{$mo->{'characteristics'}}) {
@@ -253,6 +254,7 @@ sub action_25444 {
 		# trip that changed devices reads as one trip rather than as one leg of it
 		$l->{'carrier'}->{'path'} = int( $l->{'total_distance'} * 1000 + 0.5 ) if $l->{'carrier'};
 		$l->{'pseudonym'} = $p[0];
+		$l->{'log'} = eval { &Manager::appointment_log_rows($l->{'uuid'}) } || [];
 		if ($l->{'type'} eq 'website') {
 			$l->{'content'} = &subs::db_select('websites', [ 'internal_url' ], { timestamp => $l->{'timestamp'} })->{content}->{hash};
 		}
@@ -272,6 +274,7 @@ sub action_25444 {
 		distance_open => $distance_open,
 		measures_open => $measures_open,
 		duties_open => $duties_open,
+		log_open => $log_open,
 		# the template's map fallback draws the house's own home plate when neither
 		# the model nor the app has one, so hand it the decoded plate
 		main_home_plate => $main_home_plate,
@@ -318,11 +321,21 @@ sub action_25674 {
 	my $value = ($c->param('value') || '') eq 'off' ? 'off' : 'on';
 
 	return $c->render(json => { error => 'no app or session' }) unless $app && $uuid;
-	my $open = &subs::db_query('select uuid from appointments where app=? and uuid=? and (type=? or type=?) and stop_seen is null limit 1',
+	my $open = &subs::db_query('select * from appointments where app=? and uuid=? and (type=? or type=?) and stop_seen is null limit 1',
 		$app, $uuid, 'start', 'record')->hashes->[0];
 	return $c->render(json => { error => 'not running' }) unless $open;
+	my $log_before = { %{$open} };
+	$log_before->{'uuid'} = $uuid unless defined $log_before->{'uuid'};
+	$log_before->{'app'} = $app unless defined $log_before->{'app'};
 
 	&subs::db_update('appointments', { autostop => $value, server_time => &subs::rightNow() }, { app => $app, uuid => $uuid });
+	eval {
+		&Manager::appointment_log_record({
+			appointment_uuid => $uuid, app => $app,
+			before => $log_before, after => { %{$log_before}, autostop => $value },
+			kind => 'update', source => 'edit',
+		});
+	};
 	# The plate that stops this session may run on another machine, and it reads
 	# only its own copy of the row. Hand the switch to the peers now rather than
 	# at the next pull: a stop written from a copy that never saw it is newer and
@@ -797,6 +810,17 @@ sub action_26361 {
 	}
 	my $entry = &search_engine_add_custom($name, $url);
 	$c->render(json => { ok => 1, id => $entry->{'id'}, name => $entry->{'name'}, url => $entry->{'url'} });
+}
+
+# POST /manager/appointment_log/undo
+# Undo one entry in an appointment's own log. The undo is written as its own log
+# entry, so undoing that entry later restores the change again.
+sub action_99978 {
+	my $c = shift;
+	my $entry = $c->param('uuid') // '';
+	my $app_uuid = $c->param('app_uuid') // '';
+	my $r = eval { &Manager::appointment_log_undo($entry, { source => 'log', app_uuid => $app_uuid, kind => 'undo' }) } || {};
+	$c->render(json => $r);
 }
 
 1;

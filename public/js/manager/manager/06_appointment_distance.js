@@ -314,8 +314,8 @@ $(document).on('click', '.appointment_list_toggle', function() {
 	else {
 		l.hide();
 	}
-	// Dist, Measures and Duties are sections each app keeps open or closed
-	if (list == 'distance' || list == 'measures' || list == 'duties') {
+	// Dist, Measures, Duties and Log are sections each app keeps open or closed
+	if (list == 'distance' || list == 'measures' || list == 'duties' || list == 'log') {
 		settingSetter({ app: app, setting: 'appointment_' + list + '_open', device: 'all', value: open ? 'on' : 'off' });
 	}
 	appActSync($(this).closest('.wind'));

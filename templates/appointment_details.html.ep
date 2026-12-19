@@ -141,6 +141,9 @@
 							<th><button class="appointment_list_toggle hover" list="measures">Measures</button></th>
 						<% } %>
 					<% } %>
+					<% if ($l->{'log'} && scalar @{$l->{'log'}} > 0) { %>
+						<th><button class="appointment_list_toggle hover" list="log"><%= &subs::ui('Log') %></button></th>
+					<% } %>
 					<% if ($l->{'type'} eq 'command' || $l->{'type'} eq 'kill') { %><th>Ran</th><% } %>
 					<% if ($l->{'type'} eq 'record') { %>
 						<th>Rec</th>
@@ -165,6 +168,9 @@
 							<% if (scalar @{$l->{'measures'}} > 0) { %>
 								<td></td>
 							<% } %>
+						<% } %>
+						<% if ($l->{'log'} && scalar @{$l->{'log'}} > 0) { %>
+							<td></td>
 						<% } %>
 						<% if ($l->{'type'} eq 'command' || $l->{'type'} eq 'kill') { %><td><%= $l->{'data'} %></td><% } %>
 						<% if ($l->{'type'} eq 'record') { %>
@@ -204,6 +210,24 @@
 						</span>
 					<% } %>
 				</span>
+			<% } %>
+			<% if ($l->{'log'} && scalar @{$l->{'log'}} > 0) { %>
+				<div class="appointment_list appointment_log_panel" list="log" style="<%= $log_open ? '' : 'display:none;' %>">
+					<table style="width:100%;">
+						<thead>
+							<th>When</th><th>Change</th><th><%= &subs::lang('common.undo') %></th>
+						</thead>
+						<tbody>
+							<% foreach my $entry ( @{$l->{'log'}} ) { %>
+								<tr class="appointment_log_entry" uuid="<%= $entry->{'uuid'} %>" kind="<%= $entry->{'kind'} %>">
+									<td class="time" timestamp="<%= $entry->{'timestamp'} %>"></td>
+									<td><%= $entry->{'summary'} %></td>
+									<td><button type="button" class="appointment_log_undo hover" app="<%= $l->{'app'} %>" app_uuid="<%= $l->{'uuid'} %>" uuid="<%= $entry->{'uuid'} %>" hint="<%= &subs::lang('common.undo') %>"><%= &subs::lang('common.undo') %></button></td>
+								</tr>
+							<% } %>
+						</tbody>
+					</table>
+				</div>
 			<% } %>
 			<% if ($l->{'distance'}) { %>
 				<% my $map_home = ($l->{'model'}->{'home_plate'}->{'latitude'} && $l->{'model'}->{'home_plate'}->{'longitude'})

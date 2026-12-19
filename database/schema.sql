@@ -726,6 +726,27 @@ CREATE TABLE IF NOT EXISTS staged_appointments (
 );
 CREATE INDEX IF NOT EXISTS idx1_staged on staged_appointments (status, staged_time);
 
+-- The appointment's own change log: one row per applied change, with the
+-- appointment's fields before and after as JSON (a null side is a create or a
+-- delete). An undo is written as its own row, so the undo can be restored later.
+CREATE TABLE IF NOT EXISTS appointment_log (
+	uuid VARCHAR(255) unique,
+	appointment_uuid VARCHAR(255),
+	app VARCHAR(500),
+	timestamp VARCHAR(25),
+	server_time VARCHAR(255),
+	ost VARCHAR(25),
+	device VARCHAR(255),
+	source VARCHAR(25),
+	kind VARCHAR(25),
+	summary VARCHAR(500),
+	before LONGTEXT,
+	after LONGTEXT,
+	undo_of VARCHAR(255)
+);
+CREATE INDEX IF NOT EXISTS idx1_appointment_log on appointment_log (appointment_uuid, timestamp);
+CREATE INDEX IF NOT EXISTS idx2_appointment_log on appointment_log (timestamp);
+
 -- The sync bookkeeping tables. Manager.pl also creates these as a migration,
 -- but President.pl reads sync_jobs at boot, before Manager runs, so a fresh
 -- database built from this schema (and the factory seed made from it) must

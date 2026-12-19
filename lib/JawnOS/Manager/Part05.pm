@@ -97,6 +97,9 @@ sub appointment_writer($c,$app) {
 	$app->{'browser_tab_id'} = $c->param('browser_tab_id') if $c->param('browser_tab_id') && !$app->{'browser_tab_id'};
 	my $remote_address = $app->{'remote_address'};
 	delete $app->{'remote_address'};
+	# The Guide names the source of a writer call on the request shape, not as a
+	# column; the appointment log reads it back after the write.
+	my $log_source = delete $app->{'log_source'};
 	# The board that produced a switch/button event already drove its own
 	# outputs locally; this tells intelligent_automation_toggle not to echo the
 	# command back to that same chip. It is not a column, so keep it out of the
@@ -176,6 +179,16 @@ sub appointment_writer($c,$app) {
 	$app->{'app'} = $init->{'app'};
 	($app->{'app'},undef) = &subs::typesetter($app->{'app'});
 	my $settings = &subs::settings_grabber({ app => $app->{'app'} });
+	# The row this write changes, when it already exists. New rows have no before
+	# side; a stop or an image attach names its target later in its own branch.
+	my $log_before;
+	if (!$mirror && !$from_relay && !$quiet_child && ($app->{'uuid'} // '') ne '') {
+		eval {
+			my $existing = &subs::db_select('appointments', undef, { uuid => $app->{'uuid'} })->hash;
+			$log_before = $existing
+				if $existing && defined $existing->{'uuid'} && ($existing->{'uuid'} // '') eq $app->{'uuid'};
+		};
+	}
 	# A capture row belongs to the Alarm loop: the machine named in its data claims
 	# it and starts the recorder. Stamped seen here it would never be claimed, so
 	# video/audio/screen rows stay unseen; a press that names system audio stays
@@ -238,6 +251,7 @@ sub appointment_writer($c,$app) {
 			if ($started) {
 				$app->{'uuid'} = $started->{'uuid'};
 				$app->{'type'} = $started->{'type'} || $app->{'type'};
+				$log_before = $merge_row;
 				# The row is a re-anchor of one every machine already holds, not a
 				# new row: a relayed insert would put a twin over its uuid. Sync
 				# carries the change.
@@ -345,6 +359,7 @@ sub appointment_writer($c,$app) {
 		return {} unless $stop_row;
 		my $appts = [ $stop_row ];
 		foreach my $appt ( @{$appts} ) {
+			$log_before = $appt;
 			$app->{'type'} = 'stop';
 			$app->{'duration'} = $appt->{'timestamp'} - $app->{'timestamp'};
 			$app->{'uuid'} = $appt->{'uuid'};
@@ -467,6 +482,7 @@ sub appointment_writer($c,$app) {
 		my $appt = &subs::db_query('select type,file,timestamp,uuid from appointments where app = ? and timestamp <= ? and (type=? or type=?) order by timestamp desc limit 1', $app->{'app'}, $app->{'timestamp'}, 'start', 'record')->hashes->[0];
 		my $uuid = $appt->{'uuid'};
 		if ($uuid) {
+			$log_before = eval { &subs::db_select('appointments', undef, { uuid => $uuid })->hash } || $appt;
 			$app->{'type'} = $appt->{'type'};
 			$app->{'timestamp'} = $appt->{'timestamp'};
 			$app->{'uuid'} = $uuid;
@@ -659,6 +675,31 @@ sub appointment_writer($c,$app) {
 		eval { &subs::silence_appointment_settle($app->{'app'}, $app->{'uuid'}, $c, $app->{'timestamp'}); };
 	}
 
+	# Record the change in the appointment's own log. The writer is where a press,
+	# a stop and a Guide create land, so the log and the Guide's undo both see it.
+	# Mirrors, quiet children, default child writes and measures stay out.
+	if (!$mirror && !$from_relay && !$quiet_child
+		&& ($app->{'uuid'} // '') ne ''
+		&& ($app->{'app'} // '') ne ''
+		&& ($app->{'type'} // '') ne 'measure'
+		&& ($app->{'source'} // '') ne 'default') {
+		my $log_after = eval { &subs::db_select('appointments', undef, { uuid => $app->{'uuid'} })->hash };
+		if ($log_after && defined $log_after->{'uuid'} && ($log_after->{'uuid'} // '') eq $app->{'uuid'}) {
+			my $before = ($log_before && ($log_before->{'uuid'} // '') eq $app->{'uuid'}) ? $log_before : undef;
+			my $source = (defined $log_source && length $log_source) ? $log_source
+				: (($log_after->{'source'} // '') ne '' ? $log_after->{'source'} : 'press');
+			eval {
+				&Manager::appointment_log_record({
+					appointment_uuid => $log_after->{'uuid'},
+					app => $log_after->{'app'},
+					before => $before,
+					after => $log_after,
+					kind => ($before ? 'update' : 'create'),
+					source => $source,
+				});
+			};
+		}
+	}
 	return $app;
 }
 

@@ -227,6 +227,8 @@ sub action_41468 {
 	my $appt = defined $uuid ? &subs::db_select('appointments', undef, { uuid => $uuid })->hashes->[0] : undef;
 	return $c->render(text => 'not found', status => 404)
 		unless $appt && defined $appt->{'uuid'} && (($appt->{'app'} // '') eq $app);
+	my $log_before = { %{$appt} };
+	my $log_changed = 0;
 
 	# This form edits one record. A new name moves *this row* to that app and
 	# leaves the old app's settings and every other record alone; Configure's own
@@ -241,6 +243,7 @@ sub action_41468 {
 		&subs::setting_initializer($new_app, $server_time) unless $known;
 		$app = $new_app;
 		$appt->{'app'} = $new_app;
+		$log_changed = 1;
 		$c->param('app' => $new_app);
 	}
 
@@ -315,6 +318,19 @@ sub action_41468 {
 		my $before = { %{$appt} };
 		&subs::db_update('appointments', $sdata, { uuid => $uuid });
 		&appointment_edit_ledger($c, $before, $sdata);
+		$log_changed = 1;
+	}
+	if ($log_changed) {
+		my $log_after = &subs::db_select('appointments', undef, { uuid => $uuid })->hash;
+		if ($log_after && defined $log_after->{'uuid'}) {
+			eval {
+				&Manager::appointment_log_record({
+					appointment_uuid => $uuid, app => $log_after->{'app'},
+					before => $log_before, after => $log_after,
+					kind => 'update', source => 'edit',
+				});
+			};
+		}
 	}
 
 	my $cv = &centre_view_grabber({ c => $c, app => $app, timestamp => ($sdata->{'timestamp'} // $appt->{'timestamp'}), cached => 'no' });

@@ -23,7 +23,7 @@ our %ACCESS_APP = (
 	box_office   => [qw(box_office)],
 	accounting   => [qw(transaction)],
 	budget       => [qw(budget)],
-	records      => [qw(records appointment appointment_details appointment_measures appointment_viewer centre_view unclaimed delete_duty usual wellness)],
+	records      => [qw(records appointment appointment_details appointment_log appointment_measures appointment_viewer centre_view unclaimed delete_duty usual wellness)],
 	crypto       => [qw(crypto)],
 	mail         => [qw(mail mailbox email sms)],
 	chat         => [qw(chat pen)],
@@ -68,7 +68,7 @@ our %ACCESS_CORE = map { $_ => 1 } qw(
 	fuck_you home home_plates home_status icons js_error keyboard keyup_search
 	lock_session notifications ollama_chat ollama_models palette past_life_recall
 	president qrcode_generator random_word register_grabber relay reset resolve
-	rsync_pack rsync_unpack say_it search search_engine_grabber search_index
+	rsync_pack rsync_unpack say say_it search search_engine_grabber search_index
 	self_deploy setting_deleter setting_grabber setting_setter settings settings_grabber
 	share silence snapshot_save sound_status start_menu sync_buckets
 	sync_history sync_rows sync_tombstones thejawn torch translate update_database

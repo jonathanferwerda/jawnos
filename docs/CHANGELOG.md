@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-19
 
+- v0.1.6520 - appointments: per-appointment change log and log-driven Guide undo
 - v0.1.6519 - network: read other machines' P2P zones and estimate chirp distance
 - v0.1.6518 - voice: global guide speech mute by spoken command
 - v0.1.6517 - voice: stop resolves laydown through commas/noise; commands skip email and gallery funnels

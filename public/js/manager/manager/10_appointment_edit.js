@@ -71,6 +71,31 @@ $(document).on('click','.edit_app_submit', function() {
 	});
 });
 
+$(document).on('click', '.appointment_log_undo', function() {
+	var b = $(this);
+	var app = b.attr('app');
+	var app_uuid = b.attr('app_uuid');
+	var uuid = b.attr('uuid');
+	if (b.attr('busy') === 'yes') { return; }
+	b.attr('busy', 'yes');
+	$.ajax({
+		url: '/manager/appointment_log/undo',
+		type: 'POST',
+		data: { app: app, app_uuid: app_uuid, uuid: uuid },
+		success: function(response) {
+			b.attr('busy', 'no');
+			if (response && response.removed) {
+				$('.appointment_detail[uuid="' + app_uuid + '"]').remove();
+				return;
+			}
+			if (typeof appointmentDetailGrabber === 'function') {
+				appointmentDetailGrabber((response && response.app) || app, (response && response.uuid) || app_uuid);
+			}
+		},
+		error: function() { b.attr('busy', 'no'); }
+	});
+});
+
 $(document).on('click', '.edit_app_clone', function() {
 	var b = $(this);
 	var app = b.attr('app');
@@ -395,10 +420,10 @@ function appointmentDetailGrabber(app,uuid) {
 		var variables = { uuid: uuid, sorts: sorts, app: app, filter: filter, time_machine: time_machine, timeshift: timeshift, timestamp: timestamp, scope: scope };
 		var lists = []
 		$('.appointment_detail[uuid="' + uuid + '"]').find('.appointment_list').each(function(i,v) {
-			// Dist, Measures and Duties come back from the app setting, so the
+			// Dist, Measures, Duties and Log come back from the app setting, so the
 			// server render is newer than what was open here
 			var list_name = $(v).attr('list');
-			if (list_name == 'distance' || list_name == 'measures' || list_name == 'duties') { return; }
+			if (list_name == 'distance' || list_name == 'measures' || list_name == 'duties' || list_name == 'log') { return; }
 			if ($(v).is(':visible')) {
 				lists.push(list_name);
 			}

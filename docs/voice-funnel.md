@@ -372,9 +372,13 @@ through `Manager::guide_stage_update` / `guide_stage_delete` and hold the same
 way, so the whole loop is reachable from the wrist: make it, move it, delete it,
 save it, undo it. `undo` acts at once (there is no second thing to confirm) through
 `Manager::guide_undo_appointment`, which is the same helper the Guide's
-`/manager/help/undo` route now calls: an undone delete re-inserts the saved row,
-an undone change restores every field it moved, and `appt_toggle_checker` plus
-`guide_refresh_app` redraw the header and any open detail view.
+`/manager/help/undo` route now calls. It reads the newest entry from the
+appointment's own change log (`appointment_log`, the same log the Log section in
+appointment_details shows): an undone create removes the row, an undone delete
+re-inserts the saved row, an undone change restores every field it moved, and the
+undo is written as its own log entry so undoing that entry restores the change
+again. `appt_toggle_checker` plus `guide_refresh_app` redraw the header and any
+open detail view.
 
 The clock's alarm route takes a time, so "set an alarm for 7:30" is one call
 (`action=add` with `hour`, `minute`, `days`, `label`); it used to force the next

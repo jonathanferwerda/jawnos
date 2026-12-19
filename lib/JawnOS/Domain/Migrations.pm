@@ -28,6 +28,26 @@ our $logfile;
 sub update_database($data) {
 	&subs::cache_delete({ app => 'me', context => 'pseudonyms' });
 	my $commands = [
+		# The appointment's own change log: one row per applied change, with the
+		# appointment's fields before and after as JSON. A null before is a create,
+		# a null after a delete. An undo is itself a row, so it can be restored too.
+		'create table if not exists appointment_log (
+			uuid VARCHAR(255) unique,
+			appointment_uuid VARCHAR(255),
+			app VARCHAR(500),
+			timestamp VARCHAR(25),
+			server_time VARCHAR(255),
+			ost VARCHAR(25),
+			device VARCHAR(255),
+			source VARCHAR(25),
+			kind VARCHAR(25),
+			summary VARCHAR(500),
+			before LONGTEXT,
+			after LONGTEXT,
+			undo_of VARCHAR(255)
+		)',
+		'create index if not exists idx1_appointment_log on appointment_log (appointment_uuid, timestamp)',
+		'create index if not exists idx2_appointment_log on appointment_log (timestamp)',
 		# Watch-only receiving addresses: one row per invoice, public data only.
 		# An address is never reused, and the unique index is what makes two
 		# machines that allocated the same index while apart fall through to the
