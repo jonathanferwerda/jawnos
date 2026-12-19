@@ -1008,101 +1008,190 @@ sub tombstone_purge {
 	&db_query("delete from sync_log where id <= ? and coalesce(scope, '') <> 'file'", $floor) if defined $floor && $floor > 0;
 }
 
+# The phone store's read cursor: { t => provider date (ms), id => provider row
+# id }. The id breaks a tie when two rows share a date (the MMS provider's date
+# is whole seconds). A store with no cursor yet is seeded from the newest
+# mailbox row of that store, so the first read after this lands collects what
+# the old newest-ten window left behind; with no history, the first read takes
+# the latest ten and starts the cursor there.
+my $phone_store_cursor_read = sub {
+	my ($setting) = @_;
+	my $raw = eval { &subs::setting_grabber({ app => 'mail', setting => $setting }) };
+	if (defined $raw && length $raw) {
+		my $c = eval { decode_json($raw) };
+		if (ref $c eq 'HASH' && defined $c->{'t'} && $c->{'t'} =~ /^\d+$/) {
+			my $id = (defined $c->{'id'} && $c->{'id'} =~ /^\d+$/) ? int($c->{'id'}) : 0;
+			return { t => int($c->{'t'}), id => $id };
+		}
+	}
+	return undef;
+};
+my $phone_store_cursor_write = sub {
+	my ($setting, $cursor) = @_;
+	return unless ref $cursor eq 'HASH' && defined $cursor->{'t'} && $cursor->{'t'} =~ /^\d+$/;
+	my $id = (defined $cursor->{'id'} && $cursor->{'id'} =~ /^\d+$/) ? int($cursor->{'id'}) : 0;
+	eval { &subs::setting_setter({
+		app => 'mail', setting => $setting,
+		value => encode_json({ t => int($cursor->{'t'}), id => $id }),
+	}) };
+};
+my $phone_store_seed = sub {
+	my ($where) = @_;
+	my $row = eval { &subs::db_query("select max(timestamp) as t from mailbox where $where")->hash };
+	my $t = $row && $row->{'t'};
+	return (defined $t && $t =~ /^\d+$/ && $t > 0) ? { t => int($t), id => 0 } : undef;
+};
+my $phone_store_cursor_of = sub {
+	my ($m, $cursor) = @_;
+	return undef unless ref $m eq 'HASH' && defined $m->{'received'} && $m->{'received'} =~ /^\d+$/;
+	my $t = int($m->{'received'});
+	my $id = (defined $m->{'id'} && $m->{'id'} =~ /^\d+$/) ? int($m->{'id'}) : 0;
+	if (ref $cursor eq 'HASH'
+		&& ($cursor->{'t'} > $t || ($cursor->{'t'} == $t && $cursor->{'id'} >= $id))) {
+		return $cursor;
+	}
+	return { t => $t, id => $id };
+};
+
+my $phone_store_sms_seed_where = "coalesce(message_id, '') = '' and coalesce(email, '') = '' and phone is not null and phone != ''";
+my $phone_store_mms_seed_where = "message_id like 'mms:%'";
+
 sub sms_list_check {
 my $returner = '';
 	if ($device eq 'mobile') {
 		my $timestamp = &subs::rightNow();
 		my $c = &subs::controller_builder();
 		my $suds = &suds_grabber();
-		my $bridge_sms = &subs::device_call('sms.list', { limit => 10 });
-		my $list = ($bridge_sms && ref $bridge_sms->{'messages'} eq 'ARRAY')
-			? $bridge_sms->{'messages'}
-			: [];
-		foreach my $l (grep { $_->{'type'} eq 'draft' || $_->{'type'} eq 'sent' || $_->{'type'} eq 'inbox' } @{$list}) {
-			my $time = &subs::epoch_or_span($l->{'received'},$timestamp);
-			my $phone = $l->{'number'};
-			$phone =~ s/\D+//gi;
-			$phone =~ s/^1//;
-			next unless $phone;
-			$returner .= "Phone is " . $phone . "\n";
-			# the person the number belongs to; a stranger's number becomes an app
-			# of its own, so their texts land somewhere and naming the app later
-			# turns the stranger into a person
-			my $app = &subs::phone_number_app($phone);
-			next unless $app;
-			my $chats = &subs::db_select('mailbox', undef, { phone => $phone, timestamp => $time })->hashes;
-			if ( scalar @{$chats} == 0) {
-				$l->{'body'} =~ s/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]+//g;
-				my $message = &subs::note_encrypter($suds,$l->{'body'});
-				# The body is at rest, so it must be the sealed note, never the
-				# phone's plain words. A message we cannot seal is not written;
-				# the transcript stays for the next attempt, as Phone.pm does.
-				next unless defined $message && length $message;
-				my $sender = &subs::format_name($app);
-				# The phone's store is the direction: a row typed into it is 'sent',
-				# every delivered text is 'inbox'. Writing both as 'public' let the
-				# depublicizer mark an incoming text 'sent', and the thread then drew
-				# both halves as the house's own words.
-				my $outgoing = ($l->{'type'} eq 'sent');
-				my $status = $outgoing ? 'sent' : ($l->{'type'} eq 'draft' ? 'draft' : 'inbox');
-				my $author = ($outgoing || $l->{'type'} eq 'draft') ? (&subs::manager_file_maker() || '') : $sender;
-				my $suuid = &subs::random_string_creator(44);
-				&subs::db_insert('mailbox', {
-					uuid => $suuid,
-					timestamp => $time,
-					server_time => &subs::rightNow(),
-					body => $message,
-					manager_file => $author,
-					status => $status,
-					phone => $phone,
-				});
-				# a delivered text is news; the person's own sent copy was already
-				# drawn when they sent it, so importing it must not announce it again
-				if ($status eq 'inbox') {
-					&subs::mail_arrival({
-						c => $c,
-						uuid => $suuid,
-						phone => $phone,
-						manager_file => $author,
-						body => $l->{'body'},
-						status => $status
-					});
-					# A saved read-aloud rule names the sender; the helper
-					# checks it, refuses a private or hidden app, and speaks
-					# the delivered words. It never breaks the import.
-					eval { &subs::voice_sms_read_aloud({ app => $app, phone => $phone, body => $l->{'body'} }) };
+		my $setting = 'sms_read_cursor';
+		my $cursor = $phone_store_cursor_read->($setting);
+		$cursor = $phone_store_seed->($phone_store_sms_seed_where) unless $cursor;
+		my $initial = !$cursor;
+		my $pages = 0;
+		my $bridge_ok = 0;
+		while ($pages++ < 10) {
+			my $args = $initial
+				? { limit => 10 }
+				: { limit => 200, since => $cursor->{'t'}, after_id => $cursor->{'id'} };
+			my $bridge_sms = &subs::device_call('sms.list', $args);
+			last unless ref $bridge_sms eq 'HASH' && ref $bridge_sms->{'messages'} eq 'ARRAY';
+			$bridge_ok = 1;
+			my $before = ref $cursor eq 'HASH' ? join(':', $cursor->{'t'}, $cursor->{'id'}) : '';
+			my @rows = sort {
+				($a->{'received'} || 0) <=> ($b->{'received'} || 0)
+				|| ($a->{'id'} || 0) <=> ($b->{'id'} || 0)
+			} grep { ref $_ eq 'HASH' } @{ $bridge_sms->{'messages'} };
+			if (!scalar @rows) {
+				if ($initial) {
+					$cursor = { t => int($timestamp), id => 0 };
+					$phone_store_cursor_write->($setting, $cursor);
 				}
+				last;
 			}
+			my $stop = 0;
+			foreach my $l ( @rows ) {
+				my $row_cursor = $phone_store_cursor_of->($l, $cursor);
+				my $type = $l->{'type'} // '';
+				if ($type ne 'draft' && $type ne 'sent' && $type ne 'inbox') {
+					$cursor = $row_cursor if $row_cursor;
+					next;
+				}
+				my $time = &subs::epoch_or_span($l->{'received'},$timestamp);
+				my $phone = $l->{'number'} // '';
+				$phone =~ s/\D+//gi;
+				$phone =~ s/^1//;
+				unless ($phone) { $cursor = $row_cursor if $row_cursor; next; }
+				$returner .= "Phone is " . $phone . "\n";
+				# the person the number belongs to; a stranger's number becomes an app
+				# of its own, so their texts land somewhere and naming the app later
+				# turns the stranger into a person
+				my $app = &subs::phone_number_app($phone);
+				unless ($app) { $cursor = $row_cursor if $row_cursor; next; }
+				my $chats = &subs::db_select('mailbox', undef, { phone => $phone, timestamp => $time })->hashes;
+				if ( scalar @{$chats} == 0) {
+					$l->{'body'} //= '';
+					$l->{'body'} =~ s/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]+//g;
+					my $message = &subs::note_encrypter($suds,$l->{'body'});
+					# The body is at rest, so it must be the sealed note, never the
+					# phone's plain words. A message we cannot seal is not written;
+					# the transcript stays for the next attempt, as Phone.pm does.
+					unless (defined $message && length $message) { $stop = 1; last; }
+					my $sender = &subs::format_name($app);
+					# The phone's store is the direction: a row typed into it is 'sent',
+					# every delivered text is 'inbox'. Writing both as 'public' let the
+					# depublicizer mark an incoming text 'sent', and the thread then drew
+					# both halves as the house's own words.
+					my $outgoing = ($l->{'type'} eq 'sent');
+					my $status = $outgoing ? 'sent' : ($l->{'type'} eq 'draft' ? 'draft' : 'inbox');
+					my $author = ($outgoing || $l->{'type'} eq 'draft') ? (&subs::manager_file_maker() || '') : $sender;
+					my $suuid = &subs::random_string_creator(44);
+					&subs::db_insert('mailbox', {
+						uuid => $suuid,
+						timestamp => $time,
+						server_time => &subs::rightNow(),
+						body => $message,
+						manager_file => $author,
+						status => $status,
+						phone => $phone,
+					});
+					# a delivered text is news; the person's own sent copy was already
+					# drawn when they sent it, so importing it must not announce it again
+					if ($status eq 'inbox') {
+						&subs::mail_arrival({
+							c => $c,
+							uuid => $suuid,
+							phone => $phone,
+							manager_file => $author,
+							body => $l->{'body'},
+							status => $status
+						});
+						# A saved read-aloud rule names the sender; the helper
+						# checks it, refuses a private or hidden app, and speaks
+						# the delivered words. It never breaks the import.
+						eval { &subs::voice_sms_read_aloud({ app => $app, phone => $phone, body => $l->{'body'} }) };
+					}
+				}
 
-			my $q = &subs::db_query('select * from appointments where app = ? and type = ? and timestamp = ?', $app,'sms',$time);
-			my $qu = $q->hashes;
-			if ( scalar @{$qu} == 0 ) {
-				$l->{'body'} =~ s/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]+//g;
-				$returner .= "Phone: " . $phone . " - " . $app . "\n";
-				&Manager::appointment_writer($c,{
-					app => &subs::unformat_name($app),
-					timestamp => $time || $timestamp,
-					type => 'sms',
-					notes => &subs::note_encrypter($suds,&subs::format_name($l->{'type'}) . ": " . $l->{'body'}),
-					duration => 5000
-				});
+				my $q = &subs::db_query('select * from appointments where app = ? and type = ? and timestamp = ?', $app,'sms',$time);
+				my $qu = $q->hashes;
+				if ( scalar @{$qu} == 0 ) {
+					$l->{'body'} //= '';
+					$l->{'body'} =~ s/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]+//g;
+					$returner .= "Phone: " . $phone . " - " . $app . "\n";
+					&Manager::appointment_writer($c,{
+						app => &subs::unformat_name($app),
+						timestamp => $time || $timestamp,
+						type => 'sms',
+						notes => &subs::note_encrypter($suds,&subs::format_name($l->{'type'}) . ": " . $l->{'body'}),
+						duration => 5000
+					});
+				}
+				else {
+					$returner .= "Seen " . $phone . " at " . $l->{'received'} . " from " . $app . " already\n";
+				}
+				$cursor = $row_cursor if $row_cursor;
 			}
-			else {
-				$returner .= "Seen " . $phone . " at " . $l->{'received'} . " from " . $app . " already\n";
-			}
+			if ($cursor) { $phone_store_cursor_write->($setting, $cursor); }
+			last if $stop || $initial;
+			my $after = $cursor ? join(':', $cursor->{'t'}, $cursor->{'id'}) : '';
+			last if $after eq '' || $after eq $before || scalar @rows < 200;
+		}
+		if ($bridge_ok && !$cursor) {
+			$cursor = { t => int($timestamp), id => 0 };
+			$phone_store_cursor_write->($setting, $cursor);
 		}
 	}
 	return $returner;
 }
 
 # Inbound MMS: the phone's own store, read through the app's mms.list op. A
-# message is deduped by its system id (message_id 'mms:<id>'), so the five-minute
-# poll, a re-read and another machine all keep one row. The text is sealed like
-# any mail; each media part is kept on its own appointment and named in the
-# message's attachments, which is the shape the Chat bubble already draws. A
-# group message also carries every address the phone saw (FROM, TO, CC, BCC):
-# it is filed under the sender as before, and the other people are kept on the
-# row with the device's own thread id, so the group is readable later.
+# message is deduped by its system id (message_id 'mms:<id>'), so a re-read, a
+# push and another machine all keep one row. The text is sealed like any mail;
+# each media part is kept on its own appointment and named in the message's
+# attachments, which is the shape the Chat bubble already draws. A group
+# message also carries every address the phone saw (FROM, TO, CC, BCC): it is
+# filed under the sender as before, and the other people are kept on the row
+# with the device's own thread id, so the group is readable later. The store
+# cursor fetches every row that arrived since the last read, oldest first.
 sub mms_list_check {
 my $returner = '';
 	if ($device eq 'mobile') {
@@ -1111,102 +1200,136 @@ my $returner = '';
 		my $suds = &suds_grabber();
 		# A carrier sends an mms as an envelope that somebody must pull from the
 		# MMSC: the phone's push handler does it when the push reaches it, and this
-		# poll asks too, so a picture that arrived while another app held the sms
+		# check asks too, so a picture that arrived while another app held the sms
 		# role - or whose fetch failed - still lands. The fetches run in the
 		# background, so this tick may file what the last one pulled.
 		&subs::device_call('mms.download', { limit => 10 });
-		my $bridge = &subs::device_call('mms.list', { limit => 10 });
-		my $list = ($bridge && ref $bridge->{'messages'} eq 'ARRAY') ? $bridge->{'messages'} : [];
-		foreach my $m ( @{$list} ) {
-			next unless ref $m eq 'HASH' && defined $m->{'id'};
-			my $phone = $m->{'number'} || '';
-			$phone =~ s/\D+//gi;
-			$phone =~ s/^1//;
-			next unless $phone;
-			my $message_id = 'mms:' . $m->{'id'};
-			my $already = &subs::db_select('mailbox', undef, { message_id => $message_id })->hashes;
-			next if scalar @{$already};
-			my $time = &subs::epoch_or_span($m->{'received'}, $timestamp);
-			my $app = &subs::phone_number_app($phone);
-			next unless $app;
-			my $body = $m->{'body'} || '';
-			$body =~ s/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]+//g;
-			$body = &subs::ui('Picture message') unless length $body;
-			my $sealed = &subs::note_encrypter($suds, $body);
-			next unless defined $sealed && length $sealed;
-			# The sender already names the thread the row is drawn in, so the
-			# rest of the address list is the group. A plain MMS names the
-			# house's own line there too - that is one other address, not a
-			# group - so a third party is what makes the row a group. Without
-			# one, the row is written exactly as it was before recipients.
-			my (@group, %group_seen);
-			foreach my $addr ( ref $m->{'recipients'} eq 'ARRAY' ? @{ $m->{'recipients'} } : () ) {
-				next unless ref $addr eq 'HASH';
-				my $peer = $addr->{'number'} || '';
-				$peer =~ s/\D+//gi;
-				$peer =~ s/^1//;
-				next unless length $peer;
-				next if $peer eq $phone;
-				# the house's own line is not a member of the group: a carrier
-				# lists it as a recipient of every message it delivers
-				next if &subs::own_phone_number($peer);
-				next if $group_seen{$peer}++;
-				push @group, $peer;
+		my $setting = 'mms_read_cursor';
+		my $cursor = $phone_store_cursor_read->($setting);
+		$cursor = $phone_store_seed->($phone_store_mms_seed_where) unless $cursor;
+		my $initial = !$cursor;
+		my $pages = 0;
+		my $bridge_ok = 0;
+		while ($pages++ < 10) {
+			my $args = $initial
+				? { limit => 10 }
+				: { limit => 20, since => $cursor->{'t'}, after_id => $cursor->{'id'} };
+			my $bridge = &subs::device_call('mms.list', $args);
+			last unless ref $bridge eq 'HASH' && ref $bridge->{'messages'} eq 'ARRAY';
+			$bridge_ok = 1;
+			my $before = ref $cursor eq 'HASH' ? join(':', $cursor->{'t'}, $cursor->{'id'}) : '';
+			my @rows = sort {
+				($a->{'received'} || 0) <=> ($b->{'received'} || 0)
+				|| ($a->{'id'} || 0) <=> ($b->{'id'} || 0)
+			} grep { ref $_ eq 'HASH' && defined $_->{'id'} } @{ $bridge->{'messages'} };
+			if (!scalar @rows) {
+				if ($initial) {
+					$cursor = { t => int($timestamp), id => 0 };
+					$phone_store_cursor_write->($setting, $cursor);
+				}
+				last;
 			}
-			# the phone's thread id is the group's own key; 'mms:' keeps it in
-			# its own namespace, clear of an email header chain. The people are
-			# named on the row (cc) because that column is a plain, readable
-			# list - a later UI draws the group without re-reading the phone.
-			my $group_key = (scalar @group > 1) ? 'mms:' . ($m->{'thread'} || $m->{'id'}) : undef;
-			my %group_row = $group_key ? (thread => $group_key, cc => join(', ', @group)) : ();
-			my @atts;
-			foreach my $part ( @{ $m->{'parts'} || [] } ) {
-				next unless ref $part eq 'HASH' && defined $part->{'data'} && length $part->{'data'};
-				my $entry = &Manager::mms_attachment_store({
-					app => $app,
+			my $stop = 0;
+			foreach my $m ( @rows ) {
+				my $row_cursor = $phone_store_cursor_of->($m, $cursor);
+				my $phone = $m->{'number'} || '';
+				$phone =~ s/\D+//gi;
+				$phone =~ s/^1//;
+				unless ($phone) { $cursor = $row_cursor if $row_cursor; next; }
+				my $message_id = 'mms:' . $m->{'id'};
+				my $already = &subs::db_select('mailbox', undef, { message_id => $message_id })->hashes;
+				if (scalar @{$already}) { $cursor = $row_cursor if $row_cursor; next; }
+				my $time = &subs::epoch_or_span($m->{'received'}, $timestamp);
+				my $app = &subs::phone_number_app($phone);
+				unless ($app) { $cursor = $row_cursor if $row_cursor; next; }
+				my $body = $m->{'body'} || '';
+				$body =~ s/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]+//g;
+				$body = &subs::ui('Picture message') unless length $body;
+				my $sealed = &subs::note_encrypter($suds, $body);
+				unless (defined $sealed && length $sealed) { $stop = 1; last; }
+				# The sender already names the thread the row is drawn in, so the
+				# rest of the address list is the group. A plain MMS names the
+				# house's own line there too - that is one other address, not a
+				# group - so a third party is what makes the row a group. Without
+				# one, the row is written exactly as it was before recipients.
+				my (@group, %group_seen);
+				foreach my $addr ( ref $m->{'recipients'} eq 'ARRAY' ? @{ $m->{'recipients'} } : () ) {
+					next unless ref $addr eq 'HASH';
+					my $peer = $addr->{'number'} || '';
+					$peer =~ s/\D+//gi;
+					$peer =~ s/^1//;
+					next unless length $peer;
+					next if $peer eq $phone;
+					# the house's own line is not a member of the group: a carrier
+					# lists it as a recipient of every message it delivers
+					next if &subs::own_phone_number($peer);
+					next if $group_seen{$peer}++;
+					push @group, $peer;
+				}
+				# the phone's thread id is the group's own key; 'mms:' keeps it in
+				# its own namespace, clear of an email header chain. The people are
+				# named on the row (cc) because that column is a plain, readable
+				# list - a later UI draws the group without re-reading the phone.
+				my $group_key = (scalar @group > 1) ? 'mms:' . ($m->{'thread'} || $m->{'id'}) : undef;
+				my %group_row = $group_key ? (thread => $group_key, cc => join(', ', @group)) : ();
+				my @atts;
+				foreach my $part ( @{ $m->{'parts'} || [] } ) {
+					next unless ref $part eq 'HASH' && defined $part->{'data'} && length $part->{'data'};
+					my $entry = &Manager::mms_attachment_store({
+						app => $app,
+						timestamp => $time,
+						name => $part->{'name'},
+						mime => $part->{'mime'},
+						data => $part->{'data'},
+					});
+					push @atts, $entry if $entry && $entry->{'f'};
+				}
+				my $attachments = scalar @atts ? encode_json(\@atts) : undef;
+				my $suuid = &subs::random_string_creator(44);
+				my $sender = &subs::format_name($app);
+				&subs::db_insert('mailbox', {
+					uuid => $suuid,
 					timestamp => $time,
-					name => $part->{'name'},
-					mime => $part->{'mime'},
-					data => $part->{'data'},
+					server_time => &subs::rightNow(),
+					body => $sealed,
+					manager_file => $sender,
+					status => 'inbox',
+					phone => $phone,
+					message_id => $message_id,
+					attachments => $attachments,
+					%group_row,
 				});
-				push @atts, $entry if $entry && $entry->{'f'};
-			}
-			my $attachments = scalar @atts ? encode_json(\@atts) : undef;
-			my $suuid = &subs::random_string_creator(44);
-			my $sender = &subs::format_name($app);
-			&subs::db_insert('mailbox', {
-				uuid => $suuid,
-				timestamp => $time,
-				server_time => &subs::rightNow(),
-				body => $sealed,
-				manager_file => $sender,
-				status => 'inbox',
-				phone => $phone,
-				message_id => $message_id,
-				attachments => $attachments,
-				%group_row,
-			});
-			&subs::mail_arrival({
-				c => $c,
-				uuid => $suuid,
-				phone => $phone,
-				manager_file => $sender,
-				body => $body,
-				status => 'inbox',
-				($attachments ? (attachments => $attachments) : ()),
-				%group_row,
-			});
-			my $q = &subs::db_query('select * from appointments where app = ? and type = ? and timestamp = ?', $app, 'sms', $time);
-			if (scalar @{ $q->hashes } == 0) {
-				&Manager::appointment_writer($c, {
-					app => &subs::unformat_name($app),
-					timestamp => $time || $timestamp,
-					type => 'sms',
-					notes => &subs::note_encrypter($suds, &subs::format_name('inbox') . ': ' . $body),
-					duration => 5000,
+				&subs::mail_arrival({
+					c => $c,
+					uuid => $suuid,
+					phone => $phone,
+					manager_file => $sender,
+					body => $body,
+					status => 'inbox',
+					($attachments ? (attachments => $attachments) : ()),
+					%group_row,
 				});
+				my $q = &subs::db_query('select * from appointments where app = ? and type = ? and timestamp = ?', $app, 'sms', $time);
+				if (scalar @{ $q->hashes } == 0) {
+					&Manager::appointment_writer($c, {
+						app => &subs::unformat_name($app),
+						timestamp => $time || $timestamp,
+						type => 'sms',
+						notes => &subs::note_encrypter($suds, &subs::format_name('inbox') . ': ' . $body),
+						duration => 5000,
+					});
+				}
+				$returner .= 'MMS from ' . $phone . ' - ' . $app . "\n";
+				$cursor = $row_cursor if $row_cursor;
 			}
-			$returner .= 'MMS from ' . $phone . ' - ' . $app . "\n";
+			if ($cursor) { $phone_store_cursor_write->($setting, $cursor); }
+			last if $stop || $initial;
+			my $after = $cursor ? join(':', $cursor->{'t'}, $cursor->{'id'}) : '';
+			last if $after eq '' || $after eq $before || scalar @rows < 20;
+		}
+		if ($bridge_ok && !$cursor) {
+			$cursor = { t => int($timestamp), id => 0 };
+			$phone_store_cursor_write->($setting, $cursor);
 		}
 	}
 	return $returner;

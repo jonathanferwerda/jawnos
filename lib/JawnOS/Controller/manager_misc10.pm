@@ -341,6 +341,205 @@ sub action_31042 {
 	$c->render(text => $website);
 }
 
+# GET /manager/chat/search
+# Search Chat's rail - phones and people - and its conversation messages. The
+# message bodies are sealed at rest, so matching decrypts them for this
+# citizen; every result carries the same uuid/phone/thread/section selectors a
+# friend row carries, so a click opens that conversation through the one Chat
+# handler. People come from the same contact_lines the rail uses, plus ticket
+# people who keep no phone line yet.
+sub action_31046 {
+	my $c = shift;
+	my $q = $c->param('q') // '';
+	$q =~ s/^\s+|\s+$//g;
+	my $privilege = $c->session('privilege') // '';
+	unless ($privilege eq 'citizen') {
+		return $c->render(json => { ok => 0, error => 'denied', q => $q, people => [], messages => [] });
+	}
+	return $c->render(json => { ok => 1, q => $q, people => [], messages => [], count => 0 })
+		unless length $q;
+	my $needle = lc $q;
+	my $digits = $q;
+	$digits =~ s/\D+//g;
+	my @terms = grep { length } split /\s+/, $needle;
+	my $matches_text = sub {
+		my ($hay) = @_;
+		$hay = lc($hay // '');
+		foreach my $term ( @terms ) { return 0 if index($hay, $term) < 0; }
+		return 1;
+	};
+	my $matches_digits = sub {
+		my ($value) = @_;
+		return 0 unless length $digits && defined $value && length $value;
+		my $v = $value;
+		$v =~ s/\D+//g;
+		return index($v, $digits) >= 0 ? 1 : 0;
+	};
+
+	my $contacts = &subs::db_query('select * from tickets order by server_time desc')->hashes || [];
+	my (%ticket_by_uuid, %ticket_by_app);
+	foreach my $t ( @{$contacts} ) {
+		next unless ref $t eq 'HASH';
+		$ticket_by_uuid{$t->{'uuid'}} = $t if $t->{'uuid'};
+		my $key = lc($t->{'app'} || $t->{'name'} || '');
+		$ticket_by_app{$key} ||= $t if length $key;
+	}
+
+	my (@people, %person_seen);
+	my $lines = &subs::contact_lines('phone');
+	foreach my $app ( sort keys %{$lines} ) {
+		my $list = $lines->{$app} || [];
+		next unless scalar @{$list};
+		my $name = &subs::format_name($app);
+		my @matched_lines;
+		foreach my $line ( @{$list} ) {
+			my $v = $line->{'value'} // '';
+			push @matched_lines, $line if &$matches_text($v) || &$matches_digits($v);
+		}
+		next unless &$matches_text($name) || &$matches_text($app) || scalar @matched_lines;
+		my $t = $ticket_by_app{lc($app)};
+		my $primary = $list->[0]->{'value'} // '';
+		my $phone = $primary;
+		if (scalar @matched_lines && !&$matches_text($name) && !&$matches_text($primary)) {
+			$phone = $matched_lines[0]->{'value'} // $primary;
+		}
+		my $uuid = $t ? ($t->{'uuid'} || '') : '';
+		push @people, {
+			name => $name,
+			phone => $phone,
+			uuid => $uuid,
+			thread => '',
+			section => ($uuid ? 'tickets' : 'sms'),
+			numbers => [ map { { value => $_->{'value'}, label => &subs::contact_line_label($_) } } @{$list} ],
+		};
+		$person_seen{lc($name)} = 1;
+		$person_seen{lc($app)} = 1;
+		$person_seen{lc($uuid)} = 1 if length $uuid;
+		last if scalar @people >= 40;
+	}
+	foreach my $t ( @{$contacts} ) {
+		last if scalar @people >= 40;
+		next unless ref $t eq 'HASH';
+		my $name = &subs::format_name($t->{'name'} || $t->{'contact_name'} || $t->{'app'} || '');
+		next unless length $name;
+		next if $person_seen{lc($name)} || ($t->{'uuid'} && $person_seen{lc($t->{'uuid'})});
+		next unless &$matches_text($name) || &$matches_text($t->{'name'} || '') || &$matches_text($t->{'app'} || '');
+		push @people, {
+			name => $name,
+			phone => '',
+			uuid => $t->{'uuid'} || '',
+			thread => '',
+			section => 'tickets',
+			numbers => [],
+		};
+		$person_seen{lc($name)} = 1;
+	}
+
+	my $group_name = sub {
+		my ($row) = @_;
+		my (@names, %seen);
+		foreach my $num ( ($row->{'phone'} // ''), split(/,/, $row->{'cc'} // '') ) {
+			my $d = $num;
+			$d =~ s/\D+//g;
+			next unless length $d;
+			next if $seen{$d}++;
+			my @apps = &subs::contact_apps('phone', $d);
+			my ($named) = grep { $_ !~ /^\d+$/ } @apps;
+			push @names, &subs::format_name($named || $apps[0] || $d);
+		}
+		return join(', ', @names);
+	};
+
+	my $suds = &subs::suds_grabber();
+	my $me = &Manager::manager_file_maker($c->session('name'));
+	my $rows = &subs::db_query(
+		"select * from mailbox where coalesce(status, '') not in ('ignored', 'draft')
+		   and coalesce(contact, '') != 'pen'
+		   and coalesce(email, '') = ''
+		   and ((phone is not null and phone != '') or (contact is not null and contact != ''))
+		 order by rowid desc"
+	)->hashes || [];
+	my @messages;
+	foreach my $m ( @{$rows} ) {
+		my $contact = $m->{'contact'} || '';
+		my $phone = $m->{'phone'} || '';
+		next if $contact eq 'pen';
+		my ($key, $section, $uuid, $thread, $name, $app) = ('', '', '', '', '', '');
+		if ($contact eq 'lora') {
+			$key = 'lora';
+			$section = 'lora';
+			$name = &subs::lang('chat.lora');
+		}
+		elsif (length $contact && $ticket_by_uuid{$contact}) {
+			my $t = $ticket_by_uuid{$contact};
+			$key = 'c:' . $t->{'uuid'};
+			$uuid = $t->{'uuid'} || '';
+			$section = 'tickets';
+			$name = &subs::format_name($t->{'name'} || $t->{'contact_name'} || $t->{'app'} || '');
+			$app = $t->{'app'} || $t->{'name'} || '';
+		}
+		elsif (length($m->{'thread'} || '') && $m->{'thread'} =~ /^mms:/) {
+			$key = 'g:' . $m->{'thread'};
+			$thread = $m->{'thread'};
+			$section = 'sms';
+			$name = $group_name->($m);
+		}
+		elsif (length $phone) {
+			my @apps = &subs::contact_apps('phone', $phone);
+			my ($named) = grep { $_ !~ /^\d+$/ } @apps;
+			$app = $named || $apps[0] || $phone;
+			my $t = $ticket_by_app{lc($app)};
+			if ($t) {
+				$key = 'c:' . $t->{'uuid'};
+				$uuid = $t->{'uuid'} || '';
+				$section = 'tickets';
+				$name = &subs::format_name($t->{'name'} || $t->{'contact_name'} || $t->{'app'} || '');
+			}
+			else {
+				$key = 'p:' . $phone;
+				$section = 'sms';
+				$name = &subs::format_name($app);
+			}
+		}
+		else { next; }
+		my $body = &Manager::mail_text_chars(&subs::note_decrypter($suds, $m->{'body'} || '', $m->{'ost'}));
+		my $hay = join ' ', $body, $phone, $name, $app, ($m->{'cc'} || ''), ($m->{'manager_file'} || '');
+		next unless &$matches_text($hay) || &$matches_digits($phone) || &$matches_digits($m->{'cc'} || '');
+		my $incoming = &subs::mail_message_incoming($m, $me);
+		my $snippet = $body;
+		$snippet =~ s/<br\s*\/?>/ /gi;
+		$snippet =~ s/<[^>]+>//g;
+		$snippet =~ s/\s+/ /g;
+		$snippet =~ s/^\s+|\s+$//g;
+		if (length $snippet > 180) {
+			my $pos = index(lc($snippet), $needle);
+			$pos = 0 if $pos < 0;
+			my $from = $pos > 60 ? $pos - 60 : 0;
+			$snippet = ($from > 0 ? '…' : '') . substr($snippet, $from, 180) . (length($snippet) > $from + 180 ? '…' : '');
+		}
+		push @messages, {
+			uuid => $m->{'uuid'} || '',
+			timestamp => $m->{'timestamp'} || $m->{'server_time'} || '',
+			body => $snippet,
+			name => $name,
+			phone => $phone,
+			contact => ($section eq 'tickets' ? $uuid : $contact),
+			thread => $thread,
+			section => $section,
+			incoming => $incoming ? 1 : 0,
+		};
+		last if scalar @messages >= 100;
+	}
+
+	$c->render(json => {
+		ok => 1,
+		q => $q,
+		people => \@people,
+		messages => \@messages,
+		count => scalar(@people) + scalar(@messages),
+	});
+}
+
 # GET /manager/junderground/config
 sub action_31062 {
 	my $c = shift;

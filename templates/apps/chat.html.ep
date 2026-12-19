@@ -17,6 +17,7 @@
 	lora => &subs::lang('chat.lora'),
 ); %>
 <% my $chat_panel_label = $chat_section_label{$active} || &subs::format_name($active); %>
+<% my $privilege = $c->session('privilege'); %>
 <div id="mail" class="chat_shell">
 	<div class="chat_head">
 		<button type="button" id="mail_hamburger" class="chat_icon_button" hint="Show or hide the chat lists" aria-label="<%= &subs::ui('Show or hide the chat lists') %>" aria-controls="mail_sidebar" aria-expanded="true">&#9776;</button>
@@ -31,19 +32,28 @@
 				<div class="chat_subtitle"><span id="chat_method_label" data-label="<%= $chat_panel_label %>"><%= $chat_panel_label %></span><% if (($settings->{'lora_toggle'} // '') eq 'on') { %> &middot; LoRa mesh<% } %></div>
 			</div>
 		</div>
+		<% if ($privilege eq 'citizen') { %>
+		<div class="chat_search" hidden>
+			<input type="search" id="chat_search_input" class="chat_search_input" autocomplete="off" spellcheck="false" placeholder="<%= &subs::ui('Search phones, people and messages') %>" hint="<%= &subs::ui('Search phones, people and messages') %>" aria-label="<%= &subs::ui('Search phones, people and messages') %>">
+			<button type="button" id="chat_search_clear" class="chat_icon_button chat_search_clear" hint="<%= &subs::ui('Clear the search') %>" aria-label="<%= &subs::ui('Clear the search') %>">&times;</button>
+		</div>
+		<% } %>
 		<div class="chat_head_actions">
+			<% if ($privilege eq 'citizen') { %>
+			<button type="button" id="chat_search_toggle" class="chat_icon_button chat_search_toggle" hint="<%= &subs::ui('Search phones, people and messages') %>" aria-label="<%= &subs::ui('Search phones, people and messages') %>" aria-controls="chat_search_input" aria-expanded="false">&#128269;</button>
+			<% } %>
 			<button type="button" class="chat_icon_button chat_sms_role" hint="Be the messages app" aria-label="<%= &subs::ui('Be the messages app') %>" style="display:none;"><%= &subs::ui('Be the messages app') %></button>
 			<span class="chat_connection" id="chat_connection" title="<%= &subs::ui('Connected') %>">&#9679;</span>
 		</div>
 	</div>
 	<div class="chat_body">
-		<% my $privilege = $c->session('privilege'); %>
 		<% if ($privilege eq 'citizen' || $privilege eq 'resident' || $privilege eq 'guest') { %>
 			<div id="mail_sidebar" class="chat_rail theme_surface"<% if ($chat_sidebar != 1) { %> style="display:none;"<% } %>>
 				<div class="chat_rail_head">
 					<span><%= &subs::ui('Chats') %></span>
 					<span class="chat_rail_count" data-reading="chat.friends_count"><%= scalar @{$friends || []} %></span>
 				</div>
+				<div id="chat_search_results" class="chat_search_results" hidden></div>
 				<% if (@{ $recent_chats || [] }) { %>
 				<div class="chat_rail_group">
 					<button type="button" class="chat_rail_subhead" data-chat_group="recent" aria-expanded="true">

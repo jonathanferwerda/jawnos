@@ -98,11 +98,12 @@ our $timeouts = {
 	# It is not another copy; the pass still stamps its own last_run.
 	'sync_kick' => { interval => 5 * 60, toggle => 'on', timeout => 120, group => 'fast' },
 	'navigation' => { interval => 4 * 60, interval_divider => 10, last_run => &subs::rightNow(), toggle => 'off', timeout => 90, group => 'navigation' },
-	# SMS and MMS are not scheduled any more. The app's own receivers call the
-	# same checks the moment a message lands (JawnPhoneBridge.notifyHouse ->
-	# sms_list_check / mms_list_check), so a second, slower poll only hid a
-	# missed push behind a duplicate read. The checks stay in Sync.pm for that
-	# push path.
+	# SMS and MMS are not scheduled any more. The app pushes the same checks
+	# (JawnPhoneBridge.notifyHouse -> sms_list_check / mms_list_check) when a
+	# message lands: its SMS_DELIVER / WAP push receivers while it is the default
+	# messaging app, and its SMS_RECEIVED receiver, message-store observer and
+	# process-start catch-up while another app holds the role. Each read walks
+	# from the store cursor, so a missed message is picked up without a poll.
 	'backups' => { interval => 1 * 60 * 60, toggle => 'on', timeout => 360, group => 'daily' },
 	'headless_browser' => { interval => 10 * 60, toggle => 'off', timeout => 370, group => 'fast' },
 	# The Weather app's automations need a condition even when nobody has the app

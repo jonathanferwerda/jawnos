@@ -1,6 +1,7 @@
 /* [[js-split]]
    chat.js is part 1. The rest live in chat/ in name order:
      01_lorawan.js - LoRaWAN settings, message dressing, auto-scroll pinning, the rail menu
+     02_search.js - the header search field: people/phones and message matches
    /js/manager/bundle.js concatenates the index and these parts.
    [[/js-split]] */
 // The Chat app. It is the mailbox's conversation sections as an app of its own -
@@ -196,14 +197,14 @@ $(document).on('click', '.mail_subsection', function () {
 // ticket-holder's thread is their ticket (and the sms history filed under their
 // number re-keys onto it) instead of the phone thread shadowing it. A LoRa row
 // opens the LoRa section, which has no phone or ticket of its own.
-$(document).on('click', '.chat_shell .chat_friend', function () {
-	var src = this;
-	var uuid = $(this).attr('uuid') || '';
-	var phone = $(this).attr('phone') || '';
+function chatOpenFriend(src) {
+	var uuid = $(src).attr('uuid') || '';
+	var phone = $(src).attr('phone') || '';
 	// a group MMS row is read by the phone's thread id, not by the person who
 	// spoke last, so the row opens the group instead of that person's thread
-	var thread = $(this).attr('thread') || '';
-	var section = $(this).attr('data-section') || (uuid ? 'tickets' : 'sms');
+	var thread = $(src).attr('thread') || '';
+	var section = $(src).attr('data-section') || (uuid ? 'tickets' : 'sms');
+	var focus_message = $(src).attr('data-message') || '';
 	chatScrollSave(src);
 	chatRailAutoClose(src);
 	mailPickSet('contact', uuid, src);
@@ -229,6 +230,7 @@ $(document).on('click', '.chat_shell .chat_friend', function () {
 			var st = mailState(fresh);
 			if (st) { st.section = section; }
 			chatDressMessages(fresh);
+			if (typeof chatSearchReset === 'function') { chatSearchReset(fresh); }
 			// no ticket: the next message must travel by sms, or it would file on
 			// a name that has no ticket thread to read it back from
 			if (!uuid && section == 'sms') { mailQuery(fresh, '#mail_transport').val('sms'); }
@@ -236,9 +238,22 @@ $(document).on('click', '.chat_shell .chat_friend', function () {
 			chatBackRestore(fresh);
 			mailWebSocketStart();
 			mailScrollBottom('load', fresh);
+			if (focus_message) {
+				var hit = mailQuery(fresh, '.mailbox_message[uuid="' + focus_message.replace(/"/g, '') + '"]');
+				if (hit.length) {
+					hit.addClass('chat_message_hit');
+					var box = mailQuery(fresh, '#mailbox')[0];
+					if (box && hit[0].scrollIntoView) { hit[0].scrollIntoView({ block: 'center' }); }
+					var fst = mailState(fresh);
+					if (fst) { fst.pinned = false; }
+				}
+			}
 			mailDotClear();
 		}
 	});
+}
+$(document).on('click', '.chat_shell .chat_friend', function () {
+	chatOpenFriend(this);
 });
 
 // The Chat button an appointment wears (in its Connect group): the person the

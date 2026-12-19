@@ -25,17 +25,22 @@ require "$FindBin::Bin/../lib/JawnOS/Manager/Part31.pm";
 }
 
 my $now = 1_700_000_000_000;
-my (@inserts, @arrivals, %seen, @stored);
+my (@inserts, @arrivals, %seen, @stored, @device_calls, %cursors);
 {
 	no warnings 'redefine';
 	local $subs::device = 'mobile';
 	local *subs::device_call = sub {
+		my ($method, $args) = @_;
+		push @device_calls, [ $method, $args || {} ];
 		return { messages => [ {
 			id => 7, thread => 3, received => $now, number => '+1 (555) 123-4567',
 			body => 'Hi there',
 			parts => [ { name => 'pic.jpg', mime => 'image/jpeg', data => 'aGVsbG8=' } ],
-		} ] };
+		} ] } if ($method // '') eq 'mms.list';
+		return {};
 	};
+	local *subs::setting_grabber = sub { return $cursors{ $_[0]->{'setting'} // '' } };
+	local *subs::setting_setter = sub { $cursors{ $_[0]->{'setting'} // '' } = $_[0]->{'value'}; return 1 };
 	local *subs::rightNow = sub { return $now };
 	local *subs::epoch_or_span = sub { return $_[0] };
 	local *subs::phone_number_app = sub { return 'phone' };
@@ -82,6 +87,13 @@ my (@inserts, @arrivals, %seen, @stored);
 	my $second = subs::mms_list_check();
 	is $second, '', 'the second pass files nothing';
 	is scalar @inserts, 1, 'the message is filed once';
+	my @list_calls = grep { $_->[0] eq 'mms.list' } @device_calls;
+	is scalar @list_calls, 2, 'two MMS store reads ran';
+	ok(!exists $list_calls[0]->[1]->{'since'}, 'the first read starts from the newest ten');
+	like($cursors{'mms_read_cursor'}, qr/"t":\s*\Q$now\E/, 'the cursor keeps the newest provider date');
+	like($cursors{'mms_read_cursor'}, qr/"id":\s*7/, 'and its row id');
+	is $list_calls[1][1]{'since'}, $now, 'the next read asks for rows since the cursor';
+	is $list_calls[1][1]{'after_id'}, 7, 'and breaks the tie by row id';
 }
 
 {

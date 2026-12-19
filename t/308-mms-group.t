@@ -24,13 +24,19 @@ subs::preload('own_phone_number');
 }
 
 my $now = 1_700_000_000_000;
-my (@inserts, @arrivals, @appointments, %seen);
+my (@inserts, @arrivals, @appointments, %seen, %cursors);
 my $bridge = [];
 
 {
 	no warnings 'redefine';
 	local $subs::device = 'mobile';
-	local *subs::device_call = sub { return { messages => $bridge } };
+	local *subs::device_call = sub {
+		my ($method) = @_;
+		return {} if ($method // '') eq 'mms.download';
+		return { messages => $bridge };
+	};
+	local *subs::setting_grabber = sub { return $cursors{ $_[0]->{'setting'} // '' } };
+	local *subs::setting_setter = sub { $cursors{ $_[0]->{'setting'} // '' } = $_[0]->{'value'}; return 1 };
 	local *subs::rightNow = sub { return $now };
 	local *subs::epoch_or_span = sub { return $_[0] };
 	local *subs::phone_number_app = sub { return 'phone' };

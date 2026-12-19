@@ -57,8 +57,8 @@ like($sync, qr/db_insert\('mailbox', \{[^}]*body => \$message,/s,
 	'the SMS mailbox row carries the sealed note');
 unlike($sync, qr/db_insert\('mailbox', \{[^}]*body => \$l->\{'body'\}/s,
 	'not the phone\'s plain body in the stored row');
-like($sync, qr/next unless defined \$message && length \$message/,
-	'a body that could not be sealed is not written raw');
+like($sync, qr/unless \(defined \$message && length \$message\) \{ \$stop = 1; last; \}/,
+	'a body that could not be sealed is not written raw and leaves the cursor before it');
 
 # --- the sweep is reachable by name and the script runs it -------------------
 like(read_file("$root/lib/JawnOS/Domain/Loader.pm"), qr/records_mailbox_tombstone mailbox_tombstone_orphans/,
