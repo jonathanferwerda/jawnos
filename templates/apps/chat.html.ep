@@ -135,6 +135,13 @@
 		<% } %>
 		<%= include 'mail/conversation', mail => $mail, incoming_data => $incoming_data, chat_ui => 1, sms_lines => $sms_lines %>
 	</div>
+	<div class="chat_photo_viewer" style="display:none;" role="dialog" aria-modal="true" aria-label="<%= &subs::ui('Conversation photo') %>">
+		<button type="button" class="chat_photo_close" hint="<%= &subs::ui('Close') %>" aria-label="<%= &subs::ui('Close') %>">&times;</button>
+		<button type="button" class="chat_photo_prev" hint="<%= &subs::ui('Previous photo (L)') %>" aria-label="<%= &subs::ui('Previous photo') %>">&#8249;</button>
+		<div class="chat_photo_stage"><img class="chat_photo_image" src="" alt=""></div>
+		<button type="button" class="chat_photo_next" hint="<%= &subs::ui('Next photo (R)') %>" aria-label="<%= &subs::ui('Next photo') %>">&#8250;</button>
+		<div class="chat_photo_bar"><span class="chat_photo_label"></span></div>
+	</div>
 </div>
 <script nonce="<%= &subs::csp_nonce() %>">
 	last_mail_message = Date.now();

@@ -2,6 +2,7 @@
    chat.js is part 1. The rest live in chat/ in name order:
      01_lorawan.js - LoRaWAN settings, message dressing, auto-scroll pinning, the rail menu
      02_search.js - the header search field: people/phones and message matches
+     03_photos.js - the conversation photo viewer: full window, swipe, L/R and keys
    /js/manager/bundle.js concatenates the index and these parts.
    [[/js-split]] */
 // The Chat app. It is the mailbox's conversation sections as an app of its own -

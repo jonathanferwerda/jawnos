@@ -69,6 +69,8 @@
 			. (length($aapp || '') ? '&app=' . &subs::url_escape_utf8($aapp) : '')
 		: '';
 	my $app_q = length($aapp || '') ? '&app=' . &subs::url_escape_utf8($aapp) : '';
+	my $is_photo = $chat && ((($att->{'mime'} // '') =~ m{^image/}i)
+		|| (($af || $att->{'f'} || $att->{'thumb'} || $att->{'name'} || '') =~ /\.(?:jpe?g|png|gif|webp|heic|heif|bmp|tiff?)(?:\.enc)?$/i));
 	my $src;
 	if (length $local_thumb) { $src = '/file_open?thumb=1&file=' . $local_thumb . $app_q; }
 	elsif ($af && -e $af) { $src = '/file_open?thumb=1&file=' . $af . $app_q; }
@@ -78,7 +80,13 @@
 	elsif (length $identity) { $src = '/file_open?thumb=1&file=' . ($af || $att->{'f'} || $att->{'thumb'} || '') . $identity; }
 	elsif ($af || $att->{'f'} || $att->{'thumb'}) { $src = '/file_open?thumb=1&file=' . ($af || $att->{'f'} || $att->{'thumb'}) . $app_q; }
 	else { $src = $att->{'src'} || '/images/decipherable/file.png'; }
-	%><img class="little_thumb" src="<%= $src %>" hint="<%= $att->{'name'} || 'Attachment' %>"><% } %></span><% } %>
+	my $full_src;
+	if ($af && -e $af) { $full_src = '/file_open?file=' . $af . $app_q; }
+	elsif (length $remote) { $full_src = '/file_open?file=' . $remote_file . '&remote_uuid=' . $remote . $identity . $app_q; }
+	elsif (length $identity) { $full_src = '/file_open?file=' . ($af || $att->{'f'} || $att->{'thumb'} || '') . $identity; }
+	elsif ($af || $att->{'f'} || $att->{'thumb'}) { $full_src = '/file_open?file=' . ($af || $att->{'f'} || $att->{'thumb'}) . $app_q; }
+	else { $full_src = $att->{'src'} || '/images/decipherable/file.png'; }
+	%><img class="little_thumb<% if ($is_photo) { %> chat_photo<% } %>"<% if ($is_photo) { %> data-photo-full="<%= $full_src %>" data-photo-name="<%= $att->{'name'} || 'Photo' %>"<% } %> src="<%= $src %>" hint="<%= $att->{'name'} || 'Attachment' %>"><% } %></span><% } %>
 		<% if (!$chat) { %><br><% } %>
 	</span>
 <% } %>
