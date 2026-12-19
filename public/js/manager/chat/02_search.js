@@ -132,7 +132,7 @@ function chatSearchRun(q, el, immediate) {
 	var st = chatSearchState(win);
 	q = $.trim(q || '');
 	if (st) { clearTimeout(st.chatSearchTimer); }
-	if (!q.length) {
+	if (q.length < 2) {
 		if (st) { st.chatSearchSeq = (st.chatSearchSeq || 0) + 1; }
 		chatSearchShowEmpty(win);
 		chatSearchRestoreRail(win);

@@ -357,7 +357,7 @@ sub action_31046 {
 		return $c->render(json => { ok => 0, error => 'denied', q => $q, people => [], messages => [] });
 	}
 	return $c->render(json => { ok => 1, q => $q, people => [], messages => [], count => 0 })
-		unless length $q;
+		unless length($q) >= 2;
 	my $needle = lc $q;
 	my $digits = $q;
 	$digits =~ s/\D+//g;
@@ -389,6 +389,22 @@ sub action_31046 {
 
 	my (@people, %person_seen);
 	my $lines = &subs::contact_lines('phone');
+	# Resolve a phone line to its person once: the message loop below used to
+	# call contact_apps (two settings queries) for every row it scanned, which
+	# made a chat search over the whole history tens of seconds on the phone.
+	my %app_for_digits;
+	foreach my $app ( keys %{$lines} ) {
+		my $named = ($app =~ /^\d+$/) ? 0 : 1;
+		foreach my $line ( @{ $lines->{$app} || [] } ) {
+			my $d = $line->{'value'} // '';
+			$d =~ s/\D+//g;
+			$d =~ s/^1//;
+			next unless length $d;
+			if (!exists $app_for_digits{$d} || ($named && $app_for_digits{$d} =~ /^\d+$/)) {
+				$app_for_digits{$d} = $app;
+			}
+		}
+	}
 	foreach my $app ( sort keys %{$lines} ) {
 		my $list = $lines->{$app} || [];
 		next unless scalar @{$list};
@@ -443,11 +459,11 @@ sub action_31046 {
 		foreach my $num ( ($row->{'phone'} // ''), split(/,/, $row->{'cc'} // '') ) {
 			my $d = $num;
 			$d =~ s/\D+//g;
+			$d =~ s/^1//;
 			next unless length $d;
 			next if $seen{$d}++;
-			my @apps = &subs::contact_apps('phone', $d);
-			my ($named) = grep { $_ !~ /^\d+$/ } @apps;
-			push @names, &subs::format_name($named || $apps[0] || $d);
+			my $app = $app_for_digits{$d} || $d;
+			push @names, &subs::format_name($app);
 		}
 		return join(', ', @names);
 	};
@@ -487,9 +503,10 @@ sub action_31046 {
 			$name = $group_name->($m);
 		}
 		elsif (length $phone) {
-			my @apps = &subs::contact_apps('phone', $phone);
-			my ($named) = grep { $_ !~ /^\d+$/ } @apps;
-			$app = $named || $apps[0] || $phone;
+			my $phone_key = $phone;
+			$phone_key =~ s/\D+//g;
+			$phone_key =~ s/^1//;
+			$app = $app_for_digits{$phone_key} || $phone_key || $phone;
 			my $t = $ticket_by_app{lc($app)};
 			if ($t) {
 				$key = 'c:' . $t->{'uuid'};

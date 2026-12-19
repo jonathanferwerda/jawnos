@@ -118,6 +118,8 @@ my $js = source('public/js/manager/chat/02_search.js');
 like($js, qr/function chatSearchOpen\(el\)/, 'the search opens');
 like($js, qr/url: '\/manager\/chat\/search'/, 'and asks the search route');
 like($js, qr/chatSearchRun\(\$\(this\)\.val\(\) \|\| '', this\)/, 'typing runs the search');
+like($js, qr/q\.length < 2/, 'a single character does not search');
+like(source('lib/JawnOS/Controller/manager_misc10.pm'), qr/app_for_digits\{\$phone_key\}/, 'the phone-to-person map is built once, not queried per row');
 like($js, qr/\.on\('click', '\.chat_shell \.chat_search_result'/, 'a result opens its conversation');
 like($js, qr/attr\('data-message', m\.uuid \|\| ''\)/, 'a message result carries the bubble to land on');
 my $chat_js = source('public/js/manager/chat.js');
