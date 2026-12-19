@@ -78,4 +78,22 @@ like($js, qr/audio_engine: \(\(music_video\.local_audio \|\| 'browser'\) == 'eng
 like($js, qr/var audio_master = \(\(music_video\.local_audio \|\| 'browser'\) == 'engine'\) \? 'engine' : 'browser';/,
 	'a path change still restarts the run with the new master');
 
+# ------------------------------------------------------- cached shell nonce
+# The shell cache outlives one session; its inline scripts must carry the
+# serving session's nonce or CSP refuses the video include's tick, seek preview
+# and chrome idle timer after a reload.
+my $shell = qq{<div id="music"><script nonce="oldnonce">var a = 1;</script><script src="/x.js"></script><script nonce='oldnonce'>b()</script></div>};
+my $renonced = Manager::music_shell_renonce($shell, 'freshNonce_123-abc');
+like($renonced, qr/<script nonce="freshNonce_123-abc">var a = 1;<\/script>/,
+	'a cached inline script takes the serving session nonce');
+like($renonced, qr/<script src="\/x\.js"><\/script>/,
+	'an external script is left alone');
+like($renonced, qr/<script nonce='freshNonce_123-abc'>b\(\)<\/script>/,
+	'a single-quoted nonce is rewritten too');
+unlike($renonced, qr/oldnonce/, 'no stale nonce survives the rewrite');
+is(Manager::music_shell_renonce($shell, ''), $shell, 'an empty nonce leaves the shell unchanged');
+is(Manager::music_shell_renonce('<div>plain</div>', 'fresh'), '<div>plain</div>', 'markup without scripts is unchanged');
+like($musicpl, qr/my \$cached_contents = &music_shell_renonce\(\$cache->\{'contents'\}, &subs::csp_nonce\(\)\);/,
+	'the cached shell is re-nonced with the current session before it is served');
+
 done_testing();

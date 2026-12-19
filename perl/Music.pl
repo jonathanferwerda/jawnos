@@ -247,12 +247,13 @@ Manager::app->routes->get('/manager/music' => sub ($c) {
 				# one line per app open: the three ways a window can come back are
 				# worth telling apart when someone reports the wrong list
 				$log->info('music queue: window served from the cached shell');
+				my $cached_contents = &music_shell_renonce($cache->{'contents'}, &subs::csp_nonce());
 				if ($c->param('window_maker')) {
-					my $website = &Manager::window_maker({ app => 'music', title => 'music', contents => $cache->{'contents'} }, $window_timestamp);
+					my $website = &Manager::window_maker({ app => 'music', title => 'music', contents => $cached_contents }, $window_timestamp);
 					$c->render(text => $website);
 				}
 				else {
-					$c->render(text => $cache->{'contents'});
+					$c->render(text => $cached_contents);
 				}
 				return;
 			}

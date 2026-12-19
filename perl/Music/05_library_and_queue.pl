@@ -352,6 +352,20 @@ sub music_content_cache_key($base, $settings) {
 	return $base . '-v' . substr(sha1_hex($video), 0, 16);
 }
 
+# A cached shell carries the CSP nonce of the session that rendered it. The
+# policy trusts only the serving session's own nonce, so a shell replayed to a
+# reloaded or another session would have every inline script refused (the
+# video include's tick, seek preview and chrome idle timer included). Rewrite
+# each cached script's nonce to the current session's value as it is served.
+sub music_shell_renonce($html, $nonce) {
+	return $html unless defined $html && length $html;
+	my $token = defined $nonce ? $nonce : '';
+	$token =~ s/[^A-Za-z0-9+\/_-]//g;
+	return $html unless length $token;
+	$html =~ s/(<script\b[^>]*?\bnonce\s*=\s*)(["'])[^"']*\2/$1$2$token$2/gi;
+	return $html;
+}
+
 sub music_search($data) {
 	my $search = $data->{'search'};
 	my $now_playing = $data->{'now_playing'};
