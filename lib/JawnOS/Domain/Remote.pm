@@ -155,6 +155,12 @@ sub remote_relay_request($c, $extra_params = {}) {
 			my $remote_machines;
 			if ($remote_uuid) {
 				$remote_machines = &subs::remote_machine_lister({ connection => 'active', uuid => $remote_uuid });
+				# A merged file entry rides the peer's signatorial in both remote_peer
+				# and remote_uuid, while older callers name the device row's uuid. Try
+				# both identities so a picture from another machine can be relayed by
+				# whichever one the row carries.
+				$remote_machines = &subs::remote_machine_lister({ connection => 'active', signatorial => $remote_uuid })
+					unless ref $remote_machines eq 'ARRAY' && scalar @{$remote_machines};
 			}
 			else {
 				# Flood: hand it to every machine we can currently reach, bar
@@ -230,6 +236,7 @@ sub remote_relay_request($c, $extra_params = {}) {
 				my @rows;
 				if ($remote_uuid) {
 					my $row = &subs::db_query('select * from remote_machines where uuid = ?', $remote_uuid)->hashes->[0];
+					$row ||= &subs::db_query('select * from remote_machines where signatorial = ?', $remote_uuid)->hashes->[0];
 					push @rows, $row if $row;
 				}
 				else {

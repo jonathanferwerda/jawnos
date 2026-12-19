@@ -1,4 +1,4 @@
-# tests-for: lib/JawnOS/Domain/Warehouse.pm lib/JawnOS/Domain/Log.pm lib/JawnOS/Manager/Part31.pm lib/JawnOS/Manager/Part02.pm lib/JawnOS/Manager/Part04.pm templates/apps/app_file.html.ep templates/mail/message.html.ep
+# tests-for: lib/JawnOS/Domain/Warehouse.pm lib/JawnOS/Domain/Log.pm lib/JawnOS/Manager/Part31.pm lib/JawnOS/Manager/Part02.pm lib/JawnOS/Manager/Part04.pm lib/JawnOS/Domain/Remote.pm templates/apps/app_file.html.ep templates/mail/message.html.ep
 # covers:    an MMS picture is visible on another machine: the appointment's file
 #           entry keeps its thumb/remote source through log_reader, the Chat
 #           bubble resolves the appointment filing to a local or remote file,
@@ -70,5 +70,10 @@ like($part02, qr/return 0 unless defined \$type && \$type =~ m\{\^\(\?:audio\|vi
 my $part04 = source('lib/JawnOS/Manager/Part04.pm');
 my $fuse_calls = () = $part04 =~ /if \(\$file && \$file =~ m\{\^\/\(\?:sdcard\|storage\)\/\} && &stream_fuse_media\(\$c, \$file, \$play_range\)\) \{ return; \}/g;
 cmp_ok($fuse_calls, '>=', 2, 'plain and sealed file paths both stream FUSE media instead of render_file');
+
+my $remote = source('lib/JawnOS/Domain/Remote.pm');
+like($remote, qr/signatorial => \$remote_uuid/,
+	'a file relay resolves a merged entry that carries the peer signatorial');
+like($remote, qr/where signatorial = \?/, 'and the priority queue does too');
 
 done_testing();

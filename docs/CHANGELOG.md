@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-19
 
+- v0.1.6540 - relay: resolve a file's remote peer by uuid or signatorial
 - v0.1.6539 - configure: hide the accessibility template rows so a new tracked app saves
 - v0.1.6538 - media: stream FUSE images instead of render_file
 - v0.1.6537 - ble: report connected-link RSSI from watch, deck and Pico; fix watch chirp slot
