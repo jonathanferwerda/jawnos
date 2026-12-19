@@ -1396,7 +1396,8 @@ function helpDoAction(a, cb, turn, panel) {
 			staged: !!(r.staged || r.outcome === 'staged'),
 			terminal: !!r.terminal,
 			ephemeral: !!r.ephemeral,
-			changed: r.verified ? true : undefined
+			changed: r.verified ? true : undefined,
+			action_kind: r.kind || ''
 		};
 		// A write - an app action or a binding - is held for the person's yes.
 		// Stop the step loop and show the question; the next turn carries the

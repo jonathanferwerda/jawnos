@@ -510,7 +510,7 @@ like($installer, qr{starts and stops with jawnos-desktop}, 'the installer says t
 
 # The speaking mouth: replies and the voice listener drive the rig's lip flap.
 my $assistant_js = do { open my $fh, '<', "$root/public/js/chunks/assistant.js" or die $!; local $/; <$fh> };
-like($assistant_js, qr/function assistantSpeak\(text\)[\s\S]*thejawnFaceAnnounceSpeaking\(true, parseFloat\(r\.seconds\)/,
+like($assistant_js, qr/function assistantSpeak\(text, kind\)[\s\S]*thejawnFaceAnnounceSpeaking\(true, parseFloat\(r\.seconds\)/,
 	'the associate TTS start announces the speaking duration');
 like($persona, qr/function thejawnFaceSetSpeaking\(svg, on, opts\)/, 'the rig has a per-face speaking switch');
 like($persona, qr/function thejawnFaceAnnounceSpeaking\(on, seconds, text\)/, 'and a page-wide speaking broadcast');

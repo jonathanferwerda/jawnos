@@ -2266,6 +2266,101 @@ sub guide_write_action {
 	return $GUIDE_WRITE_ACTION{$verb} ? 1 : 0;
 }
 
+# The associate's "Speak the replies" response types. A Guide turn's reply is
+# one of four kinds: an answer to a question the person asked (a read, prose or
+# summary), an action confirmation (music, a window or screen change, an app
+# write), a question back to the person (a choice or confirmation), or an error.
+# Only answers, questions and errors are spoken by default; action
+# confirmations stay silent unless the person ticks Actions in the associate's
+# configuration. The switches live beside assistant_speech as
+# assistant_speech_<kind>, so the typed associate and the desktop wake listener
+# read the same setting.
+our %GUIDE_SPEECH_DEFAULT_KIND = (
+	answer   => 1,
+	action   => 0,
+	question => 1,
+	error    => 1,
+);
+
+my %GUIDE_RESPONSE_ANSWER = map { $_ => 1 } qw(
+	say help find lookup weather history person place note task measure agenda recall
+	travel records media brief capabilities translate_languages data
+	inventory_query warehouse_query budget_query accounting_query market_query
+	email_query gallery_query news_query store_query office_query music_query
+	people_query travel_query appointments_query studio_query synth_query
+	phone_query chat_query embedded_query folders_query network_query
+	health_query security_query sound_query notifications_query stage_query
+	ide_query power_query clock_query workspace_query screen_context
+	house_environment where_when funnel new_conversation last_question
+);
+
+my %GUIDE_RESPONSE_ACTION = map { $_ => 1 } qw(
+	play_music open_app close_app close_windows open_gallery show_place
+	translate translate_page page remote volume generate create remind update
+	delete promote discard undo stop schedule program accessibility_action
+	request_tool app_host alias unalias remember_rule forget_rule feel
+);
+
+# Which kind of reply a Guide turn produced. $action may be the voice brain's
+# result hash (action => verb, said, staged, error, app_action, ...) or a verb
+# name; $result may carry the executor outcome when the verb was passed alone.
+sub guide_response_kind {
+	my ($action, $result) = @_;
+	$result = {} unless ref $result eq 'HASH';
+	my $verb = '';
+	if (ref $action eq 'HASH') {
+		$verb = lc(defined $action->{'action'} ? "$action->{'action'}" : '');
+		$result = $action unless %$result;
+	}
+	elsif (defined $action && !ref $action) {
+		$verb = lc "$action";
+	}
+	# A held write or a question is asking the person for an answer.
+	return 'question' if $result->{'confirm'}
+		|| (defined $result->{'staged'} && $result->{'staged'} ne '')
+		|| ($result->{'outcome'} // '') eq 'staged';
+	my $app_result = ref $result->{'app_action'} eq 'HASH' ? $result->{'app_action'} : {};
+	return 'question' if $app_result->{'confirm'}
+		|| (defined $app_result->{'staged'} && $app_result->{'staged'} ne '');
+	# An error is the sentence the person needs to hear even with Actions off.
+	return 'error' if $result->{'error'}
+		|| ($result->{'outcome'} // '') eq 'failed'
+		|| (ref $result->{'app_action'} eq 'HASH'
+			&& defined $result->{'app_action'}{'ok'} && !$result->{'app_action'}{'ok'});
+	return 'question' if $verb eq 'ask' || $verb eq 'refused';
+	if ($verb eq 'app') {
+		my $kind = $app_result->{'kind'} // $result->{'kind'} // '';
+		return ($kind eq 'read') ? 'answer' : 'action';
+	}
+	return 'answer' if $verb eq 'say' || $GUIDE_RESPONSE_ANSWER{$verb};
+	return 'action' if $verb eq 'done' || $GUIDE_RESPONSE_ACTION{$verb};
+	return 'answer';
+}
+
+# Whether the associate's response-type switch speaks this kind. An unset
+# switch uses the defaults above, so an upgrade leaves action confirmations
+# silent without touching the house's saved settings.
+sub guide_speech_allowed {
+	my ($kind) = @_;
+	$kind = lc(defined $kind ? "$kind" : '');
+	$kind = 'answer' unless exists $GUIDE_SPEECH_DEFAULT_KIND{$kind};
+	my $value = eval {
+		&subs::setting_grabber({ app => '__president', setting => 'assistant_speech_' . $kind, device => 'all' })
+	};
+	return $GUIDE_SPEECH_DEFAULT_KIND{$kind} ? 1 : 0
+		unless defined $value && !ref $value && length $value;
+	return ($value =~ /^(?:off|0|no|false)$/i) ? 0 : 1;
+}
+
+# The whole answer-type table, for the desktop listener's ask response.
+sub guide_speech_kinds {
+	my %kinds;
+	foreach my $kind ( qw(answer action question error) ) {
+		$kinds{$kind} = &guide_speech_allowed($kind) ? 1 : 0;
+	}
+	return \%kinds;
+}
+
 # Insert one completed turn and return its uuid. `action_args` is stored with
 # every value that could be a private payload removed: a page fill or a lookup
 # query keeps only its keys, and a value under a key that names a credential is

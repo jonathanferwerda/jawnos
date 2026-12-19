@@ -72,6 +72,13 @@ The default output is ducked to 10% while the question is recorded, then restore
 reply — a film or song on the speakers is not sent to whisper — with a durable volume
 marker and startup recovery. The turn runs through the spoken `voice_brain` the watch
 uses, so it can act (play/pause, appointments, notes) and ask its own confirmation.
+A fresh **Hey Jawn** while the Guide is thinking or a reply is playing interrupts the
+turn: the old reply is dropped (playback is stopped through a cancel event, and the
+superseded turn touches no state), and the new command is recorded at once. Spoken
+replies carry a response kind — answer, action, question or error — and the Guide
+associate's Configure menu has a Response types dropdown of checkboxes shared with the
+desktop listener. Answers, questions and errors speak by default; action confirmations
+(music, window and screen changes, app writes) stay silent unless Actions is ticked.
 On an X11 desktop the floating Jawn is the native widget the desktop app owns:
 `jawnos-desktop` starts it with its pid and stops it when the app quits, so
 closing the app does not leave him running. It is an always-on-top, draggable

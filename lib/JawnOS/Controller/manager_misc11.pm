@@ -568,7 +568,10 @@ sub action_37257 {
 # The associate's replies, spoken: the same house voice the watch's answers use
 # (Piper first - see say_it), on the machine the person is at. The ask is the
 # associate's own setting, ticked in its config menu; the route re-checks it, so
-# a stale page cannot speak after the tick is off.
+# a stale page cannot speak after the tick is off. The kind (answer, action,
+# question or error) is the response-type switch under that tick: an action
+# confirmation (music, a window change, an app write) is silent unless Actions
+# is ticked, and the same switches drive the desktop wake listener.
 # POST /manager/assistant/say
 sub action_37270 {
 	my $c = shift;
@@ -578,6 +581,11 @@ sub action_37270 {
 	return $c->render(json => { ok => 0 }) unless length $text;
 	if ((&subs::setting_grabber({ app => '__president', setting => 'assistant_speech', device => 'all' }) // '') ne 'on') {
 		return $c->render(json => { ok => 0, note => 'speech is off' });
+	}
+	my $kind = lc($c->param('kind') // 'answer');
+	$kind = 'answer' unless $kind =~ /^(?:answer|action|question|error)$/;
+	unless (&subs::guide_speech_allowed($kind)) {
+		return $c->render(json => { ok => 0, note => 'that response type is not spoken' });
 	}
 	my $spoken = substr($text, 0, 800);
 	&subs::say_it($spoken);

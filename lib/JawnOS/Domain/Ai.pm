@@ -2759,9 +2759,20 @@ sub _voice_brain_turn {
 	my $controls = ref $meta->{'voice_controls'} eq 'HASH' ? $meta->{'voice_controls'} : { level => 'full', types => {} };
 	# A reply to a watch-addressed utterance lands on the watch (text on screen,
 	# the spoken answer over its speaker); any other utterance speaks locally.
+	# The local say_it path honours the associate's response-type switches: its
+	# action confirmations stay silent unless Actions is ticked. The watch keeps
+	# its own audio-replies control.
+	my $reply_kind = 'answer';
 	my $reply = sub {
-		my ($speech) = @_;
+		my ($speech, $kind) = @_;
 		return unless defined $speech && length $speech;
+		$kind = $reply_kind unless defined $kind && length $kind;
+		if ($speech =~ /^(?:I could not|I cannot|I do not know a machine called)\b/i) {
+			$kind = 'error';
+		}
+		elsif ($speech =~ /\b(?:Say yes to (?:confirm|save|apply)|is still waiting for your yes)\b/i) {
+			$kind = 'question';
+		}
 		# Keep the words for "read that again", keyed to the speaker. A failed
 		# store must never stop the reply.
 		eval { &subs::voice_last_reply_store($meta, $speech) };
@@ -2780,6 +2791,7 @@ sub _voice_brain_turn {
 			&subs::watch_reply($meta, $speech);
 		}
 		else {
+			return unless &subs::guide_speech_allowed($kind);
 			&subs::say_it($speech);
 		}
 	};
@@ -2801,6 +2813,7 @@ sub _voice_brain_turn {
 	# a proposal the person has moved on from. The take removes the row either
 	# way; this is the only path that confirms a voice write.
 	{
+		$reply_kind = 'action';
 		my $pending = eval { &Manager::app_action_pending_take({ chip_id => ($meta->{'chip_id'} // '') }) };
 		if (ref $pending eq 'HASH') {
 			my $answer = &subs::voice_confirmation_kind($text);
@@ -2954,6 +2967,7 @@ sub _voice_brain_turn {
 				$log->info('voice: brain dropped the held write (not an answer)');
 			}
 		}
+		$reply_kind = 'answer';
 	}
 	# A conversation can be ended on purpose. "new topic", "start over" and
 	# "forget that" rotate the speaker's conversation key; the turn itself is
@@ -3504,12 +3518,14 @@ sub _voice_brain_turn {
 	# to the canonical app key; a tie becomes a spoken question, never a guess.
 	$action = &subs::guide_resolve_action($action, conversation => ($meta->{'conversation'} // ''), question => $text);
 	if (($action->{'action'} || '') eq 'ask') {
+		$reply_kind = 'question';
 		my $speech = $action->{'text'} || 'Which one did you mean?';
 		$reply->($speech);
 		$log->info('voice: brain asked "' . $speech . '"');
 		return { handled => 1, action => 'ask', said => $speech };
 	}
 	$a = $action->{'action'};
+	$reply_kind = &subs::guide_response_kind($a, { handled => 1, action => $a });
 	# The device's controls are a hard boundary. The prompt already omits these,
 	# but a model that invents one anyway gets a spoken refusal rather than a
 	# silent drop or a run.

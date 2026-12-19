@@ -324,6 +324,88 @@ class EndpointTests(unittest.TestCase):
         self.assertEqual(client.posts, 2)
         self.assertTrue(self.daemon.conversation_active)
 
+    def test_a_wake_event_interrupts_a_turn_in_progress(self):
+        class Gate:
+            events = [200]
+            prob = 200
+
+            def feed(self, frame):
+                return True
+
+            def alive(self):
+                return True
+
+        self.daemon.gate = Gate()
+        self.daemon.floor = 10.0
+        self.daemon.settings["duck"] = 0
+        self.daemon.settings["notify"] = 0
+        self.daemon.busy = True
+        self.daemon.speaking = True
+        self.daemon.turn_seq = 3
+        cancel = threading.Event()
+        self.daemon.speak_cancel = cancel
+        frame = struct.pack("<160h", *([0] * 160))
+        self.daemon._on_frame(frame)
+        self.assertIsNotNone(self.daemon.capture)
+        self.assertFalse(self.daemon.busy)
+        self.assertFalse(self.daemon.speaking)
+        self.assertTrue(cancel.is_set())
+        self.assertEqual(self.daemon.turn_seq, 4)
+
+    def test_a_superseded_turn_is_silent(self):
+        self.daemon.settings["speak"] = 1
+        self.daemon.turn_seq = 5
+        with mock.patch.object(voice, "Speaker") as speaker:
+            self.daemon._say("old answer", seq=4)
+            speaker.assert_not_called()
+
+    def _turn_with_kind(self, kind, text="Done."):
+        self.daemon.settings["notify"] = 0
+        self.daemon.settings["speak"] = 1
+        self.daemon.settings["follow_up"] = 0
+        self.daemon.settings["enabled"] = 0
+        self.daemon.partial_text = "play music"
+        self.daemon.partial_done_at = time.monotonic()
+        self.daemon.partial_audio_s = 2.0
+        with mock.patch.object(self.daemon, "_ask",
+                               return_value={"text": text, "kind": kind}), \
+                mock.patch.object(self.daemon, "_say") as say, \
+                mock.patch.object(self.daemon, "_notice"), \
+                mock.patch.object(self.daemon, "_publish"):
+            self.daemon._turn(b"\x00\x00" * (voice.RATE * 2), 0)
+        return say
+
+    def test_action_confirmations_are_silent_by_default(self):
+        self.daemon.speech_kinds = dict(voice.SPEECH_DEFAULT_KINDS)
+        say = self._turn_with_kind("action", "Playing something.")
+        say.assert_not_called()
+        self.assertEqual(self.daemon.last_reply, "Playing something.")
+
+    def test_answers_are_spoken(self):
+        self.daemon.speech_kinds = dict(voice.SPEECH_DEFAULT_KINDS)
+        say = self._turn_with_kind("answer", "It is sunny.")
+        say.assert_called_once_with("It is sunny.", 0)
+
+    def test_the_response_type_table_is_read_from_the_server(self):
+        class Client:
+            def post_form(self, path, data=None, timeout=None):
+                return {
+                    "ok": 1, "handled": 1, "said": "Playing something.",
+                    "action": "play_music", "kind": "action",
+                    "kinds": {"answer": 1, "action": 0, "question": 1, "error": 1},
+                }
+
+            def reset_session(self):
+                pass
+
+        self.daemon.client = Client()
+        got = self.daemon._ask("play something")
+        self.assertEqual(got, {"text": "Playing something.", "kind": "action"})
+        self.assertEqual(self.daemon.speech_kinds["action"], 0)
+        self.assertTrue(self.daemon.speech_kinds["answer"])
+        self.assertFalse(voice.speech_kind_allowed(self.daemon.speech_kinds, "action"))
+        self.assertTrue(voice.speech_kind_allowed(self.daemon.speech_kinds, "answer"))
+
 
 class EngineTests(unittest.TestCase):
     def setUp(self):
@@ -432,6 +514,18 @@ class CaptureCommandTests(unittest.TestCase):
 
 
 class SpeakerTests(unittest.TestCase):
+    def test_a_cancelled_speaker_does_not_play(self):
+        speaker = voice.Speaker({"voice": ""}, mock.Mock())
+        cancel = threading.Event()
+        cancel.set()
+        with mock.patch.object(speaker, "_piper", return_value="/opt/piper/piper"), \
+                mock.patch.object(speaker, "_voice_model", return_value="/opt/voices/v.onnx"), \
+                mock.patch.object(voice.subprocess, "run") as run, \
+                mock.patch.object(voice, "play_bytes") as played:
+            self.assertFalse(speaker.speak("The volume is at 30 percent.", cancel=cancel))
+        self.assertFalse(run.called)
+        self.assertFalse(played.called)
+
     def test_piper_reads_the_reply_from_stdin_without_the_old_quiet_flag(self):
         """The wheel's piper CLI speaks unknown options as text, so no -q.
 

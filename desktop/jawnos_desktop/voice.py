@@ -29,6 +29,7 @@ import socket
 import struct
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import uuid
@@ -61,6 +62,19 @@ DEFAULTS = {
     "max_utterance_ms": 12000,
     "conversation_minutes": 5,
     "notify": True,
+}
+
+# The Guide associate's response types. Answers, questions and errors are
+# spoken by default; action confirmations (music, window and screen changes,
+# app writes) stay silent unless Actions is ticked in the associate's
+# configuration. The server sends the live table with every /manager/sound/wake/ask
+# answer, so a change in the panel takes effect on the next spoken turn.
+SPEECH_KINDS = ("answer", "action", "question", "error")
+SPEECH_DEFAULT_KINDS = {
+    "answer": True,
+    "action": False,
+    "question": True,
+    "error": True,
 }
 
 
@@ -303,6 +317,30 @@ _SENTENCE_WAKE = re.compile(
     r"\s*[,.!?:;\-]+\s*", re.IGNORECASE)
 
 
+def speech_kinds_normalize(raw=None):
+    """The server's response-type table, with the house defaults for any gap."""
+    table = dict(SPEECH_DEFAULT_KINDS)
+    if isinstance(raw, dict):
+        for kind in SPEECH_KINDS:
+            if kind not in raw:
+                continue
+            value = raw.get(kind)
+            if isinstance(value, str):
+                table[kind] = value.strip().lower() not in ("", "0", "off", "no", "false")
+            else:
+                table[kind] = bool(value)
+    return table
+
+
+def speech_kind_allowed(kinds, kind):
+    """Whether the associate's response-type switch speaks this kind."""
+    kind = str(kind or "answer").strip().lower()
+    if kind not in SPEECH_KINDS:
+        kind = "answer"
+    table = speech_kinds_normalize(kinds if isinstance(kinds, dict) else None)
+    return bool(table.get(kind))
+
+
 def strip_wake_phrase(text):
     """Drop the phrase that opened the mic; keep the question after it."""
     said = str(text or "").strip()
@@ -535,25 +573,66 @@ def play_command(rate=RATE, raw=True):
     return cmds[0] if cmds else None
 
 
-def play_bytes(data, rate=RATE, raw=True, log=None):
+def play_bytes(data, rate=RATE, raw=True, log=None, cancel=None):
     cmds = play_commands(rate, raw=raw)
     if not cmds:
         if log:
             log.warning("no audio player (pw-play, paplay or aplay) found")
         return False
     for cmd in cmds:
+        if cancel is not None and cancel.is_set():
+            return False
+        returncode = -1
+        err = b""
         try:
-            done = subprocess.run(cmd, input=data, stdout=subprocess.DEVNULL,
-                                  stderr=subprocess.PIPE, timeout=120)
-        except (OSError, subprocess.SubprocessError) as exc:
+            # Feed the player from a temporary file rather than a pipe: a large
+            # spoken answer would otherwise block the write and delay noticing
+            # a new wake word that wants to cut the reply off.
+            with tempfile.TemporaryFile() as feed:
+                feed.write(data)
+                feed.seek(0)
+                proc = subprocess.Popen(cmd, stdin=feed,
+                                        stdout=subprocess.DEVNULL,
+                                        stderr=subprocess.PIPE)
+                deadline = time.monotonic() + 120
+                while True:
+                    if cancel is not None and cancel.is_set():
+                        try:
+                            proc.terminate()
+                            proc.wait(timeout=1)
+                        except (OSError, subprocess.SubprocessError):
+                            try:
+                                proc.kill()
+                                proc.wait(timeout=1)
+                            except (OSError, subprocess.SubprocessError):
+                                pass
+                        return False
+                    try:
+                        returncode = proc.wait(timeout=0.05)
+                        break
+                    except subprocess.TimeoutExpired:
+                        if time.monotonic() >= deadline:
+                            try:
+                                proc.kill()
+                                proc.wait(timeout=1)
+                            except (OSError, subprocess.SubprocessError):
+                                pass
+                            returncode = -1
+                            break
+                try:
+                    if proc.stderr:
+                        err = proc.stderr.read()
+                except (OSError, ValueError):
+                    pass
+        except OSError as exc:
             if log:
                 log.warning("could not play the reply with %s: %s", cmd[0], exc)
             continue
-        if done.returncode == 0:
+        if returncode == 0:
             return True
         if log:
-            log.warning("%s exited %s: %s", cmd[0], done.returncode,
-                        done.stderr.decode("utf-8", "replace").strip())
+            log.warning("%s exited %s: %s", cmd[0], returncode,
+                        err.decode("utf-8", "replace").strip())
     return False
 
 
@@ -607,9 +686,11 @@ class Speaker:
         except (OSError, ValueError, TypeError):
             return 22050
 
-    def speak(self, text):
+    def speak(self, text, cancel=None):
         said = str(text or "").strip()
         if not said:
+            return False
+        if cancel is not None and cancel.is_set():
             return False
         piper = self._piper()
         model = self._voice_model()
@@ -628,11 +709,15 @@ class Speaker:
                 self.log.warning("piper failed: %s", exc)
                 done = None
             if done and done.returncode == 0 and done.stdout:
+                if cancel is not None and cancel.is_set():
+                    return False
                 return play_bytes(done.stdout, rate=rate, raw=True,
-                                  log=self.log)
+                                  log=self.log, cancel=cancel)
             if done:
                 self.log.warning("piper said: %s",
                                  done.stderr.decode("utf-8", "replace").strip())
+        if cancel is not None and cancel.is_set():
+            return False
         espeak = shutil.which("espeak-ng") or shutil.which("espeak")
         if espeak:
             try:
@@ -643,7 +728,10 @@ class Speaker:
                 self.log.warning("espeak failed: %s", exc)
                 return False
             if done.returncode == 0 and done.stdout:
-                return play_bytes(done.stdout, raw=False, log=self.log)
+                if cancel is not None and cancel.is_set():
+                    return False
+                return play_bytes(done.stdout, raw=False, log=self.log,
+                                  cancel=cancel)
         self.log.warning("no piper voice or espeak available to speak")
         return False
 
@@ -938,6 +1026,9 @@ class Daemon:
         self.capture_silence = 0.0
         self.busy = False
         self.speaking = False
+        self.turn_seq = 0
+        self.speak_cancel = None
+        self.speech_kinds = dict(SPEECH_DEFAULT_KINDS)
         self.follow_until = 0.0
         self.follow_not_before = 0.0
         self.conversation = "help"
@@ -1242,8 +1333,12 @@ class Daemon:
             self.gate.feed(frame)
             if self.gate.events:
                 self.gate.events.clear()
-                if (not self.busy and not self.speaking
-                        and self.capture is None):
+                if self.capture is None:
+                    # A fresh wake word supersedes a turn still thinking or a
+                    # reply already playing: stop it and listen for the new
+                    # command at once.
+                    if self.busy or self.speaking:
+                        self._interrupt_turn()
                     self._start_capture("wake")
                     return
         if self.capture is not None:
@@ -1447,9 +1542,11 @@ class Daemon:
             return
         self.log.info("capture finished (%.1f s); sending the question",
                       len(pcm) / 2.0 / RATE)
+        self.turn_seq += 1
+        seq = self.turn_seq
         self.busy = True
         self._publish()
-        threading.Thread(target=self._turn, args=(pcm,), daemon=True).start()
+        threading.Thread(target=self._turn, args=(pcm, seq), daemon=True).start()
 
     # ---- one turn --------------------------------------------------------
 
@@ -1481,7 +1578,29 @@ class Daemon:
         except Exception as exc:
             self.log.debug("prosody read failed: %s", exc)
 
-    def _turn(self, pcm):
+    def _turn_stale(self, seq):
+        return seq is not None and seq != self.turn_seq
+
+    def _interrupt_turn(self):
+        """Invalidate the turn in flight and stop its reply from playing."""
+        with self._lock:
+            self.turn_seq += 1
+            cancel, self.speak_cancel = self.speak_cancel, None
+            if cancel is not None:
+                cancel.set()
+            self.busy = False
+            self.speaking = False
+            self.follow_until = 0.0
+            self.speech_run = 0
+        if cancel is not None:
+            self.log.info("new wake word: interrupted the turn in progress")
+
+    def _speech_allowed(self, kind):
+        return speech_kind_allowed(getattr(self, "speech_kinds", None), kind)
+
+    def _turn(self, pcm, seq=None):
+        if seq is None:
+            seq = self.turn_seq
         turn_started = time.monotonic()
         try:
             total_s = len(pcm) / 2.0 / RATE
@@ -1515,7 +1634,8 @@ class Daemon:
                     else:
                         error = (answer or {}).get("error") or "no transcript"
                         self.log.info("listen: %s", error)
-                        self._publish(error=str(error))
+                        if not self._turn_stale(seq):
+                            self._publish(error=str(error))
                         return
                 else:
                     final_text = clean_transcript(strip_wake_phrase(
@@ -1531,6 +1651,9 @@ class Daemon:
                         if text and text != final_text:
                             self.log.info("the final read was a fragment; keeping the rolling read")
                 self.log.info("turn: listen %.0fms", (time.monotonic() - turn_started) * 1000)
+            if self._turn_stale(seq):
+                self.log.info("turn superseded while listening")
+                return
             if not text:
                 # The phrase is the door, not the question. Keep the mic open
                 # for the command rather than making the person say it again.
@@ -1547,7 +1670,7 @@ class Daemon:
             if is_bye(text):
                 self.conversation_active = False
                 self.follow_until = 0.0
-                self._say("Okay.")
+                self._say("Okay.", seq)
                 return
             if is_new_topic(text):
                 self.conversation = "voice-" + uuid.uuid4().hex[:8]
@@ -1558,36 +1681,52 @@ class Daemon:
             self.conversation_active = True
             self.last_turn = time.monotonic()
             ask_at = time.monotonic()
-            reply = self._ask(text)
+            result = self._ask(text)
             self.log.info("turn: brain %.0fms", (time.monotonic() - ask_at) * 1000)
+            if self._turn_stale(seq):
+                self.log.info("turn superseded while the Guide was thinking")
+                return
+            if isinstance(result, dict):
+                reply = str(result.get("text") or "")
+                kind = str(result.get("kind") or "answer")
+            else:
+                reply = str(result or "")
+                kind = "answer"
             if reply:
+                allow = self._speech_allowed(kind)
                 self.last_reply = reply
                 # Tell the widget (and the Sound app) the moment the answer
                 # starts playing, so the floating face's mouth moves with it.
-                if self.settings.get("speak"):
-                    self.speaking = True
+                if self.settings.get("speak") and allow:
+                    with self._lock:
+                        if not self._turn_stale(seq):
+                            self.speaking = True
                 self._publish(last_reply=reply)
                 self._notice("reply", reply, persistent=False)
-                self._say(reply)
+                if allow:
+                    self._say(reply, seq)
+                else:
+                    self.log.info("reply not spoken (response type %s is off)", kind)
             else:
                 self.log.info("the Guide had no spoken answer")
         finally:
-            with self._lock:
-                self.busy = False
-                if (self.settings.get("follow_up") and self.conversation_active
-                        and not self.stop_event.is_set()
-                        and not media_playing()):
-                    seconds = max(2, int(self.settings.get("follow_up_seconds") or 8))
-                    self.follow_until = time.monotonic() + seconds
-                    self.follow_not_before = time.monotonic() + 0.8
-                    self.speech_run = 0
-                    self._notice("listening", "Listening for your follow-up.",
-                                 persistent=True)
-                elif self.settings.get("enabled"):
-                    self._notice("listening", 'Listening for "%s".' % MODES.get(
-                        self.settings.get("mode"), "the wake word"),
-                        persistent=True)
-                self._publish()
+            if not self._turn_stale(seq):
+                with self._lock:
+                    self.busy = False
+                    if (self.settings.get("follow_up") and self.conversation_active
+                            and not self.stop_event.is_set()
+                            and not media_playing()):
+                        seconds = max(2, int(self.settings.get("follow_up_seconds") or 8))
+                        self.follow_until = time.monotonic() + seconds
+                        self.follow_not_before = time.monotonic() + 0.8
+                        self.speech_run = 0
+                        self._notice("listening", "Listening for your follow-up.",
+                                     persistent=True)
+                    elif self.settings.get("enabled"):
+                        self._notice("listening", 'Listening for "%s".' % MODES.get(
+                            self.settings.get("mode"), "the wake word"),
+                            persistent=True)
+                    self._publish()
 
     def _help_model(self):
         now = time.monotonic()
@@ -1603,7 +1742,7 @@ class Daemon:
         # transport, not a search: "pause Star Trek" must not play 92 matches.
         fast = self._transport_intent(text)
         if fast is not None:
-            return fast
+            return {"text": fast, "kind": "action"}
         # The spoken Guide's brain is the same one the watch and the Pen page
         # use: it can act (play, pause, make an appointment) and ask its own
         # confirmation, with the answer returned here instead of played on a
@@ -1617,12 +1756,17 @@ class Daemon:
             brain = self.client.post_form("/manager/sound/wake/ask",
                                           {"text": text}, timeout=180)
         if brain:
+            kinds = brain.get("kinds")
+            if isinstance(kinds, dict):
+                self.speech_kinds = speech_kinds_normalize(kinds)
             said = str(brain.get("said") or "").strip()
+            kind = str(brain.get("kind") or "answer")
             if said:
-                self.log.info("brain action: %s", brain.get("action") or "say")
-                return said
+                self.log.info("brain action: %s (%s)",
+                              brain.get("action") or "say", kind)
+                return {"text": said, "kind": kind}
             if brain.get("handled"):
-                return "Done."
+                return {"text": "Done.", "kind": "action"}
         return self._ask_help(text)
 
     def _transport_intent(self, text):
@@ -1653,29 +1797,42 @@ class Daemon:
         answer = self.client.post_form("/manager/help/act", form, timeout=120)
         if not answer:
             self.log.warning("the Guide did not answer (manager unreachable?)")
-            return ""
+            return {"text": "", "kind": "answer"}
         if answer.get("error"):
-            return str(answer.get("error"))
+            return {"text": str(answer.get("error")), "kind": "error"}
         action = answer.get("action") or {}
         kind = action.get("action") or ""
         if kind in ("say", "ask", "done"):
-            return str(action.get("text") or "").strip()
+            kind = {"ask": "question", "done": "action"}.get(kind, "answer")
+            return {"text": str(action.get("text") or "").strip(), "kind": kind}
         if kind:
             self.log.info("guide action needs the window: %s", kind)
-            return "I can do that in the Guide window, but not by voice yet."
-        return ""
+            return {"text": "I can do that in the Guide window, but not by voice yet.",
+                    "kind": "action"}
+        return {"text": "", "kind": "answer"}
 
-    def _say(self, text):
+    def _say(self, text, seq=None):
         if not text or not self.settings.get("speak"):
             return
-        if not self.speaking:
-            self.speaking = True
-            self._publish()
+        if self._turn_stale(seq):
+            return
+        cancel = threading.Event()
+        with self._lock:
+            if self._turn_stale(seq):
+                return
+            self.speak_cancel = cancel
+            if not self.speaking:
+                self.speaking = True
+                self._publish()
         try:
-            Speaker(self.settings, self.log).speak(text)
+            Speaker(self.settings, self.log).speak(text, cancel=cancel)
         finally:
-            self.speaking = False
-            self._publish()
+            with self._lock:
+                if self.speak_cancel is cancel:
+                    self.speak_cancel = None
+                if not self._turn_stale(seq):
+                    self.speaking = False
+                    self._publish()
 
     def _notice(self, kind, text, persistent=False, title="Jawn"):
         """A listening/answer card over the desk and a system notification."""

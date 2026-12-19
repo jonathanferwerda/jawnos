@@ -36,13 +36,37 @@ function assistantSpeakWanted() {
 	return $('.assistant_speak').length && $('.assistant_speak').first().is(':checked');
 }
 
-function assistantSpeak(text) {
+// Which response type an action's spoken line belongs to. Answers and
+// information speak by default; action confirmations (music, windows and
+// screen changes, app writes) are silent unless the person ticks Actions in
+// the associate's Response types. The server route checks the same setting.
+var assistantSpeakReadVerbs = /^(?:say|help|find|lookup|weather|history|person|place|note|task|measure|agenda|recall|travel|records|media|brief|capabilities|translate_languages|data|inventory_query|warehouse_query|budget_query|accounting_query|market_query|email_query|gallery_query|news_query|store_query|office_query|music_query|people_query|travel_query|appointments_query|studio_query|synth_query|phone_query|chat_query|embedded_query|folders_query|network_query|health_query|security_query|sound_query|notifications_query|stage_query|ide_query|power_query|clock_query|workspace_query|screen_context|house_environment|where_when|funnel)$/;
+var assistantSpeakActionVerbs = /^(?:done|play_music|open_app|close_app|close_windows|open_gallery|show_place|translate|translate_page|page|remote|volume|generate|create|remind|update|delete|promote|discard|undo|stop|schedule|program|accessibility_action|request_tool|app_host|alias|unalias|remember_rule|forget_rule|feel)$/;
+
+function assistantSpeechKindForAction(a, result) {
+	a = a || {};
+	result = result || {};
+	if (result.error || result.ok === false) { return 'error'; }
+	if (result.staged || result.confirm) { return 'question'; }
+	var action = String(a.action || '').toLowerCase();
+	if (action === 'ask') { return 'question'; }
+	if (action === 'app') {
+		return (result.action_kind === 'read') ? 'answer' : 'action';
+	}
+	if (assistantSpeakReadVerbs.test(action)) { return 'answer'; }
+	if (assistantSpeakActionVerbs.test(action)) { return 'action'; }
+	return 'answer';
+}
+
+function assistantSpeak(text, kind) {
 	text = $.trim(text == null ? '' : String(text));
 	if (!text || /^\{/.test(text) || !assistantSpeakWanted()) { return null; }
+	kind = String(kind || 'answer').toLowerCase();
+	if (!/^(?:answer|action|question|error)$/.test(kind)) { kind = 'answer'; }
 	// the words go to the house voice in a fork of its own; the request comes
 	// back with an estimate of how long they take to say, so a conversation can
 	// hold its mic until the voice has stopped
-	var spoken = $.post('/manager/assistant/say', { text: text.slice(0, 800) });
+	var spoken = $.post('/manager/assistant/say', { text: text.slice(0, 800), kind: kind });
 	// The same estimate drives the Guide's mouth: persona_face.js turns every
 	// mounted rig's speaking mouth on for that long (the server's ceiling, so
 	// the lips are still moving over the tail rather than stopping early).
@@ -733,7 +757,8 @@ function assistantGuideStep(panel, n, run) {
 				}
 				assistantRemember(panel, 'assistant', a.text || '');
 				assistantGuideAnswer(panel, a.text || '', r.turn, assistantLastUserLine(panel));
-				var spoke = assistantSpeak(a.text);
+				var said_kind = (a.action === 'ask') ? 'question' : (a.action === 'done' ? 'action' : 'answer');
+				var spoke = assistantSpeak(a.text, said_kind);
 				if (assistantTalking(panel)) { assistantConversationListen(panel, spoke); }
 				return;
 			}
@@ -766,7 +791,7 @@ function assistantGuideStep(panel, n, run) {
 				if (friendly) {
 					assistantRemember(panel, 'assistant', friendly);
 					assistantGuideAnswer(panel, friendly, r.turn, assistantLastUserLine(panel));
-					var spoke = assistantSpeak(friendly);
+					var spoke = assistantSpeak(friendly, assistantSpeechKindForAction(a, result));
 					if (assistantTalking(panel)) { assistantConversationListen(panel, spoke); }
 					return;
 				}
@@ -776,7 +801,8 @@ function assistantGuideStep(panel, n, run) {
 					|| (a.action === 'page' && a.expect && result.ok && result.changed !== false)) {
 					assistantRemember(panel, 'assistant', obs);
 					assistantGuideAnswer(panel, obs, r.turn, assistantLastUserLine(panel));
-					var stop_spoke = assistantSpeak(obs);
+					var stop_kind = result.staged ? 'question' : assistantSpeechKindForAction(a, result);
+					var stop_spoke = assistantSpeak(obs, stop_kind);
 					if (assistantTalking(panel)) { assistantConversationListen(panel, stop_spoke); }
 					return;
 				}
@@ -869,10 +895,21 @@ function assistantConfirmDeleteChange() {
 // Speak the replies: one setting for every associate, like the Confirm tick.
 // With it on, each written answer also goes to the house voice (Piper first,
 // see say_it) on this machine - the route re-checks the setting as it speaks.
+// The Response types checkboxes under it choose which reply kinds speak; the
+// action confirmations (music, windows, app changes) start silent.
 function assistantSpeakChange() {
 	var on = $(this).is(':checked');
 	$('.assistant_speak').prop('checked', on);
 	settingSetter({ app: '__president', setting: 'assistant_speech', device: 'all', value: on ? 'on' : 'off' });
+}
+
+function assistantSpeechTypeChange() {
+	var box = $(this);
+	var kind = String(box.attr('data-speech-kind') || '').toLowerCase();
+	if (!/^(?:answer|action|question|error)$/.test(kind)) { return; }
+	var on = box.is(':checked');
+	$('.assistant_speak_type[data-speech-kind="' + kind + '"]').prop('checked', on);
+	settingSetter({ app: '__president', setting: 'assistant_speech_' + kind, device: 'all', value: on ? 'on' : 'off' });
 }
 
 // Brief answers: one setting for every associate, like the Confirm tick. On,
@@ -1071,6 +1108,7 @@ function assistantBindHandlers(ctx) {
 	ctx.on(document, 'change', '.assistant_confirm_delete', assistantConfirmDeleteChange);
 	ctx.on(document, 'change', '.assistant_brief', assistantBriefChange);
 	ctx.on(document, 'change', '.assistant_speak', assistantSpeakChange);
+	ctx.on(document, 'change', '.assistant_speak_type', assistantSpeechTypeChange);
 	ctx.on(document, 'change', '.assistant_card_timeout', assistantCardTimeoutChange);
 	ctx.on(document, 'click', '.assistant_staged_open', assistantStagedOpenClick);
 	ctx.on(document, 'click', '.assistant_staged_back', assistantStagedBackClick);

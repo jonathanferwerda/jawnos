@@ -3198,6 +3198,8 @@ sub action_36856 {
 	# observation. A proved write also carries its read-back.
 	my %json = (ok => 1, observation => $observation);
 	$json{'outcome'} = $outcome if defined $outcome && length $outcome;
+	$json{'kind'} = $app_result->{'kind'}
+		if ref $app_result eq 'HASH' && defined $app_result->{'kind'} && length $app_result->{'kind'};
 	$json{'result_uuid'} = $result_uuid if defined $result_uuid && length $result_uuid;
 	if (defined $outcome && $outcome eq 'staged') {
 		$json{'staged'} = $result_uuid;

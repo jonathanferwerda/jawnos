@@ -458,11 +458,19 @@ sub action_53053 {
 	my $error = $@ ? "$@" : '';
 	my $said = length $reply ? $reply
 		: (ref $brain eq 'HASH' ? ($brain->{'said'} // $brain->{'observation'} // '') : '');
+	# The reply's kind and the associate's response-type table are returned with
+	# the answer: the listener still shows the words on its bubble, but speaks
+	# only the kinds ticked in the Guide associate's configuration (answers,
+	# questions and errors by default; action confirmations stay silent).
+	my $kind = &subs::guide_response_kind($brain);
 	$c->render(json => {
 		ok => 1,
 		handled => (ref $brain eq 'HASH' && $brain->{'handled'}) ? 1 : 0,
 		said => "$said",
 		action => (ref $brain eq 'HASH' ? ($brain->{'action'} // '') : ''),
+		kind => "$kind",
+		speak => (&subs::guide_speech_allowed($kind) ? 1 : 0),
+		kinds => &subs::guide_speech_kinds(),
 		error => "$error",
 	});
 }
