@@ -54,6 +54,7 @@ returning `file:line`, never raw logs; **cap the loop** — plan → approve →
 lines, `sed -n` a range instead of reading the file; before a commit run the scoped picker
 (`perl scripts/tests_for.pl --staged --run`, or `scripts/tools/test-suite.sh`), not the full suite, and
 paste the failing lines rather than re-running the suite. **Ask the locator, not the map:**
-`perl scripts/where.pl <name>`; `--tech <app>` prints the technical brief; `--tools` lists the
-shareable probes. The four local agents
+`perl scripts/where.pl <name>` for a known name, `perl scripts/code_index.pl --query "<words>"` (or
+the Coding agent's `semantic` tool) when you cannot name it; `--tech <app>` prints the technical
+brief; `--tools` lists the shareable probes. The four local agents
 (Guide, Coding, Evaluation, Pen), the creative apps and how a new app is added: `docs/AGENTS-agents.md`.

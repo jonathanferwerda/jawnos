@@ -42,6 +42,10 @@ If you cannot find a file after three attempts, stop and ask.
 
 Checkpoint the work, commit it, and start a fresh thread after a crash.
 
+## Skills (task-specific procedures)
+
+Task-specific procedures live in `.agents/skills/<name>/SKILL.md`; read the matching one first.
+
 ## Layout
 
 SECRET-LOCAL-ONLY: /home/somebody/private/path
@@ -95,6 +99,8 @@ for my $wanted ('RULE 1', 'Run & restart') {
 	like($baked, qr/^## \Q$wanted\E\b/m, "the $wanted section is carried");
 }
 like($baked, qr/^## Crash-resilient agent work$/m, 'so is the crash-resilient protocol');
+like($baked, qr/^## Skills \(task-specific procedures\)$/m, 'the skills index travels');
+like($baked, qr/\.agents\/skills\/<name>\/SKILL\.md/, 'so the Coding agent learns where the skills live');
 like($baked, qr/^## Worktree per task$/m, 'the worktree rule travels, so a fresh clone has it');
 like($baked, qr/Every source write happens in a worktree/, 'with its instruction, not just its heading');
 like($baked, qr/^## Rules$/m, 'and the Rules');

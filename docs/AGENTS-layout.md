@@ -51,6 +51,7 @@ Plus `config.json(.example)`, `Makefile.PL`, `README.md`, `LICENSE`, `.gitignore
 
 | Folder | What lives there |
 | --- | --- |
+| `.agents/skills/` | project skills: `<name>/SKILL.md`, loaded on demand by Zed and read by the Coding agent; indexed under Skills in `AGENTS.md` |
 | `.shots/` | scratch/probe area + `ticket.txt` (gitignored) |
 | `releases/` | staged Android APKs (gitignored blob store; see App releases above) |
 | `lib/` | `JawnOS.pm` (the app), `JawnOS/Manager.pm` + `JawnOS/Manager/Part*.pm` (package `Manager`; parts lazy via `AUTOLOAD`), `JawnOS/Controller/*` (route actions), `JawnOS/Routes*` (the table), `JawnOS/Domain/*` (package `subs`, lazy via `Domain/Loader.pm`); on `@INC` via `use lib`/`prove -l` |

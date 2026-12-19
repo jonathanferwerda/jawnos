@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-19
 
+- v0.1.6579 - agents: open with lookup (incl. semantic), move rare procedures to .agents/skills
 - v0.1.6578 - espnow: report radio peers to the manager and show them in the peer map
 - v0.1.6577 - navigation: trust GPS fixes from co-located peers over LAN, chirp, BLE
 - v0.1.6576 - downloads: the app release names 0.118.527 (jawnos-app-1525-0.118.527.apk)

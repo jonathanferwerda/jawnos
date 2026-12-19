@@ -64,6 +64,18 @@ for the exact file/folder/name. A wrong guess costs far more tokens than a quest
 One thread = one task; checkpoint in `.shots/AGENT-CHECKPOINT.md`. Rules: `docs/AGENTS-agent-work.md`.
 
 
+## Skills (task-specific procedures)
+
+Task-specific procedures live in `.agents/skills/<name>/SKILL.md` (tracked in the repo). Read the
+matching one before you start that kind of work — Zed loads it with the `skill` tool, the Coding
+agent reads the file. The map stays lean; the skill carries the steps and the deep-doc pointers.
+
+- `firmware-ota` — building, bumping and staging firmware/OTA before commit (`docs/AGENTS-firmware.md`).
+- `app-releases` — building and publishing the Android APK store (`docs/AGENTS-app-releases.md`).
+- `web-interface` — UI checks in the real Qt WebEngine, ticket login, labels (`docs/AGENTS-web.md`).
+- `phone-reception` — screened calls: setup, limits and code (`docs/reception.md`).
+
+
 ## Languages and translation
 
 JawnOS ships English plus fifteen languages (`language.pl`); core labels are hand-written for all
@@ -89,10 +101,11 @@ sixteen, the rest translated **on demand**. Make text translatable in the same c
 - **Locator ledger.** Before editing `scripts/where.pl` or its maps, run
   `perl scripts/where_audit.pl --prompt`, fix misses/wrong/map drift, add a test per new shape, and
   report hits you acted on.
-- **Look it up before grepping.** `perl scripts/where.pl <name>` for a symbol, route, help topic or
-  file; `perl scripts/agent_help.pl <app>` for an app's facts; `perl scripts/code_index.pl --query
-  "<words>"` (the semantic `granite-embedding:278m` index) when you cannot name the symbol. `grep` is
-  only for free text, literals and comments.
+- **Look it up before grepping.** `perl scripts/where.pl <name>` (Coding agent `locate`) for a
+  symbol, route, help topic or file; `perl scripts/agent_help.pl <app>` (`help`) for an app's facts;
+  `perl scripts/code_index.pl --query "<words>"` / the Coding agent's `semantic` (the semantic
+  `granite-embedding:278m` index) when you cannot name the symbol. `grep` is only for free text,
+  literals and comments.
 - **Fixtures only:** `email_test`, `email_tester`, `testing`, `testings`, `testingser`, plus the
   sanctioned phone/email in `docs/AGENTS-notes.md`. Other numbers/addresses are prohibited; only the
   sanctioned email receives mail.

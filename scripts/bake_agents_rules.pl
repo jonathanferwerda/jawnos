@@ -37,7 +37,8 @@ my $text = read_file($src);
 # broke. Matched by heading prefix.
 my @keep = ( qr/^Worktree\s+per\s+task/i, qr/^RULE\s*1\b/i, qr/^Run\s*&\s*restart/i,
 	qr/^Many\s+agents\b/i,
-	qr/^Crash-resilient\b/i, qr/^Help\s+system\b/i, qr/^Languages\s+and\s+translation/i,
+	qr/^Crash-resilient\b/i, qr/^Skills\b/i, qr/^Help\s+system\b/i,
+	qr/^Languages\s+and\s+translation/i,
 	qr/^Splitting\s+a\s+file/i, qr/^Rules\b/i );
 
 my @sections;

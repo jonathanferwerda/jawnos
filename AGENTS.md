@@ -2,6 +2,12 @@
 
 A low-token index of where things live. Read this before searching, then search narrowly. Keep it short.
 
+> **Start here — look it up, do not grep for it.** A named symbol, route, help topic or file:
+> `perl scripts/where.pl <name>` (Coding agent: `locate`). A change described in plain words:
+> `perl scripts/code_index.pl --query "<words>"` (Coding agent: `semantic`). An app's facts:
+> `perl scripts/agent_help.pl <app>` (Coding agent: `help`). `grep` is only for literals and comments.
+> Before your first edit, make a worktree (next section).
+
 > Deep reference (data model, store/mail flows, firmware, history): `docs/AGENTS-notes.md`.
 > The notes are **gitignored, never tracked** (fixtures and a login token). This map is tracked and
 > published; it names files, never credentials.
@@ -16,7 +22,7 @@ read-only for agents, even a lone one. before the first edit:
 
 ## Look it up — do not grep for it
 
-Two commands read the tree's test-checked indexes; a third ranks code by meaning. **Reach for them
+The locators read the tree's test-checked indexes; a third ranks code by meaning. **Reach for them
 before `grep`** — a grep answers "this string appears here", not "this is where that lives".
 
 - `perl scripts/where.pl <name>` — one `file:line` for a Manager helper, domain sub, route action
@@ -31,7 +37,8 @@ before `grep`** — a grep answers "this string appears here", not "this is wher
 - `perl scripts/code_index.pl --query "<words>"` — ranks symbols by meaning with the local index
   (`granite-embedding:278m`), printing `path:start-end kind name`; use it when you cannot name the
   symbol. `--report` shows chunks, model and indexed commit. The index rebuilds itself after a
-  landing; the Coding agent's `semantic` tool reads the same index.
+  landing. The Coding agent's `semantic` tool reads the same index — use `semantic` for a
+  plain-words change and `locate` for a name you already have.
 - `grep` is only for what the indexes cannot know: free text, a literal, a comment, a value that is
   not a name. If the locator misses something, improve it in the same change; keep its `file:line`
   output and `t/96`/`t/93` green.
@@ -97,37 +104,16 @@ for the exact file/folder/name. A wrong guess costs far more tokens than a quest
 
 One thread = one task; checkpoint in `.shots/AGENT-CHECKPOINT.md`. Rules: `docs/AGENTS-agent-work.md`.
 
-## Web interface
+## Skills (task-specific procedures)
 
-- Test in the real desktop view: **Qt WebEngine (Chromium)**; headless Chromium is for automated
-  checks only and does not prove it. `docs/AGENTS-web.md`.
-- Ticket login `https://127.0.0.1:3000/box_office/<uuid>?s=<token>` (`.shots/ticket.txt`) mints
-  `president` and redirects to `/manager` on `working_port` (`config.json`). curl `-k`.
-- **Alt+Shift+L** (Help → Labels) names every control; a label opens its Help topic while the page
-  works underneath. `docs/KEYBOARD-SHORTCUTS.md`.
+Task-specific procedures live in `.agents/skills/<name>/SKILL.md` (tracked in the repo). Read the
+matching one before you start that kind of work — Zed loads it with the `skill` tool, the Coding
+agent reads the file. The map stays lean; the skill carries the steps and the deep-doc pointers.
 
-## App releases (the APK store)
-
-APKs stage in `releases/` (gitignored). `perl scripts/app_build.pl` bumps versionCode/versionName and
-stages; `perl scripts/app_publish.pl` uploads the newest staged APK **and** `app_release.json` — **a
-staged build never reaches GitHub**, so build **and** publish. A second channel, `--channel working`
-(`jawnos-working-*`, `app_release-working.json`, `:app:assembleWorking`, same key), publishes a build
-without replacing the stable APK. Bump `versionCode` per release in
-`~/jawnos-app/termux-app/AGENTS.md`. Detail: `docs/AGENTS-app-releases.md`.
-
-## Firmware / OTA (stage every build)
-
-The manager serves firmware from **hardwired paths**, not `.pio/build/`; an unstaged build sends the
-previous firmware. For a change, before commit:
-`perl scripts/stage_firmware.pl --build --bump --target <board> --from origin/working`. `--bump`
-takes the patch bump before the build and the lander keeps it; omit `--target` to do all; ESP32 takes
-`.pio/build/<env>/*.bin`. Paths, LittleFS, LoRaWAN: `docs/AGENTS-firmware.md`.
-
-## Phone reception (screened calls)
-
-A screened call is answered by the app and carried over Bluetooth to a gateway that plays the house's
-prompts and records the caller's name. Setup/limits: `docs/reception.md`; code: `lib/JawnOS/Sco/`,
-`perl/Sco.pl`, `perl/Reception.pl`, `perl/sco/sco_helper.c`.
+- `firmware-ota` — building, bumping and staging firmware/OTA before commit (`docs/AGENTS-firmware.md`).
+- `app-releases` — building and publishing the Android APK store (`docs/AGENTS-app-releases.md`).
+- `web-interface` — UI checks in the real Qt WebEngine, ticket login, labels (`docs/AGENTS-web.md`).
+- `phone-reception` — screened calls: setup, limits and code (`docs/reception.md`).
 
 ## Languages and translation
 
@@ -153,10 +139,11 @@ sixteen, the rest translated **on demand**. Make text translatable in the same c
 - **Locator ledger.** Before editing `scripts/where.pl` or its maps, run
   `perl scripts/where_audit.pl --prompt`, fix misses/wrong/map drift, add a test per new shape, and
   report hits you acted on.
-- **Look it up before grepping.** `perl scripts/where.pl <name>` for a symbol, route, help topic or
-  file; `perl scripts/agent_help.pl <app>` for an app's facts; `perl scripts/code_index.pl --query
-  "<words>"` (the semantic `granite-embedding:278m` index) when you cannot name the symbol. `grep` is
-  only for free text, literals and comments.
+- **Look it up before grepping.** `perl scripts/where.pl <name>` (Coding agent `locate`) for a
+  symbol, route, help topic or file; `perl scripts/agent_help.pl <app>` (`help`) for an app's facts;
+  `perl scripts/code_index.pl --query "<words>"` / the Coding agent's `semantic` (the semantic
+  `granite-embedding:278m` index) when you cannot name the symbol. `grep` is only for free text,
+  literals and comments.
 - **Fixtures only:** `email_test`, `email_tester`, `testing`, `testings`, `testingser`, plus the
   sanctioned phone/email in `docs/AGENTS-notes.md`. Other numbers/addresses are prohibited; only the
   sanctioned email receives mail.
@@ -219,7 +206,8 @@ sixteen, the rest translated **on demand**. Make text translatable in the same c
   `Controller/*` (`sub action_<line>` per route), `Routes*`, `Domain/*` (package `subs`, lazy via
   `Domain/Loader.pm`).
 - `templates/` Mojo `.ep` · `public/` (`js/` are `foo.js` indexes + `foo/` parts) · `scripts/` ·
-  `database/` · `desktop/` · `docs/` · `jp/ jt/ jw/` firmware · `.shots/` · `releases/`.
+  `database/` · `desktop/` · `docs/` · `jp/ jt/ jw/` firmware · `.shots/` · `releases/` ·
+  `.agents/skills/` task-specific skills (`SKILL.md`, loaded on demand).
 - Folder table, eager/lazy notes, Lite history: `docs/AGENTS-layout.md`. Never read or edit generated
   `.pio/`/`build/`. Start in the most specific folder; after 3 misses, invoke RULE 1.
 

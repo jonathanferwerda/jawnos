@@ -100,6 +100,27 @@ like($concurrency, qr{perl ~/jawnos/scripts/agent_land\.pl},
 like(read_file("$root/.gitignore"), qr{^/\.worktrees/$}m,
 	'.worktrees is ignored, so a worktree cannot dirty the primary checkout');
 
+# --- the lookup rule and the skills index -----------------------------------
+like($text, qr/Start here — look it up/, 'the map opens with the lookup rule');
+like($text, qr/Coding agent: `semantic`/, 'naming the semantic tool for a plain-words change');
+like($text, qr/code_index\.pl --query/, 'and the local code index command');
+like($text, qr/^## Skills \(task-specific procedures\)$/m, 'the map indexes its task-specific skills');
+like($text, qr/\.agents\/skills\/<name>\/SKILL\.md/, 'and says where a skill lives');
+
+my ($skills_sec) = $text =~ /^## Skills \(task-specific procedures\)\n(.*?)(?=^## )/ms;
+my @skills;
+while (($skills_sec // '') =~ /^- `([a-z0-9-]+)`/mg) {
+    push @skills, $1 unless grep { $_ eq $1 } @skills;
+}
+ok(scalar @skills >= 4, 'the skills section lists the extracted procedures') or diag("skills: @skills");
+for my $name (@skills) {
+    my $path = "$root/.agents/skills/$name/SKILL.md";
+    ok(-f $path, "skill $name exists");
+    my $body = eval { read_file($path) } // '';
+    like($body, qr/\A---\nname:\s*\Q$name\E\s*\ndescription:\s*\S/,
+        "skill $name has frontmatter naming itself and a description");
+}
+
 # --- the landing conditions and the handheld build note ---------------------
 like($text, qr/human owner/, 'the map makes hand-landing the human owner\'s path');
 like($text, qr/Branch from\s+`origin\/working`.*land_enqueue\.pl --trunk working --wait/s,
