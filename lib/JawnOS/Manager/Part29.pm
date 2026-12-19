@@ -82,15 +82,17 @@ our $guide_definition_compile_count = 0;
 # (the next one) or "last" (the most recent past one); "at" is a named moment
 # ("yesterday around 3:30pm", "a week from now") matched to the closest
 # appointment; "title" is a match on the note; the latest by default.
-# The WHERE that names one construct's appointments. The stable id is preferred
-# when the caller has it, so a rename is not an identity change; rows written
-# before app_uuid existed still match by name, but only when they carry no id of
-# their own, so one construct's rows never answer for another's.
+# The WHERE that names one construct's appointments. The app name and the
+# stable id both name it: a rename keeps the id and moves the rows to the new
+# name, so either matches, and a session started on another machine carries
+# that machine's construct id rather than this one's. Requiring the id alone
+# made "stop Facebook" miss a running Facebook session whose row was written by
+# the phone, and matched only rows with no id at all.
 sub guide_appointment_identity {
 	my ($app, $app_uuid) = @_;
 	$app = &subs::unformat_name($app || '');
 	return ('app = ?', [ $app ]) unless defined $app_uuid && length $app_uuid;
-	return ("(app_uuid = ? or (app = ? and (app_uuid is null or app_uuid = '')))", [ $app_uuid, $app ]);
+	return ('(app = ? or app_uuid = ?)', [ $app, $app_uuid ]);
 }
 
 sub guide_find_target($app, $opts) {
