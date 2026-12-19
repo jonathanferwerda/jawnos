@@ -79,10 +79,17 @@ sub run_fetch {
 		sync_note_host => '100.64.0.9',
 		%{ $arg{'remote'} || {} },
 	};
-	my (@remembered, @notes);
+	my (@remembered, @notes, @hop_calls);
 	{
 		no warnings 'redefine';
 		local *subs::remote_relay_routes = sub { return @{ $arg{'routes'} || [ $tailnet, $lan ] } };
+		local *subs::peer_hop_call = sub {
+			my ($target, $req, $opts) = @_;
+			push @hop_calls, { target => $target->{'signatorial'}, req => $req };
+			my $h = $arg{'hop'};
+			return ref $h eq 'ARRAY' ? @{$h} : (undef, '', '', 'no relay');
+		};
+		local *subs::remote_machine_lister = sub { return { signatorial => 'hub-sig', hostname => 'hub' } };
 		local *subs::peer_manager_remember = sub { push @remembered, $_[1]; return 1 };
 		local *subs::sync_job_update = sub {
 			push @notes, $_[1]->{'note'} if ref $_[1] eq 'HASH' && defined $_[1]->{'note'};
@@ -92,7 +99,7 @@ sub run_fetch {
 		return {
 			res => $res, route => $route, failure => $failure,
 			urls => $ua->{'urls'}, remembered => \@remembered, notes => \@notes,
-			remote => $remote,
+			hop_calls => \@hop_calls, remote => $remote,
 		};
 	}
 }
@@ -111,6 +118,25 @@ my $sealed = { res => { content_type => 'application/octet-stream', body => 'sea
 		'the job note names the LAN host, not the dead tailnet');
 	is($got->{'remote'}->{'manager'}, $lan, 'the in-memory manager moves to the route that answered');
 	is($got->{'failure'}, '', 'a route that answered is not a failure');
+}
+
+# ------------------------------------- direct routes dead, a relay peer answers
+{
+	my $got = run_fetch(
+		plan => [ { die => 1 }, { no_answer => 1 } ],
+		hop => [ FakeRes->new(content_type => 'application/octet-stream', body => 'sealed'), 'hub-sig', 'https://hub:45545', '' ],
+	);
+	is($got->{'route'}, 'relay:hub-sig', 'a relay carry is named as the route');
+	is_deeply($got->{'urls'},
+		[ "$tailnet/manager/sync_rows?table=appointments", "$lan/manager/sync_rows?table=appointments" ],
+		'every direct route was tried before the relay');
+	is(scalar @{ $got->{'hop_calls'} }, 1, 'one hop call was made');
+	is($got->{'hop_calls'}->[0]->{'req'}->{'path'}, '/manager/sync_rows?table=appointments',
+		'and it forwards the sync path');
+	is($got->{'remote'}->{'manager'}, $tailnet, 'the stored manager is left alone, not replaced by a relay url');
+	is_deeply($got->{'remembered'}, [], 'and no relay url is remembered as the peer manager');
+	is_deeply($got->{'notes'}, [ 'pulling via hub relay' ], 'the job note names the relay');
+	is($got->{'failure'}, '', 'no failure when the relay answers');
 }
 
 # ------------------------------------------- (c) first route wins, one attempt

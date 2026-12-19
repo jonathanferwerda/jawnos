@@ -1006,16 +1006,47 @@ sub peer_literal_addresses {
 	return \@out;
 }
 
+# The route-speed record: a signed speed probe runs at most once per this
+# window per peer, while the house is already pinging it. The ping itself does
+# not measure every time; it only starts a measurement when the record is old.
+our $PEER_ROUTE_MEASURE_MS = 600000;
+
+# The cached speed record for one peer: { at => ms, routes => { host:port => {
+# ok, latency_ms, throughput_bps, at } } }. Tests may pass their own state hash.
+sub _peer_route_measure_read {
+	my ($sig, $opts) = @_;
+	$opts ||= {};
+	return $opts->{'state'} if ref $opts->{'state'} eq 'HASH';
+	return {} unless defined $sig && length $sig;
+	my $state = eval { &cache_get({ app => 'House', context => 'peer_route_speed', subcontext => $sig }) };
+	return ref $state eq 'HASH' ? $state : {};
+}
+
+sub _peer_route_measure_write {
+	my ($sig, $state, $opts) = @_;
+	$opts ||= {};
+	if (ref $opts->{'state'} eq 'HASH') {
+		%{ $opts->{'state'} } = %{ $state };
+		return 1;
+	}
+	return 0 unless defined $sig && length $sig;
+	return eval { &cache_set({ app => 'House', context => 'peer_route_speed', subcontext => $sig, warranty => '+1d' }, $state) } ? 1 : 0;
+}
+
 # The route plan for one peer: every address a row can be dialled at, ordered
 # quickest first by the house's long-standing rule (the tailnet/VPN first, then
 # a LAN on this network, other literals, then names) and tagged with how it
 # travels (vpn, lan, private, public, tunnel or name) plus its manager URL.
-# Go, the remote relays and sync all read this list, so one machine's fallbacks
-# are the same wherever it is dialled from. peer_probe_candidates is the same
-# list with the probe fields.
+# A fresh measurement replaces that class order: routes that answered are sorted
+# by the estimated time to move 64 KiB (latency plus transfer time), failed
+# routes go last, and unmeasured routes keep the class order until the next
+# measurement pass. Go, the remote relays and sync all read this list, so one
+# machine's fallbacks are the same wherever it is dialled from.
+# peer_probe_candidates is the same list with the probe fields.
 sub peer_route_plan {
-	my ($rm, $port) = @_;
+	my ($rm, $port, $opts) = @_;
 	$rm ||= {};
+	$opts ||= {};
 	my $scheme = 'https';
 	($scheme) = ($rm->{'manager'} || '') =~ m{^(https?)://};
 	$scheme ||= 'https';
@@ -1068,7 +1099,116 @@ sub peer_route_plan {
 	&$add_name($rm->{'fqdn'}, 'fqdn');
 	my ($mhost) = &peer_manager_host($rm);
 	&$add_name($mhost, 'manager name');
+	unless ($opts->{'raw'}) {
+		my $sig = $rm->{'signatorial'} || '';
+		my $now_ms = (defined $opts->{'now_ms'} && $opts->{'now_ms'} =~ /^\d+$/) ? $opts->{'now_ms'} + 0 : &rightNow();
+		my $state = &_peer_route_measure_read($sig, $opts);
+		my $measured = ref $state->{'routes'} eq 'HASH' ? $state->{'routes'} : {};
+		my @ranked;
+		my $order = 0;
+		foreach my $entry (@out) {
+			my $key = ($entry->{'host'} // '') . ':' . ($entry->{'port'} // '');
+			my $m = $measured->{$key};
+			my ($rank, $score) = (1, 0);
+			if (ref $m eq 'HASH' && ($m->{'at'} // 0) > 0 && ($now_ms - ($m->{'at'} || 0)) <= $PEER_ROUTE_MEASURE_MS) {
+				if ($m->{'ok'}) {
+					$rank = 0;
+					my $lat = $m->{'latency_ms'};
+					my $bps = $m->{'throughput_bps'};
+					$score = (defined $lat && $lat =~ /^\d+(?:\.\d+)?$/ ? $lat + 0 : 1000);
+					$score += (65536 * 1000 / $bps) if defined $bps && $bps =~ /^\d+(?:\.\d+)?$/ && $bps > 0;
+					$entry->{'latency_ms'} = $lat + 0 if defined $lat && $lat =~ /^\d+(?:\.\d+)?$/;
+					$entry->{'throughput_bps'} = $bps + 0 if defined $bps && $bps =~ /^\d+(?:\.\d+)?$/;
+					$entry->{'score_ms'} = sprintf('%.1f', $score) + 0;
+				}
+				else { $rank = 2; }
+			}
+			push @ranked, { entry => $entry, rank => $rank, score => $score, order => $order++ };
+		}
+		@out = map { $_->{'entry'} } sort {
+			$a->{'rank'} <=> $b->{'rank'}
+				|| ($a->{'rank'} == 0 ? $a->{'score'} <=> $b->{'score'} : $a->{'order'} <=> $b->{'order'})
+				|| $a->{'order'} <=> $b->{'order'}
+		} @ranked;
+	}
 	return \@out;
+}
+
+# Measure every route to one peer when the cached record is older than the
+# window, or when a test forces it. The small request gives the round-trip
+# latency and warms the route; the 32 KiB request gives its throughput.
+# A test may pass measure => sub { my ($entry) = @_; ... } and state => {}.
+sub peer_route_measure {
+	my ($rm, $opts) = @_;
+	$opts ||= {};
+	return { ok => 0, error => 'no machine' } unless ref $rm eq 'HASH';
+	my $sig = $rm->{'signatorial'} || '';
+	return { ok => 0, error => 'no signatorial' } unless defined $sig && length $sig;
+	my $now_ms = (defined $opts->{'now_ms'} && $opts->{'now_ms'} =~ /^\d+$/) ? $opts->{'now_ms'} + 0 : &rightNow();
+	my $state = &_peer_route_measure_read($sig, $opts);
+	my $last = $state->{'at'} // 0;
+	if (!$opts->{'force'} && $last > 0 && ($now_ms - $last) < $PEER_ROUTE_MEASURE_MS) {
+		return { ok => 1, due => 0, at => $last + 0 };
+	}
+	my $plan = &peer_route_plan($rm, undef, { raw => 1 });
+	my $measure = ref $opts->{'measure'} eq 'CODE' ? $opts->{'measure'} : undef;
+	my %routes;
+	foreach my $entry ( @{$plan} ) {
+		next unless ref $entry eq 'HASH';
+		my $key = ($entry->{'host'} // '') . ':' . ($entry->{'port'} // '');
+		next unless length $key;
+		my $m = $measure ? $measure->($entry) : &_peer_route_measure_one($entry, $rm, $opts);
+		$m = {} unless ref $m eq 'HASH';
+		$m->{'at'} = $now_ms;
+		$routes{$key} = $m;
+	}
+	my $record = { at => $now_ms, routes => \%routes };
+	&_peer_route_measure_write($sig, $record, $opts);
+	return { ok => 1, due => 1, at => $now_ms, routes => \%routes };
+}
+
+# One route's latency and throughput over the signed peer speed route. The
+# peer's old builds have no such route: the measurement misses and the route
+# plan keeps its class order.
+sub _peer_route_measure_one {
+	my ($entry, $rm, $opts) = @_;
+	$opts ||= {};
+	my $base = $entry->{'url'} || '';
+	return { ok => 0, error => 'no url' } unless length $base;
+	my $sig = &signatorial_designer() || '';
+	return { ok => 0, error => 'no signatorial' } unless length $sig;
+	require Mojo::UserAgent;
+	my $ua = Mojo::UserAgent->new;
+	$ua = $ua->max_response_size(0);
+	$ua->insecure(1);
+	$ua->connect_timeout(1.5)->inactivity_timeout(2)->request_timeout(4);
+	$ua->on(start => sub { my ($ua, $tx) = @_; &subs::peer_sign_request($tx->req); });
+	my $speed = sub {
+		my ($size) = @_;
+		my $url = $base . '/manager/peer_speed?signatorial=' . &url_escape($sig) . '&size=' . $size;
+		my $t0 = Time::HiRes::time();
+		my $tx = eval { $ua->get($url => { 'Accept-Encoding' => 'identity' }) };
+		my $res = eval { $tx ? $tx->result : undef };
+		my $t1 = Time::HiRes::time();
+		return (0, 0, 0) unless $res && eval { $res->is_success };
+		my $body = eval { $res->body } // '';
+		return (0, 0, 0) unless length $body >= $size;
+		return (1, ($t1 - $t0) * 1000, length $body);
+	};
+	my ($ok1, $lat_ms, $n1) = $speed->(16);
+	return { ok => 0, error => 'no answer' } unless $ok1;
+	my ($ok2, $total_ms, $bytes) = $speed->(32768);
+	my $bps = 0;
+	if ($ok2 && $total_ms > 0 && $bytes > 0) {
+		my $transfer_ms = $total_ms - $lat_ms;
+		$transfer_ms = 1 if $transfer_ms < 1;
+		$bps = $bytes / ($transfer_ms / 1000);
+	}
+	return {
+		ok => 1,
+		latency_ms => sprintf('%.1f', $lat_ms) + 0,
+		throughput_bps => ($bps > 0 ? int($bps) : undef),
+	};
 }
 
 # The literal addresses first, then the names (the peer's fqdn and any name in

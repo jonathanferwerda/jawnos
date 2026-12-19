@@ -591,4 +591,121 @@ sub action_48331 {
 	$c->render('text' => 'ok');
 }
 
+# GET /manager/peer_speed
+# A fixed-size padded reply for the route-speed measurement. A signed peer
+# asks for a tiny block to time the round trip or a 32 KiB block to measure
+# throughput; the size is capped so this cannot be used to drain a link.
+sub action_48417 {
+	my $c = shift;
+	unless (&health_allowed($c)) { $c->rendered(403); return; }
+	my $size = $c->param('size') // 32768;
+	$size = 32768 unless defined $size && $size =~ /^\d+$/;
+	$size = 16 if $size < 16;
+	$size = 65536 if $size > 65536;
+	$c->res->headers->header('Cache-Control' => 'no-store');
+	$c->render(data => ('J' x $size), content_type => 'application/octet-stream');
+}
+
+# POST /manager/relay/hop
+# A trusted signed peer asks this machine to fetch one /manager path from
+# another roster machine when the caller has no direct route to it. The target
+# must be a roster row, the caller is verified here, and the relayed request is
+# signed as this relay (so the target sees the relay, not an unproved name).
+# The target's status, content type and bytes are passed back with X-Jawn-Hop
+# so the caller's route walker treats it like a direct answer.
+sub action_48418 {
+	my $c = shift;
+	my $signatorial = $c->param('signatorial') || '';
+	my $rm = ($signatorial && &subs::db_select('remote_machines', undef, { signatorial => $signatorial })->hashes->[0]);
+	unless ($rm && $rm->{'pubkey'} && &subs::peer_verify($c, $rm) && &subs::peer_allows($c, $rm, 'trusted')) {
+		$c->res->headers->header('X-Jawn-Hop-Error' => 'not allowed');
+		return $c->render(json => { ok => 0, error => 'not allowed' }, status => 403);
+	}
+	my $req = $c->req->json;
+	$req = {} unless ref $req eq 'HASH';
+	my $target_sig = $req->{'target'} // '';
+	my $method = uc($req->{'method'} // 'GET');
+	my $path = $req->{'path'} // '';
+	my $params = ref $req->{'params'} eq 'HASH' ? $req->{'params'} : {};
+	my $timeout = $req->{'timeout'};
+	$timeout = 30 unless defined $timeout && $timeout =~ /^\d+$/ && $timeout > 0;
+	$timeout = 300 if $timeout > 300;
+	my $raw_body;
+	if (defined $req->{'raw_body_b64'} && length $req->{'raw_body_b64'}) {
+		$raw_body = eval { decode_base64($req->{'raw_body_b64'}) };
+		unless (defined $raw_body && length $raw_body <= 1024 * 1024) {
+			$c->res->headers->header('X-Jawn-Hop-Error' => 'request too large');
+			return $c->render(json => { ok => 0, error => 'request too large' }, status => 400);
+		}
+	}
+	unless ($target_sig =~ /^[0-9a-f]{16,64}$/i
+		&& $method =~ /^(?:GET|POST)$/
+		&& length $path <= 2000
+		&& $path =~ m{^/manager/[A-Za-z0-9_./?=&%~+\x40:-]*$}
+		&& $path !~ m{^/manager/relay/hop(?:/|\?|$)}i) {
+		$c->res->headers->header('X-Jawn-Hop-Error' => 'bad request');
+		return $c->render(json => { ok => 0, error => 'bad request' }, status => 400);
+	}
+	my $self_sig = &subs::signatorial_designer() || '';
+	my $target = &subs::db_select('remote_machines', undef, { signatorial => $target_sig })->hashes->[0];
+	unless ($target && ($target->{'signatorial'} || '') ne $self_sig && ($target->{'signatorial'} || '') ne $signatorial) {
+		$c->res->headers->header('X-Jawn-Hop-Error' => 'no target');
+		return $c->render(json => { ok => 0, error => 'no target' }, status => 404);
+	}
+	# The forwarded request is signed by this relay, so any caller name the
+	# target verifies must name this relay rather than the original sender.
+	my $rewrite_sig = sub {
+		my ($value) = @_;
+		return $value unless defined $value && length $value;
+		$value =~ s/([?&](?:signatorial|source_signatorial)=)[^&]*/$1 . $self_sig/e;
+		return $value;
+	};
+	my $fwd_path = $rewrite_sig->($path);
+	my %form = %{$params};
+	foreach my $k (qw(signatorial source_signatorial)) {
+		$form{$k} = $self_sig if exists $form{$k};
+	}
+	if ($method eq 'GET' && keys %form) {
+		my $qs = Mojo::Parameters->new(%form)->to_string;
+		$fwd_path .= ($fwd_path =~ /\?/ ? '&' : '?') . $qs;
+	}
+	my @routes = eval { &subs::remote_relay_routes($target) } || ();
+	my $failure = 'no route';
+	unless (scalar @routes) {
+		$c->res->headers->header('X-Jawn-Hop-Error' => $failure);
+		return $c->render(json => { ok => 0, error => $failure }, status => 502);
+	}
+	my $ua = Mojo::UserAgent->new;
+	$ua = $ua->max_response_size(0);
+	$ua->insecure(1);
+	$ua->on(start => sub { my ($ua, $tx) = @_; &subs::peer_sign_request($tx->req); });
+	$ua->connect_timeout(3)->inactivity_timeout(10)->request_timeout($timeout);
+	foreach my $base ( @routes ) {
+		next unless defined $base && length $base;
+		my $url = $base . $fwd_path;
+		my $tx;
+		if ($method eq 'POST') {
+			if (defined $raw_body) {
+				$tx = eval { $ua->post($url => { 'Content-Type' => ($req->{'content_type'} || 'application/octet-stream') } => $raw_body) };
+			}
+			else {
+				$tx = eval { $ua->post($url => form => \%form) };
+			}
+		}
+		else {
+			$tx = eval { $ua->get($url) };
+		}
+		my $res = eval { $tx ? $tx->result : undef };
+		if (!$res) { $failure = $@ ? ('transport: ' . ($@ =~ s/\s+/ /gr)) : 'no answer'; next; }
+		my $body = eval { $res->body } // '';
+		if (length($body) > 16 * 1024 * 1024) { $failure = 'reply too large'; next; }
+		my $type = $res->headers->content_type || 'application/octet-stream';
+		$c->res->headers->header('X-Jawn-Hop' => $self_sig);
+		$c->res->code($res->code || 200);
+		return $c->render(data => $body, content_type => $type);
+	}
+	$c->res->headers->header('X-Jawn-Hop-Error' => $failure);
+	return $c->render(json => { ok => 0, error => $failure }, status => 502);
+}
+
 1;

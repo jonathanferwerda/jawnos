@@ -1173,7 +1173,7 @@ sub sync_peer_fetch {
 	@routes = ($remote->{'manager'}) unless grep { defined $_ && length $_ } @routes;
 	my $inactivity = defined $opts->{'inactivity'} ? $opts->{'inactivity'} : 10;
 	my $request = defined $opts->{'request'} ? $opts->{'request'} : 180;
-	my ($failure, $attempt, $response, $answered) = ('no route', 0, undef, '');
+	my ($failure, $attempt, $response, $answered, $answered_relay) = ('no route', 0, undef, '', '');
 	foreach my $route (@routes) {
 		next unless defined $route && length $route;
 		$attempt++;
@@ -1208,6 +1208,21 @@ sub sync_peer_fetch {
 		last;
 	}
 	unless (length $answered) {
+		# No direct route answered. Another house machine that can still reach
+		# the target may carry the same request: the relay signs its hop to the
+		# target, and the target's raw answer comes back here unchanged.
+		my ($hres, $hsig, $hbase, $hfail) = eval {
+			&subs::peer_hop_call($remote, { method => 'GET', path => $path, timeout => $request }, { inactivity => $inactivity, request => $request })
+		};
+		if (defined $hres) {
+			$response = $hres;
+			$answered_relay = defined $hsig ? $hsig : '';
+		}
+		elsif (defined $hfail && length $hfail && $failure eq 'no route') {
+			$failure = $hfail;
+		}
+	}
+	unless (length $answered || length $answered_relay) {
 		$failure .= ' (all ' . $attempt . ' routes)' if $attempt > 1;
 		return (undef, '', $failure);
 	}
@@ -1218,19 +1233,29 @@ sub sync_peer_fetch {
 	# route the rows actually came over - even when the manager was swapped to a
 	# working address before the first batch - so the panel never says "pulling
 	# via" a dead tailnet while the LAN answers.
-	if ($answered ne ($remote->{'manager'} || '')) {
+	if (length $answered && $answered ne ($remote->{'manager'} || '')) {
 		eval { &subs::peer_manager_remember($remote, $answered) };
 		$remote->{'manager'} = $answered;
 	}
 	if ($remote->{'sync_job'}) {
-		my ($host) = $answered =~ m{^https?://([^/:]+)};
-		$host = $answered unless defined $host && length $host;
-		if ($host ne ($remote->{'sync_note_host'} // '')) {
-			$remote->{'sync_note_host'} = $host;
-			eval { &subs::sync_job_update($remote->{'sync_job'}, { note => 'pulling via ' . $host }) };
+		my $host;
+		my $via_relay = length $answered_relay ? 1 : 0;
+		if ($via_relay) {
+			my $relay_row = eval { &subs::remote_machine_lister({ signatorial => $answered_relay, self => 'no', limit => 1 }) };
+			$host = ref $relay_row eq 'HASH' ? ($relay_row->{'hostname'} || $relay_row->{'ip'} || '') : '';
+			$host = $answered_relay unless defined $host && length $host;
+		}
+		else {
+			($host) = $answered =~ m{^https?://([^/:]+)};
+			$host = $answered unless defined $host && length $host;
+		}
+		my $note_host = $host . ($via_relay ? ' relay' : '');
+		if ($note_host ne ($remote->{'sync_note_host'} // '')) {
+			$remote->{'sync_note_host'} = $note_host;
+			eval { &subs::sync_job_update($remote->{'sync_job'}, { note => 'pulling via ' . $note_host }) };
 		}
 	}
-	return ($response, $answered, '');
+	return ($response, (length $answered ? $answered : ('relay:' . $answered_relay)), '');
 }
 
 # One encrypted batch of a table's rows: the wire unit of the v3 sync rail. The

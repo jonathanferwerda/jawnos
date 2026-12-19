@@ -326,6 +326,20 @@ sub remote_relay_request($c, $extra_params = {}) {
 						}
 					}
 					eval { $rm->{'ua'}->connect_timeout($connect) } if defined $connect;
+					unless (length $answered) {
+						# No direct route answered; ask another house machine that can
+						# still reach the target to carry this one request.
+						my ($hres, $hsig, $hbase, $hfail) = eval {
+							&subs::peer_hop_call($rm, {
+								method => (($extra_params->{'type'} || '') eq 'post') ? 'POST' : 'GET',
+								path => $extra_params->{'url'} || $path,
+								params => $params,
+								timeout => 30,
+							})
+						};
+						if (defined $hres) { $answered = 'relay:' . ($hsig // ''); }
+						elsif (defined $hfail && length $hfail && $failure eq 'no route') { $failure = $hfail; }
+					}
 					# A change made for another machine that reaches no route is a
 					# silent loss: the schedule never lands there and nothing says
 					# why. Name the peer and the path, never the params.
@@ -350,7 +364,7 @@ sub remote_relay_request($c, $extra_params = {}) {
 					}
 					if (length $answered) {
 						&peer_retry_ok($rsig) if length $rsig;
-						if ($answered ne ($rm->{'manager'} || '')) {
+						if ($answered =~ m{^https?://} && $answered ne ($rm->{'manager'} || '')) {
 							eval { &subs::peer_manager_remember($rm, $answered) };
 						}
 					}
@@ -460,9 +474,28 @@ sub remote_relay_request($c, $extra_params = {}) {
 						last;
 					}
 					eval { $rm->{'ua'}->connect_timeout($connect) } if defined $connect;
+					unless (length $answered) {
+						my ($hres, $hsig, $hbase, $hfail) = eval {
+							&subs::peer_hop_call($rm, {
+								method => 'POST',
+								path => $path,
+								params => $extra_params,
+								timeout => 30,
+							})
+						};
+						if (defined $hres) {
+							my $this_refused = &relay_refused($hres);
+							if (length $this_refused) { $refused = $this_refused; }
+							else {
+								$answered = 'relay:' . ($hsig // '');
+								$body = eval { $hres->body } // '';
+							}
+						}
+						elsif (defined $hfail && length $hfail && $failure eq 'no route') { $failure = $hfail; }
+					}
 					if (length $answered) {
 						eval { &subs::peer_manager_remember($rm, $answered) }
-							if $answered ne ($rm->{'manager'} || '');
+							if $answered =~ m{^https?://} && $answered ne ($rm->{'manager'} || '');
 					}
 					else {
 						# A change that reaches no route is a silent loss: name the
@@ -544,18 +577,38 @@ sub remote_relay_request($c, $extra_params = {}) {
 					}
 					# Told apart from an empty file: rock_and_roll uses this to stop
 					# asking the same dead peer for every other picture on screen.
-					unless ($res) { $c->stash('remote_relay_error' => 1); $priority_enqueue->($rm); return undef; }
-					if ($res->error) { $c->stash('remote_relay_error' => 1); $priority_enqueue->($rm); }
+					my $response = $res ? eval { $res->result } : undef;
+					my $body = $response ? eval { $response->body } : undef;
+					my $refused = $response ? (&relay_refused($response) || '') : '';
+					if ($path ne '/file_open' && $path ne '/play'
+						&& (!$res || $res->error || !$response || !eval { $response->is_success } || length $refused)) {
+						my ($hres, $hsig, $hbase, $hfail) = eval {
+							&subs::peer_hop_call($rm, {
+								method => 'GET',
+								path => $path . (length $params ? '?' . $params : ''),
+								timeout => 30,
+							})
+						};
+						if (defined $hres) {
+							$response = $hres;
+							$body = eval { $hres->body } // '';
+							$refused = &relay_refused($hres) || '';
+							$res = undef;
+						}
+					}
+					unless ($res || $response) {
+						$c->stash('remote_relay_error' => 1);
+						$priority_enqueue->($rm);
+						return undef;
+					}
+					if ($res && $res->error) { $c->stash('remote_relay_error' => 1); $priority_enqueue->($rm); }
 
 					if ($path eq '/file_open' || $path eq '/play') {
-						my $asset = $res->res ? $res->res->content->asset : undef;
+						my $asset = $res && $res->res ? $res->res->content->asset : undef;
 						my $data = $asset ? $asset->slurp : undef;
 						return $data if $remote_uuid && defined $data;
 					}
 					else {
-						my $body = eval { $res->result->body };
-						my $response = eval { $res->result };
-						my $refused = &relay_refused($response);
 						if (length $refused) {
 							my $peer = $rm->{'hostname'} || '';
 							$peer = substr($rm->{'signatorial'} || '', 0, 8) unless length $peer;
@@ -985,6 +1038,114 @@ sub remote_relay_routes {
 		push @routes, $listener unless $seen{$listener}++;
 	}
 	return @routes;
+}
+
+# Other house machines that may relay a request to one target when this machine
+# has no direct route: active peers first, the hub/server ahead of the rest, and
+# the target and caller excluded. A relay that is itself unreachable is skipped
+# by the caller as its route walk fails.
+sub peer_hop_relays {
+	my ($target_rm) = @_;
+	$target_rm ||= {};
+	my $target_sig = $target_rm->{'signatorial'} || '';
+	my $me = &subs::signatorial_designer() || '';
+	return () unless defined $target_sig && length $target_sig;
+	my $rows = eval { &subs::remote_machine_lister({ self => 'no' }) } || [];
+	my $hub = eval { &subs::setting_grabber({ app => '__president', setting => 'sync_hub' }) } || '';
+	my (@relays, %seen);
+	foreach my $row ( @{$rows} ) {
+		next unless ref $row eq 'HASH';
+		my $sig = $row->{'signatorial'} || '';
+		next unless length $sig && $sig ne $target_sig && $sig ne $me;
+		next if ($row->{'mirror'} || '') eq 'yes';
+		next if $seen{$sig}++;
+		push @relays, $row;
+	}
+	@relays = sort {
+		my $ah = (($a->{'signatorial'} || '') eq $hub || ($a->{'device'} || '') eq 'server') ? 0 : 1;
+		my $bh = (($b->{'signatorial'} || '') eq $hub || ($b->{'device'} || '') eq 'server') ? 0 : 1;
+		$ah <=> $bh
+			|| (($b->{'connection'} || '') eq 'active' ? 1 : 0) <=> (($a->{'connection'} || '') eq 'active' ? 1 : 0)
+			|| lc($a->{'hostname'} || '') cmp lc($b->{'hostname'} || '')
+	} @relays;
+	splice @relays, 4 if scalar @relays > 4;
+	return @relays;
+}
+
+# Ask another house machine to perform one /manager request for a target that
+# has no direct route from here. The relay is signed as this machine to the
+# relay, and the relay signs the forwarded request to the target; the target's
+# raw response comes back so callers treat it like a direct answer. Returns
+# ($response, $relay_signatorial, $relay_base, $failure); $opts->{send} is a
+# test seam taking ($url, $payload, $relay_row, $base) and returning a response.
+sub peer_hop_call {
+	my ($target_rm, $request, $opts) = @_;
+	$target_rm ||= {};
+	$request ||= {};
+	$opts ||= {};
+	my $target_sig = $target_rm->{'signatorial'} || '';
+	my $me = &subs::signatorial_designer() || '';
+	return (undef, '', '', 'no target') unless defined $target_sig && length $target_sig && length $me;
+	my $method = uc($request->{'method'} || 'GET');
+	my $path = $request->{'path'} || '';
+	my $params = ref $request->{'params'} eq 'HASH' ? $request->{'params'} : {};
+	my $timeout = $opts->{'request'} || $request->{'timeout'} || 30;
+	$timeout = 30 unless defined $timeout && $timeout =~ /^\d+$/ && $timeout > 0;
+	my $inactivity = $opts->{'inactivity'} || 10;
+	my $send = ref $opts->{'send'} eq 'CODE' ? $opts->{'send'} : undef;
+	my $ua;
+	unless ($send) {
+		require Mojo::UserAgent;
+		$ua = Mojo::UserAgent->new;
+		$ua = $ua->max_response_size(0);
+		$ua->insecure(1);
+		$ua->on(start => sub { my ($ua, $tx) = @_; &subs::peer_sign_request($tx->req); });
+	}
+	my $failure = 'no relay';
+	foreach my $relay ( &peer_hop_relays($target_rm) ) {
+		my $rsig = $relay->{'signatorial'} || '';
+		next unless length $rsig;
+		my $payload = {
+			target => $target_sig,
+			method => $method,
+			path => $path,
+			params => $params,
+			timeout => ($timeout > 300 ? 300 : int($timeout)),
+		};
+		if (defined $request->{'raw_body'}) {
+			$payload->{'raw_body_b64'} = b64_encode($request->{'raw_body'});
+			$payload->{'content_type'} = $request->{'content_type'} || 'application/octet-stream';
+		}
+		my @relay_routes = eval { &remote_relay_routes($relay) } || ();
+		foreach my $base ( @relay_routes ) {
+			next unless defined $base && length $base;
+			my $url = $base . '/manager/relay/hop?signatorial=' . url_escape($me);
+			my $res;
+			if ($send) {
+				$res = eval { $send->($url, $payload, $relay, $base) };
+			}
+			else {
+				my $tx = eval {
+					$ua->connect_timeout(2)->inactivity_timeout($inactivity)->request_timeout($timeout)
+						->post($url => { 'Content-Type' => 'application/json' } => encode_json($payload));
+				};
+				$res = eval { $tx ? $tx->result : undef };
+			}
+			if (!$res) { $failure = $@ ? ('transport: ' . ($@ =~ s/\s+/ /gr)) : 'no answer'; next; }
+			my $hop_err = eval { $res->headers->header('X-Jawn-Hop-Error') } || '';
+			if (length $hop_err) { $failure = $hop_err; next; }
+			my $hop_ok = eval { $res->headers->header('X-Jawn-Hop') } || '';
+			if (!length $hop_ok) { $failure = 'not a relay reply'; next; }
+			my $success = eval { $res->is_success } ? 1 : 0;
+			my $refused = $success ? (&relay_refused($res) || '') : '';
+			if (!$success || length $refused) {
+				$failure = length $refused ? $refused : 'HTTP ' . (eval { $res->code } || '?');
+				next;
+			}
+			return ($res, $rsig, $base, '');
+		}
+	}
+	return (undef, '', '', $failure);
 }
 
 sub remote_useragent_maker($data) {

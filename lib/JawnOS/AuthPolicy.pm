@@ -158,6 +158,7 @@ our @TABLE = (
 		'/manager/vault_share', '/manager/controller_admit', '/manager/controller_readmit',
 		'/manager/tailnet_key', '/manager/key_push', '/manager/legacy_reseal',
 		'/manager/legacy_keys', '/manager/operator_door', '/manager/remote_auth_test',
+		'/manager/peer_speed', '/manager/relay/hop',
 		'/manager/health/page'),
 	_rows('the QA cards that read a linked machine', { session => 1 },
 		'/manager/configure/qa_device_ready', '/manager/configure/qa_schedule',

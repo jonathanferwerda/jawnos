@@ -14,6 +14,8 @@ sub routes {
 	[46274, 'get', '/manager/sync_history', 'action_46274'],
 	[47847, 'get', '/manager/remote_refresh', 'action_47847'],
 	[48331, 'get', '/manager/ws_close', 'action_48331'],
+	[48417, 'get', '/manager/peer_speed', 'action_48417'],
+	[48418, 'post', '/manager/relay/hop', 'action_48418'],
 	);
 }
 

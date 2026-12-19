@@ -631,6 +631,10 @@ sub remote_machine_online($data) {
 		# address is exactly what may have failed here; the flag keeps the
 		# address that answered.
 		$rm->{'manager_verified'} = 1;
+		# Measure this peer's routes at most once per ten minutes while the
+		# house is already pinging it, so the next route plan follows latency
+		# and throughput rather than only the transport class.
+		eval { &subs::peer_route_measure($rm) };
 		return 1;
 	}
 	if (($rm->{'tunnel'} || '') eq 'yes') {
