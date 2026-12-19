@@ -193,16 +193,18 @@ microphone. The manager is the referee (`lib/JawnOS/Domain/VoiceClaim.pm`,
 `POST /manager/sound/wake/claim` and the board route
 `POST /watch/voice/claim`):
 
-- Each listener asks for a lease at wake onset, before its chime and capture.
-  The manager holds a short claim window (220 ms by default) so a slower link
+- The watch and deck ask for a lease at wake onset, before their chime and capture;
+  the desktop starts its capture and listening ring at once, with the claim behind
+  it. The manager holds a short claim window (220 ms by default) so a slower link
   still arrives, then ranks the claims: explicit action, focused page/companion,
   acoustic closeness (wake confidence plus mic SNR above the learned room floor),
   capability (desktop > deck/phone > watch), earliest onset, then device id.
 - The winner gets `decision: go`; the others get `decision: yield` and stay
-  armed without a chime, ring, record or upload. A lease lives 30 s and renews
-  with the holder's own claims, so a follow-up turn stays on the same device.
-  An explicit claim (the phone's tap to listen) takes the room from a passive
-  wake.
+  armed without a chime, ring, record or upload. The desktop drops its optimistic
+  capture, puts the volume back and clears the listening ring on a yield. A lease
+  lives 30 s and renews with the holder's own claims, so a follow-up turn stays on
+  the same device. An explicit claim (the phone's tap to listen) takes the room
+  from a passive wake.
 - The claim state is a locked JSON file under the machine's state dir; when the
   house has a `sync_hub`, a machine forwards the claim to the hub over the
   signed peer rail so one arbiter sees every manager. If the hub is unreachable
@@ -216,8 +218,10 @@ microphone. The manager is the referee (`lib/JawnOS/Domain/VoiceClaim.pm`,
   Android companion (`JawnCompanionOverlay` + `JawnChime`) claims when its
   double-tap listen starts and releases on stop.
 - Listening chimes match the watch and deck: A5 (880 Hz, 95 ms) then E6
-  (1319 Hz, 65 ms) for the wake, the pair reversed for unlistening. The desktop,
-  the phone and the web page's clip listener play them; the boards already did.
+  (1319 Hz, 65 ms) for the wake, the pair reversed for unlistening. The boards
+  and the phone play them; the desktop and the web page's clip listener
+  deliberately do not, because the tone plays through speakers into the open
+  microphone, masking the command and tripping the page's speech detector.
 
 ## Next steps
 

@@ -191,18 +191,17 @@ like($controller, qr{voice_claim_request}, 'the action calls the arbiter');
 my $watch = do { open my $fh, '<', "$root/perl/watch.pl" or die $!; local $/; <$fh> };
 like($watch, qr{post '/watch/voice/claim'}, 'the board claim route is registered');
 my $page = do { open my $fh, '<', "$root/public/js/manager/help/01_music_speech.js" or die $!; local $/; <$fh> };
-like($page, qr{function jawnClipChime}, 'the page has the listening/unlistening chime');
+unlike($page, qr{jawnClipChime}, 'the page clip listener has no listening chime');
 like($page, qr{function jawnClipClaim}, 'the page claims the room on a deliberate listen');
 like($page, qr{/manager/sound/wake/claim}, 'the page posts the claim route');
-like($page, qr{jawnClipChime\(true\)}, 'a started clip plays the wake chime');
-like($page, qr{jawnClipChime\(false\)}, 'an ended clip plays the done chime');
 
-# ---- the desktop listener claims and chimes --------------------------------
+# ---- the desktop listener claims without a chime ----------------------------
 my $desk = do { open my $fh, '<', "$root/desktop/jawnos_desktop/voice.py" or die $!; local $/; <$fh> };
-like($desk, qr{def chime_pcm}, 'the desktop synthesizes the same two-tone chime');
+unlike($desk, qr{chime_pcm|_chime\(}, 'the desktop has no listening chime');
 like($desk, qr{/manager/sound/wake/claim}, 'the desktop posts the claim route');
 like($desk, qr{def _claim_wake}, 'the desktop has the wake claim');
 like($desk, qr{decision == "yield"}, 'the desktop drops a yielded capture');
+like($desk, qr{def _announce_capture}, 'the desktop announces the listening ring at wake');
 my $deck = do { open my $fh, '<', "$root/jt/jt_14_voice_notes_clips.ino" or die $!; local $/; <$fh> };
 like($deck, qr{static int deck_voice_claim}, 'the deck asks the arbiter before its chime');
 like($deck, qr{/watch/voice/claim}, 'the deck posts the board claim route');

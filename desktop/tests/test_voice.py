@@ -182,7 +182,6 @@ class EndpointTests(unittest.TestCase):
         os.environ["XDG_CONFIG_HOME"] = os.path.join(self.tmp.name, "config")
         self.daemon = voice.Daemon()
         self.daemon.settings = dict(voice.DEFAULTS)
-        self.daemon.settings["chime"] = False
 
         class ClaimClient:
             def post_form(self, path, data=None, timeout=None):
@@ -375,7 +374,6 @@ class ClaimTests(unittest.TestCase):
         os.environ["XDG_CONFIG_HOME"] = os.path.join(self.tmp.name, "config")
         self.daemon = voice.Daemon()
         self.daemon.settings = dict(voice.DEFAULTS)
-        self.daemon.settings["chime"] = False
         self.daemon.settings["notify"] = 0
 
     def tearDown(self):
@@ -386,17 +384,6 @@ class ClaimTests(unittest.TestCase):
             else:
                 os.environ[key] = value
         self.tmp.cleanup()
-
-    def test_chime_pcm_matches_the_watch_pair(self):
-        wake = voice.chime_pcm("wake")
-        done = voice.chime_pcm("done")
-        wake_ms = voice.CHIME_LOW_MS + voice.CHIME_GAP_MS + voice.CHIME_HIGH_MS
-        done_ms = voice.CHIME_HIGH_MS + voice.CHIME_GAP_MS + voice.CHIME_LOW_MS
-        self.assertEqual(len(wake), int(voice.RATE * wake_ms / 1000) * 2)
-        self.assertEqual(len(done), int(voice.RATE * done_ms / 1000) * 2)
-        samples = struct.unpack("<%dh" % (len(wake) // 2), wake)
-        self.assertGreater(max(samples), 1000)
-        self.assertLess(max(samples), 8000)
 
     def test_device_id_names_the_desktop(self):
         self.assertTrue(voice.desktop_device_id().startswith("desktop-"))
@@ -438,28 +425,43 @@ class ClaimTests(unittest.TestCase):
         self.assertEqual(answer.get("holder"), "deck-1")
         self.assertEqual(gen, 7)
 
-    def test_a_yielded_claim_drops_the_capture_silently(self):
+    def test_a_wake_announces_before_the_claim_resolves(self):
+        with mock.patch.object(self.daemon, "_claim_wake"), \
+                mock.patch.object(self.daemon, "_duck") as duck, \
+                mock.patch.object(self.daemon, "_notice") as notice, \
+                mock.patch.object(self.daemon, "_publish") as publish:
+            self.daemon._start_wake_capture(200)
+            duck.assert_called_once()
+            notice.assert_called_once_with("wake", "Listening…", persistent=True)
+            publish.assert_called_once()
+            self.assertEqual(self.daemon.claim_state, "pending")
+            self.assertIsNotNone(self.daemon.capture)
+
+    def test_a_yielded_claim_drops_the_capture_and_clears_the_ring(self):
         self.daemon._start_capture_buffer("wake")
         self.daemon.claim_state = "pending"
         self.daemon.claim_gen = 1
-        with mock.patch.object(self.daemon, "_duck") as duck, \
-                mock.patch.object(self.daemon, "_chime") as chime:
+        with mock.patch.object(self.daemon, "_unduck") as unduck, \
+                mock.patch.object(self.daemon, "_notice") as notice, \
+                mock.patch.object(self.daemon, "_publish") as publish:
             self.daemon._apply_claim("yield", {"holder": "deck-1"}, 1)
             self.assertIsNone(self.daemon.capture)
-            duck.assert_not_called()
-            chime.assert_not_called()
+            unduck.assert_called_once()
+            notice.assert_called_once()
+            publish.assert_called_once()
             self.assertEqual(self.daemon.claim_state, "yielded")
 
-    def test_a_granted_claim_announces_and_chimes(self):
+    def test_a_granted_claim_keeps_the_announced_capture(self):
         self.daemon._start_capture_buffer("wake")
         self.daemon.claim_state = "pending"
         self.daemon.claim_gen = 1
         with mock.patch.object(self.daemon, "_duck") as duck, \
-                mock.patch.object(self.daemon, "_chime") as chime, \
-                mock.patch.object(self.daemon, "_notice"):
+                mock.patch.object(self.daemon, "_notice") as notice, \
+                mock.patch.object(self.daemon, "_publish") as publish:
             self.daemon._apply_claim("go", {}, 1)
-            duck.assert_called_once()
-            chime.assert_called_once_with("wake")
+            duck.assert_not_called()
+            notice.assert_not_called()
+            publish.assert_not_called()
             self.assertEqual(self.daemon.claim_state, "granted")
             self.assertIsNotNone(self.daemon.capture)
 
@@ -475,7 +477,6 @@ class ClaimTests(unittest.TestCase):
             self.assertTrue(self.daemon.claim_wait_finish)
             turn.assert_not_called()
             with mock.patch.object(self.daemon, "_duck"), \
-                    mock.patch.object(self.daemon, "_chime"), \
                     mock.patch.object(self.daemon, "_notice"):
                 self.daemon._apply_claim("go", {}, 1)
             for _ in range(50):

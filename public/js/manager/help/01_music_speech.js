@@ -177,36 +177,6 @@ function jawnClipCleanup() {
 	if (jawn_clip.audioctx) { try { jawn_clip.audioctx.close(); } catch (e) {} jawn_clip.audioctx = null; }
 }
 
-// The watch's two-tone listening/unlistening chime, in the same frequencies as
-// the deck and the desktop daemon (A5 = 880 Hz, E6 = 1319 Hz; low/high for the
-// wake, the pair reversed for done).
-function jawnClipChime(wake) {
-	var Ctx = window.AudioContext || window.webkitAudioContext;
-	if (!Ctx) { return; }
-	try {
-		var ctx = new Ctx();
-		var seq = wake ? [[880, 0.095], [1319, 0.065]] : [[1319, 0.065], [880, 0.095]];
-		var at = ctx.currentTime;
-		for (var i = 0; i < seq.length; i++) {
-			var osc = ctx.createOscillator();
-			var gain = ctx.createGain();
-			osc.type = 'sine';
-			osc.frequency.value = seq[i][0];
-			var dur = seq[i][1];
-			gain.gain.setValueAtTime(0.21, at);
-			gain.gain.setValueAtTime(0.21, at + Math.max(0, dur - 0.01));
-			gain.gain.linearRampToValueAtTime(0, at + dur);
-			osc.connect(gain);
-			gain.connect(ctx.destination);
-			osc.start(at);
-			osc.stop(at + dur);
-			at += dur + 0.012;
-		}
-		setTimeout(function () { try { ctx.close(); } catch (e) {} }, 800);
-	}
-	catch (e) {}
-}
-
 // The page's microphone claims the room on a deliberate tap (Explicit) so a
 // wake listener elsewhere yields; the id is per browser, kept in localStorage.
 function jawnClipClaimDevice() {
@@ -438,7 +408,6 @@ function jawnClipListen(opts) {
 		rec.onstop = function () {
 			jawn_clip.listening = false;
 			jawn_clip.owner = null;
-			jawnClipChime(false);
 			jawnClipClaim(false);
 			var blob = new Blob(jawn_clip.chunks, { type: rec.mimeType || 'audio/webm' });
 			var from = 'media';
@@ -590,7 +559,6 @@ function jawnClipListen(opts) {
 				return;
 			}
 		}
-		jawnClipChime(true);
 		jawnClipClaim(true);
 	}).catch(function () {
 		jawn_clip.listening = false;
