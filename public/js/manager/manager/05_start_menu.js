@@ -106,7 +106,34 @@ function fuck_you() {
 	fucks = Date.now();
 	var bt = $('#browser_toggle');
 	$('#search').val('');
-	$.each(['#left_view','.wind', '.cord', '.manager_search_result'],function(i,v) {
+	// Close each window through its own close path so its app lets go (Music's
+	// player and Android keepalive, Terminal's views, the server's window_closer
+	// and media lock), then finish a farewell at once. A bare `.wind` remove left
+	// those running with no window on the page: the house roster still reported
+	// the window and the phone stayed hot. A window with no close button falls
+	// through to the shared teardown.
+	var winds = $('.wind').toArray();
+	$.each(winds, function(i, el) {
+		var win = $(el);
+		var button = win.find('.close_button').last();
+		if (button.length) { button.trigger('click'); }
+		if (el.jawnosCloseEnd) { el.jawnosCloseEnd(); }
+		if (document.documentElement.contains(el)) {
+			var ts = win.attr('timestamp');
+			if (ts && typeof windowCloseTearDown == 'function') { windowCloseTearDown(ts, win); }
+			else { win.remove(); }
+		}
+	});
+	// A player can outlive a window removed without its teardown (an older
+	// clear, a torn-out node); once no window is left let every app registry
+	// hook clean its ghosts too, so a detached Music player stops and releases
+	// its keepalive.
+	if (typeof jawnosAppTeardown == 'object' && jawnosAppTeardown) {
+		$.each(jawnosAppTeardown, function(app, fn) {
+			try { if (typeof fn == 'function') { fn(); } } catch (e) { }
+		});
+	}
+	$.each(['#left_view', '.cord', '.manager_search_result'],function(i,v) {
 		$(v).remove();
 	});
 	$.each(['#configure_balloon','#mail_sidebar_container', '#soundroom_sidebar_container', '#grapple', '#search_results', '#start_menu_search_results'],function(i,v) {
@@ -131,6 +158,10 @@ function fuck_you() {
 	localStorage.setItem('timeshift', '0');
 	localStorage.setItem('time_machine','');
 	sessionStorage.setItem('window_storage', '{}');
+	// Drop this machine's house rosters too: the switcher and the Guide read
+	// them, so they must not keep naming the windows just cleared.
+	if (typeof jawnosWorkspaceRosterClear == 'function') { jawnosWorkspaceRosterClear(); }
+	else if (typeof jawnosWorkspaceRosterPush == 'function') { jawnosWorkspaceRosterPush(); }
 	var timestamp = Date.now();
 	$.each(locationWatchers, function(i,v) {
 	//	continent_cancel(i);
@@ -138,7 +169,7 @@ function fuck_you() {
 	$.ajax({
 		url: '/manager/fuck_you',
 		type: 'POST',
-		data: { timestamp: timestamp }
+		data: { timestamp: timestamp, browser_tab_id: sessionStorage.getItem('browser_tab_id') || '' }
 	});
 }
 

@@ -481,6 +481,26 @@ function jawnosWorkspaceRosterPush() {
 	});
 }
 
+// Every window in this tab is gone (the bird, a reset): write the empty roster
+// for every desk and clear this machine's rosters in memory at once, so the
+// switcher and the Guide stop reporting windows the page no longer has. A
+// stale roster would otherwise reopen the window on the next desk change or
+// house refresh.
+function jawnosWorkspaceRosterClear() {
+	var layout = (typeof jawnosShellLayout == 'function') ? jawnosShellLayout() : null;
+	var sig = (typeof jawnosWorkspaceSignatorial == 'function') ? jawnosWorkspaceSignatorial() : '';
+	var name = (typeof jawnosShellLocalHost == 'function') ? jawnosShellLocalHost().name : '';
+	if (layout && sig) {
+		$.each(layout.workspaces || [], function (i, ws) {
+			if (!ws || !ws.id || ws.kind == 'peer') { return; }
+			if (typeof jawnosWorkspaceRosterPushReceived == 'function') {
+				jawnosWorkspaceRosterPushReceived({ desk: ws.id, signatorial: sig, name: name, windows: [] });
+			}
+		});
+	}
+	if (typeof jawnosWorkspaceRosterPush == 'function') { jawnosWorkspaceRosterPush(); }
+}
+
 // Does this machine hold saved windows for a desk? The stored record is the
 // test, not the painted window: a restore still arriving must not be doubled.
 function jawnosWorkspaceDeskStored(id) {
@@ -1407,11 +1427,18 @@ function jawnosWorkspaceDeskSummary(desk) {
 		}
 	});
 	if (summary.local) { return summary; }
+	// A machine roster is the truth as soon as one exists; the desk's legacy
+	// `windows` is only for a house from before rosters. An empty roster set
+	// must not fall back to a stale legacy list and keep counting a window
+	// nobody has open.
+	var rosters = (desk && desk.rosters) || [];
 	var list = [];
-	$.each((desk && desk.rosters) || [], function (i, roster) {
-		$.each((roster && roster.windows) || [], function (j, w) { if (w) { list.push(w); } });
-	});
-	if (!list.length) { list = (desk && desk.windows) || []; }
+	if (rosters.length) {
+		$.each(rosters, function (i, roster) {
+			$.each((roster && roster.windows) || [], function (j, w) { if (w) { list.push(w); } });
+		});
+	}
+	else { list = (desk && desk.windows) || []; }
 	summary.windows = list.length;
 	summary.remote = desk && desk.host && !jawnosWorkspaceIsLocalHost(desk.host) ? 1 : 0;
 	$.each(list, function (i, w) { if (w && w.visible == 'no') { summary.minimized++; } });

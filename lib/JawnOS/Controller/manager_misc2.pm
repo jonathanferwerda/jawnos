@@ -185,7 +185,22 @@ sub action_7767 {
 sub action_7783 {
 	my $c = shift;
 	my $timestamp = $c->param('timestamp');
-	&Websocket::send('server',{ not_me => 1, browser_tab_id => $c->param('browser_tab_id'), 'console' => 'fuck_you();', timestamp => $timestamp });
+	my $browser_tab_id = $c->param('browser_tab_id');
+	# The bird clears every window in the tab, so its saved tab row must not
+	# hand the same windows back on a reload or a new tab. Clear this tab's
+	# saved list before fanning the console command out to the other tabs;
+	# each of those clears its own row when it runs the same function.
+	my $ticket_uuid = $c->session('ticket_uuid');
+	if (defined $browser_tab_id && length $browser_tab_id
+		&& defined $ticket_uuid && length $ticket_uuid) {
+		eval {
+			&subs::db_query(
+				q{update websockets set windows = ? where app = ? and browser_tab_id = ? and ticket_uuid = ?},
+				'', 'tab', $browser_tab_id, $ticket_uuid
+			);
+		};
+	}
+	&Websocket::send('server',{ not_me => 1, browser_tab_id => $browser_tab_id, 'console' => 'fuck_you();', timestamp => $timestamp });
 	$c->render('text' => 'fuck yeah!');
 }
 

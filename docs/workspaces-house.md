@@ -136,9 +136,10 @@ phone at high CPU is not shown as merely "online". `subs::workspace_status_read`
 (`lib/JawnOS/Domain/Misc.pm`) returns `{ at, desks, machines, local, rooms }`:
 
 - `desks` is the house read, each desk augmented with `host_online`, `host_machine` (the matching
-  machine row) and `window_count` (the desk's legacy `windows` plus every machine roster, with a
-  roster the house already copied into `windows` counted once). `windows` and `rosters` remain for
-  the panel.
+  machine row) and `window_count` (the machine rosters' windows, or the desk's legacy `windows`
+  when no roster exists, with a roster the house already copied into `windows` counted once).
+  `windows` and `rosters` remain for the panel. A stale legacy list is never counted beside an
+  empty roster set: the client desk summary follows the same rule.
 - `machines` merges the levels snapshot by signatorial with the peer lister, carrying
   `usage` (cpu/cpu_scope/mem/cores), `battery` (percentage/status/pph/eta), `seen`, `stale` (seen
   older than five minutes), the peer's `uuid`/`manager` for Open Manager, and `load1`/`load_known`
@@ -244,6 +245,13 @@ reopens exactly those records (`jawnosWorkspaceDeskRestoreStored`), so switching
 desk as it was left without a hidden desk ever running unseen. A reload likewise restores only
 the desk in front: parked records for other desks are skipped by the retriever until their desk
 is entered.
+
+Clearing the desk from the bird (`fuck_you`) closes every window through its own close path
+(close button, app teardown, `window_closer`, media lock) and releases app teardown hooks whose
+window was already gone, so a detached Music player stops its audio and Android keepalive. It then
+writes this machine's empty rosters (`jawnosWorkspaceRosterClear`) and asks the server to clear the
+tab's saved `websockets` window list in `POST /manager/fuck_you`, so the switcher, the Guide and the
+next reload do not bring back the windows just closed.
 
 ### Each machine owns its first desk; a remote desk is in addition
 

@@ -46,6 +46,12 @@ like($space, qr/function jawnosWorkspacePanelDeskRow\(/, 'a desk is one row');
 like($space, qr/function jawnosWorkspaceDeskSummary\(/, 'the row has a window summary');
 like($space, qr/jawnosT\('windows'\)/, 'it counts the windows');
 like($space, qr/jawnosT\('minimized'\)/, 'and the minimised ones');
+like($space, qr/var rosters = \(desk && desk\.rosters\) \|\| \[\];/, 'a desk summary reads the machine rosters');
+like($space, qr/if \(rosters\.length\) \{[\s\S]*?else \{ list = \(desk && desk\.windows\) \|\| \[\]; \}/,
+	'and uses the legacy windows only when no roster exists');
+like($space, qr/function jawnosWorkspaceRosterClear\(\)/, 'clearing the desk writes empty rosters');
+like($space, qr/jawnosWorkspaceRosterPushReceived\(\{ desk: ws\.id, signatorial: sig, name: name, windows: \[\] \}\)/,
+	'and clears this machine\'s rosters in memory at once');
 like($space, qr/function jawnosWorkspaceHealthText\(/, 'the host has a health line');
 like($space, qr/jawnosT\('CPU'\)[\s\S]{0,200}jawnosT\('RAM'\)[\s\S]{0,200}jawnosT\('battery'\)/,
 	'with CPU, RAM and battery in that order');

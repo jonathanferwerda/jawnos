@@ -718,9 +718,12 @@ sub workspace_status_read {
 	}
 	$local = $machines[0] unless $local;
 
-	# The legacy window list plus every machine roster for the desk. The house
-	# read copies the host roster into `windows`, so a roster whose array is
-	# already that same list is not counted twice.
+	# The machine rosters for the desk, or its legacy `windows` list when the
+	# house predates rosters. A stale legacy list must not be counted beside or
+	# instead of an empty roster set (the switcher and the Guide would keep
+	# naming closed windows). The house read copies the host roster into
+	# `windows`, so a roster whose array is already that same list is not
+	# counted twice.
 	my $window_count = sub {
 		my $desk = shift;
 		my ($total, @seen_list) = (0);
@@ -731,8 +734,9 @@ sub workspace_status_read {
 			push @seen_list, $list;
 			$total += scalar @{$list};
 		};
-		$add->($desk->{'windows'});
-		foreach my $roster ( @{ $desk->{'rosters'} || [] } ) {
+		my $rosters = ref $desk->{'rosters'} eq 'ARRAY' ? $desk->{'rosters'} : [];
+		if (!@{$rosters}) { $add->($desk->{'windows'}); }
+		foreach my $roster ( @{$rosters} ) {
 			next unless ref $roster eq 'HASH';
 			$add->($roster->{'windows'});
 		}

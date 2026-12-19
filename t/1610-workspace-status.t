@@ -67,6 +67,8 @@ ok(has($helper, q!$desk->{'window_count'} = $window_count->($desk);!),
 	'and a window count');
 ok(has($helper, q!return if grep { $_ == $list } @seen_list;!),
 	'a host roster already copied into windows is not counted twice');
+ok(has($helper, q{if (!@{$rosters}) { $add->($desk->{'windows'}); }}),
+	'the legacy windows are counted only when no machine roster exists');
 ok(has($helper, q!$add->($desk->{'windows'});!), 'the legacy windows are counted');
 ok(has($helper, q!$add->($roster->{'windows'});!), 'and every machine roster is counted');
 
