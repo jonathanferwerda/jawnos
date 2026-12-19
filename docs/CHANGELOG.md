@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-19
 
+- v0.1.6585 - ci: update t/608 for the Guide no-code auto-activation wording
 - v0.1.6584 - network: toggle P2P map layers from the legend; share one peer route plan
 - v0.1.6583 - ci: fix the red working suite, .md test claims, and the audit timeout
 - v0.1.6582 - network: show LAN and VPN links on the P2P map; drop stale chirp listen phases

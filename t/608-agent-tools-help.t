@@ -43,8 +43,10 @@ like($text, qr/\bDisable\b/, 'it names Disable');
 like($text, qr/device|machine/i, 'it names the machine choice at merge');
 like($text, qr/chosen machine|machine chosen|that machine/i,
 	'it names the chosen machine as the builder');
-like($text, qr/nothing runs until/i,
-	'it says nothing runs until a person approves and merges');
+like($text, qr/activates automatically/i,
+	'it says a Guide-requested no-code binding or definition activates automatically');
+like($text, qr/runs nothing until/i,
+	'and a patch, gesture, plan or person-written row waits for Approve and Merge');
 like($text, qr/approve\b.*\bmerge/is,
 	'it puts both presses - approve, then merge - in order');
 
