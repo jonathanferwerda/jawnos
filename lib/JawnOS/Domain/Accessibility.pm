@@ -656,9 +656,10 @@ sub accessibility_screen_context_summary($ctx) {
 	};
 	my $package = $clean->($ctx->{'package'});
 	my $title = $clean->($ctx->{'window_title'});
-	my $text = defined $ctx->{'text'} && !ref $ctx->{'text'} ? "$ctx->{'text'}" : '';
-	$text =~ s/\r\n?/\n/g;
-	$text =~ s/^\s+|\s+$//g;
+	my $raw = defined $ctx->{'text'} && !ref $ctx->{'text'} ? "$ctx->{'text'}" : '';
+	$raw =~ s/\r\n?/\n/g;
+	$raw =~ s/^\s+|\s+$//g;
+	my $text = $raw;
 	$text = substr($text, 0, 4000) . '…' if length($text) > 4000;
 	my $head = 'On the phone\'s screen';
 	$head .= ': ' . $title if length $title;
@@ -668,6 +669,48 @@ sub accessibility_screen_context_summary($ctx) {
 	my $out = $head;
 	$out .= ' ' . $lines . ' line' . ($lines == 1 ? '' : 's') . ' visible.' if defined $lines && $lines =~ /^\d+$/;
 	$out .= "\n" . $text if length $text;
+	# Libro and Koho spend screens already have a dated parser. Give the Guide
+	# their rows with explicit signs (Koho prints bare spending, credits with +)
+	# so it can read an account, date, fee or Pay Later amount off the screen
+	# instead of guessing. Volatile context only: nothing here is saved or logged.
+	if (length $package && (lc($package) =~ /^ca\.(?:libro|koho)(?:\.|$)/)) {
+		my $rows;
+		if (lc($package) =~ /^ca\.libro(?:\.|$)/) {
+			($rows) = &accessibility_libro_lines($raw);
+		}
+		else {
+			($rows) = &accessibility_koho_lines($raw);
+		}
+		if (ref $rows eq 'ARRAY' && @$rows) {
+			my @use = @$rows;
+			@use = @use[ $#use - 19 .. $#use ] if @use > 20;
+			my (@ledger, $chars);
+			$chars = 0;
+			foreach my $row (@use) {
+				next unless ref $row eq 'HASH';
+				my $ts = $row->{'timestamp'};
+				next unless defined $ts && !ref $ts && $ts =~ /^\d+$/;
+				my @t = localtime(int($ts / 1000));
+				my $date = sprintf('%04d-%02d-%02d', $t[5] + 1900, $t[4] + 1, $t[3]);
+				my $desc = defined $row->{'description'} && !ref $row->{'description'}
+					? "$row->{'description'}" : '';
+				$desc =~ s/\s+/ /g;
+				$desc =~ s/^\s+|\s+$//g;
+				$desc = substr($desc, 0, 140) . '…' if length($desc) > 140;
+				my $amount = defined $row->{'amount'} && !ref $row->{'amount'} ? $row->{'amount'} + 0 : 0;
+				my $type = defined $row->{'type'} && !ref $row->{'type'} ? "$row->{'type'}" : '';
+				my $line = $date . ' ' . $desc . ' ' . sprintf('%+.2f', $amount);
+				$line .= ' (' . $type . ')' if length $type;
+				$chars += length($line) + 1;
+				last if $chars > 2400;
+				push @ledger, $line;
+			}
+			if (@ledger) {
+				$out .= "\nLedger rows read from this screen (bare \$ on Koho is money out; +\$ is money in):\n"
+					. join("\n", @ledger);
+			}
+		}
+	}
 	return $out;
 }
 

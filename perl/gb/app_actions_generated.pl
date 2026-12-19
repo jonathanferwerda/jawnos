@@ -590,16 +590,24 @@ our @app_actions_generated = (
 		kind => 'write',
 		method => 'post',
 		route => '/manager/budget/payable/settle',
-		desc => 'pay the open bill owed to a vendor',
+		desc => 'pay an open bill or advance by vendor or by uuid',
 		params => {
 			'account' => 'the account the money leaves, optional (the first bank account)',
 			'amount' => 'a partial amount, optional (the whole open balance)',
-			'vendor' => 'who is owed, in their own words (required)',
-		},
-		required => {
-			'vendor' => 'who is owed',
+			'date' => 'the payment\'s date, optional',
+			'uuid' => 'the specific bill or advance uuid, optional',
+			'vendor' => 'who is owed, in their own words, optional when a bill uuid is given',
 		},
 		confirm => 'I can pay that bill. Confirm it and I will.',
+		verify => {
+			'do' => 'transaction_information',
+			'equals' => '$result.payment_uuid',
+			'field' => 'transaction.uuid',
+			'miss' => 'the payment was not recorded',
+			'read_params' => {
+				'uuid' => '$result.payment_uuid',
+			},
+		},
 		speaks => 1,
 	},
 	{

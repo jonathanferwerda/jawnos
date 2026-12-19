@@ -892,6 +892,34 @@ sub _guide_program_execute($c, $action, $opts) {
 		my $e = $validate_step->($s);
 		return { ok => 0, error => 'Step ' . $i . ' ' . $e . '.' } if length $e;
 	}
+	# Prepare app steps that have a batch-plan handler: normalize their params
+	# and build the one-line preview shown on the confirmation. The engine is
+	# app-agnostic, so an app registers its own handler; unhandled steps pass
+	# through untouched. A refused step stops here before anything is staged.
+	my $preview = '';
+	my $prepared;
+	if (eval { &subs::provides('batch_plan_prepare_steps') } || defined &subs::batch_plan_prepare_steps) {
+		$prepared = eval { &subs::batch_plan_prepare_steps($steps) };
+		my $died = $@;
+		if ($died) {
+			my $err = "$died";
+			$err =~ s/\s+$//;
+			return { ok => 0, error => 'The plan could not be prepared' . (length $err ? ': ' . $err : '.') };
+		}
+	}
+	if (ref $prepared eq 'HASH') {
+		unless ($prepared->{'ok'}) {
+			my $msg = defined $prepared->{'error'} && length $prepared->{'error'}
+				? "$prepared->{'error'}" : 'The plan could not be prepared.';
+			my %fail = ( ok => 0, error => $msg );
+			$fail{'failed_step'} = $prepared->{'failed_step'} if defined $prepared->{'failed_step'};
+			$fail{'failed_step'} = $1 + 0 if !defined $fail{'failed_step'} && $msg =~ /^Step\s+(\d+)\b/;
+			return \%fail;
+		}
+		$steps = $prepared->{'steps'} if ref $prepared->{'steps'} eq 'ARRAY';
+		$preview = "$prepared->{'preview'}"
+			if defined $prepared->{'preview'} && !ref $prepared->{'preview'};
+	}
 	# Every ordinary action inside the wrappers, in order, for the device gate
 	# and the per-app waiver below. A wrapper has no device control of its own.
 	my $flatten;
@@ -957,7 +985,13 @@ sub _guide_program_execute($c, $action, $opts) {
 		}
 	}
 	if ($writes && ($opts->{'voice'} || $opts->{'hold'}) && !$opts->{'resume'} && !$auto) {
-		my $question = 'I can ' . &_guide_program_say($steps) . '. Confirm that and I will run them in order.';
+		my $plan_preview = $preview;
+		$plan_preview =~ s/\s+/ /g;
+		$plan_preview =~ s/^\s+|\s+$//g;
+		$plan_preview =~ s/[.\s]+$//;
+		my $question = length $plan_preview
+			? 'I can plan: ' . $plan_preview . '. Confirm that and I will run them in order.'
+			: 'I can ' . &_guide_program_say($steps) . '. Confirm that and I will run them in order.';
 		$question =~ s/\s+/ /g;
 		my $staged = &app_action_pending_store($opts, {
 			kind => 'program', action => 'program', steps => $steps,

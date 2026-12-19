@@ -671,7 +671,7 @@ sub action_16986 {
 		);
 	}
 	elsif ($movement eq 'transfer') {
-		my $write1_uuid = &subs::random_string_creator(20);
+		my $write1_uuid = $uuid;
 		my $write2_uuid = &subs::random_string_creator(20);
 		# Each leg carries its own signed native amount, so the wallet it belongs
 		# to gains or loses exactly its half of the move.

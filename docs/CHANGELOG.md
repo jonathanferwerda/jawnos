@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-19
 
+- v0.1.6565 - guide: app-agnostic batch plan validation and preview for program steps
 - v0.1.6564 - budget: count account-tagged stock rows on the shelf and recalibrate vape rate
 - v0.1.6563 - taskbar: scroll a full window list with a trackpad swipe
 - v0.1.6562 - budget: signed transaction quantities, umbrella stock use and per-period rate

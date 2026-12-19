@@ -394,6 +394,13 @@ perl -Ilib qa/guide-replay/model_bench.pl --surface voice --all --root ~/jawnos
   the Guide audit excludes its path.
 - `t/91-domain-loader-qa.t` — the new `guide_contract_*`,
   `guide_legacy_*` and `memory_index_enabled` helpers are mapped in the loader.
+- `t/2041-batch-plan.t` — the app-agnostic batch-plan registry, the built-in
+  Budget handlers (`record_spend`, `pay_bill`, `record_payable`) and fake
+  Studio/Marker registrations.
+- `t/2043-guide-batch-plan.t` — the program executor's prepare/preview/confirm
+  hook, an invalid batch refused before staging, the preview in the one
+  confirmation, the Koho ledger rows in the screen-context summary, and the
+  batch-plan prompt guidance.
 
 ## A step that fails inside a program
 
@@ -416,3 +423,34 @@ step name the confirmation card showed, for example: "I could not play music:
 that control is turned off for this device's voice." The speech never says the
 list was done. When every step failed, nothing succeeded, so the run returns
 `ok` false with the first error instead of a partial report.
+
+## Batch-plan validation and preview
+
+A program or `plan` is still the one confirmation path for several app writes:
+the executor does not add a pending kind or a second confirmation. Before
+`_guide_program_execute` flattens the steps, checks the device gates, detects
+writes or stages anything, it calls `subs::batch_plan_prepare_steps($steps)`
+when the app-agnostic engine is available (`lib/JawnOS/Domain/BatchPlan.pm`).
+The engine is a registry keyed by app and action; an app registers a `normalize`
+and `label` handler, and unhandled or non-app steps pass through untouched. The
+built-in Budget handlers cover `record_spend`, `pay_bill` and `record_payable`,
+and a new app (Studio, Marker, ...) only registers its own handler.
+
+The call returns `{ ok => 1, steps => [...], entries => [...], preview => $text,
+changed => 0|1 }` or `{ ok => 0, error => $msg }`. On success the normalized
+`steps` are used for the rest of the program path, including the device gates,
+write detection, pending payload and execution; the pending row keeps the
+existing shape (`kind => 'program'`, `action => 'program'`, `steps => [...]`).
+When a write is staged and `preview` has text, the one confirmation leads with
+it: `I can plan: <preview>. Confirm that and I will run them in order.` Without
+a preview the older step-label wording is kept. On failure the executor returns
+`ok` false with the step error (and `failed_step` when it names one) and does not
+stage or run anything.
+
+The same hook lets the Guide resolve a narrative batch: `screen_context`
+returns the phone's visible text, and for `ca.libro` and `ca.koho` packages the
+summary appends dated ledger rows with explicit signed amounts (bare `$` on
+Koho is money out; `+$` is money in), while `accounting_query` reads the
+house's own accounts and payables. The prompt tells the Guide to use those
+reads for unknown account names, dates, fees or Pay Later amounts, and never to
+invent an advance or fee amount from memory.

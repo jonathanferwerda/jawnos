@@ -234,12 +234,36 @@ sub action_16939 {
 	my $uuid = $c->param('uuid');
 	my $returner = { autofillers => ['vendor','item', 'manufacturer'] };
 	my $transaction = &subs::db_query('select * from appointments where uuid=?', $uuid)->hashes->[0];
+	if (!$transaction && defined $uuid && length $uuid) {
+		my $money = &subs::db_query("select * from warehouse where kind='money' and uuid=? limit 1", $uuid)->hashes->[0];
+		if ($money) {
+			$transaction = {
+				uuid => $money->{'uuid'},
+				app => $money->{'app'},
+				account => $money->{'account'},
+				vendor => $money->{'vendor'},
+				item => $money->{'item'},
+				movement => $money->{'movement'},
+				amount => $money->{'amount'},
+				total => $money->{'total'},
+				currency => $money->{'currency'},
+				source_uuid => $money->{'source_uuid'},
+				timestamp => $money->{'timestamp'},
+			};
+		}
+	}
 	if ($transaction) {
-		$transaction->{'data'} = eval { return decode_json $transaction->{'data'} };
-		$transaction->{'data'}->{'vendor'} = $transaction->{'app'} || &subs::setting_grabber({ app => 'me', setting => 'store_name' }) unless $transaction->{'data'}->{'vendor'};
+		my $raw_data = $transaction->{'data'};
+		my $decoded = (defined $raw_data && !ref $raw_data)
+			? eval { decode_json $raw_data }
+			: (ref $raw_data eq 'HASH' ? $raw_data : undef);
+		if (ref $decoded eq 'HASH') {
+			$transaction->{'data'} = $decoded;
+			$transaction->{'data'}->{'vendor'} = $transaction->{'app'} || &subs::setting_grabber({ app => 'me', setting => 'store_name' }) unless $transaction->{'data'}->{'vendor'};
 
-		foreach my $af ( @{$returner->{'autofillers'}} ) {
-			$transaction->{'data'}->{'formatted_' . $af } = &subs::format_name($transaction->{'data'}->{$af});
+			foreach my $af ( @{$returner->{'autofillers'}} ) {
+				$transaction->{'data'}->{'formatted_' . $af } = &subs::format_name($transaction->{'data'}->{$af});
+			}
 		}
 	}
 	$returner->{'html'} = $c->render_to_string(

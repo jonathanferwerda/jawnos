@@ -591,13 +591,21 @@ push @gb::app_actions_fallback, (
 		app => 'budget', do => 'pay_bill', kind => 'write',
 		method => 'post', route => '/manager/budget/payable/settle',
 		params => {
-			vendor => 'who is owed, in their own words (required)',
+			vendor => 'who is owed, in their own words, optional when a bill uuid is given',
 			account => 'the account the money leaves, optional (the first bank account)',
 			amount => 'a partial amount, optional (the whole open balance)',
+			date => 'the payment\'s date, optional',
+			uuid => 'the specific bill or advance uuid, optional',
 		},
-		required => { vendor => 'who is owed' },
 		confirm => 'I can pay that bill. Confirm it and I will.',
-		desc => 'pay the open bill owed to a vendor',
+		desc => 'pay an open bill or advance by vendor or by uuid',
+		verify => {
+			do => 'transaction_information',
+			field => 'transaction.uuid',
+			equals => '$result.payment_uuid',
+			read_params => { uuid => '$result.payment_uuid' },
+			miss => 'the payment was not recorded',
+		},
 		speech => sub {
 			my ($d, $p) = @_;
 			$d = {} unless ref $d eq 'HASH';
