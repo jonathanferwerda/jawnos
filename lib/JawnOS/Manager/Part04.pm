@@ -1024,9 +1024,17 @@ sub rock_and_roll($c) {
 				};
 				return;
 			};
+			eval { $log->info('fod debug: file=' . ($file // '')) } if $log;
 			my $fetch = eval { &subs::media_fetch_on_demand_p($file, $source) };
-			unless ($fetch) { $finish->(); return; }
-			$fetch->then(sub { $finish->() }, sub { $finish->() });
+			unless ($fetch) {
+				eval { $log->error('files on demand: could not start: ' . ($@ || 'unknown')) } if $log;
+				$finish->(); return;
+			}
+			$fetch->then(sub {
+				my ($ok) = @_;
+				eval { $log->info('fod debug: result=' . ($ok ? 1 : 0) . ' file=' . ($file // '') . ' exists=' . (-e $file ? 1 : 0)) } if $log;
+				$finish->();
+			}, sub { $finish->() });
 			return;
 		}
 		$serve->();
