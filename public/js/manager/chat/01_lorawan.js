@@ -277,25 +277,26 @@ function chatRailApply(el) {
 	if (open) { chatScrollRestore(win); }
 }
 
-// While the rail is a drawer over the thread, the header names the menu's
-// subsections instead of the room or contact behind it, and the selected
-// subsection fills the rail: Recent, People or the open section's panel. The
-// name returns as soon as the thread is shown. On a wide two-pane window both
-// stay visible, so the identity still names the conversation and the rail
-// keeps its stacked lists.
+// While the menu is open the header names the menu's subsections instead of the
+// room or contact behind it, and the selected subsection fills the rail:
+// Recent, People or the open section's panel. The name returns as soon as the
+// thread is shown. On a wide two-pane window the menu button switches the side
+// rail into the same menu mode; closing it returns the conversation's name.
 function chatMenuModeApply(el) {
 	var win = mailWindowFor(el);
 	var shell = mailQuery(win, '.chat_shell');
 	if (!shell.length) { return; }
+	var st = mailState(win);
 	var rail = mailQuery(win, '#mail_sidebar');
-	var menu = rail.length && rail.is(':visible') && chatRailNarrow(win);
+	var narrow = chatRailNarrow(win);
+	var menu = rail.length && rail.is(':visible') && (narrow || (st && st.chatMenuMode));
+	if (menu && narrow && st) { st.chatMenuMode = true; }
 	shell.toggleClass('chat_menu_mode', !!menu);
 	if (!menu) {
 		mailQuery(win, '.chat_shell .chat_rail > .chat_rail_group').prop('hidden', false);
 		chatGroupsApply(win);
 		return;
 	}
-	var st = mailState(win);
 	var view = (st && st.chatMenuView) || '';
 	var recent = mailQuery(win, '.chat_shell [data-chat_group_body="recent"]');
 	var people = mailQuery(win, '.chat_shell [data-chat_group_body="people"]');
@@ -330,16 +331,22 @@ function chatMenuModeApply(el) {
 	});
 }
 
-// Picking a conversation on a phone puts the drawer away; picking a section
-// keeps it open, because that section's own list lives in the rail.
+// Picking a conversation closes the phone drawer; on a wide window the side
+// rail stays, but the header leaves menu mode so the contact or room name is
+// shown. Picking a section keeps the menu open, because that section's list
+// lives in the rail.
 function chatRailAutoClose(el) {
 	var win = mailWindowFor(el);
 	if (!mailRoot(win).hasClass('chat_shell')) { return; }
+	var st = mailState(win);
 	if (chatRailNarrow(win)) {
-		var st = mailState(win);
-		if (st) { st.sidebar = false; }
+		if (st) { st.sidebar = false; st.chatMenuMode = false; }
 		localStorage.setItem(mailChoiceKey('mail_sidebar', win), 'off');
 		mailQuery(win, '#mail_sidebar').hide();
+		chatMenuModeApply(win);
+	}
+	else {
+		if (st) { st.chatMenuMode = false; }
 		chatMenuModeApply(win);
 	}
 }

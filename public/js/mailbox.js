@@ -366,10 +366,26 @@ $(document).on('click', '#mail_hamburger', function() {
 	var status = 'on';
 
 	if (root.hasClass('chat_shell')) {
-		// Chat is a two-pane app on a wide screen: the hamburger opens and
-		// closes the conversation rail, but never hides the thread itself. On a
-		// phone the rail is a drawer, so the same press puts every list away.
-		var open = !ml.is(':visible');
+		// On a phone the rail is a drawer, so the press opens it as the menu and
+		// puts every list away again. On a wide screen the side rail stays beside
+		// the thread: the first press enters menu mode (header pills over the
+		// rail), and the next closes it so the conversation's name returns.
+		var narrow = (typeof chatRailNarrow === 'function') ? chatRailNarrow(win) : true;
+		var visible = ml.is(':visible');
+		var menu_on = !!(st && st.chatMenuMode);
+		var open = true;
+		if (narrow) {
+			open = !visible;
+			if (st) { st.chatMenuMode = open; }
+		}
+		else if (visible && menu_on) {
+			open = false;
+			if (st) { st.chatMenuMode = false; }
+		}
+		else {
+			open = true;
+			if (st) { st.chatMenuMode = true; }
+		}
 		ml.toggle(open);
 		c.show();
 		if (st) { st.sidebar = open; }

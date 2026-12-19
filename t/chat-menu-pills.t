@@ -34,9 +34,11 @@ like($template, qr/<button type="button" class="chat_menu_pill<% if \( \$ss eq \
 # ---- menu mode and conversation mode ---------------------------------------
 like($part, qr/function chatMenuModeApply\(el\)/, 'there is one menu-mode switcher');
 like($part, qr/shell\.toggleClass\('chat_menu_mode', !!menu\)/, 'it marks the shell while the rail drawer covers the thread');
-like($part, qr/rail\.length && rail\.is\(':visible'\) && chatRailNarrow\(win\)/, 'menu mode means the visible rail on a narrow window, not the two-pane desktop');
+like($part, qr/var menu = rail\.length && rail\.is\(':visible'\) && \(narrow \|\| \(st && st\.chatMenuMode\)\);/, 'menu mode is the visible rail on a narrow window or when the menu button turned it on');
+like($part, qr/if \(menu && narrow && st\) \{ st\.chatMenuMode = true; \}/, 'a narrow drawer keeps menu mode when the window widens');
 like($part, qr/chatGroupsApply\(win\);\n\tchatMenuModeApply\(win\);/, 'opening the rail updates the header mode');
 like($part, qr/mailQuery\(win, '#mail_sidebar'\)\.hide\(\);\n\t\tchatMenuModeApply\(win\);/, 'entering a conversation closes the drawer and restores the header');
+like($part, qr/else \{\n\t\tif \(st\) \{ st\.chatMenuMode = false; \}\n\t\tchatMenuModeApply\(win\);\n\t\}/, 'on a wide window entering a conversation leaves the rail but returns the name');
 like($part, qr/var view = \(st && st\.chatMenuView\) \|\| '';/, 'the selected menu subsection is remembered on the window');
 like($part, qr/view = recent\.length \? 'recent' : \(people\.length \? 'people' : 'section'\);/, 'it opens on Recent, then People, then the section panel');
 like($part, qr/var show_key = view == 'section' \? 'panel' : view;/, 'the selected subsection maps to its rail group');
@@ -53,6 +55,9 @@ like($part, qr/st\.chatMenuView = 'section';/, 'a section pill remembers the pan
 like($part, qr/\.chat_menu_pill\[data-chat-pill="section"\]/, 'a section pill switches the active section');
 like($chat, qr/if \(typeof chatRailApply === 'function'\) \{ chatRailApply\(fresh\); \}/, 'opening a conversation reapplies the rail state');
 like($mailbox, qr/if \(typeof chatMenuModeApply === 'function'\) \{ chatMenuModeApply\(win\); \}/, 'the hamburger updates the menu mode');
+like($mailbox, qr/var narrow = \(typeof chatRailNarrow === 'function'\) \? chatRailNarrow\(win\) : true;/, 'the menu button knows whether the rail is a phone drawer or a side rail');
+like($mailbox, qr/else if \(visible && menu_on\) \{\n\t\t\topen = false;\n\t\t\tif \(st\) \{ st\.chatMenuMode = false; \}/, 'the side rail closes menu mode on the next press');
+like($mailbox, qr/else \{\n\t\t\topen = true;\n\t\t\tif \(st\) \{ st\.chatMenuMode = true; \}/, 'the side rail enters menu mode on a press, showing the pills');
 like($mailbox, qr/if \(\$\(this\)\.closest\('\.chat_shell'\)\.length\) \{ sidebar = 1; \}/, 'a rail section button keeps Chat\'s menu open');
 
 # ---- the styles -------------------------------------------------------------
@@ -68,8 +73,9 @@ like($css, qr/\.chat_shell\.chat_menu_mode \.chat_rail > \.chat_rail_group > \.c
 like($css, qr/\.chat_shell\.chat_menu_mode\.chat_searching \.chat_rail > \.chat_rail_group \{ display: none; \}/, 'search results still replace the rail groups');
 
 # ---- the help topic ---------------------------------------------------------
-like($help, qr/While the menu covers the thread its subsections sit along the top in pills/, 'the help topic describes the menu pills');
+like($help, qr/While the menu is open its subsections sit along the top in pills/, 'the help topic describes the menu pills');
+like($help, qr/On a wide window the menu button puts the side rail into the same menu mode/, 'and the wide-window menu button');
 like($help, qr/Recent and People each fill the menu with that list/, 'and the full-menu selection');
-like($help, qr/The contact or room name returns to the top as soon as a conversation is entered/, 'and says the conversation name comes back');
+like($help, qr/returns the contact or room name to the top/, 'and says the conversation name comes back');
 
 done_testing();
