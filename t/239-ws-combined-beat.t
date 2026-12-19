@@ -1,4 +1,4 @@
-# tests-for: public/js/manager/websocket.js public/js/manager/websocket/02_heartbeat_and_reload.js lib/JawnOS/Controller/manager_ws.pm lib/JawnOS/Controller/manager_misc2.pm lib/JawnOS/Controller/sesh_check.pm lib/JawnOS/Routes/manager_misc2.pm lib/JawnOS/Domain/Key.pm lib/JawnOS/Domain/Loader.pm templates/layouts/manager.html.ep
+# tests-for: public/js/manager/websocket.js public/js/manager/websocket/02_heartbeat_and_reload.js public/css/universal.css lib/JawnOS/Controller/manager_ws.pm lib/JawnOS/Controller/manager_misc2.pm lib/JawnOS/Controller/sesh_check.pm lib/JawnOS/Routes/manager_misc2.pm lib/JawnOS/Domain/Key.pm lib/JawnOS/Domain/Loader.pm templates/layouts/manager.html.ep
 # covers:    one stayingAlive frame for the whole tab, one beats reply, and the
 #            debrief moved to its own GET/POST endpoint instead of the beat.
 
@@ -17,6 +17,7 @@ my $beat = read_file("$root/public/js/manager/websocket/02_heartbeat_and_reload.
 my $ctl  = read_file("$root/lib/JawnOS/Controller/manager_ws.pm");
 my $misc = read_file("$root/lib/JawnOS/Controller/manager_misc2.pm");
 my $tpl  = read_file("$root/templates/layouts/manager.html.ep");
+my $css  = read_file("$root/public/css/universal.css");
 
 # --- the client sends one frame for every app --------------------------------
 like($ws, qr/function heartbeatSendAll\(\)/, 'the tab has one combined beat');
@@ -128,5 +129,33 @@ like($ctl, qr/substr\(Digest::SHA::sha1_hex\(\$browser_tab_id\), 0, 24\)/,
 	'the tab is keyed by a short digest');
 like($ctl, qr/\$app =~ \/\^\(\?:music\|server\|tab\)\$\//,
 	'only the three anchored apps are saved');
+
+
+# --- the sync progress ring writes only on change and does not paint-animate --
+like($ws, qr/function yellowToggleClass\(el, cls, on\)/,
+	'only the ring class that changes is toggled');
+unlike($ws, qr/dot\.removeClass\('sync_ok sync_bad sync_running'\)/,
+	'the ring no longer rewrites every state class on each update');
+like($ws, qr/if \(yellowRingCls !== cls\)/,
+	'the ring state is applied only when it changes');
+like($ws, qr/if \(offset !== null && yellowRingOffset !== offset\)/,
+	'stroke-dashoffset is written only when the percent moves');
+like($ws, qr/if \(yellowRingMark !== markText\)/,
+	'the done/failed mark is written only when it changes');
+like($ws, qr/yellowIndeterminateTimer = setInterval\(yellowIndeterminateTick, 240\)/,
+	'the indeterminate ring advances in coarse stepped updates');
+like($ws, qr/dot\[0\]\.style\.display === 'none'/,
+	'the stepped timer stops once the dot is hidden');
+like($ws, qr/function stopYellowIndeterminate\(\)/,
+	'the indeterminate timer can be stopped');
+like($css, qr/#yellow_dot \.sync_ring\.indeterminate \.sync_ring_value \{[^}]*animation: none/,
+	'the indeterminate ring selector is kept without an infinite animation');
+like($css, qr/#yellow_dot \.sync_ring\.indeterminate \.sync_ring_value \{[^}]*transition: none/,
+	'indeterminate steps are discrete instead of a paint tween');
+unlike($css, qr/\@keyframes sync_dash/,
+	'the SVG stroke paint animation keyframes are gone');
+unlike($css, qr/animation:\s*sync_dash/,
+	'no rule still runs the infinite sync_dash paint animation');
+
 
 done_testing();

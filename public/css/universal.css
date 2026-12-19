@@ -355,7 +355,8 @@ input[type="month"], input[type="week"] { cursor: var(--jawnos-cursor-text, text
 #yellow_dot.sync_ok .sync_ring_value { stroke: #1c9b4a; }
 #yellow_dot.sync_bad .sync_ring_value { stroke: #d23b3b; }
 #yellow_dot .sync_ring.indeterminate .sync_ring_value {
-	animation: sync_dash 1.2s ease-in-out infinite;
+	animation: none;
+	transition: none;
 }
 #yellow_dot .sync_mark {
 	position: absolute;
@@ -375,11 +376,7 @@ input[type="month"], input[type="week"] { cursor: var(--jawnos-cursor-text, text
 	#yellow_dot.sync_ok .sync_mark,
 	#yellow_dot.sync_bad .sync_mark { display: flex; }
 	#yellow_dot.sync_bad .sync_mark { color: #d23b3b; }
-@keyframes sync_dash {
-	0% { stroke-dasharray: 12 88; stroke-dashoffset: 0; }
-	50% { stroke-dasharray: 58 42; stroke-dashoffset: -18; }
-	100% { stroke-dasharray: 12 88; stroke-dashoffset: -100; }
-}
+
 #green_dot {
 	position: fixed;
 	display: none;

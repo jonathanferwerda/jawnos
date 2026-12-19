@@ -849,6 +849,26 @@ function syncBytes(bytes) {
 // The ring around the dot: a full streak of progress while a sync runs, a green
 // check when it finishes, a red cross when it fails. It is added here rather
 // than in every layout so the page keeps the same markup.
+// What the ring currently shows: written only when it actually changes so a
+// chatty progress stream does not mutate classes/styles on every message.
+var yellowRingCls = '';
+var yellowRingIndeterminate = null;
+var yellowRingDash = '';
+var yellowRingOffset = null;
+var yellowRingMark = null;
+var yellowIndeterminateTimer = null;
+var yellowIndeterminateFrame = 0;
+// Coarse frames replace the old infinite SVG stroke paint animation. 5 steps
+// over 1.2 s is the same cadence at a fraction of the repaint cost, and it only
+// runs while the dot is visible.
+var YELLOW_RING_INDETERMINATE_FRAMES = [
+	{ dash: '12 88', offset: 0 },
+	{ dash: '30 70', offset: -25 },
+	{ dash: '58 42', offset: -50 },
+	{ dash: '34 66', offset: -75 },
+	{ dash: '12 88', offset: -100 }
+];
+
 function ensureYellowRing() {
 	var dot = $('#yellow_dot');
 	if (!dot.length || dot.find('.sync_ring').length) return;
@@ -856,7 +876,50 @@ function ensureYellowRing() {
 		+ '<circle class="sync_ring_track" cx="18" cy="18" r="16"></circle>'
 		+ '<circle class="sync_ring_value" cx="18" cy="18" r="16"></circle></svg>'
 		+ '<span class="sync_mark"></span>');
+	yellowRingCls = '';
+	yellowRingIndeterminate = null;
+	yellowRingDash = '';
+	yellowRingOffset = null;
+	yellowRingMark = null;
+	yellowIndeterminateFrame = 0;
 	setYellowProgress(yellowProgress, yellowState);
+}
+
+function yellowToggleClass(el, cls, on) {
+	if (on && !el.hasClass(cls)) el.addClass(cls);
+	else if (!on && el.hasClass(cls)) el.removeClass(cls);
+}
+
+function yellowRingWriteStyle(value, dash, offset) {
+	if (yellowRingDash !== dash) {
+		yellowRingDash = dash;
+		value.css('stroke-dasharray', dash || '');
+	}
+	if (offset !== null && yellowRingOffset !== offset) {
+		yellowRingOffset = offset;
+		value.css('stroke-dashoffset', offset);
+	}
+}
+
+function stopYellowIndeterminate() {
+	if (yellowIndeterminateTimer) {
+		clearInterval(yellowIndeterminateTimer);
+		yellowIndeterminateTimer = null;
+	}
+}
+
+function yellowIndeterminateTick() {
+	var dot = $('#yellow_dot');
+	var value = dot.find('.sync_ring_value');
+	if (!dot.length || !value.length || dot[0].style.display === 'none'
+		|| !dot.find('.sync_ring').hasClass('indeterminate')) {
+		stopYellowIndeterminate();
+		return;
+	}
+	var frame = YELLOW_RING_INDETERMINATE_FRAMES[
+		yellowIndeterminateFrame % YELLOW_RING_INDETERMINATE_FRAMES.length];
+	yellowIndeterminateFrame++;
+	yellowRingWriteStyle(value, frame.dash, frame.offset);
 }
 
 function setYellowProgress(percent, state) {
@@ -867,29 +930,57 @@ function setYellowProgress(percent, state) {
 	var ring = dot.find('.sync_ring');
 	var value = ring.find('.sync_ring_value');
 	var mark = dot.find('.sync_mark');
+	if (!ring.length || !value.length || !mark.length) return;
 	var circumference = 100.53;
-	dot.removeClass('sync_ok sync_bad sync_running');
-	ring.removeClass('indeterminate');
+	var cls = '';
+	var indeterminate = false;
+	var offset = circumference;
+	var markText = '';
 	if (yellowState === 'done' || yellowState === 'failed') {
-		dot.addClass(yellowState === 'done' ? 'sync_ok' : 'sync_bad');
-		value.css({'stroke-dashoffset': 0});
-		mark.text(yellowState === 'done' ? '✓' : '✗');
+		cls = yellowState === 'done' ? 'sync_ok' : 'sync_bad';
+		offset = 0;
+		markText = yellowState === 'done' ? '✓' : '✗';
 	}
 	else if (yellowState === 'running') {
-		dot.addClass('sync_running');
-		mark.text('');
+		cls = 'sync_running';
 		if (yellowProgress < 0) {
-			ring.addClass('indeterminate');
-			value.css({'stroke-dashoffset': 0});
+			indeterminate = true;
+			offset = null;
 		}
 		else {
 			var pct = Math.max(0, Math.min(100, yellowProgress));
-			value.css({'stroke-dashoffset': circumference * (1 - pct / 100)});
+			offset = circumference * (1 - pct / 100);
+		}
+	}
+	if (yellowRingCls !== cls) {
+		yellowRingCls = cls;
+		yellowToggleClass(dot, 'sync_ok', cls === 'sync_ok');
+		yellowToggleClass(dot, 'sync_bad', cls === 'sync_bad');
+		yellowToggleClass(dot, 'sync_running', cls === 'sync_running');
+	}
+	if (yellowRingIndeterminate !== indeterminate) {
+		yellowRingIndeterminate = indeterminate;
+		if (indeterminate) ring.addClass('indeterminate');
+		else ring.removeClass('indeterminate');
+	}
+	if (yellowRingMark !== markText) {
+		yellowRingMark = markText;
+		mark.text(markText);
+	}
+	if (indeterminate) {
+		if (!yellowIndeterminateTimer) {
+			if (yellowIndeterminateFrame === 0) {
+				yellowRingWriteStyle(value, YELLOW_RING_INDETERMINATE_FRAMES[0].dash,
+					YELLOW_RING_INDETERMINATE_FRAMES[0].offset);
+				yellowIndeterminateFrame = 1;
+			}
+			yellowIndeterminateTimer = setInterval(yellowIndeterminateTick, 240);
 		}
 	}
 	else {
-		mark.text('');
-		value.css({'stroke-dashoffset': circumference});
+		stopYellowIndeterminate();
+		yellowIndeterminateFrame = 0;
+		yellowRingWriteStyle(value, '', offset);
 	}
 }
 
