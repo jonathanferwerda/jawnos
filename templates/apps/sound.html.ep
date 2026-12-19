@@ -261,6 +261,13 @@
 % }
 					</select>
 				</label>
+				<label><%= &subs::ui('When several devices hear me') %>
+					<select id="sound_wake_preference" hint="<%= &subs::ui('Automatic lets closeness and the focused page decide; Prefer this device asks for the room first; Avoid this device steps back when another listener is there') %>">
+						<option value="auto"<% if (($wake->{'preference'} // 'auto') eq 'auto') { %> selected<% } %>><%= &subs::ui('Automatic') %></option>
+						<option value="prefer"<% if (($wake->{'preference'} // 'auto') eq 'prefer') { %> selected<% } %>><%= &subs::ui('Prefer this device') %></option>
+						<option value="avoid"<% if (($wake->{'preference'} // 'auto') eq 'avoid') { %> selected<% } %>><%= &subs::ui('Avoid this device') %></option>
+					</select>
+				</label>
 				<button type="button" id="sound_wake_apply" hint="<%= &subs::ui('Save the wake word and microphone') %>"><%= &subs::ui('Apply') %></button>
 				<button type="button" id="sound_wake_toggle" hint="<%= &subs::ui('Start or stop the listener') %>"><%= $wake->{'listening'} ? &subs::ui('Stop listening') : &subs::ui('Start listening') %></button>
 				<button type="button" id="sound_wake_test" hint="<%= &subs::ui('Record four seconds and report the wake score') %>"><%= &subs::ui('Test the microphone') %></button>

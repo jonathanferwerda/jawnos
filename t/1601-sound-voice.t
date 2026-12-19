@@ -156,6 +156,19 @@ ok(!$off->{settings}{enabled}, 'off disables the listener');
 my $bad = JawnOS::Domain::Voice::voice_save({ cutoff => 2 });
 ok(!$bad->{ok}, 'a cutoff above one is refused');
 
+# The per-device preference the arbiter applies when several listeners hear
+# the same wake phrase; automatic is the default and is kept across a save.
+my $prefs = JawnOS::Domain::Voice::voice_save({ preference => 'prefer' });
+ok($prefs->{ok}, 'the preference saves');
+is($prefs->{settings}{preference}, 'prefer', 'the prefer choice is stored');
+my $pref_bad = JawnOS::Domain::Voice::voice_save({ preference => 'always' });
+ok(!$pref_bad->{ok}, 'an unknown preference is refused');
+is(JawnOS::Domain::Voice::voice_settings()->{preference}, 'prefer',
+	'a refused save leaves the stored preference alone');
+my $auto = JawnOS::Domain::Voice::voice_save({ preference => 'auto' });
+ok($auto->{ok}, 'automatic saves');
+is($auto->{settings}{preference}, 'auto', 'and is the stored choice');
+
 my $routes = do { open my $fh, '<', "$root/lib/JawnOS/Routes/manager_sound.pm" or die $!; local $/; <$fh> };
 like($routes, qr{/manager/sound/wake}, 'the wake route is registered');
 like($routes, qr{/manager/sound/wake/notice}, 'the notice route is registered');
@@ -174,10 +187,15 @@ like($template, qr{id="sound_section_voice"}, 'the Voice section');
 like($template, qr{id="sound_wake_mode"}, 'the wake-word dropdown');
 like($template, qr{id="sound_wake_input"}, 'the microphone dropdown');
 like($template, qr{id="sound_wake_duck"}, 'the ducking switch');
+like($template, qr{id="sound_wake_preference"}, 'the per-device preference dropdown');
+like($template, qr{Prefer this device}, 'the preference offers Prefer this device');
+like($template, qr{Automatic}, 'and Automatic');
 
 my $sound = do { open my $fh, '<', "$root/public/js/manager/sound.js" or die $!; local $/; <$fh> };
 like($sound, qr{function soundWakeRender}, 'the window renders the reading');
 like($sound, qr{/manager/sound/wake}, 'the window posts the route');
+like($sound, qr{#sound_wake_preference}, 'the window renders the preference');
+like($sound, qr{preference: soundPick\(w, '#sound_wake_preference'\)\.val\(\)}, 'Apply posts the preference');
 my $taskbar = do { open my $fh, '<', "$root/public/js/manager/taskbar_sound.js" or die $!; local $/; <$fh> };
 like($taskbar, qr{function jawnosSoundTaskbarWakeSection}, 'the taskbar has a wake row');
 like($taskbar, qr{data-sound-wake-mode}, 'the taskbar has the dropdown');
@@ -535,6 +553,7 @@ like($session, qr{def app_left\(}, 'the marker can say the app is gone');
 like($session, qr{desktop-app\.pid}, 'the marker has one path');
 my $voice_py = do { open my $fh, '<', "$root/desktop/jawnos_desktop/voice.py" or die $!; local $/; <$fh> };
 like($voice_py, qr{def _watch_desktop\(}, 'the listener watches the desktop app');
+like($voice_py, qr{"preference": str\(self\.settings\.get\("preference"\) or "auto"\)}, 'the desktop listener sends its preference');
 like($voice_py, qr{session\.app_left\(\)}, 'and stops when its app is gone');
 my $qt = do { open my $fh, '<', "$root/desktop/jawnos_desktop/qt_shell.py" or die $!; local $/; <$fh> };
 like($qt, qr{companion\.session_start\(os\.getpid\(\)\)}, 'the Qt shell starts the session');
@@ -570,5 +589,41 @@ like($widget, qr/self\._set_speaking\(bool\(data\.get\("speaking"\)\)\)/, 'the w
 like($widget, qr/def _speak_tick\(self\)/, 'and animates the mouth while it speaks');
 like($voice_py, qr/self\.speaking = True[\s\S]*self\._publish\(\)/, 'the listener publishes when speech starts');
 like($voice_py, qr/self\.speaking = False[\s\S]*self\._publish\(\)/, 'and when it ends');
+
+
+# On a phone the app's wake-word foreground service is the listener; the
+# Sound controls drive it through JAWN_WAKE_WORD and read its state file.
+my $am_log = "$tmp/am.log";
+my $am = "$tmp/am";
+open my $am_fh, '>', $am or die $!;
+print {$am_fh} "#!$^X\n";
+print {$am_fh} "use strict; use JSON::PP ();\n";
+print {$am_fh} "open my \$log, '>>', '$am_log' or die \$!; print {\$log} join(' ', \@ARGV), \"\\n\"; close \$log;\n";
+print {$am_fh} "my (\$op, \$state, \$mode, \$pref);\n";
+print {$am_fh} "for (my \$i = 0; \$i < \@ARGV; \$i++) { if (\$ARGV[\$i] eq '--es') { \$op = \$ARGV[\$i+2] if \$ARGV[\$i+1] eq 'op'; \$state = \$ARGV[\$i+2] if \$ARGV[\$i+1] eq 'state'; \$mode = \$ARGV[\$i+2] if \$ARGV[\$i+1] eq 'mode'; \$pref = \$ARGV[\$i+2] if \$ARGV[\$i+1] eq 'preference'; } }\n";
+print {$am_fh} "if (\$state) { open my \$fh, '>', \$state or die \$!; if (\$op eq 'stop') { print {\$fh} '{\"running\":0,\"gate_ready\":0}'; } else { print {\$fh} JSON::PP::encode_json({ running => 1, gate_ready => 1, mode => \$mode, preference => \$pref, updated => time }); } close \$fh; }\n";
+close $am_fh;
+chmod 0755, $am;
+local $ENV{JAWNOS_VOICE_ANDROID} = '1';
+local $ENV{JAWNOS_VOICE_AM} = $am;
+my $phone_start = JawnOS::Domain::Voice::voice_control('enable', { mode => 'hey_jawn', preference => 'prefer' });
+ok($phone_start->{ok}, 'on a phone the Sound control starts the app wake listener');
+is($phone_start->{via}, 'android', 'through the app broadcast');
+my $phone_status = JawnOS::Domain::Voice::voice_status({ inputs => [] });
+ok($phone_status->{android}, 'the reading marks the Android listener');
+ok($phone_status->{built}, 'the Android listener counts as built');
+ok($phone_status->{listening}, 'and listening while its service runs');
+is($phone_status->{preference}, 'prefer', 'the phone reading carries the preference');
+my $am_args = do { open my $fh, '<', $am_log or die $!; local $/; <$fh> };
+like($am_args, qr/JAWN_WAKE_WORD/, 'the broadcast uses the wake-word action');
+like($am_args, qr/--es op start/, 'the start op is sent');
+like($am_args, qr/--es mode hey_jawn/, 'the mode is passed');
+like($am_args, qr/--es preference prefer/, 'the preference is passed');
+my $phone_stop = JawnOS::Domain::Voice::voice_control('disable', {});
+ok($phone_stop->{ok}, 'disabling stops the Android wake listener');
+my $phone_off = JawnOS::Domain::Voice::voice_status({ inputs => [] });
+ok(!$phone_off->{listening}, 'the phone reading is no longer listening');
+my $phone_test = JawnOS::Domain::Voice::voice_control('test', {});
+ok(!$phone_test->{ok}, 'the microphone test is a computer-only control');
 
 done_testing();

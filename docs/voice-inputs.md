@@ -46,7 +46,15 @@ the room's volume and listening notice) if another listener wins. It plays no li
 chime: a tone through the laptop speakers lands in the open microphone and masks the
 command. The web page's clip listener likewise claims on a deliberate listen without a
 chime. The phone's companion claims on its double-tap listen and plays its device chime.
-When it is on, the desktop app owns its lifetime:
+The phone also listens for the wake word itself now: `JawnWakeService` is a
+`microphone` foreground service running the same microWakeWord model and
+`micro_features` front-end through a native library and the TFLite runtime, with the
+phone's Sound -> Voice controls (`mode`, `Start listening`, `Stop listening` and the
+per-device `Preference`) driving it through the app's `JAWN_WAKE_WORD` broadcast and
+the same `voice-state.json` the desktop listener writes. On a detection it releases the
+microphone, makes a passive claim with the model probability, plays the listening chime
+only on a grant and hands the turn to the companion overlay's recognizer; the gate stays
+paused through the listening conversation and re-arms on the unlistening chime. When it is on, the desktop app owns its lifetime:
 `jawnos-desktop` starts it with the session and stops it on quit; a crash is caught by the
 desktop-pid marker the daemon watches, so the microphone does not outlive the window. A
 `jawnosctl voice enable` on a machine with no app is a standalone run. Mic selection is the `input` setting in

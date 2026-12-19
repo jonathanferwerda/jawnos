@@ -34,6 +34,8 @@ my @MODES = (
 
 my %MODE_LABEL = map { $_->{'value'} => $_->{'label'} } @MODES;
 
+my %PREFERENCES = (auto => 1, prefer => 1, avoid => 1);
+
 my %DEFAULTS = (
 	enabled              => 0,
 	mode                 => 'hey_jawn',
@@ -46,6 +48,7 @@ my %DEFAULTS = (
 	duck                 => 1,
 	duck_percent         => 10,
 	chime                => 1,
+	preference           => 'auto',
 	silence_ms           => 1000,
 	max_utterance_ms     => 12000,
 	conversation_minutes => 5,
@@ -389,6 +392,8 @@ sub voice_settings {
 	$settings{'duck'} = $settings{'duck'} ? 1 : 0;
 	$settings{'mode'} = 'hey_jawn' unless defined $settings{'mode'}
 		&& length $settings{'mode'} && exists $MODE_LABEL{$settings{'mode'}} && $settings{'mode'} ne 'off';
+	$settings{'preference'} = 'auto' unless defined $settings{'preference'}
+		&& !ref $settings{'preference'} && $PREFERENCES{$settings{'preference'}};
 	return \%settings;
 }
 
@@ -456,6 +461,16 @@ sub voice_save {
 		my $voice = defined $changes->{'voice'} ? "$changes->{'voice'}" : '';
 		$error = 'the voice name is too long' if length($voice) > 200;
 		$settings->{'voice'} = $voice unless $error;
+	}
+	if (exists $changes->{'preference'}) {
+		my $preference = defined $changes->{'preference'} ? lc "$changes->{'preference'}" : 'auto';
+		$preference =~ s/^\s+|\s+$//g;
+		if ($PREFERENCES{$preference}) {
+			$settings->{'preference'} = $preference;
+		}
+		else {
+			$error = 'the preference must be automatic, prefer or avoid';
+		}
 	}
 	return { ok => 0, error => $error } if $error;
 	my $saved = _write_json(voice_settings_path(), $settings);
@@ -644,10 +659,11 @@ sub _input_rows {
 sub voice_status {
 	my ($opt) = @_;
 	$opt = {} unless ref $opt eq 'HASH';
+	my $android = voice_android_active();
 	my $settings = voice_settings();
 	my $state = voice_state();
 	my $running = $state->{'running'} ? 1 : 0;
-	$running = 0 if $running && defined $state->{'pid'} && !_pid_alive($state->{'pid'});
+	$running = 0 if $running && !$android && defined $state->{'pid'} && !_pid_alive($state->{'pid'});
 	my $listening = ($running && $settings->{'enabled'} && $state->{'gate_ready'}) ? 1 : 0;
 	my $input_rows = _input_rows($opt);
 	my $engine = $state->{'engine'};
@@ -685,6 +701,7 @@ sub voice_status {
 		duck => $settings->{'duck'} ? 1 : 0,
 		duck_percent => $settings->{'duck_percent'},
 		chime => $settings->{'chime'} ? 1 : 0,
+		preference => $settings->{'preference'},
 		gate_ready => $state->{'gate_ready'} ? 1 : 0,
 		capturing => $state->{'capturing'} ? 1 : 0,
 		busy => $state->{'busy'} ? 1 : 0,
@@ -694,8 +711,9 @@ sub voice_status {
 		# adaptive hands the face back, so both surfaces keep one place.
 		widget_spot => voice_companion_spot_read(),
 		surface => voice_surface(),
-		built => (-x voice_helper_path()) ? 1 : 0,
+		built => ($android || -x voice_helper_path()) ? 1 : 0,
 		helper => voice_helper_path(),
+		android => $android ? 1 : 0,
 		last_wake => $state->{'last_wake'} || 0,
 		last_heard => defined $state->{'last_heard'} ? "$state->{'last_heard'}" : '',
 		last_reply => defined $state->{'last_reply'} ? "$state->{'last_reply'}" : '',
@@ -759,6 +777,104 @@ sub _run {
 	my $code = $rc > 0 ? ($rc >> 8) : 255;
 	my $why = length $! ? "$!" : '';
 	return (1, "exited $code" . (length $why ? " ($why)" : ''));
+}
+
+# The phone's wake listener is the Android app's own foreground service; the
+# same Sound settings drive it through the app's exported receiver, and its
+# state file is the one voice_status reads. JAWNOS_VOICE_ANDROID/AM exist for
+# the tests and an unusual install, matching ChirpAudio's phone path.
+sub voice_android_am_path {
+	my $env = $ENV{'JAWNOS_VOICE_AM'};
+	return $env if defined $env && length $env;
+	return '/system/bin/am';
+}
+
+sub voice_android_active {
+	my $flag = $ENV{'JAWNOS_VOICE_ANDROID'};
+	return 1 if defined $flag && $flag =~ /^(?:1|on|yes|true)$/i;
+	return 0 if defined $flag && $flag =~ /^(?:0|off|no|false)$/i;
+	return 0 unless -x '/system/bin/am';
+	my $pkg = eval { &subs::app_package() } || '';
+	return 0 unless length $pkg;
+	return (-d "/data/data/$pkg") ? 1 : 0;
+}
+
+sub _voice_android_broadcast {
+	my ($op, $extras) = @_;
+	my $am = voice_android_am_path();
+	return 0 unless defined $am && length $am;
+	my $action = eval { &subs::app_action('JAWN_WAKE_WORD') } || 'com.jawnos.app.JAWN_WAKE_WORD';
+	my $component = eval { &subs::app_component('JawnWakeReceiver') } || 'com.jawnos/.app.JawnWakeReceiver';
+	my @argv = ($am, 'broadcast', '--user', '0', '-a', $action, '-n', $component, '--es', 'op', $op);
+	push @argv, @{ (ref $extras eq 'ARRAY' ? $extras : []) };
+	my $pid = fork();
+	return 0 unless defined $pid;
+	if (!$pid) {
+		# Android's am fails when its stdin is a terminal; the jobs inherit
+		# the master's PTY, so detach stdin as well as the output files.
+		open(STDIN, '<', File::Spec->devnull());
+		open(STDOUT, '>', File::Spec->devnull());
+		open(STDERR, '>&', \*STDOUT);
+		{ no warnings 'exec'; exec { $argv[0] } @argv; }
+		exit 127;
+	}
+	waitpid($pid, 0);
+	return (($? >> 8) == 0) ? 1 : 0;
+}
+
+sub _voice_android_state_read {
+	my $state = voice_state();
+	return $state if ref $state eq 'HASH';
+	return {};
+}
+
+sub _voice_android_wait_state {
+	my ($want_running, $timeout_ms) = @_;
+	$timeout_ms = 4000 unless defined $timeout_ms && $timeout_ms =~ /^\d+$/;
+	my $deadline = time() + ($timeout_ms / 1000);
+	while (time() < $deadline) {
+		my $state = _voice_android_state_read();
+		my $running = $state->{'running'} ? 1 : 0;
+		if ($want_running && defined $state->{'error'} && length $state->{'error'}) {
+			return { ok => 0, error => "$state->{'error'}" };
+		}
+		if ($want_running ? $running : !$running) {
+			return { ok => 1, state => $state };
+		}
+		select(undef, undef, undef, 0.05);
+	}
+	return { ok => 0, error => $want_running
+		? 'the Android wake listener did not start'
+		: 'the Android wake listener did not stop' };
+}
+
+sub _voice_android_start {
+	my ($settings) = @_;
+	$settings ||= voice_settings();
+	my @extras = (
+		'--es', 'mode', $settings->{'mode'},
+		'--es', 'preference', $settings->{'preference'} || 'auto',
+		'--es', 'state', voice_state_path(),
+		'--es', 'config', voice_settings_path(),
+	);
+	push @extras, ('--es', 'cutoff', "$settings->{'cutoff'}") if defined $settings->{'cutoff'};
+	my $ok = _voice_android_broadcast('start', \@extras);
+	return { ok => 0, error => 'the Android wake listener did not answer' } unless $ok;
+	my $waited = _voice_android_wait_state(1, 4000);
+	return $waited unless $waited->{'ok'};
+	return { ok => 1, via => 'android' };
+}
+
+sub _voice_android_stop {
+	my $settings = voice_settings();
+	my $ok = _voice_android_broadcast('stop', [
+		'--es', 'state', voice_state_path(),
+		'--es', 'mode', $settings->{'mode'},
+		'--es', 'preference', $settings->{'preference'},
+	]);
+	return { ok => 0, error => 'the Android wake listener did not answer' } unless $ok;
+	my $waited = _voice_android_wait_state(0, 2000);
+	return { ok => 1, via => 'android' };
 }
 
 sub _voice_start {
@@ -833,12 +949,15 @@ sub voice_control {
 	my ($action, $changes) = @_;
 	$action = 'save' unless defined $action && length $action;
 	$changes = {} unless ref $changes eq 'HASH';
+	my $android = voice_android_active();
 	my $status = voice_status($changes);
 
 	if ($action eq 'test') {
+		return { ok => 0, error => 'the microphone test runs on the computer' } if $android;
 		return _voice_test();
 	}
 	if ($action eq 'build') {
+		return { ok => 1, built => 1 } if $android;
 		my $cli = _voice_cli();
 		return { ok => 0, error => 'jawnosctl is not installed' } unless length $cli;
 		my ($failed, $why) = _run(300, $cli, 'voice', 'build');
@@ -854,6 +973,17 @@ sub voice_control {
 	my $saved = voice_save($changes);
 	return $saved unless $saved->{'ok'};
 	my $settings = $saved->{'settings'};
+	my $result = { ok => 1, settings => $settings };
+	if ($android) {
+		if (!$settings->{'enabled'}) {
+			my $stopped = _voice_android_stop();
+			return { %$result, %$stopped };
+		}
+		my $started = _voice_android_start($settings);
+		return { %$result, %$started } unless $started->{'ok'};
+		$result->{'via'} = 'android';
+		return $result;
+	}
 	if ($settings->{'enabled'} && !-x voice_helper_path()) {
 		return {
 			ok => 0,
@@ -862,7 +992,6 @@ sub voice_control {
 		};
 	}
 	my $running = voice_status($changes)->{'running'};
-	my $result = { ok => 1, settings => $settings };
 	if (!$settings->{'enabled'}) {
 		$result = { %$result, %{ _voice_stop() } };
 		return $result;

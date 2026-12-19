@@ -158,6 +158,35 @@ my @cap = collect_claims([[$p5, $f5], [$p6, $f6]]);
 my ($cap_go) = grep { ($_->{decision} || '') eq 'go' } @cap;
 is(($cap_go || {})->{holder}, 'deck-2', 'the deck outranks the watch at equal closeness');
 
+# A per-device preference: Prefer this device wins even when a closer
+# automatic device heard the phrase first; Avoid steps back for an automatic
+# listener even when it is closer.
+my ($p7, $f7) = claim_async({
+	device => 'deck-auto', kind => 'deck', group => 'pref-room',
+	confidence => 0.99, snr => 50, preference => 'auto', window_ms => 120,
+});
+my ($p8, $f8) = claim_async({
+	device => 'watch-preferred', kind => 'watch', group => 'pref-room',
+	confidence => 0.2, snr => 4, preference => 'prefer', window_ms => 120,
+});
+my @pref = collect_claims([[$p7, $f7], [$p8, $f8]]);
+my ($pref_go) = grep { ($_->{decision} || '') eq 'go' } @pref;
+is(($pref_go || {})->{holder}, 'watch-preferred',
+	'a preferred device outranks a closer automatic one');
+
+my ($p9, $f9) = claim_async({
+	device => 'desktop-avoid', kind => 'desktop', group => 'avoid-room',
+	confidence => 1, snr => 50, preference => 'avoid', window_ms => 120,
+});
+my ($p10, $f10) = claim_async({
+	device => 'watch-auto', kind => 'watch', group => 'avoid-room',
+	confidence => 0.1, snr => 1, preference => 'auto', window_ms => 120,
+});
+my @avoid = collect_claims([[$p9, $f9], [$p10, $f10]]);
+my ($avoid_go) = grep { ($_->{decision} || '') eq 'go' } @avoid;
+is(($avoid_go || {})->{holder}, 'watch-auto',
+	'an avoided device yields to an automatic one');
+
 # ---- the ingest guard catches a device that could not claim -----------------
 subs::voice_claim_request({
 	action => 'release', device => 'deck-near', group => 'kitchen',

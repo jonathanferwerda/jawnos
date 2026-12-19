@@ -429,7 +429,8 @@ sub action_53051 {
 	$changes{'cutoff'} = $c->param('cutoff') if defined $c->param('cutoff');
 	$changes{'voice'} = $c->param('voice') if defined $c->param('voice');
 	$changes{'duck_percent'} = $c->param('duck_percent') if defined $c->param('duck_percent');
-	foreach my $flag (qw(speak follow_up notify duck)) {
+	$changes{'preference'} = $c->param('preference') if defined $c->param('preference');
+	foreach my $flag (qw(speak follow_up notify duck chime)) {
 		$changes{$flag} = $c->param($flag) if defined $c->param($flag);
 	}
 	my $result = eval { JawnOS::Domain::Voice::voice_control($action, \%changes) }
@@ -590,7 +591,7 @@ sub action_53064 {
 	my $body = eval { $c->req->json };
 	my %args = ref $body eq 'HASH' ? %$body : ();
 	foreach my $key (qw(action device chip_id kind group place onset_ms onset
-		confidence snr ui_focused explicit transport lease_ms window_ms forward)) {
+		confidence snr preference ui_focused explicit transport lease_ms window_ms forward)) {
 		my $value = $c->param($key);
 		next unless defined $value;
 		$args{$key} = $value;

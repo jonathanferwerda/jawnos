@@ -328,6 +328,10 @@ function soundWakeRender(wake, win) {
 	if (input_select.length && !input_select.is(':focus')) {
 		input_select.val(wake.input_setting || '');
 	}
+	var pref_select = soundPick(w, '#sound_wake_preference');
+	if (pref_select.length && !pref_select.is(':focus')) {
+		pref_select.val(wake.preference || 'auto');
+	}
 	soundPick(w, '#sound_wake_duck').prop('checked', !!wake.duck);
 	var toggle = soundPick(w, '#sound_wake_toggle');
 	toggle.text(wake.listening ? jawnosT('Stop listening') : jawnosT('Start listening'));
@@ -383,6 +387,7 @@ function soundWakeApply(win) {
 		action: 'save',
 		mode: soundPick(w, '#sound_wake_mode').val() || 'off',
 		input: soundPick(w, '#sound_wake_input').val() || '',
+		preference: soundPick(w, '#sound_wake_preference').val() || 'auto',
 		duck: soundPick(w, '#sound_wake_duck').is(':checked') ? 1 : 0
 	}, w);
 }
@@ -399,7 +404,7 @@ function soundWakeToggle(win) {
 		soundNote(jawnosT('Choose a wake word first.'), w);
 		return;
 	}
-	soundWakePost({ action: 'enable', mode: mode, input: soundPick(w, '#sound_wake_input').val() || '' }, w);
+	soundWakePost({ action: 'enable', mode: mode, input: soundPick(w, '#sound_wake_input').val() || '', preference: soundPick(w, '#sound_wake_preference').val() || 'auto' }, w);
 }
 
 function soundWakeTest(win) {

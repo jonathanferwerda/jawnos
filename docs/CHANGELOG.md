@@ -4,6 +4,8 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 (`v<version> - ...`) mark the points where `VERSION` was bumped.
 
 ## 2026-12-19
+- v0.1.6618 - voice: per-device listener preference in Sound and the arbiter, and the phone wake word
+- v0.1.6616 - voice: per-device listener preference in Sound and the arbiter, and the phone listens for the wake word in a foreground service
 
 - v0.1.6617 - companion: keep Music per-second readouts quiet in the layout observer
 - v0.1.6616 - emerge: skip unchanged windows in the preview sweep

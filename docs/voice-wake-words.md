@@ -196,9 +196,12 @@ microphone. The manager is the referee (`lib/JawnOS/Domain/VoiceClaim.pm`,
 - The watch and deck ask for a lease at wake onset, before their chime and capture;
   the desktop starts its capture and listening ring at once, with the claim behind
   it. The manager holds a short claim window (220 ms by default) so a slower link
-  still arrives, then ranks the claims: explicit action, focused page/companion,
-  acoustic closeness (wake confidence plus mic SNR above the learned room floor),
-  capability (desktop > deck/phone > watch), earliest onset, then device id.
+  still arrives, then ranks the claims: explicit action, the device's own
+  preference (Sound -> Voice: Prefer this device, Automatic, or Avoid this
+  device), focused page/companion, acoustic closeness (wake confidence plus mic
+  SNR above the learned room floor), capability (desktop > deck/phone > watch),
+  earliest onset, then device id. The preference rides the claim as
+  `preference=auto|prefer|avoid`; automatic is the default.
 - The winner gets `decision: go`; the others get `decision: yield` and stay
   armed without a chime, ring, record or upload. The desktop drops its optimistic
   capture, puts the volume back and clears the listening ring on a yield. A lease
@@ -216,7 +219,14 @@ microphone. The manager is the referee (`lib/JawnOS/Domain/VoiceClaim.pm`,
 - The desktop listener (`desktop/jawnos_desktop/voice.py`), the T-Deck
   (`jt_14`/`jt_15`) and the watch (`jw_08`/`jw_09`) send the claim over WiFi; the
   Android companion (`JawnCompanionOverlay` + `JawnChime`) claims when its
-  double-tap listen starts and releases on stop.
+  double-tap listen starts and releases on stop. The phone's always-on gate is
+  `JawnWakeService` (a `microphone` foreground service running the same
+  microWakeWord model through the native `micro_features` front-end and TFLite);
+  a wake makes a passive claim carrying the model probability before the chime
+  and recognizer, and a `yield` drops the turn and re-arms the gate. The Sound
+  page's Voice controls on a phone start, stop and configure that service over
+  the `JAWN_WAKE_WORD` broadcast, and its Preference dropdown applies to the
+  phone's claim too.
 - Listening chimes match the watch and deck: A5 (880 Hz, 95 ms) then E6
   (1319 Hz, 65 ms) for the wake, the pair reversed for unlistening. The boards
   and the phone play them; the desktop and the web page's clip listener

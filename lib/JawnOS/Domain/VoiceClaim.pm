@@ -134,6 +134,7 @@ sub _voice_claim_bool {
 }
 
 my %CAP = (desktop => 3, phone => 2, deck => 2, watch => 1, hc => 1, hat => 1, pico => 1);
+my %PREF = (prefer => 2, auto => 1, avoid => 0);
 
 sub _voice_claim_kind {
 	my $kind = _voice_claim_token($_[0]);
@@ -154,6 +155,8 @@ sub _voice_claim_normalize {
 	$confidence = $confidence / 255 if $confidence > 1;
 	my $snr = _voice_claim_num($args->{'snr'} // $args->{'level'}, 0, 0, 50);
 	my $close = sprintf('%.3f', ($confidence * 0.65) + (($snr / 50) * 0.35));
+	my $preference = _voice_claim_token($args->{'preference'} // 'auto');
+	$preference = 'auto' unless exists $PREF{$preference};
 	my $now = _voice_claim_now_ms();
 	my $onset = _voice_claim_num($args->{'onset_ms'} // $args->{'onset'}, 0, 0, 9e15);
 	# A device clock far from the house clock is not an onset; use the arrival
@@ -170,6 +173,8 @@ sub _voice_claim_normalize {
 		confidence => 0 + sprintf('%.3f', $confidence),
 		snr => 0 + sprintf('%.2f', $snr),
 		close => 0 + $close,
+		preference => $preference,
+		pref => $PREF{$preference},
 		ui_focused => _voice_claim_bool($args->{'ui_focused'}),
 		explicit => _voice_claim_bool($args->{'explicit'}),
 		transport => _voice_claim_token($args->{'transport'} // ''),
@@ -191,11 +196,12 @@ sub _voice_claim_lease_from {
 }
 
 # Negative when $a outranks $b. Explicit user action beats a passive wake; a
-# focused page/companion beats an unfocused one; then acoustic closeness
-# (confidence plus SNR above the room), capability, earliest onset and id.
+# device the person marked prefer beats automatic, which beats avoid; a focused
+# page/companion beats an unfocused one; then acoustic closeness (confidence
+# plus SNR above the room), capability, earliest onset and id.
 sub _voice_claim_outranks {
 	my ($a, $b) = @_;
-	for my $key (qw(explicit ui_focused)) {
+	for my $key (qw(explicit pref ui_focused)) {
 		my $d = ($b->{$key} || 0) <=> ($a->{$key} || 0);
 		return $d if $d;
 	}

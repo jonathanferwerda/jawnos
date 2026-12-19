@@ -1510,6 +1510,7 @@ class Daemon:
             "confidence": "%.3f" % confidence,
             "snr": "%.2f" % snr,
             "ui_focused": "1" if ui_focused() else "0",
+            "preference": str(self.settings.get("preference") or "auto"),
             "transport": "http",
         }
         decision = "go"
