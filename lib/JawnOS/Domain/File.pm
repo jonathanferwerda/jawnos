@@ -460,7 +460,10 @@ sub media_fetch_on_demand_p {
 				$agent->{'ua'}->inactivity_timeout(6)->request_timeout(20)->connect_timeout(4)
 					->get_promise($url)
 			};
-			next unless $chain;
+			unless ($chain) {
+				eval { $Manager::log->info('fod: chain failed ' . ($row->{'hostname'} // '?') . ' ' . ($@ || 'undef')) } if $Manager::log;
+				next;
+			}
 			$chain->then(sub {
 				my ($tx) = @_;
 				my $res = $tx ? $tx->res : undef;
@@ -480,6 +483,8 @@ sub media_fetch_on_demand_p {
 				}
 				$finish->(1);
 			})->catch(sub {
+				my ($err) = @_;
+				eval { $Manager::log->info('fod: reject ' . ($row->{'hostname'} // '?') . ' ' . ($err // 'unknown')) } if $Manager::log;
 				$next->();
 			});
 			return;

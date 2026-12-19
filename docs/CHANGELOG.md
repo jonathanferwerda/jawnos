@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-19
 
+- v0.1.6551 - messages: log why a peer fetch was rejected
 - v0.1.6550 - messages: trace each peer asked for a missing picture
 - v0.1.6549 - firmware: request Pico BLE RSSI from the async worker instead of blocking the main loop
 - v0.1.6548 - messages: log a missing-media fetch so an absent picture says why
