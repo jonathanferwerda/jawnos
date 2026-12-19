@@ -27,6 +27,7 @@ import shutil
 import subprocess
 import threading
 import time
+from collections import deque
 
 from . import placement
 
@@ -197,35 +198,59 @@ def make_window_obstacle(box, app="", active=False, kind="window", weight=None):
 
 # Accessibility roles: controls are never stood on; text is soft and stepped
 # off when a clear cell exists. Container/document roles are omitted because
-# their boxes cover whole windows.
+# their boxes cover whole windows. Browser chrome adds tab strips and column
+# headers (sortable tables) to the clickable tier; an element exposing an
+# Action interface is promoted to a control even when its role is generic or
+# an icon, which catches custom-drawn buttons that have no button role.
 _CONTROL_ROLES = frozenset({
     "button", "push button", "toggle button", "check box", "radio button",
-    "link", "menu item", "check menu item", "radio menu item", "combo box",
-    "list item", "tree item", "tab", "page tab", "entry", "text entry",
-    "password text", "spin button", "slider", "scroll bar", "menu",
-    "menu bar", "tool bar", "tool bar item", "check menu", "radio menu",
+    "checkbox", "radio", "switch", "link", "menu item", "check menu item",
+    "radio menu item", "menu item check", "menu item radio", "combo box",
+    "combo", "list item", "tree item", "tab", "page tab", "page tab list",
+    "tab list", "entry", "text entry", "password text", "spin button",
+    "slider", "scroll bar", "menu", "menu bar", "tool bar",
+    "tool bar item", "check menu", "radio menu", "column header",
+    "row header", "table column header", "table row header",
+    "color chooser", "date editor", "dial", "font chooser",
 })
 _TEXT_ROLES = frozenset({
     "label", "text", "paragraph", "heading", "caption", "static",
-    "status bar", "tool tip", "table cell", "tree cell", "list cell",
-    "image", "icon",
+    "static text", "status bar", "tool tip", "table cell", "tree cell",
+    "list cell", "image", "icon",
+})
+# A whole document or container may technically carry an action, but its box
+# covers the desk; only leaf-ish roles are promoted through the Action check.
+_ACTION_ROLES = frozenset({
+    "label", "icon", "image", "heading", "table cell", "tree cell",
+    "list cell", "panel", "section", "filler", "grouping", "unknown", "",
 })
 
 
-def element_kind(role):
-    """Classify an accessible role as ``control``, ``text`` or ``''``."""
+def _clean_role(role):
     name = re.sub(r"[_-]+", " ", str(role or "").strip().lower())
-    name = re.sub(r"\s+", " ", name)
+    return re.sub(r"\s+", " ", name)
+
+
+def element_kind(role, clickable=False):
+    """Classify an accessible role as ``control``, ``text`` or ``''``.
+
+    ``clickable`` is true when the element exposes an accessible action; a
+    generic/custom surface or an icon with an action is a control, never a
+    soft image he may stand on.
+    """
+    name = _clean_role(role)
     if name in _CONTROL_ROLES:
+        return "control"
+    if clickable and name in _ACTION_ROLES:
         return "control"
     if name in _TEXT_ROLES:
         return "text"
     return ""
 
 
-def make_element_obstacle(rect, role, app=""):
+def make_element_obstacle(rect, role, app="", clickable=False):
     """One accessible element as an obstacle, using only role and bounds."""
-    kind = element_kind(role)
+    kind = element_kind(role, clickable)
     if not kind:
         return None
     if not isinstance(rect, dict):
@@ -250,6 +275,22 @@ def make_element_obstacle(rect, role, app=""):
         "app": label,
         "kind": kind,
     }
+
+
+def app_excluded(name, excluded_apps):
+    """True when an AT-SPI application is one the companion should ignore.
+
+    The desktop's own manager page is excluded because the page reports its
+    in-app obstacles itself, but the separate JawnOS Browse window is another
+    application: its back button and tab close controls must stay in the
+    obstacle list so the companion never parks on browser chrome.
+    """
+    lname = str(name or "").strip().lower()
+    if "jawnos" in lname and "browse" in lname:
+        return False
+    return any(str(token).strip().lower() in lname
+               for token in excluded_apps or ()
+               if str(token).strip())
 
 
 def dedupe_obstacles(obstacles):
@@ -596,6 +637,7 @@ class DesktopElementReader:
         self.Atspi = None
         self.CoordType = None
         self.StateType = None
+        self.Action = None
         self.script = str(script or "")
         self.perl = shutil.which("perl") or ""
         try:
@@ -605,6 +647,7 @@ class DesktopElementReader:
             self.Atspi = Atspi
             self.CoordType = getattr(Atspi, "CoordType", None)
             self.StateType = getattr(Atspi, "StateType", None)
+            self.Action = getattr(Atspi, "Action", None)
         except Exception as exc:
             self.log.debug("AT-SPI2 element reader unavailable in process: %s", exc)
 
@@ -698,14 +741,28 @@ class DesktopElementReader:
                 out.append(child)
         return out
 
+    def _action_count(self, acc):
+        """How many accessible actions this node exposes (0 when none)."""
+        try:
+            if self.Action is not None and hasattr(self.Action, "get_n_actions"):
+                return max(0, int(self.Action.get_n_actions(acc)))
+        except Exception:
+            pass
+        try:
+            fn = getattr(acc, "get_n_actions", None)
+            if callable(fn):
+                return max(0, int(fn()))
+        except Exception:
+            pass
+        return 0
+
     def read(self, excluded_apps=(), max_nodes=4800, max_depth=22,
-             per_window=350):
+             per_window=600):
         if not self.available:
             return []
         if self.Atspi is None:
             return self._read_helper()
         obstacles = []
-        excluded = [str(name).strip().lower() for name in excluded_apps if str(name).strip()]
         used = 0
         try:
             desktop = self.Atspi.get_desktop(0)
@@ -718,34 +775,50 @@ class DesktopElementReader:
                 app_name = str(app.get_name() or "")
             except Exception:
                 app_name = ""
-            lname = app_name.lower()
-            if any(token in lname for token in excluded):
+            if app_excluded(app_name, excluded_apps):
                 continue
             for window in self._children(app, 32):
                 if used >= max_nodes:
                     break
                 if not self._showing(window):
                     continue
-                stack = [(window, 0)]
-                local = 0
-                while stack and local < per_window and used < max_nodes:
-                    node, depth = stack.pop()
-                    used += 1
-                    local += 1
-                    try:
-                        role = str(node.get_role_name() or "")
-                    except Exception:
-                        role = ""
-                    kind = element_kind(role)
-                    if kind and self._showing(node):
-                        rect = self._extents(node)
-                        obstacle = make_element_obstacle(rect, role, app_name)
-                        if obstacle:
-                            obstacles.append(obstacle)
-                    if depth < max_depth and local < per_window and used < max_nodes:
-                        children = self._children(node)
-                        for child in reversed(children):
-                            stack.append((child, depth + 1))
+                branches = self._children(window)
+                # Walk each direct child branch breadth-first with a fair share
+                # of the window budget: a Chromium/Qt WebEngine document subtree
+                # can hold thousands of text nodes, and a plain depth-first walk
+                # let it starve the shallow toolbar/tab-strip branch where the
+                # back button and tab close controls live.
+                window_used = 0
+                for index, branch in enumerate(branches):
+                    if used >= max_nodes or window_used >= per_window:
+                        break
+                    remaining = per_window - window_used
+                    left = max(1, len(branches) - index)
+                    budget = min(remaining, max(1, remaining // left))
+                    queue = deque([(branch, 1)])
+                    local = 0
+                    while queue and local < budget and used < max_nodes:
+                        node, depth = queue.popleft()
+                        used += 1
+                        window_used += 1
+                        local += 1
+                        try:
+                            role = str(node.get_role_name() or "")
+                        except Exception:
+                            role = ""
+                        clickable = False
+                        if _clean_role(role) in _ACTION_ROLES:
+                            clickable = self._action_count(node) > 0
+                        kind = element_kind(role, clickable)
+                        if kind and self._showing(node):
+                            rect = self._extents(node)
+                            obstacle = make_element_obstacle(
+                                rect, role, app_name, clickable)
+                            if obstacle:
+                                obstacles.append(obstacle)
+                        if depth < max_depth and local < budget and used < max_nodes:
+                            for child in self._children(node):
+                                queue.append((child, depth + 1))
         return dedupe_obstacles(obstacles)
 
 

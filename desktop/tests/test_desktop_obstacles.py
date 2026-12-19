@@ -124,6 +124,122 @@ class DesktopObstacleTests(unittest.TestCase):
                           windows[0]["right"], windows[0]["bottom"]),
                          (0.0, 0.0, 1200.0, 900.0))
 
+    def test_clickable_roles_cover_browser_chrome_and_action_icons(self):
+        self.assertEqual(do.element_kind("page tab list"), "control")
+        self.assertEqual(do.element_kind("tab list"), "control")
+        self.assertEqual(do.element_kind("column header"), "control")
+        self.assertEqual(do.element_kind("switch"), "control")
+        self.assertEqual(do.element_kind("static text"), "text")
+        # An icon or generic panel exposing an action is clickable, not soft.
+        self.assertEqual(do.element_kind("icon", clickable=True), "control")
+        self.assertEqual(do.element_kind("panel", clickable=True), "control")
+        self.assertEqual(do.element_kind("icon", clickable=False), "text")
+        # A whole document carrying an action is still a container, not a control.
+        self.assertEqual(do.element_kind("document web", clickable=True), "")
+        rect = {"left": 10, "top": 20, "right": 110, "bottom": 60}
+        icon = do.make_element_obstacle(rect, "icon", "Chromium", True)
+        self.assertEqual(icon["kind"], "control")
+        self.assertEqual(icon["weight"], do.CONTROL_WEIGHT)
+
+    def test_browse_window_is_not_excluded_but_the_manager_is(self):
+        self.assertTrue(do.app_excluded("JawnOS", ("jawnos",)))
+        self.assertTrue(do.app_excluded("jawnos-voice-widget", ("jawnos",)))
+        self.assertFalse(do.app_excluded("JawnOS Browse", ("jawnos",)))
+        self.assertFalse(do.app_excluded("Chromium", ("jawnos",)))
+
+    def test_element_reader_walks_branches_fairly_and_reads_actions(self):
+        class _States:
+            def __init__(self, showing):
+                self.showing = showing
+
+            def contains(self, _state):
+                return self.showing
+
+        class _Node:
+            def __init__(self, role, rect=(0, 0, 100, 30), children=(),
+                         name="", showing=True, actions=0):
+                self.role = role
+                self.rect = rect
+                self.children = list(children)
+                self.name = name
+                self.showing = showing
+                self.actions = actions
+
+            def get_role_name(self):
+                return self.role
+
+            def get_name(self):
+                return self.name
+
+            def get_child_count(self):
+                return len(self.children)
+
+            def get_child(self, index):
+                return self.children[index]
+
+            def get_state_set(self):
+                return _States(self.showing)
+
+            def get_n_actions(self):
+                return self.actions
+
+        class _StateType:
+            SHOWING = 1
+
+        class _CoordType:
+            SCREEN = 0
+
+        class _Component:
+            @staticmethod
+            def get_extents(node, _coord):
+                return node.rect
+
+        # A huge document branch listed first must not starve the shallow
+        # toolbar branch where the back button and tab close live.
+        document = _Node("document web", children=[
+            _Node("paragraph", rect=(0, 100 + i, 100, 120 + i),
+                  name="line %d" % i)
+            for i in range(400)
+        ])
+        toolbar = _Node("tool bar", children=[
+            _Node("push button", rect=(8, 8, 48, 40), name="Back"),
+            _Node("icon", rect=(60, 8, 84, 40), name="Close tab", actions=1),
+        ])
+        window = _Node("frame", rect=(0, 0, 800, 600), name="Chromium",
+                        children=[document, toolbar])
+        app = _Node("application", name="Chromium", children=[window])
+        desktop = _Node("desktop", children=[app])
+
+        class _Action:
+            @staticmethod
+            def get_n_actions(node):
+                return node.actions
+
+        class _Atspi:
+            CoordType = _CoordType
+            StateType = _StateType
+            Component = _Component
+            Action = _Action
+
+            def get_desktop(self, _index):
+                return desktop
+
+        reader = do.DesktopElementReader()
+        reader.Atspi = _Atspi()
+        reader.CoordType = _CoordType
+        reader.StateType = _StateType
+        reader.Action = _Action
+        obstacles = reader.read(excluded_apps=("jawnos",), per_window=40)
+        controls = [item for item in obstacles if item["kind"] == "control"]
+        self.assertGreaterEqual(len(controls), 3,
+                                "the toolbar branch keeps its share")
+        roles = {(item["left"], item["top"]): item["kind"]
+                 for item in obstacles}
+        self.assertEqual(roles.get((8, 8)), "control")
+        self.assertEqual(roles.get((60, 8)), "control")
+        self.assertTrue(any(item["app"].startswith("Chromium")
+                            for item in obstacles))
+
     def test_watcher_snapshots_and_calls_on_change_when_moved(self):
         state = {"boxes": [do.make_window_obstacle(
             {"left": 0, "top": 0, "right": 200, "bottom": 200},

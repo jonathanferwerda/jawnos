@@ -164,6 +164,15 @@ like($peek_fn // '', qr/thejawnCompanionPeekMoved = false/, 'a fresh peek starts
 unlike($peek_fn // '', qr/setTimeout/, 'the peek starts no return before the pointer moves');
 like($peek_arm_fn // '', qr/thejawnCompanionPeekWait\(/, 'arming reads the movement gate');
 like($companion, qr/THEJAWN_PEEK_FRACTION/, 'only a corner of him peeks back');
+like($companion, qr/^function thejawnCompanionHinted\s*\(/m, 'a tickled-off spot is shunned as "not here"');
+like($companion, qr/THEJAWN_HINT_MS/, 'the hint has a lifetime so a spot is not shunned forever');
+like($companion, qr/thejawnCompanionHint = \{ left: Math\.round\(hereLeft\)/, 'the tickle records the spot he was tickled off');
+like($companion, qr/\[role="checkbox"\]/, 'checkbox roles are clickable surfaces');
+like($companion, qr/\[role="switch"\]/, 'switch and other ARIA controls are clickable');
+like($companion, qr/\[role="combobox"\]/, 'a combobox is a clickable surface');
+like($companion, qr/summary, select,/, 'native summary and select controls are clickable');
+like($companion, qr/\[role="slider"\]/, 'sliders and spin buttons are clickable surfaces');
+like($companion, qr/\[role="treeitem"\]/, 'tree items are clickable too');
 like($companion, qr/thejawnCompanionChaseSample\(e\)/, 'pointer movement feeds the chase meter');
 like($companion, qr/thejawnCompanionHideState === 'peek'/, 'a hover on the peek sends him back into hiding');
 like($companion, qr/thejawn_companion_returning/, 'the way home wears its own slow transition');
@@ -756,6 +765,20 @@ var chaseFirst = sandbox.thejawnCompanionChaseStep({ heat: 0, at: 0 }, { now: 99
 check(chaseFirst.heat === 0, 'the first sample starts the clock instead of filling the meter');
 check(sandbox.thejawnCompanionChaseStep({ heat: 999, at: 1000 }, { now: 1100, speed: 1, over: true }, { full: 200 }).heat === 200,
 	'the meter is capped at full');
+/* a tickle says "not here": the spot is shunned until the hint expires */
+var hintNow = { left: 100, top: 100, until: 5000 };
+check(sandbox.thejawnCompanionHinted({ left: 110, top: 95 }, hintNow, 4000) === true, 'a spot near the tickle is shunned');
+check(sandbox.thejawnCompanionHinted({ left: 300, top: 100 }, hintNow, 4000) === false, 'a distant spot is still allowed');
+check(sandbox.thejawnCompanionHinted({ left: 100, top: 100 }, hintNow, 5000) === false, 'the hint expires');
+check(sandbox.thejawnCompanionHinted({ left: 100, top: 100 }, null, 4000) === false, 'no hint shuns nothing');
+var hintAreas = [ { left: 100, top: 100, count: 5, last: 5 }, { left: 300, top: 300, count: 1, last: 1 } ];
+var hintGeo = { w: 72, h: 86, vw: 800, vh: 600, limit: 0, bar: 40, hint: hintNow, now: 4000 };
+var hintHome = sandbox.thejawnCompanionAreaHome(hintAreas, hintGeo);
+check(hintHome && hintHome.left === 300, 'home skips the tickled-off spot while the hint holds');
+var hintExpired = sandbox.thejawnCompanionAreaHome(hintAreas, { w: 72, h: 86, vw: 800, vh: 600, limit: 0, bar: 40, hint: hintNow, now: 6000 });
+check(hintExpired && hintExpired.left === 100, 'and allows it again after the hint expires');
+var hintManual = sandbox.thejawnCompanionHomeTarget({ left: 100, top: 100 }, hintAreas, hintGeo);
+check(hintManual && hintManual.manual === null && hintManual.spot.left === 300, 'a tickled-off pin falls back to the next clear spot');
 /* a peek waits for the pointer to actually move before its return starts */
 var peekWait = sandbox.thejawnCompanionPeekWait({ moved: false }, false, 5000);
 check(peekWait.moved === false && peekWait.wait === 0, 'a still pointer holds the peek open');

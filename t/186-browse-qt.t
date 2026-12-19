@@ -150,6 +150,8 @@ like($src, qr/gpu\.prepare_env\(\)/,
 	'the Chromium GPU flags are applied before the QApplication');
 like($src, qr/prepare_wayland_env\(\)/,
 	'and the Wayland hint when the session needs it');
+like($src, qr/QT_LINUX_ACCESSIBILITY_ALWAYS_ON/,
+	'Browse exposes its controls over AT-SPI for the desktop companion');
 
 like($launcher, qr/from jawnos_desktop\.browser import main/,
 	'the same launcher entry still starts Browse');

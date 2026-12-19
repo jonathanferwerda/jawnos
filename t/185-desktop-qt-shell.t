@@ -1819,6 +1819,10 @@ like($qt, qr/gpu\.prepare_env\(remote_ice=True\)/,
 unlike($browse, qr/remote_ice=True/,
 	'Browse does not, so a web page still cannot read this machine\'s LAN addresses');
 like($qt, qr/gpu\.prepare_env\(remote_ice=True\)/, 'the shell applies it');
+like($qt, qr/QT_LINUX_ACCESSIBILITY_ALWAYS_ON/,
+	'the shell exposes its controls over AT-SPI for the desktop companion');
+like($browse, qr/QT_LINUX_ACCESSIBILITY_ALWAYS_ON/,
+	'and Browse does too');
 my $gpu_at = index($qt, 'gpu.prepare_env(remote_ice=True)');
 my $app_at = index($qt, 'app = QApplication');
 ok($gpu_at >= 0 && $app_at > $gpu_at,

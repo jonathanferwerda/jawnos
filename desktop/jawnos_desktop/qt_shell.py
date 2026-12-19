@@ -1543,6 +1543,10 @@ def main(argv=None):
     # candidate, so the viewer could not connect from this view without it.
     gpu.prepare_env(remote_ice=True)
     prepare_wayland_env()
+    # The GTK companion reads AT-SPI to avoid clickable controls; force Qt's
+    # accessibility bridge on Linux so buttons and tabs expose their bounds.
+    if sys.platform.startswith("linux"):
+        os.environ.setdefault("QT_LINUX_ACCESSIBILITY_ALWAYS_ON", "1")
 
     try:
         from PySide6.QtCore import (

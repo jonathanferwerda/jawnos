@@ -278,6 +278,9 @@ like($widget, qr{face_cache_path}, 'the widget keeps a face for a locked house')
 ok(-s "$root/desktop/jawnos_desktop/face.svg", 'a fallback face ships with the widget');
 my $placement = do { open my $fh, '<', "$root/desktop/jawnos_desktop/placement.py" or die $!; local $/; <$fh> };
 like($placement, qr{def choose_spot}, 'placement ranks a clear usual spot first');
+like($placement, qr{def tickle_step}, 'placement owns the rapid-hover meter');
+like($placement, qr{def spot_hinted}, 'and the not-here hint check');
+like($placement, qr{def layout_obstacles_fresh}, 'and the focused-page obstacle gate');
 like($placement, qr{def remember_spot}, 'a person\'s drop is remembered as a usual spot');
 my $routes = do { open my $fh, '<', "$root/lib/JawnOS/Routes/manager_sound.pm" or die $!; local $/; <$fh> };
 like($routes, qr{/manager/sound/wake/layout}, 'the page can report its layout to the manager');
@@ -365,8 +368,14 @@ like($widget, qr{_glide_to\(wx, wy\)}, 'a native fling boomerangs back to the fa
 like($widget, qr{self.drag_distance > 80 and duration < 0\.5}, 'a native fling is a throw under 500 ms');
 like($widget, qr{def _drag_target}, 'a native drop follows the pointer, not the cached window position');
 like($widget, qr{if self\.manual_spot:}, 'the manual drop is kept in the ranked spots');
-unlike($widget, qr{if self\.manual_spot:\n\s+self\.blocked_since = 0\.0\n\s+self\.manual_obstacles = signature\n\s+return True},
-	'a covered manual drop no longer returns before the obstacle check');
+like($widget, qr{if \(self\.manual_spot\n\s+and abs\(self\.manual_spot\[0\] - current\["left"\]\) <= 2\n\s+and abs\(self\.manual_spot\[1\] - current\["top"\]\) <= 2\):[\s\S]{0,400}?return True},
+	'a manual drop holds even when a window or control covers it');
+like($widget, qr{def _tickle_at\(self, px, py, now=None\)}, 'rapid hover over the face fills the tickle meter');
+like($widget, qr{def _tickle_away\(self\)}, 'a full tickle meter steps him off the spot');
+like($widget, qr{placement\.tickle_step\(}, 'the widget uses the shared tickle rule');
+like($widget, qr{self\.hint_spot = \{"left": face_left, "top": face_top,}, 'a tickle marks the spot as not here');
+like($widget, qr{placement\.layout_obstacles_fresh\(layout, at, time\.time\(\)\)}, 'page obstacles apply only while the page is focused');
+like($widget, qr{self\._reset_tickle\(\)}, 'a drag resets the tickle meter');
 like($widget, qr{self\._start_obstacle_watcher\(\)}, 'the widget starts the OS obstacle watcher');
 like($widget, qr{DesktopObstacleWatcher}, 'and reads desktop windows on a background thread');
 like($widget, qr{self\.obstacle_watcher\.snapshot\(\)}, 'merging the OS obstacles into every avoidance pass');

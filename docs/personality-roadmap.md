@@ -10,7 +10,7 @@ time-of-day feeds, the expressed-affect wording, the learned acceptance/dismissa
 initiative (`TheJawnMood`, `t/768`–`t/771`) — slice 5's helper and guardian grants, its
 read-only `scripts/persona_audit.pl`, and the handoff/dependency safeguards (`t/782-persona-safeguards.t`) — and slice 6's draggable desktop companion, the face on the
 desktop itself from the Guide pill's switch (`t/777`), shipped with the audit below — and slice 7's
-persona-voiced greeting, house grounding line, daily wardrobe and Guide-pill room (`t/778`) — slice 8's utility job, speech tint, size choice and speech bubble (`t/779`) — slice 9's notices and click-means-bubble (`t/780`) — slice 10's edge-aware bubble input and fluid conversation (`t/781`) — slice 11's variable endpointing and barge-in (`t/782`) — slice 12's interrupting notices (`t/783`) — and the recorded handoff tool (`handoff`, `t/783-persona-handoff.t`) — slice 13's conversation-owned initiative voice (`t/784`) — and slice 14's takes-the-hint interjections (`t/785`) — and slice 15's living desktop companion: a shorter conversational hello, a real frown and shake when shaken, eyes that come back to the person, an idle repertoire, an eased hover that opens his arms, a phone keyboard he steps above and returns from when it closes, and a rounder, shaded face (`t/764`, `t/777`, `t/778`) — and slice 16's in-place bubble chat, a downward gaze and the Gigantic and Humungous sizes (`t/777`, `t/779`, `t/781`) — and the companion's three usual spots ranked over the last week (a manual drop holds until it is covered, then the highest clear one wins; a drop clear of windows and clickables counts, and one on text or a picture holds too; a spot records the screen it was made on, so one from a much larger screen is not reused on a small one), its three-tier desktop manners (never on a clickable, off text and pictures when clear, and off a text field the moment it is used), a step aside that looks for a clear usual spot before it moves and keeps off
+persona-voiced greeting, house grounding line, daily wardrobe and Guide-pill room (`t/778`) — slice 8's utility job, speech tint, size choice and speech bubble (`t/779`) — slice 9's notices and click-means-bubble (`t/780`) — slice 10's edge-aware bubble input and fluid conversation (`t/781`) — slice 11's variable endpointing and barge-in (`t/782`) — slice 12's interrupting notices (`t/783`) — and the recorded handoff tool (`handoff`, `t/783-persona-handoff.t`) — slice 13's conversation-owned initiative voice (`t/784`) — and slice 14's takes-the-hint interjections (`t/785`) — and slice 15's living desktop companion: a shorter conversational hello, a real frown and shake when shaken, eyes that come back to the person, an idle repertoire, an eased hover that opens his arms, a phone keyboard he steps above and returns from when it closes, and a rounder, shaded face (`t/764`, `t/777`, `t/778`) — and slice 16's in-place bubble chat, a downward gaze and the Gigantic and Humungous sizes (`t/777`, `t/779`, `t/781`) — and the companion's three usual spots ranked over the last week (a manual drop holds even when something covers it, until you move him again or tickle him off, then the highest clear one wins; a drop clear of windows and clickables counts, and one on text or a picture holds too; a spot records the screen it was made on, so one from a much larger screen is not reused on a small one), its three-tier desktop manners (never on a clickable, off text and pictures when clear, and off a text field the moment it is used), a step aside that looks for a clear usual spot before it moves and keeps off
 the taskbar strip, and a drag that never opens the bubble (`t/777`) — and a rapid chase that drives him off the edge of the glass, peeks him back from a corner, hides him to another corner while the pointer keeps at him, and walks him slowly home once it stops (`t/777`). Still ahead:
 the remaining boundary fixtures.
 **Entry point:** `docs/roadmap.md`. This is the personable-machine track's character layer:
@@ -775,13 +775,16 @@ produces a real downward gaze.
 **He can be tickled off.** A still hover only holds his attention; it no longer winds him up or
 makes him run. Rapid pointer movement over him fills a chase meter — about a second and a half of
 real back-and-forth — and the meter walks him from perturbed through annoyed to raging with his arms
-going. At the top he slips off the nearest edge, waits a beat, then peeks a corner of his face back
-onto the glass. The pointer finding that peek sends him off again, and the next peek comes from a
-different corner; a still pointer holds him at the corner, and a few seconds after it moves he walks
-slowly back to his usual spot. When the tickle stops, the meter cools and the mood steps back down to
-calm. The meter, the mood ladder, the corner choice and the edge spots are pure helpers
+going. The tickle takes the hint "not here": the desktop overlay steps straight off that spot and
+shuns it for a few minutes, while the page face slips off the nearest edge, waits a beat, then peeks
+a corner of his face back onto the glass. The pointer finding that peek sends him off again, and the
+next peek comes from a different corner; a still pointer holds him at the corner, and a few seconds
+after it moves he walks slowly back to another clear usual place rather than the one that was
+tickled. When the tickle stops, the meter cools and the mood steps back down to calm. The meter, the
+mood ladder, the corner choice and the edge spots are pure helpers
 (`thejawnCompanionChaseStep`, `thejawnCompanionChaseMoodFor`, `thejawnCompanionPeekCorner`,
-`thejawnCompanionCornerSpot`), pinned by `t/777`.
+`thejawnCompanionCornerSpot`, `thejawnCompanionHinted`, `placement.tickle_step`), pinned by
+`t/777` and `t/1601`.
 
 **A phone has a keyboard.** The glass is the visual viewport. A focused bubble waits out the
 keyboard animation and steps him — and the bubble above him — back into the visible band on

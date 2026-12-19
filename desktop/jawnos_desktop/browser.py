@@ -3098,6 +3098,12 @@ def main(argv=None):
     # Chromium flags when it initialises.
     gpu.prepare_env()
     prepare_wayland_env()
+    # Qt's AT-SPI bridge is normally dormant until a screen reader asks for
+    # it. The GTK desktop companion reads AT-SPI controls to keep off browser
+    # chrome (the back button, tabs and their close buttons), so make this
+    # house application expose its controls.
+    if sys.platform.startswith("linux"):
+        os.environ.setdefault("QT_LINUX_ACCESSIBILITY_ALWAYS_ON", "1")
     # Record the tree before any page exists, so a certificate error can
     # consult this install's anchors.
     try:

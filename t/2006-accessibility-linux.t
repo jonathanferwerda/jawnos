@@ -215,6 +215,9 @@ my $browser_fixture = write_json_file('browser.json', {
 	like($helper, qr/sub perform_obstacles/, 'with one obstacle reader entry point');
 	like($helper, qr/sub gdbus_obstacles/, 'and a gdbus fallback when the Atspi typelib is absent');
 	like($helper, qr/org\.a11y\.atspi\.Component\.GetExtents/, 'that asks only for element bounds');
+		like($helper, qr/page tab list/, 'browser tab strips are clickable controls');
+		like($helper, qr/column header/, 'and sortable column headers too');
+		like($helper, qr/jawnos.*browse|browse.*jawnos/s, 'JawnOS Browse keeps its controls in the obstacle list');
 }
 
 # Missing tools/bus degrade to a clear JSON error instead of a crash.

@@ -1110,6 +1110,7 @@ sub url_from_tree {
 
 my $PYTHON_OBSTACLES = <<'PYSCRIPT';
 import sys, json
+from collections import deque
 try:
     import gi
     gi.require_version('Atspi', '2.0')
@@ -1120,8 +1121,8 @@ except Exception as exc:
 
 max_nodes = int(sys.argv[1]) if len(sys.argv) > 1 else 400
 per_window = int(sys.argv[2]) if len(sys.argv) > 2 else 120
-CONTROL = set("button push button toggle button check box radio button link menu item check menu item radio menu item combo box list item tree item tab page tab entry text entry password text spin button slider scroll bar menu menu bar tool bar tool bar item check menu radio menu".split())
-TEXT = set("label text paragraph heading caption static status bar tool tip table cell tree cell list cell image icon".split())
+CONTROL = set(["button", "push button", "toggle button", "check box", "radio button", "checkbox", "radio", "switch", "link", "menu item", "check menu item", "radio menu item", "menu item check", "menu item radio", "combo box", "combo", "list item", "tree item", "tab", "page tab", "page tab list", "tab list", "entry", "text entry", "password text", "spin button", "slider", "scroll bar", "menu", "menu bar", "tool bar", "tool bar item", "check menu", "radio menu", "column header", "row header", "table column header", "table row header", "color chooser", "date editor", "dial", "font chooser"])
+TEXT = set(["label", "text", "paragraph", "heading", "caption", "static", "static text", "status bar", "tool tip", "table cell", "tree cell", "list cell", "image", "icon"])
 
 def clean_role(value):
     return ' '.join(str(value or '').replace('_', ' ').replace('-', ' ').lower().split())
@@ -1195,30 +1196,39 @@ for app in children(desktop, 64):
         app_name = str(app.get_name() or '')
     except Exception:
         app_name = ''
-    if 'jawnos' in app_name.lower():
+    if 'jawnos' in app_name.lower() and 'browse' not in app_name.lower():
         continue
     for win in children(app, 32):
         if used >= max_nodes:
             break
         if not showing(win):
             continue
-        stack = [(win, 0)]
-        local = 0
-        while stack and local < per_window and used < max_nodes:
-            acc, depth = stack.pop()
-            used += 1
-            local += 1
-            try:
-                role = str(acc.get_role_name() or '')
-            except Exception:
-                role = ''
-            if kind_for(role) and showing(acc):
-                rect = extents(acc)
-                if rect and rect[2] - rect[0] >= 4 and rect[3] - rect[1] >= 4:
-                    out.append({"left": rect[0], "top": rect[1], "right": rect[2], "bottom": rect[3], "role": role, "app": app_name})
-            if depth < 20 and local < per_window and used < max_nodes:
-                for child in reversed(children(acc)):
-                    stack.append((child, depth + 1))
+        branches = children(win)
+        window_used = 0
+        for index, branch in enumerate(branches):
+            if used >= max_nodes or window_used >= per_window:
+                break
+            remaining = per_window - window_used
+            left = max(1, len(branches) - index)
+            budget = min(remaining, max(1, remaining // left))
+            queue = deque([(branch, 1)])
+            local = 0
+            while queue and local < budget and used < max_nodes:
+                acc, depth = queue.popleft()
+                used += 1
+                window_used += 1
+                local += 1
+                try:
+                    role = str(acc.get_role_name() or '')
+                except Exception:
+                    role = ''
+                if kind_for(role) and showing(acc):
+                    rect = extents(acc)
+                    if rect and rect[2] - rect[0] >= 4 and rect[3] - rect[1] >= 4:
+                        out.append({"left": rect[0], "top": rect[1], "right": rect[2], "bottom": rect[3], "role": role, "app": app_name})
+                if depth < 20 and local < budget and used < max_nodes:
+                    for child in children(acc):
+                        queue.append((child, depth + 1))
 print(json.dumps({"ok": 1, "service_connected": 1, "dependency": "python3-gi/Atspi", "obstacles": out}))
 PYSCRIPT
 
@@ -1229,8 +1239,8 @@ sub gdbus_obstacles {
 	my $apps = gdbus_children($address, $registry, $root_path, $timeout);
 	my @out;
 	my $used = 0;
-	my @control = qw(button link entry slider scroll bar menu item combo box list item tree item tab page tab check box radio button toggle button spin button);
-	my @text = qw(label text paragraph heading caption static status bar tool tip table cell tree cell list cell image icon);
+	my @control = ('button', 'push button', 'toggle button', 'check box', 'radio button', 'checkbox', 'radio', 'switch', 'link', 'menu item', 'check menu item', 'radio menu item', 'menu item check', 'menu item radio', 'combo box', 'combo', 'list item', 'tree item', 'tab', 'page tab', 'page tab list', 'tab list', 'entry', 'text entry', 'password text', 'spin button', 'slider', 'scroll bar', 'menu', 'menu bar', 'tool bar', 'tool bar item', 'check menu', 'radio menu', 'column header', 'row header', 'table column header', 'table row header', 'color chooser', 'date editor', 'dial', 'font chooser');
+	my @text = ('label', 'text', 'paragraph', 'heading', 'caption', 'static', 'static text', 'status bar', 'tool tip', 'table cell', 'tree cell', 'list cell', 'image', 'icon');
 	my %control = map { $_ => 1 } @control;
 	my %text = map { $_ => 1 } @text;
 	my $kind_for = sub {
@@ -1246,7 +1256,7 @@ sub gdbus_obstacles {
 		my ($bus, $path) = @{$app};
 		my $dest = length($bus) ? $bus : $registry;
 		my $name = gdbus_field($address, $dest, $path, 'org.a11y.atspi.Accessible.GetName', $timeout);
-		next if lc($name) =~ /jawnos/;
+		next if lc($name) =~ /jawnos/ && lc($name) !~ /browse/;
 		my $wins = gdbus_children($address, $dest, $path, $timeout);
 		foreach my $win ( @{$wins} ) {
 			last if $used >= $max_nodes;

@@ -239,6 +239,69 @@ class PlacementTest(unittest.TestCase):
             placement.origin_for_spot(900, 700, 0, 0, 800, 600, 100, 120,
                                       over=over),
             (708, 490))
+    def test_tickle_meter_fills_only_on_fast_movement_over_him(self):
+        state = {"heat": 0, "at": 0}
+        state = placement.tickle_step(
+            state, {"now": 999999, "speed": 1.0, "over": True},
+            full=200)
+        self.assertEqual(state["heat"], 0.0,
+                         "the first sample starts the clock")
+        state = placement.tickle_step(
+            {"heat": 0, "at": 1000},
+            {"now": 1100, "speed": 0.8, "over": True},
+            rapid=0.5, full=200, cool=0.5)
+        self.assertEqual(state["heat"], 100.0)
+        self.assertFalse(state["triggered"])
+        state = placement.tickle_step(state, {"now": 1200, "speed": 0.8,
+                                               "over": True},
+                                       rapid=0.5, full=200, cool=0.5)
+        self.assertEqual(state["heat"], 200.0)
+        self.assertTrue(state["triggered"])
+        cooled = placement.tickle_step(
+            {"heat": 150, "at": 1000},
+            {"now": 1100, "speed": 0.1, "over": True},
+            rapid=0.5, full=200, cool=0.5)
+        self.assertEqual(cooled["heat"], 100.0)
+        away = placement.tickle_step(
+            {"heat": 150, "at": 1000},
+            {"now": 1100, "speed": 0.8, "over": False},
+            rapid=0.5, full=200, cool=0.5)
+        self.assertEqual(away["heat"], 100.0)
+        floor = placement.tickle_step(
+            {"heat": 190, "at": 1000},
+            {"now": 1100, "speed": 0.0, "over": False},
+            rapid=0.5, full=200, cool=5)
+        self.assertEqual(floor["heat"], 0.0)
+        capped = placement.tickle_step(
+            {"heat": 999, "at": 1000},
+            {"now": 1100, "speed": 1.0, "over": True}, full=200)
+        self.assertEqual(capped["heat"], 200.0)
+
+    def test_hinted_spot_is_shunned_until_it_expires(self):
+        hint = {"left": 100, "top": 100, "until": 1000}
+        self.assertTrue(placement.spot_hinted(
+            {"left": 110, "top": 95}, hint, 500))
+        self.assertFalse(placement.spot_hinted(
+            {"left": 200, "top": 100}, hint, 500))
+        self.assertFalse(placement.spot_hinted(
+            {"left": 100, "top": 100}, hint, 1000))
+        self.assertFalse(placement.spot_hinted(
+            {"left": 100, "top": 100}, None, 500))
+        self.assertFalse(placement.spot_hinted(None, hint, 500))
+
+    def test_page_obstacles_only_apply_while_the_page_is_focused(self):
+        page = {"focused": True, "visible": True}
+        self.assertTrue(placement.layout_obstacles_fresh(page, 100, 104))
+        self.assertFalse(placement.layout_obstacles_fresh(
+            {"focused": False, "visible": True}, 100, 104))
+        self.assertFalse(placement.layout_obstacles_fresh(
+            {"focused": True, "visible": False}, 100, 104))
+        self.assertFalse(placement.layout_obstacles_fresh(page, 100, 120))
+        self.assertFalse(placement.layout_obstacles_fresh({}, 0, 1))
+        self.assertFalse(placement.layout_obstacles_fresh(None, 0, 1))
+        # An older report without the focus field keeps its old meaning.
+        self.assertTrue(placement.layout_obstacles_fresh(
+            {"windows": []}, 100, 104))
 
 
 if __name__ == "__main__":

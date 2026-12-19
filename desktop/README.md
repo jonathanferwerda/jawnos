@@ -256,11 +256,23 @@ the avoidance pass immediately over the OS snapshot. It then tries the person's
 spot first, then the ranked usual spots in order (the number 2 and number 3
 positions), and finally the nearest clear cell. A drag records a new usual spot,
 so the next move is back to a place the person chose; a manual drop holds while
-clear and steps off when a window or clickable control covers it. Text and
-pictures are the soft tier: a spot only soft-covered is still a valid fallback,
-and he steps off text or a picture only when a fully clear usual spot or cell
-exists, so a full-screen page background or text box never sends him hunting
-from corner to corner when the layout heartbeat refreshes.
+clear and now holds even when a window or clickable control opens over it (a
+tickle clears the pin). Text and pictures are the soft tier: a spot only
+soft-covered is still a valid fallback, and he steps off text or a picture only
+when a fully clear usual spot or cell exists, so a full-screen page background
+or text box never sends him hunting from corner to corner when the layout
+heartbeat refreshes. The page's own controls count only while that page window
+is focused, so a background manager page does not pretend to be in front of
+another application. Clickable surfaces include browser tab strips and their
+close buttons, tab/tool bars, sortable headers, switches, combo boxes and any
+accessible element that exposes an action (icons and custom-drawn controls
+included); the AT-SPI reader walks each window branch breadth-first with a fair
+share of the node budget, so a huge web document cannot starve the toolbar
+where the back button lives. JawnOS Browse and the desktop shell force Qt's
+AT-SPI bridge on so their controls are visible to the companion. A rapid
+back-and-forth over the face fills a tickle meter; at the top he moves off
+that spot at once and shuns it for a few minutes, treating the gesture as a
+hint that says not here.
 
 The spot follows the face between the two halves of adaptive. A drop, a pin or
 an avoidance step posts the face's screen position to

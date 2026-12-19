@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-19
 
+- v0.1.6570 - companion: tickle means not here, sticky manual drops, better clickables
 - v0.1.6569 - chat: menu pills select a full-height subsection
 - v0.1.6568 - budget: dedupe concurrent vape backfill rows and finalize usage rate
 - v0.1.6567 - budget: merge slth into stlth and repair vape 1 mL quantities

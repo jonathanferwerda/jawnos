@@ -393,12 +393,14 @@ function thejawnCompanionFreeSpot(spot, o) {
    spot wins, and the highest soft one is used only when no clear one is free. */
 function thejawnCompanionAreaHome(areas, o) {
 	if (!Array.isArray(areas) || !areas.length) { return null; }
+	o = o || {};
 	var list = areas.slice().sort(function (a, b) {
 		var d = thejawnCompanionNum(b.count, 0) - thejawnCompanionNum(a.count, 0);
 		return d !== 0 ? d : thejawnCompanionNum(b.last, 0) - thejawnCompanionNum(a.last, 0);
 	});
 	var fallback = null;
 	for (var i = 0; i < list.length; i++) {
+		if (thejawnCompanionHinted(list[i], o.hint, o.now)) { continue; }
 		var spot = thejawnCompanionFreeSpot(list[i], o);
 		if (!spot) { continue; }
 		if (!spot.soft) { return spot; }
@@ -445,7 +447,9 @@ function thejawnCompanionHeld(el) {
    manual spot, the ranking takes over: most-used clear, then second, then
    third, then nothing (out of the way). */
 function thejawnCompanionHomeTarget(manualSpot, areas, o) {
-	var manual = thejawnCompanionSpotValid(manualSpot)
+	o = o || {};
+	var manual = (thejawnCompanionSpotValid(manualSpot)
+		&& !thejawnCompanionHinted(manualSpot, o.hint, o.now))
 		? thejawnCompanionClampedSpot(manualSpot, o) : null;
 	if (manual) { return { spot: manual, manual: manual }; }
 	var home = thejawnCompanionAreaHome(areas, o);
@@ -488,6 +492,22 @@ var THEJAWN_HIDE_PEEK_MS = 900;       /* hidden this long, then a peek */
 var THEJAWN_PEEK_PATIENCE_MS = 5000;  /* after the pointer next moves, go home */
 var THEJAWN_RETURN_MS = 1600;         /* the slow way back */
 var THEJAWN_PEEK_FRACTION = 0.3;      /* how much of him peeks out */
+/* A tickle means "not here": his current spot is shunned for a while so the
+   slow way home lands somewhere else rather than the place that annoyed him. */
+var THEJAWN_HINT_MS = 300000;
+var THEJAWN_HINT_RADIUS = 40;
+
+/* True when a spot is the place a tickle just pushed him off, until the hint
+   expires. Pure, so t/777 can drive it. */
+function thejawnCompanionHinted(spot, hint, now, radius) {
+	if (!spot || !hint || typeof spot !== 'object' || typeof hint !== 'object') { return false; }
+	var at = thejawnCompanionNum(now, Date.now());
+	var until = thejawnCompanionNum(hint.until, 0);
+	if (until > 0 && at >= until) { return false; }
+	var r = Math.max(0, thejawnCompanionNum(radius, THEJAWN_HINT_RADIUS));
+	return Math.abs(thejawnCompanionNum(hint.left, 0) - thejawnCompanionNum(spot.left, 0)) <= r
+		&& Math.abs(thejawnCompanionNum(hint.top, 0) - thejawnCompanionNum(spot.top, 0)) <= r;
+}
 
 function thejawnCompanionBox(left, top, w, h) {
 	return { left: left, top: top, right: left + w, bottom: top + h };
@@ -1334,6 +1354,7 @@ function thejawnCompanionRestore(el) {
 		windows: thejawnCompanionWindows(),
 		controls: obstacles.controls,
 		soft: obstacles.soft,
+		hint: thejawnCompanionHint,
 		margin: thejawnCompanionAvoidMargin, over: g.over,
 		controlMargin: thejawnCompanionControlMargin,
 		softMargin: thejawnCompanionSoftMargin
@@ -1344,6 +1365,23 @@ function thejawnCompanionRestore(el) {
 	var spot = plan.spot
 		|| thejawnCompanionAreaBest(thejawnCompanionAreas)
 		|| stored.spot;
+	/* A tickled-off spot is not home: if the fallback lands on it, pick a
+	   nearby cell that clears the hinted box. */
+	if (spot && thejawnCompanionHinted(spot, thejawnCompanionHint, Date.now())) {
+		var hintedBox = {
+			left: thejawnCompanionNum(thejawnCompanionHint.left, 0),
+			top: thejawnCompanionNum(thejawnCompanionHint.top, 0),
+			right: thejawnCompanionNum(thejawnCompanionHint.left, 0) + g.w,
+			bottom: thejawnCompanionNum(thejawnCompanionHint.top, 0) + g.h
+		};
+		var alt = thejawnCompanionAvoidSpot({
+			pos: thejawnCompanionDefaultPos(g.w, g.h, g.vw, g.vh, g.limit, g.bar, g.over),
+			w: g.w, h: g.h, vw: g.vw, vh: g.vh, limit: g.limit, bar: g.bar,
+			windows: thejawnCompanionWindows(), controls: [ hintedBox ],
+			soft: obstacles.soft, over: g.over
+		});
+		spot = (alt && !thejawnCompanionHinted(alt, thejawnCompanionHint, Date.now())) ? alt : null;
+	}
 	if (spot) {
 		var placed = thejawnCompanionPlace(el, spot);
 		/* A saved manual spot holds even when it is no longer clear: the
@@ -1380,6 +1418,7 @@ function thejawnCompanionSave(el) {
    there, so he stays there regardless of what it covers, until the next
    deliberate drop or pin replaces it. Programmatic steps never reach here. */
 function thejawnCompanionRecordArea(el) {
+	thejawnCompanionHint = null;
 	var left = parseFloat(el.css('left')), top = parseFloat(el.css('top'));
 	if (!isFinite(left) || !isFinite(top)) { return; }
 	var g = thejawnCompanionGlass(el);
@@ -1566,6 +1605,7 @@ function thejawnCompanionUndodgeKeyboard() {
 		windows: thejawnCompanionWindows(),
 		controls: obstacles.controls,
 		soft: obstacles.soft,
+		hint: thejawnCompanionHint,
 		margin: thejawnCompanionAvoidMargin, over: g.over,
 		controlMargin: thejawnCompanionControlMargin,
 		softMargin: thejawnCompanionSoftMargin
@@ -4272,6 +4312,7 @@ var thejawnCompanionChaseHeat = 0;
 var thejawnCompanionChaseAt = 0;
 var thejawnCompanionChaseLast = null;
 var thejawnCompanionChaseMood = '';
+var thejawnCompanionHint = null;
 var thejawnCompanionHideState = '';
 var thejawnCompanionHideCorner = -1;
 var thejawnCompanionHideTimer = null;
@@ -4331,7 +4372,7 @@ function thejawnCompanionWindows() {
    His own face and bubble are never obstacles. One 700 ms cache keeps the
    300 ms avoidance tick from reading every rect several times a second, and a
    focus change clears it so a field that is picked up is seen at once. */
-var thejawnCompanionClickSelector = 'button, a[href], [role="button"], [role="menuitem"], [role="link"], [role="tab"], [role="option"], [data-jw-action], [data-jw-change], [data-jw-input], [data-jw-keydown], .jonathan, .desk_file, .folders_file, .start_menu_list, .start_menu_more_item, .manager_search_result, label, input[type="button"], input[type="submit"], input[type="reset"], input[type="checkbox"], input[type="radio"], input[type="file"], input[type="color"], input[type="range"], #search_entanglement, .taskbar_widget, #taskbar_clock, .window_toggle, .taskbar_pin';
+var thejawnCompanionClickSelector = 'button, a[href], summary, select, [role="button"], [role="menuitem"], [role="menuitemcheckbox"], [role="menuitemradio"], [role="link"], [role="tab"], [role="option"], [role="checkbox"], [role="radio"], [role="switch"], [role="combobox"], [role="slider"], [role="spinbutton"], [role="treeitem"], [data-jw-action], [data-jw-change], [data-jw-input], [data-jw-keydown], .jonathan, .desk_file, .folders_file, .start_menu_list, .start_menu_more_item, .manager_search_result, label, input[type="button"], input[type="submit"], input[type="reset"], input[type="checkbox"], input[type="radio"], input[type="file"], input[type="color"], input[type="range"], #search_entanglement, .taskbar_widget, #taskbar_clock, .window_toggle, .taskbar_pin';
 var thejawnCompanionInputSelector = 'input, textarea, select, [contenteditable="true"], [role="textbox"]';
 var thejawnCompanionSoftSelector = 'p, h1, h2, h3, h4, h5, h6, img, picture, figure, canvas, video';
 var thejawnCompanionObstaclesCache = { at: 0, controls: [], soft: [] };
@@ -4458,6 +4499,7 @@ function thejawnCompanionAvoid() {
 	var geometry = {
 		w: g.w, h: g.h, vw: g.vw, vh: g.vh, limit: g.limit, bar: g.bar,
 		windows: windows, controls: controls, soft: soft,
+		hint: thejawnCompanionHint,
 		margin: thejawnCompanionAvoidMargin, over: g.over, controlMargin: thejawnCompanionControlMargin,
 		softMargin: thejawnCompanionSoftMargin
 	};
@@ -4700,6 +4742,33 @@ function thejawnCompanionHideNow() {
 	thejawnCompanionSetFaceAct('');
 	thejawnCompanionSetFaceMood(el, thejawnCompanionHomeMood);
 	thejawnBubbleHide(true);
+	/* The tickle is a hint: "not here". Remember the spot as shunned and drop
+	   a pin on it before sliding off the glass, so the return home goes
+	   somewhere else. Save while he still has the real coordinates. */
+	var hereLeft = parseFloat(el.css('left')), hereTop = parseFloat(el.css('top'));
+	if (isFinite(hereLeft) && isFinite(hereTop)) {
+		thejawnCompanionHint = { left: Math.round(hereLeft), top: Math.round(hereTop),
+			until: Date.now() + THEJAWN_HINT_MS };
+		var dropped = false;
+		if (thejawnCompanionManualSpot
+			&& Math.abs(thejawnCompanionManualSpot.left - hereLeft) <= 2
+			&& Math.abs(thejawnCompanionManualSpot.top - hereTop) <= 2) {
+			thejawnCompanionManualSpot = null;
+			dropped = true;
+		}
+		var keptAreas = [];
+		for (var ai = 0; ai < thejawnCompanionAreas.length; ai++) {
+			if (thejawnCompanionHinted(thejawnCompanionAreas[ai], thejawnCompanionHint, Date.now())) {
+				dropped = true;
+			} else {
+				keptAreas.push(thejawnCompanionAreas[ai]);
+			}
+		}
+		if (dropped) {
+			thejawnCompanionAreas = keptAreas;
+			thejawnCompanionSave(el);
+		}
+	}
 	var g = thejawnCompanionGlass(el);
 	var corner = thejawnCompanionHideCorner;
 	if (corner < 0) { corner = thejawnCompanionPeekCorner(-1); }
@@ -5054,6 +5123,7 @@ function thejawnCompanionPinFirst() {
 	if (!clear) { return false; }
 	var spot = { left: clear.left, top: clear.top };
 	thejawnCompanionManualSpot = spot;
+	thejawnCompanionHint = null;
 	var list = [];
 	for (var i = 0; i < thejawnCompanionAreas.length; i++) {
 		var a = thejawnCompanionAreas[i];

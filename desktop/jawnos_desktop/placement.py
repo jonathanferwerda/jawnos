@@ -406,3 +406,79 @@ def remember_spot(spots, left, top, now, limit=3, radius=40, week=7 * 86400):
     fresh.sort(key=lambda spot: (spot.get("count", 0), spot.get("last", 0)),
                reverse=True)
     return fresh[:limit]
+
+
+# A rapid back-and-forth over him is a hint: "not here". The numbers match
+# the page companion's chase meter so both halves of adaptive feel the same:
+# about a second and a half of real rapid movement fills it, then it cools
+# once the pointer settles.
+TICKLE_RAPID = 0.5        # px/ms that counts as rapid movement
+TICKLE_FULL_MS = 1500.0  # rapid movement over him to fill the meter
+TICKLE_COOL = 0.2        # heat lost per ms while not rapid
+HINT_TTL = 300.0         # seconds a "not here" spot stays shunned
+HINT_RADIUS = 40.0       # px around the shunned spot that stays shunned
+
+
+def tickle_step(state, sample, rapid=TICKLE_RAPID, full=TICKLE_FULL_MS,
+                cool=TICKLE_COOL):
+    """One pointer sample's contribution to the rapid-hover (tickle) meter.
+
+    Only speed while the pointer is over the face heats the meter; a slow or
+    away sample cools it. A full meter means the person has said "not here".
+    """
+    state = state or {}
+    sample = sample or {}
+    now = float(sample.get("now") or 0.0)
+    at = float(state.get("at") or 0.0)
+    dt = max(0.0, now - at) if at > 0 else 0.0
+    heat = max(0.0, float(state.get("heat") or 0.0))
+    rapid = max(0.0, float(rapid))
+    full = max(1.0, float(full))
+    cool = max(0.0, float(cool))
+    speed = max(0.0, float(sample.get("speed") or 0.0))
+    if sample.get("over") and speed >= rapid:
+        heat += dt
+    else:
+        heat -= dt * cool
+    heat = clamp(heat, 0.0, full)
+    return {"heat": heat, "at": now, "triggered": heat >= full}
+
+
+def spot_hinted(spot, hint, now, radius=HINT_RADIUS):
+    """True when a spot is the place the person just tickled him off."""
+    if not isinstance(spot, dict) or not hint:
+        return False
+    try:
+        until = float(hint.get("until") or 0.0)
+        if until > 0 and float(now) >= until:
+            return False
+        left = float(spot.get("left"))
+        top = float(spot.get("top"))
+        hleft = float(hint.get("left"))
+        htop = float(hint.get("top"))
+    except (KeyError, TypeError, ValueError):
+        return False
+    radius = max(0.0, float(radius))
+    return abs(left - hleft) <= radius and abs(top - htop) <= radius
+
+
+def layout_obstacles_fresh(layout, at, now, max_age=8.0):
+    """True when a page layout report describes the page on the glass now.
+
+    A hidden page or one whose window is behind another application reports
+    controls and text that are not clickable where the report says they are;
+    only a focused, visible page contributes page obstacles to the desktop
+    overlay.
+    """
+    if not isinstance(layout, dict) or not layout:
+        return False
+    try:
+        if float(now) - float(at or 0.0) > float(max_age):
+            return False
+    except (TypeError, ValueError):
+        return False
+    if layout.get("visible") is False:
+        return False
+    if layout.get("focused") is False:
+        return False
+    return True

@@ -891,6 +891,13 @@ class FloatingJawn:
         # on every layout: the first ranked spot (#1-#3) to clear is home.
         self.displaced_from = None
         self.displaced_manual = False
+        # Rapid hover over the face is a "not here" hint: the meter fills on
+        # fast pointer samples while over him and the hinted spot is shunned
+        # for a while so an escape or a return does not come straight back.
+        self.tickle_heat = 0.0
+        self.tickle_at = 0.0
+        self.tickle_last = None
+        self.hint_spot = None
         self.greeting_count = 0
         self.greeting_last = ""
         # The shared companion spec arrives on the wake reading; until the
@@ -1805,7 +1812,7 @@ class FloatingJawn:
         gy = 0 if abs(dy) < 30 else (GAZE if dy > 0 else -GAZE)
         return gx, gy
 
-    def _on_pointer_at(self, px, py):
+    def _on_pointer_at(self, px, py, now=None):
         """Look toward a pointer event; called on the GTK thread only."""
         if self.stop_event.is_set() or not self.window or self.status == "idle":
             return False
@@ -1819,7 +1826,115 @@ class FloatingJawn:
         if (gx, gy) != (self.gaze_x, self.gaze_y):
             self.gaze_x, self.gaze_y = gx, gy
             self._apply_face()
+        self._tickle_at(px, py, now)
         return False
+
+    def _reset_tickle(self):
+        self.tickle_heat = 0.0
+        self.tickle_at = 0.0
+        self.tickle_last = None
+
+    def _tickle_at(self, px, py, now=None):
+        """Fill the rapid-hover meter and step away when the person is done."""
+        if self.status == "idle" or self.drag:
+            return False
+        pos = self._face_screen_pos()
+        if pos is None:
+            return False
+        wx, wy = pos
+        over = (wx - 8 <= px <= wx + self.face_w + 8
+                and wy - 8 <= py <= wy + self.face_h + 8)
+        now_ms = (time.monotonic() if now is None else float(now)) * 1000.0
+        last = self.tickle_last
+        speed = 0.0
+        if last is not None and now_ms > last[2]:
+            speed = math.hypot(px - last[0], py - last[1]) / (now_ms - last[2])
+        self.tickle_last = (float(px), float(py), now_ms)
+        step = placement.tickle_step(
+            {"heat": self.tickle_heat, "at": self.tickle_at},
+            {"now": now_ms, "speed": speed, "over": over})
+        self.tickle_heat = step["heat"]
+        self.tickle_at = step["at"]
+        if step["triggered"]:
+            return self._tickle_away()
+        return False
+
+    def _tickle_away(self):
+        """Move off a tickled spot and mark it "not here" for a while."""
+        self._reset_tickle()
+        if (self.stop_event.is_set() or self.drag or not self.window
+                or not self.portrait):
+            return False
+        pos = self._face_screen_pos()
+        if pos is None:
+            return False
+        try:
+            alloc = self.portrait.get_allocation()
+            width = max(1, alloc.width)
+            height = max(1, alloc.height)
+            screen = self.window.get_screen()
+            vw, vh = screen.get_width(), screen.get_height()
+        except Exception:
+            return False
+        face_left, face_top = float(pos[0]), float(pos[1])
+        now = time.time()
+        self.hint_spot = {"left": face_left, "top": face_top,
+                          "until": now + placement.HINT_TTL}
+        # The tickle says "not here": drop a pin on this spot and any earned
+        # spot near it so a later escape cannot return straight onto it.
+        self.manual_spot = None
+        self.manual_obstacles = None
+        self.displaced_from = None
+        self.displaced_manual = False
+        self.spots = [
+            spot for spot in self.spots
+            if not placement.spot_hinted(spot, self.hint_spot, now)
+        ]
+        geometry = self._layout_geometry()
+        sx, sy, obstacles = geometry if geometry is not None else (0.0, 0.0, [])
+        signature = placement.obstacle_signature(obstacles)
+        avoid = placement.box(face_left - 8, face_top - 8,
+                              width + 16, height + 16)
+        choose_obstacles = list(obstacles) + [{
+            "left": avoid["left"], "top": avoid["top"],
+            "right": avoid["right"], "bottom": avoid["bottom"],
+            "weight": 4.0, "active": False, "app": "not here",
+            "kind": "control",
+        }]
+        spots = self._layout_spots(sx, sy, vw, vh, width, height)
+        current = {"left": face_left, "top": face_top}
+        over = self._frame_over()
+        plan = placement.choose_spot(
+            current, spots, choose_obstacles, vw, vh, width, height,
+            top=placement.DEFAULT_TOP, bottom=placement.DEFAULT_BOTTOM,
+            step=placement.DEFAULT_STEP, margin=placement.DEFAULT_MARGIN,
+            over=over)
+        if not plan:
+            return False
+        target_left = int(round(plan["left"] - alloc.x))
+        target_top = int(round(plan["top"] - alloc.y))
+        target_left = max(-over["left"] - alloc.x,
+                          min(target_left,
+                              vw - self.face_w + over["right"] - alloc.x))
+        target_top = max(-over["top"] - alloc.y,
+                         min(target_top,
+                             vh - self.face_h + over["bottom"] - alloc.y))
+        try:
+            wx, wy = self.window.get_position()
+        except Exception:
+            wx, wy = target_left, target_top
+        if abs(target_left - wx) < 4 and abs(target_top - wy) < 4:
+            return False
+        self.log.info("tickled off %d,%d to %d,%d",
+                      face_left, face_top, target_left, target_top)
+        self._glide_to(target_left, target_top)
+        self.avoid_last_move = now
+        self.blocked_since = 0.0
+        self.manual_obstacles = signature
+        save_layout(int(round(plan["left"])), int(round(plan["top"])),
+                    self.spots, manual=False)
+        self._publish_spot_at(plan["left"], plan["top"])
+        return True
 
     def _apply_layout_character(self, layout):
         """Take the character the webui chose, without waiting for a poll."""
@@ -1885,7 +2000,8 @@ class FloatingJawn:
         if not self.pointer_listener and PointerListener is not None:
             try:
                 listener = PointerListener(
-                    lambda x, y: GLib.idle_add(self._on_pointer_at, x, y))
+                    lambda x, y: GLib.idle_add(
+                        self._on_pointer_at, x, y, time.monotonic()))
                 if listener.start():
                     self.pointer_listener = listener
                     self.log.info("looking at the pointer events, not a timer")
@@ -2009,6 +2125,7 @@ class FloatingJawn:
         if event.button != 1:
             return False
         self._stop_glide()
+        self._reset_tickle()
         x, y = self.window.get_position()
         try:
             alloc = self.portrait.get_allocation()
@@ -2132,6 +2249,7 @@ class FloatingJawn:
             # A deliberate drop is a new home: no return is pending.
             self.displaced_from = None
             self.displaced_manual = False
+            self.hint_spot = None
             save_layout(left, top, self.spots, manual=True)
             self._publish_spot_at(left, top)
         elif self.drag:
@@ -3235,6 +3353,7 @@ class FloatingJawn:
         self.manual_obstacles = self._current_obstacle_signature()
         self.displaced_from = None
         self.displaced_manual = False
+        self.hint_spot = None
         spots = []
         for spot in self.spots:
             try:
@@ -4452,7 +4571,7 @@ class FloatingJawn:
         with self.layout_lock:
             layout = dict(self.layout)
             at = self.layout_at
-        fresh = bool(layout) and time.time() - at <= 8
+        fresh = placement.layout_obstacles_fresh(layout, at, time.time())
         sx, sy = 0.0, 0.0
         obstacles = []
         if fresh:
@@ -4575,6 +4694,7 @@ class FloatingJawn:
         self.manual_spot = self.face_pos if manual else None
         self.displaced_from = None
         self.displaced_manual = False
+        self.hint_spot = None
         self.spot_at = page_at
         save_layout(self.face_pos[0], self.face_pos[1],
                     self.spots, manual=manual, at=page_at)
@@ -4617,8 +4737,16 @@ class FloatingJawn:
                 continue
         for spot in self.spots:
             spots.append(dict(spot))
+        now = time.time()
+        if self.hint_spot:
+            spots = [spot for spot in spots
+                     if not placement.spot_hinted(spot, self.hint_spot, now)]
         if not spots:
             spots = placement.default_spots(vw, vh, width, height)
+            if self.hint_spot:
+                allowed = [spot for spot in spots
+                           if not placement.spot_hinted(spot, self.hint_spot, now)]
+                spots = allowed or spots
         return spots
 
     def _layout_fullscreen(self):
@@ -4703,6 +4831,15 @@ class FloatingJawn:
         vw, vh = screen.get_width(), screen.get_height()
         over = self._frame_over()
         box = placement.box(current["left"], current["top"], width, height)
+        if (self.manual_spot
+                and abs(self.manual_spot[0] - current["left"]) <= 2
+                and abs(self.manual_spot[1] - current["top"]) <= 2):
+            # The person put him here; a window or control opening over the
+            # spot does not evict him. Only a tickle (which clears the pin)
+            # or another manual move changes it.
+            self.blocked_since = 0.0
+            self.manual_obstacles = signature
+            return True
         if not any(placement.overlaps(box, obstacle, 2)
                    for obstacle in obstacles
                    if not placement.is_soft(obstacle)):
