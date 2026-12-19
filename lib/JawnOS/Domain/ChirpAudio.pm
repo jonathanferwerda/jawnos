@@ -578,7 +578,12 @@ sub chirp_audio_read_pcm {
 		my $left = $deadline - Time::HiRes::time();
 		last if $left <= 0;
 		$select->can_read($left > 0.25 ? 0.25 : $left) or next;
-		my $got = sysread($fh, my $chunk, 16384);
+		# Read only what this window still needs: asking for a full chunk
+		# could take the first bytes of the next slot out of the pipe and
+		# drop them, drifting the listener's slot alignment.
+		my $need = $want - length($pcm);
+		$need = 16384 if $need > 16384;
+		my $got = sysread($fh, my $chunk, $need);
 		last unless defined $got && $got > 0;
 		$pcm .= $chunk;
 	}

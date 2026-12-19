@@ -260,6 +260,14 @@ is(length(subs::chirp_audio_broker_read($broker, 100, 1, 2)), 1600,
 	'the broker reads a slot of PCM from one open stream');
 is(subs::chirp_audio_broker_read({ %{$broker}, fh => undef }, 100, 1, 0.2), undef,
 	'a broker with no stream reads nothing');
+pipe(my $exact_read, my $exact_write) or die "pipe: $!";
+print {$exact_write} ("\0\0" x 1000);    # 2000 bytes, 250 ms at 8 kHz
+close $exact_write;
+my $exact_broker = { pid => 0, fh => $exact_read, rate => 8000 };
+is(length(subs::chirp_audio_broker_read($exact_broker, 100, 1, 2)), 1600,
+	'the broker reads exactly the requested window, never a byte past it');
+is(length(subs::chirp_audio_broker_read($exact_broker, 100, 1, 2)), 400,
+	'and leaves the next slot bytes in the pipe');
 
 pipe(my $drain_read, my $drain_write) or die "pipe: $!";
 my $drain = { pid => 0, fh => $drain_read, rate => 8000 };
