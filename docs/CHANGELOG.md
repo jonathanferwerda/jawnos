@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-19
 
+- v0.1.6575 - downloads: the app release names 0.118.526 (jawnos-app-1524-0.118.526.apk)
 - v0.1.6574 - translate: allow arbitrary source content into English
 - v0.1.6573 - guide: deterministic multi-entry ledger plans and house canonicalization
 - v0.1.6572 - chat: menu pills work from the menu button on wide windows
