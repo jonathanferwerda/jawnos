@@ -777,5 +777,8 @@ void jawn_setup() {
       deckLog("%s", "[voice] WiFi fetch worker could not start");
     }
   }
+  // ESP-NOW peer mesh (jt_20): starts only if configRestore already put WiFi in
+  // a mode; otherwise loop() retries when WiFi comes up.
+  espnow_setup();
 }
 

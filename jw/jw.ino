@@ -9,6 +9,10 @@
 #include <UrlEncode.h>
 #include <WiFi.h>
 #include <WiFiClientSecure.h>
+// ESP-NOW peer mesh (jw_21): the sketch preprocessor prototypes its callbacks
+// before jw_21 is seen, so the ESP-NOW headers must be visible here too.
+#include <esp_now.h>
+#include <esp_wifi.h>
 // The house CA. Every house TLS client pins it as a trust anchor.
 #include <house_ca.h>
 #include <HTTPClient.h>
@@ -42,7 +46,7 @@
 #include "fonts/clock_font_72.c"
 
 // JawnWatch index: the original jw.ino was split into ordered parts
-// (jw_01_*.ino .. jw_16_*.ino). PlatformIO concatenates them after this index
+// (jw_01_*.ino .. jw_21_espnow.ino). PlatformIO concatenates them after this index
 // in sorted order, so the body is unchanged. setup()/loop() forward to the
 // original bodies, renamed jawn_setup()/jawn_loop() in jw_03_setup.ino and
 // jw_04_loop.ino.

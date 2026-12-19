@@ -57,6 +57,9 @@ our $CHIRP_SEND_LEAD_MS = 180;
 # much early. The deck has its own serial parse and speaker start latency.
 our $CHIRP_ANDROID_SEND_LEAD_MS = 410;
 our $CHIRP_DECK_SEND_LEAD_MS = 260;
+# The watch also parses the console line and opens its own codec before the
+# first symbol plays; measure its own startup rather than the deck's.
+our $CHIRP_WATCH_SEND_LEAD_MS = 300;
 our $CHIRP_ANDROID_WARMUP_MS = 200;
 # A capture broadcast has a variable launch before AudioRecord settles. Its
 # one-shot take reads a wider window than a desktop broker slot, starting one
@@ -349,47 +352,101 @@ sub chirp_deck_mac_matches {
 	return (length $prefix && index($key, $prefix) >= 0) ? 1 : 0;
 }
 
-sub chirp_deck_devices {
+# Every chip row the devices table knows, with its lower-cased purpose. A
+# device row's chip_ids column is a JSON array; a live query answers a blessed
+# list-like collection, so dereference it rather than trust a plain ARRAY.
+sub _chirp_chip_rows {
 	my $rows = eval { &subs::db_select('devices')->hashes } || [];
 	my $list = eval { [ @{$rows} ] } || [];
-	my @decks;
+	my @chips;
 	foreach my $d (@{$list}) {
 		next unless ref $d eq 'HASH' && $d->{'chip_ids'};
 		my $chips = eval { decode_json($d->{'chip_ids'}) } || [];
 		foreach my $c (@{ (ref $chips eq 'ARRAY' ? $chips : []) }) {
 			next unless ref $c eq 'HASH';
-			my $purpose = lc($c->{'purpose'} // '');
-			next unless $purpose eq 'teletype' || $purpose eq 'deck';
 			next unless defined $c->{'id'} && length $c->{'id'};
-			push @decks, {
-				chip_id   => $c->{'id'},
-				name      => $c->{'name'} || 'T-Deck',
-				bluetooth => $c->{'bluetooth'} || '',
-				ip        => $c->{'ip'} || '',
-				version   => $c->{'version'} || '',
-			};
+			push @chips, { chip => $c, purpose => lc($c->{'purpose'} // '') };
 		}
+	}
+	return \@chips;
+}
+
+sub chirp_deck_devices {
+	my @decks;
+	foreach my $r (@{ &_chirp_chip_rows() }) {
+		my $purpose = $r->{'purpose'};
+		next unless $purpose eq 'teletype' || $purpose eq 'deck';
+		my $c = $r->{'chip'};
+		push @decks, {
+			chip_id   => $c->{'id'},
+			name      => $c->{'name'} || 'T-Deck',
+			bluetooth => $c->{'bluetooth'} || '',
+			ip        => $c->{'ip'} || '',
+			version   => $c->{'version'} || '',
+		};
 	}
 	return \@decks;
 }
 
-# The deck's USB serial port: match the MAC in /dev/serial/by-id against the
-# deck's stored Bluetooth address. A Pico on the same desk has a different
-# label, so the deck is picked without guessing.
-sub chirp_deck_port {
-	my ($args) = @_;
+# The T-Watch S3 sends the same chirp frame from its own speaker; it is listed
+# with its own purpose so the beacon drives it beside a T-Deck.
+sub chirp_watch_devices {
+	my @watches;
+	foreach my $r (@{ &_chirp_chip_rows() }) {
+		next unless $r->{'purpose'} eq 'watch';
+		my $c = $r->{'chip'};
+		push @watches, {
+			chip_id   => $c->{'id'},
+			name      => $c->{'name'} || 'T-Watch',
+			bluetooth => $c->{'bluetooth'} || '',
+			ip        => $c->{'ip'} || '',
+			version   => $c->{'version'} || '',
+			kind      => 'watch',
+			purpose   => 'watch',
+		};
+	}
+	return \@watches;
+}
+
+# Every board the host can drive the chirp on (deck and watch), each carrying
+# its kind and stored purpose for the map and the P2P roster.
+sub chirp_embedded_devices {
+	my @embedded;
+	foreach my $r (@{ &_chirp_chip_rows() }) {
+		my $purpose = $r->{'purpose'};
+		next unless $purpose eq 'teletype' || $purpose eq 'deck' || $purpose eq 'watch';
+		my $c = $r->{'chip'};
+		my $kind = $purpose eq 'watch' ? 'watch' : 'deck';
+		push @embedded, {
+			chip_id   => $c->{'id'},
+			name      => $c->{'name'} || ($kind eq 'watch' ? 'T-Watch' : 'T-Deck'),
+			bluetooth => $c->{'bluetooth'} || '',
+			ip        => $c->{'ip'} || '',
+			version   => $c->{'version'} || '',
+			kind      => $kind,
+			purpose   => $purpose,
+		};
+	}
+	return \@embedded;
+}
+
+# The board's USB serial port: match the MAC in /dev/serial/by-id against the
+# stored Bluetooth address. A Pico on the same desk has a different label, so
+# the board is picked without guessing.
+sub _chirp_serial_port {
+	my ($args, $devices_key, $env_key, $discover) = @_;
 	$args ||= {};
-	my $decks = ref $args->{'decks'} eq 'ARRAY' ? $args->{'decks'} : &chirp_deck_devices();
-	my $env = $ENV{'JAWNOS_CHIRP_DECK_PORT'};
+	my $devices = ref $args->{$devices_key} eq 'ARRAY' ? $args->{$devices_key} : &$discover();
+	my $env = $ENV{$env_key};
 	if (defined $env && length $env) {
-		my $deck = ref $decks eq 'ARRAY' && @{$decks} ? $decks->[0] : {};
-		return { port => $env, %{ ref $deck eq 'HASH' ? $deck : {} } };
+		my $device = ref $devices eq 'ARRAY' && @{$devices} ? $devices->[0] : {};
+		return { port => $env, %{ ref $device eq 'HASH' ? $device : {} } };
 	}
 	require JawnOS::Platform::Serial;
 	my $ports = JawnOS::Platform::Serial::devices();
 	return undef unless ref $ports eq 'ARRAY' && @{$ports};
 	my %mac;
-	foreach my $d (@{ (ref $decks eq 'ARRAY' ? $decks : []) }) {
+	foreach my $d (@{ (ref $devices eq 'ARRAY' ? $devices : []) }) {
 		next unless ref $d eq 'HASH';
 		my $key = &chirp_deck_mac_key($d->{'bluetooth'});
 		$mac{$key} = $d if length $key;
@@ -411,6 +468,16 @@ sub chirp_deck_port {
 	return undef;
 }
 
+sub chirp_deck_port {
+	my ($args) = @_;
+	return &_chirp_serial_port($args, 'decks', 'JAWNOS_CHIRP_DECK_PORT', \&chirp_deck_devices);
+}
+
+sub chirp_watch_port {
+	my ($args) = @_;
+	return &_chirp_serial_port($args, 'watches', 'JAWNOS_CHIRP_WATCH_PORT', \&chirp_watch_devices);
+}
+
 sub chirp_deck_device {
 	my ($args) = @_;
 	$args ||= {};
@@ -420,12 +487,27 @@ sub chirp_deck_device {
 	return $found;
 }
 
-sub chirp_deck_send {
+sub chirp_watch_device {
 	my ($args) = @_;
 	$args ||= {};
-	my $deck = ref $args->{'deck'} eq 'HASH' ? $args->{'deck'} : &chirp_deck_device($args);
-	return { ok => 0, error => 'deck' }
-		unless ref $deck eq 'HASH' && $deck->{'port'} && $deck->{'chip_id'};
+	my $watches = ref $args->{'watches'} eq 'ARRAY' ? $args->{'watches'} : &chirp_watch_devices();
+	my $found = &chirp_watch_port({ watches => $watches });
+	return undef unless ref $found eq 'HASH' && $found->{'port'} && $found->{'chip_id'};
+	return $found;
+}
+
+# Pack a presence frame for a board on its USB console and write the symbol
+# line the sketch renders. A deck speaks as a controller with a display and a
+# microphone; a watch is a relay speaker with no microphone, and its console
+# takes the lower-case `syms` bench line rather than the deck's `JAWNSYMS`.
+sub _chirp_device_send {
+	my ($kind, $args) = @_;
+	$args ||= {};
+	my $device = ref $args->{$kind} eq 'HASH'
+		? $args->{$kind}
+		: ($kind eq 'watch' ? &chirp_watch_device($args) : &chirp_deck_device($args));
+	return { ok => 0, error => $kind }
+		unless ref $device eq 'HASH' && $device->{'port'} && $device->{'chip_id'};
 	my $key = $args->{'key'};
 	$key = &chirp_audio_key() unless defined $key && length $key;
 	return { ok => 0, error => 'key' } unless defined $key && length $key;
@@ -434,19 +516,25 @@ sub chirp_deck_send {
 	my $slot = $args->{'slot'};
 	$slot = &chirp_slot(&chirp_house_now()) unless defined $slot && $slot =~ /^\d+$/;
 	my $origin = $args->{'origin'};
-	$origin = &chirp_embedded_origin($deck->{'chip_id'}, $args->{'avoid_phase'})
+	$origin = &chirp_embedded_origin($device->{'chip_id'}, $args->{'avoid_phase'})
 		unless defined $origin && $origin =~ /^\d+$/;
 	my $roles = $args->{'roles'};
-	$roles = &chirp_role_mask(qw(relay controller speaker microphone display))
-		unless defined $roles && $roles =~ /^\d+$/;
+	unless (defined $roles && $roles =~ /^\d+$/) {
+		$roles = $kind eq 'watch'
+			? &chirp_role_mask(qw(relay watch speaker))
+			: &chirp_role_mask(qw(relay controller speaker microphone display));
+	}
 	my $rating = $args->{'rating'};
 	$rating = eval { &visibility_site_rating() } unless defined $rating && $rating =~ /^[123]$/;
 	$rating = 2 unless defined $rating && $rating =~ /^[123]$/;
+	my $volume = $args->{'volume'};
+	unless (defined $volume) {
+		$volume = $kind eq 'watch' ? 0 : (eval { &chirp_output_volume_level() } // 0);
+	}
 	my $hello = &chirp_hello_payload({
-		roles => $roles,
-		state => $args->{'state'} // &chirp_state_id('has_homebase'),
-		volume => (defined $args->{'volume'} ? $args->{'volume'}
-			: (eval { &chirp_output_volume_level() } // 0)),
+		roles  => $roles,
+		state  => $args->{'state'} // &chirp_state_id('has_homebase'),
+		volume => $volume,
 	});
 	my $payload = &chirp_presence_payload($rating, $rating == 2 ? 0 : 200, $hello);
 	my $frame = &chirp_frame_new({
@@ -465,9 +553,10 @@ sub chirp_deck_send {
 	return { ok => 0, error => 'symbols' } unless @symbols;
 	my $hex = join('', @symbols);
 	require JawnOS::Platform::Serial;
-	JawnOS::Platform::Serial::prepare($deck->{'port'}) or return { ok => 0, error => 'port' };
-	my $fh = JawnOS::Platform::Serial::open_read($deck->{'port'}) or return { ok => 0, error => 'open' };
-	my $line = 'JAWNSYMS ' . $profile->{'symbol_ms'} . ' ' . $profile->{'gap_ms'} . ' ' . $hex . "\n";
+	JawnOS::Platform::Serial::prepare($device->{'port'}) or return { ok => 0, error => 'port' };
+	my $fh = JawnOS::Platform::Serial::open_read($device->{'port'}) or return { ok => 0, error => 'open' };
+	my $prefix = $kind eq 'watch' ? 'syms ' : 'JAWNSYMS ';
+	my $line = $prefix . $profile->{'symbol_ms'} . ' ' . $profile->{'gap_ms'} . ' ' . $hex . "\n";
 	my $sent_at = int(Time::HiRes::time() * 1000);
 	my $wrote = JawnOS::Platform::Serial::write_paced($fh, $line, 64, 4);
 	close $fh;
@@ -481,14 +570,24 @@ sub chirp_deck_send {
 		place      => &chirp_place_type($rating),
 		roles      => $roles,
 		role_names => [ &chirp_role_names($roles) ],
-		device     => 'deck:' . $deck->{'chip_id'},
-		chip_id    => $deck->{'chip_id'},
-		name       => $deck->{'name'} // 'T-Deck',
+		device     => $kind . ':' . $device->{'chip_id'},
+		chip_id    => $device->{'chip_id'},
+		name       => $device->{'name'} // ($kind eq 'watch' ? 'T-Watch' : 'T-Deck'),
 	});
 	return {
 		ok => 1, slot => $slot, seq => $frame->{'seq'}, origin => $origin,
-		device => 'deck:' . $deck->{'chip_id'}, symbols => scalar(@symbols),
+		device => $kind . ':' . $device->{'chip_id'}, symbols => scalar(@symbols),
 	};
+}
+
+sub chirp_deck_send {
+	my ($args) = @_;
+	return &_chirp_device_send('deck', $args);
+}
+
+sub chirp_watch_send {
+	my ($args) = @_;
+	return &_chirp_device_send('watch', $args);
 }
 
 # The speaker level the next frame should advertise: 0..31, 0 when unknown.
@@ -1319,9 +1418,50 @@ sub chirp_send_lead_ms {
 	return $CHIRP_SEND_LEAD_MS;
 }
 
-# Who this machine speaks for in a slot: itself and, when one is plugged into
-# its USB console, the T-Deck. The deck's chip id is hashed to an origin whose
-# send slot does not collide with the host's.
+# Who this machine speaks for in a slot: itself and, when plugged into its USB
+# console, the T-Deck and the T-Watch. Each embedded chip id is hashed to an
+# origin whose send slot does not collide with the host's or the house's.
+sub _chirp_beacon_avoid_phases {
+	my ($phase, $chip_id, $extra) = @_;
+	my @avoid = ($phase);
+	my %own_origin;
+	foreach my $base ('embedded:' . $chip_id,
+		map { 'embedded' . $_ . ':' . $chip_id } 2 .. 9) {
+		my $origin = &chirp_short_id($base);
+		$own_origin{$origin} = 1 if $origin;
+	}
+	my $seen = eval { &chirp_neighbour_read() } || {};
+	foreach my $row (values %{$seen}) {
+		next unless ref $row eq 'HASH';
+		my $o = $row->{'origin'};
+		next unless defined $o && $o =~ /^\d+$/;
+		# A board heard on its own earlier origin must not push itself to
+		# another candidate every minute.
+		next if $own_origin{$o};
+		my $p = $o % $CHIRP_SEND_PERIOD;
+		push @avoid, $p unless grep { $_ == $p } @avoid;
+	}
+	my $rows = eval { &subs::db_select('remote_machines')->hashes } || [];
+	$rows = eval { [ @{$rows} ] } || [];
+	foreach my $rm (@{$rows}) {
+		next unless ref $rm eq 'HASH';
+		my $sig = $rm->{'signatorial'} // '';
+		next unless length $sig;
+		my $o = eval { &chirp_short_id($sig) } || 0;
+		next unless $o;
+		my $p = $o % $CHIRP_SEND_PERIOD;
+		push @avoid, $p unless grep { $_ == $p } @avoid;
+	}
+	if (ref $extra eq 'ARRAY') {
+		foreach my $p (@{$extra}) {
+			next unless defined $p && $p =~ /^\d+$/;
+			$p = $p % $CHIRP_SEND_PERIOD;
+			push @avoid, $p unless grep { $_ == $p } @avoid;
+		}
+	}
+	return \@avoid;
+}
+
 sub chirp_beacon_senders {
 	my ($key, $phase, $args) = @_;
 	$args ||= {};
@@ -1331,48 +1471,38 @@ sub chirp_beacon_senders {
 		kind => 'self', name => $name, origin => $origin, phase => $phase, device => 'self',
 	});
 	my $deck = ref $args->{'deck'} eq 'HASH' ? $args->{'deck'} : &chirp_deck_device($args);
+	my $deck_phase;
 	if (ref $deck eq 'HASH' && $deck->{'port'} && $deck->{'chip_id'}) {
 		# Keep the deck out of the host's slot and out of the slots the house
 		# already uses. The phone and the first T-Deck candidate both hash to
 		# phase 3, so choosing a new deck origin every beacon would make the
 		# two garble each other in the same slot.
-		my @avoid = ($phase);
-		my %own_origin;
-		foreach my $base ('embedded:' . $deck->{'chip_id'},
-			map { 'embedded' . $_ . ':' . $deck->{'chip_id'} } 2 .. 9) {
-			my $origin = &chirp_short_id($base);
-			$own_origin{$origin} = 1 if $origin;
-		}
-		my $seen = eval { &chirp_neighbour_read() } || {};
-		foreach my $row (values %{$seen}) {
-			next unless ref $row eq 'HASH';
-			my $o = $row->{'origin'};
-			next unless defined $o && $o =~ /^\d+$/;
-			# A deck heard on its own earlier origin must not push itself to
-			# another candidate every minute.
-			next if $own_origin{$o};
-			my $p = $o % $CHIRP_SEND_PERIOD;
-			push @avoid, $p unless grep { $_ == $p } @avoid;
-		}
-		my $rows = eval { &subs::db_select('remote_machines')->hashes } || [];
-		$rows = eval { [ @{$rows} ] } || [];
-		foreach my $rm (@{$rows}) {
-			next unless ref $rm eq 'HASH';
-			my $sig = $rm->{'signatorial'} // '';
-			next unless length $sig;
-			my $o = eval { &chirp_short_id($sig) } || 0;
-			next unless $o;
-			my $p = $o % $CHIRP_SEND_PERIOD;
-			push @avoid, $p unless grep { $_ == $p } @avoid;
-		}
-		my $deck_origin = &chirp_embedded_origin($deck->{'chip_id'}, \@avoid);
+		my $avoid = &_chirp_beacon_avoid_phases($phase, $deck->{'chip_id'});
+		my $deck_origin = &chirp_embedded_origin($deck->{'chip_id'}, $avoid);
+		$deck_phase = $deck_origin % $CHIRP_SEND_PERIOD;
 		push @senders, {
 			kind   => 'deck',
 			deck   => $deck,
 			origin => $deck_origin,
-			phase  => $deck_origin % $CHIRP_SEND_PERIOD,
+			phase  => $deck_phase,
 			device => 'deck:' . $deck->{'chip_id'},
 			name   => $deck->{'name'} // 'T-Deck',
+		};
+	}
+	my $watch = ref $args->{'watch'} eq 'HASH' ? $args->{'watch'} : &chirp_watch_device($args);
+	if (ref $watch eq 'HASH' && $watch->{'port'} && $watch->{'chip_id'}) {
+		# The watch must also stay out of the deck's slot when both boards are
+		# plugged in, or the two garble each other.
+		my @extra = defined $deck_phase ? ($deck_phase) : ();
+		my $avoid = &_chirp_beacon_avoid_phases($phase, $watch->{'chip_id'}, \@extra);
+		my $watch_origin = &chirp_embedded_origin($watch->{'chip_id'}, $avoid);
+		push @senders, {
+			kind   => 'watch',
+			watch  => $watch,
+			origin => $watch_origin,
+			phase  => $watch_origin % $CHIRP_SEND_PERIOD,
+			device => 'watch:' . $watch->{'chip_id'},
+			name   => $watch->{'name'} // 'T-Watch',
 		};
 	}
 	return \@senders;
@@ -1443,8 +1573,9 @@ sub chirp_beacon_loop {
 		# House time may carry a learned skew; measure the wait from the same
 		# clock it names, then wait on the wall clock that ticks at the same rate.
 		my $start_wall = $now_wall + (($pick_start - $now_ms) / 1000);
-		my $lead_ms = ($pick->{'kind'} // '') eq 'deck'
-			? $CHIRP_DECK_SEND_LEAD_MS
+		my $pick_kind = $pick->{'kind'} // '';
+		my $lead_ms = $pick_kind eq 'deck' ? $CHIRP_DECK_SEND_LEAD_MS
+			: $pick_kind eq 'watch' ? $CHIRP_WATCH_SEND_LEAD_MS
 			: &chirp_send_lead_ms();
 		my $wake_wall = $start_wall - ($lead_ms / 1000);
 		while (1) {
@@ -1469,6 +1600,22 @@ sub chirp_beacon_loop {
 			unless (ref $res eq 'HASH' && $res->{'ok'}) {
 				my $why = ref $res eq 'HASH' ? ($res->{'error'} // 'refused') : 'failed';
 				$log_once->('deck', 'chirp: the deck did not take the frame (' . $why . ')');
+			}
+			my $after = ($start_wall + 0.15) - Time::HiRes::time();
+			select(undef, undef, undef, $after) if $after > 0;
+			next;
+		}
+		if ($pick->{'kind'} eq 'watch') {
+			my $res = eval { &chirp_watch_send({
+				watch       => $pick->{'watch'},
+				slot        => $slot,
+				origin      => $pick->{'origin'},
+				avoid_phase => $phase,
+				key         => $key,
+			}) };
+			unless (ref $res eq 'HASH' && $res->{'ok'}) {
+				my $why = ref $res eq 'HASH' ? ($res->{'error'} // 'refused') : 'failed';
+				$log_once->('watch', 'chirp: the watch did not take the frame (' . $why . ')');
 			}
 			my $after = ($start_wall + 0.15) - Time::HiRes::time();
 			select(undef, undef, undef, $after) if $after > 0;

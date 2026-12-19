@@ -96,6 +96,6 @@ like($ir, qr/bool built = jw_ir_build_raw\(b, raw\);/,
 like($ir, qr/free\(sym\);/, 'the symbol buffer is released after the send');
 
 # --- (g) the index still names its parts -----------------------------------
-like($idx, qr/jw_01_\*\.ino \.\. jw_16_\*\.ino/, 'the index comment covers the new part');
+like($idx, qr/jw_01_\*\.ino \.\. jw_21_espnow\.ino/, 'the index comment covers the new part');
 
 done_testing();

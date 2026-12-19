@@ -5,6 +5,10 @@
 #include <lvgl.h>
 #include <WiFi.h>
 #include <WiFiUdp.h>
+// ESP-NOW peer mesh (jt_20): the sketch preprocessor prototypes its callbacks
+// before jt_20 is seen, so the ESP-NOW headers must be visible here too.
+#include <esp_now.h>
+#include <esp_wifi.h>
 // HMAC-SHA256 for the engine's authenticated clock and audio datagrams.
 #include <mbedtls/md.h>
 #include <esp_random.h>
@@ -96,6 +100,9 @@ using namespace websockets;
 //   jt_15_voice_activation.ino
 //   jt_16_voice_capture.ino
 //   jt_17_audio_uplink.ino
+//   jt_18_lora_bench.ino
+//   jt_19_lora_long.ino
+//   jt_20_espnow.ino
 //
 // The original void setup()/void loop() bodies live in the parts as
 // jawn_setup()/jawn_loop(). These wrappers keep main-file detection and the

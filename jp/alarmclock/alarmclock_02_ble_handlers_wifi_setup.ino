@@ -35,6 +35,26 @@ static void ble_handle_json(String json) {
   // Any other command that names a chip other than this one is a message the
   // sender meant for the house; hand it over instead of dropping it.
   if (to != "" && to != mine) { relay_out_forward(msg, json, "/watch/ble_relay", "relay"); return; }
+  if (type == "ping") {
+    // Answer a BLE ping over the NUS bridge so the manager can prove this board
+    // is alive on the radio. Built by hand (not JSONVar) so uptime stays a JSON
+    // number - Arduino_JSON serializes numeric JSONVar values as empty tokens.
+    String chip = String(rp2040.getChipID());
+    String name = jstr(config["name"]);
+    if (name == "") { name = "JawnPico"; }
+    String esc;
+    for (size_t i = 0; i < name.length(); i++) {
+      char c = name[i];
+      if (c == '"' || c == '\\') { esc += '\\'; }
+      esc += c;
+    }
+    String pong = "{\"type\":\"pong\",\"chip_id\":\"" + chip + "\",\"edt\":\"microcontroller\"";
+    pong += ",\"name\":\"" + esc + "\"";
+    pong += ",\"uptime\":" + String((unsigned long)millis());
+    pong += "}";
+    ble_send_json(pong);
+    return;
+  }
   if (type == "now_me") { ble_apply_now_me(msg["data"]); }
   else if (type == "board_config") { ble_apply_board_config(msg["data"]); }
   else if (type == "room") { ble_apply_board_config(msg["data"]["payload"]); }
@@ -88,7 +108,40 @@ static void ble_process_frame(String frame) {
   ble_handle_json(frame);
 }
 
+// Runs in the CYW43/BTstack async context. JAWNPING and reconnect set the flag;
+// the worker restarts the primary advertisement so a scanner hears the identity
+// again, and logs the ping line. Never called from the console path.
+static void ble_ping_worker_fn(async_context_t *context, async_when_pending_worker_t *worker) {
+  (void)context;
+  (void)worker;
+  if (!ble_ping_requested) { return; }
+  ble_ping_requested = false;
+  if (!ble_started) { return; }
+  gap_advertisements_enable(1);
+  ble_advertising = true;
+  ble_ping_last_ms = millis();
+  Serial.println("[ble] ping refresh adv=on chip=" + String(rp2040.getChipID())
+    + " uptime=" + String((unsigned long)ble_ping_last_ms));
+}
+
+// Cheap periodic liveness log: continuous advertising already serves as the BLE
+// ping; this only says so every 30 s and never touches the radio lock.
+static void ble_ping_tick() {
+  if (!ble_started) { return; }
+  unsigned long now = millis();
+  if (ble_ping_last_ms && (now - ble_ping_last_ms) < BLE_PING_INTERVAL_MS) { return; }
+  ble_ping_last_ms = now;
+  Serial.println("[ble] ping adv=" + String(ble_advertising ? "on" : "off")
+    + " up=" + String(ble_up ? "on" : "off")
+    + " chip=" + String(rp2040.getChipID())
+    + " uptime=" + String(now));
+}
+
 static void ble_loop() {
+  if (ble_ping_requested && ble_started) {
+    async_context_set_work_pending(cyw43_arch_async_context(), &ble_ping_worker);
+  }
+  ble_ping_tick();
   // A can-send window that was lost (the central stopped draining) must not
   // leave ble_send_pending set forever. Age it out here, where nothing blocks,
   // and let the async-context worker ask again. This is also the bounded retry
@@ -205,6 +258,22 @@ static void usb_config_loop() {
         // peripheral. One line, because the console reads lines.
         Serial.println("JAWNPINS " + board_pins_json());
       }
+      else if (line == "JAWNPING?" || line == "JAWNPING") {
+        // BLE ping from the console: JAWNPING asks the radio worker to restart
+        // the advertisement and log a refresh; both forms answer with one
+        // JAWNPING line naming advertising state, BLE link, chip and uptime.
+        bool ping = (line == "JAWNPING");
+        if (ping && ble_started) {
+          ble_ping_requested = true;
+          async_context_set_work_pending(cyw43_arch_async_context(), &ble_ping_worker);
+        }
+        Serial.println(String("JAWNPING ") + (ping ? "requested" : "status")
+          + " adv=" + (ble_advertising ? "on" : "off")
+          + " ble=" + (ble_up ? "up" : "down")
+          + " started=" + (ble_started ? "1" : "0")
+          + " chip=" + String(rp2040.getChipID())
+          + " uptime=" + String((unsigned long)millis()));
+      }
       else if (line == "JAWNREBOOT") {
         Serial.println("JAWNCFG REBOOT");
         usb_reboot_pending = true;
@@ -275,6 +344,7 @@ static void ble_nus_handler(uint8_t packet_type, uint16_t channel, uint8_t *pack
       ble_con_handle = gattservice_subevent_spp_service_connected_get_con_handle(packet);
       ble_notify_enabled = true;
       ble_up = true;
+      ble_advertising = false;
       ble_connected_at = millis();
       ble_state_requested = false;
       ble_rx_queue.reset();
@@ -288,10 +358,14 @@ static void ble_nus_handler(uint8_t packet_type, uint16_t channel, uint8_t *pack
       ble_up = false;
       ble_con_handle = HCI_CON_HANDLE_INVALID;
       ble_state_requested = false;
+      ble_advertising = false;
       ble_rx_queue.reset();
       ble_tx_clear();
       ble_rx_parts.clear();
       ble_rx_total = 0;
+      // Come back discoverable as soon as the central drops the link.
+      ble_ping_requested = true;
+      async_context_set_work_pending(cyw43_arch_async_context(), &ble_ping_worker);
       Serial.println("[ble] disconnected");
       break;
     default:
@@ -309,6 +383,9 @@ static void ble_start() {
   ble_tx_worker.do_work = &ble_tx_worker_fn;
   ble_tx_worker.user_data = nullptr;
   async_context_add_when_pending_worker(cyw43_arch_async_context(), &ble_tx_worker);
+  ble_ping_worker.do_work = &ble_ping_worker_fn;
+  ble_ping_worker.user_data = nullptr;
+  async_context_add_when_pending_worker(cyw43_arch_async_context(), &ble_ping_worker);
   l2cap_init();
   sm_init();
   att_db_util_init();
@@ -321,14 +398,15 @@ static void ble_start() {
     ATT_SECURITY_NONE, ATT_SECURITY_NONE, nullptr, 0);
   att_server_init(att_db_util_get_address(), nullptr, nullptr);
   nordic_spp_service_server_init(&ble_nus_handler);
-  ble_build_scan_response();
+  ble_build_advertising();
   bd_addr_t null_addr = {0};
   gap_advertisements_set_params(0x30, 0x30, 0, 0, null_addr, 0x07, 0x00);
-  gap_advertisements_set_data(sizeof(ble_adv), (uint8_t *)ble_adv);
+  gap_advertisements_set_data((uint8_t)ble_adv_len, ble_adv);
   gap_scan_response_set_data(ble_scan_rsp_len, ble_scan_rsp);
   gap_advertisements_enable(1);
+  ble_advertising = true;
   hci_power_control(HCI_POWER_ON);
-  Serial.println("[ble] advertising as JawnPico");
+  Serial.println("[ble] advertising as JawnPico / BLE ping ready");
 }
 
 void setup1() {

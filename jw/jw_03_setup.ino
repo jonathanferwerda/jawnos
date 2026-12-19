@@ -697,6 +697,9 @@ void jawn_setup() {
     boot_bar = NULL;
   }
   lv_task_handler();
+  // ESP-NOW peer mesh (jw_21): only when WiFi already has a mode; loop retries
+  // when a join brings WiFi up.
+  espnow_setup();
 
 }
 

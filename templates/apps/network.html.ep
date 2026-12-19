@@ -33,9 +33,23 @@
 	.network_p2p_map_empty { padding:28px 12px; text-align:center; opacity:.6; font-size:12px; }
 	.network_p2p_devices { display:flex; flex-direction:column; gap:6px; margin-top:8px; max-height:240px; overflow-y:auto; }
 	.network_p2p_device { display:flex; align-items:center; gap:8px; flex-wrap:wrap; border:1px solid var(--line); border-radius:calc(var(--jawnos-corner, 12px) * .4); padding:6px 9px; background:var(--panel); }
+	.network_p2p_device[data-device] { cursor:var(--jawnos-cursor-pointer, pointer); }
+	.network_p2p_device.is-selected { border-color:#f0b429; }
 	.network_p2p_device_name { font-weight:700; }
+	.network_p2p_node { cursor:var(--jawnos-cursor-pointer, pointer); outline:none; }
+	.network_p2p_node:focus-visible { stroke:#f0b429; stroke-width:3; }
+	.network_p2p_node.is-selected { stroke:#f0b429; stroke-width:3; }
 	.network_p2p_node_label { font-size:11px; fill:var(--ink); }
 	.network_p2p_node_sub { font-size:9px; fill:var(--ink); opacity:.65; }
+	.network_p2p_node_label, .network_p2p_node_sub { pointer-events:none; }
+	.network_p2p_detail { display:flex; flex-direction:column; gap:4px; margin-top:8px; border:1px solid var(--line); border-radius:calc(var(--jawnos-corner, 12px) * .4); padding:8px 10px; background:var(--panel-2, var(--panel)); font-size:12px; }
+	.network_p2p_detail[hidden] { display:none !important; }
+	.network_p2p_detail_head { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
+	.network_p2p_detail_name { font-weight:700; font-size:13px; }
+	.network_p2p_detail_head .network_button { margin-left:auto; }
+	.network_p2p_detail_row { display:flex; align-items:center; gap:6px; flex-wrap:wrap; }
+	.network_p2p_detail_k { opacity:.65; }
+	.network_p2p_detail_list { display:flex; flex-direction:column; gap:4px; margin-top:2px; }
 	.network_p2p_blip { animation: network_p2p_blip 1.3s ease-out forwards; pointer-events:none; }
 	@keyframes network_p2p_blip { 0% { r:10; opacity:.95; stroke-width:3; } 100% { r:46; opacity:0; stroke-width:1; } }
 	.network_p2p_callout { animation: network_p2p_callout 2.6s ease-out forwards; pointer-events:none; }
@@ -328,9 +342,10 @@
 				<div id="network_p2p_map" class="network_p2p_map">
 					<div class="network_p2p_map_empty"><%= &subs::ui('Open the P2P tab to map the peer mesh.') %></div>
 				</div>
+				<div id="network_p2p_detail" class="network_p2p_detail" hidden></div>
 				<div id="network_p2p_pings" class="network_p2p_pings" aria-live="polite"></div>
 				<div id="network_p2p_devices" class="network_p2p_devices"></div>
-				<p class="network_dev_note"><%= &subs::ui('The map shows this machine at the centre and every house device around it. Ultrasonic chirps are solid green when the peer is beside you and dashed amber when relayed; Bluetooth devices are dotted blue; ESP-NOW is shown as planned until a board carries it. While the P2P tab is open, it also reads the other house machines\' own views, so devices in another room appear with a line from the machine that hears them, even when this machine cannot hear them directly. Each verified chirp or BLE sighting makes a temporary blip on the node and adds a line with what was heard.') %></p>
+				<p class="network_dev_note"><%= &subs::ui('The map shows this machine at the centre and every house device around it. Ultrasonic chirps are solid green when the peer is beside you and dashed amber when relayed; Bluetooth devices are dotted blue; ESP-NOW is shown as planned until a board carries it. Click or press a dot to pin its details in the panel under the map, with its transports, reporter, Bluetooth signal and recent pings; Close or Escape dismisses it. Bluetooth sightings carry their RSSI and an estimated distance in metres. While the P2P tab is open, it also reads the other house machines\' own views, so devices in another room appear with a line from the machine that hears them, even when this machine cannot hear them directly. Each verified chirp or BLE sighting makes a temporary blip on the node and adds a line with what was heard.') %></p>
 			</div>
 		</section>
 	</div>
@@ -367,6 +382,8 @@
 								<span class="network_bt_addr"><%= $ble->{'id'} || '' %></span>
 								<% if ($ble->{'hostname'}) { %><span class="network_pill"><%= &subs::format_name($ble->{'hostname'}) %></span><% } %>
 								<% if ($ble->{'seen_display'}) { %><span class="network_status"><%= $ble->{'seen_display'} %></span><% } %>
+								<% if (defined $ble->{'rssi'} && $ble->{'rssi'} =~ /^-?\d+$/) { %><span class="network_status"><%= $ble->{'rssi'} %> dBm</span><% } %>
+								<% if (defined $ble->{'distance_m'} && $ble->{'distance_m'} =~ /^\d+(?:\.\d+)?$/ && $ble->{'distance_m'} > 0) { %><span class="network_status">~<%= sprintf('%.1f', $ble->{'distance_m'}) %> m</span><% } %>
 							</div>
 						<% } %>
 					<% } else { %>

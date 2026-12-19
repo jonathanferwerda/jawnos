@@ -1009,6 +1009,20 @@ sub _p2p_distance_m {
 	return sprintf('%.1f', $metres) + 0;
 }
 
+# The same log-distance path-loss estimate Ble.pm puts on its listing rows,
+# kept private here so the P2P map does not add a Loader export for a helper.
+# Default -52 dBm at 1 m, exponent 2.0, clamped to 0.1..50 m.
+sub _p2p_ble_distance_m {
+	my ($rssi) = @_;
+	return undef unless defined $rssi && !ref $rssi && $rssi =~ /^-?\d+$/;
+	$rssi += 0;
+	return undef unless $rssi >= -127 && $rssi <= -1;
+	my $metres = 10 ** ((-52 - $rssi) / (10 * 2.0));
+	$metres = 0.1 if $metres < 0.1;
+	$metres = 50 if $metres > 50;
+	return sprintf('%.1f', $metres) + 0;
+}
+
 sub p2p_network_zones {
 	my ($args) = @_;
 	$args ||= {};
@@ -1084,7 +1098,18 @@ sub p2p_network_map {
 	my $machines = ref $args->{'machines'} ? &$as_list($args->{'machines'}) : &$as_list(eval { &subs::remote_machine_lister() } || []);
 	my $chirp = ref $args->{'chirp'} ? &$as_list($args->{'chirp'}) : &$as_list(eval { &subs::chirp_neighbours(undef, $now) } || []);
 	my $ble = ref $args->{'ble'} ? &$as_list($args->{'ble'}) : &$as_list(eval { &subs::ble_device_listing() } || []);
-	my $decks = ref $args->{'decks'} ? &$as_list($args->{'decks'}) : &$as_list(eval { &subs::chirp_deck_devices() } || []);
+	my $decks;
+	if (ref $args->{'embedded'}) {
+		$decks = &$as_list($args->{'embedded'});
+	}
+	elsif (ref $args->{'decks'}) {
+		$decks = &$as_list($args->{'decks'});
+	}
+	else {
+		my $found = eval { &subs::chirp_embedded_devices() };
+		$found = eval { &subs::chirp_deck_devices() } unless defined $found && ref $found;
+		$decks = &$as_list($found || []);
+	}
 	my $sent_events = ref $args->{'sent'} ? &$as_list($args->{'sent'}) : &$as_list(eval { &subs::chirp_sent_read() } || []);
 	my $zones_in = ref $args->{'zones'} ? &$as_list($args->{'zones'}) : [];
 
@@ -1137,15 +1162,18 @@ sub p2p_network_map {
 	};
 
 	my (%by_origin, %by_host);
-	# A T-Deck in the house's embedded list has a chip id, not a signatorial. Give
-	# it a node and map every candidate origin the hash can pick to it, so a frame
-	# heard by the phone or the laptop names the same deck.
+	# A T-Deck or T-Watch in the house's embedded list has a chip id, not a
+	# signatorial. Give it a node and map every candidate origin the hash can pick
+	# to it, so a frame heard by the phone or the laptop names the same device.
 	foreach my $deck (@{ (ref $decks eq 'ARRAY' ? $decks : []) }) {
 		next unless ref $deck eq 'HASH' && defined $deck->{'chip_id'} && length $deck->{'chip_id'};
-		my $id = 'deck:' . $deck->{'chip_id'};
-		my $name = $deck->{'name'} || 'T-Deck';
+		my $kind = lc($deck->{'kind'} // '');
+		my $purpose = lc($deck->{'purpose'} // '');
+		my $is_watch = ($kind eq 'watch' || $purpose eq 'watch') ? 1 : 0;
+		my $id = ($is_watch ? 'watch:' : 'deck:') . $deck->{'chip_id'};
+		my $name = $deck->{'name'} || ($is_watch ? 'T-Watch' : 'T-Deck');
 		my $row = $ensure->($id,
-			name => $name, kind => 'teletype',
+			name => $name, kind => ($is_watch ? 'watch' : 'teletype'),
 			origin => &subs::chirp_embedded_origin($deck->{'chip_id'}, $self_origin % 4),
 			online => 0, roster => 0);
 		my @bases = ('embedded:' . $deck->{'chip_id'}, map { 'embedded' . $_ . ':' . $deck->{'chip_id'} } 2 .. 9);
@@ -1252,12 +1280,29 @@ sub p2p_network_map {
 				name => $name, kind => 'device', online => 1, roster => 0);
 		}
 		my $seen_at = $b->{'ble_seen'} // 0;
+		my $rssi;
+		if (defined $b->{'rssi'} && !ref $b->{'rssi'} && $b->{'rssi'} =~ /^-?\d+$/) {
+			my $value = $b->{'rssi'} + 0;
+			$rssi = $value if $value >= -127 && $value <= -1;
+		}
+		my $distance_m;
+		if (defined $b->{'distance_m'} && !ref $b->{'distance_m'} && $b->{'distance_m'} =~ /^\d+(?:\.\d+)?$/ && $b->{'distance_m'} > 0) {
+			$distance_m = sprintf('%.1f', $b->{'distance_m'}) + 0;
+		}
+		else {
+			$distance_m = &_p2p_ble_distance_m($rssi);
+		}
+		my %ble_extra = (
+			(defined $rssi ? (rssi => $rssi) : ()),
+			(defined $distance_m ? (distance_m => $distance_m) : ()),
+		);
 		push @{$row->{'transports'}}, {
 			id      => 'ble',
 			state   => 'seen',
 			address => $bid,
 			seen    => $b->{'seen_display'} // '',
 			seen_at => $seen_at,
+			%ble_extra,
 		};
 		push @pings, {
 			id        => join(':', 'ble', $bid, $seen_at),
@@ -1268,6 +1313,7 @@ sub p2p_network_map {
 			state     => 'seen',
 			place     => $row->{'place'} // '',
 			address   => $bid,
+			%ble_extra,
 		};
 		$row->{'online'} = 1;
 	}
@@ -1406,6 +1452,8 @@ sub p2p_network_map {
 						state => $t->{'state'}, direct => $t->{'direct'} // 0,
 						relayed => $t->{'relayed'} // 0, quality => $t->{'quality'} // 0,
 						place => $t->{'place'} // '', reporter => $zname,
+						(defined $t->{'rssi'} ? (rssi => $t->{'rssi'}) : ()),
+						(defined $t->{'distance_m'} ? (distance_m => $t->{'distance_m'}) : ()),
 					};
 					next;
 				}
@@ -1485,6 +1533,8 @@ sub p2p_network_map {
 				direct => $t->{'direct'} // 0, relayed => $t->{'relayed'} // 0,
 				quality => $t->{'quality'} // 0, place => $t->{'place'} // '',
 				reporter => $t->{'reporter'} // '',
+				(defined $t->{'rssi'} ? (rssi => $t->{'rssi'}) : ()),
+				(defined $t->{'distance_m'} ? (distance_m => $t->{'distance_m'}) : ()),
 			};
 		}
 	}

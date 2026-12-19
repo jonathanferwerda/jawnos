@@ -150,6 +150,7 @@ void jawn_loop() {
   char count = 0;
   watch.loop();   // pumps the PMU and motion sensor events into the callbacks
   tilt_serial_poll();   // "tilt ..." commands from the USB console
+  espnow_loop();  // ESP-NOW peer mesh tick: early return until WiFi is up
 
   // BLE was asked for by the saved config: bring it up here, well away from
   // setup(), where initialising the stack used to panic the watch

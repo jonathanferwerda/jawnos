@@ -125,6 +125,40 @@ the tail of a symbol line. Base64 being uploaded is not mirrored to the GPS:
 `SerialGPS.write()` blocks on a full UART, and a long upload would stall the
 loop mid-chunk.
 
+### Chirp console link (watch)
+
+The T-Watch S3 carries the same symbol renderer (`jw/jw_20_chirp.ino`) and is
+send-only: it cannot hear the ultrasonic band. Its lowercased USB console parser
+(`jw/jw_13_serial_lowpower.ino`) accepts `syms [tone_ms gap_ms] <hex>`. The
+manager's `chirp_watch_devices()` / `chirp_watch_send()` match the watch USB
+serial label to its Bluetooth MAC, send presence frames in the watch's own
+slot (`watch:<chip_id>` in `chirp_sent.json`), and the P2P map draws the watch as
+its own node beside the T-Deck.
+
+### ESP-NOW mesh (deck and watch)
+
+`jt/jt_20_espnow.ino` and `jw/jw_21_espnow.ino` share a broadcast JWNP v1
+packed ping/pong frame (magic `0x4A574E50`, version, kind, purpose, ASCII chip
+id, origin, seq, uptime; 36 bytes, little-endian). ESP-NOW starts on demand only
+while WiFi is already on (never forcing a WiFi mode, and retrying after sleep or
+failure), adds the broadcast peer `FF:FF:FF:FF:FF:FF`, sends a ping every 5 s,
+and answers a ping with a pong. The receive callback only snapshots into a
+volatile buffer; loop logs `[espnow] rx ...` with the sender MAC and RSSI.
+Console diagnostics are `JAWNESPNOW [ping|on|off]` on the deck and
+`espnow [status|ping|on|off]` on the watch. The manager's P2P map still shows
+ESP-NOW as planned until the manager-side transport is wired.
+
+### Pico BLE ping
+
+The Pico 2 W's primary advertising packet carries its JawnOS manufacturer
+identity (company `0xFFFF`, `JW`, version, flags, purpose 3, chip id), so a
+passive or active BLE scan sees the chip and RSSI; the scan response carries
+the NUS service UUID and the `JawnPico` name. The NUS handler answers
+`{"type":"ping"}` with `{"type":"pong","chip_id":...,"edt":"microcontroller","uptime":...}`.
+A USB `JAWNPING` / `JAWNPING?` command refreshes advertising and prints one
+`JAWNPING ...` status line. The manager's BLE listing keeps the RSSI and adds
+an estimated distance in metres.
+
 ## Bench verification
 
 After a voice or OTA firmware change, run `docs/firmware-bench-checklist.md` on

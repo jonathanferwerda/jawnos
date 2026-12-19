@@ -26,6 +26,13 @@ static void clock_sync_system();
 void loraBenchRx(unsigned len, float rssi, float snr);
 void loraBenchTick();
 void loraBenchCommand(String rest);
+// ESP-NOW peer mesh (jw_21): shared JWNP ping/pong between the watch and deck.
+// setup() starts it, loop() ticks it, the console can query/ping/toggle.
+void espnow_setup();
+void espnow_loop();
+void espnow_send_ping();
+void espnow_status();
+void espnow_set_enabled(bool on);
 
 // The Rec button's memo ships with the voice helpers in jw_08/jw_09 but stops in
 // jw_07, so name them here for PlatformIO's .ino preprocessor.

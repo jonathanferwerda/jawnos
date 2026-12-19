@@ -4,6 +4,7 @@
 // draws it as a small SVG, blips each new verified ping and lists what arrived.
 
 var network_p2p_last = null;
+var network_p2p_selected = '';
 var network_p2p_map_sig = '';
 var network_p2p_svg = null;
 var network_p2p_pos = {};
@@ -90,9 +91,22 @@ function networkP2PMapSignature(data, devices, links) {
 	return parts.join('|');
 }
 
+function networkP2PApplySelection(map) {
+	map = (map && map.length) ? map : networkDom('#network_p2p_map');
+	if (!map || !map.length) { return; }
+	map.find('.network_p2p_node').each(function () {
+		var node = $(this);
+		var id = node.attr('data-device') || '';
+		var on = !!network_p2p_selected && id === network_p2p_selected;
+		node.toggleClass('is-selected', on);
+		node.attr('aria-pressed', on ? 'true' : 'false');
+	});
+}
+
 function networkP2PRenderMap(map, data, devices, links) {
 	var sig = networkP2PMapSignature(data, devices, links);
 	if (sig === network_p2p_map_sig && network_p2p_svg && map.find('svg').length) {
+		networkP2PApplySelection(map);
 		return;
 	}
 	map.empty();
@@ -143,7 +157,11 @@ function networkP2PRenderMap(map, data, devices, links) {
 		svg.appendChild(line);
 	}
 	var self = data.self || {};
-	var centre = networkP2PSvgEl('circle', { cx: cx, cy: cy, r: 22, fill: '#4b6b8a', stroke: '#ffffff', 'stroke-width': 2 });
+	var centre = networkP2PSvgEl('circle', {
+		cx: cx, cy: cy, r: 22, fill: '#4b6b8a', stroke: '#ffffff', 'stroke-width': 2,
+		'class': 'network_p2p_node', 'data-device': 'self', tabindex: '0', role: 'button',
+		'aria-label': self.name || networkT('This machine'),
+	});
 	var centre_title = networkP2PSvgEl('title', {});
 	centre_title.textContent = self.name || networkT('This machine');
 	centre.appendChild(centre_title);
@@ -163,7 +181,11 @@ function networkP2PRenderMap(map, data, devices, links) {
 			if (tr.id === 'ble') { ble = true; }
 		}
 		var fill = near ? '#2f8f6d' : (ble ? '#3b82f6' : (dev.online ? '#6b7b8c' : '#4a4a4a'));
-		var node = networkP2PSvgEl('circle', { cx: dp.x, cy: dp.y, r: 15, fill: fill, stroke: dev.online ? '#ffffff' : '#999999', 'stroke-width': 2 });
+		var node = networkP2PSvgEl('circle', {
+			cx: dp.x, cy: dp.y, r: 15, fill: fill, stroke: dev.online ? '#ffffff' : '#999999', 'stroke-width': 2,
+			'class': 'network_p2p_node', 'data-device': dev.id || '', tabindex: '0', role: 'button',
+			'aria-label': dev.name || dev.id || '',
+		});
 		var title = networkP2PSvgEl('title', {});
 		title.textContent = dev.name || dev.id || '';
 		node.appendChild(title);
@@ -182,6 +204,7 @@ function networkP2PRenderMap(map, data, devices, links) {
 	map.append(holder);
 	network_p2p_pos = pos;
 	network_p2p_svg = svg;
+	networkP2PApplySelection(map);
 }
 
 function networkP2PCallout(svg, pos, ping, W, H) {
@@ -189,6 +212,7 @@ function networkP2PCallout(svg, pos, ping, W, H) {
 		+ networkP2PTransportLabel(ping.transport) + ' ' + networkP2PStateLabel(ping.state)
 		+ (ping.place ? ' \u00b7 ' + networkP2PPlaceLabel(ping.place) : '')
 		+ (Number(ping.distance_m) > 0 ? ' \u00b7 ' + networkT('~{0} m', Number(ping.distance_m).toFixed(1)) : '')
+		+ (ping.rssi !== undefined && ping.rssi !== null && ping.rssi !== '' ? ' \u00b7 ' + String(ping.rssi) + ' dBm' : '')
 		+ (ping.reporter_name ? ' \u00b7 ' + networkT('via {0}', ping.reporter_name) : '');
 	var width = Math.min(260, Math.max(96, Math.round(text.length * 6.2 + 16)));
 	var bx = pos.x + 20;
@@ -272,6 +296,9 @@ function networkP2PRenderPingList(box, data) {
 		if (Number(ping.distance_m) > 0) {
 			row.append($('<span>').addClass('network_status').text(networkT('~{0} m', Number(ping.distance_m).toFixed(1))));
 		}
+		if (ping.rssi !== undefined && ping.rssi !== null && ping.rssi !== '') {
+			row.append($('<span>').addClass('network_status').text(String(ping.rssi) + ' dBm'));
+		}
 		var roles = ping.roles || [];
 		if (roles.length) { row.append($('<span>').addClass('network_status').text(roles.join(', '))); }
 		box.append(row);
@@ -287,6 +314,10 @@ function networkP2PRenderDevices(list, devices) {
 	for (var i = 0; i < devices.length; i++) {
 		var d = devices[i] || {};
 		var row = $('<div>').addClass('network_p2p_device');
+		if (d.id) {
+			row.attr('data-device', d.id).attr('tabindex', '0').attr('role', 'button');
+			if (network_p2p_selected === d.id) { row.addClass('is-selected'); }
+		}
 		row.append($('<span>').addClass('network_p2p_device_name').text(d.name || d.id || ''));
 		row.append($('<span>').addClass('network_pill').text(networkT(d.kind || 'device')));
 		if (d.place) { row.append($('<span>').addClass('network_pill').text(networkP2PPlaceLabel(d.place))); }
@@ -310,6 +341,190 @@ function networkP2PRenderDevices(list, devices) {
 	}
 }
 
+function networkP2PDetailEntity(data, id) {
+	if (!data) { return null; }
+	if (id === 'self') {
+		return $.extend({}, data.self || {}, { id: 'self' });
+	}
+	var devices = data.devices || [];
+	for (var i = 0; i < devices.length; i++) {
+		var d = devices[i] || {};
+		if (d.id === id) { return d; }
+	}
+	return null;
+}
+
+function networkP2PDetailRoles(entity) {
+	var roles = [];
+	var add = function (role) {
+		if (role && roles.indexOf(role) < 0) { roles.push(role); }
+	};
+	$.each(entity.roles || [], function (i, role) { add(role); });
+	$.each(entity.transports || [], function (i, t) {
+		$.each((t || {}).role_names || [], function (j, role) { add(role); });
+	});
+	return roles;
+}
+
+function networkP2PDetailLine(panel, label, value) {
+	if (value === undefined || value === null || value === '') { return; }
+	var row = $('<div>').addClass('network_p2p_detail_row');
+	row.append($('<span>').addClass('network_p2p_detail_k').text(label));
+	row.append($('<span>').addClass('network_p2p_detail_v').text(String(value)));
+	panel.append(row);
+}
+
+function networkP2PDetailTransportText(t) {
+	var text = networkP2PTransportLabel(t.id) + ': ' + networkP2PStateLabel(t.state);
+	if (t.from && t.from !== 'self') { text += ' \u00b7 ' + networkT('via {0}', t.reporter || t.from); }
+	if (t.place) { text += ' \u00b7 ' + networkP2PPlaceLabel(t.place); }
+	if (t.relayed) { text += ' \u00b7 ' + networkT('Relayed'); }
+	else if (t.id === 'ultrasonic' && t.state !== 'sent') { text += ' \u00b7 ' + networkT('Direct'); }
+	if (Number(t.quality) > 0) { text += ' \u00b7 ' + networkT('quality {0}', Number(t.quality).toFixed(1)); }
+	if (t.seen) { text += ' \u00b7 ' + t.seen; }
+	return text;
+}
+
+function networkP2PDetailRenderPings(panel, data, id) {
+	var pings = data.pings || [];
+	var rows = [];
+	for (var i = 0; i < pings.length && rows.length < 5; i++) {
+		var ping = pings[i] || {};
+		if ((ping.device || '') === id) { rows.push(ping); }
+	}
+	if (!rows.length) {
+		for (var j = 0; j < network_p2p_recent.length && rows.length < 5; j++) {
+			var recent = network_p2p_recent[j] || {};
+			if ((recent.device || '') === id) { rows.push(recent); }
+		}
+	}
+	var heading = $('<div>').addClass('network_p2p_detail_row');
+	heading.append($('<span>').addClass('network_p2p_detail_k').text(networkT('Recent pings')));
+	if (!rows.length) {
+		heading.append($('<span>').addClass('network_status').text(networkT('None yet.')));
+		panel.append(heading);
+		return;
+	}
+	panel.append(heading);
+	var list = $('<div>').addClass('network_p2p_detail_list');
+	var gen = Number(data.generated_at) || 0;
+	for (var k = 0; k < rows.length; k++) {
+		var ping = rows[k] || {};
+		var row = $('<div>').addClass('network_p2p_ping');
+		row.append($('<span>').addClass('network_p2p_ping_time')
+			.text(networkP2PAgo(gen - Number(ping.at || 0))));
+		row.append($('<span>').addClass('network_pill').text(
+			networkP2PTransportLabel(ping.transport) + ': ' + networkP2PStateLabel(ping.state)));
+		if (ping.place) { row.append($('<span>').addClass('network_pill').text(networkP2PPlaceLabel(ping.place))); }
+		if (ping.reporter_name) { row.append($('<span>').addClass('network_pill').text(networkT('via {0}', ping.reporter_name))); }
+		if (ping.relayed) { row.append($('<span>').addClass('network_pill').text(networkT('Relayed'))); }
+		if (Number(ping.quality) > 0) {
+			row.append($('<span>').addClass('network_status').text(networkT('quality {0}', Number(ping.quality).toFixed(1))));
+		}
+		if (Number(ping.distance_m) > 0) {
+			row.append($('<span>').addClass('network_status').text(networkT('~{0} m', Number(ping.distance_m).toFixed(1))));
+		}
+		if (ping.rssi !== undefined && ping.rssi !== null && ping.rssi !== '') {
+			row.append($('<span>').addClass('network_status').text(String(ping.rssi) + ' dBm'));
+		}
+		list.append(row);
+	}
+	panel.append(list);
+}
+
+function networkP2PRenderDetail(data) {
+	var panel = networkDom('#network_p2p_detail');
+	if (!panel.length) { return; }
+	var id = network_p2p_selected;
+	if (!id || !data || !data.ok) {
+		panel.prop('hidden', true).empty();
+		return;
+	}
+	var entity = networkP2PDetailEntity(data, id);
+	if (!entity) {
+		panel.prop('hidden', true).empty();
+		return;
+	}
+	panel.empty().prop('hidden', false);
+	var head = $('<div>').addClass('network_p2p_detail_head');
+	head.append($('<span>').addClass('network_p2p_detail_name').text(entity.name || entity.id || id));
+	head.append($('<button type="button">').addClass('network_button network_p2p_detail_close')
+		.attr('aria-label', networkT('Close')).attr('title', networkT('Close')).text(networkT('Close')));
+	panel.append(head);
+
+	if (entity.kind) { networkP2PDetailLine(panel, networkT('Kind'), networkT(entity.kind)); }
+	var state = $('<div>').addClass('network_p2p_detail_row');
+	state.append($('<span>').addClass('network_p2p_detail_k').text(networkT('State')));
+	state.append($('<span>').addClass('network_pill ' + (entity.online ? 'network_up' : 'network_down'))
+		.text(entity.online ? networkT('Online') : networkT('Offline')));
+	panel.append(state);
+	if (entity.place) {
+		var placeText = networkP2PPlaceLabel(entity.place);
+		if (Number(entity.place_rating) > 0) { placeText += ' (' + Number(entity.place_rating) + ')'; }
+		networkP2PDetailLine(panel, networkT('Place'), placeText);
+	}
+	else if (Number(entity.place_rating) > 0) {
+		networkP2PDetailLine(panel, networkT('Place'), String(Number(entity.place_rating)));
+	}
+	var roles = networkP2PDetailRoles(entity);
+	if (roles.length) { networkP2PDetailLine(panel, networkT('Roles'), roles.join(', ')); }
+	if (entity.signatorial) { networkP2PDetailLine(panel, networkT('Signatorial'), entity.signatorial); }
+	if (Number(entity.origin) > 0) {
+		networkP2PDetailLine(panel, networkT('Origin'), '0x' + Number(entity.origin).toString(16).toUpperCase());
+	}
+
+	var transports = entity.transports || [];
+	var tHeading = $('<div>').addClass('network_p2p_detail_row');
+	tHeading.append($('<span>').addClass('network_p2p_detail_k').text(networkT('Transports')));
+	if (!transports.length) {
+		tHeading.append($('<span>').addClass('network_status').text(networkT('None')));
+	}
+	panel.append(tHeading);
+	if (transports.length) {
+		var tList = $('<div>').addClass('network_p2p_detail_list');
+		for (var i = 0; i < transports.length; i++) {
+			var tr = transports[i] || {};
+			var trow = $('<div>').addClass('network_p2p_detail_row');
+			trow.append($('<span>').addClass('network_pill').text(networkP2PDetailTransportText(tr)));
+			if (Number(tr.distance_m) > 0) {
+				trow.append($('<span>').addClass('network_status').text(networkT('~{0} m', Number(tr.distance_m).toFixed(1))));
+			}
+			if (tr.rssi !== undefined && tr.rssi !== null && tr.rssi !== '') {
+				trow.append($('<span>').addClass('network_status').text(String(tr.rssi) + ' dBm'));
+			}
+			tList.append(trow);
+		}
+		panel.append(tList);
+	}
+
+	var zones = data.zones || [];
+	var report = [];
+	for (var z = 0; z < zones.length; z++) {
+		var zone = zones[z] || {};
+		var here = (id === 'self' && zone.id === 'self') || (zone.devices || []).indexOf(id) >= 0;
+		if (!here) { continue; }
+		var zname = zone.name || zone.id || '';
+		if (zname && report.indexOf(zname) < 0) { report.push(zname); }
+	}
+	if (report.length) { networkP2PDetailLine(panel, networkT('Reported by'), report.join(', ')); }
+
+	networkP2PDetailRenderPings(panel, data, id);
+}
+
+function networkP2PSelect(id, win) {
+	if (win !== undefined) { networkWindowBind(win); }
+	network_p2p_selected = String(id || '');
+	networkP2PApplySelection();
+	networkP2PRenderDetail(network_p2p_last);
+}
+
+function networkP2PCloseDetail(win) {
+	if (win !== undefined) { networkWindowBind(win); }
+	network_p2p_selected = '';
+	networkP2PApplySelection();
+	networkP2PRenderDetail(network_p2p_last);
+}
+
 function networkRenderP2P(data) {
 	data = data || {};
 	var status = networkDom('#network_p2p_status');
@@ -322,11 +537,13 @@ function networkRenderP2P(data) {
 		map.empty().append($('<div>').addClass('network_p2p_map_empty').text(data.error || networkT('The P2P map could not be read.')));
 		pings.empty();
 		list.empty();
+		networkP2PRenderDetail(data);
 		network_p2p_map_sig = '';
 		network_p2p_svg = null;
 		return;
 	}
 	network_p2p_last = data;
+	networkP2PRenderDetail(data);
 	var self = data.self || {};
 	var stamp = data.generated_at ? new Date(Number(data.generated_at)).toLocaleTimeString() : '';
 	status.text(stamp + (self.place ? ' \u00b7 ' + networkT('This machine') + ': ' + networkP2PPlaceLabel(self.place) : ''));
@@ -377,6 +594,47 @@ function networkP2PMaybeRefresh() {
 
 $(document).on('click', '#network_p2p_refresh', function () {
 	networkP2PRefresh();
+});
+
+$(document).on('click', '#network_p2p_map .network_p2p_node', function (e) {
+	e.preventDefault();
+	var id = $(this).attr('data-device') || '';
+	if (id) { networkP2PSelect(id, networkWind(this)); }
+});
+
+$(document).on('keydown', '#network_p2p_map .network_p2p_node', function (e) {
+	if (e.key === 'Enter' || e.key === ' ' || e.key === 'Spacebar') {
+		e.preventDefault();
+		var id = $(this).attr('data-device') || '';
+		if (id) { networkP2PSelect(id, networkWind(this)); }
+	}
+});
+
+$(document).on('click', '.network_p2p_device[data-device]', function (e) {
+	e.preventDefault();
+	var id = $(this).attr('data-device') || '';
+	if (id) { networkP2PSelect(id, networkWind(this)); }
+});
+
+$(document).on('keydown', '.network_p2p_device[data-device]', function (e) {
+	if (e.key === 'Enter' || e.key === ' ' || e.key === 'Spacebar') {
+		e.preventDefault();
+		var id = $(this).attr('data-device') || '';
+		if (id) { networkP2PSelect(id, networkWind(this)); }
+	}
+});
+
+$(document).on('click', '.network_p2p_detail_close', function (e) {
+	e.preventDefault();
+	networkP2PCloseDetail(networkWind(this));
+});
+
+$(document).on('keydown', function (e) {
+	if (!(e.key === 'Escape' || e.key === 'Esc' || e.keyCode === 27)) { return; }
+	if (!network_p2p_selected) { return; }
+	var win = networkWind(e.target);
+	var panel = win.length ? networkPick(win, '#network_p2p_detail') : networkDom('#network_p2p_detail');
+	if (panel.length && !panel.prop('hidden')) { networkP2PCloseDetail(win); }
 });
 
 $(document).on('click', '#network_refresh', function () {

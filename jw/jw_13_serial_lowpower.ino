@@ -19,6 +19,15 @@ static void tilt_serial_command(String line) {
     configSave();
     Serial.println("[tilt] wrist wake off");
   }
+  else if (line == "espnow" || line == "espnow status") {
+    espnow_status();
+  }
+  else if (line == "espnow ping") {
+    espnow_send_ping();
+  }
+  else if (line == "espnow on" || line == "espnow off") {
+    espnow_set_enabled(line == "espnow on");
+  }
   else if (line == "tiltsim") {
     // feed the machine raises without moving the watch, using the poses the
     // 2026-12-07 field capture actually held (rest z ~9-10, look z ~0-2) and the

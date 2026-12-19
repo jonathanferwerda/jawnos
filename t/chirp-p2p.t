@@ -1,4 +1,4 @@
-# tests-for: lib/JawnOS/Domain/Network.pm lib/JawnOS/Domain/Chirp.pm lib/JawnOS/Domain/Loader.pm lib/JawnOS/Controller/manager_misc2.pm lib/JawnOS/Routes/manager_misc2.pm templates/apps/network.html.ep public/js/manager/network.js public/js/manager/network/02_tabs_bluetooth_remote.js public/js/manager/network/03_p2p.js perl/help/topics_web.pl
+# tests-for: lib/JawnOS/Domain/Network.pm lib/JawnOS/Domain/Ble.pm lib/JawnOS/Domain/Chirp.pm lib/JawnOS/Domain/Loader.pm lib/JawnOS/Controller/manager_misc2.pm lib/JawnOS/Routes/manager_misc2.pm templates/apps/network.html.ep public/js/manager/network.js public/js/manager/network/02_tabs_bluetooth_remote.js public/js/manager/network/03_p2p.js perl/help/topics_web.pl docs/voice-inputs.md
 # covers:    The Network app's P2P map: the device roster, ultrasonic neighbours
 #            with their place type, BLE devices, the planned ESP-NOW transport,
 #            the P2P tab and its map/legend/list wiring.
@@ -9,11 +9,13 @@ use warnings;
 use FindBin;
 use lib "$FindBin::Bin/lib", "t/lib";
 use Test::More;
+use JSON::PP ();
 use File::Slurp qw(read_file);
 use RepoSource;
 require JawnOS::Domain::Chirp;
 require JawnOS::Domain::ChirpAudio;
 require JawnOS::Domain::Network;
+require JawnOS::Domain::Ble;
 require JawnOS::Domain::Loader;
 
 my $root = repo_root();
@@ -54,8 +56,10 @@ my $map = subs::p2p_network_map({
 		},
 	],
 	ble => [
-		{ id => 'AA:BB:CC:DD:EE:01', name => 'Watch', hostname => 'Phone', ble_seen => $now - 1000, seen_display => 'now' },
-		{ id => 'AA:BB:CC:DD:EE:02', name => 'Board', ble_seen => $now - 500, seen_display => 'now' },
+		{ id => 'AA:BB:CC:DD:EE:01', name => 'Watch', hostname => 'Phone', ble_seen => $now - 1000, seen_display => 'now',
+		  rssi => -46, rssi_samples => 3, rssi_seen => $now - 1000 },
+		{ id => 'AA:BB:CC:DD:EE:02', name => 'Board', ble_seen => $now - 500, seen_display => 'now',
+		  rssi => -80, rssi_samples => 5, rssi_seen => $now - 500 },
 	],
 });
 
@@ -91,6 +95,9 @@ cmp_ok($phone_ultra->{'distance_m'}, '<', 5, 'that stays in the room range');
 is_deeply($phone_ultra->{'role_names'}, [qw(homebase ivr phone)], 'the link carries the peer roles');
 my ($phone_ble) = grep { $_->{'id'} eq 'ble' } @{ $phone->{'transports'} };
 ok($phone_ble, 'a BLE sighting on the phone\'s hostname joins the phone');
+is($phone_ble->{'rssi'}, -46, 'the BLE transport carries its RSSI');
+cmp_ok($phone_ble->{'distance_m'}, '>', 0, 'and a distance estimate in metres');
+cmp_ok($phone_ble->{'distance_m'}, '<', 2, 'that is close for a strong reading');
 
 my $relayed = $device{$relayed_id};
 ok($relayed, 'an unrostered chirp makes its own device');
@@ -101,6 +108,10 @@ is($relayed_ultra->{'direct'}, 0, 'and not as near');
 my $board = $device{'ble:AA:BB:CC:DD:EE:02'};
 ok($board, 'a BLE device the roster does not know still appears');
 is($board->{'transports'}->[0]->{'id'}, 'ble', 'with a BLE link');
+my $board_ble = $board->{'transports'}->[0];
+is($board_ble->{'rssi'}, -80, 'the far BLE row carries its RSSI');
+cmp_ok($board_ble->{'distance_m'}, '>', $phone_ble->{'distance_m'}, 'and a farther distance estimate than the strong reading');
+cmp_ok($board_ble->{'distance_m'}, '<=', 50, 'clamped to the map\'s maximum range');
 my $table = $device{'machine:table-sig'};
 ok($table, 'a roster machine with no P2P link is still listed');
 is(scalar @{ $table->{'transports'} }, 0, 'with no transport claim');
@@ -112,6 +123,10 @@ ok(scalar(grep { $_->{'from'} eq 'self' && $_->{'to'} eq "machine:$phone_sig" &&
 	'the phone ultrasonic path is a link from the centre');
 ok(scalar(grep { $_->{'to'} eq $relayed_id && $_->{'state'} eq 'relayed' } @links),
 	'the relayed path is a link from the centre');
+my ($board_link) = grep { $_->{'to'} eq 'ble:AA:BB:CC:DD:EE:02' && $_->{'transport'} eq 'ble' } @links;
+ok($board_link, 'the BLE sighting has a link');
+is($board_link->{'rssi'}, -80, 'the BLE link carries the RSSI');
+is($board_link->{'distance_m'}, $board_ble->{'distance_m'}, 'and the same distance estimate');
 
 my @pings = @{ $map->{'pings'} || [] };
 ok(scalar(@pings) >= 4, 'each neighbour and BLE sighting is a ping event');
@@ -130,11 +145,51 @@ is($relayed_ping->{'state'}, 'relayed', 'marked relayed');
 my ($ble_ping) = grep { $_->{'transport'} eq 'ble' && $_->{'address'} eq 'AA:BB:CC:DD:EE:01' } @pings;
 ok($ble_ping, 'a BLE sighting is a ping');
 is($ble_ping->{'device'}, "machine:$phone_sig", 'and joins the device it belongs to');
+is($ble_ping->{'rssi'}, -46, 'the BLE ping carries its RSSI');
+is($ble_ping->{'distance_m'}, $phone_ble->{'distance_m'}, 'and its distance estimate');
 is($pings[0]->{'at'} >= $pings[-1]->{'at'}, 1, 'the newest ping comes first');
 
 ok(subs::provides('p2p_network_map'), 'the P2P map helper is in the domain loader');
 ok(subs::provides('p2p_network_zones'), 'the remote zone reader is in the domain loader');
 ok(subs::provides('chirp_place_type'), 'the place-type helper is in the domain loader');
+
+# The BLE distance estimate is a log-distance path-loss estimate clamped for the
+# map; an RSSI outside -127..-1 has no answer.
+my $ble_d46 = subs::ble_rssi_distance_m(-46);
+my $ble_d80 = subs::ble_rssi_distance_m(-80);
+cmp_ok($ble_d46, '>', 0, 'a strong BLE reading has a distance');
+cmp_ok($ble_d80, '>', $ble_d46, 'a weak reading estimates farther');
+cmp_ok($ble_d80, '<', 50, 'and the estimate is clamped at the far end');
+is($ble_d46, $phone_ble->{'distance_m'}, 'Ble.pm and the P2P map agree on the estimate');
+ok(!defined subs::ble_rssi_distance_m(0), 'RSSI 0 is not a usable reading');
+ok(!defined subs::ble_rssi_distance_m(5), 'a positive RSSI is not a usable reading');
+ok(!defined subs::ble_rssi_distance_m('bad'), 'a non-integer RSSI is not a usable reading');
+
+{
+	package FakeBleRows;
+	sub hashes { my ($self) = @_; return $self->{'rows'} || []; }
+}
+{
+	no warnings qw(redefine once);
+	local *subs::ble_presence_window = sub { 7_200_000 };
+	local *subs::rightNow = sub { $now };
+	local *subs::formatted_time = sub { 'now' };
+	my $chips = JSON::PP::encode_json([
+		{ id => 'BLE:01', ble => 1, bluetooth => 'AA:BB:CC:DD:EE:01', ble_seen => $now - 1000,
+		  rssi => -46, rssi_samples => 4, rssi_seen => $now - 1000 },
+		{ id => 'BLE:02', ble => 1, ble_seen => $now - 500, rssi => 5 },
+	]);
+	local *subs::db_select = sub { return bless { rows => [ { hostname => 'Laptop', chip_ids => $chips } ] }, 'FakeBleRows'; };
+	my $listed = subs::ble_device_listing();
+	is(scalar(@{$listed}), 2, 'ble_device_listing lists the fresh chips');
+	my %by_id = map { $_->{'id'} => $_ } @{$listed};
+	my $one = $by_id{'BLE:01'};
+	is($one->{'rssi'}, -46, 'the BLE listing keeps the recorded RSSI');
+	is($one->{'rssi_samples'}, 4, 'and its sample count');
+	is($one->{'rssi_seen'}, $now - 1000, 'and when the RSSI was seen');
+	is($one->{'distance_m'}, subs::ble_rssi_distance_m(-46), 'and puts the distance estimate on the row');
+	ok(!exists $by_id{'BLE:02'}{'distance_m'}, 'an invalid RSSI leaves distance_m off the row');
+}
 
 my $routes = read_file("$root/lib/JawnOS/Routes/manager_misc2.pm");
 like($routes, qr/\[\s*7847\s*,\s*'get'\s*,\s*'\/manager\/network\/p2p'\s*,\s*'action_7847'\s*\]/,
@@ -148,6 +203,13 @@ my $template = read_file("$root/templates/apps/network.html.ep");
 like($template, qr/id="network_tab_p2p"[^>]*data-network-tab="p2p"/, 'the P2P tab exists');
 like($template, qr/id="network_panel_p2p"[^>]*data-network-panel="p2p"/, 'and its panel');
 like($template, qr/id="network_p2p_map"/, 'the map box exists');
+like($template, qr/id="network_p2p_detail"[^>]*class="network_p2p_detail"[^>]*hidden/, 'the map has a hidden detail panel');
+like($template, qr/\.network_p2p_detail\b/, 'with styles for the detail panel');
+like($template, qr/\.network_p2p_node\b/, 'and clickable map nodes');
+like($template, qr/click|Click/, 'the note says a dot can be clicked');
+like($template, qr/RSSI and an estimated distance in metres/, 'and names the BLE distance estimate');
+like($template, qr/\$ble->\{'rssi'\}.*dBm/s, 'the Bluetooth tab shows the RSSI');
+like($template, qr/sprintf\('%\.1f', \$ble->\{'distance_m'\}\)/, 'and the estimated distance');
 like($template, qr/id="network_p2p_legend"/, 'the legend exists');
 like($template, qr/id="network_p2p_devices"/, 'the device list exists');
 like($template, qr/id="network_p2p_pings"/, 'the recent pings list exists');
@@ -164,6 +226,18 @@ like($p2p_js, qr/createElementNS\(/, 'it draws the device map as SVG');
 like($p2p_js, qr/espnow/, 'and names the planned ESP-NOW transport');
 like($p2p_js, qr/function networkP2PBlip/, 'it blips new ping events on the map');
 like($p2p_js, qr/function networkP2PProcessPings/, 'and remembers what it has already shown');
+like($p2p_js, qr/var network_p2p_selected/, 'it remembers the selected device');
+like($p2p_js, qr/function networkP2PSelect/, 'and can select a device from a click');
+like($p2p_js, qr/function networkP2PRenderDetail/, 'rendering the pinned detail panel');
+like($p2p_js, qr/function networkP2PCloseDetail/, 'and closing it');
+like($p2p_js, qr/function networkP2PApplySelection/, 'highlighting the selected node');
+like($p2p_js, qr/network_p2p_node/, 'the map nodes are clickable');
+like($p2p_js, qr/'data-device': 'self'/, 'the centre node names this machine');
+like($p2p_js, qr/'data-device': dev\.id/, 'and each device node names its device');
+like($p2p_js, qr/tabindex: '0'/, 'the nodes are focusable');
+like($p2p_js, qr/#network_p2p_map \.network_p2p_node/, 'a click on a dot selects it');
+like($p2p_js, qr/e\.key === 'Escape'/, 'Escape closes the detail panel');
+like($p2p_js, qr/network_p2p_last = data;\s*networkP2PRenderDetail\(data\);/, 'the panel updates after every poll');
 like($p2p_js, qr/network_p2p_callout/, 'and names the blip in a callout');
 like($p2p_js, qr/link\.from \|\| 'self'/, 'and draws links from the machine that reported them');
 like($p2p_js, qr/networkT\('via \{0\}'/, 'naming the reporting zone in callouts and pills');
@@ -174,6 +248,13 @@ like($help, qr/five tabs: Network, P2P, Bluetooth/, 'the Help topic names the P2
 like($help, qr/P2P is the peer mesh map/, 'and explains the map');
 like($help, qr/Recent pings/, 'and the live ping list');
 like($help, qr/other house machines/, 'and the help names the other machines\' readings');
+like($help, qr/pins its details in a panel under the map/, 'the Help topic explains the pinned detail panel');
+like($help, qr/RSSI and an estimated distance in metres/, 'and the Bluetooth distance estimate');
+like($help, qr/watch console can chirp too \(send-only\)/, 'and the watch console chirp');
+my $voice_doc = read_file("$root/docs/voice-inputs.md");
+like($voice_doc, qr/pins its details in a panel/, 'the voice doc mentions the pinned detail panel');
+like($voice_doc, qr/RSSI and an estimated distance in\s+metres/, 'and the Bluetooth distance estimate');
+like($voice_doc, qr/watch console can chirp too, send-only/, 'and the watch console chirp');
 
 # --- outgoing beacon blips and the deck on the console ----------------------
 my $deck_id = 'deck:13495436';
@@ -231,6 +312,40 @@ ok($deck_sent, 'the deck outgoing frame is a sent ping on the deck node');
 is($deck_sent->{'name'}, 'T-Deck', 'named for the callout');
 ok(scalar(grep { $_->{'to'} eq $deck_id && $_->{'transport'} eq 'ultrasonic' } @{ $sent_map->{'links'} }),
 	'the deck has a link from the centre');
+
+# --- an embedded watch on the map -------------------------------------------
+my $watch_chip = 'WATCH777';
+my $emb_watch_id = 'watch:' . $watch_chip;
+my $watch_map = subs::p2p_network_map({
+	now_ms => $now,
+	signatorial => $self_sig,
+	self_name => 'Laptop',
+	self_kind => 'computer',
+	place_rating => 1,
+	ultrasonic_state => 'on',
+	ble_state => 'on',
+	machines => [
+		{ signatorial => $self_sig, hostname => 'Laptop', device => 'computer', connection => 'active' },
+	],
+	chirp => [],
+	ble => [],
+	embedded => [ { chip_id => $watch_chip, kind => 'watch', bluetooth => 'AA:BB:CC:DD:EE:77' } ],
+	sent => [
+		{ at => $now - 400, slot => 46, seq => 9, rating => 1, place => 'private',
+		  roles => subs::chirp_role_mask(qw(watch speaker)),
+		  role_names => [qw(watch speaker)], device => $emb_watch_id, chip_id => $watch_chip },
+	],
+});
+my %wdev = map { $_->{'id'} => $_ } @{ $watch_map->{'devices'} };
+my $watch = $wdev{$emb_watch_id};
+ok($watch, 'an embedded watch makes a watch:<chip> node');
+is($watch->{'kind'}, 'watch', 'marked as the watch');
+is($watch->{'name'}, 'T-Watch', 'with the default watch name');
+my ($watch_ultra) = grep { $_->{'id'} eq 'ultrasonic' } @{ $watch->{'transports'} };
+ok($watch_ultra, 'the watch has an ultrasonic transport');
+is($watch_ultra->{'state'}, 'sent', 'and the sent frame matches the watch node');
+ok(scalar(grep { $_->{'to'} eq $emb_watch_id && $_->{'transport'} eq 'ultrasonic' } @{ $watch_map->{'links'} }),
+	'the watch has a link from the centre');
 
 # --- a roster can be a blessed collection, and other machines' zones merge --
 {

@@ -49,6 +49,13 @@ static void chirp_play_pcm(const char *path, uint32_t rate);
 // the chirp sender (jt_15): the host packs the frame and sends one hex digit per
 // symbol, so a frame crosses the console as ~90 bytes, not a PCM file.
 static void chirpSymbols(uint32_t tone_ms, uint32_t gap_ms, const String &hex);
+// ESP-NOW peer mesh (jt_20): shared JWNP ping/pong between the deck and watch.
+// setup() starts it, loop() ticks it, the console can query/ping/toggle.
+void espnow_setup();
+void espnow_loop();
+void espnow_send_ping();
+void espnow_status();
+void espnow_set_enabled(bool on);
 // the room bench (jt_08): "JAWNROOM [key] [0|1]" flips a face and redraws it the
 // way a push does, over the usb console
 static void serialRoomFlip(String args);

@@ -170,39 +170,73 @@ String board_pins_json();
 static const uint8_t ble_nus_service[16] = { 0x6E,0x40,0x00,0x01,0xB5,0xA3,0xF3,0x93,0xE0,0xA9,0xE5,0x0E,0x24,0xDC,0xCA,0x9E };
 static const uint8_t ble_nus_rx[16]      = { 0x6E,0x40,0x00,0x02,0xB5,0xA3,0xF3,0x93,0xE0,0xA9,0xE5,0x0E,0x24,0xDC,0xCA,0x9E };
 static const uint8_t ble_nus_tx[16]      = { 0x6E,0x40,0x00,0x03,0xB5,0xA3,0xF3,0x93,0xE0,0xA9,0xE5,0x0E,0x24,0xDC,0xCA,0x9E };
-static const uint8_t ble_adv[] = {
-  0x02, 0x01, 0x06,
-  0x11, 0x07, 0x9e, 0xca, 0xdc, 0x24, 0x0e, 0xe5, 0xa9, 0xe0,
-                0x93, 0xf3, 0xa3, 0xb5, 0x01, 0x00, 0x40, 0x6e,
-  0x09, 0x09, 'J','a','w','n','P','i','c','o'
-};
-static_assert(sizeof(ble_adv) <= 31, "BLE advertising data is limited to 31 bytes");
+// Primary advertising packet: flags plus the JawnOS manufacturer identity (company
+// 0xFFFF, "JW", version, flags, purpose 3, ASCII chip id). Passive and active
+// scanners both see the identity and RSSI without needing a scan response, and
+// the house's adopt scan matches the magic to recognize a board it has never met.
+static uint8_t ble_adv[31];
+static size_t ble_adv_len = 0;
+// flags AD (3) + manufacturer AD: length(1) + type(1) + company(2) + magic(2)
+// + version(1) + flags(1) + purpose(1) + chip id ASCII (up to 16).
+static_assert(3 + 1 + 1 + 2 + 2 + 1 + 1 + 1 + 16 <= 31,
+  "BLE primary advertising data with a 16-char chip id must fit in 31 bytes");
 
-// The scan response names this board without requiring the Nordic UART service:
-// manufacturer data (company 0xFFFF), "JW", version, flags, purpose and the
-// chip id as ASCII. The house's adopt scan matches the magic, so a board with a
-// custom service - or one the bridge has never met - is still recognized, and a
-// device already in the fleet is re-adopted by the id it reports.
+// The scan response carries the Nordic UART service UUID (128-bit AD, 18 bytes)
+// and the complete local name "JawnPico" (10 bytes). Active scanners get both;
+// passive scanners still see the identity in the primary packet.
 static uint8_t ble_scan_rsp[31];
 static size_t ble_scan_rsp_len = 0;
+static_assert(18 + 10 <= 31, "BLE scan response data must fit in 31 bytes");
 
-static void ble_build_scan_response() {
+static void ble_build_adv() {
   String chip = String(rp2040.getChipID());
   size_t n = 0;
-  ble_scan_rsp[n++] = 0;       // AD length, filled in below
-  ble_scan_rsp[n++] = 0xFF;    // manufacturer specific data
-  ble_scan_rsp[n++] = 0xFF;    // company id 0xFFFF (little endian)
-  ble_scan_rsp[n++] = 0xFF;
-  ble_scan_rsp[n++] = 'J';
-  ble_scan_rsp[n++] = 'W';
-  ble_scan_rsp[n++] = 1;       // version
-  ble_scan_rsp[n++] = 1;       // flags: bit0 = relay capable
-  ble_scan_rsp[n++] = 3;       // purpose: microcontroller
-  for (size_t i = 0; i < chip.length() && n < sizeof(ble_scan_rsp); i++) {
-    ble_scan_rsp[n++] = (uint8_t)chip[i];
+  ble_adv[n++] = 0x02;     // flags AD
+  ble_adv[n++] = 0x01;
+  ble_adv[n++] = 0x06;
+  size_t ad = n;
+  ble_adv[n++] = 0;        // AD length, filled in below
+  ble_adv[n++] = 0xFF;     // manufacturer specific data
+  ble_adv[n++] = 0xFF;     // company id 0xFFFF (little endian)
+  ble_adv[n++] = 0xFF;
+  ble_adv[n++] = 'J';
+  ble_adv[n++] = 'W';
+  ble_adv[n++] = 1;        // version
+  ble_adv[n++] = 1;        // flags: bit0 = relay capable
+  ble_adv[n++] = 3;        // purpose: microcontroller
+  for (size_t i = 0; i < chip.length() && n < sizeof(ble_adv); i++) {
+    ble_adv[n++] = (uint8_t)chip[i];
   }
-  ble_scan_rsp[0] = (uint8_t)(n - 1);
+  ble_adv[ad] = (uint8_t)(n - ad - 1);
+  ble_adv_len = n;
+  if (ble_adv_len > 31) { ble_adv_len = 31; }
+}
+
+static void ble_build_scan_response() {
+  size_t n = 0;
+  ble_scan_rsp[n++] = 0x11;   // 17 bytes follow: type + 16-byte UUID
+  ble_scan_rsp[n++] = 0x07;   // complete list of 128-bit service UUIDs
+  ble_scan_rsp[n++] = 0x9e; ble_scan_rsp[n++] = 0xca;
+  ble_scan_rsp[n++] = 0xdc; ble_scan_rsp[n++] = 0x24;
+  ble_scan_rsp[n++] = 0x0e; ble_scan_rsp[n++] = 0xe5;
+  ble_scan_rsp[n++] = 0xa9; ble_scan_rsp[n++] = 0xe0;
+  ble_scan_rsp[n++] = 0x93; ble_scan_rsp[n++] = 0xf3;
+  ble_scan_rsp[n++] = 0xa3; ble_scan_rsp[n++] = 0xb5;
+  ble_scan_rsp[n++] = 0x01; ble_scan_rsp[n++] = 0x00;
+  ble_scan_rsp[n++] = 0x40; ble_scan_rsp[n++] = 0x6e;
+  ble_scan_rsp[n++] = 0x09;   // 9 bytes follow: type + 8-char name
+  ble_scan_rsp[n++] = 0x09;   // complete local name
+  ble_scan_rsp[n++] = 'J'; ble_scan_rsp[n++] = 'a';
+  ble_scan_rsp[n++] = 'w'; ble_scan_rsp[n++] = 'n';
+  ble_scan_rsp[n++] = 'P'; ble_scan_rsp[n++] = 'i';
+  ble_scan_rsp[n++] = 'c'; ble_scan_rsp[n++] = 'o';
   ble_scan_rsp_len = n;
+  if (ble_scan_rsp_len > 31) { ble_scan_rsp_len = 31; }
+}
+
+static void ble_build_advertising() {
+  ble_build_adv();
+  ble_build_scan_response();
 }
 
 static hci_con_handle_t ble_con_handle = HCI_CON_HANDLE_INVALID;
@@ -231,6 +265,14 @@ static spin_lock_t *ble_tx_lock = nullptr;
 // the only place the send request is made (see ble_send_json).
 static async_when_pending_worker_t ble_tx_worker;
 static uint8_t ble_tx_chunk[512];
+// BLE ping: continuous advertising is the beacon, and JAWNPING asks the async
+// context to restart the advertisement and log a liveness line. The radio call
+// runs in the worker, never on the console path or under a blocking lock.
+static bool ble_advertising = false;
+static volatile bool ble_ping_requested = false;
+static async_when_pending_worker_t ble_ping_worker;
+static unsigned long ble_ping_last_ms = 0;
+#define BLE_PING_INTERVAL_MS 30000UL
 
 // Clear the outbound queue without racing a producer on the other core. Called
 // from the BLE event handler (connect/disconnect), which runs in the async

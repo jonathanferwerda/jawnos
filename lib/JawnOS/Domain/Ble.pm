@@ -514,6 +514,21 @@ sub embedded_device {
 	return {};
 }
 
+# Rough distance from a BLE advertisement's RSSI using the log-distance path
+# loss model: default -52 dBm at 1 m and exponent 2.0, clamped to 0.1..50 m.
+# Only an integer RSSI in -127..-1 is a real reading; anything else has no
+# estimate. Internal to the BLE listing and the P2P map, so no Loader export.
+sub ble_rssi_distance_m {
+	my ($rssi) = @_;
+	return undef unless defined $rssi && !ref $rssi && $rssi =~ /^-?\d+$/;
+	$rssi += 0;
+	return undef unless $rssi >= -127 && $rssi <= -1;
+	my $metres = 10 ** ((-52 - $rssi) / (10 * 2.0));
+	$metres = 0.1 if $metres < 0.1;
+	$metres = 50 if $metres > 50;
+	return sprintf('%.1f', $metres) + 0;
+}
+
 # The Bluetooth devices the bridge has seen, for the Dev panel. A BLE-only device
 # off its access point is in no machine's neighbour table, so the network listing
 # never shows it; the bridge records each sighting in a machine's `chip_ids`
@@ -539,6 +554,8 @@ sub ble_device_listing {
 	my @rows = map {
 		my $c = $seen{$_};
 		$c->{'seen_display'} = &subs::formatted_time($c->{'ble_seen'}) if $c->{'ble_seen'};
+		my $distance = &ble_rssi_distance_m($c->{'rssi'});
+		$c->{'distance_m'} = $distance if defined $distance;
 		$c;
 	} keys %seen;
 	return [ sort { ($a->{'name'} || $a->{'id'}) cmp ($b->{'name'} || $b->{'id'}) } @rows ];

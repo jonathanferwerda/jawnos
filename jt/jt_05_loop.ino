@@ -15,6 +15,8 @@ void jawn_loop() {
   // Guide/Pen reply. This is the only place those bodies touch LVGL, and it is
   // one non-blocking queue test per pass.
   deck_net_poll();
+  // ESP-NOW peer mesh tick: early return until WiFi is up and init succeeded.
+  espnow_loop();
   static uint32_t lastKbProbe = 0;
   char keyValue = 0;
   // Only poll a live socket: a stopped TLS client can block in its read path
@@ -980,6 +982,21 @@ void jawn_loop() {
                 }
                 else {
                     diagDump();
+                }
+            }
+            else if (hostLine.startsWith("JAWNESPNOW")) {
+                // ESP-NOW peer mesh (jt_20): "JAWNESPNOW" status,
+                // "JAWNESPNOW ping" immediate broadcast ping, on|off toggle.
+                String arg = hostLine.substring(10);
+                arg.trim();
+                if (arg == "ping") {
+                    espnow_send_ping();
+                }
+                else if (arg == "on" || arg == "off") {
+                    espnow_set_enabled(arg == "on");
+                }
+                else {
+                    espnow_status();
                 }
             }
             hostLine = "";
