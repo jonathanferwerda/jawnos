@@ -257,7 +257,7 @@ ok(scalar(grep { $_->{'to'} eq $deck_id && $_->{'transport'} eq 'ultrasonic' } @
 my $watch_id = 'ble:AA:BB:CC:DD:EE:99';
 my $phone_zone = {
 	ok => 1, generated_at => $now,
-	self => { name => 'Phone', signatorial => $phone_sig, kind => 'mobile', place => 'private', place_rating => 1, online => 1 },
+	self => { name => 'localhost', signatorial => $phone_sig, kind => 'mobile', place => 'private', place_rating => 1, online => 1 },
 	devices => [
 		{ id => $watch_id, name => 'Watch', kind => 'watch', online => 1,
 		  transports => [ { id => 'ble', state => 'seen', address => 'AA:BB:CC:DD:EE:99', seen_at => $now - 400 } ] },
@@ -310,7 +310,7 @@ my ($self_zone) = grep { $_->{'id'} eq 'self' } @zones;
 ok($self_zone && $self_zone->{'local'}, 'the local zone is marked local');
 my ($pzone) = grep { $_->{'id'} eq "machine:$phone_sig" } @zones;
 ok($pzone, 'the phone zone names the roster machine');
-is($pzone->{'name'}, 'Phone', 'with the phone name');
+is($pzone->{'name'}, 'Phone', 'with the roster phone name rather than the peer hostname');
 ok(scalar(grep { $_ eq $watch_id } @{ $pzone->{'devices'} }), 'and carries the watch it reported');
 my ($tzone) = grep { $_->{'id'} eq 'machine:table-sig' } @zones;
 ok($tzone && scalar(grep { $_ eq $deck_id } @{ $tzone->{'devices'} }), 'the table zone carries the deck it reported');
@@ -343,6 +343,6 @@ my $zone_list = subs::p2p_network_zones({
 });
 is(scalar @{$zone_list}, 2, 'the zone reader keeps the machines that answered');
 is_deeply(\@zone_calls, [ $phone_sig, 'table-sig', 'down-sig' ], 'and asks each other machine once, never itself');
-is($zone_list->[0]->{'self'}{'name'}, 'Phone', 'returning the peer map it read');
+is($zone_list->[0]->{'self'}{'name'}, 'localhost', 'returning the peer map it read');
 
 done_testing();

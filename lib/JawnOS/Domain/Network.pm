@@ -1355,6 +1355,7 @@ sub p2p_network_map {
 				online => 1, roster => 1);
 		}
 		$sig_to_device{$zsig} = $zid if length $zsig && !exists $sig_to_device{$zsig};
+		$zname = $zrow->{'name'} if defined $zrow->{'name'} && length $zrow->{'name'};
 		$zrow->{'online'} = 1 if ($zs->{'online'} // 1);
 		$zrow->{'place'} = $zs->{'place'}
 			if length($zs->{'place'} // '') && !length($zrow->{'place'} // '');
