@@ -43,6 +43,8 @@ our $log;
 our %m;
 # One line per hold reason, not one per two-minute pass.
 our $sync_auto_hold_logged;
+# How long a peer's last LAN presence notice still proves it is in this place.
+our $SAME_PLACE_LAN_MS = 5 * 60 * 1000;
 
 # A directed unicast sweep of the /24 around each private NIC. Broadcast is the
 # cheap path when it is delivered, but Android drops it for a Termux socket; a
@@ -140,13 +142,19 @@ sub lan_peer_targets {
 			next if $k eq 'public_address' || !ref $net->{$k};
 			push @ips, $net->{$k}->{'ip'} if ($net->{$k}->{'ip'} // '') =~ /^\d{1,3}(\.\d{1,3}){3}$/;
 		}
-		my $ip = '';
+		my @candidates;
 		foreach my $c ( @ips ) {
 			next unless &ip_is_private($c);
 			next unless grep { &same_net_test($_->{'ip'}, $c) eq 'yes' } @{$nics};
-			$ip = $c;
-			last;
+			push @candidates, $c unless grep { $_ eq $c } @candidates;
 		}
+		# Prefer the physical LAN address over a tailnet one when both match;
+		# same_net_test() compares three octets, so 100.64.0.x also looks close.
+		my ($ip) = sort {
+			my $ar = $a =~ /^100\.(?:6[4-9]|[7-9]\d|[1][0-1]\d|12[0-7])\./ ? 1 : 0;
+			my $br = $b =~ /^100\.(?:6[4-9]|[7-9]\d|[1][0-1]\d|12[0-7])\./ ? 1 : 0;
+			$ar <=> $br
+		} @candidates;
 		next unless $ip && !$seen{$ip}++;
 		my $lan = (ref $net->{'lan'} eq 'HASH') ? $net->{'lan'} : {};
 		my $port = $lan->{'port'} || $rm->{'port'} || 45545;
@@ -183,24 +191,206 @@ sub lan_physical_network {
 	return \@nics;
 }
 
-# A handheld that has just taken its own fix hands it to the peers on this LAN,
-# so a computer with no GPS of its own can be in the same place now instead of
-# on the next mesh sync. Only a mobile sends; the receiving computer records the
-# place but never repeats it, so there is no echo. Nothing here starts or stops
-# an appointment: the handheld's navigation_automation already logged the visit,
-# and a second start for the same place is exactly the duplicate to avoid.
+# A device with a real GPS fix (the phone's own, or a T-Deck fix fetched from a
+# deck in this place) hands it to the other machines that share this place with
+# it - same physical LAN, or a direct peer-mesh frame / BLE sighting. The
+# receiver records the place but never repeats a borrowed one, so there is no
+# echo. Nothing here starts or stops an appointment: the source's own
+# navigation_automation already logged the visit, and a second start for the
+# same place is exactly the duplicate to avoid.
+sub _same_place_tailnet_ip {
+	my ($ip) = @_;
+	return (defined $ip && $ip =~ /^100\.(?:6[4-9]|[7-9]\d|[1][0-1]\d|12[0-7])\./) ? 1 : 0;
+}
+
+sub _same_place_lan_ip {
+	my ($ip, $nics) = @_;
+	return 0 unless defined $ip && $ip =~ /^\d{1,3}(?:\.\d{1,3}){3}$/;
+	return 0 unless &subs::ip_is_private($ip);
+	return 0 if $ip =~ /^127\./ || &_same_place_tailnet_ip($ip);
+	foreach my $nic ( @{ $nics || [] } ) {
+		next unless ref $nic eq 'HASH';
+		my $nip = $nic->{'ip'} // '';
+		next unless $nip =~ /^\d{1,3}(?:\.\d{1,3}){3}$/;
+		next if $nip =~ /^127\./;
+		return 1 if &subs::same_net_test($nip, $ip) eq 'yes';
+	}
+	return 0;
+}
+
+# Which transports place this peer with us: 'lan' (a physical subnet and a fresh
+# presence notice), the peer-mesh frame table (ultrasonic today, and any frame a
+# future ESP-NOW or BLE transport routes through Chirp), or 'ble' (a fresh
+# Bluetooth sighting of the device's own radio). A relayed frame is membership,
+# not closeness, so only direct evidence counts.
+sub same_place_evidence {
+	my ($opts) = @_;
+	$opts ||= {};
+	my $now = $opts->{'now_ms'};
+	$now = &subs::rightNow() unless defined $now && $now =~ /^\d+$/;
+	my $sig = $opts->{'signatorial'} // '';
+	my $chip_id = $opts->{'chip_id'} // '';
+	if (!length $chip_id && ref $opts->{'device'} eq 'HASH') {
+		$chip_id = $opts->{'device'}->{'chip_id'} // '';
+	}
+	my $rm = $opts->{'machine'};
+	if ((!ref $rm || ref $rm ne 'HASH') && length $sig) {
+		$rm = eval { &subs::db_select('remote_machines', undef, { signatorial => $sig })->hashes->[0] };
+	}
+	$rm = undef unless ref $rm eq 'HASH';
+	my $nics = ref $opts->{'nics'} eq 'ARRAY' ? $opts->{'nics'} : &subs::lan_physical_network();
+	my %evidence;
+
+	my $peer_ip = $opts->{'peer_ip'} // '';
+	if (length $peer_ip && &_same_place_lan_ip($peer_ip, $nics)) {
+		$evidence{'lan'} = 1;
+	}
+	# The signed nav packet may arrive over the tailnet while the peer is also
+	# broadcasting on this LAN. Its recent LAN presence notice still proves the
+	# two are beside each other.
+	if (!$evidence{'lan'} && $rm) {
+		my $net = ref $rm->{'network'} eq 'HASH' ? $rm->{'network'} : (eval { decode_json($rm->{'network'} // '') } || {});
+		$net = {} unless ref $net eq 'HASH';
+		my $lan = ref $net->{'lan'} eq 'HASH' ? $net->{'lan'} : {};
+		my $seen = $lan->{'timestamp'};
+		$seen = $rm->{'server_time'} unless defined $seen && $seen =~ /^\d+$/ && $seen > 0;
+		my $fresh = 0;
+		if (defined $seen && $seen =~ /^\d+$/ && $seen > 0) {
+			my $age = $now - $seen;
+			$fresh = 1 if ($age >= 0 && $age <= $SAME_PLACE_LAN_MS) || ($age < 0 && $age >= -60000);
+		}
+		if ($fresh && &_same_place_lan_ip($lan->{'ip'} // '', $nics)) {
+			$evidence{'lan'} = 1;
+		}
+		elsif ($fresh && &_same_place_lan_ip($rm->{'ip'} // '', $nics)) {
+			$evidence{'lan'} = 1;
+		}
+	}
+
+	my %origins;
+	if (length $sig) {
+		my $origin = eval { &subs::chirp_short_id($sig) } || 0;
+		$origins{$origin} = 1 if $origin;
+	}
+	if (length $chip_id) {
+		my @origins = eval { &subs::chirp_embedded_origins($chip_id) };
+		$origins{$_} = 1 for grep { $_ } @origins;
+	}
+	if (%origins) {
+		my $chirp = ref $opts->{'chirp'} eq 'ARRAY' ? $opts->{'chirp'}
+			: (eval { &subs::chirp_neighbours(undef, $now, { direct => 1 }) } || []);
+		foreach my $row ( @{ $chirp || [] } ) {
+			next unless ref $row eq 'HASH';
+			my $origin = $row->{'origin'} // 0;
+			next unless $origins{$origin};
+			next if $row->{'relayed'};
+			my $direct = 0;
+			if (defined $row->{'direct_until'} && $row->{'direct_until'} =~ /^\d+$/) {
+				$direct = $row->{'direct_until'} > $now ? 1 : 0;
+			}
+			elsif ($row->{'direct'} || $row->{'near'}) { $direct = 1; }
+			next unless $direct;
+			my $transport = lc($row->{'transport'} // '');
+			$transport = 'ultrasonic' unless $transport =~ /^(?:ultrasonic|espnow|ble)$/;
+			$evidence{$transport} = 1;
+		}
+	}
+
+	my $ble = ref $opts->{'ble'} eq 'ARRAY' ? $opts->{'ble'}
+		: (eval { &subs::ble_device_listing() } || []);
+	my $window = eval { &subs::ble_presence_window() } || 7200000;
+	my $me = lc(eval { &subs::machine_hostname() } || '');
+	my $configured = ($config && ref $config eq 'HASH') ? lc($config->{'name'} // '') : '';
+	my %mine = ($me => 1, $configured => 1);
+	if (length $chip_id) {
+		foreach my $row ( @{ $ble || [] } ) {
+			next unless ref $row eq 'HASH';
+			next unless ($row->{'id'} // '') eq $chip_id;
+			my $seen = $row->{'ble_seen'} // 0;
+			next unless $seen =~ /^\d+$/ && $seen > 0 && ($now - $seen) <= $window;
+			my $host = lc($row->{'hostname'} // '');
+			$host =~ s/^\s+|\s+$//g;
+			next if length $host && !$mine{$host};
+			$evidence{'ble'} = 1;
+			last;
+		}
+	}
+	elsif ($rm && ref $ble eq 'ARRAY' && @{$ble}) {
+		# Two machines also share a place over Bluetooth when both anchors see
+		# the same BLE device now (the phone and laptop both hear the deck).
+		my %own_ids;
+		my %peer_hosts;
+		foreach my $key (qw(hostname fqdn)) {
+			my $h = lc($rm->{$key} // '');
+			$h =~ s/\..*$// if $key eq 'fqdn';
+			$h =~ s/^\s+|\s+$//g;
+			$peer_hosts{$h} = 1 if length $h;
+		}
+		my %peer_ips;
+		my $net = ref $rm->{'network'} eq 'HASH' ? $rm->{'network'} : (eval { decode_json($rm->{'network'} // '') } || {});
+		if (ref $net eq 'HASH') {
+			foreach my $k (qw(ip tailnet_ip)) {
+				$peer_ips{$rm->{$k}} = 1 if defined $rm->{$k} && $rm->{$k} =~ /^\d{1,3}(?:\.\d{1,3}){3}$/;
+			}
+			foreach my $v ( values %{$net} ) {
+				next unless ref $v eq 'HASH' && defined $v->{'ip'} && $v->{'ip'} =~ /^\d{1,3}(?:\.\d{1,3}){3}$/;
+				$peer_ips{ $v->{'ip'} } = 1;
+			}
+		}
+		if (%peer_ips) {
+			foreach my $d ( @{ &subs::db_select('devices')->hashes || [] } ) {
+				next unless ref $d eq 'HASH' && defined $d->{'hostname'} && length $d->{'hostname'};
+				my $addr = ref $d->{'address'} eq 'HASH' ? $d->{'address'} : (eval { decode_json($d->{'address'} // '') } || {});
+				next unless ref $addr eq 'HASH';
+				my $matches = 0;
+				foreach my $nic ( values %{$addr} ) {
+					next unless ref $nic eq 'HASH';
+					$matches = 1 if defined $nic->{'ip'} && $peer_ips{ $nic->{'ip'} };
+				}
+				if ($matches) {
+					my $h = lc($d->{'hostname'});
+					$h =~ s/^\s+|\s+$//g;
+					$peer_hosts{$h} = 1 if length $h;
+				}
+			}
+		}
+		my %peer_ids;
+		foreach my $row ( @{ $ble || [] } ) {
+			next unless ref $row eq 'HASH' && defined $row->{'id'} && length $row->{'id'};
+			my $seen = $row->{'ble_seen'} // 0;
+			next unless $seen =~ /^\d+$/ && $seen > 0 && ($now - $seen) <= $window;
+			my $host = lc($row->{'hostname'} // '');
+			$host =~ s/^\s+|\s+$//g;
+			next unless length $host;
+			$own_ids{ $row->{'id'} } = 1 if $mine{$host};
+			$peer_ids{ $row->{'id'} } = 1 if $peer_hosts{$host};
+		}
+		$evidence{'ble'} = 1 if grep { $peer_ids{$_} } keys %own_ids;
+	}
+	return [ sort keys %evidence ];
+}
+
+sub same_place_peer {
+	my ($opts) = @_;
+	my $seen = &same_place_evidence($opts);
+	return (ref $seen eq 'ARRAY' && @{$seen}) ? 1 : 0;
+}
+
 sub navigation_share_fix {
 	my $fix = shift || {};
-	return unless &subs::device_setter() eq 'mobile';
-	# A handheld without a real GPS has no place worth handing on: a network
-	# guess would arrive at the computer looking like a fix.
-	return unless &subs::navigation_gps_present();
+	my $own_gps = eval { &subs::navigation_gps_present() } ? 1 : 0;
+	my $deck_gps = (($fix->{'gps_source'} // '') eq 'teletype' && ($fix->{'provider'} // '') eq 'gps') ? 1 : 0;
+	# A device without a real GPS has no place worth handing on; a fix fetched
+	# from a T-Deck in this place carries gps_source=teletype and provider=gps.
+	return unless $own_gps || $deck_gps;
 	return unless defined $fix->{'latitude'} && $fix->{'latitude'} =~ /^-?\d+(?:\.\d+)?$/
 		&& defined $fix->{'longitude'} && $fix->{'longitude'} =~ /^-?\d+(?:\.\d+)?$/;
 	return unless abs($fix->{'latitude'}) <= 90 && abs($fix->{'longitude'}) <= 180;
-	return unless defined $fix->{'accuracy'} && $fix->{'accuracy'} =~ /^\d+(?:\.\d+)?$/ && $fix->{'accuracy'} < 200;
-	my @nics = @{ &lan_physical_network() };
-	return unless @nics;
+	my $accuracy = $fix->{'accuracy'};
+	$accuracy = '50.00' if $deck_gps && (!defined $accuracy || $accuracy !~ /^\d+(?:\.\d+)?$/);
+	return unless defined $accuracy && $accuracy =~ /^\d+(?:\.\d+)?$/ && $accuracy < 200;
+	my $phys = eval { &lan_physical_network() } || [];
+	my @nics = @{$phys};
 	# one handover for a burst of callbacks describing the same fix
 	my $now = &subs::rightNow();
 	our $navigation_share_at;
@@ -211,37 +401,67 @@ sub navigation_share_fix {
 		signatorial => &subs::signatorial_designer(),
 		latitude => $fix->{'latitude'},
 		longitude => $fix->{'longitude'},
-		accuracy => $fix->{'accuracy'},
+		accuracy => $accuracy,
 		timestamp => ($fix->{'timestamp'} || $now),
 		ts => int(time()),
 		nonce => &subs::random_string_creator(16),
 	};
+	$msg->{'gps_source'} = 'teletype' if $deck_gps;
 	my $pub = &subs::peer_pubkey();
 	$msg->{'pubkey'} = $pub if $pub;
 	my $sig = &subs::peer_sign_blob(&subs::lan_presence_canonical($msg));
 	$msg->{'sig'} = $sig if $sig;
 	my $json = &subs::encode_json($msg);
+	my @targets;
+	my %seen_ip;
+	foreach my $rm ( @{ &subs::db_select('remote_machines')->hashes || [] } ) {
+		next unless ref $rm eq 'HASH';
+		my $rsig = $rm->{'signatorial'} // '';
+		next unless length $rsig && $rsig ne &subs::signatorial_designer();
+		my $evidence = &same_place_evidence({ signatorial => $rsig, machine => $rm, now_ms => $now });
+		next unless ref $evidence eq 'ARRAY' && @{$evidence};
+		my @ips;
+		my $add = sub {
+			my ($ip) = @_;
+			return unless defined $ip && $ip =~ /^\d{1,3}(?:\.\d{1,3}){3}$/;
+			return unless &subs::ip_is_private($ip) && $ip !~ /^127\./;
+			push @ips, $ip unless grep { $_ eq $ip } @ips;
+		};
+		$add->($rm->{'ip'});
+		$add->($rm->{'tailnet_ip'});
+		my $net = ref $rm->{'network'} eq 'HASH' ? $rm->{'network'} : (eval { decode_json($rm->{'network'} // '') } || {});
+		if (ref $net eq 'HASH') {
+			foreach my $k ( keys %{$net} ) {
+				next if $k eq 'public_address' || !ref $net->{$k};
+				$add->($net->{$k}->{'ip'});
+			}
+		}
+		my ($lan_pick) = grep { &_same_place_lan_ip($_, \@nics) } @ips;
+		my ($tail_pick) = grep { &_same_place_tailnet_ip($_) } @ips;
+		my $target = defined $lan_pick ? $lan_pick : defined $tail_pick ? $tail_pick : $ips[0];
+		next unless defined $target && !$seen_ip{$target}++;
+		push @targets, $target;
+	}
 	require Socket;
 	require IO::Socket::INET;
 	my $sock = IO::Socket::INET->new(Proto => 'udp') or return;
-	foreach my $target ( @{ &lan_presence_targets(\@nics) } ) {
+	foreach my $target ( @targets ) {
 		my $addr = Socket::pack_sockaddr_in(&lan_presence_port(), Socket::inet_aton($target));
 		$sock->send($json, 0, $addr);
 	}
-	close $sock;
+	$sock->close;
 	return 1;
 }
 
-# A fix arrived from a handheld on this LAN. Record it as this machine's own
-# current position, with the same hold the handheld gives its own fixes, but
-# deliberately do not run navigation_automation: the appointment the visit
-# belongs to is the handheld's to start, and starting a second one here is the
-# duplicate this handover exists to avoid.
+# A fix arrived from a co-located handheld or machine. Record it as this
+# machine's own current position, with the same hold the source gives its own
+# fixes, but deliberately do not run navigation_automation: the appointment the
+# visit belongs to is the source's to start, and starting a second one here is
+# the duplicate this handover exists to avoid.
 sub lan_navigation_accept {
 	my ($msg, $peer_ip) = @_;
 	return unless ref $msg eq 'HASH';
 	return unless ($msg->{'type'} // '') eq 'jawnos-nav';
-	return if &subs::device_setter() eq 'mobile';
 	my $sig = $msg->{'signatorial'} // '';
 	return unless $sig && $sig ne &subs::signatorial_designer();
 	my $ts = $msg->{'ts'} // 0;
@@ -253,14 +473,15 @@ sub lan_navigation_accept {
 	return unless abs($lat) <= 90 && abs($lon) <= 180;
 	my $accuracy = $msg->{'accuracy'} // '';
 	return unless $accuracy =~ /^\d+(?:\.\d+)?$/ && $accuracy < 200;
-	my @nics = @{ &lan_physical_network() };
-	return unless @nics;
-	my $same = grep { &subs::same_net_test($_->{'ip'}, $peer_ip) eq 'yes' } @nics;
-	return unless $same;
+	# A handheld whose own GPS has answered keeps its own fix; a phone without
+	# one may borrow a co-located phone's or deck's real fix.
+	return if &subs::device_setter() eq 'mobile' && &subs::navigation_gps_present();
 	my $rm = &subs::db_select('remote_machines', undef, { signatorial => $sig })->hashes->[0];
 	return unless $rm;
 	return unless &subs::lan_presence_verify($rm, $msg);
 	my $now = &subs::rightNow();
+	my $evidence = &same_place_evidence({ signatorial => $sig, machine => $rm, peer_ip => $peer_ip, now_ms => $now });
+	return unless ref $evidence eq 'ARRAY' && @{$evidence};
 	my $me = &subs::signatorial_designer();
 	my $fix_time = ($msg->{'timestamp'} // '') =~ /^\d+$/ ? $msg->{'timestamp'} : $now;
 	&subs::db_delete('continent', { type => 'temporary', signatorial => $me });
@@ -281,7 +502,7 @@ sub lan_navigation_accept {
 	our %navigation_share_seen;
 	if (($navigation_share_seen{$sig} || 0) < $now - 300000) {
 		$navigation_share_seen{$sig} = $now;
-		eval { &subs::log_writer('navigation: borrowed a place from ' . substr($sig, 0, 8) . ' at ' . $peer_ip) };
+		eval { &subs::log_writer('navigation: borrowed a place from ' . substr($sig, 0, 8) . ' at ' . $peer_ip . ' (' . join(',', @{$evidence}) . ')') };
 	}
 	return 1;
 }

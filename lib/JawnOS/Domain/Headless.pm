@@ -184,8 +184,21 @@ sub headless_navigation {
 				$note = 'fix gps ' . ($returner->{'accuracy'} || '?') . 'm';
 			}
 			else {
-				$log->info('navigation: no fresh GPS fix; no place recorded');
-				$note = 'no usable fix';
+				# A handheld without its own answer can borrow a T-Deck's real GPS
+				# when the two share a place (same LAN, BLE, ultrasonic or mesh).
+				my $borrowed = &subs::embedded_location_grabber({ %{$returner} });
+				if ($borrowed->{'latitude'}) {
+					$returner = $borrowed;
+					my $treturner = clone $returner;
+					$treturner->{'uuid'} = &subs::random_string_creator(31);
+					&subs::db_insert('continent', $treturner);
+					$written = 1;
+					$note = 'fix deck ' . ($returner->{'accuracy'} || '?') . 'm';
+				}
+				else {
+					$log->info('navigation: no fresh GPS fix; no place recorded');
+					$note = 'no usable fix';
+				}
 			}
 		}
 		else {
@@ -200,9 +213,9 @@ sub headless_navigation {
 			}
 		}
 		if ($returner->{'latitude'} && $written == 1) {
-			# Hand the fix to a computer on this LAN before the appointment
-			# bookkeeping runs: the laptop records the place, but only this
-			# machine (the one holding the GPS) starts or stops appointments.
+			# Hand the fix to the other machines in this place before the appointment
+			# bookkeeping runs: the receiver records the place, but only the source
+			# starts or stops appointments.
 			&subs::navigation_share_fix($returner);
 
 		#	&subs::db_insert('continent', $returner);

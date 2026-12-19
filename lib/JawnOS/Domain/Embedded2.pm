@@ -104,23 +104,44 @@ sub embedded_wigi {
 sub embedded_location_grabber {
 	my $returner = shift;
 	$returner->{'signatorial'} = &subs::signatorial_designer() unless $returner->{'signatorial'};
-	my $watch = &subs::device_lister($returner->{'timestamp'} || &subs::rightNow(),'teletype') || {};
-	if (eval { $watch->{'ip'} }) {
+	my $now = &subs::rightNow();
+	my $listed = &subs::device_lister($returner->{'timestamp'} || $now, 'teletype', undef, 'all');
+	my @decks = ref $listed eq 'ARRAY' ? @{$listed} : ref $listed eq 'HASH' ? ($listed) : ();
+	@decks = grep {
+		ref $_ eq 'HASH' && ($_->{'purpose'} // '') eq 'teletype'
+			&& ($_->{'ip'} // '') =~ /^\d{1,3}(?:\.\d{1,3}){3}$/
+			&& $_->{'ip'} ne '0.0.0.0'
+	} @decks;
+	foreach my $watch ( @decks ) {
+		next unless &subs::same_place_peer({
+			chip_id => $watch->{'chip_id'} // '',
+			peer_ip => $watch->{'ip'},
+			now_ms  => $now,
+		});
 		my $ping = 'timeout .2 ping -c 1 ' . &subs::shell_quote($watch->{'ip'});
-
 		my $ping_test = `$ping`;
-		if ($ping_test =~ /ttl/gi) {
-			my $ua = Mojo::UserAgent->new();
-			$ua = $ua->connect_timeout(1)->inactivity_timeout(2)->request_timeout(3);
-			my $watch_home = 'http://' . $watch->{'ip'} . ':' . $config->{'port'} . '/my_position';
-			my $res = eval { return $ua->get($watch_home)->result };
-			if (eval { return decode_json $res->body }) {
-				my $co = eval { return decode_json $res->body };
-				$returner->{'latitude'} = $co->{'lat'};
-				$returner->{'longitude'} = $co->{'lng'};
-				$returner->{'accuracy'} = $co->{'accuracy'} if $co->{'accuracy'};
-			}
-		}
+		next unless $ping_test =~ /ttl/gi;
+		my $ua = Mojo::UserAgent->new();
+		$ua = $ua->connect_timeout(1)->inactivity_timeout(2)->request_timeout(3);
+		my $watch_home = 'http://' . $watch->{'ip'} . ':' . $config->{'port'} . '/my_position';
+		my $res = eval { $ua->get($watch_home)->result };
+		next unless $res && $res->is_success;
+		my $co = eval { decode_json $res->body };
+		next unless ref $co eq 'HASH';
+		my ($lat, $lng) = ($co->{'lat'}, $co->{'lng'});
+		next unless defined $lat && $lat =~ /^-?\d+(?:\.\d+)?$/ && abs($lat) <= 90;
+		next unless defined $lng && $lng =~ /^-?\d+(?:\.\d+)?$/ && abs($lng) <= 180;
+		next if $lat == 0 && $lng == 0;
+		my $accuracy = $co->{'accuracy'};
+		$accuracy = (defined $accuracy && $accuracy =~ /^\d+(?:\.\d+)?$/)
+			? sprintf('%.2F', $accuracy) : '50.00';
+		$returner->{'latitude'} = $lat;
+		$returner->{'longitude'} = $lng;
+		$returner->{'accuracy'} = $accuracy;
+		$returner->{'provider'} = 'gps';
+		$returner->{'gps_source'} = 'teletype';
+		$returner->{'gps_chip_id'} = $watch->{'chip_id'} if $watch->{'chip_id'};
+		last;
 	}
 	return $returner;
 }

@@ -477,8 +477,7 @@ sub action_15450 {
 	my $rm = ($signatorial && &subs::db_select('remote_machines', undef, { signatorial => $signatorial })->hashes->[0]);
 	unless ($rm && $rm->{'pubkey'} && &subs::peer_verify($c, $rm)) { $c->rendered(403); return; }
 	my $ip = $c->tx->remote_address || '';
-	my @nics = @{ &subs::lan_physical_network() };
-	my $same = grep { &subs::same_net_test($_->{'ip'}, $ip) eq 'yes' } @nics;
+	my $same = &subs::same_place_peer({ signatorial => $signatorial, machine => $rm, peer_ip => $ip });
 	unless ($same) { $c->rendered(403); return; }
 	$c->render(json => &subs::local_position());
 }
