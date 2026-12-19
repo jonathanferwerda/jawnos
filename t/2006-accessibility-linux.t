@@ -78,6 +78,36 @@ my $fixture = write_json_file('tree.json', {
 	unlike($json->{'text'}, qr/hunter2|Hidden|9999/, 'password, hidden and redacted values are not in the text');
 }
 
+# ---- node ids and bounds for the Guide's screen actions ---------------------
+my $nodes_fixture = write_json_file('nodes.json', {
+	app => 'Chromium', package => 'chromium', window_title => 'Facebook',
+	service_connected => 1,
+	tree => {
+		role => 'frame', name => 'Facebook', visible => 1, extents => [0, 0, 1280, 800], children => [
+			{ role => 'image', name => 'Picture from Joe', visible => 1, extents => [100, 200, 200, 200] },
+			{ role => 'push button', name => 'Like', visible => 1, extents => [20, 40, 80, 30] },
+			{ role => 'label', name => 'Hidden', visible => 0, extents => [1, 1, 50, 20] },
+			{ role => 'password text', name => 'secret', visible => 1, extents => [10, 10, 100, 20] },
+		],
+	},
+});
+{
+	my ($rc, $json) = run_script('--probe', '--fixture', $nodes_fixture, '--config-json', '{"enabled":true}');
+	is($rc, 0, 'probe with node bounds exits cleanly');
+	ok($json->{'ok'}, 'probe with node bounds reports ok');
+	is_deeply($json->{'window_bounds'}, [ 0, 0, 1280, 800 ], 'the focused window bounds are returned');
+	my $nodes = ref $json->{'nodes'} eq 'ARRAY' ? $json->{'nodes'} : [];
+	ok(scalar(@{$nodes}) >= 2, 'the visible nodes are listed');
+	my ($picture) = grep { ($_->{'name'} // '') eq 'Picture from Joe' } @{$nodes};
+	ok($picture, 'a named image node is listed');
+	like($picture->{'id'} // '', qr/^d[0-9a-f]{8}$/, 'with a stable node id');
+	is($picture->{'left'}, 100, 'and its left bound');
+	is($picture->{'right'}, 300, 'and its right bound');
+	my @names = map { $_->{'name'} // '' } @{$nodes};
+	ok(!(grep { $_ eq 'Hidden' } @names), 'a hidden node is not listed');
+	ok(!(grep { $_ eq 'secret' } @names), 'a secure field is not listed');
+}
+
 {
 	my ($rc, $json) = run_script('--probe', '--fixture', $fixture,
 		'--config-json', '{"paused":true}');

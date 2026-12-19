@@ -421,6 +421,16 @@ function helpActionLabel(a) {
 	if (a.action === 'find') { return 'Searching for “' + (a.query || '') + '”…'; }
 	if (a.action === 'lookup') { return 'Looking up “' + (a.query || '') + '” in your records…'; }
 	if (a.action === 'open_app') { return 'Opening ' + (a.app || 'the app') + '…'; }
+	if (a.action === 'open_url') { return 'Opening ' + (a.url || 'the address') + '…'; }
+	if (a.action === 'screen_context') { return 'Reading the screen…'; }
+	if (a.action === 'accessibility_action') {
+		var screen_op = String(a.do || 'read').replace(/_/g, ' ');
+		if (screen_op === 'click') { return 'Clicking “' + (a.resource_id || 'the screen item') + '”…'; }
+		if (screen_op === 'set text') { return 'Typing on the screen…'; }
+		if (screen_op === 'scroll forward') { return 'Scrolling down…'; }
+		if (screen_op === 'scroll backward') { return 'Scrolling up…'; }
+		return 'Working on the screen…';
+	}
 	if (a.action === 'app_host') { return 'Putting ' + (a.character || 'this character') + ' in charge of ' + (a.app || 'the app') + '…'; }
 	if (a.action === 'close_windows') { return 'Closing ' + (a.all ? 'the windows' : (a.app || 'the window')) + '…'; }
 	if (a.action === 'play_music') { return 'Looking for “' + (a.query || '') + '” to play…'; }

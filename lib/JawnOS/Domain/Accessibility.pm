@@ -669,6 +669,31 @@ sub accessibility_screen_context_summary($ctx) {
 	my $out = $head;
 	$out .= ' ' . $lines . ' line' . ($lines == 1 ? '' : 's') . ' visible.' if defined $lines && $lines =~ /^\d+$/;
 	$out .= "\n" . $text if length $text;
+	# The bridge's node list carries the ids an action needs (click, set_text).
+	# Offer each visible node with its id, role and own label so the Guide can
+	# name the control it read about instead of guessing a resource id. Bounded
+	# like the text above and volatile with it: nothing here is stored or logged.
+	my $nodes = ref $ctx->{'nodes'} eq 'ARRAY' ? $ctx->{'nodes'} : [];
+	my (@node_lines, %node_seen);
+	foreach my $node (@{$nodes}) {
+		next unless ref $node eq 'HASH';
+		my $id = $clean->($node->{'id'} // $node->{'resource_id'});
+		$id =~ s/\s+//g;
+		next unless length $id;
+		my $role = $clean->($node->{'role'});
+		my $label = $clean->($node->{'text'} // $node->{'name'} // $node->{'desc'} // $node->{'description'} // $node->{'content_description'} // $node->{'content_desc'});
+		$label = substr($label, 0, 120) if length($label) > 120;
+		next unless length $label || length $role;
+		my $line = '[' . $id . ']';
+		$line .= ' ' . $role if length $role;
+		$line .= ' "' . $label . '"' if length $label;
+		next if $node_seen{$line}++;
+		push @node_lines, $line;
+		last if @node_lines >= 60;
+	}
+	if (@node_lines) {
+		$out .= "\nScreen nodes (use the id as the action target):\n" . join("\n", @node_lines);
+	}
 	# Libro and Koho spend screens already have a dated parser. Give the Guide
 	# their rows with explicit signs (Koho prints bare spending, credits with +)
 	# so it can read an account, date, fee or Pay Later amount off the screen

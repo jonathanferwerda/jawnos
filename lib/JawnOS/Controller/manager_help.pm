@@ -1249,11 +1249,10 @@ sub action_34818 {
 			$c->render(json => { error => 'No model is selected for the guide.' });
 			return;
 		}
-		my $sr = eval { &subs::accessibility_screen_context({}) };
-		$sr = { ok => 0, error => 'Android bridge did not answer' } unless ref $sr eq 'HASH';
+		my $sr = eval { &subs::guide_device_screen_read({}) };
+		$sr = { ok => 0, error => 'The screen reader did not answer.' } unless ref $sr eq 'HASH';
 		if (!$sr->{'ok'}) {
-			my $msg = eval { &subs::accessibility_error_message($sr->{'error'}) }
-				|| 'The accessibility service is not available on this machine.';
+			my $msg = $sr->{'error'} || 'The accessibility service is not available on this machine.';
 			$c->render(json => {
 				action => { action => 'say', text => $msg },
 				ephemeral => 1,
@@ -1277,12 +1276,13 @@ sub action_34818 {
 		$text =~ s/^\s+|\s+$//g;
 		$text = substr($text, 0, 6000) . '…' if length($text) > 6000;
 		my $line_count = defined $ctx->{'line_count'} && !ref $ctx->{'line_count'} ? "$ctx->{'line_count'}" : '';
-		$screen_context_block = "\nPHONE SCREEN (read on demand for this one answer only; never save, quote at length, log or store this text, and never call a tool to write it anywhere):\n";
+		my $screen_word = ((&subs::device_setter() // '') eq 'mobile') ? 'PHONE SCREEN' : 'SCREEN';
+		$screen_context_block = "\n$screen_word (read on demand for this one answer only; never save, quote at length, log or store this text, and never call a tool to write it anywhere):\n";
 		$screen_context_block .= 'Package: ' . $pkg . "\n" if length $pkg;
 		$screen_context_block .= 'Window: ' . $title . "\n" if length $title;
 		$screen_context_block .= 'Lines: ' . $line_count . "\n" if length $line_count;
 		$screen_context_block .= "Visible text:\n" . (length $text ? $text : '(no readable text)') . "\n";
-		$screen_context_block .= "Answer the newest USER line about what is on the phone's screen using only this screen context. Reply with {\"action\":\"say\",\"text\":\"...\"} and no other action.\n";
+		$screen_context_block .= "Answer the newest USER line about what is on the screen using only this screen context. Reply with {\"action\":\"say\",\"text\":\"...\"} and no other action.\n";
 	}
 	# The explicit intents the model kept confounding in the live history: media
 	# (open+play, a transport step), a completion acknowledgment, and the learned

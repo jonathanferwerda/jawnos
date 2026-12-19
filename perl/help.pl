@@ -7466,6 +7466,66 @@ sub stop_intent_plan {
 	return { action => 'stop', app => $app, final => 1 };
 }
 
+# ---- opening a web address -----------------------------------------------
+# "Open chromium and go to facebook" is a clear browser request, not a model
+# question. A bare word resolves through the house's own domain -> app map so
+# the browser opens the site the person assigned; a word the house does not
+# know is left to the model rather than guessed.
+sub _open_url_domain_for {
+	my ($word) = @_;
+	$word = lc(defined $word ? "$word" : '');
+	$word =~ s/^https?:\/\///;
+	$word =~ s/^\s+|\s+$//g;
+	$word =~ s/[?!.]+$//;
+	return '' unless length $word;
+	return $word if $word =~ /\./;
+	my $map = eval { &subs::internet_domain_app_map() } || {};
+	return '' unless ref $map eq 'HASH';
+	foreach my $domain ( sort keys %{$map} ) {
+		my ($label) = split /\./, $domain;
+		return $domain if defined $label && lc($label) eq $word && $domain =~ /\.com$/;
+	}
+	return '';
+}
+
+sub open_url_intent_plan {
+	my ($question) = @_;
+	return undef unless defined $question && length "$question";
+	my $raw = lc "$question";
+	$raw =~ s/^\s+|\s+$//g;
+	$raw =~ s/^(?:please\s+|can\s+you\s+|could\s+you\s+|would\s+you\s+|will\s+you\s+)//;
+	my ($browser, $target);
+	if ($raw =~ /^(?:open|launch|start)\s+(chromium|chrome|google\s+chrome|firefox|brave|vivaldi|opera)\s+(?:and\s+)?(?:go\s+to|to|at|with)\s+(.+)$/) {
+		($browser, $target) = ($1, $2);
+	}
+	elsif ($raw =~ /^(?:open|go\s+to|visit)\s+((?:https?:\/\/)?(?:[a-z0-9-]+\.)+[a-z]{2,}(?::\d+)?(?:\/\S*)?)(?:\s+(?:in|with|on)\s+(chromium|chrome|google\s+chrome|firefox|brave|vivaldi|opera))?$/) {
+		($target, $browser) = ($1, defined $2 ? $2 : '');
+	}
+	else {
+		return undef;
+	}
+	$target =~ s/^\s+|\s+$//g;
+	$target =~ s/[?!.]+$//;
+	return undef unless length $target;
+	my $host = $target;
+	$host =~ s/^https?:\/\///;
+	if ($host !~ /\./) {
+		my $domain = &_open_url_domain_for($host);
+		return undef unless length $domain;
+		$target = $domain;
+	}
+	$browser = defined $browser ? "$browser" : '';
+	$browser =~ s/^\s+|\s+$//g;
+	$browser =~ s/\s+/_/g;
+	$browser = 'chromium' if $browser eq 'google_chrome';
+	my $url = $target =~ /^https?:\/\//i ? $target : 'https://' . $target;
+	return {
+		action => 'open_url', url => $url,
+		($browser ? (browser => $browser) : ()),
+		final => 1,
+	};
+}
+
 sub start_intent_plan {
 	my ($question) = @_;
 	return undef unless defined $question && length "$question";
@@ -7787,6 +7847,7 @@ sub guide_intent_plan {
 		|| &stage_intent_plan($question)
 		|| &ide_intent_plan($question)
 		|| &power_intent_plan($question)
+		|| &open_url_intent_plan($question)
 		|| &delayed_intent_plan($question)
 		|| &stop_intent_plan($question)
 		|| &start_intent_plan($question)
@@ -8157,7 +8218,7 @@ sub guide_contract_prompt {
 		ask     => 1,
 		search  => $can->('find'),
 		read    => ($can->('app') || $can->('records') || $can->('data') || $can->('find')) ? 1 : 0,
-		act     => ($can->('app') || $can->('open_app') || $can->('close_app') || $can->('play_music') || $can->('remind')) ? 1 : 0,
+		act     => ($can->('app') || $can->('open_app') || $can->('close_app') || $can->('play_music') || $can->('remind') || $can->('open_url') || $can->('screen_context') || $can->('accessibility_action')) ? 1 : 0,
 		plan    => $can->('program'),
 		create  => $can->('create'),
 		update  => $can->('update'),
@@ -8195,6 +8256,10 @@ sub guide_contract_prompt {
   {"verb":"act","app":"music","do":"play_music","params":{"query":"Friends"}}  play named media
   {"verb":"act","app":"music","do":"close"}  close an app's window
   {"verb":"act","do":"remind","text":"buy milk","when":"tomorrow at nine"}  a reminder; when is the person's words
+  {"verb":"act","do":"open_url","url":"https://facebook.com","browser":"chromium"}  open a web address in a browser; browser is optional (chromium, chrome, firefox), omitted for the system browser
+  {"verb":"act","do":"screen","action":"read"}  read the screen's visible text and node ids (desktop or phone)
+  {"verb":"act","do":"screen","action":"scroll_forward"}  scroll the screen; scroll_backward goes up
+  {"verb":"act","do":"screen","action":"click","target":"n12"}  act on a screen node from the read; action may also be set_text (with text), back, home or recents
   {"verb":"plan","steps":[ ... ]}                several things in one breath, in the person's order
   {"verb":"stop","app":"email test","when":"in 10 minutes"}  stop what the app has running; when is optional, and it acts at once - never staged
   {"verb":"generate","kind":"image","prompt":"a red barn at dawn","app":"kitchen renovation"}  make an image, a sound or a video; prompt is self-contained, app is optional
@@ -8241,6 +8306,8 @@ TXT
 			elsif ($v eq 'act') {
 				$ok = 0 if $line =~ /"do":"remind"/ && !$can->('remind');
 				$ok = 0 if $line =~ /"do":"play_music"/ && !$can->('play_music');
+				$ok = 0 if $line =~ /"do":"open_url"/ && !$can->('open_url');
+				$ok = 0 if $line =~ /"do":"screen"/ && !($can->('screen_context') || $can->('accessibility_action'));
 				$ok = 0 if $line =~ /"do":"open"/ && !$can->('open_app');
 				$ok = 0 if $line =~ /"do":"close"/ && !$can->('close_app');
 				$ok = 0 if $line =~ /^\s*\{"verb":"act","app":"market"/ && !$can->('app');
@@ -8303,7 +8370,7 @@ Rules:
 - Use read for a value you know how to read: a known app read action, or a question about one record by kind. Prefer a listed app read action when it plainly serves the words - email/search for a letter, market/list for the shopping list - over the general search. A question about a record - when did I last talk to someone, what did we decide, when is my next appointment - is read with kind, never search. kind is one of appointment, note, person, place, measure or evaluation, and it names what the record is, not a word in the question: a conversation or a decision is a note, an appointment is an appointment even when it names a clinic, and a place is a place. A counted, grouped, averaged or time-ranged question uses the table/metric shape; never invent a table or a column.
 - Use answer to explain what the house, an app or a project is or can do, how something works, or what you already know. When the person asks which app to use, name an app only when it appears in the candidate list or the APP ACTIONS block; if none plainly fits, use ask for what they mean instead of answering or searching.
 - Use ask only when a required value is missing, or when the person's words name a thing you cannot place. A clarifying question is ask, never answer or search.
-- Use act for a change. Use only an app and do that appears in the APP ACTIONS block, and only the parameter names it lists. The general open, close, play_music and remind shapes above are always allowed. A reminder is act with do "remind", with text and when, and must not be a clock timer, alarm or repeat. A write is only proposed until the person confirms it; never say it is done before the result says so.
+- Use act for a change. Use only an app and do that appears in the APP ACTIONS block, and only the parameter names it lists. The general open, close, play_music, remind, open_url and screen shapes above are always allowed. A reminder is act with do "remind", with text and when, and must not be a clock timer, alarm or repeat. A screen action is a write and is proposed for confirmation; a screen read is read-only. A write is only proposed until the person confirms it; never say it is done before the result says so.
 - Use plan when one sentence asks for several things. Each step is one of these objects, in the person's order; a plan with a write is proposed once for the whole list. A plan must carry every part of the sentence, in the order the person said it; do not merge two changes into one step. Use plan for several app writes or a batch too - several ledger entries, or a Studio or Marker batch: put the app actions in order in one plan; each step is validated and previewed before the one confirmation. Use screen_context or accounting_query to resolve an unknown account, date, fee or Pay Later amount instead of guessing; never invent an advance or fee amount from memory.
 - Use stop to stop what an app has running: give app, and when only if the person said a time ("in 10 minutes", "at 5pm"). It acts at once and is not staged; say briefly what you stopped, and ask which app when the words do not name one.
 - Use generate to make media: kind is image, audio or video, prompt is a full description in the person's words, and app is optional and names the appointment it belongs to. Without an app the media waits in the Camera pool. It is not staged.

@@ -132,6 +132,46 @@ my $dir = tempdir(CLEANUP => 1);
 	is($a->{'speak'}, 1, 'with speak');
 	is($a->{'until'}, 'for the next 2 months', 'with until');
 
+	$a = subs::guide_contract_normalize({
+		verb => 'act', do => 'open_url', url => 'https://facebook.com', browser => 'chromium',
+	});
+	is($a->{'action'}, 'open_url', 'act open_url becomes the open_url tool');
+	is($a->{'url'}, 'https://facebook.com', 'with its address');
+	is($a->{'browser'}, 'chromium', 'and the named browser');
+
+	$a = subs::guide_contract_normalize({ verb => 'act', do => 'open_url' });
+	is($a->{'action'}, 'ask', 'open_url without an address asks');
+	like($a->{'text'}, qr/address/i, 'naming the missing address');
+
+	$a = subs::guide_contract_normalize({ verb => 'act', do => 'screen', action => 'read' });
+	is($a->{'action'}, 'screen_context', 'act screen read becomes screen_context');
+
+	$a = subs::guide_contract_normalize({ verb => 'act', do => 'screen', action => 'scroll', direction => 'down' });
+	is($a->{'action'}, 'accessibility_action', 'act screen scroll becomes the screen action');
+	is($a->{'do'}, 'scroll_forward', 'with scroll_forward for down');
+
+	$a = subs::guide_contract_normalize({ verb => 'act', do => 'screen', action => 'scroll_up' });
+	is($a->{'do'}, 'scroll_backward', 'scroll_up maps to scroll_backward');
+
+	$a = subs::guide_contract_normalize({ verb => 'act', do => 'screen', action => 'click', target => 'n12' });
+	is($a->{'action'}, 'accessibility_action', 'act screen click becomes the screen action');
+	is($a->{'do'}, 'click', 'with click');
+	is($a->{'resource_id'}, 'n12', 'and the node id as resource_id');
+
+	$a = subs::guide_contract_normalize({ verb => 'act', do => 'screen', action => 'click' });
+	is($a->{'action'}, 'ask', 'a click with no node asks');
+	like($a->{'text'}, qr/which screen item/i, 'naming the missing item');
+
+	$a = subs::guide_contract_normalize({
+		verb => 'act', do => 'screen', action => 'set_text', text => 'hello', target => 'd9',
+	});
+	is($a->{'do'}, 'set_text', 'set_text carries its action');
+	is($a->{'text'}, 'hello', 'with the text to type');
+	is($a->{'resource_id'}, 'd9', 'and the optional node');
+
+	$a = subs::guide_contract_normalize({ verb => 'act', do => 'screen', action => 'back' });
+	is($a->{'do'}, 'back', 'back stays back');
+
 	# The reminder branch leaves the other general act shapes alone.
 	my @unchanged = (
 		[ { verb => 'act', app => 'configure', do => 'open' }, 'open_app', 'open' ],

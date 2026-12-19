@@ -42,8 +42,19 @@ six record verbs, the house verbs `stop` and `generate`, and the teaching verbs
 | `unalias` | `{"verb":"unalias","alias":"zzz"}` | forgets a word the person taught |
 
 `act` also has general shapes that need no app action: `open`, `close`,
-`play_music` and `remind`. A reminder's `when` is the person's own words, never
-an epoch.
+`play_music`, `remind`, `open_url` and `screen`. A reminder's `when` is the
+person's own words, never an epoch.
+
+`open_url` opens `url` (an http or https address; a bare host with a dot is made
+https) in `browser` when named, or the system browser, on the desktop, and
+through the phone's `open.url` bridge on Android. `screen` with `action: "read"`
+returns the active screen's visible text and node ids; the desktop reads the
+focused window through `scripts/accessibility_linux.pl` and the phone through
+the Android accessibility service. `screen` with `action: "click"` (target is a
+node id from the read), `set_text` (with `text`), `scroll_forward`,
+`scroll_backward`, `back`, `home` or `recents` acts on that screen. A screen
+action is a write and is proposed for confirmation; desktop input is injected
+through `perl/remote_input.pl` (xdotool on X11, dotool/ydotool on Wayland).
 
 The record verbs are **top-level verbs, not `act` + `do`**, because the `do`
 namespace already belongs to app actions: `notes/delete` is a real app action
@@ -178,9 +189,9 @@ the selector reaches a read often, but not the read the person's turn used.
 ## What stays outside the contract
 
 The executor still accepts these legacy verbs, but the typed Guide does not
-offer them as contract verbs and the contract has no shape for them. Four are
-final exclusions: `schedule`, `remote`, `page` and `accessibility_action`. Each is
-outside for its own reason:
+offer them as contract verbs and the contract has no shape for them. Three are
+final exclusions: `schedule`, `remote` and `page`. Each is outside for its own
+reason:
 
 - **`schedule`** is machinery. It finishes a clarification the model already
   asked for, carrying the token from the question and the person's clarified
@@ -190,9 +201,11 @@ outside for its own reason:
   its own prompt.
 - **`page`** is not a person's command. A page-agent turn keeps the old prompt by
   design.
-- **`accessibility_action`** is the phone screen path. Acting on the phone's
-  accessibility service is the phone's own surface, not the typed Guide's
-  screen.
+
+The legacy `screen_context` and `accessibility_action` names are also not
+top-level contract verbs, but the typed Guide reaches the same screen tools
+through `act` with `do: "screen"` (read normalizes to `screen_context`; the
+actions normalize to `accessibility_action`).
 
 The escalation path is not one of the sixteen verbs but is always offered in a
 compact `FALLBACK VERBS` block when the live registry and the device's Voice
@@ -263,11 +276,12 @@ sees them, but the counter is about the shape, not the timing or the effect.
 `remind` is the exception, shaped as `act` with `do: "remind"` since
 v0.1.6429.
 
-Four names are **not** listed in that table, and all four are final, because the
+Three names are **not** listed in that table, and all three are final, because the
 typed Guide will not offer them as contract choices: `schedule` (recurring
-machinery, not a turn), `remote` (the peer rail speaks its own vocabulary),
-`page` (a page-agent turn keeps the old action block) and
-`accessibility_action` (the phone screen, shaped on the device). `capabilities`,
+machinery, not a turn), `remote` (the peer rail speaks its own vocabulary) and
+`page` (a page-agent turn keeps the old action block). The legacy
+`screen_context` and `accessibility_action` names also stay off that table:
+`act` with `do: "screen"` shapes them to the contract. `capabilities`,
 `consult_coding` and `request_tool` are the shared escalation path and appear in
 the contract's `FALLBACK VERBS` block, not in the legacy retirement table.
 
@@ -448,8 +462,9 @@ a preview the older step-label wording is kept. On failure the executor returns
 stage or run anything.
 
 The same hook lets the Guide resolve a narrative batch: `screen_context`
-returns the phone's visible text, and for `ca.libro` and `ca.koho` packages the
-summary appends dated ledger rows with explicit signed amounts (bare `$` on
+returns the active screen's visible text and node ids (the phone through the
+Android accessibility service, the desktop through `scripts/accessibility_linux.pl`),
+and for `ca.libro` and `ca.koho` packages the phone summary appends dated ledger rows with explicit signed amounts (bare `$` on
 Koho is money out; `+$` is money in), while `accounting_query` reads the
 house's own accounts and payables. The prompt tells the Guide to use those
 reads for unknown account names, dates, fees or Pay Later amounts, and never to

@@ -2295,7 +2295,7 @@ my %GUIDE_RESPONSE_ANSWER = map { $_ => 1 } qw(
 );
 
 my %GUIDE_RESPONSE_ACTION = map { $_ => 1 } qw(
-	play_music open_app close_app close_windows open_gallery show_place
+	play_music open_app close_app open_url close_windows open_gallery show_place
 	translate translate_page page remote volume generate create remind update
 	delete promote discard undo stop schedule program accessibility_action
 	request_tool app_host alias unalias remember_rule forget_rule feel

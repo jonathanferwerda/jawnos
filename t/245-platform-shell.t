@@ -17,13 +17,13 @@ use File::Slurp qw(read_file);
 use Time::HiRes ();
 use JawnOS::Platform::Shell qw(
 	clipboard_get clipboard_set clipboard_image_get clipboard_image_set
-	open_url open_path notify
+	open_url open_url_in open_path notify
 	terminal_argv terminals
 );
 
 can_ok('JawnOS::Platform::Shell',
 	qw(clipboard_get clipboard_set clipboard_image_get clipboard_image_set
-	   open_url open_path notify terminal_argv terminals));
+	   open_url open_url_in open_path notify terminal_argv terminals));
 
 # The fixture: which tools this machine "has", and what a run records. Nothing
 # here starts xclip, xdg-open, notify-send or a terminal.
@@ -180,6 +180,52 @@ is(scalar @calls, 0, 'and launches nothing');
 	local $JawnOS::Platform::Shell::OPEN_COMMAND = '/bin/true';
 	is(open_url('https://127.0.0.1:3000/manager'), 1,
 		'the real launch path forks and returns without waiting on an opener');
+}
+
+# A named browser runs directly instead of the system opener; an unknown or
+# empty name falls back to xdg-open, and a missing browser fails rather than
+# opening the wrong one.
+{
+	%have = (chromium => 1);
+	$clear->();
+	is(open_url_in('chromium', 'https://facebook.com'), 1, 'a named browser opens the URL');
+	is_deeply($last->()->{'argv'}, ['/usr/bin/chromium', 'https://facebook.com'],
+		'with the browser binary and the URL as one argument');
+
+	%have = ('chromium-browser' => 1);
+	$clear->();
+	is(open_url_in('Chromium', 'https://facebook.com'), 1, 'the chromium family uses the installed binary');
+	is_deeply($last->()->{'argv'}, ['/usr/bin/chromium-browser', 'https://facebook.com'],
+		'chromium-browser stands in for chromium');
+
+	%have = (chromium => 1, firefox => 1);
+	$clear->();
+	is(open_url_in('firefox', 'https://example.com'), 1, 'another named browser is looked up too');
+	is_deeply($last->()->{'argv'}, ['/usr/bin/firefox', 'https://example.com'],
+		'and runs its own binary');
+
+	$clear->();
+	is(open_url_in('brave', 'https://example.com'), 0, 'a browser that is not installed does not fall back');
+	is(scalar @calls, 0, 'and launches nothing');
+
+	$clear->();
+	is(open_url_in('', 'https://example.com'), 1, 'an empty browser uses the system opener');
+	is_deeply($last->()->{'argv'}, ['/usr/bin/xdg-open', 'https://example.com'],
+		'through xdg-open');
+
+	$clear->();
+	is(open_url_in('default', 'https://example.com'), 1, 'default also uses the system opener');
+	is_deeply($last->()->{'argv'}, ['/usr/bin/xdg-open', 'https://example.com'],
+		'through xdg-open');
+
+	$clear->();
+	is(open_url_in('/usr/bin/chromium', 'https://example.com'), 0, 'a path is never run as a browser');
+	is(open_url_in('chromium --no-sandbox', 'https://example.com'), 0, 'a command line is never run as a browser');
+	is(scalar @calls, 0, 'and neither launches anything');
+
+	$clear->();
+	is(open_url_in('chromium', ''), 0, 'an empty URL opens nothing');
+	is(scalar @calls, 0, 'and launches nothing');
 }
 
 # ------------------------------------------------------------ notifications

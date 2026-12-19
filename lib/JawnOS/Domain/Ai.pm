@@ -2142,7 +2142,7 @@ our %VOICE_VERB_GROUP = (
 	create => 'records', remind => 'records', update => 'records', delete => 'records',
 	undo => 'records', promote => 'records', discard => 'records', stop => 'records',
 	alias => 'records', unalias => 'records', schedule => 'records',
-	open_app => 'apps', close_app => 'apps', open_gallery => 'apps',
+	open_app => 'apps', close_app => 'apps', open_gallery => 'apps', open_url => 'apps',
 	show_place => 'apps', page => 'apps', translate_page => 'apps',
 	close_windows => 'apps',
 	play_music => 'media',

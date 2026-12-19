@@ -529,6 +529,109 @@ sub guide_contract_normalize {
 			}
 			return \%remind;
 		}
+		if ($do eq 'open_url' || $do eq 'url') {
+			my $url = '';
+			foreach my $bag ($action, $params) {
+				next unless ref $bag eq 'HASH';
+				foreach my $k (qw(url address link href text)) {
+					my $v = $bag->{$k};
+					next if !defined $v || ref $v;
+					$v = "$v";
+					$v =~ s/^\s+|\s+$//g;
+					if (length $v) { $url = $v; last; }
+				}
+				last if length $url;
+			}
+			return { action => 'ask', text => 'Which address should I open?' }
+				unless length $url;
+			my %open = (action => 'open_url', url => $url);
+			my $browser = '';
+			foreach my $bag ($action, $params) {
+				next unless ref $bag eq 'HASH';
+				my $v = $bag->{'browser'};
+				next if !defined $v || ref $v || !length "$v";
+				$browser = "$v"; last;
+			}
+			if (!length $browser && length $app && $app !~ /^(?:default|system|browser|internet|web)$/i) {
+				$browser = $app;
+			}
+			if (length $browser) {
+				$browser =~ s/^\s+|\s+$//g;
+				$open{'browser'} = $browser if length $browser;
+			}
+			$open{'confirmed'} = $action->{'confirmed'} if defined $action->{'confirmed'};
+			return \%open;
+		}
+		if ($do eq 'screen' || $do eq 'read_screen') {
+			my $sub = '';
+			foreach my $bag ($action, $params) {
+				next unless ref $bag eq 'HASH';
+				foreach my $k (qw(action do op)) {
+					my $v = $bag->{$k};
+					next if !defined $v || ref $v || !length "$v";
+					$sub = lc "$v"; last;
+				}
+				last if length $sub;
+			}
+			$sub = 'read' if !length $sub && $do eq 'read_screen';
+			$sub =~ s/^\s+|\s+$//g;
+			$sub =~ s/[-\s]+/_/g;
+			return { action => 'ask', text => 'What should I do on the screen?' }
+				unless length $sub;
+			if ($sub =~ /^(?:read|context|look|read_screen)$/) {
+				my %read = (action => 'screen_context');
+				my $package = (defined $action->{'package'} && !ref $action->{'package'}) ? "$action->{'package'}"
+					: (defined $params->{'package'} && !ref $params->{'package'}) ? "$params->{'package'}" : '';
+				$package =~ s/^\s+|\s+$//g;
+				$read{'package'} = $package if length $package;
+				return \%read;
+			}
+			my $direction = '';
+			foreach my $bag ($action, $params) {
+				next unless ref $bag eq 'HASH';
+				my $v = $bag->{'direction'};
+				next if !defined $v || ref $v || !length "$v";
+				$direction = lc "$v"; last;
+			}
+			$direction =~ s/^\s+|\s+$//g;
+			if ($sub =~ /^(?:scroll|down|scroll_down|scroll_up|up)$/) {
+				if ($sub eq 'scroll_up' || $sub eq 'up' || $direction =~ /^(?:up|backward|back)$/) { $sub = 'scroll_backward'; }
+				else { $sub = 'scroll_forward'; }
+			}
+			my %ok = map { $_ => 1 } qw(click set_text scroll_forward scroll_backward back home recents);
+			return { action => 'ask', text => 'I do not know that screen action. Say read, scroll down, scroll up, click or type.' }
+				unless $ok{$sub};
+			my %screen = (action => 'accessibility_action', do => $sub);
+			my $target = '';
+			foreach my $bag ($action, $params) {
+				next unless ref $bag eq 'HASH';
+				foreach my $k (qw(target resource_id node element id)) {
+					my $v = $bag->{$k};
+					next if !defined $v || ref $v || !length "$v";
+					$target = "$v"; last;
+				}
+				last if length $target;
+			}
+			$target =~ s/^\s+|\s+$//g;
+			my $type_text;
+			foreach my $bag ($action, $params) {
+				next unless ref $bag eq 'HASH';
+				foreach my $k (qw(text value)) {
+					my $v = $bag->{$k};
+					next unless defined $v && !ref $v;
+					$type_text = "$v"; last;
+				}
+				last if defined $type_text;
+			}
+			return { action => 'ask', text => 'Which screen item should I click?' }
+				if $sub eq 'click' && !length $target;
+			return { action => 'ask', text => 'What should I type?' }
+				if $sub eq 'set_text' && !defined $type_text;
+			$screen{'resource_id'} = $target if length $target;
+			$screen{'text'} = $type_text if defined $type_text;
+			$screen{'confirmed'} = $action->{'confirmed'} if defined $action->{'confirmed'};
+			return \%screen;
+		}
 		if (length $app && $do eq 'open') {
 			return { action => 'open_app', app => $app };
 		}

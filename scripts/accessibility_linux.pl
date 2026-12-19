@@ -20,7 +20,9 @@
 #     paused, blocked_packages => [...], redact_fields => [...] }
 # A probe/snapshot returns:
 #   { ok, service_connected, package, app, window_title, line_count, text }
-# plus paused/blocked/redacted/mode/at when they apply. The fixture input is a
+# plus nodes (visible nodes with an id, role, label and screen bounds) and
+# window_bounds when the reader could measure them, and paused/blocked/redacted/
+# mode/at when they apply. The fixture input is a
 # node tree in the same shape the live reader produces: a hash with role, name,
 # text, description, visible and children => [ ... ] (wrapped in { app,
 # package, window_title, tree } or used directly).
@@ -29,6 +31,7 @@ use warnings;
 use utf8;
 use FindBin;
 use Getopt::Long qw(GetOptions);
+use Digest::MD5 qw(md5_hex);
 use JSON::PP ();
 use IPC::Open3 ();
 use IO::Select;
@@ -364,6 +367,107 @@ sub flatten_tree {
 	return (\@lines, { visited => $visited, truncated => $truncated ? 1 : 0 });
 }
 
+# The visible nodes an action can name: each carries a stable id derived from
+# its role, label and screen rectangle, its bounds and the role. The id is not
+# a secret and not a pointer; it changes when the node moves or its words
+# change, so a stale id fails closed instead of clicking the wrong thing.
+sub collect_nodes {
+	my ($root, $cfg, $limits) = @_;
+	$limits ||= {};
+	my $max_nodes = defined $limits->{'max_nodes'} ? int($limits->{'max_nodes'})
+		: (ref $cfg eq 'HASH' ? int($cfg->{'max_nodes'} || 400) : 400);
+	$max_nodes = 1 if $max_nodes < 1;
+	my $max_out = defined $limits->{'max_out'} ? int($limits->{'max_out'}) : 80;
+	$max_out = 1 if $max_out < 1;
+	my $max_depth = defined $limits->{'max_depth'} ? int($limits->{'max_depth'}) : $DEFAULT_MAX_DEPTH;
+	my %redact = map { lc($_) => 1 } grep { length } @{ ref $cfg eq 'HASH' && ref $cfg->{'redact_fields'} eq 'ARRAY' ? $cfg->{'redact_fields'} : [] };
+	my (@nodes, %seen, $window_bounds);
+	my $visited = 0;
+	my $box_of = sub {
+		my ($node) = @_;
+		my $ext = $node->{'extents'};
+		my ($x, $y, $w, $h);
+		if (ref $ext eq 'ARRAY' && @{$ext} >= 4) {
+			($x, $y, $w, $h) = map { 0 + $_ } @{$ext}[0 .. 3];
+		}
+		elsif (ref $ext eq 'HASH') {
+			$x = 0 + ($ext->{'x'} // $ext->{'left'} // 0);
+			$y = 0 + ($ext->{'y'} // $ext->{'top'} // 0);
+			$w = 0 + ($ext->{'width'} // $ext->{'w'} // 0);
+			$h = 0 + ($ext->{'height'} // $ext->{'h'} // 0);
+		}
+		elsif (defined $node->{'left'} && defined $node->{'top'} && defined $node->{'right'} && defined $node->{'bottom'}) {
+			$x = 0 + $node->{'left'};
+			$y = 0 + $node->{'top'};
+			$w = 0 + $node->{'right'} - $x;
+			$h = 0 + $node->{'bottom'} - $y;
+		}
+		return undef unless defined $x && defined $w && $w >= 4 && $h >= 4;
+		return [ int($x), int($y), int($w), int($h) ];
+	};
+	my $visit;
+	$visit = sub {
+		my ($node, $depth) = @_;
+		return if $visited >= $max_nodes || $depth > $max_depth;
+		return unless ref $node eq 'HASH';
+		$visited++;
+		my $visible = 1;
+		$visible = 0 if exists $node->{'visible'} && !truthy($node->{'visible'});
+		$visible = 0 if exists $node->{'showing'} && !truthy($node->{'showing'});
+		if (ref $node->{'state'} eq 'HASH') {
+			$visible = 0 if exists $node->{'state'}->{'showing'} && !truthy($node->{'state'}->{'showing'});
+			$visible = 0 if truthy($node->{'state'}->{'hidden'}) || truthy($node->{'state'}->{'invisible'});
+		}
+		elsif (ref $node->{'state'} eq 'ARRAY') {
+			my %st = map { lc($_) => 1 } @{ $node->{'state'} };
+			$visible = 0 if $st{'hidden'} || $st{'invisible'};
+		}
+		my $role = lc trim(defined $node->{'role'} ? $node->{'role'} : ($node->{'role_name'} // ''));
+		my $name = trim(defined $node->{'name'} ? $node->{'name'} : ($node->{'label'} // ''));
+		my $desc = trim(defined $node->{'description'} ? $node->{'description'} : ($node->{'desc'} // ''));
+		my $secure = ($role =~ /^(?:password|password[ _-]?text|protected[ _-]?text|passwd)$/)
+			|| truthy($node->{'secure'}) || truthy($node->{'password'});
+		my $redacted = $secure;
+		if (!$redacted && scalar keys %redact) {
+			my $hay = lc($name . ' ' . (defined $node->{'label'} ? $node->{'label'} : ''));
+			for my $field ( keys %redact ) {
+				if (length $field && index($hay, $field) >= 0) { $redacted = 1; last; }
+			}
+		}
+		return if $redacted || !$visible;
+		my $text = defined $node->{'text'} && !ref $node->{'text'} ? trim("$node->{'text'}") : '';
+		$text =~ s/\s+/ /g;
+		my $box = $box_of->($node);
+		if ($depth == 0 && $box) {
+			$window_bounds = [ $box->[0], $box->[1], $box->[0] + $box->[2], $box->[1] + $box->[3] ];
+		}
+		my $label = length $name ? $name : (length $desc ? $desc : $text);
+		$label = substr($label, 0, 120) if length($label) > 120;
+		if ($box && (length $label || length $role)) {
+			my $key = join("\x1f", $role, $name, $desc, $text, @{$box});
+			utf8::encode($key) if utf8::is_utf8($key);
+			my $id = 'd' . substr(md5_hex($key), 0, 8);
+			if (!$seen{$id}++ && @nodes < $max_out) {
+				push @nodes, {
+					id => $id, role => $role, name => substr($name, 0, 120),
+					desc => substr($desc, 0, 120), text => substr($text, 0, 120),
+					left => $box->[0], top => $box->[1],
+					right => $box->[0] + $box->[2], bottom => $box->[1] + $box->[3],
+				};
+			}
+		}
+		return if @nodes >= $max_out;
+		if (ref $node->{'children'} eq 'ARRAY') {
+			foreach my $child ( @{ $node->{'children'} } ) {
+				last if $visited >= $max_nodes || @nodes >= $max_out;
+				$visit->($child, $depth + 1);
+			}
+		}
+	};
+	$visit->($root, 0) if ref $root eq 'HASH';
+	return (\@nodes, $window_bounds);
+}
+
 # --- live AT-SPI2 readers ---------------------------------------------------
 
 # Run a command without a shell, reading both pipes at once and killing it at
@@ -477,6 +581,30 @@ def children_of(acc, limit=64):
             out.append(child)
     return out
 
+def extents(acc):
+    try:
+        rect = Atspi.Component.get_extents(acc, Atspi.CoordType.SCREEN)
+    except Exception:
+        try:
+            rect = acc.get_extents(Atspi.CoordType.SCREEN)
+        except Exception:
+            return None
+    try:
+        if isinstance(rect, (tuple, list)):
+            x, y, w, h = rect[:4]
+        else:
+            x = getattr(rect, 'x')
+            y = getattr(rect, 'y')
+            w = getattr(rect, 'width', getattr(rect, 'w', None))
+            h = getattr(rect, 'height', getattr(rect, 'h', None))
+        if w is None or h is None:
+            return None
+        if w < 1 or h < 1:
+            return None
+        return [int(x), int(y), int(w), int(h)]
+    except Exception:
+        return None
+
 def walk(acc, depth, counter):
     if counter[0] >= max_nodes or depth > max_depth:
         return None
@@ -487,6 +615,9 @@ def walk(acc, depth, counter):
         'description': text_of(safe_call(lambda: acc.get_description(), '')),
         'visible': node_visible(acc),
     }
+    rect = extents(acc)
+    if rect is not None:
+        node['extents'] = rect
     try:
         if hasattr(Atspi, 'Text'):
             count = Atspi.Text.get_character_count(acc)
@@ -969,6 +1100,10 @@ sub perform_read {
 		max_depth => $max_depth,
 		max_line  => $max_line,
 	});
+	my ($nodes, $window_bounds) = collect_nodes($info->{'tree'}, $cfg, {
+		max_nodes => $max_nodes,
+		max_depth => $max_depth,
+	});
 	my %out = (
 		ok                => 1,
 		service_connected => 1,
@@ -978,6 +1113,8 @@ sub perform_read {
 		line_count        => scalar @{$lines},
 		text              => join("\n", @{$lines}),
 	);
+	$out{'nodes'} = $nodes if ref $nodes eq 'ARRAY' && @{$nodes};
+	$out{'window_bounds'} = $window_bounds if ref $window_bounds eq 'ARRAY' && @{$window_bounds} >= 4;
 	$out{'mode'} = $wanted_mode if length $wanted_mode;
 	$out{'at'} = int(time() * 1000) if $mode eq 'snapshot';
 	$out{'dependency'} = $info->{'dependency'} if defined $info->{'dependency'};

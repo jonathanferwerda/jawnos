@@ -980,15 +980,15 @@ our @guide_tools_generated = (
 	},
 	{
 		name => 'screen_context',
-		desc => 'read what is on the phone\'s active screen through the Android accessibility service: the package, window title and visible text, read on demand for this answer only and never saved to the turn record, notes or logs. Use it for "what am I looking at?" or "what\'s on my screen?"; if the service or bridge is unavailable, or the app is blocked, say so plainly',
+		desc => 'read the active screen\'s visible text and node ids on the desktop or the phone, read on demand for this answer only and never saved to the turn record, notes or logs. On the phone it reads through the Android accessibility service (package, window title, text and node ids); on the desktop it reads the focused window through the AT-SPI2 accessibility service (app, window title, text, node ids and bounds). Use it for "what am I looking at?" or "what\'s on my screen?"; if the service is unavailable, or the app is blocked, say so plainly',
 		example => '{"action":"screen_context"}',
 		args => {
-			'package' => 'the phone app package, optional',
+			'package' => 'the app package, optional on the phone',
 		},
 	},
 	{
 		name => 'accessibility_action',
-		desc => 'act on the phone\'s screen through the Android accessibility service. Set "do" to click (needs resource_id from screen_context), set_text (needs text, optionally resource_id), scroll_forward, scroll_backward, back, home or recents. Every action is proposed for the person\'s confirmation before it runs, and says so when the service, bridge or target is unavailable',
+		desc => 'act on the active screen on the desktop or the phone. Set "do" to click (needs resource_id from screen_context), set_text (needs text, optionally resource_id), scroll_forward, scroll_backward, back, home or recents. On the phone this runs through the Android accessibility service; on the desktop, click uses the AT-SPI2 node bounds and typing and scrolling go through remote input, while back, home and recents are phone-only. Every action is proposed for the person\'s confirmation before it runs, and says so when the service, bridge or target is unavailable',
 		example => '{"action":"accessibility_action","do":"click","resource_id":"n12"}',
 		args => {
 			'direction' => 'scroll direction, optional',
@@ -1156,6 +1156,15 @@ our @guide_tools_generated = (
 		desc => 'read the phone\'s own light, pressure, humidity and step sensors as the house keeps them, with any room the house has mapped',
 		example => '{"action":"house_environment"}',
 		args => {},
+	},
+	{
+		name => 'open_url',
+		desc => 'open a web address in a browser on this machine or the phone. Give "url" as a full http or https address (a bare host like facebook.com is made https) and optionally "browser" as chromium, chrome, firefox or another browser name; leave "browser" out for the system browser. On the phone it opens with the phone\'s browser. Use it for "open chromium and go to facebook.com"; then say what happened',
+		example => '{"action":"open_url","url":"https://facebook.com","browser":"chromium"}',
+		args => {
+			'browser' => 'chromium, chrome, firefox or another browser name, optional',
+			'url' => 'the http or https address to open',
+		},
 	},
 );
 

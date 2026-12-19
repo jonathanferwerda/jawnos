@@ -31,7 +31,7 @@ use POSIX ();
 use Exporter 'import';
 our @EXPORT_OK = qw(
 	clipboard_get clipboard_set clipboard_image_get clipboard_image_set
-	open_url open_path notify
+	open_url open_url_in open_path notify
 	terminal_argv terminals
 );
 
@@ -219,6 +219,34 @@ sub open_url {
 	my $opener = _opener();
 	return 0 unless defined $opener && length $opener;
 	return _spawn($opener, $url);
+}
+
+# Open a URL in a named browser when one is asked for, falling back to the
+# system opener for an empty or unknown name. The browser name is a binary,
+# never a path or a command line: chromium/chrome try the common binary names,
+# and any other plain name is looked up on PATH.
+sub open_url_in {
+	my ($browser, $url) = @_;
+	return 0 unless defined $url && length $url;
+	my $name = lc(defined $browser && !ref $browser ? "$browser" : '');
+	$name =~ s/^\s+|\s+$//g;
+	return open_url($url) unless length $name && $name !~ /^(?:default|system|browser)$/;
+	return 0 unless $name =~ /^[a-z0-9][a-z0-9._+-]*$/;
+	my %family = (
+		chromium => [qw(chromium chromium-browser google-chrome google-chrome-stable)],
+		chrome   => [qw(chromium chromium-browser google-chrome google-chrome-stable)],
+		google_chrome => [qw(chromium chromium-browser google-chrome google-chrome-stable)],
+		firefox  => [qw(firefox firefox-esr)],
+		brave    => [qw(brave brave-browser)],
+		vivaldi  => [qw(vivaldi vivaldi-stable)],
+		opera    => [qw(opera opera-stable)],
+	);
+	my @candidates = @{ $family{$name} || [$name] };
+	foreach my $candidate ( @candidates ) {
+		my $path = _tool($candidate);
+		return _spawn($path, $url) if defined $path && length $path;
+	}
+	return 0;
 }
 
 # A file and a URL take the same opener; the caller keeps the distinction so a

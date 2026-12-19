@@ -768,7 +768,7 @@ my $guide_program_max_steps = 12;
 my %guide_program_read_verb = map { $_ => 1 } qw(
 	say ask done find lookup weather history person place note task measure
 	agenda recall travel media money records brief capabilities translate
-	translate_languages play_music open_app close_app open_gallery show_place
+	translate_languages play_music open_app open_url close_app open_gallery show_place
 	where_when help compute inventory_query warehouse_query budget_query accounting_query market_query email_query gallery_query news_query store_query office_query music_query people_query travel_query appointments_query studio_query synth_query phone_query chat_query embedded_query folders_query network_query health_query security_query sound_query notifications_query stage_query ide_query power_query clock_query workspace_query screen_context house_environment
 );
 
@@ -1279,6 +1279,16 @@ sub guide_verb_execute($c, $action, $opts = undef) {
 		return 'no app named' unless ($action->{'app'} // '') ne '';
 		return &remote_command_execute($c, $action);
 	}
+	# Opening a web address in chromium or the system browser on the desktop, or
+	# through the phone's own open.url bridge on Android. The URL is validated
+	# before either path runs and no confirmation is asked: it opens a window,
+	# which the person asked for in their own words.
+	if ($name eq 'open_url') {
+		my $r = eval { &subs::guide_device_open_url($action) };
+		$r = { ok => 0, error => 'The browser command did not run.', speech => 'The browser command did not run.' }
+			unless ref $r eq 'HASH';
+		return $r;
+	}
 	# Playing media is a built-in too. `_guide_primitive_execute` owns the line
 	# between a named search and a bare resume, so a program step, a learned verb,
 	# a binding and the voice's remote executor all share one answer.
@@ -1577,28 +1587,27 @@ sub guide_verb_execute($c, $action, $opts = undef) {
 		return join("\n", @lines) . "\n\n" . $summary if @lines;
 		return $summary;
 	}
-	# Screen context is a one-answer read of the phone's active screen. It is
-	# volatile: the observation is context for this answer only, never stored
-	# in the Guide turn ledger, notes, answer cache or logs.
+	# Screen context is a one-answer read of the active screen on the phone or
+	# the desktop. It is volatile: the observation is context for this answer
+	# only, never stored in the Guide turn ledger, notes, answer cache or logs.
 	if ($name eq 'screen_context') {
 		my %p;
 		my $package = defined $action->{'package'} && !ref $action->{'package'} ? "$action->{'package'}" : '';
 		$p{'package'} = $package if length $package;
 		$p{'screenshot'} = 1 if $action->{'screenshot'};
-		my $r = eval { &subs::accessibility_screen_context(\%p) };
-		$r = { ok => 0, error => 'Android bridge did not answer' } unless ref $r eq 'HASH';
+		my $r = eval { &subs::guide_device_screen_read(\%p) };
+		$r = { ok => 0, error => 'The screen reader did not answer.' } unless ref $r eq 'HASH';
 		if (!$r->{'ok'}) {
-			my $msg = eval { &subs::accessibility_error_message($r->{'error'}) }
-				|| 'The accessibility service is not available on this machine.';
+			my $msg = $r->{'error'} || 'The accessibility service is not available on this machine.';
 			return { ok => 0, error => $msg, speech => $msg };
 		}
-		my $summary = eval { &subs::accessibility_screen_context_summary($r->{'context'}) }
-			|| 'The phone screen was read but had no readable text.';
-		return { ok => 1, speech => $summary, volatile => 1 };
+		return { ok => 1, speech => $r->{'speech'}, volatile => 1,
+			(defined $r->{'target'} ? (target => $r->{'target'}) : ()) };
 	}
-	# Acting on the phone's screen goes through accessibility.action. Every action
-	# is a write to the device, so it is validated first and held for the same
-	# confirmation the app bridge and learned verbs use; a resume or the
+	# Acting on the screen goes through the platform executor (the Android
+	# accessibility service on the phone, remote_input on the desktop). Every
+	# action is a write to the device, so it is validated first and held for the
+	# same confirmation the app bridge and learned verbs use; a resume or the
 	# Confirmation Requirement being off lets it run.
 	if ($name eq 'accessibility_action') {
 		my $do = $action->{'do'} // $action->{'op'} // '';
@@ -1635,7 +1644,8 @@ sub guide_verb_execute($c, $action, $opts = undef) {
 			$phrase =~ s/_/ /g;
 			$phrase =~ s/\s+/ /g;
 			$phrase =~ s/^\s+|\s+$//g;
-			my $label = 'use the phone screen: ' . $phrase;
+			my $screen = ((&subs::device_setter() // '') eq 'mobile') ? 'phone screen' : 'screen';
+			my $label = 'use the ' . $screen . ': ' . $phrase;
 			my $staged = &app_action_pending_store($opts, {
 				kind => 'verb', action => $name, label => $label,
 				args => \%args, app => '',
@@ -1644,16 +1654,17 @@ sub guide_verb_execute($c, $action, $opts = undef) {
 			$question .= ' Say yes to confirm.' if $opts->{'voice'};
 			return { ok => 0, confirm => 1, staged => $staged, speech => $question };
 		}
-		my $r = eval { &subs::accessibility_action($valid->{'args'}) };
-		$r = { ok => 0, error => 'Android bridge did not answer' } unless ref $r eq 'HASH';
+		my $r = eval { &subs::guide_device_screen_action($valid->{'args'}) };
+		$r = { ok => 0, error => 'The screen action did not answer.' } unless ref $r eq 'HASH';
 		if (!$r->{'ok'}) {
 			my $msg = eval { &subs::accessibility_error_message($r->{'error'}) }
-				|| 'The phone could not do that.';
+				|| 'The screen could not do that.';
 			return { ok => 0, error => $msg, speech => $msg };
 		}
 		my $label = $valid->{'args'}{'action'};
 		$label =~ s/_/ /g;
-		return { ok => 1, speech => 'Done: ' . $label . ' on the phone screen.', app => 'accessibility' };
+		my $screen = ((&subs::device_setter() // '') eq 'mobile') ? 'phone screen' : 'screen';
+		return { ok => 1, speech => 'Done: ' . $label . ' on the ' . $screen . '.', app => 'accessibility' };
 	}
 	# Asking the Coding agent how the house does something is a read-only
 	# consultation: it reads code and answers, and can never write.

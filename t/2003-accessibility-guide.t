@@ -1,4 +1,4 @@
-# tests-for: lib/JawnOS/Domain/Accessibility.pm lib/JawnOS/Domain/Loader.pm lib/JawnOS/Manager/Part29.pm lib/JawnOS/Manager/Part28.pm lib/JawnOS/Controller/manager_help.pm lib/JawnOS/Domain/Guide.pm lib/JawnOS/Domain/Ai.pm perl/gb/03_engines_and_tools.pl perl/gb/guide_tools.jawncode perl/gb/guide_tools_generated.pl perl/help.pl perl/help/topics_configure.pl public/js/manager/help.js t/2003-accessibility-guide.t
+# tests-for: lib/JawnOS/Domain/Accessibility.pm lib/JawnOS/Domain/GuideDevice.pm lib/JawnOS/Domain/Loader.pm lib/JawnOS/Manager/Part29.pm lib/JawnOS/Manager/Part28.pm lib/JawnOS/Controller/manager_help.pm lib/JawnOS/Domain/Guide.pm lib/JawnOS/Domain/Ai.pm perl/gb/03_engines_and_tools.pl perl/gb/guide_tools.jawncode perl/gb/guide_tools_generated.pl perl/help.pl perl/help/topics_configure.pl public/js/manager/help.js t/2003-accessibility-guide.t
 # covers:    The accessibility service's Guide-side uses: ephemeral on-demand
 #            screen context (accessibility.context) for "what am I looking at?"
 #            and screen actions (accessibility.action) with validated action
@@ -26,6 +26,7 @@ my $root = root();
 subs::preload($_) for qw(
 	accessibility_screen_context accessibility_screen_context_summary
 	accessibility_action accessibility_action_validate accessibility_error_message
+	guide_device_screen_read guide_device_screen_action guide_device_open_url
 	device_call setting_grabber setting_setter rightNow device_setter log_writer
 	guide_turn_open guide_turn_prune guide_turn_result guide_private_ephemeral_store
 	guide_private_open guide_private_verb update_database cache_get cache_set cache_delete
@@ -46,6 +47,7 @@ subs::db_query("delete from cache where context in ('guide_answer','guide_epheme
 
 # ------------------------------------------------------------ domain helpers
 my (@calls, $reply, @logs);
+local *subs::device_setter = sub { 'mobile' };
 local *subs::device_call = sub {
 	my ($method, $args, $wait) = @_;
 	push @calls, [ $method, { %{ ref $args eq 'HASH' ? $args : {} } }, $wait ];
@@ -65,6 +67,7 @@ is($calls[-1]->[1]->{'screenshot'}, 1, 'and screenshot is passed when requested'
 is($screen->{'context'}->{'window_title'}, 'Libro', 'the screen context is returned');
 like(subs::accessibility_screen_context_summary($screen->{'context'}), qr/Available Balance \$22.94/, 'the summary carries the visible text');
 like(subs::accessibility_screen_context_summary($screen->{'context'}), qr/Libro \(ca\.libro\.android\)/, 'and names the window and package');
+like(subs::accessibility_screen_context_summary($screen->{'context'}), qr/\[n1\] "Coffee"/, 'and lists a bridge node with the id an action can name');
 is(scalar @logs, 0, 'reading the screen writes no log line');
 
 $reply = { service_connected => 0, error => 'service_not_enabled' };
@@ -201,7 +204,7 @@ my $run_act = sub {
 		conversation => '',
 	});
 	my $before = subs::db_query('select count(*) as n from guide_turn')->hash->{'n'};
-	local *subs::device_setter = sub { 'screen-act-device' };
+	local *subs::device_setter = sub { 'mobile' };
 	local *subs::setting_grabber = sub { undef };
 	local *subs::ai_role_thinking_effective = sub { 0 };
 	local *subs::guide_turn_prune = sub { 0 };
