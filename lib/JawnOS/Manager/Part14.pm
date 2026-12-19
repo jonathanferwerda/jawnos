@@ -804,7 +804,7 @@ sub manager_reset($c) {
 				if (($o->{'type'} || '') eq 'start') {
 					my $stock_qty = (defined $quantity && $quantity =~ /[0-9]/) ? $quantity : $o->{'quantity'};
 					my $stock_unit = (defined $unit && $unit ne '') ? $unit : $o->{'unit'};
-					&appointment_stock_movement($c, $app, 'stop', $stock_qty, $stock_unit, $timestamp, $uuid);
+					&appointment_stock_movement($c, $app, 'stop', $stock_qty, $stock_unit, $timestamp, $uuid, $duration);
 				}
 				&subs::intelligent_automation_toggle({ appt_uuid => $o->{'uuid'}, app => $app, 'state' => 'off', timestamp => $timestamp });
 				my $sources = &subs::db_select('appointments', undef, { source_uuid => $o->{'uuid'} })->hashes;

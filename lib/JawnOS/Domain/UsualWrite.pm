@@ -271,7 +271,7 @@ sub usual_stock_stop {
 		server_time => $server_time, press_ms => $press);
 
 	if ($signature eq 'stop:stock') {
-		&Manager::appointment_stock_movement($c, $app, 'stop', $quantity, $unit, $at->{'end'}, $uuid);
+		&Manager::appointment_stock_movement($c, $app, 'stop', $quantity, $unit, $at->{'end'}, $uuid, $D);
 	}
 	return {
 		uuid => $uuid,

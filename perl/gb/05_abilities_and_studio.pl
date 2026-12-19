@@ -40,6 +40,8 @@ our $abilities = {
 	inventory_method => { config => 'select', options => [ 'none', 'fifo', 'lifo', 'depreciate' ], formatted => 'yes' },
 	stock_movement => { config => 'select', options => [ 'off', 'consume', 'produce' ], formatted => 'yes' },
 	stock_item => {},
+	stock_items => {},
+	usage_rate => {},
 	stock_place => {},
 	low_stock_days => {},
 	urgent_stock_days => {},

@@ -728,6 +728,226 @@ sub quantity_unit_split {
 	return ($quantity, $unit);
 }
 
+# The sign a transaction quantity carries: goods gained on a purchase are
+# positive and goods sold are negative, the reverse of the money; a refund
+# follows the direction the ledger signed it (`in` returns goods to the shop,
+# `out` brings them back). A value with no digit is returned unchanged.
+sub transaction_quantity_signed {
+	my ($movement, $raw, $direction) = @_;
+	return $raw unless defined $raw && "$raw" =~ /[0-9]/;
+	my $s = "$raw";
+	$s =~ s/^\s*[-+]?\s*//;
+	my $negative = 0;
+	if (($movement // '') eq 'income') { $negative = 1; }
+	elsif (($movement // '') eq 'refund') {
+		return $raw if ($direction // '') eq '';
+		$negative = (($direction // '') eq 'in') ? 1 : 0;
+	}
+	elsif (($movement // '') ne 'expense') { return $raw; }
+	my $number = &numeric_formatter($s) + 0;
+	return $s if $number == 0;
+	return ($negative ? '-' : '') . $s;
+}
+
+# The warehouse items an app draws from. An umbrella app names its shelves in
+# `stock_items` (JSON array or comma list); `stock_item` is the older single
+# name; with neither, the items its transactions bought (or its own name) are
+# the shelves. Names are unformatted warehouse keys.
+sub warehouse_stock_items_for {
+	my ($app) = @_;
+	$app = &unformat_name($app) if defined $app;
+	return [] unless defined $app && length $app;
+	my (@items, %seen);
+	my $add = sub {
+		foreach my $name ( @_ ) {
+			next unless defined $name && length "$name";
+			my $u = &unformat_name($name);
+			push @items, $u unless $seen{$u}++;
+		}
+	};
+	my $raw = &setting_grabber({ app => $app, setting => 'stock_items' });
+	if (defined $raw && $raw =~ /\S/) {
+		my $list = eval { decode_json($raw) };
+		if (ref $list eq 'ARRAY') { $add->(@{$list}); }
+		else { $add->(split /[\s,]+/, $raw); }
+	}
+	if (!@items) {
+		my $one = &setting_grabber({ app => $app, setting => 'stock_item' });
+		$add->($one) if defined $one && $one =~ /\S/;
+	}
+	if (!@items) {
+		my $rows = &db_query(
+			"select distinct w.item as item from warehouse w"
+			. " join appointments a on a.uuid = w.app_uuid"
+			. " where a.app = ? and a.type = 'transaction' and w.kind = 'stock'"
+			. " and w.item is not null and w.item != '' order by w.item",
+			$app
+		);
+		$add->(map { $_->{'item'} } @{ ($rows ? $rows->hashes : []) });
+	}
+	if (!@items) {
+		my $rows = &db_query(
+			"select distinct item from appointments where app = ? and type = 'transaction' and item is not null and item != '' order by item",
+			$app
+		);
+		$add->(map { $_->{'item'} } @{ ($rows ? $rows->hashes : []) });
+	}
+	$add->($app) unless @items;
+	return \@items;
+}
+
+# How much of the app's unit is used per hour. A stored `usage_rate` wins; with
+# none the rate is read from the last year's supply against the time the app
+# ran, so a fresh house still gets a sensible default.
+sub usage_rate_for {
+	my ($app, $now) = @_;
+	$now = &rightNow() unless defined $now && $now > 0;
+	$app = &unformat_name($app) if defined $app;
+	return { value => 0, unit => 'each', source => 'none' } unless defined $app && length $app;
+	my $settings = &settings_grabber({ app => $app }) || {};
+	my $unit = $settings->{'unit'} || 'each';
+	my $raw = $settings->{'usage_rate'};
+	if (defined $raw && $raw =~ /^\s*([0-9]+(?:\.[0-9]+)?)\s*([A-Za-z]+)?/) {
+		my ($value, $named) = ($1 + 0, $2);
+		my $u = $unit;
+		if (defined $named && length $named) {
+			my ($match) = grep { lc($_) eq lc($named) } keys %{$gb::measures};
+			$u = $match if $match;
+		}
+		return { value => $value, unit => $u, source => 'setting' } if $value > 0;
+	}
+	my $items = &warehouse_stock_items_for($app);
+	my $since = $now - 365 * 86400000;
+	my $qty = 0;
+	if (scalar @{$items}) {
+		my $in = join ',', map { '?' } @{$items};
+		my $q = &db_query(
+			"select coalesce(sum(cast(quantity as real)),0) as q from warehouse"
+			. " where kind='stock' and item in ($in) and unit=? and cast(quantity as real)>0"
+			. " and coalesce(type,'') != 'inventory' and coalesce(account,'') = ''"
+			. " and cast(timestamp as integer) >= ?",
+			@{$items}, $unit, $since
+		);
+		my $row = $q ? $q->hashes->[0] : undef;
+		$qty = ($row->{'q'} || 0) + 0;
+	}
+	if ($qty <= 0) {
+		# Fall back to the transaction lines when stock-in was never mirrored:
+		# the same quantities the purchases carry, read from their data JSON.
+		my $rows = &db_query(
+			"select quantity, data from appointments where app=? and type='transaction'"
+			. " and movement='expense' and cast(timestamp as integer) >= ?",
+			$app, $since
+		);
+		foreach my $r ( @{ ($rows ? $rows->hashes : []) } ) {
+			my $doc = eval { decode_json($r->{'data'} || '') } || {};
+			my $bucket = ref $doc->{'expense'} eq 'HASH' ? $doc->{'expense'} : {};
+			my @lines = grep { ref $_ eq 'HASH' } map { $bucket->{$_} }
+				grep { $_ ne 'totals' && $_ ne 'crypto' } keys %{$bucket};
+			@lines = ({ quantity => $r->{'quantity'} }) unless @lines;
+			foreach my $line ( @lines ) {
+				$qty += abs(&numeric_formatter($line->{'quantity'} // '') + 0);
+			}
+		}
+	}
+	my $hours = 0;
+	my $dur = &db_query(
+		"select timestamp, stop_timestamp, duration from appointments"
+		. " where app=? and type in ('stop','record') and cast(timestamp as integer) >= ?",
+		$app, $since
+	);
+	foreach my $r ( @{ ($dur ? $dur->hashes : []) } ) {
+		my $start = ($r->{'timestamp'} || 0) + 0;
+		my $stop = ($r->{'stop_timestamp'} || 0) + 0;
+		my $ms = ($stop > $start) ? ($stop - $start) : abs($r->{'duration'} || 0);
+		$hours += $ms / 3600000;
+	}
+	my $value = ($hours > 0 && $qty > 0) ? $qty / $hours : 0;
+	return { value => $value, unit => $unit, source => 'auto', quantity => $qty, hours => $hours };
+}
+
+# Take quantity out of an app's shelves. A single shelf keeps the older rule:
+# resolve its place and take from there. An umbrella app with several stock
+# items drains the oldest lots across those items and places, then records any
+# remainder as Usage on the first shelf. Writes stock rows (negative) and usage
+# rows (positive history), so the levels and the journal stay one ledger.
+sub warehouse_app_consume {
+	my ($d) = @_;
+	my $app = &unformat_name($d->{'app'});
+	my $quantity = &numeric_formatter($d->{'quantity'}) + 0;
+	my $unit = $d->{'unit'} || 'each';
+	return 0 unless defined $app && length $app && $quantity > 0;
+	my $timestamp = $d->{'timestamp'} || &rightNow();
+	my $uuid = $d->{'app_uuid'};
+	my $items = &warehouse_stock_items_for($app);
+	$items = [ $app ] unless scalar @{$items};
+	my $place_for = sub { my ($item) = @_; return &warehouse_place_for($app, $item); };
+	if (scalar @{$items} == 1) {
+		my $item = $items->[0];
+		my $place = $place_for->($item);
+		return 0 unless $place;
+		my $on_hand = &warehouse_on_hand_at($item, $unit, $place);
+		my $take = $on_hand > 0 ? ($on_hand < $quantity ? $on_hand : $quantity) : 0;
+		if ($take > 0) {
+			&warehouse_movement({
+				item => $item, quantity => $take * -1, unit => $unit,
+				place => $place, timestamp => $timestamp, app_uuid => $uuid,
+				type => 'stock', reason => ($d->{'reason'} || 'consumed'),
+				source => ($d->{'source'} || $app), source_uuid => ($d->{'source_uuid'} || $uuid),
+			});
+		}
+		my $rest = $quantity - $take;
+		if ($rest > 0) {
+			&warehouse_usage({
+				item => $item, quantity => $rest, unit => $unit, place => $place,
+				timestamp => $timestamp, app_uuid => $uuid,
+				reason => ($d->{'usage_reason'} || 'consumed_unstocked'),
+				source => ($d->{'source'} || $app), source_uuid => ($d->{'source_uuid'} || $uuid),
+			});
+		}
+		return $quantity;
+	}
+	# Umbrella: FIFO across the shelves that actually hold this unit.
+	my $in = join ',', map { '?' } @{$items};
+	my $lots = &db_query(
+		"select item, place, min(cast(timestamp as integer)) as first_ts"
+		. " from warehouse where kind='stock' and cast(quantity as real) > 0"
+		. " and coalesce(type,'') != 'inventory' and coalesce(account,'') = ''"
+		. " and item in ($in) and unit = ? and place is not null and place != ''"
+		. " group by item, place order by first_ts asc, item asc, place asc",
+		@{$items}, $unit
+	);
+	my $remaining = $quantity;
+	my ($first_place, $first_item) = ('', $items->[0]);
+	foreach my $lot ( @{ ($lots ? $lots->hashes : []) } ) {
+		last if $remaining <= 0.000001;
+		my ($item, $place) = ($lot->{'item'}, $lot->{'place'});
+		my $on_hand = &warehouse_on_hand_at($item, $unit, $place);
+		next if $on_hand <= 0;
+		$first_place ||= $place;
+		my $take = $on_hand < $remaining ? $on_hand : $remaining;
+		$remaining -= $take;
+		&warehouse_movement({
+			item => $item, quantity => $take * -1, unit => $unit,
+			place => $place, timestamp => $timestamp, app_uuid => $uuid,
+			type => 'stock', reason => ($d->{'reason'} || 'consumed'),
+			source => ($d->{'source'} || $app), source_uuid => ($d->{'source_uuid'} || $uuid),
+		});
+	}
+	if ($remaining > 0.000001) {
+		my $place = $first_place || $place_for->($first_item) || '';
+		if (length $place) {
+			&warehouse_usage({
+				item => $first_item, quantity => $remaining, unit => $unit, place => $place,
+				timestamp => $timestamp, app_uuid => $uuid,
+				reason => ($d->{'usage_reason'} || 'consumed_unstocked'),
+				source => ($d->{'source'} || $app), source_uuid => ($d->{'source_uuid'} || $uuid),
+			});
+		}
+	}
+	return $quantity;
+}
+
 # What an item has on hand at one place and unit: the same signed stock rows the
 # Levels view sums, but scoped so a consumption can take only what is on that
 # shelf. Usage rows are history, not stock, and are left out.

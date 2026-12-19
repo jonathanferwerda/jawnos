@@ -1267,14 +1267,61 @@ sub appointment_statistics_for {
 
 	# the shelf: what the item has taken in, given out, and holds now, per unit.
 	# The item is the one the app moves stock as (Stock Item, else its own name),
-	# the same resolution the consumption writer uses.
+	# the same resolution the consumption writer uses. An umbrella app names its
+	# product shelves in Stock Items; their figures are summed per unit here.
 	my $item = &subs::setting_grabber({ app => $app, setting => 'stock_item' });
 	$item = $app unless defined $item && $item =~ /\S/;
 	$item = &subs::unformat_name($item);
-	# The shelf's level, its all-time in/out, its draw of the last thirty days and
-	# the days that draw leaves are one domain reading, so the Days left here and
-	# the shopping list's due test can never drift apart.
-	my $shelf = &subs::stock_days_for($item, $now, $app);
+	my $stock_movement = &subs::setting_grabber({ app => $app, setting => 'stock_movement' }) || 'off';
+	my $stock_items_raw = &subs::setting_grabber({ app => $app, setting => 'stock_items' });
+	my @stock_items;
+	if ((defined $stock_items_raw && $stock_items_raw =~ /\S/)
+		|| $stock_movement eq 'consume' || $stock_movement eq 'produce') {
+		@stock_items = @{ &subs::warehouse_stock_items_for($app) };
+	}
+	@stock_items = ($item) unless @stock_items;
+	my $shelf;
+	if (scalar @stock_items <= 1) {
+		# The shelf's level, its all-time in/out, its draw of the last thirty days and
+		# the days that draw leaves are one domain reading, so the Days left here and
+		# the shopping list's due test can never drift apart.
+		$shelf = &subs::stock_days_for($stock_items[0], $now, $app);
+	}
+	else {
+		my (%merged, $meta);
+		foreach my $si ( @stock_items ) {
+			my $one = &subs::stock_days_for($si, $now, $app);
+			$meta ||= $one;
+			foreach my $u ( @{ $one->{'units'} || [] } ) {
+				my $unit = $u->{'unit'} || 'each';
+				my $m = $merged{$unit} ||= { unit => $unit, in => 0, out => 0, on_hand => 0, out_30 => 0 };
+				$m->{'in'} += ($u->{'in'} || 0) + 0;
+				$m->{'out'} += ($u->{'out'} || 0) + 0;
+				$m->{'on_hand'} += ($u->{'on_hand'} || 0) + 0;
+				$m->{'out_30'} += ($u->{'out_30'} || 0) + 0;
+			}
+		}
+		my $away_days = $meta ? ($meta->{'away_days'} || 0) : 0;
+		my $active_days = 30 - $away_days;
+		$active_days = 0 if $active_days < 0;
+		my $low_days = $meta ? ($meta->{'low_days'} // 7) : 7;
+		my $urgent_days = $meta ? ($meta->{'urgent_days'} // 2) : 2;
+		my @units;
+		foreach my $unit ( sort keys %merged ) {
+			my $m = $merged{$unit};
+			my $level = $m->{'on_hand'};
+			my $drawn = $m->{'out_30'};
+			my $daily = $active_days > 0 ? $drawn / $active_days : 0;
+			my $days = $level <= 0 ? 0 : ($daily > 0 ? $level / $daily : undef);
+			push @units, {
+				unit => $unit,
+				in => $m->{'in'}, out => $m->{'out'}, on_hand => $level, out_30 => $drawn,
+				days_left => $days,
+				stock_state => !defined $days ? '' : $days <= $urgent_days ? 'urgent' : $days <= $low_days ? 'low' : '',
+			};
+		}
+		$shelf = { item => $app, low_days => $low_days, urgent_days => $urgent_days, away_days => $away_days, units => \@units };
+	}
 	my @inventory = @{ $shelf->{'units'} || [] };
 
 	# The shelf above is a running balance. What the shelf took in and gave out
@@ -1283,12 +1330,13 @@ sub appointment_statistics_for {
 	# out column carries the same pace the other tables do: a period still running
 	# projects its consumption to the period's end. Units are kept apart, because
 	# grams of flour and a dozen eggs do not add up.
+	my $item_in = join ',', map { '?' } @stock_items;
 	my $moves = &subs::db_query(
 		"select timestamp, quantity, unit from warehouse
-		  where item = ? and coalesce(nullif(kind,''),'stock') = 'stock'
+		  where item in ($item_in) and coalesce(nullif(kind,''),'stock') = 'stock'
 		    and coalesce(type,'') != 'inventory' and coalesce(account,'') = ''
 		    and cast(timestamp as integer) >= ?",
-		$item, $since)->hashes || [];
+		@stock_items, $since)->hashes || [];
 	my %moved;
 	foreach my $move ( @{$moves} ) {
 		my $ts = $move->{'timestamp'};
@@ -1309,6 +1357,7 @@ sub appointment_statistics_for {
 		foreach my $key ( @order ) {
 			my $slot = $moved{$held->{'unit'}}->{$key} || { in => 0, out => 0 };
 			my $elapsed = $period{$key}->{'elapsed'};
+			my $hours = ($period{$key}->{'duration'} || 0) / 3600000;
 			push @period_rows, {
 				key => $key,
 				label => $period{$key}->{'label'},
@@ -1317,6 +1366,9 @@ sub appointment_statistics_for {
 				elapsed => $elapsed,
 				progress => $period{$key}->{'progress'},
 				pace => ($elapsed > 0) ? $slot->{'out'} / $elapsed : undef,
+				# how fast this shelf gave out its unit in the period: the draw
+				# against the time the app ran; a period with no time shows a dash
+				rate => ($hours > 0) ? $slot->{'out'} / $hours : undef,
 			};
 		}
 		push @inventory_periods, { unit => $held->{'unit'}, rows => \@period_rows };

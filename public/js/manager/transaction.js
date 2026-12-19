@@ -6,22 +6,52 @@
 
 var originalTransactionAutofills = {};
 
-// An expense is money out, so it is written with a negative sign; a refund is
-// the exception. A positive figure typed into an expense line is read as an
-// outlay and turned negative before the form does its arithmetic on it. The
-// Refund button marks a line, and a line brought back from history carries the
-// mark its stored sign implies, so a refund keeps its positive figure.
+// Signs follow the movement: an expense writes goods in with a positive
+// quantity and money out negative; an income writes goods out negative and
+// money positive. A refund keeps money positive and its quantity takes the
+// inverse of the refunded direction; a legacy Refund button marks an expense
+// line (`refund="on"`) and is read as a refund of that expense. A positive
+// money figure typed into an expense line is an outlay and turned negative
+// before the form does its arithmetic on it.
 function transactionSignNormalize(input) {
 	var line = input.closest('.purchase_details');
 	var ad = line.closest('.app_details');
-	if (ad.find('.movement').val() != 'expense') { return; }
-	if (line.attr('refund') == 'on') { return; }
+	var movement = ad.find('.movement').val();
 	if ($.trim(input.val() || '') === '') { return; }
 	var value = numeral(input.val()).value();
-	if (value > 0) { input.val(numeral(-value).format('0.00')); }
+	if (input.hasClass('quantity')) {
+		var magnitude = Math.abs(value);
+		var sign = '';
+		if (movement == 'expense') {
+			if (line.attr('refund') == 'on') { sign = '-'; }
+		}
+		else if (movement == 'income') {
+			sign = '-';
+		}
+		else if (movement == 'refund') {
+			var direction = line.find('.refund_direction').val()
+				|| line.closest('.tx_refund_body').find('.refund_direction').val()
+				|| ad.find('.refund_direction').val()
+				|| '';
+			if (direction == 'in') { sign = '-'; }
+			else if (direction != 'out') { return; }
+		}
+		else { return; }
+		var formatted = numeral(magnitude).format('0.##');
+		input.val((sign && magnitude) ? '-' + formatted : formatted);
+		return;
+	}
+	if (movement == 'expense') {
+		if (line.attr('refund') == 'on') { return; }
+		if (value > 0) { input.val(numeral(-value).format('0.00')); }
+		return;
+	}
+	if (movement == 'income') {
+		if (value < 0) { input.val(numeral(Math.abs(value)).format('0.00')); }
+	}
 }
 
-$(document).on('change', '.purchase_details .amount, .purchase_details .tax, .purchase_details .aux, .purchase_details .total', function() {
+$(document).on('change', '.purchase_details .amount, .purchase_details .tax, .purchase_details .aux, .purchase_details .total, .purchase_details .quantity', function() {
 	transactionSignNormalize($(this));
 });
 
@@ -433,13 +463,13 @@ function transactionTaxSettle(e) {
 	var app = iq.attr('app');
 	iq = e.closest('.purchase_details');
 	var quantity_in = iq.find('.quantity');
-	var quantity = numeral(quantity_in.val() || 1).value();
+	var quantity = Math.abs(numeral(quantity_in.val() || 1).value());
 	var multiplier = 1;
 	var totes = iq.find('.purchase_config[config="totes"]').attr('enabled');
 	var inclusive = (iq.find('.purchase_config[config="tax"]').attr('enabled') == 'on');
 	if (totes != 'on') {
 		if (quantity_in.attr('previously')) {
-			var previously = numeral(quantity_in.attr('previously')).value();
+			var previously = Math.abs(numeral(quantity_in.attr('previously')).value());
 			if (quantity < previously) {
 				multiplier = quantity / previously;
 			}

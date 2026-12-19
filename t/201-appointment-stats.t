@@ -337,7 +337,7 @@ my $pace_html = Mojo::Template->new(vars => 1, auto_escape => 1)->render(
 			item => 'walk',
 			inventory => { units => [ { unit => 'g', in => 10, out => 4, on_hand => 6, days_left => 75, stock_state => 'low' } ], periods => [{
 				unit => 'g',
-				rows => [ { key => 'today', label => 'Today', in => 10, out => 4, pace => 8 } ],
+				rows => [ { key => 'today', label => 'Today', in => 10, out => 4, pace => 8, rate => 4 } ],
 			} ] },
 			periods => [ {
 				key => 'today', label => 'Today',
@@ -397,8 +397,8 @@ like($pace_html, qr/<tr class="appointment_stats_pace"><td>Pace <span class="app
 	'the summed measure carries its pace');
 like($pace_html, qr/<tr class="appointment_stats_pace"><td>Pace <span class="appointment_stats_calc">by the end<\/span><\/td><td data-reading="meas.weight.pace.today">-<\/td>/,
 	'an averaged measure has no pace to carry');
-like($pace_html, qr/<th>g<\/th>.*?<td>Today<\/td>\s*<td>10<\/td>\s*<td>4<\/td>\s*<td>8<\/td>/s,
-	'the inventory period row shows in, out and the out pace');
+like($pace_html, qr/<th>g<\/th>.*?<td>Today<\/td>\s*<td>10<\/td>\s*<td>4<\/td>\s*<td data-reading="inv\.rate\.today">4 g\/h<\/td>\s*<td>8<\/td>/s,
+	'the inventory period row shows in, out, the period rate and the out pace');
 like($pace_html, qr/<td>g<\/td>\s*<td>10<\/td>\s*<td>4<\/td>\s*<td>6<\/td>\s*<td class="appointment_stats_days_low">75<\/td>/,
 	'the shelf row shows the days of stock left in its warning colour');
 my $abilities_src = read_file("$root/perl/gb/05_abilities_and_studio.pl");

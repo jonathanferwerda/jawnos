@@ -124,7 +124,9 @@ sub accounting_journal_rebuild {
 			my $total = ($row->{'total'} || 0) + 0;
 			my $app = $row->{'app'} || 'unknown';
 			my $item = $row->{'item'} || '';
-			my $qty = (($row->{'quantity'} || 0) + 0);
+			# quantity follows the goods, so a sale is negative; the cost of
+			# goods sold uses the amount moved, not its direction
+			my $qty = abs(($row->{'quantity'} || 0) + 0);
 			my $entry = 'm-' . $row->{'uuid'};
 			my @lines;
 			if ($pay_of{$row->{'uuid'}}) {
@@ -1331,6 +1333,280 @@ sub purchase_source_uuid_parent {
 				$made++;
 			}
 			&say_it('backfill audit_cadence_house_wide: wrote ' . $made . ' house audit setting(s)');
+			return 1;
+		},
+		'transaction_quantity_sign_v1' => sub {
+			# Quantity follows the goods: an expense/purchase adds (+), an
+			# income/sale removes (-), a refund follows its ledger direction.
+			# Repair historical rows and their mirrors; a negative expense that
+			# wrote a negative stock row gets the goods put back on the shelf.
+			my $rows = &db_query(
+				"select * from appointments where type='transaction' and movement in ('expense','income','refund') and quantity is not null and quantity != ''"
+			)->hashes || [];
+			my ($updated, $data_only, $stock_fixed) = (0, 0, 0);
+			my $now = &rightNow();
+			foreach my $row ( @{$rows} ) {
+				my $movement = $row->{'movement'} // '';
+				my $direction = $row->{'refund_direction'} // '';
+				if ($movement eq 'refund' && $direction !~ /^(?:in|out)$/) {
+					my $orig = $row->{'refund_of'}
+						? &db_query("select movement from appointments where uuid=? and type='transaction' limit 1", $row->{'refund_of'})->hashes->[0]
+						: undef;
+					my $om = $orig ? ($orig->{'movement'} // '') : '';
+					$direction = $om eq 'expense' ? 'in' : ($om eq 'income' ? 'out' : '');
+				}
+				my $old_raw = $row->{'quantity'};
+				my $new_qty = &subs::transaction_quantity_signed($movement, $old_raw, $direction);
+				my $old_num = &subs::numeric_formatter($old_raw) + 0;
+				my $new_num = &subs::numeric_formatter($new_qty) + 0;
+				my $doc = eval { decode_json($row->{'data'} || '') } || {};
+				my $doc_changed = 0;
+				my $bucket = (ref $doc eq 'HASH' && ref $doc->{$movement} eq 'HASH') ? $doc->{$movement} : undef;
+				if ($bucket) {
+					foreach my $key ( keys %{$bucket} ) {
+						next if $key eq 'totals' || $key eq 'crypto';
+						my $line = $bucket->{$key};
+						next unless ref $line eq 'HASH';
+						next unless defined $line->{'quantity'} && $line->{'quantity'} =~ /[0-9]/;
+						my $nq = &subs::transaction_quantity_signed($movement, $line->{'quantity'}, $direction);
+						if ($nq ne $line->{'quantity'}) { $line->{'quantity'} = $nq; $doc_changed = 1; }
+					}
+					if (ref $bucket->{'totals'} eq 'HASH' && defined $bucket->{'totals'}->{'quantity'} && $bucket->{'totals'}->{'quantity'} =~ /[0-9]/) {
+						my $nq = &subs::transaction_quantity_signed($movement, $bucket->{'totals'}->{'quantity'}, $direction);
+						if ($nq ne $bucket->{'totals'}->{'quantity'}) { $bucket->{'totals'}->{'quantity'} = $nq; $doc_changed = 1; }
+					}
+				}
+				my $new_data = $doc_changed ? encode_json($doc) : undef;
+				if ($new_qty ne $old_raw) {
+					my %set = (quantity => $new_qty, server_time => $now);
+					$set{'data'} = $new_data if $doc_changed;
+					&db_update('appointments', \%set, { uuid => $row->{'uuid'} });
+					$updated++;
+				}
+				elsif ($doc_changed) {
+					&db_update('appointments', { data => $new_data, server_time => $now }, { uuid => $row->{'uuid'} });
+					$data_only++;
+				}
+				my $money = &db_query(
+					"select quantity, data from warehouse where kind='money' and uuid=? limit 1", $row->{'uuid'}
+				)->hashes->[0];
+				if ($money) {
+					my %mset;
+					$mset{'quantity'} = $new_qty if ($money->{'quantity'} // '') ne $new_qty;
+					$mset{'data'} = $new_data if defined $new_data && ($money->{'data'} // '') ne $new_data;
+					if (keys %mset) {
+						$mset{'server_time'} = $now;
+						&db_update('warehouse', \%mset, { kind => 'money', uuid => $row->{'uuid'} });
+					}
+				}
+				if ($movement eq 'expense' && $old_num < 0 && $new_num > 0) {
+					my $stock = &db_query(
+						"select rowid as row_id, quantity from warehouse where kind='stock' and app_uuid=? and cast(quantity as real) < 0",
+						$row->{'uuid'}
+					)->hashes || [];
+					foreach my $sr ( @{$stock} ) {
+						&db_update('warehouse',
+							{ quantity => abs(&subs::numeric_formatter($sr->{'quantity'}) + 0), server_time => $now },
+							{ rowid => $sr->{'row_id'}, kind => 'stock' });
+						$stock_fixed++;
+					}
+				}
+			}
+			&say_it('backfill transaction_quantity_sign_v1: ' . $updated . ' appointment(s), '
+				. $data_only . ' data-only, ' . $stock_fixed . ' stock row(s)');
+			return 1;
+		},
+		'vape_stock_usage_v1' => sub {
+			# Vape is the umbrella; Stlth, Geek Bar and the rest are the shelves
+			# that hold stock. Seed the purchases that never reached the shelf,
+			# calibrate the mL/hour rate from the last year's supply and time,
+			# then replay the past sessions so the shelf and the bottom line
+			# agree with the history.
+			my $app = 'vape';
+			my $now = &rightNow();
+			my $trans = &db_query(
+				"select * from appointments where app=? and type='transaction' and movement='expense' order by cast(timestamp as integer)",
+				$app
+			)->hashes || [];
+			return 1 unless scalar @{$trans};
+			my (%items, @purchases);
+			foreach my $t ( @{$trans} ) {
+				my $doc = eval { decode_json($t->{'data'} || '') } || {};
+				my $bucket = (ref $doc eq 'HASH' && ref $doc->{'expense'} eq 'HASH') ? $doc->{'expense'} : {};
+				my @lines = grep { ref $_ eq 'HASH' } map { $bucket->{$_} }
+					grep { $_ ne 'totals' && $_ ne 'crypto' } keys %{$bucket};
+				@lines = ({ item => $t->{'item'}, quantity => $t->{'quantity'}, unit => $t->{'unit'} })
+					unless @lines;
+				foreach my $line ( @lines ) {
+					my $raw_item = $line->{'item'};
+					$raw_item = $t->{'item'} unless defined $raw_item && $raw_item =~ /\S/;
+					my $raw_qty = $line->{'quantity'};
+					$raw_qty = $t->{'quantity'} unless defined $raw_qty && $raw_qty =~ /[0-9]/;
+					next unless defined $raw_qty && $raw_qty =~ /[0-9]/;
+					my ($qty, $unit) = &subs::quantity_unit_split(
+						$raw_qty, ($line->{'unit'} || $t->{'unit'} || 'mL')
+					);
+					$qty = abs($qty);
+					next unless $qty > 0 && $unit && $gb::measures->{$unit};
+					my $types = $gb::measures->{$unit}->{'types'} || [];
+					next if grep { $_ eq 'currency' || $_ eq 'time' } @{$types};
+					foreach my $one ( grep { length } split /,/, &subs::unformat_name($raw_item) ) {
+						$items{$one} = 1;
+						push @purchases, [ $t, $one, $qty, $unit ];
+					}
+				}
+			}
+			my @item_list = sort keys %items;
+			my $default_place = &subs::current_place() || '';
+			if (!$default_place && @item_list) {
+				my $in = join ',', map { '?' } @item_list;
+				my $row = &db_query(
+					"select place from warehouse where kind='stock' and item in ($in)"
+					. " and place is not null and place != '' order by cast(timestamp as integer) desc limit 1",
+					@item_list
+				)->hashes->[0];
+				$default_place = $row->{'place'} if $row && length($row->{'place'} // '');
+			}
+			if (!$default_place) {
+				my $row = &db_query(
+					"select app from settings where setting='pos' and value='place' order by app limit 1"
+				)->hashes->[0];
+				$default_place = $row->{'app'} if $row && length($row->{'app'} // '');
+			}
+			my $setting_device = &subs::device_setter();
+			my $known_row = &db_query(
+				"select device from settings where app=? and setting='unit' and device is not null and device != '' limit 1",
+				$app
+			)->hashes->[0];
+			$setting_device = $known_row->{'device'} if $known_row && length($known_row->{'device'} // '');
+			my $set_setting = sub {
+				my ($key, $value) = @_;
+				return unless defined $value && length "$value";
+				my $device = $setting_device;
+				my $row = &db_query(
+					"select rowid as row_id from settings where app=? and setting=? and device=? limit 1",
+					$app, $key, $device
+				)->hashes->[0];
+				if ($row) {
+					&db_update('settings', { value => $value, server_time => $now }, { rowid => $row->{'row_id'} });
+				}
+				else {
+					&db_insert('settings', {
+						app => $app, setting => $key, value => $value, device => $device,
+						timestamp => $now, server_time => $now, uuid => &subs::random_string_creator(20)
+					});
+				}
+			};
+			my $stock_in = 0;
+			foreach my $p ( @purchases ) {
+				my ($t, $item, $qty, $unit) = @{$p};
+				my $exists = &db_query(
+					"select 1 from warehouse where kind='stock' and app_uuid=? and item=? limit 1",
+					$t->{'uuid'}, $item
+				)->hashes->[0];
+				next if $exists;
+				my $place = &subs::warehouse_place_for($app, $item);
+				$place = $default_place unless defined $place && length $place;
+				next unless defined $place && length $place;
+				&subs::warehouse_movement({
+					item => $item, quantity => $qty, unit => $unit, place => $place,
+					timestamp => $t->{'timestamp'}, app_uuid => $t->{'uuid'}, type => 'stock',
+					reason => 'expense', source => $app, source_uuid => $t->{'uuid'},
+				});
+				$stock_in++;
+			}
+			my ($default_unit) = map { $_->[3] } @purchases;
+			my $known_unit = &subs::setting_grabber({ app => $app, setting => 'unit' });
+			$set_setting->('unit', $default_unit)
+				if $default_unit && (!defined $known_unit || $known_unit !~ /\S/);
+			if (@item_list) {
+				$set_setting->('stock_items', encode_json(\@item_list));
+				$set_setting->('stock_movement', 'consume');
+			}
+			my $known_place = &subs::setting_grabber({ app => $app, setting => 'stock_place' });
+			$set_setting->('stock_place', $default_place)
+				if $default_place && (!defined $known_place || $known_place !~ /\S/);
+			my $rate = &subs::usage_rate_for($app, $now);
+			if (($rate->{'source'} // '') eq 'auto' && ($rate->{'value'} || 0) > 0) {
+				$set_setting->('usage_rate', sprintf('%.4f', $rate->{'value'}) . ' ' . ($rate->{'unit'} || 'each'));
+				$rate = { %{$rate}, source => 'setting' };
+			}
+			my $value = $rate->{'value'} || 0;
+			my $unit = $rate->{'unit'} || 'each';
+			my ($consumed_n, $usage_n) = (0, 0);
+			if ($value > 0 && scalar @item_list) {
+				my $existing = &db_query(
+					"select distinct app_uuid from warehouse where kind in ('stock','usage') and app_uuid in (select uuid from appointments where app=? and type='stop')",
+					$app
+				)->hashes || [];
+				my %has_use = map { ($_->{'app_uuid'} // '') => 1 } @{$existing};
+				my $in = join ',', map { '?' } @item_list;
+				my $lot_rows = &db_query(
+					"select item, place, min(cast(timestamp as integer)) as first_ts from warehouse"
+					. " where kind='stock' and cast(quantity as real) > 0 and coalesce(type,'') != 'inventory'"
+					. " and coalesce(account,'') = '' and item in ($in) and unit = ?"
+					. " and place is not null and place != '' group by item, place"
+					. " order by first_ts asc, item asc, place asc",
+					@item_list, $unit
+				)->hashes || [];
+				my (%bal, @lot_order, %seen_lot);
+				foreach my $lr ( @{$lot_rows} ) {
+					my $key = $lr->{'item'} . "\0" . $lr->{'place'};
+					next if $seen_lot{$key}++;
+					my $have = &subs::warehouse_on_hand_at($lr->{'item'}, $unit, $lr->{'place'});
+					next unless $have > 0;
+					$bal{$key} = $have;
+					push @lot_order, $key;
+				}
+				my ($fallback_item, $fallback_place) = ($item_list[0], '');
+				if (@lot_order) {
+					my ($fi, $fp) = split /\0/, $lot_order[0], 2;
+					$fallback_place = $fp;
+				}
+				$fallback_place ||= &subs::warehouse_place_for($app, $fallback_item)
+					|| $default_place || &subs::current_place() || '';
+				my $stops = &db_query(
+					"select timestamp, stop_timestamp, duration, uuid from appointments where app=? and type='stop' order by cast(timestamp as integer)",
+					$app
+				)->hashes || [];
+				foreach my $s ( @{$stops} ) {
+					next if $has_use{$s->{'uuid'} // ''};
+					my $start = ($s->{'timestamp'} || 0) + 0;
+					my $stop = ($s->{'stop_timestamp'} || 0) + 0;
+					my $ms = ($stop > $start) ? ($stop - $start) : abs(&subs::numeric_formatter($s->{'duration'}) + 0);
+					next unless $ms > 0;
+					my $remaining = ($ms / 3600000) * $value;
+					next unless $remaining > 0;
+					foreach my $key ( @lot_order ) {
+						last if $remaining <= 0.000001;
+						my $have = $bal{$key} || 0;
+						next if $have <= 0.000001;
+						my ($item, $place) = split /\0/, $key, 2;
+						my $take = $have < $remaining ? $have : $remaining;
+						$bal{$key} = $have - $take;
+						$remaining -= $take;
+						&subs::warehouse_movement({
+							item => $item, quantity => $take * -1, unit => $unit, place => $place,
+							timestamp => $s->{'timestamp'}, app_uuid => $s->{'uuid'}, type => 'stock',
+							reason => 'consumed', source => $app, source_uuid => $s->{'uuid'},
+						});
+						$consumed_n++;
+					}
+					if ($remaining > 0.000001 && length $fallback_place && length $fallback_item) {
+						&subs::warehouse_usage({
+							item => $fallback_item, quantity => $remaining, unit => $unit, place => $fallback_place,
+							timestamp => $s->{'timestamp'}, app_uuid => $s->{'uuid'},
+							reason => 'consumed_unstocked', source => $app, source_uuid => $s->{'uuid'},
+						});
+						$usage_n++;
+					}
+				}
+			}
+			my $has_journal = &db_query("select 1 from sqlite_master where type='table' and name='journal'")->hashes->[0];
+			eval { &accounting_journal_rebuild() } if $has_journal;
+			&say_it('backfill vape_stock_usage_v1: ' . $stock_in . ' stock-in, rate '
+				. sprintf('%.3f', $value) . ' ' . $unit . '/h, ' . $consumed_n . ' shelf draw(s), '
+				. $usage_n . ' usage row(s)');
 			return 1;
 		},
 		'ai_house_dedupe_v1' => sub {

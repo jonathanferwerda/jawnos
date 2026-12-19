@@ -611,7 +611,7 @@ sub action_16761 {
 			app => $a->{'app'},
 			uuid => $a->{'uuid'}
 		});
-		&appointment_stock_movement($c, $a->{'app'}, 'stop', $a->{'quantity'}, $a->{'unit'}, $timestamp, $a->{'uuid'}) if ($a->{'type'} || '') eq 'start';
+		&appointment_stock_movement($c, $a->{'app'}, 'stop', $a->{'quantity'}, $a->{'unit'}, $timestamp, $a->{'uuid'}, $duration) if ($a->{'type'} || '') eq 'start';
 	}
 	# stopping every running start/record changes which theme owns the desktop
 	&subs::appointment_theme_push();

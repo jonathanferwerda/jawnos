@@ -18,10 +18,10 @@ my $help = help_source();
 # --- the form owns the sign: an expense is money out -----------------------
 like($js, qr/\.purchase_details \.amount, \.purchase_details \.tax, \.purchase_details \.aux, \.purchase_details \.total/,
 	'one handler watches the money fields');
-like($js, qr/if \(ad\.find\('\.movement'\)\.val\(\) != 'expense'\) \{ return; \}/,
-	'it acts only on an expense line');
-like($js, qr/if \(line\.attr\('refund'\) == 'on'\) \{ return; \}/,
-	'a refund is the exception and is left alone');
+like($js, qr/if \(movement == 'expense'\)/,
+	'it acts on an expense line');
+like($js, qr/if \(line\.attr\('refund'\) == 'on'\) \{ sign = '-'; \}/,
+	'a refund is the exception and takes the opposite sign');
 like($js, qr/if \(value > 0\) \{ input\.val\(numeral\(-value\)\.format\('0\.00'\)\); \}/,
 	'a positive figure typed into an expense is stored negative');
 like($js, qr/block\.attr\('refund', numeral\(block\.find\('\.total'\)\.val\(\)\)\.value\(\) > 0 \? 'on' : 'off'\);/,

@@ -159,24 +159,40 @@ sub warehouse_money_mirror($row) {
 # hand at that place; the rest is usage - the Coke that came from outside the
 # warehouse is counted, but does not make the shelf negative.
 sub appointment_stock_movement {
-	my ($c, $app, $type, $quantity, $unit, $timestamp, $uuid) = @_;
+	my ($c, $app, $type, $quantity, $unit, $timestamp, $uuid, $duration) = @_;
 	return unless defined $app && length $app;
 	return unless defined $type && $type =~ /^(?:record|stop)$/;
 	my $mode = &subs::setting_grabber({ app => $app, setting => 'stock_movement' }) || 'off';
 	return unless $mode eq 'consume' || $mode eq 'produce';
 	my $default_unit = &subs::setting_grabber({ app => $app, setting => 'unit' }) || 'each';
-	my ($qty, $qunit) = &subs::quantity_unit_split($quantity, $unit || $default_unit);
+	my $has_quantity = defined $quantity && "$quantity" =~ /[0-9]/
+		&& (&subs::numeric_formatter($quantity) + 0) != 0;
+	my ($qty, $qunit);
+	if ($has_quantity) {
+		($qty, $qunit) = &subs::quantity_unit_split($quantity, $unit || $default_unit);
+	}
+	elsif ($mode eq 'consume' && $type eq 'stop' && defined $duration && "$duration" =~ /[0-9]/) {
+		# A stop with no typed quantity uses the calibrated rate: duration times
+		# the app's usage rate is the amount the shelf gives up.
+		my $rate = &subs::usage_rate_for($app);
+		return unless $rate && ($rate->{'value'} || 0) > 0;
+		my $hours = abs(&subs::numeric_formatter($duration) + 0) / 3600000;
+		$qty = $hours * $rate->{'value'};
+		$qunit = $rate->{'unit'} || $default_unit;
+		$qunit = $default_unit unless $gb::measures->{$qunit};
+	}
+	else { return; }
+	$qty = abs($qty);
 	return unless $qty > 0;
 	return unless $gb::measures->{$qunit};   # an unknown word (hours, packs) is not stock
 	my $types = $gb::measures->{$qunit}->{'types'} || [];
 	return if grep { $_ eq 'currency' or $_ eq 'time' } @{$types};
-	my $item = &subs::setting_grabber({ app => $app, setting => 'stock_item' });
-	$item = $app unless defined $item && $item =~ /\S/;
-	$item = &subs::unformat_name($item);
-	my $place = &subs::warehouse_place_for($app, $item);
-	return unless $place;
 	my $stamp = $timestamp || &subs::rightNow();
 	if ($mode eq 'produce') {
+		my $items = &subs::warehouse_stock_items_for($app);
+		my $item = scalar @{$items} ? $items->[0] : &subs::unformat_name($app);
+		my $place = &subs::warehouse_place_for($app, $item);
+		return unless $place;
 		&subs::warehouse_movement({
 			item => $item, quantity => $qty, unit => $qunit, place => $place,
 			timestamp => $stamp, app_uuid => $uuid, type => 'stock',
@@ -184,23 +200,11 @@ sub appointment_stock_movement {
 		});
 		return;
 	}
-	my $on_hand = &subs::warehouse_on_hand_at($item, $qunit, $place);
-	my $take = $on_hand > 0 ? ($on_hand < $qty ? $on_hand : $qty) : 0;
-	if ($take > 0) {
-		&subs::warehouse_movement({
-			item => $item, quantity => $take * -1, unit => $qunit, place => $place,
-			timestamp => $stamp, app_uuid => $uuid, type => 'stock',
-			reason => 'consumed', source => $app, source_uuid => $uuid,
-		});
-	}
-	my $rest = $qty - $take;
-	if ($rest > 0) {
-		&subs::warehouse_usage({
-			item => $item, quantity => $rest, unit => $qunit, place => $place,
-			timestamp => $stamp, app_uuid => $uuid,
-			reason => 'consumed_unstocked', source => $app, source_uuid => $uuid,
-		});
-	}
+	&subs::warehouse_app_consume({
+		app => $app, quantity => $qty, unit => $qunit, timestamp => $stamp,
+		app_uuid => $uuid, source => $app, source_uuid => $uuid, reason => 'consumed',
+	});
+	return;
 }
 
 # An edit to a record documents the difference as a move: a return to the shelf or

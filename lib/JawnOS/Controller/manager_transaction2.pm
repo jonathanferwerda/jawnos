@@ -196,6 +196,69 @@ sub action_16986 {
 
 	my $returner = { uuid => $uuid, app => $app, timestamp => $timestamp, navigation => 'once' };
 
+	# Move stock per transaction line, using the signed quantity the transaction
+	# carries: a purchase is positive (goods in), a sale negative (goods out), and
+	# a refund follows its direction. A line names its own item and quantity; the
+	# top-level item and quantity are the fallback for older callers.
+	my $record_transaction_stock = sub {
+		my ($movement, $lines, $top_item, $top_qty, $top_unit, $reason) = @_;
+		my @stock_lines;
+		if (ref $lines eq 'HASH') {
+			foreach my $key ( sort keys %{$lines} ) {
+				next if $key eq 'totals' || $key eq 'crypto';
+				my $line = $lines->{$key};
+				next unless ref $line eq 'HASH';
+				my $item = &subs::unformat_name($line->{'item'} // '');
+				$item = &subs::unformat_name($top_item // '') unless length $item;
+				next unless length $item;
+				my $raw_q = (defined $line->{'quantity'} && $line->{'quantity'} =~ /[0-9]/)
+					? $line->{'quantity'} : $top_qty;
+				my $q = &subs::numeric_formatter($raw_q) + 0;
+				next if $q == 0;
+				push @stock_lines, {
+					item => $item,
+					quantity => $q,
+					unit => ($line->{'unit'} && length $line->{'unit'}) ? $line->{'unit'} : $top_unit,
+					model => $line->{'model'} // ($model->{'uuid'} // undef),
+				};
+			}
+		}
+		if (!@stock_lines && defined $top_item && length "$top_item") {
+			my $q = &subs::numeric_formatter($top_qty) + 0;
+			if ($q != 0) {
+				push @stock_lines, {
+					item => &subs::unformat_name($top_item),
+					quantity => $q,
+					unit => $top_unit,
+					model => $model->{'uuid'},
+				};
+			}
+		}
+		foreach my $sl ( @stock_lines ) {
+			my $i = $sl->{'item'};
+			my $place = &subs::warehouse_place_for($app, $i);
+			next unless $place;
+			foreach my $one ( grep { length } split /,/, $i ) {
+				&subs::warehouse_movement({
+					item => $one,
+					quantity => $sl->{'quantity'},
+					unit => $sl->{'unit'} || 'each',
+					place => $place,
+					model => $sl->{'model'},
+					account => $account,
+					project => $project,
+					warranty => $warranty,
+					timestamp => $timestamp,
+					app_uuid => $uuid,
+					type => 'stock',
+					reason => $reason,
+					source => $app,
+					source_uuid => $uuid
+				});
+			}
+		}
+	};
+
 	if ($movement eq 'income' || $movement eq 'expense') {
 	# The selected taxes are a snapshot of what this transaction charged, so a
 	# later catalog change never rewrites an old bill. The line keeps its old
@@ -247,6 +310,25 @@ sub action_16986 {
 			? (($movement eq 'expense' ? -1 : 1) * (abs($main_total) - abs($main_tax || 0)))
 			: undef);
 	my $child_type = $movement eq 'income' ? 'sale' : 'purchase';
+
+	# A purchase carries goods in (+ quantity) and a sale carries them out (-),
+	# the opposite of the money. Normalise the row and every line it holds.
+	$quantity = &subs::transaction_quantity_signed($movement, $quantity);
+	if (ref $transactions->{$movement} eq 'HASH') {
+		foreach my $key ( keys %{ $transactions->{$movement} } ) {
+			next if $key eq 'totals' || $key eq 'crypto';
+			my $line = $transactions->{$movement}->{$key};
+			next unless ref $line eq 'HASH';
+			if (defined $line->{'quantity'} && $line->{'quantity'} =~ /[0-9]/) {
+				$line->{'quantity'} = &subs::transaction_quantity_signed($movement, $line->{'quantity'});
+			}
+		}
+		my $totals = $transactions->{$movement}->{'totals'};
+		if (ref $totals eq 'HASH' && defined $totals->{'quantity'} && $totals->{'quantity'} =~ /[0-9]/) {
+			$totals->{'quantity'} = &subs::transaction_quantity_signed($movement, $totals->{'quantity'});
+		}
+		$jtransactions = encode_json $transactions;
+	}
 
 		my $write = {
 			timestamp => $timestamp,
@@ -466,34 +548,13 @@ sub action_16986 {
 	#		&subs::db_query('update models set inventory=? where uuid=?', $new_quantity, $model->{'uuid'});
 		}
 
-		# move stock for the item(s) on this transaction: a sale (income) takes
-		# stock out, a purchase (expense) puts it in. Only when we know the place.
-		if ($item) {
-			my $place = &subs::warehouse_place_for($app, $item);
-			if ($place) {
-				my $signed = ($movement eq 'income') ? -1 : 1;
-				my $q = &subs::numeric_formatter($quantity) + 0;
-				foreach my $i ( split ',', $item ) {
-					next unless $i;
-					&subs::warehouse_movement({
-						item => $i,
-						quantity => $q * $signed,
-						unit => $unit,
-						place => $place,
-						model => $model->{'uuid'},
-						account => $account,
-						project => $project,
-						warranty => $warranty,
-						timestamp => $timestamp,
-						app_uuid => $uuid,
-						type => 'stock',
-						reason => $movement,
-						source => $app,
-						source_uuid => $uuid
-					});
-				}
-			}
-		}
+		# move stock for the lines on this transaction: the quantity is already
+		# signed (purchase in, sale out), and each line moves its own item.
+		$record_transaction_stock->(
+			$movement,
+			(ref $transactions->{$movement} eq 'HASH' ? $transactions->{$movement} : {}),
+			$item, $quantity, $unit, $movement
+		);
 	}
 	elsif ($movement eq 'refund') {
 		# A refund points at the transaction it reverses. It keeps the positive
@@ -538,11 +599,19 @@ sub action_16986 {
 				next unless defined $line->{$f} && $line->{$f} ne '';
 				$line->{$f} = abs(&subs::numeric_formatter($line->{$f}));
 			}
+			if (defined $line->{'quantity'} && $line->{'quantity'} =~ /[0-9]/) {
+				$line->{'quantity'} = &subs::transaction_quantity_signed('refund', $line->{'quantity'}, $direction);
+			}
 		}
 		my $refund_totals = ref $refund_draft->{'totals'} eq 'HASH' ? $refund_draft->{'totals'} : {};
 		foreach my $f ( qw/amount tax aux total/ ) {
 			next unless defined $refund_totals->{$f} && $refund_totals->{$f} ne '';
 			$refund_totals->{$f} = abs(&subs::numeric_formatter($refund_totals->{$f}));
+		}
+		$quantity = (defined $quantity && $quantity =~ /[0-9]/) ? $quantity : ($original->{'quantity'} // '');
+		$quantity = &subs::transaction_quantity_signed('refund', $quantity, $direction);
+		if (defined $refund_totals->{'quantity'} && $refund_totals->{'quantity'} =~ /[0-9]/) {
+			$refund_totals->{'quantity'} = &subs::transaction_quantity_signed('refund', $refund_totals->{'quantity'}, $direction);
 		}
 		$jtransactions = encode_json $transactions;
 		# The selected taxes ride beside the line, copied onto the refund so a later
@@ -580,7 +649,7 @@ sub action_16986 {
 			warranty => $warranty,
 			item => $item || $original->{'item'},
 			vendor => $vendor || $original->{'vendor'},
-			quantity => $quantity || $original->{'quantity'},
+			quantity => $quantity,
 			movement => 'refund',
 			'state' => $state || $original->{'state'},
 			has_tax => $has_tax || $original->{'has_tax'},
@@ -594,6 +663,12 @@ sub action_16986 {
 			currency => $c->param('currency') || $original->{'currency'}
 		};
 		&appointment_writer($c,$write);
+		# Refunding an expense returns goods to the shop (quantity negative);
+		# refunding an income brings them back (quantity positive).
+		$record_transaction_stock->(
+			'refund', $refund_draft, ($item || $original->{'item'}),
+			$quantity, ($unit || $original->{'unit'}), 'refund'
+		);
 	}
 	elsif ($movement eq 'transfer') {
 		my $write1_uuid = &subs::random_string_creator(20);

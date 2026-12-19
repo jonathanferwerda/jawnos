@@ -167,28 +167,29 @@ $(document).on('click', '.purchase_config', function() {
 	}
 	var total = pd.find('.purchase_input[attribute="total"]');
 	var quantity = pd.find('.purchase_input[attribute="quantity"]');
+	var quantity_value = Math.abs(numeral(quantity.val()).value());
 	var new_total = total.val();
 	if (config == 'tax') {
 		if (new_enabled == 'on') {
 			if (pd.find('.purchase_config[config="totes"]').attr('enabled') == 'on') {
-				var new_total = numeral(total.val()).value() / numeral(quantity.val()).value();
+				var new_total = numeral(total.val()).value() / quantity_value;
 				total.trigger('change');
 			}
 			else {
 
-				var new_total = numeral(total.val()).value() * numeral(quantity.val()).value();
+				var new_total = numeral(total.val()).value() * quantity_value;
 				quantity.trigger('change');
 			}
 
 		}
 		else {
 			if (pd.find('.purchase_config[config="totes"]').attr('enabled') == 'on') {
-				var new_total = numeral(total.val()).value() / numeral(quantity.val()).value();
+				var new_total = numeral(total.val()).value() / quantity_value;
 				total.trigger('change');
 			}
 			else {
 
-				var new_total = numeral(total.val()).value() * numeral(quantity.val()).value();
+				var new_total = numeral(total.val()).value() * quantity_value;
 				quantity.trigger('change');
 			}
 			total.trigger('change');
@@ -197,12 +198,12 @@ $(document).on('click', '.purchase_config', function() {
 	if (config == 'totes') {
 		var subtotal = pd.find('.purchase_input[attribute="amount"]');
 		if (new_enabled == 'on') {
-			new_total = numeral(total.val()).value() / numeral(quantity.val()).value();
+			new_total = numeral(total.val()).value() / quantity_value;
 			total.val(new_total);
 			total.trigger('change');
 		}
 		else {
-			new_total = numeral(total.val()).value() * numeral(quantity.val()).value();
+			new_total = numeral(total.val()).value() * quantity_value;
 			total.val(new_total);
 			quantity.trigger('change');
 		}

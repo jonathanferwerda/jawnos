@@ -54,6 +54,7 @@
 						<th><%= $group->{'unit'} || &subs::ui('each') %></th>
 						<th><%= &subs::ui('In') %></th>
 						<th><%= &subs::ui('Out') %></th>
+						<th title="<%= &subs::ui('Out divided by the time the app ran in the period') %>"><%= &subs::ui('Rate') %></th>
 						<th title="<%= &subs::ui('Out carried to the end of the period') %>"><%= &subs::ui('Pace') %></th>
 					</tr>
 					<% foreach my $p ( @{ $group->{'rows'} || [] } ) { %>
@@ -61,6 +62,7 @@
 							<td><%= $p->{'label'} %></td>
 							<td><%= &subs::numeric_formatter($p->{'in'}) %></td>
 							<td><%= &subs::numeric_formatter($p->{'out'}) %></td>
+							<td data-reading="inv.rate.<%= $p->{'key'} %>"><% if (defined $p->{'rate'}) { %><%= $pace_number->($p->{'rate'}) %> <%= $group->{'unit'} || &subs::ui('each') %>/h<% } else { %>-<% } %></td>
 							<td><% if (defined $p->{'pace'}) { %><%= $pace_number->($p->{'pace'}) %><% } else { %>-<% } %></td>
 						</tr>
 					<% } %>
