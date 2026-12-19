@@ -80,7 +80,7 @@ my %DATA_CATALOG_SYNONYM = (
 # location fixes, mail and money; `public` is published catalogue content.
 my %DATA_CATALOG_PRIVATE_TABLE = map { $_ => 1 } qw(
 	ai_balance_reading cache continent credentials crypto_address
-	device_requests devices guide_turn guide_timing house_key_share_releases
+	device_requests devices face_profile guide_turn guide_timing house_key_share_releases voice_profile
 	house_key_share_requests house_key_shares mailbox neighbour_link
 	paired_devices people remote_machines routers security store_order
 	store_shift tickets websocket_messages websockets
@@ -99,7 +99,7 @@ my %DATA_CATALOG_SECRET_COLUMN = map { $_ => 1 } qw(
 	latitude longitude accuracy operator operator_door
 	ip mac remote_address local_address tailnet_ip
 	url href
-	data
+	data embedding
 );
 
 # Money as the domain stores it: decimal currency units, not cents. The

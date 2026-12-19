@@ -31,6 +31,10 @@
 			<% my $guide_weather_value = $desk->{'guide_weather'}; %>
 			<% my $guide_weather_on = $guide_weather_value ? 1 : 0; %>
 			var jawnos_guide_weather = <%= $guide_weather_on %>;
+			// The Guide pill's eye-tracking / facial-recognition switches (this
+			// screen's own rows): eye_tracking.js reads them to start the POC.
+			var jawnos_eye_tracking = <%= $desk->{'eye_tracking'} ? 1 : 0 %>;
+			var jawnos_face_tracking = <%= $desk->{'face_tracking'} ? 1 : 0 %>;
 			// LLMs the person has starred; every model picker draws a Favourites
 			// list first and toggles stars onto this house-wide setting.
 			var jawnos_model_favourites = <%== $desk->{'ai_model_favourites_json'} %>;

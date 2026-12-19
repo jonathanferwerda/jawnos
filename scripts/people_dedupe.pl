@@ -44,6 +44,7 @@ my @REFS = (
 	[ 'tickets',        'person_uuid' ],
 	[ 'paired_devices', 'person_uuid' ],
 	[ 'voice_profile',  'person_uuid' ],
+	[ 'face_profile',  'person_uuid' ],
 );
 
 sub refs_for {

@@ -1,0 +1,274 @@
+# tests-for: database/schema.sql lib/JawnOS/Domain/Migrations.pm lib/JawnOS/Domain/FacePrint.pm lib/JawnOS/Domain/Loader.pm lib/JawnOS/Domain/People.pm lib/JawnOS/Domain/Desk.pm lib/JawnOS/Controller/manager_health_app.pm lib/JawnOS/Controller/manager_intelligence.pm lib/JawnOS/Routes/manager_intelligence.pm templates/apps/intelligence/guide.html.ep templates/layouts/manager.html.ep public/js/manager/eye_tracking.js public/js/manager/face_tracking.js public/js/manager/intelligence.js lib/JawnOS/Manager/Core1_tables_hooks.pm perl/gb/01_state_and_defaults.pl perl/help/topics_apps.pl scripts/people_dedupe.pl
+# covers:    The Guide pill's eye-tracking proof of concept (mouse movement as
+#            the gaze point) and its facial-recognition gate: the Guide panel's
+#            two switches, the sealed face profile (enrol, list, match by
+#            distance, forget), the owner-only write boundary, the browser
+#            script that posts a descriptor and draws the tracked ring, and the
+#            machine settings/bootstrap wiring.
+
+use strict;
+use warnings;
+no warnings 'once';
+no warnings 'redefine';
+use utf8;
+
+use FindBin;
+use lib "$FindBin::Bin/lib", "t/lib", "$FindBin::Bin/../lib";
+use Test::More;
+use File::Slurp qw(read_file);
+use JSON::PP ();
+use Mojo::Template;
+use JawnOSTest;
+
+my $root = root();
+my $sandbox = sandbox();
+
+require "$root/lib/JawnOS/Domain/Loader.pm" unless defined &subs::preload;
+subs::preload($_) for qw(
+	db_query db_insert db_delete db_select setting_grabber setting_setter rightNow
+	random_string_creator secret_seal secret_open unformat_name
+	face_print_threshold face_print_list face_print_enroll face_print_delete face_print_match face_print_distance
+);
+require "$root/lib/JawnOS/Controller/manager_health_app.pm";
+require "$root/lib/JawnOS/Controller/manager_intelligence.pm";
+
+# ---------------------------------------------------------------- the source
+my $schema = read_file("$root/database/schema.sql");
+my $migrations = read_file("$root/lib/JawnOS/Domain/Migrations.pm");
+my $face_pm = read_file("$root/lib/JawnOS/Domain/FacePrint.pm");
+my $loader = read_file("$root/lib/JawnOS/Domain/Loader.pm");
+my $people_pm = read_file("$root/lib/JawnOS/Domain/People.pm");
+my $dedupe = read_file("$root/scripts/people_dedupe.pl");
+my $controller = read_file("$root/lib/JawnOS/Controller/manager_intelligence.pm");
+my $routes = read_file("$root/lib/JawnOS/Routes/manager_intelligence.pm");
+my $health_ctl = read_file("$root/lib/JawnOS/Controller/manager_health_app.pm");
+my $desk = read_file("$root/lib/JawnOS/Domain/Desk.pm");
+my $template = read_file("$root/templates/apps/intelligence/guide.html.ep");
+my $layout = read_file("$root/templates/layouts/manager.html.ep");
+my $eye_js = read_file("$root/public/js/manager/eye_tracking.js");
+my $face_js = read_file("$root/public/js/manager/face_tracking.js");
+my $intel_js = read_file("$root/public/js/manager/intelligence.js");
+my $core = read_file("$root/lib/JawnOS/Manager/Core1_tables_hooks.pm");
+my $gb = read_file("$root/perl/gb/01_state_and_defaults.pl");
+my $help = read_file("$root/perl/help/topics_apps.pl");
+
+like($schema, qr/create table if not exists face_profile \(/i, 'schema.sql carries the face profile table');
+for my $column (qw(uuid person_uuid embedding dim model source created timestamp server_time ost)) {
+	like($schema, qr/\b\Q$column\E\b/i, "the face profile table has $column");
+}
+like($schema, qr/create index if not exists idx1_face_profile on face_profile \(person_uuid\)/i, 'the profile is indexed by person');
+like($migrations, qr/create table if not exists face_profile \(/i, 'the migration creates the face profile table');
+like($migrations, qr/create index if not exists idx1_face_profile on face_profile \(person_uuid\)/i, 'the migration indexes person');
+
+for my $sub (qw(face_print_enroll face_print_list face_print_delete face_print_match face_print_distance face_print_threshold)) {
+	like($loader, qr/\b\Q$sub\E\b/, "$sub is registered in the domain loader");
+	like($face_pm, qr/^sub \Q$sub\E\b/m, "$sub is defined in FacePrint.pm");
+}
+like($people_pm, qr/\[\s*'face_profile',\s*'person_uuid'\s*\]/, 'people merge moves face profiles');
+like($dedupe, qr/\[\s*'face_profile',\s*'person_uuid'\s*\]/, 'people dedupe knows face profiles');
+
+like($routes, qr/\[92408,\s*'post',\s*'\/manager\/intelligence\/face',\s*'action_92408'\]/, 'the face route is registered');
+like($controller, qr/^sub action_92408\b/m, 'action_92408 is defined');
+like($controller, qr/Only the owner may change a face profile/, 'the face write checks the principal');
+like($controller, qr/if \(\$op eq 'enroll' \|\| \$op eq 'forget'\)/, 'enrol and forget are owner-only');
+like($controller, qr/if \(\$op eq 'eye_tracking' \|\| \$op eq 'face_tracking'\)/, 'the guide route switches both controls');
+like($controller, qr/only_person_uuid\s*=>\s*\$owner->\{'uuid'\}/, 'verify compares against the owner only');
+like($health_ctl, qr/^sub _health_face_profiles\b/m, 'the profiles view helper is defined');
+like($health_ctl, qr/^sub _health_eye_tracking_on\b/m, 'the eye-tracking reader is defined');
+like($health_ctl, qr/^sub _health_face_tracking_on\b/m, 'the facial-recognition reader is defined');
+like($desk, qr/eye_tracking/, 'the desk bootstrap carries the eye-tracking switch');
+like($desk, qr/face_tracking/, 'the desk bootstrap carries the facial-recognition switch');
+like($gb, qr/\[\s*'health',\s*'eye_tracking'\s*\]/, 'eye_tracking is a machine setting');
+like($gb, qr/\[\s*'health',\s*'face_tracking'\s*\]/, 'face_tracking is a machine setting');
+
+like($template, qr/id="health_eye_tracking"/, 'the Guide panel draws the Eye tracking switch');
+like($template, qr/id="health_face_tracking"/, 'the Guide panel draws the Facial recognition switch');
+like($template, qr/id="health_face_enroll"/, 'the Guide panel draws Capture and enrol');
+like($template, qr/id="health_face_stop"/, 'the Guide panel draws Stop');
+like($template, qr/id="health_face_profiles"/, 'the Guide panel draws the face profile list');
+like($template, qr/id="health_eye_status"/, 'the Guide panel draws the tracking status line');
+like($template, qr/Capture and enrol/, 'the button says what it will do');
+like($template, qr/never unlocks anything else/, 'the note says a face profile is not a password');
+like($layout, qr/var jawnos_eye_tracking = <%= \$desk->\{'eye_tracking'\}/, 'the page carries the eye-tracking switch');
+like($layout, qr/var jawnos_face_tracking = <%= \$desk->\{'face_tracking'\}/, 'the page carries the facial-recognition switch');
+
+like($core, qr{/js/manager/eye_tracking\.js}, 'eye_tracking.js is in the manager bundle');
+like($core, qr{/js/manager/face_tracking\.js}, 'face_tracking.js is in the manager bundle');
+like($intel_js, qr/jawnosEyeTrackingGuideReady/, 'the Guide section wakes the tracking script');
+like($eye_js, qr{/manager/intelligence/guide}, 'the switches post to the guide route');
+like($eye_js, qr/op: op, value: value/, 'with the op and value the route reads');
+like($eye_js, qr/addEventListener\('pointermove'/, 'pointer movement is the mouse-as-gaze source');
+like($eye_js, qr/jawnos:gaze/, 'the tracked point is dispatched as jawnos:gaze');
+like($eye_js, qr/jawnos_gaze_ring/, 'the POC draws the tracked ring');
+like($eye_js, qr/jawnos_gaze_badge/, 'and the lock-state badge');
+like($face_js, qr{/manager/intelligence/face}, 'the face script posts to the face route');
+like($face_js, qr{/js/vendor/face-api/face-api\.min\.js}, 'it loads the vendored face reader');
+like($face_js, qr/withFaceDescriptor/, 'and measures a face descriptor');
+like($face_js, qr/op: 'verify'/, 'the gate posts the verify op');
+like($face_js, qr/op: 'enroll'/, 'enrol posts the enroll op');
+like($help, qr/eye_tracking\.js/, 'the help topic names the eye-tracking script');
+like($help, qr/face_tracking\.js/, 'the help topic names the face script');
+like($help, qr/Eye tracking/, 'the topic explains the eye-tracking switch');
+like($help, qr/Facial recognition/, 'the topic explains the facial-recognition switch');
+like($help, qr/never unlocks the house/, 'and keeps the profile honest about what it is not');
+
+# ------------------------------------------------------- a face measurement
+my $owner = { uuid => 'p-face-owner', name => 'Face Owner Test', app => 'face_owner_test', privilege => 'resident' };
+my $other = { uuid => 'p-face-other', name => 'Face Other Test', app => 'face_other_test', privilege => 'resident' };
+for my $p ($owner, $other) {
+	&subs::db_insert('people', {
+		%{$p}, status => 'active', created => &subs::rightNow(), ost => &subs::rightNow(),
+	});
+}
+
+my @base = map { sin($_ * 0.37) } (1 .. 32);
+my @near = map { $_ + 0.0005 } @base;
+my @far  = map { $_ + 1.0 } @base;
+
+is(&subs::face_print_distance(\@base, \@base), 0, 'a vector has distance zero from itself');
+cmp_ok(&subs::face_print_distance(\@base, \@far), '>', 0.55, 'a different face is far away');
+ok(!&subs::face_print_enroll({ embedding => [], person_uuid => $owner->{uuid} })->{'ok'}, 'an empty vector is refused');
+ok(!&subs::face_print_enroll({ embedding => [ 'x' ], person_uuid => $owner->{uuid} })->{'ok'}, 'a non-number is refused');
+ok(!&subs::face_print_enroll({ embedding => [ 0.1, 0.2 ], person_uuid => $owner->{uuid} })->{'ok'}, 'a short vector is refused');
+ok(!&subs::face_print_match([ 1, 2 ])->{'ok'}, 'a short match vector is refused');
+
+my $enrolled = &subs::face_print_enroll({
+	embedding => \@base, person_uuid => $owner->{uuid}, model => 'face-api-128', source => 'intelligence',
+});
+ok($enrolled->{'ok'}, 'the owner face enrols');
+is($enrolled->{'name'}, 'Face Owner Test', 'the reply names the owner');
+is($enrolled->{'dim'}, scalar(@base), 'the dimension is kept');
+my $profiles = &subs::face_print_list();
+is(scalar @{$profiles}, 1, 'the profile is listed');
+is($profiles->[0]->{'person_uuid'}, $owner->{uuid}, 'and belongs to the owner');
+ok(!exists $profiles->[0]->{'embedding'}, 'the list never carries the vector');
+
+my $same = &subs::face_print_match(\@near, { only_person_uuid => $owner->{uuid} });
+ok($same->{'ok'} && $same->{'verified'}, 'the owner matches their own face');
+is($same->{'name'}, 'Face Owner Test', 'and is named on a match');
+cmp_ok($same->{'distance'}, '<=', $same->{'threshold'}, 'at or under the threshold');
+my $stranger = &subs::face_print_match(\@far, { only_person_uuid => $owner->{uuid} });
+ok($stranger->{'ok'} && !$stranger->{'verified'}, 'a different face does not match');
+ok(!defined $stranger->{'name'}, 'an unverified match names nobody');
+
+# Another person's enrolled face never opens the owner's gate.
+my $other_enrolled = &subs::face_print_enroll({ embedding => \@far, person_uuid => $other->{uuid} });
+ok($other_enrolled->{'ok'}, 'another person can have a profile');
+my $wrong_person = &subs::face_print_match(\@far, { only_person_uuid => $owner->{uuid} });
+ok(!$wrong_person->{'verified'}, 'another person\'s face does not verify the owner');
+my $any_person = &subs::face_print_match(\@far);
+ok($any_person->{'verified'}, 'without the owner filter the far face matches its own profile');
+is($any_person->{'name'}, 'Face Other Test', 'and names that person');
+
+# ------------------------------------------------------------- the route
+package FaceController;
+sub new {
+	my ($class, %params) = @_;
+	return bless { params => { %params }, json => undef }, $class;
+}
+sub param { return $_[0]->{'params'}{ $_[1] } }
+sub render {
+	my ($self, %arg) = @_;
+	$self->{'json'} = $arg{'json'} if exists $arg{'json'};
+	return $self;
+}
+sub rendered_json { return $_[0]->{'json'} }
+package main;
+
+my ($route_owner, $route_actor) = ('face_owner_test', 'face_owner_test');
+sub run_guide {
+	my (%params) = @_;
+	my $c = FaceController->new(%params);
+	Manager::action_92407($c);
+	return $c->rendered_json();
+}
+sub run_face {
+	my (%params) = @_;
+	my $c = FaceController->new(%params);
+	Manager::action_92408($c);
+	return $c->rendered_json();
+}
+
+{
+	local *subs::voice_funnel_self_app = sub { return $route_owner };
+	local *subs::person_for_device = sub { return { app => $route_actor } };
+	local *subs::self_person_for_session = sub { return $_[0] };
+	local *subs::ui = sub { return $_[0] // '' };
+	local *subs::formatted_time = sub { return 'when' };
+
+	my @settings;
+	local *subs::setting_setter = sub {
+		my ($opts) = @_;
+		push @settings, { %{$opts} };
+		return 1;
+	};
+
+	my $eye = run_guide(op => 'eye_tracking', value => 'on');
+	ok($eye->{'ok'}, 'the Eye tracking switch saves');
+	is($eye->{'value'}, 'on', 'and answers on');
+	my $face = run_guide(op => 'face_tracking', value => 'off');
+	ok($face->{'ok'}, 'the Facial recognition switch saves');
+	is($face->{'value'}, 'off', 'and answers off');
+	is_deeply([ map { [ $_->{'app'}, $_->{'setting'}, $_->{'value'} ] } @settings ],
+		[ [ 'health', 'eye_tracking', 'on' ], [ 'health', 'face_tracking', 'off' ] ],
+		'the rows the readers ask for are the rows written');
+	is_deeply([ map { scalar keys %{$_} } @settings ], [ 3, 3 ], 'no device key means the machine row');
+
+	# Clear the two profile rows enrolled above, then use the route end to end.
+	for my $row ( @{ &subs::face_print_list() } ) {
+		&subs::face_print_delete({ uuid => $row->{'uuid'} });
+	}
+	my $posted = run_face(op => 'enroll', embedding => JSON::PP::encode_json(\@base));
+	ok($posted->{'ok'}, 'the route enrols the owner face');
+	is($posted->{'name'}, 'Face Owner Test', 'for the house owner');
+	is(scalar @{ $posted->{'profiles'} || [] }, 1, 'and returns the profile list');
+
+	my $verified = run_face(op => 'verify', embedding => JSON::PP::encode_json(\@near));
+	ok($verified->{'ok'} && $verified->{'verified'}, 'the verify op unlocks the owner');
+	my $denied = run_face(op => 'verify', embedding => JSON::PP::encode_json(\@far));
+	ok($denied->{'ok'} && !$denied->{'verified'}, 'a stranger stays locked');
+	ok(!defined $denied->{'name'}, 'and is not named');
+
+	my $bad = run_face(op => 'verify', embedding => 'not json');
+	ok(!$bad->{'ok'}, 'a malformed measurement is refused');
+
+	$route_actor = 'face_other_test';
+	my $refused = run_face(op => 'enroll', embedding => JSON::PP::encode_json(\@base));
+	ok(!$refused->{'ok'}, 'another person cannot enrol a face');
+	like($refused->{'error'}, qr/Only the owner/, 'the principal is the door');
+	my $refused_forget = run_face(op => 'forget', uuid => 'abc');
+	ok(!$refused_forget->{'ok'}, 'another person cannot forget a profile');
+	$route_actor = 'face_owner_test';
+
+	my $shape = run_face(op => 'forget', uuid => '..%2fetc');
+	ok(!$shape->{'ok'}, 'a bad profile uuid is refused');
+	my $profile = ($posted->{'profiles'} || [])->[0] || {};
+	my $forgotten = run_face(op => 'forget', uuid => $profile->{'uuid'});
+	ok($forgotten->{'ok'}, 'Forget removes the profile');
+	is(scalar @{ $forgotten->{'profiles'} || [] }, 0, 'and the list comes back empty');
+	my $after = run_face(op => 'verify', embedding => JSON::PP::encode_json(\@near));
+	ok($after->{'ok'} && !$after->{'verified'}, 'with no profile the owner is locked');
+}
+
+# ------------------------------------------- the Guide template renders
+my $guide_src = read_file("$root/templates/apps/intelligence/guide.html.ep");
+my $guide_html = eval {
+	Mojo::Template->new(vars => 1, auto_escape => 1,
+		prepend => "sub include { return '' }\nsub subs::icon_for { return defined \$_[0] ? \$_[0] : '' }\nsub subs::ui { return defined \$_[0] ? \$_[0] : '' }\n")
+		->render($guide_src, { intel => {
+			persona => { name => 'Jawn' },
+			guide_monitor => { turns => 0, surfaces => [] },
+			eye_tracking => 1,
+			face_tracking => 1,
+			face_profiles => [ { uuid => 'fp1', name => 'Face Owner Test', when => 'today' } ],
+			subjects => [], voice_profiles => [], persona_grants => [], persona_versions => [],
+		} });
+};
+is($@, '', 'the Guide template renders without dying') or diag($@);
+like($guide_html // '', qr/id="health_eye_tracking"[^>]*checked/, 'the eye-tracking switch starts checked');
+like($guide_html // '', qr/id="health_face_tracking"[^>]*checked/, 'the facial-recognition switch starts checked');
+like($guide_html // '', qr/id="health_face_enroll"/, 'the enrol button is drawn');
+like($guide_html // '', qr/class="health_remove health_face_forget" data-uuid="fp1"/, 'an enrolled face is listed with Forget');
+like($guide_html // '', qr/health_face_profiles/, 'the profile list is drawn');
+
+done_testing();

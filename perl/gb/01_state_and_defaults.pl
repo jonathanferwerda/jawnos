@@ -253,6 +253,8 @@ our @machine_setting_pairs = (
 	[ 'health', 'thejawn_companion_size' ],
 	[ 'health', 'thejawn_companion_status' ],
 	[ 'health', 'thejawn_companion_surface' ],
+	[ 'health', 'eye_tracking' ],
+	[ 'health', 'face_tracking' ],
 );
 
 our @misc_settings = qw/homepage homepage_content manager start_menu gate configure store store_header soundroom_sidebar_container mail_sidebar_container ide_sidebar_container pseudonym pseudonym_home box_office notifications console keyboard calculator walkboy delorean controller remote_control /;

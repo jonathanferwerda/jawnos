@@ -65,6 +65,7 @@ my @no_behaviour = (
 	qr{^public/js/(?:jquery-ui|jquery\.ui\.touch-punch|moment|numeral)},
 	qr{^public/js/dos/},
 	qr{^public/js/office/vendor/},
+	qr{^public/js/vendor/},
 	qr{^scripts/gallery/},
 	qr{\.(?:sh|py|mjs|json)$},
 	# Mirrors of the @NOT_TESTED asset/generated classes in

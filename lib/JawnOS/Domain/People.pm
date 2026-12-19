@@ -1058,6 +1058,7 @@ sub people_person_merge {
 		[ 'tickets',        'person_uuid' ],
 		[ 'paired_devices', 'person_uuid' ],
 		[ 'voice_profile',  'person_uuid' ],
+		[ 'face_profile',  'person_uuid' ],
 	);
 	my %moved;
 	foreach my $ref ( @refs ) {

@@ -1589,6 +1589,21 @@ FROM scored},
 			ost VARCHAR(25)
 		)',
 		'create index if not exists idx1_voice_profile on voice_profile (person_uuid)',
+		# The Guide's eye-tracking gate: one sealed face descriptor per person,
+		# measured in the browser and compared by distance; no picture is kept.
+		'create table if not exists face_profile (
+			uuid VARCHAR(255) unique,
+			person_uuid VARCHAR(255),
+			embedding LONGTEXT,
+			dim INTEGER,
+			model VARCHAR(255),
+			source VARCHAR(25),
+			created VARCHAR(25),
+			timestamp VARCHAR(25),
+			server_time VARCHAR(255),
+			ost VARCHAR(25)
+		)',
+		'create index if not exists idx1_face_profile on face_profile (person_uuid)',
 		# Peer sync merges each row by its uuid (Manager/Part17 merge_table_rows).
 		# A synced table with no uuid index turns that lookup into a full scan per
 		# row: merging 20k warehouse rows read ~150GB and burned a phone/laptop

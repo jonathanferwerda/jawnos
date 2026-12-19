@@ -112,6 +112,15 @@ sub desk_bootstrap_stable {
 	} unless defined $guide_weather && !ref $guide_weather && length $guide_weather;
 	$b{'guide_weather'} = (defined $guide_weather && !ref $guide_weather && $guide_weather eq 'on') ? 1 : 0;
 
+	# The Guide pill's eye-tracking and facial-recognition switches: the
+	# screen's own (machine) row first, then a house-wide fallback.
+	for my $eye_setting (qw(eye_tracking face_tracking)) {
+		my $value = eval { &subs::setting_grabber({ app => 'health', setting => $eye_setting }) };
+		$value = eval { &subs::setting_grabber({ app => 'health', setting => $eye_setting, device => 'all' }) }
+			unless defined $value && !ref $value && length $value;
+		$b{$eye_setting} = (defined $value && !ref $value && $value eq 'on') ? 1 : 0;
+	}
+
 	$b{'ai_model_favourites_json'} = encode_json(eval { &subs::ai_model_favourites() } || []);
 
 	my $revision = &subs::code_revision();

@@ -56,6 +56,9 @@ sub _intelligence_guide_data {
 		voice_why            => $voice_state->{'why'},
 		voice_look           => $voice_state->{'look'},
 		voice_profiles       => $voice_state->{'profiles'},
+		eye_tracking         => _health_eye_tracking_on(),
+		face_tracking        => _health_face_tracking_on(),
+		face_profiles        => _health_face_profiles(),
 		subjects             => _health_subjects(),
 		guide_character      => $character,
 		guide_character_style => $style,
@@ -599,7 +602,98 @@ sub action_92407 {
 		$c->render(json => _health_guide_character_reply($c, $value, $minutes));
 		return;
 	}
+	if ($op eq 'eye_tracking' || $op eq 'face_tracking') {
+		my $value = ($c->param('value') || '') eq 'on' ? 'on' : 'off';
+		&subs::setting_setter({ app => 'health', setting => $op, value => $value });
+		$c->render(json => { ok => 1, setting => $op, value => $value });
+		return;
+	}
 	$c->render(json => { ok => 0, error => 'bad op' });
+}
+
+# The house's owner person row for a face profile: the principal resolved to
+# its people row and canonicalised through self_person_for_session (the same
+# identity the voice profile enrols against).
+sub _health_face_owner_row {
+	my $principal = _health_persona_principal();
+	my $app = length $principal ? _health_person_app($principal) : '';
+	my $row = length $app
+		? eval { (&subs::db_select('people', undef, { app => $app, status => 'active' }))->hash }
+		: undef;
+	$row = eval { &subs::self_person_for_session($row) } if ref $row eq 'HASH';
+	return ref $row eq 'HASH' ? $row : undef;
+}
+
+# POST /manager/intelligence/face
+# The Guide pill's face profile and the eye-tracking gate's check. A profile is
+# the owner's own measurement: only the owner may enrol or forget one. Verify
+# takes a browser descriptor and answers whether it matches the owner's profile
+# closely enough to unlock the tracked pointer (a distance, never a picture).
+sub action_92408 {
+	my $c = shift;
+	my $principal = _health_persona_principal();
+	my $actor = _health_persona_who($c);
+	my $op = $c->param('op') || '';
+	my $raw = $c->param('embedding') // '';
+	$raw = '' if ref $raw;
+
+	if ($op eq 'enroll' || $op eq 'forget') {
+		unless (length $principal && $actor eq $principal) {
+			$c->render(json => { ok => 0, error => &subs::ui('Only the owner may change a face profile.') });
+			return;
+		}
+	}
+
+	if ($op eq 'forget') {
+		my $uuid = $c->param('uuid') || '';
+		unless ($uuid =~ /^[A-Za-z0-9_-]{1,80}$/) {
+			$c->render(json => { ok => 0, error => 'no such face profile' });
+			return;
+		}
+		my $gone = eval { &subs::face_print_delete({ uuid => $uuid }) };
+		$gone = { ok => 0, error => 'the profile could not be removed' } unless ref $gone eq 'HASH';
+		$c->render(json => { %{$gone}, profiles => _health_face_profiles() });
+		return;
+	}
+
+	if ($op ne 'enroll' && $op ne 'verify') {
+		$c->render(json => { ok => 0, error => 'bad op' });
+		return;
+	}
+
+	unless (length $raw && length $raw <= 20000) {
+		$c->render(json => { ok => 0, error => 'no face measurement' });
+		return;
+	}
+	my $embedding = eval { decode_json($raw) };
+	unless (ref $embedding eq 'ARRAY' && scalar @{$embedding} >= 16 && scalar @{$embedding} <= 1024) {
+		$c->render(json => { ok => 0, error => 'no face measurement' });
+		return;
+	}
+
+	my $owner = _health_face_owner_row();
+	unless (ref $owner eq 'HASH' && length($owner->{'uuid'} // '')) {
+		$c->render(json => { ok => 0, error => 'the house has no owner person to match' });
+		return;
+	}
+
+	if ($op eq 'enroll') {
+		my $saved = eval {
+			&subs::face_print_enroll({
+				embedding   => $embedding,
+				person_uuid => $owner->{'uuid'},
+				model       => 'face-api-128',
+				source      => 'intelligence',
+			});
+		};
+		$saved = { ok => 0, error => 'the face profile could not be saved' } unless ref $saved eq 'HASH';
+		$c->render(json => { %{$saved}, profiles => _health_face_profiles() });
+		return;
+	}
+
+	my $match = eval { &subs::face_print_match($embedding, { only_person_uuid => $owner->{'uuid'} }) };
+	$match = { ok => 0, error => 'the face could not be compared' } unless ref $match eq 'HASH';
+	$c->render(json => { %{$match}, owner => ($owner->{'name'} // ''), profiles => scalar @{ _health_face_profiles() } });
 }
 
 1;

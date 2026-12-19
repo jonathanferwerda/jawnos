@@ -156,6 +156,24 @@ sub _health_thejawn_companion_on {
 	return (defined $value && !ref $value && $value eq 'on') ? 1 : 0;
 }
 
+# The Guide pill's eye-tracking POC switch: the screen's own (machine) row
+# first, then a house-wide fallback, like the desktop companion.
+sub _health_eye_tracking_on {
+	my $value = eval { &subs::setting_grabber({ app => 'health', setting => 'eye_tracking' }) };
+	$value = eval { &subs::setting_grabber({ app => 'health', setting => 'eye_tracking', device => 'all' }) }
+		unless defined $value && !ref $value && length $value;
+	return (defined $value && !ref $value && $value eq 'on') ? 1 : 0;
+}
+
+# The facial-recognition gate: only a face matching the owner's enrolled profile
+# may control the tracked pointer. Per machine, house fallback.
+sub _health_face_tracking_on {
+	my $value = eval { &subs::setting_grabber({ app => 'health', setting => 'face_tracking' }) };
+	$value = eval { &subs::setting_grabber({ app => 'health', setting => 'face_tracking', device => 'all' }) }
+		unless defined $value && !ref $value && length $value;
+	return (defined $value && !ref $value && $value eq 'on') ? 1 : 0;
+}
+
 # How big the desktop companion is drawn: a closed set of sizes, medium the
 # default every older screen already has. Per machine like the switch itself;
 # a house-wide row is the fallback for a machine that has not chosen yet.
@@ -331,6 +349,22 @@ sub _health_voice_ready {
 # rebuilds the same row after an enrol or a forget.
 sub _health_voice_profiles {
 	my $list = eval { &subs::voice_print_list() } || [];
+	my @out;
+	for my $row ( @{$list} ) {
+		next unless ref $row eq 'HASH';
+		my $when = '';
+		if (($row->{'created'} || '') =~ /^\d{10,16}$/) {
+			$when = eval { &subs::formatted_time($row->{'created'}) } || '';
+		}
+		push @out, { %{$row}, when => $when };
+	}
+	return \@out;
+}
+
+# Enrolled face profiles as the Guide pill draws them: the list without vectors,
+# plus the day in words for the row, mirroring the voice profile view.
+sub _health_face_profiles {
+	my $list = eval { &subs::face_print_list() } || [];
 	my @out;
 	for my $row ( @{$list} ) {
 		next unless ref $row eq 'HASH';

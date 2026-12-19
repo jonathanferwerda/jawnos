@@ -400,6 +400,8 @@ my @NOT_TESTED = (
 my @NOT_TESTED_LATE = (
 	qr{^public/cursors/sets/},
 	qr{^public/js/(?:jquery-ui|jquery\.ui\.touch-punch|moment|numeral)},
+	# Vendored face-reader library and its small nets; see docs/THIRD-PARTY.md.
+	qr{^public/js/vendor/},
 	qr{^public/images/(?:cards|characters|decipherable|make believe|rooms|studio|jbuttons|jonathans|palette|marker|icons)/},
 	qr{^public/css/images/},
 	qr{^public/icons/(?:lymeboard|original|pos)/},

@@ -123,6 +123,7 @@ function intelligenceSectionReady(name) {
 	}
 	else if (name === 'guide') {
 		if (typeof personaEditorInit === 'function') { personaEditorInit(); }
+		if (typeof window.jawnosEyeTrackingGuideReady === 'function') { window.jawnosEyeTrackingGuideReady(); }
 		if (typeof healthGuideStageEnvironment === 'function') {
 			healthGuideStageEnvironment($('#intelligence_guide'));
 		}

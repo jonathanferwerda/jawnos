@@ -4,6 +4,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 (`v<version> - ...`) mark the points where `VERSION` was bumped.
 
 ## 2026-12-19
+- v0.1.6636 - eye tracking: mouse-as-gaze POC gated by the owner face profile
 - v0.1.6635 - guide: scroll amounts, link/click targets, wake-word stop and start
 - v0.1.6633 - sync: retry a peer route on the signed rail after a certificate failure; keep row ports base
 - v0.1.6632 - guide: maximize X11 windows and scroll the screen by deterministic intent

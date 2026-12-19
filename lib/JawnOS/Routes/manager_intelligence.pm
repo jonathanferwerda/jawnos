@@ -19,6 +19,7 @@ sub routes {
 		[92405, 'post', '/manager/intelligence/persona/revert', 'action_92405'],
 		[92406, 'post', '/manager/intelligence/voice', 'action_92406'],
 		[92407, 'post', '/manager/intelligence/guide', 'action_92407'],
+		[92408, 'post', '/manager/intelligence/face', 'action_92408'],
 	);
 }
 

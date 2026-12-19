@@ -38,7 +38,7 @@ Counts only: `perl scripts/agent_help.pl <app>` names every file, route, table, 
 - ide (topic ide): 10 file(s), 10 route(s)
 - ide_agent (topic ide_agent): 8 file(s)
 - information (no topic): 1 file(s), 3 route(s)
-- intelligence (topic intelligence): 22 file(s), 13 route(s)
+- intelligence (topic intelligence): 24 file(s), 14 route(s)
 - internet (topic internet): 4 file(s), 4 route(s)
 - inventory (topic inventory): 3 file(s), 5 route(s)
 - mailbox (topic mailbox): 4 file(s), 1 route(s)
@@ -83,7 +83,7 @@ Counts only: `perl scripts/agent_help.pl <app>` names every file, route, table, 
 
 ## tables
 
-71 tables (database/schema.sql). Columns are inline; `perl scripts/agent_help.pl --schema <table>` adds the apps that use one.
+72 tables (database/schema.sql). Columns are inline; `perl scripts/agent_help.pl --schema <table>` adds the apps that use one.
 - agent_conversation (11): uuid, kind, name, title, preview, host, turns, created_at, updated_at, server_time, ost
 - agent_run (17): uuid, id, kind, name, host, state, task, model, started, updated, finished, final, error, version, state_json, server_time, ost
 - agent_step (10): uuid, run_id, seq, action_json, observation, reasoning, subagent_json, created_at, server_time, ost
@@ -104,6 +104,7 @@ Counts only: `perl scripts/agent_help.pl <app>` names every file, route, table, 
 - device_requests (11): uuid, name, pubkey, agent, code, status, device_uuid, remote_address, timestamp, server_time, ost
 - devices (17): protocol, timestamp, hostname, port, uname, address, mac, name, ws, server_time, president, manager_password, uuid, domain, room, ost, chip_ids
 - evaluation_history (15): uuid, app, kind, timestamp, server_time, ost, device, model, depth, run, tokens_in, tokens_out, body, body_hash, schema_version
+- face_profile (10): uuid, person_uuid, embedding, dim, model, source, created, timestamp, server_time, ost
 - guide_timing (13): uuid, timestamp, ost, server_time, device, source, route, conversation, turn, model, total_ms, stages, note
 - guide_turn (29): uuid, timestamp, ost, server_time, device, person, conversation, surface, topic, window_app, question, answer, action, action_args, action_ok, action_app, action_result_uuid, verdict, verdict_at, outcome, outcome_at, verify_miss, model, fallback, latency_ms, path, cache_hit, rescue, error
 - house_key_share_releases (9): uuid, request_uuid, set_id, share_index, holder_device, wrapped, created, server_time, ost
@@ -158,9 +159,9 @@ Counts only: `perl scripts/agent_help.pl <app>` names every file, route, table, 
 
 ## routes
 
-1453 routes in 96 modules.
-By controller: Root_misc (3), apps_misc (3), box_office_misc (2), crest_misc (1), download_program_misc (1), embedded_misc (1), file_open_misc (1), gate_misc (1), i18n_misc (1), js_misc (3), mail_misc (2), mail_ws (1), manager_agent_host (19), manager_agent_tools (9), manager_box_office (10), manager_budget (15), manager_budget2 (14), manager_clock (5), manager_configure (54), manager_configure2 (35), manager_configure3 (22), manager_configure4 (41), manager_configure5 (26), manager_controllers (17), manager_crypto (10), manager_device (20), manager_display_app (3), manager_embedded (28), manager_folders (15), manager_folders2 (24), manager_gallery (7), manager_games (2), manager_health_app (8), manager_help (96), manager_house (9), manager_intelligence (13), manager_mail (29), manager_mail2 (10), manager_mapping (2), manager_market (23), manager_market2 (10), manager_misc (30), manager_misc10 (43), manager_misc11 (56), manager_misc12 (25), manager_misc13 (45), manager_misc14 (11), manager_misc2 (60), manager_misc3 (27), manager_misc4 (25), manager_misc5 (18), manager_misc6 (33), manager_misc7 (18), manager_misc8 (27), manager_misc9 (66), manager_office (18), manager_packages (11), manager_pen (9), manager_people (22), manager_people2 (4), manager_phone (16), manager_power (12), manager_proxy (8), manager_records (2), manager_relational (9), manager_scan (5), manager_sco (13), manager_security (34), manager_security2 (13), manager_security3 (5), manager_silence (2), manager_sound (32), manager_stage (20), manager_store (38), manager_store2 (3), manager_transaction (6), manager_transaction2 (2), manager_travel (15), manager_vacation_keep (2), manager_vacation_notices (1), manager_watch (5), manager_weather (19), manager_window_share (4), manager_ws (3), manifest_json_misc (1), mugshot_misc (1), observer_misc (1), passkey_misc (3), pay_misc (4), privacy_misc (1), public_view_misc (1), sesh_check (1), store_misc (13), teletype_misc (1), voice_music_extra (12), watch_misc (1).
-By first path segment: / (1), /apps (3), /box_office (2), /crest (1), /device (1), /download_program (1), /embedded (1), /file_open (1), /gate (1), /house (1), /i18n (1), /invite (1), /js (3), /mail (3), /manager (1403), /manifest.json (1), /mugshot (1), /observer (1), /passkey (3), /pay (4), /privacy (1), /public_view (1), /sesh_check (1), /store (13), /teletype (1), /watch (1), /ws (1).
+1454 routes in 96 modules.
+By controller: Root_misc (3), apps_misc (3), box_office_misc (2), crest_misc (1), download_program_misc (1), embedded_misc (1), file_open_misc (1), gate_misc (1), i18n_misc (1), js_misc (3), mail_misc (2), mail_ws (1), manager_agent_host (19), manager_agent_tools (9), manager_box_office (10), manager_budget (15), manager_budget2 (14), manager_clock (5), manager_configure (54), manager_configure2 (35), manager_configure3 (22), manager_configure4 (41), manager_configure5 (26), manager_controllers (17), manager_crypto (10), manager_device (20), manager_display_app (3), manager_embedded (28), manager_folders (15), manager_folders2 (24), manager_gallery (7), manager_games (2), manager_health_app (8), manager_help (96), manager_house (9), manager_intelligence (14), manager_mail (29), manager_mail2 (10), manager_mapping (2), manager_market (23), manager_market2 (10), manager_misc (30), manager_misc10 (43), manager_misc11 (56), manager_misc12 (25), manager_misc13 (45), manager_misc14 (11), manager_misc2 (60), manager_misc3 (27), manager_misc4 (25), manager_misc5 (18), manager_misc6 (33), manager_misc7 (18), manager_misc8 (27), manager_misc9 (66), manager_office (18), manager_packages (11), manager_pen (9), manager_people (22), manager_people2 (4), manager_phone (16), manager_power (12), manager_proxy (8), manager_records (2), manager_relational (9), manager_scan (5), manager_sco (13), manager_security (34), manager_security2 (13), manager_security3 (5), manager_silence (2), manager_sound (32), manager_stage (20), manager_store (38), manager_store2 (3), manager_transaction (6), manager_transaction2 (2), manager_travel (15), manager_vacation_keep (2), manager_vacation_notices (1), manager_watch (5), manager_weather (19), manager_window_share (4), manager_ws (3), manifest_json_misc (1), mugshot_misc (1), observer_misc (1), passkey_misc (3), pay_misc (4), privacy_misc (1), public_view_misc (1), sesh_check (1), store_misc (13), teletype_misc (1), voice_music_extra (12), watch_misc (1).
+By first path segment: / (1), /apps (3), /box_office (2), /crest (1), /device (1), /download_program (1), /embedded (1), /file_open (1), /gate (1), /house (1), /i18n (1), /invite (1), /js (3), /mail (3), /manager (1404), /manifest.json (1), /mugshot (1), /observer (1), /passkey (3), /pay (4), /privacy (1), /public_view (1), /sesh_check (1), /store (13), /teletype (1), /watch (1), /ws (1).
 One route: `perl scripts/where.pl /manager/pen`.
 
 ## capabilities
@@ -171,7 +172,7 @@ One app: `perl scripts/agent_help.pl <app>` prints its full operator contract.
 ## helpers
 
 829 Manager helpers across 39 parts: `lib/JawnOS/Manager/Index.pm` (%SUB) is the name map, `t/54-manager-split.t` keeps it complete.
-6019 domain subs in subs::, mapped by `lib/JawnOS/Domain/Loader.pm` (%DOMAIN_MODULE); `t/91-domain-loader-qa.t` keeps it complete.
+6029 domain subs in subs::, mapped by `lib/JawnOS/Domain/Loader.pm` (%DOMAIN_MODULE); `t/91-domain-loader-qa.t` keeps it complete.
 One helper: `perl scripts/where.pl app_release_sync`.
 
 ## firmware

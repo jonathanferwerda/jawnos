@@ -57,6 +57,8 @@ runtime archives carry their own licences (see 2.15).
 | 2.22 | SheetJS Community Edition 0.18.5 | https://github.com/SheetJS/sheetjs | **Apache-2.0** | `public/js/office/vendor/xlsx.full.min.js` (bundled, unmodified) |
 | 2.23 | PDF.js 3.11.174 | https://github.com/mozilla/pdf.js | **Apache-2.0** | `public/js/office/vendor/pdf.min.js`, `pdf.worker.min.js` (bundled, unmodified) |
 | 2.24 | pdf-lib 1.17.1 | https://github.com/Hopding/pdf-lib | **MIT** | `public/js/office/vendor/pdf-lib.min.js` (bundled, unmodified) |
+| 2.25 | face-api.js 0.22.2 (with TensorFlow.js 1.7.0 core) | https://github.com/justadudewhohacks/face-api.js | **MIT** (face-api.js); **Apache-2.0** (TensorFlow.js) | `public/js/vendor/face-api/face-api.min.js` (bundled, unmodified) |
+| 2.26 | face-api.js Tiny Face Detector, Face Landmark 68 and Face Recognition models | https://github.com/justadudewhohacks/face-api.js (`weights/`) | **MIT** | `public/js/vendor/face-api/weights/` (bundled, unmodified) |
 
 ### 2.1 Piper TTS engine
 
