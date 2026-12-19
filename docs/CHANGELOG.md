@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-19
 
+- v0.1.6581 - skills: fix invalid YAML frontmatter in small-steps and subagent-brief
 - v0.1.6580 - agents: small verified steps and self-contained subagent briefs
 - v0.1.6579 - agents: open with lookup (incl. semantic), move rare procedures to .agents/skills
 - v0.1.6578 - espnow: report radio peers to the manager and show them in the peer map

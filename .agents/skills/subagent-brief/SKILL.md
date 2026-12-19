@@ -1,6 +1,6 @@
 ---
 name: subagent-brief
-description: How to brief a spawned subagent or a parallel batch: a subagent cannot see this thread, so give exact paths, constraints, a disjoint write set and the required output format. Use before calling spawn_agent.
+description: How to brief a spawned subagent or a parallel batch — a subagent cannot see this thread, so give exact paths, constraints, a disjoint write set and the required output format. Use before calling spawn_agent.
 ---
 
 # Briefing a subagent

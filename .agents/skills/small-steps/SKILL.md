@@ -1,6 +1,6 @@
 ---
 name: small-steps
-description: How to execute any multi-step build or fix request in this repo: turn it into a short checklist, make one small change, run the tests that observe it, report file:line + test result, and keep going without asking. Use whenever the person asks you to implement or fix something.
+description: How to execute any multi-step build or fix request in this repo — turn it into a short checklist, make one small change, run the tests that observe it, report file:line + test result, and keep going without asking. Use whenever the person asks you to implement or fix something.
 ---
 
 # Working a build request in small steps

@@ -119,8 +119,24 @@ for my $name (@skills) {
     my $path = "$root/.agents/skills/$name/SKILL.md";
     ok(-f $path, "skill $name exists");
     my $body = eval { read_file($path) } // '';
-    like($body, qr/\A---\nname:\s*\Q$name\E\s*\ndescription:\s*\S/,
-        "skill $name has frontmatter naming itself and a description");
+    my ($front) = $body =~ /\A---\n(.*?)\n---\n/s;
+    ok(defined $front, "skill $name has a frontmatter block");
+    my %fm;
+    for my $line (split /\n/, $front // '') {
+        next if $line =~ /^\s*(?:#.*)?$/;
+        my ($key, $val) = $line =~ /^([A-Za-z0-9_-]+):\s*(.*?)\s*$/;
+        ok(defined $key, "skill $name frontmatter line is a key: value pair")
+            or diag("bad line: $line");
+        next unless defined $key;
+        $fm{$key} = $val;
+        # Zed parses this as YAML: a plain scalar may not contain ': ' (parse it as an
+        # em dash or quote it) and may not start with a YAML indicator.
+        if ($val !~ /\A["']/ && $val =~ /:\s|\s#|\A[-?\[\]{}#&*!|>'"%@`]/) {
+            fail("skill $name frontmatter $key has an invalid unquoted YAML scalar: $val");
+        }
+    }
+    is($fm{'name'}, $name, "skill $name frontmatter name matches its folder");
+    ok(length($fm{'description'} // ''), "skill $name has a description");
 }
 my $agent_work = read_file("$root/docs/AGENTS-agent-work.md");
 like($agent_work, qr/A subagent starts with none of this thread's/, 'the delegation doc says a subagent has no thread context');
