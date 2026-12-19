@@ -1,7 +1,8 @@
 # tests-for: templates/apps/chat.html.ep public/js/manager/chat.js public/js/manager/chat/01_lorawan.js public/js/mailbox.js public/css/chat.css perl/help/topics_mail.pl
 # covers:    Chat's menu mode: while the rail drawer covers the thread the header
 #            carries the menu subsections in pills instead of the room or contact
-#            name, and the conversation's own name returns when it is entered.
+#            name, the selected subsection fills the menu, and the conversation's
+#            own name returns when it is entered.
 
 use strict;
 use warnings;
@@ -36,12 +37,20 @@ like($part, qr/shell\.toggleClass\('chat_menu_mode', !!menu\)/, 'it marks the sh
 like($part, qr/rail\.length && rail\.is\(':visible'\) && chatRailNarrow\(win\)/, 'menu mode means the visible rail on a narrow window, not the two-pane desktop');
 like($part, qr/chatGroupsApply\(win\);\n\tchatMenuModeApply\(win\);/, 'opening the rail updates the header mode');
 like($part, qr/mailQuery\(win, '#mail_sidebar'\)\.hide\(\);\n\t\tchatMenuModeApply\(win\);/, 'entering a conversation closes the drawer and restores the header');
+like($part, qr/var view = \(st && st\.chatMenuView\) \|\| '';/, 'the selected menu subsection is remembered on the window');
+like($part, qr/view = recent\.length \? 'recent' : \(people\.length \? 'people' : 'section'\);/, 'it opens on Recent, then People, then the section panel');
+like($part, qr/var show_key = view == 'section' \? 'panel' : view;/, 'the selected subsection maps to its rail group');
+like($part, qr/group\.prop\('hidden', !show\);/, 'the other menu subsections are hidden so the selection fills the menu');
+like($part, qr/body\.prop\('hidden', false\);/, 'the selected list is unfolded in menu mode');
+like($part, qr/pill\.toggleClass\('active', active\);/, 'the selected pill is marked active');
+like($part, qr/\.chat_rail > \.chat_rail_group'\)\.prop\('hidden', false\);/, 'leaving menu mode restores the stacked rail');
 like($part, qr/mailMaker\(\{ sidebar: 1, settings: \[\{ setting: 'subsection', value: section \}\] \}/, 'a section pill switches the section and keeps the menu open');
 
 # ---- the pill handlers ------------------------------------------------------
-like($part, qr/\.on\('click', '\.chat_shell \.chat_menu_pill\[data-chat-pill="recent"\], \.chat_shell \.chat_menu_pill\[data-chat-pill="people"\]'/, 'Recent and People pills open and scroll to their list');
-like($part, qr/function chatMenuPillScroll\(rail, body\)/, 'a pill brings its list into view');
-like($part, qr/\.on\('click', '\.chat_shell \.chat_menu_pill\[data-chat-pill="section"\]'/, 'a section pill switches the active section');
+like($part, qr/\.chat_menu_pill\[data-chat-pill="recent"\], \.chat_shell \.chat_menu_pill\[data-chat-pill="people"\]/, 'Recent and People pills select their list');
+like($part, qr/st\.chatMenuView = \$\(this\)\.attr\('data-chat-pill'\) \|\| '';/, 'the Recent/People pill remembers the selection');
+like($part, qr/st\.chatMenuView = 'section';/, 'a section pill remembers the panel view');
+like($part, qr/\.chat_menu_pill\[data-chat-pill="section"\]/, 'a section pill switches the active section');
 like($chat, qr/if \(typeof chatRailApply === 'function'\) \{ chatRailApply\(fresh\); \}/, 'opening a conversation reapplies the rail state');
 like($mailbox, qr/if \(typeof chatMenuModeApply === 'function'\) \{ chatMenuModeApply\(win\); \}/, 'the hamburger updates the menu mode');
 like($mailbox, qr/if \(\$\(this\)\.closest\('\.chat_shell'\)\.length\) \{ sidebar = 1; \}/, 'a rail section button keeps Chat\'s menu open');
@@ -52,9 +61,15 @@ like($css, qr/\.chat_shell\.chat_menu_mode \.chat_identity \{ display: none; \}/
 like($css, qr/\.chat_shell\.chat_menu_mode \.chat_menu_pills \{ display: flex; \}/, 'menu mode shows the pill row');
 like($css, qr/\.chat_shell\.chat_search_open \.chat_menu_pills \{ display: none; \}/, 'the search field still takes the header room');
 like($css, qr/\.chat_shell \.chat_menu_pill \{[^}]*border-radius: 999px;/s, 'the menu subsections are pills');
+like($css, qr/\.chat_shell\.chat_menu_mode \.chat_rail \{[^}]*display: flex;[^}]*flex-direction: column;/s, 'menu mode lays the rail out as one full-height pane');
+like($css, qr/\.chat_shell\.chat_menu_mode \.chat_rail > \.chat_rail_group:not\(\[hidden\]\) \{[^}]*flex: 1 1 auto;[^}]*min-height: 0;/s, 'the selected subsection takes the whole menu space');
+like($css, qr/\.chat_shell\.chat_menu_mode \.chat_rail > \.chat_rail_group > \.chat_rail_list \{[^}]*max-height: none;/s, 'the selected list is no longer capped to a short pane');
+like($css, qr/\.chat_shell\.chat_menu_mode \.chat_rail > \.chat_rail_group > \.chat_rail_subhead \{ display: none; \}/, 'the rail subheadings step aside for the header pills');
+like($css, qr/\.chat_shell\.chat_menu_mode\.chat_searching \.chat_rail > \.chat_rail_group \{ display: none; \}/, 'search results still replace the rail groups');
 
 # ---- the help topic ---------------------------------------------------------
 like($help, qr/While the menu covers the thread its subsections sit along the top in pills/, 'the help topic describes the menu pills');
+like($help, qr/Recent and People each fill the menu with that list/, 'and the full-menu selection');
 like($help, qr/The contact or room name returns to the top as soon as a conversation is entered/, 'and says the conversation name comes back');
 
 done_testing();

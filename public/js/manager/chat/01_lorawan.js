@@ -278,9 +278,11 @@ function chatRailApply(el) {
 }
 
 // While the rail is a drawer over the thread, the header names the menu's
-// subsections instead of the room or contact behind it; the name returns as
-// soon as the thread is shown. On a wide two-pane window both stay visible,
-// so the identity still names the conversation.
+// subsections instead of the room or contact behind it, and the selected
+// subsection fills the rail: Recent, People or the open section's panel. The
+// name returns as soon as the thread is shown. On a wide two-pane window both
+// stay visible, so the identity still names the conversation and the rail
+// keeps its stacked lists.
 function chatMenuModeApply(el) {
 	var win = mailWindowFor(el);
 	var shell = mailQuery(win, '.chat_shell');
@@ -288,6 +290,44 @@ function chatMenuModeApply(el) {
 	var rail = mailQuery(win, '#mail_sidebar');
 	var menu = rail.length && rail.is(':visible') && chatRailNarrow(win);
 	shell.toggleClass('chat_menu_mode', !!menu);
+	if (!menu) {
+		mailQuery(win, '.chat_shell .chat_rail > .chat_rail_group').prop('hidden', false);
+		chatGroupsApply(win);
+		return;
+	}
+	var st = mailState(win);
+	var view = (st && st.chatMenuView) || '';
+	var recent = mailQuery(win, '.chat_shell [data-chat_group_body="recent"]');
+	var people = mailQuery(win, '.chat_shell [data-chat_group_body="people"]');
+	var panel = mailQuery(win, '.chat_shell [data-chat_group_body="panel"]');
+	if (view == 'recent' && !recent.length) { view = ''; }
+	if (view == 'people' && !people.length) { view = ''; }
+	if (view == 'section' && !panel.length) { view = ''; }
+	if (!view) {
+		view = recent.length ? 'recent' : (people.length ? 'people' : 'section');
+		if (st) { st.chatMenuView = view; }
+	}
+	var show_key = view == 'section' ? 'panel' : view;
+	mailQuery(win, '.chat_shell .chat_rail > .chat_rail_group').each(function () {
+		var group = $(this);
+		var body = group.find('[data-chat_group_body]').first();
+		var key = body.attr('data-chat_group_body') || '';
+		var show = key == show_key;
+		group.prop('hidden', !show);
+		if (show) {
+			body.prop('hidden', false);
+			group.find('.chat_rail_subhead').first().attr('aria-expanded', 'true');
+		}
+	});
+	var section = chatRailSection(win);
+	mailQuery(win, '.chat_shell .chat_menu_pill').each(function () {
+		var pill = $(this);
+		var kind = pill.attr('data-chat-pill') || '';
+		var active = (view == 'section')
+			? (kind == 'section' && pill.attr('data-section') == section)
+			: (kind == view && kind != 'section');
+		pill.toggleClass('active', active);
+	});
 }
 
 // Picking a conversation on a phone puts the drawer away; picking a section
@@ -358,34 +398,23 @@ $(document).on('click', '.chat_shell .chat_rail_subhead', function () {
 });
 
 // ---- menu pills: the rail's subsections in the header ----------------------
-// A pill for Recent or People opens that list and brings it into view in the
-// rail; a section pill switches the rail's active section and keeps the menu
-// open so the section's own list stays in hand.
-function chatMenuPillScroll(rail, body) {
-	var r = rail[0];
-	var b = body[0];
-	if (!r || !b) { return; }
-	var top = r.scrollTop + (b.getBoundingClientRect().top - r.getBoundingClientRect().top);
-	if (top < 0) { top = 0; }
-	if (typeof r.scrollTo === 'function') { r.scrollTo({ top: top, behavior: 'smooth' }); }
-	else { r.scrollTop = top; }
-}
-
+// A pill selects one menu subsection and it fills the rail: Recent and People
+// each show only their list, and a section pill switches the open section and
+// shows its panel, keeping the menu in hand.
 $(document).on('click', '.chat_shell .chat_menu_pill[data-chat-pill="recent"], .chat_shell .chat_menu_pill[data-chat-pill="people"]', function () {
 	var win = mailWindowFor(this);
-	var key = $(this).attr('data-chat-pill') || '';
-	var rail = mailQuery(win, '.chat_shell .chat_rail');
-	var body = mailQuery(win, '.chat_shell [data-chat_group_body="' + key + '"]');
-	if (!rail.length || !body.length) { return; }
-	if (body.prop('hidden')) {
-		mailQuery(win, '.chat_shell .chat_rail_subhead[data-chat_group="' + key + '"]').trigger('click');
-	}
-	chatMenuPillScroll(rail, body);
+	var st = mailState(win);
+	if (st) { st.chatMenuView = $(this).attr('data-chat-pill') || ''; }
+	chatMenuModeApply(win);
+	chatScrollRestore(win);
 });
 
 $(document).on('click', '.chat_shell .chat_menu_pill[data-chat-pill="section"]', function () {
 	var section = $(this).attr('data-section') || '';
 	if (!section) { return; }
+	var win = mailWindowFor(this);
+	var st = mailState(win);
+	if (st) { st.chatMenuView = 'section'; }
 	if (typeof chatScrollSave === 'function') { chatScrollSave(this); }
 	mailMaker({ sidebar: 1, settings: [{ setting: 'subsection', value: section }] }, $(this).closest('.wind').attr('app'), this);
 });
