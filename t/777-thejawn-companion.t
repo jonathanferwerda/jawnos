@@ -209,6 +209,16 @@ like($companion, qr/var changed = signature !== thejawnVoiceLayoutLast;/,
 like($companion, qr/var THEJAWN_VOICE_LAYOUT_BEAT_MS = 30000;/, 'the unchanged layout heartbeat is slow');
 like($companion, qr/function thejawnVoiceLayoutQuiet\(/, 'the layout observer drops the clock and sync dot churn');
 like($companion, qr/thejawnVoiceLayoutQuietSelector = '#taskbar_clock, #yellow_dot/, 'the quiet list names the clock and the sync dot');
+for my $music_quiet_id (qw(video_time_display elapsed_progress total_progress cursor progress_bar video_position)) {
+	like($companion, qr/var thejawnVoiceLayoutQuietSelector = '[^']*#$music_quiet_id\b/,
+		"the quiet list names the Music readout #$music_quiet_id");
+}
+like($companion, qr/var thejawnVoiceLayoutQuietSelector = '[^']*\.music_seek\b/,
+	'the quiet list names the Music seek bar class');
+unlike($companion, qr/var thejawnVoiceLayoutQuietSelector = '[^']*\.wind\b/,
+	'the quiet list does not swallow window moves');
+unlike($companion, qr/var thejawnVoiceLayoutQuietSelector = '[^']*#thejawn_companion\b/,
+	'the quiet list does not swallow companion status changes');
 like($companion, qr/if \(thejawnVoiceLayoutRelevant\(records\)\)/, 'an irrelevant mutation does not broadcast a report');
 like($companion, qr/'data-status', 'data-size'/, 'status and size changes are watched directly');
 like($companion, qr/querySelectorAll\('\.wind, \.assistant_view'\)/, 'the avoidance reads the shell windows and the Guide');
@@ -868,13 +878,43 @@ sandbox.assistantOpen = function () { toggledOpen++; return { length: 1 }; };
 sandbox.thejawnCompanionToggle();
 check(toggledClosed === 1 && toggledOpen === 1, 'a fling with no Guide opens it');
 
-/* the layout observer ignores clock/sync churn but a moving window reports */
-var quietEl = { nodeType: 1, closest: function (sel) { return sel === sandbox.thejawnVoiceLayoutQuietSelector; } };
-var movingEl = { nodeType: 1, closest: function () { return null; } };
+/* the layout observer ignores clock/sync/Music churn but a moving window reports */
+function quietMatch(el, sel) {
+	var parts = String(sel || '').split(',');
+	for (var i = 0; i < parts.length; i++) {
+		var token = parts[i].trim();
+		if (!token) { continue; }
+		if (token.charAt(0) === '#' && el.id === token.slice(1)) { return token; }
+		if (token.charAt(0) === '.' && (' ' + (el.className || '') + ' ').indexOf(' ' + token.slice(1) + ' ') >= 0) { return token; }
+	}
+	return null;
+}
+function quietNode(id, className) {
+	return {
+		nodeType: 1, id: id || '', className: className || '',
+		closest: function (sel) { return quietMatch(this, sel); }
+	};
+}
+var quietEl = quietNode('taskbar_clock');
+var movingEl = quietNode('', 'wind');
+var companionEl = quietNode('thejawn_companion');
+var musicClocks = [
+	quietNode('video_time_display'), quietNode('elapsed_progress'), quietNode('total_progress'),
+	quietNode('cursor'), quietNode('progress_bar'), quietNode('video_position'), quietNode('', 'music_seek')
+];
 check(sandbox.thejawnVoiceLayoutQuiet(quietEl) === true, 'the clock and sync dot are quiet');
 check(sandbox.thejawnVoiceLayoutQuiet(movingEl) === false, 'a moving window is not quiet');
+check(sandbox.thejawnVoiceLayoutQuiet(companionEl) === false, 'a companion status change is not quiet');
+for (var mq = 0; mq < musicClocks.length; mq++) {
+	check(sandbox.thejawnVoiceLayoutQuiet(musicClocks[mq]) === true, 'the Music readout is quiet');
+	check(sandbox.thejawnVoiceLayoutRelevant([ { target: musicClocks[mq] } ]) === false, 'a Music readout does not broadcast');
+}
+check(sandbox.thejawnVoiceLayoutQuiet({ nodeType: 3, parentElement: quietNode('elapsed_progress') }) === true,
+	'a text node in a Music readout is quiet');
 check(sandbox.thejawnVoiceLayoutRelevant([ { target: quietEl } ]) === false, 'a quiet record does not broadcast');
 check(sandbox.thejawnVoiceLayoutRelevant([ { target: quietEl }, { target: movingEl } ]) === true, 'one real move broadcasts');
+check(sandbox.thejawnVoiceLayoutRelevant([ { target: musicClocks[0] }, { target: companionEl } ]) === true,
+	'a Music readout beside a companion change still broadcasts');
 check(sandbox.thejawnVoiceLayoutRelevant([]) === false, 'no records do nothing');
 
 if (bad.length) {

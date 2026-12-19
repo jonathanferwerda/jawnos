@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-19
 
+- v0.1.6617 - companion: keep Music per-second readouts quiet in the layout observer
 - v0.1.6616 - emerge: skip unchanged windows in the preview sweep
 - v0.1.6615 - downloads: the app release names 0.118.533 (jawnos-app-1531-0.118.533.apk)
 - v0.1.6614 - workspaces: name each desk's windows in the Desks row

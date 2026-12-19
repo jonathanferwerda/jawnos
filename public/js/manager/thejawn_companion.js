@@ -6281,8 +6281,11 @@ function thejawnVoiceLayoutPoke() {
    their text or class while the desk is still; they are not window moves, so
    their records are dropped before the broadcast. Without that, the 1 Hz
    clock woke the full report every second (measured on the laptop,
-   2026-12-19). */
-var thejawnVoiceLayoutQuietSelector = '#taskbar_clock, #yellow_dot, .dot_info, .sync_ring, .sync_mark, .since, .time';
+   2026-12-19). The Music window's transport readouts (elapsed/total clocks,
+   seek thumb and progress bar) change every second during playback too, so
+   they are quiet as well; real `.wind` moves and companion status changes
+   still broadcast. */
+var thejawnVoiceLayoutQuietSelector = '#taskbar_clock, #yellow_dot, .dot_info, .sync_ring, .sync_mark, .since, .time, #video_time_display, #elapsed_progress, #total_progress, #cursor, #progress_bar, #video_position, .music_seek';
 function thejawnVoiceLayoutQuiet(node) {
 	try {
 		var el = (node && node.nodeType === 1) ? node : (node && node.parentElement);
