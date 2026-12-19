@@ -70,27 +70,33 @@ static void voice_dc_block(int16_t *s, int n) {
   }
 }
 
-// The two acknowledgment chimes. The closing one is a quick high-then-low pair
-// (E6 then A5); the opening one is the same pair reversed (A5 then E6), played
-// as soon as the wake phrase commits. The files are written once and reused, the
-// way speakerSelfTest's tone is.
+// The two acknowledgment chimes: a soft two-note mallet pair. Each note is a
+// decaying tone with quiet octave and twelfth overtones, so it sounds musical
+// rather than a pure beeper. The closing one is high then low (E6 then A5); the
+// opening one is the same pair reversed (A5 then E6), played as soon as the wake
+// phrase commits. The files are written once and reused, the way
+// speakerSelfTest's tone is.
 #define VOICE_ACK_PATH "/jawn/chime_hi_lo.wav"
 #define VOICE_ACK_WAKE_PATH "/jawn/chime_lo_hi.wav"
 #define VOICE_ACK_FREQ1 1319      // E6
 #define VOICE_ACK_FREQ2 880       // A5
-#define VOICE_ACK_TONE1_MS 65
-#define VOICE_ACK_TONE2_MS 95
-#define VOICE_ACK_GAP_MS 12
-#define VOICE_ACK_AMP 7000
+#define VOICE_ACK_TONE1_MS 55
+#define VOICE_ACK_TONE2_MS 75
+#define VOICE_ACK_GAP_MS 9
+#define VOICE_ACK_AMP 6000
 
 static bool voice_ack_file(bool wake) {
   const char *path = wake ? VOICE_ACK_WAKE_PATH : VOICE_ACK_PATH;
+  const uint32_t total_frames = MIC_I2S_SAMPLE_RATE * VOICE_ACK_TONE1_MS / 1000
+                              + MIC_I2S_SAMPLE_RATE * VOICE_ACK_GAP_MS / 1000
+                              + MIC_I2S_SAMPLE_RATE * VOICE_ACK_TONE2_MS / 1000;
+  const uint32_t expected = 44 + total_frames * 2;
   File check = store->open(path);
   if (check) {
     uint32_t have = check.size();
     check.close();
-    if (have >= 44 + 1000) { return true; }
-    store->remove(path);   // a dud from a full filesystem
+    if (have == expected) { return true; }
+    store->remove(path);   // an older tone or a dud from a full filesystem
   }
   if (!create_wav_header_on_flash(path, MIC_I2S_SAMPLE_RATE, MIC_I2S_BITS_PER_SAMPLE, 1)) {
     return false;
@@ -106,7 +112,8 @@ static bool voice_ack_file(bool wake) {
   const uint32_t gap = MIC_I2S_SAMPLE_RATE * VOICE_ACK_GAP_MS / 1000;
   const uint32_t seg2 = MIC_I2S_SAMPLE_RATE * tone2_ms / 1000;
   const uint32_t frames = seg1 + gap + seg2;
-  const uint32_t edge = MIC_I2S_SAMPLE_RATE / 200;   // 5 ms fade, so it does not click
+  const uint32_t attack = MIC_I2S_SAMPLE_RATE / 125;   // 8 ms soft rise
+  const uint32_t release = MIC_I2S_SAMPLE_RATE / 160;  // 6 ms tail fade
   int16_t chunk[256];
   uint32_t written = 0;
   for (uint32_t done = 0; done < frames;) {
@@ -120,10 +127,17 @@ static bool voice_ack_file(bool wake) {
       if (at < seg1) { local = at; len = seg1; freq = freq1; }
       else if (at >= seg1 + gap) { local = at - seg1 - gap; len = seg2; freq = freq2; }
       if (len) {
-        float env = 1.0f;
-        if (local < edge) { env = (float)local / (float)edge; }
-        else if (len - local < edge) { env = (float)(len - local) / (float)edge; }
-        v = env * sinf(2.0f * 3.14159265f * freq * (float)local / MIC_I2S_SAMPLE_RATE);
+        float x = (float)local / (float)len;
+        float rise = (float)local / (float)attack;
+        if (rise > 1.0f) { rise = 1.0f; }
+        float env = rise * rise * (3.0f - 2.0f * rise);
+        env *= expf(-2.6f * x);
+        if (len - 1 - local < release) {
+          env *= (float)(len - 1 - local) / (float)release;
+        }
+        float phase = 2.0f * 3.14159265f * freq * (float)local / MIC_I2S_SAMPLE_RATE;
+        float tone = sinf(phase) + 0.20f * sinf(2.0f * phase) + 0.07f * sinf(3.0f * phase);
+        v = env * tone;
       }
       chunk[i] = (int16_t)(VOICE_ACK_AMP * v);
     }
@@ -136,9 +150,9 @@ static bool voice_ack_file(bool wake) {
   return written > 0;
 }
 
-// True while the listener's own beep is playing. The deadline is generous (the
-// file is 70 ms) and loop() clears it as soon as playback ends; it only has to
-// cover the gap between connecttoFS and audio.isRunning() turning true.
+// True while the listener's own chime is playing. The deadline is generous (the
+// chime is ~139 ms) and loop() clears it as soon as playback ends; it only has
+// to cover the gap between connecttoFS and audio.isRunning() turning true.
 static inline bool voice_ack_playing() {
   return voiceAckUntil && (int32_t)(millis() - voiceAckUntil) < 0;
 }
@@ -791,7 +805,7 @@ static void deckVoiceListenTask(void *pv) {
       // (see the capture guard above: the listener reads through its own beep so a
       // command spoken over the chime's tail is heard). That is right for a capture
       // already in flight, but a not-yet-recording pass must not answer its own
-      // beep: the ~172 ms, amp-7000 tone clears the onset gate as surely as a word,
+      // chime: the ~139 ms, amp-6000 tone still clears the onset gate as surely as a word,
       // so left ungated it re-arms a capture that chimes again - the "prompt sound
       // several times" burst. So while a chime plays, a listening (not recording)
       // frame is neither speech nor room: drop the onset run and carry on.

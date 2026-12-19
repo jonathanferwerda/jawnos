@@ -170,7 +170,7 @@ like($jt_loop, qr/busy = isPlaying \|\| say_stream_active/, 'the light-sleep gua
 like($jt_loop, qr/!isPlaying && !say_stream_active/, 'and the voice listener waits for it');
 
 # --- 8. the listener never re-arms on its own chime -------------------------
-# The deck plays its ack beep (A5/E6, ~172 ms, amp 7000) on the speaker bus while
+# The deck plays its soft ack chime (A5/E6, ~139 ms, amp 6000) on the speaker bus while
 # the capture loop keeps reading. A capture already in flight reads through it on
 # purpose, but a not-yet-recording pass must not answer it: the tone clears the
 # onset gate as surely as a word, so left ungated it re-arms a capture that beeps

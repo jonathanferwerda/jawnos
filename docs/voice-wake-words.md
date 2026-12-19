@@ -218,20 +218,20 @@ microphone. The manager is the referee (`lib/JawnOS/Domain/VoiceClaim.pm`,
   desktop turn when another device holds the room.
 - The desktop listener (`desktop/jawnos_desktop/voice.py`), the T-Deck
   (`jt_14`/`jt_15`) and the watch (`jw_08`/`jw_09`) send the claim over WiFi; the
-  Android companion (`JawnCompanionOverlay` + `JawnChime`) claims when its
-  double-tap listen starts and releases on stop. The phone's always-on gate is
+  Android companion (`JawnCompanionOverlay`) claims on its double-tap listen and
+  releases on stop, and plays no chime. The phone's always-on gate is
   `JawnWakeService` (a `microphone` foreground service running the same
   microWakeWord model through the native `micro_features` front-end and TFLite);
-  a wake makes a passive claim carrying the model probability before the chime
-  and recognizer, and a `yield` drops the turn and re-arms the gate. The Sound
+  a wake makes a passive claim carrying the model probability before the
+  recognizer, and a `yield` drops the turn and re-arms the gate. The Sound
   page's Voice controls on a phone start, stop and configure that service over
   the `JAWN_WAKE_WORD` broadcast, and its Preference dropdown applies to the
   phone's claim too.
-- Listening chimes match the watch and deck: A5 (880 Hz, 95 ms) then E6
-  (1319 Hz, 65 ms) for the wake, the pair reversed for unlistening. The boards
-  and the phone play them; the desktop and the web page's clip listener
-  deliberately do not, because the tone plays through speakers into the open
-  microphone, masking the command and tripping the page's speech detector.
+- The watch and deck play a soft two-note chime: A5 (880 Hz, 75 ms) then E6
+  (1319 Hz, 55 ms) for the wake, the pair reversed for unlistening, with an 8 ms
+  rise, a natural decay (about 139 ms total) and quiet octave and twelfth
+  overtones. The phone, desktop and web page's clip listener deliberately do not
+  chime into their open microphones.
 
 ## Next steps
 

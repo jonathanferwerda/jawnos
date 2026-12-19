@@ -102,17 +102,19 @@ static void say_label_show(const String &t) {
 }
 
 // ---- the acknowledgment chimes ------------------------------------------
-// The opening chime is the closing pair reversed: A5 then E6 (low, then high).
-// It plays as soon as the wake phrase commits, and the closing chime (E6 then
-// A5) plays when the capture ends. The watch's speaker is its own I2S device,
-// so this plays while the PDM microphone keeps reading. It deliberately does
-// not raise isPlaying: that would stop the listener and cut the command short.
+// A soft two-note mallet pair: each note is a decaying tone with quiet octave
+// and twelfth overtones. The opening chime is the closing pair reversed: A5
+// then E6 (low, then high). It plays as soon as the wake phrase commits, and
+// the closing chime (E6 then A5) plays when the capture ends. The watch's
+// speaker is its own I2S device, so this plays while the PDM microphone keeps
+// reading. It deliberately does not raise isPlaying: that would stop the
+// listener and cut the command short.
 #define VOICE_ACK_FREQ_HIGH 1319
 #define VOICE_ACK_FREQ_LOW 880
-#define VOICE_ACK_HIGH_MS 65
-#define VOICE_ACK_LOW_MS 95
-#define VOICE_ACK_GAP_MS 12
-#define VOICE_ACK_AMP 7000
+#define VOICE_ACK_HIGH_MS 55
+#define VOICE_ACK_LOW_MS 75
+#define VOICE_ACK_GAP_MS 9
+#define VOICE_ACK_AMP 6000
 #define VOICE_ACK_RATE 16000
 
 static volatile bool voiceAckPlaying = false;
@@ -152,14 +154,15 @@ static void voice_ack_task(void *pv) {
     return;
   }
   codec->setVolume(volumeLevel);
-  // reverse the pair for the wake: A5 (95 ms) then E6 (65 ms)
+  // reverse the pair for the wake: A5 (75 ms) then E6 (55 ms)
   const uint32_t seg1 = VOICE_ACK_RATE * (wake ? VOICE_ACK_LOW_MS : VOICE_ACK_HIGH_MS) / 1000;
   const uint32_t gap = VOICE_ACK_RATE * VOICE_ACK_GAP_MS / 1000;
   const uint32_t seg2 = VOICE_ACK_RATE * (wake ? VOICE_ACK_HIGH_MS : VOICE_ACK_LOW_MS) / 1000;
   const float freq1 = wake ? VOICE_ACK_FREQ_LOW : VOICE_ACK_FREQ_HIGH;
   const float freq2 = wake ? VOICE_ACK_FREQ_HIGH : VOICE_ACK_FREQ_LOW;
   const uint32_t frames = seg1 + gap + seg2;
-  const uint32_t edge = VOICE_ACK_RATE / 200;   // 5 ms fade, so it does not click
+  const uint32_t attack = VOICE_ACK_RATE / 125;   // 8 ms soft rise
+  const uint32_t release = VOICE_ACK_RATE / 160;  // 6 ms tail fade
   int16_t chunk[256];
   for (uint32_t done = 0; done < frames;) {
     uint32_t n = frames - done;
@@ -172,10 +175,17 @@ static void voice_ack_task(void *pv) {
       if (at < seg1) { local = at; len = seg1; freq = freq1; }
       else if (at >= seg1 + gap) { local = at - seg1 - gap; len = seg2; freq = freq2; }
       if (len) {
-        float env = 1.0f;
-        if (local < edge) { env = (float)local / (float)edge; }
-        else if (len - local < edge) { env = (float)(len - local) / (float)edge; }
-        v = env * sinf(2.0f * 3.14159265f * freq * (float)local / VOICE_ACK_RATE);
+        float x = (float)local / (float)len;
+        float rise = (float)local / (float)attack;
+        if (rise > 1.0f) { rise = 1.0f; }
+        float env = rise * rise * (3.0f - 2.0f * rise);
+        env *= expf(-2.6f * x);
+        if (len - 1 - local < release) {
+          env *= (float)(len - 1 - local) / (float)release;
+        }
+        float phase = 2.0f * 3.14159265f * freq * (float)local / VOICE_ACK_RATE;
+        float tone = sinf(phase) + 0.20f * sinf(2.0f * phase) + 0.07f * sinf(3.0f * phase);
+        v = env * tone;
       }
       chunk[i] = (int16_t)(VOICE_ACK_AMP * v);
     }
@@ -295,7 +305,7 @@ static void voiceListenTask(void *pv) {
       // the neural model reads the frame as speech (VAD) or the wake phrase
       bool speech = voice_active_frame(s, n);
       // The watch's own chime is on the speaker while the PDM microphone keeps
-      // reading (see the ack chime above). That loud, ~65-95 ms tone clears the
+      // reading (see the ack chime above). That two-note, ~75/55 ms chime clears the
       // onset gate as surely as a word does: left ungated it re-arms a capture, the
       // new capture chimes again, and the loop chimes the speaker into a burst of
       // phantom "speech" captures - the "prompt sound several times, then reboot"
@@ -399,7 +409,7 @@ static void voiceListenTask(void *pv) {
         Serial.println("[voice] speech detected, recording");
       }
       // The watch's own opening chime is playing on the speaker and the microphone
-      // hears it. It is neither the command nor silence: counted, the chime (a loud
+      // hears it. It is neither the command nor silence: counted, the chime (a clear
       // burst arriving right after the natural pause that follows "hey jawn")
       // tripped the VOICE_GAP_MS test below and set command_seen, and then its
       // trailing quiet ended the capture about a second later - the closing chime
