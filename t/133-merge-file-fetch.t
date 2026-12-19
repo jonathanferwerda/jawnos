@@ -53,6 +53,17 @@ ok( index($src, "\$fi->{'remote_uuid'} = \$peer_sig;") >= 0,
 ok( index($src, "\$fi->{'remote_f'} = \$file if \$file_type eq 'f';") >= 0,
 	'and the full-file reference is not overwritten by the thumb path');
 
+# The old local copy (a cached thumbnail beside the photo) is removed only after
+# the incoming file is actually on this disk under its new name. Shredding it
+# before the peer fetch let a failed fetch leave the app icon blank.
+ok( index($src, 'my $replaced_local') >= 0, 'the replaced local file is remembered');
+ok( index($src, 'my $hassethoff') < 0, 'nothing is shredded before the new copy is written');
+my $assign = index($src, "\$fi->{\$file_type} = \$file;");
+my $unlink = index($src, '&subs::secure_unlink($replaced_local);');
+ok( $assign >= 0 && $unlink > $assign, 'the old local copy is removed after the new path is set');
+ok( index($src, '!&subs::file_sentinel_stub($file)') >= 0 && $unlink > index($src, '!&subs::file_sentinel_stub($file)'),
+	'and only when the new local file is real');
+
 # A peer file list can carry bare strings (legacy paths, or uuids left by a
 # machine that has gone): the merge dereferences every entry, so one string
 # used to kill the whole pull - and every table behind it - on every pass.

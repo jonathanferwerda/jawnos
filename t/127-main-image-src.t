@@ -195,6 +195,11 @@ like( read_file("$root/lib/JawnOS/Manager/Part21.pm"), qr/main_image_src/,
 	'the app search icon uses the shared resolver' );
 like( read_file("$root/lib/JawnOS/Controller/apps_misc.pm"), qr/data:image/,
 	'/apps/icon answers a data URI as bytes rather than a redirect' );
+my $apps_misc = read_file("$root/lib/JawnOS/Controller/apps_misc.pm");
+like( $apps_misc, qr/my \$missing = sub \{\s*\$c->res->headers->cache_control\('no-store, max-age=0'\);/s,
+	'/apps/icon never caches its 404 miss' );
+like( $apps_misc, qr/\$c->res->headers->cache_control\('no-store, max-age=0'\)[^\n]*\n[^\n]*\$c->redirect_to\(\$src\) if \$src =~ m\{\\A\/file_open\}/,
+	'and never caches the redirect to the app picture' );
 like( read_file("$root/public/js/manager/windows.js"), qr/find\('\.window_icon'\)/,
 	'the taskbar clones the same window icon' );
 

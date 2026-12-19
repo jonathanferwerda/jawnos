@@ -69,6 +69,10 @@ function jawnosWindowIconUpdate(app) {
 	var paint = function (img, owner) {
 		if (String(owner || '') !== app) { return; }
 		img.attr('src', src);
+		if (img[0]) {
+			img[0]._jawnosIconRetryTries = 0;
+			jawnosIconRetryAttach(img[0]);
+		}
 		updated++;
 	};
 	// main_icon_maker's own picture: a title bar, a start-menu row, a
@@ -103,6 +107,71 @@ function jawnosWindowIconUpdate(app) {
 	if (typeof taskbarDisplayer == 'function') { taskbarDisplayer(); }
 	if (typeof jawnosTaskbarPinsRefresh == 'function') { jawnosTaskbarPinsRefresh(); }
 	return updated;
+}
+
+// A generated thumbnail answers with a 1x1 transparent PNG while another
+// request is generating it (Part04's thumb_placeholder), and an <img> left on
+// that URL has no reason to ask again. That is how a window's title bar and
+// the taskbar tile cloned from it went blank after the opening animation, and
+// stayed blank across a sync until something re-rendered them. Retry the icon
+// a few times with a fresh query so the cached thumbnail is picked up.
+var JAWNOS_ICON_RETRY_MAX = 3;
+var JAWNOS_ICON_RETRY_DELAY = 1500;
+function jawnosIconIsPicture(img) {
+	if (!img || img.nodeType !== 1 || String(img.tagName || '').toUpperCase() !== 'IMG') { return false; }
+	var cls = ' ' + String(img.className || '') + ' ';
+	if (/(?:^|\s)(?:window_icon|window_toggle_icon|taskbar_app_pin_icon|manager_search_icon|app_switcher_icon|dock_window|dock_app)(?:\s|$)/.test(cls)) { return true; }
+	if (img.id && /^window_icon_/.test(img.id) && !img.className) { return true; }
+	if (img.closest && img.closest('.desk_app')) { return true; }
+	return false;
+}
+function jawnosIconRetryAttach(img) {
+	if (!img || img._jawnosIconRetryWatch || !img.addEventListener) { return false; }
+	if (!jawnosIconIsPicture(img)) { return false; }
+	img._jawnosIconRetryWatch = 1;
+	var check = function () {
+		if (!img || img.isConnected === false) { return; }
+		if (!img.complete) { return; }
+		if ((img.naturalWidth || 0) > 1) { return; }
+		var tries = img._jawnosIconRetryTries || 0;
+		if (tries >= JAWNOS_ICON_RETRY_MAX) { return; }
+		tries++;
+		img._jawnosIconRetryTries = tries;
+		setTimeout(function () {
+			if (!img || img.isConnected === false) { return; }
+			var now = img.getAttribute('src') || img.src || '';
+			if (!now) { return; }
+			img.src = now + (now.indexOf('?') >= 0 ? '&' : '?') + 'retry=' + tries + '_' + Date.now();
+		}, JAWNOS_ICON_RETRY_DELAY * tries);
+	};
+	img.addEventListener('load', check);
+	if (img.complete) { check(); }
+	return true;
+}
+function jawnosIconRetryScan(root) {
+	if (!root) { return 0; }
+	var list = [];
+	if (root.nodeType === 1) { list.push(root); }
+	try {
+		if (root.querySelectorAll) { list = list.concat(Array.prototype.slice.call(root.querySelectorAll('img'))); }
+	}
+	catch (e) {}
+	var found = 0;
+	for (var i = 0; i < list.length; i++) {
+		if (jawnosIconRetryAttach(list[i])) { found++; }
+	}
+	return found;
+}
+if (typeof document != 'undefined' && document.addEventListener) {
+	document.addEventListener('load', function (ev) {
+		var target = ev && ev.target;
+		if (target && jawnosIconIsPicture(target)) { jawnosIconRetryAttach(target); }
+	}, true);
+}
+if (typeof document != 'undefined') {
+	var jawnosIconRetryStart = function () { jawnosIconRetryScan(document); };
+	if (document.readyState === 'loading') { document.addEventListener('DOMContentLoaded', jawnosIconRetryStart); }
+	else if (typeof setTimeout == 'function') { setTimeout(jawnosIconRetryStart, 0); }
 }
 
 var jawnosWindowsDb = null;
@@ -854,6 +923,7 @@ function jawnosWindowsShellRestore(app, timestamp, v) {
 		// current picture, so a restore never draws an empty title bar.
 		var stored_icon = jawnosWindowsIconSrc(row.app || app);
 		if (stored_icon) { restored.find('.window_icon_holder img').first().attr('src', stored_icon); }
+		if (typeof jawnosIconRetryScan == 'function') { jawnosIconRetryScan(restored[0]); }
 		// The last run's shell is painted before the server answers. An older
 		// shell may have no strip, or an empty one: reserve it inline so the
 		// transport row does not jump while the render is on its way.

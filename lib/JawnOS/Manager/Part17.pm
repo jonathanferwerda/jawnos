@@ -647,14 +647,18 @@ sub merge_table_rows {
 											$fi->{'type'} = $type unless $fi->{'type'};
 											my $dest = $destination . $asset;
 
+											# The old local copy is removed only after the incoming file is
+											# actually on this disk under its new name. Shredding it here
+											# used to drop a good thumbnail before the peer fetch could fail,
+											# leaving the app icon blank until it was generated again.
+											my $replaced_local = '';
 											if ($home_match) {
 												my $h_file = $home_match;
 
 												my ($hdestination,$hasset) = &subs::file_device_renamer({ file => $h_file->{$file_type}, app => $h->{'app'}, misc_settings => $misc_settings, type => $h_file->{'type'} });
 												unless ($asset eq $hasset) {
-													if (-e $destination . $hasset) {
-														my $hassethoff = $destination . $hasset;
-														`shred -u $hassethoff`;
+													if (-e $destination . $hasset && ($destination . $hasset) ne $dest) {
+														$replaced_local = $destination . $hasset;
 													}
 												}
 											}
@@ -734,6 +738,9 @@ sub merge_table_rows {
 											}
 											$file = length $kept_path ? $kept_path : $dest;
 											$fi->{$file_type} = $file;
+											if (length $replaced_local && $replaced_local ne $file && -e $file && !&subs::file_sentinel_stub($file)) {
+												&subs::secure_unlink($replaced_local);
+											}
 											# A row written before sizes existed: learn the local size (never a
 											# stub's) so the next merge can compare.
 											if (-e $file && (!defined $fi->{$size_key} || !length $fi->{$size_key}) && !&subs::file_sentinel_stub($file)) {

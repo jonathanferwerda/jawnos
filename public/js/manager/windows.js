@@ -490,6 +490,7 @@ function taskbarDisplayer(destination) {
 	// fingerprint so the next poll does not see those one-time writes as a change.
 	$(destination).attr('data-taskbar-cheap', jawnosTaskbarCheapStamp());
 	$(destination).html(html);
+	if (typeof jawnosIconRetryScan == 'function') { jawnosIconRetryScan($(destination)[0]); }
 	$(destination).find('.window_toggle_name').remove();
 	$(destination).find('.window_toggle_icon').each(function(i,v) {
 		var app = $(v).attr('app');
@@ -1076,6 +1077,7 @@ function windowMaker(response, fragment, refreshWin, options) {
 			// came on screen even when the panel predates the window
 			var made_window = window_id ? document.getElementById(window_id) : null;
 			jawnosWindowHistoryRecord('open', app, window_id, made_window ? $(made_window).find('.name_text').first().text() : '');
+			if (typeof jawnosIconRetryScan == 'function') { jawnosIconRetryScan(document.getElementById(window_id)); }
 			// The desk the window belongs to, and its pile, are set before the
 			// reorganizer lays it into a slot.
 			if (typeof jawnosWorkspaceWindowNew == 'function') { jawnosWorkspaceWindowNew($('#' + window_id), open_desk); }

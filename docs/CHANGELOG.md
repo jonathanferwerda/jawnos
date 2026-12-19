@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-19
 
+- v0.1.6541 - icons: retry a blank thumbnail placeholder on window and taskbar pictures; keep a local thumb through sync
 - v0.1.6540 - relay: resolve a file's remote peer by uuid or signatorial
 - v0.1.6539 - configure: hide the accessibility template rows so a new tracked app saves
 - v0.1.6538 - media: stream FUSE images instead of render_file

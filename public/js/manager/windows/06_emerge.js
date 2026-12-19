@@ -1728,6 +1728,7 @@ function jawnosEmergePreviewLoad() {
 				if (held + html.length > JAWNOS_EMERGE_PREVIEW_MEMORY) { continue; }
 				var node = jawnosEmergePreviewParse(row.preview);
 				if (node) { jawnosEmergePreviewWindowFit(node); }
+				if (node && typeof jawnosIconRetryScan == 'function') { jawnosIconRetryScan(node); }
 				if (node) {
 					// a record written before the header was kept on its own still
 					// carries it in the markup, so read it back once here; one with no
@@ -1844,6 +1845,7 @@ function jawnosEmergePreviewCapture(win) {
 	try { node = win.cloneNode(true); } catch (e) { node = null; }
 	if (!node) { return false; }
 	jawnosEmergePreviewSanitize(node, app);
+	if (typeof jawnosIconRetryScan == 'function') { jawnosIconRetryScan(node); }
 	// The same rule the shell keeps: an appointment that lost its header is a
 	// moment, not the app's next press. The picture the desk already holds (or
 	// the store's) stays, and the capture that follows a put-back header

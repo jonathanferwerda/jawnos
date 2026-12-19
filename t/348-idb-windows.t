@@ -100,6 +100,13 @@ like($store, qr/jawnosWindowsSave\(identity, \{ shell: html, ts: stamp, app: app
 # again) or the one from before the person changed it. Both captures keep the
 # launcher's small route instead, which answers with the current picture.
 like($store, qr/function jawnosWindowsIconSrc\(app\)/, 'a stored icon names the launcher route');
+like($store, qr/function jawnosIconRetryAttach\(img\)/, 'a blank thumbnail placeholder is retried');
+like($store, qr/JAWNOS_ICON_RETRY_MAX = 3/, 'the icon retry is bounded');
+like($store, qr/'retry=' \+ tries/, 'the retry carries a fresh query so the browser asks again');
+like($store, qr/jawnosIconRetryScan\(restored\[0\]\)/, 'a restored shell watches its icon');
+like($windows, qr/jawnosIconRetryScan\(\$\(destination\)\[0\]\)/, 'the taskbar watches the tiles it builds');
+like($windows, qr/jawnosIconRetryScan\(document\.getElementById\(window_id\)\)/, 'a new window watches its title bar icon');
+like($emerge, qr/jawnosIconRetryScan\(node\)/, 'the opening preview watches its icon too');
 like($store, qr/jawnosWindowsShellSanitize\(node, app\)/, 'the shell capture tells the sanitizer whose icon it keeps');
 like($store, qr{/\^window_icon_/}, 'only the title bar icon is replaced with the current picture');
 like($store, qr/restored\.find\('\.window_icon_holder img'\)\.first\(\)\.attr\('src', stored_icon\)/, 'a restore repairs the blank an older shell carried');
@@ -257,6 +264,7 @@ const sandbox = {
 	crypto: globalThis.crypto,
 	TextEncoder: TextEncoder,
 	TextDecoder: TextDecoder,
+	setTimeout: function (fn) { fn(); },
 	console: console
 };
 sandbox.window = sandbox;
@@ -377,6 +385,30 @@ check('an image change repaints the title bar and the search row', repainted ===
 check('and a different app is untouched', ctx.jawnosWindowIconUpdate('other') === 1
 	&& other_icon.src !== 'old'
 	&& /^\/apps\/icon\?app=programming&v=/.test(title_img.src));
+
+// A window/taskbar icon answered with the 1x1 placeholder is asked again.
+function retry_img(src, naturalWidth, cls, id) {
+	var node = {
+		nodeType: 1, tagName: 'IMG', id: id || 'window_icon_9', className: cls || 'window_icon tiny_thumb',
+		complete: true, naturalWidth: naturalWidth, isConnected: true,
+		attrs: { src: src }, listeners: {},
+		getAttribute: function (n) { return Object.prototype.hasOwnProperty.call(this.attrs, n) ? this.attrs[n] : null; },
+		setAttribute: function (n, v) { this.attrs[n] = String(v); },
+		addEventListener: function (n, fn) { this.listeners[n] = fn; }
+	};
+	Object.defineProperty(node, 'src', {
+		get: function () { return this.attrs.src; },
+		set: function (v) { this.attrs.src = String(v); }
+	});
+	return node;
+}
+const blank_icon = retry_img('/file_open?file=%2Fp%2Fx.jpg.enc&thumb=ya', 1);
+check('a placeholder icon is watched and retried', ctx.jawnosIconRetryAttach(blank_icon) === true
+	&& /&retry=1_\d+$/.test(blank_icon.attrs.src));
+const good_icon = retry_img('/file_open?file=%2Fp%2Fx.jpg.enc&thumb=ya', 40);
+ctx.jawnosIconRetryAttach(good_icon);
+check('a real icon is left alone', good_icon.attrs.src === '/file_open?file=%2Fp%2Fx.jpg.enc&thumb=ya');
+check('an unrelated picture is not watched', ctx.jawnosIconRetryAttach(retry_img('/x.png', 1, 'content_photo', 'photo_1')) === false);
 
 process.exit(failures ? 1 : 0);
 JS

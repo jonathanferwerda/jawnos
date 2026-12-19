@@ -70,7 +70,11 @@ our ($APP, $ws_live_window, $encoder, $decoder, $tuuid, $thread_uuid, $universal
 sub action_27002 {
 	my $c = shift;
 	my $app = &subs::unformat_name($c->param('app') // '');
+	# A redirect or a 404 is not the picture either: a browser can keep a
+	# heuristically cached answer for the launcher URL while the app's picture or
+	# session changes. Never cache the miss; a success path sets its own header.
 	my $missing = sub {
+		$c->res->headers->cache_control('no-store, max-age=0');
 		$c->res->code(404);
 		$c->render(text => 'none');
 	};
@@ -88,6 +92,7 @@ sub action_27002 {
 		return;
 	}
 	# a person's own icon is sealed in the vault, and /file_open keeps the gate
+	$c->res->headers->cache_control('no-store, max-age=0');
 	return $c->redirect_to($src) if $src =~ m{\A/file_open};
 	# the hand-drawn set (and any set without a glyph) is already a PNG
 	return $c->redirect_to($src) unless $src =~ /\.svgz?\z/i;
