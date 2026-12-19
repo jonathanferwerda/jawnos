@@ -38,6 +38,10 @@ Read this when a change is visible in the WebUI.
   resources and console errors — and prints them beside `scripts/power_audit.pl`'s Manager-tree CPU,
   wakeups, memory and log context (`--json` for the machine form, `--seconds` for the window,
   `--no-power` to skip the server context, `--root` to point a worktree run at the live house).
+  It also finds the local JawnOS client process trees in `/proc` (jawnos-desktop / jawnos-qt /
+  jawnos-browse, taking only the ancestor when the launcher starts the Qt shell) and samples each
+  with `power_audit.pl --pid --no-log`, so a Qt WebEngine renderer burning CPU is visible beside
+  the server tree (`--no-clients` to skip, `--client-pid N` to sample a named pid).
   The snapshot's `windows`, `timers`, `domNodes` and `surface` fields are the page's own counts;
   a page that did not answer is reported, not treated as zero. `screen` captures the desktop display (`import`/`scrot`/`grim`,
   WebP ≤1024px) and asks the Vision role. Both take `"host"` to run on a known remote machine over the

@@ -13,8 +13,10 @@
 # with its own numbers: open windows and their apps, live/pending timers and
 # callbacks run in the sample window, frame pacing, long tasks, JS heap, DOM
 # size, resources and console errors. The audit then runs
-# scripts/power_audit.pl for the Manager tree's CPU, wakeups and memory so the
-# page's cost can be read against the server's.
+# scripts/power_audit.pl for the Manager tree's CPU, wakeups and memory, and
+# samples each local JawnOS client process tree (jawnos-desktop / jawnos-qt /
+# jawnos-browse and their Qt WebEngine children) with power_audit.pl --pid, so
+# the page's cost can be read against the server's and the renderer's.
 #
 # Read-only for the tree: the only files it touches are the diagnostic answer
 # files the pages themselves POST, which it removes as it reads them.
@@ -46,6 +48,8 @@ webui_audit.pl - real numbers from the connected WebUI pages plus power context
                   min seconds+2, max 30)
   --power SEC     the power_audit.pl sample window in seconds (default 3)
   --no-power      skip the server power context
+  --no-clients    skip the local JawnOS client process trees
+  --client-pid N  sample this pid as a client process tree (repeatable)
   --log-hours N   manager.log window for the power context (default 1)
   --top N         rows in the human group/process lists (default 10)
   --root DIR      the JawnOS tree holding config.json, power_audit.pl and
@@ -56,7 +60,9 @@ webui_audit.pl - real numbers from the connected WebUI pages plus power context
 Sends the `webuiDiag` console command to the connected pages of this machine
 through perl/Websocket.pl, reads the answers from ~/.president/webui_diag and
 removes them as it reads. Then runs scripts/power_audit.pl in --json mode over
-the same window. Read-only for the tree.
+the same window for the Manager tree, and once per local client process tree
+(jawnos-desktop / jawnos-qt / jawnos-browse found in /proc, or a --client-pid)
+with --pid and --no-log. Read-only for the tree.
 USAGE
 }
 
@@ -270,13 +276,15 @@ sub webui_audit_power {
 	return { ok => 0, skipped => 1 } if $interval <= 0;
 	my $log_hours = (defined $opt->{'log_hours'} && "$opt->{'log_hours'}" =~ /^\d+$/) ? $opt->{'log_hours'} + 0 : 1;
 	if (my $run = $opt->{'power_run'}) {
-		my $r = eval { $run->($interval, $log_hours) };
+		my $r = eval { $run->($interval, $log_hours, $opt) };
 		return ref $r eq 'HASH' ? $r : { ok => 0, error => 'the power audit returned no report' };
 	}
 	my $root = (defined $opt->{'root'} && length $opt->{'root'}) ? $opt->{'root'} : "$RealBin/..";
 	my $script = "$root/scripts/power_audit.pl";
 	return { ok => 0, error => "no power_audit.pl in $root" } unless -f $script;
-	my @cmd = ($^X, $script, '--json', '--interval', $interval, '--log-hours', $log_hours);
+	my @cmd = ($^X, $script, '--json', '--interval', $interval);
+	push @cmd, '--no-log' if $opt->{'no_log'};
+	push @cmd, '--log-hours', $log_hours unless $opt->{'no_log'};
 	if (defined $opt->{'pid'} && $opt->{'pid'} =~ /^\d+$/) {
 		push @cmd, '--pid', $opt->{'pid'};
 	}
@@ -293,6 +301,119 @@ sub webui_audit_power {
 	return $report;
 }
 
+# ---- local client process trees ---------------------------------------------
+
+our @WEBUI_AUDIT_CLIENT_NAMES = qw(jawnos-desktop jawnos-qt jawnos-browse);
+
+# The JawnOS client name in an argv, or '' - only argv[0] itself or the script
+# argument after an interpreter (python3 .../jawnos-desktop, env python3 ...),
+# so a grep or a shell command naming the binary is not taken for the app.
+sub webui_audit_client_name_from_argv {
+	my (@argv) = @_;
+	my %want = map { $_ => 1 } @WEBUI_AUDIT_CLIENT_NAMES;
+	my $base = sub {
+		my ($p) = @_;
+		return '' unless defined $p && length $p;
+		my ($b) = $p =~ m{([^/]+)$};
+		return (defined $b && length $b) ? $b : $p;
+	};
+	my $first = $base->($argv[0]);
+	return $first if $want{$first};
+	return '' unless $first =~ /^(?:python(?:\d+(?:\.\d+)?)?|env|sh|bash)$/;
+	for my $i ( 1, 2 ) {
+		next unless defined $argv[$i];
+		my $b = $base->($argv[$i]);
+		return $b if $want{$b};
+	}
+	return '';
+}
+
+sub webui_audit_pid_ppid {
+	my ($proc_root, $pid) = @_;
+	return undef unless defined $pid && "$pid" =~ /^\d+$/;
+	my $stat = '';
+	if (open(my $fh, '<', "$proc_root/$pid/stat")) {
+		local $/;
+		$stat = <$fh> // '';
+		close $fh;
+	}
+	return 0 + $1 if $stat =~ /\)\s+\S+\s+(\d+)\b/;
+	return undef;
+}
+
+# Find the running local JawnOS client roots in a /proc-shaped tree. A
+# launcher and the child it starts (jawnos-desktop -> jawnos-qt) are one tree,
+# so only the ancestor is a root; the Qt WebEngine children are not roots, they
+# come along in the ancestor's power_audit sample.
+sub webui_audit_client_roots {
+	my ($proc_root) = @_;
+	$proc_root = '/proc' unless defined $proc_root && length $proc_root;
+	my $self = $$;
+	opendir(my $dh, $proc_root) or return [];
+	my @pids = sort { $a <=> $b } grep { /^\d+$/ } readdir($dh);
+	closedir $dh;
+	my (@found, %matched);
+	for my $pid ( @pids ) {
+		next if $pid == $self;
+		my $cmdline = '';
+		if (open(my $fh, '<:raw', "$proc_root/$pid/cmdline")) {
+			local $/;
+			$cmdline = <$fh> // '';
+			close $fh;
+		}
+		next unless length $cmdline;
+		my @argv = grep { length } split /\0/, $cmdline;
+		next unless @argv;
+		my $name = &webui_audit_client_name_from_argv(@argv);
+		next unless length $name;
+		push @found, { pid => 0 + $pid, name => $name, cmd => join(' ', @argv) };
+		$matched{0 + $pid} = 1;
+	}
+	my @roots;
+	for my $c ( @found ) {
+		my $ppid = &webui_audit_pid_ppid($proc_root, $c->{'pid'});
+		my $under = 0;
+		my %guard;
+		while (defined $ppid && $ppid > 1 && !$guard{$ppid}++) {
+			if ($matched{$ppid}) { $under = 1; last; }
+			$ppid = &webui_audit_pid_ppid($proc_root, $ppid);
+		}
+		push @roots, $c unless $under;
+	}
+	return \@roots;
+}
+
+# Sample each local client tree with power_audit.pl --pid (no log: the manager
+# log belongs to the server context).
+sub webui_audit_clients {
+	my ($opt) = @_;
+	$opt = {} unless ref $opt eq 'HASH';
+	return [] if $opt->{'no_clients'};
+	my $interval = (defined $opt->{'power_interval'} && "$opt->{'power_interval'}" =~ /^\d+(?:\.\d+)?$/) ? $opt->{'power_interval'} + 0 : 3;
+	return [] if $interval <= 0;
+	my $roots = ref $opt->{'roots'} eq 'ARRAY' ? $opt->{'roots'} : &webui_audit_client_roots($opt->{'proc_root'});
+	my @clients;
+	for my $root ( @$roots ) {
+		next unless ref $root eq 'HASH';
+		my $pid = $root->{'pid'};
+		next unless defined $pid && "$pid" =~ /^\d+$/ && $pid > 0;
+		my $sample = &webui_audit_power({
+			root => $opt->{'root'},
+			power_interval => $interval,
+			no_log => 1,
+			pid => $pid,
+			power_run => $opt->{'power_run'},
+		});
+		push @clients, {
+			name => $root->{'name'} // 'client',
+			pid => 0 + $pid,
+			cmd => $root->{'cmd'} // '',
+			sample => $sample,
+		};
+	}
+	return \@clients;
+}
+
 # ---- report -----------------------------------------------------------------
 
 sub webui_audit_report {
@@ -302,6 +423,7 @@ sub webui_audit_report {
 	my @pages = map { &webui_audit_page($_) } @$snaps;
 	my $host = defined $opt->{'host'} && length $opt->{'host'} ? $opt->{'host'} : hostname();
 	my $power = ref $opt->{'power'} eq 'HASH' ? $opt->{'power'} : {};
+	my $clients = ref $opt->{'clients'} eq 'ARRAY' ? $opt->{'clients'} : [];
 	return {
 		ok => 1,
 		at => &webui_audit_round($opt->{'at'} // time(), 0),
@@ -311,6 +433,8 @@ sub webui_audit_report {
 		error => $opt->{'error'} // '',
 		pages => \@pages,
 		power => $power,
+		clients => $clients,
+		clients_skipped => $opt->{'clients_skipped'} ? 1 : 0,
 	};
 }
 
@@ -404,6 +528,41 @@ sub webui_audit_human {
 		$out .= '  client: ' . $ua . (@client ? ' (' . join(', ', @client) . ')' : '') . "\n";
 	}
 
+	my $clients = ref $report->{'clients'} eq 'ARRAY' ? $report->{'clients'} : [];
+	$out .= "\n";
+	if ($report->{'clients_skipped'}) {
+		$out .= "local client processes: skipped (--no-clients)\n";
+	}
+	elsif (!@$clients) {
+		$out .= "local client processes: none found (no jawnos-desktop/jawnos-qt/jawnos-browse on this machine)\n";
+	}
+	else {
+		$out .= "local client processes\n";
+		for my $c ( @$clients ) {
+			my $s = ref $c->{'sample'} eq 'HASH' ? $c->{'sample'} : {};
+			my $label = ($c->{'name'} // 'client') . ' pid ' . ($c->{'pid'} // 0);
+			if ($s->{'ok'}) {
+				my $t = $s->{'totals'} || {};
+				my $cores = $s->{'cores'} || 1;
+				$out .= sprintf("  %s: %d process(es), CPU %.2f%% of one core (%.2f%% of %d cores), wakeups %.1f/s, %s %.0f MB\n",
+					$label, ($t->{'processes'} // 0), ($t->{'cpu_pct'} // 0), ($t->{'cpu_pct_of_machine'} // 0), $cores,
+					($t->{'wakeups_per_s'} // 0),
+					($t->{'pss_available'} && defined $t->{'pss_mb'} ? 'PSS' : 'RSS'),
+					($t->{'pss_available'} && defined $t->{'pss_mb'} ? $t->{'pss_mb'} : ($t->{'rss_mb'} // 0)));
+				my @procs = @{ $s->{'processes'} || [] };
+				if (@procs) {
+					my $n = @procs > $top ? $top : scalar @procs;
+					$out .= '    top processes: ' . join('; ', map {
+						sprintf('%s pid %d %.2f%% cpu', ($_->{'name'} // '?'), ($_->{'pid'} // 0), ($_->{'cpu_pct'} // 0))
+					} @procs[ 0 .. $n - 1 ]) . "\n";
+				}
+			}
+			else {
+				$out .= '  ' . $label . ': ' . ($s->{'error'} // 'no sample') . "\n";
+			}
+		}
+	}
+
 	my $power = ref $report->{'power'} eq 'HASH' ? $report->{'power'} : {};
 	$out .= "\n";
 	if ($power->{'ok'}) {
@@ -458,6 +617,8 @@ sub main {
 		wait => undef,
 		power => 3,
 		no_power => 0,
+		no_clients => 0,
+		client_pids => [],
 		log_hours => 1,
 		top => 10,
 		root => "$RealBin/..",
@@ -469,6 +630,9 @@ sub main {
 		if ($a eq '--help' || $a eq '-h') { $opt{'help'} = 1; }
 		elsif ($a eq '--json') { $opt{'json'} = 1; }
 		elsif ($a eq '--no-power') { $opt{'no_power'} = 1; }
+		elsif ($a eq '--no-clients') { $opt{'no_clients'} = 1; }
+		elsif ($a =~ /^--client-pid=(\d+)$/) { push @{ $opt{'client_pids'} }, $1; }
+		elsif ($a eq '--client-pid' && defined $argv[$i + 1] && $argv[$i + 1] =~ /^\d+$/) { push @{ $opt{'client_pids'} }, $argv[++$i]; }
 		elsif ($a =~ /^--seconds=(.+)$/) { $opt{'seconds'} = $1; }
 		elsif ($a eq '--seconds' && defined $argv[$i + 1]) { $opt{'seconds'} = $argv[++$i]; }
 		elsif ($a =~ /^--wait=(.+)$/) { $opt{'wait'} = $1; }
@@ -509,9 +673,18 @@ sub main {
 		power_interval => $opt{'power'},
 		log_hours => $opt{'log_hours'},
 	});
+	my $clients_skipped = ($opt{'no_clients'} || $opt{'power'} <= 0) ? 1 : 0;
+	my @client_roots = map { { pid => 0 + $_, name => 'client', cmd => '' } } @{ $opt{'client_pids'} || [] };
+	my $clients = $clients_skipped ? [] : &webui_audit_clients({
+		root => $opt{'root'},
+		power_interval => $opt{'power'},
+		roots => (@client_roots ? \@client_roots : undef),
+	});
 	my $report = &webui_audit_report({
 		snapshots => $asked->{'snapshots'},
 		power => $power,
+		clients => $clients,
+		clients_skipped => $clients_skipped,
 		seconds => $asked->{'seconds'},
 		sent => $asked->{'sent'},
 		error => $asked->{'error'},

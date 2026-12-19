@@ -3,9 +3,11 @@
 #            (windows, live/pending timers and callbacks, frame pacing, long
 #            tasks, heap, DOM size, console, surface) through the webuiDiag
 #            console command, collects the answer files and removes them, and
-#            adds the server power context from power_audit.pl. The page
-#            snapshot carries the new fields and wraps the scheduler without
-#            counting the diagnostic's own timers.
+#            adds the server power context from power_audit.pl and samples each
+#            local JawnOS client process tree (jawnos-desktop / jawnos-qt /
+#            jawnos-browse and their Qt WebEngine children) with --pid --no-log.
+#            The page snapshot carries the new fields and wraps the scheduler
+#            without counting the diagnostic's own timers.
 
 use strict;
 use warnings;
@@ -98,12 +100,21 @@ subtest 'the report and its human form carry the page numbers and the power cont
 		host => 'test-box', seconds => 4, sent => 1,
 		snapshots => [ fixture_snapshot() ],
 		power => $power,
+		clients => [ {
+			name => 'jawnos-desktop', pid => 4242, cmd => '/usr/bin/python3 /opt/jawnos/desktop/jawnos-desktop --engine qt',
+			sample => {
+				ok => 1, window_seconds => 3, cores => 8,
+				totals => { processes => 6, cpu_pct => 42.1, cpu_pct_of_machine => 5.26, wakeups_per_s => 80, rss_mb => 700, pss_mb => 620, pss_available => 1 },
+				processes => [ { name => 'QtWebEngineProcess', pid => 4250, cpu_pct => 30.5, pss_mb => 400 } ],
+			},
+		} ],
 	});
 	ok($report->{'ok'}, 'report ok');
 	is($report->{'host'}, 'test-box', 'names the host');
 	is(scalar @{ $report->{'pages'} }, 1, 'one page');
 	is($report->{'pages'}[0]{'timers'}{'raf_runs'}, 240, 'the page record keeps the real numbers');
 	is($report->{'power'}{'totals'}{'cpu_pct'}, 12.34, 'the power totals are carried');
+	is($report->{'clients'}[0]{'pid'}, 4242, 'the local client tree is carried');
 	my $text = &webui_audit_human($report, { top => 10 });
 	like($text, qr/^webui audit - test-box$/m, 'names the host');
 	like($text, qr/pages answered: 1/, 'says how many pages answered');
@@ -117,6 +128,8 @@ subtest 'the report and its human form carry the page numbers and the power cont
 	like($text, qr/rolling 3m: 2 janky second\(s\) of 3 visible, worst fps 31, video dropped \+9, stalls 2/, 'summarises the rolling history');
 	like($text, qr/console: 1 error\(s\), 1 warning\(s\)/, 'reports the console counts');
 	like($text, qr/client: Mozilla\/5\.0 QtWebEngine\/6\.8 \(Linux x86_64, 8 cores, 8 GB\)/, 'reports the client');
+	like($text, qr/local client processes\n  jawnos-desktop pid 4242: 6 process\(es\), CPU 42\.10% of one core \(5\.26% of 8 cores\), wakeups 80\.0\/s, PSS 620 MB/, 'reports the local client process tree');
+	like($text, qr/top processes: QtWebEngineProcess pid 4250 30\.50% cpu/, 'names the renderer process');
 	like($text, qr/server context \(power_audit, 5\.0 s window, 8 cores\)/, 'heads the server context');
 	like($text, qr/tree: 12 process\(es\), CPU 12\.34% of one core \(1\.54% of 8 cores\), wakeups 40\.0\/s, RSS 905 MB/, 'reports the tree totals');
 	like($text, qr/top groups: manager 5\.20% cpu, 300 MB; websocket 3\.10% cpu, 120 MB/, 'reports the top groups');
@@ -132,6 +145,7 @@ subtest 'a page that did not answer is reported, and skipped power is named' => 
 	my $text = &webui_audit_human($report, { top => 10 });
 	like($text, qr/pages answered: 0/, 'zero pages');
 	like($text, qr/no connected page answered/, 'says no page answered');
+	like($text, qr/local client processes: none found/, 'says no local client process was found');
 	like($text, qr/server context: skipped \(--no-power\)/, 'says the power context was skipped');
 };
 
@@ -169,6 +183,56 @@ subtest 'no answer leaves the report empty without dying' => sub {
 	is(scalar @{ $asked->{'snapshots'} }, 0, 'no snapshot without an answer');
 };
 
+subtest 'client process discovery finds the desktop tree once and ignores lookalikes' => sub {
+	is(&webui_audit_client_name_from_argv('/usr/bin/python3', '/home/x/.local/share/jawnos/desktop/jawnos-desktop', '--engine', 'qt'), 'jawnos-desktop', 'python3 running the desktop script');
+	is(&webui_audit_client_name_from_argv('/usr/bin/env', 'python3', '/opt/jawnos/jawnos-qt'), 'jawnos-qt', 'env python3 running jawnos-qt');
+	is(&webui_audit_client_name_from_argv('jawnos-desktop'), 'jawnos-desktop', 'a direct executable name');
+	is(&webui_audit_client_name_from_argv('/usr/bin/grep', 'jawnos-desktop'), '', 'a grep naming the binary is not the app');
+	is(&webui_audit_client_name_from_argv('/bin/sh', '-c', 'exec jawnos-desktop'), '', 'a shell command string is not the app');
+
+	my $proc = tempdir(CLEANUP => 1);
+	for my $pid ( 100 .. 104 ) { make_path("$proc/$pid"); }
+	write_file("$proc/100/cmdline", join("\0", '/usr/bin/python3', '/home/x/.local/share/jawnos/desktop/jawnos-desktop', '--engine', 'qt', ''));
+	write_file("$proc/100/stat", "100 (jawnos-desktop) S 1 100 100 0 -1\n");
+	write_file("$proc/101/cmdline", join("\0", '/usr/bin/python3', '/home/x/desktop/jawnos-qt', ''));
+	write_file("$proc/101/stat", "101 (jawnos-qt) S 100 101 101 0 -1\n");
+	write_file("$proc/102/cmdline", join("\0", '/usr/lib/qt6/libexec/QtWebEngineProcess', '--type=renderer', ''));
+	write_file("$proc/102/stat", "102 (QtWebEngineProc) S 100 102 102 0 -1\n");
+	write_file("$proc/103/cmdline", join("\0", '/usr/bin/grep', 'jawnos-desktop', ''));
+	write_file("$proc/103/stat", "103 (grep) S 1 103 103 0 -1\n");
+	write_file("$proc/104/cmdline", join("\0", '/usr/bin/env', 'python3', '/opt/jawnos/desktop/jawnos-qt', ''));
+	write_file("$proc/104/stat", "104 (jawnos-qt) S 1 104 104 0 -1\n");
+	my $roots = &webui_audit_client_roots($proc);
+	my @by_pid = sort { $a->{'pid'} <=> $b->{'pid'} } @$roots;
+	is(scalar @by_pid, 2, 'two roots: the desktop launcher and the standalone qt shell');
+	is($by_pid[0]{'pid'}, 100, 'the desktop pid');
+	is($by_pid[0]{'name'}, 'jawnos-desktop', 'named jawnos-desktop');
+	is($by_pid[1]{'pid'}, 104, 'the standalone qt shell');
+	is($by_pid[1]{'name'}, 'jawnos-qt', 'named jawnos-qt');
+};
+
+subtest 'each local client root is sampled with power_audit --pid and --no-log' => sub {
+	my @calls;
+	my $clients = &webui_audit_clients({
+		power_interval => 2,
+		roots => [ { pid => 4242, name => 'jawnos-desktop', cmd => '/usr/bin/python3 jawnos-desktop' } ],
+		power_run => sub {
+			my ($interval, $hours, $o) = @_;
+			push @calls, [ $interval, $hours, $o ];
+			return { ok => 1, window_seconds => $interval, cores => 8, totals => { processes => 6, cpu_pct => 42.1, pss_mb => 620, pss_available => 1 } };
+		},
+	});
+	is(scalar @calls, 1, 'sampled once per client root');
+	is($calls[0][0], 2, 'with the power interval');
+	is($calls[0][2]{'pid'}, 4242, 'with the client pid');
+	ok($calls[0][2]{'no_log'}, 'and without the manager log');
+	is($clients->[0]{'name'}, 'jawnos-desktop', 'the client record keeps the name');
+	is($clients->[0]{'pid'}, 4242, 'and the pid');
+	is($clients->[0]{'sample'}{'totals'}{'cpu_pct'}, 42.1, 'and the sampled tree');
+	my $none = &webui_audit_clients({ no_clients => 1, roots => [ { pid => 1 } ] });
+	is(scalar @$none, 0, '--no-clients samples nothing');
+};
+
 subtest 'the power context is a seam and a skip' => sub {
 	my @args;
 	my $power = &webui_audit_power({
@@ -193,6 +257,8 @@ subtest 'the script and the page snapshot carry the contract' => sub {
 	like($src, qr/\.president\/webui_diag/, 'reads the answer folder');
 	like($src, qr/power_audit\.pl/, 'runs power_audit.pl for context');
 	like($src, qr/Websocket::send\('server'/, 'sends through the manager websocket');
+	like($src, qr/--no-clients/, 'can skip the local client sampling');
+	like($src, qr/webui_audit_client_roots/, 'finds the local client process trees');
 	my $js = read_file("$root/public/js/universal/09_webui_diag.js");
 	like($js, qr/window\.setInterval = function/, 'the page counts live intervals');
 	like($js, qr/window\.requestAnimationFrame = function/, 'and live rAF callbacks');
