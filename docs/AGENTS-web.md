@@ -31,7 +31,15 @@ Read this when a change is visible in the WebUI.
   console ring, resources, JS heap and the real profile's storage/IndexedDB/Service Workers, then
   POSTs to `/manager/webui_diag` (marked `X-Requested-With: XMLHttpRequest` for the CSRF guard; answer files in `~/.president/webui_diag`). Use it
   for playback jitter on a machine (local or `"host"`): it separates video decoder/network stalls
-  from page-render jank. `screen` captures the desktop display (`import`/`scrot`/`grim`,
+  from page-render jank. For a performance picture without the agent, `perl scripts/webui_audit.pl`
+  asks the same connected pages (jawnos-desktop, jawnos-app, browser tabs) for the page's real
+  numbers — client surface, open windows and their apps, live/pending intervals, timeouts and rAFs
+  plus the callbacks run in the sample window, frame pacing, long tasks, JS heap, DOM nodes,
+  resources and console errors — and prints them beside `scripts/power_audit.pl`'s Manager-tree CPU,
+  wakeups, memory and log context (`--json` for the machine form, `--seconds` for the window,
+  `--no-power` to skip the server context, `--root` to point a worktree run at the live house).
+  The snapshot's `windows`, `timers`, `domNodes` and `surface` fields are the page's own counts;
+  a page that did not answer is reported, not treated as zero. `screen` captures the desktop display (`import`/`scrot`/`grim`,
   WebP ≤1024px) and asks the Vision role. Both take `"host"` to run on a known remote machine over the
   signed agent-host rail (`/manager/agent/host/screen`, `/webui`); `terminal` takes `"host"` too
   (`/exec`). Guard still stages a destructive remote command for the person's yes; Sandbox refuses all

@@ -40,6 +40,90 @@
 	};
 	window.__jawnosWebuiDiag = { history: history, console: consoleRing, longTasks: longTasks };
 
+	// ---- live scheduler accounting ------------------------------------------
+	// The browser exposes no list of pending timers, so wrap the scheduler once
+	// at load and keep counts. Every open window's pollers and rAF loops live
+	// here, and a window that closed without clearing its timers shows up as a
+	// count that never falls. The diagnostic's own timers use the native calls
+	// captured here, so they never appear in the page's numbers.
+	var timerStats = { intervalRuns: 0, timeoutRuns: 0, rafRuns: 0 };
+	var timerCounts = { intervals: 0, timeouts: 0, rafs: 0 };
+	var liveTimers = {}, liveRafs = {};
+	var nativeSetInterval = (typeof window.setInterval === 'function') ? window.setInterval.bind(window) : null;
+	var nativeClearInterval = (typeof window.clearInterval === 'function') ? window.clearInterval.bind(window) : null;
+	var nativeSetTimeout = (typeof window.setTimeout === 'function') ? window.setTimeout.bind(window) : null;
+	var nativeClearTimeout = (typeof window.clearTimeout === 'function') ? window.clearTimeout.bind(window) : null;
+	var nativeRaf = (typeof window.requestAnimationFrame === 'function') ? window.requestAnimationFrame.bind(window) : null;
+	var nativeCancelRaf = (typeof window.cancelAnimationFrame === 'function') ? window.cancelAnimationFrame.bind(window) : null;
+	function timerGone(id) {
+		var key = 't' + id;
+		var kind = liveTimers[key];
+		if (kind === undefined) { return; }
+		delete liveTimers[key];
+		if (kind === 'interval' && timerCounts.intervals > 0) { timerCounts.intervals--; }
+		else if (kind === 'timeout' && timerCounts.timeouts > 0) { timerCounts.timeouts--; }
+	}
+	function rafGone(id) {
+		var key = 'r' + id;
+		if (!liveRafs[key]) { return; }
+		delete liveRafs[key];
+		if (timerCounts.rafs > 0) { timerCounts.rafs--; }
+	}
+	try {
+		if (nativeSetInterval) {
+			window.setInterval = function (fn, ms) {
+				var args = Array.prototype.slice.call(arguments, 2);
+				var wrapped = (typeof fn === 'function') ? function () {
+					timerStats.intervalRuns++;
+					return fn.apply(this, arguments);
+				} : fn;
+				var id = nativeSetInterval.apply(null, [wrapped, ms].concat(args));
+				liveTimers['t' + id] = 'interval';
+				timerCounts.intervals++;
+				return id;
+			};
+		}
+		if (nativeSetTimeout) {
+			window.setTimeout = function (fn, ms) {
+				var args = Array.prototype.slice.call(arguments, 2);
+				var id;
+				var wrapped = (typeof fn === 'function') ? function () {
+					timerGone(id);
+					timerStats.timeoutRuns++;
+					return fn.apply(this, arguments);
+				} : fn;
+				id = nativeSetTimeout.apply(null, [wrapped, ms].concat(args));
+				liveTimers['t' + id] = 'timeout';
+				timerCounts.timeouts++;
+				return id;
+			};
+		}
+		if (nativeClearInterval) {
+			window.clearInterval = function (id) { timerGone(id); return nativeClearInterval(id); };
+		}
+		if (nativeClearTimeout) {
+			window.clearTimeout = function (id) { timerGone(id); return nativeClearTimeout(id); };
+		}
+		if (nativeRaf) {
+			window.requestAnimationFrame = function (fn) {
+				if (typeof fn !== 'function') { return nativeRaf(fn); }
+				var id;
+				var wrapped = function (ts) {
+					rafGone(id);
+					timerStats.rafRuns++;
+					return fn(ts);
+				};
+				id = nativeRaf(wrapped);
+				liveRafs['r' + id] = 1;
+				timerCounts.rafs++;
+				return id;
+			};
+		}
+		if (nativeCancelRaf) {
+			window.cancelAnimationFrame = function (id) { rafGone(id); return nativeCancelRaf(id); };
+		}
+	} catch (e) { /* frozen scheduler */ }
+
 	// ---- console / error ring ------------------------------------------------
 	function pushLog(level, args) {
 		try {
@@ -106,21 +190,21 @@
 			}
 		}
 		state.lastFrame = ts;
-		if (typeof requestAnimationFrame === 'function') {
-			monitorFrame = requestAnimationFrame(frameTick);
+		if (nativeRaf) {
+			monitorFrame = nativeRaf(frameTick);
 		}
 	}
 	function monitorStop() {
 		monitorOn = false;
-		if (monitorFrame != null) { try { cancelAnimationFrame(monitorFrame); } catch (e) {} }
-		if (monitorBucket != null) { try { clearInterval(monitorBucket); } catch (e) {} }
-		if (monitorIdle != null) { try { clearTimeout(monitorIdle); } catch (e) {} }
+		if (monitorFrame != null && nativeCancelRaf) { try { nativeCancelRaf(monitorFrame); } catch (e) {} }
+		if (monitorBucket != null && nativeClearInterval) { try { nativeClearInterval(monitorBucket); } catch (e) {} }
+		if (monitorIdle != null && nativeClearTimeout) { try { nativeClearTimeout(monitorIdle); } catch (e) {} }
 		monitorFrame = null; monitorBucket = null; monitorIdle = null;
 		state.lastFrame = 0;
 	}
 	function monitorStart() {
-		if (monitorIdle != null) { try { clearTimeout(monitorIdle); } catch (e) {} }
-		monitorIdle = setTimeout(monitorStop, MONITOR_IDLE_MS);
+		if (monitorIdle != null && nativeClearTimeout) { try { nativeClearTimeout(monitorIdle); } catch (e) {} }
+		if (nativeSetTimeout) { monitorIdle = nativeSetTimeout(monitorStop, MONITOR_IDLE_MS); }
 		if (monitorOn) { return; }
 		monitorOn = true;
 		state.lastFrame = 0;
@@ -128,10 +212,10 @@
 		// last-three-minutes, not a museum of the morning.
 		var cutoff = Date.now() / 1000 - HIST_MAX;
 		while (history.length && Number(history[0].t) < cutoff) { history.shift(); }
-		if (typeof requestAnimationFrame === 'function') {
-			monitorFrame = requestAnimationFrame(frameTick);
+		if (nativeRaf) {
+			monitorFrame = nativeRaf(frameTick);
 		}
-		try { monitorBucket = setInterval(sampleBucket, 1000); } catch (e) {}
+		try { if (nativeSetInterval) { monitorBucket = nativeSetInterval(sampleBucket, 1000); } } catch (e) {}
 	}
 	['pointerdown', 'keydown', 'wheel', 'touchstart'].forEach(function (ev) {
 		try { document.addEventListener(ev, monitorStart, { passive: true, capture: true }); } catch (e) {}
@@ -281,12 +365,12 @@
 					}
 				}
 				last = ts;
-				if (typeof requestAnimationFrame === 'function') { requestAnimationFrame(frame); }
+				if (nativeRaf) { nativeRaf(frame); }
 			}
-			if (typeof requestAnimationFrame === 'function') { requestAnimationFrame(frame); }
+			if (nativeRaf) { nativeRaf(frame); }
 			var onVis = function () { if (document.hidden) { hidden = true; } };
 			try { document.addEventListener('visibilitychange', onVis); } catch (e) {}
-			setTimeout(function () {
+			nativeSetTimeout(function () {
 				done = true;
 				try { document.removeEventListener('visibilitychange', onVis); } catch (e) {}
 				var wall = Math.max(0.001, (nowFn() - t0) / 1000);
@@ -354,12 +438,12 @@
 		return new Promise(function (resolve) {
 			var done = false;
 			function fin(v) { if (!done) { done = true; resolve(v); } }
-			var timer = setTimeout(function () { fin(null); }, 2500);
+			var timer = nativeSetTimeout(function () { fin(null); }, 2500);
 			var rq;
-			try { rq = indexedDB.open(String(db.name)); } catch (e) { clearTimeout(timer); fin(null); return; }
-			rq.onerror = function () { clearTimeout(timer); fin(null); };
-			rq.onblocked = function () { clearTimeout(timer); fin(null); };
-			rq.onsuccess = function () { clearTimeout(timer); fin(rq.result); };
+			try { rq = indexedDB.open(String(db.name)); } catch (e) { nativeClearTimeout(timer); fin(null); return; }
+			rq.onerror = function () { nativeClearTimeout(timer); fin(null); };
+			rq.onblocked = function () { nativeClearTimeout(timer); fin(null); };
+			rq.onsuccess = function () { nativeClearTimeout(timer); fin(rq.result); };
 		});
 	}
 	function idbStoreInfo(db, name) {
@@ -367,7 +451,7 @@
 			var info = { name: String(name), count: null, keys: [] };
 			var done = false;
 			function fin() { if (!done) { done = true; resolve(info); } }
-			var timer = setTimeout(fin, 1200);
+			var timer = nativeSetTimeout(fin, 1200);
 			try {
 				var tx = db.transaction(name, 'readonly');
 				var os = tx.objectStore(name);
@@ -377,16 +461,16 @@
 				var cur = os.openCursor();
 				cur.onsuccess = function () {
 					var cursor = cur.result;
-					if (!cursor) { clearTimeout(timer); fin(); return; }
+					if (!cursor) { nativeClearTimeout(timer); fin(); return; }
 					try {
 						var k = cursor.key;
 						info.keys.push(String(typeof k === 'string' ? k : JSON.stringify(k)).slice(0, 120));
 					} catch (e) {}
-					if (info.keys.length >= 5) { clearTimeout(timer); fin(); return; }
-					try { cursor.continue(); } catch (e) { clearTimeout(timer); fin(); }
+					if (info.keys.length >= 5) { nativeClearTimeout(timer); fin(); return; }
+					try { cursor.continue(); } catch (e) { nativeClearTimeout(timer); fin(); }
 				};
-				cur.onerror = function () { clearTimeout(timer); fin(); };
-			} catch (e) { clearTimeout(timer); fin(); }
+				cur.onerror = function () { nativeClearTimeout(timer); fin(); };
+			} catch (e) { nativeClearTimeout(timer); fin(); }
 		});
 	}
 	async function snapshotStorage() {
@@ -464,22 +548,78 @@
 		return out;
 	}
 
+	// ---- the page's own shape ------------------------------------------------
+	// The audit cares about how many jawnos windows the page carries and which
+	// scheduler work they keep alive, not just the frame rate.
+	function windowSummary() {
+		var out = { total: 0, open: 0, minimized: 0, hidden: 0, apps: [] };
+		var els = [];
+		try { els = Array.prototype.slice.call(document.querySelectorAll('.wind')); } catch (e) {}
+		var counts = {};
+		for (var i = 0; i < els.length; i++) {
+			var el = els[i];
+			out.total++;
+			var app = String(el.getAttribute('app') || '');
+			var style = el.style || {};
+			var hidden = !!el.hasAttribute('hidden');
+			var minimized = el.getAttribute('view') === 'minimized' || style.display === 'none';
+			if (hidden) { out.hidden++; }
+			else if (minimized) { out.minimized++; }
+			else { out.open++; }
+			var key = app || '(none)';
+			counts[key] = (counts[key] || 0) + 1;
+		}
+		out.apps = Object.keys(counts).map(function (k) {
+			return { app: k, count: counts[k] };
+		}).sort(function (a, b) {
+			return (b.count - a.count) || (a.app < b.app ? -1 : (a.app > b.app ? 1 : 0));
+		});
+		return out;
+	}
+	function timerSummary() {
+		return {
+			intervals: timerCounts.intervals, timeouts: timerCounts.timeouts, rafs: timerCounts.rafs,
+			intervalRuns: timerStats.intervalRuns, timeoutRuns: timerStats.timeoutRuns, rafRuns: timerStats.rafRuns
+		};
+	}
+	function surfaceName() {
+		var ua = navigator.userAgent || '';
+		try {
+			if (window.JawnAdmin) { return 'app'; }
+			if (window.__jawnQtShim || /QtWebEngine/.test(ua)) { return 'desktop-qt'; }
+			if ((document.documentElement && document.documentElement.classList && document.documentElement.classList.contains('jawnos_webview'))
+				|| (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.jawnos)) { return 'desktop-webkit'; }
+			if (/Android/.test(ua) && /\bwv\b/.test(ua)) { return 'app'; }
+		} catch (e) { /* no window */ }
+		return 'browser';
+	}
+	function domNodeCount() {
+		try { return document.getElementsByTagName('*').length; } catch (e) { return 0; }
+	}
+
 	window.jawnosWebuiDiagReport = function (rid, seconds) {
 		rid = String(rid || '');
 		if (!/^[A-Za-z0-9_\-]{4,80}$/.test(rid)) { return; }
 		var secs = Number(seconds) || 4;
 		if (!(secs >= 1)) { secs = 1; }
 		if (secs > 15) { secs = 15; }
+		var timersBefore = timerSummary();
 		Promise.all([measureWindow(secs), snapshotStorage()]).then(function (all) {
 			var win = all[0], store = all[1];
+			var timersAfter = timerSummary();
 			var snap = {
 				at: Date.now(),
 				href: String(location.origin || '') + String(location.pathname || ''),
 				title: document.title,
+				surface: surfaceName(),
 				visibility: document.visibilityState, hidden: !!document.hidden,
 				viewport: { width: window.innerWidth || 0, height: window.innerHeight || 0, dpr: window.devicePixelRatio || 1 },
 				screen: { width: (window.screen && screen.width) || 0, height: (window.screen && screen.height) || 0 },
 				userAgent: navigator.userAgent || '', platform: navigator.platform || '',
+				hardware: {
+					cores: navigator.hardwareConcurrency || null,
+					deviceMemoryGb: navigator.deviceMemory || null
+				},
 				online: (typeof navigator.onLine === 'boolean') ? navigator.onLine : null,
 				connection: (navigator.connection ? {
 					effectiveType: navigator.connection.effectiveType || '',
@@ -488,6 +628,15 @@
 					saveData: !!navigator.connection.saveData
 				} : null),
 				fullscreen: !!(document.fullscreenElement || document.webkitFullscreenElement),
+				windows: windowSummary(),
+				timers: {
+					intervals: timersAfter.intervals, timeouts: timersAfter.timeouts, rafs: timersAfter.rafs,
+					intervalRuns: timersAfter.intervalRuns - timersBefore.intervalRuns,
+					timeoutRuns: timersAfter.timeoutRuns - timersBefore.timeoutRuns,
+					rafRuns: timersAfter.rafRuns - timersBefore.rafRuns,
+					windowSeconds: secs
+				},
+				domNodes: domNodeCount(),
 				memory: (window.performance && performance.memory) ? {
 					usedBytes: performance.memory.usedJSHeapSize,
 					totalBytes: performance.memory.totalJSHeapSize,
