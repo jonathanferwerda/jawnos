@@ -196,6 +196,20 @@ is($drew{'geek_bar'}, -15, 'the next shelf covers the rest');
 	&subs::backfills()->{'vape_usage_rate_recompute_v1'}->();
 	is($db3->query("select value from settings where app='vape' and setting='usage_rate'")->hash->{'value'},
 		'20.0000 mL', 'the recalibration backfill counts the account-tagged stock and stores the corrected rate');
+	# A concurrent first run wrote the same source rows more than once; the
+	# dedupe backfill keeps one copy and v2 recalculates the final rate.
+	$db3->query("insert into warehouse (item, unit, quantity, kind, type, account, timestamp, server_time, uuid, place, app_uuid, data, ost) select item, unit, quantity, kind, type, account, timestamp, server_time, uuid || '-dup', place, app_uuid, data, ost from warehouse where app_uuid in ('tx-vape','stop-vape')");
+	is($db3->query("select count(*) c from warehouse where app_uuid in ('tx-vape','stop-vape')")->hash->{'c'}, 4,
+		'the fixture has duplicated source rows before dedupe');
+	&subs::backfills()->{'vape_backfill_dedupe_v1'}->();
+	is($db3->query("select count(*) c from warehouse where app_uuid in ('tx-vape','stop-vape')")->hash->{'c'}, 2,
+		'the dedupe backfill keeps one row per source identity');
+	is($db3->query("select round(sum(cast(quantity as real)),1) q from warehouse where app_uuid in ('tx-vape','stop-vape')")->hash->{'q'} + 0, 0,
+		'and the shelf balance returns to its single-run value');
+	$db3->query("update settings set value='1.0000 mL' where app='vape' and setting='usage_rate'");
+	&subs::backfills()->{'vape_usage_rate_recompute_v2'}->();
+	is($db3->query("select value from settings where app='vape' and setting='usage_rate'")->hash->{'value'},
+		'20.0000 mL', 'the final recompute restores the correct rate after dedupe');
 }
 
 # ------------------------------------------ slth merge and 1 -> 20/30 repair

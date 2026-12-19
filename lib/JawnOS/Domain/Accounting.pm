@@ -1416,6 +1416,65 @@ sub purchase_source_uuid_parent {
 				. $data_only . ' data-only, ' . $stock_fixed . ' stock row(s)');
 			return 1;
 		},
+		'vape_backfill_dedupe_v1' => sub {
+			# Some machines ran the vape backfill from more than one worker before
+			# the backfill table recorded it, writing every stock-in, shelf draw
+			# and usage row three times. Keep one row per source identity.
+			my $before = &db_query(
+				"select count(*) as n from warehouse w join appointments a on a.uuid = w.app_uuid and a.app='vape'"
+				. " where w.kind in ('stock','usage') and w.data like '%\"source\":\"vape\"%'"
+			)->hashes->[0];
+			my $before_n = ($before ? ($before->{'n'} || 0) : 0) + 0;
+			&db_query(
+				"delete from warehouse where rowid in ("
+				. " select w.rowid from warehouse w join appointments a on a.uuid = w.app_uuid and a.app='vape'"
+				. " where w.kind in ('stock','usage') and w.data like '%\"source\":\"vape\"%'"
+				. " and w.rowid > ("
+				. "   select min(w2.rowid) from warehouse w2 where w2.app_uuid = w.app_uuid"
+				. "   and coalesce(w2.item,'') = coalesce(w.item,'')"
+				. "   and coalesce(w2.place,'') = coalesce(w.place,'')"
+				. "   and coalesce(w2.kind,'') = coalesce(w.kind,'')"
+				. "   and coalesce(w2.type,'') = coalesce(w.type,'')"
+				. "   and cast(w2.quantity as real) = cast(w.quantity as real)"
+				. "   and coalesce(w2.timestamp,'') = coalesce(w.timestamp,'')"
+				. "   and coalesce(w2.data,'') = coalesce(w.data,'')"
+				. " )"
+				. ")"
+			);
+			my $after = &db_query(
+				"select count(*) as n from warehouse w join appointments a on a.uuid = w.app_uuid and a.app='vape'"
+				. " where w.kind in ('stock','usage') and w.data like '%\"source\":\"vape\"%'"
+			)->hashes->[0];
+			my $after_n = ($after ? ($after->{'n'} || 0) : 0) + 0;
+			&say_it('backfill vape_backfill_dedupe_v1: ' . $before_n . ' -> ' . $after_n . ' vape ledger row(s)');
+			return 1;
+		},
+		'vape_usage_rate_recompute_v2' => sub {
+			# Final calibration after the duplicate ledger rows and repaired 1 mL
+			# purchases are in order; a person's own setting still wins.
+			my $app = 'vape';
+			my $now = &rightNow();
+			my $row = &db_query(
+				"select rowid as row_id, value, server_time from settings where app=? and setting='usage_rate' order by rowid desc limit 1",
+				$app
+			)->hashes->[0];
+			return 1 unless $row;
+			my $bf = &db_query("select server_time from backfills where name='vape_usage_rate_recompute_v1' limit 1")->hashes->[0];
+			if ($bf && $row->{'server_time'} && abs(($row->{'server_time'} // 0) - ($bf->{'server_time'} // 0)) > 600000) {
+				&say_it('backfill vape_usage_rate_recompute_v2: stored usage_rate was set by a person; left alone');
+				return 1;
+			}
+			my $rate = &subs::usage_rate_for($app, $now, 1);
+			my $value = $rate->{'value'} || 0;
+			if ($value > 0) {
+				my $text = sprintf('%.4f', $value) . ' ' . ($rate->{'unit'} || 'each');
+				if (($row->{'value'} // '') ne $text) {
+					&db_update('settings', { value => $text, server_time => $now }, { rowid => $row->{'row_id'} });
+				}
+				&say_it('backfill vape_usage_rate_recompute_v2: ' . $text);
+			}
+			return 1;
+		},
 		'vape_merge_slth_v1' => sub {
 			# Fold the historical spelling `slth` into the real Stlth shelf:
 			# warehouse rows, transaction/appointment items and the umbrella list.
