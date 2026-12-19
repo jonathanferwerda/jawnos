@@ -42,10 +42,14 @@ chdir "$FindBin::Bin/.." or do {
 
 our ($opt_status, $opt_window, $opt_read, $opt_selftest, $opt_help);
 our ($opt_fixture, $opt_timeout, $opt_max_nodes, $opt_display);
+our ($opt_windows, $opt_act, $opt_target);
 GetOptions(
 	'status'      => \$opt_status,
 	'window'      => \$opt_window,
 	'read'        => \$opt_read,
+	'windows'     => \$opt_windows,
+	'act=s'       => \$opt_act,
+	'target=s'    => \$opt_target,
 	'selftest'    => \$opt_selftest,
 	'help|h'      => \$opt_help,
 	'fixture=s'   => \$opt_fixture,
@@ -53,7 +57,7 @@ GetOptions(
 	'max-nodes=i' => \$opt_max_nodes,
 	'display=s'   => \$opt_display,
 ) or do {
-	print STDERR "usage: perl scripts/desktop_x11.pl [--status|--window|--read|--selftest] [--fixture PATH] [--timeout SEC]\n";
+	print STDERR "usage: perl scripts/desktop_x11.pl [--status|--window|--windows|--read|--act ACTION --target TEXT|--selftest] [--fixture PATH] [--timeout SEC]\n";
 	exit 2;
 };
 if ($opt_help) {
@@ -62,7 +66,10 @@ usage: perl scripts/desktop_x11.pl [options]
 
   --status          report X11 tool availability and display
   --window          read the active window's identity and geometry
+  --windows         list the X11 client windows (identity, title, bounds, active, minimized)
   --read            read the active window plus OCR text and node boxes (default)
+  --act ACTION      minimize, restore, activate or close_window a window (with --target)
+  --target TEXT     an app name, class, title or window id; empty or that/this/it means the active window
   --fixture PATH    read a JSON fixture instead of the live X11 display
   --timeout SEC     timeout for each helper command (default 10)
   --max-nodes N     cap OCR nodes returned (default 120)
@@ -203,7 +210,7 @@ sub parse_geometry {
 
 sub parse_xprop {
 	my ($text) = @_;
-	my %out = ( class => '', app => '', title => '', pid => 0 );
+	my %out = ( class => '', app => '', title => '', pid => 0, state => [], types => [] );
 	for my $line ( split /\n/, (defined $text ? $text : '') ) {
 		$line = trim($line);
 		next unless length $line;
@@ -232,6 +239,12 @@ sub parse_xprop {
 		}
 		elsif ($name eq '_NET_WM_PID') {
 			$out{'pid'} = int($1) if $raw =~ /^(\d+)/;
+		}
+		elsif ($name eq '_NET_WM_STATE') {
+			$out{'state'} = [ grep { length } map { trim($_) } split /,/, $raw ];
+		}
+		elsif ($name eq '_NET_WM_WINDOW_TYPE') {
+			$out{'types'} = [ grep { length } map { trim($_) } split /,/, $raw ];
 		}
 	}
 	return \%out;
@@ -329,6 +342,254 @@ sub parse_ocr_tsv {
 	my $text = join("\n", @text_lines);
 	$text = substr($text, 0, 8000) . '…' if length($text) > 8000;
 	return (\@nodes, \@text_lines, $text);
+}
+
+sub parse_client_list {
+	my ($text) = @_;
+	my $raw = defined $text ? $text : '';
+	if ($raw =~ /=\s*(.*)$/s) { $raw = $1; }
+	my @ids;
+	for my $tok ( $raw =~ /0x[0-9a-fA-F]+|\d+/g ) {
+		my $id = $tok =~ /^0x/i ? hex($tok) : int($tok);
+		push @ids, $id if $id > 0;
+	}
+	return @ids;
+}
+
+my %WINDOW_ACTIVE_WORD = map { $_ => 1 } qw(
+	that this it active current focus focused window
+	active_window current_window this_window that_window focused_window front
+);
+
+sub match_window {
+	my ($windows, $target, $active_id) = @_;
+	my $t = lc trim($target // '');
+	$t =~ s/^(?:the|a|an|my)\s+//;
+	$t =~ s/\s+window$// if $t =~ /\s/;
+	$t = trim($t);
+	my @list = ref $windows eq 'ARRAY' ? @{$windows} : ();
+	unless (length $t) {
+		$t = 'that';
+	}
+	if ($WINDOW_ACTIVE_WORD{$t}) {
+		my ($win) = grep { ref $_ eq 'HASH' && $_->{'active'} } @list;
+		return { window => $win } if $win;
+		return { error => 'no_active_window' };
+	}
+	if ($t =~ /^(0x[0-9a-f]+|\d+)$/i) {
+		my $want_id = $1 =~ /^0x/i ? hex($1) : int($1);
+		my ($win) = grep { ref $_ eq 'HASH' && int($_->{'id'} || 0) == $want_id } @list;
+		return $win ? { window => $win } : { error => 'window_not_found' };
+	}
+	my @tokens = grep { length $_ >= 2 } ($t =~ /[a-z0-9]+/g);
+	my @scored;
+	for my $i ( 0 .. $#list ) {
+		my $w = $list[$i];
+		next unless ref $w eq 'HASH';
+		my %f = (
+			app => lc($w->{'app'} // ''),
+			class => lc($w->{'class'} // ''),
+			title => lc($w->{'title'} // ''),
+		);
+		my $score = 0;
+		for my $value ( values %f ) {
+			next unless length $value;
+			if ($value eq $t) { $score = 100; last; }
+			if (index($value, $t) >= 0 || index($t, $value) >= 0) {
+				my $s = 80 + length($value);
+				$score = $s if $s > $score;
+			}
+		}
+		if (!$score && @tokens) {
+			my $best = 0;
+			for my $value ( values %f ) {
+				next unless length $value;
+				my $hits = 0;
+				for my $tok ( @tokens ) { $hits++ if index($value, $tok) >= 0; }
+				next unless $hits;
+				my $s = 50 * $hits / scalar(@tokens);
+				$s += 5 if $hits == scalar(@tokens);
+				$best = $s if $s > $best;
+			}
+			$score = $best;
+		}
+		next if $score < 45;
+		push @scored, [ $score, ($w->{'active'} ? 1 : 0), $i, $w ];
+	}
+	return { error => 'window_not_found' } unless @scored;
+	@scored = sort { $b->[0] <=> $a->[0] || $b->[1] <=> $a->[1] || $b->[2] <=> $a->[2] } @scored;
+	return { window => $scored[0]->[3] };
+}
+
+sub fixture_windows {
+	my ($data) = @_;
+	my $raw_list;
+	if (ref $data->{'windows'} eq 'ARRAY') { $raw_list = $data->{'windows'}; }
+	elsif (ref $data->{'window'} eq 'HASH') {
+		$raw_list = [ { %{ $data->{'window'} }, active => 1 } ];
+	}
+	else { $raw_list = []; }
+	my @out;
+	for my $raw ( @{$raw_list} ) {
+		next unless ref $raw eq 'HASH';
+		my $id = int($raw->{'id'} // 0);
+		next unless $id;
+		my $left = int($raw->{'left'} // 0);
+		my $top = int($raw->{'top'} // 0);
+		my $width = int($raw->{'width'} // 0);
+		my $height = int($raw->{'height'} // 0);
+		next unless $width > 0 && $height > 0;
+		my @state = ref $raw->{'state'} eq 'ARRAY' ? @{ $raw->{'state'} } : ();
+		my $minimized = $raw->{'minimized'} ? 1 : grep { $_ eq '_NET_WM_STATE_HIDDEN' } @state;
+		push @out, {
+			id => $id, app => $raw->{'app'} // '', class => $raw->{'class'} // '',
+			title => $raw->{'title'} // $raw->{'window_title'} // '',
+			pid => int($raw->{'pid'} // 0),
+			active => $raw->{'active'} ? 1 : 0,
+			minimized => $minimized ? 1 : 0,
+			window => {
+				id => $id, left => $left, top => $top, width => $width, height => $height,
+				right => $left + $width, bottom => $top + $height,
+			},
+			window_bounds => [ $left, $top, $left + $width, $top + $height ],
+		};
+	}
+	return \@out;
+}
+
+sub live_windows {
+	my $display = resolve_display();
+	return { ok => 0, backend => 'x11', supported => 0, error => 'No X11 display is available on this machine.' }
+		unless length $display;
+	my $xdotool = which('xdotool');
+	my $xprop = which('xprop');
+	my @missing;
+	push @missing, 'xdotool' unless length $xdotool;
+	push @missing, 'xprop' unless length $xprop;
+	return { ok => 0, backend => 'x11', supported => 0, error => 'Missing X11 readers: ' . join(', ', @missing) . '.' }
+		if @missing;
+	my $timeout = defined $opt_timeout && $opt_timeout > 0 ? $opt_timeout : $DEFAULT_TIMEOUT;
+	my $active_run = run_capture($timeout, $xdotool, 'getactivewindow');
+	my $active_id = 0;
+	if ($active_run->{'ok'} && !$active_run->{'timed_out'} && ($active_run->{'status'} || 0) == 0) {
+		$active_id = parse_active_window_id($active_run->{'stdout'});
+	}
+	unless ($active_id) {
+		my $root = run_capture($timeout, $xprop, '-root', '_NET_ACTIVE_WINDOW');
+		$active_id = parse_active_window_id($root->{'stdout'}) if $root->{'ok'};
+	}
+	my @ids;
+	for my $prop_name ( '_NET_CLIENT_LIST_STACKING', '_NET_CLIENT_LIST' ) {
+		my $run = run_capture($timeout, $xprop, '-root', $prop_name);
+		@ids = parse_client_list($run->{'stdout'}) if $run->{'ok'};
+		last if @ids;
+	}
+	my (@wins, %seen);
+	for my $wid ( @ids ) {
+		next if $seen{$wid}++;
+		last if @wins >= 128;
+		my $prop_run = run_capture($timeout, $xprop, '-id', $wid,
+			'WM_CLASS', '_NET_WM_NAME', 'WM_NAME', '_NET_WM_PID', '_NET_WM_STATE', '_NET_WM_WINDOW_TYPE');
+		my $props = parse_xprop($prop_run->{'stdout'});
+		my $skip_type = 0;
+		foreach my $type ( @{ $props->{'types'} || [] } ) {
+			if ($type =~ /_NET_WM_WINDOW_TYPE_(?:DESKTOP|DOCK|TOOLBAR|MENU|UTILITY|SPLASH|NOTIFICATION|POPUP_MENU|DROPDOWN_MENU|TOOLTIP|COMBO|DND)$/) {
+				$skip_type = 1;
+				last;
+			}
+		}
+		next if $skip_type;
+		my $geo_run = run_capture($timeout, $xdotool, 'getwindowgeometry', '--shell', $wid);
+		my $geo = parse_geometry($geo_run->{'stdout'});
+		next unless $geo;
+		next if $geo->{'width'} < 20 || $geo->{'height'} < 20;
+		my $minimized = grep { $_ eq '_NET_WM_STATE_HIDDEN' } @{ $props->{'state'} || [] };
+		my $focused = grep { $_ eq '_NET_WM_STATE_FOCUSED' } @{ $props->{'state'} || [] };
+		my $active = ($active_id && $wid == $active_id) || $focused ? 1 : 0;
+		push @wins, {
+			id => $wid, app => $props->{'app'} // '', class => $props->{'class'} // '',
+			title => $props->{'title'} // '', pid => int($props->{'pid'} || 0),
+			active => $active, minimized => $minimized ? 1 : 0,
+			window => {
+				id => $wid, left => $geo->{'left'}, top => $geo->{'top'},
+				width => $geo->{'width'}, height => $geo->{'height'},
+				right => $geo->{'left'} + $geo->{'width'}, bottom => $geo->{'top'} + $geo->{'height'},
+			},
+			window_bounds => [ $geo->{'left'}, $geo->{'top'},
+				$geo->{'left'} + $geo->{'width'}, $geo->{'top'} + $geo->{'height'} ],
+		};
+	}
+	return { ok => 1, backend => 'x11', service_connected => 1, active_window_id => $active_id, windows => \@wins };
+}
+
+sub do_windows {
+	if (defined $opt_fixture && length $opt_fixture) {
+		my $loaded = load_fixture($opt_fixture);
+		return $loaded if !$loaded->{'ok'};
+		my $wins = fixture_windows($loaded->{'data'});
+		my ($active) = map { $_->{'id'} } grep { $_->{'active'} } @{$wins};
+		return { ok => 1, backend => 'x11', active_window_id => ($active || 0), windows => $wins };
+	}
+	return live_windows();
+}
+
+sub do_act {
+	my $act = lc trim($opt_act // '');
+	$act = 'minimize' if $act eq 'minimise';
+	$act = 'restore' if $act =~ /^(?:unminimize|restore_window|unhide)$/;
+	$act = 'activate' if $act =~ /^(?:focus|bring_to_front|raise)$/;
+	$act = 'close_window' if $act =~ /^(?:close|closewindow)$/;
+	my %allowed = map { $_ => 1 } qw(minimize restore activate close_window);
+	return { ok => 0, backend => 'x11', error => 'I do not know that window action.' } unless $allowed{$act};
+	my ($list, $active_id, $fixture_mode);
+	if (defined $opt_fixture && length $opt_fixture) {
+		my $loaded = load_fixture($opt_fixture);
+		return $loaded if !$loaded->{'ok'};
+		$list = fixture_windows($loaded->{'data'});
+		my ($active) = map { $_->{'id'} } grep { $_->{'active'} } @{$list};
+		$active_id = $active || 0;
+		$fixture_mode = 1;
+	}
+	else {
+		my $r = live_windows();
+		return $r if !$r->{'ok'};
+		$list = $r->{'windows'};
+		$active_id = $r->{'active_window_id'};
+	}
+	my $target = trim($opt_target // '');
+	my $picked = match_window($list, $target, $active_id);
+	unless ($picked->{'window'}) {
+		my $err = $picked->{'error'} || 'window_not_found';
+		my $msg = $err eq 'no_active_window' ? 'There is no active window to act on.'
+			: 'I could not find a window matching "' . $target . '".';
+		return { ok => 0, backend => 'x11', error => $msg, action => $act, target => $target };
+	}
+	my $win = $picked->{'window'};
+	my $wid = int($win->{'id'});
+	my @steps;
+	if ($act eq 'minimize') { @steps = ( [ 'windowminimize', $wid ] ); }
+	elsif ($act eq 'restore') { @steps = ( [ 'windowmap', $wid ], [ 'windowraise', $wid ], [ 'windowactivate', $wid ] ); }
+	elsif ($act eq 'activate') { @steps = ( [ 'windowraise', $wid ], [ 'windowactivate', $wid ] ); }
+	elsif ($act eq 'close_window') { @steps = ( [ 'windowclose', $wid ] ); }
+	my $xdotool = which('xdotool');
+	my @commands = map { [ 'xdotool', @{$_} ] } @steps;
+	if ($fixture_mode) {
+		return { ok => 1, backend => 'x11', fixture => 1, action => $act, target => $target,
+			window => $win, commands => \@commands };
+	}
+	return { ok => 0, backend => 'x11', error => 'xdotool is not installed.' } unless length $xdotool;
+	my $timeout = defined $opt_timeout && $opt_timeout > 0 ? $opt_timeout : $DEFAULT_TIMEOUT;
+	foreach my $step ( @steps ) {
+		my @argv = ( $xdotool, @{$step} );
+		my $run = run_capture($timeout, @argv);
+		if (!$run->{'ok'} || $run->{'timed_out'} || ($run->{'status'} || 0) != 0) {
+			my $why = trim($run->{'stderr'} || $run->{'error'} || 'xdotool failed');
+			return { ok => 0, backend => 'x11', action => $act, target => $target, window => $win,
+				error => 'The window action failed: ' . $why };
+		}
+	}
+	return { ok => 1, backend => 'x11', action => $act, target => $target, window => $win,
+		commands => \@commands, ran => 1 };
 }
 
 sub live_window_info {
@@ -434,6 +695,10 @@ sub load_fixture {
 	return { ok => 0, backend => 'x11', error => 'The X11 fixture is not valid JSON.' }
 		unless ref $data eq 'HASH';
 	my $win = ref $data->{'window'} eq 'HASH' ? $data->{'window'} : {};
+	if (!%{$win} && ref $data->{'windows'} eq 'ARRAY') {
+		my ($first) = grep { ref $_ eq 'HASH' } @{ $data->{'windows'} };
+		$win = $first if $first;
+	}
 	my $left = int($win->{'left'} // 0);
 	my $top = int($win->{'top'} // 0);
 	my $width = int($win->{'width'} // 0);
@@ -539,9 +804,22 @@ sub run_selftest {
 		&& $geo->{'width'} == 800 && $geo->{'height'} == 600);
 	my $xw = parse_geometry("  Absolute upper-left X:  14\n  Absolute upper-left Y:  36\n  Width:  900\n  Height: 700\n");
 	$check->('xwininfo geometry parses', $xw && $xw->{'left'} == 14 && $xw->{'width'} == 900);
-	my $props = parse_xprop("WM_CLASS(STRING) = \"chromium\", \"Chromium\"\n_NET_WM_NAME(UTF8_STRING) = \"Facebook - Chromium\"\n_NET_WM_PID(CARDINAL) = 4321\n");
+	my $props = parse_xprop("WM_CLASS(STRING) = \"chromium\", \"Chromium\"\n_NET_WM_NAME(UTF8_STRING) = \"Facebook - Chromium\"\n_NET_WM_PID(CARDINAL) = 4321\n_NET_WM_STATE(ATOM) = _NET_WM_STATE_HIDDEN, _NET_WM_STATE_FOCUSED\n");
 	$check->('xprop properties parse', $props->{'class'} eq 'chromium' && $props->{'app'} eq 'Chromium'
 		&& $props->{'title'} eq 'Facebook - Chromium' && $props->{'pid'} == 4321);
+	$check->('xprop state parses', (grep { $_ eq '_NET_WM_STATE_HIDDEN' } @{ $props->{'state'} || [] }) ? 1 : 0);
+	my @clients = parse_client_list("_NET_CLIENT_LIST_STACKING(WINDOW): window id # 0x1400007, 0x1600003\n");
+	$check->('client list parses', @clients == 2 && $clients[0] == 0x1400007 && $clients[1] == 0x1600003);
+	my $wins = [
+		{ id => 10, app => 'Chromium', class => 'chromium', title => 'Inbox - Chromium', active => 0 },
+		{ id => 20, app => 'Zed', class => 'zed', title => 'jawnos — Zed', active => 1 },
+	];
+	my $zed = match_window($wins, 'zed', 20);
+	$check->('window matches by app name', $zed->{'window'} && $zed->{'window'}{'id'} == 20);
+	my $that = match_window($wins, 'that', 20);
+	$check->('that names the active window', $that->{'window'} && $that->{'window'}{'id'} == 20);
+	my $none = match_window($wins, 'gimp', 20);
+	$check->('an unknown window does not match', $none->{'error'} && $none->{'error'} eq 'window_not_found');
 	$check->('active window id parses', parse_active_window_id("_NET_ACTIVE_WINDOW(WINDOW): window id # 0x1400007\n") == 0x1400007);
 	my $screen = parse_screen_size("1920 1080\n");
 	$check->('screen size parses', $screen && $screen->{'width'} == 1920 && $screen->{'height'} == 1080);
@@ -574,6 +852,14 @@ if ($opt_selftest) {
 }
 if ($opt_status) {
 	say_json(live_status());
+	exit 0;
+}
+if ($opt_windows) {
+	say_json(do_windows());
+	exit 0;
+}
+if (defined $opt_act && length $opt_act) {
+	say_json(do_act());
 	exit 0;
 }
 if ($opt_window) {

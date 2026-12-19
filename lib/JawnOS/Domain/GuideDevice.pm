@@ -482,10 +482,26 @@ my $resolve_desktop_point = sub {
 sub guide_device_screen_action($args = undef) {
 	$args = {} unless ref $args eq 'HASH';
 	my $act = lc($clean->($args->{'action'}, 40));
+	my %window_act = map { $_ => 1 } qw(minimize restore activate close_window);
 	if ($is_mobile->()) {
+		return { ok => 0, error => 'Window control is available on the desktop only.' }
+			if $window_act{$act};
 		my $r = eval { &subs::accessibility_action($args) };
 		$r = { ok => 0, error => 'Android bridge did not answer' } unless ref $r eq 'HASH';
 		return $r;
+	}
+	if ($window_act{$act}) {
+		my $target = $clean->($args->{'resource_id'} // $args->{'target'}, 200);
+		my @argv = ( '--act', $act, '--timeout', '8' );
+		push @argv, '--target', $target if length $target;
+		my $r = $run_x11->(\@argv, 12);
+		unless (ref $r eq 'HASH' && $r->{'ok'}) {
+			my $msg = (ref $r eq 'HASH' && $clean->($r->{'error'}, 300)) || 'The window action failed.';
+			return { ok => 0, error => $msg };
+		}
+		my $win = ref $r->{'window'} eq 'HASH' ? $r->{'window'} : {};
+		return { ok => 1, action => $act, target => $target,
+			matched => ($win->{'id'} // ''), window => $win };
 	}
 	return { ok => 0, error => 'unsupported_action' }
 		unless $act =~ /^(?:click|set_text|scroll_forward|scroll_backward)$/;

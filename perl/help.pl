@@ -7526,6 +7526,54 @@ sub open_url_intent_plan {
 	};
 }
 
+# ---- controlling an X11 window -------------------------------------------
+# "Minimize zed" and "minimize that" are clear OS commands, not a capability
+# question. The window target stays in the person's words; the X11 reader
+# resolves app, class or title, and that/this/it means the active window.
+sub window_intent_plan {
+	my ($question) = @_;
+	return undef unless defined $question && length "$question";
+	my $raw = lc "$question";
+	$raw =~ s/\x{2018}|\x{2019}/'/g;
+	$raw =~ s/^\s+|\s+$//g;
+	$raw =~ s/[.!?]+\s*$//;
+	$raw =~ s/^(?:please\s+|can\s+you\s+|could\s+you\s+|would\s+you\s+|will\s+you\s+)//;
+	my ($verb, $target);
+	if ($raw =~ /^(?:minimize|minimise)(?:\s+(.*))?$/) {
+		($verb, $target) = ('minimize', defined $1 ? $1 : '');
+	}
+	elsif ($raw =~ /^(?:restore|unminimize)(?:\s+(.*))?$/) {
+		($verb, $target) = ('restore', defined $1 ? $1 : '');
+	}
+	elsif ($raw =~ /^(?:activate|focus)\s+(.+)$/) {
+		($verb, $target) = ('activate', $1);
+	}
+	elsif ($raw =~ /^bring\s+(.+?)\s+to\s+(?:the\s+)?front$/) {
+		($verb, $target) = ('activate', $1);
+	}
+	else {
+		return undef;
+	}
+	$target = defined $target ? "$target" : '';
+	$target =~ s/^\s+|\s+$//g;
+	$target =~ s/[.!?,;:]+$//;
+	$target =~ s/^(?:the|a|an|my)\s+//;
+	if ($verb eq 'restore' && length $target && $target !~ /^(?:that|this|it|window|current|active)$/
+		&& $raw !~ /\bwindow\b/) {
+		return undef;
+	}
+	my $is_active = (!length $target || $target =~ /^(?:that|this|it|window|current|active|front)$/)
+		? 1 : 0;
+	if (!$is_active && $target =~ /\s/) {
+		$target =~ s/\s+(?:window|app|application)$//;
+	}
+	$target = 'that' if $is_active;
+	return {
+		action => 'accessibility_action', do => $verb,
+		resource_id => $target, final => 1,
+	};
+}
+
 sub start_intent_plan {
 	my ($question) = @_;
 	return undef unless defined $question && length "$question";
@@ -7848,6 +7896,7 @@ sub guide_intent_plan {
 		|| &ide_intent_plan($question)
 		|| &power_intent_plan($question)
 		|| &open_url_intent_plan($question)
+		|| &window_intent_plan($question)
 		|| &delayed_intent_plan($question)
 		|| &stop_intent_plan($question)
 		|| &start_intent_plan($question)
@@ -8260,6 +8309,7 @@ sub guide_contract_prompt {
   {"verb":"act","do":"screen","action":"read"}  read the screen's visible text and node ids (desktop or phone)
   {"verb":"act","do":"screen","action":"scroll_forward"}  scroll the screen; scroll_backward goes up
   {"verb":"act","do":"screen","action":"click","target":"n12"}  act on a screen node from the read, or on the desktop a described element found by Vision; action may also be set_text (with text), back, home or recents
+  {"verb":"act","do":"screen","action":"minimize","target":"zed"}  minimize, restore, activate or close_window an X11 desktop window by app or title; target that/this/it means the active window
   {"verb":"plan","steps":[ ... ]}                several things in one breath, in the person's order
   {"verb":"stop","app":"email test","when":"in 10 minutes"}  stop what the app has running; when is optional, and it acts at once - never staged
   {"verb":"generate","kind":"image","prompt":"a red barn at dawn","app":"kitchen renovation"}  make an image, a sound or a video; prompt is self-contained, app is optional

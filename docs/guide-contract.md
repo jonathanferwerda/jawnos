@@ -59,8 +59,10 @@ description such as "the picture from Joe"), `set_text` (with `text`),
 screen. A desktop click uses the OCR node box, an OCR text match, or the Vision
 role on a screenshot when the target is only described; scroll uses the X11
 window centre and typing/clicking are injected through `perl/remote_input.pl`
-(xdotool on X11, dotool/ydotool on Wayland). A screen action is a write and is
-proposed for confirmation.
+(xdotool on X11, dotool/ydotool on Wayland). On the X11 desktop `action` may
+also be `minimize`, `restore`, `activate` or `close_window`: the target is an
+app name, class, window title or id, and `that`/`this`/`it` means the active
+window. A screen action is a write and is proposed for confirmation.
 
 The record verbs are **top-level verbs, not `act` + `do`**, because the `do`
 namespace already belongs to app actions: `notes/delete` is a real app action

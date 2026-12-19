@@ -101,6 +101,43 @@ my $fixture = write_json_file('desktop_x11.json', {
 	is($json2->{'nodes'}[0]{'id'}, $nodes->[0]{'id'}, 'the same screen gives the same node id');
 }
 
+# ---------------------------------------------------------------- script windows + act
+my $wins_fixture = write_json_file('desktop_windows.json', {
+	windows => [
+		{ id => 10, app => 'Chromium', class => 'chromium', title => 'Inbox - Chromium',
+		  left => 0, top => 0, width => 1200, height => 800, active => 0 },
+		{ id => 20, app => 'Zed', class => 'zed', title => 'jawnos - Zed',
+		  left => 100, top => 50, width => 900, height => 700, active => 1 },
+	],
+});
+{
+	my ($rc, $json) = run_script('--windows', '--fixture', $wins_fixture);
+	is($rc, 0, 'fixture windows mode exits cleanly');
+	ok($json->{'ok'}, 'fixture windows mode reports ok');
+	my $wins = ref $json->{'windows'} eq 'ARRAY' ? $json->{'windows'} : [];
+	is(scalar @{$wins}, 2, 'both windows are listed');
+	is($wins->[1]{'app'}, 'Zed', 'with the app name');
+	is($wins->[1]{'active'}, 1, 'and its active flag');
+	is_deeply($wins->[1]{'window_bounds'}, [ 100, 50, 1000, 750 ], 'and its screen bounds');
+
+	($rc, $json) = run_script('--act', 'minimize', '--target', 'zed', '--fixture', $wins_fixture);
+	is($rc, 0, 'fixture act exits cleanly');
+	ok($json->{'ok'}, 'minimize zed resolves in fixture mode');
+	is($json->{'action'}, 'minimize', 'naming the action');
+	is($json->{'window'}{'id'}, 20, 'and the matched Zed window');
+	is_deeply($json->{'commands'}, [ [ 'xdotool', 'windowminimize', 20 ] ],
+		'with the xdotool command it would run');
+
+	($rc, $json) = run_script('--act', 'minimize', '--target', 'that', '--fixture', $wins_fixture);
+	is($json->{'window'}{'id'}, 20, 'minimize that picks the active window');
+	($rc, $json) = run_script('--act', 'activate', '--target', 'chromium', '--fixture', $wins_fixture);
+	is($json->{'window'}{'id'}, 10, 'activate matches a window by app name');
+	is_deeply($json->{'commands'}[0], [ 'xdotool', 'windowraise', 10 ], 'raising it first');
+	($rc, $json) = run_script('--act', 'minimize', '--target', 'gimp', '--fixture', $wins_fixture);
+	ok(!$json->{'ok'}, 'an unknown window is a failure');
+	like($json->{'error'}, qr/could not find a window matching "gimp"/, 'naming the target');
+}
+
 # ---------------------------------------------------------------- GuideDevice X11 path
 require './perl/gb/03_engines_and_tools.pl';
 require './perl/help.pl';
@@ -242,6 +279,65 @@ my $x11_window = {
 	$r = subs::guide_device_screen_action({ action => 'click', resource_id => 'the picture from Joe' });
 	ok(!$r->{'ok'}, 'an unreadable Vision reply is a failure');
 	like($r->{'error'}, qr/location I can read/, 'with a clear message');
+}
+
+# ------------------------------------------------------------ window control
+{
+	my @captured;
+	local *subs::device_setter = sub { 'computer' };
+	local *subs::accessibility_linux_capture = sub {
+		my ($argv) = @_;
+		my $cmd = join(' ', @{ ref $argv eq 'ARRAY' ? $argv : [] });
+		push @captured, $cmd;
+		return { ok => 1, stdout => JSON::PP->new->utf8->canonical->encode({
+			ok => 1, backend => 'x11', action => 'minimize', target => 'zed',
+			window => { id => 20, app => 'Zed', class => 'zed', title => 'jawnos - Zed' },
+			commands => [ [ 'xdotool', 'windowminimize', 20 ] ], ran => 1,
+		}), status => 0 };
+	};
+	my $r = subs::guide_device_screen_action({ action => 'minimize', resource_id => 'zed' });
+	ok($r->{'ok'}, 'GuideDevice minimizes a window through the X11 script');
+	is($r->{'action'}, 'minimize', 'naming the action');
+	is($r->{'matched'}, 20, 'and the matched window id');
+	like($captured[-1], qr/desktop_x11\.pl --act minimize .*--target zed/, 'passing the action and target');
+
+	local *subs::device_setter = sub { 'mobile' };
+	$r = subs::guide_device_screen_action({ action => 'minimize', resource_id => 'zed' });
+	ok(!$r->{'ok'}, 'window control is refused on the phone');
+	like($r->{'error'}, qr/desktop only/, 'with a clear message');
+}
+
+# ------------------------------------------------------------ deterministic and contract shapes
+{
+	my $p = help::window_intent_plan('minimize that.');
+	ok(ref $p eq 'HASH', 'minimize that becomes a deterministic plan');
+	is($p->{'action'}, 'accessibility_action', 'as the screen action');
+	is($p->{'do'}, 'minimize', 'with minimize');
+	is($p->{'resource_id'}, 'that', 'and the active-window word');
+	ok($p->{'final'}, 'and the reply is final');
+	is(help::guide_intent_plan('minimize that.')->{'do'}, 'minimize', 'the full intent chain reaches it');
+
+	$p = help::window_intent_plan('minimize zed');
+	is($p->{'resource_id'}, 'zed', 'minimize zed keeps the window name');
+	$p = help::window_intent_plan('activate chromium');
+	is($p->{'do'}, 'activate', 'activate names the action');
+	is($p->{'resource_id'}, 'chromium', 'and the window target');
+	$p = help::window_intent_plan('bring zed to the front');
+	is($p->{'do'}, 'activate', 'bring ... to the front activates');
+	is($p->{'resource_id'}, 'zed', 'its target');
+	ok(!defined help::window_intent_plan('restore the backup'), 'an ordinary restore sentence is not a window plan');
+
+	my $a = subs::guide_contract_normalize({ verb => 'act', do => 'screen', action => 'minimize', target => 'zed' });
+	is($a->{'action'}, 'accessibility_action', 'screen minimize normalizes to the screen action');
+	is($a->{'do'}, 'minimize', 'with minimize');
+	is($a->{'resource_id'}, 'zed', 'and the window target');
+	$a = subs::guide_contract_normalize({ verb => 'act', do => 'screen', action => 'minimize' });
+	is($a->{'do'}, 'minimize', 'minimize without a target still normalizes');
+	ok(!exists $a->{'resource_id'}, 'leaving the active window as the target');
+	$a = subs::guide_contract_normalize({ verb => 'act', do => 'screen', action => 'close', target => 'zed' });
+	is($a->{'do'}, 'close_window', 'screen close maps to close_window');
+	ok(subs::accessibility_action_validate({ action => 'minimize' })->{'ok'}, 'minimize validates with no node id');
+	ok(subs::accessibility_action_validate({ action => 'close_window' })->{'ok'}, 'close_window validates with no node id');
 }
 
 done_testing();

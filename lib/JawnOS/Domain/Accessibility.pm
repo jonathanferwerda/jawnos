@@ -588,7 +588,7 @@ sub accessibility_linux_sensors($opts) {
 # accessibility.context bridge args: { package?, screenshot? }
 # accessibility.action  bridge args: { action, text?, resource_id?, direction? }
 
-my @accessibility_actions = qw(click set_text scroll_forward scroll_backward back home recents);
+my @accessibility_actions = qw(click set_text scroll_forward scroll_backward back home recents minimize restore activate close_window);
 
 sub accessibility_action_names {
 	return @accessibility_actions;

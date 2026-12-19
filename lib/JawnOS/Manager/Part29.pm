@@ -1640,6 +1640,8 @@ sub guide_verb_execute($c, $action, $opts = undef) {
 			}
 			my $phrase = $args{'do'};
 			$phrase .= ' ' . $args{'resource_id'} if $args{'do'} eq 'click' && length($args{'resource_id'} // '');
+			$phrase .= ' ' . $args{'resource_id'}
+				if $args{'do'} =~ /^(?:minimize|restore|activate|close_window)$/ && length($args{'resource_id'} // '');
 			$phrase .= ' "' . $args{'text'} . '"' if $args{'do'} eq 'set_text' && defined $args{'text'};
 			$phrase =~ s/_/ /g;
 			$phrase =~ s/\s+/ /g;
@@ -1663,6 +1665,9 @@ sub guide_verb_execute($c, $action, $opts = undef) {
 		}
 		my $label = $valid->{'args'}{'action'};
 		$label =~ s/_/ /g;
+		my $target = $valid->{'args'}{'resource_id'} // '';
+		$label .= ' ' . $target
+			if $label =~ /^(?:minimize|restore|activate|close window)$/ && length $target && $target ne 'that';
 		my $screen = ((&subs::device_setter() // '') eq 'mobile') ? 'phone screen' : 'screen';
 		return { ok => 1, speech => 'Done: ' . $label . ' on the ' . $screen . '.', app => 'accessibility' };
 	}

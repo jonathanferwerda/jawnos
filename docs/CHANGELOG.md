@@ -4,6 +4,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 (`v<version> - ...`) mark the points where `VERSION` was bumped.
 
 ## 2026-12-19
+- v0.1.6621 - guide: X11 window minimize/restore/activate/close by app or title
 - v0.1.6619 - voice: the desktop listener keeps the per-device preference setting
 - v0.1.6618 - voice: per-device listener preference in Sound and the arbiter, and the phone wake word
 - v0.1.6616 - voice: per-device listener preference in Sound and the arbiter, and the phone listens for the wake word in a foreground service

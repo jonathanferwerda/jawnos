@@ -598,8 +598,12 @@ sub guide_contract_normalize {
 				if ($sub eq 'scroll_up' || $sub eq 'up' || $direction =~ /^(?:up|backward|back)$/) { $sub = 'scroll_backward'; }
 				else { $sub = 'scroll_forward'; }
 			}
-			my %ok = map { $_ => 1 } qw(click set_text scroll_forward scroll_backward back home recents);
-			return { action => 'ask', text => 'I do not know that screen action. Say read, scroll down, scroll up, click or type.' }
+			$sub = 'minimize' if $sub =~ /^(?:minimise|minimize_window|hide_window)$/;
+			$sub = 'restore' if $sub =~ /^(?:unminimize|restore_window|unhide)$/;
+			$sub = 'activate' if $sub =~ /^(?:focus|bring_to_front|raise|front)$/;
+			$sub = 'close_window' if $sub =~ /^(?:close|closewindow)$/;
+			my %ok = map { $_ => 1 } qw(click set_text scroll_forward scroll_backward back home recents minimize restore activate close_window);
+			return { action => 'ask', text => 'I do not know that screen action. Say read, scroll down, scroll up, click, type or minimize a window.' }
 				unless $ok{$sub};
 			my %screen = (action => 'accessibility_action', do => $sub);
 			my $target = '';
@@ -623,12 +627,18 @@ sub guide_contract_normalize {
 				}
 				last if defined $type_text;
 			}
+			my %window_act = map { $_ => 1 } qw(minimize restore activate close_window);
+			if ($window_act{$sub} && !length $target && defined $type_text) {
+				$target = $type_text;
+				$target =~ s/^\s+|\s+$//g;
+				undef $type_text;
+			}
 			return { action => 'ask', text => 'Which screen item should I click?' }
 				if $sub eq 'click' && !length $target;
 			return { action => 'ask', text => 'What should I type?' }
 				if $sub eq 'set_text' && !defined $type_text;
 			$screen{'resource_id'} = $target if length $target;
-			$screen{'text'} = $type_text if defined $type_text;
+			$screen{'text'} = $type_text if defined $type_text && !$window_act{$sub};
 			$screen{'confirmed'} = $action->{'confirmed'} if defined $action->{'confirmed'};
 			return \%screen;
 		}
