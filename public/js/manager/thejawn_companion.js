@@ -2602,14 +2602,25 @@ function thejawnBubbleRenderContext(r, sent) {
 	thejawnBubblePlace(thejawnCompanionEl());
 }
 
-function thejawnBubbleWebMeasure() {
+function thejawnBubbleWebMeasure(action, ctx) {
+	action = action || {};
+	ctx = ctx || {};
 	/* The manager page owns the Web window: this restores and raises it and
 	   starts its own measure toggle, whether the window was behind another,
-	   minimised, or the page had been away. */
+	   minimised, or the page had been away; with a site URL and no window it
+	   opens the site in a real Web window first. */
 	if (typeof window.jawnosWebMeasureOpen === 'function') {
-		var status = String(window.jawnosWebMeasureOpen() || '');
+		var status = String(window.jawnosWebMeasureOpen({
+			url: String(action.url || ctx.url || ''),
+			app: String(action.app || ''),
+			title: String(action.title || ctx.title || '')
+		}) || '');
 		if (status === 'clicked' || status === 'already') {
 			thejawnBubbleStatus(thejawnBubbleT('Choose the value to measure on the page.'));
+			return;
+		}
+		if (status === 'opening') {
+			thejawnBubbleStatus(thejawnBubbleT('Opening the website…'));
 			return;
 		}
 		thejawnBubbleStatus(thejawnBubbleT('Open a website in Web to use its data as a measure.'));
@@ -2654,7 +2665,7 @@ function thejawnBubbleContextAct(action, button) {
 	var op = String(action.op || action.id || '');
 	if (!op) { return; }
 	var ctx = thejawnBubbleContextSent || {};
-	if (op === 'web_measure') { thejawnBubbleWebMeasure(); return; }
+	if (op === 'web_measure') { thejawnBubbleWebMeasure(action, ctx); return; }
 	if (op === 'web_save') { thejawnBubbleWebSave(action, ctx); return; }
 	if (op !== 'reconcile' && op !== 'save_transcript' && op !== 'save_selection'
 		&& op !== 'translate_selection' && op !== 'read_selection') {

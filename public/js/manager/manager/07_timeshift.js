@@ -745,8 +745,10 @@ $(document).on('click', '#web_measure_toggle', function() {
 // phone's native bubble (or the page companion) calls this on the manager
 // WebView after it has been brought to the front. A hidden or minimised Web
 // window is restored and raised first, then its measure toggle is started; the
-// picker itself still belongs to the web window's toggle and iframe. Returns
-// 'clicked', 'already', 'no_web', 'no_site' or 'error'.
+// picker itself still belongs to the web window's toggle and iframe. When no
+// Web window exists but a site URL is supplied, the site is fetched and a real
+// Web window is opened for it first. Returns 'clicked', 'already', 'opening',
+// 'no_web', 'no_site' or 'error'.
 function jawnosWebMeasureWindow() {
 	var wins = $('.wind[app="web"]');
 	if (!wins.length) { return $(); }
@@ -754,10 +756,100 @@ function jawnosWebMeasureWindow() {
 	return visible.length ? visible.last() : wins.last();
 }
 
-function jawnosWebMeasureOpen() {
+function jawnosWebMeasureArgs(opts) {
+	if (opts && typeof opts === 'object') {
+		return {
+			url: String(opts.url || ''),
+			app: String(opts.app || ''),
+			title: String(opts.title || '')
+		};
+	}
+	return { url: String(opts || ''), app: '', title: '' };
+}
+
+function jawnosWebMeasureBindSite(response, app, uuid) {
+	var ts = $('.wind[app="web"]').attr('timestamp');
+	if (!ts) { return ''; }
+	if (!uuid) { uuid = response.uuid; }
+	$('#browser_' + ts).remove();
+	$('<iframe>', {
+		src: '/manager/browser?internal_url=' + response.internal_url + '&timestamp=' + ts + '&app=' + app + '&uuid=' + uuid,
+		id: 'browser_' + ts,
+		frameborder: 0,
+		sandbox: 'allow-forms',
+		scrolling: 'yes',
+		style: 'width:100%;height:calc(100% - 50px);position:absolute;top:90px;'
+	}).appendTo('#window_contents_' + ts);
+	$('#browser_' + ts).css({ 'background-color': 'white' }).addClass('web_browser_iframe').show();
+	$('#website_title').text(response.app || app);
+	$('#website_time').attr('timestamp', response.timestamp || ts);
+	$('#web').hide();
+	$('#web_measure_toggle').attr('uuid', uuid).attr('app', app).attr('toggle', 'off').show();
+	$('#browser_' + ts).on('load', function () {
+		$(this).contents().find('body').on('click', function (event) {
+			if (!$('#browser_' + ts).hasClass('measure_selector_enabled')) { return; }
+			var selector = selectorMaker(event.target);
+			if (!selector) { selector = $(event.target).prop('tagName').toLowerCase(); }
+			var text = $(event.target).text();
+			var index = $(this).find(selector).index(event.target);
+			var measure = $('#web_measure_selector').val();
+			$.ajax({
+				url: '/manager/web/measure/set', type: 'post',
+				data: { app: app, uuid: uuid, selector: selector, index: index, measure: measure, text: text },
+				success: function (answer) { jawnosAlert(answer.confirmation); }
+			});
+		});
+	});
+	if (typeof appointment_chron == 'function') { appointment_chron(); }
+	return ts;
+}
+
+function jawnosWebMeasureOpenSite(site) {
+	if (!site.url) { return 'no_web'; }
+	var key = site.url + '|' + site.app;
+	if (window.jawnosWebMeasureOpening === key) { return 'opening'; }
+	window.jawnosWebMeasureOpening = key;
+	var app = site.app || 'internet';
+	$.ajax({
+		url: '/manager/website_get', type: 'GET', dataType: 'json',
+		data: { app: app, website: site.url, timestamp: Date.now(), user_agent: navigator.userAgent },
+		success: function (response) {
+			window.jawnosWebMeasureOpening = '';
+			try {
+				if (!response || !response.window || typeof windowMaker !== 'function') {
+					window.jawnosWebMeasureLast = 'no_site';
+					return;
+				}
+				windowMaker(response.window);
+				if (!jawnosWebMeasureBindSite(response, app, response.uuid)) {
+					window.jawnosWebMeasureLast = 'no_site';
+					return;
+				}
+				window.jawnosWebMeasureLast = 'opening';
+				setTimeout(function () {
+					var toggle = $('#web_measure_toggle').first();
+					if (!toggle.length || !toggle.attr('uuid') || !toggle.attr('app')) {
+						window.jawnosWebMeasureLast = 'no_site';
+						return;
+					}
+					if (toggle.attr('toggle') !== 'on') { toggle.trigger('click'); }
+					window.jawnosWebMeasureLast = 'clicked';
+				}, 250);
+			} catch (e) { window.jawnosWebMeasureLast = 'error'; }
+		},
+		error: function () {
+			window.jawnosWebMeasureOpening = '';
+			window.jawnosWebMeasureLast = 'error';
+		}
+	});
+	return 'opening';
+}
+
+function jawnosWebMeasureOpen(opts) {
 	try {
+		var site = jawnosWebMeasureArgs(opts);
 		var win = jawnosWebMeasureWindow();
-		if (!win.length) { return 'no_web'; }
+		if (!win.length) { return jawnosWebMeasureOpenSite(site); }
 		if (!win.is(':visible')) {
 			if (typeof windowRestorer == 'function') { windowRestorer(win.attr('timestamp'), 'web'); }
 			else { win.show(); }

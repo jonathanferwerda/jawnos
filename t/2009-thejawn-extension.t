@@ -30,7 +30,8 @@ subs::preload($_) for qw(
 	home device_setter setting_grabber rightNow random_string_creator session_suds
 	file_encrypter ui accessibility_for accessibility_account_for accessibility_bridge_call
 	signatorial_designer subprocessor_command person_for_device guide_active_character
-	guide_conversation_key guide_transcript_from_archive
+	guide_conversation_key guide_transcript_from_archive internet_site_host
+	internet_domain_app_map internet_site_app_for_host
 );
 
 { package ExtCtl;
@@ -470,6 +471,26 @@ sub run_save {
 		is($c->{'json'}{'actions'}[0]{'op'}, 'web_measure', 'the measure action op');
 		is($c->{'json'}{'actions'}[0]{'url'}, 'https://example.com/data', 'the measure action carries the url');
 		is($c->{'json'}{'actions'}[1]{'op'}, 'web_save', 'the save action op');
+	}
+	{
+		local *subs::internet_site_host = sub { return 'example.com'; };
+		local *subs::internet_domain_app_map = sub { return { 'example.com' => 'notes' }; };
+		local *subs::internet_site_app_for_host = sub {
+			my ($map, $host) = @_;
+			return (ref $map eq 'HASH' && $map->{$host}) ? $map->{$host} : '';
+		};
+		my $c = ExtCtl->new(app => 'web', title => 'My Page', url => 'https://example.com/data');
+		Manager::action_37763($c);
+		is($c->{'json'}{'actions'}[0]{'app'}, 'notes', 'the measure action carries the site app from the domain map');
+		is($c->{'json'}{'actions'}[1]{'app'}, 'notes', 'the save action carries the site app from the domain map');
+	}
+	{
+		local *subs::internet_site_host = sub { return 'unknown.example'; };
+		local *subs::internet_domain_app_map = sub { return {}; };
+		local *subs::internet_site_app_for_host = sub { return ''; };
+		my $c = ExtCtl->new(app => 'web', title => 'Unknown', url => 'https://unknown.example/x');
+		Manager::action_37763($c);
+		ok(!defined $c->{'json'}{'actions'}[0]{'app'}, 'an unassigned site leaves the app to the opener');
 	}
 	{
 		my $c = ExtCtl->new(package => 'com.example.note', label => 'Notes', selection => 'secret words');

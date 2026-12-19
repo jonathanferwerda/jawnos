@@ -2163,9 +2163,23 @@ sub thejawn_context_for {
 		my $web_label = length $ctx_title ? $ctx_title : $ctx_url;
 		$label = $web_label if !length $label && length $web_label;
 		$out_app = 'web' unless length $out_app;
+		my $site_app = '';
+		if (length $ctx_url) {
+			$site_app = eval {
+				my $site_host = &subs::internet_site_host($ctx_url, '');
+				my $domain_map = &subs::internet_domain_app_map();
+				&subs::internet_site_app_for_host($domain_map, $site_host);
+			} || '';
+			$site_app = '' unless $site_app =~ /^[a-z0-9_]+$/;
+			if (length $site_app && (&subs::app_hidden_now($site_app) || &subs::app_private_now($site_app))) {
+				$site_app = '';
+			}
+		}
+		my %web_act = ( url => $ctx_url );
+		$web_act{'app'} = $site_app if length $site_app;
 		push @actions,
-			{ id => 'web_measure', label => &subs::ui('Use data as a measure…'), op => 'web_measure', url => $ctx_url },
-			{ id => 'web_save', label => &subs::ui('Save this data…'), op => 'web_save', url => $ctx_url };
+			{ id => 'web_measure', label => &subs::ui('Use data as a measure…'), op => 'web_measure', %web_act },
+			{ id => 'web_save', label => &subs::ui('Save this data…'), op => 'web_save', %web_act };
 		$detail = $ctx_url if !length $detail && length $ctx_url;
 	}
 
