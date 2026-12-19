@@ -1413,6 +1413,42 @@ function jawnosWorkspacePrivateWindow(win) {
 	return unlocked;
 }
 
+// The windows on a desk by name, so the Desks row can be read without opening
+// the desk: a minimised or put-away window still shows its title here.
+function jawnosWorkspaceDeskWindowList(desk) {
+	var out = [];
+	if (!desk || !desk.id) { return out; }
+	var local = 0;
+	$('.wind').each(function () {
+		var win = $(this);
+		if ((win.attr('workspace') || '') != desk.id) { return; }
+		local++;
+		if (jawnosWorkspacePrivateWindow(win)) { return; }
+		var title = $.trim(win.find('.name_text').first().text() || '') || win.attr('app') || '';
+		if (!title) { return; }
+		var minimized = (win.attr('ws_visible') || '') == 'no'
+			|| (!win.hasClass('jawnos_ws_away') && !win.is(':visible'));
+		out.push({ title: title, minimized: minimized });
+	});
+	if (local) { return out; }
+	// Another machine's desk (or none local): its roster is the list.
+	var rosters = (desk.rosters || []);
+	var list = [];
+	if (rosters.length) {
+		$.each(rosters, function (i, roster) {
+			$.each((roster && roster.windows) || [], function (j, w) { if (w) { list.push(w); } });
+		});
+	}
+	else { list = desk.windows || []; }
+	$.each(list, function (i, w) {
+		if (!w) { return; }
+		var title = $.trim(String(w.title || '')) || String(w.app || '');
+		if (!title) { return; }
+		out.push({ title: title, minimized: w.visible == 'no' });
+	});
+	return out;
+}
+
 // A desk's open windows as a count. Local windows are the truth while this
 // machine runs the desk; another machine's desk is counted from its rosters.
 function jawnosWorkspaceDeskSummary(desk) {
@@ -1620,6 +1656,17 @@ function jawnosWorkspacePanelDeskRow(desk, active) {
 		meta.append($('<span class="taskbar_panel_count"></span>').text(summary.minimized + ' ' + jawnosT('minimized')));
 	}
 	info.append(meta);
+	var names = jawnosWorkspaceDeskWindowList(desk);
+	if (names.length) {
+		var parts = [];
+		var max = 5;
+		$.each(names.slice(0, max), function (i, w) {
+			parts.push(w.title + (w.minimized ? ' (' + jawnosT('minimized') + ')' : ''));
+		});
+		if (names.length > max) { parts.push('+' + (names.length - max)); }
+		var label = parts.join(' · ');
+		info.append($('<span class="taskbar_desk_windows"></span>').text(label).attr('title', label));
+	}
 	var chip = jawnosWorkspaceHealthChip(jawnosWorkspaceMachineStatus(desk.host || ''));
 	if (chip) { info.append(chip); }
 	row.append(info);

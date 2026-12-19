@@ -5927,6 +5927,12 @@ body.dark_theme .inventory_details {
 .taskbar_desk_top { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .taskbar_desk_top .taskbar_panel_label { flex: 1 1 auto; }
 .taskbar_desk_meta { display: flex; flex-wrap: wrap; gap: 8px; }
+.taskbar_desk_windows {
+	font-size: 10px;
+	line-height: 1.3;
+	opacity: .78;
+	overflow-wrap: anywhere;
+}
 .taskbar_machine_row .taskbar_panel_open {
 	flex: 0 0 auto;
 	font-size: 10px;

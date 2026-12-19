@@ -3,7 +3,8 @@
 #            the status read and its fallback, the semantic mini-map, the
 #            window menu's one Desks section, and a remote tile's own menu.
 #            The panel is read, not scrolled: a desk row carries a thumbnail,
-#            counts and health, and remote machines stay folded until opened.
+#            the window names, counts and health, and remote machines stay
+#            folded until opened.
 
 use strict;
 use warnings;
@@ -52,6 +53,11 @@ like($space, qr/if \(rosters\.length\) \{[\s\S]*?else \{ list = \(desk && desk\.
 like($space, qr/function jawnosWorkspaceRosterClear\(\)/, 'clearing the desk writes empty rosters');
 like($space, qr/jawnosWorkspaceRosterPushReceived\(\{ desk: ws\.id, signatorial: sig, name: name, windows: \[\] \}\)/,
 	'and clears this machine\'s rosters in memory at once');
+like($space, qr/function jawnosWorkspaceDeskWindowList\(desk\)/, 'a desk lists its windows by name');
+like($space, qr/taskbar_desk_windows/, 'the desk row shows the window names');
+like($space, qr/\.attr\('title', label\)/, 'with the full list in its title');
+like($css, qr/\.taskbar_desk_windows\s*\{[^}]*font-size: 10px/s, 'the window names are a compact line');
+like($help, qr/windows by name/, 'the help topic names the window list');
 like($space, qr/function jawnosWorkspaceHealthText\(/, 'the host has a health line');
 like($space, qr/jawnosT\('CPU'\)[\s\S]{0,200}jawnosT\('RAM'\)[\s\S]{0,200}jawnosT\('battery'\)/,
 	'with CPU, RAM and battery in that order');

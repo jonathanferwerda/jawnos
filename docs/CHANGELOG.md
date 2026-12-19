@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-19
 
+- v0.1.6614 - workspaces: name each desk's windows in the Desks row
 - v0.1.6613 - voice: drop the desktop and page listening chimes and announce the desktop ring at wake
 - v0.1.6612 - guide: OS-level X11 desktop screen read and Vision fallback
 - v0.1.6611 - windows: the bird closes every window through its real teardown and clears stale rosters
