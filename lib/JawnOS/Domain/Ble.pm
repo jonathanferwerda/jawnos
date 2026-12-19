@@ -515,15 +515,17 @@ sub embedded_device {
 }
 
 # Rough distance from a BLE advertisement's RSSI using the log-distance path
-# loss model: default -52 dBm at 1 m and exponent 2.0, clamped to 0.1..50 m.
-# Only an integer RSSI in -127..-1 is a real reading; anything else has no
-# estimate. Internal to the BLE listing and the P2P map, so no Loader export.
+# loss model. Calibrated on the house's near-field readings: -46..-48 dBm at
+# 0.3-0.5 m and -68 dBm at a table a few metres away, using -57 dBm at 1 m and
+# exponent 2.0. Clamped to 0.1..50 m. Only an integer RSSI in -127..-1 is a
+# real reading; anything else has no estimate. Internal to the BLE listing and
+# the P2P map, so no Loader export.
 sub ble_rssi_distance_m {
 	my ($rssi) = @_;
 	return undef unless defined $rssi && !ref $rssi && $rssi =~ /^-?\d+$/;
 	$rssi += 0;
 	return undef unless $rssi >= -127 && $rssi <= -1;
-	my $metres = 10 ** ((-52 - $rssi) / (10 * 2.0));
+	my $metres = 10 ** ((-57 - $rssi) / (10 * 2.0));
 	$metres = 0.1 if $metres < 0.1;
 	$metres = 50 if $metres > 50;
 	return sprintf('%.1f', $metres) + 0;
@@ -554,7 +556,12 @@ sub ble_device_listing {
 	my @rows = map {
 		my $c = $seen{$_};
 		$c->{'seen_display'} = &subs::formatted_time($c->{'ble_seen'}) if $c->{'ble_seen'};
-		my $distance = &ble_rssi_distance_m($c->{'rssi'});
+		# A fresh sighting can refresh ble_seen while its RSSI came from an old
+		# scan, so only range on an RSSI recorded inside the freshness window.
+		my $rssi_seen = $c->{'rssi_seen'};
+		my $fresh = defined $rssi_seen && !ref $rssi_seen && $rssi_seen =~ /^\d+$/
+			&& $rssi_seen > 0 && $rssi_seen <= $now && ($now - $rssi_seen) <= 15 * 60 * 1000;
+		my $distance = $fresh ? &ble_rssi_distance_m($c->{'rssi'}) : undef;
 		$c->{'distance_m'} = $distance if defined $distance;
 		$c;
 	} keys %seen;

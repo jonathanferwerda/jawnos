@@ -1011,13 +1011,14 @@ sub _p2p_distance_m {
 
 # The same log-distance path-loss estimate Ble.pm puts on its listing rows,
 # kept private here so the P2P map does not add a Loader export for a helper.
-# Default -52 dBm at 1 m, exponent 2.0, clamped to 0.1..50 m.
+# Calibrated on the house's near-field readings (-46..-48 dBm at 0.3-0.5 m,
+# -68 dBm at a few metres): -57 dBm at 1 m, exponent 2.0, clamped 0.1..50 m.
 sub _p2p_ble_distance_m {
 	my ($rssi) = @_;
 	return undef unless defined $rssi && !ref $rssi && $rssi =~ /^-?\d+$/;
 	$rssi += 0;
 	return undef unless $rssi >= -127 && $rssi <= -1;
-	my $metres = 10 ** ((-52 - $rssi) / (10 * 2.0));
+	my $metres = 10 ** ((-57 - $rssi) / (10 * 2.0));
 	$metres = 0.1 if $metres < 0.1;
 	$metres = 50 if $metres > 50;
 	return sprintf('%.1f', $metres) + 0;
@@ -1290,7 +1291,14 @@ sub p2p_network_map {
 			$rssi = $value if $value >= -127 && $value <= -1;
 		}
 		my $distance_m;
-		if (defined $b->{'distance_m'} && !ref $b->{'distance_m'} && $b->{'distance_m'} =~ /^\d+(?:\.\d+)?$/ && $b->{'distance_m'} > 0) {
+		my $rssi_seen = $b->{'rssi_seen'};
+		my $rssi_fresh = defined $rssi_seen && !ref $rssi_seen && $rssi_seen =~ /^\d+$/
+			&& $rssi_seen > 0 && $rssi_seen <= $now && ($now - $rssi_seen) <= 15 * 60 * 1000;
+		if (!$rssi_fresh) {
+			# Stale scan RSSIs (ble_seen can be refreshed by a connection) are not
+			# a distance reading; leave distance_m off so the map does not guess.
+		}
+		elsif (defined $b->{'distance_m'} && !ref $b->{'distance_m'} && $b->{'distance_m'} =~ /^\d+(?:\.\d+)?$/ && $b->{'distance_m'} > 0) {
 			$distance_m = sprintf('%.1f', $b->{'distance_m'}) + 0;
 		}
 		else {

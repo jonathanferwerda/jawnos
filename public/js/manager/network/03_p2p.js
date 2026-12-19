@@ -8,6 +8,7 @@ var network_p2p_selected = '';
 var network_p2p_map_sig = '';
 var network_p2p_svg = null;
 var network_p2p_pos = {};
+var network_p2p_layout = {};
 var network_p2p_seen = {};
 var network_p2p_recent = [];
 var network_p2p_busy = false;
@@ -91,6 +92,54 @@ function networkP2PMapSignature(data, devices, links) {
 	return parts.join('|');
 }
 
+function networkP2PIdHash(id) {
+	var s = String(id || '');
+	var h = 2166136261;
+	for (var i = 0; i < s.length; i++) {
+		h ^= s.charCodeAt(i);
+		h = Math.imul(h, 16777619);
+	}
+	return h >>> 0;
+}
+
+function networkP2PStablePositions(devices, W, H) {
+	var cx = W / 2, cy = H / 2;
+	var layout = network_p2p_layout;
+	layout['self'] = { x: cx, y: cy };
+	var ids = [];
+	for (var i = 0; i < devices.length; i++) {
+		var id = (devices[i] || {}).id || '';
+		if (id && id !== 'self') { ids.push(id); }
+	}
+	ids.sort();
+	for (var k = 0; k < ids.length; k++) {
+		var did = ids[k];
+		if (layout[did]) { continue; }
+		var h = networkP2PIdHash(did);
+		var best = null, best_gap = -1;
+		for (var attempt = 0; attempt < 64; attempt++) {
+			var slot = ((h % 64) + attempt * 17) % 64;
+			var angle = -Math.PI / 2 + slot * 2 * Math.PI / 64;
+			var x = cx + 230 * Math.cos(angle);
+			var y = cy + 125 * Math.sin(angle);
+			var gap = 1e9;
+			for (var key in layout) {
+				if (!Object.prototype.hasOwnProperty.call(layout, key) || key === 'self') { continue; }
+				var p = layout[key];
+				gap = Math.min(gap, Math.hypot(p.x - x, p.y - y));
+			}
+			if (gap > 70) { best = { x: x, y: y }; break; }
+			if (gap > best_gap) { best_gap = gap; best = { x: x, y: y }; }
+		}
+		layout[did] = best || { x: cx + 205, y: cy };
+	}
+	var view = { 'self': layout['self'] };
+	for (var j = 0; j < ids.length; j++) {
+		if (layout[ids[j]]) { view[ids[j]] = layout[ids[j]]; }
+	}
+	return view;
+}
+
 function networkP2PApplySelection(map) {
 	map = (map && map.length) ? map : networkDom('#network_p2p_map');
 	if (!map || !map.length) { return; }
@@ -110,7 +159,6 @@ function networkP2PRenderMap(map, data, devices, links) {
 		return;
 	}
 	map.empty();
-	network_p2p_pos = {};
 	network_p2p_svg = null;
 	network_p2p_map_sig = sig;
 	if (!devices.length) {
@@ -119,22 +167,7 @@ function networkP2PRenderMap(map, data, devices, links) {
 	}
 	var W = 640, H = 360, cx = W / 2, cy = H / 2;
 	var svg = networkP2PSvgEl('svg', { viewBox: '0 0 ' + W + ' ' + H, role: 'img', 'aria-label': networkT('P2P network map') });
-	var pos = {};
-	pos['self'] = { x: cx, y: cy };
-	for (var i = 0; i < devices.length; i++) {
-		var d = devices[i] || {};
-		var x, y;
-		if (devices.length === 1) {
-			x = cx + 205;
-			y = cy;
-		}
-		else {
-			var angle = -Math.PI / 2 + (i * 2 * Math.PI / devices.length);
-			x = cx + 230 * Math.cos(angle);
-			y = cy + 125 * Math.sin(angle);
-		}
-		pos[d.id] = { x: x, y: y };
-	}
+	var pos = networkP2PStablePositions(devices, W, H);
 	for (var j = 0; j < links.length; j++) {
 		var link = links[j] || {};
 		var p = pos[link.to];

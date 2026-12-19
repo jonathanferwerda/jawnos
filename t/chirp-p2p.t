@@ -156,8 +156,14 @@ ok(subs::provides('chirp_place_type'), 'the place-type helper is in the domain l
 # The BLE distance estimate is a log-distance path-loss estimate clamped for the
 # map; an RSSI outside -127..-1 has no answer.
 my $ble_d46 = subs::ble_rssi_distance_m(-46);
+my $ble_d48 = subs::ble_rssi_distance_m(-48);
+my $ble_d68 = subs::ble_rssi_distance_m(-68);
 my $ble_d80 = subs::ble_rssi_distance_m(-80);
 cmp_ok($ble_d46, '>', 0, 'a strong BLE reading has a distance');
+cmp_ok($ble_d48, '>=', 0.3, 'a near reading lands in the sub-metre band');
+cmp_ok($ble_d48, '<=', 0.5, 'and stays close for a device on the desk');
+cmp_ok($ble_d68, '>', 3, 'a reading at a table a few metres away estimates metres');
+cmp_ok($ble_d68, '<', 5, 'without overshooting the room');
 cmp_ok($ble_d80, '>', $ble_d46, 'a weak reading estimates farther');
 cmp_ok($ble_d80, '<', 50, 'and the estimate is clamped at the far end');
 is($ble_d46, $phone_ble->{'distance_m'}, 'Ble.pm and the P2P map agree on the estimate');
@@ -178,10 +184,12 @@ ok(!defined subs::ble_rssi_distance_m('bad'), 'a non-integer RSSI is not a usabl
 		{ id => 'BLE:01', ble => 1, bluetooth => 'AA:BB:CC:DD:EE:01', ble_seen => $now - 1000,
 		  rssi => -46, rssi_samples => 4, rssi_seen => $now - 1000 },
 		{ id => 'BLE:02', ble => 1, ble_seen => $now - 500, rssi => 5 },
+		{ id => 'BLE:03', ble => 1, ble_seen => $now - 500,
+		  rssi => -68, rssi_samples => 2, rssi_seen => $now - 20 * 60 * 1000 },
 	]);
 	local *subs::db_select = sub { return bless { rows => [ { hostname => 'Laptop', chip_ids => $chips } ] }, 'FakeBleRows'; };
 	my $listed = subs::ble_device_listing();
-	is(scalar(@{$listed}), 2, 'ble_device_listing lists the fresh chips');
+	is(scalar(@{$listed}), 3, 'ble_device_listing lists the fresh chips');
 	my %by_id = map { $_->{'id'} => $_ } @{$listed};
 	my $one = $by_id{'BLE:01'};
 	is($one->{'rssi'}, -46, 'the BLE listing keeps the recorded RSSI');
@@ -189,6 +197,32 @@ ok(!defined subs::ble_rssi_distance_m('bad'), 'a non-integer RSSI is not a usabl
 	is($one->{'rssi_seen'}, $now - 1000, 'and when the RSSI was seen');
 	is($one->{'distance_m'}, subs::ble_rssi_distance_m(-46), 'and puts the distance estimate on the row');
 	ok(!exists $by_id{'BLE:02'}{'distance_m'}, 'an invalid RSSI leaves distance_m off the row');
+	is($by_id{'BLE:03'}{'rssi'}, -68, 'a stale RSSI is still listed');
+	ok(!exists $by_id{'BLE:03'}{'distance_m'}, 'but an RSSI older than the freshness window gets no distance');
+}
+{
+	my $stale_map = subs::p2p_network_map({
+		now_ms => $now,
+		signatorial => $self_sig,
+		self_name => 'Laptop',
+		self_kind => 'computer',
+		place_rating => 1,
+		ultrasonic_state => 'on',
+		ble_state => 'on',
+		machines => [ { signatorial => $self_sig, hostname => 'Laptop', device => 'computer', connection => 'active' } ],
+		chirp => [],
+		decks => [],
+		sent => [],
+		ble => [
+			{ id => 'BLE:STALE', name => 'Stale', ble_seen => $now - 1000, rssi => -70,
+			  rssi_seen => $now - 20 * 60 * 1000 },
+		],
+	});
+	my %sd = map { $_->{'id'} => $_ } @{ $stale_map->{'devices'} };
+	my $sdev = $sd{'ble:BLE:STALE'};
+	ok($sdev, 'a stale BLE device is still on the map');
+	is($sdev->{'transports'}->[0]->{'rssi'}, -70, 'with its last RSSI');
+	ok(!defined $sdev->{'transports'}->[0]->{'distance_m'}, 'but the map refuses a distance from a stale RSSI');
 }
 
 my $routes = read_file("$root/lib/JawnOS/Routes/manager_misc2.pm");
@@ -231,6 +265,10 @@ like($p2p_js, qr/function networkP2PSelect/, 'and can select a device from a cli
 like($p2p_js, qr/function networkP2PRenderDetail/, 'rendering the pinned detail panel');
 like($p2p_js, qr/function networkP2PCloseDetail/, 'and closing it');
 like($p2p_js, qr/function networkP2PApplySelection/, 'highlighting the selected node');
+like($p2p_js, qr/var network_p2p_layout = \{\};/, 'the map keeps a persistent layout');
+like($p2p_js, qr/function networkP2PStablePositions/, 'assigning stable positions by device id');
+like($p2p_js, qr/function networkP2PIdHash/, 'with a deterministic id hash');
+unlike($p2p_js, qr/map\.empty\(\);\s*network_p2p_pos = \{\};/, 'and does not reset positions on every redraw');
 like($p2p_js, qr/network_p2p_node/, 'the map nodes are clickable');
 like($p2p_js, qr/'data-device': 'self'/, 'the centre node names this machine');
 like($p2p_js, qr/'data-device': dev\.id/, 'and each device node names its device');
@@ -329,7 +367,7 @@ my $watch_map = subs::p2p_network_map({
 	],
 	chirp => [],
 	ble => [
-		{ id => $watch_chip, name => 'T-Watch', hostname => 'Laptop', ble_seen => $now - 100, seen_display => 'now', rssi => -60 },
+		{ id => $watch_chip, name => 'T-Watch', hostname => 'Laptop', ble_seen => $now - 100, seen_display => 'now', rssi => -60, rssi_seen => $now - 200 },
 	],
 	embedded => [ { chip_id => $watch_chip, kind => 'watch', bluetooth => 'AA:BB:CC:DD:EE:77' } ],
 	sent => [
