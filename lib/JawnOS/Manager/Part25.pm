@@ -379,7 +379,9 @@ sub mail_checker($c) {
 		$phone =~ s/\D+//gi;
 		$phone =~ s/^1//;
 		$q = &subs::db_fresh('select * from mailbox where timestamp < ? and phone = ? and coalesce(status, \'\') != \'ignored\' order by timestamp desc LIMIT 30', $timestamp, $phone);
-		$main_title = &subs::format_name(&subs::db_select('settings', undef, { setting => 'phone', value => $phone })->hashes->[0]->{'app'}) . ' ' . $phone;
+		my @papps = &subs::contact_apps('phone', $phone);
+		my ($pnamed) = grep { $_ !~ /^\d+$/ } @papps;
+		$main_title = &subs::format_name($pnamed || $papps[0] || $phone) . ' ' . $phone;
 	}
 	elsif ($email) {
 		$q = &subs::db_fresh('select * from mailbox where timestamp < ? and email = ? order by timestamp desc LIMIT 30', $timestamp, $email);

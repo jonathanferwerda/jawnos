@@ -157,7 +157,7 @@ like($available, qr/table => \$table,/, 'and hands the hint on over the relay');
 like($available, qr/context => 'sync_row'/, 'the announce also remembers the row time');
 like($available, qr/my \$hinted = \(length \$table && \$newest > 0\)/, 'and nudges a pull even below the watermark');
 my $sync = read_file("$root/lib/JawnOS/Domain/Sync.pm");
-like($sync, qr/\$rank\{\$priority\} = -1/, 'the capped pull gives the hinted table the slot');
+like($sync, qr/\$rank\{\$priority\} = -1/, 'the capped pull can give the hinted table the slot when it is the oldest waiting');
 like($sync, qr/sub sync_row_hint/, 'and can add the row cut to the plan');
 my $part36 = read_file("$root/lib/JawnOS/Manager/Part36.pm");
 like($part36, qr/context => 'sync_priority'/, 'the pull reads the table hint for its peer');

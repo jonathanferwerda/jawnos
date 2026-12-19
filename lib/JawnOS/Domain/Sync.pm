@@ -218,9 +218,10 @@ sub sync_plan_step {
 	#
 	# `priority` is the table a peer's announcement named (a photo write names
 	# `appointments`). It takes the slot ahead of the rotation only when it is
-	# genuinely in the plan, so a hint cannot add work the digests did not ask
-	# for. This is what keeps a photo off the second or third pass on a phone
-	# peer, where the pass is deliberately capped to one table.
+	# genuinely in the plan and is itself the oldest table waiting (or ties for
+	# oldest): a constant stream of appointment hints must not starve mailbox or
+	# any other table on the one-table phone cap. On a fresh plan (every stamp 0)
+	# the hint still breaks the tie, so the first photo keeps its turn.
 	my ($plan, $max, $seen, $priority) = @_;
 	return {} unless ref $plan eq 'HASH';
 	return $plan unless defined $max && $max > 0;
@@ -229,9 +230,15 @@ sub sync_plan_step {
 		my $k = ($t eq 'settings') ? 'settings_durable' : $t;
 		return (ref $seen eq 'HASH' && ref $seen->{$k} eq 'HASH') ? ($seen->{$k}->{'seen_at'} || 0) : 0;
 	};
+	my $oldest;
+	foreach my $t ( keys %{$plan} ) {
+		my $at = $stamp->($t);
+		$oldest = $at if !defined $oldest || $at < $oldest;
+	}
 	my %rank = ( warehouse => 0 );
 	$rank{$priority} = -1
-		if defined $priority && $priority =~ /^[a-z_]+$/ && exists $plan->{$priority};
+		if defined $priority && $priority =~ /^[a-z_]+$/ && exists $plan->{$priority}
+			&& defined $oldest && $stamp->($priority) <= $oldest;
 	my @tables = sort {
 		($rank{$a} // 1) <=> ($rank{$b} // 1)
 			|| $stamp->($a) <=> $stamp->($b)

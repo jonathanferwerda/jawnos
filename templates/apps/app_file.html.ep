@@ -62,7 +62,10 @@
 					</div>
 				<% } %>
 				<canvas style="display:none;" app="<%= $l->{'app'} %>" file_uuid="<%= $f->{'uuid'} %>" app_uuid="<%= $l->{'uuid'} %>" id="<%= $l->{'uuid'} %>_<%= $f->{'uuid'} %>_canvas"></canvas>
-				<%= include 'apps/image_functions/' . $f->{'function'}, file => $f, appt => $l %>
+				<% my $img_fn = $f->{'function'} // ''; %>
+				<% if (length $img_fn && -f "templates/apps/image_functions/$img_fn.html.ep") { %>
+				<%= include 'apps/image_functions/' . $img_fn, file => $f, appt => $l %>
+				<% } %>
 				<input class="image_name_input" data-reading="file.<%= lc($f->{'uuid'}) %>.name" app_uuid="<%= $l->{'uuid'} %>" file_uuid="<%= $f->{'uuid'} %>" app="<%= $l->{'app'} %>" value="<%= &subs::format_name($f->{'name'}) %>" placeholder="Name" style="width:150px;vertical-align:top;">
 			</span>
 			<img class="detail_image" 

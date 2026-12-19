@@ -683,7 +683,7 @@ sub log_reader {
 			}
 			else {
 				foreach my $file (@{ &subs::appointment_file_rows($a->{'file'}) }) {
-					push @{$a->{'files'}}, &subs::log_reader_file_preparer($file);
+					push @{$a->{'files'}}, &subs::log_reader_file_preparer($file, $a->{'app'});
 				}
 			}
 			# A file whose local copy has gone may still be on the archive

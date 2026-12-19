@@ -180,17 +180,26 @@ my $warehouse_settled = subs::sync_plan_step(
 is_deeply( [ keys %{$warehouse_settled} ], ['appointments'],
 	'and the rotation resumes once warehouse is out of the plan' );
 
-# A peer that announces a media write names appointments. The hint takes the
-# single mobile slot even when another table was reconciled longer ago, but it
-# cannot add a table the plan did not ask for.
+# A peer that announces a media write names appointments. The hint may break a
+# tie, but a constant stream of hints must not starve the table reconciled
+# longest ago (mailbox stayed behind for days while appointments took the slot
+# on every pass). The hint also cannot add a table the plan did not ask for.
 my $media_priority = subs::sync_plan_step(
 	{ appointments => 0, notes => 0 },
 	1,
 	{ appointments => { seen_at => 200 }, notes => { seen_at => 100 } },
 	'appointments',
 );
-is_deeply( [ keys %{$media_priority} ], ['appointments'],
-	'a media hint gives appointments the cap slot ahead of the rotation' );
+is_deeply( [ keys %{$media_priority} ], ['notes'],
+	'a media hint does not starve the table reconciled longest ago' );
+my $media_tie = subs::sync_plan_step(
+	{ appointments => 0, notes => 0 },
+	1,
+	{ appointments => { seen_at => 100 }, notes => { seen_at => 100 } },
+	'appointments',
+);
+is_deeply( [ keys %{$media_tie} ], ['appointments'],
+	'a media hint still wins a tie' );
 my $unknown_priority = subs::sync_plan_step(
 	{ appointments => 0, notes => 0 },
 	1,

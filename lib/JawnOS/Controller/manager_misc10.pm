@@ -481,7 +481,7 @@ sub action_31046 {
 	# every row to look for a word took ~40 s on the phone. Read the newest rows
 	# for a body match, while a number or name match still scans every row's
 	# metadata; the budget keeps even a metadata-heavy query bounded.
-	my $decrypt_budget = length($q) >= 3 ? 150 : 0;
+	my $decrypt_budget = length($q) >= 3 ? 100 : 0;
 	my @messages;
 	foreach my $m ( @{$rows} ) {
 		my $contact = $m->{'contact'} || '';

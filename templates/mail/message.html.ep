@@ -57,7 +57,22 @@
 		<% } %>
 		<%# the paperclip's files ride the message, whichever road it took %>
 		<% my $chat_atts = eval { return decode_json $m->{'attachments'} } || []; %>
-		<% if (scalar @{$chat_atts} > 0) { %><span class="mail_message_attachments" style="display:block;clear:both;"><% foreach my $att (@{$chat_atts}) { %><img class="little_thumb" src="<%= ($att->{'thumb'} ? '/file_open?thumb=1&file=' . $att->{'thumb'} : ($att->{'src'} || '/images/decipherable/file.png')) %>" hint="<%= $att->{'name'} || 'Attachment' %>"><% } %></span><% } %>
+		<% if (scalar @{$chat_atts} > 0) { %><span class="mail_message_attachments" style="display:block;clear:both;"><% foreach my $att (@{$chat_atts}) {
+	# The attachment's stored path is the phone's; the appointment filing names
+	# where the sealed copy lives on this machine and which peer still holds it.
+	my ($af, $athumb, undef, $aremote) = &Manager::attachment_resolve($att);
+	my $local_thumb = ($athumb && -e $athumb) ? $athumb : (($att->{'thumb'} && -e $att->{'thumb'}) ? $att->{'thumb'} : '');
+	my $remote = $aremote || $att->{'remote_uuid'} || '';
+	my $src;
+	if (length $local_thumb) { $src = '/file_open?thumb=1&file=' . $local_thumb; }
+	elsif ($af && -e $af) { $src = '/file_open?thumb=1&file=' . $af; }
+	elsif (length $remote) {
+		my $rf = $af || $att->{'f'} || $att->{'thumb'} || '';
+		$src = '/file_open?thumb=1&file=' . $rf . '&remote_uuid=' . $remote;
+	}
+	elsif ($af || $att->{'f'} || $att->{'thumb'}) { $src = '/file_open?thumb=1&file=' . ($af || $att->{'f'} || $att->{'thumb'}); }
+	else { $src = $att->{'src'} || '/images/decipherable/file.png'; }
+	%><img class="little_thumb" src="<%= $src %>" hint="<%= $att->{'name'} || 'Attachment' %>"><% } %></span><% } %>
 		<% if (!$chat) { %><br><% } %>
 	</span>
 <% } %>

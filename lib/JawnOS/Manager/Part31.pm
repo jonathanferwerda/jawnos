@@ -721,15 +721,18 @@ sub sms_message_send($digits,$message) {
 sub attachment_resolve($att) {
 	my $fu = $att->{'uuid'} || '';
 	my $f = $att->{'f'} || '';
-	return ($f, $att->{'thumb'}, undef) if $f && -e $f;
-	return (undef, undef, undef) unless $fu;
+	if ($f && -e $f) {
+		return ($f, $att->{'thumb'}, undef, $att->{'remote_uuid'}, $att->{'remote_peer'});
+	}
+	return (undef, undef, undef, undef, undef) unless $fu;
 	my $row = &subs::db_query('select * from appointments where file like ? limit 1', '%' . $fu . '%')->hashes->[0];
-	return (undef, undef, undef) unless $row;
+	return (undef, undef, undef, undef, undef) unless $row;
 	my $files = eval { return decode_json $row->{'file'} } || [];
 	$files = [ $files ] if eval { $files->{'f'} };
 	my ($entry) = grep { ($_->{'uuid'} || '') eq $fu } @{$files};
-	return (undef, undef, undef) unless $entry;
-	return ($entry->{'f'}, $entry->{'thumb'}, $row->{'encryption_standard'});
+	return (undef, undef, undef, undef, undef) unless $entry;
+	return ($entry->{'f'}, $entry->{'thumb'}, $row->{'encryption_standard'},
+		$entry->{'remote_uuid'}, $entry->{'remote_peer'});
 }
 
 # An attachment's file as plain bytes on disk: encrypted at rest, so a copy is

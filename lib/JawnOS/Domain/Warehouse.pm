@@ -688,23 +688,28 @@ sub note_retriever {
 }
 
 sub log_reader_file_preparer {
-	my $file = shift;
+	my ($file, $app) = @_;
 	my $f = $file->{'f'};
-
-	#	my ($destination,$asset) = &subs::file_device_renamer($f,$a->{'app'},$misc_settings);
-	#	if ($f ne $destination . $asset) {
-	#		$f = $destination . $asset;
-	#	}
+	# The thumbnail an MMS row carries is its preview: the appointment's file
+	# block draws preview when it is on disk, and the file itself otherwise.
+	my $preview = defined $file->{'preview'} && length $file->{'preview'}
+		? $file->{'preview'} : $file->{'thumb'};
 	my $tf = {
 		file => $f,
-		preview => $file->{'preview'},
+		preview => $preview,
 		uuid => $file->{'uuid'},
 		server_time => $file->{'server_time'},
 		function => $file->{'function'},
 		type => $file->{'type'},
 		name => $file->{'name'},
-		app => $a->{'app'}
+		app => (defined $app && length $app) ? $app : ($file->{'app'} // '')
 	};
+	# A file merged from another machine names where its bytes live. Dropping
+	# those fields made the appointment's file block skip the picture on every
+	# machine but the phone that took it.
+	foreach my $key ( qw/thumb remote_f remote_peer remote_uuid remote_at/ ) {
+		$tf->{$key} = $file->{$key} if defined $file->{$key} && length $file->{$key};
+	}
 	my $kind = &media_file_type($f);
 	$tf->{'file_type'} = $kind if defined $kind;
 	return $tf;
