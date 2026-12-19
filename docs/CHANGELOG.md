@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-19
 
+- v0.1.6590 - voice/guide: noisy-prefix commands skip gallery/mail lists; bound every reply
 - v0.1.6589 - power audit: root-name label and argv[0] fallback names for client trees
 - v0.1.6588 - webui audit: sample local jawnos-desktop process trees with power_audit
 - v0.1.6587 - webui audit: report real page numbers from desktop and app WebUI, with power_audit context

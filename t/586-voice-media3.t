@@ -166,7 +166,8 @@ sub expect {
 		speech => 'I can change the picture to fullscreen. Say yes to confirm.',
 	};
 	expect('fullscreen',
-		[ 'Go fullscreen.', 'Full screen.', 'Make the video fill the screen.' ],
+		[ 'Go fullscreen.', 'Full screen.', 'Make the video fill the screen.',
+		  'HR. Put video in full screen.', 'here John put video in full screen' ],
 		'fullscreen', qr/Say yes to confirm/);
 	is(last_call()->{'action'}->{'params'}->{'value'}, '1', 'fullscreen goes on');
 

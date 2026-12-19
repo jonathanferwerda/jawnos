@@ -2387,6 +2387,36 @@ sub guide_speech_kinds {
 	return \%kinds;
 }
 
+# A Guide or voice reply never reads the database back at length. The model is
+# asked to stay brief, but a deterministic list or an over-long answer can still
+# arrive here; keep it to roughly two short sentences at a sentence or clause
+# boundary so no word is cut in half.
+my $GUIDE_REPLY_MAX = 320;
+sub guide_reply_trim {
+	my ($text, $max) = @_;
+	$max = $GUIDE_REPLY_MAX unless defined $max && $max >= 40;
+	return '' unless defined $text && !ref $text;
+	$text =~ s/\s+/ /g;
+	$text =~ s/^\s+|\s+$//g;
+	return $text if length($text) <= $max;
+	my $cut = substr($text, 0, $max);
+	my $min = int($max * 0.55);
+	my $out;
+	if ($cut =~ /^(.*[.!?])(?=\s|$)/s && length($1) >= $min) {
+		$out = $1;
+	}
+	elsif ($cut =~ /^(.*[;:])(?=\s|$)/s && length($1) >= $min) {
+		$out = $1;
+	}
+	else {
+		$cut =~ s/\s+\S*$//;
+		$out = $cut;
+	}
+	$out =~ s/\s+$//g;
+	$out =~ s/[.;:,!?]+$//;
+	return length($out) ? $out . '...' : substr($text, 0, $max - 3) . '...';
+}
+
 # Insert one completed turn and return its uuid. `action_args` is stored with
 # every value that could be a private payload removed: a page fill or a lookup
 # query keeps only its keys, and a value under a key that names a credential is

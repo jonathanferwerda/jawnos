@@ -2497,6 +2497,14 @@ sub voice_brain {
 	$meta->{'voice_controls'} = eval { &subs::voice_controls_for($meta->{'edt'} || 'watch', $meta->{'chip_id'} || '') }
 		|| { level => 'full', types => {} };
 	my $result = &_voice_brain_turn($text, $meta);
+	# The spoken and returned reply both stop at the same short bound, so a
+	# deterministic list or a long answer cannot be read back as an inventory.
+	if (ref $result eq 'HASH' && $result->{'handled'}) {
+		foreach my $key (qw(said observation)) {
+			$result->{$key} = &subs::guide_reply_trim($result->{$key})
+				if defined $result->{$key} && !ref $result->{$key};
+		}
+	}
 	my $volatile = (ref $result eq 'HASH'
 		&& ($result->{'volatile'}
 			|| (ref $result->{'app_action'} eq 'HASH' && $result->{'app_action'}{'volatile'}))) ? 1 : 0;
@@ -2766,6 +2774,7 @@ sub _voice_brain_turn {
 	my $reply_kind = 'answer';
 	my $reply = sub {
 		my ($speech, $kind) = @_;
+		$speech = &subs::guide_reply_trim($speech);
 		return unless defined $speech && length $speech;
 		$kind = $reply_kind unless defined $kind && length $kind;
 		if ($speech =~ /^(?:I could not|I cannot|I do not know a machine called)\b/i) {

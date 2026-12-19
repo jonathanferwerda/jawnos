@@ -1,4 +1,4 @@
-# tests-for: lib/JawnOS/Domain/VoiceFunnel.pm lib/JawnOS/Domain/Loader.pm lib/JawnOS/Domain/Ai.pm lib/JawnOS/Manager/Part28.pm perl/help/topics_apps.pl perl/help/topics_people.pl perl/help/topics_functions.pl perl/help/topics_mail.pl perl/help/topics_configure.pl perl/help/topics_features.pl
+# tests-for: lib/JawnOS/Domain/VoiceFunnel.pm lib/JawnOS/Domain/Loader.pm lib/JawnOS/Domain/Ai.pm lib/JawnOS/Domain/Guide.pm lib/JawnOS/Manager/Part28.pm perl/help/topics_apps.pl perl/help/topics_people.pl perl/help/topics_functions.pl perl/help/topics_mail.pl perl/help/topics_configure.pl perl/help/topics_features.pl
 # covers:    A spoken request is funnelled to one help topic before the Guide is
 #           asked, so the prompt carries one app's help instead of every app's.
 #           The deterministic matcher must not match a short app name inside a
@@ -1051,6 +1051,21 @@ local *subs::watch_reply = sub { push @fast_replied, $_[1]; return 1 };
 my $fast = &subs::voice_brain('what is the weather', { chip_id => 'watch-test', ts => &subs::rightNow() });
 ok($fast && $fast->{'action'} eq 'funnel', 'the fast weather path claims the turn');
 is($fast_replied[0] // '', 'It is 4 degrees.', 'the fast answer is spoken directly');
+
+# A long list answer is clipped before it is spoken or returned: the voice
+# never reads the database back at length.
+{
+	my $long = 'Gallery (100): ' . join('; ', map { 'Oct 15, 2026 Family Room clip' . $_ . '.mp4.enc (video), 7s' } 1 .. 30) . '.';
+	local *subs::voice_funnel_fast = sub { return { handled => 1, kind => 'gallery', speech => $long }; };
+	my @trimmed;
+	local *subs::watch_reply = sub { push @trimmed, $_[1]; return 1 };
+	my $out = &subs::voice_brain('show my videos', { chip_id => 'watch-test', ts => &subs::rightNow() });
+	ok($out && $out->{'action'} eq 'funnel', 'the long list still claims the turn');
+	cmp_ok(length($trimmed[0] // ''), '<=', 323, 'the spoken reply is clipped');
+	cmp_ok(length($out->{'said'} // ''), '<=', 323, 'the returned answer is clipped');
+	like($trimmed[0] // '', qr/\.\.\.$/, 'the clipped reply ends with an ellipsis');
+	is($out->{'said'}, $trimmed[0], 'the spoken and returned words match');
+}
 
 # Turning the funnel off restores the old unscoped prompt; the fast resolvers
 # must not run either.

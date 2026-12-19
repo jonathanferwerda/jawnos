@@ -154,6 +154,8 @@ foreach my $text (
 	'What are the latest headlines?',
 	'start email test',
 	'Stop email test.',
+	'HR. Start email test.',
+	'here John stop email test',
 ) {
 	my $r = eval { &subs::voice_funnel_email_answer($text, { chip_id => $device }) };
 	ok(!$r || !$r->{'handled'}, "email fast path declines: $text");
@@ -168,6 +170,7 @@ my @gallery_questions = (
 	[ 'Search my gallery for sunset.', qr/IMG_0001\.jpg/ ],
 	[ 'Show my videos.', qr/VID_0003\.mp4/ ],
 	[ 'What is my newest video?', qr/Latest: Nov 03, 2026 Testing VID_0003\.mp4/ ],
+	[ 'What videos did I put in testing?', qr/VID_0003\.mp4/ ],
 );
 foreach my $case (@gallery_questions) {
 	my ($text, $expect) = @{$case};
@@ -182,6 +185,9 @@ foreach my $text (
 	'What are the latest headlines?',
 	'How much testing is on hand?',
 	'put video in fullscreen.',
+	'HR. Put video in full screen.',
+	'here John put video in full screen',
+	'hey jawn play video',
 	'pause the music.',
 ) {
 	my $r = eval { &subs::voice_funnel_gallery_answer($text, { chip_id => $device }) };
@@ -215,6 +221,15 @@ foreach my $text (
 	ok(!$r || !$r->{'handled'}, "news fast path declines: $text");
 }
 
+# ------------------------------------------------------------ the chain hands a long list to the bound
+{
+	my $long = 'Gallery (100): ' . join('; ', map { 'Oct 15, 2026 Family Room clip' . $_ . '.mp4.enc (video), 7s' } 1 .. 30) . '.';
+	my $short = &subs::guide_reply_trim($long);
+	cmp_ok(length($short), '<=', 323, 'a long Guide reply is clipped');
+	like($short, qr/\.\.\.$/, 'and ends with an ellipsis');
+	is(&subs::guide_reply_trim('The picture fills the screen.'), 'The picture fills the screen.',
+		'a short answer is left alone');
+}
 # ------------------------------------------------------------ through the whole funnel
 {
 	my $r = eval { &subs::voice_funnel_fast('How many unread emails do I have?', { chip_id => $device }) };
@@ -231,6 +246,19 @@ foreach my $text (
 {
 	my $r = eval { &subs::voice_funnel_fast('How much money do I have left?', { chip_id => $device }) };
 	ok(!$r || ($r->{'kind'} // '') !~ /^(?:inventory|warehouse|budget|accounting|market|email|gallery|news)$/, 'a money question is not claimed by any panel');
+}
+{
+	for my $text (
+		'Put video in full screen.',
+		'HR. Put video in full screen.',
+		'here John put video in full screen',
+	) {
+		local *subs::voice_media_answer = sub {
+			return { handled => 1, kind => 'media', mode => 'fullscreen', speech => 'The picture fills the screen.' };
+		};
+		my $r = eval { &subs::voice_funnel_fast($text, { chip_id => $device }) };
+		ok($r && ($r->{'kind'} // '') eq 'media', "a noisy fullscreen command reaches the media resolver: $text");
+	}
 }
 
 # ------------------------------------------------------------ the Guide's rule

@@ -2791,6 +2791,54 @@ sub voice_funnel_store_answer {
 	return { handled => 1, kind => 'store', mode => $params->{'mode'}, speech => $r->{'speech'} };
 }
 
+# Whether an utterance opens (or carries a short wake/vocative prefix before)
+# a command verb. Whisper often puts noise or a name before the command
+# ("HR. Put video in full screen", "here John put video in full screen"); an
+# anchored guard misses those and lets a read parser claim the command.
+my %VF_COMMAND_VERB = map { $_ => 1 }
+	qw(play pause resume stop start begin end halt launch run open close put set
+	   make turn switch toggle go enter exit leave take bring create delete
+	   remove rename move edit save share send upload download change choose
+	   fill add cancel reply forward archive trash mark);
+my %VF_QUERY_LEAD = map { $_ => 1 }
+	qw(what which how where when who whose why list show search find any all the
+	   my your our his her their its this that these those did do does is are
+	   was were have has can could would will photos photo pictures picture
+	   images image videos video recordings recording gallery galleries albums
+	   album camera unclaimed emails email mail inbox letters letter messages
+	   message news article articles headlines headline documents document notes
+	   note tasks task appointments appointment chats chat people person);
+my %VF_NOISE_LEAD = map { $_ => 1 }
+	qw(please can could would will you hey hi hello ok okay alright now so um uh
+	   er like yeah here there just);
+
+sub _voice_funnel_command_like($text) {
+	my $s = lc(defined $text ? $text : '');
+	$s =~ s/[\x{2018}\x{2019}]/'/g;
+	$s =~ s/[^a-z0-9'\s]+/ /g;
+	$s =~ s/\s+/ /g;
+	$s =~ s/^\s+|\s+$//g;
+	return 0 unless length $s;
+	my @w = split ' ', $s;
+	my $i = 0;
+	$i++ while $i < @w && $VF_NOISE_LEAD{$w[$i]};
+	return 1 if $i < @w && $VF_COMMAND_VERB{$w[$i]};
+	# One or two leading noise/vocative words (a misheard name, "HR", "John")
+	# may precede the verb, but never a record noun or a question opener: a real
+	# list question ("photos I put in the album") must stay a read.
+	for my $skip (1, 2) {
+		my $j = $i + $skip;
+		last if $j >= @w;
+		my $clean = 1;
+		for my $k ($i .. $j - 1) {
+			$clean = 0 if $VF_QUERY_LEAD{$w[$k]} || $VF_COMMAND_VERB{$w[$k]};
+		}
+		last unless $clean;
+		return 1 if $VF_COMMAND_VERB{$w[$j]};
+	}
+	return 0;
+}
+
 # Turn an email-shaped question into guide_email_answer arguments, or
 # undef when the shape does not settle. Mark-read commands are staged
 # through the email app action here (the executor holds the write for the
@@ -2803,9 +2851,9 @@ sub _voice_funnel_email_params {
 	return undef if $low =~ /\bbudget\b/;
 	return undef if $low =~ /\b(?:shopping|wish)\s+list\b/;
 	# A command is never a mail read: "start email test" names the email test
-	# appointment, not the mailbox list.
-	return undef if $low =~ /^(?:please\s+|can\s+you\s+|could\s+you\s+|would\s+you\s+|will\s+you\s+)?(?:start|stop|begin|end|halt|launch|run|play|pause|resume|close|turn|switch|toggle|make|create|delete|remove|cancel|send|reply|forward|move|rename|archive|trash|mark|set|add)\b/;
-	return undef if $low =~ /^(?:please\s+)?open\b/
+	# appointment, not the mailbox list. A transcript may carry a short noise
+	# prefix before the verb, so the guard looks past it.
+	return undef if &_voice_funnel_command_like($low)
 		&& $low !~ /\bopen\s+(?:the\s+)?(?:latest|last|newest)\b/;
 	# The IDE panel's root, unfolded folders, open tabs and file counts are
 	# the ide lane's, not a mail folder list ("what folders are unfolded in
@@ -2956,8 +3004,9 @@ sub _voice_funnel_gallery_params {
 	return undef if $low =~ /\b(?:episode|song|track|queue|subtitles?)\b/;
 	return undef if $low =~ /\b(?:drawing|sketch|drew)\b/;
 	# A command is never a gallery list: "put video in fullscreen" is the Music
-	# window's fullscreen control, not a photo query.
-	return undef if $low =~ /^(?:please\s+|can\s+you\s+|could\s+you\s+|would\s+you\s+|will\s+you\s+)?(?:play|pause|resume|stop|start|begin|end|halt|open|close|put|set|make|turn|switch|toggle|go|enter|exit|leave|take|bring|create|delete|remove|rename|move|edit|save|share|send|upload|download)\b/;
+	# window's fullscreen control, not a photo query. Whisper can prefix the
+	# command with noise or a name, so the guard looks past a short lead-in.
+	return undef if &_voice_funnel_command_like($low);
 	my $trigger = $low =~ /\bphotos?\b|\bpictures?\b|\bimages?\b|\bvideos?\b|\brecordings?\b|\bgallery\b|\balbums?\b|\bcamera pool\b|\bunclaimed\b/;
 	return undef unless $trigger;
 

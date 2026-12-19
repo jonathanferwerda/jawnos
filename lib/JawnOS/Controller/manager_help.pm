@@ -249,6 +249,7 @@ sub action_34687 {
 		&subs::guide_timing_merge($guide_timing, $r->{'timing'}, prefix => 'model.')
 			if ref $r->{'timing'} eq 'HASH';
 		my $ledger_start = &subs::guide_timing_clock();
+		my $answer = &subs::guide_reply_trim($r->{'text'});
 		my $turn = &subs::guide_turn_open({
 			surface => 'ask',
 			path => 'model',
@@ -258,7 +259,7 @@ sub action_34687 {
 			topic => $topic,
 			window_app => $window_app,
 			question => $question,
-			answer => $r->{'text'},
+			answer => $answer,
 			error => $r->{'err'},
 			model => $model,
 			fallback => $fallback,
@@ -272,7 +273,7 @@ sub action_34687 {
 			$c->render(json => { error => $r->{'err'} || 'the guide returned nothing readable', turn => $turn });
 			return;
 		}
-		$c->render(json => { answer => $r->{'text'}, turn => $turn });
+		$c->render(json => { answer => $answer, turn => $turn });
 	});
 }
 
@@ -3172,6 +3173,10 @@ sub action_36856 {
 	# A failed turn keeps the sentence that named the failure, so a later audit
 	# reads why the verb failed instead of reconstructing it from action_args.
 	# The outcome still follows the monotonic rule in guide_turn_result.
+	# A reply never reads the database back at length: keep the spoken and
+	# displayed answer to a couple of short sentences.
+	$observation = &subs::guide_reply_trim($observation)
+		if defined $observation && !ref $observation;
 	if ($private_needs) {
 		my $device = &subs::device_setter();
 		my ($tq, $tconv) = ('', '');
