@@ -33,6 +33,7 @@ void espnow_loop();
 void espnow_send_ping();
 void espnow_status();
 void espnow_set_enabled(bool on);
+void espnow_status_json(JSONVar &g);
 
 // The Rec button's memo ships with the voice helpers in jw_08/jw_09 but stops in
 // jw_07, so name them here for PlatformIO's .ino preprocessor.

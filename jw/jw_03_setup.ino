@@ -404,6 +404,7 @@ void jawn_setup() {
     g["lora_tx_power"] = lora_tx_power;
     g["lora_last_rssi"] = lora_last_rssi;
     g["lora_last_snr"] = lora_last_snr;
+    espnow_status_json(g);
     JSONVar fileList = JSON.parse("[]");
     listJsonDir(FFat,"/", fileList);
     g["files"] = fileList;

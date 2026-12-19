@@ -367,6 +367,35 @@ sub same_place_evidence {
 		}
 		$evidence{'ble'} = 1 if grep { $peer_ids{$_} } keys %own_ids;
 	}
+	# Two boards that hear each other over ESP-NOW are beside each other. A
+	# manager has no ESP-NOW radio of its own, so the proof is the reporting
+	# board: an anchor that is already in this place by LAN, chirp or Bluetooth
+	# lends its direct ESP-NOW peer to us. `no_espnow` keeps that one hop from
+	# recursing; a relayed or stale sighting is not evidence.
+	if (!$opts->{'no_espnow'} && length $chip_id) {
+		my $sightings = eval {
+			&subs::espnow_peer_sightings({ now_ms => $now, embedded => $opts->{'embedded'} });
+		} || [];
+		foreach my $s ( @{ ref $sightings eq 'ARRAY' ? $sightings : [] } ) {
+			next unless ref $s eq 'HASH';
+			next unless ($s->{'peer'} // '') eq $chip_id;
+			my $anchor = $s->{'anchor'} // '';
+			next unless length $anchor && $anchor ne $chip_id;
+			my $anchor_seen = &same_place_evidence({
+				chip_id => $anchor,
+				nics => $nics,
+				now_ms => $now,
+				chirp => $opts->{'chirp'},
+				ble => $opts->{'ble'},
+				embedded => $opts->{'embedded'},
+				no_espnow => 1,
+			});
+			if (ref $anchor_seen eq 'ARRAY' && @{$anchor_seen}) {
+				$evidence{'espnow'} = 1;
+				last;
+			}
+		}
+	}
 	return [ sort keys %evidence ];
 }
 

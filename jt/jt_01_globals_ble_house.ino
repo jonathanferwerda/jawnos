@@ -56,6 +56,7 @@ void espnow_loop();
 void espnow_send_ping();
 void espnow_status();
 void espnow_set_enabled(bool on);
+void espnow_status_json(JSONVar &g);
 // the room bench (jt_08): "JAWNROOM [key] [0|1]" flips a face and redraws it the
 // way a push does, over the usb console
 static void serialRoomFlip(String args);

@@ -130,8 +130,8 @@ status, and the listener wakes 200 ms early for the service's ADC settling
 warmup so the slot window still lands where the peer scans. The Network app's
 P2P tab maps this mesh: devices around this machine with solid green ultrasonic
 links when nearby, dashed amber when relayed, dotted blue for BLE sightings,
-and ESP-NOW shown as planned while the T-Deck and T-Watch firmware already
-exchange broadcast ESP-NOW pings. A GPS fix from a phone or a T-Deck is lent to
+and ESP-NOW links drawn when a board reports a direct radio peer over its
+/device_query (the T-Deck and T-Watch exchange broadcast ESP-NOW pings). A GPS fix from a phone or a T-Deck is lent to
 a machine that shares its place with the source - the same physical LAN, or a
 direct ultrasonic, ESP-NOW or Bluetooth sighting - and is not echoed on by a
 machine that only borrowed it. Where two transports reach the same device

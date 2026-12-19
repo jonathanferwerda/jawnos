@@ -152,8 +152,12 @@ failure), adds the broadcast peer `FF:FF:FF:FF:FF:FF`, sends a ping every 5 s,
 and answers a ping with a pong. The receive callback only snapshots into a
 volatile buffer; loop logs `[espnow] rx ...` with the sender MAC and RSSI.
 Console diagnostics are `JAWNESPNOW [ping|on|off]` on the deck and
-`espnow [status|ping|on|off]` on the watch. The manager's P2P map still shows
-ESP-NOW as planned until the manager-side transport is wired.
+`espnow [status|ping|on|off]` on the watch. The loop records each heard peer
+(chip, purpose, RSSI, age) in a fixed eight-slot table, and `/device_query`
+reports `espnow` (on/off), `espnow_ready` and `espnow_peers`; the manager's
+levels scan stores that on the board's entry, the P2P map draws the direct
+links, and a co-located reporter's ESP-NOW peer counts as being in the same
+place (see `same_place_evidence` in `lib/JawnOS/Domain/Lan.pm`).
 
 ### Pico BLE ping
 

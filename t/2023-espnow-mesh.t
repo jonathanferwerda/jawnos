@@ -32,6 +32,7 @@ my @constants = qw(
 	ESPNOW_MAGIC ESPNOW_VERSION ESPNOW_KIND_PING ESPNOW_KIND_PONG
 	ESPNOW_PURPOSE_WATCH ESPNOW_PURPOSE_DECK ESPNOW_CHIP_ID_LEN
 	ESPNOW_PING_INTERVAL_MS ESPNOW_INIT_RETRY_MS
+	ESPNOW_PEER_SLOTS ESPNOW_PEER_LEASE_MS
 );
 for my $name (@constants) {
 	my ($a) = $jt20 =~ /^#define\s+\Q$name\E\s+(\S+)/m;
@@ -102,6 +103,19 @@ for my $case ([ 'deck', $jt20, 'ESPNOW_PURPOSE_DECK' ],
 	like($src, qr/espnow_last_rssi/, "$name keeps the last RSSI");
 	like($src, qr/\[espnow\] status .*espnow_rx_ping.*espnow_rx_pong.*espnow_tx.*espnow_last_rssi/s, "$name status prints all counters");
 
+	like($src, qr/typedef struct \{.*?\} EspNowPeer;/s, "$name keeps a peer snapshot table");
+	like($src, qr/static EspNowPeer espnow_peers\[ESPNOW_PEER_SLOTS\]/, "$name sizes the peer table");
+	like($src, qr/static void espnow_peer_record\(/, "$name records a peer on the loop side");
+	like($src, qr/void espnow_status_json\(JSONVar &g\)/, "$name reports ESP-NOW state as JSON for /device_query");
+	like($src, qr/g\["espnow"\] = espnow_on \? "on" : "off";/, "$name reports its on/off state");
+	like($src, qr/g\["espnow_ready"\] = espnow_ready \? 1 : 0;/, "$name reports readiness");
+	like($src, qr/g\["espnow_peers"\] = peers;/, "$name reports the peer array");
+	like($src, qr/p\["chip_id"\] = String\(espnow_peers\[i\]\.chip\);/, "$name reports each peer chip id");
+	like($src, qr/p\["rssi"\] = \(int\)espnow_peers\[i\]\.rssi;/, "$name reports each peer RSSI");
+	like($src, qr/p\["age_ms"\] = \(unsigned long\)age;/, "$name reports each peer age");
+	like($src, qr/age > ESPNOW_PEER_LEASE_MS/, "$name drops peers past the lease");
+	like($src, qr/espnow_peer_record\(snap\.mac, snap\.chip, snap\.purpose, snap\.kind,/, "$name updates the table from the loop receive drain");
+
 	my ($cb) = $src =~ /(static void espnow_on_recv\(.*?\n\})/s;
 	ok($cb, "$name has the receive callback body") or next;
 	like($cb, qr/const esp_now_recv_info_t \*info/, 'the callback uses the IDF 5.5 recv info signature');
@@ -117,7 +131,7 @@ for my $case ([ 'deck', $jt20, 'ESPNOW_PURPOSE_DECK' ],
 for my $pair ([ 'deck', $jt_glob, $jt_setup, $jt_loop ],
               [ 'watch', $jw_glob, $jw_setup, $jw_loop ]) {
 	my ($name, $glob, $setup, $loop) = @$pair;
-	for my $proto (qw(espnow_setup espnow_loop espnow_send_ping espnow_status espnow_set_enabled)) {
+	for my $proto (qw(espnow_setup espnow_loop espnow_send_ping espnow_status espnow_set_enabled espnow_status_json)) {
 		like($glob, qr/void \Q$proto\E\([^)]*\);/, "$name declares $proto in globals");
 	}
 	like($setup, qr/\bespnow_setup\(\);/, "$name setup starts ESP-NOW");
@@ -126,6 +140,9 @@ for my $pair ([ 'deck', $jt_glob, $jt_setup, $jt_loop ],
 		"$name starts ESP-NOW after configRestore");
 	like($loop, qr/\bespnow_loop\(\);/, "$name loop ticks ESP-NOW once per pass");
 }
+
+like($jt_setup, qr/espnow_status_json\(g\);/, 'the deck /device_query reports ESP-NOW state and peers');
+like($jw_setup, qr/espnow_status_json\(g\);/, 'the watch /device_query reports ESP-NOW state and peers');
 
 like($jt_loop, qr/hostLine\.startsWith\("JAWNESPNOW"\)/, 'the deck console accepts JAWNESPNOW');
 like($jt_loop, qr/arg == "ping"/, 'the deck console accepts JAWNESPNOW ping');

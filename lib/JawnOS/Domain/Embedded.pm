@@ -165,6 +165,7 @@ sub embedded_levels_scan {
 			online => $d->{'online'} ? 1 : 0,
 			seen => $d->{'seen'} || 0,
 		};
+		$entry->{'espnow'} = $d->{'espnow'} if ref $d->{'espnow'} eq 'HASH';
 		&battery_eta_estimate($entry, $old_row);
 		return $entry;
 	};
@@ -181,7 +182,7 @@ sub embedded_levels_scan {
 				my $ip = $n->{'ip'} || '';
 				$ip = '' unless $ip =~ /^\d+\.\d+\.\d+\.\d+$/;
 				my $bt = $n->{'mac_addresses'}->{'bluetooth'} || $n->{'mac'} || '';
-				my ($battery, $mv, $status, $online, $seen_at, $link) = (undef, undef, undef, 0, 0, '');
+				my ($battery, $mv, $status, $online, $seen_at, $link, $espnow) = (undef, undef, undef, 0, 0, '', undef);
 				if ($ip) {
 					my $port = $n->{'PORT_DOCK'} || $default_board_port;
 					my $ua = Mojo::UserAgent->new;
@@ -191,6 +192,30 @@ sub embedded_levels_scan {
 						$battery = $j->{'battery'} if defined $j->{'battery'};
 						$mv = $j->{'battery_mv'} if defined $j->{'battery_mv'};
 						$status = lc($j->{'battery_status'} || '') if defined $j->{'battery_status'};
+						if (defined $j->{'espnow'} || ref $j->{'espnow_peers'} eq 'ARRAY') {
+							my @peers;
+							foreach my $ep ( @{ ref $j->{'espnow_peers'} eq 'ARRAY' ? $j->{'espnow_peers'} : [] } ) {
+								next unless ref $ep eq 'HASH';
+								my $pc = $ep->{'chip_id'} // '';
+								next unless $pc =~ /^[A-Za-z0-9_.:-]{1,64}$/;
+								my $age = $ep->{'age_ms'};
+								next unless defined $age && $age =~ /^\d+$/;
+								my $prssi = $ep->{'rssi'};
+								$prssi = undef unless defined $prssi && $prssi =~ /^-?\d+$/ && $prssi <= -1 && $prssi >= -127;
+								push @peers, {
+									chip_id => $pc,
+									purpose => (($ep->{'purpose'} // '') =~ /^\d+$/ ? $ep->{'purpose'} + 0 : 0),
+									rssi => (defined $prssi ? $prssi + 0 : undef),
+									age_ms => $age + 0,
+									seq => (($ep->{'seq'} // '') =~ /^\d+$/ ? $ep->{'seq'} + 0 : 0),
+								};
+							}
+							$espnow = {
+								state => (($j->{'espnow'} // '') =~ /^(?:on|off)$/ ? $j->{'espnow'} : ''),
+								ready => ($j->{'espnow_ready'} ? 1 : 0),
+								peers => \@peers,
+							};
+						}
 						$online = 1; $seen_at = $now; $link = 'wifi';
 					}
 				}
@@ -226,6 +251,7 @@ sub embedded_levels_scan {
 					online => $online,
 					seen => $seen_at,
 					link => $link,
+					espnow => $espnow,
 				});
 			}
 		}

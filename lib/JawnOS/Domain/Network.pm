@@ -957,10 +957,66 @@ sub ble_yield {
 		else { system($^X, $client, 'disconnect', '--all'); }
 	}, { name => 'ble yield' });
 }
+# Direct ESP-NOW sightings reported by a board's /device_query. Each sighting
+# is one board (anchor) hearing another board (peer) over the ESP-NOW radio;
+# the board's own lease has already dropped stale peers, and the manager keeps
+# a short window so a stopped poll cannot leave a stale link on the map.
+our $ESPNOW_PEER_MS = 120_000;
+
+sub espnow_peer_sightings {
+	my ($args) = @_;
+	$args ||= {};
+	my $now = $args->{'now_ms'};
+	$now = &subs::rightNow() unless defined $now && $now =~ /^\d+$/;
+	my $embedded = ref $args->{'embedded'} eq 'ARRAY' ? $args->{'embedded'}
+		: ref $args->{'decks'} eq 'ARRAY' ? $args->{'decks'}
+		: (eval { &subs::embedded_levels_cached() } || []);
+	my $window = (defined $args->{'window_ms'} && $args->{'window_ms'} =~ /^\d+$/)
+		? $args->{'window_ms'} : $ESPNOW_PEER_MS;
+	my %by_chip;
+	foreach my $dev ( @{ (ref $embedded eq 'ARRAY' ? $embedded : []) } ) {
+		next unless ref $dev eq 'HASH';
+		my $chip = $dev->{'chip_id'} // '';
+		$by_chip{$chip} = $dev if length $chip;
+	}
+	my @out;
+	foreach my $dev ( values %by_chip ) {
+		my $anchor = $dev->{'chip_id'} // '';
+		my $es = $dev->{'espnow'};
+		next unless ref $es eq 'HASH';
+		my $seen = $dev->{'seen'};
+		$seen = $now unless defined $seen && $seen =~ /^\d+$/ && $seen > 0;
+		foreach my $peer ( @{ ref $es->{'peers'} eq 'ARRAY' ? $es->{'peers'} : [] } ) {
+			next unless ref $peer eq 'HASH';
+			my $pc = $peer->{'chip_id'} // '';
+			next unless length $pc && $pc ne $anchor;
+			my $age = $peer->{'age_ms'};
+			next unless defined $age && $age =~ /^\d+$/ && $age <= $window;
+			my $at = $seen - $age;
+			$at = $now - $age if $at > $now;
+			$at = 0 if $at < 0;
+			my $other = $by_chip{$pc};
+			push @out, {
+				anchor => $anchor,
+				anchor_name => $dev->{'name'} // '',
+				peer => $pc,
+				peer_name => ($other && defined $other->{'name'}) ? $other->{'name'} : '',
+				purpose => (($peer->{'purpose'} // '') =~ /^\d+$/ ? $peer->{'purpose'} + 0 : 0),
+				rssi => (defined $peer->{'rssi'} && $peer->{'rssi'} =~ /^-?\d+$/
+					&& $peer->{'rssi'} >= -127 && $peer->{'rssi'} <= -1) ? $peer->{'rssi'} + 0 : undef,
+				age_ms => $age + 0,
+				at => $at,
+				state => ($es->{'state'} // ''),
+			};
+		}
+	}
+	return [ sort { ($b->{'at'} // 0) <=> ($a->{'at'} // 0) } @out ];
+}
+
 # The P2P map: this machine, the house devices, and the links the peer mesh
 # carries them over. Ultrasonic neighbours come from the chirp table (the place
 # a peer lent and the roles it offers), BLE devices from the JawnOS BLE listing,
-# and ESP-NOW is shown as the planned transport until boards carry it. A roster
+# and ESP-NOW from the peer sightings a board reports on /device_query. A roster
 # machine with no mesh link yet still appears, because the map is the house's
 # devices first and its transports second.
 # Read another machine's own P2P map while the Network P2P tab is open. Each
@@ -1112,6 +1168,12 @@ sub p2p_network_map {
 		$decks = &$as_list($found || []);
 	}
 	my $sent_events = ref $args->{'sent'} ? &$as_list($args->{'sent'}) : &$as_list(eval { &subs::chirp_sent_read() } || []);
+	my $espnow = ref $args->{'espnow'} eq 'ARRAY' ? &$as_list($args->{'espnow'})
+		: &$as_list(eval { &subs::espnow_peer_sightings({
+			embedded => $args->{'embedded'}, decks => $args->{'decks'}, now_ms => $now,
+		}) } || []);
+	my $embedded_status = ref $args->{'embedded'} eq 'ARRAY' ? &$as_list($args->{'embedded'})
+		: &$as_list(eval { &subs::embedded_levels_cached() } || []);
 	my $zones_in = ref $args->{'zones'} ? &$as_list($args->{'zones'}) : [];
 
 	my $self_rating = $args->{'place_rating'};
@@ -1374,7 +1436,7 @@ sub p2p_network_map {
 	# sees on its own; merge its devices, links and pings into this map with the
 	# reporting machine named as the link's `from`, so a Watch beside the Phone
 	# and a T-Deck beside the Table all appear even when this machine hears none
-	# of them. The same pass carries BLE and future ESP-NOW links from a zone.
+	# of them. The same pass carries BLE and ESP-NOW links from a zone.
 	my @zones_out;
 	my @extra_links;
 	my %zone_seen;
@@ -1520,8 +1582,71 @@ sub p2p_network_map {
 		};
 	}
 
+	# Direct ESP-NOW links a board reported on /device_query: the reporter is one
+	# end of the radio link and the peer is the other, so both are in the same
+	# place. Keep one link per pair (newest sighting wins) and draw it from the
+	# reporting board's node to the peer.
+	my %espnow_link_seen;
+	foreach my $ev ( @{ $espnow || [] } ) {
+		next unless ref $ev eq 'HASH';
+		my $anchor_chip = $ev->{'anchor'} // '';
+		my $peer_chip = $ev->{'peer'} // '';
+		next unless length $anchor_chip && length $peer_chip && $anchor_chip ne $peer_chip;
+		my $anchor_row = $by_chip{$anchor_chip};
+		next unless $anchor_row;
+		my $peer_row = $by_chip{$peer_chip};
+		unless ($peer_row) {
+			my $purpose = ($ev->{'purpose'} // 0) + 0;
+			my $is_watch = $purpose == 1 ? 1 : 0;
+			my $pid = ($is_watch ? 'watch:' : 'deck:') . $peer_chip;
+			$peer_row = $ensure->($pid,
+				name => ($ev->{'peer_name'} || $peer_chip),
+				kind => ($is_watch ? 'watch' : 'teletype'),
+				online => 1, roster => 0);
+			$by_chip{$peer_chip} = $peer_row;
+		}
+		my $anchor_id = $anchor_row->{'id'};
+		my $peer_id = $peer_row->{'id'};
+		next if $anchor_id eq $peer_id;
+		next if $espnow_link_seen{"$anchor_id:$peer_id"}++;
+		my $rssi = $ev->{'rssi'};
+		$rssi = undef unless defined $rssi && $rssi =~ /^-?\d+$/ && $rssi >= -127 && $rssi <= -1;
+		my $distance_m = defined $rssi ? &_p2p_ble_distance_m($rssi) : undef;
+		my $at = $ev->{'at'};
+		$at = $now unless defined $at && $at =~ /^\d+$/ && $at > 0;
+		my $place = $peer_row->{'place'} // '';
+		my $reporter = $anchor_row->{'name'} // '';
+		my %extra = (
+			(defined $rssi ? (rssi => $rssi + 0) : ()),
+			(defined $distance_m ? (distance_m => $distance_m) : ()),
+		);
+		push @{$peer_row->{'transports'}}, {
+			id => 'espnow', state => 'near', direct => 1, relayed => 0,
+			quality => 0, place => $place, from => $anchor_id, reporter => $reporter,
+			%extra,
+		};
+		$peer_row->{'online'} = 1;
+		push @extra_links, {
+			from => $anchor_id, to => $peer_id, transport => 'espnow',
+			state => 'near', direct => 1, relayed => 0, quality => 0,
+			place => $place, reporter => $reporter, %extra,
+		};
+		push @pings, {
+			id => join(':', 'espnow', $anchor_id, $peer_id, $at),
+			transport => 'espnow',
+			device => $peer_id,
+			name => $peer_row->{'name'},
+			at => $at,
+			state => 'near',
+			place => $place,
+			reporter => $anchor_id,
+			reporter_name => $reporter,
+			%extra,
+		};
+	}
+
 	my @devices;
-	my %counts = (ultrasonic => 0, ble => 0);
+	my %counts = (ultrasonic => 0, ble => 0, espnow => 0);
 	foreach my $id (@order) {
 		my $d = $dev{$id};
 		my %seen_id;
@@ -1564,7 +1689,21 @@ sub p2p_network_map {
 		my $enabled = eval { &subs::ble_bridge_enabled() };
 		$ble_on = (defined $enabled ? $enabled : 1) ? 'on' : 'off';
 	}
-	my $espnow_state = $args->{'espnow_state'} // 'planned';
+	my $espnow_state = $args->{'espnow_state'};
+	unless (defined $espnow_state && length $espnow_state) {
+		my ($seen_board, $ready_board, $off_board) = (0, 0, 0);
+		foreach my $list ( $decks || [], $embedded_status || [] ) {
+			foreach my $d ( @{$list} ) {
+				next unless ref $d eq 'HASH';
+				my $e = $d->{'espnow'};
+				next unless ref $e eq 'HASH';
+				$seen_board = 1;
+				$ready_board = 1 if $e->{'ready'} || ($e->{'state'} // '') eq 'on';
+				$off_board = 1 if ($e->{'state'} // '') eq 'off';
+			}
+		}
+		$espnow_state = $ready_board ? 'on' : ($seen_board && $off_board) ? 'off' : 'planned';
+	}
 	my %local_seen;
 	foreach my $l (@links) {
 		$local_seen{$l->{'to'}} = 1 if ($l->{'from'} // 'self') eq 'self';
@@ -1592,7 +1731,7 @@ sub p2p_network_map {
 		self         => $self,
 		transports   => [
 			{ id => 'ultrasonic', state => $mesh_on, peers => $counts{'ultrasonic'} },
-			{ id => 'espnow', state => $espnow_state, peers => 0 },
+			{ id => 'espnow', state => $espnow_state, peers => $counts{'espnow'} },
 			{ id => 'ble', state => $ble_on, peers => $counts{'ble'} },
 		],
 		devices => \@devices,

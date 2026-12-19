@@ -466,6 +466,7 @@ void jawn_setup() {
     g["gps_lat"] = gps.location.lat();
     g["gps_lng"] = gps.location.lng();
     g["gps_sats"] = gps.satellites.value();
+    espnow_status_json(g);
     JSONVar jonfig = g;
     jonfig["ssid"] = undefined;
     jonfig["password"] = undefined;

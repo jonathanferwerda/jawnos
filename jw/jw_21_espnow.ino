@@ -22,6 +22,8 @@
 #define ESPNOW_CHIP_ID_LEN         16
 #define ESPNOW_PING_INTERVAL_MS    5000UL
 #define ESPNOW_INIT_RETRY_MS       5000UL
+#define ESPNOW_PEER_SLOTS          8
+#define ESPNOW_PEER_LEASE_MS       70000UL
 
 // Packed fixed-size fields, 36 bytes (well under the 250-byte v1 limit):
 //   magic(4) version(1) kind(1) purpose(1) reserved(1)
@@ -86,6 +88,62 @@ static void espnow_on_sent(const esp_now_send_info_t *tx_info, esp_now_send_stat
   if (status != ESP_NOW_SEND_SUCCESS) {
     espnow_tx_fail = espnow_tx_fail + 1;
   }
+}
+
+
+// Recently heard peers, kept on the loop side from the callback's snapshot so
+// /device_query can report direct ESP-NOW links without touching the callback.
+typedef struct {
+  uint8_t mac[6];
+  char chip[ESPNOW_CHIP_ID_LEN];
+  uint8_t purpose;
+  uint8_t kind;
+  uint16_t seq;
+  int32_t rssi;
+  uint32_t seen_ms;
+} EspNowPeer;
+
+static EspNowPeer espnow_peers[ESPNOW_PEER_SLOTS] = {};
+
+static void espnow_peer_record(const uint8_t *mac, const char *chip,
+                                 uint8_t purpose, uint8_t kind,
+                                 uint16_t seq, int32_t rssi, uint32_t now) {
+  int slot = -1;
+  int free_slot = -1;
+  for (int i = 0; i < ESPNOW_PEER_SLOTS; i++) {
+    if (espnow_peers[i].seen_ms == 0) {
+      if (free_slot < 0) { free_slot = i; }
+      continue;
+    }
+    if (chip[0] != '\0' && strncmp(espnow_peers[i].chip, chip, ESPNOW_CHIP_ID_LEN) == 0) {
+      slot = i;
+      break;
+    }
+    if (memcmp(espnow_peers[i].mac, mac, 6) == 0) {
+      slot = i;
+      break;
+    }
+  }
+  if (slot < 0) {
+    slot = free_slot;
+    if (slot < 0) {
+      slot = 0;
+      for (int i = 1; i < ESPNOW_PEER_SLOTS; i++) {
+        if ((int32_t)(espnow_peers[i].seen_ms - espnow_peers[slot].seen_ms) < 0) {
+          slot = i;
+        }
+      }
+    }
+    memset(&espnow_peers[slot], 0, sizeof(EspNowPeer));
+  }
+  memcpy(espnow_peers[slot].mac, mac, 6);
+  strncpy(espnow_peers[slot].chip, chip, ESPNOW_CHIP_ID_LEN - 1);
+  espnow_peers[slot].chip[ESPNOW_CHIP_ID_LEN - 1] = '\0';
+  espnow_peers[slot].purpose = purpose;
+  espnow_peers[slot].kind = kind;
+  espnow_peers[slot].seq = seq;
+  espnow_peers[slot].rssi = rssi;
+  espnow_peers[slot].seen_ms = now;
 }
 
 // WiFi-task context: only parse and snapshot volatile state. No allocation, no
@@ -241,6 +299,8 @@ static void espnow_handle_rx() {
   espnow_log("[espnow] rx %s from=%s chip=%s purpose=%u rssi=%d seq=%u",
              kind, mac, snap.chip, (unsigned)snap.purpose,
              (int)snap.rssi, (unsigned)snap.seq);
+  espnow_peer_record(snap.mac, snap.chip, snap.purpose, snap.kind,
+                     snap.seq, snap.rssi, millis());
   if (snap.kind == ESPNOW_KIND_PING) {
     espnow_send_kind(ESPNOW_KIND_PONG);
   }
@@ -253,6 +313,28 @@ void espnow_status() {
              (unsigned)espnow_rx_ping, (unsigned)espnow_rx_pong,
              (unsigned)espnow_tx, (unsigned)espnow_tx_fail,
              (int)espnow_last_rssi);
+}
+
+void espnow_status_json(JSONVar &g) {
+  uint32_t now = millis();
+  g["espnow"] = espnow_on ? "on" : "off";
+  g["espnow_ready"] = espnow_ready ? 1 : 0;
+  JSONVar peers = JSON.parse("[]");
+  int count = 0;
+  for (int i = 0; i < ESPNOW_PEER_SLOTS; i++) {
+    if (espnow_peers[i].seen_ms == 0) { continue; }
+    uint32_t age = now - espnow_peers[i].seen_ms;
+    if (age > ESPNOW_PEER_LEASE_MS) { continue; }
+    JSONVar p;
+    p["chip_id"] = String(espnow_peers[i].chip);
+    p["purpose"] = (int)espnow_peers[i].purpose;
+    p["rssi"] = (int)espnow_peers[i].rssi;
+    p["age_ms"] = (unsigned long)age;
+    p["seq"] = (unsigned long)espnow_peers[i].seq;
+    p["kind"] = (int)espnow_peers[i].kind;
+    peers[count++] = p;
+  }
+  g["espnow_peers"] = peers;
 }
 
 void espnow_set_enabled(bool on) {
