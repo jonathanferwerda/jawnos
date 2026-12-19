@@ -14,6 +14,7 @@ use JawnOSTest;
 
 subs::preload('mms_list_check');
 subs::preload('mms_attachment_store');
+subs::preload($_) for qw(manager_file_maker epoch_or_span phone_number_app format_name unformat_name ui setting_grabber setting_setter own_phone_number);
 # Load the controller builder before the test stubs it: a lazy load inside the
 # test's local scope would replace the stub for the second pass.
 subs::preload('controller_builder');
@@ -25,18 +26,19 @@ require "$FindBin::Bin/../lib/JawnOS/Manager/Part31.pm";
 }
 
 my $now = 1_700_000_000_000;
-my (@inserts, @arrivals, %seen, @stored, @device_calls, %cursors);
+my (@inserts, @arrivals, @appointments, %seen, @stored, @device_calls, %cursors);
+my $bridge = [ {
+	id => 7, thread => 3, received => $now, number => '+1 (555) 123-4567',
+	body => 'Hi there',
+	parts => [ { name => 'pic.jpg', mime => 'image/jpeg', data => 'aGVsbG8=' } ],
+} ];
 {
 	no warnings 'redefine';
 	local $subs::device = 'mobile';
 	local *subs::device_call = sub {
 		my ($method, $args) = @_;
 		push @device_calls, [ $method, $args || {} ];
-		return { messages => [ {
-			id => 7, thread => 3, received => $now, number => '+1 (555) 123-4567',
-			body => 'Hi there',
-			parts => [ { name => 'pic.jpg', mime => 'image/jpeg', data => 'aGVsbG8=' } ],
-		} ] } if ($method // '') eq 'mms.list';
+		return { messages => $bridge } if ($method // '') eq 'mms.list';
 		return {};
 	};
 	local *subs::setting_grabber = sub { return $cursors{ $_[0]->{'setting'} // '' } };
@@ -63,7 +65,7 @@ my (@inserts, @arrivals, %seen, @stored, @device_calls, %cursors);
 	};
 	local *subs::db_query = sub { return FakeRows->new([]) };
 	local *subs::mail_arrival = sub { push @arrivals, $_[0]; return $_[0] };
-	local *Manager::appointment_writer = sub { return { uuid => 'appt' } };
+	local *Manager::appointment_writer = sub { push @appointments, $_[1]; return { uuid => 'appt' } };
 	local *Manager::mms_attachment_store = sub {
 		my ($args) = @_;
 		push @stored, $args;
@@ -94,6 +96,35 @@ my (@inserts, @arrivals, %seen, @stored, @device_calls, %cursors);
 	like($cursors{'mms_read_cursor'}, qr/"id":\s*7/, 'and its row id');
 	is $list_calls[1][1]{'since'}, $now, 'the next read asks for rows since the cursor';
 	is $list_calls[1][1]{'after_id'}, 7, 'and breaks the tie by row id';
+
+	# A picture message sent through another app while JawnOS is not the default
+	# sits in the provider's sent box; the bridge marks it outgoing and the row
+	# files as the house's own copy, not an arrival.
+	$bridge = [ {
+		id => 8, thread => 3, received => $now + 5000, number => '+1 (555) 123-4567',
+		type => 'sent', body => '',
+		parts => [ { name => 'sent.jpg', mime => 'image/jpeg', data => 'aGVsbG8=' } ],
+		recipients => [
+			{ number => '+1 (555) 999-0000', type => 137 },
+			{ number => '+1 (555) 123-4567', type => 151 },
+		],
+	} ];
+	local *subs::manager_file_maker = sub { return 'Me' };
+	my $sent_pass = subs::mms_list_check();
+	like $sent_pass, qr/MMS to 5551234567/, 'the sent picture message is reported as outgoing';
+	is scalar @inserts, 2, 'the sent picture files one mailbox row';
+	my $sent = $inserts[1];
+	is $sent->{'status'}, 'sent', 'the row is an outgoing message';
+	is $sent->{'manager_file'}, 'Me', 'the house author signs it';
+	is $sent->{'phone'}, '5551234567', 'it stays in the person\'s thread';
+	is $sent->{'message_id'}, 'mms:8', 'the system id dedupes it like an arrival';
+	is $sent->{'body'}, 'SEALED:Picture message', 'an empty picture body gets the same words';
+	my $satts = decode_json($sent->{'attachments'});
+	is scalar @{$satts}, 1, 'the sent picture rides the message';
+	is scalar @arrivals, 1, 'a message sent elsewhere is not announced as new mail';
+	is scalar @appointments, 2, 'an appointment records the sent picture too';
+	like $appointments[-1]->{'notes'}, qr/SEALED:.*: Picture message$/,
+		'and its note says the message was sent';
 }
 
 {

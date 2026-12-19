@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-19
 
+- v0.1.6558 - messages: file sent MMS through another app into the conversation
 - v0.1.6557 - downloads: the app release names 0.118.524 (jawnos-app-1522-0.118.524.apk)
 - v0.1.6556 - downloads: the app release names 0.118.523 (jawnos-app-1521-0.118.523.apk)
 - v0.1.6555 - thejawn: circle capture actions, context-aware tap and shared bubble thread

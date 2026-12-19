@@ -1207,9 +1207,12 @@ my $returner = '';
 	return $returner;
 }
 
-# Inbound MMS: the phone's own store, read through the app's mms.list op. A
-# message is deduped by its system id (message_id 'mms:<id>'), so a re-read, a
-# push and another machine all keep one row. The text is sealed like any mail;
+# MMS: the phone's own store, read through the app's mms.list op. Both the
+# inbox and the sent box are read - a picture message sent through another app
+# while JawnOS does not hold the SMS role lands in the sent box - and the row's
+# status follows the box. A message is deduped by its system id (message_id
+# 'mms:<id>'), so a re-read, a push and another machine all keep one row. The
+# text is sealed like any mail;
 # each media part is kept on its own appointment and named in the message's
 # attachments, which is the shape the Chat bubble already draws. A group
 # message also carries every address the phone saw (FROM, TO, CC, BCC): it is
@@ -1267,6 +1270,10 @@ my $returner = '';
 				my $time = &subs::epoch_or_span($m->{'received'}, $timestamp);
 				my $app = &subs::phone_number_app($phone);
 				unless ($app) { $cursor = $row_cursor if $row_cursor; next; }
+				# The store names the box: an inbox picture arrived from this number,
+				# a sent one left this number for it (the phone's own app wrote it
+				# when another messaging app held the SMS role).
+				my $outgoing = (($m->{'type'} // '') eq 'sent') ? 1 : 0;
 				my $body = $m->{'body'} || '';
 				$body =~ s/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]+//g;
 				$body = &subs::ui('Picture message') unless length $body;
@@ -1312,39 +1319,43 @@ my $returner = '';
 				my $attachments = scalar @atts ? encode_json(\@atts) : undef;
 				my $suuid = &subs::random_string_creator(44);
 				my $sender = &subs::format_name($app);
+				my $author = $outgoing ? (&subs::manager_file_maker() || '') : $sender;
+				my $status = $outgoing ? 'sent' : 'inbox';
 				&subs::db_insert('mailbox', {
 					uuid => $suuid,
 					timestamp => $time,
 					server_time => &subs::rightNow(),
 					body => $sealed,
-					manager_file => $sender,
-					status => 'inbox',
+					manager_file => $author,
+					status => $status,
 					phone => $phone,
 					message_id => $message_id,
 					attachments => $attachments,
 					%group_row,
 				});
-				&subs::mail_arrival({
-					c => $c,
-					uuid => $suuid,
-					phone => $phone,
-					manager_file => $sender,
-					body => $body,
-					status => 'inbox',
-					($attachments ? (attachments => $attachments) : ()),
-					%group_row,
-				});
+				if (!$outgoing) {
+					&subs::mail_arrival({
+						c => $c,
+						uuid => $suuid,
+						phone => $phone,
+						manager_file => $sender,
+						body => $body,
+						status => 'inbox',
+						($attachments ? (attachments => $attachments) : ()),
+						%group_row,
+					});
+				}
 				my $q = &subs::db_query('select * from appointments where app = ? and type = ? and timestamp = ?', $app, 'sms', $time);
 				if (scalar @{ $q->hashes } == 0) {
 					&Manager::appointment_writer($c, {
 						app => &subs::unformat_name($app),
 						timestamp => $time || $timestamp,
 						type => 'sms',
-						notes => &subs::note_encrypter($suds, &subs::format_name('inbox') . ': ' . $body),
+						notes => &subs::note_encrypter($suds, &subs::format_name($status) . ': ' . $body),
 						duration => 5000,
 					});
 				}
-				$returner .= 'MMS from ' . $phone . ' - ' . $app . "\n";
+				$returner .= ($outgoing ? 'MMS to ' : 'MMS from ') . $phone . ' - ' . $app . "\n";
 				$cursor = $row_cursor if $row_cursor;
 			}
 			if ($cursor) { $phone_store_cursor_write->($setting, $cursor); }
