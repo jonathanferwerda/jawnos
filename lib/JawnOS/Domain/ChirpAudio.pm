@@ -44,6 +44,7 @@ our $CHIRP_SCAN_STEP_MS = 4;
 our $CHIRP_SEND_PERIOD = 4;    # eight seconds: a fifteen second lease survives one lost burst
 our $CHIRP_DISCOVER_SLOTS = 60;    # a four-slot listening pass every two minutes
 our $CHIRP_FIRST_LOOK_SLOTS = 8;    # before any peer is known, a look every sixteen seconds
+our $CHIRP_SETTLE_SECONDS = 120;    # keep the four-phase look while a new listener settles
 # The Android app's JawnChirpService records and plays 48 kHz PCM on the built-in
 # microphone and speaker. A phone has no PulseAudio, so the host hands it WAV
 # files and a JSON status through JAWN_CHIRP; the service discards 200 ms of ADC
@@ -1040,6 +1041,7 @@ sub chirp_listen_loop {
 		key => $key,
 	});
 	my $phase = &chirp_send_phase($name, $CHIRP_SEND_PERIOD);
+	my $started_at = time();
 	my %known;    # origin => phase, learned from a verified frame
 	my %last_attempt;    # phase => wall time it was last listened to
 	my $busy_logged = 0;
@@ -1094,7 +1096,11 @@ sub chirp_listen_loop {
 			next;
 		}
 		$busy_logged = 0;
-		my @phases = values %known;
+		# Hearing one peer must not close the microphone to the other phases
+		# before the listener has had a full pass over them; one T-Deck on
+		# phase 0 would otherwise hide the phone on phase 3 for two minutes.
+		my $settling = (time() - $started_at) < $CHIRP_SETTLE_SECONDS;
+		my @phases = $settling ? () : values %known;
 		if (!$is_android) {
 			$broker = eval { &chirp_audio_broker_open({}) } unless ref $broker eq 'HASH';
 			unless (ref $broker eq 'HASH') {
