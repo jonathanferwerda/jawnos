@@ -174,3 +174,8 @@ window does not offer." instead of letting `recognizeForVideo` throw. On a
 machine with WebGL (or with the GPU path enabled) the recognizer falls back
 from the GPU delegate to the CPU delegate; the table's Qt WebEngine needed the
 CPU delegate and then recognised from the shared camera.
+
+
+The status line reads "Watching for a gesture…" while a window is open, "Waiting
+for the next watch window…" during the 9 s gap, "Watching is paused." only when
+the page is hidden, and "Camera gestures are off." when the watch switch is off.

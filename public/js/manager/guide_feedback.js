@@ -517,7 +517,7 @@
 				endWindow(null);
 				setBarStatus(hb, gfT('Rating window closed.'));
 			} else {
-				endWindow(gfT('Watching is paused.'));
+				endWindow(gfT('Waiting for the next watch window…'));
 			}
 		}, dur + 1500));
 		window.jawnosFaceGate.session(dur).then(function (video) {

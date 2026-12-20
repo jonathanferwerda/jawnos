@@ -131,6 +131,7 @@ unlike($js, qr{https?://}, 'no runtime CDN dependency in the script');
 # status strings
 like($js, qr/gfT\('Camera gestures are off\.'\)/, 'the idle status says gestures are off');
 like($js, qr/gfT\('Watching for a gesture…'\)/, 'an open window says it is watching');
+like($js, qr/gfT\('Waiting for the next watch window…'\)/, 'the gap between watch windows says it is waiting, not paused');
 like($js, qr/gfT\('The camera gesture is unavailable\.'\)/, 'the camera-unavailable status exists');
 like($js, qr/gfT\('The gesture model is unavailable\.'\)/, 'the model-unavailable status exists');
 like($js, qr/gfT\('Show 👍 or 👎 to the camera'\)/, 'a rating window prompts for a thumb');
