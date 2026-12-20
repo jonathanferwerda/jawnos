@@ -1032,7 +1032,7 @@ sub spawn_model_call {
 	my ($opt, $dir, $messages, $deadline) = @_;
 	my $req_file = "$dir/request.json";
 	my $res_file = "$dir/response.json";
-	my $req = { messages => $messages, max_tokens => $opt->{max_tokens} };
+	my $req = { messages => $messages, max_tokens => $opt->{max_tokens}, thinking => '' };
 	open(my $fh, '>:raw', $req_file) or return (undef, "cannot write the model request: $!");
 	print $fh $JSON->encode($req);
 	close $fh;
