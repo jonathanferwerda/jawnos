@@ -1,4 +1,4 @@
-# tests-for: lib/JawnOS/Domain/ChirpAudio.pm lib/JawnOS/Domain/Chirp.pm lib/JawnOS/Domain/ChirpTransport.pm perl/jobs.pl perl/President.pl templates/configure/misc_setting_list.html.ep perl/help/topics_configure.pl docs/voice-inputs.md
+# tests-for: lib/JawnOS/Domain/ChirpAudio.pm lib/JawnOS/Domain/Chirp.pm lib/JawnOS/Domain/ChirpTransport.pm perl/jobs.pl perl/President.pl templates/configure/device_lister/body.html.ep templates/configure/misc_setting_list.html.ep perl/help/topics_configure.pl docs/voice-inputs.md
 # covers:    The live edge of the ultrasonic mesh: the slot-paced tone profile, a
 #            capture scanner that finds a burst at an unknown offset, the house
 #            clock the slots are counted on, the send-slot phase, the merge that
@@ -562,14 +562,17 @@ is(subs::chirp_place_type(0), '', 'no rating names no place');
 
 
 # --- Configure -> Misc carries the mesh switches -----------------------------
-my $misc_tpl = read_file("$root/templates/configure/misc_setting_list.html.ep");
-like($misc_tpl, qr/app="__president" setting="chirp_mesh" device="<%= \$dt %>"/,
-	'Configure -> Misc carries the chirp mesh switch on the __president row');
-like($misc_tpl, qr/app="__president" setting="chirp_send" device="<%= \$dt %>"/,
+my $dev_tpl = read_file("$root/templates/configure/device_lister/body.html.ep");
+like($dev_tpl, qr/app="__president" setting="chirp_mesh" device="<%= \$chirp_dev %>"/,
+	'Configure -> Dev carries the chirp mesh switch on the __president row');
+like($dev_tpl, qr/app="__president" setting="chirp_send" device="<%= \$chirp_dev %>"/,
 	'and the beacon switch');
-like($misc_tpl, qr/Ultrasonic chirp mesh/, 'with its own section');
+like($dev_tpl, qr/id="chirp_mesh_card"/, 'as its own Dev card');
+like($dev_tpl, qr/my \$chirp_dev = &subs::device_setter\(\)/, 'bound to this machine\'s device');
+my $misc_tpl = read_file("$root/templates/configure/misc_setting_list.html.ep");
+unlike($misc_tpl, qr/setting="chirp_mesh"/, 'the chirp switch is no longer in Misc');
 my $conf_help = read_file("$root/perl/help/topics_configure.pl");
-like($conf_help, qr/Ultrasonic chirp mesh, in Misc/, 'the Configure topic explains the switch');
+like($conf_help, qr/Ultrasonic chirp mesh, in Dev/, 'the Configure topic places the switch in Dev');
 like($conf_help, qr/Turn the mesh off on a device to hold no microphone or speaker/, 'and says what turning it off holds');
 
 done_testing();

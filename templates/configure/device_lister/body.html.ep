@@ -26,6 +26,24 @@
 				<span id="sync_topology_status" class="device_when"></span>
 			</div>
 		</div>
+		<%# The ultrasonic chirp mesh opens the microphone in its slots and the
+		    beacon speaks once per period; unset reads as on. It lives in Dev
+		    because Dev is where the machines and their links are. %>
+		<% my $chirp_dev = &subs::device_setter(); %>
+		<% my $chirp_mesh_stored = &subs::setting_grabber({ app => '__president', setting => 'chirp_mesh', device => $chirp_dev }); %>
+		<% my $chirp_mesh_on = (defined $chirp_mesh_stored && $chirp_mesh_stored =~ /^(?:off|no|0|false|disabled)$/i) ? 0 : 1; %>
+		<% my $chirp_send_stored = &subs::setting_grabber({ app => '__president', setting => 'chirp_send', device => $chirp_dev }); %>
+		<% my $chirp_send_on = (defined $chirp_send_stored && $chirp_send_stored =~ /^(?:off|no|0|false|disabled)$/i) ? 0 : 1; %>
+		<div class="device_card" id="chirp_mesh_card">
+			<div class="device_head">
+				<span class="network_cidr"><%= &subs::ui('Ultrasonic chirp mesh') %></span>
+				<span class="device_when"><%= &subs::ui('this device · off holds no microphone or speaker') %></span>
+			</div>
+			<div class="device_nic" style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;">
+				<label><input type="checkbox" class="misc_setting" data-reading="configure.device.chirp_mesh" app="__president" setting="chirp_mesh" device="<%= $chirp_dev %>"<% if ($chirp_mesh_on) { %> checked<% } %>> <%= &subs::ui('Listen for and send chirps') %></label>
+				<label><input type="checkbox" class="misc_setting" data-reading="configure.device.chirp_send" app="__president" setting="chirp_send" device="<%= $chirp_dev %>"<% if ($chirp_send_on) { %> checked<% } %>> <%= &subs::ui('Send the chirp beacon') %></label>
+			</div>
+		</div>
 		<%# The person's own kick for a rail that looks asleep. The scheduled kick
 		    only acts on a stall it can name; this press always runs the same
 		    subs::sync_kick the CLI does, then says what it found and cleared. %>
