@@ -123,7 +123,7 @@ $DATA_CATALOG_SECRET_COLUMN{$_} = 1 for qw(tax taxes discount markup);
 my %DATA_CATALOG_EPOCH_MS_COLUMN = map { $_ => 1 } qw(
 	timestamp server_time stop_timestamp staged_time last_seen created
 	created_at updated updated_at started started_at ended_at opened_at
-	closed_at archived_at issued_at initiated warranty verdict_at outcome_at
+	closed_at archived_at issued_at initiated warranty verdict_at outcome_at fix_at
 	pin_set_at till_token_at reviewed_at merged_at
 );
 

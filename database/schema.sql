@@ -916,7 +916,10 @@ CREATE TABLE IF NOT EXISTS ai_balance_reading (
 -- that produced it, how long it took, and - for an acting turn - the verb it
 -- chose and what came back. The thumbs attach to this row's uuid, so a verdict
 -- names the turn it is about instead of a snapshot of words. Rows sync like
--- every other table, so the phone and the laptop learn from the same run.
+-- every other table, so the phone and the laptop learn from the same run. The
+-- audit marks record what the Guide audit did about a bad turn: fix_state is
+-- 'worked' when code has been worked on and 'corrected' when the call itself
+-- is corrected (blank is open), with fix_at and a short fix_note beside it.
 CREATE TABLE IF NOT EXISTS guide_turn (
 	uuid VARCHAR(255) unique,
 	timestamp VARCHAR(25),
@@ -940,6 +943,9 @@ CREATE TABLE IF NOT EXISTS guide_turn (
 	outcome VARCHAR(25),
 	outcome_at VARCHAR(25),
 	verify_miss VARCHAR(255),
+	fix_state VARCHAR(25),
+	fix_at VARCHAR(25),
+	fix_note VARCHAR(255),
 	model VARCHAR(255),
 	fallback VARCHAR(255),
 	latency_ms VARCHAR(25),

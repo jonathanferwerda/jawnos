@@ -122,6 +122,20 @@ sub run_spend {
 	return $out;
 }
 
+# A window read with no period word or no instant must still end now: an undef
+# period or timestamp made father_time hand back an undef end, and the budget
+# route then computed a window before the epoch, so every account read 0.00.
+{
+	no warnings 'redefine';
+	local *subs::rightNow = sub { return $NOW };
+	my ($bt, $tt) = subs::father_time({ scope => 'hour', ts => undef, lock => undef, timestamp => $NOW });
+	is($bt, $NOW - 3600000, 'a window with no period word starts an hour back');
+	is($tt, $NOW, 'and ends at the requested instant instead of undef');
+	($bt, $tt) = subs::father_time({ scope => 'hour', ts => 'this', lock => undef, timestamp => undef });
+	is($bt, $NOW - 3600000, 'a window with no timestamp starts an hour back');
+	is($tt, $NOW, 'and ends now');
+}
+
 # ------------------------------------------------------- the period windows
 # The 2025 December spend is outside this calendar year but inside the trailing
 # year; the 2026 January spend is inside this year but outside last year.

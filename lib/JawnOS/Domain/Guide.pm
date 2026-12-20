@@ -3486,6 +3486,38 @@ sub guide_turn_verdict {
 	return ($res && $res->rows) ? 1 : 0;
 }
 
+# What the Guide audit did about a bad turn: 'worked' marks that code has been
+# worked on, 'corrected' marks that the call itself has been corrected, and
+# 'open' (or an empty state) clears the mark. The optional note is bounded and
+# redacted like the error and read-back sentences, so a commit or file:line
+# pointer fits but a credential does not. Returns 1 when the row was updated.
+sub guide_turn_audit_mark {
+	my ($uuid, $state, $note) = @_;
+	return 0 unless defined $uuid && length $uuid;
+	my $s = lc(defined $state ? "$state" : '');
+	$s =~ s/^\s+|\s+$//g;
+	$s = 'open' if $s eq '' || $s eq 'clear';
+	$s = 'worked' if $s eq 'code' || $s eq 'code_worked';
+	$s = 'corrected' if $s eq 'fixed' || $s eq 'verified';
+	return 0 unless $s =~ /^(?:open|worked|corrected)$/;
+	my %set;
+	if ($s eq 'open') {
+		$set{'fix_state'} = '';
+		$set{'fix_at'} = '';
+		$set{'fix_note'} = '';
+	}
+	else {
+		$set{'fix_state'} = $s;
+		$set{'fix_at'} = &subs::rightNow();
+		if (defined $note && !ref $note) {
+			my $text = length $note ? _guide_turn_verify_text($note) : '';
+			$set{'fix_note'} = defined $text ? $text : '';
+		}
+	}
+	my $res = &subs::db_update('guide_turn', \%set, { uuid => $uuid });
+	return ($res && $res->rows) ? 1 : 0;
+}
+
 # What happened after the answer - a follow-up question, a changed setting, a
 # closed window. Kept separate from the verdict: the thumbs say whether the
 # answer was good, the outcome says whether it worked.

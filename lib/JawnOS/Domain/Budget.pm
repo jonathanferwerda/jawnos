@@ -532,6 +532,13 @@ sub father_time($data) {
 	my $ts = $data->{'ts'};
 	my $lock = $data->{'lock'} || 'off';
 	my $timestamp = $data->{'timestamp'};
+	# A window is read from a period word and an instant. A caller that omits
+	# either - a route with no saved time_when, or a request without its
+	# timestamp - reads the period containing now; an undef instant would
+	# otherwise put the window before the epoch and report every balance 0.00.
+	$scope = 'hour' unless defined $scope && length $scope;
+	$ts = 'this' unless defined $ts && length $ts;
+	$timestamp = &subs::rightNow() unless defined $timestamp && $timestamp =~ /^-?\d+$/;
 	# The explicit year windows a spend question can name. The bare "year" below
 	# keeps its long-standing rolling meaning; these say which year is meant:
 	# this_year is 1 January 00:00 of the house's current year to now, last_year is

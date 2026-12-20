@@ -2,6 +2,7 @@
 # guide_audit.pl - the Guide's turn ledger, measured over the last N days.
 #
 #   perl scripts/guide_audit.pl [--days N] [--limit N] [--db PATH] [--json] [--help]
+#   perl scripts/guide_audit.pl --mark UUID=worked|corrected|open [--note TEXT] [--db PATH] [--json]
 #
 # Prints what the Guide has actually done: how many turns, on which surface and
 # path, how fast - including where each request's milliseconds went, by front
@@ -14,10 +15,14 @@
 # path is enough or semantic retrieval (an embedding index, PDL) is warranted at
 # the volume they actually have.
 #
-# Strictly read-only: it reads guide_turn, the machine-local guide_timing table
-# and Pen's small answer-cache counter, prints, and writes nothing to the
-# database, a setting or a file. The maths lives in guide_audit_report() so a
-# test can drive it with fixture rows and no database; main() is the CLI.
+# The report is strictly read-only: it reads guide_turn, the machine-local
+# guide_timing table and Pen's small answer-cache counter, prints, and writes
+# nothing to the database, a setting or a file. --mark is the one write path: it
+# records what the audit did about one bad turn ('worked' says code has been
+# worked on, 'corrected' says the call itself is corrected, 'open' clears the
+# mark) on that turn's own row and prints the result. The maths lives in
+# guide_audit_report() so a test can drive it with fixture rows and no database;
+# main() is the CLI.
 use strict;
 use warnings;
 use FindBin;
@@ -71,6 +76,34 @@ sub _guide_audit_pct {
 	my ($part, $whole) = @_;
 	return 0 unless $whole;
 	return int($part / $whole * 100 + 0.5);
+}
+
+# The audit's fix states, in their lifecycle order. 'worked' says code has been
+# worked on for the bad turn; 'corrected' says the call itself is corrected;
+# open (blank) is still to do. The aliases keep a person's wording forgiving
+# while the stored value stays one of the three.
+sub _guide_audit_fix_state {
+	my ($raw) = @_;
+	my $s = lc(defined $raw ? "$raw" : '');
+	$s =~ s/^\s+|\s+$//g;
+	return 'open' if $s eq '' || $s eq 'open' || $s eq 'clear';
+	return 'worked' if $s eq 'worked' || $s eq 'code' || $s eq 'code_worked';
+	return 'corrected' if $s eq 'corrected' || $s eq 'fixed' || $s eq 'verified';
+	return undef;
+}
+
+# A fix note is a short pointer (file:line, commit): bounded and redacted like
+# guide_turn.error, so a credential-shaped assignment is never stored beside it.
+sub _guide_audit_fix_note {
+	my ($note) = @_;
+	return '' unless defined $note && !ref $note && length "$note";
+	my $s = "$note";
+	$s =~ s/[\x00-\x1f\x7f]+/ /g;
+	$s =~ s/\s+/ /g;
+	$s =~ s/^\s+|\s+$//g;
+	$s =~ s/\b((?:pass(?:word|wd)?|token|secret|pin|credential|api[ _-]?key|authorization))\b\s*[:=]\s*\S+/$1=[redacted]/gi;
+	$s = substr($s, 0, 252) . '...' if length($s) > 255;
+	return $s;
 }
 
 # Make the house zone current for a block of calculations, and return the
@@ -406,8 +439,14 @@ sub guide_audit_report {
 
 		my $verify_miss = _guide_audit_excerpt($row->{'verify_miss'}, 200);
 		$verify_miss_turns++ if length $verify_miss;
+		my $fix_state = _guide_audit_fix_state($row->{'fix_state'});
+		$fix_state = '' unless defined $fix_state && ($fix_state eq 'worked' || $fix_state eq 'corrected');
+		my $fix_note = _guide_audit_excerpt($row->{'fix_note'}, 200);
+		my $fix_at = (defined $row->{'fix_at'} && "$row->{'fix_at'}" =~ /^\d+$/) ? 0 + $row->{'fix_at'} : undef;
+		my $uuid = (defined $row->{'uuid'} && !ref $row->{'uuid'}) ? "$row->{'uuid'}" : '';
 		push @items, {
 			ts => $ts,
+			uuid => $uuid,
 			surface => $surface,
 			path => $path,
 			verdict => $verdict,
@@ -417,6 +456,9 @@ sub guide_audit_report {
 			sig => $sig,
 			error => $error,
 			verify_miss => $verify_miss,
+			fix_state => $fix_state,
+			fix_at => $fix_at,
+			fix_note => $fix_note,
 			question => defined $row->{'question'} ? "$row->{'question'}" : '',
 		};
 	}
@@ -479,6 +521,7 @@ sub guide_audit_report {
 	# is one miss even when it carries more than one kind; the counts on the left
 	# say how many rows each kind touched, so the overlap is explicit.
 	my ($miss_verdict, $miss_outcome, $miss_repeated) = (0, 0, 0);
+	my %miss_fix = (open => 0, worked => 0, corrected => 0);
 	my $unverified = 0;
 	my @miss;
 	foreach my $it ( @items ) {
@@ -491,6 +534,9 @@ sub guide_audit_report {
 		$miss_outcome++ if $it->{'outcome'} eq 'failed' || $it->{'outcome'} eq 'undone';
 		$miss_repeated++ if length $it->{'sig'} && $sig_count{ $it->{'sig'} } >= 2;
 		next unless @kinds;
+		my $fix_state = $it->{'fix_state'} || '';
+		$miss_fix{ length $fix_state ? $fix_state : 'open' }++;
+		my $fix_rank = $fix_state eq 'corrected' ? 2 : $fix_state eq 'worked' ? 1 : 0;
 		my $priority = (grep { $_ eq 'verdict' } @kinds) ? 0
 			: (grep { $_ eq 'outcome' } @kinds) ? 1 : 2;
 		push @miss, {
@@ -500,17 +546,28 @@ sub guide_audit_report {
 			error => $it->{'error'},
 			verify_miss => $it->{'verify_miss'},
 			question => _guide_audit_excerpt($it->{'question'}),
+			uuid => $it->{'uuid'},
+			fix_state => $fix_state,
+			fix_at => $it->{'fix_at'},
+			fix_note => $it->{'fix_note'},
+			fix_rank => $fix_rank,
 			priority => $priority,
 			ts => $it->{'ts'},
 		};
 	}
-	@miss = sort { $a->{'priority'} <=> $b->{'priority'} || $b->{'ts'} <=> $a->{'ts'} } @miss;
+	@miss = sort { $a->{'fix_rank'} <=> $b->{'fix_rank'}
+		|| $a->{'priority'} <=> $b->{'priority'} || $b->{'ts'} <=> $a->{'ts'} } @miss;
 	my $miss_total = scalar @miss;
+	my $miss_corrected = $miss_fix{'corrected'};
+	my $miss_worked = $miss_fix{'worked'};
+	my $miss_unresolved = $miss_total - $miss_corrected;
 	my @miss_shown = @miss;
 	@miss_shown = @miss_shown[0 .. $limit - 1] if @miss_shown > $limit;
 	my @miss_out = map {
 		{ kinds => $_->{'kinds'}, topic => $_->{'topic'}, path => $_->{'path'},
-		  error => $_->{'error'}, verify_miss => $_->{'verify_miss'}, question => $_->{'question'} }
+		  error => $_->{'error'}, verify_miss => $_->{'verify_miss'}, question => $_->{'question'},
+		  uuid => $_->{'uuid'}, fix_state => $_->{'fix_state'},
+		  fix_at => $_->{'fix_at'}, fix_note => $_->{'fix_note'} }
 	} @miss_shown;
 	my $miss_with_error = scalar grep { defined $_->{'error'} && length $_->{'error'} } @miss;
 
@@ -519,25 +576,35 @@ sub guide_audit_report {
 		sort { $errors{$b} <=> $errors{$a} || $a cmp $b } keys %errors;
 	@error_top = @error_top[0 .. $limit - 1] if @error_top > $limit;
 
-	my $sufficient = (!$miss_total && $fast_share >= 50) ? 1 : 0;
+	my $sufficient = (!$miss_unresolved && $fast_share >= 50) ? 1 : 0;
 	my $pressure_text;
 	if (!$total) {
 		$pressure_text = 'no turns in this window; not enough to judge the lexical/fast path';
 	}
-	elsif ($sufficient) {
+	elsif ($sufficient && !$miss_total) {
 		$pressure_text = sprintf(
 			'%d turn(s), no misses; the lexical/fast path looks sufficient at this volume (%d%% on fast/funnel)',
 			$total, $fast_share);
+	}
+	elsif ($sufficient) {
+		$pressure_text = sprintf(
+			'%d turn(s), no open misses (%d corrected); the lexical/fast path looks sufficient at this volume (%d%% on fast/funnel)',
+			$total, $miss_corrected, $fast_share);
 	}
 	elsif (!$miss_total) {
 		$pressure_text = sprintf(
 			'%d turn(s), no misses, but only %d%% on fast/funnel; consider semantic retrieval (embeddings/PDL) to carry more of the load',
 			$total, $fast_share);
 	}
+	elsif (!$miss_unresolved) {
+		$pressure_text = sprintf(
+			'%d turn(s), no open misses (%d corrected), but only %d%% on fast/funnel; consider semantic retrieval (embeddings/PDL) to carry more of the load',
+			$total, $miss_corrected, $fast_share);
+	}
 	else {
 		$pressure_text = sprintf(
 			'%d miss(es) over %d turn(s); consider semantic retrieval (embeddings/PDL) for the questions the lexical and fast paths drop',
-			$miss_total, $total);
+			$miss_unresolved, $total);
 	}
 
 	my @candidates = ref $opts{'candidates'} eq 'ARRAY' ? @{ $opts{'candidates'} } : ();
@@ -667,6 +734,10 @@ sub guide_audit_report {
 		},
 		misses => {
 			total => $miss_total,
+			unresolved => $miss_unresolved,
+			corrected => $miss_corrected,
+			worked => $miss_worked,
+			fix => { open => $miss_fix{'open'}, worked => $miss_worked, corrected => $miss_corrected },
 			verdict_bad => $miss_verdict,
 			outcome_bad => $miss_outcome,
 			unverified => $unverified,
@@ -677,7 +748,7 @@ sub guide_audit_report {
 			items => \@miss_out,
 			semantic_pressure => {
 				sufficient => $sufficient,
-				misses => $miss_total,
+				misses => $miss_unresolved,
 				fast_share => $fast_share,
 				text => $pressure_text,
 			},
@@ -962,12 +1033,23 @@ sub guide_audit_print {
 	else {
 		printf "verdict 0: %d, outcome failed/undone: %d, repeated questions: %d (%d signature(s))\n",
 			$m->{'verdict_bad'}, $m->{'outcome_bad'}, $m->{'repeated'}, $m->{'repeated_signatures'};
+		if (($m->{'worked'} || 0) || ($m->{'corrected'} || 0)) {
+			printf "fix marks: %d worked, %d corrected, %d open\n",
+				$m->{'worked'} || 0, $m->{'corrected'} || 0,
+				(($m->{'fix'} || {})->{'open'} || 0);
+		}
 		foreach my $it ( @{ $m->{'items'} } ) {
 			printf "  [%s] %s%s - %s\n",
 				join('+', @{ $it->{'kinds'} }),
 				(defined $it->{'topic'} && length $it->{'topic'}) ? $it->{'topic'} : '-',
 				(defined $it->{'path'} && length $it->{'path'}) ? "/$it->{'path'}" : '',
 				$it->{'question'};
+			printf "    turn: %s\n", $it->{'uuid'}
+				if defined $it->{'uuid'} && length $it->{'uuid'};
+			if (defined $it->{'fix_state'} && length $it->{'fix_state'}) {
+				printf "    fix: %s%s\n", $it->{'fix_state'},
+					(defined $it->{'fix_note'} && length $it->{'fix_note'}) ? ' - ' . $it->{'fix_note'} : '';
+			}
 			printf "    error: %s\n", $it->{'error'}
 				if defined $it->{'error'} && length $it->{'error'};
 			printf "    read-back: %s\n", $it->{'verify_miss'}
@@ -1035,6 +1117,56 @@ sub guide_audit_print {
 	print "\ndone - nothing written.\n";
 }
 
+# --mark against a named --db store uses a direct read-write handle so it never
+# touches the house database or needs the app's config. The columns must exist;
+# the app's own migration adds them on first start.
+sub _guide_audit_db_mark {
+	my ($path, $uuid, $state, $note) = @_;
+	return 0 unless defined $path && length $path && defined $uuid && length $uuid;
+	require DBI;
+	my $dbh = eval {
+		DBI->connect("dbi:SQLite:dbname=$path", '', '',
+			{ RaiseError => 1, PrintError => 0 });
+	};
+	return 0 unless $dbh;
+	my $cols = eval { $dbh->selectall_arrayref('pragma table_info(guide_turn)', { Slice => {} }) } || [];
+	my %has = map { $_->{'name'} => 1 } grep { ref $_ eq 'HASH' } @{$cols};
+	unless ($has{'fix_state'} && $has{'fix_at'} && $has{'fix_note'}) {
+		eval { $dbh->disconnect };
+		return 0;
+	}
+	my ($ok, $changed) = (0, 0);
+	if ($state eq 'open') {
+		$ok = eval {
+			$dbh->do('update guide_turn set fix_state = ?, fix_at = ?, fix_note = ? where uuid = ?',
+				undef, '', '', '', $uuid);
+			$changed = $dbh->selectrow_array('select changes()') || 0;
+			1;
+		};
+	}
+	elsif (defined $note) {
+		my $text = _guide_audit_fix_note($note);
+		my $now = int(time() * 1000);
+		$ok = eval {
+			$dbh->do('update guide_turn set fix_state = ?, fix_at = ?, fix_note = ? where uuid = ?',
+				undef, $state, "$now", $text, $uuid);
+			$changed = $dbh->selectrow_array('select changes()') || 0;
+			1;
+		};
+	}
+	else {
+		my $now = int(time() * 1000);
+		$ok = eval {
+			$dbh->do('update guide_turn set fix_state = ?, fix_at = ? where uuid = ?',
+				undef, $state, "$now", $uuid);
+			$changed = $dbh->selectrow_array('select changes()') || 0;
+			1;
+		};
+	}
+	eval { $dbh->disconnect };
+	return ($ok && $changed) ? 1 : 0;
+}
+
 sub _guide_audit_db_rows {
 	my ($path, $sql, @bind) = @_;
 	require DBI;
@@ -1058,6 +1190,7 @@ sub _guide_audit_db_rows {
 sub main {
 	my (@argv) = @_;
 	my ($days, $limit, $json, $help, $db_opt) = (7, 10, 0, 0, '');
+	my ($mark, $mark_state, $note);
 	for (my $i = 0; $i < @argv; $i++) {
 		my $arg = $argv[$i];
 		if ($arg eq '--days' && defined $argv[$i + 1] && $argv[$i + 1] =~ /^\d+$/) {
@@ -1073,25 +1206,72 @@ sub main {
 			}
 			$db_opt = $argv[++$i];
 		}
+		elsif ($arg eq '--mark' || $arg =~ /^--mark=(.+)$/) {
+			my $spec = $arg =~ /^--mark=(.+)$/ ? $1 : $argv[++$i];
+			unless (defined $spec && length $spec) {
+				print STDERR "guide audit: --mark needs UUID=worked|corrected|open\n";
+				return 2;
+			}
+			if ($spec =~ /=/) {
+				($mark, $mark_state) = split /=/, $spec, 2;
+			}
+			elsif ($arg eq '--mark' && defined $argv[$i + 1] && $argv[$i + 1] !~ /^--/) {
+				$mark = $spec;
+				$mark_state = $argv[++$i];
+			}
+			else {
+				print STDERR "guide audit: --mark needs UUID=worked|corrected|open\n";
+				return 2;
+			}
+		}
+		elsif ($arg eq '--note') {
+			unless (defined $argv[$i + 1]) {
+				print STDERR "guide audit: --note needs text\n";
+				return 2;
+			}
+			$note = $argv[++$i];
+		}
 		elsif ($arg eq '--json') { $json = 1 }
 		elsif ($arg eq '--help' || $arg eq '-h') { $help = 1 }
 	}
 	$days = 7 unless $days > 0;
 	$limit = 10 unless $limit > 0;
+	if (defined $note && !defined $mark) {
+		print STDERR "guide audit: --note needs --mark\n";
+		return 2;
+	}
+	my $fix_state;
+	if (defined $mark) {
+		unless (defined $mark && length $mark) {
+			print STDERR "guide audit: --mark needs a turn uuid\n";
+			return 2;
+		}
+		$fix_state = _guide_audit_fix_state($mark_state);
+		unless (defined $fix_state) {
+			print STDERR "guide audit: state must be worked, corrected or open\n";
+			return 2;
+		}
+	}
 
 	# Help answers before the script looks at a tree, a database or a module
 	# beyond Mojo::JSON - so `--help` is safe on a machine with no house.
 	if ($help) {
 		print <<'USAGE';
-guide_audit.pl - the Guide's turn ledger, measured over the last N days (read-only)
+guide_audit.pl - the Guide's turn ledger, measured over the last N days
 
   perl scripts/guide_audit.pl [--days N] [--limit N] [--db PATH] [--json]
+  perl scripts/guide_audit.pl --mark UUID=worked|corrected|open [--note TEXT] [--db PATH] [--json]
 
   --days N    how many calendar days back to report (default 7)
   --limit N   how many rows each top list shows (default 10)
   --db PATH   database to read (default the house's own database); also passed
               to the completion, persona and legacy audits
   --json      print the same report as one JSON object
+  --mark UUID=STATE
+              mark what the audit did about one bad turn: worked (code worked
+              on), corrected (the call is corrected), or open (clear the mark).
+              This is the script's only write; the report itself is read-only.
+  --note TEXT optional pointer stored with --mark (bounded and redacted)
   --help      this text
 
 Reads guide_turn and guide_timing, and prints volume (surface, path, the Guide's
@@ -1114,7 +1294,7 @@ the companion read-only commands:
   perl scripts/guide_test.pl --strict
   perl scripts/data_plan_audit.pl --days N
   qa/guide-replay/bench.pl --ledger
-Writes nothing.
+Writes nothing unless --mark is given.
 USAGE
 		return 0;
 	}
@@ -1143,6 +1323,28 @@ USAGE
 		print STDERR 'guide audit: no database at ' . ($db_path || '(unknown path)')
 			. " - run this from the house's own tree\n";
 		return 2;
+	}
+
+	if (defined $mark) {
+		my $ok = $using_override
+			? _guide_audit_db_mark($db_path, $mark, $fix_state, $note)
+			: (eval { &subs::guide_turn_audit_mark($mark, $fix_state, $note) } ? 1 : 0);
+		if ($json) {
+			print Mojo::JSON::encode_json({
+				ok => $ok ? 1 : 0, uuid => $mark, state => $fix_state,
+				(defined $note && $fix_state ne 'open' ? (note => _guide_audit_fix_note($note)) : ()),
+			}), "\n";
+		}
+		elsif ($ok) {
+			print 'marked ' . $mark . ' as ' . $fix_state;
+			print ' - ' . _guide_audit_fix_note($note)
+				if defined $note && length $note && $fix_state ne 'open';
+			print "\n";
+		}
+		else {
+			print STDERR 'guide audit: could not mark ' . $mark . " (turn not found, or the ledger has no fix columns yet)\n";
+		}
+		return $ok ? 0 : 1;
 	}
 
 	my $since = $now - $days * 86400 * 1000;

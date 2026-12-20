@@ -1280,6 +1280,13 @@ FROM scored},
 		# older one gets it here. The audit names the state instead of only the
 		# unverified outcome.
 		'alter table guide_turn add column verify_miss VARCHAR(255)',
+		# What the Guide audit did about a bad turn: 'worked' says code has been
+		# worked on and 'corrected' says the call itself is corrected; blank is
+		# open. fix_note is a short, redacted pointer (file:line or commit).
+		# schema.sql carries them for a new database; an older one gets them here.
+		'alter table guide_turn add column fix_state VARCHAR(25)',
+		'alter table guide_turn add column fix_at VARCHAR(25)',
+		'alter table guide_turn add column fix_note VARCHAR(255)',
 		# The Guide's tool holding table: a requested binding (closed JSON that maps
 		# words to a declared action) or a patch (whole files and a test, built by
 		# the Coding agent and merged on a repo machine). It syncs like every other

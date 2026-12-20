@@ -91,6 +91,11 @@ sub action_21514 {
 
 	my $timestamp = $c->param('timestamp');
 	my $time_machine = $c->param('time_machine');
+	# A route read without a timestamp reads now, never an undef instant that
+	# father_time would turn into a window before the epoch and a 0.00 balance.
+	unless (defined $timestamp && $timestamp =~ /^-?[0-9]+$/) {
+		$timestamp = &subs::rightNow();
+	}
 
 	my $settings = &subs::settings_grabber({ app => 'budget' });
 	my $display = $c->param('display') || $settings->{'display'};
@@ -182,7 +187,7 @@ sub action_21514 {
 		# inventory's Nnext windows read it
 		($bt, $t2) = &father_time({
 			scope => $scope,
-			ts => $settings->{'time_when'},
+			ts => ($settings->{'time_when'} || 'this'),
 			lock => $settings->{'s_lock'},
 			timestamp => $timestamp,
 			periods => $settings->{'when_multiplier'} || 1

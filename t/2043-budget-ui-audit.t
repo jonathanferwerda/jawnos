@@ -181,4 +181,51 @@ require "$root/lib/JawnOS/Manager/Part19.pm";
 	is($result->{'equity'}, 0, 'equity is assets less liabilities');
 }
 
+# --- the account activity window reads at the requested instant ------------
+# A budget with no saved time_when and a caller that omits timestamp must still
+# get a window ending now; before the fix the route passed a missing period and
+# instant to father_time and every account balance came back 0.00.
+require 'JawnOS/Controller/manager_budget.pm';
+{
+	package FakeBudgetBalanceController;
+	sub new { my ($class, $params) = @_; return bless { params => $params || {}, out => undef }, $class }
+	sub param { my ($s, $k) = @_; return $s->{'params'}{$k} }
+	sub render { my ($s, %how) = @_; $s->{'out'} = $how{'json'}; return }
+	sub render_to_string { return '' }
+	package main;
+
+	package FakeBudgetBalanceRows;
+	sub new { my ($class, $rows) = @_; return bless { rows => $rows || [] }, $class }
+	sub hashes { return $_[0]->{'rows'} }
+	package main;
+
+	my $NOW = 1797725779391;
+	my @windows;
+	no warnings 'redefine';
+	local *subs::rightNow = sub { return $NOW };
+	local *subs::db_query = sub { return FakeBudgetBalanceRows->new([]) };
+	local *subs::settings_grabber = sub { return { display => 'account_activity' } };
+	local *Manager::father_time = sub { return &subs::father_time(@_) };
+	local *Manager::accounting_reports = sub {
+		my ($args) = @_;
+		push @windows, [ $args->{'from'}, $args->{'to'} ];
+		return { activity => [] };
+	};
+	local *Manager::window_maker = sub { return '' };
+
+	my $c = FakeBudgetBalanceController->new({
+		display => 'account_activity', accounts => '["all"]', timestamp => $NOW,
+	});
+	Manager::action_21514($c);
+	is(scalar @windows, 1, 'the activity report is read once');
+	is($windows[0][0], $NOW - 3600000, 'with no saved time_when the window starts an hour back');
+	is($windows[0][1], $NOW - 1, 'and ends at the requested instant');
+
+	@windows = ();
+	$c = FakeBudgetBalanceController->new({ display => 'account_activity', accounts => '["all"]' });
+	Manager::action_21514($c);
+	is($windows[0][0], $NOW - 3600000, 'a caller that omits timestamp still gets a real window');
+	is($windows[0][1], $NOW - 1, 'ending now');
+}
+
 done_testing();

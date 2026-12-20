@@ -138,6 +138,32 @@ through the house's own machine table, so the local class reads as
 the house cannot place stays raw. The ordering stays on the raw key, and the
 CLI prints the same labels.
 
+## Audit marks
+
+A bad turn can be marked with what was done about it, on its own `guide_turn`
+row, so the next audit shows what is still open:
+
+- `fix_state` — blank (open), `worked` (code has been worked on), or `corrected`
+  (the call itself has been corrected).
+- `fix_at` — epoch milliseconds of the last mark.
+- `fix_note` — an optional short pointer (`file:line` or a commit), bounded and
+  redacted the same way `guide_turn.error` is.
+
+`subs::guide_turn_audit_mark($uuid, $state, $note)` writes the mark. From the
+terminal:
+
+```
+perl scripts/guide_audit.pl --mark <turn-uuid>=worked --note "lib/JawnOS/Domain/Budget.pm:534"
+perl scripts/guide_audit.pl --mark <turn-uuid>=corrected
+perl scripts/guide_audit.pl --mark <turn-uuid>=open
+```
+
+The report names each miss's turn uuid and its fix state, sorts open and worked
+misses ahead of corrected ones, counts them in `misses.fix` (`open` / `worked` /
+`corrected`), and the semantic-pressure verdict counts only unresolved (not
+corrected) misses. `--mark` is `guide_audit.pl`'s only write; without it the
+report stays read-only.
+
 ## Completion audit
 
 The ledger also answers the harder question: did the Guide finish?
