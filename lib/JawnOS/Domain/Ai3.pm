@@ -301,7 +301,7 @@ sub ai_token_price {
 		my $last = $series->[-1];
 		my $from = uc($last->{'c'} // '');
 		$from = $base unless length $from;
-		my $rate = ($from eq $base) ? 1 : eval { &subs::exchange_rate($from, $base) };
+		my $rate = ($from eq $base) ? 1 : eval { &subs::ai_currency_rate($from, $base) };
 		next unless defined $rate && $rate > 0;
 		$fall += &ai_balance_fall($series, $since, $now) * $rate;
 	}
@@ -359,6 +359,33 @@ sub ai_subscription_plan {
 		credit_usd => $price / $credits,
 		credits_per_list_usd => $per_list,
 	};
+}
+
+# The rate from one balance or picker currency to another. Fiat pairs come from
+# the same snapshot the rest of the house uses; Token Plan Credits are plan
+# money, one Credit being the plan's price per Credit in USD, converted on
+# through USD to the target. Returns undef when no rate is loaded, so a caller
+# keeps its own figure rather than guessing. Pure apart from the rate snapshot
+# and the provider catalog, so the chart and the Cost card agree.
+sub ai_currency_rate {
+	my ($from, $to) = @_;
+	$from = uc($from || '');
+	$to = uc($to || '');
+	return undef unless length $from && length $to;
+	return 1 if $from eq $to;
+	if ($from eq 'CREDITS') {
+		my $plan = &ai_subscription_plan('alibaba_subscription');
+		my $credit_usd = $plan->{'credit_usd'};
+		return undef unless defined $credit_usd && $credit_usd > 0;
+		return $credit_usd if $to eq 'USD';
+		my $usd = &exchange_rate('USD', $to);
+		return (defined $usd && $usd > 0) ? $credit_usd * $usd : undef;
+	}
+	if ($to eq 'CREDITS') {
+		my $rate = &ai_currency_rate('CREDITS', $from);
+		return (defined $rate && $rate > 0) ? 1 / $rate : undef;
+	}
+	return &exchange_rate($from, $to);
 }
 
 # The plan's rates for one model, from the provider row's published list
@@ -507,13 +534,15 @@ sub ai_subscription_spend {
 # The Alibaba Token Plan Credits are not on its sk-sp API key. The official
 # Model Studio OpenAPI's GetSubscriptionStats (version 2026-02-10) reports the
 # seats' total and remaining Credits when an Alibaba Cloud AccessKey with
-# modelstudio:GetSubscriptionStats is saved on the Cost card; without one, the
-# signed-in Model Studio console's personal usage API reports the account's
-# month through the machine's Chromium profile (scripts/alibaba_credits.py
-# handles both). Poll from the machine that holds the AccessKey or browser
-# profile and put the result on the shared reading; the elected balance reader
-# can then chart the real remaining Credits even when it is another machine. A
-# failure keeps the last good reading.
+# modelstudio:GetSubscriptionStats is saved in Configure -> Plat; that API
+# describes organization seats, so a Personal plan can answer Success with no
+# Data. Without a reading, and without an AccessKey, the signed-in Model Studio
+# console's personal usage API reports the account's month through the
+# machine's Chromium profile (scripts/alibaba_credits.py tries the API first
+# and falls back to the browser). Poll from the machine that holds the
+# AccessKey or browser profile and put the result on the shared reading; the
+# elected balance reader can then chart the real remaining Credits even when
+# it is another machine. A failure keeps the last good reading.
 sub ai_alibaba_credits_poll {
 	my ($opt) = @_;
 	$opt = {} unless ref $opt eq 'HASH';
@@ -2054,7 +2083,7 @@ sub ai_balance_chart {
 		next unless ref $points eq 'ARRAY' && @{$points};
 		my $last = $points->[-1];
 		my $from = uc($row->{'currency'} || $last->{'c'} || 'USD');
-		my $rate = ($from eq $base) ? 1 : &exchange_rate($from, $base);
+		my $rate = ($from eq $base) ? 1 : &ai_currency_rate($from, $base);
 		my $converted = ($from ne $base && defined $rate && $rate > 0) ? 1 : 0;
 		my @scaled;
 		if ($from eq $base) {
@@ -2676,19 +2705,30 @@ sub currency_options {
 	$base_v = 1 unless defined $base_v && $base_v > 0;
 	my (@codes, %seen);
 	my $add = sub {
-		my ($code) = @_;
+		my ($code, $given_rate) = @_;
 		$code = uc($code || '');
-		return unless $code =~ /^[A-Z]{3}$/;
+		return unless $code eq 'CREDITS' || $code =~ /^[A-Z]{3}$/;
 		return if $seen{$code}++;
-		my $v = $table->{$code};
-		my $rate;
-		if ($code eq $base) { $rate = 1; }
-		elsif (defined $v && $v > 0) { $rate = $base_v / $v; }
-		else { return; }
+		my $rate = $given_rate;
+		if (!defined $rate) {
+			my $v = $table->{$code};
+			if ($code eq $base) { $rate = 1; }
+			elsif (defined $v && $v > 0) { $rate = $base_v / $v; }
+			else { return; }
+		}
+		return unless defined $rate && $rate > 0;
 		push @codes, { code => $code, rate => $rate };
 	};
 	$add->($base);
-	$add->($from) if length $from;
+	if ($from eq 'CREDITS') {
+		# Express Credits as a unit beside the fiat currencies, in Credits per
+		# one base unit, so the picker can show the same balance either way.
+		my $base_per_credit = &ai_currency_rate('CREDITS', $base);
+		$add->('CREDITS', 1 / $base_per_credit) if defined $base_per_credit && $base_per_credit > 0;
+	}
+	else {
+		$add->($from) if length $from;
+	}
 	foreach my $f ( @{ &crypto_fiat_codes() } ) { $add->($f); }
 	return ($base, \@codes);
 }
@@ -2702,7 +2742,9 @@ sub currency_amount_base {
 	$to = uc($to || &crypto_report_currency());
 	$from = $to unless length $from;
 	return $amount if $from eq $to;
-	my $rate = &exchange_rate($from, $to);
+	my $rate = ($from eq 'CREDITS' || $to eq 'CREDITS')
+		? &ai_currency_rate($from, $to)
+		: &exchange_rate($from, $to);
 	return (defined $rate && $rate > 0) ? $amount * $rate : undef;
 }
 

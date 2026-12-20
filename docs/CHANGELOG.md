@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-20
 
+- v0.1.6655 - alibaba: move the Credits AccessKey to Plat and show Credits in the house currency
 - v0.1.6654 - media: gate and cap on-demand fetches; workspaces: never auto-mirror a remote desk
 - v0.1.6653 - eye tracking: gaze-to-window hint on the Guide turn (slice 1)
 - v0.1.6652 - alibaba: read Token Plan Credits through the official GetSubscriptionStats AccessKey API

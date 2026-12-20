@@ -49,6 +49,53 @@ $(document).on('click', '#plat_setting', function() {
 		});
 	});
 
+// Alibaba's Token Plan Credits come from the official GetSubscriptionStats API,
+// which uses an Alibaba Cloud AccessKey rather than the Token Plan key. The
+// Intelligence route seals the secret, polls once and captures the balance; a
+// blank secret keeps the saved one and clearing both removes the credential.
+$(document).on('click', '.alibaba_access_key_save', function() {
+	var button = $(this);
+	var card = button.closest('.cfg-card');
+	var idInput = card.find('.alibaba_access_key_id');
+	var secretInput = card.find('.alibaba_access_key_secret');
+	var note = card.find('.alibaba_access_key_note');
+	button.prop('disabled', true);
+	note.text(typeof jawnosT === 'function' ? jawnosT('Saving...') : 'Saving...');
+	$.ajax({
+		url: '/manager/intelligence/subscription_access_key',
+		type: 'POST',
+		data: {
+			access_key_id: $.trim(idInput.val() || ''),
+			access_key_secret: $.trim(secretInput.val() || '')
+		},
+		dataType: 'json',
+		success: function(response) {
+			button.prop('disabled', false);
+			if (!response || !response.ok) {
+				note.text(response && response.error ? response.error : (typeof jawnosT === 'function' ? jawnosT('Could not save.') : 'Could not save.'));
+				return;
+			}
+			if ($('#plat_setting').length) {
+				$('#plat_setting').trigger('click');
+			}
+			else {
+				note.text(typeof jawnosT === 'function' ? jawnosT('Saved.') : 'Saved.');
+			}
+		},
+		error: function() {
+			button.prop('disabled', false);
+			note.text(typeof jawnosT === 'function' ? jawnosT('Could not save.') : 'Could not save.');
+		}
+	});
+});
+
+$(document).on('keydown', '.alibaba_access_key_id, .alibaba_access_key_secret', function(event) {
+	if (event.key === 'Enter') {
+		event.preventDefault();
+		$(this).closest('.cfg-card').find('.alibaba_access_key_save').trigger('click');
+	}
+});
+
 // the thinking choice rides beside an agent's model and is shown only while the
 // chosen model is one that reasons; each option carries what it thinks, so the
 // row moves with the pick (the stored level is kept either way). The fallback

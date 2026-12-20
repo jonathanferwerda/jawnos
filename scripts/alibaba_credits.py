@@ -2,13 +2,14 @@
 """Poll Alibaba Token Plan Credits through the official API or the console.
 
 The Token Plan sk-sp API key does not expose the plan's remaining Credits. The
-Model Studio OpenAPI's GetSubscriptionStats (version 2026-02-10) does when an
-Alibaba Cloud AccessKey with modelstudio:GetSubscriptionStats is supplied in
-ALIBABA_ACCESS_KEY_ID and ALIBABA_ACCESS_KEY_SECRET. Without those variables
-this falls back to the signed-in Chromium profile: it decrypts the console
-session cookies with the Chromium Safe Storage key from the desktop keyring,
-asks the console for its CSRF token, and calls the personal usage endpoint.
-It prints one JSON line:
+Model Studio OpenAPI's GetSubscriptionStats (version 2026-02-10) is tried when
+an Alibaba Cloud AccessKey with modelstudio:GetSubscriptionStats is supplied in
+ALIBABA_ACCESS_KEY_ID and ALIBABA_ACCESS_KEY_SECRET; it describes organization
+seats, so a Personal plan can answer Success with no Data. In that case, and
+when no AccessKey is set, this falls back to the signed-in Chromium profile:
+it decrypts the console session cookies with the Chromium Safe Storage key
+from the desktop keyring, asks the console for its CSRF token, and calls the
+personal usage endpoint. It prints one JSON line:
 
   {"ok": true, "used_credits": ..., "total_credits": ..., "remaining_credits": ...,
    "percentage": ..., "reset_at": ..., "at": ..., "source": "accesskey"}
@@ -346,11 +347,7 @@ def find_credits(obj):
     return None
 
 
-def poll():
-    access_key_id = (os.environ.get("ALIBABA_ACCESS_KEY_ID") or "").strip()
-    access_key_secret = (os.environ.get("ALIBABA_ACCESS_KEY_SECRET") or "").strip()
-    if access_key_id and access_key_secret:
-        return poll_access_key(access_key_id, access_key_secret)
+def poll_chromium():
     paths = cookie_paths()
     if not paths:
         return {"ok": False, "error": "no Chromium cookie store found"}
@@ -453,6 +450,24 @@ def poll():
         "percentage": (used / total) * 100.0,
         "reset_at": reset_at,
     }
+
+
+def poll():
+    access_key_error = ""
+    access_key_id = (os.environ.get("ALIBABA_ACCESS_KEY_ID") or "").strip()
+    access_key_secret = (os.environ.get("ALIBABA_ACCESS_KEY_SECRET") or "").strip()
+    if access_key_id and access_key_secret:
+        result = poll_access_key(access_key_id, access_key_secret)
+        if result.get("ok"):
+            return result
+        access_key_error = result.get("error") or "GetSubscriptionStats returned no reading"
+    # GetSubscriptionStats describes organization seats; a Personal plan has
+    # none, so keep the signed-in console read as the fallback.
+    result = poll_chromium()
+    if not result.get("ok") and access_key_error:
+        fallback = result.get("error") or "no browser reading"
+        result["error"] = (fallback + "; " + access_key_error)[:240]
+    return result
 
 
 def main():

@@ -45,6 +45,11 @@
 	my $eval_machine = &subs::setting_grabber({ app => '__president', setting => 'evaluation_machine' }) || '';
 	my $providers = &subs::ai_providers();
 	my $key_values = &subs::settings_grabber({ app => 'mail', settings => [ &subs::ai_key_settings() ] });
+	my $alibaba_access_key_id = &subs::setting_grabber({ app => '__president', setting => 'alibaba_access_key_id', device => 'all' });
+	$alibaba_access_key_id =~ s/^\s*"(.*)"\s*$/$1/s if defined $alibaba_access_key_id;
+	$alibaba_access_key_id = '' unless defined $alibaba_access_key_id;
+	my $alibaba_access_key_secret = &subs::setting_grabber({ app => '__president', setting => 'alibaba_access_key_secret', device => 'all' });
+	my $alibaba_access_key_set = (defined $alibaba_access_key_secret && length $alibaba_access_key_secret) ? 1 : 0;
 	# Per-provider pacing: the Coding keep-warm ping interval and the model-call
 	# concurrency cap. Ollama cloud shares the Ollama card but has its own
 	# provider id, so its settings sit beside local Ollama's.
@@ -514,6 +519,24 @@
 						<input type="text" class="configure_input" data-reading="configure.plat.<%= $name %>" app="mail" setting="<%= $name %>" value="<%= $val %>">
 					<% } %>
 				</div>
+			<% } %>
+			<% if (($p->{'id'} || '') eq 'alibaba_subscription') { %>
+			<div class="cfg-row">
+				<label hint="<%= &subs::ui('An Alibaba Cloud AccessKey whose RAM policy allows modelstudio:GetSubscriptionStats. It is separate from the sk-sp Token Plan key above and is used only to read the plan Credits.') %>"><%= &subs::ui('Credits API AccessKey ID') %></label>
+				<span class="cfg-inline">
+					<input type="text" class="alibaba_access_key_id" value="<%= $alibaba_access_key_id %>" placeholder="LTAI…" size="24" autocomplete="off">
+				</span>
+			</div>
+			<div class="cfg-row">
+				<label hint="<%= &subs::ui('The Credits API AccessKey secret is stored encrypted and never shown back. Leave it blank to keep the saved one.') %>"><%= &subs::ui('Credits API AccessKey secret') %></label>
+				<span class="cfg-inline">
+					<input type="password" class="alibaba_access_key_secret" value="" placeholder="<%= $alibaba_access_key_set ? '••• set — type to replace' : 'not set' %>" data-set="<%= $alibaba_access_key_set %>" size="24" autocomplete="new-password">
+					<% if ($alibaba_access_key_set) { %><span class="cfg-note" style="margin:0;white-space:nowrap;">✔ set</span><% } %>
+					<button type="button" class="button alibaba_access_key_save"><%= &subs::ui('Save') %></button>
+					<span class="cfg-note alibaba_access_key_note" style="margin:0;"></span>
+				</span>
+			</div>
+			<p class="cfg-note" style="margin:2px 0 6px;"><%= &subs::ui('Used only for the Token Plan GetSubscriptionStats API; the API key above is the model-call key. The API describes organization seats, so a Personal plan can return no reading and JawnOS falls back to the signed-in browser for the Credits.') %></p>
 			<% } %>
 			<% my @cfg_ids = ( $p->{'id'} || '' );
 			   push @cfg_ids, 'ollama_cloud' if ($p->{'id'} || '') eq 'ollama'; %>

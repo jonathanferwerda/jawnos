@@ -132,28 +132,12 @@
 <% my $sub_scale = $sub_per_list * $sub_credit_usd; %>
 <% my $sub_balance = (ref $sub->{'balance'} eq 'HASH') ? $sub->{'balance'} : {}; %>
 <% my $sub_poll = (ref $sub_balance->{'poll'} eq 'HASH') ? $sub_balance->{'poll'} : {}; %>
-<% my $ak_id = &subs::setting_grabber({ app => '__president', setting => 'alibaba_access_key_id', device => 'all' }); %>
-<% $ak_id =~ s/^\s*"(.*)"\s*$/$1/s if defined $ak_id; %>
-<% $ak_id = '' unless defined $ak_id; %>
-<% my $ak_secret = &subs::setting_grabber({ app => '__president', setting => 'alibaba_access_key_secret', device => 'all' }); %>
-<% my $ak_set = (defined $ak_secret && length $ak_secret) ? 1 : 0; %>
 <div class="intelligence_card intelligence_subscription">
 	<h4><%= $sub_plan->{'label'} || &subs::ui('Alibaba (subscription)') %><% if (length($sub_plan->{'name'} // '')) { %> · <%= $sub_plan->{'name'} %><% } %></h4>
 	<p class="intelligence_sub"><%= &subs::ui('The subscription is billed in Credits, not tokens; this prices JawnOS\'s own calls at the plan rate from the published model list prices.') %></p>
 	<% if (!$sub->{'registered'}) { %>
 		<p class="intelligence_sub"><%= &subs::ui('No Token Plan API key is set yet — add it under Configure → Plat, under Provider access, as Alibaba (subscription).') %></p>
 	<% } %>
-	<div class="intelligence_cost_fields intelligence_subscription_access_key_row">
-		<label hint="<%= &subs::ui('Create an Alibaba Cloud AccessKey whose RAM policy allows modelstudio:GetSubscriptionStats; JawnOS uses it to read the Token Plan Credits from the official API.') %>"><%= &subs::ui('AccessKey ID') %>
-			<input type="text" class="intelligence_subscription_access_key_id" value="<%= $ak_id %>" placeholder="LTAI…" size="22" autocomplete="off">
-		</label>
-		<label hint="<%= &subs::ui('The AccessKey secret is stored encrypted and never shown back. Leave it blank to keep the saved one.') %>"><%= &subs::ui('AccessKey secret') %>
-			<input type="password" class="intelligence_subscription_access_key_secret" value="" placeholder="<%= $ak_set ? '••• set — type to replace' : 'not set' %>" data-set="<%= $ak_set %>" size="22" autocomplete="new-password">
-		</label>
-		<button type="button" class="intelligence_subscription_access_key_save"><%= &subs::ui('Save') %></button>
-		<span class="intelligence_sub intelligence_subscription_access_key_note" role="status"></span>
-	</div>
-	<p class="intelligence_sub"><%= &subs::ui('With an AccessKey set, JawnOS reads the plan\'s Credits from the official GetSubscriptionStats API without a browser sign-in. Without one it falls back to this machine\'s signed-in browser.') %></p>
 	<div class="intelligence_cost_fields intelligence_subscription_credits_row">
 		<label hint="<%= &subs::ui('Enter the Credits the Alibaba console shows; JawnOS subtracts its own token spend from there.') %>"><%= &subs::ui('Current Alibaba Credits') %>
 			<input type="text" class="intelligence_subscription_credits" value="<%= $sub_balance->{'set'} ? $sub_balance->{'input_credits'} : '' %>" placeholder="200000" size="10" inputmode="decimal" autocomplete="off">
@@ -161,7 +145,7 @@
 		<button type="button" class="intelligence_subscription_credits_save"><%= &subs::ui('Save') %></button>
 		<span class="intelligence_sub intelligence_subscription_credits_note" role="status"></span>
 	</div>
-	<p class="intelligence_sub"><%= &subs::ui('JawnOS reads the plan\'s Credits automatically through the AccessKey API when one is set, or through this machine\'s signed-in browser otherwise. The figure above is a manual resync: enter the Credits the console shows and JawnOS charts the drop from there until the next automatic read.') %></p>
+	<p class="intelligence_sub"><%= &subs::ui('JawnOS reads the plan\'s Credits automatically by trying the AccessKey API when one is set (set it under Configure → Plat, beside the Alibaba (subscription) key), and falls back to this machine\'s signed-in browser when the API has no reading or no AccessKey is set. The figure above is a manual resync: enter the Credits the console shows and JawnOS charts the drop from there until the next automatic read.') %></p>
 	<% if (($sub_balance->{'source'} || '') eq 'poll' && $sub_poll->{'at'}) { %>
 		<p class="intelligence_sub intelligence_subscription_balance">
 			<%= ($sub_poll->{'source'} || '') eq 'accesskey' ? &subs::ui('Alibaba API') : &subs::ui('Alibaba console') %>: <%= $sub_credits->($sub_balance->{'poll_used_credits'} || 0) %> / <%= $sub_num->($sub_balance->{'poll_total_credits'} || 0) %> <%= &subs::ui('credits used') %>
@@ -247,7 +231,7 @@
 		<p class="intelligence_sub"><%= &subs::ui('No JawnOS calls on this subscription in the last 30 days.') %></p>
 	<% } %>
 	<% if (($sub_balance->{'source'} || '') eq 'poll') { %>
-		<p class="intelligence_sub"><%= &subs::ui('The polled balance comes from the Alibaba console through this machine\'s signed-in browser and includes every tool on the plan; the chart also subtracts JawnOS\'s own usage since that reading.') %></p>
+		<p class="intelligence_sub"><%= &subs::ui('The polled balance comes from Alibaba\'s Token Plan API (or the console through this machine\'s signed-in browser) and includes every tool on the plan; the chart also subtracts JawnOS\'s own usage since that reading.') %></p>
 	<% } else { %>
 		<p class="intelligence_sub"><%= &subs::ui('Credits above are estimated from JawnOS token usage; other tools on the same plan are not included, and the Alibaba console holds the account-wide balance.') %></p>
 	<% } %>

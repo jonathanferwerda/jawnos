@@ -1,4 +1,4 @@
-# tests-for: lib/JawnOS/Domain/Ai3.pm lib/JawnOS/Controller/manager_intelligence.pm lib/JawnOS/Routes/manager_intelligence.pm templates/apps/intelligence/cost.html.ep public/js/manager/intelligence.js perl/help/topics_apps.pl perl/help/topics_functions.pl scripts/alibaba_credits.py
+# tests-for: lib/JawnOS/Domain/Ai3.pm lib/JawnOS/Controller/manager_intelligence.pm lib/JawnOS/Routes/manager_intelligence.pm templates/configure/plat_setting_list.html.ep templates/apps/intelligence/cost.html.ep public/js/manager/configure/03_platform_misc.js public/js/manager/intelligence.js perl/help/topics_apps.pl perl/help/topics_functions.pl scripts/alibaba_credits.py
 # covers:    reading Alibaba Token Plan Credits through the official Model
 #            Studio GetSubscriptionStats API with an AccessKey, saving the
 #            AccessKey on the Cost card, and the ACS3 request signature.
@@ -25,7 +25,7 @@ my $root = "$FindBin::Bin/..";
 	my $python = `command -v python3 2>/dev/null`;
 	chomp $python;
 	if (!length $python) {
-		skip 'python3 is not installed', 14;
+		skip 'python3 is not installed', 19;
 	}
 	else {
 		my $tmp = File::Temp::tempdir(CLEANUP => 1);
@@ -95,6 +95,15 @@ os.environ["ALIBABA_ACCESS_KEY_ID"] = "LTAItest"
 os.environ["ALIBABA_ACCESS_KEY_SECRET"] = "test-secret"
 polled = mod.poll()
 
+def fake_urlopen_empty(req, timeout=25):
+    return FakeResponse(b'{"Success":true}')
+
+old_home = os.environ.get("HOME", "")
+mod.urllib.request.urlopen = fake_urlopen_empty
+os.environ["HOME"] = "/nonexistent-jawnos-home"
+fallback = mod.poll()
+os.environ["HOME"] = old_home
+
 print(json.dumps({
     "parsed": parsed,
     "seconds": seconds_parsed,
@@ -103,6 +112,7 @@ print(json.dumps({
     "headers": headers,
     "polled": polled,
     "captured": captured,
+    "fallback": fallback,
 }))
 PY
 		my $out = `$python "$tmp/check.py" "$root/scripts/alibaba_credits.py" 2>&1`;
@@ -127,6 +137,9 @@ PY
 			'poll uses the Token Plan GetSubscriptionStats endpoint');
 		ok($doc->{'polled'}{'ok'}, 'the AccessKey environment variables select the API path');
 		is($doc->{'polled'}{'source'}, 'accesskey', 'and report the API as the source');
+		is($doc->{'fallback'}{'ok'}, 0, 'an empty GetSubscriptionStats response falls back to the browser');
+		like($doc->{'fallback'}{'error'} || '', qr/no Chromium cookie store found/, 'and reports the missing browser read');
+		like($doc->{'fallback'}{'error'} || '', qr/no subscription data/, 'alongside the API answer');
 	}
 }
 
@@ -271,12 +284,17 @@ like($script, qr/SeatCredits/, 'reading the seat Credits total');
 like($script, qr/SeatRemainingCredits/, 'and the remaining Credits');
 like($script, qr/SeatRefreshTime/, 'and the cycle refresh time');
 like($script, qr/2026-02-10/, 'for the ModelStudio 2026-02-10 version');
+my $plat = read_file("$root/templates/configure/plat_setting_list.html.ep");
+like($plat, qr/alibaba_access_key_id/, 'the Platform panel carries the AccessKey ID input under Alibaba (subscription)');
+like($plat, qr/alibaba_access_key_secret/, 'and the secret input');
+like($plat, qr/alibaba_access_key_save/, 'with a save button');
 my $tpl = read_file("$root/templates/apps/intelligence/cost.html.ep");
-like($tpl, qr/intelligence_subscription_access_key_id/, 'the Cost card carries the AccessKey ID input');
-like($tpl, qr/intelligence_subscription_access_key_secret/, 'and the secret input');
-like($tpl, qr/intelligence_subscription_access_key_save/, 'with a save button');
-my $js = read_file("$root/public/js/manager/intelligence.js");
-like($js, qr{url: '/manager/intelligence/subscription_access_key'}, 'the browser posts to the AccessKey route');
+like($tpl, qr/Configure → Plat/, 'the Cost card points to Configure → Plat for the AccessKey');
+unlike($tpl, qr/intelligence_subscription_access_key_id/, 'and no longer carries the AccessKey inputs itself');
+my $js = read_file("$root/public/js/manager/configure/03_platform_misc.js");
+like($js, qr{url: '/manager/intelligence/subscription_access_key'}, 'the Configure panel posts to the AccessKey route');
+my $intel_js = read_file("$root/public/js/manager/intelligence.js");
+unlike($intel_js, qr/intelligence_subscription_access_key_save/, 'the Intelligence page no longer binds the moved form');
 my $help = read_file("$root/perl/help/topics_apps.pl");
 like($help, qr/GetSubscriptionStats/, 'the Intelligence help names the official API');
 my $functions = read_file("$root/perl/help/topics_functions.pl");

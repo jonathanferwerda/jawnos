@@ -916,47 +916,6 @@ $(document).on('keydown', '#intelligence .intelligence_subscription_credits', fu
 	}
 });
 
-// The AccessKey for the official Token Plan GetSubscriptionStats API. The ID
-// and secret are posted together; a blank secret keeps the stored one and
-// clearing both removes the credential. The server polls once and reloads the
-// card with the API's Credits.
-$(document).on('click', '#intelligence .intelligence_subscription_access_key_save', function() {
-	var button = $(this);
-	var card = button.closest('.intelligence_subscription');
-	var idInput = card.find('.intelligence_subscription_access_key_id');
-	var secretInput = card.find('.intelligence_subscription_access_key_secret');
-	var note = card.find('.intelligence_subscription_access_key_note');
-	button.prop('disabled', true);
-	$.ajax({
-		url: '/manager/intelligence/subscription_access_key',
-		type: 'POST',
-		data: {
-			access_key_id: $.trim(idInput.val()),
-			access_key_secret: $.trim(secretInput.val())
-		},
-		dataType: 'json',
-		success: function(response) {
-			button.prop('disabled', false);
-			if (!response || !response.ok) {
-				note.text(response && response.error ? response.error : (typeof jawnosT === 'function' ? jawnosT('Could not save.') : 'Could not save.'));
-				return;
-			}
-			intelligenceSectionLoad('cost');
-		},
-		error: function() {
-			button.prop('disabled', false);
-			note.text(typeof jawnosT === 'function' ? jawnosT('Could not save.') : 'Could not save.');
-		}
-	});
-});
-
-$(document).on('keydown', '#intelligence .intelligence_subscription_access_key_id, #intelligence .intelligence_subscription_access_key_secret', function(event) {
-	if (event.key === 'Enter') {
-		event.preventDefault();
-		$(this).closest('.intelligence_subscription').find('.intelligence_subscription_access_key_save').trigger('click');
-	}
-});
-
 $(document).on('click', '#intelligence .intelligence_section_pill', function() {
 	var name = $(this).attr('data-section');
 	if (!name) { return; }
