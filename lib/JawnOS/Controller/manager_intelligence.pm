@@ -58,6 +58,7 @@ sub _intelligence_guide_data {
 		voice_profiles       => $voice_state->{'profiles'},
 		eye_tracking         => _health_eye_tracking_on(),
 		face_tracking        => _health_face_tracking_on(),
+		eye_click            => _health_eye_click_on(),
 		face_profiles        => _health_face_profiles(),
 		subjects             => _health_subjects(),
 		guide_character      => $character,
@@ -745,7 +746,7 @@ sub action_92407 {
 		$c->render(json => _health_guide_character_reply($c, $value, $minutes));
 		return;
 	}
-	if ($op eq 'eye_tracking' || $op eq 'face_tracking') {
+	if ($op eq 'eye_tracking' || $op eq 'face_tracking' || $op eq 'eye_click') {
 		my $value = ($c->param('value') || '') eq 'on' ? 'on' : 'off';
 		&subs::setting_setter({ app => 'health', setting => $op, value => $value });
 		$c->render(json => { ok => 1, setting => $op, value => $value });
@@ -925,8 +926,24 @@ sub action_92409 {
 	$nx = 1 if $nx > 1;
 	$ny = 0 if $ny < 0;
 	$ny = 1 if $ny > 1;
+	# A click rides the same point: the page marks it when a held gaze fires.
+	# It is off unless the machine's dwell-click switch is on, and only the
+	# same face unlock above may send it (never a bare move).
+	my $click = 0;
+	{
+		my $raw_click = $c->param('click');
+		$click = 1 if defined $raw_click && !ref $raw_click && $raw_click =~ /^(?:1|on|yes|true)$/i;
+	}
+	if ($click && !_health_eye_click_on()) {
+		$c->render(json => { ok => 0, error => &subs::ui('Dwell click is off; the pointer only moves.') });
+		return;
+	}
 	my $here = eval { &subs::device_setter() } || '';
 	if ($here eq 'mobile') {
+		if ($click) {
+			$c->render(json => { ok => 0, error => &subs::ui('The phone can move the pointer but cannot click with the eyes yet.') });
+			return;
+		}
 		my $moved = eval { &subs::device_call('pointer.move', { x => $nx, y => $ny }, 3) };
 		if (ref $moved eq 'HASH' && $moved->{'ok'}) {
 			$c->render(json => {
@@ -942,13 +959,20 @@ sub action_92409 {
 		$c->render(json => { ok => 0, error => $msg, why => $why });
 		return;
 	}
-	my $applied = eval { &remote_input_apply([ { t => 'move', x => $nx, y => $ny } ]) };
+	my @events = ( { t => 'move', x => $nx, y => $ny } );
+	if ($click) {
+		push @events, { t => 'button', b => 'left', d => 1 }, { t => 'button', b => 'left', d => 0 };
+	}
+	my $applied = eval { &remote_input_apply(\@events) };
 	$applied = 0 unless defined $applied && $applied > 0;
 	unless ($applied) {
 		$c->render(json => { ok => 0, error => &subs::ui('This machine cannot move the pointer.') });
 		return;
 	}
-	$c->render(json => { ok => 1, applied => $applied, x => $nx, y => $ny });
+	$c->render(json => {
+		ok => 1, applied => $applied, x => $nx, y => $ny,
+		($click ? (clicked => 1) : ()),
+	});
 }
 
 # POST /manager/intelligence/eye_tracking

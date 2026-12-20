@@ -165,6 +165,15 @@ sub _health_eye_tracking_on {
 	return (defined $value && !ref $value && $value eq 'on') ? 1 : 0;
 }
 
+# The dwell-click switch: off by default, per machine with a house fallback.
+# Only when it is on may a held gaze send a click; the face gate still applies.
+sub _health_eye_click_on {
+	my $value = eval { &subs::setting_grabber({ app => 'health', setting => 'eye_click' }) };
+	$value = eval { &subs::setting_grabber({ app => 'health', setting => 'eye_click', device => 'all' }) }
+		unless defined $value && !ref $value && length $value;
+	return (defined $value && !ref $value && $value eq 'on') ? 1 : 0;
+}
+
 # The facial-recognition gate: only a face matching the owner's enrolled profile
 # may control the tracked pointer. Per machine, house fallback.
 sub _health_face_tracking_on {

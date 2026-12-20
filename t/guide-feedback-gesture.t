@@ -63,8 +63,8 @@ like($guide, qr/id="health_gesture_status"/, 'the panel carries the gesture stat
 like($guide, qr/id="health_gesture_note"/, 'the panel carries the gesture save note');
 
 # --- the help topic ------------------------------------------------------------
-like($topics, qr/'Eye tracking', 'Facial recognition', 'Rate answers with a camera gesture', 'Watch for camera gestures'/,
-	'the intelligence controls list names the camera toggles in panel order');
+like($topics, qr/'Eye tracking', 'Facial recognition', 'Click by dwelling', 'Rate answers with a camera gesture', 'Watch for camera gestures'/,
+	'the intelligence controls list names the camera controls in panel order');
 like($topics, qr/Rate answers with a camera gesture lets you answer the thumbs under a Guide reply/,
 	'the topic describes the gesture in the on-screen words');
 

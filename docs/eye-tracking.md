@@ -11,6 +11,12 @@ carries the eye-tracking controls and one face profile section:
   by itself. The tracked point is drawn as a ring
   (`#jawnos_gaze_ring`) and a small lock-state badge (`#jawnos_gaze_badge`), and
   is dispatched as a `jawnos:gaze` event and `window.jawnosGaze`.
+- **Click by dwelling** (`health/eye_click`, a machine setting, off by
+  default): while the pointer is unlocked, holding the gaze on one spot for
+  about a second fills the ring (`data-dwell`) and sends a left click with the
+  same gaze post. The server also checks the switch and the same face lease;
+  the phone can move the pointer but declines clicks for now. See "Dwell click
+  (slice 3)" below.
 - **Facial recognition**: the gate, and it is required for pointer movement.
   `public/js/manager/face_tracking.js` loads the vendored face-api.js
   (`public/js/vendor/face-api/`, see `docs/THIRD-PARTY.md`) only when a face is
@@ -45,9 +51,9 @@ Routes (`lib/JawnOS/Routes/manager_intelligence.pm`):
 
 | Route | What it does |
 | --- | --- |
-| `POST /manager/intelligence/guide` | `op=eye_tracking` / `op=face_tracking`, `value=on|off`; writes the machine's `health` setting row |
+| `POST /manager/intelligence/guide` | `op=eye_tracking` / `op=face_tracking` / `op=eye_click`, `value=on|off`; writes the machine's `health` setting row |
 | `POST /manager/intelligence/face` | `op=enroll` / `op=forget` (owner only), `op=verify` (owner only; compares against the owner's profiles only and, on a match, arms the short-lived unlock) |
-| `POST /manager/intelligence/gaze` | one screen-fraction gaze point `nx`, `ny`; owner only, requires both switches and a live unlock, then moves the pointer through `remote_input_apply` (`perl/remote_input.pl`) on desktop or `device_call('pointer.move')` on the phone |
+| `POST /manager/intelligence/gaze` | one screen-fraction gaze point `nx`, `ny`; owner only, requires both switches and a live unlock, then moves the pointer through `remote_input_apply` (`perl/remote_input.pl`) on desktop or `device_call('pointer.move')` on the phone. Optional `click=1` (only with `health/eye_click` on) adds a left click on desktop and is declined on the phone |
 | `POST /manager/intelligence/eye_tracking` | `value=on|off`; turns Eye tracking and its Facial recognition gate together and tells live pages through the `eyeTracking` console command (the Guide's jawncode action `intelligence/eye_tracking`) |
 
 The Manager runs as a prefork pool, so the face unlock is not a worker's memory
@@ -125,6 +131,30 @@ Gaze fractions always span the **full display**, never the smaller WebUI window:
   alongside the windows, and `guide_device_window_list` prefers it over
   `remote_input::screen_geometry()` for exactly this alignment.
 
+## Dwell click (slice 3)
+
+Gaze can click an opt-in spot by dwelling on it:
+
+- A new machine setting `health/eye_click` (Guide panel switch **Click by
+  dwelling**, `#health_eye_click`; layout global `jawnos_eye_click`) is off by
+  default. `Desk.pm` and `perl/gb/01_state_and_defaults.pl` carry it as a
+  machine pair, and the guide route accepts `op=eye_click`.
+- In `public/js/manager/eye_tracking.js`, while the camera gaze is unlocked and
+  the switch is on, a sample held within a 0.035 screen-fraction radius of its
+  anchor for 1200 ms (about ten frames at the 10 Hz tracker) posts the gaze
+  point with `click=1`. The ring fills and carries `data-dwell` (0-100) while it
+  waits. Moving the eyes outside the radius starts a new dwell; after a click
+  the same spot does not click again until the gaze leaves and returns, and a
+  physical mouse move or a face lock resets it. The click waits if a pointer
+  move is in flight so the two land in one batch.
+- `POST /manager/intelligence/gaze` accepts optional `click=1` only when
+  `health/eye_click` is on, after the same owner, switch and face-unlock checks
+  as a move. On desktop it injects a move followed by left button down and up
+  (`remote_input_apply`). On the phone it declines with a clear message, since
+  the app's pointer bridge only moves the cursor yet.
+- No sample, click or dwell is stored, and the click is still gated by the
+  owner's face at the server as well as in the page.
+
 ## Looking at a window (slice 1)
 
 When the person asks the Guide something with Eye tracking on, a small
@@ -180,8 +210,10 @@ be told which window the eyes were mostly on:
   draw-over permission is needed.
 - Calibration and tracking are live-only apart from the stored coefficients.
   No tracker sample is stored.
-- Gaze does not click yet; it only moves the pointer. Dwell-click or edge push
-  is a later slice.
+- Gaze clicks only by dwelling, and only when **Click by dwelling** is on: a
+  held gaze sends one left click through the same owner-face gate. The phone
+  moves the cursor but does not click yet. Edge push, right-click and drag are
+  later slices.
 - The desktop app (Qt WebEngine or the WebKitGTK fallback) and the Android app's
   `JawnWebViewActivity` load the same bundles; Android's WebView already grants
   `getUserMedia` video capture via its `onPermissionRequest` and `CAMERA`
@@ -210,8 +242,8 @@ be told which window the eyes were mostly on:
 
 - `perl scripts/run_tests.pl --jobs 2 t/eye-tracking.t` exercises the sealed
   profile, distance matching, the short-lived unlock lease, owner-only
-  enrol/forget/verify, the gaze route gating and clamping, and the
-  template/script wiring.
+  enrol/forget/verify, the gaze route gating and clamping, the dwell-click
+  setting and click injection, and the template/script wiring.
 - Vendor smoke check (no camera): load
   `/js/vendor/face-api/face-api.min.js`, load the three nets from
   `/js/vendor/face-api/weights`, run one `detectSingleFace` on a blank canvas.

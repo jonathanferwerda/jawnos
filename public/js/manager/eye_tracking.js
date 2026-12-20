@@ -13,7 +13,10 @@
 (function () {
 	var FACE_FRESH_MS = 8000;
 	var INJECT_EVERY_MS = 66;
-	var gaze = { last: null, samples: 0, locked: true, why: '', source: 'mouse', suppressUntil: 0, recent: [], log: [] };
+	// Dwell click: hold one spot this long (screen fractions) to click it.
+	var DWELL_MS = 1200;
+	var DWELL_RADIUS = 0.035;
+	var gaze = { last: null, samples: 0, locked: true, why: '', source: 'mouse', suppressUntil: 0, recent: [], log: [], dwell: null, pendingClick: null };
 	var ring = null;
 	var badge = null;
 	var lastEventAt = 0;
@@ -23,6 +26,7 @@
 	function eyeT(s) { return (typeof jawnosT === 'function') ? jawnosT(s) : s; }
 	function eyeOn() { return !!window.jawnos_eye_tracking; }
 	function faceOn() { return !!window.jawnos_face_tracking; }
+	function eyeClickOn() { return !!window.jawnos_eye_click; }
 	function eyeParams() {
 		return {
 			device_uuid: (typeof jawnDeviceUuid === 'function') ? jawnDeviceUuid() : '',
@@ -170,6 +174,10 @@
 			+ (gaze.locked ? eyeT('locked') : eyeT('unlocked'))
 			+ (gaze.locked && gaze.why ? (' · ' + gaze.why) : '');
 		if (b.textContent !== btext) { b.textContent = btext; }
+		var dwellPct = 0;
+		if (gaze.dwell && !gaze.dwell.fired && gaze.source === 'camera' && !gaze.locked) {
+			dwellPct = Math.min(1, Math.max(0, (Date.now() - gaze.dwell.since) / DWELL_MS));
+		}
 		if (gaze.last) {
 			var r = ensureRing();
 			r.style.display = 'block';
@@ -178,6 +186,10 @@
 			r.style.borderStyle = gaze.locked ? 'dashed' : 'solid';
 			r.style.borderColor = gaze.locked ? '#9a9a9a' : '#ffcc00';
 			r.style.opacity = gaze.locked ? '0.6' : '1';
+			r.setAttribute('data-dwell', String(Math.round(dwellPct * 100)));
+			r.style.background = dwellPct > 0
+				? 'radial-gradient(circle, rgba(255,204,0,' + (0.10 + 0.35 * dwellPct).toFixed(2) + ') 0%, rgba(255,204,0,0) 72%)'
+				: '';
 		}
 		var active = gaze.source === 'camera'
 			? eyeT('Eye tracking is active (camera)')
@@ -188,6 +200,42 @@
 			+ (gaze.why ? (': ' + gaze.why) : '')
 			+ paused
 			+ (faceOn() ? (' · ' + eyeT('Samples') + ': ' + gaze.samples) : ''));
+	}
+
+	// Dwell click: while the camera gaze is unlocked, holding one spot for about
+	// a second presses the left button there. Moving away re-arms it; the server
+	// enforces the same face lease and the dwell-click switch.
+	function eyeDwellReset() {
+		gaze.dwell = null;
+		gaze.pendingClick = null;
+	}
+	function eyeDwellUpdate(sample) {
+		if (!sample || sample.source !== 'camera' || !eyeOn() || !eyeClickOn()) {
+			eyeDwellReset();
+			return;
+		}
+		var gate = faceGateInfo();
+		var unlocked = !(gate.needed && !gate.ok);
+		if (!faceOn() || document.hidden || !unlocked || Date.now() < gaze.suppressUntil) {
+			eyeDwellReset();
+			return;
+		}
+		var now = sample.t;
+		if (!gaze.dwell) {
+			gaze.dwell = { nx: sample.nx, ny: sample.ny, since: now, fired: false };
+			return;
+		}
+		var dx = sample.nx - gaze.dwell.nx;
+		var dy = sample.ny - gaze.dwell.ny;
+		if ((dx * dx + dy * dy) > (DWELL_RADIUS * DWELL_RADIUS)) {
+			gaze.dwell = { nx: sample.nx, ny: sample.ny, since: now, fired: false };
+			return;
+		}
+		if (gaze.dwell.fired) { return; }
+		if ((now - gaze.dwell.since) >= DWELL_MS) {
+			gaze.dwell.fired = true;
+			eyeInject(sample, true);
+		}
 	}
 
 	function eyeSample(x, y, ev, opts) {
@@ -222,6 +270,7 @@
 			gaze.log.push({ nx: sample.nx, ny: sample.ny, t: now });
 			if (gaze.log.length > 24) { gaze.log.shift(); }
 		}
+		eyeDwellUpdate(sample);
 		eyeRender();
 		if (source === 'camera' && !gaze.locked && now >= gaze.suppressUntil) {
 			eyeInject(sample);
@@ -243,23 +292,30 @@
 		}
 	}
 
-	function eyeInject(sample) {
+	function eyeInject(sample, click) {
 		if (!eyeOn() || !faceOn()) { return; }
 		if (!sample || typeof sample.nx !== 'number' || typeof sample.ny !== 'number') { return; }
 		var now = Date.now();
-		if (now < gaze.suppressUntil || injectBusy || (now - lastInjectAt) < INJECT_EVERY_MS) { return; }
+		if (now < gaze.suppressUntil) { return; }
+		if (injectBusy) {
+			if (click) { gaze.pendingClick = sample; }
+			return;
+		}
+		if (!click && (now - lastInjectAt) < INJECT_EVERY_MS) { return; }
 		injectBusy = true;
 		lastInjectAt = now;
 		var s = eyeScreen();
+		var body = $.extend({
+			nx: sample.nx, ny: sample.ny,
+			// The full-screen frame these fractions span (device px), so the
+			// server hit-tests the eyes against the same extents the page used.
+			frame_w: Math.round(s.sw), frame_h: Math.round(s.sh),
+		}, eyeParams());
+		if (click) { body.click = 1; }
 		$.ajax({
 			url: '/manager/intelligence/gaze',
 			type: 'POST',
-			data: $.extend({
-				nx: sample.nx, ny: sample.ny,
-				// The full-screen frame these fractions span (device px), so the
-				// server hit-tests the eyes against the same extents the page used.
-				frame_w: Math.round(s.sw), frame_h: Math.round(s.sh),
-			}, eyeParams()),
+			data: body,
 			dataType: 'json',
 			timeout: 4000,
 			success: function (r) {
@@ -270,7 +326,12 @@
 			error: function () {
 				gaze.suppressUntil = Date.now() + 1500;
 			},
-			complete: function () { injectBusy = false; }
+			complete: function () {
+				injectBusy = false;
+				var pending = gaze.pendingClick;
+				gaze.pendingClick = null;
+				if (pending && Date.now() >= gaze.suppressUntil) { eyeInject(pending, true); }
+			}
 		});
 	}
 
@@ -301,6 +362,9 @@
 		if (eBox) { eBox.checked = eyeOn(); }
 		var fBox = document.getElementById('health_face_tracking');
 		if (fBox) { fBox.checked = faceOn(); }
+		var cBox = document.getElementById('health_eye_click');
+		if (cBox) { cBox.checked = eyeClickOn(); }
+		if (!eyeOn() || !eyeClickOn()) { eyeDwellReset(); }
 		if (typeof window.jawnosGazeSync === 'function') { window.jawnosGazeSync(); }
 		// Facial recognition gates eye tracking; on its own it must not hold the
 		// camera open and run the 3-second face check (a phone got hot doing it).
@@ -329,6 +393,7 @@
 				}
 				if (op === 'eye_tracking') { window.jawnos_eye_tracking = (r.value === 'on') ? 1 : 0; }
 				else if (op === 'face_tracking') { window.jawnos_face_tracking = (r.value === 'on') ? 1 : 0; }
+				else if (op === 'eye_click') { window.jawnos_eye_click = (r.value === 'on') ? 1 : 0; }
 				eyeApply();
 				if (typeof done === 'function') { done(r); }
 			},
@@ -346,6 +411,7 @@
 		if (gaze.source !== 'camera') { return false; }
 		if (ev && ev.type === 'pointerdown') {
 			gaze.suppressUntil = Date.now() + 1500;
+			eyeDwellReset();
 			eyeRender();
 			return true;
 		}
@@ -366,6 +432,7 @@
 				}
 				if (!near) {
 					gaze.suppressUntil = Date.now() + 1500;
+					eyeDwellReset();
 					eyeRender();
 				}
 			}
@@ -410,6 +477,7 @@
 				gaze.recent = [];
 				gaze.log = [];
 				gaze.suppressUntil = 0;
+				eyeDwellReset();
 				eyeRender();
 			}
 		},
@@ -430,6 +498,10 @@
 		$(document).on('change', '#health_face_tracking', function () {
 			var box = this;
 			eyePost('face_tracking', $(box).is(':checked') ? 'on' : 'off', box);
+		});
+		$(document).on('change', '#health_eye_click', function () {
+			var box = this;
+			eyePost('eye_click', $(box).is(':checked') ? 'on' : 'off', box);
 		});
 		$(function () { eyeApply(); });
 	}
