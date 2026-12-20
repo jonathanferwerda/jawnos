@@ -521,6 +521,14 @@ my $dir = tempdir(CLEANUP => 1);
 		'the prompt names the sixteen verbs');
 	like($prompt, qr/\{"verb":"search"/, 'and the search shape');
 	like($prompt, qr/\{"verb":"act"/, 'and the act shape');
+	like($prompt, qr/\{"verb":"act","app":"<app>","do":"open"\}/,
+		'the open shape is a placeholder, never a literal app to copy');
+	like($prompt, qr/\{"verb":"act","app":"<app>","do":"close"\}/,
+		'and the close shape is a placeholder too');
+	unlike($prompt, qr/"app":"configure","do":"open"/,
+		'so open music cannot copy configure from the example');
+	like($prompt, qr/for open and close the app is the app the person named/,
+		'and the act rule says the app comes from their words');
 	like($prompt, qr/\{"verb":"create","app":"meditate"/, 'and the create shape');
 	like($prompt, qr/\{"verb":"update","app":"email test","delay":"5 minutes"\}/, 'and the update shape');
 	like($prompt, qr/\{"verb":"delete","app":"email test","which":"upcoming"\}/, 'and the delete shape');
