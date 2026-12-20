@@ -388,12 +388,24 @@ like($shell, qr/jawnosWorkspaceDeskRemove\(id\);/,
 # --- each machine owns its first desk; a remote desk is in addition ----------
 like($shell, qr/Each machine owns its first desk/,
 	'with no chosen desk the front desk is this machine\'s own, not the house\'s first');
+like($shell, qr/local_layout && local_layout\.active && local_layout\.active_pick/,
+	'an explicit desk pick is remembered and stays in front');
+like($shell, qr/layout\.active_pick = 1;/,
+	'switching a desk records the pick');
+like($shell, qr/String\(ws\.host \|\| ''\) == own_sig/,
+	'and an unpicked open prefers the desk this machine hosts');
 like($space, qr/function jawnosWorkspaceOwnRosterWindows\(ws\)/,
 	'and this machine\'s own roster for a desk is named');
 like($space, qr/function jawnosWorkspaceDeskMirror\(ws\)/,
-	'entering a remote-hosted desk mirrors the host\'s windows here');
-like($space, qr/jawnosWorkspaceDeskMirror\(ws\);/,
+	'a remote-hosted desk can be mirrored here on an explicit press');
+like($space, qr/data-remote-mirror/, 'the Remote pool offers Mirror windows here');
+like($space, qr/jawnosWorkspaceDeskMirror\(group\.desk\);/,
 	'in addition to our own desks, without claiming the desk');
+unlike($space, qr/function jawnosWorkspaceDeskEnter\(ws\) \{[\s\S]*?jawnosWorkspaceDeskMirror\(ws\);[\s\S]*?\n\}/,
+	'entering a remote desk never mirrors its windows by itself');
+like($space, qr/function jawnosWorkspaceDeskMirrorClose\(ws\)/,
+	'and Stop mirroring closes the guest copies');
+like($space, qr/data-remote-unmirror/, 'which the Remote pool offers while guest copies are open');
 like($space, qr/guest: guest \? 1 : 0/,
 	'as guest copies, marked so they are never saved or rostered as ours');
 like($space, qr/if \(win\.attr\('data-ws-guest'\) === 'yes'\) \{ return; \}/,
@@ -422,6 +434,10 @@ like($space, qr/closeWindow\(a\.timestamp\)/,
 	'and they are closed, so their timers and polls stop spending the machine');
 like($space, qr/if \(playing\) \{ return; \}/,
 	'a window playing media stays live');
+like($space, qr/var guest = win\.attr\('data-ws-guest'\) === 'yes'/,
+	'a guest copy parks even when its player was running');
+like($space, qr/this\.autoplay = false; this\.pause\(\);/,
+	'and a guest copy keeps its media paused');
 like($shell, qr/jawnosWorkspaceParkAway\(\)/,
 	'switching desks parks the desk just left');
 like($storage, qr/if \(!v\.parked && !jawnosWindowRecordLive\(v, i\)\)/,

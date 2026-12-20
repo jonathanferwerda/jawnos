@@ -180,21 +180,28 @@ function jawnosShellLayout() {
 			? JSON.parse(JSON.stringify(house)) : null;
 		jawnosShell.layout = jawnosShellNormalize(source || local_layout || jawnosShellSeed());
 		if (local_layout && local_layout.active) { jawnosShell.layout.active = local_layout.active; }
+		if (local_layout && local_layout.active_pick) { jawnosShell.layout.active_pick = 1; }
 		jawnosShellNormalize(jawnosShell.layout);
-		// Each machine owns its first desk: when this machine has not chosen
-		// one, the desk in front is its own (or unclaimed), never another
-		// machine's hosted desk that happens to sort first in the house rows.
-		// A remote desk stays in addition, one switch away.
-		if (!(local_layout && local_layout.active)) {
+		// Each machine owns its first desk: opening a page without an explicit
+		// choice lands on a desk this machine hosts (or an unclaimed one), never
+		// on the shared Main another machine is using. A remote desk stays in
+		// addition, one switch away, and a desk the person picked stays in front.
+		if (!(local_layout && local_layout.active && local_layout.active_pick)) {
 			var own_sig = jawnosShellLocalHost().sig;
 			var front = null;
-			$.each(jawnosShell.layout.workspaces, function (i, ws) { if (ws.id == jawnosShell.layout.active) { front = ws; } });
-			if (front && front.host && own_sig && String(front.host) != own_sig) {
-				var own = null;
-				$.each(jawnosShell.layout.workspaces, function (i, ws) {
-					if (!own && ws.kind != 'peer' && (!ws.host || String(ws.host) == own_sig)) { own = ws; }
-				});
-				if (own) { jawnosShell.layout.active = own.id; }
+			var hosted = null;
+			var free = null;
+			$.each(jawnosShell.layout.workspaces, function (i, ws) {
+				if (ws.id == jawnosShell.layout.active) { front = ws; }
+				if (ws.kind != 'peer' && own_sig && String(ws.host || '') == own_sig && !hosted) { hosted = ws; }
+				if (ws.kind != 'peer' && !ws.host && !free) { free = ws; }
+			});
+			if (hosted && (!front || String(front.host || '') != own_sig)) {
+				jawnosShell.layout.active = hosted.id;
+			}
+			else if (front && front.host && own_sig && String(front.host) != own_sig) {
+				if (hosted) { jawnosShell.layout.active = hosted.id; }
+				else if (free) { jawnosShell.layout.active = free.id; }
 			}
 		}
 		// The primary pair's place is the house's too. Seed the legacy per-machine
@@ -235,6 +242,7 @@ function jawnosShellHouseRecord() {
 	house.version = 1;
 	house.updated = Date.now();
 	house.signatorial = jawnosShellLocalHost().sig;
+	delete house.active_pick;
 	return house;
 }
 
@@ -625,6 +633,7 @@ function jawnosShellWorkspaceSet(id) {
 	$.each(layout.workspaces, function (i, ws) { if (ws.id == id) { found = ws; } });
 	if (!found) { return; }
 	layout.active = id;
+	layout.active_pick = 1;
 	jawnosShellSave();
 	// A desk that stands for a peer opens that peer's own live Manager; the
 	// local desk stays as the way back.

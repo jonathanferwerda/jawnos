@@ -12,7 +12,14 @@
 		? '&appt_uuid=' . $l->{'uuid'} . '&file_uuid=' . $f->{'uuid'}
 			. (length($l->{'app'} || '') ? '&app=' . &subs::url_escape_utf8($l->{'app'}) : '')
 		: ''; %>
-	<% my $fetch_q = (!$preview_local && !-e $f->{'file'} && !$display_remote) ? $identity : ''; %>
+	<%# Fetch a missing file on demand only when this machine keeps files on demand,
+	    the path is one it can hold here, and the file is small enough for the
+	    whole-body fetch; otherwise the player must not ask for it at all. %>
+	<% my $can_fetch = (!$preview_local && !-e $f->{'file'} && !$display_remote)
+		? (&subs::files_on_demand() && &subs::media_fetch_size_ok($f, $f->{'file'})
+			&& &subs::media_path_allowed($f->{'file'}, 1)) : 0; %>
+	<% my $fetch_q = $can_fetch ? $identity : ''; %>
+	<% my $have_media = ($preview_local || -e $f->{'file'} || $display_remote || $can_fetch) ? 1 : 0; %>
 
 	<% unless ( -e $f->{'file'} || $f->{'remote_uuid'} || ($f->{'uuid'} && $l->{'uuid'}) || $l->{'type'} eq 'snapshot' ) {
 		next;
@@ -34,7 +41,11 @@
 			</span>
 		<!--	<button class="file_toggle" timestamp="<%= $l->{'timestamp'} %>" file="<%= $l->{'file'} %>?action=start"><%= $l->{'type'} %> <%= $f->{'file_type'} %></button><br> -->
 			<br><%= $f->{'file'} %><br>
-			<audio controls src="/file_open?app=<%= $l->{'app'} %>&file=<%= $source_file %>&timestamp=<%= $l->{'server_time'} %><% if ($f->{'remote_uuid'}) { %>&remote_uuid=<%= $f->{'remote_uuid'} %><% } %><%= $identity %>"></audio>
+			<% if ($have_media) { %>
+			<audio controls src="/file_open?app=<%= $l->{'app'} %>&file=<%= $source_file %>&timestamp=<%= $l->{'server_time'} %><% if ($f->{'remote_uuid'}) { %>&remote_uuid=<%= $f->{'remote_uuid'} %><% } %><%= $fetch_q %>"></audio>
+			<% } else { %>
+			<span class="app_file_elsewhere"><%= &subs::ui('This file is on another machine.') %></span>
+			<% } %>
 		<% }  elsif ($f->{'file_type'} eq 'img') { %>
 				<select class="image_function_selection" data-reading="file.<%= lc($f->{'uuid'}) %>.function" uuid="<%= $f->{'uuid'} %>" app="<%= $l->{'app'} %>" app_uuid="<%= $l->{'uuid'} %>" value="<%= $f->{'function'} %>" style="vertical-align:top;">
 					<% foreach my $func ( qw/image background diagram map receipt signatorial floorplan/ ) { %>
@@ -77,6 +88,7 @@
 				<% } %>
 				<input class="image_name_input" data-reading="file.<%= lc($f->{'uuid'}) %>.name" app_uuid="<%= $l->{'uuid'} %>" file_uuid="<%= $f->{'uuid'} %>" app="<%= $l->{'app'} %>" value="<%= &subs::format_name($f->{'name'}) %>" placeholder="Name" style="width:150px;vertical-align:top;">
 			</span>
+			<% if ($have_media || $l->{'file'} =~ /;base64/gi) { %>
 			<img class="detail_image" 
 				<% if ($l->{'file'} =~ /;base64/gi) { %>
 					src="<%= $l->{'file'} %>" type="snapshot"
@@ -87,15 +99,26 @@
 				style="height:90%;width:95%" app_uuid="<%= $l->{'uuid'} %>" file_uuid="<%= $f->{'uuid'} %>" id="<%= $l->{'uuid'} %>_<%= $f->{'uuid'} %>"
 					
 			/>
+			<% } else { %>
+			<span class="app_file_elsewhere"><%= &subs::ui('This file is on another machine.') %></span>
+			<% } %>
 	<% } elsif ($f->{'file_type'} eq 'vid') { %>
 		</span>
-		<video controls loop src="/file_open?app=<%= $l->{'app'} %>&file=<%= $source_file %>&timestamp=<%= $l->{'server_time'} %><% if ($f->{'remote_uuid'}) { %>&remote_uuid=<%= $f->{'remote_uuid'} %><% } %><%= $identity %>" style="height:90%;width:95%;"></video>
+		<% if ($have_media) { %>
+		<video controls loop src="/file_open?app=<%= $l->{'app'} %>&file=<%= $source_file %>&timestamp=<%= $l->{'server_time'} %><% if ($f->{'remote_uuid'}) { %>&remote_uuid=<%= $f->{'remote_uuid'} %><% } %><%= $fetch_q %>" style="height:90%;width:95%;"></video>
+		<% } else { %>
+		<span class="app_file_elsewhere"><%= &subs::ui('This file is on another machine.') %></span>
+		<% } %>
 	<% } elsif ($f->{'file_type'} eq 'pdf') { %>
 		</span>
 		<% my $embed_string = &subs::random_string_creator(25); %>
-		<iframe class="resizable" type="application/pdf" src="/file_open?app=<%= $l->{'app'} %>&file=<%= $source_file %>&timestamp=<%= $l->{'server_time'} %><% if ($f->{'remote_uuid'}) { %>&remote_uuid=<%= $f->{'remote_uuid'} %><% } %><%= $identity %>" style="height:500px;width:95%;" id="<%= $embed_string %>">
+		<% if ($have_media) { %>
+		<iframe class="resizable" type="application/pdf" src="/file_open?app=<%= $l->{'app'} %>&file=<%= $source_file %>&timestamp=<%= $l->{'server_time'} %><% if ($f->{'remote_uuid'}) { %>&remote_uuid=<%= $f->{'remote_uuid'} %><% } %><%= $fetch_q %>" style="height:500px;width:95%;" id="<%= $embed_string %>">
 
 		</iframe>
+		<% } else { %>
+		<span class="app_file_elsewhere"><%= &subs::ui('This file is on another machine.') %></span>
+		<% } %>
 	<% } %>
 	<br>
 	<% if ($device eq 'mobile' && $l->{'data'} eq '') { %>

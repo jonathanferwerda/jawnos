@@ -1017,6 +1017,10 @@ sub rock_and_roll($c) {
 			$c->render_later;
 			&subs::request_busy_release($c);
 			my $finish = sub {
+				# The browser gives up on a slow fetch and destroys the request;
+				# rendering into it only logs "Transaction already destroyed" for
+				# every retry.
+				return unless eval { $c->tx };
 				eval { $serve->(); 1 } or do {
 					my $why = $@ || 'the file could not be served';
 					eval { $log->error('files on demand: ' . ($why =~ s/\s+/ /gr)) } if $log;

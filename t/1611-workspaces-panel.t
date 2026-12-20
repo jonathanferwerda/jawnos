@@ -179,5 +179,11 @@ like($css, qr/\.taskbar_remote_group\[hidden\]/, 'a folded remote group takes no
 like($help, qr/four tabs: Desks, Remote, Saved and Machines/, 'the taskbar topic names the tabs');
 like($help, qr/under Desks, tick every desktop/, 'and the window menu\'s one desk list');
 like($help, qr/move here row/, 'including the small move action');
+like($help, qr/Mirror windows here/, 'the topic names the explicit mirror action');
+like($help, qr/Stop mirroring/, 'and the way to put the guest copies away');
+like($space, qr/data-remote-mirror/, 'the Remote pool offers Mirror windows here');
+like($space, qr/data-remote-unmirror/, 'and Stop mirroring while guest copies are open');
+like($space, qr/\[data-remote-mirror\]/, 'the mirror button is handled');
+like($space, qr/\[data-remote-unmirror\]/, 'and the stop button');
 
 done_testing();

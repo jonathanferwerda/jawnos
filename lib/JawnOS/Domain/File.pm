@@ -396,11 +396,40 @@ sub files_pressure_sweep {
 # The promise form: a request worker keeps serving while the house is asked.
 # The caller renders later and runs its serve path when this resolves (1 when
 # the bytes were written, 0 when no peer has them or the path is throttled).
+
+# The largest file the whole-body on-demand fetch carries. The peer answers
+# with the bytes base64-encoded in one body, so a film-sized file is a huge
+# buffer on both machines and a transfer the browser gives up on while the
+# worker keeps holding it. Photos and recordings fit; video is relayed by
+# range, not pulled whole this way. A request naming a bigger file is treated
+# as absent instead of starting that download.
+sub media_fetch_size_limit {
+	return 64 * 1024 * 1024;
+}
+
+sub media_fetch_size_ok {
+	my ($entry, $path) = @_;
+	$entry = {} unless ref $entry eq 'HASH';
+	my $size = $entry->{'size'};
+	if (!defined $size || $size !~ /^\d+$/) {
+		$size = (defined $path && length $path && -f $path) ? (-s $path) : 0;
+	}
+	return $size > &media_fetch_size_limit() ? 0 : 1;
+}
+
 sub media_fetch_on_demand_p {
 	my ($path, $entry) = @_;
 	my $promise = Mojo::Promise->new;
 	return $promise->resolve(0) unless defined $path && length $path;
+	# This machine's own switch. Off by default outside a controller, and the
+	# route used to ignore it: a phone with the switch off still tried to pull
+	# files for every missing appointment picture and video.
+	return $promise->resolve(0) unless &files_on_demand();
 	$entry = {} unless ref $entry eq 'HASH';
+	return $promise->resolve(0) unless &media_fetch_size_ok($entry, $path);
+	# A path outside this machine's own roots can never be written or served
+	# here (a laptop recording path arriving on a phone), so do not fetch it.
+	return $promise->resolve(0) unless &subs::media_path_allowed($path, 1);
 	my $want = $entry->{'remote_f'};
 	my $has_want = (defined $want && length $want) ? 1 : 0;
 	my $has_identity = (defined $entry->{'appt_uuid'} && length $entry->{'appt_uuid'}
@@ -420,6 +449,9 @@ sub media_fetch_on_demand_p {
 	my $dir = $path;
 	$dir =~ s{/[^/]+$}{};
 	if (length $dir && !-d $dir) { eval { File::Path::make_path($dir); 1 } }
+	# A directory this machine cannot create or write (a read-only Android root,
+	# another machine's home path) would fail only after the whole download.
+	return $promise->resolve(0) unless length $dir && -d $dir && -w $dir;
 	my $done = 0;
 	my $finish = sub {
 		my ($ok) = @_;

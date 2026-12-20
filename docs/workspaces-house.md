@@ -209,22 +209,25 @@ machine's Manager otherwise (`jawnosRemoteManagerOpen`, the same `/manager/remot
 peer desk uses). An offline machine is marked unavailable rather than offering a dead press, except a
 cached row, which is a best-effort press; each machine roster also carries a **Forget** action (see
 below).
-Nothing appears on the local bar until a pool row is pressed or the desk itself is chosen;
-choosing it mirrors the host's windows as guest copies on that desk only
+Nothing appears on the local bar until the person presses **Mirror windows here** on that desk in
+the pool, which opens the host's windows as guest copies on that desk only
 (`jawnosWorkspaceDeskMirror`, `public/js/manager/shell_workspaces.js`), never as this machine's
-own windows or roster.
+own windows or roster. Switching to the desk does not mirror it on its own; **Stop mirroring**
+closes the guest copies again (`jawnosWorkspaceDeskMirrorClose`).
 
 ### Release and Host here
 
-The pool has two per-desk actions. **Make this machine the host** sets `desk.host` to this
+The pool has per-desk actions. **Make this machine the host** sets `desk.host` to this
 machine's signatorial and `host_name` to its name, then writes the desk; **Release this desk** clears
 both. Either way `jawnosWorkspaceDeskRehost(ws, host, name)` writes only the desk - the copy it
 sends carries neither `windows` nor `rosters` - and updates the desk in memory. Host here is shown
 for a desk another machine hosts, online or offline. Release is shown wherever a desk has a host,
 including when this machine is the host: that is how the desktop stops hosting the Table's desk and
-lets the laptop claim it. A desk appears in the pool when another machine hosts it or when another
-machine has written a roster for it, so a locally hosted desk another machine is waiting for is
-still there to release.
+lets the laptop claim it. **Mirror windows here** appears on a desk another machine hosts with
+windows and opens them as guest copies here on that press only; **Stop mirroring** appears while
+guest copies are open and closes them. A desk appears in the pool when another machine hosts it or
+when another machine has written a roster for it, so a locally hosted desk another machine is
+waiting for is still there to release.
 
 Switching to a desk whose host is offline takes it over: this machine claims `host`, writes itself
 as the host, and opens the roster's windows locally (`jawnosWorkspaceDeskAdopt`, then
@@ -238,8 +241,9 @@ On its host, a desk that no machine is looking at is still a desk, but its windo
 live: a hidden window's timers, polls and renders kept spending the machine (a phone at high CPU
 for windows nobody could see). Switching away now parks the desk being left
 (`jawnosWorkspaceParkAway`, called from `jawnosShellWorkspaceSet`): its roster is pushed, its
-windows are saved and marked `parked` in their saved records, and they are closed. A window
-playing media stays live, and a private window is left to its own lock. The saver keeps a parked
+windows are saved and marked `parked` in their saved records, and they are closed. A local window
+playing media stays live (the music desk is the point of a hidden desk), a guest copy always parks,
+and a private window is left to its own lock. The saver keeps a parked
 record (`windows/01_storage.js`, `jawnosWindowRecordLive` pruning), and entering the desk again
 reopens exactly those records (`jawnosWorkspaceDeskRestoreStored`), so switching back restores the
 desk as it was left without a hidden desk ever running unseen. A reload likewise restores only
@@ -257,10 +261,13 @@ next reload do not bring back the windows just closed.
 
 The desk in front when a machine has not chosen one is its own (or unclaimed), never another
 machine's hosted desk that sorts first in the house rows (`shell_layout.js`,
-`jawnosShellLayout`). Choosing a desk another machine hosts mirrors the host's roster windows
-here as guest copies (`jawnosWorkspaceDeskMirror`), in addition to this machine's own desks:
-guest windows are marked `data-ws-guest`, are never saved into this machine's window records or
-written into its roster, and park like any other window when the desk is left. Another machine
+`jawnosShellLayout`). An explicit desk switch records `active_pick` in the local layout so a desk
+the person chose stays in front; without it, an open page prefers a desk this machine hosts even
+when the local copy still names the shared Main. Entering another machine's hosted desk does not
+mirror its windows: the host's roster stays in the pool until **Mirror windows here** is pressed,
+which opens guest copies (`jawnosWorkspaceDeskMirror`) on that desk only. Guest windows are marked
+`data-ws-guest`, are never saved into this machine's window records or written into its roster,
+keep their media paused, and park (closing) with the desk when it is left. Another machine
 claiming a desk therefore never closes this machine's windows on it: every machine keeps its own
 roster on every desk, and the house refresh no longer closes local copies when the host changes.
 

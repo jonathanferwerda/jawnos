@@ -1,4 +1,4 @@
-# tests-for: lib/JawnOS/Domain/File.pm lib/JawnOS/Domain/Format.pm lib/JawnOS/Manager/Part17.pm lib/JawnOS/Manager/Part04.pm lib/JawnOS/Domain/Lan.pm templates/configure/misc_setting_list.html.ep perl/help/topics_configure.pl lib/JawnOS/Domain/Loader.pm
+# tests-for: lib/JawnOS/Domain/File.pm lib/JawnOS/Domain/Format.pm lib/JawnOS/Manager/Part17.pm lib/JawnOS/Manager/Part04.pm lib/JawnOS/Domain/Lan.pm templates/configure/misc_setting_list.html.ep perl/help/topics_configure.pl lib/JawnOS/Domain/Loader.pm templates/apps/app_file.html.ep
 # covers:    files on demand. The merge keeps an appointment's file reference
 #            and not its bytes; the first open fetches the file from the server,
 #            then the machine the row came from, then the other peers, and keeps
@@ -133,6 +133,8 @@ like($open, qr/\$source->\{'appt_uuid'\} && \$source->\{'file_uuid'\} && \$sourc
 like($open, qr/\$c->render_later/, 'the answer is deferred while the peer responds');
 like($open, qr/&subs::request_busy_release\(\$c\)/,
 	'and the busy slot is released meanwhile');
+like($open, qr/return unless eval \{ \$c->tx \};/,
+	'a deferred answer skips a request the browser already dropped');
 unlike($open, qr/render_in_subprocess/, 'no child process is needed');
 unlike($open, qr/eval \{ &subs::media_fetch_on_demand\(/,
 	'the route no longer blocks on the fetch itself');
@@ -201,6 +203,36 @@ like($fetch, qr/\@\{ &subs::peer_candidates\(\$remembered\) \}/,
 	subs::db_query('delete from remote_machines');
 }
 
+# --- the switch, roots and size gate the fetch --------------------------------
+{
+	%subs::media_fetch_down = ();
+	subs::db_query('delete from remote_machines');
+	my $now = subs::rightNow();
+	subs::db_insert('remote_machines', {
+		uuid => 'u-gate', signatorial => 'sig-gate', device => 'server',
+		hostname => 'gate', connection => 'active',
+		timestamp => $now, server_time => $now,
+	});
+	my $calls = 0;
+	no warnings 'redefine';
+	local *subs::remote_agent_for = sub { $calls++; return { error => 'must not be asked' } };
+	{
+		local *subs::files_on_demand = sub { 0 };
+		is(subs::media_fetch_on_demand("$scratch/off.bin", { remote_f => '/house/off.bin', remote_peer => 'sig-gate' }), 0,
+			'with the switch off no peer is asked');
+	}
+	{
+		local *subs::files_on_demand = sub { 1 };
+		is(subs::media_fetch_on_demand("$scratch/huge.mp4", {
+			remote_f => '/house/huge.mp4', remote_peer => 'sig-gate', size => 226 * 1024 * 1024,
+		}), 0, 'a file over the on-demand size limit is not fetched');
+		is(subs::media_fetch_on_demand('/etc/jawnos-outside.bin', { remote_f => '/house/x.bin', remote_peer => 'sig-gate' }), 0,
+			'a path outside this machine\'s roots is not fetched');
+	}
+	is($calls, 0, 'none of the gated fetches opened a connection');
+	subs::db_query('delete from remote_machines');
+}
+
 # --- the roster is the ping; a stale active row is not a peer ----------------
 {
 	%subs::media_fetch_down = ();
@@ -213,6 +245,7 @@ like($fetch, qr/\@\{ &subs::peer_candidates\(\$remembered\) \}/,
 	});
 	my $calls = 0;
 	no warnings 'redefine';
+	local *subs::files_on_demand = sub { 1 };
 	local *subs::remote_agent_for = sub { $calls++; return { error => 'must not be asked' } };
 	is(subs::media_fetch_on_demand("$scratch/stale.bin", { remote_f => '/house/stale.bin', remote_peer => 'sig-sleep' }), 0,
 		'an active row with an old heartbeat is not fetched');
@@ -232,6 +265,7 @@ like($fetch, qr/\@\{ &subs::peer_candidates\(\$remembered\) \}/,
 	});
 	my $calls = 0;
 	no warnings 'redefine';
+	local *subs::files_on_demand = sub { 1 };
 	local *subs::remote_agent_for = sub { $calls++; return { error => 'no agent' } };
 	my $path = "$scratch/throttled.bin";
 	is(subs::media_fetch_on_demand($path, { remote_f => '/house/throttled.bin', remote_peer => 'sig-wake' }), 0,
@@ -274,6 +308,7 @@ like($fetch, qr/\@\{ &subs::peer_candidates\(\$remembered\) \}/,
 		timestamp => $now, server_time => $now,
 	});
 	no warnings 'redefine';
+	local *subs::files_on_demand = sub { 1 };
 	local *subs::remote_agent_for = sub {
 		return { manager => 'https://hub.invalid', ua => FakeUA->new(encode_base64('hello', '')) };
 	};
@@ -350,5 +385,15 @@ like($help, qr/from the server first, then the machine the record came from/, 'a
 my $loader = read_file("$root/lib/JawnOS/Domain/Loader.pm");
 like($loader, qr/for qw\(.*\bfiles_on_demand\b.*\)/, 'the loader carries files_on_demand');
 like($loader, qr/for qw\(.*\bmedia_fetch_on_demand\b.*\)/, 'and media_fetch_on_demand');
+like($loader, qr/for qw\(.*\bmedia_fetch_size_limit\b.*\)/, 'and media_fetch_size_limit');
+like($loader, qr/for qw\(.*\bmedia_fetch_size_ok\b.*\)/, 'and media_fetch_size_ok');
+
+# --- the appointment player asks only for what this machine can fetch --------
+my $app_file = read_file("$root/templates/apps/app_file.html.ep");
+like($app_file, qr/&subs::files_on_demand\(\)/, 'the player checks the on-demand switch before naming a missing file');
+like($app_file, qr/&subs::media_fetch_size_ok\(\$f, \$f->\{'file'\}\)/, 'and the size limit');
+like($app_file, qr/&subs::media_path_allowed\(\$f->\{'file'\}, 1\)/, 'and this machine\'s media roots');
+like($app_file, qr/app_file_elsewhere/, 'showing a note instead of a player when the file stays on another machine');
+like($app_file, qr/<%= \$fetch_q %>/, 'the identity is carried only for a fetch this machine will make');
 
 done_testing();

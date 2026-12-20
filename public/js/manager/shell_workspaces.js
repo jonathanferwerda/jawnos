@@ -595,7 +595,20 @@ function jawnosWorkspaceDeskOpenWindows(ws, list, guest) {
 			zindex: 100 + i
 		};
 	});
-	if (Object.keys(parsed).length) { windowRetriever(JSON.stringify(parsed)); }
+	if (Object.keys(parsed).length) {
+		windowRetriever(JSON.stringify(parsed));
+		// A guest copy is another machine's window shown here, not a player
+		// started on this screen: keep its audio and video paused.
+		if (guest) {
+			setTimeout(function () {
+				$('.wind[data-ws-guest="yes"]').filter(function () {
+					return String($(this).attr('workspace') || '') == String(ws.id);
+				}).find('audio, video').each(function () {
+					try { this.autoplay = false; this.pause(); } catch (e) { }
+				});
+			}, 600);
+		}
+	}
 }
 
 // A saved-window set built from this machine's own rosters on every desk, for
@@ -665,11 +678,26 @@ function jawnosWorkspaceDeskRestoreStored(ws) {
 
 // Mirror a remote-hosted desk here: open the host's roster windows as guest
 // copies on the desk, in addition to our own desks, without claiming the
-// desk. Our own windows on other desks stay parked, not destroyed.
+// desk. Our own windows on other desks stay parked, not destroyed. Only the
+// explicit Mirror windows here press calls this: entering a desk or reloading
+// a page never opens another machine's windows by itself.
 function jawnosWorkspaceDeskMirror(ws) {
 	if (!ws || !ws.id || ws.kind == 'peer') { return; }
 	if (jawnosWorkspaceDeskHasWindows(ws.id)) { return; }
 	jawnosWorkspaceDeskOpenWindows(ws, jawnosWorkspaceHostRosterWindows(ws), true);
+}
+
+// Close the guest copies another machine's desk was mirrored as on this one.
+function jawnosWorkspaceDeskMirrorClose(ws) {
+	if (!ws || !ws.id || typeof closeWindow != 'function') { return 0; }
+	var closed = 0;
+	$('.wind[data-ws-guest="yes"]').each(function () {
+		if (String($(this).attr('workspace') || '') != String(ws.id)) { return; }
+		var timestamp = $(this).attr('timestamp');
+		if (timestamp) { closeWindow(timestamp); closed++; }
+	});
+	if (typeof taskbarDisplayer == 'function') { taskbarDisplayer(); }
+	return closed;
 }
 
 // Park the windows of the desks that are not in front: save them, mark their
@@ -685,10 +713,15 @@ function jawnosWorkspaceParkAway() {
 		var win = $(this);
 		if (!win.hasClass('jawnos_ws_away')) { return; }
 		if (win.attr('data-private') === 'yes' || win.attr('data-private-mode') === 'yes') { return; }
+		var guest = win.attr('data-ws-guest') === 'yes';
 		var playing = false;
-		win.find('audio, video').each(function () {
-			if (!this.paused && !this.ended) { playing = true; }
-		});
+		// A guest copy is another machine's window, not this desk's work: it parks
+		// even when its player was trying to run.
+		if (!guest) {
+			win.find('audio, video').each(function () {
+				if (!this.paused && !this.ended) { playing = true; }
+			});
+		}
 		if (playing) { return; }
 		away.push({
 			app: win.attr('app') || '',
@@ -753,15 +786,15 @@ function jawnosWorkspaceDeskAdopt(ws) {
 	}
 }
 
-// A desk was switched to. Mirror a remote host's windows here as guest
-// copies, in addition to our own desks; bring a parked own desk back from its
-// saved records; take over a desk whose host has gone; leave a desk this
-// machine already runs alone.
+// A desk was switched to. Another machine's hosted desk stays in the Remote
+// pool until the person presses Mirror windows here; bring a parked own desk
+// back from its saved records; take over a desk whose host has gone; leave a
+// desk this machine already runs alone.
 function jawnosWorkspaceDeskEnter(ws) {
 	if (!ws || !ws.id) { return; }
 	if (jawnosWorkspaceDeskRemote(ws)) {
+		// Its windows are the host's: do not open them here by ourselves.
 		jawnosWorkspaceHouseRefresh();
-		jawnosWorkspaceDeskMirror(ws);
 		return;
 	}
 	if (jawnosWorkspaceDeskHasWindows(ws.id)) { return; }
@@ -1821,6 +1854,26 @@ function jawnosWorkspacePanelRemote(panel) {
 			desk_group.append($('<button type="button" class="taskbar_panel_open" data-remote-desk="' + i + '" data-remote-release="1"></button>')
 				.text(jawnosT('Release this desk')));
 		}
+		// Another machine's open windows are shown on this desk only when the
+		// person asks for them, and can be put away again.
+		var host_sig = String(desk.host || '');
+		var host_windows = 0;
+		$.each(group.rosters || [], function (j, roster) {
+			if (roster && host_sig && String(roster.signatorial || '') == host_sig) {
+				host_windows += (roster.windows || []).length;
+			}
+		});
+		var mirrored = $('.wind[data-ws-guest="yes"]').filter(function () {
+			return String($(this).attr('workspace') || '') == String(desk.id);
+		}).length;
+		if (host_sig && host_sig != jawnosWorkspaceSignatorial() && host_windows && !mirrored) {
+			desk_group.append($('<button type="button" class="taskbar_panel_open" data-remote-desk="' + i + '" data-remote-mirror="1"></button>')
+				.text(jawnosT('Mirror windows here')));
+		}
+		if (mirrored) {
+			desk_group.append($('<button type="button" class="taskbar_panel_open" data-remote-desk="' + i + '" data-remote-unmirror="1"></button>')
+				.text(jawnosT('Stop mirroring')));
+		}
 		$.each(group.rosters || [], function (j, roster) {
 			if (!roster) { return; }
 			var key = String(desk.id || '') + '|' + String(roster.signatorial || j);
@@ -2226,6 +2279,26 @@ $(document).on('click', '#taskbar_workspaces_panel [data-remote-host-here]', fun
 	if (!group || !group.desk) { return; }
 	var name = (typeof jawnosShellLocalHost == 'function') ? jawnosShellLocalHost().name : '';
 	jawnosWorkspaceDeskRehost(group.desk, jawnosWorkspaceSignatorial(), name);
+	jawnosWorkspaceWidgetPanelRebuild();
+});
+
+// Mirror another machine's hosted desk here, only on this press.
+$(document).on('click', '#taskbar_workspaces_panel [data-remote-mirror]', function () {
+	var i = parseInt($(this).attr('data-remote-desk'), 10);
+	var pool = (typeof jawnosWorkspaceRemotePool == 'function') ? jawnosWorkspaceRemotePool() : [];
+	var group = pool[i];
+	if (!group || !group.desk) { return; }
+	jawnosWorkspaceDeskMirror(group.desk);
+	jawnosWorkspaceWidgetPanelRebuild();
+});
+
+// Put away the guest copies this machine mirrored for that desk.
+$(document).on('click', '#taskbar_workspaces_panel [data-remote-unmirror]', function () {
+	var i = parseInt($(this).attr('data-remote-desk'), 10);
+	var pool = (typeof jawnosWorkspaceRemotePool == 'function') ? jawnosWorkspaceRemotePool() : [];
+	var group = pool[i];
+	if (!group || !group.desk) { return; }
+	jawnosWorkspaceDeskMirrorClose(group.desk);
 	jawnosWorkspaceWidgetPanelRebuild();
 });
 
