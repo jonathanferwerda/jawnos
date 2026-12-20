@@ -167,6 +167,9 @@ like($js, qr/The Guide could not run that here\./, 'the unavailable executor sta
 like($js, qr/JSON\.parse\(compiled\)/, 'the compiled action is parsed as JSON');
 unlike($js, qr/eval\(|new Function\(/, 'the script never evaluates saved text as JavaScript');
 like($js, qr/function setStatus\(text\)/, 'setStatus updates the gesture status line');
+like($js, qr/function webglAvailable\(\)/, 'the engine checks for a WebGL context before opening a window');
+like($js, qr/Camera gestures need WebGL/, 'it says plainly when the window has no WebGL');
+like($js, qr/function syncStatusDom\(\)/, 'the status line is re-applied when the Guide panel renders later');
 like($js, qr/getElementById\('health_gesture_status'\)/, 'the status line is health_gesture_status');
 like($js, qr/getElementById\('health_gesture_note'\)/, 'the save note is health_gesture_note');
 like($js, qr/#health_gesture_rows \.health_gesture_row/, 'bindings are read from the DOM rows');

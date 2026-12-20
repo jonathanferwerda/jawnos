@@ -161,3 +161,16 @@ sampled about 5 Hz (`200 ms`), face landmarks about 2.5 Hz (`400 ms`).
 - Existing suites that observe the neighbourhood: `t/11-help.t`,
   `t/63-js-parts.t`, `t/268-csp.t`, `t/99-untested.t`,
   `t/2022-inline-handlers.t`.
+
+
+## WebGL requirement (desktop software path)
+
+MediaPipe Tasks Vision uploads every frame through WebGL. The desktop shell's
+software path (`--disable-gpu --disable-gpu-compositing`, chosen automatically
+for weak Intel GPUs such as the table's HD 530) has no WebGL context, so the
+engine checks `canvas.getContext('webgl2') || canvas.getContext('webgl')` before
+it opens a camera window and shows "Camera gestures need WebGL, which this
+window does not offer." instead of letting `recognizeForVideo` throw. On a
+machine with WebGL (or with the GPU path enabled) the recognizer falls back
+from the GPU delegate to the CPU delegate; the table's Qt WebEngine needed the
+CPU delegate and then recognised from the shared camera.

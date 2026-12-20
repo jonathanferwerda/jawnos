@@ -259,10 +259,29 @@
 	window.jawnosHeadGestureState = jawnosHeadGestureState;
 
 	// --- status lines ---------------------------------------------------------
-	function setStatus(text) {
+	var lastStatusText = '';
+	function syncStatusDom() {
 		var el = (typeof document !== 'undefined' && document && document.getElementById)
 			? document.getElementById('health_gesture_status') : null;
-		if (el) { el.textContent = text ? clip(text) : ''; }
+		if (el && el.textContent !== lastStatusText) { el.textContent = lastStatusText; }
+	}
+	function setStatus(text) {
+		lastStatusText = text ? clip(text) : '';
+		syncStatusDom();
+	}
+
+	// MediaPipe Tasks Vision uploads each frame through WebGL. A window whose
+	// Chromium flags disable the GPU (the software path, --disable-gpu) has no
+	// WebGL context at all, so recognizeForVideo would throw on activeTexture.
+	// Check first and say so plainly instead of opening the camera for a loop
+	// that cannot run.
+	function webglAvailable() {
+		if (typeof document === 'undefined' || !document || typeof document.createElement !== 'function') { return true; }
+		try {
+			var c = document.createElement('canvas');
+			if (!c || typeof c.getContext !== 'function') { return true; }
+			return !!(c.getContext('webgl2') || c.getContext('webgl'));
+		} catch (e) { return false; }
 	}
 	function setNote(text) {
 		var el = (typeof document !== 'undefined' && document && document.getElementById)
@@ -471,6 +490,12 @@
 		if (!window.jawnosFaceGate || typeof window.jawnosFaceGate.session !== 'function') {
 			return false; // the camera owner publishes no session API: dormant
 		}
+		if (!webglAvailable()) {
+			watchRunning = false;
+			if (watchTimer) { clearTimeout(watchTimer); watchTimer = null; }
+			setStatus(gfT('Camera gestures need WebGL, which this window does not offer.'));
+			return false;
+		}
 		var dur = Number(ms);
 		if (!isFinite(dur) || dur <= 0) { dur = SESSION_MS; }
 		windowActive = true;
@@ -524,7 +549,7 @@
 			try {
 				result = gfRecognizer.recognizeForVideo(video, performance.now());
 			} catch (e) {
-				endWindow(gfT('The gesture check stopped.'));
+				endWindow(gfT('The gesture model is unavailable.'));
 				return;
 			}
 			var top = (result && result.gestures && result.gestures[0] && result.gestures[0][0]) || null;
@@ -836,6 +861,7 @@
 				var added = muts[m].addedNodes || [];
 				for (var n = 0; n < added.length; n++) { consider(added[n]); }
 			}
+			syncStatusDom();
 		});
 		mo.observe(document.body, { childList: true, subtree: true });
 	}
@@ -961,6 +987,7 @@
 			return;
 		}
 		setStatus(gfT('Camera gestures are off.'));
+		syncStatusDom();
 	}
 
 	function bindVisibility() {
