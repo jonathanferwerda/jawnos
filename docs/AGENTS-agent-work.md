@@ -62,6 +62,8 @@ paste the failing lines rather than re-running the suite. **Ask the locator, not
 `jawnos_where` (`perl scripts/where.pl <name>`; Coding agent `locate`) for a known name,
 `jawnos_semantic` (`perl scripts/code_index.pl --query "<words>"`; Coding agent `semantic`) when you
 cannot name it; `--tech <app>` prints the technical brief; `--tools` lists the shareable probes.
-Prefer the MCP/harness tools over shelling out; when an agent runs a script directly, set
+A bare-identifier grep (CamelCase or snake_case) bounces once until the locator answers that name,
+in every access mode, and the Coding agent's first grep waits for locate or semantic; the Zed/MCP
+`jawnos_grep` applies the same name bounce. Prefer the MCP/harness tools over shelling out; when an agent runs a script directly, set
 `JAWNOS_AGENT=<agent-name>` so the lookup ledger records agent rather than human. The four local agents
 (Guide, Coding, Evaluation, Pen), the creative apps and how a new app is added: `docs/AGENTS-agents.md`.

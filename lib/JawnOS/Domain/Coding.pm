@@ -3075,9 +3075,9 @@ sub coding_batch_validate {
 		}
 		# A batch is where most greps ride, so the name rule has to hold here
 		# too: grepping a symbol name is the declare-then-use step that locate
-		# answers in one line. [locate X, grep X] is the intended batch.
-		if (!$child && $verb eq 'grep' && ref $located eq 'HASH'
-			&& !(defined $access && ($access eq 'off' || $access eq 'guard'))) {
+		# answers in one line. [locate X, grep X] is the intended batch. The rule
+		# is the same in every access mode: a shell does not make a name a literal.
+		if (!$child && $verb eq 'grep' && ref $located eq 'HASH') {
 			my $name = &coding_name_pattern($sub->{'pattern'});
 			if (length $name && !$located_so_far{$name}) {
 				return (undef, 'batch item ' . ($i + 1) . ' greps the name ' . $name
@@ -3213,15 +3213,14 @@ sub coding_batch_bounce {
 # - Any other first grep still bounces once per run until locate or semantic
 #   has run, as before.
 #
-# A resend executes, so a literal the indexes cannot know is never blocked for
-# long. Parent only: a child may not locate or semantic. $state is the loop's
-# hash ({once, "name:X"}), $located the run's set of located names; '' means
-# run it.
+# Both rules hold in every access mode, Guard and Off included: a shell makes a
+# survey cheap, not a name search right. A resend executes, so a literal the
+# indexes cannot know is never blocked for long. Parent only: a child may not
+# locate or semantic. $state is the loop's hash ({once, "name:X"}), $located
+# the run's set of located names; '' means run it. $access is accepted for
+# callers but no longer relaxes the rule.
 sub coding_locate_bounce {
 	my ($action, $state, $located, $access) = @_;
-	# With the shell (access off) grep is an ordinary tool: the locator is advice,
-	# not a gate.
-	return '' if defined $access && ($access eq 'off' || $access eq 'guard');
 	return '' unless ref $action eq 'HASH' && !defined $action->{'actions'};
 	return '' unless ($action->{'action'} // '') eq 'grep';
 	$state = {} unless ref $state eq 'HASH';

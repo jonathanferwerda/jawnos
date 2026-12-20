@@ -92,12 +92,16 @@ require './perl/help.pl';
 	}
 }
 
-# --- with the shell, the locator is a shortcut, not a rule -------------------
+# --- with the shell, the locator rule still holds --------------------------
 {
 	local *subs::code_index_enabled = sub { 1 };
 	my $off = help::coding_prompt('off', 'write');
 	like($off, qr/Sandbox is off: the shell/, 'access off says the shell is yours');
-	like($off, qr/a grep is not refused/i, 'and a grep is not refused there');
+	like($off, qr/a bare-name grep is refused until locate answers/, 'a name grep still bounces there');
+	like($off, qr/first grep is refused until locate or semantic has run/, 'and the first grep still waits');
+	like($off, qr/Do not use\s+terminal rg\/grep as a way around the bounce/,
+		'and the prompt closes the shell-grep bypass');
+	unlike($off, qr/a grep is not refused/i, 'the old shell exemption is gone');
 	my $sandbox = help::coding_prompt('sandbox', 'write');
 	unlike($sandbox, qr/Sandbox is off: the shell/, 'the sandbox prompt keeps the locator rule');
 }

@@ -31,6 +31,12 @@ my $PRIVACY_MODULE = "$REPO/lib/JawnOS/Domain/PrivacyFilter.pm";
 my $MAX_READ = 60_000;
 my $MAX_GREP = 40_000;
 my $CLIENT_NAME :shared = '';
+# Per-server record of the names jawnos_where answered and the name greps
+# already bounced, so a bare-identifier grep is refused once until the locator
+# has answered it - the same rule the Coding agent's grep applies.
+my %WHERE_LOOKED :shared;
+my %GREP_BOUNCED :shared;
+my $LOOKUP_LOCK :shared;
 
 # Every read-side tool returns text through the privacy filter. One state for the
 # server process keeps numbered placeholders consistent across reads, and
@@ -398,7 +404,10 @@ sub tool_list {
 				. 'narrows the search to a file or folder; include is a filename glob such as *.pm; '
 				. 'max_matches caps output (default 50, max 200). Use jawnos_where first for a '
 				. 'name, route, help topic or file; use jawnos_grep only for a literal, string or comment '
-				. 'the indexes do not know.',
+				. 'the indexes do not know. A bare identifier pattern (an uppercase or underscore name) '
+				. 'is refused once until jawnos_where has answered it; send it again '
+				. 'after that if you need a literal. For a task described in plain words, call '
+				. 'jawnos_semantic first.',
 			inputSchema => {
 				type => 'object',
 				properties => {
@@ -418,7 +427,7 @@ sub tool_list {
 				. 'scripts/where.pl (filtered). Give name for a normal lookup (optional body, context, '
 				. 'terse), or outline for a file symbol outline. Prefer this tool over grepping or '
 				. 'shelling out to scripts/where.pl: it runs the locator, filters the output and records '
-				. 'the agent caller.',
+				. 'the agent caller. A bare-name grep is bounced until this has answered that name.',
 			inputSchema => {
 				type => 'object',
 				properties => {
@@ -436,7 +445,8 @@ sub tool_list {
 			description => 'Query the JawnOS code semantic index (filtered) for symbols matching a '
 				. 'plain-words task description. Returns ranked path:start-end kind name lines. Use '
 				. 'this first for a change described in plain words, before grepping or reading broadly; '
-				. 'it runs the code index and records the agent caller.',
+				. 'it is the first move for a plain-words task, not a last resort. It runs the code index '
+				. 'and records the agent caller.',
 			inputSchema => {
 				type => 'object',
 				properties => {
@@ -472,6 +482,18 @@ sub tool_list {
 sub is_str {
 	my ($v) = @_;
 	return defined($v) && !ref($v);
+}
+
+# A grep pattern that is really a code name: one bare identifier carrying an
+# uppercase letter or an underscore. Mirrors the Coding agent's
+# coding_name_pattern: a name is what jawnos_where answers, not a literal.
+sub grep_name_pattern {
+	my ($pattern) = @_;
+	$pattern = '' unless defined $pattern;
+	$pattern =~ s/^\s+|\s+$//g;
+	return '' unless $pattern =~ /^[A-Za-z_][A-Za-z0-9_]*$/;
+	return '' unless $pattern =~ /[A-Z_]/;
+	return $pattern;
 }
 
 sub is_bool {
@@ -626,6 +648,20 @@ sub call_grep_tool {
 	return _bad_arg('case_sensitive must be a boolean') unless defined $case;
 	my $re = eval { $case ? qr/$pattern/ : qr/$pattern/i };
 	return (tool_result('invalid pattern: ' . ($@ || 'bad regex'), 1), undef) unless $re;
+	my $name = grep_name_pattern($pattern);
+	if (length $name) {
+		my $bounce = 0;
+		lock($LOOKUP_LOCK);
+		if (!$WHERE_LOOKED{$name} && !$GREP_BOUNCED{$name}) {
+			$GREP_BOUNCED{$name} = 1;
+			$bounce = 1;
+		}
+		if ($bounce) {
+			return (tool_result('refused: "' . $name . '" is a name, not a literal. Call jawnos_where first: '
+				. '{"name":"' . $name . '","body":true} - it gives the declaration and its body in one step. '
+				. 'After that, send this grep again if you need where it is used, and it will run.', 1), undef);
+		}
+	}
 	my ($abs, $root, $rel);
 	if (defined $args->{path} && is_str($args->{path}) && length $args->{path}) {
 		($abs, $root, $rel) = resolve_read_path($args->{path});
@@ -682,7 +718,16 @@ sub call_grep_tool {
 			$bytes += length($row) + 1;
 		}
 	}
-	return (tool_result('(no matches)', 0), undef) unless @matches;
+	if (!@matches) {
+		my $hint = '(no matches)';
+		if (length $name) {
+			$hint .= ' ' . $name . ' is a name, not a literal: call jawnos_where with {"name":"' . $name . '"} for its declaration, or jawnos_semantic for the words it comes from.';
+		}
+		elsif ($pattern =~ /\s/) {
+			$hint .= " Those look like the person's words, not the code's: call jawnos_semantic with the same sentence - it ranks source symbols by meaning.";
+		}
+		return (tool_result($hint, 0), undef);
+	}
 	my $out = join("\n", @matches);
 	$out .= "\n... [more matches omitted: max_matches=$max or byte cap; narrow the pattern or path]" if $truncated;
 	return (tool_result($out, 0), undef);
@@ -710,6 +755,10 @@ sub call_where_tool {
 		$name = "$name";
 		return _bad_arg('name is too long') if length($name) > 200;
 		return _bad_arg('name must not start with -') if $name =~ /^-/;
+		{
+			lock($LOOKUP_LOCK);
+			$WHERE_LOOKED{$name} = 1;
+		}
 		push @cmd, $name;
 	}
 	push @cmd, '--body' if is_bool($args->{body}) && $args->{body} && (!$args->{body} || "$args->{body}" ne '0');
@@ -957,7 +1006,9 @@ sub handle_line {
 				serverInfo => { name => 'jawnos-write', version => '1.0.0' },
 				instructions => 'Use jawnos_where for a symbol, route, help topic or file and '
 					. 'jawnos_semantic for a change described in plain words before grepping or '
-					. 'shelling out. Use jawnos_grep only for literals and comments, jawnos_read for '
+					. 'shelling out; semantic is the first move for a plain-words task. A jawnos_grep '
+					. 'pattern that is a bare identifier is refused once until jawnos_where answers it - '
+					. 'grep only for a literal, string or comment. Use jawnos_read for '
 					. 'source ranges, jawnos_write/jawnos_patch for edits, and jawnos_run for tests and '
 					. 'commands. Do not invoke scripts/where.pl or scripts/code_index.pl through '
 					. 'jawnos_run; the dedicated tools run the same indexes, filter output and record '

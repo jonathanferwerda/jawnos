@@ -819,6 +819,8 @@ ok($tool_by_name{jawnos_semantic}, 'MCP tools/list has jawnos_semantic');
 ok($tool_by_name{jawnos_run}, 'MCP tools/list has jawnos_run');
 like($tool_by_name{jawnos_where}{description}, qr/Prefer this tool over grepping or shelling out/, 'jawnos_where says to prefer the tool');
 like($tool_by_name{jawnos_semantic}{description}, qr/Use this first for a change described in plain words/, 'jawnos_semantic says to use it first for plain words');
+like($tool_by_name{jawnos_grep}{description}, qr/bare identifier pattern.*refused once until jawnos_where/s,
+	'jawnos_grep says a bare identifier is bounced to the locator');
 like($tool_by_name{jawnos_run}{description}, qr/Do not shell out to scripts\/where\.pl or scripts\/code_index\.pl/, 'jawnos_run warns off raw script calls');
 is_deeply($tool_by_name{jawnos_run}{inputSchema}{required}, ['command'], 'jawnos_run schema requires command');
 is_deeply($tool_by_name{jawnos_read}{inputSchema}{required}, ['path'], 'jawnos_read schema requires path');
@@ -1000,6 +1002,35 @@ my $mattr;
 		arguments => { name => 'thing' } } });
 is($code, 0, 'MCP initialized where session exits 0') or diag("stderr: $err");
 like($mattr->[1]{result}{content}[0]{text} // '', qr/agent=mcp:zed/, 'MCP sets JAWNOS_AGENT for child tool processes');
+
+# --- a bare-name grep bounces to jawnos_where, then runs on resend ----------
+{
+	my $mg;
+	($code, $mg, $err) = run_mcp_steps($repo,
+		{ jsonrpc => '2.0', id => 40, method => 'initialize', params => { clientInfo => { name => 'zed' } } },
+		{ jsonrpc => '2.0', id => 41, method => 'tools/call', params => { name => 'jawnos_grep', arguments => { pattern => 'Thing' } } },
+		{ jsonrpc => '2.0', id => 42, method => 'tools/call', params => { name => 'jawnos_grep', arguments => { pattern => 'Thing' } } },
+	);
+	is($code, 0, 'MCP bare-name grep session exits 0') or diag("stderr: $err");
+	ok($mg->[1]{result}{isError}, 'a bare-name grep is refused once');
+	my $bounce = $mg->[1]{result}{content}[0]{text} // '';
+	like($bounce, qr/refused: "Thing" is a name, not a literal/, 'the bounce says it is a name');
+	like($bounce, qr/jawnos_where.*"name":"Thing"/s, 'and names the exact jawnos_where call');
+	ok(!$mg->[2]{result}{isError}, 'the resend executes');
+	like($mg->[2]{result}{content}[0]{text} // '', qr/Thing\.pm:2:.*sub thing/, 'and returns the grep matches');
+
+	($code, $mg, $err) = run_mcp_steps($repo,
+		{ jsonrpc => '2.0', id => 43, method => 'tools/call', params => { name => 'jawnos_where', arguments => { name => 'Thing' } } },
+		{ jsonrpc => '2.0', id => 44, method => 'tools/call', params => { name => 'jawnos_grep', arguments => { pattern => 'Thing' } } },
+		{ jsonrpc => '2.0', id => 45, method => 'tools/call', params => { name => 'jawnos_grep', arguments => { pattern => 'number 1 position' } } },
+	);
+	is($code, 0, 'MCP locate-then-grep session exits 0') or diag("stderr: $err");
+	ok(!$mg->[1]{result}{isError}, 'a name grep after jawnos_where runs immediately');
+	like($mg->[1]{result}{content}[0]{text} // '', qr/Thing\.pm:2:.*sub thing/, 'with its matches');
+	ok(!$mg->[2]{result}{isError}, 'a phrase grep is not bounced');
+	like($mg->[2]{result}{content}[0]{text} // '', qr/no matches.*jawnos_semantic/s,
+		'and a phrase miss points at jawnos_semantic');
+}
 
 ($code, $mread, $err) = run_mcp($repo, mcp_line({ jsonrpc => '2.0', id => 24, method => 'tools/call',
 	params => { name => 'jawnos_run', arguments => { command => q{printf "mail jane@example.com about vagina\n"} } } }));

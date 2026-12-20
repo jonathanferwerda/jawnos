@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-20
 
+- v0.1.6697 - Tighten locator use: bounce grep in every access mode, mirror in MCP
 - v0.1.6696 - Configure -> Plat: add OpenAI-compatible custom endpoints
 - v0.1.6695 - locator ledger: attribute agents and log semantic queries
 - v0.1.6694 - cache: carry tokens_cached in the day rollup; canonical MCP tools/list

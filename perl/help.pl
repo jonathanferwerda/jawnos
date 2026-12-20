@@ -9136,8 +9136,10 @@ TXT
   (scripts/agent_help.pl) before grepping. Use grep only for a literal, a string
   or a comment the indexes do not know: a name is never a grep, locate answers it
   with its body, and a large file is mapped with read "outline":true before you
-  read a range. A grep that finds nothing is a signal - a name means locate, a
-  phrase means semantic. Use git for history (diff, show, blame, log). Use
+  read a range. A bare-name grep bounces once until locate has answered that name,
+  and the run's first grep bounces until locate or semantic has run - in Sandbox,
+  Guard and Off alike. A grep that finds nothing is a signal - a name means locate,
+  a phrase means semantic. Use git for history (diff, show, blame, log). Use
   tests_for to find which tests observe a path, then test to run them. Keep run
   for a one-file "perl -c" or a script.
 - When you act on a where.pl hit, report it: `perl scripts/where.pl --report
@@ -9356,13 +9358,14 @@ TXT
 		. "  nothing is a signal, not a retry: a phrase means semantic, a name means locate.\n"
 		. "  The best match semantic returns is the answer - $sem_target that range; do not\n"
 		. "  start a grep hunt for its name.\n" if $sem_on;
-	# With a shell (access off), the locator is a shortcut, not a rule: the shell
-	# can grep, find and read directly, and refusing a grep there only slows the
-	# run down. This is the last word on the point.
+	# With a shell (access off/guard) one terminal call can still chain a whole
+	# survey, but the locator and semantic rules do not relax: the shell makes a
+	# survey cheap, not a name search right. This is the last word on the point.
 	if ($access eq 'off' || $access eq 'guard') {
-		$rules .= "- Sandbox is off: the shell on this machine is yours. A grep is not refused and the\n"
-			. "  locator is not required; rg/grep, find and read are ordinary tools here. locate and\n"
-			. "  semantic remain shortcuts when you want a declaration or a plain-words match, not a rule.\n"
+		$rules .= "- Sandbox is off: the shell on this machine is yours. locate and semantic are\n"
+			. "  still required first: a bare-name grep is refused until locate answers that name,\n"
+			. "  and the run's first grep is refused until locate or semantic has run. Do not use\n"
+			. "  terminal rg/grep as a way around the bounce.\n"
 			. "  A single terminal call can run a whole survey - chain independent reads with `;` or\n"
 			. "  `&&` (rg, sed, git log) - and that replaces several turns, so for a broad first look\n"
 			. "  prefer one shell command over a list of separate reads. The destructive check reads\n"

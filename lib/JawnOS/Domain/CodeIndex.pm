@@ -827,6 +827,11 @@ sub _code_index_proc_chain {
 my @CODE_INDEX_AGENT_PATTERNS = (
 	[ qr/agent_write_mcp\.pl/i, 'mcp' ],
 	[ qr/opencode(?:-pty)?/i, 'opencode' ],
+	# The editor's remote terminal tool (Zed over SSH) runs commands through a
+	# shell shaped `/bin/sh -i -c exec </dev/null ...` under sshd-session. The
+	# editor lives on the client, so no ancestor process names it; the shell
+	# command line does, even though TERM may be set.
+	[ qr{^(?:/bin/)?sh\s+-i\s+-c\s+exec\s+</dev/null\b}, 'zed' ],
 	[ qr/(?:^|[\/\s])(claude|codex|aider|gemini|cursor-agent|goose)(?:\b|[\/\s])/i, '' ],
 );
 

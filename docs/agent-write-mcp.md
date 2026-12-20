@@ -20,6 +20,12 @@ name, route, help topic or file, and `jawnos_semantic` first for a change descri
 words. They run the same `scripts/where.pl` and `scripts/code_index.pl` indexes, filter the
 output and record the agent caller in the lookup ledgers. Use `jawnos_grep` only for literals and
 comments, and do not call `scripts/where.pl` or `scripts/code_index.pl` through `jawnos_run`.
+A `jawnos_grep` pattern that is a bare identifier (an uppercase or underscore name, CamelCase
+or snake_case) is refused once, unexecuted, until `jawnos_where` has answered that name; a resend
+then runs, so a true literal costs one bounce and is never blocked for long. A zero-match grep
+names the next tool in its answer (the locator for a name, `jawnos_semantic` for a phrase). The
+server keeps the answered names per process, so the rule holds across calls without changing the
+cached `tools/list` schema.
 The server's `initialize` response carries the same instruction, and it sets
 `JAWNOS_AGENT=mcp:<client>` on every child process so `where_calls` and `code_index_calls` record
 the agent rather than a person. The server also returns `origin` (`agent`, `human`, `system`,
@@ -42,13 +48,14 @@ Tools:
 - `jawnos_grep` — arguments `pattern` (required, Perl regex), optional `path`,
   `include` (filename glob), `max_matches` (default 50, max 200),
   `case_sensitive`. Searches repo or worktree files and filters every matched
-  line.
+  line. A bare identifier pattern is refused once until `jawnos_where` answers
+  that name; a literal is never blocked beyond that one bounce.
 - `jawnos_where` — arguments `name` or `outline` (file path), optional `body`,
   `context`, `terse`. Runs `scripts/where.pl` and returns its filtered answer; prefer
   this over grepping or shelling out.
 - `jawnos_semantic` — arguments `query` (required), `limit` (1..20). Queries the
   code semantic index and returns filtered symbol lines; use it first for plain-words
-  changes.
+  changes, before grepping or reading broadly.
 - `jawnos_run` — arguments `command` (required), optional `cwd` (repo folder),
   `timeout` seconds (1..300, default 60). Runs one shell command on the
   conversation host and returns its combined, capped output through

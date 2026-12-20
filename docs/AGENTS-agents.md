@@ -64,7 +64,10 @@ working tree vs HEAD; the pre-push hook still runs the full suite.
   dropdown. The instruction beside
   each turn names it (`Turn 37 of 250`), and past half the budget it tells the agent to write and
   finish rather than survey; **Guard** and **Off** let one `terminal` call chain a whole survey
-  (`rg …; sed …; git log …`), which replaces several turns. The configured budget is capped at 300.
+  (`rg …; sed …; git log …`), which replaces several turns. The locator rules do not relax
+  there: a bare-name `grep` still bounces once until `locate` answers that name, and the run's
+  first `grep` waits for `locate` or `semantic` in every access mode; the prompt says not to
+  route around it with terminal `rg`. The configured budget is capped at 300.
   A write task also has a **survey budget**: after six turns that only read, the
   instruction says to stop surveying; after twelve, a read-only reply (including a shell survey) is refused. Only
   read-only turns advance it — checks (`run`/`test`, a build-shaped `terminal`) and refused turns leave it
@@ -85,10 +88,10 @@ working tree vs HEAD; the pre-push hook still runs the full suite.
   surface for every JawnOS topic: the stable prompt names the prose and map sources
   (`docs/*.md`, `docs/AGENTS-notes.md`, `docs/AGENTS-facts.md`, `perl/help/topics_*.pl`,
   `qa/coding_night/agent-index.md`, `database/schema.sql`) beside the code locators.
-  Investigates with read-only tools — path-scoped `grep`,
-  `git` diff/show/blame/log, `where.pl`/`agent_help.pl` (`locate`/`help`; `help`
-  also takes `schema`, `routes`, `list` and `index`), `semantic` when the code index
-  is enabled, and `tests_for`/`test` —
+  Investigates with read-only tools — path-scoped `grep` (a bare identifier is refused once
+  until `locate` answers it), `git` diff/show/blame/log, `where.pl`/`agent_help.pl`
+  (`locate`/`help`; `help` also takes `schema`, `routes`, `list` and `index`), `semantic`
+  when the code index is enabled, and `tests_for`/`test` —
   and, when the conversation's **Access** is Guard or Off, one `terminal` verb,
   `screen`, `webui`, and `sql`: one read-only SELECT/WITH against the live
   `./database/jawnos.db` (one statement, no writes/DDL/PRAGMA/ATTACH, capped at

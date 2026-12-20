@@ -128,9 +128,13 @@ subtest 'a name is bounced to locate, a literal is not' => sub {
 	is(&subs::coding_locate_bounce(
 		{ action => 'grep', pattern => 'number 1 position' }, { seen => 1 }, {}), '',
 		'a phrase is not bounced as a name once the first-grep bounce is used');
-	is(&subs::coding_locate_bounce(
-		{ action => 'grep', pattern => 'thejawnCompanionPinFirst' }, {}, {}, 'off'), '',
-		'with the shell (access off) a name grep is not bounced');
+	like(&subs::coding_locate_bounce(
+		{ action => 'grep', pattern => 'thejawnCompanionPinFirst' }, {}, {}, 'off'),
+		qr/"thejawnCompanionPinFirst" is a name/,
+		'with the shell (access off) a name grep still bounces once');
+	like(&subs::coding_locate_bounce({ action => 'grep', pattern => 'x' }, {}, {}, 'guard'),
+		qr/before grepping for where something lives/,
+		'a first grep in Guard still bounces to locate/semantic');
 };
 
 subtest 'a batch cannot grep a name or mix semantic with grep' => sub {
@@ -155,7 +159,8 @@ subtest 'a batch cannot grep a name or mix semantic with grep' => sub {
 
 	($list, $err) = &subs::coding_batch_validate(
 		{ actions => [ { action => 'grep', pattern => 'coding_read_range' } ] }, 0, {}, 'off');
-	ok($list && !$err, 'with the shell (access off) a name grep batches freely');
+	ok(!defined $list && $err =~ /greps the name coding_read_range/,
+		'with the shell (access off) a name grep is still refused');
 };
 
 # --- the outline -------------------------------------------------------------

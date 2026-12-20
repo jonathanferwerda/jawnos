@@ -1674,11 +1674,20 @@ sub proc_chain {
 	return @chain;
 }
 
-my @WHERE_AGENT_PATTERNS = (
-	[ qr/agent_write_mcp\.pl/i, 'mcp' ],
-	[ qr/opencode(?:-pty)?/i, 'opencode' ],
-	[ qr/(?:^|[\/\s])(claude|codex|aider|gemini|cursor-agent|goose)(?:\b|[\/\s])/i, '' ],
-);
+# A sub, not a file-scope array: the main lookup runs above this point, so a
+# `my` initialised here would still be empty when the ledger asks for it.
+sub where_agent_patterns {
+	return (
+		[ qr/agent_write_mcp\.pl/i, 'mcp' ],
+		[ qr/opencode(?:-pty)?/i, 'opencode' ],
+		# The editor's remote terminal tool (Zed over SSH) runs commands through a
+		# shell shaped `/bin/sh -i -c exec </dev/null ...` under sshd-session. The
+		# editor lives on the client, so no ancestor process names it; the shell
+		# command line does, even though TERM may be set.
+		[ qr{^(?:/bin/)?sh\s+-i\s+-c\s+exec\s+</dev/null\b}, 'zed' ],
+		[ qr/(?:^|[\/\s])(claude|codex|aider|gemini|cursor-agent|goose)(?:\b|[\/\s])/i, '' ],
+	);
+}
 
 # An explicit JAWNOS_AGENT (set by the MCP server, the Coding agent harness or
 # an outside agent) wins. Otherwise a known agent process in the ancestry is
@@ -1697,7 +1706,7 @@ sub where_call_origin {
 		return ('agent', substr($env_agent, 0, 80));
 	}
 	for my $cmd (@chain) {
-		for my $rule (@WHERE_AGENT_PATTERNS) {
+		for my $rule ( where_agent_patterns() ) {
 			my ($re, $label) = @$rule;
 			next unless $cmd =~ $re;
 			if (length $label) { return ('agent', $label); }

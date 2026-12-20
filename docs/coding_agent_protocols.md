@@ -111,9 +111,12 @@ sixteen, the rest translated **on demand**. Make text translatable in the same c
 - **Look it up before grepping.** `jawnos_where` (`perl scripts/where.pl <name>`; Coding agent
   `locate`) for a symbol, route, help topic or file; `perl scripts/agent_help.pl <app>` (`help`) for
   an app's facts; `jawnos_semantic` (`perl scripts/code_index.pl --query "<words>"`; Coding agent
-  `semantic`, the semantic `granite-embedding:278m` index) when you cannot name the symbol. Prefer
-  the MCP/harness tools over shelling out; an agent running a script directly sets `JAWNOS_AGENT` so
-  the lookup ledger records agent rather than human. `grep` is only for free text, literals and comments.
+  `semantic`, the semantic `granite-embedding:278m` index) when you cannot name the symbol or the
+  task is described in plain words. **Never grep a bare identifier** — a name grep is refused once
+  until locate answers it (in Sandbox, Guard and Off alike), and the first grep of a Coding run
+  waits for locate or semantic; do not route around it with terminal `rg`. Prefer the MCP/harness
+  tools over shelling out; an agent running a script directly sets `JAWNOS_AGENT` so the lookup
+  ledger records agent rather than human. `grep` is only for free text, literals and comments.
 - **Fixtures only:** `email_test`, `email_tester`, `testing`, `testings`, `testingser`, plus the
   sanctioned phone/email in `docs/AGENTS-notes.md`. Other numbers/addresses are prohibited; only the
   sanctioned email receives mail.

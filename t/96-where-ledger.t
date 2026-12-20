@@ -234,4 +234,44 @@ sub where {
 	is($agent->{'mode'}, 'name', 'while keeping the lookup context');
 }
 
+# --- the editor's remote shell wrapper is credited to the agent -------------
+# Zed over SSH runs commands through `/bin/sh -i -c exec </dev/null ...` under
+# sshd-session; the editor process is on the client, so the shell's own command
+# line is what identifies it.
+{
+	my $dir = tempdir(CLEANUP => 1);
+	my $db  = "$dir/where.db";
+	require DBI;
+	require JSON::PP;
+	my $dbh = DBI->connect("dbi:SQLite:dbname=$db", '', '', { RaiseError => 1, PrintError => 0 });
+	$dbh->do('create table where_calls (uuid text, machine text, minute text, name text, hit int, hits int, context text, ost text, server_time text)');
+	$dbh->disconnect;
+
+	local $ENV{'JAWNOS_WHERE_LOG_OFF'};
+	delete $ENV{'JAWNOS_WHERE_LOG_OFF'};
+	local $ENV{'JAWNOS_WHERE_DB'} = $db;
+	local $ENV{'JAWNOS_AGENT'};
+	delete $ENV{'JAWNOS_AGENT'};
+	local $ENV{'JAWNOS_ORIGIN'};
+	delete $ENV{'JAWNOS_ORIGIN'};
+	local $ENV{'TERM_PROGRAM'};
+	delete $ENV{'TERM_PROGRAM'};
+	local $ENV{'TERM'} = 'zed';
+
+	my $pid = open3(my $in, my $out, my $err, '/bin/sh', '-i', '-c',
+		'exec </dev/null; ' . $^X . ' ' . $script . ' jawnosAgentsPanel');
+	close $in;
+	local $/;
+	<$out>;
+	<$err>;
+	waitpid($pid, 0);
+
+	my $check = DBI->connect("dbi:SQLite:dbname=$db", '', '', { RaiseError => 1, PrintError => 0 });
+	my ($ctx) = $check->selectrow_array('select context from where_calls');
+	$check->disconnect;
+	my $c = JSON::PP->new->decode($ctx // '{}');
+	is($c->{'origin'}, 'agent', 'the remote terminal wrapper is recorded as an agent');
+	is($c->{'agent'}, 'zed', 'and named zed');
+}
+
 done_testing();

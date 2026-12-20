@@ -487,4 +487,24 @@ like(read_file("$root/scripts/code_index.pl"), qr/'build'/, 'the CLI can build t
 	is($rows->[0]{model}, 'stub', 'and the index model');
 }
 
+# --- the editor's remote shell wrapper is credited to the agent -------------
+# Zed over SSH runs commands through `/bin/sh -i -c exec </dev/null ...` under
+# sshd-session; the editor is on the client, so the shell command line names it.
+{
+	local $ENV{'JAWNOS_AGENT'};
+	delete $ENV{'JAWNOS_AGENT'};
+	local $ENV{'JAWNOS_ORIGIN'};
+	delete $ENV{'JAWNOS_ORIGIN'};
+	local $ENV{'TERM_PROGRAM'};
+	delete $ENV{'TERM_PROGRAM'};
+	local $ENV{'TERM'} = 'zed';
+	my $code = 'require "JawnOS/Domain/CodeIndex.pm"; my ($o, $a) = subs::_code_index_caller({}); print "$o/$a";';
+	my $cmd = 'exec </dev/null; ' . $^X . ' -I' . $root . '/lib -e ' . "'$code'" . ' 2>/dev/null';
+	open(my $fh, '-|', '/bin/sh', '-i', '-c', $cmd) or die "cannot spawn shell: $!";
+	local $/;
+	my $out = <$fh> // '';
+	close $fh;
+	is($out, 'agent/zed', 'the remote terminal wrapper is credited as agent zed');
+}
+
 done_testing();
