@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-20
 
+- v0.1.6706 - downloads: the app release names 0.118.540 (jawnos-app-1538-0.118.540.apk)
 - v0.1.6705 - zed: exclude generated trees and enable skill/focus/help/tests tools
 - v0.1.6704 - privacy: sealed per-thread placeholder vault for MCP and Coding handoffs
 - v0.1.6703 - agent-write-mcp: log every MCP tool call in mcp_calls
