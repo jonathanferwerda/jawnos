@@ -84,13 +84,13 @@ our @coding_tools_generated = (
 	},
 	{
 		name => 'write',
-		desc => 'write a whole file inside the repo, replacing it; give the complete new contents, not a diff',
+		desc => 'write a whole file inside the repo, replacing it; give the complete new contents, not a diff. Optional "test":true runs the tests that observe the file after writing and reports pass/fail; optional "expect_sha256":"<hex>" refuses a stale overwrite unless the existing file matches, and then prints the new sha256. Generated targets and secret literals are refused; the answer names the observing tests and follow-ups',
 		example => '{"action":"write","path":"help.pl","content":"...the whole file..."}',
 		surfaces => [qw(coding watch)],
 	},
 	{
 		name => 'patch',
-		desc => 'replace one exact block of text in a file inside the repo; "old" must appear once (include more context if it is ambiguous, or set "all":true for every match). Several hunks ride in one patch as "patches":[{"old":"...","new":"..."}] (each may name its own "path"): they are matched against the evolving text, verified once per file and restored whole on any failure. The answer names each line changed, shows the changed lines as they now stand with their neighbours, and lists the tests that observe the file; the file is checked after the edit',
+		desc => 'replace one exact block of text in a file inside the repo; "old" must appear once (include more context if it is ambiguous, or set "all":true for every match). Several hunks ride in one patch as "patches":[{"old":"...","new":"..."}] (each may name its own "path"): they are matched against the evolving text, verified once per file and restored whole on any failure. The answer names each line changed, shows the changed lines as they now stand with their neighbours, and lists the tests that observe the file; the file is checked after the edit. Optional "test":true runs the tests that observe the changed files; optional "expect_sha256":"<hex>" (top-level for one file, or on each hunk in a multi-file patch) refuses a stale edit and prints the new sha256 when guarded; preflight hints name label/fixture/jawncode follow-ups',
 		example => '{"action":"patch","path":"help.pl","patches":[{"old":"the exact text","new":"its replacement"},{"old":"a second block","new":"its replacement"}]}',
 		surfaces => [qw(coding)],
 	},

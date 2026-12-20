@@ -3647,6 +3647,188 @@ sub coding_execute($c, $action, $touched, $opt = undef) {
 		return '' if $ignored;
 		return 'refused: ' . (length $rel ? "$rel is" : 'this is') . ' in the primary checkout, which is read-only for agents at every access level - writes belong in a worktree. Make one from the repo root (git worktree add .worktrees/<task> -b agent/<task> ' . $base_ref . '), run the thread there (its Folder), and write there instead. (.shots/ and gitignored files are exempt.)';
 	};
+	# Preflight checks for write and patch: generated targets are refused with
+	# the command that owns them, a high-confidence secret literal in added
+	# text is refused without echoing it, and post-write hints name missing
+	# language labels, non-fixture contacts and the jawncode emit command.
+	my $write_target_block = sub {
+		my ($rel) = @_;
+		$rel = '' unless defined $rel;
+		if ($rel =~ m{^perl/gb/(?:app_actions|guide_tools|coding_tools|capability_policy)_generated\.pl$}) {
+			return "refused: generated jawncode registry: edit the .jawncode source and run perl scripts/jawncode_emit_registry.pl --out t/fixtures/jawncode-app-actions.json --module-out --tools-module-out --coding-module-out --policy-out --policy-module-out and --guard ($rel)";
+		}
+		return 'refused: VERSION is bumped by scripts/version_bump.pl (or the lander), not edited by hand' if $rel eq 'VERSION';
+		return 'refused: the lander writes docs/CHANGELOG.md' if $rel eq 'docs/CHANGELOG.md';
+		return "refused: generated build directory: do not write generated build output ($rel)" if $rel =~ m{^(?:\.pio|build)/};
+		return '';
+	};
+	my $added_lines = sub {
+		my ($old_text, $new_text, $is_new) = @_;
+		my $nt = defined $new_text ? $new_text : '';
+		my @new = split /\n/, $nt, -1;
+		my @added;
+		if ($is_new || !defined $old_text) {
+			for my $i (0 .. $#new) { push @added, [ $i + 1, $new[$i] ]; }
+			return \@added;
+		}
+		my %old_count;
+		$old_count{$_}++ for split /\n/, $old_text, -1;
+		for my $i (0 .. $#new) {
+			my $line = $new[$i];
+			if ($old_count{$line}) { $old_count{$line}--; }
+			else { push @added, [ $i + 1, $line ]; }
+		}
+		return \@added;
+	};
+	my @secret_patterns = (
+		[ qr/-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----/, 'private key header' ],
+		[ qr/(?<![A-Z0-9])AKIA[0-9A-Z]{16}(?![A-Z0-9])/, 'AWS access key' ],
+		[ qr/(?<![A-Za-z0-9])LTAI[0-9A-Za-z]{12,}/, 'Alibaba access key' ],
+		[ qr/(?<![A-Za-z0-9_])ghp_[A-Za-z0-9]{36}(?![A-Za-z0-9])/, 'GitHub token' ],
+		[ qr/(?<![A-Za-z0-9_])github_pat_[A-Za-z0-9_]{20,}/, 'GitHub fine-grained token' ],
+		[ qr/(?<![A-Za-z0-9_-])sk-[A-Za-z0-9_-]{20,}/, 'OpenAI-style API key' ],
+	);
+	my $secret_problem = sub {
+		my ($old_text, $new_text, $is_new) = @_;
+		for my $al (@{ $added_lines->($old_text, $new_text, $is_new) }) {
+			my ($no, $text) = @$al;
+			for my $pat (@secret_patterns) {
+				return ($pat->[1], $no) if $text =~ $pat->[0];
+			}
+		}
+		return ();
+	};
+	my $write_hints = sub {
+		my ($rel, $is_new, $old_text, $new_text, $repo) = @_;
+		my @hints;
+		my %seen;
+		my $add = sub { my ($h) = @_; push @hints, $h unless $seen{$h}++; };
+		my $added = $added_lines->($old_text, $new_text, $is_new);
+		{
+			my $extract_keys = sub {
+				my ($t) = @_;
+				my %k;
+				while (($t // '') =~ /subs::lang\(\s*(['"])([A-Za-z0-9_.-]+)\1\s*\)/g) { $k{$2} = 1; }
+				return %k;
+			};
+			my %old_keys = $extract_keys->($old_text);
+			my %new_keys = $extract_keys->($new_text);
+			my @added_keys = sort grep { !$old_keys{$_} } keys %new_keys;
+			if (@added_keys && defined $repo && length $repo && -d "$repo/perl/language") {
+				my @catalogs = sort glob("$repo/perl/language/*.pl");
+				if (@catalogs) {
+					my %cat_text;
+					for my $cat (@catalogs) {
+						(my $code = $cat) =~ s{.*/}{};
+						$code =~ s{\.pl$}{};
+						$cat_text{$code} = eval { read_file($cat) } // '';
+					}
+					for my $key (@added_keys) {
+						my $q = quotemeta($key);
+						my @missing = sort grep { $cat_text{$_} !~ /(?:'$q'|"$q")\s*=>/ } keys %cat_text;
+						next unless @missing;
+						my @shown = splice(@missing, 0, 8);
+						my $more = @missing ? ', ...' : '';
+						$add->("new core label '$key' missing from language catalogs: " . join(', ', @shown) . "$more (add the key in all sixteen, docs/AGENTS-translation.md)");
+					}
+				}
+			}
+		}
+		{
+			my (@email_lines, @phone_lines);
+			my (%seen_email, %seen_phone);
+			for my $al (@$added) {
+				my ($no, $line) = @$al;
+				while ($line =~ /([A-Za-z0-9._%+-]+)@([A-Za-z0-9.-]+\.[A-Za-z]{2,})/g) {
+					my ($local, $domain) = (lc $1, lc $2);
+					my $ok = 0;
+					$ok = 1 if "$local\@$domain" eq 'jonathan.ferwerda@outlook.com';
+					$ok = 1 if $local =~ /email_test|email_tester|testing|testings|testingser/;
+					$ok = 1 if $domain =~ /\A(?:example\.com|example\.test|example\.invalid|example\.org|example\.net|jawnos\.local)\z/
+						|| $domain =~ /\Ajawnos\./;
+					push @email_lines, $no unless $ok || $seen_email{$no}++;
+				}
+				while ($line =~ /\b(?:\+?1[-.\s]?)?(?:\(\d{3}\)|\d{3})[-.\s]\d{3}[-.\s]\d{4}\b/g) {
+					my $digits = $&;
+					$digits =~ s/\D//g;
+					$digits =~ s/^1(?=\d{10}\z)//;
+					my $ok = $digits eq '5199188319' || $digits =~ /\A555/
+						|| $digits eq '2505001000' || $digits eq '1114433128';
+					push @phone_lines, $no unless $ok || $seen_phone{$no}++;
+				}
+			}
+			my $line_label = sub {
+				my (@n) = @_;
+				return @n == 1 ? "line $n[0]" : 'lines ' . join(', ', @n);
+			};
+			$add->('non-fixture email address added at ' . $line_label->(@email_lines) . ' (AGENTS.md fixtures rule)') if @email_lines;
+			$add->('non-fixture phone number added at ' . $line_label->(@phone_lines) . ' (AGENTS.md fixtures rule)') if @phone_lines;
+		}
+		if ($rel =~ m{^perl/gb/(?:app_actions|guide_tools|coding_tools|capability_policy)(?:_generated)?\.(?:jawncode|pl)$}) {
+			$add->('capability change: run perl scripts/jawncode_emit_registry.pl --out t/fixtures/jawncode-app-actions.json --module-out --tools-module-out --coding-module-out --policy-out --policy-module-out and --guard; update t/628, t/631, t/639 (docs/jawncode.md)');
+		}
+		return @hints;
+	};
+	my $file_sha256 = sub {
+		my ($abs) = @_;
+		return '' unless defined $abs && length $abs;
+		open(my $fh, '<:raw', $abs) or return '';
+		local $/;
+		my $bytes = <$fh>;
+		close $fh;
+		return sha256_hex(defined $bytes ? $bytes : '');
+	};
+	my $content_sha256 = sub {
+		my ($text) = @_;
+		my $bytes = defined $text ? "$text" : '';
+		utf8::encode($bytes) if utf8::is_utf8($bytes);
+		return sha256_hex($bytes);
+	};
+	my $observed_tests = sub {
+		my ($repo, $rel) = @_;
+		my (%seen, @tests);
+		return @tests unless defined $rel && length $rel && -f "$repo/scripts/tests_for.pl";
+		my ($tout) = $coding_tool_run->(
+			[ $^X, "$repo/scripts/tests_for.pl", $rel ], 30, $repo);
+		foreach my $word (split /\s+/, ($tout // '')) {
+			next unless $word =~ m{^(t/[\w./-]+\.t)$};
+			next if $seen{$1}++;
+			push @tests, $1;
+			last if @tests >= 5;
+		}
+		return @tests;
+	};
+	my $scoped_tests_run = sub {
+		my ($repo, $rels) = @_;
+		my (@tests, %seen);
+		for my $rel (@$rels) {
+			for my $t ($observed_tests->($repo, $rel)) {
+				push @tests, $t unless $seen{$t}++;
+			}
+		}
+		unless (-f "$repo/scripts/tests_for.pl") { return 'test: skipped (tests_for.pl not present)'; }
+		unless (-f "$repo/scripts/run_tests.pl") { return 'test: skipped (run_tests.pl not present)'; }
+		unless (@tests) { return 'test: none claimed (skipped)'; }
+		my ($out, $ok, $timed_out) = $coding_tool_run->(
+			[ $^X, "$repo/scripts/run_tests.pl", '--jobs', '2', @tests ], 300, $repo);
+		return 'test: FAIL (timeout)' if $timed_out;
+		return 'test: PASS (' . scalar(@tests) . ' file(s))' if $ok;
+		my @lines = split /\n/, ($out // '');
+		my @fail = grep { /not ok|FAIL|Failed test|Result:\s*FAIL|Dubious|Looks like/i } @lines;
+		@fail = @lines unless @fail;
+		my @kept;
+		my ($bytes, $n) = (0, 0);
+		for my $l (@fail) {
+			last if $n >= 40;
+			$l = substr($l, 0, 500);
+			my $len = length($l) + 1;
+			last if $bytes + $len > 2000 && $n > 0;
+			push @kept, $l;
+			$bytes += $len;
+			$n++;
+		}
+		return "test: FAIL\n" . join("\n", map { "  $_" } @kept);
+	};
 	if ($a eq 'list') {
 		my $abs = coding_path($action->{'path'});
 		return 'refused: that path is outside the repo or not allowed' unless $abs;
@@ -4326,12 +4508,14 @@ sub coding_execute($c, $action, $touched, $opt = undef) {
 			foreach my $h (@{ $action->{'patches'} }) {
 				return 'refused: every patch hunk must be an object with "old" and "new"'
 					unless ref $h eq 'HASH';
-				push @hunks, {
+				my %row = (
 					path => $h->{'path'} // $action->{'path'},
 					old  => $h->{'old'},
 					new  => $h->{'new'},
 					all  => $h->{'all'},
-				};
+				);
+				$row{'expect_sha256'} = $h->{'expect_sha256'} if exists $h->{'expect_sha256'};
+				push @hunks, \%row;
 			}
 		}
 		else {
@@ -4346,6 +4530,8 @@ sub coding_execute($c, $action, $touched, $opt = undef) {
 				unless defined $h->{'path'} && length $h->{'path'};
 			my $blocked = $primary_write_block->(coding_rel($h->{'path'}));
 			return $blocked if length $blocked;
+			my $target_block = $write_target_block->(coding_rel($h->{'path'}));
+			return $target_block if length $target_block;
 		}
 		# Group by file, in the order given, reading each file once and
 		# applying its hunks to the text in memory.
@@ -4385,6 +4571,43 @@ sub coding_execute($c, $action, $touched, $opt = undef) {
 		}
 		return 'refused: every hunk in this patch already stands as written (old and new identical); nothing was written.'
 			unless $applied;
+		# Preflight: refuse a secret literal in any changed text before a byte
+		# is written, and check any expected sha256 against the file on disk.
+		foreach my $rel (@files) {
+			my ($skind, $sline) = $secret_problem->($orig{$rel}, $cur{$rel}, 0);
+			return "refused: content looks like a secret literal ($skind) at line $sline; nothing was written."
+				if defined $skind;
+		}
+		my %expect_of;
+		my $bad_hash = sub {
+			my ($want) = @_;
+			return defined $want && !ref $want && $want =~ /^[0-9a-fA-F]{64}$/ ? 0 : 1;
+		};
+		foreach my $h (@hunks) {
+			next unless exists $h->{'expect_sha256'};
+			return 'refused: expect_sha256 must be a 64-character hex sha256' if $bad_hash->($h->{'expect_sha256'});
+			my $rel = $h->{'rel'} // coding_rel($h->{'path'});
+			my $want = lc "$h->{'expect_sha256'}";
+			return "refused: conflicting expect_sha256 values for $rel"
+				if exists $expect_of{$rel} && $expect_of{$rel} ne $want;
+			$expect_of{$rel} = $want;
+		}
+		if (exists $action->{'expect_sha256'}) {
+			return 'refused: expect_sha256 must be a 64-character hex sha256' if $bad_hash->($action->{'expect_sha256'});
+			return 'refused: expect_sha256 on a patch needs one file; put expect_sha256 on each hunk'
+				if @files != 1;
+			my $rel = $files[0];
+			my $want = lc "$action->{'expect_sha256'}";
+			return "refused: conflicting expect_sha256 values for $rel"
+				if exists $expect_of{$rel} && $expect_of{$rel} ne $want;
+			$expect_of{$rel} = $want;
+		}
+		foreach my $rel (sort keys %expect_of) {
+			my $cur_hash = lc $file_sha256->($abs_of{$rel});
+			my $want = $expect_of{$rel};
+			return "refused: stale write: $rel current sha256 $cur_hash != expected $want"
+				unless length $cur_hash && $cur_hash eq $want;
+		}
 		my @written;
 		foreach my $rel (@files) {
 			my $write_error = &subs::coding_write_file($abs_of{$rel}, $cur{$rel});
@@ -4449,6 +4672,28 @@ sub coding_execute($c, $action, $touched, $opt = undef) {
 			}
 			$out .= "tests that observe $rel: " . join(', ', @tests) . "\n" if @tests;
 		}
+		my %seen_hint;
+		foreach my $rel (@files) {
+			for my $hint ($write_hints->($rel, 0, $orig{$rel}, $cur{$rel}, $repo)) {
+				next if $seen_hint{$hint}++;
+				$out .= "hint: $hint\n";
+			}
+		}
+		if (%expect_of) {
+			if (@files == 1) {
+				$out .= 'sha256: ' . $content_sha256->($cur{ $files[0] }) . "\n";
+			}
+			else {
+				for my $rel (@files) {
+					next unless exists $expect_of{$rel};
+					$out .= 'sha256 ' . $rel . ': ' . $content_sha256->($cur{$rel}) . "\n";
+				}
+			}
+		}
+		if ($action->{'test'}) {
+			my $test_out = $scoped_tests_run->($repo, \@files);
+			$out .= "$test_out\n" if length $test_out;
+		}
 		return $coding_tool_cap->($out);
 	}
 	if ($a eq 'write') {
@@ -4457,11 +4702,25 @@ sub coding_execute($c, $action, $touched, $opt = undef) {
 		my $rel = coding_rel($action->{'path'});
 		my $blocked = $primary_write_block->($rel);
 		return $blocked if length $blocked;
+		my $target_block = $write_target_block->($rel);
+		return $target_block if length $target_block;
 		my $content = $action->{'content'};
 		$content = '' unless defined $content;
 		my $existed = -f $abs ? 1 : 0;
 		my $previous = $existed ? &subs::coding_text_chars(eval { read_file($abs) } // '') : undef;
 		$previous =~ s/\x00//g if defined $previous;
+		if (exists $action->{'expect_sha256'}) {
+			my $want = $action->{'expect_sha256'};
+			return 'refused: expect_sha256 must be a 64-character hex sha256'
+				unless defined $want && !ref $want && $want =~ /^[0-9a-fA-F]{64}$/;
+			return "refused: expect_sha256 needs an existing file: $rel" unless $existed;
+			my $cur_hash = lc $file_sha256->($abs);
+			return "refused: stale write: $rel current sha256 $cur_hash != expected " . lc $want
+				unless length $cur_hash && $cur_hash eq lc $want;
+		}
+		my ($skind, $sline) = $secret_problem->($previous, $content, !$existed);
+		return "refused: content looks like a secret literal ($skind) at line $sline; not written."
+			if defined $skind;
 		require File::Basename;
 		my $dir = File::Basename::dirname($abs);
 		if (!-d $dir) { require File::Path; File::Path::make_path($dir); }
@@ -4483,7 +4742,21 @@ sub coding_execute($c, $action, $touched, $opt = undef) {
 			return 'refused: writing ' . $rel . ' breaks it: ' . $problem
 				. ($existed ? '; the file was restored to its previous content.' : '; the file was removed.');
 		}
-		return 'wrote ' . length($content) . ' bytes to ' . ($action->{'path'} // '');
+		my $out = 'wrote ' . length($content) . ' bytes to ' . ($action->{'path'} // '');
+		my $repo = coding_repo();
+		my @tests = $observed_tests->($repo, $rel);
+		$out .= "\ntests that observe $rel: " . join(', ', @tests) if @tests;
+		my %seen_hint;
+		for my $hint ($write_hints->($rel, !$existed, $previous, $content, $repo)) {
+			next if $seen_hint{$hint}++;
+			$out .= "\nhint: $hint";
+		}
+		$out .= "\nsha256: " . $content_sha256->($content) if exists $action->{'expect_sha256'};
+		if ($action->{'test'}) {
+			my $test_out = $scoped_tests_run->($repo, [$rel]);
+			$out .= "\n$test_out" if length $test_out;
+		}
+		return $out;
 	}
 	if ($a eq 'run') {
 		my $cmd = $action->{'command'} // '';

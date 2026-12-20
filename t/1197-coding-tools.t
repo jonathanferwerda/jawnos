@@ -14,6 +14,7 @@ use lib "$FindBin::Bin/../lib";
 use File::Path qw(make_path);
 use File::Slurp qw(read_file write_file);
 use File::Temp qw(tempdir);
+use Digest::SHA qw(sha256_hex);
 use Mojo::JSON qw(decode_json);
 use Test::More;
 
@@ -599,6 +600,168 @@ subtest 'a multi-hunk patch applies together, shows its hunks and lists tests' =
 	like($allskip, qr/^refused: every hunk/, 'a patch of only identical hunks is refused whole');
 	is(read_file("$repo/lib/Thing.pm"), "package Thing;\nour \$v = 5;\nour \$w = 7;\n1;\n",
 		'and the file is unchanged');
+};
+
+# --- write and patch preflight checks ----------------------------------------
+subtest 'write and patch preflight checks' => sub {
+	my $tmp = tempdir(CLEANUP => 1);
+	my $repo = "$tmp/repo";
+	make_path("$repo/lib", "$repo/perl/language", "$repo/perl/gb", "$repo/docs");
+
+	no warnings 'redefine';
+	local *subs::coding_repo = sub { $repo };
+	local *Manager::coding_repo = sub { $repo };
+	local *subs::coding_verify_text = sub { '' };
+
+	write_file("$repo/perl/language/en.pl", "\$catalog{'en'} = { 'new_label' => 'New' };\n");
+	write_file("$repo/perl/language/fr.pl", "\$catalog{'fr'} = { 'existing' => 'Existant' };\n");
+
+	for my $rel ('perl/gb/app_actions_generated.pl', 'VERSION', 'docs/CHANGELOG.md', '.pio/x') {
+		my $got = act({ action => 'write', path => $rel, content => "x\n" });
+		like($got, qr/^refused:/, "write refuses $rel");
+		ok(!-e "$repo/$rel", "$rel was not created");
+	}
+
+	my $secret = act({ action => 'write', path => 'lib/Secret.pm',
+		content => "package Secret;\nmy \$k = '" . 'AKIA' . 'ABCDEFGHIJKLMNOP' . "';\n1;\n" });
+	like($secret, qr/^refused: content looks like a secret literal \(AWS access key\) at line 2/s,
+		'a secret literal write is refused with its line');
+	unlike($secret, qr/AKIA/, 'the secret value is not echoed');
+	ok(!-e "$repo/lib/Secret.pm", 'the secret file was not written');
+
+	my $lab = act({ action => 'write', path => 'lib/Lab.pm',
+		content => "package Lab;\nmy \$x = subs::lang('new_label');\n1;\n" });
+	like($lab, qr/^wrote /, 'a file with a new label is written');
+	like($lab, qr/^hint: new core label 'new_label' missing from language catalogs: fr/m,
+		'the missing label names the short catalog');
+
+	write_file("$repo/perl/language/fr.pl", "\$catalog{'fr'} = { 'new_label' => 'Nouveau' };\n");
+	my $lab2 = act({ action => 'write', path => 'lib/Lab2.pm',
+		content => "package Lab2;\nmy \$x = subs::lang('new_label');\n1;\n" });
+	unlike($lab2, qr/new core label/, 'no label hint when every catalog has the key');
+
+	my $good = act({ action => 'write', path => 'lib/Contact.txt',
+		content => "testing\@example.com 5199188319\n" });
+	unlike($good, qr/non-fixture/, 'fixture contacts add no hint');
+	my $bad = act({ action => 'write', path => 'lib/Contact2.txt',
+		content => "person\@realcompany.com 250-555-1212\n" });
+	like($bad, qr/hint: non-fixture email address added at line 1/, 'a non-fixture email is hinted');
+	like($bad, qr/hint: non-fixture phone number added at line 1/, 'a non-fixture phone is hinted');
+
+	my $jc = act({ action => 'write', path => 'perl/gb/app_actions.jawncode', content => "; test\n" });
+	like($jc, qr/^hint: capability change:.*jawncode_emit_registry\.pl/m, 'jawncode hint names the emit command');
+
+	write_file("$repo/lib/Patch.pm", "package Patch;\n1;\n");
+	my $psec = act({ action => 'patch', path => 'lib/Patch.pm', old => '1;',
+		new => '1; # ' . 'AKIA' . 'ABCDEFGHIJKLMNOP' });
+	like($psec, qr/^refused: content looks like a secret literal/s, 'patch refuses a secret literal');
+	is(read_file("$repo/lib/Patch.pm"), "package Patch;\n1;\n", 'the patch secret leaves the file unchanged');
+};
+
+# --- write and patch scoped --test behavior ----------------------------------
+subtest 'write and patch run scoped tests with test:true' => sub {
+	my $tmp = tempdir(CLEANUP => 1);
+	my $repo = "$tmp/repo";
+	make_path("$repo/lib", "$repo/scripts");
+
+	no warnings 'redefine';
+	local *subs::coding_repo = sub { $repo };
+	local *Manager::coding_repo = sub { $repo };
+	local *subs::coding_verify_text = sub { '' };
+
+	write_file("$repo/scripts/tests_for.pl", "print \"t/fake-write.t\\n\";\n");
+	write_file("$repo/scripts/run_tests.pl", <<'PL');
+#!/usr/bin/perl
+if ($ENV{FAKE_RT_LOG}) {
+	open(my $fh, '>>', $ENV{FAKE_RT_LOG}) or die $!;
+	print $fh join(' ', @ARGV), "\n";
+	close $fh;
+}
+if (($ENV{FAKE_RT_MODE} // 'pass') eq 'fail') {
+	print "1..1\nnot ok 1 - fake failure\n";
+	exit 1;
+}
+print "1..1\nok 1 - fake pass\n";
+exit 0;
+PL
+	my $log = "$tmp/rt.log";
+	local $ENV{FAKE_RT_LOG} = $log;
+	local $ENV{FAKE_RT_MODE} = 'pass';
+
+	my $w = act({ action => 'write', path => 'lib/Tested.pm',
+		content => "package Tested;\n1;\n", test => 1 });
+	like($w, qr/^wrote /, 'write with test succeeds');
+	like($w, qr/^tests that observe lib\/Tested\.pm: t\/fake-write\.t/m, 'write names the observing tests');
+	like($w, qr/^test: PASS \(1 file\(s\)\)/m, 'write reports the scoped test pass');
+	like(read_file($log), qr/--jobs 2 t\/fake-write\.t/, 'run_tests got --jobs 2 and the test');
+
+	write_file("$repo/lib/Tested2.pm", "package Tested2;\n1;\n");
+	local $ENV{FAKE_RT_MODE} = 'fail';
+	my $p = act({ action => 'patch', path => 'lib/Tested2.pm', old => '1;', new => '1; # x', test => 1 });
+	like($p, qr/^patched /, 'patch with test succeeds');
+	like($p, qr/^test: FAIL/m, 'patch reports the scoped test failure');
+	like($p, qr/not ok 1 - fake failure/, 'patch includes the failing line');
+	is(read_file("$repo/lib/Tested2.pm"), "package Tested2;\n1; # x\n",
+		'a test failure does not roll back the patch');
+
+	write_file("$repo/scripts/tests_for.pl", "exit 0;\n");
+	my $none = act({ action => 'write', path => 'lib/NoTest.pm',
+		content => "package NoTest;\n1;\n", test => 1 });
+	like($none, qr/^test: none claimed \(skipped\)/m, 'no claimed tests are skipped');
+};
+
+# --- write and patch stale-hash guard ----------------------------------------
+subtest 'write and patch honour expect_sha256' => sub {
+	my $tmp = tempdir(CLEANUP => 1);
+	my $repo = "$tmp/repo";
+	make_path("$repo/lib");
+
+	no warnings 'redefine';
+	local *subs::coding_repo = sub { $repo };
+	local *Manager::coding_repo = sub { $repo };
+	local *subs::coding_verify_text = sub { '' };
+
+	my $original = "package Hash;\n1;\n";
+	write_file("$repo/lib/Hash.pm", $original);
+	my $before = sha256_hex($original);
+
+	my $stale = act({ action => 'write', path => 'lib/Hash.pm',
+		content => "package Hash;\n2;\n", expect_sha256 => ('0' x 64) });
+	like($stale, qr/^refused: stale write: lib\/Hash\.pm current sha256 [0-9a-f]{64} != expected 0{64}/,
+		'a stale write is refused');
+	is(read_file("$repo/lib/Hash.pm"), $original, 'the stale write leaves the file unchanged');
+
+	my $ok = act({ action => 'write', path => 'lib/Hash.pm',
+		content => "package Hash;\n2;\n", expect_sha256 => uc $before });
+	like($ok, qr/^wrote /, 'a matching hash write succeeds (case-insensitive)');
+	my $after = sha256_hex("package Hash;\n2;\n");
+	my ($shown) = $ok =~ /^sha256: ([0-9a-f]{64})$/m;
+	is($shown, $after, 'the guarded write prints the new sha256');
+
+	my $new = act({ action => 'write', path => 'lib/NewHash.pm',
+		content => "package NewHash;\n1;\n", expect_sha256 => ('0' x 64) });
+	like($new, qr/^refused: expect_sha256 needs an existing file: lib\/NewHash\.pm/,
+		'a new file cannot satisfy expect_sha256');
+	ok(!-e "$repo/lib/NewHash.pm", 'the new file was not created');
+
+	my $pstale = act({ action => 'patch', path => 'lib/Hash.pm',
+		old => '2;', new => '3;', expect_sha256 => ('0' x 64) });
+	like($pstale, qr/^refused: stale write: lib\/Hash\.pm/, 'a stale patch is refused');
+	is(read_file("$repo/lib/Hash.pm"), "package Hash;\n2;\n", 'the stale patch leaves the file unchanged');
+
+	my $pok = act({ action => 'patch', path => 'lib/Hash.pm',
+		old => '2;', new => '3;', expect_sha256 => $after });
+	like($pok, qr/^patched /, 'a matching hash patch succeeds');
+	like($pok, qr/^sha256: [0-9a-f]{64}$/m, 'the guarded patch prints the new sha256');
+
+	write_file("$repo/lib/OtherHash.pm", "package OtherHash;\n1;\n");
+	my $multi = act({ action => 'patch', patches => [
+		{ path => 'lib/Hash.pm', old => '3;', new => '4;', expect_sha256 => sha256_hex("package Hash;\n3;\n") },
+		{ path => 'lib/OtherHash.pm', old => '1;', new => '2;', expect_sha256 => sha256_hex("package OtherHash;\n1;\n") },
+	] });
+	like($multi, qr/^patched /, 'per-hunk hashes allow a multi-file patch');
+	like($multi, qr/^sha256 lib\/Hash\.pm: [0-9a-f]{64}$/m, 'multi-file prints per-file sha256');
+	like($multi, qr/^sha256 lib\/OtherHash\.pm: [0-9a-f]{64}$/m, 'for every guarded file');
 };
 
 # --- the prompt names the definition of done --------------------------------
