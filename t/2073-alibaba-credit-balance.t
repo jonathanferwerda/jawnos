@@ -26,6 +26,11 @@ my $root = "$FindBin::Bin/..";
 	my ($seen_sql, $seen_args);
 	local *subs::db_query = sub {
 		my ($sql, @args) = @_;
+		# ai_subscription_cost reads the provider catalog, which may query
+		# settings after the ledger read; capture only the ledger query.
+		if (!defined $sql || $sql !~ /from ai_spend\b/) {
+			return CreditRows->new([]);
+		}
 		$seen_sql = $sql;
 		$seen_args = \@args;
 		return CreditRows->new([
