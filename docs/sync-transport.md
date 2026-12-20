@@ -11,7 +11,8 @@ snapshot remains the **full-migration / deep-gimme / v2 / archive** path.
   picture matches is not pulled; the tables `sync_carry_tables` names
   (`continent`, `ai_budget`, `ai_jobs`, `ai_house`, `notifications`,
   `numbering`, `paired_devices`, `routers`, `scan_house`, `where_calls`,
-  `where_feedback`, `window_events`) are **carry-only** (always ride a pull,
+  `where_feedback`, `code_index_calls`, `mcp_calls`, `window_events`,
+  `clothesline_opens`, `clothesline_hangs`) are **carry-only** (always ride a pull,
   never trigger one, so a mobile pass spends its one table slot on the
   person's rows, not on bookkeeping).
 - `Manager::sync_rows_pull` reads only the bands this machine does not already

@@ -132,6 +132,18 @@ arguments and an unknown tool are JSON-RPC `-32602`. There is no
 authentication: the server is local stdio only, never executes a
 model-supplied command, and treats path and content as data.
 
+Each tool call also writes one row to the `mcp_calls` table in the house
+database (`<primary checkout>/database/jawnos.db`, or `JAWNOS_WHERE_DB` when
+set): `uuid`, `machine`, `minute`, `tool`, `ok`, `out_bytes`, `ms`,
+`context`, `ost`, `server_time`. The `context` JSON carries `cwd`, `origin`,
+`agent`, `client` and a sanitized argument summary - paths, ranges, counts and
+byte sizes for each tool; for `jawnos_run` it records `command_bytes`, `cwd`
+and `timeout`, never the command text, and it never stores a query, pattern
+or file body. The table is guarded end to end: a missing database or failed
+insert never fails the tool call, `JAWNOS_MCP_LOG_OFF` disables it, and
+`ai_spend_prune` ages rows out after 40 days like the locator ledgers it
+rides with.
+
 Every response is encoded with canonical JSON key order, so `tools/list` is
 byte-identical across server processes. The tool schema is part of the
 provider's cached prompt prefix, and a stable schema keeps that hit alive when

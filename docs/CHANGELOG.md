@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-20
 
+- v0.1.6703 - agent-write-mcp: log every MCP tool call in mcp_calls
 - v0.1.6702 - agent-write-mcp: add jawnos_help and jawnos_tests, narrow focus ranges
 - v0.1.6701 - eye tracking: gaze pointer toggle, edge push and phone tap
 - v0.1.6700 - downloads: the app release names 0.118.539 (jawnos-app-1537-0.118.539.apk)

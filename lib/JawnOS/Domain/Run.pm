@@ -1831,10 +1831,10 @@ sub ai_spend_prune {
 			$before, $before_day
 		);
 	};
-	# The locator's rows keep their own shorter window: its panel only reads today,
-	# so an older row is dead weight that would otherwise sync forever. The AI
-	# ledger's longer year does not lengthen it, and its own failure is not the AI
-	# ledger's failure.
+	# The locator's rows and the MCP server's call ledger keep their own shorter
+	# window: the locator's panel only reads today, so an older row is dead weight
+	# that would otherwise sync forever. The AI ledger's longer year does not
+	# lengthen it, and its own failure is not the AI ledger's failure.
 	my $where_before = &ai_spend_minute_key($now - 40 * 86400000);
 	eval {
 		&subs::db_query(
@@ -1843,6 +1843,10 @@ sub ai_spend_prune {
 		);
 		&subs::db_query(
 			"delete from code_index_calls where minute is not null and minute != '' and minute < ?",
+			$where_before
+		);
+		&subs::db_query(
+			"delete from mcp_calls where minute is not null and minute != '' and minute < ?",
 			$where_before
 		);
 	};

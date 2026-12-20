@@ -655,6 +655,24 @@ sub update_database($data) {
 			server_time VARCHAR(255)
 		)',
 		'create index if not exists idx_code_index_calls_minute on code_index_calls (minute)',
+		# The MCP server's own call ledger: one row per jawnos_* tool call, with its
+		# result size, duration and a sanitized argument summary, so the read and run
+		# tools can be tuned from data instead of guesswork. Same caller context as
+		# where_calls and rides the same sync. It never holds a command, query,
+		# pattern or file body - only sizes, counts and paths.
+		'create table if not exists mcp_calls (
+			uuid VARCHAR(255),
+			machine VARCHAR(255),
+			minute VARCHAR(25),
+			tool VARCHAR(64),
+			ok INT,
+			out_bytes INT,
+			ms INT,
+			context VARCHAR(2000),
+			ost VARCHAR(255),
+			server_time VARCHAR(255)
+		)',
+		'create index if not exists idx_mcp_calls_minute on mcp_calls (minute)',
 		# The hit the agent actually used, so a wrong report can be told apart:
 		# a ranking complaint (the right answer was already among the hits, just
 		# not first) is a different fix from a coverage gap.

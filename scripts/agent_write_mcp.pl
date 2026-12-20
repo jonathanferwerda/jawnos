@@ -16,6 +16,7 @@ use IO::Select;
 use IPC::Open3 ();
 use JSON::PP ();
 use Symbol qw(gensym);
+use Time::HiRes ();
 use threads;
 use threads::shared;
 
@@ -38,6 +39,7 @@ my $CLIENT_NAME :shared = '';
 my %WHERE_LOOKED :shared;
 my %GREP_BOUNCED :shared;
 my $LOOKUP_LOCK :shared;
+my $LEDGER_LOCK :shared;
 # Subagents run inside a worker thread and call the tools in process, so they
 # share this server's privacy state and placeholder numbering. A cap keeps a
 # batch of spawn_agent calls from multiplying model spend without bound.
@@ -1616,20 +1618,198 @@ sub respond {
 	}
 }
 
+# One row per MCP tool call in mcp_calls: the tool, whether it succeeded, its
+# result size and wall-clock time, plus a sanitized argument summary (paths,
+# ranges, sizes - never a command, query, pattern or file body) and the caller
+# context. The row is what separates a slow tool from a slow command later.
+# Guarded end to end: a database problem must never take a tool call down, and
+# a pre-migration install records nothing.
+sub mcp_ledger_db {
+	return '' if $ENV{'JAWNOS_MCP_LOG_OFF'};
+	my $db = $ENV{'JAWNOS_WHERE_DB'};
+	$db = "$PRIMARY_REAL/database/jawnos.db" unless defined $db && length $db;
+	return (defined $db && length $db && -f $db) ? $db : '';
+}
+
+sub mcp_ledger_chars {
+	my ($text, $cap) = @_;
+	return '' unless defined $text;
+	$text = "$text";
+	unless (utf8::is_utf8($text)) {
+		my $decoded = eval { Encode::decode('UTF-8', $text, Encode::FB_DEFAULT()) };
+		$text = $decoded if defined $decoded;
+	}
+	$text =~ s/[\x00-\x1f]+/ /g;
+	$text = substr($text, 0, $cap) if $cap && length($text) > $cap;
+	return $text;
+}
+
+sub mcp_call_summary {
+	my ($tool, $args) = @_;
+	my %sum = ( tool => mcp_ledger_chars($tool, 64) );
+	return \%sum unless ref $args eq 'HASH';
+	my $str = sub {
+		my ($v, $cap) = @_;
+		return undef unless is_str($v);
+		return mcp_ledger_chars($v, $cap || 200);
+	};
+	my $num = sub {
+		my ($v) = @_;
+		return undef unless defined $v && !ref $v && "$v" =~ /^-?\d+$/;
+		return 0 + $v;
+	};
+	if ($tool eq 'jawnos_read' || $tool eq 'jawnos_focus') {
+		my $p = $str->($args->{'path'});
+		$sum{'path'} = $p if defined $p;
+		my $offset = $num->($args->{'offset'});
+		$sum{'offset'} = $offset if defined $offset;
+		my $limit = $num->($args->{'limit'});
+		$sum{'limit'} = $limit if defined $limit;
+		my $cap = $num->($args->{'max_bytes'});
+		$sum{'max_bytes'} = $cap if defined $cap;
+		if ($tool eq 'jawnos_focus') {
+			my $q = $str->($args->{'query'}, 400);
+			$sum{'query_bytes'} = length($q) if defined $q;
+		}
+	}
+	elsif ($tool eq 'jawnos_grep') {
+		my $p = $str->($args->{'path'});
+		$sum{'path'} = $p if defined $p;
+		my $inc = $str->($args->{'include'}, 100);
+		$sum{'include'} = $inc if defined $inc;
+		my $max = $num->($args->{'max_matches'});
+		$sum{'max_matches'} = $max if defined $max;
+		my $pat = $str->($args->{'pattern'}, 500);
+		$sum{'pattern_bytes'} = length($pat) if defined $pat;
+	}
+	elsif ($tool eq 'jawnos_where') {
+		my $name = $str->($args->{'name'});
+		$sum{'name'} = $name if defined $name;
+		my $outline = $str->($args->{'outline'});
+		$sum{'outline'} = $outline if defined $outline;
+		my $ctx = $num->($args->{'context'});
+		$sum{'context'} = $ctx if defined $ctx;
+		$sum{'body'} = 1 if exists $args->{'body'} && is_bool($args->{'body'}) && $args->{'body'};
+		$sum{'terse'} = 1 if exists $args->{'terse'} && is_bool($args->{'terse'}) && $args->{'terse'};
+	}
+	elsif ($tool eq 'jawnos_semantic') {
+		my $q = $str->($args->{'query'}, 400);
+		$sum{'query_bytes'} = length($q) if defined $q;
+		my $limit = $num->($args->{'limit'});
+		$sum{'limit'} = $limit if defined $limit;
+		my $p = $str->($args->{'path'});
+		$sum{'path'} = $p if defined $p;
+		my $paths = $args->{'paths'};
+		$sum{'paths'} = scalar(@$paths) if ref $paths eq 'ARRAY';
+	}
+	elsif ($tool eq 'jawnos_run') {
+		my $cmd = $str->($args->{'command'}, 8000);
+		$sum{'command_bytes'} = length($cmd) if defined $cmd;
+		my $cwd = $str->($args->{'cwd'});
+		$sum{'cwd'} = $cwd if defined $cwd;
+		my $timeout = $num->($args->{'timeout'});
+		$sum{'timeout'} = $timeout if defined $timeout;
+	}
+	elsif ($tool eq 'jawnos_write' || $tool eq 'jawnos_patch') {
+		my $p = $str->($args->{'path'});
+		$sum{'path'} = $p if defined $p;
+		my $content = $args->{'content'};
+		$sum{'content_bytes'} = length($content) if is_str($content);
+		my $diff = $args->{'diff'};
+		$sum{'diff_bytes'} = length($diff) if is_str($diff);
+		my $edits = $args->{'edits'};
+		$sum{'edits'} = scalar(@$edits) if ref $edits eq 'ARRAY';
+		$sum{'test'} = 1 if exists $args->{'test'} && is_bool($args->{'test'}) && $args->{'test'};
+		$sum{'dry_run'} = 1 if exists $args->{'dry_run'} && is_bool($args->{'dry_run'}) && $args->{'dry_run'};
+	}
+	elsif ($tool eq 'spawn_agent') {
+		my $task = $str->($args->{'task'}, 4000);
+		$sum{'task_bytes'} = length($task) if defined $task;
+		my $scope = $str->($args->{'scope'}, 20);
+		$sum{'scope'} = $scope if defined $scope;
+		my $paths = $args->{'paths'};
+		$sum{'paths'} = scalar(@$paths) if ref $paths eq 'ARRAY';
+		my $turns = $num->($args->{'max_turns'});
+		$sum{'max_turns'} = $turns if defined $turns;
+		my $timeout = $num->($args->{'timeout'});
+		$sum{'timeout'} = $timeout if defined $timeout;
+	}
+	return \%sum;
+}
+
+sub mcp_log_call {
+	my ($tool, $args, $ok, $out_bytes, $ms, $extra) = @_;
+	my $db = mcp_ledger_db();
+	return 0 unless length $db;
+	my $name = mcp_ledger_chars($tool, 64);
+	$name =~ s/[^A-Za-z0-9_.-]+//g;
+	return 0 unless length $name;
+	my $summary = mcp_call_summary($tool, $args);
+	$summary->{'ok'} = $ok ? 1 : 0;
+	$summary->{'out_bytes'} = int($out_bytes || 0);
+	$summary->{'ms'} = int($ms || 0);
+	if (ref $extra eq 'HASH' && defined $extra->{'error'} && length $extra->{'error'}) {
+		$summary->{'error'} = mcp_ledger_chars($extra->{'error'}, 200);
+	}
+	my $cwd = eval { getcwd() } // ($ENV{'PWD'} // '');
+	my $context = {
+		cwd => mcp_ledger_chars($cwd, 300),
+		origin => 'agent',
+		agent => mcp_agent_label(),
+		client => mcp_ledger_chars($CLIENT_NAME, 40),
+		args => $summary,
+	};
+	my $done = eval {
+		require DBI;
+		require POSIX;
+		require Sys::Hostname;
+		my $dbh = DBI->connect("dbi:SQLite:dbname=$db", '', '', {
+			RaiseError => 0, PrintError => 0, AutoCommit => 1,
+			sqlite_busy_timeout => 2000,
+		}) or die "connect\n";
+		my $now = int(Time::HiRes::time() * 1000);
+		my $minute = POSIX::strftime('%Y-%m-%d %H:%M', localtime);
+		my $uuid = sprintf('%d-%d-%d', time, $$, int(rand(1_000_000)));
+		my $ctx = JSON::PP->new->utf8->canonical->encode($context);
+		lock($LEDGER_LOCK);
+		$dbh->do(
+			'insert into mcp_calls (uuid, machine, minute, tool, ok, out_bytes, ms, context, ost, server_time) values (?,?,?,?,?,?,?,?,?,?)',
+			undef, $uuid, Sys::Hostname::hostname(), $minute, $name, ($ok ? 1 : 0),
+			int($out_bytes || 0), int($ms || 0), $ctx, $now, $now,
+		);
+		$dbh->disconnect;
+		1;
+	};
+	return $done ? 1 : 0;
+}
+
 sub answer_tool_call {
 	my ($id, $name, $args) = @_;
+	my $started = Time::HiRes::time();
 	my ($result, $error) = eval { call_tool($name, $args) };
+	my $ms = int((Time::HiRes::time() - $started) * 1000 + 0.5);
 	if ($@) {
 		my $err = "$@";
 		$err =~ s/\s+$//;
 		respond(jerr($id, -32603, length $err ? $err : 'internal error'));
+		mcp_log_call($name, $args, 0, 0, $ms, { error => 'internal' });
 		return;
 	}
 	if ($error) {
 		respond(jerr($id, $error->{code}, $error->{message}));
+		mcp_log_call($name, $args, 0, 0, $ms, { error => $error->{code} . ': ' . $error->{message} });
 		return;
 	}
 	respond({ jsonrpc => '2.0', id => $id, result => $result });
+	my $text = '';
+	if (ref $result eq 'HASH' && ref $result->{'content'} eq 'ARRAY' && ref $result->{'content'}[0] eq 'HASH') {
+		$text = $result->{'content'}[0]{'text'} // '';
+	}
+	my $bytes = 0;
+	eval { $bytes = length(Encode::encode('UTF-8', "$text")); };
+	$bytes = length("$text") unless $bytes;
+	my $is_err = (ref $result eq 'HASH' && $result->{'isError'}) ? 1 : 0;
+	mcp_log_call($name, $args, $is_err ? 0 : 1, $bytes, $ms, undef);
 }
 
 sub reap_workers {
