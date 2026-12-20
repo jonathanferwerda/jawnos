@@ -11,8 +11,9 @@ was meant to save. Every spawn prompt must be self-contained:
 
 - **Goal** in one or two sentences, with the expected output format (for example "return findings
   as `path:line — why`", or "return the changed files, `file:line` and the test result").
-- **Exact paths and symbols** already known: paste them. Name the locator (`where.pl`, `semantic`)
-  for anything else instead of asking it to grep the tree.
+- **Exact paths and symbols** already known: paste them. Name the locator (`jawnos_where` /
+  `jawnos_semantic` for MCP agents, Coding agent `locate` / `semantic`, or `where.pl` /
+  `code_index.pl` for a plain shell) for anything else instead of asking it to grep the tree.
 - **Constraints**: the worktree path, read-only vs allowed writes, a disjoint write set (no two
   parallel tasks touch the same file), the tests to run, and what not to touch.
 - **Verification**: the command it should run and what to report (the pass/fail line only, never

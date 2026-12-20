@@ -1841,6 +1841,10 @@ sub ai_spend_prune {
 			"delete from where_calls where minute is not null and minute != '' and minute < ?",
 			$where_before
 		);
+		&subs::db_query(
+			"delete from code_index_calls where minute is not null and minute != '' and minute < ?",
+			$where_before
+		);
 	};
 	return 0 unless $res;
 	my $deleted = eval { $res->rows };

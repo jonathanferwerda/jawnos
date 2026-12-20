@@ -3,9 +3,10 @@
 A low-token index of where things live. Read this before searching, then search narrowly. Keep it short.
 
 > **Start here — look it up, do not grep for it.** A named symbol, route, help topic or file:
-> `perl scripts/where.pl <name>` (Coding agent: `locate`). A change described in plain words:
-> `perl scripts/code_index.pl --query "<words>"` (Coding agent: `semantic`). An app's facts:
-> `perl scripts/agent_help.pl <app>` (Coding agent: `help`). `grep` is only for literals and comments.
+> outside agents with the MCP server: `jawnos_where` (else `perl scripts/where.pl <name>`; Coding agent: `locate`).
+> A change described in plain words: `jawnos_semantic` (else `perl scripts/code_index.pl --query "<words>"`; Coding agent: `semantic`).
+> An app's facts: `perl scripts/agent_help.pl <app>` (Coding agent: `help`). `grep` is only for literals and comments.
+> Prefer the dedicated tools over shelling out: they run the same indexes, filter output and record the caller.
 > Before your first edit, make a worktree (next section).
 
 > Deep reference (data model, store/mail flows, firmware, history): `docs/AGENTS-notes.md`.
@@ -27,6 +28,9 @@ scripts/agent_write.pl` (resolves the path, checks the write, prints tests/help 
 
 The locators read the tree's test-checked indexes; a third ranks code by meaning. **Reach for them
 before `grep`** — a grep answers "this string appears here", not "this is where that lives".
+Agents with the MCP server should use `jawnos_where` and `jawnos_semantic` rather than shelling out to
+the scripts; the Coding agent uses `locate` and `semantic`. An agent that must run a script through a
+plain shell sets `JAWNOS_AGENT=<agent-name>` so the ledger can tell an agent from a person.
 
 - `perl scripts/where.pl <name>` — one `file:line` for a Manager helper, domain sub, route action
   (`action_7408`), route path (`/manager/pen`, service-registered too), help topic,
@@ -146,11 +150,12 @@ sixteen, the rest translated **on demand**. Make text translatable in the same c
 - **Locator ledger.** Before editing `scripts/where.pl` or its maps, run
   `perl scripts/where_audit.pl --prompt`, fix misses/wrong/map drift, add a test per new shape, and
   report hits you acted on.
-- **Look it up before grepping.** `perl scripts/where.pl <name>` (Coding agent `locate`) for a
-  symbol, route, help topic or file; `perl scripts/agent_help.pl <app>` (`help`) for an app's facts;
-  `perl scripts/code_index.pl --query "<words>"` / the Coding agent's `semantic` (the semantic
-  `granite-embedding:278m` index) when you cannot name the symbol. `grep` is only for free text,
-  literals and comments.
+- **Look it up before grepping.** `jawnos_where` (`perl scripts/where.pl <name>`; Coding agent
+  `locate`) for a symbol, route, help topic or file; `perl scripts/agent_help.pl <app>` (`help`) for
+  an app's facts; `jawnos_semantic` (`perl scripts/code_index.pl --query "<words>"`; Coding agent
+  `semantic`, the semantic `granite-embedding:278m` index) when you cannot name the symbol. Prefer
+  the MCP/harness tools over shelling out; an agent running a script directly sets `JAWNOS_AGENT` so
+  the lookup ledger records agent rather than human. `grep` is only for free text, literals and comments.
 - **Fixtures only:** `email_test`, `email_tester`, `testing`, `testings`, `testingser`, plus the
   sanctioned phone/email in `docs/AGENTS-notes.md`. Other numbers/addresses are prohibited; only the
   sanctioned email receives mail.

@@ -114,7 +114,7 @@ print "ok 1 - fake pass\n";
 exit 0;
 FAKE
 chmod(0755, "$repo/scripts/run_tests.pl");
-put_file("$repo/scripts/where.pl", "#!/usr/bin/perl\nprint \"named by help::things perl/help/topics_things.pl:12\\n\";\n");
+put_file("$repo/scripts/where.pl", "#!/usr/bin/perl\nprint \"named by help::things perl/help/topics_things.pl:12\\n\";\nprint \"agent=\" . (defined \$ENV{'JAWNOS_AGENT'} ? \$ENV{'JAWNOS_AGENT'} : '') . \"\\n\";\n");
 chmod(0755, "$repo/scripts/where.pl");
 
 is(git_in($repo, 'init', '-q'), 0, 'temp repo initialised');
@@ -799,6 +799,8 @@ is($mres->[0]{result}{protocolVersion}, '2025-03-26', 'MCP initialize echoes cli
 is_deeply($mres->[0]{result}{capabilities}, { tools => {} }, 'MCP initialize advertises tools capability');
 is($mres->[0]{result}{serverInfo}{name}, 'jawnos-write', 'MCP initialize server name');
 is($mres->[0]{result}{serverInfo}{version}, '1.0.0', 'MCP initialize server version');
+like($mres->[0]{result}{instructions} // '', qr/jawnos_where.*jawnos_semantic/s, 'MCP initialize tells agents to use the locator and semantic tools first');
+like($mres->[0]{result}{instructions} // '', qr/Do not invoke scripts\/where\.pl or scripts\/code_index\.pl/, 'and not to shell out to the raw scripts');
 
 ($code, $mres, $err) = run_mcp($repo, mcp_line({ jsonrpc => '2.0', id => 2, method => 'initialize', params => {} }));
 is($mres->[0]{result}{protocolVersion}, '2024-11-05', 'MCP initialize defaults protocolVersion');
@@ -815,6 +817,9 @@ ok($tool_by_name{jawnos_grep}, 'MCP tools/list has jawnos_grep');
 ok($tool_by_name{jawnos_where}, 'MCP tools/list has jawnos_where');
 ok($tool_by_name{jawnos_semantic}, 'MCP tools/list has jawnos_semantic');
 ok($tool_by_name{jawnos_run}, 'MCP tools/list has jawnos_run');
+like($tool_by_name{jawnos_where}{description}, qr/Prefer this tool over grepping or shelling out/, 'jawnos_where says to prefer the tool');
+like($tool_by_name{jawnos_semantic}{description}, qr/Use this first for a change described in plain words/, 'jawnos_semantic says to use it first for plain words');
+like($tool_by_name{jawnos_run}{description}, qr/Do not shell out to scripts\/where\.pl or scripts\/code_index\.pl/, 'jawnos_run warns off raw script calls');
 is_deeply($tool_by_name{jawnos_run}{inputSchema}{required}, ['command'], 'jawnos_run schema requires command');
 is_deeply($tool_by_name{jawnos_read}{inputSchema}{required}, ['path'], 'jawnos_read schema requires path');
 is_deeply($tool_by_name{jawnos_grep}{inputSchema}{required}, ['pattern'], 'jawnos_grep schema requires pattern');
@@ -987,10 +992,22 @@ unlike($mpatch_text, qr/vagina/, 'the patch result returned to the agent is filt
 is($code, 0, 'MCP where call exits 0');
 like($mread->[0]{result}{content}[0]{text} // '', qr/help::things/, 'jawnos_where returns the locator answer');
 
+my $mattr;
+($code, $mattr, $err) = run_mcp_steps($repo,
+	{ jsonrpc => '2.0', id => 25, method => 'initialize', params => {
+		protocolVersion => '2025-03-26', clientInfo => { name => 'zed', version => '1' } } },
+	{ jsonrpc => '2.0', id => 26, method => 'tools/call', params => { name => 'jawnos_where',
+		arguments => { name => 'thing' } } });
+is($code, 0, 'MCP initialized where session exits 0') or diag("stderr: $err");
+like($mattr->[1]{result}{content}[0]{text} // '', qr/agent=mcp:zed/, 'MCP sets JAWNOS_AGENT for child tool processes');
+
 ($code, $mread, $err) = run_mcp($repo, mcp_line({ jsonrpc => '2.0', id => 24, method => 'tools/call',
 	params => { name => 'jawnos_run', arguments => { command => q{printf "mail jane@example.com about vagina\n"} } } }));
 is($code, 0, 'MCP run call exits 0');
 my $mrun_text = $mread->[0]{result}{content}[0]{text} // '';
+($code, $mread, $err) = run_mcp($repo, mcp_line({ jsonrpc => '2.0', id => 27, method => 'tools/call',
+	params => { name => 'jawnos_run', arguments => { command => q{printf "%s" "$JAWNOS_AGENT"} } } }));
+like($mread->[0]{result}{content}[0]{text} // '', qr/^mcp/, 'jawnos_run also carries the agent label');
 unlike($mrun_text, qr/jane\@example\.com|vagina/, 'jawnos_run filters command output');
 like($mrun_text, qr/\[\[EMAIL_1\]\]/, 'jawnos_run gives an email placeholder');
 like($mrun_text, qr/\[\[ANATOMY_1\]\]/, 'jawnos_run gives an anatomy placeholder');

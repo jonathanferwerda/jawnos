@@ -13,7 +13,11 @@ use lib "$FindBin::Bin/../lib";
 use File::Path qw(make_path);
 use File::Slurp qw(read_file write_file);
 use File::Temp qw(tempdir);
+use JSON::PP ();
 use Test::More;
+
+# The query path now writes a lookup ledger row; tests use a fixture or opt out.
+local $ENV{'JAWNOS_CODE_INDEX_LOG_OFF'} = 1;
 
 my $root = "$FindBin::Bin/..";
 require JawnOS::Domain::Loader;
@@ -428,6 +432,59 @@ like(read_file("$root/scripts/code_index.pl"), qr/'build'/, 'the CLI can build t
 		repo => $tmp, model => 'stub', path => $db, paths => ['lib'], indexed_commit => 'abc' });
 	is($migrated->{'embedded'}, 0, 'a pre-fix index (line-number hashes) is reused, not re-embedded');
 	is($calls, 0, 'with no embedder call');
+}
+
+# --- semantic queries are recorded with agent vs human attribution ----------
+{
+	no warnings 'once';
+	my $tmp = tempdir(CLEANUP => 1);
+	make_path("$tmp/lib");
+	write_file("$tmp/lib/Menu.pm", "sub companionMenuShow {\n\treturn 'right-click the menu';\n}\n");
+	local *subs::rightNow = sub { 'now' };
+	local *subs::_semantic_normalize = sub { };
+	local *subs::_semantic_embed = sub {
+		my ($texts) = @_;
+		return { ok => 1, dim => 2, embeddings => [ map { [1, 0] } @$texts ] };
+	};
+	my $index = "$tmp/index.db";
+	my $built = subs::code_index_build({
+		repo => $tmp, model => 'stub', path => $index, paths => ['lib'], indexed_commit => 'abc',
+	});
+	ok($built->{'ok'}, 'the ledger fixture index builds');
+
+	my $ldb = "$tmp/ledger.db";
+	require DBI;
+	my $dbh = DBI->connect("dbi:SQLite:dbname=$ldb", '', '', { RaiseError => 1, PrintError => 0 });
+	$dbh->do('create table code_index_calls (uuid text, machine text, minute text, query text, matches int, model text, context text, ost text, server_time text)');
+	$dbh->disconnect;
+
+	local $ENV{'JAWNOS_WHERE_DB'} = $ldb;
+	local $ENV{'JAWNOS_CODE_INDEX_LOG_OFF'};
+	delete $ENV{'JAWNOS_CODE_INDEX_LOG_OFF'};
+	local $ENV{'JAWNOS_ORIGIN'};
+	delete $ENV{'JAWNOS_ORIGIN'};
+	local $ENV{'JAWNOS_AGENT'} = 'coding-agent';
+	subs::code_index_query('show the companion menu', { path => $index, limit => 2 });
+
+	local $ENV{'JAWNOS_AGENT'};
+	delete $ENV{'JAWNOS_AGENT'};
+	subs::code_index_query('companion menu', {
+		path => $index, limit => 1, origin => 'human', agent => 'pen',
+	});
+
+	my $check = DBI->connect("dbi:SQLite:dbname=$ldb", '', '', { RaiseError => 1, PrintError => 0 });
+	my $rows = $check->selectall_arrayref('select query, matches, model, context from code_index_calls order by rowid', { Slice => {} });
+	$check->disconnect;
+	is(scalar @{$rows}, 2, 'each semantic query writes one ledger row');
+	my $agent_ctx = JSON::PP->new->decode($rows->[0]{context});
+	my $human_ctx = JSON::PP->new->decode($rows->[1]{context});
+	is($agent_ctx->{'origin'}, 'agent', 'an agent query is tagged agent');
+	is($agent_ctx->{'agent'}, 'coding-agent', 'and names the harness');
+	is($human_ctx->{'origin'}, 'human', 'a person\'s query is tagged human');
+	is($human_ctx->{'agent'}, 'pen', 'with the caller label when given');
+	like($rows->[0]{query}, qr/companion/i, 'the ledger stores the query');
+	is($rows->[0]{matches}, 1, 'and its match count');
+	is($rows->[0]{model}, 'stub', 'and the index model');
 }
 
 done_testing();

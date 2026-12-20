@@ -1637,45 +1637,95 @@ sub text_utf8 {
 	return Encode::encode('UTF-8', $decoded);
 }
 
+sub proc_cmdline {
+	my ($pid) = @_;
+	return '' unless $pid && $pid > 1 && open(my $fh, '<', "/proc/$pid/cmdline");
+	local $/;
+	my $cmd = <$fh> // '';
+	close $fh;
+	$cmd =~ s/\0/ /g;
+	$cmd =~ s/\s+/ /g;
+	$cmd =~ s/^\s+|\s+$//g;
+	return $cmd;
+}
+
+sub proc_ppid {
+	my ($pid) = @_;
+	return 0 unless $pid && $pid > 1 && open(my $fh, '<', "/proc/$pid/stat");
+	local $/;
+	my $stat = <$fh> // '';
+	close $fh;
+	return ($stat =~ /^\d+\s+\(.*\)\s+\S+\s+(\d+)/) ? $1 : 0;
+}
+
+# The process chain is what tells an agent from a person at a shell when no
+# wrapper set JAWNOS_AGENT. The immediate parent is the shell; the editor or
+# agent above it is the useful name. Walk a few levels so a wrapper's shell,
+# test runner or `exec` does not hide the agent.
+sub proc_chain {
+	my $pid = getppid();
+	my @chain;
+	for (1 .. 5) {
+		last unless $pid && $pid > 1;
+		my $cmd = proc_cmdline($pid);
+		push @chain, $cmd if length $cmd;
+		$pid = proc_ppid($pid);
+	}
+	return @chain;
+}
+
+my @WHERE_AGENT_PATTERNS = (
+	[ qr/agent_write_mcp\.pl/i, 'mcp' ],
+	[ qr/opencode(?:-pty)?/i, 'opencode' ],
+	[ qr/(?:^|[\/\s])(claude|codex|aider|gemini|cursor-agent|goose)(?:\b|[\/\s])/i, '' ],
+);
+
+# An explicit JAWNOS_AGENT (set by the MCP server, the Coding agent harness or
+# an outside agent) wins. Otherwise a known agent process in the ancestry is
+# named. A terminal or tty is a person; a Manager/President child with no
+# terminal is the app itself rather than either.
+sub where_call_origin {
+	my (@chain) = @_;
+	my $env_agent = $ENV{'JAWNOS_AGENT'} // '';
+	$env_agent =~ s/^\s+|\s+$//g;
+	my $forced = $ENV{'JAWNOS_ORIGIN'} // '';
+	$forced =~ s/^\s+|\s+$//g;
+	if ($forced =~ /^(?:agent|human|system|other)$/i) {
+		return (lc $forced, substr($env_agent, 0, 80));
+	}
+	if (length $env_agent) {
+		return ('agent', substr($env_agent, 0, 80));
+	}
+	for my $cmd (@chain) {
+		for my $rule (@WHERE_AGENT_PATTERNS) {
+			my ($re, $label) = @$rule;
+			next unless $cmd =~ $re;
+			if (length $label) { return ('agent', $label); }
+			my $hit = lc $1;
+			return ('agent', substr($hit, 0, 80));
+		}
+	}
+	my $term = $ENV{'TERM_PROGRAM'} // $ENV{'TERM'} // '';
+	return ('human', '') if -t STDIN || -t STDOUT || -t STDERR || length $term;
+	return ('system', '') if grep { /President\.pl|Manager\.pl/ } @chain;
+	return ('other', '');
+}
+
 sub where_context {
 	my ($mode, $out_bytes, $near) = @_;
 	my $cwd = eval { getcwd() } // ($ENV{'PWD'} // '');
-	my $parent = getppid();
-	my $parent_cmd = '';
-	if ($parent && open(my $fh, '<', "/proc/$parent/cmdline")) {
-		local $/;
-		$parent_cmd = <$fh> // '';
-		close $fh;
-		$parent_cmd =~ s/\0/ /g;
-		$parent_cmd =~ s/\s+/ /g;
-		$parent_cmd =~ s/^\s+|\s+$//g;
-	}
-	# The immediate parent is usually the shell that ran the tool call; the one
-	# above it is the editor or agent that asked for it, which is the useful name.
-	my $grandparent_cmd = '';
-	if ($parent && open(my $sf, '<', "/proc/$parent/stat")) {
-		local $/;
-		my $stat = <$sf> // '';
-		close $sf;
-		if ($stat =~ /^\d+\s+\(.*\)\s+\S+\s+(\d+)/) {
-			my $gp = $1;
-			if ($gp && open(my $gf, '<', "/proc/$gp/cmdline")) {
-				local $/;
-				$grandparent_cmd = <$gf> // '';
-				close $gf;
-				$grandparent_cmd =~ s/\0/ /g;
-				$grandparent_cmd =~ s/\s+/ /g;
-				$grandparent_cmd =~ s/^\s+|\s+$//g;
-			}
-		}
-	}
+	my @chain = proc_chain();
+	my $parent_cmd = $chain[0] // '';
+	my $grandparent_cmd = $chain[1] // '';
+	my ($origin, $agent) = where_call_origin(@chain);
 	my $context = {
 		cwd         => substr(text_utf8($cwd), 0, 300),
 		args        => substr(text_utf8(join(' ', @raw_argv)), 0, 300),
 		parent      => substr(text_utf8($parent_cmd), 0, 300),
 		grandparent => substr(text_utf8($grandparent_cmd), 0, 300),
 		term        => substr(text_utf8($ENV{'TERM_PROGRAM'} // $ENV{'TERM'} // ''), 0, 80),
-		agent       => substr(text_utf8($ENV{'JAWNOS_AGENT'} // ''), 0, 80),
+		origin      => $origin,
+		agent       => $agent,
 		mode        => $mode // 'name',
 		out_bytes   => defined $out_bytes ? int($out_bytes) : 0,
 	};

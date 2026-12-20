@@ -9,11 +9,13 @@
 #   perl scripts/where_audit.pl --strict        # exit 1 when there is anything to fix
 #
 # where.pl writes one row per lookup (where_calls) and one per explicit report
-# (where_feedback). This reads both, plus the two name maps, and prints the
+# (where_feedback); code_index_query writes one row per semantic query
+# (code_index_calls). This reads them, plus the two name maps, and prints the
 # misses worth covering, the hits an agent said were wrong, and any map that no
 # longer defines the name it claims. It also says whether the leads a miss
 # printed were followed, since that is what separates a wrong ranking from a name
-# that is simply not in the tree. Nothing here edits the tree; the Coding
+# that is simply not in the tree, and splits both ledgers by caller origin
+# (agent, human, system, other). Nothing here edits the tree; the Coding
 # agent does that from --prompt, with a test, like any other change.
 
 use strict;
@@ -63,6 +65,8 @@ if (defined $since_arg && length $since_arg) {
 }
 
 my %summary = (calls => 0, hits => 0, misses => 0, right => 0, wrong => 0, leads => 0, followed => 0);
+my (%origin_counts, %semantic_origins);
+my ($semantic_calls, $semantic_matches) = (0, 0);
 my (@misses, @wrong, @leads);
 
 if (-f $db) {
@@ -82,6 +86,29 @@ if (-f $db) {
 			$summary{'calls'}  = ($row->[0] || 0) + 0;
 			$summary{'hits'}   = ($row->[1] || 0) + 0;
 			$summary{'misses'} = ($row->[2] || 0) + 0;
+		}
+		my $origin_rows = eval {
+			$dbh->selectall_arrayref(
+				"select coalesce(json_extract(context, '\$.origin'), 'unknown') as origin, count(*) as n"
+				. ' from where_calls where minute >= ? group by origin',
+				{ Slice => {} }, $since);
+		} || [];
+		for my $o (@{$origin_rows}) {
+			next unless ref $o eq 'HASH' && defined $o->{'origin'};
+			$origin_counts{$o->{'origin'}} = ($o->{'n'} || 0) + 0;
+		}
+		my $semantic_rows = eval {
+			$dbh->selectall_arrayref(
+				"select coalesce(json_extract(context, '\$.origin'), 'unknown') as origin,"
+				. ' count(*) as n, coalesce(sum(matches), 0) as found'
+				. ' from code_index_calls where minute >= ? group by origin',
+				{ Slice => {} }, $since);
+		} || [];
+		for my $o (@{$semantic_rows}) {
+			next unless ref $o eq 'HASH' && defined $o->{'origin'};
+			$semantic_origins{$o->{'origin'}} = ($o->{'n'} || 0) + 0;
+			$semantic_calls   += ($o->{'n'} || 0) + 0;
+			$semantic_matches += ($o->{'found'} || 0) + 0;
 		}
 		my $feedback = eval {
 			$dbh->selectrow_arrayref(
@@ -202,6 +229,12 @@ if ($json) {
 		days     => $days,
 		since    => $since,
 		summary  => { %summary },
+		origins  => \%origin_counts,
+		semantic => {
+			calls   => $semantic_calls,
+			matches => $semantic_matches,
+			origins => \%semantic_origins,
+		},
 		misses   => \@misses,
 		wrong    => \@wrong,
 		leads    => {
@@ -216,13 +249,20 @@ if ($json) {
 }
 
 if ($prompt) {
-	print audit_prompt(\@misses, \@wrong, \@drift, \%summary, $days);
+	print audit_prompt(\@misses, \@wrong, \@drift, \%summary, $days, \%origin_counts, $semantic_calls, \%semantic_origins);
 	exit(($strict && $findings) ? 1 : 0);
 }
 
 printf "where audit: since %s from %s\n", $since, $db;
 printf "calls %d · hit %d · miss %d · confirmed %d · wrong %d\n",
 	@summary{qw(calls hits misses right wrong)};
+if (%origin_counts) {
+	printf "callers: %s\n", join(' · ', map { "$_ " . $origin_counts{$_} } sort keys %origin_counts);
+}
+if ($semantic_calls) {
+	printf "semantic: %d queries, %d matches\n", $semantic_calls, $semantic_matches;
+	printf "semantic callers: %s\n", join(' · ', map { "$_ " . $semantic_origins{$_} } sort keys %semantic_origins);
+}
 printf "near leads %d offered, %d followed\n", @summary{qw(leads followed)} if $summary{'leads'};
 
 if (@misses) {
@@ -268,12 +308,18 @@ exit(($strict && $findings) ? 1 : 0);
 # agent edits, so they stay in the report and --json. The counts carry the one
 # signal those rows held: a high offered / low followed ratio means the ranking.
 sub audit_prompt {
-	my ($misses, $wrong, $drift, $summary, $days) = @_;
+	my ($misses, $wrong, $drift, $summary, $days, $origins, $semantic_calls, $semantic_origins) = @_;
+	$origins = {} unless ref $origins eq 'HASH';
+	$semantic_origins = {} unless ref $semantic_origins eq 'HASH';
 	my @lines = ('Maintain the locator (scripts/where.pl, lib/JawnOS/Manager/Index.pm, lib/JawnOS/Domain/Loader.pm).');
 	my $ledger = sprintf('Ledger, last %d days: calls %d, hits %d, misses %d, confirmed %d, wrong %d',
 		$days, @{$summary}{qw(calls hits misses right wrong)});
 	$ledger .= sprintf(', near leads %d offered / %d followed', @{$summary}{qw(leads followed)})
 		if $summary->{'leads'};
+	my $known = ($origins->{'agent'} || 0) + ($origins->{'human'} || 0);
+	$ledger .= sprintf(', agents %d, humans %d', $origins->{'agent'} || 0, $origins->{'human'} || 0)
+		if $known;
+	$ledger .= sprintf(', semantic queries %d', $semantic_calls) if $semantic_calls;
 	push @lines, "$ledger.";
 	if (@{$misses}) {
 		push @lines, '', 'MISSES (find each with `perl scripts/where.pl <name>` and add the missing coverage, map or pattern, with a t/96-where.t case):';
@@ -347,6 +393,8 @@ sub context_text {
 	my $c = eval { JSON::PP->new->decode($json) };
 	return '' unless ref $c eq 'HASH';
 	my @bits;
+	push @bits, 'origin ' . $c->{'origin'} if length($c->{'origin'} // '');
+	push @bits, 'agent ' . $c->{'agent'} if length($c->{'agent'} // '');
 	push @bits, 'cwd ' . $c->{'cwd'} if length($c->{'cwd'} // '');
 	push @bits, 'args ' . $c->{'args'} if length($c->{'args'} // '');
 	push @bits, 'parent ' . $c->{'parent'} if length($c->{'parent'} // '');

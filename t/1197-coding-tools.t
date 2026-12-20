@@ -255,7 +255,7 @@ subtest 'locate and help call the repo scripts' => sub {
 	my $repo = "$tmp/repo";
 	make_path("$repo/scripts");
 	write_file("$repo/scripts/where.pl",
-		'print "LOCATE: ", join(" ", @ARGV), "\n";');
+		'print "LOCATE: ", join(" ", @ARGV), " agent=", ($ENV{JAWNOS_AGENT} // q{}), "\n";');
 	write_file("$repo/scripts/agent_help.pl",
 		'print "HELP: ", join(" ", @ARGV), "\n";');
 
@@ -265,6 +265,8 @@ subtest 'locate and help call the repo scripts' => sub {
 
 	like(act({ action => 'locate', name => 'coding_execute', body => 1 }),
 		qr/LOCATE: coding_execute --body/, 'locate passes --body when asked');
+	like(act({ action => 'locate', name => 'coding_execute' }),
+		qr/agent=coding-agent/, 'locate tags its where.pl child as the Coding agent');
 	like(act({ action => 'locate', name => 'a;b' }), qr/^refused:/,
 		'locate refuses a name with a metacharacter');
 	like(act({ action => 'locate', name => '--outline' }), qr/^refused:/,
@@ -320,14 +322,18 @@ subtest 'semantic ranks the code index and bundles context' => sub {
 	no warnings 'redefine';
 	local *subs::coding_repo = sub { $repo };
 	local *Manager::coding_repo = sub { $repo };
+	my $semantic_opts;
 	local *subs::code_index_query = sub {
 		my ($q, $o) = @_;
+		$semantic_opts = $o;
 		return { ok => 1, model => 'granite-embedding:278m',
 			matches => [ { id => 'lib/JawnOS/Domain/Coding.pm#coding_run_enqueue',
 				path => 'lib/JawnOS/Domain/Coding.pm', start => 382, end => 421,
 				kind => 'sub', name => 'coding_run_enqueue', score => 0.912 } ] };
 	};
 	my $got = act({ action => 'semantic', query => 'where a run is queued' });
+	is($semantic_opts->{'origin'}, 'agent', 'semantic tags the query as the Coding agent');
+	is($semantic_opts->{'agent'}, 'coding-agent', 'and names the harness in the ledger');
 	like($got, qr/granite/, 'the answer names the model');
 	like($got, qr/lib\/JawnOS\/Domain\/Coding\.pm:382-421/, 'and returns the hunk it matched');
 	like($got, qr/coding_run_enqueue/, 'with the symbol name');

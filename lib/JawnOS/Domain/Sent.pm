@@ -1082,7 +1082,9 @@ sub pen_room_sense_answer {
 	if ($sense eq 'code') {
 		return { ok => 0, text => 'The code index is unavailable: the code index is off or not built.', sense => $sense }
 			unless eval { &subs::code_index_enabled() && -f &subs::code_index_path() };
-		my $r = eval { &subs::code_index_query($question, { limit => 6 }) };
+		my $r = eval { &subs::code_index_query($question, {
+			limit => 6, origin => 'human', agent => 'pen',
+		}) };
 		if (!(ref $r eq 'HASH' && $r->{'ok'})) {
 			my $why = (ref $r eq 'HASH' ? ($r->{'error'} // '') : '');
 			return { ok => 0, text => 'The code index is unavailable' . (length $why ? ': ' . $why : '') . '.', sense => $sense };

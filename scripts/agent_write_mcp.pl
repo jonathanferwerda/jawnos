@@ -1,6 +1,7 @@
 #!/usr/bin/perl
-# Minimal stdio MCP server for scripts/agent_write.pl (line-delimited JSON-RPC 2.0).
-# Tools: jawnos_write (whole file) and jawnos_patch (JSON edits or unified diff).
+# Minimal stdio MCP server for the worktree-aware write tool and filtered reads
+# (line-delimited JSON-RPC 2.0). Tools: jawnos_write, jawnos_patch, jawnos_read,
+# jawnos_grep, jawnos_where, jawnos_semantic and jawnos_run.
 
 use strict;
 use warnings;
@@ -29,6 +30,7 @@ my $TIMEOUT = 300;
 my $PRIVACY_MODULE = "$REPO/lib/JawnOS/Domain/PrivacyFilter.pm";
 my $MAX_READ = 60_000;
 my $MAX_GREP = 40_000;
+my $CLIENT_NAME :shared = '';
 
 # Every read-side tool returns text through the privacy filter. One state for the
 # server process keeps numbered placeholders consistent across reads, and
@@ -97,14 +99,28 @@ sub cwd_cmd {
 	return ('/bin/sh', '-c', 'cd "$1" || exit 127; shift; exec "$@"', 'sh', $cwd, @cmd);
 }
 
+sub mcp_agent_label {
+	my $name = defined $CLIENT_NAME ? "$CLIENT_NAME" : '';
+	$name =~ s/[^A-Za-z0-9._-]+//g;
+	$name = substr($name, 0, 40);
+	return length $name ? "mcp:$name" : 'mcp';
+}
+
 sub run_cmd_capture {
 	my ($cwd, $timeout, @cmd) = @_;
+	# A worker thread's localized %ENV is not inherited by the forked child, so
+	# set the agent label in the child's shell before it execs the command.
+	my $agent = (defined $ENV{'JAWNOS_AGENT'} && length $ENV{'JAWNOS_AGENT'})
+		? $ENV{'JAWNOS_AGENT'} : mcp_agent_label();
 	my ($in, $out, $err) = (undef, gensym(), gensym());
 	my $pid;
 	{
 		local $SIG{PIPE} = 'IGNORE';
 		return (1, '', "cannot chdir to $cwd", 0) if defined $cwd && length $cwd && !-d $cwd;
 		my @run = cwd_cmd($cwd, @cmd);
+		@run = ('/bin/sh', '-c',
+			'JAWNOS_AGENT="$1"; export JAWNOS_AGENT; shift; exec "$@"',
+			'sh', $agent, @run);
 		$pid = eval { IPC::Open3::open3($in, $out, $err, @run) };
 		my $oe = $@;
 		return (1, '', "cannot start command: $oe", 0) unless $pid;
@@ -380,7 +396,9 @@ sub tool_list {
 			description => 'Search text files in the repo or a named worktree, returning matched lines '
 				. 'through the JawnOS privacy filter. pattern is a Perl regular expression; path '
 				. 'narrows the search to a file or folder; include is a filename glob such as *.pm; '
-				. 'max_matches caps output (default 50, max 200).',
+				. 'max_matches caps output (default 50, max 200). Use jawnos_where first for a '
+				. 'name, route, help topic or file; use jawnos_grep only for a literal, string or comment '
+				. 'the indexes do not know.',
 			inputSchema => {
 				type => 'object',
 				properties => {
@@ -396,9 +414,11 @@ sub tool_list {
 		},
 		{
 			name => 'jawnos_where',
-			description => 'Run scripts/where.pl (filtered) to locate a symbol, route, help topic, file '
-				. 'or declaration. Give name for a normal lookup (optional body, context, terse), or '
-				. 'outline for a file symbol outline.',
+			description => 'Locate a symbol, route, help topic, file or declaration through '
+				. 'scripts/where.pl (filtered). Give name for a normal lookup (optional body, context, '
+				. 'terse), or outline for a file symbol outline. Prefer this tool over grepping or '
+				. 'shelling out to scripts/where.pl: it runs the locator, filters the output and records '
+				. 'the agent caller.',
 			inputSchema => {
 				type => 'object',
 				properties => {
@@ -414,7 +434,9 @@ sub tool_list {
 		{
 			name => 'jawnos_semantic',
 			description => 'Query the JawnOS code semantic index (filtered) for symbols matching a '
-				. 'plain-words task description. Returns ranked path:start-end kind name lines.',
+				. 'plain-words task description. Returns ranked path:start-end kind name lines. Use '
+				. 'this first for a change described in plain words, before grepping or reading broadly; '
+				. 'it runs the code index and records the agent caller.',
 			inputSchema => {
 				type => 'object',
 				properties => {
@@ -430,7 +452,9 @@ sub tool_list {
 			description => 'Run one shell command on the conversation host through the JawnOS '
 				. 'privacy filter and return its combined output (capped). Optional cwd is a repo '
 				. 'folder; timeout is seconds (default 60, max 300). Commands that read code '
-				. 'produce filtered placeholders, not raw private or censor-triggering terms.',
+				. 'produce filtered placeholders, not raw private or censor-triggering terms. Do not '
+				. 'shell out to scripts/where.pl or scripts/code_index.pl; use jawnos_where and '
+				. 'jawnos_semantic so the lookup is recorded and attributed to the agent.',
 			inputSchema => {
 				type => 'object',
 				properties => {
@@ -918,6 +942,12 @@ sub handle_line {
 			&& is_str($params->{protocolVersion}) && length $params->{protocolVersion}) {
 			$pv = $params->{protocolVersion};
 		}
+		if (ref($params) eq 'HASH' && ref($params->{clientInfo}) eq 'HASH'
+			&& is_str($params->{clientInfo}{name}) && length $params->{clientInfo}{name}) {
+			my $client = $params->{clientInfo}{name};
+			$client =~ s/[^A-Za-z0-9._-]+//g;
+			$CLIENT_NAME = substr($client, 0, 40);
+		}
 		respond({
 			jsonrpc => '2.0',
 			id => $id,
@@ -925,6 +955,13 @@ sub handle_line {
 				protocolVersion => $pv,
 				capabilities => { tools => {} },
 				serverInfo => { name => 'jawnos-write', version => '1.0.0' },
+				instructions => 'Use jawnos_where for a symbol, route, help topic or file and '
+					. 'jawnos_semantic for a change described in plain words before grepping or '
+					. 'shelling out. Use jawnos_grep only for literals and comments, jawnos_read for '
+					. 'source ranges, jawnos_write/jawnos_patch for edits, and jawnos_run for tests and '
+					. 'commands. Do not invoke scripts/where.pl or scripts/code_index.pl through '
+					. 'jawnos_run; the dedicated tools run the same indexes, filter output and record '
+					. 'the agent caller.',
 			},
 		});
 		return;

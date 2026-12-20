@@ -195,4 +195,43 @@ sub where {
 		'with its bytes too');
 }
 
+# --- agent vs human attribution ------------------------------------------
+{
+	my $dir = tempdir(CLEANUP => 1);
+	my $db  = "$dir/where.db";
+	require DBI;
+	require JSON::PP;
+	my $dbh = DBI->connect("dbi:SQLite:dbname=$db", '', '', { RaiseError => 1, PrintError => 0 });
+	$dbh->do('create table where_calls (uuid text, machine text, minute text, name text, hit int, hits int, context text, ost text, server_time text)');
+	$dbh->disconnect;
+
+	local $ENV{'JAWNOS_WHERE_LOG_OFF'};
+	delete $ENV{'JAWNOS_WHERE_LOG_OFF'};
+	local $ENV{'JAWNOS_WHERE_DB'} = $db;
+	local $ENV{'JAWNOS_AGENT'};
+	delete $ENV{'JAWNOS_AGENT'};
+	local $ENV{'JAWNOS_ORIGIN'} = 'human';
+	local $ENV{'TERM_PROGRAM'};
+	delete $ENV{'TERM_PROGRAM'};
+	local $ENV{'TERM'} = 'xterm-256color';
+
+	where('jawnosAgentsPanel');
+
+	local $ENV{'JAWNOS_ORIGIN'};
+	delete $ENV{'JAWNOS_ORIGIN'};
+	$ENV{'JAWNOS_AGENT'} = 'mcp:zed';
+	where('jawnosAgentsPanel');
+
+	my $check = DBI->connect("dbi:SQLite:dbname=$db", '', '', { RaiseError => 1, PrintError => 0 });
+	my $rows  = $check->selectall_arrayref('select context from where_calls order by rowid');
+	$check->disconnect;
+	my $human = JSON::PP->new->decode($rows->[0][0]);
+	my $agent = JSON::PP->new->decode($rows->[1][0]);
+	is($human->{'origin'}, 'human', 'a terminal call with no agent env is recorded as human');
+	is($human->{'agent'}, '', 'with no agent name');
+	is($agent->{'origin'}, 'agent', 'JAWNOS_AGENT marks the call as an agent');
+	is($agent->{'agent'}, 'mcp:zed', 'and names which agent made it');
+	is($agent->{'mode'}, 'name', 'while keeping the lookup context');
+}
+
 done_testing();

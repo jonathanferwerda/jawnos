@@ -639,6 +639,22 @@ sub update_database($data) {
 		)',
 		'create index if not exists idx_where_feedback_minute on where_feedback (minute)',
 		'create index if not exists idx_where_feedback_name on where_feedback (name, minute)',
+		# The code index's own lookup ledger: one row per semantic query, with the
+		# same caller context (origin and agent) as where_calls. The two tables read
+		# together show whether agents reach the locators through the tools or fall
+		# back to shelling out, and whether a person or an agent asked.
+		'create table if not exists code_index_calls (
+			uuid VARCHAR(255),
+			machine VARCHAR(255),
+			minute VARCHAR(25),
+			query VARCHAR(400),
+			matches INT,
+			model VARCHAR(100),
+			context VARCHAR(2000),
+			ost VARCHAR(255),
+			server_time VARCHAR(255)
+		)',
+		'create index if not exists idx_code_index_calls_minute on code_index_calls (minute)',
 		# The hit the agent actually used, so a wrong report can be told apart:
 		# a ranking complaint (the right answer was already among the hits, just
 		# not first) is a different fix from a coverage gap.

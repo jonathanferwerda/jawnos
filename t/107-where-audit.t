@@ -240,4 +240,42 @@ ok((grep { $_->{'name'} eq 'drifted_name' } @{ $bounded->{'drift'} }),
 	unlike($brief, qr/resolved_name/, 'and the brief does not send an agent to cover it');
 }
 
+# --- agent vs human attribution and the semantic ledger ---------------------
+{
+	my $odir = tempdir(CLEANUP => 1);
+	my $odb  = "$odir/where.db";
+	my $odb_h = DBI->connect("dbi:SQLite:dbname=$odb", '', '', { RaiseError => 1, PrintError => 0 });
+	$odb_h->do('create table where_calls (uuid text, machine text, minute text, name text, hit int, hits int, context text, ost text, server_time text)');
+	$odb_h->do('create table where_feedback (uuid text, call_uuid text, machine text, minute text, name text, verdict text, selected text, found text, note text, ost text, server_time text)');
+	$odb_h->do('create table code_index_calls (uuid text, machine text, minute text, query text, matches int, model text, context text, ost text, server_time text)');
+	$odb_h->do('insert into where_calls (uuid,machine,minute,name,hit,hits,context) values (?,?,?,?,?,?,?)', undef,
+		'o1', 'me', $minute, 'agent_lookup', 1, 1, '{"origin":"agent","agent":"mcp:zed"}');
+	$odb_h->do('insert into where_calls (uuid,machine,minute,name,hit,hits,context) values (?,?,?,?,?,?,?)', undef,
+		'o2', 'me', $minute, 'human_lookup', 1, 1, '{"origin":"human","agent":""}');
+	$odb_h->do('insert into code_index_calls (uuid,machine,minute,query,matches,model,context) values (?,?,?,?,?,?,?)', undef,
+		's1', 'me', $minute, 'where is the companion menu', 3, 'model-a', '{"origin":"agent","agent":"coding-agent"}');
+	$odb_h->do('insert into code_index_calls (uuid,machine,minute,query,matches,model,context) values (?,?,?,?,?,?,?)', undef,
+		's2', 'me', $minute, 'how does sync work', 2, 'model-a', '{"origin":"human","agent":"pen"}');
+	$odb_h->disconnect;
+
+	my ($ocode, $oout) = run_audit('--db', $odb, '--root', $tree, '--days', 14);
+	is($ocode, 0, 'the attribution ledger audit exits 0');
+	like($oout, qr/callers: agent 1 · human 1/, 'the report counts agent and human locator calls');
+	like($oout, qr/semantic: 2 queries, 5 matches/, 'and reports semantic query usage');
+	like($oout, qr/semantic callers: agent 1 · human 1/, 'with its own caller split');
+
+	my (undef, $ojson) = run_audit('--db', $odb, '--root', $tree, '--days', 14, '--json');
+	my $odata = decode_json($ojson);
+	is($odata->{'origins'}{'agent'}, 1, 'the JSON counts agent locator calls');
+	is($odata->{'origins'}{'human'}, 1, 'and human locator calls');
+	is($odata->{'semantic'}{'calls'}, 2, 'the JSON counts semantic queries');
+	is($odata->{'semantic'}{'matches'}, 5, 'and their matches');
+	is($odata->{'semantic'}{'origins'}{'agent'}, 1, 'with the semantic agent split');
+	is($odata->{'semantic'}{'origins'}{'human'}, 1, 'and human split');
+
+	my (undef, $obrief) = run_audit('--db', $odb, '--root', $tree, '--days', 14, '--prompt');
+	like($obrief, qr/agents 1, humans 1/, 'the brief names the locator caller split');
+	like($obrief, qr/semantic queries 2/, 'and the semantic query count');
+}
+
 done_testing();

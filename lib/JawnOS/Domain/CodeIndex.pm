@@ -780,6 +780,168 @@ sub _code_index_fts_match {
 	return join(' OR ', @quoted);
 }
 
+sub _code_index_text_utf8 {
+	my ($text) = @_;
+	return '' unless defined $text;
+	return $text if utf8::is_utf8($text);
+	require Encode;
+	my $copy = $text;
+	return $text if eval { Encode::decode('UTF-8', $copy, Encode::FB_CROAK()); 1 };
+	my $decoded = Encode::decode('UTF-8', $text, Encode::FB_DEFAULT());
+	return Encode::encode('UTF-8', $decoded);
+}
+
+sub _code_index_proc_cmdline {
+	my ($pid) = @_;
+	return '' unless $pid && $pid > 1 && open(my $fh, '<', "/proc/$pid/cmdline");
+	local $/;
+	my $cmd = <$fh> // '';
+	close $fh;
+	$cmd =~ s/\0/ /g;
+	$cmd =~ s/\s+/ /g;
+	$cmd =~ s/^\s+|\s+$//g;
+	return $cmd;
+}
+
+sub _code_index_proc_ppid {
+	my ($pid) = @_;
+	return 0 unless $pid && $pid > 1 && open(my $fh, '<', "/proc/$pid/stat");
+	local $/;
+	my $stat = <$fh> // '';
+	close $fh;
+	return ($stat =~ /^\d+\s+\(.*\)\s+\S+\s+(\d+)/) ? $1 : 0;
+}
+
+sub _code_index_proc_chain {
+	my $pid = getppid();
+	my @chain;
+	for (1 .. 5) {
+		last unless $pid && $pid > 1;
+		my $cmd = &_code_index_proc_cmdline($pid);
+		push @chain, $cmd if length $cmd;
+		$pid = &_code_index_proc_ppid($pid);
+	}
+	return @chain;
+}
+
+my @CODE_INDEX_AGENT_PATTERNS = (
+	[ qr/agent_write_mcp\.pl/i, 'mcp' ],
+	[ qr/opencode(?:-pty)?/i, 'opencode' ],
+	[ qr/(?:^|[\/\s])(claude|codex|aider|gemini|cursor-agent|goose)(?:\b|[\/\s])/i, '' ],
+);
+
+# Which caller asked for this semantic query: the same rule the locator ledger
+# uses, so the two tables can be read together. An explicit option or
+# JAWNOS_AGENT wins; otherwise the process ancestry names a known agent, a tty
+# or terminal is a person, and a Manager/President child is the app.
+sub _code_index_caller {
+	my ($opts) = @_;
+	$opts = {} unless ref $opts eq 'HASH';
+	my $opt_origin = defined $opts->{'origin'} ? "$opts->{'origin'}" : '';
+	$opt_origin =~ s/^\s+|\s+$//g;
+	my $opt_agent = defined $opts->{'agent'} ? "$opts->{'agent'}" : '';
+	$opt_agent =~ s/^\s+|\s+$//g;
+	my $env_agent = $ENV{'JAWNOS_AGENT'} // '';
+	$env_agent =~ s/^\s+|\s+$//g;
+	my $forced = $ENV{'JAWNOS_ORIGIN'} // '';
+	$forced =~ s/^\s+|\s+$//g;
+	my $label = length $opt_agent ? $opt_agent : (length $env_agent ? $env_agent : '');
+	if ($opt_origin =~ /^(?:agent|human|system|other)$/i) {
+		return (lc $opt_origin, substr($label, 0, 80));
+	}
+	if ($forced =~ /^(?:agent|human|system|other)$/i) {
+		return (lc $forced, substr($label, 0, 80));
+	}
+	if (length $env_agent) {
+		return ('agent', substr($env_agent, 0, 80));
+	}
+	if (length $opt_agent) {
+		return ('agent', substr($opt_agent, 0, 80));
+	}
+	my @chain = &_code_index_proc_chain();
+	for my $cmd (@chain) {
+		for my $rule (@CODE_INDEX_AGENT_PATTERNS) {
+			my ($re, $pat_label) = @$rule;
+			next unless $cmd =~ $re;
+			return ('agent', $pat_label) if length $pat_label;
+			return ('agent', substr(lc $1, 0, 80));
+		}
+	}
+	my $term = $ENV{'TERM_PROGRAM'} // $ENV{'TERM'} // '';
+	return ('human', '') if -t STDIN || -t STDOUT || -t STDERR || length $term;
+	return ('system', '') if grep { /President\.pl|Manager\.pl/ } @chain;
+	return ('other', '');
+}
+
+sub _code_index_ledger_db {
+	my ($opts) = @_;
+	if (ref $opts eq 'HASH' && defined $opts->{'log_db'} && length $opts->{'log_db'}) {
+		return $opts->{'log_db'};
+	}
+	if (defined $ENV{'JAWNOS_WHERE_DB'} && length $ENV{'JAWNOS_WHERE_DB'}) {
+		return $ENV{'JAWNOS_WHERE_DB'};
+	}
+	my $root = eval { &subs::home('~/jawnos') };
+	$root = '.' unless defined $root && length $root;
+	return "$root/database/jawnos.db";
+}
+
+sub _code_index_log_query {
+	my ($text, $opts, $result) = @_;
+	return 0 if $ENV{'JAWNOS_CODE_INDEX_LOG_OFF'};
+	return 0 if ref $opts eq 'HASH' && defined $opts->{'log'} && !$opts->{'log'};
+	return 0 unless defined $text && length $text;
+	my $db = &_code_index_ledger_db($opts);
+	return 0 unless defined $db && length $db && -f $db;
+	my $ok = eval {
+		require DBI;
+		require Sys::Hostname;
+		require POSIX;
+		require JSON::PP;
+		require Cwd;
+		my $dbh = DBI->connect("dbi:SQLite:dbname=$db", '', '', {
+			RaiseError => 0, PrintError => 0, AutoCommit => 1,
+			sqlite_busy_timeout => 2000,
+		}) or die "connect\n";
+		my @chain = &_code_index_proc_chain();
+		my ($origin, $agent) = &_code_index_caller($opts);
+		my $now    = time() * 1000;
+		my $minute = POSIX::strftime('%Y-%m-%d %H:%M', localtime);
+		my $uuid   = sprintf('%d-%d-%d', time, $$, int(rand(1_000_000)));
+		my $privacy_state = &_code_index_privacy_state();
+		my $query = &_code_index_privacy_text($privacy_state, &_code_index_text_utf8($text));
+		$query =~ s/[\x00-\x1f]+/ /g;
+		$query = substr($query, 0, 400);
+		my $matches = (ref $result eq 'HASH' && $result->{'ok'} && ref $result->{'matches'} eq 'ARRAY')
+			? scalar @{ $result->{'matches'} } : 0;
+		my $model = (ref $result eq 'HASH' && defined $result->{'model'})
+			? substr(&_code_index_text_utf8($result->{'model'}), 0, 100) : '';
+		my $context = {
+			cwd         => substr(&_code_index_text_utf8(eval { Cwd::getcwd() } // ($ENV{'PWD'} // '')), 0, 300),
+			parent      => substr(&_code_index_text_utf8($chain[0] // ''), 0, 300),
+			grandparent => substr(&_code_index_text_utf8($chain[1] // ''), 0, 300),
+			term        => substr(&_code_index_text_utf8($ENV{'TERM_PROGRAM'} // $ENV{'TERM'} // ''), 0, 80),
+			origin      => $origin,
+			agent       => substr(&_code_index_text_utf8($agent), 0, 80),
+			mode        => 'semantic',
+		};
+		$dbh->do(
+			'insert into code_index_calls (uuid, machine, minute, query, matches, model, context, ost, server_time) values (?,?,?,?,?,?,?,?,?)',
+			undef, $uuid, Sys::Hostname::hostname(), $minute, $query, $matches + 0, $model,
+			JSON::PP->new->canonical->encode($context), $now, $now,
+		);
+		$dbh->disconnect;
+		1;
+	};
+	return $ok ? 1 : 0;
+}
+
+sub _code_index_query_finish {
+	my ($text, $opts, $result) = @_;
+	&_code_index_log_query($text, $opts, $result);
+	return $result;
+}
+
 sub code_index_query {
 	my ($text, $opts) = @_;
 	$opts = {} unless ref $opts eq 'HASH';
@@ -788,7 +950,7 @@ sub code_index_query {
 	return { ok => 0, error => 'no query' } unless length $text;
 	my $path = $opts->{'path'} // &code_index_path();
 	my $dbh = &_code_index_db($path, 0);
-	return { ok => 0, error => 'the code index is not built' } unless $dbh;
+	return &_code_index_query_finish($text, $opts, { ok => 0, error => 'the code index is not built' }) unless $dbh;
 	my $meta = $dbh->selectall_arrayref('select k, v from meta', { Slice => {} }) || [];
 	my %m = map { $_->{'k'} => $_->{'v'} } @{$meta};
 	my $model = $m{'model'} // &code_index_model();
@@ -828,12 +990,12 @@ sub code_index_query {
 		}
 	}
 	$dbh->disconnect;
-	return { ok => 0, error => 'the code index is empty' } unless @$rows;
+	return &_code_index_query_finish($text, $opts, { ok => 0, error => 'the code index is empty' }) unless @$rows;
 	my $emb = &_semantic_embed([$query_text], $model, { batch => 1, request_timeout => 30, connect_timeout => 8 });
-	return { ok => 0, error => ($emb->{'error'} // 'the embedding call failed') }
+	return &_code_index_query_finish($text, $opts, { ok => 0, error => ($emb->{'error'} // 'the embedding call failed'), model => $model })
 		unless ref $emb eq 'HASH' && $emb->{'ok'};
 	my @query = map { 0 + $_ } @{ $emb->{'embeddings'}[0] || [] };
-	return { ok => 0, error => 'the query embedding is empty' } unless @query;
+	return &_code_index_query_finish($text, $opts, { ok => 0, error => 'the query embedding is empty', model => $model }) unless @query;
 	&_semantic_normalize(\@query);
 	# Normalise the BM25 candidates to 0..1. With no spread (one candidate, or
 	# ties) the best scores 1; a row outside the mirror scores 0.
@@ -887,7 +1049,7 @@ sub code_index_query {
 		last if @kept >= $limit;
 	}
 	@scored = @kept;
-	return { ok => 1, model => $model, dim => scalar @query, matches => \@scored };
+	return &_code_index_query_finish($text, $opts, { ok => 1, model => $model, dim => scalar @query, matches => \@scored });
 }
 
 # Exact-name lookup over the chunk index, for read-by-symbol: every chunk
@@ -940,6 +1102,7 @@ sub code_index_context {
 		limit => ($opts->{'limit'} // 4),
 		min_score => (defined $opts->{'min_score'} ? $opts->{'min_score'} : 0.55),
 		path => &code_index_path_for_repo($repo),
+		origin => 'agent', agent => 'coding-agent:context',
 	}) };
 	return '' unless ref $found eq 'HASH' && $found->{'ok'};
 	my $rows = $found->{'matches'};

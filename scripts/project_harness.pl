@@ -128,8 +128,9 @@ else {
 	print $fh "Worked on by the JawnOS Coding agent as a plain project (registered in\n";
 	print $fh "the IDE with + Project on the files side, base ref `$base_ref`).\n\n";
 	print $fh "- Every change happens in a worktree: `git worktree add .worktrees/<task> -b agent/<task> $base_ref` from this folder. Never write in the primary checkout.\n";
-	print $fh "- Look a name up before searching: `perl scripts/where.pl <name>` prints file:line. Grep only for literals and comments.\n";
+	print $fh "- Look a name up before searching: `perl scripts/where.pl <name>` prints file:line. If the jawnos_write MCP tools are available, prefer `jawnos_where` and `jawnos_semantic`; they run these same scripts. Grep only for literals and comments.\n";
 	print $fh "- Meaning search: `perl scripts/code_index.pl --query \"<words>\"` (its index lives at run/code_index.db here).\n";
+	print $fh "- When an agent runs these scripts through a plain shell, set `JAWNOS_AGENT=<agent-name>` (or use the MCP tools) so the lookup ledger records agent rather than human.\n";
 	if (defined $detected_test_command) {
 		print $fh "- Before a commit, run `$detected_test_command` and fix what it names. Finish with a commit on the branch; there is no JawnOS landing queue here.\n";
 	}

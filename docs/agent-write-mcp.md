@@ -15,6 +15,17 @@ server over stdin/stdout (UTF-8). It needs only core Perl modules and runs
 `scripts/agent_write.pl` next to itself with `IPC::Open3` (list form, no
 shell), always passing `--json` and cwd = the repo root above `scripts/`.
 
+Use the dedicated lookup tools rather than shelling out: `jawnos_where` before grepping for a
+name, route, help topic or file, and `jawnos_semantic` first for a change described in plain
+words. They run the same `scripts/where.pl` and `scripts/code_index.pl` indexes, filter the
+output and record the agent caller in the lookup ledgers. Use `jawnos_grep` only for literals and
+comments, and do not call `scripts/where.pl` or `scripts/code_index.pl` through `jawnos_run`.
+The server's `initialize` response carries the same instruction, and it sets
+`JAWNOS_AGENT=mcp:<client>` on every child process so `where_calls` and `code_index_calls` record
+the agent rather than a person. The server also returns `origin` (`agent`, `human`, `system`,
+`other`) in each ledger row's context; a tool call or a direct script run from a shell inherits
+`JAWNOS_AGENT` when the wrapper sets it.
+
 Tools:
 
 - `jawnos_write` — arguments `path` (required), `content` (required), `test`,
@@ -33,9 +44,11 @@ Tools:
   `case_sensitive`. Searches repo or worktree files and filters every matched
   line.
 - `jawnos_where` — arguments `name` or `outline` (file path), optional `body`,
-  `context`, `terse`. Runs `scripts/where.pl` and returns its filtered answer.
+  `context`, `terse`. Runs `scripts/where.pl` and returns its filtered answer; prefer
+  this over grepping or shelling out.
 - `jawnos_semantic` — arguments `query` (required), `limit` (1..20). Queries the
-  code semantic index and returns filtered symbol lines.
+  code semantic index and returns filtered symbol lines; use it first for plain-words
+  changes.
 - `jawnos_run` — arguments `command` (required), optional `cwd` (repo folder),
   `timeout` seconds (1..300, default 60). Runs one shell command on the
   conversation host and returns its combined, capped output through

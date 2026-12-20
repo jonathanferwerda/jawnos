@@ -4119,6 +4119,8 @@ sub coding_execute($c, $action, $touched, $opt = undef) {
 		my $repo = coding_repo();
 		my @args = ($^X, "$repo/scripts/where.pl", $name);
 		push @args, '--body' if $action->{'body'};
+		local $ENV{'JAWNOS_AGENT'} = defined $ENV{'JAWNOS_AGENT'} && length $ENV{'JAWNOS_AGENT'}
+			? $ENV{'JAWNOS_AGENT'} : 'coding-agent';
 		my ($out) = $coding_tool_run->(\@args, 30, $repo);
 		$out = $coding_tool_cap->($out);
 		return $out =~ /\S/ ? $out : '(not found)';
@@ -4419,7 +4421,10 @@ sub coding_execute($c, $action, $touched, $opt = undef) {
 		# The code index ranks source symbols by meaning. Query it in process; a
 		# missing index or an embed outage is a plain answer, never a failed turn.
 		my $index_path = eval { &subs::code_index_path_for_repo(coding_repo()) };
-		my $found = eval { &subs::code_index_query($query, { limit => $limit, path => $index_path }) };
+		my $found = eval { &subs::code_index_query($query, {
+			limit => $limit, path => $index_path,
+			origin => 'agent', agent => 'coding-agent',
+		}) };
 		unless (ref $found eq 'HASH' && $found->{'ok'}) {
 			my $why = (ref $found eq 'HASH' ? ($found->{'error'} // '') : '');
 			return 'the code index is unavailable here' . (length $why ? ': ' . $why : '');
@@ -4475,6 +4480,8 @@ sub coding_execute($c, $action, $touched, $opt = undef) {
 			}
 			# where.pl names the help topic a file is covered by, when one is.
 			if (length $top_path && -f "$repo/scripts/where.pl") {
+				local $ENV{'JAWNOS_AGENT'} = defined $ENV{'JAWNOS_AGENT'} && length $ENV{'JAWNOS_AGENT'}
+					? $ENV{'JAWNOS_AGENT'} : 'coding-agent';
 				my ($wout) = $coding_tool_run->(
 					[ $^X, "$repo/scripts/where.pl", $top_path ], 30, $repo);
 				my $lead;
@@ -4792,6 +4799,8 @@ sub coding_execute($c, $action, $touched, $opt = undef) {
 		# the run whitelist refuses the model adding the flag itself.
 		$cmd = &subs::coding_run_command($cmd);
 		my $repo = coding_repo();
+		local $ENV{'JAWNOS_AGENT'} = defined $ENV{'JAWNOS_AGENT'} && length $ENV{'JAWNOS_AGENT'}
+			? $ENV{'JAWNOS_AGENT'} : 'coding-agent';
 		my ($out) = $coding_tool_run->([ '/bin/sh', '-c', $cmd ], 0, $repo, $ping_tick->('long run'));
 		$out = '' unless defined $out;
 		$out = &subs::coding_text_chars($out);
@@ -4859,6 +4868,8 @@ sub coding_execute($c, $action, $touched, $opt = undef) {
 		# the frame the terminal console shows and, asked to capture, hands the
 		# output back to the agent. The worktree is the working folder.
 		my $out = eval {
+			local $ENV{'JAWNOS_AGENT'} = defined $ENV{'JAWNOS_AGENT'} && length $ENV{'JAWNOS_AGENT'}
+				? $ENV{'JAWNOS_AGENT'} : 'coding-agent';
 			my %run_opts = (
 				terminal => 1,
 				capture  => 1,

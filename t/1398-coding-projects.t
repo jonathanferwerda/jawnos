@@ -228,6 +228,8 @@ subtest 'project_harness gives a foreign folder its own harness' => sub {
 	ok(-x "$dir/scripts/code_index.pl", 'and code_index.pl');
 	my $agents = read_file("$dir/AGENTS.md");
 	like($agents, qr/scripts\/where\.pl/, 'its AGENTS.md names the locator');
+	like($agents, qr/jawnos_where/, 'and prefers the MCP tools when available');
+	like($agents, qr/JAWNOS_AGENT/, 'and tells an agent shell to tag its lookups');
 	like($agents, qr/`main`/, 'and the base ref it was given');
 
 	my $found = qx(perl $dir/scripts/where.pl --no-log frobnicate_xyz 2>&1);
